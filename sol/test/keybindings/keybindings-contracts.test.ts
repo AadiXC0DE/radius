@@ -26,6 +26,7 @@ test('keybinding catalog keeps stable command ids and categories', () => {
     'app.new-incognito-window',
     'page.find',
     'address-bar.focus',
+    'chat.attach-project',
   ] satisfies BrowserShortcutId[]) {
     assert.equal(getShortcut(id)?.id, id)
   }
@@ -77,6 +78,7 @@ test('shortcut display uses macOS menu glyphs', () => {
 
 test('platform defaults and remapping flags are exposed from the catalog', () => {
   assert.equal(getDefaultShortcutAccelerator('tabs.new', 'darwin'), 'CommandOrControl+T')
+  assert.equal(getDefaultShortcutAccelerator('chat.attach-project', 'darwin'), 'CommandOrControl+O')
   assert.equal(getDefaultShortcutAccelerator('app.new-incognito-window', 'darwin'), 'CommandOrControl+Shift+N')
   assert.equal(getDefaultShortcutAccelerator('app.close-window', 'darwin'), null)
   assert.equal(getDefaultShortcutAccelerator('app.close-window', 'win32'), 'CommandOrControl+Shift+W')

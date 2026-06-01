@@ -96,6 +96,8 @@ export type BrowserShortcutId =
   | 'page.find-prev'
   // Address bar
   | 'address-bar.focus'
+  // Chat
+  | 'chat.attach-project'
   // Bookmarks
   | 'bookmark.toggle'
   // DevTools
@@ -233,6 +235,14 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     description: 'Restore the most recently closed tab, group, or window.',
     category: 'file',
     menu: { menuId: 'file', order: 25 },
+  },
+  {
+    id: 'chat.attach-project',
+    accelerator: 'CommandOrControl+O',
+    label: 'Open Project Folder...',
+    description: 'Choose a project folder for the active new chat.',
+    category: 'file',
+    menu: { menuId: 'file', order: 15 },
   },
   {
     id: 'tabs.reload',

@@ -27,6 +27,10 @@ const chatContractPath = join(
   import.meta.dirname,
   '../../src/shared/internal-pages/contracts/chat.ts',
 )
+const tabsContextPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/context/tabs-context.tsx',
+)
 
 function cssBlocks(source: string, selector: string): string[] {
   return Array.from(
@@ -121,6 +125,18 @@ test('newtab can toggle a home-directory terminal dock', async () => {
   assert.match(newtabSource, /onClose=\{closeTerminalAndFocusInput\}/)
   assert.match(contractSource, /'newtab:toggle-terminal': channel<Record<string, never>>\(\)/)
   assertAnyCssBlockMatches(cssSource, '.newtab-root--terminal-open', /--newtab-terminal-height/)
+})
+
+test('newtab command-o opens the project folder picker', async () => {
+  const [newtabSource, tabsContextSource] = await Promise.all([
+    readFile(newtabPath, 'utf8'),
+    readFile(tabsContextPath, 'utf8'),
+  ])
+
+  assert.match(tabsContextSource, /useBrowserShortcut\('chat\.attach-project'/)
+  assert.match(tabsContextSource, /isNewtabUrl\(activeTab\.url\)/)
+  assert.match(tabsContextSource, /dispatchNewtabAttachProject\(\{ browserTabId: activeTab\.tabId \}\)/)
+  assert.match(newtabSource, /sendNewtabAttachProject\(post\)/)
 })
 
 test('newtab dropdown popups use one compact typography scale', async () => {

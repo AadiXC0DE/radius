@@ -47,6 +47,7 @@ import {
   useBookmarkState,
 } from '@renderer/features/bookmarks/hooks/use-bookmark-state'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
+import { dispatchNewtabAttachProject } from '@renderer/features/tabs/internal-pages/newtab-events'
 import type {
   BeginTearOutPreviewResponse,
   ScreenPoint,
@@ -54,7 +55,7 @@ import type {
   TabsOrientation,
 } from '@shared/tabs/tab-tearout'
 import type { BrowserShellRecentlyClosedEntryType } from '@shared/tabs/recently-closed'
-import { NEWTAB_URL } from '@shared/internal-pages/urls'
+import { isNewtabUrl, NEWTAB_URL } from '@shared/internal-pages/urls'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import {
   deriveProjectChatTabGroupInputs,
@@ -864,6 +865,10 @@ export function TabsContextProvider({
   })
   useBrowserShortcut('tabs.reopen-closed', () => {
     void runtime.restoreLastRecentlyClosedEntry()
+  })
+  useBrowserShortcut('chat.attach-project', () => {
+    if (!activeTab || !isNewtabUrl(activeTab.url)) return
+    dispatchNewtabAttachProject({ browserTabId: activeTab.tabId })
   })
   useBrowserShortcut('tabs.reload', () => {
     runtime.reload()
