@@ -14,9 +14,11 @@ interface BrowserSplitLayoutProps {
  * from `BrowserShellFrameContext` by the leaves; the recursion only
  * threads the node down.
  */
-export function BrowserSplitLayout({ node }: BrowserSplitLayoutProps) {
+export const BrowserSplitLayout = React.memo(function BrowserSplitLayout({
+  node,
+}: BrowserSplitLayoutProps) {
   if (node.kind === 'leaf') {
     return <BrowserSplitCell leaf={node} />
   }
   return <BrowserSplitBranch node={node} />
-}
+})

@@ -17,7 +17,7 @@ interface BrowserFrameProps {
  * provider/shell. All interaction logic lives in the session hook +
  * per-cell context; all visual composition lives in the shell.
  */
-export default function BrowserFrame({
+const BrowserFrame = React.memo(function BrowserFrame({
   showSidebarToggle = false,
   sidebarCollapsed = false,
   onToggleSidebar,
@@ -37,4 +37,6 @@ export default function BrowserFrame({
       <BrowserShellFrameShell surface={surface} />
     </BrowserShellFrameProvider>
   )
-}
+})
+
+export default BrowserFrame

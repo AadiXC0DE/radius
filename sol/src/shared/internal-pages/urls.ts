@@ -1,4 +1,5 @@
-export const NEWTAB_URL = 'browser-shell://newtab/'
+export const NEWTAB_URL = 'browser-shell://chat/'
+export const LEGACY_NEWTAB_URL = 'browser-shell://newtab/'
 export const CHROME_NEWTAB_URL = 'chrome://newtab'
 export const CHROME_NEW_TAB_PAGE_URL = 'chrome://new-tab-page'
 export const DOWNLOADS_URL = 'browser-shell://downloads'
@@ -10,9 +11,9 @@ function isRootPath(url: URL): boolean {
 }
 
 function isBrowserShellNewtabRoute(url: URL): boolean {
-  return url.protocol === 'browser-shell:' &&
-    url.hostname === 'newtab' &&
-    isRootPath(url)
+  if (url.protocol !== 'browser-shell:' || !isRootPath(url)) return false
+  if (url.hostname === 'newtab') return true
+  return url.hostname === 'chat' && !url.searchParams.has('id')
 }
 
 function isChromeNewtabAliasRoute(url: URL): boolean {
@@ -68,7 +69,7 @@ export function resolveInternalPageAlias(rawUrl: string): string {
 
   try {
     const url = new URL(input)
-    if (isChromeNewtabAliasRoute(url)) {
+    if (isChromeNewtabAliasRoute(url) || isBrowserShellNewtabRoute(url)) {
       return `${NEWTAB_URL}${url.search}${url.hash}`
     }
   } catch {

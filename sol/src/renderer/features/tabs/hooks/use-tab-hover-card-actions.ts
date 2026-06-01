@@ -1,6 +1,6 @@
 import * as React from 'react'
 
-import { useBrowserShellChatHost } from '@renderer/features/chat/host/browser-shell-chat-host'
+import { useChatHostActions } from '@renderer/features/chat/host/browser-shell-chat-host'
 import { isBookmarkableUrl } from '@renderer/features/bookmarks/lib/url'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { TabHoverCardActionEvent } from '@renderer/features/tabs/hooks/use-tab-hover-card'
@@ -17,7 +17,7 @@ import {
   ensureFaviconDataUri,
   getCachedFaviconDataUri,
 } from '@renderer/shared/lib/favicon-cache'
-import { useTabs } from '@renderer/features/tabs/context/tabs-context'
+import { useTabsBar } from '@renderer/features/tabs/context/tabs-context'
 
 function generateSplitMenuPromptId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -35,10 +35,28 @@ export function useTabHoverCardActions() {
     splitTabWithNewTab,
     splitTabWithTab,
     tabs,
-  } = useTabs()
-  const { openDocked } = useBrowserShellChatHost()
+  } = useTabsBar()
+  const { openDocked } = useChatHostActions()
   const tabsRef = React.useRef(tabs)
   tabsRef.current = tabs
+  const latestActionsRef = React.useRef({
+    getWebContentsById,
+    openDocked,
+    setActiveTab,
+    setPopoverPreviewTabId,
+    setTabPinned,
+    splitTabWithNewTab,
+    splitTabWithTab,
+  })
+  latestActionsRef.current = {
+    getWebContentsById,
+    openDocked,
+    setActiveTab,
+    setPopoverPreviewTabId,
+    setTabPinned,
+    splitTabWithNewTab,
+    splitTabWithTab,
+  }
   const splitMenuTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const splitMenuPromptIdRef = React.useRef<string | null>(null)
 
@@ -53,24 +71,26 @@ export function useTabHoverCardActions() {
     if (!promptId) return
     void window.browserShell.hideSplitWithTabMenu({ promptId })
     splitMenuPromptIdRef.current = null
-    setPopoverPreviewTabId(null)
-  }, [setPopoverPreviewTabId])
+    latestActionsRef.current.setPopoverPreviewTabId(null)
+  }, [])
 
   const splitSourceWithNewTab = React.useCallback(
     async (sourceTabId: number) => {
+      const { setActiveTab, splitTabWithNewTab } = latestActionsRef.current
       await setActiveTab(sourceTabId)
       await splitTabWithNewTab('right')
     },
-    [setActiveTab, splitTabWithNewTab],
+    [],
   )
 
   const splitSourceWithExistingTab = React.useCallback(
     async (sourceTabId: number, selectedTabId: number) => {
       if (sourceTabId === selectedTabId) return
+      const { setActiveTab, splitTabWithTab } = latestActionsRef.current
       await setActiveTab(sourceTabId)
       await splitTabWithTab(selectedTabId, 'right')
     },
-    [setActiveTab, splitTabWithTab],
+    [],
   )
 
   const showSplitMenu = React.useCallback(
@@ -87,7 +107,7 @@ export function useTabHoverCardActions() {
       splitMenuPromptIdRef.current = promptId
       const unsubscribePreview = window.browserShell.onTabSearchHoverPreview((payload) => {
         if (payload.promptId !== promptId) return
-        setPopoverPreviewTabId(payload.tabId)
+        latestActionsRef.current.setPopoverPreviewTabId(payload.tabId)
       })
 
       try {
@@ -113,11 +133,10 @@ export function useTabHoverCardActions() {
         if (splitMenuPromptIdRef.current === promptId) {
           splitMenuPromptIdRef.current = null
         }
-        setPopoverPreviewTabId(null)
+        latestActionsRef.current.setPopoverPreviewTabId(null)
       }
     },
     [
-      setPopoverPreviewTabId,
       splitSourceWithExistingTab,
       splitSourceWithNewTab,
     ],
@@ -146,23 +165,20 @@ export function useTabHoverCardActions() {
       void dispatchTabHoverCardAction(event, {
         clearSplitMenuTimer,
         getTabs: () => tabsRef.current,
-        getWebContentsById: (tabId) => getWebContentsById(tabId) as HoverCardBookmarksHost | null,
+        getWebContentsById: (tabId) =>
+          latestActionsRef.current.getWebContentsById(tabId) as HoverCardBookmarksHost | null,
         hideOpenSplitMenu,
-        openDocked,
+        openDocked: latestActionsRef.current.openDocked,
         scheduleSplitMenu,
-        setActiveTab,
-        setTabPinned,
+        setActiveTab: latestActionsRef.current.setActiveTab,
+        setTabPinned: latestActionsRef.current.setTabPinned,
         splitSourceWithNewTab,
       })
     },
     [
       clearSplitMenuTimer,
-      getWebContentsById,
       hideOpenSplitMenu,
-      openDocked,
       scheduleSplitMenu,
-      setActiveTab,
-      setTabPinned,
       splitSourceWithNewTab,
     ],
   )
@@ -177,12 +193,15 @@ export function useTabHoverCardActions() {
         showBookmarkAction,
         resolveBookmarkFilled: showBookmarkAction
           ? () => (
-              isTabBookmarked(getWebContentsById(tab.tabId) as HoverCardBookmarksHost | null, tab)
+              isTabBookmarked(
+                latestActionsRef.current.getWebContentsById(tab.tabId) as HoverCardBookmarksHost | null,
+                tab,
+              )
             )
           : () => false,
       }
     },
-    [getWebContentsById, handleActionButton],
+    [handleActionButton],
   )
 
   return React.useMemo(() => ({ getActionPayload }), [getActionPayload])

@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { Hand, ImagePlus, Plus, ShieldCheck, ShieldQuestion } from 'lucide-react'
+import { Hand, Plus, ShieldCheck, ShieldQuestion } from 'lucide-react'
 
 import type { MentionContextDescriptor } from '@inspector/contracts'
 import type { BrowserShellChatEditorHandle } from '@renderer/features/chat/host/types'
@@ -14,7 +14,6 @@ import {
   type ChatInputQueuedMessage,
   type ChatScrollableTranscriptUserMessageRenderArgs,
 } from '@inspector/chat-ui'
-import { getTokenLimitForModel } from '@inspector/chat-core'
 import { PermissionApprovalCard, PlanReplyCard, type ToolHostContextValue } from '@inspector/chat-ui/tools'
 
 import {
@@ -125,7 +124,7 @@ type QueuedComposerMessage = {
   prepared: PreparedChatSend
 }
 
-const PERMISSION_OPTIONS: ReadonlyArray<ChatInputPermissionOption> = [
+export const BROWSER_SHELL_CHAT_PERMISSION_OPTIONS: ReadonlyArray<ChatInputPermissionOption> = [
   {
     id: 'default',
     label: 'Default permissions',
@@ -498,9 +497,11 @@ function ShellChatSurfaceControllerHost({
             || transcriptAgentRuns[transcriptAgentRuns.length - 1].items.length === 0
           )
         }
+        sessionLifecycle={session.lifecycle}
         visualStyle={visualStyle}
         stickyUserMessage={false}
         suppressAgentRunCopyButton={Boolean(activePlanReply)}
+        suppressEmptyState
         scrollToBottomOnMount
       />
     </CitationSourceProvider>
@@ -654,6 +655,7 @@ export interface ChatComposerController {
   input: string
   setInput: ChatInputProps['onChange']
   onSend: ChatInputProps['onSend']
+  placeholder?: string
   isStreaming: boolean
   onStop: NonNullable<ChatInputProps['onStop']>
   sendDisabled: boolean
@@ -997,15 +999,6 @@ function ShellChatComposerControllerHost({
     onSendSeed: handleSendSeed,
   })
 
-  const imagePickerAction = React.useMemo(
-    () => ({
-      icon: <ImagePlus className="size-4" />,
-      onClick: () => fileInputRef.current?.click(),
-      ariaLabel: 'Add image',
-      title: 'Add image',
-    }),
-    [fileInputRef],
-  )
   const projectContextFeature = React.useMemo(
     () => ({
       picker: {
@@ -1023,9 +1016,8 @@ function ShellChatComposerControllerHost({
       buildChatInputAttachmentFeature(attachments, {
         enabled: capabilities.images,
         isStreaming,
-        imagePicker: imagePickerAction,
       }),
-    [attachments, capabilities.images, imagePickerAction, isStreaming],
+    [attachments, capabilities.images, isStreaming],
   )
 
   // Auto-attach the active browser tab as a `PageReferenceCard` (favicon +
@@ -1072,7 +1064,7 @@ function ShellChatComposerControllerHost({
   const permissionsFeature = React.useMemo(
     () => ({
       value: runtime.permissionMode ?? 'default',
-      options: PERMISSION_OPTIONS,
+      options: BROWSER_SHELL_CHAT_PERMISSION_OPTIONS,
       onChange: handlePermissionModeChange,
       openDirection: 'up' as const,
     }),
@@ -1121,16 +1113,6 @@ function ShellChatComposerControllerHost({
       onChange: handleSpeedChange,
     }),
     [handleSpeedChange, runtime.speed],
-  )
-  const contextUsageFeature = React.useMemo(
-    () => ({
-      contextState: session.contextState ?? {
-        tokensUsed: 0,
-        tokenLimit: getTokenLimitForModel(runtime.model),
-        percentageRemaining: 100,
-      },
-    }),
-    [runtime.model, session.contextState],
   )
   const handleEditorReady = React.useCallback(
     (ref: React.MutableRefObject<unknown>) => {
@@ -1206,7 +1188,7 @@ function ShellChatComposerControllerHost({
       models: modelsFeature,
       intelligence: intelligenceFeature,
       speed: speedFeature,
-      contextUsage: contextUsageFeature,
+      contextUsage: false,
       attachments: attachmentFeature,
       queue: queueFeature,
       editor: editorFeature,
@@ -1217,7 +1199,6 @@ function ShellChatComposerControllerHost({
     [
       attachmentFeature,
       chatContext.identity.projectPath,
-      contextUsageFeature,
       editorFeature,
       hasErroredAttachments,
       hasPendingAttachments,
@@ -1255,6 +1236,7 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
       <ChatInput
         value={controller.input}
         onChange={controller.setInput}
+        placeholder={controller.placeholder}
         onSend={controller.onSend}
         isStreaming={controller.isStreaming}
         onStop={controller.onStop}

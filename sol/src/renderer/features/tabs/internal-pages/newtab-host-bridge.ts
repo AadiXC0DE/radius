@@ -12,7 +12,7 @@ import {
 import type {
   NewtabGlobalSnapshot,
   NewtabTabSnapshot,
-} from '@shared/internal-pages/contracts/newtab'
+} from '@shared/internal-pages/contracts/chat'
 import type { ProjectGitStatusResponse } from '@shared/project-git/contracts'
 import {
   dispatchDomEventInWebContents,

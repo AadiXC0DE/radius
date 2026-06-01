@@ -15,6 +15,10 @@ const chatSurfacePath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/components/chat-surface.tsx',
 )
+const startChatSplitSurfacePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/shell/components/start-chat-split-surface.tsx',
+)
 const chatProjectDocksPath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/hooks/use-chat-project-docks.ts',
@@ -53,8 +57,13 @@ test('chat surface input wrapper matches desktop docked and fullscreen geometry'
   )
   assert.match(
     source,
-    /const inputColumnClassName = isFullscreen\s+\? 'pointer-events-auto relative mx-auto w-full max-w-3xl'\s+: 'relative w-full'/,
-    'only fullscreen should center the input in a max-w-3xl column',
+    /<BrowserShellChatComposerFrame[\s\S]*?constrainWidth=\{isFullscreen\}/,
+    'only fullscreen should center the shared input frame in a max-w-3xl column',
+  )
+  assert.match(
+    source,
+    /className=\{constrainWidth \? 'pointer-events-auto relative mx-auto w-full max-w-3xl' : 'relative w-full'\}/,
+    'shared composer frame should preserve docked full-width and fullscreen centered geometry',
   )
   assert.doesNotMatch(
     source,
@@ -278,5 +287,91 @@ test('fullscreen chat keeps branch row compact below the composer', async () => 
     css,
     /\[data-browser-shell-chat-presentation='fullscreen'\]\s+\.browser-shell-chat-branch\s*\{[^}]*min-height:\s*28px;[^}]*padding-bottom:\s*0;[^}]*padding-top:\s*1px;/s,
     'fullscreen branch row should not push the chat input border too far up the transcript',
+  )
+})
+
+test('fullscreen chat input drop animation releases its composited transform after landing', async () => {
+  const [css, startChatSplitSurfaceSource] = await Promise.all([
+    readFile(browserShellCssPath, 'utf8'),
+    readFile(startChatSplitSurfacePath, 'utf8'),
+  ])
+
+  assert.match(
+    css,
+    /:root\[data-chat-input-drop-animation='true'\]\s+\[data-browser-shell-chat-presentation='fullscreen'\]\s+\[data-chat-input-frame\]\s*\{\s*animation:\s*browserShellChatInputDropIn 520ms cubic-bezier\(0\.22, 1, 0\.36, 1\) backwards;\s*\}/,
+    'drop-in animation should only run while the start-chat transition root flag is present',
+  )
+  assert.match(
+    startChatSplitSurfaceSource,
+    /document\.documentElement\.setAttribute\('data-chat-input-drop-animation', 'true'\)[\s\S]*document\.documentElement\.removeAttribute\('data-chat-input-drop-animation'\)/,
+    'start-chat should set the animation flag before dispatch and remove it after the transition window',
+  )
+  assert.doesNotMatch(
+    css,
+    /:root\[data-chat-input-drop-animation='true'\]\s+\[data-browser-shell-chat-presentation='fullscreen'\]\s+\[data-chat-input-frame\]\s*\{[^}]*will-change:/s,
+    'chat input frame should not keep will-change after the animation, because that leaves text looking softer',
+  )
+  assert.match(
+    css,
+    /@keyframes browserShellChatInputDropIn[\s\S]*100%\s*\{[^}]*transform:\s*none;[^}]*\}/,
+    'the final keyframe should release the transform instead of landing on translateY(0) scale(1)',
+  )
+  assert.doesNotMatch(
+    css,
+    /@keyframes browserShellChatInputDropIn\s*\{[^@]*scale\(/s,
+    'drop-in animation should not scale the composer because it makes the input look larger right after send',
+  )
+  assert.match(
+    css,
+    /\.start-chat-split-surface__logo-ghost--running\s*\{\s*animation:\s*startChatLogoExit 520ms cubic-bezier\(0\.22, 1, 0\.36, 1\) both;\s*\}/,
+    'logo exit should keep the same duration and easing as the input transition',
+  )
+  assert.doesNotMatch(
+    css,
+    /@keyframes startChatLogoExit\s*\{[^@]*transform:/s,
+    'logo exit should fade in place instead of moving through the composer',
+  )
+  assert.doesNotMatch(
+    css,
+    /@keyframes startChatLogoExit\s*\{[^@]*(?:[1-9]\d?)%\s*\{/s,
+    'logo exit should use one continuous fade without a staged intermediate opacity stop',
+  )
+})
+
+test('first fullscreen chat message gets a quick one-shot fade-in', async () => {
+  const [css, transcriptSource] = await Promise.all([
+    readFile(browserShellCssPath, 'utf8'),
+    readFile(scrollableTranscriptPath, 'utf8'),
+  ])
+
+  assert.match(
+    transcriptSource,
+    /firstUserMessageEntranceKeyRef = React\.useRef<string \| null>\(null\)/,
+    'transcript should keep the first-message animation hook stable across immediate re-renders',
+  )
+  assert.match(
+    transcriptSource,
+    /sessionLifecycle\?\.phase === 'preflighting'[\s\S]*sessionLifecycle\?\.phase === 'submitted'[\s\S]*sessionLifecycle\?\.phase === 'streaming'[\s\S]*isAwaitingAgentEvent[\s\S]*isStreaming/,
+    'transcript should only animate the first message during the live submit/streaming transition',
+  )
+  assert.match(
+    transcriptSource,
+    /shouldAnimateFirstUserMessageEntrance[\s\S]*prevUserMessageCountRef\.current === 0[\s\S]*userMessageEntries\.length === 1[\s\S]*firstUserMessageEntranceKeyRef\.current === null[\s\S]*firstUserMessageEntranceKeyRef\.current = userMessageEntries\[0\]\.key/,
+    'transcript should detect the live first user message transition and remember its key',
+  )
+  assert.match(
+    transcriptSource,
+    /data-first-user-message-entrance=\{animateUserMessageEntrance \? '' : undefined\}/,
+    'first user message should expose a scoped data hook for the entrance animation',
+  )
+  assert.match(
+    css,
+    /\[data-first-user-message-entrance\]\s*\{[^}]*animation:\s*browserShellFirstUserMessageFadeIn 240ms cubic-bezier\(0\.22, 1, 0\.36, 1\) 60ms backwards;[^}]*\}/s,
+    'fullscreen chat should wait for first-message layout to settle before fading the row in',
+  )
+  assert.doesNotMatch(
+    css,
+    /@keyframes browserShellFirstUserMessageFadeIn\s*\{[^@]*transform:/s,
+    'first message entrance should not transform the bubble because that makes intermediate frames look mispositioned',
   )
 })

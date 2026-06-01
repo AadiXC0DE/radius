@@ -148,6 +148,8 @@ test('chat URL cells promote route ids into the active conversation surface', ()
 })
 
 test('newtab URL helper treats stateful newtab URLs as ineligible for chrome chat', () => {
+  assert.equal(isNewtabUrl('browser-shell://chat/'), true)
+  assert.equal(isNewtabUrl('browser-shell://chat/?projectAttached=1#ready'), true)
   assert.equal(isNewtabUrl('browser-shell://newtab/'), true)
   assert.equal(isNewtabUrl('browser-shell://newtab'), true)
   assert.equal(isNewtabUrl('browser-shell://newtab/?projectAttached=1#ready'), true)

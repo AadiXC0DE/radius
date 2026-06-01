@@ -453,7 +453,7 @@ export function useBrowserShellImageAttachments() {
 interface BuildChatInputAttachmentFeatureOptions {
   enabled: boolean
   isStreaming: boolean
-  imagePicker: {
+  imagePicker?: {
     icon: React.ReactNode
     onClick: () => void
     ariaLabel: string
@@ -484,13 +484,17 @@ export function buildChatInputAttachmentFeature(
     onDragOver: attachments.handleDragOver,
     onDragLeave: attachments.handleDragLeave,
     onDrop: attachments.handleDrop,
-    imagePicker: {
-      icon: options.imagePicker.icon,
-      onClick: options.imagePicker.onClick,
-      ariaLabel: options.imagePicker.ariaLabel,
-      title: options.imagePicker.title,
-      disabled: options.isStreaming,
-    },
+    ...(options.imagePicker
+      ? {
+          imagePicker: {
+            icon: options.imagePicker.icon,
+            onClick: options.imagePicker.onClick,
+            ariaLabel: options.imagePicker.ariaLabel,
+            title: options.imagePicker.title,
+            disabled: options.isStreaming,
+          },
+        }
+      : {}),
   }
 }
 

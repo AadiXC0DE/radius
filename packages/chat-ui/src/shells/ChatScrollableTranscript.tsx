@@ -1150,6 +1150,7 @@ interface TurnGroupContentProps<TUser extends ChatTranscriptUserEntry> {
   stickyMask: StickyTranscriptMask | null
   isLastGroup: boolean
   stickyUserMessage: boolean
+  animateUserMessageEntrance: boolean
   onUndoFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
   onReviewFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
   fileChangeSummaryActionsDisabled?: boolean
@@ -1170,6 +1171,7 @@ function TurnGroupContent<TUser extends ChatTranscriptUserEntry>({
   stickyMask,
   isLastGroup,
   stickyUserMessage,
+  animateUserMessageEntrance,
   onUndoFileChanges,
   onReviewFileChanges,
   fileChangeSummaryActionsDisabled,
@@ -1269,7 +1271,11 @@ function TurnGroupContent<TUser extends ChatTranscriptUserEntry>({
         )}
         style={userDimmedStyle}
       >
-        <div ref={userMessageFrameRef} className={stickyUserMessage ? 'relative z-10' : undefined}>
+        <div
+          ref={userMessageFrameRef}
+          data-first-user-message-entrance={animateUserMessageEntrance ? '' : undefined}
+          className={stickyUserMessage ? 'relative z-10' : undefined}
+        >
           {renderUserMessage(group.userEntry, {
             index,
             isDimmed: isUserDimmed,
@@ -1321,6 +1327,7 @@ function areTurnGroupContentPropsEqual<TUser extends ChatTranscriptUserEntry>(
     prev.stickyMask === next.stickyMask &&
     prev.isLastGroup === next.isLastGroup &&
     prev.stickyUserMessage === next.stickyUserMessage &&
+    prev.animateUserMessageEntrance === next.animateUserMessageEntrance &&
     prev.onUndoFileChanges === next.onUndoFileChanges &&
     prev.onReviewFileChanges === next.onReviewFileChanges &&
     prev.fileChangeSummaryActionsDisabled === next.fileChangeSummaryActionsDisabled &&
@@ -1372,6 +1379,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
   fileChangeSummaryActionsDisabled = false,
 }: ChatScrollableTranscriptProps<TUser>) {
   const prevUserMessageCountRef = React.useRef<number>(0)
+  const firstUserMessageEntranceKeyRef = React.useRef<string | null>(null)
   const prevCountsForUndoBaselineRef = React.useRef<{ user: number; agent: number }>({ user: 0, agent: 0 })
 
   const scrollContainerRef = React.useRef<HTMLDivElement | null>(null)
@@ -1840,6 +1848,24 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
 
   const showEmptyState =
     userMessageEntries.length === 0 && agentRunEntries.length === 0 && !suppressEmptyState
+  const shouldAnimateFirstUserMessageEntrance =
+    sessionLifecycle?.phase === 'preflighting' ||
+    sessionLifecycle?.phase === 'submitted' ||
+    sessionLifecycle?.phase === 'streaming' ||
+    isAwaitingAgentEvent ||
+    isStreaming
+  if (userMessageEntries.length === 0) {
+    firstUserMessageEntranceKeyRef.current = null
+  } else if (
+    visualStyle === 'inline-start' &&
+    shouldAnimateFirstUserMessageEntrance &&
+    prevUserMessageCountRef.current === 0 &&
+    userMessageEntries.length === 1 &&
+    firstUserMessageEntranceKeyRef.current === null
+  ) {
+    firstUserMessageEntranceKeyRef.current = userMessageEntries[0].key
+  }
+  const firstUserMessageEntranceKey = firstUserMessageEntranceKeyRef.current
 
   return (
     <ChatMessageEditingContext.Provider value={editingContextValue}>
@@ -1895,6 +1921,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
                           stickyMask={stickyTranscriptMask}
                           isLastGroup={index === turnGroups.length - 1}
                           stickyUserMessage={stickyUserMessage}
+                          animateUserMessageEntrance={group.userEntry.key === firstUserMessageEntranceKey}
                           onUndoFileChanges={onUndoFileChanges}
                           onReviewFileChanges={onReviewFileChanges}
                           fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled}

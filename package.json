@@ -1,6 +1,6 @@
 {
   "name": "inspector-monorepo",
-  "version": "0.1.25",
+  "version": "0.1.26",
   "private": true,
   "packageManager": "pnpm@10.24.0",
   "scripts": {
@@ -36,6 +36,28 @@
       "picomatch": "4.0.4",
       "postcss": "8.5.10",
       "vite": "7.3.2"
-    }
+    },
+    "onlyBuiltDependencies": [
+      "@clerk/shared",
+      "@firebase/util",
+      "@sandbox-technologies/electron",
+      "@swc/core",
+      "@vscode/ripgrep",
+      "better-sqlite3",
+      "browser-tabs-lock",
+      "core-js",
+      "dugite",
+      "electron",
+      "electron-winstaller",
+      "esbuild",
+      "koffi",
+      "node-pty",
+      "protobufjs",
+      "puppeteer",
+      "sharp",
+      "tesseract.js",
+      "unrs-resolver",
+      "workerd"
+    ]
   }
 }

@@ -111,17 +111,17 @@ export function registerTabSwitcherHandlers(): void {
 
 const faviconCache = new Map<string, string | null>()
 
-async function resolveFaviconToDataUri(url: string): Promise<string | null> {
-  if (typeof url !== 'string' || url.length === 0) return null
-  if (url.startsWith('data:')) return url
-  if (faviconCache.has(url)) return faviconCache.get(url) ?? null
+function resolveFaviconToDataUri(url: string): Promise<string | null> {
+  if (typeof url !== 'string' || url.length === 0) return Promise.resolve(null)
+  if (url.startsWith('data:')) return Promise.resolve(url)
+  if (faviconCache.has(url)) return Promise.resolve(faviconCache.get(url) ?? null)
 
-  // Do not resolve remote favicon URLs from the app/main process. That would
-  // send a second, non-page request to the tab's origin with a Node/Electron
-  // network signature; protected sites can reasonably score that differently
-  // from the user's actual browser tab.
+  // Remote favicon URLs must never be fetched from the Sol app process. The
+  // renderer/contentview layer may resolve cached page favicon bytes via
+  // WebContents-scoped Chromium state; this legacy URL resolver only preserves
+  // data URI passthrough and negative-caches remote URLs.
   faviconCache.set(url, null)
-  return null
+  return Promise.resolve(null)
 }
 
 function registerGlobalCtrlTabShortcut(): void {

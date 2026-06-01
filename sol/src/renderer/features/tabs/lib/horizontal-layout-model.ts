@@ -4,6 +4,8 @@ import {
 } from '../groups/tab-groups.ts'
 
 export const HORIZONTAL_LAYOUT_METRICS = {
+  addButtonGap: 4,
+  addButtonWidth: 44,
   closeWidth: 30,
   gap: 4,
   groupLabelWidth: 80,
@@ -47,6 +49,7 @@ export type HorizontalTopLevelItem<TabEntry> =
 export type HorizontalLayoutSlot<TabEntry> = {
   entry?: TabEntry
   group?: TabGroup
+  groupLayout?: HorizontalGroupSlotLayout
   key: string
   kind: 'group' | 'phantom' | 'tab'
   layout: {
@@ -58,11 +61,20 @@ export type HorizontalLayoutSlot<TabEntry> = {
   tabIds: number[]
 }
 
+export type HorizontalGroupSlotLayout = {
+  closeWidth: number
+  labelWidth: number
+  tabWidth: number
+  visibleTabIds: number[]
+}
+
 export type HorizontalLayoutSnapshot<TabEntry> = {
+  fixedWidth: number
   groupedItems: GroupedTabRenderItem<TabEntry>[]
   groupedItemsWithPhantom: Array<GroupedTabRenderItem<TabEntry> | { kind: 'phantom' }>
   phantomIndex: number
   slots: HorizontalLayoutSlot<TabEntry>[]
+  tabWidth: number
   topLevelItems: HorizontalTopLevelItem<TabEntry>[]
   totalWidth: number
   visibleTabSlotCount: number
@@ -93,8 +105,167 @@ export type HorizontalCssSizingSimulation = {
   visibleTabSlotCount: number
 }
 
+type HorizontalSlotDraft<TabEntry> = Omit<HorizontalLayoutSlot<TabEntry>, 'layout'> & {
+  baseWidth: number
+  groupLayout?: HorizontalGroupSlotLayout
+  visibleTabCount: number
+}
+
+export type PreparedHorizontalSlot = {
+  groupId: string | null
+  key: string
+  kind: 'group' | 'tab'
+  left: number
+  midpoint: number
+  right: number
+  tabIds: readonly number[]
+  width: number
+}
+
+export type PreparedHorizontalTabStripGeometry = {
+  containerWidth: number
+  fixedWidth: number
+  groupWidths: ReadonlyMap<string, number>
+  slotIds: readonly string[]
+  slots: readonly PreparedHorizontalSlot[]
+  tabIdToOrderIndex: ReadonlyMap<number, number>
+  tabIds: readonly number[]
+  tabWidth: number
+  totalWidth: number
+  visibleTabSlotCount: number
+}
+
+export type HorizontalReorderPreviewState = {
+  draggedTabIds: readonly number[]
+  targetIndex: number
+}
+
 function clampIndex(index: number, length: number): number {
   return Math.max(0, Math.min(length, index))
+}
+
+export function buildPreparedHorizontalTabStripGeometry(
+  input: {
+    containerWidth?: number
+    fixedWidth?: number
+    slots: readonly {
+      groupId?: string | null
+      key: string
+      kind: 'group' | 'tab'
+      left: number
+      tabIds: readonly number[]
+      width: number
+    }[]
+    tabWidth?: number
+    totalWidth?: number
+    visibleTabSlotCount?: number
+  },
+): PreparedHorizontalTabStripGeometry {
+  const slots = input.slots.map((slot): PreparedHorizontalSlot => {
+    const width = Math.max(0, slot.width)
+    const left = slot.left
+    const right = left + width
+    return {
+      groupId: slot.groupId ?? null,
+      key: slot.key,
+      kind: slot.kind,
+      left,
+      midpoint: left + width / 2,
+      right,
+      tabIds: [...slot.tabIds],
+      width,
+    }
+  })
+  const slotIds = slots.map((slot) => slot.key)
+  const tabIds = slots.flatMap((slot) => [...slot.tabIds])
+  const tabIdToOrderIndex = new Map<number, number>()
+  let orderIndex = 0
+  for (const slot of slots) {
+    for (const tabId of slot.tabIds) {
+      if (!tabIdToOrderIndex.has(tabId)) {
+        tabIdToOrderIndex.set(tabId, orderIndex)
+      }
+      orderIndex += 1
+    }
+  }
+
+  const groupWidths = new Map<string, number>()
+  for (const slot of slots) {
+    if (slot.kind === 'group' && slot.groupId) {
+      groupWidths.set(slot.groupId, slot.width)
+    }
+  }
+
+  const measuredTabSlots = slots.filter((slot) => slot.kind === 'tab' && slot.width > 0)
+  const measuredTabWidth = measuredTabSlots.length === 0
+    ? HORIZONTAL_LAYOUT_METRICS.maxTabWidth
+    : measuredTabSlots.reduce((sum, slot) => sum + slot.width, 0) / measuredTabSlots.length
+  const leftEdge = slots.length === 0
+    ? 0
+    : Math.min(...slots.map((slot) => slot.left))
+  const rightEdge = slots.length === 0
+    ? 0
+    : Math.max(...slots.map((slot) => slot.right))
+  const totalWidth = input.totalWidth ?? Math.max(0, rightEdge - leftEdge)
+  const visibleTabSlotCount =
+    input.visibleTabSlotCount ??
+    slots.reduce((count, slot) => count + slot.tabIds.length, 0)
+  const tabWidth = input.tabWidth ?? measuredTabWidth
+  const fixedWidth = input.fixedWidth ?? Math.max(0, totalWidth - visibleTabSlotCount * tabWidth)
+
+  return {
+    containerWidth: input.containerWidth ?? totalWidth,
+    fixedWidth,
+    groupWidths,
+    slotIds,
+    slots,
+    tabIdToOrderIndex,
+    tabIds,
+    tabWidth,
+    totalWidth,
+    visibleTabSlotCount,
+  }
+}
+
+export function projectHorizontalReorderPreviewEntries<TabEntry>(
+  entries: readonly TabEntry[],
+  preview: HorizontalReorderPreviewState | null,
+  getEntryTabIds: (entry: TabEntry) => readonly number[],
+): TabEntry[] {
+  if (!preview) return [...entries]
+
+  const draggedTabIds = new Set(preview.draggedTabIds)
+  const draggedEntries: TabEntry[] = []
+  const remainingEntries: TabEntry[] = []
+  for (const entry of entries) {
+    if (getEntryTabIds(entry).some((tabId) => draggedTabIds.has(tabId))) {
+      draggedEntries.push(entry)
+    } else {
+      remainingEntries.push(entry)
+    }
+  }
+  if (draggedEntries.length === 0) return [...entries]
+
+  const targetIndex = Math.max(0, preview.targetIndex)
+  let tabsBeforeEntry = 0
+  let insertionEntryIndex = remainingEntries.length
+  for (let index = 0; index < remainingEntries.length; index += 1) {
+    if (targetIndex <= tabsBeforeEntry) {
+      insertionEntryIndex = index
+      break
+    }
+    tabsBeforeEntry += getEntryTabIds(remainingEntries[index]).length
+    if (targetIndex <= tabsBeforeEntry) {
+      insertionEntryIndex = index + 1
+      break
+    }
+  }
+
+  return [
+    ...remainingEntries.slice(0, insertionEntryIndex),
+    ...draggedEntries,
+    ...remainingEntries.slice(insertionEntryIndex),
+  ]
 }
 
 export function projectHorizontalTabGroupsForPreview(
@@ -394,8 +565,145 @@ export function simulateHorizontalCssSizing<TabEntry>(
   }
 }
 
+function buildHorizontalSlotDrafts<TabEntry>(
+  input: {
+    getTabId: (entry: TabEntry) => number
+    isEntryActive: (entry: TabEntry) => boolean
+    metrics: HorizontalLayoutMetrics
+    phantomIndex: number
+    phantomWidth: number
+    topLevelItems: readonly HorizontalTopLevelItem<TabEntry>[]
+    useEstimatedGroupLabelWidth: boolean
+  },
+): HorizontalSlotDraft<TabEntry>[] {
+  const drafts: HorizontalSlotDraft<TabEntry>[] = []
+
+  for (const item of input.topLevelItems) {
+    if (item.kind === 'tab') {
+      drafts.push({
+        baseWidth: input.metrics.maxTabWidth,
+        entry: item.entry,
+        key: `tab:${input.getTabId(item.entry)}`,
+        kind: 'tab',
+        motionKey: `tab:${input.getTabId(item.entry)}`,
+        renderKey: `tab:${input.getTabId(item.entry)}`,
+        tabIds: [input.getTabId(item.entry)],
+        visibleTabCount: 1,
+      })
+      continue
+    }
+
+    const visibleTabs = getVisibleHorizontalGroupTabs(item, input.isEntryActive)
+    const visibleTabIds = visibleTabs.map(input.getTabId)
+    const tabsWidth = visibleTabs.length * input.metrics.maxTabWidth
+    const internalGaps = Math.max(0, visibleTabs.length - 1) * input.metrics.gap
+    const closeWidth = visibleTabs.length > 0 ? input.metrics.closeWidth : 0
+    const labelWidth = input.useEstimatedGroupLabelWidth
+      ? estimateHorizontalGroupLabelWidth(item.group, input.metrics)
+      : input.metrics.groupLabelWidth
+    drafts.push({
+      baseWidth: labelWidth + tabsWidth + internalGaps + closeWidth,
+      group: item.group,
+      groupLayout: {
+        closeWidth,
+        labelWidth,
+        tabWidth: input.metrics.maxTabWidth,
+        visibleTabIds,
+      },
+      key: `group:${item.group.id}`,
+      kind: 'group',
+      motionKey: `group:${item.group.id}`,
+      renderKey: `group:${item.group.id}`,
+      tabIds: item.tabs.map(input.getTabId),
+      visibleTabCount: visibleTabs.length,
+    })
+  }
+
+  if (input.phantomIndex >= 0) {
+    const clampedIndex = clampIndex(input.phantomIndex, drafts.length)
+    drafts.splice(clampedIndex, 0, {
+      baseWidth: input.phantomWidth,
+      key: 'phantom',
+      kind: 'phantom',
+      motionKey: 'phantom',
+      renderKey: 'phantom',
+      tabIds: [],
+      visibleTabCount: 0,
+    })
+  }
+
+  return drafts
+}
+
+function layoutHorizontalSlotDrafts<TabEntry>(
+  drafts: readonly HorizontalSlotDraft<TabEntry>[],
+  input: {
+    containerWidth?: number | null
+    metrics: HorizontalLayoutMetrics
+  },
+): Pick<HorizontalLayoutSnapshot<TabEntry>, 'fixedWidth' | 'slots' | 'tabWidth' | 'totalWidth' | 'visibleTabSlotCount'> {
+  const metrics = input.metrics
+  const visibleTabSlotCount = drafts.reduce((count, draft) => count + draft.visibleTabCount, 0)
+  const gapWidth = metrics.gap * Math.max(0, drafts.length - 1)
+  const fixedWidth = drafts.reduce((sum, draft) => {
+    if (draft.kind === 'tab') return sum
+    if (draft.kind === 'phantom') return sum + draft.baseWidth
+    return sum +
+      (draft.groupLayout?.labelWidth ?? metrics.groupLabelWidth) +
+      (draft.groupLayout?.closeWidth ?? 0) +
+      metrics.gap * Math.max(0, draft.visibleTabCount - 1)
+  }, gapWidth)
+  const rawTabWidth =
+    input.containerWidth === null || input.containerWidth === undefined || visibleTabSlotCount === 0
+      ? metrics.maxTabWidth
+      : (Math.max(0, input.containerWidth - fixedWidth) / visibleTabSlotCount)
+  const tabWidth = visibleTabSlotCount === 0
+    ? metrics.maxTabWidth
+    : Math.max(metrics.minTabWidth, Math.min(metrics.maxTabWidth, rawTabWidth))
+  let left = 0
+  const slots = drafts.map((draft): HorizontalLayoutSlot<TabEntry> => {
+    const width = draft.kind === 'tab'
+      ? tabWidth
+      : draft.kind === 'phantom'
+        ? draft.baseWidth
+        : (
+            (draft.groupLayout?.labelWidth ?? metrics.groupLabelWidth) +
+            (draft.groupLayout?.closeWidth ?? 0) +
+            metrics.gap * Math.max(0, draft.visibleTabCount - 1) +
+            draft.visibleTabCount * tabWidth
+          )
+    const slot: HorizontalLayoutSlot<TabEntry> = {
+      entry: draft.entry,
+      group: draft.group,
+      groupLayout: draft.groupLayout
+        ? {
+            ...draft.groupLayout,
+            tabWidth,
+          }
+        : undefined,
+      key: draft.key,
+      kind: draft.kind,
+      layout: { left, width },
+      motionKey: draft.motionKey,
+      renderKey: draft.renderKey,
+      tabIds: [...draft.tabIds],
+    }
+    left += width + metrics.gap
+    return slot
+  })
+
+  return {
+    fixedWidth,
+    slots,
+    tabWidth,
+    totalWidth: Math.max(0, left - metrics.gap),
+    visibleTabSlotCount,
+  }
+}
+
 export function buildHorizontalLayoutSnapshot<TabEntry>(
   input: {
+    containerWidth?: number | null
     entries: readonly TabEntry[]
     getTabId: (entry: TabEntry) => number
     groups: readonly TabGroup[]
@@ -442,72 +750,32 @@ export function buildHorizontalLayoutSnapshot<TabEntry>(
     groupedItemsWithPhantom.push(groupedItems[index])
   }
   if (phantomIndex === groupedItems.length) groupedItemsWithPhantom.push({ kind: 'phantom' })
-
-  const slots: HorizontalLayoutSlot<TabEntry>[] = []
-  let left = 0
-  for (const item of topLevelItems) {
-    if (item.kind === 'tab') {
-      slots.push({
-        entry: item.entry,
-        key: `tab:${input.getTabId(item.entry)}`,
-        kind: 'tab',
-        layout: { left, width: metrics.maxTabWidth },
-        motionKey: `tab:${input.getTabId(item.entry)}`,
-        renderKey: `tab:${input.getTabId(item.entry)}`,
-        tabIds: [input.getTabId(item.entry)],
-      })
-      left += metrics.maxTabWidth + metrics.gap
-      continue
-    }
-
-    const visibleTabs = getVisibleHorizontalGroupTabs(item, isEntryActive)
-    const tabsWidth = visibleTabs.length * metrics.maxTabWidth
-    const internalGaps = Math.max(0, visibleTabs.length - 1) * metrics.gap
-    const closeWidth = visibleTabs.length > 0 ? metrics.closeWidth : 0
-    const width = metrics.groupLabelWidth + tabsWidth + internalGaps + closeWidth
-    slots.push({
-      group: item.group,
-      key: `group:${item.group.id}`,
-      kind: 'group',
-      layout: { left, width },
-      motionKey: `group:${item.group.id}`,
-      renderKey: `group:${item.group.id}`,
-      tabIds: item.tabs.map(input.getTabId),
-    })
-    left += width + metrics.gap
-  }
-
-  if (phantomIndex >= 0) {
-    const width = input.hoverInsertionState?.slotSizePx ?? metrics.phantomWidth
-    const clampedIndex = clampIndex(phantomIndex, slots.length)
-    const phantomLeft = slots[clampedIndex]?.layout.left ?? left
-    slots.splice(clampedIndex, 0, {
-      key: 'phantom',
-      kind: 'phantom',
-      layout: { left: phantomLeft, width },
-      motionKey: 'phantom',
-      renderKey: 'phantom',
-      tabIds: [],
-    })
-    for (let index = clampedIndex + 1; index < slots.length; index++) {
-      slots[index].layout.left += width + metrics.gap
-    }
-    left += width + metrics.gap
-  }
-
-  const visibleTabSlotCount = topLevelItems.reduce((count, item) => {
-    if (item.kind === 'tab') return count + 1
-    return count + getVisibleHorizontalGroupTabs(item, isEntryActive).length
-  }, 0)
+  const laidOutSlots = layoutHorizontalSlotDrafts(
+    buildHorizontalSlotDrafts({
+      getTabId: input.getTabId,
+      isEntryActive,
+      metrics,
+      phantomIndex,
+      phantomWidth: input.hoverInsertionState?.slotSizePx ?? metrics.phantomWidth,
+      topLevelItems,
+      useEstimatedGroupLabelWidth: input.containerWidth !== null && input.containerWidth !== undefined,
+    }),
+    {
+      containerWidth: input.containerWidth,
+      metrics,
+    },
+  )
 
   return {
+    fixedWidth: laidOutSlots.fixedWidth,
     groupedItems,
     groupedItemsWithPhantom,
     phantomIndex,
-    slots,
+    slots: laidOutSlots.slots,
+    tabWidth: laidOutSlots.tabWidth,
     topLevelItems,
-    totalWidth: Math.max(0, left - metrics.gap),
-    visibleTabSlotCount,
+    totalWidth: laidOutSlots.totalWidth,
+    visibleTabSlotCount: laidOutSlots.visibleTabSlotCount,
     visualGroups,
   }
 }

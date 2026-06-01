@@ -7,12 +7,30 @@ import {
   OMNIBAR_OVERLAY_SHOW_CHANNEL,
   OMNIBAR_OVERLAY_UPDATE_CHANNEL,
   type OmnibarOverlayHideRequest,
+  type OmnibarOverlayScope,
   type OmnibarOverlayUpdateRequest,
   type OmnibarOverlayShowRequest,
   type OmnibarOverlayShowResponse,
 } from '@shared/omnibar-overlay/contracts'
 
 const MAX_OMNIBAR_SUGGESTION_ROWS = 6
+
+function sanitizeScope(rawScope: unknown): OmnibarOverlayScope | null {
+  if (!rawScope || typeof rawScope !== 'object') return null
+  const scope = rawScope as Partial<OmnibarOverlayScope>
+  const keyword = typeof scope.keyword === 'string' ? scope.keyword.trim() : ''
+  const label = typeof scope.label === 'string' ? scope.label.trim() : ''
+  if (!keyword || !label) return null
+  const placeholder =
+    typeof scope.placeholder === 'string' && scope.placeholder.trim().length > 0
+      ? scope.placeholder.trim()
+      : undefined
+  return {
+    keyword,
+    label,
+    ...(placeholder ? { placeholder } : {}),
+  }
+}
 
 function sanitizeRequest(request: OmnibarOverlayShowRequest): OmnibarOverlayShowRequest {
   const anchor = request?.anchorRect
@@ -27,6 +45,7 @@ function sanitizeRequest(request: OmnibarOverlayShowRequest): OmnibarOverlayShow
       typeof request?.accentColor === 'string' && request.accentColor.length > 0
         ? request.accentColor
         : undefined,
+    scope: sanitizeScope(request?.scope),
     suggestions: Array.isArray(request?.suggestions)
       ? request.suggestions.slice(0, MAX_OMNIBAR_SUGGESTION_ROWS)
       : [],
@@ -63,6 +82,7 @@ export function registerOmnibarOverlayHandlers(): void {
       console.log('[browser-shell:omnibar] show', JSON.stringify({
         promptId: request.promptId,
         initialValue: request.initialValue,
+        scope: request.scope?.keyword ?? null,
         suggestions: request.suggestions?.length ?? 0,
       }))
       return bridge.showOmnibarOverlay(
@@ -84,13 +104,16 @@ export function registerOmnibarOverlayHandlers(): void {
     const suggestions = Array.isArray(request?.suggestions)
       ? request.suggestions.slice(0, MAX_OMNIBAR_SUGGESTION_ROWS)
       : []
+    const scope = sanitizeScope(request?.scope)
     console.log('[browser-shell:omnibar] update', JSON.stringify({
       promptId,
+      scope: scope?.keyword ?? null,
       suggestions: suggestions.length,
       titles: suggestions.map((suggestion) => suggestion.title),
     }))
     return bridge.updateOmnibarOverlay(promptId, {
       suggestions,
+      scope,
     })
   })
 

@@ -394,6 +394,10 @@ export function usePermissionPrompts(
   cv: PromptHost | null,
 ): PermissionPromptsApi {
   const [pending, setPending] = React.useState<PendingPermissionPrompt | null>(null)
+  const cvRef = React.useRef<PromptHost | null>(cv)
+  const pendingRef = React.useRef<PendingPermissionPrompt | null>(pending)
+  cvRef.current = cv
+  pendingRef.current = pending
 
   // The current event's `respond` is captured in a ref so the popover
   // resolution callback can fire it without dragging the closure into
@@ -436,21 +440,23 @@ export function usePermissionPrompts(
 
   const maybeShowPopover = React.useCallback(async () => {
     if (activePromptInFlightRef.current) return
-    if (!pending) return
+    const pendingPrompt = pendingRef.current
+    if (!pendingPrompt) return
     if (!activeAnchorRef.current) return
 
     activePromptInFlightRef.current = true
     const anchorRect = activeAnchorRef.current
+    const promptHost = cvRef.current
     const payload = {
-      host: pending.host,
-      kind: pending.kind,
+      host: pendingPrompt.host,
+      kind: pendingPrompt.kind,
       anchorRect: {
         x: Math.round(anchorRect.left),
         y: Math.round(anchorRect.top),
         width: Math.round(anchorRect.width),
         height: Math.round(anchorRect.height),
       },
-      browserSurface: pending.browserSurface,
+      browserSurface: pendingPrompt.browserSurface,
     }
     console.debug(`${LOG_PREFIX} showing popover`, payload)
     try {
@@ -458,17 +464,17 @@ export function usePermissionPrompts(
       console.debug(`${LOG_PREFIX} popover resolved`, decision)
       const response = responseFromPopover(decision)
       await storeSitePermissionDecision(
-        cv,
-        pending.requestingOrigin,
-        pending.kind,
+        promptHost,
+        pendingPrompt.requestingOrigin,
+        pendingPrompt.kind,
         response,
       )
-      finishPrompt(response, pending.id)
+      finishPrompt(response, pendingPrompt.id)
     } catch (error) {
       console.error(`${LOG_PREFIX} popover failed`, error)
-      finishPrompt({ decision: 'deny' }, pending.id)
+      finishPrompt({ decision: 'deny' }, pendingPrompt.id)
     }
-  }, [cv, pending, finishPrompt])
+  }, [finishPrompt])
 
   // Subscribe to cv.prompts.request — available immediately on cv mount
   // (no `ready`-event timing race like cv.permissions has). Filter by
@@ -602,7 +608,7 @@ export function usePermissionPrompts(
   // same paint cycle.
   React.useEffect(() => {
     void maybeShowPopover()
-  }, [maybeShowPopover])
+  }, [maybeShowPopover, pending])
 
   const registerAnchor = React.useCallback((rect: DOMRect | null) => {
     activeAnchorRef.current = rect

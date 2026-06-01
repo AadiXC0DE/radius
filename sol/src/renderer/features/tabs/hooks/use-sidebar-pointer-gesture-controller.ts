@@ -4,15 +4,32 @@ import { handleSidebarGroupPointerEnd, handleSidebarGroupPointerMove } from '@re
 import { handleSidebarTabPointerEnd, handleSidebarTabPointerMove } from '@renderer/features/tabs/hooks/sidebar-tab-pointer-flow'
 import type {
   SidebarPointerGestureFlowContext,
+  SidebarPointerMoveFrame,
   UseSidebarPointerGestureControllerOptions,
 } from '@renderer/features/tabs/hooks/sidebar-pointer-gesture-types'
 import { useWindowPointerDragListeners } from '@renderer/features/tabs/hooks/use-window-pointer-drag-listeners'
+import {
+  endSidebarDragPerformanceSession,
+  recordSidebarDragPerformanceCounter,
+} from '@renderer/features/tabs/lib/sidebar-drag-performance'
+
+function captureSidebarPointerMoveFrame(event: PointerEvent): SidebarPointerMoveFrame {
+  return {
+    clientX: event.clientX,
+    clientY: event.clientY,
+    pointerId: event.pointerId,
+  }
+}
 
 export function useSidebarPointerGestureController(options: UseSidebarPointerGestureControllerOptions) {
+  const pointerMoveFrameActiveRef = useRef(false)
+  const pointerMoveFrameRafIdRef = useRef<number | null>(null)
+  const pendingPointerMoveFrameRef = useRef<SidebarPointerMoveFrame | null>(null)
   const sourceHoverActiveRef = useRef(false)
   const flowContextRef = useRef<SidebarPointerGestureFlowContext | null>(null)
   flowContextRef.current = {
     ...options,
+    pointerMoveFrameActiveRef,
     sourceHoverActiveRef,
   }
 
@@ -27,14 +44,6 @@ export function useSidebarPointerGestureController(options: UseSidebarPointerGes
       sourceHoverActiveRef.current = event.active
     })
   }, [])
-
-  useEffect(() => {
-    const context = flowContextRef.current
-    if (!context) return
-    if (context.hoveredTabId !== null && !context.tabs.some((tab) => tab.tabId === context.hoveredTabId)) {
-      context.setHoveredTabId(null)
-    }
-  }, [options.hoveredTabId, options.setHoveredTabId, options.tabs])
 
   const finishDragSession = useCallback(async () => {
     const context = flowContextRef.current
@@ -52,10 +61,15 @@ export function useSidebarPointerGestureController(options: UseSidebarPointerGes
     context.setDragSourceGroupPlaceholder(null)
     context.clearLocalHoverInsertionState()
     context.setPinnedDropPreviewIndex(null)
+    context.clearSidebarPinnedRuntimePreview()
     context.setRendererDragGhost(null)
     context.setPinnedDropTargetActive(false)
+    context.clearSidebarBlockReorderPreview()
+    context.clearSidebarRuntimeReorderPreview()
+    context.clearSidebarDragScene()
     context.setTornOutTabId(null)
     context.setReorderingTabId(null)
+    endSidebarDragPerformanceSession('finish-drag-session')
     if (!current?.previewSessionId) {
       void context.discardTabTearOutPrime()
       return
@@ -63,25 +77,69 @@ export function useSidebarPointerGestureController(options: UseSidebarPointerGes
     await context.cancelTabTearOutPreview(current.previewSessionId)
   }, [])
 
+  const dispatchPointerMoveFrame = useCallback((frame: SidebarPointerMoveFrame) => {
+    const context = flowContextRef.current
+    if (!context) return
+    pointerMoveFrameActiveRef.current = true
+    try {
+      recordSidebarDragPerformanceCounter('visualFrames')
+      if (handleSidebarGroupPointerMove(frame, context) !== false) return
+      handleSidebarTabPointerMove(frame, context)
+    } finally {
+      pointerMoveFrameActiveRef.current = false
+    }
+  }, [])
+
+  const flushPendingPointerMoveFrame = useCallback(() => {
+    const rafId = pointerMoveFrameRafIdRef.current
+    if (rafId !== null) {
+      window.cancelAnimationFrame(rafId)
+      pointerMoveFrameRafIdRef.current = null
+    }
+    const frame = pendingPointerMoveFrameRef.current
+    pendingPointerMoveFrameRef.current = null
+    if (frame) {
+      dispatchPointerMoveFrame(frame)
+    }
+  }, [dispatchPointerMoveFrame])
+
   useEffect(() => {
     return () => {
+      const rafId = pointerMoveFrameRafIdRef.current
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId)
+        pointerMoveFrameRafIdRef.current = null
+      }
+      pendingPointerMoveFrameRef.current = null
       void finishDragSession()
     }
   }, [finishDragSession])
 
   const handleTrackedPointerMove = useCallback((event: PointerEvent) => {
-    const context = flowContextRef.current
-    if (!context) return
-    if (handleSidebarGroupPointerMove(event, context) !== false) return
-    handleSidebarTabPointerMove(event, context)
-  }, [])
+    recordSidebarDragPerformanceCounter('pointerEvents')
+    pendingPointerMoveFrameRef.current = captureSidebarPointerMoveFrame(event)
+    if (pointerMoveFrameRafIdRef.current !== null) return
+    pointerMoveFrameRafIdRef.current = window.requestAnimationFrame(() => {
+      pointerMoveFrameRafIdRef.current = null
+      const frame = pendingPointerMoveFrameRef.current
+      pendingPointerMoveFrameRef.current = null
+      if (frame) {
+        dispatchPointerMoveFrame(frame)
+      }
+    })
+  }, [dispatchPointerMoveFrame])
 
   const handleTrackedPointerEnd = useCallback((event: PointerEvent) => {
     const context = flowContextRef.current
     if (!context) return
-    if (handleSidebarGroupPointerEnd(event, context) !== false) return
+    flushPendingPointerMoveFrame()
+    if (handleSidebarGroupPointerEnd(event, context) !== false) {
+      endSidebarDragPerformanceSession('pointer-end')
+      return
+    }
     void handleSidebarTabPointerEnd(event, context)
-  }, [])
+      .finally(() => endSidebarDragPerformanceSession('pointer-end'))
+  }, [flushPendingPointerMoveFrame])
 
   useWindowPointerDragListeners({
     onPointerEnd: handleTrackedPointerEnd,

@@ -1,16 +1,16 @@
 import * as React from 'react'
-import type { BrowserState, BrowserTab } from './use-contentview-runtime'
+import type { BrowserState, BrowserTab } from './use-contentview-runtime.ts'
 import {
   EMPTY_TAB_SLOTS,
   tabSlotsFromTabIds,
   type TabSlotsState,
-} from '../lib/tab-slots'
+} from '../lib/tab-slots.ts'
 import type {
   TabManager,
   TabManagerSnapshot,
   WebContentsHandle,
   WebContentsObservedState,
-} from '../runtime/tab-manager'
+} from '../runtime/tab-manager.ts'
 
 type BrowserWebContentsHandle = WebContentsHandle & {
   readonly loadProgress?: number
@@ -30,6 +30,7 @@ type BrowserWebContentsHandle = WebContentsHandle & {
   readonly audible?: boolean
   readonly muted?: boolean
   readonly mediaCapture?: BrowserTab['mediaCapture']
+  readonly topEdgeColor?: string | null
 }
 
 const EMPTY_MEDIA_CAPTURE: BrowserTab['mediaCapture'] = {
@@ -67,6 +68,45 @@ function normalizeFavicons(
   return typeof fallback === 'string' && fallback.length > 0 ? [fallback] : []
 }
 
+function readNativeValue<T>(
+  allowRead: boolean,
+  read: () => T | undefined,
+): T | undefined {
+  if (!allowRead) return undefined
+  try {
+    return read()
+  } catch {
+    return undefined
+  }
+}
+
+function readNativeString(
+  allowRead: boolean,
+  read: () => unknown,
+  fallback = '',
+): string {
+  const value = readNativeValue(allowRead, read)
+  return typeof value === 'string' ? value : fallback
+}
+
+function readNativeNumber(
+  allowRead: boolean,
+  read: () => unknown,
+  fallback: number,
+): number {
+  const value = readNativeValue(allowRead, read)
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
+}
+
+function readNativeBoolean(
+  allowRead: boolean,
+  read: () => unknown,
+  fallback: boolean,
+): boolean {
+  const value = readNativeValue(allowRead, read)
+  return typeof value === 'boolean' ? value : fallback
+}
+
 function extensionIdFromChromeExtensionUrl(url: string | undefined): string | null {
   if (!url) return null
   try {
@@ -82,15 +122,19 @@ function extensionIdFromChromeExtensionUrl(url: string | undefined): string | nu
 function getWebContentsFavicons(
   webContents: WebContentsHandle,
   observedState: WebContentsObservedState | undefined,
+  observedUrl: string,
+  allowNativeFallback: boolean,
 ): string[] {
   const typed = webContents as BrowserWebContentsHandle
+  const nativeFavicons = readNativeValue(allowNativeFallback, () => typed.favicons)
+  const nativeFavicon = readNativeValue(allowNativeFallback, () => typed.favicon)
   const favicons = normalizeFavicons(
-    observedState?.favicons ?? typed.favicons,
-    observedState?.favicon ?? typed.favicon,
+    observedState?.favicons ?? nativeFavicons,
+    observedState?.favicon ?? nativeFavicon,
   )
   if (favicons.length > 0) return favicons
 
-  const extensionId = extensionIdFromChromeExtensionUrl(webContents.url)
+  const extensionId = extensionIdFromChromeExtensionUrl(observedUrl)
   const extensionIconUrl = extensionId
     ? window.__browserShellExtensionActionIconUrls?.get(extensionId)
     : undefined
@@ -103,25 +147,26 @@ function tabFromWebContents(
   observedState: WebContentsObservedState | undefined,
 ): BrowserTab {
   const typed = webContents as BrowserWebContentsHandle
+  const active = webContents.id === activeTabId
   const browserTabId =
     typeof observedState?.browserTabId === 'number'
       ? observedState.browserTabId
-      : typeof typed.browserTabId === 'number'
-        ? typed.browserTabId
-        : webContents.id
+      : readNativeNumber(active, () => typed.browserTabId, webContents.id)
   const browserWindowId =
     typeof observedState?.browserWindowId === 'number'
       ? observedState.browserWindowId
-      : typeof typed.browserWindowId === 'number'
-        ? typed.browserWindowId
-        : -1
+      : readNativeNumber(active, () => typed.browserWindowId, -1)
   const openerTabId =
     typeof observedState?.openerTabId === 'number'
       ? observedState.openerTabId
-      : typeof typed.openerTabId === 'number'
-        ? typed.openerTabId
-        : -1
-  const active = webContents.id === activeTabId
+      : readNativeNumber(active, () => typed.openerTabId, -1)
+  const url = observedState?.url ?? readNativeString(active, () => webContents.url)
+  const title = observedState?.title ?? readNativeString(active, () => webContents.title)
+  const loading = observedState?.loading ?? readNativeBoolean(active, () => webContents.loading, false)
+  const loadProgress =
+    typeof observedState?.loadProgress === 'number'
+      ? Number(observedState.loadProgress)
+      : readNativeNumber(active, () => typed.loadProgress, loading ? 0.1 : 1)
   return {
     tabId: webContents.id,
     openerTabId,
@@ -129,13 +174,13 @@ function tabFromWebContents(
     browserTabId,
     browserOpenerTabId: openerTabId,
     browserWindowId,
-    url: webContents.url || '',
-    title: webContents.title || '',
+    url,
+    title,
     active,
     pinned:
       typeof observedState?.pinned === 'boolean'
         ? observedState.pinned
-        : Boolean(typed.pinned),
+        : readNativeBoolean(active, () => typed.pinned, false),
     highlighted:
       typeof observedState?.highlighted === 'boolean'
         ? observedState.highlighted
@@ -143,45 +188,44 @@ function tabFromWebContents(
     groupId:
       typeof observedState?.groupId === 'number'
         ? observedState.groupId
-        : typeof typed.groupId === 'number'
-          ? typed.groupId
-          : -1,
+        : readNativeNumber(active, () => typed.groupId, -1),
     frozen:
       typeof observedState?.frozen === 'boolean'
         ? observedState.frozen
-        : Boolean(typed.frozen),
+        : readNativeBoolean(active, () => typed.frozen, false),
     discarded:
       typeof observedState?.discarded === 'boolean'
         ? observedState.discarded
-        : Boolean(typed.discarded),
+        : readNativeBoolean(active, () => typed.discarded, false),
     needsAttention:
       typeof observedState?.needsAttention === 'boolean'
         ? observedState.needsAttention
-        : Boolean(typed.needsAttention),
+        : readNativeBoolean(active, () => typed.needsAttention, false),
     autoDiscardable:
       typeof observedState?.autoDiscardable === 'boolean'
         ? observedState.autoDiscardable
-        : typed.autoDiscardable !== false,
+        : readNativeBoolean(active, () => typed.autoDiscardable, true),
     audible:
       typeof observedState?.audible === 'boolean'
         ? observedState.audible
-        : Boolean(typed.audible),
+        : readNativeBoolean(active, () => typed.audible, false),
     muted:
       typeof observedState?.muted === 'boolean'
         ? observedState.muted
-        : Boolean(typed.muted),
-    mediaCapture: normalizeMediaCapture(observedState?.mediaCapture ?? typed.mediaCapture),
-    loading: Boolean(webContents.loading),
-    loadProgress:
-      typeof typed.loadProgress === 'number'
-        ? Number(typed.loadProgress)
-        : webContents.loading
-          ? 0.1
-          : 1,
-    canGoBack: Boolean(webContents.canGoBack),
-    canGoForward: Boolean(webContents.canGoForward),
-    devToolsOpened: Boolean(typed.devToolsOpened),
-    favicons: getWebContentsFavicons(webContents, observedState),
+        : readNativeBoolean(active, () => typed.muted, false),
+    mediaCapture: normalizeMediaCapture(
+      observedState?.mediaCapture ?? readNativeValue(active, () => typed.mediaCapture),
+    ),
+    topEdgeColor:
+      observedState?.topEdgeColor !== undefined
+        ? observedState.topEdgeColor
+        : readNativeString(active, () => typed.topEdgeColor, '') || null,
+    loading: Boolean(loading),
+    loadProgress,
+    canGoBack: Boolean(observedState?.canGoBack ?? readNativeBoolean(active, () => webContents.canGoBack, false)),
+    canGoForward: Boolean(observedState?.canGoForward ?? readNativeBoolean(active, () => webContents.canGoForward, false)),
+    devToolsOpened: Boolean(observedState?.devToolsOpened ?? readNativeBoolean(active, () => typed.devToolsOpened, false)),
+    favicons: getWebContentsFavicons(webContents, observedState, url, active),
   }
 }
 
@@ -202,22 +246,14 @@ export function deriveBrowserState(
     tabFromWebContents(wc, activeTabId, snapshot.observedStates.get(wc)),
   )
   const activeTab = tabs.find((tab) => tab.active) ?? null
-  const activeWebContents = activeTab
-    ? snapshot.tabs.find((wc) => wc.id === activeTab.tabId) ?? null
-    : null
 
   return {
     ready: snapshot.tabs.length > 0,
     loading: Boolean(activeTab?.loading),
-    loadProgress:
-      typeof (activeWebContents as BrowserWebContentsHandle | null)?.loadProgress === 'number'
-        ? Number((activeWebContents as BrowserWebContentsHandle).loadProgress)
-        : activeTab?.loading
-          ? 0.1
-          : 1,
+    loadProgress: activeTab?.loadProgress ?? 1,
     canGoBack: Boolean(activeTab?.canGoBack),
     canGoForward: Boolean(activeTab?.canGoForward),
-    devToolsOpened: Boolean((activeWebContents as BrowserWebContentsHandle | null)?.devToolsOpened),
+    devToolsOpened: Boolean(activeTab?.devToolsOpened),
     currentUrl: activeTab?.url || fallback.currentUrl,
     title: activeTab?.title || fallback.title,
     tabs,

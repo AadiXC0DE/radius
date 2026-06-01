@@ -1,0 +1,491 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+
+const tabsContextSource = readFileSync(
+  new URL('../../src/renderer/features/tabs/context/tabs-context.tsx', import.meta.url),
+  'utf8',
+)
+const tabsContextRuntimeSource = readFileSync(
+  new URL('../../src/renderer/features/tabs/context/tabs-context.jsx', import.meta.url),
+  'utf8',
+)
+const globalsSource = readFileSync(
+  new URL('../../src/renderer/global.d.ts', import.meta.url),
+  'utf8',
+)
+const appSource = readFileSync(
+  new URL('../../src/renderer/app/App.tsx', import.meta.url),
+  'utf8',
+)
+const browserFrameSource = readFileSync(
+  new URL('../../src/renderer/features/shell/components/browser-frame.tsx', import.meta.url),
+  'utf8',
+)
+const browserShellFrameShellSource = readFileSync(
+  new URL('../../src/renderer/features/shell/components/browser-shell-frame-shell.tsx', import.meta.url),
+  'utf8',
+)
+const browserSplitLayoutSource = readFileSync(
+  new URL('../../src/renderer/features/shell/components/browser-split-layout.tsx', import.meta.url),
+  'utf8',
+)
+const browserSplitBranchSource = readFileSync(
+  new URL('../../src/renderer/features/shell/components/browser-split-branch.tsx', import.meta.url),
+  'utf8',
+)
+const browserCellContentSource = readFileSync(
+  new URL('../../src/renderer/features/shell/components/browser-cell-content.tsx', import.meta.url),
+  'utf8',
+)
+const browserCellTopBarSource = readFileSync(
+  new URL('../../src/renderer/features/shell/components/browser-cell-top-bar.tsx', import.meta.url),
+  'utf8',
+)
+const browserSplitCellSource = readFileSync(
+  new URL('../../src/renderer/features/shell/components/browser-split-cell.tsx', import.meta.url),
+  'utf8',
+)
+const browserTopBarSource = readFileSync(
+  new URL('../../src/renderer/features/shell/components/browser-top-bar.tsx', import.meta.url),
+  'utf8',
+)
+const addressBarSource = readFileSync(
+  new URL('../../src/renderer/features/navigation/components/address-bar.tsx', import.meta.url),
+  'utf8',
+)
+const permissionPromptsSource = readFileSync(
+  new URL('../../src/renderer/features/permissions/use-permission-prompts.ts', import.meta.url),
+  'utf8',
+)
+const browserCellActionsSource = readFileSync(
+  new URL('../../src/renderer/features/shell/hooks/use-browser-cell-actions.ts', import.meta.url),
+  'utf8',
+)
+const browserShellFrameSessionSource = readFileSync(
+  new URL('../../src/renderer/features/shell/hooks/use-browser-shell-frame-session.ts', import.meta.url),
+  'utf8',
+)
+const bookmarkStateSource = readFileSync(
+  new URL('../../src/renderer/features/bookmarks/hooks/use-bookmark-state.ts', import.meta.url),
+  'utf8',
+)
+const contentViewportSource = readFileSync(
+  new URL('../../src/renderer/features/contentview/components/content-viewport.tsx', import.meta.url),
+  'utf8',
+)
+const contentviewRuntimeSource = readFileSync(
+  new URL('../../src/renderer/features/tabs/hooks/use-contentview-runtime.ts', import.meta.url),
+  'utf8',
+)
+const tabsBarSource = readFileSync(
+  new URL('../../src/renderer/features/tabs/components/tabs-bar.tsx', import.meta.url),
+  'utf8',
+)
+const tabHoverCardActionsSource = readFileSync(
+  new URL('../../src/renderer/features/tabs/hooks/use-tab-hover-card-actions.ts', import.meta.url),
+  'utf8',
+)
+const tabFinderTargetStateSource = readFileSync(
+  new URL('../../src/renderer/features/tabs/hooks/use-tab-finder-target-state.ts', import.meta.url),
+  'utf8',
+)
+const chatHostSource = readFileSync(
+  new URL('../../src/renderer/features/chat/host/browser-shell-chat-host.tsx', import.meta.url),
+  'utf8',
+)
+const chatPanelContextSource = readFileSync(
+  new URL('../../src/renderer/features/chat/context/chat-panel-context.tsx', import.meta.url),
+  'utf8',
+)
+const horizontalLayoutStateSource = readFileSync(
+  new URL('../../src/renderer/features/tabs/hooks/use-horizontal-layout-state.ts', import.meta.url),
+  'utf8',
+)
+const horizontalDragGeometrySource = readFileSync(
+  new URL('../../src/renderer/features/tabs/hooks/use-horizontal-drag-geometry.ts', import.meta.url),
+  'utf8',
+)
+const horizontalTabSlotEntriesSource = readFileSync(
+  new URL('../../src/renderer/features/tabs/lib/horizontal-tab-slot-entries.ts', import.meta.url),
+  'utf8',
+)
+const benchmarkSource = readFileSync(
+  new URL('../../scripts/sol-multitab-benchmark.mjs', import.meta.url),
+  'utf8',
+)
+const electronContentViewElementSource = readFileSync(
+  new URL('../../../electron-dev/src/electron/lib/renderer/content-view/content-view-element.ts', import.meta.url),
+  'utf8',
+)
+const webContentsHolderSource = readFileSync(
+  new URL('../../../electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc', import.meta.url),
+  'utf8',
+)
+const viewportSource = readFileSync(
+  new URL('../../../electron-dev/src/electron/shell/browser/api/electron_api_viewport.cc', import.meta.url),
+  'utf8',
+)
+
+test('Sol multitab benchmark bridge is gated behind the test bridge flag', () => {
+  assert.match(tabsContextSource, /window\.browserShell\.isTestBridgeEnabled/)
+  assert.match(tabsContextSource, /window\.__browserShellBenchmark = bridge/)
+  assert.match(tabsContextSource, /delete window\.__browserShellBenchmark/)
+  assert.match(tabsContextSource, /openTabSet/)
+  assert.match(tabsContextSource, /focusTab/)
+  assert.match(tabsContextSource, /splitActiveWithTabs/)
+  assert.match(tabsContextSource, /focusSplitCell/)
+  assert.match(tabsContextSource, /benchmarkActiveSplitLeaves/)
+  assert.match(tabsContextSource, /flattenLeaves/)
+  assert.match(tabsContextSource, /clearDiagnostics/)
+  assert.match(tabsContextSource, /diagnostics/)
+  assert.match(tabsContextRuntimeSource, /window\.browserShell\.isTestBridgeEnabled/)
+  assert.match(tabsContextRuntimeSource, /window\.__browserShellBenchmark = bridge/)
+  assert.match(tabsContextRuntimeSource, /delete window\.__browserShellBenchmark/)
+})
+
+test('Sol multitab benchmark bridge has a typed global contract', () => {
+  assert.match(globalsSource, /interface BrowserShellBenchmarkBridge/)
+  assert.match(globalsSource, /openTabSet/)
+  assert.match(globalsSource, /BrowserShellBenchmarkSplitLeafSnapshot/)
+  assert.match(globalsSource, /BrowserShellBenchmarkSplitResponse/)
+  assert.match(globalsSource, /splitActiveWithTabs/)
+  assert.match(globalsSource, /focusSplitCell/)
+  assert.match(globalsSource, /BrowserShellBenchmarkDiagnosticEvent/)
+  assert.match(globalsSource, /clearDiagnostics/)
+  assert.match(globalsSource, /diagnostics/)
+  assert.match(globalsSource, /interface Window/)
+  assert.match(globalsSource, /__browserShellBenchmark\?: BrowserShellBenchmarkBridge/)
+  assert.match(globalsSource, /__browserShellBenchmarkDiagnostics\?: BrowserShellBenchmarkDiagnosticsStore/)
+})
+
+test('active tab switching batches renderer-shell state updates', () => {
+  assert.match(contentviewRuntimeSource, /unstable_batchedUpdates/)
+  assert.match(contentviewRuntimeSource, /switchTab\.setActiveTabId/)
+  assert.match(contentviewRuntimeSource, /switchTab\.noopActive/)
+  assert.match(contentviewRuntimeSource, /switchTab\.setTabSlots\.reducer/)
+  assert.doesNotMatch(contentviewRuntimeSource, /switchTab\.setBrowserActiveSummary\.reducer/)
+  assert.doesNotMatch(contentviewRuntimeSource, /setBrowserActiveSummaryForSwitch/)
+  assert.match(contentviewRuntimeSource, /ACTIVE_SWITCH_SYNC_QUIET_MS/)
+  assert.match(contentviewRuntimeSource, /activeWebContents\.observeState\.browserUpdate\.reducer/)
+  assert.match(contentviewRuntimeSource, /activeWebContents\.observeState\.browserUpdate\.changed/)
+  assert.match(contentviewRuntimeSource, /activeWebContents\.observeState\.browserUpdate\.summaryDeferred/)
+  assert.match(contentviewRuntimeSource, /quietWindow && summaryChanged && !tabChanged/)
+  assert.match(contentviewRuntimeSource, /prev\.tabs\.slice\(\)/)
+  assert.match(contentviewRuntimeSource, /ACTIVE_SWITCH_NATIVE_HIGHLIGHT_QUIET_MS/)
+  assert.match(contentviewRuntimeSource, /syncTabs\.syncNativeHighlightedTab\.skipped/)
+  assert.match(contentviewRuntimeSource, /schedulePostInteractionNativeHighlightSync/)
+  assert.match(contentviewRuntimeSource, /nativeHighlight\.idleSync/)
+  assert.doesNotMatch(contentviewRuntimeSource, /syncTabsRef\.current\(\{\}, undefined, \{ reason, syncNativeHighlight: true \}\)/)
+  assert.match(contentviewRuntimeSource, /syncNativeHighlight: false/)
+  assert.match(tabsContextSource, /activeTab\?\.url \?\? runtime\.browser\.currentUrl/)
+  assert.match(benchmarkSource, /--split-active-with-background-count/)
+  assert.match(benchmarkSource, /runHostSplitFocusBenchmark/)
+  assert.match(benchmarkSource, /splitFocusP95/)
+  assert.match(benchmarkSource, /runObservedTypingBenchmark/)
+  assert.match(benchmarkSource, /hostTypingFrameP95/)
+  assert.match(benchmarkSource, /hostTyping/)
+  assert.match(benchmarkSource, /--trace-typing/)
+  assert.match(benchmarkSource, /guestTypingTraceSummary/)
+  assert.match(benchmarkSource, /buildGuestTraceAttribution/)
+  assert.match(benchmarkSource, /guestTypingAttribution/)
+  assert.match(benchmarkSource, /third-party-ad-analytics/)
+  assert.match(benchmarkSource, /thirdPartyResourceCount/)
+  assert.match(benchmarkSource, /thirdPartyAdishResourceCount/)
+  assert.match(benchmarkSource, /resourceHostSummary/)
+  assert.match(benchmarkSource, /resourceTypeSummary/)
+  assert.match(benchmarkSource, /iframeDetails/)
+  assert.match(benchmarkSource, /resource-host:/)
+  assert.match(benchmarkSource, /resource-type:/)
+  assert.match(benchmarkSource, /createPhaseTimeline/)
+  assert.match(benchmarkSource, /withPhase/)
+  assert.match(benchmarkSource, /summarizeStderrEvents/)
+  assert.match(benchmarkSource, /stderrPhaseSummary/)
+  assert.match(benchmarkSource, /stderr-phase:/)
+  assert.match(benchmarkSource, /surface-frame-sink:/)
+  assert.match(benchmarkSource, /surfaceMatchForFrameSink/)
+  assert.match(benchmarkSource, /classifySurfaceChurnSource/)
+  assert.match(benchmarkSource, /surfaceBySource/)
+  assert.match(benchmarkSource, /surface-source:/)
+  assert.match(benchmarkSource, /surfaceSourceTop=/)
+  assert.match(benchmarkSource, /compareModePairs/)
+  assert.match(benchmarkSource, /mode-compare iteration=/)
+  assert.match(benchmarkSource, /typingBeginMainFrameP95Ms/)
+  assert.match(benchmarkSource, /typingPaintP95Ms/)
+  assert.match(benchmarkSource, /typingAdAnalyticsTotalMs/)
+  assert.match(benchmarkSource, /beginMainFrameP95=/)
+  assert.match(benchmarkSource, /SOL_MULTITAB_BENCHMARK_COMPARISON/)
+  assert.match(benchmarkSource, /surface-match:/)
+  assert.match(benchmarkSource, /recent-owner:/)
+  assert.match(benchmarkSource, /ownerAgeMs=/)
+  assert.match(benchmarkSource, /visibleUnfocused/)
+  assert.match(benchmarkSource, /backgroundPageVisibleUnfocused/)
+  assert.match(benchmarkSource, /focused=/)
+  assert.match(benchmarkSource, /visibleUnfocusedPriorityCounts/)
+  assert.match(benchmarkSource, /vuPriority=/)
+  assert.match(benchmarkSource, /nativeVuPriority/)
+  assert.match(benchmarkSource, /nativeVuBudget/)
+  assert.match(benchmarkSource, /visibleUnfocusedPriorityBudgetStateCounts/)
+  assert.match(benchmarkSource, /processPriority/)
+  assert.match(benchmarkSource, /mediaAudible=/)
+  assert.match(benchmarkSource, /collectVisiblePageDiagnostics/)
+  assert.match(benchmarkSource, /pageTimeoutMs/)
+  assert.match(benchmarkSource, /collect\.visiblePagesBeforeTyping/)
+  assert.match(benchmarkSource, /visible-page-/)
+  assert.match(benchmarkSource, /collect\.lifecycleBeforeTyping/)
+  assert.match(benchmarkSource, /collect\.lifecycleAfterSplitFocus/)
+  assert.match(benchmarkSource, /afterSplitFocus/)
+  assert.match(benchmarkSource, /phaseName\.startsWith\('collect\.lifecycleBeforeTyping'\)/)
+  assert.match(benchmarkSource, /beforeTyping/)
+  assert.match(tabsContextSource, /getBrowserSurfaceDiagnostics/)
+  assert.match(tabsContextSource, /collectPageDiagnostics/)
+  assert.match(globalsSource, /BrowserShellBenchmarkSurfaceDiagnostics/)
+  assert.match(globalsSource, /BrowserShellBenchmarkRenderProcessDiagnostics/)
+  assert.match(globalsSource, /BrowserShellBenchmarkSurfaceMediaDiagnostics/)
+  assert.match(globalsSource, /visibleUnfocusedPriorityBudgetState/)
+  assert.match(globalsSource, /visibleUnfocusedPriorityBudgetEnabled/)
+  assert.match(globalsSource, /BrowserShellBenchmarkPageDiagnosticsResult/)
+  assert.match(globalsSource, /BrowserShellBenchmarkSurfaceOwnerDiagnostics/)
+  assert.match(benchmarkSource, /traceLongestEventSource/)
+  assert.match(benchmarkSource, /longestBreakdown/)
+  assert.match(benchmarkSource, /typingTraceLong50/)
+  assert.match(benchmarkSource, /typingTraceAdMs/)
+  assert.match(benchmarkSource, /collectProcessPressure/)
+  assert.match(benchmarkSource, /processPressure/)
+  assert.match(benchmarkSource, /rendererCpu/)
+  assert.match(tabsContextSource, /lifecycleSnapshot/)
+  assert.match(tabsContextSource, /setBackgroundTabsFrozen/)
+  assert.match(benchmarkSource, /collectNativeLifecycleSnapshot/)
+  assert.match(benchmarkSource, /--freeze-background-tabs/)
+  assert.match(benchmarkSource, /nativeLifecycle/)
+  assert.match(benchmarkSource, /nativeFreeze/)
+  assert.match(benchmarkSource, /backgroundPageVisible/)
+  assert.match(benchmarkSource, /native-lifecycle-/)
+  assert.match(benchmarkSource, /diagnostics = await runInPageSwitchLoop\(hostClient, sequence, args\)/)
+})
+
+test('tab strip switch renders preserve unchanged slot entries', () => {
+  assert.match(horizontalTabSlotEntriesSource, /previousEntries/)
+  assert.match(horizontalTabSlotEntriesSource, /maybeReuseHorizontalTabSlotEntry/)
+  assert.match(horizontalLayoutStateSource, /buildHorizontalTabSlotEntries\(tabs, tabSlots, previous\?\.entries\)/)
+  assert.match(tabsBarSource, /function useTabsBarRenderCauseDiagnostics/)
+  assert.match(tabsBarSource, /tabsBar\.render\.cause\.\$\{key\}/)
+  assert.match(tabsBarSource, /tabsBar\.render\.cause\.noTrackedInput/)
+  assert.match(tabsBarSource, /export const TabsBar = memo\(function TabsBar/)
+  assert.match(tabsBarSource, /useTabFinderTargetStateGetter\(\)/)
+  assert.doesNotMatch(tabsBarSource, /useTabFinderTargetState\(\)/)
+  assert.match(tabFinderTargetStateSource, /useTabFinderTargetStateGetter/)
+  assert.match(chatHostSource, /getFinderTargetState: \(\) =>/)
+  assert.match(tabsContextSource, /type TabsBarContextActionProps = Omit/)
+  assert.match(tabsContextSource, /tabsBarActionRef/)
+  assert.match(tabsContextSource, /useMemo<TabsBarContextActionProps>/)
+  assert.match(tabsContextSource, /currentActions\(\)\.removeTab/)
+  assert.match(tabsContextSource, /function tabSlotViewsHaveSameTabsBarStructure/)
+  assert.match(tabsContextSource, /function useStableTabsBarTabSlots/)
+  assert.match(tabsContextSource, /const tabsBarTabSlots = useStableTabsBarTabSlots\(runtime\.tabSlots\)/)
+  assert.match(tabsContextSource, /tabSlots: tabsBarTabSlots/)
+  assert.match(
+    tabsContextSource,
+    /const tabsFrameContextValue = useMemo<TabsFrameContextProps>\(\(\) => \(\{[\s\S]*?tabSlots: runtime\.tabSlots/,
+  )
+  assert.match(tabsContextSource, /\.\.\.tabsBarActions/)
+  assert.match(tabsBarSource, /allTabSlotEntriesRef/)
+  assert.match(tabsBarSource, /tabSlotEntriesRef/)
+  assert.match(tabsBarSource, /type HorizontalTabItemElementCacheEntry/)
+  assert.match(tabsBarSource, /horizontalTabItemElementCacheRef/)
+  assert.match(tabsBarSource, /const liveTabIds = new Set<number>\(\)/)
+  assert.match(tabsBarSource, /horizontalTabItemElementCacheRef\.current\.delete\(tabId\)/)
+  assert.match(tabsBarSource, /tabsBar\.tabItemElementCache\.hit/)
+  assert.match(tabsBarSource, /tabsBar\.tabItemElementCache\.miss/)
+  assert.match(tabsBarSource, /function firstHorizontalTabItemCacheMissReason/)
+  assert.match(tabsBarSource, /tabsBar\.tabItemElementCache\.miss\.\$\{missReason\}/)
+  assert.match(tabsBarSource, /tabsBar\.horizontalTabItem\.render/)
+  assert.match(tabsBarSource, /cached\.activeLeafId === activeLeafId/)
+  assert.match(tabsBarSource, /cached\.splitChildSignature === splitChildSignature/)
+  assert.doesNotMatch(tabsBarSource, /cached\.tabById === tabById/)
+  assert.match(tabsBarSource, /const contextMenuStateRef = useRef/)
+  assert.match(tabsBarSource, /contextMenuStateRef\.current =/)
+  assert.match(tabsBarSource, /const handleShowTabContextMenu = useCallback\(async/)
+  assert.match(tabsBarSource, /const state = contextMenuStateRef\.current/)
+  assert.match(tabsBarSource, /return cached\.node/)
+  assert.match(tabsBarSource, /splitChildTabSignature/)
+  assert.match(horizontalDragGeometrySource, /const horizontalTabItemsRef = useRef\(horizontalTabItems\)/)
+  assert.match(horizontalDragGeometrySource, /horizontalTabItemsRef\.current = horizontalTabItems/)
+  assert.match(horizontalDragGeometrySource, /for \(const item of horizontalTabItemsRef\.current\)/)
+  assert.doesNotMatch(horizontalDragGeometrySource, /refreshPreparedHorizontalGeometry = useCallback\(\(\)[\s\S]*?\}, \[horizontalTabItems\]\)/)
+  assert.match(tabsContextSource, /getWebContentsById: runtime\.getWebContentsById/)
+  assert.match(tabHoverCardActionsSource, /useTabsBar\(\)/)
+  assert.match(tabHoverCardActionsSource, /useChatHostActions\(\)/)
+  assert.match(tabHoverCardActionsSource, /latestActionsRef/)
+  assert.match(tabHoverCardActionsSource, /latestActionsRef\.current\.getWebContentsById/)
+  assert.doesNotMatch(tabHoverCardActionsSource, /useTabs\(\)/)
+})
+
+test('instant tab preview hides from native retained-frame events without React hide commits', () => {
+  assert.match(contentViewportSource, /onNativeRetainedPreviewHidden/)
+  assert.match(contentViewportSource, /contentViewport\.nativeRetainedPreview\.hidden/)
+  assert.match(contentViewportSource, /freshFrameSource/)
+  assert.match(contentViewportSource, /bindToFreshFrameMs/)
+  assert.match(contentViewportSource, /bindToFreshFrameActivationMs/)
+  assert.match(contentViewportSource, /freshFrameObserverLagMs/)
+  assert.match(contentViewportSource, /holderBoundToFreshFrameMs/)
+  assert.match(contentViewportSource, /localSurfaceIdChangeCountSinceBound/)
+  assert.match(contentViewportSource, /nativeVisualPropertiesSyncMs/)
+  assert.match(contentViewportSource, /nativeViewportRectSyncCountSinceLastBind/)
+  assert.match(contentViewportSource, /nativeDuplicateViewportRectSyncCountSinceLastBind/)
+  assert.match(contentViewportSource, /nativeViewportRectAgeMs/)
+  assert.match(contentViewportSource, /holderRecentTabWarm/)
+  assert.match(contentViewportSource, /holderRecentTabWarmStartCount/)
+  assert.match(contentViewportSource, /holderRecentTabWarmEvictedCount/)
+  assert.match(contentViewportSource, /holderRecentTabWarmPolicyLimit/)
+  assert.match(contentViewportSource, /contentViewport\.bindWebContents\.diagnosticAck/)
+  assert.doesNotMatch(contentViewportSource, /contentViewport\.bindWebContents\.roundTrip/)
+  assert.match(benchmarkSource, /warmEvictedMax/)
+  assert.match(benchmarkSource, /warmPolicyLimitMax/)
+  assert.match(benchmarkSource, /nativeDiagAckP95/)
+  assert.match(browserCellContentSource, /handleNativeRetainedPreviewHidden/)
+  assert.match(browserCellContentSource, /previewImageRef/)
+  assert.match(browserCellContentSource, /fallback-after-bind/)
+  assert.match(browserCellContentSource, /previewHiddenRef\.current = false/)
+  assert.doesNotMatch(browserCellContentSource, /<ContentViewportPane\s+key=\{webContents\.id\}/)
+  assert.doesNotMatch(browserCellContentSource, /<ContentViewport\s+key=\{webContents\.id\}/)
+  assert.doesNotMatch(browserCellContentSource, /setPreviewSrc\(null\)/)
+})
+
+test('retained preview PNG cache work stays off the switch-time UI thread', () => {
+  assert.match(webContentsHolderSource, /BitmapToPngBytes/)
+  assert.match(webContentsHolderSource, /base::ThreadPool::PostTaskAndReplyWithResult/)
+  assert.match(webContentsHolderSource, /base::TaskPriority::BEST_EFFORT/)
+  assert.match(webContentsHolderSource, /last_frame_preview_capture_sequence_/)
+})
+
+test('native viewport geometry diagnostics catch duplicate and stale rect sync', () => {
+  assert.doesNotMatch(
+    electronContentViewElementSource,
+    /const bindResult = viewport\.bind\(wc\.id\);\s*if \(typeof syncRect === 'function'\) {\s*syncRect\(\);/s,
+  )
+  assert.match(
+    electronContentViewElementSource,
+    /if \(\(this as any\)\.__viewportHasSyncedRect !== true\) {\s*const syncRect = \(this as any\)\.__viewportSyncRect;\s*if \(typeof syncRect === 'function'\) {\s*syncRect\(\);/s,
+  )
+  assert.match(electronContentViewElementSource, /__viewportHasSyncedRect/)
+  assert.match(electronContentViewElementSource, /__viewportLastElementRect/)
+  assert.match(electronContentViewElementSource, /__viewportLastCornerRadii/)
+  assert.match(electronContentViewElementSource, /__viewportLastElementVisible/)
+  assert.match(electronContentViewElementSource, /__viewportRequestedVisible/)
+  assert.match(electronContentViewElementSource, /if \(\(this as any\)\.__viewportHasSyncedRect !== true\)/)
+  assert.match(electronContentViewElementSource, /viewport\.setVisible\(elementVisible\)/)
+  assert.match(electronContentViewElementSource, /__viewportLastElementVisible !== false/)
+  assert.match(viewportSource, /duplicate_viewport_rect_sync_count_/)
+  assert.match(viewportSource, /viewport_visibility_sync_count_/)
+  assert.match(viewportSource, /duplicate_viewport_visibility_sync_count_/)
+  assert.match(viewportSource, /viewport_rect_sync_count_since_last_bind/)
+  assert.match(viewportSource, /viewport_visibility_sync_count_since_last_bind/)
+  assert.match(viewportSource, /last_element_viewport_rect_sync_at_/)
+  assert.match(viewportSource, /last_element_viewport_rect_change_at_/)
+  assert.match(viewportSource, /bounds == \*last_element_viewport_rect_/)
+  assert.match(viewportSource, /fresh_frame_observer_lag_ms_/)
+  assert.match(viewportSource, /holder_bound_to_fresh_frame_ms_/)
+  assert.match(viewportSource, /StartRecentTabWarmHold/)
+  assert.match(viewportSource, /holder_recent_tab_warm/)
+  assert.match(viewportSource, /holder_was_already_content_visible/)
+  assert.match(viewportSource, /ShowHolderForViewport\(wc, holder_was_already_content_visible\)/)
+  assert.match(viewportSource, /if \(element_visible_ == visible\) {\s*\n\s*\+\+duplicate_viewport_visibility_sync_count_;\s*\n\s*return;\s*\n\s*}/)
+  assert.match(viewportSource, /holder_recent_tab_warm_start_count/)
+  assert.match(viewportSource, /holder_recent_tab_warm_evicted_count/)
+  assert.match(contentViewportSource, /holderWasAlreadyContentVisible/)
+  assert.match(contentViewportSource, /nativeViewportVisibilitySyncCountSinceLastBind/)
+  assert.match(contentViewportSource, /nativeDuplicateViewportVisibilitySyncCountSinceLastBind/)
+  assert.match(benchmarkSource, /warmContentVisible/)
+  assert.match(benchmarkSource, /visibleSync=/)
+  assert.match(benchmarkSource, /dupVisibleSync=/)
+  assert.match(webContentsHolderSource, /kMaxRecentTabWarmHolders = 16/)
+  assert.match(webContentsHolderSource, /EndRecentTabWarmHold/)
+  assert.match(webContentsHolderSource, /RecentTabWarmHoldEndReason::kPolicyEvict/)
+  assert.match(webContentsHolderSource, /kRecentTabWarmHoldDuration =\s*\n\s*base::Seconds\(10\)/)
+  assert.match(webContentsHolderSource, /kBackgroundTabFreezeDelay =\s*\n\s*base::Seconds\(1\)/)
+  assert.match(webContentsHolderSource, /kBackgroundTabSwitchQuietDelay =\s*\n\s*base::Milliseconds\(750\)/)
+  assert.match(webContentsHolderSource, /kBackgroundTabFreezeJitterStep =\s*\n\s*base::Milliseconds\(150\)/)
+  assert.match(webContentsHolderSource, /kBackgroundTabFreezeJitterBuckets = 8/)
+  assert.match(webContentsHolderSource, /ScheduleBackgroundFreeze/)
+  assert.match(webContentsHolderSource, /CancelBackgroundFreeze/)
+  assert.match(webContentsHolderSource, /MaybeFreezeForBackgroundPolicy/)
+  assert.match(webContentsHolderSource, /CanScheduleBackgroundFreeze/)
+  assert.match(webContentsHolderSource, /CanFreezeForBackgroundPolicy/)
+  assert.match(webContentsHolderSource, /LastContentViewBindTime\(\) = base::TimeTicks::Now\(\)/)
+  assert.match(webContentsHolderSource, /wc_id_ % kBackgroundTabFreezeJitterBuckets/)
+  assert.match(webContentsHolderSource, /base::TimeTicks::Now\(\) - last_bind_time <\s*\n\s*kBackgroundTabSwitchQuietDelay/)
+  assert.match(webContentsHolderSource, /web_contents_->IsLoading\(\) && !recent_tab_warm_/)
+  assert.match(webContentsHolderSource, /!auto_discardable_ \|\| pinned_ \|\| needs_attention_/)
+  assert.match(webContentsHolderSource, /IsCurrentlyAudible\(\) \|\| IsDevToolsOpened\(\) \|\| DebuggerIsAttached\(\)/)
+  assert.match(webContentsHolderSource, /HasActiveMediaCapture/)
+  assert.match(webContentsHolderSource, /if \(frozen_ && viewport && viewport->element_visible\(\)\)\s*\n\s*SetFrozen\(false\)/)
+  assert.match(webContentsHolderSource, /if \(visible\) {\s*\n\s*CancelBackgroundFreeze\(\);\s*\n\s*if \(frozen_\)\s*\n\s*SetFrozen\(false\)/)
+})
+
+test('browser frame top bar keeps stable inputs during switch follow-up renders', () => {
+  assert.match(tabsContextSource, /type TabsFrameActionContextProps = Pick/)
+  assert.match(tabsContextSource, /const TabsFrameActionContext = createContext/)
+  assert.match(tabsContextSource, /const TabsFrameContext = createContext/)
+  assert.match(tabsContextSource, /tabsFrameActionRef/)
+  assert.match(tabsContextSource, /useMemo<TabsFrameActionContextProps>/)
+  assert.match(tabsContextSource, /currentActions\(\)\.openChatPanelForActiveTab/)
+  assert.match(tabsContextSource, /export function useTabsFrame\(\)/)
+  assert.match(tabsContextSource, /export function useTabsFrameActions\(\)/)
+  assert.match(browserShellFrameSessionSource, /useTabsFrame\(\)/)
+  assert.doesNotMatch(browserShellFrameSessionSource, /useTabs\(\)/)
+  assert.match(chatHostSource, /interface ChatHostPanelStateSnapshot/)
+  assert.match(chatHostSource, /const ChatHostPanelStateContext = React\.createContext/)
+  assert.match(chatHostSource, /const panelStateSnapshot = React\.useMemo<ChatHostPanelStateSnapshot>/)
+  assert.match(chatHostSource, /export function useChatHostPanelState\(\)/)
+  assert.match(chatPanelContextSource, /useChatHostPanelState/)
+  assert.match(chatPanelContextSource, /export function useChatPanelSurfaceState\(\)/)
+  assert.match(appSource, /useChatPanelSurfaceState\(\)/)
+  assert.match(browserShellFrameSessionSource, /useChatPanelSurfaceState\(\)/)
+  assert.doesNotMatch(browserShellFrameSessionSource, /useChatPanel\(\)/)
+  assert.match(appSource, /const handleToggleSidebar = useCallback\(\(\) =>/)
+  assert.match(appSource, /onToggleSidebar=\{handleToggleSidebar\}/)
+  assert.match(browserFrameSource, /const BrowserFrame = React\.memo\(function BrowserFrame/)
+  assert.match(browserShellFrameShellSource, /export const BrowserShellFrameShell = React\.memo\(function BrowserShellFrameShell/)
+  assert.match(browserSplitLayoutSource, /export const BrowserSplitLayout = React\.memo\(function BrowserSplitLayout/)
+  assert.match(browserSplitBranchSource, /export const BrowserSplitBranch = React\.memo\(function BrowserSplitBranch/)
+  assert.match(browserSplitCellSource, /export const BrowserSplitCell = React\.memo\(function BrowserSplitCell/)
+  assert.match(browserCellActionsSource, /useTabsFrameActions\(\)/)
+  assert.doesNotMatch(browserCellActionsSource, /useTabs\(\)/)
+  assert.match(browserCellActionsSource, /latestActionStateRef/)
+  assert.match(browserCellActionsSource, /frameActions\.loadAddress/)
+  assert.match(browserCellActionsSource, /latestActionStateRef\.current\.tabId/)
+  assert.doesNotMatch(browserCellActionsSource, /const cellOpts = React\.useMemo/)
+  assert.match(browserSplitCellSource, /latestLeafIdRef/)
+  assert.match(browserSplitCellSource, /focusCellRef\.current\(latestLeafIdRef\.current\)/)
+  assert.match(browserSplitCellSource, /closeCellRef\.current\(latestLeafIdRef\.current\)/)
+  assert.match(browserSplitCellSource, /\[bindFrameContentView, leaf\.id\]/)
+  assert.match(browserCellTopBarSource, /const MemoizedBrowserTopBar = React\.memo\(BrowserTopBar\)/)
+  assert.match(browserCellTopBarSource, /function useStableTopBarTabs/)
+  assert.match(browserCellTopBarSource, /tabChromeMenuSignature/)
+  assert.match(browserCellTopBarSource, /topBarTabsRef/)
+  assert.match(browserCellTopBarSource, /const getTopBarTabs = React\.useCallback/)
+  assert.match(browserCellTopBarSource, /getTabs=\{getTopBarTabs\}/)
+  assert.match(browserCellTopBarSource, /function useBrowserCellTopBarRenderCauseDiagnostics/)
+  assert.match(browserCellTopBarSource, /browserCellTopBar\.render\.cause\.\$\{key\}/)
+  assert.match(browserCellTopBarSource, /browserCellTopBar\.render\.cause\.noTrackedInput/)
+  assert.match(browserCellTopBarSource, /const pageThemeColor =/)
+  assert.doesNotMatch(browserCellTopBarSource, /cell\.webContents\.observeState/)
+  assert.match(browserTopBarSource, /BrowserFrameBenchmarkProfiler id="AddressBar"/)
+  assert.match(browserTopBarSource, /BrowserFrameBenchmarkProfiler id="ExtensionActionToolbar"/)
+  assert.match(browserTopBarSource, /BrowserFrameBenchmarkProfiler id="BookmarksBar"/)
+  assert.match(browserTopBarSource, /const reloadAddressBar = React\.useCallback/)
+  assert.match(addressBarSource, /function useAddressBarRenderCauseDiagnostics/)
+  assert.match(addressBarSource, /getTabs\?: \(\) => readonly BrowserTab\[\]/)
+  assert.match(addressBarSource, /const readTabs = useCallback/)
+  assert.match(addressBarSource, /const currentTabs = readTabs\(\)/)
+  assert.match(addressBarSource, /findOpenTabSuggestionTarget\(selectedSuggestion, readTabs\(\), activeTabId\)/)
+  assert.match(addressBarSource, /addressBar\.render\.cause\.\$\{key\}/)
+  assert.match(addressBarSource, /export default React\.memo\(AddressBar\)/)
+  assert.match(permissionPromptsSource, /const cvRef = React\.useRef/)
+  assert.match(permissionPromptsSource, /const pendingRef = React\.useRef/)
+  assert.match(permissionPromptsSource, /const pendingPrompt = pendingRef\.current/)
+  assert.match(permissionPromptsSource, /const promptHost = cvRef\.current/)
+  assert.match(permissionPromptsSource, /\}, \[finishPrompt\]\)/)
+  assert.match(bookmarkStateSource, /return React\.useMemo\(/)
+})

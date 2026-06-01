@@ -4,8 +4,8 @@ import { getProfileRegistry, type ProfileRegistry } from '@main/features/profile
 
 import { downloadService } from './download-service'
 
-export function registerDownloadsForSession(ses: Electron.Session): void {
-  downloadService.installSession(ses)
+export function registerDownloadsForSession(ses: Electron.Session, scopeId: string): void {
+  downloadService.installSession(ses, scopeId)
 }
 
 export async function registerDownloadsForAllProfiles(
@@ -16,6 +16,6 @@ export async function registerDownloadsForAllProfiles(
   }
 
   for (const profile of registry.listProfiles()) {
-    registerDownloadsForSession(session.fromPartition(profile.partition))
+    registerDownloadsForSession(session.fromPartition(profile.partition), profile.partition)
   }
 }

@@ -196,6 +196,7 @@ export function ChatInput({
   const [hideConsoleLogs, setHideConsoleLogs] = React.useState(false)
   const [hideScreenshot, setHideScreenshot] = React.useState(false)
   const [hideAgentText, setHideAgentText] = React.useState(false)
+  const [compactRuntimeControls, setCompactRuntimeControls] = React.useState(false)
 
   React.useEffect(() => {
     if (!providerFeature) return
@@ -240,7 +241,8 @@ export function ChatInput({
       setHideElementPicker(width < 260)
       setHideConsoleLogs(width < 220)
       setHideScreenshot(width < 180)
-      setHideAgentText(width < 100)
+      setHideAgentText(width < 330)
+      setCompactRuntimeControls(width < 330)
     }
 
     compute()
@@ -699,6 +701,7 @@ export function ChatInput({
                       options={permissionFeature.options}
                       disabled={disabled || permissionFeature.disabled}
                       hideText={permissionFeature.hideText ?? hideAgentText}
+                      hideChevron={permissionFeature.hideText ?? hideAgentText}
                       shortText={permissionFeature.shortText ?? shortProviderText}
                       openDirection={permissionFeature.openDirection}
                       isActive={permissionFeature.isActive}
@@ -777,6 +780,7 @@ export function ChatInput({
                       openDirection={modelFeature.openDirection}
                       onActivate={modelFeature.onActivate}
                       enableShortcut={modelFeature.enableShortcut ?? isEditorFocused}
+                      compact={compactRuntimeControls}
                       onChange={handleModelChange}
                       onModelSelected={() => editorRef.current?.commands.focus()}
                     />

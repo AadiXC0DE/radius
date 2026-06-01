@@ -249,11 +249,16 @@ export function useBookmarkState(
     [refreshBookmarkId],
   )
 
-  return {
-    bookmarkable,
-    isBookmarked: bookmarkable && bookmarkId !== null,
-    openPopover,
-  }
+  const isBookmarked = bookmarkable && bookmarkId !== null
+
+  return React.useMemo(
+    () => ({
+      bookmarkable,
+      isBookmarked,
+      openPopover,
+    }),
+    [bookmarkable, isBookmarked, openPopover],
+  )
 }
 
 async function collectFolderEntries(

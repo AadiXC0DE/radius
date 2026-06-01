@@ -59,15 +59,14 @@ export async function ensureTabPreviewSource(
   wc: PreviewCapableWebContents | null | undefined,
   tab: Pick<BrowserTab, 'favicons' | 'tabId' | 'title' | 'url'>,
 ): Promise<TabPreviewSource | null> {
-  const getPreview = wc?.getPreview
-  if (!getPreview || !tab.tabId) return null
+  if (!wc?.getPreview || !tab.tabId) return null
 
   const existing = inflight.get(tab.tabId)
   if (existing) return existing
 
   const task = (async () => {
     try {
-      const result = await getPreview({
+      const result = await wc.getPreview({
         includeThumbnail: true,
         includePreview: true,
         previewSize: { width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT },

@@ -48,7 +48,7 @@ test('browser-shell chat wires Codex intelligence and speed settings into the co
   assert.match(source, /PI_CODEX_SPEED_OPTIONS/)
   assert.match(source, /intelligence: intelligenceFeature/)
   assert.match(source, /speed: speedFeature/)
-  assert.match(source, /contextUsage: contextUsageFeature/)
+  assert.match(source, /contextUsage: false/)
   assert.match(source, /intelligence=\{controller\.intelligence\}/)
   assert.match(source, /speed=\{controller\.speed\}/)
   assert.match(source, /contextUsage=\{controller\.contextUsage\}/)

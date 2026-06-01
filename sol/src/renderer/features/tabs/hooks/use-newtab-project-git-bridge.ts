@@ -1,6 +1,6 @@
 import * as React from 'react'
 
-import { NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH } from '@shared/internal-pages/contracts/newtab'
+import { NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH } from '@shared/internal-pages/contracts/chat'
 import type { ProjectGitRequestKind, ProjectGitStatusResponse } from '@shared/project-git/contracts'
 import { postProjectBranchesToNewtabPage } from '@renderer/features/tabs/internal-pages/newtab-host-bridge'
 import type { NewtabHostWebContents } from '@renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'

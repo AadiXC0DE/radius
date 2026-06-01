@@ -3,6 +3,7 @@ import * as React from 'react'
 import type { BrowserShellFrameSurface } from '@renderer/features/shell/lib/browser-shell-frame-surface'
 import { BrowserSplitLayout } from '@renderer/features/shell/components/browser-split-layout'
 import { FindInPageSessionController } from '@renderer/features/shell/components/find-in-page-session-controller'
+import { BrowserFrameBenchmarkProfiler } from '@renderer/features/shell/components/browser-frame-benchmark-profiler'
 
 interface BrowserShellFrameShellProps {
   surface: BrowserShellFrameSurface
@@ -14,7 +15,9 @@ interface BrowserShellFrameShellProps {
  *   - split layout (when profile + active slot are ready)
  *   - loading fallback otherwise
  */
-export function BrowserShellFrameShell({ surface }: BrowserShellFrameShellProps) {
+export const BrowserShellFrameShell = React.memo(function BrowserShellFrameShell({
+  surface,
+}: BrowserShellFrameShellProps) {
   const { layout, splitTree } = surface
   const showSplit = layout.profileReady && layout.hasActiveSlot && splitTree.activeSlot
   return (
@@ -28,8 +31,12 @@ export function BrowserShellFrameShell({ surface }: BrowserShellFrameShellProps)
     >
       {showSplit && splitTree.activeSlot ? (
         <>
-          <BrowserSplitLayout node={splitTree.activeSlot.root} />
-          <FindInPageSessionController />
+          <BrowserFrameBenchmarkProfiler id="SplitLayout">
+            <BrowserSplitLayout node={splitTree.activeSlot.root} />
+          </BrowserFrameBenchmarkProfiler>
+          <BrowserFrameBenchmarkProfiler id="FindInPage">
+            <FindInPageSessionController />
+          </BrowserFrameBenchmarkProfiler>
         </>
       ) : (
         <div className="flex h-full items-center justify-center text-sm text-(--browser-chrome-icon-disabled)">
@@ -38,4 +45,4 @@ export function BrowserShellFrameShell({ surface }: BrowserShellFrameShellProps)
       )}
     </div>
   )
-}
+})

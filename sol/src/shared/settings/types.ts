@@ -248,11 +248,13 @@ export type NativeSettingsAction =
         | 'arrowKeysMoveElement'
         | 'tabLayout'
         | 'updateChannel'
-        | 'blockAds'
-        | 'blockTrackers'
-        | 'blockCookieBanners'
         | 'shareContentData'
       value: string | number | boolean | null | string[]
+    }
+  | {
+      type: 'update-content-blocking-preference'
+      key: 'enabled' | 'blockAds' | 'blockTrackers' | 'blockCookieBanners'
+      value: boolean
     }
   | {
       type: 'connect-agent'

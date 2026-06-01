@@ -14,6 +14,7 @@ import {
   type TabGroupMembershipTarget,
 } from '../../src/renderer/features/tabs/groups/tab-groups.ts'
 import {
+  createSidebarCanonicalDragTarget,
   decideSidebarTabDrag,
   projectSidebarTabGroupsForPreview,
   resolveSidebarDragIntentDirection,
@@ -34,6 +35,7 @@ const GROUP_LAST_ROW_MARGIN = 8
 
 const policy: SidebarDragPolicy = {
   bottomEntryCenterInsetPx: -14,
+  bottomExitCenterOffsetPx: -12,
   topEntryCenterInsetPx: -18,
   topExitCenterInsetPx: 17,
   topPassThroughExitCenterInsetPx: 17,
@@ -159,6 +161,49 @@ test('drag intent direction follows pointer after reaching a pending preview slo
     }),
     'down',
   )
+})
+
+test('canonical drag target is the single source for preview and pending projection fields', () => {
+  const canonicalTarget = createSidebarCanonicalDragTarget({
+    dropTarget: {
+      orderIndex: 2,
+      targetGroup: { groupId: 'G1', tabIndex: 1 },
+    },
+    previewState: {
+      direction: 'down',
+      kind: 'insideGroup',
+      sourceGroupId: 'G0',
+      targetGroupId: 'G1',
+      targetGroupTabIndex: 1,
+      targetOrderIndex: 2,
+    },
+    sourceGroupId: 'G0',
+    sourceGroupPlaceholderSide: 'before-dragged-tab',
+    tabId: 9,
+    tabIds: [9, 10],
+  })
+
+  assert.equal(canonicalTarget.previewShape, 'grouped')
+  assert.equal(canonicalTarget.targetGroupId, 'G1')
+  assert.equal(canonicalTarget.targetGroupTabIndex, 1)
+  assert.equal(canonicalTarget.targetOrderIndex, 2)
+  assert.deepEqual(canonicalTarget.pendingGroupDrop, {
+    previewState: {
+      direction: 'down',
+      kind: 'insideGroup',
+      sourceGroupId: 'G0',
+      targetGroupId: 'G1',
+      targetGroupTabIndex: 1,
+      targetOrderIndex: 2,
+    },
+    sourceGroupId: 'G0',
+    sourceGroupPlaceholderSide: 'before-dragged-tab',
+    tabId: 9,
+    tabIds: [9, 10],
+    targetGroupId: 'G1',
+    targetGroupTabIndex: 1,
+    targetOrderIndex: 2,
+  })
 })
 
 type Slot =
@@ -1189,7 +1234,7 @@ test('cross-group exit memory clears after dragging fully past the exited group'
   assert.equal(decision.memory.lastExitedGroupId, null)
 })
 
-test('bottom pass-through membership does not exit while reordering near the bottom row', () => {
+test('bottom pass-through membership exits once the center clears the bottom resolver line', () => {
   const groups: TabGroup[] = [
     { id: 'G1', name: 'Group 1', tabIds: [1, 2, 3], collapsed: false, createdAt: 1 },
   ]
@@ -1223,7 +1268,8 @@ test('bottom pass-through membership does not exit while reordering near the bot
     tabOrder: [1, 2, 3, 4, 5],
   })
 
-  assert.deepEqual(decision.targetGroup, { groupId: 'G1', tabIndex: 3 })
+  assert.equal(decision.targetGroup, null)
+  assert.equal(decision.previewState.kind, 'exitingGroup')
 })
 
 test('external pending membership stays grouped while pointer remains inside group bounds', () => {
@@ -1418,6 +1464,74 @@ test('external pending bottom slot can exit through the group bottom hysteresis 
   })
 })
 
+test('external bottom exit follows the slot resolver bottom line instead of bottom entry hysteresis', () => {
+  const groupBottom = 240
+  const groupBoundaries = new Map<string, { bottom: number; top: number }>([
+    ['G1', { top: 100, bottom: groupBottom }],
+  ])
+  const groups: TabGroup[] = [
+    { id: 'G1', name: 'Group 1', tabIds: [1, 2, 3], collapsed: false, createdAt: 1 },
+  ]
+  const exitLine = groupBottom + policy.bottomExitCenterOffsetPx
+  const lateEntryLine = groupBottom - policy.bottomEntryCenterInsetPx
+  assert.ok(exitLine < lateEntryLine)
+
+  const atLine = decideSidebarTabDrag({
+    currentGroupId: null,
+    direction: 'down',
+    draggedTabIds: [4],
+    geometry: {
+      groupBoundaries,
+      projectedDraggedTabBottom: exitLine + ROW_HEIGHT / 2,
+      projectedDraggedTabCenter: exitLine,
+      projectedDraggedTabTop: exitLine - ROW_HEIGHT / 2,
+    },
+    leadingEdgeDropTarget: { orderIndex: 3, targetGroup: null },
+    memory: { lastExitedGroupDirection: null, lastExitedGroupId: null },
+    pendingMembership: {
+      sourceGroupId: null,
+      tabId: 4,
+      targetGroupId: 'G1',
+      targetGroupTabIndex: 3,
+      targetOrderIndex: 3,
+    },
+    policy,
+    rawDropTarget: { orderIndex: 3, targetGroup: null },
+    sourceGroupId: null,
+    tabGroups: groups,
+    tabOrder: [1, 2, 3, 4, 5],
+  })
+  const afterLine = decideSidebarTabDrag({
+    currentGroupId: null,
+    direction: 'down',
+    draggedTabIds: [4],
+    geometry: {
+      groupBoundaries,
+      projectedDraggedTabBottom: exitLine + 1 + ROW_HEIGHT / 2,
+      projectedDraggedTabCenter: exitLine + 1,
+      projectedDraggedTabTop: exitLine + 1 - ROW_HEIGHT / 2,
+    },
+    leadingEdgeDropTarget: { orderIndex: 3, targetGroup: null },
+    memory: { lastExitedGroupDirection: null, lastExitedGroupId: null },
+    pendingMembership: {
+      sourceGroupId: null,
+      tabId: 4,
+      targetGroupId: 'G1',
+      targetGroupTabIndex: 3,
+      targetOrderIndex: 3,
+    },
+    policy,
+    rawDropTarget: { orderIndex: 3, targetGroup: null },
+    sourceGroupId: null,
+    tabGroups: groups,
+    tabOrder: [1, 2, 3, 4, 5],
+  })
+
+  assert.deepEqual(atLine.targetGroup, { groupId: 'G1', tabIndex: 3 })
+  assert.equal(afterLine.targetGroup, null)
+  assert.equal(afterLine.previewState.kind, 'exitingGroup')
+})
+
 test('captured reverse drag reorders from group top to bottom before exiting', () => {
   const groups: TabGroup[] = [
     { id: 'G1', name: 'Group 1', tabIds: [1], collapsed: false, createdAt: 1 },
@@ -1510,7 +1624,7 @@ test('captured reverse drag reorders from group top to bottom before exiting', (
   assert.equal(exitDecision.previewState.kind, 'exitingGroup')
 })
 
-test('external pending membership stays grouped inside bottom hold zone', () => {
+test('external pending membership stays grouped until it reaches the bottom slot', () => {
   const groups: TabGroup[] = [
     { id: 'G1', name: 'Group 1', tabIds: [1, 2, 3, 5], collapsed: false, createdAt: 1 },
   ]
@@ -1545,11 +1659,14 @@ test('external pending membership stays grouped inside bottom hold zone', () => 
   })
 
   assert.deepEqual(decision.targetGroup, { groupId: 'G1', tabIndex: 3 })
+  assert.equal(decision.previewState.kind, 'insideGroup')
 })
 
-test('same-group bottom exit shares the external bottom entry line', () => {
+test('same-group bottom exit uses the same prepared bottom exit line as external drags', () => {
   const stableGroupBottom = 180
-  const bottomLine = stableGroupBottom - policy.bottomEntryCenterInsetPx
+  const bottomLine = stableGroupBottom + policy.bottomExitCenterOffsetPx
+  const lateEntryLine = stableGroupBottom - policy.bottomEntryCenterInsetPx
+  assert.ok(bottomLine < lateEntryLine)
   const groupBoundaries = new Map<string, { bottom: number; top: number }>([
     ['G1', { top: 100, bottom: stableGroupBottom }],
   ])
@@ -1568,28 +1685,40 @@ test('same-group bottom exit shares the external bottom entry line', () => {
 
   const externalAtLine = decideSidebarTabDrag({
     currentGroupId: null,
-    direction: 'up',
+    direction: 'down',
     draggedTabIds: [2],
     geometry: geometryAt(bottomLine),
-    leadingEdgeDropTarget: { orderIndex: 1, targetGroup: { groupId: 'G1', tabIndex: 1 } },
+    leadingEdgeDropTarget: { orderIndex: 1, targetGroup: null },
     memory: { lastExitedGroupDirection: null, lastExitedGroupId: null },
-    pendingMembership: null,
+    pendingMembership: {
+      sourceGroupId: null,
+      tabId: 2,
+      targetGroupId: 'G1',
+      targetGroupTabIndex: 1,
+      targetOrderIndex: 1,
+    },
     policy,
-    rawDropTarget: { orderIndex: 1, targetGroup: { groupId: 'G1', tabIndex: 1 } },
+    rawDropTarget: { orderIndex: 1, targetGroup: null },
     sourceGroupId: null,
     tabGroups: externalGroups,
     tabOrder: [1, 2],
   })
   const externalAfterLine = decideSidebarTabDrag({
     currentGroupId: null,
-    direction: 'up',
+    direction: 'down',
     draggedTabIds: [2],
     geometry: geometryAt(bottomLine + 1),
-    leadingEdgeDropTarget: { orderIndex: 1, targetGroup: { groupId: 'G1', tabIndex: 1 } },
+    leadingEdgeDropTarget: { orderIndex: 1, targetGroup: null },
     memory: { lastExitedGroupDirection: null, lastExitedGroupId: null },
-    pendingMembership: null,
+    pendingMembership: {
+      sourceGroupId: null,
+      tabId: 2,
+      targetGroupId: 'G1',
+      targetGroupTabIndex: 1,
+      targetOrderIndex: 1,
+    },
     policy,
-    rawDropTarget: { orderIndex: 1, targetGroup: { groupId: 'G1', tabIndex: 1 } },
+    rawDropTarget: { orderIndex: 1, targetGroup: null },
     sourceGroupId: null,
     tabGroups: externalGroups,
     tabOrder: [1, 2],
@@ -1629,6 +1758,241 @@ test('same-group bottom exit shares the external bottom entry line', () => {
   assert.equal(sameGroupAfterLine.targetGroup, null)
   assert.equal(sameGroupAfterLine.memory.lastExitedGroupId, 'G1')
   assert.equal(sameGroupAfterLine.memory.lastExitedGroupDirection, 'down')
+})
+
+test('same-group bottom drag does not fall back when leading edge reaches outside band', () => {
+  const stableGroupBottom = 156
+  const groupBoundaries = new Map<string, { bottom: number; top: number }>([
+    ['G1', { top: 8, bottom: stableGroupBottom }],
+  ])
+  const groups: TabGroup[] = [
+    { id: 'G1', name: 'Group 1', tabIds: [1, 2, 3], collapsed: false, createdAt: 1 },
+  ]
+  const bottomSlot = {
+    orderIndex: 2,
+    targetGroup: { groupId: 'G1', tabIndex: 2 },
+  }
+  const leadingEdgeOutsideBottom = {
+    orderIndex: 2,
+    targetGroup: null,
+  }
+  const geometry = {
+    groupBoundaries,
+    projectedDraggedTabBottom: 161,
+    projectedDraggedTabCenter: 144,
+    projectedDraggedTabTop: 127,
+  }
+
+  const fastDragDecision = decideSidebarTabDrag({
+    currentGroupId: 'G1',
+    direction: 'down',
+    draggedTabIds: [2],
+    geometry,
+    leadingEdgeDropTarget: leadingEdgeOutsideBottom,
+    memory: { lastExitedGroupDirection: null, lastExitedGroupId: null },
+    pendingMembership: null,
+    policy,
+    rawDropTarget: bottomSlot,
+    sourceGroupId: 'G1',
+    tabGroups: groups,
+    tabOrder: [1, 2, 3, 4],
+  })
+  const pendingBottomDecision = decideSidebarTabDrag({
+    currentGroupId: 'G1',
+    direction: 'down',
+    draggedTabIds: [2],
+    geometry,
+    leadingEdgeDropTarget: leadingEdgeOutsideBottom,
+    memory: { lastExitedGroupDirection: null, lastExitedGroupId: null },
+    pendingMembership: {
+      sourceGroupId: 'G1',
+      tabId: 2,
+      tabIds: [2],
+      targetGroupId: 'G1',
+      targetGroupTabIndex: 2,
+      targetOrderIndex: 2,
+    },
+    policy,
+    rawDropTarget: bottomSlot,
+    sourceGroupId: 'G1',
+    tabGroups: groups,
+    tabOrder: [1, 2, 3, 4],
+  })
+
+  assert.deepEqual(fastDragDecision.targetGroup, { groupId: 'G1', tabIndex: 2 })
+  assert.deepEqual(fastDragDecision.previewState, {
+    direction: 'down',
+    kind: 'insideGroup',
+    sourceGroupId: 'G1',
+    targetGroupId: 'G1',
+    targetGroupTabIndex: 2,
+    targetOrderIndex: 2,
+  })
+  assert.deepEqual(pendingBottomDecision.targetGroup, { groupId: 'G1', tabIndex: 2 })
+  assert.deepEqual(pendingBottomDecision.previewState, {
+    direction: 'down',
+    kind: 'insideGroup',
+    sourceGroupId: 'G1',
+    targetGroupId: 'G1',
+    targetGroupTabIndex: 2,
+    targetOrderIndex: 2,
+  })
+})
+
+test('same-group bottom drag keeps order index and group index paired at bottom edge', () => {
+  const groupBoundaries = new Map<string, { bottom: number; top: number }>([
+    ['G1', { top: 8, bottom: 156 }],
+  ])
+  const groups: TabGroup[] = [
+    { id: 'G1', name: 'Group 1', tabIds: [1, 2, 3], collapsed: false, createdAt: 1 },
+  ]
+
+  const decision = decideSidebarTabDrag({
+    currentGroupId: 'G1',
+    direction: 'down',
+    draggedTabIds: [2],
+    geometry: {
+      groupBoundaries,
+      projectedDraggedTabBottom: 147,
+      projectedDraggedTabCenter: 130,
+      projectedDraggedTabTop: 113,
+    },
+    leadingEdgeDropTarget: {
+      orderIndex: 2,
+      targetGroup: null,
+    },
+    memory: { lastExitedGroupDirection: null, lastExitedGroupId: null },
+    pendingMembership: {
+      sourceGroupId: 'G1',
+      tabId: 2,
+      tabIds: [2],
+      targetGroupId: 'G1',
+      targetGroupTabIndex: 2,
+      targetOrderIndex: 2,
+    },
+    policy,
+    rawDropTarget: {
+      orderIndex: 1,
+      targetGroup: { groupId: 'G1', tabIndex: 1 },
+    },
+    sourceGroupId: 'G1',
+    tabGroups: groups,
+    tabOrder: [1, 2, 3, 4],
+  })
+
+  assert.deepEqual(decision.targetGroup, { groupId: 'G1', tabIndex: 2 })
+  assert.deepEqual(decision.previewState, {
+    direction: 'down',
+    kind: 'insideGroup',
+    sourceGroupId: 'G1',
+    targetGroupId: 'G1',
+    targetGroupTabIndex: 2,
+    targetOrderIndex: 2,
+  })
+})
+
+test('external bottom drag keeps order index and group index paired at bottom edge', () => {
+  const groupBoundaries = new Map<string, { bottom: number; top: number }>([
+    ['G1', { top: 46, bottom: 156 }],
+  ])
+  const groups: TabGroup[] = [
+    { id: 'G1', name: 'Group 1', tabIds: [2, 3], collapsed: false, createdAt: 1 },
+  ]
+
+  const decision = decideSidebarTabDrag({
+    currentGroupId: null,
+    direction: 'down',
+    draggedTabIds: [1],
+    geometry: {
+      groupBoundaries,
+      projectedDraggedTabBottom: 147,
+      projectedDraggedTabCenter: 130,
+      projectedDraggedTabTop: 113,
+    },
+    leadingEdgeDropTarget: {
+      orderIndex: 2,
+      targetGroup: null,
+    },
+    memory: { lastExitedGroupDirection: null, lastExitedGroupId: null },
+    pendingMembership: {
+      sourceGroupId: null,
+      tabId: 1,
+      tabIds: [1],
+      targetGroupId: 'G1',
+      targetGroupTabIndex: 2,
+      targetOrderIndex: 2,
+    },
+    policy,
+    rawDropTarget: {
+      orderIndex: 1,
+      targetGroup: { groupId: 'G1', tabIndex: 1 },
+    },
+    sourceGroupId: null,
+    tabGroups: groups,
+    tabOrder: [1, 2, 3, 4],
+  })
+
+  assert.deepEqual(decision.targetGroup, { groupId: 'G1', tabIndex: 2 })
+  assert.deepEqual(decision.previewState, {
+    direction: 'down',
+    kind: 'insideGroup',
+    sourceGroupId: null,
+    targetGroupId: 'G1',
+    targetGroupTabIndex: 2,
+    targetOrderIndex: 2,
+  })
+})
+
+test('same-group top drag keeps the first in-group slot when leading edge reaches outside band', () => {
+  const groupBoundaries = new Map<string, { bottom: number; top: number }>([
+    ['G1', { top: 8, bottom: 156 }],
+  ])
+  const groups: TabGroup[] = [
+    { id: 'G1', name: 'Group 1', tabIds: [1, 2, 3], collapsed: false, createdAt: 1 },
+  ]
+
+  const decision = decideSidebarTabDrag({
+    currentGroupId: 'G1',
+    direction: 'up',
+    draggedTabIds: [2],
+    geometry: {
+      groupBoundaries,
+      projectedDraggedTabBottom: 74,
+      projectedDraggedTabCenter: 57,
+      projectedDraggedTabTop: 40,
+    },
+    leadingEdgeDropTarget: {
+      orderIndex: 1,
+      targetGroup: null,
+    },
+    memory: { lastExitedGroupDirection: null, lastExitedGroupId: null },
+    pendingMembership: {
+      sourceGroupId: 'G1',
+      tabId: 2,
+      tabIds: [2],
+      targetGroupId: 'G1',
+      targetGroupTabIndex: 0,
+      targetOrderIndex: 0,
+    },
+    policy,
+    rawDropTarget: {
+      orderIndex: 0,
+      targetGroup: { groupId: 'G1', tabIndex: 0 },
+    },
+    sourceGroupId: 'G1',
+    tabGroups: groups,
+    tabOrder: [1, 2, 3, 4],
+  })
+
+  assert.deepEqual(decision.targetGroup, { groupId: 'G1', tabIndex: 0 })
+  assert.deepEqual(decision.previewState, {
+    direction: 'up',
+    kind: 'insideGroup',
+    sourceGroupId: 'G1',
+    targetGroupId: 'G1',
+    targetGroupTabIndex: 0,
+    targetOrderIndex: 0,
+  })
 })
 
 test('simulation: source-group bottom exit and re-entry share one live layout line', () => {
@@ -1805,11 +2169,15 @@ test('simulation: source-group bottom exit and re-entry share one live layout li
     pending: null,
     sourceGroupId: 'G1',
   }
+  const initialFrame = buildLiveFrame(state)
+  const initialBoundary = groupBoundariesForFrame(initialFrame, state.groups).get('G1')
+  assert.ok(initialBoundary?.bottom !== null && initialBoundary?.bottom !== undefined)
+  const bottomExitLine = initialBoundary.bottom + policy.bottomExitCenterOffsetPx
 
-  assert.deepEqual(step(state, 94, 'down').targetGroup, { groupId: 'G1', tabIndex: 1 })
-  assert.equal(step(state, 95, 'down').targetGroup, null)
-  assert.equal(step(state, 95, 'up').targetGroup, null)
-  assert.deepEqual(step(state, 94, 'up').targetGroup, { groupId: 'G1', tabIndex: 1 })
+  assert.deepEqual(step(state, bottomExitLine, 'down').targetGroup, { groupId: 'G1', tabIndex: 1 })
+  assert.equal(step(state, bottomExitLine + 1, 'down').targetGroup, null)
+  assert.equal(step(state, bottomExitLine + 1, 'up').targetGroup, null)
+  assert.deepEqual(step(state, bottomExitLine, 'up').targetGroup, { groupId: 'G1', tabIndex: 1 })
 })
 
 test('simulation: empty last-tab placeholder only re-enters while held over the header', () => {
@@ -2126,12 +2494,12 @@ test('simulation: bottom-exited last-tab placeholder does not flip on a small up
   assert.equal(state.pending.sourceGroupPlaceholderSide, 'before-dragged-tab')
 })
 
-test('generated bottom pass-through cases share one exact exit line', () => {
+test('generated bottom pass-through cases use the prepared bottom exit line', () => {
   const generatedCases = [...generatedBottomExitCases()]
   assert.equal(generatedCases.length, 72)
 
   for (const generatedCase of generatedCases) {
-    const exitLine = generatedCase.groupBottom - policy.bottomEntryCenterInsetPx
+    const exitLine = generatedCase.groupBottom + policy.bottomExitCenterOffsetPx
     for (const centerOffset of [-1, 0, 1]) {
       const projectedDraggedTabCenter = exitLine + centerOffset
       const decision = decideSidebarTabDrag({

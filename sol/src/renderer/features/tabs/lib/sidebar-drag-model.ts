@@ -56,6 +56,7 @@ export type SidebarDragMemory = {
 
 export type SidebarDragPolicy = {
   bottomEntryCenterInsetPx: number
+  bottomExitCenterOffsetPx: number
   topEntryCenterInsetPx: number
   topExitCenterInsetPx: number
   topPassThroughExitCenterInsetPx: number
@@ -73,12 +74,19 @@ export type SidebarDragGeometry = {
   groupBoundaries: ReadonlyMap<string, SidebarGroupBoundary>
 }
 
+export type SidebarDragPreparedLookup = {
+  draggedTabIdSet: ReadonlySet<number>
+  groupById: ReadonlyMap<string, TabGroup>
+  groupTabIdSetByGroupId: ReadonlyMap<string, ReadonlySet<number>>
+}
+
 export type DecideSidebarTabDragInput = {
   currentGroupId: string | null
   direction: SidebarDragDirection
   draggedTabIds: readonly number[]
   geometry: SidebarDragGeometry
   leadingEdgeDropTarget: SidebarDropTarget
+  lookup?: SidebarDragPreparedLookup
   memory: SidebarDragMemory
   pendingMembership: SidebarPendingGroupDrop | null
   policy: SidebarDragPolicy
@@ -93,6 +101,15 @@ export type SidebarTabDragDecision = SidebarDropTarget & {
   neutralReason: 'cross-group' | 'exited-group' | null
   previewState: SidebarDragPreviewState
   previewShape: SidebarTabPreviewShape
+}
+
+export type SidebarCanonicalDragTarget = {
+  dropTarget: SidebarDropTarget
+  pendingGroupDrop: SidebarDragPreviewProjection
+  previewShape: SidebarTabPreviewShape
+  targetGroupId: string | null
+  targetGroupTabIndex: number | null
+  targetOrderIndex: number
 }
 
 export function resolveSidebarSlotMovementDirection(input: {
@@ -123,6 +140,40 @@ export function resolveSidebarDragIntentDirection(input: {
   })
 }
 
+export function createSidebarCanonicalDragTarget(input: {
+  dropTarget: SidebarDropTarget
+  previewState: SidebarDragPreviewState
+  sourceGroupId: string | null
+  sourceGroupPlaceholderSide?: SidebarSourceGroupPlaceholderSide | null
+  tabId: number
+  tabIds: readonly number[]
+}): SidebarCanonicalDragTarget {
+  const targetGroupId = input.dropTarget.targetGroup?.groupId ?? null
+  const targetGroupTabIndex = input.dropTarget.targetGroup?.tabIndex ?? null
+  const targetOrderIndex = input.dropTarget.orderIndex
+  const pendingGroupDrop: SidebarDragPreviewProjection = {
+    previewState: input.previewState,
+    sourceGroupId: input.sourceGroupId,
+    tabId: input.tabId,
+    tabIds: [...input.tabIds],
+    targetGroupId,
+    targetGroupTabIndex,
+    targetOrderIndex,
+  }
+  if (input.sourceGroupPlaceholderSide !== undefined) {
+    pendingGroupDrop.sourceGroupPlaceholderSide = input.sourceGroupPlaceholderSide
+  }
+
+  return {
+    dropTarget: input.dropTarget,
+    pendingGroupDrop,
+    previewShape: input.previewState.kind === 'insideGroup' ? 'grouped' : 'normal',
+    targetGroupId,
+    targetGroupTabIndex,
+    targetOrderIndex,
+  }
+}
+
 export function resolveSidebarDragLeadingEdgeY(input: {
   direction: SidebarDragDirection
   projectedDraggedTabBottom: number
@@ -139,8 +190,12 @@ export function resolveSidebarDragLeadingEdgeY(input: {
     : input.projectedDraggedTabBottom + (input.reorderAdvancePx ?? 0)
 }
 
-function groupById(groups: readonly TabGroup[], groupId: string | null): TabGroup | null {
-  return groupId ? groups.find((group) => group.id === groupId) ?? null : null
+function groupById(
+  groups: readonly TabGroup[],
+  groupId: string | null,
+  lookup?: SidebarDragPreparedLookup,
+): TabGroup | null {
+  return groupId ? lookup?.groupById.get(groupId) ?? groups.find((group) => group.id === groupId) ?? null : null
 }
 
 export function resolveSidebarSourceGroupPlaceholderSide(input: {
@@ -233,6 +288,7 @@ export function resolveInternalGroupIndex(input: {
 export function createSidebarDragPreviewState(input: {
   direction: SidebarDragDirection
   dropTarget: SidebarDropTarget
+  lookup?: SidebarDragPreparedLookup
   neutralReason: SidebarTabDragDecision['neutralReason']
   pendingMembership: SidebarDragPreviewProjection | null
   sourceGroupId: string | null
@@ -240,7 +296,7 @@ export function createSidebarDragPreviewState(input: {
 }): SidebarDragPreviewState {
   const previous = previewStateFromPendingGroupDrop(input.pendingMembership, input.direction)
   const targetGroupId = input.dropTarget.targetGroup?.groupId ?? null
-  const targetGroup = groupById(input.tabGroups, targetGroupId)
+  const targetGroup = groupById(input.tabGroups, targetGroupId, input.lookup)
   const targetGroupTabIndex = targetGroupId
     ? resolveInternalGroupIndex({
         group: targetGroup,
@@ -313,23 +369,82 @@ export function projectSidebarTabGroupsForPreview(
     .filter((group) => group.tabIds.length > 0)
 }
 
-function sourceGroupLeadingTarget(input: DecideSidebarTabDragInput): TabGroupMembershipTarget {
-  if (!input.sourceGroupId || input.rawDropTarget.targetGroup?.groupId !== input.sourceGroupId) {
-    return null
-  }
-  const sourceGroup = groupById(input.tabGroups, input.sourceGroupId)
-  if (!sourceGroup) return null
+function countGroupTabsBeforeOrderIndex(input: {
+  draggedTabIds: readonly number[]
+  group: TabGroup
+  lookup?: SidebarDragPreparedLookup
+  orderIndex: number
+  tabOrder: readonly number[]
+}): number {
+  const dragged = input.lookup?.draggedTabIdSet ?? new Set(input.draggedTabIds)
+  const groupTabIdSet = input.lookup?.groupTabIdSetByGroupId.get(input.group.id)
+  let groupTabIndex = 0
+  let visibleOrderIndex = 0
 
-  const dragged = new Set(input.draggedTabIds)
-  const groupTabIndex = input.tabOrder
-    .filter((tabId) => !dragged.has(tabId))
-    .slice(0, Math.max(0, input.leadingEdgeDropTarget.orderIndex))
-    .filter((tabId) => sourceGroup.tabIds.includes(tabId))
-    .length
+  for (const tabId of input.tabOrder) {
+    if (dragged.has(tabId)) continue
+    if (visibleOrderIndex >= input.orderIndex) break
+    if (groupTabIdSet ? groupTabIdSet.has(tabId) : input.group.tabIds.includes(tabId)) {
+      groupTabIndex += 1
+    }
+    visibleOrderIndex += 1
+  }
+
+  return groupTabIndex
+}
+
+function resolveGroupBottomInsertionIndex(input: {
+  draggedTabIds: readonly number[]
+  group: TabGroup | null
+  lookup?: SidebarDragPreparedLookup
+}): number {
+  if (!input.group) return 0
+  const dragged = input.lookup?.draggedTabIdSet ?? new Set(input.draggedTabIds)
+  let draggedInGroupCount = 0
+  for (const tabId of input.group.tabIds) {
+    if (dragged.has(tabId)) {
+      draggedInGroupCount += 1
+    }
+  }
+  return Math.max(0, input.group.tabIds.length - draggedInGroupCount)
+}
+
+function reconcileGroupDropTargetWithOrderIndex(
+  input: DecideSidebarTabDragInput,
+  target: SidebarDropTarget,
+): SidebarDropTarget {
+  if (!target.targetGroup) return target
+  const targetGroup = groupById(input.tabGroups, target.targetGroup.groupId, input.lookup)
+  if (!targetGroup) return target
+
+  const dragged = input.lookup?.draggedTabIdSet ?? new Set(input.draggedTabIds)
+  const draggedInTargetGroupCount = targetGroup.tabIds.filter((tabId) => dragged.has(tabId)).length
+  const maxTargetGroupTabIndex = Math.max(0, targetGroup.tabIds.length - draggedInTargetGroupCount)
+  const groupTabIndex = countGroupTabsBeforeOrderIndex({
+    draggedTabIds: input.draggedTabIds,
+    group: targetGroup,
+    lookup: input.lookup,
+    orderIndex: Math.max(0, target.orderIndex),
+    tabOrder: input.tabOrder,
+  })
+  const rawTargetTabIndex = target.targetGroup.tabIndex ?? targetGroup.tabIds.length
+  const monotonicGroupTabIndex = input.direction === 'down'
+    ? Math.max(groupTabIndex, rawTargetTabIndex)
+    : Math.min(groupTabIndex, rawTargetTabIndex)
+  const targetGroupTabIndex = Math.max(
+    0,
+    Math.min(monotonicGroupTabIndex, maxTargetGroupTabIndex),
+  )
+  const orderIndex = targetGroupTabIndex === rawTargetTabIndex && targetGroupTabIndex !== groupTabIndex
+    ? input.rawDropTarget.orderIndex
+    : target.orderIndex
 
   return {
-    groupId: sourceGroup.id,
-    tabIndex: Math.max(0, Math.min(groupTabIndex, sourceGroup.tabIds.length - input.draggedTabIds.length)),
+    orderIndex,
+    targetGroup: {
+      groupId: target.targetGroup.groupId,
+      tabIndex: targetGroupTabIndex,
+    },
   }
 }
 
@@ -341,7 +456,7 @@ export function decideSidebarTabDrag(input: DecideSidebarTabDragInput): SidebarT
   const activePreviewGroupId = input.pendingMembership
     ? input.pendingMembership.targetGroupId
     : input.currentGroupId
-  const activePreviewGroup = groupById(input.tabGroups, activePreviewGroupId)
+  const activePreviewGroup = groupById(input.tabGroups, activePreviewGroupId, input.lookup)
   const activePreviewOrigin = activePreviewGroupId === input.sourceGroupId
     ? 'source'
     : activePreviewGroupId
@@ -389,26 +504,28 @@ export function decideSidebarTabDrag(input: DecideSidebarTabDragInput): SidebarT
     input.leadingEdgeDropTarget.targetGroup?.groupId === input.pendingMembership.targetGroupId
       ? input.leadingEdgeDropTarget.targetGroup
       : null
-  const sourceLeadingTarget = sourceGroupLeadingTarget(input)
-  const effectiveRawDropTarget: SidebarDropTarget = {
+  const effectiveRawDropTarget = reconcileGroupDropTargetWithOrderIndex(input, {
     ...input.rawDropTarget,
     orderIndex: isCrossGroupHandoff || shouldUseRawAfterCrossGroupExit
       ? input.rawDropTarget.orderIndex
       : input.leadingEdgeDropTarget.orderIndex,
     targetGroup: leadingEdgeGroupTarget ??
       pendingLeadingEdgeGroupTarget ??
-      (sourceLeadingTarget
-        ? sourceLeadingTarget
-        : isCrossGroupHandoff
-          ? null
-          : input.rawDropTarget.targetGroup),
-  }
+      (isCrossGroupHandoff
+        ? null
+        : input.rawDropTarget.targetGroup),
+  })
 
   const rawTargetGroupId = effectiveRawDropTarget.targetGroup?.groupId ?? null
   const boundaryGroupId = rawTargetGroupId ?? (input.pendingMembership ? input.pendingMembership.targetGroupId : input.currentGroupId)
-  const boundaryGroup = groupById(input.tabGroups, boundaryGroupId)
+  const boundaryGroup = groupById(input.tabGroups, boundaryGroupId, input.lookup)
   const pendingMembership = input.pendingMembership
   const targetGroupBoundary = boundaryGroupId ? input.geometry.groupBoundaries.get(boundaryGroupId) ?? null : null
+  const boundaryGroupBottomInsertionIndex = resolveGroupBottomInsertionIndex({
+    draggedTabIds: input.draggedTabIds,
+    group: boundaryGroup,
+    lookup: input.lookup,
+  })
   const pendingGroupBoundary = pendingMembership?.targetGroupId
     ? input.geometry.groupBoundaries.get(pendingMembership.targetGroupId) ?? null
     : null
@@ -416,10 +533,14 @@ export function decideSidebarTabDrag(input: DecideSidebarTabDragInput): SidebarT
     effectiveRawDropTarget.targetGroup?.tabIndex ??
     input.pendingMembership?.targetGroupTabIndex ??
     -1
+  const rawBoundaryTargetGroupTabIndex =
+    input.rawDropTarget.targetGroup?.groupId === boundaryGroupId
+      ? input.rawDropTarget.targetGroup.tabIndex ?? -1
+      : boundaryTargetGroupTabIndex
   const isPendingAtTargetGroupBottom =
     input.pendingMembership?.targetGroupId === boundaryGroupId &&
     input.pendingMembership.targetGroupTabIndex !== null &&
-    input.pendingMembership.targetGroupTabIndex >= (boundaryGroup?.tabIds.length ?? 0)
+    input.pendingMembership.targetGroupTabIndex >= boundaryGroupBottomInsertionIndex
   const isTopBoundary =
     input.sourceGroupId === null &&
     Boolean(boundaryGroup) &&
@@ -433,7 +554,7 @@ export function decideSidebarTabDrag(input: DecideSidebarTabDragInput): SidebarT
     targetGroupBoundary?.bottom !== null &&
     targetGroupBoundary?.bottom !== undefined &&
     (Boolean(effectiveRawDropTarget.targetGroup) || input.pendingMembership?.targetGroupId === boundaryGroup?.id) &&
-    boundaryTargetGroupTabIndex >= (boundaryGroup?.tabIds.length ?? 0)
+    rawBoundaryTargetGroupTabIndex >= boundaryGroupBottomInsertionIndex
   const isSameGroupBottomBoundary =
     input.sourceGroupId !== null &&
     boundaryGroup?.id === input.sourceGroupId &&
@@ -444,11 +565,20 @@ export function decideSidebarTabDrag(input: DecideSidebarTabDragInput): SidebarT
       input.pendingMembership?.targetGroupId === input.sourceGroupId ||
       input.currentGroupId === input.sourceGroupId
     ) &&
-    boundaryTargetGroupTabIndex >= Math.max(0, (boundaryGroup?.tabIds.length ?? 0) - input.draggedTabIds.length)
+    rawBoundaryTargetGroupTabIndex >= boundaryGroupBottomInsertionIndex
   const pendingBottomBoundaryLine = input.pendingMembership?.targetGroupId && pendingGroupBoundary?.bottom !== null && pendingGroupBoundary?.bottom !== undefined
     ? pendingGroupBoundary.bottom - input.policy.bottomEntryCenterInsetPx
     : null
-  const pendingBottomExitLine = pendingBottomBoundaryLine
+  const shouldUsePreparedBottomExitLine =
+    input.direction === 'down' &&
+    Boolean(input.pendingMembership?.targetGroupId) &&
+    isPendingAtTargetGroupBottom
+  const pendingBottomExitLine = input.pendingMembership?.targetGroupId && pendingGroupBoundary?.bottom !== null && pendingGroupBoundary?.bottom !== undefined
+    ? pendingGroupBoundary.bottom + input.policy.bottomExitCenterOffsetPx
+    : null
+  const pendingBottomHoldLine = shouldUsePreparedBottomExitLine
+    ? pendingBottomExitLine
+    : pendingBottomBoundaryLine
   const topBoundaryLine = isTopBoundary && targetGroupBoundary?.top !== null && targetGroupBoundary?.top !== undefined
     ? targetGroupBoundary.top + input.policy.topEntryCenterInsetPx
     : null
@@ -456,7 +586,7 @@ export function decideSidebarTabDrag(input: DecideSidebarTabDragInput): SidebarT
     ? targetGroupBoundary.bottom - input.policy.bottomEntryCenterInsetPx
     : null
   const sameGroupBottomBoundaryLine = isSameGroupBottomBoundary && targetGroupBoundary?.bottom !== null && targetGroupBoundary?.bottom !== undefined
-    ? targetGroupBoundary.bottom - input.policy.bottomEntryCenterInsetPx
+    ? targetGroupBoundary.bottom + input.policy.bottomExitCenterOffsetPx
     : null
   const isTopPassThroughMembership =
     activePreviewOrigin === 'target' &&
@@ -540,15 +670,15 @@ export function decideSidebarTabDrag(input: DecideSidebarTabDragInput): SidebarT
     input.pendingMembership?.targetGroupId === boundaryGroupId &&
     targetGroupBoundary?.top !== null &&
     targetGroupBoundary?.top !== undefined &&
-    pendingBottomExitLine !== null &&
+    pendingBottomHoldLine !== null &&
     input.geometry.projectedDraggedTabCenter >= targetGroupBoundary.top &&
-    input.geometry.projectedDraggedTabCenter <= pendingBottomExitLine
+    input.geometry.projectedDraggedTabCenter <= pendingBottomHoldLine
   const shouldExitBottomMembership =
     input.sourceGroupId === null &&
     Boolean(input.pendingMembership?.targetGroupId) &&
     isPendingAtTargetGroupBottom &&
-    pendingBottomExitLine !== null &&
-    input.geometry.projectedDraggedTabCenter > pendingBottomExitLine &&
+    pendingBottomHoldLine !== null &&
+    input.geometry.projectedDraggedTabCenter > pendingBottomHoldLine &&
     (effectiveRawDropTarget.targetGroup?.groupId === input.pendingMembership?.targetGroupId || !effectiveRawDropTarget.targetGroup)
   const shouldHoldBottomPlacement =
     input.sourceGroupId === null &&
@@ -606,9 +736,17 @@ export function decideSidebarTabDrag(input: DecideSidebarTabDragInput): SidebarT
     input.sourceGroupId !== null &&
     activePreviewOrigin !== 'source' &&
     isSameGroupBottomBoundary &&
+    boundaryGroupBottomInsertionIndex > 0 &&
     Boolean(effectiveRawDropTarget.targetGroup) &&
     sameGroupBottomBoundaryLine !== null &&
     input.geometry.projectedDraggedTabCenter > sameGroupBottomBoundaryLine
+  const shouldUseSameGroupBottomRawTarget =
+    input.sourceGroupId !== null &&
+    activePreviewOrigin !== 'source' &&
+    isSameGroupBottomBoundary &&
+    input.rawDropTarget.targetGroup?.groupId === input.sourceGroupId &&
+    sameGroupBottomBoundaryLine !== null &&
+    input.geometry.projectedDraggedTabCenter <= sameGroupBottomBoundaryLine
   const shouldExitTopPassThroughMembership =
     activePreviewOrigin === 'target' &&
     shouldRespectTopExitBand &&
@@ -633,7 +771,13 @@ export function decideSidebarTabDrag(input: DecideSidebarTabDragInput): SidebarT
     shouldExitSameGroupBottomMembership ||
     shouldExitTopPassThroughMembership
   ) {
-    dropTarget = { ...effectiveRawDropTarget, targetGroup: null }
+    dropTarget = {
+      ...effectiveRawDropTarget,
+      orderIndex: shouldGateSameGroupBottomEntry
+        ? input.pendingMembership?.targetOrderIndex ?? input.rawDropTarget.orderIndex
+        : effectiveRawDropTarget.orderIndex,
+      targetGroup: null,
+    }
     neutralReason = shouldHoldCrossGroupNeutral || shouldHoldExitedGroupNeutral || isCrossGroupHandoff
       ? 'cross-group'
       : 'exited-group'
@@ -672,6 +816,8 @@ export function decideSidebarTabDrag(input: DecideSidebarTabDragInput): SidebarT
         tabIndex: pendingMembership.targetGroupTabIndex ?? boundaryGroup?.tabIds.length,
       },
     }
+  } else if (shouldUseSameGroupBottomRawTarget && input.rawDropTarget.targetGroup) {
+    dropTarget = reconcileGroupDropTargetWithOrderIndex(input, input.rawDropTarget)
   } else {
     dropTarget = effectiveRawDropTarget
   }
@@ -696,6 +842,7 @@ export function decideSidebarTabDrag(input: DecideSidebarTabDragInput): SidebarT
   const previewState = createSidebarDragPreviewState({
     direction: input.direction,
     dropTarget,
+    lookup: input.lookup,
     neutralReason,
     pendingMembership: input.pendingMembership,
     sourceGroupId: input.sourceGroupId,

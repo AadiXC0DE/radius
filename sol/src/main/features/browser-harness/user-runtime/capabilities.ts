@@ -3,6 +3,7 @@ export const BROWSER_RUN_TAB_CAPABILITIES = {
   query: ['searchPage', 'findText', 'findElements'],
   nativeInput: ['click', 'doubleClick', 'move', 'drag', 'type', 'keypress', 'scroll'],
   domInput: ['click', 'doubleClick', 'scroll', 'type', 'keypress'],
+  autofill: ['state', 'trigger', 'accept', 'dismiss', 'passwords.fillBestMatch'],
   clipboard: ['readText', 'writeText', 'read', 'write'],
   navigation: ['goto', 'goBack', 'goForward', 'reload', 'url', 'getURL', 'frames'],
   locators: ['locator', 'frameLocator', 'getByRole', 'getByText', 'getByLabel', 'getByPlaceholder', 'getByTestId'],

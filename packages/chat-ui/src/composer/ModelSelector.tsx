@@ -19,6 +19,7 @@ type ModelSelectorProps = {
   openDirection?: 'up' | 'down'
   onActivate?: () => void
   enableShortcut?: boolean
+  compact?: boolean
   onOpenSettings?: () => void
   settingsLabel?: string
   intelligence?: {
@@ -76,6 +77,7 @@ export function ModelSelector({
   openDirection = 'up',
   onActivate,
   enableShortcut = true,
+  compact = false,
   onOpenSettings,
   settingsLabel = 'Add Models',
   intelligence,
@@ -394,12 +396,14 @@ export function ModelSelector({
       >
         {combinedSettingsMenu ? (
           <>
-            <Zap className="size-3.5 flex-shrink-0 fill-current text-neutral-400 dark:text-neutral-500" />
+            {!compact ? (
+              <Zap className="size-3.5 flex-shrink-0 fill-current text-neutral-400 dark:text-neutral-500" />
+            ) : null}
             <span className="flex min-w-0 items-baseline gap-1 truncate">
               <span className="selected-model-label truncate text-neutral-800 dark:text-neutral-100">
                 {selectedModelLabel}
               </span>
-              {selectedIntelligence ? (
+              {selectedIntelligence && !compact ? (
                 <span className="selected-intelligence-label shrink-0 text-neutral-500 dark:text-neutral-400">
                   {selectedIntelligence.label}
                 </span>
@@ -407,7 +411,9 @@ export function ModelSelector({
             </span>
           </>
         ) : (
-          <span className="truncate text-neutral-800 dark:text-neutral-100">{selected?.label ?? value}</span>
+          <span className="truncate text-neutral-800 dark:text-neutral-100">
+            {compact ? selectedModelLabel : selected?.label ?? value}
+          </span>
         )}
         <ChevronDown className="size-3 flex-shrink-0 text-neutral-400 dark:text-neutral-500" />
       </button>

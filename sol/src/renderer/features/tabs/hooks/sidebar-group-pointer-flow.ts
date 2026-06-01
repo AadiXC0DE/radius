@@ -10,27 +10,33 @@ import {
   getScreenPointFromPointer,
   getScreenRect,
 } from '@renderer/features/tabs/lib/sidebar-screen-geometry'
-import type { SidebarPointerGestureFlowContext } from '@renderer/features/tabs/hooks/sidebar-pointer-gesture-types'
+import { recordSidebarDragPerformanceCounter } from '@renderer/features/tabs/lib/sidebar-drag-performance'
+import type {
+  SidebarPointerGestureFlowContext,
+  SidebarPointerMoveFrame,
+} from '@renderer/features/tabs/hooks/sidebar-pointer-gesture-types'
 
 export function handleSidebarGroupPointerMove(
-  event: PointerEvent,
+  event: SidebarPointerMoveFrame,
   context: SidebarPointerGestureFlowContext,
 ): false | void {
   const {
     beginTabGroupTearOutPreview,
     beginTabTearOutLift,
     cancelTabTearOutPreview,
+    clearSidebarBlockReorderPreview,
+    clearSidebarRuntimeReorderPreview,
     computeSidebarBlockTargetIndex,
-    getSidebarDragItems,
     groupDragSessionRef,
+    readSidebarListClientRect,
     readGroupClientRect,
-    reorderTabBlock,
     returnTabTearOutToDockedReplica,
     scheduleUpdatePreview,
     setDraggingGroupVisual,
     setTornOutGroupId,
-    stripRef,
     tabGroups,
+    updateSidebarRuntimeBlockReorderPreview,
+    updateSidebarBlockReorderPreview,
   } = context
   const groupDrag = groupDragSessionRef.current
   if (groupDrag && event.pointerId === groupDrag.pointerId) {
@@ -40,7 +46,7 @@ export function handleSidebarGroupPointerMove(
     groupDrag.latestScreenPoint = screenPoint
     const dragDirection = event.clientY >= groupDrag.lastClientY ? 'down' : 'up'
     groupDrag.lastClientY = event.clientY
-    const stripRect = stripRef.current?.getBoundingClientRect() ?? groupDrag.groupRect
+    const stripRect = readSidebarListClientRect() ?? groupDrag.groupRect
     const leftStripBand =
       event.clientX < stripRect.left - TAB_TEAR_OUT_DISTANCE_PX ||
       event.clientX > stripRect.right + TAB_TEAR_OUT_DISTANCE_PX
@@ -63,6 +69,9 @@ export function handleSidebarGroupPointerMove(
       groupDrag.dragStage = 'reordering'
     }
     if (groupDrag.dragStage === 'pressed' && leftStripBand && !groupDrag.previewBeginInFlight) {
+      groupDrag.lastTargetIndex = null
+      clearSidebarBlockReorderPreview()
+      clearSidebarRuntimeReorderPreview()
       groupDrag.dragStage = 'lifting'
       groupDrag.previewBeginInFlight = true
       void beginTabGroupTearOutPreview(groupDrag.groupId, screenPoint, getScreenRect(groupDrag.groupRect), {
@@ -122,15 +131,28 @@ export function handleSidebarGroupPointerMove(
           bottom: draggedTop + groupDrag.groupRect.height,
           top: draggedTop,
         }
-    const draggedItem = getSidebarDragItems().find((item) => item.id === `group:${groupDrag.groupId}`)
+    const draggedItemId = `group:${groupDrag.groupId}`
     const targetIndex = computeSidebarBlockTargetIndex(
       draggedBounds,
-      `group:${groupDrag.groupId}`,
+      draggedItemId,
       dragDirection,
     )
-    if (draggedItem && groupDrag.lastTargetIndex !== targetIndex) {
-      groupDrag.lastTargetIndex = targetIndex
-      reorderTabBlock(draggedItem.tabIds, targetIndex)
+    const previewTargetIndex = targetIndex === groupDrag.sourceOrderIndex ? null : targetIndex
+    if (groupDrag.lastTargetIndex !== previewTargetIndex) {
+      groupDrag.lastTargetIndex = previewTargetIndex
+      if (previewTargetIndex === null) {
+        clearSidebarBlockReorderPreview()
+        updateSidebarRuntimeBlockReorderPreview(null)
+      } else {
+        const nextPreview = {
+          draggedItemId,
+          draggedTabIds: groupDrag.draggedTabIds,
+          targetOrderIndex: previewTargetIndex,
+        }
+        if (!updateSidebarRuntimeBlockReorderPreview(nextPreview)) {
+          updateSidebarBlockReorderPreview(nextPreview)
+        }
+      }
       window.browserShell.performTearOutHapticFeedback('alignment')
     }
     return
@@ -139,29 +161,45 @@ export function handleSidebarGroupPointerMove(
 }
 
 export function handleSidebarGroupPointerEnd(
-  event: PointerEvent,
+  event: SidebarPointerMoveFrame,
   context: SidebarPointerGestureFlowContext,
 ): false | void {
   const {
     cancelTabTearOutPreview,
+    clearSidebarBlockReorderPreview,
+    clearSidebarDragScene,
+    clearSidebarRuntimeReorderPreview,
     commitTabGroupTearOut,
     groupDragSessionRef,
     resetCollapsedGroupDragOpenDwell,
+    reorderTabBlock,
+    settleSidebarRuntimeReorderPreviewAfterCommit,
     setDraggingGroupVisual,
     setTornOutGroupId,
     sourceHoverActiveRef,
-    stripRef,
+    readSidebarListClientRect,
   } = context
   const groupDrag = groupDragSessionRef.current
   if (groupDrag && event.pointerId === groupDrag.pointerId) {
+    const releaseStage = groupDrag.dragStage
+    const targetIndex = groupDrag.lastTargetIndex
+    const draggedTabIds = groupDrag.draggedTabIds
     resetCollapsedGroupDragOpenDwell()
     groupDragSessionRef.current = null
     setDraggingGroupVisual(null)
     setTornOutGroupId((groupId) => (groupId === groupDrag.groupId ? null : groupId))
+    clearSidebarBlockReorderPreview()
+    if (releaseStage === 'reordering' && targetIndex !== null) {
+      recordSidebarDragPerformanceCounter('commitWrites')
+      reorderTabBlock(draggedTabIds, targetIndex)
+      settleSidebarRuntimeReorderPreviewAfterCommit()
+    } else {
+      clearSidebarRuntimeReorderPreview()
+    }
+    clearSidebarDragScene()
     if (groupDrag.previewSessionId) {
       const previewSessionId = groupDrag.previewSessionId
-      const strip = stripRef.current
-      const stripRect = strip ? strip.getBoundingClientRect() : groupDrag.groupRect
+      const stripRect = readSidebarListClientRect() ?? groupDrag.groupRect
       const releasedOutsideStripBand =
         event.clientX < stripRect.left - TAB_TEAR_OUT_DISTANCE_PX ||
         event.clientX > stripRect.right + TAB_TEAR_OUT_DISTANCE_PX

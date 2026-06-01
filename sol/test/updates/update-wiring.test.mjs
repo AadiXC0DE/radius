@@ -135,9 +135,9 @@ test('packaged update wiring targets the live ReleaseKit policy service', () => 
   assert.doesNotMatch(updateControllerSource, /autoUpdater\.channel\s*=\s*['"]x64['"]/)
 })
 
-test('Sol 0.1.17 build metadata loads through the packaged ReleaseKit SDK export', () => {
+test('Sol build metadata loads through the packaged ReleaseKit SDK export', () => {
   const packageMetadata = JSON.parse(readSource('package.json'))
-  assert.equal(packageMetadata.version, '0.1.17')
+  assert.match(packageMetadata.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/)
 
   const result = spawnSync(resolve(repoRoot, 'node_modules/.bin/tsx'), [
     '-e',
@@ -146,7 +146,7 @@ test('Sol 0.1.17 build metadata loads through the packaged ReleaseKit SDK export
         const { readSolBrowserBuildMetadata } = await import('./build/sol-build-metadata.ts')
         const metadata = readSolBrowserBuildMetadata({
           name: 'solbrowser',
-          version: '0.1.17',
+          version: ${JSON.stringify(packageMetadata.version)},
           releaseKit: {
             lane: 'production',
             channel: 'stable'

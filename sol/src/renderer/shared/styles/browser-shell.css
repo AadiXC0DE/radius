@@ -40,7 +40,7 @@
   --sidebar-row-height: 34px;
   --sidebar-grouped-row-height: 34px;
   --sidebar-row-gap: 4px;
-  --sidebar-group-radius: 9px;
+  --sidebar-group-radius: 12px;
   --sidebar-group-background-enter-duration: 150ms;
   --sidebar-group-background-exit-duration: 110ms;
   --sidebar-group-row-enter-duration: 180ms;
@@ -484,6 +484,15 @@ html, body, #app {
   -webkit-app-region: drag;
 }
 
+/* Chromium debug builds can DCHECK if CSS-variable-driven chrome tint animates
+ * text/icon `color` during the mouseup lifecycle. Keep foreground changes
+ * discrete in the browser chrome while preserving the visual transitions that
+ * do not involve computed `color`. */
+.browser-top-bar,
+.browser-top-bar * {
+  transition-property: background-color, border-color, box-shadow, opacity, transform, filter, padding, padding-left, padding-right !important;
+}
+
 .browser-top-bar button,
 .browser-top-bar input,
 .browser-top-bar a,
@@ -496,8 +505,8 @@ html, body, #app {
   box-sizing: border-box;
   height: 36px;
   padding: 5px 12px;
-  border-top: 1px solid var(--theme-border-subtle);
-  background: var(--pane-bg);
+  border-top: 1px solid var(--browser-bookmarks-bar-border, var(--theme-border-subtle));
+  background: var(--browser-bookmarks-bar-bg, var(--pane-bg));
   color: var(--theme-fg-primary);
   -webkit-app-region: no-drag;
 }
@@ -913,13 +922,13 @@ html, body, #app {
   min-height: 0;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: var(--browser-pane-corner-radius, var(--browser-pane-radius-normal));
   background: var(--pane-bg-solid);
 }
 
 .browser-split-cell[data-split='true'] {
-  border-color: color-mix(in srgb, var(--theme-border-subtle) 55%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-border-subtle) 55%, transparent);
   border-radius: var(--browser-pane-radius-normal);
   box-shadow:
     0 1px 2px rgba(0, 0, 0, 0.035),
@@ -960,6 +969,91 @@ html, body, #app {
   inset: 0;
   z-index: 1;
   background: var(--pane-bg-solid);
+}
+
+.start-chat-split-surface {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.start-chat-split-surface__stack {
+  display: flex;
+  width: min(100%, 48rem);
+  transform: translateY(-8px);
+  flex-direction: column;
+  align-items: center;
+}
+
+.start-chat-split-surface__logo {
+  display: flex;
+  margin: 0 0 30px;
+  line-height: 1;
+}
+
+.start-chat-split-surface__logo-ghost {
+  position: fixed;
+  z-index: 2147483647;
+  margin: 0;
+  pointer-events: none;
+  line-height: 1;
+}
+
+.start-chat-split-surface__logo-ghost--running {
+  animation: startChatLogoExit 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.start-chat-split-surface__logo-ghost .start-chat-split-surface__logo-mark {
+  width: 100%;
+  height: auto;
+  color: currentColor;
+  animation: none;
+}
+
+.start-chat-split-surface__logo-mark {
+  display: block;
+  width: clamp(56px, 7vw, 78px);
+  height: auto;
+  aspect-ratio: 313 / 292;
+  color: var(--chat-input-send-bg, var(--profile-color, var(--theme-accent)));
+  transform-origin: center bottom;
+  animation: newtabLogoRise 680ms cubic-bezier(0.22, 1, 0.36, 1) 90ms both;
+}
+
+@keyframes startChatLogoExit {
+  0% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes startChatLogoExitReduced {
+  0% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+.start-chat-split-surface__composer {
+  width: 100%;
+}
+
+.start-chat-split-surface__project-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: flex-start;
+  margin-top: 8px;
+  padding: 0 12px;
 }
 
 .browser-split-resize-handle {
@@ -1089,6 +1183,57 @@ html, body, #app {
 .browser-shell-chat-composer-stack {
   isolation: isolate;
   position: relative;
+}
+
+:root[data-chat-input-drop-animation='true']
+  [data-browser-shell-chat-presentation='fullscreen']
+  [data-chat-input-frame] {
+  animation: browserShellChatInputDropIn 520ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@keyframes browserShellChatInputDropIn {
+  0% {
+    opacity: 0.96;
+    transform: translate3d(0, calc(-1 * var(--browser-shell-chat-input-drop-distance, min(42vh, 360px))), 0);
+  }
+
+  58% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-chat-input-drop-animation='true']
+    [data-browser-shell-chat-presentation='fullscreen']
+    [data-chat-input-frame] {
+    animation: none;
+  }
+}
+
+[data-browser-shell-chat-presentation='fullscreen']
+  [data-first-user-message-entrance] {
+  animation: browserShellFirstUserMessageFadeIn 240ms cubic-bezier(0.22, 1, 0.36, 1) 60ms backwards;
+}
+
+@keyframes browserShellFirstUserMessageFadeIn {
+  0% {
+    opacity: 0;
+  }
+
+  100% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-browser-shell-chat-presentation='fullscreen'] [data-first-user-message-entrance] {
+    animation: none;
+  }
 }
 
 .browser-shell-chat-branch {
@@ -1701,9 +1846,11 @@ html, body, #app {
   /* Inherit the same chrome wash the right pane uses. The titlebar
    * background variable is what carries the per-profile tint (set on
    * `.window-frame` from `App.tsx`), so picking it up here means the
-   * sidebar reads as one continuous surface with `.window-content` to
-   * its right instead of falling back to bare macOS vibrancy. */
-  background: var(--window-c-titlebar-background);
+   * sidebar reads as one continuous glass surface. */
+  --tabs-sidebar-surface-background: var(--window-c-titlebar-background);
+  --tabs-sidebar-pinned-tile-background:
+    color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 12%, rgba(255, 255, 255, 0.42));
+  background: var(--tabs-sidebar-surface-background);
   color: var(--theme-fg-primary);
   user-select: none;
   border-right: 0;
@@ -1722,6 +1869,11 @@ html, body, #app {
   transition-property: width, border-color;
   transition-duration: var(--tabs-sidebar-toggle-duration, 180ms);
   transition-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+:root.dark .tabs-sidebar {
+  --tabs-sidebar-pinned-tile-background:
+    color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 12%, rgba(0, 0, 0, 0.36));
 }
 
 .tabs-sidebar[data-collapsed='true'] {
@@ -2021,23 +2173,50 @@ html, body, #app {
   height: 0;
 }
 
-.tabs-sidebar__pinned-section:not([data-empty='true']) + .tabs-sidebar__list,
+.tabs-sidebar__pinned-section:not([data-empty='true']) + .tabs-sidebar__scroll-area .tabs-sidebar__list,
 .tabs-sidebar__pinned-groups-section + .tabs-sidebar__list {
   padding-top: 4px;
 }
 
 .tabs-sidebar__pinned-section {
   flex-shrink: 0;
+  margin-bottom: 0;
   padding: 8px 8px 8px;
   border-bottom: 1px solid transparent;
   position: relative;
+  z-index: 3;
+  background: transparent;
   transition:
     min-height 160ms var(--sidebar-motion-ease),
     opacity 120ms ease,
     padding 160ms var(--sidebar-motion-ease);
 }
 
+.tabs-sidebar__pinned-section:not([data-empty='true']) {
+  margin-bottom: var(--tabs-sidebar-pinned-anchor-margin, -6px);
+}
+
+.tabs-sidebar__pinned-section:not([data-empty='true'])::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 4px;
+  left: 0;
+  height: 1px;
+  background: transparent;
+  pointer-events: none;
+}
+
+.tabs-sidebar[data-normal-tabs-scrolled='true'] .tabs-sidebar__pinned-section:not([data-empty='true'])::after {
+  background: color-mix(in srgb, var(--theme-fg-primary) 10%, transparent);
+}
+
+:root.dark .tabs-sidebar[data-normal-tabs-scrolled='true'] .tabs-sidebar__pinned-section:not([data-empty='true'])::after {
+  background: color-mix(in srgb, var(--theme-fg-primary) 16%, transparent);
+}
+
 .tabs-sidebar__pinned-section[data-empty='true'] {
+  margin-bottom: 0;
   min-height: 0;
   padding-top: 0;
   padding-bottom: 0;
@@ -2075,8 +2254,7 @@ html, body, #app {
   justify-content: center;
   border: 1px solid color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 18%, rgba(15, 23, 42, 0.11));
   border-radius: var(--tabs-sidebar-pinned-radius);
-  background:
-    color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 12%, rgba(255, 255, 255, 0.42));
+  background: var(--tabs-sidebar-pinned-tile-background);
   color: var(--window-c-tab-inactive-text);
   cursor: pointer;
   padding: 0;
@@ -2094,8 +2272,7 @@ html, body, #app {
 }
 
 :root.dark .tabs-sidebar__pinned-tab:not([data-active='true']) {
-  background:
-    color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 12%, rgba(0, 0, 0, 0.36));
+  background: var(--tabs-sidebar-pinned-tile-background);
   border-color: color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 16%, rgba(255, 255, 255, 0.12));
   box-shadow:
     inset 0 1px 0 rgba(0, 0, 0, 0.18),
@@ -2434,12 +2611,15 @@ html, body, #app {
 
 .tabs-sidebar__drag-ghost {
   position: fixed;
-  left: var(--tabs-sidebar-drag-x, 0px);
-  top: var(--tabs-sidebar-drag-y, 0px);
+  left: 0;
+  top: 0;
   width: var(--tabs-sidebar-drag-width, var(--sidebar-row-height));
   height: var(--tabs-sidebar-drag-height, var(--sidebar-row-height));
   z-index: 1000;
   pointer-events: none;
+  contain: layout paint style;
+  transform: translate3d(var(--tabs-sidebar-drag-x, 0px), var(--tabs-sidebar-drag-y, 0px), 0);
+  will-change: transform, width, height;
   transition:
     width 120ms var(--sidebar-motion-ease),
     height 120ms var(--sidebar-motion-ease);
@@ -2560,10 +2740,22 @@ html, body, #app {
   cursor: pointer;
   border-radius: 4px;
   color: inherit;
-  opacity: 0.7;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
   flex-shrink: 0;
   padding: 0;
   -webkit-app-region: no-drag;
+  transition: opacity 100ms ease, background-color 100ms ease, visibility 100ms linear;
+}
+
+.tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__tab:hover .tabs-sidebar__close,
+.tabs-sidebar__tab[data-hovered='true'] .tabs-sidebar__close,
+.tabs-sidebar__tab[data-dragging='true'] .tabs-sidebar__close,
+.tabs-sidebar__tab:focus-within .tabs-sidebar__close {
+  opacity: 0.7;
+  visibility: visible;
+  pointer-events: auto;
 }
 
 .tabs-sidebar__close:hover {
@@ -2595,7 +2787,10 @@ html, body, #app {
   top: 0;
   right: 0;
   left: 0;
-  height: var(--tabs-sidebar-group-background-height, var(--sidebar-grouped-row-height));
+  height: var(
+    --tabs-sidebar-runtime-group-background-height,
+    var(--tabs-sidebar-group-background-height, var(--sidebar-grouped-row-height))
+  );
   border-radius: var(--sidebar-group-radius);
   background: color-mix(in srgb, var(--window-c-tab-hover-bg) 64%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--theme-fg-primary) 8%, transparent);
@@ -2646,16 +2841,23 @@ html, body, #app {
 }
 
 .tabs-sidebar__group-row[data-active='true'] > .tabs-sidebar__group-background-span,
-.tabs-sidebar__group-row[data-hovered='true'] > .tabs-sidebar__group-background-span,
-.tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__group-row:hover > .tabs-sidebar__group-background-span,
-.tabs-sidebar__group-row:focus-within > .tabs-sidebar__group-background-span,
-.tabs-sidebar__group-row--header[data-pending-drop='true'] > .tabs-sidebar__group-background-span {
+.tabs-sidebar__group-row--header[data-pending-drop='true'] > .tabs-sidebar__group-background-span,
+.tabs-sidebar__group-row--header[data-runtime-pending-drop='true'] > .tabs-sidebar__group-background-span {
   opacity: 1;
   transition-duration:
     var(--sidebar-group-background-enter-duration),
     var(--sidebar-group-background-enter-duration),
     var(--sidebar-group-background-enter-duration),
     var(--sidebar-motion-row-duration);
+}
+
+.tabs-sidebar__group-row--header[data-background-suppressed='true'] > .tabs-sidebar__group-background-span,
+.tabs-sidebar__group-row--header[data-runtime-suppress-background='true'] > .tabs-sidebar__group-background-span {
+  opacity: 0;
+}
+
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__group-row--header[data-active='true']:not([data-pending-drop='true']):not([data-runtime-pending-drop='true']) > .tabs-sidebar__group-background-span {
+  opacity: 0;
 }
 
 .tabs-sidebar__group-header {
@@ -2908,6 +3110,30 @@ html, body, #app {
   pointer-events: none;
   user-select: none;
   -webkit-user-drag: none;
+}
+
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__item,
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__tab,
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__pinned-tab,
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__pinned-section,
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__pinned-groups-section,
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__group-row,
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__group-background-span,
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__drag-ghost,
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__drag-ghost > .tabs-sidebar__tab,
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__drag-ghost .tabs-sidebar__favicon,
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__drag-ghost .tabs-sidebar__favicon img,
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__drag-ghost .tabs-sidebar__split-favicon,
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__drag-ghost .tabs-sidebar__split-favicon img,
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__drag-ghost .tabs-sidebar__title,
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__drag-ghost .tabs-sidebar__split-title,
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__footer {
+  animation: none !important;
+  transition: none !important;
+}
+
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__pinned-groups-section::after {
+  transition: none !important;
 }
 
 .tabs-sidebar__group-input {
@@ -3482,16 +3708,13 @@ html, body, #app {
   z-index: 1;
   transition:
     background-color 120ms ease,
-    color 120ms ease,
     width 90ms cubic-bezier(0.32, 0.72, 0, 1),
     flex-basis 90ms cubic-bezier(0.32, 0.72, 0, 1),
     max-width 90ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .window-tabs-list[data-tab-dragging='true'] .tab {
-  transition:
-    background-color 120ms ease,
-    color 120ms ease;
+  transition: background-color 120ms ease;
 }
 
 .tab[data-active='true'] {
@@ -3500,7 +3723,6 @@ html, body, #app {
   box-shadow: none;
   z-index: 10;
   transition:
-    color 120ms ease,
     width 90ms cubic-bezier(0.32, 0.72, 0, 1),
     flex-basis 90ms cubic-bezier(0.32, 0.72, 0, 1),
     max-width 90ms cubic-bezier(0.32, 0.72, 0, 1);
@@ -3512,6 +3734,10 @@ html, body, #app {
 
 :root.dark body[data-chat-open='true'] .tab[data-active='true'] {
   background: #1A1A1A;
+}
+
+.window-frame[data-page-topbar-tint='true'] .tab[data-active='true'] {
+  background: var(--window-c-tab-active-bg);
 }
 
 .window-tabs-list:not([data-tab-dragging='true']) .tab:hover:not([data-active='true']),
@@ -3688,7 +3914,8 @@ html, body, #app {
   align-items: center;
   gap: 6px;
   height: 30px;
-  flex: 0 1 auto;
+  flex: 0 0 var(--tabs-horizontal-group-label-width, auto);
+  width: var(--tabs-horizontal-group-label-width, auto);
   min-width: var(--tabs-horizontal-group-label-min-width);
   max-width: var(--tabs-horizontal-group-label-max-width);
   padding: 0 12px 0 10px;
@@ -3966,6 +4193,7 @@ html, body, #app {
 
 .tab[data-in-group='true'][data-active='true'] {
   background: #ffffff;
+  color: var(--window-c-tab-active-text);
   box-shadow: none;
   z-index: 10;
 }
@@ -4031,6 +4259,11 @@ html, body, #app {
   background: #0F0F12;
 }
 
+.window-frame[data-page-topbar-tint='true'] .tab[data-in-group='true'][data-active='true'] {
+  background: var(--window-c-tab-active-bg);
+  color: var(--window-c-tab-active-text);
+}
+
 :root.dark .window-tabs-list:not([data-tab-dragging='true']) .tab[data-in-group='true']:hover:not([data-active='true']),
 :root.dark .tab[data-in-group='true'][data-hovered='true']:not([data-active='true']) {
   background: var(--window-c-tab-hover-bg);
@@ -4080,6 +4313,10 @@ html, body, #app {
 
 :root.dark body[data-chat-open='true'] .tab-flare svg {
   fill: #1A1A1A;
+}
+
+.window-frame[data-page-topbar-tint='true'] .tab[data-active='true'] .tab-flare svg {
+  fill: var(--window-c-tab-active-bg);
 }
 
 /* Shadow layer for active tab */
@@ -4343,6 +4580,10 @@ html, body, #app {
   background: #1A1A1A;
 }
 
+.window-frame[data-page-topbar-tint='true'] .tab[data-active='true'] .tab-active-bg {
+  background: var(--window-c-tab-active-bg);
+}
+
 /* Tab favicon */
 .tab-favicon {
   width: 22px;
@@ -4518,8 +4759,10 @@ html, body, #app {
   padding: 0;
   border-radius: 8px;
   color: var(--window-c-text);
-  opacity: 0.6;
-  transition: opacity 0.1s ease, background-color 0.1s ease;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.1s ease, background-color 0.1s ease, visibility 0.1s linear;
 }
 
 .tab[data-width-mode='collapsed'] .tab-close {
@@ -4531,6 +4774,18 @@ html, body, #app {
 .tab-close:hover {
   opacity: 1;
   background: var(--window-c-control-hover);
+}
+
+.window-tabs-list:not([data-tab-dragging='true']) .tab:hover .tab-close,
+.tab[data-hovered='true'] .tab-close,
+.tab:focus-within .tab-close {
+  opacity: 0.6;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.tab-close:hover {
+  opacity: 1;
 }
 
 .tab:not([data-active='true']) .tab-close:hover {
@@ -4663,7 +4918,8 @@ html, body, #app {
    collide with the surrounding chrome. */
 /* =========================================================================== */
 
-:root[data-page='newtab'] {
+:root[data-page='newtab'],
+:root[data-start-chat-surface='true'] {
   /* Page chrome */
   --newtab-bg: #fcf8f8;
   --newtab-fg: #171717;
@@ -4709,7 +4965,9 @@ html, body, #app {
 }
 
 :root[data-page='newtab'].dark,
-:root[data-page='newtab'][data-theme='dark'] {
+:root[data-page='newtab'][data-theme='dark'],
+:root[data-start-chat-surface='true'].dark,
+:root[data-start-chat-surface='true'][data-theme='dark'] {
   --newtab-bg: #0f0f14;
   --newtab-fg: #f5f5f5;
   --newtab-fg-muted: #a3a0a2;
@@ -5620,14 +5878,15 @@ diffs-container {
 /* Newtab redesign — centered prompt with one input surface and an accented
    control strip. These overrides intentionally retire the old suggestion list
    without disturbing historical class names that may still exist in snapshots. */
-:root[data-page='newtab'] {
+:root[data-page='newtab'],
+:root[data-start-chat-surface='true'] {
   --newtab-bg: #fffefe;
   --newtab-title-fg: #161616;
   --newtab-card-bg: rgba(255, 255, 255, 0.98);
-  --newtab-card-border: rgba(15, 23, 42, 0.09);
-  --newtab-card-shadow: none;
+  --newtab-card-border: #EAEBEC;
+  --newtab-card-shadow: 0 3px 8.7px rgba(var(--newtab-halo-rgb), 0.63);
   --newtab-accent: rgba(var(--newtab-halo-rgb), 1);
-  --newtab-project-strip-bg: color-mix(in srgb, var(--newtab-accent) 10%, #f4f4f3);
+  --newtab-project-strip-bg: transparent;
   --newtab-control-hover-bg: color-mix(in srgb, var(--newtab-accent) 6%, #ECEDEF);
   --newtab-control-active-bg: color-mix(in srgb, var(--newtab-accent) 8%, #E2E4E7);
   --newtab-submit-bg: var(--newtab-accent);
@@ -5636,11 +5895,14 @@ diffs-container {
 }
 
 :root[data-page='newtab'].dark,
-:root[data-page='newtab'][data-theme='dark'] {
+:root[data-page='newtab'][data-theme='dark'],
+:root[data-start-chat-surface='true'].dark,
+:root[data-start-chat-surface='true'][data-theme='dark'] {
   --newtab-title-fg: #f5f5f5;
   --newtab-card-bg: rgba(25, 25, 29, 0.92);
   --newtab-card-border: rgba(255, 255, 255, 0.12);
-  --newtab-project-strip-bg: color-mix(in srgb, var(--newtab-accent) 12%, rgba(255, 255, 255, 0.05));
+  --newtab-card-shadow: 0 3px 8.7px rgba(var(--newtab-halo-rgb), 0.42);
+  --newtab-project-strip-bg: transparent;
   --newtab-control-hover-bg: color-mix(in srgb, var(--newtab-accent) 8%, rgba(255, 255, 255, 0.075));
   --newtab-control-active-bg: color-mix(in srgb, var(--newtab-accent) 10%, rgba(255, 255, 255, 0.1));
   --newtab-submit-bg: var(--newtab-accent);
@@ -5673,12 +5935,65 @@ diffs-container {
   text-align: center;
 }
 
+.newtab-title--logo {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  margin-bottom: 30px;
+  line-height: 1;
+  transform-origin: center bottom;
+  animation: newtabLogoRise 680ms cubic-bezier(0.22, 1, 0.36, 1) 90ms both;
+}
+
+.newtab-title-logo {
+  display: block;
+  width: clamp(56px, 7vw, 78px);
+  aspect-ratio: 313 / 292;
+  background: var(--newtab-accent);
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
+}
+
 .newtab-card-wrap {
+  position: relative;
+  z-index: 2;
   width: 100%;
   max-width: 750px;
   display: flex;
   flex-direction: column;
   align-items: stretch;
+}
+
+@keyframes newtabLogoRise {
+  0% {
+    opacity: 0;
+    transform: translateY(88px) scale(0.92);
+  }
+
+  46% {
+    opacity: 0.72;
+  }
+
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .newtab-title--logo,
+  .start-chat-split-surface__logo-mark {
+    animation: none;
+  }
+
+  .start-chat-split-surface__logo-ghost--running {
+    animation: startChatLogoExitReduced 1ms linear both;
+  }
 }
 
 .newtab-halo {
@@ -5908,6 +6223,10 @@ diffs-container {
   border-radius: 9999px;
 }
 
+.newtab-context-button {
+  color: color-mix(in srgb, var(--newtab-fg-muted) 72%, transparent);
+}
+
 .newtab-icon-button--subtle {
   width: 32px;
   height: 32px;
@@ -5922,11 +6241,19 @@ diffs-container {
   padding: 0 9px;
   border-radius: 9999px;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .newtab-model-pill {
   color: color-mix(in srgb, var(--newtab-fg-muted) 85%, var(--newtab-fg));
+}
+
+.newtab-model-intelligence-label {
+  font-weight: 300 !important;
+}
+
+.newtab-control-label {
+  font-weight: 300 !important;
 }
 
 .newtab-context-button,
@@ -6020,7 +6347,7 @@ diffs-container {
   cursor: pointer;
   font: inherit;
   font-size: 13px;
-  font-weight: 400;
+  font-weight: 300;
   line-height: 18px;
   padding: 5px 10px;
   text-align: left;
@@ -6125,7 +6452,7 @@ diffs-container {
   padding: 0 10px 3px;
   color: var(--newtab-fg-subtle);
   font-size: 13px;
-  font-weight: 400;
+  font-weight: 300;
   line-height: 18px;
 }
 
@@ -6149,7 +6476,7 @@ diffs-container {
   cursor: pointer;
   font: inherit;
   font-size: 13px;
-  font-weight: 400;
+  font-weight: 300;
   line-height: 18px;
   padding: 5px 10px;
   text-align: left;
@@ -6758,6 +7085,7 @@ diffs-container {
   color: var(--newtab-fg);
   font: inherit;
   font-size: 13px;
+  font-weight: 300;
   line-height: 18px;
   padding: 0;
   outline: none;
@@ -6777,6 +7105,7 @@ diffs-container {
 .newtab-project-dropdown-empty {
   padding: 8px 9px 10px;
   font-size: 13px;
+  font-weight: 300;
   line-height: 18px;
   color: var(--newtab-fg-subtle);
 }
@@ -6807,7 +7136,7 @@ diffs-container {
   cursor: pointer;
   font: inherit;
   font-size: 13px;
-  font-weight: 400;
+  font-weight: 300;
   line-height: 18px;
   padding: 5px 10px;
   text-align: left;
@@ -6863,16 +7192,16 @@ diffs-container {
 
 .newtab-controls {
   position: relative;
-  z-index: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
-  min-height: 52px;
+  min-height: 32px;
   justify-content: flex-start;
   gap: 12px;
-  margin-top: -26px;
-  padding: 30px 12px 6px;
+  margin-top: 8px;
+  padding: 0 12px;
   background: var(--newtab-project-strip-bg);
-  border-radius: 0 0 20px 20px;
+  border-radius: 0;
   box-shadow: none;
 }
 
@@ -6883,6 +7212,7 @@ diffs-container {
   z-index: -1;
   border-radius: inherit;
   background: inherit;
+  display: none;
 }
 
 .newtab-bottom-control {
@@ -6894,7 +7224,7 @@ diffs-container {
   padding: 0 9px;
   border-radius: 9999px;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 400;
 }
 
 @media (max-height: 720px) {
@@ -6954,7 +7284,7 @@ diffs-container {
   .newtab-controls {
     gap: 6px;
     padding-inline: 12px;
-    overflow: hidden;
+    overflow: visible;
   }
 
 }
@@ -7020,9 +7350,9 @@ diffs-container {
   }
 
   .newtab-controls {
-    min-height: 44px;
-    margin-top: -22px;
-    padding: 26px 10px 4px;
+    min-height: 28px;
+    margin-top: 8px;
+    padding: 0 10px;
   }
 
   .newtab-controls::before {
@@ -7238,6 +7568,10 @@ body[data-debug-layout='true'] .browser-split-cell::before {
   color: var(--theme-fg-primary, #111);
   font-family: var(--sol-font-sans);
   background: var(--window-c-bg-base, #fff);
+}
+
+.internal-chat-page--transition {
+  pointer-events: none;
 }
 
 .internal-chat-page__scroll {

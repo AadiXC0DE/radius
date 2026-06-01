@@ -15,7 +15,7 @@ import {
 import { ImagePreviewCard, PageReferenceCard } from '@inspector/chat-ui/components'
 import { createChatInputExtensions, PlanModeToggle, TipTapEditor } from '@inspector/chat-ui/composer'
 
-import { NEWTAB_PAGE } from '@shared/internal-pages/contracts/newtab'
+import { CHAT_PAGE } from '@shared/internal-pages/contracts/chat'
 import { BrowserShellMentionNode } from '@renderer/features/chat/input/browser-shell-mention-node'
 import { extractMentionContextsFromJSON } from '@renderer/features/chat/input/browser-shell-mention-context'
 import {
@@ -34,6 +34,7 @@ import {
   sendNewtabStartChat,
   type NewtabRecentProject,
 } from '@shared/internal-pages/newtab-commands'
+import Tooltip from '@renderer/components/native-tooltip'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
 import { NewtabMenuAnchor } from './components/newtab-menu-anchor'
 import { NewtabModelMenu } from './components/newtab-model-menu'
@@ -62,9 +63,14 @@ import { useNewtabMenuState } from './use-newtab-menu-state'
 import { handleNewtabAccentUpdate } from './use-newtab-accent-sync'
 import { useNewtabSnapshot } from './use-newtab-snapshot'
 import { useNewtabProjectBranchWorkflow } from './use-newtab-project-branch-workflow'
+import solLogoMask from './assets/favicon.svg'
 
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
 const NEWTAB_INPUT_PLACEHOLDER = 'Ask anything. / for skills, @ for plugins or files'
+const BRANCH_MENU_WIDTH = 296
+const BRANCH_MENU_HEIGHT = 286
+const MENU_VIEWPORT_PADDING = 8
+const MENU_VERTICAL_GAP = 6
 
 type NewtabAttachedFile = {
   id: string
@@ -85,6 +91,10 @@ type NewtabEditorHandle = {
 
 function createAttachedFileId(): string {
   return `newtab-file-${crypto.randomUUID()}`
+}
+
+function clampMenuPosition(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), Math.max(min, max))
 }
 
 function isImageAttachmentFile(file: File): boolean {
@@ -146,7 +156,7 @@ function renderPermissionOptionIcon(option: PermissionOption): React.ReactNode {
 }
 
 export default function NewTab() {
-  const { info, post } = useContentViewPage(NEWTAB_PAGE, {
+  const { info, post } = useContentViewPage(CHAT_PAGE, {
     'theme:changed': ({ theme }) => {
       document.documentElement.dataset.theme = theme
       document.documentElement.classList.toggle('dark', theme === 'dark')
@@ -197,6 +207,9 @@ export default function NewTab() {
   }, [])
   const inputRef = React.useRef<NewtabEditorHandle | null>(null)
   const projectTriggerRef = React.useRef<HTMLButtonElement | null>(null)
+  const branchTriggerRef = React.useRef<HTMLButtonElement | null>(null)
+  const [branchMenuStyle, setBranchMenuStyle] = React.useState<React.CSSProperties | null>(null)
+  const [modelMenuFocusRequest, setModelMenuFocusRequest] = React.useState(0)
   const { activeMenu, cardRef, toggleMenu, closeMenu } = useNewtabMenuState()
   const {
     branchOptions,
@@ -394,10 +407,69 @@ export default function NewTab() {
     withMenuClose(setSpeed, closeMenu)(next)
   }, [closeMenu])
 
+  const openModelMenuForKeyboard = React.useCallback(() => {
+    if (activeMenu !== 'model') toggleMenu('model')
+    setModelMenuFocusRequest((request) => request + 1)
+  }, [activeMenu, toggleMenu])
+
+  React.useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return
+      if (!event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey) return
+      if (event.key.toLowerCase() !== 'm') return
+
+      event.preventDefault()
+      openModelMenuForKeyboard()
+    }
+
+    document.addEventListener('keydown', handleKeyDown, true)
+    return () => document.removeEventListener('keydown', handleKeyDown, true)
+  }, [openModelMenuForKeyboard])
+
   const toggleBranchMenu = React.useCallback(() => {
     refreshBranches()
     toggleMenu('branch')
   }, [refreshBranches, toggleMenu])
+
+  const updateBranchMenuPosition = React.useCallback(() => {
+    const trigger = branchTriggerRef.current
+    if (!trigger) {
+      setBranchMenuStyle(null)
+      return
+    }
+
+    const rect = trigger.getBoundingClientRect()
+    const maxHeight = Math.max(72, window.innerHeight - (MENU_VIEWPORT_PADDING * 2))
+    const visibleHeight = Math.min(BRANCH_MENU_HEIGHT, maxHeight)
+    setBranchMenuStyle({
+      position: 'fixed',
+      left: clampMenuPosition(rect.left, MENU_VIEWPORT_PADDING, window.innerWidth - BRANCH_MENU_WIDTH - MENU_VIEWPORT_PADDING),
+      right: 'auto',
+      top: clampMenuPosition(
+        rect.bottom + MENU_VERTICAL_GAP,
+        MENU_VIEWPORT_PADDING,
+        window.innerHeight - visibleHeight - MENU_VIEWPORT_PADDING,
+      ),
+      width: BRANCH_MENU_WIDTH,
+      maxHeight,
+      overflowY: 'auto',
+    })
+  }, [])
+
+  React.useLayoutEffect(() => {
+    if (activeMenu !== 'branch') {
+      setBranchMenuStyle(null)
+      return undefined
+    }
+
+    updateBranchMenuPosition()
+    window.addEventListener('resize', updateBranchMenuPosition)
+    window.addEventListener('scroll', updateBranchMenuPosition, true)
+    return () => {
+      window.removeEventListener('resize', updateBranchMenuPosition)
+      window.removeEventListener('scroll', updateBranchMenuPosition, true)
+    }
+  }, [activeMenu, updateBranchMenuPosition])
 
   const modelTriggerLabel = compactModelLabel(modelLabel)
   const intelligenceTriggerLabel = intelligenceLabelForId(intelligenceLevel)
@@ -413,7 +485,16 @@ export default function NewTab() {
   return (
     <main className="newtab-root">
       <div className="newtab-stack">
-        <h1 className="newtab-title">What should we work on?</h1>
+        <h1 className="newtab-title newtab-title--logo" aria-label="Sol">
+          <span
+            className="newtab-title-logo"
+            style={{
+              WebkitMaskImage: `url(${solLogoMask})`,
+              maskImage: `url(${solLogoMask})`,
+            }}
+            aria-hidden="true"
+          />
+        </h1>
 
         <form className="newtab-card-wrap" onSubmit={handleSubmit}>
           <div className="newtab-halo" aria-hidden="true" />
@@ -487,7 +568,7 @@ export default function NewTab() {
                         onClick={handleFileAttachClick}
                         aria-label={hasAttachedFiles ? 'Add more files' : 'Add context'}
                       >
-                        <Plus size={20} strokeWidth={1.8} />
+                        <Plus size={17} strokeWidth={1.8} />
                       </button>
 
                       <NewtabMenuAnchor
@@ -504,7 +585,7 @@ export default function NewTab() {
                           aria-expanded={activeMenu === 'permissions'}
                         >
                           {renderPermissionOptionIcon(permissionLabel)}
-                          <span>{permissionLabel}</span>
+                          <span className="newtab-control-label">{permissionLabel}</span>
                           <ChevronDown size={14} strokeWidth={1.8} />
                         </button>
                       </NewtabMenuAnchor>
@@ -528,18 +609,27 @@ export default function NewTab() {
                         onSelectModel={selectModel}
                         onSelectIntelligence={selectIntelligence}
                         onSelectSpeed={selectSpeed}
+                        focusRequest={modelMenuFocusRequest}
                       >
-                        <button
-                          type="button"
-                          className="newtab-model-pill newtab-model-selector-pill"
-                          onClick={() => toggleMenu('model')}
-                          aria-expanded={activeMenu === 'model'}
-                        >
-                          <Zap size={15} strokeWidth={2.1} fill="currentColor" />
-                          <span>{modelTriggerLabel}</span>
-                          <span>{intelligenceTriggerLabel}</span>
-                          <ChevronDown size={14} strokeWidth={1.8} />
-                        </button>
+                        <Tooltip title="Select model" shortcut="⌃⇧M" placement="above">
+                          <button
+                            type="button"
+                            className="newtab-model-pill newtab-model-selector-pill"
+                            onClick={() => toggleMenu('model')}
+                            onKeyDown={(event) => {
+                              if (event.key !== 'ArrowDown' && event.key !== 'Enter' && event.key !== ' ') return
+                              event.preventDefault()
+                              openModelMenuForKeyboard()
+                            }}
+                            aria-expanded={activeMenu === 'model'}
+                            aria-keyshortcuts="Control+Shift+M"
+                          >
+                            <Zap size={15} strokeWidth={2.1} fill="currentColor" />
+                            <span>{modelTriggerLabel}</span>
+                            <span className="newtab-model-intelligence-label">{intelligenceTriggerLabel}</span>
+                            <ChevronDown size={14} strokeWidth={1.8} />
+                          </button>
+                        </Tooltip>
                       </NewtabModelMenu>
 
                       <button
@@ -571,7 +661,7 @@ export default function NewTab() {
                   ) : (
                     <FolderPlus size={15} strokeWidth={1.8} />
                   )}
-                  <span>{projectTriggerLabel}</span>
+                  <span className="newtab-control-label">{projectTriggerLabel}</span>
                   <ChevronDown size={14} strokeWidth={1.8} />
                 </button>
                 <ProjectDropdown
@@ -589,6 +679,7 @@ export default function NewTab() {
               {showBranchControl && currentBranch ? (
                 <div className="newtab-menu-anchor">
                   <button
+                    ref={branchTriggerRef}
                     type="button"
                     className="newtab-bottom-control"
                     onClick={toggleBranchMenu}
@@ -605,6 +696,7 @@ export default function NewTab() {
                       classPrefix="newtab-branch"
                       currentBranch={currentBranch}
                       pendingBranchName={pendingBranchName}
+                      style={branchMenuStyle ?? undefined}
                       onSelect={selectBranch}
                       onCreateBranch={openCreateBranch}
                       onClose={closeMenu}

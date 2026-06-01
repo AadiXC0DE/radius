@@ -1,4 +1,5 @@
 import type { TabGroup } from '../groups/tab-groups'
+import type { PreparedHorizontalTabStripGeometry } from './horizontal-layout-model'
 
 export const HORIZONTAL_DRAG_POLICY = {
   groupEdgeBufferPx: 8,
@@ -210,4 +211,28 @@ export function resolveHorizontalReorderTargetIndex(input: {
   }
 
   return targetIndex
+}
+
+export function resolvePreparedHorizontalReorderTargetIndex(input: {
+  direction: HorizontalDragDirection
+  draggedBounds: { left: number; right: number }
+  draggedTabIds: readonly number[]
+  geometry: PreparedHorizontalTabStripGeometry
+  startIndex?: number
+}): number {
+  const startIndex = input.startIndex ?? (() => {
+    for (const tabId of input.draggedTabIds) {
+      const index = input.geometry.tabIdToOrderIndex.get(tabId)
+      if (index !== undefined) return index
+    }
+    return 0
+  })()
+
+  return resolveHorizontalReorderTargetIndex({
+    direction: input.direction,
+    draggedBounds: input.draggedBounds,
+    draggedTabIds: input.draggedTabIds,
+    slots: input.geometry.slots,
+    startIndex,
+  })
 }

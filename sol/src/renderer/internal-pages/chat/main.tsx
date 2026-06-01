@@ -7,11 +7,14 @@ import { CHAT_PAGE, type ChatPageSnapshot } from '@shared/internal-pages/contrac
 import { parseChatPageUrl } from '@shared/chat/chat-url'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
 import { SentryErrorBoundary } from '@renderer/lib/observability/SentryErrorBoundary'
+import NewTab from '../newtab/NewTab'
 import '@renderer/shared/styles/browser-shell.css'
+
+const CHAT_ROUTE_REPLACED_EVENT = 'browser-shell:chat-route-replaced'
 
 initSentryRenderer()
 
-document.documentElement.dataset.page = 'chat'
+document.documentElement.dataset.page = parseChatPageUrl(window.location.href) ? 'chat' : 'newtab'
 
 type PendingUserMessage = {
   id: string
@@ -49,10 +52,10 @@ function messageCreatedAt(message: ChatMessage): number | undefined {
   return typeof metadata?.createdAt === 'number' ? metadata.createdAt : undefined
 }
 
-function ChatInternalPage() {
-  const chatId = React.useMemo(() => parseChatPageUrl(window.location.href), [])
+function ChatInternalPage({ chatId }: { chatId: string }) {
   const [snapshot, setSnapshot] = React.useState<ChatPageSnapshot | null>(null)
   const [draft, setDraft] = React.useState('')
+  const [showMissingChat, setShowMissingChat] = React.useState(false)
   const [pendingUserMessages, setPendingUserMessages] = React.useState<PendingUserMessage[]>([])
   const dispatchedSeedRef = React.useRef<string | null>(null)
   const { post } = useContentViewPage(CHAT_PAGE, {
@@ -68,6 +71,10 @@ function ChatInternalPage() {
   React.useEffect(() => {
     post('chat:command', { type: 'ready', chatId })
   }, [chatId, post])
+
+  React.useEffect(() => {
+    setShowMissingChat(false)
+  }, [chatId])
 
   const submitText = React.useCallback((value: string, options?: { htmlContent?: string }) => {
     const trimmed = value.trim()
@@ -100,6 +107,16 @@ function ChatInternalPage() {
   }, [chatId, snapshot?.composer?.pendingSeed, submitText])
 
   const state = snapshot?.route ?? null
+  React.useEffect(() => {
+    if (state?.exists !== false) {
+      setShowMissingChat(false)
+      return undefined
+    }
+
+    const id = window.setTimeout(() => setShowMissingChat(true), 350)
+    return () => window.clearTimeout(id)
+  }, [state?.exists])
+
   const renderedMessages = React.useMemo(() => {
     const confirmedMessages = snapshot?.session?.messages ?? []
     const confirmedTexts = new Set<string>()
@@ -128,6 +145,10 @@ function ChatInternalPage() {
     }
     return messages
   }, [pendingUserMessages, snapshot?.session?.messages])
+
+  if (!snapshot || (state?.exists === false && !showMissingChat)) {
+    return <main className="internal-chat-page internal-chat-page--transition" aria-busy="true" />
+  }
 
   return (
     <main className="internal-chat-page">
@@ -210,6 +231,35 @@ function ChatInternalPage() {
   )
 }
 
+function ChatPageRoot() {
+  const [chatId, setChatId] = React.useState(() => parseChatPageUrl(window.location.href))
+
+  React.useEffect(() => {
+    const handleRouteReplaced = (event: Event) => {
+      const detail = (event as CustomEvent<{ chatId?: string | null; url?: string }>).detail
+      const nextChatId = detail?.chatId?.trim() || parseChatPageUrl(detail?.url ?? window.location.href)
+      setChatId(nextChatId)
+    }
+
+    window.addEventListener(CHAT_ROUTE_REPLACED_EVENT, handleRouteReplaced)
+    window.addEventListener('popstate', handleRouteReplaced)
+    return () => {
+      window.removeEventListener(CHAT_ROUTE_REPLACED_EVENT, handleRouteReplaced)
+      window.removeEventListener('popstate', handleRouteReplaced)
+    }
+  }, [])
+
+  React.useLayoutEffect(() => {
+    document.documentElement.dataset.page = chatId ? 'chat' : 'newtab'
+  }, [chatId])
+
+  if (!chatId) {
+    return <NewTab />
+  }
+
+  return <ChatInternalPage key={chatId} chatId={chatId} />
+}
+
 const appElement = document.getElementById('app')
 if (!appElement) {
   throw new Error('Missing #app root for chat internal page')
@@ -218,7 +268,7 @@ if (!appElement) {
 createRoot(appElement).render(
   <React.StrictMode>
     <SentryErrorBoundary boundaryName="internal-page-chat">
-      <ChatInternalPage />
+      <ChatPageRoot />
     </SentryErrorBoundary>
   </React.StrictMode>,
 )

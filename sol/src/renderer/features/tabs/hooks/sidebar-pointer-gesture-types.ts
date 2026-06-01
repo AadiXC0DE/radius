@@ -14,8 +14,15 @@ import type {
   SidebarGroupDragSession,
   SidebarTabDragSession,
 } from '@renderer/features/tabs/lib/sidebar-drag-sessions'
-import type { SidebarSourceGroupPlaceholder } from '@renderer/features/tabs/lib/sidebar-layout-model'
+import type { SidebarDragProjection } from '@renderer/features/tabs/lib/sidebar-drag-projection'
+import type { PreparedSidebarDragPlacementSlot } from '@renderer/features/tabs/lib/sidebar-drag-placement'
+import type {
+  SidebarBlockReorderPreviewState,
+  SidebarSourceGroupPlaceholder,
+} from '@renderer/features/tabs/lib/sidebar-layout-model'
 import type { SidebarPendingGroupDropProjection } from '@renderer/features/tabs/lib/sidebar-pending-group-drop'
+import type { PreparedSidebarPinnedTargetTable } from '@renderer/features/tabs/lib/sidebar-pinned-section-layout'
+import type { SidebarPinnedRuntimePreviewState } from '@renderer/features/tabs/lib/sidebar-pinned-runtime-preview'
 import type { TabSlotEntry } from '@renderer/features/tabs/lib/sidebar-tab-slot-entries'
 import type { TabGroup, TabGroupMembershipTarget } from '@renderer/features/tabs/groups/tab-groups'
 import type { ScreenPoint, ScreenRect } from '@shared/tabs/tab-tearout'
@@ -24,9 +31,10 @@ export type MutableRef<T> = {
   current: T
 }
 
-export type SidebarDragItem = {
-  id: string
-  tabIds: number[]
+export type SidebarPointerMoveFrame = {
+  clientX: number
+  clientY: number
+  pointerId: number
 }
 
 export type UseSidebarPointerGestureControllerOptions = {
@@ -58,6 +66,10 @@ export type UseSidebarPointerGestureControllerOptions = {
     previewSessionId: string,
     options?: { mode?: 'cancel' | 'discard' },
   ) => Promise<void>
+  clearSidebarBlockReorderPreview: () => void
+  clearSidebarDragScene: () => void
+  clearSidebarPinnedRuntimePreview: () => void
+  clearSidebarRuntimeReorderPreview: () => void
   clearPendingGroupDrop: () => void
   clearLocalHoverInsertionState: () => void
   collapsedGroupDragOpenRef: MutableRef<{
@@ -73,6 +85,17 @@ export type UseSidebarPointerGestureControllerOptions = {
     draggedItemId: string,
     dragDirection: 'down' | 'up',
   ) => number
+  computeSidebarPlacementSlot: (
+    pointerClientY: number,
+    draggedTabIds: readonly number[],
+    options: {
+      allowedCollapsedGroupId?: string | null
+      bottomExitBufferPx: number
+      bottomExitGroupId?: string | null
+      draggedSlotBoundaryOffsetPx: number
+      groupTitleTopEntryInsetPx: number
+    },
+  ) => PreparedSidebarDragPlacementSlot
   computeSidebarSlotDropTarget: (
     pointerClientY: number,
     draggedTabIds: readonly number[],
@@ -94,10 +117,19 @@ export type UseSidebarPointerGestureControllerOptions = {
   dragBoundaryLineCacheRef: MutableRef<Map<string, number>>
   dragSessionRef: MutableRef<SidebarTabDragSession | null>
   findCollapsedGroupTitleAtPointer: (clientY: number) => string | null
-  getSidebarDragItems: () => SidebarDragItem[]
   groupDragSessionRef: MutableRef<SidebarGroupDragSession | null>
-  hoveredTabId: number | null
   pendingGroupDropRef: MutableRef<SidebarPendingGroupDropProjection | null>
+  computePinnedGroupPlacementSlot: (
+    pointerClientY: number,
+    draggedTabIds: readonly number[],
+    options: {
+      allowedCollapsedGroupId?: string | null
+      bottomExitBufferPx: number
+      bottomExitGroupId?: string | null
+      draggedSlotBoundaryOffsetPx: number
+      groupTitleTopEntryInsetPx: number
+    },
+  ) => PreparedSidebarDragPlacementSlot
   computePinnedGroupSlotDropTarget: (
     pointerClientY: number,
     draggedTabIds: readonly number[],
@@ -125,10 +157,16 @@ export type UseSidebarPointerGestureControllerOptions = {
     pointer: { clientX: number; clientY: number },
     options?: { sourcePinned?: boolean; zoneRect?: DOMRect | null },
   ) => { index: number; rect: ScreenRect } | null
+  readPinnedPreviewTargetTable: (
+    sourcePinned: boolean,
+    zoneRect?: DOMRect | null,
+  ) => PreparedSidebarPinnedTargetTable | null
   readPinnedPreviewTargetScreenRect: (
     pointer: { clientX: number; clientY: number },
     options?: { sourcePinned?: boolean; zoneRect?: DOMRect | null },
   ) => ScreenRect | null
+  readRendererDragGhost: () => SidebarRendererDragGhost | null
+  readSidebarListClientRect: () => DOMRect | null
   readSidebarDropInsertionIndex: (
     targetOrderIndex: number,
     targetGroup: TabGroupMembershipTarget,
@@ -136,6 +174,10 @@ export type UseSidebarPointerGestureControllerOptions = {
   readSidebarInsertionSlotScreenRect: (
     insertionIndex: number,
     shape?: SidebarTabPreviewShape,
+  ) => ScreenRect | null
+  readSidebarRuntimePendingDropTargetScreenRect: (
+    pendingGroupDrop: SidebarPendingGroupDropProjection,
+    shape: SidebarTabPreviewShape,
   ) => ScreenRect | null
   readDragPreviewTargetScreenRect: (tabId: number) => ScreenRect | null
   readDraggedTabSlotScreenRect: (tabId: number) => ScreenRect | null
@@ -161,11 +203,11 @@ export type UseSidebarPointerGestureControllerOptions = {
       tabSnapshotDataUrl?: string
     },
   ) => void
+  settleSidebarRuntimeReorderPreviewAfterCommit: () => void
   setActiveTab: (tabId: number) => Promise<void>
   setDragSourceGroupPlaceholder: Dispatch<SetStateAction<SidebarSourceGroupPlaceholder | null>>
   setDraggingGroupVisual: Dispatch<SetStateAction<{ groupId: string; offsetY: number } | null>>
   setDraggingTabId: Dispatch<SetStateAction<number | null>>
-  setHoveredTabId: Dispatch<SetStateAction<number | null>>
   setPinnedDropPreviewIndex: Dispatch<SetStateAction<number | null>>
   setPinnedDropTargetActive: Dispatch<SetStateAction<boolean>>
   setTabPinned: (
@@ -185,6 +227,12 @@ export type UseSidebarPointerGestureControllerOptions = {
   tabs: readonly BrowserTab[]
   tabSlotEntriesRef: MutableRef<TabSlotEntry[]>
   updatePendingGroupDrop: (next: SidebarPendingGroupDropProjection | null) => void
+  updatePendingGroupDropCommitIntent: (next: SidebarPendingGroupDropProjection | null) => void
+  updateSidebarPinnedRuntimePreview: (next: SidebarPinnedRuntimePreviewState | null) => boolean
+  updateSidebarRuntimeBlockReorderPreview: (next: SidebarBlockReorderPreviewState | null) => boolean
+  updateSidebarRuntimeDragProjectionPreview: (next: SidebarDragProjection | null) => boolean
+  updateSidebarRuntimeReorderPreview: (next: SidebarPendingGroupDropProjection | null) => boolean
+  updateSidebarBlockReorderPreview: (next: SidebarBlockReorderPreviewState | null) => void
   updateTabTearOutPreview: (
     previewSessionId: string,
     pointer: ScreenPoint,
@@ -198,5 +246,6 @@ export type UseSidebarPointerGestureControllerOptions = {
 }
 
 export type SidebarPointerGestureFlowContext = UseSidebarPointerGestureControllerOptions & {
+  pointerMoveFrameActiveRef: MutableRef<boolean>
   sourceHoverActiveRef: MutableRef<boolean>
 }

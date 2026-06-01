@@ -1,0 +1,621 @@
+import * as React from 'react';
+import clsx from 'clsx';
+import { Check, ChevronRight, Copy, Globe, ListTree, PencilLine, Search, SquareTerminal } from 'lucide-react';
+import { fileFromShellReadCommand, isMcpTool, meaningfulToolLabel, searchQueryFromShellCommand, shellArgCommand, shellArgPath, shellCommandKind, stripToolLabelPrefix, } from '@inspector/chat-core';
+import { buildBrowserHarnessPayloadView as browserHarnessPayloadView, getBrowserHarnessDetailLabel, getBrowserHarnessTranscriptTitle, isBrowserHarnessToolName, stringifyBrowserHarnessJson, } from '@inspector/chat-core/agent/browser-harness';
+import { SharedStreamingThinkingSegment } from './SharedStreamingThinkingSegment';
+import { getSearchDetailLabel } from './exploreEventModel';
+import { shimmerTextStyles } from '../styles/shimmerStyles';
+import { formatDurationShort, getThoughtTitle } from '../helpers/streamingTextUtils';
+import { getFileName, toolContentToString } from '../helpers/toolViewUtils';
+function isToolVisible(tool) {
+    if (tool.status === 'started' || tool.status === 'streaming') {
+        const toolName = tool.toolName?.toLowerCase() ?? '';
+        if (isBrowserHarnessToolName(toolName))
+            return true;
+        if (tool.tool?.kind === 'edit' || tool.tool?.kind === 'write' || /(?:edit|write|patch|filechange)/.test(toolName))
+            return true;
+        const payload = tool.payload;
+        const args = payload?.args;
+        const command = args?.command || args?.cmd || '';
+        const streamingOutput = payload?.streamingOutput || '';
+        if (!command && !streamingOutput)
+            return false;
+    }
+    return true;
+}
+function extractTaskDescription(items) {
+    const taskTool = items.find((item) => item.kind === 'tool' && item.toolName?.toLowerCase() === 'task');
+    if (!taskTool)
+        return null;
+    const payload = taskTool.payload;
+    const args = payload?.args;
+    const description = args?.description || null;
+    if (!description)
+        return null;
+    const cleaned = description.replace(/^explor(e|ing|ed)\s*/i, '').trim();
+    return cleaned || null;
+}
+const EMPTY_COUNTS = {
+    created: 0,
+    edited: 0,
+    deleted: 0,
+    exploredFiles: 0,
+    lists: 0,
+    searches: 0,
+    commands: 0,
+    fetched: 0,
+    mcp: 0,
+    skills: 0,
+    other: 0,
+    runningCreated: 0,
+    runningEdited: 0,
+    runningDeleted: 0,
+    runningExploredFiles: 0,
+    runningLists: 0,
+    runningSearches: 0,
+    runningCommands: 0,
+    runningFetched: 0,
+    runningMcp: 0,
+    runningSkills: 0,
+    runningOther: 0,
+};
+function plural(count, singular, pluralValue = `${singular}s`) {
+    return `${count} ${count === 1 ? singular : pluralValue}`;
+}
+function sentenceVerb(verb, active) {
+    switch (verb) {
+        case 'created':
+            return active ? 'Creating' : 'Created';
+        case 'edited':
+            return active ? 'Editing' : 'Edited';
+        case 'deleted':
+            return active ? 'Deleting' : 'Deleted';
+        case 'explored':
+            return active ? 'Exploring' : 'Explored';
+        case 'searched':
+            return active ? 'Searching' : 'Searched';
+        case 'listed':
+            return active ? 'Listing' : 'Listed';
+        case 'ran':
+            return active ? 'Running' : 'Ran';
+        case 'called':
+            return active ? 'Calling' : 'Called';
+        case 'fetched':
+            return active ? 'Fetching' : 'Fetched';
+        case 'used':
+            return active ? 'Using' : 'Used';
+    }
+}
+function lowerVerb(verb, active) {
+    const value = sentenceVerb(verb, active);
+    return value.charAt(0).toLowerCase() + value.slice(1);
+}
+function extractPayload(item) {
+    const payload = item.payload && typeof item.payload === 'object'
+        ? item.payload
+        : {};
+    const result = payload.result && typeof payload.result === 'object'
+        ? payload.result
+        : {};
+    const success = result.success && typeof result.success === 'object'
+        ? result.success
+        : {};
+    const error = result.error && typeof result.error === 'object'
+        ? result.error
+        : {};
+    const args = payload.args && typeof payload.args === 'object'
+        ? payload.args
+        : {};
+    return {
+        args,
+        success,
+        error,
+        streamingOutput: typeof payload.streamingOutput === 'string' ? payload.streamingOutput : undefined,
+    };
+}
+function commandFromTool(item) {
+    const { args, success, error } = extractPayload(item);
+    return shellArgCommand(success) || shellArgCommand(error) || shellArgCommand(args) || item.tool?.command || '';
+}
+function pathFromTool(item) {
+    const { args, success } = extractPayload(item);
+    return shellArgPath(success) || shellArgPath(args) || '';
+}
+function countPatchLines(patch, prefix) {
+    if (!patch)
+        return undefined;
+    let count = 0;
+    for (const line of patch.split('\n')) {
+        if (!line || line.startsWith('+++') || line.startsWith('---') || line.startsWith('@@'))
+            continue;
+        if (line.startsWith(prefix))
+            count += 1;
+    }
+    return count;
+}
+function fileChangeDetail(item) {
+    const { args, success, streamingOutput } = extractPayload(item);
+    const path = pathFromTool(item) || 'file';
+    const beforeContent = toolContentToString(success.beforeFullFileContent);
+    const afterContent = toolContentToString(success.afterFullFileContent) ||
+        toolContentToString(success.content) ||
+        toolContentToString(args.content);
+    const diff = toolContentToString(success.diffString) ||
+        toolContentToString(success.diff) ||
+        streamingOutput;
+    const plus = typeof success.linesAdded === 'number' ? success.linesAdded : countPatchLines(diff, '+');
+    const minus = typeof success.linesRemoved === 'number' ? success.linesRemoved : countPatchLines(diff, '-');
+    const explicitNewFile = success.newFile === true;
+    const isDeleted = Boolean(beforeContent && !afterContent && !explicitNewFile);
+    const isCreated = explicitNewFile || Boolean(!beforeContent && afterContent);
+    const verb = isDeleted ? 'deleted' : isCreated ? 'created' : 'edited';
+    const fileName = getFileName(path) || path;
+    return {
+        key: item.key,
+        verb,
+        fileName,
+        label: fileName,
+        plus,
+        minus,
+        tool: item,
+    };
+}
+function classifyTool(item) {
+    const label = item.label || item.toolName || 'tool';
+    const toolName = (item.toolName || '').toLowerCase();
+    const metadata = item.tool;
+    if (isBrowserHarnessToolName(toolName)) {
+        return {
+            key: item.key,
+            verb: 'called',
+            label: getBrowserHarnessDetailLabel(toolName, meaningfulToolLabel(label) || 'browser harness'),
+            tool: item,
+        };
+    }
+    if (metadata?.kind === 'edit' || metadata?.kind === 'write' || /(?:edit|write|patch|applypatch)/.test(toolName)) {
+        return fileChangeDetail(item);
+    }
+    if (metadata?.protocol === 'mcp' || isMcpTool(item.toolName)) {
+        const mcpName = metadata?.mcp?.toolName ?? label;
+        const serverName = metadata?.mcp?.serverId;
+        return { key: item.key, verb: 'called', label: serverName ? `${mcpName}:${serverName}` : mcpName, tool: item };
+    }
+    if (metadata?.protocol === 'web' || toolName === 'webfetch') {
+        const isFetch = metadata?.kind === 'browser' || toolName === 'webfetch';
+        return {
+            key: item.key,
+            verb: isFetch ? 'fetched' : 'searched',
+            label: isFetch ? label : getSearchDetailLabel(item, label, 'web'),
+            tool: item,
+        };
+    }
+    const command = commandFromTool(item);
+    const kind = metadata?.kind === 'read' || metadata?.kind === 'ls' || metadata?.kind === 'grep' || metadata?.kind === 'search'
+        ? metadata.kind
+        : command
+            ? shellCommandKind(command)
+            : metadata?.kind;
+    if (kind === 'read') {
+        const file = pathFromTool(item) || fileFromShellReadCommand(command) || stripToolLabelPrefix(label, /^read(?:ing)?\s+/i);
+        if (file)
+            return { key: item.key, verb: 'explored', label: getFileName(file) || file, tool: item };
+        if (command)
+            return { key: item.key, verb: 'ran', label: command, tool: item };
+        return { key: item.key, verb: 'explored', label: 'file', tool: item };
+    }
+    if (kind === 'ls') {
+        return { key: item.key, verb: 'listed', label: 'files', tool: item };
+    }
+    if (kind === 'grep' || kind === 'search') {
+        const query = searchQueryFromShellCommand(command);
+        return {
+            key: item.key,
+            verb: 'searched',
+            label: query ? `for ${query}` : getSearchDetailLabel(item, label, 'workspace'),
+            tool: item,
+        };
+    }
+    if (toolName === 'skill') {
+        return { key: item.key, verb: 'used', label, tool: item };
+    }
+    return { key: item.key, verb: 'ran', label: command || meaningfulToolLabel(label) || 'command', tool: item };
+}
+function buildWorkModel(items) {
+    const tools = items.filter((item) => item.kind === 'tool' && isToolVisible(item));
+    const details = [];
+    const counts = { ...EMPTY_COUNTS };
+    for (const tool of tools) {
+        if (tool.toolName?.toLowerCase() === 'task')
+            continue;
+        const detail = {
+            ...classifyTool(tool),
+            isRunning: tool.status === 'started' || tool.status === 'streaming',
+        };
+        details.push(detail);
+        const isRunning = detail.isRunning === true;
+        if (detail.verb === 'created')
+            isRunning ? counts.runningCreated += 1 : counts.created += 1;
+        else if (detail.verb === 'edited')
+            isRunning ? counts.runningEdited += 1 : counts.edited += 1;
+        else if (detail.verb === 'deleted')
+            isRunning ? counts.runningDeleted += 1 : counts.deleted += 1;
+        else if (detail.verb === 'explored')
+            isRunning ? counts.runningExploredFiles += 1 : counts.exploredFiles += 1;
+        else if (detail.verb === 'listed')
+            isRunning ? counts.runningLists += 1 : counts.lists += 1;
+        else if (detail.verb === 'searched')
+            isRunning ? counts.runningSearches += 1 : counts.searches += 1;
+        else if (detail.verb === 'ran')
+            isRunning ? counts.runningCommands += 1 : counts.commands += 1;
+        else if (detail.verb === 'fetched')
+            isRunning ? counts.runningFetched += 1 : counts.fetched += 1;
+        else if (detail.verb === 'called')
+            isRunning ? counts.runningMcp += 1 : counts.mcp += 1;
+        else if (detail.verb === 'used')
+            isRunning ? counts.runningSkills += 1 : counts.skills += 1;
+        else
+            isRunning ? counts.runningOther += 1 : counts.other += 1;
+    }
+    return { tools, counts, details };
+}
+function pushSummaryPart(parts, verb, count, noun, pluralValue, active = false) {
+    if (count <= 0)
+        return;
+    const prefix = parts.length === 0 ? sentenceVerb(verb, active) : lowerVerb(verb, active);
+    parts.push(`${prefix} ${plural(count, noun, pluralValue)}`);
+}
+function generateWorkSummary(model) {
+    const { counts } = model;
+    const parts = [];
+    pushSummaryPart(parts, 'created', counts.created, 'file');
+    pushSummaryPart(parts, 'created', counts.runningCreated, 'file', undefined, true);
+    pushSummaryPart(parts, 'edited', counts.edited, 'file');
+    pushSummaryPart(parts, 'edited', counts.runningEdited, 'file', undefined, true);
+    pushSummaryPart(parts, 'deleted', counts.deleted, 'file');
+    pushSummaryPart(parts, 'deleted', counts.runningDeleted, 'file', undefined, true);
+    const explored = [];
+    if (counts.exploredFiles > 0)
+        explored.push(plural(counts.exploredFiles, 'file'));
+    if (counts.searches > 0)
+        explored.push(plural(counts.searches, 'search', 'searches'));
+    if (counts.lists > 0)
+        explored.push(plural(counts.lists, 'list'));
+    const hasOnlyListExploration = counts.exploredFiles === 0 &&
+        counts.searches === 0 &&
+        counts.runningExploredFiles === 0 &&
+        counts.runningSearches === 0 &&
+        counts.lists + counts.runningLists > 0;
+    if (hasOnlyListExploration) {
+        parts.push(parts.length === 0
+            ? counts.runningLists > 0 ? 'Listing files' : 'Listed files'
+            : counts.runningLists > 0 ? 'listing files' : 'listed files');
+    }
+    else if (explored.length > 0) {
+        const prefix = parts.length === 0 ? sentenceVerb('explored', false) : lowerVerb('explored', false);
+        parts.push(`${prefix} ${explored.join(', ')}`);
+    }
+    if (!hasOnlyListExploration) {
+        const runningExplored = [];
+        if (counts.runningExploredFiles > 0)
+            runningExplored.push(plural(counts.runningExploredFiles, 'file'));
+        if (counts.runningSearches > 0)
+            runningExplored.push(plural(counts.runningSearches, 'search', 'searches'));
+        if (counts.runningLists > 0)
+            runningExplored.push(plural(counts.runningLists, 'list'));
+        if (runningExplored.length > 0) {
+            const prefix = parts.length === 0 ? sentenceVerb('explored', true) : lowerVerb('explored', true);
+            parts.push(`${prefix} ${runningExplored.join(', ')}`);
+        }
+    }
+    pushSummaryPart(parts, 'ran', counts.commands, 'command');
+    pushSummaryPart(parts, 'ran', counts.runningCommands, 'command', undefined, true);
+    pushSummaryPart(parts, 'fetched', counts.fetched, 'page');
+    pushSummaryPart(parts, 'fetched', counts.runningFetched, 'page', undefined, true);
+    pushSummaryPart(parts, 'called', counts.mcp, 'tool');
+    pushSummaryPart(parts, 'called', counts.runningMcp, 'tool', undefined, true);
+    pushSummaryPart(parts, 'used', counts.skills, 'skill');
+    pushSummaryPart(parts, 'used', counts.runningSkills, 'skill', undefined, true);
+    pushSummaryPart(parts, 'used', counts.other, 'action');
+    pushSummaryPart(parts, 'used', counts.runningOther, 'action', undefined, true);
+    return parts.join(', ');
+}
+function detailPrefix(verb, active) {
+    if (verb === 'explored')
+        return active ? 'Reading' : 'Read';
+    return sentenceVerb(verb, active);
+}
+function detailTitle(detail, active) {
+    const label = detail.fileName ?? detail.label;
+    const deltas = [
+        typeof detail.plus === 'number' ? `+${detail.plus}` : null,
+        typeof detail.minus === 'number' ? `-${detail.minus}` : null,
+    ].filter(Boolean);
+    return [detailPrefix(detail.verb, active), label, ...deltas].filter(Boolean).join(' ');
+}
+function normalizeDisplayText(value) {
+    return value.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+function hasOnlyRedundantSingleDetail(model, title, active) {
+    if (model.details.length !== 1)
+        return false;
+    const detail = model.details[0];
+    if (!detail || detail.verb === 'ran' || detail.fileName)
+        return false;
+    if (typeof detail.plus === 'number' || typeof detail.minus === 'number')
+        return false;
+    return normalizeDisplayText(detailTitle(detail, active)) === normalizeDisplayText(title);
+}
+function isDetailActive(detail, isActiveBatch, isLatestDetail) {
+    return detail.isRunning === true || (isActiveBatch && isLatestDetail);
+}
+function WorkDetailContent({ detail, active }) {
+    const prefix = detailPrefix(detail.verb, active);
+    if (detail.fileName) {
+        return (<>
+        <span className="shrink-0 text-(--browser-chrome-icon)">{prefix}</span>
+        <span className="min-w-0 truncate text-(--chat-browser-accent)">{detail.fileName}</span>
+        {typeof detail.plus === 'number' ? (<span className="shrink-0 text-emerald-600 dark:text-emerald-400">+{detail.plus}</span>) : null}
+        {typeof detail.minus === 'number' ? (<span className="shrink-0 text-red-500 dark:text-red-400">-{detail.minus}</span>) : null}
+        <span className="size-1.5 shrink-0 rounded-full bg-(--chat-browser-accent)"/>
+      </>);
+    }
+    return (<>
+      <span className="shrink-0 text-(--browser-chrome-icon)">{prefix}</span>
+      <span className="min-w-0 truncate text-(--browser-chrome-icon)">{detail.label}</span>
+    </>);
+}
+function WorkDetailRow({ detail }) {
+    const active = detail.isRunning === true;
+    if (detail.tool && isBrowserHarnessToolName((detail.tool.toolName || '').toLowerCase())) {
+        return (<BrowserHarnessDisclosure detail={detail} active={active}/>);
+    }
+    if (detail.verb === 'ran' && detail.tool) {
+        return (<CommandShellDisclosure detail={detail} active={active}/>);
+    }
+    return (<div data-streaming-style-part="interleaved-detail-row" className="flex min-w-0 items-center gap-1.5 overflow-hidden text-sm leading-6 text-(--browser-chrome-icon)">
+      <WorkDetailContent detail={detail} active={active}/>
+    </div>);
+}
+function BrowserHarnessDisclosure({ detail, active }) {
+    const [open, setOpen] = React.useState(false);
+    const [copied, setCopied] = React.useState(false);
+    const tool = detail.tool;
+    const payload = React.useMemo(() => tool ? browserHarnessPayloadView(tool) : {
+        toolName: 'browser_harness',
+        code: undefined,
+        visibleJson: stringifyBrowserHarnessJson({ label: detail.label }),
+        copyText: stringifyBrowserHarnessJson({ label: detail.label }),
+        hasError: false,
+        summary: [],
+    }, [detail.label, tool]);
+    const title = tool ? getBrowserHarnessTranscriptTitle(tool.toolName, tool.status) : detailTitle(detail, active);
+    const statusText = active
+        ? 'Running'
+        : payload.hasError
+            ? 'Failed'
+            : tool?.status === 'skipped'
+                ? 'Skipped'
+                : 'Success';
+    const copyPayload = React.useCallback((event) => {
+        event.stopPropagation();
+        void navigator.clipboard?.writeText(payload.copyText).then(() => {
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1200);
+        }).catch(() => { });
+    }, [payload.copyText]);
+    return (<div data-streaming-style-part="interleaved-browser-harness-row" className="min-w-0">
+      <button type="button" data-streaming-style-part="interleaved-browser-harness-title" aria-expanded={open} className="group/browser-harness-row flex w-full min-w-0 cursor-pointer cursor-interaction items-center gap-1 overflow-hidden text-left text-sm leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none" onClick={() => setOpen((prev) => !prev)}>
+        <span className="min-w-0 truncate" style={active ? shimmerTextStyles : undefined} title={title}>
+          {title}
+        </span>
+        <ChevronRight className={`size-3.5 shrink-0 text-current opacity-70 transition-transform ${open ? 'rotate-90' : ''}`} strokeWidth={1.8}/>
+      </button>
+
+      {open && (<div data-streaming-style-part="interleaved-browser-harness-payload" className="relative mt-1 overflow-hidden rounded-lg bg-neutral-100 px-3 pb-8 pt-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300">
+          <div className="mb-3 flex items-center justify-between gap-2 text-sm leading-5">
+            <span>{payload.toolName}</span>
+            <button type="button" aria-label="Copy browser harness payload" className="inline-flex size-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/5 hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-neutral-100" onClick={copyPayload}>
+              {copied ? <Check className="size-3.5" strokeWidth={1.8}/> : <Copy className="size-3.5" strokeWidth={1.8}/>}
+            </button>
+          </div>
+
+          {payload.code ? (<div className="mb-3">
+              <div className="mb-1 text-xs uppercase text-neutral-500 dark:text-neutral-400">JavaScript</div>
+              <pre className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-white/70 p-2 font-mono text-[13px] leading-5 text-neutral-900 dark:bg-black/20 dark:text-neutral-100">{payload.code}</pre>
+            </div>) : null}
+
+          {payload.summary.length > 0 ? (<div className="mb-3 space-y-1 text-sm leading-5">
+              {payload.summary.map((line) => (<div key={line} className="truncate text-neutral-600 dark:text-neutral-300" title={line}>
+                  {line}
+                </div>))}
+            </div>) : null}
+
+          <div className="mb-1 text-xs uppercase text-neutral-500 dark:text-neutral-400">Payload</div>
+          <pre className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-white/70 p-2 font-mono text-[13px] leading-5 text-neutral-900 dark:bg-black/20 dark:text-neutral-100">{payload.visibleJson}</pre>
+          <div data-streaming-style-part="interleaved-browser-harness-status" className="absolute bottom-2 right-3 text-sm leading-5 text-neutral-500 dark:text-neutral-400">
+            {statusText}
+          </div>
+        </div>)}
+    </div>);
+}
+function activityIconForDetail(detail) {
+    if (detail.verb === 'created' || detail.verb === 'edited' || detail.verb === 'deleted')
+        return PencilLine;
+    if (detail.verb === 'fetched')
+        return Globe;
+    if (detail.verb === 'searched')
+        return detail.tool?.tool?.protocol === 'web' ? Globe : Search;
+    return SquareTerminal;
+}
+function commandOutputFromTool(item) {
+    const { args, success, error, streamingOutput } = extractPayload(item);
+    const command = commandFromTool(item) || meaningfulToolLabel(String(args.command ?? args.cmd ?? item.label ?? '')) || 'command';
+    const stdout = String(success.stdout ?? error.stdout ?? '');
+    const stderr = String(success.stderr ?? error.stderr ?? '');
+    const output = streamingOutput || stdout || stderr;
+    const successExitCode = typeof success.exitCode === 'number' ? success.exitCode : undefined;
+    const errorExitCode = typeof error.exitCode === 'number' ? error.exitCode : undefined;
+    const exitCode = successExitCode ?? errorExitCode;
+    return {
+        command,
+        output,
+        exitCode,
+        hasError: Boolean(Object.keys(error).length) || (typeof exitCode === 'number' && exitCode !== 0),
+    };
+}
+function CommandShellDisclosure({ detail, active }) {
+    const [open, setOpen] = React.useState(false);
+    const [copied, setCopied] = React.useState(false);
+    const tool = detail.tool;
+    const commandInfo = React.useMemo(() => tool ? commandOutputFromTool(tool) : { command: detail.label, output: '', exitCode: undefined, hasError: false }, [detail.label, tool]);
+    const verb = detailPrefix(detail.verb, active);
+    const title = `${verb} ${commandInfo.command || detail.label}`.trim();
+    const shellOutput = commandInfo.output.trim() ? commandInfo.output : 'No output';
+    const shellText = `$ ${commandInfo.command || detail.label}\n\n${shellOutput}`;
+    const copyText = [`$ ${commandInfo.command || detail.label}`, commandInfo.output].filter(Boolean).join('\n');
+    const statusText = active
+        ? 'Running'
+        : typeof commandInfo.exitCode === 'number'
+            ? commandInfo.exitCode === 0 ? 'Success' : `Exit code ${commandInfo.exitCode}`
+            : commandInfo.hasError ? 'Failed' : 'Success';
+    const copyCommandOutput = React.useCallback((event) => {
+        event.stopPropagation();
+        void navigator.clipboard?.writeText(copyText).then(() => {
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1200);
+        }).catch(() => { });
+    }, [copyText]);
+    return (<div data-streaming-style-part="interleaved-command-row" className="min-w-0">
+      <button type="button" data-streaming-style-part="interleaved-command-title" className="group/command-row flex w-full min-w-0 cursor-pointer cursor-interaction items-center gap-1 overflow-hidden text-left text-sm leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none" onClick={() => setOpen((prev) => !prev)}>
+        <span className="min-w-0 truncate" style={active ? shimmerTextStyles : undefined} title={title}>
+          {title}
+        </span>
+        <ChevronRight className={`size-3.5 shrink-0 text-current opacity-70 transition-transform ${open ? 'rotate-90' : ''}`} strokeWidth={1.8}/>
+      </button>
+
+      {open && (<div data-streaming-style-part="interleaved-command-shell" className="relative mt-1 overflow-hidden rounded-lg bg-neutral-100 px-3 pb-8 pt-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300">
+          <div className="mb-3 flex items-center justify-between gap-2 text-sm leading-5">
+            <span>Shell</span>
+            <button type="button" aria-label="Copy command output" className="inline-flex size-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/5 hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-neutral-100" onClick={copyCommandOutput}>
+              {copied ? <Check className="size-3.5" strokeWidth={1.8}/> : <Copy className="size-3.5" strokeWidth={1.8}/>}
+            </button>
+          </div>
+          <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[13px] leading-5 text-neutral-900 dark:text-neutral-100">{shellText}</pre>
+          <div data-streaming-style-part="interleaved-command-status" className="absolute bottom-2 right-3 text-sm leading-5 text-neutral-500 dark:text-neutral-400">
+            {statusText}
+          </div>
+        </div>)}
+    </div>);
+}
+export function SharedInterleavedExploreView({ item, isStreaming, }) {
+    const { items, isActive: itemIsActive, startedAtMs, completedAtMs } = item;
+    const isActive = itemIsActive && isStreaming;
+    const [userToggled, setUserToggled] = React.useState(false);
+    const prevActiveRef = React.useRef(false);
+    React.useEffect(() => {
+        if (isActive && !prevActiveRef.current)
+            setUserToggled(false);
+        prevActiveRef.current = isActive;
+    }, [isActive]);
+    const hasTools = React.useMemo(() => items.some((i) => i.kind === 'tool'), [items]);
+    const hasNonEmptyThinking = React.useMemo(() => items.some((i) => i.kind === 'thinking-segment' && i.text && i.text.trim() !== ''), [items]);
+    const workModel = React.useMemo(() => buildWorkModel(items), [items]);
+    const taskDescription = React.useMemo(() => extractTaskDescription(items), [items]);
+    const toolSummary = React.useMemo(() => generateWorkSummary(workModel), [workModel]);
+    const summary = React.useMemo(() => {
+        return toolSummary || taskDescription || '';
+    }, [taskDescription, toolSummary]);
+    const durationText = React.useMemo(() => {
+        if (hasTools || isActive)
+            return null;
+        if (startedAtMs && completedAtMs) {
+            const durationMs = completedAtMs - startedAtMs;
+            if (durationMs < 1000)
+                return null;
+            return `for ${formatDurationShort(durationMs)}`;
+        }
+        return null;
+    }, [hasTools, isActive, startedAtMs, completedAtMs]);
+    const titlePrefix = React.useMemo(() => {
+        const latestDetail = workModel.details[workModel.details.length - 1];
+        if (hasTools && isActive && latestDetail) {
+            return detailTitle(latestDetail, isDetailActive(latestDetail, isActive, true));
+        }
+        if (hasTools)
+            return summary;
+        if (isActive)
+            return 'Thinking';
+        if (startedAtMs && completedAtMs)
+            return getThoughtTitle(completedAtMs - startedAtMs, summary);
+        return 'Thought';
+    }, [hasTools, isActive, startedAtMs, completedAtMs, summary, workModel.details]);
+    const renderInterleavedItem = (interleavedItem) => {
+        if (interleavedItem.kind === 'thinking-segment') {
+            if (!interleavedItem.text || interleavedItem.text.trim() === '')
+                return null;
+            return (<SharedStreamingThinkingSegment key={interleavedItem.key} id={interleavedItem.key} text={interleavedItem.text} isStreaming={isActive}/>);
+        }
+        if (interleavedItem.kind === 'tool') {
+            return null;
+        }
+        return null;
+    };
+    if (!items.length || (!hasTools && !hasNonEmptyThinking))
+        return null;
+    if (!hasTools && hasNonEmptyThinking) {
+        return (<div data-streaming-style-part="interleaved-thinking-inline" className="space-y-1 text-sm leading-6 text-(--chat-message-text)">
+        {items.map(renderInterleavedItem)}
+      </div>);
+    }
+    const hasFileChanges = workModel.counts.created + workModel.counts.edited + workModel.counts.deleted > 0;
+    const hasRunningFileChanges = workModel.counts.runningCreated + workModel.counts.runningEdited + workModel.counts.runningDeleted > 0;
+    const hasSearches = workModel.counts.searches + workModel.counts.runningSearches > 0;
+    const hasLists = workModel.counts.lists + workModel.counts.runningLists > 0;
+    const hasWebSearches = workModel.details.some((detail) => detail.verb === 'searched' && detail.tool?.tool?.protocol === 'web');
+    const latestDetail = workModel.details[workModel.details.length - 1];
+    const ActivityIcon = isActive && latestDetail
+        ? activityIconForDetail(latestDetail)
+        : hasFileChanges || hasRunningFileChanges
+            ? PencilLine
+            : hasSearches
+                ? (hasWebSearches ? Globe : Search)
+                : hasLists
+                    ? ListTree
+                    : SquareTerminal;
+    const hasDetailRows = workModel.details.length > 0;
+    const isExpandable = hasDetailRows && !hasOnlyRedundantSingleDetail(workModel, titlePrefix, isActive);
+    const showContent = isExpandable && (isActive || userToggled);
+    const summaryClassName = clsx('group/collapsed-tool-activity group/summary inline-flex w-fit max-w-full items-center gap-1 self-start text-left leading-5 text-neutral-400 transition-colors focus-visible:outline-none dark:text-neutral-500', isExpandable
+        ? 'cursor-pointer cursor-interaction hover:text-neutral-700 dark:hover:text-neutral-200'
+        : 'cursor-default');
+    const summaryContent = (<>
+      <ActivityIcon className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8}/>
+      <span data-streaming-style-part="interleaved-header" className={clsx('block min-w-0 max-w-[min(56rem,calc(100vw-10rem))] overflow-hidden truncate text-sm leading-5', isExpandable && 'group-hover/collapsed-tool-activity:text-neutral-700 dark:group-hover/collapsed-tool-activity:text-neutral-200')} style={isActive ? shimmerTextStyles : undefined} title={[titlePrefix, durationText].filter(Boolean).join(' ')}>
+        <span data-streaming-style-part="interleaved-title" className="font-normal text-current">{titlePrefix}</span>
+        {durationText && <span data-streaming-style-part="interleaved-duration" className="ml-1.5 font-normal text-current">{durationText}</span>}
+      </span>
+      {isExpandable ? (<ChevronRight data-streaming-style-part="interleaved-chevron" className={`size-3.5 shrink-0 text-current opacity-0 transition group-hover/summary:opacity-100 ${showContent || isActive ? 'rotate-90 opacity-60' : ''}`} strokeWidth={1.8}/>) : null}
+    </>);
+    return (<div data-streaming-style-part="interleaved-root" className="text-sm">
+      {isExpandable ? (<button type="button" data-streaming-style-part="interleaved-button" aria-expanded={showContent} className={summaryClassName} onClick={() => {
+                if (!isActive)
+                    setUserToggled((prev) => !prev);
+            }}>
+          {summaryContent}
+        </button>) : (<div data-streaming-style-part="interleaved-button" className={summaryClassName}>
+          {summaryContent}
+        </div>)}
+
+      {showContent && (<div data-streaming-style-part="interleaved-body-wrapper" className="mt-1">
+          <div className="space-y-1">
+            {hasDetailRows ? workModel.details.map((detail) => <WorkDetailRow key={detail.key} detail={detail}/>) : null}
+          </div>
+        </div>)}
+    </div>);
+}
+export const __sharedInterleavedExploreViewTest = {
+    buildWorkModel,
+    browserHarnessPayloadView,
+    generateWorkSummary,
+};

@@ -140,6 +140,8 @@ export function ProjectDropdown({
         top: position.top,
         left: position.left,
         width: DROPDOWN_WIDTH,
+        maxHeight: Math.max(72, window.innerHeight - position.top - VIEWPORT_PADDING),
+        overflowY: 'auto',
       }}
     >
       <div className="newtab-project-dropdown-search">

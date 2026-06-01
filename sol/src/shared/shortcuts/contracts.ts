@@ -115,6 +115,7 @@ export type BrowserShortcutId =
   // App / window (main-handled)
   | 'app.open-settings'
   | 'app.new-window'
+  | 'app.new-incognito-window'
   | 'app.close-window'
 
 export interface KeybindingConflictReference {
@@ -207,6 +208,15 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     category: 'file',
     target: 'main',
     menu: { menuId: 'file', order: 5 },
+  },
+  {
+    id: 'app.new-incognito-window',
+    accelerator: 'CommandOrControl+Shift+N',
+    label: 'New Incognito Window',
+    description: 'Open a private browser window.',
+    category: 'file',
+    target: 'main',
+    menu: { menuId: 'file', order: 6 },
   },
   {
     id: 'tabs.close',

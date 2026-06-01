@@ -44,6 +44,26 @@ test('development builds expose a Dev menu with the update-button override', () 
   assert.match(updateContractsSource, /forceUpdateButtonVisible/)
 })
 
+test('incognito windows are exposed through shortcuts and menus', () => {
+  const menuSource = readSource('src/main/lib/application-menu.ts')
+  const mainSource = readSource('src/main/index.ts')
+  const privateBrowsingSource = readSource('src/main/features/private-browsing/private-browsing.ts')
+  const shortcutsSource = readSource('src/shared/shortcuts/contracts.ts')
+
+  assert.match(shortcutsSource, /id: 'app\.new-incognito-window'/)
+  assert.match(shortcutsSource, /accelerator: 'CommandOrControl\+Shift\+N'/)
+  assert.match(shortcutsSource, /label: 'New Incognito Window'/)
+  assert.match(shortcutsSource, /menu: \{ menuId: 'file', order: 6 \}/)
+  assert.match(menuSource, /function installDockMenu/)
+  assert.match(menuSource, /app\.dock\.setMenu/)
+  assert.match(menuSource, /label: 'New Incognito Window'/)
+  assert.match(menuSource, /deps\.createPrivateWindow\(\)/)
+  assert.match(mainSource, /createPrivateWindow: \(\) => \{/)
+  assert.match(mainSource, /'app\.new-incognito-window': \(\) => \{/)
+  assert.match(mainSource, /openPrivateBrowsingWindow\(\)/)
+  assert.match(privateBrowsingSource, /name: 'Incognito'/)
+})
+
 test('the app display name is Sol in dev and packaged builds', () => {
   const mainSource = readSource('src/main/index.ts')
   const packageJson = JSON.parse(readSource('package.json'))

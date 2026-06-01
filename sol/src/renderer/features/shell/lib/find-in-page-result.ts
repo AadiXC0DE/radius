@@ -6,6 +6,11 @@ export const FIND_COMMAND_EVENT = 'browser-shell:find-command'
 
 export type FindCommand = 'open' | 'next' | 'previous'
 
+export type FindCommandEventDetail = {
+  command?: FindCommand
+  query?: string
+}
+
 export interface FoundInPageResult {
   activeMatchOrdinal?: number
   activeMatch?: number

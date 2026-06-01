@@ -14,6 +14,7 @@ import type {
   TabSlotsState,
   TabSlotView,
 } from '@renderer/features/tabs/lib/tab-slots'
+import { flattenLeaves } from '@renderer/features/tabs/lib/tab-slots'
 import { useTabSwitcher } from '@renderer/features/tabs/hooks/use-tab-switcher'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
 import { useActiveTabHostSync } from '@renderer/features/tabs/hooks/use-active-tab-host-sync'
@@ -60,9 +61,339 @@ import {
   type ProjectChatTabGroupInput,
 } from '@renderer/features/chat/lib/chat-project-domain'
 import { useChatTabRestore } from '@renderer/features/chat/tab-restore/use-chat-tab-restore'
+import {
+  clearBenchmarkDiagnostics,
+  getBenchmarkDiagnostics,
+} from '@renderer/features/tabs/lib/benchmark-diagnostics'
 
 export const DEFAULT_TAB_URL = NEWTAB_URL
 const OPEN_ACTIVE_SPLIT_MENU_EVENT = 'browser-shell:open-active-split-menu'
+const BENCHMARK_TAB_LOAD_POLL_MS = 250
+const BENCHMARK_DEFAULT_TAB_LOAD_TIMEOUT_MS = 45_000
+
+type ContentViewRuntime = ReturnType<typeof useContentViewRuntime>
+
+function benchmarkSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms))
+}
+
+function benchmarkTabSnapshots(runtime: ContentViewRuntime): BrowserShellBenchmarkTabSnapshot[] {
+  const activeTabId = runtime.activeTabId
+  return runtime.browser.tabs.map((tab) => ({
+    tabId: tab.tabId,
+    url: tab.url,
+    title: tab.title,
+    active: tab.tabId === activeTabId,
+    loading: tab.loading,
+  }))
+}
+
+function benchmarkSurfaceDiagnostics(
+  wc: ReturnType<ContentViewRuntime['getWebContentsById']>,
+): BrowserShellBenchmarkSurfaceDiagnostics | null {
+  const diagnosticsGetter = (
+    wc as
+      | { getBrowserSurfaceDiagnostics?: () => BrowserShellBenchmarkSurfaceDiagnostics | null }
+      | null
+      | undefined
+  )?.getBrowserSurfaceDiagnostics
+  if (typeof diagnosticsGetter !== 'function') return null
+  try {
+    return diagnosticsGetter.call(wc) ?? null
+  } catch {
+    return null
+  }
+}
+
+function benchmarkLifecycleSnapshots(runtime: ContentViewRuntime): BrowserShellBenchmarkLifecycleSnapshot[] {
+  const activeTabId = runtime.activeTabId
+  return runtime.browser.tabs.map((tab) => {
+    const wc = runtime.getWebContentsById(tab.tabId)
+    const surfaceDiagnostics = benchmarkSurfaceDiagnostics(wc)
+    return {
+      tabId: tab.tabId,
+      url: wc?.url || tab.url,
+      title: wc?.title || tab.title,
+      active: tab.tabId === activeTabId,
+      loading: Boolean(wc?.loading ?? tab.loading),
+      frozen: Boolean(wc?.frozen),
+      discarded: Boolean(wc?.discarded),
+      autoDiscardable: wc?.autoDiscardable !== false,
+      boundToViewport: Boolean(wc?.boundToViewport),
+      viewportVisible: Boolean(wc?.viewportVisible),
+      pageVisible: Boolean(wc?.pageVisible),
+      guestFocused: Boolean(surfaceDiagnostics?.guestFocused),
+      lifecycleVisibility: String(wc?.lifecycleVisibility ?? 'hidden'),
+      audible: Boolean(wc?.audible),
+      muted: Boolean(wc?.muted),
+      surfaceDiagnostics,
+    }
+  })
+}
+
+function benchmarkActiveSplitLeaves(runtime: ContentViewRuntime): BrowserShellBenchmarkSplitLeafSnapshot[] {
+  const activeSlot =
+    runtime.splitLayout.slots.find((slot) => slot.id === runtime.splitLayout.activeSlotId) ??
+    runtime.splitLayout.slots[0] ??
+    null
+  return activeSlot
+    ? flattenLeaves(activeSlot.root).map((leaf) => ({
+        cellId: leaf.id,
+        tabId: leaf.tabId,
+      }))
+    : []
+}
+
+async function benchmarkCollectPageDiagnostics(
+  runtime: ContentViewRuntime,
+  request: BrowserShellBenchmarkPageDiagnosticsRequest,
+): Promise<BrowserShellBenchmarkPageDiagnosticsResult[]> {
+  const script = typeof request.script === 'string' ? request.script : ''
+  if (!script.trim()) return []
+
+  const limit = Number.isFinite(request.limit)
+    ? Math.max(1, Math.min(20, Number(request.limit)))
+    : 8
+  const pageTimeoutMs = Number.isFinite(request.pageTimeoutMs)
+    ? Math.max(250, Math.min(5000, Number(request.pageTimeoutMs)))
+    : 1500
+  const pageVisibleOnly = request.pageVisibleOnly !== false
+  const snapshots = benchmarkLifecycleSnapshots(runtime)
+  const results: BrowserShellBenchmarkPageDiagnosticsResult[] = []
+
+  for (const snapshot of snapshots) {
+    if (results.length >= limit) break
+    if (pageVisibleOnly && !snapshot.pageVisible) continue
+    const wc = runtime.getWebContentsById(snapshot.tabId) as
+      | (ReturnType<ContentViewRuntime['getWebContentsById']> & {
+          executeJavaScript?: (code: string) => Promise<unknown>
+        })
+      | null
+      | undefined
+    const result: BrowserShellBenchmarkPageDiagnosticsResult = {
+      tabId: snapshot.tabId,
+      url: snapshot.url,
+      title: snapshot.title,
+      active: snapshot.active,
+      pageVisible: snapshot.pageVisible,
+      guestFocused: snapshot.guestFocused,
+      lifecycleVisibility: snapshot.lifecycleVisibility,
+      diagnostics: null,
+    }
+
+    if (!wc || typeof wc.executeJavaScript !== 'function') {
+      result.error = 'executeJavaScript unavailable'
+      results.push(result)
+      continue
+    }
+
+    try {
+      result.diagnostics = await Promise.race([
+        wc.executeJavaScript(script),
+        new Promise<never>((_, reject) => {
+          window.setTimeout(() => {
+            reject(new Error(`page diagnostics timed out after ${pageTimeoutMs}ms`))
+          }, pageTimeoutMs)
+        }),
+      ])
+    } catch (error) {
+      result.error = error instanceof Error ? error.message : String(error)
+    }
+    results.push(result)
+  }
+
+  return results
+}
+
+async function waitForBenchmarkTabLoad(
+  runtime: ContentViewRuntime,
+  tabId: number,
+  timeoutMs: number,
+): Promise<BrowserShellBenchmarkTabLoadResult> {
+  const startedAt = window.performance.now()
+  while (window.performance.now() - startedAt < timeoutMs) {
+    const wc = runtime.getWebContentsById(tabId)
+    if (!wc) {
+      return {
+        tabId,
+        status: 'missing',
+        url: '',
+        title: '',
+        loading: false,
+        elapsedMs: Math.round(window.performance.now() - startedAt),
+      }
+    }
+    if (!wc.loading) {
+      return {
+        tabId,
+        status: 'settled',
+        url: wc.url || '',
+        title: wc.title || '',
+        loading: false,
+        elapsedMs: Math.round(window.performance.now() - startedAt),
+      }
+    }
+    await benchmarkSleep(BENCHMARK_TAB_LOAD_POLL_MS)
+  }
+
+  const wc = runtime.getWebContentsById(tabId)
+  return {
+    tabId,
+    status: 'timeout',
+    url: wc?.url || '',
+    title: wc?.title || '',
+    loading: Boolean(wc?.loading),
+    elapsedMs: Math.round(window.performance.now() - startedAt),
+  }
+}
+
+function useBrowserShellBenchmarkBridge(runtime: ContentViewRuntime): void {
+  const runtimeRef = React.useRef(runtime)
+  runtimeRef.current = runtime
+
+  React.useEffect(() => {
+    if (!window.browserShell.isTestBridgeEnabled) return undefined
+
+    const bridge: BrowserShellBenchmarkBridge = {
+      snapshot: () => benchmarkTabSnapshots(runtimeRef.current),
+
+      openTabSet: async (request) => {
+        const runtime = runtimeRef.current
+        const activeUrl = request.activeUrl?.trim()
+        const timeoutMs = Number.isFinite(request.timeoutMs)
+          ? Math.max(1, Number(request.timeoutMs))
+          : BENCHMARK_DEFAULT_TAB_LOAD_TIMEOUT_MS
+        const backgroundUrls = Array.isArray(request.backgroundUrls)
+          ? request.backgroundUrls.map((url) => url.trim()).filter(Boolean)
+          : []
+
+        let activeTabId = runtime.browser.tabs.find((tab) => tab.active)?.tabId ?? null
+        if (activeUrl) {
+          if (activeTabId === null) {
+            activeTabId = await runtime.createTab(activeUrl, true)
+          } else {
+            await runtime.loadAddress(activeUrl, { tabId: activeTabId })
+          }
+        }
+
+        const backgroundTabIds: number[] = []
+        for (const url of backgroundUrls) {
+          const tabId = await runtime.createTab(url, false)
+          if (tabId !== null) backgroundTabIds.push(tabId)
+          await benchmarkSleep(50)
+        }
+
+        const tabIds = [
+          ...(activeTabId === null ? [] : [activeTabId]),
+          ...backgroundTabIds,
+        ]
+        const loadResults = await Promise.all(
+          tabIds.map((tabId) => waitForBenchmarkTabLoad(runtime, tabId, timeoutMs)),
+        )
+        if (activeTabId !== null) {
+          await runtime.switchTab(activeTabId)
+        }
+
+        return {
+          activeTabId,
+          backgroundTabIds,
+          loadResults,
+          snapshot: benchmarkTabSnapshots(runtime),
+        }
+      },
+
+      focusTab: async (tabId) => {
+        await runtimeRef.current.switchTab(tabId)
+        await benchmarkSleep(40)
+        return benchmarkTabSnapshots(runtimeRef.current)
+      },
+
+      splitActiveWithTabs: async (tabIds) => {
+        for (const tabId of tabIds) {
+          await runtimeRef.current.splitTabWithTab(tabId, 'right')
+          await benchmarkSleep(80)
+        }
+        return {
+          leaves: benchmarkActiveSplitLeaves(runtimeRef.current),
+          snapshot: benchmarkTabSnapshots(runtimeRef.current),
+        }
+      },
+
+      focusSplitCell: async (cellId) => {
+        await runtimeRef.current.focusSplitCell(cellId)
+        await benchmarkSleep(40)
+        return {
+          leaves: benchmarkActiveSplitLeaves(runtimeRef.current),
+          snapshot: benchmarkTabSnapshots(runtimeRef.current),
+        }
+      },
+
+      closeTabs: async (tabIds) => {
+        for (const tabId of tabIds) {
+          await runtimeRef.current.closeTab(tabId)
+        }
+        return benchmarkTabSnapshots(runtimeRef.current)
+      },
+
+      lifecycleSnapshot: () => benchmarkLifecycleSnapshots(runtimeRef.current),
+
+      collectPageDiagnostics: async (request) =>
+        benchmarkCollectPageDiagnostics(runtimeRef.current, request),
+
+      setBackgroundTabsFrozen: async (frozen) => {
+        const runtime = runtimeRef.current
+        const activeTabId = runtime.activeTabId
+        let total = 0
+        let changed = 0
+        let succeeded = 0
+        let failed = 0
+        for (const tab of runtime.browser.tabs) {
+          if (tab.tabId === activeTabId) continue
+          const wc = runtime.getWebContentsById(tab.tabId)
+          if (!wc || typeof wc.setFrozen !== 'function') continue
+          total += 1
+          if (wc.frozen === frozen) {
+            succeeded += 1
+            continue
+          }
+          try {
+            if (wc.setFrozen(frozen)) {
+              changed += 1
+              succeeded += 1
+            } else {
+              failed += 1
+            }
+          } catch {
+            failed += 1
+          }
+        }
+        await benchmarkSleep(80)
+        return {
+          requestedFrozen: Boolean(frozen),
+          activeTabId,
+          total,
+          changed,
+          succeeded,
+          failed,
+          snapshot: benchmarkLifecycleSnapshots(runtimeRef.current),
+        }
+      },
+
+      clearDiagnostics: () => {
+        clearBenchmarkDiagnostics()
+      },
+
+      diagnostics: () => getBenchmarkDiagnostics(),
+    }
+
+    window.__browserShellBenchmark = bridge
+    return () => {
+      if (window.__browserShellBenchmark === bridge) {
+        delete window.__browserShellBenchmark
+      }
+    }
+  }, [runtime])
+}
 
 interface TabsContextProps {
   browser: BrowserState
@@ -222,6 +553,147 @@ interface TabsContextProps {
 
 const TabsContext = createContext<TabsContextProps | undefined>(undefined)
 
+type TabsBarContextProps = Pick<
+  TabsContextProps,
+  | 'tabs'
+  | 'tabGroups'
+  | 'editingTabGroupId'
+  | 'tabSlots'
+  | 'activeTabId'
+  | 'activeCellId'
+  | 'getWebContentsById'
+  | 'addTab'
+  | 'addTabToRight'
+  | 'addTabToGroupRight'
+  | 'beginTabGroupTearOutPreview'
+  | 'beginTabTearOutLift'
+  | 'beginTabTearOutPreview'
+  | 'cancelTabTearOutPreview'
+  | 'commitTabTearOut'
+  | 'discardTabTearOutPrime'
+  | 'reorderTab'
+  | 'reorderTabBlock'
+  | 'reorderTabGroup'
+  | 'returnTabTearOutToDockedReplica'
+  | 'setActiveTab'
+  | 'setTabPinned'
+  | 'splitTabWithTab'
+  | 'focusSplitCell'
+  | 'removeTab'
+  | 'commitTabGroupTearOut'
+  | 'closeOtherTabs'
+  | 'closeTabsOutsideGroup'
+  | 'closeTabsToRight'
+  | 'closeTabsToRightOfGroup'
+  | 'createGroupWithTab'
+  | 'addTabToGroup'
+  | 'duplicateTab'
+  | 'renameTabGroup'
+  | 'reload'
+  | 'restoreLastRecentlyClosedEntry'
+  | 'toggleTabGroupCollapsed'
+  | 'setTabGroupPinned'
+  | 'setTabMuted'
+  | 'ungroupTab'
+  | 'ungroupTabGroup'
+  | 'stopTabMediaCapture'
+  | 'deleteTabGroup'
+  | 'setEditingTabGroupId'
+  | 'updateTabTearOutPreview'
+  | 'popoverPreviewTabId'
+  | 'setPopoverPreviewTabId'
+>
+
+const TabsBarContext = createContext<TabsBarContextProps | undefined>(undefined)
+type TabsBarContextStateProps = Pick<
+  TabsBarContextProps,
+  | 'tabs'
+  | 'tabGroups'
+  | 'editingTabGroupId'
+  | 'tabSlots'
+  | 'activeTabId'
+  | 'activeCellId'
+  | 'popoverPreviewTabId'
+>
+type TabsBarContextActionProps = Omit<TabsBarContextProps, keyof TabsBarContextStateProps>
+
+type TabsFrameActionContextProps = Pick<
+  TabsContextProps,
+  | 'getWebContentsById'
+  | 'bindContentView'
+  | 'setActiveTab'
+  | 'setPopoverPreviewTabId'
+  | 'focusSplitCell'
+  | 'closeSplitCell'
+  | 'splitTabWithTab'
+  | 'splitTabWithNewTab'
+  | 'setSplitSizes'
+  | 'openChatPanelForActiveTab'
+  | 'loadAddress'
+  | 'reload'
+  | 'goBack'
+  | 'goForward'
+  | 'toggleDevTools'
+  | 'copyCurrentUrl'
+  | 'clearSiteCookies'
+  | 'clearSiteCache'
+  | 'getAdsBlocked'
+  | 'setAdsBlocked'
+  | 'getAutoPipEnabled'
+  | 'setAutoPipEnabled'
+  | 'openAdvancedSettings'
+>
+
+type TabsFrameContextProps = Pick<
+  TabsContextProps,
+  | 'browser'
+  | 'tabs'
+  | 'activeTabId'
+  | 'activeCellId'
+  | 'tabSlots'
+> & Pick<
+  TabsFrameActionContextProps,
+  | 'getWebContentsById'
+  | 'bindContentView'
+  | 'setActiveTab'
+  | 'setPopoverPreviewTabId'
+  | 'focusSplitCell'
+  | 'closeSplitCell'
+  | 'splitTabWithTab'
+  | 'splitTabWithNewTab'
+  | 'setSplitSizes'
+  | 'openChatPanelForActiveTab'
+>
+
+const TabsFrameActionContext = createContext<TabsFrameActionContextProps | undefined>(undefined)
+const TabsFrameContext = createContext<TabsFrameContextProps | undefined>(undefined)
+
+function tabSlotViewsHaveSameTabsBarStructure(
+  left: readonly TabSlotView[],
+  right: readonly TabSlotView[],
+): boolean {
+  return left.length === right.length &&
+    left.every((slot, index) => {
+      const other = right[index]
+      return slot.slotId === other.slotId &&
+        slot.root === other.root &&
+        slot.split === other.split &&
+        slot.leaves.length === other.leaves.length &&
+        slot.leaves.every((leaf, leafIndex) => {
+          const otherLeaf = other.leaves[leafIndex]
+          return leaf.id === otherLeaf.id && leaf.tabId === otherLeaf.tabId
+        })
+    })
+}
+
+function useStableTabsBarTabSlots(tabSlots: TabSlotView[]): TabSlotView[] {
+  const stableTabSlotsRef = React.useRef<TabSlotView[]>(tabSlots)
+  if (!tabSlotViewsHaveSameTabsBarStructure(stableTabSlotsRef.current, tabSlots)) {
+    stableTabSlotsRef.current = tabSlots
+  }
+  return stableTabSlotsRef.current
+}
+
 export function TabsContextProvider({
   children,
   initialUrl = DEFAULT_TAB_URL,
@@ -269,18 +741,20 @@ export function TabsContextProvider({
   const [popoverPreviewTabId, setPopoverPreviewTabId] = useState<number | null>(null)
 
 
+  const activeTab = useMemo(
+    () =>
+      runtime.browser.tabs.find((tab) => tab.tabId === runtime.activeTabId) ??
+      runtime.browser.tabs.find((tab) => tab.active) ??
+      null,
+    [runtime.activeTabId, runtime.browser.tabs],
+  )
+  const activeTabId = runtime.activeTabId ?? activeTab?.tabId ?? null
+  const activeTabUrl = activeTab?.url ?? null
   const bookmark = useBookmarkState(
     runtime.activeWebContents as Parameters<typeof useBookmarkState>[0],
-    runtime.browser.currentUrl,
-    runtime.browser.title,
+    activeTab?.url ?? runtime.browser.currentUrl,
+    activeTab?.title ?? runtime.browser.title,
   )
-
-  const activeTab = useMemo(
-    () => runtime.browser.tabs.find((tab) => tab.active) ?? null,
-    [runtime.browser.tabs],
-  )
-  const activeTabId = activeTab?.tabId ?? null
-  const activeTabUrl = activeTab?.url ?? null
   const reconcileManagedProjectTabGroups = runtime.reconcileManagedProjectTabGroups
   const runtimeGetWebContentsById = runtime.getWebContentsById
   useChatTabDisplayMetadata(runtime)
@@ -332,7 +806,7 @@ export function TabsContextProvider({
   useTabSwitcher({
     tabs: runtime.browser.tabs,
     tabSlots: runtime.tabSlots,
-    activeTabId: activeTab?.tabId ?? null,
+    activeTabId,
     setActiveTab: runtime.switchTab,
     getContentViewElement: runtime.getContentViewElement,
     getWebContentsById: runtimeGetWebContentsById,
@@ -374,6 +848,7 @@ export function TabsContextProvider({
   })
 
   useAgentTabsBridge(runtime)
+  useBrowserShellBenchmarkBridge(runtime)
 
   // Browser-action shortcuts are dispatched from the main process via
   // `globalShortcut` (see `main/lib/browser-shortcuts.ts`) rather than a
@@ -437,7 +912,7 @@ export function TabsContextProvider({
     editingTabGroupId: runtime.editingTabGroupId,
     tabSlots: runtime.tabSlots,
     splitLayout: runtime.splitLayout,
-    activeTabId: activeTab?.tabId ?? null,
+    activeTabId,
     activeCellId: runtime.activeCellId,
     activeTab,
     activeWebContents: runtime.activeWebContents,
@@ -516,6 +991,7 @@ export function TabsContextProvider({
     setPopoverPreviewTabId,
   }), [
     activeTab,
+    activeTabId,
     bookmark,
     openChatInCurrentTab,
     openChatInNewTab,
@@ -523,12 +999,292 @@ export function TabsContextProvider({
     openChatSplit,
     openOrFocusChatTab,
     popoverPreviewTabId,
-    runtime,
+    runtime.activeCellId,
+    runtime.activeWebContents,
+    runtime.addTabToGroup,
+    runtime.addTabToGroupRight,
+    runtime.addTabToRight,
+    runtime.beginTabGroupTearOutPreview,
+    runtime.beginTabTearOutLift,
+    runtime.beginTabTearOutPreview,
+    runtime.bindContentView,
+    runtime.browser,
+    runtime.cancelTabTearOutPreview,
+    runtime.clearSiteCache,
+    runtime.clearSiteCookies,
+    runtime.closeOtherTabs,
+    runtime.closeSplitCell,
+    runtime.closeTab,
+    runtime.closeTabsOutsideGroup,
+    runtime.closeTabsToRight,
+    runtime.closeTabsToRightOfGroup,
+    runtime.commitTabGroupTearOut,
+    runtime.commitTabTearOut,
+    runtime.copyCurrentUrl,
+    runtime.createGroupWithTab,
+    runtime.createTab,
+    runtime.deleteTabGroup,
+    runtime.discardTabTearOutPrime,
+    runtime.duplicateTab,
+    runtime.editingTabGroupId,
+    runtime.focusSplitCell,
+    runtime.getAdsBlocked,
+    runtime.getAutoPipEnabled,
+    runtime.getContentViewElement,
+    runtime.getRecentlyClosedEntryType,
+    runtime.getWebContentsById,
+    runtime.goBack,
+    runtime.goForward,
+    runtime.hasRecentlyClosedEntry,
+    runtime.loadAddress,
+    runtime.moveTabToSidebarSlot,
+    runtime.openAdvancedSettings,
+    runtime.openPrintPreview,
+    runtime.primeTabTearOutPreview,
+    runtime.reconcileManagedProjectTabGroups,
+    runtime.reload,
+    runtime.renameTabGroup,
+    runtime.reorderTab,
+    runtime.reorderTabBlock,
+    runtime.reorderTabGroup,
+    runtime.restoreLastRecentlyClosedEntry,
+    runtime.restoreRecentlyClosedEntry,
+    runtime.returnTabTearOutToDockedReplica,
+    runtime.setAdsBlocked,
+    runtime.setAutoPipEnabled,
+    runtime.setEditingTabGroupId,
+    runtime.setSplitSizes,
+    runtime.setTabGroupPinned,
+    runtime.setTabMuted,
+    runtime.setTabPinned,
+    runtime.splitLayout,
+    runtime.splitTabWithNewTab,
+    runtime.splitTabWithTab,
+    runtime.stopTabMediaCapture,
+    runtime.subscribeContentViewChange,
+    runtime.switchTab,
+    runtime.tabGroups,
+    runtime.tabSlots,
+    runtime.toggleDevTools,
+    runtime.toggleTabGroupCollapsed,
+    runtime.ungroupTab,
+    runtime.ungroupTabGroup,
+    runtime.updateTabTearOutPreview,
+    runtime.updateWebContentsObservedState,
+  ])
+
+  const tabsFrameActionRef = React.useRef<TabsFrameActionContextProps | null>(null)
+  tabsFrameActionRef.current = {
+    getWebContentsById: runtime.getWebContentsById,
+    bindContentView: runtime.bindContentView,
+    setActiveTab: runtime.switchTab,
+    setPopoverPreviewTabId,
+    focusSplitCell: runtime.focusSplitCell,
+    closeSplitCell: runtime.closeSplitCell,
+    splitTabWithTab: runtime.splitTabWithTab,
+    splitTabWithNewTab: runtime.splitTabWithNewTab,
+    setSplitSizes: runtime.setSplitSizes,
+    openChatPanelForActiveTab,
+    loadAddress: runtime.loadAddress,
+    reload: runtime.reload,
+    goBack: runtime.goBack,
+    goForward: runtime.goForward,
+    toggleDevTools: runtime.toggleDevTools,
+    copyCurrentUrl: runtime.copyCurrentUrl,
+    clearSiteCookies: runtime.clearSiteCookies,
+    clearSiteCache: runtime.clearSiteCache,
+    getAdsBlocked: runtime.getAdsBlocked,
+    setAdsBlocked: runtime.setAdsBlocked,
+    getAutoPipEnabled: runtime.getAutoPipEnabled,
+    setAutoPipEnabled: runtime.setAutoPipEnabled,
+    openAdvancedSettings: runtime.openAdvancedSettings,
+  }
+  const tabsFrameActions = useMemo<TabsFrameActionContextProps>(() => {
+    const currentActions = () => {
+      const actions = tabsFrameActionRef.current
+      if (!actions) {
+        throw new Error('Tabs frame actions are not initialized')
+      }
+      return actions
+    }
+
+    return {
+      getWebContentsById: (...args) => currentActions().getWebContentsById(...args),
+      bindContentView: (...args) => currentActions().bindContentView(...args),
+      setActiveTab: (...args) => currentActions().setActiveTab(...args),
+      setPopoverPreviewTabId: (...args) => currentActions().setPopoverPreviewTabId(...args),
+      focusSplitCell: (...args) => currentActions().focusSplitCell(...args),
+      closeSplitCell: (...args) => currentActions().closeSplitCell(...args),
+      splitTabWithTab: (...args) => currentActions().splitTabWithTab(...args),
+      splitTabWithNewTab: (...args) => currentActions().splitTabWithNewTab(...args),
+      setSplitSizes: (...args) => currentActions().setSplitSizes(...args),
+      openChatPanelForActiveTab: (...args) => currentActions().openChatPanelForActiveTab(...args),
+      loadAddress: (...args) => currentActions().loadAddress(...args),
+      reload: (...args) => currentActions().reload(...args),
+      goBack: (...args) => currentActions().goBack(...args),
+      goForward: (...args) => currentActions().goForward(...args),
+      toggleDevTools: (...args) => currentActions().toggleDevTools(...args),
+      copyCurrentUrl: (...args) => currentActions().copyCurrentUrl(...args),
+      clearSiteCookies: (...args) => currentActions().clearSiteCookies(...args),
+      clearSiteCache: (...args) => currentActions().clearSiteCache(...args),
+      getAdsBlocked: (...args) => currentActions().getAdsBlocked(...args),
+      setAdsBlocked: (...args) => currentActions().setAdsBlocked(...args),
+      getAutoPipEnabled: (...args) => currentActions().getAutoPipEnabled(...args),
+      setAutoPipEnabled: (...args) => currentActions().setAutoPipEnabled(...args),
+      openAdvancedSettings: (...args) => currentActions().openAdvancedSettings(...args),
+    }
+  }, [])
+
+  const tabsFrameContextValue = useMemo<TabsFrameContextProps>(() => ({
+    browser: runtime.browser,
+    tabs: runtime.browser.tabs,
+    activeTabId,
+    activeCellId: runtime.activeCellId,
+    tabSlots: runtime.tabSlots,
+    getWebContentsById: tabsFrameActions.getWebContentsById,
+    bindContentView: tabsFrameActions.bindContentView,
+    setActiveTab: tabsFrameActions.setActiveTab,
+    setPopoverPreviewTabId: tabsFrameActions.setPopoverPreviewTabId,
+    focusSplitCell: tabsFrameActions.focusSplitCell,
+    closeSplitCell: tabsFrameActions.closeSplitCell,
+    splitTabWithTab: tabsFrameActions.splitTabWithTab,
+    splitTabWithNewTab: tabsFrameActions.splitTabWithNewTab,
+    setSplitSizes: tabsFrameActions.setSplitSizes,
+    openChatPanelForActiveTab: tabsFrameActions.openChatPanelForActiveTab,
+  }), [
+    activeTabId,
+    runtime.activeCellId,
+    runtime.browser,
+    runtime.tabSlots,
+    tabsFrameActions,
+  ])
+  const tabsBarTabSlots = useStableTabsBarTabSlots(runtime.tabSlots)
+
+  const tabsBarActionRef = React.useRef<TabsBarContextActionProps | null>(null)
+  tabsBarActionRef.current = {
+    getWebContentsById: runtime.getWebContentsById,
+    addTab: runtime.createTab,
+    addTabToRight: runtime.addTabToRight,
+    addTabToGroupRight: runtime.addTabToGroupRight,
+    beginTabGroupTearOutPreview: runtime.beginTabGroupTearOutPreview,
+    beginTabTearOutLift: runtime.beginTabTearOutLift,
+    beginTabTearOutPreview: runtime.beginTabTearOutPreview,
+    cancelTabTearOutPreview: runtime.cancelTabTearOutPreview,
+    commitTabTearOut: runtime.commitTabTearOut,
+    discardTabTearOutPrime: runtime.discardTabTearOutPrime,
+    reorderTab: runtime.reorderTab,
+    reorderTabBlock: runtime.reorderTabBlock,
+    reorderTabGroup: runtime.reorderTabGroup,
+    returnTabTearOutToDockedReplica: runtime.returnTabTearOutToDockedReplica,
+    setActiveTab: runtime.switchTab,
+    setTabPinned: runtime.setTabPinned,
+    splitTabWithTab: runtime.splitTabWithTab,
+    focusSplitCell: runtime.focusSplitCell,
+    removeTab: runtime.closeTab,
+    commitTabGroupTearOut: runtime.commitTabGroupTearOut,
+    closeOtherTabs: runtime.closeOtherTabs,
+    closeTabsOutsideGroup: runtime.closeTabsOutsideGroup,
+    closeTabsToRight: runtime.closeTabsToRight,
+    closeTabsToRightOfGroup: runtime.closeTabsToRightOfGroup,
+    createGroupWithTab: runtime.createGroupWithTab,
+    addTabToGroup: runtime.addTabToGroup,
+    duplicateTab: runtime.duplicateTab,
+    renameTabGroup: runtime.renameTabGroup,
+    reload: runtime.reload,
+    restoreLastRecentlyClosedEntry: runtime.restoreLastRecentlyClosedEntry,
+    toggleTabGroupCollapsed: runtime.toggleTabGroupCollapsed,
+    setTabGroupPinned: runtime.setTabGroupPinned,
+    setTabMuted: runtime.setTabMuted,
+    ungroupTab: runtime.ungroupTab,
+    ungroupTabGroup: runtime.ungroupTabGroup,
+    stopTabMediaCapture: runtime.stopTabMediaCapture,
+    deleteTabGroup: runtime.deleteTabGroup,
+    setEditingTabGroupId: runtime.setEditingTabGroupId,
+    updateTabTearOutPreview: runtime.updateTabTearOutPreview,
+    setPopoverPreviewTabId,
+  }
+  const tabsBarActions = useMemo<TabsBarContextActionProps>(() => {
+    const currentActions = () => {
+      const actions = tabsBarActionRef.current
+      if (!actions) {
+        throw new Error('TabsBar actions are not initialized')
+      }
+      return actions
+    }
+
+    return {
+      getWebContentsById: (...args) => currentActions().getWebContentsById(...args),
+      addTab: (...args) => currentActions().addTab(...args),
+      addTabToRight: (...args) => currentActions().addTabToRight(...args),
+      addTabToGroupRight: (...args) => currentActions().addTabToGroupRight(...args),
+      beginTabGroupTearOutPreview: (...args) => currentActions().beginTabGroupTearOutPreview(...args),
+      beginTabTearOutLift: (...args) => currentActions().beginTabTearOutLift(...args),
+      beginTabTearOutPreview: (...args) => currentActions().beginTabTearOutPreview(...args),
+      cancelTabTearOutPreview: (...args) => currentActions().cancelTabTearOutPreview(...args),
+      commitTabTearOut: (...args) => currentActions().commitTabTearOut(...args),
+      discardTabTearOutPrime: (...args) => currentActions().discardTabTearOutPrime(...args),
+      reorderTab: (...args) => currentActions().reorderTab(...args),
+      reorderTabBlock: (...args) => currentActions().reorderTabBlock(...args),
+      reorderTabGroup: (...args) => currentActions().reorderTabGroup(...args),
+      returnTabTearOutToDockedReplica: (...args) => currentActions().returnTabTearOutToDockedReplica(...args),
+      setActiveTab: (...args) => currentActions().setActiveTab(...args),
+      setTabPinned: (...args) => currentActions().setTabPinned(...args),
+      splitTabWithTab: (...args) => currentActions().splitTabWithTab(...args),
+      focusSplitCell: (...args) => currentActions().focusSplitCell(...args),
+      removeTab: (...args) => currentActions().removeTab(...args),
+      commitTabGroupTearOut: (...args) => currentActions().commitTabGroupTearOut(...args),
+      closeOtherTabs: (...args) => currentActions().closeOtherTabs(...args),
+      closeTabsOutsideGroup: (...args) => currentActions().closeTabsOutsideGroup(...args),
+      closeTabsToRight: (...args) => currentActions().closeTabsToRight(...args),
+      closeTabsToRightOfGroup: (...args) => currentActions().closeTabsToRightOfGroup(...args),
+      createGroupWithTab: (...args) => currentActions().createGroupWithTab(...args),
+      addTabToGroup: (...args) => currentActions().addTabToGroup(...args),
+      duplicateTab: (...args) => currentActions().duplicateTab(...args),
+      renameTabGroup: (...args) => currentActions().renameTabGroup(...args),
+      reload: (...args) => currentActions().reload(...args),
+      restoreLastRecentlyClosedEntry: (...args) => currentActions().restoreLastRecentlyClosedEntry(...args),
+      toggleTabGroupCollapsed: (...args) => currentActions().toggleTabGroupCollapsed(...args),
+      setTabGroupPinned: (...args) => currentActions().setTabGroupPinned(...args),
+      setTabMuted: (...args) => currentActions().setTabMuted(...args),
+      ungroupTab: (...args) => currentActions().ungroupTab(...args),
+      ungroupTabGroup: (...args) => currentActions().ungroupTabGroup(...args),
+      stopTabMediaCapture: (...args) => currentActions().stopTabMediaCapture(...args),
+      deleteTabGroup: (...args) => currentActions().deleteTabGroup(...args),
+      setEditingTabGroupId: (...args) => currentActions().setEditingTabGroupId(...args),
+      updateTabTearOutPreview: (...args) => currentActions().updateTabTearOutPreview(...args),
+      setPopoverPreviewTabId: (...args) => currentActions().setPopoverPreviewTabId(...args),
+    }
+  }, [])
+
+  const tabsBarContextValue = useMemo<TabsBarContextProps>(() => ({
+    tabs: runtime.browser.tabs,
+    tabGroups: runtime.tabGroups,
+    editingTabGroupId: runtime.editingTabGroupId,
+    tabSlots: tabsBarTabSlots,
+    activeTabId,
+    activeCellId: runtime.activeCellId,
+    ...tabsBarActions,
+    popoverPreviewTabId,
+  }), [
+    activeTabId,
+    popoverPreviewTabId,
+    runtime.activeCellId,
+    runtime.browser.tabs,
+    runtime.editingTabGroupId,
+    runtime.tabGroups,
+    tabsBarTabSlots,
+    tabsBarActions,
   ])
 
   return (
     <TabsContext.Provider value={tabsContextValue}>
-      {children}
+      <TabsFrameActionContext.Provider value={tabsFrameActions}>
+        <TabsFrameContext.Provider value={tabsFrameContextValue}>
+          <TabsBarContext.Provider value={tabsBarContextValue}>
+            {children}
+          </TabsBarContext.Provider>
+        </TabsFrameContext.Provider>
+      </TabsFrameActionContext.Provider>
     </TabsContext.Provider>
   )
 }
@@ -536,5 +1292,23 @@ export function TabsContextProvider({
 export function useTabs() {
   const ctx = useContext(TabsContext)
   if (!ctx) throw new Error('useTabs must be used within TabsContextProvider')
+  return ctx
+}
+
+export function useTabsBar() {
+  const ctx = useContext(TabsBarContext)
+  if (!ctx) throw new Error('useTabsBar must be used within TabsContextProvider')
+  return ctx
+}
+
+export function useTabsFrame() {
+  const ctx = useContext(TabsFrameContext)
+  if (!ctx) throw new Error('useTabsFrame must be used within TabsContextProvider')
+  return ctx
+}
+
+export function useTabsFrameActions() {
+  const ctx = useContext(TabsFrameActionContext)
+  if (!ctx) throw new Error('useTabsFrameActions must be used within TabsContextProvider')
   return ctx
 }

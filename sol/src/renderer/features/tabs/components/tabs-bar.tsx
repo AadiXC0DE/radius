@@ -1,7 +1,14 @@
 import {
   type CSSProperties,
+  type Dispatch,
   type DragEvent as ReactDragEvent,
+  memo,
+  type MutableRefObject,
+  Profiler,
+  type ProfilerOnRenderCallback,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type SetStateAction,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -16,13 +23,14 @@ import { BrowserChromeTitleText } from '@renderer/features/tabs/components/brows
 import TabSearchButton from '@renderer/features/tabs/components/tab-search-button'
 import { SplitTabIcon } from '@renderer/features/tabs/components/tabs-split-icon'
 import { BrowserUpdateButton } from '@renderer/features/updates/components/BrowserUpdateButton'
-import { useTabs } from '@renderer/features/tabs/context/tabs-context'
+import { useTabsBar } from '@renderer/features/tabs/context/tabs-context'
+import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import { useHorizontalDragGeometry } from '@renderer/features/tabs/hooks/use-horizontal-drag-geometry'
 import { useHorizontalLayoutState } from '@renderer/features/tabs/hooks/use-horizontal-layout-state'
 import { useHorizontalMotionController } from '@renderer/features/tabs/hooks/use-horizontal-motion-controller'
 import { useHorizontalPendingGroupDrop } from '@renderer/features/tabs/hooks/use-horizontal-pending-group-drop'
 import { useHorizontalPointerGestureController } from '@renderer/features/tabs/hooks/use-horizontal-pointer-gesture-controller'
-import { useTabFinderTargetState } from '@renderer/features/tabs/hooks/use-tab-finder-target-state'
+import { useTabFinderTargetStateGetter } from '@renderer/features/tabs/hooks/use-tab-finder-target-state'
 import { useTabHoverCard } from '@renderer/features/tabs/hooks/use-tab-hover-card'
 import { useTabHoverCardActions } from '@renderer/features/tabs/hooks/use-tab-hover-card-actions'
 import {
@@ -34,6 +42,7 @@ import {
 import {
   buildHorizontalDragSourceGroupPlaceholder,
   projectHorizontalTabGroupsForPreview,
+  type HorizontalReorderPreviewState,
   type HorizontalSourceGroupPlaceholder,
   type HorizontalSourceGroupPlaceholderSide,
 } from '@renderer/features/tabs/lib/horizontal-layout-model'
@@ -66,6 +75,12 @@ import {
   ensureFaviconDataUri,
   getRenderableFaviconSrc,
 } from '@renderer/shared/lib/favicon-cache'
+import {
+  benchmarkTime,
+  recordBenchmarkEvent,
+  recordBenchmarkDuration,
+  recordBenchmarkSample,
+} from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import Tooltip from '@renderer/components/native-tooltip'
 
 const TAB_GAP_PX = 4
@@ -90,6 +105,36 @@ const HORIZONTAL_PINNED_TO_TAB_GHOST_HEIGHT_PX = 30
 const HORIZONTAL_PINNED_REORDER_MOTION_DURATION_MS = 150
 const HORIZONTAL_PINNED_GROUP_CLOSE_MOTION_DURATION_MS = 170
 const roundToHundredth = (value: number) => Math.round(value * 100) / 100
+
+const handleTabsBarBenchmarkProfilerRender: ProfilerOnRenderCallback = (
+  id,
+  phase,
+  actualDuration,
+  baseDuration,
+  startTime,
+  commitTime,
+) => {
+  recordBenchmarkSample(`reactProfiler.${id}.${phase}`, actualDuration, {
+    baseDuration,
+    startTime,
+    commitTime,
+  })
+}
+
+function TabsBarBenchmarkProfiler({
+  children,
+  id,
+}: {
+  children: ReactNode
+  id: string
+}) {
+  if (window.__browserShellBenchmarkProfilerEnabled !== true) return <>{children}</>
+  return (
+    <Profiler id={`TabsBar.${id}`} onRender={handleTabsBarBenchmarkProfilerRender}>
+      {children}
+    </Profiler>
+  )
+}
 
 type HorizontalDragGhost = {
   height: number
@@ -126,6 +171,44 @@ type HorizontalGroupRenderItem = {
   representativeTab: HorizontalTabSlotEntry | null
 }
 
+type ActiveSlotState = {
+  activeCellId: string | null
+  activeTabId: number | null
+}
+
+type HorizontalTabDragSession = {
+  /**
+   * Drag stage. Drives the gesture state machine:
+   * - `pressed`: pointer is down, no preview yet. Awaiting threshold.
+   * - `reordering`: in-strip horizontal drag, panel sits at docked size.
+   * - `lifting`: tear-out path, panel grows to floating preview card.
+   * Stage transitions are one-way: pressed -> reordering -> lifting (or
+   * pressed -> lifting directly if pointer leaves Y band first).
+   */
+  dragStage: 'pressed' | 'reordering' | 'lifting'
+  latestScreenPoint: { x: number; y: number }
+  previewSessionId: string | null
+  pointerId: number
+  lastClientX: number
+  candidateTarget: HorizontalGroupPreviewCandidate | null
+  groupGeometryReady: boolean
+  groupPreviewDirection: 'left' | 'right' | null
+  previewTargetGroupId: string | null
+  startX: number
+  startY: number
+  stableGroupRects: Map<string, HorizontalRect>
+  tabId: number
+  tabRect: DOMRect
+  lastExitedGroupId: string | null
+  lastTargetIndex: number | null
+  pinnedDropIndex: number | null
+  sourceGroupId: string | null
+  sourceGroupPinned: boolean
+  /** True while `beginTabTearOutPreview` is in flight. */
+  previewBeginInFlight: boolean
+  sourcePinned: boolean
+}
+
 type HorizontalPinnedGroupCloseState = {
   closing: boolean
   width: number
@@ -136,6 +219,29 @@ type HorizontalPinnedFaviconBorderStyle = CSSProperties & {
   '--tabs-sidebar-pinned-active-border-left'?: string
   '--tabs-sidebar-pinned-active-border-right'?: string
   '--tabs-sidebar-pinned-active-border-top'?: string
+}
+
+type TabsBarRenderCauseInputs = Record<string, unknown>
+
+function useTabsBarRenderCauseDiagnostics(inputs: TabsBarRenderCauseInputs): void {
+  const previousInputsRef = useRef<TabsBarRenderCauseInputs | null>(null)
+  const previousInputs = previousInputsRef.current
+
+  if (previousInputs === null) {
+    recordBenchmarkEvent('tabsBar.render.cause.initial')
+  } else {
+    let changed = false
+    for (const [key, value] of Object.entries(inputs)) {
+      if (previousInputs[key] === value) continue
+      changed = true
+      recordBenchmarkEvent(`tabsBar.render.cause.${key}`)
+    }
+    if (!changed) {
+      recordBenchmarkEvent('tabsBar.render.cause.noTrackedInput')
+    }
+  }
+
+  previousInputsRef.current = inputs
 }
 
 function getScreenPointFromPointer(event: PointerEvent | ReactPointerEvent<HTMLElement>) {
@@ -387,7 +493,518 @@ function createGroupPreviewDataUrl(group: TabGroup) {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 }
 
-export function TabsBar() {
+type HorizontalTabItemProps = {
+  activeSlotState: ActiveSlotState
+  allTabSlotEntriesRef: MutableRefObject<readonly HorizontalTabSlotEntry[]>
+  dragSessionRef: MutableRefObject<HorizontalTabDragSession | null>
+  draggingTabId: number | null
+  entry: HorizontalTabSlotEntry
+  focusSplitCell: (cellId: string) => Promise<void>
+  handleCloseTab: (tabId: number, event: React.MouseEvent<HTMLButtonElement>) => void
+  handleSelectTab: (tabId: number) => void
+  handleShowTabContextMenu: (
+    event: React.MouseEvent<HTMLElement>,
+    tabId: number,
+    group: TabGroup | null,
+  ) => void
+  isTabDragInProgress: boolean
+  layoutWidth?: number
+  popoverPreviewTabId: number | null
+  readStableGroupRects: () => Map<string, HorizontalRect>
+  refreshPreparedHorizontalGeometry: () => unknown
+  reorderingTabId: number | null
+  setDragSourceGroupPlaceholder: Dispatch<SetStateAction<HorizontalSourceGroupPlaceholder | null>>
+  setTabElementRef: (tabId: number, element: HTMLElement | null) => void
+  tabById: ReadonlyMap<number, BrowserTab>
+  tabElementRefs: MutableRefObject<Map<number, HTMLElement>>
+  tabGroup: TabGroup | null
+  tabGroups: readonly TabGroup[]
+  tabHoverCard: ReturnType<typeof useTabHoverCard>
+  tabHoverCardActions: ReturnType<typeof useTabHoverCardActions>
+  tabSlotEntriesRef: MutableRefObject<readonly HorizontalTabSlotEntry[]>
+  tornOutTabId: number | null
+}
+
+type HorizontalTabItemElementCacheEntry = {
+  activeLeafId: string
+  allTabSlotEntriesRef: MutableRefObject<readonly HorizontalTabSlotEntry[]>
+  dragSessionRef: MutableRefObject<HorizontalTabDragSession | null>
+  entry: HorizontalTabSlotEntry
+  focusSplitCell: (cellId: string) => Promise<void>
+  handleCloseTab: (tabId: number, event: React.MouseEvent<HTMLButtonElement>) => void
+  handleSelectTab: (tabId: number) => void
+  handleShowTabContextMenu: (
+    event: React.MouseEvent<HTMLElement>,
+    tabId: number,
+    group: TabGroup | null,
+  ) => void
+  isDraggingTab: boolean
+  isPopoverPreviewTab: boolean
+  isReorderingTab: boolean
+  isTabDragInProgress: boolean
+  isTornOutTab: boolean
+  layoutWidth?: number
+  node: ReactNode
+  readStableGroupRects: () => Map<string, HorizontalRect>
+  refreshPreparedHorizontalGeometry: () => unknown
+  setDragSourceGroupPlaceholder: Dispatch<SetStateAction<HorizontalSourceGroupPlaceholder | null>>
+  setTabElementRef: (tabId: number, element: HTMLElement | null) => void
+  tabElementRefs: MutableRefObject<Map<number, HTMLElement>>
+  tabGroup: TabGroup | null
+  tabGroups: readonly TabGroup[]
+  tabHoverCard: ReturnType<typeof useTabHoverCard>
+  tabHoverCardActions: ReturnType<typeof useTabHoverCardActions>
+  tabSlotEntriesRef: MutableRefObject<readonly HorizontalTabSlotEntry[]>
+  splitChildSignature: string
+}
+
+function horizontalTabActiveSignature(
+  entry: HorizontalTabSlotEntry,
+  activeSlotState: ActiveSlotState,
+): string {
+  return findActiveTabSlotLeaf(entry.leaves, activeSlotState)?.id ?? ''
+}
+
+function splitChildTabSignature(
+  entry: HorizontalTabSlotEntry,
+  tabById: ReadonlyMap<number, BrowserTab>,
+): string {
+  if (entry.kind !== 'split') return ''
+  return entry.leaves
+    .map((leaf) => {
+      const tab = tabById.get(leaf.tabId)
+      return [
+        leaf.id,
+        leaf.tabId,
+        getBrowserTabChromeTitle(tab),
+        tab?.url ?? '',
+        tab?.favicons[0] ?? '',
+      ].join('\u0000')
+    })
+    .join('\u0001')
+}
+
+function firstHorizontalTabItemCacheMissReason({
+  activeLeafId,
+  cached,
+  dragSessionRef,
+  draggingTabId,
+  entry,
+  focusSplitCell,
+  handleCloseTab,
+  handleSelectTab,
+  handleShowTabContextMenu,
+  isTabDragInProgress,
+  layoutWidth,
+  popoverPreviewTabId,
+  readStableGroupRects,
+  reorderingTabId,
+  refreshPreparedHorizontalGeometry,
+  setDragSourceGroupPlaceholder,
+  setTabElementRef,
+  splitChildSignature,
+  tabElementRefs,
+  tabGroup,
+  tabGroups,
+  tabHoverCard,
+  tabHoverCardActions,
+  tabId,
+  tornOutTabId,
+}: {
+  activeLeafId: string
+  cached: HorizontalTabItemElementCacheEntry | undefined
+  dragSessionRef: MutableRefObject<HorizontalTabDragSession | null>
+  draggingTabId: number | null
+  entry: HorizontalTabSlotEntry
+  focusSplitCell: (cellId: string) => Promise<void>
+  handleCloseTab: (tabId: number, event: React.MouseEvent<HTMLButtonElement>) => void
+  handleSelectTab: (tabId: number) => void
+  handleShowTabContextMenu: (
+    event: React.MouseEvent<HTMLElement>,
+    tabId: number,
+    group: TabGroup | null,
+  ) => void
+  isTabDragInProgress: boolean
+  layoutWidth?: number
+  popoverPreviewTabId: number | null
+  readStableGroupRects: () => Map<string, HorizontalRect>
+  reorderingTabId: number | null
+  refreshPreparedHorizontalGeometry: () => unknown
+  setDragSourceGroupPlaceholder: Dispatch<SetStateAction<HorizontalSourceGroupPlaceholder | null>>
+  setTabElementRef: (tabId: number, element: HTMLElement | null) => void
+  splitChildSignature: string
+  tabElementRefs: MutableRefObject<Map<number, HTMLElement>>
+  tabGroup: TabGroup | null
+  tabGroups: readonly TabGroup[]
+  tabHoverCard: ReturnType<typeof useTabHoverCard>
+  tabHoverCardActions: ReturnType<typeof useTabHoverCardActions>
+  tabId: number
+  tornOutTabId: number | null
+}): string {
+  if (!cached) return 'cold'
+  if (cached.activeLeafId !== activeLeafId) return 'activeLeaf'
+  if (cached.entry !== entry) return 'entry'
+  if (cached.layoutWidth !== layoutWidth) return 'layoutWidth'
+  if (cached.splitChildSignature !== splitChildSignature) return 'splitChild'
+  if (cached.tabGroup !== tabGroup) return 'tabGroup'
+  if (cached.tabGroups !== tabGroups) return 'tabGroups'
+  if (cached.tabHoverCard !== tabHoverCard) return 'tabHoverCard'
+  if (cached.tabHoverCardActions !== tabHoverCardActions) return 'tabHoverCardActions'
+  if (cached.handleSelectTab !== handleSelectTab) return 'handleSelect'
+  if (cached.handleCloseTab !== handleCloseTab) return 'handleClose'
+  if (cached.handleShowTabContextMenu !== handleShowTabContextMenu) return 'handleContextMenu'
+  if (cached.focusSplitCell !== focusSplitCell) return 'focusSplitCell'
+  if (cached.setTabElementRef !== setTabElementRef) return 'setTabElementRef'
+  if (cached.setDragSourceGroupPlaceholder !== setDragSourceGroupPlaceholder) return 'setDragSourceGroupPlaceholder'
+  if (cached.readStableGroupRects !== readStableGroupRects) return 'readStableGroupRects'
+  if (cached.refreshPreparedHorizontalGeometry !== refreshPreparedHorizontalGeometry) return 'refreshGeometry'
+  if (cached.tabElementRefs !== tabElementRefs) return 'tabElementRefs'
+  if (cached.dragSessionRef !== dragSessionRef) return 'dragSessionRef'
+  if (cached.isTabDragInProgress !== isTabDragInProgress) return 'tabDragInProgress'
+  if (cached.isDraggingTab !== (draggingTabId === tabId)) return 'draggingTab'
+  if (cached.isPopoverPreviewTab !== (popoverPreviewTabId === tabId)) return 'popoverPreview'
+  if (cached.isTornOutTab !== (tornOutTabId === tabId)) return 'tornOut'
+  if (cached.isReorderingTab !== (reorderingTabId === tabId)) return 'reordering'
+  return 'unknown'
+}
+
+const HorizontalTabItem = memo(function HorizontalTabItem({
+  activeSlotState,
+  allTabSlotEntriesRef,
+  dragSessionRef,
+  draggingTabId,
+  entry,
+  focusSplitCell,
+  handleCloseTab,
+  handleSelectTab,
+  handleShowTabContextMenu,
+  isTabDragInProgress,
+  layoutWidth,
+  popoverPreviewTabId,
+  readStableGroupRects,
+  refreshPreparedHorizontalGeometry,
+  reorderingTabId,
+  setDragSourceGroupPlaceholder,
+  setTabElementRef,
+  tabById,
+  tabElementRefs,
+  tabGroup,
+  tabGroups,
+  tabHoverCard,
+  tabHoverCardActions,
+  tabSlotEntriesRef,
+  tornOutTabId,
+}: HorizontalTabItemProps) {
+  const tab = entry.tab
+  const tabTitle = getBrowserTabChromeTitle(tab)
+  const slotLeaves = entry.leaves
+  const isSplitGroup = entry.kind === 'split'
+  const favicon = tab.favicons[0] || ''
+  const faviconSrc = getRenderableFaviconSrc(favicon)
+  const splitPreviewItems = isSplitGroup
+    ? slotLeaves.map((leaf) => {
+        const childTab = tabById.get(leaf.tabId)
+        return {
+          title: getBrowserTabChromeTitle(childTab),
+          url: childTab?.url || '',
+        }
+      })
+    : undefined
+  const isActiveSlot = isTabSlotEntryActive(slotLeaves, activeSlotState)
+  recordBenchmarkEvent('tabsBar.horizontalTabItem.render', {
+    active: isActiveSlot,
+    split: isSplitGroup,
+    tabId: tab.tabId,
+  })
+  const isTornOut = tornOutTabId === tab.tabId
+  const isReordering = reorderingTabId === tab.tabId
+  const inGroup = Boolean(tabGroup)
+  const layoutWidthPx =
+    typeof layoutWidth === 'number' && Number.isFinite(layoutWidth)
+      ? `${roundToHundredth(layoutWidth)}px`
+      : undefined
+
+  return (
+    <div
+      ref={(element) => setTabElementRef(tab.tabId, element)}
+      className="tab"
+      data-active={isActiveSlot}
+      data-dragging={draggingTabId === tab.tabId ? 'true' : 'false'}
+      data-hovered={
+        !isTabDragInProgress &&
+        popoverPreviewTabId === tab.tabId
+          ? 'true'
+          : 'false'
+      }
+      data-in-group={inGroup ? 'true' : 'false'}
+      data-torn-out={isTornOut ? 'true' : 'false'}
+      data-reordering={isReordering ? 'true' : 'false'}
+      data-width-mode="auto"
+      style={{
+        position: 'relative',
+        opacity: isTornOut || isReordering ? 0 : 1,
+        flexBasis: isTornOut ? '0px' : layoutWidthPx,
+        flexGrow: layoutWidthPx ? 0 : undefined,
+        flexShrink: layoutWidthPx ? 0 : undefined,
+        width: isTornOut ? '0px' : layoutWidthPx,
+        marginLeft: isTornOut && !inGroup ? `${-TAB_GAP_PX / 2}px` : 0,
+        marginRight: isTornOut && !inGroup ? `${-TAB_GAP_PX / 2}px` : 0,
+        maxWidth: isTornOut ? '0px' : layoutWidthPx,
+        minWidth: 0,
+        paddingLeft: isTornOut ? 0 : undefined,
+        paddingRight: isTornOut ? 0 : undefined,
+        overflow: isTornOut ? 'hidden' : undefined,
+        pointerEvents: isTornOut || isReordering ? 'none' : undefined,
+      }}
+      onMouseEnter={(event) => {
+        if (dragSessionRef.current) {
+          return
+        }
+        const hoverCardActionPayload = tabHoverCardActions.getActionPayload(tab)
+        tabHoverCard.requestShow(event.currentTarget, {
+          tabId: tab.tabId,
+          title: tabTitle,
+          url: tab.url || '',
+          favicon: tab.favicons[0],
+          items: splitPreviewItems,
+          ...hoverCardActionPayload,
+          showBookmarkAction: isSplitGroup
+            ? false
+            : hoverCardActionPayload.showBookmarkAction,
+        })
+      }}
+      onMouseLeave={() => {
+        tabHoverCard.scheduleHide()
+      }}
+    >
+      {(!inGroup || isActiveSlot) && (
+        <>
+          <div className="tab-flare tab-flare-left">
+            <svg viewBox="0 0 22 22" preserveAspectRatio="none">
+              <path d="M22 22 L22 0 C22 20 20 22 0 22 Z" />
+            </svg>
+          </div>
+          <div className="tab-flare tab-flare-right">
+            <svg viewBox="0 0 22 22" preserveAspectRatio="none">
+              <path d="M0 22 L0 0 C0 20 2 22 22 22 Z" />
+            </svg>
+          </div>
+        </>
+      )}
+      {isActiveSlot && (
+        <div
+          className="tab-active-bg"
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: -4,
+            borderRadius: '10px 10px 0 0',
+            zIndex: -1,
+          }}
+        />
+      )}
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => handleSelectTab(tab.tabId)}
+        onContextMenu={(event) => handleShowTabContextMenu(event, tab.tabId, tabGroup)}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return
+          event.preventDefault()
+          handleSelectTab(tab.tabId)
+        }}
+        onPointerDown={(event) => {
+          if (event.button !== 0) {
+            return
+          }
+          event.stopPropagation()
+          tabHoverCard.hide()
+          const tabElement = tabElementRefs.current.get(tab.tabId) ?? null
+          const tabRect = tabElement?.getBoundingClientRect() ?? event.currentTarget.getBoundingClientRect()
+          setDragSourceGroupPlaceholder(tabGroup
+            ? buildHorizontalDragSourceGroupPlaceholder({
+                entries: tabGroup.pinned ? allTabSlotEntriesRef.current : tabSlotEntriesRef.current,
+                entry,
+                getEntryTabIds: (candidate) => candidate.leaves.map((leaf) => leaf.tabId),
+                getTabId: (candidate) => candidate.tab.tabId,
+                group: tabGroup,
+              })
+            : null)
+          handleSelectTab(tab.tabId)
+          dragSessionRef.current = {
+            dragStage: 'pressed',
+            latestScreenPoint: getScreenPointFromPointer(event),
+            previewSessionId: null,
+            pointerId: event.pointerId,
+            lastClientX: event.clientX,
+            candidateTarget: null,
+            groupGeometryReady: true,
+            groupPreviewDirection: null,
+            lastTargetIndex: null,
+            previewTargetGroupId: tabGroups.find((group) => group.tabIds.includes(tab.tabId))?.id ?? null,
+            sourceGroupId: tabGroup?.id ?? null,
+            sourceGroupPinned: tabGroup?.pinned === true,
+            startX: event.clientX,
+            startY: event.clientY,
+            stableGroupRects: readStableGroupRects(),
+            tabId: tab.tabId,
+            tabRect,
+            lastExitedGroupId: null,
+            pinnedDropIndex: null,
+            previewBeginInFlight: false,
+            sourcePinned: false,
+          }
+          refreshPreparedHorizontalGeometry()
+        }}
+        style={{
+          position: 'relative',
+          zIndex: 1,
+          pointerEvents: 'auto',
+          cursor: 'pointer',
+          width: '100%',
+          height: '100%',
+          minWidth: 0,
+          display: 'flex',
+          alignItems: 'center',
+          WebkitAppRegion: 'no-drag',
+        } as CSSProperties}
+      >
+        {isSplitGroup ? (
+          <div className="tab-split-group">
+            {slotLeaves.map((leaf) => {
+              const childTab = tabById.get(leaf.tabId)
+              const childTitle = getBrowserTabChromeTitle(childTab)
+              const childFavicon = childTab?.favicons[0] || ''
+              const childFaviconSrc = getRenderableFaviconSrc(childFavicon)
+              const childActive = isTabSlotLeafActive(leaf, activeSlotState)
+              return (
+                <div
+                  key={leaf.id}
+                  className="tab-split-segment"
+                  data-active={childActive ? 'true' : 'false'}
+                >
+                  <button
+                    type="button"
+                    className="tab-split-focus"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      void focusSplitCell(leaf.id)
+                    }}
+                    aria-label={`Focus split tab ${childTitle}`}
+                  >
+                    <span className="tab-split-favicon" data-has-image={childFaviconSrc ? 'true' : 'false'}>
+                      {childFaviconSrc ? (
+                        <img src={childFaviconSrc} alt="" />
+                      ) : (
+                        <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor">
+                          <circle cx="5" cy="5" r="4" opacity="0.3" />
+                        </svg>
+                      )}
+                    </span>
+                    <BrowserChromeTitleText
+                      animateFromNewChat={shouldAnimateBrowserTabChromeTitle(childTab)}
+                      className="tab-split-title"
+                      title={childTitle}
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    className="tab-split-close"
+                    onPointerDown={(event) => {
+                      event.stopPropagation()
+                    }}
+                    onClick={(event) => handleCloseTab(leaf.tabId, event)}
+                    aria-label={`Close split tab ${childTitle}`}
+                    style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
+                  >
+                    <svg width="14" height="14" viewBox="0 0 8 8" fill="currentColor">
+                      <path d="M4.7 4l2.15-2.15a.5.5 0 0 0-.7-.7L4 3.29 1.85 1.15a.5.5 0 1 0-.7.7L3.29 4 1.15 6.15a.5.5 0 0 0 .7.7L4 4.71l2.15 2.14a.5.5 0 0 0 .7-.7L4.71 4z" />
+                    </svg>
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        ) : (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', width: '100%', minWidth: 0 }}>
+            <div className="tab-favicon" data-has-image={faviconSrc ? 'true' : 'false'}>
+              {faviconSrc ? (
+                <img
+                  src={faviconSrc}
+                  alt=""
+                  style={{ width: 16, height: 16, objectFit: 'cover', borderRadius: 3 }}
+                />
+              ) : (
+                <svg width="12" height="12" viewBox="0 0 10 10" fill="currentColor">
+                  <circle cx="5" cy="5" r="4" opacity="0.3" />
+                </svg>
+              )}
+            </div>
+            <BrowserChromeTitleText
+              animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
+              className="tab-title"
+              title={tabTitle}
+            />
+          </div>
+        )}
+        {!isSplitGroup && (
+          <button
+            type="button"
+            className="tab-close"
+            onPointerDown={(event) => {
+              event.stopPropagation()
+            }}
+            onClick={(event) => {
+              const targetLeaf =
+                findActiveTabSlotLeaf(slotLeaves, activeSlotState) ??
+                slotLeaves[0]
+              handleCloseTab(targetLeaf?.tabId ?? tab.tabId, event)
+            }}
+            aria-label="Close tab"
+            style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
+          >
+            <svg width="14" height="14" viewBox="0 0 8 8" fill="currentColor">
+              <path d="M4.7 4l2.15-2.15a.5.5 0 0 0-.7-.7L4 3.29 1.85 1.15a.5.5 0 1 0-.7.7L3.29 4 1.15 6.15a.5.5 0 0 0 .7.7L4 4.71l2.15 2.14a.5.5 0 0 0 .7-.7L4.71 4z" />
+            </svg>
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}, (previous, next) => {
+  const tabId = previous.entry.tab.tabId
+  return previous.entry === next.entry &&
+    previous.tabGroup === next.tabGroup &&
+    splitChildTabSignature(previous.entry, previous.tabById) ===
+      splitChildTabSignature(next.entry, next.tabById) &&
+    previous.tabHoverCard === next.tabHoverCard &&
+    previous.tabHoverCardActions === next.tabHoverCardActions &&
+    previous.handleSelectTab === next.handleSelectTab &&
+    previous.handleCloseTab === next.handleCloseTab &&
+    previous.handleShowTabContextMenu === next.handleShowTabContextMenu &&
+    previous.focusSplitCell === next.focusSplitCell &&
+    previous.setTabElementRef === next.setTabElementRef &&
+    previous.setDragSourceGroupPlaceholder === next.setDragSourceGroupPlaceholder &&
+    previous.readStableGroupRects === next.readStableGroupRects &&
+    previous.refreshPreparedHorizontalGeometry === next.refreshPreparedHorizontalGeometry &&
+    previous.tabElementRefs === next.tabElementRefs &&
+    previous.allTabSlotEntriesRef === next.allTabSlotEntriesRef &&
+    previous.tabSlotEntriesRef === next.tabSlotEntriesRef &&
+    previous.tabGroups === next.tabGroups &&
+    previous.dragSessionRef === next.dragSessionRef &&
+    previous.isTabDragInProgress === next.isTabDragInProgress &&
+    previous.draggingTabId === next.draggingTabId &&
+    (previous.popoverPreviewTabId === tabId) === (next.popoverPreviewTabId === tabId) &&
+    (previous.tornOutTabId === tabId) === (next.tornOutTabId === tabId) &&
+    (previous.reorderingTabId === tabId) === (next.reorderingTabId === tabId) &&
+    horizontalTabActiveSignature(previous.entry, previous.activeSlotState) ===
+      horizontalTabActiveSignature(next.entry, next.activeSlotState)
+})
+
+export const TabsBar = memo(function TabsBar() {
+  const renderStartedAtMs = window.performance.now()
   const {
     tabs,
     tabGroups,
@@ -435,8 +1052,8 @@ export function TabsBar() {
     updateTabTearOutPreview,
     popoverPreviewTabId,
     setPopoverPreviewTabId,
-  } = useTabs()
-  const finderTargetState = useTabFinderTargetState()
+  } = useTabsBar()
+  const getFinderTargetState = useTabFinderTargetStateGetter()
   const tabHoverCard = useTabHoverCard()
   const tabHoverCardActions = useTabHoverCardActions()
   /**
@@ -484,7 +1101,6 @@ export function TabsBar() {
       pendingPreviewUpdateRef.current = null
     }
   }, [])
-  const [hoveredTabId, setHoveredTabId] = useState<number | null>(null)
   const [draggingTabId, setDraggingTabId] = useState<number | null>(null)
   const [tornOutTabId, setTornOutTabId] = useState<number | null>(null)
   /**
@@ -501,6 +1117,8 @@ export function TabsBar() {
   const [pinnedDropTargetActive, setPinnedDropTargetActive] = useState(false)
   const [pinnedDropPreviewIndex, setPinnedDropPreviewIndex] = useState<number | null>(null)
   const [unpinnedPreviewTabId, setUnpinnedPreviewTabId] = useState<number | null>(null)
+  const [horizontalReorderPreviewState, setHorizontalReorderPreviewState] =
+    useState<HorizontalReorderPreviewState | null>(null)
   const [dragSourceGroupPlaceholder, setDragSourceGroupPlaceholder] =
     useState<HorizontalSourceGroupPlaceholder | null>(null)
   /**
@@ -521,7 +1139,20 @@ export function TabsBar() {
     () => ({ activeCellId, activeTabId }),
     [activeCellId, activeTabId],
   )
-  const tabById = useMemo(() => new Map(tabs.map((tab) => [tab.tabId, tab])), [tabs])
+  const [horizontalLayoutContainerWidth, setHorizontalLayoutContainerWidth] = useState<number | null>(null)
+  const handleHorizontalLayoutContainerWidthChange = useCallback((width: number) => {
+    const roundedWidth = Math.round(width * 100) / 100
+    setHorizontalLayoutContainerWidth((previous) => {
+      if (previous !== null && Math.abs(previous - roundedWidth) < 0.5) return previous
+      return roundedWidth
+    })
+  }, [])
+  const tabById = useMemo(
+    () => benchmarkTime('tabsBar.memo.tabById', () => new Map(tabs.map((tab) => [tab.tabId, tab])), {
+      tabCount: tabs.length,
+    }),
+    [tabs],
+  )
   const {
     applyGroupPreviewCandidate,
     commitPendingGroupDrop,
@@ -544,7 +1175,9 @@ export function TabsBar() {
   } = useHorizontalLayoutState({
     activeCellId,
     activeTabId,
+    containerWidth: horizontalLayoutContainerWidth,
     draggingGroupId,
+    horizontalReorderPreviewState,
     hoverInsertionState,
     pendingGroupDrop,
     pinningPreviewTabId,
@@ -556,6 +1189,22 @@ export function TabsBar() {
     tabs,
     tabSlots,
   })
+  const allTabSlotEntriesRef = useRef<readonly HorizontalTabSlotEntry[]>(allTabSlotEntries)
+  allTabSlotEntriesRef.current = allTabSlotEntries
+  const tabSlotEntriesRef = useRef<readonly HorizontalTabSlotEntry[]>(tabSlotEntries)
+  tabSlotEntriesRef.current = tabSlotEntries
+  const horizontalTabItemElementCacheRef = useRef(new Map<number, HorizontalTabItemElementCacheEntry>())
+  useEffect(() => {
+    const liveTabIds = new Set<number>()
+    for (const entry of allTabSlotEntries) {
+      liveTabIds.add(entry.tab.tabId)
+    }
+    for (const tabId of horizontalTabItemElementCacheRef.current.keys()) {
+      if (!liveTabIds.has(tabId)) {
+        horizontalTabItemElementCacheRef.current.delete(tabId)
+      }
+    }
+  }, [allTabSlotEntries])
   const pinnedTabGroups = useMemo(
     () => tabGroups.filter((group) => group.pinned),
     [tabGroups],
@@ -564,7 +1213,7 @@ export function TabsBar() {
     () => projectHorizontalTabGroupsForPreview(pinnedTabGroups, pendingGroupDrop),
     [pendingGroupDrop, pinnedTabGroups],
   )
-  const horizontalPinnedGroupItems = useMemo<HorizontalGroupRenderItem[]>(() => {
+  const horizontalPinnedGroupItems = useMemo<HorizontalGroupRenderItem[]>(() => benchmarkTime('tabsBar.memo.pinnedGroupItems', () => {
     if (visualPinnedTabGroups.length === 0) return []
     const pinnedGroupTabIds = new Set(visualPinnedTabGroups.flatMap((group) => group.tabIds))
     const pendingPinnedTargetTabId =
@@ -608,7 +1257,10 @@ export function TabsBar() {
     const next = [...items]
     next.splice(Math.max(0, placeholderIndex < 0 ? next.length : placeholderIndex), 0, placeholderItem)
     return next
-  }, [allTabSlotEntries, dragSourceGroupPlaceholder, pendingGroupDrop, pinnedTabGroups, pinningPreviewTabId, visualPinnedTabGroups])
+  }, {
+    pinnedGroupCount: visualPinnedTabGroups.length,
+    slotCount: allTabSlotEntries.length,
+  }), [allTabSlotEntries, dragSourceGroupPlaceholder, pendingGroupDrop, pinnedTabGroups, pinningPreviewTabId, visualPinnedTabGroups])
   const {
     computeGroupReorderTargetIndex,
     computeReorderTargetIndex,
@@ -618,7 +1270,9 @@ export function TabsBar() {
     readDraggedTabClientRect,
     readDraggedTabSlotScreenRect,
     readHorizontalGroupTabSlots,
+    readPreparedHorizontalTabOrderIndex,
     readStableGroupRects,
+    refreshPreparedHorizontalGeometry,
     setGroupElementRef,
     setGroupSurfaceElementRef,
     setTabElementRef,
@@ -627,9 +1281,29 @@ export function TabsBar() {
   } = useHorizontalDragGeometry({
     horizontalTabItems,
     hoverInsertionState,
+    onLayoutContainerWidthChange: handleHorizontalLayoutContainerWidthChange,
     tabSlotEntries,
     tornOutTabId,
   })
+  const horizontalLayoutSlotByKey = useMemo(
+    () => new Map(horizontalLayout.slots.map((slot) => [slot.key, slot])),
+    [horizontalLayout.slots],
+  )
+  const horizontalTabLayoutWidthById = useMemo(() => {
+    const widths = new Map<number, number>()
+    for (const slot of horizontalLayout.slots) {
+      if (slot.kind === 'tab') {
+        const tabId = slot.entry?.tab.tabId
+        if (typeof tabId === 'number') widths.set(tabId, slot.layout.width)
+        continue
+      }
+      if (slot.kind !== 'group' || !slot.groupLayout) continue
+      for (const tabId of slot.groupLayout.visibleTabIds) {
+        widths.set(tabId, slot.groupLayout.tabWidth)
+      }
+    }
+    return widths
+  }, [horizontalLayout.slots])
   const [horizontalDragGhost, setHorizontalDragGhost] = useState<HorizontalDragGhost | null>(null)
   const horizontalDragGhostStateRef = useRef<HorizontalDragGhost | null>(null)
   const horizontalDragGhostElementRef = useRef<HTMLDivElement | null>(null)
@@ -650,6 +1324,85 @@ export function TabsBar() {
     useState<Record<string, HorizontalPinnedGroupCloseState>>({})
   const horizontalPinnedGroupCloseFrameIdsRef = useRef(new Map<string, number>())
   const horizontalPinnedGroupCloseTimeoutIdsRef = useRef(new Map<string, number>())
+
+  useTabsBarRenderCauseDiagnostics({
+    activeCellId,
+    activeTabId,
+    addTab,
+    addTabToGroup,
+    addTabToGroupRight,
+    addTabToRight,
+    allTabSlotEntries,
+    beginTabGroupTearOutPreview,
+    beginTabTearOutLift,
+    beginTabTearOutPreview,
+    cancelTabTearOutPreview,
+    closeOtherTabs,
+    closeTabsOutsideGroup,
+    closeTabsToRight,
+    closeTabsToRightOfGroup,
+    commitTabGroupTearOut,
+    commitTabTearOut,
+    createGroupWithTab,
+    deleteTabGroup,
+    discardTabTearOutPrime,
+    duplicateTab,
+    draggingGroupId,
+    draggingTabId,
+    dragSourceGroupPlaceholder,
+    editingTabGroupId,
+    focusSplitCell,
+    getFinderTargetState,
+    groupedTabItemsWithPhantom,
+    horizontalDragGhost,
+    horizontalGroupDragGhost,
+    horizontalLayout,
+    horizontalLayoutContainerWidth,
+    horizontalLayoutSlotByKey,
+    horizontalMotionContext,
+    horizontalPinnedDragGhost,
+    horizontalPinnedGroupCloseStates,
+    horizontalTabItems,
+    horizontalTabLayoutWidthById,
+    horizontalReorderPreviewState,
+    hoverInsertionState,
+    pendingGroupDrop,
+    pinnedDropPreviewIndex,
+    pinnedTabSlotEntries,
+    pinnedDropTargetActive,
+    popoverPreviewTabId,
+    reorderingGroupId,
+    reorderingTabId,
+    reload,
+    removeTab,
+    renameTabGroup,
+    reorderTab,
+    reorderTabBlock,
+    reorderTabGroup,
+    restoreLastRecentlyClosedEntry,
+    returnTabTearOutToDockedReplica,
+    setActiveTab,
+    setEditingTabGroupId,
+    setPopoverPreviewTabId,
+    setTabGroupPinned,
+    setTabMuted,
+    setTabPinned,
+    splitTabWithTab,
+    stopTabMediaCapture,
+    tabById,
+    tabHoverCard,
+    tabHoverCardActions,
+    tabGroups,
+    tabs,
+    tabSlotEntries,
+    tabSlots,
+    tornOutTabId,
+    toggleTabGroupCollapsed,
+    unpinnedPreviewTabId,
+    ungroupTab,
+    ungroupTabGroup,
+    updateTabTearOutPreview,
+  })
 
   useEffect(() => {
     const frameIds = horizontalPinnedGroupCloseFrameIdsRef.current
@@ -1145,38 +1898,42 @@ export function TabsBar() {
     },
     [clearHorizontalGroupDragGhost, groupElementRefs, tabStripRef],
   )
-  type HorizontalTabDragSession = {
-    /**
-     * Drag stage. Drives the gesture state machine:
-     * - `pressed`: pointer is down, no preview yet. Awaiting threshold.
-     * - `reordering`: in-strip horizontal drag, panel sits at docked size.
-     * - `lifting`: tear-out path, panel grows to floating preview card.
-     * Stage transitions are one-way: pressed → reordering → lifting (or
-     * pressed → lifting directly if pointer leaves Y band first).
-     */
-    dragStage: 'pressed' | 'reordering' | 'lifting'
-    latestScreenPoint: { x: number; y: number }
-    previewSessionId: string | null
-    pointerId: number
-    lastClientX: number
-    candidateTarget: HorizontalGroupPreviewCandidate | null
-    groupGeometryReady: boolean
-    groupPreviewDirection: 'left' | 'right' | null
-    previewTargetGroupId: string | null
-    startX: number
-    startY: number
-    stableGroupRects: Map<string, HorizontalRect>
-    tabId: number
-    tabRect: DOMRect
-    lastExitedGroupId: string | null
-    pinnedDropIndex: number | null
-    sourceGroupId: string | null
-    sourceGroupPinned: boolean
-    /** True while `beginTabTearOutPreview` is in flight. */
-    previewBeginInFlight: boolean
-    sourcePinned: boolean
-  }
   const dragSessionRef = useRef<HorizontalTabDragSession | null>(null)
+  const clearHorizontalReorderPreview = useCallback(() => {
+    setHorizontalReorderPreviewState(null)
+    const current = dragSessionRef.current
+    if (current) current.lastTargetIndex = null
+  }, [])
+
+  const updateHorizontalReorderPreview = useCallback(
+    (current: HorizontalTabDragSession, targetIndex: number) => {
+      const nextTargetIndex = Math.max(0, targetIndex)
+      if (current.lastTargetIndex === nextTargetIndex) return
+      current.lastTargetIndex = nextTargetIndex
+      setHorizontalReorderPreviewState({
+        draggedTabIds: [current.tabId],
+        targetIndex: nextTargetIndex,
+      })
+      if (current.sourcePinned) {
+        current.groupGeometryReady = false
+      }
+      window.browserShell.performTearOutHapticFeedback('alignment')
+    },
+    [],
+  )
+
+  const commitHorizontalReorderPreview = useCallback(
+    (current: HorizontalTabDragSession): boolean => {
+      const targetIndex = current.lastTargetIndex
+      current.lastTargetIndex = null
+      setHorizontalReorderPreviewState(null)
+      if (targetIndex === null) return false
+      reorderHorizontalUnpinnedTab(current.tabId, targetIndex)
+      return true
+    },
+    [reorderHorizontalUnpinnedTab],
+  )
+
   useLayoutEffect(() => {
     const session = dragSessionRef.current
     if (!session || !session.sourcePinned || unpinnedPreviewTabId !== session.tabId) return
@@ -1339,12 +2096,6 @@ export function TabsBar() {
     return () => window.cancelAnimationFrame(rafId)
   }, [horizontalGroupDragGhost, applyHorizontalGroupDragGhostTransform])
 
-  useEffect(() => {
-    if (hoveredTabId !== null && !tabs.some((tab) => tab.tabId === hoveredTabId)) {
-      setHoveredTabId(null)
-    }
-  }, [hoveredTabId, tabs])
-
   const finishDragSession = useCallback(async () => {
     const current = dragSessionRef.current
     dragSessionRef.current = null
@@ -1355,6 +2106,7 @@ export function TabsBar() {
     setPinnedDropPreviewIndex(null)
     setPinnedDropTargetActive(false)
     setUnpinnedPreviewTabId(null)
+    clearHorizontalReorderPreview()
     clearHorizontalDragGhost()
     clearHorizontalPinnedDragGhost()
     updatePendingGroupDrop(null)
@@ -1366,6 +2118,7 @@ export function TabsBar() {
     await cancelTabTearOutPreview(current.previewSessionId)
   }, [
     cancelTabTearOutPreview,
+    clearHorizontalReorderPreview,
     clearHorizontalDragGhost,
     clearHorizontalPinnedDragGhost,
     discardTabTearOutPrime,
@@ -1392,15 +2145,35 @@ export function TabsBar() {
     }
   }, [finishDragSession, finishGroupDragSession])
 
-  useHorizontalMotionController({
-    context: horizontalMotionContext,
-    getTabId: (entry) => entry.tab.tabId,
-    getTabIds: (entry) => entry.leaves.map((leaf) => leaf.tabId),
-    groupSurfaceElementsRef: horizontalGroupSurfaceElementRefs,
-    leadingItemsWithPhantom: horizontalPinnedGroupItems,
-    layout: horizontalLayout,
-    slotElementsRef: horizontalSlotElementRefs,
-  })
+  const getHorizontalMotionTabId = useCallback(
+    (entry: HorizontalTabSlotEntry) => entry.tab.tabId,
+    [],
+  )
+  const getHorizontalMotionTabIds = useCallback(
+    (entry: HorizontalTabSlotEntry) => entry.leaves.map((leaf) => leaf.tabId),
+    [],
+  )
+  const horizontalMotionControllerInput = useMemo(
+    () => ({
+      context: horizontalMotionContext,
+      getTabId: getHorizontalMotionTabId,
+      getTabIds: getHorizontalMotionTabIds,
+      groupSurfaceElementsRef: horizontalGroupSurfaceElementRefs,
+      leadingItemsWithPhantom: horizontalPinnedGroupItems,
+      layout: horizontalLayout,
+      slotElementsRef: horizontalSlotElementRefs,
+    }),
+    [
+      getHorizontalMotionTabId,
+      getHorizontalMotionTabIds,
+      horizontalGroupSurfaceElementRefs,
+      horizontalLayout,
+      horizontalMotionContext,
+      horizontalPinnedGroupItems,
+      horizontalSlotElementRefs,
+    ],
+  )
+  useHorizontalMotionController(horizontalMotionControllerInput)
 
   const closeTabGroup = useCallback(
     (group: TabGroup) => {
@@ -1462,10 +2235,9 @@ export function TabsBar() {
 
   const handleSelectTab = useCallback(
     (tabId: number) => {
-      if (activeTabId === tabId) return
       void setActiveTab(tabId)
     },
-    [activeTabId, setActiveTab],
+    [setActiveTab],
   )
 
   const handleCloseTab = useCallback(
@@ -1485,147 +2257,167 @@ export function TabsBar() {
     [renameTabGroup, setEditingTabGroupId],
   )
 
-  const handleShowTabContextMenu = useCallback(
-    async (event: React.MouseEvent<HTMLElement>, tabId: number, group: TabGroup | null) => {
-      event.preventDefault()
-      event.stopPropagation()
-      tabHoverCard.hide()
-      const point = getScreenPointFromMouse(event)
-      const tab = tabs.find((candidate) => candidate.tabId === tabId) ?? null
-      const result = await window.browserShell.showTabContextMenu(
-        buildTabContextMenuShowRequest({
-          tabId,
-          tab,
-          group,
-          finderTargetState,
-          screenX: point.x,
-          screenY: point.y,
-        }),
-      )
-      if (result.action === 'new-tab-to-right') {
-        void addTabToRight(tabId)
-      } else if (result.action === 'reload-tab') {
-        reload({ tabId })
-      } else if (result.action === 'duplicate-tab') {
-        void duplicateTab(tabId)
-      } else if (result.action === 'copy-tab-url') {
-        const url = tab?.url?.trim()
-        if (url) void navigator.clipboard.writeText(url)
-      } else if (result.action === 'pin-tab') {
-        setTabPinned(tabId, true)
-      } else if (result.action === 'unpin-tab') {
-        setTabPinned(tabId, false)
-      } else if (result.action === 'mute-tab') {
-        if (!result.handledInMain) setTabMuted(tabId, true)
-      } else if (result.action === 'unmute-tab') {
-        if (!result.handledInMain) setTabMuted(tabId, false)
-      } else if (result.action === 'stop-media-capture') {
-        stopTabMediaCapture({ tabId })
-      } else if (result.action === 'close-tab') {
-        void removeTab(tabId)
-      } else if (result.action === 'close-other-tabs') {
-        void closeOtherTabs(tabId)
-      } else if (result.action === 'close-tabs-to-right') {
-        void closeTabsToRight(tabId)
-      } else if (result.action === 'reopen-closed-tab') {
-        void restoreLastRecentlyClosedEntry()
-      } else if (result.action === 'new-group-with-tab') {
-        createGroupWithTab(tabId)
-      } else if (result.action === 'new-tab-in-group' && group) {
-        void addTabToGroupRight(group.id)
-      } else if (result.action === 'rename-group' && group && !group.managed) {
-        setEditingTabGroupId(group.id)
-      } else if (result.action === 'toggle-group-collapsed' && group) {
-        toggleTabGroupCollapsed(group.id)
-      } else if (result.action === 'pin-group' && group && !group.managed) {
-        setTabGroupPinned(group.id, true)
-      } else if (result.action === 'unpin-group' && group && !group.managed) {
-        setTabGroupPinned(group.id, false)
-      } else if (result.action === 'ungroup-tab' && !group?.managed) {
-        ungroupTab(tabId)
-      } else if (result.action === 'ungroup-group' && group && !group.managed) {
-        ungroupTabGroup(group.id)
-      } else if ((result.action === 'delete-group' || result.action === 'close-group') && group && !group.managed) {
-        closeTabGroup(group)
-      }
-    },
-    [
-      addTabToGroupRight,
-      addTabToRight,
-      closeTabGroup,
-      closeOtherTabs,
-      closeTabsToRight,
-      createGroupWithTab,
-      duplicateTab,
-      setEditingTabGroupId,
-      setTabGroupPinned,
-      setTabMuted,
-      setTabPinned,
-      finderTargetState,
-      reload,
-      removeTab,
-      restoreLastRecentlyClosedEntry,
-      stopTabMediaCapture,
-      tabHoverCard,
-      tabs,
-      toggleTabGroupCollapsed,
-      ungroupTab,
-      ungroupTabGroup,
-    ],
-  )
+  const contextMenuStateRef = useRef({
+    addTabToGroupRight,
+    addTabToRight,
+    closeOtherTabs,
+    closeTabGroup,
+    closeTabsOutsideGroup,
+    closeTabsToRight,
+    closeTabsToRightOfGroup,
+    createGroupWithTab,
+    duplicateTab,
+    getFinderTargetState,
+    reload,
+    removeTab,
+    restoreLastRecentlyClosedEntry,
+    setEditingTabGroupId,
+    setTabGroupPinned,
+    setTabMuted,
+    setTabPinned,
+    stopTabMediaCapture,
+    tabHoverCard,
+    tabs,
+    toggleTabGroupCollapsed,
+    ungroupTab,
+    ungroupTabGroup,
+  })
+  contextMenuStateRef.current = {
+    addTabToGroupRight,
+    addTabToRight,
+    closeOtherTabs,
+    closeTabGroup,
+    closeTabsOutsideGroup,
+    closeTabsToRight,
+    closeTabsToRightOfGroup,
+    createGroupWithTab,
+    duplicateTab,
+    getFinderTargetState,
+    reload,
+    removeTab,
+    restoreLastRecentlyClosedEntry,
+    setEditingTabGroupId,
+    setTabGroupPinned,
+    setTabMuted,
+    setTabPinned,
+    stopTabMediaCapture,
+    tabHoverCard,
+    tabs,
+    toggleTabGroupCollapsed,
+    ungroupTab,
+    ungroupTabGroup,
+  }
+
+  const handleShowTabContextMenu = useCallback(async (
+    event: React.MouseEvent<HTMLElement>,
+    tabId: number,
+    group: TabGroup | null,
+  ) => {
+    event.preventDefault()
+    event.stopPropagation()
+    const state = contextMenuStateRef.current
+    state.tabHoverCard.hide()
+    const point = getScreenPointFromMouse(event)
+    const tab = state.tabs.find((candidate) => candidate.tabId === tabId) ?? null
+    const result = await window.browserShell.showTabContextMenu(
+      buildTabContextMenuShowRequest({
+        tabId,
+        tab,
+        group,
+        finderTargetState: state.getFinderTargetState(),
+        screenX: point.x,
+        screenY: point.y,
+      }),
+    )
+    if (result.action === 'new-tab-to-right') {
+      void state.addTabToRight(tabId)
+    } else if (result.action === 'reload-tab') {
+      state.reload({ tabId })
+    } else if (result.action === 'duplicate-tab') {
+      void state.duplicateTab(tabId)
+    } else if (result.action === 'copy-tab-url') {
+      const url = tab?.url?.trim()
+      if (url) void navigator.clipboard.writeText(url)
+    } else if (result.action === 'pin-tab') {
+      state.setTabPinned(tabId, true)
+    } else if (result.action === 'unpin-tab') {
+      state.setTabPinned(tabId, false)
+    } else if (result.action === 'mute-tab') {
+      if (!result.handledInMain) state.setTabMuted(tabId, true)
+    } else if (result.action === 'unmute-tab') {
+      if (!result.handledInMain) state.setTabMuted(tabId, false)
+    } else if (result.action === 'stop-media-capture') {
+      state.stopTabMediaCapture({ tabId })
+    } else if (result.action === 'close-tab') {
+      void state.removeTab(tabId)
+    } else if (result.action === 'close-other-tabs') {
+      void state.closeOtherTabs(tabId)
+    } else if (result.action === 'close-tabs-to-right') {
+      void state.closeTabsToRight(tabId)
+    } else if (result.action === 'reopen-closed-tab') {
+      void state.restoreLastRecentlyClosedEntry()
+    } else if (result.action === 'new-group-with-tab') {
+      state.createGroupWithTab(tabId)
+    } else if (result.action === 'new-tab-in-group' && group) {
+      void state.addTabToGroupRight(group.id)
+    } else if (result.action === 'rename-group' && group && !group.managed) {
+      state.setEditingTabGroupId(group.id)
+    } else if (result.action === 'toggle-group-collapsed' && group) {
+      state.toggleTabGroupCollapsed(group.id)
+    } else if (result.action === 'pin-group' && group && !group.managed) {
+      state.setTabGroupPinned(group.id, true)
+    } else if (result.action === 'unpin-group' && group && !group.managed) {
+      state.setTabGroupPinned(group.id, false)
+    } else if (result.action === 'ungroup-tab' && !group?.managed) {
+      state.ungroupTab(tabId)
+    } else if (result.action === 'ungroup-group' && group && !group.managed) {
+      state.ungroupTabGroup(group.id)
+    } else if ((result.action === 'delete-group' || result.action === 'close-group') && group && !group.managed) {
+      state.closeTabGroup(group)
+    }
+  }, [])
 
   const handleShowGroupContextMenu = useCallback(
     async (event: React.MouseEvent<HTMLElement>, group: TabGroup) => {
       event.preventDefault()
       event.stopPropagation()
+      const state = contextMenuStateRef.current
       const point = getScreenPointFromMouse(event)
       const result = await window.browserShell.showTabContextMenu(
         buildGroupContextMenuShowRequest({
           group,
-          finderTargetState,
+          finderTargetState: state.getFinderTargetState(),
           screenX: point.x,
           screenY: point.y,
         }),
       )
       if (result.action === 'new-tab-in-group') {
-        void addTabToGroupRight(group.id)
+        void state.addTabToGroupRight(group.id)
       } else if (result.action === 'rename-group' && !group.managed) {
-        setEditingTabGroupId(group.id)
+        state.setEditingTabGroupId(group.id)
       } else if (result.action === 'toggle-group-collapsed') {
-        toggleTabGroupCollapsed(group.id)
+        state.toggleTabGroupCollapsed(group.id)
       } else if (result.action === 'pin-group' && !group.managed) {
-        setTabGroupPinned(group.id, true)
+        state.setTabGroupPinned(group.id, true)
       } else if (result.action === 'unpin-group' && !group.managed) {
-        setTabGroupPinned(group.id, false)
+        state.setTabGroupPinned(group.id, false)
       } else if (result.action === 'mute-group') {
-        group.tabIds.forEach((id) => setTabMuted(id, true))
+        group.tabIds.forEach((id) => state.setTabMuted(id, true))
       } else if (result.action === 'unmute-group') {
-        group.tabIds.forEach((id) => setTabMuted(id, false))
+        group.tabIds.forEach((id) => state.setTabMuted(id, false))
       } else if (result.action === 'stop-media-capture') {
-        group.tabIds.forEach((id) => stopTabMediaCapture({ tabId: id }))
+        group.tabIds.forEach((id) => state.stopTabMediaCapture({ tabId: id }))
       } else if (result.action === 'close-other-tabs') {
-        void closeTabsOutsideGroup(group.tabIds)
+        void state.closeTabsOutsideGroup(group.tabIds)
       } else if (result.action === 'close-tabs-to-right') {
-        void closeTabsToRightOfGroup(group.tabIds)
+        void state.closeTabsToRightOfGroup(group.tabIds)
       } else if (result.action === 'ungroup-group' && !group.managed) {
-        ungroupTabGroup(group.id)
+        state.ungroupTabGroup(group.id)
       } else if ((result.action === 'delete-group' || result.action === 'close-group') && !group.managed) {
-        closeTabGroup(group)
+        state.closeTabGroup(group)
       }
     },
-    [
-      addTabToGroupRight,
-      closeTabGroup,
-      closeTabsOutsideGroup,
-      closeTabsToRightOfGroup,
-      finderTargetState,
-      setEditingTabGroupId,
-      setTabGroupPinned,
-      setTabMuted,
-      stopTabMediaCapture,
-      toggleTabGroupCollapsed,
-      ungroupTabGroup,
-    ],
+    [],
   )
 
   const resetHorizontalDragBaseline = useCallback(
@@ -2134,6 +2926,7 @@ export function TabsBar() {
 
       if (current.dragStage === 'reordering' && pinnedDropActive) {
         setUnpinnedPreviewTabId(null)
+        clearHorizontalReorderPreview()
         if (current.sourcePinned) {
           clearHorizontalDragGhost()
           updateHorizontalPinnedDragGhost(current.tabId, event, current.tabRect)
@@ -2204,6 +2997,7 @@ export function TabsBar() {
           : null
         if (previewTargetGroup?.pinned) {
           setUnpinnedPreviewTabId(null)
+          clearHorizontalReorderPreview()
         }
         const reorderDirection =
           current.sourcePinned && current.groupPreviewDirection
@@ -2241,10 +3035,12 @@ export function TabsBar() {
             effectiveTargetGroupId,
           )
         ) {
+          clearHorizontalReorderPreview()
           scheduleHorizontalHiddenReorderPreviewUpdate(current, screenPoint)
           return
         }
         if (current.dragStage === 'reordering' && effectivePreviewTargetGroupId !== null) {
+          clearHorizontalReorderPreview()
           scheduleHorizontalHiddenReorderPreviewUpdate(current, screenPoint)
           return
         }
@@ -2314,6 +3110,7 @@ export function TabsBar() {
           // Pointer left the Y band → escalate to full tear-out lift.
           current.dragStage = 'lifting'
           setUnpinnedPreviewTabId(null)
+          clearHorizontalReorderPreview()
           if (current.previewSessionId) {
             setReorderingTabId(null)
             setTornOutTabId(current.tabId)
@@ -2347,7 +3144,7 @@ export function TabsBar() {
         if (current.sourceGroupPinned && current.previewTargetGroupId === null) {
           setUnpinnedPreviewTabId(current.tabId)
         }
-        // Stay in-strip: slide the React ghost and reorder neighbours
+        // Stay in-strip: slide the React ghost and preview neighbour swaps
         // when the dragged tab's active edge crosses their midpoints.
         // Native may be alive here, but with alpha 0; React remains the
         // visible owner while native drives the compact split-drop cards.
@@ -2366,18 +3163,14 @@ export function TabsBar() {
             }
         const reorderDirection = movementX < 0 || (movementX === 0 && deltaX < 0) ? 'left' : 'right'
         const targetIndex = computeReorderTargetIndex(draggedBounds, current.tabId, reorderDirection)
-        const currentIndex = tabSlotEntries.findIndex((entry) => entry.tab.tabId === current.tabId)
-        if (currentIndex >= 0 && targetIndex !== currentIndex) {
-          reorderHorizontalUnpinnedTab(current.tabId, targetIndex)
-          if (current.sourcePinned) {
-            current.groupGeometryReady = false
-          }
-          // Soft tactile cue on every neighbour-swap. `alignment` is
+        const currentIndex = current.lastTargetIndex ?? readPreparedHorizontalTabOrderIndex(current.tabId)
+        if (currentIndex === null || targetIndex !== currentIndex) {
+          // Soft tactile cue on every preview target change. `alignment` is
           // the lightest pattern NSHapticFeedbackManager exposes, so
           // a long sweep across many tabs feels like a series of
           // gentle ticks rather than the sharper tear-out / re-dock
           // pulses (which use `levelChange`).
-          window.browserShell.performTearOutHapticFeedback('alignment')
+          updateHorizontalReorderPreview(current, targetIndex)
         }
         const draggedSlotRect = readDraggedTabSlotScreenRect(current.tabId)
         if (current.previewSessionId) {
@@ -2407,6 +3200,7 @@ export function TabsBar() {
 
       if (initialStage === 'lifting') {
         if (current.sourcePinned) setUnpinnedPreviewTabId(null)
+        clearHorizontalReorderPreview()
         setTornOutTabId(draggedTabId)
         setDraggingTabId(draggedTabId)
         beginHorizontalNativeLift(current, screenPoint)
@@ -2451,6 +3245,7 @@ export function TabsBar() {
       cancelTabTearOutPreview,
       clearHorizontalDragGhost,
       clearHorizontalGroupDragGhost,
+      clearHorizontalReorderPreview,
       computeGroupReorderTargetIndex,
       computeReorderTargetIndex,
       horizontalDragGhost,
@@ -2461,11 +3256,11 @@ export function TabsBar() {
       readDraggedTabClientRect,
       readDraggedTabSlotScreenRect,
       readHorizontalGroupTabSlots,
+      readPreparedHorizontalTabOrderIndex,
       readPinnedDropInsertionIndex,
       readPinnedDropZoneClientRect,
       resetHorizontalDragBaseline,
       reorderHorizontalUnpinnedGroup,
-      reorderHorizontalUnpinnedTab,
       restoreHorizontalTabDragGhost,
       returnTabTearOutToDockedReplica,
       scheduleUpdatePreview,
@@ -2474,8 +3269,8 @@ export function TabsBar() {
       startHorizontalPinnedToTabGhost,
       startHorizontalGroupDragGhost,
       tabGroups,
-      tabSlotEntries,
       unpinnedPreviewTabId,
+      updateHorizontalReorderPreview,
       updateHorizontalPinnedDragGhost,
       updateHorizontalTabToPinnedGhost,
       updatePendingGroupDrop,
@@ -2559,18 +3354,21 @@ export function TabsBar() {
         !releasedInPinnedDropZone &&
         !releasedOutsideTabBand
       const unpinnedDropIndex = shouldUnpinTab
-        ? readUnpinnedDropInsertionIndex({ clientX: event.clientX }, current.tabId)
+        ? current.lastTargetIndex ?? readUnpinnedDropInsertionIndex({ clientX: event.clientX }, current.tabId)
         : null
       const releasedPendingGroupDrop =
         pendingGroupDropRef.current?.tabId === current.tabId
           ? pendingGroupDropRef.current
           : null
+      const shouldCommitHorizontalPreviewOnRelease =
+        !releasedPendingGroupDrop || releasedPendingGroupDrop.targetGroupId === null
       const shouldCommitReleasedGroupDrop =
         shouldUnpinTab && releasedPendingGroupDrop !== null && releasedPendingGroupDrop.targetGroupId !== null
       dragSessionRef.current = null
       setDraggingTabId(null)
       setDragSourceGroupPlaceholder(null)
       setUnpinnedPreviewTabId(null)
+      setHorizontalReorderPreviewState(null)
 
       if (shouldPinTab || shouldReorderPinnedTab || shouldUnpinTab) {
         if (!shouldCommitReleasedGroupDrop) {
@@ -2616,6 +3414,11 @@ export function TabsBar() {
       if (!current.previewSessionId) {
         if (stageAtRelease === 'reordering') {
           commitPendingGroupDrop(current.tabId)
+          if (shouldCommitHorizontalPreviewOnRelease) {
+            commitHorizontalReorderPreview(current)
+          } else {
+            setHorizontalReorderPreviewState(null)
+          }
           setTornOutTabId(null)
           sourceHoverActiveRef.current = false
           void discardTabTearOutPrime()
@@ -2684,6 +3487,11 @@ export function TabsBar() {
       // snapback, which otherwise looks like a ghost tab flying away.
       if (stageAtRelease === 'reordering') {
         commitPendingGroupDrop(current.tabId)
+        if (shouldCommitHorizontalPreviewOnRelease) {
+          commitHorizontalReorderPreview(current)
+        } else {
+          setHorizontalReorderPreviewState(null)
+        }
         setTornOutTabId(null)
         void cancelTabTearOutPreview(previewSessionId, { mode: 'discard' })
         await settleHorizontalDragGhostToSlot(current.tabId)
@@ -2708,6 +3516,7 @@ export function TabsBar() {
       clearHorizontalDragGhost,
       clearHorizontalPinnedDragGhost,
       clearHorizontalGroupDragGhost,
+      commitHorizontalReorderPreview,
       commitPendingGroupDrop,
       commitTabGroupTearOut,
       commitTabTearOut,
@@ -2736,12 +3545,17 @@ export function TabsBar() {
 
   const isTabDragInProgress = draggingTabId !== null
   const isHorizontalDragInProgress = draggingTabId !== null || draggingGroupId !== null
-  const horizontalPinnedFaviconSignature = pinnedTabSlotEntries
-    .flatMap((entry) => {
-      const favicon = entry.tab.favicons[0] || ''
-      return favicon ? [favicon] : []
-    })
-    .join('\n')
+  const horizontalPinnedFaviconSignature = useMemo(
+    () => benchmarkTime('tabsBar.memo.pinnedFaviconSignature', () => pinnedTabSlotEntries
+      .flatMap((entry) => {
+        const favicon = entry.tab.favicons[0] || ''
+        return favicon ? [favicon] : []
+      })
+      .join('\n'), {
+        pinnedSlotCount: pinnedTabSlotEntries.length,
+      }),
+    [pinnedTabSlotEntries],
+  )
   const [
     horizontalPinnedFaviconBorderColorsByFavicon,
     setHorizontalPinnedFaviconBorderColorsByFavicon,
@@ -2771,32 +3585,49 @@ export function TabsBar() {
     }
   }, [horizontalPinnedFaviconBorderColorsByFavicon, horizontalPinnedFaviconSignature])
 
-  const pinnedDragSourceTabId =
-    draggingTabId !== null && pinnedTabSlotEntries.some((entry) =>
-      entry.leaves.some((leaf) => leaf.tabId === draggingTabId),
-    )
-      ? draggingTabId
-      : null
-  const visiblePinnedTabSlotEntries = pinnedDragSourceTabId === null
-    ? pinnedTabSlotEntries
-    : pinnedTabSlotEntries.filter((entry) =>
-        !entry.leaves.some((leaf) => leaf.tabId === pinnedDragSourceTabId),
+  const pinnedDragSourceTabId = useMemo(
+    () =>
+      draggingTabId !== null && pinnedTabSlotEntries.some((entry) =>
+        entry.leaves.some((leaf) => leaf.tabId === draggingTabId),
       )
+        ? draggingTabId
+        : null,
+    [draggingTabId, pinnedTabSlotEntries],
+  )
+  const visiblePinnedTabSlotEntries = useMemo(
+    () => benchmarkTime('tabsBar.memo.visiblePinnedEntries', () => pinnedDragSourceTabId === null
+      ? pinnedTabSlotEntries
+      : pinnedTabSlotEntries.filter((entry) =>
+          !entry.leaves.some((leaf) => leaf.tabId === pinnedDragSourceTabId),
+        ), {
+        pinnedSlotCount: pinnedTabSlotEntries.length,
+        pinnedDragSourceTabId,
+      }),
+    [pinnedDragSourceTabId, pinnedTabSlotEntries],
+  )
   const pinnedPlaceholderIndex =
     pinnedDropPreviewIndex === null
       ? -1
       : Math.max(0, Math.min(visiblePinnedTabSlotEntries.length, pinnedDropPreviewIndex))
-  const horizontalPinnedItems: Array<HorizontalTabSlotEntry | null> =
-    pinnedDropPreviewIndex === null
-      ? [...visiblePinnedTabSlotEntries]
+  const horizontalPinnedItems: Array<HorizontalTabSlotEntry | null> = useMemo(
+    () => benchmarkTime('tabsBar.memo.horizontalPinnedItems', () => pinnedDropPreviewIndex === null
+      ? visiblePinnedTabSlotEntries
       : [
           ...visiblePinnedTabSlotEntries.slice(0, pinnedPlaceholderIndex),
           null,
           ...visiblePinnedTabSlotEntries.slice(pinnedPlaceholderIndex),
-        ]
-  const horizontalPinnedLayoutSignature = horizontalPinnedItems
-    .map((entry) => entry?.slotId ?? `horizontal-pinned-placeholder:${pinnedPlaceholderIndex}`)
-    .join('|')
+        ], {
+        pinnedDropPreviewIndex,
+        pinnedSlotCount: visiblePinnedTabSlotEntries.length,
+      }),
+    [pinnedDropPreviewIndex, pinnedPlaceholderIndex, visiblePinnedTabSlotEntries],
+  )
+  const horizontalPinnedLayoutSignature = useMemo(
+    () => horizontalPinnedItems
+      .map((entry) => entry?.slotId ?? `horizontal-pinned-placeholder:${pinnedPlaceholderIndex}`)
+      .join('|'),
+    [horizontalPinnedItems, pinnedPlaceholderIndex],
+  )
 
   useLayoutEffect(() => {
     const previousRects = previousHorizontalPinnedRectsRef.current
@@ -2890,7 +3721,7 @@ export function TabsBar() {
     const isTornOut = tornOutTabId === tab.tabId
     const isVisuallyHovered =
       !isTabDragInProgress &&
-      (hoveredTabId === tab.tabId || popoverPreviewTabId === tab.tabId)
+      popoverPreviewTabId === tab.tabId
     const faviconBorderColors = favicon
       ? horizontalPinnedFaviconBorderColorsByFavicon.get(favicon)
       : undefined
@@ -2920,7 +3751,6 @@ export function TabsBar() {
         aria-label={tabTitle}
         onMouseEnter={(event) => {
           if (dragSessionRef.current) return
-          setHoveredTabId(tab.tabId)
           const hoverCardActionPayload = tabHoverCardActions.getActionPayload(tab)
           tabHoverCard.requestShow(event.currentTarget, {
             tabId: tab.tabId,
@@ -2953,6 +3783,7 @@ export function TabsBar() {
             latestScreenPoint: getScreenPointFromPointer(event),
             lastClientX: event.clientX,
             lastExitedGroupId: null,
+            lastTargetIndex: null,
             pinnedDropIndex: null,
             pointerId: event.pointerId,
             previewBeginInFlight: false,
@@ -2967,6 +3798,7 @@ export function TabsBar() {
             tabId: tab.tabId,
             tabRect,
           }
+          refreshPreparedHorizontalGeometry()
           setDragSourceGroupPlaceholder(null)
         }}
       >
@@ -2994,21 +3826,25 @@ export function TabsBar() {
     )
   }
 
-  const horizontalPinnedTabs = horizontalPinnedItems.length > 0 ? (
-    <>
-      {horizontalPinnedItems.map((entry) =>
-        entry
-          ? renderPinnedTabItem(entry)
-          : (
-              <span
-                key="horizontal-pinned-placeholder"
-                className="horizontal-pinned-tab horizontal-pinned-tab--placeholder"
-                aria-hidden="true"
-              />
-            ),
-      )}
-    </>
-  ) : null
+  const horizontalPinnedTabs = benchmarkTime('tabsBar.render.pinnedTabsJsx', () => (
+    horizontalPinnedItems.length > 0 ? (
+      <>
+        {horizontalPinnedItems.map((entry) =>
+          entry
+            ? renderPinnedTabItem(entry)
+            : (
+                <span
+                  key="horizontal-pinned-placeholder"
+                  className="horizontal-pinned-tab horizontal-pinned-tab--placeholder"
+                  aria-hidden="true"
+                />
+              ),
+        )}
+      </>
+    ) : null
+  ), {
+    itemCount: horizontalPinnedItems.length,
+  })
 
   const renderHorizontalPinnedDragGhost = () => {
     if (!horizontalPinnedDragGhost) return null
@@ -3079,278 +3915,158 @@ export function TabsBar() {
     )
   }
 
-  const renderTabItem = (
+  const renderTabItem = useCallback((
     entry: HorizontalTabSlotEntry,
     tabGroup: TabGroup | null,
-  ) => {
-    const tab = entry.tab
-    const tabTitle = getBrowserTabChromeTitle(tab)
-    const slotLeaves = entry.leaves
-    const isSplitGroup = entry.kind === 'split'
-    const favicon = tab.favicons[0] || ''
-    const faviconSrc = getRenderableFaviconSrc(favicon)
-    const splitPreviewItems = isSplitGroup
-      ? slotLeaves.map((leaf) => {
-          const childTab = tabById.get(leaf.tabId)
-          return {
-            title: getBrowserTabChromeTitle(childTab),
-            url: childTab?.url || '',
-          }
-        })
-      : undefined
-    const isActiveSlot = isTabSlotEntryActive(slotLeaves, activeSlotState)
-    const isTornOut = tornOutTabId === tab.tabId
-    const isReordering = reorderingTabId === tab.tabId
-    const inGroup = Boolean(tabGroup)
-    const hoverCardActionPayload = tabHoverCardActions.getActionPayload(tab)
-    return (
-      <div
-        key={tab.tabId}
-        ref={(element) => setTabElementRef(tab.tabId, element)}
-        className="tab"
-        data-active={isActiveSlot}
-        data-dragging={draggingTabId === tab.tabId ? 'true' : 'false'}
-        data-hovered={
-          !isTabDragInProgress &&
-          (hoveredTabId === tab.tabId ||
-            popoverPreviewTabId === tab.tabId)
-            ? 'true'
-            : 'false'
-        }
-        data-in-group={inGroup ? 'true' : 'false'}
-        data-torn-out={isTornOut ? 'true' : 'false'}
-        data-reordering={isReordering ? 'true' : 'false'}
-        data-width-mode="auto"
-        style={{
-          position: 'relative',
-          opacity: isTornOut || isReordering ? 0 : 1,
-          flexBasis: isTornOut ? '0px' : undefined,
-          width: isTornOut ? '0px' : undefined,
-          marginLeft: isTornOut && !inGroup ? `${-TAB_GAP_PX / 2}px` : 0,
-          marginRight: isTornOut && !inGroup ? `${-TAB_GAP_PX / 2}px` : 0,
-          maxWidth: isTornOut ? '0px' : undefined,
-          minWidth: 0,
-          paddingLeft: isTornOut ? 0 : undefined,
-          paddingRight: isTornOut ? 0 : undefined,
-          overflow: isTornOut ? 'hidden' : undefined,
-          pointerEvents: isTornOut || isReordering ? 'none' : undefined,
-        }}
-        onMouseEnter={(event) => {
-          if (dragSessionRef.current) {
-            return
-          }
-          setHoveredTabId(tab.tabId)
-          tabHoverCard.requestShow(event.currentTarget, {
-            tabId: tab.tabId,
-            title: tabTitle,
-            url: tab.url || '',
-            favicon: tab.favicons[0],
-            items: splitPreviewItems,
-            ...hoverCardActionPayload,
-            showBookmarkAction: isSplitGroup
-              ? false
-              : hoverCardActionPayload.showBookmarkAction,
-          })
-        }}
-        onMouseLeave={() => {
-          tabHoverCard.scheduleHide()
-        }}
-      >
-        {(!inGroup || isActiveSlot) && (
-          <>
-            <div className="tab-flare tab-flare-left">
-              <svg viewBox="0 0 22 22" preserveAspectRatio="none">
-                <path d="M22 22 L22 0 C22 20 20 22 0 22 Z" />
-              </svg>
-            </div>
-            <div className="tab-flare tab-flare-right">
-              <svg viewBox="0 0 22 22" preserveAspectRatio="none">
-                <path d="M0 22 L0 0 C0 20 2 22 22 22 Z" />
-              </svg>
-            </div>
-          </>
-        )}
-        {isActiveSlot && (
-          <div
-            className="tab-active-bg"
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              right: 0,
-              bottom: -4,
-              borderRadius: '10px 10px 0 0',
-              zIndex: -1,
-            }}
-          />
-        )}
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => handleSelectTab(tab.tabId)}
-          onContextMenu={(event) => handleShowTabContextMenu(event, tab.tabId, tabGroup)}
-          onKeyDown={(event) => {
-            if (event.key !== 'Enter' && event.key !== ' ') return
-            event.preventDefault()
-            handleSelectTab(tab.tabId)
-          }}
-          onPointerDown={(event) => {
-            if (event.button !== 0) {
-              return
-            }
-            event.stopPropagation()
-            tabHoverCard.hide()
-            const tabElement = tabElementRefs.current.get(tab.tabId) ?? null
-            const tabRect = tabElement?.getBoundingClientRect() ?? event.currentTarget.getBoundingClientRect()
-            setDragSourceGroupPlaceholder(tabGroup
-              ? buildHorizontalDragSourceGroupPlaceholder({
-                  entries: tabGroup.pinned ? allTabSlotEntries : tabSlotEntries,
-                  entry,
-                  getEntryTabIds: (candidate) => candidate.leaves.map((leaf) => leaf.tabId),
-                  getTabId: (candidate) => candidate.tab.tabId,
-                  group: tabGroup,
-                })
-              : null)
-            handleSelectTab(tab.tabId)
-            dragSessionRef.current = {
-              dragStage: 'pressed',
-              latestScreenPoint: getScreenPointFromPointer(event),
-              previewSessionId: null,
-              pointerId: event.pointerId,
-              lastClientX: event.clientX,
-              candidateTarget: null,
-              groupGeometryReady: true,
-              groupPreviewDirection: null,
-              previewTargetGroupId: tabGroups.find((group) => group.tabIds.includes(tab.tabId))?.id ?? null,
-              sourceGroupId: tabGroup?.id ?? null,
-              sourceGroupPinned: tabGroup?.pinned === true,
-              startX: event.clientX,
-              startY: event.clientY,
-              stableGroupRects: readStableGroupRects(),
-              tabId: tab.tabId,
-              tabRect,
-              lastExitedGroupId: null,
-              pinnedDropIndex: null,
-              previewBeginInFlight: false,
-              sourcePinned: false,
-            }
-          }}
-          style={{
-            position: 'relative',
-            zIndex: 1,
-            pointerEvents: 'auto',
-            cursor: 'pointer',
-            width: '100%',
-            height: '100%',
-            minWidth: 0,
-            display: 'flex',
-            alignItems: 'center',
-            WebkitAppRegion: 'no-drag',
-          } as CSSProperties}
-        >
-          {isSplitGroup ? (
-            <div className="tab-split-group">
-              {slotLeaves.map((leaf) => {
-                const childTab = tabs.find((candidate) => candidate.tabId === leaf.tabId)
-                const childTitle = getBrowserTabChromeTitle(childTab)
-                const childFavicon = childTab?.favicons[0] || ''
-                const childFaviconSrc = getRenderableFaviconSrc(childFavicon)
-                const childActive = isTabSlotLeafActive(leaf, activeSlotState)
-                return (
-                  <div
-                    key={leaf.id}
-                    className="tab-split-segment"
-                    data-active={childActive ? 'true' : 'false'}
-                  >
-                    <button
-                      type="button"
-                      className="tab-split-focus"
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        void focusSplitCell(leaf.id)
-                      }}
-                      aria-label={`Focus split tab ${childTitle}`}
-                    >
-                      <span className="tab-split-favicon" data-has-image={childFaviconSrc ? 'true' : 'false'}>
-                        {childFaviconSrc ? (
-                          <img src={childFaviconSrc} alt="" />
-                        ) : (
-                          <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor">
-                            <circle cx="5" cy="5" r="4" opacity="0.3" />
-                          </svg>
-                        )}
-                      </span>
-                      <BrowserChromeTitleText
-                        animateFromNewChat={shouldAnimateBrowserTabChromeTitle(childTab)}
-                        className="tab-split-title"
-                        title={childTitle}
-                      />
-                    </button>
-                    <button
-                      type="button"
-                      className="tab-split-close"
-                      onPointerDown={(event) => {
-                        event.stopPropagation()
-                      }}
-                      onClick={(event) => handleCloseTab(leaf.tabId, event)}
-                      aria-label={`Close split tab ${childTitle}`}
-                      style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
-                    >
-                      <svg width="14" height="14" viewBox="0 0 8 8" fill="currentColor">
-                        <path d="M4.7 4l2.15-2.15a.5.5 0 0 0-.7-.7L4 3.29 1.85 1.15a.5.5 0 1 0-.7.7L3.29 4 1.15 6.15a.5.5 0 0 0 .7.7L4 4.71l2.15 2.14a.5.5 0 0 0 .7-.7L4.71 4z" />
-                      </svg>
-                    </button>
-                  </div>
-                )
-              })}
-            </div>
-          ) : (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', width: '100%', minWidth: 0 }}>
-              <div className="tab-favicon" data-has-image={faviconSrc ? 'true' : 'false'}>
-                {faviconSrc ? (
-                  <img
-                    src={faviconSrc}
-                    alt=""
-                    style={{ width: 16, height: 16, objectFit: 'cover', borderRadius: 3 }}
-                  />
-                ) : (
-                  <svg width="12" height="12" viewBox="0 0 10 10" fill="currentColor">
-                    <circle cx="5" cy="5" r="4" opacity="0.3" />
-                  </svg>
-                )}
-              </div>
-              <BrowserChromeTitleText
-                animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
-                className="tab-title"
-                title={tabTitle}
-              />
-            </div>
-          )}
-          {!isSplitGroup && hoveredTabId === tab.tabId && (
-            <button
-              type="button"
-              className="tab-close"
-              onPointerDown={(event) => {
-                event.stopPropagation()
-              }}
-              onClick={(event) => {
-                const targetLeaf =
-                  findActiveTabSlotLeaf(slotLeaves, activeSlotState) ??
-                  slotLeaves[0]
-                handleCloseTab(targetLeaf?.tabId ?? tab.tabId, event)
-              }}
-              aria-label="Close tab"
-              style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
-            >
-              <svg width="14" height="14" viewBox="0 0 8 8" fill="currentColor">
-                <path d="M4.7 4l2.15-2.15a.5.5 0 0 0-.7-.7L4 3.29 1.85 1.15a.5.5 0 1 0-.7.7L3.29 4 1.15 6.15a.5.5 0 0 0 .7.7L4 4.71l2.15 2.14a.5.5 0 0 0 .7-.7L4.71 4z" />
-              </svg>
-            </button>
-          )}
-        </div>
-      </div>
+  ): ReactNode => {
+    const tabId = entry.tab.tabId
+    const activeLeafId = horizontalTabActiveSignature(entry, activeSlotState)
+    const splitChildSignature = splitChildTabSignature(entry, tabById)
+    const layoutWidth = horizontalTabLayoutWidthById.get(tabId)
+    const cached = horizontalTabItemElementCacheRef.current.get(tabId)
+    if (
+      cached &&
+      cached.activeLeafId === activeLeafId &&
+      cached.allTabSlotEntriesRef === allTabSlotEntriesRef &&
+      cached.dragSessionRef === dragSessionRef &&
+      cached.entry === entry &&
+      cached.focusSplitCell === focusSplitCell &&
+      cached.handleCloseTab === handleCloseTab &&
+      cached.handleSelectTab === handleSelectTab &&
+      cached.handleShowTabContextMenu === handleShowTabContextMenu &&
+      cached.isDraggingTab === (draggingTabId === tabId) &&
+      cached.isPopoverPreviewTab === (popoverPreviewTabId === tabId) &&
+      cached.isReorderingTab === (reorderingTabId === tabId) &&
+      cached.isTabDragInProgress === isTabDragInProgress &&
+      cached.isTornOutTab === (tornOutTabId === tabId) &&
+      cached.layoutWidth === layoutWidth &&
+      cached.readStableGroupRects === readStableGroupRects &&
+      cached.refreshPreparedHorizontalGeometry === refreshPreparedHorizontalGeometry &&
+      cached.setDragSourceGroupPlaceholder === setDragSourceGroupPlaceholder &&
+      cached.setTabElementRef === setTabElementRef &&
+      cached.tabElementRefs === tabElementRefs &&
+      cached.tabGroup === tabGroup &&
+      cached.tabGroups === tabGroups &&
+      cached.tabHoverCard === tabHoverCard &&
+      cached.tabHoverCardActions === tabHoverCardActions &&
+      cached.tabSlotEntriesRef === tabSlotEntriesRef &&
+      cached.splitChildSignature === splitChildSignature
+    ) {
+      recordBenchmarkEvent('tabsBar.tabItemElementCache.hit', { tabId })
+      return cached.node
+    }
+
+    const missReason = firstHorizontalTabItemCacheMissReason({
+      activeLeafId,
+      cached,
+      dragSessionRef,
+      draggingTabId,
+      entry,
+      focusSplitCell,
+      handleCloseTab,
+      handleSelectTab,
+      handleShowTabContextMenu,
+      isTabDragInProgress,
+      layoutWidth,
+      popoverPreviewTabId,
+      readStableGroupRects,
+      reorderingTabId,
+      refreshPreparedHorizontalGeometry,
+      setDragSourceGroupPlaceholder,
+      setTabElementRef,
+      splitChildSignature,
+      tabElementRefs,
+      tabGroup,
+      tabGroups,
+      tabHoverCard,
+      tabHoverCardActions,
+      tabId,
+      tornOutTabId,
+    })
+    recordBenchmarkEvent('tabsBar.tabItemElementCache.miss', { reason: missReason, tabId })
+    recordBenchmarkEvent(`tabsBar.tabItemElementCache.miss.${missReason}`, { tabId })
+    const node = (
+      <HorizontalTabItem
+        key={tabId}
+        activeSlotState={activeSlotState}
+        allTabSlotEntriesRef={allTabSlotEntriesRef}
+        dragSessionRef={dragSessionRef}
+        draggingTabId={draggingTabId}
+        entry={entry}
+        focusSplitCell={focusSplitCell}
+        handleCloseTab={handleCloseTab}
+        handleSelectTab={handleSelectTab}
+        handleShowTabContextMenu={handleShowTabContextMenu}
+        isTabDragInProgress={isTabDragInProgress}
+        layoutWidth={horizontalTabLayoutWidthById.get(entry.tab.tabId)}
+        popoverPreviewTabId={popoverPreviewTabId}
+        readStableGroupRects={readStableGroupRects}
+        refreshPreparedHorizontalGeometry={refreshPreparedHorizontalGeometry}
+        reorderingTabId={reorderingTabId}
+        setDragSourceGroupPlaceholder={setDragSourceGroupPlaceholder}
+        setTabElementRef={setTabElementRef}
+        tabById={tabById}
+        tabElementRefs={tabElementRefs}
+        tabGroup={tabGroup}
+        tabGroups={tabGroups}
+        tabHoverCard={tabHoverCard}
+        tabHoverCardActions={tabHoverCardActions}
+        tabSlotEntriesRef={tabSlotEntriesRef}
+        tornOutTabId={tornOutTabId}
+      />
     )
-  }
+    horizontalTabItemElementCacheRef.current.set(tabId, {
+      activeLeafId,
+      allTabSlotEntriesRef,
+      dragSessionRef,
+      entry,
+      focusSplitCell,
+      handleCloseTab,
+      handleSelectTab,
+      handleShowTabContextMenu,
+      isDraggingTab: draggingTabId === tabId,
+      isPopoverPreviewTab: popoverPreviewTabId === tabId,
+      isReorderingTab: reorderingTabId === tabId,
+      isTabDragInProgress,
+      isTornOutTab: tornOutTabId === tabId,
+      layoutWidth,
+      node,
+      readStableGroupRects,
+      refreshPreparedHorizontalGeometry,
+      setDragSourceGroupPlaceholder,
+      setTabElementRef,
+      tabElementRefs,
+      tabGroup,
+      tabGroups,
+      tabHoverCard,
+      tabHoverCardActions,
+      tabSlotEntriesRef,
+      splitChildSignature,
+    })
+    return node
+  }, [
+    activeSlotState,
+    allTabSlotEntriesRef,
+    draggingTabId,
+    focusSplitCell,
+    handleCloseTab,
+    handleSelectTab,
+    handleShowTabContextMenu,
+    horizontalTabLayoutWidthById,
+    isTabDragInProgress,
+    popoverPreviewTabId,
+    readStableGroupRects,
+    refreshPreparedHorizontalGeometry,
+    setTabElementRef,
+    tabById,
+    tabElementRefs,
+    tabGroups,
+    tabHoverCard,
+    tabHoverCardActions,
+    tabSlotEntriesRef,
+    tornOutTabId,
+    reorderingTabId,
+  ])
 
   const renderHorizontalDragGhost = () => {
     if (!horizontalDragGhost) return null
@@ -3679,10 +4395,10 @@ export function TabsBar() {
     )
   }
 
-  const renderHorizontalGroupRun = (
+  const renderHorizontalGroupRun = useCallback((
     item: HorizontalGroupRenderItem,
     options: { pinned?: boolean } = {},
-  ) => {
+  ): ReactNode => {
     const pinned = options.pinned === true
     const isProjectGroup = item.group.kind === 'project-chat'
     const isEditing = editingTabGroupId === item.group.id && !item.group.managed
@@ -3715,6 +4431,15 @@ export function TabsBar() {
     const closeState = pinned ? horizontalPinnedGroupCloseStates[item.group.id] : undefined
     const closeWidth = closeState ? `${roundToHundredth(closeState.width)}px` : undefined
     const isCloseAnimating = closeState !== undefined
+    const layoutSlot = pinned ? undefined : horizontalLayoutSlotByKey.get(`group:${item.group.id}`)
+    const groupLayout = layoutSlot?.kind === 'group' ? layoutSlot.groupLayout : undefined
+    const layoutWidthPx =
+      layoutSlot?.kind === 'group'
+        ? `${roundToHundredth(layoutSlot.layout.width)}px`
+        : undefined
+    const effectiveWidthPx = closeState
+      ? closeState.closing ? '0px' : closeWidth
+      : layoutWidthPx
 
     return (
       <div
@@ -3731,14 +4456,20 @@ export function TabsBar() {
         data-reordering={isReorderingGroup ? 'true' : 'false'}
         style={{
           position: 'relative',
-          flexBasis: closeState ? (closeState.closing ? '0px' : closeWidth) : undefined,
-          flexGrow: closeState ? 0 : undefined,
-          flexShrink: closeState ? 0 : undefined,
-          width: closeState ? (closeState.closing ? '0px' : closeWidth) : undefined,
-          maxWidth: closeState ? (closeState.closing ? '0px' : closeWidth) : undefined,
+          flexBasis: effectiveWidthPx,
+          flexGrow: effectiveWidthPx ? 0 : undefined,
+          flexShrink: effectiveWidthPx ? 0 : undefined,
+          width: effectiveWidthPx,
+          maxWidth: effectiveWidthPx,
           opacity: closeState?.closing || isReorderingGroup ? 0 : 1,
           overflow: closeState ? 'hidden' : undefined,
           transform: closeState?.closing ? 'translateX(-8px) scaleX(0.98)' : undefined,
+          '--tabs-horizontal-group-label-width': groupLayout
+            ? `${roundToHundredth(groupLayout.labelWidth)}px`
+            : undefined,
+          '--tabs-horizontal-group-tab-width': groupLayout
+            ? `${roundToHundredth(groupLayout.tabWidth)}px`
+            : undefined,
           '--tabs-horizontal-group-visible-tabs': String(groupVisibleTabFlexCount),
           minWidth: 0,
           pointerEvents: isCloseAnimating || isReorderingGroup ? 'none' : undefined,
@@ -3865,9 +4596,149 @@ export function TabsBar() {
         </button>
       </div>
     )
-  }
+  }, [
+    activeSlotState,
+    closeTabGroup,
+    draggingGroupId,
+    editingTabGroupId,
+    handleGroupNameCommit,
+    handleShowGroupContextMenu,
+    horizontalLayoutSlotByKey,
+    horizontalPinnedGroupCloseStates,
+    renderTabItem,
+    reorderingGroupId,
+    setEditingTabGroupId,
+    setGroupElementRef,
+    setGroupSurfaceElementRef,
+    toggleTabGroupCollapsed,
+    tornOutTabId,
+  ])
 
-  return (
+  const horizontalSlotChildren = useMemo(() => benchmarkTime('tabsBar.render.slotChildrenJsx', () => (
+    <>
+      {horizontalPinnedGroupItems.map((item) => renderHorizontalGroupRun(item, { pinned: true }))}
+      {horizontalPinnedGroupItems.length > 0 ? (
+        <span
+          key="horizontal-pinned-groups-divider"
+          className="horizontal-pinned-groups-divider"
+          aria-hidden="true"
+        />
+      ) : null}
+      {groupedTabItemsWithPhantom.map((item) => {
+        if (item.kind === 'phantom') {
+          // Cross-window hover phantom. Two-layer structure:
+          //   • Outer (`phantomSlotRef`): sits in the flex
+          //     layout reserving exactly one tab-width of
+          //     space at `insertionIndex`. The horizontal
+          //     motion controller animates sibling reflow when
+          //     the cursor crosses a slot midpoint.
+          //   • Inner (`phantomGhostRef`): the visible inactive
+          //     tab (favicon + title, no flare). Its CSS
+          //     `transform` is rewritten via direct DOM
+          //     mutation on every cursor-update IPC so it
+          //     slides smoothly under the cursor between
+          //     midpoint crossings — matches the source
+          //     window's continuous in-strip-reorder cursor
+          //     follow without any React re-renders.
+          const phantomFavicon = hoverInsertionState?.group ? '' : hoverInsertionState?.tab.favicon || ''
+          const phantomFaviconSrc = getRenderableFaviconSrc(phantomFavicon)
+          const phantomTitle = hoverInsertionState?.group
+            ? `${hoverInsertionState.group.name} (${hoverInsertionState.group.tabs.length})`
+            : hoverInsertionState?.tab.title || ''
+          return (
+            <div
+              key="tearout-hover-phantom"
+              ref={setPhantomSlotElementRef}
+              data-tearout-hover-phantom="true"
+              style={{
+                position: 'relative',
+                '--tabs-horizontal-phantom-width': `${hoverInsertionState?.slotSizePx ?? 0}px`,
+                height: '100%',
+                pointerEvents: 'none',
+              } as CSSProperties}
+            >
+              <div
+                ref={phantomGhostRef}
+                className="tab"
+                data-active="false"
+                data-hovered="false"
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  width: '100%',
+                  height: '100%',
+                  // Transform is mutated directly per-frame via
+                  // applyPhantomCursorTransform (rAF loop). No
+                  // CSS transition because we're already
+                  // updating at the display rate; any
+                  // interpolation here would just add lag.
+                  transform: 'translateX(0)',
+                  willChange: 'transform',
+                  pointerEvents: 'none',
+                }}
+              >
+                <div className="tab-flare tab-flare-left">
+                  <svg viewBox="0 0 22 22" preserveAspectRatio="none">
+                    <path d="M22 22 L22 0 C22 20 20 22 0 22 Z" />
+                  </svg>
+                </div>
+                <div className="tab-flare tab-flare-right">
+                  <svg viewBox="0 0 22 22" preserveAspectRatio="none">
+                    <path d="M0 22 L0 0 C0 20 2 22 22 22 Z" />
+                  </svg>
+                </div>
+                <div
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '0 6px',
+                    minWidth: 0,
+                  }}
+                >
+                  <div className="tab-favicon" data-has-image={phantomFaviconSrc ? 'true' : 'false'}>
+                    {phantomFaviconSrc ? (
+                      <img
+                        src={phantomFaviconSrc}
+                        alt=""
+                        style={{ width: 16, height: 16, objectFit: 'cover', borderRadius: 3 }}
+                      />
+                    ) : (
+                      <svg width="12" height="12" viewBox="0 0 10 10" fill="currentColor">
+                        <circle cx="5" cy="5" r="4" opacity="0.3" />
+                      </svg>
+                    )}
+                  </div>
+                  <BrowserChromeTitleText className="tab-title" title={phantomTitle} />
+                </div>
+              </div>
+            </div>
+          )
+        }
+        if (item.kind === 'group') {
+          return renderHorizontalGroupRun(item)
+        }
+        if (item.group) {
+          return null
+        }
+        return renderTabItem(item.entry, null)
+      })}
+    </>
+  ), {
+    pinnedGroupCount: horizontalPinnedGroupItems.length,
+    slotItemCount: groupedTabItemsWithPhantom.length,
+  }), [
+    groupedTabItemsWithPhantom,
+    horizontalPinnedGroupItems,
+    hoverInsertionState,
+    renderHorizontalGroupRun,
+    renderTabItem,
+    setPhantomSlotElementRef,
+  ])
+
+  const content = (
     <div
       style={{
         display: 'flex',
@@ -3882,18 +4753,19 @@ export function TabsBar() {
         WebkitAppRegion: 'drag',
       } as CSSProperties}
       onMouseLeave={() => {
-        setHoveredTabId(null)
         tabHoverCard.scheduleHide()
       }}
     >
-      <ProfileSwitcherButton
-        dropTargetActive={pinnedDropTargetActive}
-        pillRef={setProfileBadgeElement}
-        tabDragging={isHorizontalDragInProgress}
-      >
-        {horizontalPinnedTabs}
-      </ProfileSwitcherButton>
-      {renderHorizontalPinnedDragGhost()}
+      <TabsBarBenchmarkProfiler id="PinnedArea">
+        <ProfileSwitcherButton
+          dropTargetActive={pinnedDropTargetActive}
+          pillRef={setProfileBadgeElement}
+          tabDragging={isHorizontalDragInProgress}
+        >
+          {horizontalPinnedTabs}
+        </ProfileSwitcherButton>
+        {renderHorizontalPinnedDragGhost()}
+      </TabsBarBenchmarkProfiler>
       <div
         ref={tabStripRef}
         className="window-tabs-list"
@@ -3908,296 +4780,22 @@ export function TabsBar() {
           position: 'relative',
         }}
       >
-          <div
-            className="tabs-bar__slots"
-            style={{
-              display: 'flex',
-              gap: 'var(--tabs-horizontal-gap)',
-              minWidth: 0,
-              overflow: 'visible',
-              margin: 0,
-              padding: 0,
-              listStyle: 'none',
-            }}
-          >
-            <>
-              {horizontalPinnedGroupItems.map((item) => renderHorizontalGroupRun(item, { pinned: true }))}
-              {horizontalPinnedGroupItems.length > 0 ? (
-                <span
-                  key="horizontal-pinned-groups-divider"
-                  className="horizontal-pinned-groups-divider"
-                  aria-hidden="true"
-                />
-              ) : null}
-              {groupedTabItemsWithPhantom.map((item) => {
-                if (item.kind === 'phantom') {
-                  // Cross-window hover phantom. Two-layer structure:
-                  //   • Outer (`phantomSlotRef`): sits in the flex
-                  //     layout reserving exactly one tab-width of
-                  //     space at `insertionIndex`. The horizontal
-                  //     motion controller animates sibling reflow when
-                  //     the cursor crosses a slot midpoint.
-                  //   • Inner (`phantomGhostRef`): the visible inactive
-                  //     tab (favicon + title, no flare). Its CSS
-                  //     `transform` is rewritten via direct DOM
-                  //     mutation on every cursor-update IPC so it
-                  //     slides smoothly under the cursor between
-                  //     midpoint crossings — matches the source
-                  //     window's continuous in-strip-reorder cursor
-                  //     follow without any React re-renders.
-                  const phantomFavicon = hoverInsertionState?.group ? '' : hoverInsertionState?.tab.favicon || ''
-                  const phantomFaviconSrc = getRenderableFaviconSrc(phantomFavicon)
-                  const phantomTitle = hoverInsertionState?.group
-                    ? `${hoverInsertionState.group.name} (${hoverInsertionState.group.tabs.length})`
-                    : hoverInsertionState?.tab.title || ''
-                  return (
-                    <div
-                      key="tearout-hover-phantom"
-                      ref={setPhantomSlotElementRef}
-                      data-tearout-hover-phantom="true"
-                      style={{
-                        position: 'relative',
-                        '--tabs-horizontal-phantom-width': `${hoverInsertionState?.slotSizePx ?? 0}px`,
-                        height: '100%',
-                        pointerEvents: 'none',
-                      } as CSSProperties}
-                    >
-                      <div
-                        ref={phantomGhostRef}
-                        className="tab"
-                        data-active="false"
-                        data-hovered="false"
-                        style={{
-                          position: 'absolute',
-                          inset: 0,
-                          width: '100%',
-                          height: '100%',
-                          // Transform is mutated directly per-frame via
-                          // applyPhantomCursorTransform (rAF loop). No
-                          // CSS transition because we're already
-                          // updating at the display rate; any
-                          // interpolation here would just add lag.
-                          transform: 'translateX(0)',
-                          willChange: 'transform',
-                          pointerEvents: 'none',
-                        }}
-                      >
-                        <div className="tab-flare tab-flare-left">
-                          <svg viewBox="0 0 22 22" preserveAspectRatio="none">
-                            <path d="M22 22 L22 0 C22 20 20 22 0 22 Z" />
-                          </svg>
-                        </div>
-                        <div className="tab-flare tab-flare-right">
-                          <svg viewBox="0 0 22 22" preserveAspectRatio="none">
-                            <path d="M0 22 L0 0 C0 20 2 22 22 22 Z" />
-                          </svg>
-                        </div>
-                        <div
-                          style={{
-                            width: '100%',
-                            height: '100%',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '6px',
-                            padding: '0 6px',
-                            minWidth: 0,
-                          }}
-                        >
-                          <div className="tab-favicon" data-has-image={phantomFaviconSrc ? 'true' : 'false'}>
-                            {phantomFaviconSrc ? (
-                              <img
-                                src={phantomFaviconSrc}
-                                alt=""
-                                style={{ width: 16, height: 16, objectFit: 'cover', borderRadius: 3 }}
-                              />
-                            ) : (
-                              <svg width="12" height="12" viewBox="0 0 10 10" fill="currentColor">
-                                <circle cx="5" cy="5" r="4" opacity="0.3" />
-                              </svg>
-                            )}
-                          </div>
-                          <BrowserChromeTitleText className="tab-title" title={phantomTitle} />
-                        </div>
-                      </div>
-                    </div>
-                  )
-                }
-                if (item.kind === 'group') {
-                  const isProjectGroup = item.group.kind === 'project-chat'
-                  const isEditing = editingTabGroupId === item.group.id && !item.group.managed
-                  const selectedCollapsedGroupTabs = item.group.collapsed
-                    ? item.tabs.filter((entry) => isTabSlotEntryActive(entry.leaves, activeSlotState))
-                    : []
-                  const selectedCollapsedGroupTabIds = new Set(
-                    selectedCollapsedGroupTabs.map((entry) => entry.tab.tabId),
-                  )
-                  const visibleGroupTabs = (item.group.collapsed
-                    ? selectedCollapsedGroupTabs
-                    : item.tabs).filter((entry) => entry.tab.tabId !== tornOutTabId)
-                  const groupIsActive = item.tabs.some((entry) =>
-                    isTabSlotEntryActive(entry.leaves, activeSlotState),
-                  )
-                  const groupPreviewEntries = item.group.collapsed
-                    ? item.tabs.filter((entry) => !selectedCollapsedGroupTabIds.has(entry.tab.tabId))
-                    : item.tabs
-                  const groupOverflowCount = groupPreviewEntries.length > 4 ? groupPreviewEntries.length - 3 : 0
-                  const groupPreviewTabs = groupPreviewEntries.slice(0, 4).map((entry) => entry.tab)
-                  const showOverflow = groupOverflowCount > 0
-                  const previewTabs = showOverflow ? groupPreviewTabs.slice(0, 3) : groupPreviewTabs
-                  const groupPreviewCount = previewTabs.length + (showOverflow ? 1 : 0)
-                  const groupVisibleTabFlexCount =
-                    visibleGroupTabs.length === 0 && item.tabs.length === 0
-                      ? 0
-                      : Math.max(1, visibleGroupTabs.length)
-                  const isDraggingGroup = draggingGroupId === item.group.id
-                  const isReorderingGroup = reorderingGroupId === item.group.id
-                  return (
-                    <div
-                      key={item.group.id}
-                      ref={(element) => setGroupElementRef(item.group.id, element)}
-                      className="tab-group-run"
-                      data-active={groupIsActive ? 'true' : 'false'}
-                      data-collapsed={item.group.collapsed ? 'true' : 'false'}
-                      data-collapsed-active-visible={selectedCollapsedGroupTabs.length > 0 ? 'true' : 'false'}
-                      data-dragging={isDraggingGroup ? 'true' : 'false'}
-                      data-reordering={isReorderingGroup ? 'true' : 'false'}
-                      style={{
-                        position: 'relative',
-                        opacity: isReorderingGroup ? 0 : 1,
-                        '--tabs-horizontal-group-visible-tabs': String(groupVisibleTabFlexCount),
-                        minWidth: 0,
-                        pointerEvents: isReorderingGroup ? 'none' : undefined,
-                        WebkitAppRegion: 'no-drag',
-                      } as CSSProperties}
-                      onContextMenu={(event) => handleShowGroupContextMenu(event, item.group)}
-                      onPointerDown={(event) => {
-                        if (event.button !== 0) return
-                        if (item.group.managed) return
-                        const target = event.target as HTMLElement
-                        if (target.closest('input, .tab, .tab-group-run__toggle, .tab-group-run__close')) return
-                        const groupRect = event.currentTarget.getBoundingClientRect()
-                        groupDragSessionRef.current = {
-                          dragStage: 'pressed',
-                          groupId: item.group.id,
-                          groupRect,
-                          latestScreenPoint: getScreenPointFromPointer(event),
-                          lastTargetIndex: null,
-                          previewBeginInFlight: false,
-                          previewSessionId: null,
-                          pointerId: event.pointerId,
-                          startX: event.clientX,
-                          startY: event.clientY,
-                        }
-                      }}
-                    >
-                      <div
-                        aria-hidden="true"
-                        className="tab-group-run__surface"
-                        ref={(element) => setGroupSurfaceElementRef(item.group.id, element)}
-                      />
-                      <button
-                        type="button"
-                        className="tab-group-run__label"
-                        onClick={() => toggleTabGroupCollapsed(item.group.id)}
-                        aria-label={item.group.collapsed ? 'Expand tab group' : 'Collapse tab group'}
-                      >
-                        {isEditing ? (
-                          <input
-                            className="tab-group-run__input"
-                            defaultValue={item.group.name}
-                            autoFocus
-                            onClick={(event) => event.stopPropagation()}
-                            onFocus={(event) => event.currentTarget.select()}
-                            onBlur={(event) => handleGroupNameCommit(item.group, event.currentTarget.value)}
-                            onKeyDown={(event) => {
-                              if (event.key === 'Enter') {
-                                event.preventDefault()
-                                handleGroupNameCommit(item.group, event.currentTarget.value)
-                              } else if (event.key === 'Escape') {
-                                event.preventDefault()
-                                setEditingTabGroupId(null)
-                              }
-                            }}
-                          />
-                        ) : (
-                          <span className="tab-group-run__name">
-                            {item.group.name}
-                          </span>
-                        )}
-                        {item.group.collapsed && isProjectGroup ? (
-                          <span className="tab-group-run__folder-icon" aria-hidden="true">
-                            <Folder size={14} strokeWidth={1.9} />
-                          </span>
-                        ) : item.group.collapsed && groupPreviewCount > 0 ? (
-                          <span
-                            className="tab-group-run__favicon-preview"
-                            data-count={Math.min(groupPreviewCount, 4)}
-                            data-overflow={showOverflow ? 'true' : 'false'}
-                            aria-hidden="true"
-                          >
-                            {previewTabs.map((tab) => {
-                              const groupFavicon = tab.favicons[0] || ''
-                              const groupFaviconSrc = getRenderableFaviconSrc(groupFavicon)
-                              return (
-                                <span
-                                  key={tab.tabId}
-                                  className="tab-group-run__favicon-chip"
-                                  data-has-image={groupFaviconSrc ? 'true' : 'false'}
-                                >
-                                  {groupFaviconSrc ? (
-                                    <img src={groupFaviconSrc} alt="" />
-                                  ) : (
-                                    <svg width="9" height="9" viewBox="0 0 10 10" fill="currentColor">
-                                      <circle cx="5" cy="5" r="4" opacity="0.45" />
-                                    </svg>
-                                  )}
-                                </span>
-                              )
-                            })}
-                            {showOverflow ? (
-                              <span
-                                key="overflow"
-                                className="tab-group-run__favicon-chip tab-group-run__favicon-overflow"
-                                data-has-image="false"
-                              >
-                                {groupOverflowCount}
-                              </span>
-                            ) : null}
-                          </span>
-                        ) : null}
-                      </button>
-                      <div className="tab-group-run__tabs">
-                        {visibleGroupTabs.length === 0
-                          ? null
-                          : visibleGroupTabs.map((entry) => renderTabItem(entry, item.group))}
-                      </div>
-                      <button
-                        type="button"
-                        className="tab-group-run__close"
-                        data-visible={visibleGroupTabs.length > 0 ? 'true' : 'false'}
-                        onPointerDown={(event) => {
-                          event.stopPropagation()
-                        }}
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          closeTabGroup(item.group)
-                        }}
-                        aria-label={item.group.managed ? 'Close project tabs' : 'Close tab group'}
-                      >
-                        <svg width="14" height="14" viewBox="0 0 8 8" fill="currentColor">
-                          <path d="M4.7 4l2.15-2.15a.5.5 0 0 0-.7-.7L4 3.29 1.85 1.15a.5.5 0 1 0-.7.7L3.29 4 1.15 6.15a.5.5 0 0 0 .7.7L4 4.71l2.15 2.14a.5.5 0 0 0 .7-.7L4.71 4z" />
-                        </svg>
-                      </button>
-                    </div>
-                  )
-                }
-                if (item.group) {
-                  return null
-                }
-                return renderTabItem(item.entry, null)
-                })}
-            </>
-          </div>
+          <TabsBarBenchmarkProfiler id="Slots">
+            <div
+              className="tabs-bar__slots"
+              style={{
+                display: 'flex',
+                gap: 'var(--tabs-horizontal-gap)',
+                minWidth: 0,
+                overflow: 'visible',
+                margin: 0,
+                padding: 0,
+                listStyle: 'none',
+              }}
+            >
+              {horizontalSlotChildren}
+            </div>
+          </TabsBarBenchmarkProfiler>
           {renderHorizontalDragGhost()}
           {renderHorizontalGroupDragGhost()}
           <Tooltip title="New tab" shortcutId="tabs.new">
@@ -4228,15 +4826,23 @@ export function TabsBar() {
           paddingRight: '0px',
         }}
       >
-        <BrowserUpdateButton variant="pill" />
-        <DownloadsTrigger />
-        <TabSearchButton
-          tabs={tabs}
-          activeTabId={activeTabId}
-          onSelectTab={setActiveTab}
-          onPopoverPreviewTab={setPopoverPreviewTabId}
-        />
+        <TabsBarBenchmarkProfiler id="RightControls">
+          <BrowserUpdateButton variant="pill" />
+          <DownloadsTrigger />
+          <TabSearchButton
+            tabs={tabs}
+            activeTabId={activeTabId}
+            onSelectTab={setActiveTab}
+            onPopoverPreviewTab={setPopoverPreviewTabId}
+          />
+        </TabsBarBenchmarkProfiler>
       </div>
     </div>
   )
-}
+  recordBenchmarkDuration('tabsBar.render.beforeReturn', renderStartedAtMs, {
+    tabCount: tabs.length,
+    slotItemCount: groupedTabItemsWithPhantom.length,
+    pinnedItemCount: horizontalPinnedItems.length,
+  })
+  return content
+})

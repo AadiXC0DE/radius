@@ -70,7 +70,7 @@ function enablePrivateBrowsingSession(profile: BrowserShellProfileRecord): void 
   privateSession.setChromeSettingsEnabled?.(true)
   privateSession.setChromeWebUIEnabled?.(true)
   registerDisplayMediaForSession(privateSession)
-  registerDownloadsForSession(privateSession)
+  registerDownloadsForSession(privateSession, profile.partition)
   void registerInternalPagesForSession(privateSession)
 }
 
@@ -82,7 +82,7 @@ export function createPrivateBrowsingProfile(
   const privateAllowedExtensionIds = normalizeExtensionIds(options.privateAllowedExtensionIds)
   const profile: BrowserShellProfileRecord = {
     id,
-    name: 'Private Browsing',
+    name: 'Incognito',
     avatar: '',
     partition: `${PRIVATE_PARTITION_PREFIX}${token}`,
     createdAtMs: Date.now(),

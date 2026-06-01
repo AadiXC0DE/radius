@@ -19,6 +19,7 @@ test('chat page parser rejects non-chat URLs and missing ids', () => {
 test('chat page detector accepts chat URLs even before they have ids', () => {
   assert.equal(isChatPageUrl('browser-shell://chat/'), true)
   assert.equal(isChatPageUrl(buildChatPageUrl('chat:abc')), true)
+  assert.equal(isChatPageUrl('browser-shell://chat/?projectAttached=1'), true)
   assert.equal(isChatPageUrl('browser-shell://newtab/'), false)
   assert.equal(isChatPageUrl('https://example.com'), false)
 })

@@ -17,7 +17,7 @@
 //   `card-hover-enter` arrives. A `card-hover-leave` while the tab
 //   is also unhovered hides immediately.
 
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 
 import { ensureFaviconDataUri } from '@renderer/shared/lib/favicon-cache'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
@@ -406,5 +406,8 @@ export function useTabHoverCard(): TabHoverCardController {
     }
   }, [performHide])
 
-  return { requestShow, hide: performHide, scheduleHide }
+  return useMemo(
+    () => ({ requestShow, hide: performHide, scheduleHide }),
+    [performHide, requestShow, scheduleHide],
+  )
 }

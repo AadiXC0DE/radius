@@ -23,6 +23,11 @@ declare module '*.png?inline' {
   export default dataUri
 }
 
+declare module '*.svg' {
+  const assetUrl: string
+  export default assetUrl
+}
+
 declare module '*.css' {}
 
 import type {
@@ -294,6 +299,11 @@ import type {
   BrowserShellOpenPrivateWindowResponse,
 } from '@shared/private-browsing/contracts'
 import type {
+  BrowserShellContentBlockingSetSiteEnabledRequest,
+  BrowserShellContentBlockingSiteRequest,
+  BrowserShellContentBlockingSiteState,
+} from '@shared/content-blocking/contracts'
+import type {
   NativeBrowserGroupTabsRequest,
   NativeBrowserMoveGroupRequest,
   NativeBrowserOpenSavedGroupRequest,
@@ -406,6 +416,248 @@ declare global {
     readonly env: ImportMetaEnv
   }
 
+  type BrowserShellBenchmarkTabSnapshot = {
+    tabId: number
+    url: string
+    title: string
+    active: boolean
+    loading: boolean
+  }
+
+  type BrowserShellBenchmarkTabLoadResult = {
+    tabId: number
+    status: 'settled' | 'timeout' | 'missing'
+    url: string
+    title: string
+    loading: boolean
+    elapsedMs: number
+  }
+
+  type BrowserShellBenchmarkOpenTabSetRequest = {
+    activeUrl: string
+    backgroundUrls?: string[]
+    timeoutMs?: number
+  }
+
+  type BrowserShellBenchmarkOpenTabSetResponse = {
+    activeTabId: number | null
+    backgroundTabIds: number[]
+    loadResults: BrowserShellBenchmarkTabLoadResult[]
+    snapshot: BrowserShellBenchmarkTabSnapshot[]
+  }
+
+  type BrowserShellBenchmarkSplitLeafSnapshot = {
+    cellId: string
+    tabId: number
+  }
+
+  type BrowserShellBenchmarkSplitResponse = {
+    leaves: BrowserShellBenchmarkSplitLeafSnapshot[]
+    snapshot: BrowserShellBenchmarkTabSnapshot[]
+  }
+
+  type BrowserShellBenchmarkLifecycleSnapshot = {
+    tabId: number
+    url: string
+    title: string
+    active: boolean
+    loading: boolean
+    frozen: boolean
+    discarded: boolean
+    autoDiscardable: boolean
+    boundToViewport: boolean
+    viewportVisible: boolean
+    pageVisible: boolean
+    guestFocused: boolean
+    lifecycleVisibility: string
+    audible: boolean
+    muted: boolean
+    surfaceDiagnostics?: BrowserShellBenchmarkSurfaceDiagnostics | null
+  }
+
+  type BrowserShellBenchmarkFrameSinkDiagnostics = {
+    valid: boolean
+    key: string
+    clientId: number
+    sinkId: number
+  }
+
+  type BrowserShellBenchmarkRenderProcessDiagnostics = {
+    childProcessId: number
+    deprecatedProcessId: number
+    osProcessId: number
+    ready: boolean
+    priority: string
+    priorityValue: number
+    hasPriorityOverride: boolean
+  }
+
+  type BrowserShellBenchmarkSurfaceMediaDiagnostics = {
+    audible: boolean
+    muted: boolean
+    capturingAudio: boolean
+    capturingVideo: boolean
+    capturingTab: boolean
+    capturingWindow: boolean
+    capturingDisplay: boolean
+    beingMirrored: boolean
+    beingCaptured: boolean
+  }
+
+  type BrowserShellBenchmarkSurfaceFrameDiagnostics = {
+    frameSink: BrowserShellBenchmarkFrameSinkDiagnostics
+    frameSinkId: string
+    isMainFrame: boolean
+    isLive: boolean
+    lifecycleState: string
+    url: string
+    frameTreeNodeId: number
+    processId: number
+    deprecatedProcessId: number
+    osProcessId: number
+    processReady: boolean
+    processPriority: string
+    processPriorityValue: number
+    processHasPriorityOverride: boolean
+    routingId: number
+  }
+
+  type BrowserShellBenchmarkSurfaceOwnerDiagnostics = {
+    frameSinkId: string
+    kind: string
+    tabUrl: string
+    tabTitle: string
+    frameUrl: string
+    frameLifecycleState: string
+    lifecycleVisibility: string
+    active: boolean
+    guestFocused: boolean
+    frozen: boolean
+    discarded: boolean
+    boundToViewport: boolean
+    viewportVisible: boolean
+    pageVisible: boolean
+    isMainFrame: boolean
+    isLive: boolean
+    frameTreeNodeId: number
+    processId: number
+    deprecatedProcessId: number
+    osProcessId: number
+    processReady: boolean
+    processPriority: string
+    processPriorityValue: number
+    processHasPriorityOverride: boolean
+    routingId: number
+    sequence: number
+    lastSeenAgeMs: number
+    firstSeenAgeMs: number
+  }
+
+  type BrowserShellBenchmarkSurfaceDiagnostics = {
+    webContentsId: number
+    url: string
+    title: string
+    active: boolean
+    guestFocused: boolean
+    frozen: boolean
+    discarded: boolean
+    boundToViewport: boolean
+    viewportVisible: boolean
+    pageVisible: boolean
+    lifecycleVisibility: string
+    rootFrameSink: BrowserShellBenchmarkFrameSinkDiagnostics
+    rootFrameSinkId: string
+    primaryMainFrameProcess: BrowserShellBenchmarkRenderProcessDiagnostics
+    rendererProcesses: BrowserShellBenchmarkRenderProcessDiagnostics[]
+    media: BrowserShellBenchmarkSurfaceMediaDiagnostics
+    visibleUnfocusedPriorityBudgetState: string
+    visibleUnfocusedPriorityBudgetEnabled: boolean
+    visibleUnfocusedPriorityBudgetProcessCount: number
+    visibleUnfocusedPriorityBudgetScheduleCount: number
+    visibleUnfocusedPriorityBudgetApplyCount: number
+    visibleUnfocusedPriorityBudgetClearCount: number
+    visibleUnfocusedPriorityBudgetBlockedCount: number
+    visibleUnfocusedPriorityBudgetDelayMs: number
+    visibleUnfocusedPriorityBudgetLastAppliedAgeMs: number
+    frames: BrowserShellBenchmarkSurfaceFrameDiagnostics[]
+    recentOwners: BrowserShellBenchmarkSurfaceOwnerDiagnostics[]
+    localSurfaceIdChangeCountSinceBound: number
+    metadataAfterActivationCountSinceBound: number
+    lastBoundToViewportAgeMs: number
+  }
+
+  type BrowserShellBenchmarkFreezeBackgroundResult = {
+    requestedFrozen: boolean
+    activeTabId: number | null
+    total: number
+    changed: number
+    succeeded: number
+    failed: number
+    snapshot: BrowserShellBenchmarkLifecycleSnapshot[]
+  }
+
+  type BrowserShellBenchmarkPageDiagnosticsRequest = {
+    script: string
+    pageVisibleOnly?: boolean
+    limit?: number
+    pageTimeoutMs?: number
+  }
+
+  type BrowserShellBenchmarkPageDiagnosticsResult = {
+    tabId: number
+    url: string
+    title: string
+    active: boolean
+    pageVisible: boolean
+    guestFocused: boolean
+    lifecycleVisibility: string
+    diagnostics: unknown | null
+    error?: string
+  }
+
+  type BrowserShellBenchmarkDiagnosticDetail = Record<string, unknown>
+
+  type BrowserShellBenchmarkDiagnosticEvent = {
+    name: string
+    atMs: number
+    durationMs?: number
+    detail?: BrowserShellBenchmarkDiagnosticDetail
+  }
+
+  type BrowserShellBenchmarkDiagnosticsSnapshot = {
+    events: BrowserShellBenchmarkDiagnosticEvent[]
+  }
+
+  type BrowserShellBenchmarkDiagnosticsStore = {
+    events: BrowserShellBenchmarkDiagnosticEvent[]
+  }
+
+  interface BrowserShellBenchmarkBridge {
+    snapshot: () => BrowserShellBenchmarkTabSnapshot[]
+    openTabSet: (
+      request: BrowserShellBenchmarkOpenTabSetRequest,
+    ) => Promise<BrowserShellBenchmarkOpenTabSetResponse>
+    focusTab: (tabId: number) => Promise<BrowserShellBenchmarkTabSnapshot[]>
+    splitActiveWithTabs: (tabIds: number[]) => Promise<BrowserShellBenchmarkSplitResponse>
+    focusSplitCell: (cellId: string) => Promise<BrowserShellBenchmarkSplitResponse>
+    closeTabs: (tabIds: number[]) => Promise<BrowserShellBenchmarkTabSnapshot[]>
+    lifecycleSnapshot: () => BrowserShellBenchmarkLifecycleSnapshot[]
+    collectPageDiagnostics: (
+      request: BrowserShellBenchmarkPageDiagnosticsRequest,
+    ) => Promise<BrowserShellBenchmarkPageDiagnosticsResult[]>
+    setBackgroundTabsFrozen: (
+      frozen: boolean,
+    ) => Promise<BrowserShellBenchmarkFreezeBackgroundResult>
+    clearDiagnostics: () => void
+    diagnostics: () => BrowserShellBenchmarkDiagnosticsSnapshot
+  }
+
+  interface Window {
+    __browserShellBenchmark?: BrowserShellBenchmarkBridge
+    __browserShellBenchmarkDiagnostics?: BrowserShellBenchmarkDiagnosticsStore
+    __browserShellBenchmarkProfilerEnabled?: boolean
+  }
+
   // The Electron fork ships richer typings for the <contentview> element in
   // ../src/electron/npm/contentview-element.d.ts. That tree isn't checked
   // out in this workspace, so we declare a permissive ambient surface here
@@ -416,6 +668,11 @@ declare global {
   // names resolve in editor/lint environments without the upstream tree.
   // When the real `contentview-element.d.ts` is loaded, TypeScript merges
   // its additional members onto these interfaces.
+  interface ElectronWebContentsFaviconImageResult {
+    faviconUrl: string | null
+    pngData: Uint8Array | null
+  }
+
   interface ElectronWebContents extends EventTarget {
     readonly id: number
     readonly browserTabId?: number
@@ -435,6 +692,7 @@ declare global {
     readonly autoDiscardable?: boolean
     readonly audible?: boolean
     readonly muted?: boolean
+    readonly topEdgeColor?: string | null
     readonly isDestroyed: boolean
     getBrowserIdentity?: () => { browserTabId: number; browserWindowId: number }
     loadURL(url: string): Promise<void> | void
@@ -467,6 +725,11 @@ declare global {
     setAudioMuted?(muted: boolean): void
     destroy(): void
     observeState(callback: (state: ElectronWebContentsObservedState) => void): () => void
+    getFaviconImage?(size?: number): Promise<ElectronWebContentsFaviconImageResult>
+    getFaviconImageForPageUrl?(
+      pageUrl: string,
+      size?: number,
+    ): Promise<ElectronWebContentsFaviconImageResult>
     readonly ready?: boolean
     whenReady?: () => Promise<void>
     favicons?: ReadonlyArray<string>
@@ -488,6 +751,15 @@ declare global {
       id: number,
       options?: { adopt?: boolean; index?: number },
     ): ElectronWebContents | null
+    getFaviconImageForWebContents?(
+      webContentsId: number,
+      size?: number,
+    ): Promise<ElectronWebContentsFaviconImageResult>
+    getFaviconImageForPageUrlForWebContents?(
+      webContentsId: number,
+      pageUrl: string,
+      size?: number,
+    ): Promise<ElectronWebContentsFaviconImageResult>
     getAll?(options?: { adopt?: boolean }): ElectronWebContents[]
     restoreWindowSession?(
       session: BrowserShellTabSessionSnapshot,
@@ -702,6 +974,14 @@ declare global {
         request?: BrowserShellOpenPrivateWindowRequest,
       ) => Promise<BrowserShellOpenPrivateWindowResponse>
       closePrivateWindows: () => Promise<BrowserShellClosePrivateWindowsResponse>
+      contentBlocking: {
+        getSiteState: (
+          request: BrowserShellContentBlockingSiteRequest,
+        ) => Promise<BrowserShellContentBlockingSiteState>
+        setSiteEnabled: (
+          request: BrowserShellContentBlockingSetSiteEnabledRequest,
+        ) => Promise<BrowserShellContentBlockingSiteState>
+      }
       getPwaWindowContext: () => Promise<PwaWindowContext>
       openDevToolsWindow: (request: DevToolsWindowRequest) => Promise<DevToolsWindowResponse>
       closeDevToolsWindow: (request: DevToolsWindowRequest) => Promise<boolean>
@@ -1086,5 +1366,6 @@ declare global {
     audible?: boolean
     muted?: boolean
     mediaCapture?: unknown
+    topEdgeColor?: string | null
   }
 }

@@ -32,8 +32,8 @@ interface UseContentViewPageResult<P extends InternalPage> {
 // React hook over `window.contentViewPage`, parameterised by the page's
 // contract for end-to-end type inference.
 //
-//   import { NEWTAB_PAGE } from '@shared/internal-pages/contracts/newtab'
-//   const { info, post } = useContentViewPage(NEWTAB_PAGE, {
+//   import { CHAT_PAGE } from '@shared/internal-pages/contracts/chat'
+//   const { info, post } = useContentViewPage(CHAT_PAGE, {
 //     'theme:changed': ({ theme }) => { ... },
 //   })
 //   post('newtab:open-url', { url: 'https://example.com' })  // typed

@@ -6,6 +6,7 @@ import {
   type SidebarPendingGroupDropProjection,
 } from '@renderer/features/tabs/lib/sidebar-pending-group-drop'
 import { logSidebarDragDebug } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
+import { recordSidebarDragPerformanceCounter } from '@renderer/features/tabs/lib/sidebar-drag-performance'
 import {
   commitSidebarPendingGroupDrop,
 } from '@renderer/features/tabs/lib/sidebar-pending-group-drop-commit'
@@ -34,7 +35,20 @@ export function useSidebarPendingGroupDrop({
       }
       pendingGroupDropRef.current = next
       logSidebarPreviewTransition(current, next)
+      recordSidebarDragPerformanceCounter('reactPreviewUpdates')
       setPendingGroupDrop(next)
+    },
+    [],
+  )
+
+  const updatePendingGroupDropCommitIntent = useCallback(
+    (next: SidebarPendingGroupDropProjection | null) => {
+      const current = pendingGroupDropRef.current
+      if (isSameSidebarPendingGroupDrop(current, next)) {
+        return
+      }
+      pendingGroupDropRef.current = next
+      logSidebarPreviewTransition(current, next)
     },
     [],
   )
@@ -73,6 +87,7 @@ export function useSidebarPendingGroupDrop({
         },
         tabId,
       })
+      recordSidebarDragPerformanceCounter('commitWrites')
       clearPendingGroupDrop()
       commitSidebarPendingGroupDrop({
         moveTabToSidebarSlot,
@@ -88,6 +103,7 @@ export function useSidebarPendingGroupDrop({
     commitPendingGroupDrop,
     pendingGroupDrop,
     pendingGroupDropRef,
+    updatePendingGroupDropCommitIntent,
     updatePendingGroupDrop,
   }
 }

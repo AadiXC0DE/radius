@@ -6,11 +6,13 @@ import {
   type SidebarTabDragSession,
 } from '@renderer/features/tabs/lib/sidebar-drag-sessions'
 import { buildSidebarDragSourceGroupPlaceholder } from '@renderer/features/tabs/lib/sidebar-drag-source-placeholder'
+import { beginSidebarDragPerformanceSession } from '@renderer/features/tabs/lib/sidebar-drag-performance'
 import type { TabSlotEntry } from '@renderer/features/tabs/lib/sidebar-tab-slot-entries'
 import {
   getScreenPointFromPointer,
   getScreenRect,
 } from '@renderer/features/tabs/lib/sidebar-screen-geometry'
+import type { SidebarSourceGroupPlaceholder } from '@renderer/features/tabs/lib/sidebar-layout-model'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 
@@ -25,8 +27,13 @@ type UseSidebarTabDragControllerOptions = {
     rect: { height: number; width: number },
   ) => Promise<string | undefined>
   normalTabHeight: number
-  onBeforeDragStart: () => void
-  primeTabTearOutPreview: () => Promise<void>
+  onBeforeDragStart: (options: {
+    activeDrag: {
+      draggedTabIds: readonly number[]
+      sourceGroupId: string | null
+    }
+    dragSourceGroupPlaceholder?: SidebarSourceGroupPlaceholder | null
+  }) => void
   readNormalSidebarSlotScreenRect: (top?: number) => { x: number; y: number; width: number; height: number } | null
   setActiveTab: (tabId: number) => Promise<void>
   tabElementRefs: RefObject<Map<number, HTMLElement>>
@@ -38,7 +45,6 @@ export function useSidebarTabDragController({
   createSidebarDragPreviewSnapshot,
   normalTabHeight,
   onBeforeDragStart,
-  primeTabTearOutPreview,
   readNormalSidebarSlotScreenRect,
   setActiveTab,
   tabElementRefs,
@@ -71,7 +77,13 @@ export function useSidebarTabDragController({
         tab,
         tabs,
       })
-      onBeforeDragStart()
+      onBeforeDragStart({
+        activeDrag: {
+          draggedTabIds: entry.leaves.map((leaf) => leaf.tabId),
+          sourceGroupId: group.id,
+        },
+        dragSourceGroupPlaceholder: sourceGroupPlaceholder,
+      })
       dragSessionRef.current = createPressedSidebarTabDragSession({
         latestScreenPoint: getScreenPointFromPointer(event),
         pointerId: event.pointerId,
@@ -84,6 +96,7 @@ export function useSidebarTabDragController({
         tabId: tab.tabId,
         tabRect,
       })
+      beginSidebarDragPerformanceSession('tab')
       const normalPreviewRect = readNormalSidebarSlotScreenRect(getScreenRect(tabRect).y)
       void createSidebarDragPreviewSnapshot(
         tab.tabId,
@@ -101,13 +114,11 @@ export function useSidebarTabDragController({
           currentDrag.normalSnapshotDataUrl = tabSnapshotDataUrl
         })
         .catch(() => {})
-      void primeTabTearOutPreview()
     },
     [
       createSidebarDragPreviewSnapshot,
       normalTabHeight,
       onBeforeDragStart,
-      primeTabTearOutPreview,
       readNormalSidebarSlotScreenRect,
       selectTabSynchronously,
       tabElementRefs,
@@ -126,7 +137,12 @@ export function useSidebarTabDragController({
       const tabRect =
         tabElement?.getBoundingClientRect() ??
         event.currentTarget.getBoundingClientRect()
-      onBeforeDragStart()
+      onBeforeDragStart({
+        activeDrag: {
+          draggedTabIds: entry.leaves.map((leaf) => leaf.tabId),
+          sourceGroupId: null,
+        },
+      })
       dragSessionRef.current = createPressedSidebarTabDragSession({
         latestScreenPoint: getScreenPointFromPointer(event),
         pointerId: event.pointerId,
@@ -142,10 +158,9 @@ export function useSidebarTabDragController({
         tabId: tab.tabId,
         tabRect,
       })
-      void primeTabTearOutPreview()
+      beginSidebarDragPerformanceSession('tab')
     },
     [
-      primeTabTearOutPreview,
       onBeforeDragStart,
       selectTabSynchronously,
       tabs,
@@ -164,7 +179,12 @@ export function useSidebarTabDragController({
       const tabRect =
         tabElement?.getBoundingClientRect() ??
         event.currentTarget.getBoundingClientRect()
-      onBeforeDragStart()
+      onBeforeDragStart({
+        activeDrag: {
+          draggedTabIds: entry.leaves.map((leaf) => leaf.tabId),
+          sourceGroupId: null,
+        },
+      })
       dragSessionRef.current = createPressedSidebarTabDragSession({
         latestScreenPoint: getScreenPointFromPointer(event),
         pointerId: event.pointerId,
@@ -176,10 +196,9 @@ export function useSidebarTabDragController({
         tabId: tab.tabId,
         tabRect,
       })
-      void primeTabTearOutPreview()
+      beginSidebarDragPerformanceSession('tab')
     },
     [
-      primeTabTearOutPreview,
       onBeforeDragStart,
       selectTabSynchronously,
       tabElementRefs,

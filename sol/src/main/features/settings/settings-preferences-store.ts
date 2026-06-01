@@ -37,9 +37,6 @@ export type NativeSettingsPreferences = {
   shareChatTelemetry: boolean
   arrowKeysMoveElement: boolean
   updateChannel: DesktopUpdateChannel
-  blockAds: boolean
-  blockTrackers: boolean
-  blockCookieBanners: boolean
   shareContentData: boolean
 }
 
@@ -95,9 +92,6 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   shareChatTelemetry: true,
   arrowKeysMoveElement: true,
   updateChannel: 'stable',
-  blockAds: true,
-  blockTrackers: true,
-  blockCookieBanners: true,
   shareContentData: true,
 }
 
@@ -130,9 +124,6 @@ function sanitizePreferences(input: Partial<NativeSettingsPreferences> | null | 
     shareChatTelemetry: Boolean(next.shareChatTelemetry),
     arrowKeysMoveElement: Boolean(next.arrowKeysMoveElement),
     updateChannel: parseUpdateChannel(next.updateChannel),
-    blockAds: Boolean(next.blockAds),
-    blockTrackers: Boolean(next.blockTrackers),
-    blockCookieBanners: Boolean(next.blockCookieBanners),
     shareContentData: Boolean(next.shareContentData),
   }
 }

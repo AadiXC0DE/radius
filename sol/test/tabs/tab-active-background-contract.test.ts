@@ -99,6 +99,25 @@ test('sidebar pressed surfaces are suppressed while dragging through another row
   )
 })
 
+test('sidebar group background is only exposed by active or drop-preview states', () => {
+  const stylesSource = readBrowserShellSource('src/renderer/shared/styles/browser-shell.css')
+  const groupBackgroundRule = stylesSource.match(
+    /\.tabs-sidebar__group-row\[data-active='true'\] > \.tabs-sidebar__group-background-span,[\s\S]*?\.tabs-sidebar__group-row--header\[data-runtime-pending-drop='true'\] > \.tabs-sidebar__group-background-span\s*\{[^}]*opacity:\s*1;/,
+  )?.[0] ?? ''
+
+  assert.ok(groupBackgroundRule, 'group background visible rule should exist')
+  assert.doesNotMatch(
+    groupBackgroundRule,
+    /data-hovered|:hover|focus-within/,
+    'plain hover/focus should not make an inactive group look selected',
+  )
+  assert.match(
+    stylesSource,
+    /\.tabs-sidebar\[data-tab-dragging='true'\] \.tabs-sidebar__group-row--header\[data-active='true'\]:not\(\[data-pending-drop='true'\]\):not\(\[data-runtime-pending-drop='true'\]\) > \.tabs-sidebar__group-background-span\s*\{\s*opacity:\s*0;/,
+    'dragging should hide the base active group background unless the group is the live drop preview',
+  )
+})
+
 test('sidebar tabs activate on pointer down before entering visual drag state', () => {
   const source = readBrowserShellSource('src/renderer/features/tabs/hooks/use-sidebar-tab-drag-controller.ts')
   const flowSource = readBrowserShellSource('src/renderer/features/tabs/hooks/sidebar-tab-pointer-flow.ts')

@@ -113,10 +113,6 @@ export function useChatInternalPageBridge({
 }) {
   const currentProfile = useCurrentProfile()
   const {
-    clearPendingSeedForBrowserTab,
-    pendingSeedByBrowserTabId,
-    pendingSeedHtmlContentByBrowserTabId,
-    pendingSeedMentionContextsByBrowserTabId,
     conversationFaviconStatusById,
     resolveChatContext,
     selectConversationForTab,
@@ -274,21 +270,10 @@ export function useChatInternalPageBridge({
         return
       }
       const selected = selectConversationForTab({ ...getRequest(), conversationId: chatId })
-      const seedPrompt = pendingSeedByBrowserTabId[activeTab.tabId]?.trim()
-      const seed = seedPrompt
-        ? {
-            prompt: seedPrompt,
-            mentionContexts: pendingSeedMentionContextsByBrowserTabId[activeTab.tabId] ?? [],
-            htmlContent: pendingSeedHtmlContentByBrowserTabId[activeTab.tabId],
-          }
-        : undefined
       const context = resolveChatContext(selected)
-      sendChatSnapshot(chatId, Boolean(selected), selected?.conversation.label, selected, context, seed)
+      sendChatSnapshot(chatId, Boolean(selected), selected?.conversation.label, selected, context)
       if (selected && context) {
-        void bindLiveSession(selected, context, seed)
-      }
-      if (seedPrompt) {
-        clearPendingSeedForBrowserTab(activeTab.tabId)
+        void bindLiveSession(selected, context)
       }
     }
 
@@ -390,13 +375,9 @@ export function useChatInternalPageBridge({
   }, [
     activeTab,
     activeWebContents,
-    clearPendingSeedForBrowserTab,
     currentProfile?.id,
     openChatInCurrentTab,
     openChatSplit,
-    pendingSeedByBrowserTabId,
-    pendingSeedHtmlContentByBrowserTabId,
-    pendingSeedMentionContextsByBrowserTabId,
     conversationFaviconStatusById,
     resolveChatContext,
     selectConversationForTab,

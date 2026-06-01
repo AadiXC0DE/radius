@@ -1,17 +1,31 @@
-import { useMemo } from 'react'
+import { useCallback, useMemo } from 'react'
 
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import {
+  appendSidebarEntriesForMissingTabIds,
   buildSidebarLayoutSnapshot,
+  buildSidebarRowTransformProjection,
   buildSidebarSlotsWithPlaceholder,
   filterSidebarEntriesForPinnedPreview,
+  projectSidebarEntriesForBlockReorderPreview,
+  projectSidebarEntriesForPendingDrop,
+  type SidebarBlockReorderPreviewState,
+  type SidebarRowTransformProjection,
   type SidebarSourceGroupPlaceholder,
 } from '@renderer/features/tabs/lib/sidebar-layout-model'
 import {
   projectSidebarTabGroupsForPreview,
 } from '@renderer/features/tabs/lib/sidebar-drag-model'
+import {
+  prepareSidebarDragTransaction,
+  resolveSidebarDragTransactionProjection,
+  type SidebarDragTransactionActiveDrag,
+} from '@renderer/features/tabs/lib/sidebar-drag-transaction'
 import { getSidebarHoverPhantomSlotHeight } from '@renderer/features/tabs/lib/sidebar-hover-insertion'
-import type { SidebarPendingGroupDropProjection } from '@renderer/features/tabs/lib/sidebar-pending-group-drop'
+import {
+  shouldUseTransformOnlySidebarPendingDrop,
+  type SidebarPendingGroupDropProjection,
+} from '@renderer/features/tabs/lib/sidebar-pending-group-drop'
 import {
   buildSidebarTabSlotEntries,
   type TabSlotEntry,
@@ -20,7 +34,18 @@ import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 import type { TabSlotView } from '@renderer/features/tabs/lib/tab-slots'
 import type { SidebarHoverInsertionState } from '@renderer/features/tabs/lib/sidebar-hover-insertion'
 
+const EMPTY_SIDEBAR_ROW_TRANSFORM_PROJECTION: SidebarRowTransformProjection = {
+  active: false,
+  transforms: new Map(),
+}
+
+type RuntimeSidebarProjectionInput = {
+  blockReorderPreviewState?: SidebarBlockReorderPreviewState | null
+  pendingGroupDrop?: SidebarPendingGroupDropProjection | null
+}
+
 type UseSidebarLayoutStateOptions = {
+  blockReorderPreviewState: SidebarBlockReorderPreviewState | null
   draggingGroupVisual: { groupId: string; offsetY: number } | null
   dragSourceGroupPlaceholder: SidebarSourceGroupPlaceholder | null
   hoverInsertionState: SidebarHoverInsertionState | null
@@ -33,32 +58,8 @@ type UseSidebarLayoutStateOptions = {
   tabSlots: readonly TabSlotView[]
 }
 
-function insertEntryAtTabOrderIndex(
-  entries: readonly TabSlotEntry[],
-  entry: TabSlotEntry,
-  orderIndex: number,
-): TabSlotEntry[] {
-  const nextEntries = entries.filter((candidate) => candidate.slotId !== entry.slotId)
-  const targetOrderIndex = Math.max(0, Math.floor(orderIndex))
-  let tabsBeforeEntry = 0
-
-  for (let index = 0; index < nextEntries.length; index++) {
-    const candidate = nextEntries[index]
-    if (!candidate) continue
-    if (targetOrderIndex <= tabsBeforeEntry) {
-      return [
-        ...nextEntries.slice(0, index),
-        entry,
-        ...nextEntries.slice(index),
-      ]
-    }
-    tabsBeforeEntry += Math.max(1, candidate.leaves.length)
-  }
-
-  return [...nextEntries, entry]
-}
-
 export function useSidebarLayoutState({
+  blockReorderPreviewState,
   draggingGroupVisual,
   dragSourceGroupPlaceholder,
   hoverInsertionState,
@@ -109,40 +110,105 @@ export function useSidebarLayoutState({
     return normalTabGroups.some((group) => group.tabIds.includes(pinningPreviewTabId))
   }, [normalTabGroups, pinningPreviewTabId])
 
-  const visualUnpinnedTabSlotEntries = useMemo(() => {
-    const pendingTargetGroup = pendingGroupDrop?.targetGroupId
+  const pendingTargetGroup = useMemo(
+    () => pendingGroupDrop?.targetGroupId
       ? tabGroups.find((group) => group.id === pendingGroupDrop.targetGroupId) ?? null
+      : null,
+    [pendingGroupDrop?.targetGroupId, tabGroups],
+  )
+  const pendingPinnedTargetTabId =
+    pendingGroupDrop && pendingTargetGroup?.pinned
+      ? pendingGroupDrop.tabId
       : null
-    const pendingPinnedTargetTabId =
-      pendingGroupDrop && pendingTargetGroup?.pinned
-        ? pendingGroupDrop.tabId
-        : null
-    const baseUnpinnedTabSlotEntries = filterSidebarEntriesForPinnedPreview(
+  const baseUnpinnedTabSlotEntries = useMemo(
+    () => filterSidebarEntriesForPinnedPreview(
       unpinnedTabSlotEntries,
       [pinningPreviewTabId, pendingPinnedTargetTabId],
+    ),
+    [pendingPinnedTargetTabId, pinningPreviewTabId, unpinnedTabSlotEntries],
+  )
+  const pendingDropTargetsNormalArea =
+    Boolean(pendingGroupDrop) &&
+    (!pendingGroupDrop?.targetGroupId || pendingTargetGroup?.pinned !== true)
+  const normalPreviewTabSlotEntries = useMemo(
+    () => {
+      if (!pendingGroupDrop || !pendingDropTargetsNormalArea) {
+        return baseUnpinnedTabSlotEntries
+      }
+      return appendSidebarEntriesForMissingTabIds(
+        baseUnpinnedTabSlotEntries,
+        tabSlotEntries,
+        pendingGroupDrop.tabIds ?? [pendingGroupDrop.tabId],
+        (entry) => entry.leaves.map((leaf) => leaf.tabId),
+      )
+    },
+    [baseUnpinnedTabSlotEntries, pendingDropTargetsNormalArea, pendingGroupDrop, tabSlotEntries],
+  )
+  const pendingDraggedEntryInNormalLayout = Boolean(
+    pendingGroupDrop &&
+    normalPreviewTabSlotEntries.some((entry) =>
+      entry.leaves.some((leaf) =>
+        (pendingGroupDrop.tabIds ?? [pendingGroupDrop.tabId]).includes(leaf.tabId),
+      ),
+    ),
+  )
+  const useTransformOnlyPendingDrop = shouldUseTransformOnlySidebarPendingDrop({
+    pendingDraggedEntryInNormalLayout,
+    pendingDropTargetsNormalArea,
+    pendingGroupDrop,
+  })
+  const useTransformOnlyBlockReorder = blockReorderPreviewState !== null
+  const renderPendingGroupDrop = useTransformOnlyPendingDrop ? null : pendingGroupDrop
+
+  const renderUnpinnedTabSlotEntries = useMemo(() => {
+    if (!renderPendingGroupDrop || !pendingDropTargetsNormalArea) return normalPreviewTabSlotEntries
+    return projectSidebarEntriesForPendingDrop(
+      normalPreviewTabSlotEntries,
+      renderPendingGroupDrop,
+      (entry) => entry.leaves.map((leaf) => leaf.tabId),
     )
-    if (!pendingGroupDrop) return baseUnpinnedTabSlotEntries
-    const pendingDropTargetsNormalArea =
-      !pendingGroupDrop.targetGroupId ||
-      pendingTargetGroup?.pinned !== true
-    if (!pendingDropTargetsNormalArea) {
-      return baseUnpinnedTabSlotEntries
-    }
-    const pendingPreviewEntry = tabSlotEntries.find((entry) =>
-      entry.leaves.some((leaf) => leaf.tabId === pendingGroupDrop.tabId),
+  }, [normalPreviewTabSlotEntries, pendingDropTargetsNormalArea, renderPendingGroupDrop])
+
+  const projectedUnpinnedTabSlotEntries = useMemo(() => {
+    if (!pendingGroupDrop || !pendingDropTargetsNormalArea) return normalPreviewTabSlotEntries
+    return projectSidebarEntriesForPendingDrop(
+      normalPreviewTabSlotEntries,
+      pendingGroupDrop,
+      (entry) => entry.leaves.map((leaf) => leaf.tabId),
     )
-    if (!pendingPreviewEntry) return baseUnpinnedTabSlotEntries
-    if (baseUnpinnedTabSlotEntries.some((entry) => entry.slotId === pendingPreviewEntry.slotId)) {
-      return baseUnpinnedTabSlotEntries
-    }
-    return insertEntryAtTabOrderIndex(
-      baseUnpinnedTabSlotEntries,
-      pendingPreviewEntry,
-      pendingGroupDrop.targetOrderIndex,
+  }, [normalPreviewTabSlotEntries, pendingDropTargetsNormalArea, pendingGroupDrop])
+
+  const visualBlockOrderedUnpinnedTabSlotEntries = useMemo(() => {
+    if (useTransformOnlyBlockReorder) return renderUnpinnedTabSlotEntries
+    return projectSidebarEntriesForBlockReorderPreview(
+      renderUnpinnedTabSlotEntries,
+      blockReorderPreviewState,
+      (entry) => entry.leaves.map((leaf) => leaf.tabId),
     )
-  }, [pendingGroupDrop, pinningPreviewTabId, tabGroups, tabSlotEntries, unpinnedTabSlotEntries])
+  }, [blockReorderPreviewState, renderUnpinnedTabSlotEntries, useTransformOnlyBlockReorder])
+
+  const projectedBlockOrderedUnpinnedTabSlotEntries = useMemo(() => {
+    return projectSidebarEntriesForBlockReorderPreview(
+      projectedUnpinnedTabSlotEntries,
+      blockReorderPreviewState,
+      (entry) => entry.leaves.map((leaf) => leaf.tabId),
+    )
+  }, [blockReorderPreviewState, projectedUnpinnedTabSlotEntries])
 
   const visualTabGroups = useMemo(() => {
+    const projectedGroups = projectSidebarTabGroupsForPreview(normalTabGroups, renderPendingGroupDrop)
+    if (!pinningPreviewTabIsGrouped || pinningPreviewTabId === null) {
+      return projectedGroups
+    }
+    return projectedGroups
+      .map((group) => ({
+        ...group,
+        tabIds: group.tabIds.filter((tabId) => tabId !== pinningPreviewTabId),
+      }))
+      .filter((group) => group.tabIds.length > 0)
+  }, [normalTabGroups, pinningPreviewTabId, pinningPreviewTabIsGrouped, renderPendingGroupDrop])
+
+  const projectedTabGroups = useMemo(() => {
     const projectedGroups = projectSidebarTabGroupsForPreview(normalTabGroups, pendingGroupDrop)
     if (!pinningPreviewTabIsGrouped || pinningPreviewTabId === null) {
       return projectedGroups
@@ -160,37 +226,72 @@ export function useSidebarLayoutState({
       ? normalTabGroups.some((group) => group.id === dragSourceGroupPlaceholder.group.id)
       : false
   const targetGroupBelongsToNormalLayout =
-    !pendingGroupDrop?.targetGroupId ||
-    normalTabGroups.some((group) => group.id === pendingGroupDrop.targetGroupId)
+    !renderPendingGroupDrop?.targetGroupId ||
+    normalTabGroups.some((group) => group.id === renderPendingGroupDrop.targetGroupId)
+  const shouldUsePinnedPreviewPlaceholder =
+    !renderPendingGroupDrop &&
+    pinningPreviewTabIsGrouped &&
+    pinningPreviewTabId !== null &&
+    dragSourceGroupPlaceholder !== null &&
+    dragSourceGroupPlaceholder.draggedTabIds.includes(pinningPreviewTabId) &&
+    !visualTabGroups.some((group) => group.id === dragSourceGroupPlaceholder.group.id)
 
   const placeholderGroup =
-    pendingGroupDrop &&
+    renderPendingGroupDrop &&
     dragSourceGroupPlaceholder &&
     sourceGroupBelongsToNormalLayout &&
     targetGroupBelongsToNormalLayout &&
-    dragSourceGroupPlaceholder.group.id === pendingGroupDrop.sourceGroupId &&
+    dragSourceGroupPlaceholder.group.id === renderPendingGroupDrop.sourceGroupId &&
     !visualTabGroups.some((group) => group.id === dragSourceGroupPlaceholder.group.id)
       ? dragSourceGroupPlaceholder
-      : !pendingGroupDrop &&
-          pinningPreviewTabIsGrouped &&
-          pinningPreviewTabId !== null &&
-          dragSourceGroupPlaceholder?.draggedTabIds.includes(pinningPreviewTabId) &&
-          !visualTabGroups.some((group) => group.id === dragSourceGroupPlaceholder.group.id)
+      : shouldUsePinnedPreviewPlaceholder
+        ? dragSourceGroupPlaceholder
+        : null
+
+  const projectedTargetGroupBelongsToNormalLayout =
+    !pendingGroupDrop?.targetGroupId ||
+    normalTabGroups.some((group) => group.id === pendingGroupDrop.targetGroupId)
+  const projectedPlaceholderGroup =
+    pendingGroupDrop &&
+    dragSourceGroupPlaceholder &&
+    sourceGroupBelongsToNormalLayout &&
+    projectedTargetGroupBelongsToNormalLayout &&
+    dragSourceGroupPlaceholder.group.id === pendingGroupDrop.sourceGroupId &&
+    !projectedTabGroups.some((group) => group.id === dragSourceGroupPlaceholder.group.id)
+      ? dragSourceGroupPlaceholder
+      : shouldUsePinnedPreviewPlaceholder
         ? dragSourceGroupPlaceholder
         : null
 
   const sidebarSlots = useMemo(
     () => {
       return buildSidebarSlotsWithPlaceholder(
-        visualUnpinnedTabSlotEntries,
+        visualBlockOrderedUnpinnedTabSlotEntries,
         visualTabGroups,
         (entry) => entry.tab.tabId,
         (entry) => entry.leaves.map((leaf) => leaf.tabId),
         placeholderGroup,
-        pendingGroupDrop?.sourceGroupPlaceholderSide ?? 'before-dragged-tab',
+        renderPendingGroupDrop?.sourceGroupPlaceholderSide ?? 'before-dragged-tab',
       )
     },
-    [pendingGroupDrop?.sourceGroupPlaceholderSide, placeholderGroup, visualTabGroups, visualUnpinnedTabSlotEntries],
+    [placeholderGroup, renderPendingGroupDrop?.sourceGroupPlaceholderSide, visualBlockOrderedUnpinnedTabSlotEntries, visualTabGroups],
+  )
+
+  const projectedSidebarSlots = useMemo(
+    () => buildSidebarSlotsWithPlaceholder(
+      projectedBlockOrderedUnpinnedTabSlotEntries,
+      projectedTabGroups,
+      (entry) => entry.tab.tabId,
+      (entry) => entry.leaves.map((leaf) => leaf.tabId),
+      projectedPlaceholderGroup,
+      pendingGroupDrop?.sourceGroupPlaceholderSide ?? 'before-dragged-tab',
+    ),
+    [
+      pendingGroupDrop?.sourceGroupPlaceholderSide,
+      projectedBlockOrderedUnpinnedTabSlotEntries,
+      projectedPlaceholderGroup,
+      projectedTabGroups,
+    ],
   )
 
   const sidebarLayout = useMemo(() => buildSidebarLayoutSnapshot({
@@ -200,54 +301,181 @@ export function useSidebarLayoutState({
           slotSizePx: hoverPhantomSlotHeight,
         }
       : null,
-    pendingGroupDrop,
+    pendingGroupDrop: renderPendingGroupDrop,
     slots: sidebarSlots,
-  }), [hoverInsertionState, hoverPhantomSlotHeight, pendingGroupDrop, sidebarSlots])
+  }), [hoverInsertionState, hoverPhantomSlotHeight, renderPendingGroupDrop, sidebarSlots])
+
+  const projectedSidebarLayout = useMemo(() => buildSidebarLayoutSnapshot({
+    hoverInsertionState: hoverInsertionState
+      ? {
+          insertionIndex: hoverInsertionState.insertionIndex,
+          slotSizePx: hoverPhantomSlotHeight,
+        }
+      : null,
+    pendingGroupDrop,
+    slots: projectedSidebarSlots,
+  }), [hoverInsertionState, hoverPhantomSlotHeight, pendingGroupDrop, projectedSidebarSlots])
+
+  const sidebarRowTransformProjection = useMemo(() => {
+    if (!useTransformOnlyPendingDrop && !useTransformOnlyBlockReorder) {
+      return EMPTY_SIDEBAR_ROW_TRANSFORM_PROJECTION
+    }
+    const skippedMotionKeys = new Set<string>()
+    if (pendingGroupDrop) {
+      for (const tabId of pendingGroupDrop.tabIds ?? [pendingGroupDrop.tabId]) {
+        skippedMotionKeys.add(`tab:${tabId}`)
+      }
+    }
+    if (blockReorderPreviewState) {
+      for (const tabId of blockReorderPreviewState.draggedTabIds) {
+        skippedMotionKeys.add(`tab:${tabId}`)
+      }
+      if (blockReorderPreviewState.draggedItemId.startsWith('group:')) {
+        const groupId = blockReorderPreviewState.draggedItemId.slice('group:'.length)
+        skippedMotionKeys.add(`group-header:${groupId}`)
+        skippedMotionKeys.add(`group-spacer:${groupId}`)
+      }
+    }
+    return buildSidebarRowTransformProjection({
+      base: sidebarLayout,
+      projected: projectedSidebarLayout,
+      skippedMotionKeys,
+    })
+  }, [
+    blockReorderPreviewState,
+    pendingGroupDrop,
+    projectedSidebarLayout,
+    sidebarLayout,
+    useTransformOnlyBlockReorder,
+    useTransformOnlyPendingDrop,
+  ])
+
+  const prepareSidebarRuntimeDragTransaction = useCallback(
+    (options: {
+      activeDrag?: SidebarDragTransactionActiveDrag
+      dragSourceGroupPlaceholder?: SidebarSourceGroupPlaceholder | null
+    } = {}) => {
+      const dragSourceGroupPlaceholderOverride =
+        Object.hasOwn(options, 'dragSourceGroupPlaceholder')
+          ? options.dragSourceGroupPlaceholder ?? null
+          : dragSourceGroupPlaceholder
+      const transactionSourceGroupBelongsToNormalLayout =
+        dragSourceGroupPlaceholderOverride
+          ? normalTabGroups.some((group) => group.id === dragSourceGroupPlaceholderOverride.group.id)
+          : false
+      const transactionEntries = appendSidebarEntriesForMissingTabIds(
+        unpinnedTabSlotEntries,
+        tabSlotEntries,
+        options.activeDrag?.draggedTabIds ?? [],
+        (entry) => entry.leaves.map((leaf) => leaf.tabId),
+      )
+      return prepareSidebarDragTransaction({
+        activeDrag: options.activeDrag ?? {},
+        baseLayout: sidebarLayout,
+        dragSourceGroupPlaceholder: dragSourceGroupPlaceholderOverride,
+        entries: transactionEntries,
+        getEntryTabIds: (entry) => entry.leaves.map((leaf) => leaf.tabId),
+        getTabId: (entry) => entry.tab.tabId,
+        hoverInsertionState: hoverInsertionState
+          ? {
+              insertionIndex: hoverInsertionState.insertionIndex,
+              slotSizePx: hoverPhantomSlotHeight,
+            }
+          : null,
+        normalGroups: normalTabGroups,
+        pinningPreviewTabId,
+        pinningPreviewTabIsGrouped,
+        shouldUsePinnedPreviewPlaceholder,
+        sourceGroupBelongsToNormalLayout: transactionSourceGroupBelongsToNormalLayout,
+        tabGroups,
+      })
+    },
+    [
+      dragSourceGroupPlaceholder,
+      hoverInsertionState,
+      hoverPhantomSlotHeight,
+      normalTabGroups,
+      pinningPreviewTabId,
+      pinningPreviewTabIsGrouped,
+      shouldUsePinnedPreviewPlaceholder,
+      sidebarLayout,
+      tabGroups,
+      tabSlotEntries,
+      unpinnedTabSlotEntries,
+    ],
+  )
+
+  const computeSidebarRuntimeRowTransformProjection = useCallback(
+    ({
+      blockReorderPreviewState: runtimeBlockReorderPreviewState = null,
+      pendingGroupDrop: runtimePendingGroupDrop = null,
+    }: RuntimeSidebarProjectionInput): SidebarRowTransformProjection | null => {
+      const transaction = prepareSidebarRuntimeDragTransaction()
+      if (runtimePendingGroupDrop) {
+        return resolveSidebarDragTransactionProjection(transaction, {
+          kind: 'pending-drop',
+          pendingGroupDrop: runtimePendingGroupDrop,
+        })
+      }
+      if (runtimeBlockReorderPreviewState) {
+        return resolveSidebarDragTransactionProjection(transaction, {
+          kind: 'block-reorder',
+          previewState: runtimeBlockReorderPreviewState,
+        })
+      }
+      return null
+    },
+    [prepareSidebarRuntimeDragTransaction],
+  )
 
   const sidebarMotionContext = useMemo(() => {
     const pendingTargetGroupId =
-      pendingGroupDrop?.previewState?.kind === 'insideGroup'
-        ? pendingGroupDrop.previewState.targetGroupId
-        : pendingGroupDrop?.targetGroupId ?? null
+      renderPendingGroupDrop?.previewState?.kind === 'insideGroup'
+        ? renderPendingGroupDrop.previewState.targetGroupId
+        : renderPendingGroupDrop?.targetGroupId ?? null
     const activePreviewGroupId =
       pendingTargetGroupId && normalTabGroups.some((group) => group.id === pendingTargetGroupId)
         ? pendingTargetGroupId
         : null
-    const pendingSourceGroup = pendingGroupDrop?.sourceGroupId
-      ? tabGroups.find((group) => group.id === pendingGroupDrop.sourceGroupId) ?? null
+    const pendingSourceGroup = renderPendingGroupDrop?.sourceGroupId
+      ? tabGroups.find((group) => group.id === renderPendingGroupDrop.sourceGroupId) ?? null
       : null
     const pendingTargetGroup = pendingTargetGroupId
       ? tabGroups.find((group) => group.id === pendingTargetGroupId) ?? null
       : null
     const holdRowsForPinnedGroupEntry =
       Boolean(
-        pendingGroupDrop &&
+        renderPendingGroupDrop &&
         pendingTargetGroup?.pinned &&
-        pendingGroupDrop.tabId === reorderingTabId,
+        renderPendingGroupDrop.tabId === reorderingTabId,
       )
     const holdRowsForPinnedGroupExitToTop =
       Boolean(
-        pendingGroupDrop &&
+        renderPendingGroupDrop &&
         pendingSourceGroup?.pinned &&
-        pendingGroupDrop.targetGroupId === null &&
-        pendingGroupDrop.targetOrderIndex <= 0 &&
-        pendingGroupDrop.tabId === reorderingTabId,
+        renderPendingGroupDrop.targetGroupId === null &&
+        renderPendingGroupDrop.targetOrderIndex <= 0 &&
+        renderPendingGroupDrop.tabId === reorderingTabId,
       )
     return {
       activePreviewGroupId,
       holdRowsForPinnedGroupEntry,
       holdRowsForPinnedGroupExitToTop,
       isDraggingGroupVisual: Boolean(draggingGroupVisual),
-      pendingPreviewTabId: pendingGroupDrop?.tabId ?? null,
+      pendingPreviewTabId: renderPendingGroupDrop?.tabId ?? null,
       reorderingTabId,
     }
-  }, [draggingGroupVisual, normalTabGroups, pendingGroupDrop, reorderingTabId, tabGroups])
+  }, [draggingGroupVisual, normalTabGroups, renderPendingGroupDrop, reorderingTabId, tabGroups])
 
   return {
     hoverPhantomSlotHeight,
     renderRows: sidebarLayout.rows,
+    renderPendingGroupDrop,
     sidebarLayout,
     sidebarMotionContext,
+    sidebarRowTransformProjection,
+    computeSidebarRuntimeRowTransformProjection,
+    prepareSidebarRuntimeDragTransaction,
     sidebarSlots,
     pinnedTabSlotEntries,
     tabSlotEntries,

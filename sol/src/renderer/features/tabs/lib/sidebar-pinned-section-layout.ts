@@ -8,6 +8,15 @@ export const SIDEBAR_PINNED_BOUNDARY_EXIT_SLOP_PX = 18
 export const SIDEBAR_PINNED_BOUNDARY_NORMAL_TAB_EXIT_SLOP_PX = 8
 export const SIDEBAR_PINNED_GROUP_SLOT_HYSTERESIS_PX = 6
 export const SIDEBAR_PINNED_GROUP_DIVIDER_FADE_SHIFT_PX = 0.5
+export const SIDEBAR_PINNED_TILE_GAP_PX = 6
+export const SIDEBAR_PINNED_TILE_HEIGHT_PX = 40
+export const SIDEBAR_PINNED_TILE_MIN_WIDTH_PX = 50
+export const SIDEBAR_PINNED_SECTION_PADDING_TOP_PX = 8
+export const SIDEBAR_PINNED_SECTION_PADDING_BOTTOM_PX = 8
+export const SIDEBAR_PINNED_SECTION_FOLLOWING_LIST_PADDING_TOP_PX = 4
+export const SIDEBAR_PINNED_SECTION_EMPTY_LIST_PADDING_TOP_PX = 8
+export const SIDEBAR_PINNED_SECTION_NORMAL_LIST_GAP_PX = 8
+export const SIDEBAR_NORMAL_TAB_ROW_STEP_PX = 38
 
 const SIDEBAR_PINNED_GROUPED_ROW_HEIGHT_PX = 34
 const SIDEBAR_PINNED_GROUP_SECTION_BOTTOM_CHROME_PX =
@@ -22,10 +31,58 @@ export type SidebarPinnedDropZoneRect = {
   top: number
 }
 
+export type SidebarPinnedPreviewMetrics = {
+  paddingLeft: number
+  paddingRight: number
+  paddingTop: number
+}
+
+export type SidebarPinnedTargetClientRect = {
+  height: number
+  left: number
+  top: number
+  width: number
+}
+
+export type PreparedSidebarPinnedTarget = {
+  index: number
+  rect: SidebarPinnedTargetClientRect
+}
+
+export type PreparedSidebarPinnedTargetTable = {
+  columns: number
+  innerLeft: number
+  innerTop: number
+  nextPinnedCount: number
+  rowCount: number
+  sourcePinned: boolean
+  targets: readonly PreparedSidebarPinnedTarget[]
+  tileWidth: number
+  zoneRect: SidebarPinnedDropZoneRect
+}
+
 export type SidebarPinnedGroupLike = {
   id: string
   pinned?: boolean
   tabIds: readonly number[]
+}
+
+export function resolveSidebarPinnedSectionAnchorMarginPx(rowCount: number): number {
+  const clampedRowCount = Math.max(1, Math.floor(rowCount))
+  const pinnedGridHeight =
+    SIDEBAR_PINNED_TILE_HEIGHT_PX * clampedRowCount +
+    SIDEBAR_PINNED_TILE_GAP_PX * Math.max(0, clampedRowCount - 1)
+  const desiredNormalListTop =
+    SIDEBAR_PINNED_SECTION_PADDING_TOP_PX +
+    pinnedGridHeight +
+    SIDEBAR_PINNED_SECTION_NORMAL_LIST_GAP_PX
+  const pinnedSectionOuterHeight =
+    SIDEBAR_PINNED_SECTION_PADDING_TOP_PX +
+    pinnedGridHeight +
+    SIDEBAR_PINNED_SECTION_PADDING_BOTTOM_PX
+  return desiredNormalListTop -
+    pinnedSectionOuterHeight -
+    SIDEBAR_PINNED_SECTION_FOLLOWING_LIST_PADDING_TOP_PX
 }
 
 export type SidebarPinnedGroupReleaseStage = 'lifting' | 'pressed' | 'reordering'
@@ -74,6 +131,20 @@ export function shouldCommitSidebarPinnedGroupDropOnRelease(input: {
     tabGroups: input.tabGroups,
     tabId: input.tabId,
   }) !== null
+}
+
+export function shouldUseSidebarPinnedDropZoneRelease(input: {
+  pendingGroupDrop: { tabId: number; targetGroupId: string | null } | null
+  releasedInPinnedDropZone: boolean
+  tabGroups: readonly SidebarPinnedGroupLike[]
+  tabId: number
+}): boolean {
+  if (!input.releasedInPinnedDropZone) return false
+  if (input.pendingGroupDrop?.tabId !== input.tabId) return true
+  if (!input.pendingGroupDrop.targetGroupId) return false
+  return input.tabGroups.some((group) =>
+    group.id === input.pendingGroupDrop?.targetGroupId && group.pinned === true
+  )
 }
 
 export type SidebarPinnedGroupDropTarget = {
@@ -155,11 +226,15 @@ export function resolveSidebarPinnedBoundaryClientRect({
 }): SidebarPinnedBoundary | null {
   const anchorRect = listRect ?? pinnedGroupsRect ?? sectionRect
   if (!anchorRect) return null
+  const nextContentTop = pinnedGroupsRect?.top ?? listRect?.top ?? sectionRect?.bottom ?? anchorRect.top
+  const stickySectionBottom = sectionRect
+    ? Math.max(sectionRect.bottom, nextContentTop)
+    : nextContentTop
 
   return {
     left: anchorRect.left,
     right: anchorRect.right,
-    y: pinnedGroupsRect?.top ?? listRect?.top ?? sectionRect?.bottom ?? anchorRect.top,
+    y: stickySectionBottom,
   }
 }
 
@@ -239,6 +314,98 @@ export function isSidebarPinnedDropLeadingEdgeActive(
     input.clientX <= rect.right &&
     input.leadingEdgeY <= rect.bottom + slopPx
   )
+}
+
+function clampPinnedTargetIndex(value: number, max: number): number {
+  return Math.max(0, Math.min(max, value))
+}
+
+export function prepareSidebarPinnedTargetTable({
+  metrics,
+  pinnedTabSlotEntriesLength,
+  sourcePinned,
+  zoneRect,
+}: {
+  metrics: SidebarPinnedPreviewMetrics
+  pinnedTabSlotEntriesLength: number
+  sourcePinned: boolean
+  zoneRect: SidebarPinnedDropZoneRect | null
+}): PreparedSidebarPinnedTargetTable | null {
+  if (!zoneRect) return null
+
+  const innerLeft = zoneRect.left + metrics.paddingLeft
+  const innerTop = zoneRect.top + metrics.paddingTop
+  const innerWidth = Math.max(
+    SIDEBAR_PINNED_TILE_MIN_WIDTH_PX,
+    zoneRect.right - zoneRect.left - metrics.paddingLeft - metrics.paddingRight,
+  )
+  const nextPinnedCount = Math.max(
+    1,
+    pinnedTabSlotEntriesLength + (sourcePinned ? 0 : 1),
+  )
+  const maxColumns = Math.max(
+    1,
+    Math.floor((innerWidth + SIDEBAR_PINNED_TILE_GAP_PX) / (
+      SIDEBAR_PINNED_TILE_MIN_WIDTH_PX + SIDEBAR_PINNED_TILE_GAP_PX
+    )),
+  )
+  const columns = Math.max(1, Math.min(nextPinnedCount, maxColumns))
+  const tileWidth = Math.max(
+    SIDEBAR_PINNED_TILE_MIN_WIDTH_PX,
+    Math.round((innerWidth - SIDEBAR_PINNED_TILE_GAP_PX * (columns - 1)) / columns),
+  )
+  const rowCount = Math.max(1, Math.ceil(nextPinnedCount / columns))
+  const targets: PreparedSidebarPinnedTarget[] = []
+  for (let index = 0; index < nextPinnedCount; index += 1) {
+    const column = index % columns
+    const row = Math.floor(index / columns)
+    targets.push({
+      index,
+      rect: {
+        height: SIDEBAR_PINNED_TILE_HEIGHT_PX,
+        left: innerLeft + column * (tileWidth + SIDEBAR_PINNED_TILE_GAP_PX),
+        top: innerTop + row * (SIDEBAR_PINNED_TILE_HEIGHT_PX + SIDEBAR_PINNED_TILE_GAP_PX),
+        width: tileWidth,
+      },
+    })
+  }
+
+  return {
+    columns,
+    innerLeft,
+    innerTop,
+    nextPinnedCount,
+    rowCount,
+    sourcePinned,
+    targets,
+    tileWidth,
+    zoneRect: {
+      bottom: zoneRect.bottom,
+      left: zoneRect.left,
+      right: zoneRect.right,
+      top: zoneRect.top,
+    },
+  }
+}
+
+export function resolvePreparedSidebarPinnedTarget(
+  table: PreparedSidebarPinnedTargetTable | null,
+  pointer: { clientX: number; clientY: number },
+): PreparedSidebarPinnedTarget | null {
+  if (!table || table.targets.length === 0) return null
+  const column = clampPinnedTargetIndex(
+    Math.floor((pointer.clientX - table.innerLeft) / (table.tileWidth + SIDEBAR_PINNED_TILE_GAP_PX)),
+    table.columns - 1,
+  )
+  const row = clampPinnedTargetIndex(
+    Math.floor((pointer.clientY - table.innerTop) / (SIDEBAR_PINNED_TILE_HEIGHT_PX + SIDEBAR_PINNED_TILE_GAP_PX)),
+    table.rowCount - 1,
+  )
+  const index = clampPinnedTargetIndex(
+    row * table.columns + column,
+    table.nextPinnedCount - 1,
+  )
+  return table.targets[index] ?? table.targets[table.targets.length - 1] ?? null
 }
 
 export function getSidebarPinnedGroupFrameOrderIndex(

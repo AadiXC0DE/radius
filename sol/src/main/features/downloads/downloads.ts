@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, ipcMain } from 'electron'
+import { BrowserWindow, dialog, ipcMain, type WebContents } from 'electron'
 
 import {
   DOWNLOADS_CANCEL_CHANNEL,
@@ -29,6 +29,10 @@ import {
 
 import { downloadService } from './download-service'
 import { nativeDownloadsPopoverRouter } from './native-downloads-popover-router'
+
+type DownloadsHandlersOptions = {
+  resolveScopeForWindow: (window: BrowserWindow | null) => string | null
+}
 
 function readDownloadId(request: DownloadIdRequest | string): string {
   if (typeof request === 'string') return request
@@ -190,9 +194,15 @@ async function showDownloadWarning(
   return { action: result.response === 1 ? 'keep' : 'discard' }
 }
 
-export function registerDownloadsHandlers(): void {
-  ipcMain.handle(DOWNLOADS_LIST_CHANNEL, () => {
-    return downloadService.list()
+export function registerDownloadsHandlers(options: DownloadsHandlersOptions): void {
+  downloadService.setWindowScopeResolver((window) => options.resolveScopeForWindow(window))
+
+  const scopeForSender = (sender: WebContents): string | null => {
+    return options.resolveScopeForWindow(BrowserWindow.fromWebContents(sender))
+  }
+
+  ipcMain.handle(DOWNLOADS_LIST_CHANNEL, (event) => {
+    return downloadService.list(scopeForSender(event.sender))
   })
 
   ipcMain.handle(DOWNLOADS_CANCEL_CHANNEL, (_event, request: DownloadIdRequest | string) => {
@@ -219,8 +229,8 @@ export function registerDownloadsHandlers(): void {
     return actionResponse(downloadService.remove(readDownloadId(request)))
   })
 
-  ipcMain.handle(DOWNLOADS_CLEAR_CHANNEL, (): DownloadsClearResponse => {
-    return { count: downloadService.clear() }
+  ipcMain.handle(DOWNLOADS_CLEAR_CHANNEL, (event): DownloadsClearResponse => {
+    return { count: downloadService.clear(scopeForSender(event.sender)) }
   })
 
   ipcMain.handle(DOWNLOADS_FILE_ICON_CHANNEL, (_event, request: DownloadIdRequest | string) => {
@@ -229,14 +239,14 @@ export function registerDownloadsHandlers(): void {
 
   ipcMain.handle(
     DOWNLOADS_SHOW_NATIVE_POPOVER_CHANNEL,
-    (_event, request: DownloadsShowNativePopoverRequest): Promise<DownloadsShowNativePopoverResponse> => {
+    (event, request: DownloadsShowNativePopoverRequest): Promise<DownloadsShowNativePopoverResponse> => {
       const anchorX = Number(request?.anchorX)
       const anchorY = Number(request?.anchorY)
       const browserSurface = normalizeDownloadsBrowserSurface(request?.browserSurface)
       if (!Number.isFinite(anchorX) || !Number.isFinite(anchorY)) {
         return Promise.resolve({ success: false, browserSurface })
       }
-      return nativeDownloadsPopoverRouter.show(anchorX, anchorY, browserSurface)
+      return nativeDownloadsPopoverRouter.show(anchorX, anchorY, scopeForSender(event.sender), browserSurface)
     },
   )
 

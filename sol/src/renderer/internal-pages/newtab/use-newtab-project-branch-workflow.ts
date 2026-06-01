@@ -4,7 +4,7 @@ import type {
   ProjectGitCommitCheckoutRequest,
 } from '../../features/project-git/hooks/use-project-git-branch-workflow'
 import { useProjectGitBranchWorkflow } from '../../features/project-git/hooks/use-project-git-branch-workflow'
-import type { NewtabProjectGitRequestMetadata } from '@shared/internal-pages/contracts/newtab'
+import type { NewtabProjectGitRequestMetadata } from '@shared/internal-pages/contracts/chat'
 import type { ProjectGitStatusResponse } from '@shared/project-git/contracts'
 
 interface NewtabProjectBranchWorkflowOptions {

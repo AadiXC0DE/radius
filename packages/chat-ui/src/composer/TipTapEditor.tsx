@@ -20,6 +20,7 @@ type TipTapEditorProps = {
   onBlur?: () => void
   readOnlyMaxHeight?: number
   extensions?: any[]
+  immediatelyRender?: boolean
 }
 
 const MAX_HEIGHT_PX = 180
@@ -63,11 +64,12 @@ export function TipTapEditor({
   onBlur,
   readOnlyMaxHeight,
   extensions,
+  immediatelyRender = false,
 }: TipTapEditorProps) {
   const containerRef = React.useRef<HTMLDivElement | null>(null)
 
   const editor = useEditor({
-    immediatelyRender: false,
+    immediatelyRender,
     extensions: extensions ?? createDefaultExtensions(placeholder),
     content: htmlValue || value || '',
     editable: !disabled,
@@ -141,23 +143,19 @@ export function TipTapEditor({
     editor.setEditable(!disabled)
   }, [disabled, editor])
 
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     if (!disabled || !editor) return
 
-    const timeoutId = window.setTimeout(() => {
-      const container = containerRef.current
-      if (!container) return
-      const editorEl = container.querySelector('.ProseMirror') as HTMLElement | null
-      if (!editorEl) return
+    const container = containerRef.current
+    if (!container) return
+    const editorEl = container.querySelector('.ProseMirror') as HTMLElement | null
+    if (!editorEl) return
 
-      const maxHeight = readOnlyMaxHeight ?? READ_ONLY_MAX_HEIGHT_PX
-      editorEl.style.maxHeight = `${maxHeight}px`
-      editorEl.style.minHeight = 'auto'
-      editorEl.style.overflowY = 'hidden'
-      editorEl.style.height = 'auto'
-    }, 0)
-
-    return () => window.clearTimeout(timeoutId)
+    const maxHeight = readOnlyMaxHeight ?? READ_ONLY_MAX_HEIGHT_PX
+    editorEl.style.maxHeight = `${maxHeight}px`
+    editorEl.style.minHeight = 'auto'
+    editorEl.style.overflowY = 'hidden'
+    editorEl.style.height = 'auto'
   }, [disabled, editor, value, htmlValue, readOnlyMaxHeight])
 
   React.useLayoutEffect(() => {

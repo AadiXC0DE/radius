@@ -17,6 +17,7 @@ import {
   BROWSER_RUN_VISIBLE_DOM_LIMIT,
   BROWSER_RUN_WAIT_TIMEOUT_MS,
 } from './constants.ts'
+import { createAutofillFacades } from './facades/autofill.ts'
 import { createBrowserMetaFacade, type AgentTabsBridge } from './facades/browser.ts'
 import { createCaptchaFacade } from './facades/captcha.ts'
 import { createBrowserRunClipboardFacade } from './facades/clipboard.ts'
@@ -116,6 +117,10 @@ function createBrowserRuntimeApi(
     cursor: options.cursor,
     getVisibleDom: options.getVisibleDom,
     recordAction: options.recordAction,
+  })
+  const autofillFacades = createAutofillFacades({
+    wc,
+    cursor: options.cursor,
   })
   const clipboardFacade = createBrowserRunClipboardFacade()
   const browserFetch = createBrowserRunPageFetch({
@@ -282,6 +287,8 @@ function createBrowserRuntimeApi(
     cdp,
     cua,
     dom_cua,
+    autofill: autofillFacades.autofill,
+    passwords: autofillFacades.passwords,
     clipboard: clipboardFacade,
   }
 

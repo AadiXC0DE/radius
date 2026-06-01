@@ -1,6 +1,6 @@
 import * as React from 'react'
 
-import { useTabs } from '@renderer/features/tabs/context/tabs-context'
+import { useTabsFrameActions } from '@renderer/features/tabs/context/tabs-context'
 import type { BrowserTab, BrowserTabActionOptions } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 
 /**
@@ -39,13 +39,12 @@ export function useBrowserCellActions({
   tab,
   isActiveFocused,
 }: UseBrowserCellActionsOptions): BrowserCellActions {
+  const frameActions = useTabsFrameActions()
   const {
-    loadAddress,
     reload,
     goBack,
     goForward,
     toggleDevTools,
-    copyCurrentUrl,
     clearSiteCache,
     clearSiteCookies,
     getAdsBlocked,
@@ -53,84 +52,95 @@ export function useBrowserCellActions({
     getAutoPipEnabled,
     setAutoPipEnabled,
     openAdvancedSettings,
-  } = useTabs()
+  } = frameActions
+  const latestActionStateRef = React.useRef({
+    frameActions,
+    isActiveFocused,
+    tab,
+    tabId,
+  })
+  latestActionStateRef.current = {
+    frameActions,
+    isActiveFocused,
+    tab,
+    tabId,
+  }
 
-  // Routing hint shared by the symmetric actions below: when the cell IS
-  // the focused-active cell, the runtime should target the global active
-  // tab (`undefined` opts), otherwise it should target this cell's tab id.
-  // Memoized so the dependent `useCallback`s stay stable across renders.
-  const cellOpts = React.useMemo<BrowserTabActionOptions | undefined>(
-    () => (isActiveFocused ? undefined : { tabId }),
-    [isActiveFocused, tabId],
-  )
+  const getCellActionOptions = React.useCallback((): BrowserTabActionOptions | undefined => {
+    const latest = latestActionStateRef.current
+    return latest.isActiveFocused ? undefined : { tabId: latest.tabId }
+  }, [])
 
   const submit = React.useCallback(
     (value: string) => {
-      if (isActiveFocused) {
+      const latest = latestActionStateRef.current
+      if (latest.isActiveFocused) {
         const next = value.trim()
         if (!next) return
-        void loadAddress(next)
+        void latest.frameActions.loadAddress(next)
         return
       }
-      void loadAddress(value, { tabId })
+      void latest.frameActions.loadAddress(value, { tabId: latest.tabId })
     },
-    [isActiveFocused, loadAddress, tabId],
+    [],
   )
 
   const reloadCell = React.useCallback(
     (options?: { bypassCache?: boolean }) => {
-      reload({ ...options, ...cellOpts })
+      const cellOpts = getCellActionOptions()
+      reload(cellOpts ? { ...options, ...cellOpts } : options)
     },
-    [cellOpts, reload],
+    [getCellActionOptions, reload],
   )
 
-  const goBackCell = React.useCallback(() => goBack(cellOpts), [cellOpts, goBack])
-  const goForwardCell = React.useCallback(() => goForward(cellOpts), [cellOpts, goForward])
+  const goBackCell = React.useCallback(() => goBack(getCellActionOptions()), [getCellActionOptions, goBack])
+  const goForwardCell = React.useCallback(() => goForward(getCellActionOptions()), [getCellActionOptions, goForward])
   const toggleDevToolsCell = React.useCallback(
-    () => toggleDevTools(cellOpts),
-    [cellOpts, toggleDevTools],
+    () => toggleDevTools(getCellActionOptions()),
+    [getCellActionOptions, toggleDevTools],
   )
 
   const copyUrl = React.useCallback(async () => {
-    if (isActiveFocused) {
-      await copyCurrentUrl()
+    const latest = latestActionStateRef.current
+    if (latest.isActiveFocused) {
+      await latest.frameActions.copyCurrentUrl()
       return
     }
-    const url = tab?.url?.trim()
+    const url = latest.tab?.url?.trim()
     if (url) await navigator.clipboard.writeText(url)
-  }, [copyCurrentUrl, isActiveFocused, tab?.url])
+  }, [])
 
   const clearCache = React.useCallback(async () => {
-    await clearSiteCache({ tabId })
-  }, [clearSiteCache, tabId])
+    await clearSiteCache({ tabId: latestActionStateRef.current.tabId })
+  }, [clearSiteCache])
 
   const clearCookies = React.useCallback(async () => {
-    await clearSiteCookies({ tabId })
-  }, [clearSiteCookies, tabId])
+    await clearSiteCookies({ tabId: latestActionStateRef.current.tabId })
+  }, [clearSiteCookies])
 
   const getAdsBlockedCell = React.useCallback(
-    () => getAdsBlocked({ tabId }),
-    [getAdsBlocked, tabId],
+    () => getAdsBlocked({ tabId: latestActionStateRef.current.tabId }),
+    [getAdsBlocked],
   )
 
   const setAdsBlockedCell = React.useCallback(
-    (blocked: boolean) => setAdsBlocked(blocked, { tabId }),
-    [setAdsBlocked, tabId],
+    (blocked: boolean) => setAdsBlocked(blocked, { tabId: latestActionStateRef.current.tabId }),
+    [setAdsBlocked],
   )
 
   const getAutoPipEnabledCell = React.useCallback(
-    () => getAutoPipEnabled({ tabId }),
-    [getAutoPipEnabled, tabId],
+    () => getAutoPipEnabled({ tabId: latestActionStateRef.current.tabId }),
+    [getAutoPipEnabled],
   )
 
   const setAutoPipEnabledCell = React.useCallback(
-    (enabled: boolean) => setAutoPipEnabled(enabled, { tabId }),
-    [setAutoPipEnabled, tabId],
+    (enabled: boolean) => setAutoPipEnabled(enabled, { tabId: latestActionStateRef.current.tabId }),
+    [setAutoPipEnabled],
   )
 
   const openAdvancedSettingsCell = React.useCallback(() => {
-    openAdvancedSettings({ tabId })
-  }, [openAdvancedSettings, tabId])
+    openAdvancedSettings({ tabId: latestActionStateRef.current.tabId })
+  }, [openAdvancedSettings])
 
   return React.useMemo(
     () => ({

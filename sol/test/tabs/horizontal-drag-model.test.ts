@@ -3,11 +3,15 @@ import test from 'node:test'
 
 import {
   projectHorizontalDraggedRect,
+  resolvePreparedHorizontalReorderTargetIndex,
   resolveHorizontalGroupPreviewTabIndex,
   resolveHorizontalGroupPreviewTarget,
   resolveHorizontalReorderTargetIndex,
   type HorizontalRect,
 } from '../../src/renderer/features/tabs/lib/horizontal-drag-model.ts'
+import {
+  buildPreparedHorizontalTabStripGeometry,
+} from '../../src/renderer/features/tabs/lib/horizontal-layout-model.ts'
 import type { TabGroup } from '../../src/renderer/features/tabs/groups/tab-groups.ts'
 
 function rect(left: number, width: number, top = 0, height = 30): HorizontalRect {
@@ -61,6 +65,44 @@ test('horizontal reorder counts grouped slots by visible tab ids', () => {
   })
 
   assert.equal(target, 3)
+})
+
+test('prepared horizontal reorder resolves target from cached geometry only', () => {
+  const geometry = buildPreparedHorizontalTabStripGeometry({
+    slots: [
+      { key: 'tab:1', kind: 'tab', left: 0, tabIds: [1], width: 96 },
+      { groupId: 'g', key: 'group:g', kind: 'group', left: 100, tabIds: [2, 3], width: 210 },
+      { key: 'tab:4', kind: 'tab', left: 314, tabIds: [4], width: 96 },
+    ],
+  })
+
+  const target = resolvePreparedHorizontalReorderTargetIndex({
+    direction: 'right',
+    draggedBounds: { left: 0, right: 380 },
+    draggedTabIds: [1],
+    geometry,
+  })
+
+  assert.equal(target, 3)
+})
+
+test('prepared horizontal reorder ignores the dragged tab slot when moving left', () => {
+  const geometry = buildPreparedHorizontalTabStripGeometry({
+    slots: [
+      { key: 'tab:1', kind: 'tab', left: 0, tabIds: [1], width: 96 },
+      { key: 'tab:2', kind: 'tab', left: 100, tabIds: [2], width: 96 },
+      { key: 'tab:3', kind: 'tab', left: 200, tabIds: [3], width: 96 },
+    ],
+  })
+
+  const target = resolvePreparedHorizontalReorderTargetIndex({
+    direction: 'left',
+    draggedBounds: { left: 40, right: 136 },
+    draggedTabIds: [3],
+    geometry,
+  })
+
+  assert.equal(target, 0)
 })
 
 test('group preview enters a neighboring group after edge penetration', () => {

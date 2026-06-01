@@ -5,6 +5,7 @@ import { app } from 'electron'
 
 import type {
   OmnibarOverlayInputEvent,
+  OmnibarOverlayScope,
   OmnibarOverlaySelectedSuggestion,
   OmnibarOverlayShowRequest,
   OmnibarOverlayShowResponse,
@@ -30,7 +31,10 @@ export type NativeOmnibarOverlayBridge = {
     payload: OmnibarOverlayShowRequest,
     onInput: (event: OmnibarOverlayInputEvent) => void,
   ) => Promise<OmnibarOverlayShowResponse>
-  updateOmnibarOverlay: (promptId: string, payload: { suggestions: unknown[] }) => boolean
+  updateOmnibarOverlay: (
+    promptId: string,
+    payload: { suggestions: unknown[]; scope?: OmnibarOverlayScope | null },
+  ) => boolean
   hideOmnibarOverlay: (promptId: string) => boolean
 }
 
@@ -91,6 +95,12 @@ function parseSelectedSuggestion(value: unknown): OmnibarOverlaySelectedSuggesti
   }
   const requestId = optionalString(candidate.requestId)
   const type = optionalString(candidate.type)
+  const nativeLineIndex =
+    typeof candidate.nativeLineIndex === 'number' &&
+    Number.isInteger(candidate.nativeLineIndex) &&
+    candidate.nativeLineIndex >= 0
+      ? candidate.nativeLineIndex
+      : undefined
   return {
     id,
     index: rawIndex,
@@ -98,6 +108,7 @@ function parseSelectedSuggestion(value: unknown): OmnibarOverlaySelectedSuggesti
     ...(typeof candidate.url === 'string' ? { url: candidate.url } : {}),
     ...(typeof candidate.fillIntoEdit === 'string' ? { fillIntoEdit: candidate.fillIntoEdit } : {}),
     ...(type ? { type } : {}),
+    ...(nativeLineIndex !== undefined ? { nativeLineIndex } : {}),
   }
 }
 
@@ -142,7 +153,7 @@ export function parseNativeOmnibarOverlayInputEvent(
     }
     const rawType = parsed.type
     const type =
-      rawType === 'delete-suggestion' || rawType === 'input'
+      rawType === 'delete-suggestion' || rawType === 'selection' || rawType === 'input'
         ? rawType
         : 'input'
     const selectedSuggestion = parseSelectedSuggestion(parsed.selectedSuggestion)

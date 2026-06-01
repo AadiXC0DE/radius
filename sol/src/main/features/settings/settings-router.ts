@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, nativeTheme, shell } from 'electron'
+import { BrowserWindow, dialog, nativeTheme, session, shell, type Session } from 'electron'
 
 import type { NativeSettingsAction, SettingsWindowShowOptions, SettingsWindowPresenter } from '@shared/settings/contracts'
 import { applyTrafficLightPositionForLayout } from '@main/windows/browser-window-options'
@@ -26,6 +26,24 @@ import {
   setKeybindingOverride,
 } from '@main/lib/keybindings/keybindings-store'
 import { setNativeSettingsUpdatePhase } from './settings-ui-state'
+import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
+import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
+
+type ElectronContentBlockingPrefsPatch = {
+  enabled?: boolean
+  blockAds?: boolean
+  blockTrackers?: boolean
+  blockCookieBanners?: boolean
+}
+
+type ElectronContentBlockingSession = Session & {
+  setContentBlockingPrefs?: (prefs: ElectronContentBlockingPrefsPatch) => boolean
+}
+
+type ContentBlockingReloadWindow = BrowserWindow & {
+  getBrowserTabs?: () => Array<{ id?: number; active?: boolean }>
+  reloadBrowserTab?: (tabId: number, options?: Record<string, unknown>) => unknown
+}
 
 let macPresenter: SettingsWindowPresenter | null = null
 let latestMacOptions: SettingsWindowShowOptions | undefined
@@ -56,6 +74,37 @@ let settingsUpdateRunId = 0
 
 function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function getSettingsProfileSession(): ElectronContentBlockingSession {
+  const profileId = latestMacOptions?.profileId ?? profileSettingsHandlers?.getFocusedProfileId()
+  const profile = profileId ? getProfileRegistry().getProfile(profileId) : null
+  return (profile ? session.fromPartition(profile.partition) : session.defaultSession) as ElectronContentBlockingSession
+}
+
+function getSettingsProfileId(): string | null {
+  return latestMacOptions?.profileId ?? profileSettingsHandlers?.getFocusedProfileId() ?? null
+}
+
+function setContentBlockingPreference(
+  key: keyof ElectronContentBlockingPrefsPatch,
+  value: boolean,
+): void {
+  getSettingsProfileSession().setContentBlockingPrefs?.({ [key]: value })
+}
+
+function reloadActiveTabsForContentBlockingProfile(): void {
+  const targetProfileId = getSettingsProfileId()
+  for (const window of BrowserWindow.getAllWindows() as ContentBlockingReloadWindow[]) {
+    if (window.isDestroyed()) continue
+    if (targetProfileId && getProfileWindowManager().getWindowProfileId(window.id) !== targetProfileId) {
+      continue
+    }
+    for (const tab of window.getBrowserTabs?.() ?? []) {
+      if (!tab.active || !Number.isFinite(tab.id)) continue
+      window.reloadBrowserTab?.(Number(tab.id), { ignoreCache: true })
+    }
+  }
 }
 
 function notifyNoElectronSettingsWindow(): void {
@@ -169,6 +218,11 @@ async function handleMacNativeAction(action: NativeSettingsAction): Promise<void
       return
     case 'open-url':
       await shell.openExternal(action.url)
+      return
+    case 'update-content-blocking-preference':
+      setContentBlockingPreference(action.key, action.value)
+      reloadActiveTabsForContentBlockingProfile()
+      scheduleMacPresenterRefresh()
       return
     case 'update-preference':
       updateNativeSettingsPreferences({ [action.key]: action.value })

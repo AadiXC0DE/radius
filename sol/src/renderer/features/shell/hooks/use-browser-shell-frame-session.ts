@@ -1,8 +1,8 @@
 import * as React from 'react'
 
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
-import { useChatPanel } from '@renderer/features/chat/context/chat-panel-context'
-import { useTabs } from '@renderer/features/tabs/context/tabs-context'
+import { useChatPanelSurfaceState } from '@renderer/features/chat/context/chat-panel-context'
+import { useTabsFrame } from '@renderer/features/tabs/context/tabs-context'
 import { flattenLeaves, findLeaf, type TabSlotLeaf } from '@renderer/features/tabs/lib/tab-slots'
 import { useTimedFlag } from '@renderer/shared/hooks/use-timed-flag'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
@@ -10,6 +10,7 @@ import {
   FIND_COMMAND_EVENT,
   type FindCommand,
 } from '@renderer/features/shell/lib/find-in-page-result'
+import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import type {
   BrowserShellFrameContextValue,
   BrowserShellFrameSidebar,
@@ -18,6 +19,34 @@ import type { BrowserShellFrameSurface } from '@renderer/features/shell/lib/brow
 import { NEWTAB_URL } from '@shared/internal-pages/urls'
 
 const CHAT_BUTTON_OPENING_RESERVE_MS = 800
+type BrowserFrameRenderCauseInputs = Record<string, unknown>
+
+function useBrowserFrameRenderCauseDiagnostics(
+  inputs: BrowserFrameRenderCauseInputs,
+): void {
+  const previousInputsRef = React.useRef<BrowserFrameRenderCauseInputs | null>(null)
+  if (window.browserShell?.isTestBridgeEnabled !== true) {
+    previousInputsRef.current = inputs
+    return
+  }
+  const previousInputs = previousInputsRef.current
+
+  if (previousInputs === null) {
+    recordBenchmarkEvent('browserFrame.render.cause.initial')
+  } else {
+    let changed = false
+    for (const [key, value] of Object.entries(inputs)) {
+      if (previousInputs[key] === value) continue
+      changed = true
+      recordBenchmarkEvent(`browserFrame.render.cause.${key}`)
+    }
+    if (!changed) {
+      recordBenchmarkEvent('browserFrame.render.cause.noTrackedInput')
+    }
+  }
+
+  previousInputsRef.current = inputs
+}
 
 interface UseBrowserShellFrameSessionOptions {
   showSidebarToggle: boolean
@@ -57,9 +86,9 @@ export function useBrowserShellFrameSession({
     setSplitSizes,
     bindContentView,
     openChatPanelForActiveTab,
-  } = useTabs()
+  } = useTabsFrame()
   const currentProfile = useCurrentProfile()
-  const { close: closeChatPanel, mode: chatPanelMode } = useChatPanel()
+  const { close: closeChatPanel, mode: chatPanelMode } = useChatPanelSurfaceState()
   const chatPanelOpen = chatPanelMode !== 'closed'
 
   const activeSlot = tabSlots.find((slot) => slot.active) ?? tabSlots[0] ?? null
@@ -141,13 +170,19 @@ export function useBrowserShellFrameSession({
     [activeSlot],
   )
 
+  const onToggleSidebarRef = React.useRef(onToggleSidebar)
+  onToggleSidebarRef.current = onToggleSidebar
+  const toggleSidebar = React.useCallback(() => {
+    onToggleSidebarRef.current?.()
+  }, [])
+  const hasSidebarToggleHandler = typeof onToggleSidebar === 'function'
   const sidebar = React.useMemo<BrowserShellFrameSidebar>(
     () => ({
       showToggle: showSidebarToggle,
       collapsed: sidebarCollapsed,
-      onToggle: onToggleSidebar,
+      onToggle: hasSidebarToggleHandler ? toggleSidebar : undefined,
     }),
-    [onToggleSidebar, showSidebarToggle, sidebarCollapsed],
+    [hasSidebarToggleHandler, showSidebarToggle, sidebarCollapsed, toggleSidebar],
   )
 
   const browserFallback = React.useMemo(
@@ -166,6 +201,34 @@ export function useBrowserShellFrameSession({
       browser.loading,
     ],
   )
+
+  useBrowserFrameRenderCauseDiagnostics({
+    browser,
+    tabs,
+    activeTabId,
+    activeCellId,
+    tabSlots,
+    activeSlot,
+    visibleLeaves,
+    isSplit,
+    firstVisibleCellId,
+    lastVisibleCellId,
+    browserFallback,
+    getWebContentsById,
+    bindContentView,
+    focusCell,
+    closeCell,
+    setPopoverPreviewTabId,
+    setActiveTab,
+    splitWithTab,
+    splitWithNewTab,
+    setSplitSizes,
+    sidebar,
+    chatPanelOpen,
+    chatButtonOpening,
+    toggleChatPanel,
+    findLeafInActiveSlot,
+  })
 
   const frameContext = React.useMemo<BrowserShellFrameContextValue>(
     () => ({

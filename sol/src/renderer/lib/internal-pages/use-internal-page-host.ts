@@ -12,8 +12,8 @@ import type {
 // dispatches each one to the matching channel handler from the page's
 // contract.
 //
-//   import { NEWTAB_PAGE } from '@shared/internal-pages/contracts/newtab'
-//   useInternalPageHost(contentView, NEWTAB_PAGE, {
+//   import { CHAT_PAGE } from '@shared/internal-pages/contracts/chat'
+//   useInternalPageHost(contentView, CHAT_PAGE, {
 //     'newtab:open-url': ({ url }) => loadAddress(url),
 //     'newtab:ready':    ({ url }) => { ... },
 //   })

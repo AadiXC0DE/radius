@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { unstable_batchedUpdates } from 'react-dom'
 import {
   closeDevToolsForWebContents,
   openDevToolsForPreference,
@@ -27,10 +28,20 @@ import {
   dispatchNewtabSelectRecentProject,
   dispatchNewtabStartChat,
 } from '@renderer/features/tabs/internal-pages/newtab-events'
-import { pruneTabPreviewSources } from '@renderer/features/tabs/lib/web-contents-preview'
+import {
+  ensureTabPreviewSource,
+  getCachedTabPreviewSource,
+  pruneTabPreviewSources,
+} from '@renderer/features/tabs/lib/web-contents-preview'
 import { useTabManagerSnapshot } from './use-tab-manager-snapshot'
 import { useDevToolsModePreference } from './use-devtools-mode-preference'
-import { TabManager, type WebContentsHandle, type WebContentsObservedState } from '@renderer/features/tabs/lib/tab-manager'
+import {
+  TabManager,
+  type TabManagerSnapshot,
+  type WebContentsHandle,
+  type WebContentsObservedState,
+} from '@renderer/features/tabs/lib/tab-manager'
+import { syncNativeHighlightedTab } from '@renderer/features/tabs/lib/native-tab-highlight'
 import {
   createActiveContentViewRegistry,
   type ActiveContentViewRegistry,
@@ -70,6 +81,7 @@ import {
   setTabGroupPinned as setTabGroupPinnedModel,
   TAB_GROUPS_STORAGE_KEY,
   type PersistedTabChatRestoreMetadata,
+  type PersistedTabEntry,
   type PersistedTabGroupsSnapshot,
   tabToActivateAfterClosingTabGroup,
   tabToActivateAfterSingleTabGroupCollapse,
@@ -87,6 +99,12 @@ import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-ta
 import {
   getBrowserTabFaviconsForUrl,
 } from '@renderer/features/tabs/lib/chat-page-favicon'
+import { registerFaviconSourceForWebContents } from '@renderer/shared/lib/favicon-cache'
+import {
+  benchmarkTime,
+  recordBenchmarkDuration,
+  recordBenchmarkEvent,
+} from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import type { BrowserPopupOpenEvent } from '@renderer/features/tabs/popups/popup-events'
 import type {
   BrowserTabDisplayMetadata,
@@ -116,6 +134,12 @@ import type { BrowserShellPersistedNavigationHistory } from '@shared/tabs/tab-se
 const PRINT_PREVIEW_SURFACE_WAIT_MS = 2500
 const PRINT_PREVIEW_SURFACE_POLL_MS = 50
 const PRINT_PREVIEW_NATIVE_SURFACE_POLL_MS = 250
+const TAB_PREVIEW_WARM_START_DELAY_MS = 600
+const TAB_PREVIEW_WARM_BETWEEN_TABS_MS = 80
+const TAB_PREVIEW_WARM_MAX_TABS = 16
+const BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS = 250
+const ACTIVE_SWITCH_SYNC_QUIET_MS = 500
+const ACTIVE_SWITCH_NATIVE_HIGHLIGHT_QUIET_MS = 1500
 
 type InternalPageMessagePayload = Record<string, unknown>
 
@@ -145,16 +169,51 @@ function getNativeTabGroups(anchor?: WebContentsHandle | null) {
   }
 }
 
-function getCurrentWindowWebContentsHandles(): WebContentsHandle[] | null {
+function getCurrentWindowWebContentsHandles(
+  knownHandles: readonly WebContentsHandle[] = [],
+): WebContentsHandle[] | null {
   if (typeof window === 'undefined' || typeof window.webContents?.getAll !== 'function') {
     return null
   }
   try {
-    return window.webContents.getAll({ adopt: true })
+    const handles = window.webContents.getAll({ adopt: true })
+    if (knownHandles.length === 0) return handles
+
+    const knownById = new Map(knownHandles.map((handle) => [handle.id, handle]))
+    return handles.map((handle) => {
+      const known = knownById.get(handle.id)
+      return known && !known.isDestroyed ? known : handle
+    })
   } catch (error) {
     console.warn('[browser-shell] failed to enumerate current-window WebContents handles', error)
     return null
   }
+}
+
+function getCurrentWindowWebContentsHandlesById(
+  webContentsIds: readonly number[],
+  knownHandles: readonly WebContentsHandle[],
+): WebContentsHandle[] | null {
+  if (typeof window === 'undefined' || typeof window.webContents?.fromId !== 'function') {
+    return null
+  }
+  const knownById = new Map(knownHandles.map((handle) => [handle.id, handle]))
+  const handles: WebContentsHandle[] = []
+  const seen = new Set<number>()
+  for (const id of webContentsIds) {
+    if (!Number.isFinite(id) || seen.has(id)) continue
+    seen.add(id)
+    const known = knownById.get(id)
+    if (known && !known.isDestroyed) {
+      handles.push(known)
+      continue
+    }
+    const adopted = window.webContents.fromId(id, { adopt: true })
+    if (adopted && !adopted.isDestroyed) {
+      handles.push(adopted)
+    }
+  }
+  return handles
 }
 
 function findPrintPreviewHandle(
@@ -309,6 +368,40 @@ function orderTabSlotsByTabIds(
   }
 }
 
+function tabSnapshotOrderEqual(
+  left: readonly WebContentsHandle[],
+  right: readonly WebContentsHandle[],
+): boolean {
+  return left.length === right.length &&
+    left.every((handle, index) => handle === right[index])
+}
+
+function shouldSyncManagerSnapshotImmediately(
+  previous: TabManagerSnapshot | null,
+  next: TabManagerSnapshot,
+  activeTabId: number | null,
+): boolean {
+  if (!previous) return true
+  if (!tabSnapshotOrderEqual(previous.tabs, next.tabs)) return true
+  if (activeTabId === null) return false
+
+  const activeHandle = next.tabs.find((handle) => handle.id === activeTabId)
+  if (!activeHandle) return true
+
+  return previous.observedStates.get(activeHandle) !== next.observedStates.get(activeHandle)
+}
+
+function managerSnapshotHasStructuralSyncChange(
+  previous: TabManagerSnapshot | null,
+  next: TabManagerSnapshot,
+  activeTabId: number | null,
+): boolean {
+  if (!previous) return true
+  if (!tabSnapshotOrderEqual(previous.tabs, next.tabs)) return true
+  if (activeTabId === null) return false
+  return !next.tabs.some((handle) => handle.id === activeTabId)
+}
+
 type BrowserWebContentsHandle = WebContentsHandle & {
   readonly loadProgress?: number
   readonly devToolsOpened?: boolean
@@ -326,6 +419,7 @@ type BrowserWebContentsHandle = WebContentsHandle & {
   readonly autoDiscardable?: boolean
   readonly audible?: boolean
   readonly mediaCapture?: BrowserTabMediaCaptureState
+  readonly topEdgeColor?: string | null
   setPinned?: (pinned: boolean) => boolean
   setHighlighted?: (highlighted: boolean) => boolean
   setAudioMuted?: (muted: boolean) => void
@@ -376,6 +470,16 @@ export type BrowserTabMediaCaptureState = {
   beingCaptured: boolean
 }
 
+const EMPTY_BROWSER_TAB_MEDIA_CAPTURE_STATE: BrowserTabMediaCaptureState = {
+  capturingAudio: false,
+  capturingVideo: false,
+  capturingTab: false,
+  capturingWindow: false,
+  capturingDisplay: false,
+  beingMirrored: false,
+  beingCaptured: false,
+}
+
 function normalizeBrowserTabMediaCaptureState(value: unknown): BrowserTabMediaCaptureState {
   const state = value && typeof value === 'object'
     ? value as Record<string, unknown>
@@ -391,39 +495,43 @@ function normalizeBrowserTabMediaCaptureState(value: unknown): BrowserTabMediaCa
   }
 }
 
-function syncNativeHighlightedTab(
-  handles: readonly WebContentsHandle[],
-  activeTabId: number | null,
-  getObservedState: (handle: WebContentsHandle) => WebContentsObservedState | undefined,
-): void {
-  const activeHandle = activeTabId === null
-    ? null
-    : handles.find((handle) => handle.id === activeTabId) ?? null
-
-  const applyHighlight = (handle: WebContentsHandle, shouldHighlight: boolean) => {
-    const typed = handle as BrowserWebContentsHandle
-    if (typeof typed.setHighlighted !== 'function') return
-    const observedHighlighted = getObservedState(handle)?.highlighted
-    const currentHighlighted = typeof observedHighlighted === 'boolean'
-      ? observedHighlighted
-      : typed.highlighted
-    if (currentHighlighted === shouldHighlight) return
-
-    try {
-      typed.setHighlighted(shouldHighlight)
-    } catch (error) {
-      console.warn('[browser-shell] failed to sync native highlighted tab state', error)
-    }
+function readNativeValue<T>(
+  allowRead: boolean,
+  read: () => T | undefined,
+): T | undefined {
+  if (!allowRead) return undefined
+  try {
+    return read()
+  } catch {
+    return undefined
   }
+}
 
-  if (activeHandle) {
-    applyHighlight(activeHandle, true)
-  }
-  for (const handle of handles) {
-    if (handle !== activeHandle) {
-      applyHighlight(handle, false)
-    }
-  }
+function readNativeString(
+  allowRead: boolean,
+  read: () => unknown,
+  fallback = '',
+): string {
+  const value = readNativeValue(allowRead, read)
+  return typeof value === 'string' ? value : fallback
+}
+
+function readNativeNumber(
+  allowRead: boolean,
+  read: () => unknown,
+  fallback: number,
+): number {
+  const value = readNativeValue(allowRead, read)
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
+}
+
+function readNativeBoolean(
+  allowRead: boolean,
+  read: () => unknown,
+  fallback: boolean,
+): boolean {
+  const value = readNativeValue(allowRead, read)
+  return typeof value === 'boolean' ? value : fallback
 }
 
 export type BrowserTab = {
@@ -455,6 +563,12 @@ export type BrowserTab = {
   canGoForward: boolean
   devToolsOpened: boolean
   favicons: string[]
+  topEdgeColor?: string | null
+}
+
+type SyncTabsOptions = {
+  syncNativeHighlight?: boolean
+  reason?: string
 }
 
 export type RestoredTabSnapshotEntry = {
@@ -574,6 +688,40 @@ function createInitialBrowserState(initialUrl: string): BrowserState {
     currentUrl: initialUrl,
     title: 'New Tab',
     tabs: [],
+  }
+}
+
+function restoredObservedStateForTab(
+  tab: PersistedTabEntry,
+  webContentsId: number,
+  active: boolean,
+): WebContentsObservedState {
+  const activeHistoryIndex = tab.navigationHistory?.activeIndex
+  const historyLength = tab.navigationHistory?.entries.length ?? 0
+  return {
+    url: tab.url,
+    title: tab.title ?? '',
+    loading: false,
+    loadProgress: 1,
+    canGoBack: typeof activeHistoryIndex === 'number' && activeHistoryIndex > 0,
+    canGoForward:
+      typeof activeHistoryIndex === 'number' &&
+      activeHistoryIndex >= 0 &&
+      activeHistoryIndex < historyLength - 1,
+    devToolsOpened: false,
+    browserTabId: webContentsId,
+    browserWindowId: -1,
+    openerTabId: -1,
+    pinned: tab.pinned === true,
+    highlighted: active,
+    groupId: -1,
+    frozen: tab.frozen === true,
+    discarded: tab.discarded === true,
+    needsAttention: false,
+    autoDiscardable: tab.autoDiscardable !== false,
+    audible: false,
+    muted: tab.muted === true,
+    mediaCapture: EMPTY_BROWSER_TAB_MEDIA_CAPTURE_STATE,
   }
 }
 
@@ -749,20 +897,24 @@ function navigationHistorySnapshotForWebContents(
 function getWebContentsFavicons(
   webContents: WebContentsHandle,
   observedState: WebContentsObservedState | undefined,
+  observedUrl: string,
   faviconStatus?: BrowserTabFaviconStatus | null,
   faviconBadgeColor?: string | null,
+  allowNativeFallback = true,
 ): string[] {
   const typed = webContents as BrowserWebContentsHandle
+  const nativeFavicons = readNativeValue(allowNativeFallback, () => typed.favicons)
+  const nativeFavicon = readNativeValue(allowNativeFallback, () => typed.favicon)
   const favicons = getBrowserTabFaviconsForUrl(
-    webContents.url,
-    observedState?.favicons ?? typed.favicons,
-    observedState?.favicon ?? typed.favicon,
+    observedUrl,
+    observedState?.favicons ?? nativeFavicons,
+    observedState?.favicon ?? nativeFavicon,
     faviconStatus,
     faviconBadgeColor,
   )
   if (favicons.length > 0) return favicons
 
-  const extensionId = extensionIdFromChromeExtensionUrl(webContents.url)
+  const extensionId = extensionIdFromChromeExtensionUrl(observedUrl)
   const extensionIconUrl = extensionId
     ? window.__browserShellExtensionActionIconUrls?.get(extensionId)
     : undefined
@@ -775,69 +927,87 @@ function tabFromWebContents(
   observedState: WebContentsObservedState | undefined,
   fallbackPinned: boolean,
   displayMetadata?: BrowserTabDisplayMetadata,
+  options: { allowNativeFallback?: boolean } = {},
 ): BrowserTab {
   const typed = webContents as BrowserWebContentsHandle
   const displayTitle = displayMetadata?.displayTitle?.trim() || null
+  const active = webContents.id === activeTabId
+  const allowNativeRead = active && options.allowNativeFallback !== false
   const browserTabId =
     typeof observedState?.browserTabId === 'number'
       ? observedState.browserTabId
-      : browserTabIdForHandle(webContents) ?? -1
+      : allowNativeRead
+        ? browserTabIdForHandle(webContents) ?? webContents.id
+        : webContents.id
   const browserWindowId =
     typeof observedState?.browserWindowId === 'number'
       ? observedState.browserWindowId
-      : typeof typed.browserWindowId === 'number'
-        ? typed.browserWindowId
-        : -1
+      : readNativeNumber(allowNativeRead, () => typed.browserWindowId, -1)
   const openerTabId =
     typeof observedState?.openerTabId === 'number'
       ? observedState.openerTabId
-      : typeof typed.openerTabId === 'number'
-        ? typed.openerTabId
-        : -1
-  const active = webContents.id === activeTabId
+      : readNativeNumber(allowNativeRead, () => typed.openerTabId, -1)
   const pinned =
     typeof observedState?.pinned === 'boolean'
       ? observedState.pinned
-      : fallbackPinned || typed.pinned === true
+      : readNativeBoolean(allowNativeRead, () => typed.pinned, fallbackPinned)
   const highlighted =
     typeof observedState?.highlighted === 'boolean'
       ? observedState.highlighted
-      : typeof typed.highlighted === 'boolean'
-        ? typed.highlighted
-        : active
+      : readNativeBoolean(allowNativeRead, () => typed.highlighted, active)
   const groupId =
     typeof observedState?.groupId === 'number'
       ? observedState.groupId
-      : typeof typed.groupId === 'number'
-        ? typed.groupId
-        : -1
+      : readNativeNumber(allowNativeRead, () => typed.groupId, -1)
   const frozen =
     typeof observedState?.frozen === 'boolean'
       ? observedState.frozen
-      : Boolean(typed.frozen)
+      : readNativeBoolean(allowNativeRead, () => typed.frozen, false)
   const discarded =
     typeof observedState?.discarded === 'boolean'
       ? observedState.discarded
-      : Boolean(typed.discarded)
+      : readNativeBoolean(allowNativeRead, () => typed.discarded, false)
   const needsAttention =
     typeof observedState?.needsAttention === 'boolean'
       ? observedState.needsAttention
-      : Boolean(typed.needsAttention)
+      : readNativeBoolean(allowNativeRead, () => typed.needsAttention, false)
   const autoDiscardable =
     typeof observedState?.autoDiscardable === 'boolean'
       ? observedState.autoDiscardable
-      : typed.autoDiscardable !== false
+      : readNativeBoolean(allowNativeRead, () => typed.autoDiscardable, true)
   const audible =
     typeof observedState?.audible === 'boolean'
       ? observedState.audible
-      : Boolean(typed.audible)
+      : readNativeBoolean(allowNativeRead, () => typed.audible, false)
   const muted =
     typeof observedState?.muted === 'boolean'
       ? observedState.muted
-      : Boolean(typed.muted)
+      : readNativeBoolean(allowNativeRead, () => typed.muted, false)
   const mediaCapture = normalizeBrowserTabMediaCaptureState(
-    observedState?.mediaCapture ?? typed.mediaCapture,
+    observedState?.mediaCapture ?? readNativeValue(allowNativeRead, () => typed.mediaCapture),
   )
+  const topEdgeColor =
+    observedState?.topEdgeColor !== undefined
+      ? observedState.topEdgeColor
+      : readNativeString(allowNativeRead, () => typed.topEdgeColor, '') || null
+  const url = observedState?.url ?? readNativeString(allowNativeRead, () => webContents.url)
+  const title = observedState?.title ?? readNativeString(allowNativeRead, () => webContents.title)
+  const loading = observedState?.loading ?? readNativeBoolean(allowNativeRead, () => webContents.loading, false)
+  const loadProgress =
+    typeof observedState?.loadProgress === 'number'
+      ? Number(observedState.loadProgress)
+      : readNativeNumber(allowNativeRead, () => typed.loadProgress, loading ? 0.1 : 1)
+  const favicons = getWebContentsFavicons(
+    webContents,
+    observedState,
+    url,
+    displayMetadata?.faviconStatus,
+    displayMetadata?.faviconBadgeColor,
+    allowNativeRead,
+  )
+  for (const favicon of favicons) {
+    registerFaviconSourceForWebContents(favicon, webContents)
+  }
   return {
     tabId: webContents.id,
     openerTabId,
@@ -845,15 +1015,15 @@ function tabFromWebContents(
     browserTabId,
     browserOpenerTabId: openerTabId,
     browserWindowId,
-    url: toUserFacingInternalPageUrl(webContents.url || ''),
-    title: webContents.title || '',
+    url: toUserFacingInternalPageUrl(url),
+    title,
     ...(displayTitle
       ? {
           displayTitle,
           displayTitleSource: displayMetadata?.displayTitleSource ?? null,
         }
       : {}),
-    navigationHistory: navigationHistorySnapshotForWebContents(webContents),
+    navigationHistory: allowNativeRead ? navigationHistorySnapshotForWebContents(webContents) : undefined,
     active,
     pinned,
     highlighted,
@@ -865,22 +1035,13 @@ function tabFromWebContents(
     audible,
     muted,
     mediaCapture,
-    loading: Boolean(webContents.loading),
-    loadProgress:
-      typeof typed.loadProgress === 'number'
-        ? Number(typed.loadProgress)
-        : webContents.loading
-          ? 0.1
-          : 1,
-    canGoBack: Boolean(webContents.canGoBack),
-    canGoForward: Boolean(webContents.canGoForward),
-    devToolsOpened: Boolean(typed.devToolsOpened),
-    favicons: getWebContentsFavicons(
-      webContents,
-      observedState,
-      displayMetadata?.faviconStatus,
-      displayMetadata?.faviconBadgeColor,
-    ),
+    loading: Boolean(loading),
+    loadProgress,
+    canGoBack: Boolean(observedState?.canGoBack ?? readNativeBoolean(allowNativeRead, () => webContents.canGoBack, false)),
+    canGoForward: Boolean(observedState?.canGoForward ?? readNativeBoolean(allowNativeRead, () => webContents.canGoForward, false)),
+    devToolsOpened: Boolean(observedState?.devToolsOpened ?? readNativeBoolean(allowNativeRead, () => typed.devToolsOpened, false)),
+    favicons,
+    topEdgeColor,
   }
 }
 
@@ -1081,6 +1242,8 @@ export function useContentViewRuntime(options: {
   const hostedPrintPreviewIdsRef = React.useRef<Set<number>>(new Set())
   const [managerVersion] = React.useState(0)
   const [activeTabId, setActiveTabId] = React.useState<number | null>(null)
+  const activeTabIdRef = React.useRef<number | null>(null)
+  activeTabIdRef.current = activeTabId
   const [tabSlots, setTabSlots] = React.useState<TabSlotsState>(EMPTY_TAB_SLOTS)
   const [tabGroups, setTabGroups] = React.useState<TabGroup[]>([])
   const [pinnedTabIds, setPinnedTabIds] = React.useState<number[]>([])
@@ -1090,6 +1253,10 @@ export function useContentViewRuntime(options: {
   const [browser, setBrowser] = React.useState<BrowserState>(() => createInitialBrowserState(initialUrl))
   const tabDisplayMetadataRef = React.useRef<Record<number, BrowserTabDisplayMetadata>>({})
   const [tabDisplayMetadataVersion, setTabDisplayMetadataVersion] = React.useState(0)
+  const previousManagerSnapshotRef = React.useRef<TabManagerSnapshot | null>(null)
+  const backgroundManagerSnapshotSyncTimerRef = React.useRef<ReturnType<typeof window.setTimeout> | null>(null)
+  const nativeHighlightSyncTimerRef = React.useRef<ReturnType<typeof window.setTimeout> | null>(null)
+  const activeSwitchSyncQuietUntilMsRef = React.useRef(0)
 
   const managerConfig = {
     allowChromeHistory,
@@ -1133,30 +1300,68 @@ export function useContentViewRuntime(options: {
     [getActiveWebContents, getWebContentsById],
   )
 
+  const runNativeHighlightSync = React.useCallback((reason: string) => {
+    const handles = manager.list()
+    const currentActiveId = activeTabIdRef.current
+    benchmarkTime(
+      'nativeHighlight.idleSync',
+      () => syncNativeHighlightedTab(handles, currentActiveId, (handle) => manager.observedState(handle)),
+      { activeTabId: currentActiveId, tabCount: handles.length, reason },
+    )
+  }, [manager])
+
+  const schedulePostInteractionNativeHighlightSync = React.useCallback((reason: string) => {
+    if (nativeHighlightSyncTimerRef.current !== null) {
+      window.clearTimeout(nativeHighlightSyncTimerRef.current)
+    }
+    nativeHighlightSyncTimerRef.current = window.setTimeout(() => {
+      nativeHighlightSyncTimerRef.current = null
+      runNativeHighlightSync(reason)
+    }, ACTIVE_SWITCH_NATIVE_HIGHLIGHT_QUIET_MS)
+  }, [runNativeHighlightSync])
+
   const syncTabs = React.useCallback(
     (
       overrides: Partial<Pick<BrowserTab, 'loading' | 'canGoBack' | 'canGoForward'>> = {},
       activeTabIdOverride?: number | null,
+      syncOptions: SyncTabsOptions = {},
     ) => {
+      const syncStartedAtMs = window.performance.now()
       const handles = manager.list()
-      const requestedActiveId = activeTabIdOverride !== undefined ? activeTabIdOverride : activeTabId
+      const previousActiveTabId = activeTabIdRef.current
+      const requestedActiveId =
+        activeTabIdOverride !== undefined ? activeTabIdOverride : previousActiveTabId
       const currentActiveId =
         requestedActiveId !== null && handles.some((wc) => wc.id === requestedActiveId)
           ? requestedActiveId
           : handles[0]?.id ?? null
-      if (currentActiveId !== activeTabId) {
+      if (currentActiveId !== previousActiveTabId) {
         setActiveTabId(currentActiveId)
+        schedulePostInteractionNativeHighlightSync('sync-tabs-active-change-native-highlight-idle')
       }
-      syncNativeHighlightedTab(handles, currentActiveId, (handle) => manager.observedState(handle))
+      if (syncOptions.syncNativeHighlight === true) {
+        runNativeHighlightSync(syncOptions.reason ?? 'syncTabs')
+      } else {
+        recordBenchmarkEvent('syncTabs.syncNativeHighlightedTab.skipped', {
+          activeTabId: currentActiveId,
+          tabCount: handles.length,
+          reason: syncOptions.reason ?? 'unspecified',
+        })
+      }
 
-      const orderedTabs = handles.map((wc) =>
-        tabFromWebContents(
-          wc,
-          currentActiveId,
-          manager.observedState(wc),
-          pinnedTabIdSetRef.current.has(wc.id),
-          tabDisplayMetadataRef.current[wc.id],
+      const orderedTabs = benchmarkTime(
+        'syncTabs.deriveOrderedTabs',
+        () => handles.map((wc) =>
+          tabFromWebContents(
+            wc,
+            currentActiveId,
+            manager.observedState(wc),
+            pinnedTabIdSetRef.current.has(wc.id),
+            tabDisplayMetadataRef.current[wc.id],
+            { allowNativeFallback: false },
+          ),
         ),
+        { activeTabId: currentActiveId, tabCount: handles.length },
       )
       const forkPinnedTabIds = orderedTabs
         .filter((tab) => tab.pinned)
@@ -1169,54 +1374,78 @@ export function useContentViewRuntime(options: {
         pinnedTabIdSetRef.current = new Set(forkPinnedTabIds)
         setPinnedTabIds(forkPinnedTabIds)
       }
-      const activeWebContents = currentActiveId === null
-        ? null
-        : handles.find((wc) => wc.id === currentActiveId) ?? null
-
       setTabSlots((prev) =>
-        tabSlotsFromTabIds(
-          orderedTabs.map((tab) => tab.tabId),
-          currentActiveId,
-          prev,
+        benchmarkTime(
+          'syncTabs.setTabSlots.reducer',
+          () => tabSlotsFromTabIds(
+            orderedTabs.map((tab) => tab.tabId),
+            currentActiveId,
+            prev,
+          ),
+          { activeTabId: currentActiveId, tabCount: orderedTabs.length },
         ),
       )
 
       setBrowser((prev) => {
-        const activeTab = orderedTabs.find((tab) => tab.active) ?? null
-        const next = {
-          ...prev,
-          ready: handles.length > 0,
-          loading: Boolean(activeTab ? (overrides.loading ?? activeTab.loading) : false),
-          loadProgress:
-            typeof (activeWebContents as BrowserWebContentsHandle | null)?.loadProgress === 'number'
-              ? Number((activeWebContents as BrowserWebContentsHandle).loadProgress)
-              : activeTab?.loading
-                ? 0.1
-                : 1,
-          canGoBack: Boolean(activeTab ? (overrides.canGoBack ?? activeTab.canGoBack) : false),
-          canGoForward: Boolean(activeTab ? (overrides.canGoForward ?? activeTab.canGoForward) : false),
-          devToolsOpened: Boolean((activeWebContents as BrowserWebContentsHandle | null)?.devToolsOpened),
-          tabs: orderedTabs,
-          currentUrl: activeTab?.url || prev.currentUrl,
-          title: activeTab?.title || prev.title,
-        }
-        return browserStatesEqual(prev, next) ? prev : next
+        return benchmarkTime(
+          'syncTabs.setBrowser.reducer',
+          () => {
+            const activeTab = orderedTabs.find((tab) => tab.active) ?? null
+            const next = {
+              ...prev,
+              ready: handles.length > 0,
+              loading: Boolean(activeTab ? (overrides.loading ?? activeTab.loading) : false),
+              loadProgress: activeTab?.loadProgress ?? 1,
+              canGoBack: Boolean(activeTab ? (overrides.canGoBack ?? activeTab.canGoBack) : false),
+              canGoForward: Boolean(activeTab ? (overrides.canGoForward ?? activeTab.canGoForward) : false),
+              devToolsOpened: Boolean(activeTab?.devToolsOpened),
+              tabs: orderedTabs,
+              currentUrl: activeTab?.url || prev.currentUrl,
+              title: activeTab?.title || prev.title,
+            }
+            return browserStatesEqual(prev, next) ? prev : next
+          },
+          { activeTabId: currentActiveId, tabCount: orderedTabs.length },
+        )
       })
 
-      const liveTabIds = new Set(orderedTabs.map((tab) => tab.tabId))
-      const staleMetadataTabIds = Object.keys(tabDisplayMetadataRef.current)
-        .map(Number)
-        .filter((tabId) => !liveTabIds.has(tabId))
-      if (staleMetadataTabIds.length > 0) {
-        const nextMetadata = { ...tabDisplayMetadataRef.current }
-        for (const tabId of staleMetadataTabIds) delete nextMetadata[tabId]
-        tabDisplayMetadataRef.current = nextMetadata
-      }
-      pruneTabThumbnails(liveTabIds)
-      pruneTabPreviewSources(liveTabIds)
+      benchmarkTime(
+        'syncTabs.pruneCaches',
+        () => {
+          const liveTabIds = new Set(orderedTabs.map((tab) => tab.tabId))
+          const staleMetadataTabIds = Object.keys(tabDisplayMetadataRef.current)
+            .map(Number)
+            .filter((tabId) => !liveTabIds.has(tabId))
+          if (staleMetadataTabIds.length > 0) {
+            const nextMetadata = { ...tabDisplayMetadataRef.current }
+            for (const tabId of staleMetadataTabIds) delete nextMetadata[tabId]
+            tabDisplayMetadataRef.current = nextMetadata
+          }
+          pruneTabThumbnails(liveTabIds)
+          pruneTabPreviewSources(liveTabIds)
+        },
+        { activeTabId: currentActiveId, tabCount: orderedTabs.length },
+      )
+      recordBenchmarkDuration(
+        'syncTabs.total',
+        syncStartedAtMs,
+        { activeTabId: currentActiveId, tabCount: orderedTabs.length },
+      )
     },
-    [activeTabId, manager],
+    [manager, runNativeHighlightSync, schedulePostInteractionNativeHighlightSync],
   )
+  const syncTabsRef = React.useRef(syncTabs)
+  syncTabsRef.current = syncTabs
+
+  const scheduleDeferredSyncTabs = React.useCallback((delayMs: number, syncOptions: SyncTabsOptions) => {
+    if (backgroundManagerSnapshotSyncTimerRef.current !== null) {
+      window.clearTimeout(backgroundManagerSnapshotSyncTimerRef.current)
+    }
+    backgroundManagerSnapshotSyncTimerRef.current = window.setTimeout(() => {
+      backgroundManagerSnapshotSyncTimerRef.current = null
+      syncTabsRef.current({}, undefined, syncOptions)
+    }, delayMs)
+  }, [])
 
   const hostPrintPreviewSurface = React.useCallback(
     async (
@@ -1329,8 +1558,21 @@ export function useContentViewRuntime(options: {
   }, [])
 
   React.useEffect(() => {
-    syncTabs()
-  }, [syncTabs, tabDisplayMetadataVersion])
+    syncTabsRef.current()
+  }, [tabDisplayMetadataVersion])
+
+  const reorderManagerToTabIds = React.useCallback(
+    (orderedTabIds: readonly number[]) => {
+      const handleById = new Map(manager.list().map((handle) => [handle.id, handle]))
+      const orderedHandles: WebContentsHandle[] = []
+      for (const tabId of orderedTabIds) {
+        const handle = handleById.get(tabId)
+        if (handle) orderedHandles.push(handle)
+      }
+      manager.reorder(orderedHandles)
+    },
+    [manager],
+  )
 
   const reorderTab = React.useCallback(
     (tabId: number, newIndex: number) => {
@@ -1342,16 +1584,13 @@ export function useContentViewRuntime(options: {
         const nextSlots = moveSlotContainingTab(tabSlots, tabId, newIndex)
         setTabSlots(nextSlots)
         const orderedSlotTabs = nextSlots.slots.flatMap((candidate) => visibleTabIds(candidate.root))
-        orderedSlotTabs.forEach((orderedTabId, index) => {
-          const orderedWc = manager.list().find((candidate) => candidate.id === orderedTabId)
-          if (orderedWc) manager.move(orderedWc, index)
-        })
+        reorderManagerToTabIds(orderedSlotTabs)
       } else {
         manager.move(wc, newIndex)
       }
       syncTabs()
     },
-    [manager, syncTabs, tabSlots],
+    [manager, reorderManagerToTabIds, syncTabs, tabSlots],
   )
 
   const reorderTabBlock = React.useCallback(
@@ -1365,16 +1604,13 @@ export function useContentViewRuntime(options: {
 
       const nextOrder = moveTabIdBlockInOrder(liveTabIds, blockTabIds, newIndex)
 
-      nextOrder.forEach((tabId, index) => {
-        const wc = manager.list().find((candidate) => candidate.id === tabId)
-        if (wc) manager.move(wc, index)
-      })
+      reorderManagerToTabIds(nextOrder)
 
       setTabSlots((prev) => orderTabSlotsByTabIds(prev, nextOrder))
       setTabGroups((prev) => pruneTabGroups(prev, nextOrder))
       syncTabs()
     },
-    [manager, syncTabs],
+    [manager, reorderManagerToTabIds, syncTabs],
   )
 
   const reorderTabGroup = React.useCallback(
@@ -1415,10 +1651,7 @@ export function useContentViewRuntime(options: {
 
       const nextOrder = moveTabIdBlockInOrder(liveTabIds, blockTabIds, newIndex)
 
-      nextOrder.forEach((tabId, index) => {
-        const wc = manager.list().find((candidate) => candidate.id === tabId)
-        if (wc) manager.move(wc, index)
-      })
+      reorderManagerToTabIds(nextOrder)
 
       try {
         const targetGroupRecord = targetGroup
@@ -1444,13 +1677,45 @@ export function useContentViewRuntime(options: {
       })
       syncTabs()
     },
-    [manager, syncTabs, tabGroups],
+    [manager, reorderManagerToTabIds, syncTabs, tabGroups],
   )
 
   const captureActiveTab = React.useCallback(async () => {
     if (!activeTabId) return null
     return captureActiveTabThumbnail(activeContentViewRegistry.getActive(), activeTabId)
   }, [activeContentViewRegistry, activeTabId])
+
+  React.useEffect(() => {
+    if (!enabled || browser.tabs.length <= 1) return
+
+    let cancelled = false
+    const timeoutId = window.setTimeout(() => {
+      void (async () => {
+        let warmed = 0
+        for (const tab of browser.tabs) {
+          if (cancelled || warmed >= TAB_PREVIEW_WARM_MAX_TABS) break
+          if (tab.tabId === activeTabId) continue
+          const cachedPreview = getCachedTabPreviewSource(tab.tabId)
+          if (cachedPreview?.previewDataUri || cachedPreview?.thumbnailDataUri) continue
+          const wc = getWebContentsById(tab.tabId)
+          if (!wc || wc.isDestroyed) continue
+          warmed += 1
+          recordBenchmarkEvent('tabPreviewWarm.start', { tabId: tab.tabId })
+          void ensureTabPreviewSource(wc, tab).then((preview) => {
+            recordBenchmarkEvent(preview ? 'tabPreviewWarm.ready' : 'tabPreviewWarm.miss', {
+              tabId: tab.tabId,
+            })
+          })
+          await wait(TAB_PREVIEW_WARM_BETWEEN_TABS_MS)
+        }
+      })()
+    }, TAB_PREVIEW_WARM_START_DELAY_MS)
+
+    return () => {
+      cancelled = true
+      window.clearTimeout(timeoutId)
+    }
+  }, [activeTabId, browser.tabs, enabled, getWebContentsById])
 
   const updateWebContentsObservedState = React.useCallback(
     (tabId: number, state: WebContentsObservedState) => {
@@ -1486,8 +1751,58 @@ export function useContentViewRuntime(options: {
   }, [enabled, webContentsReady])
 
   React.useEffect(() => {
-    syncTabs()
-  }, [managerSnapshot, syncTabs])
+    const previousSnapshot = previousManagerSnapshotRef.current
+    previousManagerSnapshotRef.current = managerSnapshot
+    const syncImmediately = shouldSyncManagerSnapshotImmediately(
+      previousSnapshot,
+      managerSnapshot,
+      activeTabId,
+    )
+    const structuralSyncChange = managerSnapshotHasStructuralSyncChange(
+      previousSnapshot,
+      managerSnapshot,
+      activeTabId,
+    )
+    const nowMs = window.performance.now()
+    const insideActiveSwitchQuietWindow =
+      syncImmediately &&
+      !structuralSyncChange &&
+      nowMs < activeSwitchSyncQuietUntilMsRef.current
+
+    if (!syncImmediately || insideActiveSwitchQuietWindow) {
+      const delayMs = insideActiveSwitchQuietWindow
+        ? Math.max(BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS, activeSwitchSyncQuietUntilMsRef.current - nowMs)
+        : BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS
+      scheduleDeferredSyncTabs(delayMs, {
+        reason: insideActiveSwitchQuietWindow ? 'active-switch-quiet-window' : 'background-manager-snapshot',
+        syncNativeHighlight: false,
+      })
+      return undefined
+    }
+
+    if (backgroundManagerSnapshotSyncTimerRef.current !== null) {
+      window.clearTimeout(backgroundManagerSnapshotSyncTimerRef.current)
+      backgroundManagerSnapshotSyncTimerRef.current = null
+    }
+
+    const frameId = window.requestAnimationFrame(() => {
+      syncTabsRef.current()
+    })
+    return () => window.cancelAnimationFrame(frameId)
+  }, [activeTabId, managerSnapshot, scheduleDeferredSyncTabs])
+
+  React.useEffect(() => {
+    return () => {
+      if (backgroundManagerSnapshotSyncTimerRef.current !== null) {
+        window.clearTimeout(backgroundManagerSnapshotSyncTimerRef.current)
+        backgroundManagerSnapshotSyncTimerRef.current = null
+      }
+      if (nativeHighlightSyncTimerRef.current !== null) {
+        window.clearTimeout(nativeHighlightSyncTimerRef.current)
+        nativeHighlightSyncTimerRef.current = null
+      }
+    }
+  }, [])
 
   React.useEffect(() => {
     manager.setPopupOpenHandler(({ source, webContents, disposition }) => {
@@ -1603,11 +1918,20 @@ export function useContentViewRuntime(options: {
     const nativeWindowHandles = getCurrentWindowWebContentsHandles()
     if (nativeWindowHandles && nativeWindowHandles.length > 0) {
       didAttemptRestoreRef.current = true
-      for (const handle of nativeWindowHandles) {
-        manager.adopt(handle)
-      }
-      manager.reorderLocal(nativeWindowHandles)
       const explicitSnapshot = parsePersistedSnapshotValue(restoreSnapshot)
+      const explicitActiveIndex = explicitSnapshot?.activeTabIndex ?? 0
+      manager.batch(() => {
+        for (const [index, handle] of nativeWindowHandles.entries()) {
+          const tab = explicitSnapshot?.tabs[index]
+          manager.adopt(handle, {
+            initialObservedState: tab
+              ? restoredObservedStateForTab(tab, handle.id, index === explicitActiveIndex)
+              : undefined,
+            seedFromNative: !tab,
+          })
+        }
+        manager.reorderLocal(nativeWindowHandles)
+      })
       const restoredIds = nativeWindowHandles.map((handle) => handle.id)
       if (explicitSnapshot?.tabs.length) {
         onRestoredTabSnapshotEntries?.(restoredIds.map((tabId, index) => {
@@ -1642,7 +1966,7 @@ export function useContentViewRuntime(options: {
           const nativeGroups = getNativeTabGroups(nativeWindowHandles[0])
           const nativeSnapshots = nativeWindowHandles.map((handle) => ({
             tabId: handle.id,
-            groupId: (handle as BrowserWebContentsHandle).groupId ?? -1,
+            groupId: manager.observedState(handle)?.groupId ?? (handle as BrowserWebContentsHandle).groupId ?? -1,
           }))
           const nativeNext = nativeGroups.length > 0
             ? buildTabGroupsFromNativeSnapshots(nativeSnapshots, nativeGroups, prev)
@@ -1686,10 +2010,22 @@ export function useContentViewRuntime(options: {
               maxTabs: snapshot.tabs.length,
             })
             if (restored.handles.length > 0) {
-              for (const handle of restored.handles) {
-                manager.adopt(handle)
-              }
-              manager.reorderLocal(restored.handles)
+              manager.batch(() => {
+                for (const [index, handle] of restored.handles.entries()) {
+                  const tab = snapshot.tabs[index]
+                  manager.adopt(handle, {
+                    initialObservedState: tab
+                      ? restoredObservedStateForTab(
+                          tab,
+                          handle.id,
+                          index === (restored.activeIndex ?? activeIndex),
+                        )
+                      : undefined,
+                    seedFromNative: false,
+                  })
+                }
+                manager.reorderLocal(restored.handles)
+              })
               if (restored.errors.length > 0) {
                 console.warn('[browser-shell] native window session restore completed with warnings', restored.errors)
               }
@@ -1741,22 +2077,29 @@ export function useContentViewRuntime(options: {
         }
 
         const restoredIds: number[] = []
-        for (const tab of snapshot.tabs) {
-          const wc = manager.open(resolveInternalPageAlias(tab.url))
-          restoredIds.push(wc.id)
-          if (tab.pinned) {
-            const typed = wc as BrowserWebContentsHandle
-            if (typeof typed.setPinned === 'function') {
-              try {
-                typed.setPinned(true)
-                manager.updateObservedState(wc, { pinned: true })
-              } catch {
-                // The renderer-side pinned list below remains the source of truth
-                // on older Electron builds without direct contentview pinning.
+        manager.batch(() => {
+          for (const [index, tab] of snapshot.tabs.entries()) {
+            const active = index === activeIndex
+            const wc = manager.open(resolveInternalPageAlias(tab.url), {
+              initialObservedState: restoredObservedStateForTab(tab, -1, active),
+              seedFromNative: false,
+            })
+            manager.updateObservedState(wc, restoredObservedStateForTab(tab, wc.id, active))
+            restoredIds.push(wc.id)
+            if (tab.pinned) {
+              const typed = wc as BrowserWebContentsHandle
+              if (typeof typed.setPinned === 'function') {
+                try {
+                  typed.setPinned(true)
+                  manager.updateObservedState(wc, { pinned: true })
+                } catch {
+                  // The renderer-side pinned list below remains the source of truth
+                  // on older Electron builds without direct contentview pinning.
+                }
               }
             }
           }
-        }
+        })
         onRestoredTabSnapshotEntries?.(restoredIds.map((tabId, index) => {
           const chat = snapshot.tabs[index]?.chat
           return chat ? { tabId, chat } : { tabId }
@@ -1851,7 +2194,11 @@ export function useContentViewRuntime(options: {
    * its own; we don't need to push the element through a setter.
    */
   React.useEffect(() => {
-    activeContentViewRegistry.setActiveCellId(tabSlots.focusedCellId)
+    benchmarkTime(
+      'activeContentViewRegistry.setActiveCellId',
+      () => activeContentViewRegistry.setActiveCellId(tabSlots.focusedCellId),
+      { focusedCellId: tabSlots.focusedCellId },
+    )
   }, [activeContentViewRegistry, tabSlots.focusedCellId])
 
   /**
@@ -1862,13 +2209,19 @@ export function useContentViewRuntime(options: {
    */
   React.useEffect(() => {
     const handle = (node: ContentViewElement | null) => {
-      clearActiveContentViewCommandListeners()
-      if (!node) return
-      const activeWebContents = getActiveWebContents()
-      if (!activeWebContents) return
-      activeContentViewCommandCleanupRef.current = bindNewtabCommandListeners(
-        node,
-        buildNewtabCommands(activeWebContents),
+      benchmarkTime(
+        'activeContentViewRegistry.listener',
+        () => {
+          clearActiveContentViewCommandListeners()
+          if (!node) return
+          const activeWebContents = getActiveWebContents()
+          if (!activeWebContents) return
+          activeContentViewCommandCleanupRef.current = bindNewtabCommandListeners(
+            node,
+            buildNewtabCommands(activeWebContents),
+          )
+        },
+        { hasNode: Boolean(node) },
       )
     }
     handle(activeContentViewRegistry.getActive())
@@ -1916,13 +2269,40 @@ export function useContentViewRuntime(options: {
         Math.min(manager.list().length, pending.insertionIndex ?? manager.list().length),
       )
       const adoptedTabIds: number[] = []
-      for (const tab of pendingGroup.tabs) {
-        const wc = manager.open(tab.url || initialUrl)
-        adoptedTabIds.push(wc.id)
-      }
-      adoptedTabIds.forEach((tabId, index) => {
-        const wc = manager.list().find((candidate) => candidate.id === tabId)
-        if (wc) manager.move(wc, targetIndex + index)
+      manager.batch(() => {
+        for (const tab of pendingGroup.tabs) {
+          const wc = manager.open(tab.url || initialUrl, {
+            initialObservedState: {
+              url: tab.url || initialUrl,
+              title: tab.title ?? '',
+              loading: false,
+              loadProgress: 1,
+              canGoBack: false,
+              canGoForward: false,
+              devToolsOpened: false,
+              browserTabId: -1,
+              browserWindowId: -1,
+              openerTabId: -1,
+              pinned: false,
+              highlighted: false,
+              groupId: -1,
+              frozen: false,
+              discarded: false,
+              needsAttention: false,
+              autoDiscardable: true,
+              audible: false,
+              muted: false,
+              mediaCapture: EMPTY_BROWSER_TAB_MEDIA_CAPTURE_STATE,
+            },
+            seedFromNative: false,
+          })
+          manager.updateObservedState(wc, { browserTabId: wc.id })
+          adoptedTabIds.push(wc.id)
+        }
+        adoptedTabIds.forEach((tabId, index) => {
+          const wc = manager.list().find((candidate) => candidate.id === tabId)
+          if (wc) manager.move(wc, targetIndex + index)
+        })
       })
 
       let nextGroupId = tabGroups.some((group) => group.id === pendingGroup.id)
@@ -2021,14 +2401,16 @@ export function useContentViewRuntime(options: {
     })
   }, [consumePendingTearOutAdoption, enabled, webContentsReady])
 
-  const reconcileNativeWindowHandles = React.useCallback(() => {
+  const reconcileNativeWindowHandles = React.useCallback((webContentsIds?: readonly number[]) => {
     if (!enabled || !webContentsReady) return
-    const nativeHandles = getCurrentWindowWebContentsHandles()
+    const beforeHandles = [...manager.list()]
+    const nativeHandles = webContentsIds
+      ? getCurrentWindowWebContentsHandlesById(webContentsIds, beforeHandles) ?? getCurrentWindowWebContentsHandles(beforeHandles)
+      : getCurrentWindowWebContentsHandles(beforeHandles)
     if (!nativeHandles) return
     if (nativeHandles.length === 0 && manager.size() === 0) return
 
     const nativeIds = new Set(nativeHandles.map((handle) => handle.id))
-    const beforeHandles = [...manager.list()]
     let changed = false
 
     for (const handle of beforeHandles) {
@@ -2059,7 +2441,7 @@ export function useContentViewRuntime(options: {
     const reconciledHandles = manager.list()
     const reconciledIds = reconciledHandles.map((handle) => handle.id)
     const highlightedId =
-      reconciledHandles.find((handle) => (handle as BrowserWebContentsHandle).highlighted)?.id ?? null
+      reconciledHandles.find((handle) => manager.observedState(handle)?.highlighted === true)?.id ?? null
     let nextActiveId = reconciledIds[0] ?? null
     if (activeTabId !== null && nativeIds.has(activeTabId)) {
       nextActiveId = activeTabId
@@ -2076,7 +2458,7 @@ export function useContentViewRuntime(options: {
       const nativeGroups = getNativeTabGroups(reconciledHandles[0] ?? null)
       const nativeSnapshots = reconciledHandles.map((handle) => ({
         tabId: handle.id,
-        groupId: (handle as BrowserWebContentsHandle).groupId ?? -1,
+        groupId: manager.observedState(handle)?.groupId ?? -1,
       }))
       const nativeNext = nativeGroups.length > 0
         ? buildTabGroupsFromNativeSnapshots(nativeSnapshots, nativeGroups, prev)
@@ -2113,14 +2495,24 @@ export function useContentViewRuntime(options: {
       return
     }
 
-    const reconcile = () => {
-      reconcileNativeWindowHandles()
+    let frameId: number | null = null
+    let pendingWebContentsIds: readonly number[] | null = null
+    const reconcile = (webContentsIds?: readonly number[] | Event) => {
+      pendingWebContentsIds = Array.isArray(webContentsIds) ? webContentsIds : null
+      if (frameId !== null) return
+      frameId = window.requestAnimationFrame(() => {
+        frameId = null
+        const ids = pendingWebContentsIds
+        pendingWebContentsIds = null
+        reconcileNativeWindowHandles(ids ?? undefined)
+      })
     }
     const idleTimer = window.setTimeout(reconcile, 0)
     if (typeof window.webContents?.onCurrentWindowChanged === 'function') {
       const unsubscribe = window.webContents.onCurrentWindowChanged(reconcile)
       return () => {
         window.clearTimeout(idleTimer)
+        if (frameId !== null) window.cancelAnimationFrame(frameId)
         unsubscribe()
       }
     }
@@ -2131,6 +2523,7 @@ export function useContentViewRuntime(options: {
     return () => {
       window.clearInterval(timer)
       window.clearTimeout(idleTimer)
+      if (frameId !== null) window.cancelAnimationFrame(frameId)
       window.removeEventListener('focus', reconcile)
       document.removeEventListener('visibilitychange', reconcile)
     }
@@ -2205,35 +2598,109 @@ export function useContentViewRuntime(options: {
     }
 
     const unsubscribeState = activeWebContents.observeState((state) => {
-      const observedUrl = state.url || activeWebContents.url || ''
+      const currentActiveTabId = activeWebContents.id
+      const observedUrl = state.url || ''
       const userFacingObservedUrl = toUserFacingInternalPageUrl(observedUrl)
       if (newtabCommands.observeStateUrl(observedUrl)) return
 
-      setBrowser((prev) => {
-        const next = {
-          ...prev,
-          ready: true,
-          loading: Boolean(state.loading),
-          loadProgress: typeof state.loadProgress === 'number'
-            ? state.loadProgress
-            : activeWebContents.loading
-              ? 0.1
-              : 1,
-          canGoBack: Boolean(state.canGoBack),
-          canGoForward: Boolean(state.canGoForward),
-          devToolsOpened: Boolean(typed.devToolsOpened ?? state.devToolsOpened),
-          currentUrl: userFacingObservedUrl || prev.currentUrl,
-          title: state.title || activeWebContents.title || prev.title,
-        }
-        return browserStatesEqual(prev, next) ? prev : next
-      })
-      syncTabs({
-        loading: Boolean(state.loading),
-        canGoBack: Boolean(state.canGoBack),
-        canGoForward: Boolean(state.canGoForward),
-      }, activeWebContents.id)
+      const observedAtMs = window.performance.now()
+      setBrowser((prev) =>
+        benchmarkTime(
+          'activeWebContents.observeState.browserUpdate.reducer',
+          () => {
+            const loading = Boolean(state.loading)
+            const loadProgress = typeof state.loadProgress === 'number'
+              ? state.loadProgress
+              : loading
+                ? 0.1
+                : prev.loadProgress
+            const canGoBack = Boolean(state.canGoBack)
+            const canGoForward = Boolean(state.canGoForward)
+            const devToolsOpened = typeof state.devToolsOpened === 'boolean'
+              ? state.devToolsOpened
+              : prev.devToolsOpened
+            const title = state.title || prev.title
+            const currentUrl = userFacingObservedUrl || prev.currentUrl
+            const activeTabIndex = prev.tabs.findIndex((tab) => tab.tabId === currentActiveTabId)
+            let tabs = prev.tabs
+            let tabChanged = false
 
-      const currentActiveTabId = activeWebContents.id
+            if (activeTabIndex >= 0) {
+              const tab = prev.tabs[activeTabIndex]
+              tabChanged =
+                tab.url !== currentUrl ||
+                tab.title !== title ||
+                tab.loading !== loading ||
+                tab.loadProgress !== loadProgress ||
+                tab.canGoBack !== canGoBack ||
+                tab.canGoForward !== canGoForward ||
+                tab.devToolsOpened !== devToolsOpened
+
+              if (tabChanged) {
+                tabs = prev.tabs.slice()
+                tabs[activeTabIndex] = {
+                  ...tab,
+                  url: currentUrl,
+                  title,
+                  loading,
+                  loadProgress,
+                  canGoBack,
+                  canGoForward,
+                  devToolsOpened,
+                }
+              }
+            }
+
+            const summaryChanged =
+              !prev.ready ||
+              prev.loading !== loading ||
+              prev.loadProgress !== loadProgress ||
+              prev.canGoBack !== canGoBack ||
+              prev.canGoForward !== canGoForward ||
+              prev.devToolsOpened !== devToolsOpened ||
+              prev.currentUrl !== currentUrl ||
+              prev.title !== title
+
+            if (!summaryChanged && !tabChanged) return prev
+            const quietWindow = observedAtMs < activeSwitchSyncQuietUntilMsRef.current
+
+            if (quietWindow && summaryChanged && !tabChanged) {
+              recordBenchmarkEvent('activeWebContents.observeState.browserUpdate.summaryDeferred', {
+                tabId: currentActiveTabId,
+                tabCount: prev.tabs.length,
+              })
+              return prev
+            }
+
+            recordBenchmarkEvent('activeWebContents.observeState.browserUpdate.changed', {
+              tabId: currentActiveTabId,
+              tabCount: prev.tabs.length,
+              tabChanged,
+              summaryChanged,
+              quietWindow,
+            })
+
+            return {
+              ...prev,
+              ready: true,
+              loading,
+              loadProgress,
+              canGoBack,
+              canGoForward,
+              devToolsOpened,
+              currentUrl,
+              title,
+              tabs,
+            }
+          },
+          {
+            tabId: currentActiveTabId,
+            tabCount: prev.tabs.length,
+            quietWindow: observedAtMs < activeSwitchSyncQuietUntilMsRef.current,
+          },
+        ),
+      )
+
       const activeChanged = currentActiveTabId !== previousActiveTabIdRef.current
       const loadFinished = previousLoadingRef.current && !state.loading
       previousLoadingRef.current = Boolean(state.loading)
@@ -2357,6 +2824,47 @@ export function useContentViewRuntime(options: {
     [activeTabId, getTargetWebContents, initialUrl],
   )
 
+  const replaceAddressInPlace = React.useCallback(
+    async (rawValue: string, options?: BrowserTabActionOptions & { chatId?: string | null }) => {
+      const wc = getTargetWebContents(options)
+      if (!wc || wc.isDestroyed) return null
+
+      const target = await resolveTargetUrl(rawValue, initialUrl)
+      if (!target) return null
+      const loadTarget = resolveInternalPageAlias(target)
+      const typed = wc as BrowserWebContentsHandle
+      if (typeof typed.executeJavaScript !== 'function') {
+        return loadAddress(rawValue, { ...options, navigationMode: 'replace' })
+      }
+
+      try {
+        await typed.executeJavaScript(
+          `(() => {
+            const targetUrl = ${JSON.stringify(loadTarget)};
+            window.history.replaceState(null, '', targetUrl);
+            window.dispatchEvent(new CustomEvent('browser-shell:chat-route-replaced', {
+              detail: {
+                url: targetUrl,
+                chatId: ${JSON.stringify(options?.chatId ?? null)}
+              }
+            }));
+            return true;
+          })()`,
+        )
+      } catch (error) {
+        console.warn('[browser-shell] in-place URL replacement failed; falling back to loadURL', error)
+        return loadAddress(rawValue, { ...options, navigationMode: 'replace' })
+      }
+
+      if (!options?.tabId || options.tabId === activeTabId) {
+        setBrowser((prev) => ({ ...prev, currentUrl: target, loading: false }))
+      }
+      syncTabs({ loading: false }, wc.id)
+      return target
+    },
+    [activeTabId, getTargetWebContents, initialUrl, loadAddress, syncTabs],
+  )
+
   const reload = React.useCallback((opts?: { bypassCache?: boolean } & BrowserTabActionOptions) => {
     const wc = getTargetWebContents(opts)
     if (!wc || wc.isDestroyed) return
@@ -2410,12 +2918,43 @@ export function useContentViewRuntime(options: {
 
   const switchTab = React.useCallback(
     async (tabId: number) => {
-      if (!manager.list().some((wc) => wc.id === tabId)) return
-      setActiveTabId(tabId)
-      setTabSlots((prev) => setActiveTabSlot(prev, tabId))
-      syncTabs({}, tabId)
+      const switchStartedAtMs = window.performance.now()
+      const handles = manager.list()
+      recordBenchmarkEvent('switchTab.start', { tabId, tabCount: handles.length })
+      if (!handles.some((wc) => wc.id === tabId)) {
+        recordBenchmarkDuration('switchTab.missing', switchStartedAtMs, { tabId, tabCount: handles.length })
+        return
+      }
+      if (activeTabIdRef.current === tabId) {
+        recordBenchmarkDuration('switchTab.noopActive', switchStartedAtMs, {
+          tabId,
+          tabCount: handles.length,
+        })
+        return
+      }
+      activeSwitchSyncQuietUntilMsRef.current = Math.max(
+        activeSwitchSyncQuietUntilMsRef.current,
+        switchStartedAtMs + ACTIVE_SWITCH_SYNC_QUIET_MS,
+      )
+      unstable_batchedUpdates(() => {
+        benchmarkTime('switchTab.setActiveTabId', () => {
+          setActiveTabId(tabId)
+        }, { tabId, tabCount: handles.length })
+        setTabSlots((prev) =>
+          benchmarkTime('switchTab.setTabSlots.reducer', () => setActiveTabSlot(prev, tabId), {
+            tabId,
+            tabCount: handles.length,
+          }),
+        )
+      })
+      scheduleDeferredSyncTabs(ACTIVE_SWITCH_SYNC_QUIET_MS, {
+        reason: 'switch-tab-quiet-window',
+        syncNativeHighlight: false,
+      })
+      schedulePostInteractionNativeHighlightSync('switch-tab-native-highlight-idle')
+      recordBenchmarkDuration('switchTab.total', switchStartedAtMs, { tabId, tabCount: handles.length })
     },
-    [manager, syncTabs],
+    [manager, scheduleDeferredSyncTabs, schedulePostInteractionNativeHighlightSync],
   )
 
   const recentlyClosedTabRequestForHandle = React.useCallback(
@@ -2510,9 +3049,11 @@ export function useContentViewRuntime(options: {
             maxTabs: snapshot.tabs.length,
           })
           if (restored.handles.length > 0) {
-            for (const handle of restored.handles) {
-              manager.adopt(handle)
-            }
+            manager.batch(() => {
+              for (const handle of restored.handles) {
+                manager.adopt(handle)
+              }
+            })
             const restoredIds = restored.handles.map((handle) => handle.id)
             const restoredActiveId =
               restored.active?.id ??
@@ -2564,52 +3105,59 @@ export function useContentViewRuntime(options: {
 
       const restoredIds: number[] = []
       const restoredHandles: WebContentsHandle[] = []
-      for (const [index, tab] of snapshot.tabs.entries()) {
-        const wc = manager.open(resolveInternalPageAlias(tab.url))
-        restoredHandles.push(wc)
-        restoredIds.push(wc.id)
+      manager.batch(() => {
+        for (const [index, tab] of snapshot.tabs.entries()) {
+          const active = index === activeIndex
+          const wc = manager.open(resolveInternalPageAlias(tab.url), {
+            initialObservedState: restoredObservedStateForTab(tab, -1, active),
+            seedFromNative: false,
+          })
+          manager.updateObservedState(wc, restoredObservedStateForTab(tab, wc.id, active))
+          restoredHandles.push(wc)
+          restoredIds.push(wc.id)
 
-        const typed = wc as BrowserWebContentsHandle
-        if (tab.pinned && typeof typed.setPinned === 'function') {
-          try {
-            typed.setPinned(true)
-            manager.updateObservedState(wc, { pinned: true })
-          } catch (error) {
-            console.warn('[browser-shell] failed to restore pinned tab state', error)
+          const typed = wc as BrowserWebContentsHandle
+          if (tab.pinned && typeof typed.setPinned === 'function') {
+            try {
+              typed.setPinned(true)
+              manager.updateObservedState(wc, { pinned: true })
+            } catch (error) {
+              console.warn('[browser-shell] failed to restore pinned tab state', error)
+            }
+          }
+          if ((tab as { muted?: boolean }).muted && typeof typed.setAudioMuted === 'function') {
+            try {
+              typed.setAudioMuted(true)
+            } catch (error) {
+              console.warn('[browser-shell] failed to restore muted tab state', error)
+            }
+          }
+          if (
+            (tab as { autoDiscardable?: boolean }).autoDiscardable === false &&
+            typeof typed.setAutoDiscardable === 'function'
+          ) {
+            try {
+              typed.setAutoDiscardable(false)
+            } catch (error) {
+              console.warn('[browser-shell] failed to restore tab auto-discard state', error)
+            }
+          }
+          if ((tab as { frozen?: boolean }).frozen && index !== activeIndex && typeof typed.setFrozen === 'function') {
+            try {
+              typed.setFrozen(true)
+            } catch (error) {
+              console.warn('[browser-shell] failed to restore frozen tab state', error)
+            }
+          }
+          if ((tab as { discarded?: boolean }).discarded && index !== activeIndex && typeof typed.discard === 'function') {
+            try {
+              typed.discard()
+            } catch (error) {
+              console.warn('[browser-shell] failed to restore discarded tab state', error)
+            }
           }
         }
-        if ((tab as { muted?: boolean }).muted && typeof typed.setAudioMuted === 'function') {
-          try {
-            typed.setAudioMuted(true)
-          } catch (error) {
-            console.warn('[browser-shell] failed to restore muted tab state', error)
-          }
-        }
-        if (
-          (tab as { autoDiscardable?: boolean }).autoDiscardable === false &&
-          typeof typed.setAutoDiscardable === 'function'
-        ) {
-          try {
-            typed.setAutoDiscardable(false)
-          } catch (error) {
-            console.warn('[browser-shell] failed to restore tab auto-discard state', error)
-          }
-        }
-        if ((tab as { frozen?: boolean }).frozen && index !== activeIndex && typeof typed.setFrozen === 'function') {
-          try {
-            typed.setFrozen(true)
-          } catch (error) {
-            console.warn('[browser-shell] failed to restore frozen tab state', error)
-          }
-        }
-        if ((tab as { discarded?: boolean }).discarded && index !== activeIndex && typeof typed.discard === 'function') {
-          try {
-            typed.discard()
-          } catch (error) {
-            console.warn('[browser-shell] failed to restore discarded tab state', error)
-          }
-        }
-      }
+      })
 
       for (const [index, tab] of snapshot.tabs.entries()) {
         const openerTabIndex = (tab as { openerTabIndex?: number }).openerTabIndex
@@ -2912,18 +3460,48 @@ export function useContentViewRuntime(options: {
 
   const focusSplitCell = React.useCallback(
     async (cellId: string) => {
+      const focusStartedAtMs = window.performance.now()
+      const handles = manager.list()
       let targetTabId: number | null = null
-      setTabSlots((prev) => {
-        const next = setActiveCell(prev, cellId)
-        targetTabId = getFocusedLeaf(next)?.tabId ?? null
-        return next
+      activeSwitchSyncQuietUntilMsRef.current = Math.max(
+        activeSwitchSyncQuietUntilMsRef.current,
+        focusStartedAtMs + ACTIVE_SWITCH_SYNC_QUIET_MS,
+      )
+      unstable_batchedUpdates(() => {
+        setTabSlots((prev) =>
+          benchmarkTime('focusSplitCell.setTabSlots.reducer', () => {
+            const next = setActiveCell(prev, cellId)
+            targetTabId = getFocusedLeaf(next)?.tabId ?? null
+            return next
+          }, {
+            cellId,
+            tabCount: handles.length,
+          }),
+        )
+        if (targetTabId !== null && activeTabIdRef.current !== targetTabId) {
+          benchmarkTime('focusSplitCell.setActiveTabId', () => {
+            setActiveTabId(targetTabId)
+          }, {
+            cellId,
+            tabCount: handles.length,
+            tabId: targetTabId,
+          })
+        }
       })
       if (targetTabId !== null) {
-        setActiveTabId(targetTabId)
-        syncTabs({}, targetTabId)
+        scheduleDeferredSyncTabs(ACTIVE_SWITCH_SYNC_QUIET_MS, {
+          reason: 'focus-split-cell-quiet-window',
+          syncNativeHighlight: false,
+        })
+        schedulePostInteractionNativeHighlightSync('focus-split-cell-native-highlight-idle')
       }
+      recordBenchmarkDuration('focusSplitCell.total', focusStartedAtMs, {
+        cellId,
+        tabCount: handles.length,
+        tabId: targetTabId,
+      })
     },
-    [syncTabs],
+    [manager, scheduleDeferredSyncTabs, schedulePostInteractionNativeHighlightSync],
   )
 
   const closeSplitCell = React.useCallback(
@@ -3726,14 +4304,15 @@ export function useContentViewRuntime(options: {
   // wrappers swallow exceptions because the site-menu is best-effort UI — a
   // stale URL or a missing namespace should never throw to the embedder.
   const copyCurrentUrl = React.useCallback(async () => {
-    const url = browser.currentUrl?.trim()
+    const wc = getTargetWebContents()
+    const url = (wc?.url || browser.currentUrl)?.trim()
     if (!url) return
     try {
       await navigator.clipboard.writeText(url)
     } catch (error) {
       console.error('[browser-shell] copy current URL failed', error)
     }
-  }, [browser.currentUrl])
+  }, [browser.currentUrl, getTargetWebContents])
 
   const clearSiteCookies = React.useCallback(async (options?: BrowserTabActionOptions) => {
     const cv = getTargetWebContents(options) as BrowserWebContentsHandle | null
@@ -3759,10 +4338,10 @@ export function useContentViewRuntime(options: {
   const getAdsBlocked = React.useCallback(async (options?: BrowserTabActionOptions): Promise<boolean> => {
     const cv = getTargetWebContents(options) as BrowserWebContentsHandle | null
     const url = (cv?.url || browser.currentUrl)?.trim()
-    if (!cv?.contentSettings || !url) return false
+    if (!url) return false
     try {
-      const value = await cv.contentSettings.get('ads', url)
-      return value === 'block'
+      const state = await window.browserShell.contentBlocking.getSiteState({ url })
+      return state.effectiveEnabled
     } catch {
       return false
     }
@@ -3772,16 +4351,12 @@ export function useContentViewRuntime(options: {
     async (blocked: boolean, options?: BrowserTabActionOptions) => {
       const cv = getTargetWebContents(options) as BrowserWebContentsHandle | null
       const url = (cv?.url || browser.currentUrl)?.trim()
-      if (!cv?.contentSettings || !url) return
-      let host: string
+      if (!url) return
       try {
-        host = new URL(url).hostname
-      } catch {
-        return
-      }
-      if (!host) return
-      try {
-        await cv.contentSettings.set('ads', `[*.]${host}`, blocked ? 'block' : 'allow')
+        await window.browserShell.contentBlocking.setSiteEnabled({ url, enabled: blocked })
+        if (cv && !cv.isDestroyed) {
+          cv.reload({ ignoreCache: true })
+        }
       } catch (error) {
         console.error('[browser-shell] set ads blocking failed', error)
       }
@@ -3832,6 +4407,7 @@ export function useContentViewRuntime(options: {
   const tabSlotViewList = React.useMemo(() => tabSlotViews(tabSlots), [tabSlots])
 
   return React.useMemo(() => ({
+    activeTabId,
     browser,
     tabGroups,
     editingTabGroupId,
@@ -3846,6 +4422,7 @@ export function useContentViewRuntime(options: {
     updateWebContentsObservedState,
     setTabDisplayMetadata,
     loadAddress,
+    replaceAddressInPlace,
     reload,
     goBack,
     goForward,
@@ -3909,6 +4486,7 @@ export function useContentViewRuntime(options: {
     setAutoPipEnabled,
     openAdvancedSettings,
   }), [
+    activeTabId,
     activeWebContents,
     addTabToGroup,
     addTabToGroupRight,
@@ -3947,6 +4525,7 @@ export function useContentViewRuntime(options: {
     goForward,
     hasRecentlyClosedEntry,
     loadAddress,
+    replaceAddressInPlace,
     moveTabToSidebarSlot,
     openAdvancedSettings,
     openPrintPreview,

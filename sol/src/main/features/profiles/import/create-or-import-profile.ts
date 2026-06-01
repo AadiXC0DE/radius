@@ -203,12 +203,12 @@ function createElectronProfileSession(options: {
   })
 }
 
-function enableChromeInternalPages(browserSession: BrowserProfileSession): BrowserProfileMetadata {
+function enableChromeInternalPages(browserSession: BrowserProfileSession, partition: string): BrowserProfileMetadata {
   browserSession.setChromeHistoryEnabled?.(true)
   browserSession.setChromeSettingsEnabled?.(true)
   browserSession.setChromeWebUIEnabled?.(true)
   registerDisplayMediaForSession(browserSession)
-  registerDownloadsForSession(browserSession)
+  registerDownloadsForSession(browserSession, partition)
   // Mount the browser-shell:// internal pages catalog on this session.
   // Awaiting is unnecessary for the rest of profile creation — the contentview
   // pages registration is idempotent and the scheme handler installs before
@@ -293,7 +293,7 @@ function createOrImportProfileInternal(
     importOptions: options.importOptions,
   })
 
-  const metadata = enableChromeInternalPages(browserSession)
+  const metadata = enableChromeInternalPages(browserSession, partition)
   const startupTabsSnapshot = toStartupTabsSnapshot(options.pendingImportedTabsSnapshot)
   preloadStartupTabsForProfile(id, browserSession, startupTabsSnapshot)
   const record = toProfileRecord(metadata, {
@@ -327,7 +327,7 @@ export function enableChromeInternalPagesForProfile(
   }
 
   const browserSession = session.fromPartition(profile.partition) as BrowserProfileSession
-  const metadata = enableChromeInternalPages(browserSession)
+  const metadata = enableChromeInternalPages(browserSession, profile.partition)
   return registry.upsertProfile({
     ...profile,
     allowChromeHistory: metadata.allowChromeHistory ?? true,

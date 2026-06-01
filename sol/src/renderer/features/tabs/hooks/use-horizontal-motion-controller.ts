@@ -13,6 +13,7 @@ import {
   type HorizontalMotionRect,
 } from '../lib/horizontal-motion-model.ts'
 import type { GroupedTabRenderItem } from '../groups/tab-groups.ts'
+import { recordBenchmarkDuration } from '../lib/benchmark-diagnostics.ts'
 
 type HorizontalMotionElement = Pick<HTMLElement, 'animate' | 'getBoundingClientRect' | 'style'>
 
@@ -329,6 +330,7 @@ export function useHorizontalMotionController<TabEntry>(
   const activeSurfaceAnimationsRef = useRef(new Map<string, HorizontalActiveMotion>())
 
   useLayoutEffect(() => {
+    const startedAtMs = window.performance.now()
     const previous = previousLayoutRef.current
     const next = buildHorizontalMeasuredMotionSnapshot(input)
     const plan = planHorizontalMeasuredMotion(previous, next, input.context)
@@ -344,6 +346,12 @@ export function useHorizontalMotionController<TabEntry>(
       input.groupSurfaceElementsRef.current,
       activeSurfaceAnimationsRef.current,
     )
+    recordBenchmarkDuration('horizontalMotion.layoutEffect', startedAtMs, {
+      slotCount: next.slots.length,
+      groupSurfaceCount: next.groupSurfaces.length,
+      commandCount: plan.commands.length,
+      groupSurfaceCommandCount: plan.groupSurfaces.length,
+    })
   }, [input])
 
   useLayoutEffect(() => {
