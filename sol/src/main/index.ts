@@ -234,6 +234,10 @@ import {
   enableChromeInternalPagesForAllProfiles,
 } from '@main/features/profiles/import/create-or-import-profile'
 import { runChromeBrowserImportWizard } from '@main/features/profiles/import/browser-import-dialog'
+import {
+  runBrowserImportLaunch,
+  type BrowserImportLaunchMode,
+} from '@main/features/profiles/import/browser-import-launch'
 import { registerProfileIpc } from '@main/features/profiles/ipc/register-profile-ipc'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
@@ -441,7 +445,7 @@ function refreshApplicationMenu(): void {
       openProfileWindow(profileId)
     },
     importFromAnotherBrowser: () => {
-      void importFromAnotherBrowser()
+      void importFromAnotherBrowser({ mode: 'in-app' })
     },
     listProfiles: () => profileRegistry.listProfiles(),
     getFocusedProfileId: () => profileWindowManager.getFocusedWindowProfileId(),
@@ -871,24 +875,20 @@ async function confirmInstallExtension(
   return showExtensionInstallDialog(sourceWindow, request, appName)
 }
 
-async function importFromAnotherBrowser(): Promise<void> {
+async function importFromAnotherBrowser(options: { mode: BrowserImportLaunchMode }): Promise<void> {
   const focusedWindow = BrowserWindow.getFocusedWindow()
-  const placeholderProfileId = pristineSyntheticDefaultProfileId()
   try {
-    const profiles = await runChromeBrowserImportWizard()
-    if (profiles.length === 0) {
-      return
-    }
-
-    const preferredProfile = profiles[0]
-    if (!preferredProfile) {
-      return
-    }
-    profileRegistry.setDefaultProfile(preferredProfile.id)
-    openProfileWindow(preferredProfile.id)
-    removePristineSyntheticDefaultProfile(placeholderProfileId, preferredProfile.id)
-    refreshApplicationMenu()
-    refreshSettingsWindow({ profileId: preferredProfile.id, section: 'profiles' })
+    await runBrowserImportLaunch(options, {
+      runBrowserImportWizard: runChromeBrowserImportWizard,
+      getPristineSyntheticDefaultProfileId: pristineSyntheticDefaultProfileId,
+      setDefaultProfile: (profileId) => {
+        profileRegistry.setDefaultProfile(profileId)
+      },
+      openProfileWindow,
+      removePristineSyntheticDefaultProfile,
+      refreshApplicationMenu,
+      refreshSettingsWindow,
+    })
   } catch (error) {
     await dialog.showMessageBox(focusedWindow ?? undefined, {
       type: 'warning',
@@ -1199,7 +1199,7 @@ app.whenReady().then(async () => {
     deleteProfile: deleteProfileFromSettings,
     setDefaultProfile: setDefaultProfileFromSettings,
     setProfileColor: setProfileColorFromSettings,
-    importChromeProfile: importFromAnotherBrowser,
+    importChromeProfile: () => importFromAnotherBrowser({ mode: 'in-app' }),
   })
   registerSettingsHandlers()
   registerContentBlockingHandlers({

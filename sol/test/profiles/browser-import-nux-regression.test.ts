@@ -37,10 +37,11 @@ function assertOrdered(source: string, patterns: RegExp[], label: string): void 
   }
 }
 
-test('browser import NUX promotes Chrome last-used profile over the pristine Sol default', () => {
+test('browser import NUX mode promotes Chrome last-used profile over the pristine Sol default', () => {
   const dialog = readBrowserShellSource('src/main/features/profiles/import/browser-import-dialog.ts')
   const discovery = readBrowserShellSource('src/main/features/profiles/import/browser-import-discovery.ts')
   const main = readBrowserShellSource('src/main/index.ts')
+  const launch = readBrowserShellSource('src/main/features/profiles/import/browser-import-launch.ts')
 
   assert.match(discovery, /last_used\?: string/)
   assert.match(discovery, /lastUsedProfileDirectoryName/)
@@ -67,6 +68,10 @@ test('browser import NUX promotes Chrome last-used profile over the pristine Sol
   ], 'Chrome preferred profile ordering')
 
   assert.match(main, /function isPristineSyntheticDefaultProfile/)
+  assert.match(launch, /type BrowserImportLaunchMode = 'nux' \| 'in-app'/)
+  assert.match(launch, /async function runBrowserImportLaunch/)
+  assert.match(launch, /const shouldReplacePristineDefault = options\.mode === 'nux'/)
+  assert.match(main, /async function importFromAnotherBrowser\(options: \{ mode: BrowserImportLaunchMode \}\): Promise<void>/)
   assert.match(main, /profile\.id === 'default'/)
   assert.match(main, /normalizedProfileName\(profile\.name\) === 'default'/)
   assert.match(main, /!profile\.importedFrom/)
@@ -77,15 +82,28 @@ test('browser import NUX promotes Chrome last-used profile over the pristine Sol
   assert.match(main, /function removePristineSyntheticDefaultProfile/)
   assert.match(main, /if \(!profileId \|\| profileId === preferredProfileId\) return/)
 
-  assertOrdered(main, [
-    /const placeholderProfileId = pristineSyntheticDefaultProfileId\(\)/,
-    /const profiles = await runChromeBrowserImportWizard\(\)/,
+  assertOrdered(launch, [
+    /const shouldReplacePristineDefault = options\.mode === 'nux'/,
+    /const placeholderProfileId = shouldReplacePristineDefault/,
+    /\? deps\.getPristineSyntheticDefaultProfileId\(\)/,
+    /const profiles = await deps\.runBrowserImportWizard\(\)/,
     /const preferredProfile = profiles\[0\]/,
-    /profileRegistry\.setDefaultProfile\(preferredProfile\.id\)/,
-    /openProfileWindow\(preferredProfile\.id\)/,
-    /removePristineSyntheticDefaultProfile\(placeholderProfileId, preferredProfile\.id\)/,
-    /refreshSettingsWindow\(\{ profileId: preferredProfile\.id, section: 'profiles' \}\)/,
-  ], 'first import replaces pristine default')
+    /if \(shouldReplacePristineDefault\) \{\s*deps\.setDefaultProfile\(preferredProfile\.id\)\s*\}/,
+    /deps\.openProfileWindow\(preferredProfile\.id\)/,
+    /if \(shouldReplacePristineDefault\) \{\s*deps\.removePristineSyntheticDefaultProfile\(placeholderProfileId, preferredProfile\.id\)\s*\}/,
+    /deps\.refreshSettingsWindow\(\{ profileId: preferredProfile\.id, section: 'profiles' \}\)/,
+  ], 'NUX import replaces pristine default')
+})
+
+test('in-app browser import opens the imported profile without replacing the existing default', () => {
+  const main = readBrowserShellSource('src/main/index.ts')
+
+  assert.match(main, /importFromAnotherBrowser: \(\) => \{\s*void importFromAnotherBrowser\(\{ mode: 'in-app' \}\)\s*\}/)
+  assert.match(main, /importChromeProfile: \(\) => importFromAnotherBrowser\(\{ mode: 'in-app' \}\)/)
+  assert.doesNotMatch(main, /importFromAnotherBrowser\(\)/)
+  assert.doesNotMatch(main, /importChromeProfile: importFromAnotherBrowser/)
+  assert.doesNotMatch(main, /profileRegistry\.setDefaultProfile\(preferredProfile\.id\)/)
+  assert.doesNotMatch(main, /removePristineSyntheticDefaultProfile\(placeholderProfileId, preferredProfile\.id\)/)
 })
 
 test('browser import progress paints and yields before heavy Chrome import work', () => {
