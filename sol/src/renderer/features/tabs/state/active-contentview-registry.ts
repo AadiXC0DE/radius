@@ -1,0 +1,85 @@
+// Tracks which `<contentview>` element is currently bound for each
+// split cell, plus which cell is "active" (the one whose element is
+// the canonical input for chat-host snapshots, tab-thumbnail
+// captures, and newtab command listener wiring).
+//
+// This is the single source of truth for "the active contentview
+// element". Consumers pull via `getActive()` or subscribe via
+// `subscribeActiveChange(...)`. The previous architecture exposed a
+// `setActiveContentViewElement` setter that cells had to push into;
+// this module replaces that by inverting the dependency.
+
+export type ActiveContentViewListener = (
+  element: ContentViewElement | null,
+) => void
+
+export interface ActiveContentViewRegistry {
+  /**
+   * Bind / unbind a cell's `<contentview>` element. Pass `null` to
+   * detach when the cell unmounts or transitions to a chat surface.
+   * Triggers the active-change listener if `cellId` matches the
+   * current active cell.
+   */
+  bind: (cellId: string, element: ContentViewElement | null) => void
+  /**
+   * Update which cell is "active" -- the one whose element should be
+   * surfaced via `getActive()`. Triggers the active-change listener
+   * when the resolved element changes.
+   */
+  setActiveCellId: (cellId: string | null) => void
+  /** Resolve the currently active cell's element (may be null). */
+  getActive: () => ContentViewElement | null
+  /** Resolve the currently active cell id. */
+  getActiveCellId: () => string | null
+  /**
+   * Subscribe to active-element transitions. Listeners receive every
+   * change to "the active element" (cell switches, rebinds, unbinds).
+   * Returns an unsubscribe function.
+   */
+  subscribeActiveChange: (listener: ActiveContentViewListener) => () => void
+}
+
+export function createActiveContentViewRegistry(): ActiveContentViewRegistry {
+  const elements = new Map<string, ContentViewElement>()
+  const listeners = new Set<ActiveContentViewListener>()
+  let activeCellId: string | null = null
+  let lastEmitted: ContentViewElement | null = null
+
+  function resolveActive(): ContentViewElement | null {
+    return activeCellId ? elements.get(activeCellId) ?? null : null
+  }
+
+  function emitIfChanged(): void {
+    const next = resolveActive()
+    if (next === lastEmitted) return
+    lastEmitted = next
+    for (const listener of listeners) {
+      try {
+        listener(next)
+      } catch (error) {
+        console.error('[active-contentview-registry] listener threw', error)
+      }
+    }
+  }
+
+  return {
+    bind(cellId, element) {
+      if (element) elements.set(cellId, element)
+      else elements.delete(cellId)
+      if (cellId === activeCellId) emitIfChanged()
+    },
+    setActiveCellId(cellId) {
+      if (cellId === activeCellId) return
+      activeCellId = cellId
+      emitIfChanged()
+    },
+    getActive: resolveActive,
+    getActiveCellId: () => activeCellId,
+    subscribeActiveChange(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+  }
+}

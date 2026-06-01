@@ -1,0 +1,110 @@
+import type { WebContents } from 'electron'
+
+import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
+import type {
+  AgentTabsClaimCommand,
+  AgentTabsFocusCommand,
+  AgentTabsOpenCommand,
+  AgentTabsReleaseCommand,
+  AgentTabsResponse,
+} from '@shared/tabs/agent-tabs'
+
+import { BROWSER_RUN_TAB_CAPABILITIES } from '../capabilities.ts'
+
+export type AgentTabsBridge = {
+  open: (input: Omit<AgentTabsOpenCommand, 'kind'>) => Promise<AgentTabsResponse>
+  claim: (input: Omit<AgentTabsClaimCommand, 'kind'>) => Promise<AgentTabsResponse>
+  release: (input: Omit<AgentTabsReleaseCommand, 'kind'>) => Promise<AgentTabsResponse>
+  focus: (input: Omit<AgentTabsFocusCommand, 'kind'>) => Promise<AgentTabsResponse>
+  list: () => Promise<AgentTabsResponse>
+}
+
+export type BrowserMetaFacadeOptions = {
+  wc: WebContents
+  context: SolAgentHostBrowserHarnessContext | undefined
+  currentTab: Record<string, unknown>
+  agentTabs?: AgentTabsBridge
+}
+
+/**
+ * Builds the `browser` and `agent` meta objects exposed to user code. These
+ * are intentionally small — the heavy lifting lives in `tab.solwright`,
+ * `tab.playwright`, and `tab.cua`. `browser.tabs.*` proxies to the renderer
+ * Agent Tabs bridge when one is available; otherwise it falls back to the
+ * context snapshot so reads still work outside an active turn.
+ */
+export function createBrowserMetaFacade(options: BrowserMetaFacadeOptions): {
+  browser: Record<string, unknown>
+  agent: Record<string, unknown>
+} {
+  const { wc, context, currentTab, agentTabs } = options
+  const tabCapabilities = BROWSER_RUN_TAB_CAPABILITIES
+  const browser: Record<string, unknown> = {
+    id: 'sol',
+    name: 'Sol Browser',
+    capabilities: tabCapabilities,
+    currentTab,
+    tabs: {
+      list: async () => {
+        const live = await agentTabs?.list()
+        if (live?.ok) return live
+        return {
+          ok: true,
+          currentBrowserTab: context?.currentBrowserTab ?? null,
+          tabs: (context?.openBrowserTabs ?? []).map((tab) => ({
+            tabId: String(tab.tabId ?? ''),
+            title: typeof tab.title === 'string' ? tab.title : '',
+            url: typeof tab.url === 'string' ? tab.url : '',
+            current: context?.currentBrowserTab?.tabId !== undefined && String(tab.tabId) === String(context.currentBrowserTab.tabId),
+          })).filter((tab) => tab.tabId || tab.url),
+        }
+      },
+      open: async (input: Omit<AgentTabsOpenCommand, 'kind'> = {}) => {
+        if (!agentTabs) throw new Error('Agent Tabs are not available in this browser_run context.')
+        return agentTabs.open(input)
+      },
+      claim: async (input: Omit<AgentTabsClaimCommand, 'kind'> = {}) => {
+        if (!agentTabs) throw new Error('Agent Tabs are not available in this browser_run context.')
+        return agentTabs.claim(input)
+      },
+      focus: async (input: Omit<AgentTabsFocusCommand, 'kind'> = {}) => {
+        if (!agentTabs) throw new Error('Agent Tabs are not available in this browser_run context.')
+        return agentTabs.focus(input)
+      },
+      release: async (input: Omit<AgentTabsReleaseCommand, 'kind'> = {}) => {
+        if (!agentTabs) throw new Error('Agent Tabs are not available in this browser_run context.')
+        return agentTabs.release(input)
+      },
+      selected: () => currentTab,
+      current: () => currentTab,
+    },
+    user: {
+      openTabs: () => (context?.openBrowserTabs ?? []).map((tab) => ({
+        tabId: String(tab.tabId ?? ''),
+        title: typeof tab.title === 'string' ? tab.title : '',
+        url: typeof tab.url === 'string' ? tab.url : '',
+        current: context?.currentBrowserTab?.tabId !== undefined && String(tab.tabId) === String(context.currentBrowserTab.tabId),
+      })).filter((tab) => tab.tabId || tab.url),
+    },
+    nameSession: (name: string) => ({ ok: true, name: String(name || '').slice(0, 120) }),
+  }
+  void wc
+  const agent = {
+    browsers: {
+      list: () => [{
+        id: 'sol',
+        name: 'Sol Browser',
+        currentTab,
+        capabilities: tabCapabilities,
+      }],
+      get: (id = 'sol') => {
+        const key = String(id || 'sol').toLowerCase()
+        if (key !== 'sol' && key !== 'browser' && key !== 'current') {
+          throw new Error(`Unknown browser ${String(id)}. Available browser id: sol.`)
+        }
+        return browser
+      },
+    },
+  }
+  return { browser, agent }
+}

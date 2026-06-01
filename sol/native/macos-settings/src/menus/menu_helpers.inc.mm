@@ -1,0 +1,55 @@
+#pragma mark - Profile Menu Helper
+
+@interface ProfileMenuHelper : NSObject
+@property(nonatomic, strong) NSString* selectedAction;
+@property(nonatomic, strong) NSString* selectedProfileId;
+@end
+
+@implementation ProfileMenuHelper
+- (void)selectProfile:(NSMenuItem*)sender {
+  self.selectedAction = @"select-profile";
+  id profileId = objc_getAssociatedObject(sender, kActionPayloadKey);
+  if ([profileId isKindOfClass:[NSString class]]) {
+    self.selectedProfileId = (NSString*)profileId;
+  }
+}
+- (void)editProfiles:(id)sender {
+  self.selectedAction = @"edit-profiles";
+}
+@end
+
+#pragma mark - Site Menu Helper
+
+// Mirrors `ProfileMenuHelper` for the per-tab site / page-info menu shown
+// by `<contentview>`'s address-bar trigger button. Each NSMenuItem's
+// associated payload carries either:
+//   - an NSString action token  → forwarded back to the renderer
+//   - an NSSharingService       → performed in-process against `shareItems`
+@interface SiteMenuHelper : NSObject
+@property(nonatomic, strong) NSString* selectedAction;
+@property(nonatomic, strong) NSArray* shareItems;
+@end
+
+@implementation SiteMenuHelper
+- (void)pickSiteAction:(NSMenuItem*)sender {
+  id payload = objc_getAssociatedObject(sender, kActionPayloadKey);
+  if ([payload isKindOfClass:[NSString class]]) {
+    self.selectedAction = (NSString*)payload;
+  }
+}
+
+// Invokes the `NSSharingService` carried in the menu item's associated payload
+// against the URL we captured at menu-build time. AppKit
+// owns the share UI (compose sheet, AirDrop sheet, etc.), so we don't need
+// to round-trip through the renderer.
+- (void)performShareService:(NSMenuItem*)sender {
+  id payload = objc_getAssociatedObject(sender, kActionPayloadKey);
+  if (![payload isKindOfClass:[NSSharingService class]]) return;
+  NSSharingService* service = (NSSharingService*)payload;
+  NSArray* items = self.shareItems ?: @[];
+  if (items.count == 0) return;
+  if ([service canPerformWithItems:items]) {
+    [service performWithItems:items];
+  }
+}
+@end

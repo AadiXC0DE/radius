@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import test from 'node:test'
+
+const chatUiRoot = join(import.meta.dirname, '../../../packages/chat-ui/src')
+
+test('active thinking rows render inline without Thought dropdowns', async () => {
+  const source = await readFile(join(chatUiRoot, 'agent-items/SharedThinkingView.tsx'), 'utf8')
+
+  assert.match(
+    source,
+    /data-streaming-style-part="thinking-inline"/,
+    'thinking should render inline with the work stream',
+  )
+  assert.match(
+    source,
+    /data-streaming-style-part="thinking-markdown-wrapper"/,
+    'thinking text should stay visible without a nested disclosure',
+  )
+  assert.doesNotMatch(source, /data-streaming-style-part="thinking-details"/)
+  assert.doesNotMatch(source, /<details/)
+  assert.doesNotMatch(source, /<summary/)
+})
+
+test('interleaved exploration keeps the compact Codex-style activity rows', async () => {
+  const source = await readFile(join(chatUiRoot, 'agent-items/SharedInterleavedExploreView.tsx'), 'utf8')
+
+  assert.match(source, /const latestDetail = workModel\.details\[workModel\.details\.length - 1\]/)
+  assert.match(source, /return detailTitle\(latestDetail, isDetailActive\(latestDetail, isActive, true\)\)/)
+  assert.match(source, /activityIconForDetail\(latestDetail\)/)
+  assert.match(source, /data-streaming-style-part="interleaved-button"/)
+  assert.match(source, /data-streaming-style-part="interleaved-title"/)
+  assert.match(source, /text-neutral-400/)
+  assert.doesNotMatch(source, /if \(hasTools\) return isActive \? 'Exploring' : 'Explored'/)
+  assert.doesNotMatch(source, /text-\[color-mix\(in_srgb,var\(--browser-chrome-icon-hover\)_47%,transparent\)\]/)
+})

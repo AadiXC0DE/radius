@@ -1,0 +1,260 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import test from 'node:test'
+
+const dockPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/terminal/project-terminal-dock.tsx',
+)
+const xtermViewsPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/terminal/use-terminal-xterm-views.ts',
+)
+const terminalConstantsPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/terminal/terminal-constants.ts',
+)
+const tabsHeaderPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/terminal/terminal-tabs-header.tsx',
+)
+const viewportPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/terminal/terminal-viewport.tsx',
+)
+const reorderHookPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/terminal/use-terminal-tab-reorder.ts',
+)
+const resizeHookPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/terminal/use-terminal-resize-height.ts',
+)
+const terminalCssPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/terminal/project-terminal-dock.css',
+)
+const browserShellCssPath = join(
+  import.meta.dirname,
+  '../../src/renderer/shared/styles/browser-shell.css',
+)
+const chatSurfacePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/chat/components/chat-surface.tsx',
+)
+const chatProjectDocksPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/chat/hooks/use-chat-project-docks.ts',
+)
+
+test('project terminal dock remains a fullscreen chat bottom dock', async () => {
+  const source = await readFile(dockPath, 'utf8')
+
+  assert.match(
+    source,
+    /absolute inset-x-0 bottom-0/,
+    'terminal dock should span the chat page width instead of using a capped floating card',
+  )
+  assert.doesNotMatch(
+    source,
+    /mx-auto w-full max-w-|w-full max-w-/,
+    'terminal dock should not cap itself narrower than the fullscreen chat page',
+  )
+  assert.doesNotMatch(
+    source,
+    /shadow-\[/,
+    'terminal dock should not cast a dark gutter under the terminal surface',
+  )
+  assert.match(
+    source,
+    /isOpen \? 'pointer-events-auto' : 'pointer-events-none'/,
+    'closed terminal dock should not block the chat input or composer controls',
+  )
+  assert.match(
+    source,
+    /if \(!isOpen\) return null/,
+    'closed terminal dock should unmount so it cannot intercept composer hit testing',
+  )
+})
+
+test('project terminal renders xterm and pipes raw PTY data through it', async () => {
+  const dockSource = await readFile(dockPath, 'utf8')
+  const xtermSource = await readFile(xtermViewsPath, 'utf8')
+  const viewportSource = await readFile(viewportPath, 'utf8')
+  const constantsSource = await readFile(terminalConstantsPath, 'utf8')
+
+  assert.match(dockSource, /@xterm\/xterm\/css\/xterm\.css/)
+  assert.match(xtermSource, /from '@xterm\/xterm'/)
+  assert.match(xtermSource, /from '@xterm\/addon-fit'/)
+  assert.match(xtermSource, /terminal\.onData/)
+  assert.match(xtermSource, /window\.browserShell\.terminal\.onData\(response\.snapshot\.id/)
+  assert.match(
+    xtermSource,
+    /currentView\.terminal\.reset\(\)[\s\S]*response\.replayData[\s\S]*currentView\.terminal\.write\(response\.replayData\)/,
+    'terminal open should clear the fresh xterm and replay the PTY buffer',
+  )
+  assert.doesNotMatch(
+    `${dockSource}\n${viewportSource}`,
+    /<input[\s>]/,
+    'terminal should not use a separate React input under the output',
+  )
+  assert.doesNotMatch(
+    `${dockSource}\n${xtermSource}\n${viewportSource}`,
+    /cleanTerminalText|ANSI_PATTERN|outputEntries/,
+    'terminal should not strip or re-render ANSI output as React text',
+  )
+  assert.match(constantsSource, /TERMINAL_BOTTOM_GUTTER_ROWS = 1/)
+  assert.match(
+    xtermSource,
+    /fitAddon\.proposeDimensions\(\)[\s\S]*proposedSize\.rows - TERMINAL_BOTTOM_GUTTER_ROWS/,
+    'terminal fit should reserve a bottom row so the active prompt is never clipped',
+  )
+  assert.doesNotMatch(
+    xtermSource,
+    /fitAddon\.fit\(\)/,
+    'terminal should not fit to every possible row because that can clip the prompt at the dock edge',
+  )
+})
+
+test('project terminal tabs own isolated xterm views', async () => {
+  const xtermSource = await readFile(xtermViewsPath, 'utf8')
+  const viewportSource = await readFile(viewportPath, 'utf8')
+
+  assert.match(
+    xtermSource,
+    /interface TerminalView[\s\S]*terminal: Terminal[\s\S]*fitAddon: FitAddon/,
+    'each terminal tab should own its xterm and fit addon',
+  )
+  assert.match(
+    xtermSource,
+    /terminalViewsRef = React\.useRef<Map<string, TerminalView>>/,
+    'terminal views should be stored per terminal instance',
+  )
+  assert.match(
+    viewportSource,
+    /key=\{tab\.instanceId\}[\s\S]*ref=\{getTerminalContainerRef\(tab\.instanceId\)\}/,
+    'each rendered terminal tab should bind its own xterm container',
+  )
+  assert.match(
+    viewportSource,
+    /tab\.instanceId === activeInstanceId[\s\S]*pointer-events-auto visible[\s\S]*pointer-events-none invisible/,
+    'switching tabs should swap visible xterm surfaces instead of reusing one surface',
+  )
+  assert.doesNotMatch(
+    xtermSource,
+    /const terminalRef = React\.useRef<Terminal/,
+    'terminal tabs should not share one renderer xterm instance',
+  )
+})
+
+test('project terminal tabs keep compact chrome and drag behavior', async () => {
+  const headerSource = await readFile(tabsHeaderPath, 'utf8')
+  const reorderSource = await readFile(reorderHookPath, 'utf8')
+  const xtermSource = await readFile(xtermViewsPath, 'utf8')
+
+  assert.match(headerSource, /role="tab"/)
+  assert.match(headerSource, /role="tablist"/)
+  assert.match(headerSource, /rounded-lg[\s\S]*bg-neutral-100/)
+  assert.doesNotMatch(
+    headerSource,
+    /className=\{`group flex h-7[^`]*rounded-full/,
+    'terminal tab surfaces should be rounded rectangles, not pills',
+  )
+  assert.match(headerSource, /cursor-default select-none/)
+  assert.match(headerSource, /SquareTerminal className="[^"]*text-current[\s\S]*text-\[12px\][^"]*text-current/)
+  assert.doesNotMatch(headerSource, /rounded-full border border-neutral-200/)
+  assert.match(headerSource, /<header className="[^"]*bg-white/)
+  assert.doesNotMatch(headerSource, /<header className="[^"]*border-b/)
+  assert.doesNotMatch(headerSource, /border-r border-neutral-200/)
+  assert.doesNotMatch(headerSource, /snapshot\?\.state|Starting|Idle|text-\[10px\]/)
+  assert.match(headerSource, /aria-label="Close terminal tab"/)
+  assert.match(headerSource, /group-hover:flex/)
+  assert.match(headerSource, /group-hover:hidden/)
+  assert.doesNotMatch(headerSource, /transition-opacity|group-hover:opacity-100|group-hover:opacity-0/)
+  assert.match(headerSource, /aria-label="New terminal"[\s\S]*onNewTerminal/)
+  assert.match(headerSource, /aria-label="Minimize terminal"[\s\S]*onClick=\{onMinimizeTerminal\}/)
+  assert.match(headerSource, /rounded-lg[\s\S]*aria-label="Minimize terminal"/)
+  assert.match(xtermSource, /terminalInstanceId: instanceId/)
+  assert.match(reorderSource, /TAB_REORDER_OVERLAP_THRESHOLD/)
+  assert.match(reorderSource, /TAB_REORDER_DIRECTION_DEAD_ZONE_PX/)
+  assert.match(reorderSource, /setPointerCapture\(event\.pointerId\)/)
+  assert.match(reorderSource, /layout=\{isDraggedTab \? false : 'position'\}|tabOrderKey/)
+  assert.doesNotMatch(headerSource, /aria-label="Clear terminal"|aria-label="Stop terminal"|Trash2/)
+})
+
+test('project terminal top edge uses the side-chat resize affordance behavior', async () => {
+  const dockSource = await readFile(dockPath, 'utf8')
+  const resizeHookSource = await readFile(resizeHookPath, 'utf8')
+  const terminalCss = await readFile(terminalCssPath, 'utf8')
+  const browserShellCss = await readFile(browserShellCssPath, 'utf8')
+
+  assert.match(dockSource, /aria-label="Resize terminal"/)
+  assert.match(dockSource, /cursor-row-resize/)
+  assert.match(
+    resizeHookSource,
+    /useDragHandle\(\{[\s\S]*axis: 'y'[\s\S]*direction: 'inverted'/,
+    'dragging the terminal top edge upward should grow the terminal',
+  )
+  assert.match(
+    resizeHookSource,
+    /useDragHandle\(\{(?![\s\S]*sensitivity:)[\s\S]*getCurrentValue: \(\) => height/,
+    'terminal resize should track the raw pointer delta so the edge stays under the mouse',
+  )
+  assert.match(
+    resizeHookSource,
+    /flushSync\(\(\) => onHeightChange\(nextHeight\)\)/,
+    'terminal resize should flush height changes synchronously so tabs follow the divider',
+  )
+  assert.match(
+    dockSource,
+    /event\.preventDefault\(\)[\s\S]*onResizePointerDown\(event\)/,
+    'terminal resize drag should prevent text selection before starting drag',
+  )
+  assert.match(
+    dockSource,
+    /document\.body\.style\.userSelect = 'none'[\s\S]*document\.body\.style\.webkitUserSelect = 'none'/,
+    'terminal resize drag should suppress browser text selection while dragging',
+  )
+  assert.match(
+    terminalCss,
+    /\.project-terminal-resize-affordance[\s\S]*width: 100%;[\s\S]*background-color: rgba\(115, 115, 115, 0\.42\);[\s\S]*opacity: 0;[\s\S]*transition: background-color 120ms ease, transform 120ms ease, opacity 120ms ease;/,
+    'terminal resize affordance should reuse the side-chat resize hover color and transition',
+  )
+  assert.match(
+    terminalCss,
+    /\.project-terminal-resize-handle:hover \.project-terminal-resize-affordance,[\s\S]*data-dragging='true'[\s\S]*opacity: 1;/,
+    'terminal resize affordance should appear on hover and while dragging',
+  )
+  assert.doesNotMatch(
+    browserShellCss,
+    /project-terminal-resize/,
+    'terminal-specific resize CSS should stay colocated with the terminal feature',
+  )
+})
+
+test('chat surface reserves the dragged terminal height', async () => {
+  const source = await readFile(chatSurfacePath, 'utf8')
+  const chatProjectDocksSource = await readFile(chatProjectDocksPath, 'utf8')
+
+  assert.match(
+    chatProjectDocksSource,
+    /const \[terminalHeightPx, setTerminalHeightPx\] = React\.useState\(DEFAULT_PROJECT_TERMINAL_HEIGHT_PX\)/,
+    'chat project dock state should own the terminal height so layout can respond to resize drags',
+  )
+  assert.match(
+    source,
+    /bottomDockHeight=\{isTerminalOpen \? terminalHeightPx : 0\}/,
+    'chat surface layout should reserve the actual dragged terminal height',
+  )
+  assert.match(
+    source,
+    /height=\{terminalHeightPx\}[\s\S]*onHeightChange=\{setTerminalHeightPx\}/,
+    'terminal dock should report height changes back to the chat layout',
+  )
+  assert.doesNotMatch(
+    source,
+    /bottomDockHeight=\{isTerminalOpen \? 240 : 0\}/,
+    'chat surface should not reserve a hard-coded terminal height',
+  )
+})

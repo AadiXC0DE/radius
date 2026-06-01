@@ -1,0 +1,44 @@
+import type { BrowserShellRuntimeProvider } from './contracts'
+
+export interface BrowserShellChatCapabilities {
+  images: boolean
+  mcp: boolean
+  skills: boolean
+  checkpoints: boolean
+}
+
+export interface BrowserShellRuntimeCapabilityOptions {
+  mcpAvailable?: boolean
+}
+
+const UNSUPPORTED_CAPABILITIES: BrowserShellChatCapabilities = {
+  images: false,
+  mcp: false,
+  skills: false,
+  checkpoints: false,
+}
+
+export function getBrowserShellRuntimeCapabilities(
+  provider?: BrowserShellRuntimeProvider | null,
+  options: BrowserShellRuntimeCapabilityOptions = {},
+): BrowserShellChatCapabilities {
+  if (provider === 'pi') {
+    return { ...UNSUPPORTED_CAPABILITIES, images: true, skills: true }
+  }
+  void options
+  return { ...UNSUPPORTED_CAPABILITIES }
+}
+
+/**
+ * Returns true when the given (provider, model) pair is expected to
+ * accept image input. Today this delegates to the runtime-level
+ * capability flag, but the signature accepts a model id so callers can
+ * be retrofitted once Pi exposes per-model vision metadata.
+ */
+export function supportsVision(
+  provider?: BrowserShellRuntimeProvider | null,
+  _modelId?: string | null,
+): boolean {
+  void _modelId
+  return getBrowserShellRuntimeCapabilities(provider).images
+}

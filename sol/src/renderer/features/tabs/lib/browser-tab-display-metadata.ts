@@ -1,0 +1,12 @@
+import type { BrowserTabFaviconStatus } from './chat-page-favicon'
+
+export type { BrowserTabFaviconStatus } from './chat-page-favicon'
+
+export type BrowserTabDisplayTitleSource = 'chat'
+
+export type BrowserTabDisplayMetadata = {
+  displayTitle?: string | null
+  displayTitleSource?: BrowserTabDisplayTitleSource | null
+  faviconStatus?: BrowserTabFaviconStatus | null
+  faviconBadgeColor?: string | null
+}

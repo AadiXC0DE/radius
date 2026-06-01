@@ -1,0 +1,1509 @@
+// Must be the first import: installs `error` listeners on stdout/stderr
+// before anything else can log, so a Ctrl+C teardown that closes the
+// parent pipe doesn't surface as an EPIPE uncaught exception popup.
+import '@main/lib/swallow-stdio-epipe'
+import '@main/lib/internal-pages/register-browser-shell-scheme'
+
+import { mkdirSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, session, type Rectangle, type SaveDialogOptions } from 'electron'
+
+const browserShellUserDataDir = process.env.BROWSER_SHELL_USER_DATA_DIR?.trim()
+if (browserShellUserDataDir) {
+  const resolvedUserDataDir = resolve(browserShellUserDataDir)
+  mkdirSync(resolvedUserDataDir, { recursive: true })
+  app.setPath('userData', resolvedUserDataDir)
+}
+
+import type { BrowserShellProfileRecord, OpenProfileWindowResult } from '@shared/profiles/contracts'
+import { PROFILES_UPDATED_EVENT } from '@shared/profiles/channels'
+import { profileAllowsExtensionAccess } from '@shared/profiles/extension-access'
+import {
+  tabSessionSnapshotForProfileWindow,
+  type BrowserShellTabSessionSnapshot,
+} from '@shared/tabs/tab-session'
+import type { BrowserShellRecentlyClosedWindowEntry } from '@shared/tabs/recently-closed'
+import {
+  OPEN_URL_IN_TAB_EVENT,
+  type OpenUrlInTabRequest,
+} from '@shared/tabs/open-url-in-tab'
+import {
+  PWA_CONFIRM_INSTALL_CHANNEL,
+  PWA_CONFIRM_OPEN_APP_WINDOW_CHANNEL,
+  PWA_GET_WINDOW_CONTEXT_CHANNEL,
+  PWA_OPEN_APP_WINDOW_CHANNEL,
+  type PwaConfirmInstallRequest,
+  type PwaConfirmInstallResponse,
+  type PwaConfirmOpenAppWindowRequest,
+  type PwaConfirmOpenAppWindowResponse,
+  type PwaOpenAppWindowRequest,
+  type PwaOpenAppWindowResponse,
+  type PwaWindowContext,
+} from '@shared/pwa/contracts'
+import { NEWTAB_URL } from '@shared/internal-pages/urls'
+import {
+  EXTENSION_CONFIRM_INSTALL_CHANNEL,
+  EXTENSION_GET_BROWSER_DISPLAY_NAME_CHANNEL,
+  type BrowserShellExtensionBrowserDisplayNameResponse,
+  type BrowserShellExtensionInstallConfirmRequest,
+  type BrowserShellExtensionInstallConfirmResponse,
+} from '@shared/extensions/install-contracts'
+import { installApplicationMenu } from '@main/lib/application-menu'
+import { setIsBrowserShellWindow } from '@main/lib/browser-shell-windows'
+import { registerBrowserShortcuts } from '@main/lib/browser-shortcuts'
+import {
+  createDevelopmentDockIconPath,
+} from '@main/lib/dev-dock-icon'
+import { registerBookmarkHandlers } from '@main/features/bookmarks/bookmarks'
+import { registerDownloadsHandlers } from '@main/features/downloads/downloads'
+import { registerDownloadsForAllProfiles } from '@main/features/downloads/session'
+import {
+  registerContentBlockingHandlers,
+} from '@main/features/content-blocking/content-blocking'
+import { registerAuthDialogHandlers } from '@main/features/auth/auth-dialogs'
+import { registerJavaScriptDialogHandlers } from '@main/features/dialogs/javascript-dialogs'
+import { registerChatHistoryHandlers } from '@main/lib/chat/chat-history'
+import { registerChatTitleHandlers } from '@main/lib/chat/chat-title'
+import { registerProjectGitHandlers } from '@main/lib/project-git/project-git-ipc'
+import { registerTerminalHandlers } from '@main/lib/terminal/terminal-ipc'
+import { browserShellTerminalService } from '@main/lib/terminal/terminal-service'
+import {
+  applyReplayEnvAtStartup,
+  getReplayController,
+  installReplayRuntimeBindings,
+  registerReplayIpc,
+} from '@main/lib/replay'
+import { registerSkillsHandlers } from '@main/lib/skills/skills-ipc'
+import { installContentFetchIpcBridge } from '@main/lib/content-fetch/ipc-bridge'
+import { setTelemetrySink } from '@main/lib/content-fetch/telemetry'
+// Side-effect imports — registering extractors / integrations / PDF
+// extractor with the content-fetch controller. Order doesn't matter:
+// the controller resolves by URL match priority.
+import '@main/lib/content-fetch/extractors/index'
+import '@main/lib/content-fetch/integrations/index'
+import '@main/lib/content-fetch/fetchers/index'
+import '@main/lib/content-fetch/pdf/pdf-extractor'
+import { installPDFJSBackend } from '@main/lib/content-fetch/pdf/pdfjs-backend'
+import { installTesseractOCRBackend } from '@main/lib/content-fetch/pdf/tesseract-ocr-backend'
+import { installContentFetchCachePersistence } from '@main/lib/content-fetch/cache-bootstrap'
+import {
+  emitAgentAuthChanged,
+  onAgentAuthChanged,
+  registerAgentAuthIpcHandlers,
+} from '@main/lib/agent-auth/agent-auth-service'
+import {
+  BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL,
+  BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL,
+  CHAT_PERMISSION_REPLY_CHANNEL,
+  CHAT_PICK_FILES_CHANNEL,
+  CHAT_PICK_PROJECT_DIRECTORY_CHANNEL,
+  CHAT_PREWARM_CHANNEL,
+  CHAT_TURN_CANCEL_CHANNEL,
+  CHAT_TURN_CONTINUE_CHANNEL,
+  CHAT_TURN_HYDRATE_CHANNEL,
+  CHAT_TURN_RESUME_CHANNEL,
+  CHAT_TURN_START_CHANNEL,
+  CHAT_TURN_STEER_CHANNEL,
+  type BrowserShellPermissionReplyPayload,
+  type BrowserShellSaveTextFileRequest,
+  type BrowserShellSaveTextFileResponse,
+  type BrowserShellPickProjectDirectoryResponse,
+  type BrowserShellPickFilesResponse,
+  type BrowserShellChatPrewarmRequest,
+  type BrowserShellChatPrewarmResponse,
+  type BrowserShellChatTurnCancelRequest,
+  type BrowserShellChatTurnContinueRequest,
+  type BrowserShellChatTurnContinueResponse,
+  type BrowserShellChatTurnHydrateRequest,
+  type BrowserShellChatTurnHydrateResponse,
+  type BrowserShellChatTurnResumeRequest,
+  type BrowserShellChatTurnResumeResponse,
+  type BrowserShellChatTurnStartRequest,
+  type BrowserShellChatTurnStartResponse,
+  type BrowserShellChatTurnSteerRequest,
+  type BrowserShellChatTurnSteerResponse,
+} from '@shared/chat/contracts'
+import { resolvePermissionReply } from '@main/lib/agent-runtime/permission-router'
+import { chatTurnService } from '@main/lib/chat/chat-turn-service'
+import { prewarmPi } from '@main/lib/pi/pi-runner'
+import {
+  startWorkOSCallbackServer,
+  stopWorkOSCallbackServer,
+} from '@main/lib/auth/workos-callback-server'
+import {
+  isLoggedIn,
+  loadStoredWorkOSTokens,
+  onWorkOSTokensChanged,
+} from '@main/lib/auth/workos-token-storage'
+import { registerDisplayMediaForAllProfiles } from '@main/features/profiles/session/display-media'
+import { registerDevToolsHandlers } from '@main/features/devtools/devtools'
+import { registerExtensionsHandlers, loadPersistedExtensionsForAllProfiles } from '@main/features/extensions/extensions'
+import {
+  registerExtensionActionHandlers,
+  type RefreshExtensionActionSessionListeners,
+} from '@main/features/extensions/extension-actions'
+import { showExtensionInstallDialog } from '@main/features/extensions/install-dialog'
+import {
+  createWindowForExtensionRequest,
+  type ExtensionWindowCreateApi,
+} from '@main/features/extensions/window-create'
+import { loadStartupExtensionsForProfiles } from '@main/features/extensions/startup-extension-loader'
+import {
+  registerNewtabOverrideProfileRefreshHandlers,
+  withProfileNewtabOverride,
+} from '@main/features/extensions/newtab-overrides'
+import { waitForRestoredExtensionTabsReady } from '@main/features/extensions/restored-extension-tabs'
+import { registerFindInPageHandlers } from '@main/features/find-in-page/find-in-page'
+import { registerNativeBrowserTabsHandlers } from '@main/features/native-browser/native-browser-tabs'
+import { registerExternalProtocolDialogHandlers } from '@main/features/navigation/external-protocol-dialog'
+import { registerNavigationHistoryMenuHandlers } from '@main/features/navigation/navigation-history-menu'
+import { registerOmnibarOverlayHandlers } from '@main/features/navigation/omnibar-overlay'
+import { registerProtocolHandlerPickerDialogHandlers } from '@main/features/navigation/protocol-handler-picker-dialog'
+import { registerRepostFormDialogHandlers } from '@main/features/navigation/repost-form-dialog'
+import { registerChooserHandlers } from '@main/features/permissions/choosers'
+import { registerFileDialogHandlers } from '@main/features/permissions/file-dialogs'
+import { registerPermissionsHandlers } from '@main/features/permissions/permissions'
+import { configurePictureInPictureExperience } from '@main/lib/picture-in-picture'
+import { registerPrintHandlers } from '@main/features/print/print'
+import { registerPrintPreviewSurfaceHandlers } from '@main/features/print/print-preview-surface'
+import {
+  closePrivateBrowsingWindows,
+  createPrivateBrowsingProfile,
+  getPrivateBrowsingProfile,
+  isPrivateBrowsingProfileId,
+  registerPrivateBrowsingHandlers,
+  registerPrivateBrowsingWindow,
+  unregisterPrivateBrowsingWindow,
+} from '@main/features/private-browsing/private-browsing'
+import type { BrowserShellOpenPrivateWindowRequest, BrowserShellOpenPrivateWindowResponse } from '@shared/private-browsing/contracts'
+import { registerSecurityInterstitialHandlers } from '@main/features/security/security-interstitials'
+import { installTextContextMenu } from '@main/lib/text-context-menu'
+import { registerSiteMenuHandlers } from '@main/features/site-menu/site-menu'
+import { registerSidebarOverlayHandlers } from '@main/features/sidebar/sidebar-overlay'
+import { registerSplitWithTabHandlers } from '@main/features/tabs/split-with-tab'
+import { registerTabHoverCardHandlers } from '@main/features/tabs/tab-hover-card'
+import { registerTabContextMenuHandlers } from '@main/features/tabs/tab-context-menu'
+import { registerTabSearchHandlers } from '@main/features/tabs/tab-search'
+import {
+  recordRecentlyClosedWindow,
+  registerRecentlyClosedTabHandlers,
+} from '@main/features/tabs/recently-closed-store'
+import { registerSavedTabGroupHandlers } from '@main/features/tabs/saved-tab-groups-store'
+import {
+  readTabSessionWindows,
+  registerTabSessionHandlers,
+  removeTabSessionWindow,
+} from '@main/features/tabs/tab-session-store'
+import { registerTooltipHandlers } from '@main/features/tooltip/tooltip'
+import { registerTranslationHandlers } from '@main/features/translation/translation-offers'
+import { registerBrowserHarnessFeature } from '@main/features/browser-harness/register-browser-harness-feature'
+import { cleanupTabSwitcherSessionsForWindow, registerTabSwitcherHandlers } from '@main/features/tabs/tab-switcher'
+import { cleanupTabTearOutState, queuePendingTabAdoption, registerTabTearOutHandlers } from '@main/features/tabs/tab-tearout'
+import { registerWindowDragHandlers } from '@main/features/window/window-drag'
+import { createBrowserWindow } from '@main/windows/create-browser-window'
+import { applyTrafficLightPositionForLayout, setTrafficLightVisibility } from '@main/windows/browser-window-options'
+import { buildBrowserUserAgent } from '@main/lib/browser-user-agent'
+import { configureProfileSettingsActions, openSettingsWindow, refreshSettingsWindow } from '@main/features/settings/settings-router'
+import {
+  getNativeSettingsPreferences,
+  updateNativeSettingsPreferences,
+} from '@main/features/settings/settings-preferences-store'
+import {
+  BROWSER_KEYBINDINGS_GET_SNAPSHOT_CHANNEL,
+  BROWSER_KEYBINDINGS_GET_CONTENTVIEW_PRELOAD_PATH_CHANNEL,
+  BROWSER_KEYBINDINGS_RESET_ALL_CHANNEL,
+  BROWSER_KEYBINDINGS_RESET_SHORTCUT_CHANNEL,
+  BROWSER_KEYBINDINGS_SET_CONFLICT_POLICY_CHANNEL,
+  BROWSER_KEYBINDINGS_SET_SHORTCUT_CHANNEL,
+  BROWSER_KEYBINDINGS_UPDATED_CHANNEL,
+} from '@shared/shortcuts/contracts'
+import {
+  getBrowserKeybindingsSnapshot,
+  onKeybindingsChanged,
+  resetAllKeybindings,
+  resetKeybinding,
+  setKeybindingConflictPolicy,
+  setKeybindingOverride,
+} from '@main/lib/keybindings/keybindings-store'
+import { ensureDefaultProfile } from '@main/features/profiles/bootstrap/ensure-default-profile'
+import {
+  createProfile,
+  enableChromeInternalPagesForAllProfiles,
+} from '@main/features/profiles/import/create-or-import-profile'
+import { runChromeBrowserImportWizard } from '@main/features/profiles/import/browser-import-dialog'
+import { registerProfileIpc } from '@main/features/profiles/ipc/register-profile-ipc'
+import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
+import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
+import { registerInternalPagesForAllProfiles } from '@main/lib/internal-pages/register-internal-pages'
+import {
+  getBrowserShellDevUpdateButtonOverride,
+  setBrowserShellDevUpdateButtonOverride,
+  setupBrowserShellAutoUpdater,
+} from '@main/lib/updates/update-controller'
+import { initSentryMain } from '@main/lib/observability/sentry-runtime'
+import { syncSentryUser } from '@main/lib/observability/sentry-user'
+import { createSentryContentFetchTelemetrySink } from '@main/lib/content-fetch/content-fetch-sentry-adapter'
+
+const BROWSER_SHELL_APP_NAME = 'Sol'
+app.setName(BROWSER_SHELL_APP_NAME)
+
+type CreateManagedWindowOptions = {
+  bounds?: Rectangle
+  browserTabSessionWindow?: BrowserShellTabSessionSnapshot
+  profileId?: string
+  show?: boolean
+  tabSessionWindowId?: string
+  beforeLoad?: (window: BrowserWindow) => void
+}
+
+type ExtensionPermissionRequest = {
+  extensionId?: string
+  extensionName?: string
+  permissions?: unknown
+  origins?: unknown
+  warnings?: unknown
+  sourceUrl?: string
+  tabId?: number
+  windowId?: number
+}
+
+type ExtensionPermissionRequestApi = {
+  setPermissionRequestHandler?: (
+    handler: ((request: ExtensionPermissionRequest, callback: (allowed: boolean) => void) => void) | null,
+  ) => void
+}
+
+type ExtensionIncognitoAccessEntry = {
+  extensionId?: string
+  enabled?: boolean
+}
+
+type IncognitoOptInExtensionApi = {
+  getAllExtensions?: () => Array<{ id?: string; name?: string; path?: string }>
+  getAllIncognitoAccess?: () => ExtensionIncognitoAccessEntry[]
+  loadExtension?: (
+    extensionPath: string,
+    options?: { allowFileAccess?: boolean; allowTemporarySession?: boolean },
+  ) => Promise<{ id?: string; name?: string } | undefined>
+}
+
+const profileRegistry = getProfileRegistry()
+const profileWindowManager = getProfileWindowManager()
+const pwaWindowContexts = new Map<number, Extract<PwaWindowContext, { mode: 'pwa' }>>()
+let refreshExtensionActionSessionListeners: RefreshExtensionActionSessionListeners = () => {}
+let refreshNewtabOverrideSessionListeners: () => void = () => {}
+let appQuitRequested = false
+
+initSentryMain()
+
+// Browser-shell should present as a browser, not as an Electron embedder.
+// Some sign-in risk systems reject the Electron product token after submit.
+app.userAgentFallback = buildBrowserUserAgent(app.userAgentFallback)
+configurePictureInPictureExperience()
+
+function resolveProfileId(profileId?: string): string {
+  const explicitProfileId = profileId && !isPrivateBrowsingProfileId(profileId)
+    ? profileId
+    : null
+  const focusedProfileId = profileWindowManager.getFocusedWindowProfileId()
+  const focusedNormalProfileId = focusedProfileId && !isPrivateBrowsingProfileId(focusedProfileId)
+    ? focusedProfileId
+    : null
+  return explicitProfileId
+    ?? focusedNormalProfileId
+    ?? profileRegistry.getDefaultProfileId()
+    ?? ensureDefaultProfile(profileRegistry).id
+}
+
+function profileIdShouldPersistBrowserState(profileId: string | null): boolean {
+  return !profileId || !isPrivateBrowsingProfileId(profileId)
+}
+
+function resolveProfileForWindow(window: BrowserWindow | null): string {
+  const profileId = window ? profileWindowManager.getWindowProfileId(window.id) : null
+  return resolveProfileId(profileId ?? undefined)
+}
+
+function resolveBrowserShellProfileForWindow(
+  window: BrowserWindow | null,
+): OpenProfileWindowResult['profile'] | null {
+  if (!window || window.isDestroyed()) return null
+  const profileId = profileWindowManager.getWindowProfileId(window.id)
+  return getPrivateBrowsingProfile(profileId) ?? (profileId ? profileRegistry.getProfile(profileId) : null)
+}
+
+function resolveDownloadScopeForWindow(window: BrowserWindow | null): string | null {
+  return resolveBrowserShellProfileForWindow(window)?.partition ?? null
+}
+
+function extensionAccessAllowedForWindow(window: BrowserWindow | null): boolean {
+  const profile = resolveBrowserShellProfileForWindow(window)
+    ?? profileRegistry.getProfile(resolveProfileForWindow(window))
+  return profileAllowsExtensionAccess(profile)
+}
+
+function readIncognitoOptInExtensionIds(profile: OpenProfileWindowResult['profile'] | null): string[] {
+  if (!profile || isPrivateBrowsingProfileId(profile.id)) return []
+  const extensions = (session.fromPartition(profile.partition).extensions ?? {}) as IncognitoOptInExtensionApi
+  if (!extensions.getAllIncognitoAccess) return []
+  try {
+    return [...new Set(extensions.getAllIncognitoAccess()
+      .filter((entry) => entry?.enabled === true && typeof entry.extensionId === 'string')
+      .map((entry) => String(entry.extensionId || '').trim())
+      .filter(Boolean))]
+  } catch (error) {
+    console.warn('[browser-shell:private-browsing] failed to read incognito extension access', {
+      profileId: profile.id,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    return []
+  }
+}
+
+async function loadIncognitoOptInExtensionsForPrivateProfile(
+  sourceProfile: OpenProfileWindowResult['profile'] | null,
+  privateProfile: OpenProfileWindowResult['profile'],
+  allowedExtensionIds: string[],
+): Promise<void> {
+  if (!sourceProfile || allowedExtensionIds.length === 0) return
+
+  const sourceExtensions = (session.fromPartition(sourceProfile.partition).extensions ?? {}) as IncognitoOptInExtensionApi
+  const privateExtensions = (session.fromPartition(privateProfile.partition).extensions ?? {}) as IncognitoOptInExtensionApi
+  if (!sourceExtensions.getAllExtensions || !privateExtensions.loadExtension) return
+
+  const installed = new Map(sourceExtensions.getAllExtensions()
+    .map((extension) => [String(extension.id || '').trim(), extension] as const)
+    .filter(([extensionId, extension]) => Boolean(extensionId && extension?.path)))
+  for (const extensionId of allowedExtensionIds) {
+    const extension = installed.get(extensionId)
+    const extensionPath = typeof extension?.path === 'string' ? extension.path : ''
+    if (!extensionPath) continue
+    try {
+      await privateExtensions.loadExtension(extensionPath, {
+        allowFileAccess: true,
+        allowTemporarySession: true,
+      })
+      console.info('[browser-shell:private-browsing] loaded incognito extension opt-in', {
+        sourceProfileId: sourceProfile.id,
+        privateProfileId: privateProfile.id,
+        extensionId,
+      })
+    } catch (error) {
+      console.warn('[browser-shell:private-browsing] incognito extension opt-in failed', {
+        sourceProfileId: sourceProfile.id,
+        privateProfileId: privateProfile.id,
+        extensionId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+}
+
+function broadcastProfilesUpdated(): void {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (window.isDestroyed()) continue
+    window.webContents.send(PROFILES_UPDATED_EVENT)
+  }
+}
+
+function refreshNewtabOverrideSessionRefreshListeners(): void {
+  refreshNewtabOverrideSessionListeners()
+  refreshNewtabOverrideSessionListeners = registerNewtabOverrideProfileRefreshHandlers({
+    listProfiles: () => profileRegistry.listProfiles(),
+    onChanged: () => {
+      registerExtensionWindowCreateHandlers()
+      broadcastProfilesUpdated()
+    },
+  })
+}
+
+function broadcastKeybindingsUpdated(): void {
+  const snapshot = getBrowserKeybindingsSnapshot()
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (window.isDestroyed()) continue
+    window.webContents.send(BROWSER_KEYBINDINGS_UPDATED_CHANNEL, snapshot)
+  }
+}
+
+function refreshApplicationMenu(): void {
+  installApplicationMenu({
+    createWindow: (profileId) => createAndRegisterManagedWindow({ profileId }),
+    createPrivateWindow: () => {
+      void openPrivateBrowsingWindow()
+    },
+    openSettings: (options) => {
+      openSettingsWindow(options)
+    },
+    openProfileWindow: (profileId) => {
+      openProfileWindow(profileId)
+    },
+    importFromAnotherBrowser: () => {
+      void importFromAnotherBrowser()
+    },
+    listProfiles: () => profileRegistry.listProfiles(),
+    getFocusedProfileId: () => profileWindowManager.getFocusedWindowProfileId(),
+    dev: {
+      showDevMenu: !app.isPackaged,
+      forceUpdateButtonVisible: getBrowserShellDevUpdateButtonOverride(),
+      setForceUpdateButtonVisible: (enabled) => {
+        setBrowserShellDevUpdateButtonOverride(enabled)
+        refreshApplicationMenu()
+      },
+    },
+  })
+}
+
+function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserWindow {
+  const profileId = resolveProfileId(options.profileId)
+  const profile = profileRegistry.getProfile(profileId)
+  return createBrowserWindow({
+    bounds: options.bounds,
+    browserTabSessionWindow: options.browserTabSessionWindow,
+    partition: profile?.partition,
+    profileId,
+    show: options.show,
+    tabSessionWindowId: options.tabSessionWindowId,
+    beforeLoad: options.beforeLoad,
+    onClosed: (windowId, details) => {
+      const closedProfileId = profileWindowManager.getWindowProfileId(windowId) ?? profileId
+      if (!appQuitRequested && details.tabSessionWindowId) {
+        const closedWindow = removeTabSessionWindow(closedProfileId, details.tabSessionWindowId)
+        if (closedWindow) {
+          recordRecentlyClosedWindow(closedProfileId, { window: closedWindow })
+        }
+      }
+      cleanupTabTearOutState(windowId)
+      cleanupTabSwitcherSessionsForWindow(windowId)
+      profileWindowManager.unregisterWindow(windowId)
+      refreshApplicationMenu()
+    },
+  })
+}
+
+function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}): BrowserWindow {
+  const profileId = resolveProfileId(options.profileId)
+  let registered = false
+  const window = createManagedWindow({
+    ...options,
+    profileId,
+    beforeLoad: (createdWindow) => {
+      options.beforeLoad?.(createdWindow)
+      profileWindowManager.registerWindow(profileId, createdWindow)
+      profileRegistry.markOpened(profileId)
+      registered = true
+    },
+  })
+  if (!registered) {
+    profileWindowManager.registerWindow(profileId, window)
+    profileRegistry.markOpened(profileId)
+  }
+  refreshApplicationMenu()
+  return window
+}
+
+function registerExtensionWindowCreateHandlers(): void {
+  for (const profile of profileRegistry.listProfiles()) {
+    const extensions = session.fromPartition(profile.partition).extensions as ExtensionWindowCreateApi | undefined
+    if (!profileAllowsExtensionAccess(profile)) {
+      extensions?.setWindowCreateHandler?.(null)
+      continue
+    }
+    const decoratedProfile = withProfileNewtabOverride(profile)
+    const defaultUrl = decoratedProfile?.newtabOverride?.url ?? NEWTAB_URL
+    extensions?.setWindowCreateHandler?.((request) => createWindowForExtensionRequest(profile.id, request ?? {}, {
+      createWindow: createAndRegisterManagedWindow,
+      defaultUrl,
+      getWindowsForProfile: (profileId) => profileWindowManager.getWindowsForProfile(profileId),
+      queuePendingAdoption: (window, pending) => {
+        queuePendingTabAdoption(window as BrowserWindow, pending)
+      },
+    }))
+  }
+}
+
+function stringArrayFromUnknown(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.map((entry) => String(entry || '').trim()).filter(Boolean)
+    : []
+}
+
+function findExtensionPermissionRequestWindow(profileId: string, request: ExtensionPermissionRequest): BrowserWindow | null {
+  const requestWindowId = Number(request.windowId)
+  if (Number.isFinite(requestWindowId) && requestWindowId > 0) {
+    const requestWindow = BrowserWindow.fromId(requestWindowId)
+    if (
+      requestWindow &&
+      !requestWindow.isDestroyed() &&
+      profileWindowManager.getWindowProfileId(requestWindow.id) === profileId
+    ) {
+      return requestWindow
+    }
+  }
+
+  const focusedWindow = BrowserWindow.getFocusedWindow()
+  if (
+    focusedWindow &&
+    !focusedWindow.isDestroyed() &&
+    profileWindowManager.getWindowProfileId(focusedWindow.id) === profileId
+  ) {
+    return focusedWindow
+  }
+
+  return profileWindowManager.getWindowForProfile(profileId) ?? null
+}
+
+async function confirmExtensionPermissionRequest(
+  sourceWindow: BrowserWindow | null,
+  request: ExtensionPermissionRequest,
+): Promise<boolean> {
+  const autoConfirm = process.env.BROWSER_SHELL_AUTO_CONFIRM_EXTENSION_PERMISSION?.trim()
+  if (autoConfirm === '1') return true
+  if (autoConfirm === '0') return false
+
+  const extensionName = String(request.extensionName || '').trim() || 'This extension'
+  const appName = getBrowserDisplayName()
+  const warnings = stringArrayFromUnknown(request.warnings)
+  const permissions = stringArrayFromUnknown(request.permissions)
+  const origins = stringArrayFromUnknown(request.origins)
+  const requestedItems = [
+    ...warnings,
+    ...permissions.map((permission) => `Use ${permission}`),
+    ...origins.map((origin) => `Read and change site data for ${origin}`),
+  ].filter(Boolean)
+  const detail = requestedItems.length > 0
+    ? `${extensionName} wants to:\n${requestedItems.map((item) => `- ${item}`).join('\n')}`
+    : `${extensionName} is requesting additional access.`
+
+  const result = await dialog.showMessageBox(sourceWindow ?? undefined, {
+    type: 'question',
+    message: `Allow "${extensionName}" in ${appName}?`,
+    detail,
+    buttons: ['Allow', 'Cancel'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  })
+  return result.response === 0
+}
+
+function registerExtensionPermissionRequestHandlers(): void {
+  for (const profile of profileRegistry.listProfiles()) {
+    const extensions = session.fromPartition(profile.partition).extensions as ExtensionPermissionRequestApi | undefined
+    if (!profileAllowsExtensionAccess(profile)) {
+      extensions?.setPermissionRequestHandler?.(null)
+      continue
+    }
+    extensions?.setPermissionRequestHandler?.((request, callback) => {
+      const normalizedRequest = request ?? {}
+      const sourceWindow = findExtensionPermissionRequestWindow(profile.id, normalizedRequest)
+      confirmExtensionPermissionRequest(sourceWindow, normalizedRequest)
+        .then((allowed) => callback(allowed === true))
+        .catch(() => callback(false))
+    })
+  }
+}
+
+function getWindowContext(window: BrowserWindow | null): PwaWindowContext {
+  if (!window || window.isDestroyed()) return { mode: 'browser' }
+  return pwaWindowContexts.get(window.id) ?? { mode: 'browser' }
+}
+
+function openProfileWindow(profileId: string): OpenProfileWindowResult {
+  const profile = profileRegistry.getProfile(profileId)
+  if (!profile) {
+    throw new Error(`Unknown profile: ${profileId}`)
+  }
+
+  const { window, created } = profileWindowManager.focusOrCreateProfileWindow(profileId, (nextProfileId) =>
+    createAndRegisterManagedWindow({ profileId: nextProfileId }),
+  )
+  const openedProfile = profileRegistry.markOpened(profileId) ?? profile
+  refreshApplicationMenu()
+  return {
+    windowId: window.id,
+    created,
+    profile: openedProfile,
+  }
+}
+
+function sendOpenUrlInTab(window: BrowserWindow, request: OpenUrlInTabRequest): void {
+  if (window.isDestroyed()) return
+  if (window.webContents.isLoading()) {
+    window.webContents.once('did-finish-load', () => {
+      if (window.isDestroyed()) return
+      window.webContents.send(OPEN_URL_IN_TAB_EVENT, request)
+    })
+    return
+  }
+  window.webContents.send(OPEN_URL_IN_TAB_EVENT, request)
+}
+
+function openUrlInProfile(profileId: string, url: string): void {
+  const result = openProfileWindow(profileId)
+  const window = BrowserWindow.fromId(result.windowId)
+  if (!window) return
+  sendOpenUrlInTab(window, { url })
+}
+
+async function openPrivateBrowsingWindow(
+  request: BrowserShellOpenPrivateWindowRequest = {},
+): Promise<BrowserShellOpenPrivateWindowResponse> {
+  try {
+    const sourceProfileId = resolveProfileId()
+    const sourceProfile = profileRegistry.getProfile(sourceProfileId)
+    const privateAllowedExtensionIds = readIncognitoOptInExtensionIds(sourceProfile)
+    const profile = createPrivateBrowsingProfile({ privateAllowedExtensionIds })
+    await loadIncognitoOptInExtensionsForPrivateProfile(
+      sourceProfile,
+      profile,
+      privateAllowedExtensionIds,
+    )
+    let registered = false
+    const window = createBrowserWindow({
+      partition: profile.partition,
+      profileId: profile.id,
+      show: request.show !== false,
+      beforeLoad: (createdWindow) => {
+        profileWindowManager.registerWindow(profile.id, createdWindow)
+        registerPrivateBrowsingWindow(createdWindow, profile)
+        registered = true
+      },
+      onClosed: (windowId) => {
+        unregisterPrivateBrowsingWindow(windowId)
+        cleanupTabTearOutState(windowId)
+        cleanupTabSwitcherSessionsForWindow(windowId)
+        profileWindowManager.unregisterWindow(windowId)
+        refreshApplicationMenu()
+      },
+    })
+    if (!registered) {
+      profileWindowManager.registerWindow(profile.id, window)
+      registerPrivateBrowsingWindow(window, profile)
+    }
+    const targetUrl = typeof request.url === 'string' && request.url.trim()
+      ? request.url.trim()
+      : ''
+    if (targetUrl) {
+      sendOpenUrlInTab(window, { url: targetUrl })
+    }
+    refreshApplicationMenu()
+    return {
+      opened: true,
+      windowId: window.id,
+      profile,
+    }
+  } catch (error) {
+    return {
+      opened: false,
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
+}
+
+function openPwaAppWindow(request: PwaOpenAppWindowRequest): PwaOpenAppWindowResponse {
+  const url = String(request?.url || '').trim()
+  if (!url) return { opened: false }
+  const profileId = resolveProfileId(request.profileId)
+  const window = createAndRegisterManagedWindow({
+    profileId,
+    beforeLoad: (createdWindow) => {
+      pwaWindowContexts.set(createdWindow.id, {
+        appId: String(request.appId || ''),
+        backgroundColor: request.backgroundColor,
+        manifestId: request.manifestId,
+        mode: 'pwa',
+        name: request.name,
+        scope: request.scope,
+        themeColor: request.themeColor,
+        url,
+      })
+      createdWindow.once('closed', () => {
+        pwaWindowContexts.delete(createdWindow.id)
+      })
+    },
+  })
+  sendOpenUrlInTab(window, { url })
+  return { opened: true, windowId: window.id }
+}
+
+async function restoreInitialBrowserWindows(): Promise<void> {
+  const profileId = resolveProfileId()
+  const restoredWindows = readTabSessionWindows(profileId)
+  if (restoredWindows.length === 0) {
+    createAndRegisterManagedWindow({ profileId })
+    return
+  }
+
+  const profile = profileRegistry.getProfile(profileId)
+  if (profile?.partition) {
+    try {
+      const waitResult = await waitForRestoredExtensionTabsReady(
+        session.fromPartition(profile.partition),
+        restoredWindows,
+      )
+      if (waitResult.extensionIds.length > 0) {
+        const logPayload = {
+          profileId,
+          partition: profile.partition,
+          extensionIds: waitResult.extensionIds,
+          loadedExtensionIds: waitResult.loadedExtensionIds,
+          missingExtensionIds: waitResult.missingExtensionIds,
+          ready: waitResult.ready,
+          timedOut: waitResult.timedOut,
+          waitedMs: waitResult.waitedMs,
+          ...(waitResult.error ? { error: waitResult.error } : {}),
+        }
+        if (waitResult.ready) {
+          console.info('[browser-shell:extensions] restored extension tabs ready before native restore', logPayload)
+        } else {
+          console.warn('[browser-shell:extensions] restored extension tabs not ready before native restore', logPayload)
+        }
+      }
+    } catch (error) {
+      console.warn('[browser-shell:extensions] restored extension tab readiness check failed', {
+        profileId,
+        partition: profile.partition,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  for (const restoredWindow of restoredWindows) {
+    createAndRegisterManagedWindow({
+      profileId,
+      tabSessionWindowId: restoredWindow.id,
+    })
+  }
+}
+
+function restoreRecentlyClosedWindowEntry(
+  profileId: string | null,
+  entry: BrowserShellRecentlyClosedWindowEntry,
+): { windowId: number } | null {
+  const snapshot = tabSessionSnapshotForProfileWindow({
+    version: 1,
+    windows: [entry.window],
+    lastActiveWindowId: entry.window.id,
+  }, entry.window.id)
+  if (!snapshot) return null
+
+  const window = createAndRegisterManagedWindow({
+    browserTabSessionWindow: snapshot,
+    profileId: profileId ?? undefined,
+    tabSessionWindowId: entry.window.id,
+  })
+  return { windowId: window.id }
+}
+
+async function confirmOpenPwaAppWindow(
+  sourceWindow: BrowserWindow | null,
+  request: PwaConfirmOpenAppWindowRequest,
+): Promise<PwaConfirmOpenAppWindowResponse> {
+  const appName = String(request?.name || '').trim() || 'this app'
+  const result = await dialog.showMessageBox(sourceWindow ?? undefined, {
+    type: 'question',
+    message: `Open ${appName} in its app window?`,
+    detail: 'You can keep this link in the current tab or open the installed app in a separate app window.',
+    buttons: ['Open App Window', 'Stay in Tab'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  })
+  return { openIn: result.response === 0 ? 'pwa' : 'tab' }
+}
+
+async function confirmInstallPwa(
+  sourceWindow: BrowserWindow | null,
+  request: PwaConfirmInstallRequest,
+): Promise<PwaConfirmInstallResponse> {
+  const appName = String(request?.name || '').trim() || 'this app'
+  const serviceWorkerDetail = (() => {
+    if (!request?.serviceWorker) return 'Service worker status is unknown.'
+    if (request.serviceWorker.fetchHandler) {
+      return 'This app has a service worker with a fetch handler.'
+    }
+    if (request.serviceWorker.registered) {
+      return 'This app has a service worker, but no fetch handler was detected.'
+    }
+    return 'No service worker was detected for this app.'
+  })()
+  const result = await dialog.showMessageBox(sourceWindow ?? undefined, {
+    type: 'question',
+    message: `Install ${appName}?`,
+    detail: `The app will be saved to this browser profile and can open in a separate app window.\n\n${serviceWorkerDetail}`,
+    buttons: ['Install', 'Cancel'],
+    defaultId: 0,
+    cancelId: 1,
+    checkboxLabel: 'Open in app window after installing',
+    checkboxChecked: true,
+    noLink: true,
+  })
+  return {
+    install: result.response === 0,
+    openAfterInstall: result.checkboxChecked === true,
+  }
+}
+
+function getBrowserDisplayName(): string {
+  const configuredName = String(process.env.BROWSER_SHELL_BROWSER_NAME || '').trim()
+  if (configuredName && configuredName !== 'Dia') return configuredName
+
+  const appName = String(app.getName() || app.name || '').trim()
+  if (appName === BROWSER_SHELL_APP_NAME) return appName
+  if (appName && appName !== 'Electron' && appName !== 'browser-shell' && appName !== 'solbrowser' && appName !== 'Dia') {
+    return appName
+  }
+  return BROWSER_SHELL_APP_NAME
+}
+
+async function confirmInstallExtension(
+  sourceWindow: BrowserWindow | null,
+  request: BrowserShellExtensionInstallConfirmRequest,
+): Promise<BrowserShellExtensionInstallConfirmResponse> {
+  const autoConfirm = process.env.BROWSER_SHELL_AUTO_CONFIRM_EXTENSION_INSTALL?.trim()
+  if (autoConfirm === '1') return { install: true }
+  if (autoConfirm === '0') return { install: false }
+
+  const appName = getBrowserDisplayName()
+  return showExtensionInstallDialog(sourceWindow, request, appName)
+}
+
+async function importFromAnotherBrowser(): Promise<void> {
+  const focusedWindow = BrowserWindow.getFocusedWindow()
+  const placeholderProfileId = pristineSyntheticDefaultProfileId()
+  try {
+    const profiles = await runChromeBrowserImportWizard()
+    if (profiles.length === 0) {
+      return
+    }
+
+    const preferredProfile = profiles[0]
+    if (!preferredProfile) {
+      return
+    }
+    profileRegistry.setDefaultProfile(preferredProfile.id)
+    openProfileWindow(preferredProfile.id)
+    removePristineSyntheticDefaultProfile(placeholderProfileId, preferredProfile.id)
+    refreshApplicationMenu()
+    refreshSettingsWindow({ profileId: preferredProfile.id, section: 'profiles' })
+  } catch (error) {
+    await dialog.showMessageBox(focusedWindow ?? undefined, {
+      type: 'warning',
+      message: 'Unable to import from another browser',
+      detail: error instanceof Error ? error.message : 'Please try again.',
+    })
+  }
+}
+
+function normalizedProfileName(name: string): string {
+  return name.trim().toLocaleLowerCase()
+}
+
+function isPristineSyntheticDefaultProfile(profile: BrowserShellProfileRecord): boolean {
+  return profile.id === 'default' &&
+    normalizedProfileName(profile.name) === 'default' &&
+    !profile.importedFrom &&
+    !profile.importedFromBrowser &&
+    !profile.importedFromProfileName &&
+    !profile.importedFromWorkspaceName &&
+    !profile.importSummary
+}
+
+function pristineSyntheticDefaultProfileId(): string | null {
+  const profiles = profileRegistry.listProfiles()
+  if (profiles.length !== 1) return null
+  const profile = profiles[0]
+  return profile && isPristineSyntheticDefaultProfile(profile) ? profile.id : null
+}
+
+function removePristineSyntheticDefaultProfile(
+  profileId: string | null,
+  preferredProfileId: string,
+): void {
+  if (!profileId || profileId === preferredProfileId) return
+  const profile = profileRegistry.getProfile(profileId)
+  if (!profile || !isPristineSyntheticDefaultProfile(profile)) return
+
+  for (const window of profileWindowManager.getWindowsForProfile(profileId)) {
+    window.close()
+  }
+  profileRegistry.removeProfile(profileId)
+}
+
+async function createProfileFromPrompt(name: string): Promise<string> {
+  const profile = createProfile({
+    name,
+  })
+  openProfileWindow(profile.id)
+  refreshApplicationMenu()
+  refreshSettingsWindow({ profileId: profile.id, section: 'profiles' })
+  broadcastProfilesUpdated()
+  return profile.id
+}
+
+async function renameProfileFromSettings(profileId: string, name: string): Promise<string> {
+  const profile = profileRegistry.renameProfile(profileId, name)
+  if (!profile) {
+    throw new Error('Unable to rename profile.')
+  }
+
+  refreshApplicationMenu()
+  refreshSettingsWindow({ profileId: profile.id, section: 'profiles' })
+  broadcastProfilesUpdated()
+  return profile.id
+}
+
+async function setDefaultProfileFromSettings(profileId: string): Promise<string> {
+  const profile = profileRegistry.setDefaultProfile(profileId)
+  if (!profile) {
+    throw new Error('Unable to make this the default profile.')
+  }
+
+  refreshApplicationMenu()
+  refreshSettingsWindow({ profileId: profile.id, section: 'profiles' })
+  broadcastProfilesUpdated()
+  return profile.id
+}
+
+async function setProfileColorFromSettings(profileId: string, color: string): Promise<string> {
+  const profile = profileRegistry.setProfileColor(profileId, color)
+  if (!profile) {
+    throw new Error('Unable to update profile color.')
+  }
+
+  refreshSettingsWindow({ profileId: profile.id, section: 'profiles' })
+  broadcastProfilesUpdated()
+  return profile.id
+}
+
+async function deleteProfileFromSettings(profileId: string): Promise<string | null> {
+  const profiles = profileRegistry.listProfiles()
+  if (profiles.length <= 1) {
+    throw new Error('At least one profile must remain.')
+  }
+
+  const existing = profileRegistry.getProfile(profileId)
+  if (!existing) {
+    throw new Error('Unable to find that profile.')
+  }
+
+  const fallbackProfileId = profiles.find((profile) => profile.id !== profileId)?.id
+    ?? profileRegistry.getDefaultProfileId()
+  if (!fallbackProfileId) {
+    throw new Error('Unable to choose a remaining profile.')
+  }
+
+  const deletedWindow = profileWindowManager.getWindowForProfile(profileId)
+  const shouldFocusFallback = deletedWindow?.isFocused()
+    || !profiles.some((profile) => profile.id !== profileId && profileWindowManager.getWindowForProfile(profile.id))
+
+  const removed = profileRegistry.removeProfile(profileId)
+  if (!removed) {
+    throw new Error('Unable to delete that profile.')
+  }
+
+  if (shouldFocusFallback) {
+    openProfileWindow(fallbackProfileId)
+  }
+
+  deletedWindow?.close()
+  refreshApplicationMenu()
+  refreshSettingsWindow({ profileId: fallbackProfileId, section: 'profiles' })
+  broadcastProfilesUpdated()
+  return fallbackProfileId
+}
+
+function registerSettingsHandlers(): void {
+  ipcMain.handle('browser-shell:settings:open', (_event, options) => {
+    return openSettingsWindow(options)
+  })
+
+  ipcMain.handle('browser-shell:settings:get-preferences', () => {
+    return getNativeSettingsPreferences()
+  })
+
+  ipcMain.handle('browser-shell:settings:update-preferences', (_event, updates) => {
+    const result = updateNativeSettingsPreferences(updates)
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed()) {
+        window.webContents.send('settings-preferences-updated', result)
+        // The macOS traffic-light position is owned by AppKit, so we
+        // can't move it from the renderer. Push the new layout's
+        // origin into every live window here so toggling Settings →
+        // Tabs → Sidebar reflows the lights immediately, in lockstep
+        // with the renderer's chrome change.
+        applyTrafficLightPositionForLayout(window, result.tabLayout)
+      }
+    }
+    return result
+  })
+
+  ipcMain.handle(BROWSER_KEYBINDINGS_GET_SNAPSHOT_CHANNEL, () => {
+    return getBrowserKeybindingsSnapshot()
+  })
+
+  ipcMain.handle(BROWSER_KEYBINDINGS_SET_SHORTCUT_CHANNEL, (_event, request) => {
+    const commandId = typeof request?.commandId === 'string' ? request.commandId : ''
+    const accelerator = request?.accelerator === null
+      ? null
+      : typeof request?.accelerator === 'string'
+        ? request.accelerator
+        : undefined
+    if (accelerator === undefined) {
+      throw new Error('Missing keybinding accelerator.')
+    }
+    return setKeybindingOverride(commandId, accelerator)
+  })
+
+  ipcMain.handle(BROWSER_KEYBINDINGS_RESET_SHORTCUT_CHANNEL, (_event, commandId) => {
+    return resetKeybinding(commandId)
+  })
+
+  ipcMain.handle(BROWSER_KEYBINDINGS_RESET_ALL_CHANNEL, () => {
+    return resetAllKeybindings()
+  })
+
+  ipcMain.handle(BROWSER_KEYBINDINGS_SET_CONFLICT_POLICY_CHANNEL, (_event, request) => {
+    const commandId = typeof request?.commandId === 'string' ? request.commandId : ''
+    return setKeybindingConflictPolicy(commandId, request?.policy)
+  })
+
+  ipcMain.on(BROWSER_KEYBINDINGS_GET_CONTENTVIEW_PRELOAD_PATH_CHANNEL, (event) => {
+    event.returnValue = pathToFileURL(join(__dirname, '../preload/contentview-keybindings.js')).toString()
+  })
+
+  onKeybindingsChanged(() => {
+    refreshApplicationMenu()
+    refreshSettingsWindow({
+      profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
+    })
+    broadcastKeybindingsUpdated()
+  })
+}
+
+function registerPwaHandlers(): void {
+  ipcMain.handle(PWA_GET_WINDOW_CONTEXT_CHANNEL, (event) => {
+    return getWindowContext(BrowserWindow.fromWebContents(event.sender))
+  })
+  ipcMain.handle(PWA_CONFIRM_INSTALL_CHANNEL, (event, request: PwaConfirmInstallRequest) => {
+    return confirmInstallPwa(BrowserWindow.fromWebContents(event.sender), request)
+  })
+  ipcMain.handle(PWA_CONFIRM_OPEN_APP_WINDOW_CHANNEL, (event, request: PwaConfirmOpenAppWindowRequest) => {
+    return confirmOpenPwaAppWindow(BrowserWindow.fromWebContents(event.sender), request)
+  })
+  ipcMain.handle(PWA_OPEN_APP_WINDOW_CHANNEL, (_event, request: PwaOpenAppWindowRequest) => {
+    return openPwaAppWindow(request)
+  })
+}
+
+function registerExtensionInstallHandlers(): void {
+  ipcMain.handle(
+    EXTENSION_GET_BROWSER_DISPLAY_NAME_CHANNEL,
+    (): BrowserShellExtensionBrowserDisplayNameResponse => ({
+      browserName: getBrowserDisplayName(),
+    }),
+  )
+  ipcMain.handle(
+    EXTENSION_CONFIRM_INSTALL_CHANNEL,
+    (event, request: BrowserShellExtensionInstallConfirmRequest) => {
+      return confirmInstallExtension(BrowserWindow.fromWebContents(event.sender), request)
+    },
+  )
+}
+
+function registerWindowControlHandlers(): void {
+  ipcMain.handle('browser-shell:window-controls:set-traffic-lights-visible', (event, visible) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (!window) return false
+    setTrafficLightVisibility(window, visible !== false)
+    return true
+  })
+}
+
+installTextContextMenu()
+
+function setDevelopmentDockIcon(): void {
+  if (app.isPackaged || process.platform !== 'darwin' || !app.dock) return
+
+  setDevelopmentDockIconFrame(createDevelopmentDockIconPath(app.getAppPath(), app.getPath('temp')))
+}
+
+function setDevelopmentDockIconFrame(iconPath: string): void {
+  const icon = nativeImage.createFromPath(iconPath)
+  if (!icon.isEmpty()) {
+    app.dock.setIcon(icon.resize({ width: 512, height: 512 }))
+  }
+}
+
+app.whenReady().then(async () => {
+  setDevelopmentDockIcon()
+  setTelemetrySink(createSentryContentFetchTelemetrySink())
+  ensureDefaultProfile(profileRegistry)
+  enableChromeInternalPagesForAllProfiles(profileRegistry)
+  await registerDownloadsForAllProfiles(profileRegistry)
+  await registerDisplayMediaForAllProfiles(profileRegistry)
+  // Mount browser-shell:// for any profile sessions that already existed
+  // before this launch. New profiles created after startup get registered
+  // through `enableChromeInternalPages` in create-or-import-profile.ts.
+  await registerInternalPagesForAllProfiles(profileRegistry)
+  registerExtensionWindowCreateHandlers()
+  registerExtensionPermissionRequestHandlers()
+  refreshExtensionActionSessionListeners = registerExtensionActionHandlers({
+    allowExtensionsForWindow: extensionAccessAllowedForWindow,
+    resolvePartitionForWindow: (window) => {
+      const profile = resolveBrowserShellProfileForWindow(window)
+        ?? profileRegistry.getProfile(resolveProfileForWindow(window))
+      return profile?.partition
+    },
+    listProfilePartitions: () => profileRegistry.listProfiles().map((profile) => ({
+      profileId: profile.id,
+      partition: profile.partition,
+    })),
+    getWindowsForProfile: (profileId) => profileWindowManager.getWindowsForProfile(profileId),
+  })
+  refreshNewtabOverrideSessionRefreshListeners()
+  await loadPersistedExtensionsForAllProfiles()
+  await loadStartupExtensionsForProfiles(profileRegistry.listProfiles())
+
+  // WorkOS auth: load any persisted token and start the loopback
+  // callback server so the OAuth redirect can land. Whenever tokens
+  // change (login / logout / refresh), poke the settings window so the
+  // Inspector Agent button label rebuilds from the new auth state.
+  const propagateAuthChanged = (): void => {
+    syncSentryUser()
+    emitAgentAuthChanged()
+    refreshSettingsWindow({
+      profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
+    })
+  }
+
+  await loadStoredWorkOSTokens()
+  propagateAuthChanged()
+  setupBrowserShellAutoUpdater()
+  startWorkOSCallbackServer()
+  onWorkOSTokensChanged(propagateAuthChanged)
+  onAgentAuthChanged(() => {
+    refreshSettingsWindow({
+      profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
+    })
+  })
+  configureProfileSettingsActions({
+    getFocusedProfileId: () => profileWindowManager.getFocusedWindowProfileId(),
+    openProfileWindow,
+    openUrlInProfile,
+    createProfile: createProfileFromPrompt,
+    renameProfile: renameProfileFromSettings,
+    deleteProfile: deleteProfileFromSettings,
+    setDefaultProfile: setDefaultProfileFromSettings,
+    setProfileColor: setProfileColorFromSettings,
+    importChromeProfile: importFromAnotherBrowser,
+  })
+  registerSettingsHandlers()
+  registerContentBlockingHandlers({
+    resolveSessionForWindow: (window) => {
+      const profile = resolveBrowserShellProfileForWindow(window)
+        ?? profileRegistry.getProfile(resolveProfileForWindow(window))
+      return profile ? session.fromPartition(profile.partition) : session.defaultSession
+    },
+  })
+  registerPwaHandlers()
+  registerExtensionInstallHandlers()
+  registerDevToolsHandlers()
+  registerNativeBrowserTabsHandlers()
+  registerExtensionsHandlers()
+  registerPrintHandlers()
+  registerPrintPreviewSurfaceHandlers()
+  registerPrivateBrowsingHandlers({
+    openWindow: openPrivateBrowsingWindow,
+    closeWindows: closePrivateBrowsingWindows,
+  })
+  registerWindowControlHandlers()
+  registerProfileIpc({
+    openProfileWindow,
+    decorateProfile: withProfileNewtabOverride,
+    setProfileColor: (profileId, color) => profileRegistry.setProfileColor(profileId, color),
+    onProfilesChanged: () => {
+      registerExtensionWindowCreateHandlers()
+      registerExtensionPermissionRequestHandlers()
+      refreshExtensionActionSessionListeners()
+      refreshNewtabOverrideSessionRefreshListeners()
+      refreshApplicationMenu()
+      refreshSettingsWindow({
+        profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
+      })
+      broadcastProfilesUpdated()
+    },
+  })
+  refreshApplicationMenu()
+  registerTabTearOutHandlers(
+    createAndRegisterManagedWindow,
+    (windowId) => profileWindowManager.getWindowProfileId(windowId),
+    (profileId) => profileWindowManager.getWindowsForProfile(profileId),
+  )
+  setIsBrowserShellWindow((windowId) => profileWindowManager.getWindowProfileId(windowId) !== null)
+  registerDownloadsHandlers({
+    resolveScopeForWindow: resolveDownloadScopeForWindow,
+  })
+  registerTabSwitcherHandlers()
+  registerTabSessionHandlers(
+    (windowId) => profileWindowManager.getWindowProfileId(windowId),
+    { shouldPersistProfile: profileIdShouldPersistBrowserState },
+  )
+  registerRecentlyClosedTabHandlers(
+    (windowId) => profileWindowManager.getWindowProfileId(windowId),
+    {
+      onChanged: () => {
+        refreshApplicationMenu()
+      },
+      restoreWindow: restoreRecentlyClosedWindowEntry,
+    },
+  )
+  registerSavedTabGroupHandlers(
+    (windowId) => profileWindowManager.getWindowProfileId(windowId),
+  )
+  registerPermissionsHandlers()
+  registerJavaScriptDialogHandlers()
+  registerExternalProtocolDialogHandlers()
+  registerProtocolHandlerPickerDialogHandlers()
+  registerRepostFormDialogHandlers()
+  registerAuthDialogHandlers()
+  registerChooserHandlers()
+  registerFileDialogHandlers()
+  registerSecurityInterstitialHandlers()
+  registerTranslationHandlers()
+  registerNavigationHistoryMenuHandlers()
+  registerSiteMenuHandlers()
+  registerSidebarOverlayHandlers()
+  registerBookmarkHandlers()
+  registerChatHistoryHandlers()
+  registerChatTitleHandlers()
+  registerSkillsHandlers()
+  registerAgentAuthIpcHandlers()
+  registerProjectGitHandlers()
+  registerTerminalHandlers()
+  registerBrowserHarnessFeature()
+  installContentFetchIpcBridge()
+  installPDFJSBackend()
+  installTesseractOCRBackend()
+  installContentFetchCachePersistence()
+  installReplayRuntimeBindings()
+  registerReplayIpc()
+  // Rebuild the application menu whenever the replay state changes so
+  // the Replay submenu reflects the current scenario / mode without
+  // requiring a manual refresh.
+  getReplayController().onStateChanged(() => refreshApplicationMenu())
+  await applyReplayEnvAtStartup()
+  ipcMain.handle('browser-shell:auth:is-authenticated', () => isLoggedIn())
+  ipcMain.handle('browser-shell:clipboard:read-text', () => clipboard.readText())
+  ipcMain.handle(BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL, (_event, text: string) => {
+    clipboard.writeText(String(text ?? ''))
+    return true
+  })
+  ipcMain.handle(
+    BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL,
+    async (event, request: BrowserShellSaveTextFileRequest): Promise<BrowserShellSaveTextFileResponse> => {
+      const content = String(request?.content ?? '')
+      const window = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow()
+      const options = {
+        title: 'Save Plan',
+        defaultPath: request?.defaultPath?.trim() || 'plan.md',
+        buttonLabel: 'Save',
+        properties: ['createDirectory', 'showOverwriteConfirmation'],
+      } satisfies SaveDialogOptions
+      const result = window
+        ? await dialog.showSaveDialog(window, options)
+        : await dialog.showSaveDialog(options)
+      if (result.canceled || !result.filePath) {
+        return { success: false, canceled: true }
+      }
+      try {
+        await writeFile(result.filePath, content, 'utf8')
+        return { success: true, path: result.filePath }
+      } catch (error) {
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        }
+      }
+    },
+  )
+  ipcMain.handle(
+    CHAT_PICK_PROJECT_DIRECTORY_CHANNEL,
+    async (event): Promise<BrowserShellPickProjectDirectoryResponse> => {
+      const window = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow()
+      const result = window
+        ? await dialog.showOpenDialog(window, {
+            title: 'Choose Project for Chat',
+            buttonLabel: 'Open',
+            properties: ['openDirectory'],
+          })
+        : await dialog.showOpenDialog({
+            title: 'Choose Project for Chat',
+            buttonLabel: 'Open',
+            properties: ['openDirectory'],
+          })
+
+      if (result.canceled || result.filePaths.length === 0) {
+        return { success: false, path: null }
+      }
+
+      return { success: true, path: result.filePaths[0] }
+    },
+  )
+  ipcMain.handle(
+    CHAT_PICK_FILES_CHANNEL,
+    async (event): Promise<BrowserShellPickFilesResponse> => {
+      const window = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow()
+      const result = window
+        ? await dialog.showOpenDialog(window, {
+            title: 'Attach Files to Chat',
+            buttonLabel: 'Attach',
+            properties: ['openFile', 'multiSelections'],
+          })
+        : await dialog.showOpenDialog({
+            title: 'Attach Files to Chat',
+            buttonLabel: 'Attach',
+            properties: ['openFile', 'multiSelections'],
+          })
+
+      if (result.canceled || result.filePaths.length === 0) {
+        return { success: false, paths: [] }
+      }
+
+      return { success: true, paths: result.filePaths }
+    },
+  )
+  ipcMain.handle(
+    CHAT_TURN_START_CHANNEL,
+    async (event, request: BrowserShellChatTurnStartRequest): Promise<BrowserShellChatTurnStartResponse> => {
+      try {
+        return await chatTurnService.startTurn(request, event.sender)
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  )
+  ipcMain.handle(
+    CHAT_TURN_CONTINUE_CHANNEL,
+    (_event, request: BrowserShellChatTurnContinueRequest): BrowserShellChatTurnContinueResponse => {
+      try {
+        return chatTurnService.continueTurn(request)
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  )
+  ipcMain.handle(
+    CHAT_TURN_RESUME_CHANNEL,
+    (_event, request: BrowserShellChatTurnResumeRequest): BrowserShellChatTurnResumeResponse => {
+      try {
+        return chatTurnService.resumeTurn(request)
+      } catch (err) {
+        return {
+          ok: false,
+          events: [],
+          error: err instanceof Error ? err.message : String(err),
+        }
+      }
+    },
+  )
+  ipcMain.handle(
+    CHAT_TURN_HYDRATE_CHANNEL,
+    (_event, request: BrowserShellChatTurnHydrateRequest): BrowserShellChatTurnHydrateResponse => {
+      try {
+        return chatTurnService.hydrateConversation(request)
+      } catch (err) {
+        return {
+          ok: false,
+          turns: [],
+          error: err instanceof Error ? err.message : String(err),
+        }
+      }
+    },
+  )
+  ipcMain.on(CHAT_TURN_CANCEL_CHANNEL, (_event, request: BrowserShellChatTurnCancelRequest) => {
+    chatTurnService.cancelTurn(request)
+  })
+  ipcMain.handle(
+    CHAT_TURN_STEER_CHANNEL,
+    (_event, request: BrowserShellChatTurnSteerRequest): BrowserShellChatTurnSteerResponse => {
+      try {
+        return chatTurnService.steerTurn(request)
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  )
+  ipcMain.handle(
+    CHAT_PREWARM_CHANNEL,
+    async (_event, request: BrowserShellChatPrewarmRequest): Promise<BrowserShellChatPrewarmResponse> => {
+      try {
+        return await prewarmPi(request)
+      } catch (err) {
+        return {
+          success: false,
+          alreadyWarmed: false,
+          error: err instanceof Error ? err.message : String(err),
+        }
+      }
+    },
+  )
+  ipcMain.on(
+    CHAT_PERMISSION_REPLY_CHANNEL,
+    (_event, payload: BrowserShellPermissionReplyPayload) => {
+      chatTurnService.recordPermissionResolved(payload)
+      resolvePermissionReply(payload)
+    },
+  )
+  registerFindInPageHandlers()
+  registerOmnibarOverlayHandlers()
+  registerWindowDragHandlers()
+  registerTabSearchHandlers()
+  registerSplitWithTabHandlers()
+  registerTabHoverCardHandlers()
+  registerTabContextMenuHandlers()
+  registerTooltipHandlers()
+  registerBrowserShortcuts({
+    mainHandlers: {
+      'app.open-settings': () => {
+        openSettingsWindow({ profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined })
+      },
+      'app.new-window': () => {
+        createAndRegisterManagedWindow({
+          profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
+        })
+      },
+      'app.new-incognito-window': () => {
+        void openPrivateBrowsingWindow()
+      },
+      'app.close-window': () => {
+        const focused = BrowserWindow.getFocusedWindow()
+        if (focused && !focused.isDestroyed()) focused.close()
+      },
+    },
+  })
+  await restoreInitialBrowserWindows()
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createAndRegisterManagedWindow()
+    }
+  })
+})
+
+app.on('window-all-closed', () => {
+  app.quit()
+})
+
+// Release the loopback OAuth callback port before the process exits so
+// the next launch can rebind cleanly. Without this, electron-vite's
+// dev-mode reloads of the main process leave a zombie listener bound
+// to 19848, and the next attempt fails with EADDRINUSE.
+app.on('before-quit', () => {
+  appQuitRequested = true
+  browserShellTerminalService.stopAll()
+  stopWorkOSCallbackServer()
+})

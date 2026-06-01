@@ -1,0 +1,1823 @@
+import { ipcRenderer, type IpcRendererEvent } from 'electron'
+import type {
+  BeginTearOutPreviewLiftRequest,
+  BeginTearOutPreviewRequest,
+  BeginTearOutPreviewResponse,
+  CancelTearOutPreviewRequest,
+  CommitTearOutPreviewRequest,
+  GetTearOutSplitIntentRequest,
+  PendingTearOutAdoption,
+  PrimeTearOutPreviewRequest,
+  ReturnTearOutToDockedReplicaRequest,
+  TargetTearOutAdoptedRequest,
+  TearOutHapticPattern,
+  TearOutSourceHoverStateEvent,
+  TearOutTargetBarLayoutRequest,
+  TearOutTargetCommitEvent,
+  TearOutTargetHoverEnterEvent,
+  TearOutTargetHoverLeaveEvent,
+  TearOutTargetHoverUpdateEvent,
+  UpdateTearOutPreviewRequest,
+} from '@shared/tabs/tab-tearout'
+import {
+  TEAROUT_PENDING_AVAILABLE_EVENT,
+  TEAROUT_PERFORM_HAPTIC_CHANNEL,
+  TEAROUT_PREVIEW_BEGIN_CHANNEL,
+  TEAROUT_PREVIEW_BEGIN_LIFT_CHANNEL,
+  TEAROUT_PREVIEW_CANCEL_CHANNEL,
+  TEAROUT_PREVIEW_COMMIT_CHANNEL,
+  TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL,
+  TEAROUT_PREVIEW_DISCARD_PRIME_CHANNEL,
+  TEAROUT_PREVIEW_PRIME_CHANNEL,
+  TEAROUT_PREVIEW_RETURN_TO_DOCKED_CHANNEL,
+  TEAROUT_CONSUME_PENDING_CHANNEL,
+  TEAROUT_HAS_PENDING_CHANNEL,
+  TEAROUT_PREVIEW_UPDATE_CHANNEL,
+  TEAROUT_SOURCE_HOVER_STATE_EVENT,
+  TEAROUT_TARGET_ADOPTED_CHANNEL,
+  TEAROUT_TARGET_BAR_LAYOUT_CHANNEL,
+  TEAROUT_TARGET_COMMIT_EVENT,
+  TEAROUT_TARGET_HOVER_ENTER_EVENT,
+  TEAROUT_TARGET_HOVER_LEAVE_EVENT,
+  TEAROUT_TARGET_HOVER_UPDATE_EVENT,
+} from '@shared/tabs/tab-tearout'
+import type {
+  DeepPartial,
+  TabTearOutDebugConfig,
+  TabTearOutDebugExportFormat,
+} from '@shared/tabs/tab-tearout-debug'
+import {
+  TEAROUT_DEBUG_GET_CONFIG_CHANNEL,
+  TEAROUT_DEBUG_GET_EXPORT_CHANNEL,
+  TEAROUT_DEBUG_GET_RUNS_CHANNEL,
+  TEAROUT_DEBUG_RESET_CONFIG_CHANNEL,
+  TEAROUT_DEBUG_UPDATE_CONFIG_CHANNEL,
+} from '@shared/tabs/tab-tearout-debug'
+import type { ParsedTabTearOutProbeRun } from '@shared/tabs/tab-tearout-probe-parser'
+import type {
+  TabSwitcherEndRequest,
+  TabSwitcherSetIndexRequest,
+  TabSwitcherStartRequest,
+  TabSwitcherUpdateRequest,
+} from '@shared/tabs/tab-switcher'
+import type { TabSwitcherInputEvent } from '@shared/tabs/tab-switcher'
+import {
+  TAB_SWITCHER_END_CHANNEL,
+  TAB_SWITCHER_INPUT_EVENT,
+  TAB_SWITCHER_RESOLVE_FAVICON_CHANNEL,
+  TAB_SWITCHER_SET_INDEX_CHANNEL,
+  TAB_SWITCHER_START_CHANNEL,
+  TAB_SWITCHER_UPDATE_CHANNEL,
+} from '@shared/tabs/tab-switcher'
+import {
+  BROWSER_KEYBINDINGS_GET_SNAPSHOT_CHANNEL,
+  BROWSER_KEYBINDINGS_GET_CONTENTVIEW_PRELOAD_PATH_CHANNEL,
+  BROWSER_KEYBINDINGS_RESET_ALL_CHANNEL,
+  BROWSER_KEYBINDINGS_RESET_SHORTCUT_CHANNEL,
+  BROWSER_KEYBINDINGS_SET_CONFLICT_POLICY_CHANNEL,
+  BROWSER_KEYBINDINGS_SET_SHORTCUT_CHANNEL,
+  BROWSER_KEYBINDINGS_UPDATED_CHANNEL,
+  BROWSER_SHORTCUT_TRIGGER_CHANNEL,
+  type BrowserKeybindingsSnapshot,
+  type BrowserShortcutConflictPolicy,
+  type BrowserShortcutId,
+  type BrowserShortcutTriggerEvent,
+} from '@shared/shortcuts/contracts'
+import {
+  FIND_IN_PAGE_EVENT_CHANNEL,
+  FIND_IN_PAGE_HIDE_CHANNEL,
+  FIND_IN_PAGE_SHOW_CHANNEL,
+  FIND_IN_PAGE_UPDATE_CHANNEL,
+  type FindInPageHideRequest,
+  type FindInPageNativeEvent,
+  type FindInPageShowRequest,
+  type FindInPageUpdateRequest,
+} from '@shared/find-in-page/contracts'
+import type { SettingsWindowShowOptions } from '@shared/settings/contracts'
+import {
+  PERMISSIONS_HIDE_PROMPT_CHANNEL,
+  PERMISSIONS_SHOW_PROMPT_CHANNEL,
+  type PermissionPopoverDecision,
+  type PermissionPopoverRequest,
+} from '@shared/permissions/contracts'
+import {
+  AUTH_SHOW_DIALOG_CHANNEL,
+  type BrowserShellAuthDialogRequest,
+  type BrowserShellAuthDialogResponse,
+} from '@shared/auth/contracts'
+import {
+  JAVASCRIPT_DIALOG_SHOW_CHANNEL,
+  type BrowserShellJavaScriptDialogRequest,
+  type BrowserShellJavaScriptDialogResponse,
+} from '@shared/dialogs/contracts'
+import {
+  NAVIGATION_HISTORY_MENU_SHOW_CHANNEL,
+  EXTERNAL_PROTOCOL_DIALOG_SHOW_CHANNEL,
+  PROTOCOL_HANDLER_PICKER_DIALOG_SHOW_CHANNEL,
+  REPOST_FORM_DIALOG_SHOW_CHANNEL,
+  type NavigationHistoryMenuShowRequest,
+  type NavigationHistoryMenuShowResponse,
+  type ExternalProtocolDialogRequest,
+  type ExternalProtocolDialogResponse,
+  type ProtocolHandlerPickerDialogRequest,
+  type ProtocolHandlerPickerDialogResponse,
+  type RepostFormDialogRequest,
+  type RepostFormDialogResponse,
+} from '@shared/navigation/contracts'
+import {
+  CHOOSERS_SHOW_DIALOG_CHANNEL,
+  type BrowserShellChooserDialogRequest,
+  type BrowserShellChooserDialogResponse,
+} from '@shared/choosers/contracts'
+import {
+  FILE_DIALOG_SHOW_CHANNEL,
+  type BrowserShellFileDialogRequest,
+  type BrowserShellFileDialogResponse,
+} from '@shared/files/contracts'
+import {
+  SECURITY_INTERSTITIAL_SHOW_CHANNEL,
+  type BrowserShellSecurityInterstitialRequest,
+  type BrowserShellSecurityInterstitialResponse,
+} from '@shared/security/contracts'
+import {
+  TRANSLATION_SHOW_OFFER_CHANNEL,
+  type TranslationShowOfferRequest,
+  type TranslationShowOfferResponse,
+} from '@shared/translation/contracts'
+import {
+  BOOKMARKS_HIDE_POPOVER_CHANNEL,
+  BOOKMARKS_SHOW_POPOVER_CHANNEL,
+  type BookmarkPopoverHideRequest,
+  type BookmarkPopoverShowRequest,
+  type BookmarkPopoverShowResponse,
+} from '@shared/bookmarks/contracts'
+import {
+  SITE_MENU_SHOW_CERTIFICATE_CHANNEL,
+  SITE_MENU_SHOW_CHANNEL,
+  type SiteMenuShowCertificateRequest,
+  type SiteMenuShowCertificateResponse,
+  type SiteMenuShowRequest,
+  type SiteMenuShowResponse,
+} from '@shared/site-menu/contracts'
+import {
+  TAB_SEARCH_HIDE_POPOVER_CHANNEL,
+  TAB_SEARCH_HOVER_PREVIEW_EVENT,
+  TAB_SEARCH_SHOW_POPOVER_CHANNEL,
+  type TabSearchHoverPreviewEvent,
+  type TabSearchPopoverHideRequest,
+  type TabSearchPopoverShowRequest,
+  type TabSearchPopoverShowResponse,
+} from '@shared/tab-search/contracts'
+import {
+  SPLIT_WITH_TAB_HIDE_MENU_CHANNEL,
+  SPLIT_WITH_TAB_SHOW_MENU_CHANNEL,
+  type SplitWithTabMenuHideRequest,
+  type SplitWithTabMenuShowRequest,
+  type SplitWithTabMenuShowResponse,
+} from '@shared/split-with-tab/contracts'
+import {
+  SIDEBAR_OVERLAY_HIDE_CHANNEL,
+  SIDEBAR_OVERLAY_INTENT_EVENT,
+  SIDEBAR_OVERLAY_SHOW_CHANNEL,
+  type SidebarOverlayIntentEvent,
+  type SidebarOverlayShowRequest,
+} from '@shared/sidebar-overlay/contracts'
+import {
+  OMNIBAR_OVERLAY_HIDE_CHANNEL,
+  OMNIBAR_OVERLAY_INPUT_EVENT,
+  OMNIBAR_OVERLAY_SHOW_CHANNEL,
+  OMNIBAR_OVERLAY_UPDATE_CHANNEL,
+  type OmnibarOverlayInputEvent,
+  type OmnibarOverlayHideRequest,
+  type OmnibarOverlayShowRequest,
+  type OmnibarOverlayShowResponse,
+  type OmnibarOverlayUpdateRequest,
+} from '@shared/omnibar-overlay/contracts'
+import {
+  WINDOW_DRAG_BEGIN_CHANNEL,
+  type WindowDragBeginRequest,
+} from '@shared/window/contracts'
+import {
+  TAB_HOVER_CARD_BUTTON_EVENT,
+  TAB_HOVER_CARD_HIDE_CHANNEL,
+  TAB_HOVER_CARD_HOVER_EVENT,
+  TAB_HOVER_CARD_SHOW_CHANNEL,
+  TAB_HOVER_CARD_UPDATE_CHANNEL,
+  type TabHoverCardButtonEvent,
+  type TabHoverCardHideRequest,
+  type TabHoverCardHoverEvent,
+  type TabHoverCardShowRequest,
+  type TabHoverCardUpdateRequest,
+} from '@shared/tab-hover-card/contracts'
+import {
+  NATIVE_TOOLTIP_HIDE_CHANNEL,
+  NATIVE_TOOLTIP_SHOW_CHANNEL,
+  type NativeTooltipHideRequest,
+  type NativeTooltipShowRequest,
+} from '@shared/tooltip/contracts'
+import {
+  OPEN_URL_IN_TAB_EVENT,
+  type OpenUrlInTabRequest,
+} from '@shared/tabs/open-url-in-tab'
+import {
+  DOWNLOADS_CANCEL_CHANNEL,
+  DOWNLOADS_CLEAR_CHANNEL,
+  DOWNLOADS_CLOSE_NATIVE_POPOVER_CHANNEL,
+  DOWNLOADS_FILE_ICON_CHANNEL,
+  DOWNLOADS_IS_NATIVE_AVAILABLE_CHANNEL,
+  DOWNLOADS_LIST_CHANNEL,
+  DOWNLOADS_NATIVE_CLEARED_EVENT,
+  DOWNLOADS_NATIVE_POPOVER_CLOSED_EVENT,
+  DOWNLOADS_NATIVE_VIEW_ALL_EVENT,
+  DOWNLOADS_OPEN_CHANNEL,
+  DOWNLOADS_PAUSE_CHANNEL,
+  DOWNLOADS_REMOVE_CHANNEL,
+  DOWNLOADS_RESUME_CHANNEL,
+  DOWNLOADS_SHOW_IN_FOLDER_CHANNEL,
+  DOWNLOADS_SHOW_NATIVE_POPOVER_CHANNEL,
+  DOWNLOADS_SHOW_WARNING_CHANNEL,
+  DOWNLOADS_TEST_ACTION_LOG_CHANNEL,
+  DOWNLOADS_TEST_CLEAR_ACTION_LOG_CHANNEL,
+  DOWNLOADS_UPDATED_EVENT,
+  type DownloadActionResponse,
+  type DownloadTestActionLogEntry,
+  type DownloadsBrowserSurface,
+  type DownloadsClearResponse,
+  type DownloadsListResponse,
+  type DownloadsShowNativePopoverResponse,
+  type DownloadsShowWarningRequest,
+  type DownloadsShowWarningResponse,
+} from '@shared/downloads/contracts'
+import type { DownloadRecord } from '@shared/downloads/types'
+import {
+  CHAT_AUTH_FALLBACK_EVENT,
+  BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL,
+  BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL,
+  CHAT_PERMISSION_REPLY_CHANNEL,
+  CHAT_PICK_FILES_CHANNEL,
+  CHAT_PICK_PROJECT_DIRECTORY_CHANNEL,
+  CHAT_PREWARM_CHANNEL,
+  CHAT_TURN_CANCEL_CHANNEL,
+  CHAT_TURN_CONTINUE_CHANNEL,
+  CHAT_TURN_HYDRATE_CHANNEL,
+  CHAT_TURN_RESUME_CHANNEL,
+  CHAT_TURN_START_CHANNEL,
+  CHAT_TURN_STEER_CHANNEL,
+  chatTurnEndChannel,
+  chatTurnEventsChannel,
+  type BrowserShellChatAuthFallbackPayload,
+  type BrowserShellChatEndPayload,
+  type BrowserShellPermissionReplyPayload,
+  type BrowserShellSaveTextFileRequest,
+  type BrowserShellSaveTextFileResponse,
+  type BrowserShellPickFilesResponse,
+  type BrowserShellChatPrewarmRequest,
+  type BrowserShellChatPrewarmResponse,
+  type BrowserShellPickProjectDirectoryResponse,
+  type BrowserShellChatTurnCancelRequest,
+  type BrowserShellChatTurnContinueRequest,
+  type BrowserShellChatTurnContinueResponse,
+  type BrowserShellChatTurnEventsPayload,
+  type BrowserShellChatTurnHydrateRequest,
+  type BrowserShellChatTurnHydrateResponse,
+  type BrowserShellChatTurnResumeRequest,
+  type BrowserShellChatTurnResumeResponse,
+  type BrowserShellChatTurnStartRequest,
+  type BrowserShellChatTurnStartResponse,
+  type BrowserShellChatTurnSteerRequest,
+  type BrowserShellChatTurnSteerResponse,
+} from '@shared/chat/contracts'
+import {
+  CHAT_HISTORY_LOAD_CHANNEL,
+  CHAT_HISTORY_SAVE_CHANNEL,
+  type BrowserShellPersistedChatSession,
+  type ChatHistoryLoadRequest,
+  type ChatHistorySaveRequest,
+} from '@shared/chat/history-contracts'
+import {
+  CHAT_TITLE_GENERATE_CHANNEL,
+  type GenerateChatTitleRequest,
+  type GenerateChatTitleResponse,
+} from '@shared/chat/title-contracts'
+import {
+  SKILLS_CHANGED_CHANNEL,
+  SKILLS_GET_CHANNEL,
+  SKILLS_LOAD_CHANNEL,
+  type BrowserShellSkillsGetResponse,
+  type BrowserShellSkillsLoadResponse,
+} from '@shared/skills/contracts'
+import {
+  AGENT_AUTH_CHANGED_EVENT,
+  AGENT_AUTH_GET_STATUSES_CHANNEL,
+  type BrowserShellAgentAuthStatuses,
+} from '@shared/agent-auth/contracts'
+import {
+  PROJECT_GIT_CHECKOUT_BRANCH_CHANNEL,
+  PROJECT_GIT_BRANCH_DIFF_CHANNEL,
+  PROJECT_GIT_BRANCH_DIFF_ENUMERATE_CHANNEL,
+  PROJECT_GIT_BRANCH_DIFF_PATH_SUMMARY_CHANNEL,
+  PROJECT_GIT_BRANCH_DIFF_FILE_CHANNEL,
+  PROJECT_GIT_BRANCH_DIFF_FILES_CHANNEL,
+  PROJECT_GIT_CHANGED_EVENT,
+  PROJECT_GIT_COMMIT_AND_CHECKOUT_BRANCH_CHANNEL,
+  PROJECT_GIT_CREATE_AND_CHECKOUT_BRANCH_CHANNEL,
+  PROJECT_GIT_OPEN_FILE_CHANNEL,
+  PROJECT_GIT_STATUS_CHANNEL,
+  PROJECT_GIT_UNWATCH_CHANGES_CHANNEL,
+  PROJECT_GIT_WATCH_CHANGES_CHANNEL,
+  type ProjectGitChangedEvent,
+  type ProjectGitBranchDiffEnumerateRequest,
+  type ProjectGitBranchDiffEnumerateResponse,
+  type ProjectGitBranchDiffPathSummaryRequest,
+  type ProjectGitBranchDiffPathSummaryResponse,
+  type ProjectGitBranchDiffFileRequest,
+  type ProjectGitBranchDiffFileResponse,
+  type ProjectGitBranchDiffFilesRequest,
+  type ProjectGitBranchDiffFilesResponse,
+  type ProjectGitBranchDiffRequest,
+  type ProjectGitBranchDiffResponse,
+  type ProjectGitCheckoutBranchRequest,
+  type ProjectGitCommitAndCheckoutBranchRequest,
+  type ProjectGitOpenFileRequest,
+  type ProjectGitOpenFileResponse,
+  type ProjectGitStatusRequest,
+  type ProjectGitStatusResponse,
+  type ProjectGitUnwatchChangesRequest,
+  type ProjectGitUnwatchChangesResponse,
+  type ProjectGitWatchChangesRequest,
+  type ProjectGitWatchChangesResponse,
+} from '@shared/project-git/contracts'
+import {
+  TERMINAL_LIST_CHANNEL,
+  TERMINAL_RESIZE_CHANNEL,
+  TERMINAL_START_CHANNEL,
+  TERMINAL_STOP_CHANNEL,
+  TERMINAL_WRITE_CHANNEL,
+  terminalDataChannel,
+  terminalStateChannel,
+  type BrowserShellTerminalApi,
+  type BrowserShellTerminalActionResponse,
+  type BrowserShellTerminalDataEvent,
+  type BrowserShellTerminalListRequest,
+  type BrowserShellTerminalResizeRequest,
+  type BrowserShellTerminalSnapshot,
+  type BrowserShellTerminalStartRequest,
+  type BrowserShellTerminalStartResponse,
+  type BrowserShellTerminalStopRequest,
+  type BrowserShellTerminalWriteRequest,
+} from '@shared/terminal/contracts'
+import {
+  PWA_CONFIRM_INSTALL_CHANNEL,
+  PWA_CONFIRM_OPEN_APP_WINDOW_CHANNEL,
+  PWA_GET_WINDOW_CONTEXT_CHANNEL,
+  PWA_OPEN_APP_WINDOW_CHANNEL,
+  type PwaConfirmInstallRequest,
+  type PwaConfirmInstallResponse,
+  type PwaConfirmOpenAppWindowRequest,
+  type PwaConfirmOpenAppWindowResponse,
+  type PwaOpenAppWindowRequest,
+  type PwaOpenAppWindowResponse,
+  type PwaWindowContext,
+} from '@shared/pwa/contracts'
+import {
+  EXTENSION_CONFIRM_INSTALL_CHANNEL,
+  EXTENSION_GET_BROWSER_DISPLAY_NAME_CHANNEL,
+  type BrowserShellExtensionBrowserDisplayNameResponse,
+  type BrowserShellExtensionInstallConfirmRequest,
+  type BrowserShellExtensionInstallConfirmResponse,
+} from '@shared/extensions/install-contracts'
+import {
+  DEVTOOLS_CLOSE_WINDOW_CHANNEL,
+  DEVTOOLS_OPEN_WINDOW_CHANNEL,
+  type DevToolsWindowRequest,
+  type DevToolsWindowResponse,
+} from '@shared/devtools/contracts'
+import {
+  EXTENSIONS_ACTION_UPDATED_EVENT,
+  EXTENSIONS_CHANGED_EVENT,
+  EXTENSIONS_COMMAND_SHORTCUT_SUSPENSION_CHANGED_EVENT,
+  EXTENSIONS_COMMAND_UPDATED_EVENT,
+  EXTENSIONS_EXECUTE_ACTION_CHANNEL,
+  EXTENSIONS_EXECUTE_COMMAND_CHANNEL,
+  EXTENSIONS_GET_ACTIONS_CHANNEL,
+  EXTENSIONS_GET_COMMANDS_CHANNEL,
+  EXTENSIONS_GET_INCOGNITO_ACCESS_CHANNEL,
+  EXTENSIONS_LIST_CHANNEL,
+  EXTENSIONS_LOAD_CHANNEL,
+  EXTENSIONS_REMOVE_CHANNEL,
+  EXTENSIONS_SET_INCOGNITO_ACCESS_CHANNEL,
+  type BrowserShellExtensionExecuteActionRequest,
+  type BrowserShellExtensionExecuteCommandRequest,
+  type BrowserShellExtensionLoadRequest,
+  type BrowserShellExtensionRemoveRequest,
+  type BrowserShellExtensionSetIncognitoAccessRequest,
+  type BrowserShellExtensionTabScopedRequest,
+} from '@shared/extensions/contracts'
+import {
+  EXTENSION_ACTIONS_CHANGED_EVENT,
+  EXTENSION_ACTIONS_EXECUTE_CHANNEL,
+  EXTENSION_ACTIONS_HIDE_POPUP_CHANNEL,
+  EXTENSION_ACTIONS_INSPECT_POPUP_CHANNEL,
+  EXTENSION_ACTIONS_LIST_CHANNEL,
+  EXTENSION_ACTIONS_POPUP_CLOSED_EVENT,
+  EXTENSION_ACTIONS_SHOW_CONTEXT_MENU_CHANNEL,
+  EXTENSION_ACTIONS_SHOW_POPUP_CHANNEL,
+  type BrowserShellExtensionActionContextMenuShowRequest,
+  type BrowserShellExtensionActionContextMenuShowResponse,
+  type BrowserShellExtensionActionExecuteRequest,
+  type BrowserShellExtensionActionExecuteResponse,
+  type BrowserShellExtensionActionHidePopupRequest,
+  type BrowserShellExtensionActionInspectPopupRequest,
+  type BrowserShellExtensionActionInspectPopupResponse,
+  type BrowserShellExtensionActionListRequest,
+  type BrowserShellExtensionActionListResponse,
+  type BrowserShellExtensionActionPopupClosedEvent,
+  type BrowserShellExtensionActionsChangedEvent,
+  type BrowserShellExtensionActionShowPopupRequest,
+  type BrowserShellExtensionActionShowPopupResponse,
+} from '@shared/extensions/action-contracts'
+import {
+  PRIVATE_BROWSING_CLOSE_WINDOWS_CHANNEL,
+  PRIVATE_BROWSING_OPEN_WINDOW_CHANNEL,
+  type BrowserShellClosePrivateWindowsResponse,
+  type BrowserShellOpenPrivateWindowRequest,
+  type BrowserShellOpenPrivateWindowResponse,
+} from '@shared/private-browsing/contracts'
+import {
+  CONTENT_BLOCKING_GET_SITE_STATE_CHANNEL,
+  CONTENT_BLOCKING_SET_SITE_ENABLED_CHANNEL,
+  type BrowserShellContentBlockingSetSiteEnabledRequest,
+  type BrowserShellContentBlockingSiteRequest,
+  type BrowserShellContentBlockingSiteState,
+} from '@shared/content-blocking/contracts'
+import {
+  NATIVE_BROWSER_RECENTLY_CLOSED_GET_CHANNEL,
+  NATIVE_BROWSER_SAVED_GROUPS_GET_CHANNEL,
+  NATIVE_BROWSER_SAVED_GROUPS_OPEN_CHANNEL,
+  NATIVE_BROWSER_SAVED_GROUPS_REMOVE_CHANNEL,
+  NATIVE_BROWSER_SAVED_GROUPS_SAVE_CHANNEL,
+  NATIVE_BROWSER_SESSION_GET_CHANNEL,
+  NATIVE_BROWSER_SESSION_GET_WINDOW_CHANNEL,
+  NATIVE_BROWSER_SESSION_GET_WINDOWS_CHANNEL,
+  NATIVE_BROWSER_SESSION_SET_WINDOW_CHANNEL,
+  NATIVE_BROWSER_TABS_CHANGED_EVENT,
+  NATIVE_BROWSER_TABS_CLOSE_CHANNEL,
+  NATIVE_BROWSER_TABS_DUPLICATE_CHANNEL,
+  NATIVE_BROWSER_TABS_GET_SNAPSHOT_CHANNEL,
+  NATIVE_BROWSER_TABS_GO_BACK_CHANNEL,
+  NATIVE_BROWSER_TABS_GO_FORWARD_CHANNEL,
+  NATIVE_BROWSER_TABS_GROUP_CHANNEL,
+  NATIVE_BROWSER_TABS_MOVE_CHANNEL,
+  NATIVE_BROWSER_TABS_MOVE_GROUP_CHANNEL,
+  NATIVE_BROWSER_TABS_NAVIGATE_CHANNEL,
+  NATIVE_BROWSER_TABS_RELOAD_CHANNEL,
+  NATIVE_BROWSER_TABS_SET_ACTIVE_CHANNEL,
+  NATIVE_BROWSER_TABS_SET_AUTO_DISCARDABLE_CHANNEL,
+  NATIVE_BROWSER_TABS_SET_FROZEN_CHANNEL,
+  NATIVE_BROWSER_TABS_SET_HIGHLIGHTED_CHANNEL,
+  NATIVE_BROWSER_TABS_SET_MUTED_CHANNEL,
+  NATIVE_BROWSER_TABS_SET_PINNED_CHANNEL,
+  NATIVE_BROWSER_TABS_STOP_CHANNEL,
+  NATIVE_BROWSER_TABS_UNGROUP_CHANNEL,
+  NATIVE_BROWSER_TABS_UPDATE_GROUP_CHANNEL,
+  type NativeBrowserGroupTabsRequest,
+  type NativeBrowserMoveGroupRequest,
+  type NativeBrowserOpenSavedGroupRequest,
+  type NativeBrowserSavedGroupRequest,
+  type NativeBrowserSessionWindowRequest,
+  type NativeBrowserSetSessionWindowRequest,
+  type NativeBrowserTabBooleanMutation,
+  type NativeBrowserTabMoveRequest,
+  type NativeBrowserTabMutation,
+  type NativeBrowserTabNavigateRequest,
+  type NativeBrowserTabReloadRequest,
+  type NativeBrowserTabsSnapshot,
+  type NativeBrowserUngroupTabsRequest,
+  type NativeBrowserUpdateGroupRequest,
+} from '@shared/native-browser/contracts'
+import {
+  PRINT_PREVIEW_CLOSE_SURFACE_CHANNEL,
+  PRINT_PREVIEW_SHOW_SURFACE_CHANNEL,
+  PRINT_TAB_CHANNEL,
+  PRINT_TAB_TO_PDF_CHANNEL,
+  type BrowserShellPrintTabRequest,
+  type BrowserShellPrintTabResponse,
+  type BrowserShellPrintTabToPdfRequest,
+  type BrowserShellPrintTabToPdfResponse,
+  type PrintPreviewCloseSurfaceRequest,
+  type PrintPreviewShowSurfaceRequest,
+  type PrintPreviewShowSurfaceResponse,
+} from '@shared/print/contracts'
+import {
+  TAB_CONTEXT_MENU_SHOW_CHANNEL,
+  type TabContextMenuShowRequest,
+  type TabContextMenuShowResponse,
+} from '@shared/tabs/tab-context-menu'
+import {
+  normalizeBrowserShellTabSessionSnapshot,
+  TAB_SESSION_INITIAL_ARGUMENT,
+  TAB_SESSION_LOAD_CHANNEL,
+  TAB_SESSION_SAVE_CHANNEL,
+  type BrowserShellTabSessionSnapshot,
+} from '@shared/tabs/tab-session'
+import {
+  RECENTLY_CLOSED_TABS_CLEAR_CHANNEL,
+  RECENTLY_CLOSED_ENTRIES_REMOVE_CHANNEL,
+  RECENTLY_CLOSED_ENTRIES_RESTORE_EVENT,
+  RECENTLY_CLOSED_TAB_GROUPS_RECORD_CHANNEL,
+  RECENTLY_CLOSED_TABS_LIST_CHANNEL,
+  RECENTLY_CLOSED_TABS_RECORD_CHANNEL,
+  RECENTLY_CLOSED_WINDOWS_RESTORE_CHANNEL,
+  type BrowserShellRecentlyClosedEntryRemoveRequest,
+  type BrowserShellRecentlyClosedEntryRestoreEvent,
+  type BrowserShellRecentlyClosedTabGroupRecordRequest,
+  type BrowserShellRecentlyClosedTabRecordRequest,
+  type BrowserShellRecentlyClosedTabsListRequest,
+  type BrowserShellRecentlyClosedTabsSnapshot,
+  type BrowserShellRecentlyClosedWindowRestoreRequest,
+  type BrowserShellRecentlyClosedWindowRestoreResponse,
+} from '@shared/tabs/recently-closed'
+import {
+  SAVED_TAB_GROUPS_LIST_CHANNEL,
+  SAVED_TAB_GROUPS_OPEN_CHANNEL,
+  SAVED_TAB_GROUPS_REMOVE_CHANNEL,
+  SAVED_TAB_GROUPS_SAVE_CHANNEL,
+  type BrowserShellSavedTabGroup,
+  type BrowserShellSavedTabGroupOpenRequest,
+  type BrowserShellSavedTabGroupOpenResponse,
+  type BrowserShellSavedTabGroupRemoveRequest,
+  type BrowserShellSavedTabGroupRemoveResponse,
+  type BrowserShellSavedTabGroupSaveRequest,
+  type BrowserShellSavedTabGroupsListRequest,
+} from '@shared/tabs/saved-tab-groups'
+import {
+  UPDATE_CHECK_CHANNEL,
+  UPDATE_DOWNLOAD_CHANNEL,
+  UPDATE_GET_STATE_CHANNEL,
+  UPDATE_INSTALL_CHANNEL,
+  UPDATE_SET_CHANNEL_CHANNEL,
+  UPDATE_STATE_EVENT,
+  type BrowserShellUpdateActionResult,
+  type BrowserShellUpdateState,
+} from '@shared/updates/contracts'
+import type { DesktopUpdateChannel } from '@sandbox-technologies/release-kit/desktop'
+import {
+  CONTENT_FETCH_EXTRACT_CHANNEL,
+  CONTENT_FETCH_PREFETCH_HINT_CHANNEL,
+  CONTENT_FETCH_SOURCES_GET_CHANNEL,
+  type ExtractRequest,
+  type ExtractResponse,
+  type PrefetchHintPayload,
+  type SourcesGetRequest,
+  type SourcesGetResponse,
+} from '@shared/content-fetch/tab-attachment-contracts'
+import {
+  agentHarnessApi,
+  browserHarnessCursorApi,
+} from '@preload/features/browser-harness/api'
+import { agentTabsApi } from '@preload/features/tabs/agent-tabs-api'
+import { profilesApi } from '@preload/features/profiles/api'
+
+function decodeBase64UrlPayload(encoded: string): string {
+  const normalized = encoded.replace(/-/g, '+').replace(/_/g, '/')
+  const paddingLength = (4 - (normalized.length % 4)) % 4
+  return Buffer.from(`${normalized}${'='.repeat(paddingLength)}`, 'base64').toString('utf8')
+}
+
+function readInitialTabSessionArgument(): BrowserShellTabSessionSnapshot | null {
+  const argument = process.argv.find((value) => value.startsWith(TAB_SESSION_INITIAL_ARGUMENT))
+  if (!argument) return null
+  try {
+    const encoded = argument.slice(TAB_SESSION_INITIAL_ARGUMENT.length)
+    const decoded = decodeBase64UrlPayload(encoded)
+    return normalizeBrowserShellTabSessionSnapshot(JSON.parse(decoded))
+  } catch (error) {
+    console.warn('[browser-shell] failed to parse initial tab session snapshot', error)
+    return null
+  }
+}
+
+let initialTabSessionSnapshot = readInitialTabSessionArgument()
+
+function contentFetchResponseChannel(requestId: string): string {
+  return `${CONTENT_FETCH_EXTRACT_CHANNEL}:reply:${requestId}`
+}
+
+export const browserShell = {
+  beginTabTearOutPreview: (request: BeginTearOutPreviewRequest) => {
+    return ipcRenderer.invoke(TEAROUT_PREVIEW_BEGIN_CHANNEL, request) as Promise<BeginTearOutPreviewResponse>
+  },
+  beginTabTearOutLift: (request: BeginTearOutPreviewLiftRequest) => {
+    return ipcRenderer.invoke(TEAROUT_PREVIEW_BEGIN_LIFT_CHANNEL, request) as Promise<boolean>
+  },
+  returnTabTearOutToDockedReplica: (request: ReturnTearOutToDockedReplicaRequest) => {
+    return ipcRenderer.invoke(TEAROUT_PREVIEW_RETURN_TO_DOCKED_CHANNEL, request) as Promise<boolean>
+  },
+  primeTabTearOutPreview: (request?: PrimeTearOutPreviewRequest) => {
+    return ipcRenderer.invoke(TEAROUT_PREVIEW_PRIME_CHANNEL, request) as Promise<void>
+  },
+  discardTabTearOutPrime: () => {
+    return ipcRenderer.invoke(TEAROUT_PREVIEW_DISCARD_PRIME_CHANNEL) as Promise<void>
+  },
+  consumePendingTabTearOut: () => {
+    return ipcRenderer.invoke(TEAROUT_CONSUME_PENDING_CHANNEL) as Promise<PendingTearOutAdoption | null>
+  },
+  hasPendingTabTearOut: () => {
+    return ipcRenderer.sendSync(TEAROUT_HAS_PENDING_CHANNEL) as boolean
+  },
+  cancelTabTearOutPreview: (request: CancelTearOutPreviewRequest) => {
+    return ipcRenderer.invoke(TEAROUT_PREVIEW_CANCEL_CHANNEL, request) as Promise<void>
+  },
+  getTabTearOutSplitIntent: (request: GetTearOutSplitIntentRequest) => {
+    return ipcRenderer.invoke(TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL, request) as Promise<'left' | 'right' | null>
+  },
+  commitTabTearOut: (request: CommitTearOutPreviewRequest) => {
+    return ipcRenderer.invoke(TEAROUT_PREVIEW_COMMIT_CHANNEL, request) as Promise<void>
+  },
+  markTabTearOutTargetAdopted: (request: TargetTearOutAdoptedRequest) => {
+    return ipcRenderer.invoke(TEAROUT_TARGET_ADOPTED_CHANNEL, request) as Promise<void>
+  },
+  onTabTearOutPendingAdoption: (callback: (payload: { previewSessionId: string }) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: { previewSessionId: string }) => {
+      callback(payload)
+    }
+    ipcRenderer.on(TEAROUT_PENDING_AVAILABLE_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(TEAROUT_PENDING_AVAILABLE_EVENT, handler)
+    }
+  },
+  /**
+   * Renderer-side TabsBar publishes its current tab-strip screen geometry
+   * (cached per windowId in main) so cross-window tear-out drops can
+   * hit-test the cursor against same-profile windows without an extra
+   * round-trip per pointer move. Republished on mount/resize/tabs/move.
+   */
+  publishTearOutTargetBarLayout: (request: TearOutTargetBarLayoutRequest) => {
+    ipcRenderer.send(TEAROUT_TARGET_BAR_LAYOUT_CHANNEL, request)
+  },
+  /**
+   * Fire a one-shot trackpad haptic via NSHapticFeedbackManager. Used by
+   * TabsBar during in-strip reordering so each neighbour-swap gets a
+   * soft `alignment` tick. No-ops on non-darwin / non-haptic hardware.
+   */
+  performTearOutHapticFeedback: (pattern: TearOutHapticPattern) => {
+    ipcRenderer.send(TEAROUT_PERFORM_HAPTIC_CHANNEL, pattern)
+  },
+  onTearOutTargetHoverEnter: (callback: (event: TearOutTargetHoverEnterEvent) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: TearOutTargetHoverEnterEvent) => {
+      callback(payload)
+    }
+    ipcRenderer.on(TEAROUT_TARGET_HOVER_ENTER_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(TEAROUT_TARGET_HOVER_ENTER_EVENT, handler)
+    }
+  },
+  onTearOutTargetHoverUpdate: (callback: (event: TearOutTargetHoverUpdateEvent) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: TearOutTargetHoverUpdateEvent) => {
+      callback(payload)
+    }
+    ipcRenderer.on(TEAROUT_TARGET_HOVER_UPDATE_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(TEAROUT_TARGET_HOVER_UPDATE_EVENT, handler)
+    }
+  },
+  onTearOutTargetHoverLeave: (callback: (event: TearOutTargetHoverLeaveEvent) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: TearOutTargetHoverLeaveEvent) => {
+      callback(payload)
+    }
+    ipcRenderer.on(TEAROUT_TARGET_HOVER_LEAVE_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(TEAROUT_TARGET_HOVER_LEAVE_EVENT, handler)
+    }
+  },
+  onTearOutTargetCommit: (callback: (event: TearOutTargetCommitEvent) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: TearOutTargetCommitEvent) => {
+      callback(payload)
+    }
+    ipcRenderer.on(TEAROUT_TARGET_COMMIT_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(TEAROUT_TARGET_COMMIT_EVENT, handler)
+    }
+  },
+  onTearOutSourceHoverState: (callback: (event: TearOutSourceHoverStateEvent) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: TearOutSourceHoverStateEvent) => {
+      callback(payload)
+    }
+    ipcRenderer.on(TEAROUT_SOURCE_HOVER_STATE_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(TEAROUT_SOURCE_HOVER_STATE_EVENT, handler)
+    }
+  },
+  updateTabTearOutPreview: (request: UpdateTearOutPreviewRequest) => {
+    return ipcRenderer.invoke(TEAROUT_PREVIEW_UPDATE_CHANNEL, request) as Promise<void>
+  },
+  getTabTearOutDebugConfig: () => {
+    return ipcRenderer.invoke(TEAROUT_DEBUG_GET_CONFIG_CHANNEL) as Promise<TabTearOutDebugConfig>
+  },
+  updateTabTearOutDebugConfig: (patch: DeepPartial<TabTearOutDebugConfig>) => {
+    return ipcRenderer.invoke(
+      TEAROUT_DEBUG_UPDATE_CONFIG_CHANNEL,
+      patch,
+    ) as Promise<TabTearOutDebugConfig>
+  },
+  resetTabTearOutDebugConfig: () => {
+    return ipcRenderer.invoke(TEAROUT_DEBUG_RESET_CONFIG_CHANNEL) as Promise<TabTearOutDebugConfig>
+  },
+  getTabTearOutDebugRuns: () => {
+    return ipcRenderer.invoke(TEAROUT_DEBUG_GET_RUNS_CHANNEL) as Promise<ParsedTabTearOutProbeRun[]>
+  },
+  getTabTearOutDebugExport: (format: TabTearOutDebugExportFormat) => {
+    return ipcRenderer.invoke(TEAROUT_DEBUG_GET_EXPORT_CHANNEL, format) as Promise<string>
+  },
+
+  startTabSwitcher: (request: TabSwitcherStartRequest) => {
+    return ipcRenderer.invoke(TAB_SWITCHER_START_CHANNEL, request) as Promise<boolean>
+  },
+  updateTabSwitcher: (request: TabSwitcherUpdateRequest) => {
+    return ipcRenderer.invoke(TAB_SWITCHER_UPDATE_CHANNEL, request) as Promise<boolean>
+  },
+  setTabSwitcherIndex: (request: TabSwitcherSetIndexRequest) => {
+    return ipcRenderer.invoke(TAB_SWITCHER_SET_INDEX_CHANNEL, request) as Promise<boolean>
+  },
+  endTabSwitcher: (request: TabSwitcherEndRequest) => {
+    return ipcRenderer.invoke(TAB_SWITCHER_END_CHANNEL, request) as Promise<boolean>
+  },
+  resolveTabSwitcherFavicon: (url: string) => {
+    return ipcRenderer.invoke(TAB_SWITCHER_RESOLVE_FAVICON_CHANNEL, url) as Promise<string | null>
+  },
+  onTabSwitcherInput: (callback: (event: TabSwitcherInputEvent) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: TabSwitcherInputEvent) => {
+      callback(payload)
+    }
+    ipcRenderer.on(TAB_SWITCHER_INPUT_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(TAB_SWITCHER_INPUT_EVENT, handler)
+    }
+  },
+
+  onBrowserShortcut: (callback: (event: BrowserShortcutTriggerEvent) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: BrowserShortcutTriggerEvent) => {
+      callback(payload)
+    }
+    ipcRenderer.on(BROWSER_SHORTCUT_TRIGGER_CHANNEL, handler)
+    return () => {
+      ipcRenderer.removeListener(BROWSER_SHORTCUT_TRIGGER_CHANNEL, handler)
+    }
+  },
+  onRestoreRecentlyClosedEntry: (callback: (event: BrowserShellRecentlyClosedEntryRestoreEvent) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: BrowserShellRecentlyClosedEntryRestoreEvent) => {
+      callback(payload)
+    }
+    ipcRenderer.on(RECENTLY_CLOSED_ENTRIES_RESTORE_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(RECENTLY_CLOSED_ENTRIES_RESTORE_EVENT, handler)
+    }
+  },
+  getKeybindingsSnapshot: () => {
+    return ipcRenderer.invoke(BROWSER_KEYBINDINGS_GET_SNAPSHOT_CHANNEL) as Promise<BrowserKeybindingsSnapshot>
+  },
+  setKeybinding: (commandId: BrowserShortcutId, accelerator: string | null) => {
+    return ipcRenderer.invoke(BROWSER_KEYBINDINGS_SET_SHORTCUT_CHANNEL, {
+      commandId,
+      accelerator,
+    }) as Promise<BrowserKeybindingsSnapshot>
+  },
+  resetKeybinding: (commandId: BrowserShortcutId) => {
+    return ipcRenderer.invoke(BROWSER_KEYBINDINGS_RESET_SHORTCUT_CHANNEL, commandId) as Promise<BrowserKeybindingsSnapshot>
+  },
+  resetAllKeybindings: () => {
+    return ipcRenderer.invoke(BROWSER_KEYBINDINGS_RESET_ALL_CHANNEL) as Promise<BrowserKeybindingsSnapshot>
+  },
+  setKeybindingConflictPolicy: (
+    commandId: BrowserShortcutId,
+    policy: BrowserShortcutConflictPolicy,
+  ) => {
+    return ipcRenderer.invoke(BROWSER_KEYBINDINGS_SET_CONFLICT_POLICY_CHANNEL, {
+      commandId,
+      policy,
+    }) as Promise<BrowserKeybindingsSnapshot>
+  },
+  onKeybindingsUpdated: (callback: (snapshot: BrowserKeybindingsSnapshot) => void) => {
+    const handler = (_event: IpcRendererEvent, snapshot: BrowserKeybindingsSnapshot) => {
+      callback(snapshot)
+    }
+    ipcRenderer.on(BROWSER_KEYBINDINGS_UPDATED_CHANNEL, handler)
+    return () => {
+      ipcRenderer.removeListener(BROWSER_KEYBINDINGS_UPDATED_CHANNEL, handler)
+    }
+  },
+  getContentViewKeybindingsPreloadPath: () => {
+    return ipcRenderer.sendSync(BROWSER_KEYBINDINGS_GET_CONTENTVIEW_PRELOAD_PATH_CHANNEL) as string
+  },
+
+  showFindInPage: (request: FindInPageShowRequest) => {
+    return ipcRenderer.invoke(FIND_IN_PAGE_SHOW_CHANNEL, request) as Promise<boolean>
+  },
+  updateFindInPage: (request: FindInPageUpdateRequest) => {
+    return ipcRenderer.invoke(FIND_IN_PAGE_UPDATE_CHANNEL, request) as Promise<boolean>
+  },
+  hideFindInPage: (request: FindInPageHideRequest) => {
+    return ipcRenderer.invoke(FIND_IN_PAGE_HIDE_CHANNEL, request) as Promise<boolean>
+  },
+  onFindInPageEvent: (callback: (event: FindInPageNativeEvent) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: FindInPageNativeEvent) => {
+      callback(payload)
+    }
+    ipcRenderer.on(FIND_IN_PAGE_EVENT_CHANNEL, handler)
+    return () => {
+      ipcRenderer.removeListener(FIND_IN_PAGE_EVENT_CHANNEL, handler)
+    }
+  },
+
+  openSettings: (options?: SettingsWindowShowOptions) => {
+    return ipcRenderer.invoke('browser-shell:settings:open', options) as Promise<void>
+  },
+  openPwaAppWindow: (request: PwaOpenAppWindowRequest) => {
+    return ipcRenderer.invoke(PWA_OPEN_APP_WINDOW_CHANNEL, request) as Promise<PwaOpenAppWindowResponse>
+  },
+  confirmOpenPwaAppWindow: (request: PwaConfirmOpenAppWindowRequest) => {
+    return ipcRenderer.invoke(PWA_CONFIRM_OPEN_APP_WINDOW_CHANNEL, request) as Promise<PwaConfirmOpenAppWindowResponse>
+  },
+  confirmInstallPwa: (request: PwaConfirmInstallRequest) => {
+    return ipcRenderer.invoke(PWA_CONFIRM_INSTALL_CHANNEL, request) as Promise<PwaConfirmInstallResponse>
+  },
+  confirmInstallExtension: (request: BrowserShellExtensionInstallConfirmRequest) => {
+    return ipcRenderer.invoke(
+      EXTENSION_CONFIRM_INSTALL_CHANNEL,
+      request,
+    ) as Promise<BrowserShellExtensionInstallConfirmResponse>
+  },
+  getExtensionBrowserDisplayName: () => {
+    return ipcRenderer.invoke(
+      EXTENSION_GET_BROWSER_DISPLAY_NAME_CHANNEL,
+    ) as Promise<BrowserShellExtensionBrowserDisplayNameResponse>
+  },
+  openPrivateWindow: (request?: BrowserShellOpenPrivateWindowRequest) => {
+    return ipcRenderer.invoke(
+      PRIVATE_BROWSING_OPEN_WINDOW_CHANNEL,
+      request,
+    ) as Promise<BrowserShellOpenPrivateWindowResponse>
+  },
+  closePrivateWindows: () => {
+    return ipcRenderer.invoke(
+      PRIVATE_BROWSING_CLOSE_WINDOWS_CHANNEL,
+    ) as Promise<BrowserShellClosePrivateWindowsResponse>
+  },
+  contentBlocking: {
+    getSiteState: (request: BrowserShellContentBlockingSiteRequest) => {
+      return ipcRenderer.invoke(
+        CONTENT_BLOCKING_GET_SITE_STATE_CHANNEL,
+        request,
+      ) as Promise<BrowserShellContentBlockingSiteState>
+    },
+    setSiteEnabled: (request: BrowserShellContentBlockingSetSiteEnabledRequest) => {
+      return ipcRenderer.invoke(
+        CONTENT_BLOCKING_SET_SITE_ENABLED_CHANNEL,
+        request,
+      ) as Promise<BrowserShellContentBlockingSiteState>
+    },
+  },
+  getPwaWindowContext: () => {
+    return ipcRenderer.invoke(PWA_GET_WINDOW_CONTEXT_CHANNEL) as Promise<PwaWindowContext>
+  },
+  openDevToolsWindow: (request: DevToolsWindowRequest) => {
+    return ipcRenderer.invoke(DEVTOOLS_OPEN_WINDOW_CHANNEL, request) as Promise<DevToolsWindowResponse>
+  },
+  closeDevToolsWindow: (request: DevToolsWindowRequest) => {
+    return ipcRenderer.invoke(DEVTOOLS_CLOSE_WINDOW_CHANNEL, request) as Promise<boolean>
+  },
+  getSettingsPreferences: () => {
+    return ipcRenderer.invoke('browser-shell:settings:get-preferences') as Promise<Record<string, unknown>>
+  },
+  updateSettingsPreferences: (updates: Record<string, unknown>) => {
+    return ipcRenderer.invoke('browser-shell:settings:update-preferences', updates) as Promise<Record<string, unknown>>
+  },
+  setTrafficLightsVisible: (visible: boolean) => {
+    return ipcRenderer.invoke(
+      'browser-shell:window-controls:set-traffic-lights-visible',
+      visible,
+    ) as Promise<boolean>
+  },
+  onSettingsPreferencesUpdated: (callback: (preferences: Record<string, unknown>) => void) => {
+    const handler = (_event: IpcRendererEvent, preferences: Record<string, unknown>) => {
+      callback(preferences)
+    }
+    ipcRenderer.on('settings-preferences-updated', handler)
+    return () => {
+      ipcRenderer.removeListener('settings-preferences-updated', handler)
+    }
+  },
+  showAuthDialog: (request: BrowserShellAuthDialogRequest) => {
+    return ipcRenderer.invoke(AUTH_SHOW_DIALOG_CHANNEL, request) as Promise<BrowserShellAuthDialogResponse>
+  },
+  showJavaScriptDialog: (request: BrowserShellJavaScriptDialogRequest) => {
+    return ipcRenderer.invoke(
+      JAVASCRIPT_DIALOG_SHOW_CHANNEL,
+      request,
+    ) as Promise<BrowserShellJavaScriptDialogResponse>
+  },
+  showChooserDialog: (request: BrowserShellChooserDialogRequest) => {
+    return ipcRenderer.invoke(
+      CHOOSERS_SHOW_DIALOG_CHANNEL,
+      request,
+    ) as Promise<BrowserShellChooserDialogResponse>
+  },
+  showFileDialog: (request: BrowserShellFileDialogRequest) => {
+    return ipcRenderer.invoke(FILE_DIALOG_SHOW_CHANNEL, request) as Promise<BrowserShellFileDialogResponse>
+  },
+  showExternalProtocolDialog: (request: ExternalProtocolDialogRequest) => {
+    return ipcRenderer.invoke(
+      EXTERNAL_PROTOCOL_DIALOG_SHOW_CHANNEL,
+      request,
+    ) as Promise<ExternalProtocolDialogResponse>
+  },
+  showProtocolHandlerPickerDialog: (request: ProtocolHandlerPickerDialogRequest) => {
+    return ipcRenderer.invoke(
+      PROTOCOL_HANDLER_PICKER_DIALOG_SHOW_CHANNEL,
+      request,
+    ) as Promise<ProtocolHandlerPickerDialogResponse>
+  },
+  showRepostFormDialog: (request: RepostFormDialogRequest) => {
+    return ipcRenderer.invoke(
+      REPOST_FORM_DIALOG_SHOW_CHANNEL,
+      request,
+    ) as Promise<RepostFormDialogResponse>
+  },
+  showSecurityInterstitial: (request: BrowserShellSecurityInterstitialRequest) => {
+    return ipcRenderer.invoke(
+      SECURITY_INTERSTITIAL_SHOW_CHANNEL,
+      request,
+    ) as Promise<BrowserShellSecurityInterstitialResponse>
+  },
+  showTranslationOffer: (request: TranslationShowOfferRequest) => {
+    return ipcRenderer.invoke(
+      TRANSLATION_SHOW_OFFER_CHANNEL,
+      request,
+    ) as Promise<TranslationShowOfferResponse>
+  },
+  nativeBrowser: {
+    getTabsSnapshot: () => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_GET_SNAPSHOT_CHANNEL) as Promise<NativeBrowserTabsSnapshot>
+    },
+    onTabsChanged: (callback: (snapshot: NativeBrowserTabsSnapshot) => void) => {
+      const handler = (_event: IpcRendererEvent, snapshot: NativeBrowserTabsSnapshot) => {
+        callback(snapshot)
+      }
+      ipcRenderer.on(NATIVE_BROWSER_TABS_CHANGED_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(NATIVE_BROWSER_TABS_CHANGED_EVENT, handler)
+      }
+    },
+    setActive: (request: NativeBrowserTabMutation) => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_SET_ACTIVE_CHANNEL, request) as Promise<unknown>
+    },
+    setPinned: (request: NativeBrowserTabBooleanMutation) => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_SET_PINNED_CHANNEL, request) as Promise<unknown>
+    },
+    setMuted: (request: NativeBrowserTabBooleanMutation) => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_SET_MUTED_CHANNEL, request) as Promise<unknown>
+    },
+    setHighlighted: (request: NativeBrowserTabBooleanMutation) => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_SET_HIGHLIGHTED_CHANNEL, request) as Promise<unknown>
+    },
+    setFrozen: (request: NativeBrowserTabBooleanMutation) => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_SET_FROZEN_CHANNEL, request) as Promise<unknown>
+    },
+    setAutoDiscardable: (request: NativeBrowserTabBooleanMutation) => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_SET_AUTO_DISCARDABLE_CHANNEL, request) as Promise<unknown>
+    },
+    move: (request: NativeBrowserTabMoveRequest) => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_MOVE_CHANNEL, request) as Promise<unknown>
+    },
+    close: (request: NativeBrowserTabMutation) => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_CLOSE_CHANNEL, request) as Promise<boolean>
+    },
+    duplicate: (request: NativeBrowserTabMutation) => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_DUPLICATE_CHANNEL, request) as Promise<unknown>
+    },
+    navigate: (request: NativeBrowserTabNavigateRequest) => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_NAVIGATE_CHANNEL, request) as Promise<unknown>
+    },
+    reload: (request: NativeBrowserTabReloadRequest) => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_RELOAD_CHANNEL, request) as Promise<unknown>
+    },
+    goBack: (request: NativeBrowserTabMutation) => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_GO_BACK_CHANNEL, request) as Promise<unknown>
+    },
+    goForward: (request: NativeBrowserTabMutation) => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_GO_FORWARD_CHANNEL, request) as Promise<unknown>
+    },
+    stop: (request: NativeBrowserTabMutation) => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_STOP_CHANNEL, request) as Promise<unknown>
+    },
+    groupTabs: (request: NativeBrowserGroupTabsRequest) => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_GROUP_CHANNEL, request) as Promise<unknown>
+    },
+    ungroupTabs: (request: NativeBrowserUngroupTabsRequest) => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_UNGROUP_CHANNEL, request) as Promise<boolean>
+    },
+    updateGroup: (request: NativeBrowserUpdateGroupRequest) => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_UPDATE_GROUP_CHANNEL, request) as Promise<unknown>
+    },
+    moveGroup: (request: NativeBrowserMoveGroupRequest) => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_TABS_MOVE_GROUP_CHANNEL, request) as Promise<unknown>
+    },
+    getSession: () => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_SESSION_GET_CHANNEL) as Promise<unknown>
+    },
+    getSessionWindow: (request?: NativeBrowserSessionWindowRequest) => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_SESSION_GET_WINDOW_CHANNEL, request) as Promise<unknown>
+    },
+    getSessionWindows: () => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_SESSION_GET_WINDOWS_CHANNEL) as Promise<unknown>
+    },
+    setSessionWindow: (request: NativeBrowserSetSessionWindowRequest) => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_SESSION_SET_WINDOW_CHANNEL, request) as Promise<unknown>
+    },
+    getRecentlyClosed: () => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_RECENTLY_CLOSED_GET_CHANNEL) as Promise<unknown>
+    },
+    getSavedGroups: () => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_SAVED_GROUPS_GET_CHANNEL) as Promise<unknown[]>
+    },
+    saveGroup: (groupId: number) => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_SAVED_GROUPS_SAVE_CHANNEL, { groupId }) as Promise<unknown>
+    },
+    openSavedGroup: (request: NativeBrowserOpenSavedGroupRequest) => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_SAVED_GROUPS_OPEN_CHANNEL, request) as Promise<unknown>
+    },
+    removeSavedGroup: (request: NativeBrowserSavedGroupRequest) => {
+      return ipcRenderer.invoke(NATIVE_BROWSER_SAVED_GROUPS_REMOVE_CHANNEL, request) as Promise<boolean>
+    },
+  },
+  extensions: {
+    list: () => {
+      return ipcRenderer.invoke(EXTENSIONS_LIST_CHANNEL) as Promise<unknown[]>
+    },
+    load: (request: BrowserShellExtensionLoadRequest) => {
+      return ipcRenderer.invoke(EXTENSIONS_LOAD_CHANNEL, request) as Promise<unknown>
+    },
+    remove: (request: BrowserShellExtensionRemoveRequest) => {
+      return ipcRenderer.invoke(EXTENSIONS_REMOVE_CHANNEL, request) as Promise<boolean>
+    },
+    getActions: (request?: BrowserShellExtensionTabScopedRequest) => {
+      return ipcRenderer.invoke(EXTENSIONS_GET_ACTIONS_CHANNEL, request) as Promise<unknown[]>
+    },
+    executeAction: (request: BrowserShellExtensionExecuteActionRequest) => {
+      return ipcRenderer.invoke(EXTENSIONS_EXECUTE_ACTION_CHANNEL, request) as Promise<unknown>
+    },
+    getCommands: (request?: BrowserShellExtensionTabScopedRequest) => {
+      return ipcRenderer.invoke(EXTENSIONS_GET_COMMANDS_CHANNEL, request) as Promise<unknown[]>
+    },
+    executeCommand: (request: BrowserShellExtensionExecuteCommandRequest) => {
+      return ipcRenderer.invoke(EXTENSIONS_EXECUTE_COMMAND_CHANNEL, request) as Promise<unknown>
+    },
+    getIncognitoAccess: () => {
+      return ipcRenderer.invoke(EXTENSIONS_GET_INCOGNITO_ACCESS_CHANNEL) as Promise<unknown[]>
+    },
+    setIncognitoAccess: (request: BrowserShellExtensionSetIncognitoAccessRequest) => {
+      return ipcRenderer.invoke(EXTENSIONS_SET_INCOGNITO_ACCESS_CHANNEL, request) as Promise<boolean>
+    },
+    onChanged: (callback: (payload: unknown) => void) => {
+      const handler = (_event: IpcRendererEvent, payload: unknown) => callback(payload)
+      ipcRenderer.on(EXTENSIONS_CHANGED_EVENT, handler)
+      return () => ipcRenderer.removeListener(EXTENSIONS_CHANGED_EVENT, handler)
+    },
+    onActionUpdated: (callback: (payload: unknown) => void) => {
+      const handler = (_event: IpcRendererEvent, payload: unknown) => callback(payload)
+      ipcRenderer.on(EXTENSIONS_ACTION_UPDATED_EVENT, handler)
+      return () => ipcRenderer.removeListener(EXTENSIONS_ACTION_UPDATED_EVENT, handler)
+    },
+    onCommandUpdated: (callback: (payload: unknown) => void) => {
+      const handler = (_event: IpcRendererEvent, payload: unknown) => callback(payload)
+      ipcRenderer.on(EXTENSIONS_COMMAND_UPDATED_EVENT, handler)
+      return () => ipcRenderer.removeListener(EXTENSIONS_COMMAND_UPDATED_EVENT, handler)
+    },
+    onCommandShortcutSuspensionChanged: (callback: (payload: unknown) => void) => {
+      const handler = (_event: IpcRendererEvent, payload: unknown) => callback(payload)
+      ipcRenderer.on(EXTENSIONS_COMMAND_SHORTCUT_SUSPENSION_CHANGED_EVENT, handler)
+      return () => ipcRenderer.removeListener(EXTENSIONS_COMMAND_SHORTCUT_SUSPENSION_CHANGED_EVENT, handler)
+    },
+  },
+  extensionActions: {
+    list: (request: BrowserShellExtensionActionListRequest) => {
+      return ipcRenderer.invoke(
+        EXTENSION_ACTIONS_LIST_CHANNEL,
+        request,
+      ) as Promise<BrowserShellExtensionActionListResponse>
+    },
+    execute: (request: BrowserShellExtensionActionExecuteRequest) => {
+      return ipcRenderer.invoke(
+        EXTENSION_ACTIONS_EXECUTE_CHANNEL,
+        request,
+      ) as Promise<BrowserShellExtensionActionExecuteResponse>
+    },
+    showPopup: (request: BrowserShellExtensionActionShowPopupRequest) => {
+      return ipcRenderer.invoke(
+        EXTENSION_ACTIONS_SHOW_POPUP_CHANNEL,
+        request,
+      ) as Promise<BrowserShellExtensionActionShowPopupResponse>
+    },
+    hidePopup: (request: BrowserShellExtensionActionHidePopupRequest = {}) => {
+      return ipcRenderer.invoke(
+        EXTENSION_ACTIONS_HIDE_POPUP_CHANNEL,
+        request,
+      ) as Promise<boolean>
+    },
+    inspectPopup: (request: BrowserShellExtensionActionInspectPopupRequest = {}) => {
+      return ipcRenderer.invoke(
+        EXTENSION_ACTIONS_INSPECT_POPUP_CHANNEL,
+        request,
+      ) as Promise<BrowserShellExtensionActionInspectPopupResponse>
+    },
+    showContextMenu: (request: BrowserShellExtensionActionContextMenuShowRequest) => {
+      return ipcRenderer.invoke(
+        EXTENSION_ACTIONS_SHOW_CONTEXT_MENU_CHANNEL,
+        request,
+      ) as Promise<BrowserShellExtensionActionContextMenuShowResponse>
+    },
+    onChanged: (callback: (event: BrowserShellExtensionActionsChangedEvent) => void) => {
+      const handler = (
+        _event: IpcRendererEvent,
+        payload: BrowserShellExtensionActionsChangedEvent,
+      ) => {
+        callback(payload)
+      }
+      ipcRenderer.on(EXTENSION_ACTIONS_CHANGED_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(EXTENSION_ACTIONS_CHANGED_EVENT, handler)
+      }
+    },
+    onPopupClosed: (callback: (event: BrowserShellExtensionActionPopupClosedEvent) => void) => {
+      const handler = (
+        _event: IpcRendererEvent,
+        payload: BrowserShellExtensionActionPopupClosedEvent,
+      ) => {
+        callback(payload)
+      }
+      ipcRenderer.on(EXTENSION_ACTIONS_POPUP_CLOSED_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(EXTENSION_ACTIONS_POPUP_CLOSED_EVENT, handler)
+      }
+    },
+  },
+  print: {
+    tab: (request: BrowserShellPrintTabRequest) => {
+      return ipcRenderer.invoke(PRINT_TAB_CHANNEL, request) as Promise<BrowserShellPrintTabResponse>
+    },
+    tabToPdf: (request: BrowserShellPrintTabToPdfRequest) => {
+      return ipcRenderer.invoke(PRINT_TAB_TO_PDF_CHANNEL, request) as Promise<BrowserShellPrintTabToPdfResponse>
+    },
+  },
+  showPrintPreviewSurface: (request: PrintPreviewShowSurfaceRequest) => {
+    return ipcRenderer.invoke(
+      PRINT_PREVIEW_SHOW_SURFACE_CHANNEL,
+      request,
+    ) as Promise<PrintPreviewShowSurfaceResponse>
+  },
+  closePrintPreviewSurface: (request: PrintPreviewCloseSurfaceRequest = {}) => {
+    return ipcRenderer.invoke(PRINT_PREVIEW_CLOSE_SURFACE_CHANNEL, request) as Promise<boolean>
+  },
+  updates: {
+    getState: () => {
+      return ipcRenderer.invoke(UPDATE_GET_STATE_CHANNEL) as Promise<BrowserShellUpdateState>
+    },
+    check: () => {
+      return ipcRenderer.invoke(UPDATE_CHECK_CHANNEL) as Promise<BrowserShellUpdateActionResult>
+    },
+    download: () => {
+      return ipcRenderer.invoke(UPDATE_DOWNLOAD_CHANNEL) as Promise<BrowserShellUpdateActionResult>
+    },
+    install: () => {
+      return ipcRenderer.invoke(UPDATE_INSTALL_CHANNEL) as Promise<BrowserShellUpdateActionResult>
+    },
+    setChannel: (channel: DesktopUpdateChannel) => {
+      return ipcRenderer.invoke(UPDATE_SET_CHANNEL_CHANNEL, channel) as Promise<BrowserShellUpdateActionResult>
+    },
+    onState: (callback: (state: BrowserShellUpdateState) => void) => {
+      const handler = (_event: IpcRendererEvent, nextState: BrowserShellUpdateState) => {
+        callback(nextState)
+      }
+      ipcRenderer.on(UPDATE_STATE_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(UPDATE_STATE_EVENT, handler)
+      }
+    },
+  },
+  showPermissionPopover: (request: PermissionPopoverRequest) => {
+    return ipcRenderer.invoke(
+      PERMISSIONS_SHOW_PROMPT_CHANNEL,
+      request,
+    ) as Promise<PermissionPopoverDecision>
+  },
+  hidePermissionPopover: () => {
+    return ipcRenderer.invoke(PERMISSIONS_HIDE_PROMPT_CHANNEL) as Promise<boolean>
+  },
+
+  showBookmarkPopover: (request: BookmarkPopoverShowRequest) => {
+    return ipcRenderer.invoke(
+      BOOKMARKS_SHOW_POPOVER_CHANNEL,
+      request,
+    ) as Promise<BookmarkPopoverShowResponse>
+  },
+  hideBookmarkPopover: (request: BookmarkPopoverHideRequest) => {
+    return ipcRenderer.invoke(BOOKMARKS_HIDE_POPOVER_CHANNEL, request) as Promise<boolean>
+  },
+
+  showSiteMenu: (request: SiteMenuShowRequest) => {
+    return ipcRenderer.invoke(SITE_MENU_SHOW_CHANNEL, request) as Promise<SiteMenuShowResponse>
+  },
+  showSiteCertificatePanel: (request: SiteMenuShowCertificateRequest) => {
+    return ipcRenderer.invoke(
+      SITE_MENU_SHOW_CERTIFICATE_CHANNEL,
+      request,
+    ) as Promise<SiteMenuShowCertificateResponse>
+  },
+  showNavigationHistoryMenu: (request: NavigationHistoryMenuShowRequest) => {
+    return ipcRenderer.invoke(
+      NAVIGATION_HISTORY_MENU_SHOW_CHANNEL,
+      request,
+    ) as Promise<NavigationHistoryMenuShowResponse>
+  },
+
+  showTabSearchPopover: (request: TabSearchPopoverShowRequest) => {
+    return ipcRenderer.invoke(
+      TAB_SEARCH_SHOW_POPOVER_CHANNEL,
+      request,
+    ) as Promise<TabSearchPopoverShowResponse>
+  },
+  showTabContextMenu: (request: TabContextMenuShowRequest) => {
+    return ipcRenderer.invoke(
+      TAB_CONTEXT_MENU_SHOW_CHANNEL,
+      request,
+    ) as Promise<TabContextMenuShowResponse>
+  },
+  loadTabSession: () => {
+    return ipcRenderer.invoke(TAB_SESSION_LOAD_CHANNEL) as Promise<BrowserShellTabSessionSnapshot | null>
+  },
+  consumeInitialTabSession: () => {
+    const snapshot = initialTabSessionSnapshot
+    initialTabSessionSnapshot = null
+    return snapshot
+  },
+  saveTabSession: (snapshot: BrowserShellTabSessionSnapshot) => {
+    return ipcRenderer.invoke(TAB_SESSION_SAVE_CHANNEL, snapshot) as Promise<boolean>
+  },
+  recordRecentlyClosedTab: (request: BrowserShellRecentlyClosedTabRecordRequest) => {
+    return ipcRenderer.invoke(
+      RECENTLY_CLOSED_TABS_RECORD_CHANNEL,
+      request,
+    ) as Promise<BrowserShellRecentlyClosedTabsSnapshot['tabs'][number] | null>
+  },
+  recordRecentlyClosedTabGroup: (request: BrowserShellRecentlyClosedTabGroupRecordRequest) => {
+    return ipcRenderer.invoke(
+      RECENTLY_CLOSED_TAB_GROUPS_RECORD_CHANNEL,
+      request,
+    ) as Promise<BrowserShellRecentlyClosedTabsSnapshot['tabGroups'][number] | null>
+  },
+  listRecentlyClosedTabs: (request?: BrowserShellRecentlyClosedTabsListRequest) => {
+    return ipcRenderer.invoke(
+      RECENTLY_CLOSED_TABS_LIST_CHANNEL,
+      request,
+    ) as Promise<BrowserShellRecentlyClosedTabsSnapshot>
+  },
+  clearRecentlyClosedTabs: () => {
+    return ipcRenderer.invoke(
+      RECENTLY_CLOSED_TABS_CLEAR_CHANNEL,
+    ) as Promise<BrowserShellRecentlyClosedTabsSnapshot>
+  },
+  removeRecentlyClosedEntry: (request: BrowserShellRecentlyClosedEntryRemoveRequest) => {
+    return ipcRenderer.invoke(
+      RECENTLY_CLOSED_ENTRIES_REMOVE_CHANNEL,
+      request,
+    ) as Promise<BrowserShellRecentlyClosedTabsSnapshot>
+  },
+  restoreRecentlyClosedWindow: (request: BrowserShellRecentlyClosedWindowRestoreRequest) => {
+    return ipcRenderer.invoke(
+      RECENTLY_CLOSED_WINDOWS_RESTORE_CHANNEL,
+      request,
+    ) as Promise<BrowserShellRecentlyClosedWindowRestoreResponse>
+  },
+  listSavedTabGroups: (request?: BrowserShellSavedTabGroupsListRequest) => {
+    return ipcRenderer.invoke(
+      SAVED_TAB_GROUPS_LIST_CHANNEL,
+      request,
+    ) as Promise<BrowserShellSavedTabGroup[]>
+  },
+  saveTabGroup: (request: BrowserShellSavedTabGroupSaveRequest) => {
+    return ipcRenderer.invoke(
+      SAVED_TAB_GROUPS_SAVE_CHANNEL,
+      request,
+    ) as Promise<BrowserShellSavedTabGroup | null>
+  },
+  openSavedTabGroup: (request: BrowserShellSavedTabGroupOpenRequest) => {
+    return ipcRenderer.invoke(
+      SAVED_TAB_GROUPS_OPEN_CHANNEL,
+      request,
+    ) as Promise<BrowserShellSavedTabGroupOpenResponse>
+  },
+  removeSavedTabGroup: (request: BrowserShellSavedTabGroupRemoveRequest) => {
+    return ipcRenderer.invoke(
+      SAVED_TAB_GROUPS_REMOVE_CHANNEL,
+      request,
+    ) as Promise<BrowserShellSavedTabGroupRemoveResponse>
+  },
+  hideTabSearchPopover: (request: TabSearchPopoverHideRequest) => {
+    return ipcRenderer.invoke(TAB_SEARCH_HIDE_POPOVER_CHANNEL, request) as Promise<boolean>
+  },
+  showSplitWithTabMenu: (request: SplitWithTabMenuShowRequest) => {
+    return ipcRenderer.invoke(
+      SPLIT_WITH_TAB_SHOW_MENU_CHANNEL,
+      request,
+    ) as Promise<SplitWithTabMenuShowResponse>
+  },
+  hideSplitWithTabMenu: (request: SplitWithTabMenuHideRequest) => {
+    return ipcRenderer.invoke(SPLIT_WITH_TAB_HIDE_MENU_CHANNEL, request) as Promise<boolean>
+  },
+  showSidebarOverlay: (request: SidebarOverlayShowRequest) => {
+    return ipcRenderer.invoke(SIDEBAR_OVERLAY_SHOW_CHANNEL, request) as Promise<boolean>
+  },
+  hideSidebarOverlay: (promptId: string) => {
+    return ipcRenderer.invoke(SIDEBAR_OVERLAY_HIDE_CHANNEL, promptId) as Promise<boolean>
+  },
+  onSidebarOverlayIntent: (callback: (event: SidebarOverlayIntentEvent) => void) => {
+    const handler = (
+      _event: IpcRendererEvent,
+      payload: SidebarOverlayIntentEvent,
+    ) => {
+      callback(payload)
+    }
+    ipcRenderer.on(SIDEBAR_OVERLAY_INTENT_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(SIDEBAR_OVERLAY_INTENT_EVENT, handler)
+    }
+  },
+  showOmnibarOverlay: (request: OmnibarOverlayShowRequest) => {
+    return ipcRenderer.invoke(
+      OMNIBAR_OVERLAY_SHOW_CHANNEL,
+      request,
+    ) as Promise<OmnibarOverlayShowResponse>
+  },
+  updateOmnibarOverlay: (request: OmnibarOverlayUpdateRequest) => {
+    return ipcRenderer.invoke(OMNIBAR_OVERLAY_UPDATE_CHANNEL, request) as Promise<boolean>
+  },
+  hideOmnibarOverlay: (request: OmnibarOverlayHideRequest) => {
+    return ipcRenderer.invoke(OMNIBAR_OVERLAY_HIDE_CHANNEL, request) as Promise<boolean>
+  },
+  onOmnibarOverlayInput: (callback: (event: OmnibarOverlayInputEvent) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: OmnibarOverlayInputEvent) => {
+      callback(payload)
+    }
+    ipcRenderer.on(OMNIBAR_OVERLAY_INPUT_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(OMNIBAR_OVERLAY_INPUT_EVENT, handler)
+    }
+  },
+  beginWindowDrag: (request: WindowDragBeginRequest) => {
+    return ipcRenderer.invoke(WINDOW_DRAG_BEGIN_CHANNEL, request) as Promise<boolean>
+  },
+  onTabSearchHoverPreview: (callback: (event: TabSearchHoverPreviewEvent) => void) => {
+    const handler = (
+      _event: IpcRendererEvent,
+      payload: TabSearchHoverPreviewEvent,
+    ) => {
+      callback(payload)
+    }
+    ipcRenderer.on(TAB_SEARCH_HOVER_PREVIEW_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(TAB_SEARCH_HOVER_PREVIEW_EVENT, handler)
+    }
+  },
+
+  showTabHoverCard: (request: TabHoverCardShowRequest) => {
+    return ipcRenderer.invoke(TAB_HOVER_CARD_SHOW_CHANNEL, request) as Promise<boolean>
+  },
+  updateTabHoverCard: (request: TabHoverCardUpdateRequest) => {
+    return ipcRenderer.invoke(TAB_HOVER_CARD_UPDATE_CHANNEL, request) as Promise<boolean>
+  },
+  hideTabHoverCard: (request: TabHoverCardHideRequest) => {
+    return ipcRenderer.invoke(TAB_HOVER_CARD_HIDE_CHANNEL, request) as Promise<boolean>
+  },
+  onTabHoverCardButton: (callback: (event: TabHoverCardButtonEvent) => void) => {
+    const handler = (
+      _event: IpcRendererEvent,
+      payload: TabHoverCardButtonEvent,
+    ) => {
+      callback(payload)
+    }
+    ipcRenderer.on(TAB_HOVER_CARD_BUTTON_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(TAB_HOVER_CARD_BUTTON_EVENT, handler)
+    }
+  },
+  onTabHoverCardHover: (callback: (event: TabHoverCardHoverEvent) => void) => {
+    const handler = (
+      _event: IpcRendererEvent,
+      payload: TabHoverCardHoverEvent,
+    ) => {
+      callback(payload)
+    }
+    ipcRenderer.on(TAB_HOVER_CARD_HOVER_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(TAB_HOVER_CARD_HOVER_EVENT, handler)
+    }
+  },
+
+  onOpenUrlInTab: (callback: (request: OpenUrlInTabRequest) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: OpenUrlInTabRequest) => {
+      callback(payload)
+    }
+    ipcRenderer.on(OPEN_URL_IN_TAB_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(OPEN_URL_IN_TAB_EVENT, handler)
+    }
+  },
+
+  isTestBridgeEnabled: process.env.BSHELL_TEST_BRIDGE === '1',
+  isAgentHarnessEnabled: process.env.INSPECTOR_AGENT_HARNESS === '1',
+
+  downloads: {
+    list: () => {
+      return ipcRenderer.invoke(DOWNLOADS_LIST_CHANNEL) as Promise<DownloadsListResponse>
+    },
+    cancel: (id: string) => {
+      return ipcRenderer.invoke(DOWNLOADS_CANCEL_CHANNEL, { id }) as Promise<DownloadActionResponse>
+    },
+    pause: (id: string) => {
+      return ipcRenderer.invoke(DOWNLOADS_PAUSE_CHANNEL, { id }) as Promise<DownloadActionResponse>
+    },
+    resume: (id: string) => {
+      return ipcRenderer.invoke(DOWNLOADS_RESUME_CHANNEL, { id }) as Promise<DownloadActionResponse>
+    },
+    showInFolder: (id: string) => {
+      return ipcRenderer.invoke(DOWNLOADS_SHOW_IN_FOLDER_CHANNEL, { id }) as Promise<DownloadActionResponse>
+    },
+    open: (id: string) => {
+      return ipcRenderer.invoke(DOWNLOADS_OPEN_CHANNEL, { id }) as Promise<DownloadActionResponse>
+    },
+    remove: (id: string) => {
+      return ipcRenderer.invoke(DOWNLOADS_REMOVE_CHANNEL, { id }) as Promise<DownloadActionResponse>
+    },
+    clear: () => {
+      return ipcRenderer.invoke(DOWNLOADS_CLEAR_CHANNEL) as Promise<DownloadsClearResponse>
+    },
+    getFileIcon: (id: string) => {
+      return ipcRenderer.invoke(DOWNLOADS_FILE_ICON_CHANNEL, { id }) as Promise<string | null>
+    },
+    showNativePopover: (
+      anchorX: number,
+      anchorY: number,
+      browserSurface?: DownloadsBrowserSurface,
+    ) => {
+      return ipcRenderer.invoke(
+        DOWNLOADS_SHOW_NATIVE_POPOVER_CHANNEL,
+        { anchorX, anchorY, browserSurface },
+      ) as Promise<DownloadsShowNativePopoverResponse>
+    },
+    closeNativePopover: () => {
+      return ipcRenderer.invoke(DOWNLOADS_CLOSE_NATIVE_POPOVER_CHANNEL) as Promise<DownloadActionResponse>
+    },
+    showWarning: (request: DownloadsShowWarningRequest) => {
+      return ipcRenderer.invoke(
+        DOWNLOADS_SHOW_WARNING_CHANNEL,
+        request,
+      ) as Promise<DownloadsShowWarningResponse>
+    },
+    isNativeAvailable: () => {
+      return ipcRenderer.invoke(DOWNLOADS_IS_NATIVE_AVAILABLE_CHANNEL) as Promise<boolean>
+    },
+    getTestActionLog: () => {
+      return ipcRenderer.invoke(DOWNLOADS_TEST_ACTION_LOG_CHANNEL) as Promise<DownloadTestActionLogEntry[]>
+    },
+    clearTestActionLog: () => {
+      return ipcRenderer.invoke(DOWNLOADS_TEST_CLEAR_ACTION_LOG_CHANNEL) as Promise<void>
+    },
+    onDownloadUpdated: (callback: (download: DownloadRecord) => void) => {
+      const handler = (_event: IpcRendererEvent, download: DownloadRecord) => {
+        callback(download)
+      }
+      ipcRenderer.on(DOWNLOADS_UPDATED_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(DOWNLOADS_UPDATED_EVENT, handler)
+      }
+    },
+    onNativeCleared: (callback: () => void) => {
+      const handler = () => {
+        callback()
+      }
+      ipcRenderer.on(DOWNLOADS_NATIVE_CLEARED_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(DOWNLOADS_NATIVE_CLEARED_EVENT, handler)
+      }
+    },
+    onNativeViewAll: (callback: () => void) => {
+      const handler = () => {
+        callback()
+      }
+      ipcRenderer.on(DOWNLOADS_NATIVE_VIEW_ALL_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(DOWNLOADS_NATIVE_VIEW_ALL_EVENT, handler)
+      }
+    },
+    onNativePopoverClosed: (callback: () => void) => {
+      const handler = () => {
+        callback()
+      }
+      ipcRenderer.on(DOWNLOADS_NATIVE_POPOVER_CLOSED_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(DOWNLOADS_NATIVE_POPOVER_CLOSED_EVENT, handler)
+      }
+    },
+  },
+
+  tooltip: {
+    show: (request: NativeTooltipShowRequest) => {
+      return ipcRenderer.invoke(NATIVE_TOOLTIP_SHOW_CHANNEL, request) as Promise<boolean>
+    },
+    hide: (request: NativeTooltipHideRequest) => {
+      return ipcRenderer.invoke(NATIVE_TOOLTIP_HIDE_CHANNEL, request) as Promise<boolean>
+    },
+  },
+
+  browserHarnessCursor: browserHarnessCursorApi,
+
+  agentHarness: agentHarnessApi,
+
+  agentTabs: agentTabsApi,
+
+  profiles: profilesApi,
+
+  isAuthenticated: () => {
+    return ipcRenderer.invoke('browser-shell:auth:is-authenticated') as Promise<boolean>
+  },
+  getAgentAuthStatuses: () => {
+    return ipcRenderer.invoke(AGENT_AUTH_GET_STATUSES_CHANNEL) as Promise<BrowserShellAgentAuthStatuses>
+  },
+  onAgentAuthChanged: (callback: (statuses: BrowserShellAgentAuthStatuses) => void) => {
+    const handler = (_event: IpcRendererEvent, statuses: BrowserShellAgentAuthStatuses) => {
+      callback(statuses)
+    }
+    ipcRenderer.on(AGENT_AUTH_CHANGED_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(AGENT_AUTH_CHANGED_EVENT, handler)
+    }
+  },
+
+  readClipboardText: () => {
+    return ipcRenderer.invoke('browser-shell:clipboard:read-text') as Promise<string>
+  },
+  writeClipboardText: (text: string) => {
+    return ipcRenderer.invoke(BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL, text) as Promise<boolean>
+  },
+  saveTextFile: (request: BrowserShellSaveTextFileRequest) => {
+    return ipcRenderer.invoke(BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL, request) as Promise<BrowserShellSaveTextFileResponse>
+  },
+
+  loadChatHistory: (request: ChatHistoryLoadRequest) => {
+    return ipcRenderer.invoke(CHAT_HISTORY_LOAD_CHANNEL, request) as Promise<BrowserShellPersistedChatSession>
+  },
+  saveChatHistory: (request: ChatHistorySaveRequest) => {
+    return ipcRenderer.invoke(CHAT_HISTORY_SAVE_CHANNEL, request) as Promise<void>
+  },
+  generateChatTitle: (request: GenerateChatTitleRequest) => {
+    return ipcRenderer.invoke(CHAT_TITLE_GENERATE_CHANNEL, request) as Promise<GenerateChatTitleResponse>
+  },
+
+  chatTurnStart: (request: BrowserShellChatTurnStartRequest) => {
+    return ipcRenderer.invoke(CHAT_TURN_START_CHANNEL, request) as Promise<BrowserShellChatTurnStartResponse>
+  },
+  chatTurnContinue: (request: BrowserShellChatTurnContinueRequest) => {
+    return ipcRenderer.invoke(CHAT_TURN_CONTINUE_CHANNEL, request) as Promise<BrowserShellChatTurnContinueResponse>
+  },
+  chatTurnResume: (request: BrowserShellChatTurnResumeRequest) => {
+    return ipcRenderer.invoke(CHAT_TURN_RESUME_CHANNEL, request) as Promise<BrowserShellChatTurnResumeResponse>
+  },
+  chatTurnHydrate: (request: BrowserShellChatTurnHydrateRequest) => {
+    return ipcRenderer.invoke(CHAT_TURN_HYDRATE_CHANNEL, request) as Promise<BrowserShellChatTurnHydrateResponse>
+  },
+  chatTurnCancel: (request: BrowserShellChatTurnCancelRequest) => {
+    ipcRenderer.send(CHAT_TURN_CANCEL_CHANNEL, request)
+  },
+  chatTurnSteer: (request: BrowserShellChatTurnSteerRequest) => {
+    return ipcRenderer.invoke(CHAT_TURN_STEER_CHANNEL, request) as Promise<BrowserShellChatTurnSteerResponse>
+  },
+  chatPrewarm: (request: BrowserShellChatPrewarmRequest) => {
+    return ipcRenderer.invoke(CHAT_PREWARM_CHANNEL, request) as Promise<BrowserShellChatPrewarmResponse>
+  },
+  pickAgentProjectDirectory: () => {
+    return ipcRenderer.invoke(CHAT_PICK_PROJECT_DIRECTORY_CHANNEL) as Promise<BrowserShellPickProjectDirectoryResponse>
+  },
+  pickAgentFiles: () => {
+    return ipcRenderer.invoke(CHAT_PICK_FILES_CHANNEL) as Promise<BrowserShellPickFilesResponse>
+  },
+  projectGit: {
+    status: (request: ProjectGitStatusRequest) => {
+      return ipcRenderer.invoke(PROJECT_GIT_STATUS_CHANNEL, request) as Promise<ProjectGitStatusResponse>
+    },
+    branchDiff: (request: ProjectGitBranchDiffRequest) => {
+      return ipcRenderer.invoke(PROJECT_GIT_BRANCH_DIFF_CHANNEL, request) as Promise<ProjectGitBranchDiffResponse>
+    },
+    branchDiffEnumerate: (request: ProjectGitBranchDiffEnumerateRequest) => {
+      return ipcRenderer.invoke(
+        PROJECT_GIT_BRANCH_DIFF_ENUMERATE_CHANNEL,
+        request,
+      ) as Promise<ProjectGitBranchDiffEnumerateResponse>
+    },
+    branchDiffPathSummary: (request: ProjectGitBranchDiffPathSummaryRequest) => {
+      return ipcRenderer.invoke(
+        PROJECT_GIT_BRANCH_DIFF_PATH_SUMMARY_CHANNEL,
+        request,
+      ) as Promise<ProjectGitBranchDiffPathSummaryResponse>
+    },
+    branchDiffFile: (request: ProjectGitBranchDiffFileRequest) => {
+      return ipcRenderer.invoke(
+        PROJECT_GIT_BRANCH_DIFF_FILE_CHANNEL,
+        request,
+      ) as Promise<ProjectGitBranchDiffFileResponse>
+    },
+    branchDiffFiles: (request: ProjectGitBranchDiffFilesRequest) => {
+      return ipcRenderer.invoke(
+        PROJECT_GIT_BRANCH_DIFF_FILES_CHANNEL,
+        request,
+      ) as Promise<ProjectGitBranchDiffFilesResponse>
+    },
+    openFile: (request: ProjectGitOpenFileRequest) => {
+      return ipcRenderer.invoke(PROJECT_GIT_OPEN_FILE_CHANNEL, request) as Promise<ProjectGitOpenFileResponse>
+    },
+    watchChanges: (request: ProjectGitWatchChangesRequest) => {
+      return ipcRenderer.invoke(PROJECT_GIT_WATCH_CHANGES_CHANNEL, request) as Promise<ProjectGitWatchChangesResponse>
+    },
+    unwatchChanges: (request: ProjectGitUnwatchChangesRequest) => {
+      return ipcRenderer.invoke(PROJECT_GIT_UNWATCH_CHANGES_CHANNEL, request) as Promise<ProjectGitUnwatchChangesResponse>
+    },
+    onChanged: (callback: (payload: ProjectGitChangedEvent) => void) => {
+      const handler = (_event: IpcRendererEvent, payload: ProjectGitChangedEvent) => {
+        callback(payload)
+      }
+      ipcRenderer.on(PROJECT_GIT_CHANGED_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(PROJECT_GIT_CHANGED_EVENT, handler)
+      }
+    },
+    checkoutBranch: (request: ProjectGitCheckoutBranchRequest) => {
+      return ipcRenderer.invoke(PROJECT_GIT_CHECKOUT_BRANCH_CHANNEL, request) as Promise<ProjectGitStatusResponse>
+    },
+    createAndCheckoutBranch: (request: ProjectGitCheckoutBranchRequest) => {
+      return ipcRenderer.invoke(
+        PROJECT_GIT_CREATE_AND_CHECKOUT_BRANCH_CHANNEL,
+        request,
+      ) as Promise<ProjectGitStatusResponse>
+    },
+    commitAndCheckoutBranch: (request: ProjectGitCommitAndCheckoutBranchRequest) => {
+      return ipcRenderer.invoke(
+        PROJECT_GIT_COMMIT_AND_CHECKOUT_BRANCH_CHANNEL,
+        request,
+      ) as Promise<ProjectGitStatusResponse>
+    },
+  },
+  terminal: ({
+    start: (request: BrowserShellTerminalStartRequest) => {
+      return ipcRenderer.invoke(TERMINAL_START_CHANNEL, request) as Promise<BrowserShellTerminalStartResponse>
+    },
+    write: (request: BrowserShellTerminalWriteRequest) => {
+      return ipcRenderer.invoke(TERMINAL_WRITE_CHANNEL, request) as Promise<BrowserShellTerminalActionResponse>
+    },
+    resize: (request: BrowserShellTerminalResizeRequest) => {
+      return ipcRenderer.invoke(TERMINAL_RESIZE_CHANNEL, request) as Promise<BrowserShellTerminalActionResponse>
+    },
+    stop: (request: BrowserShellTerminalStopRequest) => {
+      return ipcRenderer.invoke(TERMINAL_STOP_CHANNEL, request) as Promise<BrowserShellTerminalActionResponse>
+    },
+    list: (request?: BrowserShellTerminalListRequest) => {
+      return ipcRenderer.invoke(TERMINAL_LIST_CHANNEL, request) as Promise<BrowserShellTerminalSnapshot[]>
+    },
+    onData: (
+      terminalId: string,
+      callback: (payload: BrowserShellTerminalDataEvent) => void,
+    ) => {
+      const channel = terminalDataChannel(terminalId)
+      const handler = (
+        _event: IpcRendererEvent,
+        payload: BrowserShellTerminalDataEvent,
+      ) => {
+        callback(payload)
+      }
+      ipcRenderer.on(channel, handler)
+      return () => {
+        ipcRenderer.removeListener(channel, handler)
+      }
+    },
+    onState: (
+      terminalId: string,
+      callback: (snapshot: BrowserShellTerminalSnapshot) => void,
+    ) => {
+      const channel = terminalStateChannel(terminalId)
+      const handler = (_event: IpcRendererEvent, snapshot: BrowserShellTerminalSnapshot) => {
+        callback(snapshot)
+      }
+      ipcRenderer.on(channel, handler)
+      return () => {
+        ipcRenderer.removeListener(channel, handler)
+      }
+    },
+  } satisfies BrowserShellTerminalApi),
+  /**
+   * Reply to a permission prompt the runner surfaced via a pending tool
+   * call. Each runner registers a deferred keyed by `permissionId` so
+   * this resolves the right pause-point without needing a round-trip
+   * channel.
+   */
+  chatPermissionReply: (payload: BrowserShellPermissionReplyPayload) => {
+    ipcRenderer.send(CHAT_PERMISSION_REPLY_CHANNEL, payload)
+  },
+  onChatAuthFallback: (callback: (payload: BrowserShellChatAuthFallbackPayload) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: BrowserShellChatAuthFallbackPayload) => {
+      callback(payload)
+    }
+    ipcRenderer.on(CHAT_AUTH_FALLBACK_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(CHAT_AUTH_FALLBACK_EVENT, handler)
+    }
+  },
+  skills: {
+    load: () => {
+      return ipcRenderer.invoke(SKILLS_LOAD_CHANNEL) as Promise<BrowserShellSkillsLoadResponse>
+    },
+    get: (skillId: string) => {
+      return ipcRenderer.invoke(SKILLS_GET_CHANNEL, skillId) as Promise<BrowserShellSkillsGetResponse>
+    },
+    onChanged: (callback: () => void) => {
+      const handler = () => {
+        callback()
+      }
+      ipcRenderer.on(SKILLS_CHANGED_CHANNEL, handler)
+      return () => {
+      ipcRenderer.removeListener(SKILLS_CHANGED_CHANNEL, handler)
+      }
+    },
+  },
+  onChatTurnEvents: (turnId: string, callback: (payload: BrowserShellChatTurnEventsPayload) => void) => {
+    const channel = chatTurnEventsChannel(turnId)
+    const handler = (_event: IpcRendererEvent, payload: BrowserShellChatTurnEventsPayload) => {
+      callback(payload)
+    }
+    ipcRenderer.on(channel, handler)
+    return () => {
+      ipcRenderer.removeListener(channel, handler)
+    }
+  },
+  onChatTurnEnd: (turnId: string, callback: (payload: BrowserShellChatEndPayload) => void) => {
+    const channel = chatTurnEndChannel(turnId)
+    const handler = (_event: IpcRendererEvent, payload: BrowserShellChatEndPayload) => {
+      callback(payload)
+    }
+    ipcRenderer.on(channel, handler)
+    return () => {
+      ipcRenderer.removeListener(channel, handler)
+    }
+  },
+
+  /**
+   * Tab content-fetch bridge — main asks the renderer to extract a tab's
+   * outerHTML / integration result; the renderer hands back an
+   * `ExtractResponse` over a per-request reply channel.
+   */
+  contentFetch: {
+    onExtractRequest(
+      handler: (request: ExtractRequest) => Promise<ExtractResponse>,
+    ): () => void {
+      const listener = (_event: IpcRendererEvent, request: ExtractRequest) => {
+        void handler(request)
+          .catch((err): ExtractResponse => ({
+            ok: false,
+            requestId: request.requestId,
+            tabId: request.tabId,
+            code: 'extractorThrew',
+            message: err instanceof Error ? err.message : String(err),
+          }))
+          .then((response) => {
+            ipcRenderer.send(contentFetchResponseChannel(request.requestId), response)
+          })
+      }
+      ipcRenderer.on(CONTENT_FETCH_EXTRACT_CHANNEL, listener)
+      return () => {
+        ipcRenderer.removeListener(CONTENT_FETCH_EXTRACT_CHANNEL, listener)
+      }
+    },
+    /**
+     * Renderer → main hint that a tab just became a likely attachment
+     * candidate. Main's prefetcher de-dupes per (partition, url) so calling
+     * this on every focus change is cheap.
+     */
+    prefetchHint(payload: PrefetchHintPayload): void {
+      ipcRenderer.send(CONTENT_FETCH_PREFETCH_HINT_CHANNEL, payload)
+    },
+    /**
+     * Snapshot of citation sources for a conversation. Used by the chat
+     * surface to hydrate `[src:N]` markers in agent text.
+     */
+    getSources(request: SourcesGetRequest): Promise<SourcesGetResponse> {
+      return ipcRenderer.invoke(CONTENT_FETCH_SOURCES_GET_CHANNEL, request) as Promise<SourcesGetResponse>
+    },
+  },
+}

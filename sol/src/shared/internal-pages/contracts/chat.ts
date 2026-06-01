@@ -1,0 +1,160 @@
+import { channel, defineInternalPage } from '@shared/internal-pages/define'
+import type { ChatMessage, MentionContextDescriptor } from '@inspector/contracts'
+import type {
+  BrowserShellChatContextPayload,
+  BrowserShellRuntimeSelection,
+} from '@shared/chat/contracts'
+import type {
+  ProjectGitRequestKind,
+  ProjectGitStatusResponse,
+} from '@shared/project-git/contracts'
+import type { BrowserShellSkillConfig } from '@shared/skills/contracts'
+import type { DefaultChatAgent } from '@shared/settings/contracts'
+import type { NewtabStartChatRuntime } from '../newtab-commands'
+
+export interface NewtabProjectGitRequestMetadata {
+  requestId?: number
+  requestKind?: ProjectGitRequestKind
+}
+
+export const NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH = '__attached__'
+
+export interface NewtabGlobalSnapshot {
+  skills: BrowserShellSkillConfig[]
+  recentProjects: Array<{ path: string; name: string; lastOpened: number }>
+  defaultChatAgent: DefaultChatAgent
+}
+
+export interface NewtabTabSnapshot {
+  projectAttachment: {
+    projectPath: string | null
+    projectLabel: string | null
+  }
+}
+
+export interface ChatPageRouteSnapshot {
+  chatId: string | null
+  exists: boolean
+  label?: string
+}
+
+export interface ChatPageConversationSnapshot {
+  id: string
+  scopeId: string
+  browserTabId: number
+  label: string
+  createdAt: number
+  lastUsedAt: number
+  lastMessageAt?: number
+  projectId?: string
+  workspace?: {
+    kind: 'project' | 'scratch'
+    cwdPath?: string
+    projectId?: string
+    scratchId?: string
+  }
+}
+
+export interface ChatPageSessionSnapshot {
+  isStreaming: boolean
+  faviconStatus?: 'streaming' | 'done' | null
+  errorMessage?: string | null
+  messageCount?: number
+  messages?: ChatMessage[]
+}
+
+export interface ChatPageSeedSnapshot {
+  prompt: string
+  mentionContexts?: MentionContextDescriptor[]
+  htmlContent?: string
+}
+
+export interface ChatPageComposerSnapshot {
+  draft: string
+  pendingSeed?: ChatPageSeedSnapshot
+}
+
+export interface ChatPageSnapshot {
+  route: ChatPageRouteSnapshot
+  conversation?: ChatPageConversationSnapshot
+  context?: BrowserShellChatContextPayload
+  runtime?: BrowserShellRuntimeSelection
+  session?: ChatPageSessionSnapshot
+  composer?: ChatPageComposerSnapshot
+}
+
+export type ChatPageCommand =
+  | { type: 'ready'; chatId: string | null }
+  | { type: 'open-side-panel'; chatId: string }
+  | {
+      type: 'send'
+      chatId: string
+      clientMessageId?: string
+      text: string
+      htmlContent?: string
+      mentionContexts?: MentionContextDescriptor[]
+    }
+  | {
+      type: 'steer'
+      chatId: string
+      clientMessageId?: string
+      text: string
+      htmlContent?: string
+      mentionContexts?: MentionContextDescriptor[]
+    }
+  | { type: 'cancel'; chatId: string }
+  | { type: 'continue'; chatId: string }
+  | { type: 'update-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
+  | { type: 'set-draft'; chatId: string; value: string }
+  | { type: 'pick-files'; chatId: string }
+  | { type: 'open-settings'; section?: 'chat' | string }
+
+export const CHAT_PAGE = defineInternalPage({
+  scheme: 'browser-shell',
+  pattern: '/chat',
+  outputDir: 'chat',
+  pageMessages: {
+    'chat:command': channel<ChatPageCommand>(),
+    'newtab:ready': channel<{ url: string | null }>(),
+    'newtab:clipboard-read-request': channel<{ requestId: string }>(),
+    'newtab:open-url': channel<{ url: string }>(),
+    'newtab:start-chat': channel<{
+      prompt: string
+      runtime?: NewtabStartChatRuntime
+      mentionContexts?: MentionContextDescriptor[]
+      htmlContent?: string
+    }>(),
+    'newtab:attach-files': channel<Record<string, never>>(),
+    'newtab:attach-project': channel<Record<string, never>>(),
+    'newtab:remove-project': channel<Record<string, never>>(),
+    'newtab:project-branches-refresh': channel<{ projectPath: string | null } & NewtabProjectGitRequestMetadata>(),
+    'newtab:project-branch-checkout': channel<{ projectPath: string | null; branchName: string } & NewtabProjectGitRequestMetadata>(),
+    'newtab:project-branch-create-checkout': channel<{ projectPath: string | null; branchName: string } & NewtabProjectGitRequestMetadata>(),
+    'newtab:project-branch-commit-checkout': channel<{ projectPath: string | null; branchName: string; message: string; includeUnstaged?: boolean } & NewtabProjectGitRequestMetadata>(),
+    'newtab:select-recent-project': channel<{
+      path: string
+      label: string
+    }>(),
+  },
+  hostMessages: {
+    'chat:snapshot': channel<ChatPageSnapshot>(),
+    'theme:changed': channel<{ theme: 'light' | 'dark' }>(),
+    'profiles:updated': channel<{
+      profileId: string
+      colorId: string
+      colorHex: string
+    }>(),
+    'file-attachment:updated': channel<{
+      fileNames: string[]
+    }>(),
+    'project-branches:updated': channel<ProjectGitStatusResponse>(),
+    'newtab:focus-input': channel<Record<string, never>>(),
+    'newtab:clipboard-read-response': channel<{
+      requestId: string
+      text: string
+      error?: string
+    }>(),
+  },
+})
+
+export type ChatPage = typeof CHAT_PAGE

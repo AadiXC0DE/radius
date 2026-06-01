@@ -1,0 +1,85 @@
+appId: com.inspector.solbrowser
+productName: Sol
+executableName: Sol
+electronDist: node_modules/electron/dist
+directories:
+  output: dist
+  buildResources: resources/build
+afterPack: scripts/normalize-mac-frameworks.cjs
+files:
+  - out/**
+  - package.json
+  - node_modules/**
+  - '!**/.vscode/*'
+  - '!src/**'
+  - '!test/**'
+  - '!docs/**'
+  - '!scripts/**'
+  - '!native/**'
+  - '!*.p12'
+  - '!*.cer'
+  - '!electron.vite.config.{js,ts,mjs,cjs}'
+  - '!internal-pages.vite.config.{js,ts,mjs,cjs}'
+  - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
+  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json,tsconfig.test.json}'
+extraResources:
+  - from: assets
+    to: assets
+    filter:
+      - '**/*'
+  - from: native
+    to: native
+    filter:
+      - '*/build/Release/*.node'
+asarUnpack:
+  - 'node_modules/@earendil-works/pi-coding-agent/**'
+  - 'node_modules/@earendil-works/pi-agent-core/**'
+  - 'node_modules/@earendil-works/pi-ai/**'
+  - 'node_modules/@earendil-works/pi-tui/**'
+  - 'node_modules/@silvia-odwyer/photon-node/**'
+  - 'node_modules/@mariozechner/clipboard/**'
+  - 'node_modules/koffi/**'
+  - 'node_modules/node-pty/**'
+  # Pi loads the runtime extension via `createRequire(...).require()` from a child Node
+  # process spawned by the agent host. The child cannot read inside `app.asar`, so the
+  # bundled CJS extension has to live in the unpacked tree. Output dir is `out/pi/`
+  # rather than `out/main/` so electron-vite's main-build outDir cleanup does not wipe it.
+  - 'out/pi/pi-inspector-runtime-extension.cjs'
+mac:
+  icon: resources/build/icons/sol-prod.icns
+  target:
+    - dmg
+    - zip
+  entitlements: resources/build/entitlements.mac.plist
+  entitlementsInherit: resources/build/entitlements.mac.plist
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  notarize: true
+  extendInfo:
+    ElectronTeamID: "B4BHNQSDZ5"
+    NSCameraUsageDescription: "Sol requests access to the device's camera."
+    NSMicrophoneUsageDescription: "Sol requests access to the device's microphone."
+    NSDownloadsFolderUsageDescription: "Sol requests access to the user's Downloads folder."
+    LSEnvironment:
+      NODE_OPTIONS: "--max-old-space-size=4096"
+dmg:
+  icon: resources/build/icons/sol-prod.icns
+  sign: true
+  writeUpdateInfo: false
+  artifactName: ${productName}-${version}-${arch}.${ext}
+  contents:
+    - x: 153
+      y: 219
+      type: file
+    - x: 388
+      y: 219
+      type: link
+      path: /Applications
+  window:
+    width: 540
+    height: 380
+publish:
+  - provider: generic
+    url: https://storage.googleapis.com/example-delivery-bucket/stable
+    useMultipleRangeRequest: false
+npmRebuild: false

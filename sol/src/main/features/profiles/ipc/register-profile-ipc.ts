@@ -1,0 +1,163 @@
+import { BrowserWindow, ipcMain } from 'electron'
+
+import type {
+  BrowserShellProfileRecord,
+  BrowserImportRunInput,
+  BrowserImportRunResult,
+  CreateProfileInput,
+  CurrentProfileContext,
+  DiscoverBrowserImportsResult,
+  ImportBrowserProfileInput,
+  ImportChromeProfileInput,
+  OpenProfileWindowResult,
+  SetProfileColorInput,
+} from '@shared/profiles/contracts'
+
+import { discoverBrowserImports } from '@main/features/profiles/import/browser-import-discovery'
+import { runBrowserImport } from '@main/features/profiles/import/browser-import-orchestrator'
+import {
+  consumePendingImportedTabs,
+  createProfile,
+  importBrowserProfile,
+  importChromeProfile,
+} from '@main/features/profiles/import/create-or-import-profile'
+import { pickBrowserProfileDirectory, pickChromeProfileDirectory } from '@main/features/profiles/import/chrome-profile-picker'
+import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
+import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
+import { createMacNativeSettingsBridge } from '@main/features/settings/native-settings-bridge'
+import { resolveProfileColor } from '@shared/profiles/palette'
+import { getPrivateBrowsingProfile } from '@main/features/private-browsing/private-browsing'
+
+import {
+  PROFILE_CREATE_CHANNEL,
+  PROFILE_CONSUME_IMPORTED_TABS_CHANNEL,
+  PROFILE_CURRENT_CHANNEL,
+  PROFILE_IMPORT_BROWSER_CHANNEL,
+  PROFILE_IMPORT_BROWSER_DISCOVER_CHANNEL,
+  PROFILE_IMPORT_BROWSER_RUN_CHANNEL,
+  PROFILE_IMPORT_CHANNEL,
+  PROFILE_LIST_CHANNEL,
+  PROFILE_OPEN_WINDOW_CHANNEL,
+  PROFILE_PICK_BROWSER_DIRECTORY_CHANNEL,
+  PROFILE_PICK_DIRECTORY_CHANNEL,
+  PROFILE_SET_COLOR_CHANNEL,
+  PROFILE_SHOW_SWITCHER_MENU_CHANNEL,
+} from '@shared/profiles/channels'
+
+type RegisterProfileIpcDeps = {
+  openProfileWindow: (profileId: string) => OpenProfileWindowResult
+  setProfileColor: (profileId: string, color: string) => BrowserShellProfileRecord | null
+  decorateProfile?: (profile: BrowserShellProfileRecord | null) => BrowserShellProfileRecord | null
+  onProfilesChanged?: () => void
+}
+
+export function registerProfileIpc(deps: RegisterProfileIpcDeps): void {
+  ipcMain.handle(PROFILE_LIST_CHANNEL, (): BrowserShellProfileRecord[] => {
+    return getProfileRegistry()
+      .listProfiles()
+      .map((profile) => deps.decorateProfile?.(profile) ?? profile)
+  })
+
+  ipcMain.handle(PROFILE_CURRENT_CHANNEL, (event): CurrentProfileContext => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    const profileId = window ? getProfileWindowManager().getWindowProfileId(window.id) : null
+    const profile = profileId
+      ? getProfileRegistry().getProfile(profileId) ?? getPrivateBrowsingProfile(profileId)
+      : null
+    return { profile: deps.decorateProfile?.(profile) ?? profile }
+  })
+
+  ipcMain.handle(PROFILE_CREATE_CHANNEL, (_event, input?: CreateProfileInput): BrowserShellProfileRecord => {
+    const profile = createProfile(input ?? {})
+    deps.onProfilesChanged?.()
+    return profile
+  })
+
+  ipcMain.handle(PROFILE_IMPORT_BROWSER_DISCOVER_CHANNEL, (): DiscoverBrowserImportsResult => {
+    return discoverBrowserImports()
+  })
+
+  ipcMain.handle(PROFILE_IMPORT_BROWSER_CHANNEL, (_event, input: ImportBrowserProfileInput): BrowserShellProfileRecord => {
+    const profile = importBrowserProfile(input)
+    deps.onProfilesChanged?.()
+    return profile
+  })
+
+  ipcMain.handle(PROFILE_IMPORT_BROWSER_RUN_CHANNEL, async (_event, input: BrowserImportRunInput): Promise<BrowserImportRunResult> => {
+    const result = await runBrowserImport(input)
+    deps.onProfilesChanged?.()
+    return result
+  })
+
+  ipcMain.handle(PROFILE_IMPORT_CHANNEL, (_event, input: ImportChromeProfileInput): BrowserShellProfileRecord => {
+    const profile = importChromeProfile(input)
+    deps.onProfilesChanged?.()
+    return profile
+  })
+
+  ipcMain.handle(PROFILE_OPEN_WINDOW_CHANNEL, (_event, profileId: string): OpenProfileWindowResult => {
+    return deps.openProfileWindow(profileId)
+  })
+
+  ipcMain.handle(PROFILE_PICK_DIRECTORY_CHANNEL, (event): Promise<string | null> => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    return pickChromeProfileDirectory(window)
+  })
+
+  ipcMain.handle(PROFILE_PICK_BROWSER_DIRECTORY_CHANNEL, (event): Promise<string | null> => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    return pickBrowserProfileDirectory(window)
+  })
+
+  ipcMain.handle(PROFILE_CONSUME_IMPORTED_TABS_CHANNEL, (_event, profileId: string): void => {
+    consumePendingImportedTabs(profileId)
+    deps.onProfilesChanged?.()
+  })
+
+  ipcMain.handle(PROFILE_SET_COLOR_CHANNEL, (_event, input: SetProfileColorInput): BrowserShellProfileRecord | null => {
+    if (!input || typeof input.profileId !== 'string' || typeof input.color !== 'string') {
+      return null
+    }
+    const profile = deps.setProfileColor(input.profileId, input.color)
+    if (profile) {
+      deps.onProfilesChanged?.()
+    }
+    return profile
+  })
+
+  ipcMain.handle(
+    PROFILE_SHOW_SWITCHER_MENU_CHANNEL,
+    (event, payload: { screenX: number; screenY: number }) => {
+      if (process.platform !== 'darwin') return null
+
+      const bridge = createMacNativeSettingsBridge()
+      if (!bridge.isAvailable()) return null
+
+      const window = BrowserWindow.fromWebContents(event.sender)
+      const activeProfileId = window
+        ? getProfileWindowManager().getWindowProfileId(window.id)
+        : null
+
+      const profiles = getProfileRegistry().listProfiles().map((profile) => ({
+        id: profile.id,
+        name: profile.name,
+        isActive: profile.id === activeProfileId,
+        colorHex: resolveProfileColor(profile).hex,
+      }))
+
+      const result = bridge.showProfileMenu({
+        profiles,
+        screenX: typeof payload?.screenX === 'number' ? payload.screenX : 0,
+        screenY: typeof payload?.screenY === 'number' ? payload.screenY : 0,
+      })
+
+      if (result.action === 'select-profile' && result.profileId) {
+        return { action: 'select-profile' as const, profileId: result.profileId }
+      }
+      if (result.action === 'edit-profiles') {
+        return { action: 'edit-profiles' as const }
+      }
+      return null
+    },
+  )
+}

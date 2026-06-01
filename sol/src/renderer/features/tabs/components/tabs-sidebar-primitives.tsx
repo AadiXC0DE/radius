@@ -1,0 +1,91 @@
+import type { DragEvent as ReactDragEvent } from 'react'
+import { getRenderableFaviconSrc } from '@renderer/shared/lib/favicon-cache'
+
+type SidebarFaviconVariant = 'group-chip' | 'normal' | 'split'
+
+type SidebarFaviconProps = {
+  src?: string
+  variant?: SidebarFaviconVariant
+}
+
+type SidebarGroupPreviewTab = {
+  favicons: string[]
+  tabId: number
+}
+
+const CLOSE_ICON_PATH =
+  'M4.7 4l2.15-2.15a.5.5 0 0 0-.7-.7L4 3.29 1.85 1.15a.5.5 0 1 0-.7.7L3.29 4 1.15 6.15a.5.5 0 0 0 .7.7L4 4.71l2.15 2.14a.5.5 0 0 0 .7-.7L4.71 4z'
+
+function preventSidebarFaviconDrag(event: ReactDragEvent<HTMLImageElement>): void {
+  event.preventDefault()
+}
+
+export function SidebarFavicon({ src = '', variant = 'normal' }: SidebarFaviconProps) {
+  const faviconSrc = getRenderableFaviconSrc(src)
+  const className = variant === 'split'
+    ? 'tabs-sidebar__split-favicon'
+    : variant === 'group-chip'
+      ? 'tabs-sidebar__group-favicon-chip'
+      : 'tabs-sidebar__favicon'
+  const fallbackSize = variant === 'normal' ? 12 : variant === 'split' ? 10 : 9
+  const fallbackOpacity = variant === 'group-chip' ? 0.45 : 0.3
+
+  return (
+    <span className={className} data-has-image={faviconSrc ? 'true' : 'false'}>
+      {faviconSrc ? (
+        <img src={faviconSrc} alt="" draggable={false} onDragStart={preventSidebarFaviconDrag} />
+      ) : (
+        <svg width={fallbackSize} height={fallbackSize} viewBox="0 0 10 10" fill="currentColor">
+          <circle cx="5" cy="5" r="4" opacity={fallbackOpacity} />
+        </svg>
+      )}
+    </span>
+  )
+}
+
+export function SidebarCloseIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 8 8" fill="currentColor">
+      <path d={CLOSE_ICON_PATH} />
+    </svg>
+  )
+}
+
+export function SidebarGroupFaviconPreview({
+  overflowCount,
+  tabs,
+  variant,
+}: {
+  overflowCount: number
+  tabs: readonly SidebarGroupPreviewTab[]
+  variant: 'grid' | 'stack'
+}) {
+  const showOverflow = overflowCount > 0 && variant === 'grid'
+  const previewTabs = showOverflow ? tabs.slice(0, 3) : tabs
+  const previewCount = Math.max(1, previewTabs.length)
+
+  return (
+    <span
+      className="tabs-sidebar__group-favicon-preview"
+      data-count={Math.min(previewCount + (showOverflow ? 1 : 0), 4)}
+      data-overflow={showOverflow ? 'true' : 'false'}
+      data-variant={variant}
+      aria-hidden="true"
+    >
+      {previewTabs.length > 0 ? previewTabs.map((tab) => (
+        <SidebarFavicon key={tab.tabId} src={tab.favicons[0] || ''} variant="group-chip" />
+      )) : (
+        <SidebarFavicon variant="group-chip" />
+      )}
+      {showOverflow ? (
+        <span
+          key="overflow"
+          className="tabs-sidebar__group-favicon-chip tabs-sidebar__group-favicon-overflow"
+          data-has-image="false"
+        >
+          {overflowCount}
+        </span>
+      ) : null}
+    </span>
+  )
+}

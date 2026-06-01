@@ -1,0 +1,67 @@
+import { ipcRenderer, type IpcRendererEvent } from 'electron'
+
+import {
+  BROWSER_HARNESS_CURSOR_ACK_CHANNEL,
+  BROWSER_HARNESS_CURSOR_HIDE_EVENT,
+  BROWSER_HARNESS_CURSOR_MOVE_EVENT,
+  BROWSER_HARNESS_CURSOR_NATIVE_HIDE_CHANNEL,
+  BROWSER_HARNESS_CURSOR_NATIVE_MOVE_CHANNEL,
+  type BrowserHarnessCursorAck,
+  type BrowserHarnessCursorHideEvent,
+  type BrowserHarnessCursorMoveEvent,
+  type BrowserHarnessCursorNativeHideRequest,
+  type BrowserHarnessCursorNativeMoveRequest,
+} from '@shared/browser-harness/cursor-contracts'
+import {
+  AGENT_HARNESS_CREATE_SESSION_CHANNEL,
+  AGENT_HARNESS_RELEASE_SESSION_CHANNEL,
+  type AgentHarnessCreateSessionRequest,
+  type AgentHarnessCreateSessionResponse,
+  type AgentHarnessReleaseSessionRequest,
+  type AgentHarnessReleaseSessionResponse,
+} from '@shared/browser-harness/agent-harness-contracts'
+
+export const browserHarnessCursorApi = {
+  onMove: (callback: (event: BrowserHarnessCursorMoveEvent) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: BrowserHarnessCursorMoveEvent) => {
+      callback(payload)
+    }
+    ipcRenderer.on(BROWSER_HARNESS_CURSOR_MOVE_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(BROWSER_HARNESS_CURSOR_MOVE_EVENT, handler)
+    }
+  },
+  onHide: (callback: (event: BrowserHarnessCursorHideEvent) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: BrowserHarnessCursorHideEvent) => {
+      callback(payload)
+    }
+    ipcRenderer.on(BROWSER_HARNESS_CURSOR_HIDE_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(BROWSER_HARNESS_CURSOR_HIDE_EVENT, handler)
+    }
+  },
+  ack: (payload: BrowserHarnessCursorAck) => {
+    ipcRenderer.send(BROWSER_HARNESS_CURSOR_ACK_CHANNEL, payload)
+  },
+  moveNative: (request: BrowserHarnessCursorNativeMoveRequest) => {
+    return ipcRenderer.invoke(BROWSER_HARNESS_CURSOR_NATIVE_MOVE_CHANNEL, request) as Promise<boolean>
+  },
+  hideNative: (request: BrowserHarnessCursorNativeHideRequest) => {
+    return ipcRenderer.invoke(BROWSER_HARNESS_CURSOR_NATIVE_HIDE_CHANNEL, request) as Promise<boolean>
+  },
+}
+
+export const agentHarnessApi = {
+  createBrowserHarnessSession: (request: AgentHarnessCreateSessionRequest = {}) => {
+    return ipcRenderer.invoke(
+      AGENT_HARNESS_CREATE_SESSION_CHANNEL,
+      request,
+    ) as Promise<AgentHarnessCreateSessionResponse>
+  },
+  releaseBrowserHarnessSession: (request: AgentHarnessReleaseSessionRequest = {}) => {
+    return ipcRenderer.invoke(
+      AGENT_HARNESS_RELEASE_SESSION_CHANNEL,
+      request,
+    ) as Promise<AgentHarnessReleaseSessionResponse>
+  },
+}

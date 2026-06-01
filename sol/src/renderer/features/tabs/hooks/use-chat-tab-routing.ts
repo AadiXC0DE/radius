@@ -1,0 +1,361 @@
+import * as React from 'react'
+import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
+import {
+  useBrowserShellChatHost,
+  type BrowserShellRuntimeProvider,
+} from '@renderer/features/chat/host/browser-shell-chat-host'
+import { isRuntimeProvider } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
+import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-tab-title'
+import { buildChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
+import type { BrowserShellChatMode, BrowserShellPermissionMode } from '@shared/chat/contracts'
+import type { MentionContextDescriptor } from '@inspector/contracts'
+import {
+  parsePiCodexIntelligenceLevel,
+  parsePiCodexSpeed,
+} from '@shared/pi/codex-runtime-settings'
+import type {
+  BrowserTab,
+  BrowserTabNavigationMode,
+  useContentViewRuntime,
+} from './use-contentview-runtime'
+import type { SplitDirection } from '../lib/tab-slots'
+
+/**
+ * Runtime override a caller can request when opening a chat from outside the
+ * chat host (e.g. the newtab seed flow). The provider is a free-form string
+ * because the request typically arrives over an IPC boundary; the host
+ * re-validates it via `normalizeRuntimeProvider` before persisting.
+ */
+export interface ChatTabRuntimeRequest {
+  provider: string
+  model: string
+  intelligenceLevel?: string
+  speed?: string
+  permissionMode?: BrowserShellPermissionMode
+  chatMode?: BrowserShellChatMode
+}
+
+function normalizeChatTabRuntime(
+  request?: ChatTabRuntimeRequest,
+):
+  | {
+      provider: BrowserShellRuntimeProvider
+      model: string
+      intelligenceLevel: ReturnType<typeof parsePiCodexIntelligenceLevel>
+      speed: ReturnType<typeof parsePiCodexSpeed>
+      permissionMode?: BrowserShellPermissionMode
+      chatMode?: BrowserShellChatMode
+    }
+  | null {
+  if (!request) return null
+  if (!isRuntimeProvider(request.provider)) return null
+  return {
+    provider: request.provider,
+    model: request.model,
+    intelligenceLevel: parsePiCodexIntelligenceLevel(request.intelligenceLevel),
+    speed: parsePiCodexSpeed(request.speed),
+    ...(request.permissionMode ? { permissionMode: request.permissionMode } : {}),
+    ...(request.chatMode ? { chatMode: request.chatMode } : {}),
+  }
+}
+
+type ContentViewRuntime = ReturnType<typeof useContentViewRuntime>
+
+export interface OpenChatSplitOptions {
+  chatId?: string
+  direction?: SplitDirection
+  seedPrompt?: string
+}
+
+export interface OpenChatInCurrentTabOptions {
+  browserTabId?: number
+  chatId?: string
+  seedPrompt?: string
+  seedMentionContexts?: MentionContextDescriptor[]
+  seedHtmlContent?: string
+  forceNewConversation?: boolean
+  navigationMode?: BrowserTabNavigationMode
+  transitionInPlace?: boolean
+  runtime?: ChatTabRuntimeRequest
+}
+
+export interface OpenChatInNewTabOptions {
+  browserTabId?: number
+  chatId?: string
+  seedPrompt?: string
+}
+
+export interface OpenOrFocusChatTabOptions {
+  browserTabId?: number
+  chatId: string
+  seedPrompt?: string
+}
+
+export interface OpenChatPanelForActiveTabOptions {
+  seedPrompt?: string
+}
+
+export function useChatTabRouting(runtime: ContentViewRuntime, activeTab: BrowserTab | null) {
+  const currentProfile = useCurrentProfile()
+  const {
+    createConversation,
+    getBrowserTabExtras,
+    openDocked,
+    openConversationForSurface,
+    selectConversationForTab,
+    setPendingSeedForBrowserTab,
+    setRuntimeSelection,
+  } = useBrowserShellChatHost()
+
+  const openChatSplit = React.useCallback(
+    async (options: OpenChatSplitOptions = {}) => {
+      if (!activeTab) return null
+      const direction = options.direction ?? 'right'
+      const normalizedSeed = options.seedPrompt?.trim() || null
+      const extras = getBrowserTabExtras(activeTab.tabId)
+      const request = {
+        browserTabId: activeTab.tabId,
+        profileId: currentProfile?.id ?? null,
+        projectPath: extras?.projectPath,
+        projectLabel: extras?.projectLabel,
+        browsingSessionId: extras?.browsingSessionId,
+        persistenceRootPath: extras?.persistenceRootPath,
+        label: DEFAULT_CHAT_CHROME_TITLE,
+      }
+      const identity = openConversationForSurface({
+        ...request,
+        conversationId: options.chatId,
+      })
+      const activeChatId = parseChatPageUrl(activeTab.url)
+
+      if (activeChatId === identity.conversation.id) {
+        selectConversationForTab({ ...request, conversationId: identity.conversation.id })
+        if (normalizedSeed) setPendingSeedForBrowserTab(activeTab.tabId, normalizedSeed)
+        return activeTab.tabId
+      }
+
+      const existingTab = runtime.browser.tabs.find((tab) => parseChatPageUrl(tab.url) === identity.conversation.id)
+      if (existingTab) {
+        selectConversationForTab({
+          ...request,
+          browserTabId: existingTab.tabId,
+          conversationId: identity.conversation.id,
+        })
+        if (normalizedSeed) setPendingSeedForBrowserTab(existingTab.tabId, normalizedSeed)
+        await runtime.splitTabWithTab(existingTab.tabId, direction)
+        return existingTab.tabId
+      }
+
+      const chatUrl = buildChatPageUrl(identity.conversation.id)
+      const chatTabId = await runtime.createTab(chatUrl, false)
+      if (chatTabId === null) return null
+      selectConversationForTab({
+        ...request,
+        browserTabId: chatTabId,
+        conversationId: identity.conversation.id,
+      })
+      if (normalizedSeed) setPendingSeedForBrowserTab(chatTabId, normalizedSeed)
+      await runtime.splitTabWithTab(chatTabId, direction)
+      return chatTabId
+    },
+    [
+      activeTab,
+      currentProfile?.id,
+      getBrowserTabExtras,
+      openConversationForSurface,
+      runtime,
+      selectConversationForTab,
+      setPendingSeedForBrowserTab,
+    ],
+  )
+
+  const openChatInCurrentTab = React.useCallback(
+    async (options: OpenChatInCurrentTabOptions = {}) => {
+      const browserTabId = options.browserTabId ?? activeTab?.tabId ?? null
+      if (browserTabId === null) return null
+
+      const normalizedSeed = options.seedPrompt?.trim() || null
+      const extras = getBrowserTabExtras(browserTabId)
+      const request = {
+        browserTabId,
+        profileId: currentProfile?.id ?? null,
+        projectPath: extras?.projectPath,
+        projectLabel: extras?.projectLabel,
+        browsingSessionId: extras?.browsingSessionId,
+        persistenceRootPath: extras?.persistenceRootPath,
+        label: DEFAULT_CHAT_CHROME_TITLE,
+      }
+      const identity = options.forceNewConversation && !options.chatId
+        ? createConversation(request)
+        : openConversationForSurface({
+            ...request,
+            conversationId: options.chatId,
+          })
+      const chatUrl = buildChatPageUrl(identity.conversation.id)
+
+      selectConversationForTab({
+        ...request,
+        conversationId: identity.conversation.id,
+      })
+      const runtimeSelection = normalizeChatTabRuntime(options.runtime)
+      if (runtimeSelection) {
+        setRuntimeSelection(identity.conversation.id, runtimeSelection)
+      }
+      if (normalizedSeed) {
+        setPendingSeedForBrowserTab(
+          browserTabId,
+          normalizedSeed,
+          options.seedMentionContexts,
+          options.seedHtmlContent,
+        )
+      }
+
+      const loadedUrl = options.transitionInPlace
+        ? await runtime.replaceAddressInPlace(chatUrl, {
+            tabId: browserTabId,
+            chatId: identity.conversation.id,
+          })
+        : await runtime.loadAddress(chatUrl, {
+            tabId: browserTabId,
+            navigationMode: options.navigationMode ?? 'push',
+          })
+      if (!loadedUrl) return null
+      return browserTabId
+    },
+    [
+      activeTab,
+      createConversation,
+      currentProfile?.id,
+      getBrowserTabExtras,
+      openConversationForSurface,
+      runtime,
+      selectConversationForTab,
+      setPendingSeedForBrowserTab,
+      setRuntimeSelection,
+    ],
+  )
+
+  const openChatInNewTab = React.useCallback(
+    async (options: OpenChatInNewTabOptions = {}) => {
+      const sourceTabId = options.browserTabId ?? activeTab?.tabId ?? null
+      if (sourceTabId === null) return null
+
+      const normalizedSeed = options.seedPrompt?.trim() || null
+      const extras = getBrowserTabExtras(sourceTabId)
+      const request = {
+        browserTabId: sourceTabId,
+        profileId: currentProfile?.id ?? null,
+        projectPath: extras?.projectPath,
+        projectLabel: extras?.projectLabel,
+        browsingSessionId: extras?.browsingSessionId,
+        persistenceRootPath: extras?.persistenceRootPath,
+        label: DEFAULT_CHAT_CHROME_TITLE,
+      }
+      const identity = openConversationForSurface({
+        ...request,
+        conversationId: options.chatId,
+      })
+      const chatUrl = buildChatPageUrl(identity.conversation.id)
+      const chatTabId = await runtime.createTab(chatUrl)
+      if (chatTabId === null) return null
+
+      selectConversationForTab({
+        ...request,
+        browserTabId: chatTabId,
+        conversationId: identity.conversation.id,
+      })
+      if (normalizedSeed) {
+        setPendingSeedForBrowserTab(chatTabId, normalizedSeed)
+      }
+      return chatTabId
+    },
+    [
+      activeTab,
+      currentProfile?.id,
+      getBrowserTabExtras,
+      openConversationForSurface,
+      runtime,
+      selectConversationForTab,
+      setPendingSeedForBrowserTab,
+    ],
+  )
+
+  const openOrFocusChatTab = React.useCallback(
+    async (options: OpenOrFocusChatTabOptions) => {
+      const normalizedChatId = options.chatId.trim()
+      if (!normalizedChatId) return null
+
+      const sourceTabId = options.browserTabId ?? activeTab?.tabId ?? null
+      if (sourceTabId === null) return null
+
+      const normalizedSeed = options.seedPrompt?.trim() || null
+      const extras = getBrowserTabExtras(sourceTabId)
+      const request = {
+        browserTabId: sourceTabId,
+        profileId: currentProfile?.id ?? null,
+        projectPath: extras?.projectPath,
+        projectLabel: extras?.projectLabel,
+        browsingSessionId: extras?.browsingSessionId,
+        persistenceRootPath: extras?.persistenceRootPath,
+        label: DEFAULT_CHAT_CHROME_TITLE,
+      }
+      const identity = openConversationForSurface({
+        ...request,
+        conversationId: normalizedChatId,
+      })
+      const existingTab = runtime.browser.tabs.find((tab) => parseChatPageUrl(tab.url) === identity.conversation.id)
+      if (existingTab) {
+        selectConversationForTab({
+          ...request,
+          browserTabId: existingTab.tabId,
+          conversationId: identity.conversation.id,
+        })
+        if (normalizedSeed) {
+          setPendingSeedForBrowserTab(existingTab.tabId, normalizedSeed)
+        }
+        await runtime.switchTab(existingTab.tabId)
+        return existingTab.tabId
+      }
+
+      const chatUrl = buildChatPageUrl(identity.conversation.id)
+      const chatTabId = await runtime.createTab(chatUrl)
+      if (chatTabId === null) return null
+
+      selectConversationForTab({
+        ...request,
+        browserTabId: chatTabId,
+        conversationId: identity.conversation.id,
+      })
+      if (normalizedSeed) {
+        setPendingSeedForBrowserTab(chatTabId, normalizedSeed)
+      }
+      return chatTabId
+    },
+    [
+      activeTab,
+      currentProfile?.id,
+      getBrowserTabExtras,
+      openConversationForSurface,
+      runtime,
+      selectConversationForTab,
+      setPendingSeedForBrowserTab,
+    ],
+  )
+
+  const openChatPanelForActiveTab = React.useCallback(
+    async (options: OpenChatPanelForActiveTabOptions = {}) => {
+      if (!activeTab) return null
+      openDocked(options.seedPrompt, activeTab.tabId)
+      return activeTab.tabId
+    },
+    [activeTab, openDocked],
+  )
+
+  return {
+    openChatSplit,
+    openChatInCurrentTab,
+    openChatInNewTab,
+    openOrFocusChatTab,
+    openChatPanelForActiveTab,
+  }
+}

@@ -1,0 +1,421 @@
+import { basename } from 'node:path'
+import { randomUUID } from 'node:crypto'
+
+import { session } from 'electron'
+import type { ImportResult, Session, StartupTabsSnapshot } from 'electron'
+
+import type {
+  BrowserImportSource,
+  BrowserShellProfileImportStores,
+  BrowserShellProfileImportSummary,
+  BrowserShellImportedTabsSnapshot,
+  BrowserShellProfileRecord,
+  CreateProfileInput,
+  ImportBrowserProfileInput,
+  ImportChromeProfileInput,
+} from '@shared/profiles/contracts'
+import { isProfileColorId, pickDeterministicProfileColorId } from '@shared/profiles/palette'
+
+import { getProfileRegistry, type ProfileRegistry } from '@main/features/profiles/registry/profile-registry'
+import { buildProfilePartition } from '@main/features/profiles/registry/partition'
+import { registerDownloadsForSession } from '@main/features/downloads/session'
+import { registerDisplayMediaForSession } from '@main/features/profiles/session/display-media'
+import { registerInternalPagesForSession } from '@main/lib/internal-pages/register-internal-pages'
+
+type BrowserProfileMetadata = {
+  name?: string
+  avatar?: string
+  storagePath?: string
+  persistent?: boolean
+  importedFrom?: string
+  importedFromBrowser?: BrowserImportSource
+  importedFromProfileName?: string
+  importedFromWorkspaceName?: string
+  pendingImportedTabsSnapshot?: BrowserShellImportedTabsSnapshot
+  allowChromeHistory?: boolean
+  allowChromeSettings?: boolean
+  allowChromeWebUI?: boolean
+  import?: {
+    success?: boolean
+    sourceBrowser?: BrowserImportSource
+    sourceProfileName?: string
+    sourceWorkspaceName?: string
+    sourcePath?: string
+    targetPath?: string
+    importedAtMs?: number
+    imported?: string[]
+    warnings?: string[]
+    counts?: Partial<Record<string, number>>
+    stores?: BrowserShellProfileImportStores
+  }
+}
+
+type CreateOrImportOptions = {
+  id?: string
+  name?: string
+  avatar?: string
+  color?: string
+  chromeProfilePath?: string
+  browserProfilePath?: string
+  importedFrom?: string
+  sourceBrowser?: BrowserImportSource
+  sourceProfileName?: string
+  sourceWorkspaceName?: string
+  pendingImportedTabsSnapshot?: BrowserShellImportedTabsSnapshot
+  importOptions?: BrowserShellProfileImportStores
+}
+
+type BrowserProfileSession = Session & {
+  getBrowserProfile?: () => BrowserProfileMetadata
+  setChromeHistoryEnabled?: (enabled: boolean) => void
+  setChromeSettingsEnabled?: (enabled: boolean) => void
+  setChromeWebUIEnabled?: (enabled: boolean) => void
+  importStartupTabs?: (snapshot: StartupTabsSnapshot) => Promise<ImportResult>
+}
+
+const pendingStartupTabsImports = new Map<string, Promise<void>>()
+
+function normalizeProfileName(name?: string, fallback = 'Profile'): string {
+  const trimmed = name?.trim()
+  return trimmed ? trimmed : fallback
+}
+
+function slugifyProfileName(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  return slug || 'profile'
+}
+
+function buildUniqueProfileId(name: string, registry: ProfileRegistry): string {
+  const base = slugifyProfileName(name)
+  let candidate = base
+  while (registry.getProfile(candidate)) {
+    candidate = `${base}-${randomUUID().slice(0, 8)}`
+  }
+  return candidate
+}
+
+function toImportSummary(metadata: BrowserProfileMetadata): BrowserShellProfileImportSummary | undefined {
+  if (!metadata.import) {
+    return undefined
+  }
+
+  return {
+    success: Boolean(metadata.import.success),
+    sourceBrowser: metadata.import.sourceBrowser,
+    sourceProfileName: metadata.import.sourceProfileName,
+    sourceWorkspaceName: metadata.import.sourceWorkspaceName,
+    sourcePath: metadata.import.sourcePath,
+    targetPath: metadata.import.targetPath,
+    importedAtMs: metadata.import.importedAtMs,
+    imported: Array.isArray(metadata.import.imported) ? metadata.import.imported.map(String) : [],
+    warnings: Array.isArray(metadata.import.warnings) ? metadata.import.warnings.map(String) : [],
+    counts: metadata.import.counts as BrowserShellProfileImportSummary['counts'],
+    stores: metadata.import.stores,
+  }
+}
+
+function toProfileRecord(
+  metadata: BrowserProfileMetadata,
+  fallback: {
+    id: string
+    name: string
+    avatar: string
+    color: string
+    partition: string
+    createdAtMs: number
+    importedFrom?: string
+    importedFromBrowser?: BrowserImportSource
+    importedFromProfileName?: string
+    importedFromWorkspaceName?: string
+    pendingImportedTabsSnapshot?: BrowserShellImportedTabsSnapshot
+  },
+): BrowserShellProfileRecord {
+  return {
+    id: fallback.id,
+    name: normalizeProfileName(metadata.name, fallback.name),
+    avatar: metadata.avatar ?? fallback.avatar,
+    partition: fallback.partition,
+    createdAtMs: fallback.createdAtMs,
+    importedFrom: metadata.importedFrom ?? fallback.importedFrom,
+    importedFromBrowser: metadata.importedFromBrowser ?? fallback.importedFromBrowser,
+    importedFromProfileName: metadata.importedFromProfileName ?? fallback.importedFromProfileName,
+    importedFromWorkspaceName: metadata.importedFromWorkspaceName ?? fallback.importedFromWorkspaceName,
+    storagePath: metadata.storagePath,
+    allowChromeHistory: metadata.allowChromeHistory ?? true,
+    allowChromeSettings: metadata.allowChromeSettings ?? true,
+    allowChromeWebUI: metadata.allowChromeWebUI ?? true,
+    importSummary: toImportSummary(metadata),
+    pendingImportedTabsSnapshot: metadata.pendingImportedTabsSnapshot ?? fallback.pendingImportedTabsSnapshot,
+    color: fallback.color,
+  }
+}
+
+function createElectronProfileSession(options: {
+  id: string
+  name: string
+  avatar: string
+  chromeProfilePath?: string
+  browserProfilePath?: string
+  sourceBrowser?: BrowserImportSource
+  sourceProfileName?: string
+  sourceWorkspaceName?: string
+  pendingImportedTabsSnapshot?: BrowserShellImportedTabsSnapshot
+  importOptions?: BrowserShellProfileImportStores
+}): BrowserProfileSession {
+  const profileSessionFactory: typeof session & {
+    createBrowserProfile?: (options: Record<string, unknown>) => BrowserProfileSession
+  } = session
+  const createBrowserProfile = profileSessionFactory.createBrowserProfile
+
+  if (!createBrowserProfile) {
+    throw new Error('This Electron build does not expose session.createBrowserProfile().')
+  }
+
+  return createBrowserProfile({
+    id: options.id,
+    name: options.name,
+    avatar: options.avatar,
+    metadata: {
+      importedFromBrowser: options.sourceBrowser,
+      importedFromProfileName: options.sourceProfileName,
+      importedFromWorkspaceName: options.sourceWorkspaceName,
+      pendingImportedTabsSnapshot: options.pendingImportedTabsSnapshot,
+      import: options.sourceBrowser
+        ? {
+            sourceBrowser: options.sourceBrowser,
+            sourceProfileName: options.sourceProfileName,
+            sourceWorkspaceName: options.sourceWorkspaceName,
+            stores: options.importOptions,
+            imported: [],
+            warnings: [],
+          }
+        : undefined,
+    },
+    browserProfilePath: options.browserProfilePath,
+    chromeProfilePath: options.chromeProfilePath,
+    importOptions: options.importOptions,
+    allowChromeHistory: true,
+    allowChromeSettings: true,
+    allowChromeWebUI: true,
+  })
+}
+
+function enableChromeInternalPages(browserSession: BrowserProfileSession, partition: string): BrowserProfileMetadata {
+  browserSession.setChromeHistoryEnabled?.(true)
+  browserSession.setChromeSettingsEnabled?.(true)
+  browserSession.setChromeWebUIEnabled?.(true)
+  registerDisplayMediaForSession(browserSession)
+  registerDownloadsForSession(browserSession, partition)
+  // Mount the browser-shell:// internal pages catalog on this session.
+  // Awaiting is unnecessary for the rest of profile creation — the contentview
+  // pages registration is idempotent and the scheme handler installs before
+  // any tab loads `browser-shell://` because tab construction is gated on the
+  // window load that follows profile bootstrap.
+  void registerInternalPagesForSession(browserSession)
+  return browserSession.getBrowserProfile?.() ?? {}
+}
+
+function toStartupTabsSnapshot(
+  snapshot: BrowserShellImportedTabsSnapshot | undefined,
+): StartupTabsSnapshot | null {
+  if (!snapshot?.tabs.length) return null
+  return {
+    activeTabIndex: snapshot.activeTabIndex ?? undefined,
+    tabs: snapshot.tabs.map((tab) => ({
+      groupId: tab.groupId,
+      pinned: tab.pinned,
+      title: tab.title,
+      url: tab.url,
+    })),
+    groups: snapshot.groups.map((group) => ({
+      collapsed: group.collapsed,
+      id: group.id,
+      name: group.name,
+      pinned: group.pinned,
+      tabIndexes: group.tabIndexes,
+    })),
+  }
+}
+
+function preloadStartupTabsForProfile(
+  profileId: string,
+  browserSession: BrowserProfileSession,
+  snapshot: StartupTabsSnapshot | null,
+): void {
+  if (!snapshot) return
+  if (typeof browserSession.importStartupTabs !== 'function') return
+
+  const importPromise = browserSession
+    .importStartupTabs(snapshot)
+    .then(() => undefined)
+    .catch((error) => {
+      console.warn('[browser-shell:profiles] failed to import native startup tabs', error)
+    })
+    .finally(() => {
+      pendingStartupTabsImports.delete(profileId)
+    })
+
+  pendingStartupTabsImports.set(profileId, importPromise)
+}
+
+function createOrImportProfileInternal(
+  options: CreateOrImportOptions,
+  registry: ProfileRegistry = getProfileRegistry(),
+): BrowserShellProfileRecord {
+  const createdAtMs = Date.now()
+  const importPath = options.browserProfilePath ?? options.chromeProfilePath ?? options.importedFrom
+  const fallbackName = importPath ? basename(importPath) : 'Profile'
+  const name = normalizeProfileName(options.name, fallbackName)
+  const avatar = options.avatar?.trim() ?? ''
+  const id = options.id ?? buildUniqueProfileId(name, registry)
+  const partition = buildProfilePartition(id)
+  // Reuse an explicit color when provided, otherwise pick one deterministically
+  // from the id so each profile gets a stable colour even before the user has
+  // visited the picker. Existing persisted profiles without a colour keep this
+  // fallback at read time too, see resolveProfileColor().
+  const color = options.color && isProfileColorId(options.color)
+    ? options.color
+    : pickDeterministicProfileColorId(id)
+
+  const browserSession = createElectronProfileSession({
+    id,
+    name,
+    avatar,
+    browserProfilePath: options.browserProfilePath,
+    chromeProfilePath: options.chromeProfilePath,
+    sourceBrowser: options.sourceBrowser,
+    sourceProfileName: options.sourceProfileName,
+    sourceWorkspaceName: options.sourceWorkspaceName,
+    pendingImportedTabsSnapshot: options.pendingImportedTabsSnapshot,
+    importOptions: options.importOptions,
+  })
+
+  const metadata = enableChromeInternalPages(browserSession, partition)
+  const startupTabsSnapshot = toStartupTabsSnapshot(options.pendingImportedTabsSnapshot)
+  preloadStartupTabsForProfile(id, browserSession, startupTabsSnapshot)
+  const record = toProfileRecord(metadata, {
+    id,
+    name,
+    avatar,
+    color,
+    partition,
+    createdAtMs,
+    importedFrom: importPath,
+    importedFromBrowser: options.sourceBrowser,
+    importedFromProfileName: options.sourceProfileName,
+    importedFromWorkspaceName: options.sourceWorkspaceName,
+    pendingImportedTabsSnapshot: options.pendingImportedTabsSnapshot,
+  })
+
+  return registry.upsertProfile(record)
+}
+
+export async function waitForImportedStartupTabs(profileId: string): Promise<void> {
+  await pendingStartupTabsImports.get(profileId)
+}
+
+export function enableChromeInternalPagesForProfile(
+  profileId: string,
+  registry: ProfileRegistry = getProfileRegistry(),
+): BrowserShellProfileRecord | null {
+  const profile = registry.getProfile(profileId)
+  if (!profile) {
+    return null
+  }
+
+  const browserSession = session.fromPartition(profile.partition) as BrowserProfileSession
+  const metadata = enableChromeInternalPages(browserSession, profile.partition)
+  return registry.upsertProfile({
+    ...profile,
+    allowChromeHistory: metadata.allowChromeHistory ?? true,
+    allowChromeSettings: metadata.allowChromeSettings ?? true,
+    storagePath: metadata.storagePath ?? profile.storagePath,
+  })
+}
+
+export function enableChromeInternalPagesForAllProfiles(
+  registry: ProfileRegistry = getProfileRegistry(),
+): BrowserShellProfileRecord[] {
+  return registry
+    .listProfiles()
+    .map((profile) => enableChromeInternalPagesForProfile(profile.id, registry))
+    .filter((profile): profile is BrowserShellProfileRecord => profile !== null)
+}
+
+export function createProfile(
+  input: CreateProfileInput = {},
+  registry: ProfileRegistry = getProfileRegistry(),
+): BrowserShellProfileRecord {
+  return createOrImportProfileInternal(
+    {
+      name: input.name,
+      avatar: input.avatar,
+      color: input.color,
+    },
+    registry,
+  )
+}
+
+export function importChromeProfile(
+  input: ImportChromeProfileInput,
+  registry: ProfileRegistry = getProfileRegistry(),
+): BrowserShellProfileRecord {
+  return createOrImportProfileInternal(
+    {
+      name: input.name,
+      avatar: input.avatar,
+      chromeProfilePath: input.chromeProfilePath,
+      importOptions: input.importOptions,
+    },
+    registry,
+  )
+}
+
+export function importBrowserProfile(
+  input: ImportBrowserProfileInput,
+  registry: ProfileRegistry = getProfileRegistry(),
+): BrowserShellProfileRecord {
+  const chromiumCompatible = input.sourceBrowser === 'arc' ||
+    input.sourceBrowser === 'dia' ||
+    input.sourceBrowser === 'chrome' ||
+    input.sourceBrowser === 'brave'
+  const safeImportOptions: BrowserShellProfileImportStores = {
+    ...input.importOptions,
+    cookies: false,
+    passwords: false,
+  }
+  return createOrImportProfileInternal(
+    {
+      name: input.name ?? input.sourceWorkspaceName ?? input.sourceProfileName,
+      avatar: input.avatar,
+      browserProfilePath: chromiumCompatible ? input.sourceProfilePath : undefined,
+      importedFrom: input.sourceProfilePath,
+      sourceBrowser: input.sourceBrowser,
+      sourceProfileName: input.sourceProfileName,
+      sourceWorkspaceName: input.sourceWorkspaceName,
+      pendingImportedTabsSnapshot: input.pendingImportedTabsSnapshot,
+      importOptions: safeImportOptions,
+    },
+    registry,
+  )
+}
+
+export function consumePendingImportedTabs(
+  profileId: string,
+  registry: ProfileRegistry = getProfileRegistry(),
+): void {
+  const profile = registry.getProfile(profileId)
+  if (!profile?.pendingImportedTabsSnapshot) return
+  const { pendingImportedTabsSnapshot: _pendingImportedTabsSnapshot, ...rest } = profile
+  registry.upsertProfile(rest)
+}
+
+export function ensureProfileRecord(
+  options: CreateOrImportOptions,
+  registry: ProfileRegistry = getProfileRegistry(),
+): BrowserShellProfileRecord {
+  return createOrImportProfileInternal(options, registry)
+}

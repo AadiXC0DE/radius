@@ -1,0 +1,755 @@
+import React from 'react'
+import {
+  ArrowUp,
+  ChevronDown,
+  FileText,
+  Folder,
+  FolderPlus,
+  GitBranch,
+  Hand,
+  Plus,
+  ShieldCheck,
+  ShieldQuestion,
+  Zap,
+} from 'lucide-react'
+import { ImagePreviewCard, PageReferenceCard } from '@inspector/chat-ui/components'
+import { createChatInputExtensions, PlanModeToggle, TipTapEditor } from '@inspector/chat-ui/composer'
+
+import { CHAT_PAGE } from '@shared/internal-pages/contracts/chat'
+import { BrowserShellMentionNode } from '@renderer/features/chat/input/browser-shell-mention-node'
+import { extractMentionContextsFromJSON } from '@renderer/features/chat/input/browser-shell-mention-context'
+import {
+  browserShellSkillSuggestionPluginKey,
+  createSkillSlashCommandSuggestion,
+} from '@renderer/features/chat/input/browser-shell-skill-suggestion'
+import { ProjectGitBlockedCheckoutModal } from '@renderer/features/project-git/components/project-git-blocked-checkout-modal'
+import { ProjectGitBranchMenu } from '@renderer/features/project-git/components/project-git-branch-menu'
+import { ProjectGitCommitCheckoutModal } from '@renderer/features/project-git/components/project-git-commit-checkout-modal'
+import { ProjectGitCreateBranchModal } from '@renderer/features/project-git/components/project-git-create-branch-modal'
+import {
+  sendNewtabAttachFiles,
+  sendNewtabAttachProject,
+  sendNewtabRemoveProject,
+  sendNewtabSelectRecentProject,
+  sendNewtabStartChat,
+  type NewtabRecentProject,
+} from '@shared/internal-pages/newtab-commands'
+import Tooltip from '@renderer/components/native-tooltip'
+import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
+import { NewtabMenuAnchor } from './components/newtab-menu-anchor'
+import { NewtabModelMenu } from './components/newtab-model-menu'
+import { ProjectDropdown } from './components/project-dropdown'
+import {
+  DEFAULT_INTELLIGENCE_OPTION,
+  DEFAULT_MODEL_OPTION,
+  DEFAULT_SPEED_OPTION,
+  NEWTAB_RUNTIME_PROVIDER,
+  PERMISSION_OPTIONS,
+  chatModeForLabel,
+  compactModelLabel,
+  intelligenceLabelForId,
+  isPlanModeAvailableForAgent,
+  modelIdForLabel,
+  permissionModeForLabel,
+  providerForAgent,
+  type IntelligenceOption,
+  type ModeOption,
+  type ModelOption,
+  type PermissionOption,
+  type SpeedOption,
+} from './helpers/control-options'
+import { withMenuClose } from './helpers/menu-callbacks'
+import { useNewtabMenuState } from './use-newtab-menu-state'
+import { handleNewtabAccentUpdate } from './use-newtab-accent-sync'
+import { useNewtabSnapshot } from './use-newtab-snapshot'
+import { useNewtabProjectBranchWorkflow } from './use-newtab-project-branch-workflow'
+import solLogoMask from './assets/favicon.svg'
+
+const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
+const NEWTAB_INPUT_PLACEHOLDER = 'Ask anything. / for skills, @ for plugins or files'
+const BRANCH_MENU_WIDTH = 296
+const BRANCH_MENU_HEIGHT = 286
+const MENU_VIEWPORT_PADDING = 8
+const MENU_VERTICAL_GAP = 6
+
+type NewtabAttachedFile = {
+  id: string
+  name: string
+  previewUrl?: string
+  previewObjectUrl?: boolean
+}
+
+type NewtabEditorHandle = {
+  commands: {
+    focus: () => unknown
+  }
+  getHTML: () => string
+  getJSON: () => unknown
+  getText: () => string
+  state: unknown
+}
+
+function createAttachedFileId(): string {
+  return `newtab-file-${crypto.randomUUID()}`
+}
+
+function clampMenuPosition(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), Math.max(min, max))
+}
+
+function isImageAttachmentFile(file: File): boolean {
+  return file.type.startsWith('image/') || /\.(avif|bmp|gif|jpe?g|png|svg|webp)$/i.test(file.name)
+}
+
+function createAttachedFilesFromNames(fileNames: string[]): NewtabAttachedFile[] {
+  return fileNames
+    .filter((fileName) => fileName.length > 0)
+    .map((fileName) => ({
+      id: createAttachedFileId(),
+      name: fileName,
+    }))
+}
+
+function createAttachedFilesFromDrop(fileList: FileList): NewtabAttachedFile[] {
+  return Array.from(fileList)
+    .filter(isImageAttachmentFile)
+    .map((file) => ({
+      id: createAttachedFileId(),
+      name: file.name,
+      previewUrl: URL.createObjectURL(file),
+      previewObjectUrl: true,
+    }))
+}
+
+function revokeAttachedFilePreview(attachment: NewtabAttachedFile): void {
+  if (attachment.previewObjectUrl && attachment.previewUrl) {
+    URL.revokeObjectURL(attachment.previewUrl)
+  }
+}
+
+function dragEventContainsFiles(dataTransfer: DataTransfer | null): boolean {
+  if (!dataTransfer) return false
+  if (Array.from(dataTransfer.types).includes('Files')) return true
+  if (Array.from(dataTransfer.items).some((item) => item.kind === 'file')) return true
+  return dataTransfer.files.length > 0
+}
+
+function isDragEventInsideCurrentTarget(event: React.DragEvent<HTMLElement>): boolean {
+  const rect = event.currentTarget.getBoundingClientRect()
+  return (
+    event.clientX >= rect.left
+    && event.clientX <= rect.right
+    && event.clientY >= rect.top
+    && event.clientY <= rect.bottom
+  )
+}
+
+function renderPermissionOptionIcon(option: PermissionOption): React.ReactNode {
+  switch (option) {
+    case 'Default permissions':
+      return <Hand size={14} strokeWidth={1.8} />
+    case 'Ask every time':
+      return <ShieldQuestion size={14} strokeWidth={1.8} />
+    case 'Auto approve':
+      return <ShieldCheck size={14} strokeWidth={1.8} />
+  }
+}
+
+export default function NewTab() {
+  const { info, post } = useContentViewPage(CHAT_PAGE, {
+    'theme:changed': ({ theme }) => {
+      document.documentElement.dataset.theme = theme
+      document.documentElement.classList.toggle('dark', theme === 'dark')
+    },
+    'profiles:updated': ({ colorHex }) => {
+      handleNewtabAccentUpdate({ colorHex })
+    },
+    'newtab:focus-input': () => {
+      window.requestAnimationFrame(() => {
+        inputRef.current?.commands.focus()
+      })
+    },
+    'file-attachment:updated': ({ fileNames }) => {
+      replaceAttachedFiles(createAttachedFilesFromNames(fileNames))
+    },
+    'project-branches:updated': (payload) => {
+      handleProjectBranchesUpdated(payload)
+    },
+  })
+
+  const { global, tab, setProjectAttachment, suggestionLoader } = useNewtabSnapshot(info)
+  const projectAttachment = tab.projectAttachment
+  const recentProjects = global.recentProjects
+  const agent = global.defaultChatAgent
+  const [query, setQuery] = React.useState('')
+  const [attachedFiles, setAttachedFiles] = React.useState<NewtabAttachedFile[]>([])
+  const [permissionLabel, setPermissionLabel] = React.useState<PermissionOption>(PERMISSION_OPTIONS[0])
+  const [modelLabel, setModelLabel] = React.useState<ModelOption>(DEFAULT_MODEL_OPTION)
+  const [intelligenceLevel, setIntelligenceLevel] =
+    React.useState<IntelligenceOption>(DEFAULT_INTELLIGENCE_OPTION)
+  const [speed, setSpeed] = React.useState<SpeedOption>(DEFAULT_SPEED_OPTION)
+  const [modeLabel, setModeLabel] = React.useState<ModeOption>('Agent')
+  const [isFileDragOver, setIsFileDragOver] = React.useState(false)
+  const attachedFilesRef = React.useRef<NewtabAttachedFile[]>([])
+  const isPlanModeAvailable = isPlanModeAvailableForAgent(agent)
+  React.useEffect(() => {
+    if (!isPlanModeAvailable && modeLabel === 'Plan') {
+      setModeLabel('Agent')
+    }
+  }, [isPlanModeAvailable, modeLabel])
+  React.useEffect(() => {
+    attachedFilesRef.current = attachedFiles
+  }, [attachedFiles])
+  React.useEffect(() => {
+    return () => {
+      attachedFilesRef.current.forEach(revokeAttachedFilePreview)
+    }
+  }, [])
+  const inputRef = React.useRef<NewtabEditorHandle | null>(null)
+  const projectTriggerRef = React.useRef<HTMLButtonElement | null>(null)
+  const branchTriggerRef = React.useRef<HTMLButtonElement | null>(null)
+  const [branchMenuStyle, setBranchMenuStyle] = React.useState<React.CSSProperties | null>(null)
+  const [modelMenuFocusRequest, setModelMenuFocusRequest] = React.useState(0)
+  const { activeMenu, cardRef, toggleMenu, closeMenu } = useNewtabMenuState()
+  const {
+    branchOptions,
+    branchNames,
+    pendingBranchName,
+    branchError,
+    createBranchOpen,
+    newBranchName,
+    blockedCheckout,
+    isCommitModalOpen,
+    isCommitting,
+    commitError,
+    currentBranch,
+    isCreatingBranch,
+    setNewBranchName,
+    handleProjectBranchesUpdated,
+    resetProjectBranches,
+    refreshBranches,
+    selectBranch,
+    openCreateBranch,
+    closeCreateBranch,
+    submitCreateBranch,
+    openCommitFlow,
+    closeBlockedCheckout,
+    commitAndSwitchBranch,
+  } = useNewtabProjectBranchWorkflow({
+    projectPath: projectAttachment.projectPath,
+    post,
+    isBranchMenuOpen: activeMenu === 'branch',
+    closeMenu,
+  })
+
+  React.useEffect(() => {
+    post('newtab:ready', { url: info?.url ?? null })
+  }, [info, post])
+
+  const trimmedQuery = query.trim()
+  const hasTyped = trimmedQuery.length > 0
+  const editorExtensions = React.useMemo(() => createChatInputExtensions({
+    placeholder: NEWTAB_INPUT_PLACEHOLDER,
+    slashCommandSuggestion: createSkillSlashCommandSuggestion(suggestionLoader),
+    mentionNodeView: BrowserShellMentionNode,
+    enableSlashCommands: true,
+  }), [suggestionLoader])
+  const hasAttachedProject = Boolean(projectAttachment.projectLabel || projectAttachment.projectPath)
+  const hasAttachedFiles = attachedFiles.length > 0
+  const projectTriggerLabel = projectAttachment.projectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
+  const showBranchControl = hasAttachedProject && Boolean(currentBranch)
+
+  // The newtab prompt always seeds a chat. URL navigation belongs to the
+  // address bar at the top of the window — routing it from here too caused
+  // the input to fire both a chat and a Google search for the same submit.
+  const togglePlanMode = React.useCallback(() => {
+    if (!isPlanModeAvailable) return false
+    setModeLabel((current) => (current === 'Plan' ? 'Agent' : 'Plan'))
+    closeMenu()
+    return true
+  }, [closeMenu, isPlanModeAvailable])
+
+  const handleSubmit = React.useCallback(
+    (event?: React.FormEvent) => {
+      event?.preventDefault()
+      const editor = inputRef.current
+      const prompt = (editor?.getText() ?? query).trim()
+      const mentionContexts = editor ? extractMentionContextsFromJSON(editor.getJSON()) : []
+      const htmlContent = editor?.getHTML()
+      if (!prompt && mentionContexts.length === 0) return
+      sendNewtabStartChat(post, prompt, {
+        provider: providerForAgent(agent) ?? NEWTAB_RUNTIME_PROVIDER,
+        model: modelIdForLabel(modelLabel),
+        intelligenceLevel,
+        speed,
+        permissionMode: permissionModeForLabel(permissionLabel),
+        chatMode: chatModeForLabel(modeLabel),
+      }, mentionContexts, htmlContent)
+    },
+    [agent, intelligenceLevel, modeLabel, modelLabel, permissionLabel, post, query, speed],
+  )
+
+  const handleEditorKeyDown = React.useCallback((event: KeyboardEvent) => {
+    if (event.key === 'Tab' && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      if (!togglePlanMode()) return false
+      event.preventDefault()
+      event.stopPropagation()
+      return true
+    }
+
+    if (event.key !== 'Enter' || event.shiftKey) return false
+    // If the `/` skill suggestion menu is open, let the suggestion
+    // plugin handle Enter (insert the highlighted skill). Otherwise
+    // we'd intercept Enter via editorProps.handleKeyDown before the
+    // plugin sees it and submit a stray `/` as the prompt.
+    const editorState = inputRef.current?.state as
+      | Parameters<typeof browserShellSkillSuggestionPluginKey.getState>[0]
+      | undefined
+    const skillSuggestionState = editorState
+      ? browserShellSkillSuggestionPluginKey.getState(editorState)
+      : null
+    if (skillSuggestionState?.active === true) return false
+    event.preventDefault()
+    handleSubmit()
+    return true
+  }, [handleSubmit, togglePlanMode])
+
+  const handleAttachProject = React.useCallback(() => {
+    sendNewtabAttachProject(post)
+    closeMenu()
+  }, [closeMenu, post])
+
+  const handleRemoveProject = React.useCallback(() => {
+    setProjectAttachment({ projectPath: null, projectLabel: null })
+    resetProjectBranches({ closeCreateBranch: true })
+    sendNewtabRemoveProject(post)
+    closeMenu()
+  }, [closeMenu, post, resetProjectBranches, setProjectAttachment])
+
+  const handleSelectRecentProject = React.useCallback(
+    (project: NewtabRecentProject) => {
+      setProjectAttachment({ projectPath: project.path, projectLabel: project.name })
+      sendNewtabSelectRecentProject(post, { path: project.path, label: project.name })
+      closeMenu()
+    },
+    [closeMenu, post, setProjectAttachment],
+  )
+
+  const handleFileAttachClick = React.useCallback(() => {
+    sendNewtabAttachFiles(post)
+  }, [post])
+
+  const replaceAttachedFiles = React.useCallback((nextAttachments: NewtabAttachedFile[]) => {
+    attachedFilesRef.current.forEach(revokeAttachedFilePreview)
+    attachedFilesRef.current = nextAttachments
+    setAttachedFiles(nextAttachments)
+  }, [])
+
+  const removeAttachedFile = React.useCallback((attachmentId: string) => {
+    setAttachedFiles((current) => {
+      const attachment = current.find((candidate) => candidate.id === attachmentId)
+      if (attachment) {
+        revokeAttachedFilePreview(attachment)
+      }
+      const nextAttachments = current.filter((candidate) => candidate.id !== attachmentId)
+      attachedFilesRef.current = nextAttachments
+      return nextAttachments
+    })
+  }, [])
+
+  const handleFileDragEnter = React.useCallback((event: React.DragEvent<HTMLElement>) => {
+    if (!dragEventContainsFiles(event.dataTransfer)) return
+    event.preventDefault()
+    event.stopPropagation()
+    event.dataTransfer.dropEffect = 'copy'
+    closeMenu()
+    setIsFileDragOver(true)
+  }, [closeMenu])
+
+  const handleFileDragOver = React.useCallback((event: React.DragEvent<HTMLElement>) => {
+    if (!dragEventContainsFiles(event.dataTransfer)) return
+    event.preventDefault()
+    event.stopPropagation()
+    event.dataTransfer.dropEffect = 'copy'
+    setIsFileDragOver(true)
+  }, [])
+
+  const handleFileDragLeave = React.useCallback((event: React.DragEvent<HTMLElement>) => {
+    if (!dragEventContainsFiles(event.dataTransfer)) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (!isDragEventInsideCurrentTarget(event)) {
+      setIsFileDragOver(false)
+    }
+  }, [])
+
+  const handleFileDrop = React.useCallback((event: React.DragEvent<HTMLElement>) => {
+    if (!dragEventContainsFiles(event.dataTransfer)) return
+    event.preventDefault()
+    event.stopPropagation()
+    setIsFileDragOver(false)
+    const nextAttachments = createAttachedFilesFromDrop(event.dataTransfer.files)
+    if (nextAttachments.length > 0) {
+      replaceAttachedFiles(nextAttachments)
+    }
+  }, [replaceAttachedFiles])
+
+  const selectPermission = React.useCallback((next: PermissionOption) => {
+    withMenuClose(setPermissionLabel, closeMenu)(next)
+  }, [closeMenu])
+  const selectModel = React.useCallback((next: ModelOption) => {
+    withMenuClose(setModelLabel, closeMenu)(next)
+  }, [closeMenu])
+  const selectIntelligence = React.useCallback((next: IntelligenceOption) => {
+    withMenuClose(setIntelligenceLevel, closeMenu)(next)
+  }, [closeMenu])
+  const selectSpeed = React.useCallback((next: SpeedOption) => {
+    withMenuClose(setSpeed, closeMenu)(next)
+  }, [closeMenu])
+
+  const openModelMenuForKeyboard = React.useCallback(() => {
+    if (activeMenu !== 'model') toggleMenu('model')
+    setModelMenuFocusRequest((request) => request + 1)
+  }, [activeMenu, toggleMenu])
+
+  React.useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return
+      if (!event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey) return
+      if (event.key.toLowerCase() !== 'm') return
+
+      event.preventDefault()
+      openModelMenuForKeyboard()
+    }
+
+    document.addEventListener('keydown', handleKeyDown, true)
+    return () => document.removeEventListener('keydown', handleKeyDown, true)
+  }, [openModelMenuForKeyboard])
+
+  const toggleBranchMenu = React.useCallback(() => {
+    refreshBranches()
+    toggleMenu('branch')
+  }, [refreshBranches, toggleMenu])
+
+  const updateBranchMenuPosition = React.useCallback(() => {
+    const trigger = branchTriggerRef.current
+    if (!trigger) {
+      setBranchMenuStyle(null)
+      return
+    }
+
+    const rect = trigger.getBoundingClientRect()
+    const maxHeight = Math.max(72, window.innerHeight - (MENU_VIEWPORT_PADDING * 2))
+    const visibleHeight = Math.min(BRANCH_MENU_HEIGHT, maxHeight)
+    setBranchMenuStyle({
+      position: 'fixed',
+      left: clampMenuPosition(rect.left, MENU_VIEWPORT_PADDING, window.innerWidth - BRANCH_MENU_WIDTH - MENU_VIEWPORT_PADDING),
+      right: 'auto',
+      top: clampMenuPosition(
+        rect.bottom + MENU_VERTICAL_GAP,
+        MENU_VIEWPORT_PADDING,
+        window.innerHeight - visibleHeight - MENU_VIEWPORT_PADDING,
+      ),
+      width: BRANCH_MENU_WIDTH,
+      maxHeight,
+      overflowY: 'auto',
+    })
+  }, [])
+
+  React.useLayoutEffect(() => {
+    if (activeMenu !== 'branch') {
+      setBranchMenuStyle(null)
+      return undefined
+    }
+
+    updateBranchMenuPosition()
+    window.addEventListener('resize', updateBranchMenuPosition)
+    window.addEventListener('scroll', updateBranchMenuPosition, true)
+    return () => {
+      window.removeEventListener('resize', updateBranchMenuPosition)
+      window.removeEventListener('scroll', updateBranchMenuPosition, true)
+    }
+  }, [activeMenu, updateBranchMenuPosition])
+
+  const modelTriggerLabel = compactModelLabel(modelLabel)
+  const intelligenceTriggerLabel = intelligenceLabelForId(intelligenceLevel)
+  const newtabCardClassName = [
+    'newtab-card',
+    isFileDragOver
+      ? 'newtab-card--file-drag-over'
+      : hasAttachedFiles
+        ? 'newtab-card--has-attachments'
+        : null,
+  ].filter(Boolean).join(' ')
+
+  return (
+    <main className="newtab-root">
+      <div className="newtab-stack">
+        <h1 className="newtab-title newtab-title--logo" aria-label="Sol">
+          <span
+            className="newtab-title-logo"
+            style={{
+              WebkitMaskImage: `url(${solLogoMask})`,
+              maskImage: `url(${solLogoMask})`,
+            }}
+            aria-hidden="true"
+          />
+        </h1>
+
+        <form className="newtab-card-wrap" onSubmit={handleSubmit}>
+          <div className="newtab-halo" aria-hidden="true" />
+          <div ref={cardRef} className={newtabCardClassName}>
+            <div
+              className={
+                isFileDragOver
+                  ? 'newtab-composer-shell newtab-composer-shell--drag-over'
+                  : 'newtab-composer-shell'
+              }
+              data-newtab-file-drop-active={isFileDragOver ? 'true' : undefined}
+              onDragEnter={handleFileDragEnter}
+              onDragOver={handleFileDragOver}
+              onDragLeave={handleFileDragLeave}
+              onDrop={handleFileDrop}
+            >
+              {isFileDragOver ? (
+                <div className="newtab-drop-target" data-newtab-file-drop-indicator="">
+                  <p className="newtab-drop-target-title">Drop files here to attach</p>
+                  <p className="newtab-drop-target-description">Images will be attached to your message</p>
+                </div>
+              ) : (
+                <>
+                  {hasAttachedFiles ? (
+                    <div className="newtab-attachment-strip" data-newtab-attachment-cards="">
+                      {attachedFiles.map((attachment) => (
+                        attachment.previewUrl ? (
+                          <ImagePreviewCard
+                            key={attachment.id}
+                            src={attachment.previewUrl}
+                            alt={attachment.name}
+                            onRemove={() => removeAttachedFile(attachment.id)}
+                          />
+                        ) : (
+                          <PageReferenceCard
+                            key={attachment.id}
+                            title={attachment.name}
+                            subtitle="File attachment"
+                            icon={<FileText size={18} strokeWidth={1.8} />}
+                            onRemove={() => removeAttachedFile(attachment.id)}
+                          />
+                        )
+                      ))}
+                    </div>
+                  ) : null}
+
+                  <div className="newtab-input-row">
+                    <div className="newtab-tiptap-wrap">
+                      <TipTapEditor
+                        extensions={editorExtensions}
+                        value={query}
+                        onChange={setQuery}
+                        onKeyDown={handleEditorKeyDown}
+                        onEditorReady={(editor) => {
+                          inputRef.current = editor as NewtabEditorHandle
+                          window.requestAnimationFrame(() => {
+                            editor.commands.focus()
+                          })
+                        }}
+                        placeholder={NEWTAB_INPUT_PLACEHOLDER}
+                        className="newtab-input newtab-tiptap-editor"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="newtab-input-controls">
+                    <div className="newtab-input-controls-left">
+                      <button
+                        type="button"
+                        className="newtab-icon-button newtab-context-button"
+                        onClick={handleFileAttachClick}
+                        aria-label={hasAttachedFiles ? 'Add more files' : 'Add context'}
+                      >
+                        <Plus size={17} strokeWidth={1.8} />
+                      </button>
+
+                      <NewtabMenuAnchor
+                        isOpen={activeMenu === 'permissions'}
+                        options={PERMISSION_OPTIONS}
+                        selectedValue={permissionLabel}
+                        getOptionIcon={renderPermissionOptionIcon}
+                        onSelect={selectPermission}
+                      >
+                        <button
+                          type="button"
+                          className="newtab-control-pill newtab-permission-pill"
+                          onClick={() => toggleMenu('permissions')}
+                          aria-expanded={activeMenu === 'permissions'}
+                        >
+                          {renderPermissionOptionIcon(permissionLabel)}
+                          <span className="newtab-control-label">{permissionLabel}</span>
+                          <ChevronDown size={14} strokeWidth={1.8} />
+                        </button>
+                      </NewtabMenuAnchor>
+                    </div>
+
+                    <div className="newtab-input-controls-right">
+                      {modeLabel === 'Plan' ? (
+                        <PlanModeToggle
+                          active
+                          disabled={!isPlanModeAvailable}
+                          className="newtab-plan-toggle-pill"
+                          onToggle={togglePlanMode}
+                        />
+                      ) : null}
+
+                      <NewtabModelMenu
+                        isOpen={activeMenu === 'model'}
+                        modelLabel={modelLabel}
+                        intelligenceLevel={intelligenceLevel}
+                        speed={speed}
+                        onSelectModel={selectModel}
+                        onSelectIntelligence={selectIntelligence}
+                        onSelectSpeed={selectSpeed}
+                        focusRequest={modelMenuFocusRequest}
+                      >
+                        <Tooltip title="Select model" shortcut="⌃⇧M" placement="above">
+                          <button
+                            type="button"
+                            className="newtab-model-pill newtab-model-selector-pill"
+                            onClick={() => toggleMenu('model')}
+                            onKeyDown={(event) => {
+                              if (event.key !== 'ArrowDown' && event.key !== 'Enter' && event.key !== ' ') return
+                              event.preventDefault()
+                              openModelMenuForKeyboard()
+                            }}
+                            aria-expanded={activeMenu === 'model'}
+                            aria-keyshortcuts="Control+Shift+M"
+                          >
+                            <Zap size={15} strokeWidth={2.1} fill="currentColor" />
+                            <span>{modelTriggerLabel}</span>
+                            <span className="newtab-model-intelligence-label">{intelligenceTriggerLabel}</span>
+                            <ChevronDown size={14} strokeWidth={1.8} />
+                          </button>
+                        </Tooltip>
+                      </NewtabModelMenu>
+
+                      <button
+                        type="submit"
+                        className="newtab-submit"
+                        disabled={!hasTyped}
+                        aria-label="Submit"
+                      >
+                        <ArrowUp size={20} strokeWidth={2.2} />
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+            <div className="newtab-controls">
+              <div className="newtab-menu-anchor">
+                <button
+                  ref={projectTriggerRef}
+                  type="button"
+                  className="newtab-bottom-control newtab-project-control"
+                  onClick={() => toggleMenu('project')}
+                  aria-expanded={activeMenu === 'project'}
+                  aria-haspopup="menu"
+                  title={projectTriggerLabel}
+                >
+                  {hasAttachedProject ? (
+                    <Folder size={15} strokeWidth={1.8} />
+                  ) : (
+                    <FolderPlus size={15} strokeWidth={1.8} />
+                  )}
+                  <span className="newtab-control-label">{projectTriggerLabel}</span>
+                  <ChevronDown size={14} strokeWidth={1.8} />
+                </button>
+                <ProjectDropdown
+                  isOpen={activeMenu === 'project'}
+                  triggerRef={projectTriggerRef}
+                  recentProjects={recentProjects}
+                  attachedProjectPath={projectAttachment.projectPath}
+                  attachedProjectLabel={projectAttachment.projectLabel}
+                  onSelectRecentProject={handleSelectRecentProject}
+                  onPickProject={handleAttachProject}
+                  onClearAttachedProject={handleRemoveProject}
+                />
+              </div>
+
+              {showBranchControl && currentBranch ? (
+                <div className="newtab-menu-anchor">
+                  <button
+                    ref={branchTriggerRef}
+                    type="button"
+                    className="newtab-bottom-control"
+                    onClick={toggleBranchMenu}
+                    aria-expanded={activeMenu === 'branch'}
+                    aria-haspopup="menu"
+                  >
+                    <GitBranch size={15} strokeWidth={1.8} />
+                    <span>{currentBranch}</span>
+                    <ChevronDown size={14} strokeWidth={1.8} />
+                  </button>
+                  {activeMenu === 'branch' ? (
+                    <ProjectGitBranchMenu
+                      branches={branchOptions}
+                      classPrefix="newtab-branch"
+                      currentBranch={currentBranch}
+                      pendingBranchName={pendingBranchName}
+                      style={branchMenuStyle ?? undefined}
+                      onSelect={selectBranch}
+                      onCreateBranch={openCreateBranch}
+                      onClose={closeMenu}
+                      onRetry={refreshBranches}
+                    />
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </form>
+
+        {branchError && !createBranchOpen && !blockedCheckout ? (
+          <div className="newtab-branch-error" role="status">
+            {branchError}
+          </div>
+        ) : null}
+
+        {createBranchOpen ? (
+          <ProjectGitCreateBranchModal
+            branchNames={branchNames}
+            classPrefix="newtab-branch"
+            value={newBranchName}
+            error={branchError}
+            isCreating={isCreatingBranch}
+            onChange={setNewBranchName}
+            onClose={closeCreateBranch}
+            onSubmit={submitCreateBranch}
+          />
+        ) : null}
+
+        {blockedCheckout && !isCommitModalOpen ? (
+          <ProjectGitBlockedCheckoutModal
+            branchName={blockedCheckout.branchName}
+            classPrefix="newtab-branch"
+            error={blockedCheckout.error}
+            onClose={closeBlockedCheckout}
+            onCommitAndSwitch={openCommitFlow}
+          />
+        ) : null}
+
+        {blockedCheckout && isCommitModalOpen ? (
+          <ProjectGitCommitCheckoutModal
+            branchName={blockedCheckout.branchName}
+            classPrefix="newtab-branch"
+            error={blockedCheckout.error}
+            isCommitting={isCommitting}
+            commitError={commitError}
+            onClose={closeBlockedCheckout}
+            onCommit={commitAndSwitchBranch}
+          />
+        ) : null}
+      </div>
+    </main>
+  )
+}

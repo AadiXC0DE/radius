@@ -1,0 +1,190 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import test from 'node:test'
+
+const repoRoot = resolve(import.meta.dirname, '../..')
+
+function readBrowserShellSource(path: string): string {
+  return readFileSync(resolve(repoRoot, path), 'utf8')
+}
+
+function cssRule(source: string, selector: string): string {
+  const escapedSelector = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return source.match(new RegExp(`(?:^|\\n)${escapedSelector}\\s*\\{[^}]*\\}`, 's'))?.[0] ?? ''
+}
+
+function transitionDeclaration(rule: string): string {
+  return rule.match(/transition:\s*([^;]+);/s)?.[1] ?? ''
+}
+
+test('activating a tab does not animate the selected surface from transparent', () => {
+  const stylesSource = readBrowserShellSource('src/renderer/shared/styles/browser-shell.css')
+  const activeSurfaceSelectors = [
+    '.tab[data-active=\'true\']',
+    '.horizontal-pinned-tab[data-active=\'true\']',
+    '.tabs-sidebar__tab[data-active=\'true\']',
+    '.tabs-sidebar__pinned-tab[data-active=\'true\']',
+  ]
+
+  for (const selector of activeSurfaceSelectors) {
+    assert.doesNotMatch(
+      transitionDeclaration(cssRule(stylesSource, selector)),
+      /\bbackground(?:-color)?\b/,
+      `${selector} should switch active background immediately`,
+    )
+  }
+
+  assert.doesNotMatch(
+    transitionDeclaration(cssRule(stylesSource, '.tabs-sidebar__tab')),
+    /\bbackground(?:-color)?\b/,
+    'regular sidetabs should not animate the hover surface through transparent before activation',
+  )
+  assert.match(
+    cssRule(stylesSource, '.tabs-sidebar:not([data-tab-dragging=\'true\']) .tabs-sidebar__tab:not([data-active=\'true\']):active'),
+    /background:\s*#ffffff;/,
+    'pressed inactive sidetabs should use the same solid surface as active tabs when not dragging',
+  )
+  assert.match(
+    cssRule(stylesSource, ':root.dark .tabs-sidebar:not([data-tab-dragging=\'true\']) .tabs-sidebar__tab:not([data-active=\'true\']):active'),
+    /background:\s*var\(--theme-surface-panel\);/,
+    'pressed inactive sidetabs should use the dark active surface in dark mode when not dragging',
+  )
+  assert.equal(transitionDeclaration(cssRule(stylesSource, '.tab-active-bg')), 'none')
+  assert.equal(transitionDeclaration(cssRule(stylesSource, ':root.dark .tab-active-bg')), '')
+  assert.equal(transitionDeclaration(cssRule(stylesSource, ':root.dark .tab[data-active=\'true\']')), '')
+  assert.doesNotMatch(
+    transitionDeclaration(cssRule(stylesSource, ':root.dark .tab-flare svg')),
+    /\bfill\b/,
+  )
+})
+
+test('pinned tab hover surfaces are suppressed while dragging a tab', () => {
+  const stylesSource = readBrowserShellSource('src/renderer/shared/styles/browser-shell.css')
+
+  assert.match(
+    stylesSource,
+    /\.tabs-sidebar:not\(\[data-tab-dragging='true'\]\)\s+\.tabs-sidebar__pinned-tab:hover,\s*\n\.tabs-sidebar__pinned-tab\[data-hovered='true'\]/,
+    'sidebar pinned tab hover should be gated by the sidebar drag state',
+  )
+  assert.match(
+    stylesSource,
+    /:root\.dark\s+\.tabs-sidebar:not\(\[data-tab-dragging='true'\]\)\s+\.tabs-sidebar__pinned-tab:hover,\s*\n:root\.dark\s+\.tabs-sidebar__pinned-tab\[data-hovered='true'\]/,
+    'dark sidebar pinned tab hover should be gated by the sidebar drag state',
+  )
+  assert.match(
+    stylesSource,
+    /\.profile-switcher-pill:not\(\[data-tab-dragging='true'\]\)\s+\.horizontal-pinned-tab:hover,\s*\n\.horizontal-pinned-tab\[data-hovered='true'\]/,
+    'horizontal pinned tab hover should be gated by the horizontal drag state',
+  )
+  assert.match(
+    stylesSource,
+    /:root\.dark\s+\.profile-switcher-pill:not\(\[data-tab-dragging='true'\]\)\s+\.horizontal-pinned-tab:hover,\s*\n:root\.dark\s+\.horizontal-pinned-tab\[data-hovered='true'\]/,
+    'dark horizontal pinned tab hover should be gated by the horizontal drag state',
+  )
+})
+
+test('sidebar pressed surfaces are suppressed while dragging through another row', () => {
+  const stylesSource = readBrowserShellSource('src/renderer/shared/styles/browser-shell.css')
+
+  assert.match(
+    stylesSource,
+    /\.tabs-sidebar:not\(\[data-tab-dragging='true'\]\)\s+\.tabs-sidebar__tab:not\(\[data-active='true'\]\):active\s*\{/,
+    'inactive sidebar tab pressed state should be gated by the sidebar drag state',
+  )
+  assert.match(
+    stylesSource,
+    /:root\.dark\s+\.tabs-sidebar:not\(\[data-tab-dragging='true'\]\)\s+\.tabs-sidebar__tab:not\(\[data-active='true'\]\):active\s*\{/,
+    'dark inactive sidebar tab pressed state should be gated by the sidebar drag state',
+  )
+})
+
+test('sidebar group background is only exposed by active or drop-preview states', () => {
+  const stylesSource = readBrowserShellSource('src/renderer/shared/styles/browser-shell.css')
+  const groupBackgroundRule = stylesSource.match(
+    /\.tabs-sidebar__group-row\[data-active='true'\] > \.tabs-sidebar__group-background-span,[\s\S]*?\.tabs-sidebar__group-row--header\[data-runtime-pending-drop='true'\] > \.tabs-sidebar__group-background-span\s*\{[^}]*opacity:\s*1;/,
+  )?.[0] ?? ''
+
+  assert.ok(groupBackgroundRule, 'group background visible rule should exist')
+  assert.doesNotMatch(
+    groupBackgroundRule,
+    /data-hovered|:hover|focus-within/,
+    'plain hover/focus should not make an inactive group look selected',
+  )
+  assert.match(
+    stylesSource,
+    /\.tabs-sidebar\[data-tab-dragging='true'\] \.tabs-sidebar__group-row--header\[data-active='true'\]:not\(\[data-pending-drop='true'\]\):not\(\[data-runtime-pending-drop='true'\]\) > \.tabs-sidebar__group-background-span\s*\{\s*opacity:\s*0;/,
+    'dragging should hide the base active group background unless the group is the live drop preview',
+  )
+})
+
+test('sidebar tabs activate on pointer down before entering visual drag state', () => {
+  const source = readBrowserShellSource('src/renderer/features/tabs/hooks/use-sidebar-tab-drag-controller.ts')
+  const flowSource = readBrowserShellSource('src/renderer/features/tabs/hooks/sidebar-tab-pointer-flow.ts')
+  assert.match(
+    source,
+    /import \{ flushSync \} from 'react-dom'/,
+    'sidebar tab activation should be flushed during pointer down',
+  )
+
+  const selectTabStart = source.indexOf('const selectTabSynchronously = useCallback(')
+  assert.notEqual(selectTabStart, -1, 'selectTabSynchronously should exist')
+  const selectTabEnd = source.indexOf('const handleGroupTabPointerDown = useCallback(', selectTabStart)
+  const selectTabSource = source.slice(selectTabStart, selectTabEnd)
+  assert.match(
+    selectTabSource,
+    /flushSync\(\(\) => \{\s*void setActiveTab\(tabId\)\s*\}\)/s,
+    'sidebar pointer activation should flush setActiveTab synchronously',
+  )
+
+  const pointerDownHandlers = [
+    'handleGroupTabPointerDown',
+    'handleUngroupedTabPointerDown',
+    'handlePinnedTabPointerDown',
+  ]
+
+  for (const handlerName of pointerDownHandlers) {
+    const handlerStart = source.indexOf(`const ${handlerName} = useCallback(`)
+    assert.notEqual(handlerStart, -1, `${handlerName} should exist`)
+    const nextHandlerStart = source.indexOf('const handle', handlerStart + 1)
+    const handlerSource = source.slice(
+      handlerStart,
+      nextHandlerStart === -1 ? source.indexOf('return {', handlerStart) : nextHandlerStart,
+    )
+
+    const activationIndex = handlerSource.indexOf('selectTabSynchronously(tab.tabId)')
+    const dragStateIndex = handlerSource.indexOf('dragSessionRef.current = createPressedSidebarTabDragSession')
+    assert.notEqual(activationIndex, -1, `${handlerName} should activate the tab on pointer down`)
+    assert.notEqual(dragStateIndex, -1, `${handlerName} should start a pending gesture session`)
+    assert.ok(
+      activationIndex < dragStateIndex,
+      `${handlerName} should activate before it can enter the pending gesture state`,
+    )
+    assert.doesNotMatch(
+      handlerSource,
+      /setDraggingTabId\(/,
+      `${handlerName} should not mark the tab visually dragging on pointer down`,
+    )
+    assert.doesNotMatch(
+      handlerSource,
+      /setDragSourceGroupPlaceholder\(/,
+      `${handlerName} should not alter drag-source layout on pointer down`,
+    )
+  }
+
+  const thresholdStart = flowSource.indexOf('// ----- Pressed: awaiting threshold to enter reordering or lifting ----')
+  assert.notEqual(thresholdStart, -1, 'sidebar pointer flow should have a pressed threshold block')
+  const thresholdEnd = flowSource.indexOf('void createSidebarDragPreviewSnapshot', thresholdStart)
+  assert.notEqual(thresholdEnd, -1, 'sidebar pointer flow should have a post-threshold preview start')
+  const thresholdSource = flowSource.slice(thresholdStart, thresholdEnd)
+  assert.match(
+    thresholdSource,
+    /flushSync\(\(\) => \{[\s\S]*setDraggingTabId\(draggedTabId\)[\s\S]*setReorderingTabId\(draggedTabId\)[\s\S]*setRendererDragGhost\(initialGhost\)[\s\S]*\}\)/,
+    'sidebar reordering should hide the source and show the drag ghost in one render',
+  )
+  assert.match(
+    thresholdSource,
+    /setDragSourceGroupPlaceholder\(current\.sourceGroupPlaceholder\)/,
+    'sidebar grouped-tab placeholder should be applied only after the drag threshold is crossed',
+  )
+})

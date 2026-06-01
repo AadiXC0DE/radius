@@ -1,0 +1,25 @@
+{
+  "name": "@inspector/brand",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "build": "pnpm -C ../../sol exec tsc -p ../packages/brand/tsconfig.json",
+    "typecheck": "pnpm -C ../../sol exec tsc --noEmit -p ../packages/brand/tsconfig.json"
+  },
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./assets": "./src/assets.ts",
+    "./asset-library": "./src/assets.ts",
+    "./tokens": "./src/tokens.ts",
+    "./css/base.css": "./src/css/base.css",
+    "./css/fonts.css": "./src/css/fonts.css",
+    "./css/sol.css": "./src/css/sol.css",
+    "./css/website.css": "./src/css/website.css",
+    "./assets/*": "./src/assets/*"
+  },
+  "sideEffects": [
+    "**/*.css"
+  ]
+}

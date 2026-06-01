@@ -1,0 +1,85 @@
+import type { BrowserShellRecentlyClosedEntryType } from './recently-closed'
+
+export const TAB_CONTEXT_MENU_SHOW_CHANNEL = 'browser-shell:tab-context-menu:show'
+
+export type TabContextMenuAction =
+  | 'new-tab-to-right'
+  | 'reload-tab'
+  | 'duplicate-tab'
+  | 'bookmark-tab'
+  | 'mute-tab'
+  | 'unmute-tab'
+  | 'stop-media-capture'
+  | 'move-tab-left'
+  | 'move-tab-right'
+  | 'pin-tab'
+  | 'unpin-tab'
+  | 'close-tab'
+  | 'close-other-tabs'
+  | 'close-tabs-to-right'
+  | 'copy-tab-url'
+  | 'reopen-closed-tab'
+  | 'add-tab-to-group'
+  | 'new-tab-in-group'
+  | 'new-group-with-tab'
+  | 'open-in-finder'
+  | 'pin-group'
+  | 'unpin-group'
+  | 'rename-group'
+  | 'save-group'
+  | 'remove-saved-group'
+  | 'mute-group'
+  | 'unmute-group'
+  | 'move-group-left'
+  | 'move-group-right'
+  | 'toggle-group-collapsed'
+  | 'ungroup-tab'
+  | 'ungroup-group'
+  | 'close-group'
+  | 'delete-group'
+
+export type TabContextMenuGroupOption = {
+  id: string
+  name?: string
+}
+
+export type TabContextMenuShowRequest = {
+  tabId?: number
+  tabPinned?: boolean
+  tabMuted?: boolean
+  tabMediaCapture?: boolean
+  tabBookmarkable?: boolean
+  tabBookmarked?: boolean
+  canMoveTabLeft?: boolean
+  canMoveTabRight?: boolean
+  canReopenClosedEntry?: boolean
+  recentlyClosedEntryType?: BrowserShellRecentlyClosedEntryType
+  canCloseTabsOutsideGroup?: boolean
+  canCloseTabsToRightOfGroup?: boolean
+  groupId?: string
+  groupCollapsed?: boolean
+  groupPinned?: boolean
+  groupMuted?: boolean
+  groupMediaCapture?: boolean
+  groupTabIds?: number[]
+  savedGroupId?: string
+  canSaveGroup?: boolean
+  canMoveGroupLeft?: boolean
+  canMoveGroupRight?: boolean
+  groups?: TabContextMenuGroupOption[]
+  canDeleteGroup?: boolean
+  canOpenInFinder?: boolean
+  canPinGroup?: boolean
+  canRenameGroup?: boolean
+  canUngroupTab?: boolean
+  finderTargetPath?: string | null
+  screenX: number
+  screenY: number
+}
+
+export type TabContextMenuShowResponse = {
+  action: TabContextMenuAction | null
+  handledInMain?: boolean
+  targetGroupId?: string
+  targetSavedGroupId?: string
+}

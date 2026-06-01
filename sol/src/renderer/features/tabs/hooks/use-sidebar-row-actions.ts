@@ -1,0 +1,375 @@
+import {
+  useCallback,
+  useMemo,
+  type Dispatch,
+  type MouseEvent as ReactMouseEvent,
+  type SetStateAction,
+} from 'react'
+
+import type { TabsSidebarRowActions } from '@renderer/features/tabs/components/tabs-sidebar-row-types'
+import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
+import { useTabFinderTargetState } from '@renderer/features/tabs/hooks/use-tab-finder-target-state'
+import { useTabHoverCardActions } from '@renderer/features/tabs/hooks/use-tab-hover-card-actions'
+import type { TabHoverCardPayload } from '@renderer/features/tabs/hooks/use-tab-hover-card'
+import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import { getScreenPointFromMouse } from '@renderer/features/tabs/lib/sidebar-screen-geometry'
+import {
+  buildGroupContextMenuShowRequest,
+  buildTabContextMenuShowRequest,
+} from '@renderer/features/tabs/lib/tab-context-menu-request'
+import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
+
+type SidebarTabHoverCard = {
+  hide: () => void
+  requestShow: (element: HTMLElement, options: TabHoverCardPayload & { placement: 'right' }) => void
+  scheduleHide: () => void
+}
+
+type SidebarDragSessionRef = {
+  current: unknown
+}
+
+type UseSidebarRowActionsOptions = {
+  addTab: () => void | Promise<unknown>
+  addTabToRight: (tabId: number) => void | Promise<unknown>
+  addTabToGroupRight: (groupId: string) => void | Promise<unknown>
+  closeOtherTabs: (tabId: number) => void | Promise<unknown>
+  closeTabsOutsideGroup: (groupTabIds: readonly number[]) => void | Promise<unknown>
+  closeTabsToRight: (tabId: number) => void | Promise<unknown>
+  closeTabsToRightOfGroup: (groupTabIds: readonly number[]) => void | Promise<unknown>
+  createGroupWithTab: (tabId: number) => void
+  deleteTabGroup: (groupId: string) => void
+  dragSessionRef: SidebarDragSessionRef
+  duplicateTab: (tabId: number) => void | Promise<unknown>
+  focusSplitCell: (cellId: string) => void | Promise<void>
+  removeTab: (tabId: number) => void | Promise<void>
+  renameTabGroup: (groupId: string, name: string) => void
+  reload: (options?: { tabId?: number | null }) => void
+  restoreLastRecentlyClosedEntry: () => void | Promise<unknown>
+  setActiveTab: (tabId: number) => void | Promise<void>
+  setEditingTabGroupId: (groupId: string | null) => void
+  setTabGroupPinned: (groupId: string, pinned: boolean) => void
+  setTabMuted: (tabId: number, muted: boolean) => boolean
+  setTabPinned: (tabId: number, pinned: boolean) => void
+  setHoveredGroupId: Dispatch<SetStateAction<string | null>>
+  stopTabMediaCapture: (options?: { tabId?: number | null }) => boolean
+  tabById: ReadonlyMap<number, BrowserTab>
+  tabHoverCard: SidebarTabHoverCard
+  toggleTabGroupCollapsed: (groupId: string) => void
+  ungroupTab: (tabId: number) => void
+  ungroupTabGroup: (groupId: string) => void
+}
+
+export function useSidebarRowActions({
+  addTab,
+  addTabToRight,
+  addTabToGroupRight,
+  closeOtherTabs,
+  closeTabsOutsideGroup,
+  closeTabsToRight,
+  closeTabsToRightOfGroup,
+  createGroupWithTab,
+  deleteTabGroup,
+  dragSessionRef,
+  duplicateTab,
+  focusSplitCell,
+  removeTab,
+  renameTabGroup,
+  reload,
+  restoreLastRecentlyClosedEntry,
+  setActiveTab,
+  setEditingTabGroupId,
+  setTabGroupPinned,
+  setTabMuted,
+  setTabPinned,
+  setHoveredGroupId,
+  stopTabMediaCapture,
+  tabById,
+  tabHoverCard,
+  toggleTabGroupCollapsed,
+  ungroupTab,
+  ungroupTabGroup,
+}: UseSidebarRowActionsOptions) {
+  const finderTargetState = useTabFinderTargetState()
+  const tabHoverCardActions = useTabHoverCardActions()
+
+  const handleSelectTab = useCallback(
+    (tabId: number) => {
+      void setActiveTab(tabId)
+    },
+    [setActiveTab],
+  )
+
+  const handleCloseTab = useCallback(
+    (tabId: number, event: ReactMouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation()
+      event.preventDefault()
+      void removeTab(tabId)
+    },
+    [removeTab],
+  )
+
+  const handleNewTab = useCallback(() => {
+    void addTab()
+  }, [addTab])
+
+  const handleGroupNameCommit = useCallback(
+    (group: TabGroup, value: string) => {
+      renameTabGroup(group.id, value || group.name)
+      setEditingTabGroupId(null)
+    },
+    [renameTabGroup, setEditingTabGroupId],
+  )
+
+  const handleDeleteGroup = useCallback(
+    (group: TabGroup) => {
+      // Managed (project) groups are durable projections of conversation
+      // membership. Closing one closes its member tabs only — the project
+      // record, conversation history, and `conversation.projectId` stay
+      // intact, and the group prunes naturally when its tabs go away.
+      if (group.managed) {
+        for (const tabId of group.tabIds) {
+          void removeTab(tabId)
+        }
+        return
+      }
+      deleteTabGroup(group.id)
+    },
+    [deleteTabGroup, removeTab],
+  )
+
+  const handleShowTabContextMenu = useCallback(
+    async (event: ReactMouseEvent<HTMLElement>, tabId: number, group: TabGroup | null) => {
+      event.preventDefault()
+      event.stopPropagation()
+      tabHoverCard.hide()
+      const point = getScreenPointFromMouse(event)
+      const result = await window.browserShell.showTabContextMenu(
+        buildTabContextMenuShowRequest({
+          tabId,
+          tab: tabById.get(tabId) ?? null,
+          group,
+          finderTargetState,
+          screenX: point.x,
+          screenY: point.y,
+        }),
+      )
+      if (result.action === 'new-tab-to-right') {
+        void addTabToRight(tabId)
+      } else if (result.action === 'reload-tab') {
+        reload({ tabId })
+      } else if (result.action === 'duplicate-tab') {
+        void duplicateTab(tabId)
+      } else if (result.action === 'copy-tab-url') {
+        const url = tabById.get(tabId)?.url?.trim()
+        if (url) void navigator.clipboard.writeText(url)
+      } else if (result.action === 'pin-tab') {
+        setTabPinned(tabId, true)
+      } else if (result.action === 'unpin-tab') {
+        setTabPinned(tabId, false)
+      } else if (result.action === 'mute-tab') {
+        if (!result.handledInMain) setTabMuted(tabId, true)
+      } else if (result.action === 'unmute-tab') {
+        if (!result.handledInMain) setTabMuted(tabId, false)
+      } else if (result.action === 'stop-media-capture') {
+        stopTabMediaCapture({ tabId })
+      } else if (result.action === 'close-tab') {
+        void removeTab(tabId)
+      } else if (result.action === 'close-other-tabs') {
+        void closeOtherTabs(tabId)
+      } else if (result.action === 'close-tabs-to-right') {
+        void closeTabsToRight(tabId)
+      } else if (result.action === 'reopen-closed-tab') {
+        void restoreLastRecentlyClosedEntry()
+      } else if (result.action === 'new-group-with-tab') {
+        createGroupWithTab(tabId)
+      } else if (result.action === 'new-tab-in-group' && group) {
+        void addTabToGroupRight(group.id)
+      } else if (result.action === 'rename-group' && group && !group.managed) {
+        setEditingTabGroupId(group.id)
+      } else if (result.action === 'toggle-group-collapsed' && group) {
+        toggleTabGroupCollapsed(group.id)
+      } else if (result.action === 'pin-group' && group && !group.managed) {
+        setTabGroupPinned(group.id, true)
+      } else if (result.action === 'unpin-group' && group && !group.managed) {
+        setTabGroupPinned(group.id, false)
+      } else if (result.action === 'ungroup-tab' && !group?.managed) {
+        ungroupTab(tabId)
+      } else if (result.action === 'ungroup-group' && group && !group.managed) {
+        ungroupTabGroup(group.id)
+      } else if ((result.action === 'delete-group' || result.action === 'close-group') && group && !group.managed) {
+        deleteTabGroup(group.id)
+      }
+    },
+    [
+      addTabToGroupRight,
+      addTabToRight,
+      closeOtherTabs,
+      closeTabsToRight,
+      createGroupWithTab,
+      deleteTabGroup,
+      duplicateTab,
+      finderTargetState,
+      reload,
+      removeTab,
+      restoreLastRecentlyClosedEntry,
+      setEditingTabGroupId,
+      setTabGroupPinned,
+      setTabMuted,
+      setTabPinned,
+      stopTabMediaCapture,
+      tabById,
+      tabHoverCard,
+      toggleTabGroupCollapsed,
+      ungroupTab,
+      ungroupTabGroup,
+    ],
+  )
+
+  const handleShowGroupContextMenu = useCallback(
+    async (event: ReactMouseEvent<HTMLElement>, group: TabGroup) => {
+      event.preventDefault()
+      event.stopPropagation()
+      const point = getScreenPointFromMouse(event)
+      const result = await window.browserShell.showTabContextMenu(
+        buildGroupContextMenuShowRequest({
+          group,
+          finderTargetState,
+          screenX: point.x,
+          screenY: point.y,
+        }),
+      )
+      if (result.action === 'new-tab-in-group') {
+        void addTabToGroupRight(group.id)
+      } else if (result.action === 'rename-group' && !group.managed) {
+        setEditingTabGroupId(group.id)
+      } else if (result.action === 'toggle-group-collapsed') {
+        toggleTabGroupCollapsed(group.id)
+      } else if (result.action === 'pin-group' && !group.managed) {
+        setTabGroupPinned(group.id, true)
+      } else if (result.action === 'unpin-group' && !group.managed) {
+        setTabGroupPinned(group.id, false)
+      } else if (result.action === 'mute-group') {
+        group.tabIds.forEach((id) => setTabMuted(id, true))
+      } else if (result.action === 'unmute-group') {
+        group.tabIds.forEach((id) => setTabMuted(id, false))
+      } else if (result.action === 'stop-media-capture') {
+        group.tabIds.forEach((id) => stopTabMediaCapture({ tabId: id }))
+      } else if (result.action === 'close-other-tabs') {
+        void closeTabsOutsideGroup(group.tabIds)
+      } else if (result.action === 'close-tabs-to-right') {
+        void closeTabsToRightOfGroup(group.tabIds)
+      } else if (result.action === 'ungroup-group' && !group.managed) {
+        ungroupTabGroup(group.id)
+      } else if ((result.action === 'delete-group' || result.action === 'close-group') && !group.managed) {
+        deleteTabGroup(group.id)
+      }
+    },
+    [
+      addTabToGroupRight,
+      closeTabsOutsideGroup,
+      closeTabsToRightOfGroup,
+      deleteTabGroup,
+      finderTargetState,
+      setEditingTabGroupId,
+      setTabGroupPinned,
+      setTabMuted,
+      stopTabMediaCapture,
+      toggleTabGroupCollapsed,
+      ungroupTabGroup,
+    ],
+  )
+
+  const handleGroupMouseEnter = useCallback((groupId: string) => {
+    if (dragSessionRef.current) return
+    setHoveredGroupId(groupId)
+  }, [dragSessionRef, setHoveredGroupId])
+
+  const handleGroupMouseLeave = useCallback((groupId: string) => {
+    setHoveredGroupId((currentGroupId) => (currentGroupId === groupId ? null : currentGroupId))
+  }, [setHoveredGroupId])
+
+  const handleTabMouseEnter = useCallback(
+    (
+      element: HTMLElement,
+      tab: BrowserTab,
+      options: {
+        anchorOffsetX?: number
+        anchorOffsetY?: number | 'anchor-height'
+        anchorOrigin?: 'bottom-right' | 'element'
+        items?: TabHoverCardPayload['items']
+      } = {},
+    ) => {
+      if (dragSessionRef.current) return
+      const actionPayload = tabHoverCardActions.getActionPayload(tab)
+      const isStackedPreview = (options.items?.length ?? 0) > 1
+      tabHoverCard.requestShow(element, {
+        anchorOffsetX: options.anchorOffsetX,
+        anchorOffsetY: options.anchorOffsetY,
+        anchorOrigin: options.anchorOrigin,
+        tabId: tab.tabId,
+        title: getBrowserTabChromeTitle(tab),
+        url: tab.url || '',
+        favicon: tab.favicons[0],
+        items: options.items,
+        ...actionPayload,
+        showBookmarkAction: isStackedPreview
+          ? false
+          : actionPayload.showBookmarkAction,
+        // Sidebar lays tabs out vertically. Open to the right so the card
+        // floats over the contentview instead of the next tab row.
+        placement: 'right',
+      })
+    },
+    [dragSessionRef, tabHoverCard, tabHoverCardActions],
+  )
+
+  const handleTabMouseLeave = useCallback(
+    () => {
+      tabHoverCard.scheduleHide()
+    },
+    [tabHoverCard],
+  )
+
+  const handleFocusSplitCell = useCallback(
+    (cellId: string) => {
+      void focusSplitCell(cellId)
+    },
+    [focusSplitCell],
+  )
+
+  const rowActions: TabsSidebarRowActions = useMemo(() => ({
+    cancelGroupEditing: () => setEditingTabGroupId(null),
+    closeTab: handleCloseTab,
+    deleteGroup: handleDeleteGroup,
+    focusSplitCell: handleFocusSplitCell,
+    groupMouseEnter: handleGroupMouseEnter,
+    groupMouseLeave: handleGroupMouseLeave,
+    groupNameCommit: handleGroupNameCommit,
+    selectTab: handleSelectTab,
+    showGroupContextMenu: handleShowGroupContextMenu,
+    showTabContextMenu: handleShowTabContextMenu,
+    tabMouseEnter: handleTabMouseEnter,
+    tabMouseLeave: handleTabMouseLeave,
+    toggleGroupCollapsed: toggleTabGroupCollapsed,
+  }), [
+    handleCloseTab,
+    handleDeleteGroup,
+    handleFocusSplitCell,
+    handleGroupMouseEnter,
+    handleGroupMouseLeave,
+    handleGroupNameCommit,
+    handleSelectTab,
+    handleShowGroupContextMenu,
+    handleShowTabContextMenu,
+    handleTabMouseEnter,
+    handleTabMouseLeave,
+    setEditingTabGroupId,
+    toggleTabGroupCollapsed,
+  ])
+
+  return {
+    handleNewTab,
+    rowActions,
+  }
+}

@@ -1,0 +1,50 @@
+#import <AppKit/AppKit.h>
+#import <Metal/Metal.h>
+#import <QuartzCore/QuartzCore.h>
+#import <Security/Security.h>
+#import <SecurityInterface/SFCertificatePanel.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
+#include <math.h>
+#include <node_api.h>
+
+// Keep this file as the native addon entrypoint. The settings bridge itself is
+// split into responsibility-focused implementation slices below so feature work
+// lands near the AppKit surface it changes.
+#import "bridge/globals.inc.mm"
+#import "common/snapshot_data.inc.mm"
+#import "common/assets.inc.mm"
+#import "common/drawing.inc.mm"
+#import "ui/account_hero.inc.mm"
+#import "bridge/action_callbacks.inc.mm"
+#import "ui/shortcut_recorder.inc.mm"
+#import "bridge/napi_utils.inc.mm"
+#import "ui/metal_hero.inc.mm"
+#import "ui/browser_import_progress_hero.inc.mm"
+#import "ui/base_views.inc.mm"
+#import "menus/menu_helpers.inc.mm"
+#import "ui/hoverable_and_chat_views.inc.mm"
+#import "dialogs/browser-import/dialog_helper_core.inc.mm"
+#import "dialogs/browser-import/profile_selection.inc.mm"
+#import "dialogs/browser-import/arc_spaces.inc.mm"
+#import "dialogs/browser-import/safari_and_progress.inc.mm"
+#import "controllers/preferences_window_controller_core.inc.mm"
+#import "controllers/preferences_toolbar_and_selection.inc.mm"
+#import "controllers/render_account_plan_tabs.inc.mm"
+#import "controllers/render_shortcuts.inc.mm"
+#import "controllers/render_rows.inc.mm"
+#import "controllers/render_chat.inc.mm"
+#import "controllers/render_profiles.inc.mm"
+#import "controllers/render_fallback_about_factories.inc.mm"
+#import "controllers/actions.inc.mm"
+#import "controllers/lifecycle/snapshot_lifecycle.inc.mm"
+#import "controllers/dialogs/device_code_dialog.inc.mm"
+#import "controllers/dialogs/browser_import_dialog_window.inc.mm"
+#import "controllers/dialogs/browser_import_updates.inc.mm"
+#import "bridge/napi/settings_window.inc.mm"
+#import "menus/profile_menu_napi.inc.mm"
+#import "bridge/napi/browser_import.inc.mm"
+#import "menus/site_menu_napi.inc.mm"
+#import "bridge/napi/certificate_panel.inc.mm"
+#import "bridge/napi/module_init.inc.mm"

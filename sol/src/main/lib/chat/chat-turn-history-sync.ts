@@ -1,0 +1,263 @@
+import type { ChatMessage, ChatMessagePart } from '@inspector/contracts'
+import type { AgentEvent, CanonicalSolAgentEvent } from '@inspector/chat-core'
+import type {
+  BrowserShellChatEndPayload,
+  BrowserShellChatTurnStartRequest,
+} from '@shared/chat/contracts'
+
+import {
+  SqliteChatHistoryStore,
+  type SqliteChatHistoryMessage,
+} from './chat-history-store.ts'
+
+let defaultStore: SqliteChatHistoryStore | null = null
+
+function getDefaultStore(): SqliteChatHistoryStore {
+  defaultStore ??= new SqliteChatHistoryStore()
+  return defaultStore
+}
+
+function cloneJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
+}
+
+function eventSegmentId(event: CanonicalSolAgentEvent): string {
+  return typeof event.payload.itemId === 'string'
+    ? event.payload.itemId
+    : event.parentId ?? event.eventId
+}
+
+function assistantTextFromEvents(events: CanonicalSolAgentEvent[]): string {
+  const order: string[] = []
+  const seen = new Set<string>()
+  const finalText = new Map<string, string>()
+  const deltaText = new Map<string, string[]>()
+
+  for (const event of events) {
+    if (event.kind !== 'message.delta' && event.kind !== 'message.completed') continue
+    const key = eventSegmentId(event)
+    if (!seen.has(key)) {
+      seen.add(key)
+      order.push(key)
+    }
+    const text = typeof event.payload.text === 'string' ? event.payload.text : ''
+    if (!text) continue
+    if (event.kind === 'message.completed') {
+      finalText.set(key, text)
+      continue
+    }
+    const chunks = deltaText.get(key) ?? []
+    chunks.push(text)
+    deltaText.set(key, chunks)
+  }
+
+  return order
+    .map((key) => finalText.get(key) ?? (deltaText.get(key) ?? []).join(''))
+    .join('')
+    .trim()
+}
+
+function sanitizeAgentEventForHistory(event: AgentEvent): AgentEvent | null {
+  if (event.type === 'thinking' || event.type === 'context' || event.type === 'assistant') return null
+  const copy = cloneJson(event)
+  delete copy.raw
+  delete copy.__adapter
+  return copy
+}
+
+function sanitizeDataPartForHistory(part: Extract<ChatMessagePart, { type: `data-${string}` }>): ChatMessagePart | null {
+  if (part.type !== 'data-normalizedAgentEvent') return cloneJson(part)
+  const data = part.data as AgentEvent | undefined
+  if (!data || typeof data !== 'object') return null
+  const sanitized = sanitizeAgentEventForHistory(data)
+  return sanitized ? { ...cloneJson(part), data: sanitized } : null
+}
+
+function sanitizePartForHistory(part: ChatMessagePart): ChatMessagePart | null {
+  if (!part || typeof part !== 'object') return null
+  const type = (part as { type?: unknown }).type
+  if (typeof type === 'string' && type.startsWith('data-')) {
+    return sanitizeDataPartForHistory(part as Extract<ChatMessagePart, { type: `data-${string}` }>)
+  }
+  return cloneJson(part)
+}
+
+function sanitizeMessageForHistory(message: ChatMessage): ChatMessage | null {
+  if (message.role !== 'user' && message.role !== 'assistant') return null
+  const parts = (message.parts ?? [])
+    .map(sanitizePartForHistory)
+    .filter((part): part is ChatMessagePart => part !== null)
+  if (parts.length === 0) return null
+  return {
+    ...cloneJson(message),
+    parts,
+  }
+}
+
+function historyMessagesFromRequest(request: BrowserShellChatTurnStartRequest): ChatMessage[] {
+  return (request.request.messages ?? [])
+    .map((message) => sanitizeMessageForHistory(message))
+    .filter((message): message is ChatMessage => message !== null)
+}
+
+function sqliteMessagesFromChatMessages(messages: ChatMessage[]): SqliteChatHistoryMessage[] {
+  return messages.map((message) => {
+    const copy = cloneJson(message)
+    const sqliteMessage: SqliteChatHistoryMessage = {
+      id: copy.id,
+      role: copy.role,
+      parts: copy.parts,
+    }
+    if (copy.metadata !== undefined) sqliteMessage.metadata = copy.metadata
+    if (copy.createdAt !== undefined) sqliteMessage.createdAt = copy.createdAt
+    return sqliteMessage
+  })
+}
+
+function eventPartsFromCanonicalEvents(events: CanonicalSolAgentEvent[]): ChatMessagePart[] {
+  return events
+    .flatMap((event) => agentEventsFromCanonicalEvent(event))
+    .map(sanitizeAgentEventForHistory)
+    .filter((event): event is AgentEvent => event !== null)
+    .map((event) => ({
+      type: 'data-normalizedAgentEvent',
+      data: event,
+    }))
+}
+
+function stringPayload(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback
+}
+
+function agentEventsFromCanonicalEvent(event: CanonicalSolAgentEvent): AgentEvent[] {
+  const base = {
+    runId: event.runId,
+    timestampMs: event.createdAt,
+  }
+  if (event.kind === 'turn.error') {
+    return [{
+      ...base,
+      type: 'error',
+      message: stringPayload(event.payload.message, 'Agent turn failed.'),
+    }]
+  }
+  if (event.kind === 'system.notice') {
+    return [{
+      ...base,
+      type: 'system',
+      level: event.payload.level === 'warning' || event.payload.level === 'error'
+        ? event.payload.level
+        : 'info',
+      message: stringPayload(event.payload.message),
+      display: event.payload.display === 'status' ? 'status' : 'notice',
+    }]
+  }
+  if (event.kind === 'tool.started' || event.kind === 'tool.output.delta' || event.kind === 'tool.completed') {
+    return [{
+      ...base,
+      type: 'tool_call',
+      subtype: event.kind === 'tool.started'
+        ? 'started'
+        : event.kind === 'tool.completed'
+          ? event.status === 'cancelled'
+            ? 'cancelled'
+            : 'completed'
+          : 'streaming',
+      callId: stringPayload(event.payload.toolId, event.parentId ?? event.eventId),
+      toolName: stringPayload(event.payload.toolName, 'tool'),
+      toolLabel: stringPayload(event.payload.label, stringPayload(event.payload.toolName, 'Running tool')),
+      args: event.payload.args as Record<string, unknown> | undefined,
+      ...(event.kind === 'tool.output.delta'
+        ? { streamingOutput: stringPayload(event.payload.text) }
+        : {}),
+      ...(event.kind === 'tool.completed'
+        ? { result: event.payload.result }
+        : {}),
+    }]
+  }
+  if (event.kind === 'permission.requested') {
+    return [{
+      ...base,
+      type: 'tool_call',
+      subtype: 'pending',
+      callId: stringPayload(event.payload.toolId, stringPayload(event.payload.permissionId, event.eventId)),
+      toolName: stringPayload(event.payload.toolName, 'permission'),
+      toolLabel: 'Permission requested',
+      args: {
+        permissionRequest: event.payload.request,
+      },
+      requiresApproval: true,
+    }]
+  }
+  return []
+}
+
+function completedAssistantMessage(
+  request: BrowserShellChatTurnStartRequest,
+  events: CanonicalSolAgentEvent[],
+  end: BrowserShellChatEndPayload,
+): ChatMessage | null {
+  const text = assistantTextFromEvents(events)
+  const parts: ChatMessagePart[] = []
+  if (text) parts.push({ type: 'text', text })
+  parts.push(...eventPartsFromCanonicalEvents(events))
+  if (!end.ok && parts.length === 0 && end.message) {
+    parts.push({
+      type: 'data-normalizedAgentEvent',
+      data: {
+        type: 'error',
+        runId: request.requestId,
+        message: end.message,
+      },
+    })
+  }
+  if (parts.length === 0) return null
+  return {
+    id: `assistant-${request.requestId}`,
+    role: 'assistant',
+    parts,
+    metadata: {
+      createdAt: Date.now(),
+      provider: 'pi',
+      model: request.context.runtime.model,
+    },
+  }
+}
+
+export async function persistChatTurnStartedHistory(
+  request: BrowserShellChatTurnStartRequest,
+  store: SqliteChatHistoryStore = getDefaultStore(),
+): Promise<void> {
+  const messages = historyMessagesFromRequest(request)
+  if (messages.length === 0) return
+  await store.save({
+    scopeId: request.context.identity.scopeId,
+    sessionId: request.context.identity.sessionId,
+    persistenceRootPath: request.context.identity.persistenceRootPath,
+    state: {
+      messages: sqliteMessagesFromChatMessages(messages),
+      persistence: { updatedAt: Date.now() },
+    },
+  })
+}
+
+export async function persistChatTurnCompletedHistory(
+  request: BrowserShellChatTurnStartRequest,
+  events: CanonicalSolAgentEvent[],
+  end: BrowserShellChatEndPayload,
+  store: SqliteChatHistoryStore = getDefaultStore(),
+): Promise<void> {
+  const messages = historyMessagesFromRequest(request)
+  const assistantMessage = completedAssistantMessage(request, events, end)
+  if (assistantMessage) messages.push(assistantMessage)
+  if (messages.length === 0) return
+  await store.save({
+    scopeId: request.context.identity.scopeId,
+    sessionId: request.context.identity.sessionId,
+    persistenceRootPath: request.context.identity.persistenceRootPath,
+    state: {
+      messages: sqliteMessagesFromChatMessages(messages),
+      persistence: { updatedAt: Date.now() },
+    },
+  })
+}

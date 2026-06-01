@@ -1,0 +1,66 @@
+import type { WebContents } from 'electron'
+
+import type { SolAgentHostBrowserHarnessControlLease } from '@shared/agent-runtime/agent-host-contracts'
+
+import { clearBrowserHarnessTargetCacheForTurn } from '../targets/browser-harness-targets.ts'
+
+export type BrowserHarnessTurn = {
+  requestId: string
+  turnId: string
+  token: string
+  webContents: WebContents
+}
+
+const turnsByLeaseKey = new Map<string, BrowserHarnessTurn>()
+const turnsByTurnId = new Map<string, BrowserHarnessTurn>()
+
+function turnLeaseKey(lease: Pick<SolAgentHostBrowserHarnessControlLease, 'requestId' | 'turnId'>): string {
+  return `${lease.requestId}:${lease.turnId}`
+}
+
+export function registerBrowserHarnessTurn(
+  lease: SolAgentHostBrowserHarnessControlLease,
+  webContents: WebContents,
+): BrowserHarnessTurn {
+  const turn: BrowserHarnessTurn = {
+    requestId: lease.requestId,
+    turnId: lease.turnId,
+    token: lease.token,
+    webContents,
+  }
+  turnsByLeaseKey.set(turnLeaseKey(lease), turn)
+  turnsByTurnId.set(lease.turnId, turn)
+  return turn
+}
+
+export function unregisterBrowserHarnessTurn(
+  lease: SolAgentHostBrowserHarnessControlLease | undefined,
+): void {
+  if (!lease?.requestId || !lease.turnId) return
+  const key = turnLeaseKey(lease)
+  const turn = turnsByLeaseKey.get(key)
+  if (!turn || turn.token !== lease.token) return
+  turnsByLeaseKey.delete(key)
+  turnsByTurnId.delete(lease.turnId)
+  clearBrowserHarnessTargetCacheForTurn(lease.turnId)
+}
+
+export function getBrowserHarnessTurn(
+  lease: SolAgentHostBrowserHarnessControlLease | undefined,
+): BrowserHarnessTurn | null {
+  if (!lease?.requestId || !lease.turnId || !lease.token) return null
+  const turn = turnsByLeaseKey.get(turnLeaseKey(lease))
+  if (!turn || turn.token !== lease.token) return null
+  if (turn.webContents.isDestroyed()) return null
+  return turn
+}
+
+export function getBrowserHarnessTurnByTurnId(turnId: string): BrowserHarnessTurn | null {
+  const turn = turnsByTurnId.get(turnId)
+  if (!turn || turn.webContents.isDestroyed()) return null
+  return turn
+}
+
+export function getBrowserHarnessTurns(): BrowserHarnessTurn[] {
+  return [...turnsByTurnId.values()].filter((turn) => !turn.webContents.isDestroyed())
+}

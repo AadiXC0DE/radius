@@ -1,0 +1,284 @@
+#!/usr/bin/env node
+
+const {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} = require('node:fs')
+const { spawn } = require('node:child_process')
+const path = require('node:path')
+
+// Bump when the build args/inputs or stamp shape change so all callers
+// invalidate their caches on next run.
+const STAMP_VERSION = 1
+const STAMP_FILENAME = '.sol-stamp.json'
+
+const appRoot = path.join(__dirname, '..')
+const internalPagesSrc = path.join(appRoot, 'src', 'renderer', 'internal-pages')
+const internalPagesOut = path.join(appRoot, 'out', 'internal-pages')
+const viteBin = path.join(appRoot, 'node_modules', '.bin', 'vite')
+const viteConfig = path.join(appRoot, 'internal-pages.vite.config.ts')
+
+if (!existsSync(viteBin)) {
+  console.error('[internal-pages] vite is not installed in sol/node_modules. Run `cd sol && pnpm install` first.')
+  process.exit(1)
+}
+
+if (!existsSync(viteConfig)) {
+  console.error(`[internal-pages] missing config at ${viteConfig}`)
+  process.exit(1)
+}
+
+if (!existsSync(internalPagesSrc)) {
+  console.error(`[internal-pages] missing source root at ${internalPagesSrc}`)
+  process.exit(1)
+}
+
+const forceRebuild = process.env.SOL_FORCE_REBUILD_INTERNAL_PAGES === '1'
+
+// Paths resolved relative to `appRoot` (the sol dir). `../` escapes to the
+// monorepo root for shared monorepo packages and the pnpm lockfile.
+const SHARED_INPUT_DIRS = [
+  'src/renderer/shared',
+  'src/shared',
+  '../packages/chat-core/src',
+  '../packages/chat-ui/src',
+  '../packages/contracts/src',
+]
+
+const SHARED_INPUT_FILES = [
+  'internal-pages.vite.config.ts',
+  'package.json',
+  '../pnpm-lock.yaml',
+]
+
+const EXCLUDED_DIR_NAMES = new Set(['node_modules', 'out', 'build', '.git'])
+
+// --- helpers ---
+
+function walkSync(rootDir) {
+  if (!existsSync(rootDir)) return []
+  const out = []
+  const stack = [rootDir]
+  while (stack.length > 0) {
+    const dir = stack.pop()
+    let entries
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      if (EXCLUDED_DIR_NAMES.has(entry.name)) continue
+      if (entry.name.startsWith(STAMP_FILENAME)) continue
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) {
+        stack.push(full)
+      } else if (entry.isFile()) {
+        out.push(full)
+      }
+    }
+  }
+  return out.sort()
+}
+
+function mtimesRelativeTo(absolutePaths, baseDir) {
+  const out = {}
+  for (const file of absolutePaths) {
+    let stat
+    try {
+      stat = statSync(file)
+    } catch {
+      continue
+    }
+    out[path.relative(baseDir, file)] = stat.mtimeMs
+  }
+  return out
+}
+
+function computeSharedFingerprint() {
+  const dirInputs = []
+  for (const rel of SHARED_INPUT_DIRS) {
+    dirInputs.push(...walkSync(path.resolve(appRoot, rel)))
+  }
+  const fileInputs = []
+  for (const rel of SHARED_INPUT_FILES) {
+    const abs = path.resolve(appRoot, rel)
+    if (existsSync(abs)) fileInputs.push(abs)
+  }
+  const all = [...dirInputs, ...fileInputs].sort()
+  return mtimesRelativeTo(all, appRoot)
+}
+
+function computePageFingerprint(pageName, sharedFp) {
+  const pageDir = path.join(internalPagesSrc, pageName)
+  const pageInputs = walkSync(pageDir)
+  return {
+    stampVersion: STAMP_VERSION,
+    shared: sharedFp,
+    page: mtimesRelativeTo(pageInputs, pageDir),
+  }
+}
+
+function stampPath(pageName) {
+  return path.join(internalPagesOut, pageName, STAMP_FILENAME)
+}
+
+function readStamp(pageName) {
+  const p = stampPath(pageName)
+  if (!existsSync(p)) return null
+  try {
+    return JSON.parse(readFileSync(p, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+function writeStamp(pageName, fingerprint) {
+  const p = stampPath(pageName)
+  mkdirSync(path.dirname(p), { recursive: true })
+  const tmp = `${p}.tmp`
+  writeFileSync(tmp, JSON.stringify(fingerprint, null, 2))
+  renameSync(tmp, p)
+}
+
+function fingerprintsEqual(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+function isFresh(pageName, fingerprint) {
+  const stamp = readStamp(pageName)
+  if (!stamp) return false
+  if (!fingerprintsEqual(stamp, fingerprint)) return false
+  const indexHtml = path.join(internalPagesOut, pageName, 'index.html')
+  return existsSync(indexHtml)
+}
+
+function discoverPages() {
+  return readdirSync(internalPagesSrc, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .filter((name) => existsSync(path.join(internalPagesSrc, name, 'index.html')))
+    .sort()
+}
+
+function runOne(pageName) {
+  return new Promise((resolve) => {
+    const start = Date.now()
+    const child = spawn(viteBin, ['build', '--config', viteConfig], {
+      cwd: appRoot,
+      env: { ...process.env, INTERNAL_PAGE: pageName },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    const chunks = []
+    child.stdout.on('data', (c) => chunks.push(c))
+    child.stderr.on('data', (c) => chunks.push(c))
+    child.on('error', (err) => {
+      resolve({
+        pageName,
+        status: 1,
+        durationMs: Date.now() - start,
+        output: String(err.stack || err),
+      })
+    })
+    child.on('close', (code) => {
+      resolve({
+        pageName,
+        status: code ?? 1,
+        durationMs: Date.now() - start,
+        output: Buffer.concat(chunks).toString('utf8'),
+      })
+    })
+  })
+}
+
+function flushPageOutput(result) {
+  process.stdout.write(`--- ${result.pageName} ---\n`)
+  if (result.output.length > 0) {
+    process.stdout.write(result.output)
+    if (!result.output.endsWith('\n')) process.stdout.write('\n')
+  }
+  const verdict = result.status === 0 ? 'done' : 'FAILED'
+  process.stdout.write(`--- ${result.pageName} ${verdict} in ${result.durationMs}ms ---\n`)
+}
+
+// --- main ---
+
+async function main() {
+  const pages = discoverPages()
+  if (pages.length === 0) {
+    console.log('[internal-pages] no internal pages found')
+    return
+  }
+
+  const sharedFp = computeSharedFingerprint()
+
+  const skipped = []
+  const toBuild = []
+  const fingerprints = new Map()
+
+  for (const pageName of pages) {
+    const fingerprint = computePageFingerprint(pageName, sharedFp)
+    fingerprints.set(pageName, fingerprint)
+    if (!forceRebuild && isFresh(pageName, fingerprint)) {
+      console.log(`[internal-pages] ${pageName} up-to-date, skipping`)
+      skipped.push(pageName)
+      continue
+    }
+    toBuild.push(pageName)
+  }
+
+  if (toBuild.length === 0) {
+    console.log(`[internal-pages] all ${pages.length} page(s) up-to-date`)
+    return
+  }
+
+  for (const pageName of toBuild) {
+    console.log(`[internal-pages] rebuilding ${pageName}`)
+  }
+  console.log(`[internal-pages] running ${toBuild.length} build(s) in parallel...`)
+
+  const results = await Promise.all(toBuild.map((pageName) => runOne(pageName)))
+
+  for (const result of results) {
+    flushPageOutput(result)
+  }
+
+  for (const result of results) {
+    if (result.status === 0) {
+      try {
+        writeStamp(result.pageName, fingerprints.get(result.pageName))
+      } catch (err) {
+        console.error(
+          `[internal-pages] failed to write stamp for ${result.pageName}: ${err.message ?? err}`,
+        )
+      }
+    }
+  }
+
+  const failures = results.filter((r) => r.status !== 0)
+
+  console.log('')
+  console.log('[internal-pages] summary:')
+  for (const pageName of skipped) {
+    console.log(`  skipped  ${pageName}`)
+  }
+  for (const result of results) {
+    const label = result.status === 0 ? 'built    ' : 'FAILED   '
+    console.log(`  ${label}${result.pageName} (${result.durationMs}ms)`)
+  }
+
+  if (failures.length > 0) {
+    console.error(`[internal-pages] ${failures.length} page(s) failed to build`)
+    process.exit(1)
+  }
+}
+
+main().catch((err) => {
+  console.error('[internal-pages] unexpected error:', err)
+  process.exit(1)
+})

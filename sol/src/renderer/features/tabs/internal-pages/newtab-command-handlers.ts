@@ -1,0 +1,289 @@
+import {
+  isNewtabAttachFilesCommandUrl,
+  isNewtabAttachProjectCommandUrl,
+  isNewtabRemoveProjectCommandUrl,
+  parseNewtabOpenUrlHashCommandUrl,
+  parseNewtabSelectRecentProjectCommandUrl,
+  parseNewtabStartChatHtmlContentFromHashUrl,
+  parseNewtabStartChatHashCommandUrl,
+  parseNewtabStartChatRuntimeFromHashUrl,
+  parseNewtabStartChatCommandUrl,
+} from '@shared/internal-pages/newtab-commands'
+import type { WebContentsHandle } from '../runtime/tab-manager'
+import type { NewtabStartChatRequest } from './newtab-events'
+import {
+  clearWebContentsHash,
+  replaceWebContentsLocation,
+  type NewtabHostWebContents,
+} from './newtab-host-bridge'
+import { NEWTAB_URL } from '@shared/internal-pages/urls'
+import {
+  extractHtmlContentFromPayload,
+  extractMentionContextsFromPayload,
+  extractRuntimeFromPayload,
+  markUrlHandledOnce,
+  shouldSkipDuplicateMessage as shouldSkipDuplicateMessageImpl,
+  type DedupeWindowState,
+  type HandledUrlsState,
+} from './newtab-command-table'
+
+export interface NewtabCommandHandlerState
+  extends DedupeWindowState,
+    HandledUrlsState {}
+
+interface NewtabCommandCallbacks {
+  activeWebContents: WebContentsHandle
+  state: NewtabCommandHandlerState
+  onOpenUrl: (url: string) => void
+  onStartChat: (request: NewtabStartChatRequest) => void
+  onAttachFiles: (request: { browserTabId: number }) => void
+  onAttachProject: (request: { browserTabId: number }) => void
+  onRemoveProject: (request: { browserTabId: number }) => void
+  onSelectRecentProject: (request: { browserTabId: number; path: string; label: string }) => void
+  onReady: (request: { browserTabId: number }) => void
+}
+
+/**
+ * Channels emitted by the newtab page over the typed internal-page bridge.
+ * Ordered so the message handlers and the subscribe fan-out stay in sync.
+ */
+const PAGE_MESSAGE_CHANNELS = [
+  'newtab:open-url',
+  'newtab:start-chat',
+  'newtab:attach-files',
+  'newtab:attach-project',
+  'newtab:remove-project',
+  'newtab:select-recent-project',
+  'newtab:ready',
+] as const
+
+type PageMessageChannel = (typeof PAGE_MESSAGE_CHANNELS)[number]
+type PageMessagePayload = Record<string, unknown>
+
+function toPageMessagePayload(payload: unknown): PageMessagePayload {
+  return payload !== null && typeof payload === 'object' ? payload as PageMessagePayload : {}
+}
+
+export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
+  const {
+    activeWebContents,
+    state,
+    onOpenUrl,
+    onStartChat,
+    onAttachFiles,
+    onAttachProject,
+    onRemoveProject,
+    onSelectRecentProject,
+    onReady,
+  } = callbacks
+  const typed = activeWebContents as NewtabHostWebContents
+
+  const shouldSkipDuplicateMessage = (channel: string, payload: unknown): boolean =>
+    shouldSkipDuplicateMessageImpl(state, channel, payload)
+
+  const handleOpenUrl = (rawPayload: unknown) => {
+    const payload = toPageMessagePayload(rawPayload)
+    const duplicate = shouldSkipDuplicateMessage('newtab:open-url', rawPayload)
+    const url = String(payload?.url || '')
+    if (duplicate) return
+    if (url) onOpenUrl(url)
+  }
+
+  const handleStartChat = (rawPayload: unknown) => {
+    const payload = toPageMessagePayload(rawPayload)
+    const duplicate = shouldSkipDuplicateMessage('newtab:start-chat', rawPayload)
+    const prompt = String(payload?.prompt || '').trim()
+    if (duplicate) return
+    if (prompt) {
+      const runtime = extractRuntimeFromPayload(payload)
+      const mentionContexts = extractMentionContextsFromPayload(payload)
+      const htmlContent = extractHtmlContentFromPayload(payload)
+      onStartChat({
+        prompt,
+        browserTabId: activeWebContents.id,
+        navigationMode: 'replace',
+        runtime,
+        mentionContexts,
+        htmlContent,
+      })
+    }
+  }
+
+  const dedupedTabIdHandler = (
+    channel: PageMessageChannel,
+    dispatch: (request: { browserTabId: number }) => void,
+  ) => (payload: unknown) => {
+    if (shouldSkipDuplicateMessage(channel, payload)) return
+    dispatch({ browserTabId: activeWebContents.id })
+  }
+
+  const handleAttachProject = dedupedTabIdHandler('newtab:attach-project', onAttachProject)
+  const handleAttachFiles = dedupedTabIdHandler('newtab:attach-files', onAttachFiles)
+  const handleRemoveProject = dedupedTabIdHandler('newtab:remove-project', onRemoveProject)
+
+  const handleSelectRecentProject = (rawPayload: unknown) => {
+    const payload = toPageMessagePayload(rawPayload)
+    const path = String(payload?.path || '').trim()
+    const label = String(payload?.label || '').trim()
+    if (!path || !label) return
+    const duplicate = shouldSkipDuplicateMessage('newtab:select-recent-project', { path, label })
+    if (duplicate) return
+    onSelectRecentProject({ browserTabId: activeWebContents.id, path, label })
+  }
+
+  const handleReady = () => {
+    onReady({ browserTabId: activeWebContents.id })
+  }
+
+  const messageHandlersByChannel: Record<PageMessageChannel, (payload: unknown) => void> = {
+    'newtab:open-url': handleOpenUrl,
+    'newtab:start-chat': handleStartChat,
+    'newtab:attach-files': handleAttachFiles,
+    'newtab:attach-project': handleAttachProject,
+    'newtab:remove-project': handleRemoveProject,
+    'newtab:select-recent-project': handleSelectRecentProject,
+    'newtab:ready': handleReady,
+  }
+
+  /**
+   * Hash-command branches whose handler shape is identical: gate via
+   * `markUrlHandledOnce`, dispatch with `{ browserTabId }`, clear the hash,
+   * return true. The start-chat / open-url branches stay inline below
+   * because they carry unique navigation/dedup semantics.
+   */
+  const SIMPLE_HASH_COMMANDS: Array<{
+    isMatch: (rawUrl: string | undefined) => boolean
+    run: () => void
+  }> = [
+    {
+      isMatch: isNewtabAttachProjectCommandUrl,
+      run: () => onAttachProject({ browserTabId: activeWebContents.id }),
+    },
+    {
+      isMatch: isNewtabAttachFilesCommandUrl,
+      run: () => onAttachFiles({ browserTabId: activeWebContents.id }),
+    },
+    {
+      isMatch: isNewtabRemoveProjectCommandUrl,
+      run: () => onRemoveProject({ browserTabId: activeWebContents.id }),
+    },
+  ]
+
+  const tryHandleSimpleHashCommand = (rawUrl: string | undefined): boolean => {
+    if (!rawUrl) return false
+    for (const command of SIMPLE_HASH_COMMANDS) {
+      if (!command.isMatch(rawUrl)) continue
+      if (markUrlHandledOnce(state, rawUrl)) return true
+      command.run()
+      clearWebContentsHash(typed)
+      return true
+    }
+    return false
+  }
+
+  return {
+    handlePageMessage(channel: string, payload: unknown): boolean {
+      const handler = messageHandlersByChannel[channel as PageMessageChannel]
+      if (!handler) return false
+      handler(payload)
+      return true
+    },
+
+    async subscribe(): Promise<() => void> {
+      try {
+        await typed.internalPages?.refreshInfo?.()
+      } catch (error: unknown) {
+        console.warn('[browser-shell] refresh internal page info failed', error)
+      }
+
+      const unsubscribers = PAGE_MESSAGE_CHANNELS.map((channel) => {
+        const handler = messageHandlersByChannel[channel]
+        return typed.internalPages?.onMessage?.(channel, handler) ?? (() => {})
+      })
+
+      return () => {
+        for (const unsubscribe of unsubscribers) unsubscribe()
+      }
+    },
+
+    observeStateUrl(rawUrl: string | undefined, options?: { source?: 'navigation' | 'state' }): boolean {
+      const openUrl = parseNewtabOpenUrlHashCommandUrl(rawUrl)
+      const hashPrompt = parseNewtabStartChatHashCommandUrl(rawUrl)
+      const prompt = parseNewtabStartChatCommandUrl(rawUrl)
+      if (openUrl && rawUrl) {
+        if (state.handledCommandUrls.has(rawUrl)) return true
+        state.handledCommandUrls.add(rawUrl)
+        clearWebContentsHash(typed)
+        const payload = { url: openUrl }
+        if (shouldSkipDuplicateMessage('newtab:open-url', payload)) {
+          return true
+        }
+        onOpenUrl(openUrl)
+        return true
+      }
+
+      if (hashPrompt && rawUrl) {
+        if (state.handledCommandUrls.has(rawUrl)) return true
+        state.handledCommandUrls.add(rawUrl)
+        clearWebContentsHash(typed)
+        const hashRuntime = parseNewtabStartChatRuntimeFromHashUrl(rawUrl) ?? undefined
+        const hashHtmlContent = parseNewtabStartChatHtmlContentFromHashUrl(rawUrl) ?? undefined
+        const payload = {
+          prompt: hashPrompt,
+          ...(hashRuntime ? { runtime: hashRuntime } : {}),
+          ...(hashHtmlContent ? { htmlContent: hashHtmlContent } : {}),
+        }
+        if (shouldSkipDuplicateMessage('newtab:start-chat', payload)) {
+          return true
+        }
+        onStartChat({
+          prompt: hashPrompt,
+          browserTabId: activeWebContents.id,
+          navigationMode: 'replace',
+          runtime: hashRuntime,
+          htmlContent: hashHtmlContent,
+        })
+        return true
+      }
+
+      if (prompt && rawUrl && !state.handledCommandUrls.has(rawUrl)) {
+        state.handledCommandUrls.add(rawUrl)
+        if (options?.source !== 'navigation') {
+          replaceWebContentsLocation(typed, NEWTAB_URL)
+        }
+        const payload = { prompt }
+        if (shouldSkipDuplicateMessage('newtab:start-chat', payload)) {
+          return true
+        }
+        onStartChat({
+          prompt,
+          browserTabId: activeWebContents.id,
+          navigationMode: options?.source === 'navigation' ? 'push' : 'replace',
+        })
+        return true
+      }
+      if (prompt && rawUrl) {
+        return true
+      }
+
+      // Each hash signal includes a unique Date.now() suffix, so the permanent
+      // handled-set is safe and avoids double-firing when the contentview
+      // emits the same URL twice (e.g. once before and once after the host
+      // clears the hash via executeJavaScript).
+      if (tryHandleSimpleHashCommand(rawUrl)) return true
+
+      const selectRecentProject = parseNewtabSelectRecentProjectCommandUrl(rawUrl)
+      if (selectRecentProject && rawUrl) {
+        if (markUrlHandledOnce(state, rawUrl)) return true
+        onSelectRecentProject({
+          browserTabId: activeWebContents.id,
+          path: selectRecentProject.path,
+          label: selectRecentProject.label,
+        })
+        clearWebContentsHash(typed)
+        return true
+      }
+      return false
+    },
+  }
+}

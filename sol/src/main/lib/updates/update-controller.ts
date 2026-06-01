@@ -1,0 +1,382 @@
+import { app, BrowserWindow, dialog, ipcMain } from 'electron'
+import electronUpdater from 'electron-updater'
+
+import type { DesktopUpdateChannel } from '@sandbox-technologies/release-kit/desktop'
+import {
+  createReleaseKitElectronProductUpdates,
+  truncateReleaseKitElectronUpdateDetail,
+  type ReleaseKitElectronUpdatePromptOptions,
+  type ReleaseKitElectronUpdateState,
+} from '@sandbox-technologies/release-kit/electron'
+import {
+  UPDATE_CHECK_CHANNEL,
+  UPDATE_DOWNLOAD_CHANNEL,
+  UPDATE_GET_STATE_CHANNEL,
+  UPDATE_INSTALL_CHANNEL,
+  UPDATE_SET_CHANNEL_CHANNEL,
+  UPDATE_STATE_EVENT,
+  type BrowserShellUpdateActionResult,
+  type BrowserShellUpdateState,
+} from '@shared/updates/contracts'
+import {
+  getNativeSettingsPreferenceOverrides,
+  updateNativeSettingsPreferences,
+} from '@main/features/settings/settings-preferences-store'
+import { getCurrentUser } from '@main/lib/auth/workos-token-storage'
+import { getSolBrowserBuildMetadata } from '@main/lib/build-metadata'
+import { getInstallId } from '@main/lib/install-id'
+import { solReleaseKitProduct } from './release-kit-product'
+
+const { autoUpdater } = electronUpdater as typeof import('electron-updater')
+
+let registered = false
+let nativeUpdatePromptInFlight: Promise<void> | null = null
+let activeNativeUpdatePromptKey: string | null = null
+let devForceUpdateButtonVisible = false
+const dismissedNativeUpdatePrompts = new Set<string>()
+const buildMetadata = getSolBrowserBuildMetadata()
+const updateDebugLoggingEnabled =
+  process.env.SOL_BROWSER_DEBUG_UPDATES === '1' ||
+  process.env.RELEASE_KIT_DEBUG_UPDATES === '1'
+
+function logSolUpdateDebug(message: string, metadata?: unknown): void {
+  if (!updateDebugLoggingEnabled) return
+  console.info(message, metadata)
+}
+
+function withSolUpdateState(next: ReleaseKitElectronUpdateState): BrowserShellUpdateState {
+  return {
+    ...next,
+    dev: {
+      forceUpdateButtonVisible: devForceUpdateButtonVisible,
+    },
+  }
+}
+
+function broadcastState(next: BrowserShellUpdateState): void {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (window.isDestroyed()) continue
+    window.webContents.send(UPDATE_STATE_EVENT, next)
+  }
+}
+
+function syncControllerState(next: ReleaseKitElectronUpdateState): BrowserShellUpdateState {
+  state = withSolUpdateState(next)
+  broadcastState(state)
+  return state
+}
+
+const releaseKitUpdates = createReleaseKitElectronProductUpdates(solReleaseKitProduct, {
+  app,
+  autoUpdater,
+  state: {
+    buildMetadata,
+    currentVersion: () => app.getVersion(),
+    getInstallId,
+    platform: process.platform,
+    arch: process.arch,
+  },
+  preferences: {
+    getChannel: () => {
+      const channel = getNativeSettingsPreferenceOverrides().updateChannel
+      logSolUpdateDebug('[sol updates debug] preferred channel read', {
+        preferredChannel: channel ?? null,
+        buildReleaseChannel: buildMetadata.releaseChannel,
+        buildReleaseLane: buildMetadata.releaseLane,
+        currentVersion: app.getVersion(),
+      })
+      return channel
+    },
+    setChannel: (channel) => {
+      logSolUpdateDebug('[sol updates debug] preferred channel write', {
+        channel,
+        buildReleaseChannel: buildMetadata.releaseChannel,
+        buildReleaseLane: buildMetadata.releaseLane,
+        currentVersion: app.getVersion(),
+      })
+      updateNativeSettingsPreferences({ updateChannel: channel })
+    },
+  },
+  userContext: () => {
+    const user = getCurrentUser()
+    return {
+      userId: user?.id ?? null,
+      userEmail: user?.email ?? null,
+    }
+  },
+  ui: {
+    onPrompt: (next, options) => maybeShowNativeUpdatePrompt(withSolUpdateState(next), options),
+  },
+  onState: syncControllerState,
+  logger: console,
+})
+
+let state: BrowserShellUpdateState = withSolUpdateState(releaseKitUpdates.getState())
+
+function truncateUpdateDetail(value: string): string {
+  return truncateReleaseKitElectronUpdateDetail(value)
+}
+
+function getNativeDialogParent(): BrowserWindow | undefined {
+  const focused = BrowserWindow.getFocusedWindow()
+  if (focused && !focused.isDestroyed()) return focused
+  return BrowserWindow.getAllWindows().find((window) => !window.isDestroyed() && window.isVisible())
+}
+
+function focusNativeDialogParent(parent: BrowserWindow | undefined): void {
+  try {
+    if (parent && !parent.isDestroyed()) {
+      if (parent.isMinimized()) parent.restore()
+      parent.show()
+      parent.focus()
+    }
+    app.focus({ steal: true })
+  } catch {
+    // Focusing is best-effort; the native dialog will still be shown.
+  }
+}
+
+function buildUpdateDialogDetail(nextState: BrowserShellUpdateState): string {
+  const parts = [
+    nextState.forceReason,
+    nextState.message,
+    nextState.version ? `Version ${nextState.version} is available.` : undefined,
+    nextState.releaseNotes ? `\nRelease notes:\n${nextState.releaseNotes}` : undefined,
+  ].filter((part): part is string => Boolean(part?.trim()))
+
+  return truncateUpdateDetail(parts.join('\n\n') || 'A new version is available.')
+}
+
+function showNativeUpdatePrompt(
+  key: string,
+  options: {
+    forced?: boolean
+    allowDismiss?: boolean
+    show: () => Promise<boolean | void>
+  },
+): void {
+  if (nativeUpdatePromptInFlight || activeNativeUpdatePromptKey === key) return
+  if (options.allowDismiss !== false && dismissedNativeUpdatePrompts.has(key)) return
+
+  activeNativeUpdatePromptKey = key
+  nativeUpdatePromptInFlight = (async () => {
+    const dismissed = await options.show()
+    if (dismissed && !options.forced) {
+      dismissedNativeUpdatePrompts.add(key)
+    }
+  })()
+    .catch((error) => {
+      console.warn('[updates] Native update prompt failed:', error)
+    })
+    .finally(() => {
+      nativeUpdatePromptInFlight = null
+      activeNativeUpdatePromptKey = null
+    })
+}
+
+function maybeShowNativeUpdatePrompt(
+  nextState: BrowserShellUpdateState,
+  options: ReleaseKitElectronUpdatePromptOptions = {},
+): void {
+  if (!app.isReady()) return
+
+  const forced = nextState.status === 'forced-update-required' || nextState.forced === true
+  const versionKey = nextState.version ?? nextState.status
+
+  if (nextState.status === 'no-update' && options.manual) {
+    showNativeUpdatePrompt(`no-update:${nextState.currentVersion}:${nextState.channel}`, {
+      allowDismiss: false,
+      show: async () => {
+        const parent = getNativeDialogParent()
+        focusNativeDialogParent(parent)
+        await dialog.showMessageBox(parent, {
+          type: 'info',
+          message: 'Sol is up to date',
+          detail: `You are running version ${nextState.currentVersion} on the ${nextState.channel} channel.`,
+          buttons: ['OK'],
+          defaultId: 0,
+          cancelId: 0,
+          noLink: true,
+        })
+      },
+    })
+    return
+  }
+
+  if (nextState.status === 'error' && (options.manual || forced)) {
+    showNativeUpdatePrompt(`error:${versionKey}:${nextState.error ?? nextState.message ?? 'unknown'}`, {
+      forced,
+      allowDismiss: false,
+      show: async () => {
+        const parent = getNativeDialogParent()
+        focusNativeDialogParent(parent)
+        const result = await dialog.showMessageBox(parent, {
+          type: 'warning',
+          message: 'Unable to check for updates',
+          detail: truncateUpdateDetail(nextState.error || nextState.message || 'Please try again later.'),
+          buttons: nextState.canDownload ? ['Try Again', forced ? 'Quit' : 'Later'] : [forced ? 'Quit' : 'OK'],
+          defaultId: 0,
+          cancelId: nextState.canDownload ? 1 : 0,
+          noLink: true,
+        })
+        if (nextState.canDownload && result.response === 0) {
+          void downloadBrowserShellUpdate()
+          return false
+        }
+        if (forced && (!nextState.canDownload || result.response === 1)) {
+          app.quit()
+          return false
+        }
+        return true
+      },
+    })
+    return
+  }
+
+  if (
+    (nextState.status === 'update-available' || nextState.status === 'forced-update-required')
+    && nextState.canDownload
+  ) {
+    showNativeUpdatePrompt(`available:${versionKey}:${forced ? 'forced' : 'optional'}`, {
+      forced,
+      allowDismiss: !forced,
+      show: async () => {
+        const parent = getNativeDialogParent()
+        focusNativeDialogParent(parent)
+        const result = await dialog.showMessageBox(parent, {
+          type: forced ? 'warning' : 'info',
+          message: forced ? 'Update required' : 'Update available',
+          detail: buildUpdateDialogDetail(nextState),
+          buttons: forced ? ['Update and Restart', 'Quit'] : ['Update and Restart', 'Later'],
+          defaultId: 0,
+          cancelId: 1,
+          noLink: true,
+        })
+        if (result.response === 0) {
+          void downloadBrowserShellUpdate({ installAfterDownload: true })
+          return false
+        }
+        if (forced) {
+          app.quit()
+          return false
+        }
+        return true
+      },
+    })
+    return
+  }
+
+  if ((nextState.status === 'ready-to-install' || nextState.status === 'downloaded') && nextState.canInstall) {
+    showNativeUpdatePrompt(`ready:${versionKey}:${forced ? 'forced' : 'optional'}`, {
+      forced,
+      allowDismiss: !forced,
+      show: async () => {
+        const parent = getNativeDialogParent()
+        focusNativeDialogParent(parent)
+        const result = await dialog.showMessageBox(parent, {
+          type: forced ? 'warning' : 'info',
+          message: forced ? 'Restart required' : 'Update ready to install',
+          detail: nextState.version
+            ? `Version ${nextState.version} has been downloaded. Restart Sol to finish installing it.`
+            : 'The update has been downloaded. Restart Sol to finish installing it.',
+          buttons: forced ? ['Restart Now'] : ['Restart Now', 'Later'],
+          defaultId: 0,
+          cancelId: forced ? 0 : 1,
+          noLink: true,
+        })
+        if (result.response === 0) {
+          installBrowserShellUpdate()
+          return false
+        }
+        return true
+      },
+    })
+  }
+}
+
+function toSolActionResult(result: { ok: boolean; state: ReleaseKitElectronUpdateState; error?: string }): BrowserShellUpdateActionResult {
+  return {
+    ok: result.ok,
+    state: syncControllerState(result.state),
+    error: result.error,
+  }
+}
+
+export async function checkForBrowserShellUpdatesManually(options: {
+  showNativePrompt?: boolean
+} = {}): Promise<BrowserShellUpdateActionResult> {
+  logSolUpdateDebug('[sol updates debug] manual check requested', {
+    options,
+    state,
+  })
+  return toSolActionResult(await releaseKitUpdates.checkManually(options))
+}
+
+export async function setBrowserShellUpdateChannel(
+  channel: DesktopUpdateChannel,
+  options: { showNativePrompt?: boolean } = {},
+): Promise<BrowserShellUpdateActionResult> {
+  logSolUpdateDebug('[sol updates debug] set channel requested', {
+    channel,
+    options,
+    state,
+  })
+  return toSolActionResult(await releaseKitUpdates.setChannel(channel, options))
+}
+
+export async function downloadBrowserShellUpdate(
+  options: { installAfterDownload?: boolean } = { installAfterDownload: true },
+): Promise<BrowserShellUpdateActionResult> {
+  return toSolActionResult(await releaseKitUpdates.download(options))
+}
+
+export function installBrowserShellUpdate(): BrowserShellUpdateActionResult {
+  return toSolActionResult(releaseKitUpdates.install())
+}
+
+export function getBrowserShellUpdateState(): BrowserShellUpdateState {
+  return state
+}
+
+export function getBrowserShellUpdateChannelOptions() {
+  return releaseKitUpdates.getChannelOptions()
+}
+
+export function getBrowserShellUpdateChannelLabel(channel: string): string {
+  if (channel === 'nightly') return 'Early Access'
+  return releaseKitUpdates.getChannelLabel(channel)
+}
+
+export function getBrowserShellDevUpdateButtonOverride(): boolean {
+  return devForceUpdateButtonVisible
+}
+
+export function setBrowserShellDevUpdateButtonOverride(enabled: boolean): BrowserShellUpdateState {
+  devForceUpdateButtonVisible = enabled
+  state = {
+    ...state,
+    dev: {
+      ...state.dev,
+      forceUpdateButtonVisible: enabled,
+    },
+  }
+  broadcastState(state)
+  return state
+}
+
+function registerUpdateIpc(): void {
+  ipcMain.handle(UPDATE_GET_STATE_CHANNEL, () => state)
+  ipcMain.handle(UPDATE_CHECK_CHANNEL, async () => checkForBrowserShellUpdatesManually())
+  ipcMain.handle(UPDATE_DOWNLOAD_CHANNEL, async () => downloadBrowserShellUpdate())
+  ipcMain.handle(UPDATE_INSTALL_CHANNEL, () => installBrowserShellUpdate())
+  ipcMain.handle(UPDATE_SET_CHANNEL_CHANNEL, async (_event, channel: DesktopUpdateChannel) => {
+    return setBrowserShellUpdateChannel(channel)
+  })
+}
+
+export function setupBrowserShellAutoUpdater(): void {
+  if (registered) return
+  registered = true
+  registerUpdateIpc()
+  releaseKitUpdates.start()
+}

@@ -1,0 +1,35 @@
+/**
+ * Streaming token reveal animation.
+ *
+ * The `rehypeStreamingTokens` rehype plugin wraps each whitespace-delimited
+ * word in <span class="streaming-token"> while a message is actively
+ * streaming. The keyframe below fades each newly-mounted span in on first
+ * paint. Once the animation has played, `animation-fill-mode: both` keeps
+ * the final opaque state, so subsequent reflows or theme changes don't
+ * cause re-fade.
+ *
+ * Settled messages (data-streaming="settled" on the markdown wrapper) opt
+ * out of the animation entirely so historical content renders instantly.
+ *
+ * Honors `prefers-reduced-motion` — users who disabled motion get text
+ * appearing immediately at full opacity.
+ */
+
+@keyframes streaming-token-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.streaming-token {
+  animation: streaming-token-in 150ms ease-out both;
+}
+
+[data-streaming="settled"] .streaming-token {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .streaming-token {
+    animation: none;
+  }
+}

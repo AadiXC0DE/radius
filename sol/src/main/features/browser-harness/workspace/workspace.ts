@@ -1,0 +1,327 @@
+import { createHash } from 'node:crypto'
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
+
+import { BROWSER_HARNESS_EXTENSION_ID } from './browser-harness-ids.ts'
+
+const BROWSER_HARNESS_AGENT_PROMPT_PATH = path.join('assets', 'prompts', 'browser-harness-agent-prompt.md')
+
+let browserHarnessAgentPromptCache: string | null = null
+
+export type BrowserHarnessArtifactKind = 'helper' | 'domain' | 'interaction' | 'workflow'
+
+export type BrowserHarnessSaveArtifactInput = {
+  kind?: BrowserHarnessArtifactKind
+  name?: string
+  domain?: string
+  content?: string
+}
+
+export type BrowserHarnessSavedArtifact = {
+  kind: BrowserHarnessArtifactKind
+  path: string
+  attemptsPath?: string
+}
+
+export function getBrowserHarnessWorkspacesRoot(userDataPath: string): string {
+  return path.join(userDataPath, 'extensions', BROWSER_HARNESS_EXTENSION_ID, 'workspaces')
+}
+
+export function getBrowserHarnessWorkspaceKey(
+  context: SolAgentHostBrowserHarnessContext | undefined,
+): string {
+  const identity = context?.identity
+  const stableParts = [
+    identity?.profileId,
+    identity?.projectPath,
+    identity?.workspaceRootPath,
+    identity?.cwdPath,
+    identity?.persistenceRootPath,
+    identity?.browsingSessionId,
+  ].filter((part): part is string => Boolean(part?.trim()))
+
+  const source = stableParts.length > 0
+    ? stableParts.join('\n')
+    : `tab:${identity?.browserTabId ?? 'default'}`
+  return createHash('sha256').update(source).digest('hex').slice(0, 24)
+}
+
+export function getBrowserHarnessWorkspaceRoot(
+  userDataPath: string,
+  context: SolAgentHostBrowserHarnessContext | undefined,
+): string {
+  return path.join(getBrowserHarnessWorkspacesRoot(userDataPath), getBrowserHarnessWorkspaceKey(context))
+}
+
+export function sanitizeHarnessPathSegment(raw: string, fallback: string): string {
+  const trimmed = raw.trim()
+  const safe = trimmed
+    .replace(/[/\\]/g, '-')
+    .replace(/[^a-zA-Z0-9._-]/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 120)
+  return safe || fallback
+}
+
+export function domainFromHarnessContext(
+  context: SolAgentHostBrowserHarnessContext | undefined,
+): string | null {
+  const rawUrl = context?.currentBrowserTab?.url ?? context?.browserUrl
+  if (!rawUrl) return null
+  try {
+    return new URL(rawUrl).hostname
+  } catch {
+    return null
+  }
+}
+
+function ensureExtension(value: string, extension: string): string {
+  return value.endsWith(extension) ? value : `${value}${extension}`
+}
+
+function assertSafeHarnessSegment(value: string | undefined, fieldName: string): void {
+  if (value === undefined) return
+  const trimmed = value.trim()
+  if (
+    trimmed === '.' ||
+    trimmed === '..' ||
+    trimmed.includes('/') ||
+    trimmed.includes('\\')
+  ) {
+    throw new Error(`Refusing browser harness artifact ${fieldName} with path traversal.`)
+  }
+}
+
+function resolveArtifactPath(
+  workspaceRoot: string,
+  input: BrowserHarnessSaveArtifactInput,
+  context: SolAgentHostBrowserHarnessContext | undefined,
+): { kind: BrowserHarnessArtifactKind; filePath: string; attemptsPath?: string } {
+  const kind = input.kind ?? 'domain'
+  if (kind === 'helper') {
+    assertSafeHarnessSegment(input.name, 'name')
+    const name = ensureExtension(
+      sanitizeHarnessPathSegment(input.name ?? 'helper', 'helper'),
+      '.mjs',
+    )
+    return { kind, filePath: path.join(workspaceRoot, 'helpers', name) }
+  }
+
+  if (kind === 'interaction') {
+    assertSafeHarnessSegment(input.name, 'name')
+    const name = ensureExtension(
+      sanitizeHarnessPathSegment(input.name ?? 'interaction', 'interaction'),
+      '.md',
+    )
+    return { kind, filePath: path.join(workspaceRoot, 'interaction-skills', name) }
+  }
+
+  if (kind === 'workflow') {
+    assertSafeHarnessSegment(input.name, 'name')
+    const name = sanitizeHarnessPathSegment(input.name ?? 'browser-workflow', 'browser-workflow')
+    const workflowRoot = path.join(workspaceRoot, 'workflow-skills', name)
+    return {
+      kind,
+      filePath: path.join(workflowRoot, 'SKILL.md'),
+      attemptsPath: path.join(workflowRoot, 'ATTEMPTS.md'),
+    }
+  }
+
+  assertSafeHarnessSegment(input.domain, 'domain')
+  const domain = sanitizeHarnessPathSegment(
+    input.domain ?? domainFromHarnessContext(context) ?? 'current-site',
+    'current-site',
+  )
+  return { kind: 'domain', filePath: path.join(workspaceRoot, 'domain-skills', domain, 'SKILL.md') }
+}
+
+export async function saveBrowserHarnessArtifact(
+  workspaceRoot: string,
+  input: BrowserHarnessSaveArtifactInput,
+  context: SolAgentHostBrowserHarnessContext | undefined,
+): Promise<BrowserHarnessSavedArtifact> {
+  const content = input.content
+  if (typeof content !== 'string' || content.trim().length === 0) {
+    throw new Error('browser_save_skill requires non-empty content.')
+  }
+
+  const { kind, filePath, attemptsPath } = resolveArtifactPath(workspaceRoot, input, context)
+  const relative = path.relative(workspaceRoot, filePath)
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error('Refusing to write browser harness artifact outside the harness workspace.')
+  }
+  if (attemptsPath) {
+    const attemptsRelative = path.relative(workspaceRoot, attemptsPath)
+    if (attemptsRelative.startsWith('..') || path.isAbsolute(attemptsRelative)) {
+      throw new Error('Refusing to write browser harness attempts outside the harness workspace.')
+    }
+  }
+
+  await mkdir(path.dirname(filePath), { recursive: true })
+  await writeFile(filePath, content, 'utf8')
+  if (attemptsPath) {
+    const existingAttempts = await readIfExists(attemptsPath)
+    if (!existingAttempts?.trim()) {
+      await writeFile(attemptsPath, [
+        '# Attempts',
+        '',
+        'Append observations after each workflow run. Include prompt, URL/title, browser tool-call count, JS snippets attempted, screenshots/DOM use, saved helpers, failures, tests, `is this done?`, and the next hypothesis.',
+        '',
+      ].join('\n'), 'utf8')
+    }
+  }
+  return {
+    kind,
+    path: filePath,
+    ...(attemptsPath ? { attemptsPath } : {}),
+  }
+}
+
+async function readIfExists(filePath: string): Promise<string | null> {
+  try {
+    return await readFile(filePath, 'utf8')
+  } catch {
+    return null
+  }
+}
+
+function browserHarnessModuleDir(): string {
+  return path.dirname(fileURLToPath(import.meta.url))
+}
+
+function uniquePaths(paths: string[]): string[] {
+  return Array.from(new Set(paths.map((item) => path.resolve(item))))
+}
+
+function browserHarnessAgentPromptCandidates(): string[] {
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+  const roots = [
+    resourcesPath,
+    process.cwd(),
+    path.join(process.cwd(), 'sol'),
+  ].filter((root): root is string => Boolean(root?.trim()))
+
+  let current = browserHarnessModuleDir()
+  for (let i = 0; i < 8; i += 1) {
+    roots.push(current)
+    roots.push(path.join(current, 'sol'))
+    const parent = path.dirname(current)
+    if (parent === current) break
+    current = parent
+  }
+
+  return uniquePaths(roots.map((root) => path.join(root, BROWSER_HARNESS_AGENT_PROMPT_PATH)))
+}
+
+async function loadBrowserHarnessAgentPrompt(): Promise<string> {
+  if (browserHarnessAgentPromptCache) return browserHarnessAgentPromptCache
+
+  const candidates = browserHarnessAgentPromptCandidates()
+  for (const candidate of candidates) {
+    const content = await readIfExists(candidate)
+    if (content?.trim()) {
+      browserHarnessAgentPromptCache = content.trim()
+      return browserHarnessAgentPromptCache
+    }
+  }
+
+  throw new Error(`Browser harness agent prompt markdown not found. Searched: ${candidates.join(', ')}`)
+}
+
+async function readInteractionSkills(workspaceRoot: string, limit: number): Promise<Array<{ name: string; content: string }>> {
+  const dir = path.join(workspaceRoot, 'interaction-skills')
+  try {
+    const entries = await readdir(dir, { withFileTypes: true })
+    const files = entries
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+      .map((entry) => entry.name)
+      .sort()
+      .slice(0, limit)
+
+    const skills: Array<{ name: string; content: string }> = []
+    for (const file of files) {
+      const content = await readIfExists(path.join(dir, file))
+      if (content?.trim()) skills.push({ name: file, content })
+    }
+    return skills
+  } catch {
+    return []
+  }
+}
+
+async function readWorkflowSkills(workspaceRoot: string, limit: number): Promise<Array<{ name: string; content: string }>> {
+  const dir = path.join(workspaceRoot, 'workflow-skills')
+  try {
+    const entries = await readdir(dir, { withFileTypes: true })
+    const folders = entries
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort()
+      .slice(0, limit)
+
+    const skills: Array<{ name: string; content: string }> = []
+    for (const folder of folders) {
+      const content = await readIfExists(path.join(dir, folder, 'SKILL.md'))
+      if (content?.trim()) skills.push({ name: folder, content })
+    }
+    return skills
+  } catch {
+    return []
+  }
+}
+
+export async function buildBrowserHarnessSkillHint(
+  workspaceRoot: string,
+  context: SolAgentHostBrowserHarnessContext | undefined,
+): Promise<string> {
+  const parts = [await loadBrowserHarnessAgentPrompt()]
+
+  const domain = domainFromHarnessContext(context)
+  if (domain) {
+    const domainSkillPath = path.join(
+      workspaceRoot,
+      'domain-skills',
+      sanitizeHarnessPathSegment(domain, 'current-site'),
+      'SKILL.md',
+    )
+    const domainSkill = await readIfExists(domainSkillPath)
+    if (domainSkill?.trim()) {
+      parts.push('', `## Browser Harness Domain Skill: ${domain}`, domainSkill.trim())
+    }
+  }
+
+  const interactionSkills = await readInteractionSkills(workspaceRoot, 2)
+  for (const skill of interactionSkills) {
+    parts.push('', `## Browser Harness Interaction Skill: ${skill.name}`, skill.content.trim())
+  }
+
+  const workflowSkills = await readWorkflowSkills(workspaceRoot, 2)
+  for (const skill of workflowSkills) {
+    parts.push('', `## Browser Harness Workflow Skill: ${skill.name}`, skill.content.trim())
+  }
+
+  return parts.join('\n')
+}
+
+export async function loadBrowserHarnessHelperModules(workspaceRoot: string): Promise<Record<string, unknown>> {
+  const helpersDir = path.join(workspaceRoot, 'helpers')
+  try {
+    const entries = await readdir(helpersDir, { withFileTypes: true })
+    const helpers: Record<string, unknown> = {}
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith('.mjs')) continue
+      const filePath = path.join(helpersDir, entry.name)
+      const info = await stat(filePath)
+      const moduleUrl = pathToFileURL(filePath)
+      moduleUrl.searchParams.set('mtime', String(info.mtimeMs))
+      const imported = await import(moduleUrl.href)
+      helpers[path.basename(entry.name, '.mjs')] = imported
+    }
+    return helpers
+  } catch {
+    return {}
+  }
+}

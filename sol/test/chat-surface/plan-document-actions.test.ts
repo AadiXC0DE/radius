@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import test from 'node:test'
+
+const solRoot = resolve(import.meta.dirname, '../..')
+const repoRoot = resolve(solRoot, '..')
+
+function readSource(absolutePath: string): string {
+  return readFileSync(absolutePath, 'utf8')
+}
+
+test('native Codex plan document keeps artifact controls and exposes the reply card separately', () => {
+  const planDocumentSource = readSource(
+    resolve(repoRoot, 'packages/chat-ui/src/tools/PlanDocument/Presentation.tsx'),
+  )
+  const replyCardSource = readSource(
+    resolve(repoRoot, 'packages/chat-ui/src/tools/PlanDocument/ReplyCard.tsx'),
+  )
+
+  assert.match(planDocumentSource, /writeClipboardText/)
+  assert.match(planDocumentSource, /saveTextFile/)
+  assert.match(planDocumentSource, /normalizePlanMarkdown/)
+  assert.match(planDocumentSource, /Decision-Complete Plan/)
+  assert.doesNotMatch(planDocumentSource, /Implement this plan\?/)
+  assert.match(replyCardSource, /data-plan-reply-card/)
+  assert.match(replyCardSource, /Implement this plan\?/)
+  assert.match(replyCardSource, /Yes, implement this plan/)
+  assert.match(replyCardSource, /No, and tell the agent what to do differently/)
+  assert.match(replyCardSource, /Dismiss/)
+  assert.match(replyCardSource, /Submit/)
+  assert.match(replyCardSource, /await onPlanReply\(/)
+  assert.match(replyCardSource, /submitPlanReply\('execute'\)/)
+  assert.match(replyCardSource, /handleGuidanceKeyDown/)
+  assert.match(replyCardSource, /event\.stopPropagation\(\)/)
+  assert.match(replyCardSource, /submitPlanReply\('revise'\)/)
+  assert.match(replyCardSource, /onPlanDismiss/)
+  assert.match(replyCardSource, /planKey/)
+})
+
+test('Sol plan actions replace the composer input and queue the correct mode', () => {
+  const chatSurfaceSource = readSource(
+    resolve(solRoot, 'src/renderer/features/chat/components/chat-surface.tsx'),
+  )
+  const planReplyFlowSource = readSource(
+    resolve(solRoot, 'src/renderer/features/chat/components/use-plan-reply-flow.ts'),
+  )
+
+  assert.match(chatSurfaceSource, /usePlanReplyFlow/)
+  assert.match(chatSurfaceSource, /PlanReplyCard/)
+  assert.match(chatSurfaceSource, /activePlanReply/)
+  assert.match(chatSurfaceSource, /handlePlanDismiss/)
+  assert.match(planReplyFlowSource, /const chatMode: BrowserShellChatMode = reply\.action === 'execute' \? 'agent' : 'plan'/)
+  assert.match(planReplyFlowSource, /Implement the plan\./)
+  assert.doesNotMatch(planReplyFlowSource, /Proceed with the plan\./)
+  assert.doesNotMatch(planReplyFlowSource, /Revise the plan with this feedback:/)
+  assert.match(planReplyFlowSource, /setPendingPlanFollowup\(/)
+  assert.match(planReplyFlowSource, /\(runtimeChatMode \?\? 'agent'\) !== pendingPlanFollowup\.chatMode/)
+  assert.match(planReplyFlowSource, /setPendingSeedForBrowserTab\(\s*pendingPlanFollowup\.browserTabId/s)
+  assert.match(chatSurfaceSource, /inputContent: activePlanReply/s)
+  assert.match(chatSurfaceSource, /planKey=\{activePlanReply\.item\.key\}/)
+  assert.match(chatSurfaceSource, /suppressAgentRunCopyButton=\{Boolean\(activePlanReply\)\}/)
+  assert.match(chatSurfaceSource, /compactInputGap: Boolean\(activePlanReply\)/)
+})
+
+test('Sol derives the latest completed Codex plan from agent runs', () => {
+  const helperSource = readSource(
+    resolve(solRoot, 'src/renderer/features/chat/components/chat-surface.helpers.ts'),
+  )
+  const payloadSource = readSource(
+    resolve(repoRoot, 'packages/chat-ui/src/tools/PlanDocument/payload.ts'),
+  )
+
+  assert.match(helperSource, /findLatestCompletedPlanSurface/)
+  assert.match(helperSource, /extractPlanDocumentPayload/)
+  assert.match(helperSource, /item\.status !== 'completed'/)
+  assert.match(payloadSource, /item\.toolName\?\.toLowerCase\(\) !== 'codexplan'/)
+  assert.match(payloadSource, /planPayload\?\.result\?\.success\?\.markdown/)
+  assert.match(payloadSource, /planPayload\?\.args\?\.markdown/)
+})
+
+test('Sol exposes host clipboard and save-file bridges for plan affordances', () => {
+  const contractsSource = readSource(resolve(solRoot, 'src/shared/chat/contracts.ts'))
+  const preloadSource = readSource(resolve(solRoot, 'src/preload/lib/browser-shell.ts'))
+  const mainSource = readSource(resolve(solRoot, 'src/main/index.ts'))
+  const globalSource = readSource(resolve(solRoot, 'src/renderer/global.d.ts'))
+
+  assert.match(contractsSource, /BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL/)
+  assert.match(contractsSource, /BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL/)
+  assert.match(preloadSource, /writeClipboardText: \(text: string\)/)
+  assert.match(preloadSource, /saveTextFile: \(request: BrowserShellSaveTextFileRequest\)/)
+  assert.match(mainSource, /clipboard\.writeText/)
+  assert.match(mainSource, /dialog\.showSaveDialog/)
+  assert.doesNotMatch(mainSource, /filters:\s*\[/)
+  assert.match(globalSource, /writeClipboardText: \(text: string\) => Promise<boolean>/)
+  assert.match(globalSource, /saveTextFile: \(request: BrowserShellSaveTextFileRequest\)/)
+})

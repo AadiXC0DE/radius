@@ -1,0 +1,183 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
+const repoRoot = resolve(import.meta.dirname, '../..')
+
+function readBrowserShellSource(path: string): string {
+  return readFileSync(resolve(repoRoot, path), 'utf8')
+}
+
+function skipWhenSourceMissing(path: string): string | false {
+  return existsSync(resolve(repoRoot, path))
+    ? false
+    : 'Full Electron/Chromium source checkout is not available in this workspace.'
+}
+
+test('tab runtime keeps webContents tabs in the managed profile partition', () => {
+  const tabsContextSource = readBrowserShellSource('src/renderer/features/tabs/context/tabs-context.tsx')
+  const runtimeSource = readBrowserShellSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const managerSource = readBrowserShellSource('src/renderer/features/tabs/runtime/tab-manager.ts')
+
+  assert.match(tabsContextSource, /partition: currentProfile\?\.partition/)
+  assert.match(runtimeSource, /new TabManager\(\{ defaultUrl: initialUrl, \.\.\.managerConfig \}\)/)
+  assert.match(managerSource, /partition: this\.partition/)
+})
+
+test('browser frame leaves contentview user agent on the app fallback path', () => {
+  const source = readBrowserShellSource('src/renderer/features/shell/components/browser-cell-content.tsx')
+
+  assert.match(source, /const DEFAULT_USER_AGENT = ''/)
+  assert.match(source, /useragent=\{DEFAULT_USER_AGENT \|\| undefined\}/)
+})
+
+test('browser frame enables chrome password manager settings pages for contentview', () => {
+  const source = readBrowserShellSource('src/renderer/features/shell/components/browser-cell-content.tsx')
+
+  assert.match(source, /allowchromehistory="true"/)
+  assert.match(source, /allowchromesettings="true"/)
+})
+
+test('tab runtime creates real native contentview tabs and activates them through the host', () => {
+  const source = readBrowserShellSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const managerSource = readBrowserShellSource('src/renderer/features/tabs/runtime/tab-manager.ts')
+
+  assert.match(source, /const wc = manager\.open\((?:target|loadTarget)\)/)
+  assert.match(managerSource, /getWebContentsNamespace\(\)\.create\(\{/)
+  assert.match(source, /syncTabs\(\)/)
+})
+
+test('browser-shell enables built-in save prompts for handle-backed tabs', () => {
+  const managerSource = readBrowserShellSource('src/renderer/features/tabs/runtime/tab-manager.ts')
+
+  assert.match(managerSource, /passwords\?\.setSavePromptEnabled\?\.\(true\)/)
+})
+
+test('handle-backed webContents attach autofill before password manager', {
+  skip: skipWhenSourceMissing('../src/electron/shell/browser/api/electron_api_web_contents_holder.cc'),
+}, () => {
+  const source = readBrowserShellSource('../src/electron/shell/browser/api/electron_api_web_contents_holder.cc')
+
+  const autofillIndex = source.indexOf('ElectronContentAutofillClient::CreateForWebContents(web_contents_)')
+  const passwordIndex = source.indexOf('ElectronPasswordManagerClient::CreateForWebContents(web_contents_)')
+
+  assert.notEqual(autofillIndex, -1)
+  assert.notEqual(passwordIndex, -1)
+  assert.ok(autofillIndex < passwordIndex)
+})
+
+test('electron profile prefs cover password-save vote upload requirements', {
+  skip: skipWhenSourceMissing('../src/electron/shell/browser/electron_browser_context.cc'),
+}, () => {
+  const source = readBrowserShellSource('../src/electron/shell/browser/electron_browser_context.cc')
+
+  assert.match(source, /components\/autofill\/core\/browser\/crowdsourcing\/randomized_encoder\.h/)
+  assert.match(source, /autofill::RandomizedEncoder::kUrlKeyedAnonymizedDataCollectionEnabled/)
+  assert.match(source, /RegisterBooleanPref\(\s*autofill::RandomizedEncoder::kUrlKeyedAnonymizedDataCollectionEnabled,\s*false\)/)
+})
+
+test('handle-backed webContents attach favicon driver for password-manager icons', {
+  skip: skipWhenSourceMissing('../src/electron/shell/browser/api/electron_api_web_contents_holder.cc'),
+}, () => {
+  const source = readBrowserShellSource('../src/electron/shell/browser/api/electron_api_web_contents_holder.cc')
+
+  assert.match(source, /components\/favicon\/content\/content_favicon_driver\.h/)
+  assert.match(source, /GetFaviconService\(\)/)
+  assert.match(source, /favicon::ContentFaviconDriver::CreateForWebContents\(web_contents_,\s*favicon_service\)/)
+})
+
+test('handle-backed webContents attach favicon helpers before initial navigation', {
+  skip: skipWhenSourceMissing('../src/electron/shell/browser/api/electron_api_web_contents_holder.cc'),
+}, () => {
+  const source = readBrowserShellSource('../src/electron/shell/browser/api/electron_api_web_contents_holder.cc')
+
+  const faviconIndex = source.indexOf('favicon::ContentFaviconDriver::CreateForWebContents(web_contents_')
+  const loadIndex = source.indexOf('web_contents_->GetController().LoadURLWithParams(load_params)')
+
+  assert.notEqual(faviconIndex, -1)
+  assert.notEqual(loadIndex, -1)
+  assert.ok(faviconIndex < loadIndex)
+})
+
+test('handle-backed save prompt uses the current page favicon', {
+  skip: skipWhenSourceMissing('../src/electron/shell/browser/api/electron_api_web_contents_holder.cc'),
+}, () => {
+  const holderSource = readBrowserShellSource('../src/electron/shell/browser/api/electron_api_web_contents_holder.cc')
+  const promptSource = readBrowserShellSource('../src/electron/shell/browser/ui/views/password_save_prompt_view.cc')
+
+  assert.match(holderSource, /ContentFaviconDriver::FromWebContents\(web_contents_\)/)
+  assert.match(holderSource, /favicon_driver->FaviconIsValid\(\)/)
+  assert.match(holderSource, /favicon = favicon_driver->GetFavicon\(\)/)
+  assert.match(promptSource, /GURL url\(origin\)/)
+  assert.match(promptSource, /url\.is_valid\(\) && url\.has_host\(\) \? url\.host\(\) : origin/)
+})
+
+test('handle-backed autofill popup anchors through the bound viewport', {
+  skip: skipWhenSourceMissing('../src/electron/shell/browser/electron_content_autofill_client.cc'),
+}, () => {
+  const source = readBrowserShellSource('../src/electron/shell/browser/electron_content_autofill_client.cc')
+
+  assert.match(source, /WebContentsHolder::FromWebContents\(wc\)/)
+  assert.match(source, /holder->bound_viewport\(\)/)
+  assert.match(source, /viewport->embedder_web_contents\(\)/)
+  assert.match(source, /GetEmbedderWebContentsForAutofillPopup\(wc\)/)
+})
+
+test('native autofill handoff is browser-owned and opaque', {
+  skip: skipWhenSourceMissing('../src/electron/shell/browser/electron_content_autofill_client.cc'),
+}, () => {
+  const clientHeader = readBrowserShellSource('../src/electron/shell/browser/electron_content_autofill_client.h')
+  const clientSource = readBrowserShellSource('../src/electron/shell/browser/electron_content_autofill_client.cc')
+  const webContentsSource = readBrowserShellSource('../src/electron/shell/browser/api/electron_api_web_contents.cc')
+
+  assert.match(clientHeader, /GetAutofillHandoffState\(\) const/)
+  assert.match(clientHeader, /AcceptAutofillSuggestionForHandoff/)
+  assert.match(clientHeader, /FillBestMatchingPasswordForHandoff/)
+  assert.match(clientSource, /base::UnguessableToken::Create\(\)\.ToString\(\)/)
+  assert.match(clientSource, /current_handoff_suggestion_id_to_index_/)
+  assert.match(clientSource, /delegate->DidAcceptSuggestion\(suggestion, metadata\)/)
+  assert.match(clientSource, /autofill::SuggestionType::kGeneratePasswordEntry[\s\S]*entry\.Set\("label", base::Value\(\)\)/)
+  assert.match(webContentsSource, /SetMethod\("_autofillState", &WebContents::GetAutofillState\)/)
+  assert.match(webContentsSource, /SetMethod\("_autofillAccept", &WebContents::AcceptAutofillSuggestion\)/)
+  assert.match(webContentsSource, /SetMethod\("_passwordsFillBestMatch",/)
+  assert.doesNotMatch(webContentsSource, /SetMethod\("autofillState"/)
+  assert.doesNotMatch(webContentsSource, /SetMethod\("passwordsFillBestMatch"/)
+})
+
+test('password save and observability events route through per-webcontents bridge', {
+  skip: skipWhenSourceMissing('../src/electron/shell/browser/password_manager/electron_password_manager_client.cc'),
+}, () => {
+  const passwordClientSource = readBrowserShellSource('../src/electron/shell/browser/password_manager/electron_password_manager_client.cc')
+  const holderSource = readBrowserShellSource('../src/electron/shell/browser/api/electron_api_web_contents_holder.cc')
+  const viewportSource = readBrowserShellSource('../src/electron/shell/browser/api/electron_api_viewport.cc')
+  const mojomSource = readBrowserShellSource('../src/electron/shell/common/api/electron_api_contents_view.mojom')
+  const webContentsSource = readBrowserShellSource('../src/electron/lib/renderer/web-contents/web-contents.ts')
+
+  assert.match(passwordClientSource, /PerWebContentsClient::FromWebContents\(web_contents\(\)\)/)
+  assert.doesNotMatch(passwordClientSource, /ContentsViewHost::FromWebContents/)
+
+  assert.match(holderSource, /client_->OnPasswordSaveRequest\(wc_id_, std::move\(request\)\)/)
+  assert.match(holderSource, /WebContentsHolder::ShowPasswordSavePrompt/)
+  assert.match(holderSource, /NativeWindowRelay::FromWebContents\(embedder\)/)
+  assert.match(holderSource, /client_->OnCredentialChanged\(wc_id_/)
+  assert.match(holderSource, /client_->OnBiometricFillRequested\(wc_id_/)
+  assert.match(holderSource, /HidePasswordSavePromptViewOnly/)
+  assert.match(holderSource, /RestorePasswordSavePromptIfNeeded/)
+  assert.match(holderSource, /GetPasswordSavePromptAnchorView/)
+  assert.match(viewportSource, /OnViewportVisibilityChanged\(visible\)/)
+
+  assert.match(mojomSource, /OnPasswordSaveRequest\(int32 wc_id, PasswordSaveRequest request\)/)
+  assert.match(mojomSource, /OnPasswordFillChooserShown\(int32 wc_id,/)
+  assert.match(mojomSource, /OnBiometricFillResolved\(int32 wc_id, bool succeeded\)/)
+  assert.match(mojomSource, /PasswordsIsBuiltInSavePromptVisibleForTest\(int32 wc_id\)/)
+  assert.match(mojomSource, /PasswordsAcceptBuiltInSavePromptForTest\(int32 wc_id\)/)
+
+  assert.match(webContentsSource, /onSaveRequest: \(handler: \(e: PasswordSaveRequestEvent\) => void\)/)
+  assert.match(webContentsSource, /passwordsSetSavePromptEnabled/)
+  assert.match(webContentsSource, /isBuiltInSavePromptVisibleForTest/)
+  assert.match(webContentsSource, /acceptBuiltInSavePromptForTest/)
+  assert.match(webContentsSource, /dismissBuiltInSavePromptForTest/)
+  assert.match(webContentsSource, /neverBuiltInSavePromptForTest/)
+  assert.match(webContentsSource, /password-credential-changed/)
+})

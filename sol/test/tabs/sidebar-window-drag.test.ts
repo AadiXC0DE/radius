@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import test from 'node:test'
+
+const repoRoot = resolve(import.meta.dirname, '../..')
+
+function readBrowserShellSource(path: string): string {
+  return readFileSync(resolve(repoRoot, path), 'utf8')
+}
+
+function cssRule(source: string, selector: string): string {
+  const escapedSelector = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return source.match(new RegExp(`(?:^|\\n)${escapedSelector}\\s*\\{[^}]*\\}`, 's'))?.[0] ?? ''
+}
+
+test('tabs sidebar body keeps empty space draggable while rows and controls opt out', () => {
+  const stylesSource = readBrowserShellSource('src/renderer/shared/styles/browser-shell.css')
+  const sidebarRule = cssRule(stylesSource, '.tabs-sidebar')
+  const headerRule = cssRule(stylesSource, '.tabs-sidebar__header')
+  const scrollAreaRule = cssRule(stylesSource, '.tabs-sidebar__scroll-area')
+  const tabRule = cssRule(stylesSource, '.tabs-sidebar__tab')
+  const pinnedTabRule = cssRule(stylesSource, '.tabs-sidebar__pinned-tab')
+  const footerItemRule = cssRule(stylesSource, '.tabs-sidebar__footer-item')
+  const resizeHandleRule = cssRule(stylesSource, '.tabs-sidebar__resize-handle')
+
+  assert.match(sidebarRule, /-webkit-app-region:\s*drag;/)
+  assert.match(headerRule, /-webkit-app-region:\s*drag;/)
+  assert.doesNotMatch(scrollAreaRule, /-webkit-app-region:\s*no-drag;/)
+  assert.match(tabRule, /-webkit-app-region:\s*no-drag;/)
+  assert.match(pinnedTabRule, /-webkit-app-region:\s*no-drag;/)
+  assert.match(footerItemRule, /-webkit-app-region:\s*no-drag;/)
+  assert.match(resizeHandleRule, /-webkit-app-region:\s*no-drag;/)
+})

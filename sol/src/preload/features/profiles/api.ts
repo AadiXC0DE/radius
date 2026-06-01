@@ -1,0 +1,74 @@
+import { ipcRenderer } from 'electron'
+
+import type { BrowserShellProfilesApi } from '@shared/profiles/contracts'
+
+import {
+  PROFILE_CREATE_CHANNEL,
+  PROFILE_CONSUME_IMPORTED_TABS_CHANNEL,
+  PROFILE_CURRENT_CHANNEL,
+  PROFILE_IMPORT_BROWSER_CHANNEL,
+  PROFILE_IMPORT_BROWSER_DISCOVER_CHANNEL,
+  PROFILE_IMPORT_BROWSER_RUN_CHANNEL,
+  PROFILE_IMPORT_CHANNEL,
+  PROFILE_LIST_CHANNEL,
+  PROFILE_OPEN_WINDOW_CHANNEL,
+  PROFILE_PICK_BROWSER_DIRECTORY_CHANNEL,
+  PROFILE_PICK_DIRECTORY_CHANNEL,
+  PROFILE_SET_COLOR_CHANNEL,
+  PROFILE_SHOW_SWITCHER_MENU_CHANNEL,
+  PROFILES_UPDATED_EVENT,
+} from '@shared/profiles/channels'
+
+export const profilesApi: BrowserShellProfilesApi = {
+  listProfiles() {
+    return ipcRenderer.invoke(PROFILE_LIST_CHANNEL)
+  },
+  getCurrentProfile() {
+    return ipcRenderer.invoke(PROFILE_CURRENT_CHANNEL)
+  },
+  createProfile(input) {
+    return ipcRenderer.invoke(PROFILE_CREATE_CHANNEL, input)
+  },
+  discoverBrowserImports() {
+    return ipcRenderer.invoke(PROFILE_IMPORT_BROWSER_DISCOVER_CHANNEL)
+  },
+  importBrowserProfile(input) {
+    return ipcRenderer.invoke(PROFILE_IMPORT_BROWSER_CHANNEL, input)
+  },
+  runBrowserImport(input) {
+    return ipcRenderer.invoke(PROFILE_IMPORT_BROWSER_RUN_CHANNEL, input)
+  },
+  importChromeProfile(input) {
+    return ipcRenderer.invoke(PROFILE_IMPORT_CHANNEL, input)
+  },
+  openProfileWindow(profileId) {
+    return ipcRenderer.invoke(PROFILE_OPEN_WINDOW_CHANNEL, profileId)
+  },
+  switchProfile(profileId) {
+    return ipcRenderer.invoke(PROFILE_OPEN_WINDOW_CHANNEL, profileId)
+  },
+  pickChromeProfileDirectory() {
+    return ipcRenderer.invoke(PROFILE_PICK_DIRECTORY_CHANNEL)
+  },
+  pickBrowserProfileDirectory() {
+    return ipcRenderer.invoke(PROFILE_PICK_BROWSER_DIRECTORY_CHANNEL)
+  },
+  consumePendingImportedTabs(profileId) {
+    return ipcRenderer.invoke(PROFILE_CONSUME_IMPORTED_TABS_CHANNEL, profileId)
+  },
+  setProfileColor(input) {
+    return ipcRenderer.invoke(PROFILE_SET_COLOR_CHANNEL, input)
+  },
+  showProfileSwitcherMenu(screenX, screenY) {
+    return ipcRenderer.invoke(PROFILE_SHOW_SWITCHER_MENU_CHANNEL, { screenX, screenY })
+  },
+  onProfilesUpdated(callback) {
+    const handler = () => {
+      callback()
+    }
+    ipcRenderer.on(PROFILES_UPDATED_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(PROFILES_UPDATED_EVENT, handler)
+    }
+  },
+}

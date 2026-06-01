@@ -1,0 +1,565 @@
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+
+import type {
+  BrowserTabContext,
+  MentionContextDescriptor,
+  ResolvedAttachmentContent,
+} from '@inspector/contracts'
+import type { BrowserShellChatStartRequest } from '@shared/chat/contracts'
+import { stripDataUrlPrefix, type PreparedImageAttachment } from '../../../shared/chat/image-helpers.ts'
+import { getSkill } from '../skills/skills-service.ts'
+import { getTokenizerRegistry } from '../content-fetch/tokenizer.ts'
+import { solMemoryRoot } from '../memory/memory-config.ts'
+import { buildMemoryDeveloperInstructions } from '../memory/memory-prompts.ts'
+
+const MAX_MENTION_LINES = 120
+const MAX_MENTION_CHARS = 8000
+const MAX_TAB_CONTEXT_TOKENS = 4000
+const MAX_TAB_CONTEXT_CHARS_HARD = 64_000
+
+export interface PiPromptTextPart {
+  type: 'text'
+  text: string
+}
+
+export interface PiPromptFilePart {
+  type: 'file'
+  mime: string
+  filename: string
+  url: string
+}
+
+export type PiPromptPart = PiPromptTextPart | PiPromptFilePart
+
+export type { PreparedImageAttachment }
+
+export interface PreparedPiPrompt {
+  currentUserText: string
+  parts: PiPromptPart[]
+  /**
+   * Validated image attachments for the current user turn, in the order the
+   * renderer supplied them. Mirrors the file parts present in `parts` so
+   * the Pi harness can build its per-protocol image payload.
+   */
+  images: PreparedImageAttachment[]
+  system: string
+  ignoredImageAttachmentCount: number
+}
+
+function textFromParts(parts: unknown): string {
+  if (!Array.isArray(parts)) return ''
+  return parts
+    .filter(
+      (part): part is { type: 'text'; text: string } =>
+        Boolean(part) &&
+        typeof part === 'object' &&
+        (part as { type?: unknown }).type === 'text' &&
+        typeof (part as { text?: unknown }).text === 'string',
+    )
+    .map((part) => part.text)
+    .join('\n')
+}
+
+export function extractCurrentUserText(request: BrowserShellChatStartRequest): string {
+  const messages = request.request.messages ?? []
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]
+    if (message.role !== 'user') continue
+    const text = textFromParts(message.parts).trim()
+    if (text) return text
+  }
+  return ''
+}
+
+function extractSystemText(request: BrowserShellChatStartRequest): string {
+  const messages = request.request.messages ?? []
+  return messages
+    .filter((message) => message.role === 'system')
+    .map((message) => textFromParts(message.parts).trim())
+    .filter(Boolean)
+    .join('\n\n')
+}
+
+function currentTurnImages(request: BrowserShellChatStartRequest): {
+  images: PreparedImageAttachment[]
+  parts: PiPromptFilePart[]
+  ignoredCount: number
+} {
+  const attachments = Array.isArray(request.request.imageAttachments)
+    ? request.request.imageAttachments
+    : []
+  const images: PreparedImageAttachment[] = []
+  const parts: PiPromptFilePart[] = []
+  let ignoredCount = 0
+
+  for (const attachment of attachments) {
+    const dataUrl = typeof attachment.dataUrl === 'string' ? attachment.dataUrl : ''
+    const mimeType = typeof attachment.mimeType === 'string' ? attachment.mimeType : ''
+    const originalName = typeof attachment.originalName === 'string'
+      ? attachment.originalName.trim()
+      : ''
+
+    if (!dataUrl.startsWith('data:image/') || !mimeType.startsWith('image/')) {
+      ignoredCount += 1
+      continue
+    }
+
+    const base64Data = stripDataUrlPrefix(dataUrl)
+    if (!base64Data) {
+      ignoredCount += 1
+      continue
+    }
+
+    const fileName = originalName || 'image'
+    images.push({ mimeType, fileName, dataUrl, base64Data })
+    parts.push({
+      type: 'file',
+      mime: mimeType,
+      filename: fileName,
+      url: dataUrl,
+    })
+  }
+
+  return { images, parts, ignoredCount }
+}
+
+function normalizeTab(tab: BrowserTabContext | null | undefined): BrowserTabContext | undefined {
+  if (!tab) return undefined
+  const tabId = typeof tab.tabId === 'string' ? tab.tabId.trim() : ''
+  const title = typeof tab.title === 'string' ? tab.title.trim() : ''
+  const url = typeof tab.url === 'string' ? tab.url.trim() : ''
+  if (!tabId || !url) return undefined
+  return { tabId, title: title || url, url }
+}
+
+function dedupeTabs(tabs: BrowserTabContext[], currentTab?: BrowserTabContext): BrowserTabContext[] {
+  const seen = new Set<string>()
+  const result: BrowserTabContext[] = []
+
+  if (currentTab) {
+    seen.add(currentTab.tabId)
+    result.push(currentTab)
+  }
+
+  for (const rawTab of tabs) {
+    const tab = normalizeTab(rawTab)
+    if (!tab || seen.has(tab.tabId)) continue
+    seen.add(tab.tabId)
+    result.push(tab)
+  }
+
+  return result
+}
+
+function formatTabLine(tab: BrowserTabContext): string {
+  return `- ${tab.title} (${tab.url}) [tabId: ${tab.tabId}]`
+}
+
+function buildBrowserContext(request: BrowserShellChatStartRequest): string | undefined {
+  const chatRequest = request.request
+  const currentTab = normalizeTab(chatRequest.currentBrowserTab ?? request.context.currentBrowserTab)
+    ?? (chatRequest.browserUrl ?? request.context.browserUrl
+      ? {
+          tabId: 'current-tab',
+          title: 'Active browser tab',
+          url: chatRequest.browserUrl ?? request.context.browserUrl ?? '',
+        }
+      : undefined)
+  const openTabs = chatRequest.openBrowserTabs?.length
+    ? chatRequest.openBrowserTabs
+    : request.context.openBrowserTabs
+  const tabs = dedupeTabs(openTabs ?? [], currentTab)
+  const siblingTabs = currentTab ? tabs.filter((tab) => tab.tabId !== currentTab.tabId) : tabs
+
+  if (!currentTab && siblingTabs.length === 0) return undefined
+
+  const agentExecutionMode =
+    chatRequest.agentExecutionMode ?? request.context.runtime.agentExecutionMode
+  const lines: string[] = [
+    '[Browser Context]',
+    'You are working inside Sol, an AI chat sidebar attached to a live browser window.',
+  ]
+
+  if (agentExecutionMode === 'no-project-browsing') {
+    lines.push('No project is attached. Your working directory is a synthetic browsing workspace for this browser window profile.')
+  } else {
+    lines.push('The user may reference project files and browser tabs from this chat.')
+  }
+
+  if (currentTab) {
+    lines.push('Active tab:')
+    lines.push(formatTabLine(currentTab))
+  }
+
+  if (siblingTabs.length > 0) {
+    lines.push(`Other open tabs in this window (${siblingTabs.length}):`)
+    for (const tab of siblingTabs.slice(0, 12)) {
+      lines.push(formatTabLine(tab))
+    }
+    if (siblingTabs.length > 12) {
+      lines.push(`- ${siblingTabs.length - 12} more open tabs not shown`)
+    }
+  }
+
+  if (agentExecutionMode === 'no-project-browsing') {
+    lines.push('This synthetic workspace is writable scratch space for this chat. You may create or edit files there when the user asks for code.')
+    lines.push('Do not imply those files are part of the user\'s real project unless a project is attached. If code changes need to apply to an existing project, tell the user to attach that project.')
+  } else {
+    lines.push('Browser tabs can be referenced with @ mentions from this chat. Prefer tabs the user explicitly mentions over inferring from the tab list alone.')
+  }
+
+  return lines.join('\n')
+}
+
+function buildDevServerContext(request: BrowserShellChatStartRequest): string | undefined {
+  const { devServerRunning, devServerUrl } = request.request
+  if (!devServerRunning && !devServerUrl) return undefined
+
+  const urlText = devServerUrl ? ` at ${devServerUrl}` : ''
+  const statusText = devServerRunning ? 'is running' : 'may be running'
+  return [
+    '[Dev Server Status]',
+    `A development server ${statusText}${urlText} and is managed by Inspector.`,
+    'Do not start, restart, or build the app unless the user explicitly asks.',
+  ].join('\n')
+}
+
+function clampTabSnippet(
+  markdown: string,
+  modelId: string | undefined,
+): { snippet: string; truncated: boolean; tokenCount: number } {
+  // Hard char ceiling first to avoid pathological inputs (5MB DOM
+  // dumps, etc.) before paying the tokeniser cost.
+  let working = markdown
+  let truncated = false
+  if (working.length > MAX_TAB_CONTEXT_CHARS_HARD) {
+    working = working.slice(0, MAX_TAB_CONTEXT_CHARS_HARD)
+    truncated = true
+  }
+  const tokenizer = getTokenizerRegistry().resolve(modelId)
+  const result = tokenizer.truncate(working, MAX_TAB_CONTEXT_TOKENS)
+  return {
+    snippet: result.text + (result.truncated ? '\n... (truncated)' : ''),
+    truncated: truncated || result.truncated,
+    tokenCount: result.tokenCount,
+  }
+}
+
+function buildBrowserTabsAvailableBlock(
+  request: BrowserShellChatStartRequest,
+): string | undefined {
+  const chatRequest = request.request
+  const openTabs = chatRequest.openBrowserTabs?.length
+    ? chatRequest.openBrowserTabs
+    : request.context.openBrowserTabs
+  if (!openTabs || openTabs.length === 0) return undefined
+  const lines: string[] = ['[Browser Tabs Available]']
+  for (const tab of openTabs.slice(0, 24)) {
+    const normalized = normalizeTab(tab)
+    if (!normalized) continue
+    lines.push(`- ${normalized.title} (${normalized.url}) [tabId: ${normalized.tabId}]`)
+  }
+  if (openTabs.length > 24) {
+    lines.push(`- ${openTabs.length - 24} more open tabs not shown`)
+  }
+  lines.push(
+    'These tabs are open but not yet attached. Reference them with @ mentions to pull in their contents.',
+  )
+  return lines.length > 1 ? lines.join('\n') : undefined
+}
+
+function formatResolvedTabAttachment(
+  attachment: ResolvedAttachmentContent,
+  index: number,
+  modelId: string | undefined,
+): string {
+  const lines: string[] = []
+  const title = attachment.title?.trim() || attachment.canonicalUrl
+  const errorSuffix = attachment.error ? ` [extraction failed: ${attachment.error.code}]` : ''
+  lines.push(`${index}. ${title} — ${attachment.canonicalUrl}${errorSuffix}`)
+  if (attachment.error) {
+    lines.push(attachment.error.message)
+    return lines.join('\n')
+  }
+  const { snippet, truncated, tokenCount } = clampTabSnippet(attachment.contentMarkdown.trim(), modelId)
+  if (!snippet) {
+    lines.push('(No extractable content)')
+    return lines.join('\n')
+  }
+  lines.push('```markdown')
+  lines.push(snippet)
+  lines.push('```')
+  if (truncated) lines.push(`(snippet truncated to ${tokenCount} tokens)`)
+  return lines.join('\n')
+}
+
+function buildTabContext(request: BrowserShellChatStartRequest): string | undefined {
+  const resolved = request.request.resolvedTabAttachments ?? []
+  const modelId = request.request.model ?? request.context?.runtime?.model
+  const blocks: string[] = []
+  if (resolved.length > 0) {
+    const formatted = resolved.map((att, i) => formatResolvedTabAttachment(att, i + 1, modelId))
+    blocks.push(['[Tab Context]', ...formatted].join('\n'))
+  }
+  const available = buildBrowserTabsAvailableBlock(request)
+  if (available) blocks.push(available)
+  return blocks.length > 0 ? blocks.join('\n\n') : undefined
+}
+
+function safeBuildTabContext(request: BrowserShellChatStartRequest): string | undefined {
+  try {
+    return buildTabContext(request)
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    return `[Tab Context Failed]\n${message}`
+  }
+}
+
+function buildMonorepoContext(request: BrowserShellChatStartRequest): string | undefined {
+  const subfolder = request.request.monorepoSubfolder?.trim()
+  if (!subfolder) return undefined
+  return [
+    '[Monorepo Context]',
+    `The user opened a parent folder and started the project in the \`${subfolder}\` subfolder.`,
+    'Focus changes on this subfolder unless the user explicitly asks to modify other parts of the parent folder.',
+  ].join('\n')
+}
+
+function normalizeMentionPath(rawPath: string): string {
+  return rawPath.trim().replace(/\\/g, '/')
+}
+
+function isPathInside(parent: string, candidate: string): boolean {
+  const relative = path.relative(parent, candidate)
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))
+}
+
+function resolveSafeMentionPath(cwd: string, mentionPath: string): string | null {
+  const normalized = normalizeMentionPath(mentionPath)
+  if (!normalized) return null
+
+  const resolvedCwd = path.resolve(cwd)
+  const candidate = path.isAbsolute(normalized)
+    ? path.resolve(normalized)
+    : path.resolve(resolvedCwd, normalized.replace(/^\/+/, ''))
+
+  if (!isPathInside(resolvedCwd, candidate)) return null
+  return candidate
+}
+
+function extractSnippet(content: string, descriptor: MentionContextDescriptor): string {
+  const lines = content.split(/\r?\n/)
+  const startLine = typeof descriptor.startLine === 'number' ? descriptor.startLine : undefined
+  const endLine = typeof descriptor.endLine === 'number' ? descriptor.endLine : undefined
+
+  if (startLine && endLine) {
+    const startIndex = Math.max(0, Math.min(lines.length, startLine - 1))
+    const endIndex = Math.max(startIndex, Math.min(lines.length, endLine))
+    return lines.slice(startIndex, endIndex).join('\n')
+  }
+
+  const snippetLines = lines.slice(0, Math.min(lines.length, MAX_MENTION_LINES))
+  let snippet = snippetLines.join('\n')
+  if (lines.length > MAX_MENTION_LINES) {
+    snippet += '\n// ... truncated ...'
+  }
+  return snippet
+}
+
+function clampSnippet(snippet: string): string {
+  if (snippet.length <= MAX_MENTION_CHARS) return snippet
+  return `${snippet.slice(0, MAX_MENTION_CHARS)}\n// ... truncated ...`
+}
+
+function mentionLabel(descriptor: MentionContextDescriptor): string {
+  const label = descriptor.label?.trim()
+  if (label && label !== descriptor.path) return `${label} - ${descriptor.path}`
+  return descriptor.path
+}
+
+async function buildMentionContext(
+  cwd: string,
+  mentionContexts: MentionContextDescriptor[] | undefined,
+): Promise<string | undefined> {
+  if (!mentionContexts?.length) return undefined
+
+  const seen = new Set<string>()
+  const uniqueDescriptors: MentionContextDescriptor[] = []
+  for (const descriptor of mentionContexts) {
+    if (!descriptor?.path?.trim()) continue
+    const key = `${descriptor.path}:${descriptor.startLine ?? ''}:${descriptor.endLine ?? ''}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    uniqueDescriptors.push(descriptor)
+  }
+
+  const entries = await Promise.all(uniqueDescriptors.map(async (descriptor, index) => {
+    const lineRange =
+      typeof descriptor.startLine === 'number' && typeof descriptor.endLine === 'number'
+        ? ` (lines ${descriptor.startLine}-${descriptor.endLine})`
+        : ''
+    const entryLines = [
+      '',
+      `${index + 1}. ${mentionLabel(descriptor)}${lineRange}`,
+    ]
+
+    const safePath = resolveSafeMentionPath(cwd, descriptor.path)
+    if (!safePath) {
+      entryLines.push('Snippet not loaded because the mention path is outside the active workspace.')
+      return entryLines
+    }
+
+    try {
+      const fileContent = await fs.readFile(safePath, 'utf8')
+      const snippet = clampSnippet(extractSnippet(fileContent, descriptor).trimEnd())
+      if (!snippet) {
+        entryLines.push('Snippet not loaded because the file is empty.')
+        return entryLines
+      }
+      entryLines.push('```')
+      entryLines.push(snippet)
+      entryLines.push('```')
+    } catch {
+      entryLines.push('Snippet not loaded because the file could not be read.')
+    }
+    return entryLines
+  }))
+
+  const lines = ['[Mention Context]', ...entries.flat()]
+  return lines.length > 1 ? lines.join('\n') : undefined
+}
+
+/**
+ * `preparePiPrompt` only loads on-disk content for file mentions
+ * — tab/group/all-tabs/web-url chips already flow through the
+ * content-fetch pipeline (resolved server-side and inlined into
+ * `[Tab Context]` upstream of this builder) and skill mentions go to
+ * the system block via `buildSelectedSkillContext`.
+ *
+ * Note this is intentionally narrower than the renderer's
+ * `partitionMentionContexts` predicate: that helper routes `web-url`
+ * into the file bucket, but here we want it excluded so the prompt
+ * builder never tries to read it from disk.
+ */
+function isFileMention(descriptor: MentionContextDescriptor): boolean {
+  if (descriptor.path === 'skill' || descriptor.kind === 'skill') return false
+  if (
+    descriptor.kind === 'browser-tab' ||
+    descriptor.kind === 'tab-group' ||
+    descriptor.kind === 'all-tabs'
+  ) {
+    return false
+  }
+  switch (descriptor.path) {
+    case 'browser-tab':
+    case 'tab-group':
+    case 'all-tabs':
+    case 'web-url':
+      return false
+    default:
+      return true
+  }
+}
+
+function normalizeSelectedSkillId(descriptor: MentionContextDescriptor): string {
+  const candidate = descriptor.commandId || descriptor.id || descriptor.label || ''
+  return candidate.trim().replace(/^\/+/, '')
+}
+
+async function buildSelectedSkillContext(
+  mentionContexts: MentionContextDescriptor[] | undefined,
+): Promise<string | undefined> {
+  const selected = (mentionContexts ?? [])
+    .filter((descriptor) => descriptor.path === 'skill')
+    .map(normalizeSelectedSkillId)
+    .filter(Boolean)
+
+  if (selected.length === 0) return undefined
+
+  const unique = Array.from(new Set(selected))
+  const lines: string[] = ['[Selected Skill Context]']
+
+  for (const skillId of unique) {
+    const result = await getSkill(skillId)
+    lines.push('')
+    lines.push(`## /${skillId}`)
+    if (result.success && result.content) {
+      lines.push(result.content.trimEnd())
+    } else {
+      lines.push(`Skill "${skillId}" could not be loaded or is disabled.`)
+    }
+  }
+
+  return lines.join('\n')
+}
+
+function normalizePiSkillCommandText(text: string): string {
+  const trimmed = text.trim()
+  if (/^\/skill:[^\s]+$/.test(trimmed)) return `${trimmed} `
+  return text
+}
+
+export async function preparePiPrompt(
+  request: BrowserShellChatStartRequest,
+  cwd: string,
+): Promise<PreparedPiPrompt | null> {
+  const currentUserText = extractCurrentUserText(request)
+  if (!currentUserText) return null
+
+  const mentionContexts = request.request.mentionContexts ?? []
+  const fileMentionContexts = mentionContexts.filter(isFileMention)
+  const selectedSkillContext = await buildSelectedSkillContext(mentionContexts)
+  const memoryContext = buildMemoryDeveloperInstructions(solMemoryRoot())
+
+  const contexts = [
+    buildBrowserContext(request),
+    buildDevServerContext(request),
+    buildMonorepoContext(request),
+    safeBuildTabContext(request),
+    await buildMentionContext(cwd, fileMentionContexts),
+  ].filter((part): part is string => Boolean(part?.trim()))
+
+  const promptText = [normalizePiSkillCommandText(currentUserText), ...contexts].join('\n\n')
+  const system = [extractSystemText(request), memoryContext, selectedSkillContext]
+    .filter((part): part is string => Boolean(part?.trim()))
+    .join('\n\n')
+
+  const imageResult = currentTurnImages(request)
+
+  return {
+    currentUserText,
+    parts: [
+      ...imageResult.parts,
+      { type: 'text', text: promptText },
+    ],
+    images: imageResult.images,
+    system,
+    ignoredImageAttachmentCount: imageResult.ignoredCount,
+  }
+}
+
+/**
+ * Provider-neutral alias for the Pi prompt builder. It prepares a single
+ * browser-aware turn for the hosted Pi coding-agent process.
+ */
+export const prepareBrowserShellTurn = preparePiPrompt
+
+export type PreparedBrowserShellTurn = PreparedPiPrompt
+
+/**
+ * Concatenates text-typed prompt parts into the single string the Pi harness
+ * expects as text input. File parts are intentionally skipped; image payloads
+ * travel through the parallel `images` field.
+ */
+export function textPromptFromPreparedParts(
+  parts: ReadonlyArray<{ type: string; text?: string }>,
+): string {
+  return parts
+    .filter(
+      (part): part is { type: 'text'; text: string } =>
+        part.type === 'text' && typeof part.text === 'string',
+    )
+    .map((part) => part.text)
+    .join('\n\n')
+}

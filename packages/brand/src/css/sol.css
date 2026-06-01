@@ -1,0 +1,14 @@
+:root,
+[data-brand="sol"] {
+  --sol-font-sans: system-ui;
+  --sol-browser-brand-accent: var(--sol-color-sky);
+  --sol-browser-brand-accent-soft: var(--sol-accent-soft);
+  --sol-browser-brand-accent-contrast: var(--sol-color-white);
+}
+
+:root.dark,
+.dark [data-brand="sol"] {
+  --sol-browser-brand-accent: color-mix(in srgb, var(--sol-color-sky) 82%, var(--sol-color-white));
+  --sol-browser-brand-accent-soft: rgb(var(--sol-color-sky-rgb) / 0.18);
+  --sol-browser-brand-accent-contrast: var(--sol-color-white);
+}

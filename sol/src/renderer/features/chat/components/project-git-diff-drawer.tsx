@@ -1,0 +1,49 @@
+import * as React from 'react'
+import { AnimatePresence, motion, type Transition } from 'framer-motion'
+
+import { ProjectGitDiffPanel } from '@renderer/features/project-git/components/project-git-diff-panel'
+
+const PROJECT_GIT_DIFF_DRAWER_TRANSITION: Transition = {
+  duration: 0.18,
+  ease: [0.22, 1, 0.36, 1],
+}
+
+interface ProjectGitDiffDrawerProps {
+  open: boolean
+  projectPath: string | null
+  projectLabel?: string | null
+  onClose: () => void
+}
+
+export function ProjectGitDiffDrawer({
+  open,
+  projectPath,
+  projectLabel,
+  onClose,
+}: ProjectGitDiffDrawerProps) {
+  return (
+    <AnimatePresence>
+      {open && projectPath ? (
+        <motion.aside
+          key={projectPath}
+          aria-label="Project diff drawer"
+          className="flex h-full w-full overflow-hidden border-l bg-white dark:bg-neutral-950"
+          style={{
+            borderColor: 'var(--window-c-separator, #e5e5e5)',
+            boxShadow: '-8px 0 24px rgba(15, 23, 42, 0.14)',
+          }}
+          initial={{ x: '100%' }}
+          animate={{ x: 0 }}
+          exit={{ x: '100%' }}
+          transition={PROJECT_GIT_DIFF_DRAWER_TRANSITION}
+        >
+          <ProjectGitDiffPanel
+            projectPath={projectPath}
+            projectLabel={projectLabel}
+            onClose={onClose}
+          />
+        </motion.aside>
+      ) : null}
+    </AnimatePresence>
+  )
+}

@@ -1,0 +1,193 @@
+@import "./fonts.css";
+
+:root,
+[data-brand="sol"] {
+  --sol-color-white: #ffffff;
+  --sol-color-white-rgb: 255 255 255;
+  --sol-color-white-hsl: 0 0% 100%;
+  --sol-color-cream: #fcfcf3;
+  --sol-color-cream-rgb: 252 252 243;
+  --sol-color-cream-hsl: 60 60% 97%;
+  --sol-color-deep-night: #191915;
+  --sol-color-deep-night-rgb: 25 25 21;
+  --sol-color-deep-night-hsl: 60 9% 9%;
+  --sol-color-dirt: #1e1d19;
+  --sol-color-dirt-rgb: 30 29 25;
+  --sol-color-dirt-hsl: 48 9% 11%;
+  --sol-color-charcoal: #22201a;
+  --sol-color-charcoal-rgb: 34 32 26;
+  --sol-color-charcoal-hsl: 45 13% 12%;
+  --sol-color-forest: #5f5b3e;
+  --sol-color-forest-rgb: 95 91 62;
+  --sol-color-forest-hsl: 53 21% 31%;
+  --sol-color-sand: #c0aa88;
+  --sol-color-sand-rgb: 192 170 136;
+  --sol-color-sand-hsl: 36 31% 64%;
+  --sol-color-sky: #456d9a;
+  --sol-color-sky-rgb: 69 109 154;
+  --sol-color-sky-hsl: 212 38% 44%;
+
+  --sol-surface-canvas: var(--sol-color-cream);
+  --sol-surface-paper: var(--sol-color-white);
+  --sol-surface-warm: color-mix(in srgb, var(--sol-color-cream) 86%, var(--sol-color-sand));
+  --sol-surface-earth: var(--sol-color-charcoal);
+  --sol-surface-glass: rgb(var(--sol-color-white-rgb) / 0.68);
+  --sol-surface-glass-strong: rgb(var(--sol-color-white-rgb) / 0.84);
+  --sol-text-primary: var(--sol-color-deep-night);
+  --sol-text-secondary: color-mix(in srgb, var(--sol-color-deep-night) 76%, var(--sol-color-forest));
+  --sol-text-muted: color-mix(in srgb, var(--sol-color-deep-night) 56%, var(--sol-color-cream));
+  --sol-text-inverse: var(--sol-color-white);
+  --sol-border-subtle: color-mix(in srgb, var(--sol-color-deep-night) 10%, transparent);
+  --sol-border-strong: color-mix(in srgb, var(--sol-color-deep-night) 24%, transparent);
+  --sol-accent: var(--sol-color-sky);
+  --sol-accent-hover: color-mix(in srgb, var(--sol-color-sky) 88%, var(--sol-color-deep-night));
+  --sol-accent-soft: color-mix(in srgb, var(--sol-color-sky) 16%, var(--sol-color-cream));
+  --sol-accent-contrast: var(--sol-color-white);
+
+  --sol-radius-xs: 4px;
+  --sol-radius-sm: 6px;
+  --sol-radius-md: 8px;
+  --sol-radius-lg: 12px;
+  --sol-radius-round: 999px;
+
+  --sol-shadow-soft: 0 10px 30px rgb(var(--sol-color-deep-night-rgb) / 0.08);
+  --sol-shadow-glass: 0 18px 50px rgb(var(--sol-color-deep-night-rgb) / 0.12);
+  --sol-blur-glass: 18px;
+
+  --sol-type-h1-size: 5rem;
+  --sol-type-h1-line-height: 1.2;
+  --sol-type-h1-brandbook-letter-spacing: -1px;
+  --sol-type-h1-letter-spacing: 0;
+  --sol-type-h2-size: 3.75rem;
+  --sol-type-h2-line-height: 1.2;
+  --sol-type-h2-brandbook-letter-spacing: -2px;
+  --sol-type-h2-letter-spacing: 0;
+  --sol-type-h3-size: 2.5rem;
+  --sol-type-h3-line-height: 1.4;
+  --sol-type-h3-brandbook-letter-spacing: -2px;
+  --sol-type-h3-letter-spacing: 0;
+  --sol-type-body-size: 1.5rem;
+  --sol-type-body-line-height: 1.4;
+  --sol-type-body-brandbook-letter-spacing: -2px;
+  --sol-type-body-letter-spacing: 0;
+  --sol-type-caption-size: 1.25rem;
+  --sol-type-caption-line-height: 1.4;
+  --sol-type-caption-brandbook-letter-spacing: 4px;
+  --sol-type-caption-letter-spacing: 0;
+
+  --sol-logo-logomark-min-size: 32px;
+  --sol-logo-secondary-min-size: 150px;
+  --sol-logo-wordmark-min-size: 24px;
+}
+
+.sol-type-h1 {
+  color: var(--sol-text-primary);
+  font-family: var(--sol-font-display);
+  font-size: var(--sol-type-h1-size);
+  font-weight: 400;
+  letter-spacing: var(--sol-type-h1-letter-spacing);
+  line-height: var(--sol-type-h1-line-height);
+}
+
+.sol-type-h2 {
+  color: var(--sol-text-primary);
+  font-family: var(--sol-font-sans);
+  font-size: var(--sol-type-h2-size);
+  font-weight: 300;
+  letter-spacing: var(--sol-type-h2-letter-spacing);
+  line-height: var(--sol-type-h2-line-height);
+}
+
+.sol-type-h3 {
+  color: var(--sol-text-primary);
+  font-family: var(--sol-font-sans);
+  font-size: var(--sol-type-h3-size);
+  font-weight: 600;
+  letter-spacing: var(--sol-type-h3-letter-spacing);
+  line-height: var(--sol-type-h3-line-height);
+}
+
+.sol-type-body {
+  color: var(--sol-text-secondary);
+  font-family: var(--sol-font-sans);
+  font-size: var(--sol-type-body-size);
+  font-weight: 400;
+  letter-spacing: var(--sol-type-body-letter-spacing);
+  line-height: var(--sol-type-body-line-height);
+}
+
+.sol-type-caption {
+  color: var(--sol-text-muted);
+  font-family: var(--sol-font-mono);
+  font-size: var(--sol-type-caption-size);
+  font-weight: 400;
+  letter-spacing: var(--sol-type-caption-letter-spacing);
+  line-height: var(--sol-type-caption-line-height);
+  text-transform: uppercase;
+}
+
+.sol-type-h1--brandbook-tracking,
+[data-sol-tracking="brandbook"] .sol-type-h1 {
+  letter-spacing: var(--sol-type-h1-brandbook-letter-spacing);
+}
+
+.sol-type-h2--brandbook-tracking,
+[data-sol-tracking="brandbook"] .sol-type-h2 {
+  letter-spacing: var(--sol-type-h2-brandbook-letter-spacing);
+}
+
+.sol-type-h3--brandbook-tracking,
+[data-sol-tracking="brandbook"] .sol-type-h3 {
+  letter-spacing: var(--sol-type-h3-brandbook-letter-spacing);
+}
+
+.sol-type-body--brandbook-tracking,
+[data-sol-tracking="brandbook"] .sol-type-body {
+  letter-spacing: var(--sol-type-body-brandbook-letter-spacing);
+}
+
+.sol-type-caption--brandbook-tracking,
+[data-sol-tracking="brandbook"] .sol-type-caption {
+  letter-spacing: var(--sol-type-caption-brandbook-letter-spacing);
+}
+
+.sol-surface-cardboard {
+  background:
+    linear-gradient(135deg, rgb(var(--sol-color-sand-rgb) / 0.22), rgb(var(--sol-color-cream-rgb) / 0.78)),
+    repeating-linear-gradient(
+      24deg,
+      rgb(var(--sol-color-deep-night-rgb) / 0.025) 0,
+      rgb(var(--sol-color-deep-night-rgb) / 0.025) 1px,
+      transparent 1px,
+      transparent 7px
+    ),
+    var(--sol-color-cream);
+}
+
+.sol-surface-frosted {
+  background: var(--sol-surface-glass);
+  border: 1px solid rgb(var(--sol-color-white-rgb) / 0.44);
+  box-shadow: var(--sol-shadow-glass);
+  backdrop-filter: blur(var(--sol-blur-glass)) saturate(1.16);
+}
+
+.sol-logo-mask {
+  aspect-ratio: 313 / 292;
+  background: currentColor;
+  display: inline-block;
+  min-width: var(--sol-logo-logomark-min-size);
+  width: 1em;
+  -webkit-mask: url("../assets/logos/logomark.svg") center / contain no-repeat;
+  mask: url("../assets/logos/logomark.svg") center / contain no-repeat;
+}
+
+@media (max-width: 700px) {
+  :root,
+  [data-brand="sol"] {
+    --sol-type-h1-size: 3.5rem;
+    --sol-type-h2-size: 2.75rem;
+    --sol-type-h3-size: 2rem;
+    --sol-type-body-size: 1.125rem;
+    --sol-type-caption-size: 0.875rem;
+  }
+}

@@ -1,0 +1,213 @@
+import type { BrowserShellExtensionNewtabOverrideState } from '@shared/extensions/newtab-overrides'
+
+export type BrowserImportSource = 'arc' | 'dia' | 'chrome' | 'brave' | 'safari' | 'firefox'
+
+export type BrowserImportSurface =
+  | 'tabs'
+  | 'tabGroups'
+  | 'bookmarks'
+  | 'history'
+  | 'cookies'
+  | 'passwords'
+  | 'autofill'
+  | 'preferences'
+  | 'siteStorage'
+  | 'favicons'
+  | 'downloadHistory'
+
+export type BrowserShellProfileImportStores = {
+  tabs?: boolean
+  tabGroups?: boolean
+  history?: boolean
+  cookies?: boolean
+  passwords?: boolean
+  autofill?: boolean
+  bookmarks?: boolean
+  preferences?: boolean
+  siteStorage?: boolean
+  favicons?: boolean
+  downloadHistory?: boolean
+}
+
+export type BrowserImportWarningDetail = {
+  sourceBrowser?: BrowserImportSource
+  sourceProfileName?: string
+  sourceWorkspaceName?: string
+  surface?: BrowserImportSurface
+  count?: number
+  reason: string
+}
+
+export type BrowserShellImportedTabEntry = {
+  url: string
+  title?: string
+  sourceId?: string
+  groupId?: string
+  pinned?: boolean
+}
+
+export type BrowserShellImportedTabGroup = {
+  id: string
+  name: string
+  collapsed: boolean
+  createdAt: number
+  pinned?: boolean
+  tabIndexes: number[]
+}
+
+export type BrowserShellImportedTabsSnapshot = {
+  version: 1
+  tabs: BrowserShellImportedTabEntry[]
+  groups: BrowserShellImportedTabGroup[]
+  activeTabIndex: number | null
+}
+
+export type BrowserShellProfileImportSummary = {
+  success: boolean
+  sourceBrowser?: BrowserImportSource
+  sourceProfileName?: string
+  sourceWorkspaceName?: string
+  sourcePath?: string
+  targetPath?: string
+  importedAtMs?: number
+  imported: string[]
+  warnings: string[]
+  warningDetails?: BrowserImportWarningDetail[]
+  counts?: Partial<Record<BrowserImportSurface, number>>
+  stores?: BrowserShellProfileImportStores
+}
+
+export type BrowserShellProfileRecord = {
+  id: string
+  name: string
+  avatar: string
+  partition: string
+  createdAtMs: number
+  lastOpenedAtMs?: number
+  importedFrom?: string
+  importedFromBrowser?: BrowserImportSource
+  importedFromProfileName?: string
+  importedFromWorkspaceName?: string
+  storagePath?: string
+  allowChromeHistory?: boolean
+  allowChromeSettings?: boolean
+  allowChromeWebUI?: boolean
+  passwordSavePromptsEnabled?: boolean
+  /**
+   * Runtime-only effective New Tab Page override. Sol computes this from
+   * enabled extensions for the active profile and does not persist it.
+   */
+  newtabOverride?: BrowserShellExtensionNewtabOverrideState
+  extensionAccess?: BrowserShellProfileExtensionAccessPolicy
+  offTheRecord?: boolean
+  importSummary?: BrowserShellProfileImportSummary
+  pendingImportedTabsSnapshot?: BrowserShellImportedTabsSnapshot
+  /**
+   * Identifier from `PROFILE_COLOR_PALETTE` that tints the browser chrome and
+   * the dot shown for the profile in the macOS settings panel. Optional for
+   * backwards compatibility with profiles persisted before the field existed.
+   */
+  color?: string
+}
+
+export type BrowserShellProfileExtensionAccessPolicy = {
+  regular: 'enabled' | 'disabled'
+  privateBrowsing: 'enabled' | 'disabled'
+  privateAllowedExtensionIds?: string[]
+}
+
+export type CurrentProfileContext = {
+  profile: BrowserShellProfileRecord | null
+}
+
+export type CreateProfileInput = {
+  name?: string
+  avatar?: string
+  color?: string
+}
+
+export type SetProfileColorInput = {
+  profileId: string
+  color: string
+}
+
+export type ImportChromeProfileInput = {
+  name?: string
+  avatar?: string
+  chromeProfilePath: string
+  importOptions?: BrowserShellProfileImportStores
+}
+
+export type ImportBrowserProfileInput = {
+  name?: string
+  avatar?: string
+  sourceBrowser: BrowserImportSource
+  sourceProfilePath: string
+  sourceUserDataPath?: string
+  sourceProfileName?: string
+  sourceWorkspaceId?: string
+  sourceWorkspaceName?: string
+  importOptions?: BrowserShellProfileImportStores
+  pendingImportedTabsSnapshot?: BrowserShellImportedTabsSnapshot
+}
+
+export type BrowserImportAvailability = {
+  surface: BrowserImportSurface
+  available: boolean
+  requiresUserConsent?: boolean
+  warning?: string
+}
+
+export type DiscoveredBrowserImportProfile = {
+  id: string
+  browser: BrowserImportSource
+  browserName: string
+  profileName: string
+  profileDetail?: string
+  profilePath: string
+  userDataPath?: string
+  workspaceId?: string
+  workspaceName?: string
+  isWorkspaceProfile?: boolean
+  pendingImportedTabsSnapshot?: BrowserShellImportedTabsSnapshot
+  supportedSurfaces: BrowserImportSurface[]
+  availability: BrowserImportAvailability[]
+  warnings: string[]
+}
+
+export type DiscoverBrowserImportsResult = {
+  profiles: DiscoveredBrowserImportProfile[]
+  warnings: string[]
+}
+
+export type BrowserImportRunInput = {
+  profiles: ImportBrowserProfileInput[]
+}
+
+export type BrowserImportProfileResult = {
+  sourceId?: string
+  sourceBrowser: BrowserImportSource
+  sourceProfilePath: string
+  profile: BrowserShellProfileRecord | null
+  summary: BrowserShellProfileImportSummary
+}
+
+export type BrowserImportRunResult = {
+  profiles: BrowserImportProfileResult[]
+  warnings: string[]
+  warningDetails?: BrowserImportWarningDetail[]
+}
+
+export type BrowserImportProgressEvent = {
+  importId: string
+  sourceBrowser: BrowserImportSource
+  sourceProfilePath: string
+  stage: 'profile' | 'cookies' | 'passwords' | 'tabs' | 'complete' | 'warning' | 'error'
+  message: string
+}
+
+export type OpenProfileWindowResult = {
+  windowId: number
+  created: boolean
+  profile: BrowserShellProfileRecord
+}

@@ -1,0 +1,263 @@
+import { app, BrowserWindow, globalShortcut } from 'electron'
+
+import {
+  BROWSER_SHORTCUT_TRIGGER_CHANNEL,
+  getShortcut,
+  isShortcutEnabledOnPlatform,
+  type BrowserShortcutId,
+  type BrowserShortcutTriggerEvent,
+} from '@shared/shortcuts/contracts'
+import { findHostBrowserShellWindow, isBrowserShellWindow } from '@main/lib/browser-shell-windows'
+import {
+  clearShortcutRegistrationStatuses,
+  getEffectiveShortcutEntries,
+  onKeybindingsChanged,
+  setShortcutRegistrationStatus,
+} from '@main/lib/keybindings/keybindings-store'
+
+// Browser-action shortcuts (new tab, reload, navigation, profile
+// switching, ...) that need to fire even when an embedded
+// compositor-native <contentview> has focus. Renderer keydown
+// listeners and `before-input-event` cannot see those keys, so we
+// register every entry from `BROWSER_SHORTCUTS` with `globalShortcut`
+// while a browser-shell window is focused.
+//
+// On fire we branch on the entry's `target`:
+//   - `'renderer'` — send a typed IPC message to the focused host
+//     renderer; the renderer's `<BrowserShortcutsProvider>` looks up
+//     the matching handler in O(1).
+//   - `'main'` — call the registered main-process callback directly.
+//     Used for window-level actions (open Settings, new window, close
+//     window) so we don't pay an IPC roundtrip for things that don't
+//     need the renderer.
+//
+// Mirrors the shape of the existing `Ctrl+Tab` registration in
+// `tab-switcher.ts`. The tab switcher stays separate because it has
+// commit/cancel semantics on Control key-up; everything else is a
+// simple fire-and-forget action and lives in the registry.
+
+export type BrowserShortcutMainHandlers = Partial<
+  Record<BrowserShortcutId, () => void>
+>
+
+export interface ExtensionCommandShortcut {
+  accelerator: string
+  extensionId: string
+  extensionName?: string
+  commandName: string
+  profilePartition?: string
+  tabId?: number
+}
+
+export interface ExtensionCommandShortcutProvider {
+  list: () => ExtensionCommandShortcut[]
+  execute: (shortcut: ExtensionCommandShortcut) => void
+}
+
+let installed = false
+let mainHandlersRef: BrowserShortcutMainHandlers = {}
+let extensionCommandShortcutProvider: ExtensionCommandShortcutProvider | null = null
+let unsubscribeKeybindingsChanged: (() => void) | null = null
+const registeredAccelerators = new Map<string, BrowserShortcutId>()
+const registeredExtensionAccelerators = new Set<string>()
+
+function dispatchShortcut(id: BrowserShortcutId): void {
+  const shortcut = getShortcut(id)
+  if (!shortcut || !isShortcutEnabledOnPlatform(shortcut)) return
+  if (shortcut.target === 'main') {
+    const handler = mainHandlersRef[id]
+    if (handler) {
+      try {
+        handler()
+      } catch (error) {
+        console.error(
+          `[browser-shortcuts] main handler for "${id}" threw`,
+          error,
+        )
+      }
+    }
+    return
+  }
+  // Default: route to the renderer.
+  dispatchBrowserShortcut(shortcut.id)
+}
+
+export function dispatchBrowserShortcut(id: BrowserShortcutId): void {
+  const target = findHostBrowserShellWindow()
+  if (!target) return
+  const payload: BrowserShortcutTriggerEvent = { id }
+  target.webContents.send(BROWSER_SHORTCUT_TRIGGER_CHANNEL, payload)
+}
+
+/**
+ * Run the right action for a shortcut id without going through
+ * `globalShortcut`. Used by the application menu so a menu pick fires
+ * exactly the same code path as the keyboard accelerator.
+ */
+export function runBrowserShortcut(id: BrowserShortcutId): void {
+  dispatchShortcut(id)
+}
+
+function unregisterAll(): void {
+  unsubscribeKeybindingsChanged?.()
+  unsubscribeKeybindingsChanged = null
+  unregisterExtensionCommandShortcuts()
+  for (const accelerator of registeredAccelerators.keys()) {
+    if (globalShortcut.isRegistered(accelerator)) {
+      globalShortcut.unregister(accelerator)
+    }
+  }
+  registeredAccelerators.clear()
+  clearShortcutRegistrationStatuses()
+}
+
+function unregisterExtensionCommandShortcuts(): void {
+  for (const accelerator of registeredExtensionAccelerators) {
+    if (globalShortcut.isRegistered(accelerator)) {
+      globalShortcut.unregister(accelerator)
+    }
+  }
+  registeredExtensionAccelerators.clear()
+}
+
+function updateRegistration(): void {
+  const focused = BrowserWindow.getFocusedWindow()
+  // Gate registration on browser-shell focus so we don't capture
+  // (e.g.) Cmd+T inside another app's window when ours is in the
+  // background.
+  const focusedIsBrowserShell = !!(focused && isBrowserShellWindow(focused.id))
+
+  const effectiveEntries = getEffectiveShortcutEntries()
+  const desired = new Map<string, BrowserShortcutId>()
+  for (const entry of effectiveEntries) {
+    if (!entry.accelerator) {
+      setShortcutRegistrationStatus(entry.id, { registered: false })
+      continue
+    }
+    if (entry.register === 'never-global' || entry.conflictPolicy !== 'sol-first') {
+      setShortcutRegistrationStatus(entry.id, { registered: false })
+      continue
+    }
+    desired.set(entry.accelerator, entry.id)
+  }
+
+  for (const [accelerator, id] of [...registeredAccelerators.entries()]) {
+    if (!focusedIsBrowserShell || desired.get(accelerator) !== id) {
+      if (globalShortcut.isRegistered(accelerator)) {
+        globalShortcut.unregister(accelerator)
+      }
+      registeredAccelerators.delete(accelerator)
+      setShortcutRegistrationStatus(id, { registered: false })
+    }
+  }
+
+  unregisterExtensionCommandShortcuts()
+
+  if (!focusedIsBrowserShell) return
+
+  for (const [accelerator, id] of desired.entries()) {
+    if (registeredAccelerators.get(accelerator) === id) {
+      setShortcutRegistrationStatus(id, { registered: true })
+      continue
+    }
+    if (globalShortcut.isRegistered(accelerator)) {
+      setShortcutRegistrationStatus(id, {
+        registered: false,
+        unavailable: true,
+        error: 'Shortcut is already registered by another app or system service.',
+      })
+      continue
+    }
+    try {
+      const registered = globalShortcut.register(accelerator, () =>
+        dispatchShortcut(id),
+      )
+      if (registered) {
+        registeredAccelerators.set(accelerator, id)
+        setShortcutRegistrationStatus(id, { registered: true })
+      } else {
+        setShortcutRegistrationStatus(id, {
+          registered: false,
+          unavailable: true,
+          error: 'Electron could not register this shortcut.',
+        })
+      }
+    } catch (error) {
+      setShortcutRegistrationStatus(id, {
+        registered: false,
+        unavailable: true,
+        error: error instanceof Error ? error.message : String(error),
+      })
+      console.error(
+        `[browser-shortcuts] failed to register accelerator "${accelerator}" for "${id}"`,
+        error,
+      )
+    }
+  }
+
+  if (!extensionCommandShortcutProvider) return
+
+  for (const shortcut of extensionCommandShortcutProvider.list()) {
+    if (!shortcut.accelerator || globalShortcut.isRegistered(shortcut.accelerator)) {
+      continue
+    }
+    try {
+      const registered = globalShortcut.register(shortcut.accelerator, () => {
+        extensionCommandShortcutProvider?.execute(shortcut)
+      })
+      if (registered) {
+        registeredExtensionAccelerators.add(shortcut.accelerator)
+      }
+    } catch (error) {
+      console.error(
+        `[browser-shortcuts] failed to register extension accelerator "${shortcut.accelerator}" for "${shortcut.extensionId}:${shortcut.commandName}"`,
+        error,
+      )
+    }
+  }
+}
+
+export function refreshBrowserShortcuts(): void {
+  updateRegistration()
+}
+
+export interface RegisterBrowserShortcutsOptions {
+  /**
+   * Handlers for every shortcut whose `target` is `'main'`. Missing
+   * entries are no-ops (the shortcut is still registered with
+   * `globalShortcut`, but pressing it does nothing — useful while a
+   * feature is being wired up).
+   */
+  mainHandlers: BrowserShortcutMainHandlers
+}
+
+export function registerBrowserShortcuts(
+  options: RegisterBrowserShortcutsOptions,
+): void {
+  mainHandlersRef = options.mainHandlers
+  if (installed) {
+    updateRegistration()
+    return
+  }
+  installed = true
+
+  app.on('browser-window-focus', updateRegistration)
+  app.on('browser-window-blur', updateRegistration)
+  app.on('will-quit', unregisterAll)
+  unsubscribeKeybindingsChanged = onKeybindingsChanged(updateRegistration)
+
+  // Run once in case a window is already focused (e.g. tests /
+  // auto-launch).
+  updateRegistration()
+}
+
+export function configureExtensionCommandShortcuts(
+  provider: ExtensionCommandShortcutProvider | null,
+): void {
+  extensionCommandShortcutProvider = provider
+  updateRegistration()
+}
+
+export function refreshBrowserShortcutRegistration(): void {
+  updateRegistration()
+}

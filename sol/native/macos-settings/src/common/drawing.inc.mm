@@ -1,0 +1,188 @@
+static void AdjustTrailingReturnGlyphForButton(NSButton* button, CGFloat baselineOffset) {
+  NSString* title = button.title ?: @"";
+  NSRange glyphRange = [title rangeOfString:@"↩" options:NSBackwardsSearch];
+  if (glyphRange.location == NSNotFound) {
+    return;
+  }
+
+  NSString* buttonTitle = [title stringByReplacingCharactersInRange:glyphRange withString:@""];
+  NSMutableAttributedString* attributedTitle = [[NSMutableAttributedString alloc] initWithString:buttonTitle
+                                                                                      attributes:@{
+                                                                                        NSFontAttributeName : button.font ?: [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold],
+                                                                                        NSForegroundColorAttributeName : button.contentTintColor ?: NSColor.whiteColor,
+                                                                                      }];
+  button.attributedTitle = attributedTitle;
+
+  NSImage* arrowImage = SettingsAssetImage(@"settings/buttons/return-arrow.svg");
+  if (!arrowImage) return;
+
+  [arrowImage setTemplate:YES];
+  arrowImage.size = NSMakeSize(15.0, 15.0);
+  button.image = arrowImage;
+  button.imagePosition = NSImageRight;
+  button.imageScaling = NSImageScaleProportionallyDown;
+  if ([button respondsToSelector:@selector(setImageHugsTitle:)]) {
+    button.imageHugsTitle = YES;
+  }
+  if (button.contentTintColor) {
+    [button.image setTemplate:YES];
+  }
+  (void)baselineOffset;
+}
+
+static void DrawAspectFillImage(NSImage* image, NSRect destination, CGFloat fraction, NSCompositingOperation operation) {
+  if (!image || image.size.width <= 0 || image.size.height <= 0) return;
+
+  CGFloat sourceAspect = image.size.width / image.size.height;
+  CGFloat destinationAspect = NSWidth(destination) / NSHeight(destination);
+  NSRect source = NSMakeRect(0, 0, image.size.width, image.size.height);
+
+  if (sourceAspect > destinationAspect) {
+    CGFloat width = image.size.height * destinationAspect;
+    source.origin.x = floor((image.size.width - width) / 2.0);
+    source.size.width = width;
+  } else {
+    CGFloat height = image.size.width / destinationAspect;
+    source.origin.y = floor((image.size.height - height) / 2.0);
+    source.size.height = height;
+  }
+
+  [image drawInRect:destination fromRect:source operation:operation fraction:fraction respectFlipped:NO hints:nil];
+}
+
+static NSRect AspectFillRect(NSSize sourceSize, NSRect destination) {
+  if (sourceSize.width <= 0 || sourceSize.height <= 0 || NSWidth(destination) <= 0 || NSHeight(destination) <= 0) {
+    return NSZeroRect;
+  }
+
+  CGFloat sourceAspect = sourceSize.width / sourceSize.height;
+  CGFloat destinationAspect = NSWidth(destination) / NSHeight(destination);
+  NSSize filledSize = destination.size;
+
+  if (sourceAspect > destinationAspect) {
+    filledSize.width = filledSize.height * sourceAspect;
+  } else {
+    filledSize.height = filledSize.width / sourceAspect;
+  }
+
+  return NSMakeRect(
+    floor(NSMinX(destination) + (NSWidth(destination) - filledSize.width) / 2.0),
+    floor(NSMinY(destination) + (NSHeight(destination) - filledSize.height) / 2.0),
+    ceil(filledSize.width),
+    ceil(filledSize.height));
+}
+
+static NSRect AspectFitRect(NSSize sourceSize, NSRect destination) {
+  if (sourceSize.width <= 0 || sourceSize.height <= 0 || NSWidth(destination) <= 0 || NSHeight(destination) <= 0) {
+    return NSZeroRect;
+  }
+
+  CGFloat sourceAspect = sourceSize.width / sourceSize.height;
+  CGFloat destinationAspect = NSWidth(destination) / NSHeight(destination);
+  NSSize fittedSize = destination.size;
+
+  if (sourceAspect > destinationAspect) {
+    fittedSize.height = fittedSize.width / sourceAspect;
+  } else {
+    fittedSize.width = fittedSize.height * sourceAspect;
+  }
+
+  return NSMakeRect(
+    floor(NSMinX(destination) + (NSWidth(destination) - fittedSize.width) / 2.0),
+    floor(NSMinY(destination) + (NSHeight(destination) - fittedSize.height) / 2.0),
+    floor(fittedSize.width),
+    floor(fittedSize.height));
+}
+
+static CGFloat ImportFlowDotOffset(NSUInteger index) {
+  static const CGFloat offsets[] = {
+    -18.0, 7.0, -4.0, 22.0, -12.0, 15.0, -24.0, 3.0,
+    19.0, -7.0, 11.0, -16.0, 25.0, -2.0, -21.0, 13.0,
+    5.0, -27.0, 17.0, -10.0, 24.0, -5.0, 9.0, -19.0,
+    2.0, 21.0, -14.0, 12.0,
+  };
+  static const NSUInteger offsetCount = sizeof(offsets) / sizeof(offsets[0]);
+  return offsets[index % offsetCount];
+}
+
+static const NSUInteger kImportFlowDotCount = 38;
+static const NSUInteger kImportFlowKeyframeCount = 481;
+static const CGFloat kImportFlowAnimationCycleSpan = 4.0;
+static const CGFloat kImportFlowPhaseStep = 0.034;
+static const CGFloat kImportFlowFrameRate = 30.0;
+static const CGFloat kImportFlowMaximumDotRadius = 4.8;
+static const CGFloat kImportFlowBadgeForegroundOpacity = 0.30;
+
+static CGFloat ImportFlowCycleDuration(void) {
+  return 1.0 / (kImportFlowFrameRate * kImportFlowPhaseStep);
+}
+
+static CGFloat ImportFlowNormalizedPhase(CGFloat phase) {
+  CGFloat normalizedPhase = fmod(phase, 1.0);
+  return normalizedPhase < 0.0 ? normalizedPhase + 1.0 : normalizedPhase;
+}
+
+static CGFloat ImportFlowDotPhaseOffset(NSUInteger index) {
+  CGFloat base = ((CGFloat)index + 0.5) / (CGFloat)kImportFlowDotCount;
+  CGFloat jitter = sin((CGFloat)index * 2.3999632297) * (0.38 / (CGFloat)kImportFlowDotCount);
+  return ImportFlowNormalizedPhase(base + jitter);
+}
+
+static CGFloat ImportFlowDotCycleRate(NSUInteger index) {
+  static const CGFloat rates[] = {0.75, 1.0, 1.25, 1.0};
+  static const NSUInteger rateCount = sizeof(rates) / sizeof(rates[0]);
+  return rates[(index * 7) % rateCount];
+}
+
+static CGFloat ImportFlowDotPhaseWarp(CGFloat keyTime, NSUInteger index) {
+  CGFloat seed = (CGFloat)index * 1.61803398875;
+  CGFloat primaryWave = sin(keyTime * 6.28318530717958647692 + seed) * 0.018;
+  CGFloat secondaryWave = sin(keyTime * 18.84955592153875943076 + seed * 0.37) * 0.007;
+  CGFloat tertiaryWave = sin(keyTime * 43.98229715025710447644 + seed * 0.19) * 0.003;
+  return primaryWave + secondaryWave + tertiaryWave;
+}
+
+static CGFloat ImportFlowDotPulse(CGFloat progress) {
+  CGFloat pulse = 1.0 - fabs(progress - 0.5) * 1.15;
+  return MAX(0.0, MIN(1.0, pulse));
+}
+
+static NSRect ImportFlowBrowserIconSourceRect(void) {
+  return NSMakeRect(150.0, 36.0, 92.0, 86.0);
+}
+
+static NSRect ImportFlowBrowserIconSlotSourceRect(void) {
+  NSRect tileRect = ImportFlowBrowserIconSourceRect();
+  CGFloat iconSize = 60.0;
+  return NSMakeRect(NSMidX(tileRect) - iconSize / 2.0,
+                    NSMidY(tileRect) - iconSize / 2.0,
+                    iconSize,
+                    iconSize);
+}
+
+static CGFloat ImportFlowBrowserIconCornerRadius(void) {
+  return 19.0;
+}
+
+static NSRect ImportFlowFolderBadgeSourceRect(void) {
+  return NSMakeRect(209.0, 285.0, 33.0, 33.0);
+}
+
+static NSRect ImportFlowClockBadgeSourceRect(void) {
+  return NSMakeRect(144.0, 358.0, 35.0, 35.0);
+}
+
+static NSRect ImportFlowSolIconSourceRect(void) {
+  return NSMakeRect(150.0, 423.0, 92.0, 92.0);
+}
+
+static CGFloat ImportFlowSolIconCornerRadius(void) {
+  return 19.0;
+}
+
+static NSPoint ImportFlowLayerSourcePoint(CGFloat progress, NSUInteger index) {
+  CGFloat clampedProgress = MAX(0.0, MIN(1.0, progress));
+  CGFloat verticalJitter = sin((CGFloat)index * 1.71) * 5.0;
+  CGFloat sourceStartY = NSMaxY(ImportFlowBrowserIconSourceRect());
+  return NSMakePoint(196.0 + ImportFlowDotOffset(index), sourceStartY + clampedProgress * 372.0 + verticalJitter);
+}

@@ -1,0 +1,1371 @@
+import type {
+  NativeAutocompletePopupEvent,
+  NativeAutocompletePopupOptions,
+} from '@shared/contracts/native-autocomplete'
+
+declare module '*?worker&url' {
+  const workerUrl: string
+  export default workerUrl
+}
+
+declare module '*.ts?worker&url' {
+  const workerUrl: string
+  export default workerUrl
+}
+
+declare module '*?inline' {
+  const dataUri: string
+  export default dataUri
+}
+
+declare module '*.png?inline' {
+  const dataUri: string
+  export default dataUri
+}
+
+declare module '*.svg' {
+  const assetUrl: string
+  export default assetUrl
+}
+
+declare module '*.css' {}
+
+import type {
+  BeginTearOutPreviewLiftRequest,
+  BeginTearOutPreviewRequest,
+  BeginTearOutPreviewResponse,
+  CancelTearOutPreviewRequest,
+  CommitTearOutPreviewRequest,
+  GetTearOutSplitIntentRequest,
+  PendingTearOutAdoption,
+  PrimeTearOutPreviewRequest,
+  ReturnTearOutToDockedReplicaRequest,
+  TargetTearOutAdoptedRequest,
+  TearOutHapticPattern,
+  TearOutSourceHoverStateEvent,
+  TearOutTargetBarLayoutRequest,
+  TearOutTargetCommitEvent,
+  TearOutTargetHoverEnterEvent,
+  TearOutTargetHoverLeaveEvent,
+  TearOutTargetHoverUpdateEvent,
+  UpdateTearOutPreviewRequest,
+} from '@shared/tabs/tab-tearout'
+import type {
+  DeepPartial,
+  TabTearOutDebugConfig,
+  TabTearOutDebugExportFormat,
+} from '@shared/tabs/tab-tearout-debug'
+import type { ParsedTabTearOutProbeRun } from '@shared/tabs/tab-tearout-probe-parser'
+import type {
+  TabSwitcherEndRequest,
+  TabSwitcherInputEvent,
+  TabSwitcherSetIndexRequest,
+  TabSwitcherStartRequest,
+  TabSwitcherUpdateRequest,
+} from '@shared/tabs/tab-switcher'
+import type {
+  BrowserKeybindingsSnapshot,
+  BrowserShortcutConflictPolicy,
+  BrowserShortcutId,
+  BrowserShortcutTriggerEvent,
+} from '@shared/shortcuts/contracts'
+import type {
+  FindInPageHideRequest,
+  FindInPageNativeEvent,
+  FindInPageShowRequest,
+  FindInPageUpdateRequest,
+} from '@shared/find-in-page/contracts'
+import type {
+  PermissionPopoverDecision,
+  PermissionPopoverRequest,
+} from '@shared/permissions/contracts'
+import type {
+  BrowserShellAuthDialogRequest,
+  BrowserShellAuthDialogResponse,
+} from '@shared/auth/contracts'
+import type {
+  BrowserShellJavaScriptDialogRequest,
+  BrowserShellJavaScriptDialogResponse,
+} from '@shared/dialogs/contracts'
+import type {
+  BrowserShellChooserDialogRequest,
+  BrowserShellChooserDialogResponse,
+} from '@shared/choosers/contracts'
+import type {
+  BrowserShellFileDialogRequest,
+  BrowserShellFileDialogResponse,
+} from '@shared/files/contracts'
+import type {
+  NavigationHistoryMenuShowRequest,
+  NavigationHistoryMenuShowResponse,
+  ExternalProtocolDialogRequest,
+  ExternalProtocolDialogResponse,
+  ProtocolHandlerPickerDialogRequest,
+  ProtocolHandlerPickerDialogResponse,
+  RepostFormDialogRequest,
+  RepostFormDialogResponse,
+} from '@shared/navigation/contracts'
+import type {
+  BrowserShellSecurityInterstitialRequest,
+  BrowserShellSecurityInterstitialResponse,
+} from '@shared/security/contracts'
+import type {
+  TranslationShowOfferRequest,
+  TranslationShowOfferResponse,
+} from '@shared/translation/contracts'
+import type {
+  BookmarkPopoverHideRequest,
+  BookmarkPopoverShowRequest,
+  BookmarkPopoverShowResponse,
+} from '@shared/bookmarks/contracts'
+import type {
+  SiteMenuShowCertificateRequest,
+  SiteMenuShowCertificateResponse,
+  SiteMenuShowRequest,
+  SiteMenuShowResponse,
+} from '@shared/site-menu/contracts'
+import type {
+  TabSearchHoverPreviewEvent,
+  TabSearchPopoverHideRequest,
+  TabSearchPopoverShowRequest,
+  TabSearchPopoverShowResponse,
+} from '@shared/tab-search/contracts'
+import type {
+  SplitWithTabMenuHideRequest,
+  SplitWithTabMenuShowRequest,
+  SplitWithTabMenuShowResponse,
+} from '@shared/split-with-tab/contracts'
+import type {
+  SidebarOverlayIntentEvent,
+  SidebarOverlayShowRequest,
+} from '@shared/sidebar-overlay/contracts'
+import type {
+  OmnibarOverlayHideRequest,
+  OmnibarOverlayInputEvent,
+  OmnibarOverlayShowRequest,
+  OmnibarOverlayShowResponse,
+  OmnibarOverlayUpdateRequest,
+} from '@shared/omnibar-overlay/contracts'
+import type { WindowDragBeginRequest } from '@shared/window/contracts'
+import type {
+  TabHoverCardButtonEvent,
+  TabHoverCardHideRequest,
+  TabHoverCardHoverEvent,
+  TabHoverCardShowRequest,
+  TabHoverCardUpdateRequest,
+} from '@shared/tab-hover-card/contracts'
+import type {
+  NativeTooltipHideRequest,
+  NativeTooltipShowRequest,
+} from '@shared/tooltip/contracts'
+import type {
+  BrowserHarnessCursorAck,
+  BrowserHarnessCursorHideEvent,
+  BrowserHarnessCursorMoveEvent,
+  BrowserHarnessCursorNativeHideRequest,
+  BrowserHarnessCursorNativeMoveRequest,
+} from '@shared/browser-harness/cursor-contracts'
+import type {
+  AgentHarnessCreateSessionRequest,
+  AgentHarnessCreateSessionResponse,
+  AgentHarnessReleaseSessionRequest,
+  AgentHarnessReleaseSessionResponse,
+} from '@shared/browser-harness/agent-harness-contracts'
+import type {
+  AgentTabsCommand,
+  AgentTabsResponse,
+} from '@shared/tabs/agent-tabs'
+import type { BrowserShellProfilesApi } from '@shared/profiles/contracts'
+import type { SettingsWindowShowOptions } from '@shared/settings/contracts'
+import type { OpenUrlInTabRequest } from '@shared/tabs/open-url-in-tab'
+import type {
+  DownloadActionResponse,
+  DownloadTestActionLogEntry,
+  DownloadsBrowserSurface,
+  DownloadsClearResponse,
+  DownloadsListResponse,
+  DownloadsShowNativePopoverResponse,
+  DownloadsShowWarningRequest,
+  DownloadsShowWarningResponse,
+} from '@shared/downloads/contracts'
+import type { DownloadRecord } from '@shared/downloads/types'
+import type {
+  BrowserShellChatAuthFallbackPayload,
+  BrowserShellChatEndPayload,
+  BrowserShellChatPrewarmRequest,
+  BrowserShellChatPrewarmResponse,
+  BrowserShellPermissionReplyPayload,
+  BrowserShellSaveTextFileRequest,
+  BrowserShellSaveTextFileResponse,
+  BrowserShellPickProjectDirectoryResponse,
+  BrowserShellPickFilesResponse,
+  BrowserShellChatTurnCancelRequest,
+  BrowserShellChatTurnContinueRequest,
+  BrowserShellChatTurnContinueResponse,
+  BrowserShellChatTurnEventsPayload,
+  BrowserShellChatTurnHydrateRequest,
+  BrowserShellChatTurnHydrateResponse,
+  BrowserShellChatTurnResumeRequest,
+  BrowserShellChatTurnResumeResponse,
+  BrowserShellChatTurnStartRequest,
+  BrowserShellChatTurnStartResponse,
+  BrowserShellChatTurnSteerRequest,
+  BrowserShellChatTurnSteerResponse,
+} from '@shared/chat/contracts'
+import type {
+  BrowserShellPersistedChatSession,
+  ChatHistoryLoadRequest,
+  ChatHistorySaveRequest,
+} from '@shared/chat/history-contracts'
+import type {
+  GenerateChatTitleRequest,
+  GenerateChatTitleResponse,
+} from '@shared/chat/title-contracts'
+import type {
+  BrowserShellSkillsGetResponse,
+  BrowserShellSkillsLoadResponse,
+} from '@shared/skills/contracts'
+import type { BrowserShellAgentAuthStatuses } from '@shared/agent-auth/contracts'
+import type {
+  ProjectGitBranchDiffEnumerateRequest,
+  ProjectGitBranchDiffEnumerateResponse,
+  ProjectGitBranchDiffPathSummaryRequest,
+  ProjectGitBranchDiffPathSummaryResponse,
+  ProjectGitBranchDiffFileRequest,
+  ProjectGitBranchDiffFileResponse,
+  ProjectGitBranchDiffFilesRequest,
+  ProjectGitBranchDiffFilesResponse,
+  ProjectGitBranchDiffRequest,
+  ProjectGitBranchDiffResponse,
+  ProjectGitChangedEvent,
+  ProjectGitCheckoutBranchRequest,
+  ProjectGitCommitAndCheckoutBranchRequest,
+  ProjectGitOpenFileRequest,
+  ProjectGitOpenFileResponse,
+  ProjectGitStatusRequest,
+  ProjectGitStatusResponse,
+  ProjectGitUnwatchChangesRequest,
+  ProjectGitUnwatchChangesResponse,
+  ProjectGitWatchChangesRequest,
+  ProjectGitWatchChangesResponse,
+} from '@shared/project-git/contracts'
+import type {
+  BrowserShellTerminalApi,
+} from '@shared/terminal/contracts'
+import type {
+  PwaConfirmInstallRequest,
+  PwaConfirmInstallResponse,
+  PwaConfirmOpenAppWindowRequest,
+  PwaConfirmOpenAppWindowResponse,
+  PwaOpenAppWindowRequest,
+  PwaOpenAppWindowResponse,
+  PwaWindowContext,
+} from '@shared/pwa/contracts'
+import type {
+  DevToolsWindowRequest,
+  DevToolsWindowResponse,
+} from '@shared/devtools/contracts'
+import type {
+  BrowserShellExtensionExecuteActionRequest,
+  BrowserShellExtensionExecuteCommandRequest,
+  BrowserShellExtensionLoadRequest,
+  BrowserShellExtensionRemoveRequest,
+  BrowserShellExtensionSetIncognitoAccessRequest,
+  BrowserShellExtensionTabScopedRequest,
+} from '@shared/extensions/contracts'
+import type {
+  BrowserShellExtensionActionsChangedEvent,
+  BrowserShellExtensionActionContextMenuShowRequest,
+  BrowserShellExtensionActionContextMenuShowResponse,
+  BrowserShellExtensionActionExecuteRequest,
+  BrowserShellExtensionActionExecuteResponse,
+  BrowserShellExtensionActionHidePopupRequest,
+  BrowserShellExtensionActionInspectPopupRequest,
+  BrowserShellExtensionActionInspectPopupResponse,
+  BrowserShellExtensionActionListRequest,
+  BrowserShellExtensionActionListResponse,
+  BrowserShellExtensionActionPopupClosedEvent,
+  BrowserShellExtensionActionShowPopupRequest,
+  BrowserShellExtensionActionShowPopupResponse,
+} from '@shared/extensions/action-contracts'
+import type {
+  BrowserShellExtensionBrowserDisplayNameResponse,
+  BrowserShellExtensionInstallConfirmRequest,
+  BrowserShellExtensionInstallConfirmResponse,
+} from '@shared/extensions/install-contracts'
+import type {
+  BrowserShellClosePrivateWindowsResponse,
+  BrowserShellOpenPrivateWindowRequest,
+  BrowserShellOpenPrivateWindowResponse,
+} from '@shared/private-browsing/contracts'
+import type {
+  BrowserShellContentBlockingSetSiteEnabledRequest,
+  BrowserShellContentBlockingSiteRequest,
+  BrowserShellContentBlockingSiteState,
+} from '@shared/content-blocking/contracts'
+import type {
+  NativeBrowserGroupTabsRequest,
+  NativeBrowserMoveGroupRequest,
+  NativeBrowserOpenSavedGroupRequest,
+  NativeBrowserSavedGroupRequest,
+  NativeBrowserSessionWindowRequest,
+  NativeBrowserSetSessionWindowRequest,
+  NativeBrowserTabBooleanMutation,
+  NativeBrowserTabMoveRequest,
+  NativeBrowserTabMutation,
+  NativeBrowserTabNavigateRequest,
+  NativeBrowserTabReloadRequest,
+  NativeBrowserTabsSnapshot,
+  NativeBrowserUngroupTabsRequest,
+  NativeBrowserUpdateGroupRequest,
+} from '@shared/native-browser/contracts'
+import type {
+  BrowserShellPrintTabRequest,
+  BrowserShellPrintTabResponse,
+  BrowserShellPrintTabToPdfRequest,
+  BrowserShellPrintTabToPdfResponse,
+  PrintPreviewCloseSurfaceRequest,
+  PrintPreviewShowSurfaceRequest,
+  PrintPreviewShowSurfaceResponse,
+} from '@shared/print/contracts'
+import type {
+  TabContextMenuShowRequest,
+  TabContextMenuShowResponse,
+} from '@shared/tabs/tab-context-menu'
+import type { BrowserShellTabSessionSnapshot } from '@shared/tabs/tab-session'
+import type {
+  BrowserShellRecentlyClosedEntryRemoveRequest,
+  BrowserShellRecentlyClosedEntryRestoreEvent,
+  BrowserShellRecentlyClosedTabEntry,
+  BrowserShellRecentlyClosedTabGroupEntry,
+  BrowserShellRecentlyClosedTabGroupRecordRequest,
+  BrowserShellRecentlyClosedTabRecordRequest,
+  BrowserShellRecentlyClosedTabsListRequest,
+  BrowserShellRecentlyClosedTabsSnapshot,
+  BrowserShellRecentlyClosedWindowRestoreRequest,
+  BrowserShellRecentlyClosedWindowRestoreResponse,
+} from '@shared/tabs/recently-closed'
+import type {
+  BrowserShellSavedTabGroup,
+  BrowserShellSavedTabGroupOpenRequest,
+  BrowserShellSavedTabGroupOpenResponse,
+  BrowserShellSavedTabGroupRemoveRequest,
+  BrowserShellSavedTabGroupRemoveResponse,
+  BrowserShellSavedTabGroupSaveRequest,
+  BrowserShellSavedTabGroupsListRequest,
+} from '@shared/tabs/saved-tab-groups'
+import type {
+  BrowserShellUpdateActionResult,
+  BrowserShellUpdateState,
+} from '@shared/updates/contracts'
+import type { DesktopUpdateChannel } from '@sandbox-technologies/release-kit/desktop'
+import type * as React from 'react'
+
+export {}
+
+type ContentViewInputMode = 'browse' | 'edit' | 'none'
+
+type ContentViewIntrinsicProps = Omit<
+  React.DetailedHTMLProps<React.HTMLAttributes<ContentViewElement>, ContentViewElement>,
+  'inputMode'
+> & {
+  webContents?: ElectronWebContents
+  src?: string
+  partition?: string
+  preload?: string
+  useragent?: string
+  inputMode?: ContentViewInputMode
+  'webcontents-only'?: string | boolean
+  allowchromewebui?: string | boolean
+  allowchromehistory?: string | boolean
+  allowchromesettings?: string | boolean
+  browserLogo?: string
+  browserName?: string
+}
+
+declare module 'react' {
+  namespace JSX {
+    interface IntrinsicElements {
+      contentview: ContentViewIntrinsicProps
+    }
+  }
+}
+
+declare global {
+  namespace JSX {
+    interface IntrinsicElements {
+      contentview: ContentViewIntrinsicProps
+    }
+  }
+}
+
+declare global {
+  const __SOL_BROWSER_VERSION__: string
+  const __SOL_BROWSER_RELEASE_LANE__: string
+  const __SOL_BROWSER_RELEASE_CHANNEL__: string
+  const __SOL_BROWSER_UPDATE_CHECKS_ENABLED__: boolean
+  const __SOL_BROWSER_SENTRY_DSN__: string
+  const __SOL_BROWSER_SENTRY_ENABLE_DEV__: boolean
+
+  interface ImportMetaEnv {
+    readonly VITE_INSPECTOR_PROJECT_GIT_TRACE?: string
+    readonly VITE_INSPECTOR_PROJECT_GIT_AUTO_RELOAD?: string
+  }
+
+  interface ImportMeta {
+    readonly env: ImportMetaEnv
+  }
+
+  type BrowserShellBenchmarkTabSnapshot = {
+    tabId: number
+    url: string
+    title: string
+    active: boolean
+    loading: boolean
+  }
+
+  type BrowserShellBenchmarkTabLoadResult = {
+    tabId: number
+    status: 'settled' | 'timeout' | 'missing'
+    url: string
+    title: string
+    loading: boolean
+    elapsedMs: number
+  }
+
+  type BrowserShellBenchmarkOpenTabSetRequest = {
+    activeUrl: string
+    backgroundUrls?: string[]
+    timeoutMs?: number
+  }
+
+  type BrowserShellBenchmarkOpenTabSetResponse = {
+    activeTabId: number | null
+    backgroundTabIds: number[]
+    loadResults: BrowserShellBenchmarkTabLoadResult[]
+    snapshot: BrowserShellBenchmarkTabSnapshot[]
+  }
+
+  type BrowserShellBenchmarkSplitLeafSnapshot = {
+    cellId: string
+    tabId: number
+  }
+
+  type BrowserShellBenchmarkSplitResponse = {
+    leaves: BrowserShellBenchmarkSplitLeafSnapshot[]
+    snapshot: BrowserShellBenchmarkTabSnapshot[]
+  }
+
+  type BrowserShellBenchmarkLifecycleSnapshot = {
+    tabId: number
+    url: string
+    title: string
+    active: boolean
+    loading: boolean
+    frozen: boolean
+    discarded: boolean
+    autoDiscardable: boolean
+    boundToViewport: boolean
+    viewportVisible: boolean
+    pageVisible: boolean
+    guestFocused: boolean
+    lifecycleVisibility: string
+    audible: boolean
+    muted: boolean
+    surfaceDiagnostics?: BrowserShellBenchmarkSurfaceDiagnostics | null
+  }
+
+  type BrowserShellBenchmarkFrameSinkDiagnostics = {
+    valid: boolean
+    key: string
+    clientId: number
+    sinkId: number
+  }
+
+  type BrowserShellBenchmarkRenderProcessDiagnostics = {
+    childProcessId: number
+    deprecatedProcessId: number
+    osProcessId: number
+    ready: boolean
+    priority: string
+    priorityValue: number
+    hasPriorityOverride: boolean
+  }
+
+  type BrowserShellBenchmarkSurfaceMediaDiagnostics = {
+    audible: boolean
+    muted: boolean
+    capturingAudio: boolean
+    capturingVideo: boolean
+    capturingTab: boolean
+    capturingWindow: boolean
+    capturingDisplay: boolean
+    beingMirrored: boolean
+    beingCaptured: boolean
+  }
+
+  type BrowserShellBenchmarkSurfaceFrameDiagnostics = {
+    frameSink: BrowserShellBenchmarkFrameSinkDiagnostics
+    frameSinkId: string
+    isMainFrame: boolean
+    isLive: boolean
+    lifecycleState: string
+    url: string
+    frameTreeNodeId: number
+    processId: number
+    deprecatedProcessId: number
+    osProcessId: number
+    processReady: boolean
+    processPriority: string
+    processPriorityValue: number
+    processHasPriorityOverride: boolean
+    routingId: number
+  }
+
+  type BrowserShellBenchmarkSurfaceOwnerDiagnostics = {
+    frameSinkId: string
+    kind: string
+    tabUrl: string
+    tabTitle: string
+    frameUrl: string
+    frameLifecycleState: string
+    lifecycleVisibility: string
+    active: boolean
+    guestFocused: boolean
+    frozen: boolean
+    discarded: boolean
+    boundToViewport: boolean
+    viewportVisible: boolean
+    pageVisible: boolean
+    isMainFrame: boolean
+    isLive: boolean
+    frameTreeNodeId: number
+    processId: number
+    deprecatedProcessId: number
+    osProcessId: number
+    processReady: boolean
+    processPriority: string
+    processPriorityValue: number
+    processHasPriorityOverride: boolean
+    routingId: number
+    sequence: number
+    lastSeenAgeMs: number
+    firstSeenAgeMs: number
+  }
+
+  type BrowserShellBenchmarkSurfaceDiagnostics = {
+    webContentsId: number
+    url: string
+    title: string
+    active: boolean
+    guestFocused: boolean
+    frozen: boolean
+    discarded: boolean
+    boundToViewport: boolean
+    viewportVisible: boolean
+    pageVisible: boolean
+    lifecycleVisibility: string
+    rootFrameSink: BrowserShellBenchmarkFrameSinkDiagnostics
+    rootFrameSinkId: string
+    primaryMainFrameProcess: BrowserShellBenchmarkRenderProcessDiagnostics
+    rendererProcesses: BrowserShellBenchmarkRenderProcessDiagnostics[]
+    media: BrowserShellBenchmarkSurfaceMediaDiagnostics
+    visibleUnfocusedPriorityBudgetState: string
+    visibleUnfocusedPriorityBudgetEnabled: boolean
+    visibleUnfocusedPriorityBudgetProcessCount: number
+    visibleUnfocusedPriorityBudgetScheduleCount: number
+    visibleUnfocusedPriorityBudgetApplyCount: number
+    visibleUnfocusedPriorityBudgetClearCount: number
+    visibleUnfocusedPriorityBudgetBlockedCount: number
+    visibleUnfocusedPriorityBudgetDelayMs: number
+    visibleUnfocusedPriorityBudgetLastAppliedAgeMs: number
+    frames: BrowserShellBenchmarkSurfaceFrameDiagnostics[]
+    recentOwners: BrowserShellBenchmarkSurfaceOwnerDiagnostics[]
+    localSurfaceIdChangeCountSinceBound: number
+    metadataAfterActivationCountSinceBound: number
+    lastBoundToViewportAgeMs: number
+  }
+
+  type BrowserShellBenchmarkFreezeBackgroundResult = {
+    requestedFrozen: boolean
+    activeTabId: number | null
+    total: number
+    changed: number
+    succeeded: number
+    failed: number
+    snapshot: BrowserShellBenchmarkLifecycleSnapshot[]
+  }
+
+  type BrowserShellBenchmarkPageDiagnosticsRequest = {
+    script: string
+    pageVisibleOnly?: boolean
+    limit?: number
+    pageTimeoutMs?: number
+  }
+
+  type BrowserShellBenchmarkPageDiagnosticsResult = {
+    tabId: number
+    url: string
+    title: string
+    active: boolean
+    pageVisible: boolean
+    guestFocused: boolean
+    lifecycleVisibility: string
+    diagnostics: unknown | null
+    error?: string
+  }
+
+  type BrowserShellBenchmarkDiagnosticDetail = Record<string, unknown>
+
+  type BrowserShellBenchmarkDiagnosticEvent = {
+    name: string
+    atMs: number
+    durationMs?: number
+    detail?: BrowserShellBenchmarkDiagnosticDetail
+  }
+
+  type BrowserShellBenchmarkDiagnosticsSnapshot = {
+    events: BrowserShellBenchmarkDiagnosticEvent[]
+  }
+
+  type BrowserShellBenchmarkDiagnosticsStore = {
+    events: BrowserShellBenchmarkDiagnosticEvent[]
+  }
+
+  interface BrowserShellBenchmarkBridge {
+    snapshot: () => BrowserShellBenchmarkTabSnapshot[]
+    openTabSet: (
+      request: BrowserShellBenchmarkOpenTabSetRequest,
+    ) => Promise<BrowserShellBenchmarkOpenTabSetResponse>
+    focusTab: (tabId: number) => Promise<BrowserShellBenchmarkTabSnapshot[]>
+    splitActiveWithTabs: (tabIds: number[]) => Promise<BrowserShellBenchmarkSplitResponse>
+    focusSplitCell: (cellId: string) => Promise<BrowserShellBenchmarkSplitResponse>
+    closeTabs: (tabIds: number[]) => Promise<BrowserShellBenchmarkTabSnapshot[]>
+    lifecycleSnapshot: () => BrowserShellBenchmarkLifecycleSnapshot[]
+    collectPageDiagnostics: (
+      request: BrowserShellBenchmarkPageDiagnosticsRequest,
+    ) => Promise<BrowserShellBenchmarkPageDiagnosticsResult[]>
+    setBackgroundTabsFrozen: (
+      frozen: boolean,
+    ) => Promise<BrowserShellBenchmarkFreezeBackgroundResult>
+    clearDiagnostics: () => void
+    diagnostics: () => BrowserShellBenchmarkDiagnosticsSnapshot
+  }
+
+  interface Window {
+    __browserShellBenchmark?: BrowserShellBenchmarkBridge
+    __browserShellBenchmarkDiagnostics?: BrowserShellBenchmarkDiagnosticsStore
+    __browserShellBenchmarkProfilerEnabled?: boolean
+  }
+
+  // The Electron fork ships richer typings for the <contentview> element in
+  // ../src/electron/npm/contentview-element.d.ts. That tree isn't checked
+  // out in this workspace, so we declare a permissive ambient surface here
+  // covering the methods/events that browser-shell actually consumes.
+  // The same fork also declares `ElectronWebContents`,
+  // `ElectronWebContentsNamespace`, and `window.webContents`. Minimal
+  // fallback interfaces are declared below so files that reference these
+  // names resolve in editor/lint environments without the upstream tree.
+  // When the real `contentview-element.d.ts` is loaded, TypeScript merges
+  // its additional members onto these interfaces.
+  interface ElectronWebContentsFaviconImageResult {
+    faviconUrl: string | null
+    pngData: Uint8Array | null
+  }
+
+  interface ElectronWebContents extends EventTarget {
+    readonly id: number
+    readonly browserTabId?: number
+    readonly browserWindowId?: number
+    readonly openerTabId?: number
+    readonly url: string
+    readonly title: string
+    readonly loading: boolean
+    readonly canGoBack: boolean
+    readonly canGoForward: boolean
+    readonly pinned?: boolean
+    readonly highlighted?: boolean
+    readonly groupId?: number
+    readonly frozen?: boolean
+    readonly discarded?: boolean
+    readonly needsAttention?: boolean
+    readonly autoDiscardable?: boolean
+    readonly audible?: boolean
+    readonly muted?: boolean
+    readonly topEdgeColor?: string | null
+    readonly isDestroyed: boolean
+    getBrowserIdentity?: () => { browserTabId: number; browserWindowId: number }
+    loadURL(url: string): Promise<void> | void
+    executeJavaScript?(code: string): Promise<unknown>
+    reload(options?: { ignoreCache?: boolean }): void
+    stop(): void
+    goBack(): void
+    goForward(): void
+    navigationHistory?: {
+      getActiveIndex(): number
+      getAllEntries(): Array<{
+        index?: number
+        url?: string
+        title?: string
+        faviconUrl?: string
+        transition?: string
+        transitionQualifiers?: string[]
+        active?: boolean
+      }>
+      goToIndex?(index: number): boolean
+    }
+    moveToIndex?(index: number): boolean
+    setPinned?(pinned: boolean): boolean
+    setHighlighted?(highlighted: boolean): boolean
+    setFrozen?(frozen: boolean): boolean
+    discard?(): boolean
+    setNeedsAttention?(needsAttention: boolean): boolean
+    setAutoDiscardable?(autoDiscardable: boolean): boolean
+    setOpener?(opener: ElectronWebContents | number | null): boolean
+    setAudioMuted?(muted: boolean): void
+    destroy(): void
+    observeState(callback: (state: ElectronWebContentsObservedState) => void): () => void
+    getFaviconImage?(size?: number): Promise<ElectronWebContentsFaviconImageResult>
+    getFaviconImageForPageUrl?(
+      pageUrl: string,
+      size?: number,
+    ): Promise<ElectronWebContentsFaviconImageResult>
+    readonly ready?: boolean
+    whenReady?: () => Promise<void>
+    favicons?: ReadonlyArray<string>
+  }
+
+  interface ElectronWebContentsNamespace {
+    create(options: {
+      url?: string
+      partition?: string
+      allowPopups?: boolean
+      allowChromeHistory?: boolean
+      allowChromeSettings?: boolean
+      allowChromeWebUI?: boolean
+      browserName?: string
+      browserLogo?: string
+      preload?: string
+    }): ElectronWebContents
+    fromId?(
+      id: number,
+      options?: { adopt?: boolean; index?: number },
+    ): ElectronWebContents | null
+    getFaviconImageForWebContents?(
+      webContentsId: number,
+      size?: number,
+    ): Promise<ElectronWebContentsFaviconImageResult>
+    getFaviconImageForPageUrlForWebContents?(
+      webContentsId: number,
+      pageUrl: string,
+      size?: number,
+    ): Promise<ElectronWebContentsFaviconImageResult>
+    getAll?(options?: { adopt?: boolean }): ElectronWebContents[]
+    restoreWindowSession?(
+      session: BrowserShellTabSessionSnapshot,
+      options?: {
+        partition?: string
+        allowPopups?: boolean
+        allowChromeHistory?: boolean
+        allowChromeSettings?: boolean
+        allowChromeWebUI?: boolean
+        browserName?: string
+        browserLogo?: string
+        maxTabs?: number
+      },
+    ): {
+      handles: ElectronWebContents[]
+      active: ElectronWebContents | null
+      activeIndex: number
+      groups: Array<{
+        id: number
+        groupId: number
+        windowId: number
+        collapsed: boolean
+        color: string
+        title?: string
+        shared: boolean
+      }>
+      groupIdMap: Record<string, number>
+      errors: string[]
+    }
+    onCurrentWindowChanged?(callback: (webContentsIds: number[]) => void): () => void
+    groupTabs?(tabs: ReadonlyArray<number | ElectronWebContents>, options?: { groupId?: number }): number
+    ungroupTabs?(tabs: ReadonlyArray<number | ElectronWebContents>): boolean
+    getTabGroups?(anchor?: number | ElectronWebContents): Array<{
+      id: number
+      groupId: number
+      windowId: number
+      collapsed: boolean
+      color: string
+      title?: string
+      shared: boolean
+    }>
+    updateTabGroup?(
+      groupId: number,
+      properties: { collapsed?: boolean; color?: string; title?: string },
+      anchor?: number | ElectronWebContents,
+    ): {
+      id: number
+      groupId: number
+      windowId: number
+      collapsed: boolean
+      color: string
+      title?: string
+      shared: boolean
+    }
+    moveTabGroup?(
+      groupId: number,
+      index: number,
+      anchor?: number | ElectronWebContents,
+    ): {
+      id: number
+      groupId: number
+      windowId: number
+      collapsed: boolean
+      color: string
+      title?: string
+      shared: boolean
+    }
+  }
+
+  interface ContentViewElement extends HTMLElement {
+    src?: string
+    partition?: string
+    preload?: string
+    useragent?: string
+    browserLogo?: string
+    browserName?: string
+    devToolsOpened?: boolean
+    readonly webContents?: ElectronWebContents
+    bindWebContents(webContents: ElectronWebContents): Promise<void>
+    unbindWebContents(): Promise<void>
+    send?(channel: string, payload?: unknown): void
+    getBoundWebContentsId?(): number | undefined
+    focusGuest?(): boolean
+    loadURL(url: string): Promise<void>
+    reload(): void
+    reloadIgnoringCache?(): void
+    stop(): void
+    goBack(): void
+    goForward(): void
+    getURL(): string
+    getTitle(): string
+    getWebContentsId(): number
+    openDevTools(options?: { mode?: 'right' | 'bottom' | 'detach' | 'undocked'; activate?: boolean; title?: string }): void
+    closeDevTools(): void
+    send(channel: string, ...args: unknown[]): void
+    sendToInternalPage(channel: string, payload?: unknown): void
+    executeJavaScript<T = unknown>(code: string, userGesture?: boolean): Promise<T>
+    observeState(callback: (state: ElectronWebContentsObservedState) => void): () => void
+    capturePage(rect?: { x: number; y: number; width: number; height: number }): Promise<Uint8Array | null>
+    navigation: { classifyInput(query: string): Promise<unknown> }
+    cookies: { clear(opts: { url: string }): Promise<void> }
+    storage: { clearAll(): Promise<void> }
+    print?: {
+      openPreview(): Promise<boolean>
+    }
+    contentSettings: {
+      get(type: string, url: string): Promise<unknown>
+      set(type: string, pattern: string, value: string): Promise<void>
+    }
+  }
+
+  interface ContentViewInternalPageReadyEvent extends Event {
+    page?: { pattern?: string }
+  }
+
+  type ContentViewState = ElectronWebContentsObservedState
+
+  interface ContentViewDomReadyEvent extends Event {
+    webContentsId?: number
+  }
+
+  interface ContentViewDidNavigateEvent extends Event {
+    url?: string
+    isMainFrame?: boolean
+    webContentsId?: number
+  }
+
+  interface ContentViewInternalPageMessageEvent extends Event {
+    channel: string
+    args: unknown
+  }
+
+  interface Window {
+    webContents?: ElectronWebContentsNamespace
+    __browserShellExtensionActionIconUrls?: Map<string, string>
+    browserShell: {
+      beginTabTearOutPreview: (request: BeginTearOutPreviewRequest) => Promise<BeginTearOutPreviewResponse>
+      beginTabTearOutLift: (request: BeginTearOutPreviewLiftRequest) => Promise<boolean>
+      returnTabTearOutToDockedReplica: (request: ReturnTearOutToDockedReplicaRequest) => Promise<boolean>
+      primeTabTearOutPreview: (request?: PrimeTearOutPreviewRequest) => Promise<void>
+      discardTabTearOutPrime: () => Promise<void>
+      consumePendingTabTearOut: () => Promise<PendingTearOutAdoption | null>
+      hasPendingTabTearOut: () => boolean
+      cancelTabTearOutPreview: (request: CancelTearOutPreviewRequest) => Promise<void>
+      getTabTearOutSplitIntent: (request: GetTearOutSplitIntentRequest) => Promise<'left' | 'right' | null>
+      commitTabTearOut: (request: CommitTearOutPreviewRequest) => Promise<void>
+      markTabTearOutTargetAdopted: (request: TargetTearOutAdoptedRequest) => Promise<void>
+      onTabTearOutPendingAdoption: (callback: (payload: { previewSessionId: string }) => void) => () => void
+      publishTearOutTargetBarLayout: (request: TearOutTargetBarLayoutRequest) => void
+      performTearOutHapticFeedback: (pattern: TearOutHapticPattern) => void
+      onTearOutTargetHoverEnter: (
+        callback: (event: TearOutTargetHoverEnterEvent) => void,
+      ) => () => void
+      onTearOutTargetHoverUpdate: (
+        callback: (event: TearOutTargetHoverUpdateEvent) => void,
+      ) => () => void
+      onTearOutTargetHoverLeave: (
+        callback: (event: TearOutTargetHoverLeaveEvent) => void,
+      ) => () => void
+      onTearOutTargetCommit: (
+        callback: (event: TearOutTargetCommitEvent) => void,
+      ) => () => void
+      onTearOutSourceHoverState: (
+        callback: (event: TearOutSourceHoverStateEvent) => void,
+      ) => () => void
+      updateTabTearOutPreview: (request: UpdateTearOutPreviewRequest) => Promise<void>
+      getTabTearOutDebugConfig: () => Promise<TabTearOutDebugConfig>
+      updateTabTearOutDebugConfig: (
+        patch: DeepPartial<TabTearOutDebugConfig>,
+      ) => Promise<TabTearOutDebugConfig>
+      resetTabTearOutDebugConfig: () => Promise<TabTearOutDebugConfig>
+      getTabTearOutDebugRuns: () => Promise<ParsedTabTearOutProbeRun[]>
+      getTabTearOutDebugExport: (
+        format: TabTearOutDebugExportFormat,
+      ) => Promise<string>
+
+      startTabSwitcher: (request: TabSwitcherStartRequest) => Promise<boolean>
+      updateTabSwitcher: (request: TabSwitcherUpdateRequest) => Promise<boolean>
+      setTabSwitcherIndex: (request: TabSwitcherSetIndexRequest) => Promise<boolean>
+      endTabSwitcher: (request: TabSwitcherEndRequest) => Promise<boolean>
+      resolveTabSwitcherFavicon: (url: string) => Promise<string | null>
+      onTabSwitcherInput: (callback: (event: TabSwitcherInputEvent) => void) => () => void
+
+      onBrowserShortcut: (callback: (event: BrowserShortcutTriggerEvent) => void) => () => void
+      onRestoreRecentlyClosedEntry: (
+        callback: (event: BrowserShellRecentlyClosedEntryRestoreEvent) => void,
+      ) => () => void
+      getKeybindingsSnapshot: () => Promise<BrowserKeybindingsSnapshot>
+      setKeybinding: (commandId: BrowserShortcutId, accelerator: string | null) => Promise<BrowserKeybindingsSnapshot>
+      resetKeybinding: (commandId: BrowserShortcutId) => Promise<BrowserKeybindingsSnapshot>
+      resetAllKeybindings: () => Promise<BrowserKeybindingsSnapshot>
+      setKeybindingConflictPolicy: (
+        commandId: BrowserShortcutId,
+        policy: BrowserShortcutConflictPolicy,
+      ) => Promise<BrowserKeybindingsSnapshot>
+      onKeybindingsUpdated: (callback: (snapshot: BrowserKeybindingsSnapshot) => void) => () => void
+      getContentViewKeybindingsPreloadPath: () => string
+      showFindInPage: (request: FindInPageShowRequest) => Promise<boolean>
+      updateFindInPage: (request: FindInPageUpdateRequest) => Promise<boolean>
+      hideFindInPage: (request: FindInPageHideRequest) => Promise<boolean>
+      onFindInPageEvent: (callback: (event: FindInPageNativeEvent) => void) => () => void
+
+      openSettings: (options?: SettingsWindowShowOptions) => Promise<void>
+      openPwaAppWindow: (request: PwaOpenAppWindowRequest) => Promise<PwaOpenAppWindowResponse>
+      confirmOpenPwaAppWindow: (request: PwaConfirmOpenAppWindowRequest) => Promise<PwaConfirmOpenAppWindowResponse>
+      confirmInstallPwa: (request: PwaConfirmInstallRequest) => Promise<PwaConfirmInstallResponse>
+      confirmInstallExtension: (
+        request: BrowserShellExtensionInstallConfirmRequest,
+      ) => Promise<BrowserShellExtensionInstallConfirmResponse>
+      getExtensionBrowserDisplayName: () => Promise<BrowserShellExtensionBrowserDisplayNameResponse>
+      openPrivateWindow: (
+        request?: BrowserShellOpenPrivateWindowRequest,
+      ) => Promise<BrowserShellOpenPrivateWindowResponse>
+      closePrivateWindows: () => Promise<BrowserShellClosePrivateWindowsResponse>
+      contentBlocking: {
+        getSiteState: (
+          request: BrowserShellContentBlockingSiteRequest,
+        ) => Promise<BrowserShellContentBlockingSiteState>
+        setSiteEnabled: (
+          request: BrowserShellContentBlockingSetSiteEnabledRequest,
+        ) => Promise<BrowserShellContentBlockingSiteState>
+      }
+      getPwaWindowContext: () => Promise<PwaWindowContext>
+      openDevToolsWindow: (request: DevToolsWindowRequest) => Promise<DevToolsWindowResponse>
+      closeDevToolsWindow: (request: DevToolsWindowRequest) => Promise<boolean>
+      getSettingsPreferences: () => Promise<Record<string, unknown>>
+      updateSettingsPreferences: (updates: Record<string, unknown>) => Promise<Record<string, unknown>>
+      setTrafficLightsVisible: (visible: boolean) => Promise<boolean>
+      onSettingsPreferencesUpdated: (callback: (preferences: Record<string, unknown>) => void) => () => void
+      showAuthDialog: (
+        request: BrowserShellAuthDialogRequest,
+      ) => Promise<BrowserShellAuthDialogResponse>
+      showJavaScriptDialog: (
+        request: BrowserShellJavaScriptDialogRequest,
+      ) => Promise<BrowserShellJavaScriptDialogResponse>
+      showChooserDialog: (
+        request: BrowserShellChooserDialogRequest,
+      ) => Promise<BrowserShellChooserDialogResponse>
+      showFileDialog: (
+        request: BrowserShellFileDialogRequest,
+      ) => Promise<BrowserShellFileDialogResponse>
+      showExternalProtocolDialog: (
+        request: ExternalProtocolDialogRequest,
+      ) => Promise<ExternalProtocolDialogResponse>
+      showProtocolHandlerPickerDialog: (
+        request: ProtocolHandlerPickerDialogRequest,
+      ) => Promise<ProtocolHandlerPickerDialogResponse>
+      showRepostFormDialog: (
+        request: RepostFormDialogRequest,
+      ) => Promise<RepostFormDialogResponse>
+      showSecurityInterstitial: (
+        request: BrowserShellSecurityInterstitialRequest,
+      ) => Promise<BrowserShellSecurityInterstitialResponse>
+      showTranslationOffer: (
+        request: TranslationShowOfferRequest,
+      ) => Promise<TranslationShowOfferResponse>
+      nativeBrowser: {
+        getTabsSnapshot: () => Promise<NativeBrowserTabsSnapshot>
+        onTabsChanged: (callback: (snapshot: NativeBrowserTabsSnapshot) => void) => () => void
+        setActive: (request: NativeBrowserTabMutation) => Promise<unknown>
+        setPinned: (request: NativeBrowserTabBooleanMutation) => Promise<unknown>
+        setMuted: (request: NativeBrowserTabBooleanMutation) => Promise<unknown>
+        setHighlighted: (request: NativeBrowserTabBooleanMutation) => Promise<unknown>
+        setFrozen: (request: NativeBrowserTabBooleanMutation) => Promise<unknown>
+        setAutoDiscardable: (request: NativeBrowserTabBooleanMutation) => Promise<unknown>
+        move: (request: NativeBrowserTabMoveRequest) => Promise<unknown>
+        close: (request: NativeBrowserTabMutation) => Promise<boolean>
+        duplicate: (request: NativeBrowserTabMutation) => Promise<unknown>
+        navigate: (request: NativeBrowserTabNavigateRequest) => Promise<unknown>
+        reload: (request: NativeBrowserTabReloadRequest) => Promise<unknown>
+        goBack: (request: NativeBrowserTabMutation) => Promise<unknown>
+        goForward: (request: NativeBrowserTabMutation) => Promise<unknown>
+        stop: (request: NativeBrowserTabMutation) => Promise<unknown>
+        groupTabs: (request: NativeBrowserGroupTabsRequest) => Promise<unknown>
+        ungroupTabs: (request: NativeBrowserUngroupTabsRequest) => Promise<boolean>
+        updateGroup: (request: NativeBrowserUpdateGroupRequest) => Promise<unknown>
+        moveGroup: (request: NativeBrowserMoveGroupRequest) => Promise<unknown>
+        getSession: () => Promise<unknown>
+        getSessionWindow: (request?: NativeBrowserSessionWindowRequest) => Promise<unknown>
+        getSessionWindows: () => Promise<unknown>
+        setSessionWindow: (request: NativeBrowserSetSessionWindowRequest) => Promise<unknown>
+        getRecentlyClosed: () => Promise<unknown>
+        getSavedGroups: () => Promise<unknown[]>
+        saveGroup: (groupId: number) => Promise<unknown>
+        openSavedGroup: (request: NativeBrowserOpenSavedGroupRequest) => Promise<unknown>
+        removeSavedGroup: (request: NativeBrowserSavedGroupRequest) => Promise<boolean>
+      }
+      extensions: {
+        list: () => Promise<unknown[]>
+        load: (request: BrowserShellExtensionLoadRequest) => Promise<unknown>
+        remove: (request: BrowserShellExtensionRemoveRequest) => Promise<boolean>
+        getActions: (request?: BrowserShellExtensionTabScopedRequest) => Promise<unknown[]>
+        executeAction: (request: BrowserShellExtensionExecuteActionRequest) => Promise<unknown>
+        getCommands: (request?: BrowserShellExtensionTabScopedRequest) => Promise<unknown[]>
+        executeCommand: (request: BrowserShellExtensionExecuteCommandRequest) => Promise<unknown>
+        getIncognitoAccess: () => Promise<unknown[]>
+        setIncognitoAccess: (request: BrowserShellExtensionSetIncognitoAccessRequest) => Promise<boolean>
+        onChanged: (callback: (payload: unknown) => void) => () => void
+        onActionUpdated: (callback: (payload: unknown) => void) => () => void
+        onCommandUpdated: (callback: (payload: unknown) => void) => () => void
+        onCommandShortcutSuspensionChanged: (callback: (payload: unknown) => void) => () => void
+      }
+      extensionActions: {
+        list: (
+          request: BrowserShellExtensionActionListRequest,
+        ) => Promise<BrowserShellExtensionActionListResponse>
+        execute: (
+          request: BrowserShellExtensionActionExecuteRequest,
+        ) => Promise<BrowserShellExtensionActionExecuteResponse>
+        showPopup: (
+          request: BrowserShellExtensionActionShowPopupRequest,
+        ) => Promise<BrowserShellExtensionActionShowPopupResponse>
+        hidePopup: (
+          request?: BrowserShellExtensionActionHidePopupRequest,
+        ) => Promise<boolean>
+        inspectPopup: (
+          request?: BrowserShellExtensionActionInspectPopupRequest,
+        ) => Promise<BrowserShellExtensionActionInspectPopupResponse>
+        showContextMenu: (
+          request: BrowserShellExtensionActionContextMenuShowRequest,
+        ) => Promise<BrowserShellExtensionActionContextMenuShowResponse>
+        onChanged: (
+          callback: (event: BrowserShellExtensionActionsChangedEvent) => void,
+        ) => () => void
+        onPopupClosed: (
+          callback: (event: BrowserShellExtensionActionPopupClosedEvent) => void,
+        ) => () => void
+      }
+      print: {
+        tab: (request: BrowserShellPrintTabRequest) => Promise<BrowserShellPrintTabResponse>
+        tabToPdf: (request: BrowserShellPrintTabToPdfRequest) => Promise<BrowserShellPrintTabToPdfResponse>
+      }
+      showPrintPreviewSurface: (
+        request: PrintPreviewShowSurfaceRequest,
+      ) => Promise<PrintPreviewShowSurfaceResponse>
+      closePrintPreviewSurface: (
+        request?: PrintPreviewCloseSurfaceRequest,
+      ) => Promise<boolean>
+      updates: {
+        getState: () => Promise<BrowserShellUpdateState>
+        check: () => Promise<BrowserShellUpdateActionResult>
+        download: () => Promise<BrowserShellUpdateActionResult>
+        install: () => Promise<BrowserShellUpdateActionResult>
+        setChannel: (channel: DesktopUpdateChannel) => Promise<BrowserShellUpdateActionResult>
+        onState: (callback: (state: BrowserShellUpdateState) => void) => () => void
+      }
+
+      showPermissionPopover: (
+        request: PermissionPopoverRequest,
+      ) => Promise<PermissionPopoverDecision>
+      hidePermissionPopover: () => Promise<boolean>
+
+      showBookmarkPopover: (
+        request: BookmarkPopoverShowRequest,
+      ) => Promise<BookmarkPopoverShowResponse>
+      hideBookmarkPopover: (request: BookmarkPopoverHideRequest) => Promise<boolean>
+
+      showSiteMenu: (request: SiteMenuShowRequest) => Promise<SiteMenuShowResponse>
+      showSiteCertificatePanel: (
+        request: SiteMenuShowCertificateRequest,
+      ) => Promise<SiteMenuShowCertificateResponse>
+      showNavigationHistoryMenu: (
+        request: NavigationHistoryMenuShowRequest,
+      ) => Promise<NavigationHistoryMenuShowResponse>
+
+      showTabSearchPopover: (
+        request: TabSearchPopoverShowRequest,
+      ) => Promise<TabSearchPopoverShowResponse>
+      showTabContextMenu: (
+        request: TabContextMenuShowRequest,
+      ) => Promise<TabContextMenuShowResponse>
+      consumeInitialTabSession: () => BrowserShellTabSessionSnapshot | null
+      loadTabSession: () => Promise<BrowserShellTabSessionSnapshot | null>
+      saveTabSession: (snapshot: BrowserShellTabSessionSnapshot) => Promise<boolean>
+      recordRecentlyClosedTab: (
+        request: BrowserShellRecentlyClosedTabRecordRequest,
+      ) => Promise<BrowserShellRecentlyClosedTabEntry | null>
+      recordRecentlyClosedTabGroup: (
+        request: BrowserShellRecentlyClosedTabGroupRecordRequest,
+      ) => Promise<BrowserShellRecentlyClosedTabGroupEntry | null>
+      listRecentlyClosedTabs: (
+        request?: BrowserShellRecentlyClosedTabsListRequest,
+      ) => Promise<BrowserShellRecentlyClosedTabsSnapshot>
+      clearRecentlyClosedTabs: () => Promise<BrowserShellRecentlyClosedTabsSnapshot>
+      removeRecentlyClosedEntry: (
+        request: BrowserShellRecentlyClosedEntryRemoveRequest,
+      ) => Promise<BrowserShellRecentlyClosedTabsSnapshot>
+      restoreRecentlyClosedWindow: (
+        request: BrowserShellRecentlyClosedWindowRestoreRequest,
+      ) => Promise<BrowserShellRecentlyClosedWindowRestoreResponse>
+      listSavedTabGroups: (
+        request?: BrowserShellSavedTabGroupsListRequest,
+      ) => Promise<BrowserShellSavedTabGroup[]>
+      saveTabGroup: (
+        request: BrowserShellSavedTabGroupSaveRequest,
+      ) => Promise<BrowserShellSavedTabGroup | null>
+      openSavedTabGroup: (
+        request: BrowserShellSavedTabGroupOpenRequest,
+      ) => Promise<BrowserShellSavedTabGroupOpenResponse>
+      removeSavedTabGroup: (
+        request: BrowserShellSavedTabGroupRemoveRequest,
+      ) => Promise<BrowserShellSavedTabGroupRemoveResponse>
+      hideTabSearchPopover: (request: TabSearchPopoverHideRequest) => Promise<boolean>
+      showSplitWithTabMenu: (
+        request: SplitWithTabMenuShowRequest,
+      ) => Promise<SplitWithTabMenuShowResponse>
+      hideSplitWithTabMenu: (request: SplitWithTabMenuHideRequest) => Promise<boolean>
+      showSidebarOverlay: (request: SidebarOverlayShowRequest) => Promise<boolean>
+      hideSidebarOverlay: (promptId: string) => Promise<boolean>
+      onSidebarOverlayIntent: (
+        callback: (event: SidebarOverlayIntentEvent) => void,
+      ) => () => void
+      showOmnibarOverlay: (
+        request: OmnibarOverlayShowRequest,
+      ) => Promise<OmnibarOverlayShowResponse>
+      updateOmnibarOverlay: (request: OmnibarOverlayUpdateRequest) => Promise<boolean>
+      hideOmnibarOverlay: (request: OmnibarOverlayHideRequest) => Promise<boolean>
+      onOmnibarOverlayInput: (
+        callback: (event: OmnibarOverlayInputEvent) => void,
+      ) => () => void
+      beginWindowDrag: (request: WindowDragBeginRequest) => Promise<boolean>
+      onTabSearchHoverPreview: (
+        callback: (event: TabSearchHoverPreviewEvent) => void,
+      ) => () => void
+
+      showTabHoverCard: (request: TabHoverCardShowRequest) => Promise<boolean>
+      updateTabHoverCard: (request: TabHoverCardUpdateRequest) => Promise<boolean>
+      hideTabHoverCard: (request: TabHoverCardHideRequest) => Promise<boolean>
+      onTabHoverCardButton: (
+        callback: (event: TabHoverCardButtonEvent) => void,
+      ) => () => void
+      onTabHoverCardHover: (
+        callback: (event: TabHoverCardHoverEvent) => void,
+      ) => () => void
+
+      onOpenUrlInTab: (callback: (request: OpenUrlInTabRequest) => void) => () => void
+      isTestBridgeEnabled: boolean
+
+      downloads: {
+        list: () => Promise<DownloadsListResponse>
+        cancel: (id: string) => Promise<DownloadActionResponse>
+        pause: (id: string) => Promise<DownloadActionResponse>
+        resume: (id: string) => Promise<DownloadActionResponse>
+        showInFolder: (id: string) => Promise<DownloadActionResponse>
+        open: (id: string) => Promise<DownloadActionResponse>
+        remove: (id: string) => Promise<DownloadActionResponse>
+        clear: () => Promise<DownloadsClearResponse>
+        getFileIcon: (id: string) => Promise<string | null>
+        showNativePopover: (
+          anchorX: number,
+          anchorY: number,
+          browserSurface?: DownloadsBrowserSurface,
+        ) => Promise<DownloadsShowNativePopoverResponse>
+        closeNativePopover: () => Promise<DownloadActionResponse>
+        showWarning: (request: DownloadsShowWarningRequest) => Promise<DownloadsShowWarningResponse>
+        isNativeAvailable: () => Promise<boolean>
+        getTestActionLog: () => Promise<DownloadTestActionLogEntry[]>
+        clearTestActionLog: () => Promise<void>
+        onDownloadUpdated: (callback: (download: DownloadRecord) => void) => () => void
+        onNativeCleared: (callback: () => void) => () => void
+        onNativeViewAll: (callback: () => void) => () => void
+        onNativePopoverClosed: (callback: () => void) => () => void
+      }
+
+      tooltip: {
+        show: (request: NativeTooltipShowRequest) => Promise<boolean>
+        hide: (request: NativeTooltipHideRequest) => Promise<boolean>
+      }
+
+      browserHarnessCursor: {
+        onMove: (
+          callback: (event: BrowserHarnessCursorMoveEvent) => void,
+        ) => () => void
+        onHide: (
+          callback: (event: BrowserHarnessCursorHideEvent) => void,
+        ) => () => void
+        ack: (payload: BrowserHarnessCursorAck) => void
+        moveNative: (request: BrowserHarnessCursorNativeMoveRequest) => Promise<boolean>
+        hideNative: (request: BrowserHarnessCursorNativeHideRequest) => Promise<boolean>
+      }
+
+      agentHarness: {
+        createBrowserHarnessSession: (
+          request?: AgentHarnessCreateSessionRequest,
+        ) => Promise<AgentHarnessCreateSessionResponse>
+        releaseBrowserHarnessSession: (
+          request?: AgentHarnessReleaseSessionRequest,
+        ) => Promise<AgentHarnessReleaseSessionResponse>
+      }
+
+      agentTabs: {
+        onCommand: (
+          handler: (command: AgentTabsCommand) => Promise<AgentTabsResponse> | AgentTabsResponse,
+        ) => () => void
+      }
+
+      profiles: BrowserShellProfilesApi
+      isAgentHarnessEnabled: boolean
+      isAuthenticated: () => Promise<boolean>
+      getAgentAuthStatuses: () => Promise<BrowserShellAgentAuthStatuses>
+      onAgentAuthChanged: (
+        callback: (statuses: BrowserShellAgentAuthStatuses) => void,
+      ) => () => void
+      readClipboardText: () => Promise<string>
+      writeClipboardText: (text: string) => Promise<boolean>
+      saveTextFile: (request: BrowserShellSaveTextFileRequest) => Promise<BrowserShellSaveTextFileResponse>
+      loadChatHistory: (request: ChatHistoryLoadRequest) => Promise<BrowserShellPersistedChatSession>
+      saveChatHistory: (request: ChatHistorySaveRequest) => Promise<void>
+      generateChatTitle: (request: GenerateChatTitleRequest) => Promise<GenerateChatTitleResponse>
+
+      chatTurnStart: (request: BrowserShellChatTurnStartRequest) => Promise<BrowserShellChatTurnStartResponse>
+      chatTurnContinue: (request: BrowserShellChatTurnContinueRequest) => Promise<BrowserShellChatTurnContinueResponse>
+      chatTurnResume: (request: BrowserShellChatTurnResumeRequest) => Promise<BrowserShellChatTurnResumeResponse>
+      chatTurnHydrate: (request: BrowserShellChatTurnHydrateRequest) => Promise<BrowserShellChatTurnHydrateResponse>
+      chatTurnCancel: (request: BrowserShellChatTurnCancelRequest) => void
+      chatTurnSteer: (request: BrowserShellChatTurnSteerRequest) => Promise<BrowserShellChatTurnSteerResponse>
+      chatPrewarm: (request: BrowserShellChatPrewarmRequest) => Promise<BrowserShellChatPrewarmResponse>
+      pickAgentProjectDirectory: () => Promise<BrowserShellPickProjectDirectoryResponse>
+      pickAgentFiles: () => Promise<BrowserShellPickFilesResponse>
+      projectGit: {
+        status: (request: ProjectGitStatusRequest) => Promise<ProjectGitStatusResponse>
+        branchDiff: (request: ProjectGitBranchDiffRequest) => Promise<ProjectGitBranchDiffResponse>
+        branchDiffEnumerate: (
+          request: ProjectGitBranchDiffEnumerateRequest,
+        ) => Promise<ProjectGitBranchDiffEnumerateResponse>
+        branchDiffPathSummary: (
+          request: ProjectGitBranchDiffPathSummaryRequest,
+        ) => Promise<ProjectGitBranchDiffPathSummaryResponse>
+        branchDiffFile: (
+          request: ProjectGitBranchDiffFileRequest,
+        ) => Promise<ProjectGitBranchDiffFileResponse>
+        branchDiffFiles: (
+          request: ProjectGitBranchDiffFilesRequest,
+        ) => Promise<ProjectGitBranchDiffFilesResponse>
+        openFile: (request: ProjectGitOpenFileRequest) => Promise<ProjectGitOpenFileResponse>
+        watchChanges: (request: ProjectGitWatchChangesRequest) => Promise<ProjectGitWatchChangesResponse>
+        unwatchChanges: (request: ProjectGitUnwatchChangesRequest) => Promise<ProjectGitUnwatchChangesResponse>
+        onChanged: (callback: (payload: ProjectGitChangedEvent) => void) => () => void
+        checkoutBranch: (request: ProjectGitCheckoutBranchRequest) => Promise<ProjectGitStatusResponse>
+        createAndCheckoutBranch: (request: ProjectGitCheckoutBranchRequest) => Promise<ProjectGitStatusResponse>
+        commitAndCheckoutBranch: (request: ProjectGitCommitAndCheckoutBranchRequest) => Promise<ProjectGitStatusResponse>
+      }
+      terminal: BrowserShellTerminalApi
+      chatPermissionReply: (payload: BrowserShellPermissionReplyPayload) => void
+      onChatAuthFallback: (
+        callback: (payload: BrowserShellChatAuthFallbackPayload) => void,
+      ) => () => void
+      skills: {
+        load: () => Promise<BrowserShellSkillsLoadResponse>
+        get: (skillId: string) => Promise<BrowserShellSkillsGetResponse>
+        onChanged: (callback: () => void) => () => void
+      }
+      onChatTurnEvents: (
+        turnId: string,
+        callback: (payload: BrowserShellChatTurnEventsPayload) => void,
+      ) => () => void
+      onChatTurnEnd: (
+        turnId: string,
+        callback: (payload: BrowserShellChatEndPayload) => void,
+      ) => () => void
+
+      contentFetch: {
+        onExtractRequest: (
+          handler: (
+            request: import('@shared/content-fetch/tab-attachment-contracts').ExtractRequest,
+          ) => Promise<import('@shared/content-fetch/tab-attachment-contracts').ExtractResponse>,
+        ) => () => void
+        prefetchHint: (
+          payload: import('@shared/content-fetch/tab-attachment-contracts').PrefetchHintPayload,
+        ) => void
+        getSources: (
+          request: import('@shared/content-fetch/tab-attachment-contracts').SourcesGetRequest,
+        ) => Promise<import('@shared/content-fetch/tab-attachment-contracts').SourcesGetResponse>
+      }
+    }
+    nativeAutocompletePopup: {
+      closePopup: () => void
+      onEvent: (callback: (event: NativeAutocompletePopupEvent) => void) => () => void
+      showPopup: (options: NativeAutocompletePopupOptions) => void
+      updatePopup: (options: NativeAutocompletePopupOptions) => void
+    }
+  }
+  interface ElectronWebContentsObservedState {
+    url?: string
+    title?: string
+    loading?: boolean
+    loadProgress?: number
+    canGoBack?: boolean
+    canGoForward?: boolean
+    devToolsOpened?: boolean
+    ready?: boolean
+    favicons?: readonly unknown[]
+    favicon?: unknown
+    browserTabId?: number
+    openerTabId?: number
+    browserWindowId?: number
+    pinned?: boolean
+    highlighted?: boolean
+    groupId?: number
+    frozen?: boolean
+    discarded?: boolean
+    needsAttention?: boolean
+    autoDiscardable?: boolean
+    audible?: boolean
+    muted?: boolean
+    mediaCapture?: unknown
+    topEdgeColor?: string | null
+  }
+}

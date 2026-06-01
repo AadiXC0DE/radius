@@ -1,0 +1,27 @@
+{
+  "extends": "@electron-toolkit/tsconfig/tsconfig.node.json",
+  "include": ["test/**/*"],
+  "compilerOptions": {
+    "baseUrl": ".",
+    "ignoreDeprecations": "6.0",
+    "rootDir": "../",
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "jsx": "react-jsx",
+    "types": ["node", "react", "react-dom"],
+    "paths": {
+      "@main/*": ["src/main/*"],
+      "@preload/*": ["src/preload/*"],
+      "@renderer/*": ["src/renderer/*"],
+      "@shared/*": ["src/shared/*"],
+      "@inspector/contracts": ["../packages/contracts/src/index.ts"],
+      "@sandbox-technologies/release-kit/electron": ["../release-kit/packages/desktop-updates/src/electron.ts"],
+      "@sandbox-technologies/release-kit/desktop": ["../release-kit/packages/desktop-updates/src/index.ts"],
+      "@inspector/chat-core": ["../packages/chat-core/src/index.ts"],
+      "@inspector/chat-ui": ["../packages/chat-ui/src/index.ts"],
+      "@inspector/chat-ui/*": ["../packages/chat-ui/*"],
+      "@inspector/ui": ["src/renderer/shared/inspector-stubs/ui.tsx"],
+      "@inspector/logger": ["src/renderer/shared/inspector-stubs/logger.ts"]
+    }
+  }
+}

@@ -1,0 +1,625 @@
+import {
+  buildSidebarTabGroupSlots,
+  resolveSidebarSlotDropTarget,
+  type SidebarTabGroupSlot,
+  type SidebarTabGroupSlotRect,
+  type TabGroup,
+  type TabGroupMembershipTarget,
+} from '../groups/tab-groups.ts'
+
+export const SIDEBAR_LAYOUT_METRICS = {
+  closeSize: 22,
+  faviconX: 10,
+  faviconSize: 16,
+  groupBackgroundBottomPadding: 8,
+  groupedHeight: 34,
+  groupedLeftInset: 32,
+  groupedRightInset: 8,
+  groupedRowGap: 4,
+  groupListPaddingX: 8,
+  groupSpacerHeight: 4,
+  itemGap: 8,
+  listGap: 4,
+  listPaddingTop: 8,
+  normalHeight: 34,
+  paddingX: 8,
+  radius: 8,
+  splitFaviconSize: 14,
+  splitFaviconX: 6,
+  splitFocusPaddingLeft: 4,
+  splitFocusPaddingRight: 2,
+  splitGap: 2,
+  splitInnerGap: 4,
+  splitTextX: 24,
+  textX: 34,
+} as const
+
+export type SidebarLayoutMetrics = typeof SIDEBAR_LAYOUT_METRICS
+
+export type SidebarRowLayout = {
+  height: number
+  top: number
+}
+
+export type SidebarPendingDropLike = {
+  tabId: number
+  tabIds?: readonly number[]
+  targetGroupId: string | null
+  targetOrderIndex?: number
+}
+
+export type PreparedSidebarRect = SidebarTabGroupSlotRect & {
+  left: number
+  right: number
+  width: number
+  x: number
+  y: number
+}
+
+export type PreparedSidebarSlot<TabEntry extends { slotId: string }> =
+  SidebarTabGroupSlot<TabEntry> & {
+    key: string
+    rect: PreparedSidebarRect
+    tabIds: readonly number[]
+  }
+
+export type PreparedSidebarBlockItem = {
+  id: string
+  kind: 'group' | 'tab-slot'
+  rect: PreparedSidebarRect
+  tabIds: readonly number[]
+}
+
+export type PreparedSidebarGroupRect = PreparedSidebarRect & {
+  tabsY: number
+}
+
+export type PreparedSidebarDragGeometry<TabEntry extends { slotId: string }> = {
+  allSlots: readonly PreparedSidebarSlot<TabEntry>[]
+  blockItems: readonly PreparedSidebarBlockItem[]
+  groupRects: ReadonlyMap<string, PreparedSidebarGroupRect>
+  listRect: PreparedSidebarRect | null
+  normalSlots: readonly PreparedSidebarSlot<TabEntry>[]
+  pinnedGroupSlots: readonly PreparedSidebarSlot<TabEntry>[]
+  tabIdToOrderIndex: ReadonlyMap<number, number>
+}
+
+export type SidebarBlockReorderPreviewState = {
+  draggedItemId: string
+  draggedTabIds: readonly number[]
+  targetOrderIndex: number
+}
+
+export type SidebarSourceGroupPlaceholder = {
+  draggedTabIds: readonly number[]
+  group: TabGroup
+  tabOrderIndex: number
+}
+
+export type SidebarSourceGroupPlaceholderSide = 'after-dragged-tab' | 'before-dragged-tab'
+
+export type SidebarHoverInsertion = {
+  insertionIndex: number
+  slotSizePx: number
+}
+
+export type SidebarTabEntryWithLeaves = {
+  leaves: readonly { tabId: number }[]
+}
+
+type SidebarRenderRowBase = {
+  key: string
+  layout: SidebarRowLayout
+  motionKey: string
+  renderKey: string
+}
+
+export type SidebarRenderRow<TabEntry extends { slotId: string }> =
+  | (SidebarRenderRowBase & { kind: 'phantom' })
+  | (SidebarRenderRowBase & { groupId: string; kind: 'group-spacer' })
+  | (SidebarRenderRowBase & {
+      kind: 'group-header'
+      group: TabGroup
+      representativeTab: TabEntry | null
+      tabs: TabEntry[]
+    })
+  | (SidebarRenderRowBase & {
+      kind: 'group-tab'
+      entry: TabEntry
+      group: TabGroup
+      groupTabIndex: number
+      isPendingDrop: boolean
+      tabId: number
+    })
+  | (SidebarRenderRowBase & {
+      kind: 'ungrouped-tab'
+      entry: TabEntry
+      tabId: number
+    })
+
+type SidebarRenderRowWithoutLayout<TabEntry extends { slotId: string }> =
+  SidebarRenderRow<TabEntry> extends infer Row
+    ? Row extends unknown
+      ? Omit<Row, 'layout'>
+      : never
+    : never
+
+export type SidebarLayoutSnapshot<TabEntry extends { slotId: string }> = {
+  rows: SidebarRenderRow<TabEntry>[]
+  totalHeight: number
+}
+
+export type SidebarRowTransformProjection = {
+  active: boolean
+  transforms: ReadonlyMap<string, { y: number }>
+}
+
+export function sidebarSlotKey<TabEntry extends { slotId: string }>(slot: SidebarTabGroupSlot<TabEntry>): string {
+  if (slot.kind === 'group-title-slot') return `group-title:${slot.group.id}`
+  return `tab-slot:${slot.entry.slotId}`
+}
+
+export function sidebarRenderRowKey<TabEntry extends { slotId: string }>(row: SidebarRenderRow<TabEntry>): string {
+  return row.renderKey
+}
+
+export function sidebarSlotTabIds<TabEntry extends { slotId: string }>(
+  slot: SidebarTabGroupSlot<TabEntry>,
+  getEntryTabIds: (entry: TabEntry) => readonly number[],
+  allowedCollapsedGroupId: string | null = null,
+): number[] {
+  if (slot.kind === 'group-title-slot') {
+    return slot.group.collapsed && slot.group.id !== allowedCollapsedGroupId
+      ? [...slot.group.tabIds]
+      : []
+  }
+  return [...getEntryTabIds(slot.entry)]
+}
+
+export function buildPreparedSidebarDragGeometry<TabEntry extends { slotId: string }>(
+  input: {
+    blockItems?: readonly PreparedSidebarBlockItem[]
+    groupRects?: ReadonlyMap<string, PreparedSidebarGroupRect>
+    listRect?: PreparedSidebarRect | null
+    normalSlots: readonly PreparedSidebarSlot<TabEntry>[]
+    pinnedGroupSlots?: readonly PreparedSidebarSlot<TabEntry>[]
+  },
+): PreparedSidebarDragGeometry<TabEntry> {
+  const pinnedGroupSlots = [...(input.pinnedGroupSlots ?? [])]
+  const normalSlots = [...input.normalSlots]
+  const allSlots = [...pinnedGroupSlots, ...normalSlots]
+  const tabIdToOrderIndex = new Map<number, number>()
+  let orderIndex = 0
+
+  for (const slot of allSlots) {
+    for (const tabId of slot.tabIds) {
+      if (!tabIdToOrderIndex.has(tabId)) {
+        tabIdToOrderIndex.set(tabId, orderIndex)
+      }
+      orderIndex += 1
+    }
+  }
+
+  return {
+    allSlots,
+    blockItems: [...(input.blockItems ?? [])],
+    groupRects: new Map(input.groupRects ?? []),
+    listRect: input.listRect ?? null,
+    normalSlots,
+    pinnedGroupSlots,
+    tabIdToOrderIndex,
+  }
+}
+
+export function resolvePreparedSidebarSlotDropTarget<TabEntry extends { slotId: string }>(
+  input: {
+    allowedCollapsedGroupId?: string | null
+    bottomExitBufferPx: number
+    bottomExitGroupId?: string | null
+    canDropOnGroupTitle?: (slot: Extract<PreparedSidebarSlot<TabEntry>, { kind: 'group-title-slot' }>) => boolean
+    draggedSlotBoundaryOffsetPx: number
+    draggedTabIds: readonly number[]
+    groupTitleTopEntryInsetPx: number
+    pointerClientY: number
+    slots: readonly PreparedSidebarSlot<TabEntry>[]
+  },
+): { orderIndex: number; targetGroup: TabGroupMembershipTarget } {
+  const allowedCollapsedGroupId = input.allowedCollapsedGroupId ?? null
+  return resolveSidebarSlotDropTarget(
+    input.slots,
+    input.draggedTabIds,
+    input.pointerClientY,
+    input.bottomExitBufferPx,
+    (slot) => {
+      if (
+        slot.kind === 'group-title-slot' &&
+        slot.group.collapsed &&
+        slot.group.id === allowedCollapsedGroupId
+      ) {
+        return []
+      }
+      return slot.tabIds
+    },
+    (slot) => slot.rect,
+    {
+      bottomExitGroupId: input.bottomExitGroupId ?? null,
+      canDropOnGroupTitle: (slot) =>
+        input.canDropOnGroupTitle?.(slot) ??
+        (!slot.group.collapsed || slot.group.id === allowedCollapsedGroupId),
+      draggedSlotBoundaryOffsetPx: input.draggedSlotBoundaryOffsetPx,
+      groupTitleTopEntryInsetPx: input.groupTitleTopEntryInsetPx,
+    },
+  )
+}
+
+export function findPreparedCollapsedGroupTitleAtPointer<TabEntry extends { slotId: string }>(
+  slots: readonly PreparedSidebarSlot<TabEntry>[],
+  pointerClientY: number,
+): string | null {
+  for (const slot of slots) {
+    if (slot.kind !== 'group-title-slot' || !slot.group.collapsed) continue
+    if (pointerClientY >= slot.rect.top && pointerClientY <= slot.rect.bottom) {
+      return slot.group.id
+    }
+  }
+  return null
+}
+
+export function resolvePreparedSidebarBlockTargetIndex(
+  input: {
+    blockItems: readonly PreparedSidebarBlockItem[]
+    direction: 'down' | 'up'
+    draggedBounds: { bottom: number; top: number }
+    draggedItemId: string
+  },
+): number {
+  let targetIndex = 0
+  let slotsBeforePointer = 0
+
+  for (const item of input.blockItems) {
+    if (item.id === input.draggedItemId) continue
+    const midpoint = item.rect.top + item.rect.height / 2
+    if (input.direction === 'up' && input.draggedBounds.top < midpoint) {
+      return slotsBeforePointer
+    }
+    if (input.direction === 'down' && input.draggedBounds.bottom > midpoint) {
+      targetIndex = slotsBeforePointer + item.tabIds.length
+    }
+    slotsBeforePointer += item.tabIds.length
+  }
+
+  return targetIndex
+}
+
+export function readPreparedSidebarGroupTopClientY<TabEntry extends { slotId: string }>(
+  geometry: PreparedSidebarDragGeometry<TabEntry>,
+  groupId: string,
+): number | null {
+  return geometry.groupRects.get(groupId)?.top ?? null
+}
+
+export function readPreparedSidebarGroupBottomClientY<TabEntry extends { slotId: string }>(
+  geometry: PreparedSidebarDragGeometry<TabEntry>,
+  groupId: string,
+  excludedTabIds: ReadonlySet<number>,
+): number | null {
+  let bottom: number | null = null
+  for (const slot of geometry.allSlots) {
+    if (slot.kind === 'group-title-slot' && slot.group.id === groupId) {
+      bottom = Math.max(bottom ?? Number.NEGATIVE_INFINITY, slot.rect.bottom)
+      continue
+    }
+    if (slot.kind !== 'group-tab-slot' || slot.group.id !== groupId) continue
+    if (excludedTabIds.has(slot.tabId)) continue
+    bottom = Math.max(bottom ?? Number.NEGATIVE_INFINITY, slot.rect.bottom)
+  }
+  return bottom
+}
+
+export function findSourceGroupPlaceholderSlotIndex<TabEntry extends { slotId: string }>(
+  slots: readonly SidebarTabGroupSlot<TabEntry>[],
+  placeholder: SidebarSourceGroupPlaceholder,
+  getEntryTabIds: (entry: TabEntry) => readonly number[],
+  side: SidebarSourceGroupPlaceholderSide = 'before-dragged-tab',
+): number {
+  const draggedTabIds = new Set(placeholder.draggedTabIds)
+  let tabsBeforePlaceholder = 0
+  let afterLastCountedSlotIndex = 0
+
+  for (let index = 0; index < slots.length; index++) {
+    const slot = slots[index]
+    const slotTabIds = sidebarSlotTabIds(slot, getEntryTabIds)
+    const containsDraggedTab = slotTabIds.some((tabId) => draggedTabIds.has(tabId))
+    const countableTabCount = slotTabIds.filter((tabId) => !draggedTabIds.has(tabId)).length
+    if (countableTabCount === 0) {
+      if (containsDraggedTab && placeholder.tabOrderIndex <= tabsBeforePlaceholder) {
+        return side === 'after-dragged-tab' ? index + 1 : index
+      }
+      continue
+    }
+    if (placeholder.tabOrderIndex <= tabsBeforePlaceholder) {
+      return index
+    }
+    tabsBeforePlaceholder += countableTabCount
+    afterLastCountedSlotIndex = index + 1
+  }
+
+  return afterLastCountedSlotIndex
+}
+
+export function buildSidebarSlotsWithPlaceholder<TabEntry extends { slotId: string }>(
+  entries: readonly TabEntry[],
+  groups: readonly TabGroup[],
+  getTabId: (entry: TabEntry) => number,
+  getEntryTabIds: (entry: TabEntry) => readonly number[],
+  placeholder: SidebarSourceGroupPlaceholder | null,
+  side: SidebarSourceGroupPlaceholderSide = 'before-dragged-tab',
+): SidebarTabGroupSlot<TabEntry>[] {
+  const slots = buildSidebarTabGroupSlots(entries, groups, getTabId)
+  if (!placeholder) return slots
+
+  const placeholderGroup: TabGroup = {
+    ...placeholder.group,
+    collapsed: false,
+    tabIds: [],
+  }
+  const nextSlots = [...slots]
+  nextSlots.splice(
+    findSourceGroupPlaceholderSlotIndex(nextSlots, placeholder, getEntryTabIds, side),
+    0,
+    {
+      kind: 'group-title-slot',
+      group: placeholderGroup,
+      representativeTab: null,
+      tabs: [],
+    },
+  )
+  return nextSlots
+}
+
+export function filterSidebarEntriesForPinnedPreview<TabEntry extends SidebarTabEntryWithLeaves>(
+  entries: readonly TabEntry[],
+  previewTabIds: readonly (number | null | undefined)[],
+): TabEntry[] {
+  const previewIds = new Set(
+    previewTabIds.filter((tabId): tabId is number => typeof tabId === 'number'),
+  )
+  if (previewIds.size === 0) return [...entries]
+
+  return entries.filter((entry) =>
+    !entry.leaves.some((leaf) => previewIds.has(leaf.tabId)),
+  )
+}
+
+export function appendSidebarEntriesForMissingTabIds<TabEntry extends { slotId: string }>(
+  entries: readonly TabEntry[],
+  sourceEntries: readonly TabEntry[],
+  tabIds: readonly number[],
+  getEntryTabIds: (entry: TabEntry) => readonly number[],
+): TabEntry[] {
+  if (tabIds.length === 0) return [...entries]
+
+  const presentTabIds = new Set<number>()
+  const presentSlotIds = new Set<string>()
+  for (const entry of entries) {
+    presentSlotIds.add(entry.slotId)
+    for (const tabId of getEntryTabIds(entry)) {
+      presentTabIds.add(tabId)
+    }
+  }
+
+  const missingTabIds = new Set(tabIds.filter((tabId) => !presentTabIds.has(tabId)))
+  if (missingTabIds.size === 0) return [...entries]
+
+  const nextEntries = [...entries]
+  for (const entry of sourceEntries) {
+    if (presentSlotIds.has(entry.slotId)) continue
+    if (!getEntryTabIds(entry).some((tabId) => missingTabIds.has(tabId))) continue
+    nextEntries.push(entry)
+    presentSlotIds.add(entry.slotId)
+    for (const tabId of getEntryTabIds(entry)) {
+      missingTabIds.delete(tabId)
+    }
+    if (missingTabIds.size === 0) break
+  }
+
+  return nextEntries
+}
+
+export function projectSidebarEntriesForPendingDrop<TabEntry extends { slotId: string }>(
+  entries: readonly TabEntry[],
+  pending: SidebarPendingDropLike | null,
+  getEntryTabIds: (entry: TabEntry) => readonly number[],
+): TabEntry[] {
+  if (!pending || typeof pending.targetOrderIndex !== 'number') return [...entries]
+  const draggedTabIds = new Set(pending.tabIds ?? [pending.tabId])
+  const pendingEntry = entries.find((entry) =>
+    getEntryTabIds(entry).some((tabId) => draggedTabIds.has(tabId)),
+  )
+  if (!pendingEntry) return [...entries]
+
+  const nextEntries = entries.filter((entry) => entry.slotId !== pendingEntry.slotId)
+  const targetOrderIndex = Math.max(0, Math.floor(pending.targetOrderIndex))
+  let tabsBeforeEntry = 0
+
+  for (let index = 0; index < nextEntries.length; index++) {
+    const entry = nextEntries[index]
+    if (!entry) continue
+    if (targetOrderIndex <= tabsBeforeEntry) {
+      return [
+        ...nextEntries.slice(0, index),
+        pendingEntry,
+        ...nextEntries.slice(index),
+      ]
+    }
+    tabsBeforeEntry += Math.max(1, getEntryTabIds(entry).length)
+  }
+
+  return [...nextEntries, pendingEntry]
+}
+
+export function projectSidebarEntriesForBlockReorderPreview<TabEntry extends { slotId: string }>(
+  entries: readonly TabEntry[],
+  preview: SidebarBlockReorderPreviewState | null,
+  getEntryTabIds: (entry: TabEntry) => readonly number[],
+): TabEntry[] {
+  if (!preview) return [...entries]
+  const draggedTabIds = new Set(preview.draggedTabIds)
+  if (draggedTabIds.size === 0) return [...entries]
+
+  const draggedEntries: TabEntry[] = []
+  const remainingEntries: TabEntry[] = []
+  for (const entry of entries) {
+    if (getEntryTabIds(entry).some((tabId) => draggedTabIds.has(tabId))) {
+      draggedEntries.push(entry)
+    } else {
+      remainingEntries.push(entry)
+    }
+  }
+  if (draggedEntries.length === 0) return [...entries]
+
+  const targetOrderIndex = Math.max(0, Math.floor(preview.targetOrderIndex))
+  let tabsBeforeEntry = 0
+  for (let index = 0; index < remainingEntries.length; index++) {
+    const entry = remainingEntries[index]
+    if (!entry) continue
+    if (targetOrderIndex <= tabsBeforeEntry) {
+      return [
+        ...remainingEntries.slice(0, index),
+        ...draggedEntries,
+        ...remainingEntries.slice(index),
+      ]
+    }
+    tabsBeforeEntry += Math.max(1, getEntryTabIds(entry).length)
+  }
+
+  return [...remainingEntries, ...draggedEntries]
+}
+
+export function buildSidebarLayoutSnapshot<TabEntry extends { slotId: string }>(
+  input: {
+    hoverInsertionState?: SidebarHoverInsertion | null
+    metrics?: SidebarLayoutMetrics
+    pendingGroupDrop?: SidebarPendingDropLike | null
+    slots: readonly SidebarTabGroupSlot<TabEntry>[]
+  },
+): SidebarLayoutSnapshot<TabEntry> {
+  const metrics = input.metrics ?? SIDEBAR_LAYOUT_METRICS
+  const rows: SidebarRenderRowWithoutLayout<TabEntry>[] = []
+
+  for (let slotIndex = 0; slotIndex < input.slots.length; slotIndex++) {
+    const slot = input.slots[slotIndex]
+    if (slot.kind === 'group-title-slot') {
+      rows.push({
+        key: `group-header:${slot.group.id}`,
+        kind: 'group-header',
+        group: slot.group,
+        motionKey: `group-header:${slot.group.id}`,
+        representativeTab: slot.representativeTab,
+        renderKey: `group-header:${slot.group.id}`,
+        tabs: [...slot.tabs],
+      })
+      continue
+    }
+    if (slot.kind === 'group-tab-slot') {
+      rows.push({
+        key: `group-tab:${slot.group.id}:${slot.entry.slotId}`,
+        kind: 'group-tab',
+        entry: slot.entry,
+        group: slot.group,
+        groupTabIndex: slot.groupTabIndex,
+        isPendingDrop:
+          input.pendingGroupDrop?.tabId === slot.tabId &&
+          input.pendingGroupDrop.targetGroupId === slot.group.id,
+        motionKey: `tab:${slot.tabId}`,
+        renderKey: `group-tab:${slot.group.id}:${slot.entry.slotId}`,
+        tabId: slot.tabId,
+      })
+      const nextSlot = input.slots[slotIndex + 1]
+      const nextSlotGroupId =
+        nextSlot?.kind === 'group-title-slot' || nextSlot?.kind === 'group-tab-slot'
+          ? nextSlot.group.id
+          : null
+      if (nextSlotGroupId !== slot.group.id) {
+        rows.push({
+          key: `group-spacer:${slot.group.id}`,
+          kind: 'group-spacer',
+          groupId: slot.group.id,
+          motionKey: `group-spacer:${slot.group.id}`,
+          renderKey: `group-spacer:${slot.group.id}`,
+        })
+      }
+      continue
+    }
+    rows.push({
+      key: `ungrouped-tab:${slot.entry.slotId}`,
+      kind: 'ungrouped-tab',
+      entry: slot.entry,
+      motionKey: `tab:${slot.tabId}`,
+      renderKey: `ungrouped-tab:${slot.entry.slotId}`,
+      tabId: slot.tabId,
+    })
+  }
+
+  const phantomIndex = input.hoverInsertionState
+    ? Math.max(0, Math.min(rows.length, input.hoverInsertionState.insertionIndex))
+    : -1
+  if (phantomIndex >= 0) {
+    rows.splice(phantomIndex, 0, {
+      key: 'phantom',
+      kind: 'phantom',
+      motionKey: 'phantom',
+      renderKey: 'phantom',
+    })
+  }
+
+  let top = metrics.listPaddingTop
+  const laidOutRows = rows.map((row): SidebarRenderRow<TabEntry> => {
+    const height = row.kind === 'group-spacer'
+      ? metrics.groupSpacerHeight
+      : row.kind === 'phantom'
+        ? input.hoverInsertionState?.slotSizePx || metrics.normalHeight
+        : row.kind === 'group-header' || row.kind === 'group-tab'
+          ? metrics.groupedHeight
+          : metrics.normalHeight
+    const laidOutRow = {
+      ...row,
+      layout: { height, top },
+    } as SidebarRenderRow<TabEntry>
+    top += height + metrics.listGap
+    return laidOutRow
+  })
+
+  return {
+    rows: laidOutRows,
+    totalHeight: Math.max(0, top - metrics.listGap),
+  }
+}
+
+export function buildSidebarRowTransformProjection<TabEntry extends { slotId: string }>(
+  input: {
+    base: SidebarLayoutSnapshot<TabEntry>
+    projected: SidebarLayoutSnapshot<TabEntry>
+    skippedMotionKeys?: ReadonlySet<string>
+  },
+): SidebarRowTransformProjection {
+  const projectedRowsByMotionKey = new Map(
+    input.projected.rows.map((row) => [row.motionKey, row]),
+  )
+  const skippedMotionKeys = input.skippedMotionKeys ?? new Set<string>()
+  const transforms = new Map<string, { y: number }>()
+
+  for (const row of input.base.rows) {
+    if (skippedMotionKeys.has(row.motionKey)) continue
+    const projectedRow = projectedRowsByMotionKey.get(row.motionKey)
+    if (!projectedRow) continue
+    const y = projectedRow.layout.top - row.layout.top
+    if (Math.abs(y) < 0.5) continue
+    transforms.set(row.renderKey, { y })
+  }
+
+  return {
+    active: transforms.size > 0,
+    transforms,
+  }
+}

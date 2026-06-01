@@ -1,0 +1,70 @@
+// Renderer ↔ main IPC contract for the native site / page-info menu.
+//
+// The address-bar trigger button computes its on-screen rect, then asks
+// the main process to display a real AppKit NSMenu anchored to that rect
+// (HTML overlays don't paint above compositor-native `<contentview>`).
+// The main process replies with the user's chosen action token; the
+// renderer translates that into a `cv.*` namespace call.
+
+export const SITE_MENU_SHOW_CHANNEL = 'browser-shell:site-menu:show'
+export const SITE_MENU_SHOW_CERTIFICATE_CHANNEL = 'browser-shell:site-menu:show-certificate'
+
+export type SiteMenuAction =
+  | 'share'
+  | 'copy-link'
+  | 'toggle-ads'
+  | 'toggle-auto-pip'
+  | 'clear-cache'
+  | 'clear-cookies'
+  | 'open-advanced-settings'
+  | 'open-threat-protection-settings'
+  | 'prune-expired-threat-rules'
+  | 'show-certificate'
+
+export interface SiteMenuThreatProtectionSummary {
+  enabled: boolean
+  threatRuleCount: number
+  allowRuleCount: number
+  lookalikeTargetCount: number
+  visitedLookalikeTargetCount: number
+}
+
+export interface SiteMenuShowRequest {
+  /** Full URL of the active tab. */
+  url: string
+  /** Display hostname rendered in the "Connection is secure" footer. */
+  host: string
+  /** True iff the URL scheme is `https:` or `wss:`. */
+  secure: boolean
+  /** Whether ads are currently blocked for this host. */
+  adsBlocked: boolean
+  /** Whether automatic Picture-in-Picture is enabled (host-renderer pref). */
+  autoPip: boolean
+  /** Profile-backed local threat protection state for read-only menu summary. */
+  threatProtection?: SiteMenuThreatProtectionSummary
+  /**
+   * Anchor point in screen coordinates (Electron coords, origin top-left).
+   * The main process converts to AppKit's bottom-left coordinate space.
+   */
+  screenX: number
+  screenY: number
+}
+
+export interface SiteMenuShowResponse {
+  action: SiteMenuAction | null
+}
+
+export interface SiteMenuShowCertificateRequest {
+  /** Full URL of the active tab. The host + port are extracted via `new URL`. */
+  url: string
+}
+
+export interface SiteMenuShowCertificateResponse {
+  shown: boolean
+  /**
+   * Set when the cert chain could not be fetched (offline, non-HTTPS URL,
+   * timeout, etc.). The renderer surfaces this as a console.warn — the
+   * panel itself just doesn't appear.
+   */
+  reason?: string
+}

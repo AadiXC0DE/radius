@@ -1,0 +1,1267 @@
+/**
+ * Thin wrapper around `isomorphic-git` for the read-only operations needed by
+ * the diff panel. Object reads go through `git.*` against `node:fs`; worktree
+ * changed-path discovery uses native Git porcelain status so large checkouts do
+ * not need to hash every file just to find the dirty path set.
+ */
+
+import { execFile } from 'node:child_process'
+import * as fs from 'node:fs'
+import { promises as fsp } from 'node:fs'
+import { isAbsolute, join, resolve } from 'node:path'
+import git from 'isomorphic-git'
+
+export const FALLBACK_DEFAULT_BRANCH_NAMES = ['main', 'master', 'trunk', 'develop'] as const
+
+const BINARY_SNIFF_BYTES = 8 * 1024
+const GIT_STATUS_TIMEOUT_MS = 5000
+const PROJECT_GIT_TRACE_ENABLED = process.env.INSPECTOR_PROJECT_GIT_TRACE === '1'
+const alternateObjectDirsCache = new Map<string, Promise<string[]>>()
+
+const gitFs = {
+  ...fs,
+  promises: {
+    ...fsp,
+    readFile: readFileWithGitAlternates,
+    readdir: readdirWithGitAlternates,
+    stat: statWithGitAlternates,
+    lstat: lstatWithGitAlternates,
+  },
+} as typeof fs
+
+function traceProjectGit(event: string, details: Record<string, unknown> = {}) {
+  if (!PROJECT_GIT_TRACE_ENABLED) return
+  console.info('[project-git:iso-git]', event, details)
+}
+
+async function readFileWithGitAlternates(
+  filepath: Parameters<typeof fsp.readFile>[0],
+  options?: Parameters<typeof fsp.readFile>[1],
+): Promise<Awaited<ReturnType<typeof fsp.readFile>>> {
+  try {
+    return await fsp.readFile(filepath, options)
+  } catch (error) {
+    const alternatePath = await findGitAlternateObjectPath(filepath, error)
+    if (!alternatePath) throw error
+    return await fsp.readFile(alternatePath, options)
+  }
+}
+
+async function readdirWithGitAlternates(
+  filepath: Parameters<typeof fsp.readdir>[0],
+  options?: Parameters<typeof fsp.readdir>[1],
+): Promise<Awaited<ReturnType<typeof fsp.readdir>>> {
+  const entries = await fsp.readdir(filepath, options)
+  const objectDir = parseGitObjectPackDir(filepath)
+  if (!objectDir || options) return entries
+
+  const alternates = await getAlternateObjectDirs(objectDir)
+  if (alternates.length === 0) return entries
+
+  const names = new Set(entries as string[])
+  for (const alternateObjectDir of alternates) {
+    try {
+      const alternateEntries = await fsp.readdir(join(alternateObjectDir, 'pack'))
+      for (const alternateEntry of alternateEntries) names.add(alternateEntry)
+    } catch {
+      // Broken alternates should not make the primary object store unreadable.
+    }
+  }
+  return Array.from(names) as Awaited<ReturnType<typeof fsp.readdir>>
+}
+
+async function statWithGitAlternates(
+  filepath: Parameters<typeof fsp.stat>[0],
+  options?: Parameters<typeof fsp.stat>[1],
+): Promise<Awaited<ReturnType<typeof fsp.stat>>> {
+  try {
+    return await fsp.stat(filepath, options)
+  } catch (error) {
+    const alternatePath = await findGitAlternateObjectPath(filepath, error)
+    if (!alternatePath) throw error
+    return await fsp.stat(alternatePath, options)
+  }
+}
+
+async function lstatWithGitAlternates(
+  filepath: Parameters<typeof fsp.lstat>[0],
+  options?: Parameters<typeof fsp.lstat>[1],
+): Promise<Awaited<ReturnType<typeof fsp.lstat>>> {
+  try {
+    return await fsp.lstat(filepath, options)
+  } catch (error) {
+    const alternatePath = await findGitAlternateObjectPath(filepath, error)
+    if (!alternatePath) throw error
+    return await fsp.lstat(alternatePath, options)
+  }
+}
+
+async function findGitAlternateObjectPath(
+  filepath: Parameters<typeof fsp.readFile>[0],
+  error: unknown,
+): Promise<string | null> {
+  if (!isNotFoundError(error) || typeof filepath !== 'string') return null
+
+  const objectPath = parseGitObjectPath(filepath)
+  if (!objectPath) return null
+
+  const alternates = await getAlternateObjectDirs(objectPath.objectDir)
+  for (const alternateObjectDir of alternates) {
+    const alternatePath = join(alternateObjectDir, objectPath.relativePath)
+    try {
+      await fsp.stat(alternatePath)
+      return alternatePath
+    } catch {
+      // Try the next alternate object directory.
+    }
+  }
+
+  return null
+}
+
+function isNotFoundError(error: unknown): boolean {
+  return typeof error === 'object'
+    && error !== null
+    && 'code' in error
+    && (error as { code?: unknown }).code === 'ENOENT'
+}
+
+function parseGitObjectPackDir(filepath: Parameters<typeof fsp.readdir>[0]): string | null {
+  if (typeof filepath !== 'string') return null
+  const normalized = filepath.replace(/\\/g, '/')
+  const suffix = '/objects/pack'
+  if (!normalized.endsWith(suffix)) return null
+  return filepath.slice(0, filepath.length - '/pack'.length)
+}
+
+function parseGitObjectPath(filepath: string): { objectDir: string; relativePath: string } | null {
+  const normalized = filepath.replace(/\\/g, '/')
+  const marker = '/objects/'
+  const markerIndex = normalized.lastIndexOf(marker)
+  if (markerIndex < 0) return null
+
+  const relativePath = normalized.slice(markerIndex + marker.length)
+  if (!isGitObjectRelativePath(relativePath)) return null
+
+  return {
+    objectDir: filepath.slice(0, markerIndex + '/objects'.length),
+    relativePath,
+  }
+}
+
+function isGitObjectRelativePath(relativePath: string): boolean {
+  return /^[0-9a-f]{2}\/[0-9a-f]{38}$/i.test(relativePath)
+    || /^pack\/[^/]+$/i.test(relativePath)
+}
+
+function getAlternateObjectDirs(objectDir: string): Promise<string[]> {
+  const cached = alternateObjectDirsCache.get(objectDir)
+  if (cached) return cached
+
+  const loaded = loadAlternateObjectDirs(objectDir)
+  alternateObjectDirsCache.set(objectDir, loaded)
+  return loaded
+}
+
+async function loadAlternateObjectDirs(objectDir: string): Promise<string[]> {
+  const results: string[] = []
+  const queue = [objectDir]
+  const seen = new Set<string>(queue)
+
+  for (let index = 0; index < queue.length; index += 1) {
+    const currentObjectDir = queue[index]
+    let contents: string
+    try {
+      contents = await fsp.readFile(join(currentObjectDir, 'info', 'alternates'), 'utf8')
+    } catch {
+      continue
+    }
+
+    for (const line of contents.split(/\r?\n/)) {
+      const trimmed = line.trim()
+      if (!trimmed || trimmed.startsWith('#')) continue
+
+      const alternateObjectDir = isAbsolute(trimmed)
+        ? trimmed
+        : resolve(currentObjectDir, trimmed)
+
+      if (seen.has(alternateObjectDir)) continue
+      seen.add(alternateObjectDir)
+      results.push(alternateObjectDir)
+      queue.push(alternateObjectDir)
+    }
+  }
+
+  return results
+}
+
+/**
+ * OS-level metadata files that are never useful in a code diff. We skip them
+ * regardless of `.gitignore` so freshly-cloned projects without an
+ * `.gitignore` entry don't show macOS Finder / Windows Explorer noise. The
+ * project's `.gitignore` still wins for any other path.
+ */
+const OS_NOISE_BASENAMES = new Set<string>([
+  '.DS_Store',
+  '._.DS_Store',
+  '.AppleDouble',
+  '.LSOverride',
+  '.Spotlight-V100',
+  '.Trashes',
+  '.fseventsd',
+  '.TemporaryItems',
+  'Thumbs.db',
+  'ehthumbs.db',
+  'ehthumbs_vista.db',
+  'desktop.ini',
+])
+
+/**
+ * Cheap fallback to the gitignore check for files that are basically never
+ * intentional. Matches by basename anywhere in the tree.
+ */
+export function isOsNoisePath(filepath: string): boolean {
+  const slash = filepath.lastIndexOf('/')
+  const basename = slash >= 0 ? filepath.slice(slash + 1) : filepath
+  if (OS_NOISE_BASENAMES.has(basename)) return true
+  // macOS resource-fork sidecars: `._<anything>`.
+  if (basename.startsWith('._')) return true
+  return false
+}
+
+export type BranchDiffStatus = 'added' | 'modified' | 'deleted'
+
+export interface BranchDiffWalkEntry {
+  /** Path relative to the git root, forward-slash separated. */
+  path: string
+  status: BranchDiffStatus
+  additions: number
+  deletions: number
+  hasLineStats: boolean
+  /** Blob oid on the left side. `null` for added (didn't exist on the left). */
+  baseBlobOid: string | null
+  /** Blob oid on the right side. `null` for deleted (doesn't exist on the right). */
+  currentBlobOid: string | null
+  /** True when either side appears to be binary (NULL byte sniff). */
+  isBinary: boolean
+  /** Best-effort changed byte count when known during summary enumeration. */
+  changedBytes?: number | null
+  /** Best-effort longest changed line byte count when known during summary enumeration. */
+  maxChangedLineBytes?: number | null
+  /** True when summary metadata proves the diff body should not render. */
+  tooLarge?: boolean
+  /** Why summary metadata says the body should not render. */
+  renderBlockReason?: 'directory' | 'hard-file-limit'
+}
+
+export type DiffWalkerSource =
+  | { kind: 'tree'; ref: string }
+  | { kind: 'stage' }
+  | { kind: 'workdir' }
+
+interface TreeEntry {
+  path: string
+  oid: string
+  type: string
+}
+
+export interface ResolvedBaseCommit {
+  /** Resolved short branch name we compared against (e.g. `main`). */
+  baseBranch: string | null
+  /** Currently checked-out branch name, or `null` if detached. */
+  currentBranch: string | null
+  /**
+   * The commit we should diff against. This is the merge-base of HEAD and the
+   * resolved base ref; falls back to the base ref's commit oid when HEAD has
+   * no common ancestor (e.g. unrelated histories), and to HEAD when no base
+   * branch can be determined at all.
+   */
+  baseCommitOid: string | null
+}
+
+export interface ResolvedHeadCommit {
+  /** Currently checked-out branch name, or `null` if detached. */
+  currentBranch: string | null
+  /** Resolved `HEAD` commit oid, or `null` if the repository has no HEAD. */
+  headCommitOid: string | null
+}
+
+/**
+ * Detect a git repository at `dir`. Returns the absolute path to the worktree
+ * root, or `null` if `dir` is not inside a git repo.
+ *
+ * isomorphic-git's `findRoot` walks parent directories looking for `.git`.
+ */
+export async function findGitRoot(dir: string): Promise<string | null> {
+  try {
+    return await git.findRoot({ fs: gitFs, filepath: dir })
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Resolve the comparison base commit oid.
+ *
+ * Mirrors the behavior of [project-git.ts]'s `resolveBranchDiffCompareRef`:
+ * - Prefer `origin/HEAD` for the default branch.
+ * - Fall back to one of `main` / `master` / `trunk` / `develop` if present.
+ * - Compute merge-base between HEAD and the resolved base ref.
+ */
+export async function resolveBaseCommit(
+  dir: string,
+  requestedBaseBranch?: string | null,
+): Promise<ResolvedBaseCommit> {
+  const currentBranch = (await git.currentBranch({ fs: gitFs, dir, fullname: false })) ?? null
+  const baseBranch = requestedBaseBranch?.trim() || (await detectDefaultBranch(dir))
+
+  let headOid: string | null = null
+  try {
+    headOid = await git.resolveRef({ fs: gitFs, dir, ref: 'HEAD' })
+  } catch {
+    return { baseBranch, currentBranch, baseCommitOid: null }
+  }
+
+  if (!baseBranch || baseBranch === currentBranch) {
+    // Comparing against HEAD itself yields an empty diff; mirror the existing
+    // behavior of treating "no base branch" as "diff against HEAD".
+    return { baseBranch, currentBranch, baseCommitOid: headOid }
+  }
+
+  const baseOid = await resolveBranchOid(dir, baseBranch)
+  if (!baseOid) return { baseBranch, currentBranch, baseCommitOid: headOid }
+
+  try {
+  const mergeBases = await git.findMergeBase({ fs: gitFs, dir, oids: [headOid, baseOid] })
+    const mergeBase = mergeBases[0] ?? baseOid
+    return { baseBranch, currentBranch, baseCommitOid: mergeBase }
+  } catch {
+    return { baseBranch, currentBranch, baseCommitOid: baseOid }
+  }
+}
+
+export async function resolveHeadCommit(dir: string): Promise<ResolvedHeadCommit> {
+  const currentBranch = (await git.currentBranch({ fs: gitFs, dir, fullname: false })) ?? null
+  try {
+    return {
+      currentBranch,
+      headCommitOid: await git.resolveRef({ fs: gitFs, dir, ref: 'HEAD' }),
+    }
+  } catch {
+    return { currentBranch, headCommitOid: null }
+  }
+}
+
+async function detectDefaultBranch(dir: string): Promise<string | null> {
+  try {
+    const remoteHead = await git.resolveRef({ fs: gitFs, dir, ref: 'refs/remotes/origin/HEAD', depth: 2 })
+    if (remoteHead) {
+      const stripped = remoteHead.replace(/^refs\/remotes\/[^/]+\//, '')
+      if (stripped) return stripped
+    }
+  } catch {
+    // No origin/HEAD; fall through to local-branch fallbacks.
+  }
+
+  let localBranches: string[]
+  try {
+    localBranches = await git.listBranches({ fs: gitFs, dir })
+  } catch {
+    return null
+  }
+
+  for (const candidate of FALLBACK_DEFAULT_BRANCH_NAMES) {
+    if (localBranches.includes(candidate)) return candidate
+  }
+  return localBranches[0] ?? null
+}
+
+async function resolveBranchOid(dir: string, branch: string): Promise<string | null> {
+  // Prefer the remote-tracking branch when available (matches the CLI version
+  // that resolves `origin/<branch>` first).
+  const candidates = branch.includes('/') ? [branch] : [`refs/remotes/origin/${branch}`, branch]
+  for (const candidate of candidates) {
+    try {
+      return await git.resolveRef({ fs: gitFs, dir, ref: candidate })
+    } catch {
+      // Try the next candidate.
+    }
+  }
+  return null
+}
+
+/**
+ * Walk the base tree and the working directory, emitting one entry per
+ * changed file. Skips ignored files and directories whose contents match the
+ * base tree exactly.
+ *
+ * Renames are intentionally not detected in this version; renamed files
+ * appear as a (deleted, added) pair. See plan for follow-up.
+ */
+export async function enumerateBranchDiffWalk(
+  dir: string,
+  baseCommitOid: string | null,
+  scopePrefix: string | null = null,
+): Promise<BranchDiffWalkEntry[]> {
+  if (!baseCommitOid) return []
+
+  return enumerateDiffWalk({
+    dir,
+    left: { kind: 'tree', ref: baseCommitOid },
+    right: { kind: 'workdir' },
+    scopePrefix,
+  })
+}
+
+export async function enumerateDiffWalk({
+  dir,
+  left,
+  right,
+  scopePrefix = null,
+  pathFilter = null,
+}: {
+  dir: string
+  left: DiffWalkerSource
+  right: DiffWalkerSource
+  scopePrefix?: string | null
+  pathFilter?: Set<string> | null
+}): Promise<BranchDiffWalkEntry[]> {
+  if (left.kind === 'tree' && right.kind === 'tree') {
+    try {
+      return await enumerateRawGitDiff({
+        dir,
+        leftRef: left.ref,
+        rightRef: right.ref,
+        scopePrefix,
+        pathFilter,
+      })
+    } catch {
+      return enumerateTreePairDiff({
+        dir,
+        leftRef: left.ref,
+        rightRef: right.ref,
+        scopePrefix,
+        pathFilter,
+      })
+    }
+  }
+
+  const trees = [toWalkerSource(left), toWalkerSource(right)]
+  const startedAt = performance.now()
+  let visitCount = 0
+  let emittedCount = 0
+  let nestedGitPathCount = 0
+
+  traceProjectGit('walk:start', {
+    dir,
+    leftKind: left.kind,
+    rightKind: right.kind,
+    scopePrefix,
+    pathFilterSize: pathFilter?.size ?? 0,
+  })
+
+  const results = await git.walk({
+    fs: gitFs,
+    dir,
+    trees,
+    map: async (filepath, entries) => {
+      visitCount += 1
+      if (filepath.includes('/.git/') || filepath.endsWith('/.git')) {
+        nestedGitPathCount += 1
+        if (nestedGitPathCount <= 20) {
+          traceProjectGit('walk:nested-git-path', {
+            filepath,
+            visitCount,
+            nestedGitPathCount,
+            elapsedMs: Math.round(performance.now() - startedAt),
+          })
+        }
+      }
+      if (visitCount % 10000 === 0) {
+        traceProjectGit('walk:progress', {
+          visitCount,
+          emittedCount,
+          nestedGitPathCount,
+          filepath,
+          elapsedMs: Math.round(performance.now() - startedAt),
+        })
+      }
+      if (filepath === '.') return undefined
+      if (!shouldVisitScopedPath(filepath, scopePrefix)) return null
+      if (!shouldVisitFilteredPath(filepath, pathFilter)) return null
+      // Never descend into `.git` itself; the walker visits the working tree
+      // verbatim and would otherwise emit every internal git file as "added".
+      if (isGitInternalPath(filepath)) return null
+      // OS-level metadata files (e.g. `.DS_Store`, `Thumbs.db`) are never
+      // useful in a code diff. Skip them up front so projects missing those
+      // patterns from `.gitignore` don't surface macOS / Windows noise.
+      if (isOsNoisePath(filepath)) return null
+      if (!entries) return undefined
+
+      const [baseEntry, workEntry] = entries
+      if (canCompareEntryOidsWithoutContent(left, right)) {
+        const baseOid = await getEntryOid(baseEntry)
+        const workOid = await getEntryOid(workEntry)
+        if (baseOid && workOid && baseOid === workOid) {
+          return null
+        }
+      }
+
+      const baseType = baseEntry ? await baseEntry.type() : undefined
+      const workType = workEntry ? await workEntry.type() : undefined
+
+      // Recurse into directories present in either tree, but never emit a
+      // diff entry for the directory itself.
+      if (baseType === 'tree' || workType === 'tree') {
+        if (right.kind === 'workdir' && workType === 'tree' && baseType !== 'tree') {
+          // A directory only in the working tree may be ignored entirely.
+          const ignored = await safeIsIgnored(dir, filepath)
+          if (ignored) return null
+        }
+        return undefined
+      }
+
+      // Skip working-tree files inside ignored paths.
+      if (right.kind === 'workdir' && workEntry && !baseEntry) {
+        const ignored = await safeIsIgnored(dir, filepath)
+        if (ignored) return undefined
+      }
+
+      const leftBlob = await getBlobInfo(dir, filepath, baseEntry, left, baseType)
+      const rightBlob = await getBlobInfo(dir, filepath, workEntry, right, workType)
+      const baseBlobOid = leftBlob.oid
+      const currentBlobOid = rightBlob.oid
+
+      if (baseBlobOid && currentBlobOid && baseBlobOid === currentBlobOid) {
+        return undefined
+      }
+
+      let status: BranchDiffStatus
+      if (baseBlobOid && !currentBlobOid) status = 'deleted'
+      else if (!baseBlobOid && currentBlobOid) status = 'added'
+      else status = 'modified'
+
+      const isBinary = await detectBinaryForEntry({
+        dir,
+        filepath,
+        baseBlobOid,
+        currentBlobOid,
+        workContent: leftBlob.workContent ?? rightBlob.workContent,
+        hasWorkdirSide: left.kind === 'workdir' || right.kind === 'workdir',
+      })
+
+      const entry: BranchDiffWalkEntry = {
+        path: filepath,
+        status,
+        additions: 0,
+        deletions: 0,
+        hasLineStats: false,
+        baseBlobOid,
+        currentBlobOid,
+        isBinary,
+      }
+      emittedCount += 1
+      return entry
+    },
+  })
+
+  const filtered = (results as Array<BranchDiffWalkEntry | undefined>).filter(
+    (entry): entry is BranchDiffWalkEntry => Boolean(entry),
+  )
+  traceProjectGit('walk:success', {
+    visitCount,
+    emittedCount: filtered.length,
+    nestedGitPathCount,
+    elapsedMs: Math.round(performance.now() - startedAt),
+  })
+  return filtered
+}
+
+export function enumerateNativeStagedDiff(
+  dir: string,
+  scopePrefix: string | null = null,
+): Promise<BranchDiffWalkEntry[]> {
+  return enumerateGitDiffCommand({
+    dir,
+    scopePrefix,
+    rawPrefixArgs: ['diff', '--cached'],
+    numstatPrefixArgs: ['diff', '--cached'],
+    includeUntracked: false,
+    traceName: 'native-staged-diff',
+  })
+}
+
+export function enumerateNativeUnstagedDiff(
+  dir: string,
+  scopePrefix: string | null = null,
+): Promise<BranchDiffWalkEntry[]> {
+  return enumerateGitDiffCommand({
+    dir,
+    scopePrefix,
+    rawPrefixArgs: ['diff'],
+    numstatPrefixArgs: ['diff'],
+    includeUntracked: true,
+    traceName: 'native-unstaged-diff',
+  })
+}
+
+export function enumerateNativeWorkdirDiffAgainstRef(
+  dir: string,
+  ref: string,
+  scopePrefix: string | null = null,
+): Promise<BranchDiffWalkEntry[]> {
+  return enumerateGitDiffCommand({
+    dir,
+    scopePrefix,
+    rawPrefixArgs: ['diff', ref],
+    numstatPrefixArgs: ['diff', ref],
+    includeUntracked: true,
+    traceName: 'native-workdir-diff',
+  })
+}
+
+function toWalkerSource(source: DiffWalkerSource) {
+  if (source.kind === 'tree') return git.TREE({ ref: source.ref })
+  if (source.kind === 'stage') return git.STAGE()
+  return git.WORKDIR()
+}
+
+async function enumerateRawGitDiff({
+  dir,
+  leftRef,
+  rightRef,
+  scopePrefix = null,
+  pathFilter = null,
+}: {
+  dir: string
+  leftRef: string
+  rightRef: string
+  scopePrefix?: string | null
+  pathFilter?: Set<string> | null
+}): Promise<BranchDiffWalkEntry[]> {
+  const startedAt = performance.now()
+  traceProjectGit('raw-diff:start', {
+    dir,
+    scopePrefix,
+    pathFilterSize: pathFilter?.size ?? 0,
+  })
+
+  const [rawDiff, numstat] = await Promise.all([
+    readGitOutput(dir, [
+      'diff',
+      '--raw',
+      '-z',
+      '--no-renames',
+      '--abbrev=40',
+      leftRef,
+      rightRef,
+      '--',
+      ...(scopePrefix ? [scopePrefix] : []),
+    ]),
+    readGitOutput(dir, [
+      'diff',
+      '--numstat',
+      '-z',
+      '--no-renames',
+      leftRef,
+      rightRef,
+      '--',
+      ...(scopePrefix ? [scopePrefix] : []),
+    ]),
+  ])
+  const statsByPath = parseNumstatStats(numstat)
+  const entries = parseRawGitDiffEntries(rawDiff, statsByPath, scopePrefix, pathFilter)
+
+  traceProjectGit('raw-diff:success', {
+    emittedCount: entries.length,
+    elapsedMs: Math.round(performance.now() - startedAt),
+  })
+  return entries
+}
+
+async function enumerateGitDiffCommand({
+  dir,
+  scopePrefix,
+  rawPrefixArgs,
+  numstatPrefixArgs,
+  includeUntracked,
+  traceName,
+}: {
+  dir: string
+  scopePrefix: string | null
+  rawPrefixArgs: string[]
+  numstatPrefixArgs: string[]
+  includeUntracked: boolean
+  traceName: string
+}): Promise<BranchDiffWalkEntry[]> {
+  const startedAt = performance.now()
+  traceProjectGit(`${traceName}:start`, { dir, scopePrefix, includeUntracked })
+
+  const pathArgs = ['--', ...(scopePrefix ? [scopePrefix] : [])]
+  const [rawDiff, numstat, porcelainStatus] = await Promise.all([
+    readGitOutput(dir, [
+      ...rawPrefixArgs,
+      '--raw',
+      '-z',
+      '--no-renames',
+      '--abbrev=40',
+      ...pathArgs,
+    ]),
+    readGitOutput(dir, [
+      ...numstatPrefixArgs,
+      '--numstat',
+      '-z',
+      '--no-renames',
+      ...pathArgs,
+    ]),
+    includeUntracked ? readPorcelainStatus(dir) : Promise.resolve(''),
+  ])
+
+  const entries = parseRawGitDiffEntries(
+    rawDiff,
+    parseNumstatStats(numstat),
+    scopePrefix,
+    null,
+  )
+
+  if (includeUntracked) {
+    for (const untrackedEntry of parseUntrackedPorcelainEntries(porcelainStatus, scopePrefix)) {
+      if (!entries.some((entry) => entry.path === untrackedEntry.path)) {
+        entries.push(untrackedEntry)
+      }
+    }
+  }
+
+  traceProjectGit(`${traceName}:success`, {
+    emittedCount: entries.length,
+    elapsedMs: Math.round(performance.now() - startedAt),
+  })
+  return entries
+}
+
+function parseRawGitDiffEntries(
+  rawDiff: string,
+  statsByPath: Map<string, DiffLineStats>,
+  scopePrefix: string | null,
+  pathFilter: Set<string> | null,
+): BranchDiffWalkEntry[] {
+  const entries: BranchDiffWalkEntry[] = []
+  const records = rawDiff.split('\0')
+
+  for (let index = 0; index < records.length; index += 2) {
+    const header = records[index]
+    const filepath = records[index + 1]
+    if (!header || !filepath) continue
+    if (!shouldIncludeDiffPath(filepath, scopePrefix, pathFilter)) continue
+
+    const [oldMode, newMode, oldOid, newOid, rawStatus] = header.slice(1).split(' ')
+    const statusCode = rawStatus?.[0]
+    if (!oldMode || !newMode || !oldOid || !newOid || !statusCode) continue
+    const stats = statsByPath.get(filepath)
+
+    entries.push({
+      path: filepath,
+      status: statusCode === 'A'
+        ? 'added'
+        : statusCode === 'D'
+          ? 'deleted'
+          : 'modified',
+      additions: stats?.additions ?? 0,
+      deletions: stats?.deletions ?? 0,
+      hasLineStats: Boolean(stats && !stats.isBinary),
+      baseBlobOid: isNullGitOid(oldOid) ? null : oldOid,
+      currentBlobOid: isNullGitOid(newOid) ? null : newOid,
+      isBinary: stats?.isBinary ?? false,
+    })
+  }
+
+  return entries
+}
+
+interface DiffLineStats {
+  additions: number
+  deletions: number
+  isBinary: boolean
+}
+
+function parseNumstatStats(numstat: string): Map<string, DiffLineStats> {
+  const statsByPath = new Map<string, DiffLineStats>()
+  for (const record of numstat.split('\0')) {
+    if (!record) continue
+    const firstTab = record.indexOf('\t')
+    const secondTab = firstTab < 0 ? -1 : record.indexOf('\t', firstTab + 1)
+    if (firstTab < 0 || secondTab < 0) continue
+
+    const added = record.slice(0, firstTab)
+    const deleted = record.slice(firstTab + 1, secondTab)
+    const filepath = record.slice(secondTab + 1)
+    if (!filepath) continue
+
+    const isBinary = added === '-' && deleted === '-'
+    statsByPath.set(filepath, {
+      additions: isBinary ? 0 : Number.parseInt(added, 10) || 0,
+      deletions: isBinary ? 0 : Number.parseInt(deleted, 10) || 0,
+      isBinary,
+    })
+  }
+  return statsByPath
+}
+
+function parseUntrackedPorcelainEntries(
+  porcelainStatus: string,
+  scopePrefix: string | null,
+): BranchDiffWalkEntry[] {
+  const entries: BranchDiffWalkEntry[] = []
+  const records = porcelainStatus.split('\0').filter(Boolean)
+
+  for (let index = 0; index < records.length; index += 1) {
+    const record = records[index]
+    const code = record.slice(0, 2)
+    const filepath = record.slice(3)
+
+    if (code.includes('R') || code.includes('C')) {
+      index += 1
+    }
+
+    if (code !== '??') continue
+    if (!shouldIncludeDiffPath(filepath, scopePrefix, null)) continue
+    entries.push({
+      path: filepath,
+      status: 'added',
+      additions: 0,
+      deletions: 0,
+      hasLineStats: false,
+      baseBlobOid: null,
+      currentBlobOid: null,
+      isBinary: false,
+    })
+  }
+
+  return entries
+}
+
+function isNullGitOid(oid: string): boolean {
+  return /^0+$/.test(oid)
+}
+
+function shouldIncludeDiffPath(
+  filepath: string,
+  scopePrefix: string | null,
+  pathFilter: Set<string> | null,
+): boolean {
+  if (!shouldVisitScopedPath(filepath, scopePrefix)) return false
+  if (!shouldVisitFilteredPath(filepath, pathFilter)) return false
+  if (isGitInternalPath(filepath) || isOsNoisePath(filepath)) return false
+  return true
+}
+
+async function enumerateTreePairDiff({
+  dir,
+  leftRef,
+  rightRef,
+  scopePrefix = null,
+  pathFilter = null,
+}: {
+  dir: string
+  leftRef: string
+  rightRef: string
+  scopePrefix?: string | null
+  pathFilter?: Set<string> | null
+}): Promise<BranchDiffWalkEntry[]> {
+  const startedAt = performance.now()
+  const entries: BranchDiffWalkEntry[] = []
+  let visitCount = 0
+
+  traceProjectGit('tree-pair:start', {
+    dir,
+    scopePrefix,
+    pathFilterSize: pathFilter?.size ?? 0,
+  })
+
+  await walkTreePair({
+    dir,
+    filepath: '',
+    leftTreeOid: await resolveTreeOidForRef(dir, leftRef),
+    rightTreeOid: await resolveTreeOidForRef(dir, rightRef),
+    scopePrefix,
+    pathFilter,
+    entries,
+    getVisitCount: () => visitCount,
+    bumpVisitCount: () => {
+      visitCount += 1
+    },
+  })
+
+  traceProjectGit('tree-pair:success', {
+    visitCount,
+    emittedCount: entries.length,
+    elapsedMs: Math.round(performance.now() - startedAt),
+  })
+  return entries
+}
+
+async function walkTreePair({
+  dir,
+  filepath,
+  leftTreeOid,
+  rightTreeOid,
+  scopePrefix,
+  pathFilter,
+  entries,
+  getVisitCount,
+  bumpVisitCount,
+}: {
+  dir: string
+  filepath: string
+  leftTreeOid: string | null
+  rightTreeOid: string | null
+  scopePrefix: string | null
+  pathFilter: Set<string> | null
+  entries: BranchDiffWalkEntry[]
+  getVisitCount: () => number
+  bumpVisitCount: () => void
+}): Promise<void> {
+  bumpVisitCount()
+  if (leftTreeOid && rightTreeOid && leftTreeOid === rightTreeOid) return
+  if (filepath && !shouldVisitScopedPath(filepath, scopePrefix)) return
+  if (filepath && !shouldVisitFilteredPath(filepath, pathFilter)) return
+  if (filepath && (isGitInternalPath(filepath) || isOsNoisePath(filepath))) return
+
+  const leftEntries = await readTreeEntryMap(dir, leftTreeOid)
+  const rightEntries = await readTreeEntryMap(dir, rightTreeOid)
+  const names = Array.from(new Set([...leftEntries.keys(), ...rightEntries.keys()])).sort()
+
+  for (const name of names) {
+    const childPath = filepath ? `${filepath}/${name}` : name
+    if (!shouldVisitScopedPath(childPath, scopePrefix)) continue
+    if (!shouldVisitFilteredPath(childPath, pathFilter)) continue
+    if (isGitInternalPath(childPath) || isOsNoisePath(childPath)) continue
+
+    const leftEntry = leftEntries.get(name) ?? null
+    const rightEntry = rightEntries.get(name) ?? null
+    if (leftEntry && rightEntry && leftEntry.oid === rightEntry.oid) continue
+
+    const hasLeftTree = leftEntry?.type === 'tree'
+    const hasRightTree = rightEntry?.type === 'tree'
+    if (hasLeftTree || hasRightTree) {
+      if (leftEntry && leftEntry.type === 'blob') {
+        entries.push(await makeTreePairEntry(dir, childPath, leftEntry.oid, null))
+      }
+      await walkTreePair({
+        dir,
+        filepath: childPath,
+        leftTreeOid: hasLeftTree ? leftEntry!.oid : null,
+        rightTreeOid: hasRightTree ? rightEntry!.oid : null,
+        scopePrefix,
+        pathFilter,
+        entries,
+        getVisitCount,
+        bumpVisitCount,
+      })
+      if (rightEntry && rightEntry.type === 'blob') {
+        entries.push(await makeTreePairEntry(dir, childPath, null, rightEntry.oid))
+      }
+      continue
+    }
+
+    const baseBlobOid = leftEntry?.type === 'blob' ? leftEntry.oid : null
+    const currentBlobOid = rightEntry?.type === 'blob' ? rightEntry.oid : null
+    if (baseBlobOid || currentBlobOid) {
+      entries.push(await makeTreePairEntry(dir, childPath, baseBlobOid, currentBlobOid))
+    }
+  }
+
+  if (getVisitCount() % 10000 === 0) {
+    traceProjectGit('tree-pair:progress', {
+      visitCount: getVisitCount(),
+      emittedCount: entries.length,
+      filepath,
+    })
+  }
+}
+
+async function makeTreePairEntry(
+  dir: string,
+  filepath: string,
+  baseBlobOid: string | null,
+  currentBlobOid: string | null,
+): Promise<BranchDiffWalkEntry> {
+  const isBinary = await detectBinaryForEntry({
+    dir,
+    filepath,
+    baseBlobOid,
+    currentBlobOid,
+    workContent: undefined,
+    hasWorkdirSide: false,
+  })
+
+  return {
+    path: filepath,
+    status: baseBlobOid && !currentBlobOid
+      ? 'deleted'
+      : !baseBlobOid && currentBlobOid
+        ? 'added'
+        : 'modified',
+    additions: 0,
+    deletions: 0,
+    hasLineStats: false,
+    baseBlobOid,
+    currentBlobOid,
+    isBinary,
+  }
+}
+
+async function resolveTreeOidForRef(dir: string, ref: string): Promise<string> {
+  try {
+    const { commit } = await git.readCommit({ fs: gitFs, dir, oid: ref })
+    return commit.tree
+  } catch {
+    return ref
+  }
+}
+
+async function readTreeEntryMap(dir: string, treeOid: string | null): Promise<Map<string, TreeEntry>> {
+  const entries = new Map<string, TreeEntry>()
+  if (!treeOid) return entries
+
+  const { tree } = await git.readTree({ fs: gitFs, dir, oid: treeOid })
+  for (const entry of tree as TreeEntry[]) {
+    entries.set(entry.path, entry)
+  }
+  return entries
+}
+
+function canCompareEntryOidsWithoutContent(
+  left: DiffWalkerSource,
+  right: DiffWalkerSource,
+): boolean {
+  // TREE and STAGE walker oids are metadata lookups. WORKDIR oids may hash file
+  // contents, so do not use this skip for working-tree comparisons.
+  return left.kind !== 'workdir' && right.kind !== 'workdir'
+}
+
+async function getEntryOid(entry: unknown): Promise<string | null> {
+  if (!entry || typeof entry !== 'object') return null
+  const maybeEntry = entry as { oid?: () => Promise<string | undefined> }
+  if (typeof maybeEntry.oid !== 'function') return null
+
+  try {
+    return (await maybeEntry.oid()) ?? null
+  } catch {
+    return null
+  }
+}
+
+async function getBlobInfo(
+  dir: string,
+  filepath: string,
+  entry: unknown,
+  source: DiffWalkerSource,
+  type: string | undefined,
+): Promise<{ oid: string | null; workContent?: Uint8Array }> {
+  if (type !== 'blob' || !entry || typeof entry !== 'object') {
+    return { oid: null }
+  }
+
+  const blobEntry = entry as {
+    oid: () => Promise<string>
+    content: () => Promise<Uint8Array | undefined>
+  }
+
+  if (source.kind !== 'workdir') {
+    try {
+      return { oid: await blobEntry.oid() }
+    } catch {
+      return { oid: null }
+    }
+  }
+
+  // We deliberately compute the workdir oid from the file's actual content
+  // rather than calling `entry.oid()`. isomorphic-git's WORKDIR walker uses
+  // the index's stat cache: when a file's mtime and size match the index, it
+  // returns the cached oid instead of hashing, which makes same-size
+  // single-second edits invisible. Callers should pass `pathFilter` when they
+  // already know the dirty path set so this expensive path stays bounded.
+  try {
+    const workContent = (await blobEntry.content()) ?? undefined
+    if (workContent === undefined) return { oid: null }
+    const { oid } = await git.hashBlob({ object: workContent })
+    return { oid, workContent }
+  } catch {
+    try {
+      const content = await fsp.readFile(join(dir, filepath))
+      const { oid } = await git.hashBlob({ object: content })
+      return { oid, workContent: content }
+    } catch {
+      return { oid: null }
+    }
+  }
+}
+
+function shouldVisitScopedPath(filepath: string, scopePrefix: string | null): boolean {
+  if (!scopePrefix) return true
+  return filepath === scopePrefix
+    || filepath.startsWith(`${scopePrefix}/`)
+    || scopePrefix.startsWith(`${filepath}/`)
+}
+
+function shouldVisitFilteredPath(filepath: string, pathFilter: Set<string> | null): boolean {
+  if (!pathFilter || pathFilter.size === 0) return true
+  if (pathFilter.has(filepath)) return true
+  const prefix = `${filepath}/`
+  for (const target of pathFilter) {
+    if (target.startsWith(prefix)) return true
+  }
+  return false
+}
+
+function isGitInternalPath(filepath: string): boolean {
+  return filepath === '.git'
+    || filepath.startsWith('.git/')
+    || filepath.endsWith('/.git')
+    || filepath.includes('/.git/')
+}
+
+export async function listWorkdirChangedPaths(
+  dir: string,
+  scopePrefix: string | null = null,
+): Promise<{ paths: Set<string>; totalPathCount: number }> {
+  const changed = new Set<string>()
+  const status = await readPorcelainStatus(dir)
+  const records = status.split('\0').filter(Boolean)
+
+  for (let index = 0; index < records.length; index += 1) {
+    const record = records[index]
+    const code = record.slice(0, 2)
+    const filepath = record.slice(3)
+    addChangedPath(changed, filepath, scopePrefix)
+
+    if (code.includes('R') || code.includes('C')) {
+      index += 1
+      addChangedPath(changed, records[index] ?? '', scopePrefix)
+    }
+  }
+
+  return { paths: changed, totalPathCount: changed.size }
+}
+
+function readPorcelainStatus(dir: string): Promise<string> {
+  return readGitOutput(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
+}
+
+function readGitOutput(dir: string, args: string[]): Promise<string> {
+  return new Promise((resolvePromise, reject) => {
+    execFile(
+      'git',
+      ['-C', dir, ...args],
+      {
+        encoding: 'utf8',
+        timeout: GIT_STATUS_TIMEOUT_MS,
+        maxBuffer: 16 * 1024 * 1024,
+      },
+      (error, stdout) => {
+        if (error) {
+          reject(error)
+          return
+        }
+        resolvePromise(stdout)
+      },
+    )
+  })
+}
+
+function addChangedPath(changed: Set<string>, filepath: string, scopePrefix: string | null): void {
+  if (!filepath) return
+  if (!shouldVisitScopedPath(filepath, scopePrefix)) return
+  if (isGitInternalPath(filepath) || isOsNoisePath(filepath)) return
+  changed.add(filepath)
+}
+
+interface DetectBinaryArgs {
+  dir: string
+  filepath: string
+  baseBlobOid: string | null
+  currentBlobOid: string | null
+  workContent: Uint8Array | undefined
+  hasWorkdirSide: boolean
+}
+
+async function detectBinaryForEntry(args: DetectBinaryArgs): Promise<boolean> {
+  const { dir, filepath, baseBlobOid, currentBlobOid, workContent, hasWorkdirSide } = args
+
+  if (workContent && hasNullByte(workContent)) return true
+
+  for (const oid of [baseBlobOid, currentBlobOid]) {
+    if (!oid) continue
+    try {
+      const { blob } = await git.readBlob({ fs: gitFs, dir, oid })
+      if (hasNullByte(blob)) return true
+    } catch {
+      // Fall through.
+    }
+  }
+
+  // As a last resort for working-tree files we couldn't read via the walker
+  // (e.g. very large files), peek the first chunk on disk.
+  if (hasWorkdirSide && workContent === undefined) {
+    try {
+      const handle = await fsp.open(join(dir, filepath), 'r')
+      try {
+        const buf = Buffer.alloc(BINARY_SNIFF_BYTES)
+        const { bytesRead } = await handle.read(buf, 0, BINARY_SNIFF_BYTES, 0)
+        if (hasNullByte(buf.subarray(0, bytesRead))) return true
+      } finally {
+        await handle.close()
+      }
+    } catch {
+      // Ignore.
+    }
+  }
+
+  return false
+}
+
+function hasNullByte(buf: Uint8Array): boolean {
+  const limit = Math.min(buf.length, BINARY_SNIFF_BYTES)
+  for (let i = 0; i < limit; i++) {
+    if (buf[i] === 0) return true
+  }
+  return false
+}
+
+async function safeIsIgnored(dir: string, filepath: string): Promise<boolean> {
+  try {
+    return await git.isIgnored({ fs: gitFs, dir, filepath })
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Read a blob from the object store as a UTF-8 string.
+ *
+ * Returns `null` if the blob cannot be read or appears binary.
+ */
+export async function readBlobString(dir: string, oid: string): Promise<string | null> {
+  try {
+    const { blob } = await git.readBlob({ fs: gitFs, dir, oid })
+    if (hasNullByte(blob)) return null
+    return Buffer.from(blob).toString('utf8')
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Read a working-tree file as UTF-8 text. Returns `null` for missing or
+ * binary files.
+ */
+export async function readWorkingFileString(dir: string, relPath: string): Promise<string | null> {
+  try {
+    const buf = await fsp.readFile(join(dir, relPath))
+    if (hasNullByte(buf)) return null
+    return buf.toString('utf8')
+  } catch {
+    return null
+  }
+}

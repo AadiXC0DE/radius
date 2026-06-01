@@ -1,0 +1,167 @@
+/**
+ * Host-injected services for the shared tool view renderer.
+ *
+ * Each chat host (desktop Electron app, browser shell, future surfaces)
+ * provides a `ToolHostContext` value with their own MCP approval flow,
+ * "open in editor" affordance, screenshot/navigate adapters, and chat
+ * streaming state. Tool views read from `useToolHostContext()` instead
+ * of importing from app-specific paths so the same components work in
+ * every host.
+ *
+ * Sane defaults are provided for every field. A view rendered without
+ * a provider still renders correctly (just without host-only chrome).
+ */
+
+import * as React from 'react'
+import type { Components } from 'react-markdown'
+
+import type { AgentPermissionDecisionId } from '@inspector/chat-core'
+
+import type { McpApprovalMode } from './Mcp'
+
+/** Pending MCP tool call awaiting user approval. */
+export interface ToolHostMcpPendingToolCall {
+  callId: string
+  runId: string
+  serverId: string
+  serverName: string
+  toolName: string
+  args: Record<string, unknown>
+  requestedAtMs: number
+}
+
+/** Image data extracted from an MCP tool result for preview modals. */
+export interface ToolHostImage {
+  data: string
+  mimeType: string
+}
+
+export interface ToolHostPlanReply {
+  action: 'execute' | 'revise'
+  markdown: string
+  guidance?: string
+  runId?: string
+  callId?: string
+  planKey?: string
+}
+
+/** Optional render function for "open in editor" affordance on file paths. */
+export type RenderOpenInEditor = (filePath: string, options?: {
+  workspacePath?: string
+  variant?: 'button' | 'link'
+  size?: 'sm' | 'md'
+  showLabel?: boolean
+  className?: string
+  children?: React.ReactNode
+}) => React.ReactNode
+
+/** Inspector-specific (desktop only) view renderers. */
+export interface InspectorToolRenderers {
+  isNavigateTool?(toolName?: string): boolean
+  isVisualTool?(toolName?: string): boolean
+  renderNavigate?(args: {
+    url?: string
+    isRunning: boolean
+    resultText?: string
+  }): React.ReactNode
+  renderScreenshot?(args: {
+    images: ToolHostImage[]
+    resultText: string
+    isRunning: boolean
+    onImageClick?: (image: ToolHostImage) => void
+  }): React.ReactNode
+  /**
+   * Hook-like getter the McpView calls to extract resolved screenshot
+   * images out of an MCP tool result. Desktop wires this through
+   * `useInspectorScreenshots`. Default returns just the raw text.
+   */
+  useInspectorScreenshotData?(input: {
+    toolName?: string
+    result: unknown
+    isCompleted: boolean
+  }): { resultText: string; resultImages: ToolHostImage[] }
+}
+
+export interface ToolHostContextValue {
+  /** True while the agent is actively streaming. Drives spinner / shimmer. */
+  isGlobalStreaming: boolean
+  /** Active MCP tool calls awaiting user approval. */
+  pendingMcpToolCalls: ToolHostMcpPendingToolCall[]
+  /** User approves a single MCP tool call. */
+  approveTool?: (callId: string, runId: string) => void
+  /** User skips a single MCP tool call. */
+  skipTool?: (callId: string, runId: string) => void
+  /** User cancels an MCP tool call. */
+  cancelTool?: (callId: string, runId: string) => void
+  /** User approves all pending MCP tool calls in this run. */
+  approveAllTools?: (runId: string) => void
+  /** Current MCP approval mode. */
+  approvalMode: McpApprovalMode
+  /** Persist a new MCP approval mode preference. */
+  setApprovalMode?: (mode: McpApprovalMode) => void
+  /** Workspace cwd, used for "open in editor" link wiring. */
+  workspacePath?: string
+  /**
+   * Renders host-specific "open in editor" affordance. When undefined,
+   * tool views render the file path as plain text.
+   */
+  renderOpenInEditor?: RenderOpenInEditor
+  /** Open an image in the host's image preview modal. */
+  onPreviewImage?: (image: ToolHostImage) => void
+  /** Inspector-specific view overrides (desktop only). */
+  inspector?: InspectorToolRenderers
+  /** Markdown renderers for compact tool surfaces (TaskView). */
+  compactMarkdownComponents?: Partial<Components>
+  /** Optional shimmer style override; defaults to chat-ui's shimmerTextStyles. */
+  shimmerStyle?: React.CSSProperties
+  /**
+   * Reply to an agent permission prompt the runner attached to a
+   * pending tool call. Hosts wire this to their IPC channel; when
+   * undefined, the approval card renders disabled buttons (so we
+   * still indicate the gate without offering a non-functional click).
+   */
+  onPermissionReply?: (args: {
+    permissionId: string
+    requestId: string
+    decision: AgentPermissionDecisionId
+    guidance?: string
+  }) => void
+  /**
+   * Reply to a completed native Codex plan. Codex plan mode completes the
+   * turn after emitting the plan item, so hosts implement these as follow-up
+   * chat turns rather than JSON-RPC approval responses.
+   */
+  onPlanReply?: (args: ToolHostPlanReply) => void | Promise<void>
+  /** Hide a completed native Codex plan prompt without starting a follow-up turn. */
+  onPlanDismiss?: (args: Pick<ToolHostPlanReply, 'runId' | 'callId' | 'planKey'>) => void
+}
+
+const defaultValue: ToolHostContextValue = {
+  isGlobalStreaming: false,
+  pendingMcpToolCalls: [],
+  approvalMode: 'run_everything',
+}
+
+/**
+ * Default no-op screenshot extractor. Hosts that don't wire an inspector
+ * implementation get plain-text MCP result content with no images.
+ */
+export function useDefaultInspectorScreenshotData(): { resultText: string; resultImages: ToolHostImage[] } {
+  return { resultText: '', resultImages: [] }
+}
+
+const ToolHostContext = React.createContext<ToolHostContextValue>(defaultValue)
+ToolHostContext.displayName = 'ToolHostContext'
+
+export interface ToolHostProviderProps {
+  value: ToolHostContextValue
+  children: React.ReactNode
+}
+
+export function ToolHostProvider({ value, children }: ToolHostProviderProps) {
+  return <ToolHostContext.Provider value={value}>{children}</ToolHostContext.Provider>
+}
+
+export function useToolHostContext(): ToolHostContextValue {
+  return React.useContext(ToolHostContext)
+}

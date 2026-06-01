@@ -1,0 +1,21 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "jsx": "react-jsx",
+    "lib": ["dom", "esnext"],
+    "types": ["react", "react-dom", "node"],
+    "ignoreDeprecations": "6.0",
+    "baseUrl": ".",
+    "paths": {
+      "@tiptap/react": ["../../sol/node_modules/@tiptap/react"],
+      "@tiptap/extension-placeholder": ["../../sol/node_modules/@tiptap/extension-placeholder"],
+      "@tiptap/extension-mention": ["../../sol/node_modules/@tiptap/extension-mention"],
+      "@tiptap/starter-kit": ["../../sol/node_modules/@tiptap/starter-kit"],
+      "@tiptap/pm": ["../../sol/node_modules/@tiptap/pm"]
+    }
+  },
+  "include": ["src"],
+  "exclude": ["src/**/__tests__/**", "src/**/*.test.ts", "src/**/*.test.tsx"]
+}

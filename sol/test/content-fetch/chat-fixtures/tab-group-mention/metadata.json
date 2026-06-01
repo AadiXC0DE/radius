@@ -1,0 +1,5 @@
+{
+  "fixtureName": "tab-group-mention",
+  "status": "stub",
+  "notes": "Stub created by Phase X. Populate mentions.json + open-tabs.json + user-message.txt, then run scripts/tab-context/snapshot-prompt.sh."
+}

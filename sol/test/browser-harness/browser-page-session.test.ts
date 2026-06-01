@@ -1,0 +1,401 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import type { WebContents } from 'electron'
+
+import { BrowserPageSession } from '../../src/main/features/browser-harness/page-session/index.ts'
+
+type CdpCommand = {
+  method: string
+  params: Record<string, unknown>
+  sessionId?: string
+}
+
+class FakeDebugger extends EventEmitter {
+  attached = false
+  attachCount = 0
+  detachCount = 0
+  commands: CdpCommand[] = []
+
+  isAttached(): boolean {
+    return this.attached
+  }
+
+  attach(version: string): void {
+    assert.equal(version, '1.3')
+    this.attachCount += 1
+    this.attached = true
+  }
+
+  detach(): void {
+    this.detachCount += 1
+    this.attached = false
+  }
+
+  async sendCommand(
+    method: string,
+    params: Record<string, unknown> = {},
+    sessionId?: string,
+  ): Promise<Record<string, unknown>> {
+    this.commands.push({ method, params, sessionId })
+    switch (method) {
+      case 'Page.addScriptToEvaluateOnNewDocument':
+        return { identifier: 'sol-helper' }
+      case 'Page.getFrameTree':
+        return { frameTree: { frame: { id: 'main-frame' } } }
+      case 'Page.createIsolatedWorld':
+        assert.equal(params.frameId, 'main-frame')
+        assert.equal(params.worldName, 'SolBrowserHarness')
+        return { executionContextId: 42 }
+      case 'Runtime.evaluate': {
+        const expression = String(params.expression || '')
+        if (expression.includes('helper["observe"]')) {
+          return {
+            result: {
+              value: {
+                url: 'https://example.test/',
+                title: 'Example',
+                text: 'Submit',
+                viewport: { width: 800, height: 600, deviceScaleFactor: 2, scrollX: 0, scrollY: 10 },
+                activeElement: null,
+                headings: [],
+                controls: [],
+                links: [],
+                buttons: [],
+                inputs: [],
+                selects: [],
+                dialogs: [],
+                popovers: [],
+                toasts: [],
+              },
+            },
+          }
+        }
+        if (expression.includes('helper["inspectPage"]')) {
+          return {
+            result: {
+              value: {
+                url: 'https://example.test/',
+                title: 'Example',
+                links: [{ text: 'Next', href: 'https://example.test/next' }],
+                forms: [],
+                buttons: [{ text: 'Submit', selector: '#submit' }],
+                statusText: 'Ready',
+              },
+            },
+          }
+        }
+        if (expression.includes('helper["performLocatorAction"]')) {
+          return {
+            result: {
+              value: {
+                ok: true,
+                nodeId: 'css:#submit',
+                point: { x: 44, y: 55 },
+                box: { x: 10, y: 20, width: 68, height: 70 },
+              },
+            },
+          }
+        }
+        if (expression.includes('viewport')) {
+          return { result: { value: { width: 800, height: 600, deviceScaleFactor: 2, scrollX: 0, scrollY: 10 } } }
+        }
+        return { result: { value: null } }
+      }
+      case 'Page.captureScreenshot':
+        return { data: Buffer.from('fake-png').toString('base64') }
+      case 'DOM.getDocument':
+        return { root: { nodeId: 1 } }
+      case 'DOM.querySelector':
+        assert.equal(params.nodeId, 1)
+        assert.equal(params.selector, '#submit')
+        return { nodeId: 7 }
+      case 'DOM.getBoxModel':
+        assert.equal(params.nodeId, 7)
+        return {
+          model: {
+            border: [10, 20, 110, 20, 110, 60, 10, 60],
+          },
+        }
+      default:
+        return {}
+    }
+  }
+}
+
+function makeSession() {
+  const fakeDebugger = new FakeDebugger()
+  const wc = {
+    id: 123,
+    debugger: fakeDebugger,
+    isDestroyed: () => false,
+  } as unknown as WebContents
+  return {
+    fakeDebugger,
+    session: new BrowserPageSession(wc),
+  }
+}
+
+test('BrowserPageSession attaches once, enables CDP domains, and preserves cdp.send escape hatch', async () => {
+  const { fakeDebugger, session } = makeSession()
+
+  await session.send('Runtime.evaluate', { expression: '1 + 1' })
+  await session.send('Runtime.evaluate', { expression: '2 + 2' })
+
+  assert.equal(fakeDebugger.attachCount, 1)
+  assert.deepEqual(
+    fakeDebugger.commands.slice(0, 5).map((command) => command.method),
+    ['Page.enable', 'Runtime.enable', 'DOM.enable', 'Network.enable', 'Target.setAutoAttach'],
+  )
+  assert.ok(fakeDebugger.commands.some((command) => command.method === 'Page.setLifecycleEventsEnabled'))
+  assert.equal(fakeDebugger.commands.filter((command) => command.method === 'Runtime.evaluate').length, 2)
+
+  await session.detach()
+  assert.equal(fakeDebugger.detachCount, 1)
+  assert.equal(fakeDebugger.isAttached(), false)
+})
+
+test('BrowserPageSession reports non-serializable evaluate arguments before CDP execution', async () => {
+  const { fakeDebugger, session } = makeSession()
+
+  await assert.rejects(
+    () => session.evaluatePageFunction((value) => value, [1n]),
+    /Page evaluate arguments must be JSON-serializable/,
+  )
+
+  assert.equal(fakeDebugger.commands.length, 0)
+})
+
+test('BrowserPageSession resolves load waits from CDP lifecycle events and resets page contexts on navigation', async () => {
+  const { fakeDebugger, session } = makeSession()
+
+  const pendingLoad = session.waitForLoadState('load', 1_000, 500)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  fakeDebugger.emit('message', {}, 'Page.lifecycleEvent', { name: 'load' })
+  await pendingLoad
+
+  await session.performLocatorAction({ kind: 'css', value: '#submit' }, 'click')
+  const initialWorldCount = fakeDebugger.commands.filter((command) => command.method === 'Page.createIsolatedWorld').length
+
+  fakeDebugger.emit('message', {}, 'Page.frameStartedLoading', { frameId: 'main-frame' })
+  await session.performLocatorAction({ kind: 'css', value: '#submit' }, 'click')
+
+  assert.equal(
+    fakeDebugger.commands.filter((command) => command.method === 'Page.createIsolatedWorld').length,
+    initialWorldCount + 1,
+  )
+})
+
+test('BrowserPageSession initializes attached CDP target sessions for OOPIFs', async () => {
+  const { fakeDebugger, session } = makeSession()
+
+  await session.send('Runtime.evaluate', { expression: '1' })
+  fakeDebugger.emit('message', {}, 'Target.attachedToTarget', {
+    sessionId: 'child-session',
+    targetInfo: { targetId: 'child-target', type: 'iframe' },
+  })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+
+  assert.deepEqual(
+    fakeDebugger.commands
+      .filter((command) => command.sessionId === 'child-session')
+      .map((command) => command.method),
+    [
+      'Page.enable',
+      'Runtime.enable',
+      'DOM.enable',
+      'Network.enable',
+      'Page.setLifecycleEventsEnabled',
+      'Page.addScriptToEvaluateOnNewDocument',
+    ],
+  )
+})
+
+test('BrowserPageSession exposes CDP screenshots and page-side observations', async () => {
+  const { fakeDebugger, session } = makeSession()
+
+  const screenshot = await session.captureScreenshot({
+    format: 'png',
+    clip: { x: 1, y: 2, width: 3, height: 4, scale: 1 },
+  })
+  const observation = await session.observe(123)
+
+  assert.equal(screenshot.data, Buffer.from('fake-png').toString('base64'))
+  assert.equal(observation.title, 'Example')
+  assert.deepEqual(
+    fakeDebugger.commands
+      .filter((command) => command.method === 'Page.captureScreenshot')
+      .map((command) => command.params),
+    [{ format: 'png', clip: { x: 1, y: 2, width: 3, height: 4, scale: 1 } }],
+  )
+  assert.equal(
+    fakeDebugger.commands.filter((command) => (
+      command.method === 'Runtime.evaluate' &&
+      String(command.params.expression || '').includes('helper["observe"]')
+    )).length,
+    1,
+  )
+})
+
+test('BrowserPageSession routes page inspection through the isolated-world helper', async () => {
+  const { fakeDebugger, session } = makeSession()
+
+  const inspection = await session.inspectPage({ includeText: true, maxTextChars: 500 })
+
+  assert.equal(inspection.title, 'Example')
+  assert.deepEqual(inspection.links, [{ text: 'Next', href: 'https://example.test/next' }])
+  assert.equal(
+    fakeDebugger.commands.filter((command) => (
+      command.method === 'Runtime.evaluate' &&
+      String(command.params.expression || '').includes('helper["inspectPage"]')
+    )).length,
+    1,
+  )
+})
+
+test('BrowserPageSession batches locator click prep through helper and dispatches native CDP input', async () => {
+  const { fakeDebugger, session } = makeSession()
+
+  const result = await session.performLocatorAction(
+    { kind: 'role', value: 'button', name: 'Submit' },
+    'click',
+  )
+
+  assert.equal(typeof result, 'object')
+  assert.equal((result as { ok?: unknown }).ok, true)
+  assert.equal((result as { nodeId?: unknown }).nodeId, 'css:#submit')
+  assert.equal(fakeDebugger.attachCount, 1)
+  assert.equal(
+    fakeDebugger.commands.filter((command) => command.method === 'Page.addScriptToEvaluateOnNewDocument').length,
+    1,
+  )
+  assert.equal(
+    fakeDebugger.commands.filter((command) => (
+      command.method === 'Runtime.evaluate' &&
+      String(command.params.expression || '').includes('helper["performLocatorAction"]')
+    )).length,
+    1,
+  )
+  assert.deepEqual(
+    fakeDebugger.commands
+      .filter((command) => command.method === 'Input.dispatchMouseEvent')
+      .map((command) => command.params.type),
+    ['mouseMoved', 'mousePressed', 'mouseReleased'],
+  )
+  assert.deepEqual(
+    fakeDebugger.commands
+      .filter((command) => command.method === 'Input.dispatchMouseEvent')
+      .map((command) => ({ x: command.params.x, y: command.params.y })),
+    [{ x: 44, y: 55 }, { x: 44, y: 55 }, { x: 44, y: 55 }],
+  )
+})
+
+test('BrowserPageSession resolves css node geometry with DOM.getBoxModel before falling back to helper', async () => {
+  const { fakeDebugger, session } = makeSession()
+
+  const rect = await session.resolveDomNodeRect('css:#submit')
+
+  assert.deepEqual(rect, { x: 10, y: 20, width: 100, height: 40 })
+  assert.deepEqual(
+    fakeDebugger.commands
+      .filter((command) => command.method.startsWith('DOM.'))
+      .map((command) => command.method),
+    ['DOM.enable', 'DOM.getDocument', 'DOM.querySelector', 'DOM.scrollIntoViewIfNeeded', 'DOM.getBoxModel'],
+  )
+})
+
+test('BrowserPageSession retries helper install without runImmediately when the first attempt is rejected', async () => {
+  class RetryDebugger extends FakeDebugger {
+    rejectsRunImmediately = true
+    async sendCommand(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<Record<string, unknown>> {
+      if (method === 'Page.addScriptToEvaluateOnNewDocument' && params.runImmediately === true && this.rejectsRunImmediately) {
+        this.commands.push({ method, params, sessionId })
+        this.rejectsRunImmediately = false
+        throw new Error('Invalid parameter: runImmediately')
+      }
+      return super.sendCommand(method, params, sessionId)
+    }
+  }
+  const fakeDebugger = new RetryDebugger()
+  const wc = {
+    id: 42,
+    debugger: fakeDebugger,
+    isDestroyed: () => false,
+  } as unknown as WebContents
+  const session = new BrowserPageSession(wc)
+
+  await session.observe(123)
+
+  const installCalls = fakeDebugger.commands.filter((command) => command.method === 'Page.addScriptToEvaluateOnNewDocument')
+  assert.equal(installCalls.length, 2)
+  assert.equal(installCalls[0].params.runImmediately, true)
+  assert.equal(installCalls[1].params.runImmediately, undefined)
+})
+
+test('BrowserPageSession recreates the isolated world after a stale-context error and retries the helper call', async () => {
+  class StaleContextDebugger extends FakeDebugger {
+    failedHelperOnce = false
+    async sendCommand(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<Record<string, unknown>> {
+      if (
+        method === 'Runtime.evaluate' &&
+        !this.failedHelperOnce &&
+        String(params.expression || '').includes('helper["observe"]')
+      ) {
+        this.commands.push({ method, params, sessionId })
+        this.failedHelperOnce = true
+        throw new Error('{"code":-32000,"message":"Cannot find context with specified id"}')
+      }
+      return super.sendCommand(method, params, sessionId)
+    }
+  }
+  const fakeDebugger = new StaleContextDebugger()
+  const wc = {
+    id: 99,
+    debugger: fakeDebugger,
+    isDestroyed: () => false,
+  } as unknown as WebContents
+  const session = new BrowserPageSession(wc)
+
+  const observation = await session.observe(100)
+
+  assert.equal(observation.title, 'Example')
+  const isolatedWorlds = fakeDebugger.commands.filter((command) => command.method === 'Page.createIsolatedWorld')
+  assert.equal(isolatedWorlds.length, 2)
+  const observeCalls = fakeDebugger.commands.filter((command) => (
+    command.method === 'Runtime.evaluate' &&
+    String(command.params.expression || '').includes('helper["observe"]')
+  ))
+  assert.equal(observeCalls.length, 2)
+})
+
+test('BrowserPageSession reads the viewport via Page.getLayoutMetrics when cssVisualViewport is present', async () => {
+  class LayoutMetricsDebugger extends FakeDebugger {
+    async sendCommand(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<Record<string, unknown>> {
+      if (method === 'Page.getLayoutMetrics') {
+        return {
+          cssVisualViewport: { clientWidth: 1200, clientHeight: 800, pageX: 0, pageY: 250 },
+          visualViewport: { clientWidth: 2400, clientHeight: 1600, pageX: 0, pageY: 500 },
+        }
+      }
+      return super.sendCommand(method, params, sessionId)
+    }
+  }
+  const fakeDebugger = new LayoutMetricsDebugger()
+  const wc = {
+    id: 77,
+    debugger: fakeDebugger,
+    isDestroyed: () => false,
+  } as unknown as WebContents
+  const session = new BrowserPageSession(wc)
+
+  const viewport = await session.getViewport()
+
+  assert.deepEqual(viewport, { width: 1200, height: 800, deviceScaleFactor: 2, scrollX: 0, scrollY: 250 })
+  assert.equal(
+    fakeDebugger.commands.filter((command) => (
+      command.method === 'Runtime.evaluate' &&
+      String(command.params.expression || '').includes('helper["viewport"]')
+    )).length,
+    0,
+  )
+})

@@ -1,0 +1,99 @@
+export const TERMINAL_START_CHANNEL = 'browser-shell:terminal:start'
+export const TERMINAL_WRITE_CHANNEL = 'browser-shell:terminal:write'
+export const TERMINAL_STOP_CHANNEL = 'browser-shell:terminal:stop'
+export const TERMINAL_RESIZE_CHANNEL = 'browser-shell:terminal:resize'
+export const TERMINAL_LIST_CHANNEL = 'browser-shell:terminal:list'
+
+export const terminalDataChannel = (terminalId: string): string =>
+  `browser-shell:terminal:data:${terminalId}`
+
+export const terminalStateChannel = (terminalId: string): string =>
+  `browser-shell:terminal:state:${terminalId}`
+
+export type BrowserShellTerminalState =
+  | 'starting'
+  | 'running'
+  | 'stopping'
+  | 'exited'
+  | 'failed'
+
+export interface BrowserShellTerminalDataEvent {
+  terminalId: string
+  data: string
+}
+
+export interface BrowserShellTerminalSnapshot {
+  id: string
+  terminalInstanceId: string
+  conversationId: string
+  scopeId: string
+  projectPath: string
+  cwd: string
+  shell: string
+  pid?: number
+  state: BrowserShellTerminalState
+  createdAt: number
+  updatedAt: number
+  exitedAt?: number
+  exitCode?: number | null
+  signal?: number | string | null
+  error?: string
+  cols: number
+  rows: number
+}
+
+export interface BrowserShellTerminalStartRequest {
+  conversationId: string
+  scopeId: string
+  projectPath: string
+  terminalInstanceId?: string
+  label?: string
+  cols?: number
+  rows?: number
+}
+
+export type BrowserShellTerminalStartResponse =
+  | { success: true; snapshot: BrowserShellTerminalSnapshot; replayData: string }
+  | { success: false; error: string }
+
+export interface BrowserShellTerminalWriteRequest {
+  terminalId: string
+  data: string
+}
+
+export interface BrowserShellTerminalStopRequest {
+  terminalId: string
+}
+
+export interface BrowserShellTerminalResizeRequest {
+  terminalId: string
+  cols: number
+  rows: number
+}
+
+export interface BrowserShellTerminalListRequest {
+  conversationId?: string
+  scopeId?: string
+  projectPath?: string
+  terminalInstanceId?: string
+}
+
+export type BrowserShellTerminalActionResponse =
+  | { success: true; snapshot?: BrowserShellTerminalSnapshot }
+  | { success: false; error: string }
+
+export interface BrowserShellTerminalApi {
+  start: (request: BrowserShellTerminalStartRequest) => Promise<BrowserShellTerminalStartResponse>
+  write: (request: BrowserShellTerminalWriteRequest) => Promise<BrowserShellTerminalActionResponse>
+  resize: (request: BrowserShellTerminalResizeRequest) => Promise<BrowserShellTerminalActionResponse>
+  stop: (request: BrowserShellTerminalStopRequest) => Promise<BrowserShellTerminalActionResponse>
+  list: (request?: BrowserShellTerminalListRequest) => Promise<BrowserShellTerminalSnapshot[]>
+  onData: (
+    terminalId: string,
+    callback: (payload: BrowserShellTerminalDataEvent) => void,
+  ) => () => void
+  onState: (
+    terminalId: string,
+    callback: (snapshot: BrowserShellTerminalSnapshot) => void,
+  ) => () => void
+}

@@ -1,0 +1,10 @@
+[
+  {
+    "path": "browser-tab",
+    "kind": "browser-tab",
+    "id": "tab:42",
+    "tabId": "tab:42",
+    "label": "Bug: thing crashes — foo/bar",
+    "url": "https://github.com/foo/bar/issues/42"
+  }
+]

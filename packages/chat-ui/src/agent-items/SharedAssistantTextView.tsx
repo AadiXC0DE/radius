@@ -1,0 +1,85 @@
+import * as React from 'react'
+import type { Components } from 'react-markdown'
+
+import { MemoizedMarkdownMessage } from '../markdown/MemoizedMarkdownMessage'
+import { createAssistantMarkdownComponents } from '../markdown/assistantMarkdownComponents'
+import { useStreamingDrain } from '../hooks/useStreamingDrain'
+
+// Pipeline (top → bottom):
+//   incomingText  →  useStreamingDrain (merge + rate-equalize)  →  MemoizedMarkdownMessage
+//   (raw delta)      (monotonic prefix, smooth advance)              (rehype + CSS fade)
+
+export interface SharedAssistantTextViewProps {
+  text: string
+  segmentId?: string
+  runId?: string
+  isFinal?: boolean
+  components?: Partial<Components>
+}
+
+const defaultAssistantMarkdownComponents = createAssistantMarkdownComponents()
+
+const StreamingAssistantMarkdown = React.memo(
+  function StreamingAssistantMarkdown({
+    text,
+    segmentId,
+    isStreaming,
+    components,
+  }: {
+    text: string
+    segmentId: string
+    isStreaming: boolean
+    components: Partial<Components>
+  }) {
+    if (!text) return null
+
+    return (
+      <MemoizedMarkdownMessage
+        text={text}
+        id={segmentId}
+        isStreaming={isStreaming}
+        className="text-neutral-900 dark:text-neutral-100"
+        components={components}
+      />
+    )
+  },
+  (prev, next) =>
+    prev.text === next.text
+    && prev.segmentId === next.segmentId
+    && prev.isStreaming === next.isStreaming
+    && prev.components === next.components,
+)
+
+/**
+ * Host-agnostic assistant text renderer.
+ *
+ * The streaming reveal animation is declarative end-to-end: the drain hook
+ * smooths the source text into a monotonic prefix; the rehype plugin wired
+ * into `MemoizedMarkdownMessage` wraps each new word in a span; a CSS
+ * keyframe fades each span in on first paint. This component owns no
+ * streaming state — all of that lives in `useStreamingDrain`.
+ */
+export function SharedAssistantTextView({
+  text,
+  segmentId: segmentIdProp,
+  runId,
+  isFinal = false,
+  components = defaultAssistantMarkdownComponents,
+}: SharedAssistantTextViewProps) {
+  const { displayText, segmentKey } = useStreamingDrain({
+    text: text ?? '',
+    isFinal,
+    segmentKey: segmentIdProp ?? runId,
+  })
+
+  if (!displayText) return null
+
+  return (
+    <StreamingAssistantMarkdown
+      text={displayText}
+      segmentId={segmentKey}
+      isStreaming={!isFinal}
+      components={components}
+    />
+  )
+}

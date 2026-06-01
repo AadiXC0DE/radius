@@ -1,0 +1,545 @@
+/**
+ * Pure derivations and constants used by the chat surface.
+ *
+ * Lifted out of `chat-surface.tsx` so the surface component file stays
+ * focused on state, handlers, and JSX wiring.
+ */
+
+import type * as React from 'react'
+
+import type { ChatAttachment, ChatMessage } from '@inspector/contracts'
+import type {
+  AgentEventItem,
+  AgentRunEntry,
+  ExploreItem,
+  InterleavedExploreItem,
+  ThinkingChildItem,
+  ThinkingItem,
+  ToolItem,
+} from '@inspector/chat-core'
+import { extractPlanDocumentPayload } from '../../../../../../packages/chat-ui/src/tools/PlanDocument/payload.ts'
+import type { BrowserShellAgentAuthStatuses } from '@shared/agent-auth/contracts'
+
+// 1x1 transparent gif used as a fallback when an attachment preview URL
+// can't be resolved (rather than rendering a broken-image icon).
+export const TRANSPARENT_IMAGE_PLACEHOLDER =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
+
+export interface UserMessageEntry {
+  key: string
+  turnIndex: number
+  messageIndex: number
+  text: string
+  htmlContent?: string
+  contentAsHTML: boolean
+  delivery?: 'steer'
+  providerId?: string
+  modelId?: string
+  sentAt?: number
+  imageAttachments: ChatAttachment[]
+}
+
+export interface UserMessageEntryRecord {
+  message: ChatMessage
+  entry: UserMessageEntry
+}
+
+export interface PendingPermissionSurface {
+  pendingPermissionItem: ToolItem | null
+  transcriptAgentRuns: AgentRunEntry[]
+}
+
+export interface CompletedPlanSurface {
+  item: ToolItem
+  markdown: string
+  title: string
+  turnIndex: number
+}
+
+/**
+ * Pull the concatenated text from a message's `parts` array. Used by
+ * both the user-message-entry builder and the last-user-text scan;
+ * keeping it in one helper means the part-shape narrowing lives in a
+ * single place.
+ */
+function extractTextFromParts(parts: ChatMessage['parts'] | undefined): string {
+  return (parts ?? [])
+    .filter(
+      (part): part is { type: 'text'; text: string } =>
+        (part as { type?: unknown })?.type === 'text' &&
+        typeof (part as { text?: unknown })?.text === 'string',
+    )
+    .map((part) => part.text)
+    .join('\n')
+}
+
+function createUserMessageEntry(
+  message: ChatMessage,
+  messageIndex: number,
+  turnIndex: number,
+): UserMessageEntry {
+  const text = extractTextFromParts(message.parts)
+  const htmlContent = typeof message.metadata?.htmlContent === 'string'
+    ? message.metadata.htmlContent
+    : undefined
+  const metadataCreatedAt = typeof message.metadata?.createdAt === 'number'
+    ? message.metadata.createdAt
+    : undefined
+  const messageCreatedAt = typeof message.createdAt === 'number'
+    ? message.createdAt
+    : message.createdAt instanceof Date
+      ? message.createdAt.getTime()
+      : typeof message.createdAt === 'string'
+        ? Date.parse(message.createdAt)
+        : undefined
+  const sentAt = metadataCreatedAt ?? (
+    typeof messageCreatedAt === 'number' && Number.isFinite(messageCreatedAt)
+      ? messageCreatedAt
+      : undefined
+  )
+
+  return {
+    key: message.id,
+    turnIndex,
+    messageIndex,
+    text: htmlContent ?? text,
+    htmlContent,
+    contentAsHTML: Boolean(htmlContent),
+    delivery: isSteeringUserMessage(message) ? 'steer' : undefined,
+    providerId: typeof message.metadata?.provider === 'string'
+      ? message.metadata.provider
+      : undefined,
+    modelId: typeof message.metadata?.model === 'string'
+      ? message.metadata.model
+      : undefined,
+    sentAt,
+    imageAttachments: message.metadata?.imageAttachments ?? [],
+  }
+}
+
+function isSteeringUserMessage(message: ChatMessage): boolean {
+  return message.metadata?.delivery === 'steer'
+}
+
+/**
+ * Build the user-message transcript entries from the raw chat messages.
+ *
+ * Pure derivation extracted from the surface so it can be unit-tested
+ * independently and so the surface component doesn't carry the inline
+ * 45-line `useMemo`.
+ */
+export function buildUserMessageEntries(messages: readonly ChatMessage[]): UserMessageEntry[] {
+  return buildUserMessageEntryRecords(messages).map((record) => record.entry)
+}
+
+/**
+ * Build user-message transcript entries while preserving entry object identity
+ * for unchanged message objects. Follow-up sends append a new user message to
+ * the session state; without this cache, every historical user message gets a
+ * fresh entry object and the whole transcript is treated as changed.
+ */
+export function buildUserMessageEntryRecords(
+  messages: readonly ChatMessage[],
+  previousRecords: readonly UserMessageEntryRecord[] = [],
+): UserMessageEntryRecord[] {
+  const records: UserMessageEntryRecord[] = []
+  const previousByMessage = new Map<ChatMessage, UserMessageEntry>()
+  for (const record of previousRecords) {
+    previousByMessage.set(record.message, record.entry)
+  }
+
+  let turnIndex = 0
+  messages.forEach((message, messageIndex) => {
+    if (message.role !== 'user') return
+    const entryTurnIndex = isSteeringUserMessage(message)
+      ? Math.max(0, turnIndex - 1)
+      : turnIndex
+    const previousEntry = previousByMessage.get(message)
+    const entry =
+      previousEntry &&
+      previousEntry.turnIndex === entryTurnIndex &&
+      previousEntry.messageIndex === messageIndex
+        ? previousEntry
+        : createUserMessageEntry(message, messageIndex, entryTurnIndex)
+    records.push({ message, entry })
+    if (!isSteeringUserMessage(message)) {
+      turnIndex++
+    }
+  })
+  return records
+}
+
+export type ProviderConnectionStatus = {
+  pi: boolean
+}
+
+/**
+ * Map the agent auth statuses payload to the connection-status shape that
+ * the shared `ChatInput` provider dropdown expects. The bundled runtime
+ * routes through the inference provider credentials connected in Settings.
+ */
+export function buildProviderConnectionStatus(
+  statuses: BrowserShellAgentAuthStatuses | null,
+): ProviderConnectionStatus {
+  return {
+    pi: statuses?.pi.connected ?? true,
+  }
+}
+
+function findCompletedPlanInTool(item: ToolItem, turnIndex: number): CompletedPlanSurface | null {
+  if (item.status !== 'completed') return null
+  const plan = extractPlanDocumentPayload(item)
+  if (!plan) return null
+  return {
+    item,
+    markdown: plan.markdown.trim(),
+    title: plan.title,
+    turnIndex,
+  }
+}
+
+function findCompletedPlanInExplore(item: ExploreItem, turnIndex: number): CompletedPlanSurface | null {
+  for (let index = item.items.length - 1; index >= 0; index--) {
+    const plan = findCompletedPlanInTool(item.items[index], turnIndex)
+    if (plan) return plan
+  }
+  return null
+}
+
+function findCompletedPlanInThinking(item: ThinkingItem, turnIndex: number): CompletedPlanSurface | null {
+  const children = item.children ?? []
+  for (let index = children.length - 1; index >= 0; index--) {
+    const child = children[index]
+    const plan = child.kind === 'tool'
+      ? findCompletedPlanInTool(child, turnIndex)
+      : findCompletedPlanInExplore(child, turnIndex)
+    if (plan) return plan
+  }
+  return null
+}
+
+function findCompletedPlanInInterleaved(item: InterleavedExploreItem, turnIndex: number): CompletedPlanSurface | null {
+  for (let index = item.items.length - 1; index >= 0; index--) {
+    const child = item.items[index]
+    if (child.kind !== 'tool') continue
+    const plan = findCompletedPlanInTool(child, turnIndex)
+    if (plan) return plan
+  }
+  return null
+}
+
+function findCompletedPlanInItem(item: AgentEventItem, turnIndex: number): CompletedPlanSurface | null {
+  switch (item.kind) {
+    case 'tool':
+      return findCompletedPlanInTool(item, turnIndex)
+    case 'explore':
+      return findCompletedPlanInExplore(item, turnIndex)
+    case 'thinking':
+      return findCompletedPlanInThinking(item, turnIndex)
+    case 'interleaved-explore':
+      return findCompletedPlanInInterleaved(item, turnIndex)
+    default:
+      return null
+  }
+}
+
+export function findLatestCompletedPlanSurface(agentRuns: readonly AgentRunEntry[]): CompletedPlanSurface | null {
+  for (let runIndex = agentRuns.length - 1; runIndex >= 0; runIndex--) {
+    const run = agentRuns[runIndex]
+    for (let itemIndex = run.items.length - 1; itemIndex >= 0; itemIndex--) {
+      const plan = findCompletedPlanInItem(run.items[itemIndex], run.turnIndex)
+      if (plan) return plan
+    }
+  }
+  return null
+}
+
+function findPendingPermissionToolInTool(item: ToolItem): ToolItem | null {
+  return item.permissionRequest ? item : null
+}
+
+function findPendingPermissionToolInExplore(item: ExploreItem): ToolItem | null {
+  for (let index = item.items.length - 1; index >= 0; index--) {
+    const pending = findPendingPermissionToolInTool(item.items[index])
+    if (pending) return pending
+  }
+  return null
+}
+
+function findPendingPermissionToolInThinking(item: ThinkingItem): ToolItem | null {
+  const children = item.children ?? []
+  for (let index = children.length - 1; index >= 0; index--) {
+    const child = children[index]
+    const pending = child.kind === 'tool'
+      ? findPendingPermissionToolInTool(child)
+      : findPendingPermissionToolInExplore(child)
+    if (pending) return pending
+  }
+  return null
+}
+
+function findPendingPermissionToolInInterleaved(item: InterleavedExploreItem): ToolItem | null {
+  for (let index = item.items.length - 1; index >= 0; index--) {
+    const child = item.items[index]
+    if (child.kind !== 'tool') continue
+    const pending = findPendingPermissionToolInTool(child)
+    if (pending) return pending
+  }
+  return null
+}
+
+function findPendingPermissionToolInItem(item: AgentEventItem): ToolItem | null {
+  switch (item.kind) {
+    case 'tool':
+      return findPendingPermissionToolInTool(item)
+    case 'explore':
+      return findPendingPermissionToolInExplore(item)
+    case 'thinking':
+      return findPendingPermissionToolInThinking(item)
+    case 'interleaved-explore':
+      return findPendingPermissionToolInInterleaved(item)
+    default:
+      return null
+  }
+}
+
+function isSyntheticPermissionLifecycleTool(item: ToolItem): boolean {
+  return (
+    item.permissionRequest != null ||
+    item.callId.startsWith('permission-')
+  )
+}
+
+function filterPermissionToolItems<TItem extends ToolItem | ThinkingChildItem | InterleavedExploreItem['items'][number]>(
+  items: readonly TItem[],
+): { changed: boolean; items: TItem[] } {
+  let changed = false
+  const filtered: TItem[] = []
+  for (const item of items) {
+    if (item.kind === 'tool' && isSyntheticPermissionLifecycleTool(item)) {
+      changed = true
+      continue
+    }
+    filtered.push(item)
+  }
+  return { changed, items: filtered }
+}
+
+function stripPendingPermissionExplore(item: ExploreItem): ExploreItem | null {
+  const filtered = filterPermissionToolItems(item.items)
+  if (filtered.items.length === 0) return null
+  return filtered.changed ? { ...item, items: filtered.items } : item
+}
+
+function filterThinkingChildren(
+  children: readonly ThinkingChildItem[],
+): { changed: boolean; items: ThinkingChildItem[] } {
+  let changed = false
+  const filtered: ThinkingChildItem[] = []
+  for (const child of children) {
+    if (child.kind === 'tool' && isSyntheticPermissionLifecycleTool(child)) {
+      changed = true
+      continue
+    }
+    if (child.kind === 'explore') {
+      const nextChild = stripPendingPermissionExplore(child)
+      if (nextChild !== child) changed = true
+      if (nextChild) filtered.push(nextChild)
+      continue
+    }
+    filtered.push(child)
+  }
+  return { changed, items: filtered }
+}
+
+function stripPendingPermissionItem(item: AgentEventItem): AgentEventItem | null {
+  if (item.kind === 'tool') {
+    return isSyntheticPermissionLifecycleTool(item) ? null : item
+  }
+
+  if (item.kind === 'explore') {
+    return stripPendingPermissionExplore(item)
+  }
+
+  if (item.kind === 'thinking') {
+    if (!item.children?.length) return item
+    const filtered = filterThinkingChildren(item.children)
+    return filtered.changed ? { ...item, children: filtered.items } : item
+  }
+
+  if (item.kind === 'interleaved-explore') {
+    const filtered = filterPermissionToolItems(item.items)
+    if (filtered.items.length === 0) return null
+    return filtered.changed ? { ...item, items: filtered.items } : item
+  }
+
+  return item
+}
+
+/**
+ * Move pending tool approval out of the transcript event stream.
+ *
+ * The agent processor stores permission prompts on pending `ToolItem`s
+ * because that keeps runner state provider-agnostic. Sol presents the
+ * active prompt in the same anchored-above-composer slot as error/auth
+ * banners, so this derivation returns both the latest pending prompt and
+ * an immutable transcript view with permission cards stripped out.
+ */
+export function buildPendingPermissionSurface(
+  agentRuns: AgentRunEntry[],
+): PendingPermissionSurface {
+  let pendingPermissionItem: ToolItem | null = null
+
+  for (let runIndex = agentRuns.length - 1; runIndex >= 0 && !pendingPermissionItem; runIndex--) {
+    const run = agentRuns[runIndex]
+    for (let itemIndex = run.items.length - 1; itemIndex >= 0; itemIndex--) {
+      const pending = findPendingPermissionToolInItem(run.items[itemIndex])
+      if (pending) {
+        pendingPermissionItem = pending
+        break
+      }
+    }
+  }
+
+  let changed = false
+  const transcriptAgentRuns = agentRuns.map((run) => {
+    let runChanged = false
+    const items: AgentEventItem[] = []
+    for (const item of run.items) {
+      const nextItem = stripPendingPermissionItem(item)
+      if (!nextItem) {
+        runChanged = true
+        continue
+      }
+      if (nextItem !== item) runChanged = true
+      items.push(nextItem)
+    }
+    if (!runChanged) return run
+    changed = true
+    return { ...run, items }
+  })
+
+  return {
+    pendingPermissionItem,
+    transcriptAgentRuns: changed ? transcriptAgentRuns : agentRuns,
+  }
+}
+
+/**
+ * Walk `messages` from the end and return the concatenated text from
+ * the last user-role message, or `null` if there isn't one.
+ *
+ * Used by the error-retry path to re-send the previous user turn
+ * without depending on the original attachments / mention contexts
+ * (the surface no longer holds them at retry time).
+ */
+export function getLastUserText(messages: readonly ChatMessage[]): { index: number; text: string } | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const candidate = messages[i]
+    if (candidate.role !== 'user') continue
+    return { index: i, text: extractTextFromParts(candidate.parts).trim() }
+  }
+  return null
+}
+
+/**
+ * Build the trailing "Attached images:" note appended to the user's
+ * message body when image attachments are present.
+ */
+export function buildAttachmentNote(attachments: Array<{ originalName: string }>): string {
+  if (attachments.length === 0) return ''
+  return [
+    `Attached image${attachments.length > 1 ? 's' : ''}:`,
+    ...attachments.map((attachment, index) => `${index + 1}. ${attachment.originalName}`),
+  ].join('\n')
+}
+
+/**
+ * Build the CSS custom-property bag that paints the chat surface's
+ * accent glow + send-button background. The renderer used to mint
+ * these inline via a `React.useMemo` over `chatSubmitAccent`; lifting
+ * it out keeps the surface component focused on JSX wiring and lets
+ * the math be unit-tested without rendering React.
+ *
+ * The keys mirror the variables consumed by `browser-shell.css`:
+ * `--chat-input-send-bg`, `--chat-input-send-bg-hover`,
+ * `--chat-page-glow-primary-{start,mid}` and the `-secondary-` /
+ * `-dark` variants.
+ */
+export function buildChatSurfaceAccentStyle(accent: string): React.CSSProperties {
+  return {
+    ['--chat-input-send-bg' as string]: accent,
+    ['--chat-input-send-bg-hover' as string]: accent,
+    ['--chat-page-glow-primary-start' as string]: `color-mix(in srgb, ${accent} 4%, transparent)`,
+    ['--chat-page-glow-primary-mid' as string]: `color-mix(in srgb, ${accent} 1%, transparent)`,
+    ['--chat-page-glow-secondary-start' as string]: `color-mix(in srgb, ${accent} 5%, transparent)`,
+    ['--chat-page-glow-secondary-mid' as string]: `color-mix(in srgb, ${accent} 1%, transparent)`,
+    ['--chat-page-glow-primary-start-dark' as string]: `color-mix(in srgb, ${accent} 22%, transparent)`,
+    ['--chat-page-glow-primary-mid-dark' as string]: `color-mix(in srgb, ${accent} 7%, transparent)`,
+    ['--chat-page-glow-secondary-start-dark' as string]: `color-mix(in srgb, ${accent} 14%, transparent)`,
+    ['--chat-page-glow-secondary-mid-dark' as string]: `color-mix(in srgb, ${accent} 5%, transparent)`,
+  }
+}
+
+/**
+ * Inline-style overrides applied when the chat surface is rendered in the
+ * docked side-panel layout (vs. the centered fullscreen / Start Page layout).
+ *
+ * The values collapse the gutters used by the fullscreen layout so the
+ * composer, transcript, and copy-history row hug the side panel edge:
+ *   - `--chat-inline-gutter`            → `ChatScrollableTranscript`
+ *                                          horizontal padding around messages
+ *   - `--chat-input-frame-x`            → `ChatSurfaceLayout` input frame
+ *                                          horizontal padding
+ *   - `--chat-input-frame-top`          → `ChatSurfaceLayout` input frame
+ *                                          top padding (non-compact)
+ *   - `--chat-copy-row-margin-bottom`   → `ChatScrollableTranscript`
+ *                                          copy-history row bottom margin
+ *
+ * Defaults for these variables live in the consumer Tailwind classes
+ * (e.g. `pt-[var(--chat-input-frame-top,1rem)]`), so the fullscreen layout
+ * keeps its prior look when this override is not applied.
+ */
+const DOCKED_CHAT_LAYOUT_STYLE_OVERRIDES: React.CSSProperties = {
+  ['--chat-inline-gutter' as string]: '0rem',
+  ['--chat-input-frame-x' as string]: '0rem',
+  ['--chat-input-frame-top' as string]: '0.25rem',
+  ['--chat-copy-row-margin-bottom' as string]: '0.25rem',
+}
+
+/**
+ * Layer the docked-side-chat layout overrides onto the base accent style.
+ *
+ * The base style holds the accent glow CSS variables (see
+ * `buildChatSurfaceAccentStyle`); this helper opts a docked-side-chat
+ * surface into the collapsed-gutter overrides documented on
+ * `DOCKED_CHAT_LAYOUT_STYLE_OVERRIDES`. Returning `baseStyle` unchanged in
+ * the non-docked case preserves React.useMemo identity for fullscreen and
+ * Start Page renders.
+ */
+export function buildChatSurfaceLayoutStyle(
+  baseStyle: React.CSSProperties,
+  options: { isDockedSideChat: boolean },
+): React.CSSProperties {
+  if (!options.isDockedSideChat) return baseStyle
+  return { ...baseStyle, ...DOCKED_CHAT_LAYOUT_STYLE_OVERRIDES }
+}
+
+/**
+ * Human-friendly provider label for use in error / status copy.
+ *
+ * The classifier may report a free-form provider id (extracted from
+ * `[provider:...]` prefixes); fall back to that string when it doesn't
+ * match one of the known browser-shell runtime providers.
+ */
+export function getProviderLabel(provider: string | undefined): string | null {
+  if (!provider) return null
+  switch (provider) {
+    case 'pi':
+      return 'Inference provider'
+    case 'cerebras':
+      return 'Cerebras'
+    default:
+      return provider
+  }
+}

@@ -1,0 +1,428 @@
+import type { WebContents } from 'electron'
+
+import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
+
+import {
+  getBrowserPageSession,
+  type BrowserHelperControl,
+  type BrowserHelperRect,
+} from '../page-session/index.ts'
+
+export type BrowserHarnessRect = BrowserHelperRect
+
+export type BrowserHarnessTabIdentity = {
+  id: number
+  webContentsId: number
+  targetId: string
+  browserTabId: string | null
+  url: string
+  title: string
+}
+
+/**
+ * Re-export of the in-page helper's control shape. The harness uses the same
+ * structure on both sides of the wire so they stay in lockstep.
+ */
+export type BrowserHarnessControl = BrowserHelperControl
+
+export type BrowserHarnessObservation = {
+  observedAt: string
+  tab: BrowserHarnessTabIdentity
+  url: string
+  title: string
+  viewport: {
+    width: number
+    height: number
+    deviceScaleFactor: number
+    scrollX: number
+    scrollY: number
+  } | null
+  screenshot?: {
+    width: number
+    height: number
+    mimeType?: string
+    dataBytes?: number
+    deviceScaleFactor?: number
+  }
+  activeElement: Record<string, unknown> | null
+  focusedElement: Record<string, unknown> | null
+  headings: Array<Record<string, unknown>>
+  controls: BrowserHarnessControl[]
+  dialogs: Array<Record<string, unknown>>
+  popovers: Array<Record<string, unknown>>
+  toasts: Array<Record<string, unknown>>
+  text: string
+  dom: Record<string, unknown>
+  visibleDom: Record<string, unknown>
+}
+
+export type BrowserHarnessTargetSnapshot = BrowserHarnessTabIdentity & {
+  destroyed: boolean
+}
+
+export type BrowserHarnessTargetDelta = {
+  opened: BrowserHarnessTargetSnapshot[]
+  closed: BrowserHarnessTargetSnapshot[]
+  changed: BrowserHarnessTargetSnapshot[]
+}
+
+export type BrowserHarnessActionDelta = {
+  stateChanged: boolean
+  noVisibleChange: boolean
+  summary: string
+  changes: string[]
+  urlChanged: boolean
+  titleChanged: boolean
+  focusChanged: boolean
+  activeElementChanged: boolean
+  controlsChanged: boolean
+  dialogsChanged: boolean
+  popoversChanged: boolean
+  toastsChanged: boolean
+  targetDelta: BrowserHarnessTargetDelta
+  before: {
+    url: string
+    title: string
+    focus: string
+    activeElement: string
+  }
+  after: {
+    url: string
+    title: string
+    focus: string
+    activeElement: string
+  }
+}
+
+type BrowserHarnessObservationOptions = {
+  maxTextChars?: number
+  screenshot?: BrowserHarnessObservation['screenshot']
+}
+
+const DEFAULT_TEXT_LIMIT = 4_000
+
+function cleanText(value: unknown, limit = 160): string {
+  return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, limit)
+}
+
+function normalizeUrlForTabMatch(value: unknown): string {
+  if (typeof value !== 'string' || !value) return ''
+  try {
+    const parsed = new URL(value)
+    parsed.hash = ''
+    return parsed.href
+  } catch {
+    return value
+  }
+}
+
+function tabUrlMatches(left: unknown, right: unknown): boolean {
+  const normalizedLeft = normalizeUrlForTabMatch(left)
+  const normalizedRight = normalizeUrlForTabMatch(right)
+  return Boolean(normalizedLeft && normalizedRight && normalizedLeft === normalizedRight)
+}
+
+function parseWebContentsId(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value > 0 ? value : null
+  }
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!/^\d+$/.test(trimmed)) return null
+  const parsed = Number(trimmed)
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
+}
+
+export function normalizeBrowserHarnessTab(
+  context: SolAgentHostBrowserHarnessContext | undefined,
+  wc: WebContents,
+): BrowserHarnessTabIdentity {
+  const url = wc.getURL()
+  const currentTab = context?.currentBrowserTab
+  const openTabs = context?.openBrowserTabs ?? []
+  const currentTabWebContentsId = parseWebContentsId(currentTab?.tabId)
+  const currentMatches = currentTab && (
+    currentTabWebContentsId === wc.id ||
+    (currentTabWebContentsId === null && (
+      tabUrlMatches(currentTab.url, url) ||
+      (context?.browserUrl && tabUrlMatches(context.browserUrl, url))
+    ))
+  )
+  const matchingOpenTab = openTabs.find((tab) => {
+    const tabWebContentsId = parseWebContentsId(tab?.tabId)
+    if (tabWebContentsId !== null) return tabWebContentsId === wc.id
+    return tabUrlMatches(tab?.url, url)
+  })
+  const identityBrowserTabId = context?.identity?.browserTabId
+  const identityWebContentsId = parseWebContentsId(identityBrowserTabId)
+  const browserTabId = currentMatches && currentTab?.tabId !== undefined
+    ? String(currentTab.tabId)
+    : matchingOpenTab?.tabId !== undefined
+      ? String(matchingOpenTab.tabId)
+      : identityWebContentsId === wc.id && identityBrowserTabId !== undefined
+        ? String(identityBrowserTabId)
+        : null
+
+  return {
+    id: wc.id,
+    webContentsId: wc.id,
+    targetId: `wc:${wc.id}`,
+    browserTabId,
+    url,
+    title: wc.getTitle(),
+  }
+}
+
+export async function getBrowserHarnessViewportInfo(wc: WebContents): Promise<{
+  width: number
+  height: number
+  deviceScaleFactor: number
+  scrollX: number
+  scrollY: number
+}> {
+  try {
+    const info = await getBrowserPageSession(wc).getViewport()
+    return {
+      width: Number.isFinite(info?.width) ? Number(info?.width) : 0,
+      height: Number.isFinite(info?.height) ? Number(info?.height) : 0,
+      deviceScaleFactor: Number.isFinite(info?.deviceScaleFactor) ? Number(info?.deviceScaleFactor) : 1,
+      scrollX: Number.isFinite(info?.scrollX) ? Number(info?.scrollX) : 0,
+      scrollY: Number.isFinite(info?.scrollY) ? Number(info?.scrollY) : 0,
+    }
+  } catch {
+    return { width: 0, height: 0, deviceScaleFactor: 1, scrollX: 0, scrollY: 0 }
+  }
+}
+
+export async function buildBrowserHarnessObservation(
+  wc: WebContents,
+  context: SolAgentHostBrowserHarnessContext | undefined,
+  options: BrowserHarnessObservationOptions = {},
+): Promise<BrowserHarnessObservation> {
+  const tab = normalizeBrowserHarnessTab(context, wc)
+  const maxTextChars = Math.max(0, Math.min(options.maxTextChars ?? DEFAULT_TEXT_LIMIT, 20_000))
+  const pageState = await getBrowserPageSession(wc).observe(maxTextChars)
+    .catch(async (error) => {
+      return {
+        error: error instanceof Error ? error.message : String(error),
+        url: tab.url,
+        title: tab.title,
+        text: '',
+        viewport: null,
+        activeElement: null,
+        headings: [],
+        controls: [],
+        links: [],
+        buttons: [],
+        inputs: [],
+        selects: [],
+        dialogs: [],
+        popovers: [],
+        toasts: [],
+      }
+    }) as Record<string, unknown>
+
+  const viewport = pageState.viewport && typeof pageState.viewport === 'object'
+    ? pageState.viewport as BrowserHarnessObservation['viewport']
+    : null
+  const headings = Array.isArray(pageState.headings) ? pageState.headings as Array<Record<string, unknown>> : []
+  const controls = Array.isArray(pageState.controls) ? pageState.controls as BrowserHarnessControl[] : []
+  const dialogs = Array.isArray(pageState.dialogs) ? pageState.dialogs as Array<Record<string, unknown>> : []
+  const popovers = Array.isArray(pageState.popovers) ? pageState.popovers as Array<Record<string, unknown>> : []
+  const toasts = Array.isArray(pageState.toasts) ? pageState.toasts as Array<Record<string, unknown>> : []
+  const text = typeof pageState.text === 'string' ? pageState.text : ''
+  const activeElement = pageState.activeElement && typeof pageState.activeElement === 'object'
+    ? pageState.activeElement as Record<string, unknown>
+    : null
+  const dom = {
+    url: typeof pageState.url === 'string' ? pageState.url : tab.url,
+    title: typeof pageState.title === 'string' ? pageState.title : tab.title,
+    text,
+    links: Array.isArray(pageState.links) ? pageState.links : [],
+    inputs: Array.isArray(pageState.inputs) ? pageState.inputs : [],
+    buttons: Array.isArray(pageState.buttons) ? pageState.buttons : [],
+    controls: controls.slice(0, 80),
+    headings: headings.slice(0, 24),
+    dialogs,
+    popovers,
+    toasts,
+  }
+  const visibleDom = {
+    url: typeof pageState.url === 'string' ? pageState.url : tab.url,
+    title: typeof pageState.title === 'string' ? pageState.title : tab.title,
+    viewport,
+    text,
+    links: Array.isArray(pageState.links) ? pageState.links : [],
+    buttons: Array.isArray(pageState.buttons) ? pageState.buttons : [],
+    inputs: Array.isArray(pageState.inputs) ? pageState.inputs : [],
+    selects: Array.isArray(pageState.selects) ? pageState.selects : [],
+    controls,
+    headings,
+    dialogs,
+    popovers,
+    toasts,
+    activeElement,
+    focusedElement: activeElement,
+  }
+
+  return {
+    observedAt: new Date().toISOString(),
+    tab,
+    url: typeof pageState.url === 'string' ? pageState.url : tab.url,
+    title: typeof pageState.title === 'string' ? pageState.title : tab.title,
+    viewport,
+    ...(options.screenshot ? { screenshot: options.screenshot } : {}),
+    activeElement,
+    focusedElement: activeElement,
+    headings,
+    controls,
+    dialogs,
+    popovers,
+    toasts,
+    text,
+    dom,
+    visibleDom,
+  }
+}
+
+export function snapshotBrowserHarnessTargets(
+  candidates: WebContents[],
+  context: SolAgentHostBrowserHarnessContext | undefined,
+): BrowserHarnessTargetSnapshot[] {
+  return candidates.map((wc) => {
+    try {
+      const destroyed = wc.isDestroyed()
+      const identity = destroyed
+        ? {
+            id: wc.id,
+            webContentsId: wc.id,
+            targetId: `wc:${wc.id}`,
+            browserTabId: null,
+            url: '',
+            title: '',
+          }
+        : normalizeBrowserHarnessTab(context, wc)
+      return {
+        ...identity,
+        destroyed,
+      }
+    } catch {
+      return {
+        id: wc.id,
+        webContentsId: wc.id,
+        targetId: `wc:${wc.id}`,
+        browserTabId: null,
+        url: '',
+        title: '',
+        destroyed: true,
+      }
+    }
+  })
+}
+
+export function diffBrowserHarnessTargets(
+  before: BrowserHarnessTargetSnapshot[],
+  after: BrowserHarnessTargetSnapshot[],
+): BrowserHarnessTargetDelta {
+  const beforeById = new Map(before.map((target) => [target.webContentsId, target]))
+  const afterById = new Map(after.map((target) => [target.webContentsId, target]))
+  return {
+    opened: after.filter((target) => !beforeById.has(target.webContentsId)),
+    closed: before.filter((target) => !afterById.has(target.webContentsId)),
+    changed: after.filter((target) => {
+      const previous = beforeById.get(target.webContentsId)
+      return Boolean(previous && (previous.url !== target.url || previous.title !== target.title || previous.destroyed !== target.destroyed))
+    }),
+  }
+}
+
+function signatureForElement(value: Record<string, unknown> | null): string {
+  if (!value) return ''
+  return [
+    cleanText(value.node_id),
+    cleanText(value.role),
+    cleanText(value.tag),
+    cleanText(value.name),
+    cleanText(value.text),
+  ].filter(Boolean).join('|')
+}
+
+function signatureForList(values: Array<Record<string, unknown>>, fields: string[]): string {
+  return values
+    .map((value) => fields.map((field) => cleanText(value[field])).join('|'))
+    .join('\n')
+}
+
+function signatureForControls(values: BrowserHarnessControl[]): string {
+  return values
+    .map((control) => [
+      control.node_id,
+      control.role,
+      control.name,
+      control.text,
+      String(control.expanded),
+      String(control.selected),
+      String(control.checked),
+      String(control.disabled),
+    ].map((value) => cleanText(value)).join('|'))
+    .join('\n')
+}
+
+export function summarizeBrowserHarnessActionDelta(
+  before: BrowserHarnessObservation,
+  after: BrowserHarnessObservation,
+  targetDelta: BrowserHarnessTargetDelta,
+): BrowserHarnessActionDelta {
+  const beforeFocus = signatureForElement(before.focusedElement)
+  const afterFocus = signatureForElement(after.focusedElement)
+  const beforeActive = signatureForElement(before.activeElement)
+  const afterActive = signatureForElement(after.activeElement)
+  const urlChanged = before.url !== after.url
+  const titleChanged = before.title !== after.title
+  const focusChanged = beforeFocus !== afterFocus
+  const activeElementChanged = beforeActive !== afterActive
+  const controlsChanged = signatureForControls(before.controls) !== signatureForControls(after.controls)
+  const dialogsChanged = signatureForList(before.dialogs, ['role', 'name', 'text', 'node_id']) !== signatureForList(after.dialogs, ['role', 'name', 'text', 'node_id'])
+  const popoversChanged = signatureForList(before.popovers, ['role', 'name', 'text', 'node_id']) !== signatureForList(after.popovers, ['role', 'name', 'text', 'node_id'])
+  const toastsChanged = signatureForList(before.toasts, ['role', 'name', 'text', 'node_id']) !== signatureForList(after.toasts, ['role', 'name', 'text', 'node_id'])
+  const targetChanged = targetDelta.opened.length > 0 || targetDelta.closed.length > 0 || targetDelta.changed.length > 0
+  const changes = [
+    urlChanged ? 'URL changed' : '',
+    titleChanged ? 'title changed' : '',
+    focusChanged || activeElementChanged ? 'focus changed' : '',
+    controlsChanged ? 'visible controls changed' : '',
+    dialogsChanged ? 'dialogs changed' : '',
+    popoversChanged ? 'popovers changed' : '',
+    toastsChanged ? 'toasts changed' : '',
+    targetDelta.opened.length > 0 ? `${targetDelta.opened.length} target opened` : '',
+    targetDelta.closed.length > 0 ? `${targetDelta.closed.length} target closed` : '',
+  ].filter(Boolean)
+  const stateChanged = changes.length > 0 || targetChanged
+  return {
+    stateChanged,
+    noVisibleChange: !stateChanged,
+    summary: stateChanged ? changes.join('; ') : 'no visible state change detected',
+    changes,
+    urlChanged,
+    titleChanged,
+    focusChanged,
+    activeElementChanged,
+    controlsChanged,
+    dialogsChanged,
+    popoversChanged,
+    toastsChanged,
+    targetDelta,
+    before: {
+      url: before.url,
+      title: before.title,
+      focus: beforeFocus,
+      activeElement: beforeActive,
+    },
+    after: {
+      url: after.url,
+      title: after.title,
+      focus: afterFocus,
+      activeElement: afterActive,
+    },
+  }
+}

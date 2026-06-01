@@ -1,0 +1,194 @@
+// Inlined from inspector/app/lib/utils/error-detection so chat-core doesn't
+// have to depend on app-only utilities.
+const CREDITS_EXHAUSTED_KEYWORDS = [
+  'run out of credits',
+  'out of credits',
+  'credits exhausted',
+  'no credits remaining',
+  'upgrade your plan',
+] as const
+
+function isCreditsExhaustedError(message: string): boolean {
+  const lower = message.toLowerCase()
+  return CREDITS_EXHAUSTED_KEYWORDS.some((keyword) => lower.includes(keyword))
+}
+
+export type ChatErrorCategory = 'provider_outage' | 'network_error' | 'inspector_outage' | 'credits_exhausted'
+
+export interface ClassifiedChatError {
+  category: ChatErrorCategory
+  title: string
+  description: string
+  retryable: boolean
+  autoRetry: boolean
+  autoRetryMaxAttempts: number
+  retryDelayMs: number
+  provider?: string
+}
+
+const NETWORK_ERROR_PATTERNS = [
+  /Failed to fetch/i,
+  /ERR_NETWORK/i,
+  /ERR_INTERNET_DISCONNECTED/i,
+  /net::ERR_/i,
+  /NetworkError/i,
+  /ECONNREFUSED/i,
+  /ECONNRESET/i,
+  /ENOTFOUND/i,
+  /ETIMEDOUT/i,
+  /network\s*request\s*failed/i,
+  /fetch\s*failed/i,
+]
+
+const PROVIDER_OUTAGE_PATTERNS = [
+  /overloaded/i,
+  /\b529\b/,
+  /\b503\b.*(?:anthropic|claude|openai|cerebras)/i,
+  /(?:anthropic|claude|openai|cerebras).*\b503\b/i,
+  /capacity/i,
+  /model.*unavailable/i,
+  /too many requests/i,
+  /rate.limit/i,
+  /server_error.*anthropic/i,
+  /anthropic.*server_error/i,
+  /anthropic.*overloaded/i,
+  /claude.*overloaded/i,
+  /openai.*overloaded/i,
+  /cerebras.*overloaded/i,
+  /upstream.*timeout/i,
+  /model is currently/i,
+  /APIError:\s*Internal server error/i,
+  /UnknownError:\s*AI_TypeValidationError/i,
+  /Encountered a server error/i,
+  /server error.*please try again/i,
+]
+
+const HTTP_STATUS_PATTERN = /HTTP (\d{3}):/
+const SESSION_STATUS_PATTERN = /\[status:(\d{3})\]/
+
+function isOffline(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean' && !navigator.onLine
+}
+
+function extractHttpStatus(message: string): number | null {
+  const match = message.match(HTTP_STATUS_PATTERN) || message.match(SESSION_STATUS_PATTERN)
+  return match ? parseInt(match[1], 10) : null
+}
+
+function isNonRetryable(message: string): boolean {
+  return /\[non-retryable\]/.test(message)
+}
+
+function matchesAny(message: string, patterns: RegExp[]): boolean {
+  return patterns.some(p => p.test(message))
+}
+
+const PROVIDER_OUTAGE: ClassifiedChatError = {
+  category: 'provider_outage',
+  title: 'AI provider is temporarily unavailable',
+  description: 'The AI service is experiencing high demand. Retrying automatically...',
+  retryable: true,
+  autoRetry: true,
+  autoRetryMaxAttempts: 3,
+  retryDelayMs: 3000,
+}
+
+const CLIENT_ERROR: ClassifiedChatError = {
+  category: 'inspector_outage',
+  title: 'Request failed',
+  description: 'The AI provider rejected the request. Please check your input and try again.',
+  retryable: true,
+  autoRetry: false,
+  autoRetryMaxAttempts: 0,
+  retryDelayMs: 0,
+}
+
+function extractProvider(message: string): string | undefined {
+  const match = message.match(/\[provider:([^\]]+)\]/)
+  return match?.[1] || undefined
+}
+
+function hasProviderPrefix(message: string): boolean {
+  return /\[provider:/.test(message)
+}
+
+export function classifyChatError(error: Error): ClassifiedChatError {
+  const message = error.message || ''
+  const provider = extractProvider(message)
+
+  if (isCreditsExhaustedError(message)) {
+    return {
+      category: 'credits_exhausted',
+      title: 'Credits exhausted',
+      description: 'Your credits have been exhausted.',
+      retryable: false,
+      autoRetry: false,
+      autoRetryMaxAttempts: 0,
+      retryDelayMs: 0,
+      provider,
+    }
+  }
+
+  if (isOffline() || matchesAny(message, NETWORK_ERROR_PATTERNS)) {
+    return {
+      category: 'network_error',
+      title: 'Connection lost',
+      description: 'You appear to be offline. Check your internet connection and try again.',
+      retryable: true,
+      autoRetry: false,
+      autoRetryMaxAttempts: 1,
+      retryDelayMs: 0,
+      provider,
+    }
+  }
+
+  // Non-retryable errors from the upstream API (e.g. 400 Bad Request with invalid
+  // image data) should never auto-retry — they'll fail the same way every time.
+  if (isNonRetryable(message)) {
+    return { ...CLIENT_ERROR, provider }
+  }
+
+  if (matchesAny(message, PROVIDER_OUTAGE_PATTERNS)) {
+    return { ...PROVIDER_OUTAGE, provider }
+  }
+
+  const httpStatus = extractHttpStatus(message)
+  const isProvider = hasProviderPrefix(message)
+
+  if (httpStatus && httpStatus >= 500) {
+    if (httpStatus === 529 || httpStatus === 503 || isProvider) {
+      return { ...PROVIDER_OUTAGE, provider }
+    }
+
+    return {
+      category: 'inspector_outage',
+      title: 'Something went wrong',
+      description: 'Inspector is having trouble processing your request. Our team has been notified.',
+      retryable: true,
+      autoRetry: false,
+      autoRetryMaxAttempts: 0,
+      retryDelayMs: 10000,
+      provider,
+    }
+  }
+
+  // 4xx errors from upstream API — client errors that won't resolve on retry
+  if (httpStatus && httpStatus >= 400 && httpStatus < 500) {
+    return { ...CLIENT_ERROR, provider }
+  }
+
+  if (isProvider && !httpStatus) {
+    return { ...PROVIDER_OUTAGE, provider }
+  }
+
+  return {
+    category: 'inspector_outage',
+    title: 'Something went wrong',
+    description: 'An unexpected error occurred. Please try again.',
+    retryable: true,
+    autoRetry: false,
+    autoRetryMaxAttempts: 0,
+    retryDelayMs: 5000,
+    provider,
+  }
+}

@@ -1,0 +1,355 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import {
+  isPiAuthError,
+  normalizePiEvent,
+  type PiEventNormalizationRun,
+} from '../../src/main/lib/pi/pi-event-normalizer.ts'
+
+function createRun(overrides: Partial<PiEventNormalizationRun> = {}): PiEventNormalizationRun {
+  return {
+    runId: 'pi-run-test',
+    assistantTextByKey: new Map(),
+    aborted: false,
+    ...overrides,
+  }
+}
+
+test('Pi terminal tool labels expose the file target for numbered read commands', () => {
+  const command = "nl -ba packages/chat-ui/src/agent-items/SharedInterleavedExploreView.tsx | sed -n '1,120p'"
+  const [event] = normalizePiEvent({
+    type: 'tool_execution_start',
+    toolCallId: 'tool-read',
+    toolName: 'Bash',
+    args: { command },
+  }, createRun())
+
+  assert.equal(event?.type, 'tool_call')
+  assert.equal(event?.toolLabel, 'Reading SharedInterleavedExploreView.tsx:1-120')
+  assert.deepEqual(event?.tool, {
+    kind: 'terminal',
+    protocol: 'bash',
+    isExploreLike: false,
+    command,
+  })
+})
+
+test('Pi auth error detection includes invalidated ChatGPT OAuth tokens', () => {
+  assert.equal(isPiAuthError('Encountered invalidated oauth token for user, failing request'), true)
+  assert.equal(isPiAuthError('provider returned invalid_grant while refreshing oauth'), true)
+  assert.equal(isPiAuthError('Your authentication token has been invalidated. Please try signing in again.'), true)
+  assert.equal(isPiAuthError('ordinary browser harness target error'), false)
+})
+
+test('Pi terminal tool labels keep generic copy only when no command is available', () => {
+  const [event] = normalizePiEvent({
+    type: 'tool_execution_start',
+    toolCallId: 'tool-empty',
+    toolName: 'Bash',
+    args: {},
+  }, createRun())
+
+  assert.equal(event?.type, 'tool_call')
+  assert.equal(event?.toolLabel, 'Running command')
+})
+
+test('Pi browser harness tools keep native labels and structured results', () => {
+  const [event] = normalizePiEvent({
+    type: 'tool_execution_end',
+    toolCallId: 'browser-run',
+    toolName: 'browser_run',
+    args: {
+      code: 'return page.text()',
+    },
+    result: {
+      content: [{ type: 'text', text: '{ "ok": true }' }],
+      details: {
+        ok: true,
+        result: {
+          status: 'Button clicked by harness',
+          clicked: true,
+        },
+      },
+    },
+    isError: false,
+  }, createRun())
+
+  assert.equal(event?.type, 'tool_call')
+  assert.equal(event.subtype, 'completed')
+  assert.equal(event.toolName, 'browser_run')
+  assert.equal(event.toolLabel, 'Running browser workbench')
+  assert.deepEqual(event.tool, {
+    kind: 'unknown',
+    protocol: 'native',
+    isExploreLike: false,
+  })
+  assert.deepEqual(event.result, {
+    success: {
+      content: [{ type: 'text', text: '{ "ok": true }' }],
+      details: {
+        ok: true,
+        result: {
+          status: 'Button clicked by harness',
+          clicked: true,
+        },
+      },
+    },
+  })
+})
+
+test('Pi provider transport failures are visible but non-terminal system notices', () => {
+  const [event] = normalizePiEvent({
+    type: 'message',
+    message: {
+      role: 'assistant',
+      stopReason: 'error',
+      errorMessage: 'WebSocket closed 1000',
+      diagnostics: [{
+        type: 'provider_transport_failure',
+        error: { message: 'WebSocket closed 1000' },
+        details: {
+          phase: 'after_message_stream_start',
+          eventsEmitted: true,
+        },
+      }],
+      content: [{ type: 'thinking', thinking: '' }],
+    },
+  }, createRun())
+
+  assert.equal(event?.type, 'system')
+  assert.equal(event.level, 'warning')
+  assert.match(event.message, /Provider stream disconnected/)
+  assert.match(event.message, /keeping the Pi run alive/)
+})
+
+test('Pi provider request errors surface instead of disappearing', () => {
+  const [event] = normalizePiEvent({
+    type: 'message',
+    message: {
+      role: 'assistant',
+      stopReason: 'error',
+      errorMessage: 'Codex error: invalid image_url',
+      content: [],
+    },
+  }, createRun())
+
+  assert.equal(event?.type, 'system')
+  assert.equal(event.level, 'warning')
+  assert.match(event.message, /Provider request failed/)
+  assert.match(event.message, /invalid image_url/)
+})
+
+test('Pi agent_end provider errors fail the turn instead of disappearing', () => {
+  const events = normalizePiEvent({
+    type: 'agent_end',
+    messages: [{
+      role: 'assistant',
+      stopReason: 'error',
+      errorMessage: 'Your authentication token has been invalidated. Please try signing in again.',
+      content: [],
+      diagnostics: [{
+        type: 'provider_transport_failure',
+        error: { message: 'Received network error or non-101 status code.' },
+      }],
+    }],
+  }, createRun())
+
+  assert.equal(events.length, 2)
+  const [error, result] = events
+  assert.equal(error?.type, 'error')
+  assert.match(error.message, /authentication token has been invalidated/)
+  assert.equal(result?.type, 'result')
+  assert.equal(result.exitCode, 1)
+})
+
+test('Pi browser navigate tool gets the browser navigation label', () => {
+  const [event] = normalizePiEvent({
+    type: 'tool_execution_start',
+    toolCallId: 'browser-navigate',
+    toolName: 'browser_navigate',
+    args: {
+      url: 'https://example.com/',
+    },
+  }, createRun())
+
+  assert.equal(event?.type, 'tool_call')
+  assert.equal(event.subtype, 'started')
+  assert.equal(event.toolName, 'browser_navigate')
+  assert.equal(event.toolLabel, 'Navigating browser')
+  assert.deepEqual(event.tool, {
+    kind: 'unknown',
+    protocol: 'native',
+    isExploreLike: false,
+  })
+})
+
+test('Pi web_search gets Codex-style web search metadata and results', () => {
+  const [started] = normalizePiEvent({
+    type: 'tool_execution_start',
+    toolCallId: 'search-1',
+    toolName: 'web_search',
+    args: {
+      query: 'latest OpenAI web search docs',
+    },
+  }, createRun())
+
+  assert.equal(started?.type, 'tool_call')
+  assert.equal(started.subtype, 'started')
+  assert.equal(started.toolName, 'web_search')
+  assert.equal(started.toolLabel, 'Searching web for "latest OpenAI web search docs"')
+  assert.deepEqual(started.tool, {
+    kind: 'search',
+    protocol: 'web',
+    isExploreLike: true,
+  })
+
+  const [completed] = normalizePiEvent({
+    type: 'tool_execution_end',
+    toolCallId: 'search-1',
+    toolName: 'web_search',
+    args: {
+      query: 'latest OpenAI web search docs',
+    },
+    result: {
+      content: [{ type: 'text', text: '{"results":[]}' }],
+      details: {
+        query: 'latest OpenAI web search docs',
+        results: [
+          {
+            title: 'Web search',
+            url: 'https://developers.openai.com/api/docs/guides/tools-web-search',
+            snippet: 'Use hosted web_search in Responses.',
+          },
+        ],
+        total_results: 1,
+      },
+    },
+  }, createRun())
+
+  assert.equal(completed?.type, 'tool_call')
+  assert.equal(completed.subtype, 'completed')
+  assert.deepEqual(completed.result, {
+    success: {
+      query: 'latest OpenAI web search docs',
+      results: [
+        {
+          title: 'Web search',
+          url: 'https://developers.openai.com/api/docs/guides/tools-web-search',
+          snippet: 'Use hosted web_search in Responses.',
+        },
+      ],
+      total_results: 1,
+    },
+  })
+})
+
+test('Pi browser harness active and legacy tools get native labels and redact typed text', () => {
+  const expectedLabels = new Map([
+    ['browser_observe', 'Observing browser'],
+    ['browser_screenshot', 'Taking browser screenshot'],
+    ['browser_visible_dom', 'Reading visible browser DOM'],
+    ['browser_tabs', 'Listing browser tabs'],
+    ['browser_claim_tab', 'Claiming browser tab'],
+    ['browser_click', 'Clicking browser'],
+    ['browser_double_click', 'Double-clicking browser'],
+    ['browser_copy', 'Copying from browser'],
+    ['browser_paste', 'Pasting into browser'],
+    ['browser_move', 'Moving browser mouse'],
+    ['browser_drag', 'Dragging in browser'],
+    ['browser_type', 'Typing in browser'],
+    ['browser_keypress', 'Pressing browser key'],
+    ['browser_scroll', 'Scrolling browser'],
+    ['browser_clipboard_read_text', 'Reading browser clipboard'],
+    ['browser_clipboard_write_text', 'Writing browser clipboard'],
+    ['browser_clipboard_read', 'Reading browser clipboard'],
+    ['browser_clipboard_write', 'Writing browser clipboard'],
+    ['browser_dom_click', 'Clicking browser DOM node'],
+    ['browser_dom_double_click', 'Double-clicking browser DOM node'],
+    ['browser_dom_scroll', 'Scrolling browser DOM node'],
+    ['browser_dom_keypress', 'Pressing browser DOM key'],
+    ['browser_dom_type', 'Typing in browser DOM'],
+    ['browser_wait', 'Waiting for browser'],
+  ])
+
+  for (const [toolName, label] of expectedLabels) {
+    const [event] = normalizePiEvent({
+      type: 'tool_execution_start',
+      toolCallId: toolName,
+      toolName,
+      args: toolName === 'browser_type' || toolName === 'browser_clipboard_write_text' || toolName === 'browser_dom_type'
+        ? { text: 'super-secret' }
+        : toolName === 'browser_clipboard_write'
+          ? { items: [{ entries: [{ mime_type: 'text/plain', text: 'super-secret' }, { mimeType: 'image/png', base64: 'YWJjZGVm' }] }] }
+        : toolName === 'browser_click'
+          ? { x: 12, y: 34 }
+          : {},
+    }, createRun())
+
+    assert.equal(event?.type, 'tool_call')
+    assert.equal(event.toolName, toolName)
+    assert.equal(event.toolLabel, label)
+    assert.equal(event.tool.protocol, 'native')
+    if (toolName === 'browser_type' || toolName === 'browser_clipboard_write_text' || toolName === 'browser_dom_type') {
+      assert.deepEqual(event.args, { text: '[redacted 12 chars]' })
+      assert.equal(JSON.stringify(event.raw).includes('super-secret'), false)
+    }
+    if (toolName === 'browser_clipboard_write') {
+      assert.equal(JSON.stringify(event.args).includes('super-secret'), false)
+      assert.equal(JSON.stringify(event.args).includes('YWJjZGVm'), false)
+      assert.equal(JSON.stringify(event.raw).includes('super-secret'), false)
+    }
+  }
+})
+
+test('Pi plan mode streams assistant text as a plan document tool item', () => {
+  const run = createRun({ chatMode: 'plan' })
+  const [event] = normalizePiEvent({
+    type: 'message_update',
+    assistantMessageEvent: { type: 'text_delta', delta: '# Plan\n\n1. Inspect the reducer\n' },
+    message: {
+      role: 'assistant',
+      responseId: 'plan-response',
+      content: [],
+    },
+  }, run)
+
+  assert.equal(event?.type, 'tool_call')
+  assert.equal(event?.subtype, 'completed')
+  assert.equal(event?.toolName, 'CodexPlan')
+  assert.equal(event?.toolLabel, 'Plan')
+  assert.equal(event?.callId, 'pi-plan-pi-run-test-plan-response')
+  assert.deepEqual(event?.result, {
+    success: {
+      markdown: '# Plan\n\n1. Inspect the reducer\n',
+      title: 'Plan',
+    },
+  })
+})
+
+test('Pi plan mode final assistant messages update the same plan document', () => {
+  const run = createRun({ chatMode: 'plan' })
+  const [event] = normalizePiEvent({
+    type: 'message_end',
+    message: {
+      role: 'assistant',
+      responseId: 'plan-response',
+      content: [
+        {
+          type: 'text',
+          text: '# Plan\n\n1. Inspect the reducer\n2. Wire Pi plan mode\n',
+        },
+      ],
+    },
+  }, run)
+
+  assert.equal(event?.type, 'tool_call')
+  assert.equal(event?.toolName, 'CodexPlan')
+  assert.equal(event?.callId, 'pi-plan-pi-run-test-plan-response')
+  assert.deepEqual(event?.result, {
+    success: {
+      markdown: '# Plan\n\n1. Inspect the reducer\n2. Wire Pi plan mode\n',
+      title: 'Plan',
+    },
+  })
+})

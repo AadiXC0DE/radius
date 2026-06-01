@@ -1,0 +1,119 @@
+@import '@inspector/brand/css/base.css';
+
+:root {
+  --background: var(--sol-color-cream-hsl);
+  --foreground: var(--sol-color-deep-night-hsl);
+  --card: 0 0% 100%;
+  --card-foreground: var(--sol-color-deep-night-hsl);
+  --popover: 0 0% 100%;
+  --popover-foreground: var(--sol-color-deep-night-hsl);
+  --primary: var(--sol-color-charcoal-hsl);
+  --primary-foreground: 0 0% 98%;
+  --secondary: var(--sol-color-cream-hsl);
+  --secondary-foreground: var(--sol-color-deep-night-hsl);
+  --muted: var(--sol-color-cream-hsl);
+  --muted-foreground: var(--sol-color-forest-hsl);
+  --accent: var(--sol-color-sky-hsl);
+  --accent-foreground: var(--sol-color-white-hsl);
+  --destructive: 0 84.2% 60.2%;
+  --destructive-foreground: 0 0% 98%;
+  --border: 48 12% 88%;
+  --input: 48 12% 88%;
+  --ring: var(--sol-color-sky-hsl);
+  --radius: 0.5rem;
+  --surface-elevated: rgba(255, 255, 255, 0.7);
+  --surface-primary: #ffffff;
+  --surface-secondary: var(--sol-color-cream);
+  --border-primary: color-mix(in srgb, var(--sol-color-deep-night) 10%, transparent);
+  --border-secondary: color-mix(in srgb, var(--sol-color-deep-night) 18%, transparent);
+  --shell-header-bg: rgb(var(--sol-color-cream-rgb) / 0.88);
+  --shell-separator: rgba(15, 23, 42, 0.08);
+  --code-block-bg: #1e1e1e;
+  --scrollbar-thumb: rgba(115, 115, 115, 0.3);
+  --scrollbar-thumb-hover: rgba(115, 115, 115, 0.5);
+  --shimmer-base: #737373;
+  --shimmer-highlight: #a1a1a1;
+}
+
+.dark {
+  --background: var(--sol-color-dirt-hsl);
+  --foreground: var(--sol-color-white-hsl);
+  --card: var(--sol-color-charcoal-hsl);
+  --card-foreground: 0 0% 98%;
+  --popover: var(--sol-color-charcoal-hsl);
+  --popover-foreground: 0 0% 98%;
+  --primary: 0 0% 98%;
+  --primary-foreground: var(--sol-color-deep-night-hsl);
+  --secondary: var(--sol-color-charcoal-hsl);
+  --secondary-foreground: 0 0% 98%;
+  --muted: var(--sol-color-charcoal-hsl);
+  --muted-foreground: 0 0% 63.9%;
+  --accent: var(--sol-color-sky-hsl);
+  --accent-foreground: 0 0% 98%;
+  --destructive: 0 62.8% 30.6%;
+  --destructive-foreground: 0 0% 98%;
+  --border: 45 13% 18%;
+  --input: 45 13% 18%;
+  --ring: var(--sol-color-sky-hsl);
+  --surface-elevated: rgb(var(--sol-color-charcoal-rgb) / 0.7);
+  --surface-primary: var(--sol-color-charcoal);
+  --surface-secondary: var(--sol-color-dirt);
+  --border-primary: color-mix(in srgb, var(--sol-color-white) 12%, transparent);
+  --border-secondary: color-mix(in srgb, var(--sol-color-white) 18%, transparent);
+  --shell-header-bg: rgb(var(--sol-color-charcoal-rgb) / 0.88);
+  --shell-separator: rgba(255, 255, 255, 0.1);
+  --code-block-bg: #1f1f1f;
+  --scrollbar-thumb: rgba(163, 163, 163, 0.3);
+  --scrollbar-thumb-hover: rgba(163, 163, 163, 0.5);
+  --shimmer-base: #a3a3a3;
+  --shimmer-highlight: #d4d4d4;
+}
+
+.shimmer-text {
+  background: linear-gradient(
+    90deg,
+    var(--shimmer-base) 0%,
+    var(--shimmer-base) 40%,
+    var(--shimmer-highlight) 50%,
+    var(--shimmer-base) 60%,
+    var(--shimmer-base) 100%
+  );
+  background-size: 250% 100%;
+  background-position: 100% 50%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: ui-shimmer-sweep 0.9s linear infinite;
+}
+
+.scrollbar-transparent {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+.scrollbar-transparent::-webkit-scrollbar {
+  width: 8px;
+}
+
+.scrollbar-transparent::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.scrollbar-transparent::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border-radius: 1px;
+  border: 2px solid transparent;
+}
+
+.scrollbar-transparent::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
+}
+
+@keyframes ui-shimmer-sweep {
+  0% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: -50% 50%;
+  }
+}

@@ -1,0 +1,239 @@
+import type { BrowserTabContext, ChatMessage, ChatRequest } from '@inspector/contracts'
+import type { AgentPermissionDecisionId, CanonicalSolAgentEvent } from '@inspector/chat-core'
+import type {
+  PiCodexIntelligenceLevel,
+  PiCodexSpeed,
+} from '@shared/pi/codex-runtime-settings'
+
+export const CHAT_PREWARM_CHANNEL = 'browser-shell:agent-chat:prewarm'
+export const CHAT_PICK_PROJECT_DIRECTORY_CHANNEL = 'browser-shell:agent-chat:pick-project-directory'
+export const CHAT_PICK_FILES_CHANNEL = 'browser-shell:agent-chat:pick-files'
+export const CHAT_PERMISSION_REPLY_CHANNEL = 'browser-shell:agent-chat:permission-reply'
+export const CHAT_AUTH_FALLBACK_EVENT = 'browser-shell:agent-chat:auth-fallback'
+export const BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL = 'browser-shell:clipboard:write-text'
+export const BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL = 'browser-shell:file:save-text'
+
+export const CHAT_TURN_START_CHANNEL = 'browser-shell:chat.turn.start'
+export const CHAT_TURN_CONTINUE_CHANNEL = 'browser-shell:chat.turn.continue'
+export const CHAT_TURN_RESUME_CHANNEL = 'browser-shell:chat.turn.resume'
+export const CHAT_TURN_HYDRATE_CHANNEL = 'browser-shell:chat.turn.hydrate'
+export const CHAT_TURN_CANCEL_CHANNEL = 'browser-shell:chat.turn.cancel'
+export const CHAT_TURN_STEER_CHANNEL = 'browser-shell:chat.turn.steer'
+
+export const chatTurnEventsChannel = (turnId: string): string =>
+  `browser-shell:chat.turn.events:${turnId}`
+export const chatTurnEndChannel = (turnId: string): string =>
+  `browser-shell:chat.turn.end:${turnId}`
+
+export type BrowserShellRuntimeProvider = 'pi'
+export type BrowserShellChatMode = 'agent' | 'plan'
+
+/**
+ * Coarse permission policy chosen by the user for the conversation.
+ *
+ * - `auto-approve`: every tool runs without asking.
+ * - `ask`: every write/exec tool that the underlying agent gates is
+ *   surfaced to the renderer and waits for an explicit allow/deny.
+ * - `default`: the Pi harness chooses its default permission behavior.
+ */
+export type BrowserShellPermissionMode = 'auto-approve' | 'ask' | 'default'
+
+/**
+ * User reply to a single permission prompt. Provider-agnostic.
+ *
+ * Aliased to `AgentPermissionDecisionId` so the renderer's tool card
+ * (which already uses the chat-core type) and the IPC payload share a
+ * single source of truth. The router asserts the equivalence at
+ * `permission-router.ts`.
+ */
+export type BrowserShellPermissionDecision = AgentPermissionDecisionId
+
+export interface BrowserShellPermissionReplyPayload {
+  /** Original chat-start request id; lets main route to the right runner. */
+  requestId: string
+  /** Provider-supplied permission identifier from the prompt event. */
+  permissionId: string
+  decision: BrowserShellPermissionDecision
+  /** Optional user guidance for deny flows, when the provider supports it. */
+  guidance?: string
+}
+
+export interface BrowserShellSaveTextFileRequest {
+  defaultPath?: string
+  content: string
+}
+
+export type BrowserShellSaveTextFileResponse =
+  | { success: true; path: string }
+  | { success: false; canceled?: boolean; error?: string }
+
+export interface BrowserShellRuntimeSelection {
+  provider: BrowserShellRuntimeProvider
+  model: string
+  intelligenceLevel: PiCodexIntelligenceLevel
+  speed: PiCodexSpeed
+  agentExecutionMode: 'project' | 'no-project-browsing'
+  /**
+   * Sol chat surface mode. Defaults to `'agent'`; `'plan'` is honored by
+   * the Pi runtime.
+   */
+  chatMode?: BrowserShellChatMode
+  /**
+   * Optional. Defaults to `'auto-approve'` for backwards compatibility
+   * with conversations created before the dropdown shipped.
+   */
+  permissionMode?: BrowserShellPermissionMode
+}
+
+export interface BrowserShellChatIdentity {
+  browserTabId: number
+  conversationId: string
+  sessionId: string
+  scopeId: string
+  profileId?: string | null
+  projectPath?: string | null
+  projectLabel?: string | null
+  browsingSessionId?: string | null
+  workspaceRootPath?: string | null
+  persistenceRootPath: string
+  cwdPath?: string
+}
+
+export interface BrowserShellChatContextPayload {
+  identity: BrowserShellChatIdentity
+  runtime: BrowserShellRuntimeSelection
+  currentBrowserTab?: BrowserTabContext
+  openBrowserTabs: BrowserTabContext[]
+  browserUrl?: string
+  capabilities?: {
+    images?: boolean
+    mcp?: boolean
+    skills?: boolean
+    checkpoints?: boolean
+  }
+}
+
+export interface BrowserShellChatStartRequest {
+  requestId: string
+  conversationId: string
+  sessionId: string
+  chatTitle?: string
+  context: BrowserShellChatContextPayload
+  request: ChatRequest<ChatMessage>
+}
+
+export type BrowserShellChatTurnStartRequest = BrowserShellChatStartRequest
+
+export interface BrowserShellChatTurnStartResponse {
+  ok: boolean
+  turnId?: string
+  requestId?: string
+  events?: CanonicalSolAgentEvent[]
+  error?: string
+}
+
+export interface BrowserShellChatTurnEventsPayload {
+  turnId: string
+  events: CanonicalSolAgentEvent[]
+}
+
+export interface BrowserShellChatTurnResumeRequest {
+  turnId: string
+  afterSeq: number
+}
+
+export interface BrowserShellChatTurnResumeResponse {
+  ok: boolean
+  events: CanonicalSolAgentEvent[]
+  end?: BrowserShellChatEndPayload
+  error?: string
+}
+
+export interface BrowserShellChatTurnHydrateRequest {
+  conversationId: string
+}
+
+export interface BrowserShellChatTurnHydratedTurn {
+  turnId: string
+  requestId: string
+  status: 'running' | 'completed' | 'failed' | 'cancelled'
+  model: string
+  createdAt: number
+  completedAt?: number
+  error?: string
+  events: CanonicalSolAgentEvent[]
+  end?: BrowserShellChatEndPayload
+}
+
+export interface BrowserShellChatTurnHydrateResponse {
+  ok: boolean
+  turns: BrowserShellChatTurnHydratedTurn[]
+  error?: string
+}
+
+export interface BrowserShellChatTurnContinueRequest {
+  turnId: string
+}
+
+export interface BrowserShellChatTurnContinueResponse {
+  ok: boolean
+  error?: string
+}
+
+export interface BrowserShellChatTurnCancelRequest {
+  turnId?: string
+  requestId?: string
+}
+
+export interface BrowserShellChatTurnSteerRequest {
+  turnId: string
+  requestId: string
+  message: string
+  images?: Array<{ type: 'image'; data: string; mimeType: string }>
+}
+
+export interface BrowserShellChatTurnSteerResponse {
+  ok: boolean
+  error?: string
+}
+
+export interface BrowserShellChatPrewarmRequest {
+  conversationId: string
+  sessionId: string
+  chatTitle?: string
+  identity: BrowserShellChatIdentity
+  runtime: BrowserShellRuntimeSelection
+}
+
+export interface BrowserShellChatPrewarmResponse {
+  success: boolean
+  alreadyWarmed: boolean
+  error?: string
+}
+
+export type BrowserShellPickProjectDirectoryResponse =
+  | { success: true; path: string }
+  | { success: false; path: null }
+
+export type BrowserShellPickFilesResponse =
+  | { success: true; paths: string[] }
+  | { success: false; paths: [] }
+
+export interface BrowserShellChatEndPayload {
+  ok: boolean
+  reason?: 'completed' | 'aborted' | 'error' | 'unsupported-runtime'
+  message?: string
+}
+
+export interface BrowserShellChatAuthFallbackPayload {
+  sourceChatId: string
+  reason:
+    | 'no-stored-tokens'
+    | 'token-store-unreadable'
+    | 'refresh-token-missing'
+    | 'refresh-failed'
+    | 'refresh-expired'
+    | 'token-lookup-failed'
+    | 'anonymous-limit-exhausted'
+  message: string
+}

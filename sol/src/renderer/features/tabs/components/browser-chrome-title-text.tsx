@@ -1,0 +1,100 @@
+import * as React from 'react'
+
+import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-tab-title'
+
+type BrowserChromeTitleTextProps = {
+  animateFromNewChat?: boolean
+  className?: string
+  title: string
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+}
+
+export function BrowserChromeTitleText({
+  animateFromNewChat = false,
+  className,
+  title,
+}: BrowserChromeTitleTextProps) {
+  const [displayTitle, setDisplayTitle] = React.useState(title)
+  const [isTyping, setIsTyping] = React.useState(false)
+  const previousTitleRef = React.useRef(title)
+  const timerRef = React.useRef<number | null>(null)
+  const mountedRef = React.useRef(false)
+
+  React.useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current)
+      }
+    }
+  }, [])
+
+  React.useEffect(() => {
+    const previousTitle = previousTitleRef.current
+
+    if (!mountedRef.current) {
+      mountedRef.current = true
+      previousTitleRef.current = title
+      setDisplayTitle(title)
+      setIsTyping(false)
+      return
+    }
+
+    if (
+      !animateFromNewChat ||
+      prefersReducedMotion() ||
+      previousTitle !== DEFAULT_CHAT_CHROME_TITLE ||
+      title === DEFAULT_CHAT_CHROME_TITLE
+    ) {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+      previousTitleRef.current = title
+      setDisplayTitle(title)
+      setIsTyping(false)
+      return
+    }
+
+    let charIndex = 0
+    const typeNextCharacter = () => {
+      charIndex += 1
+      setDisplayTitle(title.slice(0, charIndex))
+      if (charIndex < title.length) {
+        timerRef.current = window.setTimeout(typeNextCharacter, 22)
+      } else {
+        timerRef.current = null
+        setIsTyping(false)
+      }
+    }
+
+    previousTitleRef.current = title
+    setDisplayTitle('')
+    setIsTyping(true)
+    timerRef.current = window.setTimeout(typeNextCharacter, 22)
+
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+    }
+  }, [animateFromNewChat, title])
+
+  if (!isTyping) {
+    return <span className={className}>{displayTitle}</span>
+  }
+
+  return (
+    <span className={className} data-browser-chrome-title-typing="true">
+      <span className="browser-chrome-title-text__measure">{title}</span>
+      <span className="browser-chrome-title-text__typed">{displayTitle}</span>
+    </span>
+  )
+}

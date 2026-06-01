@@ -1,0 +1,78 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import {
+  extractSearchTermsFromUrl,
+  getSearchProviderById,
+  searchProviderFromNativeEnginesInfo,
+} from '../../src/shared/navigation/intent.ts'
+
+test('built-in native search engine keywords map back to stable Sol provider ids', () => {
+  assert.equal(getSearchProviderById('google.com')?.id, 'google')
+  assert.equal(getSearchProviderById('www.google.com')?.id, 'google')
+  assert.equal(getSearchProviderById('duckduckgo.com')?.id, 'duckduckgo')
+  assert.equal(getSearchProviderById('bing.com')?.id, 'bing')
+})
+
+test('native engine snapshots prefer the selected default engine over stale rows', () => {
+  assert.deepEqual(
+    searchProviderFromNativeEnginesInfo({
+      defaults: [
+        {
+          displayName: 'Seznam',
+          keyword: 'search.seznam.cz',
+          url: 'https://search.seznam.cz/?q=%s',
+        },
+        {
+          displayName: 'Google',
+          keyword: 'google.com',
+          url: 'https://www.google.com/search?q=%s',
+          default: true,
+        },
+      ],
+    }),
+    {
+      id: 'google',
+      name: 'Google',
+      searchUrlTemplate: 'https://www.google.com/search?q={searchTerms}',
+    },
+  )
+})
+
+test('native engine snapshots fall back to active default entries when defaults are stale', () => {
+  assert.deepEqual(
+    searchProviderFromNativeEnginesInfo({
+      defaults: [{
+        displayName: 'Seznam',
+        keyword: 'search.seznam.cz',
+        url: 'https://search.seznam.cz/?q=%s',
+      }],
+      actives: [{
+        displayName: 'Google',
+        keyword: 'google.com',
+        url: 'https://www.google.com/search?q=%s',
+        default: true,
+      }],
+    }),
+    {
+      id: 'google',
+      name: 'Google',
+      searchUrlTemplate: 'https://www.google.com/search?q={searchTerms}',
+    },
+  )
+})
+
+test('search result urls expose the original search terms for history suggestions', () => {
+  assert.equal(
+    extractSearchTermsFromUrl('https://www.google.com/search?q=what+is+the+weather+in+sf'),
+    'what is the weather in sf',
+  )
+  assert.equal(
+    extractSearchTermsFromUrl('https://www.bing.com/search?q=swift+animation+library'),
+    'swift animation library',
+  )
+  assert.equal(
+    extractSearchTermsFromUrl('https://example.com/search?q=not-a-configured-provider'),
+    null,
+  )
+})

@@ -1,0 +1,196 @@
+import { BrowserWindow } from 'electron'
+import { existsSync } from 'node:fs'
+import { basename } from 'node:path'
+import { spawn as spawnPty, type IDisposable, type IPty } from 'node-pty'
+
+import type {
+  BrowserShellTerminalResizeRequest,
+  BrowserShellTerminalSnapshot,
+  BrowserShellTerminalStartRequest,
+  BrowserShellTerminalState,
+  BrowserShellTerminalWriteRequest,
+} from '@shared/terminal/contracts'
+import {
+  terminalDataChannel,
+  terminalStateChannel,
+} from '@shared/terminal/contracts'
+
+const DEFAULT_COLS = 120
+const DEFAULT_ROWS = 18
+const MAX_REPLAY_CHARS = 1_000_000
+
+export const DEFAULT_TERMINAL_INSTANCE_ID = 'default'
+
+function createTerminalId(): string {
+  return `term-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+function resolveShell(): { command: string; args: string[] } {
+  if (process.platform === 'win32') {
+    return {
+      command: process.env.ComSpec || 'cmd.exe',
+      args: [],
+    }
+  }
+
+  const preferred = process.env.SHELL || (existsSync('/bin/zsh') ? '/bin/zsh' : '/bin/sh')
+  const shellName = basename(preferred)
+  if (shellName === 'bash' || shellName === 'zsh') {
+    return { command: preferred, args: ['-il'] }
+  }
+  return { command: preferred, args: ['-i'] }
+}
+
+function broadcast<T>(channel: string, payload: T): void {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (window.isDestroyed()) continue
+    window.webContents.send(channel, payload)
+  }
+}
+
+function clampCols(value: number | undefined): number {
+  return Math.max(20, Math.floor(value ?? DEFAULT_COLS))
+}
+
+function clampRows(value: number | undefined): number {
+  return Math.max(4, Math.floor(value ?? DEFAULT_ROWS))
+}
+
+export class BrowserShellTerminalSession {
+  private pty: IPty | null = null
+  private dataDisposable: IDisposable | null = null
+  private exitDisposable: IDisposable | null = null
+  private replayData = ''
+  private snapshot: BrowserShellTerminalSnapshot
+
+  constructor(request: BrowserShellTerminalStartRequest, projectPath: string) {
+    const now = Date.now()
+    const shell = resolveShell()
+    this.snapshot = {
+      id: createTerminalId(),
+      terminalInstanceId: request.terminalInstanceId?.trim() || DEFAULT_TERMINAL_INSTANCE_ID,
+      conversationId: request.conversationId,
+      scopeId: request.scopeId,
+      projectPath,
+      cwd: projectPath,
+      shell: shell.command,
+      state: 'starting',
+      createdAt: now,
+      updatedAt: now,
+      cols: clampCols(request.cols),
+      rows: clampRows(request.rows),
+    }
+  }
+
+  start(): BrowserShellTerminalSnapshot {
+    if (this.pty) return this.getSnapshot()
+    const shell = resolveShell()
+    const pty = spawnPty(shell.command, shell.args, {
+      name: 'xterm-256color',
+      cols: this.snapshot.cols,
+      rows: this.snapshot.rows,
+      cwd: this.snapshot.cwd,
+      env: {
+        ...process.env,
+        COLORTERM: process.env.COLORTERM || 'truecolor',
+        FORCE_COLOR: process.env.FORCE_COLOR || '1',
+        PWD: this.snapshot.cwd,
+        TERM: 'xterm-256color',
+      },
+    })
+
+    this.pty = pty
+    this.snapshot.shell = shell.command
+    this.snapshot.pid = pty.pid
+    this.setState('running')
+
+    this.dataDisposable = pty.onData((data) => this.pushData(data))
+    this.exitDisposable = pty.onExit(({ exitCode, signal }) => {
+      this.snapshot.exitCode = exitCode
+      this.snapshot.signal = signal ?? null
+      this.snapshot.exitedAt = Date.now()
+      this.disposePtyListeners()
+      this.pty = null
+      this.setState(this.snapshot.state === 'failed' ? 'failed' : 'exited')
+    })
+
+    return this.getSnapshot()
+  }
+
+  write(request: BrowserShellTerminalWriteRequest): BrowserShellTerminalSnapshot {
+    if (!this.pty || this.snapshot.state !== 'running') {
+      throw new Error('Terminal is not running.')
+    }
+    if (!request.data) return this.getSnapshot()
+    this.pty.write(request.data)
+    return this.getSnapshot()
+  }
+
+  resize(request: BrowserShellTerminalResizeRequest): BrowserShellTerminalSnapshot {
+    const cols = clampCols(request.cols)
+    const rows = clampRows(request.rows)
+    this.snapshot.cols = cols
+    this.snapshot.rows = rows
+    this.snapshot.updatedAt = Date.now()
+    if (this.pty && this.snapshot.state === 'running') {
+      this.pty.resize(cols, rows)
+    }
+    broadcast(terminalStateChannel(this.snapshot.id), this.getSnapshot())
+    return this.getSnapshot()
+  }
+
+  stop(): BrowserShellTerminalSnapshot {
+    if (!this.pty || this.snapshot.state === 'exited' || this.snapshot.state === 'failed') {
+      return this.getSnapshot()
+    }
+    this.setState('stopping')
+    try {
+      if (process.platform === 'win32') {
+        this.pty.kill()
+      } else {
+        this.pty.kill('SIGHUP')
+      }
+    } catch (error) {
+      try {
+        this.pty.kill()
+      } catch {
+        this.snapshot.error = error instanceof Error ? error.message : String(error)
+        this.setState('failed')
+      }
+    }
+    return this.getSnapshot()
+  }
+
+  getSnapshot(): BrowserShellTerminalSnapshot {
+    return { ...this.snapshot }
+  }
+
+  getReplayData(): string {
+    return this.replayData
+  }
+
+  private setState(state: BrowserShellTerminalState): void {
+    this.snapshot.state = state
+    this.snapshot.updatedAt = Date.now()
+    broadcast(terminalStateChannel(this.snapshot.id), this.getSnapshot())
+  }
+
+  private pushData(data: string): void {
+    this.replayData += data
+    if (this.replayData.length > MAX_REPLAY_CHARS) {
+      this.replayData = this.replayData.slice(this.replayData.length - MAX_REPLAY_CHARS)
+    }
+    this.snapshot.updatedAt = Date.now()
+    broadcast(terminalDataChannel(this.snapshot.id), {
+      terminalId: this.snapshot.id,
+      data,
+    })
+  }
+
+  private disposePtyListeners(): void {
+    this.dataDisposable?.dispose()
+    this.exitDisposable?.dispose()
+    this.dataDisposable = null
+    this.exitDisposable = null
+  }
+}

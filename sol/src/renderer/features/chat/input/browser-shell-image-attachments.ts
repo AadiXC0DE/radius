@@ -1,0 +1,558 @@
+import * as React from 'react'
+
+import type { ChatAttachment, ChatMessage } from '@inspector/contracts'
+import type {
+  ChatInputAttachmentItem,
+  ChatInputAttachmentsFeature,
+} from '@inspector/chat-ui'
+
+import { randomId } from '../../../shared/lib/random-id.ts'
+
+const DB_NAME = 'browser-shell-chat-images'
+const DB_VERSION = 1
+const STORE_NAME = 'attachments'
+
+const IMAGE_MIME_PATTERN = /^image\//i
+const IMAGE_EXTENSION_PATTERN = /\.(apng|avif|bmp|gif|ico|jpe?g|png|svg|webp)$/i
+
+export const ACCEPTED_BROWSER_SHELL_IMAGE_TYPES = [
+  'image/apng',
+  'image/avif',
+  'image/bmp',
+  'image/gif',
+  'image/jpeg',
+  'image/png',
+  'image/svg+xml',
+  'image/webp',
+  '.apng',
+  '.avif',
+  '.bmp',
+  '.gif',
+  '.ico',
+  '.jpeg',
+  '.jpg',
+  '.png',
+  '.svg',
+  '.webp',
+].join(',')
+
+export type BrowserShellImageAttachmentMetadata = ChatAttachment & {
+  id: string
+  originalName: string
+  mimeType: string
+  size: number
+  createdAt: number
+}
+
+type StoredImageAttachment = {
+  id: string
+  metadata: BrowserShellImageAttachmentMetadata
+  blob: Blob
+}
+
+export type BrowserShellImageAttachment = {
+  id: string
+  file: File
+  previewUrl: string
+  metadata: BrowserShellImageAttachmentMetadata
+  status: 'pending' | 'ready' | 'error'
+}
+
+function debugImageAttachments(message: string, details?: Record<string, unknown>): void {
+  console.debug(`[browser-shell:image-attachments] ${message}`, details ?? '')
+}
+
+function describeDataTransfer(dataTransfer: DataTransfer | null): Record<string, unknown> {
+  if (!dataTransfer) return { hasDataTransfer: false }
+  return {
+    hasDataTransfer: true,
+    types: Array.from(dataTransfer.types ?? []),
+    itemCount: dataTransfer.items?.length ?? 0,
+    fileCount: dataTransfer.files?.length ?? 0,
+    items: Array.from(dataTransfer.items ?? []).map((item) => ({
+      kind: item.kind,
+      type: item.type,
+    })),
+    files: Array.from(dataTransfer.files ?? []).map((file) => ({
+      name: file.name,
+      type: file.type,
+      size: file.size,
+    })),
+  }
+}
+
+function containsFiles(dataTransfer: DataTransfer | null): boolean {
+  if (!dataTransfer) return false
+  if (Array.from(dataTransfer.types ?? []).includes('Files')) return true
+  if ((dataTransfer.items?.length ?? 0) > 0) {
+    return Array.from(dataTransfer.items).some((item) => item.kind === 'file')
+  }
+  return (dataTransfer.files?.length ?? 0) > 0
+}
+
+function createAttachmentId(): string {
+  return randomId('img')
+}
+
+export function isSupportedImageFile(file: File): boolean {
+  if (file.type && IMAGE_MIME_PATTERN.test(file.type)) {
+    return true
+  }
+  return IMAGE_EXTENSION_PATTERN.test(file.name)
+}
+
+export function createImageAttachmentMetadata(file: File): BrowserShellImageAttachmentMetadata {
+  return {
+    id: createAttachmentId(),
+    originalName: file.name || 'image',
+    mimeType: file.type || 'application/octet-stream',
+    size: file.size,
+    createdAt: Date.now(),
+  }
+}
+
+export function stripTransientAttachmentData(attachments: ChatAttachment[]): ChatAttachment[] {
+  return attachments.map(({ dataUrl: _dataUrl, ...attachment }) => attachment)
+}
+
+export function getSupportedImageFilesFromDataTransfer(dataTransfer: DataTransfer | null): File[] {
+  if (!dataTransfer) return []
+  const files = new Map<string, File>()
+
+  for (const file of Array.from(dataTransfer.files ?? [])) {
+    if (!isSupportedImageFile(file)) continue
+    files.set(`${file.name}:${file.size}:${file.lastModified}:${file.type}`, file)
+  }
+
+  for (const item of Array.from(dataTransfer.items ?? [])) {
+    if (item.kind !== 'file') continue
+    const file = item.getAsFile()
+    if (!file || !isSupportedImageFile(file)) continue
+    files.set(`${file.name}:${file.size}:${file.lastModified}:${file.type}`, file)
+  }
+
+  return Array.from(files.values())
+}
+
+function getIndexedDB(): IDBFactory {
+  if (typeof indexedDB === 'undefined') {
+    throw new Error('IndexedDB is not available in this browser-shell renderer')
+  }
+  return indexedDB
+}
+
+function openDatabase(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = getIndexedDB().open(DB_NAME, DB_VERSION)
+
+    request.onupgradeneeded = () => {
+      const db = request.result
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        db.createObjectStore(STORE_NAME, { keyPath: 'id' })
+      }
+    }
+
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error ?? new Error('Failed to open image attachment database'))
+  })
+}
+
+async function withStore<T>(
+  mode: IDBTransactionMode,
+  run: (store: IDBObjectStore) => IDBRequest<T>,
+): Promise<T> {
+  const db = await openDatabase()
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(STORE_NAME, mode)
+    const request = run(transaction.objectStore(STORE_NAME))
+
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error ?? new Error('Image attachment database request failed'))
+    transaction.oncomplete = () => db.close()
+    transaction.onerror = () => {
+      db.close()
+      reject(transaction.error ?? new Error('Image attachment database transaction failed'))
+    }
+  })
+}
+
+export async function storeImageAttachment(file: File, metadata: BrowserShellImageAttachmentMetadata): Promise<void> {
+  await withStore('readwrite', (store) => store.put({ id: metadata.id, metadata, blob: file }))
+}
+
+export async function getStoredImageAttachment(id: string): Promise<StoredImageAttachment | null> {
+  const record = await withStore<StoredImageAttachment | undefined>('readonly', (store) => store.get(id))
+  return record ?? null
+}
+
+async function deleteStoredImageAttachment(id: string): Promise<void> {
+  await withStore('readwrite', (store) => store.delete(id))
+}
+
+export async function blobToDataUrl(blob: Blob, fallbackMimeType = 'application/octet-stream'): Promise<string> {
+  if (typeof FileReader !== 'undefined') {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          resolve(reader.result)
+          return
+        }
+        reject(new Error('Failed to read image attachment as a data URL'))
+      }
+      reader.onerror = () => reject(reader.error ?? new Error('Failed to read image attachment'))
+      reader.readAsDataURL(blob)
+    })
+  }
+
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  let binary = ''
+  const chunkSize = 0x8000
+  for (let index = 0; index < bytes.length; index += chunkSize) {
+    const chunk = bytes.subarray(index, index + chunkSize)
+    binary += String.fromCharCode(...chunk)
+  }
+
+  const mimeType = blob.type || fallbackMimeType
+  return `data:${mimeType};base64,${btoa(binary)}`
+}
+
+export async function getStoredImageAttachmentDataUrl(id: string): Promise<string | null> {
+  const record = await getStoredImageAttachment(id)
+  if (!record) return null
+  return blobToDataUrl(record.blob, record.metadata.mimeType)
+}
+
+export function useBrowserShellImageAttachments() {
+  const latestAttachmentsRef = React.useRef<BrowserShellImageAttachment[]>([])
+  const dragDepthRef = React.useRef(0)
+  const [attachments, setAttachments] = React.useState<BrowserShellImageAttachment[]>([])
+  const [isDragOver, setIsDragOver] = React.useState(false)
+
+  React.useEffect(() => {
+    latestAttachmentsRef.current = attachments
+  }, [attachments])
+
+  React.useEffect(() => {
+    return () => {
+      latestAttachmentsRef.current.forEach((attachment) => URL.revokeObjectURL(attachment.previewUrl))
+    }
+  }, [])
+
+  const addFiles = React.useCallback((files: Iterable<File>) => {
+    const imageFiles = Array.from(files).filter(isSupportedImageFile)
+    if (imageFiles.length === 0) {
+      debugImageAttachments('addFiles ignored unsupported files')
+      return
+    }
+
+    debugImageAttachments('adding image files', {
+      count: imageFiles.length,
+      files: imageFiles.map((file) => ({ name: file.name, type: file.type, size: file.size })),
+    })
+
+    const nextAttachments = imageFiles.map((file) => {
+      const metadata = createImageAttachmentMetadata(file)
+      return {
+        id: metadata.id,
+        file,
+        previewUrl: URL.createObjectURL(file),
+        metadata,
+        status: 'pending' as const,
+      }
+    })
+
+    setAttachments((current) => [...current, ...nextAttachments])
+
+    nextAttachments.forEach((attachment) => {
+      storeImageAttachment(attachment.file, attachment.metadata)
+        .then(() => {
+          debugImageAttachments('stored image attachment', {
+            id: attachment.id,
+            name: attachment.metadata.originalName,
+            mimeType: attachment.metadata.mimeType,
+            size: attachment.metadata.size,
+          })
+          setAttachments((current) => {
+            if (!current.some((item) => item.id === attachment.id)) {
+              void deleteStoredImageAttachment(attachment.id)
+              return current
+            }
+            return current.map((item) =>
+              item.id === attachment.id ? { ...item, status: 'ready' } : item,
+            )
+          })
+        })
+        .catch((error) => {
+          debugImageAttachments('failed to store image attachment', {
+            id: attachment.id,
+            name: attachment.metadata.originalName,
+            error: error instanceof Error ? error.message : String(error),
+          })
+          setAttachments((current) =>
+            current.map((item) =>
+              item.id === attachment.id ? { ...item, status: 'error' } : item,
+            ),
+          )
+        })
+    })
+  }, [])
+
+  const removeAttachment = React.useCallback((id: string) => {
+    setAttachments((current) => {
+      const removed = current.find((attachment) => attachment.id === id)
+      if (!removed) return current
+      debugImageAttachments('removing image attachment', {
+        id,
+        name: removed.metadata.originalName,
+      })
+      URL.revokeObjectURL(removed.previewUrl)
+      void deleteStoredImageAttachment(id)
+      return current.filter((attachment) => attachment.id !== id)
+    })
+  }, [])
+
+  const clearAttachments = React.useCallback(() => {
+    setAttachments((current) => {
+      if (current.length > 0) {
+        debugImageAttachments('clearing composer image attachments', { count: current.length })
+      }
+      current.forEach((attachment) => URL.revokeObjectURL(attachment.previewUrl))
+      return []
+    })
+  }, [])
+
+  const containsImageFiles = React.useCallback((dataTransfer: DataTransfer | null) => {
+    if (!dataTransfer) return false
+    if (dataTransfer.items && dataTransfer.items.length > 0) {
+      return Array.from(dataTransfer.items).some((item) => {
+        if (item.kind !== 'file') return false
+        if (item.type && IMAGE_MIME_PATTERN.test(item.type)) return true
+        const file = item.getAsFile()
+        return file ? isSupportedImageFile(file) : false
+      })
+    }
+    return getSupportedImageFilesFromDataTransfer(dataTransfer).length > 0
+  }, [])
+
+  const handleDragEnter = React.useCallback((event: React.DragEvent<HTMLDivElement>) => {
+    if (!containsFiles(event.dataTransfer)) {
+      debugImageAttachments('dragenter ignored', describeDataTransfer(event.dataTransfer))
+      return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    dragDepthRef.current += 1
+    setIsDragOver(true)
+    debugImageAttachments('dragenter accepted', {
+      depth: dragDepthRef.current,
+      ...describeDataTransfer(event.dataTransfer),
+    })
+  }, [])
+
+  const handleDragOver = React.useCallback((event: React.DragEvent<HTMLDivElement>) => {
+    if (!containsFiles(event.dataTransfer)) return
+    event.preventDefault()
+    event.stopPropagation()
+    event.dataTransfer.dropEffect = 'copy'
+    if (!isDragOver) setIsDragOver(true)
+    debugImageAttachments('dragover accepted', {
+      mayContainImage: containsImageFiles(event.dataTransfer),
+      ...describeDataTransfer(event.dataTransfer),
+    })
+  }, [containsImageFiles, isDragOver])
+
+  const handleDragLeave = React.useCallback((event: React.DragEvent<HTMLDivElement>) => {
+    if (!containsFiles(event.dataTransfer)) return
+    event.preventDefault()
+    event.stopPropagation()
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+    if (dragDepthRef.current === 0) setIsDragOver(false)
+    debugImageAttachments('dragleave accepted', {
+      depth: dragDepthRef.current,
+      ...describeDataTransfer(event.dataTransfer),
+    })
+  }, [])
+
+  const handleDrop = React.useCallback((event: React.DragEvent<HTMLDivElement>) => {
+    const imageFiles = getSupportedImageFilesFromDataTransfer(event.dataTransfer)
+    dragDepthRef.current = 0
+    setIsDragOver(false)
+    if (imageFiles.length === 0) {
+      debugImageAttachments('drop ignored', describeDataTransfer(event.dataTransfer))
+      return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    debugImageAttachments('drop accepted', {
+      acceptedCount: imageFiles.length,
+      ...describeDataTransfer(event.dataTransfer),
+    })
+    addFiles(imageFiles)
+  }, [addFiles])
+
+  const handlePaste = React.useCallback((event: ClipboardEvent) => {
+    const items = Array.from(event.clipboardData?.items ?? [])
+    const imageFiles = items
+      .filter((item) => item.kind === 'file' && item.type && IMAGE_MIME_PATTERN.test(item.type))
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => Boolean(file && isSupportedImageFile(file)))
+
+    if (imageFiles.length === 0) return
+
+    event.preventDefault()
+    debugImageAttachments('paste accepted', {
+      acceptedCount: imageFiles.length,
+      files: imageFiles.map((file) => ({ name: file.name, type: file.type, size: file.size })),
+    })
+    addFiles(imageFiles)
+  }, [addFiles])
+
+  const readyAttachments = React.useMemo(
+    () => attachments.filter((attachment) => attachment.status === 'ready'),
+    [attachments],
+  )
+  const hasPendingAttachments = React.useMemo(
+    () => attachments.some((attachment) => attachment.status === 'pending'),
+    [attachments],
+  )
+  const attachmentItems = React.useMemo<ChatInputAttachmentItem[]>(
+    () =>
+      attachments.map((attachment) => ({
+        id: attachment.id,
+        kind: 'image' as const,
+        previewUrl: attachment.previewUrl,
+        alt: attachment.metadata.originalName,
+        warningText:
+          attachment.status === 'error'
+            ? 'Image attachment could not be stored. Remove it and try again.'
+            : undefined,
+      })),
+    [attachments],
+  )
+
+  return {
+    attachments,
+    attachmentItems,
+    readyAttachments,
+    hasAttachments: attachments.length > 0,
+    hasPendingAttachments,
+    hasErroredAttachments: attachments.some((attachment) => attachment.status === 'error'),
+    isDragOver,
+    addFiles,
+    clearAttachments,
+    removeAttachment,
+    handleDragEnter,
+    handleDragOver,
+    handleDragLeave,
+    handleDrop,
+    handlePaste,
+  }
+}
+
+interface BuildChatInputAttachmentFeatureOptions {
+  enabled: boolean
+  isStreaming: boolean
+  imagePicker?: {
+    icon: React.ReactNode
+    onClick: () => void
+    ariaLabel: string
+    title?: string
+  }
+}
+
+/**
+ * Map the data-only `useBrowserShellImageAttachments` shape into the
+ * UI-aware `ChatInputAttachmentsFeature` consumed by the shared
+ * `<ChatInput>`. Returns `false` (rather than `undefined`) when image
+ * attachments are disabled, matching the prop's discriminator.
+ *
+ * Pure builder so the chat surface can call it inline without an extra
+ * `useMemo` wrapper. The picker callbacks are passed verbatim, so the
+ * feature object's identity changes with `items`/`isStreaming` only.
+ */
+export function buildChatInputAttachmentFeature(
+  attachments: ReturnType<typeof useBrowserShellImageAttachments>,
+  options: BuildChatInputAttachmentFeatureOptions,
+): ChatInputAttachmentsFeature | false {
+  if (!options.enabled) return false
+  return {
+    items: attachments.attachmentItems,
+    isDragOver: attachments.isDragOver,
+    onRemove: attachments.removeAttachment,
+    onDragEnter: attachments.handleDragEnter,
+    onDragOver: attachments.handleDragOver,
+    onDragLeave: attachments.handleDragLeave,
+    onDrop: attachments.handleDrop,
+    ...(options.imagePicker
+      ? {
+          imagePicker: {
+            icon: options.imagePicker.icon,
+            onClick: options.imagePicker.onClick,
+            ariaLabel: options.imagePicker.ariaLabel,
+            title: options.imagePicker.title,
+            disabled: options.isStreaming,
+          },
+        }
+      : {}),
+  }
+}
+
+function collectMessageAttachmentIds(messages: ChatMessage[]): string[] {
+  const ids = new Set<string>()
+  for (const message of messages) {
+    for (const attachment of message.metadata?.imageAttachments ?? []) {
+      if (attachment.id) ids.add(attachment.id)
+    }
+  }
+  return Array.from(ids).sort()
+}
+
+export function useBrowserShellMessageAttachmentPreviews(messages: ChatMessage[]): Map<string, string> {
+  const [previewUrls, setPreviewUrls] = React.useState<Map<string, string>>(() => new Map())
+  const previewUrlsRef = React.useRef(previewUrls)
+  const attachmentKey = React.useMemo(() => collectMessageAttachmentIds(messages).join('|'), [messages])
+
+  React.useEffect(() => {
+    previewUrlsRef.current = previewUrls
+  }, [previewUrls])
+
+  React.useEffect(() => {
+    let cancelled = false
+    const ids = attachmentKey ? attachmentKey.split('|') : []
+
+    Promise.all(
+      ids.map(async (id) => {
+        const record = await getStoredImageAttachment(id).catch(() => null)
+        if (!record) return null
+        return [id, URL.createObjectURL(record.blob)] as const
+      }),
+    ).then((entries) => {
+      const next = new Map<string, string>()
+      for (const entry of entries) {
+        if (entry) next.set(entry[0], entry[1])
+      }
+
+      const previousUrls = Array.from(previewUrlsRef.current.values())
+      if (cancelled) {
+        Array.from(next.values()).forEach((url) => URL.revokeObjectURL(url))
+        return
+      }
+
+      setPreviewUrls(next)
+      previousUrls.forEach((url) => URL.revokeObjectURL(url))
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [attachmentKey])
+
+  React.useEffect(() => {
+    return () => {
+      Array.from(previewUrlsRef.current.values()).forEach((url) => URL.revokeObjectURL(url))
+    }
+  }, [])
+
+  return previewUrls
+}

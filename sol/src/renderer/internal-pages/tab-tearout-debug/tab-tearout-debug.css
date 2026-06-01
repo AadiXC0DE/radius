@@ -1,0 +1,314 @@
+.tearout-debug-root {
+  height: 100%;
+  min-height: 100vh;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  background: color-mix(in srgb, var(--browser-bg, #f3f4f6) 92%, white 8%);
+  color: var(--browser-text, #111827);
+}
+
+.tearout-debug-shell {
+  max-width: 1560px;
+  margin: 0 auto;
+  padding: 32px 28px 48px;
+}
+
+.tearout-debug-hero {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  align-items: flex-start;
+  margin-bottom: 20px;
+}
+
+.tearout-debug-title {
+  font-size: 28px;
+  font-weight: 600;
+  margin: 0 0 6px;
+}
+
+.tearout-debug-subtitle {
+  margin: 0;
+  max-width: 760px;
+  color: rgba(17, 24, 39, 0.72);
+  line-height: 1.5;
+}
+
+.tearout-debug-status {
+  min-height: 22px;
+  font-size: 13px;
+  color: rgba(17, 24, 39, 0.62);
+  text-align: right;
+}
+
+.tearout-debug-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+.tearout-debug-button,
+.tearout-debug-select,
+.tearout-debug-number,
+.tearout-debug-slider {
+  font: inherit;
+}
+
+.tearout-debug-button {
+  border: 1px solid rgba(17, 24, 39, 0.12);
+  background: rgba(255, 255, 255, 0.92);
+  color: inherit;
+  border-radius: 10px;
+  padding: 9px 14px;
+  cursor: pointer;
+}
+
+.tearout-debug-button:hover {
+  background: rgba(255, 255, 255, 1);
+}
+
+.tearout-debug-grid {
+  display: grid;
+  grid-template-columns: minmax(420px, 520px) minmax(420px, 1fr);
+  gap: 20px;
+}
+
+.tearout-debug-panel {
+  border: 1px solid rgba(17, 24, 39, 0.08);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.05);
+  backdrop-filter: blur(12px);
+}
+
+.tearout-debug-panel + .tearout-debug-panel {
+  margin-top: 18px;
+}
+
+.tearout-debug-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 20px 0;
+}
+
+.tearout-debug-panel-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.tearout-debug-panel-copy {
+  font-size: 12px;
+  color: rgba(17, 24, 39, 0.58);
+}
+
+.tearout-debug-panel-body {
+  padding: 18px 20px 20px;
+}
+
+.tearout-debug-controls {
+  display: grid;
+  gap: 18px;
+}
+
+.tearout-debug-section {
+  border: 1px solid rgba(17, 24, 39, 0.08);
+  border-radius: 14px;
+  padding: 14px;
+  background: rgba(248, 250, 252, 0.84);
+}
+
+.tearout-debug-section-title {
+  margin: 0 0 2px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.tearout-debug-section-subtitle {
+  margin: 0 0 12px;
+  font-size: 12px;
+  color: rgba(17, 24, 39, 0.58);
+}
+
+.tearout-debug-field {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) minmax(150px, 210px);
+  gap: 14px;
+  align-items: center;
+}
+
+.tearout-debug-field + .tearout-debug-field {
+  margin-top: 12px;
+}
+
+.tearout-debug-field-label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tearout-debug-field-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tearout-debug-field-help {
+  font-size: 12px;
+  color: rgba(17, 24, 39, 0.58);
+  line-height: 1.4;
+}
+
+.tearout-debug-field-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 92px;
+  gap: 10px;
+  align-items: center;
+}
+
+.tearout-debug-slider {
+  width: 100%;
+}
+
+.tearout-debug-number,
+.tearout-debug-select {
+  border: 1px solid rgba(17, 24, 39, 0.14);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.94);
+  padding: 8px 10px;
+  width: 100%;
+}
+
+.tearout-debug-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tearout-debug-code {
+  margin: 0;
+  border-radius: 14px;
+  padding: 14px;
+  background: rgba(15, 23, 42, 0.95);
+  color: #e5eefc;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow: auto;
+  max-height: 320px;
+}
+
+.tearout-debug-runs {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 16px;
+}
+
+.tearout-debug-run-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tearout-debug-run-button {
+  text-align: left;
+  border: 1px solid rgba(17, 24, 39, 0.08);
+  border-radius: 12px;
+  background: rgba(248, 250, 252, 0.9);
+  padding: 12px;
+  cursor: pointer;
+}
+
+.tearout-debug-run-button--selected {
+  border-color: rgba(37, 99, 235, 0.32);
+  background: rgba(219, 234, 254, 0.75);
+}
+
+.tearout-debug-run-id {
+  font-size: 12px;
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.tearout-debug-run-meta {
+  margin-top: 6px;
+  font-size: 12px;
+  color: rgba(17, 24, 39, 0.6);
+}
+
+.tearout-debug-timeline {
+  display: grid;
+  gap: 10px;
+}
+
+.tearout-debug-step {
+  border: 1px solid rgba(17, 24, 39, 0.08);
+  border-radius: 12px;
+  padding: 12px;
+  background: rgba(248, 250, 252, 0.72);
+}
+
+.tearout-debug-step-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.tearout-debug-empty {
+  font-size: 13px;
+  color: rgba(17, 24, 39, 0.58);
+}
+
+@media (max-width: 1180px) {
+  .tearout-debug-grid,
+  .tearout-debug-runs {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .tearout-debug-root {
+    background: color-mix(in srgb, #0f172a 92%, black 8%);
+    color: rgba(241, 245, 249, 0.94);
+  }
+
+  .tearout-debug-subtitle,
+  .tearout-debug-status,
+  .tearout-debug-panel-copy,
+  .tearout-debug-section-subtitle,
+  .tearout-debug-field-help,
+  .tearout-debug-run-meta,
+  .tearout-debug-empty {
+    color: rgba(226, 232, 240, 0.68);
+  }
+
+  .tearout-debug-panel,
+  .tearout-debug-button,
+  .tearout-debug-number,
+  .tearout-debug-select,
+  .tearout-debug-run-button,
+  .tearout-debug-step,
+  .tearout-debug-section {
+    border-color: rgba(148, 163, 184, 0.18);
+    background: rgba(15, 23, 42, 0.82);
+  }
+
+  .tearout-debug-run-button--selected {
+    background: rgba(30, 41, 59, 0.95);
+    border-color: rgba(96, 165, 250, 0.36);
+  }
+
+  .tearout-debug-number,
+  .tearout-debug-select {
+    color: inherit;
+    background: rgba(15, 23, 42, 0.95);
+  }
+}

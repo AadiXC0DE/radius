@@ -1,0 +1,34 @@
+packages:
+  - "cloudflare-agent-webhook"
+  - "website"
+  - "release-kit"
+  - "release-kit/packages/*"
+  - "sol"
+  - "tools/agent-harness"
+  - "tools/artifacts"
+  - "tools/templates/*"
+  - "tools/project-tests/*"
+  - "tools/page-cloner-extension/cli"
+  - "packages/*"
+  - "!packages/visual-editor"
+  - "packages/visual-editor/packages/*"
+  - "packages/visual-editor-integrations/*"
+
+onlyBuiltDependencies:
+  - "@sandbox-technologies/electron"
+  - "@clerk/shared"
+  - "@firebase/util"
+  - "@swc/core"
+  - "@vscode/ripgrep"
+  - browser-tabs-lock
+  - core-js
+  - dugite
+  - electron
+  - electron-winstaller
+  - esbuild
+  - node-pty
+  - protobufjs
+  - puppeteer
+  - sharp
+  - unrs-resolver
+  - workerd

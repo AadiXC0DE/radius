@@ -1,0 +1,474 @@
+'use client';
+import * as React from 'react';
+import { createPortal } from 'react-dom';
+import { Brain, Check, ChevronDown, ChevronRight, Zap } from 'lucide-react';
+const MODEL_SELECTOR_DROPDOWN_Z_INDEX = 50;
+const MODEL_SELECTOR_SUBMENU_Z_INDEX = 51;
+const MODEL_SELECTOR_TOOLTIP_Z_INDEX = 52;
+const RUNTIME_MENU_WIDTH = 220;
+const RUNTIME_SPEED_SUBMENU_WIDTH = 248;
+const RUNTIME_SUBMENU_GAP = 4;
+const RUNTIME_SUBMENU_VERTICAL_OFFSET = 4;
+function compactModelLabel(label) {
+    return label.replace(/^GPT[-\s]*/i, '');
+}
+function getPrimaryModelOptions(options) {
+    const preferredIds = ['gpt-5.5', 'gpt-5.4'];
+    const optionsByModelId = new Map(options.map((option) => {
+        const separatorIndex = option.id.lastIndexOf('/');
+        const modelId = separatorIndex >= 0 ? option.id.slice(separatorIndex + 1) : option.id;
+        return [modelId, option];
+    }));
+    const preferred = [];
+    for (const id of preferredIds) {
+        const option = optionsByModelId.get(id);
+        if (option)
+            preferred.push(option);
+    }
+    if (preferred.length > 0)
+        return preferred;
+    return options.slice(0, 2);
+}
+export function ModelSelector({ value, options, disabled, onChange, onModelSelected, openDirection = 'up', onActivate, enableShortcut = true, onOpenSettings, settingsLabel = 'Add Models', intelligence, speed, }) {
+    const [open, setOpen] = React.useState(false);
+    const [searchQuery, setSearchQuery] = React.useState('');
+    const [highlightedIndex, setHighlightedIndex] = React.useState(-1);
+    const [dropdownPos, setDropdownPos] = React.useState(null);
+    const [activeSubmenu, setActiveSubmenu] = React.useState(null);
+    const [showOtherModels, setShowOtherModels] = React.useState(false);
+    const ref = React.useRef(null);
+    const buttonRef = React.useRef(null);
+    const searchInputRef = React.useRef(null);
+    const itemRefs = React.useRef([]);
+    const modelMenuItemRef = React.useRef(null);
+    const speedMenuItemRef = React.useRef(null);
+    const selected = React.useMemo(() => {
+        return options.find((option) => option.id === value);
+    }, [options, value]);
+    const selectedIntelligence = React.useMemo(() => intelligence?.options.find((option) => option.id === intelligence.value) ?? intelligence?.options[0], [intelligence]);
+    const selectedModelLabel = compactModelLabel(selected?.label ?? value);
+    const combinedSettingsMenu = Boolean(intelligence || speed);
+    const primaryModelOptions = React.useMemo(() => getPrimaryModelOptions(options), [options]);
+    const primaryModelIds = React.useMemo(() => new Set(primaryModelOptions.map((option) => option.id)), [primaryModelOptions]);
+    const otherModelOptions = React.useMemo(() => options.filter((option) => !primaryModelIds.has(option.id)), [options, primaryModelIds]);
+    const filteredOptions = React.useMemo(() => {
+        if (!searchQuery.trim())
+            return options;
+        const query = searchQuery.toLowerCase();
+        return options.filter((option) => {
+            return (option.label.toLowerCase().includes(query) ||
+                option.description?.toLowerCase().includes(query));
+        });
+    }, [options, searchQuery]);
+    const filteredOtherModelOptions = React.useMemo(() => {
+        if (!searchQuery.trim())
+            return otherModelOptions;
+        const query = searchQuery.toLowerCase();
+        return otherModelOptions.filter((option) => (option.label.toLowerCase().includes(query) ||
+            option.description?.toLowerCase().includes(query)));
+    }, [otherModelOptions, searchQuery]);
+    const searchResultOptions = showOtherModels ? filteredOtherModelOptions : filteredOptions;
+    const highlightedOption = React.useMemo(() => {
+        if (highlightedIndex < 0)
+            return null;
+        return searchResultOptions[highlightedIndex] ?? null;
+    }, [searchResultOptions, highlightedIndex]);
+    const tooltipPos = React.useMemo(() => {
+        if (highlightedIndex < 0 || !dropdownPos || !itemRefs.current[highlightedIndex])
+            return null;
+        const rect = itemRefs.current[highlightedIndex]?.getBoundingClientRect();
+        if (!rect)
+            return null;
+        const estimatedTooltipHeight = 140;
+        const viewportPadding = 12;
+        let top = rect.top;
+        const maxTop = window.innerHeight - estimatedTooltipHeight - viewportPadding;
+        if (top > maxTop)
+            top = maxTop;
+        if (top < viewportPadding)
+            top = viewportPadding;
+        return { top, left: dropdownPos.left - 1 };
+    }, [dropdownPos, highlightedIndex]);
+    const updateDropdownPosition = React.useCallback(() => {
+        if (!buttonRef.current)
+            return;
+        const rect = buttonRef.current.getBoundingClientRect();
+        const spaceBelow = window.innerHeight - rect.bottom;
+        const dropdownHeight = 360;
+        const openUp = openDirection === 'up' ||
+            (openDirection !== 'down' && (spaceBelow < dropdownHeight || rect.top > window.innerHeight / 2));
+        setDropdownPos({
+            top: openUp ? rect.top : rect.bottom + 4,
+            left: rect.left,
+            openUp,
+        });
+    }, [openDirection]);
+    const getRuntimeSubmenuStyle = (submenu, width, estimatedHeight) => {
+        const viewportPadding = 8;
+        const anchor = submenu === 'speed' ? speedMenuItemRef.current : modelMenuItemRef.current;
+        if (!anchor) {
+            const fallbackTop = Math.max(viewportPadding, dropdownPos?.top ?? viewportPadding);
+            const fallbackLeft = Math.max(viewportPadding, Math.min((dropdownPos?.left ?? viewportPadding) + RUNTIME_MENU_WIDTH + RUNTIME_SUBMENU_GAP, window.innerWidth - width - viewportPadding));
+            return {
+                top: fallbackTop,
+                left: fallbackLeft,
+                width,
+                zIndex: MODEL_SELECTOR_SUBMENU_Z_INDEX,
+            };
+        }
+        const rect = anchor.getBoundingClientRect();
+        const top = Math.max(viewportPadding, Math.min(rect.top - RUNTIME_SUBMENU_VERTICAL_OFFSET, window.innerHeight - estimatedHeight - viewportPadding));
+        const left = Math.max(viewportPadding, Math.min(rect.right + RUNTIME_SUBMENU_GAP, window.innerWidth - width - viewportPadding));
+        return {
+            top,
+            left,
+            width,
+            zIndex: MODEL_SELECTOR_SUBMENU_Z_INDEX,
+        };
+    };
+    React.useEffect(() => {
+        if (open) {
+            updateDropdownPosition();
+        }
+        else {
+            setDropdownPos(null);
+            setActiveSubmenu(null);
+            setShowOtherModels(false);
+        }
+    }, [open, updateDropdownPosition]);
+    React.useEffect(() => {
+        if (open && searchQuery) {
+            setHighlightedIndex(0);
+        }
+    }, [searchQuery, open]);
+    React.useEffect(() => {
+        if (!open)
+            return undefined;
+        const focusTimer = window.setTimeout(() => {
+            searchInputRef.current?.focus();
+        }, 0);
+        setHighlightedIndex(-1);
+        return () => window.clearTimeout(focusTimer);
+    }, [open]);
+    React.useEffect(() => {
+        if (open && highlightedIndex >= 0 && itemRefs.current[highlightedIndex]) {
+            itemRefs.current[highlightedIndex]?.scrollIntoView({ block: 'nearest' });
+        }
+    }, [open, highlightedIndex]);
+    React.useEffect(() => {
+        if (!open || !showOtherModels)
+            return undefined;
+        const focusTimer = window.setTimeout(() => {
+            searchInputRef.current?.focus();
+        }, 0);
+        return () => window.clearTimeout(focusTimer);
+    }, [open, showOtherModels]);
+    const showAddModels = !showOtherModels && Boolean(onOpenSettings) && !searchQuery.trim();
+    const totalItems = searchResultOptions.length + (showAddModels ? 1 : 0);
+    const addModelsIndex = searchResultOptions.length;
+    const selectModelOption = React.useCallback((option) => {
+        if (option.disabled)
+            return;
+        onActivate?.();
+        onChange?.(option.id);
+        setOpen(false);
+        setSearchQuery('');
+        setTimeout(() => {
+            onModelSelected?.();
+        }, 0);
+    }, [onActivate, onChange, onModelSelected]);
+    const handleSearchKeyDown = (event) => {
+        if (totalItems === 0)
+            return;
+        if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            event.stopPropagation();
+            setHighlightedIndex((previousIndex) => {
+                if (previousIndex < 0)
+                    return 0;
+                return (previousIndex + 1) % totalItems;
+            });
+        }
+        else if (event.key === 'ArrowUp') {
+            event.preventDefault();
+            event.stopPropagation();
+            setHighlightedIndex((previousIndex) => {
+                if (previousIndex < 0)
+                    return totalItems - 1;
+                return (previousIndex - 1 + totalItems) % totalItems;
+            });
+        }
+        else if (event.key === 'Enter') {
+            event.preventDefault();
+            event.stopPropagation();
+            if (highlightedIndex < 0)
+                return;
+            if (showAddModels && highlightedIndex === addModelsIndex) {
+                onOpenSettings?.();
+                return;
+            }
+            const selectedOption = searchResultOptions[highlightedIndex];
+            if (!selectedOption || selectedOption.disabled)
+                return;
+            selectModelOption(selectedOption);
+        }
+    };
+    React.useEffect(() => {
+        if (!enableShortcut || disabled)
+            return undefined;
+        const handleKeyDown = (event) => {
+            if ((event.metaKey || event.ctrlKey) && event.key === '/') {
+                event.preventDefault();
+                onActivate?.();
+                setOpen((previous) => !previous);
+            }
+        };
+        document.addEventListener('keydown', handleKeyDown);
+        return () => {
+            document.removeEventListener('keydown', handleKeyDown);
+        };
+    }, [enableShortcut, disabled, onActivate]);
+    React.useEffect(() => {
+        if (!open)
+            return;
+        const onDocClick = (event) => {
+            if (ref.current && !ref.current.contains(event.target)) {
+                const dropdown = document.getElementById('model-selector-dropdown');
+                const tooltip = document.getElementById('model-selector-tooltip');
+                const submenu = document.getElementById('model-settings-submenu');
+                if (dropdown && dropdown.contains(event.target))
+                    return;
+                if (tooltip && tooltip.contains(event.target))
+                    return;
+                if (submenu && submenu.contains(event.target))
+                    return;
+                setOpen(false);
+                setSearchQuery('');
+            }
+        };
+        const onEsc = (event) => {
+            if (event.key === 'Escape') {
+                setOpen(false);
+                setSearchQuery('');
+                setTimeout(() => {
+                    onModelSelected?.();
+                }, 0);
+            }
+        };
+        const onScroll = () => updateDropdownPosition();
+        document.addEventListener('mousedown', onDocClick);
+        document.addEventListener('keydown', onEsc);
+        window.addEventListener('scroll', onScroll, true);
+        window.addEventListener('resize', updateDropdownPosition);
+        return () => {
+            document.removeEventListener('mousedown', onDocClick);
+            document.removeEventListener('keydown', onEsc);
+            window.removeEventListener('scroll', onScroll, true);
+            window.removeEventListener('resize', updateDropdownPosition);
+        };
+    }, [open, updateDropdownPosition, onModelSelected]);
+    return (<div ref={ref} className="relative min-w-0">
+      <button ref={buttonRef} type="button" disabled={disabled} onClick={() => {
+            onActivate?.();
+            setOpen((previous) => !previous);
+        }} onFocus={() => onActivate?.()} className={`inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-full px-2 text-[13px] font-normal leading-none transition-colors focus-visible:outline-none ${open
+            ? 'bg-[var(--chat-surface-muted)] dark:bg-neutral-800'
+            : 'hover:bg-[var(--chat-surface-muted)] dark:hover:bg-neutral-800'}`} aria-haspopup="menu" aria-expanded={open} aria-label="Select model" title="Select model">
+        {combinedSettingsMenu ? (<>
+            <Zap className="size-3.5 flex-shrink-0 fill-current text-neutral-400 dark:text-neutral-500"/>
+            <span className="flex min-w-0 items-baseline gap-1 truncate">
+              <span className="selected-model-label truncate text-neutral-800 dark:text-neutral-100">
+                {selectedModelLabel}
+              </span>
+              {selectedIntelligence ? (<span className="selected-intelligence-label shrink-0 text-neutral-500 dark:text-neutral-400">
+                  {selectedIntelligence.label}
+                </span>) : null}
+            </span>
+          </>) : (<span className="truncate text-neutral-800 dark:text-neutral-100">{selected?.label ?? value}</span>)}
+        <ChevronDown className="size-3 flex-shrink-0 text-neutral-400 dark:text-neutral-500"/>
+      </button>
+
+      {open && dropdownPos
+            ? createPortal(<>
+              {combinedSettingsMenu ? (<>
+                  <div id="model-selector-dropdown" role="menu" className="fixed rounded-[18px] border border-neutral-200/80 bg-white shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900" style={{
+                        top: dropdownPos.openUp ? 'auto' : dropdownPos.top,
+                        bottom: dropdownPos.openUp ? window.innerHeight - dropdownPos.top + 4 : 'auto',
+                        left: dropdownPos.left,
+                        width: RUNTIME_MENU_WIDTH,
+                        zIndex: MODEL_SELECTOR_DROPDOWN_Z_INDEX,
+                    }}>
+                    <div className="px-1.5 py-1.5">
+                      {intelligence ? (<>
+                          <div className="px-3 pb-1 text-[12px] leading-4 text-neutral-400 dark:text-neutral-500">
+                            Intelligence
+                          </div>
+                          {intelligence.options.map((option) => (<button key={option.id} type="button" disabled={option.disabled} onClick={() => {
+                                if (option.disabled)
+                                    return;
+                                intelligence.onChange?.(option.id);
+                                setOpen(false);
+                                setSearchQuery('');
+                                setTimeout(() => {
+                                    onModelSelected?.();
+                                }, 0);
+                            }} className={`flex w-full items-center justify-between rounded-[9px] px-3 py-[5px] text-[13px] leading-[18px] ${option.disabled
+                                ? 'cursor-not-allowed text-neutral-400 dark:text-neutral-500'
+                                : 'text-neutral-800 hover:bg-[var(--chat-surface-muted)] dark:text-neutral-100 dark:hover:bg-neutral-800'}`}>
+                              <span>{option.label}</span>
+                              {option.id === intelligence.value ? (<Check className="size-3.5 text-neutral-500 dark:text-neutral-400"/>) : null}
+                            </button>))}
+                        </>) : null}
+
+                      {intelligence ? (<div className="mx-3 my-1 h-px bg-neutral-200/70 dark:bg-white/10"/>) : null}
+
+                      <button ref={modelMenuItemRef} type="button" onMouseEnter={() => {
+                        setActiveSubmenu('model');
+                        setShowOtherModels(false);
+                        setSearchQuery('');
+                    }} onClick={() => {
+                        setActiveSubmenu('model');
+                        setShowOtherModels(false);
+                        setSearchQuery('');
+                    }} className={`flex w-full items-center justify-between rounded-[9px] px-3 py-[5px] text-[13px] leading-[18px] text-neutral-800 dark:text-neutral-100 ${activeSubmenu === 'model' ? 'bg-[var(--chat-surface-muted)] dark:bg-neutral-800' : 'hover:bg-[var(--chat-surface-muted)] dark:hover:bg-neutral-800'}`}>
+                        <span className="inline-flex min-w-0 items-center gap-2">
+                          <Zap className="size-3.5 shrink-0 fill-current"/>
+                          <span className="truncate">{selected?.label ?? value}</span>
+                        </span>
+                        <ChevronRight className="size-3.5 shrink-0 text-neutral-400"/>
+                      </button>
+
+                      {speed ? (<button ref={speedMenuItemRef} type="button" onMouseEnter={() => {
+                            setActiveSubmenu('speed');
+                            setShowOtherModels(false);
+                            setSearchQuery('');
+                        }} onClick={() => {
+                            setActiveSubmenu('speed');
+                            setShowOtherModels(false);
+                            setSearchQuery('');
+                        }} className={`mt-1 flex w-full items-center justify-between rounded-[9px] px-3 py-[5px] text-[13px] leading-[18px] text-neutral-800 dark:text-neutral-100 ${activeSubmenu === 'speed' ? 'bg-[var(--chat-surface-muted)] dark:bg-neutral-800' : 'hover:bg-[var(--chat-surface-muted)] dark:hover:bg-neutral-800'}`}>
+                          <span>Speed</span>
+                          <ChevronRight className="size-3.5 shrink-0 text-neutral-400"/>
+                        </button>) : null}
+                    </div>
+                  </div>
+
+                  {activeSubmenu === 'model' ? (<div id="model-settings-submenu" role="menu" className="fixed rounded-[18px] border border-neutral-200/80 bg-white shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900" style={getRuntimeSubmenuStyle('model', RUNTIME_MENU_WIDTH, showOtherModels ? 320 : 132)}>
+                      <div className="px-1.5 py-1.5">
+                        <div className="px-3 pb-1 text-[12px] leading-4 text-neutral-400 dark:text-neutral-500">
+                          {showOtherModels ? 'Other models' : 'Model'}
+                        </div>
+                        {showOtherModels ? (<div className="px-3 pb-1.5">
+                            <input ref={searchInputRef} type="text" placeholder="Search models" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} onKeyDown={handleSearchKeyDown} className="w-full bg-transparent text-[12px] text-neutral-800 placeholder:text-neutral-500 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500"/>
+                          </div>) : null}
+                        <div className="scrollbar-transparent max-h-[240px] overflow-y-auto">
+                          {(showOtherModels ? filteredOtherModelOptions : primaryModelOptions).map((option) => (<button key={option.id} type="button" disabled={option.disabled} onClick={() => selectModelOption(option)} className={`flex w-full items-center justify-between rounded-[9px] px-3 py-[5px] text-[13px] leading-[18px] ${option.disabled
+                                ? 'cursor-not-allowed text-neutral-400 dark:text-neutral-500'
+                                : 'text-neutral-800 hover:bg-[var(--chat-surface-muted)] dark:text-neutral-100 dark:hover:bg-neutral-800'}`}>
+                              <span className="inline-flex min-w-0 items-center gap-2">
+                                <Zap className="size-3.5 shrink-0 fill-current"/>
+                                <span className="truncate">{option.label}</span>
+                              </span>
+                              {option.id === value ? (<Check className="size-3.5 shrink-0 text-neutral-500 dark:text-neutral-400"/>) : null}
+                            </button>))}
+                        </div>
+                        {!showOtherModels && otherModelOptions.length > 0 ? (<button type="button" onClick={() => {
+                                setShowOtherModels(true);
+                                setSearchQuery('');
+                            }} className="mt-1 flex w-full items-center justify-between rounded-[9px] px-3 py-[5px] text-[13px] leading-[18px] text-neutral-800 hover:bg-[var(--chat-surface-muted)] dark:text-neutral-100 dark:hover:bg-neutral-800">
+                            <span>Other models</span>
+                            <ChevronRight className="size-3.5 shrink-0 text-neutral-400"/>
+                          </button>) : null}
+                      </div>
+                    </div>) : null}
+
+                  {activeSubmenu === 'speed' && speed ? (<div id="model-settings-submenu" role="menu" className="fixed rounded-[18px] border border-neutral-200/80 bg-white shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900" style={getRuntimeSubmenuStyle('speed', RUNTIME_SPEED_SUBMENU_WIDTH, 132)}>
+                      <div className="px-1.5 py-1.5">
+                        <div className="px-3 pb-1 text-[12px] leading-4 text-neutral-400 dark:text-neutral-500">
+                          Speed
+                        </div>
+                        {speed.options.map((option) => (<button key={option.id} type="button" disabled={option.disabled} onClick={() => {
+                                if (option.disabled)
+                                    return;
+                                speed.onChange?.(option.id);
+                                setOpen(false);
+                                setSearchQuery('');
+                                setTimeout(() => {
+                                    onModelSelected?.();
+                                }, 0);
+                            }} className={`flex w-full items-start justify-between gap-3 rounded-[9px] px-3 py-[5px] text-left ${option.disabled
+                                ? 'cursor-not-allowed text-neutral-400 dark:text-neutral-500'
+                                : 'text-neutral-800 hover:bg-[var(--chat-surface-muted)] dark:text-neutral-100 dark:hover:bg-neutral-800'}`}>
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-[13px] leading-[18px]">{option.label}</span>
+                              {option.description ? (<span className="mt-0.5 block whitespace-nowrap text-[12px] leading-snug text-neutral-400 dark:text-neutral-500">
+                                  {option.description}
+                                </span>) : null}
+                            </span>
+                            {option.id === speed.value ? (<Check className="mt-1 size-3.5 shrink-0 text-neutral-500 dark:text-neutral-400"/>) : null}
+                          </button>))}
+                      </div>
+                    </div>) : null}
+                </>) : (<>
+                  <div id="model-selector-dropdown" role="menu" className="fixed w-[200px] rounded-lg border border-neutral-200/80 bg-white shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900" style={{
+                        top: dropdownPos.openUp ? 'auto' : dropdownPos.top,
+                        bottom: dropdownPos.openUp ? window.innerHeight - dropdownPos.top + 4 : 'auto',
+                        left: dropdownPos.left,
+                        zIndex: MODEL_SELECTOR_DROPDOWN_Z_INDEX,
+                    }} onMouseLeave={() => setHighlightedIndex(-1)}>
+                    <div className="px-2.5 pt-1.5 pb-1">
+                      <input ref={searchInputRef} type="text" placeholder="Search models" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} onKeyDown={handleSearchKeyDown} className="w-full bg-transparent text-[12px] text-neutral-800 placeholder:text-neutral-500 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500"/>
+                    </div>
+
+                    <div className="scrollbar-transparent max-h-[280px] overflow-y-auto px-1 pb-1">
+                      {filteredOptions.map((option, index) => (<button key={option.id} ref={(element) => {
+                            itemRefs.current[index] = element;
+                        }} type="button" disabled={option.disabled} onClick={() => selectModelOption(option)} onMouseEnter={() => setHighlightedIndex(index)} className={`flex w-full items-center justify-between gap-1.5 rounded px-2 py-[5px] text-[13px] ${option.disabled
+                            ? 'cursor-not-allowed text-neutral-400 dark:text-neutral-500'
+                            : `text-neutral-700 dark:text-neutral-200 ${highlightedIndex === index ? 'bg-[var(--chat-surface-muted)] dark:bg-neutral-800' : ''}`}`}>
+                          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                            <span className="truncate text-left">{option.label}</span>
+                            {option.thinking ? (<Brain className="size-3 flex-shrink-0 text-neutral-400 dark:text-neutral-500"/>) : null}
+                          </div>
+                          {option.id === value ? (<Check className="size-3 flex-shrink-0 text-neutral-500 dark:text-neutral-400"/>) : null}
+                        </button>))}
+                    </div>
+
+                    {showAddModels ? (<>
+                    <div className="mx-2 h-px bg-neutral-200/60 dark:bg-white/10"/>
+                    <div className="px-1 pb-1 pt-1">
+                      <button ref={(element) => {
+                            itemRefs.current[addModelsIndex] = element;
+                        }} type="button" onClick={onOpenSettings} onMouseEnter={() => setHighlightedIndex(addModelsIndex)} className={`flex w-full items-center justify-between rounded px-2 py-[5px] text-[13px] text-neutral-500 dark:text-neutral-400 ${highlightedIndex === addModelsIndex
+                            ? 'bg-[#ECEDEF] text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200'
+                            : ''}`}>
+                        <span>{settingsLabel}</span>
+                        <ChevronRight className="size-3 flex-shrink-0"/>
+                      </button>
+                    </div>
+                  </>) : null}
+                  </div>
+
+                  {highlightedOption && tooltipPos && (highlightedOption.description || highlightedOption.thinking || highlightedOption.rank) ? (<div id="model-selector-tooltip" className="fixed w-[180px] rounded-lg border border-neutral-200/50 bg-white p-2 shadow-lg dark:border-neutral-700/50 dark:bg-neutral-900" style={{
+                            top: tooltipPos.top,
+                            right: window.innerWidth - tooltipPos.left,
+                            zIndex: MODEL_SELECTOR_TOOLTIP_Z_INDEX,
+                        }}>
+                      <div className="text-[13px] font-medium text-neutral-800 dark:text-neutral-100">
+                        {highlightedOption.label}
+                      </div>
+                      {highlightedOption.rank ? (<div className="text-[11px] font-medium text-blue-600 dark:text-blue-400">
+                          {highlightedOption.rank}
+                        </div>) : null}
+                      {highlightedOption.description ? (<div className="mt-0.5 text-[12px] leading-relaxed text-neutral-500 dark:text-neutral-400">
+                          {highlightedOption.description}
+                        </div>) : null}
+                      {highlightedOption.thinking && !highlightedOption.description ? (<div className="mt-0.5 text-[12px] text-neutral-500 dark:text-neutral-400">
+                          Extended thinking model
+                        </div>) : null}
+                    </div>) : null}
+                </>)}
+            </>, document.body)
+            : null}
+    </div>);
+}

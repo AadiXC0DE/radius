@@ -1,0 +1,21 @@
+{
+  "name": "@inspector/chat-core",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "build": "pnpm -C ../../sol exec tsc -p ../packages/chat-core/tsconfig.json",
+    "typecheck": "pnpm -C ../../sol exec tsc --noEmit -p ../packages/chat-core/tsconfig.json"
+  },
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./agent/browser-harness": "./src/agent/browser-harness.ts",
+    "./agent/mcp": "./src/agent/mcp.ts",
+    "./agent/shell-command-summary": "./src/agent/shell-command-summary.ts"
+  },
+  "dependencies": {
+    "@inspector/contracts": "workspace:*",
+    "@inspector/logger": "workspace:*"
+  }
+}

@@ -1,0 +1,1332 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import { projectSidebarTabGroupsForPreview } from '../../src/renderer/features/tabs/lib/sidebar-drag-model.ts'
+import {
+  prepareSidebarDragTransaction,
+  resolvePreparedSidebarDragTargetCommand,
+  sidebarDragTransactionTargetSignature,
+} from '../../src/renderer/features/tabs/lib/sidebar-drag-transaction.ts'
+import {
+  applySidebarRuntimeTransformCommandFrame,
+  clearSidebarRuntimeTransformCommandFrame,
+} from '../../src/renderer/features/tabs/hooks/use-sidebar-row-transform-projection.ts'
+import {
+  appendSidebarEntriesForMissingTabIds,
+  buildPreparedSidebarDragGeometry,
+  buildSidebarLayoutSnapshot,
+  buildSidebarRowTransformProjection,
+  buildSidebarSlotsWithPlaceholder,
+  findPreparedCollapsedGroupTitleAtPointer,
+  filterSidebarEntriesForPinnedPreview,
+  projectSidebarEntriesForBlockReorderPreview,
+  projectSidebarEntriesForPendingDrop,
+  resolvePreparedSidebarBlockTargetIndex,
+  resolvePreparedSidebarSlotDropTarget,
+  sidebarSlotKey,
+  sidebarSlotTabIds,
+  type PreparedSidebarBlockItem,
+  type PreparedSidebarGroupRect,
+  type PreparedSidebarSlot,
+  type SidebarRenderRow,
+  type SidebarSourceGroupPlaceholder,
+} from '../../src/renderer/features/tabs/lib/sidebar-layout-model.ts'
+import {
+  resolveSidebarEffectiveHoverInsertionState,
+  type SidebarHoverInsertionState,
+} from '../../src/renderer/features/tabs/lib/sidebar-hover-insertion.ts'
+import {
+  resolveSidebarSlotDropTarget,
+  type TabGroup,
+} from '../../src/renderer/features/tabs/groups/tab-groups.ts'
+import { readSidebarRowLayoutRect } from '../../src/renderer/features/tabs/lib/sidebar-screen-geometry.ts'
+
+type Entry = {
+  leaves: { tabId: number }[]
+  slotId: string
+  tabId: number
+}
+
+function entry(tabId: number): Entry {
+  return {
+    leaves: [{ tabId }],
+    slotId: `e${tabId}`,
+    tabId,
+  }
+}
+
+function group(id: string, tabIds: number[], collapsed = false): TabGroup {
+  return {
+    collapsed,
+    createdAt: 1,
+    id,
+    name: id,
+    tabIds,
+  }
+}
+
+function snapshotRows(rows: readonly SidebarRenderRow<Entry>[]) {
+  return rows.map((row) => ({
+    groupId:
+      row.kind === 'group-header' || row.kind === 'group-tab'
+        ? row.group.id
+        : row.kind === 'group-spacer'
+          ? row.groupId
+          : null,
+    height: row.layout.height,
+    key: row.key,
+    kind: row.kind,
+    pending: row.kind === 'group-tab' ? row.isPendingDrop : false,
+    tabId: row.kind === 'group-tab' || row.kind === 'ungrouped-tab' ? row.tabId : null,
+    top: row.layout.top,
+  }))
+}
+
+function layout(
+  entries: Entry[],
+  groups: TabGroup[],
+  options: {
+    hoverInsertionState?: { insertionIndex: number; slotSizePx: number } | null
+    pendingGroupDrop?: { tabId: number; targetGroupId: string | null } | null
+    placeholder?: SidebarSourceGroupPlaceholder | null
+    placeholderSide?: 'after-dragged-tab' | 'before-dragged-tab'
+  } = {},
+) {
+  const slots = buildSidebarSlotsWithPlaceholder(
+    entries,
+    groups,
+    (candidate) => candidate.tabId,
+    (candidate) => candidate.leaves.map((leaf) => leaf.tabId),
+    options.placeholder ?? null,
+    options.placeholderSide ?? 'before-dragged-tab',
+  )
+  return buildSidebarLayoutSnapshot({
+    hoverInsertionState: options.hoverInsertionState ?? null,
+    pendingGroupDrop: options.pendingGroupDrop ?? null,
+    slots,
+  })
+}
+
+function fakeTransformElement() {
+  const removedProperties: string[] = []
+  const setProperties: Array<[string, string, string | undefined]> = []
+  const style = {
+    setProperty(name: string, value: string, priority?: string) {
+      setProperties.push([name, value, priority])
+      ;(style as Record<string, unknown>)[name] = value
+    },
+    removeProperty(name: string) {
+      removedProperties.push(name)
+      delete (style as Record<string, unknown>)[name]
+    },
+  } as CSSStyleDeclaration & {
+    removedProperties: string[]
+    setProperties: Array<[string, string, string | undefined]>
+  }
+  style.removedProperties = removedProperties
+  style.setProperties = setProperties
+  return {
+    dataset: {},
+    style,
+  } as unknown as HTMLElement & {
+    style: CSSStyleDeclaration & {
+      removedProperties: string[]
+      setProperties: Array<[string, string, string | undefined]>
+      transform?: string
+    }
+  }
+}
+
+function fakeLayoutElement(input: {
+  left?: number
+  offsetLeft?: number
+  offsetParent?: unknown
+  offsetTop?: number
+  parentElement?: unknown
+  scrollLeft?: number
+  scrollTop?: number
+  top?: number
+}) {
+  return {
+    getBoundingClientRect: () => ({
+      left: input.left ?? 0,
+      top: input.top ?? 0,
+    }),
+    offsetLeft: input.offsetLeft ?? 0,
+    offsetParent: input.offsetParent ?? null,
+    offsetTop: input.offsetTop ?? 0,
+    parentElement: input.parentElement ?? null,
+    scrollLeft: input.scrollLeft ?? 0,
+    scrollTop: input.scrollTop ?? 0,
+  }
+}
+
+function preparedSlots(
+  entries: Entry[],
+  groups: TabGroup[],
+): PreparedSidebarSlot<Entry>[] {
+  const slots = buildSidebarSlotsWithPlaceholder(
+    entries,
+    groups,
+    (candidate) => candidate.tabId,
+    (candidate) => candidate.leaves.map((leaf) => leaf.tabId),
+    null,
+  )
+  return slots.map((slot, index) => {
+    const top = index * 38
+    return {
+      ...slot,
+      key: sidebarSlotKey(slot),
+      rect: {
+        bottom: top + 34,
+        height: 34,
+        left: 0,
+        right: 280,
+        top,
+        width: 280,
+        x: 0,
+        y: top,
+      },
+      tabIds: sidebarSlotTabIds(slot, (candidate) => candidate.leaves.map((leaf) => leaf.tabId)),
+    }
+  })
+}
+
+test('stable row layout rect subtracts scroll offsets from prepared coordinates', () => {
+  const offsetParent = fakeLayoutElement({ left: 20, top: 50 })
+  const scrollArea = fakeLayoutElement({
+    parentElement: offsetParent,
+    scrollLeft: 3,
+    scrollTop: 320,
+  })
+  const list = fakeLayoutElement({
+    parentElement: scrollArea,
+    scrollLeft: 2,
+    scrollTop: 7,
+  })
+  const row = fakeLayoutElement({
+    offsetLeft: 14,
+    offsetParent,
+    offsetTop: 520,
+    parentElement: list,
+  })
+
+  assert.deepEqual(readSidebarRowLayoutRect(row as HTMLElement), {
+    left: 29,
+    top: 243,
+  })
+})
+
+test('sidebar layout projects grouped and ungrouped rows with deterministic geometry', () => {
+  const result = layout(
+    [entry(1), entry(2), entry(3), entry(4)],
+    [group('g', [2, 3])],
+  )
+
+  assert.deepEqual(snapshotRows(result.rows), [
+    { groupId: null, height: 34, key: 'ungrouped-tab:e1', kind: 'ungrouped-tab', pending: false, tabId: 1, top: 8 },
+    { groupId: 'g', height: 34, key: 'group-header:g', kind: 'group-header', pending: false, tabId: null, top: 46 },
+    { groupId: 'g', height: 34, key: 'group-tab:g:e2', kind: 'group-tab', pending: false, tabId: 2, top: 84 },
+    { groupId: 'g', height: 34, key: 'group-tab:g:e3', kind: 'group-tab', pending: false, tabId: 3, top: 122 },
+    { groupId: 'g', height: 4, key: 'group-spacer:g', kind: 'group-spacer', pending: false, tabId: null, top: 160 },
+    { groupId: null, height: 34, key: 'ungrouped-tab:e4', kind: 'ungrouped-tab', pending: false, tabId: 4, top: 168 },
+  ])
+  assert.equal(result.totalHeight, 202)
+})
+
+test('collapsed groups hide member rows behind a single title row', () => {
+  const result = layout(
+    [entry(1), entry(2), entry(3), entry(4)],
+    [group('g', [2, 3], true)],
+  )
+
+  assert.deepEqual(snapshotRows(result.rows), [
+    { groupId: null, height: 34, key: 'ungrouped-tab:e1', kind: 'ungrouped-tab', pending: false, tabId: 1, top: 8 },
+    { groupId: 'g', height: 34, key: 'group-header:g', kind: 'group-header', pending: false, tabId: null, top: 46 },
+    { groupId: null, height: 34, key: 'ungrouped-tab:e4', kind: 'ungrouped-tab', pending: false, tabId: 4, top: 84 },
+  ])
+})
+
+test('pending group drops mark only the projected target tab row', () => {
+  const groups = [group('g', [2, 3])]
+  const pending = {
+    sourceGroupId: null,
+    tabId: 1,
+    targetGroupId: 'g',
+    targetGroupTabIndex: 1,
+    targetOrderIndex: 1,
+  }
+  const visualGroups = projectSidebarTabGroupsForPreview(groups, pending)
+  const result = layout(
+    [entry(2), entry(1), entry(3)],
+    visualGroups,
+    { pendingGroupDrop: pending },
+  )
+
+  assert.deepEqual(
+    snapshotRows(result.rows).map((row) => [row.key, row.pending]),
+    [
+      ['group-header:g', false],
+      ['group-tab:g:e2', false],
+      ['group-tab:g:e1', true],
+      ['group-tab:g:e3', false],
+      ['group-spacer:g', false],
+    ],
+  )
+})
+
+test('pending ungrouped drops project row order without committing tab order', () => {
+  const entries = [entry(1), entry(2), entry(3), entry(4)]
+  const projectedEntries = projectSidebarEntriesForPendingDrop(
+    entries,
+    {
+      sourceGroupId: null,
+      tabId: 1,
+      tabIds: [1],
+      targetGroupId: null,
+      targetOrderIndex: 4,
+    },
+    (candidate) => candidate.leaves.map((leaf) => leaf.tabId),
+  )
+
+  assert.deepEqual(projectedEntries.map((candidate) => candidate.tabId), [2, 3, 4, 1])
+  assert.deepEqual(entries.map((candidate) => candidate.tabId), [1, 2, 3, 4])
+
+  const result = layout(
+    projectedEntries,
+    [],
+    {
+      pendingGroupDrop: {
+        tabId: 1,
+        targetGroupId: null,
+      },
+    },
+  )
+
+  assert.deepEqual(
+    snapshotRows(result.rows).map((row) => row.tabId),
+    [2, 3, 4, 1],
+  )
+})
+
+test('transform projection moves existing rows without changing rendered order', () => {
+  const entries = [entry(1), entry(2), entry(3), entry(4)]
+  const base = layout(entries, [])
+  const projectedEntries = projectSidebarEntriesForPendingDrop(
+    entries,
+    {
+      sourceGroupId: null,
+      tabId: 1,
+      tabIds: [1],
+      targetGroupId: null,
+      targetOrderIndex: 4,
+    },
+    (candidate) => candidate.leaves.map((leaf) => leaf.tabId),
+  )
+  const projected = layout(projectedEntries, [])
+  const projection = buildSidebarRowTransformProjection({
+    base,
+    projected,
+    skippedMotionKeys: new Set(['tab:1']),
+  })
+
+  assert.equal(projection.active, true)
+  assert.deepEqual(snapshotRows(base.rows).map((row) => row.tabId), [1, 2, 3, 4])
+  assert.deepEqual(snapshotRows(projected.rows).map((row) => row.tabId), [2, 3, 4, 1])
+  assert.deepEqual(
+    Array.from(projection.transforms.entries()),
+    [
+      ['ungrouped-tab:e2', { y: -38 }],
+      ['ungrouped-tab:e3', { y: -38 }],
+      ['ungrouped-tab:e4', { y: -38 }],
+    ],
+  )
+})
+
+test('transform projection can preview cross-group entry without changing rendered order', () => {
+  const groups = [group('g', [2, 3])]
+  const entries = [entry(1), entry(2), entry(3), entry(4)]
+  const pending = {
+    sourceGroupId: null,
+    tabId: 1,
+    tabIds: [1],
+    targetGroupId: 'g',
+    targetGroupTabIndex: 1,
+    targetOrderIndex: 1,
+  }
+  const base = layout(entries, groups)
+  const projectedEntries = projectSidebarEntriesForPendingDrop(
+    entries,
+    pending,
+    (candidate) => candidate.leaves.map((leaf) => leaf.tabId),
+  )
+  const projected = layout(
+    projectedEntries,
+    projectSidebarTabGroupsForPreview(groups, pending),
+    { pendingGroupDrop: pending },
+  )
+  const projection = buildSidebarRowTransformProjection({
+    base,
+    projected,
+    skippedMotionKeys: new Set(['tab:1']),
+  })
+
+  assert.equal(projection.active, true)
+  assert.deepEqual(snapshotRows(base.rows).map((row) => row.key), [
+    'ungrouped-tab:e1',
+    'group-header:g',
+    'group-tab:g:e2',
+    'group-tab:g:e3',
+    'group-spacer:g',
+    'ungrouped-tab:e4',
+  ])
+  assert.deepEqual(snapshotRows(projected.rows).map((row) => row.key), [
+    'group-header:g',
+    'group-tab:g:e2',
+    'group-tab:g:e1',
+    'group-tab:g:e3',
+    'group-spacer:g',
+    'ungrouped-tab:e4',
+  ])
+  assert.deepEqual(
+    Array.from(projection.transforms.entries()),
+    [
+      ['group-header:g', { y: -38 }],
+      ['group-tab:g:e2', { y: -38 }],
+    ],
+  )
+})
+
+test('prepared sidebar drag transaction precomputes target transform commands', () => {
+  const entries = [entry(1), entry(2), entry(3), entry(4)]
+  const baseLayout = layout(entries, [])
+  const transaction = prepareSidebarDragTransaction({
+    activeDrag: {
+      draggedTabIds: [1],
+      sourceGroupId: null,
+    },
+    baseLayout,
+    dragSourceGroupPlaceholder: null,
+    entries,
+    getEntryTabIds: (candidate) => candidate.leaves.map((leaf) => leaf.tabId),
+    getTabId: (candidate) => candidate.tabId,
+    hoverInsertionState: null,
+    normalGroups: [],
+    pinningPreviewTabId: null,
+    pinningPreviewTabIsGrouped: false,
+    shouldUsePinnedPreviewPlaceholder: false,
+    sourceGroupBelongsToNormalLayout: false,
+    tabGroups: [],
+  })
+  const target = {
+    kind: 'pending-drop' as const,
+    pendingGroupDrop: {
+      previewState: {
+        direction: 'down' as const,
+        kind: 'outside' as const,
+        sourceGroupId: null,
+        targetGroupId: null,
+        targetGroupTabIndex: null,
+        targetOrderIndex: 4,
+      },
+      sourceGroupId: null,
+      tabId: 1,
+      tabIds: [1],
+      targetGroupId: null,
+      targetGroupTabIndex: null,
+      targetOrderIndex: 4,
+    },
+  }
+
+  const first = resolvePreparedSidebarDragTargetCommand(transaction, target)
+  const second = resolvePreparedSidebarDragTargetCommand(transaction, target)
+
+  assert.equal(first, second)
+  assert.equal(transaction.targetTable.commands.has(sidebarDragTransactionTargetSignature(target)), true)
+  assert.deepEqual(
+    Array.from(first?.runtimeCommand.transforms.entries() ?? []),
+    [
+      ['ungrouped-tab:e2', 'translate3d(0, -38px, 0)'],
+      ['ungrouped-tab:e3', 'translate3d(0, -38px, 0)'],
+      ['ungrouped-tab:e4', 'translate3d(0, -38px, 0)'],
+    ],
+  )
+})
+
+test('prepared sidebar drag transaction covers group entry and block reorder targets', () => {
+  const entries = [entry(1), entry(2), entry(3), entry(4)]
+  const groups = [group('g', [2, 3])]
+  const baseLayout = layout(entries, groups)
+  const transaction = prepareSidebarDragTransaction({
+    activeDrag: {
+      blockDraggedItemId: 'group:g',
+      draggedTabIds: [2, 3],
+      sourceGroupId: 'g',
+    },
+    baseLayout,
+    dragSourceGroupPlaceholder: null,
+    entries,
+    getEntryTabIds: (candidate) => candidate.leaves.map((leaf) => leaf.tabId),
+    getTabId: (candidate) => candidate.tabId,
+    hoverInsertionState: null,
+    normalGroups: groups,
+    pinningPreviewTabId: null,
+    pinningPreviewTabIsGrouped: false,
+    shouldUsePinnedPreviewPlaceholder: false,
+    sourceGroupBelongsToNormalLayout: true,
+    tabGroups: groups,
+  })
+
+  assert.ok(resolvePreparedSidebarDragTargetCommand(transaction, {
+    kind: 'block-reorder',
+    previewState: {
+      draggedItemId: 'group:g',
+      draggedTabIds: [2, 3],
+      targetOrderIndex: 0,
+    },
+  }))
+  assert.ok(resolvePreparedSidebarDragTargetCommand(transaction, {
+    kind: 'pending-drop',
+    pendingGroupDrop: {
+      previewState: {
+        direction: 'down',
+        kind: 'insideGroup',
+        sourceGroupId: 'g',
+        targetGroupId: 'g',
+        targetGroupTabIndex: 0,
+        targetOrderIndex: 1,
+      },
+      sourceGroupId: 'g',
+      tabId: 2,
+      tabIds: [2, 3],
+      targetGroupId: 'g',
+      targetGroupTabIndex: 0,
+      targetOrderIndex: 1,
+    },
+  }))
+})
+
+test('prepared sidebar drag transaction exposes projected grouped target layout', () => {
+  const entries = [entry(1), entry(2), entry(3), entry(4)]
+  const groups = [group('g', [2, 3])]
+  const transaction = prepareSidebarDragTransaction({
+    activeDrag: {
+      draggedTabIds: [1],
+      sourceGroupId: null,
+    },
+    baseLayout: layout(entries, groups),
+    dragSourceGroupPlaceholder: null,
+    entries,
+    getEntryTabIds: (candidate) => candidate.leaves.map((leaf) => leaf.tabId),
+    getTabId: (candidate) => candidate.tabId,
+    hoverInsertionState: null,
+    normalGroups: groups,
+    pinningPreviewTabId: null,
+    pinningPreviewTabIsGrouped: false,
+    shouldUsePinnedPreviewPlaceholder: false,
+    sourceGroupBelongsToNormalLayout: false,
+    tabGroups: groups,
+  })
+
+  const topEntryCommand = resolvePreparedSidebarDragTargetCommand(transaction, {
+    kind: 'pending-drop',
+    pendingGroupDrop: {
+      previewState: {
+        direction: 'down',
+        kind: 'insideGroup',
+        sourceGroupId: null,
+        targetGroupId: 'g',
+        targetGroupTabIndex: 0,
+        targetOrderIndex: 0,
+      },
+      sourceGroupId: null,
+      tabId: 1,
+      tabIds: [1],
+      targetGroupId: 'g',
+      targetGroupTabIndex: 0,
+      targetOrderIndex: 0,
+    },
+  })
+  const middleEntryCommand = resolvePreparedSidebarDragTargetCommand(transaction, {
+    kind: 'pending-drop',
+    pendingGroupDrop: {
+      previewState: {
+        direction: 'down',
+        kind: 'insideGroup',
+        sourceGroupId: null,
+        targetGroupId: 'g',
+        targetGroupTabIndex: 1,
+        targetOrderIndex: 1,
+      },
+      sourceGroupId: null,
+      tabId: 1,
+      tabIds: [1],
+      targetGroupId: 'g',
+      targetGroupTabIndex: 1,
+      targetOrderIndex: 1,
+    },
+  })
+
+  assert.deepEqual(topEntryCommand?.runtimeCommand.targetLayout, {
+    height: 34,
+    top: 46,
+  })
+  assert.deepEqual(middleEntryCommand?.runtimeCommand.targetLayout, {
+    height: 34,
+    top: 84,
+  })
+  assert.equal(topEntryCommand?.runtimeCommand.groupBackgroundHeights.get('g'), '156px')
+  assert.equal(middleEntryCommand?.runtimeCommand.groupBackgroundHeights.get('g'), '156px')
+})
+
+test('prepared sidebar drag transaction covers external group bottom exits', () => {
+  const entries = [entry(1), entry(2), entry(3), entry(4), entry(5)]
+  const groups = [group('g', [2, 3, 4])]
+  const transaction = prepareSidebarDragTransaction({
+    activeDrag: {
+      draggedTabIds: [1],
+      sourceGroupId: null,
+    },
+    baseLayout: layout(entries, groups),
+    dragSourceGroupPlaceholder: null,
+    entries,
+    getEntryTabIds: (candidate) => candidate.leaves.map((leaf) => leaf.tabId),
+    getTabId: (candidate) => candidate.tabId,
+    hoverInsertionState: null,
+    normalGroups: groups,
+    pinningPreviewTabId: null,
+    pinningPreviewTabIsGrouped: false,
+    shouldUsePinnedPreviewPlaceholder: false,
+    sourceGroupBelongsToNormalLayout: false,
+    tabGroups: groups,
+  })
+
+  const command = resolvePreparedSidebarDragTargetCommand(transaction, {
+    kind: 'pending-drop',
+    pendingGroupDrop: {
+      previewState: {
+        direction: 'down',
+        kind: 'exitingGroup',
+        sourceGroupId: null,
+        targetGroupId: 'g',
+        targetGroupTabIndex: 3,
+        targetOrderIndex: 3,
+      },
+      sourceGroupId: null,
+      tabId: 1,
+      tabIds: [1],
+      targetGroupId: null,
+      targetGroupTabIndex: null,
+      targetOrderIndex: 3,
+    },
+  })
+
+  assert.ok(command)
+  assert.equal(command.runtimeCommand.groupBackgroundHeights.get('g'), '156px')
+  assert.equal(transaction.targetTable.commands.has(sidebarDragTransactionTargetSignature({
+    kind: 'pending-drop',
+    pendingGroupDrop: {
+      previewState: {
+        direction: 'down',
+        kind: 'exitingGroup',
+        sourceGroupId: null,
+        targetGroupId: 'g',
+        targetGroupTabIndex: 3,
+        targetOrderIndex: 3,
+      },
+      sourceGroupId: null,
+      tabId: 1,
+      tabIds: [1],
+      targetGroupId: null,
+      targetGroupTabIndex: null,
+      targetOrderIndex: 3,
+    },
+  })), true)
+})
+
+test('prepared sidebar drag transaction does not expose source group background while exiting', () => {
+  const entries = [entry(1), entry(2), entry(3)]
+  const sourceGroup = group('g', [1, 2])
+  const transaction = prepareSidebarDragTransaction({
+    activeDrag: {
+      draggedTabIds: [1],
+      sourceGroupId: sourceGroup.id,
+    },
+    baseLayout: layout(entries, [sourceGroup]),
+    dragSourceGroupPlaceholder: {
+      draggedTabIds: [1],
+      group: sourceGroup,
+      tabOrderIndex: 0,
+    },
+    entries,
+    getEntryTabIds: (candidate) => candidate.leaves.map((leaf) => leaf.tabId),
+    getTabId: (candidate) => candidate.tabId,
+    hoverInsertionState: null,
+    normalGroups: [sourceGroup],
+    pinningPreviewTabId: null,
+    pinningPreviewTabIsGrouped: false,
+    shouldUsePinnedPreviewPlaceholder: false,
+    sourceGroupBelongsToNormalLayout: true,
+    tabGroups: [sourceGroup],
+  })
+
+  const command = resolvePreparedSidebarDragTargetCommand(transaction, {
+    kind: 'pending-drop',
+    pendingGroupDrop: {
+      previewState: {
+        direction: 'down',
+        kind: 'exitingGroup',
+        sourceGroupId: sourceGroup.id,
+        targetGroupId: sourceGroup.id,
+        targetGroupTabIndex: 2,
+        targetOrderIndex: 2,
+      },
+      sourceGroupId: sourceGroup.id,
+      sourceGroupPlaceholderSide: 'before-dragged-tab',
+      tabId: 1,
+      tabIds: [1],
+      targetGroupId: null,
+      targetGroupTabIndex: null,
+      targetOrderIndex: 2,
+    },
+  })
+
+  assert.equal(command?.runtimeCommand.groupBackgroundHeights.get(sourceGroup.id), undefined)
+})
+
+test('prepared sidebar drag transaction projects pinned source entry into first normal group', () => {
+  const pinnedEntry = entry(1)
+  const normalEntries = [entry(2), entry(3)]
+  const allEntries = [pinnedEntry, ...normalEntries]
+  const groups = [group('g', [2, 3])]
+  const transactionEntries = appendSidebarEntriesForMissingTabIds(
+    normalEntries,
+    allEntries,
+    [1],
+    (candidate) => candidate.leaves.map((leaf) => leaf.tabId),
+  )
+
+  assert.deepEqual(transactionEntries.map((candidate) => candidate.tabId), [2, 3, 1])
+
+  const transaction = prepareSidebarDragTransaction({
+    activeDrag: {
+      draggedTabIds: [1],
+      sourceGroupId: null,
+    },
+    baseLayout: layout(normalEntries, groups),
+    dragSourceGroupPlaceholder: null,
+    entries: transactionEntries,
+    getEntryTabIds: (candidate) => candidate.leaves.map((leaf) => leaf.tabId),
+    getTabId: (candidate) => candidate.tabId,
+    hoverInsertionState: null,
+    normalGroups: groups,
+    pinningPreviewTabId: null,
+    pinningPreviewTabIsGrouped: false,
+    shouldUsePinnedPreviewPlaceholder: false,
+    sourceGroupBelongsToNormalLayout: false,
+    tabGroups: groups,
+  })
+
+  const command = resolvePreparedSidebarDragTargetCommand(transaction, {
+    kind: 'pending-drop',
+    pendingGroupDrop: {
+      previewState: {
+        direction: 'down',
+        kind: 'insideGroup',
+        sourceGroupId: null,
+        targetGroupId: 'g',
+        targetGroupTabIndex: 1,
+        targetOrderIndex: 1,
+      },
+      sourceGroupId: null,
+      tabId: 1,
+      tabIds: [1],
+      targetGroupId: 'g',
+      targetGroupTabIndex: 1,
+      targetOrderIndex: 1,
+    },
+  })
+
+  assert.deepEqual(command?.runtimeCommand.targetLayout, {
+    height: 34,
+    top: 84,
+  })
+  assert.deepEqual(
+    Array.from(command?.runtimeCommand.transforms.entries() ?? []),
+    [
+      ['group-tab:g:e3', 'translate3d(0, 38px, 0)'],
+      ['group-spacer:g', 'translate3d(0, 38px, 0)'],
+    ],
+  )
+})
+
+test('prepared sidebar drag transaction covers source group exits with placeholder side variants', () => {
+  const entries = [entry(1), entry(2), entry(3)]
+  const sourceGroup = group('g', [1, 2])
+  const groups = [sourceGroup]
+  const transaction = prepareSidebarDragTransaction({
+    activeDrag: {
+      draggedTabIds: [1],
+      sourceGroupId: 'g',
+    },
+    baseLayout: layout(entries, groups),
+    dragSourceGroupPlaceholder: {
+      draggedTabIds: [1],
+      group: sourceGroup,
+      tabOrderIndex: 0,
+    },
+    entries,
+    getEntryTabIds: (candidate) => candidate.leaves.map((leaf) => leaf.tabId),
+    getTabId: (candidate) => candidate.tabId,
+    hoverInsertionState: null,
+    normalGroups: groups,
+    pinningPreviewTabId: null,
+    pinningPreviewTabIsGrouped: false,
+    shouldUsePinnedPreviewPlaceholder: false,
+    sourceGroupBelongsToNormalLayout: true,
+    tabGroups: groups,
+  })
+
+  for (const direction of ['down', 'up'] as const) {
+    for (const sourceGroupPlaceholderSide of ['before-dragged-tab', 'after-dragged-tab'] as const) {
+      assert.ok(resolvePreparedSidebarDragTargetCommand(transaction, {
+        kind: 'pending-drop',
+        pendingGroupDrop: {
+          previewState: {
+            direction,
+            kind: 'exitingGroup',
+            sourceGroupId: 'g',
+            targetGroupId: 'g',
+            targetGroupTabIndex: 0,
+            targetOrderIndex: 2,
+          },
+          sourceGroupId: 'g',
+          sourceGroupPlaceholderSide,
+          tabId: 1,
+          tabIds: [1],
+          targetGroupId: null,
+          targetGroupTabIndex: null,
+          targetOrderIndex: 2,
+        },
+      }))
+    }
+  }
+})
+
+test('prepared sidebar drag transaction covers same-group reorder without moving outside rows', () => {
+  const entries = [entry(0), entry(1), entry(2), entry(3), entry(4)]
+  const groups = [group('g', [1, 2, 3])]
+  const transaction = prepareSidebarDragTransaction({
+    activeDrag: {
+      draggedTabIds: [1],
+      sourceGroupId: 'g',
+    },
+    baseLayout: layout(entries, groups),
+    dragSourceGroupPlaceholder: null,
+    entries,
+    getEntryTabIds: (candidate) => candidate.leaves.map((leaf) => leaf.tabId),
+    getTabId: (candidate) => candidate.tabId,
+    hoverInsertionState: null,
+    normalGroups: groups,
+    pinningPreviewTabId: null,
+    pinningPreviewTabIsGrouped: false,
+    shouldUsePinnedPreviewPlaceholder: false,
+    sourceGroupBelongsToNormalLayout: true,
+    tabGroups: groups,
+  })
+
+  const middleCommand = resolvePreparedSidebarDragTargetCommand(transaction, {
+    kind: 'pending-drop',
+    pendingGroupDrop: {
+      previewState: {
+        direction: 'down',
+        kind: 'insideGroup',
+        sourceGroupId: 'g',
+        targetGroupId: 'g',
+        targetGroupTabIndex: 1,
+        targetOrderIndex: 2,
+      },
+      sourceGroupId: 'g',
+      tabId: 1,
+      tabIds: [1],
+      targetGroupId: 'g',
+      targetGroupTabIndex: 1,
+      targetOrderIndex: 2,
+    },
+  })
+  const bottomCommand = resolvePreparedSidebarDragTargetCommand(transaction, {
+    kind: 'pending-drop',
+    pendingGroupDrop: {
+      previewState: {
+        direction: 'down',
+        kind: 'insideGroup',
+        sourceGroupId: 'g',
+        targetGroupId: 'g',
+        targetGroupTabIndex: 2,
+        targetOrderIndex: 3,
+      },
+      sourceGroupId: 'g',
+      tabId: 1,
+      tabIds: [1],
+      targetGroupId: 'g',
+      targetGroupTabIndex: 2,
+      targetOrderIndex: 3,
+    },
+  })
+
+  assert.deepEqual(
+    Array.from(middleCommand?.runtimeCommand.transforms.keys() ?? []),
+    ['group-tab:g:e2'],
+  )
+  assert.deepEqual(
+    Array.from(bottomCommand?.runtimeCommand.transforms.keys() ?? []),
+    ['group-tab:g:e2', 'group-tab:g:e3'],
+  )
+})
+
+test('prepared sidebar drag transaction excludes pinned-only targets from fast commands', () => {
+  const entries = [entry(1), entry(2), entry(3)]
+  const pinnedGroup = { ...group('pinned', [2]), pinned: true }
+  const collapsedGroup = { ...group('collapsed', [3]), collapsed: true }
+  const transaction = prepareSidebarDragTransaction({
+    activeDrag: {
+      draggedTabIds: [1],
+      sourceGroupId: null,
+    },
+    baseLayout: layout(entries, [collapsedGroup]),
+    dragSourceGroupPlaceholder: null,
+    entries,
+    getEntryTabIds: (candidate) => candidate.leaves.map((leaf) => leaf.tabId),
+    getTabId: (candidate) => candidate.tabId,
+    hoverInsertionState: null,
+    normalGroups: [collapsedGroup],
+    pinningPreviewTabId: null,
+    pinningPreviewTabIsGrouped: false,
+    shouldUsePinnedPreviewPlaceholder: false,
+    sourceGroupBelongsToNormalLayout: false,
+    tabGroups: [pinnedGroup, collapsedGroup],
+  })
+
+  assert.equal(resolvePreparedSidebarDragTargetCommand(transaction, {
+    kind: 'pending-drop',
+    pendingGroupDrop: {
+      previewState: {
+        direction: 'down',
+        kind: 'insideGroup',
+        sourceGroupId: null,
+        targetGroupId: 'pinned',
+        targetGroupTabIndex: 0,
+        targetOrderIndex: 0,
+      },
+      sourceGroupId: null,
+      tabId: 1,
+      tabIds: [1],
+      targetGroupId: 'pinned',
+      targetGroupTabIndex: 0,
+      targetOrderIndex: 0,
+    },
+  }), null)
+  assert.equal(resolvePreparedSidebarDragTargetCommand(transaction, {
+    kind: 'pending-drop',
+    pendingGroupDrop: {
+      previewState: {
+        direction: 'down',
+        kind: 'insideGroup',
+        sourceGroupId: null,
+        targetGroupId: 'collapsed',
+        targetGroupTabIndex: 0,
+        targetOrderIndex: 1,
+      },
+      sourceGroupId: null,
+      tabId: 1,
+      tabIds: [1],
+      targetGroupId: 'collapsed',
+      targetGroupTabIndex: 0,
+      targetOrderIndex: 1,
+    },
+  }), null)
+})
+
+test('runtime transform command application diffs writes and clears', () => {
+  const rowA = fakeTransformElement()
+  const rowB = fakeTransformElement()
+  const rowC = fakeTransformElement()
+  const rowElements = new Map<string, HTMLElement>([
+    ['row-a', rowA],
+    ['row-b', rowB],
+    ['row-c', rowC],
+  ])
+  let activeTransforms = new Map<string, string>()
+
+  activeTransforms = applySidebarRuntimeTransformCommandFrame({
+    groupBackgroundHeights: new Map(),
+    transforms: new Map([
+      ['row-a', 'translate3d(0, 10px, 0)'],
+      ['row-b', 'translate3d(0, 20px, 0)'],
+    ]),
+  }, rowElements, activeTransforms)
+  assert.equal(rowA.style.transform, 'translate3d(0, 10px, 0)')
+  assert.ok(rowA.style.setProperties.some(([name, value, priority]) =>
+    name === 'transition' &&
+    value.includes('transform 150ms') &&
+    priority === 'important',
+  ))
+  assert.equal(rowB.style.transform, 'translate3d(0, 20px, 0)')
+
+  activeTransforms = applySidebarRuntimeTransformCommandFrame({
+    groupBackgroundHeights: new Map(),
+    transforms: new Map([
+      ['row-b', 'translate3d(0, 20px, 0)'],
+      ['row-c', 'translate3d(0, 30px, 0)'],
+    ]),
+  }, rowElements, activeTransforms)
+  assert.equal(rowA.style.transform, 'translate3d(0, 0px, 0)')
+  assert.equal(rowB.style.transform, 'translate3d(0, 20px, 0)')
+  assert.equal(rowC.style.transform, 'translate3d(0, 30px, 0)')
+  assert.equal(rowB.style.setProperties.length, 2)
+
+  clearSidebarRuntimeTransformCommandFrame(rowElements, activeTransforms)
+  assert.equal(rowA.style.transform, undefined)
+  assert.equal(rowB.style.transform, undefined)
+  assert.equal(rowC.style.transform, undefined)
+  assert.equal(activeTransforms.size, 0)
+
+  activeTransforms = applySidebarRuntimeTransformCommandFrame({
+    groupBackgroundHeights: new Map(),
+    transforms: new Map([
+      ['missing-row', 'translate3d(0, 40px, 0)'],
+    ]),
+  }, rowElements, activeTransforms)
+  assert.equal(activeTransforms.has('missing-row'), false)
+})
+
+test('source placeholders and phantom rows participate in the same layout snapshot', () => {
+  const result = layout(
+    [entry(1), entry(3)],
+    [],
+    {
+      hoverInsertionState: { insertionIndex: 1, slotSizePx: 40 },
+      placeholder: {
+        draggedTabIds: [2],
+        group: group('g', [2]),
+        tabOrderIndex: 1,
+      },
+    },
+  )
+
+  assert.deepEqual(snapshotRows(result.rows), [
+    { groupId: null, height: 34, key: 'ungrouped-tab:e1', kind: 'ungrouped-tab', pending: false, tabId: 1, top: 8 },
+    { groupId: null, height: 40, key: 'phantom', kind: 'phantom', pending: false, tabId: null, top: 46 },
+    { groupId: 'g', height: 34, key: 'group-header:g', kind: 'group-header', pending: false, tabId: null, top: 90 },
+    { groupId: null, height: 34, key: 'ungrouped-tab:e3', kind: 'ungrouped-tab', pending: false, tabId: 3, top: 128 },
+  ])
+})
+
+test('simulation: pinned preview suppresses stale normal-list phantom gap', () => {
+  const staleNormalHover: SidebarHoverInsertionState = {
+    insertionIndex: 1,
+    previewSessionId: 'local-drag-preview',
+    slotSizePx: 34,
+    tab: {
+      active: false,
+      favicon: '',
+      tabId: 2,
+      title: 'New Tab',
+      url: 'about:blank',
+    },
+  }
+  const unsuppressed = layout(
+    [entry(3), entry(4)],
+    [],
+    { hoverInsertionState: staleNormalHover },
+  )
+  assert.deepEqual(snapshotRows(unsuppressed.rows), [
+    { groupId: null, height: 34, key: 'ungrouped-tab:e3', kind: 'ungrouped-tab', pending: false, tabId: 3, top: 8 },
+    { groupId: null, height: 34, key: 'phantom', kind: 'phantom', pending: false, tabId: null, top: 46 },
+    { groupId: null, height: 34, key: 'ungrouped-tab:e4', kind: 'ungrouped-tab', pending: false, tabId: 4, top: 84 },
+  ])
+
+  const suppressedHover = resolveSidebarEffectiveHoverInsertionState({
+    hoverInsertionState: staleNormalHover,
+    localHoverInsertionState: null,
+    suppressHoverInsertion: true,
+  })
+  const suppressed = layout(
+    [entry(3), entry(4)],
+    [],
+    { hoverInsertionState: suppressedHover },
+  )
+
+  assert.deepEqual(snapshotRows(suppressed.rows), [
+    { groupId: null, height: 34, key: 'ungrouped-tab:e3', kind: 'ungrouped-tab', pending: false, tabId: 3, top: 8 },
+    { groupId: null, height: 34, key: 'ungrouped-tab:e4', kind: 'ungrouped-tab', pending: false, tabId: 4, top: 46 },
+  ])
+})
+
+test('simulation: standalone pinned preview removes the dragged normal row', () => {
+  const previous = layout([entry(3), entry(4)], [])
+  const visualEntries = filterSidebarEntriesForPinnedPreview(
+    [entry(3), entry(4)],
+    [3],
+  )
+  const next = layout(visualEntries, [])
+
+  assert.deepEqual(snapshotRows(next.rows), [
+    { groupId: null, height: 34, key: 'ungrouped-tab:e4', kind: 'ungrouped-tab', pending: false, tabId: 4, top: 8 },
+  ])
+  assert.equal(previous.totalHeight - next.totalHeight, 38)
+})
+
+test('simulation: last-tab source placeholder moves after the dragged slot at the source index', () => {
+  const sourceGroup = group('g', [1])
+  const pending = {
+    sourceGroupId: sourceGroup.id,
+    sourceGroupPlaceholderSide: 'after-dragged-tab' as const,
+    tabId: 1,
+    targetGroupId: null,
+    targetGroupTabIndex: null,
+    targetOrderIndex: 1,
+  }
+  const visualGroups = projectSidebarTabGroupsForPreview([sourceGroup], pending)
+  const entries = [entry(0), entry(1), entry(2)]
+  const slots = buildSidebarSlotsWithPlaceholder(
+    entries,
+    visualGroups,
+    (candidate) => candidate.tabId,
+    (candidate) => candidate.leaves.map((leaf) => leaf.tabId),
+    {
+      draggedTabIds: [1],
+      group: sourceGroup,
+      tabOrderIndex: 1,
+    },
+    'after-dragged-tab',
+  )
+  const sourceSlot = slots.find((slot) => slot.kind === 'group-title-slot' && slot.group.id === sourceGroup.id)
+
+  assert.equal(visualGroups.some((candidate) => candidate.id === sourceGroup.id), false)
+  assert.equal(slots[2]?.kind, 'group-title-slot')
+  assert.ok(sourceSlot?.kind === 'group-title-slot')
+  assert.deepEqual(sourceSlot.group.tabIds, [])
+  assert.equal(sourceSlot.group.collapsed, false)
+
+  const result = buildSidebarLayoutSnapshot({
+    pendingGroupDrop: pending,
+    slots,
+  })
+  assert.deepEqual(
+    snapshotRows(result.rows).map((row) => row.key),
+    [
+      'ungrouped-tab:e0',
+      'ungrouped-tab:e1',
+      'group-header:g',
+      'ungrouped-tab:e2',
+    ],
+  )
+
+  const rects = new Map(
+    slots.map((slot, index) => [
+      slot,
+      {
+        bottom: index * 38 + 34,
+        height: 34,
+        top: index * 38,
+      },
+    ]),
+  )
+  const dropTarget = resolveSidebarSlotDropTarget(
+    slots,
+    [1],
+    80,
+    -12,
+    (slot) => sidebarSlotTabIds(slot, (candidate) => candidate.leaves.map((leaf) => leaf.tabId)),
+    (slot) => rects.get(slot) ?? null,
+    {
+      draggedSlotBoundaryOffsetPx: 10,
+      groupTitleTopEntryInsetPx: -18,
+    },
+  )
+
+  assert.deepEqual(dropTarget, {
+    orderIndex: 1,
+    targetGroup: { groupId: sourceGroup.id, tabIndex: 0 },
+  })
+})
+
+test('simulation: downward last-tab source placeholder stays before the dragged slot at the source index', () => {
+  const sourceGroup = group('g', [1])
+  const pending = {
+    sourceGroupId: sourceGroup.id,
+    sourceGroupPlaceholderSide: 'before-dragged-tab' as const,
+    tabId: 1,
+    targetGroupId: null,
+    targetGroupTabIndex: null,
+    targetOrderIndex: 1,
+  }
+  const result = layout(
+    [entry(0), entry(1), entry(2)],
+    projectSidebarTabGroupsForPreview([sourceGroup], pending),
+    {
+      pendingGroupDrop: pending,
+      placeholder: {
+        draggedTabIds: [1],
+        group: sourceGroup,
+        tabOrderIndex: 1,
+      },
+      placeholderSide: 'before-dragged-tab',
+    },
+  )
+
+  assert.deepEqual(
+    snapshotRows(result.rows).map((row) => row.key),
+    [
+      'ungrouped-tab:e0',
+      'group-header:g',
+      'ungrouped-tab:e1',
+      'ungrouped-tab:e2',
+    ],
+  )
+})
+
+test('simulation: last-tab source placeholder stays at its source position for later slots', () => {
+  const sourceGroup = group('g', [1])
+  const visualGroups = projectSidebarTabGroupsForPreview([sourceGroup], {
+    sourceGroupId: sourceGroup.id,
+    sourceGroupPlaceholderSide: 'before-dragged-tab',
+    tabId: 1,
+    targetGroupId: null,
+    targetGroupTabIndex: null,
+    targetOrderIndex: 2,
+  })
+  const result = layout(
+    [entry(0), entry(2), entry(1)],
+    visualGroups,
+    {
+      placeholder: {
+        draggedTabIds: [1],
+        group: sourceGroup,
+        tabOrderIndex: 1,
+      },
+      placeholderSide: 'before-dragged-tab',
+    },
+  )
+
+  assert.deepEqual(
+    snapshotRows(result.rows).map((row) => row.key),
+    [
+      'ungrouped-tab:e0',
+      'group-header:g',
+      'ungrouped-tab:e2',
+      'ungrouped-tab:e1',
+    ],
+  )
+})
+
+test('prepared sidebar geometry resolves collapsed group title dwell without DOM reads', () => {
+  const slots = preparedSlots(
+    [entry(1), entry(2), entry(3), entry(4)],
+    [group('g', [2, 3], true)],
+  )
+  const geometry = buildPreparedSidebarDragGeometry({ normalSlots: slots })
+
+  assert.equal(findPreparedCollapsedGroupTitleAtPointer(geometry.normalSlots, 42), 'g')
+  assert.equal(geometry.tabIdToOrderIndex.get(1), 0)
+  assert.equal(geometry.tabIdToOrderIndex.get(2), 1)
+  assert.equal(geometry.tabIdToOrderIndex.get(3), 2)
+  assert.equal(geometry.tabIdToOrderIndex.get(4), 3)
+
+  const quickHover = resolvePreparedSidebarSlotDropTarget({
+    bottomExitBufferPx: -12,
+    draggedSlotBoundaryOffsetPx: 10,
+    draggedTabIds: [1],
+    groupTitleTopEntryInsetPx: -18,
+    pointerClientY: 42,
+    slots: geometry.normalSlots,
+  })
+  assert.deepEqual(quickHover, {
+    orderIndex: 0,
+    targetGroup: null,
+  })
+
+  const dwelledHover = resolvePreparedSidebarSlotDropTarget({
+    allowedCollapsedGroupId: 'g',
+    bottomExitBufferPx: -12,
+    draggedSlotBoundaryOffsetPx: 10,
+    draggedTabIds: [1],
+    groupTitleTopEntryInsetPx: -18,
+    pointerClientY: 42,
+    slots: geometry.normalSlots,
+  })
+  assert.deepEqual(dwelledHover, {
+    orderIndex: 0,
+    targetGroup: { groupId: 'g', tabIndex: 0 },
+  })
+})
+
+test('prepared sidebar block resolver moves group headers by arithmetic only', () => {
+  const groupRect: PreparedSidebarGroupRect = {
+    bottom: 148,
+    height: 110,
+    left: 0,
+    right: 280,
+    tabsY: 76,
+    top: 38,
+    width: 280,
+    x: 0,
+    y: 38,
+  }
+  const blockItems: PreparedSidebarBlockItem[] = [
+    {
+      id: 'slot:e1',
+      kind: 'tab-slot',
+      rect: { bottom: 34, height: 34, left: 0, right: 280, top: 0, width: 280, x: 0, y: 0 },
+      tabIds: [1],
+    },
+    {
+      id: 'group:g',
+      kind: 'group',
+      rect: groupRect,
+      tabIds: [2, 3],
+    },
+    {
+      id: 'slot:e4',
+      kind: 'tab-slot',
+      rect: { bottom: 186, height: 34, left: 0, right: 280, top: 152, width: 280, x: 0, y: 152 },
+      tabIds: [4],
+    },
+  ]
+
+  assert.equal(
+    resolvePreparedSidebarBlockTargetIndex({
+      blockItems,
+      direction: 'down',
+      draggedBounds: { bottom: 180, top: 70 },
+      draggedItemId: 'group:g',
+    }),
+    2,
+  )
+  assert.equal(
+    resolvePreparedSidebarBlockTargetIndex({
+      blockItems,
+      direction: 'up',
+      draggedBounds: { bottom: 100, top: 10 },
+      draggedItemId: 'group:g',
+    }),
+    0,
+  )
+})
+
+test('block reorder preview projects grouped entries without mutating manager order', () => {
+  const entries = [entry(1), entry(2), entry(3), entry(4)]
+  const projectedEntries = projectSidebarEntriesForBlockReorderPreview(
+    entries,
+    {
+      draggedItemId: 'group:g',
+      draggedTabIds: [2, 3],
+      targetOrderIndex: 0,
+    },
+    (candidate) => candidate.leaves.map((leaf) => leaf.tabId),
+  )
+
+  assert.deepEqual(projectedEntries.map((candidate) => candidate.tabId), [2, 3, 1, 4])
+  assert.deepEqual(entries.map((candidate) => candidate.tabId), [1, 2, 3, 4])
+})

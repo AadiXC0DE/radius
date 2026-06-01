@@ -1,0 +1,179 @@
+import * as React from 'react'
+
+import { mergeStreamingText } from '../helpers/streamingTextUtils'
+import {
+  nextDisplayLen,
+  type StreamingDrainOptions,
+} from '../helpers/streamingDrainController'
+
+/**
+ * Streaming drain hook — single source of truth for "raw upstream text →
+ * smooth display text". Owns three concerns that used to be sprinkled across
+ * each consumer:
+ *
+ *   1. Monotonic merge of prefix-delta and append-delta upstream variants
+ *      (`mergeStreamingText`).
+ *   2. Rate-equalized reveal via the pure controller in
+ *      `helpers/streamingDrainController.ts`.
+ *   3. Segment lifecycle (reset on `segmentKey` change; per-mount `useId()`
+ *      fallback when a stable id isn't available).
+ *
+ * Provider-blind: the same hook handles fine-grained Codex deltas (4 chars /
+ * 16ms) and bursty Claude / OpenCode chunks (60 chars / 380ms) without any
+ * per-provider configuration.
+ *
+ * Lifecycle:
+ *   - On mount or when source grows past `displayLen`: start a RAF loop.
+ *   - Each tick: call `nextDisplayLen`, advance state if it grew.
+ *   - When `displayLen === sourceLen` AND `isFinal`: stop the loop.
+ *   - On `segmentKey` change: reset merged text + display length to zero.
+ *   - On unmount: cancel any in-flight RAF.
+ */
+
+export interface UseStreamingDrainOptions {
+  /** Raw upstream text — may shrink, grow, or fully replace between renders.
+   *  The hook merges into a monotonic `displayText` internally. */
+  text: string
+  /** `true` once the source is complete; the controller switches to flush
+   *  regime and lands the remaining backlog within `flushTimeMs`. */
+  isFinal: boolean
+  /** Stable id for the current segment. On change, the drain resets to 0.
+   *  When omitted, a per-mount `React.useId()` value is used so two unkeyed
+   *  hook instances don't collide on shared drain state. */
+  segmentKey?: string
+  /** Drain rate tunables. Defaults are sensible for typewriter-paced reveal
+   *  (see `streamingDrainController.ts`). */
+  opts?: StreamingDrainOptions
+}
+
+export interface UseStreamingDrainResult {
+  /** Monotonic prefix of the merged source text, advanced on the drain's
+   *  rate-equalized clock. Drives downstream renders. */
+  displayText: string
+  /** The actual segment key used internally — caller's `segmentKey` if
+   *  provided, otherwise a per-mount `useId()` fallback. Useful when other
+   *  memoization keys (e.g. a markdown wrapper's `id` prop) should match
+   *  the drain's internal segment lifecycle. */
+  segmentKey: string
+}
+
+// Cap a single tick's `dt` so a backgrounded tab returning after seconds of
+// suspension doesn't fast-forward the entire message in one frame.
+const MAX_TICK_MS = 1000
+
+export function useStreamingDrain({
+  text,
+  isFinal,
+  segmentKey,
+  opts,
+}: UseStreamingDrainOptions): UseStreamingDrainResult {
+  const fallbackKey = React.useId()
+  const resolvedKey = segmentKey ?? fallbackKey
+
+  // Monotonically-merged source text. Lives in a ref so we can mutate it
+  // during render without triggering an extra setState — `mergeStreamingText`
+  // is idempotent so React 18 strict-mode double-render is safe.
+  const mergedTextRef = React.useRef<string>(text)
+  // On first mount, initialize `displayLen` to whatever the source already
+  // contains. Brand-new messages render with `text=""` so this is 0 and the
+  // streaming animation runs as designed. Already-complete messages (e.g.
+  // history rendered after a tab remount) start at `text.length` so we DON'T
+  // re-animate content the user has already seen. Mid-stream remounts skip
+  // the prior history and animate only future growth.
+  const displayLenRef = React.useRef(text.length)
+  const [displayLen, setDisplayLen] = React.useState(text.length)
+  const lastTickAtRef = React.useRef<number | null>(null)
+  const rafIdRef = React.useRef<number | null>(null)
+  const lastSegmentKeyRef = React.useRef(resolvedKey)
+
+  // Segment reset: derived-state-from-props pattern (React 18). When the
+  // consumer hands us a new segmentKey, drop the previous merged buffer and
+  // the in-flight reveal. The `setDisplayLen(0)` during render is the
+  // documented pattern for resetting state in response to a prop change —
+  // React detects the same-component setState, discards this render's
+  // output, and restarts with the new state, so the next paint sees a
+  // freshly-zeroed displayLen against the fresh mergedTextRef.
+  if (lastSegmentKeyRef.current !== resolvedKey) {
+    lastSegmentKeyRef.current = resolvedKey
+    mergedTextRef.current = text
+    displayLenRef.current = 0
+    lastTickAtRef.current = null
+    if (displayLen !== 0) {
+      setDisplayLen(0)
+    }
+  }
+  else {
+    const nextMerged = mergeStreamingText(mergedTextRef.current, text)
+    if (nextMerged !== mergedTextRef.current) {
+      mergedTextRef.current = nextMerged
+    }
+  }
+
+  const sourceLen = mergedTextRef.current.length
+
+  // Mirror inputs into refs so the RAF closure reads the latest values
+  // without restarting on every render.
+  const sourceLenRef = React.useRef(sourceLen)
+  const isFinalRef = React.useRef(isFinal)
+  const optsRef = React.useRef(opts)
+  sourceLenRef.current = sourceLen
+  isFinalRef.current = isFinal
+  optsRef.current = opts
+
+  React.useEffect(() => {
+    const tick = (now: number) => {
+      const lastAt = lastTickAtRef.current
+      const rawDt = lastAt == null ? 0 : now - lastAt
+      const dtMs = Math.min(rawDt, MAX_TICK_MS)
+      lastTickAtRef.current = now
+
+      const sLen = sourceLenRef.current
+      const dLen = displayLenRef.current
+      const bufferDepth = sLen - dLen
+
+      const finished = bufferDepth <= 0 && isFinalRef.current
+
+      if (bufferDepth > 0 && dtMs > 0) {
+        const { nextLen } = nextDisplayLen({
+          displayLen: dLen,
+          sourceLen: sLen,
+          isFinal: isFinalRef.current,
+          dtMs,
+          opts: optsRef.current,
+        })
+        if (nextLen > dLen) {
+          displayLenRef.current = nextLen
+          setDisplayLen(nextLen)
+        }
+      }
+
+      if (finished) {
+        rafIdRef.current = null
+        lastTickAtRef.current = null
+        return
+      }
+
+      rafIdRef.current = requestAnimationFrame(tick)
+    }
+
+    if (rafIdRef.current == null) {
+      rafIdRef.current = requestAnimationFrame(tick)
+    }
+
+    return () => {
+      if (rafIdRef.current != null) {
+        cancelAnimationFrame(rafIdRef.current)
+        rafIdRef.current = null
+      }
+      lastTickAtRef.current = null
+    }
+  // Re-arm the loop on segment change OR when the source has new bytes to
+  // drain (covers the case where the loop stopped after isFinal then a
+  // brand-new segment arrives).
+  }, [resolvedKey, sourceLen, isFinal])
+
+  const merged = mergedTextRef.current
+  const displayText = merged.slice(0, Math.min(displayLen, merged.length))
+
+  return { displayText, segmentKey: resolvedKey }
+}

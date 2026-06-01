@@ -1,0 +1,377 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import test from 'node:test'
+
+const layoutPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/chat/components/chat-surface-layout.tsx',
+)
+const browserShellCssPath = join(
+  import.meta.dirname,
+  '../../src/renderer/shared/styles/browser-shell.css',
+)
+const chatSurfacePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/chat/components/chat-surface.tsx',
+)
+const startChatSplitSurfacePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/shell/components/start-chat-split-surface.tsx',
+)
+const chatProjectDocksPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/chat/hooks/use-chat-project-docks.ts',
+)
+const diffDrawerPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/chat/components/project-git-diff-drawer.tsx',
+)
+const scrollableTranscriptPath = join(
+  import.meta.dirname,
+  '../../../packages/chat-ui/src/shells/ChatScrollableTranscript.tsx',
+)
+
+test('chat surface input wrapper matches desktop docked and fullscreen geometry', async () => {
+  const source = await readFile(layoutPath, 'utf8')
+
+  assert.match(
+    source,
+    /const inputFrameClassName = isFullscreen\s+\? `pointer-events-none absolute inset-x-0 bottom-0 z-20 px-4 pb-1 \$\{compactInputGap \? 'pt-1' : 'pt-4'\}`\s+: 'relative w-full shrink-0'/,
+    'fullscreen should float the input frame with transparent top padding while docked stays full-width',
+  )
+  assert.match(
+    source,
+    /data-chat-input-frame-underlay=""/,
+    'fullscreen should render an opaque underlay below the composer top edge',
+  )
+  assert.match(
+    source,
+    /className=\{`pointer-events-none absolute bottom-0 left-1\/2 w-\[calc\(100%-2rem\)\] max-w-3xl -translate-x-1\/2 bg-\[#fffefe\] dark:bg-\[#0f0f14\] \$\{compactInputGap \? 'top-\[12px\]' : 'top-\[24px\]'\}`\}/,
+    'the fullscreen input underlay should match the composer width, keep the scrollbar lane visible, and start below the frame top padding',
+  )
+  assert.match(
+    source,
+    /<div\s+ref=\{inputFrameRef\}\s+data-chat-input-frame=""\s+className=\{inputFrameClassName\}\s+style=\{isFullscreen \? \{ bottom: activeBottomDockHeight \} : undefined\}/s,
+    'fullscreen input frame should keep the data hook and move above the bottom dock',
+  )
+  assert.match(
+    source,
+    /<BrowserShellChatComposerFrame[\s\S]*?constrainWidth=\{isFullscreen\}/,
+    'only fullscreen should center the shared input frame in a max-w-3xl column',
+  )
+  assert.match(
+    source,
+    /className=\{constrainWidth \? 'pointer-events-auto relative mx-auto w-full max-w-3xl' : 'relative w-full'\}/,
+    'shared composer frame should preserve docked full-width and fullscreen centered geometry',
+  )
+  assert.doesNotMatch(
+    source,
+    /relative mx-auto w-full max-w-3xl shrink-0 px-3 py-3/,
+    'docked chat must not inherit the old centered padded fullscreen wrapper',
+  )
+})
+
+test('chat surface fullscreen bottom dock bumps input and transcript instead of overlaying them', async () => {
+  const source = await readFile(layoutPath, 'utf8')
+  const transcriptSource = await readFile(scrollableTranscriptPath, 'utf8')
+
+  assert.match(
+    source,
+    /bottomDock\?: React\.ReactNode/,
+    'layout should expose a bottom dock slot for the integrated terminal',
+  )
+  assert.match(
+    source,
+    /const activeBottomDockHeight = isFullscreen && bottomDockOpen \? bottomDockHeight : 0/,
+    'bottom dock height should only affect fullscreen layout while open',
+  )
+  assert.match(
+    source,
+    /bottomInsetExtra: activeBottomDockHeight/,
+    'transcript bottom inset should include the terminal dock height',
+  )
+  assert.match(
+    source,
+    /style=\{isFullscreen \? \{ bottom: activeBottomDockHeight \} : undefined\}/,
+    'composer frame should move up by the terminal dock height',
+  )
+  assert.match(
+    source,
+    /rightDock\?: React\.ReactNode/,
+    'layout should expose a right dock slot for fullscreen drawers',
+  )
+  assert.match(
+    source,
+    /rightDockWidth\?: number/,
+    'right dock width should be a numeric layout value so it can be dragged',
+  )
+  assert.match(
+    source,
+    /onRightDockWidthChange\?: \(width: number\) => void/,
+    'layout should expose a width-change callback for draggable right docks',
+  )
+  assert.match(
+    source,
+    /const activeRightDockWidthPx = isFullscreen && rightDockOpen/,
+    'right dock width should reserve space only while fullscreen and open',
+  )
+  assert.match(
+    source,
+    /right: activeRightDockWidth/,
+    'fullscreen chat content should resize away from the right dock',
+  )
+  assert.match(
+    source,
+    /bottom: activeBottomDockHeight/,
+    'right dock should stop above the bottom terminal dock',
+  )
+  assert.match(
+    source,
+    /useDragHandle\(\{[\s\S]*axis: 'x'[\s\S]*direction: 'inverted'/,
+    'dragging the right dock divider left should grow the diff drawer',
+  )
+  assert.match(
+    source,
+    /aria-label="Resize diff viewer"/,
+    'right dock should render an accessible resize handle',
+  )
+  assert.match(
+    source,
+    /right: `calc\(\$\{activeRightDockWidth\} - 8px\)`/,
+    'right dock resize hit target should be centered on the divider',
+  )
+  assert.match(
+    source,
+    /right: `calc\(\$\{activeRightDockWidth\} - 2px\)`/,
+    'right dock visible resize affordance should be centered on the divider',
+  )
+  assert.match(
+    source,
+    /w-1 rounded-full bg-neutral-500\/40/,
+    'right dock resize affordance should match the terminal divider thickness',
+  )
+  assert.match(
+    source,
+    /flushSync\(\(\) => onRightDockWidthChange\(nextWidth\)\)/,
+    'diff drawer resize should update synchronously so the edge follows the pointer',
+  )
+  assert.match(
+    source,
+    /transition: isRightDockResizing \? 'none' : 'width 180ms cubic-bezier/,
+    'right dock width should not animate while the user is dragging the resize handle',
+  )
+  assert.match(
+    source,
+    /useColResizeCursor\(isRightDockResizing \|\| isRightDockResizeHandleHovered\)/,
+    'right dock resize should use the shared column-resize cursor behavior',
+  )
+  assert.match(
+    transcriptSource,
+    /showEmptyState[\s\S]*pb-\[var\(--chat-transcript-bottom-inset,6rem\)\]/,
+    'empty-state placeholder should reserve the same bottom inset as the transcript',
+  )
+})
+
+test('project diff drawer is a fullscreen right dock separate from the terminal dock', async () => {
+  const chatSurfaceSource = await readFile(chatSurfacePath, 'utf8')
+  const chatProjectDocksSource = await readFile(chatProjectDocksPath, 'utf8')
+  const layoutSource = await readFile(layoutPath, 'utf8')
+  const drawerSource = await readFile(diffDrawerPath, 'utf8')
+
+  assert.match(
+    chatSurfaceSource,
+    /bottomDock:\s*\([\s\S]*<ProjectTerminalDock/,
+    'terminal should continue to render through the bottom dock slot',
+  )
+  assert.match(
+    chatSurfaceSource,
+    /rightDock:\s*\([\s\S]*<ProjectGitDiffDrawer/,
+    'project diffs should render through the right dock slot',
+  )
+  assert.match(
+    chatProjectDocksSource,
+    /const \[diffDrawerWidthPx, setDiffDrawerWidthPx\] = React\.useState\(DEFAULT_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX\)/,
+    'chat project dock state should own the diff drawer width so drag changes persist while the chat is open',
+  )
+  assert.match(
+    chatSurfaceSource,
+    /rightDockWidth:\s*diffDrawerWidthPx[\s\S]*onRightDockWidthChange:\s*setDiffDrawerWidthPx/,
+    'chat surface should pass the dragged diff drawer width back into layout',
+  )
+  assert.doesNotMatch(
+    chatSurfaceSource,
+    /bottomDock:\s*\(\s*<ProjectGitDiffDrawer/,
+    'project diffs must not be nested inside the terminal dock',
+  )
+  assert.match(
+    layoutSource,
+    /<\/div>\s*\{isFullscreen \? bottomDock : null\}\s*\{isFullscreen \? \(/,
+    'terminal should render at the fullscreen surface root, not inside the resized chat frame',
+  )
+  assert.match(
+    layoutSource,
+    /className="absolute right-0 top-0 z-40 overflow-hidden"/,
+    'diff dock should occupy the right side above the terminal',
+  )
+  assert.match(
+    layoutSource,
+    /width: activeRightDockWidth/,
+    'right dock should reserve real layout width instead of overlaying chat content',
+  )
+  assert.match(
+    layoutSource,
+    /bottom: activeBottomDockHeight/,
+    'right dock should not overlap the full-width terminal dock',
+  )
+  assert.match(
+    drawerSource,
+    /className="flex h-full w-full/,
+    'project diff drawer should fill the reserved dock rather than positioning over the terminal',
+  )
+  assert.match(
+    drawerSource,
+    /initial=\{\{ x: '100%' \}\}[\s\S]*animate=\{\{ x: 0 \}\}[\s\S]*exit=\{\{ x: '100%' \}\}/,
+    'project diff drawer should slide in and out from the right',
+  )
+})
+
+test('chat surface layout receives composer content as a slot', async () => {
+  const source = await readFile(layoutPath, 'utf8')
+
+  assert.match(
+    source,
+    /inputContent: React\.ReactNode/,
+    'composer state should live in a child slot rather than a parent-built ChatInput props bag',
+  )
+  assert.doesNotMatch(
+    source,
+    /inputProps: React\.ComponentProps/,
+    'layout must not own ChatInput props because typing would rebuild the parent surface props',
+  )
+})
+
+test('chat surface layout wires drag-over state into the drop-zone frame', async () => {
+  const source = await readFile(layoutPath, 'utf8')
+
+  assert.match(
+    source,
+    /isDragOver = false,/,
+    'layout should destructure the drag-over prop before using it in the drop-zone class',
+  )
+  assert.match(
+    source,
+    /className=\{`rounded-2xl transition-colors \$\{isDragOver \? 'ring-2 ring-inset ring-blue-400' : ''\}`\}/,
+    'drop-zone frame should keep a drag-over visual state',
+  )
+})
+
+test('fullscreen chat keeps branch row compact below the composer', async () => {
+  const [css, chatSurfaceSource] = await Promise.all([
+    readFile(browserShellCssPath, 'utf8'),
+    readFile(chatSurfacePath, 'utf8'),
+  ])
+
+  assert.match(
+    chatSurfaceSource,
+    /browser-shell-chat-composer-stack--with-branch/,
+    'composer should mark the branch footer so fullscreen can keep its compact branch styling',
+  )
+  assert.doesNotMatch(
+    css,
+    /\.browser-shell-chat-composer-stack::(?:before|after)/,
+    'the fullscreen input frame owns the opaque backing instead of a partial composer-stack pseudo element',
+  )
+
+  assert.match(
+    css,
+    /\[data-browser-shell-chat-presentation='fullscreen'\]\s+\.browser-shell-chat-branch\s*\{[^}]*min-height:\s*28px;[^}]*padding-bottom:\s*0;[^}]*padding-top:\s*1px;/s,
+    'fullscreen branch row should not push the chat input border too far up the transcript',
+  )
+})
+
+test('fullscreen chat input drop animation releases its composited transform after landing', async () => {
+  const [css, startChatSplitSurfaceSource] = await Promise.all([
+    readFile(browserShellCssPath, 'utf8'),
+    readFile(startChatSplitSurfacePath, 'utf8'),
+  ])
+
+  assert.match(
+    css,
+    /:root\[data-chat-input-drop-animation='true'\]\s+\[data-browser-shell-chat-presentation='fullscreen'\]\s+\[data-chat-input-frame\]\s*\{\s*animation:\s*browserShellChatInputDropIn 520ms cubic-bezier\(0\.22, 1, 0\.36, 1\) backwards;\s*\}/,
+    'drop-in animation should only run while the start-chat transition root flag is present',
+  )
+  assert.match(
+    startChatSplitSurfaceSource,
+    /document\.documentElement\.setAttribute\('data-chat-input-drop-animation', 'true'\)[\s\S]*document\.documentElement\.removeAttribute\('data-chat-input-drop-animation'\)/,
+    'start-chat should set the animation flag before dispatch and remove it after the transition window',
+  )
+  assert.doesNotMatch(
+    css,
+    /:root\[data-chat-input-drop-animation='true'\]\s+\[data-browser-shell-chat-presentation='fullscreen'\]\s+\[data-chat-input-frame\]\s*\{[^}]*will-change:/s,
+    'chat input frame should not keep will-change after the animation, because that leaves text looking softer',
+  )
+  assert.match(
+    css,
+    /@keyframes browserShellChatInputDropIn[\s\S]*100%\s*\{[^}]*transform:\s*none;[^}]*\}/,
+    'the final keyframe should release the transform instead of landing on translateY(0) scale(1)',
+  )
+  assert.doesNotMatch(
+    css,
+    /@keyframes browserShellChatInputDropIn\s*\{[^@]*scale\(/s,
+    'drop-in animation should not scale the composer because it makes the input look larger right after send',
+  )
+  assert.match(
+    css,
+    /\.start-chat-split-surface__logo-ghost--running\s*\{\s*animation:\s*startChatLogoExit 520ms cubic-bezier\(0\.22, 1, 0\.36, 1\) both;\s*\}/,
+    'logo exit should keep the same duration and easing as the input transition',
+  )
+  assert.doesNotMatch(
+    css,
+    /@keyframes startChatLogoExit\s*\{[^@]*transform:/s,
+    'logo exit should fade in place instead of moving through the composer',
+  )
+  assert.doesNotMatch(
+    css,
+    /@keyframes startChatLogoExit\s*\{[^@]*(?:[1-9]\d?)%\s*\{/s,
+    'logo exit should use one continuous fade without a staged intermediate opacity stop',
+  )
+})
+
+test('first fullscreen chat message gets a quick one-shot fade-in', async () => {
+  const [css, transcriptSource] = await Promise.all([
+    readFile(browserShellCssPath, 'utf8'),
+    readFile(scrollableTranscriptPath, 'utf8'),
+  ])
+
+  assert.match(
+    transcriptSource,
+    /firstUserMessageEntranceKeyRef = React\.useRef<string \| null>\(null\)/,
+    'transcript should keep the first-message animation hook stable across immediate re-renders',
+  )
+  assert.match(
+    transcriptSource,
+    /sessionLifecycle\?\.phase === 'preflighting'[\s\S]*sessionLifecycle\?\.phase === 'submitted'[\s\S]*sessionLifecycle\?\.phase === 'streaming'[\s\S]*isAwaitingAgentEvent[\s\S]*isStreaming/,
+    'transcript should only animate the first message during the live submit/streaming transition',
+  )
+  assert.match(
+    transcriptSource,
+    /shouldAnimateFirstUserMessageEntrance[\s\S]*prevUserMessageCountRef\.current === 0[\s\S]*userMessageEntries\.length === 1[\s\S]*firstUserMessageEntranceKeyRef\.current === null[\s\S]*firstUserMessageEntranceKeyRef\.current = userMessageEntries\[0\]\.key/,
+    'transcript should detect the live first user message transition and remember its key',
+  )
+  assert.match(
+    transcriptSource,
+    /data-first-user-message-entrance=\{animateUserMessageEntrance \? '' : undefined\}/,
+    'first user message should expose a scoped data hook for the entrance animation',
+  )
+  assert.match(
+    css,
+    /\[data-first-user-message-entrance\]\s*\{[^}]*animation:\s*browserShellFirstUserMessageFadeIn 240ms cubic-bezier\(0\.22, 1, 0\.36, 1\) 60ms backwards;[^}]*\}/s,
+    'fullscreen chat should wait for first-message layout to settle before fading the row in',
+  )
+  assert.doesNotMatch(
+    css,
+    /@keyframes browserShellFirstUserMessageFadeIn\s*\{[^@]*transform:/s,
+    'first message entrance should not transform the bubble because that makes intermediate frames look mispositioned',
+  )
+})

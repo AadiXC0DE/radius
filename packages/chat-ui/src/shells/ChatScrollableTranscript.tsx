@@ -1,0 +1,1945 @@
+/**
+ * ChatScrollableTranscript - host-agnostic scrollable chat transcript.
+ *
+ * Lifted from `inspector/app/.../ChatMessageList.tsx` so both the desktop
+ * Start Page chat and the browser-shell fullscreen chat can share the same
+ * dim-undo / planning-gap / scroll-anchored layout.
+ *
+ * The host plugs in its own `UserMessage` and agent-item renderers via
+ * render-prop slots; the transcript owns the rest.
+ */
+import * as React from 'react'
+
+import clsx from 'clsx'
+import { ChevronDown, ChevronRight, ExternalLink, Maximize2, Undo2 } from 'lucide-react'
+
+import type {
+  AgentEventItem,
+  AgentRunEntry,
+  InterleavedExploreItem,
+  ThinkingSegment,
+  ToolItem,
+} from '@inspector/chat-core'
+
+import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider'
+import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper'
+import { ChatEmptyState } from './ChatEmptyState'
+import { CopyChatHistoryButton } from './CopyChatHistoryButton'
+import { PlanningTransition } from '../agent-items/PlanningTransition'
+import {
+  AgentStreamingContext,
+  type AgentStreamingContextValue,
+} from '../contexts/AgentStreamingContext'
+import {
+  ChatMessageEditingContext,
+  type ChatMessageEditingState,
+} from '../contexts/ChatMessageEditingContext'
+import { UndoBaselineContext, type UndoBaseline } from '../contexts/UndoBaselineContext'
+import {
+  UserMessageEditingStateContext,
+  type UserMessageEditingState,
+} from '../contexts/UserMessageEditingStateContext'
+import type { ChatTranscriptUserEntry } from '../contexts/ChatTranscriptUserEntry'
+import { computePlanningStatusOverride } from '../helpers/computePlanningStatusOverride'
+import { formatDurationShort } from '../helpers/streamingTextUtils'
+import type { SessionLifecycleLike } from '../UserMessage/UserMessage.types'
+import { buildChatHistoryString } from './copyChatHistory'
+import { setUserMessageEditingState } from './chatEditingStateCache'
+
+// ----------------------------------------------------------------------------
+// Public API
+// ----------------------------------------------------------------------------
+
+export interface ChatScrollableTranscriptUserMessageRenderArgs {
+  index: number
+  isDimmed: boolean
+  dimOpacity: number
+  visualStyle: 'default' | 'inline-start'
+  copyText?: string
+}
+
+export interface ChatFileChangeSummaryFile {
+  path: string
+  additions: number
+  deletions: number
+  diffContent?: string
+}
+
+export interface ChatFileChangeSummaryActionContext {
+  run: AgentRunEntry
+  files: ChatFileChangeSummaryFile[]
+  additions: number
+  deletions: number
+}
+
+export interface ChatScrollableTranscriptProps<TUser extends ChatTranscriptUserEntry = ChatTranscriptUserEntry> {
+  userMessageEntries: TUser[]
+  agentRunEntries: AgentRunEntry[]
+  /** Render the host-specific UserMessage for one entry. */
+  renderUserMessage: (entry: TUser, args: ChatScrollableTranscriptUserMessageRenderArgs) => React.ReactNode
+  /** Render one agent item (tool, assistant text, thinking, system, etc.). */
+  renderAgentItem: (item: AgentEventItem, isLast: boolean) => React.ReactNode
+  /** Optional override for the empty state. Defaults to `<ChatEmptyState />`. */
+  renderEmptyState?: () => React.ReactNode
+  /** Optional render slot for a text-selection popup overlay (desktop only). */
+  renderTextSelectionLayer?: (containerRef: React.RefObject<HTMLDivElement | null>) => React.ReactNode
+
+  suppressEmptyState?: boolean
+  visualStyle?: 'default' | 'inline-start'
+  isAwaitingAgentEvent?: boolean
+  isStreaming?: boolean
+  isCompacting?: boolean
+  sessionLifecycle?: SessionLifecycleLike
+  refreshKey?: number
+  scrollToBottomOnMount?: boolean
+  /**
+   * When `true`, the user-message bubble pins to the top of the viewport
+   * while the agent response grows beneath it. Defaults to natural transcript
+   * flow so existing hosts do not gain sticky positioning implicitly.
+   */
+  stickyUserMessage?: boolean
+  onEditingStateChange?: (isEditing: boolean) => void
+  onUndoFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
+  onReviewFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
+  fileChangeSummaryActionsDisabled?: boolean
+  suppressAgentRunCopyButton?: boolean
+}
+
+// ----------------------------------------------------------------------------
+// Internal types
+// ----------------------------------------------------------------------------
+
+type TranscriptItem<TUser extends ChatTranscriptUserEntry> =
+  | { kind: 'user'; entry: TUser }
+  | { kind: 'agent'; entry: AgentRunEntry }
+
+interface TurnGroup<TUser extends ChatTranscriptUserEntry> {
+  userEntry: TUser
+  agentItem?: { kind: 'agent'; entry: AgentRunEntry }
+  intraTurnUserEntries: TUser[]
+}
+
+interface StickyTranscriptMask {
+  scrollTop: number
+  height: number
+  left: number
+  right: number
+  layoutKey: string
+}
+
+interface StickyTranscriptMaskMetrics {
+  height: number
+  left: number
+  right: number
+}
+
+const STICKY_TRANSCRIPT_MASK_DEFAULT_HEIGHT = 39
+const STICKY_TRANSCRIPT_MASK_TOP_OVERSCAN = 10
+const STICKY_TRANSCRIPT_MASK_BOTTOM_OVERHANG = 2
+
+// ----------------------------------------------------------------------------
+// AgentRunContent — wraps an agent run and shows the hover Copy button.
+// ----------------------------------------------------------------------------
+
+const AgentRunCopyButton: React.FC<{
+  itemKey: string
+  dimmedClasses: string
+  dimmedStyle?: React.CSSProperties
+  suppressCopyHistoryButton?: boolean
+}> = ({
+  itemKey,
+  dimmedClasses,
+  dimmedStyle,
+  suppressCopyHistoryButton = false,
+}) => {
+  const { isAwaitingAgentEvent, lastAgentRunKey, userMessageEntries, agentRunEntries } =
+    React.useContext(AgentStreamingContext)
+
+  const isPendingPlaceholder = itemKey === 'agent-pending-agent-run'
+  const isCurrentlyStreaming = lastAgentRunKey === itemKey && isAwaitingAgentEvent
+  const showCopyButton = !isPendingPlaceholder && !isCurrentlyStreaming && userMessageEntries.length > 0
+
+  if (suppressCopyHistoryButton) return null
+
+  return (
+    <div
+      className={clsx('px-1 pb-2 pt-1 flex justify-end gap-2 transition-opacity duration-150', dimmedClasses, {
+        'opacity-0 group-hover:opacity-100': showCopyButton,
+        'opacity-0 pointer-events-none': !showCopyButton,
+      })}
+      style={dimmedStyle}
+    >
+      <CopyChatHistoryButton
+        userMessageEntries={userMessageEntries}
+        agentRunEntries={agentRunEntries}
+      />
+    </div>
+  )
+}
+
+const AgentRunContent: React.FC<{
+  itemKey: string
+  children: React.ReactNode
+  dimmedClasses: string
+  dimmedStyle?: React.CSSProperties
+  scrollContainerRef: React.RefObject<HTMLDivElement | null>
+  stickyMask: StickyTranscriptMask | null
+  suppressCopyHistoryButton?: boolean
+  renderTrailingCopyButton?: boolean
+}> = ({
+  itemKey,
+  children,
+  dimmedClasses,
+  dimmedStyle,
+  scrollContainerRef,
+  stickyMask,
+  suppressCopyHistoryButton = false,
+  renderTrailingCopyButton = true,
+}) => {
+  const rootRef = React.useRef<HTMLDivElement | null>(null)
+  const [maskStyle, setMaskStyle] = React.useState<React.CSSProperties | undefined>()
+
+  React.useLayoutEffect(() => {
+    const clearMaskStyle = () => {
+      setMaskStyle((prev) => (prev === undefined ? prev : undefined))
+    }
+    const root = rootRef.current
+    const container = scrollContainerRef.current
+    if (!root || !container || !stickyMask) {
+      clearMaskStyle()
+      return
+    }
+
+    const rootRect = root.getBoundingClientRect()
+    const containerRect = container.getBoundingClientRect()
+    const rootTop = rootRect.top - containerRect.top + container.scrollTop
+    const maskTop = stickyMask.scrollTop - STICKY_TRANSCRIPT_MASK_TOP_OVERSCAN
+    const maskBottom = stickyMask.scrollTop + stickyMask.height + STICKY_TRANSCRIPT_MASK_BOTTOM_OVERHANG
+    const localTop = Math.max(0, maskTop - rootTop)
+    const localBottom = Math.min(rootRect.height, maskBottom - rootTop)
+
+    if (localBottom <= 0 || localTop >= rootRect.height || localBottom <= localTop) {
+      clearMaskStyle()
+      return
+    }
+
+    const localLeft = Math.max(0, Math.min(rootRect.width, stickyMask.left - rootRect.left))
+    const localRight = Math.max(
+      localLeft,
+      Math.min(rootRect.width, stickyMask.right - rootRect.left),
+    )
+
+    const start = `${localTop}px`
+    const end = `${localBottom}px`
+    const left = `${localLeft}px`
+    const right = `${localRight}px`
+    const verticalMask = `linear-gradient(to bottom, black 0px, black ${start}, transparent ${start}, transparent ${end}, black ${end}, black 100%)`
+    const horizontalMask = `linear-gradient(to right, black 0px, black ${left}, transparent ${left}, transparent ${right}, black ${right}, black 100%)`
+    const maskImage = `${verticalMask}, ${horizontalMask}`
+    const nextMaskStyle = {
+      maskImage,
+      WebkitMaskImage: maskImage,
+      maskRepeat: 'no-repeat',
+      WebkitMaskRepeat: 'no-repeat',
+      maskSize: '100% 100%',
+      WebkitMaskSize: '100% 100%',
+    }
+    setMaskStyle((prev) => (
+      prev?.maskImage === nextMaskStyle.maskImage &&
+      prev.WebkitMaskImage === nextMaskStyle.WebkitMaskImage &&
+      prev.maskRepeat === nextMaskStyle.maskRepeat &&
+      prev.WebkitMaskRepeat === nextMaskStyle.WebkitMaskRepeat &&
+      prev.maskSize === nextMaskStyle.maskSize &&
+      prev.WebkitMaskSize === nextMaskStyle.WebkitMaskSize
+        ? prev
+        : nextMaskStyle
+    ))
+  }, [scrollContainerRef, stickyMask])
+
+  return (
+    <div ref={rootRef} className="group" style={maskStyle}>
+      {children}
+      {renderTrailingCopyButton ? (
+        <AgentRunCopyButton
+          itemKey={itemKey}
+          dimmedClasses={dimmedClasses}
+          dimmedStyle={dimmedStyle}
+          suppressCopyHistoryButton={suppressCopyHistoryButton}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+function getAgentItemStartedAtMs(item: AgentEventItem): number | undefined {
+  if ((item.kind === 'thinking' || item.kind === 'interleaved-explore') && typeof item.startedAtMs === 'number') {
+    return item.startedAtMs
+  }
+  return undefined
+}
+
+function getAgentItemCompletedAtMs(item: AgentEventItem): number | undefined {
+  if ((item.kind === 'thinking' || item.kind === 'interleaved-explore') && typeof item.completedAtMs === 'number') {
+    return item.completedAtMs
+  }
+  return undefined
+}
+
+function getWorkTiming(items: AgentEventItem[], isActive: boolean): {
+  startedAtMs?: number
+  completedAtMs?: number
+} {
+  let startedAtMs: number | undefined
+  let completedAtMs: number | undefined
+
+  for (const item of items) {
+    const itemStartedAtMs = getAgentItemStartedAtMs(item)
+    const itemCompletedAtMs = getAgentItemCompletedAtMs(item)
+    if (itemStartedAtMs !== undefined) {
+      startedAtMs = startedAtMs === undefined ? itemStartedAtMs : Math.min(startedAtMs, itemStartedAtMs)
+    }
+    if (itemCompletedAtMs !== undefined) {
+      completedAtMs = completedAtMs === undefined ? itemCompletedAtMs : Math.max(completedAtMs, itemCompletedAtMs)
+    }
+  }
+
+  if (isActive && startedAtMs !== undefined) {
+    completedAtMs = undefined
+  }
+
+  return { startedAtMs, completedAtMs }
+}
+
+function hasRenderableAgentItemSurface(item: AgentEventItem): boolean {
+  switch (item.kind) {
+    case 'assistant':
+      return item.text.trim().length > 0
+    case 'thinking':
+      return item.text.trim().length > 0 || Boolean(item.children?.some(hasRenderableAgentItemSurface))
+    case 'interleaved-explore':
+      return item.items.some((interleavedItem) => {
+        if (interleavedItem.kind === 'thinking-segment') {
+          return interleavedItem.text.trim().length > 0
+        }
+        return hasRenderableAgentItemSurface(interleavedItem)
+      })
+    case 'explore':
+      return item.items.some(hasRenderableAgentItemSurface)
+    case 'system':
+      return item.message.trim().length > 0
+    case 'error':
+      return item.message.trim().length > 0
+    case 'log':
+      return item.text.trim().length > 0
+    case 'tool':
+      return true
+  }
+}
+
+function isContextCompactionItem(item: AgentEventItem): boolean {
+  if (item.kind !== 'system') return false
+  const normalizedMessage = item.message.trim().toLowerCase()
+  return (
+    normalizedMessage === '[compacting]' ||
+    normalizedMessage === '[compacted]' ||
+    normalizedMessage === 'automatically compacting context' ||
+    normalizedMessage === 'context automatically compacted'
+  )
+}
+
+function isTranscriptStatusItem(item: AgentEventItem): boolean {
+  return item.kind === 'system' && item.display === 'status'
+}
+
+function isSteeringTranscriptUserEntry(entry: ChatTranscriptUserEntry): boolean {
+  return entry.delivery === 'steer'
+}
+
+function getLastRenderableInterleavedIndex(item: InterleavedExploreItem): number {
+  for (let idx = item.items.length - 1; idx >= 0; idx -= 1) {
+    const interleavedItem = item.items[idx]
+    if (interleavedItem.kind === 'tool') return idx
+    if (interleavedItem.text.trim()) return idx
+  }
+
+  return -1
+}
+
+function createInterleavedThinkingItem(
+  parent: InterleavedExploreItem,
+  segment: ThinkingSegment,
+  isActive: boolean,
+): AgentEventItem {
+  return {
+    kind: 'thinking',
+    key: `${parent.key}-${segment.key}-thinking`,
+    runId: parent.runId,
+    text: segment.text.trim(),
+    isComplete: !isActive,
+    startedAtMs: parent.startedAtMs,
+    completedAtMs: isActive ? undefined : parent.completedAtMs,
+  }
+}
+
+function createInterleavedToolGroupItem(
+  parent: InterleavedExploreItem,
+  tools: ToolItem[],
+  groupStartIndex: number,
+  groupEndIndex: number,
+  lastRenderableIndex: number,
+): AgentEventItem {
+  const isActive = parent.isActive && groupEndIndex === lastRenderableIndex
+
+  return {
+    kind: 'interleaved-explore',
+    key: `${parent.key}-tools-${groupStartIndex}`,
+    runId: parent.runId,
+    items: tools,
+    isActive,
+    startedAtMs: parent.startedAtMs,
+    completedAtMs: isActive ? undefined : parent.completedAtMs,
+  }
+}
+
+function expandInterleavedWorkInArrivalOrder(item: AgentEventItem): AgentEventItem[] {
+  if (item.kind !== 'interleaved-explore') return [item]
+  let hasTool = false
+  let hasThinking = false
+
+  for (const interleavedItem of item.items) {
+    if (interleavedItem.kind === 'tool') {
+      hasTool = true
+      continue
+    }
+    if (interleavedItem.text.trim()) hasThinking = true
+  }
+
+  if (!hasTool || !hasThinking) return [item]
+
+  const expanded: AgentEventItem[] = []
+  const lastRenderableIndex = getLastRenderableInterleavedIndex(item)
+  let toolGroup: ToolItem[] = []
+  let toolGroupStartIndex = -1
+
+  const flushToolGroup = (groupEndIndex: number) => {
+    if (toolGroup.length === 0) return
+    expanded.push(createInterleavedToolGroupItem(
+      item,
+      toolGroup,
+      toolGroupStartIndex,
+      groupEndIndex,
+      lastRenderableIndex,
+    ))
+    toolGroup = []
+    toolGroupStartIndex = -1
+  }
+
+  for (let idx = 0; idx < item.items.length; idx += 1) {
+    const interleavedItem = item.items[idx]
+    if (interleavedItem.kind === 'tool') {
+      if (toolGroup.length === 0) toolGroupStartIndex = idx
+      toolGroup.push(interleavedItem)
+      continue
+    }
+
+    flushToolGroup(idx - 1)
+
+    if (interleavedItem.text.trim()) {
+      expanded.push(createInterleavedThinkingItem(
+        item,
+        interleavedItem,
+        item.isActive && idx === lastRenderableIndex,
+      ))
+    }
+  }
+
+  flushToolGroup(item.items.length - 1)
+  return expanded.length > 0 ? expanded : [item]
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function extractToolPayload(item: ToolItem): {
+  args: Record<string, unknown>
+  success: Record<string, unknown>
+  streamingOutput?: string
+} {
+  const payload = isPlainObject(item.payload) ? item.payload : {}
+  const result = isPlainObject(payload.result) ? payload.result : {}
+  return {
+    args: isPlainObject(payload.args) ? payload.args : {},
+    success: isPlainObject(result.success) ? result.success : {},
+    streamingOutput: typeof payload.streamingOutput === 'string' ? payload.streamingOutput : undefined,
+  }
+}
+
+function isFileChangeTool(item: ToolItem): boolean {
+  const toolName = item.toolName?.toLowerCase() ?? ''
+  return (
+    item.tool?.kind === 'edit' ||
+    item.tool?.kind === 'write' ||
+    /(?:^|_)(write|create|edit|patch|applypatch|filechange)(?:$|_)/.test(toolName) ||
+    toolName === 'str_replace' ||
+    toolName === 'str_replace_editor' ||
+    toolName === 'apply_diff'
+  )
+}
+
+function countPatchLines(patch: string | undefined, prefix: '+' | '-'): number {
+  if (!patch) return 0
+  let count = 0
+  for (const line of patch.split('\n')) {
+    if (!line || line.startsWith('+++') || line.startsWith('---') || line.startsWith('@@')) continue
+    if (line.startsWith(prefix)) count += 1
+  }
+  return count
+}
+
+function getFileChangePath(args: Record<string, unknown>, success: Record<string, unknown>, index: number): string {
+  const value =
+    success.path ??
+    args.path ??
+    args.file_path ??
+    args.filePath ??
+    args.target_file ??
+    args.targetFile
+  return typeof value === 'string' && value.trim() ? value : `file-${index + 1}`
+}
+
+function getFileChangeDiff(success: Record<string, unknown>, streamingOutput?: string): string | undefined {
+  if (typeof success.diffString === 'string') return success.diffString
+  if (typeof success.diff === 'string') return success.diff
+  return streamingOutput
+}
+
+function getFileChangeLines(
+  success: Record<string, unknown>,
+  diff: string | undefined,
+): { additions: number; deletions: number } {
+  return {
+    additions: typeof success.linesAdded === 'number' ? success.linesAdded : countPatchLines(diff, '+'),
+    deletions: typeof success.linesRemoved === 'number' ? success.linesRemoved : countPatchLines(diff, '-'),
+  }
+}
+
+function collectFileChangeTools(items: AgentEventItem[]): ToolItem[] {
+  const tools: ToolItem[] = []
+
+  const visit = (item: AgentEventItem | ToolItem): void => {
+    if (item.kind === 'tool') {
+      if (isFileChangeTool(item)) tools.push(item)
+      return
+    }
+
+    if (item.kind === 'thinking') {
+      for (const child of item.children ?? []) visit(child)
+      return
+    }
+
+    if (item.kind === 'explore') {
+      for (const child of item.items) visit(child)
+      return
+    }
+
+    if (item.kind === 'interleaved-explore') {
+      for (const child of item.items) {
+        if (child.kind === 'tool') visit(child)
+      }
+    }
+  }
+
+  for (const item of items) visit(item)
+  return tools
+}
+
+function collectFileChanges(items: AgentEventItem[]): ChatFileChangeSummaryFile[] {
+  const byPath = new Map<string, ChatFileChangeSummaryFile>()
+
+  const addFile = (file: ChatFileChangeSummaryFile) => {
+    const current = byPath.get(file.path)
+    if (!current) {
+      byPath.set(file.path, file)
+      return
+    }
+
+    byPath.set(file.path, {
+      path: current.path,
+      additions: current.additions + file.additions,
+      deletions: current.deletions + file.deletions,
+      diffContent: [current.diffContent, file.diffContent].filter(Boolean).join('\n'),
+    })
+  }
+
+  collectFileChangeTools(items).forEach((tool, toolIndex) => {
+    const { args, success, streamingOutput } = extractToolPayload(tool)
+    const files = Array.isArray(success.files)
+      ? success.files.filter(isPlainObject)
+      : []
+
+    if (files.length > 0) {
+      files.forEach((fileSuccess, fileIndex) => {
+        const path = getFileChangePath(args, fileSuccess, fileIndex)
+        const diffContent = getFileChangeDiff(fileSuccess, streamingOutput)
+        const { additions, deletions } = getFileChangeLines(fileSuccess, diffContent)
+        addFile({ path, additions, deletions, diffContent })
+      })
+      return
+    }
+
+    const path = getFileChangePath(args, success, toolIndex)
+    const diffContent = getFileChangeDiff(success, streamingOutput)
+    const { additions, deletions } = getFileChangeLines(success, diffContent)
+    addFile({ path, additions, deletions, diffContent })
+  })
+
+  return Array.from(byPath.values()).filter((file) => file.path.trim().length > 0)
+}
+
+function pluralFiles(count: number): string {
+  return `${count} ${count === 1 ? 'file' : 'files'} changed`
+}
+
+const FileDeltaText: React.FC<{ additions?: number; deletions?: number }> = ({ additions = 0, deletions = 0 }) => (
+  <span className="inline-flex shrink-0 items-center gap-1 font-normal">
+    <span className="text-emerald-600 dark:text-emerald-400">+{additions}</span>
+    <span className="text-red-500 dark:text-red-400">-{deletions}</span>
+  </span>
+)
+
+const FileChangesSummaryCard: React.FC<{
+  run: AgentRunEntry
+  files: ChatFileChangeSummaryFile[]
+  onUndoFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
+  onReviewFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
+  actionsDisabled?: boolean
+}> = ({ run, files, onUndoFileChanges, onReviewFileChanges, actionsDisabled = false }) => {
+  const [openPaths, setOpenPaths] = React.useState<Set<string>>(() => new Set())
+  const additions = React.useMemo(() => files.reduce((total, file) => total + file.additions, 0), [files])
+  const deletions = React.useMemo(() => files.reduce((total, file) => total + file.deletions, 0), [files])
+  const actionContext = React.useMemo<ChatFileChangeSummaryActionContext>(
+    () => ({ run, files, additions, deletions }),
+    [additions, deletions, files, run],
+  )
+
+  const togglePath = React.useCallback((path: string) => {
+    setOpenPaths((previous) => {
+      const next = new Set(previous)
+      if (next.has(path)) next.delete(path)
+      else next.add(path)
+      return next
+    })
+  }, [])
+
+  const openAllRows = React.useCallback(() => {
+    setOpenPaths(new Set(files.map((file) => file.path)))
+  }, [files])
+
+  const handleUndo = React.useCallback(() => {
+    void onUndoFileChanges?.(actionContext)
+  }, [actionContext, onUndoFileChanges])
+
+  const handleReview = React.useCallback(() => {
+    if (onReviewFileChanges) {
+      void onReviewFileChanges(actionContext)
+      return
+    }
+    openAllRows()
+  }, [actionContext, onReviewFileChanges, openAllRows])
+
+  const handleExpandAll = React.useCallback(() => {
+    const allOpen = files.every((file) => openPaths.has(file.path))
+    setOpenPaths(allOpen ? new Set() : new Set(files.map((file) => file.path)))
+  }, [files, openPaths])
+
+  if (files.length === 0) return null
+
+  const totalLabel = pluralFiles(files.length)
+  const allRowsOpen = files.every((file) => openPaths.has(file.path))
+
+  return (
+    <div
+      data-streaming-style-part="files-changed-summary"
+      className="overflow-hidden rounded-lg border border-neutral-200 bg-white text-sm leading-5 text-neutral-900 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100"
+    >
+      <div
+        data-streaming-style-part="files-changed-summary-header"
+        className="flex min-h-10 items-center justify-between gap-3 border-b border-neutral-200 px-3 dark:border-neutral-800"
+      >
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span data-streaming-style-part="files-changed-summary-total" className="shrink-0">
+            {totalLabel}
+          </span>
+          <FileDeltaText additions={additions} deletions={deletions} />
+        </div>
+        <div className="flex shrink-0 items-center gap-4 text-neutral-400 dark:text-neutral-500">
+          <button
+            type="button"
+            data-streaming-style-part="files-changed-undo"
+            className="inline-flex items-center gap-1 border-none bg-transparent p-0 text-sm leading-5 text-current transition-colors hover:text-neutral-700 disabled:cursor-not-allowed disabled:opacity-45 dark:hover:text-neutral-200"
+            disabled={actionsDisabled || !onUndoFileChanges}
+            onClick={handleUndo}
+            aria-label="Undo file changes"
+          >
+            <span>Undo</span>
+            <Undo2 className="size-3.5" strokeWidth={1.7} />
+          </button>
+          <button
+            type="button"
+            data-streaming-style-part="files-changed-review"
+            className="inline-flex items-center gap-1 border-none bg-transparent p-0 text-sm leading-5 text-current transition-colors hover:text-neutral-700 disabled:cursor-not-allowed disabled:opacity-45 dark:hover:text-neutral-200"
+            disabled={actionsDisabled}
+            onClick={handleReview}
+            aria-label="Review file changes"
+          >
+            <span>Review</span>
+            <ExternalLink className="size-3.5" strokeWidth={1.7} />
+          </button>
+          <button
+            type="button"
+            data-streaming-style-part="files-changed-expand-all"
+            className="inline-flex size-5 items-center justify-center border-none bg-transparent p-0 text-current transition-colors hover:text-neutral-700 dark:hover:text-neutral-200"
+            onClick={handleExpandAll}
+            aria-label={allRowsOpen ? 'Collapse file changes' : 'Expand file changes'}
+          >
+            <Maximize2 className="size-3.5" strokeWidth={1.7} />
+          </button>
+        </div>
+      </div>
+
+      <div>
+        {files.map((file) => {
+          const isOpen = openPaths.has(file.path)
+          const hasDiff = Boolean(file.diffContent?.trim())
+          return (
+            <div key={file.path} data-streaming-style-part="files-changed-row-group">
+              <button
+                type="button"
+                data-streaming-style-part="files-changed-row"
+                className="flex min-h-9 w-full min-w-0 items-center justify-between gap-3 border-b border-neutral-200 bg-transparent px-3 text-left text-sm leading-5 text-neutral-900 transition-colors last:border-b-0 hover:bg-neutral-50 focus-visible:outline-none dark:border-neutral-800 dark:text-neutral-100 dark:hover:bg-white/5"
+                onClick={() => togglePath(file.path)}
+                aria-expanded={isOpen}
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span data-streaming-style-part="files-changed-file" className="min-w-0 truncate">
+                    {file.path}
+                  </span>
+                  <FileDeltaText additions={file.additions} deletions={file.deletions} />
+                </span>
+                <ChevronDown className={`size-3.5 shrink-0 text-neutral-500 transition-transform ${isOpen ? 'rotate-180' : ''}`} strokeWidth={1.8} />
+              </button>
+              {isOpen ? (
+                <div
+                  data-streaming-style-part="files-changed-diff"
+                  className="border-b border-neutral-200 bg-neutral-50 px-3 py-2 text-xs leading-5 text-neutral-600 last:border-b-0 dark:border-neutral-800 dark:bg-neutral-900/50 dark:text-neutral-300"
+                >
+                  <pre className="m-0 max-h-56 overflow-auto whitespace-pre-wrap break-words font-mono">
+                    {hasDiff ? file.diffContent : 'No diff available'}
+                  </pre>
+                </div>
+              ) : null}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+const WorkedActivityDisclosure: React.FC<{
+  workItems: AgentEventItem[]
+  isActive: boolean
+  defaultOpen: boolean
+  hasError: boolean
+  hasFollowingContent: boolean
+  bodyClassName?: string
+  children: React.ReactNode
+}> = ({ workItems, isActive, defaultOpen, hasError, hasFollowingContent, bodyClassName, children }) => {
+  const [open, setOpen] = React.useState(defaultOpen)
+  const [activeNowMs, setActiveNowMs] = React.useState(() => Date.now())
+
+  React.useEffect(() => {
+    if (defaultOpen || hasError) {
+      setOpen(true)
+    } else if (!isActive) {
+      setOpen(false)
+    }
+  }, [defaultOpen, hasError, isActive])
+
+  React.useEffect(() => {
+    if (!isActive) return
+    setActiveNowMs(Date.now())
+    const timer = window.setInterval(() => setActiveNowMs(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [isActive])
+
+  const { startedAtMs, completedAtMs } = React.useMemo(
+    () => getWorkTiming(workItems, isActive),
+    [isActive, workItems],
+  )
+  const resolvedCompletedAtMs = completedAtMs ?? (isActive ? activeNowMs : undefined)
+  const durationMs =
+    startedAtMs !== undefined && resolvedCompletedAtMs !== undefined
+      ? Math.max(0, resolvedCompletedAtMs - startedAtMs)
+      : undefined
+  const labelPrefix = isActive && !completedAtMs ? 'Working' : hasError ? 'Failed' : 'Worked'
+  const label =
+    durationMs !== undefined && durationMs >= 1000
+      ? `${labelPrefix} for ${formatDurationShort(durationMs)}`
+      : labelPrefix
+  const shouldShowHeaderDivider = isActive
+  const shouldShowFooterDivider = !isActive && hasFollowingContent
+
+  return (
+    <div
+      data-streaming-style-part="worked-disclosure"
+      className={clsx(
+        'pb-2',
+        shouldShowFooterDivider && 'border-b border-neutral-200/80 dark:border-neutral-800/80',
+      )}
+    >
+      <button
+        type="button"
+        data-streaming-style-part="worked-disclosure-button"
+        aria-expanded={open}
+        className="group/work inline-flex max-w-full cursor-pointer cursor-interaction items-center gap-1 text-left text-[15px] leading-6 text-neutral-400 transition-colors hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-500 dark:hover:text-neutral-100"
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <span data-streaming-style-part="worked-disclosure-title" className="min-w-0 truncate font-normal">
+          {label}
+        </span>
+        <ChevronRight
+          className={clsx(
+            'size-4 shrink-0 text-current opacity-70 transition-transform duration-200',
+            open && 'rotate-90',
+          )}
+          strokeWidth={1.8}
+        />
+      </button>
+
+      {shouldShowHeaderDivider && (
+        <div
+          data-streaming-style-part="worked-disclosure-divider"
+          className="mt-2 border-t border-neutral-200/80 dark:border-neutral-800/80"
+        />
+      )}
+
+      {open && (
+        <div data-streaming-style-part="worked-disclosure-body" className={clsx('mt-2', bodyClassName)}>
+          <div className="space-y-1">
+            {children}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ----------------------------------------------------------------------------
+// AgentMessageContent — render an agent run with planning transition.
+// ----------------------------------------------------------------------------
+
+function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
+  item,
+  dimmedClasses,
+  dimmedStyle,
+  visualStyle,
+  onUndoFileChanges,
+  onReviewFileChanges,
+  fileChangeSummaryActionsDisabled,
+  scrollContainerRef,
+  stickyMask,
+  renderAgentItem,
+  intraTurnUserEntries,
+  renderUserMessage,
+  userMessageIndex,
+  userMessageDimmed,
+  userMessageDimOpacity,
+  suppressCopyHistoryButton = false,
+}: {
+  item: { kind: 'agent'; entry: AgentRunEntry }
+  dimmedClasses: string
+  dimmedStyle?: React.CSSProperties
+  visualStyle: 'default' | 'inline-start'
+  onUndoFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
+  onReviewFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
+  fileChangeSummaryActionsDisabled?: boolean
+  scrollContainerRef: React.RefObject<HTMLDivElement | null>
+  stickyMask: StickyTranscriptMask | null
+  renderAgentItem: (item: AgentEventItem, isLast: boolean) => React.ReactNode
+  intraTurnUserEntries: TUser[]
+  renderUserMessage: (entry: TUser, args: ChatScrollableTranscriptUserMessageRenderArgs) => React.ReactNode
+  userMessageIndex: number
+  userMessageDimmed: boolean
+  userMessageDimOpacity: number
+  suppressCopyHistoryButton?: boolean
+}) {
+  const { isAwaitingAgentEvent, isCompacting, isStreaming, lastAgentRunKey } = React.useContext(AgentStreamingContext)
+
+  const itemCount = item.entry.items.length
+  const itemKey = `agent-${item.entry.key}`
+  const isLastAgentRun = lastAgentRunKey === itemKey
+  const workShellClassName = clsx(
+    visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2',
+    'pb-2',
+    dimmedClasses,
+  )
+  const lastAssistantTextIndex = React.useMemo(() => {
+    for (let idx = item.entry.items.length - 1; idx >= 0; idx -= 1) {
+      const agentItem = item.entry.items[idx]
+      if (agentItem.kind === 'assistant' && agentItem.text.trim().length > 0) return idx
+    }
+    return -1
+  }, [item.entry.items])
+  // Contract: the `isLast` flag we pass to `renderAgentItem` is gated on
+  // `isStreaming` here so callers can safely forward it as their own
+  // `isStreaming` prop without re-anding it (and without taking a dep on
+  // `isStreaming` in their `useCallback`). Browser-shell's `chat-surface.tsx`
+  // relies on this — if you change this gating, audit consumers of
+  // `renderAgentItem` for code shaped like `isStreaming={isLast}`.
+  const renderedEntries: Array<{
+    key: string | number
+    content: React.ReactElement
+    agentItem: AgentEventItem
+    isWorkItem: boolean
+  }> = []
+
+  for (let originalIdx = 0; originalIdx < item.entry.items.length; originalIdx += 1) {
+    const agentItem = item.entry.items[originalIdx]
+    if (!hasRenderableAgentItemSurface(agentItem)) continue
+
+    if (isContextCompactionItem(agentItem)) {
+      const hasLaterVisibleActivity = item.entry.items
+        .slice(originalIdx + 1)
+        .some((laterItem) => !isContextCompactionItem(laterItem) && hasRenderableAgentItemSurface(laterItem))
+      const isActiveCompaction =
+        isLastAgentRun &&
+        (isCompacting || (isStreaming && !hasLaterVisibleActivity))
+      const itemReactKey = (agentItem as { key?: string }).key ?? originalIdx
+      const content = (
+        <div
+          key={itemReactKey}
+          className={clsx(
+            visualStyle === 'inline-start' ? 'px-0' : 'px-2',
+            'py-3',
+            dimmedClasses,
+          )}
+          style={dimmedStyle}
+        >
+          <ContextCompactionDivider state={isActiveCompaction ? 'active' : 'completed'} />
+        </div>
+      )
+
+      renderedEntries.push({
+        key: itemReactKey,
+        content,
+        agentItem,
+        isWorkItem: false,
+      })
+      continue
+    }
+
+    const orderedAgentItems = expandInterleavedWorkInArrivalOrder(agentItem)
+
+    for (let orderedIdx = 0; orderedIdx < orderedAgentItems.length; orderedIdx += 1) {
+      const orderedAgentItem = orderedAgentItems[orderedIdx]
+      if (!hasRenderableAgentItemSurface(orderedAgentItem)) continue
+
+      const isLastOrderedItem = originalIdx === itemCount - 1 && orderedIdx === orderedAgentItems.length - 1
+      const rendered = renderAgentItem(orderedAgentItem, isStreaming && isLastAgentRun && isLastOrderedItem)
+      if (!rendered) continue
+
+      const isFinalAssistantText =
+        orderedAgentItem.kind === 'assistant' &&
+        orderedAgentItem.text.trim().length > 0 &&
+        (orderedAgentItem.isFinal || originalIdx === lastAssistantTextIndex)
+      const isBlockEvent =
+        orderedAgentItem.kind === 'tool' ||
+        orderedAgentItem.kind === 'explore' ||
+        orderedAgentItem.kind === 'interleaved-explore'
+      const itemReactKey = (orderedAgentItem as { key?: string }).key ?? `${originalIdx}-${orderedIdx}`
+      const content = (
+        <div
+          key={itemReactKey}
+          className={clsx(
+            visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2',
+            isBlockEvent ? 'py-1.5' : 'pb-1',
+            dimmedClasses,
+          )}
+          style={dimmedStyle}
+        >
+          <AgentEventPayloadWrapper item={orderedAgentItem}>
+            {rendered}
+          </AgentEventPayloadWrapper>
+        </div>
+      )
+
+      renderedEntries.push({
+        key: itemReactKey,
+        content,
+        agentItem: orderedAgentItem,
+        isWorkItem: !isFinalAssistantText && !isTranscriptStatusItem(orderedAgentItem),
+      })
+    }
+  }
+
+  const workEntries = renderedEntries.filter((entry) => entry.isWorkItem)
+  const finalEntries = renderedEntries.filter((entry) => !entry.isWorkItem)
+  const hasFinalText = finalEntries.some((entry) => entry.agentItem.kind === 'assistant' && entry.agentItem.text.trim().length > 0)
+  const hasErrorWorkItem = workEntries.some((entry) => entry.agentItem.kind === 'error')
+  const hasCompactionBoundary = finalEntries.some((entry) => isContextCompactionItem(entry.agentItem))
+  const fileChanges = React.useMemo(() => collectFileChanges(item.entry.items), [item.entry.items])
+
+  const fileChangeSummary = hasFinalText && fileChanges.length > 0
+    ? (
+        <div
+          key={`${itemKey}-files-changed`}
+          className={clsx(
+            visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2',
+            'pb-3 pt-1',
+            dimmedClasses,
+          )}
+          style={dimmedStyle}
+        >
+          <FileChangesSummaryCard
+            run={item.entry}
+            files={fileChanges}
+            onUndoFileChanges={isLastAgentRun ? onUndoFileChanges : undefined}
+            onReviewFileChanges={isLastAgentRun ? onReviewFileChanges : undefined}
+            actionsDisabled={fileChangeSummaryActionsDisabled}
+          />
+        </div>
+      )
+    : null
+
+  const renderedItems: React.ReactNode[] = []
+  const pendingWorkEntries: typeof renderedEntries = []
+  let workBlockIndex = 0
+  let nextIntraTurnUserEntryIndex = 0
+  let lastRenderedContentKind: 'agent' | 'intra-turn-user' | null = null
+
+  const flushWorkEntries = (hasFollowingContent: boolean) => {
+    if (pendingWorkEntries.length === 0) return
+
+    const entries = pendingWorkEntries.splice(0, pendingWorkEntries.length)
+    const isActiveWorkBlock = isStreaming && isLastAgentRun && !hasFinalText && !hasFollowingContent
+
+    renderedItems.push(
+      <div
+        key={`${itemKey}-worked-${workBlockIndex++}`}
+        className={workShellClassName}
+        style={dimmedStyle}
+      >
+        <WorkedActivityDisclosure
+          workItems={entries.map((entry) => entry.agentItem)}
+          isActive={isActiveWorkBlock}
+          defaultOpen={isActiveWorkBlock}
+          hasError={hasErrorWorkItem}
+          hasFollowingContent={hasFollowingContent}
+          bodyClassName={visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2'}
+        >
+          {entries.map((entry) => entry.content)}
+        </WorkedActivityDisclosure>
+      </div>,
+    )
+    lastRenderedContentKind = 'agent'
+  }
+
+  const renderIntraTurnUserEntry = (entry: TUser): React.ReactNode => (
+    <div
+      key={`user-${entry.key}`}
+      data-message-key={`user-${entry.key}`}
+      className={clsx(
+        visualStyle === 'inline-start' ? 'pl-2 pr-0.5 pb-2 pt-1' : 'px-1 pb-2',
+        dimmedClasses,
+      )}
+      style={dimmedStyle}
+    >
+      {renderUserMessage(entry, {
+        index: userMessageIndex,
+        isDimmed: userMessageDimmed,
+        dimOpacity: userMessageDimOpacity,
+        visualStyle,
+      })}
+    </div>
+  )
+
+  const renderNextIntraTurnUserEntry = () => {
+    const entry = intraTurnUserEntries[nextIntraTurnUserEntryIndex]
+    if (!entry) return
+    nextIntraTurnUserEntryIndex += 1
+    renderedItems.push(renderIntraTurnUserEntry(entry))
+    lastRenderedContentKind = 'intra-turn-user'
+  }
+
+  for (const entry of renderedEntries) {
+    if (entry.isWorkItem) {
+      pendingWorkEntries.push(entry)
+      continue
+    }
+
+    flushWorkEntries(true)
+    if (isTranscriptStatusItem(entry.agentItem)) {
+      renderNextIntraTurnUserEntry()
+    }
+    renderedItems.push(entry.content)
+    lastRenderedContentKind = 'agent'
+  }
+
+  while (nextIntraTurnUserEntryIndex < intraTurnUserEntries.length) {
+    flushWorkEntries(true)
+    renderNextIntraTurnUserEntry()
+  }
+
+  flushWorkEntries(false)
+  if (fileChangeSummary) {
+    renderedItems.push(fileChangeSummary)
+    lastRenderedContentKind = 'agent'
+  }
+
+  const hasIntraTurnUserEntries = intraTurnUserEntries.length > 0
+  if (hasIntraTurnUserEntries && lastRenderedContentKind === 'agent') {
+    renderedItems.push(
+      <AgentRunCopyButton
+        key={`${itemKey}-copy-history`}
+        itemKey={itemKey}
+        dimmedClasses={dimmedClasses}
+        dimmedStyle={dimmedStyle}
+        suppressCopyHistoryButton={suppressCopyHistoryButton}
+      />,
+    )
+  }
+
+  const showPlanningDuringGap = isLastAgentRun && (isAwaitingAgentEvent || isCompacting) && !hasCompactionBoundary
+
+  return (
+    <AgentRunContent
+      itemKey={itemKey}
+      dimmedClasses={dimmedClasses}
+      dimmedStyle={dimmedStyle}
+      scrollContainerRef={scrollContainerRef}
+      stickyMask={stickyMask}
+      suppressCopyHistoryButton={suppressCopyHistoryButton}
+      renderTrailingCopyButton={!hasIntraTurnUserEntries}
+    >
+      <PlanningTransition
+        hasContent={renderedItems.length > 0}
+        isAwaitingMore={showPlanningDuringGap}
+        planningShellClassName={workShellClassName}
+        planningShellStyle={dimmedStyle}
+      >
+        {renderedItems}
+      </PlanningTransition>
+    </AgentRunContent>
+  )
+}
+
+// ----------------------------------------------------------------------------
+// TurnGroupContent — user message + agent run with dim/undo cascade.
+// ----------------------------------------------------------------------------
+
+interface TurnGroupContentProps<TUser extends ChatTranscriptUserEntry> {
+  group: TurnGroup<TUser>
+  index: number
+  editingIndex: number | null
+  undoBaseline: UndoBaseline | null
+  minHeight?: number
+  visualStyle: 'default' | 'inline-start'
+  scrollContainerRef: React.RefObject<HTMLDivElement | null>
+  stickyMask: StickyTranscriptMask | null
+  isLastGroup: boolean
+  stickyUserMessage: boolean
+  animateUserMessageEntrance: boolean
+  onUndoFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
+  onReviewFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
+  fileChangeSummaryActionsDisabled?: boolean
+  suppressAgentRunCopyButton: boolean
+  onStickyMaskMetricsChange: (metrics: StickyTranscriptMaskMetrics) => void
+  renderUserMessage: (entry: TUser, args: ChatScrollableTranscriptUserMessageRenderArgs) => React.ReactNode
+  renderAgentItem: (item: AgentEventItem, isLast: boolean) => React.ReactNode
+}
+
+function TurnGroupContent<TUser extends ChatTranscriptUserEntry>({
+  group,
+  index,
+  editingIndex,
+  undoBaseline,
+  minHeight,
+  visualStyle,
+  scrollContainerRef,
+  stickyMask,
+  isLastGroup,
+  stickyUserMessage,
+  animateUserMessageEntrance,
+  onUndoFileChanges,
+  onReviewFileChanges,
+  fileChangeSummaryActionsDisabled,
+  suppressAgentRunCopyButton,
+  onStickyMaskMetricsChange,
+  renderUserMessage,
+  renderAgentItem,
+}: TurnGroupContentProps<TUser>) {
+  const stickyRef = React.useRef<HTMLDivElement | null>(null)
+  const userMessageFrameRef = React.useRef<HTMLDivElement | null>(null)
+
+  const isBelowEditing = editingIndex !== null && index > editingIndex
+  const isBelowUndoBaseline =
+    undoBaseline !== null &&
+    (group.userEntry.turnIndex > undoBaseline.turnIndex ||
+      (group.userEntry.turnIndex === undoBaseline.turnIndex && index > undoBaseline.listIndex))
+  const isAgentContentAtUndoBaseline =
+    undoBaseline !== null &&
+    group.userEntry.turnIndex === undoBaseline.turnIndex &&
+    index === undoBaseline.listIndex &&
+    Boolean(group.agentItem)
+
+  const isUserDimmed = isBelowEditing || isBelowUndoBaseline
+  const isAgentDimmed = isBelowEditing || isBelowUndoBaseline || isAgentContentAtUndoBaseline
+  const userDimmedOpacity = isBelowUndoBaseline ? 0.22 : isBelowEditing ? 0.4 : 1
+  const agentDimmedOpacity =
+    isBelowUndoBaseline || isAgentContentAtUndoBaseline ? 0.22 : isBelowEditing ? 0.4 : 1
+
+  const userDimmedClasses = clsx('transition-opacity duration-150', {
+    'pointer-events-none': isUserDimmed,
+  })
+  const userDimmedStyle = isUserDimmed ? { opacity: userDimmedOpacity } : undefined
+  const agentDimmedClasses = clsx('transition-opacity duration-150', {
+    'pointer-events-none': isAgentDimmed,
+  })
+  const agentDimmedStyle = isAgentDimmed ? { opacity: agentDimmedOpacity } : undefined
+
+  const itemKey = `user-${group.userEntry.key}`
+  const turnCopyText = React.useMemo(() => {
+    return buildChatHistoryString(
+      [group.userEntry],
+      group.agentItem ? [group.agentItem.entry] : [],
+    ) ?? undefined
+  }, [group.agentItem, group.userEntry])
+
+  React.useLayoutEffect(() => {
+    if (visualStyle !== 'inline-start' || !isLastGroup || !stickyUserMessage) return
+
+    const stickyElement = stickyRef.current
+    const userMessageFrame = userMessageFrameRef.current
+    if (!stickyElement || !userMessageFrame) return
+
+    let rafId: number | null = null
+
+    const syncMaskHeight = () => {
+      if (rafId !== null) return
+      rafId = requestAnimationFrame(() => {
+        rafId = null
+        const stickyRect = stickyElement.getBoundingClientRect()
+        const userMessageRect = userMessageFrame.getBoundingClientRect()
+        const bubbleElement = userMessageFrame.querySelector<HTMLElement>(
+          '[data-chat-user-message-bubble="true"]',
+        )
+        const bubbleRect = bubbleElement?.getBoundingClientRect() ?? userMessageRect
+        const nextHeight = Math.max(
+          0,
+          Math.round(userMessageRect.bottom - stickyRect.top),
+        )
+        onStickyMaskMetricsChange({
+          height: nextHeight,
+          left: Math.round(bubbleRect.left),
+          right: Math.round(bubbleRect.right),
+        })
+      })
+    }
+
+    syncMaskHeight()
+
+    const resizeObserver = new ResizeObserver(syncMaskHeight)
+    resizeObserver.observe(stickyElement)
+    resizeObserver.observe(userMessageFrame)
+
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId)
+      resizeObserver.disconnect()
+    }
+  }, [group.userEntry.key, isLastGroup, onStickyMaskMetricsChange, stickyUserMessage, visualStyle])
+
+  return (
+    <div data-message-key={itemKey} style={minHeight ? { minHeight } : undefined}>
+      <div
+        ref={stickyRef}
+        className={clsx(
+          stickyUserMessage && 'sticky top-0 z-10',
+          visualStyle === 'inline-start' ? 'pl-2 pr-0.5 pb-1 pt-1.5' : 'px-1 pb-2',
+          userDimmedClasses,
+        )}
+        style={userDimmedStyle}
+      >
+        <div
+          ref={userMessageFrameRef}
+          data-first-user-message-entrance={animateUserMessageEntrance ? '' : undefined}
+          className={stickyUserMessage ? 'relative z-10' : undefined}
+        >
+          {renderUserMessage(group.userEntry, {
+            index,
+            isDimmed: isUserDimmed,
+            dimOpacity: userDimmedOpacity,
+            visualStyle,
+            copyText: turnCopyText,
+          })}
+        </div>
+      </div>
+
+      {group.agentItem && (
+        <AgentMessageContent
+          item={group.agentItem}
+          dimmedClasses={agentDimmedClasses}
+          dimmedStyle={agentDimmedStyle}
+          visualStyle={visualStyle}
+          scrollContainerRef={scrollContainerRef}
+          stickyMask={stickyMask}
+          onUndoFileChanges={onUndoFileChanges}
+          onReviewFileChanges={onReviewFileChanges}
+          fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled}
+          renderAgentItem={renderAgentItem}
+          intraTurnUserEntries={group.intraTurnUserEntries}
+          renderUserMessage={renderUserMessage}
+          userMessageIndex={index}
+          userMessageDimmed={isAgentDimmed}
+          userMessageDimOpacity={agentDimmedOpacity}
+          suppressCopyHistoryButton={suppressAgentRunCopyButton}
+        />
+      )}
+    </div>
+  )
+}
+
+function areTurnGroupContentPropsEqual<TUser extends ChatTranscriptUserEntry>(
+  prev: TurnGroupContentProps<TUser>,
+  next: TurnGroupContentProps<TUser>,
+): boolean {
+  return (
+    prev.group.userEntry === next.group.userEntry &&
+    prev.group.agentItem?.entry === next.group.agentItem?.entry &&
+    prev.group.intraTurnUserEntries === next.group.intraTurnUserEntries &&
+    prev.index === next.index &&
+    prev.editingIndex === next.editingIndex &&
+    prev.undoBaseline === next.undoBaseline &&
+    prev.minHeight === next.minHeight &&
+    prev.visualStyle === next.visualStyle &&
+    prev.scrollContainerRef === next.scrollContainerRef &&
+    prev.stickyMask === next.stickyMask &&
+    prev.isLastGroup === next.isLastGroup &&
+    prev.stickyUserMessage === next.stickyUserMessage &&
+    prev.animateUserMessageEntrance === next.animateUserMessageEntrance &&
+    prev.onUndoFileChanges === next.onUndoFileChanges &&
+    prev.onReviewFileChanges === next.onReviewFileChanges &&
+    prev.fileChangeSummaryActionsDisabled === next.fileChangeSummaryActionsDisabled &&
+    prev.suppressAgentRunCopyButton === next.suppressAgentRunCopyButton &&
+    prev.onStickyMaskMetricsChange === next.onStickyMaskMetricsChange &&
+    prev.renderUserMessage === next.renderUserMessage &&
+    prev.renderAgentItem === next.renderAgentItem
+  )
+}
+
+const MemoizedTurnGroupContent = React.memo(
+  TurnGroupContent,
+  areTurnGroupContentPropsEqual,
+) as typeof TurnGroupContent
+
+// ----------------------------------------------------------------------------
+// Scroll helpers
+// ----------------------------------------------------------------------------
+
+function isAtBottom(container: HTMLElement): boolean {
+  const threshold = 50
+  return container.scrollHeight - container.scrollTop - container.clientHeight <= threshold
+}
+
+// ----------------------------------------------------------------------------
+// Main component
+// ----------------------------------------------------------------------------
+
+export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry = ChatTranscriptUserEntry>({
+  userMessageEntries,
+  agentRunEntries,
+  renderUserMessage,
+  renderAgentItem,
+  renderEmptyState,
+  renderTextSelectionLayer,
+  suppressEmptyState = false,
+  visualStyle = 'default',
+  isAwaitingAgentEvent = false,
+  isStreaming = false,
+  isCompacting = false,
+  sessionLifecycle,
+  refreshKey,
+  scrollToBottomOnMount = false,
+  stickyUserMessage = false,
+  suppressAgentRunCopyButton = false,
+  onEditingStateChange,
+  onUndoFileChanges,
+  onReviewFileChanges,
+  fileChangeSummaryActionsDisabled = false,
+}: ChatScrollableTranscriptProps<TUser>) {
+  const prevUserMessageCountRef = React.useRef<number>(0)
+  const firstUserMessageEntranceKeyRef = React.useRef<string | null>(null)
+  const prevCountsForUndoBaselineRef = React.useRef<{ user: number; agent: number }>({ user: 0, agent: 0 })
+
+  const scrollContainerRef = React.useRef<HTMLDivElement | null>(null)
+  const shouldAutoScrollRef = React.useRef(true)
+  const isAutoScrollingRef = React.useRef(false)
+  const prevScrollTopRef = React.useRef(0)
+  const scrollInitializedRef = React.useRef(false)
+  const lastRefreshKeyRef = React.useRef<number | undefined>(refreshKey)
+  const pinnedScrollTopRef = React.useRef<number | null>(null)
+  const [lastGroupState, setLastGroupState] = React.useState<{ minHeight: number; seq: number }>({
+    minHeight: 0,
+    seq: 0,
+  })
+  const [stickyMaskScrollTop, setStickyMaskScrollTop] = React.useState(0)
+  const [stickyMaskMetrics, setStickyMaskMetrics] = React.useState<StickyTranscriptMaskMetrics>({
+    height: STICKY_TRANSCRIPT_MASK_DEFAULT_HEIGHT,
+    left: 0,
+    right: 0,
+  })
+
+  const [undoBaseline, setUndoBaseline] = React.useState<UndoBaseline | null>(null)
+
+  React.useEffect(() => {
+    if (visualStyle !== 'inline-start' || !stickyUserMessage) return
+    const container = scrollContainerRef.current
+    if (!container) return
+
+    let rafId: number | null = null
+    const syncMaskScrollTop = () => {
+      if (rafId !== null) return
+      rafId = requestAnimationFrame(() => {
+        rafId = null
+        setStickyMaskScrollTop((prev) => {
+          const next = container.scrollTop
+          return Math.abs(prev - next) < 0.5 ? prev : next
+        })
+      })
+    }
+
+    syncMaskScrollTop()
+    container.addEventListener('scroll', syncMaskScrollTop, { passive: true })
+
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId)
+      container.removeEventListener('scroll', syncMaskScrollTop)
+    }
+  }, [visualStyle, stickyUserMessage, userMessageEntries.length, agentRunEntries.length])
+
+  React.useEffect(() => {
+    const prev = prevCountsForUndoBaselineRef.current
+    const next = { user: userMessageEntries.length, agent: agentRunEntries.length }
+
+    const historyShrank = next.user < prev.user || next.agent < prev.agent
+    const historyGrew = next.user > prev.user
+    if (undoBaseline && (historyShrank || historyGrew)) {
+      setUndoBaseline(null)
+    }
+
+    prevCountsForUndoBaselineRef.current = next
+  }, [undoBaseline, userMessageEntries.length, agentRunEntries.length])
+
+  // ----- Editing state shared via context -----
+
+  const editingStateMapRef = React.useRef<Map<string, UserMessageEditingState>>(new Map())
+  const [, setEditingStateUpdateCounter] = React.useState(0)
+
+  const editingStateContextValue = React.useMemo(
+    () => ({
+      getEditingState: (messageKey: string) => editingStateMapRef.current.get(messageKey) ?? null,
+      setEditingState: (messageKey: string, state: UserMessageEditingState | null) => {
+        if (setUserMessageEditingState(editingStateMapRef.current, messageKey, state)) {
+          setEditingStateUpdateCounter((prev) => prev + 1)
+        }
+      },
+    }),
+    [],
+  )
+
+  // ----- Build combined sorted items and turn groups -----
+
+  const allItems = React.useMemo<TranscriptItem<TUser>[]>(() => {
+    const topLevelUserEntries = userMessageEntries.filter((entry) => !isSteeringTranscriptUserEntry(entry))
+    const items: TranscriptItem<TUser>[] = [
+      ...topLevelUserEntries.map((entry) => ({ kind: 'user' as const, entry })),
+      ...agentRunEntries.map((entry) => ({ kind: 'agent' as const, entry })),
+    ]
+
+    items.sort((a, b) => {
+      const turnIndexA = a.entry.turnIndex
+      const turnIndexB = b.entry.turnIndex
+      if (turnIndexA === turnIndexB) {
+        if (a.kind === 'user' && b.kind === 'user') {
+          return a.entry.messageIndex - b.entry.messageIndex
+        }
+        return a.kind === 'user' ? -1 : 1
+      }
+      return turnIndexA - turnIndexB
+    })
+
+    if (userMessageEntries.length > 0) {
+      const lastUserTurnIndex = userMessageEntries[userMessageEntries.length - 1].turnIndex
+      const placeholderTurnIndex = sessionLifecycle?.activeTurnIndex ?? lastUserTurnIndex
+      const agentRunForPlaceholderTurn = agentRunEntries.find(
+        (run) => run.turnIndex === placeholderTurnIndex,
+      )
+      const hasAgentRunWithContent = agentRunForPlaceholderTurn && agentRunForPlaceholderTurn.items.length > 0
+      const shouldShowPlaceholder =
+        sessionLifecycle?.phase === 'preflighting' ||
+        sessionLifecycle?.phase === 'submitted' ||
+        isAwaitingAgentEvent ||
+        isCompacting ||
+        (isStreaming && !hasAgentRunWithContent)
+
+      if (shouldShowPlaceholder && !hasAgentRunWithContent) {
+        items.push({
+          kind: 'agent',
+          entry: {
+            key: 'pending-agent-run',
+            runId: 'pending',
+            turnIndex: placeholderTurnIndex,
+            items: [],
+          },
+        })
+      }
+    }
+
+    return items
+  }, [userMessageEntries, agentRunEntries, isAwaitingAgentEvent, isCompacting, isStreaming, sessionLifecycle])
+
+  const turnGroups = React.useMemo<TurnGroup<TUser>[]>(() => {
+    const groups: TurnGroup<TUser>[] = []
+    const intraTurnUserEntriesByTurn = new Map<number, TUser[]>()
+
+    for (const entry of userMessageEntries) {
+      if (!isSteeringTranscriptUserEntry(entry)) continue
+      const entries = intraTurnUserEntriesByTurn.get(entry.turnIndex) ?? []
+      entries.push(entry)
+      intraTurnUserEntriesByTurn.set(entry.turnIndex, entries)
+    }
+
+    for (const entries of intraTurnUserEntriesByTurn.values()) {
+      entries.sort((a, b) => a.messageIndex - b.messageIndex)
+    }
+
+    for (const item of allItems) {
+      if (item.kind === 'user') {
+        groups.push({
+          userEntry: item.entry,
+          intraTurnUserEntries: intraTurnUserEntriesByTurn.get(item.entry.turnIndex) ?? [],
+        })
+      } else if (item.kind === 'agent') {
+        let existingGroup: TurnGroup<TUser> | undefined
+        for (let groupIndex = groups.length - 1; groupIndex >= 0; groupIndex -= 1) {
+          if (groups[groupIndex].userEntry.turnIndex === item.entry.turnIndex) {
+            existingGroup = groups[groupIndex]
+            break
+          }
+        }
+        if (existingGroup) {
+          existingGroup.agentItem = item
+        }
+      }
+    }
+
+    return groups
+  }, [allItems, userMessageEntries])
+
+  const stickyTranscriptMask = React.useMemo<StickyTranscriptMask | null>(() => {
+    if (visualStyle !== 'inline-start' || !stickyUserMessage) return null
+    return {
+      scrollTop: stickyMaskScrollTop,
+      height: stickyMaskMetrics.height,
+      left: stickyMaskMetrics.left,
+      right: stickyMaskMetrics.right,
+      layoutKey: `${lastGroupState.seq}:${turnGroups.length}:${agentRunEntries.length}:${stickyMaskMetrics.height}:${stickyMaskMetrics.left}:${stickyMaskMetrics.right}`,
+    }
+  }, [
+    agentRunEntries.length,
+    lastGroupState.seq,
+    stickyMaskMetrics,
+    stickyMaskScrollTop,
+    stickyUserMessage,
+    turnGroups.length,
+    visualStyle,
+  ])
+
+  const handleStickyMaskMetricsChange = React.useCallback((metrics: StickyTranscriptMaskMetrics) => {
+    setStickyMaskMetrics((prev) => {
+      const heightChanged = Math.abs(prev.height - metrics.height) >= 0.5
+      const leftChanged = Math.abs(prev.left - metrics.left) >= 0.5
+      const rightChanged = Math.abs(prev.right - metrics.right) >= 0.5
+      return heightChanged || leftChanged || rightChanged ? metrics : prev
+    })
+  }, [])
+
+  // ----- Scroll: handle user scroll events -----
+
+  const handleScroll = React.useCallback(() => {
+    const container = scrollContainerRef.current
+    if (!container) return
+
+    const currentScrollTop = container.scrollTop
+    const prevScrollTop = prevScrollTopRef.current
+    prevScrollTopRef.current = currentScrollTop
+
+    if (currentScrollTop < prevScrollTop) {
+      shouldAutoScrollRef.current = false
+      pinnedScrollTopRef.current = null
+      return
+    }
+
+    if (isAutoScrollingRef.current) return
+
+    shouldAutoScrollRef.current = isAtBottom(container)
+  }, [])
+
+  const hasScrollContent = allItems.length > 0
+  React.useEffect(() => {
+    const container = scrollContainerRef.current
+    if (!container) return
+
+    prevScrollTopRef.current = container.scrollTop
+    container.addEventListener('scroll', handleScroll, { passive: true })
+
+    return () => {
+      container.removeEventListener('scroll', handleScroll)
+    }
+  }, [handleScroll, hasScrollContent])
+
+  // ----- Scroll: initial scroll to bottom on mount / refresh -----
+
+  React.useLayoutEffect(() => {
+    if (!scrollToBottomOnMount) return
+    const container = scrollContainerRef.current
+    if (!container) return
+
+    if (refreshKey !== lastRefreshKeyRef.current) {
+      lastRefreshKeyRef.current = refreshKey
+      scrollInitializedRef.current = false
+    }
+
+    if (scrollInitializedRef.current) return
+    scrollInitializedRef.current = true
+
+    container.scrollTop = container.scrollHeight
+    shouldAutoScrollRef.current = true
+
+    const observer = new MutationObserver((mutations) => {
+      if (!shouldAutoScrollRef.current) return
+      if (pinnedScrollTopRef.current !== null) return
+
+      const hasAddedContent = mutations.some(
+        (m) => m.type === 'childList' && m.addedNodes.length > 0,
+      )
+
+      if (hasAddedContent) {
+        requestAnimationFrame(() => {
+          if (pinnedScrollTopRef.current !== null) return
+          isAutoScrollingRef.current = true
+          container.scrollTop = container.scrollHeight
+          requestAnimationFrame(() => {
+            isAutoScrollingRef.current = false
+          })
+        })
+      }
+    })
+
+    observer.observe(container, { childList: true, subtree: true })
+
+    return () => observer.disconnect()
+  }, [scrollToBottomOnMount, refreshKey])
+
+  // ----- Scroll: pin new user message at top, fill below -----
+
+  const pendingScrollToUserMsgRef = React.useRef<string | null>(null)
+  const isPinningRef = React.useRef(false)
+
+  React.useEffect(() => {
+    const hasNewUserMessages = userMessageEntries.length > prevUserMessageCountRef.current
+    prevUserMessageCountRef.current = userMessageEntries.length
+
+    if (!stickyUserMessage) return
+
+    if (hasNewUserMessages && userMessageEntries.length > 0) {
+      const container = scrollContainerRef.current
+      if (!container) return
+
+      pinnedScrollTopRef.current = 0
+      isPinningRef.current = true
+      const lastEntry = userMessageEntries[userMessageEntries.length - 1]
+      pendingScrollToUserMsgRef.current = `user-${lastEntry.key}`
+      setLastGroupState((prev) => ({ minHeight: container.clientHeight, seq: prev.seq + 1 }))
+    }
+  }, [stickyUserMessage, userMessageEntries])
+
+  React.useLayoutEffect(() => {
+    const targetKey = pendingScrollToUserMsgRef.current
+    if (!targetKey || lastGroupState.minHeight === 0) return
+    pendingScrollToUserMsgRef.current = null
+
+    const container = scrollContainerRef.current
+    if (!container) return
+
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const targetElement = container.querySelector(`[data-message-key="${targetKey}"]`)
+        isAutoScrollingRef.current = true
+        if (targetElement) {
+          const elementRect = (targetElement as HTMLElement).getBoundingClientRect()
+          const containerRect = container.getBoundingClientRect()
+          const elementTop = elementRect.top - containerRect.top + container.scrollTop
+          container.scrollTop = elementTop
+          pinnedScrollTopRef.current = elementTop
+        } else {
+          container.scrollTop = container.scrollHeight
+          pinnedScrollTopRef.current = null
+        }
+        isPinningRef.current = false
+        shouldAutoScrollRef.current = true
+        requestAnimationFrame(() => {
+          isAutoScrollingRef.current = false
+        })
+      })
+    })
+  }, [lastGroupState])
+
+  // ----- Scroll: auto-scroll during streaming -----
+
+  React.useEffect(() => {
+    if (!isStreaming) return
+    const container = scrollContainerRef.current
+    if (!container) return
+
+    let rafId: number
+
+    const loop = () => {
+      if (!shouldAutoScrollRef.current || isPinningRef.current) {
+        rafId = requestAnimationFrame(loop)
+        return
+      }
+
+      const pinnedTop = pinnedScrollTopRef.current
+
+      if (pinnedTop !== null) {
+        const viewportBottom = pinnedTop + container.clientHeight
+        const hasOverflowed = container.scrollHeight > viewportBottom + 10
+        if (hasOverflowed) {
+          pinnedScrollTopRef.current = null
+          setLastGroupState((prev) => ({ minHeight: 0, seq: prev.seq + 1 }))
+          isAutoScrollingRef.current = true
+          container.scrollTop = container.scrollHeight - container.clientHeight
+          requestAnimationFrame(() => {
+            isAutoScrollingRef.current = false
+          })
+        }
+      } else {
+        const target = container.scrollHeight - container.clientHeight
+        const current = container.scrollTop
+        const distance = target - current
+        if (distance > 0.5) {
+          isAutoScrollingRef.current = true
+          container.scrollTop = current + distance * 0.25
+          requestAnimationFrame(() => {
+            isAutoScrollingRef.current = false
+          })
+        }
+      }
+
+      rafId = requestAnimationFrame(loop)
+    }
+
+    rafId = requestAnimationFrame(loop)
+    return () => cancelAnimationFrame(rafId)
+  }, [isStreaming])
+
+  // ----- Editing state context -----
+
+  const [editingState, setEditingState] = React.useState<{ key: string | null; index: number | null }>({
+    key: null,
+    index: null,
+  })
+
+  const setEditingStateStable = React.useCallback(
+    (state: { key: string | null; index: number | null }) => {
+      setEditingState((prev) => {
+        if (prev.key === state.key && prev.index === state.index) {
+          return prev
+        }
+        return state
+      })
+    },
+    [],
+  )
+
+  const editingContextValue = React.useMemo<ChatMessageEditingState>(
+    () => ({
+      editingKey: editingState.key,
+      editingIndex: editingState.index,
+      setEditingState: setEditingStateStable,
+    }),
+    [editingState, setEditingStateStable],
+  )
+
+  React.useEffect(() => {
+    onEditingStateChange?.(editingState.key !== null)
+  }, [editingState.key, onEditingStateChange])
+
+  const undoBaselineContextValue = React.useMemo(
+    () => ({
+      baseline: undoBaseline,
+      setBaseline: setUndoBaseline,
+    }),
+    [undoBaseline],
+  )
+
+  // ----- AgentStreamingContext -----
+
+  const lastAgentRunKey = React.useMemo(() => {
+    if (userMessageEntries.length > 0) {
+      const lastUserTurnIndex = userMessageEntries[userMessageEntries.length - 1].turnIndex
+      const placeholderTurnIndex = sessionLifecycle?.activeTurnIndex ?? lastUserTurnIndex
+      const agentRunForLastTurn = agentRunEntries.find((run) => run.turnIndex === placeholderTurnIndex)
+      const hasAgentRunWithContent = agentRunForLastTurn && agentRunForLastTurn.items.length > 0
+      const shouldShowPlaceholder =
+        sessionLifecycle?.phase === 'preflighting' ||
+        sessionLifecycle?.phase === 'submitted' ||
+        isAwaitingAgentEvent ||
+        isCompacting ||
+        (isStreaming && !hasAgentRunWithContent)
+
+      if (shouldShowPlaceholder && !hasAgentRunWithContent) {
+        return 'agent-pending-agent-run'
+      }
+    }
+
+    if (agentRunEntries.length === 0) return null
+    const lastRun = agentRunEntries[agentRunEntries.length - 1]
+    return `agent-${lastRun.key}`
+  }, [agentRunEntries, userMessageEntries, isAwaitingAgentEvent, isCompacting, isStreaming, sessionLifecycle])
+
+  const planningStatusOverride = React.useMemo(
+    () => computePlanningStatusOverride(isCompacting, isStreaming, agentRunEntries),
+    [isStreaming, isCompacting, agentRunEntries],
+  )
+
+  const agentStreamingContextValue = React.useMemo<AgentStreamingContextValue>(
+    () => ({
+      isAwaitingAgentEvent,
+      isStreaming,
+      isCompacting,
+      lastAgentRunKey,
+      userMessageEntries,
+      agentRunEntries,
+      planningStatusOverride,
+    }),
+    [
+      isAwaitingAgentEvent,
+      isStreaming,
+      isCompacting,
+      lastAgentRunKey,
+      userMessageEntries,
+      agentRunEntries,
+      planningStatusOverride,
+    ],
+  )
+
+  const showEmptyState =
+    userMessageEntries.length === 0 && agentRunEntries.length === 0 && !suppressEmptyState
+  const shouldAnimateFirstUserMessageEntrance =
+    sessionLifecycle?.phase === 'preflighting' ||
+    sessionLifecycle?.phase === 'submitted' ||
+    sessionLifecycle?.phase === 'streaming' ||
+    isAwaitingAgentEvent ||
+    isStreaming
+  if (userMessageEntries.length === 0) {
+    firstUserMessageEntranceKeyRef.current = null
+  } else if (
+    visualStyle === 'inline-start' &&
+    shouldAnimateFirstUserMessageEntrance &&
+    prevUserMessageCountRef.current === 0 &&
+    userMessageEntries.length === 1 &&
+    firstUserMessageEntranceKeyRef.current === null
+  ) {
+    firstUserMessageEntranceKeyRef.current = userMessageEntries[0].key
+  }
+  const firstUserMessageEntranceKey = firstUserMessageEntranceKeyRef.current
+
+  return (
+    <ChatMessageEditingContext.Provider value={editingContextValue}>
+      <UserMessageEditingStateContext.Provider value={editingStateContextValue}>
+        <UndoBaselineContext.Provider value={undoBaselineContextValue}>
+          <AgentStreamingContext.Provider value={agentStreamingContextValue}>
+            <div className="relative flex h-full w-full flex-col overflow-x-hidden">
+              <div className="flex min-h-0 flex-1 flex-col">
+                {showEmptyState ? (
+                  <div
+                    className={clsx(
+                      'min-h-0 flex-1',
+                      visualStyle === 'inline-start'
+                        && 'mx-auto w-full max-w-3xl px-4 pb-[var(--chat-transcript-bottom-inset,6rem)]',
+                    )}
+                  >
+                    {renderEmptyState ? renderEmptyState() : <ChatEmptyState />}
+                  </div>
+                ) : (
+                  <div
+                    ref={scrollContainerRef}
+                    data-streaming-style-part="chat-scroll-container"
+                    className={clsx(
+                      'flex-1 overflow-y-auto overflow-x-hidden scrollbar-transparent',
+                      visualStyle === 'inline-start' && 'px-4 pt-0 pb-[var(--chat-transcript-bottom-inset,6rem)]',
+                    )}
+                    style={{
+                      overflowAnchor: 'none',
+                      scrollbarGutter: 'stable',
+                    }}
+                  >
+                    <div
+                      className={
+                        visualStyle === 'inline-start'
+                          ? 'mx-auto w-full max-w-3xl'
+                          : 'px-1 -mr-2 w-[calc(100%+8px)]'
+                      }
+                    >
+                      {turnGroups.map((group, index) => (
+                        <MemoizedTurnGroupContent
+                          key={`turn-${group.userEntry.key}`}
+                          group={group}
+                          index={index}
+                          editingIndex={editingState.index}
+                          undoBaseline={undoBaseline}
+                          minHeight={
+                            stickyUserMessage && index === turnGroups.length - 1
+                              ? lastGroupState.minHeight
+                              : undefined
+                          }
+                          visualStyle={visualStyle}
+                          scrollContainerRef={scrollContainerRef}
+                          stickyMask={stickyTranscriptMask}
+                          isLastGroup={index === turnGroups.length - 1}
+                          stickyUserMessage={stickyUserMessage}
+                          animateUserMessageEntrance={group.userEntry.key === firstUserMessageEntranceKey}
+                          onUndoFileChanges={onUndoFileChanges}
+                          onReviewFileChanges={onReviewFileChanges}
+                          fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled}
+                          suppressAgentRunCopyButton={suppressAgentRunCopyButton}
+                          onStickyMaskMetricsChange={handleStickyMaskMetricsChange}
+                          renderUserMessage={renderUserMessage}
+                          renderAgentItem={renderAgentItem}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+              {renderTextSelectionLayer ? renderTextSelectionLayer(scrollContainerRef) : null}
+            </div>
+          </AgentStreamingContext.Provider>
+        </UndoBaselineContext.Provider>
+      </UserMessageEditingStateContext.Provider>
+    </ChatMessageEditingContext.Provider>
+  )
+}

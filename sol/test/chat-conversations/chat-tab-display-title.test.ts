@@ -1,0 +1,269 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import {
+  CHAT_NOT_FOUND_CHROME_TITLE,
+  DEFAULT_CHAT_CHROME_TITLE,
+  getBrowserTabChromeTitle,
+  normalizeChatChromeTitle,
+} from '../../src/renderer/features/tabs/lib/browser-tab-title.ts'
+import {
+  deriveChatAddressBarDisplayMetadata,
+  deriveChatTabDisplayMetadata,
+} from '../../src/renderer/features/tabs/lib/chat-tab-display-title.ts'
+
+const EMPTY_STATE = {
+  conversationsByScopeId: {},
+  conversationHistoryByScopeId: {},
+}
+
+test('non-chat tabs do not receive chat display metadata', () => {
+  assert.equal(
+    deriveChatTabDisplayMetadata('https://example.com', EMPTY_STATE),
+    null,
+  )
+})
+
+test('chat URL without an id displays New Chat while routing canonicalizes it', () => {
+  assert.deepEqual(
+    deriveChatTabDisplayMetadata('browser-shell://chat/', EMPTY_STATE),
+    {
+      displayTitle: DEFAULT_CHAT_CHROME_TITLE,
+      displayTitleSource: 'chat',
+    },
+  )
+})
+
+test('chat tab title comes from open conversations first', () => {
+  assert.deepEqual(
+    deriveChatTabDisplayMetadata('browser-shell://chat/?id=chat-1', {
+      conversationsByScopeId: {
+        profile: [{ id: 'chat-1', label: 'Refactor PR Review' }],
+      },
+      conversationHistoryByScopeId: {
+        profile: [{ id: 'chat-1', label: 'Old title' }],
+      },
+    }),
+    {
+      displayTitle: 'Refactor PR Review',
+      displayTitleSource: 'chat',
+    },
+  )
+})
+
+test('chat tab title can come from history', () => {
+  assert.deepEqual(
+    deriveChatTabDisplayMetadata('browser-shell://chat/?id=chat-2', {
+      conversationsByScopeId: {},
+      conversationHistoryByScopeId: {
+        project: [{ id: 'chat-2', label: 'Login Flow Cleanup' }],
+      },
+    }),
+    {
+      displayTitle: 'Login Flow Cleanup',
+      displayTitleSource: 'chat',
+    },
+  )
+})
+
+test('chat tab metadata includes favicon response state for known conversations', () => {
+  assert.deepEqual(
+    deriveChatTabDisplayMetadata('browser-shell://chat/?id=chat-2', {
+      conversationsByScopeId: {},
+      conversationHistoryByScopeId: {
+        project: [{ id: 'chat-2', label: 'Login Flow Cleanup' }],
+      },
+      conversationFaviconStatusById: {
+        'chat-2': 'done',
+      },
+      faviconBadgeColor: '#7DAFEF',
+    }),
+    {
+      displayTitle: 'Login Flow Cleanup',
+      displayTitleSource: 'chat',
+      faviconBadgeColor: '#7DAFEF',
+      faviconStatus: 'done',
+    },
+  )
+})
+
+test('missing chat ids render a not-found title', () => {
+  assert.deepEqual(
+    deriveChatTabDisplayMetadata('browser-shell://chat/?id=missing', EMPTY_STATE),
+    {
+      displayTitle: CHAT_NOT_FOUND_CHROME_TITLE,
+      displayTitleSource: 'chat',
+    },
+  )
+})
+
+test('chat address bar display combines the chat title and project folder from scope', () => {
+  assert.deepEqual(
+    deriveChatAddressBarDisplayMetadata('browser-shell://chat/?id=chat-3', {
+      conversationsByScopeId: {
+        'scope:project:/Users/dev/inspector-monorepo': [
+          { id: 'chat-3', label: 'Address Bar Polish' },
+        ],
+      },
+      conversationHistoryByScopeId: {},
+    }),
+    {
+      displayTitle: 'Address Bar Polish',
+      displaySubtitle: 'inspector-monorepo',
+      projectPath: '/Users/dev/inspector-monorepo',
+    },
+  )
+})
+
+test('chat address bar display prefers active tab project label when available', () => {
+  assert.deepEqual(
+    deriveChatAddressBarDisplayMetadata(
+      'browser-shell://chat/?id=chat-4',
+      {
+        conversationsByScopeId: {
+          'no-project:profile-1:12': [
+            { id: 'chat-4', label: 'Checkout Flow' },
+          ],
+        },
+        conversationHistoryByScopeId: {},
+        tabExtrasById: {
+          12: {
+            activeConversationId: 'chat-4',
+            projectPath: '/Users/dev/work/checkout-app',
+            projectLabel: 'Checkout App',
+          },
+        },
+      },
+      12,
+    ),
+    {
+      displayTitle: 'Checkout Flow',
+      displaySubtitle: 'Checkout App',
+      projectPath: '/Users/dev/work/checkout-app',
+    },
+  )
+})
+
+test('chat address bar project path comes from project workspaces', () => {
+  assert.deepEqual(
+    deriveChatAddressBarDisplayMetadata('browser-shell://chat/?id=chat-workspace', {
+      conversationsByScopeId: {
+        'scope:project:/Users/dev/fallback': [
+          {
+            id: 'chat-workspace',
+            label: 'Workspace Terminal',
+            workspace: {
+              kind: 'project',
+              cwdPath: '/Users/dev/work/workspace-app',
+              projectId: 'workspace-project',
+            },
+          },
+        ],
+      },
+      conversationHistoryByScopeId: {},
+      projectsById: {
+        'workspace-project': {
+          id: 'workspace-project',
+          label: 'Workspace App',
+          rootPath: '/Users/dev/work/project-record',
+        },
+      },
+    }),
+    {
+      displayTitle: 'Workspace Terminal',
+      displaySubtitle: 'Workspace App',
+      projectPath: '/Users/dev/work/workspace-app',
+    },
+  )
+})
+
+test('chat address bar project path can come from project id metadata', () => {
+  assert.deepEqual(
+    deriveChatAddressBarDisplayMetadata('browser-shell://chat/?id=chat-project-id', {
+      conversationsByScopeId: {
+        profile: [
+          {
+            id: 'chat-project-id',
+            label: 'Project Metadata',
+            projectId: 'project-1',
+          },
+        ],
+      },
+      conversationHistoryByScopeId: {},
+      projectsById: {
+        'project-1': {
+          id: 'project-1',
+          label: 'Metadata Project',
+          rootPath: '/Users/dev/work/metadata-project',
+        },
+      },
+    }),
+    {
+      displayTitle: 'Project Metadata',
+      displaySubtitle: 'Metadata Project',
+      projectPath: '/Users/dev/work/metadata-project',
+    },
+  )
+})
+
+test('chat address bar project path stays null for scratch workspaces', () => {
+  assert.deepEqual(
+    deriveChatAddressBarDisplayMetadata('browser-shell://chat/?id=chat-scratch', {
+      conversationsByScopeId: {
+        'scope:project:/Users/dev/should-not-apply': [
+          {
+            id: 'chat-scratch',
+            label: 'Scratch Chat',
+            workspace: {
+              kind: 'scratch',
+              scratchId: 'scratch-1',
+              cwdPath: '/Users/dev/Documents/Inspector/scratch-1',
+            },
+          },
+        ],
+      },
+      conversationHistoryByScopeId: {},
+    }),
+    {
+      displayTitle: 'Scratch Chat',
+      displaySubtitle: null,
+      projectPath: null,
+    },
+  )
+})
+
+test('chat address bar display keeps missing chat ids as not found without a project suffix', () => {
+  assert.deepEqual(
+    deriveChatAddressBarDisplayMetadata(
+      'browser-shell://chat/?id=missing',
+      {
+        conversationsByScopeId: {},
+        conversationHistoryByScopeId: {},
+        tabExtrasById: {
+          8: {
+            activeConversationId: 'missing',
+            projectPath: '/Users/dev/work/checkout-app',
+          },
+        },
+      },
+      8,
+    ),
+    {
+      displayTitle: CHAT_NOT_FOUND_CHROME_TITLE,
+      displaySubtitle: null,
+      projectPath: null,
+    },
+  )
+})
+
+test('generic chat labels normalize to New Chat and display title wins over raw title', () => {
+  assert.equal(normalizeChatChromeTitle('New chat'), DEFAULT_CHAT_CHROME_TITLE)
+  assert.equal(
+    getBrowserTabChromeTitle({
+      displayTitle: DEFAULT_CHAT_CHROME_TITLE,
+      displayTitleSource: 'chat',
+      title: 'Chat',
+    }),
+    DEFAULT_CHAT_CHROME_TITLE,
+  )
+})

@@ -1,0 +1,554 @@
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react'
+
+import {
+  WEBSITE_KEYBINDING_EVENT,
+  type WebsiteKeybindingEventDetail,
+} from '@renderer/lib/shortcuts/keybindings-state'
+import { resolveSolWebUiBranding } from '@renderer/shared/browser-branding'
+import {
+  recordBenchmarkDuration,
+  recordBenchmarkEvent,
+} from '@renderer/features/tabs/lib/benchmark-diagnostics'
+
+export type WebContentsLike = ElectronWebContents
+export type BoundContentViewElement = ContentViewElement
+
+type ContentViewBindDiagnostics = {
+  lastBindResult?: {
+    retainedFramePreviewAvailable?: boolean
+    retainedFramePreviewShown?: boolean
+    holderShouldShow?: boolean
+    holderWasDiscarded?: boolean
+    holderWasAlreadyContentVisible?: boolean
+    elementVisible?: boolean
+    viewportRectAvailable?: boolean
+    holderRecentTabWarm?: boolean
+    holderRecentTabWarmAgeMs?: number
+    holderRecentTabWarmStartCount?: number
+    holderRecentTabWarmCancelCount?: number
+    holderRecentTabWarmFinishCount?: number
+    holderRecentTabWarmBlockedCount?: number
+    holderRecentTabWarmEvictedCount?: number
+    holderRecentTabWarmPolicyLimit?: number
+    holderRecentTabWarmActiveCount?: number
+    holderRecentTabWarmHoldDurationMs?: number
+    nativeViewportRectSyncCountSinceLastBind?: number
+    nativeDuplicateViewportRectSyncCountSinceLastBind?: number
+    nativeEmptyViewportRectSyncCountSinceLastBind?: number
+    nativeViewportVisibilitySyncCountSinceLastBind?: number
+    nativeDuplicateViewportVisibilitySyncCountSinceLastBind?: number
+    nativeViewportRectWidth?: number
+    nativeViewportRectHeight?: number
+    nativeViewportRectEmpty?: boolean
+    nativeVisualPropertiesSyncRequested?: boolean
+    nativeViewportRectAgeMs?: number
+    nativeViewportRectChangeAgeMs?: number
+    nativeBindMs?: number
+    nativeAttachViewMs?: number
+    nativeShowHolderMs?: number
+    nativeRetainedPreviewMs?: number
+    nativeSurfaceIdLookupMs?: number
+    nativeVisualPropertiesSyncMs?: number
+    bindRoundTripMs?: number
+    frameSinkIdValid?: boolean
+    localSurfaceIdValid?: boolean
+  } | null
+}
+
+type DiagnosticContentViewElement = BoundContentViewElement & {
+  getGuestDiagnostics?: () => ContentViewBindDiagnostics | null
+}
+
+type ContentViewBindDiagnosticsEvent = Event & {
+  webContentsId?: number
+  bindResult?: ContentViewBindDiagnostics['lastBindResult']
+  detail?: {
+    webContentsId?: number
+    bindResult?: ContentViewBindDiagnostics['lastBindResult']
+  }
+}
+
+export interface ContentViewRetainedPreviewHiddenDetail {
+  webContentsId: number
+  elapsedMs: number | null
+  freshFrame: boolean
+  freshFrameSource: string | null
+  bindToFreshFrameMs: number | null
+  bindToFreshFrameActivationMs: number | null
+  freshFrameObserverLagMs: number | null
+  holderBoundToFreshFrameMs: number | null
+  metadataAfterActivationCountSinceBound: number | null
+  localSurfaceIdChangeCountSinceBound: number | null
+}
+
+const SOL_CONTENTVIEW_BRANDING = resolveSolWebUiBranding()
+
+type NativeContentViewProps = Omit<
+  React.JSX.IntrinsicElements['contentview'],
+  'ref' | 'webContents' | 'inputMode'
+>
+
+export interface ContentViewportHandle {
+  readonly element: BoundContentViewElement | null
+  focus: () => boolean
+  isBoundTo: (webContentsId: number) => boolean
+}
+
+export interface ContentViewportProps extends NativeContentViewProps {
+  webContents: WebContentsLike
+  allowchromehistory?: string
+  allowchromesettings?: string
+  allowchromewebui?: string
+  browserLogo?: string
+  browserName?: string
+  inputMode?: React.JSX.IntrinsicElements['contentview']['inputMode']
+  useragent?: string
+  onBound?: (element: BoundContentViewElement, webContents: WebContentsLike) => void
+  onBindError?: (error: unknown) => void
+  onGuestFocus?: (element: BoundContentViewElement, webContents: WebContentsLike) => void
+  onNativeRetainedPreviewHidden?: (
+    detail: ContentViewRetainedPreviewHiddenDetail,
+    element: BoundContentViewElement,
+    webContents: WebContentsLike,
+  ) => void
+}
+
+export function findBoundContentViewport(
+  container: ParentNode | null,
+  webContentsId: number,
+): BoundContentViewElement | null {
+  if (!container) return null
+  const views = Array.from(container.querySelectorAll('contentview')) as BoundContentViewElement[]
+  return views.find((view) => view.webContents?.id === webContentsId) ?? null
+}
+
+export function focusBoundContentViewport(
+  container: ParentNode | null,
+  webContentsId: number,
+): boolean {
+  const view = findBoundContentViewport(container, webContentsId)
+  if (!view || typeof view.focusGuest !== 'function') return false
+  return view.focusGuest()
+}
+
+type ContentViewNativeAttributes = NativeContentViewProps & {
+  browserlogo?: string
+  browsername?: string
+}
+
+const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
+  function ContentViewport(
+    {
+      webContents,
+      onBound,
+      onBindError,
+      onGuestFocus,
+      onNativeRetainedPreviewHidden,
+      browserLogo = SOL_CONTENTVIEW_BRANDING.browserLogo,
+      browserName = SOL_CONTENTVIEW_BRANDING.browserName,
+      inputMode,
+      style,
+      ...rest
+    },
+    forwardedRef,
+  ) {
+    const elementRef = useRef<BoundContentViewElement | null>(null)
+    const onBoundRef = useRef(onBound)
+    const onBindErrorRef = useRef(onBindError)
+    const onGuestFocusRef = useRef(onGuestFocus)
+    const onNativeRetainedPreviewHiddenRef = useRef(onNativeRetainedPreviewHidden)
+    const [element, setElement] = useState<BoundContentViewElement | null>(null)
+
+    onBoundRef.current = onBound
+    onBindErrorRef.current = onBindError
+    onGuestFocusRef.current = onGuestFocus
+    onNativeRetainedPreviewHiddenRef.current = onNativeRetainedPreviewHidden
+
+    const setElementRef = useCallback((value: ContentViewElement | null) => {
+      if (elementRef.current === value) return
+      elementRef.current = value as BoundContentViewElement | null
+      setElement(elementRef.current)
+    }, [])
+
+    useImperativeHandle(forwardedRef, () => ({
+      get element() {
+        return elementRef.current
+      },
+      focus: () => {
+        const view = elementRef.current
+        if (!view || typeof view.focusGuest !== 'function') return false
+        return view.focusGuest()
+      },
+      isBoundTo: (webContentsId: number) =>
+        elementRef.current?.getBoundWebContentsId?.() === webContentsId ||
+        elementRef.current?.webContents?.id === webContentsId,
+    }), [])
+
+    useEffect(() => {
+      if (!element || webContents.isDestroyed) return
+
+      let cancelled = false
+      let bindAttempted = false
+      let unbound = false
+      const unbind = (view: BoundContentViewElement) => {
+        if (unbound) return
+        unbound = true
+        try {
+          const startedAtMs = window.performance.now()
+          const result = view.unbindWebContents()
+          recordBenchmarkDuration('contentViewport.unbindWebContents', startedAtMs, {
+            webContentsId: webContents.id,
+          })
+          if (result && typeof result.then === 'function') {
+            void result.catch((error) => {
+              onBindErrorRef.current?.(error)
+            })
+          }
+        } catch (error) {
+          onBindErrorRef.current?.(error)
+        }
+      }
+      const recordBindDiagnostics = (view: BoundContentViewElement) => {
+        const diagnostics = (view as DiagnosticContentViewElement).getGuestDiagnostics?.()
+        const bindResult = diagnostics?.lastBindResult
+        if (!bindResult) return
+        recordBenchmarkEvent('contentViewport.bind.nativeDiagnostics', {
+          webContentsId: webContents.id,
+          retainedFramePreviewAvailable: Boolean(bindResult.retainedFramePreviewAvailable),
+          retainedFramePreviewShown: Boolean(bindResult.retainedFramePreviewShown),
+          holderShouldShow: Boolean(bindResult.holderShouldShow),
+          holderWasDiscarded: Boolean(bindResult.holderWasDiscarded),
+          holderWasAlreadyContentVisible: Boolean(
+            bindResult.holderWasAlreadyContentVisible,
+          ),
+          elementVisible: Boolean(bindResult.elementVisible),
+          viewportRectAvailable: Boolean(bindResult.viewportRectAvailable),
+          holderRecentTabWarm: Boolean(bindResult.holderRecentTabWarm),
+          holderRecentTabWarmAgeMs: bindResult.holderRecentTabWarmAgeMs,
+          holderRecentTabWarmStartCount: bindResult.holderRecentTabWarmStartCount,
+          holderRecentTabWarmCancelCount: bindResult.holderRecentTabWarmCancelCount,
+          holderRecentTabWarmFinishCount: bindResult.holderRecentTabWarmFinishCount,
+          holderRecentTabWarmBlockedCount: bindResult.holderRecentTabWarmBlockedCount,
+          holderRecentTabWarmEvictedCount: bindResult.holderRecentTabWarmEvictedCount,
+          holderRecentTabWarmPolicyLimit: bindResult.holderRecentTabWarmPolicyLimit,
+          holderRecentTabWarmActiveCount: bindResult.holderRecentTabWarmActiveCount,
+          holderRecentTabWarmHoldDurationMs: bindResult.holderRecentTabWarmHoldDurationMs,
+          nativeViewportRectSyncCountSinceLastBind:
+            bindResult.nativeViewportRectSyncCountSinceLastBind,
+          nativeDuplicateViewportRectSyncCountSinceLastBind:
+            bindResult.nativeDuplicateViewportRectSyncCountSinceLastBind,
+          nativeEmptyViewportRectSyncCountSinceLastBind:
+            bindResult.nativeEmptyViewportRectSyncCountSinceLastBind,
+          nativeViewportVisibilitySyncCountSinceLastBind:
+            bindResult.nativeViewportVisibilitySyncCountSinceLastBind,
+          nativeDuplicateViewportVisibilitySyncCountSinceLastBind:
+            bindResult.nativeDuplicateViewportVisibilitySyncCountSinceLastBind,
+          nativeViewportRectWidth: bindResult.nativeViewportRectWidth,
+          nativeViewportRectHeight: bindResult.nativeViewportRectHeight,
+          nativeViewportRectEmpty: Boolean(bindResult.nativeViewportRectEmpty),
+          nativeVisualPropertiesSyncRequested: Boolean(
+            bindResult.nativeVisualPropertiesSyncRequested,
+          ),
+          nativeViewportRectAgeMs: bindResult.nativeViewportRectAgeMs,
+          nativeViewportRectChangeAgeMs: bindResult.nativeViewportRectChangeAgeMs,
+          nativeBindMs: bindResult.nativeBindMs,
+          nativeAttachViewMs: bindResult.nativeAttachViewMs,
+          nativeShowHolderMs: bindResult.nativeShowHolderMs,
+          nativeRetainedPreviewMs: bindResult.nativeRetainedPreviewMs,
+          nativeSurfaceIdLookupMs: bindResult.nativeSurfaceIdLookupMs,
+          nativeVisualPropertiesSyncMs: bindResult.nativeVisualPropertiesSyncMs,
+          bindRoundTripMs: bindResult.bindRoundTripMs,
+          frameSinkIdValid: Boolean(bindResult.frameSinkIdValid),
+          localSurfaceIdValid: Boolean(bindResult.localSurfaceIdValid),
+        })
+      }
+      const bind = () => {
+        if (cancelled || !elementRef.current || webContents.isDestroyed) return
+        try {
+          const view = elementRef.current
+          bindAttempted = true
+          recordBenchmarkEvent('contentViewport.bind.start', { webContentsId: webContents.id })
+          const startedAtMs = window.performance.now()
+          const result = view.bindWebContents(webContents)
+          recordBenchmarkDuration('contentViewport.bindWebContents', startedAtMs, {
+            webContentsId: webContents.id,
+          })
+          if (cancelled || webContents.isDestroyed) {
+            unbind(view)
+            return
+          }
+          onBoundRef.current?.(view, webContents)
+          if (result && typeof result.then === 'function') {
+            void result.then(
+              () => {
+                recordBenchmarkEvent('contentViewport.bindWebContents.diagnosticAck', {
+                  webContentsId: webContents.id,
+                  elapsedMs: window.performance.now() - startedAtMs,
+                })
+                recordBindDiagnostics(view)
+              },
+              (error) => {
+                if (!cancelled) onBindErrorRef.current?.(error)
+              },
+            )
+          } else {
+            recordBindDiagnostics(view)
+          }
+        } catch (error) {
+          onBindErrorRef.current?.(error)
+        }
+      }
+
+      bind()
+
+      return () => {
+        cancelled = true
+        const view = element
+        const boundWebContentsId = view.getBoundWebContentsId?.() ?? view.webContents?.id
+        if (bindAttempted || boundWebContentsId === webContents.id) {
+          unbind(view)
+        }
+      }
+    }, [element, webContents])
+
+    useEffect(() => {
+      if (!element || webContents.isDestroyed) return
+      const handleRetainedPreviewHidden = (event: Event) => {
+        const ev = event as CustomEvent<{
+          webContentsId?: number
+          elapsedMs?: number
+          freshFrame?: boolean
+          freshFrameSource?: string
+          bindToFreshFrameMs?: number
+          bindToFreshFrameActivationMs?: number
+          freshFrameObserverLagMs?: number
+          holderBoundToFreshFrameMs?: number
+          metadataAfterActivationCountSinceBound?: number
+          localSurfaceIdChangeCountSinceBound?: number
+        }> & {
+          webContentsId?: number
+          elapsedMs?: number
+          freshFrame?: boolean
+          freshFrameSource?: string
+          bindToFreshFrameMs?: number
+          bindToFreshFrameActivationMs?: number
+          freshFrameObserverLagMs?: number
+          holderBoundToFreshFrameMs?: number
+          metadataAfterActivationCountSinceBound?: number
+          localSurfaceIdChangeCountSinceBound?: number
+        }
+        const eventWebContentsId = Number(ev.webContentsId ?? ev.detail?.webContentsId)
+        if (Number.isFinite(eventWebContentsId) && eventWebContentsId !== webContents.id) return
+        const elapsedMs = Number(ev.elapsedMs ?? ev.detail?.elapsedMs)
+        const bindToFreshFrameMs = Number(ev.bindToFreshFrameMs ?? ev.detail?.bindToFreshFrameMs)
+        const bindToFreshFrameActivationMs = Number(
+          ev.bindToFreshFrameActivationMs ?? ev.detail?.bindToFreshFrameActivationMs,
+        )
+        const freshFrameObserverLagMs = Number(
+          ev.freshFrameObserverLagMs ?? ev.detail?.freshFrameObserverLagMs,
+        )
+        const holderBoundToFreshFrameMs = Number(
+          ev.holderBoundToFreshFrameMs ?? ev.detail?.holderBoundToFreshFrameMs,
+        )
+        const metadataAfterActivationCountSinceBound = Number(
+          ev.metadataAfterActivationCountSinceBound
+            ?? ev.detail?.metadataAfterActivationCountSinceBound,
+        )
+        const localSurfaceIdChangeCountSinceBound = Number(
+          ev.localSurfaceIdChangeCountSinceBound
+            ?? ev.detail?.localSurfaceIdChangeCountSinceBound,
+        )
+        const freshFrameSource = ev.freshFrameSource ?? ev.detail?.freshFrameSource
+        const detail: ContentViewRetainedPreviewHiddenDetail = {
+          webContentsId: webContents.id,
+          elapsedMs: Number.isFinite(elapsedMs) ? elapsedMs : null,
+          freshFrame: Boolean(ev.freshFrame ?? ev.detail?.freshFrame),
+          freshFrameSource: typeof freshFrameSource === 'string' && freshFrameSource
+            ? freshFrameSource
+            : null,
+          bindToFreshFrameMs: Number.isFinite(bindToFreshFrameMs) ? bindToFreshFrameMs : null,
+          bindToFreshFrameActivationMs: Number.isFinite(bindToFreshFrameActivationMs)
+            ? bindToFreshFrameActivationMs
+            : null,
+          freshFrameObserverLagMs: Number.isFinite(freshFrameObserverLagMs)
+            ? freshFrameObserverLagMs
+            : null,
+          holderBoundToFreshFrameMs: Number.isFinite(holderBoundToFreshFrameMs)
+            ? holderBoundToFreshFrameMs
+            : null,
+          metadataAfterActivationCountSinceBound: Number.isFinite(
+            metadataAfterActivationCountSinceBound,
+          )
+            ? metadataAfterActivationCountSinceBound
+            : null,
+          localSurfaceIdChangeCountSinceBound: Number.isFinite(
+            localSurfaceIdChangeCountSinceBound,
+          )
+            ? localSurfaceIdChangeCountSinceBound
+            : null,
+        }
+        recordBenchmarkEvent('contentViewport.nativeRetainedPreview.hidden', {
+          webContentsId: detail.webContentsId,
+          elapsedMs: detail.elapsedMs,
+          freshFrame: detail.freshFrame,
+          freshFrameSource: detail.freshFrameSource,
+          bindToFreshFrameMs: detail.bindToFreshFrameMs,
+          bindToFreshFrameActivationMs: detail.bindToFreshFrameActivationMs,
+          freshFrameObserverLagMs: detail.freshFrameObserverLagMs,
+          holderBoundToFreshFrameMs: detail.holderBoundToFreshFrameMs,
+          metadataAfterActivationCountSinceBound:
+            detail.metadataAfterActivationCountSinceBound,
+          localSurfaceIdChangeCountSinceBound: detail.localSurfaceIdChangeCountSinceBound,
+        })
+        onNativeRetainedPreviewHiddenRef.current?.(detail, element, webContents)
+      }
+      const handleBindDiagnostics = (event: Event) => {
+        const ev = event as ContentViewBindDiagnosticsEvent
+        const eventWebContentsId = Number(ev.webContentsId ?? ev.detail?.webContentsId)
+        if (Number.isFinite(eventWebContentsId) && eventWebContentsId !== webContents.id) return
+        const bindResult = ev.bindResult ?? ev.detail?.bindResult ?? null
+        if (!bindResult) return
+        recordBenchmarkEvent('contentViewport.bind.nativeDiagnostics', {
+          webContentsId: webContents.id,
+          retainedFramePreviewAvailable: Boolean(bindResult.retainedFramePreviewAvailable),
+          retainedFramePreviewShown: Boolean(bindResult.retainedFramePreviewShown),
+          holderShouldShow: Boolean(bindResult.holderShouldShow),
+          holderWasDiscarded: Boolean(bindResult.holderWasDiscarded),
+          holderWasAlreadyContentVisible: Boolean(
+            bindResult.holderWasAlreadyContentVisible,
+          ),
+          elementVisible: Boolean(bindResult.elementVisible),
+          viewportRectAvailable: Boolean(bindResult.viewportRectAvailable),
+          holderRecentTabWarm: Boolean(bindResult.holderRecentTabWarm),
+          holderRecentTabWarmAgeMs: bindResult.holderRecentTabWarmAgeMs,
+          holderRecentTabWarmStartCount: bindResult.holderRecentTabWarmStartCount,
+          holderRecentTabWarmCancelCount: bindResult.holderRecentTabWarmCancelCount,
+          holderRecentTabWarmFinishCount: bindResult.holderRecentTabWarmFinishCount,
+          holderRecentTabWarmBlockedCount: bindResult.holderRecentTabWarmBlockedCount,
+          holderRecentTabWarmEvictedCount: bindResult.holderRecentTabWarmEvictedCount,
+          holderRecentTabWarmPolicyLimit: bindResult.holderRecentTabWarmPolicyLimit,
+          holderRecentTabWarmActiveCount: bindResult.holderRecentTabWarmActiveCount,
+          holderRecentTabWarmHoldDurationMs: bindResult.holderRecentTabWarmHoldDurationMs,
+          nativeViewportRectSyncCountSinceLastBind:
+            bindResult.nativeViewportRectSyncCountSinceLastBind,
+          nativeDuplicateViewportRectSyncCountSinceLastBind:
+            bindResult.nativeDuplicateViewportRectSyncCountSinceLastBind,
+          nativeEmptyViewportRectSyncCountSinceLastBind:
+            bindResult.nativeEmptyViewportRectSyncCountSinceLastBind,
+          nativeViewportVisibilitySyncCountSinceLastBind:
+            bindResult.nativeViewportVisibilitySyncCountSinceLastBind,
+          nativeDuplicateViewportVisibilitySyncCountSinceLastBind:
+            bindResult.nativeDuplicateViewportVisibilitySyncCountSinceLastBind,
+          nativeViewportRectWidth: bindResult.nativeViewportRectWidth,
+          nativeViewportRectHeight: bindResult.nativeViewportRectHeight,
+          nativeViewportRectEmpty: Boolean(bindResult.nativeViewportRectEmpty),
+          nativeVisualPropertiesSyncRequested: Boolean(
+            bindResult.nativeVisualPropertiesSyncRequested,
+          ),
+          nativeViewportRectAgeMs: bindResult.nativeViewportRectAgeMs,
+          nativeViewportRectChangeAgeMs: bindResult.nativeViewportRectChangeAgeMs,
+          nativeBindMs: bindResult.nativeBindMs,
+          nativeAttachViewMs: bindResult.nativeAttachViewMs,
+          nativeShowHolderMs: bindResult.nativeShowHolderMs,
+          nativeRetainedPreviewMs: bindResult.nativeRetainedPreviewMs,
+          nativeSurfaceIdLookupMs: bindResult.nativeSurfaceIdLookupMs,
+          nativeVisualPropertiesSyncMs: bindResult.nativeVisualPropertiesSyncMs,
+          bindRoundTripMs: bindResult.bindRoundTripMs,
+          frameSinkIdValid: Boolean(bindResult.frameSinkIdValid),
+          localSurfaceIdValid: Boolean(bindResult.localSurfaceIdValid),
+        })
+      }
+      element.addEventListener('retained-frame-preview-hidden', handleRetainedPreviewHidden)
+      element.addEventListener('webcontents-binddiagnostics', handleBindDiagnostics)
+      return () => {
+        element.removeEventListener('retained-frame-preview-hidden', handleRetainedPreviewHidden)
+        element.removeEventListener('webcontents-binddiagnostics', handleBindDiagnostics)
+      }
+    }, [element, webContents])
+
+    useEffect(() => {
+      if (!element || webContents.isDestroyed) return
+      const handleGuestFocus = (event: Event) => {
+        // The native `guest-focus` event surfaces the originating
+        // contents id either as a direct property on the event (older
+        // builds) or as `detail.webContentsId` on a CustomEvent (newer
+        // builds). Tolerate both shapes during the migration.
+        const ev = event as CustomEvent<{ webContentsId?: number }> & {
+          webContentsId?: number
+        }
+        const eventWebContentsId = Number(ev.webContentsId ?? ev.detail?.webContentsId)
+        if (Number.isFinite(eventWebContentsId) && eventWebContentsId !== webContents.id) return
+        onGuestFocusRef.current?.(element, webContents)
+      }
+      element.addEventListener('guest-focus', handleGuestFocus)
+      return () => {
+        element.removeEventListener('guest-focus', handleGuestFocus)
+      }
+    }, [element, webContents])
+
+    useEffect(() => {
+      if (!element || webContents.isDestroyed) return
+      const handleIpcMessage = (event: Event) => {
+        const ipcEvent = event as Event & {
+          channel?: string
+          args?: unknown
+          detail?: { channel?: string; args?: unknown }
+        }
+        const channel = ipcEvent.channel ?? ipcEvent.detail?.channel
+        if (channel !== 'browser-shell:keybinding-event') return
+        const rawPayload = ipcEvent.args ?? ipcEvent.detail?.args
+        const payload = (Array.isArray(rawPayload) ? rawPayload[0] : rawPayload) as
+          | WebsiteKeybindingEventDetail
+          | undefined
+        if (!payload?.accelerator) return
+        window.dispatchEvent(
+          new CustomEvent<WebsiteKeybindingEventDetail>(WEBSITE_KEYBINDING_EVENT, {
+            detail: {
+              accelerator: payload.accelerator,
+              defaultPrevented: Boolean(payload.defaultPrevented),
+            },
+          }),
+        )
+      }
+      element.addEventListener('ipc-message', handleIpcMessage)
+      return () => {
+        element.removeEventListener('ipc-message', handleIpcMessage)
+      }
+    }, [element, webContents])
+
+    const contentViewStyle =
+      typeof style === 'object' && style !== null ? style : undefined
+    const contentViewAttributes = {
+      ...rest,
+      browserlogo: browserLogo,
+      browsername: browserName,
+    } as ContentViewNativeAttributes
+
+    return (
+      <contentview
+        ref={setElementRef}
+        webcontents-only=""
+        inputMode={inputMode}
+        {...contentViewAttributes}
+        style={{
+          position: 'relative',
+          left: 0,
+          top: 0,
+          width: '100%',
+          height: '100%',
+          display: 'block',
+          ...contentViewStyle,
+        }}
+      />
+    )
+  },
+)
+
+export default ContentViewport

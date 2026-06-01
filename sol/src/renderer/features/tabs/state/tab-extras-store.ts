@@ -1,0 +1,116 @@
+import { createExternalStore } from '../../../shared/state/create-external-store.ts'
+
+export type BrowserShellTabExtras = {
+  activeConversationId?: string
+  profileId?: string
+  projectPath?: string
+  projectLabel?: string
+  browsingSessionId?: string
+  persistenceRootPath?: string
+  git?: {
+    worktreePath?: string
+    branch?: string
+  }
+}
+
+export type BrowserShellTabExtrasState = Record<number, BrowserShellTabExtras>
+
+const STORAGE_KEY = 'browser-shell.tab-extras.v1'
+
+function canUseStorage(): boolean {
+  return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined'
+}
+
+function readPersistedState(): BrowserShellTabExtrasState {
+  if (!canUseStorage()) return {}
+
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Record<string, BrowserShellTabExtras>
+    return Object.fromEntries(
+      Object.entries(parsed)
+        .map(([key, value]) => {
+          const { activeConversationId: _sessionOnlyActiveConversationId, ...rest } = value
+          return [Number(key), rest]
+        })
+        .filter(([key, value]) => Number.isFinite(key) && typeof value === 'object' && value !== null),
+    )
+  } catch {
+    return {}
+  }
+}
+
+function persistState(state: BrowserShellTabExtrasState): void {
+  if (!canUseStorage()) return
+
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+  } catch {
+    // Persistence is best-effort.
+  }
+}
+
+const base = createExternalStore<BrowserShellTabExtrasState>({
+  initial: readPersistedState,
+  persist: persistState,
+})
+
+function shallowExtrasEqual(
+  left: BrowserShellTabExtras | undefined,
+  right: BrowserShellTabExtras | undefined,
+): boolean {
+  if (left === right) return true
+  if (!left || !right) return false
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)])
+  for (const key of keys) {
+    const typedKey = key as keyof BrowserShellTabExtras
+    if (!Object.is(left[typedKey], right[typedKey])) return false
+  }
+  return true
+}
+
+export const browserShellTabExtrasStore = {
+  getSnapshot: base.getSnapshot,
+  subscribe: base.subscribe,
+
+  getExtras(tabId: number): BrowserShellTabExtras | undefined {
+    return base.getSnapshot()[tabId]
+  },
+
+  updateExtras(tabId: number, patch: Partial<BrowserShellTabExtras>): BrowserShellTabExtras {
+    let next: BrowserShellTabExtras = {}
+    base.setState((prev) => {
+      next = { ...prev[tabId], ...patch }
+      if (shallowExtrasEqual(prev[tabId], next)) return prev
+      return { ...prev, [tabId]: next }
+    })
+    return next
+  },
+
+  removeExtras(tabId: number): void {
+    base.setState((prev) => {
+      if (!(tabId in prev)) return prev
+      const { [tabId]: _removed, ...rest } = prev
+      return rest
+    })
+  },
+
+  transferExtras(
+    sourceTabId: number,
+    targetTabId: number,
+    patch: Partial<BrowserShellTabExtras> = {},
+  ): BrowserShellTabExtras {
+    let next: BrowserShellTabExtras = {}
+    base.setState((prev) => {
+      const { [sourceTabId]: sourceExtras, ...rest } = prev
+      next = { ...sourceExtras, ...patch }
+      return { ...rest, [targetTabId]: next }
+    })
+    return next
+  },
+
+  clear(): void {
+    base.setState((prev) => (Object.keys(prev).length === 0 ? prev : {}))
+  },
+}

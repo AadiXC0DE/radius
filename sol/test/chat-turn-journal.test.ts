@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+
+import type { CanonicalSolAgentEvent, SolAgentEventKind } from '@inspector/chat-core'
+import {
+  openChatTurnJournal,
+  type ChatTurnJournal,
+} from '../src/main/lib/chat/chat-turn-journal.ts'
+
+function event(seq: number, kind: SolAgentEventKind, payload: Record<string, unknown> = {}): CanonicalSolAgentEvent {
+  return {
+    protocol: 'sol.agent.event' as const,
+    version: 1 as const,
+    eventId: `turn-1:${seq}`,
+    conversationId: 'conversation-1',
+    turnId: 'turn-1',
+    seq,
+    createdAt: seq,
+    kind,
+    source: 'pi' as const,
+    runId: 'run-1',
+    payload,
+  }
+}
+
+async function withJournal(run: (journal: ChatTurnJournal) => void | Promise<void>): Promise<void> {
+  const dir = await mkdtemp(join(tmpdir(), 'sol-chat-journal-'))
+  try {
+    await run(openChatTurnJournal({ dbPath: join(dir, 'agent-chat.sqlite') }))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+test('chat turn journal appends, dedupes, and replays after seq', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai-codex/gpt-5.5',
+      createdAt: 1,
+    })
+
+    const first = event(1, 'turn.started')
+    const second = event(2, 'message.delta', { text: 'hi' })
+
+    journal.appendEvents([first, second, second])
+    assert.deepEqual(journal.getEventsAfter('turn-1', 0).map((event) => event.seq), [1, 2])
+    assert.deepEqual(journal.getEventsAfter('turn-1', 1).map((event) => event.seq), [2])
+  })
+})
+
+test('chat turn journal exposes terminal end payloads', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai-codex/gpt-5.5',
+      createdAt: 1,
+    })
+
+    assert.equal(journal.getEndPayload('turn-1'), undefined)
+    journal.completeTurn('turn-1', 'failed', 'boom')
+    assert.deepEqual(journal.getEndPayload('turn-1'), {
+      ok: false,
+      reason: 'error',
+      message: 'boom',
+    })
+  })
+})
+
+test('chat turn journal hydrates conversation turns with canonical events', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai-codex/gpt-5.5',
+      createdAt: 1,
+    })
+    journal.createTurn({
+      id: 'turn-2',
+      conversationId: 'conversation-1',
+      requestId: 'request-2',
+      status: 'running',
+      model: 'openai-codex/gpt-5.5',
+      createdAt: 2,
+    })
+
+    journal.appendEvents([
+      event(1, 'turn.started'),
+      {
+        ...event(1, 'turn.started'),
+        eventId: 'turn-2:1',
+        turnId: 'turn-2',
+        runId: 'run-2',
+        createdAt: 2,
+      },
+    ])
+    journal.completeTurn('turn-2', 'completed')
+
+    const turns = journal.getConversationTurns('conversation-1')
+    assert.deepEqual(turns.map((turn) => turn.id), ['turn-1', 'turn-2'])
+    assert.deepEqual(turns.map((turn) => turn.events.map((turnEvent) => turnEvent.turnId)), [
+      ['turn-1'],
+      ['turn-2'],
+    ])
+    assert.deepEqual(turns[1].end, {
+      ok: true,
+      reason: 'completed',
+      message: undefined,
+    })
+  })
+})

@@ -1,0 +1,146 @@
+export function getFileName(filePath?: string): string {
+  if (!filePath) return ''
+  const lastSlash = filePath.lastIndexOf('/')
+  return lastSlash === -1 ? filePath : filePath.substring(lastSlash + 1)
+}
+
+export function getDirectoryName(path: string): string {
+  const parts = path.split('/').filter(Boolean)
+  return parts.length > 0 ? parts[parts.length - 1] : path || '.'
+}
+
+export function getDirectoryPath(filePath: string): string | null {
+  const lastSlash = filePath.lastIndexOf('/')
+  if (lastSlash === -1) return null
+  return filePath.substring(0, lastSlash)
+}
+
+export function getDomain(url: string): string {
+  try {
+    return new URL(url).hostname
+  } catch {
+    return url
+  }
+}
+
+/**
+ * "Is this edit creating a brand new file?" — same rule used everywhere
+ * we render an Edit/Write tool result: prefer the inferred answer (no
+ * before-content + non-empty after-content), and fall back to whatever
+ * the tool itself reported via `success.newFile` when we can't infer.
+ */
+export function deriveIsNewFile(
+  beforeContent: string | undefined,
+  afterContent: string | undefined,
+  explicitNewFile?: unknown,
+): boolean {
+  if (!beforeContent && afterContent) return true
+  return Boolean(explicitNewFile)
+}
+
+/**
+ * Multi-file edits arrive as `success.files = [{ path, ... }, ...]`.
+ * Return the array (filtered to plain objects) or an empty array; an
+ * empty result is the renderer's signal to fall back to the single-file
+ * branch.
+ */
+export function extractFileResults(success: unknown): Record<string, unknown>[] {
+  if (!success || typeof success !== 'object') return []
+  const candidate = (success as { files?: unknown }).files
+  if (!Array.isArray(candidate)) return []
+  return candidate.filter(
+    (file): file is Record<string, unknown> => Boolean(file) && typeof file === 'object',
+  )
+}
+
+/**
+ * Per-file view-model derived from a single entry in `success.files`.
+ * Centralizes the (slightly tedious) shape-and-fallback unwrapping the
+ * UI components used to do inline.
+ */
+export interface FileResultViewModel {
+  filePath: string
+  beforeContent: string
+  afterContent: string
+  diffContent: string
+  isNewFile: boolean
+  linesAdded: number | undefined
+  linesRemoved: number | undefined
+  replacements: number | undefined
+}
+
+function readString(source: Record<string, unknown>, key: string): string | undefined {
+  const value = source[key]
+  return typeof value === 'string' ? value : undefined
+}
+
+function textFromContentBlock(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (!value || typeof value !== 'object') return ''
+  const record = value as Record<string, unknown>
+  if (typeof record.text === 'string') return record.text
+  if (typeof record.content === 'string') return record.content
+  if (typeof record.value === 'string') return record.value
+  return ''
+}
+
+export function toolContentToString(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (value === undefined || value === null) return ''
+  if (Array.isArray(value)) {
+    return value
+      .map(textFromContentBlock)
+      .filter((part) => part.length > 0)
+      .join('\n')
+  }
+  return textFromContentBlock(value)
+}
+
+const FILE_WRITE_STATUS_RE =
+  /^(?:successfully\s+)?(?:wrote|written|created|updated)\s+([\d,]+)\s+bytes?\s+to\s+.+$/i
+
+export function isFileWriteStatusMessage(value: unknown): boolean {
+  const text = toolContentToString(value).trim()
+  return FILE_WRITE_STATUS_RE.test(text)
+}
+
+export function fileContentFromToolContent(value: unknown): string {
+  return isFileWriteStatusMessage(value) ? '' : toolContentToString(value)
+}
+
+export function bytesWrittenFromToolContent(value: unknown): number | undefined {
+  const text = toolContentToString(value).trim()
+  const match = text.match(FILE_WRITE_STATUS_RE)
+  if (!match) return undefined
+  const bytes = Number(match[1].replace(/,/g, ''))
+  return Number.isFinite(bytes) ? bytes : undefined
+}
+
+function readNumber(source: Record<string, unknown>, key: string): number | undefined {
+  const value = source[key]
+  return typeof value === 'number' ? value : undefined
+}
+
+export function deriveFileResultViewModel(
+  fileSuccess: Record<string, unknown>,
+  index: number,
+): FileResultViewModel {
+  const filePath = String(fileSuccess.path ?? `file-${index + 1}`)
+  const beforeContent = toolContentToString(fileSuccess.beforeFullFileContent)
+  const afterContent =
+    toolContentToString(fileSuccess.afterFullFileContent) ||
+    fileContentFromToolContent(fileSuccess.content)
+  const diffContent =
+    readString(fileSuccess, 'diffString') ?? readString(fileSuccess, 'diff') ?? ''
+
+  return {
+    filePath,
+    beforeContent,
+    afterContent,
+    diffContent,
+    isNewFile: deriveIsNewFile(beforeContent, afterContent, fileSuccess.newFile),
+    linesAdded: readNumber(fileSuccess, 'linesAdded'),
+    linesRemoved: readNumber(fileSuccess, 'linesRemoved'),
+    replacements: readNumber(fileSuccess, 'replacements'),
+  }
+}

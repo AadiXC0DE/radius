@@ -1,0 +1,328 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import path from 'node:path'
+
+import type { AgentEvent } from '@inspector/chat-core'
+import type {
+  SolAgentHostClientMessage,
+  SolAgentHostBrowserHarnessContext,
+  SolAgentHostImage,
+  SolAgentHostPiConfig,
+  SolAgentHostRuntimeSettings,
+  SolAgentHostServerMessage,
+} from '@shared/agent-runtime/agent-host-contracts'
+import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
+import type { ParsedPiRuntimeModel } from '@shared/pi/codex-models'
+
+import {
+  ensurePiInspectorRuntimeExtension,
+  getBundledPiCliPath,
+  getPiNodeRuntimeCommand,
+  getPiRuntimeEnv,
+  getPiSessionsRoot,
+} from '@main/lib/pi/pi-cli'
+import { browserHarnessRpcServer } from '@main/features/browser-harness/register-browser-harness-feature'
+import { loadEnabledSkillPaths, onSkillsChanged } from '@main/lib/skills/skills-service'
+
+type PiTurnCallbacks = {
+  onEvent(event: AgentEvent, modelId: string): void
+  onAuthFallback(message: string, conversationId: string): void
+}
+
+export type StartHostedPiTurnOptions = {
+  requestId: string
+  chatId: string
+  conversationId: string
+  cwd: string
+  runId: string
+  modelId: string
+  selectedModel: ParsedPiRuntimeModel
+  runtimeSettings: SolAgentHostRuntimeSettings
+  browserHarness: SolAgentHostBrowserHarnessContext
+  prompt: string
+  images: SolAgentHostImage[]
+  telemetryEnabled: boolean
+}
+
+export type PrewarmHostedPiSessionOptions = {
+  chatId: string
+  cwd: string
+  selectedModel: ParsedPiRuntimeModel
+  runtimeSettings: SolAgentHostRuntimeSettings
+}
+
+type PendingPiTurn = PiTurnCallbacks & {
+  resolve: (payload: BrowserShellChatEndPayload) => void
+  reject: (error: Error) => void
+}
+
+const HOST_READY_TIMEOUT_MS = 5_000
+
+class SolAgentHostManager {
+  private child: ChildProcessWithoutNullStreams | null = null
+  private stdoutBuffer = ''
+  private readyPromise: Promise<void> | null = null
+  private resolveReady: (() => void) | null = null
+  private rejectReady: ((error: Error) => void) | null = null
+  private readyTimeout: NodeJS.Timeout | null = null
+  private piConfigPromise: Promise<SolAgentHostPiConfig> | null = null
+  private readonly pendingPiTurns = new Map<string, PendingPiTurn>()
+
+  constructor() {
+    onSkillsChanged(() => {
+      this.piConfigPromise = null
+      this.resetIdlePiSessions()
+    })
+  }
+
+  async startPiTurn(
+    options: StartHostedPiTurnOptions,
+    callbacks: PiTurnCallbacks,
+  ): Promise<BrowserShellChatEndPayload> {
+    await this.ensureStarted()
+    const pi = await this.buildPiConfig()
+    const message: SolAgentHostClientMessage = {
+      type: 'start_pi_turn',
+      ...options,
+      pi,
+    }
+
+    return new Promise<BrowserShellChatEndPayload>((resolve, reject) => {
+      this.pendingPiTurns.set(options.requestId, {
+        ...callbacks,
+        resolve,
+        reject,
+      })
+      try {
+        this.send(message)
+      } catch (error) {
+        this.pendingPiTurns.delete(options.requestId)
+        reject(error instanceof Error ? error : new Error(String(error)))
+      }
+    })
+  }
+
+  async prewarm(): Promise<void> {
+    await this.ensureStarted()
+  }
+
+  async prewarmPiSession(options: PrewarmHostedPiSessionOptions): Promise<void> {
+    await this.ensureStarted()
+    const pi = await this.buildPiConfig()
+    this.send({
+      type: 'prewarm_pi_session',
+      ...options,
+      pi,
+    })
+  }
+
+  abortPiTurn(requestId: string): void {
+    this.sendIfStarted({
+      type: 'abort_pi_turn',
+      requestId,
+    })
+  }
+
+  steerPiTurn(requestId: string, message: string, images?: SolAgentHostImage[]): void {
+    this.sendIfStarted({
+      type: 'steer_pi_turn',
+      requestId,
+      message,
+      ...(images?.length ? { images } : {}),
+    })
+  }
+
+  resetIdlePiSessions(): void {
+    this.sendIfStarted({ type: 'reset_idle_pi_sessions' })
+  }
+
+  private async buildPiConfig(): Promise<SolAgentHostPiConfig> {
+    this.piConfigPromise ??= this.createPiConfig().catch((error) => {
+      this.piConfigPromise = null
+      throw error
+    })
+    return this.piConfigPromise
+  }
+
+  private async createPiConfig(): Promise<SolAgentHostPiConfig> {
+    const cliPath = getBundledPiCliPath()
+    if (!cliPath) {
+      throw new Error(
+        'Bundled inference provider agent is not installed in this build. Install dependencies so @earendil-works/pi-coding-agent is available.',
+      )
+    }
+
+    const browserHarnessRpc = await browserHarnessRpcServer.ensureStarted()
+    const skillPaths = await loadEnabledSkillPaths().catch((error) => {
+      console.warn('[sol-agent-host] failed to load Pi skill paths:', error)
+      return [] as string[]
+    })
+
+    return {
+      cliPath,
+      extensionPath: await ensurePiInspectorRuntimeExtension(),
+      sessionsRoot: getPiSessionsRoot(),
+      skillPaths,
+      env: getPiRuntimeEnv({
+        INSPECTOR_BROWSER_HARNESS_RPC_URL: browserHarnessRpc.url,
+        INSPECTOR_BROWSER_HARNESS_RPC_TOKEN: browserHarnessRpc.token,
+      }),
+      browserHarnessRpc,
+    }
+  }
+
+  private ensureStarted(): Promise<void> {
+    if (this.child && !this.child.killed && this.readyPromise === null) {
+      return Promise.resolve()
+    }
+    if (this.readyPromise) return this.readyPromise
+
+    const runtime = getPiNodeRuntimeCommand()
+    const child = spawn(runtime.command, [this.getHostEntryPath()], {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        ...runtime.env,
+        FORCE_COLOR: '0',
+        NO_COLOR: '1',
+      },
+      stdio: 'pipe',
+      windowsHide: true,
+    })
+
+    this.child = child
+    this.stdoutBuffer = ''
+    this.readyPromise = new Promise<void>((resolve, reject) => {
+      this.resolveReady = resolve
+      this.rejectReady = reject
+      this.readyTimeout = setTimeout(() => {
+        this.rejectHostReady(new Error('Timed out waiting for Sol agent host to start.'))
+      }, HOST_READY_TIMEOUT_MS)
+    })
+
+    child.stdout.on('data', (chunk) => {
+      this.handleStdout(chunk.toString('utf8'))
+    })
+    child.stderr.on('data', (chunk) => {
+      const text = chunk.toString('utf8').trim()
+      if (text) console.warn('[sol-agent-host] stderr:', text)
+    })
+    child.once('error', (error) => {
+      this.handleHostTerminated(error instanceof Error ? error : new Error(String(error)))
+    })
+    child.once('exit', (code) => {
+      this.handleHostTerminated(new Error(`Sol agent host exited with code ${code ?? 'unknown'}`))
+    })
+
+    return this.readyPromise
+  }
+
+  private getHostEntryPath(): string {
+    return path.join(__dirname, 'agent-host.js')
+  }
+
+  private send(message: SolAgentHostClientMessage): void {
+    if (!this.child || this.child.killed) {
+      throw new Error('Sol agent host is not running.')
+    }
+    this.child.stdin.write(`${JSON.stringify(message)}\n`)
+  }
+
+  private sendIfStarted(message: SolAgentHostClientMessage): void {
+    if (!this.child || this.child.killed) return
+    try {
+      this.send(message)
+    } catch {
+      // Abort/reset commands are best-effort if the host is already gone.
+    }
+  }
+
+  private handleStdout(text: string): void {
+    this.stdoutBuffer += text
+    let newlineIndex = this.stdoutBuffer.indexOf('\n')
+    while (newlineIndex >= 0) {
+      const line = this.stdoutBuffer.slice(0, newlineIndex).trim()
+      this.stdoutBuffer = this.stdoutBuffer.slice(newlineIndex + 1)
+      if (line) this.handleLine(line)
+      newlineIndex = this.stdoutBuffer.indexOf('\n')
+    }
+  }
+
+  private handleLine(line: string): void {
+    let message: SolAgentHostServerMessage
+    try {
+      message = JSON.parse(line) as SolAgentHostServerMessage
+    } catch {
+      console.warn('[sol-agent-host] stdout:', line)
+      return
+    }
+
+    switch (message.type) {
+      case 'ready':
+        this.resolveHostReady()
+        return
+      case 'pong':
+        return
+      case 'pi_event': {
+        const pending = this.pendingPiTurns.get(message.requestId)
+        pending?.onEvent(message.event, message.modelId)
+        return
+      }
+      case 'pi_auth_fallback': {
+        const pending = this.pendingPiTurns.get(message.requestId)
+        pending?.onAuthFallback(message.message, message.conversationId)
+        return
+      }
+      case 'pi_turn_end': {
+        const pending = this.pendingPiTurns.get(message.requestId)
+        if (!pending) return
+        this.pendingPiTurns.delete(message.requestId)
+        pending.resolve(message.payload)
+        return
+      }
+      case 'error': {
+        if (!message.requestId) {
+          console.warn('[sol-agent-host] error:', message.message)
+          return
+        }
+        const pending = this.pendingPiTurns.get(message.requestId)
+        if (!pending) return
+        this.pendingPiTurns.delete(message.requestId)
+        pending.reject(new Error(message.message))
+        return
+      }
+    }
+  }
+
+  private resolveHostReady(): void {
+    if (this.readyTimeout) {
+      clearTimeout(this.readyTimeout)
+      this.readyTimeout = null
+    }
+    this.resolveReady?.()
+    this.readyPromise = null
+    this.resolveReady = null
+    this.rejectReady = null
+  }
+
+  private rejectHostReady(error: Error): void {
+    if (this.readyTimeout) {
+      clearTimeout(this.readyTimeout)
+      this.readyTimeout = null
+    }
+    this.rejectReady?.(error)
+    this.readyPromise = null
+    this.resolveReady = null
+    this.rejectReady = null
+  }
+
+  private handleHostTerminated(error: Error): void {
+    this.rejectHostReady(error)
+    this.child = null
+    for (const [requestId, pending] of this.pendingPiTurns) {
+      this.pendingPiTurns.delete(requestId)
+      pending.reject(error)
+    }
+  }
+}
+
+export const solAgentHostManager = new SolAgentHostManager()

@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import {
+  _resetSlotIdCounterForTests,
+  flattenLeaves,
+  moveTabIdBlock,
+  removeTabFromSlots,
+  setActiveCell,
+  splitFocusedCellWithTab,
+  tabSlotsFromTabIds,
+  tabToActivateAfterClosingTabSlot,
+  visibleTabIds,
+} from '../../src/renderer/features/tabs/lib/tab-slots.ts'
+
+test('splitting a normal tab creates a horizontal two-leaf slot', () => {
+  _resetSlotIdCounterForTests()
+
+  const initial = tabSlotsFromTabIds([1, 2], 1)
+  const focused = initial.focusedCellId
+  assert.ok(focused)
+
+  const next = splitFocusedCellWithTab(initial, 2, 'right')
+
+  assert.equal(next.slots.length, 1)
+  assert.equal(next.slots[0].root.kind, 'split')
+  assert.equal(next.slots[0].root.kind === 'split' ? next.slots[0].root.axis : null, 'horizontal')
+  assert.deepEqual(visibleTabIds(next.slots[0].root), [1, 2])
+  assert.notEqual(next.focusedCellId, focused)
+})
+
+test('repeated splits preserve nested vertical layouts for future up/down support', () => {
+  _resetSlotIdCounterForTests()
+
+  let state = tabSlotsFromTabIds([1, 2, 3], 1)
+  state = splitFocusedCellWithTab(state, 2, 'right')
+  const leftCell = flattenLeaves(state.slots[0].root).find((leaf) => leaf.tabId === 1)
+  assert.ok(leftCell)
+  state = setActiveCell(state, leftCell.id)
+  state = splitFocusedCellWithTab(state, 3, 'down')
+
+  const root = state.slots[0].root
+  assert.equal(root.kind, 'split')
+  assert.equal(root.kind === 'split' ? root.axis : null, 'horizontal')
+  assert.equal(root.kind === 'split' ? root.children[0].kind : null, 'split')
+  assert.deepEqual(visibleTabIds(root), [1, 3, 2])
+})
+
+test('focusing the already-active split cell preserves state identity', () => {
+  _resetSlotIdCounterForTests()
+
+  const state = tabSlotsFromTabIds([1, 2], 1)
+  const focused = state.focusedCellId
+  assert.ok(focused)
+
+  assert.equal(setActiveCell(state, focused), state)
+})
+
+test('reconciling identical tab ids preserves slot state identity', () => {
+  _resetSlotIdCounterForTests()
+
+  const state = tabSlotsFromTabIds([1, 2], 1)
+
+  assert.equal(tabSlotsFromTabIds([1, 2], 1, state), state)
+})
+
+test('reconciling identical split tab ids preserves slot state identity', () => {
+  _resetSlotIdCounterForTests()
+
+  let state = tabSlotsFromTabIds([1, 2], 1)
+  state = splitFocusedCellWithTab(state, 2, 'right')
+
+  assert.equal(tabSlotsFromTabIds([1, 2], 2, state), state)
+})
+
+test('removing split leaves collapses single-child parents', () => {
+  _resetSlotIdCounterForTests()
+
+  let state = tabSlotsFromTabIds([1, 2, 3], 1)
+  state = splitFocusedCellWithTab(state, 2, 'right')
+  state = splitFocusedCellWithTab(state, 3, 'right')
+
+  let result = removeTabFromSlots(state, 3)
+  assert.deepEqual(visibleTabIds(result.state.slots[0].root), [1, 2])
+
+  result = removeTabFromSlots(result.state, 2)
+  assert.equal(result.state.slots.length, 1)
+  assert.equal(result.state.slots[0].root.kind, 'leaf')
+  assert.deepEqual(visibleTabIds(result.state.slots[0].root), [1])
+})
+
+test('tab id reconciliation moves focus away from surviving split cells after active tab changes', () => {
+  _resetSlotIdCounterForTests()
+
+  let state = tabSlotsFromTabIds([1, 2, 3], 1)
+  state = splitFocusedCellWithTab(state, 2, 'right')
+
+  const removed = removeTabFromSlots(state, 2)
+  const next = tabSlotsFromTabIds([1, 3], 3, removed.state)
+  const focusedLeaf = next.slots
+    .flatMap((slot) => flattenLeaves(slot.root))
+    .find((leaf) => leaf.id === next.focusedCellId)
+
+  assert.equal(focusedLeaf?.tabId, 3)
+  assert.equal(next.activeSlotId, next.slots.find((slot) => flattenLeaves(slot.root).some((leaf) => leaf.tabId === 3))?.id)
+})
+
+test('closing an active split tab selects the next split leaf before the next global tab', () => {
+  _resetSlotIdCounterForTests()
+
+  let state = tabSlotsFromTabIds([1, 2, 3], 1)
+  state = splitFocusedCellWithTab(state, 3, 'right')
+
+  assert.deepEqual(visibleTabIds(state.slots[0].root), [1, 3])
+  assert.equal(tabToActivateAfterClosingTabSlot(state, 1, [1, 2, 3]), 3)
+})
+
+test('closing the last split leaf falls back to the previous split leaf', () => {
+  _resetSlotIdCounterForTests()
+
+  let state = tabSlotsFromTabIds([1, 2, 3], 1)
+  state = splitFocusedCellWithTab(state, 3, 'right')
+
+  assert.equal(tabToActivateAfterClosingTabSlot(state, 3, [1, 2, 3]), 1)
+})
+
+test('moving a single-row tab block preserves surrounding order', () => {
+  assert.deepEqual(moveTabIdBlock([1, 2, 3, 4], [2], 3), [1, 3, 4, 2])
+})
+
+test('moving a split-row tab block preserves internal split order', () => {
+  assert.deepEqual(moveTabIdBlock([1, 2, 3, 4], [2, 3], 0), [2, 3, 1, 4])
+})
+
+test('moving a group tab block preserves all member order', () => {
+  assert.deepEqual(moveTabIdBlock([1, 2, 3, 4, 5], [2, 4, 5], 1), [1, 2, 4, 5, 3])
+})

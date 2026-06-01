@@ -1,0 +1,1801 @@
+import * as React from 'react'
+
+import type { TearOutChatTransfer } from '@shared/tabs/tab-tearout'
+import {
+  getBrowserShellConversationScopeId,
+  getBrowserShellConversationScopeKind,
+  type BrowserShellConversationScopeKind,
+} from '@shared/chat/conversation-scope'
+import {
+  getBrowserShellRuntimeCapabilities,
+  type BrowserShellChatCapabilities,
+} from '@shared/chat/capabilities'
+import type { BrowserTabContext, MentionContextDescriptor } from '@inspector/contracts'
+import type {
+  BrowserShellChatMode,
+  BrowserShellPermissionMode,
+  BrowserShellRuntimeProvider as SharedBrowserShellRuntimeProvider,
+  BrowserShellRuntimeSelection as SharedBrowserShellRuntimeSelection,
+} from '@shared/chat/contracts'
+import {
+  PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
+  PI_CODEX_DEFAULT_SPEED,
+  parsePiCodexIntelligenceLevel,
+  parsePiCodexSpeed,
+} from '@shared/pi/codex-runtime-settings'
+import {
+  defaultModelForProvider,
+  isEnabledRuntimeProvider,
+} from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
+import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-tab-title'
+import type { BrowserTabFaviconStatus } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
+import type { TabFinderTargetState } from '@renderer/features/tabs/lib/tab-finder-target'
+import { browserShellTabExtrasStore } from '@renderer/features/tabs/state/tab-extras-store'
+import {
+  findConversationById,
+  findConversationForTab as findConversationForTabSelector,
+  scopeRootForConversation,
+  toBrowserTabContext,
+} from './browser-shell-chat-host-selectors'
+import {
+  createProjectRecord,
+  getProjectForConversation,
+  projectPathFromScopeId,
+  scratchPersistenceRootForConversation,
+  upsertProjectRecord,
+  withProjectWorkspace,
+  withScratchWorkspace,
+} from '../lib/chat-project-domain'
+import {
+  createEmptyChatConversationsState,
+  dedupeConversations,
+  generateConversationId,
+  loadInitialChatConversationsState,
+  persistChatConversationsState,
+  splitOpenAndHistory,
+  type ActiveConversationIdentity,
+  type BrowserShellChatConversation,
+  type BrowserShellChatTabExtras,
+  type ChatConversationsState,
+  type EnsureConversationRequest,
+} from '../context/chat-conversations-state'
+import type { ChatPanelMode } from '../context/chat-panel-context'
+import {
+  chatHostReducer,
+  type ChatHostAction,
+  type ChatHostReducerDeps,
+} from './browser-shell-chat-host-reducer'
+import {
+  persistenceRootForConversation,
+  scratchPersistenceRootForRequest,
+} from '../lib/conversation-persistence-root'
+
+export type BrowserShellRuntimeProvider = SharedBrowserShellRuntimeProvider
+export type BrowserShellRuntimeSelection = SharedBrowserShellRuntimeSelection
+
+export type { BrowserShellPermissionMode }
+
+export interface BrowserShellChatIdentity {
+  browserTabId: number
+  conversationId: string
+  sessionId: string
+  scopeId: string
+  profileId?: string | null
+  projectId?: string | null
+  projectPath?: string | null
+  projectLabel?: string | null
+  browsingSessionId?: string | null
+  workspaceRootPath?: string | null
+  persistenceRootPath: string
+  cwdPath?: string
+}
+
+export interface BrowserShellChatContext {
+  identity: BrowserShellChatIdentity
+  runtime: BrowserShellRuntimeSelection
+  currentBrowserTab?: BrowserTabContext
+  openBrowserTabs: BrowserTabContext[]
+  browserUrl?: string
+  capabilities: BrowserShellChatCapabilities
+}
+
+export interface BrowserShellHostBrowserTab {
+  tabId: number
+  title: string
+  url: string
+  active: boolean
+}
+
+function tabExtrasSyncFieldsEqual(
+  left: BrowserShellChatTabExtras | undefined,
+  right: BrowserShellChatTabExtras | undefined,
+): boolean {
+  return (left?.profileId ?? undefined) === (right?.profileId ?? undefined) &&
+    (left?.projectPath ?? undefined) === (right?.projectPath ?? undefined) &&
+    (left?.projectLabel ?? undefined) === (right?.projectLabel ?? undefined) &&
+    (left?.browsingSessionId ?? undefined) === (right?.browsingSessionId ?? undefined)
+}
+
+type RuntimeSelectionByConversationId = Record<string, Partial<BrowserShellRuntimeSelection>>
+
+function browserTabsEqual(
+  left: readonly BrowserShellHostBrowserTab[],
+  right: readonly BrowserShellHostBrowserTab[],
+): boolean {
+  return left.length === right.length &&
+    left.every((tab, index) => {
+      const other = right[index]
+      return (
+        tab.tabId === other.tabId &&
+        tab.title === other.title &&
+        tab.url === other.url &&
+        tab.active === other.active
+      )
+    })
+}
+
+export type BrowserShellChatHostState = ChatConversationsState & {
+  activeBrowserTabId: number | null
+  modeByBrowserTabId: Record<number, ChatPanelMode>
+  pendingSeedByBrowserTabId: Record<number, string | null>
+  pendingSeedMentionContextsByBrowserTabId: Record<number, MentionContextDescriptor[]>
+  pendingSeedHtmlContentByBrowserTabId: Record<number, string | undefined>
+  browserTabs: BrowserShellHostBrowserTab[]
+  runtimeByConversationId: RuntimeSelectionByConversationId
+  /**
+   * Conversations whose user dismissed the auto-attached current-tab card.
+   * When a conversation id is present here, `resolveChatContext` strips
+   * `currentBrowserTab` / `browserUrl` from the outbound request payload so
+   * the implicit page context stops flowing. The user re-attaches by
+   * `@`-mentioning the active tab via the TipTap suggestion menu, which
+   * clears the entry and brings the card back.
+   */
+  dismissedCurrentTabByConversationId: Record<string, true>
+  /**
+   * Per-conversation override for the implicit current-tab payload sent in
+   * `currentBrowserTab` / `browserUrl`. The page-attachment hook publishes
+   * the same `{ url, title }` it puts on the visible card here so the
+   * request payload matches the card 1:1 even during navigation gaps where
+   * the live `browserTabs` snapshot has already advanced to the new URL.
+   * Absence falls back to the live `browserTabs` entry as before.
+   */
+  displayedCurrentTabByConversationId: Record<string, { url: string; title: string }>
+  conversationFaviconStatusById: Record<string, BrowserTabFaviconStatus | null | undefined>
+}
+
+/**
+ * Reactive snapshot of the chat host. Consumers that subscribe via
+ * `useChatHostState()` only re-render when these fields change — they
+ * skip the action-only churn that used to come from being merged into a
+ * single context value.
+ */
+export type ChatHostStateSnapshot = BrowserShellChatHostState & {
+  mode: ChatPanelMode
+  pendingSeed: string | null
+  pendingSeedMentionContexts: MentionContextDescriptor[]
+  pendingSeedHtmlContent?: string
+  activeConversation: ActiveConversationIdentity | null
+  activeChatContext: BrowserShellChatContext | null
+}
+
+export interface ChatHostPanelStateSnapshot {
+  activeBrowserTabId: number | null
+  mode: ChatPanelMode
+}
+
+/**
+ * Stable action bag for the chat host. The provider memoises this once so
+ * components reading `useChatHostActions()` don't re-render when state
+ * changes.
+ */
+export interface ChatHostActions {
+  setActiveBrowserTabId: (browserTabId: number | null) => void
+  setActiveBrowserTabContext: (request: EnsureConversationRequest) => void
+  syncBrowserTabs: (tabs: BrowserShellHostBrowserTab[]) => void
+  openFullscreen: (seedPrompt?: string, browserTabId?: number | null) => void
+  openDocked: (seedPrompt?: string, browserTabId?: number | null) => void
+  dockToSide: () => void
+  expandToFullscreen: () => void
+  close: () => void
+  clearPendingSeed: () => void
+  clearPendingSeedForBrowserTab: (browserTabId: number) => void
+  setPendingSeedForBrowserTab: (
+    browserTabId: number,
+    seedPrompt: string | null | undefined,
+    mentionContexts?: MentionContextDescriptor[],
+    htmlContent?: string,
+  ) => void
+  getConversationsForScope: (scopeId: string) => BrowserShellChatConversation[]
+  getConversationHistoryForScope: (scopeId: string) => BrowserShellChatConversation[]
+  getConversationByIdInScope: (scopeId: string, conversationId: string) => BrowserShellChatConversation | undefined
+  createConversation: (request: EnsureConversationRequest) => ActiveConversationIdentity
+  createConversationInScope: (scopeId: string, browserTabId: number, label?: string) => ActiveConversationIdentity
+  createConversationWithId: (request: EnsureConversationRequest & { conversationId: string }) => ActiveConversationIdentity
+  ensureConversationForTab: (request: EnsureConversationRequest) => ActiveConversationIdentity
+  findConversationForTab: (request: EnsureConversationRequest & { conversationId: string }) => ActiveConversationIdentity | null
+  getSelectedConversationForTab: (request: EnsureConversationRequest) => ActiveConversationIdentity | null
+  selectConversationForTab: (request: EnsureConversationRequest & { conversationId: string }) => ActiveConversationIdentity | null
+  openConversationForSurface: (request: EnsureConversationRequest & { conversationId?: string }) => ActiveConversationIdentity
+  setActiveConversation: (browserTabId: number, conversationId: string) => void
+  removeBrowserTab: (browserTabId: number) => void
+  removeConversation: (scopeId: string, browserTabId: number, conversationId: string) => void
+  openConversationFromHistory: (scopeId: string, browserTabId: number, conversationId: string) => void
+  removeConversationFromHistory: (scopeId: string, conversationId: string) => void
+  updateConversationLabel: (scopeId: string, conversationId: string, label: string) => void
+  updateConversationInputState: (
+    scopeId: string,
+    conversationId: string,
+    inputState: Partial<NonNullable<BrowserShellChatConversation['inputState']>>,
+  ) => void
+  getConversationInputState: (scopeId: string, conversationId: string) => BrowserShellChatConversation['inputState'] | undefined
+  reorderConversationsForScope: (scopeId: string, conversations: BrowserShellChatConversation[]) => void
+  clearAllChatTabs: () => void
+  updateBrowserTabExtras: (browserTabId: number, extras: Partial<BrowserShellChatTabExtras>) => void
+  getBrowserTabExtras: (browserTabId: number) => BrowserShellChatTabExtras | undefined
+  getFinderTargetState: () => TabFinderTargetState
+  getBrowserTabChatTransfer: (browserTabId: number) => TearOutChatTransfer
+  adoptBrowserTabChatTransfer: (transfer: TearOutChatTransfer | undefined, targetTabId: number) => void
+  migrateActiveConversationToScope: (browserTabId: number, sourceScopeId: string, targetScopeId: string) => void
+  migrateEphemeralConversationToProjectScope: (browserTabId: number, projectPath: string, projectLabel?: string) => void
+  attachProjectToBrowserTab: (browserTabId: number, projectPath: string, projectLabel?: string) => void
+  detachProjectFromBrowserTab: (browserTabId: number) => void
+  getScopeIdForTab: (request: EnsureConversationRequest) => string
+  getScopeKindForTab: (request: EnsureConversationRequest) => BrowserShellConversationScopeKind
+  getRuntimeSelection: (conversationId?: string | null) => BrowserShellRuntimeSelection
+  setRuntimeSelection: (conversationId: string, patch: Partial<BrowserShellRuntimeSelection>) => void
+  setConversationFaviconStatus: (
+    conversationId: string,
+    status: BrowserTabFaviconStatus | null | undefined,
+  ) => void
+  resolveChatContext: (identity?: ActiveConversationIdentity | null) => BrowserShellChatContext | null
+  dismissCurrentTabAttachment: (conversationId: string) => void
+  restoreCurrentTabAttachment: (conversationId: string) => void
+  setDisplayedCurrentTab: (
+    conversationId: string,
+    snapshot: { url: string; title: string } | null,
+  ) => void
+}
+
+type BrowserShellChatHostContextValue = ChatHostStateSnapshot & ChatHostActions
+type BrowserShellChatHarnessMode = Extract<ChatPanelMode, 'docked' | 'fullscreen'>
+type BrowserShellChatHarnessOpenRequest = {
+  conversationId: string
+  seedPrompt: string
+  label?: string
+  browserTabId?: number | null
+  mode?: BrowserShellChatHarnessMode
+  runtime?: Partial<BrowserShellRuntimeSelection>
+}
+type BrowserShellChatHarnessOpenResult =
+  | {
+      ok: true
+      browserTabId: number
+      scopeId: string
+      conversationId: string
+      sessionId: string
+      mode: BrowserShellChatHarnessMode
+    }
+  | { ok: false; error: string }
+
+declare global {
+  interface Window {
+    __browserShellChatDebug?: {
+      close: () => void
+      getSnapshot: () => BrowserShellChatHostState
+      openDocked: (seedPrompt?: string, browserTabId?: number | null) => void
+      openDockedForHarness: (request: BrowserShellChatHarnessOpenRequest) => BrowserShellChatHarnessOpenResult
+      openFullscreen: (seedPrompt?: string, browserTabId?: number | null) => void
+    }
+  }
+}
+
+const DEFAULT_RUNTIME: BrowserShellRuntimeSelection = {
+  provider: 'pi',
+  model: defaultModelForProvider('pi'),
+  intelligenceLevel: PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
+  speed: PI_CODEX_DEFAULT_SPEED,
+  agentExecutionMode: 'no-project-browsing',
+  permissionMode: 'default',
+  chatMode: 'agent',
+}
+
+function normalizeRuntimeProvider(provider?: BrowserShellRuntimeProvider): BrowserShellRuntimeProvider {
+  return isEnabledRuntimeProvider(provider) ? provider : DEFAULT_RUNTIME.provider
+}
+
+function normalizeChatMode(
+  mode: BrowserShellChatMode | undefined,
+  provider: BrowserShellRuntimeProvider,
+): BrowserShellChatMode {
+  return mode === 'plan' && provider === 'pi' ? 'plan' : 'agent'
+}
+
+const ChatHostContext = React.createContext<BrowserShellChatHostContextValue | null>(null)
+const ChatHostStateContext = React.createContext<ChatHostStateSnapshot | null>(null)
+const ChatHostPanelStateContext = React.createContext<ChatHostPanelStateSnapshot | null>(null)
+const ChatHostActionsContext = React.createContext<ChatHostActions | null>(null)
+
+function createInitialHostState(): BrowserShellChatHostState {
+  return {
+    ...loadInitialChatConversationsState(),
+    activeBrowserTabId: null,
+    modeByBrowserTabId: {},
+    pendingSeedByBrowserTabId: {},
+    pendingSeedMentionContextsByBrowserTabId: {},
+    pendingSeedHtmlContentByBrowserTabId: {},
+    browserTabs: [],
+    runtimeByConversationId: {},
+    dismissedCurrentTabByConversationId: {},
+    displayedCurrentTabByConversationId: {},
+    conversationFaviconStatusById: {},
+  }
+}
+
+const REDUCER_DEPS: ChatHostReducerDeps = {
+  normalizeRuntimeProvider,
+  defaultModelForProvider,
+  defaultIntelligenceLevel: PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
+  defaultSpeed: PI_CODEX_DEFAULT_SPEED,
+  normalizeIntelligenceLevel: parsePiCodexIntelligenceLevel,
+  normalizeSpeed: parsePiCodexSpeed,
+}
+
+export function BrowserShellChatHostProvider({ children }: { children: React.ReactNode }) {
+  const [state, setState] = React.useState<BrowserShellChatHostState>(createInitialHostState)
+  const dispatch = React.useCallback((action: ChatHostAction) => {
+    setState((prev) => chatHostReducer(prev, action, REDUCER_DEPS))
+  }, [])
+  const stateRef = React.useRef(state)
+  const tabExtrasSnapshot = React.useSyncExternalStore(
+    browserShellTabExtrasStore.subscribe,
+    browserShellTabExtrasStore.getSnapshot,
+    browserShellTabExtrasStore.getSnapshot,
+  )
+  stateRef.current = { ...state, tabExtrasById: tabExtrasSnapshot }
+
+  React.useEffect(() => {
+    persistChatConversationsState({
+      projectsById: state.projectsById,
+      conversationsByScopeId: state.conversationsByScopeId,
+      conversationHistoryByScopeId: state.conversationHistoryByScopeId,
+      activeConversationIdByBrowserTabId: state.activeConversationIdByBrowserTabId,
+      tabExtrasById: tabExtrasSnapshot,
+    })
+  }, [
+    state.activeConversationIdByBrowserTabId,
+    state.conversationHistoryByScopeId,
+    state.conversationsByScopeId,
+    state.projectsById,
+    tabExtrasSnapshot,
+  ])
+
+  const getRuntimeSelection = React.useCallback((conversationId?: string | null): BrowserShellRuntimeSelection => {
+    const patch = conversationId ? stateRef.current.runtimeByConversationId[conversationId] : undefined
+    const provider = patch?.provider && isEnabledRuntimeProvider(patch.provider)
+      ? patch.provider
+      : DEFAULT_RUNTIME.provider
+    return {
+      provider,
+      model: patch?.model ?? defaultModelForProvider(provider),
+      intelligenceLevel: parsePiCodexIntelligenceLevel(patch?.intelligenceLevel),
+      speed: parsePiCodexSpeed(patch?.speed),
+      agentExecutionMode: patch?.agentExecutionMode ?? DEFAULT_RUNTIME.agentExecutionMode,
+      permissionMode: patch?.permissionMode ?? DEFAULT_RUNTIME.permissionMode,
+      chatMode: normalizeChatMode(patch?.chatMode ?? DEFAULT_RUNTIME.chatMode, provider),
+    }
+  }, [])
+
+  const dismissCurrentTabAttachment = React.useCallback((conversationId: string) => {
+    dispatch({ kind: 'dismissCurrentTab', conversationId })
+  }, [dispatch])
+
+  const restoreCurrentTabAttachment = React.useCallback((conversationId: string) => {
+    dispatch({ kind: 'restoreCurrentTab', conversationId })
+  }, [dispatch])
+
+  const setDisplayedCurrentTab = React.useCallback(
+    (conversationId: string, snapshot: { url: string; title: string } | null) => {
+      dispatch({ kind: 'setDisplayedCurrentTab', conversationId, snapshot })
+    },
+    [dispatch],
+  )
+
+  const setRuntimeSelection = React.useCallback(
+    (conversationId: string, patch: Partial<BrowserShellRuntimeSelection>) => {
+      dispatch({ kind: 'setRuntimeSelection', conversationId, patch })
+    },
+    [dispatch],
+  )
+
+  const setConversationFaviconStatus = React.useCallback((
+    conversationId: string,
+    status: BrowserTabFaviconStatus | null | undefined,
+  ) => {
+    setState((prev) => {
+      const currentStatus = prev.conversationFaviconStatusById[conversationId] ?? null
+      const nextStatus = status ?? null
+      if (currentStatus === nextStatus) return prev
+
+      if (!nextStatus) {
+        const { [conversationId]: _removed, ...rest } = prev.conversationFaviconStatusById
+        return {
+          ...prev,
+          conversationFaviconStatusById: rest,
+        }
+      }
+
+      return {
+        ...prev,
+        conversationFaviconStatusById: {
+          ...prev.conversationFaviconStatusById,
+          [conversationId]: nextStatus,
+        },
+      }
+    })
+  }, [])
+
+  const createConversationWithId = React.useCallback(
+    (request: EnsureConversationRequest & { conversationId: string }): ActiveConversationIdentity => {
+      const scopeId = getBrowserShellConversationScopeId(request)
+      const now = Date.now()
+      const currentState = stateRef.current
+      const requestProject = request.projectPath?.trim()
+        ? createProjectRecord(request.projectPath, request.projectLabel, now)
+        : null
+      const existingExtras = browserShellTabExtrasStore.getExtras(request.browserTabId) ?? currentState.tabExtrasById[request.browserTabId]
+      const existingConversationForRequest =
+        currentState.conversationsByScopeId[scopeId]?.find((candidate) => candidate.id === request.conversationId) ??
+        currentState.conversationHistoryByScopeId[scopeId]?.find((candidate) => candidate.id === request.conversationId)
+      const scratchRootPath = requestProject
+        ? undefined
+        : persistenceRootForConversation(
+          existingConversationForRequest,
+          null,
+          request.persistenceRootPath ?? existingExtras?.persistenceRootPath,
+        ) ??
+          (existingConversationForRequest
+            ? undefined
+            : scratchPersistenceRootForRequest(request.conversationId, request, existingExtras))
+      const baseConversation: BrowserShellChatConversation = {
+        id: request.conversationId,
+        label: request.label?.trim() || DEFAULT_CHAT_CHROME_TITLE,
+        createdAt: now,
+        lastUsedAt: now,
+      }
+      const nextConversation = requestProject
+        ? withProjectWorkspace(baseConversation, requestProject)
+        : withScratchWorkspace(baseConversation, { persistenceRootPath: scratchRootPath })
+      const tabPersistenceRootPath = requestProject?.rootPath ?? scratchRootPath
+      browserShellTabExtrasStore.updateExtras(request.browserTabId, {
+        activeConversationId: request.conversationId,
+        profileId: request.profileId ?? existingExtras?.profileId,
+        projectPath: requestProject?.rootPath,
+        projectLabel: requestProject?.label,
+        browsingSessionId: request.browsingSessionId ?? existingExtras?.browsingSessionId,
+        persistenceRootPath: tabPersistenceRootPath,
+      })
+
+      setState((prev) => {
+        const projectsById = requestProject
+          ? {
+              ...prev.projectsById,
+              [requestProject.id]: createProjectRecord(
+                requestProject.rootPath,
+                requestProject.label,
+                now,
+                prev.projectsById[requestProject.id],
+              ),
+            }
+          : prev.projectsById
+        const prevConversations = prev.conversationsByScopeId[scopeId] ?? []
+        const prevHistory = prev.conversationHistoryByScopeId[scopeId] ?? []
+        const existingConversation =
+          prevConversations.find((candidate) => candidate.id === nextConversation.id) ??
+          prevHistory.find((candidate) => candidate.id === nextConversation.id)
+        const mergedConversation = existingConversation
+          ? { ...existingConversation, ...nextConversation, createdAt: existingConversation.createdAt }
+          : nextConversation
+        const project = requestProject ? projectsById[requestProject.id] : null
+        const mergedScratchRootPath = project
+          ? undefined
+          : persistenceRootForConversation(
+            existingConversation,
+            null,
+            request.persistenceRootPath ?? prev.tabExtrasById[request.browserTabId]?.persistenceRootPath,
+          ) ??
+            (existingConversation ? undefined : scratchRootPath)
+        const conversation = project
+          ? withProjectWorkspace(mergedConversation, project)
+          : withScratchWorkspace(mergedConversation, { persistenceRootPath: mergedScratchRootPath })
+        const nextPersistenceRootPath = persistenceRootForConversation(
+          conversation,
+          project,
+          tabPersistenceRootPath,
+        )
+        const { open, overflow } = splitOpenAndHistory([
+          conversation,
+          ...prevConversations.filter((candidate) => candidate.id !== conversation.id),
+        ])
+        const nextHistory = dedupeConversations([
+          ...overflow,
+          ...prevHistory.filter((candidate) => candidate.id !== conversation.id),
+        ])
+
+        return {
+          ...prev,
+          projectsById,
+          conversationsByScopeId: { ...prev.conversationsByScopeId, [scopeId]: open },
+          conversationHistoryByScopeId: { ...prev.conversationHistoryByScopeId, [scopeId]: nextHistory },
+          activeConversationIdByBrowserTabId: {
+            ...prev.activeConversationIdByBrowserTabId,
+            [request.browserTabId]: conversation.id,
+          },
+          tabExtrasById: {
+            ...prev.tabExtrasById,
+            [request.browserTabId]: {
+              ...prev.tabExtrasById[request.browserTabId],
+              activeConversationId: conversation.id,
+              profileId: request.profileId ?? prev.tabExtrasById[request.browserTabId]?.profileId,
+              projectPath: project?.rootPath,
+              projectLabel: project?.label,
+              browsingSessionId:
+                request.browsingSessionId ?? prev.tabExtrasById[request.browserTabId]?.browsingSessionId,
+              persistenceRootPath: nextPersistenceRootPath,
+            },
+          },
+          activeBrowserTabId: request.browserTabId,
+        }
+      })
+      return { browserTabId: request.browserTabId, scopeId, conversation: nextConversation }
+    },
+    [],
+  )
+
+  const createConversation = React.useCallback(
+    (request: EnsureConversationRequest): ActiveConversationIdentity => {
+      const conversationId = generateConversationId(request.browserTabId)
+      return createConversationWithId({
+        ...request,
+        conversationId,
+      })
+    },
+    [createConversationWithId],
+  )
+
+  const createConversationInScope = React.useCallback(
+    (scopeId: string, browserTabId: number, label?: string): ActiveConversationIdentity => {
+      const now = Date.now()
+      const scopeProjectPath = projectPathFromScopeId(scopeId)
+      const scopeProject = scopeProjectPath ? createProjectRecord(scopeProjectPath, null, now) : null
+      const baseConversation: BrowserShellChatConversation = {
+        id: generateConversationId(browserTabId),
+        label: label?.trim() || DEFAULT_CHAT_CHROME_TITLE,
+        createdAt: now,
+        lastUsedAt: now,
+      }
+      const scratchRootPath = scopeProject
+        ? undefined
+        : scratchPersistenceRootForConversation(baseConversation.id)
+      const conversation = scopeProject
+        ? withProjectWorkspace(baseConversation, scopeProject)
+        : withScratchWorkspace(baseConversation, { persistenceRootPath: scratchRootPath })
+      setState((prev) => {
+        const projectsById = scopeProject
+          ? {
+              ...prev.projectsById,
+              [scopeProject.id]: createProjectRecord(
+                scopeProject.rootPath,
+                scopeProject.label,
+                now,
+                prev.projectsById[scopeProject.id],
+              ),
+            }
+          : prev.projectsById
+        const { open, overflow } = splitOpenAndHistory([
+          conversation,
+          ...(prev.conversationsByScopeId[scopeId] ?? []),
+        ])
+        return {
+          ...prev,
+          projectsById,
+          conversationsByScopeId: { ...prev.conversationsByScopeId, [scopeId]: open },
+          conversationHistoryByScopeId: {
+            ...prev.conversationHistoryByScopeId,
+            [scopeId]: dedupeConversations([
+              ...overflow,
+              ...(prev.conversationHistoryByScopeId[scopeId] ?? []),
+            ]),
+          },
+          activeConversationIdByBrowserTabId: {
+            ...prev.activeConversationIdByBrowserTabId,
+            [browserTabId]: conversation.id,
+          },
+          tabExtrasById: {
+            ...prev.tabExtrasById,
+            [browserTabId]: {
+              ...prev.tabExtrasById[browserTabId],
+              activeConversationId: conversation.id,
+              projectPath: scopeProject?.rootPath,
+              projectLabel: scopeProject?.label,
+              persistenceRootPath: scopeProject?.rootPath ?? scratchRootPath,
+            },
+          },
+          activeBrowserTabId: browserTabId,
+        }
+      })
+      browserShellTabExtrasStore.updateExtras(browserTabId, {
+        activeConversationId: conversation.id,
+        projectPath: scopeProject?.rootPath,
+        projectLabel: scopeProject?.label,
+        persistenceRootPath: scopeProject?.rootPath ?? scratchRootPath,
+      })
+      return { browserTabId, scopeId, conversation }
+    },
+    [],
+  )
+
+  const ensureConversationForTab = React.useCallback(
+    (request: EnsureConversationRequest): ActiveConversationIdentity => {
+      const scopeId = getBrowserShellConversationScopeId(request)
+      const currentState = stateRef.current
+      const activeConversationId =
+        currentState.activeConversationIdByBrowserTabId[request.browserTabId] ??
+        currentState.tabExtrasById[request.browserTabId]?.activeConversationId
+      const existing =
+        currentState.conversationsByScopeId[scopeId]?.find((conversation) => conversation.id === activeConversationId) ??
+        currentState.conversationHistoryByScopeId[scopeId]?.find((conversation) => conversation.id === activeConversationId)
+
+      if (existing) {
+        const project = getProjectForConversation(existing, currentState.projectsById)
+        return createConversationWithId({
+          ...request,
+          conversationId: existing.id,
+          label: existing.label,
+          projectPath: request.projectPath ?? project?.rootPath,
+          projectLabel: request.projectLabel ?? project?.label,
+        })
+      }
+      return createConversation(request)
+    },
+    [createConversation, createConversationWithId],
+  )
+
+  const setActiveBrowserTabId = React.useCallback((browserTabId: number | null) => {
+    setState((prev) => (
+      prev.activeBrowserTabId === browserTabId
+        ? prev
+        : { ...prev, activeBrowserTabId: browserTabId }
+    ))
+  }, [])
+
+  const setActiveBrowserTabContext = React.useCallback((request: EnsureConversationRequest) => {
+    const now = Date.now()
+    const project = request.projectPath?.trim()
+      ? createProjectRecord(request.projectPath, request.projectLabel, now)
+      : null
+    const existingExtras = browserShellTabExtrasStore.getExtras(request.browserTabId)
+    const extrasPatch: Partial<BrowserShellChatTabExtras> = {
+      profileId: request.profileId ?? existingExtras?.profileId,
+      projectPath: request.projectPath ?? existingExtras?.projectPath,
+      projectLabel: request.projectLabel ?? existingExtras?.projectLabel,
+      browsingSessionId:
+        request.browsingSessionId ?? existingExtras?.browsingSessionId,
+      persistenceRootPath:
+        request.persistenceRootPath ?? existingExtras?.persistenceRootPath,
+    }
+    const nextStoreExtras = { ...existingExtras, ...extrasPatch }
+    if (!tabExtrasSyncFieldsEqual(existingExtras, nextStoreExtras)) {
+      browserShellTabExtrasStore.updateExtras(request.browserTabId, extrasPatch)
+    }
+    setState((prev) => {
+      const currentExtras = prev.tabExtrasById[request.browserTabId]
+      const nextExtras: BrowserShellChatTabExtras = {
+        ...currentExtras,
+        profileId: extrasPatch.profileId ?? currentExtras?.profileId,
+        projectPath: extrasPatch.projectPath ?? currentExtras?.projectPath,
+        projectLabel: extrasPatch.projectLabel ?? currentExtras?.projectLabel,
+        browsingSessionId:
+          extrasPatch.browsingSessionId ?? currentExtras?.browsingSessionId,
+        persistenceRootPath:
+          extrasPatch.persistenceRootPath ?? currentExtras?.persistenceRootPath,
+      }
+      const projectsById = project
+        ? {
+            ...prev.projectsById,
+            [project.id]: createProjectRecord(project.rootPath, project.label, now, prev.projectsById[project.id]),
+          }
+        : prev.projectsById
+      const projectsChanged = projectsById !== prev.projectsById
+      const extrasChanged = !tabExtrasSyncFieldsEqual(currentExtras, nextExtras)
+      const activeChanged = prev.activeBrowserTabId !== request.browserTabId
+      if (!projectsChanged && !extrasChanged && !activeChanged) return prev
+
+      return {
+        ...prev,
+        projectsById,
+        activeBrowserTabId: request.browserTabId,
+        tabExtrasById: extrasChanged
+          ? {
+              ...prev.tabExtrasById,
+              [request.browserTabId]: nextExtras,
+            }
+          : prev.tabExtrasById,
+      }
+    })
+  }, [])
+
+  const getSelectedConversationForTab = React.useCallback((request: EnsureConversationRequest): ActiveConversationIdentity | null => {
+    const currentState = stateRef.current
+    const extras = browserShellTabExtrasStore.getExtras(request.browserTabId) ?? currentState.tabExtrasById[request.browserTabId]
+    const scopeRequest = {
+      ...request,
+      profileId: request.profileId ?? extras?.profileId,
+      projectPath: request.projectPath ?? extras?.projectPath,
+      browsingSessionId: request.browsingSessionId ?? extras?.browsingSessionId,
+      persistenceRootPath: request.persistenceRootPath ?? extras?.persistenceRootPath,
+    }
+    const scopeId = getBrowserShellConversationScopeId(scopeRequest)
+    const conversationId =
+      currentState.activeConversationIdByBrowserTabId[request.browserTabId] ??
+      extras?.activeConversationId
+    if (!conversationId) return null
+    const found = findConversationById(currentState, conversationId, scopeId)
+    if (!found) return null
+    return { browserTabId: request.browserTabId, scopeId: found.scopeId, conversation: found.conversation }
+  }, [])
+
+  const findConversationForTab = React.useCallback(
+    (request: EnsureConversationRequest & { conversationId: string }): ActiveConversationIdentity | null => {
+      const currentState = stateRef.current
+      const extras = browserShellTabExtrasStore.getExtras(request.browserTabId) ?? currentState.tabExtrasById[request.browserTabId]
+      return findConversationForTabSelector(currentState, request, extras)
+    },
+    [],
+  )
+
+  const selectConversationForTab = React.useCallback(
+    (request: EnsureConversationRequest & { conversationId: string }): ActiveConversationIdentity | null => {
+      const currentState = stateRef.current
+      const extras = browserShellTabExtrasStore.getExtras(request.browserTabId) ?? currentState.tabExtrasById[request.browserTabId]
+      const scopeRequest = {
+        ...request,
+        profileId: request.profileId ?? extras?.profileId,
+        projectPath: request.projectPath ?? extras?.projectPath,
+        browsingSessionId: request.browsingSessionId ?? extras?.browsingSessionId,
+        persistenceRootPath: request.persistenceRootPath ?? extras?.persistenceRootPath,
+      }
+      const scopeId = getBrowserShellConversationScopeId(scopeRequest)
+      const found = findConversationById(currentState, request.conversationId, scopeId)
+      if (!found) return null
+      const project = getProjectForConversation(found.conversation, currentState.projectsById)
+      const persistenceRootPath = persistenceRootForConversation(
+        found.conversation,
+        project,
+        request.persistenceRootPath ?? extras?.persistenceRootPath,
+      )
+      const extrasPatch: Partial<BrowserShellChatTabExtras> = {
+        activeConversationId: found.conversation.id,
+        ...(project
+          ? { projectPath: project.rootPath, projectLabel: project.label }
+          : { projectPath: undefined, projectLabel: undefined }),
+        persistenceRootPath,
+      }
+      browserShellTabExtrasStore.updateExtras(request.browserTabId, extrasPatch)
+      setState((prev) => ({
+        ...prev,
+        activeBrowserTabId: request.browserTabId,
+        activeConversationIdByBrowserTabId: {
+          ...prev.activeConversationIdByBrowserTabId,
+          [request.browserTabId]: found.conversation.id,
+        },
+        tabExtrasById: {
+          ...prev.tabExtrasById,
+          [request.browserTabId]: {
+            ...prev.tabExtrasById[request.browserTabId],
+            ...extrasPatch,
+          },
+        },
+      }))
+      return { browserTabId: request.browserTabId, scopeId: found.scopeId, conversation: found.conversation }
+    },
+    [],
+  )
+
+  const openConversationForSurface = React.useCallback(
+    (request: EnsureConversationRequest & { conversationId?: string }): ActiveConversationIdentity => {
+      if (request.conversationId) {
+        const selected = selectConversationForTab({ ...request, conversationId: request.conversationId })
+        if (selected) return selected
+        return createConversationWithId({ ...request, conversationId: request.conversationId })
+      }
+      const selected = getSelectedConversationForTab(request)
+      return selected ?? createConversation(request)
+    },
+    [createConversation, createConversationWithId, getSelectedConversationForTab, selectConversationForTab],
+  )
+
+  const syncBrowserTabs = React.useCallback((tabs: BrowserShellHostBrowserTab[]) => {
+    setState((prev) => (
+      browserTabsEqual(prev.browserTabs, tabs)
+        ? prev
+        : { ...prev, browserTabs: tabs }
+    ))
+  }, [])
+
+  const openPanelForTab = React.useCallback(
+    (
+      mode: Exclude<ChatPanelMode, 'closed'>,
+      seedPrompt?: string,
+      browserTabId?: number | null,
+    ) => {
+      const normalizedSeed = seedPrompt && seedPrompt.trim().length > 0 ? seedPrompt : null
+      const currentState = stateRef.current
+      const targetTabId = browserTabId ?? currentState.activeBrowserTabId
+      if (targetTabId !== null) {
+        const extras = browserShellTabExtrasStore.getExtras(targetTabId) ?? currentState.tabExtrasById[targetTabId]
+        openConversationForSurface({
+          browserTabId: targetTabId,
+          profileId: extras?.profileId,
+          projectPath: extras?.projectPath,
+          projectLabel: extras?.projectLabel,
+          browsingSessionId: extras?.browsingSessionId,
+          persistenceRootPath: extras?.persistenceRootPath,
+          label: DEFAULT_CHAT_CHROME_TITLE,
+        })
+      }
+      setState((prev) => {
+        const targetTabId = browserTabId ?? prev.activeBrowserTabId
+        if (targetTabId === null) return prev
+        return {
+          ...prev,
+          activeBrowserTabId: targetTabId,
+          modeByBrowserTabId: { ...prev.modeByBrowserTabId, [targetTabId]: mode },
+          pendingSeedByBrowserTabId: normalizedSeed
+            ? { ...prev.pendingSeedByBrowserTabId, [targetTabId]: normalizedSeed }
+            : prev.pendingSeedByBrowserTabId,
+          pendingSeedMentionContextsByBrowserTabId: normalizedSeed
+            ? { ...prev.pendingSeedMentionContextsByBrowserTabId, [targetTabId]: [] }
+            : prev.pendingSeedMentionContextsByBrowserTabId,
+          pendingSeedHtmlContentByBrowserTabId: normalizedSeed
+            ? { ...prev.pendingSeedHtmlContentByBrowserTabId, [targetTabId]: undefined }
+            : prev.pendingSeedHtmlContentByBrowserTabId,
+        }
+      })
+    },
+    [openConversationForSurface],
+  )
+
+  const openFullscreen = React.useCallback((seedPrompt?: string, browserTabId?: number | null) => {
+    openPanelForTab('fullscreen', seedPrompt, browserTabId)
+  }, [openPanelForTab])
+
+  const openDocked = React.useCallback((seedPrompt?: string, browserTabId?: number | null) => {
+    openPanelForTab('docked', seedPrompt, browserTabId)
+  }, [openPanelForTab])
+
+  const openDockedForHarness = React.useCallback((request: BrowserShellChatHarnessOpenRequest): BrowserShellChatHarnessOpenResult => {
+    const conversationId = request.conversationId.trim()
+    if (!conversationId) return { ok: false as const, error: 'Missing conversation id.' }
+
+    const currentState = stateRef.current
+    const targetTabId = request.browserTabId ?? currentState.activeBrowserTabId
+    if (targetTabId === null) return { ok: false as const, error: 'No active browser tab for harness side chat.' }
+    const mode: BrowserShellChatHarnessMode = request.mode === 'fullscreen' ? 'fullscreen' : 'docked'
+
+    const extras = browserShellTabExtrasStore.getExtras(targetTabId) ?? currentState.tabExtrasById[targetTabId]
+    const identity = openConversationForSurface({
+      browserTabId: targetTabId,
+      profileId: extras?.profileId,
+      projectPath: extras?.projectPath,
+      projectLabel: extras?.projectLabel,
+      browsingSessionId: extras?.browsingSessionId,
+      persistenceRootPath: extras?.persistenceRootPath,
+      conversationId,
+      label: request.label?.trim() || DEFAULT_CHAT_CHROME_TITLE,
+    })
+    if (request.runtime) {
+      setRuntimeSelection(identity.conversation.id, request.runtime)
+    }
+
+    const normalizedSeed = request.seedPrompt.trim()
+    setState((prev) => ({
+      ...prev,
+      activeBrowserTabId: targetTabId,
+      modeByBrowserTabId: { ...prev.modeByBrowserTabId, [targetTabId]: mode },
+      pendingSeedByBrowserTabId: normalizedSeed
+        ? { ...prev.pendingSeedByBrowserTabId, [targetTabId]: normalizedSeed }
+        : prev.pendingSeedByBrowserTabId,
+      pendingSeedMentionContextsByBrowserTabId: normalizedSeed
+        ? { ...prev.pendingSeedMentionContextsByBrowserTabId, [targetTabId]: [] }
+        : prev.pendingSeedMentionContextsByBrowserTabId,
+      pendingSeedHtmlContentByBrowserTabId: normalizedSeed
+        ? { ...prev.pendingSeedHtmlContentByBrowserTabId, [targetTabId]: undefined }
+        : prev.pendingSeedHtmlContentByBrowserTabId,
+    }))
+
+    return {
+      ok: true as const,
+      browserTabId: identity.browserTabId,
+      scopeId: identity.scopeId,
+      conversationId: identity.conversation.id,
+      sessionId: identity.conversation.id,
+      mode,
+    }
+  }, [openConversationForSurface, setRuntimeSelection])
+
+  const setModeForActive = React.useCallback((mode: ChatPanelMode) => {
+    setState((prev) => {
+      if (prev.activeBrowserTabId === null) return prev
+      const currentMode = prev.modeByBrowserTabId[prev.activeBrowserTabId] ?? 'closed'
+      if (mode !== 'closed' && currentMode === 'closed') return prev
+      return {
+        ...prev,
+        modeByBrowserTabId: { ...prev.modeByBrowserTabId, [prev.activeBrowserTabId]: mode },
+        pendingSeedByBrowserTabId:
+          mode === 'closed'
+            ? { ...prev.pendingSeedByBrowserTabId, [prev.activeBrowserTabId]: null }
+            : prev.pendingSeedByBrowserTabId,
+        pendingSeedMentionContextsByBrowserTabId:
+          mode === 'closed'
+            ? { ...prev.pendingSeedMentionContextsByBrowserTabId, [prev.activeBrowserTabId]: [] }
+            : prev.pendingSeedMentionContextsByBrowserTabId,
+        pendingSeedHtmlContentByBrowserTabId:
+          mode === 'closed'
+            ? { ...prev.pendingSeedHtmlContentByBrowserTabId, [prev.activeBrowserTabId]: undefined }
+            : prev.pendingSeedHtmlContentByBrowserTabId,
+      }
+    })
+  }, [])
+
+  const clearPendingSeed = React.useCallback(() => {
+    setState((prev) => {
+      if (prev.activeBrowserTabId === null) return prev
+      if (!prev.pendingSeedByBrowserTabId[prev.activeBrowserTabId]) return prev
+      return {
+        ...prev,
+        pendingSeedByBrowserTabId: {
+          ...prev.pendingSeedByBrowserTabId,
+          [prev.activeBrowserTabId]: null,
+        },
+        pendingSeedMentionContextsByBrowserTabId: {
+          ...prev.pendingSeedMentionContextsByBrowserTabId,
+          [prev.activeBrowserTabId]: [],
+        },
+        pendingSeedHtmlContentByBrowserTabId: {
+          ...prev.pendingSeedHtmlContentByBrowserTabId,
+          [prev.activeBrowserTabId]: undefined,
+        },
+      }
+    })
+  }, [])
+
+  const clearPendingSeedForBrowserTab = React.useCallback((browserTabId: number) => {
+    setState((prev) => {
+      if (!prev.pendingSeedByBrowserTabId[browserTabId]) return prev
+      return {
+        ...prev,
+        pendingSeedByBrowserTabId: {
+          ...prev.pendingSeedByBrowserTabId,
+          [browserTabId]: null,
+        },
+        pendingSeedMentionContextsByBrowserTabId: {
+          ...prev.pendingSeedMentionContextsByBrowserTabId,
+          [browserTabId]: [],
+        },
+        pendingSeedHtmlContentByBrowserTabId: {
+          ...prev.pendingSeedHtmlContentByBrowserTabId,
+          [browserTabId]: undefined,
+        },
+      }
+    })
+  }, [])
+
+  const setPendingSeedForBrowserTab = React.useCallback((
+    browserTabId: number,
+    seedPrompt: string | null | undefined,
+    mentionContexts: MentionContextDescriptor[] = [],
+    htmlContent?: string,
+  ) => {
+    const normalizedSeed = seedPrompt && seedPrompt.trim().length > 0 ? seedPrompt.trim() : null
+    const normalizedHtmlContent = htmlContent?.trim() || undefined
+    setState((prev) => ({
+      ...prev,
+      pendingSeedByBrowserTabId: {
+        ...prev.pendingSeedByBrowserTabId,
+        [browserTabId]: normalizedSeed,
+      },
+      pendingSeedMentionContextsByBrowserTabId: {
+        ...prev.pendingSeedMentionContextsByBrowserTabId,
+        [browserTabId]: normalizedSeed ? mentionContexts : [],
+      },
+      pendingSeedHtmlContentByBrowserTabId: {
+        ...prev.pendingSeedHtmlContentByBrowserTabId,
+        [browserTabId]: normalizedSeed ? normalizedHtmlContent : undefined,
+      },
+    }))
+  }, [])
+
+  const removeBrowserTab = React.useCallback((browserTabId: number) => {
+    browserShellTabExtrasStore.removeExtras(browserTabId)
+    setState((prev) => {
+      const { [browserTabId]: _removed, ...rest } = prev.activeConversationIdByBrowserTabId
+      const { [browserTabId]: _removedExtras, ...restExtras } = prev.tabExtrasById
+      const { [browserTabId]: _removedMode, ...restModes } = prev.modeByBrowserTabId
+      const { [browserTabId]: _removedSeed, ...restSeeds } = prev.pendingSeedByBrowserTabId
+      const { [browserTabId]: _removedSeedMentions, ...restSeedMentions } = prev.pendingSeedMentionContextsByBrowserTabId
+      const { [browserTabId]: _removedSeedHtml, ...restSeedHtml } = prev.pendingSeedHtmlContentByBrowserTabId
+      return {
+        ...prev,
+        activeConversationIdByBrowserTabId: rest,
+        tabExtrasById: restExtras,
+        modeByBrowserTabId: restModes,
+        pendingSeedByBrowserTabId: restSeeds,
+        pendingSeedMentionContextsByBrowserTabId: restSeedMentions,
+        pendingSeedHtmlContentByBrowserTabId: restSeedHtml,
+        activeBrowserTabId: prev.activeBrowserTabId === browserTabId ? null : prev.activeBrowserTabId,
+      }
+    })
+  }, [])
+
+  const setActiveConversation = React.useCallback((browserTabId: number, conversationId: string) => {
+    const current = stateRef.current
+    const currentExtras = browserShellTabExtrasStore.getExtras(browserTabId) ?? current.tabExtrasById[browserTabId]
+    const found = findConversationById(current, conversationId)
+    const project = getProjectForConversation(found?.conversation, current.projectsById)
+    const persistenceRootPath = persistenceRootForConversation(
+      found?.conversation,
+      project,
+      currentExtras?.persistenceRootPath,
+    )
+    const extrasPatch: Partial<BrowserShellChatTabExtras> = {
+      activeConversationId: conversationId,
+      ...(project
+        ? { projectPath: project.rootPath, projectLabel: project.label }
+        : { projectPath: undefined, projectLabel: undefined }),
+      persistenceRootPath,
+    }
+    if (
+      current.activeBrowserTabId === browserTabId &&
+      current.activeConversationIdByBrowserTabId[browserTabId] === conversationId &&
+      currentExtras?.activeConversationId === conversationId &&
+      currentExtras?.projectPath === extrasPatch.projectPath &&
+      currentExtras?.projectLabel === extrasPatch.projectLabel &&
+      currentExtras?.persistenceRootPath === extrasPatch.persistenceRootPath
+    ) {
+      return
+    }
+    browserShellTabExtrasStore.updateExtras(browserTabId, extrasPatch)
+    setState((prev) => {
+      if (
+        prev.activeBrowserTabId === browserTabId &&
+        prev.activeConversationIdByBrowserTabId[browserTabId] === conversationId &&
+        prev.tabExtrasById[browserTabId]?.activeConversationId === conversationId &&
+        prev.tabExtrasById[browserTabId]?.projectPath === extrasPatch.projectPath &&
+        prev.tabExtrasById[browserTabId]?.projectLabel === extrasPatch.projectLabel &&
+        prev.tabExtrasById[browserTabId]?.persistenceRootPath === extrasPatch.persistenceRootPath
+      ) {
+        return prev
+      }
+      return {
+        ...prev,
+        activeBrowserTabId: browserTabId,
+        activeConversationIdByBrowserTabId: {
+          ...prev.activeConversationIdByBrowserTabId,
+          [browserTabId]: conversationId,
+        },
+        tabExtrasById: {
+          ...prev.tabExtrasById,
+          [browserTabId]: {
+            ...prev.tabExtrasById[browserTabId],
+            ...extrasPatch,
+          },
+        },
+      }
+    })
+  }, [])
+
+  const removeConversation = React.useCallback((scopeId: string, browserTabId: number, conversationId: string) => {
+    setState((prev) => {
+      const nextOpen = (prev.conversationsByScopeId[scopeId] ?? []).filter((conversation) => conversation.id !== conversationId)
+      const nextHistory = dedupeConversations([
+        ...(prev.conversationsByScopeId[scopeId] ?? []).filter((conversation) => conversation.id === conversationId),
+        ...(prev.conversationHistoryByScopeId[scopeId] ?? []),
+      ])
+      const nextActive = nextOpen[0]?.id
+      const activeConversationIdByBrowserTabId = { ...prev.activeConversationIdByBrowserTabId }
+      if (activeConversationIdByBrowserTabId[browserTabId] === conversationId) {
+        if (nextActive) activeConversationIdByBrowserTabId[browserTabId] = nextActive
+        else delete activeConversationIdByBrowserTabId[browserTabId]
+      }
+      const { [conversationId]: _dismissed, ...restDismissed } = prev.dismissedCurrentTabByConversationId
+      const { [conversationId]: _displayed, ...restDisplayed } = prev.displayedCurrentTabByConversationId
+      return {
+        ...prev,
+        conversationsByScopeId: { ...prev.conversationsByScopeId, [scopeId]: nextOpen },
+        conversationHistoryByScopeId: { ...prev.conversationHistoryByScopeId, [scopeId]: nextHistory },
+        activeConversationIdByBrowserTabId,
+        tabExtrasById: {
+          ...prev.tabExtrasById,
+          [browserTabId]: {
+            ...prev.tabExtrasById[browserTabId],
+            activeConversationId: activeConversationIdByBrowserTabId[browserTabId],
+          },
+        },
+        dismissedCurrentTabByConversationId: restDismissed,
+        displayedCurrentTabByConversationId: restDisplayed,
+      }
+    })
+  }, [])
+
+  const openConversationFromHistory = React.useCallback((scopeId: string, browserTabId: number, conversationId: string) => {
+    const existing = stateRef.current.conversationHistoryByScopeId[scopeId]?.find(
+      (conversation) => conversation.id === conversationId,
+    )
+    if (!existing) return
+    const project = getProjectForConversation(existing, stateRef.current.projectsById)
+    const currentExtras = browserShellTabExtrasStore.getExtras(browserTabId) ?? stateRef.current.tabExtrasById[browserTabId]
+    const persistenceRootPath = persistenceRootForConversation(
+      existing,
+      project,
+      currentExtras?.persistenceRootPath,
+    )
+    const extrasPatch: Partial<BrowserShellChatTabExtras> = {
+      activeConversationId: conversationId,
+      ...(project
+        ? { projectPath: project.rootPath, projectLabel: project.label }
+        : { projectPath: undefined, projectLabel: undefined }),
+      persistenceRootPath,
+    }
+    browserShellTabExtrasStore.updateExtras(browserTabId, extrasPatch)
+    setState((prev) => {
+      const prevOpen = prev.conversationsByScopeId[scopeId] ?? []
+      const prevHistory = prev.conversationHistoryByScopeId[scopeId] ?? []
+      const nextConversation = { ...existing, lastUsedAt: Date.now() }
+      const { open, overflow } = splitOpenAndHistory([
+        nextConversation,
+        ...prevOpen.filter((conversation) => conversation.id !== conversationId),
+      ])
+      return {
+        ...prev,
+        activeBrowserTabId: browserTabId,
+        conversationsByScopeId: { ...prev.conversationsByScopeId, [scopeId]: open },
+        conversationHistoryByScopeId: {
+          ...prev.conversationHistoryByScopeId,
+          [scopeId]: dedupeConversations([
+            ...overflow,
+            ...prevHistory.filter((conversation) => conversation.id !== conversationId),
+          ]),
+        },
+        activeConversationIdByBrowserTabId: {
+          ...prev.activeConversationIdByBrowserTabId,
+          [browserTabId]: conversationId,
+        },
+        tabExtrasById: {
+          ...prev.tabExtrasById,
+          [browserTabId]: {
+            ...prev.tabExtrasById[browserTabId],
+            ...extrasPatch,
+          },
+        },
+      }
+    })
+  }, [])
+
+  const removeConversationFromHistory = React.useCallback((scopeId: string, conversationId: string) => {
+    setState((prev) => {
+      const { [conversationId]: _removedStatus, ...restStatuses } = prev.conversationFaviconStatusById
+      return {
+        ...prev,
+        conversationHistoryByScopeId: {
+          ...prev.conversationHistoryByScopeId,
+          [scopeId]: (prev.conversationHistoryByScopeId[scopeId] ?? []).filter(
+            (conversation) => conversation.id !== conversationId,
+          ),
+        },
+        conversationFaviconStatusById: restStatuses,
+      }
+    })
+  }, [])
+
+  const updateConversationLabel = React.useCallback((scopeId: string, conversationId: string, label: string) => {
+    setState((prev) => ({
+      ...prev,
+      conversationsByScopeId: {
+        ...prev.conversationsByScopeId,
+        [scopeId]: (prev.conversationsByScopeId[scopeId] ?? []).map((conversation) =>
+          conversation.id === conversationId ? { ...conversation, label } : conversation,
+        ),
+      },
+      conversationHistoryByScopeId: {
+        ...prev.conversationHistoryByScopeId,
+        [scopeId]: (prev.conversationHistoryByScopeId[scopeId] ?? []).map((conversation) =>
+          conversation.id === conversationId ? { ...conversation, label } : conversation,
+        ),
+      },
+    }))
+  }, [])
+
+  const updateConversationInputState = React.useCallback(
+    (scopeId: string, conversationId: string, inputState: Partial<NonNullable<BrowserShellChatConversation['inputState']>>) => {
+      const nextInputState = typeof inputState.inputValue === 'string' ? { inputValue: inputState.inputValue } : undefined
+      if (!nextInputState) return
+      setState((prev) => ({
+        ...prev,
+        conversationsByScopeId: {
+          ...prev.conversationsByScopeId,
+          [scopeId]: (prev.conversationsByScopeId[scopeId] ?? []).map((conversation) =>
+            conversation.id === conversationId
+              ? { ...conversation, inputState: { ...conversation.inputState, ...nextInputState } }
+              : conversation,
+          ),
+        },
+      }))
+    },
+    [],
+  )
+
+  const reorderConversationsForScope = React.useCallback((scopeId: string, conversations: BrowserShellChatConversation[]) => {
+    setState((prev) => ({
+      ...prev,
+      conversationsByScopeId: { ...prev.conversationsByScopeId, [scopeId]: dedupeConversations(conversations) },
+    }))
+  }, [])
+
+  const clearAllChatTabs = React.useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      ...createEmptyChatConversationsState(),
+      activeBrowserTabId: null,
+      modeByBrowserTabId: {},
+      pendingSeedByBrowserTabId: {},
+      pendingSeedMentionContextsByBrowserTabId: {},
+      pendingSeedHtmlContentByBrowserTabId: {},
+      runtimeByConversationId: {},
+      dismissedCurrentTabByConversationId: {},
+      displayedCurrentTabByConversationId: {},
+      conversationFaviconStatusById: {},
+    }))
+    browserShellTabExtrasStore.clear()
+  }, [])
+
+  const updateBrowserTabExtras = React.useCallback((browserTabId: number, extras: Partial<BrowserShellChatTabExtras>) => {
+    const project = extras.projectPath?.trim()
+      ? createProjectRecord(extras.projectPath, extras.projectLabel, Date.now())
+      : null
+    browserShellTabExtrasStore.updateExtras(browserTabId, extras)
+    setState((prev) => ({
+      ...prev,
+      projectsById: project
+        ? {
+            ...prev.projectsById,
+            [project.id]: createProjectRecord(project.rootPath, project.label, Date.now(), prev.projectsById[project.id]),
+          }
+        : prev.projectsById,
+      tabExtrasById: {
+        ...prev.tabExtrasById,
+        [browserTabId]: { ...prev.tabExtrasById[browserTabId], ...extras },
+      },
+    }))
+  }, [])
+
+  const getBrowserTabChatTransfer = React.useCallback((browserTabId: number): TearOutChatTransfer => {
+    const current = stateRef.current
+    const extras = browserShellTabExtrasStore.getExtras(browserTabId) ?? current.tabExtrasById[browserTabId] ?? {}
+    return {
+      sourceTabId: browserTabId,
+      activeConversationId: current.activeConversationIdByBrowserTabId[browserTabId] ?? extras.activeConversationId,
+      profileId: extras.profileId,
+      projectPath: extras.projectPath,
+      projectLabel: extras.projectLabel,
+      browsingSessionId: extras.browsingSessionId,
+      persistenceRootPath: extras.persistenceRootPath,
+    }
+  }, [])
+
+  const adoptBrowserTabChatTransfer = React.useCallback((transfer: TearOutChatTransfer | undefined, targetTabId: number) => {
+    if (!transfer) return
+    setState((prev) => {
+      const nextActive = { ...prev.activeConversationIdByBrowserTabId }
+      if (transfer.activeConversationId) {
+        nextActive[targetTabId] = transfer.activeConversationId
+        delete nextActive[transfer.sourceTabId]
+      }
+      const sourceExtras = browserShellTabExtrasStore.getExtras(transfer.sourceTabId) ?? prev.tabExtrasById[transfer.sourceTabId]
+      browserShellTabExtrasStore.transferExtras(transfer.sourceTabId, targetTabId, {
+        activeConversationId: transfer.activeConversationId ?? sourceExtras?.activeConversationId,
+        profileId: transfer.profileId ?? sourceExtras?.profileId,
+        projectPath: transfer.projectPath ?? sourceExtras?.projectPath,
+        projectLabel: transfer.projectLabel ?? sourceExtras?.projectLabel,
+        browsingSessionId: transfer.browsingSessionId ?? sourceExtras?.browsingSessionId,
+        persistenceRootPath: transfer.persistenceRootPath ?? sourceExtras?.persistenceRootPath,
+      })
+      const { [transfer.sourceTabId]: _sourceExtras, ...restExtras } = prev.tabExtrasById
+      return {
+        ...prev,
+        activeBrowserTabId: targetTabId,
+        activeConversationIdByBrowserTabId: nextActive,
+        tabExtrasById: {
+          ...restExtras,
+          [targetTabId]: {
+            ...sourceExtras,
+            activeConversationId: transfer.activeConversationId ?? sourceExtras?.activeConversationId,
+            profileId: transfer.profileId ?? sourceExtras?.profileId,
+            projectPath: transfer.projectPath ?? sourceExtras?.projectPath,
+            projectLabel: transfer.projectLabel ?? sourceExtras?.projectLabel,
+            browsingSessionId: transfer.browsingSessionId ?? sourceExtras?.browsingSessionId,
+            persistenceRootPath: transfer.persistenceRootPath ?? sourceExtras?.persistenceRootPath,
+          },
+        },
+      }
+    })
+  }, [])
+
+  const migrateActiveConversationToScope = React.useCallback((browserTabId: number, sourceScopeId: string, targetScopeId: string) => {
+    const conversationId = stateRef.current.activeConversationIdByBrowserTabId[browserTabId]
+    const conversation = stateRef.current.conversationsByScopeId[sourceScopeId]?.find(
+      (candidate) => candidate.id === conversationId,
+    )
+    if (!conversation) return
+    setState((prev) => {
+      const targetProjectPath = projectPathFromScopeId(targetScopeId)
+      const project = targetProjectPath
+        ? upsertProjectRecord(
+            prev.projectsById,
+            targetProjectPath,
+            prev.tabExtrasById[browserTabId]?.projectLabel,
+            Date.now(),
+          )
+        : null
+      const projectsById = project
+        ? { ...prev.projectsById, [project.id]: project }
+        : prev.projectsById
+      const scratchRootPath = project
+        ? undefined
+        : persistenceRootForConversation(conversation, null, prev.tabExtrasById[browserTabId]?.persistenceRootPath) ??
+          scratchPersistenceRootForConversation(conversation.id, {
+            profileId: prev.tabExtrasById[browserTabId]?.profileId,
+            browsingSessionId: prev.tabExtrasById[browserTabId]?.browsingSessionId,
+          })
+      const nextConversation = project
+        ? withProjectWorkspace(conversation, project)
+        : withScratchWorkspace(conversation, { persistenceRootPath: scratchRootPath })
+      return {
+        ...prev,
+        projectsById,
+        conversationsByScopeId: {
+          ...prev.conversationsByScopeId,
+          [sourceScopeId]: (prev.conversationsByScopeId[sourceScopeId] ?? []).filter(
+            (candidate) => candidate.id !== conversation.id,
+          ),
+          [targetScopeId]: dedupeConversations([
+            nextConversation,
+            ...(prev.conversationsByScopeId[targetScopeId] ?? []),
+          ]),
+        },
+      }
+    })
+  }, [])
+
+  const migrateEphemeralConversationToProjectScope = React.useCallback(
+    (browserTabId: number, projectPath: string, projectLabel?: string) => {
+      const project = createProjectRecord(projectPath, projectLabel, Date.now())
+      const extras = stateRef.current.tabExtrasById[browserTabId]
+      const sourceScopeId = getBrowserShellConversationScopeId({
+        browserTabId,
+        profileId: extras?.profileId,
+        projectPath: extras?.projectPath,
+        browsingSessionId: extras?.browsingSessionId,
+      })
+      const targetScopeId = getBrowserShellConversationScopeId({ browserTabId, projectPath })
+      setState((prev) => ({
+        ...prev,
+        projectsById: {
+          ...prev.projectsById,
+          [project.id]: createProjectRecord(project.rootPath, project.label, Date.now(), prev.projectsById[project.id]),
+        },
+      }))
+      updateBrowserTabExtras(browserTabId, { projectPath, projectLabel, persistenceRootPath: project.rootPath })
+      migrateActiveConversationToScope(browserTabId, sourceScopeId, targetScopeId)
+      const conversationId = stateRef.current.activeConversationIdByBrowserTabId[browserTabId]
+      if (conversationId) {
+        setRuntimeSelection(conversationId, { agentExecutionMode: 'project' })
+      }
+    },
+    [migrateActiveConversationToScope, setRuntimeSelection, updateBrowserTabExtras],
+  )
+
+  const attachProjectToBrowserTab = React.useCallback(
+    (browserTabId: number, projectPath: string, projectLabel?: string) => {
+      migrateEphemeralConversationToProjectScope(browserTabId, projectPath, projectLabel)
+    },
+    [migrateEphemeralConversationToProjectScope],
+  )
+
+  const detachProjectFromBrowserTab = React.useCallback(
+    (browserTabId: number) => {
+      const extras = browserShellTabExtrasStore.getExtras(browserTabId) ?? stateRef.current.tabExtrasById[browserTabId]
+      const sourceScopeId = getBrowserShellConversationScopeId({
+        browserTabId,
+        profileId: extras?.profileId,
+        projectPath: extras?.projectPath,
+        browsingSessionId: extras?.browsingSessionId,
+      })
+      const targetScopeId = getBrowserShellConversationScopeId({
+        browserTabId,
+        profileId: extras?.profileId,
+        browsingSessionId: extras?.browsingSessionId,
+      })
+      const conversationId = stateRef.current.activeConversationIdByBrowserTabId[browserTabId] ?? extras?.activeConversationId
+      const persistenceRootPath = conversationId
+        ? scratchPersistenceRootForConversation(conversationId, {
+            profileId: extras?.profileId,
+            browsingSessionId: extras?.browsingSessionId,
+          })
+        : extras?.persistenceRootPath
+      updateBrowserTabExtras(browserTabId, { projectPath: undefined, projectLabel: undefined, persistenceRootPath })
+      migrateActiveConversationToScope(browserTabId, sourceScopeId, targetScopeId)
+      if (conversationId) {
+        setRuntimeSelection(conversationId, { agentExecutionMode: 'no-project-browsing' })
+      }
+    },
+    [migrateActiveConversationToScope, setRuntimeSelection, updateBrowserTabExtras],
+  )
+
+  const activeConversation = React.useMemo<ActiveConversationIdentity | null>(() => {
+    if (state.activeBrowserTabId === null) return null
+    const conversationId = state.activeConversationIdByBrowserTabId[state.activeBrowserTabId]
+    if (!conversationId) return null
+    const extras = tabExtrasSnapshot[state.activeBrowserTabId] ?? state.tabExtrasById[state.activeBrowserTabId]
+    const preferredScopeId = getBrowserShellConversationScopeId({
+      browserTabId: state.activeBrowserTabId,
+      profileId: extras?.profileId,
+      projectPath: extras?.projectPath,
+      browsingSessionId: extras?.browsingSessionId,
+    })
+    const found = findConversationById(state, conversationId, preferredScopeId)
+    if (!found) return null
+    return { browserTabId: state.activeBrowserTabId, scopeId: found.scopeId, conversation: found.conversation }
+  }, [
+    state,
+    tabExtrasSnapshot,
+  ])
+
+  const resolveChatContext = React.useCallback(
+    (identity: ActiveConversationIdentity | null | undefined): BrowserShellChatContext | null => {
+      if (!identity) return null
+      const extras = browserShellTabExtrasStore.getExtras(identity.browserTabId) ?? stateRef.current.tabExtrasById[identity.browserTabId]
+      const project = getProjectForConversation(identity.conversation, stateRef.current.projectsById)
+      const projectPath = project?.rootPath ?? (identity.conversation.workspace?.kind === 'project'
+        ? identity.conversation.workspace.cwdPath
+        : identity.conversation.workspace
+          ? undefined
+          : extras?.projectPath)
+      const roots = scopeRootForConversation({
+        conversationId: identity.conversation.id,
+        browserTabId: identity.browserTabId,
+        profileId: extras?.profileId,
+        projectPath,
+        browsingSessionId: extras?.browsingSessionId,
+        persistenceRootPath: extras?.persistenceRootPath,
+        workspace: identity.conversation.workspace,
+      })
+      const openBrowserTabs = stateRef.current.browserTabs.map(toBrowserTabContext)
+      const matchedTab = openBrowserTabs.find((tab) => tab.tabId === String(identity.browserTabId))
+      // The implicit current-tab attachment can be dismissed via the
+      // PageReferenceCard X above the composer. While dismissed we drop the
+      // page context from the request payload, but keep `openBrowserTabs`
+      // intact so explicit `@`-mentions still resolve.
+      const dismissed = Boolean(stateRef.current.dismissedCurrentTabByConversationId[identity.conversation.id])
+      // Prefer the page-attachment hook's published "what the card shows"
+      // snapshot so the request payload mirrors the visible card 1:1 even
+      // during navigation gaps (where `matchedTab` has already advanced to
+      // the new URL while the card is still rendering the previous page).
+      const overrideTab = stateRef.current.displayedCurrentTabByConversationId[identity.conversation.id]
+      const currentBrowserTab = dismissed
+        ? undefined
+        : overrideTab
+          ? { tabId: String(identity.browserTabId), title: overrideTab.title, url: overrideTab.url }
+          : matchedTab
+      const runtime = getRuntimeSelection(identity.conversation.id)
+      const agentExecutionMode = project ? 'project' : runtime.agentExecutionMode
+      return {
+        identity: {
+          browserTabId: identity.browserTabId,
+          conversationId: identity.conversation.id,
+          sessionId: identity.conversation.id,
+          scopeId: identity.scopeId,
+          profileId: extras?.profileId,
+          projectId: project?.id ?? identity.conversation.projectId,
+          projectPath,
+          projectLabel: project?.label ?? extras?.projectLabel,
+          browsingSessionId: extras?.browsingSessionId,
+          workspaceRootPath: roots.workspaceRootPath,
+          persistenceRootPath: roots.persistenceRootPath,
+          cwdPath: roots.cwdPath,
+        },
+        runtime: {
+          ...runtime,
+          agentExecutionMode,
+        },
+        currentBrowserTab,
+        openBrowserTabs,
+        browserUrl: currentBrowserTab?.url,
+        capabilities: getBrowserShellRuntimeCapabilities(runtime.provider),
+      }
+    },
+    [getRuntimeSelection],
+  )
+
+  const activeChatContext = React.useMemo(
+    () => resolveChatContext(activeConversation),
+    [activeConversation, resolveChatContext],
+  )
+
+  const mode = state.activeBrowserTabId === null ? 'closed' : state.modeByBrowserTabId[state.activeBrowserTabId] ?? 'closed'
+  const pendingSeed = state.activeBrowserTabId === null ? null : state.pendingSeedByBrowserTabId[state.activeBrowserTabId] ?? null
+  const pendingSeedMentionContexts = React.useMemo(
+    () => state.activeBrowserTabId === null
+      ? []
+      : state.pendingSeedMentionContextsByBrowserTabId[state.activeBrowserTabId] ?? [],
+    [state.activeBrowserTabId, state.pendingSeedMentionContextsByBrowserTabId],
+  )
+  const pendingSeedHtmlContent = state.activeBrowserTabId === null ? undefined : state.pendingSeedHtmlContentByBrowserTabId[state.activeBrowserTabId]
+
+  // Reactive snapshot — re-renders consumers of `useChatHostState()` only
+  // when one of these fields changes.
+  const stateSnapshot = React.useMemo<ChatHostStateSnapshot>(
+    () => ({
+      projectsById: state.projectsById,
+      conversationsByScopeId: state.conversationsByScopeId,
+      conversationHistoryByScopeId: state.conversationHistoryByScopeId,
+      activeConversationIdByBrowserTabId: state.activeConversationIdByBrowserTabId,
+      tabExtrasById: tabExtrasSnapshot,
+      activeBrowserTabId: state.activeBrowserTabId,
+      modeByBrowserTabId: state.modeByBrowserTabId,
+      pendingSeedByBrowserTabId: state.pendingSeedByBrowserTabId,
+      pendingSeedMentionContextsByBrowserTabId: state.pendingSeedMentionContextsByBrowserTabId,
+      pendingSeedHtmlContentByBrowserTabId: state.pendingSeedHtmlContentByBrowserTabId,
+      browserTabs: state.browserTabs,
+      runtimeByConversationId: state.runtimeByConversationId,
+      dismissedCurrentTabByConversationId: state.dismissedCurrentTabByConversationId,
+      displayedCurrentTabByConversationId: state.displayedCurrentTabByConversationId,
+      conversationFaviconStatusById: state.conversationFaviconStatusById,
+      mode,
+      pendingSeed,
+      pendingSeedMentionContexts,
+      pendingSeedHtmlContent,
+      activeConversation,
+      activeChatContext,
+    }),
+    [
+      activeChatContext,
+      activeConversation,
+      mode,
+      pendingSeed,
+      pendingSeedHtmlContent,
+      pendingSeedMentionContexts,
+      state.activeBrowserTabId,
+      state.activeConversationIdByBrowserTabId,
+      state.browserTabs,
+      state.conversationFaviconStatusById,
+      state.conversationHistoryByScopeId,
+      state.conversationsByScopeId,
+      state.dismissedCurrentTabByConversationId,
+      state.displayedCurrentTabByConversationId,
+      state.modeByBrowserTabId,
+      state.pendingSeedByBrowserTabId,
+      state.pendingSeedHtmlContentByBrowserTabId,
+      state.pendingSeedMentionContextsByBrowserTabId,
+      state.projectsById,
+      state.runtimeByConversationId,
+      tabExtrasSnapshot,
+    ],
+  )
+  const panelStateSnapshot = React.useMemo<ChatHostPanelStateSnapshot>(
+    () => ({
+      activeBrowserTabId: state.activeBrowserTabId,
+      mode,
+    }),
+    [mode, state.activeBrowserTabId],
+  )
+
+  // Stable action bag — `useChatHostActions()` consumers don't re-render on
+  // state changes. Most callbacks are already `useCallback([], ...)` stable;
+  // the few inline arrows close over `setModeForActive` (also stable).
+  const actions = React.useMemo<ChatHostActions>(
+    () => ({
+      setActiveBrowserTabId,
+      setActiveBrowserTabContext,
+      syncBrowserTabs,
+      openFullscreen,
+      openDocked,
+      dockToSide: () => setModeForActive('docked'),
+      expandToFullscreen: () => setModeForActive('fullscreen'),
+      close: () => setModeForActive('closed'),
+      clearPendingSeed,
+      clearPendingSeedForBrowserTab,
+      setPendingSeedForBrowserTab,
+      getConversationsForScope: (scopeId) => stateRef.current.conversationsByScopeId[scopeId] ?? [],
+      getConversationHistoryForScope: (scopeId) => stateRef.current.conversationHistoryByScopeId[scopeId] ?? [],
+      getConversationByIdInScope: (scopeId, conversationId) =>
+        stateRef.current.conversationsByScopeId[scopeId]?.find((conversation) => conversation.id === conversationId) ??
+        stateRef.current.conversationHistoryByScopeId[scopeId]?.find((conversation) => conversation.id === conversationId),
+      createConversation,
+      createConversationInScope,
+      createConversationWithId,
+      ensureConversationForTab,
+      findConversationForTab,
+      getSelectedConversationForTab,
+      selectConversationForTab,
+      openConversationForSurface,
+      setActiveConversation,
+      removeBrowserTab,
+      removeConversation,
+      openConversationFromHistory,
+      removeConversationFromHistory,
+      updateConversationLabel,
+      updateConversationInputState,
+      getConversationInputState: (scopeId, conversationId) =>
+        stateRef.current.conversationsByScopeId[scopeId]?.find((conversation) => conversation.id === conversationId)?.inputState,
+      reorderConversationsForScope,
+      clearAllChatTabs,
+      updateBrowserTabExtras,
+      getBrowserTabExtras: (browserTabId) => browserShellTabExtrasStore.getExtras(browserTabId) ?? stateRef.current.tabExtrasById[browserTabId],
+      getFinderTargetState: () => {
+        const current = stateRef.current
+        return {
+          conversationsByScopeId: current.conversationsByScopeId,
+          conversationHistoryByScopeId: current.conversationHistoryByScopeId,
+          projectsById: current.projectsById,
+          tabExtrasById: current.tabExtrasById,
+        }
+      },
+      getBrowserTabChatTransfer,
+      adoptBrowserTabChatTransfer,
+      migrateActiveConversationToScope,
+      migrateEphemeralConversationToProjectScope,
+      attachProjectToBrowserTab,
+      detachProjectFromBrowserTab,
+      getScopeIdForTab: getBrowserShellConversationScopeId,
+      getScopeKindForTab: getBrowserShellConversationScopeKind,
+      getRuntimeSelection,
+      setRuntimeSelection,
+      setConversationFaviconStatus,
+      resolveChatContext,
+      dismissCurrentTabAttachment,
+      restoreCurrentTabAttachment,
+      setDisplayedCurrentTab,
+    }),
+    [
+      adoptBrowserTabChatTransfer,
+      attachProjectToBrowserTab,
+      clearAllChatTabs,
+      clearPendingSeedForBrowserTab,
+      clearPendingSeed,
+      createConversation,
+      createConversationInScope,
+      createConversationWithId,
+      detachProjectFromBrowserTab,
+      dismissCurrentTabAttachment,
+      restoreCurrentTabAttachment,
+      setDisplayedCurrentTab,
+      ensureConversationForTab,
+      findConversationForTab,
+      getSelectedConversationForTab,
+      getBrowserTabChatTransfer,
+      getRuntimeSelection,
+      migrateActiveConversationToScope,
+      migrateEphemeralConversationToProjectScope,
+      openDocked,
+      openConversationForSurface,
+      openConversationFromHistory,
+      openFullscreen,
+      removeBrowserTab,
+      removeConversation,
+      removeConversationFromHistory,
+      reorderConversationsForScope,
+      resolveChatContext,
+      setActiveBrowserTabId,
+      setActiveBrowserTabContext,
+      setActiveConversation,
+      setConversationFaviconStatus,
+      setModeForActive,
+      selectConversationForTab,
+      setRuntimeSelection,
+      setPendingSeedForBrowserTab,
+      syncBrowserTabs,
+      updateBrowserTabExtras,
+      updateConversationInputState,
+      updateConversationLabel,
+    ],
+  )
+
+  // Backward-compatible merged value for `useBrowserShellChatHost()`. Kept so
+  // existing consumers don't need to migrate; new consumers should prefer
+  // the focused `useChatHostState()` / `useChatHostActions()` accessors.
+  const value = React.useMemo<BrowserShellChatHostContextValue>(
+    () => ({ ...stateSnapshot, ...actions }),
+    [actions, stateSnapshot],
+  )
+
+  React.useEffect(() => {
+    if (
+      !(window.browserShell.isAgentHarnessEnabled || (
+        import.meta.env.DEV &&
+        window.localStorage.getItem('browser-shell:chat-debug') === '1'
+      ))
+    ) {
+      return
+    }
+
+    window.__browserShellChatDebug = {
+      close: () => setModeForActive('closed'),
+      getSnapshot: () => stateRef.current,
+      openDocked,
+      openDockedForHarness,
+      openFullscreen,
+    }
+
+    return () => {
+      if (window.__browserShellChatDebug?.openDocked === openDocked) {
+        delete window.__browserShellChatDebug
+      }
+    }
+  }, [openDocked, openDockedForHarness, openFullscreen, setModeForActive])
+
+  return (
+    <ChatHostActionsContext.Provider value={actions}>
+      <ChatHostPanelStateContext.Provider value={panelStateSnapshot}>
+        <ChatHostStateContext.Provider value={stateSnapshot}>
+          <ChatHostContext.Provider value={value}>{children}</ChatHostContext.Provider>
+        </ChatHostStateContext.Provider>
+      </ChatHostPanelStateContext.Provider>
+    </ChatHostActionsContext.Provider>
+  )
+}
+
+export function useBrowserShellChatHost(): BrowserShellChatHostContextValue {
+  const context = React.useContext(ChatHostContext)
+  if (!context) {
+    throw new Error('useBrowserShellChatHost must be used within BrowserShellChatHostProvider')
+  }
+  return context
+}
+
+/**
+ * Read the reactive chat-host state snapshot. Re-renders the consumer only
+ * when one of the snapshot fields changes — does not subscribe to action
+ * identity churn.
+ */
+export function useChatHostState(): ChatHostStateSnapshot {
+  const context = React.useContext(ChatHostStateContext)
+  if (!context) {
+    throw new Error('useChatHostState must be used within BrowserShellChatHostProvider')
+  }
+  return context
+}
+
+/**
+ * Read only the panel routing state needed by browser chrome/layout. This
+ * avoids re-rendering frame chrome for unrelated conversation/input updates.
+ */
+export function useChatHostPanelState(): ChatHostPanelStateSnapshot {
+  const context = React.useContext(ChatHostPanelStateContext)
+  if (!context) {
+    throw new Error('useChatHostPanelState must be used within BrowserShellChatHostProvider')
+  }
+  return context
+}
+
+/**
+ * Read the stable chat-host action bag. Components that only invoke chat
+ * actions (without rendering reactive state) should prefer this hook so
+ * they don't re-render on unrelated state updates.
+ */
+export function useChatHostActions(): ChatHostActions {
+  const context = React.useContext(ChatHostActionsContext)
+  if (!context) {
+    throw new Error('useChatHostActions must be used within BrowserShellChatHostProvider')
+  }
+  return context
+}

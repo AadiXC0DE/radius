@@ -1,0 +1,136 @@
+import {
+  BrowserWindow,
+  Menu,
+  app,
+  clipboard,
+  shell,
+  type ContextMenuParams,
+  type MenuItemConstructorOptions,
+  type WebContents,
+} from 'electron'
+
+/**
+ * Show a native text context menu (Cut/Copy/Paste/Select All, plus link and
+ * spellcheck affordances) whenever the OS raises a `context-menu` event from
+ * any WebContents in the app.
+ *
+ * Electron does NOT install a default text context menu — you have to do it
+ * yourself. Without this handler, right-clicking selected text in any of our
+ * renderer surfaces (the chat side panel, settings windows, etc.) is silently
+ * a no-op for end users.
+ *
+ * The menu is built from `params.editFlags` so it tracks Chromium's view of
+ * what the focused element supports — `Copy` only shows when there is a
+ * selection, `Paste` only when an editable element is focused with clipboard
+ * content available, etc.
+ */
+export function installTextContextMenu(): void {
+  app.on('web-contents-created', (_event, wc) => {
+    wc.on('context-menu', (_evt, params) => {
+      const template = buildTemplate(wc, params)
+      if (template.length === 0) return
+      const menu = Menu.buildFromTemplate(template)
+      const ownerWindow = BrowserWindow.fromWebContents(wc)
+      menu.popup(ownerWindow ? { window: ownerWindow } : {})
+    })
+  })
+}
+
+function buildTemplate(
+  wc: WebContents,
+  params: ContextMenuParams,
+): MenuItemConstructorOptions[] {
+  const items: MenuItemConstructorOptions[] = []
+
+  appendLinkItems(items, params)
+
+  if (params.isEditable === true) {
+    appendEditableItems(items, wc, params)
+  } else if ((params.selectionText ?? '').length > 0) {
+    appendSelectionItems(items, params)
+  }
+
+  return trimTrailingSeparators(items)
+}
+
+function appendLinkItems(
+  items: MenuItemConstructorOptions[],
+  params: ContextMenuParams,
+): void {
+  const linkURL = params.linkURL ?? ''
+  if (linkURL.length === 0) return
+
+  items.push(
+    {
+      label: 'Open Link in New Tab',
+      click: () => {
+        void shell.openExternal(linkURL)
+      },
+    },
+    {
+      label: 'Copy Link',
+      click: () => {
+        clipboard.writeText(linkURL)
+      },
+    },
+    { type: 'separator' },
+  )
+}
+
+function appendEditableItems(
+  items: MenuItemConstructorOptions[],
+  wc: WebContents,
+  params: ContextMenuParams,
+): void {
+  const { editFlags } = params
+
+  appendSpellingSuggestions(items, wc, params)
+
+  items.push(
+    { label: 'Undo', enabled: editFlags.canUndo, role: 'undo' },
+    { label: 'Redo', enabled: editFlags.canRedo, role: 'redo' },
+    { type: 'separator' },
+    { label: 'Cut', enabled: editFlags.canCut, role: 'cut' },
+    { label: 'Copy', enabled: editFlags.canCopy, role: 'copy' },
+    { label: 'Paste', enabled: editFlags.canPaste, role: 'paste' },
+    { label: 'Select All', enabled: editFlags.canSelectAll, role: 'selectAll' },
+  )
+}
+
+function appendSpellingSuggestions(
+  items: MenuItemConstructorOptions[],
+  wc: WebContents,
+  params: ContextMenuParams,
+): void {
+  if (!params.misspelledWord || !params.dictionarySuggestions?.length) return
+
+  for (const suggestion of params.dictionarySuggestions.slice(0, MAX_SPELLING_SUGGESTIONS)) {
+    items.push({
+      label: suggestion,
+      click: () => wc.replaceMisspelling(suggestion),
+    })
+  }
+  items.push({ type: 'separator' })
+}
+
+function appendSelectionItems(
+  items: MenuItemConstructorOptions[],
+  params: ContextMenuParams,
+): void {
+  const { editFlags } = params
+  items.push(
+    { label: 'Copy', enabled: editFlags.canCopy, role: 'copy' },
+    { label: 'Select All', enabled: editFlags.canSelectAll, role: 'selectAll' },
+  )
+}
+
+function trimTrailingSeparators(
+  items: MenuItemConstructorOptions[],
+): MenuItemConstructorOptions[] {
+  while (items.length > 0 && items[items.length - 1].type === 'separator') {
+    items.pop()
+  }
+  return items
+}
+
+const MAX_SPELLING_SUGGESTIONS = 5

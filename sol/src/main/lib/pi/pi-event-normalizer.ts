@@ -1,0 +1,463 @@
+import type { AgentEvent, AgentToolCallEvent, ToolKind, ToolMetadata } from '@inspector/chat-core'
+import * as browserHarnessModule from '@inspector/chat-core/agent/browser-harness'
+import * as shellCommandSummary from '@inspector/chat-core/agent/shell-command-summary'
+import type { BrowserShellChatMode } from '@shared/chat/contracts'
+import {
+  splitMemoryCitationFromText,
+} from '@main/lib/memory/memory-usage'
+
+type BrowserHarnessModule = typeof import('@inspector/chat-core/agent/browser-harness')
+type ShellCommandSummaryModule = typeof import('@inspector/chat-core/agent/shell-command-summary')
+
+function unwrapModuleNamespace<T extends object>(module: T): T {
+  const defaultExport = Reflect.get(module, 'default')
+  return defaultExport && typeof defaultExport === 'object' ? defaultExport as T : module
+}
+
+const browserHarness = unwrapModuleNamespace(browserHarnessModule) as BrowserHarnessModule
+const {
+  getBrowserHarnessToolLabel,
+  isBrowserHarnessToolName,
+  redactBrowserHarnessArgs,
+} = browserHarness
+const shellSummary = unwrapModuleNamespace(shellCommandSummary) as ShellCommandSummaryModule
+const {
+  shellArgCommand,
+  shellArgPath,
+  summarizeShellCommand,
+} = shellSummary
+
+type PiContentBlock =
+  | { type: 'text'; text?: string }
+  | { type: 'thinking'; thinking?: string }
+  | { type: 'toolCall'; id?: string; name?: string; arguments?: Record<string, unknown> }
+  | Record<string, unknown>
+
+type PiMessage = {
+  role?: string
+  content?: PiContentBlock[]
+  responseId?: string
+  timestamp?: number
+  model?: string
+  stopReason?: string
+  errorMessage?: string
+  diagnostics?: Array<{
+    type?: string
+    error?: { message?: string }
+    details?: Record<string, unknown>
+  }>
+}
+
+export type PiRawEvent = Record<string, unknown> & {
+  type?: string
+  message?: PiMessage
+  messages?: PiMessage[]
+  assistantMessageEvent?: Record<string, unknown>
+  toolCallId?: string
+  toolName?: string
+  args?: Record<string, unknown>
+  result?: unknown
+  isError?: boolean
+  partialResult?: unknown
+}
+
+export type PiEventNormalizationRun = {
+  runId: string
+  assistantTextByKey: Map<string, string>
+  aborted: boolean
+  chatMode?: BrowserShellChatMode
+  memoryCitationOpen?: boolean
+}
+
+export function isPiAuthError(message: string): boolean {
+  return /No API key found/i.test(message) ||
+    /no credentials are stored/i.test(message) ||
+    /Use\s+\/login/i.test(message) ||
+    /connect .*subscription/i.test(message) ||
+    /authentication token has been invalidated/i.test(message) ||
+    /token has been invalidated/i.test(message) ||
+    /invalidated oauth token/i.test(message) ||
+    /invalid.*oauth.*token/i.test(message) ||
+    /oauth.*token.*invalid/i.test(message) ||
+    /invalid_grant/i.test(message)
+}
+
+function stringifyValue(value: unknown): string {
+  if (value === undefined || value === null) return ''
+  if (typeof value === 'string') return value
+  try {
+    return JSON.stringify(value, null, 2)
+  } catch {
+    return String(value)
+  }
+}
+
+function isHostedWebSearchToolName(toolName: string): boolean {
+  const lower = toolName.toLowerCase()
+  return lower === 'web_search' || lower === 'websearch' || lower === 'codexwebsearch'
+}
+
+function extractMessageText(message: PiMessage | undefined): string {
+  if (!message?.content?.length) return ''
+  return message.content
+    .map((part) => (part.type === 'text' && typeof part.text === 'string' ? part.text : ''))
+    .join('')
+}
+
+function providerTransportFailureMessage(message: PiMessage | undefined): string | null {
+  if (message?.stopReason !== 'error') return null
+  const diagnostic = message.diagnostics?.find((item) => item?.type === 'provider_transport_failure')
+  if (!diagnostic) return null
+  const transportMessage = diagnostic.error?.message || message.errorMessage || 'provider stream disconnected'
+  return `Provider stream disconnected (${transportMessage}). Inspector is keeping the Pi run alive and replaying durable session events.`
+}
+
+function providerErrorMessage(message: PiMessage | undefined): string | null {
+  const transportMessage = providerTransportFailureMessage(message)
+  if (transportMessage) return transportMessage
+  if (message?.stopReason !== 'error') return null
+  const rawMessage = typeof message.errorMessage === 'string' && message.errorMessage.trim()
+    ? message.errorMessage.trim()
+    : 'Provider request failed before the model returned content.'
+  const trimmed = rawMessage.length > 1200 ? `${rawMessage.slice(0, 1200)}...` : rawMessage
+  return `Provider request failed: ${trimmed}`
+}
+
+function terminalProviderErrorMessage(message: PiMessage | undefined): string | null {
+  if (message?.stopReason !== 'error') return null
+  const diagnostic = message.diagnostics?.find((item) => item?.type === 'provider_transport_failure')
+  const rawMessage = typeof message.errorMessage === 'string' && message.errorMessage.trim()
+    ? message.errorMessage.trim()
+    : diagnostic?.error?.message || 'Provider request failed before the model returned content.'
+  const trimmed = rawMessage.length > 1200 ? `${rawMessage.slice(0, 1200)}...` : rawMessage
+  return `Provider request failed: ${trimmed}`
+}
+
+function agentEndAssistantMessage(raw: PiRawEvent): PiMessage | undefined {
+  if (raw.message?.role === 'assistant') return raw.message
+  return raw.messages?.find((message) => message?.role === 'assistant' && message.stopReason === 'error')
+}
+
+function getMessageKey(message: PiMessage | undefined): string {
+  if (message?.responseId) return message.responseId
+  if (message?.timestamp || message?.model) return `${message.timestamp ?? 'no-time'}:${message.model ?? 'no-model'}`
+  return 'assistant'
+}
+
+function stripMemoryCitationDelta(run: PiEventNormalizationRun, delta: string): string {
+  const endTag = '</oai-mem-citation>'
+  if (run.memoryCitationOpen) {
+    const endIndex = delta.indexOf(endTag)
+    if (endIndex < 0) return ''
+    run.memoryCitationOpen = false
+    return delta.slice(endIndex + endTag.length)
+  }
+
+  const startIndex = delta.indexOf('<oai-mem-citation>')
+  if (startIndex < 0) return delta
+  run.memoryCitationOpen = true
+  return delta.slice(0, startIndex)
+}
+
+function getToolKind(toolName: string): ToolKind {
+  if (isBrowserHarnessToolName(toolName)) return 'unknown'
+  if (isHostedWebSearchToolName(toolName)) return 'search'
+  const lower = toolName.toLowerCase()
+  if (lower.includes('grep')) return 'grep'
+  if (lower.includes('search') || lower.includes('find')) return 'search'
+  if (lower.includes('read') || lower.includes('cat') || lower.includes('view')) return 'read'
+  if (lower.includes('write') || lower.includes('create')) return 'write'
+  if (lower.includes('edit') || lower.includes('patch') || lower.includes('replace')) return 'edit'
+  if (lower.includes('bash') || lower.includes('shell') || lower.includes('exec') || lower.includes('command')) return 'terminal'
+  if (lower === 'ls' || lower.includes('list')) return 'ls'
+  if (lower.includes('todo') || lower.includes('plan')) return 'todos'
+  if (lower.includes('browser') || lower.includes('web')) return 'browser'
+  return 'unknown'
+}
+
+function getToolLabel(toolName: string, args?: Record<string, unknown>): string {
+  if (isBrowserHarnessToolName(toolName)) return getBrowserHarnessToolLabel(toolName)
+  if (isHostedWebSearchToolName(toolName)) {
+    const query = typeof args?.query === 'string' && args.query.trim() ? args.query.trim() : ''
+    return query ? `Searching web for "${query}"` : 'Searching web'
+  }
+  const kind = getToolKind(toolName)
+  const pathValue = shellArgPath(args)
+  const command = shellArgCommand(args)
+
+  if (command) return summarizeShellCommand(command)
+  if (kind === 'terminal') return 'Running command'
+  if (kind === 'read' && pathValue) return `Reading ${pathValue}`
+  if (kind === 'write' && pathValue) return `Writing ${pathValue}`
+  if (kind === 'edit' && pathValue) return `Editing ${pathValue}`
+  if (kind === 'grep' || kind === 'search') return 'Searching'
+  if (kind === 'ls') return 'Listing files'
+  if (kind === 'todos') return 'Planning'
+  return toolName || 'Running tool'
+}
+
+function getToolMetadata(toolName: string, args?: Record<string, unknown>): ToolMetadata {
+  if (isBrowserHarnessToolName(toolName)) {
+    return {
+      kind: 'unknown',
+      protocol: 'native',
+      isExploreLike: false,
+    }
+  }
+  const kind = getToolKind(toolName)
+  const command = shellArgCommand(args)
+
+  return {
+    kind,
+    protocol: (command || kind === 'terminal') ? 'bash' : kind === 'browser' || kind === 'search' ? 'web' : 'native',
+    isExploreLike: kind === 'grep' || kind === 'read' || kind === 'ls' || kind === 'search',
+    ...(command ? { command } : {}),
+  }
+}
+
+function extractToolResultText(value: unknown): string {
+  if (!value || typeof value !== 'object') return stringifyValue(value)
+  const result = value as { content?: Array<{ type?: string; text?: string }>; details?: unknown }
+  if (Array.isArray(result.content)) {
+    const text = result.content
+      .map((part) => (part.type === 'text' && typeof part.text === 'string' ? part.text : ''))
+      .join('\n')
+      .trim()
+    if (text) return text
+  }
+  return stringifyValue(result.details ?? value)
+}
+
+function normalizeToolResult(
+  toolName: string,
+  result: unknown,
+  isError: boolean | undefined,
+): { success?: unknown; error?: unknown } {
+  if (result && typeof result === 'object') {
+    const value = result as { success?: unknown; error?: unknown }
+    if ('success' in value || 'error' in value) return value
+    if (isHostedWebSearchToolName(toolName)) {
+      const details = (result as { details?: unknown }).details
+      if (details && typeof details === 'object') return isError ? { error: details } : { success: details }
+    }
+  }
+  return isError ? { error: result } : { success: result }
+}
+
+function redactedBrowserToolArgs(toolName: string, args: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  if (!args || typeof args !== 'object') return args
+  return redactBrowserHarnessArgs(toolName, args)
+}
+
+function redactPiRawEvent(raw: PiRawEvent): PiRawEvent {
+  const toolName = raw.toolName || ''
+  const args = redactedBrowserToolArgs(toolName, raw.args)
+  if (args === raw.args) return raw
+  return { ...raw, args }
+}
+
+function buildPiPlanEvent(
+  raw: PiRawEvent,
+  run: PiEventNormalizationRun,
+  text: string,
+  callIdSuffix: string,
+  timestampMs: number,
+): AgentToolCallEvent[] {
+  if (!text.trim()) return []
+  return [{
+    type: 'tool_call',
+    subtype: 'completed',
+    runId: run.runId,
+    timestampMs,
+    callId: `pi-plan-${run.runId}-${callIdSuffix}`,
+    toolName: 'CodexPlan',
+    toolLabel: 'Plan',
+    args: {},
+    result: {
+      success: {
+        markdown: text,
+        title: 'Plan',
+      },
+    },
+    raw: { ...raw, __adapter: 'pi' },
+    __adapter: 'pi',
+  }]
+}
+
+export function normalizePiEvent(raw: PiRawEvent, run: PiEventNormalizationRun): AgentEvent[] {
+  const eventRaw = redactPiRawEvent(raw)
+  const timestampMs = Date.now()
+  const base = {
+    runId: run.runId,
+    timestampMs,
+    raw: { ...eventRaw, __adapter: 'pi' },
+    __adapter: 'pi',
+  }
+
+  switch (eventRaw.type) {
+    case 'message': {
+      const message = providerErrorMessage(eventRaw.message)
+      if (!message) return []
+      return [{
+        ...base,
+        type: 'system',
+        level: 'warning',
+        message,
+      }]
+    }
+
+    case 'agent_start':
+      return [{
+        ...base,
+        type: 'thinking',
+        subtype: 'started',
+        text: '',
+      }]
+
+    case 'message_update': {
+      const messageEvent = eventRaw.assistantMessageEvent
+      if (messageEvent?.type === 'thinking_delta' && typeof messageEvent.delta === 'string') {
+        return [{
+          ...base,
+          type: 'thinking',
+          subtype: 'delta',
+          text: messageEvent.delta,
+        }]
+      }
+
+      if (messageEvent?.type === 'text_delta' && typeof messageEvent.delta === 'string') {
+        const delta = stripMemoryCitationDelta(run, messageEvent.delta)
+        if (!delta) return []
+        if (run.chatMode === 'plan') {
+          const key = getMessageKey(eventRaw.message)
+          const text = `${run.assistantTextByKey.get(key) ?? ''}${delta}`
+          run.assistantTextByKey.set(key, text)
+          return buildPiPlanEvent(raw, run, text, key, timestampMs)
+        }
+        return [{
+          ...base,
+          type: 'assistant',
+          text: delta,
+          modelCallId: getMessageKey(eventRaw.message),
+          isFinal: false,
+        }]
+      }
+
+      const rawText = extractMessageText(eventRaw.message)
+      const { text, threadIds } = splitMemoryCitationFromText(rawText)
+      if (!text) return []
+      const key = getMessageKey(eventRaw.message)
+      const previous = run.assistantTextByKey.get(key) ?? ''
+      run.assistantTextByKey.set(key, text)
+      if (text === previous) return []
+      if (run.chatMode === 'plan') {
+        return buildPiPlanEvent(raw, run, text, key, timestampMs)
+      }
+      return [{
+        ...base,
+        raw: { ...base.raw, __memoryThreadIds: threadIds },
+        type: 'assistant',
+        text,
+        modelCallId: key,
+        isFinal: false,
+      }]
+    }
+
+    case 'message_end': {
+      if (eventRaw.message?.role !== 'assistant') return []
+      const rawText = extractMessageText(eventRaw.message)
+      const { text, threadIds } = splitMemoryCitationFromText(rawText)
+      if (!text) return []
+      const key = getMessageKey(eventRaw.message)
+      run.assistantTextByKey.set(key, text)
+      if (run.chatMode === 'plan') {
+        return buildPiPlanEvent(raw, run, text, key, timestampMs)
+      }
+      return [{
+        ...base,
+        raw: { ...base.raw, __memoryThreadIds: threadIds },
+        type: 'assistant',
+        text,
+        modelCallId: key,
+        isFinal: true,
+      }]
+    }
+
+    case 'tool_execution_start': {
+      const toolName = eventRaw.toolName || 'tool'
+      const callId = eventRaw.toolCallId || `${toolName}-${timestampMs}`
+      const args = redactedBrowserToolArgs(toolName, eventRaw.args)
+      return [{
+        ...base,
+        type: 'tool_call',
+        subtype: 'started',
+        callId,
+        toolName,
+        toolLabel: getToolLabel(toolName, args),
+        args,
+        tool: getToolMetadata(toolName, args),
+      }]
+    }
+
+    case 'tool_execution_update': {
+      const toolName = eventRaw.toolName || 'tool'
+      const callId = eventRaw.toolCallId || `${toolName}-${timestampMs}`
+      const args = redactedBrowserToolArgs(toolName, eventRaw.args)
+      return [{
+        ...base,
+        type: 'tool_call',
+        subtype: 'streaming',
+        callId,
+        toolName,
+        toolLabel: getToolLabel(toolName, args),
+        args,
+        streamingOutput: extractToolResultText(eventRaw.partialResult),
+        tool: getToolMetadata(toolName, args),
+      }]
+    }
+
+    case 'tool_execution_end': {
+      const toolName = eventRaw.toolName || 'tool'
+      const callId = eventRaw.toolCallId || `${toolName}-${timestampMs}`
+      const args = redactedBrowserToolArgs(toolName, eventRaw.args)
+      return [{
+        ...base,
+        type: 'tool_call',
+        subtype: eventRaw.isError ? 'cancelled' : 'completed',
+        callId,
+        toolName,
+        toolLabel: getToolLabel(toolName, args),
+        args,
+        result: normalizeToolResult(toolName, eventRaw.result, eventRaw.isError),
+        streamingOutput: extractToolResultText(eventRaw.result),
+        tool: getToolMetadata(toolName, args),
+      }]
+    }
+
+    case 'agent_end': {
+      const message = terminalProviderErrorMessage(agentEndAssistantMessage(eventRaw))
+      if (message) {
+        return [
+          {
+            ...base,
+            type: 'error',
+            message,
+          },
+          {
+            ...base,
+            type: 'result',
+            exitCode: 1,
+          },
+        ]
+      }
+      return [{
+        ...base,
+        type: 'result',
+        exitCode: run.aborted ? 130 : 0,
+      }]
+    }
+
+    default:
+      return []
+  }
+}

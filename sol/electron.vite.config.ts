@@ -1,0 +1,139 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'path'
+import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
+import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
+
+import {
+  buildMainSentryDefines,
+  buildRendererSentryDefines,
+  createSentrySourceMapPlugin,
+  readPackageVersion,
+  readSentrySourceMapsEnabled,
+} from './build/sol-vite-sentry.ts'
+import {
+  buildSolViteAliases,
+  SOL_VITE_DEDUPE,
+  type SolViteAlias,
+} from './build/sol-vite-aliases.ts'
+
+// Path back to the inspector monorepo's `packages/` directory. Sol installs
+// as a standalone package, so we resolve the chat-related packages
+// directly from source via Vite aliases rather than `pnpm` workspace
+// resolution. `@inspector/ui` and `@inspector/logger` are stubbed in
+// `src/renderer/shared/inspector-stubs/` to avoid pulling the full
+// Inspector design system / consola into the bundle.
+//
+// Sol lives at the monorepo root. Override with INSPECTOR_REPO to point at a
+// different checkout.
+const PACKAGES_DIR = process.env.INSPECTOR_REPO
+  ? resolve(process.env.INSPECTOR_REPO, 'packages')
+  : resolve(__dirname, '../packages')
+const RELEASE_KIT_PACKAGES_DIR = process.env.INSPECTOR_REPO
+  ? resolve(process.env.INSPECTOR_REPO, 'release-kit/packages')
+  : resolve(__dirname, '../release-kit/packages')
+const STUBS_DIR = resolve(__dirname, 'src/renderer/shared/inspector-stubs')
+const RENDER_PROBE_ENABLED = process.env.BROWSER_SHELL_RENDER_PROBE === '1'
+const packageMetadata = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf8')) as Record<string, unknown>
+const packageVersion = readPackageVersion(packageMetadata)
+const enableSourceMaps = readSentrySourceMapsEnabled()
+const rendererSentryDefines = buildRendererSentryDefines(packageMetadata)
+const bundledMainDeps = ['@sandbox-technologies/release-kit/desktop', '@sandbox-technologies/release-kit/electron', '@inspector/chat-core']
+const bundledPreloadDeps = ['@sandbox-technologies/release-kit/desktop', '@inspector/chat-core', '@sentry/electron']
+const renderProbeAliases: SolViteAlias[] = RENDER_PROBE_ENABLED
+  ? [
+      // React 19's profiling entry exports the client APIs and imports
+      // bare `react-dom` internally for shared internals, so only the
+      // client entry can be swapped without creating a self-import cycle.
+      { find: 'react-dom/client', replacement: resolve(__dirname, 'node_modules/react-dom/profiling') },
+    ]
+  : []
+
+// `@inspector/chat-ui` is reached only through its public surface: the
+// root barrel (`@inspector/chat-ui`) plus the per-area subpath exports
+// declared in `packages/chat-ui/package.json#exports`
+// (`/tools`, `/contexts`, `/UserMessage`, etc.). Deep `/src/...` imports
+// are no longer permitted — see the package's `no-restricted-imports`
+// lint rule. Vite resolves the public subpaths via the `exports` map; no
+// alias is needed here.
+const alias = buildSolViteAliases({
+  rootDir: __dirname,
+  packagesDir: PACKAGES_DIR,
+  releaseKitPackagesDir: RELEASE_KIT_PACKAGES_DIR,
+  stubsDir: STUBS_DIR,
+  includeMainPreloadAliases: true,
+  includeWorkspaceMainOnlyAliases: true,
+  prependAliases: renderProbeAliases,
+})
+
+export default defineConfig({
+  main: {
+    // These Inspector workspace packages are shipped only as raw TypeScript.
+    // Letting `externalizeDepsPlugin` mark them external makes the production
+    // main.js do a runtime package import, which Node then resolves to source
+    // files in node_modules and cannot load reliably in Electron.
+    //
+    // Excluding them forces Vite to follow the aliases above and inline the
+    // source into the main/preload bundles.
+    plugins: [
+      externalizeDepsPlugin({ exclude: bundledMainDeps }),
+      createSentrySourceMapPlugin(packageVersion),
+    ].filter(Boolean),
+    resolve: { alias },
+    define: buildMainSentryDefines(),
+    build: {
+      sourcemap: enableSourceMaps,
+      rollupOptions: {
+        input: {
+          main: resolve(__dirname, 'src/main/index.ts'),
+          'agent-host': resolve(__dirname, 'src/main/lib/agent-runtime/host/agent-host-entry.ts')
+        }
+      }
+    }
+  },
+  preload: {
+    plugins: [externalizeDepsPlugin({ exclude: bundledPreloadDeps })],
+    resolve: { alias },
+    build: {
+      sourcemap: enableSourceMaps,
+      rollupOptions: {
+        input: {
+          preload: resolve(__dirname, 'src/preload/index.ts'),
+          'contentview-keybindings': resolve(__dirname, 'src/preload/contentview-keybindings.ts')
+        },
+        output: {
+          format: 'cjs',
+          entryFileNames: '[name].js'
+        }
+      }
+    }
+  },
+  renderer: {
+    root: './src/renderer',
+    resolve: {
+      alias,
+      extensions: ['.tsx', '.ts', '.jsx', '.js', '.mjs', '.json'],
+      // Dedupe React so files resolved from the monorepo's packages/
+      // (via aliases above) share the same React instance as
+      // browser-shell instead of picking up the monorepo's hoisted copy.
+      dedupe: [...SOL_VITE_DEDUPE],
+    },
+    build: {
+      minify: RENDER_PROBE_ENABLED ? false : undefined,
+      sourcemap: enableSourceMaps,
+      rollupOptions: {
+        input: {
+          renderer: resolve(__dirname, 'src/renderer/index.html')
+        }
+      }
+    },
+    server: {
+      port: Number(process.env.VITE_DEV_PORT ?? 5180)
+    },
+    define: rendererSentryDefines,
+    worker: {
+      format: 'es'
+    },
+    plugins: [react(), tailwindcss(), createSentrySourceMapPlugin(packageVersion)].filter(Boolean)
+  }
+})

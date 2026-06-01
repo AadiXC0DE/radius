@@ -1,0 +1,142 @@
+/**
+ * Pure reducer for the small, conversation-keyed slices of
+ * `BrowserShellChatHostState` introduced in this diff. Lives in its own
+ * module so the dispatch semantics (idempotence, normalization) can be unit
+ * tested without standing up React.
+ *
+ * The reducer is deliberately scoped to the new state slices —
+ * `dismissedCurrentTabByConversationId`, `displayedCurrentTabByConversationId`,
+ * and `runtimeByConversationId`. The conversation-list mutations
+ * (createConversation, removeConversation, etc.) interleave with the
+ * `browserShellTabExtrasStore` and remain inline in the provider for now;
+ * they are tracked as future work in the maintainability plan.
+ */
+
+import type {
+  BrowserShellChatHostState,
+  BrowserShellRuntimeSelection,
+  BrowserShellRuntimeProvider,
+} from './browser-shell-chat-host'
+import type {
+  PiCodexIntelligenceLevel,
+  PiCodexSpeed,
+} from '@shared/pi/codex-runtime-settings'
+import type { BrowserShellChatMode } from '@shared/chat/contracts'
+
+/**
+ * Runtime-provider helpers needed by the reducer. Injected so the reducer
+ * can be unit tested without loading the catalog module (which renders
+ * provider icons via JSX and thus pulls React into the test runner).
+ */
+export interface ChatHostReducerDeps {
+  normalizeRuntimeProvider: (
+    provider?: BrowserShellRuntimeProvider,
+  ) => BrowserShellRuntimeProvider
+  defaultModelForProvider: (provider: BrowserShellRuntimeProvider) => string
+  defaultIntelligenceLevel: PiCodexIntelligenceLevel
+  defaultSpeed: PiCodexSpeed
+  normalizeIntelligenceLevel: (level?: string | null) => PiCodexIntelligenceLevel
+  normalizeSpeed: (speed?: string | null) => PiCodexSpeed
+}
+
+export type ChatHostAction =
+  | { kind: 'dismissCurrentTab'; conversationId: string }
+  | { kind: 'restoreCurrentTab'; conversationId: string }
+  | {
+      kind: 'setDisplayedCurrentTab'
+      conversationId: string
+      snapshot: { url: string; title: string } | null
+    }
+  | {
+      kind: 'setRuntimeSelection'
+      conversationId: string
+      patch: Partial<BrowserShellRuntimeSelection>
+    }
+
+function normalizeChatMode(
+  mode: BrowserShellChatMode | undefined,
+  provider: BrowserShellRuntimeProvider,
+): BrowserShellChatMode {
+  return mode === 'plan' && provider === 'pi' ? 'plan' : 'agent'
+}
+
+/**
+ * Apply a `ChatHostAction` to the current state. Returns the same reference
+ * when the action is a no-op (idempotent dismissals, identical snapshots,
+ * etc.) so React can skip downstream renders via referential equality.
+ */
+export function chatHostReducer(
+  state: BrowserShellChatHostState,
+  action: ChatHostAction,
+  deps: ChatHostReducerDeps,
+): BrowserShellChatHostState {
+  switch (action.kind) {
+    case 'dismissCurrentTab': {
+      if (state.dismissedCurrentTabByConversationId[action.conversationId]) return state
+      return {
+        ...state,
+        dismissedCurrentTabByConversationId: {
+          ...state.dismissedCurrentTabByConversationId,
+          [action.conversationId]: true,
+        },
+      }
+    }
+    case 'restoreCurrentTab': {
+      if (!state.dismissedCurrentTabByConversationId[action.conversationId]) return state
+      const { [action.conversationId]: _removed, ...rest } =
+        state.dismissedCurrentTabByConversationId
+      return { ...state, dismissedCurrentTabByConversationId: rest }
+    }
+    case 'setDisplayedCurrentTab': {
+      const current = state.displayedCurrentTabByConversationId[action.conversationId]
+      if (action.snapshot === null) {
+        if (!current) return state
+        const { [action.conversationId]: _removed, ...rest } =
+          state.displayedCurrentTabByConversationId
+        return { ...state, displayedCurrentTabByConversationId: rest }
+      }
+      if (
+        current
+        && current.url === action.snapshot.url
+        && current.title === action.snapshot.title
+      ) {
+        return state
+      }
+      return {
+        ...state,
+        displayedCurrentTabByConversationId: {
+          ...state.displayedCurrentTabByConversationId,
+          [action.conversationId]: {
+            url: action.snapshot.url,
+            title: action.snapshot.title,
+          },
+        },
+      }
+    }
+    case 'setRuntimeSelection': {
+      const current = state.runtimeByConversationId[action.conversationId] ?? {}
+      const provider = deps.normalizeRuntimeProvider(action.patch.provider ?? current.provider)
+      const intelligenceLevel = deps.normalizeIntelligenceLevel(
+        action.patch.intelligenceLevel ?? current.intelligenceLevel ?? deps.defaultIntelligenceLevel,
+      )
+      const speed = deps.normalizeSpeed(action.patch.speed ?? current.speed ?? deps.defaultSpeed)
+      const requestedChatMode = action.patch.chatMode ?? current.chatMode
+      const chatMode = normalizeChatMode(requestedChatMode, provider)
+      return {
+        ...state,
+        runtimeByConversationId: {
+          ...state.runtimeByConversationId,
+          [action.conversationId]: {
+            ...current,
+            ...action.patch,
+            provider,
+            model: action.patch.model ?? current.model ?? deps.defaultModelForProvider(provider),
+            intelligenceLevel,
+            speed,
+            chatMode,
+          },
+        },
+      }
+    }
+  }
+}

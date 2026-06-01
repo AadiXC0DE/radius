@@ -1,0 +1,8 @@
+{
+  "fixtureName": "github-pr-diff",
+  "url": null,
+  "status": "stub",
+  "matchedExtractor": null,
+  "capturedAt": null,
+  "notes": "Stub created by Phase X. Populate raw.html + golden.md via scripts/tab-context/record-fixture.sh once the live recorder lands in Phase 1."
+}

@@ -1,0 +1,295 @@
+import * as React from 'react'
+import type { Components } from 'react-markdown'
+import { Check, Copy } from 'lucide-react'
+
+import { CodeBlock } from './CodeBlock'
+import { FileTreeView, isFileTreeContent } from '../agent-items/FileTreeView'
+import { CopyCodeButton, parseCodeReferenceLanguage } from '../helpers/markdownHelpers'
+
+const SHELL_CODE_LANGUAGES = new Set(['bash', 'sh', 'shell', 'zsh', 'terminal', 'console'])
+
+export function isShellCodeLanguage(language?: string): boolean {
+  return SHELL_CODE_LANGUAGES.has((language ?? '').trim().toLowerCase())
+}
+
+export function formatShellCommandSnippet(code: string): string {
+  const trimmed = code.replace(/\s+$/g, '')
+  if (!trimmed) return ''
+
+  const lines = trimmed.split('\n')
+  if (lines.some((line) => /^\s*(?:[$>%#❯])\s+/.test(line))) {
+    return trimmed
+  }
+
+  return lines.map((line) => {
+    const command = line.trim()
+    return command ? `$ ${command}` : ''
+  }).join('\n')
+}
+
+export function formatShellCommandCopyText(code: string): string {
+  return code
+    .replace(/\s+$/g, '')
+    .split('\n')
+    .map((line) => line.replace(/^(\s*)(?:[$>%#❯])\s+/, '$1'))
+    .join('\n')
+}
+
+function languageFromPath(path?: string): string | undefined {
+  if (!path) return undefined
+  const lower = path.toLowerCase()
+  if (lower.endsWith('.tsx')) return 'tsx'
+  if (lower.endsWith('.ts')) return 'typescript'
+  if (lower.endsWith('.jsx')) return 'jsx'
+  if (lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.cjs')) return 'javascript'
+  if (lower.endsWith('.json')) return 'json'
+  if (lower.endsWith('.css')) return 'css'
+  if (lower.endsWith('.scss') || lower.endsWith('.sass')) return 'scss'
+  if (lower.endsWith('.html') || lower.endsWith('.htm')) return 'html'
+  if (lower.endsWith('.md') || lower.endsWith('.mdx')) return 'markdown'
+  if (lower.endsWith('.py')) return 'python'
+  if (lower.endsWith('.rs')) return 'rust'
+  if (lower.endsWith('.go')) return 'go'
+  if (lower.endsWith('.sh') || lower.endsWith('.bash') || lower.endsWith('.zsh')) return 'bash'
+  if (lower.endsWith('.yml') || lower.endsWith('.yaml')) return 'yaml'
+  if (lower.endsWith('.toml')) return 'toml'
+  if (lower.endsWith('.svg') || lower.endsWith('.xml')) return 'xml'
+  if (lower.endsWith('.sql')) return 'sql'
+  return undefined
+}
+
+function SharedCodeBlock({
+  code,
+  language,
+  displayName,
+  badge,
+}: {
+  code: string
+  language: string
+  displayName?: string
+  badge?: string
+}) {
+  return (
+    <div className="group/code relative my-1.5 overflow-hidden rounded-lg border border-neutral-300 bg-white text-xs dark:border-neutral-700 dark:bg-neutral-900">
+      <header className="flex items-center gap-2 border-b border-neutral-200 bg-neutral-50 px-2 py-1 text-xs dark:border-neutral-700 dark:bg-neutral-800/50">
+        <span className="font-medium text-neutral-800 dark:text-neutral-100">{displayName || language || 'code'}</span>
+        {badge ? (
+          <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-[9px] font-medium text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400">
+            {badge}
+          </span>
+        ) : null}
+        <div className="flex-1" />
+        <CopyCodeButton code={code} inHeader />
+      </header>
+      <div className="overflow-x-auto overflow-y-hidden bg-white py-1.5 font-mono text-[10px] leading-4 dark:bg-neutral-900">
+        <div className="min-w-max">
+          <CodeBlock
+            code={code}
+            language={language}
+            customStyle={{
+              maxHeight: '18rem',
+              borderRadius: 0,
+              margin: 0,
+              padding: '0 0.75rem',
+              fontSize: '10px',
+              lineHeight: '16px',
+              background: 'transparent',
+            }}
+          />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function ShellMarkdownBlock({ code }: { code: string }) {
+  const [copied, setCopied] = React.useState(false)
+  const shellText = React.useMemo(() => formatShellCommandSnippet(code), [code])
+  const copyText = React.useMemo(() => formatShellCommandCopyText(code), [code])
+
+  const copyShellText = React.useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation()
+    void navigator.clipboard?.writeText(copyText).then(() => {
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1200)
+    }).catch(() => {})
+  }, [copyText])
+
+  return (
+    <div className="group/shell relative my-2 overflow-hidden rounded-[14px] bg-neutral-100 px-3 pb-4 pt-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300">
+      <div className="mb-3 flex items-center justify-between gap-2 text-sm leading-5">
+        <span>Shell</span>
+        <button
+          type="button"
+          aria-label="Copy shell commands"
+          className="inline-flex size-6 items-center justify-center rounded-md text-neutral-500 opacity-0 transition-colors hover:bg-black/5 hover:text-neutral-800 group-hover/shell:opacity-100 focus-visible:opacity-100 focus-visible:outline-none dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-neutral-100"
+          onClick={copyShellText}
+        >
+          {copied ? <Check className="size-3.5" strokeWidth={1.8} /> : <Copy className="size-3.5" strokeWidth={1.8} />}
+        </button>
+      </div>
+      <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[13px] leading-5 text-neutral-900 dark:text-neutral-100">{shellText}</pre>
+    </div>
+  )
+}
+
+export function createAssistantMarkdownComponents(options?: {
+  inlineCodeRenderer?: (props: any) => React.ReactNode
+}): Partial<Components> {
+  return {
+    p({ node, children, ...props }: any) {
+      const firstChild = node?.children?.[0]
+      if (firstChild && firstChild.tagName === 'code') {
+        return <>{children}</>
+      }
+      return <p className="not-first:mt-2.5" {...props}>{children}</p>
+    },
+    code(props: any) {
+      const { className, children, ...rest } = props || {}
+      const isInline = !className || !className.includes('language-')
+      const baseClassName = isInline
+        ? 'rounded bg-neutral-200 px-1 py-0.5 font-mono text-[0.9em] dark:bg-neutral-800/60'
+        : 'block overflow-x-auto rounded bg-neutral-200 p-3 font-mono text-[0.9em] dark:bg-neutral-800/60'
+      const combinedClassName = [className, baseClassName].filter(Boolean).join(' ')
+
+      if (isInline && options?.inlineCodeRenderer) {
+        return options.inlineCodeRenderer({ className: combinedClassName, children, ...rest })
+      }
+
+      return <code className={combinedClassName} {...rest}>{children}</code>
+    },
+    pre(props: any) {
+      const child = Array.isArray(props?.children) ? props.children[0] : props?.children
+      const className: string | undefined = child?.props?.className
+      const languageValue = className ? className.replace(/^language-/, '') : ''
+      const codeContent: string = String(child?.props?.children ?? '')
+      const meta = languageValue ? parseCodeReferenceLanguage(languageValue) : null
+
+      if (meta) {
+        const lang = languageFromPath(meta.filepath) ?? 'text'
+        return (
+          <SharedCodeBlock
+            code={codeContent}
+            language={lang}
+            displayName={meta.filepath.split('/').pop() || meta.filepath}
+            badge={`Lines ${meta.startLine}-${meta.endLine}`}
+          />
+        )
+      }
+
+      const treeLike = !languageValue || ['', 'text', 'plaintext', 'tree', 'directory', 'structure'].includes(languageValue.toLowerCase())
+      if (treeLike && codeContent && isFileTreeContent(codeContent)) {
+        return <FileTreeView content={codeContent} />
+      }
+
+      if (languageValue && codeContent && isShellCodeLanguage(languageValue)) {
+        return <ShellMarkdownBlock code={codeContent} />
+      }
+
+      if (languageValue && codeContent) {
+        return <SharedCodeBlock code={codeContent} language={languageValue} displayName={languageValue} />
+      }
+
+      return <pre className="my-2 overflow-x-auto" {...props} />
+    },
+    strong(props: any) {
+      return <strong className="font-semibold" {...props} />
+    },
+    em(props: any) {
+      return <em className="italic" {...props} />
+    },
+    del(props: any) {
+      return <del className="line-through" {...props} />
+    },
+    a(props: any) {
+      const { href, children, ...rest } = props
+      return (
+        <a
+          href={href}
+          className="text-blue-600 underline hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+          target="_blank"
+          rel="noopener noreferrer"
+          {...rest}
+        >
+          {children}
+        </a>
+      )
+    },
+    blockquote(props: any) {
+      return (
+        <blockquote
+          className="my-2 border-l-4 border-neutral-300 pl-4 italic text-neutral-700 dark:border-neutral-700 dark:text-neutral-300"
+          {...props}
+        />
+      )
+    },
+    hr(props: any) {
+      return <hr className="my-4 border-neutral-300 dark:border-neutral-700" {...props} />
+    },
+    img(props: any) {
+      const { src, alt, ...rest } = props
+      return <img src={src} alt={alt} className="my-2 h-auto max-w-full rounded" {...rest} />
+    },
+    table(props: any) {
+      return (
+        <div className="my-4 overflow-hidden rounded-md border-[0.5px] border-neutral-300 dark:border-neutral-700">
+          <div className="overflow-x-auto">
+            <table className="min-w-full border-separate border-spacing-0" {...props} />
+          </div>
+        </div>
+      )
+    },
+    thead(props: any) {
+      return <thead className="bg-neutral-100 dark:bg-neutral-800" {...props} />
+    },
+    tbody(props: any) {
+      return <tbody className="[&_tr:last-child_td]:border-b-0" {...props} />
+    },
+    tr(props: any) {
+      return <tr {...props} />
+    },
+    th(props: any) {
+      return (
+        <th
+          className="border-b-[0.5px] border-r-[0.5px] border-neutral-300 px-4 py-2 text-left font-semibold first:border-l-0 last:border-r-0 dark:border-neutral-700"
+          {...props}
+        />
+      )
+    },
+    td(props: any) {
+      return (
+        <td
+          className="border-b-[0.5px] border-r-[0.5px] border-neutral-300 px-4 py-2 first:border-l-0 last:border-r-0 dark:border-neutral-700"
+          {...props}
+        />
+      )
+    },
+    ul(props: any) {
+      return <ul className="my-1 ml-6 list-outside list-disc space-y-0.5" {...props} />
+    },
+    ol(props: any) {
+      return <ol className="my-1 ml-6 list-outside list-decimal space-y-0.5" {...props} />
+    },
+    li(props: any) {
+      return <li {...props} />
+    },
+    h1({ children, ...props }: any) {
+      return <h1 className="mb-2 text-lg font-semibold not-first:mt-4" {...props}>{children}</h1>
+    },
+    h2({ children, ...props }: any) {
+      return <h2 className="mb-2 text-base font-semibold not-first:mt-4" {...props}>{children}</h2>
+    },
+    h3({ children, ...props }: any) {
+      return <h3 className="mb-2 text-sm font-semibold not-first:mt-3" {...props}>{children}</h3>
+    },
+    h4({ children, ...props }: any) {
+      return <h4 className="mb-1 text-xs font-semibold not-first:mt-3" {...props}>{children}</h4>
+    },
+    h5({ children, ...props }: any) {
+      return <h5 className="mb-1 text-[11px] font-semibold not-first:mt-2" {...props}>{children}</h5>
+    },
+    h6({ children, ...props }: any) {
+      return <h6 className="mb-1 text-[11px] font-semibold not-first:mt-2" {...props}>{children}</h6>
+    },
+  }
+}

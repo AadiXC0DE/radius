@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import test from 'node:test'
+
+const repoRoot = resolve(import.meta.dirname, '../..')
+
+function readSource(path: string): string {
+  return readFileSync(resolve(repoRoot, path), 'utf8')
+}
+
+test('contentview defaults Chromium-owned browser UI to the Sol logomark logo', () => {
+  const source = readSource('src/renderer/features/contentview/components/content-viewport.tsx')
+  const brandingSource = readSource('src/renderer/shared/browser-branding.ts')
+  const tabManagerSource = readSource('src/renderer/features/tabs/runtime/tab-manager.ts')
+  const runtimeSource = readSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const typesSource = readSource('src/renderer/global.d.ts')
+
+  assert.match(brandingSource, /SOL_DEFAULT_BROWSER_NAME = DEFAULT_SOL_BROWSER_NAME/)
+  assert.match(brandingSource, /SOL_WEBUI_LOGO_SVG/)
+  assert.match(brandingSource, /viewBox="0 0 24 24\.0814"/)
+  assert.match(brandingSource, /fill="black" stroke="black"/)
+  assert.match(brandingSource, /fill="white" stroke="black"/)
+  assert.match(brandingSource, /data:image\/svg\+xml/)
+  assert.match(brandingSource, /resolveSolWebUiBranding/)
+  assert.doesNotMatch(brandingSource, /<image /)
+  assert.match(source, /resolveSolWebUiBranding/)
+  assert.match(source, /browserLogo = SOL_CONTENTVIEW_BRANDING\.browserLogo/)
+  assert.match(source, /browserName = SOL_CONTENTVIEW_BRANDING\.browserName/)
+  assert.doesNotMatch(source, /contentview-browser-logo\.png/)
+  assert.match(tabManagerSource, /resolveSolWebUiBranding\(options\)/)
+  assert.match(tabManagerSource, /browserName: this\.browserName/)
+  assert.match(tabManagerSource, /browserLogo: this\.browserLogo/)
+  assert.match(runtimeSource, /browserName: manager\.browserName/)
+  assert.match(runtimeSource, /browserLogo: manager\.browserLogo/)
+  assert.match(typesSource, /declare module '\*\?inline'/)
+  assert.match(typesSource, /browserLogo\?: string/)
+  assert.match(typesSource, /browserName\?: string/)
+  assert.match(typesSource, /type ContentViewInputMode = 'browse' \| 'edit' \| 'none'/)
+  assert.match(typesSource, /inputMode\?: ContentViewInputMode/)
+})
+
+test('contentview wrapper uses React-safe native attribute spellings', () => {
+  const source = readSource('src/renderer/features/contentview/components/content-viewport.tsx')
+
+  assert.match(source, /browserlogo: browserLogo/)
+  assert.match(source, /browsername: browserName/)
+  assert.match(source, /inputMode=\{inputMode\}/)
+  assert.doesNotMatch(source, /browserLogo,\s*\n\s*browserName,/)
+  assert.doesNotMatch(source, /inputmode: inputMode/)
+})

@@ -1,0 +1,122 @@
+import type { TabContextMenuShowRequest } from '@shared/tabs/tab-context-menu'
+
+import {
+  resolveFinderTargetForGroup,
+  resolveFinderTargetForTab,
+  type TabFinderTargetState,
+} from './tab-finder-target'
+import type { TabGroup } from '../groups/tab-groups'
+
+type FinderTargetTabLike = {
+  tabId: number
+  url: string
+  pinned?: boolean
+  muted?: boolean
+  mediaCapture?: {
+    capturingAudio?: boolean
+    capturingVideo?: boolean
+    capturingTab?: boolean
+    capturingWindow?: boolean
+    capturingDisplay?: boolean
+    beingCaptured?: boolean
+    beingMirrored?: boolean
+  }
+}
+
+type ScreenPoint = {
+  screenX: number
+  screenY: number
+}
+
+function hasMediaCapture(tab: FinderTargetTabLike | null): boolean {
+  const media = tab?.mediaCapture
+  return Boolean(
+    media?.capturingAudio ||
+      media?.capturingVideo ||
+      media?.capturingTab ||
+      media?.capturingWindow ||
+      media?.capturingDisplay ||
+      media?.beingCaptured ||
+      media?.beingMirrored,
+  )
+}
+
+/**
+ * Build the show-request payload for a single-tab context menu invocation.
+ *
+ * Centralises the `can*` flag derivation so the renderer call sites (the
+ * horizontal tabs bar and the sidebar row actions) share one source of truth
+ * for which menu items the main process is allowed to render.
+ */
+export function buildTabContextMenuShowRequest({
+  tabId,
+  tab,
+  group,
+  finderTargetState,
+  screenX,
+  screenY,
+}: {
+  tabId: number
+  tab: FinderTargetTabLike | null
+  group: TabGroup | null
+  finderTargetState: TabFinderTargetState
+} & ScreenPoint): TabContextMenuShowRequest {
+  const finderTargetPath = resolveFinderTargetForTab(tab, finderTargetState)
+  const groupIsEditable = Boolean(group && !group.managed)
+  return {
+    tabId,
+    tabPinned: tab?.pinned === true,
+    tabMuted: tab?.muted === true,
+    tabMediaCapture: hasMediaCapture(tab),
+    tabBookmarkable: true,
+    groupId: group?.id,
+    groupCollapsed: group?.collapsed,
+    groupPinned: group?.pinned,
+    groupTabIds: group?.tabIds,
+    groupMuted: false,
+    groupMediaCapture: group ? hasMediaCapture(tab) : false,
+    canDeleteGroup: groupIsEditable,
+    canOpenInFinder: Boolean(finderTargetPath),
+    canPinGroup: groupIsEditable,
+    canRenameGroup: groupIsEditable,
+    canUngroupTab: groupIsEditable,
+    finderTargetPath,
+    screenX,
+    screenY,
+  }
+}
+
+/**
+ * Build the show-request payload for a group-header context menu invocation.
+ *
+ * Group menus never offer "Ungroup Tab", and `groupIsEditable` is determined
+ * by the group's `managed` flag alone (no parent tab to inspect).
+ */
+export function buildGroupContextMenuShowRequest({
+  group,
+  finderTargetState,
+  screenX,
+  screenY,
+}: {
+  group: TabGroup
+  finderTargetState: TabFinderTargetState
+} & ScreenPoint): TabContextMenuShowRequest {
+  const finderTargetPath = resolveFinderTargetForGroup(group, finderTargetState)
+  const groupIsEditable = !group.managed
+  return {
+    groupId: group.id,
+    groupCollapsed: group.collapsed,
+    groupPinned: group.pinned,
+    groupTabIds: group.tabIds,
+    groupMuted: false,
+    groupMediaCapture: false,
+    canDeleteGroup: groupIsEditable,
+    canOpenInFinder: Boolean(finderTargetPath),
+    canPinGroup: groupIsEditable,
+    canRenameGroup: groupIsEditable,
+    canUngroupTab: false,
+    finderTargetPath,
+    screenX,
+    screenY,
+  }
+}

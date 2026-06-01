@@ -1,0 +1,149 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import {
+  BROWSER_SHORTCUTS,
+  BROWSER_SHORTCUT_CATEGORIES,
+  buildConflictList,
+  formatShortcutForDisplay,
+  getDefaultConflictPolicy,
+  getDefaultShortcutAccelerator,
+  getShortcut,
+  isShortcutRemappable,
+  normalizeAcceleratorForCompare,
+  normalizeAcceleratorForElectron,
+  parseAccelerator,
+  type BrowserShortcutId,
+} from '../../src/shared/shortcuts/contracts.ts'
+
+test('keybinding catalog keeps stable command ids and categories', () => {
+  const ids = BROWSER_SHORTCUTS.map((shortcut) => shortcut.id)
+  assert.equal(new Set(ids).size, ids.length)
+
+  for (const id of [
+    'tabs.new',
+    'app.open-settings',
+    'app.new-incognito-window',
+    'page.find',
+    'address-bar.focus',
+  ] satisfies BrowserShortcutId[]) {
+    assert.equal(getShortcut(id)?.id, id)
+  }
+
+  assert.deepEqual(
+    BROWSER_SHORTCUT_CATEGORIES.map((category) => category.id),
+    [
+      'sol',
+      'file',
+      'edit',
+      'view',
+      'tabs',
+      'bookmarks',
+      'history',
+      'extensions',
+      'profiles',
+      'window',
+      'developer',
+      'help',
+    ],
+  )
+})
+
+test('accelerators normalize consistently for comparison and Electron', () => {
+  assert.deepEqual(parseAccelerator('CommandOrControl+Shift+t', 'darwin'), {
+    key: 'T',
+    modifiers: ['shift', 'command'],
+  })
+  assert.equal(
+    normalizeAcceleratorForCompare('CommandOrControl+Shift+t', 'darwin'),
+    'shift+command+t',
+  )
+  assert.equal(
+    normalizeAcceleratorForElectron('cmdorctrl+plus', 'darwin'),
+    'Command+Plus',
+  )
+  assert.equal(
+    normalizeAcceleratorForElectron('CommandOrControl+\\', 'darwin'),
+    'Command+\\',
+  )
+})
+
+test('shortcut display uses macOS menu glyphs', () => {
+  assert.equal(formatShortcutForDisplay('CommandOrControl+T'), '⌘T')
+  assert.equal(formatShortcutForDisplay('CommandOrControl+Shift+N'), '⇧⌘N')
+  assert.equal(formatShortcutForDisplay('Alt+CommandOrControl+I'), '⌥⌘I')
+  assert.equal(formatShortcutForDisplay('CommandOrControl+Plus'), '⌘+')
+})
+
+test('platform defaults and remapping flags are exposed from the catalog', () => {
+  assert.equal(getDefaultShortcutAccelerator('tabs.new', 'darwin'), 'CommandOrControl+T')
+  assert.equal(getDefaultShortcutAccelerator('app.new-incognito-window', 'darwin'), 'CommandOrControl+Shift+N')
+  assert.equal(getDefaultShortcutAccelerator('app.close-window', 'darwin'), null)
+  assert.equal(getDefaultShortcutAccelerator('app.close-window', 'win32'), 'CommandOrControl+Shift+W')
+  assert.equal(isShortcutRemappable(getShortcut('tabs.new')!), true)
+  assert.equal(isShortcutRemappable(getShortcut('nav.stop')!), false)
+  assert.equal(getDefaultConflictPolicy(getShortcut('tabs.new')!), 'sol-first')
+})
+
+test('conflict detection distinguishes remappable, native, and reserved owners', () => {
+  const effective: Partial<Record<BrowserShortcutId, string | null>> = {
+    'tabs.new': 'CommandOrControl+A',
+    'tabs.close': 'CommandOrControl+A',
+  }
+
+  assert.deepEqual(
+    buildConflictList('tabs.new', 'CommandOrControl+A', effective, 'darwin')
+      .map((conflict) => ({
+        id: conflict.id,
+        kind: conflict.kind,
+        remappable: conflict.remappable,
+        severity: conflict.severity,
+      })),
+    [
+      {
+        id: 'tabs.close',
+        kind: 'command',
+        remappable: true,
+        severity: 'blocked',
+      },
+      {
+        id: 'native.select-all',
+        kind: 'native',
+        remappable: false,
+        severity: 'warning',
+      },
+    ],
+  )
+
+  assert.deepEqual(
+    buildConflictList('tabs.new', 'Command+Tab', {}, 'darwin')
+      .map((conflict) => ({
+        id: conflict.id,
+        kind: conflict.kind,
+        severity: conflict.severity,
+      })),
+    [
+      {
+        id: 'reserved.app-switcher',
+        kind: 'reserved',
+        severity: 'blocked',
+      },
+    ],
+  )
+
+  assert.deepEqual(
+    buildConflictList('tabs.new', 'CommandOrControl+K', {}, 'darwin')
+      .map((conflict) => ({
+        id: conflict.id,
+        kind: conflict.kind,
+        severity: conflict.severity,
+      })),
+    [
+      {
+        id: 'website.command-palette',
+        kind: 'website',
+        severity: 'warning',
+      },
+    ],
+  )
+})

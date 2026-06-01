@@ -1,0 +1,265 @@
+import { parseChatPageUrl } from '../../../../shared/chat/chat-url.ts'
+
+import type {
+  BrowserShellChatConversation,
+  ChatConversationsState,
+  ConversationWorkspace,
+  ProjectRecord,
+} from '../context/chat-conversations-state'
+
+export const PROJECT_SCOPE_PREFIX = 'scope:project:'
+
+export type ProjectChatTabGroupInput = {
+  name: string
+  projectId: string
+  tabIds: number[]
+}
+
+type ChatTabLike = {
+  active?: boolean
+  tabId: number
+  url: string
+}
+
+type ConversationBuckets = Pick<
+  ChatConversationsState,
+  'conversationHistoryByScopeId' | 'conversationsByScopeId' | 'projectsById'
+>
+
+type ScratchWorkspaceOptions = {
+  cwdPath?: string | null
+  persistenceRootPath?: string | null
+}
+
+type ScratchPersistenceRootOptions = {
+  profileId?: string | null
+  browsingSessionId?: string | null
+}
+
+function normalizeOptionalString(value: string | null | undefined): string | undefined {
+  const normalized = value?.trim()
+  return normalized ? normalized : undefined
+}
+
+export function normalizeProjectRootPath(projectPath: string): string {
+  const raw = projectPath.trim().replace(/\\/g, '/')
+  const withoutTrailingSlash = raw.replace(/\/+$/, '')
+  return withoutTrailingSlash || raw
+}
+
+export function projectIdForRootPath(projectPath: string): string {
+  return `project:${encodeURIComponent(normalizeProjectRootPath(projectPath))}`
+}
+
+export function projectLabelForRootPath(projectPath: string, label?: string | null): string {
+  const explicitLabel = label?.trim()
+  if (explicitLabel) return explicitLabel
+  const normalized = normalizeProjectRootPath(projectPath)
+  return normalized.split('/').filter(Boolean).pop() || normalized
+}
+
+export function projectPathFromScopeId(scopeId: string | null | undefined): string | null {
+  if (!scopeId?.startsWith(PROJECT_SCOPE_PREFIX)) return null
+  return normalizeProjectRootPath(scopeId.slice(PROJECT_SCOPE_PREFIX.length))
+}
+
+export function createProjectRecord(
+  rootPath: string,
+  label: string | null | undefined,
+  now: number,
+  existing?: ProjectRecord,
+): ProjectRecord {
+  const normalizedRootPath = normalizeProjectRootPath(rootPath)
+  return {
+    id: projectIdForRootPath(normalizedRootPath),
+    rootPath: normalizedRootPath,
+    label: label?.trim() || existing?.label || projectLabelForRootPath(normalizedRootPath),
+    createdAt: existing?.createdAt ?? now,
+    lastUsedAt: Math.max(existing?.lastUsedAt ?? now, now),
+  }
+}
+
+export function upsertProjectRecord(
+  projectsById: Record<string, ProjectRecord>,
+  rootPath: string,
+  label: string | null | undefined,
+  now: number,
+): ProjectRecord {
+  const projectId = projectIdForRootPath(rootPath)
+  return createProjectRecord(rootPath, label, now, projectsById[projectId])
+}
+
+export function projectWorkspaceForProject(project: ProjectRecord): Extract<ConversationWorkspace, { kind: 'project' }> {
+  return {
+    kind: 'project',
+    cwdPath: project.rootPath,
+    projectId: project.id,
+  }
+}
+
+export function scratchPersistenceRootForConversation(
+  conversationId: string,
+  options: ScratchPersistenceRootOptions = {},
+): string {
+  const profilePart = normalizeOptionalString(options.profileId) ?? 'default-profile'
+  const browsingPart = normalizeOptionalString(options.browsingSessionId) ?? 'conversation'
+  return `browser-shell:scratch:${profilePart}:${browsingPart}:${conversationId}`
+}
+
+export function scratchWorkspaceForConversation(
+  conversationId: string,
+  options: ScratchWorkspaceOptions = {},
+): Extract<ConversationWorkspace, { kind: 'scratch' }> {
+  const cwdPath = normalizeOptionalString(options.cwdPath)
+  const persistenceRootPath = normalizeOptionalString(options.persistenceRootPath)
+  return {
+    kind: 'scratch',
+    scratchId: `scratch:${conversationId}`,
+    ...(cwdPath ? { cwdPath } : {}),
+    ...(persistenceRootPath ? { persistenceRootPath } : {}),
+  }
+}
+
+export function withProjectWorkspace(
+  conversation: BrowserShellChatConversation,
+  project: ProjectRecord,
+): BrowserShellChatConversation {
+  return {
+    ...conversation,
+    projectId: project.id,
+    workspace: projectWorkspaceForProject(project),
+  }
+}
+
+export function withScratchWorkspace(
+  conversation: BrowserShellChatConversation,
+  options: ScratchWorkspaceOptions = {},
+): BrowserShellChatConversation {
+  const { projectId: _projectId, ...rest } = conversation
+  const existingScratch = conversation.workspace?.kind === 'scratch'
+    ? conversation.workspace
+    : null
+  return {
+    ...rest,
+    workspace: scratchWorkspaceForConversation(conversation.id, {
+      cwdPath: options.cwdPath ?? existingScratch?.cwdPath,
+      persistenceRootPath: options.persistenceRootPath ?? existingScratch?.persistenceRootPath,
+    }),
+  }
+}
+
+export function getProjectForConversation(
+  conversation: BrowserShellChatConversation | null | undefined,
+  projectsById: Record<string, ProjectRecord>,
+): ProjectRecord | null {
+  if (!conversation) return null
+  if (conversation.projectId && projectsById[conversation.projectId]) {
+    return projectsById[conversation.projectId]
+  }
+  if (conversation.workspace?.kind === 'project') {
+    return projectsById[conversation.workspace.projectId] ?? createProjectRecord(
+      conversation.workspace.cwdPath,
+      null,
+      conversation.lastUsedAt || conversation.createdAt || Date.now(),
+    )
+  }
+  return null
+}
+
+export function migrateChatProjectsState(
+  state: ChatConversationsState,
+  now = Date.now(),
+): ChatConversationsState {
+  const projectsById: Record<string, ProjectRecord> = { ...state.projectsById }
+
+  const migrateBucket = (
+    scopeId: string,
+    conversations: BrowserShellChatConversation[] | undefined,
+  ): BrowserShellChatConversation[] => {
+    const scopeProjectPath = projectPathFromScopeId(scopeId)
+    return (conversations ?? []).map((conversation) => {
+      const existingProject = getProjectForConversation(conversation, projectsById)
+      const projectRootPath = scopeProjectPath ?? existingProject?.rootPath
+      if (projectRootPath) {
+        const project = upsertProjectRecord(
+          projectsById,
+          projectRootPath,
+          existingProject?.label,
+          conversation.lastUsedAt || conversation.createdAt || now,
+        )
+        projectsById[project.id] = project
+        return withProjectWorkspace(conversation, project)
+      }
+      return withScratchWorkspace(conversation)
+    })
+  }
+
+  const conversationsByScopeId = Object.fromEntries(
+    Object.entries(state.conversationsByScopeId).map(([scopeId, conversations]) => [
+      scopeId,
+      migrateBucket(scopeId, conversations),
+    ]),
+  )
+  const conversationHistoryByScopeId = Object.fromEntries(
+    Object.entries(state.conversationHistoryByScopeId).map(([scopeId, conversations]) => [
+      scopeId,
+      migrateBucket(scopeId, conversations),
+    ]),
+  )
+
+  return {
+    ...state,
+    projectsById,
+    conversationsByScopeId,
+    conversationHistoryByScopeId,
+  }
+}
+
+/**
+ * Build the input list for `reconcileProjectChatTabGroups`.
+ *
+ * For every open chat tab whose conversation is bound to a project, emit a
+ * group entry keyed by `projectId`. The reconcile pass uses these entries
+ * to mint or update the managed pinned tab group. Tabs whose conversations
+ * have no project (scratch chats) are intentionally excluded — they remain
+ * ungrouped tabs.
+ */
+export function deriveProjectChatTabGroupInputs(
+  tabs: readonly ChatTabLike[],
+  state: ConversationBuckets,
+): ProjectChatTabGroupInput[] {
+  const conversationsById = new Map<string, BrowserShellChatConversation>()
+  for (const conversations of Object.values(state.conversationsByScopeId)) {
+    for (const conversation of conversations) {
+      conversationsById.set(conversation.id, { ...conversationsById.get(conversation.id), ...conversation })
+    }
+  }
+  for (const conversations of Object.values(state.conversationHistoryByScopeId)) {
+    for (const conversation of conversations) {
+      conversationsById.set(conversation.id, { ...conversationsById.get(conversation.id), ...conversation })
+    }
+  }
+
+  const tabIdsByProjectId = new Map<string, number[]>()
+  for (const tab of tabs) {
+    const conversationId = parseChatPageUrl(tab.url)
+    const conversation = conversationId ? conversationsById.get(conversationId) : null
+    const project = getProjectForConversation(conversation, state.projectsById)
+    if (!project) continue
+    const tabIds = tabIdsByProjectId.get(project.id) ?? []
+    tabIds.push(tab.tabId)
+    tabIdsByProjectId.set(project.id, tabIds)
+  }
+
+  return Array.from(tabIdsByProjectId.entries())
+    .map(([projectId, tabIds]) => {
+      const project = state.projectsById[projectId]
+      if (!project) return null
+      return {
+        name: project.label,
+        projectId,
+        tabIds,
+      }
+    })
+    .filter((group): group is ProjectChatTabGroupInput => Boolean(group))
+}

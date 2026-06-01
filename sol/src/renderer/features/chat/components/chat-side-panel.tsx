@@ -1,0 +1,78 @@
+import { X } from 'lucide-react'
+
+import { useChatPanel } from '@renderer/features/chat/context/chat-panel-context'
+import { ChatSurface } from '@renderer/features/chat/components/chat-surface'
+
+import { HeaderActionButton } from './header-action-button'
+
+/**
+ * Host-level chat panel rendered next to <BrowserFrame> inside
+ * `.window-content`. The parent `TwoPaneLayout` owns width and drag
+ * persistence; this panel always fills that right-hand shell:
+ *   - closed     → not rendered (caller branches earlier)
+ *   - fullscreen → flex-1 so it consumes the remaining space (browser pane
+ *                  is hidden via display:none in the parent layout)
+ *   - docked     → resizable right side panel; browser visible to the left.
+ *
+ * The actual chat surface is mounted once and persists across mode changes
+ * so streaming state and scroll position survive the layout transition.
+ *
+ * Header chrome mirrors the desktop app's side-chat top row so the docked
+ * panel feels consistent with Inspector's side chat: same size-8 hit
+ * target, rounded-md corners, theme-token colors, and native tooltip on
+ * the close button.
+ */
+export function ChatSidePanel() {
+  const { mode, close } = useChatPanel()
+
+  if (mode === 'closed') {
+    return null
+  }
+
+  const isDocked = mode === 'docked'
+
+  return (
+    <div
+      data-browser-shell-chat-panel
+      className="browser-shell-chat-panel relative flex h-full flex-col overflow-hidden"
+      style={{
+        width: '100%',
+        flex: isDocked ? '0 0 auto' : '1 1 0%',
+        minWidth: 0,
+        background: 'var(--pane-bg-solid, var(--window-c-bg-base, #fff))',
+      }}
+    >
+      {isDocked ? (
+        <div
+          className="w-full shrink-0 border-b transition-all duration-200 ease-in-out"
+          style={{
+            borderColor: 'var(--pane-bg-solid, var(--window-c-bg-base, #fff))',
+            background: 'var(--theme-surface-chrome)',
+          }}
+        >
+          <div className="flex h-[37px] items-center gap-1 pl-2 pr-1">
+            <div className="flex-1" />
+            <HeaderActionButton
+              title="Close chat"
+              icon={<X className="size-[18px]" />}
+              onClick={close}
+            />
+          </div>
+        </div>
+      ) : (
+        <div className="pointer-events-none absolute right-2 top-2 z-20">
+          <div className="pointer-events-auto">
+            <HeaderActionButton
+              title="Close chat"
+              icon={<X className="size-[18px]" />}
+              onClick={close}
+            />
+          </div>
+        </div>
+      )}
+      <div className="min-h-0 flex-1 overflow-hidden">
+        <ChatSurface presentation="fullscreen" />
+      </div>
+    </div>
+  )
+}

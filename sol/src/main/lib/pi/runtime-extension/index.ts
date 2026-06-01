@@ -1,0 +1,268 @@
+// Pi runtime extension entry. Pi loads this file via `createRequire(extensionPath)` from a
+// child Node process and calls the default export with its host (`pi`). All wiring against
+// `pi.registerTool`, `pi.setActiveTools`, and `pi.on(...)` lives here; everything else is
+// split into focused modules under sibling folders.
+
+import path from 'node:path'
+
+import { BROWSER_HARNESS_TOOL_DEFINITIONS } from './tools/browser-tools.ts'
+import { HOSTED_WEB_SEARCH_TOOL_DEFINITION } from './tools/web-search-tool.ts'
+import {
+  BROWSER_HARNESS_TOOL_NAMES,
+  HOSTED_WEB_SEARCH_TOOL_NAMES,
+  NORMAL_MODE_TOOLS,
+  PLAN_MODE_TOOLS,
+  isBrowserHarnessToolName,
+} from './tools/tool-names.ts'
+import { runtimeChatMode } from './runtime-options.ts'
+import { isSafePlanCommand } from './policies/destructive-bash.ts'
+import {
+  BROWSER_HARNESS_CONTEXT_CUSTOM_TYPE,
+  BROWSER_HARNESS_CONTEXT_MESSAGE,
+  PLAN_MODE_CONTEXT_CUSTOM_TYPE,
+  PLAN_MODE_CONTEXT_MESSAGE,
+  isPlanModeContextMessage,
+} from './policies/plan-mode.ts'
+import { sanitizeProviderPayloadImages } from './policies/provider-images.ts'
+import { rewritePiSkillsSystemPrompt } from './skills-prompt.ts'
+import type {
+  BlockedToolResult,
+  PiBeforeAgentStartEvent,
+  PiBeforeProviderRequestEvent,
+  PiContextEvent,
+  PiHost,
+  PiRuntimeOptions,
+  PiToolCallEvent,
+} from './types.ts'
+import { readRuntimeOptions } from './runtime-options.ts'
+
+function registerBrowserHarnessTools(pi: PiHost): void {
+  if (typeof pi.registerTool === 'function') {
+    pi.registerTool(HOSTED_WEB_SEARCH_TOOL_DEFINITION)
+    for (const definition of BROWSER_HARNESS_TOOL_DEFINITIONS) {
+      if (!(BROWSER_HARNESS_TOOL_NAMES as readonly string[]).includes(definition.name)) continue
+      pi.registerTool(definition)
+    }
+  }
+}
+
+function runtimePurpose(): 'chat' | 'memory-consolidation' {
+  const options = readRuntimeOptions() as PiRuntimeOptions | null
+  return options?.purpose === 'memory-consolidation' ? 'memory-consolidation' : 'chat'
+}
+
+function memoryRoot(): string | null {
+  const options = readRuntimeOptions() as PiRuntimeOptions | null
+  return typeof options?.memoryRoot === 'string' && options.memoryRoot.trim()
+    ? path.resolve(options.memoryRoot)
+    : null
+}
+
+async function handleBrowserHarnessToolCall(event: PiToolCallEvent): Promise<BlockedToolResult | undefined> {
+  const toolName = typeof event.toolName === 'string' ? event.toolName : typeof event.name === 'string' ? event.name : ''
+  if (!isBrowserHarnessToolName(toolName)) return undefined
+
+  if (runtimeChatMode() === 'plan') {
+    return {
+      block: true,
+      reason: 'Plan mode: browser harness tools are disabled. Switch to agent mode to operate the browser.',
+    }
+  }
+
+  return undefined
+}
+
+const FILESYSTEM_PATH_KEYS = new Set([
+  'path',
+  'filepath',
+  'cwd',
+  'root',
+  'dir',
+  'directory',
+  'paths',
+  'files',
+  'file',
+  'filename',
+  'input',
+  'inputpath',
+  'output',
+  'outputpath',
+  'source',
+  'sourcepath',
+  'src',
+  'srcpath',
+  'dest',
+  'destination',
+  'dst',
+  'dstpath',
+  'target',
+  'from',
+  'to',
+])
+
+function normalizeFilesystemPathKey(keyHint: string): string {
+  return keyHint.replace(/[_-]/g, '').toLowerCase()
+}
+
+function isFilesystemPathKey(keyHint: string): boolean {
+  const key = normalizeFilesystemPathKey(keyHint)
+  return FILESYSTEM_PATH_KEYS.has(key) ||
+    key.endsWith('path') ||
+    key.endsWith('file') ||
+    key.endsWith('dir') ||
+    key.endsWith('directory')
+}
+
+function collectInputPaths(value: unknown, keyHint = ''): string[] {
+  if (typeof value === 'string') {
+    return isFilesystemPathKey(keyHint) && value.trim() ? [value.trim()] : []
+  }
+  if (Array.isArray(value)) {
+    return value.flatMap((item) => collectInputPaths(item, keyHint))
+  }
+  if (!value || typeof value !== 'object') {
+    return []
+  }
+  const paths: string[] = []
+  for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
+    paths.push(...collectInputPaths(nested, key))
+  }
+  return paths
+}
+
+function isInsideRoot(candidate: string, root: string): boolean {
+  const resolved = path.resolve(candidate)
+  const relative = path.relative(root, resolved)
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))
+}
+
+function handleMemoryConsolidationToolCall(event: PiToolCallEvent & { input?: unknown }): BlockedToolResult | undefined {
+  if (runtimePurpose() !== 'memory-consolidation') return undefined
+  const toolName = typeof event.toolName === 'string' ? event.toolName : typeof event.name === 'string' ? event.name : ''
+  if (toolName === 'bash' || toolName === 'web_search' || isBrowserHarnessToolName(toolName)) {
+    return {
+      block: true,
+      reason: 'Memory consolidation mode: shell, browser, and hosted web tools are disabled.',
+    }
+  }
+
+  const root = memoryRoot()
+  if (!root) return undefined
+  const input = event.input && typeof event.input === 'object' ? event.input as Record<string, unknown> : {}
+  for (const candidate of collectInputPaths(input)) {
+    const resolved = path.isAbsolute(candidate) ? candidate : path.join(root, candidate)
+    if (isInsideRoot(resolved, root)) continue
+    return {
+      block: true,
+      reason: 'Memory consolidation mode: filesystem access is restricted to the memory workspace.',
+    }
+  }
+  return undefined
+}
+
+function handleMemoryConsolidationCommandTool(event: PiToolCallEvent & { input?: unknown }): BlockedToolResult | undefined {
+  if (runtimePurpose() !== 'memory-consolidation') return undefined
+  const toolName = typeof event.toolName === 'string' ? event.toolName : typeof event.name === 'string' ? event.name : ''
+  if (toolName !== 'bash' && toolName !== 'web_search' && !isBrowserHarnessToolName(toolName)) {
+    return undefined
+  }
+  return {
+    block: true,
+    reason: 'Memory consolidation mode: shell, browser, and hosted web tools are disabled.',
+  }
+}
+
+function inspectorRuntimeSettings(pi: PiHost): void {
+  registerBrowserHarnessTools(pi)
+
+  pi.on('before_provider_request', (rawEvent) => {
+    const event = rawEvent as PiBeforeProviderRequestEvent
+    const options = readRuntimeOptions() as PiRuntimeOptions | null
+    if (!event.payload || typeof event.payload !== 'object' || Array.isArray(event.payload)) {
+      return undefined
+    }
+    const sanitized = sanitizeProviderPayloadImages(event.payload)
+    if (options && options.speed === 'fast') {
+      const base = sanitized.changed ? (sanitized.value as Record<string, unknown>) : (event.payload as Record<string, unknown>)
+      return {
+        ...base,
+        service_tier: 'priority',
+      }
+    }
+    return sanitized.changed ? sanitized.value : undefined
+  })
+
+  pi.on('context', async (rawEvent) => {
+    const event = rawEvent as PiContextEvent
+    if (runtimeChatMode() === 'plan') return undefined
+    return {
+      messages: event.messages.filter((message) => !isPlanModeContextMessage(message)),
+    }
+  })
+
+  pi.on('before_agent_start', async (rawEvent) => {
+    const event = (rawEvent && typeof rawEvent === 'object'
+      ? rawEvent as PiBeforeAgentStartEvent
+      : {}) as PiBeforeAgentStartEvent
+    const systemPrompt = typeof event.systemPrompt === 'string'
+      ? rewritePiSkillsSystemPrompt(event.systemPrompt, event.systemPromptOptions?.skills)
+      : undefined
+
+    if (runtimePurpose() === 'memory-consolidation') {
+      pi.setActiveTools(['read', 'grep', 'find', 'ls', 'edit', 'write'])
+      return systemPrompt ? { systemPrompt } : undefined
+    }
+
+    const planModeEnabled = runtimeChatMode() === 'plan'
+    pi.setActiveTools(
+      planModeEnabled
+        ? PLAN_MODE_TOOLS
+        : NORMAL_MODE_TOOLS.concat(BROWSER_HARNESS_TOOL_NAMES, HOSTED_WEB_SEARCH_TOOL_NAMES),
+    )
+    if (!planModeEnabled) {
+      return {
+        ...(systemPrompt ? { systemPrompt } : {}),
+        message: {
+          customType: BROWSER_HARNESS_CONTEXT_CUSTOM_TYPE,
+          content: BROWSER_HARNESS_CONTEXT_MESSAGE,
+          display: false,
+        },
+      }
+    }
+
+    return {
+      ...(systemPrompt ? { systemPrompt } : {}),
+      message: {
+        customType: PLAN_MODE_CONTEXT_CUSTOM_TYPE,
+        content: PLAN_MODE_CONTEXT_MESSAGE,
+        display: false,
+      },
+    }
+  })
+
+  pi.on('tool_call', async (rawEvent) => {
+    const event = rawEvent as PiToolCallEvent & { input?: unknown }
+    const memoryConsolidationResult =
+      handleMemoryConsolidationCommandTool(event) ?? handleMemoryConsolidationToolCall(event)
+    if (memoryConsolidationResult) return memoryConsolidationResult
+
+    const browserHarnessResult = await handleBrowserHarnessToolCall(event)
+    if (browserHarnessResult) return browserHarnessResult
+
+    if (runtimeChatMode() !== 'plan') return undefined
+    if (event.toolName !== 'bash') return undefined
+
+    const input = event.input && typeof event.input === 'object' ? (event.input as Record<string, unknown>) : {}
+    const command = typeof input.command === 'string' ? input.command : ''
+    if (isSafePlanCommand(command)) return undefined
+
+    return {
+      block: true,
+      reason: 'Plan mode: command blocked because it is not read-only. Use agent mode to make changes.\nCommand: ' + command,
+    }
+  })
+}
+
+// Pi loads us as CommonJS via `createRequire(...).require(extensionPath)`. The bundle target
+// is `format: 'cjs'` so this default-export becomes `module.exports = inspectorRuntimeSettings`.
+export default inspectorRuntimeSettings

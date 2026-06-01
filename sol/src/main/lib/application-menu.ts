@@ -1,0 +1,254 @@
+import { Menu, app } from 'electron'
+import type { BrowserWindow, MenuItemConstructorOptions } from 'electron'
+
+import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
+import type { SettingsWindowShowOptions } from '@shared/settings/contracts'
+import {
+  type BrowserShortcutMenuId,
+} from '@shared/shortcuts/contracts'
+import { runBrowserShortcut } from '@main/lib/browser-shortcuts'
+import { getEffectiveShortcutEntries } from '@main/lib/keybindings/keybindings-store'
+import { buildReplayMenuItems } from '@main/lib/replay/replay-menu'
+
+type ApplicationMenuDeps = {
+  createWindow: (profileId?: string) => BrowserWindow
+  createPrivateWindow: () => void
+  openSettings: (options?: SettingsWindowShowOptions) => void
+  openProfileWindow: (profileId: string) => void
+  importFromAnotherBrowser: () => void
+  listProfiles: () => BrowserShellProfileRecord[]
+  getFocusedProfileId: () => string | null
+  dev?: {
+    showDevMenu: boolean
+    forceUpdateButtonVisible: boolean
+    setForceUpdateButtonVisible: (enabled: boolean) => void
+  }
+}
+
+// Build the menu items contributed by `BROWSER_SHORTCUTS` for a given
+// menu id. Driving every menu accelerator off the shared registry
+// guarantees the menu pick and the global shortcut both run the same
+// dispatcher — no more "menu Cmd+R reloads the shell while keyboard
+// Cmd+R does nothing when a contentview is focused" class of bugs.
+//
+// `runBrowserShortcut` knows how to route each entry: `target:'renderer'`
+// fires the IPC trigger, `target:'main'` calls the registered main-
+// process handler. Both paths flow through one function so adding a
+// new shortcut never forks the menu and the keyboard accelerator.
+function shortcutMenuItems(menuId: BrowserShortcutMenuId): MenuItemConstructorOptions[] {
+  const entries = getEffectiveShortcutEntries().filter(
+    (shortcut) => shortcut.menu?.menuId === menuId,
+  )
+  entries.sort((a, b) => (a.menu?.order ?? 0) - (b.menu?.order ?? 0))
+  return entries.map((shortcut) => ({
+    label: shortcut.label,
+    accelerator: shortcut.accelerator ?? undefined,
+    click: () => runBrowserShortcut(shortcut.id),
+  }))
+}
+
+function installDockMenu(deps: ApplicationMenuDeps): void {
+  if (process.platform !== 'darwin' || !app.dock) return
+
+  const focusedProfileId = deps.getFocusedProfileId()
+  const profiles = deps.listProfiles()
+  const profileWindowItems: MenuItemConstructorOptions[] = profiles.map((profile) => ({
+    label: profile.name,
+    type: 'radio',
+    checked: profile.id === focusedProfileId,
+    click: () => deps.createWindow(profile.id),
+  }))
+
+  app.dock.setMenu(Menu.buildFromTemplate([
+    {
+      label: 'New Window',
+      submenu: profileWindowItems.length > 0
+        ? profileWindowItems
+        : [
+            {
+              label: 'New Window',
+              click: () => deps.createWindow(focusedProfileId ?? undefined),
+            },
+          ],
+    },
+    {
+      label: 'New Incognito Window',
+      click: () => deps.createPrivateWindow(),
+    },
+  ]))
+}
+
+export function installApplicationMenu(deps: ApplicationMenuDeps): void {
+  const isMac = process.platform === 'darwin'
+  const focusedProfileId = deps.getFocusedProfileId()
+  const showDevMenu = deps.dev?.showDevMenu === true
+  const developerMenuItems = shortcutMenuItems('developer')
+  const profilesSubmenu: MenuItemConstructorOptions[] = deps.listProfiles().map((profile) => ({
+    label: profile.name,
+    type: 'radio',
+    checked: profile.id === focusedProfileId,
+    click: () => deps.openProfileWindow(profile.id),
+  }))
+
+  profilesSubmenu.push(
+    { type: 'separator' },
+    {
+      label: 'Manage Profiles...',
+      click: () => deps.openSettings({ section: 'profiles', profileId: focusedProfileId ?? undefined }),
+    },
+  )
+
+  const template: MenuItemConstructorOptions[] = []
+
+  if (isMac) {
+    template.push({
+      label: app.getName() || app.name,
+      submenu: [
+        { role: 'about' },
+        { type: 'separator' },
+        // `app.open-settings` is in the registry (`menuId: 'app'`); the
+        // entry here lets us interleave the standard "Import from
+        // Another Browser" item without losing the registry-driven
+        // Cmd+, accelerator.
+        ...shortcutMenuItems('app'),
+        {
+          label: 'Import from Another Browser',
+          click: () => deps.importFromAnotherBrowser(),
+        },
+        { type: 'separator' },
+        { role: 'services' },
+        { type: 'separator' },
+        { role: 'hide' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit' },
+      ],
+    })
+  }
+
+  template.push({
+    label: 'File',
+    submenu: [
+      // `app.new-window`, `tabs.new`, `tabs.close` come from the
+      // registry — `app.new-window` sits at order 5 so it ranks above
+      // tab actions. The "New Window for Current Profile" item below
+      // doesn't have a shortcut so it stays inline.
+      ...shortcutMenuItems('file'),
+      {
+        label: 'New Window for Current Profile',
+        click: () => {
+          deps.createWindow(focusedProfileId ?? undefined)
+        },
+      },
+      {
+        label: 'Open Profile...',
+        submenu: profilesSubmenu,
+      },
+      ...(isMac
+        ? []
+        : [
+            { type: 'separator' as const },
+            // Non-mac Settings is contributed by the registry
+            // (`app.open-settings` lives in `menuId: 'app'`, but the
+            // App submenu only renders on macOS, so we re-emit it here
+            // for Linux/Windows).
+            ...shortcutMenuItems('app'),
+            { type: 'separator' as const },
+            { role: 'quit' as const },
+          ]),
+    ],
+  })
+
+  template.push({ role: 'editMenu' })
+  // View menu is fully driven by the registry — reload, navigation,
+  // address bar focus, bookmark toggle, search tabs, theme toggle.
+  // Electron's built-in `role: 'reload'` / `'forceReload'` would
+  // target the focused WebContents, which for our compositor-native
+  // contentview tabs is the host shell — i.e. it would reload the
+  // chrome instead of the page.
+  template.push({
+    label: 'View',
+    submenu: [
+      ...shortcutMenuItems('view'),
+      ...(showDevMenu
+        ? []
+        : [
+            { type: 'separator' as const },
+            ...developerMenuItems,
+          ]),
+      { type: 'separator' },
+      { role: 'resetZoom' },
+      { role: 'zoomIn' },
+      { role: 'zoomOut' },
+      { type: 'separator' },
+      { role: 'togglefullscreen' },
+    ],
+  })
+
+  if (showDevMenu) {
+    template.push({
+      label: 'Dev',
+      submenu: [
+        {
+          label: 'Override to Show Update Button',
+          type: 'checkbox',
+          checked: deps.dev?.forceUpdateButtonVisible === true,
+          click: (menuItem) => {
+            deps.dev?.setForceUpdateButtonVisible(menuItem.checked)
+          },
+        },
+        ...(developerMenuItems.length > 0
+          ? [
+              { type: 'separator' as const },
+              ...developerMenuItems,
+            ]
+          : []),
+      ],
+    })
+  }
+
+  // Replay submenu — only listed in dev / when the env opts in. The
+  // chat UI is unchanged regardless; this menu just toggles whether
+  // the chat runtime talks to the local replay proxy or the real
+  // upstream API.
+  if (process.env.BROWSER_SHELL_REPLAY_MENU === '1' || process.env.BROWSER_SHELL_REPLAY_MODE) {
+    template.push({
+      label: 'Replay',
+      submenu: buildReplayMenuItems(),
+    })
+  }
+  // Custom Window menu so we can omit macOS's default "Show Next Tab" /
+  // "Show Previous Tab" entries. Those entries register Ctrl+Tab and
+  // Ctrl+Shift+Tab as menu accelerators, which the OS then consumes
+  // before `before-input-event` ever fires — making it impossible to
+  // drive our own tab switcher from those shortcuts.
+  template.push({
+    label: 'Window',
+    role: 'window',
+    submenu: [
+      { role: 'minimize' },
+      { role: 'zoom' },
+      ...(isMac
+        ? [
+            { type: 'separator' as const },
+            { role: 'front' as const },
+            { type: 'separator' as const },
+            { role: 'window' as const },
+          ]
+        : [
+            // Non-Mac: do not let Electron bind Cmd/Ctrl+W to "Close
+            // Window" here — that key is owned by `tabs.close` in
+            // BROWSER_SHORTCUTS (the runtime closes the window
+            // automatically when the last tab closes). Use Cmd/Ctrl+
+            // Shift+W for "Close Window" to match Chromium browsers.
+            // Driven by the registry (`app.close-window` is platform-
+            // gated to non-mac so the menu only renders here).
+            ...shortcutMenuItems('window'),
+          ]),
+    ],
+  })
+
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+  installDockMenu(deps)
+}

@@ -1,0 +1,138 @@
+/**
+ * IPC contracts between main (`ContentFetchController`) and the renderer
+ * extraction worker. The renderer hosts the JS-injection primitive
+ * (`WebContentsHandle.executeJavaScript`); main owns everything else.
+ */
+
+import type { ConversionStrategy, LinkStyle } from './content-fetch-models'
+
+/**
+ * IPC channel: main → renderer (invoke). Asks the renderer to acquire raw
+ * page DOM for a tab. The renderer replies with HTML + meta or an error
+ * envelope; main runs HTML→Markdown and caches.
+ */
+export const CONTENT_FETCH_EXTRACT_CHANNEL = 'browser-shell:content-fetch:extract'
+
+/**
+ * IPC channel: renderer → main. Renderer announces which `tabId`s have
+ * an active WebContents handle in its window so the prefetcher can plan
+ * speculative work.
+ */
+export const CONTENT_FETCH_TABS_AVAILABLE_CHANNEL =
+  'browser-shell:content-fetch:tabs-available'
+
+/**
+ * IPC channel: main → renderer (broadcast). Renderer drains its in-flight
+ * extract requests for the given tabId on tab close to free Promises.
+ */
+export const CONTENT_FETCH_TAB_CLOSED_CHANNEL =
+  'browser-shell:content-fetch:tab-closed'
+
+/**
+ * IPC channel: renderer → main (send). Renderer hints that a tab is now
+ * a likely candidate for attachment (e.g. it just gained focus, or the
+ * user typed `@`). Main's prefetcher uses this to warm the cache so the
+ * eventual `fetchTabAttachment` call hits a warm cache instead of paying
+ * the extract latency live.
+ */
+export const CONTENT_FETCH_PREFETCH_HINT_CHANNEL =
+  'browser-shell:content-fetch:prefetch-hint'
+
+export interface PrefetchHintPayload {
+  tabId: string
+  url: string
+  partition?: string
+  reason: 'tab-focus' | 'composer-keystroke' | 'manual'
+}
+
+/**
+ * IPC channel: renderer → main (invoke). Returns the per-conversation
+ * citation source snapshot so the chat surface can hydrate `[src:N]`
+ * markers in agent text without a fresh IPC per render.
+ */
+export const CONTENT_FETCH_SOURCES_GET_CHANNEL =
+  'browser-shell:content-fetch:sources:get'
+
+export interface SourcesGetRequest {
+  conversationId: string
+}
+
+export interface SourcesGetResponse {
+  conversationId: string
+  sources: Array<{
+    sourceId: number
+    title: string
+    canonicalUrl: string
+    favicon?: string
+    snippet: string
+  }>
+}
+
+export interface ExtractRequest {
+  requestId: string
+  tabId: string
+  /**
+   * Optional readiness XPath; the renderer polls until it resolves before
+   * dumping outerHTML. Mirrors Dia `HTMLScrapingRules.IsReady`.
+   */
+  isReadyXPath?: string
+  /**
+   * Optional pre-injection JS run before the readiness poll. Use for
+   * site integrations that need to click open a panel (e.g. Notion).
+   */
+  preInjectionJS?: string
+  /**
+   * Optional integration script: a fully-formed JS module that defines
+   * `__runtimeMainFunction()`. The renderer evaluates it and returns the
+   * function's resolved result instead of outerHTML.
+   */
+  integrationScript?: string
+  /** Hard timeout for the renderer-side extraction step. */
+  timeoutMs?: number
+  /** Soft cap for the raw HTML/JSON payload (bytes). Defaults to 5 MB. */
+  maxPayloadBytes?: number
+  /** Conversion strategy hint; controls how the response is shaped. */
+  conversionStrategy?: ConversionStrategy
+  linkStyle?: LinkStyle
+  /** Echoed back to main for tracing / cache key composition. */
+  partition?: string
+}
+
+export type ExtractResponse =
+  | {
+      ok: true
+      requestId: string
+      tabId: string
+      url: string
+      title: string
+      /** Raw outerHTML (or JSON for integrations). */
+      payload: string
+      payloadBytes: number
+      conversionStrategy: ConversionStrategy
+      linkStyle: LinkStyle
+      durationMs: number
+      /** True when the readiness XPath hit before timeout. */
+      readinessHit?: boolean
+      /** Set when integrations returned a structured object. */
+      integrationResult?: unknown
+    }
+  | {
+      ok: false
+      requestId: string
+      tabId: string
+      code: string
+      message: string
+      context?: Record<string, unknown>
+    }
+
+export interface TabsAvailablePayload {
+  /** Window id of the renderer announcing availability. */
+  windowId: number
+  /** All tabIds the renderer can extract (top-level frames only). */
+  tabIds: string[]
+}
+
+export interface TabClosedPayload {
+  windowId: number
+  tabId: string
+}

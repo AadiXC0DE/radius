@@ -1,0 +1,20 @@
+[
+  {
+    "descriptor": {
+      "kind": "browser-tab",
+      "tabId": "tab:42",
+      "tabIds": ["tab:42"],
+      "url": "https://github.com/foo/bar/issues/42",
+      "title": "Bug: thing crashes — foo/bar"
+    },
+    "canonicalUrl": "https://github.com/foo/bar/issues/42",
+    "urlTransformHash": "deadbeef",
+    "title": "Bug: thing crashes",
+    "contentMarkdown": "# Bug: thing crashes\n\nWhen I do **X** the app explodes.\n\n## Steps to reproduce\n\n1. Open the app.\n2. Click *Foo*.\n3. Observe explosion.\n",
+    "methods": ["github", "rule:github@v1"],
+    "conversionStrategy": "convertHTMLToMarkdown",
+    "linkStyle": "inline",
+    "fetchedAt": 0,
+    "truncated": false
+  }
+]

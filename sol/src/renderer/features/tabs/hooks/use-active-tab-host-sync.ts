@@ -1,0 +1,51 @@
+import * as React from 'react'
+import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
+import { useChatHostActions } from '@renderer/features/chat/host/browser-shell-chat-host'
+import { DEFAULT_CHAT_CHROME_TITLE, getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import type { BrowserTab } from './use-contentview-runtime'
+
+export function useActiveTabHostSync(tabs: BrowserTab[], activeTab: BrowserTab | null) {
+  const currentProfile = useCurrentProfile()
+  const { setActiveBrowserTabContext, syncBrowserTabs } = useChatHostActions()
+  const activeTabId = activeTab?.tabId ?? null
+  const activeTabDisplayTitle = activeTab?.displayTitle ?? null
+  const activeTabTitle = activeTab?.title ?? null
+  const activeTabLabel = React.useMemo(
+    () => {
+      const displayTitle = activeTabDisplayTitle?.trim()
+      if (displayTitle) return displayTitle
+      return activeTabTitle?.trim() || DEFAULT_CHAT_CHROME_TITLE
+    },
+    [activeTabDisplayTitle, activeTabTitle],
+  )
+  const hostTabs = React.useMemo(
+    () => tabs.map((tab) => ({
+      ...tab,
+      title: getBrowserTabChromeTitle(tab),
+    })),
+    [tabs],
+  )
+  const activeTabContext = React.useMemo(
+    () => activeTabId !== null
+      ? {
+          browserTabId: activeTabId,
+          profileId: currentProfile?.id ?? null,
+          label: activeTabLabel,
+        }
+      : null,
+    [
+      activeTabId,
+      activeTabLabel,
+      currentProfile?.id,
+    ],
+  )
+
+  React.useEffect(() => {
+    syncBrowserTabs(hostTabs)
+  }, [hostTabs, syncBrowserTabs])
+
+  React.useEffect(() => {
+    if (!activeTabContext) return
+    setActiveBrowserTabContext(activeTabContext)
+  }, [activeTabContext, setActiveBrowserTabContext])
+}

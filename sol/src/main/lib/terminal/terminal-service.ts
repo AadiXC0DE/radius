@@ -1,0 +1,117 @@
+import type {
+  BrowserShellTerminalActionResponse,
+  BrowserShellTerminalListRequest,
+  BrowserShellTerminalSnapshot,
+  BrowserShellTerminalStartRequest,
+  BrowserShellTerminalStartResponse,
+  BrowserShellTerminalWriteRequest,
+  BrowserShellTerminalResizeRequest,
+} from '@shared/terminal/contracts'
+import {
+  buildTerminalSessionKey,
+  normalizeTerminalProjectPath,
+} from './terminal-paths.ts'
+import {
+  BrowserShellTerminalSession,
+  DEFAULT_TERMINAL_INSTANCE_ID,
+} from './terminal-session.ts'
+
+export class BrowserShellTerminalService {
+  private readonly sessionsById = new Map<string, BrowserShellTerminalSession>()
+  private readonly sessionIdByKey = new Map<string, string>()
+
+  start(request: BrowserShellTerminalStartRequest): BrowserShellTerminalStartResponse {
+    try {
+      const projectPath = normalizeTerminalProjectPath(request.projectPath)
+      const terminalInstanceId = request.terminalInstanceId?.trim() || DEFAULT_TERMINAL_INSTANCE_ID
+      const key = buildTerminalSessionKey({
+        conversationId: request.conversationId,
+        scopeId: request.scopeId,
+        projectPath,
+        terminalInstanceId,
+      })
+      const existingId = this.sessionIdByKey.get(key)
+      const existing = existingId ? this.sessionsById.get(existingId) : null
+      if (existing) {
+        const snapshot = existing.getSnapshot()
+        if (snapshot.state === 'running' || snapshot.state === 'starting') {
+          return { success: true, snapshot, replayData: existing.getReplayData() }
+        }
+      }
+
+      const session = new BrowserShellTerminalSession({ ...request, terminalInstanceId }, projectPath)
+      const snapshot = session.start()
+      this.sessionsById.set(snapshot.id, session)
+      this.sessionIdByKey.set(key, snapshot.id)
+      return { success: true, snapshot, replayData: session.getReplayData() }
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  }
+
+  write(request: BrowserShellTerminalWriteRequest): BrowserShellTerminalActionResponse {
+    try {
+      const session = this.requireSession(request.terminalId)
+      return { success: true, snapshot: session.write(request) }
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  }
+
+  resize(request: BrowserShellTerminalResizeRequest): BrowserShellTerminalActionResponse {
+    try {
+      const session = this.requireSession(request.terminalId)
+      return { success: true, snapshot: session.resize(request) }
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  }
+
+  stop(terminalId: string): BrowserShellTerminalActionResponse {
+    try {
+      const session = this.requireSession(terminalId)
+      return { success: true, snapshot: session.stop() }
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  }
+
+  list(request: BrowserShellTerminalListRequest = {}): BrowserShellTerminalSnapshot[] {
+    return Array.from(this.sessionsById.values())
+      .map((session) => session.getSnapshot())
+      .filter((snapshot) => {
+        if (request.conversationId && snapshot.conversationId !== request.conversationId) return false
+        if (request.scopeId && snapshot.scopeId !== request.scopeId) return false
+        if (request.projectPath && snapshot.projectPath !== request.projectPath) return false
+        if (request.terminalInstanceId && snapshot.terminalInstanceId !== request.terminalInstanceId) return false
+        return true
+      })
+      .sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  stopAll(): void {
+    for (const session of this.sessionsById.values()) {
+      session.stop()
+    }
+  }
+
+  private requireSession(terminalId: string): BrowserShellTerminalSession {
+    const session = this.sessionsById.get(terminalId)
+    if (!session) throw new Error(`Unknown terminal: ${terminalId}`)
+    return session
+  }
+}
+
+export const browserShellTerminalService = new BrowserShellTerminalService()

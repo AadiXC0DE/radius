@@ -1,0 +1,130 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import { preparePiPrompt } from '../../../src/main/lib/pi/pi-prompt-builder.ts'
+import type { BrowserShellChatStartRequest } from '../../../src/shared/chat/contracts.ts'
+import type { ResolvedAttachmentContent } from '../../../../../packages/contracts/src/index.ts'
+
+const BASE_REQUEST: BrowserShellChatStartRequest = {
+  requestId: 'rq-1',
+  conversationId: 'conv-1',
+  sessionId: 'sess-1',
+  context: {
+    identity: {
+      browserTabId: 1,
+      conversationId: 'conv-1',
+      sessionId: 'sess-1',
+      scopeId: 'scope:default',
+      persistenceRootPath: '/tmp/root',
+    },
+    runtime: {
+      provider: 'pi',
+      model: 'm',
+      intelligenceLevel: 'xhigh',
+      speed: 'standard',
+      agentExecutionMode: 'no-project-browsing',
+    },
+    openBrowserTabs: [],
+  },
+  request: {
+    scopeId: 'scope:default',
+    messages: [
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Tell me about this tab.' }] },
+    ],
+  },
+}
+
+const RESOLVED_TAB: ResolvedAttachmentContent = {
+  descriptor: {
+    kind: 'browser-tab',
+    tabId: 'tab:42',
+    tabIds: ['tab:42'],
+    url: 'https://example.com/blog/post',
+    title: 'Hello Post',
+  },
+  canonicalUrl: 'https://example.com/blog/post',
+  urlTransformHash: 'deadbeef',
+  title: 'Hello Post',
+  contentMarkdown: '# Hello Post\n\nThis is the body.\n',
+  methods: ['generic'],
+  conversionStrategy: 'convertHTMLToMarkdown',
+  linkStyle: 'inline',
+  fetchedAt: 0,
+  truncated: false,
+}
+
+test('preparePiPrompt emits a [Tab Context] block when resolvedTabAttachments are present', async () => {
+  const request: BrowserShellChatStartRequest = {
+    ...BASE_REQUEST,
+    request: {
+      ...BASE_REQUEST.request,
+      resolvedTabAttachments: [RESOLVED_TAB],
+    },
+  }
+  const prepared = await preparePiPrompt(request, '/tmp/root')
+  assert.ok(prepared)
+  const text = prepared.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n')
+  assert.match(text, /\[Tab Context\]/)
+  assert.match(text, /1\. Hello Post — https:\/\/example\.com\/blog\/post/)
+  assert.match(text, /This is the body\./)
+  assert.match(text, /```markdown/)
+})
+
+test('preparePiPrompt emits a [Browser Tabs Available] block when openBrowserTabs are present', async () => {
+  const request: BrowserShellChatStartRequest = {
+    ...BASE_REQUEST,
+    context: {
+      ...BASE_REQUEST.context,
+      openBrowserTabs: [
+        { tabId: '101', title: 'Docs', url: 'https://docs.example.com' },
+        { tabId: '102', title: 'Issues', url: 'https://issues.example.com' },
+      ],
+    },
+  }
+  const prepared = await preparePiPrompt(request, '/tmp/root')
+  assert.ok(prepared)
+  const text = prepared.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n')
+  assert.match(text, /\[Browser Tabs Available\]/)
+  assert.match(text, /Docs \(https:\/\/docs\.example\.com\)/)
+  assert.match(text, /Issues \(https:\/\/issues\.example\.com\)/)
+})
+
+test('preparePiPrompt emits [Tab Context Failed] block when buildTabContext throws', async () => {
+  const explodingTab = {
+    ...RESOLVED_TAB,
+    get title(): string {
+      throw new Error('boom')
+    },
+  } as unknown as ResolvedAttachmentContent
+  const request: BrowserShellChatStartRequest = {
+    ...BASE_REQUEST,
+    request: {
+      ...BASE_REQUEST.request,
+      resolvedTabAttachments: [explodingTab],
+    },
+  }
+  const prepared = await preparePiPrompt(request, '/tmp/root')
+  assert.ok(prepared)
+  const text = prepared.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n')
+  assert.match(text, /\[Tab Context Failed\]/)
+  assert.match(text, /boom/)
+})
+
+test('preparePiPrompt filters tab mentions out of file mention context resolution', async () => {
+  const request: BrowserShellChatStartRequest = {
+    ...BASE_REQUEST,
+    request: {
+      ...BASE_REQUEST.request,
+      mentionContexts: [
+        { path: 'browser-tab', kind: 'browser-tab', id: 'tab:42', label: 'Hello' },
+        { path: 'tab-group', kind: 'tab-group', id: 'group:1' },
+        { path: 'all-tabs', kind: 'all-tabs', id: 'all' },
+      ],
+      resolvedTabAttachments: [RESOLVED_TAB],
+    },
+  }
+  const prepared = await preparePiPrompt(request, '/tmp/root')
+  assert.ok(prepared)
+  const text = prepared.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n')
+  assert.doesNotMatch(text, /\[Mention Context\]/)
+})

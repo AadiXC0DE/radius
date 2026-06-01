@@ -1,0 +1,141 @@
+import {
+  SidebarCloseIcon,
+  SidebarFavicon,
+} from '@renderer/features/tabs/components/tabs-sidebar-primitives'
+import { BrowserChromeTitleText } from '@renderer/features/tabs/components/browser-chrome-title-text'
+import { TabsSidebarSplitSegments } from '@renderer/features/tabs/components/tabs-sidebar-split-segments'
+import {
+  getBrowserTabChromeTitle,
+  shouldAnimateBrowserTabChromeTitle,
+} from '@renderer/features/tabs/lib/browser-tab-title'
+import { sidebarRenderRowKey } from '@renderer/features/tabs/lib/sidebar-layout-model'
+import { resolveSidebarCloseTabId } from '@renderer/features/tabs/lib/sidebar-tab-groups'
+import {
+  getTabSlotVisibleActiveState,
+  isTabSlotEntryVisiblyActive,
+} from '@renderer/features/tabs/lib/tab-slot-active-state'
+import type {
+  TabsSidebarRowActions,
+  TabsSidebarRowDragHandlers,
+  TabsSidebarRowRefs,
+  TabsSidebarRowState,
+  TabsSidebarUngroupedTabRowItem,
+} from '@renderer/features/tabs/components/tabs-sidebar-row-types'
+
+type TabsSidebarUngroupedTabRowProps = {
+  actions: TabsSidebarRowActions
+  dragHandlers: TabsSidebarRowDragHandlers
+  item: TabsSidebarUngroupedTabRowItem
+  refs: TabsSidebarRowRefs
+  state: TabsSidebarRowState
+}
+
+export function TabsSidebarUngroupedTabRow({
+  actions,
+  dragHandlers,
+  item,
+  refs,
+  state,
+}: TabsSidebarUngroupedTabRowProps) {
+  const tab = item.entry.tab
+  const tabTitle = getBrowserTabChromeTitle(tab)
+  const slotLeaves = item.entry.leaves
+  const isSplitGroup = item.entry.kind === 'split'
+  const tabGroup = null
+  const favicon = tab.favicons[0] || ''
+  const splitPreviewItems = isSplitGroup
+    ? slotLeaves.map((leaf) => {
+        const childTab = state.tabById.get(leaf.tabId)
+        return {
+          title: getBrowserTabChromeTitle(childTab),
+          url: childTab?.url || '',
+        }
+      })
+    : undefined
+  const visibleActiveState = getTabSlotVisibleActiveState(slotLeaves, state)
+  const isActive = isTabSlotEntryVisiblyActive(slotLeaves, state)
+  const isTornOut = state.tornOutTabId === tab.tabId
+  const isReordering = state.reorderingTabId === tab.tabId
+  const isVisuallyHovered = state.popoverPreviewTabId === tab.tabId
+
+  return (
+    <li
+      key={tab.tabId}
+      ref={(element) => {
+        refs.setSidebarRowElementRef(sidebarRenderRowKey(item), element)
+        refs.setSidebarItemElementRef(`slot:${item.entry.slotId}`, element)
+        refs.setSidebarSlotElementRef(`tab-slot:${item.entry.slotId}`, element)
+      }}
+      className="tabs-sidebar__item"
+      data-drag-state={isReordering ? 'reordering' : undefined}
+      data-in-group={tabGroup ? 'true' : 'false'}
+      data-reordering={isReordering ? 'true' : 'false'}
+      data-row-kind="ungrouped-tab"
+      data-slot-kind="ungrouped-tab"
+      data-torn-out={isTornOut ? 'true' : 'false'}
+    >
+      <div
+        ref={(element) => refs.setTabElementRef(tab.tabId, element)}
+        role="button"
+        tabIndex={0}
+        className="tabs-sidebar__tab"
+        data-active={isActive ? 'true' : 'false'}
+        data-dragging={state.draggingTabId === tab.tabId ? 'true' : 'false'}
+        data-hovered={!state.isTabDragInProgress && isVisuallyHovered ? 'true' : 'false'}
+        data-in-group={tabGroup ? 'true' : 'false'}
+        onMouseEnter={(event) => {
+          actions.tabMouseEnter(event.currentTarget, tab, {
+            items: splitPreviewItems,
+          })
+        }}
+        onMouseLeave={() => actions.tabMouseLeave(tab.tabId)}
+        onClick={() => actions.selectTab(tab.tabId)}
+        onContextMenu={(event) => actions.showTabContextMenu(event, tab.tabId, tabGroup)}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return
+          event.preventDefault()
+          actions.selectTab(tab.tabId)
+        }}
+        onPointerDown={(event) => dragHandlers.ungroupedTabPointerDown(event, item.entry)}
+      >
+        {isSplitGroup ? (
+          <TabsSidebarSplitSegments
+            activeCellId={visibleActiveState.activeCellId}
+            activeTabId={visibleActiveState.activeTabId}
+            leaves={slotLeaves}
+            onCloseSplitTab={actions.closeTab}
+            onFocusSplitCell={actions.focusSplitCell}
+            tabById={state.tabById}
+          />
+        ) : (
+          <>
+            <SidebarFavicon src={favicon} />
+            <BrowserChromeTitleText
+              animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
+              className="tabs-sidebar__title"
+              title={tabTitle}
+            />
+          </>
+        )}
+        {!isSplitGroup && (
+          <button
+            type="button"
+            className="tabs-sidebar__close"
+            onPointerDown={(event) => {
+              event.stopPropagation()
+            }}
+            onClick={(event) => {
+              actions.closeTab(
+                resolveSidebarCloseTabId(slotLeaves, state.activeCellId, state.activeTabId, tab.tabId),
+                event,
+              )
+            }}
+            aria-label="Close tab"
+          >
+            <SidebarCloseIcon />
+          </button>
+        )}
+      </div>
+    </li>
+  )
+}

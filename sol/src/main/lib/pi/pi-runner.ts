@@ -1,0 +1,305 @@
+import { randomUUID } from 'node:crypto'
+
+import type { AgentEvent } from '@inspector/chat-core'
+import {
+  type BrowserShellChatMode,
+  type BrowserShellChatEndPayload,
+  type BrowserShellChatPrewarmRequest,
+  type BrowserShellChatPrewarmResponse,
+  type BrowserShellRuntimeSelection,
+  type BrowserShellChatStartRequest,
+} from '@shared/chat/contracts'
+import {
+  parsePiRuntimeModel,
+  PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
+} from '@shared/pi/codex-models'
+import {
+  getPiInferenceProviderDefinition,
+} from '@shared/pi/inference-providers'
+import {
+  parsePiCodexIntelligenceLevel,
+  parsePiCodexSpeed,
+  PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
+  PI_CODEX_DEFAULT_SPEED,
+  type PiCodexIntelligenceLevel,
+  type PiCodexSpeed,
+} from '@shared/pi/codex-runtime-settings'
+
+import { resolveTabAttachments } from '@main/lib/content-fetch/resolve-tab-attachments'
+import { buildBrowserHarnessPromptHint } from '@main/features/browser-harness/register-browser-harness-feature'
+import { solAgentHostManager } from '@main/lib/agent-runtime/host/agent-host-manager'
+import type {
+  SolAgentHostBrowserHarnessContext,
+  SolAgentHostBrowserHarnessControlLease,
+  SolAgentHostImage,
+} from '@shared/agent-runtime/agent-host-contracts'
+import {
+  prepareBrowserShellTurn,
+  type PreparedBrowserShellTurn,
+} from '@main/lib/pi/pi-prompt-builder'
+import { getNativeSettingsPreferences } from '@main/features/settings/settings-preferences-store'
+import { getBundledPiCliPath } from './pi-cli'
+import { hasPiProviderAuth } from './pi-auth'
+import { isPiAuthError } from './pi-event-normalizer'
+import { buildPiPrompt } from './pi-prompt'
+
+type PiRun = {
+  requestId: string
+  aborted: boolean
+}
+
+type PiRuntimeSettings = {
+  intelligenceLevel: PiCodexIntelligenceLevel
+  speed: PiCodexSpeed
+  chatMode: BrowserShellChatMode
+}
+
+interface RunOptions {
+  requestId: string
+  chatId: string
+  cwd: string
+  request: BrowserShellChatStartRequest
+  runId?: string
+  sink: PiChatSink
+  browserHarnessControlLease?: SolAgentHostBrowserHarnessControlLease
+}
+
+export interface PiChatSink {
+  emitEvent(event: AgentEvent, modelId: string): void
+  end(payload: BrowserShellChatEndPayload): void
+  authFallback(message: string): void
+}
+
+interface ActiveRun {
+  run?: PiRun
+}
+
+const activeRuns = new Map<string, ActiveRun>()
+
+function parsePiRuntimeSettingsFromRuntime(runtime: BrowserShellRuntimeSelection): PiRuntimeSettings {
+  return {
+    intelligenceLevel: parsePiCodexIntelligenceLevel(
+      typeof runtime.intelligenceLevel === 'string'
+        ? runtime.intelligenceLevel
+        : PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
+    ),
+    speed: parsePiCodexSpeed(
+      typeof runtime.speed === 'string'
+        ? runtime.speed
+        : PI_CODEX_DEFAULT_SPEED,
+    ),
+    chatMode: runtime.chatMode === 'plan' ? 'plan' : 'agent',
+  }
+}
+
+function parsePiRuntimeSettings(request: BrowserShellChatStartRequest): PiRuntimeSettings {
+  const requestExtras = request.request as {
+    intelligenceLevel?: unknown
+    speed?: unknown
+  }
+  const runtime = request.context.runtime as {
+    intelligenceLevel?: unknown
+    speed?: unknown
+  }
+  return {
+    intelligenceLevel: parsePiCodexIntelligenceLevel(
+      typeof runtime.intelligenceLevel === 'string'
+        ? runtime.intelligenceLevel
+        : typeof requestExtras.intelligenceLevel === 'string'
+          ? requestExtras.intelligenceLevel
+          : PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
+    ),
+    speed: parsePiCodexSpeed(
+      typeof runtime.speed === 'string'
+        ? runtime.speed
+        : typeof requestExtras.speed === 'string'
+          ? requestExtras.speed
+          : PI_CODEX_DEFAULT_SPEED,
+    ),
+    chatMode: request.context.runtime.chatMode === 'plan' ? 'plan' : 'agent',
+  }
+}
+
+function toBrowserHarnessContext(
+  request: BrowserShellChatStartRequest,
+  controlLease?: SolAgentHostBrowserHarnessControlLease,
+): SolAgentHostBrowserHarnessContext {
+  const chatRequest = request.request
+  return {
+    identity: request.context.identity,
+    currentBrowserTab: chatRequest.currentBrowserTab ?? request.context.currentBrowserTab,
+    openBrowserTabs: chatRequest.openBrowserTabs?.length
+      ? chatRequest.openBrowserTabs
+      : request.context.openBrowserTabs,
+    browserUrl: chatRequest.browserUrl ?? request.context.browserUrl,
+    ...(controlLease ? { controlLease } : {}),
+  }
+}
+
+function toPiImages(
+  preparedRequest: PreparedBrowserShellTurn,
+): SolAgentHostImage[] {
+  return preparedRequest.images.map((image) => ({
+    type: 'image' as const,
+    data: image.base64Data,
+    mimeType: image.mimeType,
+  }))
+}
+
+async function resolveAttachmentContext(request: BrowserShellChatStartRequest): Promise<void> {
+  const tabAttachmentDescriptors = (request.request as { tabAttachments?: unknown }).tabAttachments
+  if (!Array.isArray(tabAttachmentDescriptors) || tabAttachmentDescriptors.length === 0) return
+
+  const resolved = await resolveTabAttachments(tabAttachmentDescriptors as Parameters<typeof resolveTabAttachments>[0], {
+    partition: request.context.identity.browsingSessionId ?? request.context.identity.profileId ?? undefined,
+    conversationId: request.conversationId,
+  })
+  ;(request.request as { resolvedTabAttachments?: unknown }).resolvedTabAttachments = resolved
+}
+
+export async function runPiChat(opts: RunOptions): Promise<void> {
+  const { requestId, chatId, cwd, request } = opts
+  const selectedModel = parsePiRuntimeModel(
+    request.context.runtime.model?.trim() || request.request.model?.trim() || PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
+  )
+  const runtimeSettings = parsePiRuntimeSettings(request)
+  const modelId = selectedModel.runtimeModelId
+  const runId = opts.runId ?? `pi-run-${randomUUID()}`
+  const active: ActiveRun = {}
+  activeRuns.set(requestId, active)
+  const run: PiRun = {
+    requestId,
+    aborted: false,
+  }
+  active.run = run
+  const sink = opts.sink
+
+  try {
+    if (!await hasPiProviderAuth(selectedModel.provider)) {
+      const provider = getPiInferenceProviderDefinition(selectedModel.provider)
+      const message = `Connect ${provider.label} in Settings > Chat before starting the Pi agent.`
+      sink.authFallback(message)
+      sink.end({
+        ok: false,
+        reason: 'error',
+        message,
+      })
+      return
+    }
+
+    await resolveAttachmentContext(request)
+    const browserHarness = toBrowserHarnessContext(request, opts.browserHarnessControlLease)
+    const [preparedRequest, browserHarnessHint] = await Promise.all([
+      prepareBrowserShellTurn(request, cwd),
+      buildBrowserHarnessPromptHint(browserHarness),
+    ])
+    if (!preparedRequest) {
+      sink.end({
+        ok: false,
+        reason: 'error',
+        message: 'Cannot start an empty chat turn.',
+      })
+      return
+    }
+
+    if (preparedRequest.ignoredImageAttachmentCount > 0) {
+      console.warn(
+        `[browser-shell:pi] ignored ${preparedRequest.ignoredImageAttachmentCount} image attachment(s) with unsupported data.`,
+      )
+    }
+
+    const end = await solAgentHostManager.startPiTurn({
+      requestId,
+      chatId,
+      conversationId: request.conversationId,
+      cwd,
+      runId,
+      modelId,
+      selectedModel,
+      runtimeSettings,
+      browserHarness,
+      prompt: buildPiPrompt(preparedRequest, browserHarnessHint),
+      images: toPiImages(preparedRequest),
+      telemetryEnabled: getNativeSettingsPreferences().shareChatTelemetry,
+    }, {
+      onEvent: (event, eventModelId) => {
+        sink.emitEvent(event, eventModelId)
+      },
+      onAuthFallback: (message) => {
+        sink.authFallback(message)
+      },
+    })
+
+    sink.end(end)
+  } catch (err) {
+    const isAbort = run.aborted === true
+    const message = err instanceof Error ? err.message : String(err)
+    if (!isAbort) {
+      if (isPiAuthError(message)) {
+        sink.authFallback(message)
+      }
+      sink.emitEvent({
+        type: 'error',
+        runId,
+        timestampMs: Date.now(),
+        message,
+        raw: { __adapter: 'pi', error: message },
+        __adapter: 'pi',
+      }, modelId)
+      sink.emitEvent({
+        type: 'result',
+        runId,
+        timestampMs: Date.now(),
+        exitCode: 1,
+        raw: { __adapter: 'pi', error: message },
+        __adapter: 'pi',
+      }, modelId)
+    }
+    sink.end({
+      ok: false,
+      reason: isAbort ? 'aborted' : 'error',
+      message: isAbort ? undefined : message,
+    })
+  } finally {
+    activeRuns.delete(requestId)
+  }
+}
+
+export function abortPiRun(requestId: string): void {
+  const active = activeRuns.get(requestId)
+  if (!active?.run) return
+  const { run } = active
+  run.aborted = true
+  solAgentHostManager.abortPiTurn(requestId)
+}
+
+export function steerPiRun(requestId: string, message: string, images?: SolAgentHostImage[]): void {
+  solAgentHostManager.steerPiTurn(requestId, message, images)
+}
+
+export function resetIdlePiSessions(): void {
+  solAgentHostManager.resetIdlePiSessions()
+}
+
+export async function prewarmPi(request?: BrowserShellChatPrewarmRequest): Promise<BrowserShellChatPrewarmResponse> {
+  if (!getBundledPiCliPath()) {
+    throw new Error(
+      'Bundled inference provider agent is not installed in this build. Install dependencies so @earendil-works/pi-coding-agent is available.',
+    )
+  }
+  const cwd = request?.identity.projectPath?.trim() || request?.identity.cwdPath?.trim()
+  const chatId = request?.sessionId?.trim()
+  if (request && cwd && chatId) {
+    await solAgentHostManager.prewarmPiSession({
+      chatId,
+      cwd,
+      selectedModel: parsePiRuntimeModel(
+        request.runtime.model?.trim() || PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
+      ),
+      runtimeSettings: parsePiRuntimeSettingsFromRuntime(request.runtime),
+    })
+  } else {
+    await solAgentHostManager.prewarm()
+  }
+  return { success: true, alreadyWarmed: false }
+}

@@ -1,0 +1,1062 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import {
+  _resetTabGroupIdCounterForTests,
+  buildGroupedTabRenderItems,
+  buildSidebarTabGroupSlots,
+  createGroupWithTab,
+  moveTabGroupMembership,
+  moveTabGroupMembershipBlock,
+  orderTabIdsWithPinnedGroups,
+  parseTabGroupsSnapshot,
+  pruneTabGroups,
+  reconcileProjectChatTabGroups,
+  renameTabGroup,
+  resolveSidebarSlotDropTarget,
+  restorePinnedTabIdsFromSnapshot,
+  restoreTabGroupsFromSnapshot,
+  serializeTabGroupsSnapshot,
+  setTabGroupPinned,
+  shouldCommitPinnedTabReorderOnRelease,
+  tabToActivateAfterClosingTabGroup,
+  tabToActivateAfterSingleTabGroupCollapse,
+  toggleTabGroupCollapsed,
+  type TabGroup,
+  type SidebarTabGroupSlot,
+} from '../../src/renderer/features/tabs/groups/tab-groups.ts'
+
+test('creating a group removes the tab from older groups', () => {
+  _resetTabGroupIdCounterForTests()
+
+  const previous: TabGroup[] = [
+    { id: 'old', name: 'Old', tabIds: [1, 2], collapsed: false, createdAt: 1 },
+  ]
+
+  const next = createGroupWithTab(previous, 2, 'New')
+
+  assert.deepEqual(next[0], { ...previous[0], tabIds: [1] })
+  assert.equal(next[1].name, 'New')
+  assert.deepEqual(next[1].tabIds, [2])
+})
+
+test('agent tab groups preserve managed pinned agent metadata', () => {
+  const next = createGroupWithTab([], 7, 'Agent Tabs', 'agent-tabs', {
+    kind: 'agent',
+    managed: true,
+    collapsed: false,
+    pinned: true,
+  })
+
+  assert.deepEqual(next, [{
+    id: 'agent-tabs',
+    name: 'Agent Tabs',
+    tabIds: [7],
+    collapsed: false,
+    createdAt: next[0].createdAt,
+    kind: 'agent',
+    managed: true,
+    pinned: true,
+  }])
+})
+
+test('project chat reconciliation preserves agent-managed groups', () => {
+  const groups: TabGroup[] = [
+    {
+      id: 'agent-tabs',
+      name: 'Agent Tabs',
+      tabIds: [2],
+      collapsed: false,
+      createdAt: 1,
+      kind: 'agent',
+      managed: true,
+    },
+  ]
+
+  assert.deepEqual(
+    reconcileProjectChatTabGroups(groups, [1, 2], []),
+    groups,
+  )
+})
+
+test('rename and collapse preserve group membership', () => {
+  const groups: TabGroup[] = [
+    { id: 'group', name: 'Group 1', tabIds: [1, 2], collapsed: false, createdAt: 1 },
+  ]
+
+  const renamed = renameTabGroup(groups, 'group', 'Work')
+  const collapsed = toggleTabGroupCollapsed(renamed, 'group')
+
+  assert.equal(collapsed[0].name, 'Work')
+  assert.equal(collapsed[0].collapsed, true)
+  assert.deepEqual(collapsed[0].tabIds, [1, 2])
+})
+
+test('pinning a group preserves membership and can be reversed', () => {
+  const groups: TabGroup[] = [
+    { id: 'group', name: 'Group 1', tabIds: [1, 2], collapsed: false, createdAt: 1 },
+  ]
+
+  const pinned = setTabGroupPinned(groups, 'group', true)
+  assert.deepEqual(pinned, [{ ...groups[0], pinned: true }])
+
+  const unpinned = setTabGroupPinned(pinned, 'group', false)
+  assert.deepEqual(unpinned, groups)
+})
+
+test('pinned group tab order is restored after normal group tabs are removed', () => {
+  const groups: TabGroup[] = [
+    { id: 'pinned', name: 'Pinned', tabIds: [4, 5], collapsed: false, createdAt: 1, pinned: true },
+    { id: 'normal', name: 'Normal', tabIds: [2, 3], collapsed: false, createdAt: 2 },
+  ]
+
+  assert.deepEqual(
+    orderTabIdsWithPinnedGroups([1, 4, 5, 6], [1], groups),
+    [1, 4, 5, 6],
+  )
+})
+
+test('pinned group order is normalized even when backing tab order is interleaved', () => {
+  const groups: TabGroup[] = [
+    { id: 'pinned-a', name: 'Pinned A', tabIds: [5, 3], collapsed: false, createdAt: 1, pinned: true },
+    { id: 'normal', name: 'Normal', tabIds: [4], collapsed: false, createdAt: 2 },
+    { id: 'pinned-b', name: 'Pinned B', tabIds: [7], collapsed: false, createdAt: 3, pinned: true },
+  ]
+
+  assert.deepEqual(
+    orderTabIdsWithPinnedGroups([3, 1, 4, 5, 6, 7], [1], groups),
+    [1, 5, 3, 7, 4, 6],
+  )
+})
+
+test('pinned tab reorder commits from pinned drop-zone release', () => {
+  assert.equal(
+    shouldCommitPinnedTabReorderOnRelease({
+      sourcePinned: true,
+      stageAtRelease: 'reordering',
+      releasedInPinnedDropZone: true,
+      finalPinnedDropIndex: 0,
+    }),
+    true,
+  )
+  assert.equal(
+    shouldCommitPinnedTabReorderOnRelease({
+      sourcePinned: true,
+      stageAtRelease: 'reordering',
+      releasedInPinnedDropZone: true,
+      finalPinnedDropIndex: null,
+    }),
+    false,
+  )
+  assert.equal(
+    shouldCommitPinnedTabReorderOnRelease({
+      sourcePinned: true,
+      stageAtRelease: 'pressed',
+      releasedInPinnedDropZone: true,
+      finalPinnedDropIndex: 0,
+    }),
+    false,
+  )
+  assert.equal(
+    shouldCommitPinnedTabReorderOnRelease({
+      sourcePinned: false,
+      stageAtRelease: 'reordering',
+      releasedInPinnedDropZone: true,
+      finalPinnedDropIndex: 0,
+    }),
+    false,
+  )
+})
+
+test('single-tab group collapse selects the next tab when its tab is active', () => {
+  const groups: TabGroup[] = [
+    { id: 'group', name: 'Group 1', tabIds: [2], collapsed: false, createdAt: 1 },
+  ]
+
+  assert.equal(tabToActivateAfterSingleTabGroupCollapse(groups, [1, 2, 3], 2, 'group'), 3)
+})
+
+test('single-tab group collapse falls back to previous tab at the end of the strip', () => {
+  const groups: TabGroup[] = [
+    { id: 'group', name: 'Group 1', tabIds: [3], collapsed: false, createdAt: 1 },
+  ]
+
+  assert.equal(tabToActivateAfterSingleTabGroupCollapse(groups, [1, 2, 3], 3, 'group'), 2)
+})
+
+test('single-tab group collapse leaves selection alone when collapse should not steal focus', () => {
+  const groups: TabGroup[] = [
+    { id: 'single', name: 'Single', tabIds: [2], collapsed: false, createdAt: 1 },
+    { id: 'multi', name: 'Multi', tabIds: [3, 4], collapsed: false, createdAt: 2 },
+    { id: 'collapsed', name: 'Collapsed', tabIds: [5], collapsed: true, createdAt: 3 },
+  ]
+
+  assert.equal(tabToActivateAfterSingleTabGroupCollapse(groups, [1, 2, 3, 4, 5], 1, 'single'), null)
+  assert.equal(tabToActivateAfterSingleTabGroupCollapse(groups, [1, 2, 3, 4, 5], 3, 'multi'), null)
+  assert.equal(tabToActivateAfterSingleTabGroupCollapse(groups, [1, 2, 3, 4, 5], 5, 'collapsed'), null)
+})
+
+test('closing active tab group selects the next tab outside the group', () => {
+  assert.equal(tabToActivateAfterClosingTabGroup([1, 2, 3, 4], 2, new Set([2, 3])), 4)
+})
+
+test('closing active tab group falls back to the previous outside tab', () => {
+  assert.equal(tabToActivateAfterClosingTabGroup([1, 2, 3, 4], 3, new Set([3, 4])), 2)
+})
+
+test('closing inactive tab group preserves the active tab', () => {
+  assert.equal(tabToActivateAfterClosingTabGroup([1, 2, 3, 4], 1, new Set([2, 3])), 1)
+})
+
+test('closing a tab group with no outside tabs has no next tab', () => {
+  assert.equal(tabToActivateAfterClosingTabGroup([2, 3], 2, new Set([2, 3])), null)
+})
+
+test('pruning removes closed tabs and empty groups', () => {
+  const groups: TabGroup[] = [
+    { id: 'keep', name: 'Keep', tabIds: [1, 3], collapsed: false, createdAt: 1 },
+    { id: 'drop', name: 'Drop', tabIds: [2], collapsed: false, createdAt: 2 },
+  ]
+
+  assert.deepEqual(pruneTabGroups(groups, [3, 1]), [
+    { ...groups[0], tabIds: [3, 1] },
+  ])
+})
+
+test('project chat reconciliation creates managed pinned project groups and preserves user groups', () => {
+  const groups: TabGroup[] = [
+    { id: 'user', name: 'User', tabIds: [1, 2, 3], collapsed: false, createdAt: 1 },
+  ]
+
+  assert.deepEqual(
+    reconcileProjectChatTabGroups(
+      groups,
+      [1, 2, 3, 4],
+      [{ name: 'Project', projectId: 'project:%2Ftmp%2Fproject', tabIds: [2, 4] }],
+      99,
+    ),
+    [
+      { id: 'user', name: 'User', tabIds: [1, 3], collapsed: false, createdAt: 1 },
+      {
+        id: 'project-chat:project:%2Ftmp%2Fproject',
+        name: 'Project',
+        tabIds: [2, 4],
+        collapsed: false,
+        createdAt: 99,
+        pinned: true,
+        kind: 'project-chat',
+        managed: true,
+        projectId: 'project:%2Ftmp%2Fproject',
+      },
+    ],
+  )
+})
+
+test('reconciling an existing managed group keeps it pinned and stable', () => {
+  const groups: TabGroup[] = [
+    {
+      id: 'project-chat:project:%2Ftmp%2Fproject',
+      name: 'Project',
+      tabIds: [2, 4],
+      collapsed: false,
+      createdAt: 1,
+      pinned: true,
+      kind: 'project-chat',
+      managed: true,
+      projectId: 'project:%2Ftmp%2Fproject',
+    },
+  ]
+
+  const next = reconcileProjectChatTabGroups(
+    groups,
+    [1, 2, 3, 4],
+    [{ name: 'Project', projectId: 'project:%2Ftmp%2Fproject', tabIds: [2, 4] }],
+    99,
+  )
+
+  // No structural change → identity-preserving (returns the original array
+  // so React memos see no diff).
+  assert.equal(next, groups)
+  assert.equal(next[0].pinned, true)
+})
+
+test('project chat reconciliation drops stale managed groups', () => {
+  const groups: TabGroup[] = [
+    {
+      id: 'project-chat:old',
+      name: 'Old',
+      tabIds: [2],
+      collapsed: false,
+      createdAt: 1,
+      kind: 'project-chat',
+      managed: true,
+      projectId: 'old',
+    },
+    { id: 'user', name: 'User', tabIds: [1], collapsed: false, createdAt: 2 },
+  ]
+
+  assert.deepEqual(reconcileProjectChatTabGroups(groups, [1, 2], [], 99), [
+    { id: 'user', name: 'User', tabIds: [1], collapsed: false, createdAt: 2 },
+  ])
+})
+
+test('render items place a group header before visible member tabs', () => {
+  const groups: TabGroup[] = [
+    { id: 'group', name: 'Group', tabIds: [2, 3], collapsed: false, createdAt: 1 },
+  ]
+  const entries = [{ tabId: 1 }, { tabId: 2 }, { tabId: 3 }]
+
+  const items = buildGroupedTabRenderItems(entries, groups, (entry) => entry.tabId)
+
+  assert.deepEqual(items.map((item) => item.kind), ['tab', 'group', 'tab', 'tab'])
+})
+
+test('collapsed render items hide member tabs behind the group header', () => {
+  const groups: TabGroup[] = [
+    { id: 'group', name: 'Group', tabIds: [2, 3], collapsed: true, createdAt: 1 },
+  ]
+  const entries = [{ tabId: 1 }, { tabId: 2 }, { tabId: 3 }]
+
+  const items = buildGroupedTabRenderItems(entries, groups, (entry) => entry.tabId)
+
+  assert.deepEqual(items.map((item) => item.kind), ['tab', 'group'])
+})
+
+test('split slots remain grouped when their primary leaf belongs to a group', () => {
+  const groups: TabGroup[] = [
+    { id: 'group', name: 'Group', tabIds: [2, 3], collapsed: false, createdAt: 1 },
+  ]
+  const entries = [
+    { kind: 'single' as const, leaves: [{ tabId: 1 }], tabId: 1 },
+    { kind: 'split' as const, leaves: [{ tabId: 2 }, { tabId: 3 }], tabId: 2 },
+    { kind: 'single' as const, leaves: [{ tabId: 4 }], tabId: 4 },
+  ]
+
+  const items = buildGroupedTabRenderItems(entries, groups, (entry) => entry.tabId)
+  const group = items.find((item) => item.kind === 'group')
+
+  assert.ok(group)
+  assert.equal(group.tabs.length, 1)
+  assert.equal(group.tabs[0].kind, 'split')
+  assert.deepEqual(group.tabs[0].leaves.map((leaf) => leaf.tabId), [2, 3])
+})
+
+test('sidebar slot projection makes group titles and tabs peer slots', () => {
+  const groups: TabGroup[] = [
+    { id: 'group', name: 'Group', tabIds: [2, 3], collapsed: false, createdAt: 1 },
+  ]
+  const entries = [{ tabId: 1 }, { tabId: 2 }, { tabId: 3 }, { tabId: 4 }]
+
+  const slots = buildSidebarTabGroupSlots(entries, groups, (entry) => entry.tabId)
+
+  assert.deepEqual(slots.map((slot) => slot.kind), [
+    'ungrouped-tab-slot',
+    'group-title-slot',
+    'group-tab-slot',
+    'group-tab-slot',
+    'ungrouped-tab-slot',
+  ])
+})
+
+test('collapsed sidebar slot projection keeps a group as one title slot', () => {
+  const groups: TabGroup[] = [
+    { id: 'group', name: 'Group', tabIds: [2, 3], collapsed: true, createdAt: 1 },
+  ]
+  const entries = [{ tabId: 1 }, { tabId: 2 }, { tabId: 3 }, { tabId: 4 }]
+
+  const slots = buildSidebarTabGroupSlots(entries, groups, (entry) => entry.tabId)
+
+  assert.deepEqual(slots.map((slot) => slot.kind), [
+    'ungrouped-tab-slot',
+    'group-title-slot',
+    'ungrouped-tab-slot',
+  ])
+})
+
+test('sidebar group drop target activates at the top of a group title', () => {
+  type Entry = { leaves: { tabId: number }[]; slotId: string; tabId: number }
+  const group: TabGroup = { id: 'group', name: 'Group', tabIds: [2, 3], collapsed: false, createdAt: 1 }
+  const draggedEntry: Entry = { leaves: [{ tabId: 1 }], slotId: 'dragged', tabId: 1 }
+  const firstGroupEntry: Entry = { leaves: [{ tabId: 2 }], slotId: 'first', tabId: 2 }
+  const secondGroupEntry: Entry = { leaves: [{ tabId: 3 }], slotId: 'second', tabId: 3 }
+  const slots: SidebarTabGroupSlot<Entry>[] = [
+    { kind: 'ungrouped-tab-slot', entry: draggedEntry, tabId: 1 },
+    { kind: 'group-title-slot', group, representativeTab: firstGroupEntry, tabs: [firstGroupEntry, secondGroupEntry] },
+    { kind: 'group-tab-slot', entry: firstGroupEntry, group, groupTabIndex: 0, tabId: 2 },
+    { kind: 'group-tab-slot', entry: secondGroupEntry, group, groupTabIndex: 1, tabId: 3 },
+  ]
+  const rects = new Map<SidebarTabGroupSlot<Entry>, { bottom: number; height: number; top: number }>([
+    [slots[0], { top: 0, bottom: 34, height: 34 }],
+    [slots[1], { top: 40, bottom: 74, height: 34 }],
+    [slots[2], { top: 78, bottom: 112, height: 34 }],
+    [slots[3], { top: 116, bottom: 150, height: 34 }],
+  ])
+
+  const beforeGroup = resolveSidebarSlotDropTarget(
+    slots,
+    [1],
+    39,
+    24,
+    (slot) => (slot.kind === 'group-title-slot' ? [] : slot.entry.leaves.map((leaf) => leaf.tabId)),
+    (slot) => rects.get(slot) ?? null,
+  )
+  const insideGroupTitle = resolveSidebarSlotDropTarget(
+    slots,
+    [1],
+    41,
+    24,
+    (slot) => (slot.kind === 'group-title-slot' ? [] : slot.entry.leaves.map((leaf) => leaf.tabId)),
+    (slot) => rects.get(slot) ?? null,
+  )
+
+  assert.deepEqual(beforeGroup, { orderIndex: 0, targetGroup: null })
+  assert.deepEqual(insideGroupTitle, { orderIndex: 0, targetGroup: { groupId: 'group', tabIndex: 0 } })
+})
+
+test('empty sidebar group titles only accept drops inside the title rect', () => {
+  type Entry = { leaves: { tabId: number }[]; slotId: string; tabId: number }
+  const group: TabGroup = { id: 'group', name: 'Group', tabIds: [], collapsed: false, createdAt: 1 }
+  const beforeEntry: Entry = { leaves: [{ tabId: 1 }], slotId: 'before', tabId: 1 }
+  const afterEntry: Entry = { leaves: [{ tabId: 2 }], slotId: 'after', tabId: 2 }
+  const slots: SidebarTabGroupSlot<Entry>[] = [
+    { kind: 'ungrouped-tab-slot', entry: beforeEntry, tabId: 1 },
+    { kind: 'group-title-slot', group, representativeTab: null, tabs: [] },
+    { kind: 'ungrouped-tab-slot', entry: afterEntry, tabId: 2 },
+  ]
+  const rects = new Map<SidebarTabGroupSlot<Entry>, { bottom: number; height: number; top: number }>([
+    [slots[0], { top: 0, bottom: 34, height: 34 }],
+    [slots[1], { top: 40, bottom: 74, height: 34 }],
+    [slots[2], { top: 80, bottom: 114, height: 34 }],
+  ])
+  const getSlotTabIds = (slot: SidebarTabGroupSlot<Entry>) =>
+    slot.kind === 'group-title-slot'
+      ? []
+      : slot.entry.leaves.map((leaf) => leaf.tabId)
+  const resolve = (pointerY: number) => resolveSidebarSlotDropTarget(
+    slots,
+    [2],
+    pointerY,
+    -12,
+    getSlotTabIds,
+    (slot) => rects.get(slot) ?? null,
+    { groupTitleTopEntryInsetPx: -18 },
+  )
+
+  assert.deepEqual(resolve(39), { orderIndex: 1, targetGroup: null })
+  assert.deepEqual(resolve(40), { orderIndex: 1, targetGroup: { groupId: 'group', tabIndex: 0 } })
+  assert.deepEqual(resolve(73), { orderIndex: 1, targetGroup: { groupId: 'group', tabIndex: 0 } })
+  assert.deepEqual(resolve(74), { orderIndex: 1, targetGroup: null })
+})
+
+test('collapsed sidebar group titles reorder as blocks until group drop is allowed', () => {
+  type Entry = { leaves: { tabId: number }[]; slotId: string; tabId: number }
+  const group: TabGroup = { id: 'group', name: 'Group', tabIds: [2, 3], collapsed: true, createdAt: 1 }
+  const beforeEntry: Entry = { leaves: [{ tabId: 1 }], slotId: 'before', tabId: 1 }
+  const firstGroupEntry: Entry = { leaves: [{ tabId: 2 }], slotId: 'first', tabId: 2 }
+  const secondGroupEntry: Entry = { leaves: [{ tabId: 3 }], slotId: 'second', tabId: 3 }
+  const afterEntry: Entry = { leaves: [{ tabId: 4 }], slotId: 'after', tabId: 4 }
+  const draggedEntry: Entry = { leaves: [{ tabId: 5 }], slotId: 'dragged', tabId: 5 }
+  const slots: SidebarTabGroupSlot<Entry>[] = [
+    { kind: 'ungrouped-tab-slot', entry: beforeEntry, tabId: 1 },
+    { kind: 'group-title-slot', group, representativeTab: firstGroupEntry, tabs: [firstGroupEntry, secondGroupEntry] },
+    { kind: 'ungrouped-tab-slot', entry: afterEntry, tabId: 4 },
+    { kind: 'ungrouped-tab-slot', entry: draggedEntry, tabId: 5 },
+  ]
+  const rects = new Map<SidebarTabGroupSlot<Entry>, { bottom: number; height: number; top: number }>([
+    [slots[0], { top: 0, bottom: 34, height: 34 }],
+    [slots[1], { top: 40, bottom: 74, height: 34 }],
+    [slots[2], { top: 80, bottom: 114, height: 34 }],
+    [slots[3], { top: 120, bottom: 154, height: 34 }],
+  ])
+  const getSlotTabIds = (slot: SidebarTabGroupSlot<Entry>) =>
+    slot.kind === 'group-title-slot'
+      ? slot.group.tabIds
+      : slot.entry.leaves.map((leaf) => leaf.tabId)
+
+  const quickHover = resolveSidebarSlotDropTarget(
+    slots,
+    [5],
+    60,
+    24,
+    getSlotTabIds,
+    (slot) => rects.get(slot) ?? null,
+    { canDropOnGroupTitle: () => false },
+  )
+  const dwelledHover = resolveSidebarSlotDropTarget(
+    slots,
+    [5],
+    60,
+    24,
+    getSlotTabIds,
+    (slot) => rects.get(slot) ?? null,
+    { canDropOnGroupTitle: () => true },
+  )
+
+  assert.deepEqual(quickHover, { orderIndex: 3, targetGroup: null })
+  assert.deepEqual(dwelledHover, { orderIndex: 3, targetGroup: { groupId: 'group', tabIndex: 2 } })
+})
+
+test('collapsed sidebar group titles count hidden tabs when the title is droppable', () => {
+  type Entry = { leaves: { tabId: number }[]; slotId: string; tabId: number }
+  const group: TabGroup = { id: 'group', name: 'Group', tabIds: [2, 3], collapsed: true, createdAt: 1 }
+  const beforeEntry: Entry = { leaves: [{ tabId: 1 }], slotId: 'before', tabId: 1 }
+  const firstGroupEntry: Entry = { leaves: [{ tabId: 2 }], slotId: 'first', tabId: 2 }
+  const secondGroupEntry: Entry = { leaves: [{ tabId: 3 }], slotId: 'second', tabId: 3 }
+  const afterEntry: Entry = { leaves: [{ tabId: 4 }], slotId: 'after', tabId: 4 }
+  const draggedEntry: Entry = { leaves: [{ tabId: 5 }], slotId: 'dragged', tabId: 5 }
+  const slots: SidebarTabGroupSlot<Entry>[] = [
+    { kind: 'ungrouped-tab-slot', entry: beforeEntry, tabId: 1 },
+    { kind: 'group-title-slot', group, representativeTab: firstGroupEntry, tabs: [firstGroupEntry, secondGroupEntry] },
+    { kind: 'ungrouped-tab-slot', entry: afterEntry, tabId: 4 },
+    { kind: 'ungrouped-tab-slot', entry: draggedEntry, tabId: 5 },
+  ]
+  const rects = new Map<SidebarTabGroupSlot<Entry>, { bottom: number; height: number; top: number }>([
+    [slots[0], { top: 0, bottom: 34, height: 34 }],
+    [slots[1], { top: 40, bottom: 74, height: 34 }],
+    [slots[2], { top: 80, bottom: 114, height: 34 }],
+    [slots[3], { top: 120, bottom: 154, height: 34 }],
+  ])
+  const getSlotTabIds = (slot: SidebarTabGroupSlot<Entry>) =>
+    slot.kind === 'group-title-slot'
+      ? []
+      : slot.entry.leaves.map((leaf) => leaf.tabId)
+
+  const afterCollapsedGroup = resolveSidebarSlotDropTarget(
+    slots,
+    [5],
+    81,
+    24,
+    getSlotTabIds,
+    (slot) => rects.get(slot) ?? null,
+    { canDropOnGroupTitle: () => true },
+  )
+
+  assert.deepEqual(afterCollapsedGroup, {
+    orderIndex: 3,
+    targetGroup: { groupId: 'group', tabIndex: 2 },
+  })
+})
+
+test('sidebar drop target keeps last group membership past the final member midpoint', () => {
+  type Entry = { leaves: { tabId: number }[]; slotId: string; tabId: number }
+  const group: TabGroup = { id: 'group', name: 'Group', tabIds: [2, 3], collapsed: false, createdAt: 1 }
+  const draggedEntry: Entry = { leaves: [{ tabId: 1 }], slotId: 'dragged', tabId: 1 }
+  const firstGroupEntry: Entry = { leaves: [{ tabId: 2 }], slotId: 'first', tabId: 2 }
+  const secondGroupEntry: Entry = { leaves: [{ tabId: 3 }], slotId: 'second', tabId: 3 }
+  const slots: SidebarTabGroupSlot<Entry>[] = [
+    { kind: 'ungrouped-tab-slot', entry: draggedEntry, tabId: 1 },
+    { kind: 'group-title-slot', group, representativeTab: firstGroupEntry, tabs: [firstGroupEntry, secondGroupEntry] },
+    { kind: 'group-tab-slot', entry: firstGroupEntry, group, groupTabIndex: 0, tabId: 2 },
+    { kind: 'group-tab-slot', entry: secondGroupEntry, group, groupTabIndex: 1, tabId: 3 },
+  ]
+  const rects = new Map<SidebarTabGroupSlot<Entry>, { bottom: number; height: number; top: number }>([
+    [slots[0], { top: 0, bottom: 34, height: 34 }],
+    [slots[1], { top: 40, bottom: 74, height: 34 }],
+    [slots[2], { top: 78, bottom: 112, height: 34 }],
+    [slots[3], { top: 116, bottom: 150, height: 34 }],
+  ])
+
+  const afterLastGroupMember = resolveSidebarSlotDropTarget(
+    slots,
+    [1],
+    151,
+    24,
+    (slot) => (slot.kind === 'group-title-slot' ? [] : slot.entry.leaves.map((leaf) => leaf.tabId)),
+    (slot) => rects.get(slot) ?? null,
+  )
+
+  assert.deepEqual(afterLastGroupMember, {
+    orderIndex: 2,
+    targetGroup: { groupId: 'group', tabIndex: 2 },
+  })
+})
+
+test('sidebar drop target exits final group after the bottom buffer', () => {
+  type Entry = { leaves: { tabId: number }[]; slotId: string; tabId: number }
+  const group: TabGroup = { id: 'group', name: 'Group', tabIds: [2, 3], collapsed: false, createdAt: 1 }
+  const draggedEntry: Entry = { leaves: [{ tabId: 1 }], slotId: 'dragged', tabId: 1 }
+  const firstGroupEntry: Entry = { leaves: [{ tabId: 2 }], slotId: 'first', tabId: 2 }
+  const secondGroupEntry: Entry = { leaves: [{ tabId: 3 }], slotId: 'second', tabId: 3 }
+  const slots: SidebarTabGroupSlot<Entry>[] = [
+    { kind: 'ungrouped-tab-slot', entry: draggedEntry, tabId: 1 },
+    { kind: 'group-title-slot', group, representativeTab: firstGroupEntry, tabs: [firstGroupEntry, secondGroupEntry] },
+    { kind: 'group-tab-slot', entry: firstGroupEntry, group, groupTabIndex: 0, tabId: 2 },
+    { kind: 'group-tab-slot', entry: secondGroupEntry, group, groupTabIndex: 1, tabId: 3 },
+  ]
+  const rects = new Map<SidebarTabGroupSlot<Entry>, { bottom: number; height: number; top: number }>([
+    [slots[0], { top: 0, bottom: 34, height: 34 }],
+    [slots[1], { top: 40, bottom: 74, height: 34 }],
+    [slots[2], { top: 78, bottom: 112, height: 34 }],
+    [slots[3], { top: 116, bottom: 150, height: 34 }],
+  ])
+
+  const belowFinalGroup = resolveSidebarSlotDropTarget(
+    slots,
+    [1],
+    174,
+    24,
+    (slot) => (slot.kind === 'group-title-slot' ? [] : slot.entry.leaves.map((leaf) => leaf.tabId)),
+    (slot) => rects.get(slot) ?? null,
+  )
+
+  assert.deepEqual(belowFinalGroup, {
+    orderIndex: 2,
+    targetGroup: null,
+  })
+})
+
+test('sidebar drop target exits group when dragging its final member below the group', () => {
+  type Entry = { leaves: { tabId: number }[]; slotId: string; tabId: number }
+  const group: TabGroup = { id: 'group', name: 'Group', tabIds: [2, 3], collapsed: false, createdAt: 1 }
+  const firstGroupEntry: Entry = { leaves: [{ tabId: 2 }], slotId: 'first', tabId: 2 }
+  const draggedGroupEntry: Entry = { leaves: [{ tabId: 3 }], slotId: 'dragged', tabId: 3 }
+  const slots: SidebarTabGroupSlot<Entry>[] = [
+    { kind: 'group-title-slot', group, representativeTab: firstGroupEntry, tabs: [firstGroupEntry, draggedGroupEntry] },
+    { kind: 'group-tab-slot', entry: firstGroupEntry, group, groupTabIndex: 0, tabId: 2 },
+    { kind: 'group-tab-slot', entry: draggedGroupEntry, group, groupTabIndex: 1, tabId: 3 },
+  ]
+  const rects = new Map<SidebarTabGroupSlot<Entry>, { bottom: number; height: number; top: number }>([
+    [slots[0], { top: 40, bottom: 74, height: 34 }],
+    [slots[1], { top: 78, bottom: 112, height: 34 }],
+    [slots[2], { top: 116, bottom: 150, height: 34 }],
+  ])
+  const getSlotTabIds = (slot: SidebarTabGroupSlot<Entry>) =>
+    slot.kind === 'group-title-slot' ? [] : slot.entry.leaves.map((leaf) => leaf.tabId)
+  const getSlotRect = (slot: SidebarTabGroupSlot<Entry>) => rects.get(slot) ?? null
+
+  const stillInsideGroupBuffer = resolveSidebarSlotDropTarget(
+    slots,
+    [3],
+    173,
+    24,
+    getSlotTabIds,
+    getSlotRect,
+  )
+  const belowFinalGroupMember = resolveSidebarSlotDropTarget(
+    slots,
+    [3],
+    174,
+    24,
+    getSlotTabIds,
+    getSlotRect,
+  )
+
+  assert.deepEqual(stillInsideGroupBuffer, {
+    orderIndex: 1,
+    targetGroup: { groupId: 'group', tabIndex: 1 },
+  })
+  assert.deepEqual(belowFinalGroupMember, {
+    orderIndex: 1,
+    targetGroup: null,
+  })
+})
+
+test('sidebar drop target exits group at the next slot midpoint when dragging out from the bottom', () => {
+  type Entry = { leaves: { tabId: number }[]; slotId: string; tabId: number }
+  const group: TabGroup = { id: 'group', name: 'Group', tabIds: [2, 3], collapsed: false, createdAt: 1 }
+  const firstGroupEntry: Entry = { leaves: [{ tabId: 2 }], slotId: 'first', tabId: 2 }
+  const draggedGroupEntry: Entry = { leaves: [{ tabId: 3 }], slotId: 'dragged', tabId: 3 }
+  const afterEntry: Entry = { leaves: [{ tabId: 4 }], slotId: 'after', tabId: 4 }
+  const slots: SidebarTabGroupSlot<Entry>[] = [
+    { kind: 'group-title-slot', group, representativeTab: firstGroupEntry, tabs: [firstGroupEntry, draggedGroupEntry] },
+    { kind: 'group-tab-slot', entry: firstGroupEntry, group, groupTabIndex: 0, tabId: 2 },
+    { kind: 'group-tab-slot', entry: draggedGroupEntry, group, groupTabIndex: 1, tabId: 3 },
+    { kind: 'ungrouped-tab-slot', entry: afterEntry, tabId: 4 },
+  ]
+  const rects = new Map<SidebarTabGroupSlot<Entry>, { bottom: number; height: number; top: number }>([
+    [slots[0], { top: 40, bottom: 74, height: 34 }],
+    [slots[1], { top: 78, bottom: 112, height: 34 }],
+    [slots[2], { top: 116, bottom: 150, height: 34 }],
+    [slots[3], { top: 180, bottom: 214, height: 34 }],
+  ])
+  const getSlotTabIds = (slot: SidebarTabGroupSlot<Entry>) =>
+    slot.kind === 'group-title-slot' ? [] : slot.entry.leaves.map((leaf) => leaf.tabId)
+  const getSlotRect = (slot: SidebarTabGroupSlot<Entry>) => rects.get(slot) ?? null
+
+  const beforeNextSlotMidpoint = resolveSidebarSlotDropTarget(
+    slots,
+    [3],
+    196,
+    24,
+    getSlotTabIds,
+    getSlotRect,
+  )
+  const afterNextSlotMidpoint = resolveSidebarSlotDropTarget(
+    slots,
+    [3],
+    198,
+    24,
+    getSlotTabIds,
+    getSlotRect,
+  )
+
+  assert.deepEqual(beforeNextSlotMidpoint, {
+    orderIndex: 1,
+    targetGroup: { groupId: 'group', tabIndex: 1 },
+  })
+  assert.deepEqual(afterNextSlotMidpoint, {
+    orderIndex: 2,
+    targetGroup: null,
+  })
+})
+
+test('sidebar drop target uses the dragged outside slot midpoint when entering from the bottom', () => {
+  type Entry = { leaves: { tabId: number }[]; slotId: string; tabId: number }
+  const group: TabGroup = { id: 'group', name: 'Group', tabIds: [2, 3], collapsed: false, createdAt: 1 }
+  const firstGroupEntry: Entry = { leaves: [{ tabId: 2 }], slotId: 'first', tabId: 2 }
+  const secondGroupEntry: Entry = { leaves: [{ tabId: 3 }], slotId: 'second', tabId: 3 }
+  const draggedEntry: Entry = { leaves: [{ tabId: 4 }], slotId: 'dragged', tabId: 4 }
+  const slots: SidebarTabGroupSlot<Entry>[] = [
+    { kind: 'group-title-slot', group, representativeTab: firstGroupEntry, tabs: [firstGroupEntry, secondGroupEntry] },
+    { kind: 'group-tab-slot', entry: firstGroupEntry, group, groupTabIndex: 0, tabId: 2 },
+    { kind: 'group-tab-slot', entry: secondGroupEntry, group, groupTabIndex: 1, tabId: 3 },
+    { kind: 'ungrouped-tab-slot', entry: draggedEntry, tabId: 4 },
+  ]
+  const rects = new Map<SidebarTabGroupSlot<Entry>, { bottom: number; height: number; top: number }>([
+    [slots[0], { top: 40, bottom: 74, height: 34 }],
+    [slots[1], { top: 78, bottom: 112, height: 34 }],
+    [slots[2], { top: 116, bottom: 150, height: 34 }],
+    [slots[3], { top: 154, bottom: 188, height: 34 }],
+  ])
+  const getSlotTabIds = (slot: SidebarTabGroupSlot<Entry>) =>
+    slot.kind === 'group-title-slot' ? [] : slot.entry.leaves.map((leaf) => leaf.tabId)
+  const getSlotRect = (slot: SidebarTabGroupSlot<Entry>) => rects.get(slot) ?? null
+
+  const aboveDraggedSlotMidpoint = resolveSidebarSlotDropTarget(
+    slots,
+    [4],
+    170,
+    17,
+    getSlotTabIds,
+    getSlotRect,
+  )
+  const belowDraggedSlotMidpoint = resolveSidebarSlotDropTarget(
+    slots,
+    [4],
+    171,
+    17,
+    getSlotTabIds,
+    getSlotRect,
+  )
+
+  assert.deepEqual(aboveDraggedSlotMidpoint, {
+    orderIndex: 2,
+    targetGroup: { groupId: 'group', tabIndex: 2 },
+  })
+  assert.deepEqual(belowDraggedSlotMidpoint, {
+    orderIndex: 2,
+    targetGroup: null,
+  })
+})
+
+test('sidebar drop target can move the shared bottom boundary above the dragged slot midpoint', () => {
+  type Entry = { leaves: { tabId: number }[]; slotId: string; tabId: number }
+  const group: TabGroup = { id: 'group', name: 'Group', tabIds: [2, 3], collapsed: false, createdAt: 1 }
+  const firstGroupEntry: Entry = { leaves: [{ tabId: 2 }], slotId: 'first', tabId: 2 }
+  const secondGroupEntry: Entry = { leaves: [{ tabId: 3 }], slotId: 'second', tabId: 3 }
+  const draggedEntry: Entry = { leaves: [{ tabId: 4 }], slotId: 'dragged', tabId: 4 }
+  const slots: SidebarTabGroupSlot<Entry>[] = [
+    { kind: 'group-title-slot', group, representativeTab: firstGroupEntry, tabs: [firstGroupEntry, secondGroupEntry] },
+    { kind: 'group-tab-slot', entry: firstGroupEntry, group, groupTabIndex: 0, tabId: 2 },
+    { kind: 'group-tab-slot', entry: secondGroupEntry, group, groupTabIndex: 1, tabId: 3 },
+    { kind: 'ungrouped-tab-slot', entry: draggedEntry, tabId: 4 },
+  ]
+  const rects = new Map<SidebarTabGroupSlot<Entry>, { bottom: number; height: number; top: number }>([
+    [slots[0], { top: 40, bottom: 74, height: 34 }],
+    [slots[1], { top: 78, bottom: 112, height: 34 }],
+    [slots[2], { top: 116, bottom: 150, height: 34 }],
+    [slots[3], { top: 154, bottom: 188, height: 34 }],
+  ])
+  const getSlotTabIds = (slot: SidebarTabGroupSlot<Entry>) =>
+    slot.kind === 'group-title-slot' ? [] : slot.entry.leaves.map((leaf) => leaf.tabId)
+  const getSlotRect = (slot: SidebarTabGroupSlot<Entry>) => rects.get(slot) ?? null
+
+  const aboveCustomBoundary = resolveSidebarSlotDropTarget(
+    slots,
+    [4],
+    163,
+    10,
+    getSlotTabIds,
+    getSlotRect,
+    { draggedSlotBoundaryOffsetPx: 10 },
+  )
+  const belowCustomBoundary = resolveSidebarSlotDropTarget(
+    slots,
+    [4],
+    164,
+    10,
+    getSlotTabIds,
+    getSlotRect,
+    { draggedSlotBoundaryOffsetPx: 10 },
+  )
+
+  assert.deepEqual(aboveCustomBoundary, {
+    orderIndex: 2,
+    targetGroup: { groupId: 'group', tabIndex: 2 },
+  })
+  assert.deepEqual(belowCustomBoundary, {
+    orderIndex: 2,
+    targetGroup: null,
+  })
+})
+
+test('sidebar drop target ignores the pending dragged group slot when reordering through a group', () => {
+  type Entry = { leaves: { tabId: number }[]; slotId: string; tabId: number }
+  const group: TabGroup = { id: 'group', name: 'Group', tabIds: [4, 2, 3], collapsed: false, createdAt: 1 }
+  const draggedEntry: Entry = { leaves: [{ tabId: 4 }], slotId: 'dragged', tabId: 4 }
+  const firstGroupEntry: Entry = { leaves: [{ tabId: 2 }], slotId: 'first', tabId: 2 }
+  const secondGroupEntry: Entry = { leaves: [{ tabId: 3 }], slotId: 'second', tabId: 3 }
+  const slots: SidebarTabGroupSlot<Entry>[] = [
+    { kind: 'group-title-slot', group, representativeTab: draggedEntry, tabs: [draggedEntry, firstGroupEntry, secondGroupEntry] },
+    { kind: 'group-tab-slot', entry: draggedEntry, group, groupTabIndex: 0, tabId: 4 },
+    { kind: 'group-tab-slot', entry: firstGroupEntry, group, groupTabIndex: 1, tabId: 2 },
+    { kind: 'group-tab-slot', entry: secondGroupEntry, group, groupTabIndex: 2, tabId: 3 },
+  ]
+  const rects = new Map<SidebarTabGroupSlot<Entry>, { bottom: number; height: number; top: number }>([
+    [slots[0], { top: 40, bottom: 74, height: 34 }],
+    [slots[1], { top: 78, bottom: 112, height: 34 }],
+    [slots[2], { top: 116, bottom: 150, height: 34 }],
+    [slots[3], { top: 154, bottom: 188, height: 34 }],
+  ])
+  const getSlotTabIds = (slot: SidebarTabGroupSlot<Entry>) =>
+    slot.kind === 'group-title-slot' ? [] : slot.entry.leaves.map((leaf) => leaf.tabId)
+  const getSlotRect = (slot: SidebarTabGroupSlot<Entry>) => rects.get(slot) ?? null
+
+  const afterFirstMember = resolveSidebarSlotDropTarget(
+    slots,
+    [4],
+    134,
+    24,
+    getSlotTabIds,
+    getSlotRect,
+  )
+  const afterSecondMember = resolveSidebarSlotDropTarget(
+    slots,
+    [4],
+    172,
+    24,
+    getSlotTabIds,
+    getSlotRect,
+  )
+
+  assert.deepEqual(afterFirstMember, {
+    orderIndex: 1,
+    targetGroup: { groupId: 'group', tabIndex: 1 },
+  })
+  assert.deepEqual(afterSecondMember, {
+    orderIndex: 2,
+    targetGroup: { groupId: 'group', tabIndex: 2 },
+  })
+})
+
+test('sidebar drop target lets an already-grouped tab exit through the bottom buffer', () => {
+  type Entry = { leaves: { tabId: number }[]; slotId: string; tabId: number }
+  const group: TabGroup = { id: 'group', name: 'Group', tabIds: [2, 3], collapsed: false, createdAt: 1 }
+  const firstGroupEntry: Entry = { leaves: [{ tabId: 2 }], slotId: 'first', tabId: 2 }
+  const draggedGroupEntry: Entry = { leaves: [{ tabId: 3 }], slotId: 'dragged', tabId: 3 }
+  const afterEntry: Entry = { leaves: [{ tabId: 4 }], slotId: 'after', tabId: 4 }
+  const slots: SidebarTabGroupSlot<Entry>[] = [
+    { kind: 'group-title-slot', group, representativeTab: firstGroupEntry, tabs: [firstGroupEntry, draggedGroupEntry] },
+    { kind: 'group-tab-slot', entry: firstGroupEntry, group, groupTabIndex: 0, tabId: 2 },
+    { kind: 'group-tab-slot', entry: draggedGroupEntry, group, groupTabIndex: 1, tabId: 3 },
+    { kind: 'ungrouped-tab-slot', entry: afterEntry, tabId: 4 },
+  ]
+  const rects = new Map<SidebarTabGroupSlot<Entry>, { bottom: number; height: number; top: number }>([
+    [slots[0], { top: 40, bottom: 74, height: 34 }],
+    [slots[1], { top: 78, bottom: 112, height: 34 }],
+    [slots[2], { top: 116, bottom: 150, height: 34 }],
+    [slots[3], { top: 180, bottom: 214, height: 34 }],
+  ])
+  const getSlotTabIds = (slot: SidebarTabGroupSlot<Entry>) =>
+    slot.kind === 'group-title-slot' ? [] : slot.entry.leaves.map((leaf) => leaf.tabId)
+  const getSlotRect = (slot: SidebarTabGroupSlot<Entry>) => rects.get(slot) ?? null
+
+  const justBeforeBottomBuffer = resolveSidebarSlotDropTarget(
+    slots,
+    [3],
+    157,
+    8,
+    getSlotTabIds,
+    getSlotRect,
+    { bottomExitGroupId: 'group' },
+  )
+  const justAfterBottomBuffer = resolveSidebarSlotDropTarget(
+    slots,
+    [3],
+    158,
+    8,
+    getSlotTabIds,
+    getSlotRect,
+    { bottomExitGroupId: 'group' },
+  )
+
+  assert.deepEqual(justBeforeBottomBuffer, {
+    orderIndex: 1,
+    targetGroup: { groupId: 'group', tabIndex: 1 },
+  })
+  assert.deepEqual(justAfterBottomBuffer, {
+    orderIndex: 1,
+    targetGroup: null,
+  })
+})
+
+test('moving tab membership can insert into the middle of a group', () => {
+  const groups: TabGroup[] = [
+    { id: 'group', name: 'Group', tabIds: [2, 4], collapsed: false, createdAt: 1 },
+  ]
+
+  assert.deepEqual(moveTabGroupMembership(groups, 3, { groupId: 'group', tabIndex: 1 }), [
+    { ...groups[0], tabIds: [2, 3, 4] },
+  ])
+})
+
+test('moving tab membership can reorder within a group', () => {
+  const groups: TabGroup[] = [
+    { id: 'group', name: 'Group', tabIds: [2, 3, 4], collapsed: false, createdAt: 1 },
+  ]
+
+  assert.deepEqual(moveTabGroupMembership(groups, 4, { groupId: 'group', tabIndex: 1 }), [
+    { ...groups[0], tabIds: [2, 4, 3] },
+  ])
+})
+
+test('moving tab membership as a block preserves dragged slot order', () => {
+  const groups: TabGroup[] = [
+    { id: 'source', name: 'Source', tabIds: [1, 2, 20, 3], collapsed: false, createdAt: 1 },
+    { id: 'target', name: 'Target', tabIds: [4, 5], collapsed: false, createdAt: 2 },
+  ]
+
+  assert.deepEqual(moveTabGroupMembershipBlock(groups, [2, 20], { groupId: 'target', tabIndex: 1 }), [
+    { ...groups[0], tabIds: [1, 3] },
+    { ...groups[1], collapsed: false, tabIds: [4, 2, 20, 5] },
+  ])
+})
+
+test('moving tab membership block out of groups removes every dragged slot tab', () => {
+  const groups: TabGroup[] = [
+    { id: 'source', name: 'Source', tabIds: [1, 2, 20], collapsed: false, createdAt: 1 },
+    { id: 'target', name: 'Target', tabIds: [4, 5], collapsed: false, createdAt: 2 },
+  ]
+
+  assert.deepEqual(moveTabGroupMembershipBlock(groups, [2, 20], null), [
+    { ...groups[0], tabIds: [1] },
+    groups[1],
+  ])
+})
+
+test('moving tab membership out of a group prunes empty groups', () => {
+  const groups: TabGroup[] = [
+    { id: 'keep', name: 'Keep', tabIds: [1, 2], collapsed: false, createdAt: 1 },
+    { id: 'drop', name: 'Drop', tabIds: [3], collapsed: false, createdAt: 2 },
+  ]
+
+  assert.deepEqual(moveTabGroupMembership(groups, 3, null), [
+    groups[0],
+  ])
+})
+
+test('snapshot restore remaps persisted tab indexes to live tab ids', () => {
+  const groups: TabGroup[] = [
+    { id: 'group', name: 'Group', tabIds: [20, 30], collapsed: true, createdAt: 1 },
+  ]
+  const snapshot = serializeTabGroupsSnapshot(
+    [
+      { tabId: 10, url: 'https://a.test' },
+      { tabId: 20, url: 'https://b.test' },
+      { tabId: 30, url: 'https://c.test' },
+    ],
+    groups,
+    30,
+  )
+
+  const parsed = parseTabGroupsSnapshot(JSON.stringify(snapshot))
+  assert.ok(parsed)
+  assert.equal(parsed.activeTabIndex, 2)
+  assert.deepEqual(restoreTabGroupsFromSnapshot(parsed, [101, 102, 103]), [
+    { ...groups[0], tabIds: [102, 103] },
+  ])
+})
+
+test('snapshot restore preserves pinned tabs outside groups', () => {
+  const groups: TabGroup[] = [
+    { id: 'group', name: 'Group', tabIds: [10, 20], collapsed: false, createdAt: 1 },
+  ]
+  const snapshot = serializeTabGroupsSnapshot(
+    [
+      { tabId: 10, url: 'https://a.test', pinned: true },
+      { tabId: 20, url: 'https://b.test' },
+      { tabId: 30, url: 'https://c.test', pinned: true },
+    ],
+    groups,
+    10,
+  )
+
+  assert.deepEqual(snapshot.tabs, [
+    { url: 'https://a.test', pinned: true },
+    { url: 'https://b.test', groupId: 'group' },
+    { url: 'https://c.test', pinned: true },
+  ])
+  assert.deepEqual(snapshot.groups[0].tabIndexes, [1])
+
+  const parsed = parseTabGroupsSnapshot(JSON.stringify(snapshot))
+  assert.ok(parsed)
+  assert.deepEqual(restorePinnedTabIdsFromSnapshot(parsed, [101, 102, 103]), [101, 103])
+  assert.deepEqual(restoreTabGroupsFromSnapshot(parsed, [101, 102, 103]), [
+    { ...groups[0], tabIds: [102] },
+  ])
+})
+
+test('snapshot restore preserves chat restore metadata', () => {
+  const snapshot = serializeTabGroupsSnapshot(
+    [
+      {
+        tabId: 10,
+        url: 'browser-shell://chat/?id=chat%3Aone',
+        chat: {
+          conversationId: 'chat:one',
+          scopeId: 'no-project:default:10',
+          profileId: 'default',
+          persistenceRootPath: 'browser-shell:scratch:default:conversation:chat:one',
+        },
+      },
+    ],
+    [],
+    10,
+  )
+
+  assert.deepEqual(snapshot.tabs, [
+    {
+      url: 'browser-shell://chat/?id=chat%3Aone',
+      chat: {
+        conversationId: 'chat:one',
+        scopeId: 'no-project:default:10',
+        profileId: 'default',
+        persistenceRootPath: 'browser-shell:scratch:default:conversation:chat:one',
+      },
+    },
+  ])
+
+  const parsed = parseTabGroupsSnapshot(JSON.stringify(snapshot))
+  assert.deepEqual(parsed?.tabs[0]?.chat, snapshot.tabs[0].chat)
+})
+
+test('snapshot restore preserves pinned groups', () => {
+  const groups: TabGroup[] = [
+    { id: 'group', name: 'Group', tabIds: [10, 20], collapsed: false, createdAt: 1, pinned: true },
+  ]
+  const snapshot = serializeTabGroupsSnapshot(
+    [
+      { tabId: 10, url: 'https://a.test' },
+      { tabId: 20, url: 'https://b.test' },
+    ],
+    groups,
+    10,
+  )
+
+  assert.equal(snapshot.groups[0].pinned, true)
+  const parsed = parseTabGroupsSnapshot(JSON.stringify(snapshot))
+  assert.ok(parsed)
+  assert.deepEqual(restoreTabGroupsFromSnapshot(parsed, [101, 102]), [
+    { ...groups[0], tabIds: [101, 102] },
+  ])
+})

@@ -1,0 +1,1051 @@
+/**
+ * In-memory branch-diff orchestrator.
+ *
+ * Two operations:
+ *   - `enumerateBranchDiff(projectPath, baseBranch?)` — cheap one-shot listing
+ *     of changed files plus their base/current blob oids. No file contents
+ *     cross the IPC boundary.
+ *   - `readBranchDiffFile(projectPath, path, baseBlobOid?)` — lazy fetch of
+ *     a single file's `baseContent` / `currentContent` UTF-8 strings. The
+ *     renderer decides when to parse and render the file body.
+ *
+ * Tree/object reads go through [iso-git.ts]. Cheap changed-file metadata uses
+ * native Git where possible so mode switches can show headers without walking
+ * or hashing the whole checkout.
+ */
+
+import { promises as fsPromises, statSync } from 'node:fs'
+import {
+  posix as pathPosix,
+  relative as pathRelative,
+  resolve as pathResolve,
+  sep as pathSeparator,
+} from 'node:path'
+
+import type {
+  ProjectGitBranchDiffEnumerateFile,
+  ProjectGitBranchDiffEnumerateResponse,
+  ProjectGitBranchDiffPathSummaryResponse,
+  ProjectGitBranchDiffFilesItemRequest,
+  ProjectGitBranchDiffFilesResponse,
+  ProjectGitBranchDiffFileResponse,
+  ProjectGitErrorType,
+  ProjectGitDiffMode,
+} from '@shared/project-git/contracts'
+import {
+  type BranchDiffWalkEntry,
+  enumerateNativeStagedDiff,
+  enumerateNativeUnstagedDiff,
+  enumerateNativeWorkdirDiffAgainstRef,
+  enumerateDiffWalk,
+  findGitRoot,
+  readBlobString,
+  readWorkingFileString,
+  resolveBaseCommit,
+  resolveHeadCommit,
+} from './iso-git.ts'
+import {
+  getProjectGitChangeVersion,
+  hasActiveProjectGitChangeWatch,
+  onProjectGitChangeVersion,
+} from './project-git-change-service.ts'
+
+const BASE_BLOB_CACHE_MAX_BYTES = 64 * 1024 * 1024
+const FILE_BODY_BATCH_CONCURRENCY = 4
+const SUMMARY_UNKNOWN_RENDER_FILE_MAX_BYTES = 3 * 1024 * 1024
+const SUMMARY_UNKNOWN_TEXT_STATS_MAX_BYTES = 12 * 1024 * 1024
+const SUMMARY_UNKNOWN_TOTAL_MAX_BYTES = 12 * 1024 * 1024
+const SUMMARY_UNKNOWN_MAX_CHANGED_LINE_BYTES = 1024 * 1024
+const DEFAULT_DIFF_MODE: ProjectGitDiffMode = 'branch'
+const PROJECT_GIT_TRACE_ENABLED = process.env.INSPECTOR_PROJECT_GIT_TRACE === '1'
+
+function traceProjectGit(event: string, details: Record<string, unknown> = {}) {
+  if (!PROJECT_GIT_TRACE_ENABLED) return
+  console.info('[project-git:branch-diff]', event, details)
+}
+
+class LruByteCache {
+  private readonly map = new Map<string, string>()
+  private readonly maxBytes: number
+  private bytes = 0
+
+  constructor(maxBytes: number) {
+    this.maxBytes = maxBytes
+  }
+
+  get(key: string): string | undefined {
+    const value = this.map.get(key)
+    if (value === undefined) return undefined
+    // Move to most-recently-used position.
+    this.map.delete(key)
+    this.map.set(key, value)
+    return value
+  }
+
+  set(key: string, value: string): void {
+    const size = Buffer.byteLength(value, 'utf8')
+    if (size > this.maxBytes) return // Don't cache anything larger than the cap.
+    if (this.map.has(key)) {
+      this.bytes -= Buffer.byteLength(this.map.get(key) ?? '', 'utf8')
+      this.map.delete(key)
+    }
+    this.map.set(key, value)
+    this.bytes += size
+    while (this.bytes > this.maxBytes) {
+      const oldestKey = this.map.keys().next().value
+      if (oldestKey === undefined) break
+      const oldestValue = this.map.get(oldestKey) ?? ''
+      this.bytes -= Buffer.byteLength(oldestValue, 'utf8')
+      this.map.delete(oldestKey)
+    }
+  }
+}
+
+const baseBlobCache = new LruByteCache(BASE_BLOB_CACHE_MAX_BYTES)
+const enumerateResponseCache = new Map<string, ProjectGitBranchDiffEnumerateResponse>()
+
+onProjectGitChangeVersion(({ projectPath }) => {
+  clearBranchDiffEnumerateCacheForProject(projectPath)
+})
+
+function normalizeProjectPath(projectPath: string): string {
+  return projectPath.trim()
+}
+
+function normalizeDiffMode(mode: ProjectGitDiffMode | null | undefined): ProjectGitDiffMode {
+  return mode === 'staged' || mode === 'unstaged' ? mode : DEFAULT_DIFF_MODE
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+function getErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message
+  if (typeof error === 'string') return error
+  try {
+    return JSON.stringify(error)
+  } catch {
+    return String(error)
+  }
+}
+
+function getProjectScopePrefix(gitRoot: string, projectPath: string): string | null {
+  const relativePath = pathRelative(gitRoot, projectPath).replace(/\\/g, '/')
+  if (!relativePath || relativePath === '.') return null
+
+  const normalized = pathPosix.normalize(relativePath)
+  if (normalized === '..' || normalized.startsWith('../') || pathPosix.isAbsolute(normalized)) {
+    return null
+  }
+
+  return normalized
+}
+
+function toProjectRelativePath(gitRelativePath: string, scopePrefix: string | null): string {
+  if (!scopePrefix) return gitRelativePath
+  if (gitRelativePath === scopePrefix) return ''
+  const prefix = `${scopePrefix}/`
+  return gitRelativePath.startsWith(prefix)
+    ? gitRelativePath.slice(prefix.length)
+    : gitRelativePath
+}
+
+function normalizeProjectRelativePath(rawPath: string): string | null {
+  const withoutLeadingSlash = rawPath.trim().replace(/\\/g, '/').replace(/^\/+/, '')
+  const normalized = pathPosix.normalize(withoutLeadingSlash)
+
+  if (!withoutLeadingSlash || normalized === '.' || normalized === '..' || normalized.startsWith('../')) {
+    return null
+  }
+
+  return normalized
+}
+
+function getDiffStatusSortRank(status: ProjectGitBranchDiffEnumerateFile['status']): number {
+  switch (status) {
+    case 'modified':
+      return 0
+    case 'added':
+      return 1
+    case 'deleted':
+      return 2
+    default:
+      return 99
+  }
+}
+
+function compareProjectRelativePaths(left: string, right: string): number {
+  return left.replace(/\\/g, '/').localeCompare(right.replace(/\\/g, '/'), undefined, {
+    numeric: true,
+    sensitivity: 'base',
+  })
+}
+
+function sortEnumeratedFiles(
+  files: ProjectGitBranchDiffEnumerateFile[],
+): ProjectGitBranchDiffEnumerateFile[] {
+  return [...files].sort((left, right) => {
+    const statusOrder = getDiffStatusSortRank(left.status) - getDiffStatusSortRank(right.status)
+    if (statusOrder !== 0) return statusOrder
+    return compareProjectRelativePaths(left.path, right.path)
+  })
+}
+
+function isFolderOnlyDiffEntry(entry: BranchDiffWalkEntry): boolean {
+  return entry.renderBlockReason === 'directory'
+    || (entry.status === 'added' && entry.path.endsWith('/'))
+}
+
+function toGitRelativePath(projectRelativePath: string, scopePrefix: string | null): string {
+  return scopePrefix ? `${scopePrefix}/${projectRelativePath}` : projectRelativePath
+}
+
+export async function enumerateBranchDiff(
+  rawProjectPath: string,
+  requestedBaseBranch?: string | null,
+  requestedMode?: ProjectGitDiffMode | null,
+): Promise<ProjectGitBranchDiffEnumerateResponse> {
+  const projectPath = normalizeProjectPath(rawProjectPath)
+  const mode = normalizeDiffMode(requestedMode)
+  const changeVersion = getProjectGitChangeVersion(projectPath)
+  const startedAt = performance.now()
+  traceProjectGit('enumerate:start', {
+    projectPath,
+    mode,
+    requestedBaseBranch: requestedBaseBranch ?? null,
+    changeVersion,
+  })
+
+  if (!projectPath || !isDirectory(projectPath)) {
+    traceProjectGit('enumerate:error', {
+      projectPath,
+      mode,
+      elapsedMs: Math.round(performance.now() - startedAt),
+      error: 'Project folder was not found.',
+    })
+    return {
+      success: false,
+      projectPath,
+      isGitRepository: false,
+      mode,
+      currentBranch: null,
+      baseBranch: requestedBaseBranch ?? null,
+      baseCommitOid: null,
+      changeVersion,
+      files: [],
+      error: 'Project folder was not found.',
+      errorType: 'not-git-repository',
+    }
+  }
+
+  const dir = await findGitRoot(projectPath)
+  if (!dir) {
+    traceProjectGit('enumerate:error', {
+      projectPath,
+      mode,
+      elapsedMs: Math.round(performance.now() - startedAt),
+      error: 'Folder is not inside a git repository.',
+    })
+    return {
+      success: false,
+      projectPath,
+      isGitRepository: false,
+      mode,
+      currentBranch: null,
+      baseBranch: requestedBaseBranch ?? null,
+      baseCommitOid: null,
+      changeVersion,
+      files: [],
+      error: 'Folder is not inside a git repository.',
+      errorType: 'not-git-repository',
+    }
+  }
+
+  try {
+    const scopePrefix = getProjectScopePrefix(dir, projectPath)
+    const useEnumerateCache = hasActiveProjectGitChangeWatch(projectPath)
+    const cacheKey = makeEnumerateCacheKey({
+      projectPath,
+      mode,
+      baseBranch: requestedBaseBranch ?? null,
+      scopePrefix,
+      changeVersion,
+    })
+
+    if (useEnumerateCache) {
+      const cached = enumerateResponseCache.get(cacheKey)
+      if (cached) {
+        traceProjectGit('enumerate:cache-hit', {
+          projectPath,
+          mode,
+          fileCount: cached.success ? cached.files.length : 0,
+          elapsedMs: Math.round(performance.now() - startedAt),
+        })
+        return cloneEnumerateResponse(cached)
+      }
+      traceProjectGit('enumerate:cache-miss', { projectPath, mode, cacheKey })
+    }
+
+    const comparison = await resolveComparison(dir, mode, requestedBaseBranch ?? null)
+    const walked = comparison.baseCommitOid || mode === 'unstaged'
+      ? await comparison.enumerate(scopePrefix)
+      : []
+    const entriesWithBoundedStats = await addBoundedUnknownLineStats({
+      dir,
+      entries: walked,
+    })
+    const files: ProjectGitBranchDiffEnumerateFile[] = sortEnumeratedFiles(entriesWithBoundedStats.flatMap((entry) => {
+      if (isFolderOnlyDiffEntry(entry)) return []
+
+      const projectRelativePath = toProjectRelativePath(entry.path, scopePrefix)
+      return [{
+        path: projectRelativePath,
+        status: entry.status,
+        additions: entry.additions,
+        deletions: entry.deletions,
+        hasLineStats: entry.hasLineStats,
+        baseBlobOid: entry.baseBlobOid,
+        currentBlobOid: entry.currentBlobOid,
+        isBinary: entry.isBinary,
+        revision: makeFileRevision({
+          ...entry,
+          path: projectRelativePath,
+        }),
+        changedBytes: entry.changedBytes ?? null,
+        maxChangedLineBytes: entry.maxChangedLineBytes ?? null,
+        tooLarge: entry.tooLarge,
+        renderBlockReason: entry.renderBlockReason,
+      }]
+    }))
+
+    const response: ProjectGitBranchDiffEnumerateResponse = {
+      success: true,
+      projectPath,
+      isGitRepository: true,
+      mode,
+      currentBranch: comparison.currentBranch,
+      baseBranch: comparison.baseBranch,
+      baseCommitOid: comparison.baseCommitOid,
+      changeVersion,
+      files,
+    }
+    if (useEnumerateCache) {
+      setEnumerateCache(cacheKey, response)
+    }
+    traceProjectGit('enumerate:success', {
+      projectPath,
+      mode,
+      fileCount: files.length,
+      currentBranch: response.currentBranch,
+      baseBranch: response.baseBranch,
+      elapsedMs: Math.round(performance.now() - startedAt),
+      firstPaths: files.slice(0, 12).map((file) => file.path),
+    })
+    return cloneEnumerateResponse(response)
+  } catch (error) {
+    traceProjectGit('enumerate:error', {
+      projectPath,
+      mode,
+      elapsedMs: Math.round(performance.now() - startedAt),
+      error: getErrorMessage(error),
+    })
+    return {
+      success: false,
+      projectPath,
+      isGitRepository: true,
+      mode,
+      currentBranch: null,
+      baseBranch: requestedBaseBranch ?? null,
+      baseCommitOid: null,
+      changeVersion,
+      files: [],
+      error: getErrorMessage(error),
+      errorType: 'git-command-failed',
+    }
+  }
+}
+
+export async function summarizeBranchDiffPaths(
+  rawProjectPath: string,
+  rawPaths: string[],
+  requestedBaseBranch?: string | null,
+  requestedMode?: ProjectGitDiffMode | null,
+): Promise<ProjectGitBranchDiffPathSummaryResponse> {
+  const projectPath = normalizeProjectPath(rawProjectPath)
+  const mode = normalizeDiffMode(requestedMode)
+  const requestedPaths = Array.isArray(rawPaths)
+    ? Array.from(new Set(rawPaths.map(normalizeProjectRelativePath).filter((path): path is string => path !== null)))
+    : []
+
+  const response = await enumerateBranchDiff(projectPath, requestedBaseBranch ?? null, mode)
+  if (!response.success) {
+    return {
+      ...response,
+      files: [],
+      removedPaths: [],
+    }
+  }
+
+  if (requestedPaths.length === 0) {
+    return {
+      ...response,
+      files: [],
+      removedPaths: [],
+    }
+  }
+
+  const changedFiles = response.files.filter((file) =>
+    requestedPaths.some((requestedPath) => projectPathMatchesRequestedPath(file.path, requestedPath))
+  )
+  const removedPaths = requestedPaths.filter((requestedPath) =>
+    !changedFiles.some((file) => projectPathMatchesRequestedPath(file.path, requestedPath))
+  )
+
+  return {
+    ...response,
+    files: changedFiles,
+    removedPaths,
+  }
+}
+
+function projectPathMatchesRequestedPath(filePath: string, requestedPath: string): boolean {
+  const normalizedFilePath = normalizeProjectRelativePath(filePath)
+  if (normalizedFilePath === null) return false
+  return normalizedFilePath === requestedPath || normalizedFilePath.startsWith(`${requestedPath}/`)
+}
+
+async function resolveComparison(
+  dir: string,
+  mode: ProjectGitDiffMode,
+  requestedBaseBranch: string | null,
+): Promise<{
+  currentBranch: string | null
+  baseBranch: string | null
+  baseCommitOid: string | null
+  enumerate: (scopePrefix: string | null) => Promise<Awaited<ReturnType<typeof enumerateDiffWalk>>>
+}> {
+  if (mode === 'branch') {
+    const { baseBranch, currentBranch, baseCommitOid } = await resolveBaseCommit(
+      dir,
+      requestedBaseBranch,
+    )
+    const { headCommitOid } = await resolveHeadCommit(dir)
+    return {
+      currentBranch,
+      baseBranch,
+      baseCommitOid,
+      enumerate: async (scopePrefix) => {
+        if (!baseCommitOid) return []
+        try {
+          return await enumerateNativeWorkdirDiffAgainstRef(dir, baseCommitOid, scopePrefix)
+        } catch {
+          const committedEntries = headCommitOid
+            ? await enumerateDiffWalk({
+              dir,
+              left: { kind: 'tree', ref: baseCommitOid },
+              right: { kind: 'tree', ref: headCommitOid },
+              scopePrefix,
+            })
+            : []
+          const dirtyEntries = headCommitOid
+            ? await enumerateNativeWorkdirDiffAgainstRef(dir, headCommitOid, scopePrefix)
+            : []
+          return mergeBranchAndWorkdirEntries(committedEntries, dirtyEntries)
+        }
+      },
+    }
+  }
+
+  const { currentBranch, headCommitOid } = await resolveHeadCommit(dir)
+  if (mode === 'staged') {
+    return {
+      currentBranch,
+      baseBranch: null,
+      baseCommitOid: headCommitOid,
+      enumerate: (scopePrefix) => headCommitOid
+        ? enumerateNativeStagedDiff(dir, scopePrefix)
+        : Promise.resolve([]),
+    }
+  }
+
+  return {
+    currentBranch,
+    baseBranch: null,
+    baseCommitOid: headCommitOid,
+    enumerate: (scopePrefix) => enumerateNativeUnstagedDiff(dir, scopePrefix),
+  }
+}
+
+function mergeBranchAndWorkdirEntries(
+  committedEntries: BranchDiffWalkEntry[],
+  dirtyEntries: BranchDiffWalkEntry[],
+): BranchDiffWalkEntry[] {
+  const entriesByPath = new Map<string, BranchDiffWalkEntry>()
+
+  for (const entry of committedEntries) {
+    entriesByPath.set(entry.path, entry)
+  }
+
+  for (const dirtyEntry of dirtyEntries) {
+    const committedEntry = entriesByPath.get(dirtyEntry.path)
+    if (!committedEntry) {
+      entriesByPath.set(dirtyEntry.path, dirtyEntry)
+      continue
+    }
+
+    const baseBlobOid = committedEntry.baseBlobOid
+    const currentBlobOid = dirtyEntry.currentBlobOid
+    if (baseBlobOid && currentBlobOid && baseBlobOid === currentBlobOid) {
+      entriesByPath.delete(dirtyEntry.path)
+      continue
+    }
+    if (!baseBlobOid && !currentBlobOid) {
+      entriesByPath.delete(dirtyEntry.path)
+      continue
+    }
+
+    entriesByPath.set(dirtyEntry.path, {
+      ...dirtyEntry,
+      status: deriveDiffStatus(baseBlobOid, currentBlobOid),
+      additions: 0,
+      deletions: 0,
+      hasLineStats: false,
+      baseBlobOid,
+      currentBlobOid,
+      isBinary: committedEntry.isBinary || dirtyEntry.isBinary,
+    })
+  }
+
+  return Array.from(entriesByPath.values())
+}
+
+function deriveDiffStatus(
+  baseBlobOid: string | null,
+  currentBlobOid: string | null,
+): BranchDiffWalkEntry['status'] {
+  if (baseBlobOid && !currentBlobOid) return 'deleted'
+  if (!baseBlobOid && currentBlobOid) return 'added'
+  return 'modified'
+}
+
+function makeFileRevision(file: Pick<
+  ProjectGitBranchDiffEnumerateFile,
+  'path' | 'status' | 'additions' | 'deletions' | 'baseBlobOid' | 'currentBlobOid' | 'isBinary'
+>): string {
+  return [
+    file.path,
+    file.status,
+    file.baseBlobOid ?? 'null',
+    file.currentBlobOid ?? 'null',
+    file.additions,
+    file.deletions,
+    file.isBinary ? 'binary' : 'text',
+  ].join(':')
+}
+
+async function addBoundedUnknownLineStats({
+  dir,
+  entries,
+}: {
+  dir: string
+  entries: BranchDiffWalkEntry[]
+}): Promise<BranchDiffWalkEntry[]> {
+  const enrichedEntries: BranchDiffWalkEntry[] = []
+  let consumedBytes = 0
+
+  for (const entry of entries) {
+    if (entry.hasLineStats || entry.isBinary) {
+      enrichedEntries.push(entry)
+      continue
+    }
+
+    const summary = await measureUnknownEntryForSummary({
+      dir,
+      entry,
+      remainingBytes: SUMMARY_UNKNOWN_TOTAL_MAX_BYTES - consumedBytes,
+    })
+    if (!summary) {
+      enrichedEntries.push(entry)
+      continue
+    }
+
+    consumedBytes += summary.consumedBytes
+    enrichedEntries.push({
+      ...entry,
+      additions: summary.additions,
+      deletions: summary.deletions,
+      hasLineStats: summary.hasLineStats,
+      isBinary: summary.isBinary,
+      changedBytes: summary.changedBytes,
+      maxChangedLineBytes: summary.maxChangedLineBytes,
+      tooLarge: summary.tooLarge,
+      renderBlockReason: summary.renderBlockReason,
+    })
+  }
+
+  return enrichedEntries
+}
+
+async function measureUnknownEntryForSummary({
+  dir,
+  entry,
+  remainingBytes,
+}: {
+  dir: string
+  entry: BranchDiffWalkEntry
+  remainingBytes: number
+}): Promise<{
+  additions: number
+  deletions: number
+  hasLineStats: boolean
+  isBinary: boolean
+  changedBytes: number | null
+  maxChangedLineBytes: number | null
+  tooLarge?: boolean
+  renderBlockReason?: BranchDiffWalkEntry['renderBlockReason']
+  consumedBytes: number
+} | null> {
+  if (entry.status !== 'added' || entry.baseBlobOid !== null || entry.currentBlobOid !== null) {
+    return null
+  }
+
+  const filePath = resolveGitRelativeFilePath(dir, entry.path)
+  if (!filePath) return null
+
+  let stat
+  try {
+    stat = await fsPromises.stat(filePath)
+  } catch {
+    return null
+  }
+  if (stat.isDirectory()) {
+    return {
+      additions: 0,
+      deletions: 0,
+      hasLineStats: true,
+      isBinary: false,
+      changedBytes: null,
+      maxChangedLineBytes: null,
+      tooLarge: true,
+      renderBlockReason: 'directory',
+      consumedBytes: 0,
+    }
+  }
+  if (!stat.isFile()) return null
+
+  const changedBytes = stat.size
+  if (changedBytes > SUMMARY_UNKNOWN_TEXT_STATS_MAX_BYTES) {
+    return {
+      additions: 0,
+      deletions: 0,
+      hasLineStats: false,
+      isBinary: false,
+      changedBytes,
+      maxChangedLineBytes: null,
+      tooLarge: true,
+      renderBlockReason: 'hard-file-limit',
+      consumedBytes: 0,
+    }
+  }
+  if (changedBytes > remainingBytes) {
+    return null
+  }
+
+  let contents: Buffer
+  try {
+    contents = await fsPromises.readFile(filePath)
+  } catch {
+    return null
+  }
+
+  if (contents.includes(0)) {
+    return {
+      additions: 0,
+      deletions: 0,
+      hasLineStats: false,
+      isBinary: true,
+      changedBytes,
+      maxChangedLineBytes: null,
+      consumedBytes: changedBytes,
+    }
+  }
+
+  const lineStats = countBufferLines(contents)
+  const tooLarge = changedBytes > SUMMARY_UNKNOWN_RENDER_FILE_MAX_BYTES
+    || lineStats.maxLineBytes > SUMMARY_UNKNOWN_MAX_CHANGED_LINE_BYTES
+
+  return {
+    additions: lineStats.lineCount,
+    deletions: 0,
+    hasLineStats: true,
+    isBinary: false,
+    changedBytes,
+    maxChangedLineBytes: lineStats.maxLineBytes,
+    tooLarge,
+    renderBlockReason: tooLarge ? 'hard-file-limit' : undefined,
+    consumedBytes: changedBytes,
+  }
+}
+
+function resolveGitRelativeFilePath(dir: string, rawPath: string): string | null {
+  const normalized = pathPosix.normalize(rawPath.replace(/\\/g, '/').replace(/^\/+/, ''))
+  if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../')) {
+    return null
+  }
+
+  const root = pathResolve(dir)
+  const resolved = pathResolve(root, normalized)
+  if (resolved !== root && !resolved.startsWith(`${root}${pathSeparator}`)) return null
+  return resolved
+}
+
+function countBufferLines(contents: Buffer): {
+  lineCount: number
+  maxLineBytes: number
+} {
+  if (contents.length === 0) {
+    return { lineCount: 0, maxLineBytes: 0 }
+  }
+
+  let lineCount = 0
+  let currentLineBytes = 0
+  let maxLineBytes = 0
+  for (const byte of contents) {
+    if (byte === 10) {
+      lineCount += 1
+      maxLineBytes = Math.max(maxLineBytes, currentLineBytes)
+      currentLineBytes = 0
+      continue
+    }
+    currentLineBytes += 1
+  }
+
+  if (contents[contents.length - 1] !== 10) {
+    lineCount += 1
+    maxLineBytes = Math.max(maxLineBytes, currentLineBytes)
+  }
+
+  return { lineCount, maxLineBytes }
+}
+
+function makeEnumerateCacheKey({
+  projectPath,
+  mode,
+  baseBranch,
+  scopePrefix,
+  changeVersion,
+}: {
+  projectPath: string
+  mode: ProjectGitDiffMode
+  baseBranch: string | null
+  scopePrefix: string | null
+  changeVersion: number
+}): string {
+  return JSON.stringify({
+    projectPath,
+    mode,
+    baseBranch: baseBranch?.trim() || null,
+    scopePrefix,
+    changeVersion,
+  })
+}
+
+function setEnumerateCache(
+  key: string,
+  response: ProjectGitBranchDiffEnumerateResponse,
+): void {
+  enumerateResponseCache.set(key, cloneEnumerateResponse(response))
+  while (enumerateResponseCache.size > 64) {
+    const oldestKey = enumerateResponseCache.keys().next().value
+    if (!oldestKey) break
+    enumerateResponseCache.delete(oldestKey)
+  }
+}
+
+function cloneEnumerateResponse(
+  response: ProjectGitBranchDiffEnumerateResponse,
+): ProjectGitBranchDiffEnumerateResponse {
+  if (!response.success) return { ...response }
+  return {
+    ...response,
+    files: response.files.map((file) => ({ ...file })),
+  }
+}
+
+function clearBranchDiffEnumerateCacheForProject(projectPath: string): void {
+  for (const [key, response] of enumerateResponseCache) {
+    if (response.projectPath === projectPath || key.includes(`"projectPath":"${projectPath}"`)) {
+      enumerateResponseCache.delete(key)
+    }
+  }
+}
+
+export function _getBranchDiffEnumerateCacheSizeForTests(): number {
+  return enumerateResponseCache.size
+}
+
+export async function readBranchDiffFile(
+  rawProjectPath: string,
+  rawPath: string,
+  baseBlobOid: string | null,
+  requestedMode?: ProjectGitDiffMode | null,
+  currentBlobOid?: string | null,
+): Promise<ProjectGitBranchDiffFileResponse> {
+  const response = await readBranchDiffFiles(rawProjectPath, [{
+    path: rawPath,
+    mode: requestedMode ?? undefined,
+    baseBlobOid,
+    currentBlobOid: currentBlobOid ?? undefined,
+  }])
+  return response.files[0]
+    ?? makeFileFailure(
+      normalizeProjectPath(rawProjectPath),
+      rawPath,
+      requestedMode,
+      baseBlobOid,
+      response.success ? 'Failed to load file diff.' : response.error,
+      response.success ? 'git-command-failed' : response.errorType,
+    )
+}
+
+export async function readBranchDiffFiles(
+  rawProjectPath: string,
+  requests: ProjectGitBranchDiffFilesItemRequest[],
+): Promise<ProjectGitBranchDiffFilesResponse> {
+  const projectPath = normalizeProjectPath(rawProjectPath)
+  const files = Array.isArray(requests) ? requests : []
+  const startedAt = performance.now()
+  traceProjectGit('files:start', {
+    projectPath,
+    fileCount: files.length,
+  })
+
+  if (!projectPath || !isDirectory(projectPath)) {
+    const error = 'Project folder was not found.'
+    traceProjectGit('files:error', {
+      projectPath,
+      fileCount: files.length,
+      elapsedMs: Math.round(performance.now() - startedAt),
+      error,
+    })
+    return {
+      success: false,
+      projectPath,
+      files: makeBatchFileFailures(projectPath, files, error, 'not-git-repository'),
+      error,
+      errorType: 'not-git-repository',
+    }
+  }
+
+  const dir = await findGitRoot(projectPath)
+  if (!dir) {
+    const error = 'Folder is not inside a git repository.'
+    traceProjectGit('files:error', {
+      projectPath,
+      fileCount: files.length,
+      elapsedMs: Math.round(performance.now() - startedAt),
+      error,
+    })
+    return {
+      success: false,
+      projectPath,
+      files: makeBatchFileFailures(projectPath, files, error, 'not-git-repository'),
+      error,
+      errorType: 'not-git-repository',
+    }
+  }
+
+  try {
+    const scopePrefix = getProjectScopePrefix(dir, projectPath)
+    const responses = await mapWithConcurrency(
+      files,
+      FILE_BODY_BATCH_CONCURRENCY,
+      (request) => readBranchDiffFileInContext({
+        projectPath,
+        dir,
+        scopePrefix,
+        request,
+      }),
+    )
+    traceProjectGit('files:success', {
+      projectPath,
+      fileCount: responses.length,
+      elapsedMs: Math.round(performance.now() - startedAt),
+    })
+    return {
+      success: true,
+      projectPath,
+      files: responses,
+    }
+  } catch (error) {
+    const message = getErrorMessage(error)
+    traceProjectGit('files:error', {
+      projectPath,
+      fileCount: files.length,
+      elapsedMs: Math.round(performance.now() - startedAt),
+      error: message,
+    })
+    return {
+      success: false,
+      projectPath,
+      files: makeBatchFileFailures(projectPath, files, message, 'git-command-failed'),
+      error: message,
+      errorType: 'git-command-failed',
+    }
+  }
+}
+
+async function readBranchDiffFileInContext({
+  projectPath,
+  dir,
+  scopePrefix,
+  request,
+}: {
+  projectPath: string
+  dir: string
+  scopePrefix: string | null
+  request: ProjectGitBranchDiffFilesItemRequest
+}): Promise<ProjectGitBranchDiffFileResponse> {
+  const mode = normalizeDiffMode(request.mode)
+  const normalizedRelPath = normalizeProjectRelativePath(request.path)
+  const relPath = normalizedRelPath ?? request.path.trim().replace(/^[/\\]+/, '')
+
+  if (normalizedRelPath === null) {
+    return makeFileFailure(
+      projectPath,
+      relPath,
+      mode,
+      request.baseBlobOid ?? null,
+      'File path must stay inside the project folder.',
+      'git-command-failed',
+    )
+  }
+
+  try {
+    const gitRelPath = toGitRelativePath(relPath, scopePrefix)
+    const baseBlobOid = request.baseBlobOid ?? null
+    const currentBlobOid = request.currentBlobOid ?? null
+    const baseContent = baseBlobOid ? await readCachedBlob(dir, baseBlobOid) : null
+    const currentContent = mode === 'staged'
+      ? (currentBlobOid ? await readCachedBlob(dir, currentBlobOid) : null)
+      : await readWorkingFileString(dir, gitRelPath)
+    const baseLooksBinary = baseBlobOid !== null && baseContent === null
+    const currentLooksBinary = mode === 'staged'
+      ? currentBlobOid !== null && currentContent === null
+      : currentContent === null && (await fileExistsInWorkTree(dir, gitRelPath))
+
+    if (baseLooksBinary || currentLooksBinary) {
+      return {
+        success: true,
+        projectPath,
+        path: relPath,
+        mode,
+        baseBlobOid,
+        baseContent: null,
+        currentContent: null,
+        isBinary: true,
+      }
+    }
+
+    return {
+      success: true,
+      projectPath,
+      path: relPath,
+      mode,
+      baseBlobOid,
+      baseContent,
+      currentContent,
+      isBinary: false,
+    }
+  } catch (error) {
+    return makeFileFailure(
+      projectPath,
+      relPath,
+      mode,
+      request.baseBlobOid ?? null,
+      getErrorMessage(error),
+      'git-command-failed',
+    )
+  }
+}
+
+function makeBatchFileFailures(
+  projectPath: string,
+  files: ProjectGitBranchDiffFilesItemRequest[],
+  error: string,
+  errorType: ProjectGitErrorType,
+): ProjectGitBranchDiffFileResponse[] {
+  return files.map((file) =>
+    makeFileFailure(
+      projectPath,
+      file.path ?? '',
+      file.mode,
+      file.baseBlobOid ?? null,
+      error,
+      errorType,
+    )
+  )
+}
+
+function makeFileFailure(
+  projectPath: string,
+  rawPath: string,
+  requestedMode: ProjectGitDiffMode | null | undefined,
+  baseBlobOid: string | null,
+  error: string,
+  errorType: ProjectGitErrorType,
+): ProjectGitBranchDiffFileResponse {
+  return {
+    success: false,
+    projectPath,
+    path: rawPath.trim().replace(/^[/\\]+/, ''),
+    mode: normalizeDiffMode(requestedMode),
+    baseBlobOid,
+    baseContent: null,
+    currentContent: null,
+    isBinary: false,
+    error,
+    errorType,
+  }
+}
+
+async function mapWithConcurrency<T, R>(
+  values: T[],
+  concurrency: number,
+  mapper: (value: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(values.length)
+  let nextIndex = 0
+  const workerCount = Math.max(1, Math.min(concurrency, values.length))
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (nextIndex < values.length) {
+      const index = nextIndex
+      nextIndex += 1
+      results[index] = await mapper(values[index]!, index)
+    }
+  }))
+  return results
+}
+
+async function readCachedBlob(dir: string, oid: string): Promise<string | null> {
+  const cached = baseBlobCache.get(oid)
+  if (cached !== undefined) return cached
+
+  const value = await readBlobString(dir, oid)
+  if (value !== null) baseBlobCache.set(oid, value)
+  return value
+}
+
+async function fileExistsInWorkTree(dir: string, relPath: string): Promise<boolean> {
+  try {
+    const stat = statSync(`${dir}/${relPath}`)
+    return stat.isFile()
+  } catch {
+    return false
+  }
+}

@@ -1,0 +1,977 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import test from 'node:test'
+
+const solRoot = join(import.meta.dirname, '../..')
+const tabsBarPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-bar.tsx')
+const sidebarRowsPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-rows.tsx')
+const sidebarRowActionsPath = join(solRoot, 'src/renderer/features/tabs/hooks/use-sidebar-row-actions.ts')
+const sidebarRowTypesPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-row-types.ts')
+const sidebarTabDragControllerPath = join(solRoot, 'src/renderer/features/tabs/hooks/use-sidebar-tab-drag-controller.ts')
+const sidebarPointerGestureControllerPath = join(solRoot, 'src/renderer/features/tabs/hooks/use-sidebar-pointer-gesture-controller.ts')
+const sidebarTabPointerFlowPath = join(solRoot, 'src/renderer/features/tabs/hooks/sidebar-tab-pointer-flow.ts')
+const sidebarGroupPointerFlowPath = join(solRoot, 'src/renderer/features/tabs/hooks/sidebar-group-pointer-flow.ts')
+const sidebarDragGeometryPath = join(solRoot, 'src/renderer/features/tabs/hooks/use-sidebar-drag-geometry.ts')
+const sidebarDragRuntimePath = join(solRoot, 'src/renderer/features/tabs/lib/sidebar-drag-runtime.ts')
+const sidebarDragPerformancePath = join(solRoot, 'src/renderer/features/tabs/lib/sidebar-drag-performance.ts')
+const sidebarDragPlacementPath = join(solRoot, 'src/renderer/features/tabs/lib/sidebar-drag-placement.ts')
+const sidebarDragPlacementReducerPath = join(solRoot, 'src/renderer/features/tabs/lib/sidebar-drag-placement-reducer.ts')
+const sidebarDragProjectionPath = join(solRoot, 'src/renderer/features/tabs/lib/sidebar-drag-projection.ts')
+const sidebarDragProjectionResolverPath = join(solRoot, 'src/renderer/features/tabs/lib/sidebar-drag-projection-resolver.ts')
+const sidebarDragReleasePath = join(solRoot, 'src/renderer/features/tabs/lib/sidebar-drag-release.ts')
+const sidebarDragScenePath = join(solRoot, 'src/renderer/features/tabs/lib/sidebar-drag-scene.ts')
+const sidebarDragTransactionPath = join(solRoot, 'src/renderer/features/tabs/lib/sidebar-drag-transaction.ts')
+const sidebarLayoutStatePath = join(solRoot, 'src/renderer/features/tabs/hooks/use-sidebar-layout-state.ts')
+const sidebarMotionControllerPath = join(solRoot, 'src/renderer/features/tabs/hooks/use-sidebar-motion-controller.ts')
+const sidebarPendingGroupDropPath = join(solRoot, 'src/renderer/features/tabs/hooks/use-sidebar-pending-group-drop.ts')
+const sidebarPinnedSectionLayoutPath = join(solRoot, 'src/renderer/features/tabs/hooks/use-sidebar-pinned-section-layout.ts')
+const sidebarPinnedRuntimePreviewPath = join(solRoot, 'src/renderer/features/tabs/lib/sidebar-pinned-runtime-preview.ts')
+const sidebarRowTransformProjectionPath = join(solRoot, 'src/renderer/features/tabs/hooks/use-sidebar-row-transform-projection.ts')
+const tabsSidebarPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar.tsx')
+const horizontalDragGeometryPath = join(solRoot, 'src/renderer/features/tabs/hooks/use-horizontal-drag-geometry.ts')
+const contentviewRuntimePath = join(solRoot, 'src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+const tabManagerPath = join(solRoot, 'src/renderer/features/tabs/runtime/tab-manager.ts')
+const browserShellCssPath = join(solRoot, 'src/renderer/shared/styles/browser-shell.css')
+
+test('tab hover visuals do not use global React hover state', async () => {
+  const [
+    tabsBar,
+    sidebarRowActions,
+    sidebarRowTypes,
+  ] = await Promise.all([
+    readFile(tabsBarPath, 'utf8'),
+    readFile(sidebarRowActionsPath, 'utf8'),
+    readFile(sidebarRowTypesPath, 'utf8'),
+  ])
+
+  assert.doesNotMatch(
+    tabsBar,
+    /hoveredTabId|setHoveredTabId/,
+    'horizontal tab hover should stay CSS-driven instead of re-rendering the whole strip',
+  )
+  assert.doesNotMatch(
+    sidebarRowActions,
+    /setHoveredTabId/,
+    'sidebar tab hover should not update global React state for every row transition',
+  )
+  assert.doesNotMatch(
+    sidebarRowTypes,
+    /hoveredTabId/,
+    'sidebar row props should not carry hover state through every rendered row',
+  )
+})
+
+test('close buttons stay mounted and are revealed by CSS hover/focus selectors', async () => {
+  const [
+    tabsBar,
+    css,
+  ] = await Promise.all([
+    readFile(tabsBarPath, 'utf8'),
+    readFile(browserShellCssPath, 'utf8'),
+  ])
+
+  assert.match(
+    tabsBar,
+    /!\s*isSplitGroup && \(\s*<button[\s\S]*?className="tab-close"/,
+    'horizontal close buttons should stay mounted so hover does not require React work',
+  )
+  assert.match(
+    css,
+    /\.tab-close \{[\s\S]*?opacity: 0;[\s\S]*?visibility: hidden;[\s\S]*?pointer-events: none;/,
+    'hidden mounted close buttons should not intercept pointer input',
+  )
+  assert.match(
+    css,
+    /\.window-tabs-list:not\(\[data-tab-dragging='true'\]\) \.tab:hover \.tab-close,[\s\S]*?\.tab:focus-within \.tab-close \{[\s\S]*?visibility: visible;[\s\S]*?pointer-events: auto;/,
+    'horizontal close buttons should be CSS-revealed on hover/focus',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar:not\(\[data-tab-dragging='true'\]\) \.tabs-sidebar__tab:hover \.tabs-sidebar__close,[\s\S]*?\.tabs-sidebar__tab:focus-within \.tabs-sidebar__close \{[\s\S]*?visibility: visible;[\s\S]*?pointer-events: auto;/,
+    'sidebar close buttons should be CSS-revealed on hover/focus',
+  )
+})
+
+test('drag geometry and sidebar rows avoid per-pointer full-list work', async () => {
+  const [
+    horizontalDragGeometry,
+    sidebarDragGeometry,
+    sidebarRows,
+  ] = await Promise.all([
+    readFile(horizontalDragGeometryPath, 'utf8'),
+    readFile(sidebarDragGeometryPath, 'utf8'),
+    readFile(sidebarRowsPath, 'utf8'),
+  ])
+
+  assert.match(
+    horizontalDragGeometry,
+    /preparedHorizontalGeometryRef = useRef/,
+    'horizontal reorder geometry should keep a prepared tab-strip model outside pointermove',
+  )
+  assert.match(
+    horizontalDragGeometry,
+    /const refreshPreparedHorizontalGeometry = useCallback/,
+    'horizontal reorder should refresh measured geometry at layout invalidation boundaries',
+  )
+  assert.match(
+    horizontalDragGeometry,
+    /resolvePreparedHorizontalReorderTargetIndex\(\{[\s\S]*?geometry: preparedGeometry/,
+    'horizontal pointermove target resolution should use prepared geometry',
+  )
+  assert.match(
+    sidebarRows,
+    /export const TabsSidebarRows = memo\(TabsSidebarRowsComponent\)/,
+    'sidebar rows should not repaint when drag ghost state changes outside row props',
+  )
+  assert.match(
+    sidebarDragGeometry,
+    /preparedSidebarDragGeometryRef = useRef/,
+    'sidebar drag geometry should keep a prepared vertical tab-strip model outside pointermove',
+  )
+  assert.match(
+    sidebarDragGeometry,
+    /resolvePreparedSidebarBlockTargetIndex\(\{[\s\S]*?blockItems: preparedSidebarDragGeometryRef\.current\.blockItems/,
+    'sidebar block reordering should resolve targets from prepared geometry',
+  )
+})
+
+test('sidebar drag pointermove uses cached geometry and imperative visual frames', async () => {
+  const [
+    sidebarDragGeometry,
+    sidebarTabPointerFlow,
+    sidebarGroupPointerFlow,
+    sidebarPinnedSectionLayout,
+    sidebarPinnedRuntimePreview,
+    tabsSidebar,
+  ] = await Promise.all([
+    readFile(sidebarDragGeometryPath, 'utf8'),
+    readFile(sidebarTabPointerFlowPath, 'utf8'),
+    readFile(sidebarGroupPointerFlowPath, 'utf8'),
+    readFile(sidebarPinnedSectionLayoutPath, 'utf8'),
+    readFile(sidebarPinnedRuntimePreviewPath, 'utf8'),
+    readFile(tabsSidebarPath, 'utf8'),
+  ])
+  const tabPointerMoveBody = sidebarTabPointerFlow.match(
+    /export function handleSidebarTabPointerMove\([\s\S]*?\n}\n\nexport async function handleSidebarTabPointerEnd/,
+  )?.[0]
+  assert.ok(tabPointerMoveBody, 'expected sidebar tab pointermove handler')
+  const groupPointerMoveBody = sidebarGroupPointerFlow.match(
+    /export function handleSidebarGroupPointerMove\([\s\S]*?\n}\n\nexport function handleSidebarGroupPointerEnd/,
+  )?.[0]
+  assert.ok(groupPointerMoveBody, 'expected sidebar group pointermove handler')
+
+  assert.match(
+    tabPointerMoveBody,
+    /readSidebarListClientRect\(\)/,
+    'sidebar tab pointermove should use prepared list bounds instead of measuring the strip',
+  )
+  assert.doesNotMatch(
+    tabPointerMoveBody,
+    /getBoundingClientRect\(\)/,
+    'sidebar tab pointermove should not read DOM layout',
+  )
+  assert.match(
+    groupPointerMoveBody,
+    /readSidebarListClientRect\(\)/,
+    'sidebar group pointermove should use prepared list bounds instead of measuring the strip',
+  )
+  assert.doesNotMatch(
+    groupPointerMoveBody,
+    /getBoundingClientRect\(\)/,
+    'sidebar group pointermove should not read DOM layout',
+  )
+  assert.doesNotMatch(
+    groupPointerMoveBody,
+    /getSidebarDragItems\(\)/,
+    'sidebar group pointermove should use the dragged block cached on the session',
+  )
+  assert.match(
+    sidebarPinnedSectionLayout,
+    /cachedPinnedDropGeometryRef/,
+    'pinned drop geometry should be cached outside the pointermove hot path',
+  )
+  assert.match(
+    sidebarPinnedSectionLayout,
+    /pinnedPreviewMetricsRef/,
+    'pinned preview padding should be measured at geometry refresh boundaries',
+  )
+  assert.match(
+    sidebarPinnedSectionLayout,
+    /preparedPinnedTargetTablesRef/,
+    'pinned tile drop targets should be prepared outside the pointermove hot path',
+  )
+  assert.match(
+    sidebarPinnedSectionLayout,
+    /resolvePreparedSidebarPinnedTarget/,
+    'pinned pointermove should resolve a prepared tile target instead of recomputing grid layout',
+  )
+  assert.match(
+    sidebarPinnedRuntimePreview,
+    /buildSidebarPinnedRuntimeTransformCommand/,
+    'pinned tab handoff should precompute transform commands from prepared target tables',
+  )
+  assert.match(
+    tabsSidebar,
+    /updateSidebarPinnedRuntimePreview/,
+    'pinned tab handoff should have an imperative runtime preview path',
+  )
+  assert.match(
+    tabPointerMoveBody,
+    /updateSidebarPinnedRuntimePreview\(\{[\s\S]*?targetIndex: pinnedDropIndex/,
+    'pinned pointermove should try the runtime transform path before React placeholder state',
+  )
+  assert.match(
+    tabsSidebar,
+    /rendererDragGhostRef/,
+    'drag ghost frame state should have an imperative latest-value ref',
+  )
+  assert.match(
+    tabsSidebar,
+    /setRendererDragGhostFast/,
+    'drag ghost pointer frames should bypass React state when only position changes',
+  )
+  assert.match(
+    tabsSidebar,
+    /setDraggingGroupVisualFast/,
+    'group drag visual frames should bypass React state when only offset changes',
+  )
+  assert.match(
+    sidebarDragGeometry,
+    /sidebarGroupRowElementRefs = useRef\(new Map<string, Set<HTMLElement>>\(\)\)/,
+    'group drag visual frames should have a prepared group-to-row-elements index',
+  )
+  assert.match(
+    tabsSidebar,
+    /applyDraggingGroupVisualFrame\(sidebarGroupRowElementRefs\.current, next\)/,
+    'group drag visual frames should update only rows belonging to the dragged group',
+  )
+})
+
+test('sidebar drag pointermove is coalesced into one visual decision frame', async () => {
+  const [
+    sidebarPointerGestureController,
+    sidebarTabPointerFlow,
+  ] = await Promise.all([
+    readFile(sidebarPointerGestureControllerPath, 'utf8'),
+    readFile(sidebarTabPointerFlowPath, 'utf8'),
+  ])
+
+  assert.match(
+    sidebarPointerGestureController,
+    /pendingPointerMoveFrameRef = useRef<SidebarPointerMoveFrame \| null>\(null\)/,
+    'sidebar pointermove should keep only the latest pointer sample for the next frame',
+  )
+  assert.match(
+    sidebarPointerGestureController,
+    /pointerMoveFrameRafIdRef\.current = window\.requestAnimationFrame\(\(\) => \{/,
+    'sidebar pointermove should schedule one drag decision per animation frame',
+  )
+  assert.match(
+    sidebarPointerGestureController,
+    /flushPendingPointerMoveFrame\(\)[\s\S]*?handleSidebarGroupPointerEnd/,
+    'sidebar pointerup should flush the latest coalesced move before committing',
+  )
+  assert.match(
+    sidebarPointerGestureController,
+    /pointerMoveFrameActiveRef\.current = true[\s\S]*?handleSidebarTabPointerMove\(frame, context\)[\s\S]*?pointerMoveFrameActiveRef\.current = false/,
+    'the drag flow should know when it is already inside the coalesced frame',
+  )
+  assert.match(
+    sidebarTabPointerFlow,
+    /function runSidebarDragVisualFrame\([\s\S]*?context\.pointerMoveFrameActiveRef\.current[\s\S]*?update\(\)/,
+    'ghost and native preview writes should run in the same frame as drag hit-testing when possible',
+  )
+  assert.match(
+    sidebarTabPointerFlow,
+    /if \(!updateSidebarRuntimeReorderPreview\(nextPendingGroupDrop\)\) \{[\s\S]*?updatePendingGroupDrop\(nextPendingGroupDrop\)/,
+    'ordinary unpinned reorder crossings should use runtime transform projection before React state',
+  )
+})
+
+test('sidebar tab reorder hot path uses a prepared drag runtime', async () => {
+  const [
+    sidebarDragRuntime,
+    sidebarTabPointerFlow,
+  ] = await Promise.all([
+    readFile(sidebarDragRuntimePath, 'utf8'),
+    readFile(sidebarTabPointerFlowPath, 'utf8'),
+  ])
+  const tabPointerMoveBody = sidebarTabPointerFlow.match(
+    /export function handleSidebarTabPointerMove\([\s\S]*?\n}\n\nexport async function handleSidebarTabPointerEnd/,
+  )?.[0]
+  assert.ok(tabPointerMoveBody, 'expected sidebar tab pointermove handler')
+
+  assert.match(
+    sidebarDragRuntime,
+    /export function prepareSidebarDragRuntime/,
+    'sidebar drag should prepare tab order, group maps, and scratch buffers outside the hot resolver',
+  )
+  assert.match(
+    sidebarDragRuntime,
+    /groupBoundariesScratch: new Map\(\)/,
+    'prepared drag runtime should own reusable boundary scratch storage',
+  )
+  assert.match(
+    tabPointerMoveBody,
+    /const dragRuntime = getOrPrepareSidebarDragRuntime\(current, tabs, tabGroups\)/,
+    'pointermove should reuse a prepared drag runtime for the active session',
+  )
+  assert.match(
+    tabPointerMoveBody,
+    /normalFrameTabIds = dragRuntime\.normalFrameTabIds/,
+    'pointermove should not rebuild normal tab order every frame',
+  )
+  assert.match(
+    tabPointerMoveBody,
+    /prepareSidebarDragGroupBoundaries\(dragRuntime/,
+    'pointermove should resolve group boundaries into reusable prepared-runtime scratch storage',
+  )
+  assert.doesNotMatch(
+    tabPointerMoveBody,
+    /getNormalFrameTabIds\(tabs, tabGroups\)|new Set\(draggedTabIds\)|new Set\(\[current\.tabId\]\)/,
+    'the main pointermove reorder path should avoid per-frame tab-order and dragged-set allocation',
+  )
+})
+
+test('sidebar drag animation ownership stays in the runtime projection layer', async () => {
+  const [
+    css,
+    sidebarMotionController,
+    tabsSidebar,
+  ] = await Promise.all([
+    readFile(browserShellCssPath, 'utf8'),
+    readFile(sidebarMotionControllerPath, 'utf8'),
+    readFile(tabsSidebarPath, 'utf8'),
+  ])
+
+  assert.match(
+    sidebarMotionController,
+    /enabled\?: boolean/,
+    'sidebar WAAPI motion controller should support being suspended during drag',
+  )
+  assert.match(
+    sidebarMotionController,
+    /input\.enabled === false[\s\S]*?previousLayoutRef\.current = input\.layout[\s\S]*?cancelSidebarMotionAnimations/,
+    'suspended sidebar motion should cancel active animations and sync the latest layout without animating',
+  )
+  assert.match(
+    tabsSidebar,
+    /sidebarMotionSuppressed/,
+    'sidebar should hold motion suppression across the drag/release frame',
+  )
+  assert.match(
+    tabsSidebar,
+    /enabled: !sidebarMotionSuppressed,[\s\S]*?layout: sidebarLayout/,
+    'normal row WAAPI motion should be disabled while drag projection owns row movement',
+  )
+  assert.match(
+    tabsSidebar,
+    /enabled: !sidebarMotionSuppressed,[\s\S]*?layout: pinnedGroupLayout/,
+    'pinned-group row WAAPI motion should be disabled while drag projection owns row movement',
+  )
+  assert.match(
+    tabsSidebar,
+    /data-tab-dragging=\{sidebarMotionSuppressed \? 'true' : 'false'\}/,
+    'dragging data attribute should stay active through the release suppression window',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar\[data-tab-dragging='true'\] \.tabs-sidebar__item,[\s\S]*?\.tabs-sidebar\[data-tab-dragging='true'\] \.tabs-sidebar__drag-ghost[\s\S]*?transition: none !important;/,
+    'sidebar row and ghost CSS transitions should be disabled while dragging',
+  )
+})
+
+test('sidebar pinned handoffs clear stale group reentry memory', async () => {
+  const tabPointerFlow = await readFile(sidebarTabPointerFlowPath, 'utf8')
+
+  assert.match(
+    tabPointerFlow,
+    /if \(leftStripBand\) \{[\s\S]{0,160}?resetSidebarTabDragGroupReentryMemory\(current, dragBoundaryLineCacheRef\.current\)/,
+    'native lift-out should clear group exit memory before a possible re-dock',
+  )
+  assert.match(
+    tabPointerFlow,
+    /if \(pinnedDropSurfaceActive\) \{[\s\S]{0,160}?resetSidebarTabDragGroupReentryMemory\(current, dragBoundaryLineCacheRef\.current\)/,
+    'standalone pinned tab handoff should clear group exit memory before returning to normal groups',
+  )
+  assert.match(
+    tabPointerFlow,
+    /if \(pointerInPinnedGroupDropZone && !leftStripBand\) \{[\s\S]{0,160}?resetSidebarTabDragGroupReentryMemory\(current, dragBoundaryLineCacheRef\.current\)/,
+    'pinned-group handoff should clear normal group exit memory before returning to normal groups',
+  )
+})
+
+test('sidebar pinned surface exit clears the temporary normal-order anchor', async () => {
+  const tabPointerFlow = await readFile(sidebarTabPointerFlowPath, 'utf8')
+
+  assert.match(
+    tabPointerFlow,
+    /if \(!pinnedDropSurfaceActive\) \{[\s\S]{0,260}?resetSidebarTabDragPinnedPreviewState\(current\)/,
+    'leaving the standalone pinned surface should clear the source-order anchor before normal/group hit-testing resumes',
+  )
+})
+
+test('sidebar drag performance tracing is opt-in and covers the remaining hot-path costs', async () => {
+  const [
+    css,
+    sidebarDragGeometry,
+    sidebarDragPerformance,
+    sidebarMotionController,
+    sidebarPendingGroupDrop,
+    sidebarPinnedSectionLayout,
+    sidebarPointerGestureController,
+    sidebarRowTransformProjection,
+    tabsSidebar,
+  ] = await Promise.all([
+    readFile(browserShellCssPath, 'utf8'),
+    readFile(sidebarDragGeometryPath, 'utf8'),
+    readFile(sidebarDragPerformancePath, 'utf8'),
+    readFile(sidebarMotionControllerPath, 'utf8'),
+    readFile(sidebarPendingGroupDropPath, 'utf8'),
+    readFile(sidebarPinnedSectionLayoutPath, 'utf8'),
+    readFile(sidebarPointerGestureControllerPath, 'utf8'),
+    readFile(sidebarRowTransformProjectionPath, 'utf8'),
+    readFile(tabsSidebarPath, 'utf8'),
+  ])
+
+  assert.match(
+    sidebarDragPerformance,
+    /browser-shell:sidebar-drag-performance/,
+    'sidebar drag tracing should be gated behind a localStorage opt-in',
+  )
+  assert.match(
+    sidebarDragPerformance,
+    /export function beginSidebarDragPerformanceSession/,
+    'drag tracing should start once per drag session instead of sampling global state every frame',
+  )
+  const recordCounterBody = sidebarDragPerformance.match(
+    /export function recordSidebarDragPerformanceCounter\([\s\S]*?\n}\n\nexport function endSidebarDragPerformanceSession/,
+  )?.[0]
+  assert.ok(recordCounterBody, 'expected sidebar drag counter recorder')
+  assert.doesNotMatch(
+    recordCounterBody,
+    /localStorage|getItem|isSidebarDragPerformanceTracingEnabled/,
+    'recording a disabled counter should only check whether an in-memory session exists',
+  )
+  assert.match(
+    sidebarPointerGestureController,
+    /recordSidebarDragPerformanceCounter\('pointerEvents'\)/,
+    'raw pointer event pressure should be countable during a traced drag',
+  )
+  assert.match(
+    sidebarPointerGestureController,
+    /recordSidebarDragPerformanceCounter\('visualFrames'\)/,
+    'coalesced visual decision frames should be countable during a traced drag',
+  )
+  assert.match(
+    sidebarPointerGestureController,
+    /endSidebarDragPerformanceSession\('pointer-end'\)/,
+    'traced drag sessions should report counters when the pointer commits',
+  )
+  assert.match(
+    tabsSidebar,
+    /recordSidebarDragPerformanceCounter\('runtimeProjectionFrames'\)/,
+    'runtime transform projection frames should be countable',
+  )
+  assert.match(
+    tabsSidebar,
+    /recordSidebarDragPerformanceCounter\('structuralFallbacks'\)/,
+    'fallbacks from runtime transforms to structural React previews should be visible',
+  )
+  assert.match(
+    tabsSidebar,
+    /recordSidebarDragPerformanceCounter\('targetTableHits'\)/,
+    'prepared target-table hits should be countable',
+  )
+  assert.match(
+    tabsSidebar,
+    /recordSidebarDragPerformanceCounter\('targetTableMisses'\)/,
+    'prepared target-table misses should be countable',
+  )
+  assert.match(
+    sidebarRowTransformProjection,
+    /recordSidebarDragPerformanceCounter\('runtimeTransformWrites'\)/,
+    'runtime transform writes should be countable',
+  )
+  assert.match(
+    sidebarRowTransformProjection,
+    /recordSidebarDragPerformanceCounter\('runtimeTransformClears'\)/,
+    'runtime transform clears should be countable',
+  )
+  assert.match(
+    tabsSidebar,
+    /recordSidebarDragPerformanceCounter\('nativeSnapshotGenerations'\)/,
+    'native tear-out snapshot work should be visible in traced sessions',
+  )
+  assert.match(
+    sidebarPendingGroupDrop,
+    /recordSidebarDragPerformanceCounter\('reactPreviewUpdates'\)/,
+    'React preview commits should be countable separately from runtime transforms',
+  )
+  assert.match(
+    sidebarPendingGroupDrop,
+    /recordSidebarDragPerformanceCounter\('commitWrites'\)/,
+    'real tab-order writes should be countable at commit time',
+  )
+  assert.match(
+    sidebarDragGeometry,
+    /recordSidebarDragPerformanceCounter\('domRectReads'\)/,
+    'remaining DOM geometry reads should be countable',
+  )
+  assert.match(
+    sidebarMotionController,
+    /recordSidebarDragPerformanceCounter\('waapiAnimationsStarted'\)/,
+    'WAAPI starts should be countable so drag-time animation ownership is auditable',
+  )
+  assert.match(
+    sidebarPinnedSectionLayout,
+    /--tabs-sidebar-pinned-anchor-margin/,
+    'pinned section geometry should publish the normal-list anchor correction from prepared row count',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar__pinned-section:not\(\[data-empty='true'\]\) \{[\s\S]*?margin-bottom: var\(--tabs-sidebar-pinned-anchor-margin, -6px\);/,
+    'one pinned tile row should anchor the normal list at the previous second-row position plus an 8px gutter',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar \{[\s\S]*?--tabs-sidebar-surface-background: var\(--window-c-titlebar-background\);[\s\S]*?--tabs-sidebar-pinned-tile-background:[\s\S]*?background: var\(--tabs-sidebar-surface-background\);/,
+    'the sidebar should keep the glassy titlebar wash while sharing pinned tile material through a token',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar__pinned-tab \{[\s\S]*?background: var\(--tabs-sidebar-pinned-tile-background\);/,
+    'pinned tabs should share their material token with the pinned-area gutter',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar__pinned-section:not\(\[data-empty='true'\]\) \+ \.tabs-sidebar__scroll-area \.tabs-sidebar__list,[\s\S]*?padding-top: 4px;/,
+    'normal rows should keep the pinned-section anchor spacing after the pinned section is lifted out of the scroll area',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar__pinned-section \{[\s\S]*?position: relative;[\s\S]*?z-index: 3;[\s\S]*?background: transparent;/,
+    'pinned tabs should remain visually on the same transparent glass as the rest of the sidebar',
+  )
+  assert.doesNotMatch(
+    css,
+    /--tabs-sidebar-occluding-background|\.tabs-sidebar__pinned-section:not\(\[data-empty='true'\]\)::after \{[^}]*height: 8px/,
+    'the pinned/normal gutter should come from layout spacing, not a separate color band',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar__pinned-section:not\(\[data-empty='true'\]\)::after \{[\s\S]*?bottom: 4px;[\s\S]*?height: 1px;[\s\S]*?background: transparent;/,
+    'the scrolled divider should sit at the real scroll-area handoff instead of the physical section bottom',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar\[data-normal-tabs-scrolled='true'\] \.tabs-sidebar__pinned-section:not\(\[data-empty='true'\]\)::after \{[\s\S]*?background:/,
+    'pinned tabs should reveal a divider only while the normal tab list is scrolled beneath them',
+  )
+  assert.doesNotMatch(
+    css,
+    /--tabs-sidebar-sticky-background|\.tabs-sidebar__pinned-section \{[^}]*backdrop-filter:/,
+    'pinned tabs should not use a separate frosted overlay that changes the sidebar color',
+  )
+  assert.match(
+    tabsSidebar,
+    /<TabsSidebarPinnedSection[\s\S]*?\/>\s*<div[\s\S]*?className="tabs-sidebar__scroll-area"[\s\S]*?onScroll=\{handleSidebarScroll\}/,
+    'the pinned tab section should sit outside the scrolling normal tab list so rows do not paint underneath it',
+  )
+  assert.match(
+    tabsSidebar,
+    /data-normal-tabs-scrolled=\{normalTabsScrolledUnderPinned \? 'true' : 'false'\}/,
+    'the sidebar should expose whether normal tabs are scrolled under the pinned section',
+  )
+  assert.match(
+    tabsSidebar,
+    /requestAnimationFrame\([\s\S]*?updateNormalTabsScrolledUnderPinned\(element\)/,
+    'scroll divider state should be rAF coalesced instead of updating on every scroll event',
+  )
+})
+
+test('sidebar reorder preview keeps rows stable and projects transforms', async () => {
+  const [
+    sidebarDragScene,
+    sidebarDragTransaction,
+    sidebarLayoutState,
+    sidebarRowTransformProjection,
+    tabsSidebar,
+  ] = await Promise.all([
+    readFile(sidebarDragScenePath, 'utf8'),
+    readFile(sidebarDragTransactionPath, 'utf8'),
+    readFile(sidebarLayoutStatePath, 'utf8'),
+    readFile(sidebarRowTransformProjectionPath, 'utf8'),
+    readFile(tabsSidebarPath, 'utf8'),
+  ])
+
+  assert.match(
+    sidebarLayoutState,
+    /const useTransformOnlyPendingDrop = shouldUseTransformOnlySidebarPendingDrop\(\{[\s\S]*?pendingGroupDrop/,
+    'same-scope sidebar tab reorder should use the transform-only eligibility helper',
+  )
+  assert.match(
+    sidebarLayoutState,
+    /shouldUseTransformOnlySidebarPendingDrop/,
+    'transform-only projection should be blocked by structural group-boundary previews in the shared helper',
+  )
+  assert.match(
+    sidebarLayoutState,
+    /const renderPendingGroupDrop = useTransformOnlyPendingDrop \? null : pendingGroupDrop/,
+    'transform-only reorder should keep rendered row layout detached from pending drop state',
+  )
+  assert.match(
+    sidebarLayoutState,
+    /buildSidebarRowTransformProjection\(\{[\s\S]*?base: sidebarLayout,[\s\S]*?projected: projectedSidebarLayout/,
+    'layout state should compute row transforms by comparing stable and projected layouts',
+  )
+  assert.match(
+    sidebarRowTransformProjection,
+    /element\.style\.transform = projectionTranslateY\(transform\.y\)/,
+    'row reorder preview should be applied as compositor transforms',
+  )
+  assert.match(
+    tabsSidebar,
+    /pendingGroupDrop: renderPendingGroupDrop/,
+    'drag geometry and row state should receive the render-safe pending drop instead of every target-crossing preview',
+  )
+  assert.match(
+    tabsSidebar,
+    /const preparedSidebarRenderRows = useMemo\([\s\S]*?prepareSidebarRenderRows\(renderRows\)/,
+    'sidebar insertion geometry should be prepared from render rows instead of rebuilt during pointer frames',
+  )
+  assert.match(
+    tabsSidebar,
+    /preparedSidebarRenderRows\.insertionTopByIndex\[clampedInsertionIndex\]/,
+    'sidebar insertion rect reads should use prepared prefix geometry',
+  )
+  assert.match(
+    tabsSidebar,
+    /useSidebarRowTransformProjection\(\{[\s\S]*?projection: sidebarRowTransformProjection/,
+    'sidebar should install the transform projection layer for reorder previews',
+  )
+  assert.match(
+    tabsSidebar,
+    /updatePendingGroupDropCommitIntent\(next\)/,
+    'ordinary reorder target crossings should update commit intent without React state',
+  )
+  assert.match(
+    tabsSidebar,
+    /updateSidebarRuntimeBlockReorderPreview/,
+    'group/block reorder target crossings should have an imperative runtime projection path',
+  )
+  assert.match(
+    sidebarDragTransaction,
+    /export function prepareSidebarDragTransaction/,
+    'runtime reorder should prepare a transaction object before pointer target crossings',
+  )
+  assert.match(
+    sidebarDragTransaction,
+    /export type PreparedSidebarDragTargetTable/,
+    'runtime reorder should prepare a target table for the active drag',
+  )
+  assert.match(
+    sidebarDragScene,
+    /export type PreparedSidebarDragScene/,
+    'sidebar drag should expose one prepared scene for placement and transform command lookup',
+  )
+  assert.match(
+    sidebarDragScene,
+    /placementTables:[\s\S]*PreparedSidebarDragPlacementSlotTable/,
+    'the prepared scene should own placement target tables',
+  )
+  assert.match(
+    sidebarDragScene,
+    /transaction: PreparedSidebarDragTransaction/,
+    'the prepared scene should own the transform command transaction',
+  )
+  assert.match(
+    sidebarDragTransaction,
+    /transaction\.targetTable\.commands\.get\(sidebarDragTransactionTargetSignature\(target\)\)/,
+    'runtime reorder target crossings should be lookup-only against the prepared target table',
+  )
+  assert.match(
+    tabsSidebar,
+    /sidebarDragSceneRef\.current\s*=\s*prepareSidebarDragScene\([\s\S]*?prepareSidebarRuntimeDragTransaction\(options\)/,
+    'sidebar drag start should prepare one scene for the gesture',
+  )
+  assert.match(
+    tabsSidebar,
+    /resolvePreparedSidebarDragSceneTargetCommand\([\s\S]*?sidebarDragSceneRef\.current,[\s\S]*?transactionTarget/,
+    'ordinary reorder target crossings should resolve prepared transform commands through the scene',
+  )
+  assert.match(
+    tabsSidebar,
+    /useSidebarDragGeometry\(\{[\s\S]*?sidebarDragSceneRef,/,
+    'drag geometry should receive the same scene used for runtime transform commands',
+  )
+  assert.doesNotMatch(
+    tabsSidebar,
+    /resolveSidebarDragTransactionProjection\((sidebarDragTransactionRef|sidebarDragSceneRef)\.current/,
+    'pointermove should not lazily build transaction projections on first target crossing',
+  )
+  assert.match(
+    tabsSidebar,
+    /settleSidebarRuntimeReorderPreviewAfterCommit/,
+    'runtime transforms should be held through the commit handoff before being cleared',
+  )
+  assert.match(
+    sidebarRowTransformProjection,
+    /applySidebarRuntimeTransformCommandFrame/,
+    'runtime transform command application should use the diffed style-write path',
+  )
+  assert.doesNotMatch(
+    sidebarLayoutState,
+    /normalGroups,\s*\n/,
+    'prepared sidebar drag transactions should use the in-scope normalTabGroups value',
+  )
+})
+
+test('sidebar tab drag semantics are placement-owned', async () => {
+  const [
+    sidebarDragGeometry,
+    sidebarDragPlacement,
+    sidebarDragPlacementReducer,
+    sidebarDragProjection,
+    sidebarDragProjectionResolver,
+    sidebarDragRelease,
+    sidebarTabPointerFlow,
+    tabsSidebar,
+  ] = await Promise.all([
+    readFile(sidebarDragGeometryPath, 'utf8'),
+    readFile(sidebarDragPlacementPath, 'utf8'),
+    readFile(sidebarDragPlacementReducerPath, 'utf8'),
+    readFile(sidebarDragProjectionPath, 'utf8'),
+    readFile(sidebarDragProjectionResolverPath, 'utf8'),
+    readFile(sidebarDragReleasePath, 'utf8'),
+    readFile(sidebarTabPointerFlowPath, 'utf8'),
+    readFile(tabsSidebarPath, 'utf8'),
+  ])
+
+  assert.match(
+    sidebarDragProjection,
+    /placement: SidebarDragPlacement/,
+    'sidebar drag projection should carry placement as its canonical semantic state',
+  )
+  assert.match(
+    sidebarDragPlacement,
+    /export type PreparedSidebarDragPlacementSlotTable/,
+    'sidebar drag placement should expose a prepared slot table as the geometry-owned target set',
+  )
+  assert.match(
+    sidebarDragPlacement,
+    /export type SidebarDragPlacementSlotRegion/,
+    'prepared placement slots should name the group region explicitly',
+  )
+  assert.match(
+    sidebarDragPlacement,
+    /region: SidebarDragPlacementSlotRegion/,
+    'each prepared placement interval should carry its canonical group region',
+  )
+  assert.match(
+    sidebarDragPlacement,
+    /sidebarDragPlacementSlotBandFromRegion/,
+    'legacy edge bands should be derived from prepared slot regions',
+  )
+  assert.match(
+    sidebarDragGeometry,
+    /buildPreparedSidebarDragPlacementSlotTable/,
+    'sidebar drag geometry should prepare placement slot tables instead of making pointermove own slot semantics',
+  )
+  assert.match(
+    sidebarDragGeometry,
+    /resolvePreparedSidebarDragScenePlacementSlot\([\s\S]*?preparedTable\.key,[\s\S]*?pointerClientY/,
+    'sidebar drag geometry should resolve normal pointermove targets through the prepared scene first',
+  )
+  assert.match(
+    sidebarTabPointerFlow,
+    /const rawPlacementSlot = computeSidebarPlacementSlot/,
+    'sidebar tab pointer flow should ask geometry for prepared placement slots before using legacy drop-target adapters',
+  )
+  assert.match(
+    sidebarTabPointerFlow,
+    /leadingEdgePlacementSlot/,
+    'leading-edge hysteresis should also carry prepared placement slot context',
+  )
+  assert.match(
+    sidebarDragProjectionResolver,
+    /rawPlacementSlot\?: PreparedSidebarDragPlacementSlot/,
+    'sidebar drag resolver should accept prepared placement slots at the projection boundary',
+  )
+  assert.match(
+    sidebarDragProjectionResolver,
+    /resolveSidebarDragPlacementDecision/,
+    'sidebar drag resolver should use the placement reducer instead of the preview-state decision model',
+  )
+  assert.doesNotMatch(
+    sidebarDragProjectionResolver,
+    /decideSidebarTabDrag/,
+    'sidebar drag resolver should not depend on the legacy preview-state decision output',
+  )
+  assert.match(
+    sidebarDragPlacementReducer,
+    /placement: SidebarDragPlacement/,
+    'placement reducer should output canonical placement directly',
+  )
+  assert.doesNotMatch(
+    sidebarDragPlacementReducer,
+    /previewState/,
+    'placement reducer should not produce preview-state semantics',
+  )
+  assert.doesNotMatch(
+    sidebarDragProjection,
+    /visualGroupId|suppressedGroupId|SidebarDragProjectionKind|SidebarDropSlot/,
+    'projection should not store separate visual/suppressed group or legacy slot semantics',
+  )
+  assert.doesNotMatch(
+    sidebarTabPointerFlow,
+    /previewState\.kind/,
+    'pointer flow should not branch on preview-state transition labels',
+  )
+  assert.match(
+    tabsSidebar,
+    /sidebarDragProjectionBackgroundGroupId\(projection\)/,
+    'runtime group background should be derived from placement',
+  )
+  assert.match(
+    sidebarDragRelease,
+    /input\.projection\?\.placement\.kind/,
+    'release should commit from projection placement instead of recomputing the semantic target',
+  )
+})
+
+test('horizontal tab reorder previews during pointermove and commits once on release', async () => {
+  const tabsBar = await readFile(tabsBarPath, 'utf8')
+  const pointerMoveBody = tabsBar.match(
+    /const handleTrackedPointerMove = useCallback\([\s\S]*?\n {2}\)\n\n {2}const handleTrackedPointerEnd/,
+  )?.[0]
+  assert.ok(pointerMoveBody, 'expected horizontal pointermove handler')
+
+  assert.match(
+    pointerMoveBody,
+    /updateHorizontalReorderPreview\(current, targetIndex\)/,
+    'pointermove should update visual reorder preview state',
+  )
+  assert.doesNotMatch(
+    pointerMoveBody,
+    /reorderHorizontalUnpinnedTab\(current\.tabId, targetIndex\)/,
+    'pointermove should not commit real tab order while crossing tab midpoints',
+  )
+  assert.match(
+    tabsBar,
+    /commitHorizontalReorderPreview\(current\)/,
+    'pointerup should commit the previewed horizontal reorder',
+  )
+})
+
+test('plain sidebar reorders stay out of native tear-out preview setup', async () => {
+  const [
+    sidebarTabDragController,
+    sidebarTabPointerFlow,
+  ] = await Promise.all([
+    readFile(sidebarTabDragControllerPath, 'utf8'),
+    readFile(sidebarTabPointerFlowPath, 'utf8'),
+  ])
+
+  assert.doesNotMatch(
+    sidebarTabDragController,
+    /primeTabTearOutPreview/,
+    'sidebar pointerdown should not create hidden native tear-out windows for ordinary reorders',
+  )
+
+  const reorderingBranch = sidebarTabPointerFlow.match(
+    /if \(initialStage === 'reordering'\) \{[\s\S]*?\n {4}return\n {2}\}/,
+  )?.[0]
+  assert.ok(reorderingBranch, 'expected a dedicated initial reordering branch')
+  assert.doesNotMatch(
+    reorderingBranch,
+    /beginTabTearOutPreview/,
+    'the initial reordering branch should keep the drag ghost React-only',
+  )
+  assert.match(
+    reorderingBranch,
+    /prepare them lazily only if the pointer leaves the strip/,
+    'native tear-out preview should be deferred until the drag becomes a lift',
+  )
+  assert.doesNotMatch(
+    reorderingBranch,
+    /createSidebarDragPreviewSnapshot/,
+    'ordinary renderer reorders should not prepare native snapshot data',
+  )
+  assert.doesNotMatch(
+    sidebarTabPointerFlow,
+    /reorderTabBlock/,
+    'sidebar tab pointer flow should project tab order visually instead of committing tab order while dragging',
+  )
+  assert.match(
+    sidebarTabPointerFlow,
+    /const nextPendingGroupDrop = \{[\s\S]*?targetOrderIndex: dropTarget\.orderIndex/,
+    'sidebar pointermove should publish a pending reorder projection for drop-time commit',
+  )
+})
+
+test('sidebar group-header reorder previews during pointermove and commits once on release', async () => {
+  const sidebarGroupPointerFlow = await readFile(sidebarGroupPointerFlowPath, 'utf8')
+  const pointerMoveBody = sidebarGroupPointerFlow.match(
+    /export function handleSidebarGroupPointerMove\([\s\S]*?\n}\n\nexport function handleSidebarGroupPointerEnd/,
+  )?.[0]
+  assert.ok(pointerMoveBody, 'expected sidebar group pointermove handler')
+
+  assert.match(
+    pointerMoveBody,
+    /updateSidebarRuntimeBlockReorderPreview\(nextPreview\)/,
+    'group-header pointermove should update the runtime block projection first',
+  )
+  assert.doesNotMatch(
+    pointerMoveBody,
+    /reorderTabBlock\(draggedItem\.tabIds, targetIndex\)/,
+    'group-header pointermove should not commit real tab order',
+  )
+  assert.match(
+    sidebarGroupPointerFlow,
+    /reorderTabBlock\(draggedTabIds, targetIndex\)/,
+    'group-header pointerup should commit the previewed block reorder once',
+  )
+})
+
+test('bulk tab reorder does not move every native tab on each drag tick', async () => {
+  const [
+    contentviewRuntime,
+    tabManager,
+  ] = await Promise.all([
+    readFile(contentviewRuntimePath, 'utf8'),
+    readFile(tabManagerPath, 'utf8'),
+  ])
+
+  assert.doesNotMatch(
+    contentviewRuntime,
+    /nextOrder\.forEach\([\s\S]*?manager\.move/,
+    'block reorder should not call manager.move for every tab in the window',
+  )
+  assert.match(
+    contentviewRuntime,
+    /const reorderManagerToTabIds = React\.useCallback\(/,
+    'tab-id reorder paths should share one native reorder helper',
+  )
+  assert.match(
+    contentviewRuntime,
+    /manager\.reorder\(orderedHandles\)/,
+    'the shared reorder helper should hand the whole target order to TabManager',
+  )
+
+  const reorderMethod = tabManager.match(
+    /reorder\(orderedHandles: readonly WebContentsHandle\[\]\): void \{[\s\S]*?\n {2}\}\n\n {2}reorderLocal/,
+  )?.[0]
+  assert.ok(reorderMethod, 'expected TabManager.reorder to exist')
+  assert.match(
+    reorderMethod,
+    /current\.indexOf\(targetHandle, targetIndex \+ 1\)/,
+    'TabManager.reorder should move only out-of-place handles instead of replaying the full list',
+  )
+  assert.match(
+    reorderMethod,
+    /targetHandle\.moveToIndex\(targetIndex\)/,
+    'TabManager.reorder should still keep native tab order in sync',
+  )
+})

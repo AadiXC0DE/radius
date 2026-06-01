@@ -1,0 +1,191 @@
+import { BrowserWindow, ipcMain, type WebContents } from 'electron'
+
+import {
+  PROJECT_GIT_CHECKOUT_BRANCH_CHANNEL,
+  PROJECT_GIT_BRANCH_DIFF_CHANNEL,
+  PROJECT_GIT_BRANCH_DIFF_ENUMERATE_CHANNEL,
+  PROJECT_GIT_BRANCH_DIFF_PATH_SUMMARY_CHANNEL,
+  PROJECT_GIT_BRANCH_DIFF_FILE_CHANNEL,
+  PROJECT_GIT_BRANCH_DIFF_FILES_CHANNEL,
+  PROJECT_GIT_CHANGED_EVENT,
+  PROJECT_GIT_COMMIT_AND_CHECKOUT_BRANCH_CHANNEL,
+  PROJECT_GIT_CREATE_AND_CHECKOUT_BRANCH_CHANNEL,
+  PROJECT_GIT_OPEN_FILE_CHANNEL,
+  PROJECT_GIT_STATUS_CHANNEL,
+  PROJECT_GIT_UNWATCH_CHANGES_CHANNEL,
+  PROJECT_GIT_WATCH_CHANGES_CHANNEL,
+  type ProjectGitBranchDiffEnumerateRequest,
+  type ProjectGitBranchDiffEnumerateResponse,
+  type ProjectGitBranchDiffPathSummaryRequest,
+  type ProjectGitBranchDiffPathSummaryResponse,
+  type ProjectGitBranchDiffFileRequest,
+  type ProjectGitBranchDiffFileResponse,
+  type ProjectGitBranchDiffFilesRequest,
+  type ProjectGitBranchDiffFilesResponse,
+  type ProjectGitBranchDiffRequest,
+  type ProjectGitBranchDiffResponse,
+  type ProjectGitCheckoutBranchRequest,
+  type ProjectGitCommitAndCheckoutBranchRequest,
+  type ProjectGitOpenFileRequest,
+  type ProjectGitOpenFileResponse,
+  type ProjectGitStatusRequest,
+  type ProjectGitStatusResponse,
+  type ProjectGitUnwatchChangesRequest,
+  type ProjectGitUnwatchChangesResponse,
+  type ProjectGitWatchChangesRequest,
+  type ProjectGitWatchChangesResponse,
+} from '@shared/project-git/contracts'
+import {
+  checkoutProjectBranch,
+  commitAndCheckoutProjectBranch,
+  createAndCheckoutProjectBranch,
+  getProjectGitBranchDiff,
+  getProjectGitStatus,
+  openProjectGitFile,
+} from './project-git.ts'
+import { enumerateBranchDiff, readBranchDiffFile, readBranchDiffFiles, summarizeBranchDiffPaths } from './branch-diff.ts'
+import {
+  onProjectGitChanged,
+  unwatchProjectGitChanges,
+  watchProjectGitChanges,
+} from './project-git-change-service.ts'
+
+const watchIdsByWebContentsId = new Map<number, Set<string>>()
+let changeBroadcasterRegistered = false
+
+export function registerProjectGitHandlers(): void {
+  registerChangeBroadcaster()
+
+  ipcMain.handle(
+    PROJECT_GIT_STATUS_CHANNEL,
+    (_event, request: ProjectGitStatusRequest): Promise<ProjectGitStatusResponse> =>
+      getProjectGitStatus(request?.projectPath ?? ''),
+  )
+  ipcMain.handle(
+    PROJECT_GIT_BRANCH_DIFF_CHANNEL,
+    (_event, request: ProjectGitBranchDiffRequest): Promise<ProjectGitBranchDiffResponse> =>
+      getProjectGitBranchDiff(request?.projectPath ?? '', request?.baseBranch ?? null),
+  )
+  ipcMain.handle(
+    PROJECT_GIT_BRANCH_DIFF_ENUMERATE_CHANNEL,
+    (_event, request: ProjectGitBranchDiffEnumerateRequest): Promise<ProjectGitBranchDiffEnumerateResponse> =>
+      enumerateBranchDiff(request?.projectPath ?? '', request?.baseBranch ?? null, request?.mode ?? 'branch'),
+  )
+  ipcMain.handle(
+    PROJECT_GIT_BRANCH_DIFF_PATH_SUMMARY_CHANNEL,
+    (_event, request: ProjectGitBranchDiffPathSummaryRequest): Promise<ProjectGitBranchDiffPathSummaryResponse> =>
+      summarizeBranchDiffPaths(
+        request?.projectPath ?? '',
+        Array.isArray(request?.paths) ? request.paths : [],
+        request?.baseBranch ?? null,
+        request?.mode ?? 'branch',
+      ),
+  )
+  ipcMain.handle(
+    PROJECT_GIT_BRANCH_DIFF_FILE_CHANNEL,
+    (_event, request: ProjectGitBranchDiffFileRequest): Promise<ProjectGitBranchDiffFileResponse> =>
+      readBranchDiffFile(
+        request?.projectPath ?? '',
+        request?.path ?? '',
+        request?.baseBlobOid ?? null,
+        request?.mode ?? 'branch',
+        request?.currentBlobOid ?? null,
+      ),
+  )
+  ipcMain.handle(
+    PROJECT_GIT_BRANCH_DIFF_FILES_CHANNEL,
+    (_event, request: ProjectGitBranchDiffFilesRequest): Promise<ProjectGitBranchDiffFilesResponse> =>
+      readBranchDiffFiles(
+        request?.projectPath ?? '',
+        Array.isArray(request?.files) ? request.files : [],
+      ),
+  )
+  ipcMain.handle(
+    PROJECT_GIT_OPEN_FILE_CHANNEL,
+    (_event, request: ProjectGitOpenFileRequest): Promise<ProjectGitOpenFileResponse> =>
+      openProjectGitFile(request?.projectPath ?? '', request?.filePath ?? '', request?.app),
+  )
+  ipcMain.handle(
+    PROJECT_GIT_WATCH_CHANGES_CHANNEL,
+    async (event, request: ProjectGitWatchChangesRequest): Promise<ProjectGitWatchChangesResponse> => {
+      const response = await watchProjectGitChanges(request?.projectPath ?? '')
+      if (response.success) {
+        registerWebContentsWatch(event.sender, response.watchId)
+      }
+      return response
+    },
+  )
+  ipcMain.handle(
+    PROJECT_GIT_UNWATCH_CHANGES_CHANNEL,
+    async (_event, request: ProjectGitUnwatchChangesRequest): Promise<ProjectGitUnwatchChangesResponse> => {
+      const watchId = request?.watchId ?? ''
+      unregisterWebContentsWatch(watchId)
+      return unwatchProjectGitChanges(watchId)
+    },
+  )
+  ipcMain.handle(
+    PROJECT_GIT_CHECKOUT_BRANCH_CHANNEL,
+    (_event, request: ProjectGitCheckoutBranchRequest): Promise<ProjectGitStatusResponse> =>
+      checkoutProjectBranch(request?.projectPath ?? '', request?.branchName ?? '', {
+        stashUncommitted: request?.stashUncommitted === true,
+      }),
+  )
+  ipcMain.handle(
+    PROJECT_GIT_CREATE_AND_CHECKOUT_BRANCH_CHANNEL,
+    (_event, request: ProjectGitCheckoutBranchRequest): Promise<ProjectGitStatusResponse> =>
+      createAndCheckoutProjectBranch(request?.projectPath ?? '', request?.branchName ?? ''),
+  )
+  ipcMain.handle(
+    PROJECT_GIT_COMMIT_AND_CHECKOUT_BRANCH_CHANNEL,
+    (_event, request: ProjectGitCommitAndCheckoutBranchRequest): Promise<ProjectGitStatusResponse> =>
+      commitAndCheckoutProjectBranch(
+        request?.projectPath ?? '',
+        request?.branchName ?? '',
+        request?.message ?? '',
+        request?.paths ?? [],
+        { includeUnstaged: request?.includeUnstaged !== false },
+      ),
+  )
+}
+
+function registerChangeBroadcaster(): void {
+  if (changeBroadcasterRegistered) return
+  changeBroadcasterRegistered = true
+  onProjectGitChanged((payload) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (window.isDestroyed() || window.webContents.isDestroyed()) continue
+      window.webContents.send(PROJECT_GIT_CHANGED_EVENT, payload)
+    }
+  })
+}
+
+function registerWebContentsWatch(webContents: WebContents, watchId: string): void {
+  let watchIds = watchIdsByWebContentsId.get(webContents.id)
+  if (!watchIds) {
+    watchIds = new Set()
+    watchIdsByWebContentsId.set(webContents.id, watchIds)
+    webContents.once('destroyed', () => {
+      cleanupWebContentsWatches(webContents.id)
+    })
+  }
+  watchIds.add(watchId)
+}
+
+function unregisterWebContentsWatch(watchId: string): void {
+  for (const [webContentsId, watchIds] of watchIdsByWebContentsId) {
+    if (!watchIds.delete(watchId)) continue
+    if (watchIds.size === 0) {
+      watchIdsByWebContentsId.delete(webContentsId)
+    }
+    return
+  }
+}
+
+function cleanupWebContentsWatches(webContentsId: number): void {
+  const watchIds = watchIdsByWebContentsId.get(webContentsId)
+  if (!watchIds) return
+  watchIdsByWebContentsId.delete(webContentsId)
+  for (const watchId of watchIds) {
+    void unwatchProjectGitChanges(watchId)
+  }
+}

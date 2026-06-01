@@ -1,0 +1,306 @@
+import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import test from 'node:test'
+
+import { isNewtabUrl } from '../../src/shared/internal-pages/urls.ts'
+
+const repoRoot = resolve(import.meta.dirname, '../..')
+const rendererRoot = resolve(repoRoot, 'src/renderer')
+
+function readBrowserShellSource(path: string): string {
+  return readFileSync(resolve(repoRoot, path), 'utf8')
+}
+
+function readRendererSources(dir = rendererRoot): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) return readRendererSources(path)
+    if (!entry.isFile() || !/\.[cm]?[tj]sx?$/.test(entry.name)) return []
+    return readFileSync(path, 'utf8')
+  })
+}
+
+test('chrome Chat button opens the docked panel instead of a split chat tab', () => {
+  const sessionSource = readBrowserShellSource('src/renderer/features/shell/hooks/use-browser-shell-frame-session.ts')
+  const topBarSource = readBrowserShellSource('src/renderer/features/shell/components/browser-top-bar.tsx')
+  const rendererSources = readRendererSources()
+
+  assert.match(sessionSource, /openChatPanelForActiveTab/)
+  assert.match(sessionSource, /useChatPanel/)
+  assert.match(sessionSource, /chatButtonAvailable: !chatPanelOpen && !chatButtonOpening/)
+  assert.doesNotMatch(rendererSources.join('\n'), /openChatForActiveTabSplit/)
+  assert.doesNotMatch(topBarSource, /Open chat split/)
+})
+
+test('chrome Chat button only renders for eligible web content', () => {
+  const splitCellSource = readBrowserShellSource('src/renderer/features/shell/components/browser-split-cell.tsx')
+  const sessionSource = readBrowserShellSource('src/renderer/features/shell/hooks/use-browser-shell-frame-session.ts')
+  const topBarSource = readBrowserShellSource('src/renderer/features/shell/components/browser-top-bar.tsx')
+  const panelSource = readBrowserShellSource('src/renderer/features/chat/components/chat-side-panel.tsx')
+
+  assert.match(splitCellSource, /import \{ isNewtabUrl, NEWTAB_URL \} from '@shared\/internal-pages\/urls'/)
+  assert.match(splitCellSource, /const chatId = parseChatPageUrl\(cellUrl\)/)
+  assert.match(splitCellSource, /const isLastVisible = leaf\.id === frame\.lastVisibleCellId/)
+  assert.match(splitCellSource, /frame\.chatButtonAvailable/)
+  assert.match(splitCellSource, /!chatId/)
+  assert.match(splitCellSource, /!isNewtab/)
+  assert.match(splitCellSource, /onToggle: chatButtonEligible \? handleChatButtonToggle : undefined/)
+  assert.match(splitCellSource, /frame\.toggleChatPanel\(\)/)
+  assert.match(sessionSource, /startChatButtonOpening\(\)/)
+  assert.match(sessionSource, /reserveChatButtonSlot: !chatPanelOpen && chatButtonOpening/)
+  assert.match(topBarSource, /reserveChatButtonSlot/)
+  assert.match(topBarSource, /w-\[68px\]/)
+  assert.match(
+    topBarSource,
+    /onToggleChatPanel \? \([\s\S]*<Tooltip title="Open chat">[\s\S]*\) : reserveChatButtonSlot \? \([\s\S]*w-\[68px\]/,
+  )
+  assert.doesNotMatch(splitCellSource, /onToggleChatPanel=\{leaf\.id === lastVisibleCellId \? onToggleChatPanel : undefined\}/)
+  assert.doesNotMatch(topBarSource, /aria-pressed=\{chatPanelOpen\}/)
+  assert.doesNotMatch(topBarSource, /Close chat/)
+  assert.match(panelSource, /title="Close chat"/)
+  assert.match(panelSource, /onClick=\{close\}/)
+})
+
+test('fullscreen chat terminal button lives in chrome beside the address bar', () => {
+  const topBarSource = readBrowserShellSource('src/renderer/features/shell/components/browser-top-bar.tsx')
+  const cellTopBarSource = readBrowserShellSource('src/renderer/features/shell/components/browser-cell-top-bar.tsx')
+  const chatSurfaceSource = readBrowserShellSource('src/renderer/features/chat/components/chat-surface.tsx')
+  const chatProjectDocksSource = readBrowserShellSource('src/renderer/features/chat/hooks/use-chat-project-docks.ts')
+  const shortcutProviderSource = readBrowserShellSource('src/renderer/lib/shortcuts/browser-shortcuts-provider.tsx')
+
+  assert.match(shortcutProviderSource, /export function useRunBrowserShortcut/)
+  assert.match(topBarSource, /onToggleTerminal\?: \(\) => void/)
+  assert.match(cellTopBarSource, /showTerminalToggleButton=\{chatAddressBarDisplay !== null\}/)
+  assert.match(cellTopBarSource, /terminalToggleDisabled=\{!chatAddressBarDisplay\?\.projectPath\}/)
+  assert.match(cellTopBarSource, /const terminalProjectPath = chatAddressBarDisplay\?\.projectPath \?\? null/)
+  assert.match(cellTopBarSource, /browser-shell:project-terminal-toggle/)
+  assert.match(cellTopBarSource, /browserTabId: tab\.tabId/)
+  assert.match(
+    topBarSource,
+    /<AddressBar[\s\S]*\/>\s*<\/div>\s*<ExtensionActionToolbar[\s\S]*\/>\s*\{showTerminalToggleButton \? \([\s\S]*onClick=\{onToggleTerminal\}[\s\S]*aria-label=\{terminalToggleDisabled \? 'Attach a project to open terminal' : 'Toggle terminal'\}[\s\S]*<SquareTerminal className="size-\[17px\]" \/>/,
+  )
+  assert.doesNotMatch(topBarSource, /runBrowserShortcut\('terminal\.toggle'\)/)
+  assert.match(chatSurfaceSource, /useChatProjectDocks/)
+  assert.match(chatProjectDocksSource, /browser-shell:project-terminal-toggle/)
+  assert.match(chatProjectDocksSource, /detail\?\.browserTabId !== activeBrowserTabId/)
+  assert.doesNotMatch(
+    chatSurfaceSource,
+    /terminalFeature|\bSquareTerminal\b|Attach a project to open terminal/,
+  )
+})
+
+test('project diff button lives in the Sol browser top bar', () => {
+  const topBarSource = readBrowserShellSource('src/renderer/features/shell/components/browser-top-bar.tsx')
+  const cellTopBarSource = readBrowserShellSource('src/renderer/features/shell/components/browser-cell-top-bar.tsx')
+  const frameContextSource = readBrowserShellSource('src/renderer/features/shell/contexts/browser-shell-frame-context.tsx')
+  const panelSource = readBrowserShellSource('src/renderer/features/project-git/components/project-git-diff-panel.tsx')
+  const chatSurfaceSource = readBrowserShellSource('src/renderer/features/chat/components/chat-surface.tsx')
+  const chatProjectDocksSource = readBrowserShellSource('src/renderer/features/chat/hooks/use-chat-project-docks.ts')
+  const drawerSource = readBrowserShellSource('src/renderer/features/chat/components/project-git-diff-drawer.tsx')
+  const appSource = readBrowserShellSource('src/renderer/app/App.tsx')
+
+  assert.doesNotMatch(topBarSource, /import \{[\s\S]*Diff[\s\S]*\} from 'lucide-react'/)
+  assert.match(topBarSource, /function DiffViewerIcon/)
+  assert.match(topBarSource, /viewBox="0 0 24 24"/)
+  assert.match(topBarSource, /stroke="currentColor"/)
+  assert.match(topBarSource, /M6 22a2 2 0 0 1-2-2V4/)
+  assert.match(topBarSource, /aria-label="Open diff viewer"/)
+  assert.match(topBarSource, /<DiffViewerIcon className="size-\[17px\]" \/>/)
+  assert.match(cellTopBarSource, /browser-shell:project-git-diff-toggle/)
+  assert.match(cellTopBarSource, /browserTabId: tab\.tabId/)
+  assert.match(cellTopBarSource, /const diffProjectPath = chatAddressBarDisplay\?\.projectPath \?\? null/)
+  assert.doesNotMatch(cellTopBarSource, /project-git-diff-close/)
+  assert.doesNotMatch(cellTopBarSource, /frame\.diffPanelOpen/)
+  assert.doesNotMatch(frameContextSource, /diffPanelOpen: boolean/)
+  assert.match(panelSource, /aria-label="Close diff viewer"/)
+  assert.match(panelSource, /<X className="size-4" \/>/)
+  assert.doesNotMatch(cellTopBarSource, /tabProjectExtras\?\.projectPath/)
+  assert.match(chatSurfaceSource, /ProjectGitDiffDrawer/)
+  assert.match(chatSurfaceSource, /useChatProjectDocks/)
+  assert.match(chatProjectDocksSource, /browser-shell:project-git-diff-toggle/)
+  assert.match(chatProjectDocksSource, /detail\?\.browserTabId !== activeBrowserTabId/)
+  assert.match(chatSurfaceSource, /rightDockOpen:\s*diffDrawer\.open && Boolean\(diffDrawer\.projectPath\)/)
+  assert.match(chatProjectDocksSource, /const \[diffDrawerWidthPx, setDiffDrawerWidthPx\] = React\.useState\(DEFAULT_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX\)/)
+  assert.match(chatSurfaceSource, /rightDockWidth:\s*diffDrawerWidthPx/)
+  assert.match(chatSurfaceSource, /onRightDockWidthChange:\s*setDiffDrawerWidthPx/)
+  assert.match(chatSurfaceSource, /rightDock:\s*\([\s\S]*<ProjectGitDiffDrawer/)
+  assert.match(drawerSource, /ProjectGitDiffPanel/)
+  assert.match(drawerSource, /className="flex h-full w-full/)
+  assert.doesNotMatch(appSource, /ProjectGitDiffPanel/)
+  assert.doesNotMatch(appSource, /diffPanelOpen=\{diffPanel\.open\}/)
+  assert.doesNotMatch(appSource, /chromeHidden/)
+  assert.doesNotMatch(appSource, /const diffPanelVisible = diffPanel\.open && diffPanel\.readyToShow/)
+  assert.doesNotMatch(appSource, /onInitialContentReady/)
+})
+
+test('chat URL cells promote route ids into the active conversation surface', () => {
+  const splitSurfaceSource = readBrowserShellSource('src/renderer/features/shell/components/chat-split-surface.tsx')
+  const chatHostSource = readBrowserShellSource('src/renderer/features/chat/host/browser-shell-chat-host.tsx')
+
+  assert.match(splitSurfaceSource, /getConversationHistoryForScope/)
+  assert.match(splitSurfaceSource, /getConversationsForScope/)
+  assert.match(splitSurfaceSource, /openConversationFromHistory\(resolvedScopeId,\s*browserTabId,\s*chatId\)/)
+  assert.match(splitSurfaceSource, /setActiveConversation\(browserTabId,\s*chatId\)/)
+  assert.match(splitSurfaceSource, /Chat not found/)
+  assert.doesNotMatch(splitSurfaceSource, /createConversationWithId\(request\)/)
+  assert.match(chatHostSource, /browserShellTabExtrasStore\.updateExtras\([\s\S]*activeConversationId/)
+})
+
+test('newtab URL helper treats stateful newtab URLs as ineligible for chrome chat', () => {
+  assert.equal(isNewtabUrl('browser-shell://chat/'), true)
+  assert.equal(isNewtabUrl('browser-shell://chat/?projectAttached=1#ready'), true)
+  assert.equal(isNewtabUrl('browser-shell://newtab/'), true)
+  assert.equal(isNewtabUrl('browser-shell://newtab'), true)
+  assert.equal(isNewtabUrl('browser-shell://newtab/?projectAttached=1#ready'), true)
+  assert.equal(isNewtabUrl('browser-shell://newtab/start-chat?prompt=hello'), false)
+  assert.equal(isNewtabUrl('browser-shell://chat/?id=abc'), false)
+  assert.equal(isNewtabUrl('https://example.com'), false)
+})
+
+test('docked chat panel is positioned in the visible right pane', () => {
+  const stylesSource = readBrowserShellSource('src/renderer/shared/styles/browser-shell.css')
+
+  assert.match(stylesSource, /\.two-pane-right\s*\{[^}]*position:\s*absolute;/s)
+})
+
+test('tab switches restore saved chat panel state without replaying open animation', () => {
+  const appSource = readBrowserShellSource('src/renderer/app/App.tsx')
+  const layoutSource = readBrowserShellSource('src/renderer/features/shell/components/two-pane-layout.tsx')
+
+  assert.match(appSource, /openStateKey=\{chatPanel\.activeBrowserTabId\}/)
+  assert.doesNotMatch(appSource, /diffPanel/)
+  assert.match(layoutSource, /openStateKey\?: React\.Key \| null/)
+  assert.match(layoutSource, /const previousOpenStateKeyRef = React\.useRef<React\.Key \| null>\(openStateKey\)/)
+  assert.match(layoutSource, /const openStateKeyChanged = openStateKey !== previousOpenStateKeyRef\.current/)
+  assert.match(
+    layoutSource,
+    /if \(openStateKeyChanged\) \{[\s\S]*const restoredState = open \? 'open' : 'closed'[\s\S]*setAnimStateSynced\(restoredState\)[\s\S]*return[\s\S]*\}/,
+  )
+})
+
+test('docked chat rollback removes snapshot and crossfade machinery', () => {
+  const splitCellSource = readBrowserShellSource('src/renderer/features/shell/components/browser-split-cell.tsx')
+  const sessionSource = readBrowserShellSource('src/renderer/features/shell/hooks/use-browser-shell-frame-session.ts')
+  const frameShellSource = readBrowserShellSource('src/renderer/features/shell/components/browser-shell-frame-shell.tsx')
+  const contentViewportSource = readBrowserShellSource('src/renderer/features/contentview/components/content-viewport.tsx')
+  const layoutSource = readBrowserShellSource('src/renderer/features/shell/components/two-pane-layout.tsx')
+  const surfaceSource = readBrowserShellSource('src/renderer/features/shell/lib/browser-shell-frame-surface.ts')
+  const mainSource = readBrowserShellSource('src/main/index.ts')
+  const preloadSource = readBrowserShellSource('src/preload/lib/browser-shell.ts')
+  const globalSource = readBrowserShellSource('src/renderer/global.d.ts')
+  const stylesSource = readBrowserShellSource('src/renderer/shared/styles/browser-shell.css')
+
+  for (const source of [
+    splitCellSource,
+    sessionSource,
+    frameShellSource,
+    contentViewportSource,
+    layoutSource,
+    surfaceSource,
+    mainSource,
+    preloadSource,
+    globalSource,
+    stylesSource,
+  ]) {
+    assert.doesNotMatch(source, /useChatPanelOpeningSnapshot/)
+    assert.doesNotMatch(source, /ContentResizeSnapshot/)
+    assert.doesNotMatch(source, /ChatTransition/)
+    assert.doesNotMatch(source, /chat-transition/)
+    assert.doesNotMatch(source, /content-resize-snapshot/)
+    assert.doesNotMatch(source, /captureWindowRegion/)
+    assert.doesNotMatch(source, /WindowRegionCapture/)
+    assert.doesNotMatch(source, /data-content-resize-snapshot/)
+  }
+
+  assert.doesNotMatch(sessionSource, /snapshotApi/)
+  assert.doesNotMatch(splitCellSource, /buildChatPanelSnapshotSource/)
+  assert.doesNotMatch(splitCellSource, /data-browser-pane-snapshot-root/)
+  assert.doesNotMatch(frameShellSource, /data-resize-snapshot/)
+  assert.doesNotMatch(contentViewportSource, /useBodyChatPanelOpen/)
+  assert.doesNotMatch(contentViewportSource, /data-chat-fullscreen-hidden/)
+  assert.doesNotMatch(contentViewportSource, /clipPath/)
+  assert.match(layoutSource, /const showVisualInset = !isFullscreen && \(animState === 'open' \|\| animState === 'opening'\)/)
+  assert.doesNotMatch(layoutSource, /data-right-space-reserved/)
+  assert.doesNotMatch(layoutSource, /setAnimStateSynced\('settling'\)/)
+  assert.doesNotMatch(preloadSource, /captureWebContents/)
+  assert.doesNotMatch(globalSource, /captureWebContents/)
+})
+
+test('docked chat panel inherits desktop side-pane inset spacing', () => {
+  const stylesSource = readBrowserShellSource('src/renderer/shared/styles/browser-shell.css')
+
+  assert.match(stylesSource, /\.two-pane-container\s*\{[^}]*border-radius:\s*8px;/s)
+  assert.match(stylesSource, /\.two-pane-left-inset\s*\{[^}]*--browser-pane-corner-radius:\s*4px;/s)
+  assert.match(stylesSource, /\.two-pane-left-inset\s*\{[^}]*border-radius:\s*4px;/s)
+  assert.match(stylesSource, /\.two-pane-left-inset\s*>\s*div\s*\{[^}]*border-radius:\s*4px;/s)
+  assert.match(stylesSource, /\.two-pane-right\s*\{[^}]*padding:\s*var\(--two-pane-gap\);/s)
+  assert.match(stylesSource, /\.two-pane-right\s*\{[^}]*padding-left:\s*0;/s)
+  assert.match(stylesSource, /\.two-pane-right\s*\{[^}]*padding-right:\s*2px;/s)
+  assert.match(stylesSource, /\.two-pane-right\s*>\s*div\s*\{[^}]*border-radius:\s*8px;/s)
+})
+
+test('docked chat panel header controls match desktop side-chat top row', () => {
+  const panelSource = readBrowserShellSource('src/renderer/features/chat/components/chat-side-panel.tsx')
+  const actionButtonSource = readBrowserShellSource('src/renderer/features/chat/components/header-action-button.tsx')
+
+  assert.match(panelSource, /expandToFullscreen/)
+  assert.match(panelSource, /onClick=\{expandToFullscreen\}/)
+  assert.doesNotMatch(panelSource, /openChatInNewTab/)
+  assert.doesNotMatch(panelSource, /openFullscreenChatTab/)
+  assert.match(panelSource, /className="w-full shrink-0 border-b transition-all duration-200 ease-in-out"/)
+  assert.match(panelSource, /borderColor:\s*'var\(--pane-bg-solid,\s*var\(--window-c-bg-base,\s*#fff\)\)'/)
+  assert.match(panelSource, /className="flex h-\[37px\] items-center gap-1 pl-2 pr-1"/)
+  assert.doesNotMatch(panelSource, /className="flex h-\[38px\] items-center gap-1 pl-2 pr-1 border-b"/)
+  assert.match(actionButtonSource, /className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md/)
+  assert.doesNotMatch(actionButtonSource, /h-9 w-9/)
+  assert.doesNotMatch(actionButtonSource, /rounded-\[9px\]/)
+})
+
+test('browser-shell empty chat uses the shared desktop empty state', () => {
+  const chatSurfaceSource = readBrowserShellSource('src/renderer/features/chat/components/chat-surface.tsx')
+  const rendererSources = readRendererSources()
+
+  assert.doesNotMatch(
+    chatSurfaceSource,
+    /Ask the Inspector agent a question\. Conversations are saved locally to\s+this profile\./,
+  )
+  assert.doesNotMatch(chatSurfaceSource, /renderEmptyState=\{/)
+  assert.doesNotMatch(chatSurfaceSource, /CapabilityPillsEmptyState/)
+  assert.doesNotMatch(rendererSources.join('\n'), /function CapabilityPillsEmptyState/)
+  assert.doesNotMatch(rendererSources.join('\n'), /Reference code/)
+})
+
+test('browser-shell transcript uses shared desktop-parity agent rendering', () => {
+  const rendererSource = readBrowserShellSource('src/renderer/features/chat/components/agent-item-renderer.tsx')
+
+  assert.match(rendererSource, /SharedAgentItemRenderer/)
+  assert.doesNotMatch(rendererSource, /const markdownComponents\s*=/)
+  assert.doesNotMatch(rendererSource, /function ToolItemView/)
+})
+
+test('browser-shell sticky user-message scrim follows the shared chat theme', () => {
+  const stylesSource = readBrowserShellSource('src/renderer/shared/styles/browser-shell.css')
+
+  assert.match(
+    stylesSource,
+    /--chat-canvas-scrim:\s*color-mix\(in srgb,\s*var\(--pane-bg-solid\)\s*88%,\s*transparent\);/,
+  )
+  assert.match(
+    stylesSource,
+    /--chat-canvas-scrim:\s*color-mix\(in srgb,\s*var\(--pane-bg-solid\)\s*84%,\s*transparent\);/,
+  )
+  assert.doesNotMatch(stylesSource, /--chat-canvas-scrim:\s*rgba\(252,\s*252,\s*251,\s*0\.9\);/)
+  assert.doesNotMatch(stylesSource, /--chat-canvas-scrim:\s*rgba\(15,\s*15,\s*15,\s*0\.86\);/)
+})
+
+test('fullscreen chat hides the floating generating tab above follow-up input', () => {
+  const layoutSource = readBrowserShellSource('src/renderer/features/chat/components/chat-surface-layout.tsx')
+  const stylesSource = readBrowserShellSource('src/renderer/shared/styles/browser-shell.css')
+
+  assert.match(layoutSource, /data-browser-shell-chat-presentation=\{presentation\}/)
+  assert.match(
+    stylesSource,
+    /\[data-browser-shell-chat-presentation='fullscreen'\]\s+\.generating-indicator\s*\{[^}]*display:\s*none;/s,
+  )
+})

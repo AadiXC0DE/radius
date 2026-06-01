@@ -1,0 +1,351 @@
+import { describe, expect, it } from 'vitest'
+import {
+  agentEventToCanonicalSolEvents,
+  createCanonicalSolAgentEvent,
+  isCanonicalSolAgentEvent,
+  projectCanonicalSolEventsToAgentEvents,
+  SolAgentEventReducer,
+  solAgentEventObserverRegistry,
+  type CanonicalSolAgentEvent,
+} from '../index'
+import type { InterleavedExploreItem } from '../agent/output-types'
+
+function event(
+  seq: number,
+  kind: CanonicalSolAgentEvent['kind'],
+  payload: Record<string, unknown> = {},
+  createdAt = seq,
+): CanonicalSolAgentEvent {
+  return createCanonicalSolAgentEvent({
+    conversationId: 'conversation-1',
+    turnId: 'turn-1',
+    seq,
+    kind,
+    source: 'pi',
+    runId: 'run-1',
+    payload,
+    createdAt,
+  })
+}
+
+describe('canonical Sol agent events', () => {
+  it('validates required million-user-grade stream fields', () => {
+    const value = event(1, 'turn.started')
+    expect(isCanonicalSolAgentEvent(value)).toBe(true)
+    expect(value).toMatchObject({
+      protocol: 'sol.agent.event',
+      eventId: 'turn-1:1',
+      conversationId: 'conversation-1',
+      turnId: 'turn-1',
+      seq: 1,
+      kind: 'turn.started',
+      source: 'pi',
+    })
+    expect(isCanonicalSolAgentEvent({ ...value, seq: Number.NaN })).toBe(false)
+  })
+
+  it('projects canonical events through the compatibility layer', () => {
+    const projected = projectCanonicalSolEventsToAgentEvents([
+      event(1, 'reasoning.started'),
+      event(2, 'reasoning.delta', { text: 'Inspecting.' }),
+      event(3, 'message.delta', { itemId: 'assistant-1', text: 'Done' }),
+      event(4, 'turn.completed', { exitCode: 0 }),
+    ])
+
+    expect(projected.map((item) => item.type)).toEqual(['thinking', 'thinking', 'assistant', 'result'])
+    expect(projected.every((item) => item.__adapter === 'pi')).toBe(true)
+  })
+
+  it('preserves transcript status display metadata on system notices', () => {
+    const [projected] = projectCanonicalSolEventsToAgentEvents([
+      event(1, 'system.notice', {
+        level: 'info',
+        message: 'Steered conversation',
+        display: 'status',
+      }),
+    ])
+
+    expect(projected).toMatchObject({
+      type: 'system',
+      level: 'info',
+      message: 'Steered conversation',
+      display: 'status',
+    })
+
+    const reducer = new SolAgentEventReducer()
+    const state = reducer.apply([
+      event(1, 'system.notice', {
+        level: 'info',
+        message: 'Steered conversation',
+        display: 'status',
+      }),
+    ])
+
+    expect(state.agentRuns[0]?.items[0]).toMatchObject({
+      kind: 'system',
+      message: 'Steered conversation',
+      display: 'status',
+    })
+  })
+
+  it('splits active assistant text around steering status events in canonical runs', () => {
+    const reducer = new SolAgentEventReducer()
+    const state = reducer.apply([
+      event(1, 'turn.started'),
+      event(2, 'message.delta', { itemId: 'assistant-1', text: 'Before steer.' }),
+      event(3, 'system.notice', {
+        level: 'info',
+        message: 'Steered conversation',
+        display: 'status',
+      }),
+      event(4, 'message.delta', { itemId: 'assistant-1', text: ' After steer.' }),
+      event(5, 'message.completed', { itemId: 'assistant-1', text: 'Before steer. After steer.' }),
+    ], { isStreaming: true })
+
+    expect(state.agentRuns[0]?.items.map((item) => item.kind)).toEqual(['assistant', 'system', 'assistant'])
+    expect(state.agentRuns[0]?.items[0]).toMatchObject({ kind: 'assistant', text: 'Before steer.', isFinal: true })
+    expect(state.agentRuns[0]?.items[1]).toMatchObject({ kind: 'system', message: 'Steered conversation' })
+    expect(state.agentRuns[0]?.items[2]).toMatchObject({ kind: 'assistant', text: ' After steer.', isFinal: true })
+  })
+
+  it('splits canonical Pi work batches around steering status events', () => {
+    const reducer = new SolAgentEventReducer()
+    const state = reducer.apply([
+      event(1, 'turn.started'),
+      event(2, 'reasoning.started'),
+      event(3, 'reasoning.delta', { text: 'Before steer.' }),
+      event(4, 'system.notice', {
+        level: 'info',
+        message: 'Steered conversation',
+        display: 'status',
+      }),
+      event(5, 'reasoning.delta', { text: 'After steer.' }),
+    ], { isStreaming: true })
+
+    const visible = state.agentRuns[0]?.items.filter((item) => item.kind === 'interleaved-explore' || item.kind === 'system') ?? []
+
+    expect(visible.map((item) => item.kind)).toEqual(['interleaved-explore', 'system', 'interleaved-explore'])
+    expect(visible[0]).toMatchObject({ kind: 'interleaved-explore', isActive: false })
+    expect(visible[1]).toMatchObject({ kind: 'system', message: 'Steered conversation', display: 'status' })
+    expect((visible[0] as InterleavedExploreItem).items[0]).toMatchObject({ text: 'Before steer.' })
+    expect((visible[2] as InterleavedExploreItem).items[0]).toMatchObject({ text: 'After steer.' })
+  })
+
+  it('hydrates steered Pi work without stretching the pre-steer duration across idle gaps', () => {
+    const reducer = new SolAgentEventReducer()
+    const workStartedAt = 1_000
+    const lastPreSteerWorkAt = 9_000
+    const steerAt = 72_420_000
+    const postSteerWorkAt = steerAt + 1_000
+    const turnCompletedAt = steerAt + 31_000
+
+    const state = reducer.apply([
+      event(1, 'turn.started', {}, workStartedAt),
+      event(2, 'reasoning.started', {}, workStartedAt),
+      event(3, 'reasoning.delta', { text: 'Before steer.' }, lastPreSteerWorkAt),
+      event(4, 'system.notice', {
+        level: 'info',
+        message: 'Steered conversation',
+        display: 'status',
+      }, steerAt),
+      event(5, 'reasoning.delta', { text: 'After steer.' }, postSteerWorkAt),
+      event(6, 'turn.completed', { exitCode: 0 }, turnCompletedAt),
+    ], { isStreaming: false })
+
+    const workItems = state.agentRuns[0]?.items.filter((item) => item.kind === 'interleaved-explore') as InterleavedExploreItem[]
+
+    expect(workItems).toHaveLength(2)
+    expect(workItems[0].startedAtMs).toBe(workStartedAt)
+    expect(workItems[0].completedAtMs).toBe(lastPreSteerWorkAt)
+    expect((workItems[0].completedAtMs ?? 0) - (workItems[0].startedAtMs ?? 0)).toBe(8_000)
+    expect(workItems[1].startedAtMs).toBe(postSteerWorkAt)
+    expect(workItems[1].completedAtMs).toBe(turnCompletedAt)
+  })
+
+  it('migrates legacy AgentEvents to canonical events with monotonic seq', () => {
+    let seq = 0
+    const canonical = agentEventToCanonicalSolEvents({
+      type: 'tool_call',
+      subtype: 'streaming',
+      runId: 'run-1',
+      callId: 'tool-1',
+      toolName: 'bash',
+      toolLabel: 'Running command',
+      streamingOutput: 'stdout',
+      tool: { kind: 'terminal', protocol: 'bash', isExploreLike: false },
+      __adapter: 'pi',
+    }, {
+      conversationId: 'conversation-1',
+      turnId: 'turn-1',
+      nextSeq: () => ++seq,
+    })
+
+    expect(canonical).toHaveLength(1)
+    expect(canonical[0]).toMatchObject({
+      seq: 1,
+      kind: 'tool.output.delta',
+      parentId: 'tool-1',
+      payload: {
+        toolId: 'tool-1',
+        text: 'stdout',
+      },
+    })
+  })
+
+  it('reduces out-of-order and duplicate events deterministically', () => {
+    const reducer = new SolAgentEventReducer()
+    const state = reducer.apply([
+      event(3, 'message.delta', { itemId: 'assistant-1', text: ' there' }),
+      event(1, 'turn.started'),
+      event(2, 'message.delta', { itemId: 'assistant-1', text: 'Hi' }),
+      event(2, 'message.delta', { itemId: 'assistant-1', text: 'Hi' }),
+      event(4, 'turn.completed', { exitCode: 0 }),
+    ])
+
+    expect(state.lastSeq).toBe(4)
+    expect(state.events.map((item) => item.seq)).toEqual([1, 2, 3, 4])
+    expect(state.assistantText).toBe('Hi there')
+    expect(state.agentEvents.map((item) => item.type)).toEqual(['assistant', 'assistant', 'result'])
+    expect(state.agentRuns).toHaveLength(1)
+    expect(state.terminalStatus).toBe('completed')
+  })
+
+  it('uses completed message text as the canonical assistant segment without duplicating deltas', () => {
+    const reducer = new SolAgentEventReducer()
+    const state = reducer.apply([
+      event(1, 'turn.started'),
+      event(2, 'message.delta', { itemId: 'assistant-1', text: 'Hel' }),
+      event(3, 'message.delta', { itemId: 'assistant-1', text: 'lo' }),
+      event(4, 'message.completed', { itemId: 'assistant-1', text: 'Hello' }),
+    ])
+
+    expect(state.assistantText).toBe('Hello')
+  })
+
+  it('reports running status for the latest turn even when an earlier turn is completed', () => {
+    const reducer = new SolAgentEventReducer()
+    const state = reducer.apply([
+      event(1, 'turn.started'),
+      event(2, 'turn.completed', { exitCode: 0 }),
+      {
+        ...event(1, 'turn.started'),
+        turnId: 'turn-2',
+        eventId: 'turn-2:1',
+        createdAt: 3,
+      },
+    ])
+
+    expect(state.turnId).toBe('turn-2')
+    expect(state.lastSeq).toBe(1)
+    expect(state.terminalStatus).toBe('running')
+  })
+
+  it('derives first-class reducer state for tools, permissions, context, and files', () => {
+    const reducer = new SolAgentEventReducer()
+    const state = reducer.apply([
+      event(1, 'turn.started'),
+      event(2, 'tool.started', {
+        toolId: 'tool-1',
+        toolName: 'bash',
+        label: 'Running command',
+        args: { command: 'npm test' },
+      }),
+      event(3, 'tool.output.delta', {
+        toolId: 'tool-1',
+        toolName: 'bash',
+        text: 'ok',
+      }),
+      event(4, 'permission.requested', {
+        permissionId: 'permission-1',
+        toolId: 'tool-1',
+        request: { summary: 'Run command' },
+      }),
+      event(5, 'permission.resolved', {
+        permissionId: 'permission-1',
+        toolId: 'tool-1',
+        decision: 'allow_once',
+      }),
+      event(6, 'context.updated', {
+        usedTokens: 182_000,
+        maxTokens: 258_000,
+        inputTokens: 120,
+      }),
+      event(7, 'file.patch.updated', {
+        toolId: 'tool-1',
+        file: {
+          path: 'src/app.ts',
+          kind: 'modify',
+          linesAdded: 9,
+          linesRemoved: 2,
+        },
+      }),
+    ])
+
+    expect(state.tools).toMatchObject([
+      {
+        toolId: 'tool-1',
+        name: 'bash',
+        label: 'Running command',
+        status: 'running',
+        output: 'ok',
+      },
+    ])
+    expect(state.permissions).toMatchObject([
+      {
+        permissionId: 'permission-1',
+        toolId: 'tool-1',
+        status: 'completed',
+        decision: 'allow_once',
+      },
+    ])
+    expect(state.pendingPermissionIds).toEqual([])
+    expect(state.contextState).toMatchObject({
+      tokensUsed: 182_000,
+      tokenLimit: 258_000,
+      inputTokens: 120,
+    })
+    expect(state.fileChanges).toMatchObject([
+      {
+        path: 'src/app.ts',
+        kind: 'modify',
+        linesAdded: 9,
+        linesRemoved: 2,
+      },
+    ])
+    expect(state.fileChangeSummary).toEqual({
+      filesChanged: 1,
+      linesAdded: 9,
+      linesRemoved: 2,
+    })
+  })
+
+  it('supports read-only event observers without letting them mutate events', () => {
+    const seen: string[] = []
+    const dispose = solAgentEventObserverRegistry.register((observed) => {
+      seen.push(observed.kind)
+      expect(() => {
+        ;(observed.payload as Record<string, unknown>).mutated = true
+      }).toThrow()
+    })
+    try {
+      solAgentEventObserverRegistry.notify(event(1, 'turn.started'), { source: 'renderer' })
+      expect(seen).toEqual(['turn.started'])
+    } finally {
+      dispose()
+    }
+  })
+
+  it('handles 50k events within a bounded reducer pass', () => {
+    const reducer = new SolAgentEventReducer()
+    const events = Array.from({ length: 50_000 }, (_, index) =>
+      event(index + 1, 'message.delta', { itemId: 'assistant-1', text: 'x' }),
+    )
+    const startedAt = performance.now()
+    const state = reducer.apply(events)
+    const elapsed = performance.now() - startedAt
+
+    expect(state.lastSeq).toBe(50_000)
+    expect(state.assistantText.length).toBe(50_000)
+    expect(elapsed).toBeLessThan(10_000)
+  })
+})

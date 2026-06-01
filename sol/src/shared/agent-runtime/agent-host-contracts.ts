@@ -1,0 +1,125 @@
+import type { AgentEvent } from '@inspector/chat-core'
+import type {
+  BrowserShellChatContextPayload,
+  BrowserShellChatEndPayload,
+  BrowserShellChatMode,
+} from '@shared/chat/contracts'
+import type { ParsedPiRuntimeModel } from '@shared/pi/codex-models'
+import type { PiCodexIntelligenceLevel, PiCodexSpeed } from '@shared/pi/codex-runtime-settings'
+
+export type SolAgentHostImage = {
+  type: 'image'
+  data: string
+  mimeType: string
+}
+
+export type SolAgentHostEnv = Record<string, string | undefined>
+
+export type SolAgentHostBrowserHarnessContext = Pick<
+  BrowserShellChatContextPayload,
+  'identity' | 'currentBrowserTab' | 'openBrowserTabs' | 'browserUrl'
+> & {
+  controlLease?: SolAgentHostBrowserHarnessControlLease
+}
+
+export type SolAgentHostBrowserHarnessControlLease = {
+  requestId: string
+  turnId: string
+  token: string
+}
+
+export type SolAgentHostBrowserHarnessRpcConfig = {
+  url: string
+  token: string
+}
+
+export type SolAgentHostPiConfig = {
+  cliPath: string
+  extensionPath: string
+  sessionsRoot: string
+  skillPaths?: string[]
+  env: SolAgentHostEnv
+  browserHarnessRpc?: SolAgentHostBrowserHarnessRpcConfig
+}
+
+export type SolAgentHostRuntimeSettings = {
+  intelligenceLevel: PiCodexIntelligenceLevel
+  speed: PiCodexSpeed
+  chatMode: BrowserShellChatMode
+  purpose?: 'chat' | 'memory-consolidation'
+  memoryRoot?: string
+}
+
+export type SolAgentHostClientMessage =
+  | {
+      type: 'start_pi_turn'
+      requestId: string
+      chatId: string
+      conversationId: string
+      cwd: string
+      runId: string
+      modelId: string
+      selectedModel: ParsedPiRuntimeModel
+      runtimeSettings: SolAgentHostRuntimeSettings
+      browserHarness: SolAgentHostBrowserHarnessContext
+      prompt: string
+      images: SolAgentHostImage[]
+      telemetryEnabled: boolean
+      pi: SolAgentHostPiConfig
+    }
+  | {
+      type: 'prewarm_pi_session'
+      chatId: string
+      cwd: string
+      selectedModel: ParsedPiRuntimeModel
+      runtimeSettings: SolAgentHostRuntimeSettings
+      pi: SolAgentHostPiConfig
+    }
+  | {
+      type: 'abort_pi_turn'
+      requestId: string
+    }
+  | {
+      type: 'steer_pi_turn'
+      requestId: string
+      message: string
+      images?: SolAgentHostImage[]
+    }
+  | {
+      type: 'reset_idle_pi_sessions'
+    }
+  | {
+      type: 'ping'
+      requestId: string
+    }
+
+export type SolAgentHostServerMessage =
+  | {
+      type: 'ready'
+    }
+  | {
+      type: 'pong'
+      requestId: string
+    }
+  | {
+      type: 'pi_event'
+      requestId: string
+      modelId: string
+      event: AgentEvent
+    }
+  | {
+      type: 'pi_auth_fallback'
+      requestId: string
+      conversationId: string
+      message: string
+    }
+  | {
+      type: 'pi_turn_end'
+      requestId: string
+      payload: BrowserShellChatEndPayload
+    }
+  | {
+      type: 'error'
+      requestId?: string
+      message: string
+    }

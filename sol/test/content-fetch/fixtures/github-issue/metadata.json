@@ -1,0 +1,8 @@
+{
+  "fixtureName": "github-issue",
+  "url": "https://github.com/foo/bar/issues/42",
+  "status": "captured",
+  "matchedExtractor": "github",
+  "capturedAt": "2026-05-05T08:00:00Z",
+  "notes": "Hand-authored seed fixture. Replace with `record-fixture.sh https://github.com/foo/bar/issues/42 github-issue` once the live recorder lands."
+}

@@ -1,0 +1,211 @@
+'use client'
+
+import type * as React from 'react'
+import type { Editor } from '@tiptap/react'
+
+export type ChatInputProviderOption = {
+  id: string
+  label: string
+  shortLabel?: string
+  icon?: React.ReactNode
+  disabled?: boolean
+  hidden?: boolean
+}
+
+export type ChatInputProviderStatusMap = Record<string, boolean | null | undefined>
+
+export type ChatInputPermissionOption = {
+  id: string
+  label: string
+  shortLabel?: string
+  icon?: React.ReactNode
+  disabled?: boolean
+  hidden?: boolean
+}
+
+export type ChatInputModelOption = {
+  id: string
+  label: string
+  description?: string
+  thinking?: boolean
+  rank?: string
+  provider?: string
+  disabled?: boolean
+}
+
+export type ChatInputIntelligenceOption = {
+  id: string
+  label: string
+  disabled?: boolean
+}
+
+export type ChatInputSpeedOption = {
+  id: string
+  label: string
+  description?: string
+  disabled?: boolean
+}
+
+export type ChatInputContextWindowState = {
+  tokensUsed: number
+  tokenLimit: number
+  percentageRemaining: number
+}
+
+export type ChatInputContextUsageFeature = {
+  contextState: ChatInputContextWindowState | null
+}
+
+export type ChatInputAttachmentItem = {
+  id: string
+  kind?: 'image' | 'page' | 'quote'
+  previewUrl?: string
+  alt?: string
+  warningText?: string
+  title?: string
+  subtitle?: string
+  icon?: React.ReactNode
+}
+
+export type ChatInputToolbarAction = {
+  icon: React.ReactNode
+  onClick?: () => void
+  disabled?: boolean
+  active?: boolean
+  hidden?: boolean
+  ariaLabel: string
+  title?: string
+}
+
+export type ChatInputReviewFile = {
+  id: string
+  name: string
+  additions?: number
+  deletions?: number
+  icon?: React.ReactNode
+  openAction?: React.ReactNode
+}
+
+export type ChatInputProvidersFeature = {
+  value?: string
+  defaultValue?: string
+  options: ChatInputProviderOption[]
+  onChange?: (provider: string) => void
+  presentation?: 'dropdown' | 'plan-toggle'
+  connectionStatus?: ChatInputProviderStatusMap
+  onBeforeOpen?: () => void
+  onOpenSettings?: () => void
+  settingsLabel?: string
+  hideText?: boolean
+  shortText?: boolean
+  openDirection?: 'up' | 'down'
+  isActive?: boolean
+  onActivate?: () => void
+  enableShortcut?: boolean
+}
+
+export type ChatInputPermissionsFeature = {
+  value?: string
+  defaultValue?: string
+  options: ReadonlyArray<ChatInputPermissionOption>
+  onChange?: (permissionMode: string) => void
+  disabled?: boolean
+  hideText?: boolean
+  shortText?: boolean
+  openDirection?: 'up' | 'down'
+  isActive?: boolean
+  onActivate?: () => void
+}
+
+export type ChatInputModelsFeature = {
+  value?: string
+  defaultValue?: string
+  options: ReadonlyArray<ChatInputModelOption>
+  onChange?: (model: string) => void
+  onOpenSettings?: () => void
+  settingsLabel?: string
+  openDirection?: 'up' | 'down'
+  onActivate?: () => void
+  enableShortcut?: boolean
+}
+
+export type ChatInputIntelligenceFeature = {
+  value?: string
+  defaultValue?: string
+  options: ReadonlyArray<ChatInputIntelligenceOption>
+  onChange?: (level: string) => void
+}
+
+export type ChatInputSpeedFeature = {
+  value?: string
+  defaultValue?: string
+  options: ReadonlyArray<ChatInputSpeedOption>
+  onChange?: (speed: string) => void
+}
+
+export type ChatInputAttachmentsFeature = {
+  items: ChatInputAttachmentItem[]
+  isDragOver?: boolean
+  imagePicker?: ChatInputToolbarAction
+  onRemove?: (id: string) => void
+  onDragEnter?: React.DragEventHandler<HTMLDivElement>
+  onDragOver?: React.DragEventHandler<HTMLDivElement>
+  onDragLeave?: React.DragEventHandler<HTMLDivElement>
+  onDrop?: React.DragEventHandler<HTMLDivElement>
+}
+
+export type ChatInputProjectContextItem = {
+  id: string
+  label: string
+  path: string
+  locked?: boolean
+}
+
+export type ChatInputProjectContextFeature = {
+  item?: ChatInputProjectContextItem | null
+  picker?: ChatInputToolbarAction
+  onRemove?: () => void
+}
+
+export type ChatInputReviewFeature = {
+  visible: boolean
+  onUndoAll?: () => void
+  onKeepAll?: () => void
+  onStop?: () => void
+  fileCount?: number
+  files?: ChatInputReviewFile[]
+  isProcessing?: boolean
+  isStreaming?: boolean
+}
+
+export type ChatInputQueuedMessage = {
+  id: string
+  text: string
+}
+
+export type ChatInputQueueFeature = {
+  messages: ChatInputQueuedMessage[]
+  onDelete?: (id: string) => void
+  onEdit?: (id: string) => void
+  onSteer?: (id: string) => void
+  onTurnOffQueueing?: () => void
+}
+
+export type ChatInputEditorFeature = {
+  htmlValue?: string
+  onSendWithContent?: (content: { text: string; html: string }) => void
+  onQueueWithContent?: (content: { text: string; html: string }) => void
+  onSteerWithContent?: (content: { text: string; html: string }) => void
+  onEditorReady?: (editorRef: React.MutableRefObject<Editor | null>) => void
+  workspacePath?: string
+  extensions?: any[]
+  onFocus?: () => void
+  onBlur?: () => void
+  readOnlyMaxHeight?: number
+  isSendBlocked?: (editor: Editor | null) => boolean
+}
+
+export type ChatInputShortcuts = {
+  onNewChatTab?: () => void
+  onCloseChatTab?: () => void
+}

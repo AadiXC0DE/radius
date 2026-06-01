@@ -1,0 +1,251 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import test from 'node:test'
+
+import {
+  applySplitWithTabMenuResponse,
+  buildSplitWithTabMenuEntries,
+  canChatWithTab,
+  dispatchTabHoverCardAction,
+  HOVER_CARD_SPLIT_BUTTON_ID,
+  isSplitHoverCardButtonId,
+  LEGACY_HOVER_CARD_SPLIT_BUTTON_ID,
+  ROOT_BOOKMARKS_BAR_ID,
+  toggleBookmarkForTab,
+  type HoverCardActionDispatcher,
+  type HoverCardActionTab,
+  type HoverCardBookmarksHost,
+} from '../../src/renderer/features/tabs/lib/tab-hover-card-actions.ts'
+
+const repoRoot = resolve(import.meta.dirname, '../..')
+
+function source(path: string): string {
+  return readFileSync(resolve(repoRoot, path), 'utf8')
+}
+
+function createDispatcher(
+  tabs: HoverCardActionTab[],
+  host: HoverCardBookmarksHost | null = null,
+) {
+  const calls: unknown[][] = []
+  const dispatcher: HoverCardActionDispatcher = {
+    clearSplitMenuTimer: () => calls.push(['clearSplitMenuTimer']),
+    getTabs: () => tabs,
+    getWebContentsById: (tabId) => {
+      calls.push(['getWebContentsById', tabId])
+      return host
+    },
+    hideOpenSplitMenu: () => calls.push(['hideOpenSplitMenu']),
+    openDocked: (prompt, tabId) => calls.push(['openDocked', prompt, tabId]),
+    scheduleSplitMenu: (event) => calls.push(['scheduleSplitMenu', event.buttonId, event.tabId]),
+    setActiveTab: async (tabId) => {
+      calls.push(['setActiveTab', tabId])
+    },
+    setTabPinned: (tabId, pinned) => calls.push(['setTabPinned', tabId, pinned]),
+    splitSourceWithNewTab: async (sourceTabId) => {
+      calls.push(['splitSourceWithNewTab', sourceTabId])
+    },
+  }
+  return { calls, dispatcher }
+}
+
+test('native hover card emits split as the canonical split button id', () => {
+  const nativeSource = source('native/macos-tab-hover-card/src/tab_hover_card_bridge.mm')
+
+  assert.equal(isSplitHoverCardButtonId(HOVER_CARD_SPLIT_BUTTON_ID), true)
+  assert.equal(isSplitHoverCardButtonId(LEGACY_HOVER_CARD_SPLIT_BUTTON_ID), true)
+  assert.match(nativeSource, /@"id":\s*@"split"/)
+  assert.match(nativeSource, /isEqualToString:@"split"/)
+  assert.doesNotMatch(nativeSource, /@"id":\s*@"book"/)
+  assert.doesNotMatch(nativeSource, /isEqualToString:@"book"/)
+})
+
+test('pin action toggles pinned state for pinned and unpinned tabs', async () => {
+  const unpinned = createDispatcher([{ tabId: 1, url: 'https://example.com', pinned: false }])
+  await dispatchTabHoverCardAction(
+    { action: 'click', buttonId: 'pin', tabId: 1 },
+    unpinned.dispatcher,
+  )
+  assert.deepEqual(unpinned.calls, [['setTabPinned', 1, true]])
+
+  const pinned = createDispatcher([{ tabId: 1, url: 'https://example.com', pinned: true }])
+  await dispatchTabHoverCardAction(
+    { action: 'click', buttonId: 'pin', tabId: 1 },
+    pinned.dispatcher,
+  )
+  assert.deepEqual(pinned.calls, [['setTabPinned', 1, false]])
+})
+
+test('bookmark action creates a bookmark when the exact URL is absent', async () => {
+  const calls: unknown[][] = []
+  const host: HoverCardBookmarksHost = {
+    bookmarks: {
+      search: async (query) => {
+        calls.push(['search', query])
+        return []
+      },
+      create: async (details) => {
+        calls.push(['create', details])
+        return { id: 'created', url: details.url }
+      },
+      remove: async (id) => {
+        calls.push(['remove', id])
+      },
+    },
+  }
+
+  const tab = { tabId: 1, title: 'Example', url: 'https://example.com/' }
+  await dispatchTabHoverCardAction(
+    { action: 'click', buttonId: 'bookmark', tabId: 1 },
+    createDispatcher([tab], host).dispatcher,
+  )
+
+  assert.deepEqual(calls, [
+    ['search', 'https://example.com/'],
+    [
+      'create',
+      {
+        parentId: ROOT_BOOKMARKS_BAR_ID,
+        title: 'Example',
+        url: 'https://example.com/',
+      },
+    ],
+  ])
+})
+
+test('bookmark action removes exact URL matches when already bookmarked', async () => {
+  const calls: unknown[][] = []
+  const host: HoverCardBookmarksHost = {
+    bookmarks: {
+      search: async (query) => {
+        calls.push(['search', query])
+        return [
+          { id: 'inexact', url: 'https://example.com/other' },
+          { id: 'exact-a', url: 'https://example.com/' },
+          { id: 'exact-b', url: 'https://example.com/' },
+        ]
+      },
+      create: async (details) => {
+        calls.push(['create', details])
+        return { id: 'created', url: details.url }
+      },
+      remove: async (id) => {
+        calls.push(['remove', id])
+      },
+    },
+  }
+
+  await toggleBookmarkForTab(host, {
+    tabId: 1,
+    title: 'Example',
+    url: 'https://example.com/',
+  })
+
+  assert.deepEqual(calls, [
+    ['search', 'https://example.com/'],
+    ['remove', 'exact-a'],
+    ['remove', 'exact-b'],
+  ])
+})
+
+test('split click routes canonical and legacy ids to the new-tab split action', async () => {
+  for (const buttonId of [HOVER_CARD_SPLIT_BUTTON_ID, LEGACY_HOVER_CARD_SPLIT_BUTTON_ID]) {
+    const { calls, dispatcher } = createDispatcher([{ tabId: 1, url: 'https://example.com/' }])
+    await dispatchTabHoverCardAction({ action: 'click', buttonId, tabId: 1 }, dispatcher)
+    assert.deepEqual(calls, [
+      ['clearSplitMenuTimer'],
+      ['hideOpenSplitMenu'],
+      ['splitSourceWithNewTab', 1],
+    ])
+  }
+})
+
+test('split hover schedules and clears the split-with-tab menu', async () => {
+  const { calls, dispatcher } = createDispatcher([{ tabId: 1, url: 'https://example.com/' }])
+
+  await dispatchTabHoverCardAction(
+    { action: 'hover-enter', buttonId: HOVER_CARD_SPLIT_BUTTON_ID, tabId: 1 },
+    dispatcher,
+  )
+  await dispatchTabHoverCardAction(
+    { action: 'hover-leave', buttonId: HOVER_CARD_SPLIT_BUTTON_ID, tabId: 1 },
+    dispatcher,
+  )
+
+  assert.deepEqual(calls, [
+    ['scheduleSplitMenu', HOVER_CARD_SPLIT_BUTTON_ID, 1],
+    ['clearSplitMenuTimer'],
+  ])
+})
+
+test('split menu response applies existing-tab and new-tab choices', async () => {
+  const calls: unknown[][] = []
+  const handlers = {
+    splitSourceWithExistingTab: async (sourceTabId: number, selectedTabId: number) => {
+      calls.push(['existing', sourceTabId, selectedTabId])
+    },
+    splitSourceWithNewTab: async (sourceTabId: number) => {
+      calls.push(['new', sourceTabId])
+    },
+  }
+
+  await applySplitWithTabMenuResponse({ action: 'select', tabId: 2 }, 1, handlers)
+  await applySplitWithTabMenuResponse({ action: 'new-tab', tabId: null }, 1, handlers)
+  await applySplitWithTabMenuResponse({ action: 'dismiss', tabId: null }, 1, handlers)
+
+  assert.deepEqual(calls, [
+    ['existing', 1, 2],
+    ['new', 1],
+  ])
+})
+
+test('split menu entries exclude the source tab and preserve cached favicons', () => {
+  const entries = buildSplitWithTabMenuEntries(
+    1,
+    [
+      { tabId: 1, title: 'Source', url: 'https://source.test/', favicons: ['source.png'] },
+      { tabId: 2, title: 'Target', url: 'https://target.test/', favicons: ['target.png'] },
+    ],
+    (favicon) => favicon === 'target.png' ? 'data:image/png;base64,target' : null,
+  )
+
+  assert.deepEqual(entries, [
+    {
+      tabId: 2,
+      title: 'Target',
+      url: 'https://target.test/',
+      faviconDataUri: 'data:image/png;base64,target',
+      active: false,
+    },
+  ])
+})
+
+test('chat action opens docked chat only for eligible tabs', async () => {
+  const eligible = createDispatcher([{ tabId: 1, url: 'https://example.com/' }])
+  await dispatchTabHoverCardAction(
+    { action: 'click', buttonId: 'comment', tabId: 1 },
+    eligible.dispatcher,
+  )
+  assert.deepEqual(eligible.calls, [
+    ['setActiveTab', 1],
+    ['openDocked', undefined, 1],
+  ])
+
+  assert.equal(canChatWithTab({ tabId: 2, url: 'browser-shell://newtab/' }), false)
+  assert.equal(canChatWithTab({ tabId: 3, url: 'browser-shell://chat/?id=chat-1' }), false)
+
+  const ineligible = createDispatcher([
+    { tabId: 2, url: 'browser-shell://newtab/' },
+    { tabId: 3, url: 'browser-shell://chat/?id=chat-1' },
+  ])
+  await dispatchTabHoverCardAction(
+    { action: 'click', buttonId: 'comment', tabId: 2 },
+    ineligible.dispatcher,
+  )
+  await dispatchTabHoverCardAction(
+    { action: 'click', buttonId: 'comment', tabId: 3 },
+    ineligible.dispatcher,
+  )
+  assert.deepEqual(ineligible.calls, [])
+})

@@ -1,0 +1,4 @@
+[
+  { "tabId": "42", "title": "Bug: thing crashes — foo/bar", "url": "https://github.com/foo/bar/issues/42" },
+  { "tabId": "7", "title": "Docs", "url": "https://docs.example.com" }
+]

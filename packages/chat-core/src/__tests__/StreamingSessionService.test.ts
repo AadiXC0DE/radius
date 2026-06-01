@@ -1,0 +1,154 @@
+import { describe, expect, it } from 'vitest'
+
+import type {
+  ChatMessage,
+  ChatMessageMetadata,
+  ChatRequest,
+  ChatTransport,
+  MessageBuilder,
+  UIMessageChunk,
+} from '@inspector/contracts'
+import { StreamingSessionServiceImpl } from '../StreamingSessionService'
+
+interface ControlledChunks<T> {
+  iterable: AsyncIterable<T>
+  push(chunk: T): void
+  finish(): void
+}
+
+function createControlledChunks<T>(): ControlledChunks<T> {
+  const chunks: T[] = []
+  const waiters: Array<() => void> = []
+  let finished = false
+
+  const wake = () => {
+    const pending = waiters.splice(0, waiters.length)
+    for (const waiter of pending) waiter()
+  }
+
+  return {
+    push(chunk) {
+      if (finished) return
+      chunks.push(chunk)
+      wake()
+    },
+    finish() {
+      if (finished) return
+      finished = true
+      wake()
+    },
+    iterable: {
+      async *[Symbol.asyncIterator]() {
+        while (true) {
+          if (chunks.length > 0) {
+            yield chunks.shift() as T
+            continue
+          }
+          if (finished) return
+          await new Promise<void>((resolve) => waiters.push(resolve))
+        }
+      },
+    },
+  }
+}
+
+async function waitFor(predicate: () => boolean, label: string): Promise<void> {
+  const startedAt = Date.now()
+  while (Date.now() - startedAt < 1_000) {
+    if (predicate()) return
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  throw new Error(`Timed out waiting for ${label}`)
+}
+
+function getText(message: ChatMessage): string {
+  return (message.parts ?? [])
+    .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
+    .map((part) => part.text)
+    .join('')
+}
+
+function createMessageBuilder(): MessageBuilder<ChatMessage, ChatMessageMetadata> {
+  let nextId = 0
+  return {
+    createUserMessage(input) {
+      nextId += 1
+      return {
+        id: `user-${nextId}`,
+        role: 'user',
+        parts: [{ type: 'text', text: input.text }],
+        metadata: input.metadata,
+      }
+    },
+    createAssistantMessage() {
+      nextId += 1
+      return {
+        id: `assistant-${nextId}`,
+        role: 'assistant',
+        parts: [],
+      }
+    },
+  }
+}
+
+describe('StreamingSessionServiceImpl', () => {
+  it('ignores chunks from a stale stream after a newer send aborts it', async () => {
+    const streams: Array<{
+      chunks: ControlledChunks<UIMessageChunk<ChatMessage>>
+      signal?: AbortSignal
+    }> = []
+    const transport: ChatTransport<ChatRequest<ChatMessage>, ChatMessage, ChatMessageMetadata> = {
+      async send() {
+        throw new Error('send should not be used when sendEvents is available')
+      },
+      async sendEvents(_request, options) {
+        const chunks = createControlledChunks<UIMessageChunk<ChatMessage>>()
+        streams.push({ chunks, signal: options?.signal })
+        return chunks.iterable
+      },
+    }
+    const service = new StreamingSessionServiceImpl<ChatMessage, ChatMessageMetadata>({
+      transport,
+      hostCapabilities: {},
+      messageBuilder: createMessageBuilder(),
+    })
+
+    const first = service.sendMessage('scope', 'session', { text: 'first' })
+    await waitFor(() => streams.length === 1, 'first stream start')
+
+    streams[0].chunks.push({ type: 'text-start', id: 'first-answer' })
+    streams[0].chunks.push({ type: 'text-delta', id: 'first-answer', delta: 'First answer' })
+    await waitFor(
+      () => service.getMessages('scope', 'session').some((message) => getText(message) === 'First answer'),
+      'first assistant text',
+    )
+
+    const second = service.sendMessage('scope', 'session', { text: 'second' })
+    await waitFor(() => streams.length === 2, 'second stream start')
+    expect(streams[0].signal?.aborted).toBe(true)
+
+    streams[0].chunks.push({ type: 'text-delta', id: 'first-answer', delta: ' stale' })
+    streams[0].chunks.push({ type: 'finish' })
+    streams[0].chunks.finish()
+    await new Promise((resolve) => setTimeout(resolve, 25))
+
+    expect(service.getMessages('scope', 'session').map(getText)).toEqual([
+      'first',
+      'First answer',
+      'second',
+    ])
+
+    streams[1].chunks.push({ type: 'text-start', id: 'second-answer' })
+    streams[1].chunks.push({ type: 'text-delta', id: 'second-answer', delta: 'Second answer' })
+    streams[1].chunks.push({ type: 'finish' })
+    streams[1].chunks.finish()
+
+    await Promise.all([first, second])
+    expect(service.getMessages('scope', 'session').map(getText)).toEqual([
+      'first',
+      'First answer',
+      'second',
+      'Second answer',
+    ])
+  })
+})

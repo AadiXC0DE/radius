@@ -1,0 +1,539 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  evaluateUpdatePolicy,
+  parseReleaseKitDesktopUpdatePolicyResponse,
+  releaseKitProduct,
+} from '@sandbox-technologies/release-kit/desktop'
+import { createReleaseKitElectronProductUpdates } from '@sandbox-technologies/release-kit/electron'
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+
+function readSource(relativePath) {
+  return readFileSync(resolve(repoRoot, relativePath), 'utf8')
+}
+
+function readWorkspaceSource(relativePath) {
+  return readFileSync(resolve(repoRoot, '..', relativePath), 'utf8')
+}
+
+function createSolReleaseKitProduct() {
+  return releaseKitProduct({
+    key: 'solbrowser',
+    appId: 'solbrowser',
+    displayName: 'Sol Browser',
+    productName: 'Sol',
+    bundleId: 'com.inspector.solbrowser',
+    channels: {
+      stable: { public: true, requireConfirmation: true },
+      nightly: { public: true },
+      internal: { public: false },
+    },
+  })
+}
+
+function createFakeAutoUpdater() {
+  const handlers = new Map()
+  const calls = []
+  const feeds = []
+  const emit = (event, ...args) => {
+    for (const handler of handlers.get(event) ?? []) handler(...args)
+  }
+  const updater = {
+    autoDownload: true,
+    autoInstallOnAppQuit: true,
+    autoRunAppAfterInstall: false,
+    logger: null,
+    downloadVersion: undefined,
+    setFeedURL(feed) {
+      feeds.push(feed)
+    },
+    async checkForUpdates() {
+      calls.push('check')
+    },
+    async downloadUpdate() {
+      calls.push('download')
+      emit('download-progress', { percent: 100, transferred: 100, total: 100 })
+      emit('update-downloaded', { version: this.downloadVersion })
+    },
+    quitAndInstall(isSilent, isForceRunAfter) {
+      calls.push(`quit:${isSilent}:${isForceRunAfter}`)
+    },
+    on(event, handler) {
+      handlers.set(event, [...(handlers.get(event) ?? []), handler])
+    },
+  }
+  return { updater, calls, feeds }
+}
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+test('SolBrowser updater is initialized from the main process', () => {
+  const source = readSource('src/main/index.ts')
+  assert.match(source, /setupBrowserShellAutoUpdater\(\)/)
+  assert.match(source, /loadStoredWorkOSTokens\(\)/)
+})
+
+test('preload exposes the update API without renderer-side policy decisions', () => {
+  const source = readSource('src/preload/lib/browser-shell.ts')
+  for (const method of ['getState', 'check', 'download', 'install', 'setChannel', 'onState']) {
+    assert.match(source, new RegExp(`${method}:`))
+  }
+  assert.doesNotMatch(source, /evaluateUpdatePolicy/)
+})
+
+test('update controller uses policy before electron-updater downloads', () => {
+  const source = readSource('src/main/lib/updates/update-controller.ts')
+  const electronSdkSource = readWorkspaceSource('release-kit/packages/desktop-updates/src/electron.ts')
+  assert.match(source, /createReleaseKitElectronProductUpdates/)
+  assert.doesNotMatch(source, /createReleaseKitElectronUpdateController/)
+  assert.doesNotMatch(source, /fetchPolicy/)
+  assert.doesNotMatch(source, /buildReleaseKitDesktopUpdateRequest/)
+  assert.doesNotMatch(source, /buildReleaseKitDesktopUpdateLifecycleEvent/)
+  assert.doesNotMatch(source, /releaseKitPolicyHasDownloadableUpdate/)
+  assert.doesNotMatch(source, /autoUpdater\.downloadUpdate\(\)/)
+  assert.match(electronSdkSource, /client\.fetchPolicy\(request\)/)
+  assert.match(electronSdkSource, /buildReleaseKitDesktopUpdateRequest/)
+  assert.match(electronSdkSource, /buildReleaseKitDesktopUpdateLifecycleEvent/)
+  assert.match(electronSdkSource, /releaseKitPolicyHasDownloadableUpdate/)
+  assert.match(electronSdkSource, /createReleaseKitElectronUpdateRuntime/)
+  assert.match(electronSdkSource, /createReleaseKitElectronProductUpdates/)
+  assert.doesNotMatch(electronSdkSource, /createSolReleaseKitUpdates/)
+  assert.match(electronSdkSource, /runtime\.checkForPolicyUpdate\(policy\)/)
+  assert.match(electronSdkSource, /runtime\.downloadUpdate\(\)/)
+  assert.match(electronSdkSource, /options\.autoUpdater\.autoDownload = false/)
+  assert.match(electronSdkSource, /options\.autoUpdater\.downloadUpdate\(\)/)
+  assert.match(electronSdkSource, /forced-update-required/)
+})
+
+test('packaged update wiring targets the live ReleaseKit policy service', () => {
+  const buildMetadataSource = readSource('build/sol-build-metadata.ts')
+  const updateControllerSource = readSource('src/main/lib/updates/update-controller.ts')
+  const viteConfigSource = readSource('electron.vite.config.ts')
+
+  assert.match(buildMetadataSource, /https:\/\/release-kit\.dev/)
+  assert.match(buildMetadataSource, /readReleaseKitBuildMetadata/)
+  assert.match(buildMetadataSource, /from ['"]@sandbox-technologies\/release-kit\/desktop['"]/)
+  assert.doesNotMatch(buildMetadataSource, /from ['"]@inspector\/desktop-updates['"]/)
+  assert.doesNotMatch(buildMetadataSource, /packages\/desktop-updates\/src\/index\.ts/)
+  assert.match(viteConfigSource, /@sandbox-technologies\/release-kit\/desktop/)
+  assert.match(viteConfigSource, /@sandbox-technologies\/release-kit\/electron/)
+  assert.doesNotMatch(buildMetadataSource, /releases\.solbrowser\.com/)
+  assert.match(updateControllerSource, /createReleaseKitElectronProductUpdates/)
+  assert.doesNotMatch(updateControllerSource, /createReleaseKitDesktopUpdateClient/)
+  assert.doesNotMatch(updateControllerSource, /createReleaseKitElectronUpdateRuntime/)
+  assert.doesNotMatch(updateControllerSource, /normalizeReleaseKitSelectableUpdateChannel/)
+  assert.doesNotMatch(updateControllerSource, /APP_ID =/)
+  assert.doesNotMatch(updateControllerSource, /APP_BUNDLE_ID =/)
+  assert.doesNotMatch(updateControllerSource, /api\/desktop-updates\/policy/)
+  assert.doesNotMatch(updateControllerSource, /api\/desktop-updates\/events/)
+  assert.doesNotMatch(updateControllerSource, /autoUpdater\.channel\s*=\s*['"]x64['"]/)
+})
+
+test('Sol build metadata loads through the packaged ReleaseKit SDK export', () => {
+  const packageMetadata = JSON.parse(readSource('package.json'))
+  assert.match(packageMetadata.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/)
+
+  const result = spawnSync(resolve(repoRoot, 'node_modules/.bin/tsx'), [
+    '-e',
+    `
+      async function main() {
+        const { readSolBrowserBuildMetadata } = await import('./build/sol-build-metadata.ts')
+        const metadata = readSolBrowserBuildMetadata({
+          name: 'solbrowser',
+          version: ${JSON.stringify(packageMetadata.version)},
+          releaseKit: {
+            lane: 'production',
+            channel: 'stable'
+          }
+        }, { isPackaged: true })
+        if (metadata.appId !== 'solbrowser') throw new Error('unexpected appId ' + metadata.appId)
+        if (metadata.releaseKitUrl !== 'https://release-kit.dev') throw new Error('unexpected releaseKitUrl ' + metadata.releaseKitUrl)
+        if (metadata.releaseChannel !== 'stable') throw new Error('unexpected releaseChannel ' + metadata.releaseChannel)
+      }
+      main().catch((error) => {
+        console.error(error)
+        process.exitCode = 1
+      })
+    `,
+  ], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  })
+
+  assert.equal(result.status, 0, [result.stdout, result.stderr].filter(Boolean).join('\n'))
+})
+
+test('Sol 0.1.17 packaged updater path hands ReleaseKit policy feeds to electron-updater', async () => {
+  const feedUrl = 'https://release-kit.dev/fixtures/solbrowser-0.1.18/latest-mac.yml'
+  const policyRequests = []
+  const updater = {
+    autoDownload: true,
+    autoInstallOnAppQuit: true,
+    autoRunAppAfterInstall: false,
+    logger: null,
+    feed: null,
+    checks: 0,
+    setFeedURL(feed) {
+      this.feed = feed
+    },
+    async checkForUpdates() {
+      this.checks += 1
+      return {}
+    },
+    async downloadUpdate() {
+      throw new Error('downloadUpdate should wait for an explicit user action')
+    },
+    quitAndInstall() {},
+    on() {},
+  }
+  const product = createSolReleaseKitProduct()
+
+  const updates = createReleaseKitElectronProductUpdates(product, {
+    app: {
+      isPackaged: true,
+      getPath: () => tmpdir(),
+    },
+    autoUpdater: updater,
+    state: {
+      buildMetadata: {
+        schemaVersion: 1,
+        appId: 'solbrowser',
+        releaseLane: 'production',
+        releaseChannel: 'stable',
+        releaseKitUrl: 'https://release-kit.dev',
+        updateChecksEnabled: true,
+      },
+      currentVersion: () => '0.1.17',
+      getInstallId: () => 'sol-test-install',
+      platform: 'darwin',
+      arch: 'arm64',
+    },
+    preferences: {
+      getChannel: () => 'stable',
+    },
+    releaseKitClient: {
+      async fetchPolicy(request) {
+        policyRequests.push(request)
+        return {
+          status: 'optional-update',
+          appId: 'solbrowser',
+          currentVersion: request.currentVersion,
+          version: '0.1.18',
+          channel: 'stable',
+          platform: 'darwin',
+          arch: 'arm64',
+          feedUrl,
+          message: 'Update available.',
+        }
+      },
+      async tryReportEvent() {
+        return { ok: true }
+      },
+    },
+    logger: {
+      info() {},
+      warn() {},
+    },
+    startupDelayMs: 60_000,
+    checkIntervalMs: 60_000,
+  })
+
+  let result
+  try {
+    updates.start()
+    result = await updates.checkManually({ showNativePrompt: false })
+  } finally {
+    updates.stop()
+  }
+
+  assert.equal(result.ok, true)
+  assert.equal(policyRequests.length, 1)
+  assert.equal(policyRequests[0].appId, 'solbrowser')
+  assert.equal(policyRequests[0].currentVersion, '0.1.17')
+  assert.deepEqual(updater.feed, {
+    provider: 'generic',
+    url: feedUrl,
+    useMultipleRangeRequest: false,
+  })
+  assert.equal(updater.checks, 1)
+  assert.equal(updater.autoDownload, false)
+})
+
+test('local Sol Electron update journey moves stable to nightly and converges back to stable', async () => {
+  const tmp = tmpdir()
+  const product = createSolReleaseKitProduct()
+  const appPolicy = {
+    appId: 'solbrowser',
+    defaultChannel: 'stable',
+    allowPublicChannelOptIn: {
+      stable: true,
+      nightly: true,
+    },
+  }
+  const stableFinalFeedUrl = 'https://local.release-kit.test/solbrowser/stable/0.1.25'
+  const nightlyPrereleaseFeedUrl = 'https://local.release-kit.test/solbrowser/nightly/0.1.25-nightly.1'
+  const nightlyPrerelease = {
+    id: 'solbrowser:nightly:darwin:arm64:0.1.25-nightly.1',
+    appId: 'solbrowser',
+    version: '0.1.25-nightly.1',
+    lane: 'nightly',
+    channel: 'nightly',
+    platform: 'darwin',
+    arch: 'arm64',
+    feedUrl: nightlyPrereleaseFeedUrl,
+  }
+  const stableFinal = {
+    id: 'solbrowser:stable:darwin:arm64:0.1.25',
+    appId: 'solbrowser',
+    version: '0.1.25',
+    lane: 'production',
+    channel: 'stable',
+    platform: 'darwin',
+    arch: 'arm64',
+    feedUrl: stableFinalFeedUrl,
+  }
+  const nightlyConvergence = {
+    ...stableFinal,
+    id: 'solbrowser:nightly:darwin:arm64:0.1.25',
+    lane: 'nightly',
+    channel: 'nightly',
+    promotedFromReleaseId: stableFinal.id,
+  }
+  const releases = [nightlyPrerelease]
+  let installedVersion = '0.1.24'
+  let installedLane = 'production'
+  let installedChannel = 'stable'
+  let preferredChannel = 'stable'
+  const policyRequests = []
+
+  const launch = () => {
+    const fake = createFakeAutoUpdater()
+    const updates = createReleaseKitElectronProductUpdates(product, {
+      app: {
+        isPackaged: true,
+        getPath: () => tmp,
+      },
+      autoUpdater: fake.updater,
+      state: {
+        buildMetadata: {
+          schemaVersion: 1,
+          appId: 'solbrowser',
+          releaseLane: installedLane,
+          releaseChannel: installedChannel,
+          releaseKitUrl: 'https://local.release-kit.test',
+          updateChecksEnabled: true,
+        },
+        currentVersion: () => installedVersion,
+        getInstallId: () => 'sol-local-update-journey',
+        platform: 'darwin',
+        arch: 'arm64',
+      },
+      preferences: {
+        getChannel: () => preferredChannel,
+        setChannel: (channel) => {
+          preferredChannel = channel
+        },
+      },
+      releaseKitClient: {
+        async fetchPolicy(request) {
+          policyRequests.push(request)
+          return parseReleaseKitDesktopUpdatePolicyResponse(evaluateUpdatePolicy(request, {
+            apps: { solbrowser: appPolicy },
+            releases,
+          }))
+        },
+        async tryReportEvent() {
+          return { ok: true }
+        },
+      },
+      logger: {
+        info() {},
+        warn() {},
+      },
+      startupDelayMs: 60_000,
+      checkIntervalMs: 60_000,
+    })
+    updates.start()
+    return { updates, ...fake }
+  }
+
+  const installAvailableUpdate = async (running, nextBuild) => {
+    running.updater.downloadVersion = running.updates.getState().version
+    assert.equal(running.updater.downloadVersion, nextBuild.version)
+    await running.updates.download({ installAfterDownload: false })
+    assert.equal(running.updates.getState().status, 'ready-to-install')
+    assert.equal(running.updates.install().ok, true)
+    await wait(350)
+    assert.ok(running.calls.includes('download'))
+    assert.ok(running.calls.includes('quit:false:true'))
+    running.updates.stop()
+    installedVersion = nextBuild.version
+    installedLane = nextBuild.lane
+    installedChannel = nextBuild.channel
+  }
+
+  const stableApp = launch()
+  try {
+    const nightlyResult = await stableApp.updates.setChannel('nightly', { showNativePrompt: false })
+    assert.equal(nightlyResult.ok, true)
+    assert.equal(preferredChannel, 'nightly')
+    assert.equal(nightlyResult.state.status, 'update-available')
+    assert.equal(nightlyResult.state.version, '0.1.25-nightly.1')
+    assert.equal(nightlyResult.state.channel, 'nightly')
+    assert.deepEqual(stableApp.feeds.at(-1), {
+      provider: 'generic',
+      url: nightlyPrereleaseFeedUrl,
+      useMultipleRangeRequest: false,
+    })
+    assert.equal(policyRequests.at(-1).channel, 'nightly')
+    assert.equal(policyRequests.at(-1).requestedChannel, 'nightly')
+    await installAvailableUpdate(stableApp, {
+      version: '0.1.25-nightly.1',
+      lane: 'nightly',
+      channel: 'nightly',
+    })
+  } finally {
+    stableApp.updates.stop()
+  }
+
+  releases.push(stableFinal, nightlyConvergence)
+
+  const nightlyApp = launch()
+  try {
+    const convergenceResult = await nightlyApp.updates.checkManually({ showNativePrompt: false })
+    assert.equal(convergenceResult.ok, true)
+    assert.equal(convergenceResult.state.status, 'update-available')
+    assert.equal(convergenceResult.state.version, '0.1.25')
+    assert.equal(convergenceResult.state.channel, 'nightly')
+    assert.deepEqual(nightlyApp.feeds.at(-1), {
+      provider: 'generic',
+      url: stableFinalFeedUrl,
+      useMultipleRangeRequest: false,
+    })
+    assert.equal(policyRequests.at(-1).channel, 'nightly')
+    assert.equal(policyRequests.at(-1).requestedChannel, 'nightly')
+    await installAvailableUpdate(nightlyApp, {
+      version: '0.1.25',
+      lane: 'production',
+      channel: 'stable',
+    })
+  } finally {
+    nightlyApp.updates.stop()
+  }
+
+  const convergedStableApp = launch()
+  try {
+    const stableResult = await convergedStableApp.updates.setChannel('stable', { showNativePrompt: false })
+    assert.equal(stableResult.ok, true)
+    assert.equal(preferredChannel, 'stable')
+    assert.equal(stableResult.state.status, 'no-update')
+    assert.equal(stableResult.state.version, '0.1.25')
+    assert.equal(stableResult.state.channel, 'stable')
+    assert.equal(convergedStableApp.feeds.length, 0)
+    assert.equal(policyRequests.at(-1).channel, 'stable')
+    assert.equal(policyRequests.at(-1).requestedChannel, 'stable')
+  } finally {
+    convergedStableApp.updates.stop()
+  }
+})
+
+test('update prompts are native so they stay above browser content', () => {
+  const source = readSource('src/main/lib/updates/update-controller.ts')
+  assert.match(source, /dialog\.showMessageBox/)
+  assert.match(source, /Update and Restart/)
+  assert.match(source, /Restart Now/)
+})
+
+test('user-initiated updates install and relaunch after the download finishes', () => {
+  const source = readSource('src/main/lib/updates/update-controller.ts')
+  const electronSdkSource = readWorkspaceSource('release-kit/packages/desktop-updates/src/electron.ts')
+  assert.match(source, /downloadBrowserShellUpdate\(\{ installAfterDownload: true \}\)/)
+  assert.match(electronSdkSource, /installAfterDownload = true/)
+  assert.match(electronSdkSource, /runtime\.installDownloadedUpdate\(\)/)
+  assert.match(electronSdkSource, /options\.autoUpdater\.autoRunAppAfterInstall = true/)
+  assert.match(electronSdkSource, /options\.autoUpdater\.quitAndInstall\(false, true\)/)
+  assert.match(source, /installBrowserShellUpdate\(\)/)
+})
+
+test('mac update recovery clears stale Squirrel and updater caches', () => {
+  const source = readSource('src/main/lib/updates/update-controller.ts')
+  const electronSdkSource = readWorkspaceSource('release-kit/packages/desktop-updates/src/electron.ts')
+  assert.doesNotMatch(source, /clearAfterRecoverableUpdaterError/)
+  assert.doesNotMatch(source, /clearInvalidShipItState/)
+  assert.match(electronSdkSource, /runtime\.clearAfterRecoverableUpdaterError/)
+  assert.match(electronSdkSource, /runtime\.clearInvalidShipItState\(\)/)
+  assert.match(electronSdkSource, /options\.autoUpdater\.autoInstallOnAppQuit = process\.platform === 'darwin'/)
+  assert.match(electronSdkSource, /SQRLCodeSignatureErrorDomain/)
+  assert.match(electronSdkSource, /SQRLShipItRequestErrorDomain/)
+  assert.match(electronSdkSource, /clearShipItCache/)
+  assert.match(electronSdkSource, /clearDownloadedUpdateCache/)
+  assert.match(electronSdkSource, /clearInvalidShipItState\(\{ clearDownloadedUpdate: true \}\)/)
+  assert.doesNotMatch(source, /APP_BUNDLE_ID = 'com\.inspector\.solbrowser'/)
+  assert.doesNotMatch(source, /APP_ID = 'solbrowser'/)
+  assert.doesNotMatch(electronSdkSource, /solbrowser/)
+  assert.match(electronSdkSource, /\$\{options\.appBundleId\}\.ShipIt/)
+  assert.match(electronSdkSource, /@\$\{options\.appId\}-updater/)
+  assert.match(electronSdkSource, /\$\{options\.appId\}-updater/)
+  assert.match(electronSdkSource, /missing ShipIt state/)
+  assert.match(electronSdkSource, /fs\.access\(cachePath\)/)
+})
+
+test('renderer does not render update overlays above the native contentview', () => {
+  const source = readSource('src/renderer/app/App.tsx')
+  assert.doesNotMatch(source, /BrowserShellUpdateGate/)
+  assert.doesNotMatch(source, /browser-update-gate/)
+})
+
+test('release builds choose the matching Sol app icon', () => {
+  const builderConfig = readSource('electron-builder.yml')
+  const managedBuilds = readWorkspaceSource('release-kit/src/lib/managed-builds.ts')
+  const notarizeScript = readSource('scripts/notarize-macos-dmgs.mjs')
+  const verifyScript = readSource('scripts/verify-macos-update-artifacts.mjs')
+  const buildMacScript = readSource('scripts/build-mac.sh')
+  const mainSource = readSource('src/main/index.ts')
+  const devDockIconSource = readSource('src/main/lib/dev-dock-icon.ts')
+
+  assert.match(builderConfig, /icon: resources\/build\/icons\/sol-prod\.icns/)
+  assert.match(builderConfig, /dmg:[\s\S]*sign: true/)
+  assert.match(builderConfig, /dmg:[\s\S]*writeUpdateInfo: false/)
+  assert.match(builderConfig, /ElectronTeamID: "B4BHNQSDZ5"/)
+  assert.doesNotMatch(builderConfig, /icon: resources\/build\/icons\/sol-dev\.icns/)
+  assert.match(managedBuilds, /solBrowserManagedBuildRecipe/)
+  assert.match(managedBuilds, /appRoot: "sol"/)
+  assert.match(managedBuilds, /electron-builder --mac/)
+  assert.doesNotMatch(managedBuilds, /notarize-macos-dmgs\.mjs/)
+  assert.match(managedBuilds, /verify-packaged-icons\.mjs/)
+  assert.doesNotMatch(managedBuilds, /verify-macos-update-artifacts\.mjs/)
+  assert.match(notarizeScript, /release-kit\/packages\/cli\/src\/builder\/cli\.mjs/)
+  assert.match(verifyScript, /release-kit\/packages\/cli\/src\/builder\/cli\.mjs/)
+  assert.match(buildMacScript, /release-kit\/packages\/cli\/bin\/release-kit-builder\.mjs/)
+  assert.match(buildMacScript, /verify-macos-update-artifacts/)
+  assert.match(buildMacScript, /notarize-macos-dmgs/)
+  assert.match(buildMacScript, /--bundle-id com\.inspector\.solbrowser/)
+  assert.match(buildMacScript, /--product-name Sol/)
+  assert.match(mainSource, /createDevelopmentDockIconPath/)
+  assert.doesNotMatch(mainSource, /createDevelopmentDockIconFramePaths/)
+  assert.doesNotMatch(mainSource, /browser-window-focus/)
+  assert.doesNotMatch(mainSource, /browser-window-blur/)
+  assert.doesNotMatch(mainSource, /setInterval/)
+  assert.doesNotMatch(mainSource, /clearInterval/)
+  assert.doesNotMatch(mainSource, /DEVELOPMENT_DOCK_ICON_FRAME_INTERVAL_MS/)
+  assert.match(devDockIconSource, /sol-dev\.png/)
+  assert.match(devDockIconSource, /sol-dev-template\.svg/)
+  assert.match(mainSource, /app\.dock\.setIcon/)
+})
+
+test('production Sol icon assets use the brand app icon artwork', () => {
+  const solProductionPng = readFileSync(resolve(repoRoot, 'resources/build/icons/sol-prod.png'))
+  const brandAppIconPng = readFileSync(resolve(repoRoot, '../packages/brand/src/assets/icons/app-icon.png'))
+  const solProductionIcns = readFileSync(resolve(repoRoot, 'resources/build/icons/sol-prod.icns'))
+
+  assert.deepEqual(solProductionPng, brandAppIconPng)
+  assert.ok(solProductionIcns.length > 0)
+})

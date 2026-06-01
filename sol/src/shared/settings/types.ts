@@ -1,0 +1,368 @@
+import type {
+  BrowserKeybindingsSnapshot,
+  BrowserShortcutCategory,
+  BrowserShortcutConflictPolicy,
+  BrowserShortcutId,
+} from '@shared/shortcuts/contracts'
+import type { ProjectGitOpenFileExternalApp } from '@shared/project-git/contracts'
+import type {
+  PiInferenceProviderId,
+  PiInferenceProviderLogo,
+} from '@shared/pi/inference-providers'
+import type { DesktopUpdateChannel } from '@sandbox-technologies/release-kit/desktop'
+
+export type SettingsSectionId =
+  | 'account'
+  | 'plan'
+  | 'tabs'
+  | 'privacy'
+  | 'shortcuts'
+  | 'general'
+  | 'chat'
+  | 'memory'
+  | 'pro'
+  | 'agents'
+  | 'profiles'
+  | 'advanced'
+  | 'about'
+
+export type SettingsGroupId =
+  | 'account'
+  | 'plan'
+  | 'tabs'
+  | 'privacy'
+  | 'shortcuts'
+  | 'general'
+  | 'chat'
+  | 'memory'
+  | 'pro'
+  | 'agents'
+  | 'profiles'
+  | 'advanced'
+  | 'about'
+
+export type SettingsIconId =
+  | 'user'
+  | 'creditcard'
+  | 'tabs'
+  | 'privacy'
+  | 'keyboard'
+  | 'settings'
+  | 'message-square'
+  | 'memory'
+  | 'pro'
+  | 'cpu'
+  | 'users'
+  | 'sliders'
+  | 'info'
+
+export type SettingsWindowShowOptions = {
+  section?: string
+  profileId?: string
+  workspacePath?: string
+}
+
+export type NativeSettingsFieldSnapshot = {
+  id: string
+  label: string
+  value: string
+  masked?: boolean
+}
+
+export type NativeSettingsChatAgentId = PiInferenceProviderId
+export type NativeSettingsChatAgentLogo = PiInferenceProviderLogo
+
+export type NativeSettingsChatAgentSnapshot = {
+  id: NativeSettingsChatAgentId
+  label: string
+  logo: NativeSettingsChatAgentLogo
+  buttonLabel?: string
+  buttonStyle?: 'primary' | 'secondary' | 'menu'
+  buttonEnabled?: boolean
+  actionPayload?: NativeSettingsAction
+}
+
+export type NativeSettingsChatPopupOptionSnapshot = {
+  id: NativeSettingsChatAgentId
+  label: string
+  logo: NativeSettingsChatAgentLogo
+  selected?: boolean
+  actionPayload: NativeSettingsAction
+}
+
+export type NativeSettingsChatPaneSnapshot = {
+  defaultHeaderLabel?: string
+  connectHeaderLabel?: string
+  placeholder: string
+  popupEnabled: boolean
+  defaultAgentOptions: NativeSettingsChatPopupOptionSnapshot[]
+  agentRows: NativeSettingsChatAgentSnapshot[]
+}
+
+export type NativeSettingsRowKind = 'info' | 'checkbox' | 'section-header'
+
+export type NativeSettingsMenuOptionSnapshot = {
+  id: string
+  label: string
+  iconPath?: string
+  iconPlateColor?: string
+  systemSymbol?: string
+  selected?: boolean
+  actionPayload: NativeSettingsAction
+}
+
+export type NativeSettingsInfoRowSnapshot = {
+  id: string
+  label: string
+  kind?: NativeSettingsRowKind
+  description?: string
+  value?: string
+  buttonLabel?: string
+  buttonEnabled?: boolean
+  buttonStyle?: 'primary' | 'secondary' | 'menu'
+  statusAccessory?: 'none' | 'loading' | 'success'
+  reserveStatusAccessory?: boolean
+  checkboxValue?: boolean
+  toggleValue?: boolean
+  menuOptions?: NativeSettingsMenuOptionSnapshot[]
+  action?: 'open-account-portal' | 'check-for-updates' | 'open-electron-section'
+  actionPayload?: NativeSettingsAction
+}
+
+export type NativeSettingsTabLayoutOptionSnapshot = {
+  id: string
+  label: string
+  imagePath: string
+  selected?: boolean
+  actionPayload?: NativeSettingsAction
+}
+
+export type NativeSettingsTabsPaneSnapshot = {
+  layoutOptions: NativeSettingsTabLayoutOptionSnapshot[]
+}
+
+export type NativeSettingsProfileItemSnapshot = {
+  id: string
+  name: string
+  isDefault?: boolean
+  isSelected?: boolean
+  /** Resolved hex color (e.g. "#1F1F23") for the profile dot. */
+  colorHex?: string
+  /** Palette identifier (e.g. "graphite"). Used as the source of truth. */
+  colorId?: string
+}
+
+export type NativeSettingsProfileColorOptionSnapshot = {
+  id: string
+  hex: string
+  label: string
+}
+
+export type NativeSettingsProfilesPaneSnapshot = {
+  items: NativeSettingsProfileItemSnapshot[]
+  /** Available colors the user can pick for any profile. Same order in every snapshot. */
+  colorOptions: NativeSettingsProfileColorOptionSnapshot[]
+}
+
+export type NativeSettingsShortcutsPaneSnapshot = BrowserKeybindingsSnapshot & {
+  categories: Array<{ id: BrowserShortcutCategory; label: string }>
+  selectedCommandId?: BrowserShortcutId
+  selectedCategory?: BrowserShortcutCategory | 'all'
+}
+
+export type NativeSettingsPaneKind =
+  | 'account'
+  | 'plan'
+  | 'tabs'
+  | 'shortcuts'
+  | 'general'
+  | 'about'
+  | 'rows'
+  | 'profiles'
+  | 'electron-fallback'
+  | 'chat'
+
+export type NativeSettingsPaneSnapshot = {
+  id: SettingsSectionId
+  label: string
+  kind: NativeSettingsPaneKind
+  title: string
+  toolbarLabel: string
+  toolbarIcon: string
+  description?: string
+  fields?: NativeSettingsFieldSnapshot[]
+  rows?: NativeSettingsInfoRowSnapshot[]
+  chat?: NativeSettingsChatPaneSnapshot
+  tabs?: NativeSettingsTabsPaneSnapshot
+  profiles?: NativeSettingsProfilesPaneSnapshot
+  shortcuts?: NativeSettingsShortcutsPaneSnapshot
+  fallbackSection?: SettingsSectionId
+  heroTitle?: string
+  heroSubtitle?: string
+  heroFooter?: string
+}
+
+export type NativeSettingsToolbarItemSnapshot = {
+  id: string
+  label: string
+  paneId: SettingsSectionId
+  icon: string
+}
+
+export type NativeSettingsSnapshot = {
+  selectedPaneId: SettingsSectionId
+  selectedToolbarItemId: string
+  toolbarItems: NativeSettingsToolbarItemSnapshot[]
+  panes: Record<SettingsSectionId, NativeSettingsPaneSnapshot>
+  appearance?: 'light' | 'dark' | 'system'
+  metadata: {
+    profileId?: string
+    workspacePath?: string
+  }
+}
+
+export type NativeSettingsAction =
+  | { type: 'open-account-portal' }
+  | { type: 'check-for-updates' }
+  | { type: 'set-update-channel'; channel: DesktopUpdateChannel }
+  | { type: 'select-section'; section: SettingsSectionId }
+  | { type: 'open-electron-section'; section: SettingsSectionId }
+  | { type: 'open-url'; url: string }
+  | { type: 'connect-github' }
+  | { type: 'disconnect-github' }
+  | {
+      type: 'update-preference'
+      key:
+        | 'themePreference'
+        | 'devToolsMode'
+        | 'suppressNextjsOverlay'
+        | 'enabledCursorModels'
+        | 'defaultChatAgent'
+        | 'defaultInferenceProvider'
+        | 'preferredEditor'
+        | 'addCoAuthorTrailer'
+        | 'defaultCloneDirectory'
+        | 'devServerPort'
+        | 'agentCompletionSound'
+        | 'shareChatTelemetry'
+        | 'arrowKeysMoveElement'
+        | 'tabLayout'
+        | 'updateChannel'
+        | 'shareContentData'
+      value: string | number | boolean | null | string[]
+    }
+  | {
+      type: 'update-content-blocking-preference'
+      key: 'enabled' | 'blockAds' | 'blockTrackers' | 'blockCookieBanners'
+      value: boolean
+    }
+  | {
+      type: 'connect-agent'
+      agent: NativeSettingsChatAgentId
+    }
+  | {
+      type: 'disconnect-agent'
+      agent: NativeSettingsChatAgentId
+    }
+  | {
+      type: 'reset-preference'
+      key: 'defaultCloneDirectory' | 'devServerPort' | 'enabledCursorModels'
+    }
+  | {
+      type: 'select-directory'
+      key: 'defaultCloneDirectory'
+    }
+  | {
+      type: 'open-profile-window'
+      profileId: string
+    }
+  | {
+      type: 'create-profile'
+      name: string
+    }
+  | {
+      type: 'rename-profile'
+      profileId: string
+      name: string
+    }
+  | {
+      type: 'delete-profile'
+      profileId: string
+    }
+  | {
+      type: 'set-default-profile'
+      profileId: string
+    }
+  | {
+      type: 'set-profile-color'
+      profileId: string
+      color: string
+    }
+  | {
+      type: 'import-chrome-profile'
+    }
+  | {
+      type: 'open-profile-url'
+      url: string
+      profileId?: string
+    }
+  | {
+      type: 'set-keybinding'
+      commandId: BrowserShortcutId
+      accelerator: string | null
+    }
+  | {
+      type: 'reset-keybinding'
+      commandId: BrowserShortcutId
+    }
+  | {
+      type: 'reset-all-keybindings'
+    }
+  | {
+      type: 'set-keybinding-conflict-policy'
+      commandId: BrowserShortcutId
+      policy: BrowserShortcutConflictPolicy
+    }
+  | { type: 'noop'; reason?: string }
+
+export type NativeSettingsActionResult = {
+  success: boolean
+  error?: string
+}
+
+export type NativeSettingsError = {
+  code: string
+  message: string
+}
+
+export interface SettingsWindowPresenter {
+  show(options?: SettingsWindowShowOptions): unknown
+  focus(): void
+  close(): void
+  refresh(options?: SettingsWindowShowOptions): unknown
+}
+
+export type SettingsGroupDefinition = {
+  id: SettingsGroupId
+  label: string
+  icon: SettingsIconId
+}
+
+export type SettingsSectionDefinition = {
+  id: SettingsSectionId
+  label: string
+  groupId: SettingsGroupId
+  icon: SettingsIconId
+  aliases?: string[]
+  showInSidebar?: boolean
+  showInNativeGroup?: boolean
+}
+
+export type ThemePreference = 'light' | 'dark' | 'system'
+
+export type TabLayoutPreference = 'top-of-window' | 'sidebar'
+
+export type DefaultChatAgent = 'Pi'
+export type DefaultInferenceProvider = PiInferenceProviderId
+
+export type PreferredEditor = ProjectGitOpenFileExternalApp

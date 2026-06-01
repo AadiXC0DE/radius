@@ -1,0 +1,383 @@
+import {
+  createSolAgentEventReducerState,
+  SolAgentEventReducer,
+  type AgentRunEntry,
+  type CanonicalSolAgentEvent,
+  type SolAgentEventReducerState,
+} from '@inspector/chat-core'
+import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
+
+type Listener = () => void
+
+export interface SolChatLatencyMetrics {
+  sendStartedAt: number | null
+  turnStartedAt: number | null
+  firstAssistantEventAt: number | null
+  lastEventReceivedAt: number | null
+  lastReduceDurationMs: number
+  eventsReceived: number
+}
+
+export type SolTurnSchedulerState = 'idle' | 'starting' | 'running' | 'stopping' | 'error'
+
+export interface SolQueuedTurn {
+  id: string
+  text: string
+  html?: string
+  queuedAtMs: number
+}
+
+export interface SolActiveTurn {
+  turnId: string
+  requestId: string
+  turnIndex: number
+  startedAtMs: number
+}
+
+export interface SolChatSessionSnapshot {
+  version: number
+  scopeId: string
+  sessionId: string
+  activeTurnId: string | null
+  activeRequestId: string | null
+  isStreaming: boolean
+  state: SolAgentEventReducerState
+  agentRuns: AgentRunEntry[]
+  metrics: SolChatLatencyMetrics
+  end: BrowserShellChatEndPayload | null
+}
+
+export type BrowserShellSolTurnMetrics = SolChatLatencyMetrics
+export type BrowserShellSolTurnSnapshot = SolChatSessionSnapshot
+
+interface SessionStore {
+  scopeId: string
+  sessionId: string
+  reducer: SolAgentEventReducer
+  listeners: Set<Listener>
+  publishTimer: number | ReturnType<typeof setTimeout> | null
+  publishPending: boolean
+  turnIndexByTurnId: Map<string, number>
+  version: number
+  activeTurnId: string | null
+  activeRequestId: string | null
+  isStreaming: boolean
+  metrics: BrowserShellSolTurnMetrics
+  end: BrowserShellChatEndPayload | null
+  snapshot: BrowserShellSolTurnSnapshot
+}
+
+export interface BeginBrowserShellSolTurnInput {
+  scopeId: string
+  sessionId: string
+  turnId: string
+  requestId: string
+  activeTurnIndex: number
+  sendStartedAt: number
+}
+
+export interface ApplyBrowserShellSolTurnEventsInput {
+  scopeId: string
+  sessionId: string
+  turnId: string
+  events: CanonicalSolAgentEvent[]
+  isStreaming: boolean
+}
+
+export interface EndBrowserShellSolTurnInput {
+  scopeId: string
+  sessionId: string
+  turnId: string
+  end: BrowserShellChatEndPayload
+}
+
+export interface HydrateBrowserShellSolTurnInput {
+  scopeId: string
+  sessionId: string
+  turns: Array<{
+    turnId: string
+    requestId: string
+    events: CanonicalSolAgentEvent[]
+    end?: BrowserShellChatEndPayload
+  }>
+}
+
+function nowMs(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now()
+}
+
+function createMetrics(): BrowserShellSolTurnMetrics {
+  return {
+    sendStartedAt: null,
+    turnStartedAt: null,
+    firstAssistantEventAt: null,
+    lastEventReceivedAt: null,
+    lastReduceDurationMs: 0,
+    eventsReceived: 0,
+  }
+}
+
+function createSnapshot(
+  session: Pick<
+    SessionStore,
+    | 'scopeId'
+    | 'sessionId'
+    | 'version'
+    | 'activeTurnId'
+    | 'activeRequestId'
+    | 'isStreaming'
+    | 'metrics'
+    | 'end'
+    | 'reducer'
+    | 'turnIndexByTurnId'
+  >,
+): BrowserShellSolTurnSnapshot {
+  const state = session.reducer.getState()
+  const runTurnIndex = new Map<string, number>()
+  for (const event of state.events) {
+    const turnIndex = session.turnIndexByTurnId.get(event.turnId)
+    if (turnIndex === undefined || runTurnIndex.has(event.runId)) continue
+    runTurnIndex.set(event.runId, turnIndex)
+  }
+  const agentRuns = state.agentRuns.map((run) => ({
+    ...run,
+    turnIndex: runTurnIndex.get(run.runId) ?? run.turnIndex,
+    items: run.items.slice(),
+  }))
+
+  return {
+    version: session.version,
+    scopeId: session.scopeId,
+    sessionId: session.sessionId,
+    activeTurnId: session.activeTurnId,
+    activeRequestId: session.activeRequestId,
+    isStreaming: session.isStreaming,
+    state,
+    agentRuns,
+    metrics: { ...session.metrics },
+    end: session.end,
+  }
+}
+
+function createEmptySnapshot(scopeId: string, sessionId: string): BrowserShellSolTurnSnapshot {
+  return {
+    version: 0,
+    scopeId,
+    sessionId,
+    activeTurnId: null,
+    activeRequestId: null,
+    isStreaming: false,
+    state: createSolAgentEventReducerState(),
+    agentRuns: [],
+    metrics: createMetrics(),
+    end: null,
+  }
+}
+
+class BrowserShellSolTurnStore {
+  private readonly sessions = new Map<string, SessionStore>()
+  private readonly emptySnapshots = new Map<string, BrowserShellSolTurnSnapshot>()
+
+  subscribe(scopeId: string, sessionId: string, listener: Listener): () => void {
+    const session = this.getOrCreateSession(scopeId, sessionId)
+    session.listeners.add(listener)
+    return () => {
+      session.listeners.delete(listener)
+    }
+  }
+
+  getSnapshot(scopeId: string, sessionId: string): BrowserShellSolTurnSnapshot {
+    const key = this.getKey(scopeId, sessionId)
+    const session = this.sessions.get(key)
+    if (session) return session.snapshot
+    let empty = this.emptySnapshots.get(key)
+    if (!empty) {
+      empty = createEmptySnapshot(scopeId, sessionId)
+      this.emptySnapshots.set(key, empty)
+    }
+    return empty
+  }
+
+  beginTurn(input: BeginBrowserShellSolTurnInput): void {
+    const session = this.getOrCreateSession(input.scopeId, input.sessionId)
+    this.pruneFromTurnIndex(session, input.activeTurnIndex)
+    session.turnIndexByTurnId.set(input.turnId, input.activeTurnIndex)
+    session.activeTurnId = input.turnId
+    session.activeRequestId = input.requestId
+    session.isStreaming = true
+    session.end = null
+    session.metrics = {
+      ...session.metrics,
+      sendStartedAt: input.sendStartedAt,
+      turnStartedAt: nowMs(),
+      firstAssistantEventAt: null,
+      lastEventReceivedAt: null,
+      lastReduceDurationMs: 0,
+    }
+    this.publish(session, { immediate: true })
+  }
+
+  applyEvents(input: ApplyBrowserShellSolTurnEventsInput): void {
+    if (input.events.length === 0) return
+    const session = this.getOrCreateSession(input.scopeId, input.sessionId)
+    session.turnIndexByTurnId.set(
+      input.turnId,
+      session.turnIndexByTurnId.get(input.turnId) ?? Math.max(0, session.turnIndexByTurnId.size),
+    )
+    session.activeTurnId = input.turnId
+    session.isStreaming = input.isStreaming
+    session.metrics.lastEventReceivedAt = nowMs()
+    session.metrics.eventsReceived += input.events.length
+    if (
+      session.metrics.firstAssistantEventAt === null &&
+      input.events.some((event) => event.kind === 'message.delta' || event.kind === 'message.completed')
+    ) {
+      session.metrics.firstAssistantEventAt = session.metrics.lastEventReceivedAt
+    }
+
+    const reduceStartedAt = nowMs()
+    session.reducer.apply(input.events, { isStreaming: input.isStreaming })
+    session.metrics.lastReduceDurationMs = Math.max(0, nowMs() - reduceStartedAt)
+    this.publish(session)
+  }
+
+  endTurn(input: EndBrowserShellSolTurnInput): void {
+    const session = this.getOrCreateSession(input.scopeId, input.sessionId)
+    if (session.activeTurnId === input.turnId) {
+      session.isStreaming = false
+      session.end = input.end
+      this.publish(session, { immediate: true })
+    }
+  }
+
+  resetSession(scopeId: string, sessionId: string): void {
+    const session = this.sessions.get(this.getKey(scopeId, sessionId))
+    if (!session) return
+    session.reducer.reset()
+    session.turnIndexByTurnId.clear()
+    session.activeTurnId = null
+    session.activeRequestId = null
+    session.isStreaming = false
+    session.end = null
+    session.metrics = createMetrics()
+    this.publish(session, { immediate: true })
+  }
+
+  hydrateSession(input: HydrateBrowserShellSolTurnInput): void {
+    const session = this.getOrCreateSession(input.scopeId, input.sessionId)
+    if (session.isStreaming) return
+
+    session.reducer.reset()
+    session.turnIndexByTurnId.clear()
+    session.activeTurnId = null
+    session.activeRequestId = null
+    session.isStreaming = false
+    session.end = null
+    session.metrics = createMetrics()
+
+    const events: CanonicalSolAgentEvent[] = []
+    input.turns.forEach((turn, index) => {
+      session.turnIndexByTurnId.set(turn.turnId, index)
+      events.push(...turn.events)
+      if (turn.end) session.end = turn.end
+    })
+    if (events.length > 0) {
+      session.reducer.apply(events, { isStreaming: false })
+      session.metrics.eventsReceived = events.length
+      session.metrics.lastEventReceivedAt = nowMs()
+    }
+    this.publish(session, { immediate: true })
+  }
+
+  private getKey(scopeId: string, sessionId: string): string {
+    return `${scopeId}::${sessionId}`
+  }
+
+  private getOrCreateSession(scopeId: string, sessionId: string): SessionStore {
+    const key = this.getKey(scopeId, sessionId)
+    let session = this.sessions.get(key)
+    if (session) return session
+    const reducer = new SolAgentEventReducer()
+    session = {
+      scopeId,
+      sessionId,
+      reducer,
+      listeners: new Set(),
+      publishTimer: null,
+      publishPending: false,
+      turnIndexByTurnId: new Map(),
+      version: 0,
+      activeTurnId: null,
+      activeRequestId: null,
+      isStreaming: false,
+      metrics: createMetrics(),
+      end: null,
+      snapshot: createEmptySnapshot(scopeId, sessionId),
+    }
+    this.sessions.set(key, session)
+    this.emptySnapshots.delete(key)
+    return session
+  }
+
+  private pruneFromTurnIndex(session: SessionStore, activeTurnIndex: number): void {
+    const state = session.reducer.getState()
+    if (state.events.length === 0) return
+    const retainedEvents = state.events.filter((event) => {
+      const eventTurnIndex = session.turnIndexByTurnId.get(event.turnId)
+      return eventTurnIndex === undefined || eventTurnIndex < activeTurnIndex
+    })
+    if (retainedEvents.length === state.events.length) return
+
+    const retainedTurnIds = new Set(retainedEvents.map((event) => event.turnId))
+    for (const turnId of session.turnIndexByTurnId.keys()) {
+      if (!retainedTurnIds.has(turnId)) session.turnIndexByTurnId.delete(turnId)
+    }
+    session.reducer.reset()
+    if (retainedEvents.length > 0) {
+      session.reducer.apply(retainedEvents, { isStreaming: false })
+    }
+  }
+
+  private publish(session: SessionStore, options: { immediate?: boolean } = {}): void {
+    if (options.immediate) {
+      this.cancelScheduledPublish(session)
+      this.flushPublish(session)
+      return
+    }
+    if (session.publishPending) return
+    session.publishPending = true
+    const run = () => {
+      session.publishTimer = null
+      session.publishPending = false
+      this.flushPublish(session)
+    }
+    if (typeof requestAnimationFrame === 'function') {
+      session.publishTimer = requestAnimationFrame(run)
+    } else {
+      session.publishTimer = setTimeout(run, 16)
+    }
+  }
+
+  private cancelScheduledPublish(session: SessionStore): void {
+    if (!session.publishPending) return
+    if (session.publishTimer !== null) {
+      if (typeof cancelAnimationFrame === 'function' && typeof session.publishTimer === 'number') {
+        cancelAnimationFrame(session.publishTimer)
+      } else {
+        clearTimeout(session.publishTimer as ReturnType<typeof setTimeout>)
+      }
+    }
+    session.publishTimer = null
+    session.publishPending = false
+  }
+
+  private flushPublish(session: SessionStore): void {
+    session.version += 1
+    session.snapshot = createSnapshot(session)
+    for (const listener of session.listeners) listener()
+  }
+}
+
+export const browserShellSolTurnStore = new BrowserShellSolTurnStore()

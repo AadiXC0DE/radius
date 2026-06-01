@@ -1,0 +1,335 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type {
+  ProjectGitBranch,
+  ProjectGitRequestKind,
+  ProjectGitStatusResponse,
+} from '@shared/project-git/contracts'
+import { createProjectGitBlockedCheckout } from '../lib/blocked-checkout'
+import type { ProjectGitBlockedCheckout } from '../types'
+
+export interface ProjectGitBranchWorkflowMetadata {
+  requestId: number
+  requestKind: ProjectGitRequestKind
+}
+
+export interface ProjectGitCommitCheckoutRequest {
+  branchName: string
+  includeUnstaged: boolean
+  message: string
+}
+
+export interface UseProjectGitBranchWorkflowOptions {
+  projectPath: string | null
+  onRefreshBranches: (metadata: ProjectGitBranchWorkflowMetadata) => void
+  onCheckoutBranch: (
+    branchName: string,
+    metadata: ProjectGitBranchWorkflowMetadata,
+  ) => void
+  onCreateAndCheckoutBranch: (
+    branchName: string,
+    metadata: ProjectGitBranchWorkflowMetadata,
+  ) => void
+  onCommitAndCheckoutBranch: (
+    request: ProjectGitCommitCheckoutRequest,
+    metadata: ProjectGitBranchWorkflowMetadata,
+  ) => void
+}
+
+export type ProjectGitBranchWorkflowCommandResult =
+  | { kind: 'noop' }
+  | { kind: 'requested' }
+
+export type ProjectGitBranchWorkflowResponseResult =
+  | { kind: 'ignored' }
+  | { kind: 'handled'; currentBranchMissing: boolean }
+
+export function useProjectGitBranchWorkflow({
+  projectPath,
+  onRefreshBranches,
+  onCheckoutBranch,
+  onCreateAndCheckoutBranch,
+  onCommitAndCheckoutBranch,
+}: UseProjectGitBranchWorkflowOptions) {
+  const [branchState, setBranchState] =
+    useState<ProjectGitStatusResponse | null>(null)
+  const [pendingBranchName, setPendingBranchName] = useState<string | null>(null)
+  const [branchError, setBranchError] = useState<string | null>(null)
+  const [createBranchOpen, setCreateBranchOpen] = useState(false)
+  const [newBranchName, setNewBranchName] = useState('')
+  const [blockedCheckout, setBlockedCheckout] =
+    useState<ProjectGitBlockedCheckout | null>(null)
+  const [isCommitModalOpen, setIsCommitModalOpen] = useState(false)
+  const [isCommitting, setIsCommitting] = useState(false)
+  const [commitError, setCommitError] = useState<string | null>(null)
+  const requestIdRef = useRef(0)
+  const latestRefreshRequestIdRef = useRef(0)
+  const activeBranchOperationRequestIdRef = useRef(0)
+  const pendingCreateBranchRef = useRef<string | null>(null)
+  const pendingBranchRef = useRef<string | null>(null)
+
+  const projectBranchState = branchState?.success ? branchState : null
+  const currentBranch = projectBranchState?.currentBranch ?? null
+  const branchOptions: ProjectGitBranch[] = projectBranchState?.branches ?? []
+  const branchNames = branchOptions.map((branch) => branch.name)
+
+  const nextRequestMetadata = useCallback(
+    (requestKind: ProjectGitRequestKind): ProjectGitBranchWorkflowMetadata => {
+      const requestId = requestIdRef.current + 1
+      requestIdRef.current = requestId
+      if (requestKind === 'refresh') {
+        latestRefreshRequestIdRef.current = requestId
+      } else {
+        activeBranchOperationRequestIdRef.current = requestId
+      }
+      return { requestId, requestKind }
+    },
+    [],
+  )
+
+  const shouldIgnoreStatusResponse = useCallback(
+    (payload: ProjectGitStatusResponse): boolean => {
+      if (payload.requestKind === 'refresh') {
+        if (
+          pendingBranchRef.current ||
+          pendingCreateBranchRef.current ||
+          activeBranchOperationRequestIdRef.current !== 0
+        ) {
+          return true
+        }
+        if (latestRefreshRequestIdRef.current > 0 && payload.requestId == null) {
+          return true
+        }
+        return (
+          payload.requestId != null &&
+          payload.requestId !== latestRefreshRequestIdRef.current
+        )
+      }
+
+      if (payload.requestKind) {
+        if (activeBranchOperationRequestIdRef.current === 0) {
+          return true
+        }
+        return (
+          payload.requestId != null &&
+          payload.requestId !== activeBranchOperationRequestIdRef.current
+        )
+      }
+
+      return false
+    },
+    [],
+  )
+
+  const resetProjectBranches = useCallback(
+    (options?: { closeCreateBranch?: boolean }) => {
+      setBranchState(null)
+      setPendingBranchName(null)
+      setBranchError(null)
+      pendingCreateBranchRef.current = null
+      pendingBranchRef.current = null
+      setBlockedCheckout(null)
+      setIsCommitModalOpen(false)
+      setIsCommitting(false)
+      setCommitError(null)
+      activeBranchOperationRequestIdRef.current = 0
+      if (options?.closeCreateBranch) {
+        setCreateBranchOpen(false)
+      }
+    },
+    [],
+  )
+
+  const refreshBranches = useCallback((): ProjectGitBranchWorkflowCommandResult => {
+    if (!projectPath) {
+      return { kind: 'noop' }
+    }
+    setBranchError(null)
+    onRefreshBranches(nextRequestMetadata('refresh'))
+    return { kind: 'requested' }
+  }, [nextRequestMetadata, onRefreshBranches, projectPath])
+
+  useEffect(() => {
+    resetProjectBranches()
+    if (!projectPath) {
+      return
+    }
+    refreshBranches()
+  }, [projectPath, refreshBranches, resetProjectBranches])
+
+  const handleStatusResponse = useCallback(
+    (
+      payload: ProjectGitStatusResponse,
+    ): ProjectGitBranchWorkflowResponseResult => {
+      if (shouldIgnoreStatusResponse(payload)) {
+        return { kind: 'ignored' }
+      }
+
+      const attemptedBranch =
+        pendingCreateBranchRef.current ?? pendingBranchRef.current
+      if (payload.requestKind && payload.requestKind !== 'refresh') {
+        activeBranchOperationRequestIdRef.current = 0
+      }
+      setPendingBranchName(null)
+      pendingBranchRef.current = null
+      setIsCommitting(false)
+
+      if (payload.success) {
+        setBranchState(payload)
+        if (
+          pendingCreateBranchRef.current &&
+          payload.currentBranch === pendingCreateBranchRef.current
+        ) {
+          setCreateBranchOpen(false)
+          setNewBranchName('')
+        }
+        pendingCreateBranchRef.current = null
+        setBlockedCheckout(null)
+        setIsCommitModalOpen(false)
+        setCommitError(null)
+        setBranchError(null)
+        return {
+          kind: 'handled',
+          currentBranchMissing: !payload.currentBranch,
+        }
+      } else {
+        pendingCreateBranchRef.current = null
+        const blocked = createProjectGitBlockedCheckout(attemptedBranch, payload)
+        if (blocked) {
+          setBlockedCheckout(blocked)
+          setIsCommitModalOpen(false)
+          setCommitError(null)
+          setBranchError(null)
+        } else if (payload.requestKind === 'commit-checkout') {
+          setCommitError(payload.error)
+          setBranchError(null)
+        } else {
+          setBlockedCheckout(null)
+          setIsCommitModalOpen(false)
+          setCommitError(null)
+          setBranchError(payload.error)
+        }
+        return { kind: 'handled', currentBranchMissing: false }
+      }
+    },
+    [shouldIgnoreStatusResponse],
+  )
+
+  const selectBranch = useCallback(
+    (branchName: string): ProjectGitBranchWorkflowCommandResult => {
+      if (!projectPath || branchName === currentBranch) {
+        return { kind: 'noop' }
+      }
+      setPendingBranchName(branchName)
+      pendingBranchRef.current = branchName
+      setBranchError(null)
+      setBlockedCheckout(null)
+      setCommitError(null)
+      onCheckoutBranch(branchName, nextRequestMetadata('checkout'))
+      return { kind: 'requested' }
+    },
+    [currentBranch, nextRequestMetadata, onCheckoutBranch, projectPath],
+  )
+
+  const openCreateBranch = useCallback(() => {
+    setCreateBranchOpen(true)
+    setBranchError(null)
+    setNewBranchName('')
+  }, [])
+
+  const closeCreateBranch = useCallback(() => {
+    setCreateBranchOpen(false)
+    setBranchError(null)
+    pendingCreateBranchRef.current = null
+    pendingBranchRef.current = null
+    setPendingBranchName(null)
+  }, [])
+
+  const submitCreateBranch = useCallback((): ProjectGitBranchWorkflowCommandResult => {
+    if (!projectPath) {
+      return { kind: 'noop' }
+    }
+    const trimmedBranchName = newBranchName.trim()
+    if (!trimmedBranchName) {
+      return { kind: 'noop' }
+    }
+    pendingCreateBranchRef.current = trimmedBranchName
+    pendingBranchRef.current = trimmedBranchName
+    setPendingBranchName(trimmedBranchName)
+    setBranchError(null)
+    setBlockedCheckout(null)
+    setCommitError(null)
+    onCreateAndCheckoutBranch(
+      trimmedBranchName,
+      nextRequestMetadata('create-checkout'),
+    )
+    return { kind: 'requested' }
+  }, [
+    newBranchName,
+    nextRequestMetadata,
+    onCreateAndCheckoutBranch,
+    projectPath,
+  ])
+
+  const closeBlockedCheckout = useCallback(() => {
+    setBlockedCheckout(null)
+    setCommitError(null)
+    setIsCommitModalOpen(false)
+    setIsCommitting(false)
+  }, [])
+
+  const openCommitFlow = useCallback(() => {
+    setBranchError(null)
+    setCommitError(null)
+    setIsCommitModalOpen(true)
+  }, [])
+
+  const commitAndSwitchBranch = useCallback(
+    (
+      message: string,
+      options: { includeUnstaged: boolean },
+    ): ProjectGitBranchWorkflowCommandResult => {
+      if (!projectPath || !blockedCheckout) {
+        return { kind: 'noop' }
+      }
+      setIsCommitting(true)
+      setCommitError(null)
+      pendingBranchRef.current = blockedCheckout.branchName
+      onCommitAndCheckoutBranch(
+        {
+          branchName: blockedCheckout.branchName,
+          includeUnstaged: options.includeUnstaged,
+          message,
+        },
+        nextRequestMetadata('commit-checkout'),
+      )
+      return { kind: 'requested' }
+    },
+    [blockedCheckout, nextRequestMetadata, onCommitAndCheckoutBranch, projectPath],
+  )
+
+  return {
+    branchOptions,
+    branchNames,
+    pendingBranchName,
+    branchError,
+    createBranchOpen,
+    newBranchName,
+    blockedCheckout,
+    isCommitModalOpen,
+    isCommitting,
+    commitError,
+    currentBranch,
+    isCreatingBranch: pendingCreateBranchRef.current !== null,
+    setNewBranchName,
+    handleStatusResponse,
+    resetProjectBranches,
+    refreshBranches,
+    selectBranch,
+    openCreateBranch,
+    closeCreateBranch,
+    submitCreateBranch,
+    openCommitFlow,
+    closeBlockedCheckout,
+    commitAndSwitchBranch,
+  } as const
+}

@@ -1,0 +1,544 @@
+import { describe, it, expect } from 'vitest'
+import { IncrementalAgentProcessor } from '../IncrementalAgentProcessor'
+import type { AgentThinkingEvent, AgentAssistantEvent, AgentToolCallEvent, AgentSystemEvent, AgentResultEvent, AgentEvent } from '../agent/types'
+import type { AssistantItem, InterleavedExploreItem } from '../agent/output-types'
+
+function processWithOpencode(events: AgentEvent[], opts?: { isStreaming?: boolean }) {
+  const processor = new IncrementalAgentProcessor()
+  return processor.processEvents(events, { adapterId: 'opencode', isStreaming: opts?.isStreaming ?? true })
+}
+
+function processWithCodex(events: AgentEvent[], opts?: { isStreaming?: boolean }) {
+  const processor = new IncrementalAgentProcessor()
+  return processor.processEvents(events, { adapterId: 'codex', isStreaming: opts?.isStreaming ?? true })
+}
+
+describe('IncrementalAgentProcessor', () => {
+  // ==========================================================================
+  // 1. promoteBeforeKey ordering fix (core bug)
+  // ==========================================================================
+
+  describe('promoteBeforeKey ordering fix', () => {
+    it('text-before-thinking renders in correct order', () => {
+      const events: AgentEvent[] = [
+        { type: 'assistant', runId: 'run-1', text: '\n\n', isFinal: false } as AgentAssistantEvent,
+        { type: 'thinking', subtype: 'started', runId: 'run-1', text: '' } as AgentThinkingEvent,
+        { type: 'thinking', subtype: 'delta', runId: 'run-1', text: 'reasoning...' } as AgentThinkingEvent,
+        { type: 'assistant', runId: 'run-1', text: 'Here is the response text that is long enough', isFinal: false } as AgentAssistantEvent,
+      ]
+
+      const result = processWithOpencode(events)
+      const kinds = result.items.map(i => i.kind)
+
+      expect(kinds[0]).toBe('interleaved-explore')
+      expect(kinds[1]).toBe('assistant')
+    })
+
+    it('normal order (thinking first) still works', () => {
+      const events: AgentEvent[] = [
+        { type: 'thinking', subtype: 'started', runId: 'run-1', text: '' } as AgentThinkingEvent,
+        { type: 'thinking', subtype: 'delta', runId: 'run-1', text: 'reasoning...' } as AgentThinkingEvent,
+        { type: 'assistant', runId: 'run-1', text: 'Here is the response text that is long enough', isFinal: false } as AgentAssistantEvent,
+      ]
+
+      const result = processWithOpencode(events)
+      const kinds = result.items.map(i => i.kind)
+
+      expect(kinds[0]).toBe('interleaved-explore')
+      expect(kinds[1]).toBe('assistant')
+    })
+
+    it('whitespace-only text before thinking', () => {
+      const events: AgentEvent[] = [
+        { type: 'assistant', runId: 'run-1', text: '  \t\n', isFinal: false } as AgentAssistantEvent,
+        { type: 'thinking', subtype: 'started', runId: 'run-1', text: '' } as AgentThinkingEvent,
+        { type: 'assistant', runId: 'run-1', text: 'This is the actual long response text', isFinal: false } as AgentAssistantEvent,
+      ]
+
+      const result = processWithOpencode(events)
+      const kinds = result.items.map(i => i.kind)
+
+      const exploreIdx = kinds.indexOf('interleaved-explore')
+      const assistantIdx = kinds.indexOf('assistant')
+      expect(exploreIdx).toBeGreaterThanOrEqual(0)
+      expect(assistantIdx).toBeGreaterThan(exploreIdx)
+    })
+
+    it('substantive text before thinking', () => {
+      const events: AgentEvent[] = [
+        { type: 'assistant', runId: 'run-1', text: "I'll", isFinal: false } as AgentAssistantEvent,
+        { type: 'thinking', subtype: 'started', runId: 'run-1', text: '' } as AgentThinkingEvent,
+        { type: 'assistant', runId: 'run-1', text: ' help you with that request right away', isFinal: false } as AgentAssistantEvent,
+      ]
+
+      const result = processWithOpencode(events)
+      const kinds = result.items.map(i => i.kind)
+
+      const exploreIdx = kinds.indexOf('interleaved-explore')
+      const assistantIdx = kinds.indexOf('assistant')
+      expect(exploreIdx).toBeGreaterThanOrEqual(0)
+      expect(assistantIdx).toBeGreaterThan(exploreIdx)
+    })
+  })
+
+  // ==========================================================================
+  // 2. Multi-batch correctness (regression guard)
+  // ==========================================================================
+
+  describe('multi-batch correctness', () => {
+    it('multiple batches interleave correctly with assistant items', () => {
+      const events: AgentEvent[] = [
+        // Batch 0: thinking before first assistant
+        { type: 'thinking', subtype: 'started', runId: 'run-1', text: '' } as AgentThinkingEvent,
+        { type: 'thinking', subtype: 'delta', runId: 'run-1', text: 'first thought' } as AgentThinkingEvent,
+        // Assistant 0: closes batch 0
+        { type: 'assistant', runId: 'run-1', text: 'First response that is long enough to close the batch', modelCallId: 'call-1', isFinal: true } as AgentAssistantEvent,
+        // Batch 1: thinking before second assistant
+        { type: 'thinking', subtype: 'started', runId: 'run-1', text: '' } as AgentThinkingEvent,
+        { type: 'thinking', subtype: 'delta', runId: 'run-1', text: 'second thought' } as AgentThinkingEvent,
+        // Assistant 1: closes batch 1
+        { type: 'assistant', runId: 'run-1', text: 'Second response that is also long enough to close the batch', modelCallId: 'call-2', isFinal: true } as AgentAssistantEvent,
+      ]
+
+      const result = processWithOpencode(events)
+      const kinds = result.items.map(i => i.kind)
+
+      // Expect ordering: batch-0, assistant-0, batch-1, assistant-1
+      expect(kinds).toEqual([
+        'interleaved-explore',
+        'assistant',
+        'interleaved-explore',
+        'assistant',
+      ])
+    })
+
+    it('batch from run A does not promote before assistant from run B', () => {
+      const events: AgentEvent[] = [
+        // Run A: text-before-thinking pattern
+        { type: 'assistant', runId: 'run-a', text: '\n\n', isFinal: false } as AgentAssistantEvent,
+        { type: 'thinking', subtype: 'started', runId: 'run-a', text: '' } as AgentThinkingEvent,
+        { type: 'thinking', subtype: 'delta', runId: 'run-a', text: 'thinking A' } as AgentThinkingEvent,
+        { type: 'assistant', runId: 'run-a', text: 'Response A is long enough to close the batch', isFinal: true } as AgentAssistantEvent,
+        // Run B: text-before-thinking pattern
+        { type: 'assistant', runId: 'run-b', text: '\n\n', isFinal: false } as AgentAssistantEvent,
+        { type: 'thinking', subtype: 'started', runId: 'run-b', text: '' } as AgentThinkingEvent,
+        { type: 'thinking', subtype: 'delta', runId: 'run-b', text: 'thinking B' } as AgentThinkingEvent,
+        { type: 'assistant', runId: 'run-b', text: 'Response B is long enough to close the batch', isFinal: true } as AgentAssistantEvent,
+      ]
+
+      const result = processWithOpencode(events)
+
+      const runAItems = result.items.filter(i => {
+        if (i.kind === 'interleaved-explore') return (i as InterleavedExploreItem).runId === 'run-a'
+        if (i.kind === 'assistant') return (i as AssistantItem).runId === 'run-a'
+        return false
+      })
+      const runBItems = result.items.filter(i => {
+        if (i.kind === 'interleaved-explore') return (i as InterleavedExploreItem).runId === 'run-b'
+        if (i.kind === 'assistant') return (i as AssistantItem).runId === 'run-b'
+        return false
+      })
+
+      // Each run should have its own batch + assistant pair
+      expect(runAItems.map(i => i.kind)).toEqual(['interleaved-explore', 'assistant'])
+      expect(runBItems.map(i => i.kind)).toEqual(['interleaved-explore', 'assistant'])
+    })
+  })
+
+  // ==========================================================================
+  // 3. Interleaved batch lifecycle
+  // ==========================================================================
+
+  describe('interleaved batch lifecycle', () => {
+    it('thinking segments accumulate in batch', () => {
+      const events: AgentEvent[] = [
+        { type: 'thinking', subtype: 'started', runId: 'run-1', text: '' } as AgentThinkingEvent,
+        { type: 'thinking', subtype: 'delta', runId: 'run-1', text: 'Hello ' } as AgentThinkingEvent,
+        { type: 'thinking', subtype: 'delta', runId: 'run-1', text: 'world' } as AgentThinkingEvent,
+      ]
+
+      const result = processWithOpencode(events)
+
+      const explore = result.items.find(i => i.kind === 'interleaved-explore') as InterleavedExploreItem
+      expect(explore).toBeDefined()
+
+      const thinkingSegments = explore.items.filter(i => i.kind === 'thinking-segment')
+      expect(thinkingSegments).toHaveLength(1)
+      expect(thinkingSegments[0].text).toBe('Hello world')
+    })
+
+    it('tool calls are absorbed into active batch', () => {
+      const events: AgentEvent[] = [
+        { type: 'thinking', subtype: 'started', runId: 'run-1', text: '' } as AgentThinkingEvent,
+        {
+          type: 'tool_call', subtype: 'started', runId: 'run-1',
+          callId: 'read-1', toolName: 'Read', toolLabel: 'Reading file',
+          args: { path: 'test.ts' },
+        } as AgentToolCallEvent,
+        {
+          type: 'tool_call', subtype: 'completed', runId: 'run-1',
+          callId: 'read-1', toolName: 'Read', toolLabel: 'Reading file',
+          result: { success: { content: 'data' } },
+        } as AgentToolCallEvent,
+      ]
+
+      const result = processWithOpencode(events)
+
+      const explore = result.items.find(i => i.kind === 'interleaved-explore') as InterleavedExploreItem
+      expect(explore).toBeDefined()
+
+      expect(explore.items.some(i => i.kind === 'thinking-segment')).toBe(true)
+      expect(explore.items.some(i => i.kind === 'tool')).toBe(true)
+    })
+
+    it('cancelled tool calls preserve args and structured errors for inspection', () => {
+      const events: AgentEvent[] = [
+        {
+          type: 'tool_call', subtype: 'started', runId: 'run-1',
+          callId: 'browser-run', toolName: 'browser_run', toolLabel: 'Running browser harness',
+          args: { code: 'return document.title' },
+          tool: { kind: 'unknown', protocol: 'native', isExploreLike: false },
+        } as AgentToolCallEvent,
+        {
+          type: 'tool_call', subtype: 'cancelled', runId: 'run-1',
+          callId: 'browser-run', toolName: 'browser_run', toolLabel: 'Running browser harness',
+          args: { code: 'return document.title' },
+          result: { error: { message: 'No active tab' } },
+          tool: { kind: 'unknown', protocol: 'native', isExploreLike: false },
+        } as AgentToolCallEvent,
+      ]
+
+      const result = processWithCodex(events)
+      const explore = result.items.find(i => i.kind === 'interleaved-explore') as InterleavedExploreItem
+      const browserRun = explore.items.find((i) => i.kind === 'tool' && i.callId === 'browser-run')
+
+      expect(browserRun).toMatchObject({
+        kind: 'tool',
+        status: 'cancelled',
+        payload: {
+          args: { code: 'return document.title' },
+          result: { error: { message: 'No active tab' } },
+        },
+      })
+    })
+
+    it('permission prompt lifecycle tools are not absorbed into codex batches', () => {
+      const events: AgentEvent[] = [
+        {
+          type: 'tool_call', subtype: 'pending', runId: 'run-1',
+          callId: 'codex-permission-perm-1', toolName: 'CodexCommandExec', toolLabel: 'Run command',
+          args: {},
+          permissionRequest: {
+            permissionId: 'perm-1',
+            requestId: 'request-1',
+            provider: 'codex',
+            summary: 'Run command?',
+            decisions: [{ id: 'allow_once', label: 'Yes' }],
+          },
+        } as AgentToolCallEvent,
+        {
+          type: 'tool_call', subtype: 'started', runId: 'run-1',
+          callId: 'codex-permission-perm-1', toolName: 'CodexCommandExec', toolLabel: 'Run command',
+          args: {},
+        } as AgentToolCallEvent,
+        {
+          type: 'tool_call', subtype: 'completed', runId: 'run-1',
+          callId: 'cmd-1', toolName: 'CodexCommandExec', toolLabel: 'Ran command',
+          args: { command: 'touch /tmp/example' },
+          result: { success: { command: 'touch /tmp/example', exitCode: 0 } },
+        } as AgentToolCallEvent,
+      ]
+
+      const result = processWithCodex(events, { isStreaming: false })
+      const explore = result.items.find(i => i.kind === 'interleaved-explore') as InterleavedExploreItem
+
+      expect(explore).toBeDefined()
+      expect(explore.items.map(item => item.kind === 'tool' ? item.callId : item.key)).toEqual(['cmd-1'])
+    })
+
+    it('substantive assistant text closes the batch', () => {
+      const events: AgentEvent[] = [
+        { type: 'thinking', subtype: 'started', runId: 'run-1', text: '' } as AgentThinkingEvent,
+        { type: 'thinking', subtype: 'delta', runId: 'run-1', text: 'reasoning' } as AgentThinkingEvent,
+        { type: 'assistant', runId: 'run-1', text: 'This is a long enough response text to close the batch', isFinal: false } as AgentAssistantEvent,
+      ]
+
+      const result = processWithOpencode(events)
+
+      const explore = result.items.find(i => i.kind === 'interleaved-explore') as InterleavedExploreItem
+      expect(explore).toBeDefined()
+      expect(explore.isActive).toBe(false)
+    })
+
+    it('short/whitespace text does NOT close the batch', () => {
+      const events: AgentEvent[] = [
+        { type: 'thinking', subtype: 'started', runId: 'run-1', text: '' } as AgentThinkingEvent,
+        { type: 'thinking', subtype: 'delta', runId: 'run-1', text: 'reasoning' } as AgentThinkingEvent,
+        { type: 'assistant', runId: 'run-1', text: '\n\n', isFinal: false } as AgentAssistantEvent,
+      ]
+
+      const result = processWithOpencode(events)
+
+      const explore = result.items.find(i => i.kind === 'interleaved-explore') as InterleavedExploreItem
+      expect(explore).toBeDefined()
+      expect(explore.isActive).toBe(true)
+    })
+  })
+
+  describe('steering status boundaries', () => {
+    it('splits the active assistant at a steering marker while preserving the live segment', () => {
+      const events: AgentEvent[] = [
+        {
+          type: 'assistant',
+          runId: 'run-1',
+          text: 'Before the steering instruction.',
+          modelCallId: 'assistant-message-1',
+          isFinal: false,
+        } as AgentAssistantEvent,
+        {
+          type: 'system',
+          runId: 'run-1',
+          level: 'info',
+          message: 'Steered conversation',
+          display: 'status',
+        } as AgentSystemEvent,
+        {
+          type: 'assistant',
+          runId: 'run-1',
+          text: ' After the steering instruction.',
+          modelCallId: 'assistant-message-1',
+          isFinal: false,
+        } as AgentAssistantEvent,
+      ]
+
+      const result = processWithCodex(events)
+      const visible = result.items.filter((item) => item.kind === 'assistant' || item.kind === 'system')
+
+      expect(visible.map((item) => item.kind)).toEqual(['assistant', 'system', 'assistant'])
+      expect(visible[0]).toMatchObject({ kind: 'assistant', text: 'Before the steering instruction.', isFinal: true })
+      expect(visible[1]).toMatchObject({ kind: 'system', message: 'Steered conversation', display: 'status' })
+      expect((visible[2] as AssistantItem).text).toBe(' After the steering instruction.')
+    })
+
+    it('strips pre-steer text from final reused assistant messages after the marker', () => {
+      const events: AgentEvent[] = [
+        {
+          type: 'assistant',
+          runId: 'run-1',
+          text: 'Before steer.',
+          modelCallId: 'assistant-message-1',
+          isFinal: false,
+        } as AgentAssistantEvent,
+        {
+          type: 'system',
+          runId: 'run-1',
+          level: 'info',
+          message: 'Steered conversation',
+          display: 'status',
+        } as AgentSystemEvent,
+        {
+          type: 'assistant',
+          runId: 'run-1',
+          text: 'Before steer. After steer.',
+          modelCallId: 'assistant-message-1',
+          isFinal: true,
+        } as AgentAssistantEvent,
+      ]
+
+      const result = processWithCodex(events)
+      const visible = result.items.filter((item) => item.kind === 'assistant' || item.kind === 'system')
+
+      expect(visible.map((item) => item.kind)).toEqual(['assistant', 'system', 'assistant'])
+      expect(visible[0]).toMatchObject({ kind: 'assistant', text: 'Before steer.', isFinal: true })
+      expect(visible[1]).toMatchObject({ kind: 'system', message: 'Steered conversation', display: 'status' })
+      expect((visible[2] as AssistantItem).text).toBe(' After steer.')
+      expect((visible[2] as AssistantItem).isFinal).toBe(true)
+    })
+
+    it('does not strip post-steer text deltas that happen to share the pre-steer prefix', () => {
+      const events: AgentEvent[] = [
+        {
+          type: 'assistant',
+          runId: 'run-1',
+          text: 'Sure',
+          modelCallId: 'assistant-message-1',
+          isFinal: false,
+        } as AgentAssistantEvent,
+        {
+          type: 'system',
+          runId: 'run-1',
+          level: 'info',
+          message: 'Steered conversation',
+          display: 'status',
+        } as AgentSystemEvent,
+        {
+          type: 'assistant',
+          runId: 'run-1',
+          text: 'Sure, I can do that.',
+          modelCallId: 'assistant-message-1',
+          isFinal: false,
+          raw: { type: 'message_update', assistantMessageEvent: { type: 'text_delta' } },
+        } as AgentAssistantEvent,
+      ]
+
+      const result = processWithCodex(events)
+      const visible = result.items.filter((item) => item.kind === 'assistant' || item.kind === 'system')
+
+      expect(visible.map((item) => item.kind)).toEqual(['assistant', 'system', 'assistant'])
+      expect((visible[2] as AssistantItem).text).toBe('Sure, I can do that.')
+    })
+
+    it('splits active interleaved thinking batches around a steering marker', () => {
+      const events: AgentEvent[] = [
+        { type: 'thinking', subtype: 'started', runId: 'run-1', text: '' } as AgentThinkingEvent,
+        { type: 'thinking', subtype: 'delta', runId: 'run-1', text: 'Before steer.' } as AgentThinkingEvent,
+        {
+          type: 'system',
+          runId: 'run-1',
+          level: 'info',
+          message: 'Steered conversation',
+          display: 'status',
+        } as AgentSystemEvent,
+        { type: 'thinking', subtype: 'delta', runId: 'run-1', text: 'After steer.' } as AgentThinkingEvent,
+      ]
+
+      const result = processWithCodex(events)
+      const visible = result.items.filter((item) => item.kind === 'interleaved-explore' || item.kind === 'system')
+
+      expect(visible.map((item) => item.kind)).toEqual(['interleaved-explore', 'system', 'interleaved-explore'])
+      expect(visible[0]).toMatchObject({ kind: 'interleaved-explore', isActive: false })
+      expect(visible[1]).toMatchObject({ kind: 'system', message: 'Steered conversation', display: 'status' })
+      expect((visible[0] as InterleavedExploreItem).items[0]).toMatchObject({ text: 'Before steer.' })
+      expect((visible[2] as InterleavedExploreItem).items[0]).toMatchObject({ text: 'After steer.' })
+    })
+
+    it('does not count idle time before a steer as previous work duration on reload', () => {
+      const workStartedAt = 1_000
+      const lastPreSteerWorkAt = 9_000
+      const steerAt = 72_420_000
+      const postSteerWorkAt = steerAt + 1_000
+      const turnCompletedAt = steerAt + 31_000
+      const events: AgentEvent[] = [
+        { type: 'thinking', subtype: 'started', runId: 'run-1', text: '', timestampMs: workStartedAt } as AgentThinkingEvent,
+        { type: 'thinking', subtype: 'delta', runId: 'run-1', text: 'Before steer.', timestampMs: lastPreSteerWorkAt } as AgentThinkingEvent,
+        {
+          type: 'system',
+          runId: 'run-1',
+          level: 'info',
+          message: 'Steered conversation',
+          display: 'status',
+          timestampMs: steerAt,
+        } as AgentSystemEvent,
+        { type: 'thinking', subtype: 'delta', runId: 'run-1', text: 'After steer.', timestampMs: postSteerWorkAt } as AgentThinkingEvent,
+        { type: 'result', runId: 'run-1', exitCode: 0, timestampMs: turnCompletedAt } as AgentResultEvent,
+      ]
+
+      const result = processWithCodex(events, { isStreaming: false })
+      const workItems = result.items.filter((item) => item.kind === 'interleaved-explore') as InterleavedExploreItem[]
+
+      expect(workItems).toHaveLength(2)
+      expect(workItems[0].startedAtMs).toBe(workStartedAt)
+      expect(workItems[0].completedAtMs).toBe(lastPreSteerWorkAt)
+      expect((workItems[0].completedAtMs ?? 0) - (workItems[0].startedAtMs ?? 0)).toBe(8_000)
+      expect(workItems[1].startedAtMs).toBe(postSteerWorkAt)
+      expect(workItems[1].completedAtMs).toBe(turnCompletedAt)
+    })
+  })
+
+  // ==========================================================================
+  // 4. Key uniqueness and stability
+  // ==========================================================================
+
+  describe('key uniqueness and stability', () => {
+    it('assistant item keys are globally unique across runs', () => {
+      const events: AgentEvent[] = [
+        { type: 'assistant', runId: 'run-1', text: 'Response from run one is long enough', isFinal: true } as AgentAssistantEvent,
+        { type: 'assistant', runId: 'run-2', text: 'Response from run two is also long enough', isFinal: true } as AgentAssistantEvent,
+      ]
+
+      const result = processWithOpencode(events)
+
+      const assistantKeys = result.items
+        .filter(i => i.kind === 'assistant')
+        .map(i => i.key)
+      const uniqueKeys = new Set(assistantKeys)
+      expect(uniqueKeys.size).toBe(assistantKeys.length)
+    })
+
+    it('batch keys include runId for uniqueness', () => {
+      const events: AgentEvent[] = [
+        { type: 'thinking', subtype: 'started', runId: 'run-alpha', text: '' } as AgentThinkingEvent,
+        { type: 'thinking', subtype: 'delta', runId: 'run-alpha', text: 'thought' } as AgentThinkingEvent,
+        { type: 'assistant', runId: 'run-alpha', text: 'Long enough response to close the batch properly', isFinal: true } as AgentAssistantEvent,
+      ]
+
+      const result = processWithOpencode(events)
+
+      const exploreItems = result.items.filter(i => i.kind === 'interleaved-explore')
+      expect(exploreItems.length).toBeGreaterThan(0)
+      for (const item of exploreItems) {
+        expect(item.key).toContain('run-alpha')
+      }
+    })
+  })
+
+  // ==========================================================================
+  // 5. Edge cases
+  // ==========================================================================
+
+  describe('edge cases', () => {
+    it('empty text does not create an assistant item', () => {
+      const events: AgentEvent[] = [
+        { type: 'assistant', runId: 'run-1', text: '', isFinal: false } as AgentAssistantEvent,
+      ]
+
+      const result = processWithOpencode(events)
+
+      const assistantItems = result.items.filter(i => i.kind === 'assistant')
+      expect(assistantItems).toHaveLength(0)
+    })
+
+    it('finalized assistant items get new keys on new segments', () => {
+      const events: AgentEvent[] = [
+        { type: 'assistant', runId: 'run-1', text: 'First text segment is long', modelCallId: 'call-1', isFinal: true } as AgentAssistantEvent,
+        { type: 'assistant', runId: 'run-1', text: 'Second text segment is long', modelCallId: 'call-2', isFinal: false } as AgentAssistantEvent,
+      ]
+
+      const result = processWithOpencode(events)
+
+      const assistantItems = result.items.filter(i => i.kind === 'assistant') as AssistantItem[]
+      expect(assistantItems).toHaveLength(2)
+      expect(assistantItems[0].key).not.toBe(assistantItems[1].key)
+    })
+
+    it('preserves structured MCP metadata on tool items', () => {
+      const events: AgentEvent[] = [
+        {
+          type: 'tool_call',
+          subtype: 'pending',
+          runId: 'run-mcp',
+          callId: 'mcp-call-1',
+          toolName: 'CodexMcpTool',
+          toolLabel: 'list_issues:github',
+          args: { server: 'github', name: 'list_issues', owner: 'inspector' },
+          tool: {
+            kind: 'unknown',
+            protocol: 'mcp',
+            isExploreLike: true,
+            mcp: { serverId: 'github', toolName: 'list_issues' },
+          },
+        } as AgentToolCallEvent,
+      ]
+
+      const result = processWithCodex(events)
+      const explore = result.items.find(i => i.kind === 'interleaved-explore') as InterleavedExploreItem
+      const tool = explore.items.find(i => i.kind === 'tool')
+
+      expect(tool?.tool).toMatchObject({
+        protocol: 'mcp',
+        mcp: { serverId: 'github', toolName: 'list_issues' },
+      })
+      expect(tool?.status).toBe('pending')
+    })
+  })
+})

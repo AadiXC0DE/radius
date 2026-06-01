@@ -1,0 +1,161 @@
+import {
+  SidebarCloseIcon,
+  SidebarFavicon,
+} from '@renderer/features/tabs/components/tabs-sidebar-primitives'
+import { BrowserChromeTitleText } from '@renderer/features/tabs/components/browser-chrome-title-text'
+import { TabsSidebarSplitSegments } from '@renderer/features/tabs/components/tabs-sidebar-split-segments'
+import {
+  getBrowserTabChromeTitle,
+  shouldAnimateBrowserTabChromeTitle,
+} from '@renderer/features/tabs/lib/browser-tab-title'
+import { sidebarRenderRowKey } from '@renderer/features/tabs/lib/sidebar-layout-model'
+import { resolveSidebarCloseTabId } from '@renderer/features/tabs/lib/sidebar-tab-groups'
+import {
+  getTabSlotVisibleActiveState,
+  isTabSlotEntryVisiblyActive,
+} from '@renderer/features/tabs/lib/tab-slot-active-state'
+import type {
+  SidebarStyle,
+  TabsSidebarGroupTabRowItem,
+  TabsSidebarRowActions,
+  TabsSidebarRowDragHandlers,
+  TabsSidebarRowRefs,
+  TabsSidebarRowState,
+} from '@renderer/features/tabs/components/tabs-sidebar-row-types'
+
+type TabsSidebarGroupTabRowProps = {
+  actions: TabsSidebarRowActions
+  dragHandlers: TabsSidebarRowDragHandlers
+  item: TabsSidebarGroupTabRowItem
+  refs: TabsSidebarRowRefs
+  state: TabsSidebarRowState
+}
+
+export function TabsSidebarGroupTabRow({
+  actions,
+  dragHandlers,
+  item,
+  refs,
+  state,
+}: TabsSidebarGroupTabRowProps) {
+  const groupEntry = item.entry
+  const groupTab = groupEntry.tab
+  const groupTabTitle = getBrowserTabChromeTitle(groupTab)
+  const groupSlotLeaves = groupEntry.leaves
+  const groupIsSplit = groupEntry.kind === 'split'
+  const groupFavicon = groupTab.favicons[0] || ''
+  const splitPreviewItems = groupIsSplit
+    ? groupSlotLeaves.map((leaf) => {
+        const childTab = state.tabById.get(leaf.tabId)
+        return {
+          title: getBrowserTabChromeTitle(childTab),
+          url: childTab?.url || '',
+        }
+      })
+    : undefined
+  const visibleActiveState = getTabSlotVisibleActiveState(groupSlotLeaves, state)
+  const groupIsActive = isTabSlotEntryVisiblyActive(groupSlotLeaves, state)
+  const draggingGroupVisual = state.draggingGroupVisual
+  const wholeGroupIsDragging = draggingGroupVisual?.groupId === item.group.id
+  const groupIsVisuallyHovered = state.popoverPreviewTabId === groupTab.tabId
+  const groupBackgroundIsHovered =
+    state.hoveredGroupId === item.group.id ||
+    item.group.tabIds.some((tabId) => state.popoverPreviewTabId === tabId)
+  const groupIsTornOut = state.tornOutTabId === groupTab.tabId
+  const wholeGroupIsTornOut = state.tornOutGroupId === item.group.id
+  const groupIsReordering = state.reorderingTabId === groupTab.tabId
+  const groupIsPendingDrop = item.isPendingDrop
+  const groupDragVisualOffsetY = wholeGroupIsDragging && draggingGroupVisual ? draggingGroupVisual.offsetY : 0
+  const groupIsLastVisibleRow = item.groupTabIndex >= item.group.tabIds.length - 1
+
+  return (
+    <li
+      key={`group-tab:${item.group.id}:${groupEntry.slotId}`}
+      ref={(element) => {
+        refs.setSidebarRowElementRef(sidebarRenderRowKey(item), element)
+        refs.setSidebarSlotElementRef(`tab-slot:${groupEntry.slotId}`, element)
+      }}
+      className="tabs-sidebar__group-row tabs-sidebar__group-row--tab"
+      data-drag-state={wholeGroupIsDragging ? 'dragging' : groupIsReordering ? 'reordering' : undefined}
+      data-group-id={item.group.id}
+      data-group-last-row={groupIsLastVisibleRow ? 'true' : 'false'}
+      data-group-row-index={item.groupTabIndex}
+      data-hovered={!state.isTabDragInProgress && groupBackgroundIsHovered ? 'true' : 'false'}
+      data-pending-drop={groupIsPendingDrop ? 'true' : 'false'}
+      data-reordering={groupIsReordering ? 'true' : 'false'}
+      data-row-kind="group-tab"
+      data-slot-kind="group-tab"
+      data-torn-out={wholeGroupIsTornOut || groupIsTornOut ? 'true' : 'false'}
+      onMouseEnter={() => actions.groupMouseEnter(item.group.id)}
+      onMouseLeave={() => actions.groupMouseLeave(item.group.id)}
+      style={{
+        '--tabs-sidebar-group-drag-y': `${groupDragVisualOffsetY}px`,
+      } as SidebarStyle}
+    >
+      {groupIsPendingDrop ? null : (
+        <div
+          ref={(element) => refs.setTabElementRef(groupTab.tabId, element)}
+          role="button"
+          tabIndex={0}
+          className="tabs-sidebar__tab"
+          data-active={groupIsActive ? 'true' : 'false'}
+          data-dragging={state.draggingTabId === groupTab.tabId ? 'true' : 'false'}
+          data-hovered={!state.isTabDragInProgress && groupIsVisuallyHovered ? 'true' : 'false'}
+          data-in-group="true"
+          onMouseEnter={(event) => {
+            actions.tabMouseEnter(event.currentTarget, groupTab, {
+              items: splitPreviewItems,
+            })
+          }}
+          onMouseLeave={() => actions.tabMouseLeave(groupTab.tabId)}
+          onClick={() => actions.selectTab(groupTab.tabId)}
+          onContextMenu={(event) => actions.showTabContextMenu(event, groupTab.tabId, item.group)}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return
+            event.preventDefault()
+            actions.selectTab(groupTab.tabId)
+          }}
+          onPointerDown={(event) => dragHandlers.groupTabPointerDown(event, item.group, groupEntry)}
+        >
+          {groupIsSplit ? (
+            <TabsSidebarSplitSegments
+              activeCellId={visibleActiveState.activeCellId}
+              activeTabId={visibleActiveState.activeTabId}
+              leaves={groupSlotLeaves}
+              onCloseSplitTab={actions.closeTab}
+              onFocusSplitCell={actions.focusSplitCell}
+              tabById={state.tabById}
+            />
+          ) : (
+            <>
+              <SidebarFavicon src={groupFavicon} />
+              <BrowserChromeTitleText
+                animateFromNewChat={shouldAnimateBrowserTabChromeTitle(groupTab)}
+                className="tabs-sidebar__title"
+                title={groupTabTitle}
+              />
+            </>
+          )}
+          {!groupIsSplit && (
+            <button
+              type="button"
+              className="tabs-sidebar__close"
+              onPointerDown={(event) => {
+                event.stopPropagation()
+              }}
+              onClick={(event) => {
+                actions.closeTab(
+                  resolveSidebarCloseTabId(groupSlotLeaves, state.activeCellId, state.activeTabId, groupTab.tabId),
+                  event,
+                )
+              }}
+              aria-label="Close tab"
+            >
+              <SidebarCloseIcon />
+            </button>
+          )}
+        </div>
+      )}
+    </li>
+  )
+}

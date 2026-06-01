@@ -1,0 +1,14 @@
+import type { PiInferenceProviderId } from '@shared/pi/inference-providers'
+
+export type BrowserShellAgentAuthId = 'pi' | PiInferenceProviderId
+
+export type BrowserShellAgentAuthStatus = {
+  connected: boolean
+  source?: BrowserShellAgentAuthId | 'none'
+  error?: string
+}
+
+export type BrowserShellAgentAuthStatuses = Record<BrowserShellAgentAuthId, BrowserShellAgentAuthStatus>
+
+export const AGENT_AUTH_GET_STATUSES_CHANNEL = 'browser-shell:agent-auth:get-statuses'
+export const AGENT_AUTH_CHANGED_EVENT = 'browser-shell:agent-auth:changed'

@@ -1,0 +1,769 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { session } from 'electron'
+
+import type {
+  BrowserImportSource,
+  BrowserImportSurface,
+  BrowserImportWarningDetail,
+  BrowserShellProfileImportStores,
+  BrowserShellProfileRecord,
+} from '@shared/profiles/contracts'
+
+import {
+  decryptChromiumCookieValue,
+  decryptChromiumValue,
+  deriveChromiumMacSecret,
+} from './chromium-secret-codec'
+import { getChromiumSafeStoragePassword } from './chromium-safe-storage'
+import { querySqliteSnapshot } from './browser-sqlite'
+
+type ImportedCookie = {
+  name: string
+  value: string
+  host: string
+  path: string
+  secure: boolean
+  httpOnly: boolean
+  hasExpire: boolean
+  persistent: boolean
+  expiresUnixSeconds?: number
+}
+
+export type ImportedPasswordEntry = {
+  origin: string
+  username: string
+  password: string
+}
+
+type CookieSetDetails = {
+  url: string
+  name: string
+  value: string
+  domain?: string
+  path?: string
+  secure?: boolean
+  httpOnly?: boolean
+  expirationDate?: number
+  sameSite?: 'unspecified' | 'no_restriction' | 'lax' | 'strict'
+}
+
+type CookieImportSession = {
+  cookies: {
+    set: (details: CookieSetDetails) => Promise<void>
+    flushStore?: () => Promise<void>
+  }
+}
+
+type PasswordImportSession = {
+  importPasswords?: (
+    entries: ImportedPasswordEntry[],
+    options?: { conflictPolicy?: PasswordConflictPolicy },
+  ) => void | ElectronImportResult | Promise<void | ElectronImportResult>
+  getStoragePath?: () => string | null
+  storagePath?: string | null
+  flushStorageData?: () => void
+}
+
+type BrowserProfileDataImportSession = PasswordImportSession & {
+  importBrowserProfileData?: (options: {
+    browserProfilePath?: string
+    sourcePath?: string
+    safariArchivePath?: string
+    sourceBrowser?: string
+    allowKeychainPrompt?: boolean
+    importOptions?: {
+      bookmarks?: boolean
+      history?: boolean
+      favicons?: boolean
+      cookies?: boolean
+      passwords?: boolean
+    }
+    conflictPolicy?: PasswordConflictPolicy
+    flushProfileStores?: boolean
+  }) => Promise<ElectronImportResult>
+}
+
+export type SecretImportResult = {
+  importedCount: number
+  skippedCount: number
+  warnings: string[]
+  warningDetails?: BrowserImportWarningDetail[]
+}
+
+export type BrowserSecretImportResult = {
+  imported: BrowserImportSurface[]
+  counts: Partial<Record<BrowserImportSurface, number>>
+  skipped: Partial<Record<BrowserImportSurface, number>>
+  warnings: string[]
+  warningDetails?: BrowserImportWarningDetail[]
+}
+
+type PasswordConflictPolicy = 'skip' | 'replace' | 'keepBoth'
+
+type ElectronImportResult = {
+  success: boolean
+  imported: string[]
+  counts: Record<string, number>
+  skipped: Array<{
+    surface: string
+    reason: string
+    count?: number
+  }>
+  warnings: string[]
+}
+
+type SecretAccessResult = {
+  availableSources: BrowserImportSource[]
+  warnings: string[]
+}
+
+const SECRET_IMPORT_SURFACES = ['cookies', 'passwords'] as const
+const CHROMIUM_PASSWORD_STORE_NAMES = ['Login Data For Account', 'Login Data'] as const
+const GOOGLE_AUTH_COOKIE_NAMES = new Set(['SID', 'SSID', 'HSID', 'SIDCC', 'SAPISID', 'APISID', 'LSID', 'NID', 'OTZ'])
+const GOOGLE_BROWSER_BOUND_COOKIE_NAMES = new Set(['__Host-GAPS', '__Host-1PLSID', '__Host-3PLSID'])
+
+function chromeTimeToUnixSeconds(value: unknown): number | undefined {
+  const micros = Number(value)
+  if (!Number.isFinite(micros) || micros <= 0) return undefined
+  const unixMillis = micros / 1000 - 11644473600000
+  if (!Number.isFinite(unixMillis) || unixMillis <= Date.now()) return undefined
+  return Math.floor(unixMillis / 1000)
+}
+
+function firefoxExpiryToUnixSeconds(value: unknown): number | undefined {
+  const seconds = Number(value)
+  if (!Number.isFinite(seconds) || seconds <= Math.floor(Date.now() / 1000)) return undefined
+  return Math.floor(seconds)
+}
+
+function isChromiumSecretSource(source: BrowserImportSource): source is Extract<BrowserImportSource, 'arc' | 'dia' | 'chrome' | 'brave'> {
+  return source === 'arc' || source === 'dia' || source === 'chrome' || source === 'brave'
+}
+
+function chromiumCookieDbPath(profilePath: string): string | null {
+  const networkCookies = join(profilePath, 'Network', 'Cookies')
+  if (existsSync(networkCookies)) return networkCookies
+  const legacyCookies = join(profilePath, 'Cookies')
+  return existsSync(legacyCookies) ? legacyCookies : null
+}
+
+function chromiumPasswordDbPaths(profilePath: string): string[] {
+  return CHROMIUM_PASSWORD_STORE_NAMES
+    .map((name) => join(profilePath, name))
+    .filter((path) => existsSync(path))
+}
+
+function importResultCount(result: ElectronImportResult | undefined, surface: BrowserImportSurface): number {
+  const value = Number(result?.counts?.[surface] ?? 0)
+  return Number.isFinite(value) && value > 0 ? value : 0
+}
+
+function importResultSkippedCount(result: ElectronImportResult | undefined, surface: BrowserImportSurface): number {
+  if (!result?.skipped) return 0
+  return result.skipped
+    .filter((entry) => entry.surface === surface)
+    .reduce((total, entry) => total + Math.max(1, Number(entry.count ?? 1)), 0)
+}
+
+function sanitizeImportWarningReason(reason: unknown): string {
+  const text = typeof reason === 'string' ? reason.trim() : ''
+  return text.length > 0 ? text.slice(0, 160) : 'skipped by the browser import API'
+}
+
+function importResultWarningDetails(
+  result: ElectronImportResult | undefined,
+  surface: BrowserImportSurface,
+): BrowserImportWarningDetail[] {
+  if (!result?.skipped) return []
+  return result.skipped
+    .filter((entry) => entry.surface === surface)
+    .map((entry) => ({
+      surface,
+      reason: sanitizeImportWarningReason(entry.reason),
+      count: Math.max(1, Number(entry.count ?? 1)),
+    }))
+}
+
+function normalizeElectronSecretImportResult(
+  result: ElectronImportResult,
+  requestedSurfaces: readonly (typeof SECRET_IMPORT_SURFACES)[number][],
+): BrowserSecretImportResult {
+  const imported: BrowserImportSurface[] = []
+  const counts: Partial<Record<BrowserImportSurface, number>> = {}
+  const skipped: Partial<Record<BrowserImportSurface, number>> = {}
+  const warnings = Array.isArray(result.warnings) ? [...result.warnings] : []
+  const warningDetails: BrowserImportWarningDetail[] = []
+
+  for (const surface of requestedSurfaces) {
+    const importedCount = importResultCount(result, surface)
+    const skippedCount = importResultSkippedCount(result, surface)
+    counts[surface] = importedCount
+    if (skippedCount > 0) skipped[surface] = skippedCount
+    warningDetails.push(...importResultWarningDetails(result, surface))
+    if (importedCount > 0 || result.imported?.includes(surface)) imported.push(surface)
+  }
+
+  if (!result.success && warnings.length === 0) {
+    warnings.push('Electron reported that browser secret import did not complete successfully.')
+  }
+
+  return {
+    imported: [...new Set(imported)],
+    counts,
+    skipped,
+    warnings,
+    warningDetails,
+  }
+}
+
+function mergeSecretImportResult(
+  target: BrowserSecretImportResult,
+  surface: BrowserImportSurface,
+  result: SecretImportResult,
+): void {
+  target.counts[surface] = result.importedCount
+  if (result.importedCount > 0 && !target.imported.includes(surface)) {
+    target.imported.push(surface)
+  }
+  if (result.skippedCount > 0) {
+    target.skipped[surface] = result.skippedCount
+    const warningDetails = result.warningDetails?.length
+      ? result.warningDetails
+      : [{
+          surface,
+          count: result.skippedCount,
+          reason: `${surface} were malformed or rejected by the browser store`,
+        }]
+    target.warningDetails = [...(target.warningDetails ?? []), ...warningDetails]
+  }
+  target.warnings.push(...result.warnings)
+}
+
+async function convertBrowserSecretsToProfile(options: {
+  sourceBrowser: BrowserImportSource
+  sourceProfilePath: string
+  profile: BrowserShellProfileRecord
+  stores: Pick<BrowserShellProfileImportStores, 'cookies' | 'passwords'>
+  warning?: string
+}): Promise<BrowserSecretImportResult> {
+  const result: BrowserSecretImportResult = {
+    imported: [],
+    counts: {},
+    skipped: {},
+    warnings: options.warning ? [options.warning] : [],
+    warningDetails: [],
+  }
+
+  if (isChromiumSecretSource(options.sourceBrowser)) {
+    if (options.stores.cookies === true) {
+      const cookieDbPath = chromiumCookieDbPath(options.sourceProfilePath)
+      if (cookieDbPath) {
+        mergeSecretImportResult(
+          result,
+          'cookies',
+          await importCookiesToProfile({
+            sourceBrowser: options.sourceBrowser,
+            sourceProfilePath: options.sourceProfilePath,
+            cookieDbPath,
+            profile: options.profile,
+          }),
+        )
+      } else {
+        result.counts.cookies = 0
+        result.warnings.push('Cookie database was not found for this browser profile.')
+      }
+    }
+
+    if (options.stores.passwords === true) {
+      const loginDataPaths = chromiumPasswordDbPaths(options.sourceProfilePath)
+      if (loginDataPaths.length > 0) {
+        mergeSecretImportResult(
+          result,
+          'passwords',
+          await importChromiumPasswordsToProfile({
+            sourceBrowser: options.sourceBrowser,
+            loginDataPaths,
+            profile: options.profile,
+          }),
+        )
+      } else {
+        result.counts.passwords = 0
+        result.warnings.push('Chromium password databases were not found for this browser profile.')
+      }
+    }
+
+    return result
+  }
+
+  if (options.sourceBrowser === 'safari') {
+    result.warnings.push('Safari password import requires session.importBrowserProfileData() in this Electron build.')
+  } else if (options.stores.passwords === true) {
+    result.warnings.push(`${options.sourceBrowser} password import needs a converter and was skipped in this build.`)
+  }
+
+  return result
+}
+
+export async function importBrowserSecretsToProfile(options: {
+  sourceBrowser: BrowserImportSource
+  sourceProfilePath: string
+  profile: BrowserShellProfileRecord
+  stores: Pick<BrowserShellProfileImportStores, 'cookies' | 'passwords'>
+  allowKeychainPrompt?: boolean
+  conflictPolicy?: PasswordConflictPolicy
+}): Promise<BrowserSecretImportResult> {
+  const requestedSurfaces = SECRET_IMPORT_SURFACES.filter((surface) => options.stores[surface] === true)
+  if (requestedSurfaces.length === 0) {
+    return { imported: [], counts: {}, skipped: {}, warnings: [], warningDetails: [] }
+  }
+
+  if (options.sourceBrowser !== 'safari') {
+    return convertBrowserSecretsToProfile(options)
+  }
+
+  const browserSession: BrowserProfileDataImportSession = session.fromPartition(options.profile.partition)
+  if (typeof browserSession.importBrowserProfileData !== 'function') {
+    return convertBrowserSecretsToProfile({
+      ...options,
+      warning: 'This Electron build does not expose session.importBrowserProfileData(); Safari password import was skipped.',
+    })
+  }
+
+  const importOptions = {
+    bookmarks: false,
+    history: false,
+    favicons: false,
+    cookies: options.stores.cookies === true,
+    passwords: options.stores.passwords === true,
+  }
+
+  const sourceOptions = options.sourceBrowser === 'safari'
+    ? {
+        safariArchivePath: options.sourceProfilePath,
+        sourcePath: options.sourceProfilePath,
+      }
+    : {
+        // Chrome, Arc, and Dia all expose passwords from the selected Chromium
+        // profile directory; Arc/Dia workspace tabs are mapped separately by Sol.
+        browserProfilePath: options.sourceProfilePath,
+        sourcePath: options.sourceProfilePath,
+      }
+
+  try {
+    const result = await browserSession.importBrowserProfileData({
+      ...sourceOptions,
+      sourceBrowser: options.sourceBrowser,
+      allowKeychainPrompt: options.allowKeychainPrompt ?? true,
+      conflictPolicy: options.conflictPolicy ?? 'skip',
+      importOptions,
+      flushProfileStores: true,
+    })
+    return normalizeElectronSecretImportResult(result, requestedSurfaces)
+  } catch (error) {
+    return convertBrowserSecretsToProfile({
+      ...options,
+      warning: error instanceof Error ? error.message : String(error),
+    })
+  }
+}
+
+export async function prepareBrowserSecretImportAccess(requests: readonly {
+  sourceBrowser: BrowserImportSource
+  importOptions?: BrowserShellProfileImportStores
+}[]): Promise<SecretAccessResult> {
+  const availableSources = new Set<BrowserImportSource>()
+  const warnings: string[] = []
+  const chromiumSources = new Set<Extract<BrowserImportSource, 'arc' | 'dia' | 'chrome' | 'brave'>>()
+
+  for (const request of requests) {
+    const wantsSecrets = request.importOptions?.cookies === true || request.importOptions?.passwords === true
+    if (!wantsSecrets) continue
+    if (isChromiumSecretSource(request.sourceBrowser)) {
+      chromiumSources.add(request.sourceBrowser)
+    } else {
+      availableSources.add(request.sourceBrowser)
+    }
+  }
+
+  for (const source of chromiumSources) {
+    try {
+      await getChromiumSafeStoragePassword(source)
+      availableSources.add(source)
+    } catch (error) {
+      warnings.push(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  return {
+    availableSources: [...availableSources],
+    warnings,
+  }
+}
+
+function readChromiumCookies(cookieDbPath: string, secret: Buffer): ImportedCookie[] {
+  const rows = querySqliteSnapshot(cookieDbPath, `
+    SELECT name, value, hex(encrypted_value) AS encrypted_value_hex, host_key, path, expires_utc, is_secure, is_httponly, has_expires, is_persistent
+    FROM cookies
+  `)
+
+  return rows
+    .map((row) => {
+      const host = String(row.host_key ?? '')
+      const plaintextValue = typeof row.value === 'string' && row.value.length > 0
+        ? row.value
+        : decryptChromiumCookieValue(row.encrypted_value_hex, secret, host)
+      return {
+        name: String(row.name ?? ''),
+        value: plaintextValue,
+        host,
+        path: String(row.path ?? '/'),
+        secure: Boolean(row.is_secure),
+        httpOnly: Boolean(row.is_httponly),
+        hasExpire: Boolean(row.has_expires),
+        persistent: Boolean(row.is_persistent),
+        expiresUnixSeconds: chromeTimeToUnixSeconds(row.expires_utc),
+      }
+    })
+    .filter((cookie) => cookie.name.length > 0 && cookie.host.length > 0)
+}
+
+function readFirefoxCookies(cookieDbPath: string): ImportedCookie[] {
+  const rows = querySqliteSnapshot(cookieDbPath, `
+    SELECT name, value, host, path, expiry, isSecure, isHttpOnly
+    FROM moz_cookies
+  `)
+
+  return rows
+    .map((row) => ({
+      name: String(row.name ?? ''),
+      value: String(row.value ?? ''),
+      host: String(row.host ?? ''),
+      path: String(row.path ?? '/'),
+      secure: Boolean(row.isSecure),
+      httpOnly: Boolean(row.isHttpOnly),
+      hasExpire: true,
+      persistent: true,
+      expiresUnixSeconds: firefoxExpiryToUnixSeconds(row.expiry),
+    }))
+    .filter((cookie) => cookie.name.length > 0 && cookie.host.length > 0)
+}
+
+function targetUrlForCookie(cookie: ImportedCookie): string {
+  const isHostPrefix = cookie.name.startsWith('__Host-')
+  const isSecurePrefix = cookie.name.startsWith('__Secure-')
+  const secure = isHostPrefix || isSecurePrefix || cookie.secure
+  const host = cookie.host.startsWith('.') ? cookie.host.slice(1) : cookie.host
+  const path = isHostPrefix ? '/' : cookie.path || '/'
+  try {
+    return new URL(path, `${secure ? 'https' : 'http'}://${host}`).toString()
+  } catch {
+    return `${secure ? 'https' : 'http'}://${host}${path}`
+  }
+}
+
+function isGoogleCookieHost(host: string): boolean {
+  return host.includes('google.') || host.includes('accounts.google') || host.includes('youtube.')
+}
+
+function isGoogleAuthCookie(cookie: ImportedCookie): boolean {
+  return isGoogleCookieHost(cookie.host) && (
+    GOOGLE_AUTH_COOKIE_NAMES.has(cookie.name) ||
+    cookie.name.startsWith('__Host-') ||
+    cookie.name.startsWith('__Secure-') ||
+    cookie.name.startsWith('__Http-')
+  )
+}
+
+function isBrowserBoundGoogleCookie(cookie: ImportedCookie): boolean {
+  return isGoogleCookieHost(cookie.host) && GOOGLE_BROWSER_BOUND_COOKIE_NAMES.has(cookie.name)
+}
+
+function normalizedCookiePath(cookie: ImportedCookie): string {
+  const rawPath = cookie.name.startsWith('__Host-') ? '/' : cookie.path || '/'
+  return rawPath.startsWith('/') ? rawPath : '/'
+}
+
+function cookieImportRank(cookie: ImportedCookie): number {
+  return (cookie.httpOnly ? 4 : 0) + (cookie.secure ? 2 : 0) + (cookie.persistent ? 1 : 0)
+}
+
+function dedupeCookiesForElectron(cookies: ImportedCookie[]): ImportedCookie[] {
+  const byKey = new Map<string, ImportedCookie>()
+
+  for (const cookie of cookies) {
+    const key = [
+      cookie.name,
+      cookie.host,
+      normalizedCookiePath(cookie),
+    ].join('\0')
+    const existing = byKey.get(key)
+    if (!existing || cookieImportRank(cookie) > cookieImportRank(existing)) {
+      byKey.set(key, cookie)
+    }
+  }
+
+  return [...byKey.values()].sort((left, right) => cookieImportRank(left) - cookieImportRank(right))
+}
+
+function toElectronCookie(cookie: ImportedCookie): CookieSetDetails | null {
+  const isHostPrefix = cookie.name.startsWith('__Host-')
+  const isSecurePrefix = cookie.name.startsWith('__Secure-')
+  const isHttpPrefix = cookie.name.startsWith('__Http-')
+  const isDomainCookie = cookie.host.startsWith('.')
+  const secure = isHostPrefix || isSecurePrefix || isHttpPrefix || isGoogleAuthCookie(cookie) || cookie.secure
+  const domain = !isHostPrefix && isDomainCookie ? cookie.host.slice(1) : undefined
+  const path = normalizedCookiePath(cookie)
+  const sameSite: CookieSetDetails['sameSite'] = secure ? 'no_restriction' : 'lax'
+
+  if (!cookie.name || !cookie.host) return null
+
+  return {
+    url: targetUrlForCookie({ ...cookie, secure, path }),
+    name: cookie.name,
+    value: cookie.value,
+    ...(domain ? { domain } : {}),
+    path,
+    secure,
+    httpOnly: cookie.httpOnly,
+    ...(cookie.expiresUnixSeconds ? { expirationDate: cookie.expiresUnixSeconds } : {}),
+    sameSite,
+  }
+}
+
+async function setCookiesOnProfile(profile: BrowserShellProfileRecord, cookies: ImportedCookie[]): Promise<SecretImportResult> {
+  const browserSession: CookieImportSession = session.fromPartition(profile.partition)
+  let importedCount = 0
+  let skippedCount = 0
+
+  for (const cookie of dedupeCookiesForElectron(cookies)) {
+    if (isBrowserBoundGoogleCookie(cookie)) {
+      continue
+    }
+    const details = toElectronCookie(cookie)
+    if (!details) {
+      skippedCount += 1
+      continue
+    }
+    try {
+      await browserSession.cookies.set(details)
+      importedCount += 1
+    } catch {
+      skippedCount += 1
+    }
+  }
+
+  await browserSession.cookies.flushStore?.()
+
+  return { importedCount, skippedCount, warnings: [] }
+}
+
+export async function importCookiesToProfile(options: {
+  sourceBrowser: BrowserImportSource
+  sourceProfilePath: string
+  cookieDbPath: string
+  profile: BrowserShellProfileRecord
+}): Promise<SecretImportResult> {
+  try {
+    if (options.sourceBrowser === 'firefox') {
+      return setCookiesOnProfile(options.profile, readFirefoxCookies(options.cookieDbPath))
+    }
+    if (options.sourceBrowser === 'safari') {
+      return {
+        importedCount: 0,
+        skippedCount: 0,
+        warnings: ['Safari cookie import requires the binarycookies reader and is not wired into Sol yet.'],
+      }
+    }
+
+    const password = await getChromiumSafeStoragePassword(options.sourceBrowser)
+    const secret = deriveChromiumMacSecret(password)
+    return setCookiesOnProfile(options.profile, readChromiumCookies(options.cookieDbPath, secret))
+  } catch (error) {
+    return {
+      importedCount: 0,
+      skippedCount: 0,
+      warnings: [error instanceof Error ? error.message : String(error)],
+    }
+  }
+}
+
+function readChromiumPasswords(loginDataPath: string, secret: Buffer): ImportedPasswordEntry[] {
+  const rows = querySqliteSnapshot(loginDataPath, `
+    SELECT origin_url, signon_realm, username_value, hex(password_value) AS password_value_hex, blacklisted_by_user
+    FROM logins
+  `)
+
+  return rows
+    .filter((row) => Number(row.blacklisted_by_user ?? 0) === 0)
+    .map((row) => ({
+      origin: String(row.origin_url || row.signon_realm || ''),
+      username: String(row.username_value ?? ''),
+      password: decryptChromiumValue(row.password_value_hex, secret),
+    }))
+    .filter((entry) => entry.origin.startsWith('http') && entry.username.length > 0 && entry.password.length > 0)
+}
+
+function readChromiumPasswordStores(loginDataPaths: readonly string[], secret: Buffer): ImportedPasswordEntry[] {
+  return loginDataPaths.flatMap((loginDataPath) => readChromiumPasswords(loginDataPath, secret))
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function sqlString(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`
+}
+
+function passwordSignonRealm(origin: string): string | null {
+  try {
+    return new URL(origin).origin + '/'
+  } catch {
+    return null
+  }
+}
+
+function passwordEntryKey(entry: ImportedPasswordEntry): string | null {
+  const signonRealm = passwordSignonRealm(entry.origin)
+  return signonRealm ? [signonRealm, entry.username].join('\0') : null
+}
+
+function dedupePasswordEntriesForElectron(entries: ImportedPasswordEntry[]): ImportedPasswordEntry[] {
+  const byKey = new Map<string, ImportedPasswordEntry>()
+  for (const entry of entries) {
+    const key = passwordEntryKey(entry)
+    if (key && !byKey.has(key)) byKey.set(key, entry)
+  }
+  return [...byKey.values()]
+}
+
+function passwordImportLoginDataPath(browserSession: PasswordImportSession): string | null {
+  const storagePath = browserSession.getStoragePath?.() ?? browserSession.storagePath ?? null
+  return storagePath ? join(storagePath, 'Login Data') : null
+}
+
+function passwordImportKeys(entries: ImportedPasswordEntry[]): Array<{ username: string; signonRealm: string }> {
+  const keys = new Map<string, { username: string; signonRealm: string }>()
+  for (const entry of entries) {
+    const signonRealm = passwordSignonRealm(entry.origin)
+    if (!signonRealm) continue
+    const key = [signonRealm, entry.username].join('\0')
+    keys.set(key, {
+      username: entry.username,
+      signonRealm,
+    })
+  }
+  return [...keys.values()]
+}
+
+function countStoredPasswordEntries(loginDataPath: string | null, entries: ImportedPasswordEntry[]): number | null {
+  if (!loginDataPath || !existsSync(loginDataPath) || entries.length === 0) return null
+  const keys = passwordImportKeys(entries)
+  if (keys.length === 0) return 0
+
+  let total = 0
+  const chunkSize = 100
+  for (let index = 0; index < keys.length; index += chunkSize) {
+    const chunk = keys.slice(index, index + chunkSize)
+    const where = chunk
+      .map((key) => [
+        `username_value = ${sqlString(key.username)}`,
+        `signon_realm = ${sqlString(key.signonRealm)}`,
+        'length(password_value) > 0',
+      ].join(' AND '))
+      .map((condition) => `(${condition})`)
+      .join(' OR ')
+    const rows = querySqliteSnapshot(loginDataPath, `SELECT COUNT(*) AS count FROM logins WHERE ${where}`)
+    total += Number(rows[0]?.count ?? 0) || 0
+  }
+
+  return total
+}
+
+async function waitForStoredPasswordEntries(
+  loginDataPath: string | null,
+  entries: ImportedPasswordEntry[],
+): Promise<number | null> {
+  const expectedCount = passwordImportKeys(entries).length
+  if (!loginDataPath || expectedCount === 0) return null
+
+  const deadline = Date.now() + 2500
+  let latestCount: number | null = null
+  while (Date.now() <= deadline) {
+    try {
+      latestCount = countStoredPasswordEntries(loginDataPath, entries)
+      if (latestCount !== null && latestCount >= expectedCount) return expectedCount
+    } catch {
+      latestCount = null
+    }
+    await sleep(100)
+  }
+  return latestCount === null ? null : Math.min(latestCount, expectedCount)
+}
+
+export async function importPasswordEntriesToProfile(
+  profile: BrowserShellProfileRecord,
+  entries: ImportedPasswordEntry[],
+): Promise<SecretImportResult> {
+  if (entries.length === 0) {
+    return {
+      importedCount: 0,
+      skippedCount: 0,
+      warnings: ['No importable saved passwords were found in this browser profile.'],
+    }
+  }
+
+  const browserSession: PasswordImportSession = session.fromPartition(profile.partition)
+  if (typeof browserSession.importPasswords !== 'function') {
+    return {
+      importedCount: 0,
+      skippedCount: entries.length,
+      warnings: ['This Electron build does not expose session.importPasswords(). Rebuild the Sol Electron fork to enable password import.'],
+      warningDetails: [{
+        surface: 'passwords',
+        count: entries.length,
+        reason: 'session.importPasswords is unavailable in this Electron build',
+      }],
+    }
+  }
+  const loginDataPath = passwordImportLoginDataPath(browserSession)
+  const result = await browserSession.importPasswords(entries, { conflictPolicy: 'skip' })
+  const storedCount = await waitForStoredPasswordEntries(loginDataPath, entries)
+  if (result && typeof result === 'object') {
+    const importedCount = storedCount ?? importResultCount(result, 'passwords')
+    const skippedCount = Math.max(0, importResultSkippedCount(result, 'passwords') || entries.length - importedCount)
+    return {
+      importedCount,
+      skippedCount,
+      warnings: Array.isArray(result.warnings) ? result.warnings : [],
+      warningDetails: importResultWarningDetails(result, 'passwords'),
+    }
+  }
+  const importedCount = storedCount ?? entries.length
+  return {
+    importedCount,
+    skippedCount: Math.max(0, entries.length - importedCount),
+    warnings: importedCount === 0 ? ['Passwords could not be written to the Sol profile password store.'] : [],
+  }
+}
+
+export async function importChromiumPasswordsToProfile(options: {
+  sourceBrowser: Extract<BrowserImportSource, 'arc' | 'dia' | 'chrome' | 'brave'>
+  loginDataPaths: readonly string[]
+  profile: BrowserShellProfileRecord
+}): Promise<SecretImportResult> {
+  try {
+    const password = await getChromiumSafeStoragePassword(options.sourceBrowser)
+    const secret = deriveChromiumMacSecret(password)
+    const entries = dedupePasswordEntriesForElectron(readChromiumPasswordStores(options.loginDataPaths, secret))
+    return importPasswordEntriesToProfile(options.profile, entries)
+  } catch (error) {
+    return {
+      importedCount: 0,
+      skippedCount: 0,
+      warnings: [error instanceof Error ? error.message : String(error)],
+    }
+  }
+}

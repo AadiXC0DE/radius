@@ -1,0 +1,16 @@
+:root,
+[data-brand="sol"] {
+  --rk-ink: var(--sol-color-deep-night);
+  --rk-graphite: var(--sol-color-charcoal);
+  --rk-cyan: var(--sol-color-sky);
+  --rk-cyan-dark: color-mix(in srgb, var(--sol-color-sky) 72%, var(--sol-color-deep-night));
+  --rk-sky: var(--sol-accent-soft);
+  --rk-slate: var(--sol-color-forest);
+  --rk-paper: var(--sol-color-cream);
+}
+
+body {
+  background: var(--sol-surface-canvas);
+  color: var(--sol-text-primary);
+  font-family: var(--sol-font-sans);
+}

@@ -1,0 +1,65 @@
+import * as React from 'react'
+
+export interface ReadToolMeta {
+  isEmpty?: boolean
+  exceededLimit?: boolean
+  totalLines?: number
+}
+
+export interface ReadToolRange {
+  startLine: number
+  endLine: number
+}
+
+export interface ReadToolPresentationProps {
+  active: boolean
+  title?: string
+  path?: string
+  displayName?: string
+  range?: ReadToolRange
+  meta?: ReadToolMeta
+  shimmerStyle?: React.CSSProperties
+  renderPath?: (displayName: string, path: string) => React.ReactNode
+}
+
+export function ReadToolPresentation({
+  active,
+  title = active ? 'Reading' : 'Read',
+  path,
+  displayName = 'file',
+  range,
+  meta,
+  shimmerStyle,
+  renderPath,
+}: ReadToolPresentationProps) {
+  return (
+    <div className="flex min-w-0 items-center gap-1.5 text-xs text-(--browser-chrome-icon)">
+      {active ? (
+        <span style={shimmerStyle} className="flex min-w-0 items-center gap-1">
+          <span className="shrink-0 text-(--chat-browser-accent)">{title}</span>
+          <span className="truncate text-(--browser-chrome-icon)">{displayName}</span>
+        </span>
+      ) : (
+        <>
+          <span className="shrink-0 text-(--browser-chrome-icon)">{title}</span>
+          {path && renderPath ? (
+            renderPath(displayName, path)
+          ) : (
+            <span className="truncate text-(--browser-chrome-icon)">{displayName}</span>
+          )}
+        </>
+      )}
+      {range ? (
+        <span className="shrink-0 text-(--browser-chrome-icon)">
+          lines {range.startLine}-{range.endLine}
+        </span>
+      ) : null}
+      {meta && !active ? (
+        <span className="shrink-0 text-(--browser-chrome-icon)">
+          {meta.totalLines ? `${meta.totalLines} lines` : ''}
+          {meta.exceededLimit ? ' (truncated)' : ''}
+        </span>
+      ) : null}
+    </div>
+  )
+}

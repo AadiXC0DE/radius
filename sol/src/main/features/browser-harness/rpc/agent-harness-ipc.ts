@@ -1,0 +1,129 @@
+import { ipcMain, type WebContents } from 'electron'
+import { randomUUID } from 'node:crypto'
+
+import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
+import {
+  AGENT_HARNESS_CREATE_SESSION_CHANNEL,
+  AGENT_HARNESS_RELEASE_SESSION_CHANNEL,
+  type AgentHarnessCreateSessionRequest,
+  type AgentHarnessCreateSessionResponse,
+  type AgentHarnessReleaseSessionRequest,
+  type AgentHarnessReleaseSessionResponse,
+} from '@shared/browser-harness/agent-harness-contracts'
+
+import {
+  createBrowserHarnessControlLease,
+  releaseBrowserHarnessControlLease,
+  refreshBrowserHarnessControlLease,
+} from './browser-harness-control-lease.ts'
+import { browserHarnessRpcServer } from './browser-harness-rpc-server.ts'
+import {
+  registerBrowserHarnessTurn,
+  unregisterBrowserHarnessTurn,
+} from './browser-harness-turn-registry.ts'
+
+const SYNTHETIC_LEASE_REFRESH_MS = 5_000
+
+const syntheticLeaseRefreshTimers = new Map<string, ReturnType<typeof setInterval>>()
+
+export function isAgentHarnessIpcEnabled(): boolean {
+  return process.env.INSPECTOR_AGENT_HARNESS === '1'
+}
+
+export async function createAgentHarnessSession(
+  request: AgentHarnessCreateSessionRequest = {},
+  webContents?: WebContents,
+): Promise<AgentHarnessCreateSessionResponse> {
+  if (!isAgentHarnessIpcEnabled()) {
+    return {
+      ok: false,
+      error: 'Inspector agent harness IPC is disabled. Set INSPECTOR_AGENT_HARNESS=1 for test runs.',
+    }
+  }
+
+  const requestId = request.requestId?.trim() || `agent-harness-${randomUUID()}`
+  const turnId = request.turnId?.trim() || `agent-harness-turn-${randomUUID()}`
+  const controlLease = createBrowserHarnessControlLease({ requestId, turnId })
+  startSyntheticLeaseRefresh(controlLease)
+  if (webContents && !webContents.isDestroyed()) {
+    registerBrowserHarnessTurn(controlLease, webContents)
+  }
+  const browserHarnessRpc = await browserHarnessRpcServer.ensureStarted()
+  const context = normalizeHarnessContext(request.context, controlLease)
+
+  return {
+    ok: true,
+    browserHarnessRpc,
+    controlLease,
+    context,
+  }
+}
+
+export function releaseAgentHarnessSession(
+  request: AgentHarnessReleaseSessionRequest = {},
+): AgentHarnessReleaseSessionResponse {
+  if (!isAgentHarnessIpcEnabled()) return { ok: false }
+  stopSyntheticLeaseRefresh(request.controlLease)
+  unregisterBrowserHarnessTurn(request.controlLease)
+  releaseBrowserHarnessControlLease(request.controlLease)
+  return { ok: true }
+}
+
+export function registerAgentHarnessIpcHandlers(): void {
+  ipcMain.handle(
+    AGENT_HARNESS_CREATE_SESSION_CHANNEL,
+    (event, request: AgentHarnessCreateSessionRequest = {}) => createAgentHarnessSession(request, event.sender),
+  )
+  ipcMain.handle(
+    AGENT_HARNESS_RELEASE_SESSION_CHANNEL,
+    (_event, request: AgentHarnessReleaseSessionRequest = {}) => releaseAgentHarnessSession(request),
+  )
+}
+
+function normalizeHarnessContext(
+  context: Partial<SolAgentHostBrowserHarnessContext> | undefined,
+  controlLease: SolAgentHostBrowserHarnessContext['controlLease'],
+): SolAgentHostBrowserHarnessContext {
+  const browserUrl = context?.browserUrl ?? context?.currentBrowserTab?.url ?? 'about:blank'
+  return {
+    identity: context?.identity ?? {
+      browserTabId: 0,
+      conversationId: 'agent-harness-conversation',
+      sessionId: 'agent-harness-session',
+      scopeId: 'agent-harness',
+      persistenceRootPath: '',
+    },
+    currentBrowserTab: context?.currentBrowserTab,
+    openBrowserTabs: context?.openBrowserTabs ?? [],
+    browserUrl,
+    controlLease,
+  }
+}
+
+function startSyntheticLeaseRefresh(controlLease: SolAgentHostBrowserHarnessContext['controlLease']): void {
+  stopSyntheticLeaseRefresh(controlLease)
+  const timer = setInterval(() => {
+    if (!refreshBrowserHarnessControlLease(controlLease)) {
+      stopSyntheticLeaseRefresh(controlLease)
+    }
+  }, SYNTHETIC_LEASE_REFRESH_MS)
+  timer.unref?.()
+  syntheticLeaseRefreshTimers.set(syntheticLeaseKey(controlLease), timer)
+}
+
+function stopSyntheticLeaseRefresh(
+  controlLease: SolAgentHostBrowserHarnessContext['controlLease'] | undefined,
+): void {
+  const key = syntheticLeaseKey(controlLease)
+  if (!key) return
+  const timer = syntheticLeaseRefreshTimers.get(key)
+  if (timer) clearInterval(timer)
+  syntheticLeaseRefreshTimers.delete(key)
+}
+
+function syntheticLeaseKey(
+  controlLease: SolAgentHostBrowserHarnessContext['controlLease'] | undefined,
+): string {
+  if (!controlLease?.requestId || !controlLease.turnId) return ''
+  return `${controlLease.requestId}:${controlLease.turnId}`
+}

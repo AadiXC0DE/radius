@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import test from 'node:test'
+
+const repoRoot = join(import.meta.dirname, '../../..')
+
+test('chat input routes Enter to queueing and Command+Enter to steering while streaming', async () => {
+  const [typesSource, inputSource] = await Promise.all([
+    readFile(join(repoRoot, 'packages/chat-ui/src/composer/composerTypes.ts'), 'utf8'),
+    readFile(join(repoRoot, 'packages/chat-ui/src/composer/ChatInput.tsx'), 'utf8'),
+  ])
+
+  assert.match(typesSource, /export type ChatInputQueueFeature/)
+  assert.match(typesSource, /onQueueWithContent\?: \(content: \{ text: string; html: string \}\) => void/)
+  assert.match(typesSource, /onSteerWithContent\?: \(content: \{ text: string; html: string \}\) => void/)
+  assert.match(inputSource, /data-chat-queued-message/)
+  assert.match(inputSource, /mx-auto w-\[calc\(100%-24px\)\] max-w-\[752px\]/)
+  assert.match(inputSource, /className="shrink-0 pr-0\.5"/)
+  assert.match(inputSource, /side="bottom" sideOffset=\{4\} className="w-\[176px\]"/)
+  assert.match(inputSource, /className="h-8 whitespace-nowrap text-\[13px\]"/)
+  assert.match(inputSource, /event\.key === 'Enter'[\s\S]*isStreaming[\s\S]*canSend/)
+  assert.match(inputSource, /event\.metaKey[\s\S]*editor\?\.onSteerWithContent/)
+  assert.match(inputSource, /editor\?\.onQueueWithContent/)
+  assert.match(inputSource, /Edit message/)
+  assert.match(inputSource, /Turn off queueing/)
+})
+
+test('transcript renders steer bubbles inside the active agent turn at the steering boundary', async () => {
+  const [helpersSource, transcriptSource] = await Promise.all([
+    readFile(join(repoRoot, 'sol/src/renderer/features/chat/components/chat-surface.helpers.ts'), 'utf8'),
+    readFile(join(repoRoot, 'packages/chat-ui/src/shells/ChatScrollableTranscript.tsx'), 'utf8'),
+  ])
+
+  assert.match(helpersSource, /function isSteeringUserMessage/)
+  assert.match(helpersSource, /message\.metadata\?\.delivery === 'steer'/)
+  assert.match(helpersSource, /delivery: isSteeringUserMessage\(message\) \? 'steer' : undefined/)
+  assert.match(helpersSource, /Math\.max\(0, turnIndex - 1\)/)
+  assert.match(helpersSource, /if \(!isSteeringUserMessage\(message\)\) \{\s*turnIndex\+\+/)
+  assert.match(transcriptSource, /function isSteeringTranscriptUserEntry/)
+  assert.match(transcriptSource, /entry\.delivery === 'steer'/)
+  assert.match(transcriptSource, /const topLevelUserEntries = userMessageEntries\.filter\(\(entry\) => !isSteeringTranscriptUserEntry\(entry\)\)/)
+  assert.match(transcriptSource, /const intraTurnUserEntriesByTurn = new Map<number, TUser\[\]>\(\)/)
+  assert.match(transcriptSource, /intraTurnUserEntries: intraTurnUserEntriesByTurn\.get\(item\.entry\.turnIndex\) \?\? \[\]/)
+  assert.match(transcriptSource, /a\.entry\.messageIndex - b\.entry\.messageIndex/)
+  assert.match(transcriptSource, /for \(let groupIndex = groups\.length - 1; groupIndex >= 0; groupIndex -= 1\)/)
+  assert.match(transcriptSource, /function isTranscriptStatusItem/)
+  assert.match(transcriptSource, /item\.kind === 'system' && item\.display === 'status'/)
+  assert.match(transcriptSource, /!isFinalAssistantText && !isTranscriptStatusItem\(orderedAgentItem\)/)
+  assert.match(transcriptSource, /const flushWorkEntries = \(hasFollowingContent: boolean\)/)
+  assert.match(transcriptSource, /flushWorkEntries\(true\)[\s\S]*renderedItems\.push\(entry\.content\)/)
+  assert.match(transcriptSource, /if \(isTranscriptStatusItem\(entry\.agentItem\)\) \{\s*renderNextIntraTurnUserEntry\(\)/)
+  assert.match(transcriptSource, /lastRenderedContentKind = 'intra-turn-user'/)
+  assert.match(transcriptSource, /if \(hasIntraTurnUserEntries && lastRenderedContentKind === 'agent'\) \{/)
+  assert.match(transcriptSource, /renderTrailingCopyButton=\{!hasIntraTurnUserEntries\}/)
+  assert.match(transcriptSource, /flushWorkEntries\(false\)/)
+})
+
+test('Sol composer prepares queued payloads once and drains them after the active turn', async () => {
+  const [surfaceSource, sendHookSource, sessionHookSource, streamingServiceSource] = await Promise.all([
+    readFile(join(repoRoot, 'sol/src/renderer/features/chat/components/chat-surface.tsx'), 'utf8'),
+    readFile(join(repoRoot, 'sol/src/renderer/features/chat/host/hooks/use-chat-send.ts'), 'utf8'),
+    readFile(join(repoRoot, 'sol/src/renderer/features/chat/host/hooks/use-browser-shell-chat-session.ts'), 'utf8'),
+    readFile(join(repoRoot, 'packages/chat-core/src/StreamingSessionService.ts'), 'utf8'),
+  ])
+
+  assert.match(sendHookSource, /export interface PreparedChatSend/)
+  assert.match(sendHookSource, /prepareSendText/)
+  assert.match(sendHookSource, /handleSendPrepared/)
+  assert.match(sendHookSource, /handleSendPrepared: \(prepared: PreparedChatSend\) => Promise<boolean>/)
+  assert.match(sendHookSource, /if \(isStreaming\) return false/)
+  assert.match(sendHookSource, /handleSteerPrepared/)
+  assert.match(surfaceSource, /type QueuedComposerMessage/)
+  assert.match(surfaceSource, /inputText: string/)
+  assert.match(surfaceSource, /html: string/)
+  assert.match(surfaceSource, /prepareSendWithContent/)
+  assert.match(surfaceSource, /setQueuedMessages/)
+  assert.match(surfaceSource, /drainingQueuedMessageRef/)
+  assert.match(surfaceSource, /setContent\(input\.trim\(\) \? nextInput : queuedMessage\.html/)
+  assert.match(surfaceSource, /if \(sent\) return[\s\S]*setQueuedMessages\(\(current\) => \[nextQueuedMessage, \.\.\.current\]\)/)
+  assert.match(surfaceSource, /queue: queueFeature/)
+  assert.match(surfaceSource, /queue=\{controller\.queue\}/)
+  assert.match(sessionHookSource, /steerActiveBrowserShellChatTurn/)
+  assert.match(sessionHookSource, /steerMessage: \(input: MessageInput/)
+  assert.match(streamingServiceSource, /case 'append-message': \{[\s\S]*appendChunk\.message\.role === 'user'[\s\S]*assistantMessage = null/)
+})

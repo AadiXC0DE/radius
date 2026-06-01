@@ -1,0 +1,518 @@
+import assert from 'node:assert/strict'
+import { readdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import test from 'node:test'
+
+const repoRoot = join(import.meta.dirname, '../../..')
+const runtimeExtensionDir = join(repoRoot, 'sol/src/main/lib/pi/runtime-extension')
+
+async function walkRuntimeExtensionFiles(dir: string): Promise<string[]> {
+  const collected: string[] = []
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) collected.push(...(await walkRuntimeExtensionFiles(full)))
+    else if (entry.isFile() && entry.name.endsWith('.ts')) collected.push(full)
+  }
+  return collected
+}
+
+// The Pi runtime extension used to live as a `String.raw` template inside `pi-cli.ts`. It now
+// lives as a TypeScript source tree that's bundled to a CommonJS file at build time. Most
+// content assertions used to grep `pi-cli.ts`; they now grep the concatenation of every TS
+// file under `runtime-extension/` so a moved-but-still-present substring still matches.
+async function readRuntimeExtensionAggregate(): Promise<string> {
+  const files = await walkRuntimeExtensionFiles(runtimeExtensionDir)
+  const sources = await Promise.all(files.map((file) => readFile(file, 'utf8')))
+  return sources.join('\n')
+}
+
+async function walkNativeSettingsFiles(dir: string): Promise<string[]> {
+  const collected: string[] = []
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) collected.push(...(await walkNativeSettingsFiles(full)))
+    else if (entry.isFile() && entry.name.endsWith('.mm')) collected.push(full)
+  }
+  return collected
+}
+
+async function readNativeSettingsAggregate(): Promise<string> {
+  const files = await walkNativeSettingsFiles(join(repoRoot, 'sol/native/macos-settings/src'))
+  const sources = await Promise.all(files.sort().map((file) => readFile(file, 'utf8')))
+  return sources.join('\n')
+}
+
+test('Sol packages runtime dependencies used by production main-process agents', async () => {
+  const packageJson = JSON.parse(
+    await readFile(join(repoRoot, 'sol/package.json'), 'utf8'),
+  ) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> }
+  const builder = await readFile(join(repoRoot, 'sol/electron-builder.yml'), 'utf8')
+  const lockfile = await readFile(join(repoRoot, 'pnpm-lock.yaml'), 'utf8')
+  const solImporter = lockfile.match(/^ {2}sol:\n([\s\S]*?)(?=^ {2}\S|\npackages:)/m)?.[1] ?? ''
+
+  assert.equal(packageJson.dependencies?.['@earendil-works/pi-coding-agent'], '0.74.0')
+  assert.equal(packageJson.dependencies?.['@earendil-works/pi-ai'], '0.74.0')
+  assert.equal(packageJson.dependencies?.['better-sqlite3'], undefined)
+  assert.equal(packageJson.dependencies?.['rope-sequence'], undefined)
+  assert.equal(packageJson.devDependencies?.['@types/better-sqlite3'], undefined)
+  assert.equal(packageJson.devDependencies?.['@types/diff'], undefined)
+  assert.match(builder, /node_modules\/@earendil-works\/pi-coding-agent\/\*\*/)
+  assert.match(builder, /node_modules\/@earendil-works\/pi-agent-core\/\*\*/)
+  assert.match(builder, /node_modules\/@earendil-works\/pi-ai\/\*\*/)
+  assert.doesNotMatch(builder, /resources\/bin\/agents/)
+  assert.doesNotMatch(builder, /extraResources:[\s\S]*agents/)
+  assert.match(builder, /mac:\n(?:[\s\S]*?\n)? {2}icon: resources\/build\/icons\/sol-prod\.icns/)
+  assert.match(builder, /dmg:\n(?:[\s\S]*?\n)? {2}icon: resources\/build\/icons\/sol-prod\.icns/)
+  assert.match(
+    solImporter,
+    /'@earendil-works\/pi-coding-agent':[\s\S]*specifier: 0\.74\.0/,
+  )
+  assert.match(
+    solImporter,
+    /'@earendil-works\/pi-ai':[\s\S]*specifier: 0\.74\.0/,
+  )
+  assert.doesNotMatch(solImporter, /better-sqlite3/)
+  assert.doesNotMatch(solImporter, /rope-sequence/)
+
+  const tsconfig = await readFile(join(repoRoot, 'sol/tsconfig.node.json'), 'utf8')
+  assert.doesNotMatch(tsconfig, /agent-versions\.json/)
+})
+
+test('Sol persistence uses Electron node:sqlite without localStorage or in-memory production fallback', async () => {
+  const sqlite = await readFile(
+    join(repoRoot, 'sol/src/main/lib/persistence/sqlite-database.ts'),
+    'utf8',
+  )
+  const chatPersistence = await readFile(
+    join(repoRoot, 'sol/src/renderer/features/chat/transport/browser-shell-chat-persistence.ts'),
+    'utf8',
+  )
+  const turnService = await readFile(
+    join(repoRoot, 'sol/src/main/lib/chat/chat-turn-service.ts'),
+    'utf8',
+  )
+  const cacheBootstrap = await readFile(
+    join(repoRoot, 'sol/src/main/lib/content-fetch/cache-bootstrap.ts'),
+    'utf8',
+  )
+
+  assert.match(sqlite, /req\('node:sqlite'\)/)
+  assert.doesNotMatch(sqlite, /better-sqlite3/)
+  assert.doesNotMatch(chatPersistence, /localStorageChatPersistence/)
+  assert.doesNotMatch(turnService, /createInMemoryChatTurnJournal|falling back to in-memory/)
+  assert.doesNotMatch(cacheBootstrap, /better-sqlite3|fallback-in-memory/)
+})
+
+test('Sol chat path streams after listener attach and replays by polling the turn journal', async () => {
+  const transport = await readFile(
+    join(repoRoot, 'sol/src/renderer/features/chat/transport/browser-shell-chat-transport.ts'),
+    'utf8',
+  )
+  const contracts = await readFile(join(repoRoot, 'sol/src/shared/chat/contracts.ts'), 'utf8')
+  const turnService = await readFile(join(repoRoot, 'sol/src/main/lib/chat/chat-turn-service.ts'), 'utf8')
+  const journal = await readFile(join(repoRoot, 'sol/src/main/lib/chat/chat-turn-journal.ts'), 'utf8')
+  const chatSession = await readFile(join(repoRoot, 'packages/chat-ui/src/hooks/useChatSession.ts'), 'utf8')
+  const browserShellSession = await readFile(
+    join(repoRoot, 'sol/src/renderer/features/chat/host/hooks/use-browser-shell-chat-session.ts'),
+    'utf8',
+  )
+
+  assert.match(contracts, /CHAT_TURN_CONTINUE_CHANNEL/)
+  assert.match(turnService, /continueTurn\(/)
+  assert.match(transport, /sendEvents\(/)
+  assert.match(transport, /chatTurnContinue\(\{ turnId \}\)/)
+  assert.match(transport, /browserUrl: request\.browserUrl \?\? context\.browserUrl/)
+  assert.match(transport, /currentBrowserTab: request\.currentBrowserTab \?\? context\.currentBrowserTab/)
+  assert.match(transport, /request\.openBrowserTabs\?\.length \? request\.openBrowserTabs : context\.openBrowserTabs/)
+  assert.match(transport, /browserShellSolTurnStore\.applyEvents/)
+  assert.match(transport, /TURN_RESUME_POLL_INTERVAL_MS/)
+  assert.match(transport, /chatTurnResume\(\{ turnId, afterSeq: lastSeq \}\)/)
+  assert.match(transport, /type: 'text-delta'/)
+  assert.match(transport, /pushAssistantTextCompatibilityChunk/)
+  assert.match(transport, /createAbortError/)
+  assert.match(transport, /queue\.fail\(createAbortError\(\)\)/)
+  assert.match(transport, /removeEventListener\('abort', abortListener\)/)
+  assert.match(browserShellSession, /useBrowserShellSolTurnSnapshot/)
+  assert.doesNotMatch(transport, /chatTurnResume\(\{ turnId, afterSeq: 0 \}\)/)
+  assert.match(journal, /JOURNAL_FLUSH_DELAY_MS/)
+  assert.match(journal, /pendingEvents/)
+  assert.match(chatSession, /if \(!historyLoaded\) return[\s\S]*if \(state\.isStreaming\) return undefined/)
+})
+
+test('Sol wires Pi directly as the only production agent runtime', async () => {
+  const main = await readFile(
+    join(repoRoot, 'sol/src/main/index.ts'),
+    'utf8',
+  )
+  const turnService = await readFile(
+    join(repoRoot, 'sol/src/main/lib/chat/chat-turn-service.ts'),
+    'utf8',
+  )
+  const contracts = await readFile(
+    join(repoRoot, 'sol/src/shared/chat/contracts.ts'),
+    'utf8',
+  )
+
+  assert.match(turnService, /runPiChat/)
+  assert.match(turnService, /abortPiRun/)
+  assert.match(main, /prewarmPi/)
+  assert.match(contracts, /BrowserShellRuntimeProvider = 'pi'/)
+})
+
+test('Sol tells Pi which ChatGPT Codex model the user selected', async () => {
+  const runner = await readFile(
+    join(repoRoot, 'sol/src/main/lib/pi/pi-runner.ts'),
+    'utf8',
+  )
+  const host = await readFile(
+    join(repoRoot, 'sol/src/main/lib/agent-runtime/host/agent-host-entry.ts'),
+    'utf8',
+  )
+
+  assert.match(runner, /parsePiRuntimeModel/)
+  assert.match(runner, /selectedModel/)
+  assert.match(runner, /solAgentHostManager\.startPiTurn/)
+  assert.match(host, /ensurePiSelectedModel\(session, message\.selectedModel\)/)
+  assert.match(host, /type: 'set_model'/)
+  assert.match(host, /provider: selectedModel\.provider/)
+  assert.match(host, /modelId: selectedModel\.modelId/)
+})
+
+test('Sol applies Codex intelligence and speed settings through Pi', async () => {
+  const runner = await readFile(
+    join(repoRoot, 'sol/src/main/lib/pi/pi-runner.ts'),
+    'utf8',
+  )
+  const runtimeExtension = await readRuntimeExtensionAggregate()
+  const host = await readFile(
+    join(repoRoot, 'sol/src/main/lib/agent-runtime/host/agent-host-entry.ts'),
+    'utf8',
+  )
+
+  assert.match(runner, /parsePiRuntimeSettings/)
+  assert.match(runner, /runtimeSettings/)
+  assert.match(host, /ensurePiThinkingLevel\(session, message\.runtimeSettings\.intelligenceLevel\)/)
+  assert.match(host, /type: 'set_thinking_level'/)
+  assert.match(host, /writePiRuntimeOptions\((?:session|activeSession), message\.runtimeSettings, message\.browserHarness\)/)
+  assert.match(runtimeExtension, /INSPECTOR_PI_RUNTIME_OPTIONS_FILE/)
+  assert.match(runtimeExtension, /before_provider_request/)
+  assert.match(runtimeExtension, /service_tier: 'priority'/)
+})
+
+test('Sol runs Pi through a long-lived background agent host sidecar', async () => {
+  const runner = await readFile(
+    join(repoRoot, 'sol/src/main/lib/pi/pi-runner.ts'),
+    'utf8',
+  )
+  const manager = await readFile(
+    join(repoRoot, 'sol/src/main/lib/agent-runtime/host/agent-host-manager.ts'),
+    'utf8',
+  )
+  const host = await readFile(
+    join(repoRoot, 'sol/src/main/lib/agent-runtime/host/agent-host-entry.ts'),
+    'utf8',
+  )
+  const viteConfig = await readFile(join(repoRoot, 'sol/electron.vite.config.ts'), 'utf8')
+  const viteAliases = await readFile(join(repoRoot, 'sol/build/sol-vite-aliases.ts'), 'utf8')
+
+  assert.match(runner, /solAgentHostManager\.startPiTurn/)
+  assert.doesNotMatch(runner, /spawn\(invocation\.command, invocation\.args/)
+  assert.match(manager, /class SolAgentHostManager/)
+  assert.match(manager, /private child: ChildProcessWithoutNullStreams \| null = null/)
+  assert.match(manager, /if \(this\.child && !this\.child\.killed && this\.readyPromise === null\)/)
+  assert.match(manager, /windowsHide: true/)
+  assert.match(host, /const piSessions = new Map<string, PiSession>\(\)/)
+  assert.match(host, /activeRuns/)
+  assert.match(viteConfig, /'agent-host': resolve\(__dirname, 'src\/main\/lib\/agent-runtime\/host\/agent-host-entry\.ts'\)/)
+  assert.match(viteConfig, /const bundledMainDeps = \['@sandbox-technologies\/release-kit\/desktop', '@sandbox-technologies\/release-kit\/electron', '@inspector\/chat-core'\]/)
+  assert.match(viteConfig, /const bundledPreloadDeps = \['@sandbox-technologies\/release-kit\/desktop', '@inspector\/chat-core', '@sentry\/electron'\]/)
+  assert.match(viteConfig, /externalizeDepsPlugin\(\{ exclude: bundledMainDeps \}\)/)
+  assert.match(viteConfig, /externalizeDepsPlugin\(\{ exclude: bundledPreloadDeps \}\)/)
+  assert.match(viteAliases, /@inspector\/chat-core\/agent\/browser-harness/)
+})
+
+test('Sol packages Pi runtime with browser harness tools and RPC bridge', async () => {
+  const runner = await readFile(
+    join(repoRoot, 'sol/src/main/lib/pi/pi-runner.ts'),
+    'utf8',
+  )
+  const runtimeExtension = await readRuntimeExtensionAggregate()
+  const toolNames = await readFile(join(runtimeExtensionDir, 'tools/tool-names.ts'), 'utf8')
+  const browserTools = await readFile(join(runtimeExtensionDir, 'tools/browser-tools.ts'), 'utf8')
+  const agentSystemPrompt = await readFile(
+    join(repoRoot, 'sol/src/main/lib/pi/runtime-extension/agent-system-prompt.md'),
+    'utf8',
+  )
+  const browserHarnessPrompt = await readFile(
+    join(repoRoot, 'sol/assets/prompts/browser-harness-agent-prompt.md'),
+    'utf8',
+  )
+  const browserHarnessWorkspace = await readFile(
+    join(repoRoot, 'sol/src/main/features/browser-harness/workspace/workspace.ts'),
+    'utf8',
+  )
+  const piRuntimeBuildScript = await readFile(
+    join(repoRoot, 'sol/scripts/build-pi-runtime-extension.cjs'),
+    'utf8',
+  )
+  const manager = await readFile(
+    join(repoRoot, 'sol/src/main/lib/agent-runtime/host/agent-host-manager.ts'),
+    'utf8',
+  )
+  const host = await readFile(
+    join(repoRoot, 'sol/src/main/lib/agent-runtime/host/agent-host-entry.ts'),
+    'utf8',
+  )
+  const contracts = await readFile(
+    join(repoRoot, 'sol/src/shared/agent-runtime/agent-host-contracts.ts'),
+    'utf8',
+  )
+
+  assert.match(runtimeExtension, /BROWSER_HARNESS_TOOL_DEFINITIONS/)
+  assert.match(runtimeExtension, /HOSTED_WEB_SEARCH_TOOL_DEFINITION/)
+  assert.match(runtimeExtension, /name: 'web_search'/)
+  assert.match(runtimeExtension, /tools: \[\{ type: 'web_search' \}\]/)
+  assert.match(runtimeExtension, /browser_observe/)
+  assert.match(runtimeExtension, /browser_navigate/)
+  assert.match(runtimeExtension, /browser_tabs/)
+  assert.match(runtimeExtension, /browser_claim_tab/)
+  assert.match(runtimeExtension, /browser_run/)
+  assert.match(runtimeExtension, /browser_save_skill/)
+  assert.match(runtimeExtension, /name: 'done'/)
+  assert.match(runtimeExtension, /pi\.registerTool/)
+  assert.match(runtimeExtension, /parameters: BrowserObserveParams/)
+  assert.match(runtimeExtension, /parameters: WebSearchParams/)
+  assert.match(runtimeExtension, /parameters: BrowserNavigateParams/)
+  assert.match(runtimeExtension, /parameters: BrowserTabsParams/)
+  assert.match(runtimeExtension, /parameters: BrowserClaimTabParams/)
+  assert.match(runtimeExtension, /parameters: BrowserRunParams/)
+  assert.match(runtimeExtension, /parameters: BrowserSaveSkillParams/)
+  assert.match(runtimeExtension, /BrowserRunParams[\s\S]*?required: \['code'\]/)
+  assert.match(runtimeExtension, /BrowserNavigateParams[\s\S]*?required: \['url'\]/)
+  assert.match(runtimeExtension, /targetId: \{ type: 'string'/)
+  assert.match(runtimeExtension, /tab\.solwright\.selectOption/)
+  assert.match(runtimeExtension, /tab\.solwright\.expectPopup/)
+
+  // The active tool list lives in `tools/tool-names.ts#BROWSER_HARNESS_TOOL_NAMES`. Extract
+  // it directly from that file so we get a deterministic boundary regardless of how the
+  // runtime extension is composed.
+  const activeToolSource = toolNames.slice(
+    toolNames.indexOf('export const BROWSER_HARNESS_TOOL_NAMES = ['),
+    toolNames.indexOf('] as const'),
+  )
+  assert.deepEqual(
+    Array.from(activeToolSource.matchAll(/'([^']+)'/g), (match) => match[1]),
+    [
+      'browser_observe',
+      'browser_navigate',
+      'browser_tabs',
+      'browser_claim_tab',
+      'browser_run',
+      'browser_save_skill',
+      'done',
+    ],
+  )
+  assert.match(runtimeExtension, /if \(!\(BROWSER_HARNESS_TOOL_NAMES as readonly string\[\]\)\.includes\(definition\.name\)\) continue/)
+  assert.doesNotMatch(activeToolSource, /browser_click/)
+  assert.doesNotMatch(activeToolSource, /browser_visible_dom/)
+  assert.match(runtimeExtension, /tab\.playwright/)
+  assert.match(runtimeExtension, /globalThis\.\*/)
+  assert.match(runtimeExtension, /executeBrowserHarnessRpcTool/)
+  assert.match(runtimeExtension, /content: ToolResult\['content'\] = \[\{ type: 'text', text: toolText\(value\) \}\]/)
+  assert.match(runtimeExtension, /\{ type: 'image', mimeType: record\.mimeType, data: record\.data \}/)
+  assert.match(runtimeExtension, /record\.data\.trim\(\)\.length > 0/)
+  assert.match(runtimeExtension, /sanitizeProviderPayloadImages/)
+  assert.match(runtimeExtension, /data:image\//)
+  assert.match(runtimeExtension, /redactedBrowserHarnessValue/)
+  assert.match(runtimeExtension, /\[image data omitted\]/)
+  assert.match(runtimeExtension, /browser_observe: observe the active Sol browser tab/)
+  assert.match(runtimeExtension, /agent-system-prompt\.md/)
+  assert.match(agentSystemPrompt, /browser-harness-context-message/)
+  assert.match(agentSystemPrompt, /Use existing browser authentication when available/)
+  assert.match(agentSystemPrompt, /plan-mode-context-message/)
+  assert.match(browserHarnessPrompt, /## Browser Harness/)
+  assert.match(browserHarnessPrompt, /Prefer browser_run as the efficient Sol path/)
+  assert.match(browserHarnessWorkspace, /loadBrowserHarnessAgentPrompt/)
+  assert.doesNotMatch(browserHarnessWorkspace, /'## Browser Harness'/)
+  assert.match(piRuntimeBuildScript, /agent-system-prompt\.md/)
+  assert.doesNotMatch(browserTools, /browserHarnessToolError/)
+  assert.doesNotMatch(browserTools, /terminate: true/)
+  assert.doesNotMatch(browserTools, /inputSchema/)
+  assert.doesNotMatch(runtimeExtension, /pi\.registerTool\(definition,\s*async/)
+  assert.doesNotMatch(runtimeExtension, /return \{[\s\S]{0,120}result: await handler/)
+  assert.match(runtimeExtension, /INSPECTOR_BROWSER_HARNESS_RPC_URL/)
+  assert.match(runtimeExtension, /INSPECTOR_BROWSER_HARNESS_RPC_TOKEN/)
+  assert.match(runtimeExtension, /NORMAL_MODE_TOOLS\.concat\(BROWSER_HARNESS_TOOL_NAMES, HOSTED_WEB_SEARCH_TOOL_NAMES\)/)
+  assert.match(runtimeExtension, /normalizeFilesystemPathKey/)
+  assert.match(runtimeExtension, /key\.endsWith\('path'\)/)
+  assert.match(runtimeExtension, /'source'/)
+  assert.match(runtimeExtension, /'destination'/)
+  assert.match(runtimeExtension, /'outputpath'/)
+
+  assert.match(manager, /browserHarnessRpcServer\.ensureStarted\(\)/)
+  assert.match(manager, /INSPECTOR_BROWSER_HARNESS_RPC_URL/)
+  assert.match(manager, /INSPECTOR_BROWSER_HARNESS_RPC_TOKEN/)
+  assert.match(host, /writePiRuntimeOptions\((?:session|activeSession), message\.runtimeSettings, message\.browserHarness\)/)
+  assert.match(host, /JSON\.stringify\([\s\S]*?\{ \.\.\.settings, browserHarness \}/)
+  assert.match(runner, /buildBrowserHarnessPromptHint/)
+  assert.match(runner, /toBrowserHarnessContext/)
+  assert.match(runner, /chatRequest\.currentBrowserTab \?\? request\.context\.currentBrowserTab/)
+  assert.match(runner, /chatRequest\.openBrowserTabs\?\.length/)
+  assert.match(runner, /chatRequest\.browserUrl \?\? request\.context\.browserUrl/)
+  assert.match(runner, /browserHarness,/)
+  assert.match(contracts, /SolAgentHostBrowserHarnessContext/)
+  assert.match(contracts, /browserHarness: SolAgentHostBrowserHarnessContext/)
+})
+
+test('Sol feeds enabled skills into Pi built-in skill loading', async () => {
+  const runner = await readFile(
+    join(repoRoot, 'sol/src/main/lib/pi/pi-runner.ts'),
+    'utf8',
+  )
+  const manager = await readFile(
+    join(repoRoot, 'sol/src/main/lib/agent-runtime/host/agent-host-manager.ts'),
+    'utf8',
+  )
+  const host = await readFile(
+    join(repoRoot, 'sol/src/main/lib/agent-runtime/host/agent-host-entry.ts'),
+    'utf8',
+  )
+  const contracts = await readFile(
+    join(repoRoot, 'sol/src/shared/agent-runtime/agent-host-contracts.ts'),
+    'utf8',
+  )
+  const skillsService = await readFile(
+    join(repoRoot, 'sol/src/main/lib/skills/skills-service.ts'),
+    'utf8',
+  )
+  const piRuntimeBuildScript = await readFile(
+    join(repoRoot, 'sol/scripts/build-pi-runtime-extension.cjs'),
+    'utf8',
+  )
+  const skillsSystemPrompt = await readFile(
+    join(repoRoot, 'sol/src/main/lib/pi/runtime-extension/skills-system-prompt.md'),
+    'utf8',
+  )
+  const captchaSolverSkill = await readFile(
+    join(repoRoot, 'sol/assets/default-skills/captcha-solver/SKILL.md'),
+    'utf8',
+  )
+  const prompt = await readFile(
+    join(repoRoot, 'sol/src/main/lib/pi/pi-prompt.ts'),
+    'utf8',
+  )
+  const runtimeExtension = await readRuntimeExtensionAggregate()
+
+  assert.doesNotMatch(runner, /generateSkillHint/)
+  assert.match(runner, /buildBrowserHarnessPromptHint\(browserHarness\)/)
+  assert.match(runner, /prompt: buildPiPrompt\(preparedRequest, browserHarnessHint\)/)
+  assert.match(skillsService, /export async function loadEnabledSkillPaths/)
+  assert.match(skillsService, /join\(skill\.path, 'SKILL\.md'\)/)
+  assert.match(skillsService, /getDefaultSkillPaths/)
+  assert.match(skillsService, /captcha-solver/)
+  assert.match(captchaSolverSkill, /name: captcha-solver/)
+  assert.match(captchaSolverSkill, /Use the `captcha` global in REPL/)
+  assert.match(contracts, /skillPaths\?: string\[\]/)
+  assert.match(manager, /loadEnabledSkillPaths/)
+  assert.match(manager, /onSkillsChanged/)
+  assert.match(manager, /skillPaths,/)
+  assert.match(host, /args\.push\('--skill', skillPath\)/)
+  assert.match(host, /skillPathsKey/)
+  assert.match(host, /resetPiSession\(existing\)/)
+  assert.match(runtimeExtension, /rewritePiSkillsSystemPrompt/)
+  assert.match(runtimeExtension, /skills-system-prompt\.md/)
+  assert.doesNotMatch(runtimeExtension, /export const SKILLS_HOW_TO_USE_WITH_ABSOLUTE_PATHS/)
+  assert.doesNotMatch(runtimeExtension, /export const SKILLS_HOW_TO_USE_WITH_ALIASES/)
+  assert.match(skillsSystemPrompt, /skills-how-to-use-with-absolute-paths/)
+  assert.match(skillsSystemPrompt, /name \+ description \+ file path/)
+  assert.match(skillsSystemPrompt, /skills-how-to-use-with-aliases/)
+  assert.match(skillsSystemPrompt, /expand the listed short `path`/)
+  assert.match(piRuntimeBuildScript, /PROMPT_ASSET_FILENAMES/)
+  assert.match(piRuntimeBuildScript, /copyPromptAssets/)
+  assert.doesNotMatch(prompt, /\[Skills\]/)
+  assert.doesNotMatch(prompt, /## Available Skills/)
+})
+
+test('Sol starts Pi RPC with a background Node runtime instead of the main app executable', async () => {
+  const runner = await readFile(
+    join(repoRoot, 'sol/src/main/lib/pi/pi-runner.ts'),
+    'utf8',
+  )
+  const cli = await readFile(
+    join(repoRoot, 'sol/src/main/lib/pi/pi-cli.ts'),
+    'utf8',
+  )
+  const manager = await readFile(
+    join(repoRoot, 'sol/src/main/lib/agent-runtime/host/agent-host-manager.ts'),
+    'utf8',
+  )
+  const host = await readFile(
+    join(repoRoot, 'sol/src/main/lib/agent-runtime/host/agent-host-entry.ts'),
+    'utf8',
+  )
+
+  assert.match(cli, /getPiNodeRuntimeCommand/)
+  assert.match(cli, /npm_node_execpath/)
+  assert.match(cli, /helperExecPath/)
+  assert.match(cli, /ELECTRON_RUN_AS_NODE/)
+  assert.match(manager, /const runtime = getPiNodeRuntimeCommand\(\)/)
+  assert.match(manager, /spawn\(runtime\.command, \[this\.getHostEntryPath\(\)\]/)
+  assert.match(host, /spawn\(process\.execPath, getPiCliArgs\(pi, sessionDir\)/)
+  assert.match(host, /function getPiCliArgs\(pi: SolAgentHostPiConfig, sessionDir: string\): string\[\]/)
+  assert.match(runner, /solAgentHostManager\.startPiTurn/)
+  assert.match(cli, /PI_CODING_AGENT_DIR: getPiAgentDir\(\)/)
+  assert.match(cli, /withPiNodeOptions/)
+  assert.match(cli, /NODE_OPTIONS/)
+  assert.match(cli, /--experimental-websocket/)
+})
+
+test('Sol connects inference providers through Pi OAuth instead of asking users to run /login', async () => {
+  const authService = await readFile(
+    join(repoRoot, 'sol/src/main/lib/agent-auth/agent-auth-service.ts'),
+    'utf8',
+  )
+  const piAuth = await readFile(
+    join(repoRoot, 'sol/src/main/lib/pi/pi-auth.ts'),
+    'utf8',
+  )
+  const host = await readFile(
+    join(repoRoot, 'sol/src/main/lib/agent-runtime/host/agent-host-entry.ts'),
+    'utf8',
+  )
+  const settings = await readFile(
+    join(repoRoot, 'sol/src/main/features/settings/settings-snapshot-builder.ts'),
+    'utf8',
+  )
+  const providers = await readFile(
+    join(repoRoot, 'sol/src/shared/pi/inference-providers.ts'),
+    'utf8',
+  )
+  const runner = await readFile(
+    join(repoRoot, 'sol/src/main/lib/pi/pi-runner.ts'),
+    'utf8',
+  )
+  const nativeSettings = await readNativeSettingsAggregate()
+
+  assert.match(authService, /loginToPiOAuthProvider/)
+  assert.match(authService, /shell\.openExternal/)
+  assert.match(authService, /hasPiProviderAuth/)
+  assert.match(piAuth, /refreshPiOAuthProviderAuth/)
+  assert.match(piAuth, /grant_type: 'refresh_token'/)
+  assert.match(piAuth, /savePiOAuthProviderAuth\(providerId, refreshed/)
+  assert.match(host, /refreshPiOAuthProviderAuth\(message\.selectedModel\.provider\)/)
+  assert.match(host, /!options\.refreshedAuth/)
+  assert.match(host, /resetPiSession\(session\)/)
+  assert.match(host, /startPiTurn\(message, \{ refreshedAuth: true \}\)/)
+  assert.match(runner, /hasPiProviderAuth\(selectedModel\.provider\)/)
+  assert.match(runner, /Connect \$\{provider\.label\} in Settings > Chat/)
+  assert.doesNotMatch(authService, /Run \/login inside Pi/)
+  assert.match(settings, /Inference Provider/)
+  assert.match(settings, /type: 'disconnect-agent'/)
+  assert.match(settings, /buttonStyle: agent\.connected \? 'menu' : 'primary'/)
+  assert.match(providers, /Codex account/)
+  assert.match(providers, /GitHub Copilot/)
+  assert.match(nativeSettings, /Inference Provider/)
+  assert.match(nativeSettings, /Inference Providers/)
+  assert.doesNotMatch(nativeSettings, /Default Agent/)
+  assert.doesNotMatch(nativeSettings, /Connect Agents/)
+})

@@ -1,0 +1,259 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+
+const runtimeProvidersPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/chat/runtime/browser-shell-runtime-providers.tsx',
+)
+const runtimeProviderDataPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/chat/runtime/browser-shell-runtime-provider-data.ts',
+)
+
+test('browser-shell chat exposes Pi as the only implemented runtime provider', async () => {
+  const source = await readFile(runtimeProviderDataPath, 'utf8')
+  const enabledProvidersBlock = source.match(/export const ENABLED_RUNTIME_PROVIDERS:[\s\S]*?\n\]/)?.[0] ?? ''
+
+  assert.match(enabledProvidersBlock, /'pi'/)
+  assert.deepEqual([...enabledProvidersBlock.matchAll(/'([^']+)'/g)].map((match) => match[1]), ['pi'])
+})
+
+test('browser-shell enabled provider options carry the Pi glyph icon', async () => {
+  const source = await readFile(runtimeProvidersPath, 'utf8')
+  const providerOptionsBlock = source.match(/export const PROVIDER_OPTIONS:[\s\S]*?\n}\)/)?.[0] ?? ''
+
+  // Pi still ships a real glyph so the dropdown trigger and items do not
+  // fall back to a generic provider icon.
+  assert.match(providerOptionsBlock, /RUNTIME_PROVIDER_CATALOG\[id\]/)
+  assert.match(source, /pi: \{[\s\S]*?icon: <Inspector\b[^>]*\/>/)
+})
+
+test('browser-shell Pi provider exposes real ChatGPT Codex models', async () => {
+  const source = await readFile(runtimeProviderDataPath, 'utf8')
+
+  assert.match(source, /PI_CODEX_MODELS/)
+  assert.match(source, /PI_CODEX_DEFAULT_RUNTIME_MODEL_ID/)
+  assert.doesNotMatch(source, /pi-selected-model/)
+})
+
+test('browser-shell chat wires Codex intelligence and speed settings into the composer', async () => {
+  const source = await readFile(
+    join(import.meta.dirname, '../../src/renderer/features/chat/components/chat-surface.tsx'),
+    'utf8',
+  )
+
+  assert.match(source, /PI_CODEX_INTELLIGENCE_OPTIONS/)
+  assert.match(source, /PI_CODEX_SPEED_OPTIONS/)
+  assert.match(source, /intelligence: intelligenceFeature/)
+  assert.match(source, /speed: speedFeature/)
+  assert.match(source, /contextUsage: false/)
+  assert.match(source, /intelligence=\{controller\.intelligence\}/)
+  assert.match(source, /speed=\{controller\.speed\}/)
+  assert.match(source, /contextUsage=\{controller\.contextUsage\}/)
+})
+
+test('browser-shell chat composer keeps Pi implicit and uses the newtab-style left context control', async () => {
+  const source = await readFile(
+    join(import.meta.dirname, '../../src/renderer/features/chat/components/chat-surface.tsx'),
+    'utf8',
+  )
+
+  assert.doesNotMatch(source, /providers=\{providersFeature\}/)
+  assert.doesNotMatch(source, /PROVIDER_OPTIONS/)
+  assert.match(source, /projectContext: projectContextFeature/)
+  assert.match(source, /projectContext=\{controller\.projectContext\}/)
+  assert.match(source, /ariaLabel: 'Add context'/)
+})
+
+test('chat composer toolbar controls share the same hover surface', async () => {
+  const [inputSource, permissionSource, modelSource, providerSource] = await Promise.all([
+    readFile(
+      join(import.meta.dirname, '../../../packages/chat-ui/src/composer/ChatInput.tsx'),
+      'utf8',
+    ),
+    readFile(
+      join(import.meta.dirname, '../../../packages/chat-ui/src/composer/PermissionSelector.tsx'),
+      'utf8',
+    ),
+    readFile(
+      join(import.meta.dirname, '../../../packages/chat-ui/src/composer/ModelSelector.tsx'),
+      'utf8',
+    ),
+    readFile(
+      join(import.meta.dirname, '../../../packages/chat-ui/src/composer/ProviderSelector.tsx'),
+      'utf8',
+    ),
+  ])
+
+  assert.match(inputSource, /size-8 rounded-full[\s\S]*hover:bg-\[var\(--chat-surface-muted\)\]/)
+  assert.match(inputSource, /className="-ml-1 shrink-0"/)
+  assert.match(inputSource, /className="-ml-1 min-w-0 shrink-0"/)
+  assert.match(permissionSource, /inline-flex h-8[\s\S]*hover:bg-\[var\(--chat-surface-muted\)\]/)
+  assert.match(permissionSource, /text-\[13px\] leading-\[18px\]/)
+  assert.doesNotMatch(permissionSource, /text-\[12px\] leading-\[1\.15\]/)
+  assert.match(modelSource, /inline-flex h-8[\s\S]*hover:bg-\[var\(--chat-surface-muted\)\]/)
+  assert.match(providerSource, /inline-flex h-8[\s\S]*hover:bg-\[var\(--chat-surface-muted\)\]/)
+  assert.doesNotMatch(providerSource, /border-\[#ECEDED\]/)
+  assert.doesNotMatch(providerSource, /bg-neutral-100/)
+  assert.match(providerSource, /text-\[13px\] leading-\[18px\]/)
+  assert.match(providerSource, /rounded-\[18px\]/)
+  assert.doesNotMatch(providerSource, /text-sm/)
+})
+
+test('composer runtime settings popup follows the Codex menu organization', async () => {
+  const source = await readFile(
+    join(import.meta.dirname, '../../../packages/chat-ui/src/composer/ModelSelector.tsx'),
+    'utf8',
+  )
+  const triggerBlock = source.match(/<button[\s\S]*?aria-haspopup="menu"[\s\S]*?>/)?.[0] ?? ''
+
+  assert.match(source, /RUNTIME_MENU_WIDTH = 220/)
+  assert.match(source, /RUNTIME_SPEED_SUBMENU_WIDTH = 248/)
+  assert.match(source, /const modelMenuItemRef = React\.useRef/)
+  assert.match(source, /const speedMenuItemRef = React\.useRef/)
+  assert.match(source, /getRuntimeSubmenuStyle\('model'/)
+  assert.match(source, /getRuntimeSubmenuStyle\('speed'/)
+  assert.match(source, /Intelligence/)
+  assert.match(source, /Other models/)
+  assert.match(source, /Speed/)
+  assert.match(triggerBlock, /rounded-full/)
+  assert.match(triggerBlock, /h-8/)
+  assert.match(triggerBlock, /hover:bg-\[var\(--chat-surface-muted\)\]/)
+  assert.match(triggerBlock, /aria-label="Select model"/)
+  assert.match(source, /text-\[13px\] leading-\[18px\]/)
+  assert.doesNotMatch(source, /text-\[15px\] leading-5/)
+  assert.match(source, /selected-model-label/)
+  assert.match(source, /text-neutral-800/)
+  assert.match(source, /selected-intelligence-label/)
+  assert.match(source, /text-neutral-500/)
+  assert.match(source, /text-neutral-400/)
+})
+
+test('composer places context usage and model controls on the right side', async () => {
+  const [inputSource, indicatorSource] = await Promise.all([
+    readFile(
+      join(import.meta.dirname, '../../../packages/chat-ui/src/composer/ChatInput.tsx'),
+      'utf8',
+    ),
+    readFile(
+      join(import.meta.dirname, '../../../packages/chat-ui/src/components/ContextUsageIndicator.tsx'),
+      'utf8',
+    ),
+  ])
+
+  const rightControlsBlock = inputSource.match(
+    /<div className="flex shrink-0 items-center justify-end gap-1">[\s\S]*?<\/div>\n\s*<\/div>/,
+  )?.[0] ?? ''
+
+  assert.match(rightControlsBlock, /ContextUsageIndicatorMini[\s\S]*ModelSelector/)
+  assert.doesNotMatch(rightControlsBlock, /ProviderSelector/)
+  assert.match(indicatorSource, /<circle/)
+  assert.match(indicatorSource, /Context window:/)
+  assert.match(indicatorSource, /Sol automatically compacts its context/)
+})
+
+test('browser-shell chat composer exposes modes instead of runtime providers', async () => {
+  const [runtimeSource, chatSurfaceSource, inputSource, planToggleSource, tooltipSource] = await Promise.all([
+    readFile(runtimeProvidersPath, 'utf8'),
+    readFile(
+      join(
+        import.meta.dirname,
+        '../../src/renderer/features/chat/components/chat-surface.tsx',
+      ),
+      'utf8',
+    ),
+    readFile(
+      join(import.meta.dirname, '../../../packages/chat-ui/src/composer/ChatInput.tsx'),
+      'utf8',
+    ),
+    readFile(
+      join(import.meta.dirname, '../../../packages/chat-ui/src/composer/PlanModeToggle.tsx'),
+      'utf8',
+    ),
+    readFile(
+      join(import.meta.dirname, '../../../packages/ui/src/tooltip.tsx'),
+      'utf8',
+    ),
+  ])
+
+  assert.match(runtimeSource, /import \{ Infinity as InfinityIcon, ListTodo \} from 'lucide-react'/)
+  assert.match(runtimeSource, /export function chatModeOptionsForProvider\(provider: BrowserShellRuntimeProvider\)/)
+  assert.match(runtimeSource, /id: 'agent' satisfies BrowserShellChatMode/)
+  assert.match(runtimeSource, /label: 'Agent'/)
+  assert.match(runtimeSource, /icon: <InfinityIcon\b[^>]*\/>/)
+  assert.match(runtimeSource, /id: 'plan' satisfies BrowserShellChatMode/)
+  assert.match(runtimeSource, /label: 'Plan'/)
+  assert.match(runtimeSource, /icon: <ListTodo\b[^>]*\/>/)
+  assert.match(runtimeSource, /export function isPlanModeProvider\(provider: BrowserShellRuntimeProvider\)/)
+  assert.match(runtimeSource, /provider === 'pi'/)
+  assert.doesNotMatch(runtimeSource, /provider === 'codex' \|\| provider === 'pi'/)
+  assert.match(runtimeSource, /disabled: !isPlanModeProvider\(provider\)/)
+  assert.match(chatSurfaceSource, /chatModeOptionsForProvider\(runtime\.provider\)/)
+  assert.match(chatSurfaceSource, /presentation: 'plan-toggle' as const/)
+  assert.doesNotMatch(chatSurfaceSource, /options: PROVIDER_OPTIONS/)
+  assert.match(inputSource, /providerPresentation === 'plan-toggle'/)
+  assert.match(inputSource, /handlePlanModeToggle/)
+  assert.match(inputSource, /event\.key === 'Tab' && event\.shiftKey/)
+  assert.match(inputSource, /providerPresentation !== 'plan-toggle' \|\| showPlanToggle/)
+  assert.match(planToggleSource, /title="Create a plan"/)
+  assert.match(planToggleSource, /shortcut="Shift \+ Tab"/)
+  assert.match(planToggleSource, /shortcutDescription="to toggle"/)
+  assert.match(planToggleSource, /bg-transparent/)
+  assert.match(planToggleSource, /hover:bg-\[var\(--chat-surface-muted\)\]/)
+  assert.match(planToggleSource, /<X\b/)
+  assert.match(tooltipSource, /shortcutDescription\?: string/)
+})
+
+test('newtab composer exposes chat modes and forwards mode on start-chat', async () => {
+  const newtabSource = await readFile(
+    join(
+      import.meta.dirname,
+      '../../src/renderer/internal-pages/newtab/NewTab.tsx',
+    ),
+    'utf8',
+  )
+  const controlSource = await readFile(
+    join(
+      import.meta.dirname,
+      '../../src/renderer/internal-pages/newtab/helpers/control-options.ts',
+    ),
+    'utf8',
+  )
+
+  assert.doesNotMatch(controlSource, /MODE_OPTIONS/)
+  assert.match(controlSource, /export type ModeOption = 'Agent' \| 'Plan'/)
+  assert.match(controlSource, /export function chatModeForLabel\(label: ModeOption\): BrowserShellChatMode/)
+  assert.match(controlSource, /export function isPlanModeAvailableForAgent\(agent: DefaultChatAgent\): boolean/)
+  assert.match(controlSource, /provider === 'pi'/)
+  assert.doesNotMatch(controlSource, /provider === 'codex' \|\| provider === 'pi'/)
+  assert.match(newtabSource, /togglePlanMode/)
+  assert.match(newtabSource, /event\.key === 'Tab' && event\.shiftKey/)
+  assert.match(newtabSource, /<PlanModeToggle/)
+  assert.doesNotMatch(newtabSource, /activeMenu === 'mode'/)
+  assert.doesNotMatch(newtabSource, /renderModeOptionIcon/)
+  assert.doesNotMatch(newtabSource, /isOptionDisabled=\{\(option\) => option === 'Plan'/)
+  assert.match(newtabSource, /chatMode: chatModeForLabel\(modeLabel\)/)
+})
+
+
+test('browser-shell Pi catalog uses the current ChatGPT Codex model family', async () => {
+  const source = await readFile(runtimeProviderDataPath, 'utf8')
+
+  assert.match(source, /defaultModel: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID/)
+  assert.match(source, /models: PI_CODEX_MODELS\.map/)
+})
+
+test('browser-shell bound chat sessions refresh when runtime selection changes', async () => {
+  const source = await readFile(
+    join(
+      import.meta.dirname,
+      '../../src/renderer/features/chat/host/hooks/use-browser-shell-chat-session.ts',
+    ),
+    'utf8',
+  )
+  assert.match(source, /host\.runtime\.model/)
+  assert.match(source, /host\.runtime\.provider/)
+  assert.match(source, /BrowserShellStreamingSessionService\.setModel\(scopeId, sessionId, chatContext\.runtime\.model\)/)
+})

@@ -1,0 +1,319 @@
+import type { MentionContextDescriptor } from '@inspector/contracts'
+import type { BrowserShellChatMode, BrowserShellPermissionMode } from '../chat/contracts.ts'
+
+export const NEWTAB_START_CHAT_COMMAND_ORIGIN = 'browser-shell://chat'
+export const LEGACY_NEWTAB_START_CHAT_COMMAND_ORIGIN = 'browser-shell://newtab'
+
+function isNewtabCommandUrl(url: URL): boolean {
+  return url.protocol === 'browser-shell:' && (url.hostname === 'chat' || url.hostname === 'newtab')
+}
+
+/**
+ * DOM events the host renderer dispatches into the mounted newtab page
+ * carrying the consolidated snapshots. They survive even before the
+ * typed `useContentViewPage` bridge is wired, so the page hydrates from
+ * the first paint.
+ *
+ * `NEWTAB_GLOBAL_SNAPSHOT_DOM_EVENT` is identical across every newtab
+ * webContents (skills, recent projects, default chat agent).
+ * `NEWTAB_TAB_SNAPSHOT_DOM_EVENT` is scoped to a single bound tab
+ * (project attachment).
+ */
+export const NEWTAB_GLOBAL_SNAPSHOT_DOM_EVENT = 'browser-shell:newtab-global-snapshot'
+export const NEWTAB_TAB_SNAPSHOT_DOM_EVENT = 'browser-shell:newtab-tab-snapshot'
+
+export type NewtabRecentProject = {
+  path: string
+  name: string
+  lastOpened: number
+}
+
+/**
+ * Runtime selection the newtab card hands the chat host when it seeds
+ * a conversation. Pi owns execution; the chat host re-validates these
+ * plain strings before applying them.
+ */
+export interface NewtabStartChatRuntime {
+  provider: string
+  model: string
+  intelligenceLevel?: string
+  speed?: string
+  /**
+   * Optional. When omitted, the chat host falls back to its own
+   * default (today: `'auto-approve'`). The string is validated by
+   * the host before being persisted onto the conversation.
+   */
+  permissionMode?: BrowserShellPermissionMode
+  chatMode?: BrowserShellChatMode
+}
+
+type NewtabOpenUrlPost = (channel: 'newtab:open-url', payload: { url: string }) => void
+type NewtabStartChatPost = (
+  channel: 'newtab:start-chat',
+  payload: {
+    prompt: string
+    runtime?: NewtabStartChatRuntime
+    mentionContexts?: MentionContextDescriptor[]
+    htmlContent?: string
+  },
+) => void
+type NewtabAttachFilesPost = (channel: 'newtab:attach-files', payload: Record<string, never>) => void
+type NewtabAttachProjectPost = (channel: 'newtab:attach-project', payload: Record<string, never>) => void
+type NewtabRemoveProjectPost = (channel: 'newtab:remove-project', payload: Record<string, never>) => void
+type NewtabSelectRecentProjectPost = (
+  channel: 'newtab:select-recent-project',
+  payload: { path: string; label: string },
+) => void
+
+export function buildStartChatCommandUrl(prompt: string): string {
+  const params = new URLSearchParams({ startChat: '1', prompt })
+  return `${NEWTAB_START_CHAT_COMMAND_ORIGIN}/?${params.toString()}`
+}
+
+export const NEWTAB_ATTACH_PROJECT_HASH_PREFIX = 'attach-project'
+export const NEWTAB_ATTACH_FILES_HASH_PREFIX = 'attach-files'
+export const NEWTAB_REMOVE_PROJECT_HASH_PREFIX = 'remove-project'
+export const NEWTAB_SELECT_RECENT_PROJECT_HASH_PREFIX = 'select-recent-project'
+export const NEWTAB_START_CHAT_HASH_PREFIX = 'start-chat'
+export const NEWTAB_OPEN_URL_HASH_PREFIX = 'open-url'
+
+export function parseNewtabStartChatCommandUrl(rawUrl: string | undefined): string | null {
+  try {
+    if (!rawUrl) return null
+    const url = new URL(rawUrl)
+    if (!isNewtabCommandUrl(url)) return null
+    const isLegacyPathCommand = url.pathname === '/start-chat'
+    const isRoutedQueryCommand =
+      (url.pathname === '/' || url.pathname === '') && url.searchParams.get('startChat') === '1'
+    if (!isLegacyPathCommand && !isRoutedQueryCommand) return null
+    const prompt = url.searchParams.get('prompt')?.trim()
+    return prompt || null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Common preamble for every hash-encoded newtab command: validate the
+ * URL origin / protocol / hostname, confirm the hash starts with the
+ * given `prefix-`, and parse the `?...` query that follows. Returns
+ * the result of `mapParams` so each command can extract just its own
+ * fields.
+ *
+ * Lifts the shared boilerplate out of every `parse*` / `is*` site so
+ * adding a new newtab command is one declaration block instead of
+ * three near-identical functions.
+ */
+function withNewtabHashUrl<T>(
+  rawUrl: string | undefined,
+  prefix: string,
+  mapParams: (params: URLSearchParams) => T | null,
+): T | null {
+  try {
+    if (!rawUrl) return null
+    const url = new URL(rawUrl)
+    if (!isNewtabCommandUrl(url)) return null
+    const hash = url.hash.startsWith('#') ? url.hash.slice(1) : url.hash
+    if (!hash.startsWith(`${prefix}-`)) return null
+    const queryIndex = hash.indexOf('?')
+    if (queryIndex < 0) return null
+    return mapParams(new URLSearchParams(hash.slice(queryIndex + 1)))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Coerce a `URLSearchParams` (or any source of `provider` / `model` /
+ * `permissionMode` strings) into a {@link NewtabStartChatRuntime}.
+ *
+ * The validation contract (provider + model both required and
+ * non-empty; permissionMode narrowed to the
+ * {@link BrowserShellPermissionMode} enum) is the source of truth
+ * for both the hash-URL fallback parser here and the typed-bridge
+ * payload extractor in
+ * `renderer/features/tabs/internal-pages/newtab-command-table.ts`.
+ */
+export function parseNewtabStartChatRuntime(input: {
+  provider?: string | null
+  model?: string | null
+  intelligenceLevel?: string | null
+  speed?: string | null
+  permissionMode?: string | null
+  chatMode?: string | null
+}): NewtabStartChatRuntime | null {
+  const provider = input.provider?.trim()
+  const model = input.model?.trim()
+  if (!provider || !model) return null
+  const intelligenceLevel = input.intelligenceLevel?.trim()
+  const speed = input.speed?.trim()
+  const permissionMode = input.permissionMode?.trim()
+  const chatMode = input.chatMode?.trim()
+  return {
+    provider,
+    model,
+    ...(intelligenceLevel ? { intelligenceLevel } : {}),
+    ...(speed ? { speed } : {}),
+    ...(permissionMode === 'auto-approve' || permissionMode === 'ask' || permissionMode === 'default'
+      ? { permissionMode }
+      : {}),
+    ...(chatMode === 'agent' || chatMode === 'plan'
+      ? { chatMode }
+      : {}),
+  }
+}
+
+export function parseNewtabStartChatHashCommandUrl(rawUrl: string | undefined): string | null {
+  return parseStartChatHashParams(rawUrl)?.prompt ?? null
+}
+
+/**
+ * Pulls the optional runtime selection from a same-page start-chat hash URL.
+ * Kept separate from {@link parseNewtabStartChatHashCommandUrl} so existing
+ * call sites (and tests) that only need the prompt do not have to switch
+ * to a structured return type.
+ */
+export function parseNewtabStartChatRuntimeFromHashUrl(
+  rawUrl: string | undefined,
+): NewtabStartChatRuntime | null {
+  return parseStartChatHashParams(rawUrl)?.runtime ?? null
+}
+
+export function parseNewtabStartChatHtmlContentFromHashUrl(
+  rawUrl: string | undefined,
+): string | null {
+  return parseStartChatHashParams(rawUrl)?.htmlContent ?? null
+}
+
+function parseStartChatHashParams(
+  rawUrl: string | undefined,
+): { prompt: string; runtime: NewtabStartChatRuntime | null; htmlContent: string | null } | null {
+  return withNewtabHashUrl(rawUrl, NEWTAB_START_CHAT_HASH_PREFIX, (params) => {
+    const prompt = params.get('prompt')?.trim()
+    if (!prompt) return null
+    const htmlContent = params.get('htmlContent')?.trim() || null
+    const runtime = parseNewtabStartChatRuntime({
+      provider: params.get('provider'),
+      model: params.get('model'),
+      intelligenceLevel: params.get('intelligenceLevel'),
+      speed: params.get('speed'),
+      permissionMode: params.get('permissionMode'),
+      chatMode: params.get('chatMode'),
+    })
+    return { prompt, runtime, htmlContent }
+  })
+}
+
+export function parseNewtabOpenUrlHashCommandUrl(rawUrl: string | undefined): string | null {
+  return withNewtabHashUrl(rawUrl, NEWTAB_OPEN_URL_HASH_PREFIX, (params) => {
+    const targetUrl = params.get('url')?.trim()
+    return targetUrl || null
+  })
+}
+
+function newtabHashSignal(rawUrl: string | undefined, prefix: string): boolean {
+  try {
+    if (!rawUrl) return false
+    const url = new URL(rawUrl)
+    if (!isNewtabCommandUrl(url)) return false
+    const hash = url.hash.startsWith('#') ? url.hash.slice(1) : url.hash
+    return hash.startsWith(prefix)
+  } catch {
+    return false
+  }
+}
+
+export function isNewtabAttachProjectCommandUrl(rawUrl: string | undefined): boolean {
+  return newtabHashSignal(rawUrl, NEWTAB_ATTACH_PROJECT_HASH_PREFIX)
+}
+
+export function isNewtabAttachFilesCommandUrl(rawUrl: string | undefined): boolean {
+  return newtabHashSignal(rawUrl, NEWTAB_ATTACH_FILES_HASH_PREFIX)
+}
+
+export function isNewtabRemoveProjectCommandUrl(rawUrl: string | undefined): boolean {
+  return newtabHashSignal(rawUrl, NEWTAB_REMOVE_PROJECT_HASH_PREFIX)
+}
+
+export function parseNewtabSelectRecentProjectCommandUrl(
+  rawUrl: string | undefined,
+): { path: string; label: string } | null {
+  return withNewtabHashUrl(rawUrl, NEWTAB_SELECT_RECENT_PROJECT_HASH_PREFIX, (params) => {
+    const path = params.get('path')?.trim()
+    const label = params.get('label')?.trim()
+    if (!path || !label) return null
+    return { path, label }
+  })
+}
+
+export function sendNewtabOpenUrl(post: NewtabOpenUrlPost, url: string): void {
+  post('newtab:open-url', { url })
+  emitNewtabHashSignal(NEWTAB_OPEN_URL_HASH_PREFIX, new URLSearchParams({ url }))
+}
+
+export function sendNewtabStartChat(
+  post: NewtabStartChatPost,
+  prompt: string,
+  runtime?: NewtabStartChatRuntime,
+  mentionContexts?: MentionContextDescriptor[],
+  htmlContent?: string,
+): void {
+  const trimmedHtmlContent = htmlContent?.trim()
+  const payload = {
+    prompt,
+    ...(runtime ? { runtime } : {}),
+    ...(mentionContexts?.length ? { mentionContexts } : {}),
+    ...(trimmedHtmlContent ? { htmlContent: trimmedHtmlContent } : {}),
+  }
+  post('newtab:start-chat', payload)
+  const hashParams = new URLSearchParams({ prompt })
+  if (trimmedHtmlContent) hashParams.set('htmlContent', trimmedHtmlContent)
+  if (runtime) {
+    hashParams.set('provider', runtime.provider)
+    hashParams.set('model', runtime.model)
+    if (runtime.intelligenceLevel) hashParams.set('intelligenceLevel', runtime.intelligenceLevel)
+    if (runtime.speed) hashParams.set('speed', runtime.speed)
+    if (runtime.permissionMode) {
+      hashParams.set('permissionMode', runtime.permissionMode)
+    }
+    if (runtime.chatMode) {
+      hashParams.set('chatMode', runtime.chatMode)
+    }
+  }
+  emitNewtabHashSignal(NEWTAB_START_CHAT_HASH_PREFIX, hashParams)
+}
+
+export function sendNewtabAttachFiles(post: NewtabAttachFilesPost): void {
+  post('newtab:attach-files', {})
+  emitNewtabHashSignal(NEWTAB_ATTACH_FILES_HASH_PREFIX)
+}
+
+// Hash-only changes are same-document: they update the URL the host
+// observes via observeState, but do NOT cause a navigation/reload of the
+// mounted page (no flash, no blank screen). Use a fresh timestamp so every
+// click is a new URL even after the host clears the hash.
+function emitNewtabHashSignal(prefix: string, params?: URLSearchParams): void {
+  const query = params ? `?${params.toString()}` : ''
+  window.location.hash = `${prefix}-${Date.now()}${query}`
+}
+
+export function sendNewtabAttachProject(post: NewtabAttachProjectPost): void {
+  post('newtab:attach-project', {})
+  emitNewtabHashSignal(NEWTAB_ATTACH_PROJECT_HASH_PREFIX)
+}
+
+export function sendNewtabRemoveProject(post: NewtabRemoveProjectPost): void {
+  post('newtab:remove-project', {})
+  emitNewtabHashSignal(NEWTAB_REMOVE_PROJECT_HASH_PREFIX)
+}
+
+export function sendNewtabSelectRecentProject(
+  post: NewtabSelectRecentProjectPost,
+  payload: { path: string; label: string },
+): void {
+  post('newtab:select-recent-project', payload)
+  emitNewtabHashSignal(
+    NEWTAB_SELECT_RECENT_PROJECT_HASH_PREFIX,
+    new URLSearchParams({ path: payload.path, label: payload.label }),
+  )
+}
