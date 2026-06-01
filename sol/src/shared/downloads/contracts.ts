@@ -18,6 +18,7 @@ export const DOWNLOADS_TEST_ACTION_LOG_CHANNEL = 'browser-shell:downloads:test-a
 export const DOWNLOADS_TEST_CLEAR_ACTION_LOG_CHANNEL = 'browser-shell:downloads:test-clear-action-log'
 
 export const DOWNLOADS_UPDATED_EVENT = 'browser-shell:downloads:updated'
+export const DOWNLOADS_REMOVED_EVENT = 'browser-shell:downloads:removed'
 export const DOWNLOADS_NATIVE_CLEARED_EVENT = 'browser-shell:downloads:native-cleared'
 export const DOWNLOADS_NATIVE_VIEW_ALL_EVENT = 'browser-shell:downloads:native-view-all'
 export const DOWNLOADS_NATIVE_POPOVER_CLOSED_EVENT = 'browser-shell:downloads:native-popover-closed'

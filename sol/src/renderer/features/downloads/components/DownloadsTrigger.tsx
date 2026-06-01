@@ -32,6 +32,7 @@ export function DownloadsTrigger() {
   const {
     recentDownloads,
     hasActiveDownload,
+    shouldShowDownloadsButton,
     activeDownloadProgress,
     clearDownloads,
   } = useDownloadsHistory(downloadsApi)
@@ -40,7 +41,6 @@ export function DownloadsTrigger() {
   const [isOpen, setIsOpen] = useState(false)
   const [isNativeAvailable, setIsNativeAvailable] = useState(false)
 
-  const hasRecentDownloads = recentDownloads.length > 0
   const canUseNativeDownloads = isNativeAvailable || window.browserShell.isTestBridgeEnabled
 
   useEffect(() => {
@@ -103,12 +103,12 @@ export function DownloadsTrigger() {
   }
 
   useEffect(() => {
-    if (!hasRecentDownloads && isOpen) {
+    if (!shouldShowDownloadsButton && isOpen) {
       setIsOpen(false)
     }
-  }, [hasRecentDownloads, isOpen])
+  }, [shouldShowDownloadsButton, isOpen])
 
-  if (!hasRecentDownloads || !canUseNativeDownloads) return null
+  if (!shouldShowDownloadsButton || recentDownloads.length === 0 || !canUseNativeDownloads) return null
 
   return (
     <Tooltip title="Downloads">

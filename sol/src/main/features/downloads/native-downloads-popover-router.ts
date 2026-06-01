@@ -15,6 +15,10 @@ import type {
   NativeDownloadsSnapshot,
   NativeDownloadItem,
 } from '@shared/downloads/types'
+import {
+  getVisibleTrayDownloads,
+  isActiveDownload,
+} from '@shared/downloads/visibility'
 
 import {
   createMacNativeDownloadsBridge,
@@ -25,11 +29,11 @@ import { downloadService } from './download-service'
 const THROTTLE_MS = 500
 
 function getDownloadSecondaryText(item: DownloadRecord): string {
-  if (item.status === 'progressing' || item.status === 'paused') {
+  if (item.state === 'active' || item.state === 'paused') {
     return getProgressText(item)
   }
-  if (item.status === 'interrupted' || item.status === 'cancelled' || item.status === 'failed') {
-    return item.status.charAt(0).toUpperCase() + item.status.slice(1)
+  if (item.state === 'interrupted' || item.state === 'cancelled' || item.state === 'failed') {
+    return item.state.charAt(0).toUpperCase() + item.state.slice(1)
   }
   const extension = item.filename.split('.').pop()?.trim().toLowerCase()
   return extension || 'file'
@@ -61,24 +65,26 @@ function formatEta(seconds: number): string {
 }
 
 function getProgressText(item: DownloadRecord): string {
-  if (item.status === 'paused') {
-    const sizeLabel = item.totalBytes > 0
-      ? `${formatBytes(item.receivedBytes)}/${formatBytes(item.totalBytes)}`
-      : formatBytes(item.receivedBytes)
+  const { progress } = item
+
+  if (item.state === 'paused') {
+    const sizeLabel = progress.totalBytes !== null
+      ? `${formatBytes(progress.receivedBytes)}/${formatBytes(progress.totalBytes)}`
+      : formatBytes(progress.receivedBytes)
     return `Paused • ${sizeLabel}`
   }
 
   const parts: string[] = []
 
-  if (item.totalBytes > 0) {
-    parts.push(`${formatBytes(item.receivedBytes)}/${formatBytes(item.totalBytes)}`)
+  if (progress.totalBytes !== null) {
+    parts.push(`${formatBytes(progress.receivedBytes)}/${formatBytes(progress.totalBytes)}`)
   } else {
-    parts.push(formatBytes(item.receivedBytes))
+    parts.push(formatBytes(progress.receivedBytes))
   }
 
-  if (item.bytesPerSecond > 0 && item.totalBytes > 0) {
-    const remaining = item.totalBytes - item.receivedBytes
-    const etaSeconds = remaining / item.bytesPerSecond
+  if (progress.bytesPerSecond > 0 && progress.totalBytes !== null) {
+    const remaining = progress.totalBytes - progress.receivedBytes
+    const etaSeconds = remaining / progress.bytesPerSecond
     if (etaSeconds > 0 && etaSeconds < 360000) {
       parts.push(formatEta(etaSeconds))
     }
@@ -88,9 +94,7 @@ function getProgressText(item: DownloadRecord): string {
 }
 
 function toNativeItem(item: DownloadRecord, cachedIconUrl: string): NativeDownloadItem {
-  const progress = item.totalBytes > 0
-    ? item.receivedBytes / item.totalBytes
-    : item.status === 'progressing' ? 0.14 : 0
+  const progress = item.progress.fraction ?? (item.state === 'active' ? 0.14 : 0)
 
   return {
     id: item.id,
@@ -102,19 +106,13 @@ function toNativeItem(item: DownloadRecord, cachedIconUrl: string): NativeDownlo
   }
 }
 
-function isDownloadActive(item: DownloadRecord): boolean {
-  return item.status === 'progressing' || item.status === 'paused'
-}
-
 class NativeDownloadsPopoverRouter {
   private bridge: MacNativeDownloadsBridge | null = null
   private unsubscribe: (() => void) | null = null
   private throttleTimer: ReturnType<typeof setTimeout> | null = null
   private pendingUpdate = false
   private iconCache = new Map<string, string>()
-  private visibleDownloadIds: string[] = []
-  private activeScopeId: string | null = null
-  private activeWindowId: number | null = null
+  private visibleDownloadKeys: string[] = []
 
   private getBridge(): MacNativeDownloadsBridge {
     if (!this.bridge) {
@@ -131,7 +129,6 @@ class NativeDownloadsPopoverRouter {
   async show(
     anchorX: number,
     anchorY: number,
-    scopeId: string | null,
     browserSurface?: DownloadsBrowserSurface,
   ): Promise<DownloadsShowNativePopoverResponse> {
     const surfaceResponse = browserSurface ? { browserSurface } : {}
@@ -141,9 +138,8 @@ class NativeDownloadsPopoverRouter {
     const activeWindow = BrowserWindow.getFocusedWindow()
     if (!activeWindow) return { success: false, ...surfaceResponse }
 
-    this.activeScopeId = scopeId
-    this.activeWindowId = activeWindow.id
-    const snapshot = await this.buildFullSnapshot()
+    const recent = this.getRecentDownloads()
+    const snapshot = await this.buildSnapshot(recent)
     const opened = bridge.showPopover(snapshot, anchorX, anchorY, {
       onAction: (action) => {
         void this.handleAction(action)
@@ -151,10 +147,8 @@ class NativeDownloadsPopoverRouter {
     })
 
     if (opened) {
-      this.visibleDownloadIds = snapshot.downloads.map((download) => download.id)
+      this.visibleDownloadKeys = recent.map((download) => this.getStructureKey(download))
       this.startListening()
-    } else {
-      this.clearActiveContext()
     }
 
     return { success: opened, ...surfaceResponse }
@@ -167,15 +161,13 @@ class NativeDownloadsPopoverRouter {
   }
 
   private startListening(): void {
-    const scopeId = this.activeScopeId
-    this.stopListening({ clearActiveContext: false })
-    this.unsubscribe = downloadService.subscribe((_record, updatedScopeId) => {
-      if (scopeId && updatedScopeId !== scopeId) return
+    this.stopListening()
+    this.unsubscribe = downloadService.subscribe(() => {
       this.scheduleUpdate()
     })
   }
 
-  private stopListening(options: { clearActiveContext?: boolean } = {}): void {
+  private stopListening(): void {
     if (this.unsubscribe) {
       this.unsubscribe()
       this.unsubscribe = null
@@ -185,13 +177,6 @@ class NativeDownloadsPopoverRouter {
       this.throttleTimer = null
     }
     this.pendingUpdate = false
-    if (options.clearActiveContext === false) return
-    this.clearActiveContext()
-  }
-
-  private clearActiveContext(): void {
-    this.activeScopeId = null
-    this.activeWindowId = null
   }
 
   private scheduleUpdate(): void {
@@ -213,14 +198,14 @@ class NativeDownloadsPopoverRouter {
     }
 
     const recent = this.getRecentDownloads()
-    const currentIds = recent.map((download) => download.id)
+    const currentKeys = recent.map((download) => this.getStructureKey(download))
     const structureChanged =
-      currentIds.length !== this.visibleDownloadIds.length ||
-      currentIds.some((id, index) => id !== this.visibleDownloadIds[index])
+      currentKeys.length !== this.visibleDownloadKeys.length ||
+      currentKeys.some((key, index) => key !== this.visibleDownloadKeys[index])
 
     if (structureChanged) {
-      const snapshot = await this.buildFullSnapshot()
-      this.visibleDownloadIds = snapshot.downloads.map((download) => download.id)
+      const snapshot = await this.buildSnapshot(recent)
+      this.visibleDownloadKeys = currentKeys
       bridge.updatePopover(snapshot)
       return
     }
@@ -230,14 +215,19 @@ class NativeDownloadsPopoverRouter {
   }
 
   private getRecentDownloads(): DownloadRecord[] {
-    return downloadService
-      .list(this.activeScopeId)
-      .sort((a, b) => b.startedAt - a.startedAt)
-      .slice(0, 5)
+    return getVisibleTrayDownloads(downloadService.list())
+  }
+
+  private getStructureKey(download: DownloadRecord): string {
+    return `${download.id}:${download.state}`
   }
 
   private async buildFullSnapshot(): Promise<NativeDownloadsSnapshot> {
-    const downloads = await this.buildNativeItems(this.getRecentDownloads())
+    return this.buildSnapshot(this.getRecentDownloads())
+  }
+
+  private async buildSnapshot(items: DownloadRecord[]): Promise<NativeDownloadsSnapshot> {
+    const downloads = await this.buildNativeItems(items)
 
     return { downloads }
   }
@@ -251,7 +241,7 @@ class NativeDownloadsPopoverRouter {
   }
 
   private async resolveFileIconDataUrl(item: DownloadRecord): Promise<string> {
-    if (isDownloadActive(item)) {
+    if (isActiveDownload(item)) {
       return this.iconCache.get(item.id) ?? ''
     }
 
@@ -273,9 +263,9 @@ class NativeDownloadsPopoverRouter {
   private async handleAction(action: NativeDownloadsAction): Promise<void> {
     switch (action.type) {
       case 'clear':
-        downloadService.clear(this.activeScopeId)
-        this.sendToActiveWindow(DOWNLOADS_NATIVE_CLEARED_EVENT)
+        downloadService.clear()
         this.close()
+        this.broadcast(DOWNLOADS_NATIVE_CLEARED_EVENT)
         return
       case 'open':
         downloadService.open(action.id)
@@ -300,8 +290,8 @@ class NativeDownloadsPopoverRouter {
         return
       }
       case 'popover-closed':
-        this.sendToActiveWindow(DOWNLOADS_NATIVE_POPOVER_CLOSED_EVENT)
         this.stopListening()
+        this.broadcast(DOWNLOADS_NATIVE_POPOVER_CLOSED_EVENT)
         return
       case 'noop':
       default:
@@ -309,10 +299,11 @@ class NativeDownloadsPopoverRouter {
     }
   }
 
-  private sendToActiveWindow(channel: string): void {
-    const window = this.activeWindowId === null ? null : BrowserWindow.fromId(this.activeWindowId)
-    if (window && !window.isDestroyed()) {
-      window.webContents.send(channel)
+  private broadcast(channel: string): void {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed()) {
+        window.webContents.send(channel)
+      }
     }
   }
 }

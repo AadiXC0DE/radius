@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import type { EventEmitter } from 'node:events'
 
 import {
   app,
@@ -10,18 +11,33 @@ import {
 } from 'electron'
 
 import {
+  DOWNLOADS_REMOVED_EVENT,
   DOWNLOADS_UPDATED_EVENT,
   type DownloadTestActionLogEntry,
 } from '@shared/downloads/contracts'
 import type {
   DownloadRecord,
+  DownloadSnapshot,
+  DownloadSnapshotState,
   DownloadStatus,
 } from '@shared/downloads/types'
 
-type DownloadRecordInternal = DownloadRecord & { item: DownloadItem }
+type SnapshotSession = Session & {
+  getDownloadSnapshots?: () => Promise<DownloadSnapshot[]>
+  pauseDownload?: (id: string) => boolean
+  resumeDownload?: (id: string) => boolean
+  cancelDownload?: (id: string) => boolean
+  openDownload?: (id: string) => boolean
+  showDownloadInFolder?: (id: string) => boolean
+  removeDownload?: (id: string) => boolean
+  clearDownloadHistory?: () => number
+}
 
-export type DownloadUpdateListener = (record: DownloadRecord, scopeId: string) => void
-export type DownloadWindowScopeResolver = (window: BrowserWindow) => string | null
+type DownloadSessionContext = {
+  importedDownloadHistoryAtMs?: number
+}
+
+export type DownloadUpdateListener = () => void
 
 function toFilesystemSafeFilename(value: string): string {
   const trimmed = value.trim().replace(/[\\/:*?"<>|]/g, '-')
@@ -45,14 +61,6 @@ function deriveFilename(item: DownloadItem): string {
   }
 
   return 'download'
-}
-
-function deriveDisplayFilename(item: DownloadItem, fallback: string): string {
-  const savePath = item.getSavePath()
-  if (savePath) {
-    return toFilesystemSafeFilename(path.basename(savePath))
-  }
-  return deriveFilename(item) || fallback
 }
 
 function resolveDownloadsDirectory(): string {
@@ -85,31 +93,137 @@ function resolveUniqueDownloadPath(item: DownloadItem): string {
   }
 }
 
-function getCurrentBytesPerSecond(item: DownloadItem): number {
-  return typeof item.getCurrentBytesPerSecond === 'function'
-    ? item.getCurrentBytesPerSecond()
+function statusFromSnapshotState(state: DownloadSnapshotState): DownloadStatus {
+  if (state === 'active') return 'progressing'
+  return state
+}
+
+function isSnapshotState(value: unknown): value is DownloadSnapshotState {
+  return value === 'active' ||
+    value === 'paused' ||
+    value === 'completed' ||
+    value === 'cancelled' ||
+    value === 'interrupted' ||
+    value === 'failed'
+}
+
+function isTerminalDownload(record: DownloadRecord): boolean {
+  return record.state !== 'active' && record.state !== 'paused'
+}
+
+function normalizeEpochMs(value: unknown, fallback?: number): number | undefined {
+  const numeric = Number(value)
+  if (!Number.isFinite(numeric) || numeric <= 0) return fallback
+  return Math.floor(numeric < 10_000_000_000 ? numeric * 1000 : numeric)
+}
+
+function normalizeProgress(snapshot: DownloadSnapshot): DownloadRecord['progress'] {
+  const rawProgress = snapshot.progress ?? {
+    receivedBytes: (snapshot as DownloadRecord).receivedBytes,
+    totalBytes: (snapshot as DownloadRecord).totalBytes,
+    bytesPerSecond: (snapshot as DownloadRecord).bytesPerSecond,
+    fraction: null,
+  }
+  const receivedBytes = Math.max(0, Number(rawProgress.receivedBytes) || 0)
+  const rawTotalBytes = Number(rawProgress.totalBytes)
+  const totalBytes = Number.isFinite(rawTotalBytes) && rawTotalBytes > 0
+    ? rawTotalBytes
+    : null
+  const bytesPerSecond = snapshot.state === 'active'
+    ? Math.max(0, Number(rawProgress.bytesPerSecond) || 0)
     : 0
+  const rawFraction = typeof rawProgress.fraction === 'number'
+    ? rawProgress.fraction
+    : Number.NaN
+  const fraction = totalBytes === null
+    ? null
+    : Number.isFinite(rawFraction)
+      ? Math.max(0, Math.min(1, rawFraction))
+      : Math.max(0, Math.min(1, receivedBytes / totalBytes))
+
+  return { receivedBytes, totalBytes, bytesPerSecond, fraction }
 }
 
-function statusFromUpdatedState(item: DownloadItem, state: string): DownloadStatus {
-  if (state === 'interrupted') return 'interrupted'
-  return item.isPaused() ? 'paused' : 'progressing'
+function normalizeCapabilities(
+  snapshot: DownloadSnapshot,
+  state: DownloadSnapshotState,
+): DownloadRecord['capabilities'] {
+  const capabilities = snapshot.capabilities
+  if (capabilities) {
+    return {
+      canPause: Boolean(capabilities.canPause),
+      canResume: Boolean(capabilities.canResume),
+      canCancel: Boolean(capabilities.canCancel),
+      canOpen: Boolean(capabilities.canOpen),
+      canShowInFolder: Boolean(capabilities.canShowInFolder),
+    }
+  }
+
+  const completedWithPath = state === 'completed' && Boolean(snapshot.savePath)
+  return {
+    canPause: state === 'active',
+    canResume: state === 'paused',
+    canCancel: state === 'active' || state === 'paused',
+    canOpen: completedWithPath,
+    canShowInFolder: completedWithPath,
+  }
 }
 
-function statusFromDoneState(state: string): DownloadStatus {
-  if (state === 'completed') return 'completed'
-  if (state === 'cancelled') return 'cancelled'
-  if (state === 'interrupted') return 'interrupted'
-  return 'failed'
+function normalizeSnapshot(
+  snapshot: DownloadSnapshot,
+  context: DownloadSessionContext = {},
+): DownloadRecord | null {
+  const id = String(snapshot.id ?? '')
+  if (!id) return null
+
+  const state = isSnapshotState(snapshot.state) ? snapshot.state : 'failed'
+  const progress = normalizeProgress({ ...snapshot, state })
+  const filename = toFilesystemSafeFilename(
+    snapshot.filename ||
+      (snapshot.savePath ? path.basename(snapshot.savePath) : '') ||
+      'download',
+  )
+  const startedAt = normalizeEpochMs(snapshot.startedAt, Date.now()) ?? Date.now()
+  const completedAt = normalizeEpochMs(snapshot.completedAt)
+  const importedAt = state !== 'active' && state !== 'paused'
+    ? normalizeEpochMs(context.importedDownloadHistoryAtMs)
+    : undefined
+
+  return {
+    id,
+    url: String(snapshot.url ?? ''),
+    filename,
+    savePath: String(snapshot.savePath ?? ''),
+    state,
+    ...(snapshot.stateReason ? { stateReason: String(snapshot.stateReason) } : {}),
+    progress,
+    capabilities: normalizeCapabilities(snapshot, state),
+    receivedBytes: progress.receivedBytes,
+    totalBytes: progress.totalBytes ?? 0,
+    bytesPerSecond: progress.bytesPerSecond,
+    status: statusFromSnapshotState(state),
+    startedAt,
+    ...(completedAt !== undefined ? { completedAt } : {}),
+    ...(importedAt !== undefined ? { importedAt } : {}),
+  }
+}
+
+function isNewProgressingDownload(item: DownloadItem): boolean {
+  try {
+    return item.getState() === 'progressing'
+  } catch {
+    return true
+  }
 }
 
 export class DownloadService {
   private readonly installedSessions = new WeakSet<Session>()
-  private readonly records = new Map<string, DownloadRecordInternal>()
-  private readonly recordScopes = new Map<string, string>()
+  private readonly sessionContexts = new WeakMap<SnapshotSession, DownloadSessionContext>()
+  private readonly sessionRefs = new Set<SnapshotSession>()
+  private readonly recordSessions = new Map<string, SnapshotSession>()
+  private readonly records = new Map<string, DownloadRecord>()
   private readonly updateListeners = new Set<DownloadUpdateListener>()
   private readonly testActionLog: DownloadTestActionLogEntry[] = []
-  private resolveWindowScope: DownloadWindowScopeResolver = () => null
 
   subscribe(listener: DownloadUpdateListener): () => void {
     this.updateListeners.add(listener)
@@ -118,82 +232,89 @@ export class DownloadService {
     }
   }
 
-  setWindowScopeResolver(resolver: DownloadWindowScopeResolver): void {
-    this.resolveWindowScope = resolver
-  }
+  installSession(ses: Session, context: DownloadSessionContext = {}): void {
+    const snapshotSession = ses as SnapshotSession
+    const existingContext = this.sessionContexts.get(snapshotSession) ?? {}
+    const importedDownloadHistoryAtMs =
+      normalizeEpochMs(context.importedDownloadHistoryAtMs) ??
+      existingContext.importedDownloadHistoryAtMs
+    const nextContext = {
+      ...existingContext,
+      ...(importedDownloadHistoryAtMs !== undefined ? { importedDownloadHistoryAtMs } : {}),
+    }
+    this.sessionContexts.set(snapshotSession, nextContext)
 
-  installSession(ses: Session, scopeId: string): void {
-    if (this.installedSessions.has(ses)) return
+    if (this.installedSessions.has(ses)) {
+      if (typeof snapshotSession.getDownloadSnapshots === 'function') {
+        void this.hydrateSession(snapshotSession)
+      }
+      return
+    }
+
     this.installedSessions.add(ses)
+    this.sessionRefs.add(snapshotSession)
 
     ses.on('will-download', (_event, item) => {
-      const resolvedSavePath = resolveUniqueDownloadPath(item)
-      item.setSavePath(resolvedSavePath)
-
-      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-      const initial = this.createRecord(id, item)
-      this.records.set(id, { ...initial, item })
-      this.recordScopes.set(id, scopeId)
-      this.emitUpdate(initial, scopeId)
-
-      item.on('updated', (_evt, state) => {
-        const existing = this.records.get(id)
-        if (!existing) return
-
-        const { item: _item, ...serializableExisting } = existing
-        const next: DownloadRecord = {
-          ...serializableExisting,
-          filename: deriveDisplayFilename(item, serializableExisting.filename),
-          status: statusFromUpdatedState(item, state),
-          receivedBytes: item.getReceivedBytes(),
-          totalBytes: item.getTotalBytes(),
-          bytesPerSecond: getCurrentBytesPerSecond(item),
-          savePath: item.getSavePath() || serializableExisting.savePath,
+      if (!isNewProgressingDownload(item)) return
+      try {
+        if (!item.getSavePath()) {
+          item.setSavePath(resolveUniqueDownloadPath(item))
         }
-        this.records.set(id, { ...next, item })
-        this.emitUpdate(next, scopeId)
-      })
-
-      item.once('done', (_evt, state) => {
-        const existing = this.records.get(id)
-        if (!existing) return
-
-        const { item: _item, ...serializableExisting } = existing
-        const next: DownloadRecord = {
-          ...serializableExisting,
-          filename: deriveDisplayFilename(item, serializableExisting.filename),
-          status: statusFromDoneState(state),
-          receivedBytes: item.getReceivedBytes(),
-          totalBytes: item.getTotalBytes(),
-          bytesPerSecond: 0,
-          savePath: item.getSavePath() || serializableExisting.savePath,
-        }
-        this.records.set(id, { ...next, item })
-        this.emitUpdate(next, scopeId)
-      })
+      } catch {
+        item.setSavePath(resolveUniqueDownloadPath(item))
+      }
     })
+
+    if (typeof snapshotSession.getDownloadSnapshots !== 'function') {
+      return
+    }
+
+    const emitter = snapshotSession as unknown as EventEmitter
+    emitter.on('download-snapshot-updated', (_event: unknown, snapshot: DownloadSnapshot) => {
+      this.upsertSnapshot(snapshotSession, snapshot)
+    })
+    emitter.on('download-snapshot-removed', (_event: unknown, payload: { id?: string }) => {
+      if (payload?.id) this.removeLocalRecord(payload.id)
+    })
+
+    void this.hydrateSession(snapshotSession)
   }
 
-  list(scopeId?: string | null): DownloadRecord[] {
+  list(): DownloadRecord[] {
     return Array.from(this.records.values())
-      .filter((record) => !scopeId || this.recordScopes.get(record.id) === scopeId)
-      .map(({ item: _item, ...rest }) => rest)
   }
 
   remove(id: string): boolean {
-    this.recordScopes.delete(id)
-    return this.records.delete(id)
+    const record = this.records.get(id)
+    if (!record || !isTerminalDownload(record)) return false
+
+    const session = this.recordSessions.get(id)
+    const success = typeof session?.removeDownload === 'function'
+      ? session.removeDownload(id)
+      : true
+    if (!success) return false
+
+    this.removeLocalRecord(id)
+    return true
   }
 
-  clear(scopeId?: string | null): number {
-    const targetIds = Array.from(this.records.keys())
-      .filter((id) => !scopeId || this.recordScopes.get(id) === scopeId)
-    for (const id of targetIds) {
-      this.records.delete(id)
-      this.recordScopes.delete(id)
+  clear(): number {
+    const terminalIds = Array.from(this.records.values())
+      .filter(isTerminalDownload)
+      .map((record) => record.id)
+
+    let delegatedCount = 0
+    for (const session of this.sessionRefs) {
+      if (typeof session.clearDownloadHistory === 'function') {
+        delegatedCount += session.clearDownloadHistory()
+      }
     }
-    const count = targetIds.length
-    return count
+
+    for (const id of terminalIds) {
+      this.removeLocalRecord(id)
+    }
+
+    return Math.max(delegatedCount, terminalIds.length)
   }
 
   getTestActionLog(): DownloadTestActionLogEntry[] {
@@ -206,59 +327,67 @@ export class DownloadService {
 
   cancel(id: string): boolean {
     const record = this.records.get(id)
-    if (!record) return false
-    try {
-      record.item.cancel()
-      return true
-    } catch {
+    const session = this.recordSessions.get(id)
+    if (!record?.capabilities.canCancel || typeof session?.cancelDownload !== 'function') {
       return false
     }
+    return session.cancelDownload(id)
   }
 
   pause(id: string): boolean {
     const record = this.records.get(id)
-    if (!record) return false
-    try {
-      record.item.pause()
-      return true
-    } catch {
+    const session = this.recordSessions.get(id)
+    if (!record?.capabilities.canPause || typeof session?.pauseDownload !== 'function') {
       return false
     }
+    return session.pauseDownload(id)
   }
 
   resume(id: string): boolean {
     const record = this.records.get(id)
-    if (!record) return false
-    try {
-      record.item.resume()
-      return true
-    } catch {
+    const session = this.recordSessions.get(id)
+    if (!record?.capabilities.canResume || typeof session?.resumeDownload !== 'function') {
       return false
     }
+    return session.resumeDownload(id)
   }
 
   showInFolder(id: string): boolean {
     const record = this.records.get(id)
-    if (!record) return false
+    if (!record?.capabilities.canShowInFolder) return false
+
     const target = record.savePath || record.filename
     if (!target) return false
     if (process.env.BSHELL_DOWNLOAD_ACTIONS_FAKE === '1') {
       this.testActionLog.push({ action: 'show-in-folder', id, target })
       return true
     }
+
+    const session = this.recordSessions.get(id)
+    if (typeof session?.showDownloadInFolder === 'function') {
+      return session.showDownloadInFolder(id)
+    }
+
     shell.showItemInFolder(target)
     return true
   }
 
   open(id: string): boolean {
     const record = this.records.get(id)
-    if (!record) return false
+    if (!record?.capabilities.canOpen) return false
+
     const target = record.savePath || ''
     if (!target) return false
     if (process.env.BSHELL_DOWNLOAD_ACTIONS_FAKE === '1') {
       this.testActionLog.push({ action: 'open', id, target })
       return true
     }
+
+    const session = this.recordSessions.get(id)
+    if (typeof session?.openDownload === 'function') {
+      return session.openDownload(id)
+    }
+
     void shell.openPath(target)
     return true
   }
@@ -277,30 +406,58 @@ export class DownloadService {
     }
   }
 
-  private createRecord(id: string, item: DownloadItem): DownloadRecord {
-    return {
-      id,
-      url: item.getURL(),
-      filename: deriveDisplayFilename(item, deriveFilename(item)),
-      savePath: item.getSavePath() || '',
-      receivedBytes: item.getReceivedBytes(),
-      totalBytes: item.getTotalBytes(),
-      bytesPerSecond: getCurrentBytesPerSecond(item),
-      status: item.isPaused() ? 'paused' : 'progressing',
-      startedAt: Date.now(),
+  private async hydrateSession(session: SnapshotSession): Promise<void> {
+    try {
+      const snapshots = await session.getDownloadSnapshots?.()
+      if (!snapshots) return
+      for (const snapshot of snapshots) {
+        this.upsertSnapshot(session, snapshot)
+      }
+    } catch (error) {
+      console.warn('[downloads] failed to hydrate download snapshots', error)
     }
   }
 
-  private emitUpdate(record: DownloadRecord, scopeId: string): void {
+  private upsertSnapshot(session: SnapshotSession, snapshot: DownloadSnapshot): void {
+    const record = normalizeSnapshot(snapshot, this.sessionContexts.get(session))
+    if (!record) return
+    this.records.set(record.id, record)
+    this.recordSessions.set(record.id, session)
+    this.emitUpdate(record)
+  }
+
+  private removeLocalRecord(id: string): void {
+    const existed = this.records.delete(id)
+    this.recordSessions.delete(id)
+    if (existed) {
+      this.emitRemoved(id)
+    }
+  }
+
+  private emitUpdate(record: DownloadRecord): void {
     for (const window of BrowserWindow.getAllWindows()) {
-      if (!window.isDestroyed() && this.resolveWindowScope(window) === scopeId) {
+      if (!window.isDestroyed()) {
         window.webContents.send(DOWNLOADS_UPDATED_EVENT, record)
       }
     }
 
+    this.emitServiceChanged()
+  }
+
+  private emitRemoved(id: string): void {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed()) {
+        window.webContents.send(DOWNLOADS_REMOVED_EVENT, { id })
+      }
+    }
+
+    this.emitServiceChanged()
+  }
+
+  private emitServiceChanged(): void {
     for (const listener of this.updateListeners) {
       try {
-        listener(record, scopeId)
+        listener()
       } catch {
         // Listener errors must not interrupt Electron's download lifecycle.
       }

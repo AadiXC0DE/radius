@@ -1219,6 +1219,7 @@ declare global {
         getTestActionLog: () => Promise<DownloadTestActionLogEntry[]>
         clearTestActionLog: () => Promise<void>
         onDownloadUpdated: (callback: (download: DownloadRecord) => void) => () => void
+        onDownloadRemoved: (callback: (payload: { id: string }) => void) => () => void
         onNativeCleared: (callback: () => void) => () => void
         onNativeViewAll: (callback: () => void) => () => void
         onNativePopoverClosed: (callback: () => void) => () => void

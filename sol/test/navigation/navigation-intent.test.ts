@@ -62,6 +62,40 @@ test('native engine snapshots fall back to active default entries when defaults 
   )
 })
 
+test('native engine snapshots never treat starter-pack keywords as web search defaults', () => {
+  assert.deepEqual(
+    searchProviderFromNativeEnginesInfo({
+      defaults: [
+        {
+          displayName: 'Bookmarks',
+          keyword: '@bookmarks',
+          url: 'chrome://bookmarks/?q=%s',
+          default: true,
+          canBeDefault: true,
+          isStarterPack: true,
+          starterPackId: 1,
+        },
+        {
+          displayName: 'Perplexity',
+          keyword: 'perplexity.ai',
+          url: 'https://www.perplexity.ai/?q=%s',
+        },
+      ],
+      actives: [{
+        displayName: 'DuckDuckGo',
+        keyword: 'duckduckgo.com',
+        url: 'https://duckduckgo.com/?q=%s',
+        default: true,
+      }],
+    }),
+    {
+      id: 'duckduckgo',
+      name: 'DuckDuckGo',
+      searchUrlTemplate: 'https://duckduckgo.com/?q={searchTerms}',
+    },
+  )
+})
+
 test('search result urls expose the original search terms for history suggestions', () => {
   assert.equal(
     extractSearchTermsFromUrl('https://www.google.com/search?q=what+is+the+weather+in+sf'),

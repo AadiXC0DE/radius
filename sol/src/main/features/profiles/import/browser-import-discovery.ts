@@ -32,6 +32,7 @@ const CHROMIUM_SURFACES: BrowserImportSurface[] = [
   'tabGroups',
   'bookmarks',
   'history',
+  'downloadHistory',
   'cookies',
   'passwords',
   'siteStorage',
@@ -221,6 +222,21 @@ function chromiumUsablePasswordCount(profilePath: string): number {
   return count
 }
 
+function chromiumDownloadHistoryCount(profilePath: string): number {
+  const historyPath = join(profilePath, 'History')
+  if (!existsSync(historyPath)) return 0
+
+  try {
+    const rows = querySqliteSnapshot(historyPath, `
+      SELECT COUNT(*) AS count
+      FROM downloads
+    `)
+    return Math.max(0, Number(rows[0]?.count ?? 0) || 0)
+  } catch {
+    return 0
+  }
+}
+
 function chromiumAvailability(
   profilePath: string,
   tabsSnapshot?: BrowserShellImportedTabsSnapshot | null,
@@ -241,6 +257,7 @@ function chromiumAvailability(
       }
     }
     if (surface === 'history') return { surface, available: existsSync(join(profilePath, 'History')) }
+    if (surface === 'downloadHistory') return { surface, available: chromiumDownloadHistoryCount(profilePath) > 0 }
     if (surface === 'bookmarks') return { surface, available: hasAnyFile(profilePath, ['Bookmarks', 'Bookmarks.json']) }
     if (surface === 'tabs') return { surface, available: Boolean(tabsSnapshot?.tabs.length) }
     if (surface === 'tabGroups') return { surface, available: Boolean(tabsSnapshot?.groups.length) }

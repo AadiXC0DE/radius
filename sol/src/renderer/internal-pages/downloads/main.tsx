@@ -33,11 +33,11 @@ function toHostname(rawUrl: string): string {
 }
 
 function formatStatus(item: DownloadRecord): string {
-  const progressPercent = item.totalBytes > 0
-    ? Math.max(0, Math.min(100, Math.floor((item.receivedBytes / item.totalBytes) * 100)))
-    : null
-  switch (item.status) {
-    case 'progressing':
+  const progressPercent = item.progress.fraction === null
+    ? null
+    : Math.max(0, Math.min(100, Math.floor(item.progress.fraction * 100)))
+  switch (item.state) {
+    case 'active':
       return progressPercent === null ? 'Downloading' : `Downloading ${progressPercent}%`
     case 'paused':
       return progressPercent === null ? 'Paused' : `Paused ${progressPercent}%`
@@ -74,7 +74,15 @@ function DownloadsPage() {
       setDownloadsById((prev) => ({ ...prev, [download.id]: download }))
     },
     'downloads:cleared': () => {
-      setDownloadsById({})
+      setDownloadsById((prev) => {
+        const next: Record<string, DownloadRecord> = {}
+        for (const [id, item] of Object.entries(prev)) {
+          if (item.state === 'active' || item.state === 'paused') {
+            next[id] = item
+          }
+        }
+        return next
+      })
     },
     'downloads:removed': ({ id, success }) => {
       if (!success) return
@@ -183,6 +191,7 @@ function DownloadsPage() {
                       key={item.id}
                       data-download-id={item.id}
                       data-download-status={item.status}
+                      data-download-state={item.state}
                       data-testid="downloads-row"
                       className="group flex items-start gap-3 rounded-md border border-neutral-300 bg-white px-3 py-2.5 transition-colors hover:bg-neutral-50 dark:border-neutral-700 dark:bg-[#1f1f1f] dark:hover:bg-[#252525]"
                     >

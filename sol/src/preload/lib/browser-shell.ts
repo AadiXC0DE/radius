@@ -231,6 +231,7 @@ import {
   DOWNLOADS_NATIVE_VIEW_ALL_EVENT,
   DOWNLOADS_OPEN_CHANNEL,
   DOWNLOADS_PAUSE_CHANNEL,
+  DOWNLOADS_REMOVED_EVENT,
   DOWNLOADS_REMOVE_CHANNEL,
   DOWNLOADS_RESUME_CHANNEL,
   DOWNLOADS_SHOW_IN_FOLDER_CHANNEL,
@@ -1499,6 +1500,15 @@ export const browserShell = {
       ipcRenderer.on(DOWNLOADS_UPDATED_EVENT, handler)
       return () => {
         ipcRenderer.removeListener(DOWNLOADS_UPDATED_EVENT, handler)
+      }
+    },
+    onDownloadRemoved: (callback: (payload: { id: string }) => void) => {
+      const handler = (_event: IpcRendererEvent, payload: { id: string }) => {
+        callback(payload)
+      }
+      ipcRenderer.on(DOWNLOADS_REMOVED_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(DOWNLOADS_REMOVED_EVENT, handler)
       }
     },
     onNativeCleared: (callback: () => void) => {

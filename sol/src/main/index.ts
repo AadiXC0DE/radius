@@ -335,10 +335,6 @@ function resolveBrowserShellProfileForWindow(
   return getPrivateBrowsingProfile(profileId) ?? (profileId ? profileRegistry.getProfile(profileId) : null)
 }
 
-function resolveDownloadScopeForWindow(window: BrowserWindow | null): string | null {
-  return resolveBrowserShellProfileForWindow(window)?.partition ?? null
-}
-
 function extensionAccessAllowedForWindow(window: BrowserWindow | null): boolean {
   const profile = resolveBrowserShellProfileForWindow(window)
     ?? profileRegistry.getProfile(resolveProfileForWindow(window))
@@ -431,9 +427,6 @@ function broadcastKeybindingsUpdated(): void {
 function refreshApplicationMenu(): void {
   installApplicationMenu({
     createWindow: (profileId) => createAndRegisterManagedWindow({ profileId }),
-    createPrivateWindow: () => {
-      void openPrivateBrowsingWindow()
-    },
     openSettings: (options) => {
       openSettingsWindow(options)
     },
@@ -1244,9 +1237,7 @@ app.whenReady().then(async () => {
     (profileId) => profileWindowManager.getWindowsForProfile(profileId),
   )
   setIsBrowserShellWindow((windowId) => profileWindowManager.getWindowProfileId(windowId) !== null)
-  registerDownloadsHandlers({
-    resolveScopeForWindow: resolveDownloadScopeForWindow,
-  })
+  registerDownloadsHandlers()
   registerTabSwitcherHandlers()
   registerTabSessionHandlers(
     (windowId) => profileWindowManager.getWindowProfileId(windowId),
@@ -1475,9 +1466,6 @@ app.whenReady().then(async () => {
         createAndRegisterManagedWindow({
           profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
         })
-      },
-      'app.new-incognito-window': () => {
-        void openPrivateBrowsingWindow()
       },
       'app.close-window': () => {
         const focused = BrowserWindow.getFocusedWindow()

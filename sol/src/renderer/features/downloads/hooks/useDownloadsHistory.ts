@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 
+import {
+  getActiveTrayDownload,
+  getSortedDownloads,
+  getVisibleTrayDownloads,
+  shouldShowDownloadsButton,
+} from '@shared/downloads/visibility'
 import type { DownloadRecord } from '../types'
 
 type DownloadsApi = typeof window.browserShell.downloads
-
-function isActiveDownload(item: DownloadRecord): boolean {
-  if (item.status !== 'progressing' && item.status !== 'paused') return false
-  return item.totalBytes <= 0 || item.receivedBytes < item.totalBytes
-}
 
 function toDownloadsMap(items: DownloadRecord[]): Record<string, DownloadRecord> {
   const next: Record<string, DownloadRecord> = {}
@@ -15,23 +16,11 @@ function toDownloadsMap(items: DownloadRecord[]): Record<string, DownloadRecord>
   return next
 }
 
-export function getVisibleTrayDownloads(
-  downloadsById: Record<string, DownloadRecord>,
-  sessionVisibleIds: Set<string>,
-): DownloadRecord[] {
-  return Object.values(downloadsById)
-    .filter((item) => sessionVisibleIds.has(item.id) || isActiveDownload(item))
-    .sort((a, b) => b.startedAt - a.startedAt)
-    .slice(0, 5)
-}
-
-export function getActiveTrayDownload(downloads: DownloadRecord[]): DownloadRecord | null {
-  return downloads.find(isActiveDownload) ?? null
-}
+export { getActiveTrayDownload, getVisibleTrayDownloads, shouldShowDownloadsButton }
 
 export function useDownloadsHistory(downloadsApi: DownloadsApi | null = window.browserShell.downloads) {
   const [downloadsById, setDownloadsById] = useState<Record<string, DownloadRecord>>({})
-  const [sessionVisibleIds, setSessionVisibleIds] = useState<Set<string>>(() => new Set())
+  const [now, setNow] = useState(() => Date.now())
 
   useEffect(() => {
     if (!downloadsApi) return
@@ -41,15 +30,7 @@ export function useDownloadsHistory(downloadsApi: DownloadsApi | null = window.b
       const items = await downloadsApi.list()
       if (cancelled) return
       setDownloadsById(toDownloadsMap(items))
-      setSessionVisibleIds((prev) => {
-        const next = new Set(prev)
-        for (const item of items) {
-          if (isActiveDownload(item)) {
-            next.add(item.id)
-          }
-        }
-        return next
-      })
+      setNow(Date.now())
     }
 
     void syncDownloads()
@@ -61,16 +42,34 @@ export function useDownloadsHistory(downloadsApi: DownloadsApi | null = window.b
 
   useEffect(() => {
     if (!downloadsApi) return
-    return downloadsApi.onDownloadUpdated((payload) => {
+    const unsubscribeUpdated = downloadsApi.onDownloadUpdated((payload) => {
       if (!payload || typeof payload.id !== 'string') return
-      setSessionVisibleIds((prev) => new Set(prev).add(payload.id))
       setDownloadsById((prev) => ({ ...prev, [payload.id]: payload }))
+      setNow(Date.now())
     })
+    const unsubscribeRemoved = downloadsApi.onDownloadRemoved(({ id }) => {
+      if (!id) return
+      setDownloadsById((prev) => {
+        const next = { ...prev }
+        delete next[id]
+        return next
+      })
+      setNow(Date.now())
+    })
+    return () => {
+      unsubscribeUpdated()
+      unsubscribeRemoved()
+    }
   }, [downloadsApi])
 
+  const downloads = useMemo(
+    () => getSortedDownloads(Object.values(downloadsById)),
+    [downloadsById],
+  )
+
   const recentDownloads = useMemo(
-    () => getVisibleTrayDownloads(downloadsById, sessionVisibleIds),
-    [downloadsById, sessionVisibleIds],
+    () => getVisibleTrayDownloads(downloads, now),
+    [downloads, now],
   )
 
   const activeDownload = useMemo(
@@ -86,6 +85,7 @@ export function useDownloadsHistory(downloadsApi: DownloadsApi | null = window.b
       const items = await downloadsApi.list()
       if (cancelled) return
       setDownloadsById(toDownloadsMap(items))
+      setNow(Date.now())
     }, 700)
 
     return () => {
@@ -94,18 +94,28 @@ export function useDownloadsHistory(downloadsApi: DownloadsApi | null = window.b
     }
   }, [activeDownload, downloadsApi])
 
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      setNow(Date.now())
+    }, 60_000)
+    return () => {
+      window.clearInterval(intervalId)
+    }
+  }, [])
+
   const activeDownloadProgress = useMemo(() => {
     if (!activeDownload) return 0
-    if (activeDownload.totalBytes > 0) {
-      return Math.max(0.1, Math.min(1, activeDownload.receivedBytes / activeDownload.totalBytes))
+    if (activeDownload.progress.fraction !== null) {
+      return Math.max(0.1, Math.min(1, activeDownload.progress.fraction))
     }
     return 0.18
   }, [activeDownload])
 
   const clearDownloads = () => {
-    void downloadsApi?.clear().then(() => {
-      setDownloadsById({})
-      setSessionVisibleIds(new Set())
+    void downloadsApi?.clear().then(async () => {
+      const items = await downloadsApi.list()
+      setDownloadsById(toDownloadsMap(items))
+      setNow(Date.now())
     })
   }
 
@@ -117,18 +127,15 @@ export function useDownloadsHistory(downloadsApi: DownloadsApi | null = window.b
         delete next[id]
         return next
       })
-      setSessionVisibleIds((prev) => {
-        const next = new Set(prev)
-        next.delete(id)
-        return next
-      })
+      setNow(Date.now())
     })
   }
 
   return {
-    downloads: Object.values(downloadsById).sort((a, b) => b.startedAt - a.startedAt),
+    downloads,
     recentDownloads,
     hasActiveDownload: activeDownload !== null,
+    shouldShowDownloadsButton: shouldShowDownloadsButton(downloads, now),
     activeDownloadProgress,
     clearDownloads,
     removeDownload,
