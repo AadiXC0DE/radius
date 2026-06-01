@@ -25,8 +25,22 @@ export function createPageFacade(options: PageFacadeOptions): Record<string, unk
     text: async (maxChars = BROWSER_RUN_TEXT_LIMIT) => {
       const result = await getBrowserPageSession(wc).evaluatePageFunction(`
         (document.body?.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, ${Math.max(0, Math.min(maxChars, 20_000))})
-      `)
+      `, [], { world: 'main', readonly: false })
       return typeof result === 'string' ? result : ''
+    },
+    frames: async () => {
+      const result = await getBrowserPageSession(wc).evaluatePageFunction(
+        `(() => {
+          const out = [{ url: location.href, name: '', main: true }];
+          for (const el of Array.from(document.querySelectorAll('iframe'))) {
+            out.push({ url: el.getAttribute('src') || '', name: el.getAttribute('name') || el.id || '', main: false });
+          }
+          return out;
+        })()`,
+        [],
+        { world: 'main', readonly: false },
+      )
+      return Array.isArray(result) ? result : []
     },
   })
 }

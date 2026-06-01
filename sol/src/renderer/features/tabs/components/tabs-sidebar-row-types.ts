@@ -27,6 +27,7 @@ export type TabsSidebarRowState = {
   draggingTabId: number | null
   editingTabGroupId: string | null
   hoveredGroupId: string | null
+  hoveredTabId: number | null
   isTabDragInProgress: boolean
   pendingGroupDrop: SidebarPendingGroupDropProjection | null
   popoverPreviewTabId: number | null

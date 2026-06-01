@@ -3,38 +3,10 @@ import { useCallback, useEffect, useRef, type RefObject } from 'react'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import {
   SIDEBAR_LAYOUT_METRICS,
-  buildPreparedSidebarDragGeometry,
-  findPreparedCollapsedGroupTitleAtPointer,
-  readPreparedSidebarGroupBottomClientY,
-  readPreparedSidebarGroupTopClientY,
-  resolvePreparedSidebarBlockTargetIndex,
-  resolvePreparedSidebarSlotDropTarget,
   sidebarSlotKey as getSidebarSlotKey,
   sidebarSlotTabIds as getSidebarSlotTabIds,
-  type PreparedSidebarBlockItem,
-  type PreparedSidebarDragGeometry,
-  type PreparedSidebarGroupRect,
-  type PreparedSidebarRect,
-  type PreparedSidebarSlot,
 } from '@renderer/features/tabs/lib/sidebar-layout-model'
 import type { SidebarPendingGroupDropProjection } from '@renderer/features/tabs/lib/sidebar-pending-group-drop'
-import { recordSidebarDragPerformanceCounter } from '@renderer/features/tabs/lib/sidebar-drag-performance'
-import {
-  buildPreparedSidebarDragPlacementSlotTable,
-  resolvePreparedSidebarDragPlacementSlot,
-  sidebarDragPlacementFromDropTarget,
-  sidebarDragPlacementKey,
-  sidebarDragPlacementSlotBandFromRegion,
-  type PreparedSidebarDragPlacementSlot,
-  type PreparedSidebarDragPlacementSlotTable,
-  type SidebarDragPlacementSlotRegion,
-} from '@renderer/features/tabs/lib/sidebar-drag-placement'
-import {
-  readPreparedSidebarDragScenePlacementTable,
-  resolvePreparedSidebarDragScenePlacementSlot,
-  writePreparedSidebarDragScenePlacementTable,
-  type PreparedSidebarDragScene,
-} from '@renderer/features/tabs/lib/sidebar-drag-scene'
 import {
   getScreenRect,
   readSidebarRowLayoutRect,
@@ -43,9 +15,9 @@ import {
 import { setRefMapValue } from '@renderer/features/tabs/lib/sidebar-ref-map'
 import type { TabSlotEntry } from '@renderer/features/tabs/lib/sidebar-tab-slot-entries'
 import {
+  resolveSidebarSlotDropTarget,
   type SidebarTabGroupSlot,
   type TabGroup,
-  type TabGroupMembershipTarget,
 } from '@renderer/features/tabs/groups/tab-groups'
 import type { TabSlotView } from '@renderer/features/tabs/lib/tab-slots'
 
@@ -56,7 +28,10 @@ type SidebarDragGeometryCache = {
 
 type SidebarDragFrameGeometryCache = {
   rafId: number | null
-  tabRects: Map<number, DOMRect | null>
+  stableGroupBottoms: Map<string, number | null>
+  stableGroupTops: Map<string, number | null>
+  stableSlotRects: Map<string, DOMRect | null>
+  slotRects: Map<string, DOMRect | null>
 }
 
 type SidebarDragItem = {
@@ -65,121 +40,8 @@ type SidebarDragItem = {
   tabIds: number[]
 }
 
-type SidebarPlacementSlotTableScope = 'normal' | 'pinned-group'
-
-type SidebarPlacementSlotTableCacheEntry = {
-  key: string
-  table: PreparedSidebarDragPlacementSlotTable
-}
-
-type SidebarPlacementSlotTableOptions = {
-  allowedCollapsedGroupId?: string | null
-  bottomExitBufferPx: number
-  bottomExitGroupId?: string | null
-  canDropOnGroupTitle?: (slot: Extract<PreparedSidebarSlot<TabSlotEntry>, { kind: 'group-title-slot' }>) => boolean
-  canDropOnGroupTitleKey?: string
-  draggedSlotBoundaryOffsetPx: number
-  groupTitleTopEntryInsetPx: number
-}
-
-function createFallbackSidebarPlacementSlot(input: {
-  dropTarget: { orderIndex: number; targetGroup: TabGroupMembershipTarget }
-  isPinnedGroupId?: (groupId: string) => boolean
-  pointerClientY: number
-}): PreparedSidebarDragPlacementSlot {
-  const placement = sidebarDragPlacementFromDropTarget({
-    dropTarget: input.dropTarget,
-    isPinnedGroupId: input.isPinnedGroupId,
-  })
-  const region: SidebarDragPlacementSlotRegion =
-    placement.kind === 'group' || placement.kind === 'pinned-group'
-      ? {
-          groupId: placement.groupId,
-          kind: 'inside-group-index',
-          tabIndex: placement.tabIndex,
-        }
-      : { kind: 'outside' }
-  return {
-    band: sidebarDragPlacementSlotBandFromRegion(region),
-    dropTarget: input.dropTarget,
-    fromY: Number.NEGATIVE_INFINITY,
-    key: sidebarDragPlacementKey(placement),
-    placement,
-    region,
-    sampleY: input.pointerClientY,
-    toY: Number.POSITIVE_INFINITY,
-  }
-}
-
-function emptyPreparedSidebarDragGeometry(): PreparedSidebarDragGeometry<TabSlotEntry> {
-  return buildPreparedSidebarDragGeometry({
-    normalSlots: [],
-  })
-}
-
-function toPreparedSidebarRect(rect: DOMRect): PreparedSidebarRect {
-  return {
-    bottom: rect.bottom,
-    height: rect.height,
-    left: rect.left,
-    right: rect.right,
-    top: rect.top,
-    width: rect.width,
-    x: rect.left,
-    y: rect.top,
-  }
-}
-
-function preparedRectToDomRect(rect: PreparedSidebarRect): DOMRect {
-  return {
-    ...rect,
-    x: rect.left,
-    y: rect.top,
-  } as DOMRect
-}
-
-function preparedClientRectToScreenRect(rect: PreparedSidebarRect): SidebarScreenRect {
-  return {
-    height: Math.round(rect.height),
-    width: Math.round(rect.width),
-    x: Math.round(window.screenX + rect.left),
-    y: Math.round(window.screenY + rect.top),
-  }
-}
-
-function buildPreparedGroupRects(
-  slots: readonly PreparedSidebarSlot<TabSlotEntry>[],
-): Map<string, PreparedSidebarGroupRect> {
-  const groupRects = new Map<string, PreparedSidebarGroupRect>()
-  for (const slot of slots) {
-    if (slot.kind !== 'group-title-slot') continue
-    const groupSlots = slots.filter((candidate) => (
-      candidate.kind === 'group-title-slot' || candidate.kind === 'group-tab-slot'
-    ) && candidate.group.id === slot.group.id)
-    if (groupSlots.length === 0) continue
-    const left = Math.min(...groupSlots.map((candidate) => candidate.rect.left))
-    const top = Math.min(...groupSlots.map((candidate) => candidate.rect.top))
-    const right = Math.max(...groupSlots.map((candidate) => candidate.rect.right))
-    const bottom = Math.max(...groupSlots.map((candidate) => candidate.rect.bottom))
-    const firstTabRect = groupSlots.find((candidate) => candidate.kind === 'group-tab-slot')?.rect
-    groupRects.set(slot.group.id, {
-      bottom,
-      height: bottom - top,
-      left,
-      right,
-      tabsY: firstTabRect?.top ?? slot.rect.top + slot.rect.height + SIDEBAR_LAYOUT_METRICS.groupedRowGap,
-      top,
-      width: right - left,
-      x: left,
-      y: top,
-    })
-  }
-  return groupRects
-}
-
 function readStableElementClientRect(element: HTMLElement): DOMRect {
   const layoutRect = readSidebarRowLayoutRect(element)
-  recordSidebarDragPerformanceCounter('domRectReads')
   const measuredRect = element.getBoundingClientRect()
   const width = element.offsetWidth || measuredRect.width
   const height = element.offsetHeight || measuredRect.height
@@ -196,12 +58,21 @@ function readStableElementClientRect(element: HTMLElement): DOMRect {
   } as DOMRect
 }
 
+function getStableScreenRect(element: HTMLElement): SidebarScreenRect {
+  const rect = readStableElementClientRect(element)
+  return {
+    height: Math.round(rect.height),
+    width: Math.round(rect.width),
+    x: Math.round(window.screenX + rect.left),
+    y: Math.round(window.screenY + rect.top),
+  }
+}
+
 type UseSidebarDragGeometryOptions = {
   hoverInsertionState: unknown
   pendingGroupDrop: SidebarPendingGroupDropProjection | null
   pendingGroupDropRef: RefObject<SidebarPendingGroupDropProjection | null>
   pinnedGroupSidebarSlots?: readonly SidebarTabGroupSlot<TabSlotEntry>[]
-  sidebarDragSceneRef: RefObject<PreparedSidebarDragScene<TabSlotEntry> | null>
   sidebarSlots: readonly SidebarTabGroupSlot<TabSlotEntry>[]
   sidebarWidth: number
   tabGroupIdByTabIdRef: RefObject<Map<number, string | null>>
@@ -218,7 +89,6 @@ export function useSidebarDragGeometry({
   pendingGroupDrop,
   pendingGroupDropRef,
   pinnedGroupSidebarSlots = [],
-  sidebarDragSceneRef,
   sidebarSlots,
   sidebarWidth,
   tabGroupIdByTabIdRef,
@@ -232,29 +102,28 @@ export function useSidebarDragGeometry({
   const stripRef = useRef<HTMLUListElement>(null)
   const tabElementRefs = useRef(new Map<number, HTMLElement>())
   const sidebarRowElementRefs = useRef(new Map<string, HTMLElement>())
-  const sidebarGroupRowElementRefs = useRef(new Map<string, Set<HTMLElement>>())
   const sidebarItemElementRefs = useRef(new Map<string, HTMLElement>())
   const sidebarSlotElementRefs = useRef(new Map<string, HTMLElement>())
   const sidebarSlotsRef = useRef<SidebarTabGroupSlot<TabSlotEntry>[]>([])
+  const allSidebarSlotsRef = useRef<SidebarTabGroupSlot<TabSlotEntry>[]>([])
   const pinnedGroupSidebarSlotsRef = useRef<SidebarTabGroupSlot<TabSlotEntry>[]>([])
   const tabSlotEntriesRef = useRef<TabSlotEntry[]>([])
   const sidebarDragGeometryRef = useRef<SidebarDragGeometryCache>({
     groupRects: new Map(),
     listRect: null,
   })
-  const preparedSidebarDragGeometryRef = useRef<PreparedSidebarDragGeometry<TabSlotEntry>>(
-    emptyPreparedSidebarDragGeometry(),
-  )
-  const preparedSidebarDragGeometryVersionRef = useRef(0)
-  const sidebarPlacementSlotTableCacheRef = useRef<SidebarPlacementSlotTableCacheEntry | null>(null)
   const sidebarDragFrameGeometryRef = useRef<SidebarDragFrameGeometryCache>({
     rafId: null,
-    tabRects: new Map(),
+    stableGroupBottoms: new Map(),
+    stableGroupTops: new Map(),
+    stableSlotRects: new Map(),
+    slotRects: new Map(),
   })
   const publishTabsRef = useRef(tabs)
 
   sidebarSlotsRef.current = [...sidebarSlots]
   pinnedGroupSidebarSlotsRef.current = [...pinnedGroupSidebarSlots]
+  allSidebarSlotsRef.current = [...pinnedGroupSidebarSlots, ...sidebarSlots]
   tabSlotEntriesRef.current = [...tabSlotEntries]
   publishTabsRef.current = tabs
 
@@ -262,28 +131,6 @@ export function useSidebarDragGeometry({
     setRefMapValue(tabElementRefs.current, tabId, element)
   }, [])
   const setSidebarRowElementRef = useCallback((rowId: string, element: HTMLElement | null) => {
-    const previous = sidebarRowElementRefs.current.get(rowId) ?? null
-    if (previous && previous !== element) {
-      const previousGroupId = previous.dataset.groupId
-      if (previousGroupId) {
-        const groupElements = sidebarGroupRowElementRefs.current.get(previousGroupId)
-        groupElements?.delete(previous)
-        if (groupElements?.size === 0) {
-          sidebarGroupRowElementRefs.current.delete(previousGroupId)
-        }
-      }
-    }
-    if (element) {
-      const groupId = element.dataset.groupId
-      if (groupId) {
-        let groupElements = sidebarGroupRowElementRefs.current.get(groupId)
-        if (!groupElements) {
-          groupElements = new Set()
-          sidebarGroupRowElementRefs.current.set(groupId, groupElements)
-        }
-        groupElements.add(element)
-      }
-    }
     setRefMapValue(sidebarRowElementRefs.current, rowId, element)
   }, [])
   const setSidebarItemElementRef = useCallback((itemId: string, element: HTMLElement | null) => {
@@ -296,7 +143,10 @@ export function useSidebarDragGeometry({
   const clearSidebarDragFrameGeometry = useCallback(() => {
     const frameCache = sidebarDragFrameGeometryRef.current
     frameCache.rafId = null
-    frameCache.tabRects.clear()
+    frameCache.slotRects.clear()
+    frameCache.stableSlotRects.clear()
+    frameCache.stableGroupTops.clear()
+    frameCache.stableGroupBottoms.clear()
   }, [])
 
   const scheduleSidebarDragFrameGeometryClear = useCallback(() => {
@@ -305,20 +155,443 @@ export function useSidebarDragGeometry({
     frameCache.rafId = window.requestAnimationFrame(clearSidebarDragFrameGeometry)
   }, [clearSidebarDragFrameGeometry])
 
-  const readCachedTabClientRect = useCallback((tabId: number): DOMRect | null => {
+  const readCachedSlotClientRect = useCallback((key: string): DOMRect | null => {
     const frameCache = sidebarDragFrameGeometryRef.current
-    if (frameCache.tabRects.has(tabId)) {
-      return frameCache.tabRects.get(tabId) ?? null
+    if (frameCache.slotRects.has(key)) {
+      return frameCache.slotRects.get(key) ?? null
     }
     scheduleSidebarDragFrameGeometryClear()
-    const element = tabElementRefs.current.get(tabId)
-    recordSidebarDragPerformanceCounter('domRectReads')
+    const element = sidebarSlotElementRefs.current.get(key)
     const rect = element?.getBoundingClientRect() ?? null
-    frameCache.tabRects.set(tabId, rect)
+    frameCache.slotRects.set(key, rect)
     return rect
   }, [scheduleSidebarDragFrameGeometryClear])
 
-  const buildSidebarDragItems = useCallback((): SidebarDragItem[] => {
+  const readCachedStableSlotClientRect = useCallback((key: string): DOMRect | null => {
+    const frameCache = sidebarDragFrameGeometryRef.current
+    if (frameCache.stableSlotRects.has(key)) {
+      return frameCache.stableSlotRects.get(key) ?? null
+    }
+    scheduleSidebarDragFrameGeometryClear()
+    const element = sidebarSlotElementRefs.current.get(key)
+    const rect = element ? readStableElementClientRect(element) : null
+    frameCache.stableSlotRects.set(key, rect)
+    return rect
+  }, [scheduleSidebarDragFrameGeometryClear])
+
+  const refreshSidebarDragGeometry = useCallback(() => {
+    const listClientRect = stripRef.current?.getBoundingClientRect() ?? null
+    const listRect = listClientRect ? getScreenRect(listClientRect) : null
+    const groupRects: SidebarDragGeometryCache['groupRects'] = new Map()
+    for (const slot of allSidebarSlotsRef.current) {
+      if (slot.kind !== 'group-title-slot') continue
+      const titleElement = sidebarSlotElementRefs.current.get(`group-title:${slot.group.id}`)
+      if (!titleElement) continue
+      const titleRect = getStableScreenRect(titleElement)
+      const tabRects: SidebarScreenRect[] = []
+      for (const entry of slot.tabs) {
+        const element = sidebarSlotElementRefs.current.get(`tab-slot:${entry.slotId}`) ?? null
+        if (element) {
+          tabRects.push(getStableScreenRect(element))
+        }
+      }
+      const allRects = [titleRect, ...tabRects]
+      const left = Math.min(...allRects.map((rect) => rect.x))
+      const top = Math.min(...allRects.map((rect) => rect.y))
+      const right = Math.max(...allRects.map((rect) => rect.x + rect.width))
+      const bottom = Math.max(...allRects.map((rect) => rect.y + rect.height))
+      const tabsY = tabRects[0]?.y ?? titleRect.y + titleRect.height + SIDEBAR_LAYOUT_METRICS.groupedRowGap
+      groupRects.set(slot.group.id, {
+        height: bottom - top,
+        tabsY,
+        width: right - left,
+        x: left,
+        y: top,
+      })
+    }
+    sidebarDragGeometryRef.current = {
+      groupRects,
+      listRect,
+    }
+  }, [])
+
+  const publishLayoutNow = useCallback(() => {
+    const strip = stripRef.current
+    if (!strip) return
+    const stripRect = strip.getBoundingClientRect()
+    const tabBarRect = getScreenRect(stripRect)
+    const slots: Array<{ tabId: number; rect: ReturnType<typeof getScreenRect> }> = []
+    for (const tab of publishTabsRef.current) {
+      const element = tabElementRefs.current.get(tab.tabId)
+      if (!element) continue
+      const rect = element.getBoundingClientRect()
+      if (rect.height < 4) continue
+      slots.push({ tabId: tab.tabId, rect: getScreenRect(rect) })
+    }
+    window.browserShell.publishTearOutTargetBarLayout({
+      tabBarRect,
+      slots,
+      orientation: 'vertical',
+    })
+  }, [])
+
+  useEffect(() => {
+    const strip = stripRef.current
+    if (!strip) return
+    const frameCache = sidebarDragFrameGeometryRef.current
+    const updateLayoutCaches = () => {
+      publishLayoutNow()
+      refreshSidebarDragGeometry()
+    }
+    updateLayoutCaches()
+    const ro = new ResizeObserver(updateLayoutCaches)
+    ro.observe(strip)
+    window.addEventListener('resize', updateLayoutCaches)
+    let lastScreenX = window.screenX
+    let lastScreenY = window.screenY
+    const pollIntervalId = window.setInterval(() => {
+      if (window.screenX !== lastScreenX || window.screenY !== lastScreenY) {
+        lastScreenX = window.screenX
+        lastScreenY = window.screenY
+        updateLayoutCaches()
+      }
+    }, 200)
+    return () => {
+      ro.disconnect()
+      window.removeEventListener('resize', updateLayoutCaches)
+      window.clearInterval(pollIntervalId)
+      if (frameCache.rafId !== null) {
+        window.cancelAnimationFrame(frameCache.rafId)
+        frameCache.rafId = null
+      }
+    }
+  }, [publishLayoutNow, refreshSidebarDragGeometry])
+
+  useEffect(() => {
+    publishLayoutNow()
+    window.requestAnimationFrame(refreshSidebarDragGeometry)
+  }, [
+    hoverInsertionState,
+    pendingGroupDrop,
+    publishLayoutNow,
+    refreshSidebarDragGeometry,
+    sidebarWidth,
+    tabGroups,
+    tabs,
+    tornOutGroupId,
+    tornOutTabId,
+  ])
+
+  const readDraggedTabSlotScreenRect = useCallback(
+    (tabId: number): { x: number; y: number; width: number; height: number } | null => {
+      const element = tabElementRefs.current.get(tabId)
+      if (!element) return null
+      const rect = element.getBoundingClientRect()
+      return getScreenRect(rect)
+    },
+    [],
+  )
+
+  const readGroupedDropSlotScreenRect = useCallback(
+    (
+      groupId: string,
+      slotIndex = 0,
+    ): { x: number; y: number; width: number; height: number } | null => {
+      const groupRect = sidebarDragGeometryRef.current.groupRects.get(groupId)
+      if (!groupRect) return null
+      return {
+        x: Math.round(groupRect.x + SIDEBAR_LAYOUT_METRICS.groupedLeftInset),
+        y: Math.round(
+          groupRect.tabsY +
+          slotIndex * (SIDEBAR_LAYOUT_METRICS.groupedHeight + SIDEBAR_LAYOUT_METRICS.groupedRowGap),
+        ),
+        width: Math.round(Math.max(
+          1,
+          groupRect.width - SIDEBAR_LAYOUT_METRICS.groupedLeftInset - SIDEBAR_LAYOUT_METRICS.groupedRightInset,
+        )),
+        height: SIDEBAR_LAYOUT_METRICS.groupedHeight,
+      }
+    },
+    [],
+  )
+
+  const readNormalSidebarSlotScreenRect = useCallback(
+    (top?: number): { x: number; y: number; width: number; height: number } | null => {
+      const listRect = sidebarDragGeometryRef.current.listRect
+      if (!listRect) return null
+      return {
+        x: Math.round(listRect.x + SIDEBAR_LAYOUT_METRICS.groupListPaddingX),
+        y: Math.round(top ?? listRect.y),
+        width: Math.round(Math.max(1, listRect.width - SIDEBAR_LAYOUT_METRICS.groupListPaddingX * 2)),
+        height: SIDEBAR_LAYOUT_METRICS.normalHeight,
+      }
+    },
+    [],
+  )
+
+  const readStableDraggedTabSlotScreenRect = useCallback(
+    (tabId: number): { x: number; y: number; width: number; height: number } | null => {
+      const liveRect = readDraggedTabSlotScreenRect(tabId)
+      const groupId = tabGroupIdByTabIdRef.current.get(tabId) ?? null
+      const stableRect = groupId
+        ? readGroupedDropSlotScreenRect(
+          groupId,
+          Math.max(
+            0,
+            tabGroups.find((group) => group.id === groupId)?.tabIds.filter((candidate) => candidate !== tabId).length ?? 0,
+          ),
+        )
+        : readNormalSidebarSlotScreenRect(liveRect?.y)
+      return stableRect ?? liveRect
+    },
+    [readDraggedTabSlotScreenRect, readGroupedDropSlotScreenRect, readNormalSidebarSlotScreenRect, tabGroupIdByTabIdRef, tabGroups],
+  )
+
+  const readDragPreviewTargetScreenRect = useCallback(
+    (tabId: number): { x: number; y: number; width: number; height: number } | null => {
+      const pending = pendingGroupDropRef.current
+      if (pending?.tabId !== tabId) {
+        return readStableDraggedTabSlotScreenRect(tabId)
+      }
+      if (pending.targetGroupId) {
+        return (
+          pending.targetGroupTabIndex !== null
+            ? readGroupedDropSlotScreenRect(pending.targetGroupId, pending.targetGroupTabIndex)
+            : null
+        ) ?? pending.targetRect ?? readGroupedDropSlotScreenRect(pending.targetGroupId)
+      }
+
+      const liveRect = readDraggedTabSlotScreenRect(tabId)
+      return pending.targetRect ?? readNormalSidebarSlotScreenRect(liveRect?.y) ?? liveRect
+    },
+    [pendingGroupDropRef, readDraggedTabSlotScreenRect, readGroupedDropSlotScreenRect, readNormalSidebarSlotScreenRect, readStableDraggedTabSlotScreenRect],
+  )
+
+  const sidebarSlotKey = useCallback((slot: SidebarTabGroupSlot<TabSlotEntry>): string => {
+    return getSidebarSlotKey(slot)
+  }, [])
+
+  const sidebarSlotTabIds = useCallback(
+    (
+      slot: SidebarTabGroupSlot<TabSlotEntry>,
+      allowedCollapsedGroupId: string | null = null,
+    ): number[] => {
+      return getSidebarSlotTabIds(
+        slot,
+        (entry) => entry.leaves.map((leaf) => leaf.tabId),
+        allowedCollapsedGroupId,
+      )
+    },
+    [],
+  )
+
+  const findCollapsedGroupTitleAtPointer = useCallback(
+    (pointerClientY: number): string | null => {
+      for (const slot of sidebarSlotsRef.current) {
+        if (slot.kind !== 'group-title-slot' || !slot.group.collapsed) continue
+        const element = sidebarSlotElementRefs.current.get(sidebarSlotKey(slot))
+        if (!element) continue
+        const rect = element.getBoundingClientRect()
+        if (pointerClientY >= rect.top && pointerClientY <= rect.bottom) {
+          return slot.group.id
+        }
+      }
+      return null
+    },
+    [sidebarSlotKey],
+  )
+
+  const computeSidebarSlotDropTarget = useCallback(
+    (
+      pointerClientY: number,
+      draggedTabIds: readonly number[],
+      options: {
+        allowedCollapsedGroupId?: string | null
+        bottomExitGroupId?: string | null
+        bottomExitBufferPx: number
+        draggedSlotBoundaryOffsetPx: number
+        groupTitleTopEntryInsetPx: number
+      },
+    ) => {
+      const allowedCollapsedGroupId = options.allowedCollapsedGroupId ?? null
+      return resolveSidebarSlotDropTarget(
+        sidebarSlotsRef.current,
+        draggedTabIds,
+        pointerClientY,
+        options.bottomExitBufferPx,
+        (slot) => sidebarSlotTabIds(slot, allowedCollapsedGroupId),
+        (slot) => {
+          const key = sidebarSlotKey(slot)
+          return readCachedSlotClientRect(key)
+        },
+        {
+          bottomExitGroupId: options.bottomExitGroupId ?? null,
+          canDropOnGroupTitle: (slot) =>
+            !slot.group.collapsed || slot.group.id === allowedCollapsedGroupId,
+          draggedSlotBoundaryOffsetPx: options.draggedSlotBoundaryOffsetPx,
+          groupTitleTopEntryInsetPx: options.groupTitleTopEntryInsetPx,
+        },
+      )
+    },
+    [readCachedSlotClientRect, sidebarSlotKey, sidebarSlotTabIds],
+  )
+
+  const readGroupClientRect = useCallback((groupId: string): DOMRect | null => {
+    const groupSlot = allSidebarSlotsRef.current.find(
+      (slot) => slot.kind === 'group-title-slot' && slot.group.id === groupId,
+    )
+    if (!groupSlot || groupSlot.kind !== 'group-title-slot') return null
+    const titleRect = sidebarSlotElementRefs.current.get(`group-title:${groupId}`)?.getBoundingClientRect() ?? null
+    if (!titleRect) return null
+    const tabRects: DOMRect[] = []
+    for (const entry of groupSlot.tabs) {
+      const rect = sidebarSlotElementRefs.current.get(`tab-slot:${entry.slotId}`)?.getBoundingClientRect() ?? null
+      if (rect) {
+        tabRects.push(rect)
+      }
+    }
+    const allRects = [titleRect, ...tabRects]
+    const left = Math.min(...allRects.map((rect) => rect.left))
+    const top = Math.min(...allRects.map((rect) => rect.top))
+    const right = Math.max(...allRects.map((rect) => rect.right))
+    const bottom = Math.max(...allRects.map((rect) => rect.bottom))
+    return {
+      ...titleRect,
+      bottom,
+      height: bottom - top,
+      left,
+      right,
+      top,
+      width: right - left,
+      x: left,
+      y: top,
+    } as DOMRect
+  }, [])
+
+  const readStableGroupBottomClientY = useCallback((groupId: string, excludedTabIds: ReadonlySet<number>): number | null => {
+    const cacheKey = `${groupId}:${Array.from(excludedTabIds).join(',')}`
+    const frameCache = sidebarDragFrameGeometryRef.current
+    if (frameCache.stableGroupBottoms.has(cacheKey)) {
+      return frameCache.stableGroupBottoms.get(cacheKey) ?? null
+    }
+    scheduleSidebarDragFrameGeometryClear()
+    const groupSlot = allSidebarSlotsRef.current.find(
+      (slot) => slot.kind === 'group-title-slot' && slot.group.id === groupId,
+    )
+    if (!groupSlot || groupSlot.kind !== 'group-title-slot') {
+      frameCache.stableGroupBottoms.set(cacheKey, null)
+      return null
+    }
+    const titleElement = sidebarSlotElementRefs.current.get(`group-title:${groupId}`) ?? null
+    if (!titleElement) {
+      frameCache.stableGroupBottoms.set(cacheKey, null)
+      return null
+    }
+    const titleLayoutRect = readSidebarRowLayoutRect(titleElement)
+    let bottom = titleLayoutRect.top + titleElement.offsetHeight
+    for (const slot of allSidebarSlotsRef.current) {
+      if (slot.kind !== 'group-tab-slot' || slot.group.id !== groupId || excludedTabIds.has(slot.tabId)) {
+        continue
+      }
+      const element = sidebarSlotElementRefs.current.get(`tab-slot:${slot.entry.slotId}`) ?? null
+      if (!element) continue
+      const layoutRect = readSidebarRowLayoutRect(element)
+      bottom = Math.max(bottom, layoutRect.top + element.offsetHeight)
+    }
+    frameCache.stableGroupBottoms.set(cacheKey, bottom)
+    return bottom
+  }, [scheduleSidebarDragFrameGeometryClear])
+
+  const readStableGroupTopClientY = useCallback((groupId: string): number | null => {
+    const groupSlot = allSidebarSlotsRef.current.find(
+      (slot) => slot.kind === 'group-title-slot' && slot.group.id === groupId,
+    )
+    if (!groupSlot || groupSlot.kind !== 'group-title-slot') return null
+    const frameCache = sidebarDragFrameGeometryRef.current
+    if (frameCache.stableGroupTops.has(groupId)) {
+      return frameCache.stableGroupTops.get(groupId) ?? null
+    }
+    scheduleSidebarDragFrameGeometryClear()
+    const element = sidebarSlotElementRefs.current.get(`group-title:${groupId}`) ?? null
+    const top = element ? readSidebarRowLayoutRect(element).top : null
+    frameCache.stableGroupTops.set(groupId, top)
+    return top
+  }, [scheduleSidebarDragFrameGeometryClear])
+
+  const computePinnedGroupSlotDropTarget = useCallback(
+    (
+      pointerClientY: number,
+      draggedTabIds: readonly number[],
+      options: {
+        allowedCollapsedGroupId?: string | null
+        bottomExitGroupId?: string | null
+        bottomExitBufferPx: number
+        draggedSlotBoundaryOffsetPx: number
+        groupTitleTopEntryInsetPx: number
+      },
+    ) => {
+      const allowedCollapsedGroupId = options.allowedCollapsedGroupId ?? null
+      const resolved = resolveSidebarSlotDropTarget(
+        pinnedGroupSidebarSlotsRef.current,
+        draggedTabIds,
+        pointerClientY,
+        options.bottomExitBufferPx,
+        (slot) => getSidebarSlotTabIds(
+          slot,
+          (entry) => entry.leaves.map((leaf) => leaf.tabId),
+          allowedCollapsedGroupId,
+        ),
+        (slot) => {
+          const key = getSidebarSlotKey(slot)
+          return readCachedStableSlotClientRect(key)
+        },
+        {
+          bottomExitGroupId: options.bottomExitGroupId ?? null,
+          canDropOnGroupTitle: () => true,
+          draggedSlotBoundaryOffsetPx: options.draggedSlotBoundaryOffsetPx,
+          groupTitleTopEntryInsetPx: options.groupTitleTopEntryInsetPx,
+        },
+      )
+      if (resolved.targetGroup || pinnedGroupSidebarSlotsRef.current.length === 0) {
+        return resolved
+      }
+
+      const groupSlots = pinnedGroupSidebarSlotsRef.current
+        .filter((slot): slot is Extract<SidebarTabGroupSlot<TabSlotEntry>, { kind: 'group-title-slot' }> =>
+          slot.kind === 'group-title-slot',
+        )
+      const firstGroupSlot = groupSlots[0]
+      if (!firstGroupSlot) return resolved
+
+      let nearestGroupSlot = firstGroupSlot
+      let nearestDistance = Number.POSITIVE_INFINITY
+      for (const slot of groupSlots) {
+        const rect = readCachedStableSlotClientRect(getSidebarSlotKey(slot))
+        const centerY = rect ? rect.top + rect.height / 2 : Number.POSITIVE_INFINITY
+        const distance = Math.abs(pointerClientY - centerY)
+        if (distance < nearestDistance) {
+          nearestDistance = distance
+          nearestGroupSlot = slot
+        }
+      }
+      const orderIndex = pinnedGroupSidebarSlotsRef.current
+        .slice(0, pinnedGroupSidebarSlotsRef.current.indexOf(nearestGroupSlot))
+        .reduce((count, slot) => {
+          if (slot.kind === 'group-title-slot') return count
+          return count + slot.entry.leaves.length
+        }, 0)
+      return {
+        orderIndex,
+        targetGroup: {
+          groupId: nearestGroupSlot.group.id,
+          tabIndex: 0,
+        },
+      }
+    },
+    [readCachedStableSlotClientRect],
+  )
+
+  const getSidebarDragItems = useCallback((): SidebarDragItem[] => {
     const visibleTabIdsForDrag = new Set(tabs.map((tab) => tab.tabId))
     const groupByTabId = new Map<number, TabGroup>()
     const pinnedGroupTabIds = new Set<number>()
@@ -371,531 +644,40 @@ export function useSidebarDragGeometry({
     return items
   }, [tabGroups, tabSlots, tabs])
 
-  const refreshSidebarDragGeometry = useCallback(() => {
-    recordSidebarDragPerformanceCounter('domRectReads')
-    const listClientRect = stripRef.current?.getBoundingClientRect() ?? null
-    const listPreparedRect = listClientRect ? toPreparedSidebarRect(listClientRect) : null
-    const prepareSlot = (
-      slot: SidebarTabGroupSlot<TabSlotEntry>,
-    ): PreparedSidebarSlot<TabSlotEntry> | null => {
-      const key = getSidebarSlotKey(slot)
-      const element = sidebarSlotElementRefs.current.get(key)
-      if (!element) return null
-      return {
-        ...slot,
-        key,
-        rect: toPreparedSidebarRect(readStableElementClientRect(element)),
-        tabIds: getSidebarSlotTabIds(
-          slot,
-          (entry) => entry.leaves.map((leaf) => leaf.tabId),
-        ),
-      }
-    }
-    const normalSlots = sidebarSlotsRef.current
-      .map(prepareSlot)
-      .filter((slot): slot is PreparedSidebarSlot<TabSlotEntry> => Boolean(slot))
-    const pinnedGroupSlots = pinnedGroupSidebarSlotsRef.current
-      .map(prepareSlot)
-      .filter((slot): slot is PreparedSidebarSlot<TabSlotEntry> => Boolean(slot))
-    const preparedGroupRects = buildPreparedGroupRects([...pinnedGroupSlots, ...normalSlots])
-    const blockItems: PreparedSidebarBlockItem[] = []
-    for (const item of buildSidebarDragItems()) {
-      const rect = item.kind === 'group'
-        ? preparedGroupRects.get(item.id.slice('group:'.length)) ?? null
-        : (() => {
-            const element = sidebarItemElementRefs.current.get(item.id)
-            return element ? toPreparedSidebarRect(readStableElementClientRect(element)) : null
-          })()
-      if (!rect) continue
-      blockItems.push({
-        id: item.id,
-        kind: item.kind,
-        rect,
-        tabIds: item.tabIds,
-      })
-    }
-    const preparedGeometry = buildPreparedSidebarDragGeometry({
-      blockItems,
-      groupRects: preparedGroupRects,
-      listRect: listPreparedRect,
-      normalSlots,
-      pinnedGroupSlots,
-    })
-    preparedSidebarDragGeometryRef.current = preparedGeometry
-    preparedSidebarDragGeometryVersionRef.current += 1
-    sidebarPlacementSlotTableCacheRef.current = null
-
-    const groupRects: SidebarDragGeometryCache['groupRects'] = new Map()
-    for (const [groupId, rect] of preparedGeometry.groupRects) {
-      const screenRect = preparedClientRectToScreenRect(rect)
-      groupRects.set(groupId, {
-        ...screenRect,
-        tabsY: Math.round(window.screenY + rect.tabsY),
-      })
-    }
-    sidebarDragGeometryRef.current = {
-      groupRects,
-      listRect: preparedGeometry.listRect
-        ? preparedClientRectToScreenRect(preparedGeometry.listRect)
-        : null,
-    }
-  }, [buildSidebarDragItems])
-
-  const publishLayoutNow = useCallback(() => {
-    const strip = stripRef.current
-    if (!strip) return
-    recordSidebarDragPerformanceCounter('domRectReads')
-    const stripRect = strip.getBoundingClientRect()
-    const tabBarRect = getScreenRect(stripRect)
-    const slots: Array<{ tabId: number; rect: ReturnType<typeof getScreenRect> }> = []
-    for (const tab of publishTabsRef.current) {
-      const element = tabElementRefs.current.get(tab.tabId)
-      if (!element) continue
-      recordSidebarDragPerformanceCounter('domRectReads')
-      const rect = element.getBoundingClientRect()
-      if (rect.height < 4) continue
-      slots.push({ tabId: tab.tabId, rect: getScreenRect(rect) })
-    }
-    window.browserShell.publishTearOutTargetBarLayout({
-      tabBarRect,
-      slots,
-      orientation: 'vertical',
-    })
-  }, [])
-
-  useEffect(() => {
-    const strip = stripRef.current
-    if (!strip) return
-    const frameCache = sidebarDragFrameGeometryRef.current
-    const updateLayoutCaches = () => {
-      publishLayoutNow()
-      refreshSidebarDragGeometry()
-    }
-    updateLayoutCaches()
-    const ro = new ResizeObserver(updateLayoutCaches)
-    ro.observe(strip)
-    const scrollParent = strip.parentElement
-    scrollParent?.addEventListener('scroll', updateLayoutCaches, { passive: true })
-    window.addEventListener('resize', updateLayoutCaches)
-    let lastScreenX = window.screenX
-    let lastScreenY = window.screenY
-    const pollIntervalId = window.setInterval(() => {
-      if (window.screenX !== lastScreenX || window.screenY !== lastScreenY) {
-        lastScreenX = window.screenX
-        lastScreenY = window.screenY
-        updateLayoutCaches()
-      }
-    }, 200)
-    return () => {
-      ro.disconnect()
-      scrollParent?.removeEventListener('scroll', updateLayoutCaches)
-      window.removeEventListener('resize', updateLayoutCaches)
-      window.clearInterval(pollIntervalId)
-      if (frameCache.rafId !== null) {
-        window.cancelAnimationFrame(frameCache.rafId)
-        frameCache.rafId = null
-      }
-    }
-  }, [publishLayoutNow, refreshSidebarDragGeometry])
-
-  useEffect(() => {
-    publishLayoutNow()
-    window.requestAnimationFrame(refreshSidebarDragGeometry)
-  }, [
-    hoverInsertionState,
-    pendingGroupDrop,
-    pinnedGroupSidebarSlots,
-    publishLayoutNow,
-    refreshSidebarDragGeometry,
-    sidebarSlots,
-    sidebarWidth,
-    tabGroups,
-    tabSlotEntries,
-    tabSlots,
-    tabs,
-    tornOutGroupId,
-    tornOutTabId,
-  ])
-
-  const readDraggedTabSlotScreenRect = useCallback(
-    (tabId: number): { x: number; y: number; width: number; height: number } | null => {
-      const rect = readCachedTabClientRect(tabId)
-      if (!rect) return null
-      return getScreenRect(rect)
-    },
-    [readCachedTabClientRect],
-  )
-
-  const readGroupedDropSlotScreenRect = useCallback(
-    (
-      groupId: string,
-      slotIndex = 0,
-    ): { x: number; y: number; width: number; height: number } | null => {
-      const groupRect = sidebarDragGeometryRef.current.groupRects.get(groupId)
-      if (!groupRect) return null
-      return {
-        x: Math.round(groupRect.x + SIDEBAR_LAYOUT_METRICS.groupedLeftInset),
-        y: Math.round(
-          groupRect.tabsY +
-          slotIndex * (SIDEBAR_LAYOUT_METRICS.groupedHeight + SIDEBAR_LAYOUT_METRICS.groupedRowGap),
-        ),
-        width: Math.round(Math.max(
-          1,
-          groupRect.width - SIDEBAR_LAYOUT_METRICS.groupedLeftInset - SIDEBAR_LAYOUT_METRICS.groupedRightInset,
-        )),
-        height: SIDEBAR_LAYOUT_METRICS.groupedHeight,
-      }
-    },
-    [],
-  )
-
-  const readNormalSidebarSlotScreenRect = useCallback(
-    (top?: number): { x: number; y: number; width: number; height: number } | null => {
-      const listRect = sidebarDragGeometryRef.current.listRect
-      if (!listRect) return null
-      return {
-        x: Math.round(listRect.x + SIDEBAR_LAYOUT_METRICS.groupListPaddingX),
-        y: Math.round(top ?? listRect.y),
-        width: Math.round(Math.max(1, listRect.width - SIDEBAR_LAYOUT_METRICS.groupListPaddingX * 2)),
-        height: SIDEBAR_LAYOUT_METRICS.normalHeight,
-      }
-    },
-    [],
-  )
-
-  const readSidebarListClientRect = useCallback((): DOMRect | null => {
-    const rect = preparedSidebarDragGeometryRef.current.listRect
-    return rect ? preparedRectToDomRect(rect) : null
-  }, [])
-
-  const readStableDraggedTabSlotScreenRect = useCallback(
-    (tabId: number): { x: number; y: number; width: number; height: number } | null => {
-      const liveRect = readDraggedTabSlotScreenRect(tabId)
-      const groupId = tabGroupIdByTabIdRef.current.get(tabId) ?? null
-      const stableRect = groupId
-        ? readGroupedDropSlotScreenRect(
-          groupId,
-          Math.max(
-            0,
-            tabGroups.find((group) => group.id === groupId)?.tabIds.filter((candidate) => candidate !== tabId).length ?? 0,
-          ),
-        )
-        : readNormalSidebarSlotScreenRect(liveRect?.y)
-      return stableRect ?? liveRect
-    },
-    [readDraggedTabSlotScreenRect, readGroupedDropSlotScreenRect, readNormalSidebarSlotScreenRect, tabGroupIdByTabIdRef, tabGroups],
-  )
-
-  const readDragPreviewTargetScreenRect = useCallback(
-    (tabId: number): { x: number; y: number; width: number; height: number } | null => {
-      const pending = pendingGroupDropRef.current
-      if (pending?.tabId !== tabId) {
-        return readStableDraggedTabSlotScreenRect(tabId)
-      }
-      if (pending.targetGroupId) {
-        return pending.targetRect ?? (
-          pending.targetGroupTabIndex !== null
-            ? readGroupedDropSlotScreenRect(pending.targetGroupId, pending.targetGroupTabIndex)
-            : null
-        ) ?? readGroupedDropSlotScreenRect(pending.targetGroupId)
-      }
-
-      const liveRect = readDraggedTabSlotScreenRect(tabId)
-      return pending.targetRect ?? readNormalSidebarSlotScreenRect(liveRect?.y) ?? liveRect
-    },
-    [pendingGroupDropRef, readDraggedTabSlotScreenRect, readGroupedDropSlotScreenRect, readNormalSidebarSlotScreenRect, readStableDraggedTabSlotScreenRect],
-  )
-
-  const findCollapsedGroupTitleAtPointer = useCallback(
-    (pointerClientY: number): string | null => {
-      return findPreparedCollapsedGroupTitleAtPointer(
-        preparedSidebarDragGeometryRef.current.normalSlots,
-        pointerClientY,
-      )
-    },
-    [],
-  )
-
-  const readPreparedSidebarPlacementSlotTable = useCallback((input: {
-    draggedTabIds: readonly number[]
-    options: SidebarPlacementSlotTableOptions
-    scope: SidebarPlacementSlotTableScope
-  }): { key: string; table: PreparedSidebarDragPlacementSlotTable } => {
-    const preparedGeometry = preparedSidebarDragGeometryRef.current
-    const slots = input.scope === 'pinned-group'
-      ? preparedGeometry.pinnedGroupSlots
-      : preparedGeometry.normalSlots
-    const pinnedGroupIds = new Set<string>()
-    for (const slot of preparedGeometry.pinnedGroupSlots) {
-      if (slot.kind === 'group-title-slot' || slot.kind === 'group-tab-slot') {
-        pinnedGroupIds.add(slot.group.id)
-      }
-    }
-
-    const key = [
-      preparedSidebarDragGeometryVersionRef.current,
-      input.scope,
-      input.draggedTabIds.join(','),
-      input.options.allowedCollapsedGroupId ?? 'none',
-      input.options.bottomExitBufferPx,
-      input.options.bottomExitGroupId ?? 'none',
-      input.options.canDropOnGroupTitleKey ?? 'default',
-      input.options.draggedSlotBoundaryOffsetPx,
-      input.options.groupTitleTopEntryInsetPx,
-    ].join('|')
-    const scene = sidebarDragSceneRef.current
-    const sceneTable = readPreparedSidebarDragScenePlacementTable(scene, key)
-    if (sceneTable) return { key, table: sceneTable }
-
-    const cached = sidebarPlacementSlotTableCacheRef.current
-    if (!scene && cached?.key === key) return { key, table: cached.table }
-
-    const table = buildPreparedSidebarDragPlacementSlotTable({
-      allowedCollapsedGroupId: input.options.allowedCollapsedGroupId ?? null,
-      bottomExitBufferPx: input.options.bottomExitBufferPx,
-      bottomExitGroupId: input.options.bottomExitGroupId ?? null,
-      canDropOnGroupTitle: input.options.canDropOnGroupTitle,
-      draggedSlotBoundaryOffsetPx: input.options.draggedSlotBoundaryOffsetPx,
-      draggedTabIds: input.draggedTabIds,
-      groupTitleTopEntryInsetPx: input.options.groupTitleTopEntryInsetPx,
-      isPinnedGroupId: (groupId) => pinnedGroupIds.has(groupId),
-      slots,
-    })
-    if (scene) {
-      return {
-        key,
-        table: writePreparedSidebarDragScenePlacementTable(scene, key, table),
-      }
-    }
-    sidebarPlacementSlotTableCacheRef.current = { key, table }
-    return { key, table }
-  }, [sidebarDragSceneRef])
-
-  const computeSidebarPlacementSlot = useCallback(
-    (
-      pointerClientY: number,
-      draggedTabIds: readonly number[],
-      options: {
-        allowedCollapsedGroupId?: string | null
-        bottomExitGroupId?: string | null
-        bottomExitBufferPx: number
-        draggedSlotBoundaryOffsetPx: number
-        groupTitleTopEntryInsetPx: number
-      },
-    ) => {
-      const preparedGeometry = preparedSidebarDragGeometryRef.current
-      const preparedTable = readPreparedSidebarPlacementSlotTable({
-        draggedTabIds,
-        options,
-        scope: 'normal',
-      })
-      const slot =
-        resolvePreparedSidebarDragScenePlacementSlot(
-          sidebarDragSceneRef.current,
-          preparedTable.key,
-          pointerClientY,
-        ) ??
-        resolvePreparedSidebarDragPlacementSlot(preparedTable.table, pointerClientY)
-      if (slot) return slot
-
-      const dropTarget = resolvePreparedSidebarSlotDropTarget({
-          allowedCollapsedGroupId: options.allowedCollapsedGroupId ?? null,
-          bottomExitBufferPx: options.bottomExitBufferPx,
-          bottomExitGroupId: options.bottomExitGroupId ?? null,
-          draggedSlotBoundaryOffsetPx: options.draggedSlotBoundaryOffsetPx,
-          draggedTabIds,
-          groupTitleTopEntryInsetPx: options.groupTitleTopEntryInsetPx,
-          pointerClientY,
-          slots: preparedGeometry.normalSlots,
-        })
-      return createFallbackSidebarPlacementSlot({
-        dropTarget,
-        pointerClientY,
-      })
-    },
-    [readPreparedSidebarPlacementSlotTable, sidebarDragSceneRef],
-  )
-
-  const computeSidebarSlotDropTarget = useCallback(
-    (
-      pointerClientY: number,
-      draggedTabIds: readonly number[],
-      options: {
-        allowedCollapsedGroupId?: string | null
-        bottomExitGroupId?: string | null
-        bottomExitBufferPx: number
-        draggedSlotBoundaryOffsetPx: number
-        groupTitleTopEntryInsetPx: number
-      },
-    ) => {
-      return computeSidebarPlacementSlot(pointerClientY, draggedTabIds, options).dropTarget
-    },
-    [computeSidebarPlacementSlot],
-  )
-
-  const readGroupClientRect = useCallback((groupId: string): DOMRect | null => {
-    const rect = preparedSidebarDragGeometryRef.current.groupRects.get(groupId)
-    return rect ? preparedRectToDomRect(rect) : null
-  }, [])
-
-  const readStableGroupBottomClientY = useCallback((groupId: string, excludedTabIds: ReadonlySet<number>): number | null => {
-    return readPreparedSidebarGroupBottomClientY(
-      preparedSidebarDragGeometryRef.current,
-      groupId,
-      excludedTabIds,
-    )
-  }, [])
-
-  const readStableGroupTopClientY = useCallback((groupId: string): number | null => {
-    return readPreparedSidebarGroupTopClientY(preparedSidebarDragGeometryRef.current, groupId)
-  }, [])
-
-  const computePinnedGroupPlacementSlot = useCallback(
-    (
-      pointerClientY: number,
-      draggedTabIds: readonly number[],
-      options: {
-        allowedCollapsedGroupId?: string | null
-        bottomExitGroupId?: string | null
-        bottomExitBufferPx: number
-        draggedSlotBoundaryOffsetPx: number
-        groupTitleTopEntryInsetPx: number
-      },
-    ) => {
-      const preparedSlots = preparedSidebarDragGeometryRef.current.pinnedGroupSlots
-      const preparedTable = readPreparedSidebarPlacementSlotTable({
-        draggedTabIds,
-        options: {
-          ...options,
-          canDropOnGroupTitle: () => true,
-          canDropOnGroupTitleKey: 'always',
-        },
-        scope: 'pinned-group',
-      })
-      const resolvedSlot =
-        resolvePreparedSidebarDragScenePlacementSlot(
-          sidebarDragSceneRef.current,
-          preparedTable.key,
-          pointerClientY,
-        ) ??
-        resolvePreparedSidebarDragPlacementSlot(preparedTable.table, pointerClientY)
-      const resolved = resolvedSlot?.dropTarget ??
-        resolvePreparedSidebarSlotDropTarget({
-          allowedCollapsedGroupId: options.allowedCollapsedGroupId ?? null,
-          bottomExitBufferPx: options.bottomExitBufferPx,
-          bottomExitGroupId: options.bottomExitGroupId ?? null,
-          canDropOnGroupTitle: () => true,
-          draggedSlotBoundaryOffsetPx: options.draggedSlotBoundaryOffsetPx,
-          draggedTabIds,
-          groupTitleTopEntryInsetPx: options.groupTitleTopEntryInsetPx,
-          pointerClientY,
-          slots: preparedSlots,
-        })
-      if (resolved.targetGroup || preparedSlots.length === 0) {
-        return resolvedSlot ?? createFallbackSidebarPlacementSlot({
-          dropTarget: resolved,
-          isPinnedGroupId: (groupId) => preparedSlots.some((slot) =>
-            (slot.kind === 'group-title-slot' || slot.kind === 'group-tab-slot') &&
-            slot.group.id === groupId,
-          ),
-          pointerClientY,
-        })
-      }
-
-      const groupSlots = preparedSlots
-        .filter((slot): slot is Extract<PreparedSidebarSlot<TabSlotEntry>, { kind: 'group-title-slot' }> =>
-          slot.kind === 'group-title-slot',
-        )
-      const firstGroupSlot = groupSlots[0]
-      if (!firstGroupSlot) {
-        return createFallbackSidebarPlacementSlot({
-          dropTarget: resolved,
-          pointerClientY,
-        })
-      }
-
-      let nearestGroupSlot = firstGroupSlot
-      let nearestDistance = Number.POSITIVE_INFINITY
-      for (const slot of groupSlots) {
-        const centerY = slot.rect.top + slot.rect.height / 2
-        const distance = Math.abs(pointerClientY - centerY)
-        if (distance < nearestDistance) {
-          nearestDistance = distance
-          nearestGroupSlot = slot
-        }
-      }
-      const orderIndex = preparedSlots
-        .slice(0, preparedSlots.indexOf(nearestGroupSlot))
-        .reduce((count, slot) => {
-          if (slot.kind === 'group-title-slot') return count
-          return count + slot.entry.leaves.length
-        }, 0)
-      const dropTarget = {
-        orderIndex,
-        targetGroup: {
-          groupId: nearestGroupSlot.group.id,
-          tabIndex: 0,
-        },
-      }
-      return createFallbackSidebarPlacementSlot({
-        dropTarget,
-        isPinnedGroupId: (groupId) => groupId === nearestGroupSlot.group.id,
-        pointerClientY,
-      })
-    },
-    [readPreparedSidebarPlacementSlotTable, sidebarDragSceneRef],
-  )
-
-  const computePinnedGroupSlotDropTarget = useCallback(
-    (
-      pointerClientY: number,
-      draggedTabIds: readonly number[],
-      options: {
-        allowedCollapsedGroupId?: string | null
-        bottomExitGroupId?: string | null
-        bottomExitBufferPx: number
-        draggedSlotBoundaryOffsetPx: number
-        groupTitleTopEntryInsetPx: number
-      },
-    ) => {
-      return computePinnedGroupPlacementSlot(pointerClientY, draggedTabIds, options).dropTarget
-    },
-    [computePinnedGroupPlacementSlot],
-  )
-
-  const getSidebarDragItems = useCallback((): SidebarDragItem[] => {
-    const preparedItems = preparedSidebarDragGeometryRef.current.blockItems
-    if (preparedItems.length > 0) {
-      return preparedItems.map((item) => ({
-        id: item.id,
-        kind: item.kind,
-        tabIds: [...item.tabIds],
-      }))
-    }
-    return buildSidebarDragItems()
-  }, [buildSidebarDragItems])
-
   const computeSidebarBlockTargetIndex = useCallback(
     (
       draggedBounds: { bottom: number; top: number },
       draggedItemId: string,
       direction: 'down' | 'up',
     ): number => {
-      return resolvePreparedSidebarBlockTargetIndex({
-        blockItems: preparedSidebarDragGeometryRef.current.blockItems,
-        direction,
-        draggedBounds,
-        draggedItemId,
-      })
+      const items = getSidebarDragItems()
+      let targetIndex = 0
+      let slotsBeforePointer = 0
+
+      for (const item of items) {
+        if (item.id === draggedItemId) continue
+        const rect = item.kind === 'group'
+          ? readGroupClientRect(item.id.slice('group:'.length))
+          : sidebarItemElementRefs.current.get(item.id)?.getBoundingClientRect() ?? null
+        if (!rect) continue
+        const midpoint = rect.top + rect.height / 2
+        if (direction === 'up' && draggedBounds.top < midpoint) {
+          return slotsBeforePointer
+        }
+        if (direction === 'down' && draggedBounds.bottom > midpoint) {
+          targetIndex = slotsBeforePointer + item.tabIds.length
+        }
+        slotsBeforePointer += item.tabIds.length
+      }
+
+      return targetIndex
     },
-    [],
+    [getSidebarDragItems, readGroupClientRect],
   )
 
   return {
     computeSidebarBlockTargetIndex,
-    computePinnedGroupPlacementSlot,
     computePinnedGroupSlotDropTarget,
-    computeSidebarPlacementSlot,
     computeSidebarSlotDropTarget,
     findCollapsedGroupTitleAtPointer,
     getSidebarDragItems,
@@ -903,7 +685,6 @@ export function useSidebarDragGeometry({
     readDraggedTabSlotScreenRect,
     readGroupedDropSlotScreenRect,
     readGroupClientRect,
-    readSidebarListClientRect,
     readNormalSidebarSlotScreenRect,
     readStableDraggedTabSlotScreenRect,
     readStableGroupBottomClientY,
@@ -914,7 +695,6 @@ export function useSidebarDragGeometry({
     setSidebarSlotElementRef,
     setTabElementRef,
     sidebarItemElementRefs,
-    sidebarGroupRowElementRefs,
     sidebarRowElementRefs,
     stripRef,
     tabElementRefs,

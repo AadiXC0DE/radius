@@ -33,21 +33,15 @@ export function dropdownPositionFromTrigger(
   trigger: HTMLElement,
   options: {
     width: number
-    height?: number
     verticalGap: number
     viewportPadding: number
     viewportWidth: number
-    viewportHeight?: number
   },
 ): DropdownPosition {
   const rect = trigger.getBoundingClientRect()
   const maxLeft = options.viewportWidth - options.width - options.viewportPadding
-  const preferredTop = rect.bottom + options.verticalGap
-  const maxTop = options.viewportHeight && options.height
-    ? options.viewportHeight - Math.min(options.height, options.viewportHeight - (options.viewportPadding * 2)) - options.viewportPadding
-    : preferredTop
   return {
     left: Math.max(options.viewportPadding, Math.min(rect.left, maxLeft)),
-    top: Math.max(options.viewportPadding, Math.min(preferredTop, maxTop)),
+    top: rect.bottom + options.verticalGap,
   }
 }

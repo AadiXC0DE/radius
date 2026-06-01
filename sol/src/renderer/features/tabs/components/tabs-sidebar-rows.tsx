@@ -1,5 +1,3 @@
-import { memo } from 'react'
-
 import { TabsSidebarGroupHeaderRow } from '@renderer/features/tabs/components/tabs-sidebar-group-header-row'
 import { TabsSidebarGroupSpacerRow } from '@renderer/features/tabs/components/tabs-sidebar-group-spacer-row'
 import { TabsSidebarGroupTabRow } from '@renderer/features/tabs/components/tabs-sidebar-group-tab-row'
@@ -25,7 +23,7 @@ type TabsSidebarRowsProps = {
   state: TabsSidebarRowState
 }
 
-function TabsSidebarRowsComponent({
+export function TabsSidebarRows({
   actions,
   dragHandlers,
   hoverInsertionState,
@@ -90,5 +88,3 @@ function TabsSidebarRowsComponent({
     </>
   )
 }
-
-export const TabsSidebarRows = memo(TabsSidebarRowsComponent)

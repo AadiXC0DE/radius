@@ -26,7 +26,7 @@ import {
   NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH,
   type NewtabGlobalSnapshot,
   type NewtabTabSnapshot,
-} from '@shared/internal-pages/contracts/chat'
+} from '@shared/internal-pages/contracts/newtab'
 import {
   NEWTAB_GLOBAL_SNAPSHOT_DOM_EVENT,
   NEWTAB_TAB_SNAPSHOT_DOM_EVENT,

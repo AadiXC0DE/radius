@@ -124,27 +124,6 @@ test('handle-backed autofill popup anchors through the bound viewport', {
   assert.match(source, /GetEmbedderWebContentsForAutofillPopup\(wc\)/)
 })
 
-test('native autofill handoff is browser-owned and opaque', {
-  skip: skipWhenSourceMissing('../src/electron/shell/browser/electron_content_autofill_client.cc'),
-}, () => {
-  const clientHeader = readBrowserShellSource('../src/electron/shell/browser/electron_content_autofill_client.h')
-  const clientSource = readBrowserShellSource('../src/electron/shell/browser/electron_content_autofill_client.cc')
-  const webContentsSource = readBrowserShellSource('../src/electron/shell/browser/api/electron_api_web_contents.cc')
-
-  assert.match(clientHeader, /GetAutofillHandoffState\(\) const/)
-  assert.match(clientHeader, /AcceptAutofillSuggestionForHandoff/)
-  assert.match(clientHeader, /FillBestMatchingPasswordForHandoff/)
-  assert.match(clientSource, /base::UnguessableToken::Create\(\)\.ToString\(\)/)
-  assert.match(clientSource, /current_handoff_suggestion_id_to_index_/)
-  assert.match(clientSource, /delegate->DidAcceptSuggestion\(suggestion, metadata\)/)
-  assert.match(clientSource, /autofill::SuggestionType::kGeneratePasswordEntry[\s\S]*entry\.Set\("label", base::Value\(\)\)/)
-  assert.match(webContentsSource, /SetMethod\("_autofillState", &WebContents::GetAutofillState\)/)
-  assert.match(webContentsSource, /SetMethod\("_autofillAccept", &WebContents::AcceptAutofillSuggestion\)/)
-  assert.match(webContentsSource, /SetMethod\("_passwordsFillBestMatch",/)
-  assert.doesNotMatch(webContentsSource, /SetMethod\("autofillState"/)
-  assert.doesNotMatch(webContentsSource, /SetMethod\("passwordsFillBestMatch"/)
-})
-
 test('password save and observability events route through per-webcontents bridge', {
   skip: skipWhenSourceMissing('../src/electron/shell/browser/password_manager/electron_password_manager_client.cc'),
 }, () => {

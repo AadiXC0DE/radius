@@ -1,10 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { ProfilesProvider } from '@renderer/features/profiles/context/profiles-context'
 import { useProfiles } from '@renderer/features/profiles/hooks/use-profiles'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
 import BrowserFrame from '@renderer/features/shell/components/browser-frame'
 import { useLayoutDebug } from '@renderer/shared/hooks/use-layout-debug'
-import { ChatPanelProvider, useChatPanelSurfaceState } from '@renderer/features/chat/context/chat-panel-context'
+import { ChatPanelProvider, useChatPanel } from '@renderer/features/chat/context/chat-panel-context'
 import { ChatConversationsProvider } from '@renderer/features/chat/context/chat-conversations-context'
 import { BrowserShellChatHostProvider } from '@renderer/features/chat/host/browser-shell-chat-host'
 import { ChatSidePanel } from '@renderer/features/chat/components/chat-side-panel'
@@ -18,14 +18,8 @@ import {
 } from '@renderer/shared/lib/favicon-cache'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import { useTabLayoutPreference } from '@renderer/features/tabs/hooks/use-tab-layout-preference'
-import { resolvePageTopBarTint } from '@renderer/features/shell/lib/page-topbar-tint'
-import {
-  getCachedPageTopBarTintColor,
-  rememberPageTopBarTintColor,
-} from '@renderer/features/shell/lib/page-topbar-tint-cache'
 import { BrowserShortcutsProvider } from '@renderer/lib/shortcuts/browser-shortcuts-provider'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
-import { recordBenchmarkSample } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import {
   DEFAULT_PROFILE_COLOR_ID,
   getProfileColorDefinition,
@@ -83,36 +77,6 @@ type SidebarOverlaySnapshotTab = {
   favicons?: string[]
   leaves?: SidebarOverlaySnapshotTab[]
   title?: string
-}
-
-const handleBenchmarkProfilerRender: React.ProfilerOnRenderCallback = (
-  id,
-  phase,
-  actualDuration,
-  baseDuration,
-  startTime,
-  commitTime,
-) => {
-  recordBenchmarkSample(`reactProfiler.${id}.${phase}`, actualDuration, {
-    baseDuration,
-    startTime,
-    commitTime,
-  })
-}
-
-function BrowserBenchmarkProfiler({
-  children,
-  id,
-}: {
-  children: React.ReactNode
-  id: string
-}) {
-  if (window.__browserShellBenchmarkProfilerEnabled !== true) return <>{children}</>
-  return (
-    <React.Profiler id={id} onRender={handleBenchmarkProfilerRender}>
-      {children}
-    </React.Profiler>
-  )
 }
 
 function loadImageForSnapshot(src: string): Promise<HTMLImageElement | null> {
@@ -347,84 +311,6 @@ function SidebarOverlayTabSearchShortcut({ onTrigger }: { onTrigger: () => void 
 }
 
 function SidebarOverlayHotZone({ enabled }: { enabled: boolean }) {
-  return enabled ? <SidebarOverlayHotZoneInner /> : null
-}
-
-const ACTIVE_PAGE_TINT_FRAME_VARS = [
-  '--window-c-tab-active-bg',
-  '--window-c-tab-active-text',
-  '--window-c-tab-active-favicon-bg',
-] as const
-
-function ActivePageTintFrameSync({ enabled }: { enabled: boolean }) {
-  const { activeTab, activeWebContents } = useTabs()
-  const [activePageState, setActivePageState] = React.useState(() => ({
-    color: typeof activeWebContents?.topEdgeColor === 'string' ? activeWebContents.topEdgeColor : null,
-    url: activeWebContents?.url || activeTab?.url || '',
-  }))
-
-  React.useEffect(() => {
-    if (!activeWebContents) {
-      setActivePageState({ color: null, url: activeTab?.url || '' })
-      return
-    }
-
-    const readCurrentState = () => ({
-      color: typeof activeWebContents.topEdgeColor === 'string' ? activeWebContents.topEdgeColor : null,
-      url: activeWebContents.url || activeTab?.url || '',
-    })
-
-    setActivePageState(readCurrentState())
-    return activeWebContents.observeState((state) => {
-      setActivePageState({
-        color: typeof state.topEdgeColor === 'string' ? state.topEdgeColor : null,
-        url: state.url || activeWebContents.url || activeTab?.url || '',
-      })
-    })
-  }, [activeTab?.url, activeWebContents])
-
-  const activePageTintUrl = activePageState.url || activeTab?.url || null
-  const sampledActivePageTintColor = activePageState.color ?? activeTab?.topEdgeColor ?? null
-  const cachedActivePageTintColor = React.useMemo(
-    () => getCachedPageTopBarTintColor(activePageTintUrl),
-    [activePageTintUrl],
-  )
-  React.useEffect(() => {
-    rememberPageTopBarTintColor(activePageTintUrl, sampledActivePageTintColor)
-  }, [activePageTintUrl, sampledActivePageTintColor])
-  const pageTint = React.useMemo(
-    () => resolvePageTopBarTint(
-      sampledActivePageTintColor ?? cachedActivePageTintColor,
-      activePageTintUrl,
-    ),
-    [activePageTintUrl, cachedActivePageTintColor, sampledActivePageTintColor],
-  )
-
-  React.useLayoutEffect(() => {
-    const frame = document.querySelector<HTMLElement>('.window-frame')
-    if (!frame) return
-
-    const clearTint = () => {
-      frame.removeAttribute('data-page-topbar-tint')
-      for (const name of ACTIVE_PAGE_TINT_FRAME_VARS) {
-        frame.style.removeProperty(name)
-      }
-    }
-
-    clearTint()
-    if (!enabled || !pageTint) return clearTint
-
-    frame.setAttribute('data-page-topbar-tint', 'true')
-    frame.style.setProperty('--window-c-tab-active-bg', pageTint.background)
-    frame.style.setProperty('--window-c-tab-active-text', pageTint.foregroundColor)
-    frame.style.setProperty('--window-c-tab-active-favicon-bg', pageTint.surfaceInput)
-    return clearTint
-  }, [enabled, pageTint])
-
-  return null
-}
-
-function SidebarOverlayHotZoneInner() {
   const { currentProfile, openProfileWindow } = useProfiles()
   const {
     tabs,
@@ -515,6 +401,7 @@ function SidebarOverlayHotZoneInner() {
   // overlay has its own opinionated width that should not follow the
   // resizable React sidebar.
   const showOrRefreshOverlay = React.useCallback(async (options?: { openTabSearch?: boolean }) => {
+    if (!enabled) return
     if (showInFlightRef.current) {
       pendingRefreshRef.current = true
       pendingTabSearchOpenRef.current ||= Boolean(options?.openTabSearch)
@@ -578,7 +465,7 @@ function SidebarOverlayHotZoneInner() {
         void showOrRefreshOverlay({ openTabSearch })
       }
     }
-  }, [activeCellId, activeTabId, currentProfile?.name, tabSlots, tabs])
+  }, [activeCellId, activeTabId, currentProfile?.name, enabled, tabSlots, tabs])
 
   useEffect(() => {
     return window.browserShell.onSidebarOverlayIntent((event) => {
@@ -864,21 +751,20 @@ function SidebarOverlayHotZoneInner() {
   // refresh-in-place path; the in-flight ref guards against overlapping
   // calls during the favicon-prefetch await.
   useEffect(() => {
-    if (!overlayVisibleRef.current) return
+    if (!enabled || !overlayVisibleRef.current) return
     void showOrRefreshOverlay()
-  }, [showOrRefreshOverlay])
+  }, [enabled, showOrRefreshOverlay])
 
   useEffect(() => {
-    const promptId = promptIdRef.current
-    return () => {
-      overlayVisibleRef.current = false
-      showInFlightRef.current = false
-      pendingRefreshRef.current = false
-      pendingTabSearchOpenRef.current = false
-      void window.browserShell.hideSidebarOverlay(promptId)
-    }
-  }, [])
+    if (enabled) return
+    overlayVisibleRef.current = false
+    showInFlightRef.current = false
+    pendingRefreshRef.current = false
+    pendingTabSearchOpenRef.current = false
+    void window.browserShell.hideSidebarOverlay(promptIdRef.current)
+  }, [enabled, tabs.length])
 
+  if (!enabled) return null
   return (
     <>
       <SidebarOverlayTabSearchShortcut
@@ -913,13 +799,10 @@ function AppShell() {
   const tabLayout = useTabLayoutPreference()
   const isSidebar = tabLayout === 'sidebar'
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
-  const chatPanel = useChatPanelSurfaceState()
+  const chatPanel = useChatPanel()
   const chatPanelOpen = chatPanel.mode !== 'closed'
   const rightPanelOpen = chatPanelOpen
   const isPwaWindow = windowContext.mode === 'pwa'
-  const handleToggleSidebar = useCallback(() => {
-    setSidebarCollapsed((prev) => !prev)
-  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -937,7 +820,7 @@ function AppShell() {
 
   useBrowserShortcut('sidebar.toggle', () => {
     if (isPwaWindow || !isSidebar) return
-    handleToggleSidebar()
+    setSidebarCollapsed((prev) => !prev)
   })
 
   useEffect(() => {
@@ -962,7 +845,6 @@ function AppShell() {
   // once in the same parent slot in both branches.
   return (
     <TabsContextProvider initialUrl={windowContext.mode === 'pwa' ? windowContext.url : undefined}>
-      <ActivePageTintFrameSync enabled={!isPwaWindow && !isSidebar} />
       <div
         className="window-frame"
         data-app-mode={windowContext.mode}
@@ -977,15 +859,11 @@ function AppShell() {
           // Sidebar layout: tabs are pinned to the left, the content
           // pane reclaims the full vertical strip on the right (its
           // own `BrowserTopBar` still drives URL / nav controls).
-          <BrowserBenchmarkProfiler id="TabsSidebar">
-            <TabsSidebar collapsed={sidebarCollapsed} />
-          </BrowserBenchmarkProfiler>
+          <TabsSidebar collapsed={sidebarCollapsed} />
         ) : (
           // Top-of-window layout: tabs ride in the macOS titlebar.
           <div className="window-titlebar">
-            <BrowserBenchmarkProfiler id="TabsBar">
-              <TabsBar />
-            </BrowserBenchmarkProfiler>
+            <TabsBar />
           </div>
         )}
         <div
@@ -1004,22 +882,16 @@ function AppShell() {
               chatPanel.close()
             }}
             leftContent={
-              <BrowserBenchmarkProfiler id="BrowserFrame">
-                <BrowserFrame
-                  showSidebarToggle={!isPwaWindow && isSidebar}
-                  sidebarCollapsed={sidebarCollapsed}
-                  onToggleSidebar={handleToggleSidebar}
-                />
-              </BrowserBenchmarkProfiler>
+              <BrowserFrame
+                showSidebarToggle={!isPwaWindow && isSidebar}
+                sidebarCollapsed={sidebarCollapsed}
+                onToggleSidebar={() => setSidebarCollapsed((prev) => !prev)}
+              />
             }
             rightContent={
               isPwaWindow
                 ? undefined
-                : (
-                  <BrowserBenchmarkProfiler id="ChatSidePanel">
-                    <ChatSidePanel />
-                  </BrowserBenchmarkProfiler>
-                )
+                : <ChatSidePanel />
             }
           />
         </div>

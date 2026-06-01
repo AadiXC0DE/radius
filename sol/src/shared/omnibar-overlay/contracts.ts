@@ -21,8 +21,6 @@ export interface OmnibarOverlaySuggestion {
   title: string
   subtitle?: string
   url: string
-  tabId?: number
-  contentsPrefix?: string
   fillIntoEdit?: string
   inlineAutocompletion?: string
   type?: string
@@ -53,14 +51,7 @@ export interface OmnibarOverlaySuggestion {
   keywordMode?: boolean
   keywordHint?: boolean
   keywordPlaceholder?: string
-  nativeLineIndex?: number
   deletable?: boolean
-}
-
-export interface OmnibarOverlayScope {
-  keyword: string
-  label: string
-  placeholder?: string
 }
 
 export interface OmnibarOverlayShowRequest {
@@ -74,7 +65,6 @@ export interface OmnibarOverlayShowRequest {
   initialValue: string
   placeholder?: string
   accentColor?: string
-  scope?: OmnibarOverlayScope | null
   suggestions?: OmnibarOverlaySuggestion[]
 }
 
@@ -85,7 +75,6 @@ export interface OmnibarOverlaySelectedSuggestion {
   url?: string
   fillIntoEdit?: string
   type?: string
-  nativeLineIndex?: number
 }
 
 export interface OmnibarOverlayShowResponse {
@@ -101,13 +90,12 @@ export interface OmnibarOverlayHideRequest {
 export interface OmnibarOverlayUpdateRequest {
   promptId: string
   suggestions: OmnibarOverlaySuggestion[]
-  scope?: OmnibarOverlayScope | null
 }
 
 export interface OmnibarOverlayInputEvent {
   promptId: string
   value: string
-  type?: 'input' | 'delete-suggestion' | 'selection'
+  type?: 'input' | 'delete-suggestion'
   keywordHintActivated?: boolean
   preventInlineAutocomplete?: boolean
   selectedSuggestion?: OmnibarOverlaySelectedSuggestion | null

@@ -29,7 +29,6 @@ export const TAB_GROUP_BOTTOM_ENTRY_CENTER_INSET_PX = -14
 
 export const SIDEBAR_DRAG_POLICY: SidebarDragPolicy = {
   bottomEntryCenterInsetPx: TAB_GROUP_BOTTOM_ENTRY_CENTER_INSET_PX,
-  bottomExitCenterOffsetPx: TAB_GROUP_BOTTOM_EXIT_BUFFER_PX,
   topEntryCenterInsetPx: TAB_GROUP_TOP_ENTRY_CENTER_INSET_PX,
   topExitCenterInsetPx: TAB_GROUP_TOP_EXIT_CENTER_INSET_PX,
   topPassThroughExitCenterInsetPx: TAB_GROUP_TOP_EXIT_CENTER_INSET_PX,

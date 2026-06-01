@@ -50,7 +50,7 @@ export async function evaluateSearchPageInWebContents(
       parsed.contextChars,
       parsed.cssScope,
       parsed.maxResults,
-    ])),
+    ], { world: 'main', readonly: false })),
     parsed.timeoutMs,
     label,
   )
@@ -79,7 +79,7 @@ export async function evaluateFindElementsInWebContents(
       parsed.attributes,
       parsed.maxResults,
       parsed.includeText,
-    ])),
+    ], { world: 'main', readonly: false })),
     parsed.timeoutMs,
     'find_elements',
   )

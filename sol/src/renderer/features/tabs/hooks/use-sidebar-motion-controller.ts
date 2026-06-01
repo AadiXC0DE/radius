@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef } from 'react'
 
 import type { SidebarLayoutSnapshot } from '../lib/sidebar-layout-model.ts'
-import { recordSidebarDragPerformanceCounter } from '../lib/sidebar-drag-performance.ts'
 import {
   planSidebarMotion,
   SIDEBAR_MOTION_DEFAULTS,
@@ -45,16 +44,6 @@ function cleanupSidebarMotionElement(element: SidebarMotionElement) {
   element.style.removeProperty('will-change')
 }
 
-export function cancelSidebarMotionAnimations(
-  activeAnimations: Map<string, SidebarActiveMotion>,
-) {
-  for (const animation of activeAnimations.values()) {
-    animation.animation.cancel()
-    cleanupSidebarMotionElement(animation.element)
-  }
-  activeAnimations.clear()
-}
-
 function cancelMotionAnimation(
   motionKey: string,
   activeAnimations: Map<string, SidebarActiveMotion>,
@@ -93,7 +82,6 @@ export function applySidebarMotionCommands(
     const fromOpacity = command.kind === 'enter' ? command.initialOpacity : 1
     const toOpacity = command.kind === 'exit' ? command.finalOpacity : 1
     element.style.setProperty('will-change', 'transform, opacity')
-    recordSidebarDragPerformanceCounter('waapiAnimationsStarted')
     const animation = element.animate(
       [
         {
@@ -186,7 +174,6 @@ export function useSidebarMotionController<TabEntry extends { slotId: string }>(
   input: {
     containerRef?: { current: HTMLElement | null }
     context?: SidebarMotionContext
-    enabled?: boolean
     layout: SidebarLayoutSnapshot<TabEntry>
     rowElementsRef: { current: Map<string, HTMLElement> }
   },
@@ -196,13 +183,6 @@ export function useSidebarMotionController<TabEntry extends { slotId: string }>(
   const activeAnimationsRef = useRef(new Map<string, SidebarActiveMotion>())
 
   useLayoutEffect(() => {
-    if (input.enabled === false) {
-      previousLayoutRef.current = input.layout
-      previousContainerTopRef.current = input.containerRef?.current?.getBoundingClientRect().top ?? null
-      cancelSidebarMotionAnimations(activeAnimationsRef.current)
-      return
-    }
-
     const previous = previousLayoutRef.current
     const nextContainerTop = input.containerRef?.current?.getBoundingClientRect().top ?? null
     const previousContainerTop = previousContainerTopRef.current
@@ -239,12 +219,16 @@ export function useSidebarMotionController<TabEntry extends { slotId: string }>(
       plan,
       previous,
     })
-  }, [input.containerRef, input.context, input.enabled, input.layout, input.rowElementsRef])
+  }, [input.containerRef, input.context, input.layout, input.rowElementsRef])
 
   useLayoutEffect(() => {
     const activeAnimations = activeAnimationsRef.current
     return () => {
-      cancelSidebarMotionAnimations(activeAnimations)
+      for (const animation of activeAnimations.values()) {
+        animation.animation.cancel()
+        cleanupSidebarMotionElement(animation.element)
+      }
+      activeAnimations.clear()
     }
   }, [])
 }
@@ -252,7 +236,6 @@ export function useSidebarMotionController<TabEntry extends { slotId: string }>(
 export function useSidebarMeasuredVerticalMotion(
   input: {
     elementRef: { current: HTMLElement | null }
-    enabled?: boolean
     motionKey: string
   },
 ) {
@@ -261,16 +244,6 @@ export function useSidebarMeasuredVerticalMotion(
 
   useLayoutEffect(() => {
     const element = input.elementRef.current
-    if (input.enabled === false) {
-      activeAnimationRef.current?.cancel()
-      activeAnimationRef.current = null
-      if (element) {
-        cleanupSidebarMotionElement(element)
-      }
-      previousTopRef.current = element?.offsetTop ?? null
-      return
-    }
-
     const nextTop = element?.offsetTop ?? null
     const command = planSidebarMeasuredVerticalMotion({
       motionKey: input.motionKey,
@@ -283,7 +256,6 @@ export function useSidebarMeasuredVerticalMotion(
     activeAnimationRef.current?.cancel()
     cleanupSidebarMotionElement(element)
     element.style.setProperty('will-change', 'transform')
-    recordSidebarDragPerformanceCounter('waapiAnimationsStarted')
     const animation = element.animate(
       [
         { transform: translate(command.from) },

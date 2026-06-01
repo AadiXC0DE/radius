@@ -34,7 +34,7 @@ const browserShellStylesPath = join(
 )
 
 test('newtab start-chat parser extracts the prompt from a chat-command URL', () => {
-  const routedUrl = 'browser-shell://chat/?startChat=1&prompt=hello%20browser%20shell'
+  const routedUrl = 'browser-shell://newtab/?startChat=1&prompt=hello%20browser%20shell'
   const legacyUrl = 'browser-shell://newtab/start-chat?prompt=hello%20browser%20shell'
   assert.equal(parseNewtabStartChatCommandUrl(routedUrl), 'hello browser shell')
   assert.equal(parseNewtabStartChatCommandUrl(legacyUrl), 'hello browser shell')
@@ -43,28 +43,26 @@ test('newtab start-chat parser extracts the prompt from a chat-command URL', () 
 test('newtab start-chat command URL builder escapes the prompt', () => {
   assert.equal(
     buildStartChatCommandUrl('hello browser shell'),
-    'browser-shell://chat/?startChat=1&prompt=hello+browser+shell',
+    'browser-shell://newtab/?startChat=1&prompt=hello+browser+shell',
   )
 })
 
 test('newtab start-chat parser ignores unrelated URLs', () => {
-  assert.equal(parseNewtabStartChatCommandUrl('browser-shell://chat/other?prompt=x'), null)
   assert.equal(parseNewtabStartChatCommandUrl('browser-shell://newtab/other?prompt=x'), null)
   assert.equal(parseNewtabStartChatCommandUrl('https://example.com'), null)
 })
 
 test('newtab start-chat hash parser extracts the prompt from same-page fallback URLs', () => {
-  const url = 'browser-shell://chat/#start-chat-123?prompt=hello%20fallback&htmlContent=%3Cp%3Ehello%20fallback%3C%2Fp%3E'
+  const url = 'browser-shell://newtab/#start-chat-123?prompt=hello%20fallback&htmlContent=%3Cp%3Ehello%20fallback%3C%2Fp%3E'
   assert.equal(parseNewtabStartChatHashCommandUrl(url), 'hello fallback')
   assert.equal(parseNewtabStartChatHtmlContentFromHashUrl(url), '<p>hello fallback</p>')
-  assert.equal(parseNewtabStartChatHashCommandUrl('browser-shell://newtab/#start-chat-123?prompt=legacy'), 'legacy')
   assert.equal(parseNewtabStartChatHashCommandUrl('browser-shell://newtab/#attach-project-123'), null)
   assert.equal(parseNewtabStartChatHashCommandUrl('https://example.com/#start-chat-123?prompt=x'), null)
 })
 
 test('newtab start-chat hash parser carries runtime settings', () => {
   const url = [
-    'browser-shell://chat/#start-chat-123?prompt=hello',
+    'browser-shell://newtab/#start-chat-123?prompt=hello',
     'provider=pi',
     'model=openai-codex%2Fgpt-5.5',
     'intelligenceLevel=xhigh',
@@ -304,22 +302,7 @@ test('newtab page messages are consumed from the bound contentview element', asy
   )
 })
 
-test('start-chat submissions replace the empty start page with the conversation URL', async () => {
-  const source = await readFile(commandHandlersPath, 'utf8')
-
-  assert.match(
-    source,
-    /handleStartChat[\s\S]*navigationMode: 'replace'/,
-    'typed Enter submit should replace the empty chat start URL',
-  )
-  assert.match(
-    source,
-    /parseNewtabStartChatHashCommandUrl\(rawUrl\)[\s\S]*navigationMode: 'replace'/,
-    'same-page hash fallback should match typed Enter submit semantics',
-  )
-})
-
-test('start-chat hash fallback is consumed with duplicate suppression', async () => {
+test('start-chat hash fallback is consumed as push navigation with duplicate suppression', async () => {
   const source = await readFile(commandHandlersPath, 'utf8')
 
   assert.match(
@@ -336,6 +319,11 @@ test('start-chat hash fallback is consumed with duplicate suppression', async ()
     source,
     /htmlContent: hashHtmlContent/,
     'hash fallback should forward TipTap HTML when it is available',
+  )
+  assert.match(
+    source,
+    /navigationMode: 'push'/,
+    'normal newtab suggestion clicks should keep push history semantics',
   )
 })
 

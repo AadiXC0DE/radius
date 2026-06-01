@@ -38,9 +38,7 @@ function resolveSizes(node: SplitNode): number[] {
  * `setSplitSizes`, so resize results survive re-renders, HMR, and
  * tear-out/recombine without a sync effect.
  */
-export const BrowserSplitBranch = React.memo(function BrowserSplitBranch({
-  node,
-}: BrowserSplitBranchProps) {
+export function BrowserSplitBranch({ node }: BrowserSplitBranchProps) {
   const containerRef = React.useRef<HTMLDivElement | null>(null)
   const sizes = resolveSizes(node)
 
@@ -71,7 +69,7 @@ export const BrowserSplitBranch = React.memo(function BrowserSplitBranch({
       ))}
     </div>
   )
-})
+}
 
 interface BranchResizeAffordanceProps {
   axis: SplitNode['axis']

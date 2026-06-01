@@ -112,7 +112,6 @@ export default defineConfig({
     root: './src/renderer',
     resolve: {
       alias,
-      extensions: ['.tsx', '.ts', '.jsx', '.js', '.mjs', '.json'],
       // Dedupe React so files resolved from the monorepo's packages/
       // (via aliases above) share the same React instance as
       // browser-shell instead of picking up the monorepo's hoisted copy.

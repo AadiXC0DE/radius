@@ -31,19 +31,11 @@ function setSnapshot(next: BrowserKeybindingsSnapshot): void {
 
 export function ensureKeybindingsSubscription(): void {
   if (subscriptionStarted || typeof window === 'undefined') return
-  const api = window.browserShell
-  if (
-    !api
-    || typeof api.getKeybindingsSnapshot !== 'function'
-    || typeof api.onKeybindingsUpdated !== 'function'
-  ) {
-    return
-  }
   subscriptionStarted = true
-  void api.getKeybindingsSnapshot()
+  void window.browserShell.getKeybindingsSnapshot()
     .then(setSnapshot)
     .catch(() => {})
-  unsubscribeMain = api.onKeybindingsUpdated(setSnapshot)
+  unsubscribeMain = window.browserShell.onKeybindingsUpdated(setSnapshot)
 }
 
 export function subscribeKeybindings(listener: () => void): () => void {

@@ -75,7 +75,6 @@ export interface OpenChatInCurrentTabOptions {
   seedHtmlContent?: string
   forceNewConversation?: boolean
   navigationMode?: BrowserTabNavigationMode
-  transitionInPlace?: boolean
   runtime?: ChatTabRuntimeRequest
 }
 
@@ -210,15 +209,10 @@ export function useChatTabRouting(runtime: ContentViewRuntime, activeTab: Browse
         )
       }
 
-      const loadedUrl = options.transitionInPlace
-        ? await runtime.replaceAddressInPlace(chatUrl, {
-            tabId: browserTabId,
-            chatId: identity.conversation.id,
-          })
-        : await runtime.loadAddress(chatUrl, {
-            tabId: browserTabId,
-            navigationMode: options.navigationMode ?? 'push',
-          })
+      const loadedUrl = await runtime.loadAddress(chatUrl, {
+        tabId: browserTabId,
+        navigationMode: options.navigationMode ?? 'push',
+      })
       if (!loadedUrl) return null
       return browserTabId
     },

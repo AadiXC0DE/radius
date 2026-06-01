@@ -33,41 +33,6 @@ function readNativeOverlaySource(): string {
   )
 }
 
-function readFindInPageHookSource(): string {
-  return readFileSync(
-    resolve(repoRoot, 'src/renderer/features/shell/hooks/use-find-in-page-session.ts'),
-    'utf8',
-  )
-}
-
-test('address bar loading fill advances from the left edge as a masked background layer', () => {
-  const source = readAddressBarSource()
-
-  assert.match(source, /className="pointer-events-none absolute inset-0 z-0"/)
-  assert.match(source, /Math\.max\(loadingBarState\.progress, normalizedLoadProgress\)/)
-  assert.match(source, /nextLoadingBarState\.progress = shouldComplete \? 1 : loadingBarState\.progress/)
-  assert.match(source, /key=\{`loading-\$\{loadingBarState\.runId\}`\}/)
-  assert.match(source, /LOADING_BAR_COMPLETE_HIDE_DELAY_MS/)
-  assert.match(source, /transformOrigin: 'left center'/)
-  assert.match(source, /animate=\{\{ scaleX: loadingBarState\.progress \}\}/)
-  assert.match(source, /LOADING_BAR_MAX_LOADING_PROGRESS/)
-  assert.match(source, /maskImage: 'linear-gradient\(90deg, #000 0%, #000 calc\(100% - 72px\), transparent 100%\)'/)
-  assert.match(source, /WebkitMaskImage:/)
-  assert.match(source, /boxShadow:\s*'inset 0 -1\.5px 0 color-mix/)
-  assert.match(source, /return \{\s*\.\.\.current,\s*visible: false,\s*completing: false,\s*\}/)
-  assert.doesNotMatch(source, /animate=\{\{ width:/)
-  assert.doesNotMatch(source, /shouldShrinkLoadingBar/)
-})
-
-test('address bar surface stays transparent until hover', () => {
-  const source = readAddressBarSource()
-
-  assert.match(source, /'--address-bar-hover-bg': 'var\(--browser-chrome-hover-bg\)'/)
-  assert.match(source, /const addressBarBackgroundClass = 'bg-transparent group-hover:bg-\[var\(--address-bar-hover-bg\)\]'/)
-  assert.doesNotMatch(source, /bg-\[var\(--theme-surface-input\)\] group-hover:bg-\[var\(--address-bar-hover-bg\)\]/)
-  assert.doesNotMatch(source, /backgroundColor:\s*['"]color-mix\(in srgb, var\(--theme-surface-input\)/)
-})
-
 test('address bar routes focus to native omnibar instead of React editing', () => {
   const source = readAddressBarSource()
 
@@ -112,9 +77,9 @@ test('address bar sends up to six WebContents omnibox suggestions to native over
 test('address bar keeps the empty native omnibar state suggestion-free', () => {
   const source = readAddressBarSource()
 
-  assert.match(source, /const opensAsEmptyInput = isBlankUrl\(url\) \|\| isNewtabUrl\(url\)/)
+  assert.match(source, /const opensAsEmptyInput = isBlankUrl\(url\) \|\| url\.startsWith\('browser-shell:\/\/newtab'\)/)
   assert.match(source, /if \(!trimmed\) \{\s*storeNativeSuggestions\(\[\]\)\s*return \[\]\s*\}/)
-  assert.match(source, /if \(!trimmedNextValue\) \{\s*storeNativeSuggestions\(\[\]\)\s*void updateNativeOmnibarOverlay\(promptId, \[\]\)\s*return\s*\}/)
+  assert.match(source, /if \(!trimmedNextValue\) \{\s*storeNativeSuggestions\(\[\]\)\s*void window\.browserShell\.updateOmnibarOverlay\(\{\s*promptId,\s*suggestions: \[\],\s*\}\)\s*return\s*\}/)
   assert.match(source, /placeholder: opensAsEmptyInput \? '' : 'Search or enter URL'/)
 })
 
@@ -123,31 +88,11 @@ test('address bar keeps a typed search fallback while native suggestions load', 
 
   assert.match(source, /lastSearchDescriptionRef/)
   assert.match(source, /typed-search/)
-  assert.match(source, /shouldReplaceWithTypedPrimer/)
-  assert.match(source, /lastNativeOverlayPayloadSignatureRef/)
-  assert.match(source, /overlayPayloadSignature/)
   assert.match(source, /fallbackSearchSuggestion/)
   assert.match(source, /suggestions\.length > 0/)
   assert.match(source, /dedupeSearchSuggestions\(suggestions\)/)
   assert.match(source, /fallbackSearchSuggestion\(\)/)
   assert.match(source, /preventInlineAutocomplete: event\.preventInlineAutocomplete === true/)
-})
-
-test('address bar can consume streaming native omnibox session batches', () => {
-  const source = readAddressBarSource()
-
-  assert.match(source, /startSession\?:/)
-  assert.match(source, /updateSessionInput\?:/)
-  assert.match(source, /onResultChanged\?:/)
-  assert.match(source, /stopSession\?:/)
-  assert.match(source, /closeSession\?:/)
-  assert.match(source, /startNativeOmniboxSession/)
-  assert.match(source, /nativeOmniboxSessionStartingPromptRef/)
-  assert.match(source, /usesStreamingOmniboxSession/)
-  assert.match(source, /address-bar\.session\.result/)
-  assert.match(source, /mapNativeSuggestionResult\(event\.result, resultInput, promptId\)/)
-  assert.match(source, /startNativeOmniboxSession\(promptId, nextValue\)/)
-  assert.match(source, /!usesStreamingOmniboxSession/)
 })
 
 test('address bar forwards rich native omnibox metadata and opens selected rows natively', () => {
@@ -173,23 +118,14 @@ test('address bar filters entity suggestions before showing native rows', () => 
   const source = readAddressBarSource()
 
   assert.match(source, /function isEntitySuggestion/)
-  assert.match(source, /const NATIVE_OMNIBOX_RESULT_BATCH_SIZE = 12/)
-  assert.match(source, /function selectVisibleNativeSuggestions/)
-  assert.match(source, /shouldPreferTailSearchSuggestions\(input\)/)
   assert.match(source, /\.filter\(\(item\) => !isEntitySuggestion\(item\)\)/)
   assert.match(source, /\.slice\(0, MAX_OMNIBAR_SUGGESTION_ROWS\)/)
-  assert.match(source, /maxResults: NATIVE_OMNIBOX_RESULT_BATCH_SIZE/)
 })
 
 test('address bar renders generic search rows with the active Sol search provider', () => {
   const source = readAddressBarSource()
 
   assert.match(source, /function isGenericSearchSuggestion/)
-  assert.match(source, /function formatTailSuggestionTitle/)
-  assert.match(source, /function isTailSearchSuggestion/)
-  assert.match(source, /item\.type === 'search-suggest-tail'/)
-  assert.match(source, /tailSuggestions\.slice/)
-  assert.match(source, /`\.\.\. \$\{contents\}`/)
   assert.match(source, /function isHttpWebsiteUrl/)
   assert.match(source, /getBuiltInSearchProviderForSearchUrl/)
   assert.match(source, /extractSearchTermsFromUrl/)
@@ -200,17 +136,6 @@ test('address bar renders generic search rows with the active Sol search provide
   assert.match(source, /!isGenericSearch && isHttpWebsiteUrl\(destinationUrl\)/)
   assert.match(source, /\$\{searchProvider\.name\} Search/)
   assert.match(source, /requestId: isGenericSearch \? undefined : result\.requestId/)
-})
-
-test('address bar resolves page suggestion favicons from native saved favicon storage', () => {
-  const source = readAddressBarSource()
-
-  assert.match(source, /ensureSavedPageFaviconDataUri/)
-  assert.match(source, /getFaviconForPageUrl\?:/)
-  assert.match(source, /const shouldUseSavedPageFavicon =/)
-  assert.match(source, /getCachedFaviconDataUri\(destinationUrl\)/)
-  assert.match(source, /ensureSavedPageFaviconDataUri\(destinationUrl, capableWebContents\)/)
-  assert.doesNotMatch(source, /\/favicon\.ico/)
 })
 
 test('address bar renders search-engine history urls as search suggestions', () => {
@@ -242,67 +167,11 @@ test('address bar supports native keyword activation and deletion events', () =>
   assert.match(source, /keywordSpaceTriggeringEnabledRef/)
   assert.match(source, /nativeKeywordModeRef/)
   assert.match(source, /keywordModePrefixForValue/)
-  assert.match(source, /KEYWORD_SCOPE_PLACEHOLDER = 'Enter a word or two'/)
-  assert.match(source, /applyKeywordScopePrimer/)
-  assert.match(source, /keyword-scope-placeholder/)
-  assert.match(source, /overlayScopeForKeywordMode/)
-  assert.match(source, /options\.preventInlineAutocomplete === true \|\| Boolean\(keywordModeEntryMethod\)/)
   assert.match(source, /event\.keywordHintActivated/)
   assert.match(source, /keywordModeEntryMethod/)
-  assert.match(source, /nativeLineIndex/)
   assert.match(source, /event\.type === 'delete-suggestion'/)
   assert.match(source, /deleteSuggestion\?: \(deletion:/)
   assert.match(source, /matchId: selectedSuggestion\.id/)
-  assert.match(source, /const nextSuggestions = remaining\.length > 0\s*\? remaining\s*: buildTypedSearchFallback/)
-  assert.match(source, /index: selectedSuggestion\.nativeLineIndex \?\? selectedSuggestion\.index/)
-})
-
-test('address bar handles tabs and page keyword scopes locally', () => {
-  const source = readAddressBarSource()
-  const contracts = readOmnibarContractsSource()
-
-  assert.match(source, /buildLocalOmnibarScopeSuggestions/)
-  assert.match(source, /parseLocalOmnibarScopeInput/)
-  assert.match(source, /localKeywordModeLabel/)
-  assert.match(source, /buildLocalScopedSuggestions\(promptId, nextValue\)/)
-  assert.match(source, /selectedSuggestion\?\.type === 'page-search'/)
-  assert.match(source, /openPageSearch\(localSubmissionScope\.query\)/)
-  assert.match(source, /localTabFallback/)
-  assert.match(source, /nativeSuggestionsRef\.current\.find\(\(suggestion\) => isOpenTabSuggestion\(suggestion\)\)/)
-  assert.match(source, /new CustomEvent\(FIND_COMMAND_EVENT/)
-  assert.match(contracts, /tabId\?: number/)
-})
-
-test('local omnibar scope helpers build native tabs and page suggestions without chromium providers', () => {
-  const source = readFileSync(
-    resolve(repoRoot, 'src/renderer/features/navigation/lib/omnibar-suggestions.ts'),
-    'utf8',
-  )
-
-  assert.match(source, /export type LocalOmnibarScopeKind = 'tabs' \| 'page'/)
-  assert.match(source, /parseLocalOmnibarScopeInput/)
-  assert.match(source, /buildLocalOmnibarScopeSuggestions/)
-  assert.match(source, /type: 'page-search'/)
-  assert.match(source, /type: 'tab-switch'/)
-  assert.match(source, /hasTabMatch: true/)
-  assert.match(source, /actionHints: \['Switch to this tab'\]/)
-  assert.match(source, /getCachedFaviconDataUri\(rawFavicon\)/)
-  assert.doesNotMatch(source, /ensureFaviconDataUri/)
-})
-
-test('find-in-page command events can open native page search with an initial query', () => {
-  const source = readFindInPageHookSource()
-  const eventSource = readFileSync(
-    resolve(repoRoot, 'src/renderer/features/shell/lib/find-in-page-result.ts'),
-    'utf8',
-  )
-
-  assert.match(eventSource, /export type FindCommandEventDetail/)
-  assert.match(eventSource, /query\?: string/)
-  assert.match(source, /CustomEvent<FindCommandEventDetail>/)
-  assert.match(source, /const requestedQuery = detail\?\.query\?\.trim\(\) \?\? ''/)
-  assert.match(source, /findSearchTextRef\.current = requestedQuery/)
-  assert.match(source, /runFindInPage\(requestedQuery, \{ forward: true, findNext: false \}\)/)
 })
 
 test('omnibar shared and bridge contracts preserve native selected-suggestion event data', () => {
@@ -312,30 +181,12 @@ test('omnibar shared and bridge contracts preserve native selected-suggestion ev
 
   assert.match(contracts, /OmnibarSuggestionSessionState/)
   assert.match(contracts, /provider\?: string/)
-  assert.match(contracts, /contentsPrefix\?: string/)
-  assert.match(contracts, /OmnibarOverlayScope/)
-  assert.match(contracts, /scope\?: OmnibarOverlayScope \| null/)
-  assert.match(contracts, /nativeLineIndex\?: number/)
   assert.match(contracts, /keywordHintActivated\?: boolean/)
   assert.match(contracts, /preventInlineAutocomplete\?: boolean/)
   assert.match(bridge, /parseNativeOmnibarOverlayInputEvent/)
-  assert.match(bridge, /nativeLineIndex !== undefined \? \{ nativeLineIndex \} : \{\}/)
   assert.match(bridge, /keywordHintActivated: parsed\.keywordHintActivated === true/)
   assert.match(bridge, /preventInlineAutocomplete: parsed\.preventInlineAutocomplete === true/)
   assert.match(nativeOverlay, /SelectedSuggestionPayload/)
-  assert.match(nativeOverlay, /updateScopeFromPayload/)
-  assert.match(nativeOverlay, /scopeLabelFromSuggestion/)
-  assert.doesNotMatch(nativeOverlay, /applyInlineAutocompletionIfAvailable/)
-  assert.match(nativeOverlay, /typedPrefix:/)
-  assert.match(nativeOverlay, /NSFontWeightSemibold/)
-  assert.match(nativeOverlay, /KeywordShortcutSymbolName/)
-  assert.match(nativeOverlay, /@"@bookmark"/)
-  assert.match(nativeOverlay, /@"clock\.arrow\.circlepath"/)
-  assert.match(nativeOverlay, /@"rectangle\.stack"/)
-  assert.match(nativeOverlay, /@"doc\.text\.magnifyingglass"/)
-  assert.match(nativeOverlay, /refreshVisibleSuggestionRows/)
-  assert.match(nativeOverlay, /scheduleResizeForSuggestionCount/)
-  assert.match(nativeOverlay, /scheduledTimerWithTimeInterval:0\.14/)
   assert.match(nativeOverlay, /SerializeDeleteSuggestionEvent/)
   assert.match(nativeOverlay, /dict\[@"keywordHintActivated"\] = @YES/)
   assert.match(nativeOverlay, /dict\[@"preventInlineAutocomplete"\] = @YES/)

@@ -15,7 +15,6 @@ export function useNewtabStartChatSubscription(
     seedHtmlContent?: string
     forceNewConversation?: boolean
     navigationMode?: NewtabNavigationMode
-    transitionInPlace?: boolean
     runtime?: NewtabRuntimeSelectionRequest
   }) => Promise<number | null>,
 ) {
@@ -34,7 +33,6 @@ export function useNewtabStartChatSubscription(
         seedHtmlContent: htmlContent,
         forceNewConversation: true,
         navigationMode,
-        transitionInPlace: true,
         runtime,
       })
     })

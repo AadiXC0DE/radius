@@ -105,11 +105,6 @@ export function buildBrowserWindowOptions(
   partition?: string,
 ): BrowserWindowConstructorOptions {
   const resolvedBrowserTabSessionWindow = resolveBrowserTabSessionWindowUrls(browserTabSessionWindow)
-  const disableWindowEffectsForResizeDebug =
-    process.env.SOL_DISABLE_WINDOW_EFFECTS_FOR_RESIZE_DEBUG === '1'
-  if (disableWindowEffectsForResizeDebug) {
-    console.error('[CV][H4] SOL_DISABLE_WINDOW_EFFECTS_FOR_RESIZE_DEBUG enabled')
-  }
   const options: BrowserTabSessionWindowOptions = {
     ...(bounds
       ? { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }
@@ -121,12 +116,8 @@ export function buildBrowserWindowOptions(
     paintWhenInitiallyHidden: true,
     minWidth: 900,
     minHeight: 640,
-    ...(disableWindowEffectsForResizeDebug
-      ? { frame: true }
-      : {
-          titleBarStyle: 'hiddenInset' as const,
-          trafficLightPosition: getTrafficLightPositionForLayout(layout),
-        }),
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: getTrafficLightPositionForLayout(layout),
     // Known limitation: the `transparent + vibrancy` combination below is
     // what gives the window its translucent macOS chrome / Liquid-Glass
     // aesthetic, but it also causes Chromium to PAUSE renderer paint
@@ -139,14 +130,10 @@ export function buildBrowserWindowOptions(
     // 'under-window'` (and possibly `transparent: true`) restores
     // smooth resize at the cost of the translucent chrome look. We've
     // intentionally kept the aesthetic; resize freeze is by design.
-    transparent: !disableWindowEffectsForResizeDebug,
-    backgroundColor: disableWindowEffectsForResizeDebug ? '#24272d' : '#00000000',
-    ...(disableWindowEffectsForResizeDebug
-      ? {}
-      : {
-          vibrancy: 'under-window' as const,
-          visualEffectState: 'followWindow' as const,
-        }),
+    transparent: true,
+    backgroundColor: '#00000000',
+    vibrancy: 'under-window',
+    visualEffectState: 'followWindow',
     webPreferences: {
       preload: preloadPath,
       ...(partition ? { partition } : {}),

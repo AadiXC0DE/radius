@@ -1,13 +1,10 @@
 import assert from 'node:assert/strict'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { tmpdir } from 'node:os'
 import test from 'node:test'
 
 const solRoot = join(import.meta.dirname, '../..')
-const resolverPath = join(solRoot, 'scripts/resolve-electron-exec-path.cjs')
 
 test('Sol dev forces electron-vite to use the Sol Electron fork alias', async () => {
   const packageJson = JSON.parse(
@@ -28,7 +25,7 @@ test('Sol dev forces electron-vite to use the Sol Electron fork alias', async ()
 
   const resolved = execFileSync(
     process.execPath,
-    [resolverPath],
+    [join(solRoot, 'scripts/resolve-electron-exec-path.cjs')],
     { cwd: solRoot, encoding: 'utf8' },
   )
 
@@ -37,30 +34,4 @@ test('Sol dev forces electron-vite to use the Sol Electron fork alias', async ()
     /@sandbox-technologies[+/]electron/,
     'Sol-local electron alias should resolve to @sandbox-technologies/electron',
   )
-})
-
-test('Sol dev can opt into a local Electron fork executable', () => {
-  const tempDir = mkdtempSync(join(tmpdir(), 'sol-electron-exec-path-'))
-  try {
-    const fakeElectron = join(tempDir, 'Electron')
-    writeFileSync(fakeElectron, '#!/bin/sh\n')
-    chmodSync(fakeElectron, 0o755)
-
-    const resolved = execFileSync(
-      process.execPath,
-      [resolverPath],
-      {
-        cwd: solRoot,
-        encoding: 'utf8',
-        env: {
-          ...process.env,
-          SOL_ELECTRON_EXEC_PATH: fakeElectron,
-        },
-      },
-    )
-
-    assert.equal(resolved, fakeElectron)
-  } finally {
-    rmSync(tempDir, { force: true, recursive: true })
-  }
 })

@@ -16,28 +16,19 @@ test('newtab start-chat forces a fresh conversation in the current tab', () => {
   const routingSource = readSolSource('src/renderer/features/tabs/hooks/use-chat-tab-routing.ts')
 
   assert.match(subscriptionSource, /forceNewConversation:\s*true/)
-  assert.match(subscriptionSource, /transitionInPlace:\s*true/)
   assert.match(routingSource, /forceNewConversation\?:\s*boolean/)
-  assert.match(routingSource, /transitionInPlace\?:\s*boolean/)
-  assert.match(routingSource, /runtime\.replaceAddressInPlace\(chatUrl/)
   assert.match(
     routingSource,
     /options\.forceNewConversation && !options\.chatId[\s\S]*\? createConversation\(request\)[\s\S]*: openConversationForSurface/,
   )
 })
 
-test('empty chat page owns the former newtab UI while conversation chats stay shell-rendered', () => {
-  const chatContractSource = readSolSource('src/shared/internal-pages/contracts/chat.ts')
+test('newtab stays on its styled internal-page bundle while chat parity remains shell-rendered', () => {
+  const newtabContractSource = readSolSource('src/shared/internal-pages/contracts/newtab.ts')
   const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
-  const registrationSource = readSolSource('src/main/lib/internal-pages/register-internal-pages.ts')
 
-  assert.match(chatContractSource, /outputDir:\s*'chat'/)
-  assert.match(chatContractSource, /'newtab:start-chat': channel/)
-  assert.match(chatPageSource, /import NewTab from '..\/newtab\/NewTab'/)
-  assert.match(chatPageSource, /browser-shell:chat-route-replaced/)
-  assert.match(chatPageSource, /const \[chatId, setChatId\]/)
-  assert.match(chatPageSource, /return <NewTab \/>/)
-  assert.doesNotMatch(registrationSource, /NEWTAB_PAGE/)
+  assert.match(newtabContractSource, /outputDir:\s*'newtab'/)
+  assert.doesNotMatch(chatPageSource, /function UnifiedInternalPage/)
   assert.doesNotMatch(chatPageSource, /ChatInput/)
 })
 
@@ -67,8 +58,6 @@ test('rich chat surface exposes core and shell adapter seams without changing th
 
 test('rich chat composer is promoted to a reusable core implementation', () => {
   const chatSurfaceSource = readSolSource('src/renderer/features/chat/components/chat-surface.tsx')
-  const startSurfaceSource = readSolSource('src/renderer/features/shell/components/start-chat-split-surface.tsx')
-  const chatLayoutSource = readSolSource('src/renderer/features/chat/components/chat-surface-layout.tsx')
 
   assert.match(chatSurfaceSource, /export interface ChatComposerCoreProps/)
   assert.match(chatSurfaceSource, /export interface ChatComposerController/)
@@ -76,9 +65,6 @@ test('rich chat composer is promoted to a reusable core implementation', () => {
   assert.match(chatSurfaceSource, /export const ChatComposerCore = React\.memo/)
   assert.match(chatSurfaceSource, /<ChatComposerCore/)
   assert.doesNotMatch(chatSurfaceSource, /<BrowserShellChatComposer/)
-  assert.match(chatLayoutSource, /export function BrowserShellChatComposerFrame/)
-  assert.match(startSurfaceSource, /<BrowserShellChatComposerFrame/)
-  assert.match(startSurfaceSource, /inputContent=\{<ChatComposerCore controller=\{controller\} \/>\}/)
 
   const composerCoreBody = chatSurfaceSource.slice(
     chatSurfaceSource.indexOf('export const ChatComposerCore'),
@@ -108,11 +94,8 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(bridgeSource, /BrowserShellStreamingSessionService\.sendMessage/)
   assert.match(bridgeSource, /browserShellChatPersistence\.load/)
   assert.match(bridgeSource, /browserShellChatPersistence\.save/)
-  assert.doesNotMatch(
-    bridgeSource,
-    /clearPendingSeedForBrowserTab\(activeTab\.tabId\)/,
-    'hidden chat internal-page bridge must not consume the shell chat seed before the visible surface sends it',
-  )
+  assert.match(bridgeSource, /pendingSeed: seed/)
+  assert.match(bridgeSource, /clearPendingSeedForBrowserTab\(activeTab\.tabId\)/)
   assert.match(bridgeSource, /type === 'send' \|\| type === 'steer'/)
   assert.match(bridgeSource, /type === 'update-runtime'/)
   assert.match(bridgeSource, /type === 'set-draft'/)
@@ -158,8 +141,7 @@ test('chat tabs keep the full shell chat surface until the internal page reaches
   const sidePanelSource = readSolSource('src/renderer/features/chat/components/chat-side-panel.tsx')
   const stylesSource = readSolSource('src/renderer/shared/styles/browser-shell.css')
 
-  assert.match(cellContentSource, /<StartChatSplitSurface/)
-  assert.match(cellContentSource, /\{webContents && !chatId && !isNewtab \? \(/)
+  assert.match(cellContentSource, /\{webContents && !chatId \? \(/)
   assert.match(cellContentSource, /ChatSplitSurface/)
   assert.match(cellContentSource, /browser-chat-split-surface-layer/)
   assert.match(sidePanelSource, /<ChatSurface presentation="fullscreen" \/>/)
@@ -171,8 +153,7 @@ test('chat cells unmount the native contentview while rendering the React chat s
   const sidePanelSource = readSolSource('src/renderer/features/chat/components/chat-side-panel.tsx')
   const stylesSource = readSolSource('src/renderer/shared/styles/browser-shell.css')
 
-  assert.match(cellContentSource, /<StartChatSplitSurface/)
-  assert.match(cellContentSource, /\{webContents && !chatId && !isNewtab \? \(/)
+  assert.match(cellContentSource, /\{webContents && !chatId \? \(/)
   assert.match(cellContentSource, /ChatSplitSurface/)
   assert.match(cellContentSource, /browser-chat-split-surface-layer/)
   assert.match(sidePanelSource, /<ChatSurface presentation="fullscreen" \/>/)

@@ -1,8 +1,6 @@
 import type { ScreenPoint } from '@shared/tabs/tab-tearout'
 
 import type { SidebarTabPreviewShape } from '@renderer/features/tabs/lib/sidebar-drag-model'
-import type { SidebarDragProjection } from '@renderer/features/tabs/lib/sidebar-drag-projection'
-import type { PreparedSidebarDragRuntime } from '@renderer/features/tabs/lib/sidebar-drag-runtime'
 import type { SidebarSourceGroupPlaceholder } from '@renderer/features/tabs/lib/sidebar-layout-model'
 import type { SidebarPendingGroupDropProjection } from '@renderer/features/tabs/lib/sidebar-pending-group-drop'
 import type { TabSlotEntry } from '@renderer/features/tabs/lib/sidebar-tab-slot-entries'
@@ -21,7 +19,6 @@ export type SidebarTabDragSession = {
    *    laterally and the panel grew to a floating preview card.
    */
   dragStage: SidebarDragStage
-  dragProjection: SidebarDragProjection | null
   handoffPending: boolean
   lastAlignmentHapticKey: string | null
   lastExitedGroupDirection: 'down' | 'up' | null
@@ -41,7 +38,6 @@ export type SidebarTabDragSession = {
     top: number
   } | null
   pinnedDropSurfaceLatched: boolean
-  preparedDragRuntime: PreparedSidebarDragRuntime | null
   pointerId: number
   previewBeginInFlight: boolean
   previewSessionId: string | null
@@ -63,7 +59,6 @@ export type SidebarTabDragSession = {
 
 export type SidebarGroupDragSession = {
   dragStage: SidebarDragStage
-  draggedTabIds: readonly number[]
   grabOffsetY: number
   groupId: string
   groupRect: DOMRect
@@ -73,40 +68,9 @@ export type SidebarGroupDragSession = {
   pointerId: number
   previewBeginInFlight: boolean
   previewSessionId: string | null
-  sourceOrderIndex: number | null
   startX: number
   startY: number
   visualOffsetY: number
-}
-
-export type SidebarTabDragGroupReentryMemory = Pick<
-  SidebarTabDragSession,
-  'lastAlignmentHapticKey' | 'lastExitedGroupDirection' | 'lastExitedGroupId'
->
-
-export type SidebarTabDragPinnedPreviewState = Pick<
-  SidebarTabDragSession,
-  'normalDropOrderIndex' | 'pinnedDropIndex' | 'sourceOrderRestoredForPinnedPreview'
->
-
-export function resetSidebarTabDragGroupReentryMemory(
-  session: SidebarTabDragGroupReentryMemory,
-  dragBoundaryLineCache?: { clear: () => void },
-) {
-  session.lastExitedGroupDirection = null
-  session.lastExitedGroupId = null
-  session.lastAlignmentHapticKey = null
-  dragBoundaryLineCache?.clear()
-}
-
-export function resetSidebarTabDragPinnedPreviewState(
-  session: SidebarTabDragPinnedPreviewState,
-) {
-  if (session.sourceOrderRestoredForPinnedPreview) {
-    session.normalDropOrderIndex = null
-  }
-  session.pinnedDropIndex = null
-  session.sourceOrderRestoredForPinnedPreview = false
 }
 
 export function createPressedSidebarTabDragSession({
@@ -139,7 +103,6 @@ export function createPressedSidebarTabDragSession({
       ? [tabId]
       : sourceSlotEntry?.leaves.map((leaf) => leaf.tabId) ?? [tabId],
     dragStage: 'pressed',
-    dragProjection: null,
     handoffPending: false,
     lastAlignmentHapticKey: null,
     lastExitedGroupDirection: null,
@@ -153,7 +116,6 @@ export function createPressedSidebarTabDragSession({
     pinnedDropIndex: null,
     pinnedGroupDropZoneRect: null,
     pinnedDropSurfaceLatched: false,
-    preparedDragRuntime: null,
     pointerId,
     previewBeginInFlight: false,
     previewSessionId: null,
@@ -173,7 +135,6 @@ export function createPressedSidebarTabDragSession({
 }
 
 export function createPressedSidebarGroupDragSession({
-  draggedTabIds,
   grabOffsetY,
   groupId,
   groupRect,
@@ -181,9 +142,7 @@ export function createPressedSidebarGroupDragSession({
   pointerId,
   startX,
   startY,
-  sourceOrderIndex = null,
 }: {
-  draggedTabIds: readonly number[]
   grabOffsetY: number
   groupId: string
   groupRect: DOMRect
@@ -191,11 +150,9 @@ export function createPressedSidebarGroupDragSession({
   pointerId: number
   startX: number
   startY: number
-  sourceOrderIndex?: number | null
 }): SidebarGroupDragSession {
   return {
     dragStage: 'pressed',
-    draggedTabIds,
     grabOffsetY,
     groupId,
     groupRect,
@@ -205,7 +162,6 @@ export function createPressedSidebarGroupDragSession({
     pointerId,
     previewBeginInFlight: false,
     previewSessionId: null,
-    sourceOrderIndex,
     startX,
     startY,
     visualOffsetY: 0,

@@ -80,7 +80,7 @@ export const BROWSER_HARNESS_TOOL_DEFINITIONS: ToolDefinition[] = [
     name: 'browser_run',
     label: 'Browser run',
     description:
-      'Run JavaScript in a persistent Sol browser workbench for the active tab. Globals include agent, browser, tab, page, helpers, context, sleep, fetch, AbortController, and cdp. agent.browsers exposes the Sol browser facade; tab.solwright exposes Playwright-shaped locators plus observe, snapshot, controls, selectOption, dragAndDrop, and expectPopup; tab.inspect/tab.inspectRoutes provide safe inventories; tab.playwright exposes compatibility locators and waits; tab.autofill/tab.passwords expose browser-owned autofill handoff; tab.cua/tab.dom_cua/tab.clipboard expose visible interaction fallbacks.',
+      'Run JavaScript in a persistent Sol browser workbench for the active tab. Globals include agent, browser, tab, page, helpers, context, sleep, fetch, AbortController, and cdp. agent.browsers exposes the Sol browser facade; tab.solwright exposes Playwright-shaped locators plus observe, snapshot, controls, selectOption, dragAndDrop, and expectPopup; tab.inspect/tab.inspectRoutes provide safe inventories; tab.playwright exposes compatibility locators and waits; tab.cua/tab.dom_cua/tab.clipboard expose visible interaction fallbacks.',
     promptSnippet:
       'browser_run: execute a persistent JavaScript cell with browser, tab, tab.solwright, tab.inspectRoutes, tab.playwright, page, helpers, context, sleep, fetch, and cdp. Use tab.solwright.getByRole/getByText/locator for interactions and globalThis.* for reusable state across calls.',
     promptGuidelines: [
@@ -101,7 +101,6 @@ export const BROWSER_HARNESS_TOOL_DEFINITIONS: ToolDefinition[] = [
       'For inspect-many-pages tasks, aim for one browser_navigate plus one compact browser_run loop, with extra cells only for genuinely new interactions or recovery.',
       'Use globalThis.* for cached selectors, page summaries, helper functions, or workflow state that should survive the next browser_run call.',
       'After native actions or browser_run cells, inspect targetDelta/delta/observation before adding screenshot/wait churn.',
-      'For browser-owned password/autofill suggestions, use tab.autofill.state/trigger/accept/dismiss or tab.passwords.fillBestMatch; do not select native popup rows with keyboard choreography or coordinates.',
       'Use tab.screenshot(), tab.dom_cua, or tab.cua.click/drag only when visible UI fidelity or native input matters.',
       'Do not return hidden input values, password values, cookies, auth codes, or tokens from page.evaluate; use page.safeDomSummary() or return labels/types/names only.',
     ],

@@ -80,24 +80,6 @@ test('newtab first paint keeps the bundled agent identity internal', async () =>
   assert.match(bridgeSource, /DEFAULT_AGENT_FALLBACK: DefaultChatAgent = 'Pi'/)
 })
 
-test('newtab hero uses the profile-tinted Sol logo instead of prompt copy', async () => {
-  const [newtabSource, cssSource] = await Promise.all([
-    readFile(newtabPath, 'utf8'),
-    readFile(cssPath, 'utf8'),
-  ])
-
-  assert.match(newtabSource, /favicon\.svg/)
-  assert.doesNotMatch(newtabSource, /favicon\.svg\?inline/)
-  assert.match(newtabSource, /aria-label="Sol"/)
-  assert.doesNotMatch(newtabSource, /useNewtabLogoReplayKey/)
-  assert.doesNotMatch(newtabSource, /key=\{logoReplayKey\}/)
-  assert.doesNotMatch(newtabSource, /What should we work on\?/)
-  assertAnyCssBlockMatches(cssSource, '.newtab-title-logo', /background:\s*var\(--newtab-accent\);/)
-  assertAnyCssBlockMatches(cssSource, '.newtab-title--logo', /animation:\s*newtabLogoRise/)
-  assert.match(cssSource, /@keyframes\s+newtabLogoRise/)
-  assert.match(cssSource, /prefers-reduced-motion:\s*reduce/)
-})
-
 test('newtab dropdown popups use one compact typography scale', async () => {
   const cssSource = await readFile(cssPath, 'utf8')
   const primaryTextSelectors = [

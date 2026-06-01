@@ -98,14 +98,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
       const runtime = extractRuntimeFromPayload(payload)
       const mentionContexts = extractMentionContextsFromPayload(payload)
       const htmlContent = extractHtmlContentFromPayload(payload)
-      onStartChat({
-        prompt,
-        browserTabId: activeWebContents.id,
-        navigationMode: 'replace',
-        runtime,
-        mentionContexts,
-        htmlContent,
-      })
+      onStartChat({ prompt, browserTabId: activeWebContents.id, runtime, mentionContexts, htmlContent })
     }
   }
 
@@ -239,7 +232,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
         onStartChat({
           prompt: hashPrompt,
           browserTabId: activeWebContents.id,
-          navigationMode: 'replace',
+          navigationMode: 'push',
           runtime: hashRuntime,
           htmlContent: hashHtmlContent,
         })

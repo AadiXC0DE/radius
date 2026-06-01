@@ -1,14 +1,8 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useRef } from 'react'
 
 import {
-  prepareSidebarPinnedTargetTable,
-  resolvePreparedSidebarPinnedTarget,
-  resolveSidebarPinnedSectionAnchorMarginPx,
   resolveSidebarPinnedBoundaryClientRect,
   resolveSidebarPinnedDropZoneClientRect,
-  type PreparedSidebarPinnedTargetTable,
-  type SidebarPinnedDropZoneRect,
-  type SidebarPinnedPreviewMetrics,
 } from '@renderer/features/tabs/lib/sidebar-pinned-section-layout'
 import { getScreenRect } from '@renderer/features/tabs/lib/sidebar-screen-geometry'
 
@@ -53,11 +47,6 @@ export interface SidebarPinnedSectionLayout {
     pointer: { clientX: number; clientY: number },
     options?: { sourcePinned?: boolean; zoneRect?: DOMRect | null },
   ) => { index: number; rect: ReturnType<typeof getScreenRect> } | null
-  /** Prepared tile-target table for transform-only pinned previews. */
-  readPinnedPreviewTargetTable: (
-    sourcePinned: boolean,
-    zoneRect?: DOMRect | null,
-  ) => PreparedSidebarPinnedTargetTable | null
   /** Insert-index + screen rect for a tile drop at the pointer position. */
   readPinnedPreviewTargetScreenRect: (
     pointer: { clientX: number; clientY: number },
@@ -68,17 +57,6 @@ export interface SidebarPinnedSectionLayout {
     pointer: { clientX: number; clientY: number },
     options?: { sourcePinned?: boolean; zoneRect?: DOMRect | null },
   ) => number | null
-}
-
-type SidebarPinnedDropGeometryClientRects = {
-  boundaryRect: DOMRect | null
-  dropZoneRect: DOMRect | null
-  groupDropZoneRect: DOMRect | null
-}
-
-type PreparedSidebarPinnedTargetTables = {
-  sourcePinned: PreparedSidebarPinnedTargetTable | null
-  sourceUnpinned: PreparedSidebarPinnedTargetTable | null
 }
 
 /**
@@ -99,23 +77,6 @@ export function useSidebarPinnedSectionLayout({
 }: UseSidebarPinnedSectionLayoutArgs): SidebarPinnedSectionLayout {
   const pinnedSectionRef = useRef<HTMLDivElement | null>(null)
   const pinnedGroupsSectionRef = useRef<HTMLUListElement | null>(null)
-  const cachedPinnedDropGeometryRef = useRef<{
-    geometry: SidebarPinnedDropGeometryClientRects | null
-    signature: string
-  }>({
-    geometry: null,
-    signature: '',
-  })
-  const pinnedPreviewMetricsRef = useRef<SidebarPinnedPreviewMetrics>({
-    paddingLeft: 8,
-    paddingRight: 8,
-    paddingTop: 8,
-  })
-  const preparedPinnedTargetTablesRef = useRef<PreparedSidebarPinnedTargetTables>({
-    sourcePinned: null,
-    sourceUnpinned: null,
-  })
-  const geometrySignature = `${pinnedTabSlotEntriesLength}:${pinnedGroupRowsLength}:${shouldCollapseSinglePinnedDragOut ? '1' : '0'}`
 
   const setPinnedSectionElement = useCallback((element: HTMLDivElement | null) => {
     pinnedSectionRef.current = element
@@ -130,7 +91,11 @@ export function useSidebarPinnedSectionLayout({
     sectionRect: pinnedSectionRef.current?.getBoundingClientRect() ?? null,
   }), [stripRef])
 
-  const refreshPinnedDropGeometryClientRects = useCallback((): SidebarPinnedDropGeometryClientRects => {
+  const readPinnedDropGeometryClientRects = useCallback((): {
+    boundaryRect: DOMRect | null
+    dropZoneRect: DOMRect | null
+    groupDropZoneRect: DOMRect | null
+  } => {
     const {
       listRect,
       pinnedGroupsRect,
@@ -149,44 +114,7 @@ export function useSidebarPinnedSectionLayout({
       sectionRect,
     })
 
-    const section = pinnedSectionRef.current
-    if (section) {
-      const sectionStyles = window.getComputedStyle(section)
-      pinnedPreviewMetricsRef.current = {
-        paddingLeft: Number.parseFloat(sectionStyles.paddingLeft) || 0,
-        paddingRight: Number.parseFloat(sectionStyles.paddingRight) || 0,
-        paddingTop: Number.parseFloat(sectionStyles.paddingTop) || 0,
-      }
-    }
-
-    const sourcePinnedTargetTable = prepareSidebarPinnedTargetTable({
-      metrics: pinnedPreviewMetricsRef.current,
-      pinnedTabSlotEntriesLength,
-      sourcePinned: true,
-      zoneRect: zoneRect
-        ? {
-            bottom: zoneRect.bottom,
-            left: zoneRect.left,
-            right: zoneRect.right,
-            top: zoneRect.top,
-          }
-        : null,
-    })
-    if (
-      section &&
-      pinnedTabSlotEntriesLength > 0 &&
-      !shouldCollapseSinglePinnedDragOut &&
-      sourcePinnedTargetTable
-    ) {
-      section.style.setProperty(
-        '--tabs-sidebar-pinned-anchor-margin',
-        `${resolveSidebarPinnedSectionAnchorMarginPx(sourcePinnedTargetTable.rowCount)}px`,
-      )
-    } else {
-      section?.style.removeProperty('--tabs-sidebar-pinned-anchor-margin')
-    }
-
-    const geometry = {
+    return {
       boundaryRect: boundary
         ? new DOMRect(
             boundary.left,
@@ -205,96 +133,61 @@ export function useSidebarPinnedSectionLayout({
         : null,
       groupDropZoneRect: pinnedGroupRowsLength === 0 ? null : pinnedGroupsRect,
     }
-    preparedPinnedTargetTablesRef.current = {
-      sourcePinned: sourcePinnedTargetTable,
-      sourceUnpinned: prepareSidebarPinnedTargetTable({
-        metrics: pinnedPreviewMetricsRef.current,
-        pinnedTabSlotEntriesLength,
-        sourcePinned: false,
-        zoneRect: geometry.dropZoneRect,
-      }),
-    }
-    cachedPinnedDropGeometryRef.current = {
-      geometry,
-      signature: geometrySignature,
-    }
-    return geometry
   }, [
-    geometrySignature,
     pinnedGroupRowsLength,
     pinnedTabSlotEntriesLength,
     readPinnedBaseClientRects,
     shouldCollapseSinglePinnedDragOut,
   ])
 
-  const readPinnedDropGeometryClientRects = useCallback((): SidebarPinnedDropGeometryClientRects => {
-    const cached = cachedPinnedDropGeometryRef.current
-    if (cached.geometry && cached.signature === geometrySignature) {
-      return cached.geometry
-    }
-    return refreshPinnedDropGeometryClientRects()
-  }, [geometrySignature, refreshPinnedDropGeometryClientRects])
-
   const readPinnedDropZoneClientRect = useCallback((): DOMRect | null => {
-    return readPinnedDropGeometryClientRects().dropZoneRect
-  }, [readPinnedDropGeometryClientRects])
+    const {
+      listRect,
+      pinnedGroupsRect,
+      sectionRect,
+    } = readPinnedBaseClientRects()
+    const zoneRect = resolveSidebarPinnedDropZoneClientRect({
+      listRect,
+      pinnedGroupsRect,
+      pinnedTabSlotEntriesLength,
+      sectionRect,
+      shouldCollapseSinglePinnedDragOut,
+    })
+    if (!zoneRect) return null
+
+    return new DOMRect(
+      zoneRect.left,
+      zoneRect.top,
+      Math.max(1, zoneRect.right - zoneRect.left),
+      Math.max(1, zoneRect.bottom - zoneRect.top),
+    )
+  }, [pinnedTabSlotEntriesLength, readPinnedBaseClientRects, shouldCollapseSinglePinnedDragOut])
 
   const readPinnedBoundaryClientRect = useCallback((): DOMRect | null => {
-    return readPinnedDropGeometryClientRects().boundaryRect
-  }, [readPinnedDropGeometryClientRects])
+    const {
+      listRect,
+      pinnedGroupsRect,
+      sectionRect,
+    } = readPinnedBaseClientRects()
+    const boundary = resolveSidebarPinnedBoundaryClientRect({
+      listRect,
+      pinnedGroupsRect,
+      sectionRect,
+    })
+    if (!boundary) return null
+
+    return new DOMRect(
+      boundary.left,
+      boundary.y,
+      Math.max(1, boundary.right - boundary.left),
+      1,
+    )
+  }, [readPinnedBaseClientRects])
 
   const readPinnedGroupDropZoneClientRect = useCallback((): DOMRect | null => {
-    return readPinnedDropGeometryClientRects().groupDropZoneRect
-  }, [readPinnedDropGeometryClientRects])
-
-  useEffect(() => {
-    refreshPinnedDropGeometryClientRects()
-
-    const strip = stripRef.current
-    const pinnedSection = pinnedSectionRef.current
-    const pinnedGroupsSection = pinnedGroupsSectionRef.current
-    const ro = new ResizeObserver(refreshPinnedDropGeometryClientRects)
-    if (strip) ro.observe(strip)
-    if (pinnedSection) ro.observe(pinnedSection)
-    if (pinnedGroupsSection) ro.observe(pinnedGroupsSection)
-    const scrollParent = strip?.parentElement ?? null
-    scrollParent?.addEventListener('scroll', refreshPinnedDropGeometryClientRects, { passive: true })
-    window.addEventListener('resize', refreshPinnedDropGeometryClientRects)
-
-    return () => {
-      ro.disconnect()
-      scrollParent?.removeEventListener('scroll', refreshPinnedDropGeometryClientRects)
-      window.removeEventListener('resize', refreshPinnedDropGeometryClientRects)
-    }
-  }, [refreshPinnedDropGeometryClientRects, stripRef])
-
-  const readPreparedPinnedTargetTable = useCallback(
-    (
-      sourcePinned: boolean,
-      zoneRect: SidebarPinnedDropZoneRect | null,
-    ): PreparedSidebarPinnedTargetTable | null => {
-      if (!zoneRect) return null
-      const preparedTable = sourcePinned
-        ? preparedPinnedTargetTablesRef.current.sourcePinned
-        : preparedPinnedTargetTablesRef.current.sourceUnpinned
-      if (
-        preparedTable &&
-        preparedTable.zoneRect.left === zoneRect.left &&
-        preparedTable.zoneRect.right === zoneRect.right &&
-        preparedTable.zoneRect.top === zoneRect.top &&
-        preparedTable.zoneRect.bottom === zoneRect.bottom
-      ) {
-        return preparedTable
-      }
-      return prepareSidebarPinnedTargetTable({
-        metrics: pinnedPreviewMetricsRef.current,
-        pinnedTabSlotEntriesLength,
-        sourcePinned,
-        zoneRect,
-      })
-    },
-    [pinnedTabSlotEntriesLength],
-  )
+    if (pinnedGroupRowsLength === 0) return null
+    return pinnedGroupsSectionRef.current?.getBoundingClientRect() ?? null
+  }, [pinnedGroupRowsLength])
 
   const readPinnedPreviewLayout = useCallback(
     (
@@ -302,34 +195,50 @@ export function useSidebarPinnedSectionLayout({
       options: { sourcePinned?: boolean; zoneRect?: DOMRect | null } = {},
     ) => {
       const zoneRect = options.zoneRect ?? readPinnedDropZoneClientRect()
-      const target = resolvePreparedSidebarPinnedTarget(
-        readPreparedPinnedTargetTable(Boolean(options.sourcePinned), zoneRect),
-        pointer,
+      if (!zoneRect) return null
+
+      const section = pinnedSectionRef.current
+      const sectionStyles = section ? window.getComputedStyle(section) : null
+      const paddingLeft = sectionStyles ? Number.parseFloat(sectionStyles.paddingLeft) || 0 : 8
+      const paddingRight = sectionStyles ? Number.parseFloat(sectionStyles.paddingRight) || 0 : 8
+      const paddingTop = sectionStyles ? Number.parseFloat(sectionStyles.paddingTop) || 8 : 8
+      const innerLeft = zoneRect.left + paddingLeft
+      const innerTop = zoneRect.top + paddingTop
+      const innerWidth = Math.max(50, zoneRect.width - paddingLeft - paddingRight)
+      const gap = 6
+      const minTileWidth = 50
+      const tileHeight = 40
+      const nextPinnedCount = Math.max(
+        1,
+        pinnedTabSlotEntriesLength + (options.sourcePinned ? 0 : 1),
       )
-      if (!target) return null
+      const maxColumns = Math.max(1, Math.floor((innerWidth + gap) / (minTileWidth + gap)))
+      const columns = Math.max(1, Math.min(nextPinnedCount, maxColumns))
+      const tileWidth = Math.max(
+        minTileWidth,
+        Math.round((innerWidth - gap * (columns - 1)) / columns),
+      )
+      const rowCount = Math.max(1, Math.ceil(nextPinnedCount / columns))
+      const column = Math.max(
+        0,
+        Math.min(columns - 1, Math.floor((pointer.clientX - innerLeft) / (tileWidth + gap))),
+      )
+      const row = Math.max(
+        0,
+        Math.min(rowCount - 1, Math.floor((pointer.clientY - innerTop) / (tileHeight + gap))),
+      )
+      const index = Math.max(0, Math.min(nextPinnedCount - 1, row * columns + column))
+      const targetColumn = index % columns
+      const targetRow = Math.floor(index / columns)
+      const left = innerLeft + targetColumn * (tileWidth + gap)
+      const top = innerTop + targetRow * (tileHeight + gap)
 
       return {
-        index: target.index,
-        rect: getScreenRect(new DOMRect(
-          target.rect.left,
-          target.rect.top,
-          target.rect.width,
-          target.rect.height,
-        )),
+        index,
+        rect: getScreenRect(new DOMRect(left, top, tileWidth, tileHeight)),
       }
     },
-    [readPinnedDropZoneClientRect, readPreparedPinnedTargetTable],
-  )
-
-  const readPinnedPreviewTargetTable = useCallback(
-    (
-      sourcePinned: boolean,
-      zoneRect: DOMRect | null = null,
-    ) => {
-      const resolvedZoneRect = zoneRect ?? readPinnedDropZoneClientRect()
-      return readPreparedPinnedTargetTable(sourcePinned, resolvedZoneRect)
-    },
-    [readPinnedDropZoneClientRect, readPreparedPinnedTargetTable],
+    [pinnedTabSlotEntriesLength, readPinnedDropZoneClientRect],
   )
 
   const readPinnedPreviewTargetScreenRect = useCallback(
@@ -356,7 +265,6 @@ export function useSidebarPinnedSectionLayout({
     readPinnedDropZoneClientRect,
     readPinnedGroupDropZoneClientRect,
     readPinnedPreviewLayout,
-    readPinnedPreviewTargetTable,
     readPinnedPreviewTargetScreenRect,
     readPinnedDropInsertionIndex,
   }

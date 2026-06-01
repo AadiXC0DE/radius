@@ -30,7 +30,7 @@ import * as React from 'react'
 import type {
   NewtabGlobalSnapshot,
   NewtabTabSnapshot,
-} from '@shared/internal-pages/contracts/chat'
+} from '@shared/internal-pages/contracts/newtab'
 import type { DefaultChatAgent } from '@shared/settings/contracts'
 import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
 import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projects-store'

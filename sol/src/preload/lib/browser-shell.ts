@@ -444,13 +444,6 @@ import {
   type BrowserShellOpenPrivateWindowResponse,
 } from '@shared/private-browsing/contracts'
 import {
-  CONTENT_BLOCKING_GET_SITE_STATE_CHANNEL,
-  CONTENT_BLOCKING_SET_SITE_ENABLED_CHANNEL,
-  type BrowserShellContentBlockingSetSiteEnabledRequest,
-  type BrowserShellContentBlockingSiteRequest,
-  type BrowserShellContentBlockingSiteState,
-} from '@shared/content-blocking/contracts'
-import {
   NATIVE_BROWSER_RECENTLY_CLOSED_GET_CHANNEL,
   NATIVE_BROWSER_SAVED_GROUPS_GET_CHANNEL,
   NATIVE_BROWSER_SAVED_GROUPS_OPEN_CHANNEL,
@@ -862,20 +855,6 @@ export const browserShell = {
     return ipcRenderer.invoke(
       PRIVATE_BROWSING_CLOSE_WINDOWS_CHANNEL,
     ) as Promise<BrowserShellClosePrivateWindowsResponse>
-  },
-  contentBlocking: {
-    getSiteState: (request: BrowserShellContentBlockingSiteRequest) => {
-      return ipcRenderer.invoke(
-        CONTENT_BLOCKING_GET_SITE_STATE_CHANNEL,
-        request,
-      ) as Promise<BrowserShellContentBlockingSiteState>
-    },
-    setSiteEnabled: (request: BrowserShellContentBlockingSetSiteEnabledRequest) => {
-      return ipcRenderer.invoke(
-        CONTENT_BLOCKING_SET_SITE_ENABLED_CHANNEL,
-        request,
-      ) as Promise<BrowserShellContentBlockingSiteState>
-    },
   },
   getPwaWindowContext: () => {
     return ipcRenderer.invoke(PWA_GET_WINDOW_CONTEXT_CHANNEL) as Promise<PwaWindowContext>

@@ -52,6 +52,7 @@ type UseSidebarRowActionsOptions = {
   setTabMuted: (tabId: number, muted: boolean) => boolean
   setTabPinned: (tabId: number, pinned: boolean) => void
   setHoveredGroupId: Dispatch<SetStateAction<string | null>>
+  setHoveredTabId: Dispatch<SetStateAction<number | null>>
   stopTabMediaCapture: (options?: { tabId?: number | null }) => boolean
   tabById: ReadonlyMap<number, BrowserTab>
   tabHoverCard: SidebarTabHoverCard
@@ -83,6 +84,7 @@ export function useSidebarRowActions({
   setTabMuted,
   setTabPinned,
   setHoveredGroupId,
+  setHoveredTabId,
   stopTabMediaCapture,
   tabById,
   tabHoverCard,
@@ -301,6 +303,7 @@ export function useSidebarRowActions({
       } = {},
     ) => {
       if (dragSessionRef.current) return
+      setHoveredTabId(tab.tabId)
       const actionPayload = tabHoverCardActions.getActionPayload(tab)
       const isStackedPreview = (options.items?.length ?? 0) > 1
       tabHoverCard.requestShow(element, {
@@ -321,14 +324,15 @@ export function useSidebarRowActions({
         placement: 'right',
       })
     },
-    [dragSessionRef, tabHoverCard, tabHoverCardActions],
+    [dragSessionRef, setHoveredTabId, tabHoverCard, tabHoverCardActions],
   )
 
   const handleTabMouseLeave = useCallback(
-    () => {
+    (tabId: number) => {
+      setHoveredTabId((id) => (id === tabId ? null : id))
       tabHoverCard.scheduleHide()
     },
-    [tabHoverCard],
+    [setHoveredTabId, tabHoverCard],
   )
 
   const handleFocusSplitCell = useCallback(

@@ -3,7 +3,7 @@ import * as React from 'react'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
 import {
   FIND_COMMAND_EVENT,
-  type FindCommandEventDetail,
+  type FindCommand,
   firstFiniteNumber,
   getFoundInPageResult,
   getViewportRect,
@@ -167,17 +167,9 @@ export function useFindInPageSession({
   // listener for the whole window since there's only one session.
   React.useEffect(() => {
     const handleFindCommand = (event: Event) => {
-      const detail = (event as CustomEvent<FindCommandEventDetail>).detail
-      const command = detail?.command
-      const requestedQuery = detail?.query?.trim() ?? ''
+      const command = (event as CustomEvent<{ command?: FindCommand }>).detail?.command
       if (command === 'open') {
-        if (requestedQuery) {
-          findSearchTextRef.current = requestedQuery
-        }
         showNativeFindPanel()
-        if (requestedQuery) {
-          runFindInPage(requestedQuery, { forward: true, findNext: false })
-        }
         return
       }
       showNativeFindPanel()

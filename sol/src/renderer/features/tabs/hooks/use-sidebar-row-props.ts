@@ -16,6 +16,7 @@ type UseSidebarRowPropsOptions = {
   draggingTabId: number | null
   editingTabGroupId: string | null
   hoveredGroupId: string | null
+  hoveredTabId: number | null
   pendingGroupDrop: SidebarPendingGroupDropProjection | null
   phantomGhostRef: TabsSidebarRowRefs['phantomGhostRef']
   phantomSlotRef: TabsSidebarRowRefs['phantomSlotRef']
@@ -41,6 +42,7 @@ export function useSidebarRowProps({
   draggingTabId,
   editingTabGroupId,
   hoveredGroupId,
+  hoveredTabId,
   pendingGroupDrop,
   phantomGhostRef,
   phantomSlotRef,
@@ -67,6 +69,7 @@ export function useSidebarRowProps({
     draggingTabId,
     editingTabGroupId,
     hoveredGroupId,
+    hoveredTabId,
     isTabDragInProgress,
     pendingGroupDrop,
     popoverPreviewTabId,
@@ -81,6 +84,7 @@ export function useSidebarRowProps({
     draggingTabId,
     editingTabGroupId,
     hoveredGroupId,
+    hoveredTabId,
     isTabDragInProgress,
     pendingGroupDrop,
     popoverPreviewTabId,

@@ -1,4 +1,4 @@
-import type { CSSProperties, Ref } from 'react'
+import type { CSSProperties } from 'react'
 
 import {
   SidebarCloseIcon,
@@ -30,7 +30,6 @@ export type SidebarRendererDragGhost = {
 
 type TabsSidebarDragGhostProps = {
   activeCellId: string | null
-  dragGhostElementRef?: Ref<HTMLDivElement>
   activeTabId: number | null
   dragGhost: SidebarRendererDragGhost | null
   tabById: ReadonlyMap<number, BrowserTab>
@@ -39,7 +38,6 @@ type TabsSidebarDragGhostProps = {
 export function TabsSidebarDragGhost({
   activeCellId,
   activeTabId,
-  dragGhostElementRef,
   dragGhost,
   tabById,
 }: TabsSidebarDragGhostProps) {
@@ -56,7 +54,6 @@ export function TabsSidebarDragGhost({
 
   return (
     <div
-      ref={dragGhostElementRef}
       className="tabs-sidebar__drag-ghost"
       data-shape={dragGhost.shape}
       aria-hidden="true"

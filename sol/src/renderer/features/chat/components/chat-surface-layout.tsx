@@ -65,68 +65,6 @@ interface ChatSurfaceLayoutProps {
   style?: React.CSSProperties
 }
 
-export interface BrowserShellChatComposerFrameProps {
-  inputContent: React.ReactNode
-  errorBanner?: React.ReactNode
-  authFallbackBanner?: React.ReactNode
-  permissionBanner?: React.ReactNode
-  inputShellRef?: React.Ref<HTMLDivElement>
-  dragHandlers?: ChatSurfaceDragHandlers
-  fileInput?: React.ReactNode
-  isDragOver?: boolean
-  constrainWidth?: boolean
-}
-
-function assignRef<T>(ref: React.Ref<T> | undefined, value: T | null): void {
-  if (!ref) return
-  if (typeof ref === 'function') {
-    ref(value)
-    return
-  }
-  ref.current = value
-}
-
-export function BrowserShellChatComposerFrame({
-  inputContent,
-  errorBanner,
-  authFallbackBanner,
-  permissionBanner,
-  inputShellRef,
-  dragHandlers,
-  fileInput,
-  isDragOver = false,
-  constrainWidth = true,
-}: BrowserShellChatComposerFrameProps) {
-  const dropZoneRef = React.useRef<HTMLDivElement | null>(null)
-  const setDropZoneRef = React.useCallback((node: HTMLDivElement | null) => {
-    dropZoneRef.current = node
-    assignRef(inputShellRef, node)
-  }, [inputShellRef])
-
-  return (
-    <div
-      className={constrainWidth ? 'pointer-events-auto relative mx-auto w-full max-w-3xl' : 'relative w-full'}
-    >
-      {permissionBanner ? (
-        <div className="px-2">
-          {permissionBanner}
-        </div>
-      ) : null}
-      {authFallbackBanner}
-      {errorBanner}
-      <div
-        ref={setDropZoneRef}
-        data-chat-input-drop-zone=""
-        className={`rounded-2xl transition-colors ${isDragOver ? 'ring-2 ring-inset ring-blue-400' : ''}`}
-        {...dragHandlers}
-      >
-        {fileInput}
-        {inputContent}
-      </div>
-    </div>
-  )
-}
-
 export function ChatSurfaceLayout({
   messagesContent,
   inputContent,
@@ -244,6 +182,9 @@ export function ChatSurfaceLayout({
   const inputFrameClassName = isFullscreen
     ? `pointer-events-none absolute inset-x-0 bottom-0 z-20 px-4 pb-1 ${compactInputGap ? 'pt-1' : 'pt-4'}`
     : 'relative w-full shrink-0'
+  const inputColumnClassName = isFullscreen
+    ? 'pointer-events-auto relative mx-auto w-full max-w-3xl'
+    : 'relative w-full'
   const surface = (
     <div
       ref={surfaceRef}
@@ -269,17 +210,24 @@ export function ChatSurfaceLayout({
               className={`pointer-events-none absolute bottom-0 left-1/2 w-[calc(100%-2rem)] max-w-3xl -translate-x-1/2 bg-[#fffefe] dark:bg-[#0f0f14] ${compactInputGap ? 'top-[12px]' : 'top-[24px]'}`}
             />
           ) : null}
-          <BrowserShellChatComposerFrame
-            permissionBanner={permissionBanner}
-            authFallbackBanner={authFallbackBanner}
-            errorBanner={errorBanner}
-            inputShellRef={inputShellRef}
-            isDragOver={isDragOver}
-            dragHandlers={dragHandlers}
-            fileInput={fileInput}
-            inputContent={inputContent}
-            constrainWidth={isFullscreen}
-          />
+          <div className={inputColumnClassName}>
+            {permissionBanner ? (
+              <div className="px-2">
+                {permissionBanner}
+              </div>
+            ) : null}
+            {authFallbackBanner}
+            {errorBanner}
+            <div
+              ref={inputShellRef}
+              data-chat-input-drop-zone=""
+              className={`rounded-2xl transition-colors ${isDragOver ? 'ring-2 ring-inset ring-blue-400' : ''}`}
+              {...dragHandlers}
+            >
+              {fileInput}
+              {inputContent}
+            </div>
+          </div>
         </div>
 
       </div>

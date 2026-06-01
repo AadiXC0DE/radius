@@ -29,7 +29,6 @@ import {
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-tab-title'
 import type { BrowserTabFaviconStatus } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
-import type { TabFinderTargetState } from '@renderer/features/tabs/lib/tab-finder-target'
 import { browserShellTabExtrasStore } from '@renderer/features/tabs/state/tab-extras-store'
 import {
   findConversationById,
@@ -178,11 +177,6 @@ export type ChatHostStateSnapshot = BrowserShellChatHostState & {
   activeChatContext: BrowserShellChatContext | null
 }
 
-export interface ChatHostPanelStateSnapshot {
-  activeBrowserTabId: number | null
-  mode: ChatPanelMode
-}
-
 /**
  * Stable action bag for the chat host. The provider memoises this once so
  * components reading `useChatHostActions()` don't re-render when state
@@ -232,7 +226,6 @@ export interface ChatHostActions {
   clearAllChatTabs: () => void
   updateBrowserTabExtras: (browserTabId: number, extras: Partial<BrowserShellChatTabExtras>) => void
   getBrowserTabExtras: (browserTabId: number) => BrowserShellChatTabExtras | undefined
-  getFinderTargetState: () => TabFinderTargetState
   getBrowserTabChatTransfer: (browserTabId: number) => TearOutChatTransfer
   adoptBrowserTabChatTransfer: (transfer: TearOutChatTransfer | undefined, targetTabId: number) => void
   migrateActiveConversationToScope: (browserTabId: number, sourceScopeId: string, targetScopeId: string) => void
@@ -312,7 +305,6 @@ function normalizeChatMode(
 
 const ChatHostContext = React.createContext<BrowserShellChatHostContextValue | null>(null)
 const ChatHostStateContext = React.createContext<ChatHostStateSnapshot | null>(null)
-const ChatHostPanelStateContext = React.createContext<ChatHostPanelStateSnapshot | null>(null)
 const ChatHostActionsContext = React.createContext<ChatHostActions | null>(null)
 
 function createInitialHostState(): BrowserShellChatHostState {
@@ -1591,13 +1583,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       tabExtrasSnapshot,
     ],
   )
-  const panelStateSnapshot = React.useMemo<ChatHostPanelStateSnapshot>(
-    () => ({
-      activeBrowserTabId: state.activeBrowserTabId,
-      mode,
-    }),
-    [mode, state.activeBrowserTabId],
-  )
 
   // Stable action bag — `useChatHostActions()` consumers don't re-render on
   // state changes. Most callbacks are already `useCallback([], ...)` stable;
@@ -1641,15 +1626,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       clearAllChatTabs,
       updateBrowserTabExtras,
       getBrowserTabExtras: (browserTabId) => browserShellTabExtrasStore.getExtras(browserTabId) ?? stateRef.current.tabExtrasById[browserTabId],
-      getFinderTargetState: () => {
-        const current = stateRef.current
-        return {
-          conversationsByScopeId: current.conversationsByScopeId,
-          conversationHistoryByScopeId: current.conversationHistoryByScopeId,
-          projectsById: current.projectsById,
-          tabExtrasById: current.tabExtrasById,
-        }
-      },
       getBrowserTabChatTransfer,
       adoptBrowserTabChatTransfer,
       migrateActiveConversationToScope,
@@ -1745,11 +1721,9 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
 
   return (
     <ChatHostActionsContext.Provider value={actions}>
-      <ChatHostPanelStateContext.Provider value={panelStateSnapshot}>
-        <ChatHostStateContext.Provider value={stateSnapshot}>
-          <ChatHostContext.Provider value={value}>{children}</ChatHostContext.Provider>
-        </ChatHostStateContext.Provider>
-      </ChatHostPanelStateContext.Provider>
+      <ChatHostStateContext.Provider value={stateSnapshot}>
+        <ChatHostContext.Provider value={value}>{children}</ChatHostContext.Provider>
+      </ChatHostStateContext.Provider>
     </ChatHostActionsContext.Provider>
   )
 }
@@ -1771,18 +1745,6 @@ export function useChatHostState(): ChatHostStateSnapshot {
   const context = React.useContext(ChatHostStateContext)
   if (!context) {
     throw new Error('useChatHostState must be used within BrowserShellChatHostProvider')
-  }
-  return context
-}
-
-/**
- * Read only the panel routing state needed by browser chrome/layout. This
- * avoids re-rendering frame chrome for unrelated conversation/input updates.
- */
-export function useChatHostPanelState(): ChatHostPanelStateSnapshot {
-  const context = React.useContext(ChatHostPanelStateContext)
-  if (!context) {
-    throw new Error('useChatHostPanelState must be used within BrowserShellChatHostProvider')
   }
   return context
 }

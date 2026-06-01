@@ -58,12 +58,6 @@ type BrowserWindowWithBrowserTabs = BrowserWindow & {
   setBrowserTabPinned?: (tabId: number, pinned: boolean) => NativeBrowserTabSnapshot | null
 }
 
-type RendererLoadTarget =
-  | { type: 'url'; value: string }
-  | { type: 'file'; value: string }
-
-const RENDERER_LOAD_RETRY_DELAYS_MS = [250, 1000] as const
-
 export function buildWindowOptions(
   bounds?: Rectangle,
   show = true,
@@ -100,47 +94,13 @@ function initialTabSessionArguments(snapshot: BrowserShellTabSessionSnapshot | n
   return [`${TAB_SESSION_INITIAL_ARGUMENT}${encoded}`]
 }
 
-function resolveRendererLoadTarget(): RendererLoadTarget {
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    return { type: 'url', value: process.env['ELECTRON_RENDERER_URL'] }
-  }
-
-  return { type: 'file', value: join(__dirname, '../renderer/index.html') }
-}
-
-function requestRendererLoad(window: BrowserWindow, target: RendererLoadTarget): Promise<void> {
-  return target.type === 'url'
-    ? window.loadURL(target.value)
-    : window.loadFile(target.value)
-}
-
 function loadRenderer(window: BrowserWindow): void {
-  const target = resolveRendererLoadTarget()
-  let initialLoadError: unknown = null
-  void requestRendererLoad(window, target).catch((error) => {
-    initialLoadError = error
-  })
-
-  for (const delay of RENDERER_LOAD_RETRY_DELAYS_MS) {
-    setTimeout(() => {
-      if (window.isDestroyed()) return
-      const currentURL = window.webContents.getURL()
-      if (currentURL && currentURL !== 'about:blank') return
-
-      const details: Record<string, unknown> = {
-        target: target.value,
-      }
-      if (initialLoadError) {
-        details.initialError = initialLoadError instanceof Error
-          ? initialLoadError.message
-          : String(initialLoadError)
-      }
-      console.warn('[browser-shell] host renderer remained blank after startup load; retrying', details)
-      void requestRendererLoad(window, target).catch((error) => {
-        console.error('[browser-shell] failed to retry host renderer load', error)
-      })
-    }, delay)
+  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+    window.loadURL(process.env['ELECTRON_RENDERER_URL'])
+    return
   }
+
+  window.loadFile(join(__dirname, '../renderer/index.html'))
 }
 
 function readNativeBrowserTabs(

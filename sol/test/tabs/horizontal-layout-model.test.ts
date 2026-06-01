@@ -4,10 +4,8 @@ import test from 'node:test'
 import {
   buildHorizontalDragSourceGroupPlaceholder,
   buildHorizontalLayoutSnapshot,
-  buildPreparedHorizontalTabStripGeometry,
   estimateHorizontalGroupLabelWidth,
   getVisibleHorizontalGroupTabs,
-  projectHorizontalReorderPreviewEntries,
   projectHorizontalTabGroupsForPreview,
   simulateHorizontalCssSizing,
   type HorizontalTopLevelItem,
@@ -92,46 +90,6 @@ function topLevelSummary(items: readonly HorizontalTopLevelItem<Entry>[]) {
       : [item.entry.tabId],
   }))
 }
-
-test('prepared horizontal geometry records slot midpoints and tab order indexes', () => {
-  const geometry = buildPreparedHorizontalTabStripGeometry({
-    containerWidth: 520,
-    fixedWidth: 96,
-    slots: [
-      { key: 'tab:1', kind: 'tab', left: 10, tabIds: [1], width: 100 },
-      { groupId: 'g', key: 'group:g', kind: 'group', left: 114, tabIds: [2, 3], width: 220 },
-      { key: 'tab:4', kind: 'tab', left: 338, tabIds: [4], width: 120 },
-    ],
-    tabWidth: 110,
-  })
-
-  assert.deepEqual(geometry.slotIds, ['tab:1', 'group:g', 'tab:4'])
-  assert.deepEqual(geometry.tabIds, [1, 2, 3, 4])
-  assert.equal(geometry.slots[1].midpoint, 224)
-  assert.equal(geometry.slots[1].right, 334)
-  assert.equal(geometry.groupWidths.get('g'), 220)
-  assert.equal(geometry.tabIdToOrderIndex.get(3), 2)
-  assert.equal(geometry.fixedWidth, 96)
-  assert.equal(geometry.tabWidth, 110)
-})
-
-test('horizontal reorder preview reorders entries without mutating tab order inputs', () => {
-  const sourceEntries = [
-    entry(1),
-    entry(2, [{ tabId: 2 }, { tabId: 20 }]),
-    entry(3),
-    entry(4),
-  ]
-
-  const preview = projectHorizontalReorderPreviewEntries(
-    sourceEntries,
-    { draggedTabIds: [3], targetIndex: 1 },
-    (candidate) => candidate.leaves.map((leaf) => leaf.tabId),
-  )
-
-  assert.deepEqual(preview.map((candidate) => candidate.tabId), [1, 3, 2, 4])
-  assert.deepEqual(sourceEntries.map((candidate) => candidate.tabId), [1, 2, 3, 4])
-})
 
 test('horizontal layout projects grouped runs and ungrouped tabs in tab order', () => {
   const result = layout(
@@ -412,51 +370,4 @@ test('css sizing simulation keeps group label compact and separate from tab widt
   assert.equal(long, 104)
   assert.equal(sizing.groups[0].labelWidth, 104)
   assert.equal(new Set(sizing.slots.map((slot) => slot.width)).size, 1)
-})
-
-test('horizontal layout frame computes tab and group widths from available strip width', () => {
-  const result = buildHorizontalLayoutSnapshot({
-    containerWidth: 540,
-    entries: [entry(1), entry(2), entry(3), entry(4)],
-    getTabId: (candidate) => candidate.tabId,
-    groups: [{ ...group('compact', [2, 3]), name: 'Engineering' }],
-  })
-
-  assert.equal(result.fixedWidth, 146)
-  assert.equal(result.visibleTabSlotCount, 4)
-  assert.equal(result.tabWidth, 98.5)
-  assert.equal(result.totalWidth, 540)
-  assert.deepEqual(result.slots.map((slot) => [slot.key, slot.layout.left, slot.layout.width]), [
-    ['tab:1', 0, 98.5],
-    ['group:compact', 102.5, 335],
-    ['tab:4', 441.5, 98.5],
-  ])
-  assert.deepEqual(result.slots[1].groupLayout, {
-    closeWidth: 30,
-    labelWidth: 104,
-    tabWidth: 98.5,
-    visibleTabIds: [2, 3],
-  })
-})
-
-test('horizontal layout frame clamps tab widths and treats phantom width as fixed chrome', () => {
-  const result = buildHorizontalLayoutSnapshot({
-    containerWidth: 180,
-    entries: [entry(1), entry(2), entry(3), entry(4), entry(5)],
-    getTabId: (candidate) => candidate.tabId,
-    groups: [],
-    hoverInsertionState: { insertionIndex: 2, slotSizePx: 40 },
-  })
-
-  assert.equal(result.tabWidth, 28)
-  assert.equal(result.fixedWidth, 60)
-  assert.equal(result.totalWidth, 200)
-  assert.deepEqual(result.slots.map((slot) => [slot.key, slot.layout.left, slot.layout.width]), [
-    ['tab:1', 0, 28],
-    ['tab:2', 32, 28],
-    ['phantom', 64, 40],
-    ['tab:3', 108, 28],
-    ['tab:4', 140, 28],
-    ['tab:5', 172, 28],
-  ])
 })

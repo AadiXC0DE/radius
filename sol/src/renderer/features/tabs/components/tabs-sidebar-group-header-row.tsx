@@ -5,10 +5,6 @@ import {
   SIDEBAR_LAYOUT_METRICS,
   sidebarRenderRowKey,
 } from '@renderer/features/tabs/lib/sidebar-layout-model'
-import {
-  resolveSidebarPendingGroupDropSuppressedGroupId,
-  resolveSidebarPendingGroupDropVisualGroupId,
-} from '@renderer/features/tabs/lib/sidebar-pending-group-drop'
 import { isTabGroupVisiblyActive } from '@renderer/features/tabs/lib/tab-slot-active-state'
 import type {
   SidebarStyle,
@@ -46,23 +42,19 @@ export function TabsSidebarGroupHeaderRow({
   const groupIsActive = isTabGroupVisiblyActive(item.group.tabIds, state)
   const groupIsHovered =
     state.hoveredGroupId === item.group.id ||
-    item.group.tabIds.some((tabId) => state.popoverPreviewTabId === tabId)
+    item.group.tabIds.some((tabId) => state.hoveredTabId === tabId || state.popoverPreviewTabId === tabId)
   const visibleGroupTabRowCount = item.group.collapsed ? 0 : item.tabs.length
   const groupBackgroundHeight =
     SIDEBAR_LAYOUT_METRICS.groupedHeight +
     visibleGroupTabRowCount *
       (SIDEBAR_LAYOUT_METRICS.groupedHeight + SIDEBAR_LAYOUT_METRICS.groupedRowGap) +
     (visibleGroupTabRowCount > 0 ? SIDEBAR_GROUP_BACKGROUND_BOTTOM_PADDING_PX : 0)
-  const pendingDropVisualGroupId = resolveSidebarPendingGroupDropVisualGroupId(state.pendingGroupDrop)
-  const backgroundSuppressedGroupId = resolveSidebarPendingGroupDropSuppressedGroupId(state.pendingGroupDrop)
-  const groupHasPendingDrop = pendingDropVisualGroupId === item.group.id
-  const groupBackgroundIsSuppressed = backgroundSuppressedGroupId === item.group.id
+  const groupHasPendingDrop = state.pendingGroupDrop?.targetGroupId === item.group.id
   const isProjectGroup = item.group.kind === 'project-chat'
   const isDraggingTabFromGroup =
     state.draggingTabId !== null && item.group.tabIds.includes(state.draggingTabId)
-  const headerDataActive = !groupBackgroundIsSuppressed && !isDraggingGroup && !isTornOutGroup && groupIsActive ? 'true' : 'false'
+  const headerDataActive = !isDraggingGroup && !isTornOutGroup && groupIsActive ? 'true' : 'false'
   const headerDataHovered =
-    !groupBackgroundIsSuppressed &&
     (!state.isTabDragInProgress || isDraggingTabFromGroup) &&
     !isDraggingGroup &&
     !isTornOutGroup &&
@@ -79,7 +71,6 @@ export function TabsSidebarGroupHeaderRow({
       }}
       className="tabs-sidebar__group-row tabs-sidebar__group-row--header"
       data-active={headerDataActive}
-      data-background-suppressed={groupBackgroundIsSuppressed ? 'true' : undefined}
       data-collapsed={item.group.collapsed ? 'true' : 'false'}
       data-dragging={isDraggingGroup ? 'true' : 'false'}
       data-drag-state={isDraggingGroup ? 'dragging' : undefined}

@@ -16,40 +16,9 @@ import {
 import { useBrowserCellActions } from '@renderer/features/shell/hooks/use-browser-cell-actions'
 import { BrowserCellTopBar } from '@renderer/features/shell/components/browser-cell-top-bar'
 import { BrowserCellContent } from '@renderer/features/shell/components/browser-cell-content'
-import { BrowserFrameBenchmarkProfiler } from '@renderer/features/shell/components/browser-frame-benchmark-profiler'
-import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 
 interface BrowserSplitCellProps {
   leaf: TabSlotLeaf
-}
-
-type BrowserSplitCellRenderCauseInputs = Record<string, unknown>
-
-function useBrowserSplitCellRenderCauseDiagnostics(
-  inputs: BrowserSplitCellRenderCauseInputs,
-): void {
-  const previousInputsRef = React.useRef<BrowserSplitCellRenderCauseInputs | null>(null)
-  if (window.browserShell?.isTestBridgeEnabled !== true) {
-    previousInputsRef.current = inputs
-    return
-  }
-  const previousInputs = previousInputsRef.current
-
-  if (previousInputs === null) {
-    recordBenchmarkEvent('browserSplitCell.render.cause.initial')
-  } else {
-    let changed = false
-    for (const [key, value] of Object.entries(inputs)) {
-      if (previousInputs[key] === value) continue
-      changed = true
-      recordBenchmarkEvent(`browserSplitCell.render.cause.${key}`)
-    }
-    if (!changed) {
-      recordBenchmarkEvent('browserSplitCell.render.cause.noTrackedInput')
-    }
-  }
-
-  previousInputsRef.current = inputs
 }
 
 /**
@@ -63,33 +32,15 @@ function useBrowserSplitCellRenderCauseDiagnostics(
  * (`<FindInPageSessionController />`) since there's only one focused
  * cell at a time.
  */
-export const BrowserSplitCell = React.memo(function BrowserSplitCell({
-  leaf,
-}: BrowserSplitCellProps) {
+export function BrowserSplitCell({ leaf }: BrowserSplitCellProps) {
   const frame = useBrowserShellFrame()
-  const {
-    activeCellId,
-    activeTabId,
-    browserFallback,
-    bindContentView: bindFrameContentView,
-    chatButtonAvailable,
-    closeCell,
-    firstVisibleCellId,
-    focusCell,
-    getWebContentsById,
-    isSplit,
-    lastVisibleCellId,
-    reserveChatButtonSlot,
-    tabs,
-    toggleChatPanel,
-  } = frame
-  const tab = tabs.find((candidate) => candidate.tabId === leaf.tabId) ?? null
-  const webContents = getWebContentsById(leaf.tabId)
+  const tab = frame.tabs.find((candidate) => candidate.tabId === leaf.tabId) ?? null
+  const webContents = frame.getWebContentsById(leaf.tabId)
   const isFocused =
-    activeCellId === leaf.id ||
-    (!activeCellId && activeTabId === leaf.tabId)
-  const isFirstVisible = leaf.id === firstVisibleCellId
-  const isLastVisible = leaf.id === lastVisibleCellId
+    frame.activeCellId === leaf.id ||
+    (!frame.activeCellId && frame.activeTabId === leaf.tabId)
+  const isFirstVisible = leaf.id === frame.firstVisibleCellId
+  const isLastVisible = leaf.id === frame.lastVisibleCellId
 
   const contentContainerRef = React.useRef<HTMLDivElement | null>(null)
 
@@ -102,48 +53,44 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
     tab?.title ?? '',
   )
 
-  const cellUrl = tab?.url?.trim() || (isFocused ? browserFallback.url : NEWTAB_URL)
+  const cellUrl = tab?.url?.trim() || (isFocused ? frame.browserFallback.url : NEWTAB_URL)
   const chatId = parseChatPageUrl(cellUrl)
   const isNewtab = isNewtabUrl(cellUrl)
 
-  const latestLeafIdRef = React.useRef(leaf.id)
-  latestLeafIdRef.current = leaf.id
-  const focusCellRef = React.useRef(focusCell)
-  focusCellRef.current = focusCell
-  const closeCellRef = React.useRef(closeCell)
-  closeCellRef.current = closeCell
+  const focusCellRef = React.useRef(frame.focusCell)
+  focusCellRef.current = frame.focusCell
 
   const handleFocus = React.useCallback(() => {
-    focusCellRef.current(latestLeafIdRef.current)
-  }, [])
+    focusCellRef.current(leaf.id)
+  }, [leaf.id])
 
   const requestFocus = handleFocus
 
   const closeSplit = React.useCallback(() => {
-    closeCellRef.current(latestLeafIdRef.current)
-  }, [])
+    frame.closeCell(leaf.id)
+  }, [frame, leaf.id])
 
   const bindContentView = React.useCallback(
     (element: ContentViewElement | null) => {
-      bindFrameContentView(leaf.id, element)
+      frame.bindContentView(leaf.id, element)
     },
-    [bindFrameContentView, leaf.id],
+    [frame, leaf.id],
   )
 
   const actions = useBrowserCellActions({
     tabId: leaf.tabId,
     tab,
-    isActiveFocused: isFocused && leaf.tabId === activeTabId,
+    isActiveFocused: isFocused && leaf.tabId === frame.activeTabId,
   })
 
   const chatButtonEligible =
-    isLastVisible && chatButtonAvailable && !chatId && !isNewtab
+    isLastVisible && frame.chatButtonAvailable && !chatId && !isNewtab
   const chatButtonReserveSlot =
-    isLastVisible && reserveChatButtonSlot && !chatId && !isNewtab
+    isLastVisible && frame.reserveChatButtonSlot && !chatId && !isNewtab
 
   const handleChatButtonToggle = React.useCallback(() => {
-    toggleChatPanel()
-  }, [toggleChatPanel])
+    frame.toggleChatPanel()
+  }, [frame])
 
   const chatButton = React.useMemo<BrowserCellChatButton>(
     () => ({
@@ -171,7 +118,7 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
       isFocused,
       isFirstVisible,
       isLastVisible,
-      isSplit,
+      isSplit: frame.isSplit,
       cellUrl,
       chatId,
       actions,
@@ -190,10 +137,10 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
       chatButton,
       chatId,
       closeSplit,
+      frame.isSplit,
       isFirstVisible,
       isFocused,
       isLastVisible,
-      isSplit,
       leaf,
       permissions,
       requestFocus,
@@ -202,45 +149,19 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
     ],
   )
 
-  useBrowserSplitCellRenderCauseDiagnostics({
-    leaf,
-    tab,
-    webContents,
-    isFocused,
-    isFirstVisible,
-    isLastVisible,
-    frameIsSplit: isSplit,
-    cellUrl,
-    chatId,
-    actions,
-    permissions,
-    bookmark,
-    chatButton,
-    bindContentView,
-    requestFocus,
-    closeSplit,
-    cellValue,
-  })
-
   return (
     <BrowserCellProvider value={cellValue}>
-      <BrowserFrameBenchmarkProfiler id="Cell">
-        <div
-          className="browser-split-cell"
-          data-focused={isFocused ? 'true' : 'false'}
-          data-last-visible={isLastVisible ? 'true' : 'false'}
-          data-split={isSplit ? 'true' : 'false'}
-          onPointerDownCapture={handleFocus}
-          onFocusCapture={handleFocus}
-        >
-          <BrowserFrameBenchmarkProfiler id="CellTopBar">
-            <BrowserCellTopBar />
-          </BrowserFrameBenchmarkProfiler>
-          <BrowserFrameBenchmarkProfiler id="CellContent">
-            <BrowserCellContent />
-          </BrowserFrameBenchmarkProfiler>
-        </div>
-      </BrowserFrameBenchmarkProfiler>
+      <div
+        className="browser-split-cell"
+        data-focused={isFocused ? 'true' : 'false'}
+        data-last-visible={isLastVisible ? 'true' : 'false'}
+        data-split={frame.isSplit ? 'true' : 'false'}
+        onPointerDownCapture={handleFocus}
+        onFocusCapture={handleFocus}
+      >
+        <BrowserCellTopBar />
+        <BrowserCellContent />
+      </div>
     </BrowserCellProvider>
   )
-})
+}

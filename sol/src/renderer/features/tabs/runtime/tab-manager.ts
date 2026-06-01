@@ -11,14 +11,6 @@ import {
 export type WebContentsHandle = ElectronWebContents
 
 export interface WebContentsObservedState extends ElectronWebContentsObservedState {
-  readonly url?: string
-  readonly title?: string
-  readonly loading?: boolean
-  readonly loadProgress?: number
-  readonly canGoBack?: boolean
-  readonly canGoForward?: boolean
-  readonly devToolsOpened?: boolean
-  readonly ready?: boolean
   readonly favicons?: readonly unknown[]
   readonly favicon?: unknown
   readonly browserTabId?: number
@@ -34,7 +26,6 @@ export interface WebContentsObservedState extends ElectronWebContentsObservedSta
   readonly audible?: boolean
   readonly muted?: boolean
   readonly mediaCapture?: unknown
-  readonly topEdgeColor?: string | null
 }
 
 export interface TabManagerSnapshot {
@@ -113,25 +104,6 @@ interface PerTabSubscription {
   cleanups: Array<() => void>
 }
 
-function scheduleManagerSnapshotEmit(callback: () => void): void {
-  if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-    window.requestAnimationFrame(() => callback())
-    return
-  }
-  setTimeout(callback, 0)
-}
-
-type TabAttachOptions = {
-  initialObservedState?: WebContentsObservedState
-  seedFromNative?: boolean
-}
-
-type ContiguousTabBlockMove = {
-  direction: 'left' | 'right'
-  handles: readonly WebContentsHandle[]
-  targetIndex: number
-}
-
 function valuesEqual(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true
   if (Array.isArray(left) && Array.isArray(right)) {
@@ -155,204 +127,6 @@ function valuesEqual(left: unknown, right: unknown): boolean {
     return true
   }
   return false
-}
-
-function readInitialObservedState(wc: WebContentsHandle): WebContentsObservedState {
-  const typed = wc as WebContentsHandle & {
-    readonly loadProgress?: number
-    readonly devToolsOpened?: boolean
-    readonly browserTabId?: number
-    readonly browserWindowId?: number
-    readonly openerTabId?: number
-    readonly pinned?: boolean
-    readonly highlighted?: boolean
-    readonly groupId?: number
-    readonly frozen?: boolean
-    readonly discarded?: boolean
-    readonly needsAttention?: boolean
-    readonly autoDiscardable?: boolean
-    readonly audible?: boolean
-    readonly muted?: boolean
-    readonly mediaCapture?: unknown
-    readonly topEdgeColor?: string | null
-    getBrowserIdentity?: () => { browserTabId?: number; browserWindowId?: number }
-  }
-  const state: Partial<WebContentsObservedState> = {}
-  try {
-    if (typeof wc.url === 'string') state.url = wc.url
-  } catch {
-    // Some bridged getters may synchronously cross process boundaries.
-  }
-  try {
-    if (typeof wc.title === 'string') state.title = wc.title
-  } catch {
-    // Best-effort cache seed.
-  }
-  try {
-    if (typeof wc.loading === 'boolean') state.loading = wc.loading
-  } catch {
-    // Best-effort cache seed.
-  }
-  try {
-    if (typeof typed.loadProgress === 'number') state.loadProgress = typed.loadProgress
-  } catch {
-    // Best-effort cache seed.
-  }
-  try {
-    if (typeof wc.canGoBack === 'boolean') state.canGoBack = wc.canGoBack
-  } catch {
-    // Best-effort cache seed.
-  }
-  try {
-    if (typeof wc.canGoForward === 'boolean') state.canGoForward = wc.canGoForward
-  } catch {
-    // Best-effort cache seed.
-  }
-  try {
-    if (typeof typed.devToolsOpened === 'boolean') state.devToolsOpened = typed.devToolsOpened
-  } catch {
-    // Best-effort cache seed.
-  }
-  try {
-    const identity = typed.getBrowserIdentity?.()
-    if (typeof typed.browserTabId === 'number') {
-      state.browserTabId = typed.browserTabId
-    } else if (typeof identity?.browserTabId === 'number') {
-      state.browserTabId = identity.browserTabId
-    }
-    if (typeof typed.browserWindowId === 'number') {
-      state.browserWindowId = typed.browserWindowId
-    } else if (typeof identity?.browserWindowId === 'number') {
-      state.browserWindowId = identity.browserWindowId
-    }
-  } catch {
-    // Best-effort cache seed.
-  }
-  try {
-    if (typeof typed.openerTabId === 'number') state.openerTabId = typed.openerTabId
-  } catch {
-    // Best-effort cache seed.
-  }
-  try {
-    if (typeof typed.pinned === 'boolean') state.pinned = typed.pinned
-  } catch {
-    // Best-effort cache seed.
-  }
-  try {
-    if (typeof typed.highlighted === 'boolean') state.highlighted = typed.highlighted
-  } catch {
-    // Best-effort cache seed.
-  }
-  try {
-    if (typeof typed.groupId === 'number') state.groupId = typed.groupId
-  } catch {
-    // Best-effort cache seed.
-  }
-  try {
-    if (typeof typed.frozen === 'boolean') state.frozen = typed.frozen
-  } catch {
-    // Best-effort cache seed.
-  }
-  try {
-    if (typeof typed.discarded === 'boolean') state.discarded = typed.discarded
-  } catch {
-    // Best-effort cache seed.
-  }
-  try {
-    if (typeof typed.needsAttention === 'boolean') state.needsAttention = typed.needsAttention
-  } catch {
-    // Best-effort cache seed.
-  }
-  try {
-    if (typeof typed.autoDiscardable === 'boolean') state.autoDiscardable = typed.autoDiscardable
-  } catch {
-    // Best-effort cache seed.
-  }
-  try {
-    if (typeof typed.audible === 'boolean') state.audible = typed.audible
-  } catch {
-    // Best-effort cache seed.
-  }
-  try {
-    if (typeof typed.muted === 'boolean') state.muted = typed.muted
-  } catch {
-    // Best-effort cache seed.
-  }
-  try {
-    if (typed.mediaCapture !== undefined) state.mediaCapture = typed.mediaCapture
-  } catch {
-    // Best-effort cache seed.
-  }
-  try {
-    if (typeof typed.topEdgeColor === 'string') {
-      state.topEdgeColor = typed.topEdgeColor
-    } else if (typed.topEdgeColor === null) {
-      state.topEdgeColor = null
-    }
-  } catch {
-    // Best-effort cache seed.
-  }
-  return state
-}
-
-function rangesMatch(
-  left: readonly WebContentsHandle[],
-  leftStart: number,
-  right: readonly WebContentsHandle[],
-  rightStart: number,
-  length: number,
-): boolean {
-  for (let offset = 0; offset < length; offset += 1) {
-    if (left[leftStart + offset] !== right[rightStart + offset]) {
-      return false
-    }
-  }
-  return true
-}
-
-function findContiguousTabBlockMove(
-  current: readonly WebContentsHandle[],
-  next: readonly WebContentsHandle[],
-): ContiguousTabBlockMove | null {
-  if (current.length !== next.length) return null
-
-  let start = 0
-  while (start < current.length && current[start] === next[start]) {
-    start += 1
-  }
-  if (start === current.length) return null
-
-  let end = current.length - 1
-  while (end > start && current[end] === next[end]) {
-    end -= 1
-  }
-
-  const segmentLength = end - start + 1
-  for (let blockLength = 1; blockLength < segmentLength; blockLength += 1) {
-    const movedRight =
-      rangesMatch(current, start + blockLength, next, start, segmentLength - blockLength) &&
-      rangesMatch(current, start, next, start + segmentLength - blockLength, blockLength)
-    if (movedRight) {
-      return {
-        direction: 'right',
-        handles: current.slice(start, start + blockLength),
-        targetIndex: end,
-      }
-    }
-
-    const movedLeft =
-      rangesMatch(current, start + segmentLength - blockLength, next, start, blockLength) &&
-      rangesMatch(current, start, next, start + blockLength, segmentLength - blockLength)
-    if (movedLeft) {
-      return {
-        direction: 'left',
-        handles: current.slice(start + segmentLength - blockLength, start + segmentLength),
-        targetIndex: start,
-      }
-    }
-  }
-
-  return null
 }
 
 function observedStatesEqual(
@@ -615,8 +389,6 @@ export class TabManager {
   private popupOpenHandler: PopupOpenHandler | null = null
   private onChangeOpt?: (tabs: readonly WebContentsHandle[]) => void
   private emitScheduled = false
-  private batchDepth = 0
-  private batchNeedsEmit = false
   private snapshot: TabManagerSnapshot = {
     tabs: [],
     observedStates: new Map(),
@@ -638,7 +410,7 @@ export class TabManager {
     return resolveNewtabLoadTarget(url, this.defaultUrl)
   }
 
-  open(url?: string, options: TabAttachOptions = {}): WebContentsHandle {
+  open(url?: string): WebContentsHandle {
     const targetUrl = this.resolveLoadTarget(url ?? this.defaultUrl)
     const handle = getWebContentsNamespace().create({
       url: targetUrl,
@@ -651,7 +423,7 @@ export class TabManager {
       browserLogo: this.browserLogo,
       preload: window.browserShell.getContentViewKeybindingsPreloadPath?.(),
     })
-    this.attach(handle, options)
+    this.attach(handle)
     return handle
   }
 
@@ -667,22 +439,9 @@ export class TabManager {
     return wc
   }
 
-  adopt(wc: WebContentsHandle, options: TabAttachOptions = {}): void {
+  adopt(wc: WebContentsHandle): void {
     if (this.subs.has(wc)) return
-    this.attach(wc, options)
-  }
-
-  batch<T>(operation: () => T): T {
-    this.batchDepth += 1
-    try {
-      return operation()
-    } finally {
-      this.batchDepth -= 1
-      if (this.batchDepth === 0 && this.batchNeedsEmit) {
-        this.batchNeedsEmit = false
-        this.emit()
-      }
-    }
+    this.attach(wc)
   }
 
   move(wc: WebContentsHandle, to: number): void {
@@ -696,93 +455,6 @@ export class TabManager {
     this.tabs.splice(from, 1)
     this.tabs.splice(target, 0, wc)
     this.emit()
-  }
-
-  reorder(orderedHandles: readonly WebContentsHandle[]): void {
-    const orderedSet = new Set(orderedHandles)
-    const next = [
-      ...orderedHandles.filter((handle) => this.subs.has(handle)),
-      ...this.tabs.filter((handle) => !orderedSet.has(handle)),
-    ]
-    if (
-      next.length === this.tabs.length &&
-      next.every((handle, index) => handle === this.tabs[index])
-    ) {
-      return
-    }
-
-    if (this.applyContiguousBlockReorder(next)) {
-      return
-    }
-
-    const current = [...this.tabs]
-    let moved = false
-    for (let targetIndex = 0; targetIndex < next.length; targetIndex += 1) {
-      const targetHandle = next[targetIndex]
-      if (current[targetIndex] === targetHandle) continue
-      const sourceIndex = current.indexOf(targetHandle, targetIndex + 1)
-      if (sourceIndex < 0) continue
-      if (
-        typeof targetHandle.moveToIndex === 'function' &&
-        !targetHandle.moveToIndex(targetIndex)
-      ) {
-        if (moved) {
-          this.tabs = current
-          this.emit()
-        }
-        return
-      }
-      current.splice(sourceIndex, 1)
-      current.splice(targetIndex, 0, targetHandle)
-      moved = true
-    }
-
-    this.tabs = next
-    this.emit()
-  }
-
-  private applyContiguousBlockReorder(next: readonly WebContentsHandle[]): boolean {
-    const move = findContiguousTabBlockMove(this.tabs, next)
-    if (!move) return false
-
-    const staged = [...this.tabs]
-    let moved = false
-    const moveHandle = (handle: WebContentsHandle, targetIndex: number): boolean => {
-      const sourceIndex = staged.indexOf(handle)
-      if (sourceIndex < 0 || sourceIndex === targetIndex) return true
-      if (typeof handle.moveToIndex === 'function' && !handle.moveToIndex(targetIndex)) {
-        if (moved) {
-          this.tabs = staged
-          this.emit()
-        }
-        return false
-      }
-      staged.splice(sourceIndex, 1)
-      staged.splice(targetIndex, 0, handle)
-      moved = true
-      return true
-    }
-
-    if (move.direction === 'right') {
-      for (const handle of move.handles) {
-        if (!moveHandle(handle, move.targetIndex)) return true
-      }
-    } else {
-      for (let offset = 0; offset < move.handles.length; offset += 1) {
-        const handle = move.handles[offset]
-        if (!moveHandle(handle, move.targetIndex + offset)) return true
-      }
-    }
-
-    if (staged.some((handle, index) => handle !== next[index])) {
-      this.tabs = staged
-      this.emit()
-      return true
-    }
-
-    this.tabs = next
-    this.emit()
-    return true
   }
 
   reorderLocal(orderedHandles: readonly WebContentsHandle[]): void {
@@ -835,14 +507,6 @@ export class TabManager {
   private updateObservedStateInternal(wc: WebContentsHandle, state: WebContentsObservedState): boolean {
     const current = this.observedStates.get(wc)
     const next = { ...current }
-    if (state.url !== undefined) next.url = state.url
-    if (state.title !== undefined) next.title = state.title
-    if (state.loading !== undefined) next.loading = state.loading
-    if (state.loadProgress !== undefined) next.loadProgress = state.loadProgress
-    if (state.canGoBack !== undefined) next.canGoBack = state.canGoBack
-    if (state.canGoForward !== undefined) next.canGoForward = state.canGoForward
-    if (state.devToolsOpened !== undefined) next.devToolsOpened = state.devToolsOpened
-    if (state.ready !== undefined) next.ready = state.ready
     if (state.favicons !== undefined) next.favicons = state.favicons
     if (state.favicon !== undefined) next.favicon = state.favicon
     if (state.browserTabId !== undefined) next.browserTabId = state.browserTabId
@@ -858,9 +522,6 @@ export class TabManager {
     if (state.audible !== undefined) next.audible = state.audible
     if (state.muted !== undefined) next.muted = state.muted
     if (state.mediaCapture !== undefined) next.mediaCapture = state.mediaCapture
-    if (state.topEdgeColor !== undefined) {
-      next.topEdgeColor = typeof state.topEdgeColor === 'string' ? state.topEdgeColor : null
-    }
     if (observedStatesEqual(current, next)) return false
     this.observedStates.set(wc, next)
     return true
@@ -925,14 +586,9 @@ export class TabManager {
     this.emit()
   }
 
-  private attach(wc: WebContentsHandle, options: TabAttachOptions = {}): void {
+  private attach(wc: WebContentsHandle): void {
     if (this.subs.has(wc)) return
     this.tabs.push(wc)
-    const initialObservedState = options.initialObservedState ??
-      (options.seedFromNative === false ? undefined : readInitialObservedState(wc))
-    if (initialObservedState) {
-      this.updateObservedStateInternal(wc, initialObservedState)
-    }
 
     const passwordCapable = wc as PasswordPromptCapableWebContents
     void passwordCapable.passwords?.setSavePromptEnabled?.(true).catch((error) => {
@@ -1174,10 +830,6 @@ export class TabManager {
   }
 
   private emit(): void {
-    if (this.batchDepth > 0) {
-      this.batchNeedsEmit = true
-      return
-    }
     this.emitScheduled = false
     this.snapshot = {
       tabs: [...this.tabs],
@@ -1202,7 +854,7 @@ export class TabManager {
   private emitSoon(): void {
     if (this.emitScheduled) return
     this.emitScheduled = true
-    scheduleManagerSnapshotEmit(() => {
+    queueMicrotask(() => {
       if (!this.emitScheduled) return
       this.emit()
     })

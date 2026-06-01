@@ -1,18 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 
 import {
-  resolvePreparedHorizontalReorderTargetIndex,
   resolveHorizontalReorderTargetIndex,
   type HorizontalGroupTabSlot,
   type HorizontalReorderSlot,
   type HorizontalRect,
 } from '@renderer/features/tabs/lib/horizontal-drag-model'
-import {
-  buildPreparedHorizontalTabStripGeometry,
-  HORIZONTAL_LAYOUT_METRICS,
-  type HorizontalTopLevelItem,
-  type PreparedHorizontalTabStripGeometry,
-} from '@renderer/features/tabs/lib/horizontal-layout-model'
+import type { HorizontalTopLevelItem } from '@renderer/features/tabs/lib/horizontal-layout-model'
 import type { HorizontalTabSlotEntry } from '@renderer/features/tabs/lib/horizontal-tab-slot-entries'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 
@@ -25,15 +19,9 @@ function getScreenRect(rect: DOMRect) {
   }
 }
 
-type FrameRectCache = {
-  clearRafId: number | null
-  rects: Map<string, DOMRect>
-}
-
 type UseHorizontalDragGeometryOptions = {
   horizontalTabItems: readonly HorizontalTopLevelItem<HorizontalTabSlotEntry>[]
   hoverInsertionState: unknown
-  onLayoutContainerWidthChange?: (width: number) => void
   tabSlotEntries: readonly HorizontalTabSlotEntry[]
   tornOutTabId: number | null
 }
@@ -41,7 +29,6 @@ type UseHorizontalDragGeometryOptions = {
 export function useHorizontalDragGeometry({
   horizontalTabItems,
   hoverInsertionState,
-  onLayoutContainerWidthChange,
   tabSlotEntries,
   tornOutTabId,
 }: UseHorizontalDragGeometryOptions) {
@@ -50,46 +37,6 @@ export function useHorizontalDragGeometry({
   const groupElementRefs = useRef(new Map<string, HTMLElement>())
   const horizontalSlotElementRefs = useRef(new Map<string, HTMLElement>())
   const horizontalGroupSurfaceElementRefs = useRef(new Map<string, HTMLElement>())
-  const preparedHorizontalGeometryRef = useRef<PreparedHorizontalTabStripGeometry | null>(null)
-  const horizontalTabItemsRef = useRef(horizontalTabItems)
-  horizontalTabItemsRef.current = horizontalTabItems
-  const frameRectCacheRef = useRef<FrameRectCache>({
-    clearRafId: null,
-    rects: new Map(),
-  })
-
-  const clearFrameRectCache = useCallback(() => {
-    frameRectCacheRef.current.clearRafId = null
-    frameRectCacheRef.current.rects.clear()
-  }, [])
-
-  const scheduleFrameRectCacheClear = useCallback(() => {
-    if (frameRectCacheRef.current.clearRafId !== null) return
-    frameRectCacheRef.current.clearRafId = window.requestAnimationFrame(clearFrameRectCache)
-  }, [clearFrameRectCache])
-
-  const readCachedClientRect = useCallback(
-    (key: string, element: HTMLElement): DOMRect => {
-      const cached = frameRectCacheRef.current.rects.get(key)
-      if (cached) return cached
-      const rect = element.getBoundingClientRect()
-      frameRectCacheRef.current.rects.set(key, rect)
-      scheduleFrameRectCacheClear()
-      return rect
-    },
-    [scheduleFrameRectCacheClear],
-  )
-
-  useEffect(() => {
-    const cache = frameRectCacheRef.current
-    return () => {
-      if (cache.clearRafId !== null) {
-        window.cancelAnimationFrame(cache.clearRafId)
-        cache.clearRafId = null
-      }
-      cache.rects.clear()
-    }
-  }, [])
 
   const setTabElementRef = useCallback((tabId: number, element: HTMLElement | null) => {
     const slotKey = `tab:${tabId}`
@@ -125,10 +72,10 @@ export function useHorizontalDragGeometry({
   const readStableGroupRects = useCallback((): Map<string, HorizontalRect> => {
     const rects = new Map<string, HorizontalRect>()
     for (const [groupId, element] of groupElementRefs.current) {
-      rects.set(groupId, readCachedClientRect(`group:${groupId}`, element))
+      rects.set(groupId, element.getBoundingClientRect())
     }
     return rects
-  }, [readCachedClientRect])
+  }, [])
 
   const readHorizontalGroupTabSlots = useCallback((group: TabGroup | null): HorizontalGroupTabSlot[] => {
     if (!group) return []
@@ -136,90 +83,24 @@ export function useHorizontalDragGeometry({
     for (const tabId of group.tabIds) {
       const element = tabElementRefs.current.get(tabId)
       if (!element) continue
-      const rect = readCachedClientRect(`tab:${tabId}`, element)
+      const rect = element.getBoundingClientRect()
       if (rect.width < 4) continue
       slots.push({ left: rect.left, tabId, width: rect.width })
     }
     return slots
-  }, [readCachedClientRect])
+  }, [])
 
   const readDraggedTabSlotScreenRect = useCallback(
     (tabId: number): { x: number; y: number; width: number; height: number } | null => {
       const element = tabElementRefs.current.get(tabId)
       if (!element) return null
-      return getScreenRect(readCachedClientRect(`tab:${tabId}`, element))
+      return getScreenRect(element.getBoundingClientRect())
     },
-    [readCachedClientRect],
+    [],
   )
 
   const readDraggedTabClientRect = useCallback((tabId: number): DOMRect | null => {
-    const element = tabElementRefs.current.get(tabId)
-    return element ? readCachedClientRect(`tab:${tabId}`, element) : null
-  }, [readCachedClientRect])
-
-  const refreshPreparedHorizontalGeometry = useCallback((): PreparedHorizontalTabStripGeometry => {
-    const strip = tabStripRef.current
-    const getEntryTabIds = (entry: HorizontalTabSlotEntry) =>
-      entry.leaves.map((leaf) => leaf.tabId)
-    const slots: Array<Parameters<typeof buildPreparedHorizontalTabStripGeometry>[0]['slots'][number]> = []
-
-    for (const item of horizontalTabItemsRef.current) {
-      if (item.kind === 'tab') {
-        const tabId = item.entry.tab.tabId
-        const element = tabElementRefs.current.get(tabId)
-        if (!element) continue
-        const rect = element.getBoundingClientRect()
-        if (rect.width < 4) continue
-        slots.push({
-          groupId: null,
-          key: `tab:${tabId}`,
-          kind: 'tab',
-          left: rect.left,
-          tabIds: getEntryTabIds(item.entry),
-          width: rect.width,
-        })
-        continue
-      }
-
-      if (item.group.collapsed) {
-        const element = groupElementRefs.current.get(item.group.id)
-        if (!element) continue
-        const rect = element.getBoundingClientRect()
-        if (rect.width < 4) continue
-        slots.push({
-          groupId: item.group.id,
-          key: `group:${item.group.id}`,
-          kind: 'group',
-          left: rect.left,
-          tabIds: item.tabs.flatMap(getEntryTabIds),
-          width: rect.width,
-        })
-        continue
-      }
-
-      for (const entry of item.tabs) {
-        const tabId = entry.tab.tabId
-        const element = tabElementRefs.current.get(tabId)
-        if (!element) continue
-        const rect = element.getBoundingClientRect()
-        if (rect.width < 4) continue
-        slots.push({
-          groupId: item.group.id,
-          key: `tab:${tabId}`,
-          kind: 'tab',
-          left: rect.left,
-          tabIds: getEntryTabIds(entry),
-          width: rect.width,
-        })
-      }
-    }
-
-    const geometry = buildPreparedHorizontalTabStripGeometry({
-      containerWidth: strip?.getBoundingClientRect().width,
-      slots,
-    })
-    preparedHorizontalGeometryRef.current = geometry
-    return geometry
+    return tabElementRefs.current.get(tabId)?.getBoundingClientRect() ?? null
   }, [])
 
   const computeReorderTargetIndex = useCallback(
@@ -228,23 +109,69 @@ export function useHorizontalDragGeometry({
       draggedTabId: number,
       direction: 'left' | 'right',
     ): number => {
-      const preparedGeometry =
-        preparedHorizontalGeometryRef.current ??
-        refreshPreparedHorizontalGeometry()
-      return resolvePreparedHorizontalReorderTargetIndex({
+      const slots: HorizontalReorderSlot[] = []
+      const getEntryTabIds = (entry: HorizontalTabSlotEntry) =>
+        entry.leaves.map((leaf) => leaf.tabId)
+
+      for (const item of horizontalTabItems) {
+        if (item.kind === 'tab') {
+          const element = tabElementRefs.current.get(item.entry.tab.tabId)
+          if (!element) continue
+          const rect = element.getBoundingClientRect()
+          slots.push({
+            left: rect.left,
+            tabIds: getEntryTabIds(item.entry),
+            width: rect.width,
+          })
+          continue
+        }
+
+        if (item.group.collapsed) {
+          const element = groupElementRefs.current.get(item.group.id)
+          if (!element) continue
+          const rect = element.getBoundingClientRect()
+          slots.push({
+            left: rect.left,
+            tabIds: item.tabs.flatMap(getEntryTabIds),
+            width: rect.width,
+          })
+          continue
+        }
+
+        for (const entry of item.tabs) {
+          const element = tabElementRefs.current.get(entry.tab.tabId)
+          if (!element) continue
+          const rect = element.getBoundingClientRect()
+          slots.push({
+            left: rect.left,
+            tabIds: getEntryTabIds(entry),
+            width: rect.width,
+          })
+        }
+      }
+
+      let currentIndex = 0
+      let foundCurrentIndex = false
+      for (const slot of slots) {
+        const slotIndex = slot.tabIds.indexOf(draggedTabId)
+        if (slotIndex >= 0) {
+          currentIndex += slotIndex
+          foundCurrentIndex = true
+          break
+        }
+        currentIndex += slot.tabIds.length
+      }
+
+      return resolveHorizontalReorderTargetIndex({
         direction,
         draggedBounds,
         draggedTabIds: [draggedTabId],
-        geometry: preparedGeometry,
+        slots,
+        startIndex: foundCurrentIndex ? Math.max(0, currentIndex) : 0,
       })
     },
-    [refreshPreparedHorizontalGeometry],
+    [horizontalTabItems],
   )
-
-  const readPreparedHorizontalTabOrderIndex = useCallback((tabId: number): number | null => {
-    const geometry = preparedHorizontalGeometryRef.current ?? refreshPreparedHorizontalGeometry()
-    return geometry?.tabIdToOrderIndex.get(tabId) ?? null
-  }, [refreshPreparedHorizontalGeometry])
 
   const computeGroupReorderTargetIndex = useCallback(
     (
@@ -253,21 +180,18 @@ export function useHorizontalDragGeometry({
       direction: 'left' | 'right',
     ): number => {
       let currentIndex = 0
-      for (const item of horizontalTabItemsRef.current) {
+      for (const item of horizontalTabItems) {
         if (item.kind === 'group-run' && item.group.id === draggedGroup.id) break
         currentIndex += item.kind === 'tab' ? 1 : item.tabs.length
       }
       const slots: HorizontalReorderSlot[] = []
-      for (const item of horizontalTabItemsRef.current) {
+      for (const item of horizontalTabItems) {
         const element = item.kind === 'tab'
           ? tabElementRefs.current.get(item.entry.tab.tabId)
           : groupElementRefs.current.get(item.group.id)
         if (!element) continue
 
-        const rect = readCachedClientRect(
-          item.kind === 'tab' ? `tab:${item.entry.tab.tabId}` : `group:${item.group.id}`,
-          element,
-        )
+        const rect = element.getBoundingClientRect()
         slots.push({
           left: rect.left,
           tabIds: item.kind === 'tab'
@@ -285,7 +209,7 @@ export function useHorizontalDragGeometry({
         startIndex: currentIndex,
       })
     },
-    [readCachedClientRect],
+    [horizontalTabItems],
   )
 
   const publishTabSlotsRef = useRef(tabSlotEntries)
@@ -295,12 +219,6 @@ export function useHorizontalDragGeometry({
     const strip = tabStripRef.current
     if (!strip) return
     const stripRect = strip.getBoundingClientRect()
-    onLayoutContainerWidthChange?.(Math.max(
-      0,
-      stripRect.width -
-        HORIZONTAL_LAYOUT_METRICS.addButtonWidth -
-        HORIZONTAL_LAYOUT_METRICS.addButtonGap,
-    ))
     const tabBarRect = getScreenRect(stripRect)
     const slots: Array<{ tabId: number; rect: ReturnType<typeof getScreenRect> }> = []
     for (const entry of publishTabSlotsRef.current) {
@@ -315,12 +233,7 @@ export function useHorizontalDragGeometry({
       slots,
       tabBarRect,
     })
-    refreshPreparedHorizontalGeometry()
-  }, [onLayoutContainerWidthChange, refreshPreparedHorizontalGeometry])
-
-  useLayoutEffect(() => {
-    refreshPreparedHorizontalGeometry()
-  }, [hoverInsertionState, refreshPreparedHorizontalGeometry, tabSlotEntries, tornOutTabId])
+  }, [])
 
   useEffect(() => {
     const strip = tabStripRef.current
@@ -358,9 +271,7 @@ export function useHorizontalDragGeometry({
     readDraggedTabClientRect,
     readDraggedTabSlotScreenRect,
     readHorizontalGroupTabSlots,
-    readPreparedHorizontalTabOrderIndex,
     readStableGroupRects,
-    refreshPreparedHorizontalGeometry,
     setGroupElementRef,
     setGroupSurfaceElementRef,
     setTabElementRef,

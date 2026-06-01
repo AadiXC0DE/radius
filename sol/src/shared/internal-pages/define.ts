@@ -1,6 +1,6 @@
 // Shared contract format for browser-shell internal pages.
 //
-// One contract per page (e.g. `contracts/chat.ts`) is imported by:
+// One contract per page (e.g. `contracts/newtab.ts`) is imported by:
 //   * the main process — to derive `contentViewPages.registerPage(...)` args
 //     including the page→host / host→page channel allowlists.
 //   * the host renderer — to type-check the embedder's handlers for messages

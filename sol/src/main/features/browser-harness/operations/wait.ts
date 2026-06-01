@@ -30,7 +30,7 @@ export async function wait(
       while (true) {
         if (kind === 'url' && urlPattern && urlMatchesPattern(wc.getURL(), urlPattern)) return
         if (kind === 'load') {
-          const readyState = await getBrowserPageSession(wc).evaluatePageFunction('document.readyState').catch(() => '')
+          const readyState = await getBrowserPageSession(wc).evaluatePageFunction('document.readyState', [], { world: 'main', readonly: false }).catch(() => '')
           if (loadState === 'domcontentloaded' && (readyState === 'interactive' || readyState === 'complete')) return
           if (loadState === 'load' && readyState === 'complete') return
         }

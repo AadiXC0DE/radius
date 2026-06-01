@@ -9,7 +9,6 @@ import type { UseBookmarkStateResult } from '@renderer/features/bookmarks/hooks/
 import Tooltip from '@renderer/components/native-tooltip'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import { useDragOrClick } from '@renderer/shared/hooks/use-drag-or-click'
-import { resolvePageTopBarTint } from '@renderer/features/shell/lib/page-topbar-tint'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/lib/tab-manager'
 import {
@@ -17,7 +16,6 @@ import {
   goToNavigationHistoryIndex,
 } from '@renderer/features/navigation/lib/navigation-history-menu'
 import type { NavigationHistoryDirection } from '@shared/navigation/contracts'
-import { BrowserFrameBenchmarkProfiler } from '@renderer/features/shell/components/browser-frame-benchmark-profiler'
 
 const iconButtonClass = (disabled: boolean) =>
   `flex size-7 items-center justify-center rounded-md transition-colors ${
@@ -54,9 +52,8 @@ interface BrowserTopBarProps {
   displayPathLabel?: string | null
   displayPathLabelTrailingSlash?: boolean
   url: string
-  pageThemeColor?: string | null
   isLoading: boolean
-  loadProgress?: number
+  progress: number
   canGoBack: boolean
   canGoForward: boolean
   onSubmit: (value: string) => void
@@ -79,7 +76,6 @@ interface BrowserTopBarProps {
   setAutoPipEnabled: (enabled: boolean) => Promise<void>
   bookmark: UseBookmarkStateResult
   tabs?: BrowserTab[]
-  getTabs?: () => readonly BrowserTab[]
   activeTabId?: number | null
   extensionActionTab?: BrowserTab | null
   onPopoverPreviewTab?: (tabId: number | null) => void
@@ -121,9 +117,8 @@ export default function BrowserTopBar({
   displayPathLabel = null,
   displayPathLabelTrailingSlash = false,
   url,
-  pageThemeColor = null,
   isLoading,
-  loadProgress,
+  progress,
   canGoBack,
   canGoForward,
   onSubmit,
@@ -146,7 +141,6 @@ export default function BrowserTopBar({
   setAutoPipEnabled,
   bookmark,
   tabs,
-  getTabs,
   activeTabId,
   extensionActionTab,
   onPopoverPreviewTab,
@@ -169,13 +163,6 @@ export default function BrowserTopBar({
 }: BrowserTopBarProps) {
   const newtabBookmarks = newtabBookmarkItems ?? []
   const showNewtabBookmarksBar = typeof newtabBookmarkItems !== 'undefined'
-  const pageTint = React.useMemo(
-    () => resolvePageTopBarTint(pageThemeColor, url),
-    [pageThemeColor, url],
-  )
-  const reloadAddressBar = React.useCallback(() => {
-    onReload()
-  }, [onReload])
 
   // Opt+Cmd+I toggles devtools from anywhere in the window
   // (including when a contentview has focus). Routed through the
@@ -228,27 +215,11 @@ export default function BrowserTopBar({
     <>
       <div
         className={`browser-top-bar relative z-10 w-full overflow-visible rounded-t-md py-[3px] transition-all duration-200 ease-in-out ${
-          showNewtabBookmarksBar || pageTint ? '' : 'border-b'
+          showNewtabBookmarksBar ? '' : 'border-b'
         }`}
         style={{
-          borderColor: pageTint?.borderColor ?? 'var(--theme-border-subtle)',
-          background: pageTint?.background ?? 'var(--theme-surface-chrome)',
-          ...(pageTint
-            ? {
-                ['--browser-page-theme-color' as string]: pageTint.color,
-                ['--browser-bookmarks-bar-bg' as string]: pageTint.bookmarksBackground,
-                ['--browser-bookmarks-bar-border' as string]: pageTint.bookmarksBorderColor,
-                ['--browser-chrome-icon' as string]: pageTint.mutedForegroundColor,
-                ['--browser-chrome-icon-hover' as string]: pageTint.foregroundColor,
-                ['--browser-chrome-icon-disabled' as string]: pageTint.disabledForegroundColor,
-                ['--browser-chrome-hover-bg' as string]: pageTint.hoverBackground,
-                ['--theme-fg-primary' as string]: pageTint.foregroundColor,
-                ['--theme-fg-muted' as string]: pageTint.mutedForegroundColor,
-                ['--theme-fg-disabled' as string]: pageTint.disabledForegroundColor,
-                ['--theme-surface-input' as string]: pageTint.surfaceInput,
-                ['--theme-surface-input-hover' as string]: pageTint.surfaceInputHover,
-              }
-            : {}),
+          borderColor: 'var(--theme-border-subtle)',
+          background: 'var(--theme-surface-chrome)',
         }}
         onPointerDown={handleTopBarPointerDown}
       >
@@ -287,56 +258,51 @@ export default function BrowserTopBar({
 
         {isLoading ? (
           <Tooltip title="Stop loading" shortcutId="nav.stop">
-            <button type="button" className={iconButtonClass(false)} onClick={reloadAddressBar} aria-label="Stop">
+            <button type="button" className={iconButtonClass(false)} onClick={() => onReload()} aria-label="Stop">
               <X className="size-[17px]" />
             </button>
           </Tooltip>
         ) : (
           <Tooltip title="Reload this page" shortcutId="tabs.reload">
-            <ReloadButton onReload={reloadAddressBar} />
+            <ReloadButton onReload={() => onReload()} />
           </Tooltip>
         )}
 
         <div className="min-w-0 flex-1">
-          <BrowserFrameBenchmarkProfiler id="AddressBar">
-            <AddressBar
-              displayTitle={displayTitle}
-              displaySubtitle={displaySubtitle}
-              displayPathLabel={displayPathLabel}
-              displayPathLabelTrailingSlash={displayPathLabelTrailingSlash}
-              url={url}
-              isLoading={isLoading}
-              loadProgress={loadProgress}
-              onSubmit={onSubmit}
-              webContents={webContents}
-              onReload={reloadAddressBar}
-              pendingPermission={pendingPermission}
-              registerPermissionAnchor={registerPermissionAnchor}
-              pwaInstall={pwaInstall}
-              onCopyLink={onCopyLink}
-              onShare={onShare}
-              onClearCache={onClearCache}
-              onClearCookies={onClearCookies}
-              onOpenAdvancedSettings={onOpenAdvancedSettings}
-              getAdsBlocked={getAdsBlocked}
-              setAdsBlocked={setAdsBlocked}
-              getAutoPipEnabled={getAutoPipEnabled}
-              setAutoPipEnabled={setAutoPipEnabled}
-              bookmark={bookmark}
-              tabs={tabs}
-              getTabs={getTabs}
-              activeTabId={activeTabId}
-              onPopoverPreviewTab={onPopoverPreviewTab}
-              onSwitchToTab={onSwitchToTab}
-              onSplitWithTab={onSplitWithTab}
-              onSplitWithNewTab={onSplitWithNewTab}
-              shortcutsEnabled={shortcutsEnabled}
-            />
-          </BrowserFrameBenchmarkProfiler>
+          <AddressBar
+            displayTitle={displayTitle}
+            displaySubtitle={displaySubtitle}
+            displayPathLabel={displayPathLabel}
+            displayPathLabelTrailingSlash={displayPathLabelTrailingSlash}
+            url={url}
+            isLoading={isLoading}
+            progress={progress}
+            onSubmit={onSubmit}
+            webContents={webContents}
+            onReload={() => onReload()}
+            pendingPermission={pendingPermission}
+            registerPermissionAnchor={registerPermissionAnchor}
+            pwaInstall={pwaInstall}
+            onCopyLink={onCopyLink}
+            onShare={onShare}
+            onClearCache={onClearCache}
+            onClearCookies={onClearCookies}
+            onOpenAdvancedSettings={onOpenAdvancedSettings}
+            getAdsBlocked={getAdsBlocked}
+            setAdsBlocked={setAdsBlocked}
+            getAutoPipEnabled={getAutoPipEnabled}
+            setAutoPipEnabled={setAutoPipEnabled}
+            bookmark={bookmark}
+            tabs={tabs}
+            activeTabId={activeTabId}
+            onPopoverPreviewTab={onPopoverPreviewTab}
+            onSwitchToTab={onSwitchToTab}
+            onSplitWithTab={onSplitWithTab}
+            onSplitWithNewTab={onSplitWithNewTab}
+            shortcutsEnabled={shortcutsEnabled}
+          />
         </div>
-        <BrowserFrameBenchmarkProfiler id="ExtensionActionToolbar">
-          <ExtensionActionToolbar tab={extensionActionTab} onOpenUrl={onSubmit} />
-        </BrowserFrameBenchmarkProfiler>
+        <ExtensionActionToolbar tab={extensionActionTab} onOpenUrl={onSubmit} />
         {showTerminalToggleButton ? (
           <Tooltip
             title={terminalToggleDisabled ? 'Attach a project to open terminal' : 'Toggle terminal'}
@@ -369,7 +335,7 @@ export default function BrowserTopBar({
           <Tooltip title="Open chat">
             <button
               type="button"
-              className="flex h-7 items-center gap-1.5 rounded-md bg-(--theme-surface-input) px-2 text-[13px] font-medium text-(--theme-fg-primary) transition-colors hover:bg-(--theme-surface-input-hover)"
+              className="flex h-7 items-center gap-1.5 rounded-md bg-[#F2F2F2] px-2 text-[13px] font-medium text-(--theme-fg-primary) transition-colors hover:bg-neutral-200 dark:bg-[#F2F2F2]"
               onClick={onToggleChatPanel}
               aria-label="Open chat"
             >
@@ -406,12 +372,10 @@ export default function BrowserTopBar({
         </div>
       </div>
       {showNewtabBookmarksBar ? (
-        <BrowserFrameBenchmarkProfiler id="BookmarksBar">
-          <BookmarksBar
-            items={newtabBookmarks}
-            onOpenUrl={onSubmit}
-          />
-        </BrowserFrameBenchmarkProfiler>
+        <BookmarksBar
+          items={newtabBookmarks}
+          onOpenUrl={onSubmit}
+        />
       ) : null}
     </>
   )

@@ -4,19 +4,11 @@
 import '@main/lib/swallow-stdio-epipe'
 import '@main/lib/internal-pages/register-browser-shell-scheme'
 
-import { mkdirSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, session, type Rectangle, type SaveDialogOptions } from 'electron'
-
-const browserShellUserDataDir = process.env.BROWSER_SHELL_USER_DATA_DIR?.trim()
-if (browserShellUserDataDir) {
-  const resolvedUserDataDir = resolve(browserShellUserDataDir)
-  mkdirSync(resolvedUserDataDir, { recursive: true })
-  app.setPath('userData', resolvedUserDataDir)
-}
 
 import type { BrowserShellProfileRecord, OpenProfileWindowResult } from '@shared/profiles/contracts'
 import { PROFILES_UPDATED_EVENT } from '@shared/profiles/channels'
@@ -60,9 +52,6 @@ import {
 import { registerBookmarkHandlers } from '@main/features/bookmarks/bookmarks'
 import { registerDownloadsHandlers } from '@main/features/downloads/downloads'
 import { registerDownloadsForAllProfiles } from '@main/features/downloads/session'
-import {
-  registerContentBlockingHandlers,
-} from '@main/features/content-blocking/content-blocking'
 import { registerAuthDialogHandlers } from '@main/features/auth/auth-dialogs'
 import { registerJavaScriptDialogHandlers } from '@main/features/dialogs/javascript-dialogs'
 import { registerChatHistoryHandlers } from '@main/lib/chat/chat-history'
@@ -207,10 +196,7 @@ import { createBrowserWindow } from '@main/windows/create-browser-window'
 import { applyTrafficLightPositionForLayout, setTrafficLightVisibility } from '@main/windows/browser-window-options'
 import { buildBrowserUserAgent } from '@main/lib/browser-user-agent'
 import { configureProfileSettingsActions, openSettingsWindow, refreshSettingsWindow } from '@main/features/settings/settings-router'
-import {
-  getNativeSettingsPreferences,
-  updateNativeSettingsPreferences,
-} from '@main/features/settings/settings-preferences-store'
+import { getNativeSettingsPreferences, updateNativeSettingsPreferences } from '@main/features/settings/settings-preferences-store'
 import {
   BROWSER_KEYBINDINGS_GET_SNAPSHOT_CHANNEL,
   BROWSER_KEYBINDINGS_GET_CONTENTVIEW_PRELOAD_PATH_CHANNEL,
@@ -335,10 +321,6 @@ function resolveBrowserShellProfileForWindow(
   return getPrivateBrowsingProfile(profileId) ?? (profileId ? profileRegistry.getProfile(profileId) : null)
 }
 
-function resolveDownloadScopeForWindow(window: BrowserWindow | null): string | null {
-  return resolveBrowserShellProfileForWindow(window)?.partition ?? null
-}
-
 function extensionAccessAllowedForWindow(window: BrowserWindow | null): boolean {
   const profile = resolveBrowserShellProfileForWindow(window)
     ?? profileRegistry.getProfile(resolveProfileForWindow(window))
@@ -431,9 +413,6 @@ function broadcastKeybindingsUpdated(): void {
 function refreshApplicationMenu(): void {
   installApplicationMenu({
     createWindow: (profileId) => createAndRegisterManagedWindow({ profileId }),
-    createPrivateWindow: () => {
-      void openPrivateBrowsingWindow()
-    },
     openSettings: (options) => {
       openSettingsWindow(options)
     },
@@ -1202,13 +1181,6 @@ app.whenReady().then(async () => {
     importChromeProfile: importFromAnotherBrowser,
   })
   registerSettingsHandlers()
-  registerContentBlockingHandlers({
-    resolveSessionForWindow: (window) => {
-      const profile = resolveBrowserShellProfileForWindow(window)
-        ?? profileRegistry.getProfile(resolveProfileForWindow(window))
-      return profile ? session.fromPartition(profile.partition) : session.defaultSession
-    },
-  })
   registerPwaHandlers()
   registerExtensionInstallHandlers()
   registerDevToolsHandlers()
@@ -1244,9 +1216,7 @@ app.whenReady().then(async () => {
     (profileId) => profileWindowManager.getWindowsForProfile(profileId),
   )
   setIsBrowserShellWindow((windowId) => profileWindowManager.getWindowProfileId(windowId) !== null)
-  registerDownloadsHandlers({
-    resolveScopeForWindow: resolveDownloadScopeForWindow,
-  })
+  registerDownloadsHandlers()
   registerTabSwitcherHandlers()
   registerTabSessionHandlers(
     (windowId) => profileWindowManager.getWindowProfileId(windowId),
@@ -1475,9 +1445,6 @@ app.whenReady().then(async () => {
         createAndRegisterManagedWindow({
           profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
         })
-      },
-      'app.new-incognito-window': () => {
-        void openPrivateBrowsingWindow()
       },
       'app.close-window': () => {
         const focused = BrowserWindow.getFocusedWindow()

@@ -15,7 +15,6 @@ interface UseDropdownLifecycleOptions {
   triggerRef: React.RefObject<HTMLButtonElement | null>
   inputRef: React.RefObject<HTMLInputElement | null>
   width: number
-  height?: number
   verticalGap: number
   viewportPadding: number
 }
@@ -43,7 +42,6 @@ export function useDropdownLifecycle({
   triggerRef,
   inputRef,
   width,
-  height,
   verticalGap,
   viewportPadding,
 }: UseDropdownLifecycleOptions): UseDropdownLifecycleResult {
@@ -60,11 +58,9 @@ export function useDropdownLifecycle({
     setPosition(
       dropdownPositionFromTrigger(trigger, {
         width,
-        height,
         verticalGap,
         viewportPadding,
         viewportWidth: window.innerWidth,
-        viewportHeight: window.innerHeight,
       }),
     )
   }

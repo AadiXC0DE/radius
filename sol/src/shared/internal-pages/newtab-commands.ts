@@ -1,12 +1,7 @@
 import type { MentionContextDescriptor } from '@inspector/contracts'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '../chat/contracts.ts'
 
-export const NEWTAB_START_CHAT_COMMAND_ORIGIN = 'browser-shell://chat'
-export const LEGACY_NEWTAB_START_CHAT_COMMAND_ORIGIN = 'browser-shell://newtab'
-
-function isNewtabCommandUrl(url: URL): boolean {
-  return url.protocol === 'browser-shell:' && (url.hostname === 'chat' || url.hostname === 'newtab')
-}
+export const NEWTAB_START_CHAT_COMMAND_ORIGIN = 'browser-shell://newtab'
 
 /**
  * DOM events the host renderer dispatches into the mounted newtab page
@@ -78,10 +73,10 @@ export const NEWTAB_START_CHAT_HASH_PREFIX = 'start-chat'
 export const NEWTAB_OPEN_URL_HASH_PREFIX = 'open-url'
 
 export function parseNewtabStartChatCommandUrl(rawUrl: string | undefined): string | null {
+  if (!rawUrl?.startsWith(NEWTAB_START_CHAT_COMMAND_ORIGIN)) return null
   try {
-    if (!rawUrl) return null
     const url = new URL(rawUrl)
-    if (!isNewtabCommandUrl(url)) return null
+    if (url.protocol !== 'browser-shell:' || url.hostname !== 'newtab') return null
     const isLegacyPathCommand = url.pathname === '/start-chat'
     const isRoutedQueryCommand =
       (url.pathname === '/' || url.pathname === '') && url.searchParams.get('startChat') === '1'
@@ -109,10 +104,10 @@ function withNewtabHashUrl<T>(
   prefix: string,
   mapParams: (params: URLSearchParams) => T | null,
 ): T | null {
+  if (!rawUrl?.startsWith(NEWTAB_START_CHAT_COMMAND_ORIGIN)) return null
   try {
-    if (!rawUrl) return null
     const url = new URL(rawUrl)
-    if (!isNewtabCommandUrl(url)) return null
+    if (url.protocol !== 'browser-shell:' || url.hostname !== 'newtab') return null
     const hash = url.hash.startsWith('#') ? url.hash.slice(1) : url.hash
     if (!hash.startsWith(`${prefix}-`)) return null
     const queryIndex = hash.indexOf('?')
@@ -212,10 +207,10 @@ export function parseNewtabOpenUrlHashCommandUrl(rawUrl: string | undefined): st
 }
 
 function newtabHashSignal(rawUrl: string | undefined, prefix: string): boolean {
+  if (!rawUrl?.startsWith(NEWTAB_START_CHAT_COMMAND_ORIGIN)) return false
   try {
-    if (!rawUrl) return false
     const url = new URL(rawUrl)
-    if (!isNewtabCommandUrl(url)) return false
+    if (url.protocol !== 'browser-shell:' || url.hostname !== 'newtab') return false
     const hash = url.hash.startsWith('#') ? url.hash.slice(1) : url.hash
     return hash.startsWith(prefix)
   } catch {

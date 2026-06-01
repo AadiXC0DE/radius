@@ -45,6 +45,24 @@ function finiteNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
+/**
+ * Accepts both Playwright/CUA-style positional coordinates (`click(x, y, opts?)`)
+ * and the object form (`click({ x, y, ... })`). A numeric first argument is
+ * treated as `x`, the second as `y`, and a trailing object is merged in for
+ * extra fields like `button`/`clickCount`/`deltaX`.
+ */
+function coercePositionalCoordinates(input: unknown, rest: readonly unknown[]): Record<string, unknown> {
+  if (typeof input === 'number') {
+    const [second, third] = rest
+    const merged: Record<string, unknown> = { x: input }
+    if (typeof second === 'number') merged.y = second
+    const extra = typeof second === 'object' && second !== null ? second : third
+    if (extra && typeof extra === 'object') Object.assign(merged, extra)
+    return merged
+  }
+  return input && typeof input === 'object' ? input as Record<string, unknown> : {}
+}
+
 export function clampTimeout(value: unknown, fallback: number, max: number): number {
   const candidate = finiteNumber(value)
   return candidate === null ? fallback : Math.max(100, Math.min(candidate, max))
@@ -60,12 +78,8 @@ export function parseBrowserRunNavigateInput(input: { url: string; timeoutMs?: u
     if (!['http:', 'https:', 'browser-shell:'].includes(parsed.protocol)) {
       throw new Error(`Unsupported navigation protocol: ${parsed.protocol}`)
     }
-    const isAllowedStartPage =
-      (parsed.hostname === 'chat' || parsed.hostname === 'newtab') &&
-      (parsed.pathname === '/' || parsed.pathname === '') &&
-      !parsed.searchParams.has('id')
-    if (parsed.protocol === 'browser-shell:' && !isAllowedStartPage) {
-      throw new Error('tab.goto only allows browser-shell://chat/ internal navigation.')
+    if (parsed.protocol === 'browser-shell:' && !(parsed.hostname === 'newtab' && parsed.pathname === '/')) {
+      throw new Error('tab.goto only allows browser-shell://newtab/ internal navigation.')
     }
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('Unsupported navigation protocol')) throw error
@@ -78,8 +92,8 @@ export function parseBrowserRunNavigateInput(input: { url: string; timeoutMs?: u
   }
 }
 
-export function parseBrowserRunClickInput(input: unknown): BrowserRunClickInput {
-  const candidate = input && typeof input === 'object' ? input as Record<string, unknown> : {}
+export function parseBrowserRunClickInput(input: unknown, ...rest: unknown[]): BrowserRunClickInput {
+  const candidate = coercePositionalCoordinates(input, rest)
   const x = finiteNumber(candidate.x)
   const y = finiteNumber(candidate.y)
   if (x === null || y === null) {
@@ -91,8 +105,8 @@ export function parseBrowserRunClickInput(input: unknown): BrowserRunClickInput 
   return { x, y, button, clickCount }
 }
 
-export function parseBrowserRunMoveInput(input: unknown): { x: number; y: number } {
-  const candidate = input && typeof input === 'object' ? input as Record<string, unknown> : {}
+export function parseBrowserRunMoveInput(input: unknown, ...rest: unknown[]): { x: number; y: number } {
+  const candidate = coercePositionalCoordinates(input, rest)
   const x = finiteNumber(candidate.x)
   const y = finiteNumber(candidate.y)
   if (x === null || y === null) {
@@ -141,25 +155,27 @@ function normalizeBrowserRunKeyModifier(value: unknown): 'alt' | 'control' | 'me
   if (typeof value !== 'string') return null
   switch (value.toLowerCase()) {
     case 'alt':
+    case 'option':
       return 'alt'
     case 'control':
+    case 'ctrl':
       return 'control'
     case 'meta':
+    case 'cmd':
+    case 'command':
       return 'meta'
     case 'shift':
       return 'shift'
     case 'controlormeta':
+    case 'commandorcontrol':
+    case 'cmdorctrl':
       return process.platform === 'darwin' ? 'meta' : 'control'
     default:
       return null
   }
 }
 
-export function normalizeBrowserRunKey(value: unknown): string {
-  if (typeof value !== 'string' || value.trim().length === 0) {
-    throw new Error('keypress expects a non-empty key string.')
-  }
-  const raw = value.trim()
+function normalizeSingleBrowserRunKey(raw: string): string {
   const special: Record<string, string> = {
     enter: 'Enter',
     tab: 'Tab',
@@ -182,17 +198,68 @@ export function normalizeBrowserRunKey(value: unknown): string {
   throw new Error(`keypress does not support key ${raw}. Use special keys or one printable shortcut key.`)
 }
 
-export function parseBrowserRunKeypressInput(input: unknown): BrowserRunKeypressInput {
-  const candidate = input && typeof input === 'object' ? input as Record<string, unknown> : {}
-  const key = normalizeBrowserRunKey(candidate.key)
-  const modifiers = Array.isArray(candidate.modifiers)
-    ? candidate.modifiers.map(normalizeBrowserRunKeyModifier).filter((modifier): modifier is 'alt' | 'control' | 'meta' | 'shift' => Boolean(modifier))
-    : []
-  return { key, modifiers: Array.from(new Set(modifiers)) }
+/**
+ * Splits a combined key string into modifiers + the trailing key, supporting
+ * Playwright-style chords like `"Control+A"`, `"Meta+A"`, or `"Shift+Tab"`.
+ * Recognized modifier tokens (`Control`/`Ctrl`/`Meta`/`Cmd`/`Command`/`Alt`/
+ * `Option`/`Shift`/`ControlOrMeta`) are peeled off; the final segment is
+ * normalized as the key. `extraModifiers` (e.g. an explicit `modifiers` option)
+ * are merged in and de-duplicated.
+ */
+export function parseBrowserRunKeyCombo(value: unknown, extraModifiers: unknown[] = []): BrowserRunKeypressInput {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new Error('keypress expects a non-empty key string.')
+  }
+  const segments = value.trim().split('+').map((segment) => segment.trim()).filter(Boolean)
+  // A single "+" key (no modifiers) should still be typable.
+  if (segments.length === 0) return { key: normalizeSingleBrowserRunKey('+'), modifiers: [] }
+  const keyToken = segments[segments.length - 1]
+  const modifierTokens = segments.slice(0, -1)
+  const modifiers = [...modifierTokens, ...extraModifiers]
+    .map(normalizeBrowserRunKeyModifier)
+    .filter((modifier): modifier is 'alt' | 'control' | 'meta' | 'shift' => Boolean(modifier))
+  return {
+    key: normalizeSingleBrowserRunKey(keyToken),
+    modifiers: Array.from(new Set(modifiers)),
+  }
 }
 
-export function parseBrowserRunScrollInput(input: unknown): BrowserRunScrollInput {
+export function normalizeBrowserRunKey(value: unknown): string {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new Error('keypress expects a non-empty key string.')
+  }
+  return parseBrowserRunKeyCombo(value).key
+}
+
+export function parseBrowserRunKeypressInput(input: unknown): BrowserRunKeypressInput {
+  // Accept the bare-string form (`keypress('Escape')`, `keypress('Control+A')`)
+  // that mirrors Playwright's `keyboard.press`, alongside the object form
+  // (`{ key, modifiers }`). Previously a bare string fell through to `{}` and
+  // threw "keypress expects a non-empty key string" even though a valid key was
+  // passed — and it was inconsistent with parseBrowserRunScrollInput, which
+  // accepts its positional form.
+  if (typeof input === 'string') {
+    return parseBrowserRunKeyCombo(input)
+  }
   const candidate = input && typeof input === 'object' ? input as Record<string, unknown> : {}
+  return parseBrowserRunKeyCombo(
+    candidate.key,
+    Array.isArray(candidate.modifiers) ? candidate.modifiers : [],
+  )
+}
+
+export function parseBrowserRunScrollInput(input: unknown, ...rest: unknown[]): BrowserRunScrollInput {
+  // Positional form maps to (deltaX, deltaY) to mirror mouse-wheel intent.
+  const candidate = typeof input === 'number'
+    ? (() => {
+        const [second, third] = rest
+        const merged: Record<string, unknown> = { deltaX: input }
+        if (typeof second === 'number') merged.deltaY = second
+        const extra = typeof second === 'object' && second !== null ? second : third
+        if (extra && typeof extra === 'object') Object.assign(merged, extra)
+        return merged
+      })()
+    : input && typeof input === 'object' ? input as Record<string, unknown> : {}
   const x = finiteNumber(candidate.x)
   const y = finiteNumber(candidate.y)
   const deltaX = finiteNumber(candidate.deltaX) ?? 0

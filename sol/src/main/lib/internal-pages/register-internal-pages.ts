@@ -14,6 +14,7 @@ import {
 } from '@shared/internal-pages/define'
 import { CHAT_PAGE } from '@shared/internal-pages/contracts/chat'
 import { DOWNLOADS_PAGE } from '@shared/internal-pages/contracts/downloads'
+import { NEWTAB_PAGE } from '@shared/internal-pages/contracts/newtab'
 import { TAB_TEAROUT_DEBUG_PAGE } from '@shared/internal-pages/contracts/tab-tearout-debug'
 
 // Catalogue of every internal page the browser-shell ships. Each entry is a
@@ -22,6 +23,7 @@ import { TAB_TEAROUT_DEBUG_PAGE } from '@shared/internal-pages/contracts/tab-tea
 // declarations. Adding a page is one line here plus the matching React
 // source under `src/renderer/internal-pages/<name>/`.
 export const INTERNAL_PAGES: readonly InternalPage[] = [
+  NEWTAB_PAGE,
   TAB_TEAROUT_DEBUG_PAGE,
   DOWNLOADS_PAGE,
   CHAT_PAGE,

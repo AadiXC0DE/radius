@@ -4,8 +4,6 @@ import { Check } from 'lucide-react'
 interface NewtabDropdownMenuProps<T extends string> {
   options: readonly T[]
   selectedValue?: T
-  menuRef?: React.Ref<HTMLDivElement>
-  style?: React.CSSProperties
   getOptionIcon?: (value: T) => React.ReactNode
   isOptionDisabled?: (value: T) => boolean
   onSelect: (value: T) => void
@@ -14,8 +12,6 @@ interface NewtabDropdownMenuProps<T extends string> {
 export function NewtabDropdownMenu<T extends string>({
   options,
   selectedValue,
-  menuRef,
-  style,
   getOptionIcon,
   isOptionDisabled,
   onSelect,
@@ -29,7 +25,7 @@ export function NewtabDropdownMenu<T extends string>({
   ].filter(Boolean).join(' ')
 
   return (
-    <div ref={menuRef} className={className} role="menu" style={style}>
+    <div className={className} role="menu">
       {options.map((option) => {
         const isSelected = option === selectedValue
         const disabled = Boolean(isOptionDisabled?.(option))

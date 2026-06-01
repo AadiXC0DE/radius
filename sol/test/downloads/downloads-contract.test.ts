@@ -39,41 +39,7 @@ test('preload exposes the complete downloads API', () => {
 test('downloads handlers are registered at startup', () => {
   const mainSource = readSource('src/main/index.ts')
   assert.match(mainSource, /registerDownloadsForAllProfiles\(profileRegistry\)/)
-  assert.match(mainSource, /registerDownloadsHandlers\(\{\s*resolveScopeForWindow: resolveDownloadScopeForWindow,\s*\}\)/)
-})
-
-test('download recencies are scoped to the owning profile partition', () => {
-  const mainSource = readSource('src/main/index.ts')
-  const serviceSource = readSource('src/main/features/downloads/download-service.ts')
-  const handlersSource = readSource('src/main/features/downloads/downloads.ts')
-  const sessionSource = readSource('src/main/features/downloads/session.ts')
-  const privateBrowsingSource = readSource('src/main/features/private-browsing/private-browsing.ts')
-  const nativePopoverSource = readSource('src/main/features/downloads/native-downloads-popover-router.ts')
-
-  assert.match(mainSource, /function resolveDownloadScopeForWindow/)
-  assert.match(mainSource, /resolveBrowserShellProfileForWindow\(window\)\?\.partition/)
-  assert.match(serviceSource, /private readonly recordScopes = new Map<string, string>\(\)/)
-  assert.match(serviceSource, /installSession\(ses: Session, scopeId: string\)/)
-  assert.match(serviceSource, /list\(scopeId\?: string \| null\)/)
-  assert.match(serviceSource, /clear\(scopeId\?: string \| null\)/)
-  assert.match(serviceSource, /this\.resolveWindowScope\(window\) === scopeId/)
-  assert.match(handlersSource, /downloadService\.list\(scopeForSender\(event\.sender\)\)/)
-  assert.match(handlersSource, /downloadService\.clear\(scopeForSender\(event\.sender\)\)/)
-  assert.match(sessionSource, /registerDownloadsForSession\(session\.fromPartition\(profile\.partition\), profile\.partition\)/)
-  assert.match(privateBrowsingSource, /registerDownloadsForSession\(privateSession, profile\.partition\)/)
-  assert.match(nativePopoverSource, /activeScopeId/)
-  assert.match(nativePopoverSource, /downloadService\s*\.\s*list\(this\.activeScopeId\)/)
-  assert.match(nativePopoverSource, /downloadService\.clear\(this\.activeScopeId\)/)
-})
-
-test('browser downloads default to the user Downloads folder', () => {
-  const source = readSource('src/main/features/downloads/download-service.ts')
-
-  assert.match(source, /function resolveDownloadsDirectory\(\)/)
-  assert.match(source, /process\.env\.BSHELL_DOWNLOADS_DIR/)
-  assert.match(source, /app\.getPath\('home'\), 'Downloads'/)
-  assert.match(source, /fs\.mkdirSync\(homeDownloads, \{ recursive: true \}\)/)
-  assert.doesNotMatch(source, /const downloadsDirectory = process\.env\.BSHELL_DOWNLOADS_DIR \|\| app\.getPath\('downloads'\)/)
+  assert.match(mainSource, /registerDownloadsHandlers\(\)/)
 })
 
 test('downloads internal page is part of the registered page catalog', () => {

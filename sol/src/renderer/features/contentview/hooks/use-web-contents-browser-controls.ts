@@ -96,28 +96,31 @@ export function useWebContentsBrowserControls(
 
   const getAdsBlocked = useCallback(async (): Promise<boolean> => {
     const url = state?.url.trim()
-    if (!url) return false
+    if (!typedWebContents?.contentSettings || !url) return false
     try {
-      const blockingState = await window.browserShell.contentBlocking.getSiteState({ url })
-      return blockingState.effectiveEnabled
+      const value = await typedWebContents.contentSettings.get('ads', url)
+      return value === 'block'
     } catch {
       return false
     }
-  }, [state?.url])
+  }, [state?.url, typedWebContents])
 
   const setAdsBlocked = useCallback(async (blocked: boolean) => {
     const url = state?.url.trim()
-    if (!url) return
+    if (!typedWebContents?.contentSettings || !url) return
+    let host = ''
     try {
-      await window.browserShell.contentBlocking.setSiteEnabled({ url, enabled: blocked })
-      if (typedWebContents && !typedWebContents.isDestroyed) {
-        typedWebContents.reload({ ignoreCache: true })
-        onNavigate()
-      }
+      host = new URL(url).hostname
+    } catch {
+      return
+    }
+    if (!host) return
+    try {
+      await typedWebContents.contentSettings.set('ads', `[*.]${host}`, blocked ? 'block' : 'allow')
     } catch (error) {
       console.error('[browser-shell] set ads blocking failed', error)
     }
-  }, [onNavigate, state?.url, typedWebContents])
+  }, [state?.url, typedWebContents])
 
   const getAutoPipEnabled = useCallback(async (): Promise<boolean> => {
     const url = state?.url.trim()

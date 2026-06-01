@@ -57,10 +57,11 @@ export function TabsSidebarGroupTabRow({
   const groupIsActive = isTabSlotEntryVisiblyActive(groupSlotLeaves, state)
   const draggingGroupVisual = state.draggingGroupVisual
   const wholeGroupIsDragging = draggingGroupVisual?.groupId === item.group.id
-  const groupIsVisuallyHovered = state.popoverPreviewTabId === groupTab.tabId
+  const groupIsVisuallyHovered =
+    state.hoveredTabId === groupTab.tabId || state.popoverPreviewTabId === groupTab.tabId
   const groupBackgroundIsHovered =
     state.hoveredGroupId === item.group.id ||
-    item.group.tabIds.some((tabId) => state.popoverPreviewTabId === tabId)
+    item.group.tabIds.some((tabId) => state.hoveredTabId === tabId || state.popoverPreviewTabId === tabId)
   const groupIsTornOut = state.tornOutTabId === groupTab.tabId
   const wholeGroupIsTornOut = state.tornOutGroupId === item.group.id
   const groupIsReordering = state.reorderingTabId === groupTab.tabId
@@ -99,7 +100,6 @@ export function TabsSidebarGroupTabRow({
           tabIndex={0}
           className="tabs-sidebar__tab"
           data-active={groupIsActive ? 'true' : 'false'}
-          data-dragging={state.draggingTabId === groupTab.tabId ? 'true' : 'false'}
           data-hovered={!state.isTabDragInProgress && groupIsVisuallyHovered ? 'true' : 'false'}
           data-in-group="true"
           onMouseEnter={(event) => {
@@ -136,7 +136,7 @@ export function TabsSidebarGroupTabRow({
               />
             </>
           )}
-          {!groupIsSplit && (
+          {!groupIsSplit && (state.hoveredTabId === groupTab.tabId || state.draggingTabId === groupTab.tabId) && (
             <button
               type="button"
               className="tabs-sidebar__close"

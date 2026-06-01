@@ -3,13 +3,34 @@ export const BROWSER_RUN_TAB_CAPABILITIES = {
   query: ['searchPage', 'findText', 'findElements'],
   nativeInput: ['click', 'doubleClick', 'move', 'drag', 'type', 'keypress', 'scroll'],
   domInput: ['click', 'doubleClick', 'scroll', 'type', 'keypress'],
-  autofill: ['state', 'trigger', 'accept', 'dismiss', 'passwords.fillBestMatch'],
   clipboard: ['readText', 'writeText', 'read', 'write'],
+  navigation: ['goto', 'goBack', 'goForward', 'reload', 'url', 'getURL', 'frames'],
   locators: ['locator', 'frameLocator', 'getByRole', 'getByText', 'getByLabel', 'getByPlaceholder', 'getByTestId'],
+  locatorActions: [
+    'click', 'dblclick', 'fill', 'type', 'press', 'selectOption', 'check', 'uncheck', 'isChecked',
+    'getAttribute', 'innerText', 'textContent', 'isVisible', 'isEnabled', 'focus', 'boundingBox',
+    'count', 'all', 'first', 'last', 'nth', 'filter', 'scrollIntoViewIfNeeded', 'waitFor', 'evaluate', 'evaluateAll',
+  ],
   solwright: ['observe', 'controls', 'selectOption', 'expectPopup', 'dragAndDrop'],
+  network: ['startCapture', 'collect', 'stop', 'captureResponses'],
+  workbench: {
+    note: 'The browser_run cell is a web-flavored JS workbench, not a Node REPL and not the page.',
+    globals: [
+      'fetch', 'URL', 'URLSearchParams', 'Headers', 'Request', 'Response', 'Blob', 'File', 'FormData',
+      'btoa', 'atob', 'TextEncoder', 'TextDecoder', 'crypto', 'structuredClone', 'queueMicrotask',
+      'console', 'setTimeout', 'clearTimeout',
+    ],
+    unavailable: ['Buffer', 'process', 'require', 'window', 'document', 'location'],
+  },
+  pageEvaluation: {
+    note: 'tab.playwright.evaluate / page.evaluate run in a read-only isolated world; document, window, and location are available there.',
+    readonly: true,
+  },
   guardrails: [
-    'read-only page evaluation by default',
+    'page evaluation runs read-only in an isolated world: document.cookie reads empty, localStorage/sessionStorage are undefined, and writes to cookies/storage/globals/navigation are blocked',
+    'use tab.playwright.evaluate(() => ...) for page DOM (document/window/location); workbench-level code has no document/window/location',
     'no hidden input/password/cookie/localStorage/token extraction',
+    'navigation, clicks, and fetch are command-gated: the chat page and file: URLs are blocked',
     'browser_claim_tab cannot claim the chat page',
   ],
 } as const

@@ -12,22 +12,15 @@ import {
   isSidebarPinnedBoundaryActive,
   isSidebarPinnedDropLeadingEdgeActive,
   isSidebarPinnedGroupSourceExitActive,
-  prepareSidebarPinnedTargetTable,
-  resolvePreparedSidebarPinnedTarget,
   resolveSidebarPinnedGroupBottomDropTarget,
   resolveSidebarPinnedGroupReleasePendingDrop,
   resolveSidebarPinnedGroupSourceExitBoundaryClientY,
-  resolveSidebarPinnedSectionAnchorMarginPx,
   resolveSidebarPinnedBoundaryClientRect,
   resolveSidebarPinnedDropZoneClientRect,
   shouldCommitSidebarPinnedGroupDropOnRelease,
-  shouldUseSidebarPinnedDropZoneRelease,
   shouldFadeSidebarPinnedGroupDivider,
   stabilizeSidebarPinnedGroupDropTarget,
 } from '../../src/renderer/features/tabs/lib/sidebar-pinned-section-layout.ts'
-import {
-  buildSidebarPinnedRuntimeTransformCommand,
-} from '../../src/renderer/features/tabs/lib/sidebar-pinned-runtime-preview.ts'
 
 function rect(top: number, bottom: number, left = 8, right = 248) {
   return { bottom, left, right, top }
@@ -63,185 +56,6 @@ test('non-empty pinned drop zone keeps the rendered pinned section bounds', () =
   })
 
   assert.deepEqual(zone, sectionRect)
-})
-
-test('prepared pinned target table resolves tile index and rect by lookup', () => {
-  const table = prepareSidebarPinnedTargetTable({
-    metrics: {
-      paddingLeft: 8,
-      paddingRight: 8,
-      paddingTop: 8,
-    },
-    pinnedTabSlotEntriesLength: 3,
-    sourcePinned: false,
-    zoneRect: rect(64, 158, 8, 248),
-  })
-
-  assert.ok(table)
-  assert.equal(table.columns, 4)
-  assert.equal(table.nextPinnedCount, 4)
-  assert.deepEqual(resolvePreparedSidebarPinnedTarget(table, {
-    clientX: 190,
-    clientY: 82,
-  }), {
-    index: 3,
-    rect: {
-      height: 40,
-      left: 190,
-      top: 72,
-      width: 52,
-    },
-  })
-})
-
-test('prepared pinned target table keeps source-pinned drag count stable', () => {
-  const table = prepareSidebarPinnedTargetTable({
-    metrics: {
-      paddingLeft: 8,
-      paddingRight: 8,
-      paddingTop: 8,
-    },
-    pinnedTabSlotEntriesLength: 3,
-    sourcePinned: true,
-    zoneRect: rect(64, 158, 8, 248),
-  })
-
-  assert.ok(table)
-  assert.equal(table.nextPinnedCount, 3)
-  assert.deepEqual(resolvePreparedSidebarPinnedTarget(table, {
-    clientX: 1000,
-    clientY: 1000,
-  })?.index, 2)
-})
-
-test('pinned section anchor margin keeps normal rows on the row-step grid with an 8px gutter', () => {
-  assert.equal(resolveSidebarPinnedSectionAnchorMarginPx(1), -4)
-  assert.equal(resolveSidebarPinnedSectionAnchorMarginPx(2), -4)
-})
-
-test('pinned runtime preview precomputes normal-to-pinned tile shifts', () => {
-  const currentTable = prepareSidebarPinnedTargetTable({
-    metrics: {
-      paddingLeft: 8,
-      paddingRight: 8,
-      paddingTop: 8,
-    },
-    pinnedTabSlotEntriesLength: 3,
-    sourcePinned: true,
-    zoneRect: rect(64, 158, 8, 248),
-  })
-  const previewTable = prepareSidebarPinnedTargetTable({
-    metrics: {
-      paddingLeft: 8,
-      paddingRight: 8,
-      paddingTop: 8,
-    },
-    pinnedTabSlotEntriesLength: 3,
-    sourcePinned: false,
-    zoneRect: rect(64, 158, 8, 248),
-  })
-
-  const command = buildSidebarPinnedRuntimeTransformCommand({
-    currentTable,
-    entries: [
-      { leaves: [{ tabId: 1 }], slotId: 'a' },
-      { leaves: [{ tabId: 2 }], slotId: 'b' },
-      { leaves: [{ tabId: 3 }], slotId: 'c' },
-    ],
-    preview: {
-      draggedTabId: 10,
-      sourcePinned: false,
-      targetIndex: 1,
-    },
-    previewTable,
-  })
-
-  assert.ok(command)
-  assert.equal(command.sectionMarginBottomPx, -4)
-  assert.deepEqual([...command.transforms], [
-    ['pinned:b', 'translate3d(39px, 0px, 0)'],
-    ['pinned:c', 'translate3d(20px, 0px, 0)'],
-  ])
-})
-
-test('pinned runtime preview precomputes source-pinned reorder shifts', () => {
-  const table = prepareSidebarPinnedTargetTable({
-    metrics: {
-      paddingLeft: 8,
-      paddingRight: 8,
-      paddingTop: 8,
-    },
-    pinnedTabSlotEntriesLength: 4,
-    sourcePinned: true,
-    zoneRect: rect(64, 158, 8, 248),
-  })
-
-  const command = buildSidebarPinnedRuntimeTransformCommand({
-    currentTable: table,
-    entries: [
-      { leaves: [{ tabId: 1 }], slotId: 'a' },
-      { leaves: [{ tabId: 2 }], slotId: 'b' },
-      { leaves: [{ tabId: 3 }], slotId: 'c' },
-      { leaves: [{ tabId: 4 }], slotId: 'd' },
-    ],
-    preview: {
-      draggedTabId: 2,
-      sourcePinned: true,
-      targetIndex: 3,
-    },
-    previewTable: table,
-  })
-
-  assert.ok(command)
-  assert.equal(command.sectionMarginBottomPx, -4)
-  assert.deepEqual([...command.transforms], [
-    ['pinned:c', 'translate3d(-58px, 0px, 0)'],
-    ['pinned:d', 'translate3d(-58px, 0px, 0)'],
-  ])
-})
-
-test('pinned runtime preview precomputes temporary section height when insertion needs a new pinned row', () => {
-  const currentTable = prepareSidebarPinnedTargetTable({
-    metrics: {
-      paddingLeft: 8,
-      paddingRight: 8,
-      paddingTop: 8,
-    },
-    pinnedTabSlotEntriesLength: 4,
-    sourcePinned: true,
-    zoneRect: rect(64, 158, 8, 248),
-  })
-  const previewTable = prepareSidebarPinnedTargetTable({
-    metrics: {
-      paddingLeft: 8,
-      paddingRight: 8,
-      paddingTop: 8,
-    },
-    pinnedTabSlotEntriesLength: 4,
-    sourcePinned: false,
-    zoneRect: rect(64, 158, 8, 248),
-  })
-
-  const command = buildSidebarPinnedRuntimeTransformCommand({
-    currentTable,
-    entries: [
-      { leaves: [{ tabId: 1 }], slotId: 'a' },
-      { leaves: [{ tabId: 2 }], slotId: 'b' },
-      { leaves: [{ tabId: 3 }], slotId: 'c' },
-      { leaves: [{ tabId: 4 }], slotId: 'd' },
-    ],
-    preview: {
-      draggedTabId: 10,
-      sourcePinned: false,
-      targetIndex: 4,
-    },
-    previewTable,
-  })
-
-  assert.ok(command)
-  assert.equal(command.sectionMinHeightPx, 86)
-  assert.equal(command.sectionMarginBottomPx, -4)
-  assert.deepEqual([...command.transforms], [])
 })
 
 test('collapsed single pinned drag-out still leaves a pinned re-entry target', () => {
@@ -348,20 +162,6 @@ test('pinned boundary resolves above pinned groups when they exist', () => {
     left: pinnedGroupsRect.left,
     right: pinnedGroupsRect.right,
     y: pinnedGroupsRect.top,
-  })
-})
-
-test('pinned boundary clamps to sticky pinned section when normal rows scroll underneath', () => {
-  const boundary = resolveSidebarPinnedBoundaryClientRect({
-    listRect: rect(12, 360),
-    pinnedGroupsRect: null,
-    sectionRect: rect(64, 120),
-  })
-
-  assert.deepEqual(boundary, {
-    left: 8,
-    right: 248,
-    y: 120,
   })
 })
 
@@ -529,71 +329,6 @@ test('simulation: release predicate selects the pinned-group commit path only fo
         targetGroupId: 'pinned-group',
       },
       stageAtRelease: 'reordering',
-      tabGroups,
-      tabId: 2,
-    }),
-    false,
-  )
-})
-
-test('simulation: normal preview suppresses standalone pinned release commit', () => {
-  const tabGroups = [
-    { id: 'pinned-group', pinned: true, tabIds: [1] },
-    { id: 'normal-group', tabIds: [3] },
-  ]
-
-  assert.equal(
-    shouldUseSidebarPinnedDropZoneRelease({
-      pendingGroupDrop: null,
-      releasedInPinnedDropZone: true,
-      tabGroups,
-      tabId: 2,
-    }),
-    true,
-  )
-  assert.equal(
-    shouldUseSidebarPinnedDropZoneRelease({
-      pendingGroupDrop: {
-        tabId: 2,
-        targetGroupId: null,
-      },
-      releasedInPinnedDropZone: true,
-      tabGroups,
-      tabId: 2,
-    }),
-    false,
-  )
-  assert.equal(
-    shouldUseSidebarPinnedDropZoneRelease({
-      pendingGroupDrop: {
-        tabId: 2,
-        targetGroupId: 'normal-group',
-      },
-      releasedInPinnedDropZone: true,
-      tabGroups,
-      tabId: 2,
-    }),
-    false,
-  )
-  assert.equal(
-    shouldUseSidebarPinnedDropZoneRelease({
-      pendingGroupDrop: {
-        tabId: 2,
-        targetGroupId: 'pinned-group',
-      },
-      releasedInPinnedDropZone: true,
-      tabGroups,
-      tabId: 2,
-    }),
-    true,
-  )
-  assert.equal(
-    shouldUseSidebarPinnedDropZoneRelease({
-      pendingGroupDrop: {
-        tabId: 2,
-        targetGroupId: null,
-      },
-      releasedInPinnedDropZone: false,
       tabGroups,
       tabId: 2,
     }),

@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 
-import { app, session, type Session } from 'electron'
+import { app } from 'electron'
 
 import {
   SETTINGS_SECTION_DEFINITIONS,
@@ -39,17 +39,6 @@ import {
   PI_INFERENCE_PROVIDERS,
   type PiInferenceProviderId,
 } from '@shared/pi/inference-providers'
-
-type ElectronContentBlockingPrefs = {
-  enabled: boolean
-  blockAds: boolean
-  blockTrackers: boolean
-  blockCookieBanners: boolean
-}
-
-type ElectronContentBlockingSession = Session & {
-  getContentBlockingPrefs?: () => Partial<ElectronContentBlockingPrefs>
-}
 
 export type NativeSettingsAccountSnapshotInput = {
   name?: string | null
@@ -344,24 +333,6 @@ function buildNativeProfilesPane(selectedProfileId?: string): {
   }
 }
 
-function getContentBlockingPrefsForSettings(
-  options?: SettingsWindowShowOptions,
-): ElectronContentBlockingPrefs {
-  const registry = getProfileRegistry()
-  const profileId = options?.profileId ?? registry.getDefaultProfileId()
-  const profile = profileId ? registry.getProfile(profileId) : null
-  const browserSession = (
-    profile ? session.fromPartition(profile.partition) : session.defaultSession
-  ) as ElectronContentBlockingSession
-  const prefs = browserSession.getContentBlockingPrefs?.()
-  return {
-    enabled: prefs?.enabled ?? false,
-    blockAds: prefs?.blockAds ?? true,
-    blockTrackers: prefs?.blockTrackers ?? true,
-    blockCookieBanners: prefs?.blockCookieBanners ?? true,
-  }
-}
-
 export async function buildNativeSettingsSnapshot(
   options?: SettingsWindowShowOptions,
   account?: NativeSettingsAccountSnapshotInput
@@ -371,7 +342,6 @@ export async function buildNativeSettingsSnapshot(
   const appVersion = typeof app?.getVersion === 'function' ? app.getVersion() : '0.0.0'
   const preferences = getNativeSettingsPreferences()
   const effectiveUpdateChannel = getBrowserShellUpdateState().requestedChannel
-  const contentBlockingPrefs = getContentBlockingPrefsForSettings(options)
   const updatePhase = getNativeSettingsUpdatePhase()
   const updateStatusAccessory: NativeSettingsInfoRowSnapshot['statusAccessory'] =
     updatePhase === 'checking' ? 'loading' : updatePhase === 'checked' ? 'success' : 'none'
@@ -530,36 +500,28 @@ export async function buildNativeSettingsSnapshot(
           toolbarIcon: pane.toolbarIcon,
           rows: [
             sectionHeader('privacy-blocking-header', 'Blocking'),
-            infoRow('enable-content-blocking', 'Content blocking', {
-              checkboxValue: contentBlockingPrefs.enabled,
-              actionPayload: {
-                type: 'update-content-blocking-preference',
-                key: 'enabled',
-                value: !contentBlockingPrefs.enabled,
-              },
-            }),
             infoRow('block-ads', 'Block ads', {
-              checkboxValue: contentBlockingPrefs.blockAds,
+              checkboxValue: preferences.blockAds,
               actionPayload: {
-                type: 'update-content-blocking-preference',
+                type: 'update-preference',
                 key: 'blockAds',
-                value: !contentBlockingPrefs.blockAds,
+                value: !preferences.blockAds,
               },
             }),
             infoRow('block-trackers', 'Block trackers', {
-              checkboxValue: contentBlockingPrefs.blockTrackers,
+              checkboxValue: preferences.blockTrackers,
               actionPayload: {
-                type: 'update-content-blocking-preference',
+                type: 'update-preference',
                 key: 'blockTrackers',
-                value: !contentBlockingPrefs.blockTrackers,
+                value: !preferences.blockTrackers,
               },
             }),
             infoRow('block-cookie-banners', 'Block cookie banners', {
-              checkboxValue: contentBlockingPrefs.blockCookieBanners,
+              checkboxValue: preferences.blockCookieBanners,
               actionPayload: {
-                type: 'update-content-blocking-preference',
+                type: 'update-preference',
                 key: 'blockCookieBanners',
-                value: !contentBlockingPrefs.blockCookieBanners,
+                value: !preferences.blockCookieBanners,
               },
             }),
             infoRow('advanced-privacy-settings', 'Advanced Settings', {

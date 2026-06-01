@@ -314,7 +314,6 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
               workspacePath={workspacePath}
               onKeyDown={handleEditorKeyDown}
               extensions={editorExtensions as unknown[] | undefined}
-              immediatelyRender={isInlineReadOnly}
               className={cn(
                 'chat-input-scroll w-full bg-transparent py-0 text-sm focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed resize-none overflow-y-auto',
                 visualStyle === 'inline-start'

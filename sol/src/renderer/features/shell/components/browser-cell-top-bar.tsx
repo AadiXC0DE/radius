@@ -1,83 +1,19 @@
 import * as React from 'react'
 
 import BrowserTopBar from '@renderer/features/shell/components/browser-top-bar'
-import { useChatHostState } from '@renderer/features/chat/host/browser-shell-chat-host'
+import { useBrowserShellChatHost } from '@renderer/features/chat/host/browser-shell-chat-host'
 import { useBrowserCell } from '@renderer/features/shell/contexts/browser-cell-context'
 import { useBrowserShellFrame } from '@renderer/features/shell/contexts/browser-shell-frame-context'
-import {
-  deriveChatAddressBarDisplayMetadata,
-  type ChatAddressBarDisplayMetadata,
-} from '@renderer/features/tabs/lib/chat-tab-display-title'
+import { deriveChatAddressBarDisplayMetadata } from '@renderer/features/tabs/lib/chat-tab-display-title'
 import { derivePageAddressBarDisplayMetadata } from '@renderer/features/tabs/lib/page-address-bar-display-title'
 import { useBookmarksBarItems } from '@renderer/features/bookmarks/hooks/use-bookmarks-bar-items'
 import { isNewtabUrl } from '@shared/internal-pages/urls'
-import { isChatPageUrl } from '@shared/chat/chat-url'
-import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
-import {
-  getCachedPageTopBarTintColor,
-  rememberPageTopBarTintColor,
-} from '@renderer/features/shell/lib/page-topbar-tint-cache'
 
 const PROJECT_GIT_TRACE_ENABLED = import.meta.env.VITE_INSPECTOR_PROJECT_GIT_TRACE === '1'
-const MemoizedBrowserTopBar = React.memo(BrowserTopBar)
 
 function traceProjectGit(event: string, details: Record<string, unknown> = {}) {
   if (!PROJECT_GIT_TRACE_ENABLED) return
   console.info('[project-git:top-bar]', event, details)
-}
-
-function tabChromeMenuSignature(tab: BrowserTab): string {
-  return [
-    tab.tabId,
-    tab.browserTabId ?? '',
-    tab.title ?? '',
-    tab.url ?? '',
-    tab.favicons[0] ?? '',
-  ].join('\u0000')
-}
-
-function useStableTopBarTabs(tabs: BrowserTab[]): BrowserTab[] {
-  const signature = React.useMemo(
-    () => tabs.map(tabChromeMenuSignature).join('\u0001'),
-    [tabs],
-  )
-  const stableRef = React.useRef<{
-    signature: string
-    tabs: BrowserTab[]
-  }>({ signature, tabs })
-  if (stableRef.current.signature !== signature) {
-    stableRef.current = { signature, tabs }
-  }
-  return stableRef.current.tabs
-}
-
-type BrowserCellTopBarRenderCauseInputs = Record<string, unknown>
-
-function useBrowserCellTopBarRenderCauseDiagnostics(
-  inputs: BrowserCellTopBarRenderCauseInputs,
-): void {
-  const previousInputsRef = React.useRef<BrowserCellTopBarRenderCauseInputs | null>(null)
-  if (window.browserShell?.isTestBridgeEnabled !== true) {
-    previousInputsRef.current = inputs
-    return
-  }
-  const previousInputs = previousInputsRef.current
-
-  if (previousInputs === null) {
-    recordBenchmarkEvent('browserCellTopBar.render.cause.initial')
-  } else {
-    let changed = false
-    for (const [key, value] of Object.entries(inputs)) {
-      if (previousInputs[key] === value) continue
-      changed = true
-      recordBenchmarkEvent(`browserCellTopBar.render.cause.${key}`)
-    }
-    if (!changed) {
-      recordBenchmarkEvent('browserCellTopBar.render.cause.noTrackedInput')
-    }
-  }
-
-  previousInputsRef.current = inputs
 }
 
 /**
@@ -87,19 +23,18 @@ function useBrowserCellTopBarRenderCauseDiagnostics(
  */
 export function BrowserCellTopBar() {
   const cell = useBrowserCell()
-  return isChatPageUrl(cell.cellUrl)
-    ? <BrowserCellTopBarWithChat />
-    : <BrowserCellTopBarBody chatAddressBarDisplay={null} />
-}
-
-function BrowserCellTopBarWithChat() {
-  const cell = useBrowserCell()
+  const frame = useBrowserShellFrame()
   const {
     conversationsByScopeId,
     conversationHistoryByScopeId,
     projectsById,
     tabExtrasById,
-  } = useChatHostState()
+  } = useBrowserShellChatHost()
+
+  const tab = cell.tab
+  const fallback = frame.browserFallback
+  const newtabBookmarks = useBookmarksBarItems(cell.webContents)
+  const newtabBookmarkItems = isNewtabUrl(cell.cellUrl) ? newtabBookmarks.items : undefined
   const chatAddressBarDisplay = React.useMemo(
     () =>
       deriveChatAddressBarDisplayMetadata(
@@ -110,52 +45,17 @@ function BrowserCellTopBarWithChat() {
           projectsById,
           tabExtrasById,
         },
-        cell.tab?.tabId ?? null,
+        tab?.tabId ?? null,
       ),
     [
       cell.cellUrl,
-      cell.tab?.tabId,
       conversationHistoryByScopeId,
       conversationsByScopeId,
       projectsById,
+      tab?.tabId,
       tabExtrasById,
     ],
   )
-
-  return <BrowserCellTopBarBody chatAddressBarDisplay={chatAddressBarDisplay} />
-}
-
-function BrowserCellTopBarBody({
-  chatAddressBarDisplay,
-}: {
-  chatAddressBarDisplay: ChatAddressBarDisplayMetadata | null
-}) {
-  const cell = useBrowserCell()
-  const frame = useBrowserShellFrame()
-
-  const tab = cell.tab
-  const fallback = frame.browserFallback
-  const topBarTabs = useStableTopBarTabs(frame.tabs)
-  const topBarTabsRef = React.useRef<readonly BrowserTab[]>(topBarTabs)
-  topBarTabsRef.current = topBarTabs
-  const getTopBarTabs = React.useCallback(() => topBarTabsRef.current, [])
-  const newtab = isNewtabUrl(cell.cellUrl)
-  const newtabBookmarks = useBookmarksBarItems(newtab ? cell.webContents : null)
-  const newtabBookmarkItems = newtab ? newtabBookmarks.items : undefined
-  const webContentsTopEdgeColor =
-    typeof cell.webContents?.topEdgeColor === 'string'
-      ? cell.webContents.topEdgeColor
-      : null
-  const sampledPageThemeColor =
-    typeof tab?.topEdgeColor === 'string' ? tab.topEdgeColor : webContentsTopEdgeColor
-  const cachedPageThemeColor = React.useMemo(
-    () => getCachedPageTopBarTintColor(cell.cellUrl),
-    [cell.cellUrl],
-  )
-  React.useEffect(() => {
-    rememberPageTopBarTintColor(cell.cellUrl, sampledPageThemeColor)
-  }, [cell.cellUrl, sampledPageThemeColor])
-  const pageThemeColor = sampledPageThemeColor ?? cachedPageThemeColor
   const pageAddressBarDisplay = React.useMemo(
     () => derivePageAddressBarDisplayMetadata(cell.cellUrl, tab?.title ?? null),
     [cell.cellUrl, tab?.title],
@@ -194,31 +94,8 @@ function BrowserCellTopBarBody({
     cell.chatButton.onToggle?.()
   }, [cell.chatButton])
 
-  useBrowserCellTopBarRenderCauseDiagnostics({
-    tab,
-    webContents: cell.webContents,
-    cellUrl: cell.cellUrl,
-    pageAddressBarDisplay,
-    webContentsTopEdgeColor,
-    pendingPermission: cell.permissions.pending,
-    bookmark: cell.bookmark,
-    chatButtonEligible: cell.chatButton.eligible,
-    chatButtonReserveSlot: cell.chatButton.reserveSlot,
-    chatButtonToggle: cell.chatButton.onToggle,
-    isFocused: cell.isFocused,
-    isFirstVisible: cell.isFirstVisible,
-    isSplit: cell.isSplit,
-    activeTabId: frame.activeTabId,
-    browserFallback: frame.browserFallback,
-    sidebar: frame.sidebar,
-    topBarTabs,
-    chatAddressBarDisplay,
-    newtabBookmarkItems,
-    pageThemeColor,
-  })
-
   return (
-    <MemoizedBrowserTopBar
+    <BrowserTopBar
       displayTitle={chatAddressBarDisplay?.displayTitle ?? null}
       displaySubtitle={chatAddressBarDisplay?.displaySubtitle ?? null}
       displayPathLabel={
@@ -228,9 +105,8 @@ function BrowserCellTopBarBody({
         chatAddressBarDisplay ? false : pageAddressBarDisplay?.displayPathLabelTrailingSlash ?? false
       }
       url={cell.cellUrl}
-      pageThemeColor={pageThemeColor}
       isLoading={tab?.loading ?? fallback.loading}
-      loadProgress={tab?.loadProgress ?? fallback.loadProgress}
+      progress={tab?.loadProgress ?? fallback.loadProgress}
       canGoBack={tab?.canGoBack ?? fallback.canGoBack}
       canGoForward={tab?.canGoForward ?? fallback.canGoForward}
       onSubmit={cell.actions.submit}
@@ -251,7 +127,7 @@ function BrowserCellTopBarBody({
       getAutoPipEnabled={cell.actions.getAutoPipEnabled}
       setAutoPipEnabled={cell.actions.setAutoPipEnabled}
       bookmark={cell.bookmark}
-      getTabs={getTopBarTabs}
+      tabs={frame.tabs}
       activeTabId={frame.activeTabId}
       extensionActionTab={tab}
       onPopoverPreviewTab={frame.onPopoverPreviewTab}

@@ -1,9 +1,6 @@
 import { useMemo } from 'react'
 
-import {
-  useChatHostActions,
-  useChatHostState,
-} from '@renderer/features/chat/host/browser-shell-chat-host'
+import { useChatHostState } from '@renderer/features/chat/host/browser-shell-chat-host'
 import type { TabFinderTargetState } from '@renderer/features/tabs/lib/tab-finder-target'
 
 /**
@@ -28,9 +25,4 @@ export function useTabFinderTargetState(): TabFinderTargetState {
     }),
     [conversationsByScopeId, conversationHistoryByScopeId, projectsById, tabExtrasById],
   )
-}
-
-export function useTabFinderTargetStateGetter(): () => TabFinderTargetState {
-  const { getFinderTargetState } = useChatHostActions()
-  return getFinderTargetState
 }
