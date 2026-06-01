@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
 
@@ -14,25 +14,31 @@ function readWorkspaceSource(relativePath: string): string {
   return readFileSync(resolve(workspaceRoot, relativePath), 'utf8')
 }
 
-test('Electron fork owns the content-blocking request hot path', () => {
-  const browserClientSource = readWorkspaceSource(
-    'electron-dev/src/electron/shell/browser/electron_browser_client.cc',
-  )
-  const throttleSource = readWorkspaceSource(
-    'electron-dev/src/electron/shell/browser/net/content_blocking_url_loader_throttle.cc',
-  )
-  const proxyFactorySource = readWorkspaceSource(
-    'electron-dev/src/electron/shell/browser/net/proxying_url_loader_factory.cc',
-  )
-  const rulesSource = readWorkspaceSource(
-    'electron-dev/src/electron/shell/browser/net/content_blocking_rules.cc',
-  )
-  const baselineFiltersSource = readWorkspaceSource(
-    'electron-dev/src/electron/shell/browser/net/content_blocking_baseline_filters.inc',
-  )
-  const sessionApiSource = readWorkspaceSource(
-    'electron-dev/src/electron/shell/browser/api/electron_api_session.cc',
-  )
+const ELECTRON_CONTENT_BLOCKING_SOURCES = {
+  browserClient: 'electron-dev/src/electron/shell/browser/electron_browser_client.cc',
+  throttle: 'electron-dev/src/electron/shell/browser/net/content_blocking_url_loader_throttle.cc',
+  proxyFactory: 'electron-dev/src/electron/shell/browser/net/proxying_url_loader_factory.cc',
+  rules: 'electron-dev/src/electron/shell/browser/net/content_blocking_rules.cc',
+  baselineFilters: 'electron-dev/src/electron/shell/browser/net/content_blocking_baseline_filters.inc',
+  sessionApi: 'electron-dev/src/electron/shell/browser/api/electron_api_session.cc',
+} as const
+
+function skipWhenWorkspaceSourcesMissing(paths: readonly string[]): string | false {
+  const missingPath = paths.find((path) => !existsSync(resolve(workspaceRoot, path)))
+  return missingPath
+    ? `Full Electron/Chromium source checkout is not available in this workspace. Missing ${missingPath}.`
+    : false
+}
+
+test('Electron fork owns the content-blocking request hot path', {
+  skip: skipWhenWorkspaceSourcesMissing(Object.values(ELECTRON_CONTENT_BLOCKING_SOURCES)),
+}, () => {
+  const browserClientSource = readWorkspaceSource(ELECTRON_CONTENT_BLOCKING_SOURCES.browserClient)
+  const throttleSource = readWorkspaceSource(ELECTRON_CONTENT_BLOCKING_SOURCES.throttle)
+  const proxyFactorySource = readWorkspaceSource(ELECTRON_CONTENT_BLOCKING_SOURCES.proxyFactory)
+  const rulesSource = readWorkspaceSource(ELECTRON_CONTENT_BLOCKING_SOURCES.rules)
+  const baselineFiltersSource = readWorkspaceSource(ELECTRON_CONTENT_BLOCKING_SOURCES.baselineFilters)
+  const sessionApiSource = readWorkspaceSource(ELECTRON_CONTENT_BLOCKING_SOURCES.sessionApi)
 
   assert.match(browserClientSource, /CreateURLLoaderThrottles/)
   assert.match(browserClientSource, /ContentBlockingURLLoaderThrottle/)

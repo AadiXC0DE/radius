@@ -50,6 +50,7 @@ function createFakeAutoUpdater() {
     autoRunAppAfterInstall: false,
     logger: null,
     downloadVersion: undefined,
+    squirrelDownloadedUpdate: null,
     setFeedURL(feed) {
       feeds.push(feed)
     },
@@ -58,6 +59,7 @@ function createFakeAutoUpdater() {
     },
     async downloadUpdate() {
       calls.push('download')
+      this.squirrelDownloadedUpdate = { version: this.downloadVersion }
       emit('download-progress', { percent: 100, transferred: 100, total: 100 })
       emit('update-downloaded', { version: this.downloadVersion })
     },
@@ -71,7 +73,17 @@ function createFakeAutoUpdater() {
   return { updater, calls, feeds }
 }
 
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const wait = (ms) => new Promise((resolve) => globalThis.setTimeout(resolve, ms))
+
+async function waitForCall(calls, expected, timeoutMs = 2_000) {
+  const startedAt = Date.now()
+  while (!calls.includes(expected)) {
+    if (Date.now() - startedAt > timeoutMs) {
+      assert.fail(`Timed out waiting for ${expected}; saw ${calls.join(', ')}`)
+    }
+    await wait(25)
+  }
+}
 
 test('SolBrowser updater is initialized from the main process', () => {
   const source = readSource('src/main/index.ts')
@@ -369,9 +381,8 @@ test('local Sol Electron update journey moves stable to nightly and converges ba
     await running.updates.download({ installAfterDownload: false })
     assert.equal(running.updates.getState().status, 'ready-to-install')
     assert.equal(running.updates.install().ok, true)
-    await wait(350)
     assert.ok(running.calls.includes('download'))
-    assert.ok(running.calls.includes('quit:false:true'))
+    await waitForCall(running.calls, 'quit:false:true')
     running.updates.stop()
     installedVersion = nextBuild.version
     installedLane = nextBuild.lane

@@ -26,7 +26,7 @@
     "lint:release-packaging": "node ./scripts/lint-release-packaging.mjs",
     "native:clangd": "node ./scripts/write-native-compile-flags.mjs",
     "test": "pnpm test:content-blocking && pnpm test:passwords && pnpm test:pip && pnpm test:profiles && pnpm test:auth && pnpm test:replay && pnpm test:observability && pnpm test:settings && pnpm test:updates && pnpm test:project-git && pnpm test:memory && pnpm test:release-packaging",
-    "test:content-blocking": "node --experimental-strip-types --test test/content-blocking/*.test.ts",
+    "test:content-blocking": "tsx --test test/content-blocking/*.test.ts",
     "benchmark:content-blocking": "node scripts/content-blocking-benchmark.mjs",
     "benchmark:sol-multitab": "node scripts/sol-multitab-benchmark.mjs",
     "test:passwords": "tsx --test test/passwords/*.test.ts",
