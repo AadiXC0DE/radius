@@ -4,6 +4,7 @@
 import '@main/lib/swallow-stdio-epipe'
 import '@main/lib/internal-pages/register-browser-shell-scheme'
 
+import { createServer, type Server } from 'node:http'
 import { mkdirSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -51,6 +52,12 @@ import {
   type BrowserShellExtensionInstallConfirmRequest,
   type BrowserShellExtensionInstallConfirmResponse,
 } from '@shared/extensions/install-contracts'
+import {
+  DEFAULT_BROWSER_GET_STATUS_CHANNEL,
+  DEFAULT_BROWSER_SET_CHANNEL,
+  type DefaultBrowserStatus,
+  type SetDefaultBrowserResponse,
+} from '@shared/default-browser/contracts'
 import { installApplicationMenu } from '@main/lib/application-menu'
 import { setIsBrowserShellWindow } from '@main/lib/browser-shell-windows'
 import { registerBrowserShortcuts } from '@main/lib/browser-shortcuts'
@@ -1084,6 +1091,83 @@ function registerSettingsHandlers(): void {
   })
 }
 
+const DEFAULT_BROWSER_SCHEMES = ['http', 'https'] as const
+const DEFAULT_BROWSER_DEBUG_PORT = Number(process.env.SOL_DEFAULT_BROWSER_DEBUG_PORT || 0)
+
+let defaultBrowserDebugServer: Server | null = null
+const defaultBrowserDebugEvents: Array<{
+  timestamp: string
+  event: string
+  detail: Record<string, unknown>
+}> = []
+
+function recordDefaultBrowserDebugEvent(event: string, detail: Record<string, unknown>): void {
+  const entry = {
+    timestamp: new Date().toISOString(),
+    event,
+    detail,
+  }
+  defaultBrowserDebugEvents.push(entry)
+  if (defaultBrowserDebugEvents.length > 80) defaultBrowserDebugEvents.shift()
+  console.info('[browser-shell:default-browser]', event, detail)
+}
+
+function getDefaultBrowserStatus(): DefaultBrowserStatus {
+  const status = {
+    isDefault: DEFAULT_BROWSER_SCHEMES.every((scheme) => app.isDefaultProtocolClient(scheme)),
+    canPrompt: true,
+  }
+  recordDefaultBrowserDebugEvent('status', {
+    ...status,
+    protocols: Object.fromEntries(
+      DEFAULT_BROWSER_SCHEMES.map((scheme) => [scheme, app.isDefaultProtocolClient(scheme)]),
+    ),
+    appName: app.getName(),
+  })
+  return status
+}
+
+function registerDefaultBrowserHandlers(): void {
+  ipcMain.handle(DEFAULT_BROWSER_GET_STATUS_CHANNEL, () => getDefaultBrowserStatus())
+  ipcMain.handle(DEFAULT_BROWSER_SET_CHANNEL, (): SetDefaultBrowserResponse => {
+    const requested = DEFAULT_BROWSER_SCHEMES.map((scheme) => app.setAsDefaultProtocolClient(scheme))
+    const status = getDefaultBrowserStatus()
+    const response = {
+      ...status,
+      success: status.isDefault || requested.some(Boolean),
+    }
+    recordDefaultBrowserDebugEvent('set-request', {
+      requested,
+      ...response,
+    })
+    return response
+  })
+}
+
+function startDefaultBrowserDebugServer(): void {
+  if (!DEFAULT_BROWSER_DEBUG_PORT || defaultBrowserDebugServer) return
+  defaultBrowserDebugServer = createServer((_request, response) => {
+    const status = getDefaultBrowserStatus()
+    const payload = JSON.stringify({
+      status,
+      events: defaultBrowserDebugEvents,
+    }, null, 2)
+    response.writeHead(200, {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+    })
+    response.end(payload)
+  })
+  defaultBrowserDebugServer.listen(DEFAULT_BROWSER_DEBUG_PORT, '127.0.0.1', () => {
+    recordDefaultBrowserDebugEvent('debug-server-listening', {
+      url: `http://127.0.0.1:${DEFAULT_BROWSER_DEBUG_PORT}`,
+    })
+  })
+  defaultBrowserDebugServer.on('error', (error) => {
+    console.warn('[browser-shell:default-browser] debug server failed', error)
+  })
+}
+
 function registerPwaHandlers(): void {
   ipcMain.handle(PWA_GET_WINDOW_CONTEXT_CHANNEL, (event) => {
     return getWindowContext(BrowserWindow.fromWebContents(event.sender))
@@ -1202,6 +1286,8 @@ app.whenReady().then(async () => {
     importChromeProfile: () => importFromAnotherBrowser({ mode: 'in-app' }),
   })
   registerSettingsHandlers()
+  registerDefaultBrowserHandlers()
+  startDefaultBrowserDebugServer()
   registerContentBlockingHandlers({
     resolveSessionForWindow: (window) => {
       const profile = resolveBrowserShellProfileForWindow(window)

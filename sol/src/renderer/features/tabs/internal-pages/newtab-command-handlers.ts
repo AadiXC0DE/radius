@@ -13,9 +13,11 @@ import type { WebContentsHandle } from '../runtime/tab-manager'
 import type { NewtabStartChatRequest } from './newtab-events'
 import {
   clearWebContentsHash,
+  fanOutInternalPageMessage,
   replaceWebContentsLocation,
   type NewtabHostWebContents,
 } from './newtab-host-bridge'
+import type { DefaultBrowserStatus, SetDefaultBrowserResponse } from '@shared/default-browser/contracts'
 import { NEWTAB_URL } from '@shared/internal-pages/urls'
 import {
   extractHtmlContentFromPayload,
@@ -40,6 +42,8 @@ interface NewtabCommandCallbacks {
   onAttachProject: (request: { browserTabId: number }) => void
   onRemoveProject: (request: { browserTabId: number }) => void
   onSelectRecentProject: (request: { browserTabId: number; path: string; label: string }) => void
+  onDefaultBrowserStatusRequest: () => Promise<DefaultBrowserStatus> | DefaultBrowserStatus
+  onSetDefaultBrowser: () => Promise<SetDefaultBrowserResponse> | SetDefaultBrowserResponse
   onReady: (request: { browserTabId: number }) => void
 }
 
@@ -54,6 +58,8 @@ const PAGE_MESSAGE_CHANNELS = [
   'newtab:attach-project',
   'newtab:remove-project',
   'newtab:select-recent-project',
+  'newtab:default-browser-status-request',
+  'newtab:set-default-browser',
   'newtab:ready',
 ] as const
 
@@ -74,6 +80,8 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     onAttachProject,
     onRemoveProject,
     onSelectRecentProject,
+    onDefaultBrowserStatusRequest,
+    onSetDefaultBrowser,
     onReady,
   } = callbacks
   const typed = activeWebContents as NewtabHostWebContents
@@ -135,6 +143,29 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     onReady({ browserTabId: activeWebContents.id })
   }
 
+  const postDefaultBrowserStatus = (status: DefaultBrowserStatus) => {
+    console.info('[browser-shell:newtab-command] default-browser status response', status)
+    fanOutInternalPageMessage(typed, 'newtab:default-browser-status', status)
+  }
+
+  const handleDefaultBrowserStatusRequest = () => {
+    console.info('[browser-shell:newtab-command] default-browser status request')
+    void Promise.resolve(onDefaultBrowserStatusRequest())
+      .then(postDefaultBrowserStatus)
+      .catch((error: unknown) => {
+        console.warn('[browser-shell] failed to read default browser status', error)
+      })
+  }
+
+  const handleSetDefaultBrowser = () => {
+    console.info('[browser-shell:newtab-command] default-browser set request')
+    void Promise.resolve(onSetDefaultBrowser())
+      .then(postDefaultBrowserStatus)
+      .catch((error: unknown) => {
+        console.warn('[browser-shell] failed to request default browser status', error)
+      })
+  }
+
   const messageHandlersByChannel: Record<PageMessageChannel, (payload: unknown) => void> = {
     'newtab:open-url': handleOpenUrl,
     'newtab:start-chat': handleStartChat,
@@ -142,6 +173,8 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     'newtab:attach-project': handleAttachProject,
     'newtab:remove-project': handleRemoveProject,
     'newtab:select-recent-project': handleSelectRecentProject,
+    'newtab:default-browser-status-request': handleDefaultBrowserStatusRequest,
+    'newtab:set-default-browser': handleSetDefaultBrowser,
     'newtab:ready': handleReady,
   }
 

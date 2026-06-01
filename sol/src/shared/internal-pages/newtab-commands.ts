@@ -60,6 +60,14 @@ type NewtabStartChatPost = (
 type NewtabAttachFilesPost = (channel: 'newtab:attach-files', payload: Record<string, never>) => void
 type NewtabAttachProjectPost = (channel: 'newtab:attach-project', payload: Record<string, never>) => void
 type NewtabRemoveProjectPost = (channel: 'newtab:remove-project', payload: Record<string, never>) => void
+type NewtabDefaultBrowserStatusPost = (
+  channel: 'newtab:default-browser-status-request',
+  payload: Record<string, never>
+) => void
+type NewtabSetDefaultBrowserPost = (
+  channel: 'newtab:set-default-browser',
+  payload: Record<string, never>
+) => void
 type NewtabSelectRecentProjectPost = (
   channel: 'newtab:select-recent-project',
   payload: { path: string; label: string },
@@ -286,6 +294,14 @@ export function sendNewtabStartChat(
 export function sendNewtabAttachFiles(post: NewtabAttachFilesPost): void {
   post('newtab:attach-files', {})
   emitNewtabHashSignal(NEWTAB_ATTACH_FILES_HASH_PREFIX)
+}
+
+export function sendNewtabDefaultBrowserStatusRequest(post: NewtabDefaultBrowserStatusPost): void {
+  post('newtab:default-browser-status-request', {})
+}
+
+export function sendNewtabSetDefaultBrowser(post: NewtabSetDefaultBrowserPost): void {
+  post('newtab:set-default-browser', {})
 }
 
 // Hash-only changes are same-document: they update the URL the host

@@ -5405,6 +5405,129 @@ html, body, #app {
   transform: scale(0.97);
 }
 
+.newtab-default-browser-prompt {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  z-index: 100;
+  --newtab-default-browser-accent: var(--chat-input-send-bg, var(--newtab-accent, rgba(var(--newtab-halo-rgb), 1)));
+  width: min(48rem, calc(100vw - 48px));
+  min-height: 40px;
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 9px 0 0;
+  border-top: 1px solid color-mix(in srgb, var(--newtab-fg) 8%, transparent);
+  background: transparent;
+  color: var(--newtab-fg);
+}
+
+.newtab-root--terminal-open .newtab-default-browser-prompt,
+.start-chat-split-surface--terminal-open .newtab-default-browser-prompt {
+  bottom: calc(var(--start-chat-terminal-height, var(--newtab-terminal-height, 280px)) + 18px);
+}
+
+.newtab-default-browser-copy,
+.newtab-default-browser-actions {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.newtab-default-browser-copy {
+  color: color-mix(in srgb, var(--newtab-fg) 92%, transparent);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.newtab-default-browser-actions {
+  gap: 7px;
+  flex: 0 0 auto;
+}
+
+.newtab-default-browser-primary,
+.newtab-default-browser-secondary,
+.newtab-default-browser-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+  transition: background-color 120ms ease, box-shadow 120ms ease, color 120ms ease, transform 80ms ease;
+}
+
+.newtab-default-browser-primary,
+.newtab-default-browser-secondary {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.newtab-default-browser-primary {
+  background: var(--newtab-default-browser-accent);
+  color: white;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--newtab-default-browser-accent) 26%, transparent);
+}
+
+.newtab-default-browser-primary:hover {
+  background: color-mix(in srgb, var(--newtab-default-browser-accent) 90%, var(--newtab-fg));
+  box-shadow:
+    0 2px 7px color-mix(in srgb, var(--newtab-default-browser-accent) 24%, transparent),
+    0 1px 2px color-mix(in srgb, var(--newtab-default-browser-accent) 22%, transparent);
+}
+
+.newtab-default-browser-primary:focus-visible {
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--newtab-default-browser-accent) 22%, transparent),
+    0 1px 2px color-mix(in srgb, var(--newtab-default-browser-accent) 22%, transparent);
+}
+
+.newtab-default-browser-secondary {
+  background: color-mix(in srgb, var(--newtab-default-browser-accent) 9%, transparent);
+  color: var(--newtab-default-browser-accent);
+}
+
+.newtab-default-browser-secondary:hover {
+  background: color-mix(in srgb, var(--newtab-default-browser-accent) 15%, transparent);
+}
+
+.newtab-default-browser-secondary:focus-visible {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--newtab-default-browser-accent) 18%, transparent);
+}
+
+.newtab-default-browser-dismiss {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--newtab-fg-muted);
+}
+
+.newtab-default-browser-dismiss:hover {
+  background: color-mix(in srgb, var(--newtab-fg) 5%, transparent);
+  color: color-mix(in srgb, var(--newtab-fg) 78%, transparent);
+}
+
+.newtab-default-browser-dismiss:focus-visible {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--newtab-fg) 10%, transparent);
+  color: color-mix(in srgb, var(--newtab-fg) 82%, transparent);
+}
+
+.newtab-default-browser-primary:active,
+.newtab-default-browser-secondary:active,
+.newtab-default-browser-dismiss:active {
+  transform: scale(0.96);
+}
+
 .newtab-root,
 .newtab-stack,
 .newtab-card-wrap,
@@ -5450,6 +5573,24 @@ html, body, #app {
   :root[data-page='newtab']:not(.dark):not([data-theme='light']) .newtab-logo {
     filter: invert(1);
     opacity: 0.85;
+  }
+}
+
+@media (max-width: 560px) {
+  .newtab-default-browser-prompt {
+    width: calc(100% - 32px);
+    gap: 10px;
+    padding-left: 10px;
+  }
+
+  .newtab-default-browser-copy {
+    font-size: 12px;
+  }
+
+  .newtab-default-browser-primary,
+  .newtab-default-browser-secondary {
+    padding: 0 10px;
+    font-size: 12px;
   }
 }
 
