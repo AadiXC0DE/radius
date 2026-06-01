@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -12,6 +13,18 @@ import {
   type MemoryStage1Output,
 } from '../../src/main/lib/memory/memory-sqlite.ts'
 import type { SqliteDatabaseLike } from '../../src/main/lib/persistence/sqlite-database.ts'
+
+function getNodeSqliteSkipReason(): string | undefined {
+  const req = createRequire(import.meta.url)
+  try {
+    req('node:sqlite')
+    return undefined
+  } catch {
+    return 'node:sqlite is unavailable in this Node runtime; run under Electron or Node with sqlite support.'
+  }
+}
+
+const nodeSqliteSkipReason = getNodeSqliteSkipReason()
 
 function makeDb(): { db: SqliteDatabaseLike; dir: string } {
   const dir = mkdtempSync(join(tmpdir(), 'sol-memory-sqlite-'))
@@ -83,7 +96,9 @@ function insertOutput(db: SqliteDatabaseLike, output: MemoryStage1Output & {
   )
 }
 
-test('stage 1 startup claims only stale enabled sessions and leases duplicate work', () => {
+test('stage 1 startup claims only stale enabled sessions and leases duplicate work', {
+  skip: nodeSqliteSkipReason,
+}, () => {
   const { db, dir } = makeDb()
   try {
     const store = new SolMemoryStore(db)
@@ -131,7 +146,9 @@ test('stage 1 startup claims only stale enabled sessions and leases duplicate wo
   }
 })
 
-test('phase 2 selection ranks by usage but returns stable ascending thread order', () => {
+test('phase 2 selection ranks by usage but returns stable ascending thread order', {
+  skip: nodeSqliteSkipReason,
+}, () => {
   const { db, dir } = makeDb()
   try {
     const store = new SolMemoryStore(db)
@@ -197,7 +214,9 @@ test('phase 2 selection ranks by usage but returns stable ascending thread order
   }
 })
 
-test('phase 2 success marks only the exact selected source snapshots', () => {
+test('phase 2 success marks only the exact selected source snapshots', {
+  skip: nodeSqliteSkipReason,
+}, () => {
   const { db, dir } = makeDb()
   try {
     const store = new SolMemoryStore(db)
