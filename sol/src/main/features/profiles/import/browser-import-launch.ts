@@ -1,5 +1,7 @@
 import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
 
+// If you are implementing first-run/NUX browser import, call this flow with
+// mode: 'nux' so the imported profile replaces the pristine synthetic default.
 export type BrowserImportLaunchMode = 'nux' | 'in-app'
 
 export type BrowserImportLaunchResult = {
