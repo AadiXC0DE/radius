@@ -23,6 +23,10 @@ const snapshotBridgePath = join(
   import.meta.dirname,
   '../../src/renderer/features/tabs/hooks/use-newtab-snapshot-bridge.ts',
 )
+const chatContractPath = join(
+  import.meta.dirname,
+  '../../src/shared/internal-pages/contracts/chat.ts',
+)
 
 function cssBlocks(source: string, selector: string): string[] {
   return Array.from(
@@ -96,6 +100,27 @@ test('newtab hero uses the profile-tinted Sol logo instead of prompt copy', asyn
   assertAnyCssBlockMatches(cssSource, '.newtab-title--logo', /animation:\s*newtabLogoRise/)
   assert.match(cssSource, /@keyframes\s+newtabLogoRise/)
   assert.match(cssSource, /prefers-reduced-motion:\s*reduce/)
+})
+
+test('newtab can toggle a home-directory terminal dock', async () => {
+  const [newtabSource, cssSource, contractSource] = await Promise.all([
+    readFile(newtabPath, 'utf8'),
+    readFile(cssPath, 'utf8'),
+    readFile(chatContractPath, 'utf8'),
+  ])
+
+  assert.match(newtabSource, /SquareTerminal/)
+  assert.match(newtabSource, /aria-label="Toggle terminal"/)
+  assert.match(newtabSource, /'newtab:toggle-terminal': \(\) => \{[\s\S]*toggleTerminal\(\)/)
+  assert.match(newtabSource, /<ProjectTerminalDock[\s\S]*allowHomeDirectory/)
+  assert.match(newtabSource, /const terminalProjectPath = projectAttachment\.projectPath \?\? null/)
+  assert.match(newtabSource, /projectLabel=\{terminalProjectLabel\}/)
+  assert.match(newtabSource, /projectPath=\{terminalProjectPath\}/)
+  assert.match(newtabSource, /conversationId=\{newtabTerminalId\}/)
+  assert.match(newtabSource, /const closeTerminalAndFocusInput = React\.useCallback/)
+  assert.match(newtabSource, /onClose=\{closeTerminalAndFocusInput\}/)
+  assert.match(contractSource, /'newtab:toggle-terminal': channel<Record<string, never>>\(\)/)
+  assertAnyCssBlockMatches(cssSource, '.newtab-root--terminal-open', /--newtab-terminal-height/)
 })
 
 test('newtab dropdown popups use one compact typography scale', async () => {

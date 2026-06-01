@@ -10,6 +10,7 @@ import {
   Plus,
   ShieldCheck,
   ShieldQuestion,
+  SquareTerminal,
   Zap,
 } from 'lucide-react'
 import { ImagePreviewCard, PageReferenceCard } from '@inspector/chat-ui/components'
@@ -35,6 +36,7 @@ import {
   type NewtabRecentProject,
 } from '@shared/internal-pages/newtab-commands'
 import Tooltip from '@renderer/components/native-tooltip'
+import { ProjectTerminalDock } from '@renderer/features/terminal/project-terminal-dock'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
 import { NewtabMenuAnchor } from './components/newtab-menu-anchor'
 import { NewtabModelMenu } from './components/newtab-model-menu'
@@ -71,6 +73,7 @@ const BRANCH_MENU_WIDTH = 296
 const BRANCH_MENU_HEIGHT = 286
 const MENU_VIEWPORT_PADDING = 8
 const MENU_VERTICAL_GAP = 6
+const NEWTAB_TERMINAL_HEIGHT_PX = 280
 
 type NewtabAttachedFile = {
   id: string
@@ -95,6 +98,11 @@ function createAttachedFileId(): string {
 
 function clampMenuPosition(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), Math.max(min, max))
+}
+
+function getProjectLabel(projectPath: string): string {
+  const normalized = projectPath.replace(/[\\/]+$/, '')
+  return normalized.split(/[\\/]/).pop() || projectPath
 }
 
 function isImageAttachmentFile(file: File): boolean {
@@ -169,6 +177,9 @@ export default function NewTab() {
         inputRef.current?.commands.focus()
       })
     },
+    'newtab:toggle-terminal': () => {
+      toggleTerminal()
+    },
     'file-attachment:updated': ({ fileNames }) => {
       replaceAttachedFiles(createAttachedFilesFromNames(fileNames))
     },
@@ -190,6 +201,9 @@ export default function NewTab() {
   const [speed, setSpeed] = React.useState<SpeedOption>(DEFAULT_SPEED_OPTION)
   const [modeLabel, setModeLabel] = React.useState<ModeOption>('Agent')
   const [isFileDragOver, setIsFileDragOver] = React.useState(false)
+  const [isTerminalOpen, setIsTerminalOpen] = React.useState(false)
+  const [terminalHeightPx, setTerminalHeightPx] = React.useState(NEWTAB_TERMINAL_HEIGHT_PX)
+  const [newtabTerminalId] = React.useState(() => `newtab-terminal-${crypto.randomUUID()}`)
   const attachedFilesRef = React.useRef<NewtabAttachedFile[]>([])
   const isPlanModeAvailable = isPlanModeAvailableForAgent(agent)
   React.useEffect(() => {
@@ -257,6 +271,9 @@ export default function NewTab() {
   const hasAttachedProject = Boolean(projectAttachment.projectLabel || projectAttachment.projectPath)
   const hasAttachedFiles = attachedFiles.length > 0
   const projectTriggerLabel = projectAttachment.projectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
+  const terminalProjectPath = projectAttachment.projectPath ?? null
+  const terminalProjectLabel = projectAttachment.projectLabel
+    ?? (projectAttachment.projectPath ? getProjectLabel(projectAttachment.projectPath) : 'Home')
   const showBranchControl = hasAttachedProject && Boolean(currentBranch)
 
   // The newtab prompt always seeds a chat. URL navigation belongs to the
@@ -338,6 +355,36 @@ export default function NewTab() {
   const handleFileAttachClick = React.useCallback(() => {
     sendNewtabAttachFiles(post)
   }, [post])
+
+  const focusInput = React.useCallback(() => {
+    window.requestAnimationFrame(() => {
+      inputRef.current?.commands.focus()
+    })
+  }, [])
+
+  const closeTerminalAndFocusInput = React.useCallback(() => {
+    setIsTerminalOpen(false)
+    focusInput()
+  }, [focusInput])
+
+  const toggleTerminal = React.useCallback(() => {
+    closeMenu()
+    setIsTerminalOpen((current) => {
+      const next = !current
+      if (!next) focusInput()
+      return next
+    })
+  }, [closeMenu, focusInput])
+
+  React.useEffect(() => {
+    const handleToggleTerminalEvent = () => {
+      toggleTerminal()
+    }
+    window.addEventListener('newtab:toggle-terminal', handleToggleTerminalEvent)
+    return () => {
+      window.removeEventListener('newtab:toggle-terminal', handleToggleTerminalEvent)
+    }
+  }, [toggleTerminal])
 
   const replaceAttachedFiles = React.useCallback((nextAttachments: NewtabAttachedFile[]) => {
     attachedFilesRef.current.forEach(revokeAttachedFilePreview)
@@ -481,9 +528,18 @@ export default function NewTab() {
         ? 'newtab-card--has-attachments'
         : null,
   ].filter(Boolean).join(' ')
+  const newtabRootClassName = [
+    'newtab-root',
+    isTerminalOpen ? 'newtab-root--terminal-open' : null,
+  ].filter(Boolean).join(' ')
 
   return (
-    <main className="newtab-root">
+    <main
+      className={newtabRootClassName}
+      style={{
+        '--newtab-terminal-height': `${terminalHeightPx}px`,
+      } as React.CSSProperties}
+    >
       <div className="newtab-stack">
         <h1 className="newtab-title newtab-title--logo" aria-label="Sol">
           <span
@@ -570,6 +626,18 @@ export default function NewTab() {
                       >
                         <Plus size={17} strokeWidth={1.8} />
                       </button>
+
+                      <Tooltip title="Toggle terminal" shortcut="⌃`" placement="above">
+                        <button
+                          type="button"
+                          className="newtab-icon-button newtab-context-button"
+                          onClick={toggleTerminal}
+                          aria-label="Toggle terminal"
+                          aria-pressed={isTerminalOpen}
+                        >
+                          <SquareTerminal size={17} strokeWidth={1.8} />
+                        </button>
+                      </Tooltip>
 
                       <NewtabMenuAnchor
                         isOpen={activeMenu === 'permissions'}
@@ -750,6 +818,17 @@ export default function NewTab() {
           />
         ) : null}
       </div>
+      <ProjectTerminalDock
+        allowHomeDirectory
+        conversationId={newtabTerminalId}
+        height={terminalHeightPx}
+        isOpen={isTerminalOpen}
+        onClose={closeTerminalAndFocusInput}
+        onHeightChange={setTerminalHeightPx}
+        projectLabel={terminalProjectLabel}
+        projectPath={terminalProjectPath}
+        scopeId={newtabTerminalId}
+      />
     </main>
   )
 }

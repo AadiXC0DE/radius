@@ -26,6 +26,7 @@ import {
   modelsForProvider,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import { ProjectDropdown } from '@renderer/internal-pages/newtab/components/project-dropdown'
+import { ProjectTerminalDock } from '@renderer/features/terminal/project-terminal-dock'
 import { hexToRgbTriplet } from '@renderer/internal-pages/newtab/helpers/halo-color'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
 import { GRAPHITE_LOADER_FALLBACK } from '@renderer/features/profiles/lib/profile-frame-style'
@@ -34,12 +35,17 @@ import { dispatchNewtabStartChat } from '@renderer/features/tabs/internal-pages/
 import { DEFAULT_PROFILE_COLOR_ID, resolveProfileColor } from '@shared/profiles/palette'
 
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
+const DEFAULT_START_CHAT_TERMINAL_HEIGHT_PX = 280
 
 interface StartChatSplitSurfaceProps {
   browserTabId: number
 }
 
 type StartChatEditorHandle = {
+  commands?: {
+    blur?: () => boolean
+    focus?: () => boolean
+  }
   getJSON?: () => unknown
 }
 
@@ -80,8 +86,13 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   const [intelligenceLevel, setIntelligenceLevel] = React.useState(PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL)
   const [speed, setSpeed] = React.useState(PI_CODEX_DEFAULT_SPEED)
   const [projectDropdownOpen, setProjectDropdownOpen] = React.useState(false)
+  const [isTerminalOpen, setIsTerminalOpen] = React.useState(false)
+  const [terminalHeightPx, setTerminalHeightPx] = React.useState(DEFAULT_START_CHAT_TERMINAL_HEIGHT_PX)
+  const [terminalScopeId] = React.useState(() => `newtab-terminal-${crypto.randomUUID()}`)
   const [isSubmitting, setIsSubmitting] = React.useState(false)
   const editorRef = React.useRef<StartChatEditorHandle | null>(null)
+  const didAutoFocusComposerRef = React.useRef(false)
+  const isTerminalOpenRef = React.useRef(false)
   const logoRef = React.useRef<HTMLHeadingElement | null>(null)
   const composerRef = React.useRef<HTMLDivElement | null>(null)
   const projectTriggerRef = React.useRef<HTMLButtonElement | null>(null)
@@ -95,6 +106,9 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   const attachedProjectLabel = tabExtras?.projectLabel ?? null
   const hasAttachedProject = Boolean(attachedProjectPath || attachedProjectLabel)
   const projectTriggerLabel = attachedProjectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
+  const terminalProjectPath = attachedProjectPath ?? null
+  const terminalProjectLabel = attachedProjectLabel
+    ?? (attachedProjectPath ? getProjectLabel(attachedProjectPath) : 'Home')
   const trimmedInput = input.trim()
   const currentProfile = useCurrentProfile()
   const profileColor = React.useMemo(
@@ -107,6 +121,10 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
     () => buildChatSurfaceAccentStyle(chatSubmitAccent),
     [chatSubmitAccent],
   )
+
+  React.useEffect(() => {
+    isTerminalOpenRef.current = isTerminalOpen
+  }, [isTerminalOpen])
 
   React.useEffect(() => {
     const root = document.documentElement
@@ -163,6 +181,50 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
     detachProjectFromBrowserTab(browserTabId)
     setProjectDropdownOpen(false)
   }, [browserTabId, detachProjectFromBrowserTab])
+
+  const focusChatInput = React.useCallback(() => {
+    window.requestAnimationFrame(() => {
+      editorRef.current?.commands?.focus?.()
+    })
+  }, [])
+
+  const closeTerminalAndFocusChatInput = React.useCallback(() => {
+    isTerminalOpenRef.current = false
+    setIsTerminalOpen(false)
+    focusChatInput()
+  }, [focusChatInput])
+
+  const toggleTerminal = React.useCallback(() => {
+    setIsTerminalOpen((current) => {
+      const next = !current
+      isTerminalOpenRef.current = next
+      if (next) {
+        editorRef.current?.commands?.blur?.()
+        window.getSelection()?.removeAllRanges()
+      } else {
+        focusChatInput()
+      }
+      return next
+    })
+  }, [focusChatInput])
+  const handleNewtabTerminalToggle = React.useEffectEvent(() => {
+    toggleTerminal()
+  })
+
+  React.useEffect(() => {
+    const handleToggleTerminal = (event: Event) => {
+      const detail = event instanceof CustomEvent
+        ? event.detail as { browserTabId?: number } | null
+        : null
+      if (detail?.browserTabId !== browserTabId) return
+      handleNewtabTerminalToggle()
+    }
+    window.addEventListener('browser-shell:newtab-terminal-toggle', handleToggleTerminal)
+    return () => {
+      window.removeEventListener('browser-shell:newtab-terminal-toggle', handleToggleTerminal)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- React 19 Effect Events must not be listed in deps.
+  }, [browserTabId])
 
   const prepareLogoExitAnimation = React.useCallback(() => {
     const logo = logoRef.current
@@ -292,7 +354,10 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
       extensions: inputExtensions,
       onEditorReady: (nextEditorRef) => {
         editorRef.current = nextEditorRef.current as StartChatEditorHandle | null
+        if (didAutoFocusComposerRef.current || isTerminalOpenRef.current) return
+        didAutoFocusComposerRef.current = true
         window.requestAnimationFrame(() => {
+          if (isTerminalOpenRef.current) return
           nextEditorRef.current?.commands.focus()
         })
       },
@@ -317,7 +382,15 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
 
   return (
     <ChatPageShell contentWidth="full">
-      <main className="start-chat-split-surface" style={chatSurfaceStyle}>
+      <main
+        className={isTerminalOpen
+          ? 'start-chat-split-surface start-chat-split-surface--terminal-open'
+          : 'start-chat-split-surface'}
+        style={{
+          ...chatSurfaceStyle,
+          '--start-chat-terminal-height': `${terminalHeightPx}px`,
+        } as React.CSSProperties}
+      >
         <div className="start-chat-split-surface__stack">
           <h1 ref={logoRef} className="start-chat-split-surface__logo" aria-label="Sol">
             <SolLogoMark className="start-chat-split-surface__logo-mark" />
@@ -359,6 +432,17 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
             </div>
           </div>
         </div>
+        <ProjectTerminalDock
+          allowHomeDirectory
+          conversationId={terminalScopeId}
+          height={terminalHeightPx}
+          isOpen={isTerminalOpen}
+          onClose={closeTerminalAndFocusChatInput}
+          onHeightChange={setTerminalHeightPx}
+          projectLabel={terminalProjectLabel}
+          projectPath={terminalProjectPath}
+          scopeId={terminalScopeId}
+        />
       </main>
     </ChatPageShell>
   )

@@ -149,6 +149,7 @@ export const CHAT_PAGE = defineInternalPage({
     }>(),
     'project-branches:updated': channel<ProjectGitStatusResponse>(),
     'newtab:focus-input': channel<Record<string, never>>(),
+    'newtab:toggle-terminal': channel<Record<string, never>>(),
     'newtab:clipboard-read-response': channel<{
       requestId: string
       text: string

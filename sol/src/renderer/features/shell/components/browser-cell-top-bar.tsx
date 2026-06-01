@@ -12,6 +12,7 @@ import { derivePageAddressBarDisplayMetadata } from '@renderer/features/tabs/lib
 import { useBookmarksBarItems } from '@renderer/features/bookmarks/hooks/use-bookmarks-bar-items'
 import { isNewtabUrl } from '@shared/internal-pages/urls'
 import { isChatPageUrl } from '@shared/chat/chat-url'
+import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import {
   getCachedPageTopBarTintColor,
@@ -49,6 +50,17 @@ function useStableTopBarTabs(tabs: BrowserTab[]): BrowserTab[] {
     stableRef.current = { signature, tabs }
   }
   return stableRef.current.tabs
+}
+
+function NewtabTerminalShortcut({
+  onToggleTerminal,
+}: {
+  onToggleTerminal: () => void
+}) {
+  useBrowserShortcut('terminal.toggle', () => {
+    onToggleTerminal()
+  })
+  return null
 }
 
 type BrowserCellTopBarRenderCauseInputs = Record<string, unknown>
@@ -164,6 +176,7 @@ function BrowserCellTopBarBody({
   const diffProjectLabel = chatAddressBarDisplay?.displaySubtitle ?? null
   const terminalProjectPath = chatAddressBarDisplay?.projectPath ?? null
   const terminalProjectLabel = chatAddressBarDisplay?.displaySubtitle ?? null
+  const canToggleTerminal = Boolean(tab && chatAddressBarDisplay && (terminalProjectPath || newtab))
   const handleToggleDiffPanel = React.useCallback(() => {
     if (tab?.tabId === undefined) return
     traceProjectGit('toggle-click', {
@@ -181,7 +194,16 @@ function BrowserCellTopBarBody({
     }))
   }, [cell.cellUrl, diffProjectLabel, diffProjectPath, tab?.tabId])
   const handleToggleTerminal = React.useCallback(() => {
-    if (tab?.tabId === undefined || !terminalProjectPath) return
+    if (tab?.tabId === undefined) return
+    if (newtab) {
+      window.dispatchEvent(new CustomEvent('browser-shell:newtab-terminal-toggle', {
+        detail: {
+          browserTabId: tab.tabId,
+        },
+      }))
+      return
+    }
+    if (!terminalProjectPath) return
     window.dispatchEvent(new CustomEvent('browser-shell:project-terminal-toggle', {
       detail: {
         browserTabId: tab.tabId,
@@ -189,7 +211,7 @@ function BrowserCellTopBarBody({
         projectLabel: terminalProjectLabel,
       },
     }))
-  }, [tab?.tabId, terminalProjectLabel, terminalProjectPath])
+  }, [newtab, tab?.tabId, terminalProjectLabel, terminalProjectPath])
   const handleToggleChatPanel = React.useCallback(() => {
     cell.chatButton.onToggle?.()
   }, [cell.chatButton])
@@ -218,59 +240,64 @@ function BrowserCellTopBarBody({
   })
 
   return (
-    <MemoizedBrowserTopBar
-      displayTitle={chatAddressBarDisplay?.displayTitle ?? null}
-      displaySubtitle={chatAddressBarDisplay?.displaySubtitle ?? null}
-      displayPathLabel={
-        chatAddressBarDisplay ? null : pageAddressBarDisplay?.displayPathLabel ?? null
-      }
-      displayPathLabelTrailingSlash={
-        chatAddressBarDisplay ? false : pageAddressBarDisplay?.displayPathLabelTrailingSlash ?? false
-      }
-      url={cell.cellUrl}
-      pageThemeColor={pageThemeColor}
-      isLoading={tab?.loading ?? fallback.loading}
-      loadProgress={tab?.loadProgress ?? fallback.loadProgress}
-      canGoBack={tab?.canGoBack ?? fallback.canGoBack}
-      canGoForward={tab?.canGoForward ?? fallback.canGoForward}
-      onSubmit={cell.actions.submit}
-      webContents={cell.webContents}
-      onReload={cell.actions.reload}
-      goBack={cell.actions.goBack}
-      goForward={cell.actions.goForward}
-      onToggleDevTools={cell.actions.toggleDevTools}
-      pendingPermission={cell.permissions.pending}
-      registerPermissionAnchor={cell.permissions.registerAnchor}
-      onCopyLink={cell.actions.copyUrl}
-      onShare={cell.actions.copyUrl}
-      onClearCache={cell.actions.clearCache}
-      onClearCookies={cell.actions.clearCookies}
-      onOpenAdvancedSettings={cell.actions.openAdvancedSettings}
-      getAdsBlocked={cell.actions.getAdsBlocked}
-      setAdsBlocked={cell.actions.setAdsBlocked}
-      getAutoPipEnabled={cell.actions.getAutoPipEnabled}
-      setAutoPipEnabled={cell.actions.setAutoPipEnabled}
-      bookmark={cell.bookmark}
-      getTabs={getTopBarTabs}
-      activeTabId={frame.activeTabId}
-      extensionActionTab={tab}
-      onPopoverPreviewTab={frame.onPopoverPreviewTab}
-      onSwitchToTab={frame.switchToTab}
-      onSplitWithTab={frame.splitWithTab}
-      onSplitWithNewTab={frame.splitWithNewTab}
-      onToggleChatPanel={cell.chatButton.onToggle ? handleToggleChatPanel : undefined}
-      onToggleDiffPanel={diffProjectPath && tab ? handleToggleDiffPanel : undefined}
-      onToggleTerminal={terminalProjectPath && tab ? handleToggleTerminal : undefined}
-      reserveChatButtonSlot={cell.chatButton.reserveSlot}
-      showTerminalToggleButton={chatAddressBarDisplay !== null}
-      terminalToggleDisabled={!chatAddressBarDisplay?.projectPath}
-      showSidebarToggle={frame.sidebar.showToggle && cell.isFirstVisible}
-      sidebarCollapsed={frame.sidebar.collapsed}
-      onToggleSidebar={frame.sidebar.onToggle}
-      showSplitClose={frame.isSplit}
-      onCloseSplit={cell.closeSplit}
-      shortcutsEnabled={cell.isFocused}
-      newtabBookmarkItems={newtabBookmarkItems}
-    />
+    <>
+      <MemoizedBrowserTopBar
+        displayTitle={chatAddressBarDisplay?.displayTitle ?? null}
+        displaySubtitle={chatAddressBarDisplay?.displaySubtitle ?? null}
+        displayPathLabel={
+          chatAddressBarDisplay ? null : pageAddressBarDisplay?.displayPathLabel ?? null
+        }
+        displayPathLabelTrailingSlash={
+          chatAddressBarDisplay ? false : pageAddressBarDisplay?.displayPathLabelTrailingSlash ?? false
+        }
+        url={cell.cellUrl}
+        pageThemeColor={pageThemeColor}
+        isLoading={tab?.loading ?? fallback.loading}
+        loadProgress={tab?.loadProgress ?? fallback.loadProgress}
+        canGoBack={tab?.canGoBack ?? fallback.canGoBack}
+        canGoForward={tab?.canGoForward ?? fallback.canGoForward}
+        onSubmit={cell.actions.submit}
+        webContents={cell.webContents}
+        onReload={cell.actions.reload}
+        goBack={cell.actions.goBack}
+        goForward={cell.actions.goForward}
+        onToggleDevTools={cell.actions.toggleDevTools}
+        pendingPermission={cell.permissions.pending}
+        registerPermissionAnchor={cell.permissions.registerAnchor}
+        onCopyLink={cell.actions.copyUrl}
+        onShare={cell.actions.copyUrl}
+        onClearCache={cell.actions.clearCache}
+        onClearCookies={cell.actions.clearCookies}
+        onOpenAdvancedSettings={cell.actions.openAdvancedSettings}
+        getAdsBlocked={cell.actions.getAdsBlocked}
+        setAdsBlocked={cell.actions.setAdsBlocked}
+        getAutoPipEnabled={cell.actions.getAutoPipEnabled}
+        setAutoPipEnabled={cell.actions.setAutoPipEnabled}
+        bookmark={cell.bookmark}
+        getTabs={getTopBarTabs}
+        activeTabId={frame.activeTabId}
+        extensionActionTab={tab}
+        onPopoverPreviewTab={frame.onPopoverPreviewTab}
+        onSwitchToTab={frame.switchToTab}
+        onSplitWithTab={frame.splitWithTab}
+        onSplitWithNewTab={frame.splitWithNewTab}
+        onToggleChatPanel={cell.chatButton.onToggle ? handleToggleChatPanel : undefined}
+        onToggleDiffPanel={diffProjectPath && tab ? handleToggleDiffPanel : undefined}
+        onToggleTerminal={canToggleTerminal ? handleToggleTerminal : undefined}
+        reserveChatButtonSlot={cell.chatButton.reserveSlot}
+        showTerminalToggleButton={chatAddressBarDisplay !== null}
+        terminalToggleDisabled={!canToggleTerminal}
+        showSidebarToggle={frame.sidebar.showToggle && cell.isFirstVisible}
+        sidebarCollapsed={frame.sidebar.collapsed}
+        onToggleSidebar={frame.sidebar.onToggle}
+        showSplitClose={frame.isSplit}
+        onCloseSplit={cell.closeSplit}
+        shortcutsEnabled={cell.isFocused}
+        newtabBookmarkItems={newtabBookmarkItems}
+      />
+      {newtab && cell.isFocused && canToggleTerminal ? (
+        <NewtabTerminalShortcut onToggleTerminal={handleToggleTerminal} />
+      ) : null}
+    </>
   )
 }

@@ -25,6 +25,7 @@ interface TerminalView {
 
 interface UseTerminalXtermViewsOptions {
   activeInstanceId: string
+  allowHomeDirectory?: boolean
   conversationId: string
   isOpen: boolean
   projectLabel?: string | null
@@ -71,6 +72,7 @@ function createXterm(): Terminal {
 
 export function useTerminalXtermViews({
   activeInstanceId,
+  allowHomeDirectory = false,
   conversationId,
   isOpen,
   projectLabel,
@@ -88,6 +90,20 @@ export function useTerminalXtermViews({
     rows: DEFAULT_TERMINAL_ROWS,
   }))
   const startTerminalRef = React.useRef<(instanceId: string) => void>(() => {})
+
+  const focusTerminalInstance = React.useCallback((instanceId = activeInstanceIdRef.current) => {
+    const view = terminalViewsRef.current.get(instanceId)
+    if (!view) return
+    view.terminal.focus()
+  }, [])
+
+  const writeTerminalData = React.useCallback((instanceId: string, data: string) => {
+    const terminalId = snapshotsByInstanceRef.current.get(instanceId)?.id
+    if (!terminalId) return
+    void window.browserShell.terminal.write({ terminalId, data }).then((response) => {
+      if (!response.success) writeErrorRef.current(instanceId, response.error)
+    })
+  }, [])
 
   React.useEffect(() => {
     activeInstanceIdRef.current = activeInstanceId
@@ -150,9 +166,11 @@ export function useTerminalXtermViews({
 
   const startTerminal = React.useCallback((instanceId: string) => {
     const view = terminalViewsRef.current.get(instanceId)
-    if (!isOpen || !projectPath || !view) return
+    const requestedProjectPath = projectPath?.trim() || null
+    const canStartTerminal = Boolean(requestedProjectPath || allowHomeDirectory)
+    if (!isOpen || !canStartTerminal || !view) return
 
-    const sessionKey = `${scopeId}:${conversationId}:${projectPath}:${instanceId}`
+    const sessionKey = `${scopeId}:${conversationId}:${requestedProjectPath ?? 'home'}:${instanceId}`
     const snapshot = snapshotsByInstanceRef.current.get(instanceId)
     if (
       view.startedSessionKey === sessionKey
@@ -160,7 +178,7 @@ export function useTerminalXtermViews({
       && (snapshot.state === 'running' || snapshot.state === 'starting')
     ) {
       resizePtyToFit(instanceId)
-      if (activeInstanceIdRef.current === instanceId) view.terminal.focus()
+      if (activeInstanceIdRef.current === instanceId) focusTerminalInstance(instanceId)
       return
     }
 
@@ -176,7 +194,7 @@ export function useTerminalXtermViews({
       .start({
         conversationId,
         scopeId,
-        projectPath,
+        projectPath: requestedProjectPath,
         terminalInstanceId: instanceId,
         label: projectLabel ?? undefined,
         cols: size.cols,
@@ -198,7 +216,7 @@ export function useTerminalXtermViews({
           currentView.terminal.write(response.replayData)
         }
         if (activeInstanceIdRef.current === instanceId) {
-          currentView.terminal.focus()
+          focusTerminalInstance(instanceId)
         }
 
         currentView.offData?.()
@@ -223,7 +241,9 @@ export function useTerminalXtermViews({
         writeError(instanceId, err instanceof Error ? err.message : String(err))
       })
   }, [
+    allowHomeDirectory,
     conversationId,
+    focusTerminalInstance,
     isOpen,
     projectLabel,
     projectPath,
@@ -262,13 +282,17 @@ export function useTerminalXtermViews({
       const fitAddon = new FitAddon()
       terminal.loadAddon(fitAddon)
       terminal.open(container)
+      terminal.attachCustomKeyEventHandler((event) => {
+        if (event.type !== 'keydown') return true
+        if (!event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return true
+        if (event.key !== 'Backspace') return true
+        event.preventDefault()
+        writeTerminalData(instanceId, '\u0015')
+        return false
+      })
 
       const inputDisposable = terminal.onData((data) => {
-        const terminalId = snapshotsByInstanceRef.current.get(instanceId)?.id
-        if (!terminalId) return
-        void window.browserShell.terminal.write({ terminalId, data }).then((response) => {
-          if (!response.success) writeErrorRef.current(instanceId, response.error)
-        })
+        writeTerminalData(instanceId, data)
       })
 
       const resizeObserver = new ResizeObserver(() => {
@@ -292,7 +316,7 @@ export function useTerminalXtermViews({
 
     containerRefCallbacksRef.current.set(instanceId, callback)
     return callback
-  }, [disposeTerminalView])
+  }, [disposeTerminalView, writeTerminalData])
 
   const resetTerminalViews = React.useCallback(() => {
     snapshotsByInstanceRef.current.clear()
@@ -319,9 +343,9 @@ export function useTerminalXtermViews({
     if (!isOpen) return
     window.setTimeout(() => {
       resizePtyToFit(activeInstanceId)
-      terminalViewsRef.current.get(activeInstanceId)?.terminal.focus()
+      focusTerminalInstance(activeInstanceId)
     }, 80)
-  }, [activeInstanceId, isOpen, resizePtyToFit])
+  }, [activeInstanceId, focusTerminalInstance, isOpen, resizePtyToFit])
 
   React.useEffect(() => {
     startTerminal(activeInstanceId)
@@ -335,6 +359,7 @@ export function useTerminalXtermViews({
 
   return {
     getTerminalContainerRef,
+    focusTerminalInstance,
     resetTerminalViews,
     stopTerminalInstance,
   }
