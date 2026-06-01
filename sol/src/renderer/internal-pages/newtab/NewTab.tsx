@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   ShieldQuestion,
   SquareTerminal,
+  X,
   Zap,
 } from 'lucide-react'
 import { ImagePreviewCard, PageReferenceCard } from '@inspector/chat-ui/components'
@@ -30,8 +31,10 @@ import { ProjectGitCreateBranchModal } from '@renderer/features/project-git/comp
 import {
   sendNewtabAttachFiles,
   sendNewtabAttachProject,
+  sendNewtabDefaultBrowserStatusRequest,
   sendNewtabRemoveProject,
   sendNewtabSelectRecentProject,
+  sendNewtabSetDefaultBrowser,
   sendNewtabStartChat,
   type NewtabRecentProject,
 } from '@shared/internal-pages/newtab-commands'
@@ -91,6 +94,8 @@ type NewtabEditorHandle = {
   getText: () => string
   state: unknown
 }
+
+type DefaultBrowserPromptState = 'visible' | 'dismissed'
 
 function createAttachedFileId(): string {
   return `newtab-file-${crypto.randomUUID()}`
@@ -186,6 +191,9 @@ export default function NewTab() {
     'project-branches:updated': (payload) => {
       handleProjectBranchesUpdated(payload)
     },
+    'newtab:default-browser-status': ({ isDefault, canPrompt }) => {
+      console.info('[newtab:default-browser] status', { isDefault, canPrompt })
+    },
   })
 
   const { global, tab, setProjectAttachment, suggestionLoader } = useNewtabSnapshot(info)
@@ -203,6 +211,8 @@ export default function NewTab() {
   const [isFileDragOver, setIsFileDragOver] = React.useState(false)
   const [isTerminalOpen, setIsTerminalOpen] = React.useState(false)
   const [terminalHeightPx, setTerminalHeightPx] = React.useState(NEWTAB_TERMINAL_HEIGHT_PX)
+  const [defaultBrowserPromptState, setDefaultBrowserPromptState] =
+    React.useState<DefaultBrowserPromptState>('visible')
   const [newtabTerminalId] = React.useState(() => `newtab-terminal-${crypto.randomUUID()}`)
   const attachedFilesRef = React.useRef<NewtabAttachedFile[]>([])
   const isPlanModeAvailable = isPlanModeAvailableForAgent(agent)
@@ -258,6 +268,10 @@ export default function NewTab() {
 
   React.useEffect(() => {
     post('newtab:ready', { url: info?.url ?? null })
+    console.info('[newtab:default-browser] request-status', {
+      url: info?.url ?? null,
+    })
+    sendNewtabDefaultBrowserStatusRequest(post)
   }, [info, post])
 
   const trimmedQuery = query.trim()
@@ -354,6 +368,12 @@ export default function NewTab() {
 
   const handleFileAttachClick = React.useCallback(() => {
     sendNewtabAttachFiles(post)
+  }, [post])
+
+  const handleSetDefaultBrowserClick = React.useCallback(() => {
+    console.info('[newtab:default-browser] set-default-click')
+    setDefaultBrowserPromptState('dismissed')
+    sendNewtabSetDefaultBrowser(post)
   }, [post])
 
   const focusInput = React.useCallback(() => {
@@ -829,6 +849,37 @@ export default function NewTab() {
         projectPath={terminalProjectPath}
         scopeId={newtabTerminalId}
       />
+      {defaultBrowserPromptState === 'visible' ? (
+        <section className="newtab-default-browser-prompt" aria-label="Default browser suggestion">
+          <div className="newtab-default-browser-copy">
+            <span>Sol works best as your default browser</span>
+          </div>
+          <div className="newtab-default-browser-actions">
+            <button
+              type="button"
+              className="newtab-default-browser-secondary"
+              onClick={handleSetDefaultBrowserClick}
+            >
+              Try for 7 days
+            </button>
+            <button
+              type="button"
+              className="newtab-default-browser-primary"
+              onClick={handleSetDefaultBrowserClick}
+            >
+              Set default
+            </button>
+            <button
+              type="button"
+              className="newtab-default-browser-dismiss"
+              onClick={() => setDefaultBrowserPromptState('dismissed')}
+              aria-label="Dismiss default browser suggestion"
+            >
+              <X size={16} strokeWidth={1.8} />
+            </button>
+          </div>
+        </section>
+      ) : null}
     </main>
   )
 }

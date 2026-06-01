@@ -572,6 +572,12 @@ import {
   type SourcesGetResponse,
 } from '@shared/content-fetch/tab-attachment-contracts'
 import {
+  DEFAULT_BROWSER_GET_STATUS_CHANNEL,
+  DEFAULT_BROWSER_SET_CHANNEL,
+  type DefaultBrowserStatus,
+  type SetDefaultBrowserResponse,
+} from '@shared/default-browser/contracts'
+import {
   agentHarnessApi,
   browserHarnessCursorApi,
 } from '@preload/features/browser-harness/api'
@@ -831,6 +837,12 @@ export const browserShell = {
 
   openSettings: (options?: SettingsWindowShowOptions) => {
     return ipcRenderer.invoke('browser-shell:settings:open', options) as Promise<void>
+  },
+  getDefaultBrowserStatus: () => {
+    return ipcRenderer.invoke(DEFAULT_BROWSER_GET_STATUS_CHANNEL) as Promise<DefaultBrowserStatus>
+  },
+  setDefaultBrowser: () => {
+    return ipcRenderer.invoke(DEFAULT_BROWSER_SET_CHANNEL) as Promise<SetDefaultBrowserResponse>
   },
   openPwaAppWindow: (request: PwaOpenAppWindowRequest) => {
     return ipcRenderer.invoke(PWA_OPEN_APP_WINDOW_CHANNEL, request) as Promise<PwaOpenAppWindowResponse>

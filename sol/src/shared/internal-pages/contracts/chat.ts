@@ -127,6 +127,8 @@ export const CHAT_PAGE = defineInternalPage({
     'newtab:attach-files': channel<Record<string, never>>(),
     'newtab:attach-project': channel<Record<string, never>>(),
     'newtab:remove-project': channel<Record<string, never>>(),
+    'newtab:default-browser-status-request': channel<Record<string, never>>(),
+    'newtab:set-default-browser': channel<Record<string, never>>(),
     'newtab:project-branches-refresh': channel<{ projectPath: string | null } & NewtabProjectGitRequestMetadata>(),
     'newtab:project-branch-checkout': channel<{ projectPath: string | null; branchName: string } & NewtabProjectGitRequestMetadata>(),
     'newtab:project-branch-create-checkout': channel<{ projectPath: string | null; branchName: string } & NewtabProjectGitRequestMetadata>(),
@@ -148,6 +150,10 @@ export const CHAT_PAGE = defineInternalPage({
       fileNames: string[]
     }>(),
     'project-branches:updated': channel<ProjectGitStatusResponse>(),
+    'newtab:default-browser-status': channel<{
+      isDefault: boolean
+      canPrompt: boolean
+    }>(),
     'newtab:focus-input': channel<Record<string, never>>(),
     'newtab:toggle-terminal': channel<Record<string, never>>(),
     'newtab:clipboard-read-response': channel<{

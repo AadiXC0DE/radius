@@ -9,6 +9,8 @@ import {
   parseNewtabStartChatHashCommandUrl,
   parseNewtabStartChatCommandUrl,
   parseNewtabStartChatRuntimeFromHashUrl,
+  sendNewtabDefaultBrowserStatusRequest,
+  sendNewtabSetDefaultBrowser,
   sendNewtabStartChat,
 } from '../../src/shared/internal-pages/newtab-commands.ts'
 
@@ -177,6 +179,39 @@ test('newtab start-chat can carry selected skill mention contexts', () => {
       },
     },
   ])
+})
+
+test('newtab default-browser prompt uses typed bridge commands', async () => {
+  const posted: Array<{ channel: string; payload: unknown }> = []
+  const pageSource = await readFile(newtabPagePath, 'utf8')
+  const commandHandlerSource = await readFile(commandHandlersPath, 'utf8')
+  const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+
+  sendNewtabDefaultBrowserStatusRequest((channel, payload) => posted.push({ channel, payload }))
+  sendNewtabSetDefaultBrowser((channel, payload) => posted.push({ channel, payload }))
+
+  assert.deepEqual(posted, [
+    { channel: 'newtab:default-browser-status-request', payload: {} },
+    { channel: 'newtab:set-default-browser', payload: {} },
+  ])
+  assert.match(pageSource, /newtab-default-browser-prompt/, 'newtab should render the bottom default-browser prompt')
+  assert.match(pageSource, /Make Sol your default browser/, 'prompt should clearly describe the default-browser action')
+  assert.match(
+    pageSource,
+    /useState<DefaultBrowserPromptState>\('visible'\)/,
+    'prompt should render by default instead of waiting forever on a bridge response',
+  )
+  assert.match(pageSource, /sendNewtabSetDefaultBrowser\(post\)/, 'prompt action should request the host action')
+  assert.match(
+    commandHandlerSource,
+    /fanOutInternalPageMessage\(typed, 'newtab:default-browser-status'/,
+    'host should report default-browser status back to the page',
+  )
+  assert.match(
+    runtimeSource,
+    /onSetDefaultBrowser: \(\) => window\.browserShell\.setDefaultBrowser\(\)/,
+    'newtab command handler should call the main-process default-browser API',
+  )
 })
 
 test('newtab skill mentions use the shared TipTap inline mention model', async () => {

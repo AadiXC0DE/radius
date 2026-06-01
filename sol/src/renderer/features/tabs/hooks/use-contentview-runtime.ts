@@ -2152,6 +2152,8 @@ export function useContentViewRuntime(options: {
         onAttachProject: dispatchNewtabAttachProject,
         onRemoveProject: dispatchNewtabRemoveProject,
         onSelectRecentProject: dispatchNewtabSelectRecentProject,
+        onDefaultBrowserStatusRequest: () => window.browserShell.getDefaultBrowserStatus(),
+        onSetDefaultBrowser: () => window.browserShell.setDefaultBrowser(),
         onReady: dispatchNewtabReady,
       }),
     [],

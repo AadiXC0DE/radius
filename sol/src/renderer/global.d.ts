@@ -963,6 +963,8 @@ declare global {
       onFindInPageEvent: (callback: (event: FindInPageNativeEvent) => void) => () => void
 
       openSettings: (options?: SettingsWindowShowOptions) => Promise<void>
+      getDefaultBrowserStatus: () => Promise<import('@shared/default-browser/contracts').DefaultBrowserStatus>
+      setDefaultBrowser: () => Promise<import('@shared/default-browser/contracts').SetDefaultBrowserResponse>
       openPwaAppWindow: (request: PwaOpenAppWindowRequest) => Promise<PwaOpenAppWindowResponse>
       confirmOpenPwaAppWindow: (request: PwaConfirmOpenAppWindowRequest) => Promise<PwaConfirmOpenAppWindowResponse>
       confirmInstallPwa: (request: PwaConfirmInstallRequest) => Promise<PwaConfirmInstallResponse>

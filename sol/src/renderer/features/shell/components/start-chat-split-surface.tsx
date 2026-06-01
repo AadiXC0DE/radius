@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { ChevronDown, Folder, FolderPlus, Plus } from 'lucide-react'
+import { ChevronDown, Folder, FolderPlus, Plus, X } from 'lucide-react'
 
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '@shared/chat/contracts'
 import type { NewtabRecentProject } from '@shared/internal-pages/newtab-commands'
@@ -90,6 +90,7 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   const [terminalHeightPx, setTerminalHeightPx] = React.useState(DEFAULT_START_CHAT_TERMINAL_HEIGHT_PX)
   const [terminalScopeId] = React.useState(() => `newtab-terminal-${crypto.randomUUID()}`)
   const [isSubmitting, setIsSubmitting] = React.useState(false)
+  const [defaultBrowserPromptVisible, setDefaultBrowserPromptVisible] = React.useState(true)
   const editorRef = React.useRef<StartChatEditorHandle | null>(null)
   const didAutoFocusComposerRef = React.useRef(false)
   const isTerminalOpenRef = React.useRef(false)
@@ -125,6 +126,24 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   React.useEffect(() => {
     isTerminalOpenRef.current = isTerminalOpen
   }, [isTerminalOpen])
+
+  React.useEffect(() => {
+    let cancelled = false
+    console.info('[start-chat:default-browser] request-status')
+    window.browserShell.getDefaultBrowserStatus()
+      .then((status) => {
+        console.info('[start-chat:default-browser] status', status)
+        if (cancelled) return
+        setDefaultBrowserPromptVisible(!status.isDefault && status.canPrompt)
+      })
+      .catch((error: unknown) => {
+        console.warn('[start-chat:default-browser] failed to read status', error)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   React.useEffect(() => {
     const root = document.documentElement
@@ -193,6 +212,18 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
     setIsTerminalOpen(false)
     focusChatInput()
   }, [focusChatInput])
+
+  const handleSetDefaultBrowser = React.useCallback(() => {
+    console.info('[start-chat:default-browser] set-default-click')
+    setDefaultBrowserPromptVisible(false)
+    void window.browserShell.setDefaultBrowser()
+      .then((status) => {
+        console.info('[start-chat:default-browser] set-default-result', status)
+      })
+      .catch((error: unknown) => {
+        console.warn('[start-chat:default-browser] failed to set default', error)
+      })
+  }, [])
 
   const toggleTerminal = React.useCallback(() => {
     setIsTerminalOpen((current) => {
@@ -443,6 +474,40 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
           projectPath={terminalProjectPath}
           scopeId={terminalScopeId}
         />
+        {defaultBrowserPromptVisible ? (
+          <section
+            className="newtab-default-browser-prompt"
+            aria-label="Default browser suggestion"
+          >
+            <div className="newtab-default-browser-copy">
+              <span>Sol works best as your default browser</span>
+            </div>
+            <div className="newtab-default-browser-actions">
+              <button
+                type="button"
+                className="newtab-default-browser-secondary"
+                onClick={handleSetDefaultBrowser}
+              >
+                Try for 7 days
+              </button>
+              <button
+                type="button"
+                className="newtab-default-browser-primary"
+                onClick={handleSetDefaultBrowser}
+              >
+                Set default
+              </button>
+              <button
+                type="button"
+                className="newtab-default-browser-dismiss"
+                onClick={() => setDefaultBrowserPromptVisible(false)}
+                aria-label="Dismiss default browser suggestion"
+              >
+                <X size={16} strokeWidth={1.8} />
+              </button>
+            </div>
+          </section>
+        ) : null}
       </main>
     </ChatPageShell>
   )
