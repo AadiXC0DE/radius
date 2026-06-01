@@ -54,6 +54,11 @@ pnpm-debug.log*
 
 # Generated agent harness run artifacts
 /tools/agent-harness/artifacts/
+/tools/agent-harness/run-analysis/
+/tools/agent-harness/browser-run-failures.json
+/tools/agent-harness/run-data.json
+/tools/agent-harness/analyze-browser-run-failures.py
+/tools/agent-harness/captcha-and-tool-error-analysis.md
 
 # Local clangd flags generated from the installed Electron/node-gyp headers.
 /sol/native/compile_flags.txt
@@ -79,3 +84,6 @@ memories/
 # Reference-only external repos
 /browser-use/
 /Webwright/
+/external-Online-Mind2Web/
+/tmp-webwright.*/
+/vendor/

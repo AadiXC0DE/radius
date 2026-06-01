@@ -36,8 +36,8 @@ export type CuaFacadeOptions = {
 export function createCuaFacade(options: CuaFacadeOptions): Record<string, unknown> {
   const { wc } = options
   return {
-    click: async (input: unknown) => {
-      const parsed = parseBrowserRunClickInput(input)
+    click: async (input: unknown, ...rest: unknown[]) => {
+      const parsed = parseBrowserRunClickInput(input, ...rest)
       await withTimeout(sendClickToWebContents(wc, parsed, options.cursor?.move), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.cua.click')
       await options.recordAction?.({
         action: 'CLICK',
@@ -51,8 +51,8 @@ export function createCuaFacade(options: CuaFacadeOptions): Record<string, unkno
       })
       return { ok: true, action: 'click', x: parsed.x, y: parsed.y, button: parsed.button, clickCount: parsed.clickCount }
     },
-    doubleClick: async (input: unknown) => {
-      const parsed = parseBrowserRunClickInput({ ...(input && typeof input === 'object' ? input as Record<string, unknown> : {}), clickCount: 2 })
+    doubleClick: async (input: unknown, ...rest: unknown[]) => {
+      const parsed = { ...parseBrowserRunClickInput(input, ...rest), clickCount: 2 }
       await withTimeout(sendDoubleClickToWebContents(wc, parsed, options.cursor?.move), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.cua.doubleClick')
       await options.recordAction?.({
         action: 'DOUBLE_CLICK',
@@ -66,8 +66,8 @@ export function createCuaFacade(options: CuaFacadeOptions): Record<string, unkno
       })
       return { ok: true, action: 'double_click', x: parsed.x, y: parsed.y, button: parsed.button, clickCount: 2 }
     },
-    move: async (input: unknown) => {
-      const parsed = parseBrowserRunMoveInput(input)
+    move: async (input: unknown, ...rest: unknown[]) => {
+      const parsed = parseBrowserRunMoveInput(input, ...rest)
       await withTimeout((async () => {
         await showBrowserRunCursor(options.cursor?.move, { action: 'move', x: parsed.x, y: parsed.y })
         await getBrowserPageSession(wc).dispatchMouseMove({ x: parsed.x, y: parsed.y })
@@ -125,8 +125,8 @@ export function createCuaFacade(options: CuaFacadeOptions): Record<string, unkno
       })
       return { ok: true, key: parsed.key, modifiers: parsed.modifiers }
     },
-    scroll: async (input: unknown) => {
-      const parsed = parseBrowserRunScrollInput(input)
+    scroll: async (input: unknown, ...rest: unknown[]) => {
+      const parsed = parseBrowserRunScrollInput(input, ...rest)
       const scrolled = await withTimeout(sendScrollToWebContents(wc, parsed, options.cursor?.move, 'scroll'), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.cua.scroll')
       await options.recordAction?.({
         action: 'SCROLL',

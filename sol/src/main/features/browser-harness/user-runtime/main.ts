@@ -19,10 +19,12 @@ import {
 } from './constants.ts'
 import { createAutofillFacades } from './facades/autofill.ts'
 import { createBrowserMetaFacade, type AgentTabsBridge } from './facades/browser.ts'
+import { createCaptchaFacade } from './facades/captcha.ts'
 import { createBrowserRunClipboardFacade } from './facades/clipboard.ts'
 import { createCuaFacade } from './facades/cua.ts'
 import { createDomCuaFacade } from './facades/dom-cua.ts'
 import { createBrowserRunPageFetch } from './facades/fetch.ts'
+import { createNetworkFacade } from './facades/network.ts'
 import { createPageFacade } from './facades/page.ts'
 import { createPlaywrightFacade } from './facades/playwright.ts'
 import { createBrowserRunQueryFacade } from './facades/query.ts'
@@ -40,6 +42,7 @@ import {
 import type { BrowserRunCursorMove } from './native-input.ts'
 import { createBrowserRunConsole } from './sandbox/console.ts'
 import { serializeBrowserRunResult } from './sandbox/result.ts'
+import { ensureBrowserRunCommandAllowed } from './security/command-guard.ts'
 import {
   browserRunSessionKey,
   createBrowserRunTimers,
@@ -128,6 +131,17 @@ function createBrowserRuntimeApi(
     wc,
     recordAction: options.recordAction,
   })
+  const network = createNetworkFacade({
+    wc,
+    recordAction: options.recordAction,
+  })
+  const captcha = createCaptchaFacade({
+    wc,
+    cursor: options.cursor,
+    getObservation: options.getObservation,
+    captureScreenshot: options.captureScreenshot,
+    recordAction: options.recordAction,
+  })
   const tabCapabilities = BROWSER_RUN_TAB_CAPABILITIES
   const waitForLoad = playwright.waitForLoadState as (state?: 'load' | 'domcontentloaded', options?: { timeoutMs?: number }) => Promise<void>
   const loadUrlForRuntime = async (
@@ -137,6 +151,7 @@ function createBrowserRuntimeApi(
     waitUntil: 'load' | 'domcontentloaded' = 'load',
   ) => {
     const parsed = parseBrowserRunNavigateInput({ url, timeoutMs })
+    await ensureBrowserRunCommandAllowed({ kind: 'targetUrl', action: label, url: parsed.url })
     await withTimeout(wc.loadURL(parsed.url), parsed.timeoutMs, label)
     await waitForLoad(waitUntil, { timeoutMs: parsed.timeoutMs }).catch(() => undefined)
     await options.recordAction?.({
@@ -144,6 +159,40 @@ function createBrowserRuntimeApi(
       source: label,
       ok: true,
       target: parsed.url,
+    })
+    return { ok: true, id: wc.id, url: wc.getURL(), title: wc.getTitle() }
+  }
+  const navigateHistory = async (direction: 'back' | 'forward', timeoutMs: number) => {
+    // Adapter for both the modern `navigationHistory` API and legacy WebContents
+    // history methods; all members optional so WebContents assigns structurally.
+    const historyAdapter: {
+      navigationHistory?: {
+        canGoBack?: () => boolean
+        canGoForward?: () => boolean
+        goBack?: () => void
+        goForward?: () => void
+      }
+      canGoBack?: () => boolean
+      canGoForward?: () => boolean
+      goBack?: () => void
+      goForward?: () => void
+    } = wc
+    const api = historyAdapter.navigationHistory ?? historyAdapter
+    const canGo = direction === 'back' ? api.canGoBack?.() : api.canGoForward?.()
+    if (canGo === false) {
+      return { ok: false, reason: `no ${direction} history`, id: wc.id, url: wc.getURL(), title: wc.getTitle() }
+    }
+    const go = direction === 'back' ? api.goBack : api.goForward
+    if (typeof go !== 'function') {
+      return { ok: false, reason: `history.${direction} unavailable`, id: wc.id, url: wc.getURL(), title: wc.getTitle() }
+    }
+    go.call(api)
+    await waitForLoad('load', { timeoutMs }).catch(() => undefined)
+    await options.recordAction?.({
+      action: 'NAVIGATE',
+      source: `tab.go${direction === 'back' ? 'Back' : 'Forward'}`,
+      ok: true,
+      target: wc.getURL(),
     })
     return { ok: true, id: wc.id, url: wc.getURL(), title: wc.getTitle() }
   }
@@ -157,11 +206,13 @@ function createBrowserRuntimeApi(
     webContentsId: wc.id,
     targetId: `wc:${wc.id}`,
     browserTabId: context?.currentBrowserTab?.tabId ?? context?.identity?.browserTabId ?? null,
-    get url() {
-      return wc.getURL()
-    },
+    // Async so the surface is uniform with the rest of tab.* (goto/observe/
+    // screenshot/cua/…). They return strings, so `await tab.url()` already
+    // worked, but the sync form meant `tab.title().catch(...)` / `.then(...)`
+    // threw "is not a function". getURL() stays sync as the explicit escape hatch.
+    url: async () => wc.getURL(),
     getURL: () => wc.getURL(),
-    title: () => wc.getTitle(),
+    title: async () => wc.getTitle(),
     goto: async (url: string, gotoOptions: { timeout?: number; timeoutMs?: number } = {}) => loadUrlForRuntime(
       url,
       'tab.goto',
@@ -175,6 +226,14 @@ function createBrowserRuntimeApi(
       }).catch(() => undefined)
       return { ok: true, id: wc.id, url: wc.getURL(), title: wc.getTitle() }
     },
+    goBack: async (historyOptions: { timeout?: number; timeoutMs?: number } = {}) => navigateHistory(
+      'back',
+      clampTimeout(historyOptions.timeoutMs ?? historyOptions.timeout, BROWSER_RUN_WAIT_TIMEOUT_MS, BROWSER_RUN_WAIT_TIMEOUT_MS),
+    ),
+    goForward: async (historyOptions: { timeout?: number; timeoutMs?: number } = {}) => navigateHistory(
+      'forward',
+      clampTimeout(historyOptions.timeoutMs ?? historyOptions.timeout, BROWSER_RUN_WAIT_TIMEOUT_MS, BROWSER_RUN_WAIT_TIMEOUT_MS),
+    ),
     inspect: (inspectOptions: unknown = {}) => inspectBrowserRunPage(wc, inspectOptions),
     inspectRoutes: async (inspectOptions: unknown = {}) => {
       const routeOptions = normalizeBrowserRunInspectRoutesOptions(inspectOptions)
@@ -215,11 +274,13 @@ function createBrowserRuntimeApi(
       }
     },
     screenshot: (screenshotOptions: unknown = {}) => options.captureScreenshot(screenshotOptions, 'tab.screenshot'),
+    frames: legacyPage.frames,
     fetch: browserFetch,
     state: () => options.getDomSummary(),
     observe: () => options.getObservation(),
     visibleDom: (visibleOptions: { maxChars?: number } = {}) => options.getVisibleDom(visibleOptions.maxChars ?? BROWSER_RUN_VISIBLE_DOM_LIMIT),
     query,
+    network,
     capabilities: tabCapabilities,
     solwright,
     playwright,
@@ -230,6 +291,14 @@ function createBrowserRuntimeApi(
     passwords: autofillFacades.passwords,
     clipboard: clipboardFacade,
   }
+
+  // Playwright-shaped history aliases so `page.goBack()` / `page.reload()` resolve.
+  Object.assign(legacyPage, {
+    goBack: currentTab.goBack,
+    goForward: currentTab.goForward,
+    reload: currentTab.reload,
+    goto: currentTab.goto,
+  })
 
   const { browser, agent } = createBrowserMetaFacade({
     wc,
@@ -249,6 +318,12 @@ function createBrowserRuntimeApi(
     helpers,
     context: publicContext,
     sleep: sleepFn,
+    captcha,
+    snapshot: () => options.getObservation(),
+    annotatedScreenshot: (input?: unknown) => options.captureScreenshot(
+      input ?? {},
+      'annotatedScreenshot',
+    ),
   }
 }
 

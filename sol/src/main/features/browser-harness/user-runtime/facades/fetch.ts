@@ -2,6 +2,7 @@ import type { WebContents } from 'electron'
 
 import { getBrowserPageSession } from '../../page-session/index.ts'
 import type { BrowserRunActionTraceRecorder } from '../action-trace.ts'
+import { ensureBrowserRunCommandAllowed } from '../security/command-guard.ts'
 
 type BrowserFetchOptions = {
   wc: WebContents
@@ -63,9 +64,30 @@ async function serializeBody(body: BodyInit | null | undefined): Promise<string 
   throw new TypeError('browser_run fetch only supports string, URLSearchParams, and Blob request bodies.')
 }
 
+/**
+ * Resolves relative URLs (e.g. `/api/search`) against the active tab origin so
+ * `fetch('/api/...')` works the way it would inside the page. Absolute URLs are
+ * returned unchanged.
+ */
+export function resolveBrowserFetchUrl(url: string, baseUrl?: string): string {
+  try {
+    return new URL(url).toString()
+  } catch {
+    if (baseUrl) {
+      try {
+        return new URL(url, baseUrl).toString()
+      } catch {
+        // Fall through and let the page-context fetch surface the error.
+      }
+    }
+    return url
+  }
+}
+
 async function normalizeBrowserFetchRequest(
   input: RequestInfo | URL,
   init?: RequestInit,
+  baseUrl?: string,
 ): Promise<SerializedBrowserFetchRequest> {
   const headers = new Headers()
   let url = input instanceof URL ? input.toString() : String(input)
@@ -108,7 +130,7 @@ async function normalizeBrowserFetchRequest(
   const headerEntries = headersToEntries(headers)
   if (headerEntries.length > 0) requestInit.headers = headerEntries
 
-  return { url, init: requestInit }
+  return { url: resolveBrowserFetchUrl(url, baseUrl), init: requestInit }
 }
 
 function defineResponseValue(response: Response, key: string, value: unknown): void {
@@ -140,7 +162,8 @@ function responseFromSerialized(result: SerializedBrowserFetchResult): Response 
 
 export function createBrowserRunPageFetch(options: BrowserFetchOptions): typeof fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const request = await normalizeBrowserFetchRequest(input, init)
+    const request = await normalizeBrowserFetchRequest(input, init, options.wc.getURL())
+    await ensureBrowserRunCommandAllowed({ kind: 'targetUrl', action: 'fetch', url: request.url })
     const result = await getBrowserPageSession(options.wc).evaluatePageFunction(async (serializedRequest: SerializedBrowserFetchRequest): Promise<SerializedBrowserFetchResult> => {
       try {
         const response = await window.fetch(serializedRequest.url, serializedRequest.init)
@@ -160,7 +183,7 @@ export function createBrowserRunPageFetch(options: BrowserFetchOptions): typeof 
           error: error instanceof Error ? error.message : String(error),
         }
       }
-    }, [request]) as SerializedBrowserFetchResult
+    }, [request], { world: 'main', readonly: false }) as SerializedBrowserFetchResult
 
     await options.recordAction?.({
       action: 'FETCH',

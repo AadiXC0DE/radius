@@ -53,6 +53,8 @@ const browserPageHelperFactory = () => {
   }
   const renderedTextFor = (node: Element) => clean((node as HTMLElement).innerText || node.textContent || '')
   const isVisible = (node: Element) => {
+    const nativeCheckVisibility = (node as Element & { checkVisibility?: () => boolean }).checkVisibility
+    if (typeof nativeCheckVisibility === 'function' && !nativeCheckVisibility.call(node)) return false
     const rect = node.getBoundingClientRect()
     if (!rect || rect.width <= 0 || rect.height <= 0) return false
     const style = window.getComputedStyle(node)
@@ -107,6 +109,14 @@ const browserPageHelperFactory = () => {
     return ''
   }
   const roleFor = (node: Element) => node.getAttribute('role') || implicitRoleFor(node)
+  const isDisabled = (node: Element) => {
+    if (node.getAttribute('aria-disabled') === 'true') return true
+    if ('disabled' in node && Boolean((node as HTMLInputElement).disabled)) return true
+    const disabledFieldset = node.closest('fieldset[disabled]')
+    if (!disabledFieldset) return false
+    const firstLegend = disabledFieldset.querySelector('legend')
+    return !(firstLegend && firstLegend.contains(node))
+  }
   const queryAllDeep = (scope: ParentNode, selector: string): Element[] => {
     const nodes: Element[] = []
     const visit = (root: ParentNode) => {
@@ -311,28 +321,113 @@ const browserPageHelperFactory = () => {
     }
     return nodes
   }
-  const firstFor = (descriptor: LocatorDescriptor) => resolve(document, descriptor)[0] as HTMLElement | undefined
+  const resolveActionTarget = (descriptor: LocatorDescriptor) => {
+    const nodes = resolve(document, descriptor)
+    if (nodes.length === 0) return { ok: false, error: 'element not found', matchCount: 0 }
+    if (nodes.length === 1) return { ok: true, node: nodes[0], matchCount: 1, visibleMatchCount: isVisible(nodes[0]) ? 1 : 0 }
+
+    const visibleNodes = nodes.filter((node) => isVisible(node))
+    if (visibleNodes.length === 1) {
+      return {
+        ok: true,
+        node: visibleNodes[0],
+        matchCount: nodes.length,
+        visibleMatchCount: 1,
+      }
+    }
+    if (visibleNodes.length > 1) {
+      return {
+        ok: false,
+        error: `strict mode violation: locator matched ${nodes.length} elements (${visibleNodes.length} visible); use first(), nth(), or a more specific locator.`,
+        matchCount: nodes.length,
+        visibleMatchCount: visibleNodes.length,
+      }
+    }
+    return {
+      ok: true,
+      node: nodes[0],
+      matchCount: nodes.length,
+      visibleMatchCount: 0,
+    }
+  }
   const pointForBox = (box: { x: number; y: number; width: number; height: number }) => ({
     x: box.x + box.width / 2,
     y: box.y + box.height / 2,
   })
+  const sameBox = (
+    left: { x: number; y: number; width: number; height: number },
+    right: { x: number; y: number; width: number; height: number },
+  ) => left.x === right.x && left.y === right.y && left.width === right.width && left.height === right.height
+  const waitForAnimationFrame = () => new Promise<void>((resolvePromise) => {
+    if (typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(() => resolvePromise())
+      return
+    }
+    window.setTimeout(resolvePromise, 0)
+  })
+  const waitForStableBox = async (node: Element) => {
+    let previous = boxFor(node)
+    let stableCount = 0
+    for (let index = 0; index < 10; index += 1) {
+      await waitForAnimationFrame()
+      const next = boxFor(node)
+      if (sameBox(previous, next)) {
+        stableCount += 1
+        previous = next
+        if (stableCount >= 2) break
+        continue
+      }
+      stableCount = 0
+      previous = next
+    }
+    return previous
+  }
   const elementStartTagFor = (node: Element) => {
     const outer = node.outerHTML || ''
     const index = outer.indexOf('>')
     return index >= 0 ? outer.slice(0, index + 1) : outer.slice(0, 500)
   }
-  const performLocatorPrep = (descriptor: LocatorDescriptor, options: { focus?: boolean } = {}) => {
-    const node = firstFor(descriptor)
-    if (!node) return { ok: false, error: 'element not found' }
-    const box = scrollNodeIntoViewIfNeeded(node)
-    if (!isVisible(node)) return { ok: false, error: 'element is not visible', box, nodeId: nodeIdFor(node) }
-    if (options.focus && typeof node.focus === 'function') node.focus()
+  const hitTargetErrorFor = (node: Element) => {
+    const rect = node.getBoundingClientRect()
+    const x = rect.x + rect.width / 2
+    const y = rect.y + rect.height / 2
+    const target = node.ownerDocument.elementFromPoint(x, y)
+    if (!(target instanceof Element)) return 'element does not receive pointer events at the click point; no element is hit'
+    if (target === node || node.contains(target) || target.contains(node)) return null
+    return `element does not receive pointer events at the click point; ${elementStartTagFor(target).slice(0, 160)} intercepts the click`
+  }
+  const performLocatorPrep = async (
+    descriptor: LocatorDescriptor,
+    options: { focus?: boolean; force?: boolean; requireEnabled?: boolean; checkHitTarget?: boolean; waitForStable?: boolean } = {},
+  ) => {
+    const target = resolveActionTarget(descriptor)
+    if (target.ok !== true) return target
+    const node = target.node
+    scrollNodeIntoViewIfNeeded(node)
+    const box = options.waitForStable ? await waitForStableBox(node) : boxFor(node)
+    const metadata = {
+      matchCount: target.matchCount,
+      visibleMatchCount: target.visibleMatchCount,
+      box,
+      nodeId: nodeIdFor(node),
+    }
+    if (!options.force && !isVisible(node)) return { ok: false, error: 'element is not visible', ...metadata }
+    if (box.width <= 0 || box.height <= 0) return { ok: false, error: 'element does not have a clickable bounding box', ...metadata }
+    if (!options.force && options.requireEnabled && isDisabled(node)) return { ok: false, error: 'element is not enabled', ...metadata }
+    if (!options.force && options.checkHitTarget) {
+      const hitTargetError = hitTargetErrorFor(node)
+      if (hitTargetError) return { ok: false, error: hitTargetError, ...metadata }
+    }
+    const focusable = node as Element & { focus?: () => void }
+    if (options.focus && typeof focusable.focus === 'function') focusable.focus()
     return {
       ok: true,
       nodeId: nodeIdFor(node),
       role: roleFor(node),
       name: accessibleNameFor(node).slice(0, 200),
       elementHtml: elementStartTagFor(node),
+      matchCount: target.matchCount,
+      visibleMatchCount: target.visibleMatchCount,
       box,
       point: pointForBox(box),
     }
@@ -459,7 +554,7 @@ const browserPageHelperFactory = () => {
       case 'isVisible':
         return first ? isVisible(first) : false
       case 'isEnabled':
-        return first ? !(first as HTMLInputElement).disabled : false
+        return first ? !isDisabled(first) : false
       case 'focus':
         if (!first || typeof first.focus !== 'function') return false
         scrollNodeIntoViewIfNeeded(first)
@@ -473,7 +568,13 @@ const browserPageHelperFactory = () => {
         return scrollNodeIntoViewIfNeeded(first)
       case 'clickPrep':
       case 'dblclickPrep':
-        return performLocatorPrep(descriptor, { focus: action === 'clickPrep' || action === 'dblclickPrep' })
+        return performLocatorPrep(descriptor, {
+          checkHitTarget: true,
+          focus: action === 'clickPrep' || action === 'dblclickPrep',
+          force: payload.force === true,
+          requireEnabled: true,
+          waitForStable: true,
+        })
       case 'dragAndDrop': {
         if (!first) return { ok: false, error: 'source not found' }
         const targetDescriptor = payload.targetDescriptor as LocatorDescriptor
@@ -547,6 +648,30 @@ const browserPageHelperFactory = () => {
         const args = Array.isArray(payload.args) ? payload.args : []
         const fn = (0, eval)(`(${source})`) as (node: Element, ...callArgs: unknown[]) => unknown
         return fn(first, ...args)
+      }
+      case 'evaluateAll': {
+        const source = String(payload.source || '')
+        const args = Array.isArray(payload.args) ? payload.args : []
+        const fn = (0, eval)(`(${source})`) as (elements: Element[], ...callArgs: unknown[]) => unknown
+        return fn(nodes as Element[], ...args)
+      }
+      case 'isChecked': {
+        if (!first) return null
+        const ariaChecked = first.getAttribute('aria-checked')
+        if (ariaChecked !== null) return ariaChecked === 'true'
+        return Boolean((first as HTMLInputElement).checked)
+      }
+      case 'check':
+      case 'uncheck': {
+        if (!first) return false
+        const want = action === 'check'
+        const ariaChecked = first.getAttribute('aria-checked')
+        const current = ariaChecked !== null ? ariaChecked === 'true' : Boolean((first as HTMLInputElement).checked)
+        if (current === want) return performLocatorPrep(descriptor)
+        scrollNodeIntoViewIfNeeded(first)
+        if (typeof first.focus === 'function') first.focus()
+        first.click()
+        return performLocatorPrep(descriptor)
       }
       default:
         throw new Error(`Unsupported locator action: ${action}`)

@@ -16,6 +16,12 @@ class FakeDebugger extends EventEmitter {
   attachCount = 0
   detachCount = 0
   commands: CdpCommand[] = []
+  locatorActionResult: unknown = {
+    ok: true,
+    nodeId: 'css:#submit',
+    point: { x: 44, y: 55 },
+    box: { x: 10, y: 20, width: 68, height: 70 },
+  }
 
   isAttached(): boolean {
     return this.attached
@@ -88,12 +94,7 @@ class FakeDebugger extends EventEmitter {
         if (expression.includes('helper["performLocatorAction"]')) {
           return {
             result: {
-              value: {
-                ok: true,
-                nodeId: 'css:#submit',
-                point: { x: 44, y: 55 },
-                box: { x: 10, y: 20, width: 68, height: 70 },
-              },
+              value: this.locatorActionResult,
             },
           }
         }
@@ -287,6 +288,49 @@ test('BrowserPageSession batches locator click prep through helper and dispatche
       .filter((command) => command.method === 'Input.dispatchMouseEvent')
       .map((command) => ({ x: command.params.x, y: command.params.y })),
     [{ x: 44, y: 55 }, { x: 44, y: 55 }, { x: 44, y: 55 }],
+  )
+})
+
+test('BrowserPageSession preserves locator click prep errors without dispatching input', async () => {
+  const { fakeDebugger, session } = makeSession()
+  fakeDebugger.locatorActionResult = {
+    ok: false,
+    error: 'element is not visible',
+    nodeId: 'css:#monthly',
+    box: { x: 10, y: 20, width: 0, height: 0 },
+  }
+
+  const result = await session.performLocatorAction(
+    { kind: 'role', value: 'link', name: 'MONTHLY' },
+    'click',
+  )
+
+  assert.deepEqual(result, fakeDebugger.locatorActionResult)
+  assert.equal(
+    fakeDebugger.commands.filter((command) => command.method === 'Input.dispatchMouseEvent').length,
+    0,
+  )
+})
+
+test('BrowserPageSession turns locator click prep without a point into a structured geometry error', async () => {
+  const { fakeDebugger, session } = makeSession()
+  fakeDebugger.locatorActionResult = {
+    ok: true,
+    nodeId: 'css:#empty',
+    box: { x: 10, y: 20, width: 0, height: 0 },
+  }
+
+  const result = await session.performLocatorAction(
+    { kind: 'css', value: '#empty' },
+    'click',
+  )
+
+  assert.equal(typeof result, 'object')
+  assert.equal((result as { ok?: unknown }).ok, false)
+  assert.equal((result as { error?: unknown }).error, 'element does not have a clickable bounding box')
+  assert.equal(
+    fakeDebugger.commands.filter((command) => command.method === 'Input.dispatchMouseEvent').length,
+    0,
   )
 })
 

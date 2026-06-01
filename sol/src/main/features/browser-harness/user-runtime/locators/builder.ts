@@ -5,13 +5,14 @@ import { sleep, withTimeout } from '../../operations/browser-harness-utils.ts'
 import { BROWSER_RUN_WAIT_TIMEOUT_MS } from '../constants.ts'
 import {
   clampTimeout,
-  normalizeBrowserRunKey,
+  parseBrowserRunKeyCombo,
 } from '../inputs.ts'
 import {
   descriptorTargetSummary,
   safeStringLength,
   type BrowserRunActionTraceRecorder,
 } from '../action-trace.ts'
+import { ensureBrowserRunCommandAllowed } from '../security/command-guard.ts'
 
 import {
   isRegExpLike,
@@ -46,6 +47,8 @@ const RECORDED_LOCATOR_ACTIONS = new Set([
   'type',
   'press',
   'selectOption',
+  'check',
+  'uncheck',
 ])
 
 function locatorActionSucceeded(result: unknown): boolean {
@@ -65,9 +68,41 @@ function traceActionName(action: string): string {
       return 'KEYPRESS'
     case 'selectOption':
       return 'SELECT'
+    case 'check':
+    case 'uncheck':
+      return 'CLICK'
     default:
       return action.toUpperCase()
   }
+}
+
+const LOCATOR_API_HINT =
+  'click, dblclick, fill, type, press, selectOption, check, uncheck, isChecked, getAttribute, ' +
+  'innerText, textContent, isVisible, isEnabled, focus, boundingBox, count, all, first, last, nth, ' +
+  'filter, scrollIntoViewIfNeeded, waitFor, evaluate, evaluateAll, ' +
+  'locator/getByRole/getByText/getByLabel/getByPlaceholder/getByTestId'
+
+/**
+ * Wraps a locator facade so accessing an unsupported method (e.g. Playwright's
+ * `hover`, `screenshot`, `check`) throws a message that names the supported
+ * subset and points at `tab.playwright.evaluate(...)` as the escape hatch,
+ * instead of the opaque "X is not a function". `then` and symbol access are
+ * passed through untouched so the object never looks like a thenable and stays
+ * safe to inspect.
+ */
+function wrapLimitedLocatorFacade(facade: Record<string, unknown>): Record<string, unknown> {
+  return new Proxy(facade, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'symbol') return Reflect.get(target, prop, receiver)
+      if (prop in target) return Reflect.get(target, prop, receiver)
+      if (prop === 'then') return undefined
+      return () => {
+        throw new Error(
+          `locator.${String(prop)} is not part of the browser_run locator API (a deliberately small Playwright subset: ${LOCATOR_API_HINT}). For anything else, use tab.playwright.evaluate(() => ...) to run code in the page.`,
+        )
+      }
+    },
+  })
 }
 
 /**
@@ -102,6 +137,13 @@ export function createBrowserRunLocator(
     }, trace)
   }
   const expectNode = async (action: string, payload: Record<string, unknown> = {}) => {
+    if (RECORDED_LOCATOR_ACTIONS.has(action)) {
+      await ensureBrowserRunCommandAllowed({
+        kind: 'currentTab',
+        action: `${trace.source}.${action}`,
+        currentUrl: wc.getURL(),
+      })
+    }
     const result = await runLocatorAction(wc, descriptor, action, payload)
     const record = result && typeof result === 'object' ? result as Record<string, unknown> : {}
     const ok = locatorActionSucceeded(result)
@@ -128,7 +170,7 @@ export function createBrowserRunLocator(
     return result
   }
 
-  return {
+  return wrapLimitedLocatorFacade({
     __descriptor: descriptor,
     locator: selectorChild,
     getByRole: (role: string, options: BrowserRunLocatorOptions = {}) => child('role', role, options),
@@ -154,6 +196,11 @@ export function createBrowserRunLocator(
     getAttribute: (name: string) => expectNode('getAttribute', { name }),
     isVisible: () => runLocatorAction(wc, descriptor, 'isVisible'),
     isEnabled: () => runLocatorAction(wc, descriptor, 'isEnabled'),
+    isChecked: () => runLocatorAction(wc, descriptor, 'isChecked'),
+    focus: () => runLocatorAction(wc, descriptor, 'focus'),
+    boundingBox: () => runLocatorAction(wc, descriptor, 'boundingBox'),
+    check: () => expectNode('check'),
+    uncheck: () => expectNode('uncheck'),
     scrollIntoViewIfNeeded: () => expectNode('scrollIntoViewIfNeeded'),
     waitFor: async (options: BrowserRunLocatorOptions = {}) => {
       const timeoutMs = clampTimeout(options.timeoutMs ?? options.timeout, 5_000, BROWSER_RUN_WAIT_TIMEOUT_MS)
@@ -175,9 +222,10 @@ export function createBrowserRunLocator(
     fill: (value: string) => expectNode('fill', { value }),
     type: (value: string) => expectNode('type', { value }),
     press: (key: string, options: { modifiers?: Array<'alt' | 'control' | 'meta' | 'shift'> } = {}) => {
+      const combo = parseBrowserRunKeyCombo(key, Array.isArray(options.modifiers) ? options.modifiers : [])
       return expectNode('press', {
-        key: normalizeBrowserRunKey(key),
-        modifiers: Array.isArray(options.modifiers) ? options.modifiers : [],
+        key: combo.key,
+        modifiers: combo.modifiers,
       })
     },
     selectOption: (value: string) => expectNode('selectOption', { value }),
@@ -185,7 +233,11 @@ export function createBrowserRunLocator(
       const sourceText = typeof source === 'function' ? source.toString() : source
       return expectNode('evaluate', { source: sourceText, args })
     },
-  }
+    evaluateAll: (source: string | ((elements: Element[], ...args: unknown[]) => unknown), ...args: unknown[]) => {
+      const sourceText = typeof source === 'function' ? source.toString() : source
+      return runLocatorAction(wc, descriptor, 'evaluateAll', { source: sourceText, args })
+    },
+  })
 }
 
 /**

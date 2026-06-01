@@ -15,7 +15,20 @@ export function redactedBrowserHarnessValue(value: unknown): unknown {
       : typeof record.mime_type === 'string'
         ? record.mime_type
         : ''
+  // A browser observation serializes the same page state three ways: flattened
+  // top-level fields, a `dom` object, and a `visibleDom` object — the same
+  // controls/links/text/buttons arrays repeated 2–3×. On dense pages one
+  // observation reaches ~160k tokens, most of it duplication. `visibleDom` is a
+  // strict superset of `dom` (which is merely capped at 80 controls / 24 headings)
+  // and the agent prompt only ever references `visibleDom` and the top-level
+  // bundle — never `dom`. So when both are present, drop `dom` from the
+  // model-visible rendering; `details` keeps the full structure for logging.
+  const dropRedundantDom = 'dom' in record && 'visibleDom' in record
   for (const [key, current] of Object.entries(record)) {
+    if (key === 'dom' && dropRedundantDom) {
+      output.dom = '[dom omitted from model context — superset available in visibleDom; full data in artifact log]'
+      continue
+    }
     if (key === 'base64' && typeof current === 'string') {
       output.base64 = '[base64 data omitted]'
       continue
@@ -50,6 +63,35 @@ export function redactedBrowserHarnessValue(value: unknown): unknown {
       output.data = '[data omitted]'
       continue
     }
+    if (key === 'actionTrace' && Array.isArray(current)) {
+      output.actionTrace = current.map(modelVisibleActionTraceEntry)
+      continue
+    }
+    output[key] = redactedBrowserHarnessValue(current)
+  }
+  return output
+}
+
+// Per-action evidence captured under `evidence` action-trace mode embeds a full
+// page observation (and optional screenshot) after *every* action inside a single
+// browser_run call. That telemetry must stay in `details` for artifact logging,
+// but it must never reach the model: one browser_run can otherwise carry several
+// full DOM snapshots (~150k+ tokens each), overflowing the model context window.
+// Strip it from the model-visible rendering only, leaving lightweight action
+// metadata (action, target, elementHtml, url, …) intact.
+const MODEL_OMITTED_ACTION_TRACE_EVIDENCE_KEYS = new Set(['observation', 'screenshot', 'image'])
+
+function modelVisibleActionTraceEntry(entry: unknown): unknown {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+    return redactedBrowserHarnessValue(entry)
+  }
+  const record = entry as Record<string, unknown>
+  const output: Record<string, unknown> = {}
+  for (const [key, current] of Object.entries(record)) {
+    if (MODEL_OMITTED_ACTION_TRACE_EVIDENCE_KEYS.has(key) && current && typeof current === 'object') {
+      output[key] = '[per-action ' + key + ' omitted from model context; retained in artifact log]'
+      continue
+    }
     output[key] = redactedBrowserHarnessValue(current)
   }
   return output
@@ -64,22 +106,49 @@ export function toolText(value: unknown): string {
   }
 }
 
+function imagePayloadFrom(value: unknown): { mimeType: string; data: string } | null {
+  if (!value || typeof value !== 'object') return null
+  const record = value as Record<string, unknown>
+  if (
+    typeof record.mimeType === 'string' &&
+    record.mimeType.startsWith('image/') &&
+    typeof record.data === 'string' &&
+    record.data.trim().length > 0 &&
+    record.data !== '[image data omitted]'
+  ) {
+    return { mimeType: record.mimeType, data: record.data }
+  }
+  return null
+}
+
+// Find the first surfaceable screenshot so it renders as an image to the model.
+// browser_observe returns the image at top level, but browser_run nests the
+// user's returned screenshot under `result` (e.g. `return await tab.screenshot()`
+// lands at `result.image`, or `return { shot: await tab.screenshot() }` one level
+// deeper). Search the result for a real base64 image — the post-action
+// `observation.screenshot` is metadata only (no `data`) so it's never matched, and
+// `actionTrace` is skipped so per-action evidence never surfaces. Only the first
+// image is returned to avoid re-bloating the context.
+function findSurfaceableImage(value: unknown, depth = 0): { mimeType: string; data: string } | null {
+  if (!value || typeof value !== 'object' || depth > 4) return null
+  const self = imagePayloadFrom(value)
+  if (self) return self
+  const record = value as Record<string, unknown>
+  const direct = imagePayloadFrom(record.image)
+  if (direct) return direct
+  for (const [key, current] of Object.entries(record)) {
+    if (key === 'actionTrace' || key === 'image') continue
+    const found = findSurfaceableImage(current, depth + 1)
+    if (found) return found
+  }
+  return null
+}
+
 export function browserHarnessToolResult(value: unknown): ToolResult {
   const content: ToolResult['content'] = [{ type: 'text', text: toolText(value) }]
-  if (value && typeof value === 'object' && 'image' in (value as Record<string, unknown>)) {
-    const image = (value as { image?: unknown }).image
-    if (image && typeof image === 'object') {
-      const record = image as Record<string, unknown>
-      if (
-        typeof record.mimeType === 'string' &&
-        record.mimeType.startsWith('image/') &&
-        typeof record.data === 'string' &&
-        record.data.trim().length > 0 &&
-        record.data !== '[image data omitted]'
-      ) {
-        content.push({ type: 'image', mimeType: record.mimeType, data: record.data })
-      }
-    }
+  const image = findSurfaceableImage(value)
+  if (image) {
+    content.push({ type: 'image', mimeType: image.mimeType, data: image.data })
   }
   return {
     content,

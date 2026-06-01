@@ -7,7 +7,7 @@ import {
   valueRecord,
   type CdpResult,
 } from './cdp-utils.ts'
-import { HelperWorld } from './helper-world.ts'
+import { HelperWorld, type EvaluatePageFunctionOptions } from './helper-world.ts'
 import {
   dispatchDoubleClick,
   dispatchDrag,
@@ -84,8 +84,12 @@ export class BrowserPageSession {
     await this.helper.ensureMainWorldContext()
   }
 
-  async evaluatePageFunction(source: string | ((...args: unknown[]) => unknown), args: unknown[] = []): Promise<unknown> {
-    return this.helper.evaluatePageFunction(source, args)
+  async evaluatePageFunction(
+    source: string | ((...args: never[]) => unknown),
+    args: unknown[] = [],
+    options: EvaluatePageFunctionOptions = {},
+  ): Promise<unknown> {
+    return this.helper.evaluatePageFunction(source, args, options)
   }
 
   async waitForLoadState(
@@ -98,7 +102,7 @@ export class BrowserPageSession {
     const startedAt = Date.now()
     while (true) {
       if (this.transport.hasLifecycleState(lifecycleState)) return
-      const readyState = await this.evaluatePageFunction('document.readyState').catch(() => '')
+      const readyState = await this.evaluatePageFunction('document.readyState', [], { world: 'main', readonly: false }).catch(() => '')
       if (state === 'domcontentloaded' && (readyState === 'interactive' || readyState === 'complete')) return
       if (state === 'load' && readyState === 'complete') return
       if (Date.now() - startedAt > timeoutMs) {
@@ -142,11 +146,19 @@ export class BrowserPageSession {
         action === 'click' ? 'clickPrep' : 'dblclickPrep',
         payload,
       ]))
-      if (prep.ok !== true) return false
+      if (prep.ok !== true) return prep
       const point = valueRecord(prep.point)
       const x = Number(point.x)
       const y = Number(point.y)
-      if (!Number.isFinite(x) || !Number.isFinite(y)) return false
+      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        return {
+          ...prep,
+          ok: false,
+          error: typeof prep.error === 'string'
+            ? prep.error
+            : 'element does not have a clickable bounding box',
+        }
+      }
       if (action === 'dblclick') {
         await this.dispatchDoubleClick({ x, y })
       } else {
@@ -156,7 +168,7 @@ export class BrowserPageSession {
     }
     if (action === 'type' || action === 'press') {
       const prep = valueRecord(await this.helper.callHelper('performLocatorAction', [descriptor, 'clickPrep', payload]))
-      if (prep.ok !== true) return false
+      if (prep.ok !== true) return prep
       if (action === 'type') {
         await this.insertText(String(payload.value ?? ''))
       } else {

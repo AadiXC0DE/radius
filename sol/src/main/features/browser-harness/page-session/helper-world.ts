@@ -11,8 +11,29 @@ import {
   SOL_HELPER_KEY,
   SOL_WORLD_NAME,
 } from './helper-source.ts'
+import { buildReadonlyPageEvalSource } from './page-eval-facade.ts'
 
 export type EvaluateWorld = 'main' | 'isolated'
+
+/**
+ * Options for `evaluatePageFunction`.
+ *
+ *  - `world`: defaults to `'isolated'` so user-supplied page evaluation runs in
+ *    the SolBrowserHarness isolated world (separate JS heap, shared DOM).
+ *    Pass `'main'` only when reading page-set JS globals (e.g.
+ *    `window.__NEXT_DATA__`) is the explicit intent; cookies, storage, and
+ *    arbitrary writes will still be blocked at the workbench layer.
+ *  - `readonly`: defaults to `true`. Wraps the user source in a `with(scope)`
+ *    proxy with a read-only `window`/`document`/`location` facade so the
+ *    common write surfaces (`document.cookie`, `localStorage`, navigation,
+ *    global writes) throw or no-op. Internal callers that build entirely
+ *    DOM-read scripts can leave this alone; pass `false` only for scripts that
+ *    need to mutate page state on purpose.
+ */
+export type EvaluatePageFunctionOptions = {
+  world?: EvaluateWorld
+  readonly?: boolean
+}
 
 function serializeEvaluationArgs(args: unknown[], context: string): string {
   try {
@@ -125,16 +146,38 @@ export class HelperWorld {
    * Convenience for "run this function in the page" similar to
    * Playwright's `page.evaluate`. The function is stringified and called with
    * the provided positional arguments.
+   *
+   * Defaults to the SolBrowserHarness isolated world wrapped in the
+   * read-only page facade so user code may freely reference `document`,
+   * `window`, `location`, etc. without being able to mutate page state
+   * (cookies, storage, navigation, globals). See `EvaluatePageFunctionOptions`
+   * for the opt-out flags reserved for internal callers and the rare
+   * page-JS-heap escape hatch.
    */
   async evaluatePageFunction(
-    source: string | ((...args: unknown[]) => unknown),
+    source: string | ((...args: never[]) => unknown),
     args: unknown[] = [],
+    options: EvaluatePageFunctionOptions = {},
   ): Promise<unknown> {
     const serializedArgs = serializeEvaluationArgs(args, 'Page evaluate')
-    const sourceText = typeof source === 'function'
-      ? `(${source.toString()})(...${serializedArgs})`
-      : String(source)
-    return this.evaluate(sourceText, { world: 'main' })
+    const sourceKind = typeof source === 'function' ? 'function' : 'expression'
+    const sourceText = typeof source === 'function' ? source.toString() : String(source)
+    const world: EvaluateWorld = options.world ?? 'isolated'
+    const useReadonly = options.readonly ?? true
+    const expression = useReadonly
+      ? buildReadonlyPageEvalSource({ source: sourceText, sourceKind, serializedArgs })
+      : sourceKind === 'function'
+        ? `(${sourceText})(...${serializedArgs})`
+        : sourceText
+    if (world !== 'isolated') return this.evaluate(expression, { world })
+    try {
+      return await this.evaluate(expression, { world: 'isolated' })
+    } catch (error) {
+      if (!isStaleContextError(error)) throw error
+      this.transport.invalidateMainFrameId()
+      this.mainWorldContextId = null
+      return this.evaluate(expression, { world: 'isolated' })
+    }
   }
 
   /**
