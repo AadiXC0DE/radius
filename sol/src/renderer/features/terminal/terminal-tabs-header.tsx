@@ -9,6 +9,7 @@ import type {
 
 interface TerminalTabsHeaderProps {
   activeInstanceId: string
+  canStartTerminal: boolean
   layoutGroupId: string
   onCloseTerminalTab: (tab: TerminalTab) => void
   onMinimizeTerminal: () => void
@@ -18,7 +19,6 @@ interface TerminalTabsHeaderProps {
   onTabPointerDown: (tab: TerminalTab, event: React.PointerEvent<HTMLDivElement>) => void
   onTabPointerMove: (event: Pick<PointerEvent, 'clientX'>) => void
   onTabPointerUp: () => void
-  projectPath?: string | null
   setTabElementRef: (instanceId: string, element: HTMLDivElement | null) => void
   tabDragVisual: TerminalTabDragVisual | null
   tabOrderKey: string
@@ -28,6 +28,7 @@ interface TerminalTabsHeaderProps {
 
 export function TerminalTabsHeader({
   activeInstanceId,
+  canStartTerminal,
   layoutGroupId,
   onCloseTerminalTab,
   onMinimizeTerminal,
@@ -37,7 +38,6 @@ export function TerminalTabsHeader({
   onTabPointerDown,
   onTabPointerMove,
   onTabPointerUp,
-  projectPath,
   setTabElementRef,
   tabDragVisual,
   tabOrderKey,
@@ -103,7 +103,7 @@ export function TerminalTabsHeader({
         title="New terminal"
         aria-label="New terminal"
         onClick={onNewTerminal}
-        disabled={!projectPath}
+        disabled={!canStartTerminal}
       >
         <Plus className="size-4" />
       </button>

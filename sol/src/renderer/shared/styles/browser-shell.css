@@ -972,12 +972,18 @@ html, body, #app {
 }
 
 .start-chat-split-surface {
+  position: relative;
   display: flex;
   width: 100%;
   height: 100%;
   align-items: center;
   justify-content: center;
   padding: 24px;
+  overflow: hidden;
+}
+
+.start-chat-split-surface--terminal-open {
+  padding-bottom: calc(var(--start-chat-terminal-height, 280px) + 24px);
 }
 
 .start-chat-split-surface__stack {
@@ -5008,6 +5014,10 @@ html, body, #app {
   overflow: hidden;
   isolation: isolate;
   font-family: var(--sol-font-sans);
+}
+
+.newtab-root--terminal-open {
+  padding-bottom: calc(var(--newtab-terminal-height, 280px) + 24px);
 }
 
 /* Two soft pink/rose washes that bleed through the card — same recipe as the

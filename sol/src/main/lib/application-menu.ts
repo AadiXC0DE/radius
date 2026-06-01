@@ -12,7 +12,6 @@ import { buildReplayMenuItems } from '@main/lib/replay/replay-menu'
 
 type ApplicationMenuDeps = {
   createWindow: (profileId?: string) => BrowserWindow
-  createPrivateWindow: () => void
   openSettings: (options?: SettingsWindowShowOptions) => void
   openProfileWindow: (profileId: string) => void
   importFromAnotherBrowser: () => void
@@ -45,37 +44,6 @@ function shortcutMenuItems(menuId: BrowserShortcutMenuId): MenuItemConstructorOp
     accelerator: shortcut.accelerator ?? undefined,
     click: () => runBrowserShortcut(shortcut.id),
   }))
-}
-
-function installDockMenu(deps: ApplicationMenuDeps): void {
-  if (process.platform !== 'darwin' || !app.dock) return
-
-  const focusedProfileId = deps.getFocusedProfileId()
-  const profiles = deps.listProfiles()
-  const profileWindowItems: MenuItemConstructorOptions[] = profiles.map((profile) => ({
-    label: profile.name,
-    type: 'radio',
-    checked: profile.id === focusedProfileId,
-    click: () => deps.createWindow(profile.id),
-  }))
-
-  app.dock.setMenu(Menu.buildFromTemplate([
-    {
-      label: 'New Window',
-      submenu: profileWindowItems.length > 0
-        ? profileWindowItems
-        : [
-            {
-              label: 'New Window',
-              click: () => deps.createWindow(focusedProfileId ?? undefined),
-            },
-          ],
-    },
-    {
-      label: 'New Incognito Window',
-      click: () => deps.createPrivateWindow(),
-    },
-  ]))
 }
 
 export function installApplicationMenu(deps: ApplicationMenuDeps): void {
@@ -250,5 +218,4 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
   })
 
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
-  installDockMenu(deps)
 }

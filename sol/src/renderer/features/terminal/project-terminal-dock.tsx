@@ -16,6 +16,7 @@ import { useTerminalTabs } from './use-terminal-tabs'
 import { useTerminalXtermViews } from './use-terminal-xterm-views'
 
 interface ProjectTerminalDockProps {
+  allowHomeDirectory?: boolean
   conversationId: string
   height: number
   isOpen: boolean
@@ -27,6 +28,7 @@ interface ProjectTerminalDockProps {
 }
 
 export function ProjectTerminalDock({
+  allowHomeDirectory = false,
   conversationId,
   height,
   isOpen,
@@ -47,11 +49,13 @@ export function ProjectTerminalDock({
     tabs,
   } = useTerminalTabs({ onClose })
   const {
+    focusTerminalInstance,
     getTerminalContainerRef,
     resetTerminalViews,
     stopTerminalInstance,
   } = useTerminalXtermViews({
     activeInstanceId,
+    allowHomeDirectory,
     conversationId,
     isOpen,
     projectLabel,
@@ -85,6 +89,12 @@ export function ProjectTerminalDock({
     closeTerminalTab(tab, stopTerminalInstance)
   }, [closeTerminalTab, stopTerminalInstance])
 
+  const handleFocusTerminal = React.useCallback(() => {
+    window.requestAnimationFrame(() => {
+      focusTerminalInstance(activeInstanceId)
+    })
+  }, [activeInstanceId, focusTerminalInstance])
+
   React.useEffect(() => {
     if (!isResizingTerminal && !isResizeHandleHovered && !isReorderingTabs) return undefined
     const previous = document.body.style.cursor
@@ -101,6 +111,7 @@ export function ProjectTerminalDock({
   }, [isReorderingTabs, isResizeHandleHovered, isResizingTerminal])
 
   const title = projectLabel?.trim() || (projectPath ? projectPath.split('/').filter(Boolean).at(-1) ?? 'Project' : 'Project')
+  const canStartTerminal = Boolean(projectPath?.trim() || allowHomeDirectory)
 
   if (!isOpen) return null
 
@@ -118,6 +129,8 @@ export function ProjectTerminalDock({
         pointerEvents: isOpen ? 'auto' : 'none',
       }}
       transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+      onPointerDownCapture={handleFocusTerminal}
+      onFocusCapture={handleFocusTerminal}
     >
       {isOpen ? (
         <div
@@ -150,7 +163,7 @@ export function ProjectTerminalDock({
         onTabPointerDown={handleTerminalTabPointerDown}
         onTabPointerMove={handleTerminalTabPointerMove}
         onTabPointerUp={finishTabReorder}
-        projectPath={projectPath}
+        canStartTerminal={canStartTerminal}
         setTabElementRef={setTabElementRef}
         tabDragVisual={tabDragVisual}
         tabOrderKey={tabOrderKey}
@@ -159,8 +172,9 @@ export function ProjectTerminalDock({
       />
       <TerminalViewport
         activeInstanceId={activeInstanceId}
+        canStartTerminal={canStartTerminal}
+        onFocusTerminal={handleFocusTerminal}
         getTerminalContainerRef={getTerminalContainerRef}
-        projectPath={projectPath}
         tabs={tabs}
       />
     </motion.section>

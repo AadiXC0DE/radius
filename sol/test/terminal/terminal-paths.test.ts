@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
 import {
   buildTerminalSessionKey,
   normalizeTerminalProjectPath,
+  resolveTerminalCwd,
 } from '../../src/main/lib/terminal/terminal-paths.ts'
 
 test('terminal project path must be a real project directory', () => {
@@ -51,4 +52,9 @@ test('terminal session key is scoped by conversation and project root', () => {
     }),
     'scope:project:demo:conversation-a:/Users/example/demo:terminal-2',
   )
+})
+
+test('terminal cwd falls back to the user home directory when no project is provided', () => {
+  assert.equal(resolveTerminalCwd(), homedir())
+  assert.equal(resolveTerminalCwd('   '), homedir())
 })

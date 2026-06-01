@@ -45,7 +45,7 @@ export interface BrowserShellTerminalSnapshot {
 export interface BrowserShellTerminalStartRequest {
   conversationId: string
   scopeId: string
-  projectPath: string
+  projectPath?: string | null
   terminalInstanceId?: string
   label?: string
   cols?: number

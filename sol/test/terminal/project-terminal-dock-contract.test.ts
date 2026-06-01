@@ -88,6 +88,8 @@ test('project terminal renders xterm and pipes raw PTY data through it', async (
   assert.match(xtermSource, /from '@xterm\/xterm'/)
   assert.match(xtermSource, /from '@xterm\/addon-fit'/)
   assert.match(xtermSource, /terminal\.onData/)
+  assert.match(xtermSource, /terminal\.attachCustomKeyEventHandler/)
+  assert.match(xtermSource, /event\.metaKey[\s\S]*event\.key !== 'Backspace'[\s\S]*writeTerminalData\(instanceId, '\\u0015'\)/)
   assert.match(xtermSource, /window\.browserShell\.terminal\.onData\(response\.snapshot\.id/)
   assert.match(
     xtermSource,

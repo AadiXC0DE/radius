@@ -20,8 +20,7 @@ import type {
 
 type DownloadRecordInternal = DownloadRecord & { item: DownloadItem }
 
-export type DownloadUpdateListener = (record: DownloadRecord, scopeId: string) => void
-export type DownloadWindowScopeResolver = (window: BrowserWindow) => string | null
+export type DownloadUpdateListener = (record: DownloadRecord) => void
 
 function toFilesystemSafeFilename(value: string): string {
   const trimmed = value.trim().replace(/[\\/:*?"<>|]/g, '-')
@@ -106,10 +105,8 @@ function statusFromDoneState(state: string): DownloadStatus {
 export class DownloadService {
   private readonly installedSessions = new WeakSet<Session>()
   private readonly records = new Map<string, DownloadRecordInternal>()
-  private readonly recordScopes = new Map<string, string>()
   private readonly updateListeners = new Set<DownloadUpdateListener>()
   private readonly testActionLog: DownloadTestActionLogEntry[] = []
-  private resolveWindowScope: DownloadWindowScopeResolver = () => null
 
   subscribe(listener: DownloadUpdateListener): () => void {
     this.updateListeners.add(listener)
@@ -118,11 +115,7 @@ export class DownloadService {
     }
   }
 
-  setWindowScopeResolver(resolver: DownloadWindowScopeResolver): void {
-    this.resolveWindowScope = resolver
-  }
-
-  installSession(ses: Session, scopeId: string): void {
+  installSession(ses: Session): void {
     if (this.installedSessions.has(ses)) return
     this.installedSessions.add(ses)
 
@@ -133,8 +126,7 @@ export class DownloadService {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
       const initial = this.createRecord(id, item)
       this.records.set(id, { ...initial, item })
-      this.recordScopes.set(id, scopeId)
-      this.emitUpdate(initial, scopeId)
+      this.emitUpdate(initial)
 
       item.on('updated', (_evt, state) => {
         const existing = this.records.get(id)
@@ -151,7 +143,7 @@ export class DownloadService {
           savePath: item.getSavePath() || serializableExisting.savePath,
         }
         this.records.set(id, { ...next, item })
-        this.emitUpdate(next, scopeId)
+        this.emitUpdate(next)
       })
 
       item.once('done', (_evt, state) => {
@@ -169,30 +161,22 @@ export class DownloadService {
           savePath: item.getSavePath() || serializableExisting.savePath,
         }
         this.records.set(id, { ...next, item })
-        this.emitUpdate(next, scopeId)
+        this.emitUpdate(next)
       })
     })
   }
 
-  list(scopeId?: string | null): DownloadRecord[] {
-    return Array.from(this.records.values())
-      .filter((record) => !scopeId || this.recordScopes.get(record.id) === scopeId)
-      .map(({ item: _item, ...rest }) => rest)
+  list(): DownloadRecord[] {
+    return Array.from(this.records.values()).map(({ item: _item, ...rest }) => rest)
   }
 
   remove(id: string): boolean {
-    this.recordScopes.delete(id)
     return this.records.delete(id)
   }
 
-  clear(scopeId?: string | null): number {
-    const targetIds = Array.from(this.records.keys())
-      .filter((id) => !scopeId || this.recordScopes.get(id) === scopeId)
-    for (const id of targetIds) {
-      this.records.delete(id)
-      this.recordScopes.delete(id)
-    }
-    const count = targetIds.length
+  clear(): number {
+    const count = this.records.size
+    this.records.clear()
     return count
   }
 
@@ -291,16 +275,16 @@ export class DownloadService {
     }
   }
 
-  private emitUpdate(record: DownloadRecord, scopeId: string): void {
+  private emitUpdate(record: DownloadRecord): void {
     for (const window of BrowserWindow.getAllWindows()) {
-      if (!window.isDestroyed() && this.resolveWindowScope(window) === scopeId) {
+      if (!window.isDestroyed()) {
         window.webContents.send(DOWNLOADS_UPDATED_EVENT, record)
       }
     }
 
     for (const listener of this.updateListeners) {
       try {
-        listener(record, scopeId)
+        listener(record)
       } catch {
         // Listener errors must not interrupt Electron's download lifecycle.
       }

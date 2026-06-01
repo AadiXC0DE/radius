@@ -1,4 +1,5 @@
 import { existsSync, realpathSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
 
 export function normalizeTerminalProjectPath(projectPath: string): string {
   const trimmed = projectPath.trim()
@@ -7,6 +8,12 @@ export function normalizeTerminalProjectPath(projectPath: string): string {
   const stat = statSync(trimmed)
   if (!stat.isDirectory()) throw new Error(`Project path is not a directory: ${trimmed}`)
   return realpathSync(trimmed)
+}
+
+export function resolveTerminalCwd(projectPath?: string | null): string {
+  const trimmed = projectPath?.trim() ?? ''
+  if (!trimmed) return homedir()
+  return normalizeTerminalProjectPath(trimmed)
 }
 
 export function buildTerminalSessionKey(input: {

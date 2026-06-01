@@ -9,7 +9,7 @@ import type {
 } from '@shared/terminal/contracts'
 import {
   buildTerminalSessionKey,
-  normalizeTerminalProjectPath,
+  resolveTerminalCwd,
 } from './terminal-paths.ts'
 import {
   BrowserShellTerminalSession,
@@ -22,7 +22,7 @@ export class BrowserShellTerminalService {
 
   start(request: BrowserShellTerminalStartRequest): BrowserShellTerminalStartResponse {
     try {
-      const projectPath = normalizeTerminalProjectPath(request.projectPath)
+      const projectPath = resolveTerminalCwd(request.projectPath)
       const terminalInstanceId = request.terminalInstanceId?.trim() || DEFAULT_TERMINAL_INSTANCE_ID
       const key = buildTerminalSessionKey({
         conversationId: request.conversationId,
