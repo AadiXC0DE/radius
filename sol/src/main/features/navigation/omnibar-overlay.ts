@@ -32,8 +32,14 @@ function sanitizeScope(rawScope: unknown): OmnibarOverlayScope | null {
   }
 }
 
-function sanitizeRequest(request: OmnibarOverlayShowRequest): OmnibarOverlayShowRequest {
+function sanitizeRequest(
+  request: OmnibarOverlayShowRequest,
+  maxAnchorWidth = 4096,
+): OmnibarOverlayShowRequest {
   const anchor = request?.anchorRect
+  const maxWidth = Number.isFinite(maxAnchorWidth)
+    ? Math.max(320, Math.round(maxAnchorWidth))
+    : 4096
   return {
     promptId: String(request?.promptId ?? ''),
     initialValue: String(request?.initialValue ?? ''),
@@ -54,7 +60,7 @@ function sanitizeRequest(request: OmnibarOverlayShowRequest): OmnibarOverlayShow
       y: typeof anchor?.y === 'number' && Number.isFinite(anchor.y) ? anchor.y : 0,
       width:
         typeof anchor?.width === 'number' && Number.isFinite(anchor.width)
-          ? Math.max(320, Math.min(1200, Math.round(anchor.width)))
+          ? Math.max(320, Math.min(maxWidth, Math.round(anchor.width)))
           : 720,
       height:
         typeof anchor?.height === 'number' && Number.isFinite(anchor.height)
@@ -78,7 +84,7 @@ export function registerOmnibarOverlayHandlers(): void {
         return { action: 'fallback', value: null }
       }
 
-      const request = sanitizeRequest(rawRequest)
+      const request = sanitizeRequest(rawRequest, sourceWindow.getContentBounds().width)
       console.log('[browser-shell:omnibar] show', JSON.stringify({
         promptId: request.promptId,
         initialValue: request.initialValue,
