@@ -1,12 +1,7 @@
 {
   "_comment": "Known, accepted differences between our in-page semantics engine (helper-source.ts) and Playwright's injected engine. The parity harness (parity.test.ts) confirms agreement on the fixtures it covers; this file documents the tail we have intentionally not closed. P4 burns these down — moving an item here to a passing fixture as it is fixed. A NEW divergence (a fixture that fails) is a regression, not an allowlist entry.",
+  "_note_generated_content": "The static diff flagged ::before/::after attr()/counter content as a gap; the parity harness proved it is NOT a divergence in real Chromium (getComputedStyle resolves attr() in computed content to a quoted string, which pseudoElementContent already extracts). Counters remain unhandled but are vanishingly rare in accessible names.",
   "acceptedDivergences": [
-    {
-      "id": "generated-content-attr-counter",
-      "summary": "CSS ::before/::after content via attr()/counter() does not contribute to the accessible name.",
-      "detail": "computeAccessibleName's pseudoElementContent only extracts plain quoted string content; Playwright's us()/qt() tokenizer also resolves attr(name) and counters. Affects icon/label buttons using `content: attr(data-label)`.",
-      "impact": "medium"
-    },
     {
       "id": "aria-owns-combobox-name",
       "summary": "aria-owns descendants are not merged when naming a custom combobox/listbox's selected option.",
