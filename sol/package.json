@@ -28,6 +28,7 @@
     "test": "pnpm test:content-blocking && pnpm test:passwords && pnpm test:pip && pnpm test:profiles && pnpm test:auth && pnpm test:replay && pnpm test:observability && pnpm test:settings && pnpm test:updates && pnpm test:project-git && pnpm test:memory && pnpm test:browser-harness && pnpm test:release-packaging",
     "test:content-blocking": "tsx --test test/content-blocking/*.test.ts",
     "test:browser-harness": "tsx --test test/browser-harness/*.test.ts",
+    "test:semantics-parity": "tsx --test test/browser-harness/semantics-parity/*.test.ts",
     "benchmark:content-blocking": "node scripts/content-blocking-benchmark.mjs",
     "benchmark:sol-multitab": "node scripts/sol-multitab-benchmark.mjs",
     "test:passwords": "tsx --test test/passwords/*.test.ts",
