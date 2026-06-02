@@ -982,9 +982,58 @@ const browserPageHelperFactory = () => {
     }
     return nodes
   }
+  // Visible interactive surface used by both the observation snapshot and the
+  // no-match candidate suggester.
+  const INTERACTIVE_SELECTOR = [
+    'a[href]', 'button', 'input', 'textarea', 'select', 'summary', '[contenteditable="true"]',
+    '[role="button"]', '[role="link"]', '[role="checkbox"]', '[role="radio"]', '[role="switch"]',
+    '[role="tab"]', '[role="textbox"]', '[role="searchbox"]', '[role="combobox"]', '[role="listbox"]',
+    '[role="option"]', '[role="menu"]', '[role="menuitem"]', '[role="menuitemcheckbox"]',
+    '[role="menuitemradio"]', '[role="slider"]', '[aria-haspopup]', '[aria-controls]',
+  ].join(',')
+  // When a locator matches nothing, suggest the closest visible interactive
+  // elements so the caller can retarget instead of re-guessing. Scores by role
+  // match (for getByRole) and accessible-name/text similarity to what the
+  // locator was looking for. CSS/testid selectors are precise — a fuzzy
+  // suggestion there would be noise — so they get no candidates.
+  const suggestCandidates = (descriptor: LocatorDescriptor): Array<{ role: string; name: string; cssPath: string; elementHtml: string }> => {
+    if (descriptor.kind === 'css' || descriptor.kind === 'testid') return []
+    const wantedRole = descriptor.kind === 'role' ? clean(descriptor.value).toLowerCase() : ''
+    const wantedText = clean(descriptor.kind === 'role' ? (descriptor.name || '') : (descriptor.value || ''))
+    if (!wantedRole && !wantedText) return []
+    const wantedTokens = wantedText.toLowerCase().split(/\s+/).filter(Boolean)
+    const similarity = (actual: string): number => {
+      const a = clean(actual).toLowerCase()
+      const w = wantedText.toLowerCase()
+      if (!w || !a) return 0
+      if (a === w) return 1
+      if (a.includes(w) || w.includes(a)) return 0.8
+      if (!wantedTokens.length) return 0
+      const actualTokens = new Set(a.split(/\s+/).filter(Boolean))
+      let shared = 0
+      for (const token of wantedTokens) if (actualTokens.has(token)) shared += 1
+      return (shared / wantedTokens.length) * 0.6
+    }
+    const scored = collectVisible(INTERACTIVE_SELECTOR, 200, (node) => node).map((node) => {
+      const role = roleFor(node)
+      const name = accessibleNameFor(node) || renderedTextFor(node)
+      let score = 0
+      if (wantedRole && role.toLowerCase() === wantedRole) score += 1
+      if (wantedText) score += similarity(name) * 2
+      return { node, role, name: clean(name, 120), score }
+    }).filter((candidate) => candidate.score >= 0.4)
+      .sort((left, right) => right.score - left.score)
+      .slice(0, 5)
+    return scored.map((candidate) => ({
+      role: candidate.role,
+      name: candidate.name,
+      cssPath: cssPathFor(candidate.node),
+      elementHtml: elementStartTagFor(candidate.node),
+    }))
+  }
   const resolveActionTarget = (descriptor: LocatorDescriptor) => {
     const nodes = resolve(document, descriptor)
-    if (nodes.length === 0) return { ok: false, error: 'element not found', matchCount: 0 }
+    if (nodes.length === 0) return { ok: false, error: 'element not found', matchCount: 0, candidates: suggestCandidates(descriptor) }
     if (nodes.length === 1) return { ok: true, node: nodes[0], matchCount: 1, visibleMatchCount: isVisible(nodes[0]) ? 1 : 0 }
 
     const visibleNodes = nodes.filter((node) => isVisible(node))
@@ -1628,34 +1677,7 @@ const browserPageHelperFactory = () => {
   }
   const observe = (maxTextChars = 4_000) => {
     const textLimit = Math.max(0, Math.min(Number(maxTextChars) || 4_000, 20_000))
-    const controlSelector = [
-      'a[href]',
-      'button',
-      'input',
-      'textarea',
-      'select',
-      'summary',
-      '[contenteditable="true"]',
-      '[role="button"]',
-      '[role="link"]',
-      '[role="checkbox"]',
-      '[role="radio"]',
-      '[role="switch"]',
-      '[role="tab"]',
-      '[role="textbox"]',
-      '[role="searchbox"]',
-      '[role="combobox"]',
-      '[role="listbox"]',
-      '[role="option"]',
-      '[role="menu"]',
-      '[role="menuitem"]',
-      '[role="menuitemcheckbox"]',
-      '[role="menuitemradio"]',
-      '[role="slider"]',
-      '[aria-haspopup]',
-      '[aria-controls]',
-    ].join(',')
-    const controls = collectVisible(controlSelector, 160, controlFromNode)
+    const controls = collectVisible(INTERACTIVE_SELECTOR, 160, controlFromNode)
     const links = controls.filter((control) => control.role === 'link' || control.tag === 'a').slice(0, 80).map((control) => ({
       node_id: control.node_id,
       text: control.text || control.name,
@@ -1849,6 +1871,8 @@ const browserPageHelperFactory = () => {
     // hit-test itself needs a layout engine, but the dismiss-control detection
     // is layout-independent and unit-testable.
     _obstructionInternals: { describeHitTarget, overlayContainerFor, dismissControlWithin },
+    // Exposed for the no-match candidate-suggestion test (see locator-actions.test.ts).
+    _resolveInternals: { suggestCandidates },
   }
 }
 

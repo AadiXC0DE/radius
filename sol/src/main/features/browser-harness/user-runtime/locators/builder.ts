@@ -63,6 +63,26 @@ function obstructionHint(value: unknown): string | null {
   return null
 }
 
+/**
+ * When a locator matches nothing, the engine attaches `candidates`: the closest
+ * visible interactive elements by role/name. Fold them into the error so the
+ * model retargets an element that actually exists instead of re-guessing the
+ * same locator (the no-match anti-pattern observed in evals).
+ */
+function candidateHint(value: unknown): string | null {
+  if (!Array.isArray(value) || value.length === 0) return null
+  const items = value.slice(0, 5).map((entry) => {
+    const candidate = entry && typeof entry === 'object' ? entry as Record<string, unknown> : {}
+    const cssPath = typeof candidate.cssPath === 'string' ? candidate.cssPath : ''
+    if (!cssPath) return null
+    const role = typeof candidate.role === 'string' && candidate.role ? ` [${candidate.role}]` : ''
+    const name = typeof candidate.name === 'string' && candidate.name ? ` "${candidate.name}"` : ''
+    return `locator(${JSON.stringify(cssPath)})${role}${name}`
+  }).filter((item): item is string => item !== null)
+  if (!items.length) return null
+  return `Nothing matched. Nearby visible candidates: ${items.join('; ')}. Retarget one of these, or call browser_observe to see current controls — do not reissue the same locator.`
+}
+
 type BrowserRunLocatorTraceOptions = {
   source: string
   recordAction?: BrowserRunActionTraceRecorder
@@ -215,7 +235,7 @@ export function createBrowserRunLocator(
     }
     if (!ok) {
       let detail = typeof record.error === 'string' ? record.error : 'could not resolve a matching element.'
-      const hint = obstructionHint(record.hitTarget)
+      const hint = obstructionHint(record.hitTarget) ?? candidateHint(record.candidates)
       if (hint) detail += ` ${hint}`
       throw new Error(`locator.${action} ${detail}`)
     }
@@ -359,4 +379,4 @@ export function createBrowserRunFrameLocator(
   }
 }
 
-export { runLocatorAction, obstructionHint }
+export { runLocatorAction, obstructionHint, candidateHint }

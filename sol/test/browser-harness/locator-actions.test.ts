@@ -3,21 +3,25 @@ import assert from 'node:assert/strict'
 import { JSDOM, VirtualConsole } from 'jsdom'
 
 import { browserPageHelperFactory } from '../../src/main/features/browser-harness/page-session/helper-source.ts'
-import { obstructionHint } from '../../src/main/features/browser-harness/user-runtime/locators/builder.ts'
+import { obstructionHint, candidateHint } from '../../src/main/features/browser-harness/user-runtime/locators/builder.ts'
 
 const quietConsole = new VirtualConsole()
 quietConsole.on('jsdomError', () => {})
 
 type DismissInfo = { cssPath: string; elementHtml: string } | null
 type HitTarget = { cssPath: string; elementHtml: string; role: string; name: string; dismiss: DismissInfo }
+type Candidate = { role: string; name: string; cssPath: string; elementHtml: string }
 type Helper = {
   performLocatorAction: (
-    descriptor: { kind: string; value: string },
+    descriptor: Record<string, unknown>,
     action: string,
     payload?: Record<string, unknown>,
   ) => Promise<unknown>
   _obstructionInternals: {
     describeHitTarget: (target: Element) => HitTarget
+  }
+  _resolveInternals: {
+    suggestCandidates: (descriptor: Record<string, unknown>) => Candidate[]
   }
 }
 
@@ -136,4 +140,59 @@ test('obstructionHint falls back to naming the intercepting overlay', () => {
 test('obstructionHint is null without hit-target data', () => {
   assert.equal(obstructionHint(undefined), null)
   assert.equal(obstructionHint({}), null)
+})
+
+// No-match candidate suggestions: when a locator resolves nothing, the engine
+// proposes the closest visible interactive elements by role + name similarity,
+// and the user-runtime folds them into the error.
+test('suggestCandidates proposes same-role elements with similar names', async () => {
+  await withHelper(
+    '<button id="bag">Add to bag</button><button id="wish">Add to wishlist</button><a id="home" href="/">Home</a>',
+    async (helper) => {
+      const candidates = helper._resolveInternals.suggestCandidates({ kind: 'role', value: 'button', name: 'Add to Cart' })
+      const paths = candidates.map((c) => c.cssPath)
+      assert.ok(paths.includes('#bag'), 'expected the "Add to bag" button suggested')
+      assert.ok(paths.includes('#wish'), 'expected the "Add to wishlist" button suggested')
+      assert.ok(!paths.includes('#home'), 'unrelated link should not be suggested')
+    },
+    { patchBox: true },
+  )
+})
+
+test('clickPrep on a no-match attaches candidates end to end', async () => {
+  await withHelper(
+    '<button id="bag">Add to bag</button><button id="wish">Add to wishlist</button>',
+    async (helper) => {
+      const res = await helper.performLocatorAction(
+        { kind: 'role', value: 'button', name: 'Add to Cart' },
+        'clickPrep',
+      ) as Record<string, unknown>
+      assert.equal(res.ok, false)
+      assert.equal(res.error, 'element not found')
+      const candidates = (res.candidates as Candidate[]) ?? []
+      assert.ok(candidates.some((c) => c.cssPath === '#bag'), 'expected a candidate suggestion on no-match')
+    },
+    { patchBox: true },
+  )
+})
+
+test('suggestCandidates returns nothing for a CSS locator', async () => {
+  await withHelper('<button id="bag">Add to bag</button>', async (helper) => {
+    assert.deepEqual(helper._resolveInternals.suggestCandidates({ kind: 'css', value: '#nope' }), [])
+  }, { patchBox: true })
+})
+
+test('candidateHint lists locators for the suggestions', () => {
+  const hint = candidateHint([
+    { role: 'button', name: 'Add to bag', cssPath: '#bag', elementHtml: '<button>' },
+    { role: 'button', name: 'Add to wishlist', cssPath: '#wish', elementHtml: '<button>' },
+  ])
+  assert.match(hint ?? '', /Nearby visible candidates/)
+  assert.match(hint ?? '', /locator\("#bag"\) \[button\] "Add to bag"/)
+  assert.match(hint ?? '', /do not reissue the same locator/)
+})
+
+test('candidateHint is null without candidates', () => {
+  assert.equal(candidateHint(undefined), null)
+  assert.equal(candidateHint([]), null)
 })
