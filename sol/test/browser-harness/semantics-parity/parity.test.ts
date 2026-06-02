@@ -55,6 +55,10 @@ const FIXTURES: Fixture[] = [
   { title: 'table named by caption', html: `<table id="t"><caption>Quarterly sales</caption><tr><td>x</td></tr></table>` },
   { title: 'switch named by content', html: `<div role="switch" id="t" aria-checked="false">Wi-Fi</div>` },
   { title: 'selected option in a listbox', html: `<div role="listbox"><div role="option" id="t" aria-selected="true">Option one</div></div>` },
+  // Embedded combobox contributes its selected option to #t's name; the listbox
+  // is pulled in via aria-owns (not a DOM descendant), exercising the owned-
+  // element walk. Without aria-owns merging the name would be "Pick" alone.
+  { title: 'embedded combobox name merges aria-owns selected option', html: `<button id="t" aria-labelledby="c"></button><div id="c">Pick <div role="combobox" aria-owns="lb"></div></div><div role="listbox" id="lb"><div role="option" aria-selected="true">Blue</div></div>` },
   { title: 'svg named by its <title> child', html: `<svg id="t" role="img" width="20" height="20"><title>Bar chart</title><rect width="10" height="10"></rect></svg>` },
   { title: 'generated ::before content via attr()', html: `<style>#t::before{content:attr(data-label)}</style><button id="t" data-label="Download"></button>` },
   { title: 'generated ::before/::after string content around text', html: `<style>#g::before{content:"["}#g::after{content:"]"}</style><button id="t"><span id="g">tag</span></button>` },

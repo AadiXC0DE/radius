@@ -166,6 +166,30 @@ const browserPageHelperFactory = () => {
     }
     return result
   }
+  // Descendants of `root` in accessible-tree order, including elements pulled
+  // in via `aria-owns` (which the accname spec treats as children even though
+  // they are not DOM descendants). Mirrors Playwright's owned-element walk used
+  // when naming a custom combobox/listbox from its selected option.
+  const ownedElementsDeep = (root: Element): Element[] => {
+    const out: Element[] = []
+    const seen = new Set<Element>()
+    const walk = (element: Element): void => {
+      for (const child of Array.from(element.children)) {
+        if (seen.has(child)) continue
+        seen.add(child)
+        out.push(child)
+        walk(child)
+      }
+      for (const owned of idRefElements(element, element.getAttribute('aria-owns'))) {
+        if (seen.has(owned)) continue
+        seen.add(owned)
+        out.push(owned)
+        walk(owned)
+      }
+    }
+    walk(root)
+    return out
+  }
   const ariaLabelledByElements = (node: Element): Element[] | null => {
     const value = node.getAttribute('aria-labelledby')
     if (value === null) return null
@@ -410,9 +434,13 @@ const browserPageHelperFactory = () => {
             if (!selected.length && (node as HTMLSelectElement).options.length) selected.push((node as HTMLSelectElement).options[0])
           } else {
             const listbox = role === 'combobox'
-              ? Array.from(node.querySelectorAll('*')).find((candidate) => ariaRole(candidate) === 'listbox') || null
+              ? ownedElementsDeep(node).find((candidate) => ariaRole(candidate) === 'listbox') || null
               : node
-            selected = listbox ? Array.from(listbox.querySelectorAll('[aria-selected="true"]')).filter((candidate) => ariaRole(candidate) === 'option') : []
+            selected = listbox
+              ? ownedElementsDeep(listbox).filter((candidate) => (
+                ariaRole(candidate) === 'option' && candidate.getAttribute('aria-selected') === 'true'
+              ))
+              : []
           }
           return !selected.length && tag === 'INPUT' ? input.value : selected.map((option) => computeAccessibleName(option, descendantContext)).join(' ')
         }
