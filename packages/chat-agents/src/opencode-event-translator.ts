@@ -284,7 +284,17 @@ function buildToolEvents(
       })
     }
     const attachments = part.state?.attachments
-    let toolResult: unknown = status === 'error' ? part.state?.error ?? 'Tool failed' : part.state?.output ?? part.result ?? part.output ?? ''
+    // On error, prefer any concrete failure message the SDK surfaced before the
+    // generic fallback — the locator/browser_run layers throw rich causes
+    // (e.g. "locator.click strict mode violation …") that must reach the model
+    // and the artifact log, not be flattened to "Tool failed".
+    const errorResult =
+      part.state?.error ??
+      part.state?.raw ??
+      (typeof part.result === 'string' ? part.result : undefined) ??
+      (typeof part.output === 'string' ? part.output : undefined) ??
+      'Tool failed'
+    let toolResult: unknown = status === 'error' ? errorResult : part.state?.output ?? part.result ?? part.output ?? ''
     if (status !== 'error' && attachments?.length) {
       const content: unknown[] = []
       for (const att of attachments) {

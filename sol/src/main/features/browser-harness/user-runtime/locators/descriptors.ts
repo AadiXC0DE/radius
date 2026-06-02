@@ -13,10 +13,31 @@ export type BrowserRunLocatorOptions = {
   timeout?: number
   timeoutMs?: number
   state?: 'attached' | 'detached' | 'visible' | 'hidden'
+  // getByRole state filters (ignored by other getBy* kinds).
+  checked?: boolean
+  pressed?: boolean
+  expanded?: boolean
+  selected?: boolean
+  disabled?: boolean
+  level?: number
 }
 
 export type BrowserRunLocatorFilterOptions = {
   hasText?: string | RegExp
+  visible?: boolean
+  has?: BrowserRunLocatorDescriptor
+}
+
+/** Picks the getByRole state-filter fields out of an options bag, dropping undefined. */
+export function roleStateFromOptions(options: BrowserRunLocatorOptions): Partial<BrowserRunLocatorDescriptor> {
+  const state: Partial<BrowserRunLocatorDescriptor> = {}
+  if (typeof options.checked === 'boolean') state.checked = options.checked
+  if (typeof options.pressed === 'boolean') state.pressed = options.pressed
+  if (typeof options.expanded === 'boolean') state.expanded = options.expanded
+  if (typeof options.selected === 'boolean') state.selected = options.selected
+  if (typeof options.disabled === 'boolean') state.disabled = options.disabled
+  if (typeof options.level === 'number') state.level = options.level
+  return state
 }
 
 export type BrowserRunTextMatcher = {
@@ -100,8 +121,11 @@ export function browserRunLocatorDescriptorFromTarget(value: unknown, label: str
       exact: value.exact === true,
       name: normalizeLocatorName(value.name as string | RegExp | undefined),
       namePattern: normalizeLocatorNamePattern(value.name as string | RegExp | undefined),
+      ...roleStateFromOptions(value as BrowserRunLocatorOptions),
     }
   }
+  if (typeof value.altText === 'string') return { kind: 'alttext', value: value.altText, exact: value.exact === true }
+  if (typeof value.title === 'string') return { kind: 'title', value: value.title, exact: value.exact === true }
   if (typeof value.label === 'string') return { kind: 'label', value: value.label, exact: value.exact === true }
   if (typeof value.placeholder === 'string') return { kind: 'placeholder', value: value.placeholder, exact: value.exact === true }
   if (typeof value.testId === 'string') return { kind: 'testid', value: value.testId }

@@ -33,7 +33,7 @@ export type BrowserPageScreenshotResult = {
   data: string
 }
 
-export type BrowserPageLocatorKind = 'css' | 'text' | 'role' | 'label' | 'placeholder' | 'testid'
+export type BrowserPageLocatorKind = 'css' | 'text' | 'role' | 'label' | 'placeholder' | 'testid' | 'alttext' | 'title'
 
 export type BrowserPageLocatorDescriptor = {
   kind: BrowserPageLocatorKind
@@ -46,6 +46,16 @@ export type BrowserPageLocatorDescriptor = {
   index?: number
   frameSelectors?: string[]
   base?: BrowserPageLocatorDescriptor
+  // Role-state filters (Playwright getByRole options). Only applied to kind: 'role'.
+  checked?: boolean
+  pressed?: boolean
+  expanded?: boolean
+  selected?: boolean
+  disabled?: boolean
+  level?: number
+  // Post-match filters (any kind).
+  visible?: boolean
+  has?: BrowserPageLocatorDescriptor
 }
 
 export type BrowserPageMouseButton = 'left' | 'middle' | 'right' | 'none'

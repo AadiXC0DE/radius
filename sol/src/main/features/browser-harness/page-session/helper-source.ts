@@ -3,7 +3,7 @@ export const SOL_HELPER_KEY = '__solBrowserHarness'
 
 const browserPageHelperFactory = () => {
   type LocatorDescriptor = {
-    kind: 'css' | 'text' | 'role' | 'label' | 'placeholder' | 'testid'
+    kind: 'css' | 'text' | 'role' | 'label' | 'placeholder' | 'testid' | 'alttext' | 'title'
     value: string
     valuePattern?: string
     exact?: boolean
@@ -13,6 +13,14 @@ const browserPageHelperFactory = () => {
     index?: number
     frameSelectors?: string[]
     base?: LocatorDescriptor
+    checked?: boolean
+    pressed?: boolean
+    expanded?: boolean
+    selected?: boolean
+    disabled?: boolean
+    level?: number
+    visible?: boolean
+    has?: LocatorDescriptor
   }
 
   type TextMatcher = {
@@ -52,14 +60,51 @@ const browserPageHelperFactory = () => {
     return normalized.toLowerCase().includes(clean(matcher.value).toLowerCase())
   }
   const renderedTextFor = (node: Element) => clean((node as HTMLElement).innerText || node.textContent || '')
-  const isVisible = (node: Element) => {
-    const nativeCheckVisibility = (node as Element & { checkVisibility?: () => boolean }).checkVisibility
-    if (typeof nativeCheckVisibility === 'function' && !nativeCheckVisibility.call(node)) return false
-    const rect = node.getBoundingClientRect()
-    if (!rect || rect.width <= 0 || rect.height <= 0) return false
-    const style = window.getComputedStyle(node)
-    return style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity) !== 0
+  // --- Playwright-parity visibility (ported from the injected selector engine:
+  // gt / Rr / W / Lr). Handles checkVisibility(), display:contents recursion,
+  // visible text nodes, and collapsed <details>. This backs both
+  // resolveActionTarget's visible-match disambiguation (fewer false strict-mode
+  // violations) and performLocatorPrep's actionability gate. ---
+  const tagNameOf = (node: Element) => (typeof node.tagName === 'string' ? node.tagName.toUpperCase() : '')
+  const computedStyleOf = (node: Element) => {
+    const view = node.ownerDocument && node.ownerDocument.defaultView
+    return view ? view.getComputedStyle(node) : null
   }
+  const textNodeHasBox = (node: Node) => {
+    const doc = node.ownerDocument
+    if (!doc) return false
+    const range = doc.createRange()
+    range.selectNode(node)
+    const rect = range.getBoundingClientRect()
+    return rect.width > 0 && rect.height > 0
+  }
+  const passesStyleVisibility = (node: Element, style: CSSStyleDeclaration) => {
+    const checkVisibility = (node as Element & { checkVisibility?: () => boolean }).checkVisibility
+    if (typeof checkVisibility === 'function') {
+      if (!checkVisibility.call(node)) return false
+    } else {
+      const details = node.closest('details,summary')
+      if (details && details !== node && details.nodeName === 'DETAILS' && !(details as HTMLDetailsElement).open) return false
+    }
+    return style.visibility === 'visible'
+  }
+  const computeVisible = (node: Element): boolean => {
+    const style = computedStyleOf(node)
+    if (!style) return true
+    if (style.display === 'contents') {
+      for (let child = node.firstChild; child; child = child.nextSibling) {
+        if (child.nodeType === 1 && computeVisible(child as Element)) return true
+        if (child.nodeType === 3 && textNodeHasBox(child)) return true
+      }
+      return false
+    }
+    if (!passesStyleVisibility(node, style)) return false
+    const rect = node.getBoundingClientRect()
+    return rect.width > 0 && rect.height > 0
+  }
+  const isVisible = (node: Element) => computeVisible(node)
+  // Associated label text for getByLabel matching and form inventories — native
+  // <label> associations only (distinct from the full accessible name below).
   const labelTextFor = (node: Element) => {
     const labeled = node as HTMLInputElement
     const labels = labeled.labels
@@ -72,50 +117,589 @@ const browserPageHelperFactory = () => {
     }
     return labels.join(' ')
   }
-  const textFromIds = (ids: string | null) => clean(String(ids || '').split(/\s+/).map((id) => {
-    if (!id) return ''
-    return document.getElementById(id)?.textContent || ''
-  }).filter(Boolean).join(' '))
-  const inputValueForAccessibleName = (node: Element) => {
-    if (!(node instanceof HTMLInputElement)) return ''
-    const type = (node.getAttribute('type') || '').toLowerCase()
-    return ['button', 'submit', 'reset'].includes(type) ? node.value : ''
+  // === ARIA role + accessible name (W3C accname), ported from the injected
+  // selector engine (Dn/Mr/Fn/k for roles; V and its helpers for names). Powers
+  // getByRole(name) / getByText matching. The single omitted tail vs the
+  // reference is CSS ::before/::after content routed through attr()/counters —
+  // plain string `content` is included; those exotic token cases are not. ===
+  type NameContext = {
+    includeHidden?: boolean
+    visited: Set<Element>
+    embeddedInLabel?: { element: Element; hidden: boolean }
+    embeddedInLabelledBy?: { element: Element; hidden: boolean }
+    embeddedInDescribedBy?: { element: Element; hidden: boolean }
+    embeddedInNativeTextAlternative?: { element: Element; hidden: boolean }
+    embeddedInTargetElement?: 'self' | 'descendant'
   }
-  const accessibleNameFor = (node: Element) => clean(
-    node.getAttribute('aria-label') ||
-    textFromIds(node.getAttribute('aria-labelledby')) ||
-    node.getAttribute('title') ||
-    labelTextFor(node) ||
-    (node as HTMLInputElement).placeholder ||
-    node.textContent ||
-    inputValueForAccessibleName(node) ||
-    '',
-  )
-  const implicitRoleFor = (node: Element) => {
-    const tag = node.tagName.toLowerCase()
-    const type = (node.getAttribute('type') || '').toLowerCase()
-    if (tag === 'a' && node.hasAttribute('href')) return 'link'
-    if (tag === 'button' || ['button', 'submit', 'reset'].includes(type)) return 'button'
-    if (tag === 'select') return 'combobox'
-    if (tag === 'textarea') return 'textbox'
-    if (tag === 'input') {
-      if (type === 'checkbox') return 'checkbox'
-      if (type === 'radio') return 'radio'
-      if (type === 'range') return 'slider'
-      if (type === 'search') return 'searchbox'
-      return 'textbox'
+  const parentOrShadowHost = (node: Element): Element | null => {
+    if (node.parentElement) return node.parentElement
+    const parent = node.parentNode as (Node & { host?: Element }) | null
+    if (parent && parent.nodeType === 11 && parent.host) return parent.host
+    return null
+  }
+  const topmostInTree = (node: Element): Element | null => {
+    let current: Element = node
+    while (current.parentElement) current = current.parentElement
+    return parentOrShadowHost(current)
+  }
+  const closestAcrossShadow = (node: Element | null, selector: string): Element | null => {
+    let current = node
+    while (current) {
+      const found = current.closest(selector)
+      if (found) return found
+      current = topmostInTree(current)
     }
-    if (/^h[1-6]$/.test(tag)) return 'heading'
+    return null
+  }
+  const idRefElements = (node: Element, ids: string | null): Element[] => {
+    if (!ids) return []
+    const root = node.getRootNode() as ParentNode & { querySelector?: (s: string) => Element | null }
+    if (!root || typeof root.querySelector !== 'function') return []
+    const result: Element[] = []
+    for (const id of ids.split(/\s+/).filter(Boolean)) {
+      try {
+        const found = root.querySelector('#' + escapeCss(id))
+        if (found && !result.includes(found)) result.push(found)
+      } catch {
+        // invalid id token — skip
+      }
+    }
+    return result
+  }
+  const ariaLabelledByElements = (node: Element): Element[] | null => {
+    const value = node.getAttribute('aria-labelledby')
+    if (value === null) return null
+    const elements = idRefElements(node, value)
+    return elements.length ? elements : null
+  }
+  const trimFlat = (value: string) => value.trim()
+  const normalizeName = (value: string) => value
+    .split(' ')
+    .map((part) => part.replace(/\r\n/g, '\n').replace(/[\u200b\u00ad]/g, '').replace(/\s\s*/g, ' '))
+    .join(' ')
+    .trim()
+  const isNotRenderedTag = (node: Element) => ['STYLE', 'SCRIPT', 'NOSCRIPT', 'TEMPLATE'].includes(tagNameOf(node))
+  const isAncestorHiddenForName = (node: Element): boolean => {
+    const host = node.parentElement as (Element & { shadowRoot?: ShadowRoot | null }) | null
+    if (host && host.shadowRoot && !(node as Element & { assignedSlot?: unknown }).assignedSlot) return true
+    const style = computedStyleOf(node)
+    if (!style || style.display === 'none' || (node.getAttribute('aria-hidden') || '').toLowerCase() === 'true') return true
+    const parent = parentOrShadowHost(node)
+    return parent ? isAncestorHiddenForName(parent) : false
+  }
+  const isHiddenForName = (node: Element): boolean => {
+    if (isNotRenderedTag(node)) return true
+    const style = computedStyleOf(node)
+    const isSlot = node.nodeName === 'SLOT'
+    if (style && style.display === 'contents' && !isSlot) {
+      for (let child = node.firstChild; child; child = child.nextSibling) {
+        if (child.nodeType === 1 && !isHiddenForName(child as Element)) return false
+        if (child.nodeType === 3 && textNodeHasBox(child)) return false
+      }
+      return true
+    }
+    const isOption = node.nodeName === 'OPTION' && !!node.closest('select')
+    if (!isOption && !isSlot && style && !passesStyleVisibility(node, style)) return true
+    return isAncestorHiddenForName(node)
+  }
+  const VALID_ROLES = new Set(['alert', 'alertdialog', 'application', 'article', 'banner', 'blockquote', 'button', 'caption', 'cell', 'checkbox', 'code', 'columnheader', 'combobox', 'complementary', 'contentinfo', 'definition', 'deletion', 'dialog', 'directory', 'document', 'emphasis', 'feed', 'figure', 'form', 'generic', 'grid', 'gridcell', 'group', 'heading', 'img', 'insertion', 'link', 'list', 'listbox', 'listitem', 'log', 'main', 'mark', 'marquee', 'math', 'meter', 'menu', 'menubar', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'navigation', 'none', 'note', 'option', 'paragraph', 'presentation', 'progressbar', 'radio', 'radiogroup', 'region', 'row', 'rowgroup', 'rowheader', 'scrollbar', 'search', 'searchbox', 'separator', 'slider', 'spinbutton', 'status', 'strong', 'subscript', 'superscript', 'switch', 'tab', 'table', 'tablist', 'tabpanel', 'term', 'textbox', 'time', 'timer', 'toolbar', 'tooltip', 'tree', 'treegrid', 'treeitem'])
+  const NAME_OR_DESCRIPTION_ATTRS: Array<[string, string[] | undefined]> = [
+    ['aria-atomic', undefined], ['aria-busy', undefined], ['aria-controls', undefined], ['aria-current', undefined],
+    ['aria-describedby', undefined], ['aria-details', undefined], ['aria-dropeffect', undefined], ['aria-flowto', undefined],
+    ['aria-grabbed', undefined], ['aria-hidden', undefined], ['aria-keyshortcuts', undefined],
+    ['aria-label', ['caption', 'code', 'deletion', 'emphasis', 'generic', 'insertion', 'paragraph', 'presentation', 'strong', 'subscript', 'superscript']],
+    ['aria-labelledby', ['caption', 'code', 'deletion', 'emphasis', 'generic', 'insertion', 'paragraph', 'presentation', 'strong', 'subscript', 'superscript']],
+    ['aria-live', undefined], ['aria-owns', undefined], ['aria-relevant', undefined], ['aria-roledescription', ['generic']],
+  ]
+  const hasGlobalAriaAttribute = (node: Element, role: string) => NAME_OR_DESCRIPTION_ATTRS.some(
+    ([attr, except]) => !(except && except.includes(role)) && node.hasAttribute(attr),
+  )
+  const hasTabIndex = (node: Element) => !Number.isNaN(Number(String(node.getAttribute('tabindex'))))
+  const isNativelyFocusable = (node: Element) => {
+    const tag = tagNameOf(node)
+    if (['BUTTON', 'DETAILS', 'SELECT', 'TEXTAREA'].includes(tag)) return true
+    if (tag === 'A' || tag === 'AREA') return node.hasAttribute('href')
+    if (tag === 'INPUT') return !(node as HTMLInputElement).hidden
+    return false
+  }
+  const isFocusable = (node: Element) => !nativeDisabled(node) && (isNativelyFocusable(node) || hasTabIndex(node))
+  const hasPresentationConflict = (node: Element, role: string | null) => hasGlobalAriaAttribute(node, role || '') || isFocusable(node)
+  const hasNameAttr = (node: Element) => node.hasAttribute('aria-label') || node.hasAttribute('aria-labelledby')
+  const LANDMARK_OR_REGION = 'article:not([role]), aside:not([role]), main:not([role]), nav:not([role]), section:not([role]), [role=article], [role=complementary], [role=main], [role=navigation], [role=region]'
+  const INPUT_TYPE_ROLE: Record<string, string> = { button: 'button', checkbox: 'checkbox', image: 'button', number: 'spinbutton', radio: 'radio', range: 'slider', reset: 'button', submit: 'button' }
+  const isTh = (node: Element | null) => !!node && tagNameOf(node) === 'TH'
+  const isNonEmptyTd = (node: Element | null) => !!node && tagNameOf(node) === 'TD' && (!!(node.textContent || '').trim() || node.children.length > 0)
+  const IMPLICIT_ROLE_BY_TAG: Record<string, (node: Element) => string | null> = {
+    A: (node) => (node.hasAttribute('href') ? 'link' : null),
+    AREA: (node) => (node.hasAttribute('href') ? 'link' : null),
+    ARTICLE: () => 'article', ASIDE: () => 'complementary', BLOCKQUOTE: () => 'blockquote', BUTTON: () => 'button',
+    CAPTION: () => 'caption', CODE: () => 'code', DATALIST: () => 'listbox', DD: () => 'definition', DEL: () => 'deletion',
+    DETAILS: () => 'group', DFN: () => 'term', DIALOG: () => 'dialog', DT: () => 'term', EM: () => 'emphasis',
+    FIELDSET: () => 'group', FIGURE: () => 'figure',
+    FOOTER: (node) => (closestAcrossShadow(node, LANDMARK_OR_REGION) ? null : 'contentinfo'),
+    FORM: (node) => (hasNameAttr(node) ? 'form' : null),
+    H1: () => 'heading', H2: () => 'heading', H3: () => 'heading', H4: () => 'heading', H5: () => 'heading', H6: () => 'heading',
+    HEADER: (node) => (closestAcrossShadow(node, LANDMARK_OR_REGION) ? null : 'banner'),
+    HR: () => 'separator', HTML: () => 'document',
+    IMG: (node) => (node.getAttribute('alt') === '' && !node.getAttribute('title') && !hasGlobalAriaAttribute(node, '') && !hasTabIndex(node) ? 'presentation' : 'img'),
+    INPUT: (node) => {
+      const type = (node as HTMLInputElement).type.toLowerCase()
+      if (type === 'search') return node.hasAttribute('list') ? 'combobox' : 'searchbox'
+      if (['email', 'tel', 'text', 'url', ''].includes(type)) {
+        const list = idRefElements(node, node.getAttribute('list'))[0]
+        return list && tagNameOf(list) === 'DATALIST' ? 'combobox' : 'textbox'
+      }
+      if (type === 'hidden') return null
+      if (type === 'file') return 'button'
+      return INPUT_TYPE_ROLE[type] || 'textbox'
+    },
+    INS: () => 'insertion', LI: () => 'listitem', MAIN: () => 'main', MARK: () => 'mark', MATH: () => 'math',
+    MENU: () => 'list', METER: () => 'meter', NAV: () => 'navigation', OL: () => 'list', OPTGROUP: () => 'group',
+    OPTION: () => 'option', OUTPUT: () => 'status', P: () => 'paragraph', PROGRESS: () => 'progressbar', SEARCH: () => 'search',
+    SECTION: (node) => (hasNameAttr(node) ? 'region' : null),
+    SELECT: (node) => (node.hasAttribute('multiple') || (node as HTMLSelectElement).size > 1 ? 'listbox' : 'combobox'),
+    STRONG: () => 'strong', SUB: () => 'subscript', SUP: () => 'superscript', SVG: () => 'img', TABLE: () => 'table',
+    TBODY: () => 'rowgroup',
+    TD: (node) => {
+      const table = closestAcrossShadow(node, 'table')
+      const role = table ? explicitRole(table) : ''
+      return role === 'grid' || role === 'treegrid' ? 'gridcell' : 'cell'
+    },
+    TEXTAREA: () => 'textbox', TFOOT: () => 'rowgroup',
+    TH: (node) => {
+      const scope = node.getAttribute('scope')
+      if (scope === 'col' || scope === 'colgroup') return 'columnheader'
+      if (scope === 'row' || scope === 'rowgroup') return 'rowheader'
+      const next = node.nextElementSibling
+      const prev = node.previousElementSibling
+      const row = node.parentElement && tagNameOf(node.parentElement) === 'TR' ? node.parentElement : undefined
+      if (!next && !prev) {
+        if (row) {
+          const table = closestAcrossShadow(row, 'table') as HTMLTableElement | null
+          if (table && table.rows.length <= 1) return null
+        }
+        return 'columnheader'
+      }
+      return isTh(next) && isTh(prev) ? 'columnheader' : isNonEmptyTd(next) || isNonEmptyTd(prev) ? 'rowheader' : 'columnheader'
+    },
+    THEAD: () => 'rowgroup', TIME: () => 'time', TR: () => 'row', UL: () => 'list',
+  }
+  const REQUIRED_CONTEXT: Record<string, string[]> = {
+    DD: ['DL', 'DIV'], DIV: ['DL'], DT: ['DL', 'DIV'], LI: ['OL', 'UL'], TBODY: ['TABLE'], TD: ['TR'],
+    TFOOT: ['TABLE'], TH: ['TR'], THEAD: ['TABLE'], TR: ['THEAD', 'TBODY', 'TFOOT', 'TABLE'],
+  }
+  const explicitRole = (node: Element): string | null => (node.getAttribute('role') || '')
+    .split(' ').map((token) => token.trim()).find((token) => VALID_ROLES.has(token)) || null
+  const implicitRole = (node: Element): string | null => {
+    const compute = IMPLICIT_ROLE_BY_TAG[tagNameOf(node)]
+    const role = (compute ? compute(node) : null) || ''
+    if (!role) return null
+    let current: Element | null = node
+    while (current) {
+      const parent = parentOrShadowHost(current)
+      const required = REQUIRED_CONTEXT[tagNameOf(current)]
+      if (!required || !parent || !required.includes(tagNameOf(parent))) break
+      const parentExplicit = explicitRole(parent)
+      if ((parentExplicit === 'none' || parentExplicit === 'presentation') && !hasPresentationConflict(parent, parentExplicit)) return parentExplicit
+      current = parent
+    }
+    return role
+  }
+  const ariaRole = (node: Element): string => {
+    const explicit = explicitRole(node)
+    if (!explicit) return implicitRole(node) || ''
+    if (explicit === 'none' || explicit === 'presentation') {
+      const implicit = implicitRole(node)
+      if (hasPresentationConflict(node, implicit)) return implicit || ''
+    }
+    return explicit
+  }
+  const roleFor = (node: Element) => ariaRole(node)
+  const NAME_FROM_CONTENT_ROLES = new Set(['button', 'cell', 'checkbox', 'columnheader', 'gridcell', 'heading', 'link', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'radio', 'row', 'rowheader', 'switch', 'tab', 'tooltip', 'treeitem'])
+  const NAME_FROM_CONTENT_DESCENDANT = new Set(['', 'caption', 'code', 'contentinfo', 'definition', 'deletion', 'emphasis', 'insertion', 'list', 'listitem', 'mark', 'none', 'paragraph', 'presentation', 'region', 'row', 'rowgroup', 'section', 'strong', 'subscript', 'superscript', 'table', 'term', 'time'])
+  const allowsNameFromContent = (role: string, asDescendant: boolean) => NAME_FROM_CONTENT_ROLES.has(role) || (asDescendant && NAME_FROM_CONTENT_DESCENDANT.has(role))
+  const pseudoElementContent = (node: Element, pseudo: '::before' | '::after') => {
+    const view = node.ownerDocument && node.ownerDocument.defaultView
+    if (!view) return ''
+    const style = view.getComputedStyle(node, pseudo)
+    const content = style.content
+    if (!content || content === 'none' || content === 'normal') return ''
+    if (style.display === 'none' || style.visibility === 'hidden') return ''
+    const match = content.match(/^["'](.*)["']$/s)
+    return match ? match[1] : ''
+  }
+  const labelsToName = (labels: ArrayLike<Element>, context: NameContext) => Array.from(labels).map((label) => computeAccessibleName(label, {
+    ...context,
+    embeddedInLabel: { element: label, hidden: isHiddenForName(label) },
+    embeddedInNativeTextAlternative: undefined,
+    embeddedInLabelledBy: undefined,
+    embeddedInDescribedBy: undefined,
+    embeddedInTargetElement: undefined,
+  })).filter(Boolean).join(' ')
+  const nameFromContents = (node: Element, context: NameContext): string => {
+    const parts: string[] = []
+    const visit = (child: Node, skipSlotted: boolean) => {
+      if (skipSlotted && (child as Element & { assignedSlot?: unknown }).assignedSlot) return
+      if (child.nodeType === 1) {
+        const style = computedStyleOf(child as Element)
+        const display = (style && style.display) || 'inline'
+        let name = computeAccessibleName(child as Element, context)
+        if (display !== 'inline' || child.nodeName === 'BR') name = ' ' + name + ' '
+        parts.push(name)
+      } else if (child.nodeType === 3) {
+        parts.push(child.textContent || '')
+      }
+    }
+    parts.push(pseudoElementContent(node, '::before'))
+    const slot = node as Element & { assignedNodes?: () => Node[] }
+    const assigned = node.nodeName === 'SLOT' && typeof slot.assignedNodes === 'function' ? slot.assignedNodes() : []
+    if (assigned.length) {
+      for (const child of assigned) visit(child, false)
+    } else {
+      for (let child = node.firstChild; child; child = child.nextSibling) visit(child, true)
+      const shadow = (node as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot
+      if (shadow) for (let child = shadow.firstChild; child; child = child.nextSibling) visit(child, true)
+      for (const owned of idRefElements(node, node.getAttribute('aria-owns'))) visit(owned, true)
+    }
+    parts.push(pseudoElementContent(node, '::after'))
+    return parts.join('')
+  }
+  const computeAccessibleName = (node: Element, context: NameContext): string => {
+    if (context.visited.has(node)) return ''
+    const descendantContext: NameContext = {
+      ...context,
+      embeddedInTargetElement: context.embeddedInTargetElement === 'self' ? 'descendant' : context.embeddedInTargetElement,
+    }
+    if (!context.includeHidden) {
+      const embeddedHidden = !!context.embeddedInLabelledBy?.hidden || !!context.embeddedInDescribedBy?.hidden ||
+        !!context.embeddedInNativeTextAlternative?.hidden || !!context.embeddedInLabel?.hidden
+      if (isNotRenderedTag(node) || (!embeddedHidden && isHiddenForName(node))) {
+        context.visited.add(node)
+        return ''
+      }
+    }
+    const labelledBy = ariaLabelledByElements(node)
+    if (!context.embeddedInLabelledBy) {
+      const fromLabelledBy = (labelledBy || []).map((target) => computeAccessibleName(target, {
+        ...context,
+        embeddedInLabelledBy: { element: target, hidden: isHiddenForName(target) },
+        embeddedInDescribedBy: undefined,
+        embeddedInTargetElement: undefined,
+        embeddedInLabel: undefined,
+        embeddedInNativeTextAlternative: undefined,
+      })).join(' ')
+      if (fromLabelledBy) return fromLabelledBy
+    }
+    const role = ariaRole(node) || ''
+    const tag = tagNameOf(node)
+    const input = node as HTMLInputElement
+    if (context.embeddedInLabel || context.embeddedInLabelledBy || context.embeddedInTargetElement === 'descendant') {
+      const ownLabels = (node as HTMLInputElement).labels
+      const isOwnLabel = ownLabels ? Array.from(ownLabels as ArrayLike<Element>).includes(node) : false
+      const isOwnLabelledBy = (labelledBy || []).includes(node)
+      if (!isOwnLabel && !isOwnLabelledBy) {
+        if (role === 'textbox') {
+          context.visited.add(node)
+          return tag === 'INPUT' || tag === 'TEXTAREA' ? input.value : node.textContent || ''
+        }
+        if (['combobox', 'listbox'].includes(role)) {
+          context.visited.add(node)
+          let selected: Element[]
+          if (tag === 'SELECT') {
+            selected = Array.from((node as HTMLSelectElement).selectedOptions)
+            if (!selected.length && (node as HTMLSelectElement).options.length) selected.push((node as HTMLSelectElement).options[0])
+          } else {
+            const listbox = role === 'combobox'
+              ? Array.from(node.querySelectorAll('*')).find((candidate) => ariaRole(candidate) === 'listbox') || null
+              : node
+            selected = listbox ? Array.from(listbox.querySelectorAll('[aria-selected="true"]')).filter((candidate) => ariaRole(candidate) === 'option') : []
+          }
+          return !selected.length && tag === 'INPUT' ? input.value : selected.map((option) => computeAccessibleName(option, descendantContext)).join(' ')
+        }
+        if (['progressbar', 'scrollbar', 'slider', 'spinbutton', 'meter'].includes(role)) {
+          context.visited.add(node)
+          return node.hasAttribute('aria-valuetext') ? node.getAttribute('aria-valuetext') || ''
+            : node.hasAttribute('aria-valuenow') ? node.getAttribute('aria-valuenow') || ''
+              : node.getAttribute('value') || ''
+        }
+        if (role === 'menu') {
+          context.visited.add(node)
+          return ''
+        }
+      }
+    }
+    const ariaLabel = node.getAttribute('aria-label') || ''
+    if (trimFlat(ariaLabel)) {
+      context.visited.add(node)
+      return ariaLabel
+    }
+    if (!['presentation', 'none'].includes(role)) {
+      if (tag === 'INPUT' && ['button', 'submit', 'reset'].includes(input.type)) {
+        context.visited.add(node)
+        const value = input.value || ''
+        return trimFlat(value) ? value : input.type === 'submit' ? 'Submit' : input.type === 'reset' ? 'Reset' : node.getAttribute('title') || ''
+      }
+      if (tag === 'INPUT' && input.type === 'file') {
+        context.visited.add(node)
+        const labels = input.labels || []
+        return labels.length && !context.embeddedInLabelledBy ? labelsToName(labels, context) : 'Choose File'
+      }
+      if (tag === 'INPUT' && input.type === 'image') {
+        context.visited.add(node)
+        const labels = input.labels || []
+        if (labels.length && !context.embeddedInLabelledBy) return labelsToName(labels, context)
+        const alt = node.getAttribute('alt') || ''
+        if (trimFlat(alt)) return alt
+        const title = node.getAttribute('title') || ''
+        return trimFlat(title) ? title : 'Submit'
+      }
+      if (!labelledBy && tag === 'BUTTON') {
+        context.visited.add(node)
+        const labels = (node as HTMLButtonElement).labels || []
+        if (labels.length) return labelsToName(labels, context)
+      }
+      if (!labelledBy && tag === 'OUTPUT') {
+        context.visited.add(node)
+        const labels = (node as HTMLOutputElement).labels || []
+        return labels.length ? labelsToName(labels, context) : node.getAttribute('title') || ''
+      }
+      if (!labelledBy && (tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'INPUT')) {
+        context.visited.add(node)
+        const labels = input.labels || []
+        if (labels.length) return labelsToName(labels, context)
+        const usesPlaceholder = (tag === 'INPUT' && ['text', 'password', 'search', 'tel', 'email', 'url'].includes(input.type)) || tag === 'TEXTAREA'
+        const placeholder = node.getAttribute('placeholder') || ''
+        const title = node.getAttribute('title') || ''
+        return !usesPlaceholder || title ? title : placeholder
+      }
+      if (!labelledBy && tag === 'FIELDSET') {
+        context.visited.add(node)
+        for (let child = node.firstElementChild; child; child = child.nextElementSibling) {
+          if (tagNameOf(child) === 'LEGEND') {
+            return computeAccessibleName(child, { ...descendantContext, embeddedInNativeTextAlternative: { element: child, hidden: isHiddenForName(child) } })
+          }
+        }
+        return node.getAttribute('title') || ''
+      }
+      if (!labelledBy && tag === 'FIGURE') {
+        context.visited.add(node)
+        for (let child = node.firstElementChild; child; child = child.nextElementSibling) {
+          if (tagNameOf(child) === 'FIGCAPTION') {
+            return computeAccessibleName(child, { ...descendantContext, embeddedInNativeTextAlternative: { element: child, hidden: isHiddenForName(child) } })
+          }
+        }
+        return node.getAttribute('title') || ''
+      }
+      if (tag === 'IMG') {
+        context.visited.add(node)
+        const alt = node.getAttribute('alt') || ''
+        return trimFlat(alt) ? alt : node.getAttribute('title') || ''
+      }
+      if (tag === 'TABLE') {
+        context.visited.add(node)
+        for (let child = node.firstElementChild; child; child = child.nextElementSibling) {
+          if (tagNameOf(child) === 'CAPTION') {
+            return computeAccessibleName(child, { ...descendantContext, embeddedInNativeTextAlternative: { element: child, hidden: isHiddenForName(child) } })
+          }
+        }
+        const summary = node.getAttribute('summary') || ''
+        if (summary) return summary
+      }
+      if (tag === 'AREA') {
+        context.visited.add(node)
+        const alt = node.getAttribute('alt') || ''
+        return trimFlat(alt) ? alt : node.getAttribute('title') || ''
+      }
+    }
+    const summaryNameFromContent = tag === 'SUMMARY' && !['presentation', 'none'].includes(role)
+    if (allowsNameFromContent(role, context.embeddedInTargetElement === 'descendant') || summaryNameFromContent ||
+      context.embeddedInLabelledBy || context.embeddedInDescribedBy || context.embeddedInLabel || context.embeddedInNativeTextAlternative) {
+      context.visited.add(node)
+      const fromContent = nameFromContents(node, descendantContext)
+      if (context.embeddedInTargetElement === 'self' ? trimFlat(fromContent) : fromContent) return fromContent
+    }
+    if (!['presentation', 'none'].includes(role) || tag === 'IFRAME') {
+      context.visited.add(node)
+      const title = node.getAttribute('title') || ''
+      if (trimFlat(title)) return title
+    }
+    context.visited.add(node)
     return ''
   }
-  const roleFor = (node: Element) => node.getAttribute('role') || implicitRoleFor(node)
-  const isDisabled = (node: Element) => {
-    if (node.getAttribute('aria-disabled') === 'true') return true
-    if ('disabled' in node && Boolean((node as HTMLInputElement).disabled)) return true
-    const disabledFieldset = node.closest('fieldset[disabled]')
-    if (!disabledFieldset) return false
-    const firstLegend = disabledFieldset.querySelector('legend')
-    return !(firstLegend && firstLegend.contains(node))
+  const accessibleNameFor = (node: Element) => normalizeName(computeAccessibleName(node, {
+    includeHidden: false,
+    visited: new Set<Element>(),
+    embeddedInTargetElement: 'self',
+  }))
+  // Accessible description (W3C accdescription, ported from the injected engine's
+  // `ae`): aria-describedby targets' names → aria-description → title.
+  const accessibleDescriptionFor = (node: Element): string => {
+    const describedBy = idRefElements(node, node.getAttribute('aria-describedby'))
+    if (describedBy.length) {
+      return normalizeName(describedBy.map((target) => computeAccessibleName(target, {
+        includeHidden: false,
+        visited: new Set<Element>(),
+        embeddedInDescribedBy: { element: target, hidden: isHiddenForName(target) },
+      })).join(' '))
+    }
+    if (node.hasAttribute('aria-description')) return normalizeName(node.getAttribute('aria-description') || '')
+    return normalizeName(node.getAttribute('title') || '')
+  }
+  // --- Playwright-parity element state (ported from the injected engine: enabled
+  // Ee/Yn/Xn, readonly Jn, checked, and the elementState facade). Powers accurate
+  // not-enabled / not-editable / not-checked actionability errors. ---
+  const ARIA_DISABLED_ROLES = new Set([
+    'application', 'button', 'composite', 'gridcell', 'group', 'input', 'link', 'menuitem',
+    'scrollbar', 'separator', 'tab', 'checkbox', 'columnheader', 'combobox', 'grid', 'listbox',
+    'menu', 'menubar', 'menuitemcheckbox', 'menuitemradio', 'option', 'radio', 'radiogroup',
+    'row', 'rowheader', 'searchbox', 'select', 'slider', 'spinbutton', 'switch', 'tablist',
+    'textbox', 'toolbar', 'tree', 'treegrid', 'treeitem',
+  ])
+  const ARIA_READONLY_ROLES = new Set([
+    'checkbox', 'combobox', 'grid', 'gridcell', 'listbox', 'radiogroup', 'slider',
+    'spinbutton', 'textbox', 'columnheader', 'rowheader', 'searchbox', 'switch',
+  ])
+  const CHECKABLE_ROLES = new Set([
+    'checkbox', 'radio', 'switch', 'menuitemcheckbox', 'menuitemradio', 'option', 'treeitem',
+  ])
+  const nativeDisabled = (node: Element) => {
+    if (!['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'OPTION', 'OPTGROUP'].includes(tagNameOf(node))) return false
+    if (node.hasAttribute('disabled')) return true
+    if (tagNameOf(node) === 'OPTION' && node.closest('optgroup[disabled]')) return true
+    const fieldset = node.closest('fieldset[disabled]')
+    if (fieldset) {
+      const legend = fieldset.querySelector(':scope > legend')
+      if (!legend || !legend.contains(node)) return true
+    }
+    return false
+  }
+  const ariaDisabled = (node: Element | null, force = false): boolean => {
+    if (!node) return false
+    if (force || ARIA_DISABLED_ROLES.has(roleFor(node))) {
+      const value = (node.getAttribute('aria-disabled') || '').toLowerCase()
+      if (value === 'true') return true
+      if (value === 'false') return false
+      return ariaDisabled(node.parentElement, true)
+    }
+    return false
+  }
+  const isDisabled = (node: Element) => nativeDisabled(node) || ariaDisabled(node)
+  const isReadonly = (node: Element): boolean | 'error' => {
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tagNameOf(node))) return node.hasAttribute('readonly')
+    if (ARIA_READONLY_ROLES.has(roleFor(node))) return node.getAttribute('aria-readonly') === 'true'
+    if ((node as HTMLElement).isContentEditable) return false
+    // Fall back to the attribute: isContentEditable is unreliable outside a real
+    // browser, and contenteditable="" / "true" / "plaintext-only" are editable.
+    const contentEditable = node.getAttribute('contenteditable')
+    if (contentEditable !== null && contentEditable.toLowerCase() !== 'false') return false
+    return 'error'
+  }
+  const checkedState = (node: Element): boolean | 'mixed' | 'error' => {
+    if (tagNameOf(node) === 'INPUT') {
+      const type = (node as HTMLInputElement).type
+      if (type === 'checkbox' || type === 'radio') return (node as HTMLInputElement).checked
+    }
+    if (CHECKABLE_ROLES.has(roleFor(node))) {
+      const aria = node.getAttribute('aria-checked')
+      if (aria === 'true') return true
+      if (aria === 'mixed') return 'mixed'
+      return false
+    }
+    return 'error'
+  }
+  // --- ARIA state predicates (ported from the injected engine: jt/Vt/zt/Qt). ---
+  const SELECTABLE_ROLES = new Set(['gridcell', 'option', 'row', 'tab', 'rowheader', 'columnheader', 'treeitem'])
+  const EXPANDABLE_ROLES = new Set(['application', 'button', 'checkbox', 'combobox', 'gridcell', 'link', 'listbox', 'menuitem', 'row', 'rowheader', 'tab', 'treeitem', 'columnheader', 'menuitemcheckbox', 'menuitemradio', 'switch'])
+  const LEVEL_ROLES = new Set(['heading', 'listitem', 'row', 'treeitem'])
+  const selectedState = (node: Element): boolean => {
+    if (tagNameOf(node) === 'OPTION') return (node as HTMLOptionElement).selected
+    if (SELECTABLE_ROLES.has(roleFor(node))) return node.getAttribute('aria-selected') === 'true'
+    return false
+  }
+  const pressedState = (node: Element): boolean | 'mixed' => {
+    if (roleFor(node) === 'button') {
+      const aria = node.getAttribute('aria-pressed')
+      if (aria === 'true') return true
+      if (aria === 'mixed') return 'mixed'
+    }
+    return false
+  }
+  const expandedState = (node: Element): boolean | undefined => {
+    if (tagNameOf(node) === 'DETAILS') return (node as HTMLDetailsElement).open
+    if (EXPANDABLE_ROLES.has(roleFor(node))) {
+      const aria = node.getAttribute('aria-expanded')
+      return aria === null ? undefined : aria === 'true'
+    }
+    return undefined
+  }
+  const levelFor = (node: Element): number => {
+    const tagLevel = ({ H1: 1, H2: 2, H3: 3, H4: 4, H5: 5, H6: 6 } as Record<string, number>)[tagNameOf(node)]
+    if (tagLevel) return tagLevel
+    if (LEVEL_ROLES.has(roleFor(node))) {
+      const raw = node.getAttribute('aria-level')
+      const parsed = raw === null ? Number.NaN : Number(raw)
+      if (Number.isInteger(parsed) && parsed >= 1) return parsed
+    }
+    return 0
+  }
+  const retargetForState = (node: Element, followLabel: boolean): Element => {
+    if (followLabel && tagNameOf(node) === 'LABEL') {
+      const control = (node as HTMLLabelElement).control
+      if (control) return control
+    }
+    return node
+  }
+  type ElementStateName = 'visible' | 'hidden' | 'enabled' | 'disabled' | 'editable' | 'connected' | 'checked' | 'unchecked' | 'selected' | 'pressed' | 'expanded'
+  const elementState = (node: Element, state: ElementStateName): { matches: boolean; received: string } => {
+    const target = retargetForState(node, !(state === 'visible' || state === 'hidden'))
+    if (!target.isConnected) {
+      return state === 'hidden' ? { matches: true, received: 'hidden' } : { matches: false, received: 'error:notconnected' }
+    }
+    if (state === 'connected') return { matches: true, received: 'connected' }
+    if (state === 'visible' || state === 'hidden') {
+      const visible = isVisible(target)
+      return { matches: state === 'visible' ? visible : !visible, received: visible ? 'visible' : 'hidden' }
+    }
+    if (state === 'enabled' || state === 'disabled') {
+      const disabled = isDisabled(target)
+      return { matches: state === 'disabled' ? disabled : !disabled, received: disabled ? 'disabled' : 'enabled' }
+    }
+    if (state === 'editable') {
+      const disabled = isDisabled(target)
+      const readonly = isReadonly(target)
+      // 'error' means the node has no editable surface at all (not an input /
+      // textarea / select / [contenteditable] / aria-readonly role).
+      const blocked = readonly === 'error' ? true : readonly
+      return { matches: !disabled && !blocked, received: disabled ? 'disabled' : blocked ? 'readOnly' : 'editable' }
+    }
+    if (state === 'selected') {
+      const selected = selectedState(target)
+      return { matches: selected, received: selected ? 'selected' : 'unselected' }
+    }
+    if (state === 'pressed') {
+      const pressed = pressedState(target)
+      return { matches: pressed === true, received: pressed === 'mixed' ? 'mixed' : pressed ? 'pressed' : 'unpressed' }
+    }
+    if (state === 'expanded') {
+      const expanded = expandedState(target)
+      return { matches: expanded === true, received: expanded === true ? 'expanded' : 'collapsed' }
+    }
+    const checked = checkedState(target)
+    const isChecked = checked === true
+    return { matches: (state === 'checked') === isChecked, received: isChecked ? 'checked' : 'unchecked' }
+  }
+  // Applies the getByRole state filters with Playwright's strict semantics: the
+  // raw state must equal the requested value, so an element without the relevant
+  // aria attribute (state undefined, or 'mixed'/'error') matches neither true nor
+  // false.
+  const roleStateMatches = (node: Element, descriptor: LocatorDescriptor): boolean => {
+    if (descriptor.checked !== undefined && checkedState(node) !== descriptor.checked) return false
+    if (descriptor.pressed !== undefined && pressedState(node) !== descriptor.pressed) return false
+    if (descriptor.expanded !== undefined && expandedState(node) !== descriptor.expanded) return false
+    if (descriptor.selected !== undefined && selectedState(node) !== descriptor.selected) return false
+    if (descriptor.disabled !== undefined && isDisabled(node) !== descriptor.disabled) return false
+    if (descriptor.level !== undefined && levelFor(node) !== descriptor.level) return false
+    return true
   }
   const queryAllDeep = (scope: ParentNode, selector: string): Element[] => {
     const nodes: Element[] = []
@@ -286,6 +870,7 @@ const browserPageHelperFactory = () => {
       case 'role':
         nodes = allElementsDeep(scope).filter((node) => {
           if (roleFor(node).toLowerCase() !== descriptor.value.toLowerCase()) return false
+          if (!roleStateMatches(node, descriptor)) return false
           if (descriptor.namePattern) return matchesPattern(accessibleNameFor(node), descriptor.namePattern)
           return descriptor.name ? matchesText(accessibleNameFor(node), descriptor.name, descriptor.exact) : true
         })
@@ -307,12 +892,37 @@ const browserPageHelperFactory = () => {
       case 'testid':
         nodes = queryAllDeep(scope, `[data-testid="${escapeCss(descriptor.value)}"], [data-test-id="${escapeCss(descriptor.value)}"], [data-test="${escapeCss(descriptor.value)}"]`)
         break
+      case 'alttext':
+        nodes = queryAllDeep(scope, 'img[alt], area[alt], input[type="image"][alt], [role="img"][alt]').filter((node) => {
+          const alt = node.getAttribute('alt') || ''
+          return descriptor.valuePattern
+            ? matchesPattern(alt, descriptor.valuePattern)
+            : matchesText(alt, descriptor.value, descriptor.exact)
+        })
+        break
+      case 'title':
+        nodes = queryAllDeep(scope, '[title]').filter((node) => {
+          const title = node.getAttribute('title') || ''
+          return descriptor.valuePattern
+            ? matchesPattern(title, descriptor.valuePattern)
+            : matchesText(title, descriptor.value, descriptor.exact)
+        })
+        break
       default:
         nodes = []
     }
 
     if (descriptor.hasText) {
       nodes = nodes.filter((node) => matchesText(node.textContent || '', descriptor.hasText || '', descriptor.exact))
+    }
+    if (descriptor.visible === true) {
+      nodes = nodes.filter((node) => isVisible(node))
+    } else if (descriptor.visible === false) {
+      nodes = nodes.filter((node) => !isVisible(node))
+    }
+    if (descriptor.has) {
+      const sub = descriptor.has
+      nodes = nodes.filter((node) => resolve(node, sub).length > 0)
     }
 
     if (typeof descriptor.index === 'number') {
@@ -403,8 +1013,9 @@ const browserPageHelperFactory = () => {
     const target = resolveActionTarget(descriptor)
     if (target.ok !== true) return target
     const node = target.node
+    if (!node) return { ok: false, error: 'element not found', matchCount: 0 }
     scrollNodeIntoViewIfNeeded(node)
-    const box = options.waitForStable ? await waitForStableBox(node) : boxFor(node)
+    let box = options.waitForStable ? await waitForStableBox(node) : boxFor(node)
     const metadata = {
       matchCount: target.matchCount,
       visibleMatchCount: target.visibleMatchCount,
@@ -415,7 +1026,24 @@ const browserPageHelperFactory = () => {
     if (box.width <= 0 || box.height <= 0) return { ok: false, error: 'element does not have a clickable bounding box', ...metadata }
     if (!options.force && options.requireEnabled && isDisabled(node)) return { ok: false, error: 'element is not enabled', ...metadata }
     if (!options.force && options.checkHitTarget) {
-      const hitTargetError = hitTargetErrorFor(node)
+      let hitTargetError = hitTargetErrorFor(node)
+      if (hitTargetError) {
+        // Before declaring obstruction, retry alternate scroll alignments — a
+        // sticky header, footer, or banner may clear the click point at a
+        // different scroll position. Recompute the box on success so the
+        // dispatched point matches the settled geometry.
+        const scrollable = node as HTMLElement
+        for (const block of ['start', 'end', 'center'] as const) {
+          if (typeof scrollable.scrollIntoView === 'function') {
+            scrollable.scrollIntoView({ block, inline: 'center', behavior: 'auto' })
+          }
+          hitTargetError = hitTargetErrorFor(node)
+          if (!hitTargetError) {
+            box = boxFor(node)
+            break
+          }
+        }
+      }
       if (hitTargetError) return { ok: false, error: hitTargetError, ...metadata }
     }
     const focusable = node as Element & { focus?: () => void }
@@ -432,6 +1060,56 @@ const browserPageHelperFactory = () => {
       point: pointForBox(box),
     }
   }
+  // Inlined, byte-equivalent copy of page-session/settle-loop.ts. This factory
+  // ships via Function.prototype.toString(), so it cannot import that module;
+  // settle-loop.test.ts asserts behavioural parity to prevent drift.
+  const sleepInPage = (ms: number) => new Promise<void>((resolvePromise) => {
+    window.setTimeout(resolvePromise, ms > 0 ? ms : 0)
+  })
+  const isFatalPrepError = (result: { ok?: boolean; error?: unknown; matchCount?: number } | null | undefined) => {
+    if (!result || typeof result !== 'object') return true
+    if (result.ok === true) return false
+    if (result.matchCount === 0) return true
+    const error = typeof result.error === 'string' ? result.error : ''
+    if (error.indexOf('strict mode violation') === 0) return true
+    if (error.indexOf('element not found') === 0) return true
+    if (error === 'element is not attached to the DOM') return true
+    return false
+  }
+  const runSettleLoop = async (options: {
+    probe: () => Promise<Record<string, unknown>> | Record<string, unknown>
+    timeoutMs: number
+    pollMs: number
+    now: () => number
+    wait: (ms: number) => Promise<void>
+  }): Promise<Record<string, unknown>> => {
+    const { probe, timeoutMs, pollMs, now, wait } = options
+    let last = await probe()
+    if (last && last.ok === true) return last
+    if (isFatalPrepError(last)) return last
+    const budget = timeoutMs > 0 ? timeoutMs : 0
+    if (budget <= 0) return last
+    const deadline = now() + budget
+    while (now() < deadline) {
+      await wait(pollMs > 0 ? pollMs : 0)
+      last = await probe()
+      if (last && last.ok === true) return last
+      if (isFatalPrepError(last)) return last
+    }
+    const cause = last && typeof last.error === 'string' ? last.error : 'element not actionable'
+    return { ...last, ok: false, error: `Timed out after ${budget}ms waiting for element to be actionable: ${cause}` }
+  }
+  const performLocatorActionable = (
+    descriptor: LocatorDescriptor,
+    options: { focus?: boolean; force?: boolean; requireEnabled?: boolean; checkHitTarget?: boolean; waitForStable?: boolean },
+    settle: { timeoutMs: number; pollMs: number },
+  ) => runSettleLoop({
+    probe: () => performLocatorPrep(descriptor, options) as Promise<Record<string, unknown>>,
+    timeoutMs: settle.timeoutMs,
+    pollMs: settle.pollMs,
+    now: () => Date.now(),
+    wait: sleepInPage,
+  })
   const selectModernControlOption = (controlMatcher: TextMatcher, optionMatcher: TextMatcher) => {
     const clickNode = (node: Element) => {
       const element = node as HTMLElement
@@ -568,12 +1246,15 @@ const browserPageHelperFactory = () => {
         return scrollNodeIntoViewIfNeeded(first)
       case 'clickPrep':
       case 'dblclickPrep':
-        return performLocatorPrep(descriptor, {
+        return performLocatorActionable(descriptor, {
           checkHitTarget: true,
           focus: action === 'clickPrep' || action === 'dblclickPrep',
           force: payload.force === true,
           requireEnabled: true,
           waitForStable: true,
+        }, {
+          timeoutMs: Number(payload.settleTimeoutMs) || 0,
+          pollMs: 100,
         })
       case 'dragAndDrop': {
         if (!first) return { ok: false, error: 'source not found' }
@@ -621,7 +1302,11 @@ const browserPageHelperFactory = () => {
         }
       }
       case 'fill': {
-        if (!first) return false
+        if (!first) return { ok: false, error: 'element not found', matchCount: 0 }
+        const editable = elementState(first, 'editable')
+        if (!editable.matches) {
+          return { ok: false, error: editable.received === 'disabled' ? 'element is not enabled' : 'element is not editable' }
+        }
         const value = String(payload.value ?? '')
         if ('value' in first) {
           scrollNodeIntoViewIfNeeded(first)
@@ -631,7 +1316,7 @@ const browserPageHelperFactory = () => {
           first.dispatchEvent(new Event('change', { bubbles: true }))
           return performLocatorPrep(descriptor)
         }
-        return false
+        return { ok: false, error: 'element is not editable' }
       }
       case 'selectOption': {
         if (!first || first.tagName.toLowerCase() !== 'select') return false
@@ -663,14 +1348,17 @@ const browserPageHelperFactory = () => {
       }
       case 'check':
       case 'uncheck': {
-        if (!first) return false
+        if (!first) return { ok: false, error: 'element not found', matchCount: 0 }
         const want = action === 'check'
-        const ariaChecked = first.getAttribute('aria-checked')
-        const current = ariaChecked !== null ? ariaChecked === 'true' : Boolean((first as HTMLInputElement).checked)
-        if (current === want) return performLocatorPrep(descriptor)
+        const before = checkedState(first)
+        if (before !== 'error' && (before === true) === want) return performLocatorPrep(descriptor)
         scrollNodeIntoViewIfNeeded(first)
         if (typeof first.focus === 'function') first.focus()
         first.click()
+        const after = checkedState(first)
+        if (after !== 'error' && (after === true) !== want) {
+          return { ok: false, error: want ? 'element is not checked' : 'element is still checked' }
+        }
         return performLocatorPrep(descriptor)
       }
       default:
@@ -1029,8 +1717,16 @@ const browserPageHelperFactory = () => {
     scrollDomNode,
     selectModernControlOption,
     viewport,
+    // Exposed for the settle-loop drift-guard test (see settle-loop.test.ts);
+    // not part of the runtime callHelper surface.
+    _settleInternals: { isFatalPrepError, runSettleLoop },
+    // Exposed for the jsdom semantics tests (see playwright-semantics.test.ts);
+    // not part of the runtime callHelper surface.
+    _semanticsInternals: { isVisible, isDisabled, isReadonly, checkedState, elementState, roleFor, accessibleNameFor, accessibleDescriptionFor, selectedState, pressedState, expandedState, levelFor },
   }
 }
+
+export { browserPageHelperFactory }
 
 export const HELPER_FACTORY_SOURCE = `(${browserPageHelperFactory.toString()})`
 export const HELPER_INSTALL_SOURCE = `

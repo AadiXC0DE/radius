@@ -2,7 +2,11 @@ import type { WebContents } from 'electron'
 
 import { getBrowserPageSession } from '../../page-session/index.ts'
 import { sleep, withTimeout } from '../../operations/browser-harness-utils.ts'
-import { BROWSER_RUN_WAIT_TIMEOUT_MS } from '../constants.ts'
+import {
+  ACTION_SETTLE_BACKSTOP_SLACK_MS,
+  BROWSER_RUN_WAIT_TIMEOUT_MS,
+  DEFAULT_ACTION_TIMEOUT_MS,
+} from '../constants.ts'
 import {
   clampTimeout,
   parseBrowserRunKeyCombo,
@@ -15,11 +19,13 @@ import {
 import { ensureBrowserRunCommandAllowed } from '../security/command-guard.ts'
 
 import {
+  browserRunLocatorDescriptorFromTarget,
   isRegExpLike,
   normalizeLocatorName,
   normalizeLocatorNamePattern,
   normalizeLocatorValue,
   parseBrowserRunLocatorSelector,
+  roleStateFromOptions,
   type BrowserRunLocatorDescriptor,
   type BrowserRunLocatorFilterOptions,
   type BrowserRunLocatorKind,
@@ -47,6 +53,19 @@ const RECORDED_LOCATOR_ACTIONS = new Set([
   'type',
   'press',
   'selectOption',
+  'check',
+  'uncheck',
+])
+
+// Actions whose in-page prep is wrapped in the settle-to-actionable loop. The
+// budget is threaded to the helper as payload.settleTimeoutMs; at the default of
+// 0 the loop runs exactly once (single-shot legacy behaviour).
+const SETTLE_LOOP_ACTIONS = new Set([
+  'click',
+  'dblclick',
+  'type',
+  'press',
+  'fill',
   'check',
   'uncheck',
 ])
@@ -80,7 +99,7 @@ const LOCATOR_API_HINT =
   'click, dblclick, fill, type, press, selectOption, check, uncheck, isChecked, getAttribute, ' +
   'innerText, textContent, isVisible, isEnabled, focus, boundingBox, count, all, first, last, nth, ' +
   'filter, scrollIntoViewIfNeeded, waitFor, evaluate, evaluateAll, ' +
-  'locator/getByRole/getByText/getByLabel/getByPlaceholder/getByTestId'
+  'locator/getByRole/getByText/getByLabel/getByPlaceholder/getByAltText/getByTitle/getByTestId'
 
 /**
  * Wraps a locator facade so accessing an unsupported method (e.g. Playwright's
@@ -132,6 +151,7 @@ export function createBrowserRunLocator(
       exact: options.exact,
       name: normalizeLocatorName(options.name),
       namePattern: normalizeLocatorNamePattern(options.name),
+      ...(kind === 'role' ? roleStateFromOptions(options) : {}),
       frameSelectors: childFrameSelectors,
       base: childBase,
     }, trace)
@@ -144,7 +164,15 @@ export function createBrowserRunLocator(
         currentUrl: wc.getURL(),
       })
     }
-    const result = await runLocatorAction(wc, descriptor, action, payload)
+    const settleTimeoutMs = SETTLE_LOOP_ACTIONS.has(action) ? DEFAULT_ACTION_TIMEOUT_MS : 0
+    const callPayload = settleTimeoutMs > 0 ? { ...payload, settleTimeoutMs } : payload
+    const invoke = () => runLocatorAction(wc, descriptor, action, callPayload)
+    // Main-process backstop: bound total wall-clock to the in-page budget plus
+    // slack so a hung page (navigation mid-poll) cannot exceed it. At timeout 0
+    // there is no settle window, so call straight through.
+    const result = settleTimeoutMs > 0
+      ? await withTimeout(invoke(), settleTimeoutMs + ACTION_SETTLE_BACKSTOP_SLACK_MS, `locator.${action}`)
+      : await invoke()
     const record = result && typeof result === 'object' ? result as Record<string, unknown> : {}
     const ok = locatorActionSucceeded(result)
     if (RECORDED_LOCATOR_ACTIONS.has(action)) {
@@ -177,13 +205,19 @@ export function createBrowserRunLocator(
     getByText: (text: string | RegExp, options: BrowserRunLocatorOptions = {}) => child('text', text, options),
     getByLabel: (text: string | RegExp, options: BrowserRunLocatorOptions = {}) => child('label', text, options),
     getByPlaceholder: (text: string | RegExp, options: BrowserRunLocatorOptions = {}) => child('placeholder', text, options),
+    getByAltText: (text: string | RegExp, options: BrowserRunLocatorOptions = {}) => child('alttext', text, options),
+    getByTitle: (text: string | RegExp, options: BrowserRunLocatorOptions = {}) => child('title', text, options),
     getByTestId: (testId: string) => child('testid', testId),
     first: () => createBrowserRunLocator(wc, { ...descriptor, index: 0 }, trace),
     last: () => createBrowserRunLocator(wc, { ...descriptor, index: -1 }, trace),
     nth: (index: number) => createBrowserRunLocator(wc, { ...descriptor, index }, trace),
     filter: (options: BrowserRunLocatorFilterOptions = {}) => createBrowserRunLocator(wc, {
       ...descriptor,
-      hasText: isRegExpLike(options.hasText) ? options.hasText.source : options.hasText,
+      ...(options.hasText !== undefined
+        ? { hasText: isRegExpLike(options.hasText) ? options.hasText.source : options.hasText }
+        : {}),
+      ...(typeof options.visible === 'boolean' ? { visible: options.visible } : {}),
+      ...(options.has !== undefined ? { has: browserRunLocatorDescriptorFromTarget(options.has, 'filter({ has })') } : {}),
     }, trace),
     all: async () => {
       const count = Math.max(0, Number(await runLocatorAction(wc, descriptor, 'count')) || 0)
@@ -267,6 +301,7 @@ export function createBrowserRunFrameLocator(
       exact: options.exact,
       name: normalizeLocatorName(options.name),
       namePattern: normalizeLocatorNamePattern(options.name),
+      ...roleStateFromOptions(options),
     }),
     getByText: (text: string | RegExp, options: BrowserRunLocatorOptions = {}) => scopedLocator({
       kind: 'text',
@@ -280,6 +315,16 @@ export function createBrowserRunFrameLocator(
     }),
     getByPlaceholder: (text: string | RegExp, options: BrowserRunLocatorOptions = {}) => scopedLocator({
       kind: 'placeholder',
+      ...normalizeLocatorValue(text),
+      exact: options.exact,
+    }),
+    getByAltText: (text: string | RegExp, options: BrowserRunLocatorOptions = {}) => scopedLocator({
+      kind: 'alttext',
+      ...normalizeLocatorValue(text),
+      exact: options.exact,
+    }),
+    getByTitle: (text: string | RegExp, options: BrowserRunLocatorOptions = {}) => scopedLocator({
+      kind: 'title',
       ...normalizeLocatorValue(text),
       exact: options.exact,
     }),
