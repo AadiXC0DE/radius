@@ -22,6 +22,8 @@ type ApplicationMenuDeps = {
     showDevMenu: boolean
     forceUpdateButtonVisible: boolean
     setForceUpdateButtonVisible: (enabled: boolean) => void
+    downloadsPreviewVisible?: boolean
+    setDownloadsPreviewVisible?: (enabled: boolean) => void
   }
 }
 
@@ -198,6 +200,18 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
             deps.dev?.setForceUpdateButtonVisible(menuItem.checked)
           },
         },
+        ...(process.platform === 'darwin' && deps.dev?.setDownloadsPreviewVisible
+          ? [
+              {
+                label: 'Show Downloads Popover Preview',
+                type: 'checkbox' as const,
+                checked: deps.dev.downloadsPreviewVisible === true,
+                click: (menuItem) => {
+                  deps.dev?.setDownloadsPreviewVisible?.(menuItem.checked)
+                },
+              },
+            ]
+          : []),
         ...(developerMenuItems.length > 0
           ? [
               { type: 'separator' as const },

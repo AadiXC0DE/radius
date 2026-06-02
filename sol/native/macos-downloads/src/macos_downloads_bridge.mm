@@ -23,6 +23,10 @@ static NSString* NativeString(id value, NSString* fallback) {
   return [value isKindOfClass:[NSString class]] && [((NSString*)value) length] > 0 ? (NSString*)value : fallback;
 }
 
+static NSColor* DownloadActionGlyphColor() {
+  return [NSColor colorWithCalibratedRed:233.0 / 255.0 green:228.0 / 255.0 blue:227.0 / 255.0 alpha:0.72];
+}
+
 static NSString* JsonString(NSDictionary* payload) {
   NSData* data = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
   if (!data) return nil;
@@ -226,6 +230,63 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
 
 @end
 
+#pragma mark - Hover-tracking clear button
+
+@interface DownloadsClearButton : NSButton {
+  NSTrackingArea* _clearTrackingArea;
+}
+@property(nonatomic, assign) BOOL isHovered;
+@end
+
+@implementation DownloadsClearButton
+
+- (void)removeFromSuperview {
+  if (_clearTrackingArea) {
+    [self removeTrackingArea:_clearTrackingArea];
+    _clearTrackingArea = nil;
+  }
+  [super removeFromSuperview];
+}
+
+- (void)dealloc {
+  if (_clearTrackingArea) {
+    [self removeTrackingArea:_clearTrackingArea];
+    _clearTrackingArea = nil;
+  }
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (_clearTrackingArea) [self removeTrackingArea:_clearTrackingArea];
+  if (!self.superview) {
+    _clearTrackingArea = nil;
+    return;
+  }
+  _clearTrackingArea = [[NSTrackingArea alloc]
+    initWithRect:self.bounds
+         options:(NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp | NSTrackingInVisibleRect)
+           owner:self
+        userInfo:nil];
+  [self addTrackingArea:_clearTrackingArea];
+}
+
+- (void)setIsHovered:(BOOL)isHovered {
+  _isHovered = isHovered;
+  self.layer.backgroundColor = (isHovered
+    ? [NSColor colorWithWhite:0.0 alpha:0.10]
+    : [NSColor colorWithWhite:0.0 alpha:0.06]).CGColor;
+}
+
+- (void)mouseEntered:(NSEvent*)event {
+  self.isHovered = YES;
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  self.isHovered = NO;
+}
+
+@end
+
 #pragma mark - Hover-tracking icon button
 
 @interface DownloadsHoverIconButtonView : NSView {
@@ -233,6 +294,7 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
 }
 @property(nonatomic, assign) BOOL isHovered;
 @property(nonatomic, strong) NSImageView* imageView;
+@property(nonatomic, strong) NSView* circleView;
 @end
 
 @implementation DownloadsHoverIconButtonView
@@ -270,13 +332,14 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
 - (void)setIsHovered:(BOOL)isHovered {
   _isHovered = isHovered;
   NSColor* backgroundColor = nil;
-  NSColor* iconColor = [NSColor secondaryLabelColor];
+  NSColor* iconColor = [NSColor colorWithCalibratedWhite:0.40 alpha:1.0];
   if (isHovered) {
-    backgroundColor = [NSColor secondaryLabelColor];
-    iconColor = [NSColor windowBackgroundColor];
+    backgroundColor = [NSColor colorWithWhite:0.0 alpha:0.08];
   }
   self.layer.backgroundColor = backgroundColor.CGColor;
-  self.imageView.contentTintColor = iconColor;
+  if (self.imageView && !self.circleView) {
+    self.imageView.contentTintColor = iconColor;
+  }
 }
 
 - (void)mouseEntered:(NSEvent*)event {
@@ -369,16 +432,30 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
 @interface DownloadsPopoverController : NSObject <NSPopoverDelegate>
 
 @property(nonatomic, strong) NSPopover* popover;
+@property(nonatomic, strong) NSPanel* previewWindow;
+@property(nonatomic, strong) DownloadsFlippedView* previewRootView;
 @property(nonatomic, strong) NSDictionary* snapshot;
 @property(nonatomic, strong) DownloadsFlippedView* contentContainer;
 @property(nonatomic, copy) NSArray<NSString*>* orderedDownloadIds;
 @property(nonatomic, copy) NSArray<NSString*>* orderedDownloadStatuses;
+@property(nonatomic, assign) BOOL previewShowsHoverActions;
+@property(nonatomic, assign) BOOL previewShowsActiveControls;
+@property(nonatomic, assign) BOOL previewUsesDarkAppearance;
 
 + (instancetype)sharedController;
 - (BOOL)showWithSnapshotJson:(NSString*)snapshotJson anchorX:(CGFloat)anchorX anchorY:(CGFloat)anchorY;
 - (BOOL)updateWithSnapshotJson:(NSString*)snapshotJson;
 - (BOOL)closePopover;
 - (BOOL)isVisible;
+- (BOOL)showPreviewWindowWithSnapshotJson:(NSString*)snapshotJson;
+- (BOOL)closePreviewWindow;
+- (BOOL)isPreviewWindowVisible;
+- (void)renderPreviewWindow;
+- (NSView*)makePreviewControlsWithFrame:(NSRect)frame;
+- (void)applyPreviewToggles;
+- (void)togglePreviewHoverActions:(NSButton*)sender;
+- (void)togglePreviewActiveControls:(NSButton*)sender;
+- (void)togglePreviewAppearance:(NSButton*)sender;
 
 @end
 
@@ -492,6 +569,149 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
   return self.popover.isShown;
 }
 
+- (BOOL)showPreviewWindowWithSnapshotJson:(NSString*)snapshotJson {
+  NSDictionary* snapshot = ParseJson(snapshotJson);
+  if (!snapshot) return NO;
+
+  self.snapshot = snapshot;
+
+  if (!self.previewWindow || !self.previewWindow.isVisible) {
+    NSRect visibleFrame = NSScreen.mainScreen.visibleFrame;
+    NSRect frame = NSMakeRect(
+      NSMaxX(visibleFrame) - 296,
+      NSMaxY(visibleFrame) - 360,
+      268,
+      304);
+
+    self.previewWindow = [[NSPanel alloc]
+      initWithContentRect:frame
+                styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskUtilityWindow)
+                  backing:NSBackingStoreBuffered
+                    defer:NO];
+    self.previewWindow.title = @"Downloads Popover Preview";
+    self.previewWindow.floatingPanel = YES;
+    self.previewWindow.hidesOnDeactivate = NO;
+    self.previewWindow.level = NSFloatingWindowLevel;
+    self.previewWindow.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+      NSWindowCollectionBehaviorFullScreenAuxiliary;
+  }
+
+  [self renderPreviewWindow];
+  [self.previewWindow orderFrontRegardless];
+  return YES;
+}
+
+- (BOOL)closePreviewWindow {
+  if (!self.previewWindow || !self.previewWindow.isVisible) return NO;
+  [self.previewWindow close];
+  return YES;
+}
+
+- (BOOL)isPreviewWindowVisible {
+  return self.previewWindow && self.previewWindow.isVisible;
+}
+
+- (void)renderPreviewWindow {
+  if (!self.previewWindow || !self.snapshot) return;
+
+  CGFloat controlsHeight = 34;
+  CGFloat panelWidth = 268;
+
+  self.contentContainer = [[DownloadsFlippedView alloc] initWithFrame:NSMakeRect(0, controlsHeight, panelWidth, 10)];
+  [self rebuildContent];
+  [self applyPreviewToggles];
+
+  CGFloat contentHeight = self.contentContainer.frame.size.height;
+  CGFloat totalHeight = controlsHeight + contentHeight;
+
+  DownloadsFlippedView* rootView = [[DownloadsFlippedView alloc] initWithFrame:NSMakeRect(0, 0, panelWidth, totalHeight)];
+  rootView.wantsLayer = YES;
+  rootView.layer.cornerRadius = 10;
+  rootView.layer.masksToBounds = YES;
+
+  NSVisualEffectView* backgroundView = [[NSVisualEffectView alloc] initWithFrame:rootView.bounds];
+  backgroundView.material = NSVisualEffectMaterialPopover;
+  backgroundView.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+  backgroundView.state = NSVisualEffectStateActive;
+  backgroundView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  [rootView addSubview:backgroundView];
+
+  [rootView addSubview:[self makePreviewControlsWithFrame:NSMakeRect(8, 5, panelWidth - 16, controlsHeight - 8)]];
+  [rootView addSubview:self.contentContainer];
+
+  self.previewRootView = rootView;
+  self.previewWindow.contentView = rootView;
+  self.previewWindow.opaque = NO;
+  self.previewWindow.backgroundColor = [NSColor clearColor];
+  self.previewWindow.appearance = self.previewUsesDarkAppearance
+    ? [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]
+    : nil;
+  [self.previewWindow setContentSize:NSMakeSize(panelWidth, totalHeight)];
+}
+
+- (NSView*)makePreviewControlsWithFrame:(NSRect)frame {
+  NSView* controls = [[NSView alloc] initWithFrame:frame];
+
+  NSButton* hoverToggle = [NSButton checkboxWithTitle:@"Hover" target:self action:@selector(togglePreviewHoverActions:)];
+  hoverToggle.state = self.previewShowsHoverActions ? NSControlStateValueOn : NSControlStateValueOff;
+  hoverToggle.font = [NSFont systemFontOfSize:11];
+  hoverToggle.frame = NSMakeRect(0, 0, 72, 22);
+  [controls addSubview:hoverToggle];
+
+  NSButton* activeToggle = [NSButton checkboxWithTitle:@"Controls" target:self action:@selector(togglePreviewActiveControls:)];
+  activeToggle.state = self.previewShowsActiveControls ? NSControlStateValueOn : NSControlStateValueOff;
+  activeToggle.font = [NSFont systemFontOfSize:11];
+  activeToggle.frame = NSMakeRect(78, 0, 92, 22);
+  [controls addSubview:activeToggle];
+
+  NSButton* darkToggle = [NSButton checkboxWithTitle:@"Dark" target:self action:@selector(togglePreviewAppearance:)];
+  darkToggle.state = self.previewUsesDarkAppearance ? NSControlStateValueOn : NSControlStateValueOff;
+  darkToggle.font = [NSFont systemFontOfSize:11];
+  darkToggle.frame = NSMakeRect(174, 0, 72, 22);
+  [controls addSubview:darkToggle];
+
+  return controls;
+}
+
+- (void)applyPreviewToggles {
+  for (NSView* sub in self.contentContainer.subviews) {
+    if (![sub isKindOfClass:[DownloadRowView class]]) continue;
+    DownloadRowView* row = (DownloadRowView*)sub;
+
+    if (self.previewShowsHoverActions) {
+      row.isHovered = YES;
+      [row setNeedsDisplay:YES];
+      if (row.isOpenable && row.showInFinderButton) {
+        row.showInFinderButton.hidden = NO;
+      }
+      for (NSView* rowSubview in row.subviews) {
+        if ([rowSubview isKindOfClass:[DownloadsHoverIconButtonView class]]) {
+          ((DownloadsHoverIconButtonView*)rowSubview).isHovered = YES;
+        }
+      }
+    }
+
+    if (self.previewShowsActiveControls && row.isActiveDownload && row.pauseResumeButton) {
+      row.pauseResumeButton.hidden = NO;
+    }
+  }
+}
+
+- (void)togglePreviewHoverActions:(NSButton*)sender {
+  self.previewShowsHoverActions = sender.state == NSControlStateValueOn;
+  [self renderPreviewWindow];
+}
+
+- (void)togglePreviewActiveControls:(NSButton*)sender {
+  self.previewShowsActiveControls = sender.state == NSControlStateValueOn;
+  [self renderPreviewWindow];
+}
+
+- (void)togglePreviewAppearance:(NSButton*)sender {
+  self.previewUsesDarkAppearance = sender.state == NSControlStateValueOn;
+  [self renderPreviewWindow];
+}
+
 #pragma mark - Content Rendering
 
 - (void)rebuildContent {
@@ -518,7 +738,7 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
     label.frame = NSMakeRect(14, labelY, 180, 16);
     [header addSubview:label];
 
-    NSButton* clearBtn = [[NSButton alloc] init];
+    DownloadsClearButton* clearBtn = [[DownloadsClearButton alloc] init];
     clearBtn.title = @"Clear";
     clearBtn.bezelStyle = NSBezelStyleRecessed;
     clearBtn.bordered = NO;
@@ -527,7 +747,7 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
     clearBtn.action = @selector(clearDownloads:);
     clearBtn.wantsLayer = YES;
     clearBtn.layer.cornerRadius = 5;
-    clearBtn.layer.backgroundColor = [NSColor quaternaryLabelColor].CGColor;
+    clearBtn.isHovered = NO;
     [clearBtn sizeToFit];
     CGFloat btnPadX = 5;
     CGFloat btnPadY = 6;
@@ -599,7 +819,7 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
     }
 
     CGFloat textX = iconX + iconSize + 8;
-    CGFloat textWidth = rowWidth - textX - 24;
+    CGFloat textWidth = rowWidth - textX - 52;
     CGFloat nameH = 16;
     CGFloat subH = 13;
     CGFloat gap = 1;
@@ -622,30 +842,36 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
     [row addSubview:extField];
     row.secondaryTextField = extField;
 
-    CGFloat btnSize = 14;
-    CGFloat actionX = rowWidth - btnSize - 8;
-    CGFloat actionBtnY = (rowHeight - btnSize) / 2;
+    CGFloat actionColumnWidth = 20;
+    CGFloat actionColumnHeight = 26;
+    CGFloat actionGap = 2;
+    CGFloat actionColumnY = (rowHeight - actionColumnHeight) / 2 - 2;
+    CGFloat actionRightX = rowWidth - actionColumnWidth - 9;
 
     if (isActive) {
       NSView* pauseResumeBtn = [self makeSmallIconButton:isPaused ? @"play.fill" : @"pause.fill"
                                                   action:@selector(pauseResumeDownload:)];
       objc_setAssociatedObject(pauseResumeBtn, kDownloadIdKey, downloadId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      pauseResumeBtn.frame = NSMakeRect(actionX - btnSize - 4, actionBtnY, btnSize, btnSize);
+      pauseResumeBtn.frame = NSMakeRect(
+        actionRightX - actionColumnWidth - actionGap,
+        actionColumnY,
+        actionColumnWidth,
+        actionColumnHeight);
       pauseResumeBtn.hidden = YES;
       [row addSubview:pauseResumeBtn];
       row.pauseResumeButton = pauseResumeBtn;
 
       NSView* cancelBtn = [self makeSmallIconButton:@"xmark" action:@selector(cancelDownload:)];
       objc_setAssociatedObject(cancelBtn, kDownloadIdKey, downloadId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      cancelBtn.frame = NSMakeRect(actionX, actionBtnY, btnSize, btnSize);
+      cancelBtn.frame = NSMakeRect(actionRightX, actionColumnY, actionColumnWidth, actionColumnHeight);
       [row addSubview:cancelBtn];
       row.cancelButton = cancelBtn;
     } else if (canOpen) {
       NSView* finderBtn = [self makeFinderIconButton];
       objc_setAssociatedObject(finderBtn, kDownloadIdKey, downloadId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
       finderBtn.frame = NSMakeRect(
-        rowWidth - finderBtn.frame.size.width - 7,
-        (rowHeight - finderBtn.frame.size.height) / 2,
+        rowWidth - finderBtn.frame.size.width - 9,
+        (rowHeight - finderBtn.frame.size.height) / 2 - 2,
         finderBtn.frame.size.width,
         finderBtn.frame.size.height);
       finderBtn.hidden = YES;
@@ -822,10 +1048,24 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
 
 - (NSView*)makeSmallIconButton:(NSString*)symbolName action:(SEL)action {
   CGFloat btnSize = 14;
-  NSView* container = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, btnSize, btnSize)];
+  CGFloat columnWidth = 20;
+  CGFloat columnHeight = 26;
+  DownloadsHoverIconButtonView* container =
+    [[DownloadsHoverIconButtonView alloc] initWithFrame:NSMakeRect(0, 0, columnWidth, columnHeight)];
   container.wantsLayer = YES;
-  container.layer.cornerRadius = btnSize / 2;
-  container.layer.backgroundColor = [NSColor secondaryLabelColor].CGColor;
+  container.layer.cornerRadius = 6;
+  container.layer.masksToBounds = YES;
+
+  NSView* circle = [[NSView alloc] initWithFrame:NSMakeRect(
+    (columnWidth - btnSize) / 2,
+    (columnHeight - btnSize) / 2,
+    btnSize,
+    btnSize)];
+  circle.wantsLayer = YES;
+  circle.layer.cornerRadius = btnSize / 2;
+  circle.layer.backgroundColor = [NSColor secondaryLabelColor].CGColor;
+  container.circleView = circle;
+  [container addSubview:circle];
 
   if (@available(macOS 11.0, *)) {
     NSImage* image = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:nil];
@@ -834,17 +1074,18 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
       NSImageView* iv = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, btnSize, btnSize)];
       iv.image = [image imageWithSymbolConfiguration:config];
       iv.imageAlignment = NSImageAlignCenter;
-      iv.contentTintColor = [NSColor windowBackgroundColor];
+      iv.contentTintColor = DownloadActionGlyphColor();
       BOOL isPlay = [symbolName containsString:@"play"];
       if (isPlay) {
         iv.frame = NSMakeRect(0.5, 0.5, btnSize, btnSize);
       }
       iv.tag = 100;
-      [container addSubview:iv];
+      container.imageView = iv;
+      [circle addSubview:iv];
     }
   }
 
-  NSButton* hitBtn = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, btnSize, btnSize)];
+  NSButton* hitBtn = [[NSButton alloc] initWithFrame:container.bounds];
   hitBtn.transparent = YES;
   hitBtn.target = self;
   hitBtn.action = action;
@@ -854,30 +1095,37 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
 }
 
 - (NSView*)makeFinderIconButton {
-  CGFloat btnWidth = 16;
-  CGFloat btnHeight = 22;
+  CGFloat btnWidth = 20;
+  CGFloat btnHeight = 26;
+  CGFloat circleSize = 14;
   DownloadsHoverIconButtonView* container =
     [[DownloadsHoverIconButtonView alloc] initWithFrame:NSMakeRect(0, 0, btnWidth, btnHeight)];
   container.wantsLayer = YES;
-  container.layer.cornerRadius = btnWidth / 2;
+  container.layer.cornerRadius = 6;
   container.layer.masksToBounds = YES;
+
+  NSView* circle = [[NSView alloc] initWithFrame:NSMakeRect(
+    (btnWidth - circleSize) / 2,
+    (btnHeight - circleSize) / 2,
+    circleSize,
+    circleSize)];
+  circle.wantsLayer = YES;
+  circle.layer.cornerRadius = circleSize / 2;
+  circle.layer.backgroundColor = [NSColor secondaryLabelColor].CGColor;
+  container.circleView = circle;
+  [container addSubview:circle];
 
   if (@available(macOS 11.0, *)) {
     NSImage* image = [NSImage imageWithSystemSymbolName:@"magnifyingglass" accessibilityDescription:@"Show in Finder"];
     if (image) {
-      CGFloat iconSize = 12;
       NSImageSymbolConfiguration* config =
         [NSImageSymbolConfiguration configurationWithPointSize:8 weight:NSFontWeightBold];
-      NSImageView* iv = [[NSImageView alloc] initWithFrame:NSMakeRect(
-        (btnWidth - iconSize) / 2,
-        (btnHeight - iconSize) / 2,
-        iconSize,
-        iconSize)];
+      NSImageView* iv = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, circleSize, circleSize)];
       iv.image = [image imageWithSymbolConfiguration:config];
       iv.imageAlignment = NSImageAlignCenter;
-      iv.contentTintColor = [NSColor secondaryLabelColor];
+      iv.contentTintColor = DownloadActionGlyphColor();
       container.imageView = iv;
-      [container addSubview:iv];
+      [circle addSubview:iv];
     }
   }
 
@@ -927,10 +1175,16 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
         NSImage* img = [NSImage imageWithSystemSymbolName:newSymbol accessibilityDescription:nil];
         if (img) {
           NSImageSymbolConfiguration* config = [NSImageSymbolConfiguration configurationWithPointSize:8 weight:NSFontWeightBold];
-          NSImageView* iv = [container viewWithTag:100];
+          NSImageView* iv = nil;
+          if ([container isKindOfClass:[DownloadsHoverIconButtonView class]]) {
+            iv = ((DownloadsHoverIconButtonView*)container).imageView;
+          }
+          if (!iv) {
+            iv = [container viewWithTag:100];
+          }
           if (iv) {
             iv.image = [img imageWithSymbolConfiguration:config];
-            CGFloat btnSize = container.frame.size.width;
+            CGFloat btnSize = iv.superview.frame.size.width;
             iv.frame = isPlay ? NSMakeRect(0.5, 0.5, btnSize, btnSize) : NSMakeRect(0, 0, btnSize, btnSize);
           }
         }
@@ -1079,12 +1333,56 @@ static napi_value IsDownloadsPopoverVisible(napi_env env, napi_callback_info inf
   return BoolResult(env, visible);
 }
 
+static napi_value ShowDownloadsPreviewWindow(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  NSString* snapshotJson = GetStringArgument(env, argv[0]);
+
+  __block BOOL opened = NO;
+  if ([NSThread isMainThread]) {
+    opened = [[DownloadsPopoverController sharedController] showPreviewWindowWithSnapshotJson:snapshotJson];
+  } else {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      opened = [[DownloadsPopoverController sharedController] showPreviewWindowWithSnapshotJson:snapshotJson];
+    });
+  }
+  return BoolResult(env, opened);
+}
+
+static napi_value CloseDownloadsPreviewWindow(napi_env env, napi_callback_info info) {
+  __block BOOL closed = NO;
+  if ([NSThread isMainThread]) {
+    closed = [[DownloadsPopoverController sharedController] closePreviewWindow];
+  } else {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      closed = [[DownloadsPopoverController sharedController] closePreviewWindow];
+    });
+  }
+  return BoolResult(env, closed);
+}
+
+static napi_value IsDownloadsPreviewWindowVisible(napi_env env, napi_callback_info info) {
+  __block BOOL visible = NO;
+  if ([NSThread isMainThread]) {
+    visible = [[DownloadsPopoverController sharedController] isPreviewWindowVisible];
+  } else {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      visible = [[DownloadsPopoverController sharedController] isPreviewWindowVisible];
+    });
+  }
+  return BoolResult(env, visible);
+}
+
 static napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor descriptors[] = {
     { "showDownloadsPopover", nullptr, ShowDownloadsPopover, nullptr, nullptr, nullptr, napi_default, nullptr },
     { "updateDownloadsPopover", nullptr, UpdateDownloadsPopover, nullptr, nullptr, nullptr, napi_default, nullptr },
     { "closeDownloadsPopover", nullptr, CloseDownloadsPopover, nullptr, nullptr, nullptr, napi_default, nullptr },
     { "isDownloadsPopoverVisible", nullptr, IsDownloadsPopoverVisible, nullptr, nullptr, nullptr, napi_default, nullptr },
+    { "showDownloadsPreviewWindow", nullptr, ShowDownloadsPreviewWindow, nullptr, nullptr, nullptr, napi_default, nullptr },
+    { "closeDownloadsPreviewWindow", nullptr, CloseDownloadsPreviewWindow, nullptr, nullptr, nullptr, napi_default, nullptr },
+    { "isDownloadsPreviewWindowVisible", nullptr, IsDownloadsPreviewWindowVisible, nullptr, nullptr, nullptr, napi_default, nullptr },
   };
   napi_define_properties(env, exports, sizeof(descriptors) / sizeof(descriptors[0]), descriptors);
   return exports;

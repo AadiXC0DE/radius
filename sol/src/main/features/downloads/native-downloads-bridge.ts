@@ -14,6 +14,9 @@ type NativeBridgeModule = {
   updateDownloadsPopover: (snapshotJson: string) => boolean
   closeDownloadsPopover: () => boolean
   isDownloadsPopoverVisible: () => boolean
+  showDownloadsPreviewWindow?: (snapshotJson: string) => boolean
+  closeDownloadsPreviewWindow?: () => boolean
+  isDownloadsPreviewWindowVisible?: () => boolean
 }
 
 export type MacNativeDownloadsBridge = {
@@ -27,6 +30,9 @@ export type MacNativeDownloadsBridge = {
   closePopover: () => boolean
   isVisible: () => boolean
   isAvailable: () => boolean
+  showPreviewWindow: (snapshot: NativeDownloadsSnapshot) => boolean
+  closePreviewWindow: () => boolean
+  isPreviewWindowVisible: () => boolean
 }
 
 const NOOP_ACTION: NativeDownloadsAction = { type: 'noop', reason: 'invalid-native-action' }
@@ -60,6 +66,15 @@ export function createMacNativeDownloadsBridge(): MacNativeDownloadsBridge {
     },
     isAvailable() {
       return load() !== null
+    },
+    showPreviewWindow(snapshot) {
+      return load()?.showDownloadsPreviewWindow?.(JSON.stringify(snapshot)) ?? false
+    },
+    closePreviewWindow() {
+      return load()?.closeDownloadsPreviewWindow?.() ?? false
+    },
+    isPreviewWindowVisible() {
+      return load()?.isDownloadsPreviewWindowVisible?.() ?? false
     },
   }
 }

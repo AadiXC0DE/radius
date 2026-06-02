@@ -143,6 +143,7 @@ test('chrome downloads route is user-facing and no longer rewritten in browser-s
 test('native downloads refresh file icons after downloads finish', () => {
   const source = readSource('src/main/features/downloads/native-downloads-popover-router.ts')
   const nativeSource = readSource('native/macos-downloads/src/macos_downloads_bridge.mm')
+  const devPreviewSource = readSource('src/main/features/downloads/dev-native-downloads-preview.ts')
 
   assert.match(source, /async resolveFileIconDataUrl/)
   assert.match(source, /isActiveDownload\(item\)/)
@@ -151,6 +152,11 @@ test('native downloads refresh file icons after downloads finish', () => {
   assert.match(nativeSource, /orderedDownloadStatuses/)
   assert.match(nativeSource, /DownloadsHoverIconButtonView/)
   assert.match(nativeSource, /makeFinderIconButton/)
+  assert.match(nativeSource, /showDownloadsPreviewWindow/)
+  assert.match(nativeSource, /closeDownloadsPreviewWindow/)
   assert.match(nativeSource, /statuses addObject:NativeString\(dl\[@"status"\], @"completed"\)/)
   assert.match(nativeSource, /newStatus = NativeString\(downloads\[i\]\[@"status"\], @"completed"\)/)
+  for (const status of ['progressing', 'paused', 'completed', 'cancelled', 'interrupted', 'failed']) {
+    assert.match(devPreviewSource, new RegExp(`status: '${status}'`))
+  }
 })

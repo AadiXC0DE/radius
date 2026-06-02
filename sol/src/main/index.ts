@@ -68,6 +68,11 @@ import { registerBookmarkHandlers } from '@main/features/bookmarks/bookmarks'
 import { registerDownloadsHandlers } from '@main/features/downloads/downloads'
 import { registerDownloadsForAllProfiles } from '@main/features/downloads/session'
 import {
+  closeDevNativeDownloadsPreview,
+  isDevNativeDownloadsPreviewVisible,
+  showDevNativeDownloadsPreview,
+} from '@main/features/downloads/dev-native-downloads-preview'
+import {
   registerContentBlockingHandlers,
 } from '@main/features/content-blocking/content-blocking'
 import { registerAuthDialogHandlers } from '@main/features/auth/auth-dialogs'
@@ -461,6 +466,15 @@ function refreshApplicationMenu(): void {
       forceUpdateButtonVisible: getBrowserShellDevUpdateButtonOverride(),
       setForceUpdateButtonVisible: (enabled) => {
         setBrowserShellDevUpdateButtonOverride(enabled)
+        refreshApplicationMenu()
+      },
+      downloadsPreviewVisible: isDevNativeDownloadsPreviewVisible(),
+      setDownloadsPreviewVisible: (enabled) => {
+        if (enabled) {
+          showDevNativeDownloadsPreview()
+        } else {
+          closeDevNativeDownloadsPreview()
+        }
         refreshApplicationMenu()
       },
     },
