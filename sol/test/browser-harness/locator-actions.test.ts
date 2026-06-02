@@ -3,16 +3,22 @@ import assert from 'node:assert/strict'
 import { JSDOM, VirtualConsole } from 'jsdom'
 
 import { browserPageHelperFactory } from '../../src/main/features/browser-harness/page-session/helper-source.ts'
+import { obstructionHint } from '../../src/main/features/browser-harness/user-runtime/locators/builder.ts'
 
 const quietConsole = new VirtualConsole()
 quietConsole.on('jsdomError', () => {})
 
+type DismissInfo = { cssPath: string; elementHtml: string } | null
+type HitTarget = { cssPath: string; elementHtml: string; role: string; name: string; dismiss: DismissInfo }
 type Helper = {
   performLocatorAction: (
     descriptor: { kind: string; value: string },
     action: string,
     payload?: Record<string, unknown>,
   ) => Promise<unknown>
+  _obstructionInternals: {
+    describeHitTarget: (target: Element) => HitTarget
+  }
 }
 
 // Run an action against a jsdom document. patchBox installs a non-zero bounding
@@ -86,4 +92,48 @@ test('check is a no-op when the box is already checked', async () => {
     assert.equal(res.ok, true)
     assert.equal((doc.getElementById('cb') as HTMLInputElement).checked, true)
   }, { patchBox: true })
+})
+
+// Obstruction hint: when an overlay intercepts a click, the engine describes
+// the intercepting element and finds a dismiss control within the overlay
+// surface, and the user-runtime folds that into an actionable error hint.
+test('describeHitTarget surfaces the overlay dismiss control', async () => {
+  await withHelper(
+    '<div id="modal" role="dialog"><button id="x" aria-label="Close">×</button><div id="cover">overlay</div></div>',
+    async (helper, doc) => {
+      const hit = helper._obstructionInternals.describeHitTarget(doc.getElementById('cover')!)
+      assert.equal(hit.cssPath, '#cover')
+      assert.ok(hit.dismiss, 'expected a dismiss control to be found')
+      assert.equal(hit.dismiss?.cssPath, '#x')
+    },
+    { patchBox: true },
+  )
+})
+
+test('describeHitTarget returns no dismiss when the overlay has no close control', async () => {
+  await withHelper(
+    '<div id="modal" role="dialog"><div id="cover">overlay with no close button</div></div>',
+    async (helper, doc) => {
+      const hit = helper._obstructionInternals.describeHitTarget(doc.getElementById('cover')!)
+      assert.equal(hit.dismiss, null)
+    },
+    { patchBox: true },
+  )
+})
+
+test('obstructionHint points at the dismiss locator when one is known', () => {
+  const hint = obstructionHint({ cssPath: '#cover', role: 'generic', dismiss: { cssPath: '#x', elementHtml: '<button aria-label="Close">' } })
+  assert.match(hint ?? '', /Clear it first: locator\("#x"\)\.click\(\)/)
+  assert.match(hint ?? '', /Do not reissue the same target/)
+})
+
+test('obstructionHint falls back to naming the intercepting overlay', () => {
+  const hint = obstructionHint({ cssPath: '#cover', role: 'dialog', dismiss: null })
+  assert.match(hint ?? '', /intercepting overlay is locator\("#cover"\)/)
+  assert.match(hint ?? '', /Switching click→press on the same blocked target/)
+})
+
+test('obstructionHint is null without hit-target data', () => {
+  assert.equal(obstructionHint(undefined), null)
+  assert.equal(obstructionHint({}), null)
 })

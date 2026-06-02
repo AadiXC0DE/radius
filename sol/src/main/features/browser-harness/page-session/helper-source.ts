@@ -1048,14 +1048,71 @@ const browserPageHelperFactory = () => {
     const index = outer.indexOf('>')
     return index >= 0 ? outer.slice(0, index + 1) : outer.slice(0, 500)
   }
-  const hitTargetErrorFor = (node: Element) => {
+  // Labels/classes that mark a control as "close this overlay" so an obstructed
+  // click can point the caller straight at the dismiss affordance.
+  const OVERLAY_DISMISS_LABEL = /(^|\b)(close|dismiss|no thanks|not now|maybe later|skip|reject|decline|got it|accept|agree|allow all)(\b|$)/i
+  const CLOSE_GLYPH = /^[×✕✖xX]$/
+  // Walk up to the nearest overlay-ish container (dialog role or fixed/sticky
+  // positioning) so the dismiss search is scoped to the covering surface, not
+  // the whole document.
+  const overlayContainerFor = (element: Element): Element => {
+    let current: Element | null = element
+    for (let depth = 0; depth < 8 && current; depth += 1) {
+      const style = computedStyleOf(current)
+      const position = style ? style.position : ''
+      const role = (current.getAttribute('role') || '').toLowerCase()
+      if (role === 'dialog' || role === 'alertdialog' || position === 'fixed' || position === 'sticky') return current
+      current = current.parentElement
+    }
+    return element
+  }
+  const dismissControlWithin = (root: Element): Element | null => {
+    const candidates = Array.from(root.querySelectorAll(
+      'button, [role="button"], a[href], [aria-label], [title], [data-dismiss], [data-testid*="close" i], [class*="close" i]',
+    )).slice(0, 300)
+    for (const candidate of candidates) {
+      if (!isVisible(candidate)) continue
+      const className = typeof candidate.className === 'string' ? candidate.className : ''
+      const label = [
+        candidate.getAttribute('aria-label'),
+        candidate.getAttribute('title'),
+        candidate.getAttribute('data-testid'),
+        className,
+      ].filter(Boolean).join(' ')
+      const text = (candidate.textContent || '').trim()
+      if (OVERLAY_DISMISS_LABEL.test(label) || CLOSE_GLYPH.test(text)) return candidate
+    }
+    return null
+  }
+  // Structured description of the element intercepting a click, plus a best-
+  // effort dismiss control, so callers can clear the overlay in one step
+  // instead of blindly retrying the blocked target.
+  const describeHitTarget = (target: Element) => {
+    const overlay = overlayContainerFor(target)
+    const dismiss = dismissControlWithin(overlay)
+    return {
+      cssPath: cssPathFor(target),
+      elementHtml: elementStartTagFor(target),
+      role: roleFor(target),
+      name: accessibleNameFor(target).slice(0, 120),
+      dismiss: dismiss
+        ? { cssPath: cssPathFor(dismiss), elementHtml: elementStartTagFor(dismiss) }
+        : null,
+    }
+  }
+  const hitTargetInfoFor = (node: Element): { error: string | null; target: Element | null } => {
     const rect = node.getBoundingClientRect()
     const x = rect.x + rect.width / 2
     const y = rect.y + rect.height / 2
     const target = node.ownerDocument.elementFromPoint(x, y)
-    if (!(target instanceof Element)) return 'element does not receive pointer events at the click point; no element is hit'
-    if (target === node || node.contains(target) || target.contains(node)) return null
-    return `element does not receive pointer events at the click point; ${elementStartTagFor(target).slice(0, 160)} intercepts the click`
+    if (!(target instanceof Element)) {
+      return { error: 'element does not receive pointer events at the click point; no element is hit', target: null }
+    }
+    if (target === node || node.contains(target) || target.contains(node)) return { error: null, target: null }
+    return {
+      error: `element does not receive pointer events at the click point; ${elementStartTagFor(target).slice(0, 160)} intercepts the click`,
+      target,
+    }
   }
   const performLocatorPrep = async (
     descriptor: LocatorDescriptor,
@@ -1077,8 +1134,8 @@ const browserPageHelperFactory = () => {
     if (box.width <= 0 || box.height <= 0) return { ok: false, error: 'element does not have a clickable bounding box', ...metadata }
     if (!options.force && options.requireEnabled && isDisabled(node)) return { ok: false, error: 'element is not enabled', ...metadata }
     if (!options.force && options.checkHitTarget) {
-      let hitTargetError = hitTargetErrorFor(node)
-      if (hitTargetError) {
+      let hit = hitTargetInfoFor(node)
+      if (hit.error) {
         // Before declaring obstruction, retry alternate scroll alignments — a
         // sticky header, footer, or banner may clear the click point at a
         // different scroll position. Recompute the box on success so the
@@ -1088,14 +1145,21 @@ const browserPageHelperFactory = () => {
           if (typeof scrollable.scrollIntoView === 'function') {
             scrollable.scrollIntoView({ block, inline: 'center', behavior: 'auto' })
           }
-          hitTargetError = hitTargetErrorFor(node)
-          if (!hitTargetError) {
+          hit = hitTargetInfoFor(node)
+          if (!hit.error) {
             box = boxFor(node)
             break
           }
         }
       }
-      if (hitTargetError) return { ok: false, error: hitTargetError, ...metadata }
+      if (hit.error) {
+        return {
+          ok: false,
+          error: hit.error,
+          hitTarget: hit.target ? describeHitTarget(hit.target) : null,
+          ...metadata,
+        }
+      }
     }
     const focusable = node as Element & { focus?: () => void }
     if (options.focus && typeof focusable.focus === 'function') focusable.focus()
@@ -1781,6 +1845,10 @@ const browserPageHelperFactory = () => {
     // Exposed for the jsdom semantics tests (see playwright-semantics.test.ts);
     // not part of the runtime callHelper surface.
     _semanticsInternals: { isVisible, isDisabled, isReadonly, checkedState, elementState, roleFor, accessibleNameFor, accessibleDescriptionFor, selectedState, pressedState, expandedState, levelFor },
+    // Exposed for the obstruction-hint test (see locator-actions.test.ts); the
+    // hit-test itself needs a layout engine, but the dismiss-control detection
+    // is layout-independent and unit-testable.
+    _obstructionInternals: { describeHitTarget, overlayContainerFor, dismissControlWithin },
   }
 }
 

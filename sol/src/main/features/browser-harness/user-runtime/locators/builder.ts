@@ -41,6 +41,28 @@ async function runLocatorAction(
   return getBrowserPageSession(wc).performLocatorAction(descriptor, action, payload)
 }
 
+/**
+ * When a click is rejected because an overlay intercepts the point, the engine
+ * attaches a `hitTarget` describing the covering element and, when found, a
+ * close control. Fold that into the thrown error so the model dismisses the
+ * overlay in one step instead of retrying the blocked target with a different
+ * action (the most common obstruction anti-pattern observed in evals).
+ */
+function obstructionHint(value: unknown): string | null {
+  if (!value || typeof value !== 'object') return null
+  const hitTarget = value as { cssPath?: unknown; role?: unknown; dismiss?: { cssPath?: unknown; elementHtml?: unknown } | null }
+  const dismiss = hitTarget.dismiss
+  if (dismiss && typeof dismiss.cssPath === 'string') {
+    const where = typeof dismiss.elementHtml === 'string' ? ` (close control: ${dismiss.elementHtml})` : ''
+    return `An overlay is covering the target. Clear it first: locator(${JSON.stringify(dismiss.cssPath)}).click()${where}, then retry the original action. Do not reissue the same target with a different action.`
+  }
+  if (typeof hitTarget.cssPath === 'string') {
+    const role = typeof hitTarget.role === 'string' && hitTarget.role ? ` [role=${hitTarget.role}]` : ''
+    return `The intercepting overlay is locator(${JSON.stringify(hitTarget.cssPath)})${role}; dismiss or close it before retrying. Switching click→press on the same blocked target will not help.`
+  }
+  return null
+}
+
 type BrowserRunLocatorTraceOptions = {
   source: string
   recordAction?: BrowserRunActionTraceRecorder
@@ -192,7 +214,9 @@ export function createBrowserRunLocator(
       })
     }
     if (!ok) {
-      const detail = typeof record.error === 'string' ? record.error : 'could not resolve a matching element.'
+      let detail = typeof record.error === 'string' ? record.error : 'could not resolve a matching element.'
+      const hint = obstructionHint(record.hitTarget)
+      if (hint) detail += ` ${hint}`
       throw new Error(`locator.${action} ${detail}`)
     }
     return result
@@ -335,4 +359,4 @@ export function createBrowserRunFrameLocator(
   }
 }
 
-export { runLocatorAction }
+export { runLocatorAction, obstructionHint }
