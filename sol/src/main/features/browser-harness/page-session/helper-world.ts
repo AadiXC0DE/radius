@@ -58,6 +58,13 @@ function serializeEvaluationArgs(args: unknown[], context: string): string {
 export class HelperWorld {
   private helperRegistered = false
   private mainWorldContextId: number | null = null
+  // Per-OOPIF isolated-world context ids, keyed by `${sessionId}:${frameId}`.
+  // A cross-origin iframe's DOM lives in a separate CDP session, so the locator
+  // engine needs its own isolated world there to resolve and prep elements.
+  private readonly frameContexts = new Map<string, number>()
+  // Tracks which subordinate sessions already had the helper bootstrap script
+  // registered, so repeated `ensureFrameContext` calls don't re-register it.
+  private readonly sessionsWithHelper = new Set<string>()
   private readonly transport: CdpTransport
 
   constructor(transport: CdpTransport) {
@@ -80,6 +87,8 @@ export class HelperWorld {
   onDetach(): void {
     this.helperRegistered = false
     this.mainWorldContextId = null
+    this.frameContexts.clear()
+    this.sessionsWithHelper.clear()
   }
 
   /**
@@ -127,19 +136,94 @@ export class HelperWorld {
    * the cached context id.
    */
   async evaluate(expression: string, { world }: { world: EvaluateWorld }): Promise<unknown> {
+    const contextId = world === 'isolated' ? await this.ensureMainWorldContext() : undefined
+    return this.evaluateInContext(expression, contextId)
+  }
+
+  /**
+   * Low-level `Runtime.evaluate` against an explicit execution context (and
+   * optionally an OOPIF session). Passing no `contextId` runs in the target's
+   * default (main-world) context. Shared by main-world, main-isolated, and
+   * per-frame OOPIF evaluation.
+   */
+  private async evaluateInContext(
+    expression: string,
+    contextId?: number,
+    sessionId?: string,
+  ): Promise<unknown> {
     const params: Record<string, unknown> = {
       expression,
       returnByValue: true,
       awaitPromise: true,
     }
-    if (world === 'isolated') {
-      params.contextId = await this.ensureMainWorldContext()
-    }
-    const result = parseCdpResult(await this.transport.send('Runtime.evaluate', params)) as RuntimeEvaluationResult
+    if (contextId !== undefined) params.contextId = contextId
+    const result = parseCdpResult(
+      await this.transport.send('Runtime.evaluate', params, sessionId),
+    ) as RuntimeEvaluationResult
     if (result.exceptionDetails) {
       throw new Error(`Runtime.evaluate failed: ${JSON.stringify(result.exceptionDetails)}`)
     }
     return result.result?.value
+  }
+
+  /**
+   * Creates (and caches) a SolBrowserHarness isolated world inside a specific
+   * frame owned by a subordinate CDP `sessionId` — used for cross-origin
+   * (out-of-process) iframes whose DOM the main isolated world cannot reach.
+   * The helper bootstrap is registered on the session and also evaluated
+   * directly into the new world, in case the frame's document already loaded
+   * before the world existed.
+   */
+  async ensureFrameContext(sessionId: string, frameId: string): Promise<number> {
+    const key = `${sessionId}:${frameId}`
+    const cached = this.frameContexts.get(key)
+    if (cached !== undefined) return cached
+    if (!this.sessionsWithHelper.has(sessionId)) {
+      await this.ensureHelperInstalled(sessionId)
+      this.sessionsWithHelper.add(sessionId)
+    }
+    const result = await this.transport.sendJson('Page.createIsolatedWorld', {
+      frameId,
+      worldName: SOL_WORLD_NAME,
+    }, sessionId)
+    const contextId = numberFrom(result.executionContextId)
+    if (contextId === null) {
+      throw new Error('BrowserPageSession could not create an isolated world for an OOPIF frame.')
+    }
+    await this.evaluateInContext(HELPER_INSTALL_SOURCE, contextId, sessionId)
+    this.frameContexts.set(key, contextId)
+    return contextId
+  }
+
+  /**
+   * Like `callHelper`, but routes into a cross-origin iframe's isolated world.
+   * Retries once against a freshly-created world if the cached context went
+   * stale (e.g. the iframe navigated between calls).
+   */
+  async callHelperInFrame(
+    sessionId: string,
+    frameId: string,
+    method: string,
+    args: unknown[],
+  ): Promise<unknown> {
+    const serializedArgs = serializeEvaluationArgs(args, `Helper ${method}`)
+    const expression = `
+      (async () => {
+        const root = globalThis;
+        const helper = root.${SOL_HELPER_KEY} || (root.${SOL_HELPER_KEY} = (${HELPER_FACTORY_SOURCE})());
+        return await helper[${JSON.stringify(method)}](...${serializedArgs});
+      })()
+    `
+    const key = `${sessionId}:${frameId}`
+    try {
+      const contextId = await this.ensureFrameContext(sessionId, frameId)
+      return await this.evaluateInContext(expression, contextId, sessionId)
+    } catch (error) {
+      if (!isStaleContextError(error)) throw error
+      this.frameContexts.delete(key)
+      const contextId = await this.ensureFrameContext(sessionId, frameId)
+      return await this.evaluateInContext(expression, contextId, sessionId)
+    }
   }
 
   /**

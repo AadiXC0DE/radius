@@ -806,11 +806,19 @@ const browserPageHelperFactory = () => {
     let frameOffsetX = 0
     let frameOffsetY = 0
     let currentWindow: Window | null = node.ownerDocument?.defaultView || null
-    while (currentWindow?.frameElement) {
-      const frameRect = currentWindow.frameElement.getBoundingClientRect()
-      frameOffsetX += frameRect.x
-      frameOffsetY += frameRect.y
-      currentWindow = currentWindow.frameElement.ownerDocument?.defaultView || null
+    // Walk same-origin ancestor frames to accumulate their offsets. Accessing
+    // `frameElement` across an origin boundary throws a SecurityError, which is
+    // exactly the cross-origin (OOPIF) case: stop walking and leave the box in
+    // frame-local coordinates — the CDP layer translates those to top-level.
+    try {
+      while (currentWindow?.frameElement) {
+        const frameRect = currentWindow.frameElement.getBoundingClientRect()
+        frameOffsetX += frameRect.x
+        frameOffsetY += frameRect.y
+        currentWindow = currentWindow.frameElement.ownerDocument?.defaultView || null
+      }
+    } catch {
+      // Cross-origin ancestor: keep the frame-local box.
     }
     return {
       x: rect.x + frameOffsetX,
