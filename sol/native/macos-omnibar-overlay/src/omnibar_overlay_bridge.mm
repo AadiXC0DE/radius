@@ -76,6 +76,19 @@ NSString* StringFromPayload(NSDictionary* payload, NSString* key,
   return [raw isKindOfClass:[NSString class]] ? (NSString*)raw : fallback;
 }
 
+BOOL BoolFromPayload(NSDictionary* payload, NSString* key, BOOL fallback) {
+  id raw = payload[key];
+  return [raw respondsToSelector:@selector(boolValue)] ? [raw boolValue]
+                                                       : fallback;
+}
+
+NSInteger IntegerFromPayload(NSDictionary* payload, NSString* key,
+                             NSInteger fallback) {
+  id raw = payload[key];
+  if (![raw respondsToSelector:@selector(integerValue)]) return fallback;
+  return MAX(0, [raw integerValue]);
+}
+
 NSColor* ColorFromCssString(NSString* value, NSColor* fallback) {
   NSString* trimmed = [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
   if (trimmed.length == 0) return fallback;
@@ -698,6 +711,7 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
 }
 
 - (void)setSelected:(BOOL)selected {
+  if (_selected == selected) return;
   _selected = selected;
   [self updateBackground];
 }
@@ -1049,10 +1063,16 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 @property(nonatomic, copy) NSString* activeScopeLabel;
 @property(nonatomic, copy) NSString* activeScopePlaceholder;
 @property(nonatomic, copy) NSString* userTypedRawValue;
+@property(nonatomic, copy) NSString* inlineAutocompletionDisplayValue;
+@property(nonatomic, assign) NSRange inlineAutocompletionRange;
 @property(nonatomic, assign) CGFloat textFieldBaseX;
 @property(nonatomic, assign) CGFloat textFieldRightX;
 @property(nonatomic, assign) BOOL previewingSelectionValue;
+@property(nonatomic, assign) BOOL inlineAutocompletionActive;
 @property(nonatomic, assign) BOOL suppressTextChangeHandling;
+@property(nonatomic, assign) BOOL selectInitialTextOnShow;
+@property(nonatomic, assign) BOOL selectionHighlightVisible;
+@property(nonatomic, assign) NSInteger initialSelectionLocation;
 - (instancetype)initWithPromptId:(NSString*)promptId
                       sourceView:(NSView*)sourceView
                          payload:(NSDictionary*)payload
@@ -1082,6 +1102,21 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 - (BOOL)activateKeywordHintIfAvailable;
 - (BOOL)deleteSelectedSuggestionIfAvailable;
 - (BOOL)acceptInlineAutocompletionIfAvailable;
+- (BOOL)deleteToBeginningOfLineFromInlineAutocompletionIfNeeded;
+- (BOOL)deleteWordBackwardFromInlineAutocompletionIfNeeded;
+- (BOOL)applyInlineAutocompletionIfAvailable;
+- (BOOL)applyInlineAutocompletionDisplay:(NSString*)display
+                            typedDisplay:(NSString*)typedDisplay
+                                  editor:(NSText*)editor;
+- (BOOL)restoreInlineAutocompletionFromPreviousDisplay:(NSString*)previousDisplay
+                                              rawValue:(NSString*)rawValue
+                       preventInlineAutocomplete:(BOOL)preventInlineAutocomplete;
+- (BOOL)preserveInlineAutocompletionThroughPrimerSuggestionsForTypedDisplay:(NSString*)typedDisplay
+                                                                     editor:(NSText*)editor;
+- (BOOL)suggestionsAreInlineAutocompletionPrimersOnly;
+- (void)clearInlineAutocompletionState;
+- (NSUInteger)wordBackwardDeletionLocationForDisplayValue:(NSString*)displayValue;
+- (void)replaceInlineAutocompletionWithDisplayValue:(NSString*)displayValue;
 - (void)updateScopeFromPayload:(id)scopePayload;
 - (void)syncActionButtonsForValue:(NSString*)value;
 - (void)refreshVisibleSuggestionRows;
@@ -1132,8 +1167,14 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.activeScopeLabel = @"";
   self.activeScopePlaceholder = @"";
   self.userTypedRawValue = @"";
+  self.inlineAutocompletionDisplayValue = @"";
+  self.inlineAutocompletionRange = NSMakeRange(NSNotFound, 0);
   self.previewingSelectionValue = NO;
+  self.inlineAutocompletionActive = NO;
   self.suppressTextChangeHandling = NO;
+  self.selectInitialTextOnShow = BoolFromPayload(payload, @"selectInitialText", YES);
+  self.selectionHighlightVisible = NO;
+  self.initialSelectionLocation = IntegerFromPayload(payload, @"initialSelectionStart", 0);
   self.parentWindow = sourceView.window;
   __weak BSOmnibarOverlay* weakSelf = self;
   if (self.parentWindow) {
@@ -1304,6 +1345,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
       NSString* url = [suggestion[@"url"] isKindOfClass:[NSString class]] ? suggestion[@"url"] : @"";
       NSString* fill = [suggestion[@"fillIntoEdit"] isKindOfClass:[NSString class]] ? suggestion[@"fillIntoEdit"] : @"";
       strongSelf.selectedSuggestionIndex = (NSInteger)rowIndex;
+      strongSelf.selectionHighlightVisible = YES;
       [strongSelf syncSelectedRow];
       [strongSelf finishWithAction:@"submit"
                               value:url.length > 0 ? url : fill
@@ -1318,6 +1360,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
       if (rowIndex == NSNotFound || rowIndex >= strongSelf.suggestions.count) return;
       [strongSelf restoreUserTypedValueFromSelectionPreview];
       strongSelf.selectedSuggestionIndex = (NSInteger)rowIndex;
+      strongSelf.selectionHighlightVisible = YES;
       [strongSelf syncSelectedRow];
       [strongSelf dispatchSelectionChanged];
     };
@@ -1441,20 +1484,37 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
       self.shadowCanvas.alphaValue = 1;
     });
   }];
-  [self.panel makeFirstResponder:self.textField];
-  [self.textField selectText:nil];
-
   __weak BSOmnibarOverlay* weakSelf = self;
-  self.outsideClickMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:
-      NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown
-                                                               handler:^NSEvent*(NSEvent* event) {
-    BSOmnibarOverlay* strongSelf = weakSelf;
-    if (!strongSelf) return event;
-    if (event.window != strongSelf.panel) {
-      [strongSelf dismiss];
+  [self.panel makeFirstResponder:self.textField];
+  if (self.selectInitialTextOnShow) {
+    [self.textField selectText:nil];
+  } else {
+    NSText* editor = self.textField.currentEditor;
+    NSString* editorValue = editor.string ?: self.textField.stringValue ?: @"";
+    NSUInteger location =
+        MIN((NSUInteger)self.initialSelectionLocation, editorValue.length);
+    if (editor) {
+      [editor setSelectedRange:NSMakeRange(location, 0)];
+      [editor scrollRangeToVisible:NSMakeRange(location, 0)];
     }
-    return event;
-  }];
+  }
+
+  dispatch_async(dispatch_get_main_queue(), ^{
+    BSOmnibarOverlay* strongSelf = weakSelf;
+    if (!strongSelf || strongSelf.finished || strongSelf.outsideClickMonitor) {
+      return;
+    }
+    strongSelf.outsideClickMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:
+        NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown
+                                                                 handler:^NSEvent*(NSEvent* event) {
+      BSOmnibarOverlay* monitorSelf = weakSelf;
+      if (!monitorSelf) return event;
+      if (event.window != monitorSelf.panel) {
+        [monitorSelf dismiss];
+      }
+      return event;
+    }];
+  });
 
   self.keyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyUp
                                                           handler:^NSEvent*(NSEvent* event) {
@@ -1484,6 +1544,44 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   return self.textField.stringValue ?: @"";
 }
 
+- (void)clearInlineAutocompletionState {
+  self.inlineAutocompletionActive = NO;
+  self.inlineAutocompletionDisplayValue = @"";
+  self.inlineAutocompletionRange = NSMakeRange(NSNotFound, 0);
+}
+
+- (BOOL)selectedRangeMatchesInlineAutocompletion:(NSRange)selectedRange
+                                           value:(NSString*)value {
+  if (!self.inlineAutocompletionActive) return NO;
+  if (self.inlineAutocompletionRange.location == NSNotFound ||
+      self.inlineAutocompletionRange.length == 0 ||
+      NSMaxRange(self.inlineAutocompletionRange) > value.length) {
+    return NO;
+  }
+  return NSEqualRanges(selectedRange, self.inlineAutocompletionRange) &&
+      [value isEqualToString:self.inlineAutocompletionDisplayValue ?: @""];
+}
+
+- (NSString*)editorDisplayValueExcludingInlineAutocompletion {
+  NSString* value = [self editorDisplayValue];
+  if (!self.inlineAutocompletionActive) return value;
+  if (![value isEqualToString:self.inlineAutocompletionDisplayValue ?: @""]) {
+    return value;
+  }
+  if (self.inlineAutocompletionRange.location == NSNotFound ||
+      self.inlineAutocompletionRange.length == 0 ||
+      NSMaxRange(self.inlineAutocompletionRange) != value.length) {
+    return value;
+  }
+  NSText* editor = self.textField.currentEditor;
+  if (editor &&
+      ![self selectedRangeMatchesInlineAutocompletion:editor.selectedRange
+                                                value:value]) {
+    return value;
+  }
+  return [value substringToIndex:self.inlineAutocompletionRange.location];
+}
+
 - (NSString*)displayValueForRawValue:(NSString*)rawValue {
   NSString* raw = rawValue ?: @"";
   if (![self hasActiveScope]) return raw;
@@ -1507,7 +1605,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 }
 
 - (NSString*)currentRawValue {
-  return [self rawValueForDisplayValue:[self editorDisplayValue]];
+  return [self rawValueForDisplayValue:[self editorDisplayValueExcludingInlineAutocompletion]];
 }
 
 - (NSString*)currentTrimmedRawValue {
@@ -1516,7 +1614,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 }
 
 - (NSString*)currentTrimmedDisplayValue {
-  return [[self editorDisplayValue]
+  return [[self editorDisplayValueExcludingInlineAutocompletion]
       stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 }
 
@@ -1531,6 +1629,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 - (void)setDisplayValueForRawValue:(NSString*)rawValue selectEnd:(BOOL)selectEnd {
   NSString* display = [self displayValueForRawValue:rawValue];
   self.suppressTextChangeHandling = YES;
+  [self clearInlineAutocompletionState];
   self.textField.stringValue = display;
   NSText* editor = self.textField.currentEditor;
   if (editor) {
@@ -1540,6 +1639,204 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
     }
   }
   self.suppressTextChangeHandling = NO;
+}
+
+- (void)clearInlineAutocompletionFromEditorIfNeeded {
+  if (!self.inlineAutocompletionActive) return;
+  NSString* display = [self editorDisplayValueExcludingInlineAutocompletion];
+  self.suppressTextChangeHandling = YES;
+  self.textField.stringValue = display;
+  NSText* editor = self.textField.currentEditor;
+  if (editor) {
+    [editor setString:display];
+    [editor setSelectedRange:NSMakeRange(display.length, 0)];
+  }
+  [self clearInlineAutocompletionState];
+  self.suppressTextChangeHandling = NO;
+}
+
+- (BOOL)suggestionAllowsDefaultSelection:(NSDictionary*)suggestion {
+  id rawAllowed = suggestion[@"allowedToBeDefaultMatch"];
+  return ![rawAllowed respondsToSelector:@selector(boolValue)] ||
+      [rawAllowed boolValue];
+}
+
+- (BOOL)isKeywordScopePlaceholderSuggestion:(NSDictionary*)suggestion {
+  NSString* type = [suggestion[@"type"] isKindOfClass:[NSString class]]
+      ? suggestion[@"type"]
+      : @"";
+  return [type isEqualToString:@"keyword-scope-placeholder"];
+}
+
+- (NSInteger)defaultSelectedSuggestionIndexForSuggestions:(NSArray<NSDictionary*>*)suggestions {
+  for (NSUInteger index = 0; index < suggestions.count; ++index) {
+    NSDictionary* suggestion = suggestions[index];
+    if ([self isKeywordScopePlaceholderSuggestion:suggestion]) {
+      return static_cast<NSInteger>(index);
+    }
+    if ([self suggestionAllowsDefaultSelection:suggestion]) {
+      return static_cast<NSInteger>(index);
+    }
+  }
+  return -1;
+}
+
+- (NSInteger)inlineAutocompletionSuggestionIndex {
+  if ([self hasActiveScope]) return -1;
+  for (NSUInteger index = 0; index < self.suggestions.count; ++index) {
+    NSDictionary* suggestion = self.suggestions[index];
+    if (![self suggestionAllowsDefaultSelection:suggestion]) continue;
+    NSString* inlineAutocompletion =
+        [suggestion[@"inlineAutocompletion"] isKindOfClass:[NSString class]]
+            ? suggestion[@"inlineAutocompletion"]
+            : @"";
+    if (inlineAutocompletion.length > 0) {
+      return static_cast<NSInteger>(index);
+    }
+  }
+  return -1;
+}
+
+- (BOOL)applyInlineAutocompletionDisplay:(NSString*)display
+                            typedDisplay:(NSString*)typedDisplay
+                                  editor:(NSText*)editor {
+  if (!editor || display.length <= typedDisplay.length) return NO;
+  NSRange inlineRange = NSMakeRange(typedDisplay.length,
+                                    display.length - typedDisplay.length);
+  NSString* editorValue = editor.string ?: @"";
+  if ([editorValue isEqualToString:display] &&
+      NSEqualRanges(editor.selectedRange, inlineRange)) {
+    self.inlineAutocompletionActive = YES;
+    self.inlineAutocompletionDisplayValue = display;
+    self.inlineAutocompletionRange = inlineRange;
+    return YES;
+  }
+
+  self.suppressTextChangeHandling = YES;
+  self.textField.stringValue = display;
+  [editor setString:display];
+  [editor setSelectedRange:inlineRange];
+  self.inlineAutocompletionActive = YES;
+  self.inlineAutocompletionDisplayValue = display;
+  self.inlineAutocompletionRange = inlineRange;
+  self.suppressTextChangeHandling = NO;
+  return YES;
+}
+
+- (BOOL)restoreInlineAutocompletionFromPreviousDisplay:(NSString*)previousDisplay
+                                              rawValue:(NSString*)rawValue
+                       preventInlineAutocomplete:(BOOL)preventInlineAutocomplete {
+  if (preventInlineAutocomplete || [self hasActiveScope]) return NO;
+  NSText* editor = self.textField.currentEditor;
+  if (!editor) return NO;
+  NSString* typedDisplay = [self displayValueForRawValue:rawValue];
+  if (typedDisplay.length == 0 ||
+      typedDisplay.length >= previousDisplay.length ||
+      ![previousDisplay hasPrefix:typedDisplay]) {
+    return NO;
+  }
+  NSRange selectedRange = editor.selectedRange;
+  if (selectedRange.length > 0 ||
+      selectedRange.location != typedDisplay.length) {
+    return NO;
+  }
+  return [self applyInlineAutocompletionDisplay:previousDisplay
+                                   typedDisplay:typedDisplay
+                                         editor:editor];
+}
+
+- (BOOL)suggestionsAreInlineAutocompletionPrimersOnly {
+  if (self.suggestions.count == 0) return NO;
+  for (NSDictionary* suggestion in self.suggestions) {
+    if ([self isKeywordScopePlaceholderSuggestion:suggestion]) {
+      continue;
+    }
+    NSString* identifier = [suggestion[@"id"] isKindOfClass:[NSString class]]
+        ? suggestion[@"id"]
+        : @"";
+    if ([identifier isEqualToString:@"native-typed-search-fallback"] ||
+        [identifier containsString:@":typed-search"]) {
+      continue;
+    }
+    return NO;
+  }
+  return YES;
+}
+
+- (BOOL)preserveInlineAutocompletionThroughPrimerSuggestionsForTypedDisplay:(NSString*)typedDisplay
+                                                                     editor:(NSText*)editor {
+  if (!self.inlineAutocompletionActive || !editor) return NO;
+  if (![self suggestionsAreInlineAutocompletionPrimersOnly]) return NO;
+  NSString* display = self.inlineAutocompletionDisplayValue ?: @"";
+  if (typedDisplay.length == 0 ||
+      typedDisplay.length >= display.length ||
+      ![display hasPrefix:typedDisplay]) {
+    return NO;
+  }
+  NSRange inlineRange = NSMakeRange(typedDisplay.length,
+                                    display.length - typedDisplay.length);
+  NSString* editorValue = editor.string ?: @"";
+  if (![editorValue isEqualToString:display] ||
+      !NSEqualRanges(editor.selectedRange, inlineRange)) {
+    return NO;
+  }
+  self.inlineAutocompletionRange = inlineRange;
+  return YES;
+}
+
+- (BOOL)applyInlineAutocompletionIfAvailable {
+  if (self.previewingSelectionValue || [self hasActiveScope]) {
+    [self clearInlineAutocompletionFromEditorIfNeeded];
+    return NO;
+  }
+  NSText* editor = self.textField.currentEditor;
+  if (!editor) {
+    [self clearInlineAutocompletionState];
+    return NO;
+  }
+
+  NSString* editorValue = editor.string ?: @"";
+  const BOOL selectionIsInline =
+      [self selectedRangeMatchesInlineAutocompletion:editor.selectedRange
+                                               value:editorValue];
+  if (editor.selectedRange.length > 0 && !selectionIsInline) {
+    return NO;
+  }
+  if (editor.selectedRange.length == 0 &&
+      editor.selectedRange.location != editorValue.length) {
+    return NO;
+  }
+
+  NSString* typedDisplay = [self editorDisplayValueExcludingInlineAutocompletion];
+  if (typedDisplay.length == 0) {
+    [self clearInlineAutocompletionFromEditorIfNeeded];
+    return NO;
+  }
+
+  NSInteger suggestionIndex = [self inlineAutocompletionSuggestionIndex];
+  if (suggestionIndex < 0) {
+    if ([self preserveInlineAutocompletionThroughPrimerSuggestionsForTypedDisplay:typedDisplay
+                                                                           editor:editor]) {
+      return YES;
+    }
+    [self clearInlineAutocompletionFromEditorIfNeeded];
+    return NO;
+  }
+  NSDictionary* suggestion = self.suggestions[(NSUInteger)suggestionIndex];
+  NSString* inlineAutocompletion =
+      [suggestion[@"inlineAutocompletion"] isKindOfClass:[NSString class]]
+          ? suggestion[@"inlineAutocompletion"]
+          : @"";
+  if (inlineAutocompletion.length == 0) {
+    [self clearInlineAutocompletionFromEditorIfNeeded];
+    return NO;
+  }
+
+  NSString* display =
+      [typedDisplay stringByAppendingString:inlineAutocompletion];
+  return [self applyInlineAutocompletionDisplay:display
+                                   typedDisplay:typedDisplay
+                                         editor:editor];
 }
 
 - (NSString*)previewRawValueForSuggestion:(NSDictionary*)suggestion {
@@ -1716,6 +2013,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.activeScopeLabel = @"";
   self.activeScopePlaceholder = @"";
   [self layoutInputAffordance];
+  [self clearInlineAutocompletionState];
   self.textField.stringValue = displayValue;
   NSText* editor = self.textField.currentEditor;
   if (editor) {
@@ -1726,6 +2024,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.previewingSelectionValue = NO;
   self.userTypedRawValue = displayValue;
   self.selectedSuggestionIndex = -1;
+  self.selectionHighlightVisible = NO;
   [self updateSuggestions:@[]];
   [self syncActionButtonsForValue:displayValue];
   [self dispatchInputChanged:displayValue
@@ -1797,6 +2096,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 - (void)syncSelectedRow {
   for (NSUInteger index = 0; index < self.resultRows.count; ++index) {
     self.resultRows[index].selected =
+        self.selectionHighlightVisible &&
         self.selectedSuggestionIndex == (NSInteger)index &&
         index < self.suggestions.count;
   }
@@ -1808,10 +2108,15 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
     self.userTypedRawValue = [self currentRawValue];
   }
   NSInteger count = (NSInteger)self.suggestions.count;
-  NSInteger next = self.selectedSuggestionIndex + delta;
+  NSInteger next = self.selectionHighlightVisible
+      ? self.selectedSuggestionIndex + delta
+      : (self.selectedSuggestionIndex >= 0
+             ? self.selectedSuggestionIndex
+             : (delta > 0 ? 0 : count - 1));
   if (next < 0) next = count - 1;
   if (next >= count) next = 0;
   self.selectedSuggestionIndex = next;
+  self.selectionHighlightVisible = YES;
   self.previewingSelectionValue = YES;
   [self applySelectionPreviewIfNeeded];
   [self syncSelectedRow];
@@ -1858,8 +2163,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
       BSOmnibarOverlay* strongSelf = weakSelf;
       if (!strongSelf || strongSelf.suggestionShrinkDebounceTimer != timer) return;
       strongSelf.suggestionShrinkDebounceTimer = nil;
-      NSString* latestValue = [strongSelf.textField.stringValue
-          stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+      NSString* latestValue = [strongSelf currentTrimmedRawValue];
       if (![latestValue isEqualToString:scheduledValue]) return;
       [strongSelf applyNormalizedSuggestions:normalized];
     }];
@@ -1873,15 +2177,17 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 - (void)applyNormalizedSuggestions:(NSArray<NSDictionary*>*)normalized {
   self.suggestions = normalized;
   [self scheduleResizeForSuggestionCount:normalized.count];
+  if (normalized.count == 0) {
+    self.selectionHighlightVisible = NO;
+  }
   if (self.selectedSuggestionIndex >= (NSInteger)normalized.count) {
     self.selectedSuggestionIndex = normalized.count > 0 ? 0 : -1;
   }
-  if (self.selectedSuggestionIndex < 0 &&
-      normalized.count > 0 &&
-      [normalized.firstObject[@"type"] isKindOfClass:[NSString class]] &&
-      [normalized.firstObject[@"type"] isEqualToString:@"keyword-scope-placeholder"]) {
-    self.selectedSuggestionIndex = 0;
+  if (self.selectedSuggestionIndex < 0 && normalized.count > 0) {
+    self.selectedSuggestionIndex =
+        [self defaultSelectedSuggestionIndexForSuggestions:normalized];
   }
+  self.selectionHighlightVisible = self.selectedSuggestionIndex >= 0;
   for (NSUInteger index = 0; index < self.resultRows.count; ++index) {
     BSOmnibarResultRow* row = self.resultRows[index];
     if (index < normalized.count) {
@@ -1893,6 +2199,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
     }
   }
   [self applySelectionPreviewIfNeeded];
+  [self applyInlineAutocompletionIfAvailable];
   [self syncSelectedRow];
 }
 
@@ -2051,6 +2358,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.previewingSelectionValue = NO;
   self.hasUserEditedInput = YES;
   self.selectedSuggestionIndex = -1;
+  self.selectionHighlightVisible = NO;
   [self.suggestionShrinkDebounceTimer invalidate];
   self.suggestionShrinkDebounceTimer = nil;
   [self syncSelectedRow];
@@ -2098,9 +2406,14 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   if (selectedRange.length == 0) return NO;
   NSString* value = editor.string ?: @"";
   if (NSMaxRange(selectedRange) > value.length) return NO;
+  if (![self selectedRangeMatchesInlineAutocompletion:selectedRange
+                                                value:value]) {
+    return NO;
+  }
   [editor setSelectedRange:NSMakeRange(value.length, 0)];
   self.textField.stringValue = value;
   NSString* rawValue = [self rawValueForDisplayValue:value];
+  [self clearInlineAutocompletionState];
   self.previewingSelectionValue = NO;
   self.userTypedRawValue = rawValue;
   [self syncActionButtonsForValue:rawValue];
@@ -2110,6 +2423,96 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
           selectedSuggestion:nil
                        index:-1];
   return YES;
+}
+
+- (BOOL)deleteToBeginningOfLineFromInlineAutocompletionIfNeeded {
+  if (!self.inlineAutocompletionActive) return NO;
+  NSText* editor = self.textField.currentEditor;
+  if (!editor) return NO;
+  NSString* editorValue = editor.string ?: @"";
+  if (![self selectedRangeMatchesInlineAutocompletion:editor.selectedRange
+                                                value:editorValue]) {
+    return NO;
+  }
+
+  [self replaceInlineAutocompletionWithDisplayValue:@""];
+  return YES;
+}
+
+- (NSUInteger)wordBackwardDeletionLocationForDisplayValue:(NSString*)displayValue {
+  NSUInteger location = displayValue.length;
+  if (location == 0) return 0;
+
+  NSCharacterSet* whitespace = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+  NSMutableCharacterSet* wordCharacters =
+      [NSMutableCharacterSet alphanumericCharacterSet];
+  [wordCharacters addCharactersInString:@"_"];
+  while (location > 0 &&
+         [whitespace characterIsMember:[displayValue characterAtIndex:location - 1]]) {
+    location--;
+  }
+  if (location == 0) return 0;
+
+  BOOL deletingWord =
+      [wordCharacters characterIsMember:[displayValue characterAtIndex:location - 1]];
+  while (location > 0) {
+    unichar character = [displayValue characterAtIndex:location - 1];
+    if (deletingWord) {
+      if (![wordCharacters characterIsMember:character]) break;
+    } else if ([wordCharacters characterIsMember:character] ||
+               [whitespace characterIsMember:character]) {
+      break;
+    }
+    location--;
+  }
+  return location;
+}
+
+- (BOOL)deleteWordBackwardFromInlineAutocompletionIfNeeded {
+  if (!self.inlineAutocompletionActive) return NO;
+  NSText* editor = self.textField.currentEditor;
+  if (!editor) return NO;
+  NSString* editorValue = editor.string ?: @"";
+  if (![self selectedRangeMatchesInlineAutocompletion:editor.selectedRange
+                                                value:editorValue]) {
+    return NO;
+  }
+
+  NSString* typedDisplay = [self editorDisplayValueExcludingInlineAutocompletion];
+  NSUInteger location = [self wordBackwardDeletionLocationForDisplayValue:typedDisplay];
+  NSString* nextDisplay = [typedDisplay substringToIndex:location];
+  [self replaceInlineAutocompletionWithDisplayValue:nextDisplay];
+  return YES;
+}
+
+- (void)replaceInlineAutocompletionWithDisplayValue:(NSString*)displayValue {
+  NSString* display = displayValue ?: @"";
+  self.suppressTextChangeHandling = YES;
+  self.textField.stringValue = display;
+  NSText* editor = self.textField.currentEditor;
+  if (editor) {
+    [editor setString:display];
+    [editor setSelectedRange:NSMakeRange(display.length, 0)];
+  }
+  [self clearInlineAutocompletionState];
+  self.suppressTextChangeHandling = NO;
+
+  NSString* rawValue = [self rawValueForDisplayValue:display];
+  self.previewingSelectionValue = NO;
+  self.userTypedRawValue = rawValue;
+  self.hasUserEditedInput = YES;
+  self.selectedSuggestionIndex = -1;
+  self.selectionHighlightVisible = NO;
+  [self.suggestionShrinkDebounceTimer invalidate];
+  self.suggestionShrinkDebounceTimer = nil;
+  [self syncSelectedRow];
+  [self syncActionButtonsForValue:rawValue];
+  [self updateSuggestions:@[]];
+  [self dispatchInputChanged:rawValue
+        keywordHintActivated:NO
+   preventInlineAutocomplete:YES
+          selectedSuggestion:nil
+                       index:-1];
 }
 
 - (void)syncActionButtonsForValue:(NSString*)value {
@@ -2130,17 +2533,27 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 
 - (void)controlTextDidChange:(NSNotification*)notification {
   if (self.suppressTextChangeHandling) return;
+  BOOL hadInlineAutocompletion = self.inlineAutocompletionActive;
+  NSString* previousInlineDisplay = self.inlineAutocompletionDisplayValue ?: @"";
   NSString* value = [self currentRawValue];
   BOOL preventInlineAutocomplete = self.preventInlineAutocompleteForNextTextChange;
   self.preventInlineAutocompleteForNextTextChange = NO;
+  [self clearInlineAutocompletionState];
   self.previewingSelectionValue = NO;
   self.userTypedRawValue = value;
   self.hasUserEditedInput = YES;
-  self.selectedSuggestionIndex = -1;
+  self.selectedSuggestionIndex =
+      [self defaultSelectedSuggestionIndexForSuggestions:self.suggestions];
+  self.selectionHighlightVisible = self.selectedSuggestionIndex >= 0;
   [self.suggestionShrinkDebounceTimer invalidate];
   self.suggestionShrinkDebounceTimer = nil;
   [self syncSelectedRow];
   [self refreshVisibleSuggestionRows];
+  if (hadInlineAutocompletion) {
+    [self restoreInlineAutocompletionFromPreviousDisplay:previousInlineDisplay
+                                                rawValue:value
+                             preventInlineAutocomplete:preventInlineAutocomplete];
+  }
   [self syncActionButtonsForValue:value];
   [self dispatchInputChanged:value
         keywordHintActivated:NO
@@ -2174,14 +2587,42 @@ doCommandBySelector:(SEL)commandSelector {
   if (commandSelector == @selector(deleteBackward:) ||
       commandSelector == @selector(deleteForward:)) {
     NSEvent* event = NSApp.currentEvent;
+    NSEventModifierFlags modifiers = event.modifierFlags &
+        NSEventModifierFlagDeviceIndependentFlagsMask;
     if ((event.modifierFlags & NSEventModifierFlagShift) &&
         [self deleteSelectedSuggestionIfAvailable]) {
+      return YES;
+    }
+    if (commandSelector == @selector(deleteBackward:) &&
+        (modifiers & NSEventModifierFlagCommand) &&
+        [self deleteToBeginningOfLineFromInlineAutocompletionIfNeeded]) {
+      return YES;
+    }
+    if (commandSelector == @selector(deleteBackward:) &&
+        !(modifiers & NSEventModifierFlagCommand) &&
+        (modifiers & NSEventModifierFlagOption) &&
+        [self deleteWordBackwardFromInlineAutocompletionIfNeeded]) {
       return YES;
     }
     if (commandSelector == @selector(deleteBackward:) &&
         [self hasActiveScope] &&
         [self currentTrimmedDisplayValue].length == 0) {
       [self clearScopeAndDispatchPreservingDisplayValue:NO];
+      return YES;
+    }
+    self.preventInlineAutocompleteForNextTextChange = YES;
+    return NO;
+  }
+  if (commandSelector == @selector(deleteToBeginningOfLine:) ||
+      commandSelector == @selector(deleteToBeginningOfParagraph:)) {
+    if ([self deleteToBeginningOfLineFromInlineAutocompletionIfNeeded]) {
+      return YES;
+    }
+    self.preventInlineAutocompleteForNextTextChange = YES;
+    return NO;
+  }
+  if (commandSelector == @selector(deleteWordBackward:)) {
+    if ([self deleteWordBackwardFromInlineAutocompletionIfNeeded]) {
       return YES;
     }
     self.preventInlineAutocompleteForNextTextChange = YES;
