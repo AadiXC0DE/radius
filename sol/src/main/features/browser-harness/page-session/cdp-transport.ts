@@ -56,6 +56,10 @@ export class CdpTransport {
   // bookkeeping cost in `initializeAttachedTarget` and a future iframe-aware
   // observer can read it without extra plumbing.
   private readonly oopifSessions = new Map<string, string>()
+  // Maps an OOPIF content frameId to the CDP sessionId that owns it, so the
+  // locator engine can route resolution + coordinate translation into the
+  // out-of-process iframe. Populated from each attached session's frame tree.
+  private readonly frameSessions = new Map<string, string>()
   private readonly lifecycleEvents = new Set<LifecycleState>()
   private readonly lifecycleWaiters = new Set<LifecycleWaiter>()
   private readonly debugger: ElectronDebuggerLike
@@ -140,6 +144,16 @@ export class CdpTransport {
     this.mainFrameId = null
   }
 
+  /** CDP sessionId that owns the given OOPIF content frame, if attached. */
+  getSessionForFrame(frameId: string): string | undefined {
+    return this.frameSessions.get(frameId)
+  }
+
+  /** All currently-attached OOPIF content frame ids. */
+  attachedFrameIds(): string[] {
+    return Array.from(this.frameSessions.keys())
+  }
+
   hasLifecycleState(state: LifecycleState): boolean {
     return this.lifecycleEvents.has(state) || (state === 'domcontentloaded' && this.lifecycleEvents.has('load'))
   }
@@ -193,6 +207,7 @@ export class CdpTransport {
     this.domainsEnabled = false
     this.mainFrameId = null
     this.oopifSessions.clear()
+    this.frameSessions.clear()
     this.lifecycleEvents.clear()
     this.resolveLifecycleWaiters()
   }
@@ -219,6 +234,9 @@ export class CdpTransport {
       const detachedSessionId = typeof params.sessionId === 'string' ? params.sessionId : null
       for (const [targetId, mappedSessionId] of this.oopifSessions) {
         if (mappedSessionId === detachedSessionId) this.oopifSessions.delete(targetId)
+      }
+      for (const [frameId, mappedSessionId] of this.frameSessions) {
+        if (mappedSessionId === detachedSessionId) this.frameSessions.delete(frameId)
       }
       return
     }
@@ -309,8 +327,26 @@ export class CdpTransport {
       await this.sendBestEffort(method, {}, sessionId)
     }
     await this.sendBestEffort('Page.setLifecycleEventsEnabled', { enabled: true }, sessionId)
+    await this.recordSessionFrames(sessionId)
     if (this.hooks.onAttachedTarget) {
       await this.hooks.onAttachedTarget(sessionId).catch(() => undefined)
     }
+  }
+
+  /**
+   * Records the frameId(s) owned by a subordinate session so
+   * `getSessionForFrame` can route into an OOPIF. The session's frame tree root
+   * is the OOPIF content frame; same-process descendants share the session.
+   */
+  private async recordSessionFrames(sessionId: string): Promise<void> {
+    const result = await this.sendBestEffort('Page.getFrameTree', {}, sessionId)
+    const collect = (node: Record<string, unknown>): void => {
+      const frame = valueRecord(node.frame)
+      const frameId = typeof frame.id === 'string' ? frame.id : null
+      if (frameId) this.frameSessions.set(frameId, sessionId)
+      const children = Array.isArray(node.childFrames) ? node.childFrames : []
+      for (const child of children) collect(valueRecord(child))
+    }
+    collect(valueRecord(result.frameTree))
   }
 }
