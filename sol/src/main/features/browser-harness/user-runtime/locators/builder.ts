@@ -50,15 +50,24 @@ async function runLocatorAction(
  */
 function obstructionHint(value: unknown): string | null {
   if (!value || typeof value !== 'object') return null
-  const hitTarget = value as { cssPath?: unknown; role?: unknown; dismiss?: { cssPath?: unknown; elementHtml?: unknown } | null }
-  const dismiss = hitTarget.dismiss
-  if (dismiss && typeof dismiss.cssPath === 'string') {
-    const where = typeof dismiss.elementHtml === 'string' ? ` (close control: ${dismiss.elementHtml})` : ''
-    return `An overlay is covering the target. Clear it first: locator(${JSON.stringify(dismiss.cssPath)}).click()${where}, then retry the original action. Do not reissue the same target with a different action.`
+  const hitTarget = value as {
+    cssPath?: unknown
+    role?: unknown
+    recovery?: { kind?: unknown; cssPath?: unknown; elementHtml?: unknown } | null
   }
+  const recovery = hitTarget.recovery
+  const recoveryPath = recovery && typeof recovery.cssPath === 'string' ? recovery.cssPath : ''
+  const recoveryHtml = recovery && typeof recovery.elementHtml === 'string' ? ` (${recovery.elementHtml})` : ''
+  if (recovery?.kind === 'dismiss' && recoveryPath) {
+    return `An overlay is covering the target. Clear it first: locator(${JSON.stringify(recoveryPath)}).click()${recoveryHtml}, then retry the original action. Do not reissue the same target with a different action.`
+  }
+  if (recovery?.kind === 'clickThrough' && recoveryPath) {
+    return `The click lands on locator(${JSON.stringify(recoveryPath)})${recoveryHtml}, which sits over the target as its visual layer — click that element directly, or retry with { force: true }. Switching click→press on the same target will not help.`
+  }
+  // 'force' (or unknown): an overlay/cover with no actionable handle.
   if (typeof hitTarget.cssPath === 'string') {
     const role = typeof hitTarget.role === 'string' && hitTarget.role ? ` [role=${hitTarget.role}]` : ''
-    return `The intercepting overlay is locator(${JSON.stringify(hitTarget.cssPath)})${role}; dismiss or close it before retrying. Switching click→press on the same blocked target will not help.`
+    return `The click is intercepted by locator(${JSON.stringify(hitTarget.cssPath)})${role}; dismiss/close that overlay, or retry with { force: true } to click through. Switching click→press on the same target will not help.`
   }
   return null
 }

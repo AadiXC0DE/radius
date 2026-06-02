@@ -8,8 +8,8 @@ import { obstructionHint, candidateHint } from '../../src/main/features/browser-
 const quietConsole = new VirtualConsole()
 quietConsole.on('jsdomError', () => {})
 
-type DismissInfo = { cssPath: string; elementHtml: string } | null
-type HitTarget = { cssPath: string; elementHtml: string; role: string; name: string; dismiss: DismissInfo }
+type Recovery = { kind: string; cssPath?: string; elementHtml?: string }
+type HitTarget = { cssPath: string; elementHtml: string; role: string; name: string; recovery: Recovery }
 type Candidate = { role: string; name: string; cssPath: string; elementHtml: string }
 type Helper = {
   performLocatorAction: (
@@ -101,40 +101,58 @@ test('check is a no-op when the box is already checked', async () => {
 // Obstruction hint: when an overlay intercepts a click, the engine describes
 // the intercepting element and finds a dismiss control within the overlay
 // surface, and the user-runtime folds that into an actionable error hint.
-test('describeHitTarget surfaces the overlay dismiss control', async () => {
+test('describeHitTarget surfaces a dismiss control for a real overlay', async () => {
   await withHelper(
     '<div id="modal" role="dialog"><button id="x" aria-label="Close">×</button><div id="cover">overlay</div></div>',
     async (helper, doc) => {
       const hit = helper._obstructionInternals.describeHitTarget(doc.getElementById('cover')!)
       assert.equal(hit.cssPath, '#cover')
-      assert.ok(hit.dismiss, 'expected a dismiss control to be found')
-      assert.equal(hit.dismiss?.cssPath, '#x')
+      assert.equal(hit.recovery.kind, 'dismiss')
+      assert.equal(hit.recovery.cssPath, '#x')
     },
     { patchBox: true },
   )
 })
 
-test('describeHitTarget returns no dismiss when the overlay has no close control', async () => {
+test('describeHitTarget suggests clicking through a cover element (control visual layer)', async () => {
+  await withHelper(
+    '<label id="lab"><input type="radio" id="r"><span id="cover" class="radio-inner">Option</span></label>',
+    async (helper, doc) => {
+      const hit = helper._obstructionInternals.describeHitTarget(doc.getElementById('cover')!)
+      assert.equal(hit.recovery.kind, 'clickThrough')
+      assert.equal(hit.recovery.cssPath, '#lab')
+    },
+    { patchBox: true },
+  )
+})
+
+test('describeHitTarget falls back to force for an overlay with no handle', async () => {
   await withHelper(
     '<div id="modal" role="dialog"><div id="cover">overlay with no close button</div></div>',
     async (helper, doc) => {
       const hit = helper._obstructionInternals.describeHitTarget(doc.getElementById('cover')!)
-      assert.equal(hit.dismiss, null)
+      assert.equal(hit.recovery.kind, 'force')
     },
     { patchBox: true },
   )
 })
 
-test('obstructionHint points at the dismiss locator when one is known', () => {
-  const hint = obstructionHint({ cssPath: '#cover', role: 'generic', dismiss: { cssPath: '#x', elementHtml: '<button aria-label="Close">' } })
+test('obstructionHint points at the dismiss locator for a real overlay', () => {
+  const hint = obstructionHint({ cssPath: '#cover', role: 'generic', recovery: { kind: 'dismiss', cssPath: '#x', elementHtml: '<button aria-label="Close">' } })
   assert.match(hint ?? '', /Clear it first: locator\("#x"\)\.click\(\)/)
   assert.match(hint ?? '', /Do not reissue the same target/)
 })
 
-test('obstructionHint falls back to naming the intercepting overlay', () => {
-  const hint = obstructionHint({ cssPath: '#cover', role: 'dialog', dismiss: null })
-  assert.match(hint ?? '', /intercepting overlay is locator\("#cover"\)/)
-  assert.match(hint ?? '', /Switching click→press on the same blocked target/)
+test('obstructionHint suggests clicking through a cover element', () => {
+  const hint = obstructionHint({ cssPath: '#cover', recovery: { kind: 'clickThrough', cssPath: '#lab', elementHtml: '<label>' } })
+  assert.match(hint ?? '', /click that element directly/)
+  assert.match(hint ?? '', /locator\("#lab"\)/)
+})
+
+test('obstructionHint falls back to force when no handle is known', () => {
+  const hint = obstructionHint({ cssPath: '#cover', role: 'dialog', recovery: { kind: 'force' } })
+  assert.match(hint ?? '', /retry with \{ force: true \}/)
+  assert.match(hint ?? '', /locator\("#cover"\)/)
 })
 
 test('obstructionHint is null without hit-target data', () => {
@@ -171,6 +189,20 @@ test('clickPrep on a no-match attaches candidates end to end', async () => {
       assert.equal(res.error, 'element not found')
       const candidates = (res.candidates as Candidate[]) ?? []
       assert.ok(candidates.some((c) => c.cssPath === '#bag'), 'expected a candidate suggestion on no-match')
+    },
+    { patchBox: true },
+  )
+})
+
+test('suggestCandidates excludes accessibility skip-links', async () => {
+  await withHelper(
+    '<button id="skip">Skip to content</button><button id="bag">Add to bag</button>',
+    async (helper) => {
+      // #skip scores higher (role + name similar to "Skip to cart") but is a
+      // skip-link, so it must be dropped; #bag is the only valid suggestion.
+      const paths = helper._resolveInternals.suggestCandidates({ kind: 'role', value: 'button', name: 'Skip to cart' }).map((c) => c.cssPath)
+      assert.ok(!paths.includes('#skip'), 'skip-link should be excluded')
+      assert.ok(paths.includes('#bag'), 'the real button should still be suggested')
     },
     { patchBox: true },
   )

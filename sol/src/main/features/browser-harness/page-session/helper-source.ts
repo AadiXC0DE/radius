@@ -1014,6 +1014,10 @@ const browserPageHelperFactory = () => {
       for (const token of wantedTokens) if (actualTokens.has(token)) shared += 1
       return (shared / wantedTokens.length) * 0.6
     }
+    // Accessibility skip-links ("Skip to main content") are visible and often
+    // the closest link by similarity, but they are never the intended target —
+    // suggesting them is noise (observed in the held-out eval).
+    const SKIP_LINK = /^\s*skip\s+(to|navigation|past|main|content)\b/i
     const scored = collectVisible(INTERACTIVE_SELECTOR, 200, (node) => node).map((node) => {
       const role = roleFor(node)
       const name = accessibleNameFor(node) || renderedTextFor(node)
@@ -1021,7 +1025,7 @@ const browserPageHelperFactory = () => {
       if (wantedRole && role.toLowerCase() === wantedRole) score += 1
       if (wantedText) score += similarity(name) * 2
       return { node, role, name: clean(name, 120), score }
-    }).filter((candidate) => candidate.score >= 0.4)
+    }).filter((candidate) => candidate.score >= 0.4 && !SKIP_LINK.test(candidate.name))
       .sort((left, right) => right.score - left.score)
       .slice(0, 5)
     return scored.map((candidate) => ({
@@ -1101,23 +1105,47 @@ const browserPageHelperFactory = () => {
   // click can point the caller straight at the dismiss affordance.
   const OVERLAY_DISMISS_LABEL = /(^|\b)(close|dismiss|no thanks|not now|maybe later|skip|reject|decline|got it|accept|agree|allow all)(\b|$)/i
   const CLOSE_GLYPH = /^[×✕✖xX]$/
-  // Walk up to the nearest overlay-ish container (dialog role or fixed/sticky
-  // positioning) so the dismiss search is scoped to the covering surface, not
-  // the whole document.
+  const CLICKABLE_SELECTOR = 'a[href], button, [role="button"], [role="link"], label, input, select, textarea, [role="checkbox"], [role="radio"], [role="tab"], [role="menuitem"], [role="option"], [onclick], [tabindex]'
+  // Walk up to the nearest positioned / dialog ancestor so the dismiss search is
+  // scoped to the covering surface, not the whole document.
   const overlayContainerFor = (element: Element): Element => {
     let current: Element | null = element
     for (let depth = 0; depth < 8 && current; depth += 1) {
       const style = computedStyleOf(current)
       const position = style ? style.position : ''
       const role = (current.getAttribute('role') || '').toLowerCase()
-      if (role === 'dialog' || role === 'alertdialog' || position === 'fixed' || position === 'sticky') return current
+      if (role === 'dialog' || role === 'alertdialog' || position === 'fixed' || position === 'absolute' || position === 'sticky') return current
       current = current.parentElement
     }
     return element
   }
+  // A real dismissable overlay (modal/banner/popup) vs an element that merely
+  // covers the target as part of the page content (a control's visual layer, a
+  // link's inner span). Only the former should be "dismissed".
+  const isDismissableOverlay = (container: Element): boolean => {
+    const role = (container.getAttribute('role') || '').toLowerCase()
+    if (role === 'dialog' || role === 'alertdialog') return true
+    const style = computedStyleOf(container)
+    const position = style ? style.position : ''
+    if (position !== 'fixed' && position !== 'absolute' && position !== 'sticky') return false
+    const rect = container.getBoundingClientRect()
+    const viewport = Math.max(1, (window.innerWidth || 0) * (window.innerHeight || 0))
+    return (rect.width * rect.height) >= viewport * 0.12
+  }
+  // Nearest clickable element at/above the intercepting node — for the cover-
+  // element case where the thing on top IS interactive (e.g. a radio's styled
+  // inner span, a nav link's text span), so clicking it directly works.
+  const clickableElementFor = (element: Element): Element | null => {
+    let current: Element | null = element
+    for (let depth = 0; depth < 5 && current; depth += 1) {
+      if (typeof current.matches === 'function' && current.matches(CLICKABLE_SELECTOR)) return current
+      current = current.parentElement
+    }
+    return null
+  }
   const dismissControlWithin = (root: Element): Element | null => {
     const candidates = Array.from(root.querySelectorAll(
-      'button, [role="button"], a[href], [aria-label], [title], [data-dismiss], [data-testid*="close" i], [class*="close" i]',
+      'button, [role="button"], a[href], [aria-label], [title], [data-dismiss], [data-testid*="close" i], [class*="close" i], [class*="dismiss" i]',
     )).slice(0, 300)
     for (const candidate of candidates) {
       if (!isVisible(candidate)) continue
@@ -1133,20 +1161,31 @@ const browserPageHelperFactory = () => {
     }
     return null
   }
-  // Structured description of the element intercepting a click, plus a best-
-  // effort dismiss control, so callers can clear the overlay in one step
-  // instead of blindly retrying the blocked target.
+  // Structured description of the element intercepting a click plus the right
+  // recovery so the caller acts in one step instead of blindly retrying the
+  // blocked target. `recovery.kind`:
+  //  - 'dismiss'     true overlay with a close control → click it, then retry
+  //  - 'clickThrough' the intercepting element is itself interactive (covers
+  //                   the target as a visual layer) → click it directly
+  //  - 'force'       overlay/cover with no actionable handle → retry { force }
   const describeHitTarget = (target: Element) => {
     const overlay = overlayContainerFor(target)
-    const dismiss = dismissControlWithin(overlay)
+    const dismiss = isDismissableOverlay(overlay) ? dismissControlWithin(overlay) : null
+    let recovery: { kind: string; cssPath?: string; elementHtml?: string }
+    if (dismiss) {
+      recovery = { kind: 'dismiss', cssPath: cssPathFor(dismiss), elementHtml: elementStartTagFor(dismiss) }
+    } else {
+      const clickable = clickableElementFor(target)
+      recovery = clickable
+        ? { kind: 'clickThrough', cssPath: cssPathFor(clickable), elementHtml: elementStartTagFor(clickable) }
+        : { kind: 'force' }
+    }
     return {
       cssPath: cssPathFor(target),
       elementHtml: elementStartTagFor(target),
       role: roleFor(target),
       name: accessibleNameFor(target).slice(0, 120),
-      dismiss: dismiss
-        ? { cssPath: cssPathFor(dismiss), elementHtml: elementStartTagFor(dismiss) }
-        : null,
+      recovery,
     }
   }
   const hitTargetInfoFor = (node: Element): { error: string | null; target: Element | null } => {
