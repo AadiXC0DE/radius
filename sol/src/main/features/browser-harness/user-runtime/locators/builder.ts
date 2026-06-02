@@ -251,8 +251,8 @@ export function createBrowserRunLocator(
         }
       })(), timeoutMs, 'locator.waitFor')
     },
-    click: () => expectNode('click'),
-    dblclick: () => expectNode('dblclick'),
+    click: (options: { force?: boolean } = {}) => expectNode('click', options.force ? { force: true } : {}),
+    dblclick: (options: { force?: boolean } = {}) => expectNode('dblclick', options.force ? { force: true } : {}),
     fill: (value: string) => expectNode('fill', { value }),
     type: (value: string) => expectNode('type', { value }),
     press: (key: string, options: { modifiers?: Array<'alt' | 'control' | 'meta' | 'shift'> } = {}) => {

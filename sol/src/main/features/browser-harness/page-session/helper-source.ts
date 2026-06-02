@@ -1144,6 +1144,9 @@ const browserPageHelperFactory = () => {
       if (!option) {
         return { ok: false, error: 'option not found', controlNodeId: nodeIdFor(control), controlRole }
       }
+      if (option.disabled || (option.parentElement instanceof HTMLOptGroupElement && option.parentElement.disabled)) {
+        return { ok: false, error: 'option is disabled', controlNodeId: nodeIdFor(control), controlRole }
+      }
       option.selected = true
       select.value = option.value
       select.dispatchEvent(new Event('input', { bubbles: true }))
@@ -1322,6 +1325,10 @@ const browserPageHelperFactory = () => {
         if (!first || first.tagName.toLowerCase() !== 'select') return false
         const select = first as HTMLSelectElement
         const value = String(payload.value ?? '')
+        const target = Array.from(select.options).find((option) => option.value === value)
+        if (target && (target.disabled || (target.parentElement instanceof HTMLOptGroupElement && target.parentElement.disabled))) {
+          return { ok: false, error: 'option is disabled' }
+        }
         select.value = value
         select.dispatchEvent(new Event('input', { bubbles: true }))
         select.dispatchEvent(new Event('change', { bubbles: true }))

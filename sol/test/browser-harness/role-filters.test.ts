@@ -10,7 +10,7 @@ quietConsole.on('jsdomError', () => {})
 type Descriptor = { kind: string; value: string } & Record<string, unknown>
 type Helper = { performLocatorAction: (d: Descriptor, action: string, payload?: Record<string, unknown>) => Promise<unknown> }
 
-const GLOBALS = ['window', 'document', 'CSS', 'Element', 'Node', 'HTMLElement', 'HTMLInputElement', 'HTMLLabelElement', 'HTMLDetailsElement', 'HTMLOptionElement', 'HTMLSelectElement', 'Event', 'InputEvent', 'CustomEvent']
+const GLOBALS = ['window', 'document', 'CSS', 'Element', 'Node', 'HTMLElement', 'HTMLInputElement', 'HTMLLabelElement', 'HTMLDetailsElement', 'HTMLOptionElement', 'HTMLOptGroupElement', 'HTMLSelectElement', 'Event', 'InputEvent', 'CustomEvent']
 
 async function withHelper(html: string, run: (helper: Helper) => Promise<void>, { patchBox = false }: { patchBox?: boolean } = {}) {
   const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`, { virtualConsole: quietConsole })
@@ -88,6 +88,18 @@ test('filter({ has }) keeps only ancestors containing a sub-match', async () => 
     assert.equal(await count(h, { kind: 'role', value: 'listitem', has: { kind: 'css', value: 'button' } }), 1)
     assert.equal(await count(h, { kind: 'css', value: 'li', has: { kind: 'role', value: 'link' } }), 1)
   })
+})
+
+test('selectOption rejects a disabled option', async () => {
+  await withHelper(`
+    <select id="s"><option value="a">A</option><option value="b" disabled>B</option></select>
+  `, async (h) => {
+    const ok = await h.performLocatorAction({ kind: 'css', value: '#s' }, 'selectOption', { value: 'a' }) as Record<string, unknown>
+    assert.notEqual(ok.ok, false)
+    const bad = await h.performLocatorAction({ kind: 'css', value: '#s' }, 'selectOption', { value: 'b' }) as Record<string, unknown>
+    assert.equal(bad.ok, false)
+    assert.equal(bad.error, 'option is disabled')
+  }, { patchBox: true })
 })
 
 test('filter({ visible }) excludes hidden matches (box patched)', async () => {
