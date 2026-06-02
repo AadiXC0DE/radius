@@ -69,6 +69,7 @@ type FaviconMaps = {
 const IMPORT_ITEM_DEFS: ImportItemDef[] = [
   { surface: 'bookmarks', id: 'bookmarks', label: 'Bookmarks', symbolName: 'bookmark' },
   { surface: 'history', id: 'history', label: 'History', symbolName: 'book' },
+  { surface: 'downloadHistory', id: 'downloads', label: 'Downloads', symbolName: 'arrow.down.circle' },
   { surface: 'tabs', id: 'tabs', label: 'Tabs', symbolName: 'rectangle.stack' },
   { surface: 'tabGroups', id: 'tabGroups', label: 'Groups', symbolName: 'square.grid.2x2' },
   {
@@ -89,6 +90,7 @@ const IMPORT_ITEM_DEFS: ImportItemDef[] = [
 
 const ARC_IMPORT_ITEM_DEFS: ImportItemDef[] = [
   { surface: 'history', id: 'arc-history', label: 'History', symbolName: 'book' },
+  { surface: 'downloadHistory', id: 'arc-downloads', label: 'Downloads', symbolName: 'arrow.down.circle' },
   { surface: 'bookmarks', id: 'arc-favorites', label: 'Favorites', symbolName: 'star' },
   { surface: 'tabs', id: 'arc-pinned-tabs', label: 'Pinned Tabs', symbolName: 'pin' },
   { id: 'arc-spaces', label: 'Spaces', symbolName: 'rectangle.stack' },
@@ -721,6 +723,8 @@ export async function runBrowserImportWizard(): Promise<BrowserShellProfileRecor
     return {
       cookies: canImportCookies(profile) && canUsePreparedSecretImport(profile),
       passwords: canImportPasswords(profile) && canUsePreparedSecretImport(profile),
+      downloadHistory: isChromiumImportSource(profile.browser) &&
+        profileSupportsSurface(profile, 'downloadHistory'),
     }
   }
 

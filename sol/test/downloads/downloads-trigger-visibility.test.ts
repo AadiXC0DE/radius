@@ -4,58 +4,158 @@ import assert from 'node:assert/strict'
 import {
   getActiveTrayDownload,
   getVisibleTrayDownloads,
-} from '../../src/renderer/features/downloads/hooks/useDownloadsHistory.ts'
+  shouldShowDownloadsButton,
+  DOWNLOADS_BUTTON_COMPLETED_AFFORDANCE_MS,
+  DOWNLOADS_TRAY_RECENCY_MS,
+} from '../../src/shared/downloads/visibility.ts'
+import type {
+  DownloadRecord,
+  DownloadSnapshotState,
+  DownloadStatus,
+} from '../../src/shared/downloads/types.ts'
 
-function record(id: string, status: string, startedAt: number) {
+const NOW = Date.UTC(2026, 5, 1, 12, 0, 0)
+
+function statusForState(state: DownloadSnapshotState): DownloadStatus {
+  return state === 'active' ? 'progressing' : state
+}
+
+function record(
+  id: string,
+  state: DownloadSnapshotState,
+  startedAt: number,
+  overrides: Partial<DownloadRecord> = {},
+): DownloadRecord {
+  const receivedBytes = overrides.receivedBytes ?? (state === 'completed' ? 100 : 50)
+  const totalBytes = overrides.totalBytes ?? 100
+  const progressTotalBytes = totalBytes > 0 ? totalBytes : null
+  const fraction = progressTotalBytes === null
+    ? null
+    : state === 'completed'
+      ? 1
+      : Math.max(0, Math.min(1, receivedBytes / progressTotalBytes))
+
   return {
     id,
     url: `https://example.test/${id}`,
     filename: `${id}.bin`,
     savePath: `/tmp/${id}.bin`,
-    receivedBytes: status === 'completed' ? 100 : 50,
-    totalBytes: 100,
-    bytesPerSecond: status === 'progressing' ? 10 : 0,
-    status,
+    state,
+    progress: {
+      receivedBytes,
+      totalBytes: progressTotalBytes,
+      bytesPerSecond: state === 'active' ? 10 : 0,
+      fraction,
+    },
+    capabilities: {
+      canPause: state === 'active',
+      canResume: state === 'paused',
+      canCancel: state === 'active' || state === 'paused',
+      canOpen: state === 'completed',
+      canShowInFolder: state === 'completed',
+    },
+    receivedBytes,
+    totalBytes,
+    bytesPerSecond: state === 'active' ? 10 : 0,
+    status: statusForState(state),
     startedAt,
+    ...(state === 'completed' ? { completedAt: startedAt } : {}),
+    ...overrides,
   }
 }
 
-test('downloads trigger hides completed history restored during startup', () => {
-  const restoredCompleted = record('old-complete', 'completed', 100)
-  const visible = getVisibleTrayDownloads(
-    { [restoredCompleted.id]: restoredCompleted },
-    new Set(),
+test('tray hides terminal downloads outside the 24 hour recent window', () => {
+  const oldCompleted = record(
+    'old-complete',
+    'completed',
+    NOW - DOWNLOADS_TRAY_RECENCY_MS - 1,
   )
+  const visible = getVisibleTrayDownloads([oldCompleted], NOW)
 
   assert.deepEqual(visible, [])
+  assert.equal(shouldShowDownloadsButton([oldCompleted], NOW), false)
   assert.equal(getActiveTrayDownload(visible), null)
 })
 
-test('downloads trigger hides fully received startup records still marked progressing', () => {
-  const restoredFinished = record('old-progressing-complete', 'progressing', 100)
-  restoredFinished.receivedBytes = restoredFinished.totalBytes
-  const visible = getVisibleTrayDownloads(
-    { [restoredFinished.id]: restoredFinished },
-    new Set(),
+test('tray can show recent terminal history after the toolbar affordance expires', () => {
+  const recentCompleted = record(
+    'recent-complete',
+    'completed',
+    NOW - DOWNLOADS_BUTTON_COMPLETED_AFFORDANCE_MS - 1,
   )
+  const visible = getVisibleTrayDownloads([recentCompleted], NOW)
 
-  assert.deepEqual(visible, [])
-  assert.equal(getActiveTrayDownload(visible), null)
+  assert.deepEqual(visible.map((item) => item.id), ['recent-complete'])
+  assert.equal(shouldShowDownloadsButton([recentCompleted], NOW), false)
 })
 
-test('downloads trigger shows active restored downloads and current-session completions', () => {
-  const restoredCompleted = record('old-complete', 'completed', 100)
-  const restoredActive = record('active', 'progressing', 200)
-  const sessionCompleted = record('new-complete', 'completed', 300)
-  const visible = getVisibleTrayDownloads(
+test('completed downloads keep the toolbar affordance for one hour', () => {
+  const completed = record(
+    'complete',
+    'completed',
+    NOW - DOWNLOADS_BUTTON_COMPLETED_AFFORDANCE_MS + 1,
+  )
+
+  assert.deepEqual(getVisibleTrayDownloads([completed], NOW).map((item) => item.id), ['complete'])
+  assert.equal(shouldShowDownloadsButton([completed], NOW), true)
+})
+
+test('freshly imported terminal downloads stay recent without rewriting completion time', () => {
+  const oldImported = record(
+    'old-imported',
+    'completed',
+    NOW - DOWNLOADS_TRAY_RECENCY_MS - 7 * 24 * 60 * 60 * 1000,
     {
-      [restoredCompleted.id]: restoredCompleted,
-      [restoredActive.id]: restoredActive,
-      [sessionCompleted.id]: sessionCompleted,
+      completedAt: NOW - DOWNLOADS_TRAY_RECENCY_MS - 7 * 24 * 60 * 60 * 1000,
+      importedAt: NOW - 10_000,
     },
-    new Set([sessionCompleted.id]),
   )
+  const visible = getVisibleTrayDownloads([oldImported], NOW)
 
-  assert.deepEqual(visible.map((item) => item.id), ['new-complete', 'active'])
+  assert.deepEqual(visible.map((item) => item.id), ['old-imported'])
+  assert.equal(visible[0]?.completedAt, oldImported.completedAt)
+  assert.equal(shouldShowDownloadsButton([oldImported], NOW), true)
+})
+
+test('downloads trigger does not derive completion from byte progress', () => {
+  const activeFullBytes = record('active-full-bytes', 'active', NOW, {
+    receivedBytes: 100,
+    totalBytes: 100,
+    progress: {
+      receivedBytes: 100,
+      totalBytes: 100,
+      bytesPerSecond: 10,
+      fraction: 1,
+    },
+  })
+  const visible = getVisibleTrayDownloads([activeFullBytes], NOW)
+
+  assert.deepEqual(visible.map((item) => item.id), ['active-full-bytes'])
+  assert.equal(shouldShowDownloadsButton([activeFullBytes], NOW), true)
+  assert.equal(getActiveTrayDownload(visible)?.id, 'active-full-bytes')
+})
+
+test('unknown total bytes never imply completion', () => {
+  const activeUnknownTotal = record('active-unknown-total', 'active', NOW, {
+    receivedBytes: 4096,
+    totalBytes: 0,
+    progress: {
+      receivedBytes: 4096,
+      totalBytes: null,
+      bytesPerSecond: 0,
+      fraction: null,
+    },
+  })
+
+  assert.deepEqual(getVisibleTrayDownloads([activeUnknownTotal], NOW).map((item) => item.id), ['active-unknown-total'])
+  assert.equal(shouldShowDownloadsButton([activeUnknownTotal], NOW), true)
+})
+
+test('active downloads stay surfaced ahead of recent terminal items', () => {
+  const active = record('active', 'active', NOW - 2000)
+  const completed = record('complete', 'completed', NOW - 1000)
+  const visible = getVisibleTrayDownloads([completed, active], NOW)
+
+  assert.deepEqual(visible.map((item) => item.id), ['active', 'complete'])
   assert.equal(getActiveTrayDownload(visible)?.id, 'active')
 })

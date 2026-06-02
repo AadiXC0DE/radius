@@ -1,6 +1,8 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { session } from 'electron'
+
 import type {
   BrowserImportProfileResult,
   BrowserImportRunInput,
@@ -17,6 +19,7 @@ import type {
 import { getChromiumCookiePathForProfile } from './browser-import-discovery'
 import { importBrowserProfile, waitForImportedStartupTabs } from './create-or-import-profile'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
+import { registerDownloadsForSession } from '@main/features/downloads/session'
 import {
   importBrowserSecretsToProfile,
   importCookiesToProfile,
@@ -60,6 +63,7 @@ function defaultImportOptions(input: ImportBrowserProfileInput): BrowserShellPro
     preferences: true,
     siteStorage: true,
     favicons: true,
+    downloadHistory: true,
     ...input.importOptions,
   }
 }
@@ -324,6 +328,7 @@ export async function runSingleBrowserImport(input: ImportBrowserProfileInput): 
     if ((mergedSummary.counts?.passwords ?? 0) > 0) importedSurfaces.push('passwords')
     if ((mergedSummary.counts?.bookmarks ?? 0) > 0) importedSurfaces.push('bookmarks')
     if ((mergedSummary.counts?.history ?? 0) > 0) importedSurfaces.push('history')
+    if (mergedSummary.stores?.downloadHistory === true) importedSurfaces.push('downloadHistory')
     if (input.pendingImportedTabsSnapshot?.tabs.length) {
       importedSurfaces.push('tabs')
       mergedSummary.counts = {
@@ -344,6 +349,7 @@ export async function runSingleBrowserImport(input: ImportBrowserProfileInput): 
       ...profile,
       importSummary: mergedSummary,
     })
+    registerDownloadsForSession(session.fromPartition(persistedProfile.partition), persistedProfile)
 
     return {
       sourceBrowser: input.sourceBrowser,

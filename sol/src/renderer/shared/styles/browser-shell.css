@@ -986,6 +986,14 @@ html, body, #app {
   padding-bottom: calc(var(--start-chat-terminal-height, 280px) + 24px);
 }
 
+.start-chat-split-surface .newtab-default-browser-prompt {
+  position: absolute;
+  left: 50%;
+  right: auto;
+  width: min(48rem, calc(100% - 48px));
+  transform: translateX(-50%);
+}
+
 .start-chat-split-surface__stack {
   display: flex;
   width: min(100%, 48rem);

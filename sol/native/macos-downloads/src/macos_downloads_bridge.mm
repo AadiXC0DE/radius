@@ -226,6 +226,69 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
 
 @end
 
+#pragma mark - Hover-tracking icon button
+
+@interface DownloadsHoverIconButtonView : NSView {
+  NSTrackingArea* _buttonTrackingArea;
+}
+@property(nonatomic, assign) BOOL isHovered;
+@property(nonatomic, strong) NSImageView* imageView;
+@end
+
+@implementation DownloadsHoverIconButtonView
+
+- (void)removeFromSuperview {
+  if (_buttonTrackingArea) {
+    [self removeTrackingArea:_buttonTrackingArea];
+    _buttonTrackingArea = nil;
+  }
+  [super removeFromSuperview];
+}
+
+- (void)dealloc {
+  if (_buttonTrackingArea) {
+    [self removeTrackingArea:_buttonTrackingArea];
+    _buttonTrackingArea = nil;
+  }
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (_buttonTrackingArea) [self removeTrackingArea:_buttonTrackingArea];
+  if (!self.superview) {
+    _buttonTrackingArea = nil;
+    return;
+  }
+  _buttonTrackingArea = [[NSTrackingArea alloc]
+    initWithRect:self.bounds
+         options:(NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp | NSTrackingInVisibleRect)
+           owner:self
+        userInfo:nil];
+  [self addTrackingArea:_buttonTrackingArea];
+}
+
+- (void)setIsHovered:(BOOL)isHovered {
+  _isHovered = isHovered;
+  NSColor* backgroundColor = nil;
+  NSColor* iconColor = [NSColor secondaryLabelColor];
+  if (isHovered) {
+    backgroundColor = [NSColor secondaryLabelColor];
+    iconColor = [NSColor windowBackgroundColor];
+  }
+  self.layer.backgroundColor = backgroundColor.CGColor;
+  self.imageView.contentTintColor = iconColor;
+}
+
+- (void)mouseEntered:(NSEvent*)event {
+  self.isHovered = YES;
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  self.isHovered = NO;
+}
+
+@end
+
 #pragma mark - Hover-tracking footer view
 
 @interface FooterRowView : NSView {
@@ -309,6 +372,7 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
 @property(nonatomic, strong) NSDictionary* snapshot;
 @property(nonatomic, strong) DownloadsFlippedView* contentContainer;
 @property(nonatomic, copy) NSArray<NSString*>* orderedDownloadIds;
+@property(nonatomic, copy) NSArray<NSString*>* orderedDownloadStatuses;
 
 + (instancetype)sharedController;
 - (BOOL)showWithSnapshotJson:(NSString*)snapshotJson anchorX:(CGFloat)anchorX anchorY:(CGFloat)anchorY;
@@ -577,9 +641,13 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
       [row addSubview:cancelBtn];
       row.cancelButton = cancelBtn;
     } else if (canOpen) {
-      NSView* finderBtn = [self makeSmallIconButton:@"magnifyingglass" action:@selector(showInFinder:)];
+      NSView* finderBtn = [self makeFinderIconButton];
       objc_setAssociatedObject(finderBtn, kDownloadIdKey, downloadId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      finderBtn.frame = NSMakeRect(actionX, actionBtnY, btnSize, btnSize);
+      finderBtn.frame = NSMakeRect(
+        rowWidth - finderBtn.frame.size.width - 7,
+        (rowHeight - finderBtn.frame.size.height) / 2,
+        finderBtn.frame.size.width,
+        finderBtn.frame.size.height);
       finderBtn.hidden = YES;
       [row addSubview:finderBtn];
       row.showInFinderButton = finderBtn;
@@ -631,10 +699,13 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
   [self.contentContainer setFrameSize:NSMakeSize(panelWidth, y)];
 
   NSMutableArray<NSString*>* ids = [NSMutableArray arrayWithCapacity:downloads.count];
+  NSMutableArray<NSString*>* statuses = [NSMutableArray arrayWithCapacity:downloads.count];
   for (NSDictionary* dl in downloads) {
     [ids addObject:NativeString(dl[@"id"], @"")];
+    [statuses addObject:NativeString(dl[@"status"], @"completed")];
   }
   self.orderedDownloadIds = ids;
+  self.orderedDownloadStatuses = statuses;
 }
 
 #pragma mark - In-place Updates
@@ -656,6 +727,11 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
   for (NSUInteger i = 0; i < downloads.count; i++) {
     NSString* newId = NativeString(downloads[i][@"id"], @"");
     if (![newId isEqualToString:self.orderedDownloadIds[i]]) return YES;
+    NSString* newStatus = NativeString(downloads[i][@"status"], @"completed");
+    if (i >= self.orderedDownloadStatuses.count ||
+        ![newStatus isEqualToString:self.orderedDownloadStatuses[i]]) {
+      return YES;
+    }
   }
   return NO;
 }
@@ -773,6 +849,44 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
   hitBtn.target = self;
   hitBtn.action = action;
   [container addSubview:hitBtn];
+
+  return container;
+}
+
+- (NSView*)makeFinderIconButton {
+  CGFloat btnWidth = 16;
+  CGFloat btnHeight = 22;
+  DownloadsHoverIconButtonView* container =
+    [[DownloadsHoverIconButtonView alloc] initWithFrame:NSMakeRect(0, 0, btnWidth, btnHeight)];
+  container.wantsLayer = YES;
+  container.layer.cornerRadius = btnWidth / 2;
+  container.layer.masksToBounds = YES;
+
+  if (@available(macOS 11.0, *)) {
+    NSImage* image = [NSImage imageWithSystemSymbolName:@"magnifyingglass" accessibilityDescription:@"Show in Finder"];
+    if (image) {
+      CGFloat iconSize = 12;
+      NSImageSymbolConfiguration* config =
+        [NSImageSymbolConfiguration configurationWithPointSize:8 weight:NSFontWeightBold];
+      NSImageView* iv = [[NSImageView alloc] initWithFrame:NSMakeRect(
+        (btnWidth - iconSize) / 2,
+        (btnHeight - iconSize) / 2,
+        iconSize,
+        iconSize)];
+      iv.image = [image imageWithSymbolConfiguration:config];
+      iv.imageAlignment = NSImageAlignCenter;
+      iv.contentTintColor = [NSColor secondaryLabelColor];
+      container.imageView = iv;
+      [container addSubview:iv];
+    }
+  }
+
+  NSButton* hitBtn = [[NSButton alloc] initWithFrame:container.bounds];
+  hitBtn.transparent = YES;
+  hitBtn.target = self;
+  hitBtn.action = @selector(showInFinder:);
+  [container addSubview:hitBtn];
+  container.isHovered = NO;
 
   return container;
 }

@@ -26,6 +26,10 @@ export interface NativeSearchEngineEntry {
   readonly keyword?: string
   readonly url?: string
   readonly default?: boolean
+  readonly canBeDefault?: boolean
+  readonly isStarterPack?: boolean
+  readonly starterPackId?: number
+  readonly isOmniboxExtension?: boolean
 }
 
 export interface NativeSearchEnginesInfo {
@@ -117,12 +121,27 @@ export function searchProviderFromNativeEngine(
   })
 }
 
+function nativeSearchEngineCanBeDefault(
+  engine: NativeSearchEngineEntry | null | undefined,
+): engine is NativeSearchEngineEntry {
+  if (!engine) return false
+  if (engine.canBeDefault === false) return false
+  if (engine.isStarterPack === true) return false
+  if ((engine.starterPackId ?? 0) !== 0) return false
+  if (engine.isOmniboxExtension === true) return false
+  const keyword = engine.keyword?.trim()
+  if (keyword?.startsWith('@')) return false
+  return Boolean(engine.url?.trim())
+}
+
 export function searchProviderFromNativeEnginesInfo(
   info: NativeSearchEnginesInfo | null | undefined,
   fallback: Partial<SearchProvider> | null | undefined = DEFAULT_SEARCH_PROVIDER,
 ): SearchProvider {
-  const defaults = Array.isArray(info?.defaults) ? info.defaults : []
-  const actives = Array.isArray(info?.actives) ? info.actives : []
+  const defaults = (Array.isArray(info?.defaults) ? info.defaults : [])
+    .filter(nativeSearchEngineCanBeDefault)
+  const actives = (Array.isArray(info?.actives) ? info.actives : [])
+    .filter(nativeSearchEngineCanBeDefault)
   const selected =
     defaults.find((engine) => engine?.default) ??
     actives.find((engine) => engine?.default) ??
