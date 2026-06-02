@@ -510,6 +510,21 @@ const browserPageHelperFactory = () => {
         const alt = node.getAttribute('alt') || ''
         return trimFlat(alt) ? alt : node.getAttribute('title') || ''
       }
+      if (tag === 'SVG' || (node as SVGElement).ownerSVGElement) {
+        context.visited.add(node)
+        for (let child = node.firstElementChild; child; child = child.nextElementSibling) {
+          if (tagNameOf(child) === 'TITLE' && (child as SVGElement).ownerSVGElement) {
+            return computeAccessibleName(child, { ...descendantContext, embeddedInLabelledBy: { element: child, hidden: isHiddenForName(child) } })
+          }
+        }
+      }
+      if ((node as SVGElement).ownerSVGElement && tag === 'A') {
+        const xlinkTitle = node.getAttribute('xlink:title') || ''
+        if (trimFlat(xlinkTitle)) {
+          context.visited.add(node)
+          return xlinkTitle
+        }
+      }
     }
     const summaryNameFromContent = tag === 'SUMMARY' && !['presentation', 'none'].includes(role)
     if (allowsNameFromContent(role, context.embeddedInTargetElement === 'descendant') || summaryNameFromContent ||

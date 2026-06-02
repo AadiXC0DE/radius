@@ -8,12 +8,6 @@
       "impact": "medium"
     },
     {
-      "id": "svg-title",
-      "summary": "SVG <title> child and <a xlink:title> are not used for the accessible name.",
-      "detail": "Playwright's V() special-cases SVG/ownerSVGElement; our port does not. Affects SVG-icon naming.",
-      "impact": "medium"
-    },
-    {
       "id": "aria-owns-combobox-name",
       "summary": "aria-owns descendants are not merged when naming a custom combobox/listbox's selected option.",
       "detail": "Playwright uses Hn() (querySelectorAll + aria-owns); our combobox name path uses querySelectorAll only.",
