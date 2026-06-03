@@ -651,7 +651,7 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
       </PlanningTransition>
     </AgentRunContent>);
 }
-function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight, visualStyle, scrollContainerRef, stickyMask, isLastGroup, stickyUserMessage, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled, suppressAgentRunCopyButton, onStickyMaskMetricsChange, renderUserMessage, renderAgentItem, }) {
+function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight, visualStyle, scrollContainerRef, stickyMask, isLastGroup, stickyUserMessage, animateUserMessageEntrance, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled, suppressAgentRunCopyButton, onStickyMaskMetricsChange, renderUserMessage, renderAgentItem, }) {
     const stickyRef = React.useRef(null);
     const userMessageFrameRef = React.useRef(null);
     const isBelowEditing = editingIndex !== null && index > editingIndex;
@@ -715,7 +715,7 @@ function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight,
     }, [group.userEntry.key, isLastGroup, onStickyMaskMetricsChange, stickyUserMessage, visualStyle]);
     return (<div data-message-key={itemKey} style={minHeight ? { minHeight } : undefined}>
       <div ref={stickyRef} className={clsx(stickyUserMessage && 'sticky top-0 z-10', visualStyle === 'inline-start' ? 'pl-2 pr-0.5 pb-1 pt-1.5' : 'px-1 pb-2', userDimmedClasses)} style={userDimmedStyle}>
-        <div ref={userMessageFrameRef} className={stickyUserMessage ? 'relative z-10' : undefined}>
+        <div ref={userMessageFrameRef} data-first-user-message-entrance={animateUserMessageEntrance ? '' : undefined} className={stickyUserMessage ? 'relative z-10' : undefined}>
           {renderUserMessage(group.userEntry, {
             index,
             isDimmed: isUserDimmed,
@@ -742,6 +742,7 @@ function areTurnGroupContentPropsEqual(prev, next) {
         prev.stickyMask === next.stickyMask &&
         prev.isLastGroup === next.isLastGroup &&
         prev.stickyUserMessage === next.stickyUserMessage &&
+        prev.animateUserMessageEntrance === next.animateUserMessageEntrance &&
         prev.onUndoFileChanges === next.onUndoFileChanges &&
         prev.onReviewFileChanges === next.onReviewFileChanges &&
         prev.fileChangeSummaryActionsDisabled === next.fileChangeSummaryActionsDisabled &&
@@ -763,6 +764,7 @@ function isAtBottom(container) {
 // ----------------------------------------------------------------------------
 export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, renderUserMessage, renderAgentItem, renderEmptyState, renderTextSelectionLayer, suppressEmptyState = false, visualStyle = 'default', isAwaitingAgentEvent = false, isStreaming = false, isCompacting = false, sessionLifecycle, refreshKey, scrollToBottomOnMount = false, stickyUserMessage = false, suppressAgentRunCopyButton = false, onEditingStateChange, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled = false, }) {
     const prevUserMessageCountRef = React.useRef(0);
+    const firstUserMessageEntranceKeyRef = React.useRef(null);
     const prevCountsForUndoBaselineRef = React.useRef({ user: 0, agent: 0 });
     const scrollContainerRef = React.useRef(null);
     const shouldAutoScrollRef = React.useRef(true);
@@ -1157,6 +1159,22 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         planningStatusOverride,
     ]);
     const showEmptyState = userMessageEntries.length === 0 && agentRunEntries.length === 0 && !suppressEmptyState;
+    const shouldAnimateFirstUserMessageEntrance = sessionLifecycle?.phase === 'preflighting' ||
+        sessionLifecycle?.phase === 'submitted' ||
+        sessionLifecycle?.phase === 'streaming' ||
+        isAwaitingAgentEvent ||
+        isStreaming;
+    if (userMessageEntries.length === 0) {
+        firstUserMessageEntranceKeyRef.current = null;
+    }
+    else if (visualStyle === 'inline-start' &&
+        shouldAnimateFirstUserMessageEntrance &&
+        prevUserMessageCountRef.current === 0 &&
+        userMessageEntries.length === 1 &&
+        firstUserMessageEntranceKeyRef.current === null) {
+        firstUserMessageEntranceKeyRef.current = userMessageEntries[0].key;
+    }
+    const firstUserMessageEntranceKey = firstUserMessageEntranceKeyRef.current;
     return (<ChatMessageEditingContext.Provider value={editingContextValue}>
       <UserMessageEditingStateContext.Provider value={editingStateContextValue}>
         <UndoBaselineContext.Provider value={undoBaselineContextValue}>
@@ -1175,7 +1193,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 : 'px-1 -mr-2 w-[calc(100%+8px)]'}>
                       {turnGroups.map((group, index) => (<MemoizedTurnGroupContent key={`turn-${group.userEntry.key}`} group={group} index={index} editingIndex={editingState.index} undoBaseline={undoBaseline} minHeight={stickyUserMessage && index === turnGroups.length - 1
                     ? lastGroupState.minHeight
-                    : undefined} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyTranscriptMask} isLastGroup={index === turnGroups.length - 1} stickyUserMessage={stickyUserMessage} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} suppressAgentRunCopyButton={suppressAgentRunCopyButton} onStickyMaskMetricsChange={handleStickyMaskMetricsChange} renderUserMessage={renderUserMessage} renderAgentItem={renderAgentItem}/>))}
+                    : undefined} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyTranscriptMask} isLastGroup={index === turnGroups.length - 1} stickyUserMessage={stickyUserMessage} animateUserMessageEntrance={group.userEntry.key === firstUserMessageEntranceKey} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} suppressAgentRunCopyButton={suppressAgentRunCopyButton} onStickyMaskMetricsChange={handleStickyMaskMetricsChange} renderUserMessage={renderUserMessage} renderAgentItem={renderAgentItem}/>))}
                     </div>
                   </div>)}
               </div>
