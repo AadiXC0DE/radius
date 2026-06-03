@@ -38,7 +38,7 @@ describe('copy chat history', () => {
               runId: 'run-1',
               callId: 'browser-run-1',
               toolName: 'browser_run',
-              label: 'Running browser workbench',
+              label: 'Using the browser',
               status: 'completed',
               payload: {
                 args: {
@@ -70,7 +70,7 @@ describe('copy chat history', () => {
 
     expect(copied).toContain('User: Find domain candidates')
     expect(copied).toContain('[Thinking]\nChecking RDAP from the active tab')
-    expect(copied).toContain('[Tool: browser_run - Ran browser workbench]')
+    expect(copied).toContain('[Tool: browser_run - Used the browser]')
     expect(copied).toContain('Status: completed')
     expect(copied).toContain('```js\nreturn await page.evaluate')
     expect(copied).toContain('"code": "[shown in Code block:')
@@ -90,7 +90,7 @@ describe('copy chat history', () => {
           runId: 'run-1',
           callId: 'browser-run-1',
           toolName: 'browser_run',
-          label: 'Running browser workbench',
+          label: 'Using the browser',
           status: 'cancelled',
           payload: {
             args: { code: 'return document.title' },
@@ -102,7 +102,7 @@ describe('copy chat history', () => {
 
     const copied = buildChatHistoryString([user()], [agentRun])
 
-    expect(copied).toContain('[Tool: browser_run - Browser workbench failed]')
+    expect(copied).toContain('[Tool: browser_run - Browser action failed]')
     expect(copied).toContain('Status: cancelled')
     expect(copied).toContain('return document.title')
     expect(copied).toContain('No active Sol browser tab')

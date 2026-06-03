@@ -78,7 +78,7 @@ test('Pi browser harness tools keep native labels and structured results', () =>
   assert.equal(event?.type, 'tool_call')
   assert.equal(event.subtype, 'completed')
   assert.equal(event.toolName, 'browser_run')
-  assert.equal(event.toolLabel, 'Running browser workbench')
+  assert.equal(event.toolLabel, 'Using the browser')
   assert.deepEqual(event.tool, {
     kind: 'unknown',
     protocol: 'native',
