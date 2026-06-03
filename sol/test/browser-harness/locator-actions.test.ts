@@ -19,6 +19,9 @@ type Helper = {
     payload?: Record<string, unknown>,
   ) => Promise<unknown>
   compactObserve: () => CompactObservation
+  findLinks: (query?: { text?: string; href?: string }, limit?: number) => Array<{ text: string; href: string; node_id: string; cssPath: string }>
+  searchText: (query: string, limit?: number) => Array<{ node_id: string; cssPath: string; text: string }>
+  parseHtml: (html: string) => { title?: string; links?: Array<{ text: string; href: string }>; text?: string; error?: string }
   _obstructionInternals: {
     describeHitTarget: (target: Element) => HitTarget
   }
@@ -217,6 +220,38 @@ test('compactObserve returns a lean snapshot without duplicated subsets', async 
     },
     { patchBox: true },
   )
+})
+
+test('findLinks filters visible links by text and href', async () => {
+  await withHelper(
+    '<a id="a1" href="/cart">View cart</a><a id="a2" href="/help">Help center</a><a id="a3" href="/cart/checkout">Checkout</a>',
+    async (helper) => {
+      const byText = helper.findLinks({ text: 'cart' })
+      assert.ok(byText.some((l) => l.cssPath === '#a1'), 'matched link text "cart"')
+      assert.ok(!byText.some((l) => l.cssPath === '#a2'), 'unrelated link excluded')
+      const byHref = helper.findLinks({ href: '/cart/checkout' })
+      assert.equal(byHref.length, 1)
+      assert.equal(byHref[0].cssPath, '#a3')
+    },
+    { patchBox: true },
+  )
+})
+
+test('searchText returns visible elements containing the query with locators', async () => {
+  await withHelper('<div id="d">Order total: $42.00</div><span id="s">Subtotal</span>', async (helper) => {
+    const hits = helper.searchText('Order total')
+    assert.ok(hits.some((h) => h.cssPath === '#d'), 'found the matching element')
+    assert.ok(hits.every((h) => typeof h.node_id === 'string'))
+  }, { patchBox: true })
+})
+
+test('parseHtml extracts title, links, and text from an HTML string', async () => {
+  await withHelper('<div></div>', async (helper) => {
+    const parsed = helper.parseHtml('<html><head><title>Report</title></head><body><a href="/doc/1">Volume 1</a><p>Body text here</p></body></html>')
+    assert.equal(parsed.title, 'Report')
+    assert.ok(parsed.links?.some((l) => l.href === '/doc/1' && l.text === 'Volume 1'))
+    assert.match(parsed.text ?? '', /Body text here/)
+  })
 })
 
 test('suggestCandidates excludes accessibility skip-links', async () => {

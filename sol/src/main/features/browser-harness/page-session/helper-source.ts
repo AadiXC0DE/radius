@@ -1844,6 +1844,60 @@ const browserPageHelperFactory = () => {
       dialogs,
     }
   }
+  // Visible links matching text and/or href substrings, returned with locators —
+  // replaces the agent's hand-rolled `querySelectorAll('a')` + map/filter scrape.
+  const findLinks = (query: { text?: string; href?: string } = {}, limit = 50) => {
+    const wantText = query && query.text ? foldText(query.text) : ''
+    const wantHref = query && query.href ? clean(query.href).toLowerCase() : ''
+    const out: Array<Record<string, unknown>> = []
+    for (const node of collectVisible('a[href]', 300, (anchor) => anchor)) {
+      const text = clean((node as HTMLElement).innerText || node.textContent || '', 200)
+      const href = (node as HTMLAnchorElement).href || node.getAttribute('href') || ''
+      if (wantText && !foldText(text).includes(wantText)) continue
+      if (wantHref && !href.toLowerCase().includes(wantHref)) continue
+      out.push({ text, href, node_id: nodeIdFor(node), cssPath: cssPathFor(node), rect: visibleRect(node) })
+      if (out.length >= limit) break
+    }
+    return out
+  }
+  // Visible elements whose rendered text contains the query, smallest match
+  // first (reuses the getByText resolver), returned with locators — replaces the
+  // agent's hand-rolled text scans.
+  const searchText = (query: string, limit = 30) => {
+    const text = clean(query || '')
+    if (!text) return []
+    return resolve(document, { kind: 'text', value: text }).slice(0, Math.max(1, limit)).map((node) => ({
+      node_id: nodeIdFor(node),
+      cssPath: cssPathFor(node),
+      role: roleFor(node),
+      name: clean(accessibleNameFor(node), 80),
+      text: clean(renderedTextFor(node), 160),
+      rect: visibleRect(node),
+    }))
+  }
+  // Parse a fetched/arbitrary HTML string into structured data using the page's
+  // real DOMParser (which the workbench VM lacks). Returns title/links/text so
+  // agents stop regex-scraping fetched HTML.
+  const parseHtml = (html: string) => {
+    const ParserCtor = window.DOMParser
+    if (typeof ParserCtor !== 'function') return { error: 'DOMParser unavailable in this context' }
+    let doc: Document
+    try {
+      doc = new ParserCtor().parseFromString(String(html ?? ''), 'text/html')
+    } catch {
+      return { error: 'failed to parse HTML' }
+    }
+    const links = Array.from(doc.querySelectorAll('a[href]')).slice(0, 100).map((anchor) => ({
+      text: clean(anchor.textContent || '', 160),
+      href: anchor.getAttribute('href') || '',
+    }))
+    const titleEl = doc.querySelector('title')
+    return {
+      title: clean(titleEl ? titleEl.textContent || '' : '', 200),
+      links,
+      text: clean((doc.body || doc.documentElement)?.textContent || '', 5_000),
+    }
+  }
   const viewport = () => ({
     width: Math.max(0, Number(window.innerWidth) || 0),
     height: Math.max(0, Number(window.innerHeight) || 0),
@@ -1930,6 +1984,9 @@ const browserPageHelperFactory = () => {
     inspectPage,
     observe,
     compactObserve,
+    findLinks,
+    searchText,
+    parseHtml,
     performLocatorAction,
     performLocatorPrep,
     resolveDomNodeRect,

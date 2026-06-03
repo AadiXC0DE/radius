@@ -208,6 +208,9 @@ export function createSolwrightFacade(options: SolwrightFacadeOptions): Record<s
       observeOptions.compact ? getBrowserPageSession(wc).compactObserve() : options.getObservation()
     ),
     dismissConsent,
+    findLinks: (query: { text?: string; href?: string } = {}, limit?: number) => getBrowserPageSession(wc).findLinks(query, limit),
+    search: (query: string, limit?: number) => getBrowserPageSession(wc).searchText(query, limit),
+    parseHtml: (html: string) => getBrowserPageSession(wc).parseHtml(html),
     snapshot: async (snapshotOptions: { maxChars?: number } = {}) => options.getVisibleDom(snapshotOptions.maxChars ?? BROWSER_RUN_VISIBLE_DOM_LIMIT),
     visibleDom: (visibleOptions: { maxChars?: number } = {}) => options.getVisibleDom(visibleOptions.maxChars ?? BROWSER_RUN_VISIBLE_DOM_LIMIT),
     controls: async () => {

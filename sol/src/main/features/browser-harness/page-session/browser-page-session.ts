@@ -136,6 +136,23 @@ export class BrowserPageSession {
     return valueRecord(await this.helper.callHelper('compactObserve', []))
   }
 
+  /** Visible links matching text/href substrings, with locators. */
+  async findLinks(query: { text?: string; href?: string }, limit?: number): Promise<unknown[]> {
+    const result = await this.helper.callHelper('findLinks', [query ?? {}, limit ?? 50])
+    return Array.isArray(result) ? result : []
+  }
+
+  /** Visible elements whose text contains the query, with locators. */
+  async searchText(query: string, limit?: number): Promise<unknown[]> {
+    const result = await this.helper.callHelper('searchText', [query, limit ?? 30])
+    return Array.isArray(result) ? result : []
+  }
+
+  /** Parse an HTML string (e.g. fetched markup) into { title, links, text }. */
+  async parseHtml(html: string): Promise<Record<string, unknown>> {
+    return valueRecord(await this.helper.callHelper('parseHtml', [html]))
+  }
+
   async inspectPage(options: BrowserPageInspectOptions): Promise<Record<string, unknown>> {
     return valueRecord(await this.helper.callHelper('inspectPage', [options]))
   }

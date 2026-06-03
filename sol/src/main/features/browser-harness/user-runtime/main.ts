@@ -332,6 +332,31 @@ function createBrowserRuntimeApi(
  * binds it into a persistent vm context, and runs the user-supplied async
  * body with a global timeout.
  */
+/**
+ * Always produce a non-empty, descriptive message for a value thrown out of a
+ * browser_run cell — including non-Error throws and Errors with empty messages —
+ * so the failure is never opaque.
+ */
+function normalizeBrowserRunErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    const message = (error.message || '').trim()
+    if (message) return message
+    return `${error.name || 'Error'} thrown with no message`
+  }
+  if (typeof error === 'string') {
+    return error.trim() || 'browser_run cell threw an empty string'
+  }
+  try {
+    const serialized = JSON.stringify(error)
+    if (serialized && serialized !== '{}' && serialized !== 'null') {
+      return `browser_run cell threw a non-error value: ${serialized.slice(0, 300)}`
+    }
+  } catch {
+    // fall through to the typeof fallback
+  }
+  return `browser_run cell threw a non-error value of type ${typeof error}`
+}
+
 export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): Promise<Record<string, unknown>> {
   const timers = createBrowserRunTimers(options.timeoutMs)
   const logs: string[] = []
@@ -392,6 +417,12 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
       options.timeoutMs,
       'browser_run',
     )
+  } catch (error) {
+    // Guarantee a textful failure so the cause always reaches the model and the
+    // artifact log instead of collapsing to a generic "Tool failed". Errors
+    // thrown by the locator/browser layers already carry rich messages; this
+    // only backfills non-Error throws and empty messages.
+    throw new Error(normalizeBrowserRunErrorMessage(error))
   } finally {
     timers.cleanup()
   }
