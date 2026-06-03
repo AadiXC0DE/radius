@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { JSDOM, VirtualConsole } from 'jsdom'
 
 import { browserPageHelperFactory } from '../../src/main/features/browser-harness/page-session/helper-source.ts'
-import { obstructionHint, candidateHint } from '../../src/main/features/browser-harness/user-runtime/locators/builder.ts'
+import { obstructionHint, candidateHint } from '../../src/main/features/browser-harness/user-runtime/locators/error-hints.ts'
 
 const quietConsole = new VirtualConsole()
 quietConsole.on('jsdomError', () => {})

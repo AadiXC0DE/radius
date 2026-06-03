@@ -18,39 +18,13 @@ import {
   type BrowserRunLocatorOptions,
 } from '../locators/descriptors.ts'
 import { sendDragToWebContents, type BrowserRunCursorMove } from '../native-input.ts'
+import { CONSENT_ROLE_NAMES, CONSENT_SELECTORS } from './consent-targets.ts'
 import {
   descriptorTargetSummary,
   type BrowserRunActionTraceRecorder,
 } from '../action-trace.ts'
 
 type BrowserRunDragAndDropStrategy = 'auto' | 'native' | 'synthetic'
-
-// Stable selectors for the common consent-management frameworks, tried before a
-// generic accept-by-role pass. Ordered accept-first (the reliable unblock);
-// callers wanting "reject" can still click a specific control themselves.
-const CONSENT_SELECTORS = [
-  '#onetrust-accept-btn-handler',
-  '#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll',
-  '#CybotCookiebotDialogBodyButtonAccept',
-  '#didomi-notice-agree-button',
-  '#truste-consent-button',
-  '.osano-cm-accept-all',
-  '[data-testid="uc-accept-all-button"]',
-  '.qc-cmp2-summary-buttons button[mode="primary"]',
-  '.fc-cta-consent',
-  '#onetrust-reject-all-handler',
-]
-const CONSENT_ROLE_NAMES = [
-  /^accept all cookies$/i,
-  /^accept all$/i,
-  /^allow all$/i,
-  /^i accept$/i,
-  /^accept cookies$/i,
-  /^accept$/i,
-  /^agree$/i,
-  /^allow$/i,
-  /^got it$/i,
-]
 
 export type SolwrightFacadeOptions = {
   wc: WebContents
