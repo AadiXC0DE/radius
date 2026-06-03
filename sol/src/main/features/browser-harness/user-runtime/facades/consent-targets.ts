@@ -1,8 +1,8 @@
 /**
- * Known cookie/consent-banner controls for `tab.solwright.dismissConsent()`.
- * Stable framework selectors are tried first, then a generic accept-by-role
- * pass. Ordered accept-first (the reliable unblock); callers wanting "reject"
- * can still click a specific control themselves.
+ * Known cookie/consent-banner ACCEPT controls for `tab.solwright.dismissConsent()`.
+ * Stable framework accept/allow selectors are tried first, then a generic
+ * accept-by-role pass (CONSENT_ROLE_NAMES). Accept-only by design — clicking a
+ * site's "reject"/"necessary only" is left to the caller as a deliberate choice.
  */
 export const CONSENT_SELECTORS = [
   '#onetrust-accept-btn-handler',
@@ -14,7 +14,6 @@ export const CONSENT_SELECTORS = [
   '[data-testid="uc-accept-all-button"]',
   '.qc-cmp2-summary-buttons button[mode="primary"]',
   '.fc-cta-consent',
-  '#onetrust-reject-all-handler',
 ]
 
 export const CONSENT_ROLE_NAMES = [

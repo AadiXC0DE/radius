@@ -396,8 +396,10 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
   } catch (error) {
     // Guarantee a textful failure so the cause always reaches the model and the
     // artifact log instead of collapsing to a generic "Tool failed". Errors
-    // thrown by the locator/browser layers already carry rich messages; this
-    // only backfills non-Error throws and empty messages.
+    // thrown by the locator/browser layers already carry rich messages — re-throw
+    // those untouched to preserve their stack trace and type; only backfill
+    // non-Error throws and empty messages.
+    if (error instanceof Error && (error.message || '').trim()) throw error
     throw new Error(normalizeBrowserRunErrorMessage(error))
   } finally {
     timers.cleanup()

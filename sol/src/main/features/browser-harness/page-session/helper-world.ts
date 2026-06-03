@@ -58,10 +58,12 @@ function serializeEvaluationArgs(args: unknown[], context: string): string {
 export class HelperWorld {
   private helperRegistered = false
   private mainWorldContextId: number | null = null
-  // Per-OOPIF isolated-world context ids, keyed by `${sessionId}:${frameId}`.
+  // Per-OOPIF isolated-world contexts, keyed by `${sessionId}:${frameId}`.
   // A cross-origin iframe's DOM lives in a separate CDP session, so the locator
-  // engine needs its own isolated world there to resolve and prep elements.
-  private readonly frameContexts = new Map<string, number>()
+  // engine needs its own isolated world there. The value is the in-flight
+  // creation promise (not just the resolved id) so two concurrent callers share
+  // one world instead of each creating — and leaking — a duplicate.
+  private readonly frameContexts = new Map<string, Promise<number>>()
   // Tracks which subordinate sessions already had the helper bootstrap script
   // registered, so repeated `ensureFrameContext` calls don't re-register it.
   private readonly sessionsWithHelper = new Set<string>()
@@ -176,8 +178,22 @@ export class HelperWorld {
    */
   async ensureFrameContext(sessionId: string, frameId: string): Promise<number> {
     const key = `${sessionId}:${frameId}`
-    const cached = this.frameContexts.get(key)
-    if (cached !== undefined) return cached
+    const existing = this.frameContexts.get(key)
+    if (existing) return existing
+    // Cache the promise before awaiting so a concurrent caller with the same key
+    // joins this creation instead of starting its own (which would leak a world).
+    const creation = this.createFrameContext(sessionId, frameId)
+    this.frameContexts.set(key, creation)
+    try {
+      return await creation
+    } catch (error) {
+      // Never cache a failed creation; let the next call retry from scratch.
+      if (this.frameContexts.get(key) === creation) this.frameContexts.delete(key)
+      throw error
+    }
+  }
+
+  private async createFrameContext(sessionId: string, frameId: string): Promise<number> {
     if (!this.sessionsWithHelper.has(sessionId)) {
       await this.ensureHelperInstalled(sessionId)
       this.sessionsWithHelper.add(sessionId)
@@ -191,7 +207,6 @@ export class HelperWorld {
       throw new Error('BrowserPageSession could not create an isolated world for an OOPIF frame.')
     }
     await this.evaluateInContext(HELPER_INSTALL_SOURCE, contextId, sessionId)
-    this.frameContexts.set(key, contextId)
     return contextId
   }
 
