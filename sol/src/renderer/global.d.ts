@@ -504,6 +504,14 @@ declare global {
     beingCaptured: boolean
   }
 
+  type BrowserShellBenchmarkVisibleUnfocusedLifecycleDiagnostics = {
+    action: string
+    reason: string
+    candidate: boolean
+    protected: boolean
+    quietDelayRemainingMs: number
+  }
+
   type BrowserShellBenchmarkSurfaceFrameDiagnostics = {
     frameSink: BrowserShellBenchmarkFrameSinkDiagnostics
     frameSinkId: string
@@ -570,6 +578,7 @@ declare global {
     primaryMainFrameProcess: BrowserShellBenchmarkRenderProcessDiagnostics
     rendererProcesses: BrowserShellBenchmarkRenderProcessDiagnostics[]
     media: BrowserShellBenchmarkSurfaceMediaDiagnostics
+    visibleUnfocusedLifecycle: BrowserShellBenchmarkVisibleUnfocusedLifecycleDiagnostics
     visibleUnfocusedPriorityBudgetState: string
     visibleUnfocusedPriorityBudgetEnabled: boolean
     visibleUnfocusedPriorityBudgetProcessCount: number
