@@ -131,6 +131,11 @@ export class BrowserPageSession {
     return valueRecord(await this.helper.callHelper('observe', [maxTextChars]))
   }
 
+  /** Lean page snapshot (top controls, focus, dialogs) for post-action deltas. */
+  async compactObserve(): Promise<Record<string, unknown>> {
+    return valueRecord(await this.helper.callHelper('compactObserve', []))
+  }
+
   async inspectPage(options: BrowserPageInspectOptions): Promise<Record<string, unknown>> {
     return valueRecord(await this.helper.callHelper('inspectPage', [options]))
   }

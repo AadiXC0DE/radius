@@ -25,6 +25,33 @@ import {
 
 type BrowserRunDragAndDropStrategy = 'auto' | 'native' | 'synthetic'
 
+// Stable selectors for the common consent-management frameworks, tried before a
+// generic accept-by-role pass. Ordered accept-first (the reliable unblock);
+// callers wanting "reject" can still click a specific control themselves.
+const CONSENT_SELECTORS = [
+  '#onetrust-accept-btn-handler',
+  '#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll',
+  '#CybotCookiebotDialogBodyButtonAccept',
+  '#didomi-notice-agree-button',
+  '#truste-consent-button',
+  '.osano-cm-accept-all',
+  '[data-testid="uc-accept-all-button"]',
+  '.qc-cmp2-summary-buttons button[mode="primary"]',
+  '.fc-cta-consent',
+  '#onetrust-reject-all-handler',
+]
+const CONSENT_ROLE_NAMES = [
+  /^accept all cookies$/i,
+  /^accept all$/i,
+  /^allow all$/i,
+  /^i accept$/i,
+  /^accept cookies$/i,
+  /^accept$/i,
+  /^agree$/i,
+  /^allow$/i,
+  /^got it$/i,
+]
+
 export type SolwrightFacadeOptions = {
   wc: WebContents
   cursor?: { move: BrowserRunCursorMove }
@@ -151,9 +178,36 @@ export function createSolwrightFacade(options: SolwrightFacadeOptions): Record<s
     }
   }
 
+  // Dismiss a cookie/consent banner if one is present: try known framework
+  // controls, then a generic accept-by-role pass. `count()`/`isVisible()` are
+  // cheap (no settle), so only a matching control incurs a click.
+  const dismissConsent = async (): Promise<Record<string, unknown>> => {
+    const tryClick = async (loc: { count: () => Promise<unknown>; first: () => { isVisible: () => Promise<unknown>; click: () => Promise<unknown> } }, matched: string) => {
+      const count = Number(await loc.count().catch(() => 0)) || 0
+      if (count < 1) return null
+      const first = loc.first()
+      if (!(await first.isVisible().catch(() => false))) return null
+      await first.click()
+      await sleep(400)
+      return { dismissed: true, matched, page: await getBrowserPageSession(wc).compactObserve().catch(() => undefined) }
+    }
+    for (const selector of CONSENT_SELECTORS) {
+      const result = await tryClick(locator(selector) as never, selector).catch(() => null)
+      if (result) return result
+    }
+    for (const name of CONSENT_ROLE_NAMES) {
+      const result = await tryClick(rootLocator.getByRole('button', { name }) as never, String(name)).catch(() => null)
+      if (result) return result
+    }
+    return { dismissed: false }
+  }
+
   return {
     ...rootLocator,
-    observe: () => options.getObservation(),
+    observe: (observeOptions: { compact?: boolean } = {}) => (
+      observeOptions.compact ? getBrowserPageSession(wc).compactObserve() : options.getObservation()
+    ),
+    dismissConsent,
     snapshot: async (snapshotOptions: { maxChars?: number } = {}) => options.getVisibleDom(snapshotOptions.maxChars ?? BROWSER_RUN_VISIBLE_DOM_LIMIT),
     visibleDom: (visibleOptions: { maxChars?: number } = {}) => options.getVisibleDom(visibleOptions.maxChars ?? BROWSER_RUN_VISIBLE_DOM_LIMIT),
     controls: async () => {

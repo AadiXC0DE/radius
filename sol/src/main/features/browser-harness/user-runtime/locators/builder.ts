@@ -248,6 +248,12 @@ export function createBrowserRunLocator(
       if (hint) detail += ` ${hint}`
       throw new Error(`locator.${action} ${detail}`)
     }
+    // Attach a compact page delta to mutating actions so the agent can see the
+    // result (url/controls/focus/dialogs) without a separate full observe().
+    if (RECORDED_LOCATOR_ACTIONS.has(action) && result && typeof result === 'object') {
+      const page = await getBrowserPageSession(wc).compactObserve().catch(() => null)
+      if (page) return { ...(result as Record<string, unknown>), page }
+    }
     return result
   }
 

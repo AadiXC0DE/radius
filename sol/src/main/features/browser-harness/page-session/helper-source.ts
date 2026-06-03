@@ -36,9 +36,13 @@ const browserPageHelperFactory = () => {
     if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') return CSS.escape(value)
     return value.replace(/["\\]/g, '\\$&')
   }
+  // Lowercase + strip combining diacritics + collapse whitespace, so getByRole/
+  // getByText name matching is accent-insensitive ("Café" matches "cafe") and
+  // the agent does not need a regex for international names.
+  const foldText = (value: string) => clean(value).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   const matchesText = (actual: string, expected: string, exact?: boolean) => {
-    const normalizedActual = clean(actual).toLowerCase()
-    const normalizedExpected = clean(expected).toLowerCase()
+    const normalizedActual = foldText(actual)
+    const normalizedExpected = foldText(expected)
     return exact ? normalizedActual === normalizedExpected : normalizedActual.includes(normalizedExpected)
   }
   const matchesPattern = (actual: string, pattern: string) => {
@@ -1809,6 +1813,37 @@ const browserPageHelperFactory = () => {
       toasts,
     }
   }
+  // Lean page snapshot for the post-action delta and `observe({ compact: true })`.
+  // A small fraction of the full observation: top visible controls (id/role/name/
+  // rect only — no duplicated link/button/input subsets, no page-text dump),
+  // focus, and any open dialogs. Lets the agent skip the full-observation
+  // monolith after most actions.
+  const compactObserve = () => {
+    const controls = collectVisible(INTERACTIVE_SELECTOR, 40, (node, rect) => ({
+      node_id: nodeIdFor(node),
+      role: roleFor(node),
+      name: clean(accessibleNameFor(node) || (node as HTMLElement).innerText || node.textContent || '', 80),
+      rect,
+    }))
+    const activeEl = document.activeElement
+    const focused = activeEl instanceof Element && activeEl !== document.body
+      ? { node_id: nodeIdFor(activeEl), role: roleFor(activeEl), name: clean(accessibleNameFor(activeEl), 80) }
+      : null
+    const dialogs = collectVisible('[role="dialog"],[role="alertdialog"],[aria-modal="true"]', 5, (node, rect) => ({
+      node_id: nodeIdFor(node),
+      role: roleFor(node),
+      name: clean(accessibleNameFor(node), 80),
+      rect,
+    }))
+    return {
+      url: location.href,
+      title: document.title,
+      focused,
+      controlCount: controls.length,
+      controls,
+      dialogs,
+    }
+  }
   const viewport = () => ({
     width: Math.max(0, Number(window.innerWidth) || 0),
     height: Math.max(0, Number(window.innerHeight) || 0),
@@ -1894,6 +1929,7 @@ const browserPageHelperFactory = () => {
   return {
     inspectPage,
     observe,
+    compactObserve,
     performLocatorAction,
     performLocatorPrep,
     resolveDomNodeRect,

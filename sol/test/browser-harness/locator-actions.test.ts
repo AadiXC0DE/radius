@@ -11,12 +11,14 @@ quietConsole.on('jsdomError', () => {})
 type Recovery = { kind: string; cssPath?: string; elementHtml?: string }
 type HitTarget = { cssPath: string; elementHtml: string; role: string; name: string; recovery: Recovery }
 type Candidate = { role: string; name: string; cssPath: string; elementHtml: string }
+type CompactObservation = { url: string; title: string; focused: unknown; controlCount: number; controls: Array<{ node_id: string; role: string; name: string }>; dialogs: unknown[] }
 type Helper = {
   performLocatorAction: (
     descriptor: Record<string, unknown>,
     action: string,
     payload?: Record<string, unknown>,
   ) => Promise<unknown>
+  compactObserve: () => CompactObservation
   _obstructionInternals: {
     describeHitTarget: (target: Element) => HitTarget
   }
@@ -38,7 +40,7 @@ async function withHelper(
   // The in-page factory references DOM globals (constructors used in instanceof
   // checks and event construction) that exist in a real browser; mirror the
   // ones the action paths touch from the jsdom window.
-  const globalKeys = ['window', 'document', 'CSS', 'Element', 'Node', 'HTMLElement', 'HTMLInputElement', 'HTMLLabelElement', 'HTMLDetailsElement', 'Event', 'InputEvent', 'DragEvent', 'KeyboardEvent', 'MouseEvent', 'CustomEvent']
+  const globalKeys = ['window', 'document', 'location', 'CSS', 'Element', 'Node', 'HTMLElement', 'HTMLInputElement', 'HTMLLabelElement', 'HTMLDetailsElement', 'Event', 'InputEvent', 'DragEvent', 'KeyboardEvent', 'MouseEvent', 'CustomEvent']
   const prev: Record<string, unknown> = {}
   for (const key of globalKeys) {
     prev[key] = g[key]
@@ -189,6 +191,29 @@ test('clickPrep on a no-match attaches candidates end to end', async () => {
       assert.equal(res.error, 'element not found')
       const candidates = (res.candidates as Candidate[]) ?? []
       assert.ok(candidates.some((c) => c.cssPath === '#bag'), 'expected a candidate suggestion on no-match')
+    },
+    { patchBox: true },
+  )
+})
+
+test('getByRole name matching is accent-insensitive', async () => {
+  await withHelper('<button id="b">Café Économy</button>', async (helper) => {
+    const count = await helper.performLocatorAction({ kind: 'role', value: 'button', name: 'cafe economy' }, 'count')
+    assert.equal(count, 1, 'plain ASCII name should match the accented button')
+  })
+})
+
+test('compactObserve returns a lean snapshot without duplicated subsets', async () => {
+  await withHelper(
+    '<a id="lnk" href="/x">Home</a><button id="btn">Buy now</button><input id="in">',
+    async (helper) => {
+      const snap = helper.compactObserve()
+      assert.equal(typeof snap.url, 'string')
+      assert.ok(Array.isArray(snap.controls), 'controls is an array')
+      assert.ok(snap.controls.length >= 2, 'collected the visible controls')
+      assert.ok(snap.controls.every((c) => 'node_id' in c && 'role' in c && 'name' in c))
+      // The lean shape must NOT carry the full observe()'s duplicated arrays.
+      assert.ok(!('links' in snap) && !('buttons' in snap) && !('inputs' in snap) && !('text' in snap))
     },
     { patchBox: true },
   )
