@@ -7,6 +7,10 @@ const chatSurfacePath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/components/chat-surface.tsx',
 )
+const startChatSplitSurfacePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/shell/components/start-chat-split-surface.tsx',
+)
 const extensionsPath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/input/browser-shell-chat-input-extensions.ts',
@@ -31,15 +35,6 @@ const setiFontPath = join(
   import.meta.dirname,
   '../../../packages/chat-ui/src/styles/assets/seti.woff',
 )
-const electronViteConfigPath = join(
-  import.meta.dirname,
-  '../../electron.vite.config.ts',
-)
-const internalPagesViteConfigPath = join(
-  import.meta.dirname,
-  '../../internal-pages.vite.config.ts',
-)
-
 test('browser-shell chat surface no longer overrides the @ / hint placeholder', async () => {
   const source = await readFile(chatSurfacePath, 'utf8')
 
@@ -63,6 +58,15 @@ test('createBrowserShellChatInputExtensions defaults to the desktop ghost-text p
     source,
     /DEFAULT_BROWSER_SHELL_CHAT_PLACEHOLDER\s*=\s*'Plan, @ for context, \/ for skills, \.\.\.'/,
   )
+})
+
+test('start-chat surface wires live browser tabs into @ mention suggestions', async () => {
+  const source = await readFile(startChatSplitSurfacePath, 'utf8')
+
+  assert.match(source, /useTabs\(\)/)
+  assert.match(source, /const mentionTabs = React\.useMemo<BrowserShellMentionTab\[\]>/)
+  assert.match(source, /getMentionTabs:\s*\(\)\s*=>\s*mentionTabsRef\.current/)
+  assert.doesNotMatch(source, /createBrowserShellChatInputExtensions\(\),/)
 })
 
 test('@inspector/brand-icons renders real SVG paths', async () => {

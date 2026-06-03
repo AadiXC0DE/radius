@@ -18,7 +18,7 @@ type TipTapEditorProps = {
   htmlValue?: string
   onFocus?: () => void
   onBlur?: () => void
-  readOnlyMaxHeight?: number
+  readOnlyMaxHeight?: number | null
   extensions?: any[]
   immediatelyRender?: boolean
 }
@@ -151,10 +151,15 @@ export function TipTapEditor({
     const editorEl = container.querySelector('.ProseMirror') as HTMLElement | null
     if (!editorEl) return
 
-    const maxHeight = readOnlyMaxHeight ?? READ_ONLY_MAX_HEIGHT_PX
-    editorEl.style.maxHeight = `${maxHeight}px`
+    if (readOnlyMaxHeight === null) {
+      editorEl.style.maxHeight = 'none'
+      editorEl.style.overflowY = 'visible'
+    } else {
+      const maxHeight = readOnlyMaxHeight ?? READ_ONLY_MAX_HEIGHT_PX
+      editorEl.style.maxHeight = `${maxHeight}px`
+      editorEl.style.overflowY = 'hidden'
+    }
     editorEl.style.minHeight = 'auto'
-    editorEl.style.overflowY = 'hidden'
     editorEl.style.height = 'auto'
   }, [disabled, editor, value, htmlValue, readOnlyMaxHeight])
 

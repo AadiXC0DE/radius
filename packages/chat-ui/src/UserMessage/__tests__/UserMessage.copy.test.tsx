@@ -72,4 +72,53 @@ describe('UserMessage copy button', () => {
       'User: User prompt only\n\nAssistant: [Tool: browser_run]\nStatus: completed',
     )
   })
+
+  it('collapses long sent messages at 20 lines and toggles expansion', async () => {
+    await act(async () => {
+      root.render(
+        <UserMessage
+          text="Long user prompt"
+          visualStyle="inline-start"
+          providerOptions={[]}
+          modelOptions={[]}
+          turnIndex={0}
+        />,
+      )
+    })
+
+    await act(async () => {
+      await Promise.resolve()
+      vi.runOnlyPendingTimers()
+      await Promise.resolve()
+    })
+
+    const editorEl = container.querySelector<HTMLElement>('.ProseMirror')
+    expect(editorEl).not.toBeNull()
+    expect(editorEl?.style.maxHeight).toBe('480px')
+
+    Object.defineProperty(editorEl, 'scrollHeight', {
+      configurable: true,
+      value: 482,
+    })
+
+    await act(async () => {
+      window.dispatchEvent(new Event('resize'))
+    })
+
+    const showMoreButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent?.includes('Show more'))
+    expect(showMoreButton).not.toBeNull()
+
+    await act(async () => {
+      showMoreButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+      vi.runOnlyPendingTimers()
+      await Promise.resolve()
+    })
+
+    const showLessButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent?.includes('Show less'))
+    expect(editorEl?.style.maxHeight).toBe('none')
+    expect(showLessButton).not.toBeNull()
+  })
 })

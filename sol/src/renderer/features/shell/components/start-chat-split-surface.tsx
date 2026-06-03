@@ -21,6 +21,7 @@ import { buildChatSurfaceAccentStyle } from '@renderer/features/chat/components/
 import { useChatConversations } from '@renderer/features/chat/context/chat-conversations-context'
 import { createBrowserShellChatInputExtensions } from '@renderer/features/chat/input/browser-shell-chat-input-extensions'
 import { extractMentionContextsFromJSON } from '@renderer/features/chat/input/browser-shell-mention-context'
+import { type BrowserShellMentionTab } from '@renderer/features/chat/input/browser-shell-mention-tabs'
 import {
   chatModeOptionsForProvider,
   defaultModelForProvider,
@@ -34,6 +35,7 @@ import { GRAPHITE_LOADER_FALLBACK } from '@renderer/features/profiles/lib/profil
 import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projects-store'
 import { dispatchNewtabStartChat } from '@renderer/features/tabs/internal-pages/newtab-events'
 import { useTabs } from '@renderer/features/tabs/context/tabs-context'
+import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import { DEFAULT_PROFILE_COLOR_ID, resolveProfileColor } from '@shared/profiles/palette'
 
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
@@ -125,6 +127,22 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
     () => buildChatSurfaceAccentStyle(chatSubmitAccent),
     [chatSubmitAccent],
   )
+  const {
+    tabs: openBrowserTabs,
+    activeTabId: activeBrowserTabId,
+  } = useTabs()
+  const mentionTabs = React.useMemo<BrowserShellMentionTab[]>(
+    () => openBrowserTabs.map((tab) => ({
+      tabId: tab.tabId,
+      title: getBrowserTabChromeTitle(tab, ''),
+      url: tab.url || '',
+      favicon: tab.favicons?.[0],
+      active: tab.tabId === activeBrowserTabId,
+    })),
+    [openBrowserTabs, activeBrowserTabId],
+  )
+  const mentionTabsRef = React.useRef<BrowserShellMentionTab[]>(mentionTabs)
+  mentionTabsRef.current = mentionTabs
 
   React.useEffect(() => {
     isTerminalOpenRef.current = isTerminalOpen
@@ -175,7 +193,9 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   }, [])
 
   const inputExtensions = React.useMemo(
-    () => createBrowserShellChatInputExtensions(),
+    () => createBrowserShellChatInputExtensions({
+      getMentionTabs: () => mentionTabsRef.current,
+    }),
     [],
   )
 

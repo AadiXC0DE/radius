@@ -27,10 +27,10 @@ function createDefaultExtensions(placeholder) {
         }),
     ];
 }
-export function TipTapEditor({ value, onChange, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, onKeyDown, className = 'app-selection-surface chat-input-scroll w-full bg-transparent px-1 py-2.5 text-[15px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500 disabled:opacity-50 disabled:cursor-not-allowed resize-none overflow-y-auto', editorRef, workspacePath, onEditorReady, htmlValue, onFocus, onBlur, readOnlyMaxHeight, extensions, }) {
+export function TipTapEditor({ value, onChange, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, onKeyDown, className = 'app-selection-surface chat-input-scroll w-full bg-transparent px-1 py-2.5 text-[15px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500 disabled:opacity-50 disabled:cursor-not-allowed resize-none overflow-y-auto', editorRef, workspacePath, onEditorReady, htmlValue, onFocus, onBlur, readOnlyMaxHeight, extensions, immediatelyRender = false, }) {
     const containerRef = React.useRef(null);
     const editor = useEditor({
-        immediatelyRender: false,
+        immediatelyRender,
         extensions: extensions ?? createDefaultExtensions(placeholder),
         content: htmlValue || value || '',
         editable: !disabled,
@@ -114,10 +114,16 @@ export function TipTapEditor({ value, onChange, placeholder = 'Plan, @ for conte
             const editorEl = container.querySelector('.ProseMirror');
             if (!editorEl)
                 return;
-            const maxHeight = readOnlyMaxHeight ?? READ_ONLY_MAX_HEIGHT_PX;
-            editorEl.style.maxHeight = `${maxHeight}px`;
+            if (readOnlyMaxHeight === null) {
+                editorEl.style.maxHeight = 'none';
+                editorEl.style.overflowY = 'visible';
+            }
+            else {
+                const maxHeight = readOnlyMaxHeight ?? READ_ONLY_MAX_HEIGHT_PX;
+                editorEl.style.maxHeight = `${maxHeight}px`;
+                editorEl.style.overflowY = 'hidden';
+            }
             editorEl.style.minHeight = 'auto';
-            editorEl.style.overflowY = 'hidden';
             editorEl.style.height = 'auto';
         }, 0);
         return () => window.clearTimeout(timeoutId);

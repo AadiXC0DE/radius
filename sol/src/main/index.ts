@@ -1109,6 +1109,8 @@ const DEFAULT_BROWSER_SCHEMES = ['http', 'https'] as const
 const DEFAULT_BROWSER_DEBUG_PORT = Number(process.env.SOL_DEFAULT_BROWSER_DEBUG_PORT || 0)
 
 let defaultBrowserDebugServer: Server | null = null
+const pendingDefaultBrowserUrls: string[] = []
+let defaultBrowserUrlRoutingReady = false
 const defaultBrowserDebugEvents: Array<{
   timestamp: string
   event: string
@@ -1141,6 +1143,64 @@ function getDefaultBrowserStatus(): DefaultBrowserStatus {
   return status
 }
 
+function isDefaultBrowserNavigationUrl(value: string): boolean {
+  try {
+    const url = new URL(value)
+    return DEFAULT_BROWSER_SCHEMES.includes(url.protocol.replace(':', '') as (typeof DEFAULT_BROWSER_SCHEMES)[number])
+  } catch {
+    return false
+  }
+}
+
+function describeDefaultBrowserNavigationUrl(value: string): Record<string, unknown> {
+  try {
+    const url = new URL(value)
+    return {
+      origin: url.origin,
+      pathname: url.pathname,
+      queryKeys: Array.from(new Set(url.searchParams.keys())).sort(),
+      urlLength: value.length,
+    }
+  } catch {
+    return {
+      invalidUrl: true,
+      urlLength: value.length,
+    }
+  }
+}
+
+function openDefaultBrowserUrl(url: string): void {
+  if (!isDefaultBrowserNavigationUrl(url)) {
+    recordDefaultBrowserDebugEvent('incoming-url-ignored', describeDefaultBrowserNavigationUrl(url))
+    return
+  }
+
+  if (!app.isReady() || !defaultBrowserUrlRoutingReady) {
+    pendingDefaultBrowserUrls.push(url)
+    recordDefaultBrowserDebugEvent('incoming-url-queued', describeDefaultBrowserNavigationUrl(url))
+    return
+  }
+
+  const profileId = resolveProfileId()
+  recordDefaultBrowserDebugEvent('incoming-url-opened', {
+    ...describeDefaultBrowserNavigationUrl(url),
+    profileId,
+  })
+  openUrlInProfile(profileId, url)
+}
+
+function flushPendingDefaultBrowserUrls(): void {
+  if (pendingDefaultBrowserUrls.length === 0) return
+  const urls = pendingDefaultBrowserUrls.splice(0)
+  for (const url of urls) {
+    openDefaultBrowserUrl(url)
+  }
+}
+
+function extractDefaultBrowserUrlsFromArgv(argv: readonly string[]): string[] {
+  return argv.filter(isDefaultBrowserNavigationUrl)
+}
+
 function registerDefaultBrowserHandlers(): void {
   ipcMain.handle(DEFAULT_BROWSER_GET_STATUS_CHANNEL, () => getDefaultBrowserStatus())
   ipcMain.handle(DEFAULT_BROWSER_SET_CHANNEL, (): SetDefaultBrowserResponse => {
@@ -1157,6 +1217,12 @@ function registerDefaultBrowserHandlers(): void {
     return response
   })
 }
+
+app.on('open-url', (event, url) => {
+  event.preventDefault()
+  recordDefaultBrowserDebugEvent('open-url', describeDefaultBrowserNavigationUrl(url))
+  openDefaultBrowserUrl(url)
+})
 
 function startDefaultBrowserDebugServer(): void {
   if (!DEFAULT_BROWSER_DEBUG_PORT || defaultBrowserDebugServer) return
@@ -1301,6 +1367,9 @@ app.whenReady().then(async () => {
   })
   registerSettingsHandlers()
   registerDefaultBrowserHandlers()
+  for (const url of extractDefaultBrowserUrlsFromArgv(process.argv)) {
+    openDefaultBrowserUrl(url)
+  }
   startDefaultBrowserDebugServer()
   registerContentBlockingHandlers({
     resolveSessionForWindow: (window) => {
@@ -1586,6 +1655,8 @@ app.whenReady().then(async () => {
     },
   })
   await restoreInitialBrowserWindows()
+  defaultBrowserUrlRoutingReady = true
+  flushPendingDefaultBrowserUrls()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
