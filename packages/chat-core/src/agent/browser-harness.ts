@@ -190,6 +190,13 @@ export function getBrowserHarnessToolLabel(toolName: string | undefined): string
   return getBrowserHarnessToolMetadata(toolName)?.runningTitle || toolName || 'Browser harness'
 }
 
+// Registration/display name for a browser-harness tool. This is the single
+// source of truth for the tool's display label across the app — the main-process
+// tool definitions (browser-tools.ts) derive their ToolDefinition.label from it.
+export function getBrowserHarnessDisplayName(toolName: string | undefined): string {
+  return getBrowserHarnessToolMetadata(toolName)?.displayName || toolName || 'Browser'
+}
+
 export function getBrowserHarnessDetailLabel(toolName: string | undefined, fallbackLabel = 'browser harness'): string {
   return getBrowserHarnessToolMetadata(toolName)?.noun || fallbackLabel
 }
