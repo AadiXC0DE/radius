@@ -131,6 +131,28 @@ export class BrowserPageSession {
     return valueRecord(await this.helper.callHelper('observe', [maxTextChars]))
   }
 
+  /** Lean page snapshot (top controls, focus, dialogs) for post-action deltas. */
+  async compactObserve(): Promise<Record<string, unknown>> {
+    return valueRecord(await this.helper.callHelper('compactObserve', []))
+  }
+
+  /** Visible links matching text/href substrings, with locators. */
+  async findLinks(query: { text?: string; href?: string }, limit?: number): Promise<unknown[]> {
+    const result = await this.helper.callHelper('findLinks', [query ?? {}, limit ?? 50])
+    return Array.isArray(result) ? result : []
+  }
+
+  /** Visible elements whose text contains the query, with locators. */
+  async searchText(query: string, limit?: number): Promise<unknown[]> {
+    const result = await this.helper.callHelper('searchText', [query, limit ?? 30])
+    return Array.isArray(result) ? result : []
+  }
+
+  /** Parse an HTML string (e.g. fetched markup) into { title, links, text }. */
+  async parseHtml(html: string): Promise<Record<string, unknown>> {
+    return valueRecord(await this.helper.callHelper('parseHtml', [html]))
+  }
+
   async inspectPage(options: BrowserPageInspectOptions): Promise<Record<string, unknown>> {
     return valueRecord(await this.helper.callHelper('inspectPage', [options]))
   }
@@ -140,16 +162,33 @@ export class BrowserPageSession {
     action: string,
     payload: Record<string, unknown> = {},
   ): Promise<unknown> {
+    // A cross-origin iframe's DOM lives in its own CDP session, invisible to the
+    // main isolated world. When the locator crosses such a boundary, resolve the
+    // frame chain over CDP and run the in-page helper inside the deepest frame's
+    // isolated world; `offset` translates that frame's coordinates to top-level.
+    // `target` is null for same-origin chains (and chains we can't resolve at the
+    // CDP layer), which keep running entirely in the main isolated world.
+    const target = descriptor.frameSelectors?.length
+      ? await this.resolveOopifTarget(descriptor).catch(() => null)
+      : null
+    const runHelper = (helperAction: string): Promise<unknown> => (
+      target
+        ? this.helper.callHelperInFrame(target.sessionId, target.frameId, 'performLocatorAction', [
+          { ...descriptor, frameSelectors: undefined },
+          helperAction,
+          payload,
+        ])
+        : this.helper.callHelper('performLocatorAction', [descriptor, helperAction, payload])
+    )
+    const offsetX = target?.offsetX ?? 0
+    const offsetY = target?.offsetY ?? 0
+
     if (action === 'click' || action === 'dblclick') {
-      const prep = valueRecord(await this.helper.callHelper('performLocatorAction', [
-        descriptor,
-        action === 'click' ? 'clickPrep' : 'dblclickPrep',
-        payload,
-      ]))
+      const prep = valueRecord(await runHelper(action === 'click' ? 'clickPrep' : 'dblclickPrep'))
       if (prep.ok !== true) return prep
       const point = valueRecord(prep.point)
-      const x = Number(point.x)
-      const y = Number(point.y)
+      const x = offsetX + Number(point.x)
+      const y = offsetY + Number(point.y)
       if (!Number.isFinite(x) || !Number.isFinite(y)) {
         return {
           ...prep,
@@ -167,8 +206,16 @@ export class BrowserPageSession {
       return prep
     }
     if (action === 'type' || action === 'press') {
-      const prep = valueRecord(await this.helper.callHelper('performLocatorAction', [descriptor, 'clickPrep', payload]))
+      const prep = valueRecord(await runHelper('clickPrep'))
       if (prep.ok !== true) return prep
+      // Cross-origin input must be focused via a real top-level click first;
+      // `insertText`/keypress dispatch to whatever frame currently holds focus.
+      if (target) {
+        const point = valueRecord(prep.point)
+        const x = offsetX + Number(point.x)
+        const y = offsetY + Number(point.y)
+        if (Number.isFinite(x) && Number.isFinite(y)) await this.dispatchMouseClick({ x, y })
+      }
       if (action === 'type') {
         await this.insertText(String(payload.value ?? ''))
       } else {
@@ -187,7 +234,7 @@ export class BrowserPageSession {
       }
       return prep
     }
-    return this.helper.callHelper('performLocatorAction', [descriptor, action, payload])
+    return runHelper(action)
   }
 
   async selectModernControlOption(controlMatcher: unknown, optionMatcher: unknown): Promise<Record<string, unknown>> {
@@ -285,6 +332,92 @@ export class BrowserPageSession {
       deviceScaleFactor,
       scrollX: Math.max(0, Math.round(scrollX)),
       scrollY: Math.max(0, Math.round(scrollY)),
+    }
+  }
+
+  /**
+   * Walks a locator's `frameSelectors` over CDP to find a target inside one or
+   * more out-of-process iframes, which the main isolated world cannot reach. At
+   * each hop it locates the iframe element, reads its content-box origin (to
+   * accumulate a frame-local → top-level coordinate offset), resolves the
+   * child's content frameId, and switches into that frame's CDP session.
+   *
+   * Returns the deepest frame's `sessionId`/`frameId` plus the accumulated
+   * `offset`, or `null` when the chain is fully same-origin / not resolvable at
+   * the CDP layer (callers then run entirely in the main isolated world).
+   */
+  private async resolveOopifTarget(
+    descriptor: BrowserPageLocatorDescriptor,
+  ): Promise<{ sessionId: string; frameId: string; offsetX: number; offsetY: number } | null> {
+    const frameSelectors = descriptor.frameSelectors
+    if (!frameSelectors?.length) return null
+    let sessionId: string | undefined
+    let frameId: string | null = null
+    let offsetX = 0
+    let offsetY = 0
+    let crossedBoundary = false
+    for (const selector of frameSelectors) {
+      const rootNodeId = await this.documentRootNodeId(sessionId)
+      if (rootNodeId === null) return null
+      const iframeNodeId = await this.querySelectorNodeId(rootNodeId, selector, sessionId)
+      if (iframeNodeId === null) return null
+      const contentFrameId = await this.contentFrameId(iframeNodeId, sessionId)
+      if (!contentFrameId) return null
+      const childSession = this.transport.getSessionForFrame(contentFrameId)
+      // No child session means the iframe shares this process (same-origin);
+      // the in-page helper resolves those, so defer to it.
+      if (!childSession) return null
+      const topLeft = await this.contentBoxTopLeft(iframeNodeId, sessionId)
+      if (topLeft) {
+        offsetX += topLeft.x
+        offsetY += topLeft.y
+      }
+      sessionId = childSession
+      frameId = contentFrameId
+      crossedBoundary = true
+    }
+    if (!crossedBoundary || sessionId === undefined || frameId === null) return null
+    return { sessionId, frameId, offsetX, offsetY }
+  }
+
+  /** Document root nodeId for the main session or a subordinate OOPIF session. */
+  private async documentRootNodeId(sessionId?: string): Promise<number | null> {
+    const documentResult = await this.transport.sendJson('DOM.getDocument', { depth: 0 }, sessionId)
+    return numberFrom(valueRecord(documentResult.root).nodeId)
+  }
+
+  /** First element matching `selector` under `rootNodeId`, or null. */
+  private async querySelectorNodeId(rootNodeId: number, selector: string, sessionId?: string): Promise<number | null> {
+    const queryResult = await this.transport
+      .sendJson('DOM.querySelector', { nodeId: rootNodeId, selector }, sessionId)
+      .catch(() => ({} as CdpResult))
+    const nodeId = numberFrom(queryResult.nodeId)
+    return nodeId && nodeId !== 0 ? nodeId : null
+  }
+
+  /** Content (child document) frameId of an iframe element node, or null. */
+  private async contentFrameId(nodeId: number, sessionId?: string): Promise<string | null> {
+    const described = await this.transport
+      .sendJson('DOM.describeNode', { nodeId }, sessionId)
+      .catch(() => ({} as CdpResult))
+    const node = valueRecord(described.node)
+    return typeof node.frameId === 'string' ? node.frameId : null
+  }
+
+  /** Top-left of an element's content box, in its own session's coordinates. */
+  private async contentBoxTopLeft(nodeId: number, sessionId?: string): Promise<{ x: number; y: number } | null> {
+    const quadsResult = await this.transport
+      .sendJson('DOM.getContentQuads', { nodeId }, sessionId)
+      .catch(() => ({} as CdpResult))
+    const quads = Array.isArray(quadsResult.quads) ? quadsResult.quads : []
+    const quad = Array.isArray(quads[0]) ? quads[0] : null
+    if (!quad || quad.length < 8) return null
+    const xs = [numberFrom(quad[0]), numberFrom(quad[2]), numberFrom(quad[4]), numberFrom(quad[6])]
+    const ys = [numberFrom(quad[1]), numberFrom(quad[3]), numberFrom(quad[5]), numberFrom(quad[7])]
+    if (xs.some((value) => value === null) || ys.some((value) => value === null)) return null
+    return {
+      x: Math.min(...(xs as number[])),
+      y: Math.min(...(ys as number[])),
     }
   }
 

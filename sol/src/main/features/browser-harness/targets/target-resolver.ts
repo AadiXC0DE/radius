@@ -1,4 +1,5 @@
 import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
+import { isNewtabUrl } from '../../../../shared/internal-pages/urls.ts'
 
 export interface BrowserHarnessTargetCandidate {
   id: number
@@ -56,7 +57,11 @@ export function isBrowserHarnessDisallowedTargetUrl(raw: string | undefined): bo
   if (!raw) return false
   try {
     const url = new URL(raw)
-    return url.protocol === 'browser-shell:' && url.hostname === 'chat'
+    // The new-tab page is served at the chat URL (NEWTAB_URL = browser-shell://chat/),
+    // so a bare browser-shell://chat tab is a real, navigable browser tab the harness
+    // may target. Only an actual chat conversation (browser-shell://chat?id=...) is the
+    // agent's own UI surface that must not be targeted.
+    return url.protocol === 'browser-shell:' && url.hostname === 'chat' && !isNewtabUrl(raw)
   } catch {
     return false
   }

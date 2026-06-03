@@ -1,0 +1,290 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { JSDOM, VirtualConsole } from 'jsdom'
+
+import { browserPageHelperFactory } from '../../src/main/features/browser-harness/page-session/helper-source.ts'
+import { obstructionHint, candidateHint } from '../../src/main/features/browser-harness/user-runtime/locators/error-hints.ts'
+
+const quietConsole = new VirtualConsole()
+quietConsole.on('jsdomError', () => {})
+
+type Recovery = { kind: string; cssPath?: string; elementHtml?: string }
+type HitTarget = { cssPath: string; elementHtml: string; role: string; name: string; recovery: Recovery }
+type Candidate = { role: string; name: string; cssPath: string; elementHtml: string }
+type CompactObservation = { url: string; title: string; focused: unknown; controlCount: number; controls: Array<{ node_id: string; role: string; name: string }>; dialogs: unknown[] }
+type Helper = {
+  performLocatorAction: (
+    descriptor: Record<string, unknown>,
+    action: string,
+    payload?: Record<string, unknown>,
+  ) => Promise<unknown>
+  compactObserve: () => CompactObservation
+  findLinks: (query?: { text?: string; href?: string }, limit?: number) => Array<{ text: string; href: string; node_id: string; cssPath: string }>
+  searchText: (query: string, limit?: number) => Array<{ node_id: string; cssPath: string; text: string }>
+  parseHtml: (html: string) => { title?: string; links?: Array<{ text: string; href: string }>; text?: string; error?: string }
+  _obstructionInternals: {
+    describeHitTarget: (target: Element) => HitTarget
+  }
+  _resolveInternals: {
+    suggestCandidates: (descriptor: Record<string, unknown>) => Candidate[]
+  }
+}
+
+// Run an action against a jsdom document. patchBox installs a non-zero bounding
+// box on Element so performLocatorPrep's geometry/visibility gates pass (jsdom
+// has no layout); the editable/checked logic under test is attribute-driven.
+async function withHelper(
+  html: string,
+  run: (helper: Helper, doc: Document) => Promise<void>,
+  { patchBox = false }: { patchBox?: boolean } = {},
+) {
+  const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`, { virtualConsole: quietConsole })
+  const g = globalThis as Record<string, unknown>
+  // The in-page factory references DOM globals (constructors used in instanceof
+  // checks and event construction) that exist in a real browser; mirror the
+  // ones the action paths touch from the jsdom window.
+  const globalKeys = ['window', 'document', 'location', 'CSS', 'Element', 'Node', 'HTMLElement', 'HTMLInputElement', 'HTMLLabelElement', 'HTMLDetailsElement', 'Event', 'InputEvent', 'DragEvent', 'KeyboardEvent', 'MouseEvent', 'CustomEvent']
+  const prev: Record<string, unknown> = {}
+  for (const key of globalKeys) {
+    prev[key] = g[key]
+    g[key] = key === 'window' ? dom.window : (dom.window as unknown as Record<string, unknown>)[key]
+  }
+  const proto = dom.window.Element.prototype as unknown as { getBoundingClientRect: () => DOMRect }
+  const originalRect = proto.getBoundingClientRect
+  if (patchBox) {
+    proto.getBoundingClientRect = () => ({ x: 0, y: 0, width: 10, height: 10, top: 0, left: 0, right: 10, bottom: 10, toJSON() {} } as DOMRect)
+  }
+  try {
+    const helper = browserPageHelperFactory() as unknown as Helper
+    await run(helper, dom.window.document)
+  } finally {
+    if (patchBox) proto.getBoundingClientRect = originalRect
+    for (const key of globalKeys) g[key] = prev[key]
+  }
+}
+
+test('fill on a readonly input reports "element is not editable"', async () => {
+  await withHelper('<input id="ro" readonly>', async (helper) => {
+    const res = await helper.performLocatorAction({ kind: 'css', value: '#ro' }, 'fill', { value: 'x' }) as Record<string, unknown>
+    assert.equal(res.ok, false)
+    assert.equal(res.error, 'element is not editable')
+  })
+})
+
+test('fill on a disabled input reports "element is not enabled"', async () => {
+  await withHelper('<input id="dis" disabled>', async (helper) => {
+    const res = await helper.performLocatorAction({ kind: 'css', value: '#dis' }, 'fill', { value: 'x' }) as Record<string, unknown>
+    assert.equal(res.ok, false)
+    assert.equal(res.error, 'element is not enabled')
+  })
+})
+
+test('fill on an editable input sets the value', async () => {
+  await withHelper('<input id="ok">', async (helper, doc) => {
+    const res = await helper.performLocatorAction({ kind: 'css', value: '#ok' }, 'fill', { value: 'hello' }) as Record<string, unknown>
+    assert.equal(res.ok, true)
+    assert.equal((doc.getElementById('ok') as HTMLInputElement).value, 'hello')
+  }, { patchBox: true })
+})
+
+test('check toggles a checkbox and verifies the resulting state', async () => {
+  await withHelper('<input type="checkbox" id="cb">', async (helper, doc) => {
+    const res = await helper.performLocatorAction({ kind: 'css', value: '#cb' }, 'check') as Record<string, unknown>
+    assert.equal(res.ok, true)
+    assert.equal((doc.getElementById('cb') as HTMLInputElement).checked, true)
+  }, { patchBox: true })
+})
+
+test('check is a no-op when the box is already checked', async () => {
+  await withHelper('<input type="checkbox" id="cb" checked>', async (helper, doc) => {
+    const res = await helper.performLocatorAction({ kind: 'css', value: '#cb' }, 'check') as Record<string, unknown>
+    assert.equal(res.ok, true)
+    assert.equal((doc.getElementById('cb') as HTMLInputElement).checked, true)
+  }, { patchBox: true })
+})
+
+// Obstruction hint: when an overlay intercepts a click, the engine describes
+// the intercepting element and finds a dismiss control within the overlay
+// surface, and the user-runtime folds that into an actionable error hint.
+test('describeHitTarget surfaces a dismiss control for a real overlay', async () => {
+  await withHelper(
+    '<div id="modal" role="dialog"><button id="x" aria-label="Close">×</button><div id="cover">overlay</div></div>',
+    async (helper, doc) => {
+      const hit = helper._obstructionInternals.describeHitTarget(doc.getElementById('cover')!)
+      assert.equal(hit.cssPath, '#cover')
+      assert.equal(hit.recovery.kind, 'dismiss')
+      assert.equal(hit.recovery.cssPath, '#x')
+    },
+    { patchBox: true },
+  )
+})
+
+test('describeHitTarget suggests clicking through a cover element (control visual layer)', async () => {
+  await withHelper(
+    '<label id="lab"><input type="radio" id="r"><span id="cover" class="radio-inner">Option</span></label>',
+    async (helper, doc) => {
+      const hit = helper._obstructionInternals.describeHitTarget(doc.getElementById('cover')!)
+      assert.equal(hit.recovery.kind, 'clickThrough')
+      assert.equal(hit.recovery.cssPath, '#lab')
+    },
+    { patchBox: true },
+  )
+})
+
+test('describeHitTarget falls back to force for an overlay with no handle', async () => {
+  await withHelper(
+    '<div id="modal" role="dialog"><div id="cover">overlay with no close button</div></div>',
+    async (helper, doc) => {
+      const hit = helper._obstructionInternals.describeHitTarget(doc.getElementById('cover')!)
+      assert.equal(hit.recovery.kind, 'force')
+    },
+    { patchBox: true },
+  )
+})
+
+test('obstructionHint points at the dismiss locator for a real overlay', () => {
+  const hint = obstructionHint({ cssPath: '#cover', role: 'generic', recovery: { kind: 'dismiss', cssPath: '#x', elementHtml: '<button aria-label="Close">' } })
+  assert.match(hint ?? '', /Clear it first: locator\("#x"\)\.click\(\)/)
+  assert.match(hint ?? '', /Do not reissue the same target/)
+})
+
+test('obstructionHint suggests clicking through a cover element', () => {
+  const hint = obstructionHint({ cssPath: '#cover', recovery: { kind: 'clickThrough', cssPath: '#lab', elementHtml: '<label>' } })
+  assert.match(hint ?? '', /click that element directly/)
+  assert.match(hint ?? '', /locator\("#lab"\)/)
+})
+
+test('obstructionHint falls back to force when no handle is known', () => {
+  const hint = obstructionHint({ cssPath: '#cover', role: 'dialog', recovery: { kind: 'force' } })
+  assert.match(hint ?? '', /retry with \{ force: true \}/)
+  assert.match(hint ?? '', /locator\("#cover"\)/)
+})
+
+test('obstructionHint is null without hit-target data', () => {
+  assert.equal(obstructionHint(undefined), null)
+  assert.equal(obstructionHint({}), null)
+})
+
+// No-match candidate suggestions: when a locator resolves nothing, the engine
+// proposes the closest visible interactive elements by role + name similarity,
+// and the user-runtime folds them into the error.
+test('suggestCandidates proposes same-role elements with similar names', async () => {
+  await withHelper(
+    '<button id="bag">Add to bag</button><button id="wish">Add to wishlist</button><a id="home" href="/">Home</a>',
+    async (helper) => {
+      const candidates = helper._resolveInternals.suggestCandidates({ kind: 'role', value: 'button', name: 'Add to Cart' })
+      const paths = candidates.map((c) => c.cssPath)
+      assert.ok(paths.includes('#bag'), 'expected the "Add to bag" button suggested')
+      assert.ok(paths.includes('#wish'), 'expected the "Add to wishlist" button suggested')
+      assert.ok(!paths.includes('#home'), 'unrelated link should not be suggested')
+    },
+    { patchBox: true },
+  )
+})
+
+test('clickPrep on a no-match attaches candidates end to end', async () => {
+  await withHelper(
+    '<button id="bag">Add to bag</button><button id="wish">Add to wishlist</button>',
+    async (helper) => {
+      const res = await helper.performLocatorAction(
+        { kind: 'role', value: 'button', name: 'Add to Cart' },
+        'clickPrep',
+      ) as Record<string, unknown>
+      assert.equal(res.ok, false)
+      assert.equal(res.error, 'element not found')
+      const candidates = (res.candidates as Candidate[]) ?? []
+      assert.ok(candidates.some((c) => c.cssPath === '#bag'), 'expected a candidate suggestion on no-match')
+    },
+    { patchBox: true },
+  )
+})
+
+test('getByRole name matching is accent-insensitive', async () => {
+  await withHelper('<button id="b">Café Économy</button>', async (helper) => {
+    const count = await helper.performLocatorAction({ kind: 'role', value: 'button', name: 'cafe economy' }, 'count')
+    assert.equal(count, 1, 'plain ASCII name should match the accented button')
+  })
+})
+
+test('compactObserve returns a lean snapshot without duplicated subsets', async () => {
+  await withHelper(
+    '<a id="lnk" href="/x">Home</a><button id="btn">Buy now</button><input id="in">',
+    async (helper) => {
+      const snap = helper.compactObserve()
+      assert.equal(typeof snap.url, 'string')
+      assert.ok(Array.isArray(snap.controls), 'controls is an array')
+      assert.ok(snap.controls.length >= 2, 'collected the visible controls')
+      assert.ok(snap.controls.every((c) => 'node_id' in c && 'role' in c && 'name' in c))
+      // The lean shape must NOT carry the full observe()'s duplicated arrays.
+      assert.ok(!('links' in snap) && !('buttons' in snap) && !('inputs' in snap) && !('text' in snap))
+    },
+    { patchBox: true },
+  )
+})
+
+test('findLinks filters visible links by text and href', async () => {
+  await withHelper(
+    '<a id="a1" href="/cart">View cart</a><a id="a2" href="/help">Help center</a><a id="a3" href="/cart/checkout">Checkout</a>',
+    async (helper) => {
+      const byText = helper.findLinks({ text: 'cart' })
+      assert.ok(byText.some((l) => l.cssPath === '#a1'), 'matched link text "cart"')
+      assert.ok(!byText.some((l) => l.cssPath === '#a2'), 'unrelated link excluded')
+      const byHref = helper.findLinks({ href: '/cart/checkout' })
+      assert.equal(byHref.length, 1)
+      assert.equal(byHref[0].cssPath, '#a3')
+    },
+    { patchBox: true },
+  )
+})
+
+test('searchText returns visible elements containing the query with locators', async () => {
+  await withHelper('<div id="d">Order total: $42.00</div><span id="s">Subtotal</span>', async (helper) => {
+    const hits = helper.searchText('Order total')
+    assert.ok(hits.some((h) => h.cssPath === '#d'), 'found the matching element')
+    assert.ok(hits.every((h) => typeof h.node_id === 'string'))
+  }, { patchBox: true })
+})
+
+test('parseHtml extracts title, links, and text from an HTML string', async () => {
+  await withHelper('<div></div>', async (helper) => {
+    const parsed = helper.parseHtml('<html><head><title>Report</title></head><body><a href="/doc/1">Volume 1</a><p>Body text here</p></body></html>')
+    assert.equal(parsed.title, 'Report')
+    assert.ok(parsed.links?.some((l) => l.href === '/doc/1' && l.text === 'Volume 1'))
+    assert.match(parsed.text ?? '', /Body text here/)
+  })
+})
+
+test('suggestCandidates excludes accessibility skip-links', async () => {
+  await withHelper(
+    '<button id="skip">Skip to content</button><button id="bag">Add to bag</button>',
+    async (helper) => {
+      // #skip scores higher (role + name similar to "Skip to cart") but is a
+      // skip-link, so it must be dropped; #bag is the only valid suggestion.
+      const paths = helper._resolveInternals.suggestCandidates({ kind: 'role', value: 'button', name: 'Skip to cart' }).map((c) => c.cssPath)
+      assert.ok(!paths.includes('#skip'), 'skip-link should be excluded')
+      assert.ok(paths.includes('#bag'), 'the real button should still be suggested')
+    },
+    { patchBox: true },
+  )
+})
+
+test('suggestCandidates returns nothing for a CSS locator', async () => {
+  await withHelper('<button id="bag">Add to bag</button>', async (helper) => {
+    assert.deepEqual(helper._resolveInternals.suggestCandidates({ kind: 'css', value: '#nope' }), [])
+  }, { patchBox: true })
+})
+
+test('candidateHint lists locators for the suggestions', () => {
+  const hint = candidateHint([
+    { role: 'button', name: 'Add to bag', cssPath: '#bag', elementHtml: '<button>' },
+    { role: 'button', name: 'Add to wishlist', cssPath: '#wish', elementHtml: '<button>' },
+  ])
+  assert.match(hint ?? '', /Nearby visible candidates/)
+  assert.match(hint ?? '', /locator\("#bag"\) \[button\] "Add to bag"/)
+  assert.match(hint ?? '', /do not reissue the same locator/)
+})
+
+test('candidateHint is null without candidates', () => {
+  assert.equal(candidateHint(undefined), null)
+  assert.equal(candidateHint([]), null)
+})

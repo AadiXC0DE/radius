@@ -207,6 +207,7 @@ test('BrowserPageSession initializes attached CDP target sessions for OOPIFs', a
       'DOM.enable',
       'Network.enable',
       'Page.setLifecycleEventsEnabled',
+      'Page.getFrameTree',
       'Page.addScriptToEvaluateOnNewDocument',
     ],
   )

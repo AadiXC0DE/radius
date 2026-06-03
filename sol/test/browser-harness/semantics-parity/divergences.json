@@ -1,0 +1,6 @@
+{
+  "_comment": "Known, accepted differences between our in-page semantics engine (helper-source.ts) and Playwright's injected engine. The parity harness (parity.test.ts) confirms agreement on the fixtures it covers; this file documents the tail we have intentionally not closed. P4 burns these down — moving an item here to a passing fixture as it is fixed. A NEW divergence (a fixture that fails) is a regression, not an allowlist entry.",
+  "_note_generated_content": "The static diff flagged ::before/::after attr()/counter content as a gap; the parity harness proved it is NOT a divergence in real Chromium (getComputedStyle resolves attr() in computed content to a quoted string, which pseudoElementContent already extracts). Counters remain unhandled but are vanishingly rare in accessible names.",
+  "_note_aria_owns_combobox": "Closed: naming a custom combobox/listbox from its selected option now merges aria-owns descendants (ownedElementsDeep in helper-source.ts), matching Playwright. Covered by the 'embedded combobox name merges aria-owns selected option' parity fixture.",
+  "acceptedDivergences": []
+}

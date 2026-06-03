@@ -5,6 +5,7 @@ import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/ag
 
 import { getBrowserPageSession } from '../page-session/index.ts'
 import { withTimeout } from '../operations/browser-harness-utils.ts'
+import { normalizeBrowserRunErrorMessage } from './run-error-message.ts'
 
 import type {
   BrowserRunActionTraceEntry,
@@ -392,6 +393,14 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
       options.timeoutMs,
       'browser_run',
     )
+  } catch (error) {
+    // Guarantee a textful failure so the cause always reaches the model and the
+    // artifact log instead of collapsing to a generic "Tool failed". Errors
+    // thrown by the locator/browser layers already carry rich messages — re-throw
+    // those untouched to preserve their stack trace and type; only backfill
+    // non-Error throws and empty messages.
+    if (error instanceof Error && (error.message || '').trim()) throw error
+    throw new Error(normalizeBrowserRunErrorMessage(error))
   } finally {
     timers.cleanup()
   }
