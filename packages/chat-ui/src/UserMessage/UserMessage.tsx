@@ -25,7 +25,6 @@ import { useUserMessageState } from './useUserMessageState'
 
 const READ_ONLY_SENT_MESSAGE_LINE_HEIGHT_PX = 24
 const COLLAPSED_SENT_MESSAGE_LINE_COUNT = 20
-const SENT_MESSAGE_OVERFLOW_TOLERANCE_PX = 1
 const COLLAPSED_SENT_MESSAGE_MAX_HEIGHT_PX =
   READ_ONLY_SENT_MESSAGE_LINE_HEIGHT_PX * COLLAPSED_SENT_MESSAGE_LINE_COUNT
 
@@ -67,10 +66,6 @@ async function copyTextToClipboard(text: string): Promise<void> {
   textarea.select()
   document.execCommand('copy')
   document.body.removeChild(textarea)
-}
-
-function isSentMessageOverflowing(editorEl: HTMLElement): boolean {
-  return editorEl.scrollHeight > COLLAPSED_SENT_MESSAGE_MAX_HEIGHT_PX + SENT_MESSAGE_OVERFLOW_TOLERANCE_PX
 }
 
 export const UserMessage: React.FC<UserMessageProps> = (props) => {
@@ -172,74 +167,16 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
     'inline-flex size-6 items-center justify-center rounded-[9px] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 dark:text-neutral-500 dark:hover:bg-neutral-800 dark:hover:text-neutral-200'
   const inlineActionIconClassName = 'size-3.5 translate-y-[0.5px]'
   const shouldRenderRuntimeSelectors = shouldShowToolbar && !isEditing
-  const sentMessageReadOnlyMaxHeight = isInlineReadOnly
-    ? isSentMessageExpanded
-      ? null
-      : COLLAPSED_SENT_MESSAGE_MAX_HEIGHT_PX
-    : undefined
 
-  const updateSentMessageOverflow = React.useCallback(() => {
-    if (!isInlineReadOnly) {
-      setCanExpandSentMessage(false)
-      return
-    }
-
-    const editorEl = containerRef.current?.querySelector('.ProseMirror') as HTMLElement | null
-    if (!editorEl) return
-
-    setCanExpandSentMessage(isSentMessageOverflowing(editorEl))
-  }, [containerRef, isInlineReadOnly])
-
+  // Collapse long sent messages; the editor owns measurement (it owns the DOM) and
+  // reports overflow back here so we only keep the show-more affordance as policy.
   React.useLayoutEffect(() => {
     setIsSentMessageExpanded(false)
   }, [contentAsHTML, text])
 
-  React.useEffect(() => {
-    if (!isInlineReadOnly) {
-      setCanExpandSentMessage(false)
-      return
-    }
-
-    const editorEl = containerRef.current?.querySelector('.ProseMirror') as HTMLElement | null
-    if (!editorEl) return
-
-    updateSentMessageOverflow()
-    const animationFrameId = typeof window.requestAnimationFrame === 'function'
-      ? window.requestAnimationFrame(updateSentMessageOverflow)
-      : null
-    const timeoutId = window.setTimeout(updateSentMessageOverflow, 0)
-    const resizeObserver = typeof ResizeObserver !== 'undefined'
-      ? new ResizeObserver(updateSentMessageOverflow)
-      : null
-    const mutationObserver = typeof MutationObserver !== 'undefined'
-      ? new MutationObserver(updateSentMessageOverflow)
-      : null
-
-    resizeObserver?.observe(editorEl)
-    mutationObserver?.observe(editorEl, {
-      childList: true,
-      characterData: true,
-      subtree: true,
-    })
-    window.addEventListener('resize', updateSentMessageOverflow)
-
-    return () => {
-      if (animationFrameId !== null) {
-        window.cancelAnimationFrame(animationFrameId)
-      }
-      window.clearTimeout(timeoutId)
-      resizeObserver?.disconnect()
-      mutationObserver?.disconnect()
-      window.removeEventListener('resize', updateSentMessageOverflow)
-    }
-  }, [
-    contentAsHTML,
-    containerRef,
-    isInlineReadOnly,
-    isSentMessageExpanded,
-    text,
-    updateSentMessageOverflow,
-  ])
+  const handleSentMessageOverflowChange = React.useCallback((overflowing: boolean) => {
+    setCanExpandSentMessage(overflowing)
+  }, [])
 
   const handleCopyMessage = React.useCallback(
     async (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -405,7 +342,13 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
               onKeyDown={handleEditorKeyDown}
               extensions={editorExtensions as unknown[] | undefined}
               immediatelyRender={isInlineReadOnly}
-              readOnlyMaxHeight={sentMessageReadOnlyMaxHeight}
+              readOnlyCollapsedMaxHeight={
+                isInlineReadOnly ? COLLAPSED_SENT_MESSAGE_MAX_HEIGHT_PX : undefined
+              }
+              readOnlyExpanded={isSentMessageExpanded}
+              onReadOnlyOverflowChange={
+                isInlineReadOnly ? handleSentMessageOverflowChange : undefined
+              }
               className={cn(
                 'chat-input-scroll w-full bg-transparent py-0 text-sm focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed resize-none overflow-y-auto',
                 visualStyle === 'inline-start'

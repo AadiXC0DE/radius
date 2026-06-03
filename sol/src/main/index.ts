@@ -1110,6 +1110,7 @@ const DEFAULT_BROWSER_DEBUG_PORT = Number(process.env.SOL_DEFAULT_BROWSER_DEBUG_
 
 let defaultBrowserDebugServer: Server | null = null
 const pendingDefaultBrowserUrls: string[] = []
+const MAX_PENDING_DEFAULT_BROWSER_URLS = 32
 let defaultBrowserUrlRoutingReady = false
 const defaultBrowserDebugEvents: Array<{
   timestamp: string
@@ -1176,7 +1177,14 @@ function openDefaultBrowserUrl(url: string): void {
   }
 
   if (!app.isReady() || !defaultBrowserUrlRoutingReady) {
-    pendingDefaultBrowserUrls.push(url)
+    // Bound the queue and drop duplicates so a slow or failed startup can't grow it
+    // without limit; if the cap is exceeded, keep the most recent URLs.
+    if (!pendingDefaultBrowserUrls.includes(url)) {
+      pendingDefaultBrowserUrls.push(url)
+      if (pendingDefaultBrowserUrls.length > MAX_PENDING_DEFAULT_BROWSER_URLS) {
+        pendingDefaultBrowserUrls.shift()
+      }
+    }
     recordDefaultBrowserDebugEvent('incoming-url-queued', describeDefaultBrowserNavigationUrl(url))
     return
   }
@@ -1654,9 +1662,14 @@ app.whenReady().then(async () => {
       },
     },
   })
-  await restoreInitialBrowserWindows()
-  defaultBrowserUrlRoutingReady = true
-  flushPendingDefaultBrowserUrls()
+  try {
+    await restoreInitialBrowserWindows()
+  } finally {
+    // Even if restoring prior windows fails, mark routing ready and drain any queued
+    // default-browser URLs so the handoff never stalls silently for the whole session.
+    defaultBrowserUrlRoutingReady = true
+    flushPendingDefaultBrowserUrls()
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
