@@ -197,6 +197,9 @@ export function useTerminalXtermViews({
     view.offData = null
     view.offState?.()
     view.offState = null
+    view.startedSessionKey = null
+    syncSnapshot(null, instanceId)
+    view.terminal.reset()
 
     void window.browserShell.terminal
       .start({
@@ -326,20 +329,6 @@ export function useTerminalXtermViews({
     return callback
   }, [disposeTerminalView, writeTerminalData])
 
-  const resetTerminalViews = React.useCallback(() => {
-    snapshotsByInstanceRef.current.clear()
-    for (const view of terminalViewsRef.current.values()) {
-      view.startedSessionKey = null
-      view.startToken = null
-      view.offData?.()
-      view.offData = null
-      view.offState?.()
-      view.offState = null
-      view.terminal.reset()
-    }
-    syncSnapshot(null)
-  }, [syncSnapshot])
-
   const stopTerminalInstance = React.useCallback((instanceId: string) => {
     const snapshot = snapshotsByInstanceRef.current.get(instanceId)
     if (!snapshot) return
@@ -368,7 +357,6 @@ export function useTerminalXtermViews({
   return {
     getTerminalContainerRef,
     focusTerminalInstance,
-    resetTerminalViews,
     stopTerminalInstance,
   }
 }

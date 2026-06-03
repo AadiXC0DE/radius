@@ -53,7 +53,6 @@ export function ProjectTerminalDock({
   const {
     focusTerminalInstance,
     getTerminalContainerRef,
-    resetTerminalViews,
     stopTerminalInstance,
   } = useTerminalXtermViews({
     activeInstanceId,
@@ -83,9 +82,8 @@ export function ProjectTerminalDock({
   })
 
   React.useEffect(() => {
-    resetTerminalViews()
     resetTerminalTabs()
-  }, [conversationId, projectPath, resetTerminalTabs, resetTerminalViews, scopeId])
+  }, [conversationId, projectPath, resetTerminalTabs, scopeId])
 
   const handleCloseTerminalTab = React.useCallback((tab: TerminalTab) => {
     closeTerminalTab(tab, stopTerminalInstance)

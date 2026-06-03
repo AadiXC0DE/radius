@@ -119,6 +119,27 @@ test('project terminal renders xterm and pipes raw PTY data through it', async (
   )
 })
 
+test('project terminal restarts attached-project sessions without a component reset race', async () => {
+  const dockSource = await readFile(dockPath, 'utf8')
+  const xtermSource = await readFile(xtermViewsPath, 'utf8')
+
+  assert.doesNotMatch(
+    dockSource,
+    /resetTerminalViews/,
+    'terminal views should not be reset by a later ProjectTerminalDock effect after the xterm hook starts a new PTY',
+  )
+  assert.match(
+    dockSource,
+    /React\.useEffect\(\(\) => \{\s*resetTerminalTabs\(\)\s*\}, \[conversationId, projectPath, resetTerminalTabs, scopeId\]\)/,
+    'project or conversation changes may reset terminal tabs, but not the xterm session view after start',
+  )
+  assert.match(
+    xtermSource,
+    /view\.offData\?\.\(\)[\s\S]*view\.offState\?\.\(\)[\s\S]*view\.startedSessionKey = null[\s\S]*syncSnapshot\(null, instanceId\)[\s\S]*view\.terminal\.reset\(\)[\s\S]*window\.browserShell\.terminal\s*\.\s*start/,
+    'the xterm hook should clear stale terminal state before starting the replacement project session',
+  )
+})
+
 test('project terminal tabs own isolated xterm views', async () => {
   const xtermSource = await readFile(xtermViewsPath, 'utf8')
   const viewportSource = await readFile(viewportPath, 'utf8')
@@ -250,7 +271,7 @@ test('chat surface reserves the dragged terminal height', async () => {
   )
   assert.match(
     source,
-    /bottomDockHeight: isTerminalOpen \? terminalHeightPx : 0/,
+    /bottomDockHeight(?:=\{|:\s*)isTerminalOpen \? terminalHeightPx : 0/,
     'chat surface layout should reserve the actual dragged terminal height',
   )
   assert.match(
