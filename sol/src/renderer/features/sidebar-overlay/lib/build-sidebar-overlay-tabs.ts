@@ -2,6 +2,7 @@ import type { SidebarOverlayTabEntry } from '../../../../shared/sidebar-overlay/
 
 import { getCachedFaviconDataUri } from '@renderer/shared/lib/favicon-cache'
 import { getBrowserTabChromeTitle } from '../../tabs/lib/browser-tab-title.ts'
+import type { BrowserTabDisplayTitleSource } from '../../tabs/lib/browser-tab-display-metadata.ts'
 import type { TabSlotView } from '../../tabs/lib/tab-slots.ts'
 
 /**
@@ -11,7 +12,7 @@ import type { TabSlotView } from '../../tabs/lib/tab-slots.ts'
  */
 export interface OverlaySourceTab {
   displayTitle?: string | null
-  displayTitleSource?: 'chat' | null
+  displayTitleSource?: BrowserTabDisplayTitleSource | null
   tabId: number
   title: string
   url: string

@@ -110,6 +110,30 @@ test('fullscreen chat terminal button lives in chrome beside the address bar', (
   )
 })
 
+test('terminal popout URLs render a terminal surface instead of a contentview', () => {
+  const cellContentSource = readBrowserShellSource('src/renderer/features/shell/components/browser-cell-content.tsx')
+  const splitCellSource = readBrowserShellSource('src/renderer/features/shell/components/browser-split-cell.tsx')
+  const terminalPopoutSurfaceSource = readBrowserShellSource('src/renderer/features/terminal/terminal-popout-surface.tsx')
+
+  assert.match(cellContentSource, /isNewtabUrl, parseTerminalPopoutPageUrl/)
+  assert.match(cellContentSource, /const terminalPopout = parseTerminalPopoutPageUrl\(cell\.cellUrl\)/)
+  assert.match(cellContentSource, /webContents && !chatId && !isNewtab && !terminalPopout/)
+  assert.match(cellContentSource, /key=\{`\$\{terminalPopout\.scopeId\}:\$\{terminalPopout\.conversationId\}:/)
+  assert.match(cellContentSource, /<TerminalPopoutSurface[\s\S]*payload=\{terminalPopout\}/)
+  assert.match(splitCellSource, /const terminalPopout = parseTerminalPopoutPageUrl\(cellUrl\)/)
+  assert.match(splitCellSource, /chatButtonAvailable && !chatId && !isNewtab && !terminalPopout/)
+  assert.doesNotMatch(
+    terminalPopoutSurfaceSource,
+    /resetTerminalViews/,
+    'terminal popout must not reset views after start because that clears the pending start token',
+  )
+  assert.doesNotMatch(
+    terminalPopoutSurfaceSource,
+    /<header|SquareTerminal/,
+    'fullscreen terminal popout should not render an inner terminal tab/header row',
+  )
+})
+
 test('project diff button lives in the Sol browser top bar', () => {
   const topBarSource = readBrowserShellSource('src/renderer/features/shell/components/browser-top-bar.tsx')
   const cellTopBarSource = readBrowserShellSource('src/renderer/features/shell/components/browser-cell-top-bar.tsx')

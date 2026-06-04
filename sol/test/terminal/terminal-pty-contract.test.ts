@@ -11,6 +11,10 @@ const sessionPath = join(
   import.meta.dirname,
   '../../src/main/lib/terminal/terminal-session.ts',
 )
+const cwdIntegrationPath = join(
+  import.meta.dirname,
+  '../../src/main/lib/terminal/terminal-cwd-integration.ts',
+)
 const contractsPath = join(
   import.meta.dirname,
   '../../src/shared/terminal/contracts.ts',
@@ -83,6 +87,37 @@ test('terminal contracts expose raw data and replay state', async () => {
     source,
     /BrowserShellTerminalOutputEntry|outputTail|echo\?:/,
     'terminal contracts should not expose the old React log or echo semantics',
+  )
+})
+
+test('terminal session tracks shell cwd from OSC 7 state reports', async () => {
+  const source = await readFile(sessionPath, 'utf8')
+  const cwdIntegrationSource = await readFile(cwdIntegrationPath, 'utf8')
+
+  assert.match(
+    source,
+    /createCwdIntegrationCommand/,
+    'terminal session should install shell integration for cwd reporting',
+  )
+  assert.match(
+    cwdIntegrationSource,
+    /\\x1b\\\]7;/,
+    'terminal session should parse OSC 7 cwd reports from PTY data',
+  )
+  assert.match(
+    source,
+    /this\.snapshot\.cwd = cwd[\s\S]*terminalStateChannel\(this\.snapshot\.id\)/,
+    'cwd changes should update the snapshot and broadcast terminal state',
+  )
+  assert.match(
+    cwdIntegrationSource,
+    /TerminalStartupIntegrationOutputFilter/,
+    'cwd shell integration setup should be hidden from visible terminal output',
+  )
+  assert.match(
+    source,
+    /removeSetupOutput\(data\)/,
+    'startup integration output should be filtered before replay and broadcast',
   )
 })
 

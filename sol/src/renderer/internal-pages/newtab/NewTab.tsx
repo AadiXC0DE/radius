@@ -18,6 +18,7 @@ import { ImagePreviewCard, PageReferenceCard } from '@inspector/chat-ui/componen
 import { createChatInputExtensions, PlanModeToggle, TipTapEditor } from '@inspector/chat-ui/composer'
 
 import { CHAT_PAGE } from '@shared/internal-pages/contracts/chat'
+import { buildTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import { BrowserShellMentionNode } from '@renderer/features/chat/input/browser-shell-mention-node'
 import { extractMentionContextsFromJSON } from '@renderer/features/chat/input/browser-shell-mention-context'
 import {
@@ -32,6 +33,7 @@ import {
   sendNewtabAttachFiles,
   sendNewtabAttachProject,
   sendNewtabDefaultBrowserStatusRequest,
+  sendNewtabOpenUrl,
   sendNewtabRemoveProject,
   sendNewtabSelectRecentProject,
   sendNewtabSetDefaultBrowser,
@@ -405,6 +407,22 @@ export default function NewTab() {
       window.removeEventListener('newtab:toggle-terminal', handleToggleTerminalEvent)
     }
   }, [toggleTerminal])
+
+  const handlePopOutTerminal = React.useCallback((terminalInstanceId: string) => {
+    sendNewtabOpenUrl(post, buildTerminalPopoutPageUrl({
+      scopeId: newtabTerminalId,
+      conversationId: newtabTerminalId,
+      terminalInstanceId,
+      projectPath: terminalProjectPath,
+      projectLabel: terminalProjectLabel,
+      allowHomeDirectory: true,
+    }))
+  }, [
+    newtabTerminalId,
+    post,
+    terminalProjectLabel,
+    terminalProjectPath,
+  ])
 
   const replaceAttachedFiles = React.useCallback((nextAttachments: NewtabAttachedFile[]) => {
     attachedFilesRef.current.forEach(revokeAttachedFilePreview)
@@ -845,6 +863,7 @@ export default function NewTab() {
         isOpen={isTerminalOpen}
         onClose={closeTerminalAndFocusInput}
         onHeightChange={setTerminalHeightPx}
+        onPopOutTerminal={handlePopOutTerminal}
         projectLabel={terminalProjectLabel}
         projectPath={terminalProjectPath}
         scopeId={newtabTerminalId}

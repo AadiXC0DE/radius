@@ -57,6 +57,7 @@ import type {
 import type { BrowserShellRecentlyClosedEntryType } from '@shared/tabs/recently-closed'
 import { isNewtabUrl, NEWTAB_URL } from '@shared/internal-pages/urls'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import type { BrowserTabDisplayMetadata } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
 import {
   deriveProjectChatTabGroupInputs,
   type ProjectChatTabGroupInput,
@@ -422,6 +423,7 @@ interface TabsContextProps {
     listener: (element: ContentViewElement | null) => void,
   ) => () => void
   updateWebContentsObservedState: (tabId: number, state: { favicons?: readonly unknown[]; favicon?: unknown }) => void
+  setTabDisplayMetadata: (tabId: number, metadata: BrowserTabDisplayMetadata | null) => void
   addTab: (url?: string) => Promise<number | null>
   addTabToRight: (tabId: number) => Promise<number | null>
   duplicateTab: (tabId: number) => Promise<number | null>
@@ -926,6 +928,7 @@ export function TabsContextProvider({
     bindContentView: runtime.bindContentView,
     subscribeContentViewChange: runtime.subscribeContentViewChange,
     updateWebContentsObservedState: runtime.updateWebContentsObservedState,
+    setTabDisplayMetadata: runtime.setTabDisplayMetadata,
     addTab: runtime.createTab,
     addTabToRight: runtime.addTabToRight,
     duplicateTab: runtime.duplicateTab,
@@ -1059,6 +1062,7 @@ export function TabsContextProvider({
     runtime.setAutoPipEnabled,
     runtime.setEditingTabGroupId,
     runtime.setSplitSizes,
+    runtime.setTabDisplayMetadata,
     runtime.setTabGroupPinned,
     runtime.setTabMuted,
     runtime.setTabPinned,

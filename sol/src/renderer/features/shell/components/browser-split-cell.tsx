@@ -4,7 +4,7 @@ import { useBookmarkState } from '@renderer/features/bookmarks/hooks/use-bookmar
 import { usePermissionPrompts } from '@renderer/features/permissions/use-permission-prompts'
 import { type TabSlotLeaf } from '@renderer/features/tabs/lib/tab-slots'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
-import { isNewtabUrl, NEWTAB_URL } from '@shared/internal-pages/urls'
+import { isNewtabUrl, NEWTAB_URL, parseTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 
 import { useBrowserShellFrame } from '@renderer/features/shell/contexts/browser-shell-frame-context'
 import {
@@ -105,6 +105,7 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
   const cellUrl = tab?.url?.trim() || (isFocused ? browserFallback.url : NEWTAB_URL)
   const chatId = parseChatPageUrl(cellUrl)
   const isNewtab = isNewtabUrl(cellUrl)
+  const terminalPopout = parseTerminalPopoutPageUrl(cellUrl)
 
   const latestLeafIdRef = React.useRef(leaf.id)
   latestLeafIdRef.current = leaf.id
@@ -137,9 +138,9 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
   })
 
   const chatButtonEligible =
-    isLastVisible && chatButtonAvailable && !chatId && !isNewtab
+    isLastVisible && chatButtonAvailable && !chatId && !isNewtab && !terminalPopout
   const chatButtonReserveSlot =
-    isLastVisible && reserveChatButtonSlot && !chatId && !isNewtab
+    isLastVisible && reserveChatButtonSlot && !chatId && !isNewtab && !terminalPopout
 
   const handleChatButtonToggle = React.useCallback(() => {
     toggleChatPanel()

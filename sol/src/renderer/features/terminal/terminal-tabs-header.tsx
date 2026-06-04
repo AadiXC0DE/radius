@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { LayoutGroup, motion } from 'framer-motion'
-import { Plus, SquareTerminal, X } from 'lucide-react'
+import { Maximize2, Plus, SquareTerminal, X } from 'lucide-react'
 
 import type {
   TerminalTab,
@@ -14,6 +14,7 @@ interface TerminalTabsHeaderProps {
   onCloseTerminalTab: (tab: TerminalTab) => void
   onMinimizeTerminal: () => void
   onNewTerminal: () => void
+  onPopOutTerminal: (instanceId: string) => void
   onSelectTerminal: (instanceId: string) => void
   onTabPointerCancel: () => void
   onTabPointerDown: (tab: TerminalTab, event: React.PointerEvent<HTMLDivElement>) => void
@@ -33,6 +34,7 @@ export function TerminalTabsHeader({
   onCloseTerminalTab,
   onMinimizeTerminal,
   onNewTerminal,
+  onPopOutTerminal,
   onSelectTerminal,
   onTabPointerCancel,
   onTabPointerDown,
@@ -110,6 +112,15 @@ export function TerminalTabsHeader({
       <button
         type="button"
         className="ml-auto flex size-7 shrink-0 items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
+        title="Pop out terminal"
+        aria-label="Pop out terminal"
+        onClick={() => onPopOutTerminal(activeInstanceId)}
+      >
+        <Maximize2 className="size-4" />
+      </button>
+      <button
+        type="button"
+        className="flex size-7 shrink-0 items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
         title="Minimize terminal"
         aria-label="Minimize terminal"
         onClick={onMinimizeTerminal}

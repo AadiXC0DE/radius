@@ -900,6 +900,7 @@ function getWebContentsFavicons(
   observedUrl: string,
   faviconStatus?: BrowserTabFaviconStatus | null,
   faviconBadgeColor?: string | null,
+  faviconOverride?: string | null,
   allowNativeFallback = true,
 ): string[] {
   const typed = webContents as BrowserWebContentsHandle
@@ -911,6 +912,7 @@ function getWebContentsFavicons(
     observedState?.favicon ?? nativeFavicon,
     faviconStatus,
     faviconBadgeColor,
+    faviconOverride,
   )
   if (favicons.length > 0) return favicons
 
@@ -1003,6 +1005,7 @@ function tabFromWebContents(
     url,
     displayMetadata?.faviconStatus,
     displayMetadata?.faviconBadgeColor,
+    displayMetadata?.faviconOverride,
     allowNativeRead,
   )
   for (const favicon of favicons) {
@@ -1523,12 +1526,14 @@ export function useContentViewRuntime(options: {
     metadata: BrowserTabDisplayMetadata | null,
   ) => {
     const normalizedTitle = metadata?.displayTitle?.trim() || null
+    const faviconOverride = metadata?.faviconOverride?.trim() || null
     const faviconStatus = metadata?.faviconStatus ?? null
     const faviconBadgeColor = metadata?.faviconBadgeColor?.trim() || null
-    const next = normalizedTitle || faviconStatus
+    const next = normalizedTitle || faviconStatus || faviconOverride
       ? {
           ...(normalizedTitle ? { displayTitle: normalizedTitle } : {}),
           displayTitleSource: metadata?.displayTitleSource ?? null,
+          faviconOverride,
           faviconStatus,
           faviconBadgeColor,
         }
@@ -1538,6 +1543,7 @@ export function useContentViewRuntime(options: {
     if (
       (current?.displayTitle ?? null) === (next?.displayTitle ?? null) &&
       (current?.displayTitleSource ?? null) === (next?.displayTitleSource ?? null) &&
+      (current?.faviconOverride ?? null) === (next?.faviconOverride ?? null) &&
       (current?.faviconStatus ?? null) === (next?.faviconStatus ?? null) &&
       (current?.faviconBadgeColor ?? null) === (next?.faviconBadgeColor ?? null)
     ) {

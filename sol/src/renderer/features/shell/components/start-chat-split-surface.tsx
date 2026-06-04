@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { ChevronDown, Folder, FolderPlus, Plus, X } from 'lucide-react'
 
+import { buildTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '@shared/chat/contracts'
 import type { NewtabRecentProject } from '@shared/internal-pages/newtab-commands'
 import {
@@ -32,6 +33,7 @@ import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current
 import { GRAPHITE_LOADER_FALLBACK } from '@renderer/features/profiles/lib/profile-frame-style'
 import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projects-store'
 import { dispatchNewtabStartChat } from '@renderer/features/tabs/internal-pages/newtab-events'
+import { useTabs } from '@renderer/features/tabs/context/tabs-context'
 import { DEFAULT_PROFILE_COLOR_ID, resolveProfileColor } from '@shared/profiles/palette'
 
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
@@ -79,6 +81,7 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
     detachProjectFromBrowserTab,
     getBrowserTabExtras,
   } = useChatConversations()
+  const { addTab } = useTabs()
   const [input, setInput] = React.useState('')
   const [permissionMode, setPermissionMode] = React.useState<BrowserShellPermissionMode>('default')
   const [chatMode, setChatMode] = React.useState<BrowserShellChatMode>('agent')
@@ -241,6 +244,22 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   const handleNewtabTerminalToggle = React.useEffectEvent(() => {
     toggleTerminal()
   })
+
+  const handlePopOutTerminal = React.useCallback((terminalInstanceId: string) => {
+    void addTab(buildTerminalPopoutPageUrl({
+      scopeId: terminalScopeId,
+      conversationId: terminalScopeId,
+      terminalInstanceId,
+      projectPath: terminalProjectPath,
+      projectLabel: terminalProjectLabel,
+      allowHomeDirectory: true,
+    }))
+  }, [
+    addTab,
+    terminalProjectLabel,
+    terminalProjectPath,
+    terminalScopeId,
+  ])
 
   React.useEffect(() => {
     const handleToggleTerminal = (event: Event) => {
@@ -470,6 +489,7 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
           isOpen={isTerminalOpen}
           onClose={closeTerminalAndFocusChatInput}
           onHeightChange={setTerminalHeightPx}
+          onPopOutTerminal={handlePopOutTerminal}
           projectLabel={terminalProjectLabel}
           projectPath={terminalProjectPath}
           scopeId={terminalScopeId}

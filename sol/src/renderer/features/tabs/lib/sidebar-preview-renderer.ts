@@ -1,5 +1,6 @@
 import { ensureFaviconDataUri } from '@renderer/shared/lib/favicon-cache'
 import { getBrowserTabChromeTitle } from './browser-tab-title'
+import type { BrowserTabDisplayTitleSource } from './browser-tab-display-metadata'
 import type { SidebarTabPreviewShape } from './sidebar-drag-model'
 import { SIDEBAR_LAYOUT_METRICS } from './sidebar-layout-model'
 import { isTabSlotEntryActive, isTabSlotLeafActive } from './tab-slot-active-state'
@@ -12,7 +13,7 @@ type SidebarPreviewTab = {
   canGoForward: boolean
   devToolsOpened: boolean
   displayTitle?: string | null
-  displayTitleSource?: 'chat' | null
+  displayTitleSource?: BrowserTabDisplayTitleSource | null
   favicons: string[]
   loadProgress: number
   loading: boolean

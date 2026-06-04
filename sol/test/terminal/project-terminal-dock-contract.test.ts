@@ -151,6 +151,7 @@ test('project terminal tabs own isolated xterm views', async () => {
 })
 
 test('project terminal tabs keep compact chrome and drag behavior', async () => {
+  const dockSource = await readFile(dockPath, 'utf8')
   const headerSource = await readFile(tabsHeaderPath, 'utf8')
   const reorderSource = await readFile(reorderHookPath, 'utf8')
   const xtermSource = await readFile(xtermViewsPath, 'utf8')
@@ -175,8 +176,11 @@ test('project terminal tabs keep compact chrome and drag behavior', async () => 
   assert.match(headerSource, /group-hover:hidden/)
   assert.doesNotMatch(headerSource, /transition-opacity|group-hover:opacity-100|group-hover:opacity-0/)
   assert.match(headerSource, /aria-label="New terminal"[\s\S]*onNewTerminal/)
+  assert.match(headerSource, /Maximize2/)
+  assert.match(headerSource, /aria-label="Pop out terminal"[\s\S]*onPopOutTerminal\(activeInstanceId\)/)
   assert.match(headerSource, /aria-label="Minimize terminal"[\s\S]*onClick=\{onMinimizeTerminal\}/)
   assert.match(headerSource, /rounded-lg[\s\S]*aria-label="Minimize terminal"/)
+  assert.match(dockSource, /onPopOutTerminal=\{onPopOutTerminal \?\? \(\(\) => \{\}\)\}/)
   assert.match(xtermSource, /terminalInstanceId: instanceId/)
   assert.match(reorderSource, /TAB_REORDER_OVERLAP_THRESHOLD/)
   assert.match(reorderSource, /TAB_REORDER_DIRECTION_DEAD_ZONE_PX/)

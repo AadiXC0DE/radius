@@ -25,6 +25,7 @@ import { SplitTabIcon } from '@renderer/features/tabs/components/tabs-split-icon
 import { BrowserUpdateButton } from '@renderer/features/updates/components/BrowserUpdateButton'
 import { useTabsBar } from '@renderer/features/tabs/context/tabs-context'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
+import type { BrowserTabDisplayTitleSource } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
 import { useHorizontalDragGeometry } from '@renderer/features/tabs/hooks/use-horizontal-drag-geometry'
 import { useHorizontalLayoutState } from '@renderer/features/tabs/hooks/use-horizontal-layout-state'
 import { useHorizontalMotionController } from '@renderer/features/tabs/hooks/use-horizontal-motion-controller'
@@ -381,7 +382,7 @@ async function createHorizontalTabPreviewDataUrl(
     kind: 'single' | 'split'
     tab: {
       displayTitle?: string | null
-      displayTitleSource?: 'chat' | null
+      displayTitleSource?: BrowserTabDisplayTitleSource | null
       favicons: string[]
       tabId: number
       title: string
@@ -390,7 +391,7 @@ async function createHorizontalTabPreviewDataUrl(
   },
   allTabs: readonly {
     displayTitle?: string | null
-    displayTitleSource?: 'chat' | null
+    displayTitleSource?: BrowserTabDisplayTitleSource | null
     favicons: string[]
     tabId: number
     title: string

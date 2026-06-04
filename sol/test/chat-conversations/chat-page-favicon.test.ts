@@ -3,6 +3,7 @@ import test from 'node:test'
 
 import {
   SOL_INTERNAL_PAGE_FAVICON_DATA_URI,
+  TERMINAL_PAGE_FAVICON_DATA_URI,
   getBrowserTabFaviconsForUrl,
 } from '../../src/renderer/features/tabs/lib/chat-page-favicon.ts'
 
@@ -48,6 +49,24 @@ test('chat status metadata does not replace the internal-page logomark favicon',
       '#7DAFEF',
     ),
     [SOL_INTERNAL_PAGE_FAVICON_DATA_URI],
+  )
+})
+
+test('terminal page metadata can override the internal-page favicon with the terminal icon', () => {
+  assert.deepEqual(
+    getBrowserTabFaviconsForUrl(
+      'browser-shell://terminal/',
+      ['data:image/png;base64,generic'],
+      null,
+      null,
+      null,
+      TERMINAL_PAGE_FAVICON_DATA_URI,
+    ),
+    [TERMINAL_PAGE_FAVICON_DATA_URI],
+  )
+  assert.match(
+    decodeURIComponent(TERMINAL_PAGE_FAVICON_DATA_URI.split(',')[1] ?? ''),
+    /<path d="m7 11 2-2-2-2"\/><path d="M11 13h4"\/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/,
   )
 })
 

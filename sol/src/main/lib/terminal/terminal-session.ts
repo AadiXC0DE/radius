@@ -14,6 +14,11 @@ import {
   terminalDataChannel,
   terminalStateChannel,
 } from '@shared/terminal/contracts'
+import {
+  createCwdIntegrationCommand,
+  TerminalCwdOscTracker,
+  TerminalStartupIntegrationOutputFilter,
+} from './terminal-cwd-integration.ts'
 
 const DEFAULT_COLS = 120
 const DEFAULT_ROWS = 18
@@ -60,6 +65,8 @@ export class BrowserShellTerminalSession {
   private pty: IPty | null = null
   private dataDisposable: IDisposable | null = null
   private exitDisposable: IDisposable | null = null
+  private readonly cwdOscTracker = new TerminalCwdOscTracker()
+  private readonly startupIntegrationFilter = new TerminalStartupIntegrationOutputFilter()
   private replayData = ''
   private snapshot: BrowserShellTerminalSnapshot
 
@@ -102,9 +109,14 @@ export class BrowserShellTerminalSession {
     this.pty = pty
     this.snapshot.shell = shell.command
     this.snapshot.pid = pty.pid
+    const cwdIntegrationCommand = createCwdIntegrationCommand(shell.command)
     this.setState('running')
 
     this.dataDisposable = pty.onData((data) => this.pushData(data))
+    if (cwdIntegrationCommand) {
+      this.startupIntegrationFilter.start()
+      pty.write(cwdIntegrationCommand)
+    }
     this.exitDisposable = pty.onExit(({ exitCode, signal }) => {
       this.snapshot.exitCode = exitCode
       this.snapshot.signal = signal ?? null
@@ -176,15 +188,31 @@ export class BrowserShellTerminalSession {
   }
 
   private pushData(data: string): void {
+    this.cwdOscTracker.consume(data, (cwd) => this.updateCwd(cwd))
+    const visibleData = this.startupIntegrationFilter.removeSetupOutput(data)
+    if (!visibleData) return
+
+    this.appendReplayData(visibleData)
+    this.snapshot.updatedAt = Date.now()
+    broadcast(terminalDataChannel(this.snapshot.id), {
+      terminalId: this.snapshot.id,
+      data: visibleData,
+    })
+  }
+
+  private appendReplayData(data: string): void {
     this.replayData += data
     if (this.replayData.length > MAX_REPLAY_CHARS) {
       this.replayData = this.replayData.slice(this.replayData.length - MAX_REPLAY_CHARS)
     }
+  }
+
+  private updateCwd(cwd: string): void {
+    if (!cwd || cwd === this.snapshot.cwd) return
+
+    this.snapshot.cwd = cwd
     this.snapshot.updatedAt = Date.now()
-    broadcast(terminalDataChannel(this.snapshot.id), {
-      terminalId: this.snapshot.id,
-      data,
-    })
+    broadcast(terminalStateChannel(this.snapshot.id), this.getSnapshot())
   }
 
   private disposePtyListeners(): void {

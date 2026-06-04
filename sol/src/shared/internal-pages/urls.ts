@@ -1,10 +1,20 @@
 export const NEWTAB_URL = 'browser-shell://chat/'
 export const LEGACY_NEWTAB_URL = 'browser-shell://newtab/'
+export const TERMINAL_URL = 'browser-shell://terminal/'
 export const CHROME_NEWTAB_URL = 'chrome://newtab'
 export const CHROME_NEW_TAB_PAGE_URL = 'chrome://new-tab-page'
 export const DOWNLOADS_URL = 'browser-shell://downloads'
 export const CHROME_DOWNLOADS_URL = 'chrome://downloads'
 export const CHROME_PRINT_URL = 'chrome://print'
+
+export interface TerminalPopoutPageUrlPayload {
+  scopeId: string
+  conversationId: string
+  terminalInstanceId: string
+  projectPath?: string | null
+  projectLabel?: string | null
+  allowHomeDirectory?: boolean
+}
 
 function isRootPath(url: URL): boolean {
   return url.pathname === '/' || url.pathname === ''
@@ -60,6 +70,46 @@ export function isPrintPreviewUrl(rawUrl: string | undefined | null): boolean {
       (url.pathname === '/' || url.pathname === '')
   } catch {
     return false
+  }
+}
+
+export function buildTerminalPopoutPageUrl(payload: TerminalPopoutPageUrlPayload): string {
+  const url = new URL(TERMINAL_URL)
+  url.searchParams.set('scopeId', payload.scopeId)
+  url.searchParams.set('conversationId', payload.conversationId)
+  url.searchParams.set('terminalInstanceId', payload.terminalInstanceId)
+  const projectPath = payload.projectPath?.trim()
+  if (projectPath) url.searchParams.set('projectPath', projectPath)
+  const projectLabel = payload.projectLabel?.trim()
+  if (projectLabel) url.searchParams.set('projectLabel', projectLabel)
+  if (payload.allowHomeDirectory) url.searchParams.set('allowHomeDirectory', '1')
+  return url.toString()
+}
+
+export function parseTerminalPopoutPageUrl(
+  rawUrl: string | undefined | null,
+): TerminalPopoutPageUrlPayload | null {
+  if (!rawUrl) return null
+  try {
+    const url = new URL(rawUrl)
+    if (url.protocol !== 'browser-shell:' || url.hostname !== 'terminal') return null
+    if (!isRootPath(url)) return null
+
+    const scopeId = url.searchParams.get('scopeId')?.trim()
+    const conversationId = url.searchParams.get('conversationId')?.trim()
+    const terminalInstanceId = url.searchParams.get('terminalInstanceId')?.trim()
+    if (!scopeId || !conversationId || !terminalInstanceId) return null
+
+    return {
+      scopeId,
+      conversationId,
+      terminalInstanceId,
+      projectPath: url.searchParams.get('projectPath')?.trim() || null,
+      projectLabel: url.searchParams.get('projectLabel')?.trim() || null,
+      allowHomeDirectory: url.searchParams.get('allowHomeDirectory') === '1',
+    }
+  } catch {
+    return null
   }
 }
 

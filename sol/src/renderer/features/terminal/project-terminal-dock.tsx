@@ -22,6 +22,7 @@ interface ProjectTerminalDockProps {
   isOpen: boolean
   onClose: () => void
   onHeightChange: (height: number) => void
+  onPopOutTerminal?: (instanceId: string) => void
   projectLabel?: string | null
   projectPath?: string | null
   scopeId: string
@@ -34,6 +35,7 @@ export function ProjectTerminalDock({
   isOpen,
   onClose,
   onHeightChange,
+  onPopOutTerminal,
   projectLabel,
   projectPath,
   scopeId,
@@ -158,6 +160,7 @@ export function ProjectTerminalDock({
         onCloseTerminalTab={handleCloseTerminalTab}
         onMinimizeTerminal={onClose}
         onNewTerminal={handleNewTerminal}
+        onPopOutTerminal={onPopOutTerminal ?? (() => {})}
         onSelectTerminal={setActiveInstanceId}
         onTabPointerCancel={finishTabReorder}
         onTabPointerDown={handleTerminalTabPointerDown}

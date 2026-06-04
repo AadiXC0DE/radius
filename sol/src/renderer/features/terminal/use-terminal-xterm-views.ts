@@ -28,6 +28,7 @@ interface UseTerminalXtermViewsOptions {
   allowHomeDirectory?: boolean
   conversationId: string
   isOpen: boolean
+  onSnapshotChange?: (snapshot: BrowserShellTerminalSnapshot | null, instanceId: string) => void
   projectLabel?: string | null
   projectPath?: string | null
   scopeId: string
@@ -75,6 +76,7 @@ export function useTerminalXtermViews({
   allowHomeDirectory = false,
   conversationId,
   isOpen,
+  onSnapshotChange,
   projectLabel,
   projectPath,
   scopeId,
@@ -85,6 +87,7 @@ export function useTerminalXtermViews({
   const lastSizeByInstanceRef = React.useRef<Map<string, TerminalSize>>(new Map())
   const containerRefCallbacksRef = React.useRef<Map<string, (container: HTMLDivElement | null) => void>>(new Map())
   const writeErrorRef = React.useRef<(instanceId: string, message: string) => void>(() => {})
+  const onSnapshotChangeRef = React.useRef(onSnapshotChange)
   const resizePtyToFitRef = React.useRef<(instanceId: string) => TerminalSize>(() => ({
     cols: DEFAULT_TERMINAL_COLS,
     rows: DEFAULT_TERMINAL_ROWS,
@@ -109,6 +112,10 @@ export function useTerminalXtermViews({
     activeInstanceIdRef.current = activeInstanceId
   }, [activeInstanceId])
 
+  React.useEffect(() => {
+    onSnapshotChangeRef.current = onSnapshotChange
+  }, [onSnapshotChange])
+
   const syncSnapshot = React.useCallback((
     next: BrowserShellTerminalSnapshot | null,
     instanceId = activeInstanceIdRef.current,
@@ -118,6 +125,7 @@ export function useTerminalXtermViews({
     } else {
       snapshotsByInstanceRef.current.delete(instanceId)
     }
+    onSnapshotChangeRef.current?.(next, instanceId)
   }, [])
 
   const writeError = React.useCallback((instanceId: string, message: string) => {

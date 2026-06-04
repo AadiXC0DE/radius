@@ -69,6 +69,7 @@ import {
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
 import { GRAPHITE_LOADER_FALLBACK } from '@renderer/features/profiles/lib/profile-frame-style'
 import { DEFAULT_PROFILE_COLOR_ID, resolveProfileColor } from '@shared/profiles/palette'
+import { buildTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import {
   PI_CODEX_INTELLIGENCE_OPTIONS,
   PI_CODEX_SPEED_OPTIONS,
@@ -469,6 +470,23 @@ function ShellChatSurfaceControllerHost({
     isFullscreen,
     projectPath: chatContext.identity.projectPath,
   })
+  const { addTab } = useTabs()
+  const handlePopOutTerminal = React.useCallback((terminalInstanceId: string) => {
+    void addTab(buildTerminalPopoutPageUrl({
+      scopeId: activeConversation.scopeId,
+      conversationId: activeConversation.conversation.id,
+      terminalInstanceId,
+      projectPath: chatContext.identity.projectPath,
+      projectLabel: chatContext.identity.projectLabel,
+      allowHomeDirectory: true,
+    }))
+  }, [
+    activeConversation.conversation.id,
+    activeConversation.scopeId,
+    addTab,
+    chatContext.identity.projectLabel,
+    chatContext.identity.projectPath,
+  ])
 
   const syntheticMarkdownStream = useSyntheticMarkdownStreamDebug({
     panelMode: mode,
@@ -537,6 +555,7 @@ function ShellChatSurfaceControllerHost({
             isOpen={isTerminalOpen}
             onClose={closeTerminal}
             onHeightChange={setTerminalHeightPx}
+            onPopOutTerminal={handlePopOutTerminal}
             projectLabel={chatContext.identity.projectLabel ?? (chatContext.identity.projectPath ? undefined : 'Home')}
             projectPath={chatContext.identity.projectPath}
             scopeId={activeConversation.scopeId}

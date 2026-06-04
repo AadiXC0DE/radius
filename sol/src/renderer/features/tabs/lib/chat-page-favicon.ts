@@ -12,6 +12,11 @@ export const CHAT_PAGE_FAVICON_DATA_URI = SOL_INTERNAL_PAGE_FAVICON_DATA_URI
 export const CHAT_PAGE_STREAMING_FAVICON_DATA_URI = SOL_INTERNAL_PAGE_FAVICON_DATA_URI
 export const CHAT_PAGE_DONE_FAVICON_DATA_URI = SOL_INTERNAL_PAGE_FAVICON_DATA_URI
 
+const TERMINAL_PAGE_FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" color="#24292f" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></svg>`
+
+export const TERMINAL_PAGE_FAVICON_DATA_URI =
+  `data:image/svg+xml;charset=utf-8,${encodeURIComponent(TERMINAL_PAGE_FAVICON_SVG)}`
+
 export function getChatPageDoneFaviconDataUri(_color?: string | null): string {
   return SOL_INTERNAL_PAGE_FAVICON_DATA_URI
 }
@@ -42,7 +47,11 @@ export function getBrowserTabFaviconsForUrl(
   fallback: unknown,
   _status?: BrowserTabFaviconStatus | null,
   _badgeColor?: string | null,
+  faviconOverride?: string | null,
 ): string[] {
+  const override = faviconOverride?.trim()
+  if (override) return [override]
+
   if (isBrowserShellInternalPageUrl(url)) {
     return [SOL_INTERNAL_PAGE_FAVICON_DATA_URI]
   }

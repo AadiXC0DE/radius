@@ -5,6 +5,7 @@ import {
   getCachedFaviconDataUri,
 } from '@renderer/shared/lib/favicon-cache'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import type { BrowserTabDisplayTitleSource } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
 import { randomId } from '@renderer/shared/lib/random-id'
 import type { SidebarOverlayIntentEvent } from '@shared/sidebar-overlay/contracts'
@@ -20,7 +21,7 @@ import {
 
 interface OverlayBridgeTab {
   displayTitle?: string | null
-  displayTitleSource?: 'chat' | null
+  displayTitleSource?: BrowserTabDisplayTitleSource | null
   tabId: number
   title: string
   url: string

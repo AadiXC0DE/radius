@@ -6,6 +6,7 @@ import {
   useChatHostState,
 } from '@renderer/features/chat/host/browser-shell-chat-host'
 import { deriveChatTabDisplayMetadata } from '@renderer/features/tabs/lib/chat-tab-display-title'
+import { deriveTerminalTabDisplayMetadataForTab } from '@renderer/features/tabs/lib/terminal-tab-display-title'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
 import { resolveProfileColor } from '@shared/profiles/palette'
 import type { useContentViewRuntime } from './use-contentview-runtime'
@@ -36,13 +37,15 @@ export function useChatTabDisplayMetadata(runtime: Pick<ContentViewRuntime, 'bro
 
   React.useEffect(() => {
     for (const tab of tabs) {
-      const metadata = deriveChatTabDisplayMetadata(tab.url, {
-        conversationsByScopeId,
-        conversationFaviconStatusById,
-        conversationHistoryByScopeId,
-        faviconBadgeColor,
-        projectsById,
-      })
+      const metadata =
+        deriveTerminalTabDisplayMetadataForTab(tab) ??
+        deriveChatTabDisplayMetadata(tab.url, {
+          conversationsByScopeId,
+          conversationFaviconStatusById,
+          conversationHistoryByScopeId,
+          faviconBadgeColor,
+          projectsById,
+        })
       setTabDisplayMetadata(
         tab.tabId,
         metadata,

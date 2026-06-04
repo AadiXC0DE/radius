@@ -7,6 +7,7 @@ import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-mana
 import { useBrowserCell } from '@renderer/features/shell/contexts/browser-cell-context'
 import { ChatSplitSurface } from '@renderer/features/shell/components/chat-split-surface'
 import { StartChatSplitSurface } from '@renderer/features/shell/components/start-chat-split-surface'
+import { TerminalPopoutSurface } from '@renderer/features/terminal/terminal-popout-surface'
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
@@ -15,7 +16,7 @@ import {
 } from '@renderer/features/tabs/lib/web-contents-preview'
 import { getCachedTabThumbnail } from '@renderer/features/tabs/lib/tab-thumbnails'
 import { BrowserFrameBenchmarkProfiler } from '@renderer/features/shell/components/browser-frame-benchmark-profiler'
-import { isNewtabUrl } from '@shared/internal-pages/urls'
+import { isNewtabUrl, parseTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 
 const DEFAULT_USER_AGENT = ''
 const USE_RENDERER_INSTANT_TAB_PREVIEW =
@@ -54,6 +55,7 @@ export function BrowserCellContent() {
   const cell = useBrowserCell()
   const { tab, webContents, chatId, leaf, requestFocus, bindContentView } = cell
   const isNewtab = isNewtabUrl(cell.cellUrl)
+  const terminalPopout = parseTerminalPopoutPageUrl(cell.cellUrl)
   const requestFocusRef = useLatestRef(requestFocus)
 
   // Forward the WebContents focus event up to the cell focus dispatch
@@ -82,7 +84,7 @@ export function BrowserCellContent() {
         background: 'var(--pane-bg-solid)',
       }}
     >
-      {webContents && !chatId && !isNewtab ? (
+      {webContents && !chatId && !isNewtab && !terminalPopout ? (
         <BrowserFrameBenchmarkProfiler id="ContentViewportPane">
           <ContentViewportPane
             webContents={webContents}
@@ -92,7 +94,15 @@ export function BrowserCellContent() {
         </BrowserFrameBenchmarkProfiler>
       ) : null}
 
-      {isNewtab ? (
+      {terminalPopout ? (
+        <div className="browser-chat-split-surface-layer">
+          <TerminalPopoutSurface
+            key={`${terminalPopout.scopeId}:${terminalPopout.conversationId}:${terminalPopout.projectPath ?? 'home'}:${terminalPopout.terminalInstanceId}`}
+            browserTabId={leaf.tabId}
+            payload={terminalPopout}
+          />
+        </div>
+      ) : isNewtab ? (
         <div className="browser-chat-split-surface-layer">
           <StartChatSplitSurface browserTabId={leaf.tabId} />
         </div>
