@@ -7,6 +7,7 @@ import { SolMemoryStore } from './memory-sqlite.ts'
 const MEMORY_CITATION_BLOCK_RE = /<oai-mem-citation>[\s\S]*?<\/oai-mem-citation>/g
 
 export function stripMemoryCitationBlocks(text: string): string {
+  if (!text.includes('<oai-mem-citation>')) return text
   return text.replace(MEMORY_CITATION_BLOCK_RE, '').trimEnd()
 }
 

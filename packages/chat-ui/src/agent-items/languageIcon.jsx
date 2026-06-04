@@ -1,7 +1,7 @@
 import React from 'react';
 import { FileJson } from 'lucide-react';
 // Seti font icon component for images
-// We must avoid setting width/height style if size prop is not provided, 
+// We must avoid setting width/height style if size prop is not provided,
 // to allow className (e.g. size-3.5) to control dimensions.
 const createSetiIcon = (char, baseScale = 1.5) => ({ className, size, fontSize: fontSizeOverride }) => {
     // If size is provided (e.g. via LanguageIcon wrapper), use it to scale fontSize
