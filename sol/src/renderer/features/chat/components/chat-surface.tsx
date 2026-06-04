@@ -531,12 +531,13 @@ function ShellChatSurfaceControllerHost({
         bottomDockOpen: isTerminalOpen,
         bottomDock: (
           <ProjectTerminalDock
+            allowHomeDirectory
             conversationId={activeConversation.conversation.id}
             height={terminalHeightPx}
             isOpen={isTerminalOpen}
             onClose={closeTerminal}
             onHeightChange={setTerminalHeightPx}
-            projectLabel={chatContext.identity.projectLabel}
+            projectLabel={chatContext.identity.projectLabel ?? (chatContext.identity.projectPath ? undefined : 'Home')}
             projectPath={chatContext.identity.projectPath}
             scopeId={activeConversation.scopeId}
           />

@@ -48,12 +48,6 @@ export function useChatProjectDocks({
   })
 
   React.useEffect(() => {
-    if (!conversationProjectPath) {
-      setIsTerminalOpen(false)
-    }
-  }, [conversationProjectPath])
-
-  React.useEffect(() => {
     if (conversationProjectPath) {
       setDiffDrawer((current) => {
         if (!current.open || current.projectPath === conversationProjectPath) return current
@@ -68,7 +62,7 @@ export function useChatProjectDocks({
     })
   }, [conversationProjectPath])
 
-  const isTerminalAvailable = isFullscreen && Boolean(conversationProjectPath)
+  const isTerminalAvailable = isFullscreen
   const toggleTerminal = React.useCallback(() => {
     if (!isTerminalAvailable) return
     setIsTerminalOpen((current) => !current)
@@ -84,7 +78,11 @@ export function useChatProjectDocks({
       if (detail?.browserTabId !== activeBrowserTabId) return
 
       const requestedProjectPath = typeof detail.projectPath === 'string' ? detail.projectPath.trim() : ''
-      if (!requestedProjectPath || !conversationProjectPath || requestedProjectPath !== conversationProjectPath) return
+      if (conversationProjectPath) {
+        if (!requestedProjectPath || requestedProjectPath !== conversationProjectPath) return
+      } else if (requestedProjectPath) {
+        return
+      }
 
       setIsTerminalOpen((current) => !current)
     }

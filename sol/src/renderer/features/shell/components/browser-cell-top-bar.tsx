@@ -176,7 +176,7 @@ function BrowserCellTopBarBody({
   const diffProjectLabel = chatAddressBarDisplay?.displaySubtitle ?? null
   const terminalProjectPath = chatAddressBarDisplay?.projectPath ?? null
   const terminalProjectLabel = chatAddressBarDisplay?.displaySubtitle ?? null
-  const canToggleTerminal = Boolean(tab && chatAddressBarDisplay && (terminalProjectPath || newtab))
+  const canToggleTerminal = Boolean(tab && chatAddressBarDisplay)
   const handleToggleDiffPanel = React.useCallback(() => {
     if (tab?.tabId === undefined) return
     traceProjectGit('toggle-click', {
@@ -203,7 +203,6 @@ function BrowserCellTopBarBody({
       }))
       return
     }
-    if (!terminalProjectPath) return
     window.dispatchEvent(new CustomEvent('browser-shell:project-terminal-toggle', {
       detail: {
         browserTabId: tab.tabId,

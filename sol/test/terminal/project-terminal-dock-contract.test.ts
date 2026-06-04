@@ -246,7 +246,7 @@ test('chat surface reserves the dragged terminal height', async () => {
   )
   assert.match(
     source,
-    /bottomDockHeight=\{isTerminalOpen \? terminalHeightPx : 0\}/,
+    /bottomDockHeight: isTerminalOpen \? terminalHeightPx : 0/,
     'chat surface layout should reserve the actual dragged terminal height',
   )
   assert.match(

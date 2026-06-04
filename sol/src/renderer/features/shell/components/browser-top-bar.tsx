@@ -339,7 +339,7 @@ export default function BrowserTopBar({
         </BrowserFrameBenchmarkProfiler>
         {showTerminalToggleButton ? (
           <Tooltip
-            title={terminalToggleDisabled ? 'Attach a project to open terminal' : 'Toggle terminal'}
+            title="Toggle terminal"
             shortcutId="terminal.toggle"
           >
             <button
@@ -347,7 +347,7 @@ export default function BrowserTopBar({
               className={iconButtonClass(terminalToggleDisabled)}
               onClick={onToggleTerminal}
               disabled={terminalToggleDisabled}
-              aria-label={terminalToggleDisabled ? 'Attach a project to open terminal' : 'Toggle terminal'}
+              aria-label="Toggle terminal"
             >
               <SquareTerminal className="size-[17px]" />
             </button>
