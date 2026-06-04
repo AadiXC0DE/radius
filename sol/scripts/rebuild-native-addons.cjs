@@ -9,7 +9,12 @@ const {
   statSync,
   writeFileSync,
 } = require('node:fs')
+const { createWriteStream } = require('node:fs')
 const { spawn } = require('node:child_process')
+const { createHash } = require('node:crypto')
+const { homedir } = require('node:os')
+const http = require('node:http')
+const https = require('node:https')
 const path = require('node:path')
 
 // Bump when the build args/flags or stamp shape change so all callers
@@ -45,6 +50,13 @@ const electronHeadersVersion =
   process.env.npm_config_target ||
   electronPackage.electronUpstream ||
   electronPackageVersion
+const electronHeadersDistUrl =
+  process.env.SOL_ELECTRON_HEADERS_DIST_URL ||
+  process.env.npm_config_disturl ||
+  process.env.npm_config_dist_url ||
+  process.env.npm_config_electron_mirror ||
+  'https://electron.example.invalid'
+let electronHeadersTarball = process.env.SOL_ELECTRON_HEADERS_TARBALL || ''
 
 const forceRebuild = process.env.SOL_FORCE_REBUILD_NATIVE === '1'
 
@@ -159,6 +171,9 @@ function isUpToDate(addonDir, fingerprint) {
 function runOne(addonDir, relativeAddonDir) {
   return new Promise((resolve) => {
     const start = Date.now()
+    const headerArgs = electronHeadersTarball
+      ? [`--tarball=${electronHeadersTarball}`]
+      : [`--dist-url=${electronHeadersDistUrl}`]
     const child = spawn(
       nodeGypBin,
       [
@@ -166,7 +181,7 @@ function runOne(addonDir, relativeAddonDir) {
         '--directory',
         addonDir,
         `--target=${electronHeadersVersion}`,
-        '--dist-url=https://electronjs.org/headers',
+        ...headerArgs,
       ],
       { cwd: appRoot, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] },
     )
@@ -194,6 +209,91 @@ function runOne(addonDir, relativeAddonDir) {
   })
 }
 
+function requestUrl(url, onResponse) {
+  const client = url.startsWith('https:') ? https : http
+  return new Promise((resolve, reject) => {
+    const req = client.get(url, (res) => {
+      if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume()
+        resolve(requestUrl(new URL(res.headers.location, url).toString(), onResponse))
+        return
+      }
+      if (res.statusCode !== 200) {
+        res.resume()
+        reject(new Error(`GET ${url} failed with ${res.statusCode}`))
+        return
+      }
+      resolve(onResponse(res))
+    })
+    req.on('error', reject)
+  })
+}
+
+async function downloadText(url) {
+  return requestUrl(url, (res) => new Promise((resolve, reject) => {
+    const chunks = []
+    res.on('data', (chunk) => chunks.push(chunk))
+    res.on('error', reject)
+    res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+  }))
+}
+
+async function downloadFile(url, destination) {
+  const tmp = `${destination}.tmp-${process.pid}`
+  await requestUrl(url, (res) => new Promise((resolve, reject) => {
+    const out = createWriteStream(tmp)
+    res.pipe(out)
+    res.on('error', reject)
+    out.on('error', reject)
+    out.on('finish', resolve)
+  }))
+  renameSync(tmp, destination)
+}
+
+function parseShasums(raw) {
+  const checksums = new Map()
+  for (const line of raw.trim().split('\n')) {
+    const [checksum, filename] = line.trim().split(/\s+/)
+    if (!checksum || !filename) continue
+    checksums.set(filename.replace(/^\.\//, '').replace(/^\*/, ''), checksum)
+  }
+  return checksums
+}
+
+function fileSha256(file) {
+  const hash = createHash('sha256')
+  hash.update(readFileSync(file))
+  return hash.digest('hex')
+}
+
+async function ensureElectronHeadersTarball() {
+  if (electronHeadersTarball) return
+  if (!/^https?:\/\//.test(electronHeadersDistUrl)) return
+
+  const baseUrl = electronHeadersDistUrl.replace(/\/+$/, '')
+  const filename = `node-v${electronHeadersVersion}-headers.tar.gz`
+  const versionDir = `v${electronHeadersVersion}`
+  const cacheDir = path.join(homedir(), 'Library', 'Caches', 'sol-electron-headers', versionDir)
+  const tarballPath = path.join(cacheDir, filename)
+  const shasumsUrl = `${baseUrl}/${versionDir}/SHASUMS256.txt`
+  const tarballUrl = `${baseUrl}/${versionDir}/${filename}`
+  const checksums = parseShasums(await downloadText(shasumsUrl))
+  const expected = checksums.get(filename)
+  if (!expected) {
+    throw new Error(`[native] ${shasumsUrl} does not list ${filename}`)
+  }
+
+  mkdirSync(cacheDir, { recursive: true })
+  if (!existsSync(tarballPath) || fileSha256(tarballPath) !== expected) {
+    await downloadFile(tarballUrl, tarballPath)
+  }
+  const actual = fileSha256(tarballPath)
+  if (actual !== expected) {
+    throw new Error(`[native] ${filename} checksum ${actual} does not match ${expected}`)
+  }
+  electronHeadersTarball = tarballPath
+}
+
 function flushAddonOutput(result) {
   process.stdout.write(`--- ${result.relativeAddonDir} ---\n`)
   if (result.output.length > 0) {
@@ -207,6 +307,8 @@ function flushAddonOutput(result) {
 // --- main ---
 
 async function main() {
+  await ensureElectronHeadersTarball()
+
   const skipped = []
   const toBuild = []
   const fingerprints = new Map()
