@@ -60,6 +60,7 @@ export function SharedAgentItemRenderer({
           segmentId={item.segmentId}
           runId={item.runId}
           isFinal={item.isFinal || !isStreaming}
+          memoryCitation={item.memoryCitation}
           components={assistantMarkdownComponents}
         />
       )

@@ -62,6 +62,21 @@ export interface AgentAssistantEvent extends AgentEventBase {
   modelCallId?: string
   /** Whether this is the final output for this segment */
   isFinal: boolean
+  /** Memory files that informed this assistant message, parsed from hidden citation tags. */
+  memoryCitation?: AgentMemoryCitation
+}
+
+export interface AgentMemoryCitationEntry {
+  path: string
+  lineStart: number
+  lineEnd: number
+  note: string
+}
+
+export interface AgentMemoryCitation {
+  entries: AgentMemoryCitationEntry[]
+  threadIds: string[]
+  basePath?: string
 }
 
 /**

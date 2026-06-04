@@ -10,14 +10,16 @@
  */
 
 import * as React from 'react'
+import { ExternalLink } from 'lucide-react'
 
 // Subpath imports keep the renderer bundle scoped to the tools area; the
 // chat-ui root barrel is reserved for cross-cutting starter symbols.
-import { ToolHostProvider, type ToolHostContextValue } from '@inspector/chat-ui/tools'
+import { ToolHostProvider, type RenderOpenInEditor, type ToolHostContextValue } from '@inspector/chat-ui/tools'
 import { shimmerTextStyles } from '@inspector/chat-ui/styles'
 
 interface BrowserShellToolHostProviderProps {
   isStreaming: boolean
+  workspacePath?: string
   onPlanReply?: ToolHostContextValue['onPlanReply']
   onPlanDismiss?: ToolHostContextValue['onPlanDismiss']
   children: React.ReactNode
@@ -25,6 +27,7 @@ interface BrowserShellToolHostProviderProps {
 
 export function BrowserShellToolHostProvider({
   isStreaming,
+  workspacePath,
   onPlanReply,
   onPlanDismiss,
   children,
@@ -35,12 +38,55 @@ export function BrowserShellToolHostProvider({
     window.browserShell?.chatPermissionReply?.(payload)
   }, [])
 
+  const renderOpenInEditor = React.useCallback<RenderOpenInEditor>((filePath, options) => {
+    const workspace = options?.workspacePath?.trim() || workspacePath?.trim() || ''
+    const projectPath = workspace || parentDirectoryForAbsolutePath(filePath)
+    const className = options?.className ?? (
+      options?.variant === 'button'
+        ? 'inline-flex size-7 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/5 hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-neutral-100'
+        : 'truncate text-(--browser-chrome-icon) hover:text-(--chat-message-text)'
+    )
+    const label = options?.children ?? (
+      options?.showLabel === false
+        ? <ExternalLink className={options?.size === 'md' ? 'size-4' : 'size-3.5'} />
+        : filePath
+    )
+
+    if (!projectPath) {
+      return (
+        <span className={className} title={filePath}>
+          {label}
+        </span>
+      )
+    }
+
+    return (
+      <button
+        type="button"
+        className={className}
+        title={`Open ${filePath}`}
+        onClick={(event) => {
+          event.preventDefault()
+          event.stopPropagation()
+          void window.browserShell?.projectGit?.openFile({
+            projectPath,
+            filePath,
+          })
+        }}
+      >
+        {label}
+      </button>
+    )
+  }, [workspacePath])
+
   const value = React.useMemo<ToolHostContextValue>(
     () => ({
       isGlobalStreaming: isStreaming,
       shimmerStyle: shimmerTextStyles,
       pendingMcpToolCalls: [],
       approvalMode: 'run_everything',
+      workspacePath,
+      renderOpenInEditor,
       onPermissionReply,
       onPlanReply,
       onPlanDismiss,
@@ -50,8 +96,18 @@ export function BrowserShellToolHostProvider({
       onPermissionReply,
       onPlanDismiss,
       onPlanReply,
+      renderOpenInEditor,
+      workspacePath,
     ],
   )
 
   return <ToolHostProvider value={value}>{children}</ToolHostProvider>
+}
+
+function parentDirectoryForAbsolutePath(filePath: string): string {
+  const trimmed = filePath.trim()
+  if (!trimmed.startsWith('/')) return ''
+  const lastSlash = trimmed.lastIndexOf('/')
+  if (lastSlash <= 0) return '/'
+  return trimmed.slice(0, lastSlash)
 }

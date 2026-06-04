@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import {
   extractMemoryThreadIds,
+  parseMemoryCitationEntries,
   splitMemoryCitationFromText,
 } from '../../src/main/lib/memory/memory-usage.ts'
 
@@ -23,8 +24,30 @@ test('memory citations are hidden from assistant text and expose Sol thread ids 
     'scope999:session000',
     'scope123:session456',
   ])
-  assert.deepEqual(splitMemoryCitationFromText(text), {
+  assert.deepEqual(parseMemoryCitationEntries(text), [
+    {
+      path: 'MEMORY.md',
+      lineStart: 10,
+      lineEnd: 12,
+      note: 'used',
+    },
+  ])
+  const split = splitMemoryCitationFromText(text)
+  assert.match(String(split.memoryCitation?.basePath), /memories$/)
+  assert.deepEqual(split, {
     text: 'Here is the visible answer.',
     threadIds: ['scope999:session000', 'scope123:session456'],
+    memoryCitation: {
+      entries: [
+        {
+          path: 'MEMORY.md',
+          lineStart: 10,
+          lineEnd: 12,
+          note: 'used',
+        },
+      ],
+      threadIds: ['scope999:session000', 'scope123:session456'],
+      basePath: split.memoryCitation?.basePath,
+    },
   })
 })

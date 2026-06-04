@@ -4,6 +4,7 @@ export { FileTreeView, isFileTreeContent } from './FileTreeView';
 export { LanguageIcon, detectLanguageFromPath, getLanguageIconComponent, getLanguageIconData, getSetiIconData, } from './languageIcon';
 export { PlanningView } from './PlanningView';
 export { PlanningTransition } from './PlanningTransition';
+export { MemoryCitationsView } from './MemoryCitationsView';
 export { SharedAgentItemRenderer, } from './SharedAgentItemRenderer';
 export { SharedAssistantTextView, } from './SharedAssistantTextView';
 export { SharedStreamingAgentItemRenderer, } from './SharedStreamingAgentItemRenderer';

@@ -15,6 +15,8 @@ export type {
   AgentPermissionRequest,
   AgentThinkingEvent,
   AgentAssistantEvent,
+  AgentMemoryCitation,
+  AgentMemoryCitationEntry,
   AgentToolCallEvent,
   AgentContextEvent,
   AgentResultEvent,

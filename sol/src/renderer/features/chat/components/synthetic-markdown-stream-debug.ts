@@ -1,6 +1,6 @@
 import * as React from 'react'
 
-import type { AgentRunEntry } from '@inspector/chat-core'
+import type { AgentMemoryCitation, AgentRunEntry } from '@inspector/chat-core'
 
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
 
@@ -11,6 +11,7 @@ export interface SyntheticMarkdownStreamFrame {
   frameIndex?: number
   text: string
   isFinal?: boolean
+  memoryCitation?: AgentMemoryCitation
 }
 
 interface SyntheticMarkdownStreamSnapshot {
@@ -134,6 +135,7 @@ function buildSyntheticMarkdownAgentRun(frame: SyntheticMarkdownStreamFrame): Ag
         segmentId: 'synthetic-markdown-stream-segment',
         text: frame.text,
         isFinal: frame.isFinal === true,
+        ...(frame.memoryCitation ? { memoryCitation: frame.memoryCitation } : {}),
       },
     ],
   }
@@ -147,6 +149,7 @@ function normalizeSyntheticMarkdownStreamFrame(
     frameIndex: typeof input.frameIndex === 'number' ? input.frameIndex : undefined,
     text: typeof input.text === 'string' ? input.text : '',
     isFinal: input.isFinal === true,
+    ...(input.memoryCitation ? { memoryCitation: input.memoryCitation } : {}),
   }
 }
 

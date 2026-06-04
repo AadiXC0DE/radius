@@ -10,6 +10,7 @@ export {
 } from './languageIcon'
 export { PlanningView } from './PlanningView'
 export { PlanningTransition } from './PlanningTransition'
+export { MemoryCitationsView, type MemoryCitationsViewProps } from './MemoryCitationsView'
 export {
   SharedAgentItemRenderer,
   type SharedAgentItemRendererProps,
