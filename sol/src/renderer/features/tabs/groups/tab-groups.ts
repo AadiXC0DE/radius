@@ -721,6 +721,50 @@ export function moveTabGroupMembershipBlock(
   }, initialGroups)
 }
 
+export function orderTabIdsForGroupTabIndex(
+  orderedTabIds: readonly number[],
+  movingTabIds: readonly number[],
+  targetGroupTabIds: readonly number[],
+  targetGroupTabIndex?: number,
+): number[] {
+  const movingSet = new Set(movingTabIds)
+  const liveMovingTabIds = orderedTabIds.filter((tabId) => movingSet.has(tabId))
+  if (liveMovingTabIds.length === 0) return [...orderedTabIds]
+
+  const remainingTabIds = orderedTabIds.filter((tabId) => !movingSet.has(tabId))
+  const liveTargetGroupTabIds = targetGroupTabIds.filter((tabId) =>
+    !movingSet.has(tabId) && remainingTabIds.includes(tabId)
+  )
+  const targetGroupIndex = Math.max(
+    0,
+    Math.min(
+      liveTargetGroupTabIds.length,
+      Math.floor(targetGroupTabIndex ?? liveTargetGroupTabIds.length),
+    ),
+  )
+  const beforeTabId = liveTargetGroupTabIds[targetGroupIndex]
+  if (beforeTabId !== undefined) {
+    const insertionIndex = remainingTabIds.indexOf(beforeTabId)
+    if (insertionIndex >= 0) {
+      return [
+        ...remainingTabIds.slice(0, insertionIndex),
+        ...liveMovingTabIds,
+        ...remainingTabIds.slice(insertionIndex),
+      ]
+    }
+  }
+
+  const lastGroupTabId = liveTargetGroupTabIds[liveTargetGroupTabIds.length - 1]
+  const insertionIndex = lastGroupTabId === undefined
+    ? remainingTabIds.length
+    : remainingTabIds.indexOf(lastGroupTabId) + 1
+  return [
+    ...remainingTabIds.slice(0, insertionIndex),
+    ...liveMovingTabIds,
+    ...remainingTabIds.slice(insertionIndex),
+  ]
+}
+
 function readNonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim().length > 0 ? value : undefined
 }

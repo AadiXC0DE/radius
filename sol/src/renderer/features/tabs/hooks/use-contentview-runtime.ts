@@ -90,6 +90,7 @@ import {
   ungroupTab as ungroupTabModel,
   moveTabGroupMembership,
   moveTabGroupMembershipBlock,
+  orderTabIdsForGroupTabIndex,
   orderTabIdsWithPinnedGroups,
   type TabGroupMembershipTarget,
   type TabGroup,
@@ -3603,6 +3604,17 @@ export function useContentViewRuntime(options: {
     const sourceGroup = tabGroups.find((group) =>
       group.id !== groupId && group.tabIds.includes(tabId))
     const existing = tabGroups.find((candidate) => candidate.id === groupId)
+    if (existing) {
+      const liveTabIds = manager.list().map((handle) => handle.id)
+      const nextOrder = orderTabIdsForGroupTabIndex(
+        liveTabIds,
+        [tabId],
+        existing.tabIds,
+        tabIndex,
+      )
+      reorderManagerToTabIds(nextOrder)
+      setTabSlots((prev) => orderTabSlotsByTabIds(prev, nextOrder))
+    }
     const nativeGroupId = resolveNativeTabGroupId(existing ?? groupId)
     if (nativeGroupId !== null) {
       try {
@@ -3615,7 +3627,8 @@ export function useContentViewRuntime(options: {
     if (sourceGroup?.tabIds.length === 1) {
       setEditingTabGroupId((current) => (current === sourceGroup.id ? null : current))
     }
-  }, [tabGroups])
+    syncTabs()
+  }, [manager, reorderManagerToTabIds, syncTabs, tabGroups])
 
   const addTabToGroupRight = React.useCallback(async (groupId: string): Promise<number | null> => {
     const tabId = await createTab(undefined, false)

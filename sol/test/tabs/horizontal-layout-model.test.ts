@@ -62,6 +62,7 @@ function layout(
     : null
   return buildHorizontalLayoutSnapshot({
     entries,
+    getEntryTabIds: (candidate) => candidate.leaves.map((leaf) => leaf.tabId),
     getTabId: (candidate) => candidate.tabId,
     groups,
     hoverInsertionState: options.hoverInsertionState ?? null,
@@ -166,7 +167,7 @@ test('split tabs remain one horizontal slot while active leaves drive collapsed 
   const splitEntry = entry(2, [{ id: 'left', tabId: 2 }, { id: 'right', tabId: 20 }])
   const result = layout(
     [entry(1), splitEntry, entry(3)],
-    [group('g', [2], true)],
+    [group('g', [20], true)],
     { activeCellId: 'right' },
   )
 
@@ -176,6 +177,8 @@ test('split tabs remain one horizontal slot while active leaves drive collapsed 
     { groupId: 'g', kind: 'group-run', tabIds: [2] },
     { groupId: null, kind: 'tab', tabIds: [3] },
   ])
+  assert.deepEqual(result.slots[1]?.tabIds, [2, 20])
+  assert.deepEqual(result.slots[1]?.groupLayout?.visibleTabIds, [2, 20])
 })
 
 test('pending group previews move the dragged tab into the target group without mutating inputs', () => {

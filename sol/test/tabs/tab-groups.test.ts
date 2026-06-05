@@ -9,6 +9,7 @@ import {
   createGroupWithTab,
   moveTabGroupMembership,
   moveTabGroupMembershipBlock,
+  orderTabIdsForGroupTabIndex,
   orderTabIdsWithPinnedGroups,
   parseTabGroupsSnapshot,
   pruneTabGroups,
@@ -39,6 +40,21 @@ test('creating a group removes the tab from older groups', () => {
   assert.deepEqual(next[0], { ...previous[0], tabIds: [1] })
   assert.equal(next[1].name, 'New')
   assert.deepEqual(next[1].tabIds, [2])
+})
+
+test('group tab-index order maps to the flat tab strip order', () => {
+  assert.deepEqual(
+    orderTabIdsForGroupTabIndex([1, 2, 3, 4, 5, 6, 7], [1], [2, 3, 4, 5, 6], 2),
+    [2, 3, 1, 4, 5, 6, 7],
+  )
+  assert.deepEqual(
+    orderTabIdsForGroupTabIndex([2, 3, 1, 4, 5, 6, 7], [1], [2, 3, 1, 4, 5, 6], 0),
+    [1, 2, 3, 4, 5, 6, 7],
+  )
+  assert.deepEqual(
+    orderTabIdsForGroupTabIndex([1, 2, 3, 4, 5, 6, 7], [1], [2, 3, 4, 5, 6]),
+    [2, 3, 4, 5, 6, 1, 7],
+  )
 })
 
 test('agent tab groups preserve managed pinned agent metadata', () => {

@@ -47,6 +47,7 @@ import {
   type HorizontalSourceGroupPlaceholder,
   type HorizontalSourceGroupPlaceholderSide,
 } from '@renderer/features/tabs/lib/horizontal-layout-model'
+import { logHorizontalStripDebug } from '@renderer/features/tabs/lib/horizontal-strip-debug-log'
 import { planHorizontalDragGhostFrame } from '@renderer/features/tabs/lib/horizontal-motion-model'
 import type { HorizontalGroupPreviewCandidate } from '@renderer/features/tabs/lib/horizontal-pending-group-drop'
 import type { HorizontalTabSlotEntry } from '@renderer/features/tabs/lib/horizontal-tab-slot-entries'
@@ -106,35 +107,6 @@ const HORIZONTAL_PINNED_TO_TAB_GHOST_HEIGHT_PX = 30
 const HORIZONTAL_PINNED_REORDER_MOTION_DURATION_MS = 150
 const HORIZONTAL_PINNED_GROUP_CLOSE_MOTION_DURATION_MS = 170
 const roundToHundredth = (value: number) => Math.round(value * 100) / 100
-const HORIZONTAL_GROUP_RADIUS_DEBUG_ENDPOINT = 'http://127.0.0.1:7432/horizontal-group-radius'
-
-function shouldLogHorizontalGroupRadiusDebug(): boolean {
-  if (!import.meta.env.DEV) return false
-  if (typeof window === 'undefined') return false
-  try {
-    return window.localStorage.getItem('browser-shell:horizontal-group-radius-debug') !== '0'
-  } catch {
-    return true
-  }
-}
-
-function logHorizontalGroupRadiusDebug(event: string, data: Record<string, unknown>): void {
-  if (!shouldLogHorizontalGroupRadiusDebug()) return
-  const payload = {
-    data,
-    event,
-    href: window.location.href,
-    time: performance.now(),
-    wallTime: new Date().toISOString(),
-  }
-  console.info('[browser-shell][horizontal-group-radius-debug]', event, data)
-  void fetch(HORIZONTAL_GROUP_RADIUS_DEBUG_ENDPOINT, {
-    body: JSON.stringify(payload),
-    headers: { 'content-type': 'text/plain' },
-    keepalive: true,
-    method: 'POST',
-  }).catch(() => undefined)
-}
 
 const handleTabsBarBenchmarkProfilerRender: ProfilerOnRenderCallback = (
   id,
@@ -1300,6 +1272,7 @@ export const TabsBar = memo(function TabsBar() {
     readDraggedTabClientRect,
     readDraggedTabSlotScreenRect,
     readHorizontalGroupTabSlots,
+    readHorizontalStripDebugSnapshot,
     readPreparedHorizontalTabOrderIndex,
     readStableGroupRects,
     refreshPreparedHorizontalGeometry,
@@ -1319,89 +1292,6 @@ export const TabsBar = memo(function TabsBar() {
     () => new Map(horizontalLayout.slots.map((slot) => [slot.key, slot])),
     [horizontalLayout.slots],
   )
-  const horizontalGroupCollapseSignature = useMemo(
-    () => tabGroups
-      .map((group) => [
-        group.id,
-        group.collapsed ? 'collapsed' : 'expanded',
-        group.pinned ? 'pinned' : 'normal',
-        group.tabIds.length,
-      ].join(':'))
-      .join('|'),
-    [tabGroups],
-  )
-
-  useLayoutEffect(() => {
-    if (!horizontalGroupCollapseSignature) return
-
-    let cancelled = false
-    let frameId: number | null = null
-    let frame = 0
-    const maxFrames = 18
-
-    const readElement = (element: Element | null) => {
-      if (!element) return null
-      const rect = element.getBoundingClientRect()
-      const style = window.getComputedStyle(element)
-      return {
-        borderBottomLeftRadius: style.borderBottomLeftRadius,
-        borderBottomRightRadius: style.borderBottomRightRadius,
-        borderRadius: style.borderRadius,
-        borderTopLeftRadius: style.borderTopLeftRadius,
-        borderTopRightRadius: style.borderTopRightRadius,
-        flexBasis: style.flexBasis,
-        height: roundToHundredth(rect.height),
-        transform: style.transform,
-        width: roundToHundredth(rect.width),
-        x: roundToHundredth(rect.x),
-      }
-    }
-
-    const sample = () => {
-      if (cancelled) return
-      const groups = tabGroups.map((group) => {
-        const element = groupElementRefs.current.get(group.id) ?? null
-        const surface = horizontalGroupSurfaceElementRefs.current.get(`group:${group.id}`) ?? null
-        const label = element?.querySelector('.tab-group-run__label') ?? null
-        const tabsElement = element?.querySelector('.tab-group-run__tabs') ?? null
-        const close = element?.querySelector('.tab-group-run__close') ?? null
-        return {
-          collapsed: group.collapsed,
-          id: group.id,
-          pinned: Boolean(group.pinned),
-          tabCount: group.tabIds.length,
-          element: readElement(element),
-          surface: readElement(surface),
-          label: readElement(label),
-          tabs: readElement(tabsElement),
-          close: readElement(close),
-          attributes: element
-            ? {
-                collapsed: element.getAttribute('data-collapsed'),
-                collapsedActiveVisible: element.getAttribute('data-collapsed-active-visible'),
-                pinned: element.getAttribute('data-pinned'),
-              }
-            : null,
-        }
-      })
-
-      logHorizontalGroupRadiusDebug('horizontal-group-radius.frame', {
-        frame,
-        groups,
-        signature: horizontalGroupCollapseSignature,
-      })
-
-      frame += 1
-      if (frame >= maxFrames) return
-      frameId = window.requestAnimationFrame(sample)
-    }
-
-    frameId = window.requestAnimationFrame(sample)
-    return () => {
-      cancelled = true
-      if (frameId !== null) window.cancelAnimationFrame(frameId)
-    }
-  }, [groupElementRefs, horizontalGroupCollapseSignature, horizontalGroupSurfaceElementRefs, tabGroups])
 
   const horizontalTabLayoutWidthById = useMemo(() => {
     const widths = new Map<number, number>()
@@ -1634,9 +1524,21 @@ export const TabsBar = memo(function TabsBar() {
         reorderTabGroup(groupId, horizontalPinnedAreaTabCountExcluding() + targetIndex)
         return
       }
-      reorderHorizontalUnpinnedBlock(group.tabIds, targetIndex)
+      const visibleGroupTabIds = horizontalTabItems
+        .find((item) => item.kind === 'group-run' && item.group.id === groupId)
+        ?.tabs.flatMap((entry) => entry.leaves.map((leaf) => leaf.tabId))
+      const committedTabIds = visibleGroupTabIds && visibleGroupTabIds.length > 0 ? visibleGroupTabIds : group.tabIds
+      logHorizontalStripDebug('reorder.commit.group', readHorizontalStripDebugSnapshot('reorderHorizontalUnpinnedGroup', {
+        groupId,
+        committedTabIds,
+        targetIndex,
+      }))
+      reorderHorizontalUnpinnedBlock(
+        committedTabIds,
+        targetIndex,
+      )
     },
-    [horizontalPinnedAreaTabCountExcluding, reorderHorizontalUnpinnedBlock, reorderTabGroup, tabGroups],
+    [horizontalPinnedAreaTabCountExcluding, horizontalTabItems, readHorizontalStripDebugSnapshot, reorderHorizontalUnpinnedBlock, reorderTabGroup, tabGroups],
   )
 
   const applyHorizontalDragGhostTransform = useCallback(() => {
@@ -2024,6 +1926,13 @@ export const TabsBar = memo(function TabsBar() {
       const nextTargetIndex = Math.max(0, targetIndex)
       if (current.lastTargetIndex === nextTargetIndex) return
       current.lastTargetIndex = nextTargetIndex
+      logHorizontalStripDebug('reorder.preview.tab', readHorizontalStripDebugSnapshot('updateHorizontalReorderPreview', {
+        draggedTabId: current.tabId,
+        lastTargetIndex: current.lastTargetIndex,
+        nextTargetIndex,
+        sourceGroupId: current.sourceGroupId,
+        sourcePinned: current.sourcePinned,
+      }))
       setHorizontalReorderPreviewState({
         draggedTabIds: [current.tabId],
         targetIndex: nextTargetIndex,
@@ -2033,7 +1942,7 @@ export const TabsBar = memo(function TabsBar() {
       }
       window.browserShell.performTearOutHapticFeedback('alignment')
     },
-    [],
+    [readHorizontalStripDebugSnapshot],
   )
 
   const commitHorizontalReorderPreview = useCallback(
@@ -2042,10 +1951,16 @@ export const TabsBar = memo(function TabsBar() {
       current.lastTargetIndex = null
       setHorizontalReorderPreviewState(null)
       if (targetIndex === null) return false
+      logHorizontalStripDebug('reorder.commit.tab', readHorizontalStripDebugSnapshot('commitHorizontalReorderPreview', {
+        draggedTabId: current.tabId,
+        sourceGroupId: current.sourceGroupId,
+        sourcePinned: current.sourcePinned,
+        targetIndex,
+      }))
       reorderHorizontalUnpinnedTab(current.tabId, targetIndex)
       return true
     },
-    [reorderHorizontalUnpinnedTab],
+    [readHorizontalStripDebugSnapshot, reorderHorizontalUnpinnedTab],
   )
 
   useLayoutEffect(() => {

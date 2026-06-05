@@ -2,6 +2,7 @@ import {
   type GroupedTabRenderItem,
   type TabGroup,
 } from '../groups/tab-groups.ts'
+import { buildCanonicalStripModel } from './strip-model.ts'
 
 export const HORIZONTAL_LAYOUT_METRICS = {
   addButtonGap: 4,
@@ -301,41 +302,26 @@ export function buildHorizontalTopLevelItems<TabEntry>(
   entries: readonly TabEntry[],
   groups: readonly TabGroup[],
   getTabId: (entry: TabEntry) => number,
+  getEntryTabIds: (entry: TabEntry) => readonly number[] = (entry) => [getTabId(entry)],
 ): HorizontalTopLevelItem<TabEntry>[] {
-  const groupByTabId = new Map<number, TabGroup>()
-  for (const group of groups) {
-    for (const tabId of group.tabIds) {
-      groupByTabId.set(tabId, group)
+  const strip = buildCanonicalStripModel({
+    entries,
+    getEntryTabIds,
+    getPrimaryTabId: getTabId,
+    groups,
+  })
+
+  return strip.items.map((item): HorizontalTopLevelItem<TabEntry> => {
+    if (item.kind === 'entry') {
+      return { kind: 'tab', entry: item.entry.entry, group: null }
     }
-  }
-
-  const renderedGroups = new Set<string>()
-  const items: HorizontalTopLevelItem<TabEntry>[] = []
-  for (const entry of entries) {
-    const group = groupByTabId.get(getTabId(entry)) ?? null
-    if (!group) {
-      items.push({ kind: 'tab', entry, group: null })
-      continue
-    }
-    if (renderedGroups.has(group.id)) continue
-
-    const groupOrder = new Map(group.tabIds.map((tabId, index) => [tabId, index]))
-    const groupEntries = entries
-      .filter((candidate) => group.tabIds.includes(getTabId(candidate)))
-      .sort((left, right) =>
-        (groupOrder.get(getTabId(left)) ?? Number.MAX_SAFE_INTEGER) -
-        (groupOrder.get(getTabId(right)) ?? Number.MAX_SAFE_INTEGER)
-      )
-
-    items.push({
+    return {
       kind: 'group-run',
-      group,
-      tabs: groupEntries,
-      representativeTab: groupEntries[0] ?? null,
-    })
-    renderedGroups.add(group.id)
-  }
-  return items
+      group: item.group,
+      tabs: item.entries.map((entry) => entry.entry),
+      representativeTab: item.representativeEntry?.entry ?? null,
+    }
+  })
 }
 
 export function buildHorizontalDragSourceGroupPlaceholder<TabEntry>(
@@ -360,7 +346,7 @@ export function buildHorizontalDragSourceGroupPlaceholder<TabEntry>(
     if (getEntryTabIds(candidate).some((tabId) => draggedTabIdSet.has(tabId))) {
       continue
     }
-    tabOrderIndex += 1
+    tabOrderIndex += getEntryTabIds(candidate).length
   }
 
   return {
@@ -374,6 +360,7 @@ export function findHorizontalSourceGroupPlaceholderIndex<TabEntry>(
   items: readonly HorizontalTopLevelItem<TabEntry>[],
   placeholder: HorizontalSourceGroupPlaceholder,
   getTabId: (entry: TabEntry) => number,
+  getEntryTabIds: (entry: TabEntry) => readonly number[] = (entry) => [getTabId(entry)],
   side: HorizontalSourceGroupPlaceholderSide = 'before-dragged-tab',
 ): number {
   const draggedTabIds = new Set(placeholder.draggedTabIds)
@@ -383,8 +370,8 @@ export function findHorizontalSourceGroupPlaceholderIndex<TabEntry>(
   for (let index = 0; index < items.length; index++) {
     const item = items[index]
     const itemTabIds = item.kind === 'tab'
-      ? [getTabId(item.entry)]
-      : item.tabs.map(getTabId)
+      ? getEntryTabIds(item.entry)
+      : item.tabs.flatMap(getEntryTabIds)
     const containsDraggedTab = itemTabIds.some((tabId) => draggedTabIds.has(tabId))
     const countableTabCount = itemTabIds.filter((tabId) => !draggedTabIds.has(tabId)).length
     if (countableTabCount === 0) {
@@ -407,10 +394,11 @@ export function buildHorizontalTopLevelItemsWithPlaceholder<TabEntry>(
   entries: readonly TabEntry[],
   groups: readonly TabGroup[],
   getTabId: (entry: TabEntry) => number,
+  getEntryTabIds: (entry: TabEntry) => readonly number[] = (entry) => [getTabId(entry)],
   placeholder: HorizontalSourceGroupPlaceholder | null,
   side: HorizontalSourceGroupPlaceholderSide = 'before-dragged-tab',
 ): HorizontalTopLevelItem<TabEntry>[] {
-  const items = buildHorizontalTopLevelItems(entries, groups, getTabId)
+  const items = buildHorizontalTopLevelItems(entries, groups, getTabId, getEntryTabIds)
   if (!placeholder) return items
   if (items.some((item) => item.kind === 'group-run' && item.group.id === placeholder.group.id)) {
     return items
@@ -423,7 +411,7 @@ export function buildHorizontalTopLevelItemsWithPlaceholder<TabEntry>(
   }
   const nextItems = [...items]
   nextItems.splice(
-    findHorizontalSourceGroupPlaceholderIndex(nextItems, placeholder, getTabId, side),
+    findHorizontalSourceGroupPlaceholderIndex(nextItems, placeholder, getTabId, getEntryTabIds, side),
     0,
     {
       kind: 'group-run',
@@ -567,6 +555,7 @@ export function simulateHorizontalCssSizing<TabEntry>(
 
 function buildHorizontalSlotDrafts<TabEntry>(
   input: {
+    getEntryTabIds: (entry: TabEntry) => readonly number[]
     getTabId: (entry: TabEntry) => number
     isEntryActive: (entry: TabEntry) => boolean
     metrics: HorizontalLayoutMetrics
@@ -587,14 +576,14 @@ function buildHorizontalSlotDrafts<TabEntry>(
         kind: 'tab',
         motionKey: `tab:${input.getTabId(item.entry)}`,
         renderKey: `tab:${input.getTabId(item.entry)}`,
-        tabIds: [input.getTabId(item.entry)],
+        tabIds: [...input.getEntryTabIds(item.entry)],
         visibleTabCount: 1,
       })
       continue
     }
 
     const visibleTabs = getVisibleHorizontalGroupTabs(item, input.isEntryActive)
-    const visibleTabIds = visibleTabs.map(input.getTabId)
+    const visibleTabIds = visibleTabs.flatMap(input.getEntryTabIds)
     const tabsWidth = visibleTabs.length * input.metrics.maxTabWidth
     const internalGaps = Math.max(0, visibleTabs.length - 1) * input.metrics.gap
     const closeWidth = visibleTabs.length > 0 ? input.metrics.closeWidth : 0
@@ -614,7 +603,7 @@ function buildHorizontalSlotDrafts<TabEntry>(
       kind: 'group',
       motionKey: `group:${item.group.id}`,
       renderKey: `group:${item.group.id}`,
-      tabIds: item.tabs.map(input.getTabId),
+      tabIds: item.tabs.flatMap(input.getEntryTabIds),
       visibleTabCount: visibleTabs.length,
     })
   }
@@ -705,6 +694,7 @@ export function buildHorizontalLayoutSnapshot<TabEntry>(
   input: {
     containerWidth?: number | null
     entries: readonly TabEntry[]
+    getEntryTabIds?: (entry: TabEntry) => readonly number[]
     getTabId: (entry: TabEntry) => number
     groups: readonly TabGroup[]
     hoverInsertionState?: HorizontalHoverInsertion | null
@@ -715,6 +705,7 @@ export function buildHorizontalLayoutSnapshot<TabEntry>(
   },
 ): HorizontalLayoutSnapshot<TabEntry> {
   const metrics = input.metrics ?? HORIZONTAL_LAYOUT_METRICS
+  const getEntryTabIds = input.getEntryTabIds ?? ((entry: TabEntry) => [input.getTabId(entry)])
   const isEntryActive = input.isEntryActive ?? (() => false)
   const visualGroups = projectHorizontalTabGroupsForPreview(input.groups, input.pendingGroupDrop ?? null)
   const sourceGroupBelongsToLayout = input.sourceGroupPlaceholder
@@ -736,6 +727,7 @@ export function buildHorizontalLayoutSnapshot<TabEntry>(
     input.entries,
     visualGroups,
     input.getTabId,
+    getEntryTabIds,
     sourceGroupPlaceholder,
     input.pendingGroupDrop?.sourceGroupPlaceholderSide ?? 'before-dragged-tab',
   )
@@ -753,6 +745,7 @@ export function buildHorizontalLayoutSnapshot<TabEntry>(
   const laidOutSlots = layoutHorizontalSlotDrafts(
     buildHorizontalSlotDrafts({
       getTabId: input.getTabId,
+      getEntryTabIds,
       isEntryActive,
       metrics,
       phantomIndex,
