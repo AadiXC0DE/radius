@@ -180,7 +180,7 @@ function surfaceAnchor(
   const plan = planHorizontalMeasuredMotion(previous, next)
   const surface = plan.groupSurfaces.find((candidate) => candidate.groupId === groupId)
   assert.ok(surface, `expected group surface motion for ${groupId}`)
-  assert.ok(Number.isFinite(surface.from.scaleX), 'surface scale should be finite')
+  assert.ok(Number.isFinite(surface.from.width), 'surface width should be finite')
   assert.ok(Number.isFinite(surface.from.x), 'surface x should be finite')
   return surface.anchor
 }
@@ -521,7 +521,7 @@ test('simulation: measured motion commands stay finite through repeated tab chur
       }
       for (const surface of plan.groupSurfaces) {
         assert.ok(surface.anchor === 'left' || surface.anchor === 'right')
-        assert.ok(Number.isFinite(surface.from.scaleX), 'surface scale should be finite')
+        assert.ok(Number.isFinite(surface.from.width), 'surface width should be finite')
         assert.ok(Number.isFinite(surface.from.x), 'surface x should be finite')
       }
       previous = next
@@ -605,7 +605,7 @@ test('simulation: dragging the last tab out keeps a compact source group until r
   const surface = plan.groupSurfaces.find((candidate) => candidate.groupId === 'g')
   assert.ok(surface, 'source group surface should animate the collapse')
   assert.equal(surface.anchor, 'right')
-  assert.ok(surface.from.scaleX > 1)
+  assert.ok(surface.from.width > surface.to.width)
 })
 
 test('simulation: live tab reordering animates group surface resize while holding resizing groups', () => {
@@ -659,7 +659,7 @@ test('simulation: interrupted group surface resize restarts from current left-an
   })
 
   assert.ok(start)
-  assert.equal(Math.round(start.scaleX * 1000) / 1000, 0.908)
+  assert.equal(Math.round(start.width * 100) / 100, 254.65)
   assert.equal(start.x, 0)
 })
 
@@ -671,6 +671,6 @@ test('simulation: interrupted group surface resize restarts from current right-a
   })
 
   assert.ok(start)
-  assert.equal(Math.round(start.scaleX * 1000) / 1000, 0.954)
+  assert.equal(Math.round(start.width * 100) / 100, 265.92)
   assert.equal(Math.round(start.x * 100) / 100, -0.01)
 })

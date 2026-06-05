@@ -164,11 +164,11 @@ test('horizontal group surface resize anchors to the stable left edge', () => {
       anchor: 'left',
       durationMs: 200,
       easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-      from: { scaleX: 300 / 220, x: 0 },
+      from: { width: 300, x: 0 },
       groupId: 'g',
       kind: 'group-surface-resize',
       surfaceKey: 'group:g',
-      to: { scaleX: 1, x: 0 },
+      to: { width: 220, x: 0 },
     },
   )
 })
@@ -191,11 +191,11 @@ test('horizontal group surface resize anchors to the stable right edge', () => {
       anchor: 'right',
       durationMs: 200,
       easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-      from: { scaleX: 300 / 220, x: 0 },
+      from: { width: 300, x: 0 },
       groupId: 'g',
       kind: 'group-surface-resize',
       surfaceKey: 'group:g',
-      to: { scaleX: 1, x: 0 },
+      to: { width: 220, x: 0 },
     },
   )
 })

@@ -543,11 +543,8 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   )
   const pinnedGroupTabSlotEntries = useMemo(
     () => tabSlotEntries.filter((entry) =>
-      (
-        !entry.tab.pinned ||
-        entry.leaves.some((leaf) => leaf.tabId === pendingPinnedGroupTabId)
-      ) &&
-      entry.leaves.some((leaf) => pinnedGroupTabIds.has(leaf.tabId)),
+      pinnedGroupTabIds.has(entry.tab.tabId) ||
+      entry.leaves.some((leaf) => leaf.tabId === pendingPinnedGroupTabId),
     ),
     [pendingPinnedGroupTabId, pinnedGroupTabIds, tabSlotEntries],
   )

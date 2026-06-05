@@ -896,6 +896,13 @@ declare global {
     webContents?: ElectronWebContentsNamespace
     __browserShellExtensionActionIconUrls?: Map<string, string>
     browserShell: {
+      debugLog: (payload: {
+        runId: string
+        hypothesisId: string
+        location: string
+        message: string
+        data: Record<string, unknown>
+      }) => Promise<boolean>
       beginTabTearOutPreview: (request: BeginTearOutPreviewRequest) => Promise<BeginTearOutPreviewResponse>
       beginTabTearOutLift: (request: BeginTearOutPreviewLiftRequest) => Promise<boolean>
       returnTabTearOutToDockedReplica: (request: ReturnTearOutToDockedReplicaRequest) => Promise<boolean>

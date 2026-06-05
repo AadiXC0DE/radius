@@ -21,6 +21,10 @@ if (browserShellUserDataDir) {
 
 import type { BrowserShellProfileRecord, OpenProfileWindowResult } from '@shared/profiles/contracts'
 import { PROFILES_UPDATED_EVENT } from '@shared/profiles/channels'
+import {
+  DEBUG_LOG_RECORD_CHANNEL,
+  type BrowserShellDebugLogPayload,
+} from '@shared/debug-log/contracts'
 import { profileAllowsExtensionAccess } from '@shared/profiles/extension-access'
 import {
   tabSessionSnapshotForProfileWindow,
@@ -1107,12 +1111,18 @@ function registerSettingsHandlers(): void {
 
 const DEFAULT_BROWSER_SCHEMES = ['http', 'https'] as const
 const DEFAULT_BROWSER_DEBUG_PORT = Number(process.env.SOL_DEFAULT_BROWSER_DEBUG_PORT || 0)
+const BROWSER_SHELL_DEBUG_LOG_PORT = Number(process.env.SOL_DEBUG_LOG_PORT || 0)
 
 let defaultBrowserDebugServer: Server | null = null
+let browserShellDebugLogServer: Server | null = null
 const defaultBrowserDebugEvents: Array<{
   timestamp: string
   event: string
   detail: Record<string, unknown>
+}> = []
+const browserShellDebugLogEvents: Array<{
+  timestamp: string
+  payload: BrowserShellDebugLogPayload
 }> = []
 
 function recordDefaultBrowserDebugEvent(event: string, detail: Record<string, unknown>): void {
@@ -1155,6 +1165,54 @@ function registerDefaultBrowserHandlers(): void {
       ...response,
     })
     return response
+  })
+}
+
+function registerBrowserShellDebugLogHandlers(): void {
+  ipcMain.handle(DEBUG_LOG_RECORD_CHANNEL, (_event, payload: BrowserShellDebugLogPayload): boolean => {
+    const entry = {
+      timestamp: new Date().toISOString(),
+      payload,
+    }
+    browserShellDebugLogEvents.push(entry)
+    if (browserShellDebugLogEvents.length > 1000) browserShellDebugLogEvents.shift()
+    console.info('[browser-shell:debug-log]', payload.runId, payload.location, payload.data)
+    return true
+  })
+}
+
+function startBrowserShellDebugLogServer(): void {
+  if (!BROWSER_SHELL_DEBUG_LOG_PORT || browserShellDebugLogServer) return
+  browserShellDebugLogServer = createServer((request, response) => {
+    const url = new URL(request.url ?? '/', `http://${request.headers.host ?? '127.0.0.1'}`)
+    if (url.pathname === '/clear') {
+      browserShellDebugLogEvents.splice(0, browserShellDebugLogEvents.length)
+      response.writeHead(204, {
+        'cache-control': 'no-store',
+      })
+      response.end()
+      return
+    }
+    const runId = url.searchParams.get('runId')
+    const events = runId
+      ? browserShellDebugLogEvents.filter((entry) => entry.payload.runId === runId)
+      : browserShellDebugLogEvents
+    const payload = JSON.stringify({
+      events,
+    }, null, 2)
+    response.writeHead(200, {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+    })
+    response.end(payload)
+  })
+  browserShellDebugLogServer.listen(BROWSER_SHELL_DEBUG_LOG_PORT, '127.0.0.1', () => {
+    console.info('[browser-shell:debug-log] debug server listening', {
+      url: `http://127.0.0.1:${BROWSER_SHELL_DEBUG_LOG_PORT}`,
+    })
+  })
+  browserShellDebugLogServer.on('error', (error) => {
+    console.warn('[browser-shell:debug-log] debug server failed', error)
   })
 }
 
@@ -1300,6 +1358,8 @@ app.whenReady().then(async () => {
     importChromeProfile: () => importFromAnotherBrowser({ mode: 'in-app' }),
   })
   registerSettingsHandlers()
+  registerBrowserShellDebugLogHandlers()
+  startBrowserShellDebugLogServer()
   registerDefaultBrowserHandlers()
   startDefaultBrowserDebugServer()
   registerContentBlockingHandlers({

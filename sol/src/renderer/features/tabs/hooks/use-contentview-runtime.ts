@@ -571,6 +571,51 @@ type SyncTabsOptions = {
   reason?: string
 }
 
+function shouldPreserveProductTabGroupForNativeMerge(group: TabGroup): boolean {
+  return (
+    group.managed === true ||
+    group.kind === 'project-chat' ||
+    (
+      group.pinned === true &&
+      typeof group.nativeGroupId !== 'number' &&
+      nativeIdFromTabGroupId(group.id) === null
+    )
+  )
+}
+
+function mergeNativeAndProductTabGroups(
+  previousGroups: readonly TabGroup[],
+  nativeGroups: readonly TabGroup[],
+  orderedTabIds: readonly number[],
+): {
+  nativeGroups: TabGroup[]
+  nextGroups: TabGroup[]
+  productGroups: TabGroup[]
+} {
+  const liveTabIds = new Set(orderedTabIds)
+  const productGroups = previousGroups
+    .filter(shouldPreserveProductTabGroupForNativeMerge)
+    .map((group) => ({
+      ...group,
+      tabIds: group.tabIds.filter((tabId) => liveTabIds.has(tabId)),
+    }))
+    .filter((group) => group.tabIds.length > 0)
+  const productGroupedTabIds = new Set(productGroups.flatMap((group) => group.tabIds))
+  const mergedNativeGroups = nativeGroups.filter((group) =>
+    !(group.managed || group.kind === 'project-chat') &&
+    !group.tabIds.some((tabId) => productGroupedTabIds.has(tabId)),
+  )
+  const nextGroups = pruneTabGroups([
+    ...mergedNativeGroups,
+    ...productGroups,
+  ], orderedTabIds)
+  return {
+    nativeGroups: mergedNativeGroups,
+    nextGroups,
+    productGroups,
+  }
+}
+
 export type RestoredTabSnapshotEntry = {
   tabId: number
   chat?: PersistedTabChatRestoreMetadata
@@ -2471,19 +2516,7 @@ export function useContentViewRuntime(options: {
       const nativeNext = nativeGroups.length > 0
         ? buildTabGroupsFromNativeSnapshots(nativeSnapshots, nativeGroups, prev)
         : pruneTabGroups(prev, reconciledIds)
-      const nativeGroupedTabIds = new Set(nativeNext.flatMap((group) => group.tabIds))
-      const productGroups = prev
-        .filter((group) => group.managed || group.kind === 'project-chat' || group.pinned)
-        .map((group) => ({
-          ...group,
-          tabIds: group.tabIds.filter((tabId) =>
-            reconciledIds.includes(tabId) && !nativeGroupedTabIds.has(tabId)),
-        }))
-        .filter((group) => group.tabIds.length > 0)
-      const next = pruneTabGroups([
-        ...nativeNext.filter((group) => !(group.managed || group.kind === 'project-chat')),
-        ...productGroups,
-      ], reconciledIds)
+      const next = mergeNativeAndProductTabGroups(prev, nativeNext, reconciledIds).nextGroups
       return areTabGroupsEqual(prev, next) ? prev : next
     })
     syncTabs({}, nextActiveId)
@@ -2541,25 +2574,10 @@ export function useContentViewRuntime(options: {
     const orderedTabIds = browser.tabs.map((tab) => tab.tabId)
     setTabGroups((prev) => {
       const nativeGroups = getNativeTabGroups(getActiveWebContents())
-      const nativeGroupedTabIds = new Set<number>()
       const nativeNext = nativeGroups.length > 0
         ? buildTabGroupsFromNativeSnapshots(browser.tabs, nativeGroups, prev)
         : pruneTabGroups(prev, orderedTabIds)
-      for (const group of nativeNext) {
-        for (const tabId of group.tabIds) nativeGroupedTabIds.add(tabId)
-      }
-      const productGroups = prev
-        .filter((group) => group.managed || group.kind === 'project-chat' || group.pinned)
-        .map((group) => ({
-          ...group,
-          tabIds: group.tabIds.filter((tabId) =>
-            orderedTabIds.includes(tabId) && !nativeGroupedTabIds.has(tabId)),
-        }))
-        .filter((group) => group.tabIds.length > 0)
-      const next = pruneTabGroups([
-        ...nativeNext.filter((group) => !(group.managed || group.kind === 'project-chat')),
-        ...productGroups,
-      ], orderedTabIds)
+      const next = mergeNativeAndProductTabGroups(prev, nativeNext, orderedTabIds).nextGroups
       return areTabGroupsEqual(prev, next) ? prev : next
     })
     setPinnedTabIds((prev) => {
@@ -3606,6 +3624,10 @@ export function useContentViewRuntime(options: {
     return tabId
   }, [addTabToGroup, createTab])
 
+  const addTab = React.useCallback(async (rawValue?: string): Promise<number | null> => {
+    return createTab(rawValue, true)
+  }, [createTab])
+
   const reconcileManagedProjectTabGroups = React.useCallback((projectGroups: readonly ProjectChatTabGroupInput[]) => {
     const orderedTabIds = manager.list().map((handle) => handle.id)
     setTabGroups((prev) => reconcileProjectChatTabGroups(prev, orderedTabIds, projectGroups))
@@ -4434,6 +4456,7 @@ export function useContentViewRuntime(options: {
     reload,
     goBack,
     goForward,
+    addTab,
     createTab,
     addTabToRight,
     duplicateTab,
@@ -4496,6 +4519,7 @@ export function useContentViewRuntime(options: {
   }), [
     activeTabId,
     activeWebContents,
+    addTab,
     addTabToGroup,
     addTabToGroupRight,
     addTabToRight,

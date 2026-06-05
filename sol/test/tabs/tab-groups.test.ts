@@ -5,6 +5,7 @@ import {
   _resetTabGroupIdCounterForTests,
   buildGroupedTabRenderItems,
   buildSidebarTabGroupSlots,
+  buildTabGroupsFromNativeSnapshots,
   createGroupWithTab,
   moveTabGroupMembership,
   moveTabGroupMembershipBlock,
@@ -127,6 +128,33 @@ test('pinned group order is normalized even when backing tab order is interleave
     orderTabIdsWithPinnedGroups([3, 1, 4, 5, 6, 7], [1], groups),
     [1, 5, 3, 7, 4, 6],
   )
+})
+
+test('native snapshot reconciliation keeps renderer-pinned group collapse state stable', () => {
+  const groups: TabGroup[] = [
+    {
+      id: 'native-42',
+      nativeGroupId: 42,
+      name: 'Pinned Native',
+      tabIds: [2, 3],
+      collapsed: false,
+      createdAt: 1,
+      pinned: true,
+    },
+  ]
+
+  const next = buildTabGroupsFromNativeSnapshots(
+    [
+      { tabId: 2, groupId: 42 },
+      { tabId: 3, groupId: 42 },
+    ],
+    [{ id: 42, title: 'Pinned Native', collapsed: true }],
+    groups,
+  )
+
+  assert.equal(next[0]?.collapsed, false)
+  assert.equal(next[0]?.pinned, true)
+  assert.deepEqual(next[0]?.tabIds, [2, 3])
 })
 
 test('pinned tab reorder commits from pinned drop-zone release', () => {

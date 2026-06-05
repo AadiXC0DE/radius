@@ -12,6 +12,7 @@ import type { HorizontalPendingGroupDropProjection } from '@renderer/features/ta
 import {
   buildHorizontalTabSlotEntries,
 } from '@renderer/features/tabs/lib/horizontal-tab-slot-entries'
+import { filterStandalonePinnedTabSlotEntries } from '@renderer/features/tabs/lib/pinned-tab-slot-entries'
 import { isTabSlotEntryActive } from '@renderer/features/tabs/lib/tab-slot-active-state'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 import type { TabSlotView } from '@renderer/features/tabs/lib/tab-slots'
@@ -98,14 +99,6 @@ export function useHorizontalLayoutState({
     },
     [tabSlots, tabs],
   )
-  const pinnedTabSlotEntries = useMemo(
-    () => benchmarkTime(
-      'horizontalLayout.memo.pinnedEntries',
-      () => tabSlotEntries.filter((entry) => entry.tab.pinned),
-      { slotCount: tabSlotEntries.length },
-    ),
-    [tabSlotEntries],
-  )
   const normalTabGroups = useMemo(
     () => benchmarkTime(
       'horizontalLayout.memo.normalGroups',
@@ -129,6 +122,17 @@ export function useHorizontalLayoutState({
       { groupCount: tabGroups.length },
     ),
     [tabGroups],
+  )
+  const pinnedTabSlotEntries = useMemo(
+    () => benchmarkTime(
+      'horizontalLayout.memo.pinnedEntries',
+      () => filterStandalonePinnedTabSlotEntries(tabSlotEntries, pinnedGroupTabIds),
+      {
+        pinnedGroupTabCount: pinnedGroupTabIds.size,
+        slotCount: tabSlotEntries.length,
+      },
+    ),
+    [pinnedGroupTabIds, tabSlotEntries],
   )
   const unpinnedTabSlotEntries = useMemo(
     () => benchmarkTime(

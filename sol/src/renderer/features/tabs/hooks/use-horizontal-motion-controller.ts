@@ -60,8 +60,8 @@ function translate(point: { x: number; y: number }): string {
   return `translate3d(${point.x}px, ${point.y}px, 0)`
 }
 
-function surfaceTransform(point: { scaleX: number; x: number }): string {
-  return `translate3d(${point.x}px, 0, 0) scaleX(${point.scaleX})`
+function surfaceTransform(point: { x: number }): string {
+  return `translate3d(${point.x}px, 0, 0)`
 }
 
 function readTransformOffset(element: Pick<HTMLElement, 'getBoundingClientRect'>): { x: number; y: number } {
@@ -100,7 +100,11 @@ function cleanupHorizontalMotionElement(element: Pick<HTMLElement, 'style'>) {
 
 function cleanupHorizontalSurfaceElement(element: Pick<HTMLElement, 'style'>) {
   cleanupHorizontalMotionElement(element)
+  element.style.removeProperty('border-radius')
+  element.style.removeProperty('left')
+  element.style.removeProperty('right')
   element.style.removeProperty('transform-origin')
+  element.style.removeProperty('width')
 }
 
 function cancelMotionAnimation(
@@ -286,12 +290,21 @@ export function applyHorizontalGroupSurfaceMotionCommands(
 
     cancelMotionAnimation(motionKey, activeAnimations, cleanupHorizontalSurfaceElement)
 
+    element.style.setProperty('left', command.anchor === 'left' ? '0' : 'auto')
+    element.style.setProperty('right', command.anchor === 'right' ? '0' : 'auto')
+    element.style.setProperty('width', `${command.to.width}px`)
     element.style.setProperty('transform-origin', `${command.anchor} center`)
-    element.style.setProperty('will-change', 'transform')
+    element.style.setProperty('will-change', 'transform, width')
     const animation = element.animate(
       [
-        { transform: surfaceTransform(interruptedStart ?? command.from) },
-        { transform: surfaceTransform(command.to) },
+        {
+          transform: surfaceTransform(interruptedStart ?? command.from),
+          width: `${(interruptedStart ?? command.from).width}px`,
+        },
+        {
+          transform: surfaceTransform(command.to),
+          width: `${command.to.width}px`,
+        },
       ],
       {
         duration: command.durationMs,

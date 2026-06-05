@@ -129,12 +129,15 @@ export function buildTabGroupsFromNativeSnapshots(
     const nativeGroup = nativeById.get(nativeGroupId)
     const previous = previousByNativeId.get(nativeGroupId)
     const id = tabGroupIdFromNativeId(nativeGroupId)
+    const collapsed = previous?.pinned
+      ? previous.collapsed
+      : Boolean(nativeGroup?.collapsed ?? previous?.collapsed)
     return {
       id,
       nativeGroupId,
       name: nativeGroup?.title || previous?.name || `Group ${index + 1}`,
       tabIds,
-      collapsed: Boolean(nativeGroup?.collapsed ?? previous?.collapsed),
+      collapsed,
       color: nativeGroup?.color || previous?.color,
       createdAt: previous?.createdAt ?? Date.now(),
       ...(previous?.pinned ? { pinned: true } : {}),

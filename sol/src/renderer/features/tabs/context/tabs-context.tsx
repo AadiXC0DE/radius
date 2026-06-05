@@ -859,7 +859,7 @@ export function TabsContextProvider({
   // whenever an embedded <contentview> tab had focus, because compositor-
   // native tabs don't surface keys to the host renderer.
   useBrowserShortcut('tabs.new', () => {
-    void runtime.createTab()
+    void runtime.addTab()
   })
   useBrowserShortcut('tabs.close', () => {
     if (!activeTab) return
@@ -929,7 +929,7 @@ export function TabsContextProvider({
     subscribeContentViewChange: runtime.subscribeContentViewChange,
     updateWebContentsObservedState: runtime.updateWebContentsObservedState,
     setTabDisplayMetadata: runtime.setTabDisplayMetadata,
-    addTab: runtime.createTab,
+    addTab: runtime.addTab,
     addTabToRight: runtime.addTabToRight,
     duplicateTab: runtime.duplicateTab,
     removeTab: runtime.closeTab,

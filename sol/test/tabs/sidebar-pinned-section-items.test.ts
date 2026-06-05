@@ -5,8 +5,16 @@ import {
   buildSidebarPinnedSectionItems,
   type SidebarPinnedEntryLike,
 } from '../../src/renderer/features/tabs/lib/sidebar-pinned-section-items.ts'
+import {
+  filterStandalonePinnedTabSlotEntries,
+  type PinnedTabSlotEntryLike,
+} from '../../src/renderer/features/tabs/lib/pinned-tab-slot-entries.ts'
 
 type Entry = SidebarPinnedEntryLike & {
+  id: string
+}
+
+type PinnedEntry = PinnedTabSlotEntryLike & {
   id: string
 }
 
@@ -14,6 +22,14 @@ function entry(id: string, tabId: number): Entry {
   return {
     id,
     leaves: [{ tabId }],
+  }
+}
+
+function pinnedEntry(id: string, tabId: number, pinned = true): PinnedEntry {
+  return {
+    id,
+    leaves: [{ tabId }],
+    tab: { pinned },
   }
 }
 
@@ -59,4 +75,17 @@ test('collapsed single pinned drag-out does not keep an empty placeholder behind
 
   assert.equal(result.hasPinnedContent, false)
   assert.deepEqual(result.pinnedItems, [])
+})
+
+test('standalone pinned entries exclude tabs that belong to pinned groups', () => {
+  const standalone = pinnedEntry('standalone', 1)
+  const groupedButNativePinned = pinnedEntry('grouped', 2)
+  const unpinned = pinnedEntry('unpinned', 3, false)
+
+  const result = filterStandalonePinnedTabSlotEntries(
+    [standalone, groupedButNativePinned, unpinned],
+    new Set([2]),
+  )
+
+  assert.deepEqual(result, [standalone])
 })

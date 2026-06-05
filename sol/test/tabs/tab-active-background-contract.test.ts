@@ -84,6 +84,45 @@ test('pinned tab hover surfaces are suppressed while dragging a tab', () => {
   )
 })
 
+test('horizontal tab group outer radius is owned by the stable surface', () => {
+  const stylesSource = readBrowserShellSource('src/renderer/shared/styles/browser-shell.css')
+  const groupRunRule = cssRule(stylesSource, '.tab-group-run')
+  const groupSurfaceRule = cssRule(stylesSource, '.tab-group-run__surface')
+  const groupLabelRule = cssRule(stylesSource, '.tab-group-run__label')
+  const groupCloseRule = cssRule(stylesSource, '.tab-group-run__close')
+  const collapsedLabelRule = cssRule(
+    stylesSource,
+    '.tab-group-run[data-collapsed=\'true\'] .tab-group-run__label',
+  )
+  const collapsedActiveLabelRule = cssRule(
+    stylesSource,
+    '.tab-group-run[data-collapsed=\'true\'][data-collapsed-active-visible=\'true\'] .tab-group-run__label',
+  )
+
+  assert.match(
+    groupRunRule,
+    /--tabs-horizontal-group-radius:\s*10px;/,
+    'horizontal group radius should be a single token',
+  )
+  assert.match(
+    groupSurfaceRule,
+    /border-radius:\s*var\(--tabs-horizontal-group-radius\);/,
+    'the stable surface should own the visible horizontal group rounding',
+  )
+  assert.match(
+    groupLabelRule,
+    /border-radius:\s*0;/,
+    'the label should not swap outer corner radii while collapsing',
+  )
+  assert.match(
+    groupCloseRule,
+    /border-radius:\s*0;/,
+    'the close control should not own the outer rounded shell',
+  )
+  assert.doesNotMatch(collapsedLabelRule, /border-radius:/)
+  assert.doesNotMatch(collapsedActiveLabelRule, /border-(?:top|bottom)-right-radius:/)
+})
+
 test('sidebar pressed surfaces are suppressed while dragging through another row', () => {
   const stylesSource = readBrowserShellSource('src/renderer/shared/styles/browser-shell.css')
 

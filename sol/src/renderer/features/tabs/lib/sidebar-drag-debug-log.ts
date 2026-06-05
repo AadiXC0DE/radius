@@ -1,14 +1,28 @@
 const SIDEBAR_DRAG_DEBUG_ENDPOINT = 'http://127.0.0.1:7432/sidebar-drag'
+const SIDEBAR_PINNED_GROUP_DEBUG_RUN_ID = 'pinned-group-drag-r1'
 
 let sidebarDragDebugSeq = 0
+
+type BrowserShellDebugLogWindow = Window & {
+  browserShell?: {
+    debugLog?: (payload: {
+      runId: string
+      hypothesisId: string
+      location: string
+      message: string
+      data: Record<string, unknown>
+    }) => Promise<boolean>
+  }
+}
 
 export function isSidebarDragDebugEnabled(): boolean {
   if (!import.meta.env.DEV) return false
   if (typeof window === 'undefined') return false
   try {
-    return window.localStorage.getItem('browser-shell:sidebar-drag-debug') === '1'
+    if (window.localStorage.getItem('browser-shell:pinned-group-drag-debug') === '0') return false
+    return true
   } catch {
-    return false
+    return true
   }
 }
 
@@ -23,6 +37,14 @@ export function logSidebarDragDebug(event: string, data: Record<string, unknown>
     time: typeof performance === 'undefined' ? Date.now() : performance.now(),
     wallTime: new Date().toISOString(),
   }
+
+  void (window as BrowserShellDebugLogWindow).browserShell?.debugLog?.({
+    runId: SIDEBAR_PINNED_GROUP_DEBUG_RUN_ID,
+    hypothesisId: 'H1',
+    location: event,
+    message: 'Sidebar pinned group drag debug event',
+    data: payload,
+  }).catch(() => undefined)
 
   void fetch(SIDEBAR_DRAG_DEBUG_ENDPOINT, {
     body: JSON.stringify(payload),

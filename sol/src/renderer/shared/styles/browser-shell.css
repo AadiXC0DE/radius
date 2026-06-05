@@ -3879,6 +3879,7 @@ html, body, #app {
 }
 
 .tab-group-run {
+  --tabs-horizontal-group-radius: 10px;
   display: flex;
   align-items: center;
   flex: var(--tabs-horizontal-group-visible-tabs, 1) 1 auto;
@@ -3888,6 +3889,7 @@ html, body, #app {
   margin-bottom: -3px;
   color: #1f1b1e;
   -webkit-app-region: no-drag;
+  border-radius: var(--tabs-horizontal-group-radius);
   overflow: visible;
   user-select: none;
 }
@@ -3909,7 +3911,7 @@ html, body, #app {
   left: 0;
   right: 0;
   border: 1px solid rgba(74, 42, 48, 0.14);
-  border-radius: 10px;
+  border-radius: var(--tabs-horizontal-group-radius);
   background: rgba(122, 63, 74, 0.13);
   pointer-events: none;
   transition:
@@ -3953,23 +3955,15 @@ html, body, #app {
   cursor: inherit;
 }
 
-.tab-group-run:not([data-collapsed='true']) .tab-group-run__label {
-  border-top-left-radius: 10px;
-  border-bottom-left-radius: 10px;
-}
-
 .tab-group-run[data-collapsed='true'] .tab-group-run__label {
   width: 100%;
   border-right: 0;
-  border-radius: 10px;
 }
 
 .tab-group-run[data-collapsed='true'][data-collapsed-active-visible='true'] .tab-group-run__label {
   width: auto;
   flex-basis: auto;
   border-right: 1px solid rgba(74, 42, 48, 0.16);
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
 }
 
 .window-tabs-list:not([data-tab-dragging='true']) .tab-group-run__label:hover,
@@ -4171,7 +4165,7 @@ html, body, #app {
   align-items: center;
   justify-content: center;
   border: 0;
-  border-radius: 0 10px 10px 0;
+  border-radius: 0;
   background: transparent;
   color: rgba(31, 27, 30, 0.62);
   cursor: pointer;
