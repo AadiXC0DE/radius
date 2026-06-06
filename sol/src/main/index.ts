@@ -250,6 +250,7 @@ import {
   runBrowserImportLaunch,
   type BrowserImportLaunchMode,
 } from '@main/features/profiles/import/browser-import-launch'
+import { closeBrowserImportSourceWindow } from '@main/features/profiles/import/browser-import-source-window'
 import { registerProfileIpc } from '@main/features/profiles/ipc/register-profile-ipc'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
@@ -906,6 +907,13 @@ async function importFromAnotherBrowser(options: { mode: BrowserImportLaunchMode
         profileRegistry.setDefaultProfile(profileId)
       },
       openProfileWindow,
+      closeSourceWindow: ({ importedWindowId }) => {
+        closeBrowserImportSourceWindow({
+          sourceWindow: focusedWindow,
+          importedWindowId,
+          getWindowProfileId: (windowId) => profileWindowManager.getWindowProfileId(windowId),
+        })
+      },
       removePristineSyntheticDefaultProfile,
       refreshApplicationMenu,
       refreshSettingsWindow,

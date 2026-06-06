@@ -9,11 +9,16 @@ export type BrowserImportLaunchResult = {
   replacedPristineDefault: boolean
 }
 
+export type BrowserImportOpenedWindow = {
+  windowId: number
+}
+
 export type BrowserImportLaunchDeps = {
   runBrowserImportWizard: () => Promise<BrowserShellProfileRecord[]>
   getPristineSyntheticDefaultProfileId: () => string | null
   setDefaultProfile: (profileId: string) => void
-  openProfileWindow: (profileId: string) => void
+  openProfileWindow: (profileId: string) => BrowserImportOpenedWindow | void
+  closeSourceWindow?: (options: { importedProfileId: string; importedWindowId: number | null }) => void
   removePristineSyntheticDefaultProfile: (profileId: string | null, preferredProfileId: string) => void
   refreshApplicationMenu: () => void
   refreshSettingsWindow: (options: { profileId: string; section: 'profiles' }) => void
@@ -36,9 +41,17 @@ export async function runBrowserImportLaunch(
   if (shouldReplacePristineDefault) {
     deps.setDefaultProfile(preferredProfile.id)
   }
-  deps.openProfileWindow(preferredProfile.id)
+  const openResult = deps.openProfileWindow(preferredProfile.id)
+  const importedWindowId = openResult && typeof openResult.windowId === 'number'
+    ? openResult.windowId
+    : null
   if (shouldReplacePristineDefault) {
     deps.removePristineSyntheticDefaultProfile(placeholderProfileId, preferredProfile.id)
+  } else {
+    deps.closeSourceWindow?.({
+      importedProfileId: preferredProfile.id,
+      importedWindowId,
+    })
   }
   deps.refreshApplicationMenu()
   deps.refreshSettingsWindow({ profileId: preferredProfile.id, section: 'profiles' })
