@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import {
@@ -12,10 +12,12 @@ import type { HorizontalPendingGroupDropProjection } from '@renderer/features/ta
 import {
   buildHorizontalTabSlotEntries,
 } from '@renderer/features/tabs/lib/horizontal-tab-slot-entries'
+import { filterStandalonePinnedTabSlotEntries } from '@renderer/features/tabs/lib/pinned-tab-slot-entries'
 import { isTabSlotEntryActive } from '@renderer/features/tabs/lib/tab-slot-active-state'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 import type { TabSlotView } from '@renderer/features/tabs/lib/tab-slots'
 import { benchmarkTime } from '@renderer/features/tabs/lib/benchmark-diagnostics'
+import { logHorizontalStripDebug } from '@renderer/features/tabs/lib/horizontal-strip-debug-log'
 
 type UseHorizontalLayoutStateOptions = {
   activeCellId: string | null
@@ -98,14 +100,6 @@ export function useHorizontalLayoutState({
     },
     [tabSlots, tabs],
   )
-  const pinnedTabSlotEntries = useMemo(
-    () => benchmarkTime(
-      'horizontalLayout.memo.pinnedEntries',
-      () => tabSlotEntries.filter((entry) => entry.tab.pinned),
-      { slotCount: tabSlotEntries.length },
-    ),
-    [tabSlotEntries],
-  )
   const normalTabGroups = useMemo(
     () => benchmarkTime(
       'horizontalLayout.memo.normalGroups',
@@ -129,6 +123,17 @@ export function useHorizontalLayoutState({
       { groupCount: tabGroups.length },
     ),
     [tabGroups],
+  )
+  const pinnedTabSlotEntries = useMemo(
+    () => benchmarkTime(
+      'horizontalLayout.memo.pinnedEntries',
+      () => filterStandalonePinnedTabSlotEntries(tabSlotEntries, pinnedGroupTabIds),
+      {
+        pinnedGroupTabCount: pinnedGroupTabIds.size,
+        slotCount: tabSlotEntries.length,
+      },
+    ),
+    [pinnedGroupTabIds, tabSlotEntries],
   )
   const unpinnedTabSlotEntries = useMemo(
     () => benchmarkTime(
@@ -217,6 +222,7 @@ export function useHorizontalLayoutState({
       () => buildHorizontalLayoutSnapshot({
         containerWidth,
         entries: visualUnpinnedTabSlotEntries,
+        getEntryTabIds: (entry) => entry.leaves.map((leaf) => leaf.tabId),
         getTabId: (entry) => entry.tab.tabId,
         groups: normalTabGroups,
         hoverInsertionState,
@@ -243,6 +249,51 @@ export function useHorizontalLayoutState({
     }),
     [draggingGroupId, reorderingGroupId, reorderingTabId],
   )
+
+  useEffect(() => {
+    logHorizontalStripDebug('layout.snapshot', {
+      activeCellId,
+      activeTabId,
+      entries: visualUnpinnedTabSlotEntries.map((entry, entryIndex) => ({
+        entryIndex,
+        kind: entry.kind,
+        primaryTabId: entry.tab.tabId,
+        slotId: entry.slotId,
+        tabIds: entry.leaves.map((leaf) => leaf.tabId),
+      })),
+      groups: normalTabGroups.map((group, groupIndex) => ({
+        collapsed: group.collapsed,
+        groupId: group.id,
+        groupIndex,
+        name: group.name,
+        pinned: Boolean(group.pinned),
+        tabIds: [...group.tabIds],
+      })),
+      pendingGroupDrop,
+      slots: horizontalLayout.slots.map((slot, slotIndex) => ({
+        groupId: slot.group?.id ?? null,
+        key: slot.key,
+        kind: slot.kind,
+        left: Math.round(slot.layout.left * 100) / 100,
+        slotIndex,
+        tabIds: [...slot.tabIds],
+        width: Math.round(slot.layout.width * 100) / 100,
+      })),
+      topLevelItems: horizontalLayout.topLevelItems.map((item, itemIndex) => ({
+        collapsed: item.kind === 'group-run' ? item.group.collapsed : undefined,
+        groupId: item.kind === 'group-run' ? item.group.id : null,
+        itemIndex,
+        kind: item.kind,
+        membershipTabIds: item.kind === 'group-run' ? [...item.group.tabIds] : undefined,
+        primaryTabId: item.kind === 'tab' ? item.entry.tab.tabId : undefined,
+        tabIds: item.kind === 'group-run'
+          ? item.tabs.flatMap((entry) => entry.leaves.map((leaf) => leaf.tabId))
+          : item.entry.leaves.map((leaf) => leaf.tabId),
+      })),
+      totalWidth: horizontalLayout.totalWidth,
+      visibleTabSlotCount: horizontalLayout.visibleTabSlotCount,
+    })
+  }, [activeCellId, activeTabId, horizontalLayout, normalTabGroups, pendingGroupDrop, visualUnpinnedTabSlotEntries])
 
   return {
     allTabSlotEntries: tabSlotEntries,

@@ -72,6 +72,8 @@ export interface OmnibarOverlayShowRequest {
     height: number
   }
   initialValue: string
+  selectInitialText?: boolean
+  initialSelectionStart?: number
   placeholder?: string
   accentColor?: string
   scope?: OmnibarOverlayScope | null

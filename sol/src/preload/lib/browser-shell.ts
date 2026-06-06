@@ -579,6 +579,10 @@ import {
   type SetDefaultBrowserResponse,
 } from '@shared/default-browser/contracts'
 import {
+  DEBUG_LOG_RECORD_CHANNEL,
+  type BrowserShellDebugLogPayload,
+} from '@shared/debug-log/contracts'
+import {
   agentHarnessApi,
   browserHarnessCursorApi,
 } from '@preload/features/browser-harness/api'
@@ -611,6 +615,9 @@ function contentFetchResponseChannel(requestId: string): string {
 }
 
 export const browserShell = {
+  debugLog: (payload: BrowserShellDebugLogPayload) => {
+    return ipcRenderer.invoke(DEBUG_LOG_RECORD_CHANNEL, payload) as Promise<boolean>
+  },
   beginTabTearOutPreview: (request: BeginTearOutPreviewRequest) => {
     return ipcRenderer.invoke(TEAROUT_PREVIEW_BEGIN_CHANNEL, request) as Promise<BeginTearOutPreviewResponse>
   },

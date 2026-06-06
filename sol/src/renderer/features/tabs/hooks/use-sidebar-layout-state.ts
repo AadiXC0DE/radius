@@ -30,6 +30,7 @@ import {
   buildSidebarTabSlotEntries,
   type TabSlotEntry,
 } from '@renderer/features/tabs/lib/sidebar-tab-slot-entries'
+import { filterStandalonePinnedTabSlotEntries } from '@renderer/features/tabs/lib/pinned-tab-slot-entries'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 import type { TabSlotView } from '@renderer/features/tabs/lib/tab-slots'
 import type { SidebarHoverInsertionState } from '@renderer/features/tabs/lib/sidebar-hover-insertion'
@@ -78,11 +79,6 @@ export function useSidebarLayoutState({
     [tabById, tabSlots, tabs],
   )
 
-  const pinnedTabSlotEntries = useMemo(
-    () => tabSlotEntries.filter((entry) => entry.tab.pinned),
-    [tabSlotEntries],
-  )
-
   const normalTabGroups = useMemo(
     () => tabGroups.filter((group) => !group.pinned),
     [tabGroups],
@@ -95,6 +91,11 @@ export function useSidebarLayoutState({
         .flatMap((group) => group.tabIds),
     ),
     [tabGroups],
+  )
+
+  const pinnedTabSlotEntries = useMemo(
+    () => filterStandalonePinnedTabSlotEntries(tabSlotEntries, pinnedGroupTabIds),
+    [pinnedGroupTabIds, tabSlotEntries],
   )
 
   const unpinnedTabSlotEntries = useMemo(
@@ -443,20 +444,18 @@ export function useSidebarLayoutState({
     const pendingTargetGroup = pendingTargetGroupId
       ? tabGroups.find((group) => group.id === pendingTargetGroupId) ?? null
       : null
-    const holdRowsForPinnedGroupEntry =
-      Boolean(
-        renderPendingGroupDrop &&
-        pendingTargetGroup?.pinned &&
-        renderPendingGroupDrop.tabId === reorderingTabId,
-      )
-    const holdRowsForPinnedGroupExitToTop =
-      Boolean(
-        renderPendingGroupDrop &&
-        pendingSourceGroup?.pinned &&
-        renderPendingGroupDrop.targetGroupId === null &&
-        renderPendingGroupDrop.targetOrderIndex <= 0 &&
-        renderPendingGroupDrop.tabId === reorderingTabId,
-      )
+    const holdRowsForPinnedGroupEntry = Boolean(
+      renderPendingGroupDrop &&
+      pendingTargetGroup?.pinned &&
+      renderPendingGroupDrop.tabId === reorderingTabId,
+    )
+    const holdRowsForPinnedGroupExitToTop = Boolean(
+      renderPendingGroupDrop &&
+      pendingSourceGroup?.pinned &&
+      renderPendingGroupDrop.targetGroupId === null &&
+      renderPendingGroupDrop.targetOrderIndex <= 0 &&
+      renderPendingGroupDrop.tabId === reorderingTabId,
+    )
     return {
       activePreviewGroupId,
       holdRowsForPinnedGroupEntry,

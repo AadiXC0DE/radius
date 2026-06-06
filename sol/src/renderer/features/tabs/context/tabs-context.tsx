@@ -859,7 +859,7 @@ export function TabsContextProvider({
   // whenever an embedded <contentview> tab had focus, because compositor-
   // native tabs don't surface keys to the host renderer.
   useBrowserShortcut('tabs.new', () => {
-    void runtime.createTab()
+    void runtime.addTab()
   })
   useBrowserShortcut('tabs.close', () => {
     if (!activeTab) return
@@ -880,6 +880,9 @@ export function TabsContextProvider({
   })
   useBrowserShortcut('tabs.split', () => {
     window.dispatchEvent(new CustomEvent(OPEN_ACTIVE_SPLIT_MENU_EVENT))
+  })
+  useBrowserShortcut('address-bar.focus', () => {
+    window.dispatchEvent(new CustomEvent('browser-shell:focus-active-address-bar'))
   })
   // Temporary verification bindings for the renderer-side reorder primitive.
   // Drag-based reorder will replace these once the in-strip stage lands.
@@ -929,7 +932,7 @@ export function TabsContextProvider({
     subscribeContentViewChange: runtime.subscribeContentViewChange,
     updateWebContentsObservedState: runtime.updateWebContentsObservedState,
     setTabDisplayMetadata: runtime.setTabDisplayMetadata,
-    addTab: runtime.createTab,
+    addTab: runtime.addTab,
     addTabToRight: runtime.addTabToRight,
     duplicateTab: runtime.duplicateTab,
     removeTab: runtime.closeTab,

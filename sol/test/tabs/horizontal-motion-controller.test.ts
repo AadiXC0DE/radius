@@ -99,7 +99,7 @@ test('horizontal motion adapter applies generated keyframes and tracks cancellat
   assert.equal(activeAnimations.has('tab:1'), false)
 })
 
-test('horizontal group surface adapter applies anchored scale keyframes', () => {
+test('horizontal group surface adapter applies anchored width keyframes without scaling radius', () => {
   const animation = fakeAnimation()
   const { calls, element, style } = fakeMotionElement(() => animation as Animation)
   const activeAnimations = new Map<string, HorizontalActiveMotion>()
@@ -109,20 +109,29 @@ test('horizontal group surface adapter applies anchored scale keyframes', () => 
       anchor: 'right',
       durationMs: 180,
       easing: 'ease-out',
-      from: { scaleX: 1.4, x: 0 },
+      from: { width: 308, x: 0 },
       groupId: 'g',
       kind: 'group-surface-resize',
       surfaceKey: 'group:g',
-      to: { scaleX: 1, x: 0 },
+      to: { width: 220, x: 0 },
     },
   ], new Map([['group:g', element as never]]), activeAnimations)
 
+  assert.equal(style.values.get('left'), 'auto')
+  assert.equal(style.values.get('right'), '0')
   assert.equal(style.values.get('transform-origin'), 'right center')
-  assert.equal(style.values.get('will-change'), 'transform')
+  assert.equal(style.values.get('width'), '220px')
+  assert.equal(style.values.get('will-change'), 'transform, width')
   assert.deepEqual(calls[0], {
     keyframes: [
-      { transform: 'translate3d(0px, 0, 0) scaleX(1.4)' },
-      { transform: 'translate3d(0px, 0, 0) scaleX(1)' },
+      {
+        transform: 'translate3d(0px, 0, 0)',
+        width: '308px',
+      },
+      {
+        transform: 'translate3d(0px, 0, 0)',
+        width: '220px',
+      },
     ],
     options: { duration: 180, easing: 'ease-out', fill: 'none' },
   })

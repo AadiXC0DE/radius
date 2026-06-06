@@ -504,6 +504,14 @@ declare global {
     beingCaptured: boolean
   }
 
+  type BrowserShellBenchmarkVisibleUnfocusedLifecycleDiagnostics = {
+    action: string
+    reason: string
+    candidate: boolean
+    protected: boolean
+    quietDelayRemainingMs: number
+  }
+
   type BrowserShellBenchmarkSurfaceFrameDiagnostics = {
     frameSink: BrowserShellBenchmarkFrameSinkDiagnostics
     frameSinkId: string
@@ -570,6 +578,7 @@ declare global {
     primaryMainFrameProcess: BrowserShellBenchmarkRenderProcessDiagnostics
     rendererProcesses: BrowserShellBenchmarkRenderProcessDiagnostics[]
     media: BrowserShellBenchmarkSurfaceMediaDiagnostics
+    visibleUnfocusedLifecycle: BrowserShellBenchmarkVisibleUnfocusedLifecycleDiagnostics
     visibleUnfocusedPriorityBudgetState: string
     visibleUnfocusedPriorityBudgetEnabled: boolean
     visibleUnfocusedPriorityBudgetProcessCount: number
@@ -896,6 +905,13 @@ declare global {
     webContents?: ElectronWebContentsNamespace
     __browserShellExtensionActionIconUrls?: Map<string, string>
     browserShell: {
+      debugLog: (payload: {
+        runId: string
+        hypothesisId: string
+        location: string
+        message: string
+        data: Record<string, unknown>
+      }) => Promise<boolean>
       beginTabTearOutPreview: (request: BeginTearOutPreviewRequest) => Promise<BeginTearOutPreviewResponse>
       beginTabTearOutLift: (request: BeginTearOutPreviewLiftRequest) => Promise<boolean>
       returnTabTearOutToDockedReplica: (request: ReturnTearOutToDockedReplicaRequest) => Promise<boolean>

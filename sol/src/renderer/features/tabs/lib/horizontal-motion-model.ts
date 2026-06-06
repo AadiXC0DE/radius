@@ -94,14 +94,14 @@ export type HorizontalGroupSurfaceMotionCommand = {
   durationMs: number
   easing: string
   from: {
-    scaleX: number
+    width: number
     x: number
   }
   groupId: string
   kind: 'group-surface-resize'
   surfaceKey: string
   to: {
-    scaleX: number
+    width: number
     x: number
   }
 }
@@ -405,7 +405,6 @@ export function planHorizontalGroupSurfaceMotion(input: {
     return null
   }
 
-  const currentWidth = Math.max(1, input.current.rect.width)
   const anchor = resolveHorizontalGroupResizeAnchor(input.previous.rect, input.current.rect)
   const previousEdge = anchor === 'left'
     ? input.previous.rect.left
@@ -419,14 +418,14 @@ export function planHorizontalGroupSurfaceMotion(input: {
     durationMs: input.durationMs ?? HORIZONTAL_MOTION_DEFAULTS.durationMs,
     easing: input.easing ?? HORIZONTAL_MOTION_DEFAULTS.easing,
     from: {
-      scaleX: Math.max(0, input.previous.rect.width / currentWidth),
+      width: Math.max(0, input.previous.rect.width),
       x: previousEdge - currentEdge,
     },
     groupId: input.current.groupId,
     kind: 'group-surface-resize',
     surfaceKey: input.current.surfaceKey,
     to: {
-      scaleX: 1,
+      width: Math.max(0, input.current.rect.width),
       x: 0,
     },
   }
@@ -437,7 +436,6 @@ export function resolveHorizontalGroupSurfaceStartFromVisual(input: {
   base: HorizontalMotionRect
   visual: HorizontalMotionRect
 }): HorizontalGroupSurfaceMotionCommand['from'] | null {
-  const baseWidth = Math.max(1, input.base.width)
   const visualWidth = Math.max(0, input.visual.width)
   if (
     !Number.isFinite(input.base.left) ||
@@ -449,7 +447,7 @@ export function resolveHorizontalGroupSurfaceStartFromVisual(input: {
   }
 
   return {
-    scaleX: visualWidth / baseWidth,
+    width: visualWidth,
     x: input.anchor === 'left'
       ? input.visual.left - input.base.left
       : rectRight(input.visual) - rectRight(input.base),

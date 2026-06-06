@@ -5,9 +5,11 @@ import {
   _resetTabGroupIdCounterForTests,
   buildGroupedTabRenderItems,
   buildSidebarTabGroupSlots,
+  buildTabGroupsFromNativeSnapshots,
   createGroupWithTab,
   moveTabGroupMembership,
   moveTabGroupMembershipBlock,
+  orderTabIdsForGroupTabIndex,
   orderTabIdsWithPinnedGroups,
   parseTabGroupsSnapshot,
   pruneTabGroups,
@@ -38,6 +40,21 @@ test('creating a group removes the tab from older groups', () => {
   assert.deepEqual(next[0], { ...previous[0], tabIds: [1] })
   assert.equal(next[1].name, 'New')
   assert.deepEqual(next[1].tabIds, [2])
+})
+
+test('group tab-index order maps to the flat tab strip order', () => {
+  assert.deepEqual(
+    orderTabIdsForGroupTabIndex([1, 2, 3, 4, 5, 6, 7], [1], [2, 3, 4, 5, 6], 2),
+    [2, 3, 1, 4, 5, 6, 7],
+  )
+  assert.deepEqual(
+    orderTabIdsForGroupTabIndex([2, 3, 1, 4, 5, 6, 7], [1], [2, 3, 1, 4, 5, 6], 0),
+    [1, 2, 3, 4, 5, 6, 7],
+  )
+  assert.deepEqual(
+    orderTabIdsForGroupTabIndex([1, 2, 3, 4, 5, 6, 7], [1], [2, 3, 4, 5, 6]),
+    [2, 3, 4, 5, 6, 1, 7],
+  )
 })
 
 test('agent tab groups preserve managed pinned agent metadata', () => {
@@ -127,6 +144,33 @@ test('pinned group order is normalized even when backing tab order is interleave
     orderTabIdsWithPinnedGroups([3, 1, 4, 5, 6, 7], [1], groups),
     [1, 5, 3, 7, 4, 6],
   )
+})
+
+test('native snapshot reconciliation keeps renderer-pinned group collapse state stable', () => {
+  const groups: TabGroup[] = [
+    {
+      id: 'native-42',
+      nativeGroupId: 42,
+      name: 'Pinned Native',
+      tabIds: [2, 3],
+      collapsed: false,
+      createdAt: 1,
+      pinned: true,
+    },
+  ]
+
+  const next = buildTabGroupsFromNativeSnapshots(
+    [
+      { tabId: 2, groupId: 42 },
+      { tabId: 3, groupId: 42 },
+    ],
+    [{ id: 42, title: 'Pinned Native', collapsed: true }],
+    groups,
+  )
+
+  assert.equal(next[0]?.collapsed, false)
+  assert.equal(next[0]?.pinned, true)
+  assert.deepEqual(next[0]?.tabIds, [2, 3])
 })
 
 test('pinned tab reorder commits from pinned drop-zone release', () => {

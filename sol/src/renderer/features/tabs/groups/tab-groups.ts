@@ -129,12 +129,15 @@ export function buildTabGroupsFromNativeSnapshots(
     const nativeGroup = nativeById.get(nativeGroupId)
     const previous = previousByNativeId.get(nativeGroupId)
     const id = tabGroupIdFromNativeId(nativeGroupId)
+    const collapsed = previous?.pinned
+      ? previous.collapsed
+      : Boolean(nativeGroup?.collapsed ?? previous?.collapsed)
     return {
       id,
       nativeGroupId,
       name: nativeGroup?.title || previous?.name || `Group ${index + 1}`,
       tabIds,
-      collapsed: Boolean(nativeGroup?.collapsed ?? previous?.collapsed),
+      collapsed,
       color: nativeGroup?.color || previous?.color,
       createdAt: previous?.createdAt ?? Date.now(),
       ...(previous?.pinned ? { pinned: true } : {}),
@@ -716,6 +719,50 @@ export function moveTabGroupMembershipBlock(
       : null
     return moveTabGroupMembership(nextGroups, tabId, membershipTarget)
   }, initialGroups)
+}
+
+export function orderTabIdsForGroupTabIndex(
+  orderedTabIds: readonly number[],
+  movingTabIds: readonly number[],
+  targetGroupTabIds: readonly number[],
+  targetGroupTabIndex?: number,
+): number[] {
+  const movingSet = new Set(movingTabIds)
+  const liveMovingTabIds = orderedTabIds.filter((tabId) => movingSet.has(tabId))
+  if (liveMovingTabIds.length === 0) return [...orderedTabIds]
+
+  const remainingTabIds = orderedTabIds.filter((tabId) => !movingSet.has(tabId))
+  const liveTargetGroupTabIds = targetGroupTabIds.filter((tabId) =>
+    !movingSet.has(tabId) && remainingTabIds.includes(tabId)
+  )
+  const targetGroupIndex = Math.max(
+    0,
+    Math.min(
+      liveTargetGroupTabIds.length,
+      Math.floor(targetGroupTabIndex ?? liveTargetGroupTabIds.length),
+    ),
+  )
+  const beforeTabId = liveTargetGroupTabIds[targetGroupIndex]
+  if (beforeTabId !== undefined) {
+    const insertionIndex = remainingTabIds.indexOf(beforeTabId)
+    if (insertionIndex >= 0) {
+      return [
+        ...remainingTabIds.slice(0, insertionIndex),
+        ...liveMovingTabIds,
+        ...remainingTabIds.slice(insertionIndex),
+      ]
+    }
+  }
+
+  const lastGroupTabId = liveTargetGroupTabIds[liveTargetGroupTabIds.length - 1]
+  const insertionIndex = lastGroupTabId === undefined
+    ? remainingTabIds.length
+    : remainingTabIds.indexOf(lastGroupTabId) + 1
+  return [
+    ...remainingTabIds.slice(0, insertionIndex),
+    ...liveMovingTabIds,
+    ...remainingTabIds.slice(insertionIndex),
+  ]
 }
 
 function readNonEmptyString(value: unknown): string | undefined {
