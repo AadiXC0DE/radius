@@ -23,7 +23,7 @@ export function SharedAgentItemRenderer({ item, isStreaming = false, solRenderer
     const renderDefault = () => {
         switch (item.kind) {
             case 'assistant':
-                return (<SharedAssistantTextView text={item.text} segmentId={item.segmentId} runId={item.runId} isFinal={item.isFinal || !isStreaming} components={assistantMarkdownComponents}/>);
+                return (<SharedAssistantTextView text={item.text} segmentId={item.segmentId} runId={item.runId} isFinal={item.isFinal || !isStreaming} memoryCitation={item.memoryCitation} components={assistantMarkdownComponents}/>);
             case 'thinking':
                 if (!item.text)
                     return null;

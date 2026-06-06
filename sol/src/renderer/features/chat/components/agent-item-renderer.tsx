@@ -1,6 +1,7 @@
 import type { AgentEventItem, ToolItem } from '@inspector/chat-core'
 import * as React from 'react'
 import {
+  MemoryCitationsView,
   SharedAgentItemRenderer,
   SharedStreamingAgentItemRenderer,
   type SharedToolRenderOptions,
@@ -159,7 +160,12 @@ function CitationAwareAssistantSegment({
   item: AgentEventItem & { kind: 'assistant' }
 }) {
   const sources = useCitationSources()
-  return <CitationAwareAssistantText text={item.text ?? ''} sources={sources} />
+  return (
+    <>
+      <CitationAwareAssistantText text={item.text ?? ''} sources={sources} />
+      <MemoryCitationsView citation={item.memoryCitation} />
+    </>
+  )
 }
 
 function maybeRenderWithCitations(

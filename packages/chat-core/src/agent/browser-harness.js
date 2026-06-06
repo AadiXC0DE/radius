@@ -1,0 +1,373 @@
+export const BROWSER_HARNESS_ACTIVE_TOOL_NAMES = [
+    'browser_observe',
+    'browser_navigate',
+    'browser_tabs',
+    'browser_claim_tab',
+    'browser_run',
+    'browser_save_skill',
+    'done',
+];
+export const BROWSER_HARNESS_LEGACY_TOOL_NAMES = [
+    'browser_state',
+    'browser_screenshot',
+    'browser_visible_dom',
+    'browser_click',
+    'browser_double_click',
+    'browser_copy',
+    'browser_paste',
+    'browser_move',
+    'browser_drag',
+    'browser_type',
+    'browser_keypress',
+    'browser_scroll',
+    'browser_clipboard_read_text',
+    'browser_clipboard_write_text',
+    'browser_clipboard_read',
+    'browser_clipboard_write',
+    'browser_dom_click',
+    'browser_dom_double_click',
+    'browser_dom_scroll',
+    'browser_dom_keypress',
+    'browser_dom_type',
+    'browser_wait',
+];
+export const BROWSER_HARNESS_TOOL_NAMES = [
+    ...BROWSER_HARNESS_ACTIVE_TOOL_NAMES,
+    ...BROWSER_HARNESS_LEGACY_TOOL_NAMES,
+];
+const TOOL_METADATA = {
+    browser_observe: {
+        name: 'browser_observe',
+        layer: 'native',
+        active: true,
+        noun: 'browser observation',
+        runningTitle: 'Observing browser',
+        completedTitle: 'Observed browser',
+        failedTitle: 'Browser observation failed',
+        displayName: 'Browser observe',
+    },
+    browser_navigate: {
+        name: 'browser_navigate',
+        layer: 'native',
+        active: true,
+        noun: 'browser navigation',
+        runningTitle: 'Navigating browser',
+        completedTitle: 'Navigated browser',
+        failedTitle: 'Browser navigation failed',
+        displayName: 'Browser navigate',
+    },
+    browser_tabs: {
+        name: 'browser_tabs',
+        layer: 'native',
+        active: true,
+        noun: 'browser tabs',
+        runningTitle: 'Listing browser tabs',
+        completedTitle: 'Listed browser tabs',
+        failedTitle: 'Browser tabs failed',
+        displayName: 'Browser tabs',
+    },
+    browser_claim_tab: {
+        name: 'browser_claim_tab',
+        layer: 'native',
+        active: true,
+        noun: 'browser tab claim',
+        runningTitle: 'Claiming browser tab',
+        completedTitle: 'Claimed browser tab',
+        failedTitle: 'Browser tab claim failed',
+        displayName: 'Browser claim tab',
+    },
+    browser_run: {
+        name: 'browser_run',
+        layer: 'workbench',
+        active: true,
+        noun: 'browser',
+        runningTitle: 'Using the browser',
+        completedTitle: 'Used the browser',
+        failedTitle: 'Browser action failed',
+        displayName: 'Browser',
+    },
+    browser_save_skill: {
+        name: 'browser_save_skill',
+        layer: 'workbench',
+        active: true,
+        noun: 'browser skill',
+        runningTitle: 'Saving browser skill',
+        completedTitle: 'Saved browser skill',
+        failedTitle: 'Browser skill save failed',
+        displayName: 'Save browser skill',
+    },
+    done: {
+        name: 'done',
+        layer: 'task',
+        active: true,
+        noun: 'browser task',
+        runningTitle: 'Completing browser task',
+        completedTitle: 'Completed browser task',
+        failedTitle: 'Browser task failed',
+        displayName: 'Done',
+    },
+    browser_state: legacy('browser_state', 'browser state', 'Checking browser state'),
+    browser_screenshot: legacy('browser_screenshot', 'browser screenshot', 'Taking browser screenshot'),
+    browser_visible_dom: legacy('browser_visible_dom', 'visible browser DOM', 'Reading visible browser DOM'),
+    browser_click: legacy('browser_click', 'browser click', 'Clicking browser'),
+    browser_double_click: legacy('browser_double_click', 'browser double click', 'Double-clicking browser'),
+    browser_copy: legacy('browser_copy', 'browser copy', 'Copying from browser'),
+    browser_paste: legacy('browser_paste', 'browser paste', 'Pasting into browser'),
+    browser_move: legacy('browser_move', 'browser mouse move', 'Moving browser mouse'),
+    browser_drag: legacy('browser_drag', 'browser drag', 'Dragging in browser'),
+    browser_type: legacy('browser_type', 'browser typing', 'Typing in browser'),
+    browser_keypress: legacy('browser_keypress', 'browser keypress', 'Pressing browser key'),
+    browser_scroll: legacy('browser_scroll', 'browser scroll', 'Scrolling browser'),
+    browser_clipboard_read_text: legacy('browser_clipboard_read_text', 'browser clipboard read', 'Reading browser clipboard'),
+    browser_clipboard_write_text: legacy('browser_clipboard_write_text', 'browser clipboard write', 'Writing browser clipboard'),
+    browser_clipboard_read: legacy('browser_clipboard_read', 'browser clipboard read', 'Reading browser clipboard'),
+    browser_clipboard_write: legacy('browser_clipboard_write', 'browser clipboard write', 'Writing browser clipboard'),
+    browser_dom_click: legacy('browser_dom_click', 'browser DOM click', 'Clicking browser DOM node'),
+    browser_dom_double_click: legacy('browser_dom_double_click', 'browser DOM double click', 'Double-clicking browser DOM node'),
+    browser_dom_scroll: legacy('browser_dom_scroll', 'browser DOM scroll', 'Scrolling browser DOM node'),
+    browser_dom_keypress: legacy('browser_dom_keypress', 'browser DOM keypress', 'Pressing browser DOM key'),
+    browser_dom_type: legacy('browser_dom_type', 'browser DOM typing', 'Typing in browser DOM'),
+    browser_wait: legacy('browser_wait', 'browser wait', 'Waiting for browser'),
+};
+function legacy(name, noun, runningTitle) {
+    return {
+        name,
+        layer: 'legacy',
+        active: false,
+        noun,
+        runningTitle,
+        completedTitle: runningTitle,
+        failedTitle: `${noun} failed`,
+        displayName: noun.charAt(0).toUpperCase() + noun.slice(1),
+    };
+}
+export function normalizeBrowserHarnessToolName(toolName) {
+    return (toolName || '').toLowerCase();
+}
+export function isBrowserHarnessActiveToolName(toolName) {
+    return BROWSER_HARNESS_ACTIVE_TOOL_NAMES.includes(normalizeBrowserHarnessToolName(toolName));
+}
+export function isBrowserHarnessToolName(toolName) {
+    return BROWSER_HARNESS_TOOL_NAMES.includes(normalizeBrowserHarnessToolName(toolName));
+}
+export function getBrowserHarnessToolMetadata(toolName) {
+    const normalized = normalizeBrowserHarnessToolName(toolName);
+    return isBrowserHarnessToolName(normalized) ? TOOL_METADATA[normalized] : undefined;
+}
+export function getBrowserHarnessToolLabel(toolName) {
+    return getBrowserHarnessToolMetadata(toolName)?.runningTitle || toolName || 'Browser harness';
+}
+// Registration/display name for a browser-harness tool. This is the single
+// source of truth for the tool's display label across the app — the main-process
+// tool definitions (browser-tools.ts) derive their ToolDefinition.label from it.
+export function getBrowserHarnessDisplayName(toolName) {
+    return getBrowserHarnessToolMetadata(toolName)?.displayName || toolName || 'Browser';
+}
+export function getBrowserHarnessDetailLabel(toolName, fallbackLabel = 'browser harness') {
+    return getBrowserHarnessToolMetadata(toolName)?.noun || fallbackLabel;
+}
+export function getBrowserHarnessTranscriptTitle(toolName, status) {
+    const metadata = getBrowserHarnessToolMetadata(toolName);
+    if (!metadata)
+        return toolName || 'Browser harness';
+    if (status === 'started' || status === 'streaming')
+        return metadata.runningTitle;
+    if (status === 'cancelled')
+        return metadata.failedTitle;
+    return metadata.completedTitle;
+}
+export function redactBrowserHarnessValue(value) {
+    if (!value || typeof value !== 'object')
+        return value;
+    if (Array.isArray(value))
+        return value.map(redactBrowserHarnessValue);
+    const record = value;
+    const output = {};
+    const mimeType = typeof record.mimeType === 'string'
+        ? record.mimeType
+        : typeof record.mime_type === 'string'
+            ? record.mime_type
+            : '';
+    for (const [key, current] of Object.entries(record)) {
+        if (key === 'base64' && typeof current === 'string') {
+            output.base64 = '[base64 data omitted]';
+            continue;
+        }
+        if (key === 'text' && typeof current === 'string' && mimeType) {
+            output.text = `[clipboard text omitted ${current.length} chars]`;
+            continue;
+        }
+        if (key === 'text' && typeof current === 'string' && typeof record.charCount === 'number' && !('url' in record) && !('title' in record)) {
+            output.text = `[clipboard text omitted ${current.length} chars]`;
+            continue;
+        }
+        if (record.type === 'image' && key === 'data' && typeof current === 'string') {
+            output.data = '[image data omitted]';
+            continue;
+        }
+        if (key === 'image' && current && typeof current === 'object' && !Array.isArray(current)) {
+            const image = current;
+            output.image = {
+                mimeType: typeof image.mimeType === 'string' ? image.mimeType : 'image',
+                data: typeof image.data === 'string' ? '[image data omitted]' : undefined,
+            };
+            continue;
+        }
+        if (key === 'data' && typeof current === 'string' && current.length > 512) {
+            output.data = '[data omitted]';
+            continue;
+        }
+        output[key] = redactBrowserHarnessValue(current);
+    }
+    return output;
+}
+export function redactBrowserHarnessArgs(toolName, args) {
+    const lower = normalizeBrowserHarnessToolName(toolName);
+    if (lower === 'browser_clipboard_write')
+        return redactBrowserHarnessValue(args);
+    if (lower !== 'browser_type' && lower !== 'browser_clipboard_write_text' && lower !== 'browser_dom_type')
+        return args;
+    const text = typeof args.text === 'string' ? args.text : '';
+    if (text.startsWith('[redacted'))
+        return args;
+    return {
+        ...args,
+        text: text ? `[redacted ${text.length} chars]` : '[redacted]',
+    };
+}
+export function stringifyBrowserHarnessJson(value, maxStringLength = 20_000, maxTotalLength = 120_000) {
+    const seen = new WeakSet();
+    let json;
+    try {
+        json = JSON.stringify(value, (_key, current) => {
+            if (typeof current === 'bigint')
+                return `${current.toString()}n`;
+            if (typeof current === 'string' && current.length > maxStringLength) {
+                return `${current.slice(0, maxStringLength)}\n... truncated ${current.length - maxStringLength} chars`;
+            }
+            if (current && typeof current === 'object') {
+                if (seen.has(current))
+                    return '[Circular]';
+                seen.add(current);
+            }
+            return current;
+        }, 2);
+    }
+    catch {
+        json = String(value ?? '');
+    }
+    if (json.length > maxTotalLength) {
+        return `${json.slice(0, maxTotalLength)}\n... truncated ${json.length - maxTotalLength} chars`;
+    }
+    return json;
+}
+export function buildBrowserHarnessPayloadView(item) {
+    const payload = isRecord(item.payload) ? item.payload : {};
+    const args = isRecord(payload.args) ? payload.args : {};
+    const result = payload.result;
+    const resultRecord = isRecord(result) ? result : {};
+    const code = typeof args.code === 'string' ? args.code : undefined;
+    const redactedArgs = redactBrowserHarnessArgs(item.toolName, args);
+    const displayArgs = code
+        ? { ...redactedArgs, code: `[shown in JavaScript block: ${code.length} chars]` }
+        : redactedArgs;
+    const visibleResult = redactBrowserHarnessValue(result);
+    const visiblePayload = {
+        toolName: item.toolName,
+        status: item.status,
+        callId: item.callId,
+        args: displayArgs,
+        ...(result !== undefined ? { result: visibleResult } : {}),
+        ...(typeof payload.streamingOutput === 'string' ? { streamingOutput: payload.streamingOutput } : {}),
+    };
+    const copyPayload = {
+        toolName: item.toolName,
+        status: item.status,
+        callId: item.callId,
+        args: code ? { ...redactedArgs, code } : redactedArgs,
+        ...(result !== undefined ? { result: visibleResult } : {}),
+        ...(typeof payload.streamingOutput === 'string' ? { streamingOutput: payload.streamingOutput } : {}),
+    };
+    return {
+        toolName: item.toolName || 'browser_harness',
+        code,
+        visibleJson: stringifyBrowserHarnessJson(visiblePayload),
+        copyText: stringifyBrowserHarnessJson(copyPayload, 100_000, 250_000),
+        hasError: 'error' in resultRecord || item.status === 'cancelled',
+        summary: summarizeBrowserHarnessResult(result),
+    };
+}
+function summarizeBrowserHarnessResult(result) {
+    const details = extractBrowserHarnessDetails(result);
+    if (!details)
+        return [];
+    const lines = [];
+    const tab = pickRecord(details.tab) || pickRecord(details.target) || pickRecord(details.claimed);
+    const title = stringValue(tab?.title);
+    const url = stringValue(tab?.url);
+    if (title || url)
+        lines.push([title, url].filter(Boolean).join(' - '));
+    const observation = pickRecord(details.observation);
+    const dom = pickRecord(observation?.dom) || pickRecord(details.dom);
+    const observationTitle = stringValue(dom?.title);
+    const observationUrl = stringValue(dom?.url);
+    if (!lines.length && (observationTitle || observationUrl)) {
+        lines.push([observationTitle, observationUrl].filter(Boolean).join(' - '));
+    }
+    const controls = Array.isArray(observation?.controls) ? observation.controls.length : undefined;
+    const dialogs = Array.isArray(observation?.dialogs) ? observation.dialogs.length : undefined;
+    const popovers = Array.isArray(observation?.popovers) ? observation.popovers.length : undefined;
+    const observationParts = [
+        typeof controls === 'number' ? `${controls} controls` : null,
+        typeof dialogs === 'number' && dialogs > 0 ? `${dialogs} dialogs` : null,
+        typeof popovers === 'number' && popovers > 0 ? `${popovers} popovers` : null,
+    ].filter(Boolean);
+    if (observationParts.length)
+        lines.push(observationParts.join(', '));
+    const targetDelta = pickRecord(details.targetDelta);
+    const opened = Array.isArray(targetDelta?.opened) ? targetDelta.opened.length : 0;
+    const closed = Array.isArray(targetDelta?.closed) ? targetDelta.closed.length : 0;
+    const changed = Array.isArray(targetDelta?.changed) ? targetDelta.changed.length : 0;
+    const deltaParts = [
+        opened ? `${opened} opened` : null,
+        closed ? `${closed} closed` : null,
+        changed ? `${changed} changed` : null,
+    ].filter(Boolean);
+    if (deltaParts.length)
+        lines.push(`Targets: ${deltaParts.join(', ')}`);
+    const screenshot = pickRecord(details.screenshot);
+    const width = numberValue(screenshot?.width ?? details.width);
+    const height = numberValue(screenshot?.height ?? details.height);
+    const bytes = numberValue(screenshot?.dataBytes ?? details.dataBytes);
+    const mimeType = stringValue(screenshot?.mimeType ?? details.mimeType);
+    if (width && height) {
+        lines.push(`Screenshot: ${width}x${height}${mimeType ? ` ${mimeType}` : ''}${bytes ? `, ${bytes} bytes` : ''}`);
+    }
+    const visibleDom = pickRecord(details.visibleDom) || pickRecord(details);
+    const nodes = Array.isArray(visibleDom?.nodes) ? visibleDom.nodes.length : undefined;
+    if (typeof nodes === 'number')
+        lines.push(`Visible DOM: ${nodes} nodes`);
+    return lines.slice(0, 5);
+}
+function extractBrowserHarnessDetails(result) {
+    const record = pickRecord(result);
+    if (!record)
+        return null;
+    const success = pickRecord(record.success);
+    const details = pickRecord(success?.details);
+    if (details)
+        return details;
+    return pickRecord(record.details) || success || record;
+}
+function pickRecord(value) {
+    return isRecord(value) ? value : null;
+}
+function stringValue(value) {
+    return typeof value === 'string' ? value : '';
+}
+function numberValue(value) {
+    return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+function isRecord(value) {
+    return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}

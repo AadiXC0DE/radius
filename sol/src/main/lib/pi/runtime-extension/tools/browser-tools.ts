@@ -1,3 +1,4 @@
+import { getBrowserHarnessDisplayName } from '@inspector/chat-core/agent/browser-harness'
 import { browserHarnessToolResult } from '../browser-harness/redaction.ts'
 import { executeBrowserHarnessRpcTool } from '../browser-harness/rpc-client.ts'
 import {
@@ -19,10 +20,11 @@ import {
 } from './prepare-arguments.ts'
 import type { ToolDefinition } from '../types.ts'
 
-export const BROWSER_HARNESS_TOOL_DEFINITIONS: ToolDefinition[] = [
+// Tool identity sans label: the display label is the single source of truth in
+// chat-core TOOL_METADATA and is injected below via getBrowserHarnessDisplayName.
+const BROWSER_HARNESS_TOOL_DEFINITIONS_RAW: Omit<ToolDefinition, 'label'>[] = [
   {
     name: 'browser_observe',
-    label: 'Browser observe',
     description:
       'Observe the active Sol browser tab: normalized tab identity, URL/title, controls, focus, dialogs/popovers/toasts, bounded text, optional screenshot image, and optional visible DOM. Input values and hidden values are never returned.',
     promptSnippet:
@@ -38,7 +40,6 @@ export const BROWSER_HARNESS_TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     name: 'browser_navigate',
-    label: 'Browser navigate',
     description:
       'Navigate the agent-selected Sol browser target to an absolute URL. When starting from the full-screen chat page, this opens and selects a background Agent Tab while keeping the chat full-screen.',
     promptSnippet:
@@ -53,7 +54,6 @@ export const BROWSER_HARNESS_TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     name: 'browser_tabs',
-    label: 'Browser tabs',
     description: 'List the current and open Sol browser tabs available in the current browser context.',
     promptSnippet: 'browser_tabs: list current/open Sol browser tabs; use browser_claim_tab to claim an allowed existing tab.',
     parameters: BrowserTabsParams,
@@ -62,7 +62,6 @@ export const BROWSER_HARNESS_TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     name: 'browser_claim_tab',
-    label: 'Browser claim tab',
     description:
       'Select an allowed existing Sol browser tab from browser_tabs, or a harness target from targetDelta.opened, as the agent-controlled browser target without focusing the UI tab.',
     promptSnippet:
@@ -78,7 +77,6 @@ export const BROWSER_HARNESS_TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     name: 'browser_run',
-    label: 'Browser run',
     description:
       'Run JavaScript in a persistent Sol browser workbench for the active tab. Globals include agent, browser, tab, page, helpers, context, sleep, fetch, AbortController, and cdp. agent.browsers exposes the Sol browser facade; tab.solwright exposes Playwright-shaped locators plus observe, snapshot, controls, selectOption, dragAndDrop, and expectPopup; tab.inspect/tab.inspectRoutes provide safe inventories; tab.playwright exposes compatibility locators and waits; tab.autofill/tab.passwords expose browser-owned autofill handoff; tab.cua/tab.dom_cua/tab.clipboard expose visible interaction fallbacks.',
     promptSnippet:
@@ -111,7 +109,6 @@ export const BROWSER_HARNESS_TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     name: 'browser_save_skill',
-    label: 'Save browser skill',
     description:
       'Persist a reusable local browser helper, domain skill, interaction skill, or workflow skill in the current Sol harness workspace. Workflow skills create SKILL.md plus an ATTEMPTS.md ledger.',
     promptSnippet:
@@ -122,7 +119,6 @@ export const BROWSER_HARNESS_TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     name: 'done',
-    label: 'Done',
     description: 'Signal that browser-harness work is complete.',
     promptSnippet: 'done: signal that the browser harness task is complete.',
     parameters: DoneParams,
@@ -135,3 +131,7 @@ export const BROWSER_HARNESS_TOOL_DEFINITIONS: ToolDefinition[] = [
       }),
   },
 ]
+
+export const BROWSER_HARNESS_TOOL_DEFINITIONS: ToolDefinition[] = BROWSER_HARNESS_TOOL_DEFINITIONS_RAW.map(
+  (definition) => ({ ...definition, label: getBrowserHarnessDisplayName(definition.name) }),
+)

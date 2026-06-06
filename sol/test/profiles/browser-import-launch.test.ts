@@ -5,6 +5,7 @@ import {
   runBrowserImportLaunch,
   type BrowserImportLaunchDeps,
 } from '../../src/main/features/profiles/import/browser-import-launch.ts'
+import { closeBrowserImportSourceWindow } from '../../src/main/features/profiles/import/browser-import-source-window.ts'
 import type { BrowserShellProfileRecord } from '../../src/shared/profiles/contracts.ts'
 
 function profile(id: string): BrowserShellProfileRecord {
@@ -20,6 +21,7 @@ function profile(id: string): BrowserShellProfileRecord {
 function createDeps(options: {
   profiles: BrowserShellProfileRecord[]
   placeholderProfileId?: string | null
+  openedWindowId?: number
 }) {
   const events: string[] = []
   let pristineLookupCount = 0
@@ -38,6 +40,10 @@ function createDeps(options: {
     },
     openProfileWindow(profileId) {
       events.push(`open:${profileId}`)
+      return { windowId: options.openedWindowId ?? 1 }
+    },
+    closeSourceWindow(options) {
+      events.push(`close-source:${options.importedProfileId}:${options.importedWindowId ?? 'none'}`)
     },
     removePristineSyntheticDefaultProfile(profileId, preferredProfileId) {
       events.push(`remove-pristine:${profileId ?? 'none'}:${preferredProfileId}`)
@@ -57,9 +63,9 @@ function createDeps(options: {
   }
 }
 
-test('in-app browser import opens the imported profile without default replacement side effects', async () => {
+test('in-app browser import opens the imported profile and closes the source window without default replacement side effects', async () => {
   const imported = profile('imported-chrome')
-  const { deps, events, pristineLookupCount } = createDeps({ profiles: [imported] })
+  const { deps, events, pristineLookupCount } = createDeps({ profiles: [imported], openedWindowId: 42 })
 
   const result = await runBrowserImportLaunch({ mode: 'in-app' }, deps)
 
@@ -71,6 +77,7 @@ test('in-app browser import opens the imported profile without default replaceme
   assert.deepEqual(events, [
     'run-wizard',
     `open:${imported.id}`,
+    `close-source:${imported.id}:42`,
     'refresh-menu',
     `refresh-settings:${imported.id}:profiles`,
   ])
@@ -117,4 +124,36 @@ test('browser import launch does not mutate anything when the wizard imports no 
   assert.deepEqual(inAppEvents, ['run-wizard'])
   assert.equal(nuxLookups(), 1)
   assert.deepEqual(nuxEvents, ['get-pristine-default', 'run-wizard'])
+})
+
+test('browser import source-window cleanup only closes an existing profile source window', () => {
+  const events: string[] = []
+  const sourceWindow = {
+    id: 7,
+    isDestroyed: () => false,
+    close: () => {
+      events.push('close')
+    },
+  }
+
+  assert.equal(closeBrowserImportSourceWindow({
+    sourceWindow,
+    importedWindowId: 7,
+    getWindowProfileId: () => 'source-profile',
+  }), false)
+  assert.deepEqual(events, [])
+
+  assert.equal(closeBrowserImportSourceWindow({
+    sourceWindow,
+    importedWindowId: 42,
+    getWindowProfileId: () => null,
+  }), false)
+  assert.deepEqual(events, [])
+
+  assert.equal(closeBrowserImportSourceWindow({
+    sourceWindow,
+    importedWindowId: 42,
+    getWindowProfileId: () => 'source-profile',
+  }), true)
+  assert.deepEqual(events, ['close'])
 })

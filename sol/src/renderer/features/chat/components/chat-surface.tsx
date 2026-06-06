@@ -211,6 +211,7 @@ export function ChatSurfaceCore({
   return (
     <BrowserShellToolHostProvider
       isStreaming={controller.toolHost.isStreaming}
+      workspacePath={controller.toolHost.workspacePath}
       onPlanReply={controller.toolHost.onPlanReply}
       onPlanDismiss={controller.toolHost.onPlanDismiss}
     >
@@ -274,6 +275,7 @@ export interface ChatSurfaceController {
   inputContent: React.ReactNode
   toolHost: {
     isStreaming: boolean
+    workspacePath?: string
     onPlanReply?: ToolHostContextValue['onPlanReply']
     onPlanDismiss?: ToolHostContextValue['onPlanDismiss']
   }
@@ -644,6 +646,7 @@ function ShellChatSurfaceControllerHost({
             ),
         toolHost: {
           isStreaming,
+          workspacePath: chatContext.identity.projectPath || chatContext.identity.cwdPath,
           onPlanReply: handlePlanReply,
           onPlanDismiss: handlePlanDismiss,
         },

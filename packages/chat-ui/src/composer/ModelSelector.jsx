@@ -29,7 +29,7 @@ function getPrimaryModelOptions(options) {
         return preferred;
     return options.slice(0, 2);
 }
-export function ModelSelector({ value, options, disabled, onChange, onModelSelected, openDirection = 'up', onActivate, enableShortcut = true, onOpenSettings, settingsLabel = 'Add Models', intelligence, speed, }) {
+export function ModelSelector({ value, options, disabled, onChange, onModelSelected, openDirection = 'up', onActivate, enableShortcut = true, compact = false, onOpenSettings, settingsLabel = 'Add Models', intelligence, speed, }) {
     const [open, setOpen] = React.useState(false);
     const [searchQuery, setSearchQuery] = React.useState('');
     const [highlightedIndex, setHighlightedIndex] = React.useState(-1);
@@ -275,16 +275,18 @@ export function ModelSelector({ value, options, disabled, onChange, onModelSelec
             ? 'bg-[var(--chat-surface-muted)] dark:bg-neutral-800'
             : 'hover:bg-[var(--chat-surface-muted)] dark:hover:bg-neutral-800'}`} aria-haspopup="menu" aria-expanded={open} aria-label="Select model" title="Select model">
         {combinedSettingsMenu ? (<>
-            <Zap className="size-3.5 flex-shrink-0 fill-current text-neutral-400 dark:text-neutral-500"/>
+            {!compact ? (<Zap className="size-3.5 flex-shrink-0 fill-current text-neutral-400 dark:text-neutral-500"/>) : null}
             <span className="flex min-w-0 items-baseline gap-1 truncate">
               <span className="selected-model-label truncate text-neutral-800 dark:text-neutral-100">
                 {selectedModelLabel}
               </span>
-              {selectedIntelligence ? (<span className="selected-intelligence-label shrink-0 text-neutral-500 dark:text-neutral-400">
+              {selectedIntelligence && !compact ? (<span className="selected-intelligence-label shrink-0 text-neutral-500 dark:text-neutral-400">
                   {selectedIntelligence.label}
                 </span>) : null}
             </span>
-          </>) : (<span className="truncate text-neutral-800 dark:text-neutral-100">{selected?.label ?? value}</span>)}
+          </>) : (<span className="truncate text-neutral-800 dark:text-neutral-100">
+            {compact ? selectedModelLabel : selected?.label ?? value}
+          </span>)}
         <ChevronDown className="size-3 flex-shrink-0 text-neutral-400 dark:text-neutral-500"/>
       </button>
 

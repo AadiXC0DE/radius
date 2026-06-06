@@ -6,7 +6,7 @@
  */
 
 import type { SystemNoticeLevel } from '@inspector/contracts'
-import type { ToolMetadata } from './types'
+import type { AgentMemoryCitation, ToolMetadata } from './types'
 
 // ============================================================================
 // Individual Item Types
@@ -47,6 +47,7 @@ export type AssistantItem = {
   segmentId: string
   text: string
   isFinal: boolean
+  memoryCitation?: AgentMemoryCitation
 }
 
 /**

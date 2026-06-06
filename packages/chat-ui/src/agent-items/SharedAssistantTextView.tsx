@@ -1,9 +1,11 @@
 import * as React from 'react'
 import type { Components } from 'react-markdown'
+import type { AgentMemoryCitation } from '@inspector/chat-core'
 
 import { MemoizedMarkdownMessage } from '../markdown/MemoizedMarkdownMessage'
 import { createAssistantMarkdownComponents } from '../markdown/assistantMarkdownComponents'
 import { useStreamingDrain } from '../hooks/useStreamingDrain'
+import { MemoryCitationsView } from './MemoryCitationsView'
 
 // Pipeline (top → bottom):
 //   incomingText  →  useStreamingDrain (merge + rate-equalize)  →  MemoizedMarkdownMessage
@@ -14,6 +16,7 @@ export interface SharedAssistantTextViewProps {
   segmentId?: string
   runId?: string
   isFinal?: boolean
+  memoryCitation?: AgentMemoryCitation
   components?: Partial<Components>
 }
 
@@ -64,6 +67,7 @@ export function SharedAssistantTextView({
   segmentId: segmentIdProp,
   runId,
   isFinal = false,
+  memoryCitation,
   components = defaultAssistantMarkdownComponents,
 }: SharedAssistantTextViewProps) {
   const { displayText, segmentKey } = useStreamingDrain({
@@ -75,11 +79,14 @@ export function SharedAssistantTextView({
   if (!displayText) return null
 
   return (
-    <StreamingAssistantMarkdown
-      text={displayText}
-      segmentId={segmentKey}
-      isStreaming={!isFinal}
-      components={components}
-    />
+    <>
+      <StreamingAssistantMarkdown
+        text={displayText}
+        segmentId={segmentKey}
+        isStreaming={!isFinal}
+        components={components}
+      />
+      <MemoryCitationsView citation={memoryCitation} />
+    </>
   )
 }

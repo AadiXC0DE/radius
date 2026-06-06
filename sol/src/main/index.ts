@@ -254,6 +254,7 @@ import {
   runBrowserImportLaunch,
   type BrowserImportLaunchMode,
 } from '@main/features/profiles/import/browser-import-launch'
+import { closeBrowserImportSourceWindow } from '@main/features/profiles/import/browser-import-source-window'
 import { registerProfileIpc } from '@main/features/profiles/ipc/register-profile-ipc'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
@@ -910,6 +911,13 @@ async function importFromAnotherBrowser(options: { mode: BrowserImportLaunchMode
         profileRegistry.setDefaultProfile(profileId)
       },
       openProfileWindow,
+      closeSourceWindow: ({ importedWindowId }) => {
+        closeBrowserImportSourceWindow({
+          sourceWindow: focusedWindow,
+          importedWindowId,
+          getWindowProfileId: (windowId) => profileWindowManager.getWindowProfileId(windowId),
+        })
+      },
       removePristineSyntheticDefaultProfile,
       refreshApplicationMenu,
       refreshSettingsWindow,
@@ -1114,6 +1122,9 @@ const DEFAULT_BROWSER_DEBUG_PORT = Number(process.env.SOL_DEFAULT_BROWSER_DEBUG_
 const BROWSER_SHELL_DEBUG_LOG_PORT = Number(process.env.SOL_DEBUG_LOG_PORT || 0)
 
 let defaultBrowserDebugServer: Server | null = null
+const pendingDefaultBrowserUrls: string[] = []
+const MAX_PENDING_DEFAULT_BROWSER_URLS = 32
+let defaultBrowserUrlRoutingReady = false
 let browserShellDebugLogServer: Server | null = null
 const defaultBrowserDebugEvents: Array<{
   timestamp: string
@@ -1151,6 +1162,71 @@ function getDefaultBrowserStatus(): DefaultBrowserStatus {
   return status
 }
 
+function isDefaultBrowserNavigationUrl(value: string): boolean {
+  try {
+    const url = new URL(value)
+    return DEFAULT_BROWSER_SCHEMES.includes(url.protocol.replace(':', '') as (typeof DEFAULT_BROWSER_SCHEMES)[number])
+  } catch {
+    return false
+  }
+}
+
+function describeDefaultBrowserNavigationUrl(value: string): Record<string, unknown> {
+  try {
+    const url = new URL(value)
+    return {
+      origin: url.origin,
+      pathname: url.pathname,
+      queryKeys: Array.from(new Set(url.searchParams.keys())).sort(),
+      urlLength: value.length,
+    }
+  } catch {
+    return {
+      invalidUrl: true,
+      urlLength: value.length,
+    }
+  }
+}
+
+function openDefaultBrowserUrl(url: string): void {
+  if (!isDefaultBrowserNavigationUrl(url)) {
+    recordDefaultBrowserDebugEvent('incoming-url-ignored', describeDefaultBrowserNavigationUrl(url))
+    return
+  }
+
+  if (!app.isReady() || !defaultBrowserUrlRoutingReady) {
+    // Bound the queue and drop duplicates so a slow or failed startup can't grow it
+    // without limit; if the cap is exceeded, keep the most recent URLs.
+    if (!pendingDefaultBrowserUrls.includes(url)) {
+      pendingDefaultBrowserUrls.push(url)
+      if (pendingDefaultBrowserUrls.length > MAX_PENDING_DEFAULT_BROWSER_URLS) {
+        pendingDefaultBrowserUrls.shift()
+      }
+    }
+    recordDefaultBrowserDebugEvent('incoming-url-queued', describeDefaultBrowserNavigationUrl(url))
+    return
+  }
+
+  const profileId = resolveProfileId()
+  recordDefaultBrowserDebugEvent('incoming-url-opened', {
+    ...describeDefaultBrowserNavigationUrl(url),
+    profileId,
+  })
+  openUrlInProfile(profileId, url)
+}
+
+function flushPendingDefaultBrowserUrls(): void {
+  if (pendingDefaultBrowserUrls.length === 0) return
+  const urls = pendingDefaultBrowserUrls.splice(0)
+  for (const url of urls) {
+    openDefaultBrowserUrl(url)
+  }
+}
+
+function extractDefaultBrowserUrlsFromArgv(argv: readonly string[]): string[] {
+  return argv.filter(isDefaultBrowserNavigationUrl)
+}
+
 function registerDefaultBrowserHandlers(): void {
   ipcMain.handle(DEFAULT_BROWSER_GET_STATUS_CHANNEL, () => getDefaultBrowserStatus())
   ipcMain.handle(DEFAULT_BROWSER_SET_CHANNEL, (): SetDefaultBrowserResponse => {
@@ -1167,6 +1243,12 @@ function registerDefaultBrowserHandlers(): void {
     return response
   })
 }
+
+app.on('open-url', (event, url) => {
+  event.preventDefault()
+  recordDefaultBrowserDebugEvent('open-url', describeDefaultBrowserNavigationUrl(url))
+  openDefaultBrowserUrl(url)
+})
 
 function registerBrowserShellDebugLogHandlers(): void {
   ipcMain.handle(DEBUG_LOG_RECORD_CHANNEL, (_event, payload: BrowserShellDebugLogPayload): boolean => {
@@ -1361,6 +1443,9 @@ app.whenReady().then(async () => {
   registerBrowserShellDebugLogHandlers()
   startBrowserShellDebugLogServer()
   registerDefaultBrowserHandlers()
+  for (const url of extractDefaultBrowserUrlsFromArgv(process.argv)) {
+    openDefaultBrowserUrl(url)
+  }
   startDefaultBrowserDebugServer()
   registerContentBlockingHandlers({
     resolveSessionForWindow: (window) => {
@@ -1645,7 +1730,14 @@ app.whenReady().then(async () => {
       },
     },
   })
-  await restoreInitialBrowserWindows()
+  try {
+    await restoreInitialBrowserWindows()
+  } finally {
+    // Even if restoring prior windows fails, mark routing ready and drain any queued
+    // default-browser URLs so the handoff never stalls silently for the whole session.
+    defaultBrowserUrlRoutingReady = true
+    flushPendingDefaultBrowserUrls()
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

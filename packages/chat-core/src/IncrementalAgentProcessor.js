@@ -480,6 +480,9 @@ export class IncrementalAgentProcessor {
             this.closeCurrentInterleavedBatch(runId, evt.timestampMs);
         }
         const item = this.ensureAssistant(runId, evt.modelCallId);
+        if (evt.memoryCitation) {
+            item.memoryCitation = evt.memoryCitation;
+        }
         if (evt.isFinal) {
             // `isFinal:true` events carry the canonical full message text
             // (codex emits this on `item/completed agentMessage`, claude-code

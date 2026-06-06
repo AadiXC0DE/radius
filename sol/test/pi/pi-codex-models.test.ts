@@ -80,8 +80,6 @@ test('Pi Codex runtime settings mirror the Codex app controls', () => {
   assert.deepEqual(
     PI_CODEX_INTELLIGENCE_OPTIONS.map((option) => [option.id, option.label]),
     [
-      ['off', 'Off'],
-      ['minimal', 'Minimal'],
       ['low', 'Low'],
       ['medium', 'Medium'],
       ['high', 'High'],
@@ -97,8 +95,8 @@ test('Pi Codex runtime settings mirror the Codex app controls', () => {
   )
   assert.equal(PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL, 'xhigh')
   assert.equal(PI_CODEX_DEFAULT_SPEED, 'standard')
-  assert.equal(parsePiCodexIntelligenceLevel('off'), 'off')
-  assert.equal(parsePiCodexIntelligenceLevel('minimal'), 'minimal')
+  assert.equal(parsePiCodexIntelligenceLevel('off'), 'xhigh')
+  assert.equal(parsePiCodexIntelligenceLevel('minimal'), 'xhigh')
   assert.equal(parsePiCodexIntelligenceLevel('low'), 'low')
   assert.equal(parsePiCodexIntelligenceLevel('bogus'), 'xhigh')
   assert.equal(parsePiCodexSpeed('fast'), 'fast')

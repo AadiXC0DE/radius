@@ -39,6 +39,12 @@ function stringPayload(value, fallback = '') {
 function numberPayload(value) {
     return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
+function isMemoryCitationPayload(value) {
+    if (!value || typeof value !== 'object')
+        return false;
+    const citation = value;
+    return Array.isArray(citation.entries) && Array.isArray(citation.threadIds);
+}
 function payloadToolMetadata(payload) {
     const tool = payload.tool;
     if (tool && typeof tool === 'object')
@@ -91,6 +97,9 @@ export function projectCanonicalSolEventToAgentEvents(event) {
                 text: stringPayload(event.payload.text),
                 modelCallId: stringPayload(event.payload.itemId, event.parentId ?? event.eventId),
                 isFinal: event.kind === 'message.completed',
+                ...(isMemoryCitationPayload(event.payload.memoryCitation)
+                    ? { memoryCitation: event.payload.memoryCitation }
+                    : {}),
             };
             return [assistant];
         }
@@ -257,6 +266,7 @@ export function agentEventToCanonicalSolEvents(event, context) {
                     itemId: event.modelCallId,
                     text: event.text,
                     role: 'assistant',
+                    ...(event.memoryCitation ? { memoryCitation: event.memoryCitation } : {}),
                 })];
         case 'tool_call': {
             if (event.permissionRequest) {

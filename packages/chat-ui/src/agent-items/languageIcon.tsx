@@ -9,7 +9,7 @@ type LanguageIconProps = {
 }
 
 // Seti font icon component for images
-// We must avoid setting width/height style if size prop is not provided, 
+// We must avoid setting width/height style if size prop is not provided,
 // to allow className (e.g. size-3.5) to control dimensions.
 const createSetiIcon = (char: string, baseScale: number = 1.5): ComponentType<LanguageIconProps> =>
   ({ className, size, fontSize: fontSizeOverride }) => {

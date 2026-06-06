@@ -344,7 +344,7 @@ export function normalizePiEvent(raw: PiRawEvent, run: PiEventNormalizationRun):
       }
 
       const rawText = extractMessageText(eventRaw.message)
-      const { text, threadIds } = splitMemoryCitationFromText(rawText)
+      const { text, threadIds, memoryCitation } = splitMemoryCitationFromText(rawText)
       if (!text) return []
       const key = getMessageKey(eventRaw.message)
       const previous = run.assistantTextByKey.get(key) ?? ''
@@ -360,13 +360,14 @@ export function normalizePiEvent(raw: PiRawEvent, run: PiEventNormalizationRun):
         text,
         modelCallId: key,
         isFinal: false,
+        ...(memoryCitation ? { memoryCitation } : {}),
       }]
     }
 
     case 'message_end': {
       if (eventRaw.message?.role !== 'assistant') return []
       const rawText = extractMessageText(eventRaw.message)
-      const { text, threadIds } = splitMemoryCitationFromText(rawText)
+      const { text, threadIds, memoryCitation } = splitMemoryCitationFromText(rawText)
       if (!text) return []
       const key = getMessageKey(eventRaw.message)
       run.assistantTextByKey.set(key, text)
@@ -380,6 +381,7 @@ export function normalizePiEvent(raw: PiRawEvent, run: PiEventNormalizationRun):
         text,
         modelCallId: key,
         isFinal: true,
+        ...(memoryCitation ? { memoryCitation } : {}),
       }]
     }
 

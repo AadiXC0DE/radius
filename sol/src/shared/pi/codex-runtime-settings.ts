@@ -1,7 +1,7 @@
 export const PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL = 'xhigh'
 export const PI_CODEX_DEFAULT_SPEED = 'standard'
 
-export type PiCodexIntelligenceLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh'
+export type PiCodexIntelligenceLevel = 'low' | 'medium' | 'high' | 'xhigh'
 export type PiCodexSpeed = 'standard' | 'fast'
 
 export type PiCodexIntelligenceOption = {
@@ -16,8 +16,6 @@ export type PiCodexSpeedOption = {
 }
 
 export const PI_CODEX_INTELLIGENCE_OPTIONS: readonly PiCodexIntelligenceOption[] = [
-  { id: 'off', label: 'Off' },
-  { id: 'minimal', label: 'Minimal' },
   { id: 'low', label: 'Low' },
   { id: 'medium', label: 'Medium' },
   { id: 'high', label: 'High' },

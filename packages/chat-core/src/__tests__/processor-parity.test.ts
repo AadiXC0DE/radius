@@ -68,6 +68,36 @@ describe('processor parity (buildAgentItemsOnce vs IncrementalAgentProcessor)', 
       })
     })
 
+    it('carries memory citations onto assistant items', () => {
+      const events: AgentAssistantEvent[] = [
+        {
+          type: 'assistant',
+          runId: 'run-1',
+          text: 'Here is the answer.',
+          modelCallId: 'assistant-1',
+          isFinal: true,
+          memoryCitation: {
+            entries: [
+              {
+                path: 'MEMORY.md',
+                lineStart: 10,
+                lineEnd: 12,
+                note: 'workspace preference',
+              },
+            ],
+            threadIds: ['scope:session'],
+            basePath: '/tmp/memories',
+          },
+        },
+      ]
+
+      const items = buildAgentItems(events, { isStreaming: false })
+      const assistantItems = items.filter(i => i.kind === 'assistant') as AssistantItem[]
+
+      expect(assistantItems).toHaveLength(1)
+      expect(assistantItems[0].memoryCitation).toEqual(events[0].memoryCitation)
+    })
+
     it('marks thinking as complete on completed subtype', () => {
       const events: AgentThinkingEvent[] = [
         {

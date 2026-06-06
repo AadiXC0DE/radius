@@ -2,6 +2,7 @@ import * as React from 'react';
 import { MemoizedMarkdownMessage } from '../markdown/MemoizedMarkdownMessage';
 import { createAssistantMarkdownComponents } from '../markdown/assistantMarkdownComponents';
 import { useStreamingDrain } from '../hooks/useStreamingDrain';
+import { MemoryCitationsView } from './MemoryCitationsView';
 const defaultAssistantMarkdownComponents = createAssistantMarkdownComponents();
 const StreamingAssistantMarkdown = React.memo(function StreamingAssistantMarkdown({ text, segmentId, isStreaming, components, }) {
     if (!text)
@@ -20,7 +21,7 @@ const StreamingAssistantMarkdown = React.memo(function StreamingAssistantMarkdow
  * keyframe fades each span in on first paint. This component owns no
  * streaming state — all of that lives in `useStreamingDrain`.
  */
-export function SharedAssistantTextView({ text, segmentId: segmentIdProp, runId, isFinal = false, components = defaultAssistantMarkdownComponents, }) {
+export function SharedAssistantTextView({ text, segmentId: segmentIdProp, runId, isFinal = false, memoryCitation, components = defaultAssistantMarkdownComponents, }) {
     const { displayText, segmentKey } = useStreamingDrain({
         text: text ?? '',
         isFinal,
@@ -28,5 +29,8 @@ export function SharedAssistantTextView({ text, segmentId: segmentIdProp, runId,
     });
     if (!displayText)
         return null;
-    return (<StreamingAssistantMarkdown text={displayText} segmentId={segmentKey} isStreaming={!isFinal} components={components}/>);
+    return (<>
+      <StreamingAssistantMarkdown text={displayText} segmentId={segmentKey} isStreaming={!isFinal} components={components}/>
+      <MemoryCitationsView citation={memoryCitation}/>
+    </>);
 }

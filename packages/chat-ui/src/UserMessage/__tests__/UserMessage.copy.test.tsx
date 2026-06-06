@@ -7,7 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { UserMessage } from '../UserMessage'
 
+const resizeObserverCallbacks: Array<() => void> = []
+
 class ResizeObserverMock {
+  constructor(callback: () => void) {
+    resizeObserverCallbacks.push(callback)
+  }
   observe = vi.fn()
   unobserve = vi.fn()
   disconnect = vi.fn()
@@ -23,6 +28,13 @@ describe('UserMessage copy button', () => {
 
   beforeEach(() => {
     vi.useFakeTimers()
+    resizeObserverCallbacks.length = 0
+    // Run rAF synchronously so the editor's overflow measurement is deterministic.
+    window.requestAnimationFrame = ((callback: FrameRequestCallback) => {
+      callback(0)
+      return 0
+    }) as typeof window.requestAnimationFrame
+    window.cancelAnimationFrame = (() => {}) as typeof window.cancelAnimationFrame
     Object.defineProperty(window, 'ResizeObserver', {
       configurable: true,
       writable: true,
@@ -71,5 +83,58 @@ describe('UserMessage copy button', () => {
     expect(writeText).toHaveBeenCalledWith(
       'User: User prompt only\n\nAssistant: [Tool: browser_run]\nStatus: completed',
     )
+  })
+
+  it('collapses long sent messages at 20 lines and toggles expansion', async () => {
+    await act(async () => {
+      root.render(
+        <UserMessage
+          text="Long user prompt"
+          visualStyle="inline-start"
+          providerOptions={[]}
+          modelOptions={[]}
+          turnIndex={0}
+        />,
+      )
+    })
+
+    await act(async () => {
+      await Promise.resolve()
+      vi.runOnlyPendingTimers()
+      await Promise.resolve()
+    })
+
+    const editorEl = container.querySelector<HTMLElement>('.ProseMirror')
+    expect(editorEl).not.toBeNull()
+    expect(editorEl?.style.maxHeight).toBe('480px')
+
+    // Content clearly taller than the 480px clamp (beyond the sub-line tolerance).
+    Object.defineProperty(editorEl, 'scrollHeight', {
+      configurable: true,
+      value: 600,
+    })
+
+    // The editor owns overflow measurement and reports it through a ResizeObserver;
+    // simulate a size change by invoking the observer callbacks it registered.
+    await act(async () => {
+      resizeObserverCallbacks.forEach((callback) => callback())
+      await Promise.resolve()
+    })
+
+    const showMoreButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent?.includes('Show more'))
+    expect(showMoreButton).not.toBeNull()
+
+    await act(async () => {
+      showMoreButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+      vi.runOnlyPendingTimers()
+      await Promise.resolve()
+    })
+
+    const showLessButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent?.includes('Show less'))
+    expect(editorEl?.style.maxHeight).toBe('none')
+    expect(showLessButton).not.toBeNull()
   })
 })

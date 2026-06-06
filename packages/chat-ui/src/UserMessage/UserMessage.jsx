@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ArrowUp, Camera, Check, Copy, MousePointer2, Pencil, SquareTerminal } from 'lucide-react';
+import { ArrowUp, Camera, Check, ChevronDown, ChevronUp, Copy, MousePointer2, Pencil, SquareTerminal, } from 'lucide-react';
 import { Button, cn } from '@inspector/ui';
 import { ImagePreviewCard } from '../components/ImagePreviewCard';
 import { ModelSelector } from '../composer/ModelSelector';
@@ -8,6 +8,9 @@ import { ProviderSelector } from '../composer/ProviderSelector';
 import { TipTapEditor } from '../composer/TipTapEditor';
 import { ConfirmResubmitDialog } from './ConfirmResubmitDialog';
 import { useUserMessageState } from './useUserMessageState';
+const READ_ONLY_SENT_MESSAGE_LINE_HEIGHT_PX = 24;
+const COLLAPSED_SENT_MESSAGE_LINE_COUNT = 20;
+const COLLAPSED_SENT_MESSAGE_MAX_HEIGHT_PX = READ_ONLY_SENT_MESSAGE_LINE_HEIGHT_PX * COLLAPSED_SENT_MESSAGE_LINE_COUNT;
 const defaultResolveAttachmentUrl = (attachment) => attachment.absolutePath ?? '';
 function formatSentTime(sentAt) {
     if (sentAt == null)
@@ -55,6 +58,8 @@ export const UserMessage = (props) => {
     const isReadOnlyClickable = enableEditing && !isEditing && !isInlineReadOnly;
     const sentTimeLabel = React.useMemo(() => formatSentTime(sentAt), [sentAt]);
     const [hasCopied, setHasCopied] = React.useState(false);
+    const [isSentMessageExpanded, setIsSentMessageExpanded] = React.useState(false);
+    const [canExpandSentMessage, setCanExpandSentMessage] = React.useState(false);
     const copyFeedbackTimeoutRef = React.useRef(null);
     React.useEffect(() => {
         return () => {
@@ -73,6 +78,14 @@ export const UserMessage = (props) => {
     const inlineActionButtonClassName = 'inline-flex size-6 items-center justify-center rounded-[9px] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 dark:text-neutral-500 dark:hover:bg-neutral-800 dark:hover:text-neutral-200';
     const inlineActionIconClassName = 'size-3.5 translate-y-[0.5px]';
     const shouldRenderRuntimeSelectors = shouldShowToolbar && !isEditing;
+    // Collapse long sent messages; the editor owns measurement (it owns the DOM) and
+    // reports overflow back here so we only keep the show-more affordance as policy.
+    React.useLayoutEffect(() => {
+        setIsSentMessageExpanded(false);
+    }, [contentAsHTML, text]);
+    const handleSentMessageOverflowChange = React.useCallback((overflowing) => {
+        setCanExpandSentMessage(overflowing);
+    }, []);
     const handleCopyMessage = React.useCallback(async (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -147,9 +160,18 @@ export const UserMessage = (props) => {
                     setDraftHTML(editorRef.current.getHTML());
                 }
             }
-        }} placeholder="" disabled={!isEditing} editorRef={editorRef} workspacePath={workspacePath} onKeyDown={handleEditorKeyDown} extensions={editorExtensions} className={cn('chat-input-scroll w-full bg-transparent py-0 text-sm focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed resize-none overflow-y-auto', visualStyle === 'inline-start'
+        }} placeholder="" disabled={!isEditing} editorRef={editorRef} workspacePath={workspacePath} onKeyDown={handleEditorKeyDown} extensions={editorExtensions} immediatelyRender={isInlineReadOnly} readOnlyCollapsedMaxHeight={isInlineReadOnly ? COLLAPSED_SENT_MESSAGE_MAX_HEIGHT_PX : undefined} readOnlyExpanded={isSentMessageExpanded} onReadOnlyOverflowChange={isInlineReadOnly ? handleSentMessageOverflowChange : undefined} className={cn('chat-input-scroll w-full bg-transparent py-0 text-sm focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed resize-none overflow-y-auto', visualStyle === 'inline-start'
             ? 'px-0 text-[15px] leading-6 text-(--chat-inline-bubble-text)'
             : 'px-1 text-(--chat-message-text) placeholder:text-(--theme-fg-disabled)')}/>
+
+            {isInlineReadOnly && canExpandSentMessage ? (<button type="button" className="flex h-6 w-fit items-center gap-1 px-0 text-[15px] leading-6 text-neutral-500 transition-colors hover:text-neutral-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-300 dark:text-neutral-400 dark:hover:text-neutral-200 dark:focus-visible:ring-neutral-700" data-prevent-edit="true" aria-expanded={isSentMessageExpanded} onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                setIsSentMessageExpanded((expanded) => !expanded);
+            }}>
+                <span>{isSentMessageExpanded ? 'Show less' : 'Show more'}</span>
+                {isSentMessageExpanded ? (<ChevronUp className="size-3.5" aria-hidden="true"/>) : (<ChevronDown className="size-3.5" aria-hidden="true"/>)}
+              </button>) : null}
 
             {shouldShowToolbar && (<div className="flex items-center justify-between gap-2 px-1" data-prevent-edit="true">
                 {shouldRenderRuntimeSelectors ? (<div className="flex items-center gap-2 min-w-0">

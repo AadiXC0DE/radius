@@ -5,7 +5,7 @@ import { Tooltip } from '@inspector/ui';
 function getVisibleOptions(options) {
     return options.filter((option) => !option.hidden);
 }
-export function PermissionSelector({ value, options, disabled, hideText = false, shortText = false, openDirection = 'up', isActive = false, onActivate, onChange, }) {
+export function PermissionSelector({ value, options, disabled, hideText = false, hideChevron = false, shortText = false, openDirection = 'up', isActive = false, onActivate, onChange, }) {
     const [open, setOpen] = React.useState(false);
     const ref = React.useRef(null);
     const visibleOptions = React.useMemo(() => getVisibleOptions(options), [options]);
@@ -36,10 +36,10 @@ export function PermissionSelector({ value, options, disabled, hideText = false,
         <button type="button" disabled={disabled} onClick={() => {
             onActivate?.();
             setOpen((previous) => !previous);
-        }} onFocus={() => onActivate?.()} className={`inline-flex h-8 max-w-[180px] items-center gap-1.5 rounded-full border border-transparent bg-transparent px-2 text-[13px] font-normal leading-none text-[var(--chat-toolbar-icon)] transition-colors hover:bg-[var(--chat-surface-muted)] hover:text-[var(--chat-toolbar-icon-hover)] active:bg-[var(--chat-surface-muted)] disabled:cursor-not-allowed disabled:opacity-50 ${isActive ? 'bg-[var(--chat-surface-muted)] text-[var(--chat-toolbar-icon-hover)]' : ''} whitespace-nowrap`} aria-haspopup="menu" aria-expanded={open} aria-label={selectedOption.label}>
+        }} onFocus={() => onActivate?.()} className={`inline-flex h-8 max-w-[180px] items-center ${hideText && hideChevron ? 'justify-center gap-0 px-1.5' : 'gap-1.5 px-2'} rounded-full border border-transparent bg-transparent text-[13px] font-normal leading-none text-[var(--chat-toolbar-icon)] transition-colors hover:bg-[var(--chat-surface-muted)] hover:text-[var(--chat-toolbar-icon-hover)] active:bg-[var(--chat-surface-muted)] disabled:cursor-not-allowed disabled:opacity-50 ${isActive ? 'bg-[var(--chat-surface-muted)] text-[var(--chat-toolbar-icon-hover)]' : ''} whitespace-nowrap`} aria-haspopup="menu" aria-expanded={open} aria-label={selectedOption.label}>
           {selectedOption.icon}
           {!hideText ? <span className="truncate">{selectedLabel}</span> : null}
-          <ChevronDown className="size-3 shrink-0"/>
+          {!hideChevron ? <ChevronDown className="size-3 shrink-0"/> : null}
         </button>
       </Tooltip>
 

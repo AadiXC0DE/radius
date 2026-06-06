@@ -1,5 +1,15 @@
 import * as React from 'react'
-import { ArrowUp, Camera, Check, Copy, MousePointer2, Pencil, SquareTerminal } from 'lucide-react'
+import {
+  ArrowUp,
+  Camera,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  MousePointer2,
+  Pencil,
+  SquareTerminal,
+} from 'lucide-react'
 
 import { Button, cn } from '@inspector/ui'
 
@@ -12,6 +22,11 @@ import { TipTapEditor } from '../composer/TipTapEditor'
 import { ConfirmResubmitDialog } from './ConfirmResubmitDialog'
 import type { ExistingAttachmentEntry, UserMessageProps } from './UserMessage.types'
 import { useUserMessageState } from './useUserMessageState'
+
+const READ_ONLY_SENT_MESSAGE_LINE_HEIGHT_PX = 24
+const COLLAPSED_SENT_MESSAGE_LINE_COUNT = 20
+const COLLAPSED_SENT_MESSAGE_MAX_HEIGHT_PX =
+  READ_ONLY_SENT_MESSAGE_LINE_HEIGHT_PX * COLLAPSED_SENT_MESSAGE_LINE_COUNT
 
 const defaultResolveAttachmentUrl = (attachment: ExistingAttachmentEntry): string =>
   attachment.absolutePath ?? ''
@@ -121,6 +136,8 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
   const isReadOnlyClickable = enableEditing && !isEditing && !isInlineReadOnly
   const sentTimeLabel = React.useMemo(() => formatSentTime(sentAt), [sentAt])
   const [hasCopied, setHasCopied] = React.useState(false)
+  const [isSentMessageExpanded, setIsSentMessageExpanded] = React.useState(false)
+  const [canExpandSentMessage, setCanExpandSentMessage] = React.useState(false)
   const copyFeedbackTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
 
   React.useEffect(() => {
@@ -150,6 +167,16 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
     'inline-flex size-6 items-center justify-center rounded-[9px] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 dark:text-neutral-500 dark:hover:bg-neutral-800 dark:hover:text-neutral-200'
   const inlineActionIconClassName = 'size-3.5 translate-y-[0.5px]'
   const shouldRenderRuntimeSelectors = shouldShowToolbar && !isEditing
+
+  // Collapse long sent messages; the editor owns measurement (it owns the DOM) and
+  // reports overflow back here so we only keep the show-more affordance as policy.
+  React.useLayoutEffect(() => {
+    setIsSentMessageExpanded(false)
+  }, [contentAsHTML, text])
+
+  const handleSentMessageOverflowChange = React.useCallback((overflowing: boolean) => {
+    setCanExpandSentMessage(overflowing)
+  }, [])
 
   const handleCopyMessage = React.useCallback(
     async (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -315,6 +342,13 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
               onKeyDown={handleEditorKeyDown}
               extensions={editorExtensions as unknown[] | undefined}
               immediatelyRender={isInlineReadOnly}
+              readOnlyCollapsedMaxHeight={
+                isInlineReadOnly ? COLLAPSED_SENT_MESSAGE_MAX_HEIGHT_PX : undefined
+              }
+              readOnlyExpanded={isSentMessageExpanded}
+              onReadOnlyOverflowChange={
+                isInlineReadOnly ? handleSentMessageOverflowChange : undefined
+              }
               className={cn(
                 'chat-input-scroll w-full bg-transparent py-0 text-sm focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed resize-none overflow-y-auto',
                 visualStyle === 'inline-start'
@@ -322,6 +356,27 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
                   : 'px-1 text-(--chat-message-text) placeholder:text-(--theme-fg-disabled)',
               )}
             />
+
+            {isInlineReadOnly && canExpandSentMessage ? (
+              <button
+                type="button"
+                className="flex h-6 w-fit items-center gap-1 px-0 text-[15px] leading-6 text-neutral-500 transition-colors hover:text-neutral-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-300 dark:text-neutral-400 dark:hover:text-neutral-200 dark:focus-visible:ring-neutral-700"
+                data-prevent-edit="true"
+                aria-expanded={isSentMessageExpanded}
+                onClick={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  setIsSentMessageExpanded((expanded) => !expanded)
+                }}
+              >
+                <span>{isSentMessageExpanded ? 'Show less' : 'Show more'}</span>
+                {isSentMessageExpanded ? (
+                  <ChevronUp className="size-3.5" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="size-3.5" aria-hidden="true" />
+                )}
+              </button>
+            ) : null}
 
             {shouldShowToolbar && (
               <div className="flex items-center justify-between gap-2 px-1" data-prevent-edit="true">

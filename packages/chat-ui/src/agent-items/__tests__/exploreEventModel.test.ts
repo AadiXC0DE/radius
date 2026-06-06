@@ -127,7 +127,7 @@ describe('explore event model', () => {
       tool({
         callId: 'browser-run',
         toolName: 'browser_run',
-        label: 'Running browser workbench',
+        label: 'Using the browser',
         status: 'cancelled',
         tool: { kind: 'unknown', protocol: 'native', isExploreLike: false },
         payload: { result: { error: 'Cannot use tool' } },
@@ -149,7 +149,7 @@ describe('explore event model', () => {
       tool({
         callId: 'browser-run',
         toolName: 'browser_run',
-        label: 'Running browser workbench',
+        label: 'Using the browser',
         status: 'started',
         tool: { kind: 'unknown', protocol: 'native', isExploreLike: false },
       }),
@@ -163,7 +163,7 @@ describe('explore event model', () => {
       },
       {
         verb: 'called',
-        label: 'browser workbench',
+        label: 'browser',
         isRunning: true,
       },
     ])
@@ -174,7 +174,7 @@ describe('explore event model', () => {
     const item = tool({
       callId: 'browser-run',
       toolName: 'browser_run',
-      label: 'Running browser workbench',
+      label: 'Using the browser',
       status: 'completed',
       payload: {
         args: {

@@ -89,7 +89,7 @@ test('browser import NUX mode promotes Chrome last-used profile over the pristin
     /const profiles = await deps\.runBrowserImportWizard\(\)/,
     /const preferredProfile = profiles\[0\]/,
     /if \(shouldReplacePristineDefault\) \{\s*deps\.setDefaultProfile\(preferredProfile\.id\)\s*\}/,
-    /deps\.openProfileWindow\(preferredProfile\.id\)/,
+    /const openResult = deps\.openProfileWindow\(preferredProfile\.id\)/,
     /if \(shouldReplacePristineDefault\) \{\s*deps\.removePristineSyntheticDefaultProfile\(placeholderProfileId, preferredProfile\.id\)\s*\}/,
     /deps\.refreshSettingsWindow\(\{ profileId: preferredProfile\.id, section: 'profiles' \}\)/,
   ], 'NUX import replaces pristine default')
@@ -100,6 +100,8 @@ test('in-app browser import opens the imported profile without replacing the exi
 
   assert.match(main, /importFromAnotherBrowser: \(\) => \{\s*void importFromAnotherBrowser\(\{ mode: 'in-app' \}\)\s*\}/)
   assert.match(main, /importChromeProfile: \(\) => importFromAnotherBrowser\(\{ mode: 'in-app' \}\)/)
+  assert.match(main, /closeSourceWindow: \(\{ importedWindowId \}\) => \{/)
+  assert.match(main, /closeBrowserImportSourceWindow\(\{/)
   assert.doesNotMatch(main, /importFromAnotherBrowser\(\)/)
   assert.doesNotMatch(main, /importChromeProfile: importFromAnotherBrowser/)
   assert.doesNotMatch(main, /profileRegistry\.setDefaultProfile\(preferredProfile\.id\)/)

@@ -6,6 +6,9 @@ import StarterKit from '@tiptap/starter-kit';
 const MAX_HEIGHT_PX = 180;
 const BASE_HEIGHT_PX = 32;
 const READ_ONLY_MAX_HEIGHT_PX = 60;
+// Sub-line slop (paragraph margins, padding) shouldn't surface a show-more toggle
+// that reveals nothing, so only treat content as overflowing past this margin.
+const READ_ONLY_OVERFLOW_TOLERANCE_PX = 8;
 function createDefaultExtensions(placeholder) {
     return [
         StarterKit.configure({
@@ -27,10 +30,10 @@ function createDefaultExtensions(placeholder) {
         }),
     ];
 }
-export function TipTapEditor({ value, onChange, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, onKeyDown, className = 'app-selection-surface chat-input-scroll w-full bg-transparent px-1 py-2.5 text-[15px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500 disabled:opacity-50 disabled:cursor-not-allowed resize-none overflow-y-auto', editorRef, workspacePath, onEditorReady, htmlValue, onFocus, onBlur, readOnlyMaxHeight, extensions, }) {
+export function TipTapEditor({ value, onChange, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, onKeyDown, className = 'app-selection-surface chat-input-scroll w-full bg-transparent px-1 py-2.5 text-[15px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500 disabled:opacity-50 disabled:cursor-not-allowed resize-none overflow-y-auto', editorRef, workspacePath, onEditorReady, htmlValue, onFocus, onBlur, readOnlyMaxHeight, readOnlyCollapsedMaxHeight, readOnlyExpanded = false, onReadOnlyOverflowChange, extensions, immediatelyRender = false, }) {
     const containerRef = React.useRef(null);
     const editor = useEditor({
-        immediatelyRender: false,
+        immediatelyRender,
         extensions: extensions ?? createDefaultExtensions(placeholder),
         content: htmlValue || value || '',
         editable: !disabled,
@@ -104,24 +107,73 @@ export function TipTapEditor({ value, onChange, placeholder = 'Plan, @ for conte
             return;
         editor.setEditable(!disabled);
     }, [disabled, editor]);
-    React.useEffect(() => {
+    React.useLayoutEffect(() => {
         if (!disabled || !editor)
             return;
-        const timeoutId = window.setTimeout(() => {
-            const container = containerRef.current;
-            if (!container)
-                return;
-            const editorEl = container.querySelector('.ProseMirror');
-            if (!editorEl)
-                return;
+        const container = containerRef.current;
+        if (!container)
+            return;
+        const editorEl = container.querySelector('.ProseMirror');
+        if (!editorEl)
+            return;
+        const collapsible = readOnlyCollapsedMaxHeight != null;
+        if ((collapsible && readOnlyExpanded) || (!collapsible && readOnlyMaxHeight === null)) {
+            editorEl.style.maxHeight = 'none';
+            editorEl.style.overflowY = 'visible';
+        }
+        else if (collapsible) {
+            editorEl.style.maxHeight = `${readOnlyCollapsedMaxHeight}px`;
+            editorEl.style.overflowY = 'hidden';
+        }
+        else {
             const maxHeight = readOnlyMaxHeight ?? READ_ONLY_MAX_HEIGHT_PX;
             editorEl.style.maxHeight = `${maxHeight}px`;
-            editorEl.style.minHeight = 'auto';
             editorEl.style.overflowY = 'hidden';
-            editorEl.style.height = 'auto';
-        }, 0);
-        return () => window.clearTimeout(timeoutId);
-    }, [disabled, editor, value, htmlValue, readOnlyMaxHeight]);
+        }
+        editorEl.style.minHeight = 'auto';
+        editorEl.style.height = 'auto';
+    }, [disabled, editor, value, htmlValue, readOnlyMaxHeight, readOnlyCollapsedMaxHeight, readOnlyExpanded]);
+    // Measure whether read-only content overflows the collapsed clamp and report it to
+    // the consumer. `scrollHeight` reflects full content height regardless of the applied
+    // clamp, so this stays correct whether the editor is currently collapsed or expanded.
+    // A ResizeObserver catches viewport/unclamped size changes; a childList MutationObserver
+    // catches content replacement that grows past the clamp (which the ResizeObserver can't
+    // see while the box is clamped). Neither observes attributes, so our own style writes
+    // don't feed back into a measurement loop.
+    React.useEffect(() => {
+        if (!disabled || !editor || readOnlyCollapsedMaxHeight == null)
+            return;
+        const container = containerRef.current;
+        if (!container)
+            return;
+        const editorEl = container.querySelector('.ProseMirror');
+        if (!editorEl)
+            return;
+        let frame = 0;
+        const measureOverflow = () => {
+            const overflowing = editorEl.scrollHeight - readOnlyCollapsedMaxHeight > READ_ONLY_OVERFLOW_TOLERANCE_PX;
+            onReadOnlyOverflowChange?.(overflowing);
+        };
+        const scheduleMeasure = () => {
+            if (typeof window.requestAnimationFrame !== 'function') {
+                measureOverflow();
+                return;
+            }
+            window.cancelAnimationFrame(frame);
+            frame = window.requestAnimationFrame(measureOverflow);
+        };
+        scheduleMeasure();
+        const resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleMeasure) : null;
+        const mutationObserver = typeof MutationObserver !== 'undefined' ? new MutationObserver(scheduleMeasure) : null;
+        resizeObserver?.observe(editorEl);
+        mutationObserver?.observe(editorEl, { childList: true, subtree: true });
+        return () => {
+            if (frame)
+                window.cancelAnimationFrame(frame);
+            resizeObserver?.disconnect();
+            mutationObserver?.disconnect();
+        };
+    }, [disabled, editor, value, htmlValue, readOnlyCollapsedMaxHeight, onReadOnlyOverflowChange]);
     React.useLayoutEffect(() => {
         if (disabled || !editor)
             return;

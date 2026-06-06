@@ -18,7 +18,17 @@ type TipTapEditorProps = {
   htmlValue?: string
   onFocus?: () => void
   onBlur?: () => void
-  readOnlyMaxHeight?: number
+  readOnlyMaxHeight?: number | null
+  /**
+   * Collapsible read-only mode. When set (and `disabled`), the editor clamps its
+   * height to this value while collapsed, removes the clamp while `readOnlyExpanded`,
+   * and reports — via `onReadOnlyOverflowChange` — whether the content exceeds the
+   * collapsed height, so the consumer can render a show-more affordance without
+   * reaching into the editor's DOM. Takes precedence over `readOnlyMaxHeight`.
+   */
+  readOnlyCollapsedMaxHeight?: number
+  readOnlyExpanded?: boolean
+  onReadOnlyOverflowChange?: (overflowing: boolean) => void
   extensions?: any[]
   immediatelyRender?: boolean
 }
@@ -26,6 +36,9 @@ type TipTapEditorProps = {
 const MAX_HEIGHT_PX = 180
 const BASE_HEIGHT_PX = 32
 const READ_ONLY_MAX_HEIGHT_PX = 60
+// Sub-line slop (paragraph margins, padding) shouldn't surface a show-more toggle
+// that reveals nothing, so only treat content as overflowing past this margin.
+const READ_ONLY_OVERFLOW_TOLERANCE_PX = 8
 
 function createDefaultExtensions(placeholder: string) {
   return [
@@ -63,6 +76,9 @@ export function TipTapEditor({
   onFocus,
   onBlur,
   readOnlyMaxHeight,
+  readOnlyCollapsedMaxHeight,
+  readOnlyExpanded = false,
+  onReadOnlyOverflowChange,
   extensions,
   immediatelyRender = false,
 }: TipTapEditorProps) {
@@ -151,12 +167,66 @@ export function TipTapEditor({
     const editorEl = container.querySelector('.ProseMirror') as HTMLElement | null
     if (!editorEl) return
 
-    const maxHeight = readOnlyMaxHeight ?? READ_ONLY_MAX_HEIGHT_PX
-    editorEl.style.maxHeight = `${maxHeight}px`
+    const collapsible = readOnlyCollapsedMaxHeight != null
+    if ((collapsible && readOnlyExpanded) || (!collapsible && readOnlyMaxHeight === null)) {
+      editorEl.style.maxHeight = 'none'
+      editorEl.style.overflowY = 'visible'
+    } else if (collapsible) {
+      editorEl.style.maxHeight = `${readOnlyCollapsedMaxHeight}px`
+      editorEl.style.overflowY = 'hidden'
+    } else {
+      const maxHeight = readOnlyMaxHeight ?? READ_ONLY_MAX_HEIGHT_PX
+      editorEl.style.maxHeight = `${maxHeight}px`
+      editorEl.style.overflowY = 'hidden'
+    }
     editorEl.style.minHeight = 'auto'
-    editorEl.style.overflowY = 'hidden'
     editorEl.style.height = 'auto'
-  }, [disabled, editor, value, htmlValue, readOnlyMaxHeight])
+  }, [disabled, editor, value, htmlValue, readOnlyMaxHeight, readOnlyCollapsedMaxHeight, readOnlyExpanded])
+
+  // Measure whether read-only content overflows the collapsed clamp and report it to
+  // the consumer. `scrollHeight` reflects full content height regardless of the applied
+  // clamp, so this stays correct whether the editor is currently collapsed or expanded.
+  // A ResizeObserver catches viewport/unclamped size changes; a childList MutationObserver
+  // catches content replacement that grows past the clamp (which the ResizeObserver can't
+  // see while the box is clamped). Neither observes attributes, so our own style writes
+  // don't feed back into a measurement loop.
+  React.useEffect(() => {
+    if (!disabled || !editor || readOnlyCollapsedMaxHeight == null) return
+
+    const container = containerRef.current
+    if (!container) return
+    const editorEl = container.querySelector('.ProseMirror') as HTMLElement | null
+    if (!editorEl) return
+
+    let frame = 0
+    const measureOverflow = () => {
+      const overflowing =
+        editorEl.scrollHeight - readOnlyCollapsedMaxHeight > READ_ONLY_OVERFLOW_TOLERANCE_PX
+      onReadOnlyOverflowChange?.(overflowing)
+    }
+    const scheduleMeasure = () => {
+      if (typeof window.requestAnimationFrame !== 'function') {
+        measureOverflow()
+        return
+      }
+      window.cancelAnimationFrame(frame)
+      frame = window.requestAnimationFrame(measureOverflow)
+    }
+
+    scheduleMeasure()
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleMeasure) : null
+    const mutationObserver =
+      typeof MutationObserver !== 'undefined' ? new MutationObserver(scheduleMeasure) : null
+    resizeObserver?.observe(editorEl)
+    mutationObserver?.observe(editorEl, { childList: true, subtree: true })
+
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame)
+      resizeObserver?.disconnect()
+      mutationObserver?.disconnect()
+    }
+  }, [disabled, editor, value, htmlValue, readOnlyCollapsedMaxHeight, onReadOnlyOverflowChange])
 
   React.useLayoutEffect(() => {
     if (disabled || !editor) return

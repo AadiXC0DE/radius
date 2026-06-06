@@ -76,6 +76,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
     const [hideConsoleLogs, setHideConsoleLogs] = React.useState(false);
     const [hideScreenshot, setHideScreenshot] = React.useState(false);
     const [hideAgentText, setHideAgentText] = React.useState(false);
+    const [compactRuntimeControls, setCompactRuntimeControls] = React.useState(false);
     React.useEffect(() => {
         if (!providerFeature)
             return;
@@ -116,7 +117,8 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
             setHideElementPicker(width < 260);
             setHideConsoleLogs(width < 220);
             setHideScreenshot(width < 180);
-            setHideAgentText(width < 100);
+            setHideAgentText(width < 330);
+            setCompactRuntimeControls(width < 330);
         };
         compute();
         const observer = new ResizeObserver(compute);
@@ -384,7 +386,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
                   </div>) : null}
 
                 {permissionFeature ? (<div className="-ml-1 min-w-0 shrink-0">
-                    <PermissionSelector value={permissionValue} options={permissionFeature.options} disabled={disabled || permissionFeature.disabled} hideText={permissionFeature.hideText ?? hideAgentText} shortText={permissionFeature.shortText ?? shortProviderText} openDirection={permissionFeature.openDirection} isActive={permissionFeature.isActive} onActivate={permissionFeature.onActivate} onChange={handlePermissionChange}/>
+                    <PermissionSelector value={permissionValue} options={permissionFeature.options} disabled={disabled || permissionFeature.disabled} hideText={permissionFeature.hideText ?? hideAgentText} hideChevron={permissionFeature.hideText ?? hideAgentText} shortText={permissionFeature.shortText ?? shortProviderText} openDirection={permissionFeature.openDirection} isActive={permissionFeature.isActive} onActivate={permissionFeature.onActivate} onChange={handlePermissionChange}/>
                   </div>) : null}
 
                 {providerFeature && (providerPresentation !== 'plan-toggle' || showPlanToggle) ? (<div className="shrink-0">
@@ -408,7 +410,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
                         options: speedFeature.options,
                         onChange: handleSpeedChange,
                     }
-                    : undefined} disabled={disabled} onOpenSettings={modelFeature.onOpenSettings} settingsLabel={modelFeature.settingsLabel} openDirection={modelFeature.openDirection} onActivate={modelFeature.onActivate} enableShortcut={modelFeature.enableShortcut ?? isEditorFocused} onChange={handleModelChange} onModelSelected={() => editorRef.current?.commands.focus()}/>
+                    : undefined} disabled={disabled} onOpenSettings={modelFeature.onOpenSettings} settingsLabel={modelFeature.settingsLabel} openDirection={modelFeature.openDirection} onActivate={modelFeature.onActivate} enableShortcut={modelFeature.enableShortcut ?? isEditorFocused} compact={compactRuntimeControls} onChange={handleModelChange} onModelSelected={() => editorRef.current?.commands.focus()}/>
                   </div>) : null}
                 {renderToolbarAction(actions?.elementPicker
                 ? { ...actions.elementPicker, hidden: actions.elementPicker.hidden ?? hideElementPicker }
