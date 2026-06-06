@@ -2,7 +2,7 @@ import { ensureFaviconDataUri, getCachedFaviconDataUri } from '@renderer/shared/
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '../runtime/tab-manager'
 
-type PreviewCapableWebContents = WebContentsHandle & {
+export type PreviewCapableWebContents = WebContentsHandle & {
   getPreview?: (options?: {
     includeThumbnail?: boolean
     includePreview?: boolean
@@ -20,6 +20,7 @@ type PreviewCapableWebContents = WebContentsHandle & {
 export interface TabPreviewSource {
   previewDataUri?: string
   thumbnailDataUri?: string
+  thumbnailSource?: 'favicon' | 'native'
 }
 
 const PREVIEW_WIDTH = 264
@@ -49,6 +50,13 @@ export function getCachedTabPreviewSource(tabId: number): TabPreviewSource | und
   return cache.get(tabId)
 }
 
+export function getCachedTabPreviewPaneSource(tabId: number): string | undefined {
+  const source = cache.get(tabId)
+  if (!source) return undefined
+  if (source.previewDataUri) return source.previewDataUri
+  return source.thumbnailSource === 'native' ? source.thumbnailDataUri : undefined
+}
+
 export function pruneTabPreviewSources(activeTabIds: ReadonlySet<number>): void {
   for (const tabId of cache.keys()) {
     if (!activeTabIds.has(tabId)) cache.delete(tabId)
@@ -59,14 +67,15 @@ export async function ensureTabPreviewSource(
   wc: PreviewCapableWebContents | null | undefined,
   tab: Pick<BrowserTab, 'favicons' | 'tabId' | 'title' | 'url'>,
 ): Promise<TabPreviewSource | null> {
-  if (!wc?.getPreview || !tab.tabId) return null
+  const getPreview = wc?.getPreview
+  if (!getPreview || !tab.tabId) return null
 
   const existing = inflight.get(tab.tabId)
   if (existing) return existing
 
   const task = (async () => {
     try {
-      const result = await wc.getPreview({
+      const result = await getPreview.call(wc, {
         includeThumbnail: true,
         includePreview: true,
         previewSize: { width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT },
@@ -79,14 +88,15 @@ export async function ensureTabPreviewSource(
       ])
 
       const favicon = tab.favicons[0]
-      const fallbackThumbnail =
-        nativeThumbnail ??
-        getCachedFaviconDataUri(favicon) ??
-        await ensureFaviconDataUri(favicon)
+      const faviconThumbnail = nativeThumbnail
+        ? null
+        : getCachedFaviconDataUri(favicon) ?? await ensureFaviconDataUri(favicon)
+      const thumbnailDataUri = nativeThumbnail ?? faviconThumbnail ?? undefined
 
       const next: TabPreviewSource = {
-        thumbnailDataUri: fallbackThumbnail ?? undefined,
         previewDataUri: nativePreview ?? undefined,
+        thumbnailDataUri,
+        thumbnailSource: nativeThumbnail ? 'native' : faviconThumbnail ? 'favicon' : undefined,
       }
       cache.set(tab.tabId, next)
       return next
