@@ -19,5 +19,7 @@ test('native omnibar overlay width is capped by the window, not a fixed 1200px m
   assert.match(source, /const maxWidth = Number\.isFinite\(maxAnchorWidth\)/)
   assert.match(source, /Math\.min\(maxWidth, Math\.round\(anchor\.width\)\)/)
   assert.match(source, /sanitizeRequest\(rawRequest, sourceWindow\.getContentBounds\(\)\.width\)/)
+  assert.match(source, /selectInitialText: request\?\.selectInitialText === false \? false : true/)
+  assert.match(source, /initialSelectionStart:/)
   assert.doesNotMatch(source, /Math\.min\(1200, Math\.round\(anchor\.width\)\)/)
 })

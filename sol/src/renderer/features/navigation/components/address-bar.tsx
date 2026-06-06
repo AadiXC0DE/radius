@@ -62,6 +62,7 @@ const ADDRESS_BAR_INACTIVE_HOVER_STYLE = {
   '--address-bar-hover-bg': 'var(--browser-chrome-hover-bg)',
   borderColor: 'transparent',
 } as React.CSSProperties
+const ADDRESS_BAR_TEXT_LEFT_PADDING_PX = 14
 const EMPTY_BROWSER_TABS: BrowserTab[] = []
 const LOADING_BAR_START_PROGRESS = 0.06
 const LOADING_BAR_MAX_LOADING_PROGRESS = 0.94
@@ -913,6 +914,7 @@ function AddressBar({
   )
 
   const inputRef = useRef<HTMLInputElement>(null)
+  const textMeasureCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const currentProfile = useCurrentProfile()
   const profileSearchProvider = useMemo(
     () => resolveProfileSearchProvider(currentProfile as { searchProvider?: Partial<SearchProvider> | null } | null),
@@ -1844,7 +1846,45 @@ function AddressBar({
     return true
   }, [])
 
-  const handleNativeOmnibar = useCallback(async (): Promise<boolean> => {
+  const initialSelectionStartForClientX = useCallback((clientX: number, value: string): number => {
+    if (!value) return 0
+    const input = inputRef.current
+    if (!input) return 0
+    const rect = input.getBoundingClientRect()
+    const styles = getComputedStyle(input)
+    const paddingLeft = Number.parseFloat(styles.paddingLeft) || ADDRESS_BAR_TEXT_LEFT_PADDING_PX
+    const paddingRight = Number.parseFloat(styles.paddingRight) || 0
+    const textWidth = Math.max(0, rect.width - paddingLeft - paddingRight)
+    const targetX = Math.min(Math.max(clientX - rect.left - paddingLeft, 0), textWidth)
+    const canvas = textMeasureCanvasRef.current ?? document.createElement('canvas')
+    textMeasureCanvasRef.current = canvas
+    const context = canvas.getContext('2d')
+    if (!context) return 0
+    context.font = styles.font
+
+    let low = 0
+    let high = value.length
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2)
+      if (context.measureText(value.slice(0, mid)).width <= targetX) {
+        low = mid
+      } else {
+        high = mid - 1
+      }
+    }
+
+    const leftWidth = context.measureText(value.slice(0, low)).width
+    const right = Math.min(value.length, low + 1)
+    const rightWidth = context.measureText(value.slice(0, right)).width
+    return Math.abs(targetX - rightWidth) < Math.abs(targetX - leftWidth)
+      ? right
+      : low
+  }, [])
+
+  const handleNativeOmnibar = useCallback(async (options: {
+    selectInitialText?: boolean
+    initialPointerClientX?: number
+  } = {}): Promise<boolean> => {
     if (nativeOmnibarOpenRef.current) return true
     const node = addressBarRootRef.current
     if (!node || !window.browserShell?.showOmnibarOverlay) return false
@@ -1852,6 +1892,11 @@ function AddressBar({
     const opensAsEmptyInput = isBlankUrl(url) || isNewtabUrl(url)
     const rawInitialValue = opensAsEmptyInput ? '' : url
     const initialValue = addressBarDisplayValue || rawInitialValue
+    const selectInitialText = options.selectInitialText !== false
+    const initialSelectionStart =
+      !selectInitialText && typeof options.initialPointerClientX === 'number'
+        ? initialSelectionStartForClientX(options.initialPointerClientX, initialValue)
+        : undefined
     const isShowingFriendlyUrlValue = Boolean(addressBarDisplayValue && addressBarDisplayValue !== rawInitialValue)
     const rect = node.getBoundingClientRect()
     const rootStyles = getComputedStyle(document.documentElement)
@@ -2099,6 +2144,8 @@ function AddressBar({
           height: 456,
         },
         initialValue,
+        selectInitialText,
+        ...(initialSelectionStart !== undefined ? { initialSelectionStart } : {}),
         placeholder: opensAsEmptyInput ? '' : 'Search or enter URL',
         accentColor,
         scope: overlayScopeForKeywordMode(nativeKeywordModeRef.current),
@@ -2272,6 +2319,7 @@ function AddressBar({
     displaySubtitle,
     displayTitle,
     handleNativeOmniboxActionCommand,
+    initialSelectionStartForClientX,
     clearNativeSuggestState,
     loadNativeSuggestions,
     openPageSearch,
@@ -2292,7 +2340,7 @@ function AddressBar({
 
   const handleFocus = useCallback(() => {
     void (async () => {
-      await handleNativeOmnibar()
+      await handleNativeOmnibar({ selectInitialText: true })
     })()
   }, [handleNativeOmnibar])
 
@@ -2323,8 +2371,11 @@ function AddressBar({
   // classified. The keyboard Cmd+L path still goes through
   // `handleFocus` above.
   const { onPointerDown: handleSurfacePointerDown } = useDragOrClick({
-    onClick: () => {
-      void handleNativeOmnibar()
+    onClick: (event) => {
+      void handleNativeOmnibar({
+        selectInitialText: false,
+        initialPointerClientX: event.clientX,
+      })
     },
     onDragStart: ({ screenX, screenY }) => {
       void window.browserShell.beginWindowDrag({ screenX, screenY })

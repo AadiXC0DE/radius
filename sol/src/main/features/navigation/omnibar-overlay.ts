@@ -43,6 +43,12 @@ function sanitizeRequest(
   return {
     promptId: String(request?.promptId ?? ''),
     initialValue: String(request?.initialValue ?? ''),
+    selectInitialText: request?.selectInitialText === false ? false : true,
+    initialSelectionStart:
+      typeof request?.initialSelectionStart === 'number' &&
+      Number.isFinite(request.initialSelectionStart)
+        ? Math.max(0, Math.round(request.initialSelectionStart))
+        : undefined,
     placeholder:
       typeof request?.placeholder === 'string' && request.placeholder.length > 0
         ? request.placeholder

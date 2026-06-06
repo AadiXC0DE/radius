@@ -12,7 +12,7 @@ import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import {
-  getCachedTabPreviewSource,
+  getCachedTabPreviewPaneSource,
 } from '@renderer/features/tabs/lib/web-contents-preview'
 import { getCachedTabThumbnail } from '@renderer/features/tabs/lib/tab-thumbnails'
 import { BrowserFrameBenchmarkProfiler } from '@renderer/features/shell/components/browser-frame-benchmark-profiler'
@@ -32,10 +32,8 @@ const splitCellContentStyle: React.CSSProperties = {
 
 function getCachedPreviewForWebContents(webContentsId: number): string | null {
   if (!USE_RENDERER_INSTANT_TAB_PREVIEW) return null
-  const cachedPreviewSource = getCachedTabPreviewSource(webContentsId)
   return (
-    cachedPreviewSource?.previewDataUri ??
-    cachedPreviewSource?.thumbnailDataUri ??
+    getCachedTabPreviewPaneSource(webContentsId) ??
     getCachedTabThumbnail(webContentsId) ??
     null
   )

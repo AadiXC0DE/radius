@@ -881,6 +881,9 @@ export function TabsContextProvider({
   useBrowserShortcut('tabs.split', () => {
     window.dispatchEvent(new CustomEvent(OPEN_ACTIVE_SPLIT_MENU_EVENT))
   })
+  useBrowserShortcut('address-bar.focus', () => {
+    window.dispatchEvent(new CustomEvent('browser-shell:focus-active-address-bar'))
+  })
   // Temporary verification bindings for the renderer-side reorder primitive.
   // Drag-based reorder will replace these once the in-strip stage lands.
   useBrowserShortcut('tabs.move-left', () => {

@@ -50,6 +50,19 @@ test('keybinding catalog keeps stable command ids and categories', () => {
   )
 })
 
+test('address bar focus shortcut fans out to the active address bar event', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { resolve } = await import('node:path')
+  const repoRoot = resolve(import.meta.dirname, '../..')
+  const tabsContextSource = readFileSync(
+    resolve(repoRoot, 'src/renderer/features/tabs/context/tabs-context.tsx'),
+    'utf8',
+  )
+
+  assert.match(tabsContextSource, /useBrowserShortcut\('address-bar\.focus'/)
+  assert.match(tabsContextSource, /new CustomEvent\('browser-shell:focus-active-address-bar'\)/)
+})
+
 test('accelerators normalize consistently for comparison and Electron', () => {
   assert.deepEqual(parseAccelerator('CommandOrControl+Shift+t', 'darwin'), {
     key: 'T',

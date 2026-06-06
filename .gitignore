@@ -40,6 +40,8 @@ Thumbs.db
 .agents/skills/*
 !.agents/skills/sol-local-electron/
 !.agents/skills/sol-local-electron/**
+!.agents/skills/electron-fork-release/
+!.agents/skills/electron-fork-release/**
 .claude/
 .codex/
 .gemini/
