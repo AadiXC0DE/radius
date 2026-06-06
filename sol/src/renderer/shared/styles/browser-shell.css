@@ -3754,6 +3754,11 @@ html, body, #app {
   background: var(--window-c-tab-active-bg);
 }
 
+body[data-chat-open='true'] .window-frame[data-page-topbar-tint='true'] .tab[data-active='true'] {
+  background: var(--pane-bg-solid, #ffffff);
+  color: var(--theme-fg-primary, #000000);
+}
+
 .window-tabs-list:not([data-tab-dragging='true']) .tab:hover:not([data-active='true']),
 .tab[data-hovered='true']:not([data-active='true']) {
   background: var(--window-c-tab-hover-bg);
@@ -4327,6 +4332,10 @@ html, body, #app {
   fill: var(--window-c-tab-active-bg);
 }
 
+body[data-chat-open='true'] .window-frame[data-page-topbar-tint='true'] .tab[data-active='true'] .tab-flare svg {
+  fill: var(--pane-bg-solid, #ffffff);
+}
+
 /* Shadow layer for active tab */
 .tab[data-active='true']::before {
   content: '';
@@ -4592,6 +4601,10 @@ html, body, #app {
   background: var(--window-c-tab-active-bg);
 }
 
+body[data-chat-open='true'] .window-frame[data-page-topbar-tint='true'] .tab[data-active='true'] .tab-active-bg {
+  background: var(--pane-bg-solid, #ffffff);
+}
+
 /* Tab favicon */
 .tab-favicon {
   width: 22px;
@@ -4608,6 +4621,10 @@ html, body, #app {
 }
 
 .tab[data-active='true'] .tab-favicon {
+  background: var(--window-c-tab-active-favicon-bg);
+}
+
+body[data-chat-open='true'] .window-frame[data-page-topbar-tint='true'] .tab[data-active='true'] .tab-favicon {
   background: var(--window-c-tab-active-favicon-bg);
 }
 
