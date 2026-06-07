@@ -995,6 +995,8 @@ html, body, #app {
 }
 
 .start-chat-split-surface__stack {
+  position: relative;
+  isolation: isolate;
   display: flex;
   width: min(100%, 48rem);
   transform: translateY(-8px);
@@ -1058,10 +1060,14 @@ html, body, #app {
 }
 
 .start-chat-split-surface__composer {
+  position: relative;
+  z-index: 2;
   width: 100%;
 }
 
 .start-chat-split-surface__project-row {
+  position: relative;
+  z-index: 1;
   display: flex;
   width: 100%;
   align-items: center;
@@ -4953,6 +4959,7 @@ body[data-chat-open='true'] .window-frame[data-page-topbar-tint='true'] .tab[dat
 
   /* Card */
   --newtab-card-bg: rgba(255, 255, 255, 0.82);
+  --newtab-popover-bg: #ffffff;
   --newtab-card-border: rgba(15, 23, 42, 0.08);
   --newtab-card-shadow: 0 10px 30px rgba(15, 23, 42, 0.08),
     0 1px 2px rgba(15, 23, 42, 0.04);
@@ -4999,6 +5006,7 @@ body[data-chat-open='true'] .window-frame[data-page-topbar-tint='true'] .tab[dat
   --newtab-fg-subtle: #6f6a6c;
 
   --newtab-card-bg: rgba(255, 255, 255, 0.05);
+  --newtab-popover-bg: #19191d;
   --newtab-card-border: rgba(255, 255, 255, 0.14);
   --newtab-card-shadow: 0 12px 32px rgba(0, 0, 0, 0.22),
     0 1px 2px rgba(0, 0, 0, 0.2);
@@ -5572,6 +5580,7 @@ body[data-chat-open='true'] .window-frame[data-page-topbar-tint='true'] .tab[dat
     --newtab-fg-subtle: #6f6a6c;
 
     --newtab-card-bg: rgba(255, 255, 255, 0.05);
+    --newtab-popover-bg: #19191d;
     --newtab-card-border: rgba(255, 255, 255, 0.14);
     --newtab-card-shadow: 0 12px 32px rgba(0, 0, 0, 0.22),
       0 1px 2px rgba(0, 0, 0, 0.2);
@@ -6053,6 +6062,7 @@ diffs-container {
   --newtab-bg: #fffefe;
   --newtab-title-fg: #161616;
   --newtab-card-bg: rgba(255, 255, 255, 0.98);
+  --newtab-popover-bg: #ffffff;
   --newtab-card-border: #EAEBEC;
   --newtab-card-shadow: 0 3px 8.7px rgba(var(--newtab-halo-rgb), 0.63);
   --newtab-accent: rgba(var(--newtab-halo-rgb), 1);
@@ -6070,6 +6080,7 @@ diffs-container {
 :root[data-start-chat-surface='true'][data-theme='dark'] {
   --newtab-title-fg: #f5f5f5;
   --newtab-card-bg: rgba(25, 25, 29, 0.92);
+  --newtab-popover-bg: #19191d;
   --newtab-card-border: rgba(255, 255, 255, 0.12);
   --newtab-card-shadow: 0 3px 8.7px rgba(var(--newtab-halo-rgb), 0.42);
   --newtab-project-strip-bg: transparent;
@@ -6187,7 +6198,7 @@ diffs-container {
 
 .newtab-composer-shell {
   position: relative;
-  z-index: 2;
+  z-index: 3;
   display: flex;
   flex-direction: column;
   min-height: 106px;
@@ -6493,10 +6504,8 @@ diffs-container {
   padding: 6px;
   border: 1px solid var(--newtab-card-border);
   border-radius: 12px;
-  background: var(--newtab-card-bg);
+  background: var(--newtab-popover-bg);
   box-shadow: 0 10px 24px rgba(15, 23, 42, 0.12);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
 }
 
 .newtab-dropdown-menu--with-icons.newtab-dropdown-menu--with-check {
@@ -6580,10 +6589,8 @@ diffs-container {
   padding: 6px;
   border: 1px solid var(--newtab-card-border);
   border-radius: 18px;
-  background: var(--newtab-card-bg);
+  background: var(--newtab-popover-bg);
   box-shadow: 0 10px 24px rgba(15, 23, 42, 0.12);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   color: var(--newtab-fg);
 }
 
@@ -7224,10 +7231,8 @@ diffs-container {
   padding: 6px;
   border: 1px solid var(--newtab-card-border);
   border-radius: 12px;
-  background: var(--newtab-card-bg);
+  background: var(--newtab-popover-bg);
   box-shadow: 0 10px 24px rgba(15, 23, 42, 0.12);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -7362,7 +7367,7 @@ diffs-container {
 
 .newtab-controls {
   position: relative;
-  z-index: 1;
+  z-index: 0;
   display: flex;
   align-items: center;
   min-height: 32px;
