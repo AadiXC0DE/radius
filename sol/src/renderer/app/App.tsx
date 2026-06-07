@@ -357,34 +357,24 @@ const ACTIVE_PAGE_TINT_FRAME_VARS = [
 ] as const
 
 function ActivePageTintFrameSync({ enabled }: { enabled: boolean }) {
-  const { activeTab, activeWebContents } = useTabs()
-  const [activePageState, setActivePageState] = React.useState(() => ({
-    color: typeof activeWebContents?.topEdgeColor === 'string' ? activeWebContents.topEdgeColor : null,
-    url: activeWebContents?.url || activeTab?.url || '',
-  }))
-
-  React.useEffect(() => {
-    if (!activeWebContents) {
-      setActivePageState({ color: null, url: activeTab?.url || '' })
-      return
-    }
-
-    const readCurrentState = () => ({
-      color: typeof activeWebContents.topEdgeColor === 'string' ? activeWebContents.topEdgeColor : null,
-      url: activeWebContents.url || activeTab?.url || '',
-    })
-
-    setActivePageState(readCurrentState())
-    return activeWebContents.observeState((state) => {
-      setActivePageState({
-        color: typeof state.topEdgeColor === 'string' ? state.topEdgeColor : null,
-        url: state.url || activeWebContents.url || activeTab?.url || '',
-      })
-    })
-  }, [activeTab?.url, activeWebContents])
-
-  const activePageTintUrl = activePageState.url || activeTab?.url || null
-  const sampledActivePageTintColor = activePageState.color ?? activeTab?.topEdgeColor ?? null
+  const { activeTab, activeWebContents, tabs } = useTabs()
+  const activeWebContentsTab = React.useMemo(
+    () =>
+      activeWebContents
+        ? tabs.find((tab) => tab.tabId === activeWebContents.id) ?? null
+        : null,
+    [activeWebContents, tabs],
+  )
+  const tintTab = activeWebContentsTab ?? activeTab
+  const activePageTintUrl = activeWebContents?.url || tintTab?.url || null
+  const activeWebContentsTopEdgeColor =
+    typeof activeWebContents?.topEdgeColor === 'string'
+      ? activeWebContents.topEdgeColor
+      : null
+  const sampledActivePageTintColor =
+    typeof tintTab?.topEdgeColor === 'string'
+      ? tintTab.topEdgeColor
+      : activeWebContentsTopEdgeColor
   const cachedActivePageTintColor = React.useMemo(
     () => getCachedPageTopBarTintColor(activePageTintUrl),
     [activePageTintUrl],
