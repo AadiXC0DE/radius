@@ -70,6 +70,7 @@ import {
   TAB_SWITCHER_UPDATE_CHANNEL,
 } from '@shared/tabs/tab-switcher'
 import {
+  BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL,
   BROWSER_KEYBINDINGS_GET_SNAPSHOT_CHANNEL,
   BROWSER_KEYBINDINGS_GET_CONTENTVIEW_PRELOAD_PATH_CHANNEL,
   BROWSER_KEYBINDINGS_RESET_ALL_CHANNEL,
@@ -822,6 +823,9 @@ export const browserShell = {
   },
   getContentViewKeybindingsPreloadPath: () => {
     return ipcRenderer.sendSync(BROWSER_KEYBINDINGS_GET_CONTENTVIEW_PRELOAD_PATH_CHANNEL) as string
+  },
+  setChatPanelEscapeShortcutActive: (active: boolean) => {
+    ipcRenderer.send(BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL, active)
   },
 
   showFindInPage: (request: FindInPageShowRequest) => {

@@ -1,7 +1,13 @@
+import * as React from 'react'
 import { X } from 'lucide-react'
 
 import { useChatPanel } from '@renderer/features/chat/context/chat-panel-context'
 import { ChatSurface } from '@renderer/features/chat/components/chat-surface'
+import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
+import {
+  WEBSITE_KEYBINDING_EVENT,
+  type WebsiteKeybindingEventDetail,
+} from '@renderer/lib/shortcuts/keybindings-state'
 
 import { HeaderActionButton } from './header-action-button'
 
@@ -24,6 +30,47 @@ import { HeaderActionButton } from './header-action-button'
  */
 export function ChatSidePanel() {
   const { mode, close } = useChatPanel()
+  useBrowserShortcut('chat.close-side-panel', close)
+
+  React.useEffect(() => {
+    if (mode === 'closed') return
+    window.browserShell.setChatPanelEscapeShortcutActive(true)
+
+    const closeForEscape = (defaultPrevented: boolean) => {
+      if (defaultPrevented) return
+      close()
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'Escape'
+        || event.defaultPrevented
+        || event.metaKey
+        || event.ctrlKey
+        || event.altKey
+        || event.shiftKey
+      ) {
+        return
+      }
+
+      event.preventDefault()
+      closeForEscape(false)
+    }
+
+    const handleWebsiteKeybinding = (event: Event) => {
+      const detail = (event as CustomEvent<WebsiteKeybindingEventDetail>).detail
+      if (detail?.accelerator !== 'Esc') return
+      closeForEscape(Boolean(detail.defaultPrevented))
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    window.addEventListener(WEBSITE_KEYBINDING_EVENT, handleWebsiteKeybinding)
+    return () => {
+      window.browserShell.setChatPanelEscapeShortcutActive(false)
+      window.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener(WEBSITE_KEYBINDING_EVENT, handleWebsiteKeybinding)
+    }
+  }, [close, mode])
 
   if (mode === 'closed') {
     return null

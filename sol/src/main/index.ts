@@ -64,7 +64,10 @@ import {
 } from '@shared/default-browser/contracts'
 import { installApplicationMenu } from '@main/lib/application-menu'
 import { setIsBrowserShellWindow } from '@main/lib/browser-shell-windows'
-import { registerBrowserShortcuts } from '@main/lib/browser-shortcuts'
+import {
+  registerBrowserShortcuts,
+  setChatPanelEscapeShortcutActive,
+} from '@main/lib/browser-shortcuts'
 import {
   createDevelopmentDockIconPath,
 } from '@main/lib/dev-dock-icon'
@@ -228,6 +231,7 @@ import {
   updateNativeSettingsPreferences,
 } from '@main/features/settings/settings-preferences-store'
 import {
+  BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL,
   BROWSER_KEYBINDINGS_GET_SNAPSHOT_CHANNEL,
   BROWSER_KEYBINDINGS_GET_CONTENTVIEW_PRELOAD_PATH_CHANNEL,
   BROWSER_KEYBINDINGS_RESET_ALL_CHANNEL,
@@ -1106,6 +1110,10 @@ function registerSettingsHandlers(): void {
 
   ipcMain.on(BROWSER_KEYBINDINGS_GET_CONTENTVIEW_PRELOAD_PATH_CHANNEL, (event) => {
     event.returnValue = pathToFileURL(join(__dirname, '../preload/contentview-keybindings.js')).toString()
+  })
+
+  ipcMain.on(BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL, (_event, active) => {
+    setChatPanelEscapeShortcutActive(active === true)
   })
 
   onKeybindingsChanged(() => {

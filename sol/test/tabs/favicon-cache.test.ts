@@ -6,6 +6,7 @@ import {
   ensureFaviconDataUri,
   ensureSavedPageFaviconDataUri,
   getCachedFaviconDataUri,
+  getRenderableFaviconSrc,
   registerFaviconSourceForWebContents,
 } from '../../src/renderer/shared/lib/favicon-cache.ts'
 
@@ -111,5 +112,6 @@ test('saved page favicon lookup asks Chromium favicon storage for the page URL',
   )
   assert.deepEqual(calls, [[42, pageUrl, 16]])
   assert.equal(getCachedFaviconDataUri(pageUrl), 'data:image/png;base64,BQYHCA==')
+  assert.equal(getRenderableFaviconSrc(pageUrl), 'data:image/png;base64,BQYHCA==')
   assert.equal(getCachedFaviconDataUri(faviconUrl), 'data:image/png;base64,BQYHCA==')
 })

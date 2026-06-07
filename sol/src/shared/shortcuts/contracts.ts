@@ -97,6 +97,8 @@ export type BrowserShortcutId =
   // Address bar
   | 'address-bar.focus'
   // Chat
+  | 'chat.toggle-side-panel'
+  | 'chat.close-side-panel'
   | 'chat.attach-project'
   // Bookmarks
   | 'bookmark.toggle'
@@ -178,6 +180,7 @@ export const BROWSER_KEYBINDINGS_RESET_SHORTCUT_CHANNEL = 'browser-shell:keybind
 export const BROWSER_KEYBINDINGS_RESET_ALL_CHANNEL = 'browser-shell:keybindings:reset-all'
 export const BROWSER_KEYBINDINGS_SET_CONFLICT_POLICY_CHANNEL = 'browser-shell:keybindings:set-conflict-policy'
 export const BROWSER_KEYBINDINGS_GET_CONTENTVIEW_PRELOAD_PATH_CHANNEL = 'browser-shell:keybindings:get-contentview-preload-path'
+export const BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL = 'browser-shell:chat-escape-shortcut:set'
 
 const profileSwitchEntries: BrowserShortcutDefinition[] = Array.from(
   { length: 9 },
@@ -305,6 +308,14 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     description: 'Show or hide the integrated terminal.',
     category: 'view',
     menu: { menuId: 'view', order: 36 },
+  },
+  {
+    id: 'chat.toggle-side-panel',
+    accelerator: 'CommandOrControl+Shift+E',
+    label: 'Toggle Side Chat',
+    description: 'Open or close the side chat for the active tab.',
+    category: 'view',
+    menu: { menuId: 'view', order: 37 },
   },
   {
     id: 'nav.back',

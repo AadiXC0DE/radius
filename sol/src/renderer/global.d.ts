@@ -973,6 +973,7 @@ declare global {
       ) => Promise<BrowserKeybindingsSnapshot>
       onKeybindingsUpdated: (callback: (snapshot: BrowserKeybindingsSnapshot) => void) => () => void
       getContentViewKeybindingsPreloadPath: () => string
+      setChatPanelEscapeShortcutActive: (active: boolean) => void
       showFindInPage: (request: FindInPageShowRequest) => Promise<boolean>
       updateFindInPage: (request: FindInPageUpdateRequest) => Promise<boolean>
       hideFindInPage: (request: FindInPageHideRequest) => Promise<boolean>

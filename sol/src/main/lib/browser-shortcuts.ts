@@ -60,6 +60,9 @@ let extensionCommandShortcutProvider: ExtensionCommandShortcutProvider | null = 
 let unsubscribeKeybindingsChanged: (() => void) | null = null
 const registeredAccelerators = new Map<string, BrowserShortcutId>()
 const registeredExtensionAccelerators = new Set<string>()
+const CHAT_PANEL_ESCAPE_ACCELERATOR = 'Esc'
+let chatPanelEscapeShortcutActive = false
+let chatPanelEscapeShortcutRegistered = false
 
 function dispatchShortcut(id: BrowserShortcutId): void {
   const shortcut = getShortcut(id)
@@ -101,6 +104,7 @@ export function runBrowserShortcut(id: BrowserShortcutId): void {
 function unregisterAll(): void {
   unsubscribeKeybindingsChanged?.()
   unsubscribeKeybindingsChanged = null
+  unregisterChatPanelEscapeShortcut()
   unregisterExtensionCommandShortcuts()
   for (const accelerator of registeredAccelerators.keys()) {
     if (globalShortcut.isRegistered(accelerator)) {
@@ -109,6 +113,33 @@ function unregisterAll(): void {
   }
   registeredAccelerators.clear()
   clearShortcutRegistrationStatuses()
+}
+
+function isFocusedBrowserShellWindow(): boolean {
+  const focused = BrowserWindow.getFocusedWindow()
+  return !!(focused && isBrowserShellWindow(focused.id))
+}
+
+function unregisterChatPanelEscapeShortcut(): void {
+  if (!chatPanelEscapeShortcutRegistered) return
+  if (globalShortcut.isRegistered(CHAT_PANEL_ESCAPE_ACCELERATOR)) {
+    globalShortcut.unregister(CHAT_PANEL_ESCAPE_ACCELERATOR)
+  }
+  chatPanelEscapeShortcutRegistered = false
+}
+
+function updateChatPanelEscapeShortcutRegistration(): void {
+  if (!chatPanelEscapeShortcutActive || !isFocusedBrowserShellWindow()) {
+    unregisterChatPanelEscapeShortcut()
+    return
+  }
+  if (chatPanelEscapeShortcutRegistered) return
+  if (globalShortcut.isRegistered(CHAT_PANEL_ESCAPE_ACCELERATOR)) return
+
+  const registered = globalShortcut.register(CHAT_PANEL_ESCAPE_ACCELERATOR, () => {
+    dispatchBrowserShortcut('chat.close-side-panel')
+  })
+  chatPanelEscapeShortcutRegistered = registered
 }
 
 function unregisterExtensionCommandShortcuts(): void {
@@ -121,11 +152,10 @@ function unregisterExtensionCommandShortcuts(): void {
 }
 
 function updateRegistration(): void {
-  const focused = BrowserWindow.getFocusedWindow()
   // Gate registration on browser-shell focus so we don't capture
   // (e.g.) Cmd+T inside another app's window when ours is in the
   // background.
-  const focusedIsBrowserShell = !!(focused && isBrowserShellWindow(focused.id))
+  const focusedIsBrowserShell = isFocusedBrowserShellWindow()
 
   const effectiveEntries = getEffectiveShortcutEntries()
   const desired = new Map<string, BrowserShortcutId>()
@@ -152,6 +182,7 @@ function updateRegistration(): void {
   }
 
   unregisterExtensionCommandShortcuts()
+  updateChatPanelEscapeShortcutRegistration()
 
   if (!focusedIsBrowserShell) return
 
@@ -219,6 +250,11 @@ function updateRegistration(): void {
 
 export function refreshBrowserShortcuts(): void {
   updateRegistration()
+}
+
+export function setChatPanelEscapeShortcutActive(active: boolean): void {
+  chatPanelEscapeShortcutActive = active
+  updateChatPanelEscapeShortcutRegistration()
 }
 
 export interface RegisterBrowserShortcutsOptions {

@@ -164,6 +164,7 @@ export function useBrowserShellFrameSession({
   useBrowserShortcut('page.find', () => dispatchFindCommand('open'))
   useBrowserShortcut('page.find-next', () => dispatchFindCommand('next'))
   useBrowserShortcut('page.find-prev', () => dispatchFindCommand('previous'))
+  useBrowserShortcut('chat.toggle-side-panel', toggleChatPanel)
 
   const findLeafInActiveSlot = React.useCallback(
     (cellId: string) => (activeSlot ? findLeaf(activeSlot.root, cellId) : null),

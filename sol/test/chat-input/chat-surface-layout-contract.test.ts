@@ -251,6 +251,31 @@ test('chat surface layout receives composer content as a slot', async () => {
   )
 })
 
+test('docked chat panel focuses the composer after opening', async () => {
+  const source = await readFile(chatSurfacePath, 'utf8')
+
+  assert.match(
+    source,
+    /if \(mode !== 'docked' \|\| activePlanReply\) return/,
+    'focus should only be requested when the docked composer is visible',
+  )
+  assert.match(
+    source,
+    /commands\?\.focus\?\.\('end'\)/,
+    'docked focus should place the caret at the end of the composer',
+  )
+  assert.match(
+    source,
+    /window\.requestAnimationFrame\(\(\) => \{[\s\S]*timeoutId = window\.setTimeout\(focusInput, 0\)/,
+    'docked focus should wait for the panel paint and retry after editor creation',
+  )
+  assert.match(
+    source,
+    /activeConversation\.browserTabId,[\s\S]*activeConversation\.conversation\.id,[\s\S]*activePlanReply,[\s\S]*mode,/,
+    'focus should rerun for docked panel opens and conversation switches without tracking typing state',
+  )
+})
+
 test('chat surface layout wires drag-over state into the drop-zone frame', async () => {
   const source = await readFile(layoutPath, 'utf8')
 

@@ -18,7 +18,7 @@ type NativeFaviconImageResult = {
   pngData?: Uint8Array | null
 }
 
-type FaviconWebContentsSource = {
+export type FaviconWebContentsSource = {
   readonly id: number
   readonly isDestroyed?: boolean
   getFaviconImage?: (size?: number) => Promise<NativeFaviconImageResult | null>

@@ -410,6 +410,7 @@ export default function BrowserTopBar({
           <BookmarksBar
             items={newtabBookmarks}
             onOpenUrl={onSubmit}
+            faviconSource={webContents}
           />
         </BrowserFrameBenchmarkProfiler>
       ) : null}

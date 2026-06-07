@@ -1,6 +1,11 @@
 import * as React from 'react'
 import { ChevronsRight, Globe2 } from 'lucide-react'
-import { useRenderableFavicon } from '@renderer/shared/hooks/use-renderable-favicon'
+import {
+  ensureFaviconDataUri,
+  ensureSavedPageFaviconDataUri,
+  getRenderableFaviconSrc,
+  type FaviconWebContentsSource,
+} from '@renderer/shared/lib/favicon-cache'
 
 export interface BookmarkBarItem {
   id: string
@@ -13,6 +18,7 @@ export interface BookmarkBarItem {
 interface BookmarksBarProps {
   items: readonly BookmarkBarItem[]
   onOpenUrl: (url: string) => void
+  faviconSource?: FaviconWebContentsSource | null
 }
 
 const BOOKMARK_OVERFLOW_BUTTON_WIDTH = 34
@@ -26,12 +32,94 @@ function bookmarkTooltip(bookmark: BookmarkBarItem): string {
   return folderTitle ? `${folderTitle} - ${bookmark.url}` : bookmark.url
 }
 
+function readBookmarkFaviconSrc(bookmark: BookmarkBarItem): string | undefined {
+  return (
+    getRenderableFaviconSrc(bookmark.faviconUrl) ??
+    getRenderableFaviconSrc(bookmark.url)
+  )
+}
+
+function useBookmarkFaviconSrc(
+  bookmark: BookmarkBarItem,
+  faviconSource: FaviconWebContentsSource | null | undefined,
+): {
+  faviconSrc: string | undefined
+  handleFaviconError: () => void
+} {
+  const pageUrl = bookmark.url
+  const rawFavicon = bookmark.faviconUrl
+  const faviconStateKey = `${pageUrl}\u0000${rawFavicon ?? ''}\u0000${faviconSource?.id ?? ''}`
+  const [state, setState] = React.useState(() => ({
+    key: faviconStateKey,
+    resolvedSrc: readBookmarkFaviconSrc(bookmark),
+    failedSrc: null as string | null,
+  }))
+  const effectiveState = state.key === faviconStateKey
+    ? state
+    : {
+        key: faviconStateKey,
+        resolvedSrc: readBookmarkFaviconSrc(bookmark),
+        failedSrc: null,
+      }
+
+  if (state.key !== faviconStateKey) {
+    setState(effectiveState)
+  }
+
+  const faviconSrc = effectiveState.resolvedSrc && effectiveState.failedSrc !== effectiveState.resolvedSrc
+    ? effectiveState.resolvedSrc
+    : undefined
+
+  React.useEffect(() => {
+    let cancelled = false
+
+    const faviconTasks: Array<Promise<string | null>> = []
+    if (faviconSource) {
+      faviconTasks.push(ensureSavedPageFaviconDataUri(pageUrl, faviconSource))
+    }
+    if (rawFavicon) {
+      faviconTasks.push(ensureFaviconDataUri(rawFavicon))
+    }
+
+    if (faviconTasks.length > 0) {
+      void Promise.all(faviconTasks).then((results) => {
+        if (cancelled) return
+        const resolved = readBookmarkFaviconSrc(bookmark)
+        const resolvedSrc =
+          resolved ??
+          results.find((result): result is string => Boolean(result?.startsWith('data:')))
+        setState((current) => (
+          current.key === faviconStateKey
+            ? { ...current, resolvedSrc }
+            : current
+        ))
+      })
+    }
+
+    return () => {
+      cancelled = true
+    }
+  }, [bookmark, faviconSource, faviconStateKey, pageUrl, rawFavicon])
+
+  const handleFaviconError = React.useCallback(() => {
+    setState((current) => (
+      current.resolvedSrc
+        ? { ...current, failedSrc: current.resolvedSrc }
+        : current
+    ))
+  }, [])
+
+  return { faviconSrc, handleFaviconError }
+}
+
 function BookmarkIcon({
   bookmark,
+  faviconSource,
 }: {
   bookmark: BookmarkBarItem
+  faviconSource?: FaviconWebContentsSource | null
 }) {
-  const { faviconSrc, handleFaviconError } = useRenderableFavicon(bookmark.faviconUrl)
+  const { faviconSrc, handleFaviconError } = useBookmarkFaviconSrc(bookmark, faviconSource)
 
   if (faviconSrc) {
     return (
@@ -59,10 +147,12 @@ function BookmarkButton({
   bookmark,
   onOpenUrl,
   measureRef,
+  faviconSource,
 }: {
   bookmark: BookmarkBarItem
   onOpenUrl: (url: string) => void
   measureRef?: (element: HTMLButtonElement | null) => void
+  faviconSource?: FaviconWebContentsSource | null
 }) {
   const title = bookmarkTitle(bookmark)
   return (
@@ -73,7 +163,7 @@ function BookmarkButton({
       title={bookmarkTooltip(bookmark)}
       onClick={() => onOpenUrl(bookmark.url)}
     >
-      <BookmarkIcon bookmark={bookmark} />
+      <BookmarkIcon bookmark={bookmark} faviconSource={faviconSource} />
       <span className="browser-bookmarks-bar__label">
         {title}
       </span>
@@ -128,6 +218,7 @@ function useVisibleBookmarkCount(items: readonly BookmarkBarItem[]) {
 export default function BookmarksBar({
   items,
   onOpenUrl,
+  faviconSource = null,
 }: BookmarksBarProps) {
   const { containerRef, measureRefs, visibleCount } = useVisibleBookmarkCount(items)
   const overflowButtonRef = React.useRef<HTMLButtonElement | null>(null)
@@ -185,6 +276,7 @@ export default function BookmarksBar({
               key={bookmark.id}
               bookmark={bookmark}
               onOpenUrl={onOpenUrl}
+              faviconSource={faviconSource}
             />
           ))}
           {overflowItems.length > 0 ? (
@@ -215,7 +307,7 @@ export default function BookmarksBar({
                       title={bookmarkTooltip(bookmark)}
                       onClick={() => handleOpenOverflowBookmark(bookmark.url)}
                     >
-                      <BookmarkIcon bookmark={bookmark} />
+                      <BookmarkIcon bookmark={bookmark} faviconSource={faviconSource} />
                       <span className="browser-bookmarks-bar__overflow-label">
                         {bookmarkTitle(bookmark)}
                       </span>
@@ -236,6 +328,7 @@ export default function BookmarksBar({
             measureRef={(element) => {
               measureRefs.current[index] = element
             }}
+            faviconSource={faviconSource}
           />
         ))}
       </div>

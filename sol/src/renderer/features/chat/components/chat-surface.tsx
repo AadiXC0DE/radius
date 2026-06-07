@@ -395,6 +395,29 @@ function ShellChatSurfaceControllerHost({
     hostActions,
   })
 
+  React.useEffect(() => {
+    if (mode !== 'docked' || activePlanReply) return
+
+    let timeoutId: number | null = null
+    const focusInput = () => {
+      ;(editorRef.current as BrowserShellRichEditorHandle | null)?.commands?.focus?.('end')
+    }
+    const frameId = window.requestAnimationFrame(() => {
+      focusInput()
+      timeoutId = window.setTimeout(focusInput, 0)
+    })
+
+    return () => {
+      window.cancelAnimationFrame(frameId)
+      if (timeoutId !== null) window.clearTimeout(timeoutId)
+    }
+  }, [
+    activeConversation.browserTabId,
+    activeConversation.conversation.id,
+    activePlanReply,
+    mode,
+  ])
+
   useDocumentPasteWithin(inputShellRef, handlePaste)
 
   const handleErrorRetry = useChatErrorRetry(session, messages)
