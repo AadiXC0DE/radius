@@ -52,6 +52,7 @@ export function SharedStreamingAgentItemRenderer({
         <SharedInterleavedExploreView
           item={item}
           isStreaming={isStreaming}
+          renderTool={renderTool}
         />
       )
     }

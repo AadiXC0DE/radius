@@ -8,7 +8,7 @@ export function SharedStreamingAgentItemRenderer({ item, isStreaming, isLastItem
             return (<SharedThinkingView text={item.text} isActive={isActive} startedAtMs={item.startedAtMs} completedAtMs={item.completedAtMs} runId={item.runId} children={item.children} isLastItem={isLastItem} isGlobalStreaming={isStreaming} renderTool={renderTool} renderExplore={renderExplore}/>);
         }
         if (item.kind === 'interleaved-explore') {
-            return (<SharedInterleavedExploreView item={item} isStreaming={isStreaming}/>);
+            return (<SharedInterleavedExploreView item={item} isStreaming={isStreaming} renderTool={renderTool}/>);
         }
         return renderFallback ? <>{renderFallback(item, isStreaming)}</> : null;
     };

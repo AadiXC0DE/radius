@@ -14,7 +14,7 @@ function cssRule(source: string, selector: string): string {
   return source.match(new RegExp(`(?:^|\\n)${escapedSelector}\\s*\\{[^}]*\\}`, 's'))?.[0] ?? ''
 }
 
-test('tabs sidebar body keeps empty space draggable while rows and controls opt out', () => {
+test('tabs sidebar scroll body opts out of window dragging so wheel scrolling works over gaps', () => {
   const stylesSource = readBrowserShellSource('src/renderer/shared/styles/browser-shell.css')
   const sidebarRule = cssRule(stylesSource, '.tabs-sidebar')
   const headerRule = cssRule(stylesSource, '.tabs-sidebar__header')
@@ -26,7 +26,7 @@ test('tabs sidebar body keeps empty space draggable while rows and controls opt 
 
   assert.match(sidebarRule, /-webkit-app-region:\s*drag;/)
   assert.match(headerRule, /-webkit-app-region:\s*drag;/)
-  assert.doesNotMatch(scrollAreaRule, /-webkit-app-region:\s*no-drag;/)
+  assert.match(scrollAreaRule, /-webkit-app-region:\s*no-drag;/)
   assert.match(tabRule, /-webkit-app-region:\s*no-drag;/)
   assert.match(pinnedTabRule, /-webkit-app-region:\s*no-drag;/)
   assert.match(footerItemRule, /-webkit-app-region:\s*no-drag;/)

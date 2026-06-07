@@ -8,6 +8,7 @@ import type {
 
 export type ProjectGitDiffPanelProps = {
   projectPath: string
+  initialFilePath?: string | null
   projectLabel?: string | null
   onClose: () => void
   onInitialContentReady?: () => void

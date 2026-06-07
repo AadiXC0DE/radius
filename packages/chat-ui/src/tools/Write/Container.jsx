@@ -24,8 +24,7 @@ export const WriteTool = ({ item, payload }) => {
     const diffContent = toolContentToString(success?.diffString) || toolContentToString(success?.diff);
     const beforeContent = toolContentToString(success?.beforeFullFileContent);
     const afterContent = toolContentToString(success?.afterFullFileContent) ||
-        fileContentFromToolContent(success?.content) ||
-        toolContentToString(args?.content);
+        fileContentFromToolContent(success?.content);
     const fileName = React.useMemo(() => getFileName(path), [path]);
     const iconData = React.useMemo(() => getSetiIconData(path), [path]);
     const IconComponent = iconData.component;

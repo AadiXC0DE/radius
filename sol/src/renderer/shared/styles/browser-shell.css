@@ -1978,6 +1978,7 @@ html, body, #app {
 }
 
 .tabs-sidebar__scroll-area {
+  -webkit-app-region: no-drag;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;

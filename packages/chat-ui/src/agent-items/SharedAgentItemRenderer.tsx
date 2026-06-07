@@ -274,7 +274,6 @@ function SharedToolItemView({
     const content =
       toolContentToString((success as { afterFullFileContent?: unknown }).afterFullFileContent) ||
       fileContentFromToolContent((success as { content?: unknown }).content) ||
-      toolContentToString((args as { content?: unknown }).content) ||
       streamingOutput ||
       undefined
 

@@ -10,12 +10,11 @@ import type { FileEntry, FileLoadState } from './project-git-diff-panel-types'
 
 type DiffFileSectionProps = {
   fileKey: string
+  filePath: string
   entry: FileEntry
   projectPath: string
   preferredEditor: ProjectGitOpenFileExternalApp
-  collapsed: boolean
   preserveScrollOnBodyReady: boolean
-  onToggleCollapsed: (fileKey: string) => void
   onRequestLoad: (fileKey: string) => void
 }
 
@@ -27,18 +26,13 @@ const DIFF_FILE_STYLE = {
 
 export const DiffFileSection = React.memo(function DiffFileSection({
   fileKey,
+  filePath,
   entry,
   projectPath,
   preferredEditor,
-  collapsed,
   preserveScrollOnBodyReady,
-  onToggleCollapsed,
   onRequestLoad,
 }: DiffFileSectionProps) {
-  const toggleCollapsed = React.useCallback(() => {
-    onToggleCollapsed(fileKey)
-  }, [fileKey, onToggleCollapsed])
-
   const openFile = React.useCallback(async () => {
     await window.browserShell.projectGit.openFile({
       projectPath,
@@ -58,7 +52,7 @@ export const DiffFileSection = React.memo(function DiffFileSection({
     () => bodyMetadata ?? placeholderMetadata(entry),
     [bodyMetadata, entry],
   )
-  const shouldShowPlaceholderBody = !collapsed && !hasRenderedBody
+  const shouldShowPlaceholderBody = !hasRenderedBody
   const shouldRenderPlainDiffBody = hasRenderedBody
 
   const fileDiff = (
@@ -66,17 +60,15 @@ export const DiffFileSection = React.memo(function DiffFileSection({
       key={`${shouldRenderPlainDiffBody ? 'plain' : 'virtual'}:${renderedBodyIdentity ?? 'placeholder'}`}
       className="block w-full min-w-0"
       fileDiff={renderedMetadata}
-      options={getDiffOptions(collapsed)}
+      options={DIFF_OPTIONS}
       style={DIFF_FILE_STYLE}
       renderCustomHeader={() => (
         <ProjectGitDiffFileHeader
           additions={entry.additions}
-          collapsed={collapsed}
           deletions={entry.deletions}
           filePath={entry.path}
           hasLineStats={entry.hasLineStats}
           onOpenFile={openFile}
-          onToggleCollapsed={toggleCollapsed}
           status={entry.status}
         />
       )}
@@ -88,6 +80,7 @@ export const DiffFileSection = React.memo(function DiffFileSection({
       className="relative w-full min-w-0"
       ref={rowRef}
       data-project-git-diff-file-key={fileKey}
+      data-project-git-diff-file-path={normalizeDiffFilePath(filePath)}
       data-project-git-diff-load-kind={entry.load.kind}
       data-project-git-diff-load-pending={isLoadPending ? 'true' : undefined}
       data-project-git-diff-placeholder={shouldShowPlaceholderBody ? 'true' : undefined}
@@ -106,6 +99,10 @@ export const DiffFileSection = React.memo(function DiffFileSection({
     </div>
   )
 })
+
+function normalizeDiffFilePath(path: string): string {
+  return path.trim().replace(/\\/g, '/').replace(/^\/+/, '')
+}
 
 function getRenderedBodyIdentity(entry: FileEntry, metadata: FileDiffMetadata): string {
   return `${entry.exactBodyKey}:${metadata.cacheKey ?? entry.revisionBodyKey}`
@@ -199,10 +196,6 @@ function isRowNearScrollViewport(rowRect: DOMRect, scrollParent: HTMLElement): b
   return rowRect.bottom >= viewportRect.top - bufferPx
     && rowRect.top <= viewportRect.bottom + bufferPx
 }
-function getDiffOptions(collapsed: boolean) {
-  return collapsed ? { ...DIFF_OPTIONS, collapsed: true } : DIFF_OPTIONS
-}
-
 function placeholderMetadata(entry: FileEntry): FileDiffMetadata {
   return {
     name: entry.path,

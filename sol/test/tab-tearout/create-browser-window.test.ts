@@ -1,7 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import type { BrowserWindow } from 'electron'
 
-import { buildBrowserWindowOptions } from '../../src/main/windows/browser-window-options.ts'
+import {
+  buildBrowserWindowOptions,
+  keepTrafficLightsVisibleInFullscreen,
+  setTrafficLightVisibility,
+} from '../../src/main/windows/browser-window-options.ts'
 
 test('buildWindowOptions supports hidden prewarmed tear-out windows', () => {
   const options = buildBrowserWindowOptions({
@@ -27,4 +32,33 @@ test('buildWindowOptions still defaults to visible windows', () => {
   assert.equal(options.width, 1280)
   assert.equal(options.height, 840)
   assert.equal(options.webPreferences?.preload, '/tmp/preload.js')
+})
+
+test('traffic lights stay visible while fullscreen and restore requested state afterward', () => {
+  const listeners = new Map<string, Array<() => void>>()
+  const visibilityCalls: boolean[] = []
+  let fullscreen = false
+
+  const window = {
+    isDestroyed: () => false,
+    isFullScreen: () => fullscreen,
+    setWindowButtonVisibility: (visible: boolean) => {
+      visibilityCalls.push(visible)
+    },
+    on: (eventName: string, listener: () => void) => {
+      const eventListeners = listeners.get(eventName) ?? []
+      eventListeners.push(listener)
+      listeners.set(eventName, eventListeners)
+      return window
+    },
+  } as unknown as BrowserWindow
+
+  keepTrafficLightsVisibleInFullscreen(window)
+  setTrafficLightVisibility(window, false)
+  fullscreen = true
+  for (const listener of listeners.get('enter-full-screen') ?? []) listener()
+  fullscreen = false
+  for (const listener of listeners.get('leave-full-screen') ?? []) listener()
+
+  assert.deepEqual(visibilityCalls, [false, true, false])
 })

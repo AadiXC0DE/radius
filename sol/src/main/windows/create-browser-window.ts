@@ -5,7 +5,10 @@ import {
 } from 'electron'
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
-import { buildBrowserWindowOptions } from '@main/windows/browser-window-options'
+import {
+  buildBrowserWindowOptions,
+  keepTrafficLightsVisibleInFullscreen,
+} from '@main/windows/browser-window-options'
 import { resolveInitialBrowserWindowState } from '@main/windows/window-session-state'
 import { getNativeSettingsPreferences } from '@main/features/settings/settings-preferences-store'
 import {
@@ -239,6 +242,7 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
   ))
   const windowId = window.id
   const { webContents } = window
+  keepTrafficLightsVisibleInFullscreen(window)
   syncNativeBrowserTabRestore(window, initialTabSession)
   if (tabSessionWindowId) {
     assignTabSessionWindowId(window.id, tabSessionWindowId)

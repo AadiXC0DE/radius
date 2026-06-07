@@ -1701,14 +1701,21 @@ export function useContentViewRuntime(options: {
       const blockTabIds = liveTabIds.filter((tabId) => uniqueTabIds.includes(tabId))
       if (blockTabIds.length === 0) return
 
-      const nextOrder = moveTabIdBlockInOrder(liveTabIds, blockTabIds, newIndex)
+      const targetGroupRecord = targetGroup
+        ? tabGroups.find((group) => group.id === targetGroup.groupId) ?? null
+        : null
+      const nextOrder = targetGroupRecord
+        ? orderTabIdsForGroupTabIndex(
+            liveTabIds,
+            blockTabIds,
+            targetGroupRecord.tabIds,
+            targetGroup?.tabIndex,
+          )
+        : moveTabIdBlockInOrder(liveTabIds, blockTabIds, newIndex)
 
       reorderManagerToTabIds(nextOrder)
 
       try {
-        const targetGroupRecord = targetGroup
-          ? tabGroups.find((group) => group.id === targetGroup.groupId) ?? null
-          : null
         const nativeGroupId = resolveNativeTabGroupId(targetGroupRecord ?? targetGroup?.groupId ?? null)
         if (targetGroup && nativeGroupId !== null) {
           window.webContents?.groupTabs?.(uniqueTabIds, { groupId: nativeGroupId })

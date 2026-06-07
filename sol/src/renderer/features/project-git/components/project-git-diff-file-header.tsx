@@ -1,29 +1,23 @@
 import * as React from 'react'
-import { ChevronDown, ExternalLink as LucideExternalLink } from 'lucide-react'
+import { ExternalLink as LucideExternalLink } from 'lucide-react'
 
 const DIFF_HEADER_PATH_MAX_CHARS = 52
 
 export function ProjectGitDiffFileHeader({
   additions,
-  collapsed,
   deletions,
   filePath,
   hasLineStats,
   onOpenFile,
-  onToggleCollapsed,
   status,
 }: {
   additions: number
-  collapsed: boolean
   deletions: number
   filePath: string
   hasLineStats: boolean
   onOpenFile: () => void | Promise<void>
-  onToggleCollapsed: () => void
   status: 'added' | 'modified' | 'deleted'
 }) {
-  const label = collapsed ? `Expand ${filePath}` : `Collapse ${filePath}`
-
   return (
     <div
       data-project-git-diff-custom-header=""
@@ -58,11 +52,6 @@ export function ProjectGitDiffFileHeader({
             filePath={filePath}
             onOpenFile={onOpenFile}
           />
-          <CollapseChevron
-            collapsed={collapsed}
-            label={label}
-            onToggleCollapsed={onToggleCollapsed}
-          />
         </div>
       </div>
     </div>
@@ -90,34 +79,6 @@ function OpenInEditorButton({
       onKeyDown={(event) => event.stopPropagation()}
     >
       <LucideExternalLink className="size-3 shrink-0" />
-    </button>
-  )
-}
-
-function CollapseChevron({ collapsed, label, onToggleCollapsed }: {
-  collapsed: boolean
-  label: string
-  onToggleCollapsed: () => void
-}) {
-  return (
-    <button
-      type="button"
-      data-inspector-diff-header-action=""
-      className="grid size-7 shrink-0 place-items-center rounded-lg text-neutral-500 transition-colors hover:bg-neutral-200 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
-      aria-label={label}
-      title={label}
-      onClick={(event) => {
-        event.stopPropagation()
-        onToggleCollapsed()
-      }}
-      onKeyDown={(event) => event.stopPropagation()}
-    >
-      <ChevronDown
-        className={[
-          'size-3.5 shrink-0 text-neutral-500 transition-transform duration-150 ease-out dark:text-neutral-400',
-          collapsed ? 'rotate-0' : 'rotate-180',
-        ].join(' ')}
-      />
     </button>
   )
 }

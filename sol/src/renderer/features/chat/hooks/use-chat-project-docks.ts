@@ -9,7 +9,9 @@ export const MIN_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX = 340
 export const MAX_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX = 800
 
 interface ProjectGitDiffToggleDetail {
+  action?: 'toggle' | 'open'
   browserTabId?: number
+  initialFilePath?: string | null
   projectPath?: string | null
   projectLabel?: string | null
 }
@@ -22,6 +24,7 @@ interface ProjectTerminalToggleDetail {
 
 interface ProjectGitDiffDrawerState {
   open: boolean
+  initialFilePath: string | null
   projectPath: string | null
   projectLabel: string | null
 }
@@ -43,6 +46,7 @@ export function useChatProjectDocks({
   const [diffDrawerWidthPx, setDiffDrawerWidthPx] = React.useState(DEFAULT_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX)
   const [diffDrawer, setDiffDrawer] = React.useState<ProjectGitDiffDrawerState>({
     open: false,
+    initialFilePath: null,
     projectPath: null,
     projectLabel: null,
   })
@@ -51,14 +55,14 @@ export function useChatProjectDocks({
     if (conversationProjectPath) {
       setDiffDrawer((current) => {
         if (!current.open || current.projectPath === conversationProjectPath) return current
-        return { open: false, projectPath: null, projectLabel: null }
+        return { open: false, initialFilePath: null, projectPath: null, projectLabel: null }
       })
       return
     }
 
     setDiffDrawer((current) => {
       if (!current.open && !current.projectPath) return current
-      return { open: false, projectPath: null, projectLabel: null }
+      return { open: false, initialFilePath: null, projectPath: null, projectLabel: null }
     })
   }, [conversationProjectPath])
 
@@ -102,7 +106,7 @@ export function useChatProjectDocks({
   }, [])
 
   const closeDiffDrawer = React.useCallback(() => {
-    setDiffDrawer({ open: false, projectPath: null, projectLabel: null })
+    setDiffDrawer({ open: false, initialFilePath: null, projectPath: null, projectLabel: null })
   }, [])
 
   React.useEffect(() => {
@@ -117,11 +121,15 @@ export function useChatProjectDocks({
       if (!requestedProjectPath || !conversationProjectPath || requestedProjectPath !== conversationProjectPath) return
 
       const projectLabel = typeof detail.projectLabel === 'string' ? detail.projectLabel : null
+      const initialFilePath = typeof detail.initialFilePath === 'string' && detail.initialFilePath.trim()
+        ? detail.initialFilePath.trim()
+        : null
       setDiffDrawer((current) => {
-        const shouldClose = current.open && current.projectPath === requestedProjectPath
-        if (shouldClose) return { open: false, projectPath: null, projectLabel: null }
+        const shouldClose = detail.action !== 'open' && current.open && current.projectPath === requestedProjectPath
+        if (shouldClose) return { open: false, initialFilePath: null, projectPath: null, projectLabel: null }
         return {
           open: true,
+          initialFilePath,
           projectPath: requestedProjectPath,
           projectLabel,
         }

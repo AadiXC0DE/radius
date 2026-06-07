@@ -139,7 +139,6 @@ function SharedToolItemView({ item, nestedInSharedHeading, }) {
         const beforeContent = toolContentToString(success.beforeFullFileContent);
         const content = toolContentToString(success.afterFullFileContent) ||
             fileContentFromToolContent(success.content) ||
-            toolContentToString(args.content) ||
             streamingOutput ||
             undefined;
         const iconData = getSetiIconData(filePath);

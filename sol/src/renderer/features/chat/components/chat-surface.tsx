@@ -10,6 +10,7 @@ import type { BrowserShellChatEditorHandle } from '@renderer/features/chat/host/
 import {
   ChatInput,
   ChatScrollableTranscript,
+  type ChatFileChangeSummaryActionContext,
   type ChatInputPermissionOption,
   type ChatInputQueuedMessage,
   type ChatScrollableTranscriptUserMessageRenderArgs,
@@ -495,6 +496,24 @@ function ShellChatSurfaceControllerHost({
     isFullscreen,
     projectPath: chatContext.identity.projectPath,
   })
+  const canOpenReviewDiffDrawer = isFullscreen && Boolean(chatContext.identity.projectPath)
+  const handleReviewFileChanges = React.useCallback((context: ChatFileChangeSummaryActionContext) => {
+    if (!canOpenReviewDiffDrawer || !chatContext.identity.projectPath) return
+    window.dispatchEvent(new CustomEvent('browser-shell:project-git-diff-toggle', {
+      detail: {
+        action: 'open',
+        browserTabId: activeConversation.browserTabId,
+        initialFilePath: context.selectedFilePath,
+        projectPath: chatContext.identity.projectPath,
+        projectLabel: chatContext.identity.projectLabel,
+      },
+    }))
+  }, [
+    activeConversation.browserTabId,
+    canOpenReviewDiffDrawer,
+    chatContext.identity.projectLabel,
+    chatContext.identity.projectPath,
+  ])
   const { addTab } = useTabs()
   const handlePopOutTerminal = React.useCallback((terminalInstanceId: string) => {
     void addTab(buildTerminalPopoutPageUrl({
@@ -543,6 +562,7 @@ function ShellChatSurfaceControllerHost({
         sessionLifecycle={session.lifecycle}
         visualStyle={visualStyle}
         stickyUserMessage={false}
+        onReviewFileChanges={canOpenReviewDiffDrawer ? handleReviewFileChanges : undefined}
         suppressAgentRunCopyButton={Boolean(activePlanReply)}
         suppressEmptyState
         scrollToBottomOnMount
@@ -594,6 +614,7 @@ function ShellChatSurfaceControllerHost({
         rightDock: (
           <ProjectGitDiffDrawer
             open={diffDrawer.open}
+            initialFilePath={diffDrawer.initialFilePath}
             projectPath={diffDrawer.projectPath}
             projectLabel={diffDrawer.projectLabel}
             onClose={closeDiffDrawer}

@@ -134,7 +134,7 @@ describe('explore event model', () => {
       }),
     ])
 
-    expect(__sharedInterleavedExploreViewTest.generateWorkSummary(model)).toBe('Called 2 tools')
+    expect(__sharedInterleavedExploreViewTest.generateWorkSummary(model)).toBe('Used the browser')
   })
 
   it('shows started browser harness calls before args or output arrive', () => {
@@ -167,7 +167,7 @@ describe('explore event model', () => {
         isRunning: true,
       },
     ])
-    expect(__sharedInterleavedExploreViewTest.generateWorkSummary(model)).toBe('Calling 2 tools')
+    expect(__sharedInterleavedExploreViewTest.generateWorkSummary(model)).toBe('Using the browser')
   })
 
   it('keeps browser harness code and payload inspectable for expanded rows', () => {

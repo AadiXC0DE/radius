@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { CircleX, FileText, X } from 'lucide-react'
+import { CircleX, FileText, PencilLine, X } from 'lucide-react'
 import { GradientSpinner } from '../../components/GradientSpinner'
 
 export interface WriteToolPresentationProps {
@@ -42,6 +42,19 @@ export function WriteToolPresentation({
 }: WriteToolPresentationProps) {
   const displayName = fileName || 'file'
   const statusLabel = getWriteStatusLabel({ active, hasError, wasCancelled, isNewFile })
+  const compact = !active && !wasCancelled && !hasError
+
+  if (compact) {
+    return (
+      <div className="inline-flex w-fit max-w-full items-center gap-1 self-start text-left leading-5 text-neutral-400 dark:text-neutral-500">
+        <PencilLine className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8} />
+        <span className="flex min-w-0 max-w-[min(56rem,calc(100vw-10rem))] items-center gap-1.5 overflow-hidden truncate text-sm leading-5">
+          <span className="shrink-0 text-current">{statusLabel}</span>
+          <span className="truncate text-current">{displayName}</span>
+        </span>
+      </div>
+    )
+  }
 
   return (
     <div className="overflow-hidden rounded-lg border border-(--chat-surface-border) text-xs">

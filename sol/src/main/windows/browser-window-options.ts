@@ -33,6 +33,8 @@ type WithWindowButtonControls = BrowserWindow & {
   setWindowButtonVisibility?: (visible: boolean) => void
 }
 
+const requestedTrafficLightVisibility = new WeakMap<BrowserWindow, boolean>()
+
 type BrowserTabSessionWindowOptions = BrowserWindowConstructorOptions & {
   browserTabSessionWindow?: BrowserShellTabSessionSnapshot
   browserTabSessionOptions?: {
@@ -84,7 +86,7 @@ export function applyTrafficLightPositionForLayout(
   }
 }
 
-export function setTrafficLightVisibility(
+function applyTrafficLightVisibility(
   window: BrowserWindow,
   visible: boolean,
 ): void {
@@ -93,6 +95,30 @@ export function setTrafficLightVisibility(
   if (typeof candidate.setWindowButtonVisibility === 'function') {
     candidate.setWindowButtonVisibility(visible)
   }
+}
+
+export function setTrafficLightVisibility(
+  window: BrowserWindow,
+  visible: boolean,
+): void {
+  if (window.isDestroyed()) return
+  requestedTrafficLightVisibility.set(window, visible)
+  applyTrafficLightVisibility(window, window.isFullScreen() ? true : visible)
+}
+
+export function refreshTrafficLightVisibilityForFullscreenState(window: BrowserWindow): void {
+  if (window.isDestroyed()) return
+  const requestedVisibility = requestedTrafficLightVisibility.get(window) ?? true
+  applyTrafficLightVisibility(window, window.isFullScreen() ? true : requestedVisibility)
+}
+
+export function keepTrafficLightsVisibleInFullscreen(window: BrowserWindow): void {
+  window.on('enter-full-screen', () => {
+    refreshTrafficLightVisibilityForFullscreenState(window)
+  })
+  window.on('leave-full-screen', () => {
+    refreshTrafficLightVisibilityForFullscreenState(window)
+  })
 }
 
 export function buildBrowserWindowOptions(

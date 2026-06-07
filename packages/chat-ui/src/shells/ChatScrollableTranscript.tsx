@@ -11,7 +11,7 @@
 import * as React from 'react'
 
 import clsx from 'clsx'
-import { ChevronDown, ChevronRight, ExternalLink, Maximize2, Undo2 } from 'lucide-react'
+import { ArrowUpRight, FileDiff, ChevronRight, Undo2 } from 'lucide-react'
 
 import type {
   AgentEventItem,
@@ -42,6 +42,7 @@ import {
 import type { ChatTranscriptUserEntry } from '../contexts/ChatTranscriptUserEntry'
 import { computePlanningStatusOverride } from '../helpers/computePlanningStatusOverride'
 import { formatDurationShort } from '../helpers/streamingTextUtils'
+import { fileContentFromToolContent, toolContentToString } from '../helpers/toolViewUtils'
 import type { SessionLifecycleLike } from '../UserMessage/UserMessage.types'
 import { buildChatHistoryString } from './copyChatHistory'
 import { setUserMessageEditingState } from './chatEditingStateCache'
@@ -70,6 +71,8 @@ export interface ChatFileChangeSummaryActionContext {
   files: ChatFileChangeSummaryFile[]
   additions: number
   deletions: number
+  selectedFile?: ChatFileChangeSummaryFile
+  selectedFilePath?: string
 }
 
 export interface ChatScrollableTranscriptProps<TUser extends ChatTranscriptUserEntry = ChatTranscriptUserEntry> {
@@ -457,6 +460,33 @@ function expandInterleavedWorkInArrivalOrder(item: AgentEventItem): AgentEventIt
   return expanded.length > 0 ? expanded : [item]
 }
 
+function hasRenderableWorkSurface(item: AgentEventItem): boolean {
+  return (
+    hasRenderableAgentItemSurface(item) &&
+    !isTranscriptStatusItem(item) &&
+    !isContextCompactionItem(item) &&
+    item.kind !== 'assistant'
+  )
+}
+
+function hasLaterRenderableWorkItem(
+  items: AgentEventItem[],
+  originalIdx: number,
+  orderedIdx: number,
+  orderedAgentItems: AgentEventItem[],
+): boolean {
+  for (let idx = orderedIdx + 1; idx < orderedAgentItems.length; idx += 1) {
+    if (hasRenderableWorkSurface(orderedAgentItems[idx])) return true
+  }
+
+  for (let idx = originalIdx + 1; idx < items.length; idx += 1) {
+    const laterItems = expandInterleavedWorkInArrivalOrder(items[idx])
+    if (laterItems.some(hasRenderableWorkSurface)) return true
+  }
+
+  return false
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
@@ -508,9 +538,29 @@ function getFileChangePath(args: Record<string, unknown>, success: Record<string
   return typeof value === 'string' && value.trim() ? value : `file-${index + 1}`
 }
 
-function getFileChangeDiff(success: Record<string, unknown>, streamingOutput?: string): string | undefined {
-  if (typeof success.diffString === 'string') return success.diffString
-  if (typeof success.diff === 'string') return success.diff
+function contentLines(content: string): string[] {
+  return (content.endsWith('\n') ? content.slice(0, -1) : content).split('\n')
+}
+
+function getFileChangeDiff(
+  success: Record<string, unknown>,
+  args: Record<string, unknown>,
+  streamingOutput?: string,
+): string | undefined {
+  const explicitDiff =
+    toolContentToString(success.diffString) ||
+    toolContentToString(success.diff) ||
+    toolContentToString(success.patch)
+  if (explicitDiff) return explicitDiff
+
+  const beforeContent = toolContentToString(success.beforeFullFileContent)
+  const afterContent =
+    toolContentToString(success.afterFullFileContent) ||
+    fileContentFromToolContent(success.content) ||
+    (success.newFile === true ? toolContentToString(args.content) : '')
+
+  if (beforeContent && !afterContent) return contentLines(beforeContent).map((line) => `-${line}`).join('\n')
+  if (!beforeContent && afterContent) return contentLines(afterContent).map((line) => `+${line}`).join('\n')
   return streamingOutput
 }
 
@@ -519,8 +569,16 @@ function getFileChangeLines(
   diff: string | undefined,
 ): { additions: number; deletions: number } {
   return {
-    additions: typeof success.linesAdded === 'number' ? success.linesAdded : countPatchLines(diff, '+'),
-    deletions: typeof success.linesRemoved === 'number' ? success.linesRemoved : countPatchLines(diff, '-'),
+    additions: typeof success.linesAdded === 'number'
+      ? success.linesAdded
+      : typeof success.additions === 'number'
+        ? success.additions
+        : countPatchLines(diff, '+'),
+    deletions: typeof success.linesRemoved === 'number'
+      ? success.linesRemoved
+      : typeof success.deletions === 'number'
+        ? success.deletions
+        : countPatchLines(diff, '-'),
   }
 }
 
@@ -581,7 +639,7 @@ function collectFileChanges(items: AgentEventItem[]): ChatFileChangeSummaryFile[
     if (files.length > 0) {
       files.forEach((fileSuccess, fileIndex) => {
         const path = getFileChangePath(args, fileSuccess, fileIndex)
-        const diffContent = getFileChangeDiff(fileSuccess, streamingOutput)
+        const diffContent = getFileChangeDiff(fileSuccess, args, streamingOutput)
         const { additions, deletions } = getFileChangeLines(fileSuccess, diffContent)
         addFile({ path, additions, deletions, diffContent })
       })
@@ -589,7 +647,7 @@ function collectFileChanges(items: AgentEventItem[]): ChatFileChangeSummaryFile[
     }
 
     const path = getFileChangePath(args, success, toolIndex)
-    const diffContent = getFileChangeDiff(success, streamingOutput)
+    const diffContent = getFileChangeDiff(success, args, streamingOutput)
     const { additions, deletions } = getFileChangeLines(success, diffContent)
     addFile({ path, additions, deletions, diffContent })
   })
@@ -598,7 +656,7 @@ function collectFileChanges(items: AgentEventItem[]): ChatFileChangeSummaryFile[
 }
 
 function pluralFiles(count: number): string {
-  return `${count} ${count === 1 ? 'file' : 'files'} changed`
+  return `${count} ${count === 1 ? 'file' : 'files'}`
 }
 
 const FileDeltaText: React.FC<{ additions?: number; deletions?: number }> = ({ additions = 0, deletions = 0 }) => (
@@ -615,7 +673,6 @@ const FileChangesSummaryCard: React.FC<{
   onReviewFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
   actionsDisabled?: boolean
 }> = ({ run, files, onUndoFileChanges, onReviewFileChanges, actionsDisabled = false }) => {
-  const [openPaths, setOpenPaths] = React.useState<Set<string>>(() => new Set())
   const additions = React.useMemo(() => files.reduce((total, file) => total + file.additions, 0), [files])
   const deletions = React.useMemo(() => files.reduce((total, file) => total + file.deletions, 0), [files])
   const actionContext = React.useMemo<ChatFileChangeSummaryActionContext>(
@@ -623,40 +680,25 @@ const FileChangesSummaryCard: React.FC<{
     [additions, deletions, files, run],
   )
 
-  const togglePath = React.useCallback((path: string) => {
-    setOpenPaths((previous) => {
-      const next = new Set(previous)
-      if (next.has(path)) next.delete(path)
-      else next.add(path)
-      return next
-    })
-  }, [])
-
-  const openAllRows = React.useCallback(() => {
-    setOpenPaths(new Set(files.map((file) => file.path)))
-  }, [files])
-
   const handleUndo = React.useCallback(() => {
     void onUndoFileChanges?.(actionContext)
   }, [actionContext, onUndoFileChanges])
 
   const handleReview = React.useCallback(() => {
-    if (onReviewFileChanges) {
-      void onReviewFileChanges(actionContext)
-      return
-    }
-    openAllRows()
-  }, [actionContext, onReviewFileChanges, openAllRows])
+    void onReviewFileChanges?.(actionContext)
+  }, [actionContext, onReviewFileChanges])
 
-  const handleExpandAll = React.useCallback(() => {
-    const allOpen = files.every((file) => openPaths.has(file.path))
-    setOpenPaths(allOpen ? new Set() : new Set(files.map((file) => file.path)))
-  }, [files, openPaths])
+  const handleReviewFile = React.useCallback((file: ChatFileChangeSummaryFile) => {
+    void onReviewFileChanges?.({
+      ...actionContext,
+      selectedFile: file,
+      selectedFilePath: file.path,
+    })
+  }, [actionContext, onReviewFileChanges])
 
   if (files.length === 0) return null
 
-  const totalLabel = pluralFiles(files.length)
-  const allRowsOpen = files.every((file) => openPaths.has(file.path))
+  const totalLabel = `Edited ${pluralFiles(files.length)}`
 
   return (
     <div
@@ -665,83 +707,79 @@ const FileChangesSummaryCard: React.FC<{
     >
       <div
         data-streaming-style-part="files-changed-summary-header"
-        className="flex min-h-10 items-center justify-between gap-3 border-b border-neutral-200 px-3 dark:border-neutral-800"
+        className="group/files-changed-header flex min-h-14 cursor-default select-none items-center justify-between gap-3 border-b border-neutral-200 px-3 py-2 transition-colors hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-white/5"
       >
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span data-streaming-style-part="files-changed-summary-total" className="shrink-0">
-            {totalLabel}
-          </span>
-          <FileDeltaText additions={additions} deletions={deletions} />
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-neutral-50 text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
+            <FileDiff className="size-5" strokeWidth={1.8} />
+          </div>
+          <div className="min-w-0">
+            <div data-streaming-style-part="files-changed-summary-total" className="truncate text-sm font-medium leading-5 text-neutral-900 dark:text-neutral-50">
+              {totalLabel}
+            </div>
+            <div className="text-sm leading-5">
+              {onReviewFileChanges ? (
+                <>
+                  <span className="group-hover/files-changed-header:hidden">
+                    <FileDeltaText additions={additions} deletions={deletions} />
+                  </span>
+                  <span className="hidden items-center gap-1 text-neutral-500 group-hover/files-changed-header:inline-flex dark:text-neutral-400">
+                    <span>Review changes</span>
+                    <ArrowUpRight className="size-3.5" strokeWidth={1.8} />
+                  </span>
+                </>
+              ) : (
+                <FileDeltaText additions={additions} deletions={deletions} />
+              )}
+            </div>
+          </div>
         </div>
-        <div className="flex shrink-0 items-center gap-4 text-neutral-400 dark:text-neutral-500">
+        <div className="flex shrink-0 items-center gap-4 text-neutral-900 dark:text-neutral-100">
           <button
             type="button"
             data-streaming-style-part="files-changed-undo"
-            className="inline-flex items-center gap-1 border-none bg-transparent p-0 text-sm leading-5 text-current transition-colors hover:text-neutral-700 disabled:cursor-not-allowed disabled:opacity-45 dark:hover:text-neutral-200"
+            className="inline-flex items-center gap-1 border-none bg-transparent p-0 text-sm leading-5 text-current transition-colors hover:text-neutral-600 disabled:cursor-not-allowed disabled:opacity-35 dark:hover:text-neutral-300"
             disabled={actionsDisabled || !onUndoFileChanges}
             onClick={handleUndo}
             aria-label="Undo file changes"
           >
             <span>Undo</span>
-            <Undo2 className="size-3.5" strokeWidth={1.7} />
+            <Undo2 className="size-3.5" strokeWidth={1.8} />
           </button>
           <button
             type="button"
             data-streaming-style-part="files-changed-review"
-            className="inline-flex items-center gap-1 border-none bg-transparent p-0 text-sm leading-5 text-current transition-colors hover:text-neutral-700 disabled:cursor-not-allowed disabled:opacity-45 dark:hover:text-neutral-200"
-            disabled={actionsDisabled}
+            className="inline-flex min-h-7 items-center rounded-lg border border-neutral-200 bg-white px-2.5 text-sm leading-5 text-current shadow-[0_1px_1px_rgba(0,0,0,0.03)] transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-35 dark:border-neutral-800 dark:bg-neutral-950 dark:hover:bg-neutral-900"
+            disabled={actionsDisabled || !onReviewFileChanges}
             onClick={handleReview}
             aria-label="Review file changes"
           >
             <span>Review</span>
-            <ExternalLink className="size-3.5" strokeWidth={1.7} />
-          </button>
-          <button
-            type="button"
-            data-streaming-style-part="files-changed-expand-all"
-            className="inline-flex size-5 items-center justify-center border-none bg-transparent p-0 text-current transition-colors hover:text-neutral-700 dark:hover:text-neutral-200"
-            onClick={handleExpandAll}
-            aria-label={allRowsOpen ? 'Collapse file changes' : 'Expand file changes'}
-          >
-            <Maximize2 className="size-3.5" strokeWidth={1.7} />
           </button>
         </div>
       </div>
 
       <div>
-        {files.map((file) => {
-          const isOpen = openPaths.has(file.path)
-          const hasDiff = Boolean(file.diffContent?.trim())
-          return (
-            <div key={file.path} data-streaming-style-part="files-changed-row-group">
-              <button
-                type="button"
-                data-streaming-style-part="files-changed-row"
-                className="flex min-h-9 w-full min-w-0 items-center justify-between gap-3 border-b border-neutral-200 bg-transparent px-3 text-left text-sm leading-5 text-neutral-900 transition-colors last:border-b-0 hover:bg-neutral-50 focus-visible:outline-none dark:border-neutral-800 dark:text-neutral-100 dark:hover:bg-white/5"
-                onClick={() => togglePath(file.path)}
-                aria-expanded={isOpen}
-              >
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <span data-streaming-style-part="files-changed-file" className="min-w-0 truncate">
-                    {file.path}
-                  </span>
-                  <FileDeltaText additions={file.additions} deletions={file.deletions} />
-                </span>
-                <ChevronDown className={`size-3.5 shrink-0 text-neutral-500 transition-transform ${isOpen ? 'rotate-180' : ''}`} strokeWidth={1.8} />
-              </button>
-              {isOpen ? (
-                <div
-                  data-streaming-style-part="files-changed-diff"
-                  className="border-b border-neutral-200 bg-neutral-50 px-3 py-2 text-xs leading-5 text-neutral-600 last:border-b-0 dark:border-neutral-800 dark:bg-neutral-900/50 dark:text-neutral-300"
-                >
-                  <pre className="m-0 max-h-56 overflow-auto whitespace-pre-wrap break-words font-mono">
-                    {hasDiff ? file.diffContent : 'No diff available'}
-                  </pre>
-                </div>
-              ) : null}
-            </div>
-          )
-        })}
+        {files.map((file) => (
+          <div
+            key={file.path}
+            className="border-b border-neutral-200 last:border-b-0 dark:border-neutral-800"
+          >
+            <button
+              type="button"
+              data-streaming-style-part="files-changed-row"
+              className="flex min-h-9 w-full min-w-0 items-center justify-between gap-3 border-none bg-transparent px-3 text-left text-sm leading-5 text-neutral-900 transition-colors hover:bg-neutral-50 disabled:cursor-default disabled:hover:bg-transparent dark:text-neutral-100 dark:hover:bg-white/5"
+              disabled={actionsDisabled || !onReviewFileChanges}
+              onClick={() => handleReviewFile(file)}
+              aria-label={`Review changes in ${file.path}`}
+            >
+              <span data-streaming-style-part="files-changed-file" className="min-w-0 truncate">
+                {file.path}
+              </span>
+              <FileDeltaText additions={file.additions} deletions={file.deletions} />
+            </button>
+          </div>
+        ))}
       </div>
     </div>
   )
@@ -757,7 +795,7 @@ const WorkedActivityDisclosure: React.FC<{
   children: React.ReactNode
 }> = ({ workItems, isActive, defaultOpen, hasError, hasFollowingContent, bodyClassName, children }) => {
   const [open, setOpen] = React.useState(defaultOpen)
-  const [activeNowMs, setActiveNowMs] = React.useState(() => Date.now())
+  const [activeNowMs, setActiveNowMs] = React.useState<number | undefined>(() => (isActive ? Date.now() : undefined))
 
   React.useEffect(() => {
     if (defaultOpen || hasError) {
@@ -778,7 +816,7 @@ const WorkedActivityDisclosure: React.FC<{
     () => getWorkTiming(workItems, isActive),
     [isActive, workItems],
   )
-  const resolvedCompletedAtMs = completedAtMs ?? (isActive ? activeNowMs : undefined)
+  const resolvedCompletedAtMs = completedAtMs ?? activeNowMs
   const durationMs =
     startedAtMs !== undefined && resolvedCompletedAtMs !== undefined
       ? Math.max(0, resolvedCompletedAtMs - startedAtMs)
@@ -953,7 +991,8 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
       const isFinalAssistantText =
         orderedAgentItem.kind === 'assistant' &&
         orderedAgentItem.text.trim().length > 0 &&
-        (orderedAgentItem.isFinal || originalIdx === lastAssistantTextIndex)
+        (orderedAgentItem.isFinal || originalIdx === lastAssistantTextIndex) &&
+        !hasLaterRenderableWorkItem(item.entry.items, originalIdx, orderedIdx, orderedAgentItems)
       const isBlockEvent =
         orderedAgentItem.kind === 'tool' ||
         orderedAgentItem.kind === 'explore' ||

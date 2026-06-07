@@ -35,8 +35,7 @@ export const WriteTool: React.FC<{ item: ToolItem; payload: any }> = ({ item, pa
   const beforeContent = toolContentToString(success?.beforeFullFileContent)
   const afterContent =
     toolContentToString(success?.afterFullFileContent) ||
-    fileContentFromToolContent(success?.content) ||
-    toolContentToString(args?.content)
+    fileContentFromToolContent(success?.content)
 
   const fileName = React.useMemo(() => getFileName(path), [path])
   const iconData = React.useMemo(() => getSetiIconData(path), [path])

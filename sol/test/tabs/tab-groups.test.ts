@@ -55,6 +55,10 @@ test('group tab-index order maps to the flat tab strip order', () => {
     orderTabIdsForGroupTabIndex([1, 2, 3, 4, 5, 6, 7], [1], [2, 3, 4, 5, 6]),
     [2, 3, 4, 5, 6, 1, 7],
   )
+  assert.deepEqual(
+    orderTabIdsForGroupTabIndex([1, 2, 3, 4, 5, 6, 7], [2, 3], [2, 3, 4, 5, 6], 2),
+    [1, 4, 5, 2, 3, 6, 7],
+  )
 })
 
 test('agent tab groups preserve managed pinned agent metadata', () => {

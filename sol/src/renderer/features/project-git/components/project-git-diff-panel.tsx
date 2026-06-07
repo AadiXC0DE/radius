@@ -54,6 +54,7 @@ const DIFF_SCROLLER_CLASS_NAME = [
 ].join(' ')
 
 export function ProjectGitDiffPanel({
+  initialFilePath,
   projectPath,
   onClose,
   onInitialContentReady,
@@ -65,7 +66,6 @@ export function ProjectGitDiffPanel({
 
   const {
     branchOptionsState,
-    collapsedFiles,
     hasLoadedSelectedTarget,
     loadBranchOptions,
     refreshDiffPanel,
@@ -75,7 +75,6 @@ export function ProjectGitDiffPanel({
     selectedBaseBranch,
     selectedDiffMode,
     state,
-    toggleFileCollapsed,
   } = useProjectGitDiffData({ projectPath, onInitialContentReady })
   const preferredEditor = useProjectGitPreferredEditor()
   const virtualizerHostRef = React.useRef<HTMLDivElement | null>(null)
@@ -86,6 +85,16 @@ export function ProjectGitDiffPanel({
   const selectedTargetError = hasLoadedSelectedTarget ? state.error : null
   const { totals, hasTotals, partialTotals } = useDiffHeaderTotals(selectedTargetFiles)
   const [renderedFileLimit, setRenderedFileLimit] = React.useState(INITIAL_RENDERED_FILE_LIMIT)
+  const normalizedInitialFilePath = React.useMemo(
+    () => normalizeDiffTargetFilePath(initialFilePath),
+    [initialFilePath],
+  )
+  const initialFileIndex = React.useMemo(
+    () => normalizedInitialFilePath
+      ? selectedTargetFiles.findIndex((file) => normalizeDiffTargetFilePath(file.path) === normalizedInitialFilePath)
+      : -1,
+    [normalizedInitialFilePath, selectedTargetFiles],
+  )
   const fileListIdentity = `${state.loadedTarget?.projectPath ?? projectPath}|${state.loadedTarget?.mode ?? ''}|${state.loadedTarget?.baseBranch ?? ''}|${state.baseCommitOid ?? ''}|${state.changeVersion ?? ''}|${selectedTargetFiles.length}|${selectedTargetFiles[0]?.key ?? ''}|${selectedTargetFiles.at(-1)?.key ?? ''}`
   const scrollTargetIdentity = `${state.loadedTarget?.projectPath ?? projectPath}|${state.loadedTarget?.mode ?? ''}|${state.loadedTarget?.baseBranch ?? ''}|${state.baseCommitOid ?? ''}`
   const previousScrollTargetIdentityRef = React.useRef<string | null>(null)
@@ -94,6 +103,11 @@ export function ProjectGitDiffPanel({
   React.useEffect(() => {
     setRenderedFileLimit(INITIAL_RENDERED_FILE_LIMIT)
   }, [fileListIdentity])
+
+  React.useEffect(() => {
+    if (initialFileIndex < 0) return
+    setRenderedFileLimit((current) => Math.max(current, initialFileIndex + 1))
+  }, [initialFileIndex])
 
   React.useEffect(() => {
     if (hasLoadedSelectedTarget && selectedTargetFiles.length > 0) return
@@ -129,6 +143,7 @@ export function ProjectGitDiffPanel({
   )
   React.useLayoutEffect(() => {
     if (!hasLoadedSelectedTarget || selectedTargetFiles.length === 0) return undefined
+    if (normalizedInitialFilePath) return undefined
     if (previousScrollTargetIdentityRef.current === scrollTargetIdentity) return undefined
     previousScrollTargetIdentityRef.current = scrollTargetIdentity
     setSuppressInitialScrollPreservation(true)
@@ -147,7 +162,25 @@ export function ProjectGitDiffPanel({
       window.cancelAnimationFrame(frameOne)
       window.cancelAnimationFrame(frameTwo)
     }
-  }, [hasLoadedSelectedTarget, scrollTargetIdentity, selectedTargetFiles.length])
+  }, [hasLoadedSelectedTarget, normalizedInitialFilePath, scrollTargetIdentity, selectedTargetFiles.length])
+
+  React.useLayoutEffect(() => {
+    if (!normalizedInitialFilePath || initialFileIndex < 0) return undefined
+    if (renderedFileLimit <= initialFileIndex) return undefined
+
+    let frameOne = 0
+    let frameTwo = 0
+    frameOne = window.requestAnimationFrame(() => {
+      frameTwo = window.requestAnimationFrame(() => {
+        scrollDiffPanelToFile(virtualizerHostRef.current, normalizedInitialFilePath)
+      })
+    })
+
+    return () => {
+      window.cancelAnimationFrame(frameOne)
+      window.cancelAnimationFrame(frameTwo)
+    }
+  }, [initialFileIndex, normalizedInitialFilePath, renderedFileLimit])
 
   React.useEffect(() => {
     if (!suppressInitialScrollPreservation) return undefined
@@ -275,12 +308,11 @@ export function ProjectGitDiffPanel({
                   <DiffFileSection
                     key={entry.key}
                     fileKey={entry.key}
+                    filePath={entry.path}
                     entry={entry}
                     projectPath={projectPath}
                     preferredEditor={preferredEditor}
-                    collapsed={collapsedFiles.has(entry.key)}
                     preserveScrollOnBodyReady={!suppressInitialScrollPreservation}
-                    onToggleCollapsed={toggleFileCollapsed}
                     onRequestLoad={requestFileLoad}
                   />
                 ))}
@@ -312,9 +344,26 @@ function scrollDiffPanelToTop(host: HTMLDivElement | null) {
   scroller.scrollTop = 0
 }
 
+function scrollDiffPanelToFile(host: HTMLDivElement | null, filePath: string) {
+  const scroller = getDiffPanelScroller(host)
+  if (!scroller) return
+  const target = scroller.querySelector<HTMLElement>(`[data-project-git-diff-file-path="${cssEscape(filePath)}"]`)
+  target?.scrollIntoView({ block: 'start' })
+}
+
 function getDiffPanelScroller(host: HTMLDivElement | null): HTMLElement | null {
   const scroller = host?.firstElementChild
   return scroller instanceof HTMLElement ? scroller : null
+}
+
+function normalizeDiffTargetFilePath(path?: string | null): string | null {
+  const normalized = path?.trim().replace(/\\/g, '/').replace(/^\/+/, '')
+  return normalized ? normalized : null
+}
+
+function cssEscape(value: string): string {
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') return CSS.escape(value)
+  return value.replace(/["\\]/g, '\\$&')
 }
 
 function EmptyDiffState({ mode }: { mode: ProjectGitDiffMode }) {

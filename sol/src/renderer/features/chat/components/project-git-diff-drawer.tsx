@@ -10,6 +10,7 @@ const PROJECT_GIT_DIFF_DRAWER_TRANSITION: Transition = {
 
 interface ProjectGitDiffDrawerProps {
   open: boolean
+  initialFilePath?: string | null
   projectPath: string | null
   projectLabel?: string | null
   onClose: () => void
@@ -17,6 +18,7 @@ interface ProjectGitDiffDrawerProps {
 
 export function ProjectGitDiffDrawer({
   open,
+  initialFilePath,
   projectPath,
   projectLabel,
   onClose,
@@ -38,6 +40,7 @@ export function ProjectGitDiffDrawer({
           transition={PROJECT_GIT_DIFF_DRAWER_TRANSITION}
         >
           <ProjectGitDiffPanel
+            initialFilePath={initialFilePath}
             projectPath={projectPath}
             projectLabel={projectLabel}
             onClose={onClose}
