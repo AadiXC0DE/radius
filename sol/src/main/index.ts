@@ -92,6 +92,8 @@ import { registerChatTitleHandlers } from '@main/lib/chat/chat-title'
 import { registerProjectGitHandlers } from '@main/lib/project-git/project-git-ipc'
 import { registerTerminalHandlers } from '@main/lib/terminal/terminal-ipc'
 import { browserShellTerminalService } from '@main/lib/terminal/terminal-service'
+import { registerWorktreeHandlers } from '@main/features/worktrees/worktree-ipc'
+import { registerRecentWorkspaceHandlers } from '@main/features/workspaces/recent-workspaces-ipc'
 import {
   applyReplayEnvAtStartup,
   getReplayController,
@@ -1687,6 +1689,8 @@ app.whenReady().then(async () => {
   registerSkillsHandlers()
   registerAgentAuthIpcHandlers()
   registerProjectGitHandlers()
+  registerWorktreeHandlers()
+  registerRecentWorkspaceHandlers()
   registerTerminalHandlers()
   registerBrowserHarnessFeature()
   installContentFetchIpcBridge()

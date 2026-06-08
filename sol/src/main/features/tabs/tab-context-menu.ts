@@ -192,6 +192,12 @@ export function registerTabContextMenuHandlers(): void {
             label: 'New Tab in Group',
             click: () => resolveAction('new-tab-in-group'),
           })
+          if (request.canCreateWorktree) {
+            groupEditItems.push({
+              label: 'Create Worktree',
+              click: () => resolveAction('create-worktree'),
+            })
+          }
           if (request.canRenameGroup) {
             groupEditItems.push({
               label: 'Rename Group',
@@ -261,6 +267,13 @@ export function registerTabContextMenuHandlers(): void {
             items.push({
               label: 'Close Group',
               click: () => resolveAction('close-group'),
+            })
+          }
+          if (request.canDeleteWorktree) {
+            pushSeparatorIfNeeded(items)
+            items.push({
+              label: 'Delete Worktree…',
+              click: () => resolveAction('delete-worktree'),
             })
           }
           if (request.tabId === undefined) {

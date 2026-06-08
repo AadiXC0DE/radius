@@ -40,6 +40,7 @@ export interface SolChatSessionSnapshot {
   sessionId: string
   activeTurnId: string | null
   activeRequestId: string | null
+  activeTurnHydrated: boolean
   isStreaming: boolean
   state: SolAgentEventReducerState
   agentRuns: AgentRunEntry[]
@@ -61,6 +62,7 @@ interface SessionStore {
   version: number
   activeTurnId: string | null
   activeRequestId: string | null
+  activeTurnHydrated: boolean
   isStreaming: boolean
   metrics: BrowserShellSolTurnMetrics
   end: BrowserShellChatEndPayload | null
@@ -97,6 +99,7 @@ export interface HydrateBrowserShellSolTurnInput {
   turns: Array<{
     turnId: string
     requestId: string
+    status: 'running' | 'completed' | 'failed' | 'cancelled'
     events: CanonicalSolAgentEvent[]
     end?: BrowserShellChatEndPayload
   }>
@@ -127,6 +130,7 @@ function createSnapshot(
     | 'version'
     | 'activeTurnId'
     | 'activeRequestId'
+    | 'activeTurnHydrated'
     | 'isStreaming'
     | 'metrics'
     | 'end'
@@ -153,6 +157,7 @@ function createSnapshot(
     sessionId: session.sessionId,
     activeTurnId: session.activeTurnId,
     activeRequestId: session.activeRequestId,
+    activeTurnHydrated: session.activeTurnHydrated,
     isStreaming: session.isStreaming,
     state,
     agentRuns,
@@ -168,6 +173,7 @@ function createEmptySnapshot(scopeId: string, sessionId: string): BrowserShellSo
     sessionId,
     activeTurnId: null,
     activeRequestId: null,
+    activeTurnHydrated: false,
     isStreaming: false,
     state: createSolAgentEventReducerState(),
     agentRuns: [],
@@ -206,6 +212,7 @@ class BrowserShellSolTurnStore {
     session.turnIndexByTurnId.set(input.turnId, input.activeTurnIndex)
     session.activeTurnId = input.turnId
     session.activeRequestId = input.requestId
+    session.activeTurnHydrated = false
     session.isStreaming = true
     session.end = null
     session.metrics = {
@@ -247,6 +254,7 @@ class BrowserShellSolTurnStore {
     const session = this.getOrCreateSession(input.scopeId, input.sessionId)
     if (session.activeTurnId === input.turnId) {
       session.isStreaming = false
+      session.activeTurnHydrated = false
       session.end = input.end
       this.publish(session, { immediate: true })
     }
@@ -259,6 +267,7 @@ class BrowserShellSolTurnStore {
     session.turnIndexByTurnId.clear()
     session.activeTurnId = null
     session.activeRequestId = null
+    session.activeTurnHydrated = false
     session.isStreaming = false
     session.end = null
     session.metrics = createMetrics()
@@ -273,18 +282,31 @@ class BrowserShellSolTurnStore {
     session.turnIndexByTurnId.clear()
     session.activeTurnId = null
     session.activeRequestId = null
+    session.activeTurnHydrated = false
     session.isStreaming = false
     session.end = null
     session.metrics = createMetrics()
 
     const events: CanonicalSolAgentEvent[] = []
-    input.turns.forEach((turn, index) => {
+    let runningTurn: { turnId: string; requestId: string } | null = null
+    for (const [index, turn] of input.turns.entries()) {
       session.turnIndexByTurnId.set(turn.turnId, index)
       events.push(...turn.events)
-      if (turn.end) session.end = turn.end
-    })
+      if (turn.status === 'running' && !turn.end) {
+        runningTurn = { turnId: turn.turnId, requestId: turn.requestId }
+      } else if (turn.end) {
+        session.end = turn.end
+      }
+    }
+    if (runningTurn) {
+      session.activeTurnId = runningTurn.turnId
+      session.activeRequestId = runningTurn.requestId
+      session.activeTurnHydrated = true
+      session.isStreaming = true
+      session.end = null
+    }
     if (events.length > 0) {
-      session.reducer.apply(events, { isStreaming: false })
+      session.reducer.apply(events, { isStreaming: Boolean(runningTurn) })
       session.metrics.eventsReceived = events.length
       session.metrics.lastEventReceivedAt = nowMs()
     }
@@ -311,6 +333,7 @@ class BrowserShellSolTurnStore {
       version: 0,
       activeTurnId: null,
       activeRequestId: null,
+      activeTurnHydrated: false,
       isStreaming: false,
       metrics: createMetrics(),
       end: null,

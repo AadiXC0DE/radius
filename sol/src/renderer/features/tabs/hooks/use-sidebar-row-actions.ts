@@ -39,6 +39,8 @@ type UseSidebarRowActionsOptions = {
   closeTabsToRight: (tabId: number) => void | Promise<unknown>
   closeTabsToRightOfGroup: (groupTabIds: readonly number[]) => void | Promise<unknown>
   createGroupWithTab: (tabId: number) => void
+  createWorktreeFromProjectGroup: (group: TabGroup) => void
+  deleteWorktreeFromProjectGroup: (group: TabGroup) => void
   deleteTabGroup: (groupId: string) => void
   dragSessionRef: SidebarDragSessionRef
   duplicateTab: (tabId: number) => void | Promise<unknown>
@@ -70,6 +72,8 @@ export function useSidebarRowActions({
   closeTabsToRight,
   closeTabsToRightOfGroup,
   createGroupWithTab,
+  createWorktreeFromProjectGroup,
+  deleteWorktreeFromProjectGroup,
   deleteTabGroup,
   dragSessionRef,
   duplicateTab,
@@ -208,6 +212,10 @@ export function useSidebarRowActions({
         createGroupWithTab(tabId)
       } else if (result.action === 'new-tab-in-group' && group) {
         void addTabToGroupRight(group.id)
+      } else if (result.action === 'create-worktree' && group) {
+        createWorktreeFromProjectGroup(group)
+      } else if (result.action === 'delete-worktree' && group) {
+        deleteWorktreeFromProjectGroup(group)
       } else if (result.action === 'rename-group' && group && !group.managed) {
         setEditingTabGroupId(group.id)
       } else if (result.action === 'toggle-group-collapsed' && group) {
@@ -230,6 +238,8 @@ export function useSidebarRowActions({
       closeOtherTabs,
       closeTabsToRight,
       createGroupWithTab,
+      createWorktreeFromProjectGroup,
+      deleteWorktreeFromProjectGroup,
       deleteTabGroup,
       duplicateTab,
       finderTargetState,
@@ -264,6 +274,10 @@ export function useSidebarRowActions({
       )
       if (result.action === 'new-tab-in-group') {
         void addTabToGroupRight(group.id)
+      } else if (result.action === 'create-worktree') {
+        createWorktreeFromProjectGroup(group)
+      } else if (result.action === 'delete-worktree') {
+        deleteWorktreeFromProjectGroup(group)
       } else if (result.action === 'rename-group' && !group.managed) {
         setEditingTabGroupId(group.id)
       } else if (result.action === 'toggle-group-collapsed') {
@@ -293,6 +307,8 @@ export function useSidebarRowActions({
       closeTabsOutsideGroup,
       closeTabsToRightOfGroup,
       deleteTabGroup,
+      createWorktreeFromProjectGroup,
+      deleteWorktreeFromProjectGroup,
       finderTargetState,
       setEditingTabGroupId,
       setTabGroupPinned,

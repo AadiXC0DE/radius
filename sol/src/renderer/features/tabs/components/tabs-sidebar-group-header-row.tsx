@@ -1,6 +1,7 @@
-import { ChevronDown, Folder, X } from 'lucide-react'
+import { ChevronDown, X } from 'lucide-react'
 
 import { SidebarGroupFaviconPreview } from '@renderer/features/tabs/components/tabs-sidebar-primitives'
+import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import {
   SIDEBAR_LAYOUT_METRICS,
   sidebarRenderRowKey,
@@ -128,7 +129,11 @@ export function TabsSidebarGroupHeaderRow({
         >
           {item.group.collapsed ? (
             isProjectGroup ? (
-              <Folder size={16} strokeWidth={1.9} />
+              <WorkspaceIcon
+                size={16}
+                strokeWidth={1.9}
+                workspace={{ workspaceKind: item.group.workspaceKind }}
+              />
             ) : (
               <SidebarGroupFaviconPreview
                 overflowCount={groupOverflowCount}

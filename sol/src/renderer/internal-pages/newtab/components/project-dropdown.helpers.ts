@@ -29,6 +29,16 @@ export function nextHighlightedIndex(
   return currentIndex < 0 ? itemCount - 1 : (currentIndex - 1 + itemCount) % itemCount
 }
 
+export function isProjectDropdownInternalTarget(
+  target: EventTarget | null,
+  trigger: HTMLElement | null,
+  dropdown: HTMLElement | null,
+): boolean {
+  if (!target || typeof (target as Node).nodeType !== 'number') return false
+  const node = target as Node
+  return Boolean(trigger?.contains(node) || dropdown?.contains(node))
+}
+
 export function dropdownPositionFromTrigger(
   trigger: HTMLElement,
   options: {

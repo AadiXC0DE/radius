@@ -350,6 +350,26 @@ import {
   type ProjectGitWatchChangesResponse,
 } from '@shared/project-git/contracts'
 import {
+  WORKTREE_CREATE_CHANNEL,
+  WORKTREE_DELETE_CHANNEL,
+  WORKTREE_LIST_CHANNEL,
+  type BrowserShellCreateWorktreeRequest,
+  type BrowserShellCreateWorktreeResponse,
+  type BrowserShellDeleteWorktreeRequest,
+  type BrowserShellDeleteWorktreeResponse,
+  type BrowserShellListWorktreesResponse,
+} from '@shared/worktrees/contracts'
+import {
+  RECENT_WORKSPACES_CHANGED_EVENT,
+  RECENT_WORKSPACES_CLEAR_CHANNEL,
+  RECENT_WORKSPACES_LIST_CHANNEL,
+  RECENT_WORKSPACES_RECORD_CHANNEL,
+  RECENT_WORKSPACES_REMOVE_CHANNEL,
+  type BrowserShellRecentWorkspacesResponse,
+  type BrowserShellRecordRecentWorkspaceRequest,
+  type BrowserShellRemoveRecentWorkspaceRequest,
+} from '@shared/workspaces/recent-workspaces'
+import {
   TERMINAL_LIST_CHANNEL,
   TERMINAL_RESIZE_CHANNEL,
   TERMINAL_START_CHANNEL,
@@ -1720,6 +1740,46 @@ export const browserShell = {
         PROJECT_GIT_COMMIT_AND_CHECKOUT_BRANCH_CHANNEL,
         request,
       ) as Promise<ProjectGitStatusResponse>
+    },
+  },
+  worktrees: {
+    create: (request: BrowserShellCreateWorktreeRequest) => {
+      return ipcRenderer.invoke(WORKTREE_CREATE_CHANNEL, request) as Promise<BrowserShellCreateWorktreeResponse>
+    },
+    list: () => {
+      return ipcRenderer.invoke(WORKTREE_LIST_CHANNEL) as Promise<BrowserShellListWorktreesResponse>
+    },
+    delete: (request: BrowserShellDeleteWorktreeRequest) => {
+      return ipcRenderer.invoke(WORKTREE_DELETE_CHANNEL, request) as Promise<BrowserShellDeleteWorktreeResponse>
+    },
+  },
+  recentWorkspaces: {
+    list: () => {
+      return ipcRenderer.invoke(RECENT_WORKSPACES_LIST_CHANNEL) as Promise<BrowserShellRecentWorkspacesResponse>
+    },
+    record: (request: BrowserShellRecordRecentWorkspaceRequest) => {
+      return ipcRenderer.invoke(
+        RECENT_WORKSPACES_RECORD_CHANNEL,
+        request,
+      ) as Promise<BrowserShellRecentWorkspacesResponse>
+    },
+    remove: (request: BrowserShellRemoveRecentWorkspaceRequest) => {
+      return ipcRenderer.invoke(
+        RECENT_WORKSPACES_REMOVE_CHANNEL,
+        request,
+      ) as Promise<BrowserShellRecentWorkspacesResponse>
+    },
+    clear: () => {
+      return ipcRenderer.invoke(RECENT_WORKSPACES_CLEAR_CHANNEL) as Promise<BrowserShellRecentWorkspacesResponse>
+    },
+    onChanged: (callback: (payload: BrowserShellRecentWorkspacesResponse) => void) => {
+      const handler = (_event: IpcRendererEvent, payload: BrowserShellRecentWorkspacesResponse) => {
+        callback(payload)
+      }
+      ipcRenderer.on(RECENT_WORKSPACES_CHANGED_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(RECENT_WORKSPACES_CHANGED_EVENT, handler)
+      }
     },
   },
   terminal: ({

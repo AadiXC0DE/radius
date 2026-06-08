@@ -3,8 +3,6 @@ import {
   ArrowUp,
   ChevronDown,
   FileText,
-  Folder,
-  FolderPlus,
   GitBranch,
   Hand,
   Plus,
@@ -42,6 +40,11 @@ import {
 } from '@shared/internal-pages/newtab-commands'
 import Tooltip from '@renderer/components/native-tooltip'
 import { ProjectTerminalDock } from '@renderer/features/terminal/project-terminal-dock'
+import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
+import {
+  toRecentProjectWorkspaceOptions,
+  workspaceMetadataWithFallback,
+} from '@renderer/features/workspaces/lib/workspace-metadata'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
 import { NewtabMenuAnchor } from './components/newtab-menu-anchor'
 import { NewtabModelMenu } from './components/newtab-model-menu'
@@ -286,6 +289,14 @@ export default function NewTab() {
   }), [suggestionLoader])
   const hasAttachedProject = Boolean(projectAttachment.projectLabel || projectAttachment.projectPath)
   const hasAttachedFiles = attachedFiles.length > 0
+  const attachedRecentProject = React.useMemo(
+    () => recentProjects.find((project) => project.path === projectAttachment.projectPath) ?? null,
+    [projectAttachment.projectPath, recentProjects],
+  )
+  const projectAttachmentWorkspace = React.useMemo(
+    () => workspaceMetadataWithFallback(projectAttachment, attachedRecentProject),
+    [attachedRecentProject, projectAttachment],
+  )
   const projectTriggerLabel = projectAttachment.projectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
   const terminalProjectPath = projectAttachment.projectPath ?? null
   const terminalProjectLabel = projectAttachment.projectLabel
@@ -353,7 +364,13 @@ export default function NewTab() {
   }, [closeMenu, post])
 
   const handleRemoveProject = React.useCallback(() => {
-    setProjectAttachment({ projectPath: null, projectLabel: null })
+    setProjectAttachment({
+      projectPath: null,
+      projectLabel: null,
+      workspaceKind: null,
+      workspaceId: null,
+      sourceProjectPath: null,
+    })
     resetProjectBranches({ closeCreateBranch: true })
     sendNewtabRemoveProject(post)
     closeMenu()
@@ -361,8 +378,19 @@ export default function NewTab() {
 
   const handleSelectRecentProject = React.useCallback(
     (project: NewtabRecentProject) => {
-      setProjectAttachment({ projectPath: project.path, projectLabel: project.name })
-      sendNewtabSelectRecentProject(post, { path: project.path, label: project.name })
+      const workspaceOptions = toRecentProjectWorkspaceOptions(project)
+      setProjectAttachment({
+        projectPath: project.path,
+        projectLabel: project.name,
+        workspaceKind: workspaceOptions.kind ?? null,
+        workspaceId: workspaceOptions.workspaceId ?? null,
+        sourceProjectPath: workspaceOptions.sourceProjectPath ?? null,
+      })
+      sendNewtabSelectRecentProject(post, {
+        path: project.path,
+        label: project.name,
+        ...workspaceOptions,
+      })
       closeMenu()
     },
     [closeMenu, post, setProjectAttachment],
@@ -762,11 +790,12 @@ export default function NewTab() {
                   aria-haspopup="menu"
                   title={projectTriggerLabel}
                 >
-                  {hasAttachedProject ? (
-                    <Folder size={15} strokeWidth={1.8} />
-                  ) : (
-                    <FolderPlus size={15} strokeWidth={1.8} />
-                  )}
+                  <WorkspaceIcon
+                    fallback={hasAttachedProject ? 'folder' : 'folder-plus'}
+                    size={14}
+                    strokeWidth={1.8}
+                    workspace={projectAttachmentWorkspace}
+                  />
                   <span className="newtab-control-label">{projectTriggerLabel}</span>
                   <ChevronDown size={14} strokeWidth={1.8} />
                 </button>
@@ -779,6 +808,7 @@ export default function NewTab() {
                   onSelectRecentProject={handleSelectRecentProject}
                   onPickProject={handleAttachProject}
                   onClearAttachedProject={handleRemoveProject}
+                  onDismiss={closeMenu}
                 />
               </div>
 

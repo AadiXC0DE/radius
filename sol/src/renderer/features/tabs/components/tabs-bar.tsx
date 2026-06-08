@@ -16,13 +16,13 @@ import {
   useRef,
   useState,
 } from 'react'
-import { Folder } from 'lucide-react'
 import ProfileSwitcherButton from '@renderer/features/profiles/components/profile-switcher-button'
 import { DownloadsTrigger } from '@renderer/features/downloads/components/DownloadsTrigger'
 import { BrowserChromeTitleText } from '@renderer/features/tabs/components/browser-chrome-title-text'
 import TabSearchButton from '@renderer/features/tabs/components/tab-search-button'
 import { SplitTabIcon } from '@renderer/features/tabs/components/tabs-split-icon'
 import { BrowserUpdateButton } from '@renderer/features/updates/components/BrowserUpdateButton'
+import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import { useTabsBar } from '@renderer/features/tabs/context/tabs-context'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { BrowserTabDisplayTitleSource } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
@@ -1038,6 +1038,8 @@ export const TabsBar = memo(function TabsBar() {
     closeTabsToRight,
     closeTabsToRightOfGroup,
     createGroupWithTab,
+    createWorktreeFromProjectGroup,
+    deleteWorktreeFromProjectGroup,
     addTabToGroup,
     duplicateTab,
     renameTabGroup,
@@ -2295,6 +2297,8 @@ export const TabsBar = memo(function TabsBar() {
     closeTabsToRight,
     closeTabsToRightOfGroup,
     createGroupWithTab,
+    createWorktreeFromProjectGroup,
+    deleteWorktreeFromProjectGroup,
     duplicateTab,
     getFinderTargetState,
     reload,
@@ -2320,6 +2324,8 @@ export const TabsBar = memo(function TabsBar() {
     closeTabsToRight,
     closeTabsToRightOfGroup,
     createGroupWithTab,
+    createWorktreeFromProjectGroup,
+    deleteWorktreeFromProjectGroup,
     duplicateTab,
     getFinderTargetState,
     reload,
@@ -2389,6 +2395,10 @@ export const TabsBar = memo(function TabsBar() {
       state.createGroupWithTab(tabId)
     } else if (result.action === 'new-tab-in-group' && group) {
       void state.addTabToGroupRight(group.id)
+    } else if (result.action === 'create-worktree' && group) {
+      state.createWorktreeFromProjectGroup(group)
+    } else if (result.action === 'delete-worktree' && group) {
+      state.deleteWorktreeFromProjectGroup(group)
     } else if (result.action === 'rename-group' && group && !group.managed) {
       state.setEditingTabGroupId(group.id)
     } else if (result.action === 'toggle-group-collapsed' && group) {
@@ -2422,6 +2432,10 @@ export const TabsBar = memo(function TabsBar() {
       )
       if (result.action === 'new-tab-in-group') {
         void state.addTabToGroupRight(group.id)
+      } else if (result.action === 'create-worktree') {
+        state.createWorktreeFromProjectGroup(group)
+      } else if (result.action === 'delete-worktree') {
+        state.deleteWorktreeFromProjectGroup(group)
       } else if (result.action === 'rename-group' && !group.managed) {
         state.setEditingTabGroupId(group.id)
       } else if (result.action === 'toggle-group-collapsed') {
@@ -4561,7 +4575,11 @@ export const TabsBar = memo(function TabsBar() {
           )}
           {item.group.collapsed && isProjectGroup ? (
             <span className="tab-group-run__folder-icon" aria-hidden="true">
-              <Folder size={14} strokeWidth={1.9} />
+              <WorkspaceIcon
+                size={14}
+                strokeWidth={1.9}
+                workspace={{ workspaceKind: item.group.workspaceKind }}
+              />
             </span>
           ) : item.group.collapsed && groupPreviewCount > 0 ? (
             <span

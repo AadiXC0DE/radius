@@ -28,6 +28,7 @@ import {
   type DedupeWindowState,
   type HandledUrlsState,
 } from './newtab-command-table'
+import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 
 export interface NewtabCommandHandlerState
   extends DedupeWindowState,
@@ -41,7 +42,14 @@ interface NewtabCommandCallbacks {
   onAttachFiles: (request: { browserTabId: number }) => void
   onAttachProject: (request: { browserTabId: number }) => void
   onRemoveProject: (request: { browserTabId: number }) => void
-  onSelectRecentProject: (request: { browserTabId: number; path: string; label: string }) => void
+  onSelectRecentProject: (request: {
+    browserTabId: number
+    path: string
+    label: string
+    kind?: BrowserShellWorkspaceKind
+    workspaceId?: string
+    sourceProjectPath?: string
+  }) => void
   onDefaultBrowserStatusRequest: () => Promise<DefaultBrowserStatus> | DefaultBrowserStatus
   onSetDefaultBrowser: () => Promise<SetDefaultBrowserResponse> | SetDefaultBrowserResponse
   onReady: (request: { browserTabId: number }) => void
@@ -133,10 +141,22 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     const payload = toPageMessagePayload(rawPayload)
     const path = String(payload?.path || '').trim()
     const label = String(payload?.label || '').trim()
+    const rawKind = String(payload?.kind || '').trim()
+    const workspaceId = String(payload?.workspaceId || '').trim()
+    const sourceProjectPath = String(payload?.sourceProjectPath || '').trim()
     if (!path || !label) return
-    const duplicate = shouldSkipDuplicateMessage('newtab:select-recent-project', { path, label })
+    const kind: BrowserShellWorkspaceKind | undefined =
+      rawKind === 'worktree' || rawKind === 'project' ? rawKind : undefined
+    const eventPayload = {
+      path,
+      label,
+      ...(kind ? { kind } : {}),
+      ...(workspaceId ? { workspaceId } : {}),
+      ...(sourceProjectPath ? { sourceProjectPath } : {}),
+    }
+    const duplicate = shouldSkipDuplicateMessage('newtab:select-recent-project', eventPayload)
     if (duplicate) return
-    onSelectRecentProject({ browserTabId: activeWebContents.id, path, label })
+    onSelectRecentProject({ browserTabId: activeWebContents.id, ...eventPayload })
   }
 
   const handleReady = () => {
@@ -312,6 +332,9 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
           browserTabId: activeWebContents.id,
           path: selectRecentProject.path,
           label: selectRecentProject.label,
+          kind: selectRecentProject.kind,
+          workspaceId: selectRecentProject.workspaceId,
+          sourceProjectPath: selectRecentProject.sourceProjectPath,
         })
         clearWebContentsHash(typed)
         return true

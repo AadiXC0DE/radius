@@ -1,0 +1,95 @@
+export const WORKTREE_CREATE_CHANNEL = 'browser-shell:worktrees:create'
+export const WORKTREE_LIST_CHANNEL = 'browser-shell:worktrees:list'
+export const WORKTREE_DELETE_CHANNEL = 'browser-shell:worktrees:delete'
+
+export type BrowserShellWorkspaceKind = 'project' | 'worktree'
+
+export type BrowserShellWorktreeStatus = 'ready' | 'creating' | 'failed' | 'deleting'
+
+export type BrowserShellWorktreeStartingState = 'head' | 'working-tree'
+
+/**
+ * Lifecycle intent for a managed worktree.
+ *
+ * - `user`: explicitly created and saved by the user ("permanent" worktree).
+ *   Never auto-deleted; only removed through an explicit delete action.
+ * - `session`: ephemeral scratch created for a specific agent/session. Eligible
+ *   for bounded auto-cleanup once it is no longer in use.
+ */
+export type BrowserShellWorktreeOrigin = 'user' | 'session'
+
+export interface BrowserShellWorkspaceRecord {
+  id: string
+  kind: BrowserShellWorkspaceKind
+  rootPath: string
+  label: string
+  createdAt: number
+  lastUsedAt: number
+  updatedAt: number
+  sourceProjectId?: string
+  sourceProjectPath?: string
+  worktree?: {
+    path: string
+    gitRoot: string
+    branch?: string | null
+    startingRef?: string | null
+    startingState?: BrowserShellWorktreeStartingState
+    managedBy: 'sol'
+    createdBy: 'sol'
+    origin?: BrowserShellWorktreeOrigin
+    ownerId?: string
+    status: BrowserShellWorktreeStatus
+    errorMessage?: string | null
+    lastErrorAt?: number | null
+  }
+}
+
+export interface BrowserShellCreateWorktreeRequest {
+  sourceProjectPath: string
+  label: string
+  startingRef?: string | null
+  startingState?: BrowserShellWorktreeStartingState
+  origin?: BrowserShellWorktreeOrigin
+  ownerId?: string | null
+  protectedRootPaths?: string[]
+}
+
+export type BrowserShellCreateWorktreeResponse =
+  | {
+      success: true
+      workspace: BrowserShellWorkspaceRecord
+    }
+  | {
+      success: false
+      error: string
+      errorType:
+        | 'invalid-label'
+        | 'duplicate-label'
+        | 'invalid-source'
+        | 'not-git-repository'
+        | 'invalid-starting-ref'
+        | 'path-conflict'
+        | 'git-command-failed'
+    }
+
+export interface BrowserShellDeleteWorktreeRequest {
+  workspaceId?: string | null
+  rootPath?: string | null
+  worktreePath?: string | null
+}
+
+export type BrowserShellDeleteWorktreeResponse =
+  | {
+      success: true
+      workspaceId: string
+    }
+  | {
+      success: false
+      error: string
+      errorType: 'not-found' | 'not-managed' | 'git-command-failed'
+    }
+
+export type BrowserShellListWorktreesResponse = {
+  success: true
+  worktrees: BrowserShellWorkspaceRecord[]
+}

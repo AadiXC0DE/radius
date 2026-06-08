@@ -73,6 +73,46 @@ function requestHasUserInput(request: BrowserShellChatTurnStartRequest): boolean
   })
 }
 
+function latestUserTextFromRequest(request: BrowserShellChatTurnStartRequest): string {
+  const messages = request.request.messages ?? []
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (message?.role !== 'user') continue
+    const text = (message.parts ?? [])
+      .map((part) => {
+        if (!part || typeof part !== 'object') return ''
+        const typed = part as { type?: unknown; text?: unknown }
+        if (typed.type !== 'text' || typeof typed.text !== 'string') return ''
+        return typed.text
+      })
+      .join('\n')
+      .trim()
+    if (text) return text
+  }
+  return ''
+}
+
+function steerImagesFromRequest(
+  request: BrowserShellChatTurnStartRequest,
+): NonNullable<BrowserShellChatTurnSteerRequest['images']> | undefined {
+  const attachments = (request.request as { imageAttachments?: unknown }).imageAttachments
+  if (!Array.isArray(attachments)) return undefined
+  const images = attachments.flatMap((attachment) => {
+    if (!attachment || typeof attachment !== 'object') return []
+    const typed = attachment as { dataUrl?: unknown; mimeType?: unknown }
+    const dataUrl = typeof typed.dataUrl === 'string' ? typed.dataUrl : ''
+    const mimeType = typeof typed.mimeType === 'string' ? typed.mimeType : ''
+    const match = /^data:([^;,]+);base64,(.*)$/s.exec(dataUrl)
+    if (!match) return []
+    return [{
+      type: 'image' as const,
+      mimeType: mimeType || match[1],
+      data: match[2],
+    }]
+  })
+  return images.length > 0 ? images : undefined
+}
+
 function memoryThreadIdForRequest(request: BrowserShellChatTurnStartRequest): string {
   return memoryThreadIdForChatIdentity({
     scopeId: request.context.identity.scopeId,
@@ -133,6 +173,10 @@ export class ChatTurnService {
     request: BrowserShellChatTurnStartRequest,
     webContents: WebContents,
   ): Promise<BrowserShellChatTurnStartResponse> {
+    const cwd = resolveRuntimeCwd(request)
+    const existingActive = this.findActiveTurnForRequest(request, cwd)
+    if (existingActive) return this.steerActiveTurnFromStartRequest(existingActive, request)
+
     const selectedModel = parsePiRuntimeModel(
       request.context.runtime.model?.trim() || request.request.model?.trim() || PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
     )
@@ -155,7 +199,7 @@ export class ChatTurnService {
       nextSeq: 1,
       completedEmitted: false,
       errorEmitted: false,
-      cwd: resolveRuntimeCwd(request),
+      cwd,
       request,
       runStarted: false,
       controlLease,
@@ -232,17 +276,27 @@ export class ChatTurnService {
     if (!conversationId) return { ok: false, turns: [], error: 'Missing conversation id.' }
     return {
       ok: true,
-      turns: this.journal.getConversationTurns(conversationId).map((turn) => ({
-        turnId: turn.id,
-        requestId: turn.requestId,
-        status: turn.status,
-        model: turn.model,
-        createdAt: turn.createdAt,
-        completedAt: turn.completedAt,
-        error: turn.error,
-        events: turn.events,
-        end: turn.end,
-      })),
+      turns: this.journal.getConversationTurns(conversationId).map((turn) => {
+        const isLiveRunningTurn = turn.status === 'running' && this.activeByTurnId.has(turn.id)
+        const status = turn.status === 'running' && !isLiveRunningTurn ? 'failed' : turn.status
+        const staleError = 'Chat turn ended before Sol recorded completion.'
+        const error = status === 'failed' && turn.status === 'running'
+          ? turn.error ?? staleError
+          : turn.error
+        return {
+          turnId: turn.id,
+          requestId: turn.requestId,
+          status,
+          model: turn.model,
+          createdAt: turn.createdAt,
+          completedAt: turn.completedAt,
+          error,
+          events: turn.events,
+          end: turn.end ?? (status === 'failed' && turn.status === 'running'
+            ? { ok: false, reason: 'error', message: error }
+            : undefined),
+        }
+      }),
     }
   }
 
@@ -312,6 +366,40 @@ export class ChatTurnService {
       },
       browserHarnessControlLease: active.controlLease,
     })
+  }
+
+  private findActiveTurnForRequest(request: BrowserShellChatTurnStartRequest, cwd: string): ActiveTurn | null {
+    for (const active of this.activeByTurnId.values()) {
+      if (active.conversationId !== request.conversationId) continue
+      if (active.cwd !== cwd) continue
+      if (active.request.context.identity.sessionId !== request.context.identity.sessionId) continue
+      return active
+    }
+    return null
+  }
+
+  private steerActiveTurnFromStartRequest(
+    active: ActiveTurn,
+    request: BrowserShellChatTurnStartRequest,
+  ): BrowserShellChatTurnStartResponse {
+    const message = latestUserTextFromRequest(request)
+    const images = steerImagesFromRequest(request)
+    if (message || images?.length) {
+      const response = this.steerTurn({
+        turnId: active.turnId,
+        requestId: active.requestId,
+        message,
+        ...(images?.length ? { images } : {}),
+      })
+      if (!response.ok) return { ok: false, error: response.error }
+    }
+    refreshBrowserHarnessControlLease(active.controlLease)
+    return {
+      ok: true,
+      requestId: active.requestId,
+      turnId: active.turnId,
+      events: this.journal.getEventsAfter(active.turnId, 0),
+    }
   }
 
   private appendAgentEvent(active: ActiveTurn, event: AgentEvent): CanonicalSolAgentEvent[] {

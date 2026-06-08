@@ -253,6 +253,18 @@ import type {
   BrowserShellTerminalApi,
 } from '@shared/terminal/contracts'
 import type {
+  BrowserShellCreateWorktreeRequest,
+  BrowserShellCreateWorktreeResponse,
+  BrowserShellDeleteWorktreeRequest,
+  BrowserShellDeleteWorktreeResponse,
+  BrowserShellListWorktreesResponse,
+} from '@shared/worktrees/contracts'
+import type {
+  BrowserShellRecentWorkspacesResponse,
+  BrowserShellRecordRecentWorkspaceRequest,
+  BrowserShellRemoveRecentWorkspaceRequest,
+} from '@shared/workspaces/recent-workspaces'
+import type {
   PwaConfirmInstallRequest,
   PwaConfirmInstallResponse,
   PwaConfirmOpenAppWindowRequest,
@@ -1323,6 +1335,18 @@ declare global {
         checkoutBranch: (request: ProjectGitCheckoutBranchRequest) => Promise<ProjectGitStatusResponse>
         createAndCheckoutBranch: (request: ProjectGitCheckoutBranchRequest) => Promise<ProjectGitStatusResponse>
         commitAndCheckoutBranch: (request: ProjectGitCommitAndCheckoutBranchRequest) => Promise<ProjectGitStatusResponse>
+      }
+      worktrees: {
+        create: (request: BrowserShellCreateWorktreeRequest) => Promise<BrowserShellCreateWorktreeResponse>
+        list: () => Promise<BrowserShellListWorktreesResponse>
+        delete: (request: BrowserShellDeleteWorktreeRequest) => Promise<BrowserShellDeleteWorktreeResponse>
+      }
+      recentWorkspaces: {
+        list: () => Promise<BrowserShellRecentWorkspacesResponse>
+        record: (request: BrowserShellRecordRecentWorkspaceRequest) => Promise<BrowserShellRecentWorkspacesResponse>
+        remove: (request: BrowserShellRemoveRecentWorkspaceRequest) => Promise<BrowserShellRecentWorkspacesResponse>
+        clear: () => Promise<BrowserShellRecentWorkspacesResponse>
+        onChanged: (callback: (payload: BrowserShellRecentWorkspacesResponse) => void) => () => void
       }
       terminal: BrowserShellTerminalApi
       chatPermissionReply: (payload: BrowserShellPermissionReplyPayload) => void

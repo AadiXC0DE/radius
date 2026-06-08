@@ -70,6 +70,7 @@ import {
   createTabGroupId,
   defaultTabGroupName,
   deleteTabGroup as deleteTabGroupModel,
+  mergeNativeAndProductTabGroups,
   nativeIdFromTabGroupId,
   parseTabGroupsSnapshot,
   pruneTabGroups,
@@ -589,51 +590,6 @@ export type BrowserTab = {
 type SyncTabsOptions = {
   syncNativeHighlight?: boolean
   reason?: string
-}
-
-function shouldPreserveProductTabGroupForNativeMerge(group: TabGroup): boolean {
-  return (
-    group.managed === true ||
-    group.kind === 'project-chat' ||
-    (
-      group.pinned === true &&
-      typeof group.nativeGroupId !== 'number' &&
-      nativeIdFromTabGroupId(group.id) === null
-    )
-  )
-}
-
-function mergeNativeAndProductTabGroups(
-  previousGroups: readonly TabGroup[],
-  nativeGroups: readonly TabGroup[],
-  orderedTabIds: readonly number[],
-): {
-  nativeGroups: TabGroup[]
-  nextGroups: TabGroup[]
-  productGroups: TabGroup[]
-} {
-  const liveTabIds = new Set(orderedTabIds)
-  const productGroups = previousGroups
-    .filter(shouldPreserveProductTabGroupForNativeMerge)
-    .map((group) => ({
-      ...group,
-      tabIds: group.tabIds.filter((tabId) => liveTabIds.has(tabId)),
-    }))
-    .filter((group) => group.tabIds.length > 0)
-  const productGroupedTabIds = new Set(productGroups.flatMap((group) => group.tabIds))
-  const mergedNativeGroups = nativeGroups.filter((group) =>
-    !(group.managed || group.kind === 'project-chat') &&
-    !group.tabIds.some((tabId) => productGroupedTabIds.has(tabId)),
-  )
-  const nextGroups = pruneTabGroups([
-    ...mergedNativeGroups,
-    ...productGroups,
-  ], orderedTabIds)
-  return {
-    nativeGroups: mergedNativeGroups,
-    nextGroups,
-    productGroups,
-  }
 }
 
 export type RestoredTabSnapshotEntry = {
@@ -2608,7 +2564,7 @@ export function useContentViewRuntime(options: {
       const nativeNext = nativeGroups.length > 0
         ? buildTabGroupsFromNativeSnapshots(nativeSnapshots, nativeGroups, prev)
         : pruneTabGroups(prev, reconciledIds)
-      const next = mergeNativeAndProductTabGroups(prev, nativeNext, reconciledIds).nextGroups
+      const next = mergeNativeAndProductTabGroups(prev, nativeNext, reconciledIds)
       return areTabGroupsEqual(prev, next) ? prev : next
     })
     syncTabs({}, nextActiveId)
@@ -2665,7 +2621,7 @@ export function useContentViewRuntime(options: {
       const nativeNext = nativeGroups.length > 0
         ? buildTabGroupsFromNativeSnapshots(browser.tabs, nativeGroups, prev)
         : pruneTabGroups(prev, orderedTabIds)
-      const next = mergeNativeAndProductTabGroups(prev, nativeNext, orderedTabIds).nextGroups
+      const next = mergeNativeAndProductTabGroups(prev, nativeNext, orderedTabIds)
       return areTabGroupsEqual(prev, next) ? prev : next
     })
     setPinnedTabIds((prev) => {

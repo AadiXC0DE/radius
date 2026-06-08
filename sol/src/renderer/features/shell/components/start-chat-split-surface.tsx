@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { ChevronDown, Folder, FolderPlus, Plus, X } from 'lucide-react'
+import { ChevronDown, Plus, X } from 'lucide-react'
 
 import { buildTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '@shared/chat/contracts'
@@ -28,6 +28,7 @@ import {
   modelsForProvider,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import { ProjectDropdown } from '@renderer/internal-pages/newtab/components/project-dropdown'
+import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import { ProjectTerminalDock } from '@renderer/features/terminal/project-terminal-dock'
 import { hexToRgbTriplet } from '@renderer/internal-pages/newtab/helpers/halo-color'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
@@ -36,6 +37,11 @@ import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projec
 import { dispatchNewtabStartChat } from '@renderer/features/tabs/internal-pages/newtab-events'
 import { useTabs } from '@renderer/features/tabs/context/tabs-context'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import {
+  toAttachProjectWorkspaceOptions,
+  toRecentProjectWorkspaceOptions,
+  workspaceMetadataWithFallback,
+} from '@renderer/features/workspaces/lib/workspace-metadata'
 import { DEFAULT_PROFILE_COLOR_ID, resolveProfileColor } from '@shared/profiles/palette'
 
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
@@ -111,6 +117,14 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   const attachedProjectPath = tabExtras?.projectPath ?? null
   const attachedProjectLabel = tabExtras?.projectLabel ?? null
   const hasAttachedProject = Boolean(attachedProjectPath || attachedProjectLabel)
+  const attachedRecentProject = React.useMemo(
+    () => recentProjects.find((project) => project.path === attachedProjectPath) ?? null,
+    [attachedProjectPath, recentProjects],
+  )
+  const attachedWorkspaceMetadata = React.useMemo(
+    () => workspaceMetadataWithFallback(tabExtras, attachedRecentProject),
+    [attachedRecentProject, tabExtras],
+  )
   const projectTriggerLabel = attachedProjectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
   const terminalProjectPath = attachedProjectPath ?? null
   const terminalProjectLabel = attachedProjectLabel
@@ -214,8 +228,17 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   }, [attachProjectToBrowserTab, browserTabId])
 
   const handleSelectRecentProject = React.useCallback((project: NewtabRecentProject) => {
-    attachProjectToBrowserTab(browserTabId, project.path, project.name)
-    recentProjectsStore.recordProjectOpen(project.path, project.name)
+    attachProjectToBrowserTab(
+      browserTabId,
+      project.path,
+      project.name,
+      toAttachProjectWorkspaceOptions(project),
+    )
+    recentProjectsStore.recordProjectOpen(
+      project.path,
+      project.name,
+      toRecentProjectWorkspaceOptions(project),
+    )
     setProjectDropdownOpen(false)
   }, [attachProjectToBrowserTab, browserTabId])
 
@@ -223,6 +246,10 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
     detachProjectFromBrowserTab(browserTabId)
     setProjectDropdownOpen(false)
   }, [browserTabId, detachProjectFromBrowserTab])
+
+  const closeProjectDropdown = React.useCallback(() => {
+    setProjectDropdownOpen(false)
+  }, [])
 
   const focusChatInput = React.useCallback(() => {
     window.requestAnimationFrame(() => {
@@ -481,11 +508,12 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
                 aria-haspopup="menu"
                 title={projectTriggerLabel}
               >
-                {hasAttachedProject ? (
-                  <Folder size={15} strokeWidth={1.8} />
-                ) : (
-                  <FolderPlus size={15} strokeWidth={1.8} />
-                )}
+                <WorkspaceIcon
+                  fallback={hasAttachedProject ? 'folder' : 'folder-plus'}
+                  size={14}
+                  strokeWidth={1.8}
+                  workspace={attachedWorkspaceMetadata}
+                />
                 <span className="newtab-control-label">{projectTriggerLabel}</span>
                 <ChevronDown size={14} strokeWidth={1.8} />
               </button>
@@ -498,6 +526,7 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
                 onSelectRecentProject={handleSelectRecentProject}
                 onPickProject={handlePickProject}
                 onClearAttachedProject={handleClearProject}
+                onDismiss={closeProjectDropdown}
               />
             </div>
           </div>

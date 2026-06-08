@@ -202,6 +202,9 @@ function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
             path: entry.path,
             name: entry.name,
             lastOpened: entry.lastOpened,
+            ...(entry.kind ? { kind: entry.kind } : {}),
+            ...(entry.workspaceId ? { workspaceId: entry.workspaceId } : {}),
+            ...(entry.sourceProjectPath ? { sourceProjectPath: entry.sourceProjectPath } : {}),
           })),
           defaultChatAgent,
         }
@@ -216,12 +219,15 @@ function useTabSnapshot(
 ): NewtabTabSnapshot | null {
   const projectPath = activeTabExtras?.projectPath ?? null
   const projectLabel = activeTabExtras?.projectLabel ?? null
+  const workspaceKind = activeTabExtras?.workspaceKind ?? null
+  const workspaceId = activeTabExtras?.workspaceId ?? null
+  const sourceProjectPath = activeTabExtras?.sourceProjectPath ?? null
 
   return React.useMemo<NewtabTabSnapshot | null>(
     () => active
-      ? { projectAttachment: { projectPath, projectLabel } }
+      ? { projectAttachment: { projectPath, projectLabel, workspaceKind, workspaceId, sourceProjectPath } }
       : null,
-    [active, projectLabel, projectPath],
+    [active, projectLabel, projectPath, sourceProjectPath, workspaceId, workspaceKind],
   )
 }
 

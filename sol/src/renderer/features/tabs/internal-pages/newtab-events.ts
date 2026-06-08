@@ -8,6 +8,7 @@
 
 import type { MentionContextDescriptor } from '@inspector/contracts'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '@shared/chat/contracts'
+import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 
 type NewtabEventDetailWithTabId = { browserTabId: number }
 export type NewtabNavigationMode = 'push' | 'replace'
@@ -62,6 +63,9 @@ export type NewtabRemoveProjectRequest = NewtabEventDetailWithTabId
 export type NewtabSelectRecentProjectRequest = NewtabEventDetailWithTabId & {
   path: string
   label: string
+  kind?: BrowserShellWorkspaceKind
+  workspaceId?: string
+  sourceProjectPath?: string
 }
 export type NewtabReadyRequest = NewtabEventDetailWithTabId
 
@@ -133,7 +137,14 @@ const selectRecentProject = createNewtabEventBridge<NewtabSelectRecentProjectReq
     && typeof detail.path === 'string'
     && detail.path.length > 0
     && typeof detail.label === 'string'
-    && detail.label.length > 0,
+    && detail.label.length > 0
+    && (
+      detail.kind === undefined ||
+      detail.kind === 'project' ||
+      detail.kind === 'worktree'
+    )
+    && (detail.workspaceId === undefined || typeof detail.workspaceId === 'string')
+    && (detail.sourceProjectPath === undefined || typeof detail.sourceProjectPath === 'string'),
 )
 
 const ready = createNewtabEventBridge<NewtabReadyRequest>(

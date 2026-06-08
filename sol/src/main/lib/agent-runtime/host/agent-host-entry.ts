@@ -168,6 +168,11 @@ function resetPiSession(session: PiSession): void {
   }
 }
 
+function isTrackedActiveRun(session: PiSession, run: PiRun): boolean {
+  const active = activeRuns.get(run.requestId)
+  return active?.session === session && active.run === run
+}
+
 function sendPiRpcCommand(
   session: PiSession,
   command: Record<string, unknown> & { type: string },
@@ -572,9 +577,19 @@ async function startPiTurn(
 
   try {
     session = await getOrCreatePiSession(message.cwd, message.chatId, message.pi)
-    const activeSession = session
-    if (activeSession.currentRun) {
+    let activeSession = session
+    if (
+      activeSession.currentRun &&
+      isTrackedActiveRun(activeSession, activeSession.currentRun) &&
+      !activeSession.currentRun.aborted
+    ) {
       throw new Error('The inference provider is already working on this chat. Stop the current run before sending another message.')
+    }
+    if (activeSession.currentRun) {
+      activeRuns.delete(activeSession.currentRun.requestId)
+      resetPiSession(activeSession)
+      session = await getOrCreatePiSession(message.cwd, message.chatId, message.pi)
+      activeSession = session
     }
 
     await writePiRuntimeOptions(activeSession, message.runtimeSettings, message.browserHarness)

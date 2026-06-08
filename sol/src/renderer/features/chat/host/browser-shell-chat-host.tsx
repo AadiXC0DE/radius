@@ -1,6 +1,7 @@
 import * as React from 'react'
 
 import type { TearOutChatTransfer } from '@shared/tabs/tab-tearout'
+import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 import {
   getBrowserShellConversationScopeId,
   getBrowserShellConversationScopeKind,
@@ -236,8 +237,26 @@ export interface ChatHostActions {
   getBrowserTabChatTransfer: (browserTabId: number) => TearOutChatTransfer
   adoptBrowserTabChatTransfer: (transfer: TearOutChatTransfer | undefined, targetTabId: number) => void
   migrateActiveConversationToScope: (browserTabId: number, sourceScopeId: string, targetScopeId: string) => void
-  migrateEphemeralConversationToProjectScope: (browserTabId: number, projectPath: string, projectLabel?: string) => void
-  attachProjectToBrowserTab: (browserTabId: number, projectPath: string, projectLabel?: string) => void
+  migrateEphemeralConversationToProjectScope: (
+    browserTabId: number,
+    projectPath: string,
+    projectLabel?: string,
+    options?: {
+      workspaceKind?: BrowserShellWorkspaceKind
+      workspaceId?: string
+      sourceProjectPath?: string
+    },
+  ) => void
+  attachProjectToBrowserTab: (
+    browserTabId: number,
+    projectPath: string,
+    projectLabel?: string,
+    options?: {
+      workspaceKind?: BrowserShellWorkspaceKind
+      workspaceId?: string
+      sourceProjectPath?: string
+    },
+  ) => void
   detachProjectFromBrowserTab: (browserTabId: number) => void
   getScopeIdForTab: (request: EnsureConversationRequest) => string
   getScopeKindForTab: (request: EnsureConversationRequest) => BrowserShellConversationScopeKind
@@ -1260,7 +1279,11 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
 
   const updateBrowserTabExtras = React.useCallback((browserTabId: number, extras: Partial<BrowserShellChatTabExtras>) => {
     const project = extras.projectPath?.trim()
-      ? createProjectRecord(extras.projectPath, extras.projectLabel, Date.now())
+      ? createProjectRecord(extras.projectPath, extras.projectLabel, Date.now(), undefined, {
+          kind: extras.workspaceKind,
+          workspaceId: extras.workspaceId,
+          sourceProjectPath: extras.sourceProjectPath,
+        })
       : null
     browserShellTabExtrasStore.updateExtras(browserTabId, extras)
     setState((prev) => ({
@@ -1268,7 +1291,11 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       projectsById: project
         ? {
             ...prev.projectsById,
-            [project.id]: createProjectRecord(project.rootPath, project.label, Date.now(), prev.projectsById[project.id]),
+            [project.id]: createProjectRecord(project.rootPath, project.label, Date.now(), prev.projectsById[project.id], {
+              kind: extras.workspaceKind,
+              workspaceId: extras.workspaceId,
+              sourceProjectPath: extras.sourceProjectPath,
+            }),
           }
         : prev.projectsById,
       tabExtrasById: {
@@ -1377,8 +1404,21 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
   }, [])
 
   const migrateEphemeralConversationToProjectScope = React.useCallback(
-    (browserTabId: number, projectPath: string, projectLabel?: string) => {
-      const project = createProjectRecord(projectPath, projectLabel, Date.now())
+    (
+      browserTabId: number,
+      projectPath: string,
+      projectLabel?: string,
+      options: {
+        workspaceKind?: BrowserShellWorkspaceKind
+        workspaceId?: string
+        sourceProjectPath?: string
+      } = {},
+    ) => {
+      const project = createProjectRecord(projectPath, projectLabel, Date.now(), undefined, {
+        kind: options.workspaceKind,
+        workspaceId: options.workspaceId,
+        sourceProjectPath: options.sourceProjectPath,
+      })
       const extras = stateRef.current.tabExtrasById[browserTabId]
       const sourceScopeId = getBrowserShellConversationScopeId({
         browserTabId,
@@ -1391,10 +1431,27 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         ...prev,
         projectsById: {
           ...prev.projectsById,
-          [project.id]: createProjectRecord(project.rootPath, project.label, Date.now(), prev.projectsById[project.id]),
+          [project.id]: createProjectRecord(
+            project.rootPath,
+            project.label,
+            Date.now(),
+            prev.projectsById[project.id],
+            {
+              kind: options.workspaceKind,
+              workspaceId: options.workspaceId,
+              sourceProjectPath: options.sourceProjectPath,
+            },
+          ),
         },
       }))
-      updateBrowserTabExtras(browserTabId, { projectPath, projectLabel, persistenceRootPath: project.rootPath })
+      updateBrowserTabExtras(browserTabId, {
+        projectPath,
+        projectLabel,
+        persistenceRootPath: project.rootPath,
+        workspaceKind: options.workspaceKind,
+        workspaceId: options.workspaceId,
+        sourceProjectPath: options.sourceProjectPath,
+      })
       migrateActiveConversationToScope(browserTabId, sourceScopeId, targetScopeId)
       const conversationId = stateRef.current.activeConversationIdByBrowserTabId[browserTabId]
       if (conversationId) {
@@ -1405,8 +1462,17 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
   )
 
   const attachProjectToBrowserTab = React.useCallback(
-    (browserTabId: number, projectPath: string, projectLabel?: string) => {
-      migrateEphemeralConversationToProjectScope(browserTabId, projectPath, projectLabel)
+    (
+      browserTabId: number,
+      projectPath: string,
+      projectLabel?: string,
+      options?: {
+        workspaceKind?: BrowserShellWorkspaceKind
+        workspaceId?: string
+        sourceProjectPath?: string
+      },
+    ) => {
+      migrateEphemeralConversationToProjectScope(browserTabId, projectPath, projectLabel, options)
     },
     [migrateEphemeralConversationToProjectScope],
   )
@@ -1432,7 +1498,14 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
             browsingSessionId: extras?.browsingSessionId,
           })
         : extras?.persistenceRootPath
-      updateBrowserTabExtras(browserTabId, { projectPath: undefined, projectLabel: undefined, persistenceRootPath })
+      updateBrowserTabExtras(browserTabId, {
+        projectPath: undefined,
+        projectLabel: undefined,
+        persistenceRootPath,
+        workspaceKind: undefined,
+        workspaceId: undefined,
+        sourceProjectPath: undefined,
+      })
       migrateActiveConversationToScope(browserTabId, sourceScopeId, targetScopeId)
       if (conversationId) {
         setRuntimeSelection(conversationId, { agentExecutionMode: 'no-project-browsing' })

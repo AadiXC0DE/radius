@@ -37,6 +37,8 @@ export type TabContextMenuAction =
   | 'ungroup-group'
   | 'close-group'
   | 'delete-group'
+  | 'create-worktree'
+  | 'delete-worktree'
 
 export type TabContextMenuGroupOption = {
   id: string
@@ -72,6 +74,8 @@ export type TabContextMenuShowRequest = {
   canOpenInFinder?: boolean
   canPinGroup?: boolean
   canRenameGroup?: boolean
+  canCreateWorktree?: boolean
+  canDeleteWorktree?: boolean
   canUngroupTab?: boolean
   finderTargetPath?: string | null
   screenX: number

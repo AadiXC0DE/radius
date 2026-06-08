@@ -42,6 +42,18 @@ function hasMediaCapture(tab: FinderTargetTabLike | null): boolean {
   )
 }
 
+function canCreateWorktreeFromGroup(group: TabGroup | null): boolean {
+  return group?.kind === 'project-chat' && typeof group.projectId === 'string' && group.projectId.length > 0
+}
+
+/**
+ * Whether the group projects a Sol-managed worktree workspace, in which case the
+ * menu offers an explicit "Delete Worktree" action (with renderer-side confirm).
+ */
+function canDeleteWorktreeFromGroup(group: TabGroup | null): boolean {
+  return canCreateWorktreeFromGroup(group) && group?.workspaceKind === 'worktree'
+}
+
 /**
  * Build the show-request payload for a single-tab context menu invocation.
  *
@@ -82,6 +94,8 @@ export function buildTabContextMenuShowRequest({
     canOpenInFinder: Boolean(finderTargetPath),
     canPinGroup: groupIsEditable,
     canRenameGroup: groupIsEditable,
+    canCreateWorktree: canCreateWorktreeFromGroup(group),
+    canDeleteWorktree: canDeleteWorktreeFromGroup(group),
     canUngroupTab: groupIsEditable,
     finderTargetPath,
     screenX,
@@ -127,6 +141,8 @@ export function buildGroupContextMenuShowRequest({
     canOpenInFinder: Boolean(finderTargetPath),
     canPinGroup: groupIsEditable,
     canRenameGroup: groupIsEditable,
+    canCreateWorktree: canCreateWorktreeFromGroup(group),
+    canDeleteWorktree: canDeleteWorktreeFromGroup(group),
     canUngroupTab: false,
     finderTargetPath,
     screenX,

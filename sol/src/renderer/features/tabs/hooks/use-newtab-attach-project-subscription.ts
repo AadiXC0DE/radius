@@ -1,4 +1,5 @@
 import * as React from 'react'
+import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 import {
   applyFileAttachmentToNewtabPage,
   postProjectBranchesToNewtabPage,
@@ -11,6 +12,10 @@ import {
   subscribeToNewtabSelectRecentProject,
 } from '@renderer/features/tabs/internal-pages/newtab-events'
 import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projects-store'
+import {
+  toAttachProjectWorkspaceOptions,
+  toRecentProjectWorkspaceOptions,
+} from '@renderer/features/workspaces/lib/workspace-metadata'
 import type { WebContentsHandle } from '../runtime/tab-manager'
 
 function getProjectLabel(projectPath: string): string {
@@ -35,7 +40,16 @@ function getProjectLabel(projectPath: string): string {
  *   `useNewtabProjectGitBridge` owns the bidirectional channel.
  */
 export function useNewtabAttachProjectSubscription(
-  attachProjectToBrowserTab: (browserTabId: number, projectPath: string, projectLabel?: string) => void,
+  attachProjectToBrowserTab: (
+    browserTabId: number,
+    projectPath: string,
+    projectLabel?: string,
+    options?: {
+      workspaceKind?: BrowserShellWorkspaceKind
+      workspaceId?: string
+      sourceProjectPath?: string
+    },
+  ) => void,
   detachProjectFromBrowserTab: (browserTabId: number) => void,
   getWebContentsById: (tabId: number | null | undefined) => WebContentsHandle | null,
 ) {
@@ -85,9 +99,14 @@ export function useNewtabAttachProjectSubscription(
     })
 
     const unsubscribeSelectRecent = subscribeToNewtabSelectRecentProject(
-      ({ browserTabId, path, label }) => {
-        attachRef.current(browserTabId, path, label)
-        recentProjectsStore.recordProjectOpen(path, label)
+      ({ browserTabId, path, label, kind, workspaceId, sourceProjectPath }) => {
+        const workspaceMetadata = {
+          kind,
+          workspaceId,
+          sourceProjectPath,
+        }
+        attachRef.current(browserTabId, path, label, toAttachProjectWorkspaceOptions(workspaceMetadata))
+        recentProjectsStore.recordProjectOpen(path, label, toRecentProjectWorkspaceOptions(workspaceMetadata))
       },
     )
 

@@ -37,7 +37,9 @@ import { useNewtabStartChatSubscription } from '@renderer/features/tabs/hooks/us
 import { usePendingOpenUrlQueue } from '@renderer/features/tabs/hooks/use-pending-open-url-queue'
 import { useProfileColorBridge } from '@renderer/features/tabs/hooks/use-profile-color-bridge'
 import { useAgentTabsBridge } from '@renderer/features/tabs/agent-tabs/use-agent-tabs-bridge'
+import { useWorktreeDialogs } from '@renderer/features/tabs/hooks/use-worktree-dialogs'
 import { consumePendingImportedTabs } from '@renderer/features/profiles/lib/profile-window-actions'
+import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projects-store'
 import {
   useContentFetchWiring,
   type ContentFetchWebContentsLike,
@@ -469,6 +471,8 @@ interface TabsContextProps {
   }) => string | null
   addTabToGroup: (tabId: number, groupId: string, tabIndex?: number) => void
   addTabToGroupRight: (groupId: string) => Promise<number | null>
+  createWorktreeFromProjectGroup: (group: TabGroup) => void
+  deleteWorktreeFromProjectGroup: (group: TabGroup) => void
   reconcileManagedProjectTabGroups: (projectGroups: readonly ProjectChatTabGroupInput[]) => void
   renameTabGroup: (groupId: string, name: string) => void
   toggleTabGroupCollapsed: (groupId: string) => void
@@ -591,6 +595,8 @@ type TabsBarContextProps = Pick<
   | 'createGroupWithTab'
   | 'addTabToGroup'
   | 'duplicateTab'
+  | 'createWorktreeFromProjectGroup'
+  | 'deleteWorktreeFromProjectGroup'
   | 'renameTabGroup'
   | 'reload'
   | 'restoreLastRecentlyClosedEntry'
@@ -770,14 +776,40 @@ export function TabsContextProvider({
     openChatPanelForActiveTab,
   } = useChatTabRouting(runtime, activeTab)
   const activeTabExtras = activeTab ? tabExtrasById[activeTab.tabId] : null
+  const {
+    createWorktreeFromProjectGroup,
+    deleteWorktreeFromProjectGroup,
+    worktreeDialogs,
+  } = useWorktreeDialogs({ attachProjectToBrowserTab, projectsById, tabExtrasById, runtime })
+
+  const addTabToGroupRight = React.useCallback(async (groupId: string) => {
+    const group = runtime.tabGroups.find((candidate) => candidate.id === groupId)
+    const tabId = await runtime.addTabToGroupRight(groupId)
+    if (tabId === null || !group?.projectId) return tabId
+    const project = projectsById[group.projectId]
+    if (!project) return tabId
+    attachProjectToBrowserTab(tabId, project.rootPath, project.label, {
+      workspaceKind: project.kind,
+      workspaceId: project.workspaceId,
+      sourceProjectPath: project.sourceProjectPath,
+    })
+    recentProjectsStore.recordProjectOpen(project.rootPath, project.label, {
+      kind: project.kind,
+      workspaceId: project.workspaceId,
+      sourceProjectPath: project.sourceProjectPath,
+    })
+    return tabId
+  }, [attachProjectToBrowserTab, projectsById, runtime])
+
   const projectChatTabGroups = useMemo(
     () =>
       deriveProjectChatTabGroupInputs(runtime.browser.tabs, {
         conversationsByScopeId,
         conversationHistoryByScopeId,
         projectsById,
+        tabExtrasById,
       }),
-    [conversationHistoryByScopeId, conversationsByScopeId, projectsById, runtime.browser.tabs],
+    [conversationHistoryByScopeId, conversationsByScopeId, projectsById, runtime.browser.tabs, tabExtrasById],
   )
 
   React.useEffect(() => {
@@ -961,7 +993,9 @@ export function TabsContextProvider({
     setSplitSizes: runtime.setSplitSizes,
     createGroupWithTab: runtime.createGroupWithTab,
     addTabToGroup: runtime.addTabToGroup,
-    addTabToGroupRight: runtime.addTabToGroupRight,
+    addTabToGroupRight,
+    createWorktreeFromProjectGroup,
+    deleteWorktreeFromProjectGroup,
     reconcileManagedProjectTabGroups: runtime.reconcileManagedProjectTabGroups,
     renameTabGroup: runtime.renameTabGroup,
     toggleTabGroupCollapsed: runtime.toggleTabGroupCollapsed,
@@ -1012,8 +1046,11 @@ export function TabsContextProvider({
     popoverPreviewTabId,
     runtime.activeCellId,
     runtime.activeWebContents,
+    addTabToGroupRight,
+    createWorktreeFromProjectGroup,
+    deleteWorktreeFromProjectGroup,
+    runtime.addTab,
     runtime.addTabToGroup,
-    runtime.addTabToGroupRight,
     runtime.addTabToRight,
     runtime.beginTabGroupTearOutPreview,
     runtime.beginTabTearOutLift,
@@ -1033,7 +1070,6 @@ export function TabsContextProvider({
     runtime.commitTabTearOut,
     runtime.copyCurrentUrl,
     runtime.createGroupWithTab,
-    runtime.createTab,
     runtime.deleteTabGroup,
     runtime.discardTabTearOutPrime,
     runtime.duplicateTab,
@@ -1177,7 +1213,7 @@ export function TabsContextProvider({
     getWebContentsById: runtime.getWebContentsById,
     addTab: runtime.createTab,
     addTabToRight: runtime.addTabToRight,
-    addTabToGroupRight: runtime.addTabToGroupRight,
+    addTabToGroupRight,
     beginTabGroupTearOutPreview: runtime.beginTabGroupTearOutPreview,
     beginTabTearOutLift: runtime.beginTabTearOutLift,
     beginTabTearOutPreview: runtime.beginTabTearOutPreview,
@@ -1200,6 +1236,8 @@ export function TabsContextProvider({
     closeTabsToRightOfGroup: runtime.closeTabsToRightOfGroup,
     createGroupWithTab: runtime.createGroupWithTab,
     addTabToGroup: runtime.addTabToGroup,
+    createWorktreeFromProjectGroup,
+    deleteWorktreeFromProjectGroup,
     duplicateTab: runtime.duplicateTab,
     renameTabGroup: runtime.renameTabGroup,
     reload: runtime.reload,
@@ -1252,6 +1290,8 @@ export function TabsContextProvider({
       createGroupWithTab: (...args) => currentActions().createGroupWithTab(...args),
       addTabToGroup: (...args) => currentActions().addTabToGroup(...args),
       duplicateTab: (...args) => currentActions().duplicateTab(...args),
+      createWorktreeFromProjectGroup: (...args) => currentActions().createWorktreeFromProjectGroup(...args),
+      deleteWorktreeFromProjectGroup: (...args) => currentActions().deleteWorktreeFromProjectGroup(...args),
       renameTabGroup: (...args) => currentActions().renameTabGroup(...args),
       reload: (...args) => currentActions().reload(...args),
       restoreLastRecentlyClosedEntry: (...args) => currentActions().restoreLastRecentlyClosedEntry(...args),
@@ -1294,6 +1334,7 @@ export function TabsContextProvider({
         <TabsFrameContext.Provider value={tabsFrameContextValue}>
           <TabsBarContext.Provider value={tabsBarContextValue}>
             {children}
+            {worktreeDialogs}
           </TabsBarContext.Provider>
         </TabsFrameContext.Provider>
       </TabsFrameActionContext.Provider>
