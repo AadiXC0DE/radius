@@ -892,23 +892,26 @@ async function loadPersistedTabGroupsSnapshot(
   }
   const snapshot = parseTabGroupsSnapshot(rawSnapshot)
   if (snapshot?.tabs.length && typeof window.browserShell?.saveTabSession === 'function') {
-    void window.browserShell.saveTabSession(snapshot).catch((error) => {
+    void savePersistedTabGroupsSnapshot(snapshot).catch((error) => {
       console.warn('[browser-shell] failed to migrate tab session snapshot', error)
     })
   }
   return { snapshot, consumedExplicitRestoreSnapshot: false }
 }
 
-function savePersistedTabGroupsSnapshot(snapshot: PersistedTabGroupsSnapshot): void {
-  if (typeof window === 'undefined') return
+async function savePersistedTabGroupsSnapshot(snapshot: PersistedTabGroupsSnapshot): Promise<boolean> {
+  if (typeof window === 'undefined') return false
   if (typeof window.browserShell?.saveTabSession === 'function') {
-    void window.browserShell.saveTabSession(snapshot).catch((error) => {
+    try {
+      return await window.browserShell.saveTabSession(snapshot)
+    } catch (error) {
       console.warn('[browser-shell] failed to persist tab session snapshot', error)
       writeLocalTabGroupsSnapshot(snapshot)
-    })
-    return
+      return false
+    }
   }
   writeLocalTabGroupsSnapshot(snapshot)
+  return true
 }
 
 function navigationHistorySnapshotForWebContents(
@@ -2613,9 +2616,9 @@ export function useContentViewRuntime(options: {
     })
   }, [browser.tabs, getActiveWebContents])
 
-  React.useEffect(() => {
-    if (!browser.ready || offTheRecord || typeof window === 'undefined') return
-    savePersistedTabGroupsSnapshot(serializeTabGroupsSnapshot(
+  const saveCurrentTabSessionSnapshot = React.useCallback(async (): Promise<boolean> => {
+    if (!browser.ready || offTheRecord || typeof window === 'undefined') return false
+    return savePersistedTabGroupsSnapshot(serializeTabGroupsSnapshot(
       browser.tabs.map((tab) => ({
         ...tab,
         chat: getTabChatRestoreMetadata?.(tab) ?? undefined,
@@ -2623,7 +2626,32 @@ export function useContentViewRuntime(options: {
       tabGroups,
       activeTabId,
     ))
-  }, [activeTabId, browser.ready, browser.tabs, getTabChatRestoreMetadata, offTheRecord, pinnedTabIds, tabGroups])
+  }, [activeTabId, browser.ready, browser.tabs, getTabChatRestoreMetadata, offTheRecord, tabGroups])
+
+  React.useEffect(() => {
+    void saveCurrentTabSessionSnapshot()
+  }, [pinnedTabIds, saveCurrentTabSessionSnapshot])
+
+  React.useEffect(() => {
+    if (offTheRecord || typeof window === 'undefined') return
+    const browserShell = window.browserShell
+    if (
+      typeof browserShell?.onFlushTabSession !== 'function' ||
+      typeof browserShell.completeTabSessionFlush !== 'function'
+    ) {
+      return
+    }
+    return browserShell.onFlushTabSession((requestId) => {
+      void saveCurrentTabSessionSnapshot()
+        .then((ok) => {
+          browserShell.completeTabSessionFlush(requestId, ok)
+        })
+        .catch((error) => {
+          console.warn('[browser-shell] failed to flush tab session snapshot', error)
+          browserShell.completeTabSessionFlush(requestId, false)
+        })
+    })
+  }, [offTheRecord, saveCurrentTabSessionSnapshot])
 
 
   React.useEffect(() => {

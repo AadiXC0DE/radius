@@ -519,6 +519,8 @@ import {
   normalizeBrowserShellTabSessionSnapshot,
   TAB_SESSION_INITIAL_ARGUMENT,
   TAB_SESSION_LOAD_CHANNEL,
+  TAB_SESSION_FLUSH_COMPLETE_CHANNEL,
+  TAB_SESSION_FLUSH_REQUEST_EVENT,
   TAB_SESSION_SAVE_CHANNEL,
   type BrowserShellTabSessionSnapshot,
 } from '@shared/tabs/tab-session'
@@ -1286,6 +1288,18 @@ export const browserShell = {
   },
   saveTabSession: (snapshot: BrowserShellTabSessionSnapshot) => {
     return ipcRenderer.invoke(TAB_SESSION_SAVE_CHANNEL, snapshot) as Promise<boolean>
+  },
+  onFlushTabSession: (callback: (requestId: string) => void) => {
+    const handler = (_event: IpcRendererEvent, requestId: string) => {
+      callback(requestId)
+    }
+    ipcRenderer.on(TAB_SESSION_FLUSH_REQUEST_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(TAB_SESSION_FLUSH_REQUEST_EVENT, handler)
+    }
+  },
+  completeTabSessionFlush: (requestId: string, ok: boolean) => {
+    ipcRenderer.send(TAB_SESSION_FLUSH_COMPLETE_CHANNEL, { requestId, ok })
   },
   recordRecentlyClosedTab: (request: BrowserShellRecentlyClosedTabRecordRequest) => {
     return ipcRenderer.invoke(

@@ -40,6 +40,7 @@ const buildMetadata = getSolBrowserBuildMetadata()
 const updateDebugLoggingEnabled =
   process.env.SOL_BROWSER_DEBUG_UPDATES === '1' ||
   process.env.RELEASE_KIT_DEBUG_UPDATES === '1'
+let beforeInstallBrowserShellUpdate: (() => Promise<void> | void) | null = null
 
 function logSolUpdateDebug(message: string, metadata?: unknown): void {
   if (!updateDebugLoggingEnabled) return
@@ -304,13 +305,40 @@ export async function setBrowserShellUpdateChannel(
   return toSolActionResult(await releaseKitUpdates.setChannel(channel, options))
 }
 
+async function prepareBrowserShellUpdateInstall(): Promise<void> {
+  if (!beforeInstallBrowserShellUpdate) return
+  try {
+    await beforeInstallBrowserShellUpdate()
+  } catch (error) {
+    console.warn('[updates] Failed to prepare browser session restore before install:', error)
+  }
+}
+
+function updateStateCanInstall(next: ReleaseKitElectronUpdateState): boolean {
+  return next.canInstall === true ||
+    next.status === 'ready-to-install' ||
+    next.status === 'downloaded'
+}
+
 export async function downloadBrowserShellUpdate(
   options: { installAfterDownload?: boolean } = { installAfterDownload: true },
 ): Promise<BrowserShellUpdateActionResult> {
-  return toSolActionResult(await releaseKitUpdates.download(options))
+  const installAfterDownload = options.installAfterDownload !== false
+  if (!installAfterDownload) {
+    return toSolActionResult(await releaseKitUpdates.download({ installAfterDownload: false }))
+  }
+
+  const downloadResult = await releaseKitUpdates.download({ installAfterDownload: false })
+  if (!downloadResult.ok || !updateStateCanInstall(downloadResult.state)) {
+    return toSolActionResult(downloadResult)
+  }
+
+  await prepareBrowserShellUpdateInstall()
+  return toSolActionResult(releaseKitUpdates.install())
 }
 
-export function installBrowserShellUpdate(): BrowserShellUpdateActionResult {
+export async function installBrowserShellUpdate(): Promise<BrowserShellUpdateActionResult> {
+  await prepareBrowserShellUpdateInstall()
   return toSolActionResult(releaseKitUpdates.install())
 }
 
@@ -401,7 +429,10 @@ function registerUpdateIpc(): void {
   })
 }
 
-export function setupBrowserShellAutoUpdater(): void {
+export function setupBrowserShellAutoUpdater(options: {
+  beforeInstall?: () => Promise<void> | void
+} = {}): void {
+  beforeInstallBrowserShellUpdate = options.beforeInstall ?? null
   if (registered) return
   registered = true
   registerUpdateIpc()

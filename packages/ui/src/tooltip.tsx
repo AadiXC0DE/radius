@@ -18,6 +18,20 @@ type TooltipProps = {
   align?: 'start' | 'center'
 }
 
+type NativeTooltipPlacement = 'below' | 'above'
+
+type NativeTooltipApi = {
+  show: (request: {
+    promptId: string
+    anchorRect: { x: number; y: number; width: number; height: number }
+    title: string
+    shortcut?: string | null
+    placement?: NativeTooltipPlacement
+    delayMs?: number
+  }) => Promise<boolean>
+  hide: (request: { promptId: string }) => Promise<boolean>
+}
+
 let openTooltipsCount = 0
 let lastTooltipCloseAt = 0
 
@@ -28,6 +42,19 @@ const POSITION_OFFSET = 8
 function isCommandKey(part: string) {
   const lower = part.toLowerCase()
   return part === '⌘' || part === '⇧' || lower === 'cmd' || lower === 'command' || lower === 'shift'
+}
+
+function getNativeTooltipApi(): NativeTooltipApi | null {
+  if (typeof window === 'undefined') return null
+  const browserShell = (window as unknown as { browserShell?: { tooltip?: NativeTooltipApi } }).browserShell
+  const api = browserShell?.tooltip
+  return api && typeof api.show === 'function' && typeof api.hide === 'function' ? api : null
+}
+
+function toNativePlacement(placement: TooltipPlacement): NativeTooltipPlacement | undefined {
+  if (placement === 'top') return 'above'
+  if (placement === 'bottom') return 'below'
+  return undefined
 }
 
 export function Tooltip({
@@ -45,13 +72,46 @@ export function Tooltip({
   align = 'start',
 }: TooltipProps) {
   const [internalOpen, setInternalOpen] = React.useState(false)
-  const open = controlledOpen ?? internalOpen
+  const canUseNativeTooltip = !titleIcon && !titleSuffix && !description && !shortcutDescription && controlledOpen === undefined
+  const useNativeTooltip = canUseNativeTooltip && Boolean(getNativeTooltipApi())
+  const nativePromptId = React.useId()
+  const open = useNativeTooltip ? false : controlledOpen ?? internalOpen
   const triggerRef = React.useRef<HTMLDivElement | null>(null)
   const tooltipRef = React.useRef<HTMLDivElement | null>(null)
   const [coords, setCoords] = React.useState<{ top: number; left: number } | null>(null)
   const [resolvedPlacement, setResolvedPlacement] = React.useState<'top' | 'bottom'>('bottom')
   const delayRef = React.useRef<number | null>(null)
   const wasOpenRef = React.useRef(false)
+  const nativeHoveringRef = React.useRef(false)
+
+  const sendNativeShow = React.useCallback(() => {
+    if (!useNativeTooltip) return
+    const api = getNativeTooltipApi()
+    const trigger = triggerRef.current
+    if (!api || !trigger) return
+
+    const rect = trigger.getBoundingClientRect()
+    void api
+      .show({
+        promptId: `ui-tooltip:${nativePromptId}`,
+        anchorRect: {
+          x: rect.left,
+          y: rect.top,
+          width: rect.width,
+          height: rect.height,
+        },
+        title,
+        shortcut: shortcut ?? null,
+        placement: toNativePlacement(placement),
+      })
+      .catch(() => {})
+  }, [nativePromptId, placement, shortcut, title, useNativeTooltip])
+
+  const sendNativeHide = React.useCallback(() => {
+    const api = getNativeTooltipApi()
+    if (!api) return
+    void api.hide({ promptId: `ui-tooltip:${nativePromptId}` }).catch(() => {})
+  }, [nativePromptId])
 
   React.useLayoutEffect(() => {
     if (!open) return
@@ -116,6 +176,11 @@ export function Tooltip({
   }, [open, placement, align, title, description, shortcut, shortcutDescription])
 
   function beginOpenDelay() {
+    if (useNativeTooltip) {
+      nativeHoveringRef.current = true
+      sendNativeShow()
+      return
+    }
     if (controlledOpen !== undefined) return
     if (delayRef.current) window.clearTimeout(delayRef.current)
     if (openTooltipsCount > 0 || Date.now() - lastTooltipCloseAt < RECENT_CLOSE_MS) {
@@ -126,6 +191,11 @@ export function Tooltip({
   }
 
   function cancelOpenDelayAndClose() {
+    if (useNativeTooltip) {
+      nativeHoveringRef.current = false
+      sendNativeHide()
+      return
+    }
     if (controlledOpen !== undefined) return
     if (delayRef.current) window.clearTimeout(delayRef.current)
     delayRef.current = null
@@ -135,6 +205,17 @@ export function Tooltip({
   React.useEffect(() => () => {
     if (delayRef.current) window.clearTimeout(delayRef.current)
   }, [])
+
+  React.useEffect(() => {
+    if (!useNativeTooltip || !nativeHoveringRef.current) return
+    sendNativeShow()
+  }, [sendNativeShow, useNativeTooltip])
+
+  React.useEffect(() => {
+    return () => {
+      sendNativeHide()
+    }
+  }, [sendNativeHide])
 
   React.useEffect(() => {
     if (open && !wasOpenRef.current) {

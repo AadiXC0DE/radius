@@ -330,6 +330,10 @@ export function clearTabSessionWindowId(windowId: number): void {
   windowSessionIds.delete(windowId)
 }
 
+export function getTabSessionWindowId(windowId: number): string | null {
+  return windowSessionIds.get(windowId) ?? null
+}
+
 export function releaseTabSessionWindowId(windowId: number): string | null {
   const sessionWindowId = windowSessionIds.get(windowId) ?? null
   windowSessionIds.delete(windowId)

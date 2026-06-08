@@ -137,6 +137,10 @@ test('browser update progress renders in a popped-out status window', () => {
   )
   assert.match(
     UPDATE_PROGRESS_WINDOW_SOURCE,
+    /icons\/sol-prod\.png/,
+  )
+  assert.match(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
     /resources\/build\/icons\/sol-prod\.png/,
   )
   assert.match(

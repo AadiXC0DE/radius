@@ -1,5 +1,7 @@
 export const TAB_SESSION_LOAD_CHANNEL = 'browser-shell:tabs:session:load'
 export const TAB_SESSION_SAVE_CHANNEL = 'browser-shell:tabs:session:save'
+export const TAB_SESSION_FLUSH_REQUEST_EVENT = 'browser-shell:tabs:session:flush-request'
+export const TAB_SESSION_FLUSH_COMPLETE_CHANNEL = 'browser-shell:tabs:session:flush-complete'
 export const TAB_SESSION_INITIAL_ARGUMENT = '--browser-shell-initial-tab-session='
 export const TAB_SESSION_INITIAL_ARGUMENT_MAX_BYTES = 128_000
 
