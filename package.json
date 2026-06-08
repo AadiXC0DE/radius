@@ -1,6 +1,6 @@
 {
   "name": "inspector-monorepo",
-  "version": "0.1.29",
+  "version": "0.1.30-nightly.1",
   "private": true,
   "packageManager": "pnpm@10.24.0",
   "scripts": {
