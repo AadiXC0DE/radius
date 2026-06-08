@@ -50,12 +50,27 @@ function createFakeAutoUpdater() {
     autoRunAppAfterInstall: false,
     logger: null,
     downloadVersion: undefined,
+    updateInfoVersion: undefined,
     squirrelDownloadedUpdate: null,
     setFeedURL(feed) {
       feeds.push(feed)
     },
     async checkForUpdates() {
       calls.push('check')
+    },
+    async getUpdateInfoAndProvider() {
+      calls.push('get-info')
+      return {
+        info: {
+          version: this.updateInfoVersion ?? this.downloadVersion,
+          files: [],
+        },
+        provider: {
+          resolveFiles() {
+            return []
+          },
+        },
+      }
     },
     async downloadUpdate() {
       calls.push('download')
@@ -451,11 +466,114 @@ test('local Sol Electron update journey moves between independent stable and nig
   }
 })
 
-test('update prompts are native so they stay above browser content', () => {
+test('same-version channel switch remains downloadable across independent lanes', async () => {
+  const tmp = tmpdir()
+  const product = createSolReleaseKitProduct()
+  const nightlyFeedUrl = 'https://local.release-kit.test/solbrowser/nightly/0.1.30'
+  const appPolicy = {
+    appId: 'solbrowser',
+    defaultChannel: 'stable',
+    allowPublicChannelOptIn: {
+      stable: true,
+      nightly: true,
+    },
+  }
+  const releases = [{
+    id: 'solbrowser:nightly:darwin:arm64:0.1.30',
+    appId: 'solbrowser',
+    version: '0.1.30',
+    lane: 'nightly',
+    channel: 'nightly',
+    platform: 'darwin',
+    arch: 'arm64',
+    feedUrl: nightlyFeedUrl,
+  }]
+  let preferredChannel = 'stable'
+  const policyRequests = []
+  const fake = createFakeAutoUpdater()
+  fake.updater.updateInfoVersion = '0.1.30'
+
+  const updates = createReleaseKitElectronProductUpdates(product, {
+    app: {
+      isPackaged: true,
+      getPath: () => tmp,
+    },
+    autoUpdater: fake.updater,
+    state: {
+      buildMetadata: {
+        schemaVersion: 1,
+        appId: 'solbrowser',
+        releaseLane: 'production',
+        releaseChannel: 'stable',
+        releaseKitUrl: 'https://local.release-kit.test',
+        updateChecksEnabled: true,
+      },
+      currentVersion: () => '0.1.30',
+      getInstallId: () => 'same-version-channel-switch',
+      platform: 'darwin',
+      arch: 'arm64',
+    },
+    preferences: {
+      getChannel: () => preferredChannel,
+      setChannel: (channel) => {
+        preferredChannel = channel
+      },
+    },
+    releaseKitClient: {
+      async fetchPolicy(request) {
+        policyRequests.push(request)
+        return parseReleaseKitDesktopUpdatePolicyResponse(evaluateUpdatePolicy(request, {
+          apps: { solbrowser: appPolicy },
+          releases,
+        }))
+      },
+      async tryReportEvent() {
+        return { ok: true }
+      },
+    },
+    logger: {
+      info() {},
+      warn() {},
+    },
+    startupDelayMs: 60_000,
+    checkIntervalMs: 60_000,
+  })
+
+  try {
+    updates.start()
+    const result = await updates.setChannel('nightly', { showNativePrompt: false })
+    assert.equal(result.ok, true)
+    assert.equal(result.state.status, 'forced-update-required')
+    assert.equal(result.state.version, '0.1.30')
+    assert.equal(result.state.channel, 'nightly')
+    assert.equal(result.state.canDownload, true)
+    assert.equal(result.state.policy.channelSwitch, true)
+    assert.equal(fake.updater.allowDowngrade, true)
+    assert.deepEqual(fake.feeds.at(-1), {
+      provider: 'generic',
+      url: nightlyFeedUrl,
+      useMultipleRangeRequest: false,
+    })
+    assert.ok(fake.calls.includes('get-info'))
+    assert.equal(fake.calls.includes('check'), false)
+
+    fake.updater.downloadVersion = result.state.version
+    await updates.download({ installAfterDownload: false })
+    assert.equal(updates.getState().status, 'ready-to-install')
+    assert.ok(fake.calls.includes('download'))
+    assert.equal(policyRequests.at(-1).channel, 'nightly')
+    assert.equal(policyRequests.at(-1).requestedChannel, 'nightly')
+  } finally {
+    updates.stop()
+  }
+})
+
+test('available-update prompts are native so they stay above browser content', () => {
   const source = readSource('src/main/lib/updates/update-controller.ts')
   assert.match(source, /dialog\.showMessageBox/)
   assert.match(source, /Update and Restart/)
-  assert.match(source, /Restart Now/)
+  assert.doesNotMatch(source, /Restart Now/)
+  assert.doesNotMatch(source, /Update ready to install/)
 })
 
 test('user-initiated updates install and relaunch after the download finishes', () => {

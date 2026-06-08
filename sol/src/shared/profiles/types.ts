@@ -1,4 +1,5 @@
 import type { BrowserShellExtensionNewtabOverrideState } from '@shared/extensions/newtab-overrides'
+import type { SearchProvider } from '@shared/navigation/intent'
 
 export type BrowserImportSource = 'arc' | 'dia' | 'chrome' | 'brave' | 'safari' | 'firefox'
 
@@ -108,6 +109,11 @@ export type BrowserShellProfileRecord = {
    * backwards compatibility with profiles persisted before the field existed.
    */
   color?: string
+  /**
+   * Profile-level default search provider used when Chromium has not reported
+   * a native default engine yet.
+   */
+  searchProvider?: SearchProvider
 }
 
 export type BrowserShellProfileExtensionAccessPolicy = {

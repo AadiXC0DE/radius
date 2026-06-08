@@ -89,3 +89,34 @@ test('browser update button uses macOS blue pill and compact icon styles', () =>
     /-webkit-app-region: no-drag;/,
   )
 })
+
+test('browser update progress renders in a popped-out status window', () => {
+  assert.match(
+    UPDATE_BUTTON_SOURCE,
+    /browser-update-button-popover/,
+  )
+  assert.match(
+    UPDATE_BUTTON_SOURCE,
+    /<output className="browser-update-button-popover">/,
+  )
+  assert.match(
+    UPDATE_BUTTON_SOURCE,
+    /aria-live=\{showProgressPopover \? 'polite' : undefined\}/,
+  )
+  assert.match(
+    UPDATE_BUTTON_SOURCE,
+    /Math\.round\(state\.progress\)/,
+  )
+  assert.match(
+    BROWSER_SHELL_CSS,
+    /\.browser-update-button-popover \{[\s\S]*position: absolute;[\s\S]*width: 172px;/,
+  )
+  assert.match(
+    BROWSER_SHELL_CSS,
+    /\.browser-update-button-shell--pill \.browser-update-button-popover \{[\s\S]*top: calc\(100% \+ 8px\);/,
+  )
+  assert.match(
+    BROWSER_SHELL_CSS,
+    /\.browser-update-button-shell--icon \.browser-update-button-popover \{[\s\S]*left: calc\(100% \+ 8px\);/,
+  )
+})

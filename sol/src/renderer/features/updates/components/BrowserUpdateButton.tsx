@@ -73,6 +73,18 @@ function getTooltipTitle(state: BrowserShellUpdateState): string {
   return state.version ? `Update to ${state.version}` : 'Update available'
 }
 
+function getProgressLabel(state: BrowserShellUpdateState): string | null {
+  if (state.status === 'downloading') {
+    return state.progress !== undefined ? `${Math.round(state.progress)}%` : null
+  }
+  return null
+}
+
+function getProgressPopoverTitle(state: BrowserShellUpdateState): string {
+  if (state.status === 'installing') return 'Installing update'
+  return 'Downloading update'
+}
+
 export function BrowserUpdateButton({ variant = 'pill' }: BrowserUpdateButtonProps) {
   const [state, setState] = useState<BrowserShellUpdateState | null>(null)
   const [actionPending, setActionPending] = useState(false)
@@ -105,6 +117,12 @@ export function BrowserUpdateButton({ variant = 'pill' }: BrowserUpdateButtonPro
   const busy = actionPending || visibleState?.status === 'downloading' || visibleState?.status === 'installing'
   const label = visibleState ? getButtonLabel(visibleState) : 'Update'
   const tooltipTitle = visibleState ? getTooltipTitle(visibleState) : 'Update available'
+  const progressLabel = visibleState ? getProgressLabel(visibleState) : null
+  const progressPopoverTitle = visibleState ? getProgressPopoverTitle(visibleState) : null
+  const showProgressPopover = Boolean(
+    visibleState && (visibleState.status === 'downloading' || visibleState.status === 'installing'),
+  )
+  const progressValue = visibleState?.progress
   const className = useMemo(
     () => [
       'browser-update-button',
@@ -145,24 +163,52 @@ export function BrowserUpdateButton({ variant = 'pill' }: BrowserUpdateButtonPro
 
   return (
     <Tooltip title={tooltipTitle}>
-      <button
-        type="button"
-        className={className}
-        aria-label={tooltipTitle}
-        data-update-status={visibleState.status}
-        disabled={busy}
-        onClick={runUpdateAction}
+      <div
+        className={`browser-update-button-shell browser-update-button-shell--${variant}`}
+        aria-live={showProgressPopover ? 'polite' : undefined}
       >
-        {variant === 'icon' ? (
-          busy ? (
-            <Loader2 className="browser-update-button__icon browser-update-button__spinner" aria-hidden="true" />
+        <button
+          type="button"
+          className={className}
+          aria-label={tooltipTitle}
+          data-update-status={visibleState.status}
+          disabled={busy}
+          onClick={runUpdateAction}
+        >
+          {variant === 'icon' ? (
+            busy ? (
+              <Loader2 className="browser-update-button__icon browser-update-button__spinner" aria-hidden="true" />
+            ) : (
+              <Download className="browser-update-button__icon" aria-hidden="true" />
+            )
           ) : (
-            <Download className="browser-update-button__icon" aria-hidden="true" />
-          )
-        ) : (
-          <span className="browser-update-button__label">{label}</span>
-        )}
-      </button>
+            <span className="browser-update-button__label">{label}</span>
+          )}
+        </button>
+        {showProgressPopover && progressPopoverTitle ? (
+          <output className="browser-update-button-popover">
+            <div className="browser-update-button-popover__header">
+              <span className="browser-update-button-popover__title">{progressPopoverTitle}</span>
+              {progressLabel ? (
+                <span className="browser-update-button-popover__percent">{progressLabel}</span>
+              ) : null}
+            </div>
+            <div
+              className="browser-update-button-popover__track"
+              data-indeterminate={progressValue === undefined ? 'true' : undefined}
+            >
+              <span
+                className="browser-update-button-popover__bar"
+                style={
+                  progressValue !== undefined
+                    ? { width: `${Math.max(0, Math.min(progressValue, 100))}%` }
+                    : undefined
+                }
+              />
+            </div>
+          </output>
+        ) : null}
+      </div>
     </Tooltip>
   )
 }

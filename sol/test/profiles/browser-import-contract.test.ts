@@ -148,6 +148,23 @@ test('browser import preloads imported startup tabs before the wizard closes', (
   assert.match(dialog, /item\.id === 'safari-passwords'\) return options\.importPasswords/)
 })
 
+test('new Sol profiles default to Google search without overriding imported profiles', () => {
+  const types = readBrowserShellSource('src/shared/profiles/types.ts')
+  const createOrImportProfile = readBrowserShellSource('src/main/features/profiles/import/create-or-import-profile.ts')
+
+  assert.match(types, /import type \{ SearchProvider \} from '@shared\/navigation\/intent'/)
+  assert.match(types, /searchProvider\?: SearchProvider/)
+  assert.match(createOrImportProfile, /import \{ DEFAULT_SEARCH_PROVIDER, type SearchProvider \} from '@shared\/navigation\/intent'/)
+  assert.match(createOrImportProfile, /setSearchProviderPrefs\?: \(patch: \{ searchProvider\?: SearchProvider \}\) => boolean/)
+  assert.match(createOrImportProfile, /searchProvider: metadata\.searchProvider \?\? fallback\.searchProvider/)
+  assert.match(createOrImportProfile, /function applyDefaultSearchProvider/)
+  assert.match(createOrImportProfile, /browserSession\.setSearchProviderPrefs\?\.\(\{ searchProvider \}\)/)
+  assert.match(createOrImportProfile, /const searchProvider = options\.searchProvider \?\?\s*\(importPath \? undefined : DEFAULT_SEARCH_PROVIDER\)/)
+  assert.match(createOrImportProfile, /applyDefaultSearchProvider\(browserSession, searchProvider\)/)
+  assert.match(createOrImportProfile, /searchProvider: DEFAULT_SEARCH_PROVIDER/)
+  assert.match(createOrImportProfile, /searchProvider: options\.searchProvider/)
+})
+
 test('Dia encrypted pinned tabs are read only after the user selects Dia', () => {
   const source = readBrowserShellSource('src/main/features/profiles/import/browser-import-discovery.ts')
   const discoverStart = source.indexOf('function discoverChromiumProfiles')
