@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { ChevronDown, CircleX, X } from 'lucide-react'
+import { ChevronDown, CircleX, PencilLine, X } from 'lucide-react'
 import { MultiFileDiff, PatchDiff } from '@pierre/diffs/react'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
 import { vscDarkPlus, vs } from 'react-syntax-highlighter/dist/cjs/styles/prism'
@@ -336,6 +336,7 @@ export function EditToolPresentation({
   const showHoverEffect = isHeaderHovered && !isActionButtonHovered && !active && showDiff
   const statusLabel = getEditStatusLabel({ active, hasError, wasCancelled, newFile })
   const showStatusLabel = active || hasError || wasCancelled
+  const compact = !active && !showDiff && !diffContent && !hasRenderableFiles
 
   React.useEffect(() => {
     setUsePlainFallback(false)
@@ -363,6 +364,24 @@ export function EditToolPresentation({
         'data-replay-has-diff': showDiff ? 'true' : 'false',
       }
     : undefined
+
+  if (compact) {
+    return (
+      <div className="inline-flex w-fit max-w-full items-center gap-1 self-start text-left leading-5 text-neutral-400 dark:text-neutral-500">
+        {hasError ? (
+          <X className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8} />
+        ) : wasCancelled ? (
+          <CircleX className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8} />
+        ) : (
+          <PencilLine className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8} />
+        )}
+        <span className="flex min-w-0 max-w-[min(56rem,calc(100vw-10rem))] items-center gap-1.5 overflow-hidden truncate text-sm leading-5">
+          <span className="shrink-0 text-current">{statusLabel}</span>
+          <span className="truncate text-current">{displayName}</span>
+        </span>
+      </div>
+    )
+  }
 
   return (
     <div
@@ -521,12 +540,6 @@ export function EditToolPresentation({
           }`}
         >
           <PlainPatchFallback content={diffContent} isDarkMode={isDarkMode} />
-        </div>
-      ) : null}
-
-      {!active && !hasError && !diffContent && !hasRenderableFiles ? (
-        <div className="border-t border-(--chat-surface-border) px-3 py-2">
-          <p className="text-xs text-(--browser-chrome-icon)">No diff provided.</p>
         </div>
       ) : null}
     </div>

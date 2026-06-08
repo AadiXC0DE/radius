@@ -103,8 +103,9 @@ function extractPayload(item) {
     const success = result.success && typeof result.success === 'object'
         ? result.success
         : {};
-    const error = result.error && typeof result.error === 'object'
-        ? result.error
+    const rawError = result.error ?? payload.error;
+    const error = rawError && typeof rawError === 'object'
+        ? rawError
         : {};
     const args = payload.args && typeof payload.args === 'object'
         ? payload.args

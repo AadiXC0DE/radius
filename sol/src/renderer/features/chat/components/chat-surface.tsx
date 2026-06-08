@@ -916,6 +916,7 @@ function ShellChatComposerControllerHost({
   } = useChatSend({
     session,
     activeConversation,
+    chatContext,
     pendingSeed,
     readyAttachments,
     hasPendingAttachments,

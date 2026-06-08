@@ -190,8 +190,9 @@ function extractPayload(item: ToolItem): {
   const success = result.success && typeof result.success === 'object'
     ? result.success as Record<string, unknown>
     : {}
-  const error = result.error && typeof result.error === 'object'
-    ? result.error as Record<string, unknown>
+  const rawError = result.error ?? payload.error
+  const error = rawError && typeof rawError === 'object'
+    ? rawError as Record<string, unknown>
     : {}
   const args = payload.args && typeof payload.args === 'object'
     ? payload.args as Record<string, unknown>

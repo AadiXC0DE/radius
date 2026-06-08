@@ -23,7 +23,9 @@ export const EditTool: React.FC<{ item: ToolItem; payload: any }> = ({ item, pay
 
   const result = payload && typeof payload === 'object' ? payload.result : undefined
   const success = result && typeof result === 'object' ? result.success : undefined
-  const error = result && typeof result === 'object' ? result.error : undefined
+  const error =
+    (result && typeof result === 'object' ? result.error : undefined) ??
+    (payload && typeof payload === 'object' ? payload.error : undefined)
   const args = payload && typeof payload === 'object' ? (payload.args ?? {}) : {}
   const streamingOutput = toolContentToString(payload?.streamingOutput)
 

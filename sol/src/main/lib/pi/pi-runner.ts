@@ -70,6 +70,14 @@ export interface PiChatSink {
   authFallback(message: string): void
 }
 
+export type GeneratePiChatTitleOptions = {
+  requestId: string
+  conversationId: string
+  cwd: string
+  context: BrowserShellChatStartRequest['context']
+  userMessage: string
+}
+
 interface ActiveRun {
   run?: PiRun
 }
@@ -279,6 +287,46 @@ export function steerPiRun(requestId: string, message: string, images?: SolAgent
 
 export function resetIdlePiSessions(): void {
   solAgentHostManager.resetIdlePiSessions()
+}
+
+export async function generatePiChatTitle(options: GeneratePiChatTitleOptions): Promise<string | null> {
+  if (!getBundledPiCliPath()) {
+    throw new Error(
+      'Bundled inference provider agent is not installed in this build. Install dependencies so @earendil-works/pi-coding-agent is available.',
+    )
+  }
+
+  const runtime = options.context.runtime
+  const selectedModel = parsePiRuntimeModel(runtime.model?.trim() || PI_CODEX_DEFAULT_RUNTIME_MODEL_ID)
+  if (!await hasPiProviderAuth(selectedModel.provider)) {
+    const provider = getPiInferenceProviderDefinition(selectedModel.provider)
+    throw new Error(`Connect ${provider.label} in Settings > Chat before generating chat titles.`)
+  }
+
+  const titlePrompt = [
+    'Generate a short, descriptive title for this chat conversation.',
+    'Rules:',
+    '- Use 3-6 words.',
+    '- Return only the title.',
+    '- Do not wrap it in quotes.',
+    '- Do not add punctuation at the end.',
+    '',
+    'First user message:',
+    options.userMessage,
+  ].join('\n')
+
+  const title = await solAgentHostManager.generatePiTitle({
+    requestId: options.requestId,
+    chatId: `title:${options.conversationId}:${options.requestId}`,
+    cwd: options.cwd,
+    selectedModel,
+    runtimeSettings: {
+      ...parsePiRuntimeSettingsFromRuntime(runtime),
+      purpose: 'title-generation',
+    },
+    prompt: titlePrompt,
+  })
+  return title
 }
 
 export async function prewarmPi(request?: BrowserShellChatPrewarmRequest): Promise<BrowserShellChatPrewarmResponse> {

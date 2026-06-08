@@ -1,6 +1,9 @@
+import type { BrowserShellChatContextPayload } from '@shared/chat/contracts'
+
 export type GenerateTitleOptions = {
   userMessage: string
   maxLength?: number
+  context: BrowserShellChatContextPayload
 }
 
 export type GenerateTitleResult = {
@@ -13,6 +16,7 @@ export type ChatTitleUpdateListener = (sessionId: string, title: string) => void
 export type MaybeGenerateConversationTitleOptions = {
   conversationId: string
   currentLabel: string
+  context: BrowserShellChatContextPayload
   pendingSeed?: string | null
   userMessage: string
   onTitle: (title: string) => void
@@ -52,6 +56,7 @@ class BrowserShellChatTitleService {
       const result = await window.browserShell.generateChatTitle({
         userMessage: options.userMessage,
         maxLength: options.maxLength,
+        context: options.context,
       })
       if (result.title) {
         this.generatedTitles.set(sessionId, result.title)
@@ -77,6 +82,7 @@ export const browserShellChatTitleService = new BrowserShellChatTitleService()
 export async function maybeGenerateConversationTitle({
   conversationId,
   currentLabel,
+  context,
   pendingSeed,
   userMessage,
   onTitle,
@@ -93,6 +99,7 @@ export async function maybeGenerateConversationTitle({
 
   const result = await browserShellChatTitleService.generateTitle(conversationId, {
     userMessage: firstUserMessage,
+    context,
   })
   if (result.title) {
     onTitle(result.title)

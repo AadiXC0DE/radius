@@ -46,9 +46,11 @@ function registerBrowserHarnessTools(pi: PiHost): void {
   }
 }
 
-function runtimePurpose(): 'chat' | 'memory-consolidation' {
+function runtimePurpose(): 'chat' | 'memory-consolidation' | 'title-generation' {
   const options = readRuntimeOptions() as PiRuntimeOptions | null
-  return options?.purpose === 'memory-consolidation' ? 'memory-consolidation' : 'chat'
+  if (options?.purpose === 'memory-consolidation') return 'memory-consolidation'
+  if (options?.purpose === 'title-generation') return 'title-generation'
+  return 'chat'
 }
 
 function memoryRoot(): string | null {
@@ -210,6 +212,11 @@ function inspectorRuntimeSettings(pi: PiHost): void {
 
     if (runtimePurpose() === 'memory-consolidation') {
       pi.setActiveTools(['read', 'grep', 'find', 'ls', 'edit', 'write'])
+      return systemPrompt ? { systemPrompt } : undefined
+    }
+
+    if (runtimePurpose() === 'title-generation') {
+      pi.setActiveTools([])
       return systemPrompt ? { systemPrompt } : undefined
     }
 

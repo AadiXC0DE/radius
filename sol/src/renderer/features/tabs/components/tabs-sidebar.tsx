@@ -1,5 +1,6 @@
 import {
   type CSSProperties,
+  type PointerEvent,
   type SetStateAction,
   type UIEvent,
   useCallback,
@@ -98,10 +99,32 @@ import {
   SIDEBAR_TAB_GEOMETRY,
 } from '@renderer/features/tabs/lib/sidebar-drag-constants'
 import { getScreenRect } from '@renderer/features/tabs/lib/sidebar-screen-geometry'
+import { useDragOrClick } from '@renderer/shared/hooks/use-drag-or-click'
 
 type SidebarStyle = CSSProperties & Record<`--${string}`, string | number | undefined>
 type DraggingGroupVisual = { groupId: string; offsetY: number }
 type SidebarRenderRows = ReturnType<typeof useSidebarLayoutState>['renderRows']
+
+const SIDEBAR_WINDOW_DRAG_INTERACTIVE_SELECTOR = [
+  'button',
+  'input',
+  'textarea',
+  'select',
+  'a',
+  '[role="button"]',
+  '[data-no-window-drag]',
+  '.tabs-sidebar__tab',
+  '.tabs-sidebar__pinned-tab',
+  '.tabs-sidebar__group-header',
+  '.tabs-sidebar__footer-item',
+  '.tabs-sidebar__resize-handle',
+].join(',')
+
+function shouldStartSidebarWindowDrag(event: PointerEvent<HTMLElement>): boolean {
+  const target = event.target
+  if (!(target instanceof Element)) return true
+  return !target.closest(SIDEBAR_WINDOW_DRAG_INTERACTIVE_SELECTOR)
+}
 
 type PreparedSidebarRenderRows = {
   groupHeaderIndexById: ReadonlyMap<string, number>
@@ -889,12 +912,14 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   ])
 
   useEffect(() => {
+    const sidebarItemElements = sidebarItemElementRefs.current
+    const pinnedSectionElement = pinnedSectionElementRef.current
     return () => {
       cancelSidebarRuntimeReorderPreviewSettle()
       clearSidebarPinnedRuntimeTransformCommandFrame(
-        sidebarItemElementRefs.current,
+        sidebarItemElements,
         sidebarPinnedRuntimeTransformFrameRef.current,
-        pinnedSectionElementRef.current,
+        pinnedSectionElement,
       )
     }
   }, [cancelSidebarRuntimeReorderPreviewSettle, sidebarItemElementRefs])
@@ -1392,6 +1417,19 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       event.stopPropagation()
     },
   }), [sidebarRowDragHandlers])
+  const { onPointerDown: handleSidebarWindowDragPointerDown } = useDragOrClick({
+    onClick: () => {
+      // Empty-space click on the sidebar is a no-op.
+    },
+    onDragStart: ({ screenX, screenY }) => {
+      void window.browserShell.beginWindowDrag({ screenX, screenY })
+    },
+  })
+  const handleSidebarPointerDown = useCallback((event: PointerEvent<HTMLElement>) => {
+    if (!shouldStartSidebarWindowDrag(event)) return
+    handleSidebarWindowDragPointerDown(event)
+  }, [handleSidebarWindowDragPointerDown])
+
   return (
     <aside
       className="tabs-sidebar"
@@ -1400,6 +1438,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       data-resizing={isResizingSidebar ? 'true' : 'false'}
       data-tab-dragging={sidebarMotionSuppressed ? 'true' : 'false'}
       aria-hidden={collapsed}
+      onPointerDown={handleSidebarPointerDown}
       style={{
         '--tabs-sidebar-width': collapsed ? '0px' : `${sidebarWidth}px`,
       } as SidebarStyle}

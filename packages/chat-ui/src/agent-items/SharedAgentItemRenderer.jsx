@@ -74,7 +74,7 @@ function SharedToolItemView({ item, nestedInSharedHeading, }) {
     const payload = (item.payload ?? {});
     const args = payload.args ?? {};
     const success = (payload.result?.success ?? {});
-    const errorObj = payload.result?.error;
+    const errorObj = (payload.result?.error ?? payload.error);
     const hasError = Boolean(errorObj);
     const toolName = (item.toolName ?? '').toLowerCase();
     if (isBrowserHarnessToolName(toolName)) {

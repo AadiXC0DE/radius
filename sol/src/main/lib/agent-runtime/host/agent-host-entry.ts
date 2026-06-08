@@ -34,6 +34,7 @@ import {
 } from './pi-tcc-telemetry'
 
 const PI_RPC_COMMAND_TIMEOUT_MS = 30_000
+const PI_TITLE_GENERATION_TIMEOUT_MS = 20_000
 const providerRetryCoordinator = new PiProviderRetryCoordinator()
 
 type PiRpcResponse = {
@@ -749,6 +750,103 @@ async function prewarmPiSession(
   }
 }
 
+async function generatePiTitle(
+  message: Extract<SolAgentHostClientMessage, { type: 'generate_pi_title' }>,
+): Promise<void> {
+  let session: PiSession | undefined
+  let run: PiRun | undefined
+
+  try {
+    session = await getOrCreatePiSession(message.cwd, message.chatId, message.pi)
+    const activeSession = session
+    if (activeSession.currentRun) {
+      throw new Error('The inference provider is already working on this title request.')
+    }
+
+    await writePiRuntimeOptions(activeSession, {
+      ...message.runtimeSettings,
+      purpose: 'title-generation',
+    })
+    await ensurePiSelectedModel(activeSession, message.selectedModel)
+    await ensurePiThinkingLevel(activeSession, message.runtimeSettings.intelligenceLevel)
+
+    run = {
+      commandId: '',
+      requestId: message.requestId,
+      conversationId: message.chatId,
+      runId: `pi-title-${message.requestId}`,
+      modelId: message.selectedModel.runtimeModelId,
+      chatMode: message.runtimeSettings.chatMode,
+      assistantTextByKey: new Map(),
+      aborted: false,
+      emittedEventCount: 0,
+      providerRetryNoticeCount: 0,
+      providerRetryState: {
+        attempts: 0,
+        pausedMs: 0,
+      },
+      resolve: () => undefined,
+      reject: () => undefined,
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      const commandId = `title-${++activeSession.nextCommand}`
+      const activeRun = run
+      if (!activeRun) {
+        reject(new Error('Title generation run was not initialized.'))
+        return
+      }
+      const timeout = setTimeout(() => {
+        activeRun.aborted = true
+        reject(new Error('Timed out generating chat title.'))
+      }, PI_TITLE_GENERATION_TIMEOUT_MS)
+      const settle = (callback: () => void) => {
+        clearTimeout(timeout)
+        callback()
+      }
+      activeRun.commandId = commandId
+      activeRun.resolve = () => settle(resolve)
+      activeRun.reject = (error) => settle(() => reject(error))
+      activeSession.currentRun = activeRun
+      activeSession.child.stdin.write(`${JSON.stringify({
+        id: commandId,
+        type: 'prompt',
+        message: message.prompt,
+      })}\n`)
+    })
+
+    if (run.providerRetry) {
+      throw new Error(run.providerRetry.message)
+    }
+    if (run.completionReason && run.completionReason !== 'completed') {
+      throw new Error(run.completionMessage || `Title generation ${run.completionReason}.`)
+    }
+
+    const response = await sendPiRpcCommand(activeSession, {
+      type: 'get_last_assistant_text',
+    })
+    const data = response.data as { text?: unknown } | undefined
+    const title = typeof data?.text === 'string' ? data.text : ''
+    send({
+      type: 'pi_title_generated',
+      requestId: message.requestId,
+      title: title.trim() || null,
+    })
+  } catch (error) {
+    send({
+      type: 'pi_title_generated',
+      requestId: message.requestId,
+      title: null,
+      error: error instanceof Error ? error.message : String(error),
+    })
+  } finally {
+    if (session && session.currentRun === run) {
+      session.currentRun = undefined
+    }
+    if (session) resetPiSession(session)
+  }
+}
+
 function abortPiTurn(requestId: string): void {
   const active = activeRuns.get(requestId)
   if (!active) return
@@ -809,6 +907,9 @@ function handleClientMessage(message: SolAgentHostClientMessage): void {
       return
     case 'prewarm_pi_session':
       void prewarmPiSession(message)
+      return
+    case 'generate_pi_title':
+      void generatePiTitle(message)
       return
     case 'abort_pi_turn':
       abortPiTurn(message.requestId)

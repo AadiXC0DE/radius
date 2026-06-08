@@ -143,11 +143,12 @@ function SharedToolItemView({
   const payload = (item.payload ?? {}) as {
     args?: Record<string, unknown>
     result?: { success?: unknown; error?: unknown }
+    error?: unknown
     streamingOutput?: string
   }
   const args = payload.args ?? {}
   const success = (payload.result?.success ?? {}) as Record<string, unknown>
-  const errorObj = payload.result?.error as Record<string, unknown> | undefined
+  const errorObj = (payload.result?.error ?? payload.error) as Record<string, unknown> | undefined
   const hasError = Boolean(errorObj)
   const toolName = (item.toolName ?? '').toLowerCase()
 

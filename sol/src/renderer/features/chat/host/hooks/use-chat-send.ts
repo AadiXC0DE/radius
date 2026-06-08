@@ -2,6 +2,7 @@ import * as React from 'react'
 
 import type { BrowserTabAttachmentDescriptor, ChatMessageMetadata, MentionContextDescriptor } from '@inspector/contracts'
 import type { SendMessageOptions } from '@inspector/chat-core'
+import type { BrowserShellChatContextPayload } from '@shared/chat/contracts'
 
 import { maybeGenerateConversationTitle } from '@renderer/features/chat/services/chat-title-service'
 import {
@@ -31,6 +32,7 @@ type Session = ReturnType<typeof useBrowserShellChatSession>
 interface UseChatSendOptions {
   session: Pick<Session, 'sendMessage' | 'sendMessageWithPreflight' | 'steerMessage' | 'isStreaming'>
   activeConversation: ActiveConversationIdentity
+  chatContext: BrowserShellChatContextPayload
   pendingSeed: string | null
   readyAttachments: BrowserShellImageAttachment[]
   hasPendingAttachments: boolean
@@ -193,6 +195,7 @@ export function useChatSend(options: UseChatSendOptions): {
       const {
         session: { sendMessage, sendMessageWithPreflight, isStreaming },
         activeConversation,
+        chatContext,
         pendingSeed,
         prepareSend,
         updateConversationLabel,
@@ -202,6 +205,7 @@ export function useChatSend(options: UseChatSendOptions): {
       void maybeGenerateConversationTitle({
         conversationId: activeConversation.conversation.id,
         currentLabel: activeConversation.conversation.label,
+        context: chatContext,
         pendingSeed,
         userMessage: prepared.text,
         onTitle: (title) => {

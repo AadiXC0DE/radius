@@ -46,7 +46,7 @@ export type SolAgentHostRuntimeSettings = {
   intelligenceLevel: PiCodexIntelligenceLevel
   speed: PiCodexSpeed
   chatMode: BrowserShellChatMode
-  purpose?: 'chat' | 'memory-consolidation'
+  purpose?: 'chat' | 'memory-consolidation' | 'title-generation'
   memoryRoot?: string
 }
 
@@ -73,6 +73,16 @@ export type SolAgentHostClientMessage =
       cwd: string
       selectedModel: ParsedPiRuntimeModel
       runtimeSettings: SolAgentHostRuntimeSettings
+      pi: SolAgentHostPiConfig
+    }
+  | {
+      type: 'generate_pi_title'
+      requestId: string
+      chatId: string
+      cwd: string
+      selectedModel: ParsedPiRuntimeModel
+      runtimeSettings: SolAgentHostRuntimeSettings
+      prompt: string
       pi: SolAgentHostPiConfig
     }
   | {
@@ -117,6 +127,12 @@ export type SolAgentHostServerMessage =
       type: 'pi_turn_end'
       requestId: string
       payload: BrowserShellChatEndPayload
+    }
+  | {
+      type: 'pi_title_generated'
+      requestId: string
+      title: string | null
+      error?: string
     }
   | {
       type: 'error'

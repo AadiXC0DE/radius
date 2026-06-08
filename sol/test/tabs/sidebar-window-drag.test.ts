@@ -32,3 +32,16 @@ test('tabs sidebar scroll body opts out of window dragging so wheel scrolling wo
   assert.match(footerItemRule, /-webkit-app-region:\s*no-drag;/)
   assert.match(resizeHandleRule, /-webkit-app-region:\s*no-drag;/)
 })
+
+test('tabs sidebar background hands off drag gestures to native window drag', () => {
+  const sidebarSource = readBrowserShellSource('src/renderer/features/tabs/components/tabs-sidebar.tsx')
+
+  assert.match(sidebarSource, /useDragOrClick\(/)
+  assert.match(sidebarSource, /beginWindowDrag\(\{\s*screenX,\s*screenY\s*\}\)/)
+  assert.match(sidebarSource, /onPointerDown=\{handleSidebarPointerDown\}/)
+  assert.match(sidebarSource, /SIDEBAR_WINDOW_DRAG_INTERACTIVE_SELECTOR/)
+  assert.match(sidebarSource, /\.tabs-sidebar__tab/)
+  assert.match(sidebarSource, /\.tabs-sidebar__pinned-tab/)
+  assert.match(sidebarSource, /\.tabs-sidebar__group-header/)
+  assert.match(sidebarSource, /\.tabs-sidebar__resize-handle/)
+})

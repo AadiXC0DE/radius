@@ -10,7 +10,7 @@ export const WriteTool = ({ item, payload }) => {
     const active = (item.status === 'started' || item.status === 'streaming') && isGlobalStreaming;
     const wasCancelled = item.status === 'cancelled' || ((item.status === 'started' || item.status === 'streaming') && !isGlobalStreaming);
     const success = payload?.result?.success;
-    const error = payload?.result?.error;
+    const error = payload?.result?.error ?? payload?.error;
     const args = payload?.args ?? {};
     const path = success?.path ??
         args?.path ??

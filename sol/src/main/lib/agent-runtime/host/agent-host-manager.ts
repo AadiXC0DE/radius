@@ -50,8 +50,22 @@ export type PrewarmHostedPiSessionOptions = {
   runtimeSettings: SolAgentHostRuntimeSettings
 }
 
+export type GenerateHostedPiTitleOptions = {
+  requestId: string
+  chatId: string
+  cwd: string
+  selectedModel: ParsedPiRuntimeModel
+  runtimeSettings: SolAgentHostRuntimeSettings
+  prompt: string
+}
+
 type PendingPiTurn = PiTurnCallbacks & {
   resolve: (payload: BrowserShellChatEndPayload) => void
+  reject: (error: Error) => void
+}
+
+type PendingPiTitle = {
+  resolve: (title: string | null) => void
   reject: (error: Error) => void
 }
 
@@ -66,6 +80,7 @@ class SolAgentHostManager {
   private readyTimeout: NodeJS.Timeout | null = null
   private piConfigPromise: Promise<SolAgentHostPiConfig> | null = null
   private readonly pendingPiTurns = new Map<string, PendingPiTurn>()
+  private readonly pendingPiTitles = new Map<string, PendingPiTitle>()
 
   constructor() {
     onSkillsChanged(() => {
@@ -112,6 +127,26 @@ class SolAgentHostManager {
       type: 'prewarm_pi_session',
       ...options,
       pi,
+    })
+  }
+
+  async generatePiTitle(options: GenerateHostedPiTitleOptions): Promise<string | null> {
+    await this.ensureStarted()
+    const pi = await this.buildPiConfig()
+    const message: SolAgentHostClientMessage = {
+      type: 'generate_pi_title',
+      ...options,
+      pi,
+    }
+
+    return new Promise<string | null>((resolve, reject) => {
+      this.pendingPiTitles.set(options.requestId, { resolve, reject })
+      try {
+        this.send(message)
+      } catch (error) {
+        this.pendingPiTitles.delete(options.requestId)
+        reject(error instanceof Error ? error : new Error(String(error)))
+      }
     })
   }
 
@@ -279,15 +314,32 @@ class SolAgentHostManager {
         pending.resolve(message.payload)
         return
       }
+      case 'pi_title_generated': {
+        const pending = this.pendingPiTitles.get(message.requestId)
+        if (!pending) return
+        this.pendingPiTitles.delete(message.requestId)
+        if (message.error) {
+          pending.reject(new Error(message.error))
+        } else {
+          pending.resolve(message.title)
+        }
+        return
+      }
       case 'error': {
         if (!message.requestId) {
           console.warn('[sol-agent-host] error:', message.message)
           return
         }
         const pending = this.pendingPiTurns.get(message.requestId)
-        if (!pending) return
-        this.pendingPiTurns.delete(message.requestId)
-        pending.reject(new Error(message.message))
+        if (pending) {
+          this.pendingPiTurns.delete(message.requestId)
+          pending.reject(new Error(message.message))
+          return
+        }
+        const pendingTitle = this.pendingPiTitles.get(message.requestId)
+        if (!pendingTitle) return
+        this.pendingPiTitles.delete(message.requestId)
+        pendingTitle.reject(new Error(message.message))
         return
       }
     }
@@ -320,6 +372,10 @@ class SolAgentHostManager {
     this.child = null
     for (const [requestId, pending] of this.pendingPiTurns) {
       this.pendingPiTurns.delete(requestId)
+      pending.reject(error)
+    }
+    for (const [requestId, pending] of this.pendingPiTitles) {
+      this.pendingPiTitles.delete(requestId)
       pending.reject(error)
     }
   }
