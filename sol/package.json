@@ -18,6 +18,7 @@
     "build:release-kit-sdk": "node ./scripts/build-release-kit-sdk.cjs",
     "build:internal-pages": "node ./scripts/build-internal-pages.cjs",
     "build:pi-runtime-extension": "node ./scripts/build-pi-runtime-extension.cjs",
+    "sync:lobehub-icons": "node ./scripts/sync-lobehub-icons.mjs",
     "lint": "pnpm lint:eslint && pnpm lint:native && pnpm lint:release-packaging",
     "lint:eslint": "eslint \"src/**/*.{ts,tsx}\" \"scripts/**/*.{js,mjs,cjs}\" \"test/packaging/*.mjs\" --max-warnings=0",
     "lint:native": "node ./scripts/lint-native-sources.mjs --changed && pnpm build:native:addons",

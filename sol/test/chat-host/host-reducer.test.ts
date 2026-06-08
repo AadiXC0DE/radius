@@ -156,7 +156,7 @@ test('setRuntimeSelection normalizes an unknown provider to the default', () => 
   )
 })
 
-test('setRuntimeSelection falls back to defaultModelForProvider when no model is supplied', () => {
+test('setRuntimeSelection leaves model unset when no model is supplied', () => {
   const next = chatHostReducer(
     makeBaseState(),
     {
@@ -167,7 +167,7 @@ test('setRuntimeSelection falls back to defaultModelForProvider when no model is
     deps,
   )
   assert.equal(next.runtimeByConversationId.c1.provider, 'pi')
-  assert.equal(next.runtimeByConversationId.c1.model, 'pi-default')
+  assert.equal(next.runtimeByConversationId.c1.model, undefined)
   assert.equal(next.runtimeByConversationId.c1.intelligenceLevel, 'xhigh')
   assert.equal(next.runtimeByConversationId.c1.speed, 'standard')
   assert.equal(next.runtimeByConversationId.c1.chatMode, 'agent')
@@ -246,7 +246,7 @@ test('setRuntimeSelection keeps plan mode for the default Pi provider', () => {
   )
 
   assert.equal(next.runtimeByConversationId.c1.provider, 'pi')
-  assert.equal(next.runtimeByConversationId.c1.model, 'pi-default')
+  assert.equal(next.runtimeByConversationId.c1.model, undefined)
   assert.equal(next.runtimeByConversationId.c1.chatMode, 'plan')
 })
 

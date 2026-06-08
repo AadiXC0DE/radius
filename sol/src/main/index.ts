@@ -241,6 +241,7 @@ import {
   type NativeSettingsPreferences,
   updateNativeSettingsPreferences,
 } from '@main/features/settings/settings-preferences-store'
+import { getSettingsPreferencesPayload } from '@main/features/settings/settings-preferences-payload'
 import {
   BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL,
   BROWSER_KEYBINDINGS_GET_SNAPSHOT_CHANNEL,
@@ -1210,14 +1211,15 @@ function registerSettingsHandlers(): void {
   })
 
   ipcMain.handle('browser-shell:settings:get-preferences', () => {
-    return getNativeSettingsPreferences()
+    return getSettingsPreferencesPayload()
   })
 
   ipcMain.handle('browser-shell:settings:update-preferences', async (_event, updates) => {
     const result = await applySettingsPreferenceUpdates(updates)
+    const payload = getSettingsPreferencesPayload()
     for (const window of BrowserWindow.getAllWindows()) {
       if (!window.isDestroyed()) {
-        window.webContents.send('settings-preferences-updated', result)
+        window.webContents.send('settings-preferences-updated', payload)
         // The macOS traffic-light position is owned by AppKit, so we
         // can't move it from the renderer. Push the new layout's
         // origin into every live window here so toggling Settings →
@@ -1226,7 +1228,7 @@ function registerSettingsHandlers(): void {
         applyTrafficLightPositionForLayout(window, result.tabLayout)
       }
     }
-    return result
+    return payload
   })
 
   ipcMain.handle(BROWSER_KEYBINDINGS_GET_SNAPSHOT_CHANNEL, () => {

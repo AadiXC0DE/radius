@@ -88,6 +88,20 @@
 - (void)showChatAgentMenu:(NSButton*)sender {
   id associated = objc_getAssociatedObject(sender, kActionPayloadKey);
   NSDictionary* actionPayload = [associated isKindOfClass:[NSDictionary class]] ? (NSDictionary*)associated : nil;
+  id defaultAssociated = objc_getAssociatedObject(sender, kChatDefaultPayloadKey);
+  NSDictionary* defaultPayload = [defaultAssociated isKindOfClass:[NSDictionary class]] ? (NSDictionary*)defaultAssociated : nil;
+  id defaultValue = objc_getAssociatedObject(sender, kChatIsDefaultProviderKey);
+  BOOL isDefaultProvider = [defaultValue respondsToSelector:@selector(boolValue)] && [defaultValue boolValue];
+  id connectedValue = objc_getAssociatedObject(sender, kChatIsConnectedProviderKey);
+  BOOL isConnectedProvider = [connectedValue respondsToSelector:@selector(boolValue)] && [connectedValue boolValue];
+  id disconnectAssociated = objc_getAssociatedObject(sender, kChatDisconnectPayloadKey);
+  NSDictionary* disconnectPayload = [disconnectAssociated isKindOfClass:[NSDictionary class]] ? (NSDictionary*)disconnectAssociated : nil;
+  id menuLabelAssociated = objc_getAssociatedObject(sender, kChatMenuActionLabelKey);
+  NSString* menuActionLabel = [menuLabelAssociated isKindOfClass:[NSString class]] ? (NSString*)menuLabelAssociated : @"";
+  id secondaryAssociated = objc_getAssociatedObject(sender, kChatSecondaryPayloadKey);
+  NSDictionary* secondaryPayload = [secondaryAssociated isKindOfClass:[NSDictionary class]] ? (NSDictionary*)secondaryAssociated : nil;
+  id secondaryLabelAssociated = objc_getAssociatedObject(sender, kChatSecondaryActionLabelKey);
+  NSString* secondaryActionLabel = [secondaryLabelAssociated isKindOfClass:[NSString class]] ? (NSString*)secondaryLabelAssociated : @"";
 
   NSMenu* agentMenu = [[NSMenu alloc] init];
   agentMenu.autoenablesItems = NO;
@@ -95,12 +109,43 @@
     agentMenu.presentationStyle = NSMenuPresentationStyleRegular;
   }
 
-  NSMenuItem* disconnectItem = [[NSMenuItem alloc] initWithTitle:@"Disconnect" action:@selector(performNativeRowAction:) keyEquivalent:@""];
-  disconnectItem.target = self;
-  if (actionPayload) {
-    objc_setAssociatedObject(disconnectItem, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  NSMenuItem* defaultItem = [[NSMenuItem alloc] initWithTitle:@"Make Default Provider" action:@selector(performNativeRowAction:) keyEquivalent:@""];
+  defaultItem.target = self;
+  defaultItem.enabled = defaultPayload != nil && !isDefaultProvider;
+  if (defaultPayload) {
+    objc_setAssociatedObject(defaultItem, kActionPayloadKey, defaultPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   }
-  [agentMenu addItem:disconnectItem];
+  [agentMenu addItem:defaultItem];
+
+  BOOL hasActionSection = NO;
+  if (actionPayload) {
+    [agentMenu addItem:[NSMenuItem separatorItem]];
+    hasActionSection = YES;
+
+    NSString* actionTitle = menuActionLabel.length > 0 ? menuActionLabel : (isConnectedProvider ? @"Disconnect" : @"Connect");
+    NSMenuItem* connectionItem = [[NSMenuItem alloc] initWithTitle:actionTitle action:@selector(performNativeRowAction:) keyEquivalent:@""];
+    connectionItem.target = self;
+    objc_setAssociatedObject(connectionItem, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [agentMenu addItem:connectionItem];
+  }
+
+  if (secondaryPayload) {
+    if (!hasActionSection) {
+      [agentMenu addItem:[NSMenuItem separatorItem]];
+    }
+    NSString* secondaryTitle = secondaryActionLabel.length > 0 ? secondaryActionLabel : @"More Options";
+    NSMenuItem* secondaryItem = [[NSMenuItem alloc] initWithTitle:secondaryTitle action:@selector(performNativeRowAction:) keyEquivalent:@""];
+    secondaryItem.target = self;
+    objc_setAssociatedObject(secondaryItem, kActionPayloadKey, secondaryPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [agentMenu addItem:secondaryItem];
+  }
+
+  if (disconnectPayload && (!actionPayload || ![disconnectPayload isEqualToDictionary:actionPayload])) {
+    NSMenuItem* disconnectItem = [[NSMenuItem alloc] initWithTitle:@"Disconnect" action:@selector(performNativeRowAction:) keyEquivalent:@""];
+    disconnectItem.target = self;
+    objc_setAssociatedObject(disconnectItem, kActionPayloadKey, disconnectPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [agentMenu addItem:disconnectItem];
+  }
 
   NSPoint point = NSMakePoint(NSMaxX(sender.bounds), NSMaxY(sender.bounds));
   [agentMenu popUpMenuPositioningItem:nil atLocation:point inView:sender];

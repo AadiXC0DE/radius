@@ -1,28 +1,45 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, stat } from 'node:fs/promises'
+import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises'
 import { createServer, get, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
 
 import type { OAuthCredentials } from '@earendil-works/pi-ai/oauth'
+import {
+  PI_AZURE_OPENAI_PROVIDER_ID,
+  PI_INFERENCE_PROVIDERS,
+  type PiInferenceProviderId,
+} from '../../src/shared/pi/inference-providers.ts'
 
 import {
   clearPiOAuthProviderAuth,
   clearPiOpenAICodexAuth,
   createPiOpenAICodexCredentialsFromIdToken,
+  ensurePiModelsConfigFile,
+  ensurePiProviderAuthConfig,
+  ensurePiProviderModelsConfig,
+  getPiAzureOpenAIDeploymentNameMap,
   getPiAuthPath,
+  getPiModelsPath,
+  getPiProviderCredentialAuthStatus,
+  getPiProviderAuthStatus,
   hasPiOAuthProviderAuth,
   hasPiOpenAICodexAuth,
   hasPiProviderAuth,
+  loginToPiAnthropicOAuth,
   loginToPiOpenAICodex,
+  parsePiAnthropicAuthorizationInput,
   parsePiOpenAICodexAuthorizationInput,
+  PI_ANTHROPIC_PROVIDER_ID,
   PI_OPENAI_API_PROVIDER_ID,
   PI_OPENAI_CODEX_PROVIDER_ID,
   readPiAuthFile,
+  refreshPiOAuthProviderAuth,
   savePiOAuthProviderAuth,
   savePiOpenAICodexAuth,
   writePiAuthFile,
+  __piAnthropicAuthTest,
   __piOpenAICodexAuthTest,
 } from '../../src/main/lib/pi/pi-auth.ts'
 
@@ -39,6 +56,16 @@ function credentials(overrides: Partial<OAuthCredentials> = {}): OAuthCredential
 function fakeJwt(payload: Record<string, unknown>): string {
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
   return `${encode({ alg: 'none' })}.${encode(payload)}.signature`
+}
+
+function stripJsonCommentsForTest(input: string): string {
+  return input
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/.*$/gm, '$1')
+}
+
+function parseModelsJsonForTest<T>(input: string): T {
+  return JSON.parse(stripJsonCommentsForTest(input)) as T
 }
 
 async function tempAuthPath(): Promise<string> {
@@ -190,6 +217,11 @@ test('saving inference provider OAuth credentials targets the selected provider'
   assert.equal(auth[PI_OPENAI_CODEX_PROVIDER_ID]?.type === 'oauth' ? auth[PI_OPENAI_CODEX_PROVIDER_ID].access : undefined, 'codex-access')
   assert.equal(auth.anthropic?.type === 'oauth' ? auth.anthropic.access : undefined, 'claude-access')
   assert.equal(await hasPiOAuthProviderAuth('anthropic', authPath), true)
+  assert.deepEqual(await getPiProviderAuthStatus('anthropic', authPath), {
+    connected: true,
+    source: 'auth-file',
+    credentialType: 'oauth',
+  })
 
   await clearPiOAuthProviderAuth('anthropic', authPath)
   auth = await readPiAuthFile(authPath)
@@ -219,11 +251,292 @@ test('OpenAI API provider auth accepts runtime OPENAI_API_KEY', async () => {
 
   try {
     assert.equal(await hasPiProviderAuth(PI_OPENAI_API_PROVIDER_ID, authPath), true)
+    assert.deepEqual(await getPiProviderAuthStatus(PI_OPENAI_API_PROVIDER_ID, authPath), {
+      connected: true,
+      source: 'environment',
+      credentialType: 'api-key',
+    })
     assert.equal(await hasPiOAuthProviderAuth(PI_OPENAI_API_PROVIDER_ID, authPath), false)
   } finally {
     if (previous === undefined) delete process.env.OPENAI_API_KEY
     else process.env.OPENAI_API_KEY = previous
   }
+})
+
+test('provider auth config files are editable Pi auth and models.json files', async () => {
+  const authPath = await tempAuthPath()
+  const modelsPath = getPiModelsPath(dirname(authPath))
+
+  assert.equal(await ensurePiProviderAuthConfig('deepseek', authPath), authPath)
+  let auth = await readPiAuthFile(authPath)
+  assert.deepEqual(auth.deepseek, { type: 'api_key', key: '' })
+  assert.deepEqual(await getPiProviderAuthStatus('deepseek', authPath), {
+    connected: false,
+    source: 'none',
+    credentialType: 'none',
+  })
+
+  auth.deepseek = { type: 'api_key', key: 'sk-deepseek' }
+  await writePiAuthFile(auth, authPath)
+  assert.deepEqual(await getPiProviderAuthStatus('deepseek', authPath), {
+    connected: true,
+    source: 'auth-file',
+    credentialType: 'api-key',
+  })
+
+  const existingAuth = {
+    xai: { type: 'api_key' as const, key: 'sk-xai' },
+    deepseek: { type: 'api_key' as const, key: 'sk-deepseek' },
+  }
+  await writePiAuthFile(existingAuth, authPath)
+  assert.equal(await ensurePiProviderAuthConfig('deepseek', authPath), authPath)
+  auth = await readPiAuthFile(authPath)
+  assert.deepEqual(auth, existingAuth)
+
+  await clearPiOAuthProviderAuth('deepseek', authPath)
+  auth = await readPiAuthFile(authPath)
+  assert.equal(auth.deepseek, undefined)
+
+  assert.equal(await ensurePiModelsConfigFile(modelsPath), modelsPath)
+  await writeFile(modelsPath, `${JSON.stringify({
+    providers: {
+      deepseek: {
+        apiKey: 'DEEPSEEK_API_KEY',
+        models: [{ id: 'deepseek-chat' }],
+      },
+      'azure-openai-responses': {
+        apiKey: 'AZURE_OPENAI_API_KEY',
+        headers: {},
+      },
+    },
+  }, null, 2)}\n`)
+
+  assert.equal(await ensurePiProviderModelsConfig('deepseek', modelsPath), modelsPath)
+
+  assert.deepEqual(await getPiProviderAuthStatus('deepseek', authPath), {
+    connected: true,
+    source: 'models-json',
+    credentialType: 'api-key',
+  })
+
+  const modelsJson = parseModelsJsonForTest<{ providers?: Record<string, unknown> }>(
+    await readFile(modelsPath, 'utf8'),
+  )
+  assert.ok(modelsJson.providers?.deepseek)
+  assert.deepEqual(Object.keys(modelsJson.providers ?? {}), ['deepseek', 'azure-openai-responses'])
+})
+
+test('Anthropic OAuth and API key auth statuses are reported separately', async () => {
+  const authPath = await tempAuthPath()
+  const modelsPath = getPiModelsPath(dirname(authPath))
+
+  await writePiAuthFile({
+    anthropic: { type: 'oauth', ...credentials({ access: 'claude-access' }) },
+  }, authPath)
+  await ensurePiModelsConfigFile(modelsPath)
+  await writeFile(modelsPath, `${JSON.stringify({
+    providers: {
+      'azure-openai-responses': {
+        apiKey: 'AZURE_OPENAI_API_KEY',
+        headers: {},
+      },
+      anthropic: {
+        apiKey: 'ANTHROPIC_API_KEY',
+        headers: {},
+      },
+    },
+  }, null, 2)}\n`)
+  assert.equal(await ensurePiProviderModelsConfig('anthropic', modelsPath), modelsPath)
+
+  assert.deepEqual(await getPiProviderAuthStatus('anthropic', authPath), {
+    connected: true,
+    source: 'auth-file',
+    credentialType: 'oauth',
+  })
+  assert.deepEqual(await getPiProviderCredentialAuthStatus('anthropic', 'oauth', authPath), {
+    connected: true,
+    source: 'auth-file',
+    credentialType: 'oauth',
+  })
+  assert.deepEqual(await getPiProviderCredentialAuthStatus('anthropic', 'api-key', authPath), {
+    connected: true,
+    source: 'models-json',
+    credentialType: 'api-key',
+  })
+  const modelsJson = parseModelsJsonForTest<{ providers?: Record<string, unknown> }>(
+    await readFile(modelsPath, 'utf8'),
+  )
+  assert.deepEqual(Object.keys(modelsJson.providers ?? {}), ['azure-openai-responses', 'anthropic'])
+})
+
+test('provider-specific config helpers surface every API-key provider first', async () => {
+  const apiKeyProviders = PI_INFERENCE_PROVIDERS.filter((provider) => provider.authKind === 'api-key')
+  const fallbackProvider = 'openai' as PiInferenceProviderId
+  const alternateProvider = 'deepseek' as PiInferenceProviderId
+
+  for (const provider of apiKeyProviders) {
+    const authPath = await tempAuthPath()
+    const modelsPath = getPiModelsPath(dirname(authPath))
+    const distractorProvider = provider.id === fallbackProvider ? alternateProvider : fallbackProvider
+
+    const existingAuth = {
+      [distractorProvider]: { type: 'api_key' as const, key: 'sk-distractor' },
+    }
+    await writePiAuthFile(existingAuth, authPath)
+    assert.equal(await ensurePiProviderAuthConfig(provider.id, authPath), authPath)
+    const auth = await readPiAuthFile(authPath)
+    assert.deepEqual(auth, {
+      [provider.id]: { type: 'api_key', key: '' },
+      ...existingAuth,
+    })
+
+    await ensurePiModelsConfigFile(modelsPath)
+    await writeFile(modelsPath, `${JSON.stringify({
+      providers: {
+        [distractorProvider]: {
+          apiKey: 'DISTRACTOR_API_KEY',
+          headers: {},
+        },
+      },
+    }, null, 2)}\n`)
+    assert.equal(await ensurePiProviderModelsConfig(provider.id, modelsPath), modelsPath)
+    const modelsJson = parseModelsJsonForTest<{ providers?: Record<string, unknown> }>(
+      await readFile(modelsPath, 'utf8'),
+    )
+    assert.equal(Object.keys(modelsJson.providers ?? {})[0], provider.id)
+  }
+})
+
+test('provider config helpers do not rewrite existing provider entries', async () => {
+  const authPath = await tempAuthPath()
+  const modelsPath = getPiModelsPath(dirname(authPath))
+
+  await writePiAuthFile({
+    xai: { type: 'api_key', key: 'sk-xai' },
+    deepseek: { type: 'api_key', key: 'sk-deepseek' },
+  }, authPath)
+  const authBefore = await readFile(authPath, 'utf8')
+  assert.equal(await ensurePiProviderAuthConfig('deepseek', authPath), authPath)
+  assert.equal(await readFile(authPath, 'utf8'), authBefore)
+
+  await ensurePiModelsConfigFile(modelsPath)
+  await writeFile(modelsPath, `${JSON.stringify({
+    providers: {
+      xai: {
+        apiKey: 'XAI_API_KEY',
+        headers: {},
+      },
+      deepseek: {
+        apiKey: 'DEEPSEEK_API_KEY',
+        headers: {},
+      },
+    },
+  }, null, 2)}\n`)
+  const modelsBefore = await readFile(modelsPath, 'utf8')
+  assert.equal(await ensurePiProviderModelsConfig('deepseek', modelsPath), modelsPath)
+  assert.equal(await readFile(modelsPath, 'utf8'), modelsBefore)
+})
+
+test('Azure OpenAI models.json config includes base URL and deployment affordances', async () => {
+  const authPath = await tempAuthPath()
+  const modelsPath = getPiModelsPath(dirname(authPath))
+
+  await ensurePiModelsConfigFile(modelsPath)
+  assert.equal(await ensurePiProviderModelsConfig(PI_AZURE_OPENAI_PROVIDER_ID, modelsPath), modelsPath)
+  let modelsText = await readFile(modelsPath, 'utf8')
+  assert.match(modelsText, /\/\/ Azure OpenAI Responses:/)
+  assert.match(modelsText, /\/\/ Map Pi\/OpenAI model IDs to Azure deployment names\./)
+  let modelsJson = parseModelsJsonForTest<{
+    providers?: Record<string, {
+      apiKey?: unknown
+      baseUrl?: unknown
+      deploymentMap?: unknown
+      deploymentName?: unknown
+      headers?: unknown
+      models?: unknown
+    }>
+  }>(modelsText)
+  assert.deepEqual(modelsJson.providers?.[PI_AZURE_OPENAI_PROVIDER_ID], {
+    apiKey: 'AZURE_OPENAI_API_KEY',
+    headers: {},
+    baseUrl: 'https://YOUR_RESOURCE_NAME.openai.azure.com/openai/v1',
+    deploymentName: 'YOUR_DEPLOYMENT_NAME',
+    deploymentMap: {
+      'gpt-5.5': 'YOUR_DEPLOYMENT_NAME',
+    },
+  })
+  assert.deepEqual(await getPiProviderAuthStatus(PI_AZURE_OPENAI_PROVIDER_ID, authPath), {
+    connected: true,
+    source: 'models-json',
+    credentialType: 'api-key',
+  })
+
+  await writeFile(modelsPath, `${JSON.stringify({
+    providers: {
+      [PI_AZURE_OPENAI_PROVIDER_ID]: {
+        apiKey: 'AZURE_OPENAI_API_KEY',
+        headers: {},
+      },
+    },
+  }, null, 2)}\n`)
+  assert.equal(await ensurePiProviderModelsConfig(PI_AZURE_OPENAI_PROVIDER_ID, modelsPath), modelsPath)
+  modelsJson = parseModelsJsonForTest<{
+    providers?: Record<string, {
+      apiKey?: unknown
+      baseUrl?: unknown
+      deploymentMap?: unknown
+      deploymentName?: unknown
+      headers?: unknown
+      models?: unknown
+    }>
+  }>(await readFile(modelsPath, 'utf8'))
+  assert.equal(
+    modelsJson.providers?.[PI_AZURE_OPENAI_PROVIDER_ID]?.baseUrl,
+    'https://YOUR_RESOURCE_NAME.openai.azure.com/openai/v1',
+  )
+  assert.deepEqual(
+    modelsJson.providers?.[PI_AZURE_OPENAI_PROVIDER_ID]?.deploymentMap,
+    {
+      'gpt-5.5': 'YOUR_DEPLOYMENT_NAME',
+    },
+  )
+
+  await writeFile(modelsPath, `${JSON.stringify({
+    providers: {
+      [PI_AZURE_OPENAI_PROVIDER_ID]: {
+        apiKey: 'AZURE_OPENAI_API_KEY',
+        headers: {},
+        baseUrl: 'https://my-resource.openai.azure.com/openai/deployments/sol-gpt-55/responses?api-version=2025-04-01-preview',
+      },
+    },
+  }, null, 2)}\n`)
+  assert.equal(await ensurePiProviderModelsConfig(PI_AZURE_OPENAI_PROVIDER_ID, modelsPath), modelsPath)
+  modelsText = await readFile(modelsPath, 'utf8')
+  assert.match(modelsText, /\/\/ If you paste a \/openai\/deployments\/<name>\/responses URL/)
+  modelsJson = parseModelsJsonForTest<{
+    providers?: Record<string, {
+      apiKey?: unknown
+      baseUrl?: unknown
+      deploymentMap?: unknown
+      deploymentName?: unknown
+      headers?: unknown
+      models?: unknown
+    }>
+  }>(modelsText)
+  assert.deepEqual(modelsJson.providers?.[PI_AZURE_OPENAI_PROVIDER_ID], {
+    apiKey: 'AZURE_OPENAI_API_KEY',
+    headers: {},
+    baseUrl: 'https://my-resource.openai.azure.com/openai/v1',
+    deploymentName: 'sol-gpt-55',
+    deploymentMap: {
+      'gpt-5.5': 'sol-gpt-55',
+    },
+  })
+  assert.equal(getPiAzureOpenAIDeploymentNameMap(modelsPath), 'gpt-5.5=sol-gpt-55')
+
+  const modelsBefore = await readFile(modelsPath, 'utf8')
+  assert.equal(await ensurePiProviderModelsConfig(PI_AZURE_OPENAI_PROVIDER_ID, modelsPath), modelsPath)
+  assert.equal(await readFile(modelsPath, 'utf8'), modelsBefore)
 })
 
 test('OpenAI Codex callback server uses preferred port when both loopbacks bind', async (t) => {
@@ -391,6 +704,66 @@ test('OpenAI Codex authorization URL matches bundled Pi OAuth parameters', async
   assert.equal(url.searchParams.get('originator'), 'pi')
 })
 
+test('Claude Code authorization URL matches installed CLI OAuth parameters', async () => {
+  const flow = await __piAnthropicAuthTest.createPiAnthropicAuthorizationFlow(
+    'expected-state',
+    'http://localhost:53692/callback',
+  )
+  const url = new URL(flow.url)
+
+  assert.equal(url.origin, 'https://claude.com')
+  assert.equal(url.pathname, '/cai/oauth/authorize')
+  assert.equal(url.searchParams.get('code'), 'true')
+  assert.equal(url.searchParams.get('client_id'), '9d1c250a-e61b-44d9-88ed-5944d1962f5e')
+  assert.equal(url.searchParams.get('response_type'), 'code')
+  assert.equal(url.searchParams.get('redirect_uri'), 'http://localhost:53692/callback')
+  assert.equal(
+    url.searchParams.get('scope'),
+    'org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload',
+  )
+  assert.equal(url.searchParams.get('code_challenge_method'), 'S256')
+  assert.equal(url.searchParams.get('state'), 'expected-state')
+})
+
+test('Claude Code callback parser accepts authorization-code redirects', () => {
+  const result = parsePiAnthropicAuthorizationInput('http://localhost:53692/callback?code=abc123&state=expected', 'expected')
+  assert.deepEqual(result, { code: 'abc123', state: 'expected' })
+})
+
+test('Claude Code callback server returns a confirmation page on localhost callback', async (t) => {
+  if (!await supportsDualLoopback()) {
+    t.skip('dual loopback binding is unavailable on this host')
+    return
+  }
+
+  const probe = await listenOn('127.0.0.1')
+  const preferredPort = probe.port
+  await closeServer(probe.server)
+
+  const server = await __piAnthropicAuthTest.startPiAnthropicLocalServer('expected-state', {
+    preferredPort,
+  })
+  try {
+    assert.equal(server.port, preferredPort)
+    assert.equal(server.redirectUri, __piAnthropicAuthTest.createPiAnthropicRedirectUri(preferredPort))
+    assert.deepEqual(server.boundHosts.sort(), ['127.0.0.1', '::1'])
+
+    const response = await requestUrl(`http://[::1]:${preferredPort}/callback?code=mock-code&state=expected-state`)
+    assert.equal(response.statusCode, 200)
+    assert.match(response.body, /Signed in/)
+    assert.doesNotMatch(response.body, /Signed in to/)
+    assert.match(response.body, /#C0AA88/)
+    assert.match(response.body, /sol-auth-logo/)
+    assert.match(response.body, /Return to Sol to continue\./)
+    assert.match(response.body, /font-family: "Atelia"/)
+    assert.match(response.body, /font-family: "DM Sans"/)
+    assert.match(response.body, /data:image\/png;base64/)
+    assert.deepEqual(await server.waitForCallback(), { code: 'mock-code', state: 'expected-state' })
+  } finally {
+    server.close()
+  }
+})
+
 test('OpenAI Codex login keeps preferred callback port and exchanges the same redirect URI when one host is occupied', async (t) => {
   if (!await supportsDualLoopback()) {
     t.skip('dual loopback binding is unavailable on this host')
@@ -448,6 +821,11 @@ test('OpenAI Codex login keeps preferred callback port and exchanges the same re
         callbackUrl.searchParams.set('state', state)
         const response = await requestUrl(`http://[::1]:${callbackUrl.port}${callbackUrl.pathname}${callbackUrl.search}`)
         assert.equal(response.statusCode, 200)
+        assert.match(response.body, /Signed in/)
+        assert.doesNotMatch(response.body, /Signed in to/)
+        assert.match(response.body, /#C0AA88/)
+        assert.match(response.body, /sol-auth-logo/)
+        assert.match(response.body, /Return to Sol to continue\./)
       },
       onPrompt: async () => '',
     })
@@ -460,5 +838,157 @@ test('OpenAI Codex login keeps preferred callback port and exchanges the same re
   } finally {
     globalThis.fetch = originalFetch
     await closeServer(blocker.server)
+  }
+})
+
+test('Claude Code login keeps localhost callback reachable and stores OAuth credentials', async (t) => {
+  if (!await supportsDualLoopback()) {
+    t.skip('dual loopback binding is unavailable on this host')
+    return
+  }
+
+  const authPath = await tempAuthPath()
+  const blocker = await listenOn('127.0.0.1')
+  const originalFetch = globalThis.fetch
+  let redirectUriFromAuthorize: string | null = null
+  let redirectUriFromTokenExchange: string | null = null
+
+  globalThis.fetch = (async (url, init) => {
+    assert.equal(url, 'https://platform.claude.com/v1/oauth/token')
+    const body = init?.body
+    assert.equal(typeof body, 'string')
+    const parsed = JSON.parse(String(body)) as {
+      grant_type?: string
+      client_id?: string
+      code?: string
+      state?: string
+      redirect_uri?: string
+      code_verifier?: string
+    }
+    redirectUriFromTokenExchange = parsed.redirect_uri ?? null
+    assert.equal(parsed.grant_type, 'authorization_code')
+    assert.equal(parsed.client_id, '9d1c250a-e61b-44d9-88ed-5944d1962f5e')
+    assert.equal(parsed.code, 'mock-claude-code')
+    assert.equal(parsed.state, parsed.code_verifier)
+    assert.equal(redirectUriFromTokenExchange, redirectUriFromAuthorize)
+
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () => JSON.stringify({
+        access_token: 'claude-access-token',
+        refresh_token: 'claude-refresh-token',
+        expires_in: 3_600,
+      }),
+    } as Response
+  }) as typeof fetch
+
+  try {
+    await loginToPiAnthropicOAuth({
+      authPath,
+      callbackServerOptions: {
+        preferredPort: blocker.port,
+      },
+      timeoutMs: 5_000,
+      openExternal: async (authorizeUrl) => {
+        const url = new URL(authorizeUrl)
+        redirectUriFromAuthorize = url.searchParams.get('redirect_uri')
+        const state = url.searchParams.get('state')
+        assert.ok(redirectUriFromAuthorize)
+        assert.ok(state)
+        assert.equal(redirectUriFromAuthorize, __piAnthropicAuthTest.createPiAnthropicRedirectUri(blocker.port))
+
+        const callbackUrl = new URL(redirectUriFromAuthorize)
+        callbackUrl.searchParams.set('code', 'mock-claude-code')
+        callbackUrl.searchParams.set('state', state)
+        const response = await requestUrl(`http://[::1]:${callbackUrl.port}${callbackUrl.pathname}${callbackUrl.search}`)
+        assert.equal(response.statusCode, 200)
+        assert.match(response.body, /Signed in/)
+        assert.doesNotMatch(response.body, /Signed in to/)
+        assert.match(response.body, /#C0AA88/)
+        assert.match(response.body, /sol-auth-logo/)
+        assert.match(response.body, /Return to Sol to continue\./)
+      },
+      onPrompt: async () => '',
+    })
+
+    const auth = await readPiAuthFile(authPath)
+    const anthropic = auth[PI_ANTHROPIC_PROVIDER_ID]
+    assert.equal(anthropic?.type, 'oauth')
+    assert.equal(anthropic?.type === 'oauth' ? anthropic.access : undefined, 'claude-access-token')
+    assert.equal(anthropic?.type === 'oauth' ? anthropic.refresh : undefined, 'claude-refresh-token')
+    assert.equal(redirectUriFromTokenExchange, redirectUriFromAuthorize)
+  } finally {
+    globalThis.fetch = originalFetch
+    await closeServer(blocker.server)
+  }
+})
+
+test('refreshPiOAuthProviderAuth refreshes stored Claude Code OAuth credentials', async () => {
+  const authPath = await tempAuthPath()
+  await writePiAuthFile({
+    [PI_ANTHROPIC_PROVIDER_ID]: {
+      type: 'oauth',
+      access: 'old-access',
+      refresh: 'old-refresh',
+      expires: Date.now() - 1_000,
+    },
+  }, authPath)
+
+  const originalFetch = globalThis.fetch
+  let requestBody: string | null = null
+  globalThis.fetch = (async (url, init) => {
+    assert.equal(url, 'https://platform.claude.com/v1/oauth/token')
+    requestBody = typeof init?.body === 'string' ? init.body : null
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () => JSON.stringify({
+        access_token: 'new-access',
+        refresh_token: 'new-refresh',
+        expires_in: 3_600,
+      }),
+    } as Response
+  }) as typeof fetch
+
+  try {
+    const refreshed = await refreshPiOAuthProviderAuth(PI_ANTHROPIC_PROVIDER_ID, authPath)
+    assert.equal(refreshed, true)
+
+    const parsed = JSON.parse(String(requestBody)) as { grant_type?: string; client_id?: string; refresh_token?: string }
+    assert.equal(parsed.grant_type, 'refresh_token')
+    assert.equal(parsed.client_id, '9d1c250a-e61b-44d9-88ed-5944d1962f5e')
+    assert.equal(parsed.refresh_token, 'old-refresh')
+
+    const auth = await readPiAuthFile(authPath)
+    const anthropic = auth[PI_ANTHROPIC_PROVIDER_ID]
+    assert.equal(anthropic?.type === 'oauth' ? anthropic.access : undefined, 'new-access')
+    assert.equal(anthropic?.type === 'oauth' ? anthropic.refresh : undefined, 'new-refresh')
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('refreshPiOAuthProviderAuth returns false without a stored oauth credential', async () => {
+  const authPath = await tempAuthPath()
+  await writePiAuthFile({
+    [PI_ANTHROPIC_PROVIDER_ID]: { type: 'api_key', key: 'sk-ant-key' },
+  }, authPath)
+
+  const originalFetch = globalThis.fetch
+  let fetched = false
+  globalThis.fetch = (async () => {
+    fetched = true
+    throw new Error('fetch should not be called when no oauth credential is stored')
+  }) as typeof fetch
+
+  try {
+    assert.equal(await refreshPiOAuthProviderAuth(PI_ANTHROPIC_PROVIDER_ID, authPath), false)
+    assert.equal(await refreshPiOAuthProviderAuth(PI_OPENAI_API_PROVIDER_ID, authPath), false)
+    assert.equal(fetched, false)
+  } finally {
+    globalThis.fetch = originalFetch
   }
 })

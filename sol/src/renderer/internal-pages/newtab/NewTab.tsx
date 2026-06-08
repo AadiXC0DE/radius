@@ -2,6 +2,7 @@ import React from 'react'
 import {
   ArrowUp,
   ChevronDown,
+  Cpu,
   FileText,
   GitBranch,
   Hand,
@@ -15,7 +16,11 @@ import {
 import { ImagePreviewCard, PageReferenceCard } from '@inspector/chat-ui/components'
 import { createChatInputExtensions, PlanModeToggle, TipTapEditor } from '@inspector/chat-ui/composer'
 
-import { CHAT_PAGE } from '@shared/internal-pages/contracts/chat'
+import {
+  CHAT_PAGE,
+  type NewtabGlobalSnapshot,
+  type NewtabTabSnapshot,
+} from '@shared/internal-pages/contracts/chat'
 import { buildTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import { BrowserShellMentionNode } from '@renderer/features/chat/input/browser-shell-mention-node'
 import { extractMentionContextsFromJSON } from '@renderer/features/chat/input/browser-shell-mention-context'
@@ -28,6 +33,8 @@ import { ProjectGitBranchMenu } from '@renderer/features/project-git/components/
 import { ProjectGitCommitCheckoutModal } from '@renderer/features/project-git/components/project-git-commit-checkout-modal'
 import { ProjectGitCreateBranchModal } from '@renderer/features/project-git/components/project-git-create-branch-modal'
 import {
+  NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
+  NEWTAB_TAB_SNAPSHOT_CHANNEL,
   sendNewtabAttachFiles,
   sendNewtabAttachProject,
   sendNewtabDefaultBrowserStatusRequest,
@@ -56,12 +63,22 @@ import {
   NEWTAB_RUNTIME_PROVIDER,
   PERMISSION_OPTIONS,
   chatModeForLabel,
+  clampIntelligenceForModelId,
+  clampSpeedForModelId,
   compactModelLabel,
+  defaultModelOptionForInferenceProvider,
+  fastModelOptionsForInferenceProvider,
   intelligenceLabelForId,
+  intelligenceOptionsForModelId,
   isPlanModeAvailableForAgent,
   modelIdForLabel,
+  modelOptionsForInferenceProvider,
+  otherModelOptionsForInferenceProvider,
   permissionModeForLabel,
+  primaryModelOptionsForInferenceProvider,
   providerForAgent,
+  shouldShowIntelligenceForModelId,
+  speedOptionsForModelId,
   type IntelligenceOption,
   type ModeOption,
   type ModelOption,
@@ -101,6 +118,11 @@ type NewtabEditorHandle = {
 }
 
 type DefaultBrowserPromptState = 'visible' | 'dismissed'
+
+type NewtabSnapshotHandlers = {
+  applyGlobalSnapshot: (snapshot: NewtabGlobalSnapshot | null | undefined) => void
+  applyTabSnapshot: (snapshot: NewtabTabSnapshot | null | undefined) => void
+}
 
 function createAttachedFileId(): string {
   return `newtab-file-${crypto.randomUUID()}`
@@ -174,6 +196,7 @@ function renderPermissionOptionIcon(option: PermissionOption): React.ReactNode {
 }
 
 export default function NewTab() {
+  const snapshotHandlersRef = React.useRef<NewtabSnapshotHandlers | null>(null)
   const { info, post } = useContentViewPage(CHAT_PAGE, {
     'theme:changed': ({ theme }) => {
       document.documentElement.dataset.theme = theme
@@ -199,12 +222,27 @@ export default function NewTab() {
     'newtab:default-browser-status': ({ isDefault, canPrompt }) => {
       console.info('[newtab:default-browser] status', { isDefault, canPrompt })
     },
+    [NEWTAB_GLOBAL_SNAPSHOT_CHANNEL]: (payload) => {
+      snapshotHandlersRef.current?.applyGlobalSnapshot(payload)
+    },
+    [NEWTAB_TAB_SNAPSHOT_CHANNEL]: (payload) => {
+      snapshotHandlersRef.current?.applyTabSnapshot(payload)
+    },
   })
 
-  const { global, tab, setProjectAttachment, suggestionLoader } = useNewtabSnapshot(info)
+  const {
+    global,
+    tab,
+    setProjectAttachment,
+    suggestionLoader,
+    applyGlobalSnapshot,
+    applyTabSnapshot,
+  } = useNewtabSnapshot(info)
+  snapshotHandlersRef.current = { applyGlobalSnapshot, applyTabSnapshot }
   const projectAttachment = tab.projectAttachment
   const recentProjects = global.recentProjects
   const agent = global.defaultChatAgent
+  const defaultInferenceProvider = global.defaultInferenceProvider
   const [query, setQuery] = React.useState('')
   const [attachedFiles, setAttachedFiles] = React.useState<NewtabAttachedFile[]>([])
   const [permissionLabel, setPermissionLabel] = React.useState<PermissionOption>(PERMISSION_OPTIONS[0])
@@ -221,6 +259,38 @@ export default function NewTab() {
   const [newtabTerminalId] = React.useState(() => `newtab-terminal-${crypto.randomUUID()}`)
   const attachedFilesRef = React.useRef<NewtabAttachedFile[]>([])
   const isPlanModeAvailable = isPlanModeAvailableForAgent(agent)
+  const defaultModelLabel = defaultModelOptionForInferenceProvider(defaultInferenceProvider)
+  const modelOptions = modelOptionsForInferenceProvider(defaultInferenceProvider)
+  const primaryModelOptions = primaryModelOptionsForInferenceProvider(defaultInferenceProvider)
+  const otherModelOptions = otherModelOptionsForInferenceProvider(defaultInferenceProvider)
+  const fastModelOptions = fastModelOptionsForInferenceProvider(defaultInferenceProvider)
+  const runtimeModelId = React.useMemo(
+    () => modelIdForLabel(defaultInferenceProvider, modelLabel),
+    [defaultInferenceProvider, modelLabel],
+  )
+  const intelligenceOptions = React.useMemo(
+    () => intelligenceOptionsForModelId(runtimeModelId),
+    [runtimeModelId],
+  )
+  const speedOptions = React.useMemo(
+    () => speedOptionsForModelId(runtimeModelId),
+    [runtimeModelId],
+  )
+  const showIntelligence = shouldShowIntelligenceForModelId(runtimeModelId)
+  const showSpeed = speedOptions.some((option) => option.id === 'fast')
+  const selectedModelSupportsFastMode = fastModelOptions.includes(modelLabel)
+  React.useEffect(() => {
+    if (modelOptions.includes(modelLabel)) return
+    setModelLabel(defaultModelLabel)
+  }, [defaultModelLabel, modelLabel, modelOptions])
+  React.useEffect(() => {
+    const clamped = clampIntelligenceForModelId(runtimeModelId, intelligenceLevel)
+    if (clamped !== intelligenceLevel) setIntelligenceLevel(clamped)
+  }, [intelligenceLevel, runtimeModelId])
+  React.useEffect(() => {
+    const clamped = clampSpeedForModelId(runtimeModelId, speed)
+    if (clamped !== speed) setSpeed(clamped)
+  }, [runtimeModelId, speed])
   React.useEffect(() => {
     if (!isPlanModeAvailable && modeLabel === 'Plan') {
       setModeLabel('Agent')
@@ -323,14 +393,14 @@ export default function NewTab() {
       if (!prompt && mentionContexts.length === 0) return
       sendNewtabStartChat(post, prompt, {
         provider: providerForAgent(agent) ?? NEWTAB_RUNTIME_PROVIDER,
-        model: modelIdForLabel(modelLabel),
-        intelligenceLevel,
-        speed,
+        model: runtimeModelId,
+        intelligenceLevel: clampIntelligenceForModelId(runtimeModelId, intelligenceLevel),
+        speed: clampSpeedForModelId(runtimeModelId, speed),
         permissionMode: permissionModeForLabel(permissionLabel),
         chatMode: chatModeForLabel(modeLabel),
       }, mentionContexts, htmlContent)
     },
-    [agent, intelligenceLevel, modeLabel, modelLabel, permissionLabel, post, query, speed],
+    [agent, intelligenceLevel, modeLabel, permissionLabel, post, query, runtimeModelId, speed],
   )
 
   const handleEditorKeyDown = React.useCallback((event: KeyboardEvent) => {
@@ -511,14 +581,18 @@ export default function NewTab() {
     withMenuClose(setPermissionLabel, closeMenu)(next)
   }, [closeMenu])
   const selectModel = React.useCallback((next: ModelOption) => {
-    withMenuClose(setModelLabel, closeMenu)(next)
-  }, [closeMenu])
+    setModelLabel(next)
+    const nextRuntimeModelId = modelIdForLabel(defaultInferenceProvider, next)
+    setIntelligenceLevel((current) => clampIntelligenceForModelId(nextRuntimeModelId, current))
+    setSpeed((current) => clampSpeedForModelId(nextRuntimeModelId, current))
+    closeMenu()
+  }, [closeMenu, defaultInferenceProvider])
   const selectIntelligence = React.useCallback((next: IntelligenceOption) => {
-    withMenuClose(setIntelligenceLevel, closeMenu)(next)
-  }, [closeMenu])
+    withMenuClose(setIntelligenceLevel, closeMenu)(clampIntelligenceForModelId(runtimeModelId, next))
+  }, [closeMenu, runtimeModelId])
   const selectSpeed = React.useCallback((next: SpeedOption) => {
-    withMenuClose(setSpeed, closeMenu)(next)
-  }, [closeMenu])
+    withMenuClose(setSpeed, closeMenu)(clampSpeedForModelId(runtimeModelId, next))
+  }, [closeMenu, runtimeModelId])
 
   const openModelMenuForKeyboard = React.useCallback(() => {
     if (activeMenu !== 'model') toggleMenu('model')
@@ -738,8 +812,15 @@ export default function NewTab() {
                       <NewtabModelMenu
                         isOpen={activeMenu === 'model'}
                         modelLabel={modelLabel}
+                        primaryModelOptions={primaryModelOptions}
+                        otherModelOptions={otherModelOptions}
+                        fastModelOptions={fastModelOptions}
                         intelligenceLevel={intelligenceLevel}
+                        intelligenceOptions={intelligenceOptions}
+                        showIntelligence={showIntelligence}
                         speed={speed}
+                        speedOptions={speedOptions}
+                        showSpeed={showSpeed}
                         onSelectModel={selectModel}
                         onSelectIntelligence={selectIntelligence}
                         onSelectSpeed={selectSpeed}
@@ -758,9 +839,15 @@ export default function NewTab() {
                             aria-expanded={activeMenu === 'model'}
                             aria-keyshortcuts="Control+Shift+M"
                           >
-                            <Zap size={15} strokeWidth={2.1} fill="currentColor" />
+                            {selectedModelSupportsFastMode ? (
+                              <Zap size={15} strokeWidth={2.1} fill="currentColor" />
+                            ) : (
+                              <Cpu size={15} strokeWidth={2} />
+                            )}
                             <span>{modelTriggerLabel}</span>
-                            <span className="newtab-model-intelligence-label">{intelligenceTriggerLabel}</span>
+                            {showIntelligence ? (
+                              <span className="newtab-model-intelligence-label">{intelligenceTriggerLabel}</span>
+                            ) : null}
                             <ChevronDown size={14} strokeWidth={1.8} />
                           </button>
                         </Tooltip>

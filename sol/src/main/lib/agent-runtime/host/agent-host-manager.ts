@@ -167,6 +167,7 @@ class SolAgentHostManager {
   }
 
   resetIdlePiSessions(): void {
+    this.piConfigPromise = null
     this.sendIfStarted({ type: 'reset_idle_pi_sessions' })
   }
 

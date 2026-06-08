@@ -23,9 +23,17 @@ const snapshotBridgePath = join(
   import.meta.dirname,
   '../../src/renderer/features/tabs/hooks/use-newtab-snapshot-bridge.ts',
 )
+const newtabHostBridgePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/internal-pages/newtab-host-bridge.ts',
+)
 const chatContractPath = join(
   import.meta.dirname,
   '../../src/shared/internal-pages/contracts/chat.ts',
+)
+const buildInternalPagesScriptPath = join(
+  import.meta.dirname,
+  '../../scripts/build-internal-pages.cjs',
 )
 const tabsContextPath = join(
   import.meta.dirname,
@@ -56,17 +64,30 @@ test('newtab model selector uses the Codex-style tiered runtime menu', async () 
 
   assert.match(newtabSource, /<NewtabModelMenu/)
   assert.doesNotMatch(newtabSource, /options=\{modelOptions\}/)
+  assert.match(newtabSource, /primaryModelOptions=\{primaryModelOptions\}/)
+  assert.match(newtabSource, /otherModelOptions=\{otherModelOptions\}/)
+  assert.match(newtabSource, /fastModelOptions=\{fastModelOptions\}/)
+  assert.match(newtabSource, /selectedModelSupportsFastMode \?/)
+  assert.match(newtabSource, /modelIdForLabel\(defaultInferenceProvider, modelLabel\)/)
   assert.match(newtabSource, /intelligenceLevel=\{intelligenceLevel\}/)
   assert.match(newtabSource, /speed=\{speed\}/)
   assert.match(newtabSource, /intelligenceLevel,/)
   assert.match(newtabSource, /speed,/)
 
   assert.match(menuSource, /Intelligence/)
-  assert.match(menuSource, /PRIMARY_MODEL_OPTIONS/)
-  assert.match(menuSource, /OTHER_MODEL_OPTIONS/)
+  assert.match(menuSource, /primaryModelOptions/)
+  assert.match(menuSource, /otherModelOptions/)
+  assert.match(menuSource, /fastModelOptions/)
+  assert.match(menuSource, /modelSupportsFastMode\(option\)/)
   assert.match(menuSource, /Other models/)
   assert.match(menuSource, /Speed/)
+  assert.match(newtabSource, /Cpu/)
+  assert.match(menuSource, /Cpu/)
+  assert.match(newtabSource, /Zap/)
+  assert.match(menuSource, /Zap/)
   assert.match(menuSource, /SPEED_SUBMENU_WIDTH = 248/)
+  assert.match(menuSource, /OTHER_MODELS_SUBMENU_MAX_HEIGHT = 320/)
+  assert.match(menuSource, /fixedPanelStyle\([\s\S]*OTHER_MODELS_SUBMENU_MAX_HEIGHT/)
 
   assert.match(cssSource, /\.newtab-tiered-menu\b/)
   assert.match(cssSource, /\.newtab-tiered-submenu\b/)
@@ -74,18 +95,42 @@ test('newtab model selector uses the Codex-style tiered runtime menu', async () 
   assert.match(cssSource, /border-radius:\s*18px;/)
 })
 
+test('newtab primary model menu includes the provider default model', async () => {
+  const controlSource = await readFile(
+    join(
+      import.meta.dirname,
+      '../../src/renderer/internal-pages/newtab/helpers/control-options.ts',
+    ),
+    'utf8',
+  )
+
+  assert.match(controlSource, /const defaultRuntimeModelId = defaultRuntimeModelForPiInferenceProvider\(provider\)/)
+  assert.match(controlSource, /\[defaultModelLabel, \.\.\.primary\.filter\(\(model\) => model !== defaultModelLabel\)\]/)
+})
+
 test('newtab first paint keeps the bundled agent identity internal', async () => {
-  const [newtabSource, hookSource, bridgeSource] = await Promise.all([
+  const [newtabSource, hookSource, snapshotBridgeSource, hostBridgeSource, contractSource] = await Promise.all([
     readFile(newtabPath, 'utf8'),
     readFile(snapshotHookPath, 'utf8'),
     readFile(snapshotBridgePath, 'utf8'),
+    readFile(newtabHostBridgePath, 'utf8'),
+    readFile(chatContractPath, 'utf8'),
   ])
 
   assert.match(newtabSource, /Ask anything/)
   assert.doesNotMatch(newtabSource, /Ask Pi anything/)
   assert.doesNotMatch(newtabSource, /Ask Codex anything/)
   assert.match(hookSource, /defaultChatAgent: 'Pi'/)
-  assert.match(bridgeSource, /DEFAULT_AGENT_FALLBACK: DefaultChatAgent = 'Pi'/)
+  assert.match(hookSource, /defaultInferenceProvider: PI_DEFAULT_INFERENCE_PROVIDER_ID/)
+  assert.match(snapshotBridgeSource, /DEFAULT_AGENT_FALLBACK: DefaultChatAgent = 'Pi'/)
+  assert.match(snapshotBridgeSource, /useDefaultInferenceProvider/)
+  assert.match(snapshotBridgeSource, /parsePiInferenceProviderId\(preferences\?\.defaultInferenceProvider\)/)
+  assert.match(hostBridgeSource, /fanOutInternalPageMessage\(wc, NEWTAB_GLOBAL_SNAPSHOT_CHANNEL, payload\)/)
+  assert.match(newtabSource, /\[NEWTAB_GLOBAL_SNAPSHOT_CHANNEL\]: \(payload\) =>/)
+  assert.match(newtabSource, /applyGlobalSnapshot\(payload\)/)
+  assert.match(hookSource, /applyGlobalSnapshot/)
+  assert.match(contractSource, /\[NEWTAB_GLOBAL_SNAPSHOT_CHANNEL\]: channel<NewtabGlobalSnapshot>\(\)/)
+  assert.match(contractSource, /\[NEWTAB_TAB_SNAPSHOT_CHANNEL\]: channel<NewtabTabSnapshot>\(\)/)
 })
 
 test('newtab hero uses the profile-tinted Sol logo instead of prompt copy', async () => {
@@ -137,6 +182,13 @@ test('newtab command-o opens the project folder picker', async () => {
   assert.match(tabsContextSource, /isNewtabUrl\(activeTab\.url\)/)
   assert.match(tabsContextSource, /dispatchNewtabAttachProject\(\{ browserTabId: activeTab\.tabId \}\)/)
   assert.match(newtabSource, /sendNewtabAttachProject\(post\)/)
+})
+
+test('internal-page cache tracks sibling newtab source imported by chat', async () => {
+  const buildScriptSource = await readFile(buildInternalPagesScriptPath, 'utf8')
+
+  assert.match(buildScriptSource, /STAMP_VERSION = 2/)
+  assert.match(buildScriptSource, /'src\/renderer\/internal-pages'/)
 })
 
 test('newtab dropdown popups use one compact typography scale', async () => {

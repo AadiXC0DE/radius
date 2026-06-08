@@ -16,12 +16,15 @@ function isNewtabCommandUrl(url: URL): boolean {
  * the first paint.
  *
  * `NEWTAB_GLOBAL_SNAPSHOT_DOM_EVENT` is identical across every newtab
- * webContents (skills, recent projects, default chat agent).
+ * webContents (skills, recent projects, default chat agent, inference
+ * provider).
  * `NEWTAB_TAB_SNAPSHOT_DOM_EVENT` is scoped to a single bound tab
  * (project attachment).
  */
 export const NEWTAB_GLOBAL_SNAPSHOT_DOM_EVENT = 'browser-shell:newtab-global-snapshot'
 export const NEWTAB_TAB_SNAPSHOT_DOM_EVENT = 'browser-shell:newtab-tab-snapshot'
+export const NEWTAB_GLOBAL_SNAPSHOT_CHANNEL = 'newtab:global-snapshot'
+export const NEWTAB_TAB_SNAPSHOT_CHANNEL = 'newtab:tab-snapshot'
 
 export type NewtabRecentProject = {
   path: string

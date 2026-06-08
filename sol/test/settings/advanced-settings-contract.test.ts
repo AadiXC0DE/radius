@@ -29,6 +29,10 @@ const SETTINGS_ROUTER_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/features/settings/settings-router.ts'),
   'utf8',
 )
+const AGENT_AUTH_SOURCE = readFileSync(
+  join(process.cwd(), 'src/main/lib/agent-auth/agent-auth-service.ts'),
+  'utf8',
+)
 const MAIN_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/index.ts'),
   'utf8',
@@ -37,11 +41,19 @@ const UPDATE_CONTROLLER_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/lib/updates/update-controller.ts'),
   'utf8',
 )
+const PI_INFERENCE_PROVIDERS_SOURCE = readFileSync(
+  join(process.cwd(), 'src/shared/pi/inference-providers.ts'),
+  'utf8',
+)
 const SETTINGS_TYPES_SOURCE = readFileSync(
   join(process.cwd(), 'src/shared/settings/types.ts'),
   'utf8',
 )
 const NATIVE_SETTINGS_SOURCE = readSourceTree(join(process.cwd(), 'native/macos-settings/src'))
+const NATIVE_CHAT_RENDER_SOURCE = readFileSync(
+  join(process.cwd(), 'native/macos-settings/src/controllers/render_chat.inc.mm'),
+  'utf8',
+)
 test('advanced settings omit removed rows', () => {
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -194,5 +206,308 @@ test('info settings show stable update check feedback without layout shift', () 
   assert.match(
     NATIVE_SETTINGS_SOURCE,
     /checkmark\.circle\.fill/,
+  )
+})
+
+test('native chat provider detail caps model rows behind see more', () => {
+  assert.doesNotMatch(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /more in Pi/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /const models = \[\.\.\.getPiRuntimeModelsForProvider\(providerId\)\]/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /const labels = \[\.\.\.new Set\(models\.map\(\(model\) => model\.label\)\)\]/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /kChatProviderVisibleModelLimit = 3/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /expandedModelList \? modelLabels\.count : MIN\(modelLabels\.count, kChatProviderVisibleModelLimit\)/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /UnderlinedHoverButton[\s\S]*NSUnderlineStyleAttributeName/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /expandChatProviderModels:/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /seeMoreButton\.displayTitle = @"See more"/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /UnderlinedHoverButton\* seeMoreButton = \[\[UnderlinedHoverButton alloc\] initWithFrame:NSMakeRect\(10\.0, y \+ 2\.0, modelRowWidth - 2\.0, 20\.0\)\]/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /NSScrollView\* detailScrollView[\s\S]*detailScrollView\.documentView = detailDocument/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /detailScrollView\.hasVerticalScroller = NO;/,
+  )
+  assert.doesNotMatch(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /modelScrollView/,
+  )
+  assert.doesNotMatch(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /detailFooterSeparator/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /FlippedView\* detailFooter[\s\S]*\[detailFooter addSubview:actionButton\]/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /overviewLabel\.maximumNumberOfLines = 0;/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /y \+= overviewHeight \+ 18\.0;/,
+  )
+})
+
+test('native ambient provider setup separates Vertex API key and ADC paths', () => {
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /provider\.id === 'google-vertex'[\s\S]*type: 'open-provider-config', target: 'auth-file', agent: provider\.id/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /secondaryActionLabel: 'Use Google ADC'[\s\S]*secondaryActionPayload: \{ type: 'open-provider-setup', agent: provider\.id \}/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /buttonLabel: configLabel[\s\S]*menuActionLabel: configLabel/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /'Configure API key'/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /kChatSecondaryPayloadKey[\s\S]*secondaryActionPayload/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /secondaryActionLabel[\s\S]*secondaryItem/,
+  )
+  assert.doesNotMatch(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /'Setup Vertex'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /if \(provider\.authKind === 'ambient'\)[\s\S]*type: 'open-provider-setup', agent: provider\.id/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /provider\.id === 'amazon-bedrock'[\s\S]*'Setup AWS'/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /case 'open-provider-setup'/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /Set up Amazon Bedrock[\s\S]*AWS_PROFILE=your-profile[\s\S]*AWS_ACCESS_KEY_ID \+ AWS_SECRET_ACCESS_KEY[\s\S]*AWS_BEARER_TOKEN_BEDROCK/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /Use Google ADC for Vertex AI[\s\S]*do not write Pi auth\.json[\s\S]*gcloud auth application-default login[\s\S]*~\/\.config\/gcloud\/application_default_credentials\.json[\s\S]*GOOGLE_CLOUD_PROJECT \(or GCLOUD_PROJECT\)[\s\S]*GOOGLE_APPLICATION_CREDENTIALS[\s\S]*Configure API key/,
+  )
+  assert.doesNotMatch(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /buttonLabel: 'Open Agent Folder'/,
+  )
+})
+
+test('native auth result dialogs use Sol app icon', () => {
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /function getSolDialogIcon\(\)/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /resources['"], ['"]build['"], ['"]icons['"], ['"]sol-prod\.png/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /join\(resourcesPath, 'icon\.icns'\)/,
+  )
+  assert.equal(
+    SETTINGS_ROUTER_SOURCE.match(/icon: getSolDialogIcon\(\)/g)?.length,
+    3,
+  )
+  assert.match(
+    AGENT_AUTH_SOURCE,
+    /function getSolDialogIcon\(\)/,
+  )
+  assert.match(
+    AGENT_AUTH_SOURCE,
+    /resources['"], ['"]build['"], ['"]icons['"], ['"]sol-prod\.png/,
+  )
+  assert.match(
+    AGENT_AUTH_SOURCE,
+    /message: `\$\{provider\.label\} login`/,
+  )
+  assert.equal(
+    AGENT_AUTH_SOURCE.match(/icon: getSolDialogIcon\(\)/g)?.length,
+    1,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /message: result\.ok \? `\$\{provider\.label\} connected` : `\$\{provider\.label\} login failed`/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /\$\{provider\.label\} connected/,
+  )
+})
+
+test('native chat provider list scrolls without a visible scrollbar', () => {
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /scrollView\.hasVerticalScroller = NO;\s+scrollView\.hasHorizontalScroller = NO;/,
+  )
+  assert.doesNotMatch(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /NSScrollerStyleOverlay/,
+  )
+})
+
+test('native chat provider list separates Claude subscription from Anthropic API key', () => {
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /ANTHROPIC_API_KEY_ROW_ID = 'anthropic-api-key'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /label: 'Claude subscription'[\s\S]*logo: 'claude'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /label: 'Anthropic API key'[\s\S]*logo: 'anthropic'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /preferenceValue: ANTHROPIC_PROVIDER_ID/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /label: 'Anthropic API key'[\s\S]*authJsonKey: undefined/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /setupItems: \['models\.json provider: anthropic', 'Environment: ANTHROPIC_API_KEY'\]/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /label: 'Anthropic API key'[\s\S]*target: 'models-file',[\s\S]*agent: ANTHROPIC_PROVIDER_ID/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /getPiProviderCredentialAuthStatus\(providerId, credentialType\)/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /action\.agent\s+\?\s+await ensurePiProviderModelsConfig\(action\.agent\)/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /ChatProviderIsDefaultRow\(agent, defaultId\)/,
+  )
+})
+
+test('native chat provider buttons keep provider-scoped config actions', () => {
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /if \(!auth\.connected\) return \{ type: 'connect-agent', agent: provider\.id \}/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /if \(auth\.credentialSource === 'auth-file'\) return \{ type: 'disconnect-agent', agent: provider\.id \}/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /target: provider\.id === PI_AZURE_OPENAI_PROVIDER_ID \? 'models-file' : 'auth-file'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /provider\.id === PI_AZURE_OPENAI_PROVIDER_ID[\s\S]*\? 'Open models\.json'[\s\S]*: 'Open Auth File'/,
+  )
+  assert.doesNotMatch(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /const configLabel = auth\.credentialSource === 'models-json'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /buttonLabel: auth\.connected \? configLabel : 'Configure'/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /action\.agent\s+\?\s+await ensurePiProviderModelsConfig\(action\.agent\)/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /action\.agent\s+\?\s+await ensurePiProviderAuthConfig\(action\.agent\)/,
+  )
+})
+
+test('native settings refreshes provider state after Pi config file edits', () => {
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /chokidar\.watch\(\[getPiAuthPath\(\), getPiModelsPath\(\)\]/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /\.on\('add', onConfigChange\)[\s\S]*\.on\('change', onConfigChange\)[\s\S]*\.on\('unlink', onConfigChange\)/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /function schedulePiConfigRefresh\(\): void[\s\S]*scheduleMacPresenterRefresh\(\)/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /onClose: \(\) => \{[\s\S]*stopPiConfigRefreshWatcher\(\)/,
+  )
+})
+
+test('native settings list footers draw a continuous separator above controls', () => {
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /SettingsListFooterSeparator\(CGFloat width\)[\s\S]*NSMakeRect\(-1\.0, -1\.0, width \+ 2\.0, 1\.0\)/,
+  )
+  assert.equal(
+    NATIVE_SETTINGS_SOURCE.match(/SettingsListFooterSeparator\(innerWidth\)/g)?.length,
+    2,
+  )
+})
+
+test('native custom providers row uses the Sol logo artwork', () => {
+  assert.match(
+    PI_INFERENCE_PROVIDERS_SOURCE,
+    /PI_CUSTOM_PROVIDER_ROW[\s\S]*logo: 'pi'/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /\[agentId isEqualToString:@"pi"\][\s\S]*viewBox=\\"0 0 91 85\\"/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /\[agentId isEqualToString:@"pi"\][\s\S]*fill=\\"#121212\\"/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /return NSMakeRect\(5\.0, 5\.5, 18\.0, 17\.0\);/,
   )
 })

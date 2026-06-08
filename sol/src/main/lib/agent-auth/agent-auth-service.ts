@@ -1,4 +1,7 @@
-import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell, type NativeImage } from 'electron'
 
 import {
   AGENT_AUTH_CHANGED_EVENT,
@@ -15,7 +18,7 @@ import {
 
 import {
   clearPiOAuthProviderAuth,
-  hasPiProviderAuth,
+  getPiProviderAuthStatus,
   loginToPiOAuthProvider,
 } from '@main/lib/pi/pi-auth'
 import { resetIdlePiSessions } from '@main/lib/pi/pi-runner'
@@ -28,6 +31,36 @@ type AgentAuthResult = {
 const listeners = new Set<() => void>()
 let registered = false
 const connectInFlightByProvider = new Map<PiInferenceProviderId, Promise<AgentAuthResult>>()
+let solDialogIcon: NativeImage | null | undefined
+
+type ElectronProcess = NodeJS.Process & {
+  resourcesPath?: string
+}
+
+function getSolDialogIcon(): NativeImage | undefined {
+  if (solDialogIcon !== undefined) {
+    return solDialogIcon ?? undefined
+  }
+
+  const resourcesPath = (process as ElectronProcess).resourcesPath
+  const candidatePaths = [
+    join(app.getAppPath(), 'resources', 'build', 'icons', 'sol-prod.png'),
+    resourcesPath ? join(resourcesPath, 'icon.icns') : undefined,
+    resourcesPath ? join(resourcesPath, 'sol-prod.png') : undefined,
+  ].filter((value): value is string => Boolean(value))
+
+  for (const iconPath of candidatePaths) {
+    if (!existsSync(iconPath)) continue
+    const icon = nativeImage.createFromPath(iconPath)
+    if (!icon.isEmpty()) {
+      solDialogIcon = icon.resize({ width: 64, height: 64 })
+      return solDialogIcon
+    }
+  }
+
+  solDialogIcon = null
+  return undefined
+}
 
 export function onAgentAuthChanged(listener: () => void): () => void {
   listeners.add(listener)
@@ -62,10 +95,13 @@ export async function getAgentAuthStatuses(): Promise<BrowserShellAgentAuthStatu
 
   for (const provider of PI_INFERENCE_PROVIDERS) {
     try {
-      const connected = await hasPiProviderAuth(provider.id)
+      const authStatus = await getPiProviderAuthStatus(provider.id)
+      const connected = authStatus.connected
       statuses[provider.id] = {
         connected,
         source: connected ? provider.id : 'none',
+        credentialSource: authStatus.source,
+        credentialType: authStatus.credentialType,
       }
       if (connected && !firstConnectedProvider) {
         firstConnectedProvider = provider.id
@@ -75,6 +111,8 @@ export async function getAgentAuthStatuses(): Promise<BrowserShellAgentAuthStatu
       statuses[provider.id] = {
         connected: false,
         source: 'none',
+        credentialSource: 'none',
+        credentialType: 'none',
         error: message,
       }
       firstError ??= message
@@ -84,6 +122,12 @@ export async function getAgentAuthStatuses(): Promise<BrowserShellAgentAuthStatu
   statuses.pi = {
     connected: firstConnectedProvider !== null,
     source: firstConnectedProvider ?? 'none',
+    credentialSource: firstConnectedProvider
+      ? statuses[firstConnectedProvider]?.credentialSource
+      : 'none',
+    credentialType: firstConnectedProvider
+      ? statuses[firstConnectedProvider]?.credentialType
+      : 'none',
     error: firstConnectedProvider ? undefined : firstError,
   }
 
@@ -92,6 +136,13 @@ export async function getAgentAuthStatuses(): Promise<BrowserShellAgentAuthStatu
 
 async function connectAgentAuthOnce(providerId: PiInferenceProviderId): Promise<AgentAuthResult> {
   const provider = getPiInferenceProviderDefinition(providerId)
+  if (provider.authKind !== 'oauth') {
+    return {
+      ok: false,
+      message: `${provider.label} is configured through Pi auth.json, environment variables, or models.json. Open Settings > Chat and use Configure instead of browser login.`,
+    }
+  }
+
   try {
     await loginToPiOAuthProvider(providerId, {
       openExternal: (url) => shell.openExternal(url),
@@ -100,6 +151,7 @@ async function connectAgentAuthOnce(providerId: PiInferenceProviderId): Promise<
         const focusedWindow = BrowserWindow.getFocusedWindow()
         void dialog.showMessageBox(focusedWindow ?? undefined, {
           type: 'info',
+          icon: getSolDialogIcon(),
           message: `${provider.label} login`,
           detail: info.instructions,
         }).catch(() => {})

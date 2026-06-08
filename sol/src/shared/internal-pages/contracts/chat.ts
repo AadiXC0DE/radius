@@ -9,8 +9,12 @@ import type {
   ProjectGitStatusResponse,
 } from '@shared/project-git/contracts'
 import type { BrowserShellSkillConfig } from '@shared/skills/contracts'
-import type { DefaultChatAgent } from '@shared/settings/contracts'
-import type { NewtabStartChatRuntime } from '../newtab-commands'
+import type { DefaultChatAgent, DefaultInferenceProvider } from '@shared/settings/contracts'
+import {
+  NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
+  NEWTAB_TAB_SNAPSHOT_CHANNEL,
+  type NewtabStartChatRuntime,
+} from '../newtab-commands'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 
 export interface NewtabProjectGitRequestMetadata {
@@ -31,6 +35,8 @@ export interface NewtabGlobalSnapshot {
     sourceProjectPath?: string
   }>
   defaultChatAgent: DefaultChatAgent
+  defaultInferenceProvider: DefaultInferenceProvider
+  piRuntimeModelOverrides?: Record<string, unknown>
 }
 
 export interface NewtabTabSnapshot {
@@ -164,6 +170,8 @@ export const CHAT_PAGE = defineInternalPage({
       fileNames: string[]
     }>(),
     'project-branches:updated': channel<ProjectGitStatusResponse>(),
+    [NEWTAB_GLOBAL_SNAPSHOT_CHANNEL]: channel<NewtabGlobalSnapshot>(),
+    [NEWTAB_TAB_SNAPSHOT_CHANNEL]: channel<NewtabTabSnapshot>(),
     'newtab:default-browser-status': channel<{
       isDefault: boolean
       canPrompt: boolean
