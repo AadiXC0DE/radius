@@ -102,7 +102,8 @@ async function waitForCall(calls, expected, timeoutMs = 2_000) {
 
 test('SolBrowser updater is initialized from the main process', () => {
   const source = readSource('src/main/index.ts')
-  assert.match(source, /setupBrowserShellAutoUpdater\(\)/)
+  assert.match(source, /setupBrowserShellAutoUpdater\(\{/)
+  assert.match(source, /beforeInstall: prepareUpdateRestartBrowserRestore/)
   assert.match(source, /loadStoredWorkOSTokens\(\)/)
 })
 
@@ -412,6 +413,7 @@ test('local Sol Electron update journey moves between independent stable and nig
     assert.deepEqual(stableApp.feeds.at(-1), {
       provider: 'generic',
       url: nightlyPrereleaseFeedUrl,
+      channel: 'nightly',
       useMultipleRangeRequest: false,
     })
     assert.equal(policyRequests.at(-1).channel, 'nightly')
@@ -552,6 +554,7 @@ test('same-version channel switch remains downloadable across independent lanes'
     assert.deepEqual(fake.feeds.at(-1), {
       provider: 'generic',
       url: nightlyFeedUrl,
+      channel: 'nightly',
       useMultipleRangeRequest: false,
     })
     assert.ok(fake.calls.includes('get-info'))
@@ -578,8 +581,13 @@ test('available-update prompts are native so they stay above browser content', (
 
 test('user-initiated updates install and relaunch after the download finishes', () => {
   const source = readSource('src/main/lib/updates/update-controller.ts')
+  const mainSource = readSource('src/main/index.ts')
   const electronSdkSource = readWorkspaceSource('release-kit/packages/desktop-updates/src/electron.ts')
   assert.match(source, /downloadBrowserShellUpdate\(\{ installAfterDownload: true \}\)/)
+  assert.match(source, /releaseKitUpdates\.download\(\{ installAfterDownload: false \}\)/)
+  assert.match(source, /prepareBrowserShellUpdateInstall\(\)/)
+  assert.match(mainSource, /writeUpdateRestartRestoreIntent/)
+  assert.match(mainSource, /TAB_SESSION_FLUSH_REQUEST_EVENT/)
   assert.match(electronSdkSource, /installAfterDownload = true/)
   assert.match(electronSdkSource, /runtime\.installDownloadedUpdate\(\)/)
   assert.match(electronSdkSource, /options\.autoUpdater\.autoRunAppAfterInstall = true/)
@@ -626,6 +634,7 @@ test('release builds choose the matching Sol app icon', () => {
   const devDockIconSource = readSource('src/main/lib/dev-dock-icon.ts')
 
   assert.match(builderConfig, /icon: resources\/build\/icons\/sol-prod\.icns/)
+  assert.match(builderConfig, /extraResources:[\s\S]*from: resources\/build\/icons[\s\S]*to: icons[\s\S]*sol-prod\.png/)
   assert.match(builderConfig, /dmg:[\s\S]*sign: true/)
   assert.match(builderConfig, /dmg:[\s\S]*writeUpdateInfo: false/)
   assert.match(builderConfig, /ElectronTeamID: "B4BHNQSDZ5"/)

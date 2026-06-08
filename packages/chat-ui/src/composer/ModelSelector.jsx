@@ -2,6 +2,7 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { Brain, Check, ChevronDown, ChevronRight, Zap } from 'lucide-react';
+import { Tooltip } from '@inspector/ui';
 const MODEL_SELECTOR_DROPDOWN_Z_INDEX = 50;
 const MODEL_SELECTOR_SUBMENU_Z_INDEX = 51;
 const MODEL_SELECTOR_TOOLTIP_Z_INDEX = 52;
@@ -268,27 +269,29 @@ export function ModelSelector({ value, options, disabled, onChange, onModelSelec
         };
     }, [open, updateDropdownPosition, onModelSelected]);
     return (<div ref={ref} className="relative min-w-0">
-      <button ref={buttonRef} type="button" disabled={disabled} onClick={() => {
+      <Tooltip title="Select model" shortcut="⌃⇧M" placement="top" align="center">
+        <button ref={buttonRef} type="button" disabled={disabled} onClick={() => {
             onActivate?.();
             setOpen((previous) => !previous);
         }} onFocus={() => onActivate?.()} className={`inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-full px-2 text-[13px] font-normal leading-none transition-colors focus-visible:outline-none ${open
             ? 'bg-[var(--chat-surface-muted)] dark:bg-neutral-800'
-            : 'hover:bg-[var(--chat-surface-muted)] dark:hover:bg-neutral-800'}`} aria-haspopup="menu" aria-expanded={open} aria-label="Select model" title="Select model">
-        {combinedSettingsMenu ? (<>
-            {!compact ? (<Zap className="size-3.5 flex-shrink-0 fill-current text-neutral-400 dark:text-neutral-500"/>) : null}
-            <span className="flex min-w-0 items-baseline gap-1 truncate">
-              <span className="selected-model-label truncate text-neutral-800 dark:text-neutral-100">
-                {selectedModelLabel}
+            : 'hover:bg-[var(--chat-surface-muted)] dark:hover:bg-neutral-800'}`} aria-haspopup="menu" aria-expanded={open} aria-label="Select model">
+          {combinedSettingsMenu ? (<>
+              {!compact ? (<Zap className="size-3.5 flex-shrink-0 fill-current text-neutral-400 dark:text-neutral-500"/>) : null}
+              <span className="flex min-w-0 items-baseline gap-1 truncate">
+                <span className="selected-model-label truncate text-neutral-800 dark:text-neutral-100">
+                  {selectedModelLabel}
+                </span>
+                {selectedIntelligence && !compact ? (<span className="selected-intelligence-label shrink-0 text-neutral-500 dark:text-neutral-400">
+                    {selectedIntelligence.label}
+                  </span>) : null}
               </span>
-              {selectedIntelligence && !compact ? (<span className="selected-intelligence-label shrink-0 text-neutral-500 dark:text-neutral-400">
-                  {selectedIntelligence.label}
-                </span>) : null}
-            </span>
-          </>) : (<span className="truncate text-neutral-800 dark:text-neutral-100">
-            {compact ? selectedModelLabel : selected?.label ?? value}
-          </span>)}
-        <ChevronDown className="size-3 flex-shrink-0 text-neutral-400 dark:text-neutral-500"/>
-      </button>
+            </>) : (<span className="truncate text-neutral-800 dark:text-neutral-100">
+              {compact ? selectedModelLabel : selected?.label ?? value}
+            </span>)}
+          <ChevronDown className="size-3 flex-shrink-0 text-neutral-400 dark:text-neutral-500"/>
+        </button>
+      </Tooltip>
 
       {open && dropdownPos
             ? createPortal(<>

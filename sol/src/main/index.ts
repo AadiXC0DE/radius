@@ -10,7 +10,7 @@ import { writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, session, type Rectangle, type SaveDialogOptions } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, session, type IpcMainEvent, type Rectangle, type SaveDialogOptions } from 'electron'
 
 const browserShellUserDataDir = process.env.BROWSER_SHELL_USER_DATA_DIR?.trim()
 if (browserShellUserDataDir) {
@@ -27,7 +27,10 @@ import {
 } from '@shared/debug-log/contracts'
 import { profileAllowsExtensionAccess } from '@shared/profiles/extension-access'
 import {
+  TAB_SESSION_FLUSH_COMPLETE_CHANNEL,
+  TAB_SESSION_FLUSH_REQUEST_EVENT,
   tabSessionSnapshotForProfileWindow,
+  type BrowserShellProfileWindowSession,
   type BrowserShellTabSessionSnapshot,
 } from '@shared/tabs/tab-session'
 import type { BrowserShellRecentlyClosedWindowEntry } from '@shared/tabs/recently-closed'
@@ -212,10 +215,15 @@ import {
 } from '@main/features/tabs/recently-closed-store'
 import { registerSavedTabGroupHandlers } from '@main/features/tabs/saved-tab-groups-store'
 import {
+  getTabSessionWindowId,
   readTabSessionWindows,
   registerTabSessionHandlers,
   removeTabSessionWindow,
 } from '@main/features/tabs/tab-session-store'
+import {
+  consumeUpdateRestartRestoreIntent,
+  writeUpdateRestartRestoreIntent,
+} from '@main/features/tabs/update-restart-restore'
 import { registerTooltipHandlers } from '@main/features/tooltip/tooltip'
 import { registerTranslationHandlers } from '@main/features/translation/translation-offers'
 import { registerBrowserHarnessFeature } from '@main/features/browser-harness/register-browser-harness-feature'
@@ -769,14 +777,10 @@ function openPwaAppWindow(request: PwaOpenAppWindowRequest): PwaOpenAppWindowRes
   return { opened: true, windowId: window.id }
 }
 
-async function restoreInitialBrowserWindows(): Promise<void> {
-  const profileId = resolveProfileId()
-  const restoredWindows = readTabSessionWindows(profileId)
-  if (restoredWindows.length === 0) {
-    createAndRegisterManagedWindow({ profileId })
-    return
-  }
-
+async function waitForRestoredBrowserWindowExtensions(
+  profileId: string,
+  restoredWindows: BrowserShellProfileWindowSession[],
+): Promise<void> {
   const profile = profileRegistry.getProfile(profileId)
   if (profile?.partition) {
     try {
@@ -810,13 +814,122 @@ async function restoreInitialBrowserWindows(): Promise<void> {
       })
     }
   }
+}
 
+async function restoreProfileBrowserWindows(
+  profileId: string,
+  restoredWindows: BrowserShellProfileWindowSession[],
+): Promise<number> {
+  await waitForRestoredBrowserWindowExtensions(profileId, restoredWindows)
   for (const restoredWindow of restoredWindows) {
     createAndRegisterManagedWindow({
       profileId,
       tabSessionWindowId: restoredWindow.id,
     })
   }
+  return restoredWindows.length
+}
+
+async function restoreUpdateRestartBrowserWindows(): Promise<boolean> {
+  const intent = consumeUpdateRestartRestoreIntent()
+  if (!intent) return false
+
+  let restoredCount = 0
+  const windowsByProfileId = new Map<string, BrowserShellProfileWindowSession[]>()
+  for (const windowIntent of intent.windows) {
+    if (!profileIdShouldPersistBrowserState(windowIntent.profileId)) continue
+    if (!profileRegistry.getProfile(windowIntent.profileId)) continue
+    const snapshot = readTabSessionSnapshot(
+      windowIntent.profileId,
+      windowIntent.tabSessionWindowId,
+    )
+    if (!snapshot) continue
+    const restoredWindow: BrowserShellProfileWindowSession = {
+      id: windowIntent.tabSessionWindowId,
+      updatedAt: intent.createdAt,
+      tabs: snapshot.tabs,
+      groups: snapshot.groups,
+      activeTabIndex: snapshot.activeTabIndex,
+      ...(snapshot.window ? { window: snapshot.window } : {}),
+    }
+    windowsByProfileId.set(windowIntent.profileId, [
+      ...(windowsByProfileId.get(windowIntent.profileId) ?? []),
+      restoredWindow,
+    ])
+  }
+
+  for (const [profileId, restoredWindows] of windowsByProfileId) {
+    restoredCount += await restoreProfileBrowserWindows(profileId, restoredWindows)
+  }
+  return restoredCount > 0
+}
+
+async function restoreInitialBrowserWindows(): Promise<void> {
+  if (await restoreUpdateRestartBrowserWindows()) return
+
+  const profileId = resolveProfileId()
+  const restoredWindows = readTabSessionWindows(profileId)
+  if (restoredWindows.length === 0) {
+    createAndRegisterManagedWindow({ profileId })
+    return
+  }
+
+  await restoreProfileBrowserWindows(profileId, restoredWindows)
+}
+
+async function flushTabSessionForWindow(window: BrowserWindow): Promise<boolean> {
+  if (window.isDestroyed() || window.webContents.isDestroyed()) return false
+  const requestId = `update-restart-${window.id}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+
+  return new Promise((resolve) => {
+    let settled = false
+    const finish = (ok: boolean): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timeout)
+      ipcMain.removeListener(TAB_SESSION_FLUSH_COMPLETE_CHANNEL, onFlushComplete)
+      resolve(ok)
+    }
+    const onFlushComplete = (event: IpcMainEvent, payload: unknown): void => {
+      if (event.sender !== window.webContents) return
+      if (!payload || typeof payload !== 'object') return
+      const record = payload as { requestId?: unknown; ok?: unknown }
+      if (record.requestId !== requestId) return
+      finish(record.ok === true)
+    }
+    const timeout = setTimeout(() => finish(false), 1_000)
+    ipcMain.on(TAB_SESSION_FLUSH_COMPLETE_CHANNEL, onFlushComplete)
+    try {
+      window.webContents.send(TAB_SESSION_FLUSH_REQUEST_EVENT, requestId)
+    } catch {
+      finish(false)
+    }
+  })
+}
+
+async function prepareUpdateRestartBrowserRestore(): Promise<void> {
+  const windows = BrowserWindow.getAllWindows()
+    .filter((window) => !window.isDestroyed())
+    .map((window) => ({
+      window,
+      profileId: profileWindowManager.getWindowProfileId(window.id),
+    }))
+    .filter((entry): entry is { window: BrowserWindow; profileId: string } =>
+      Boolean(entry.profileId && profileIdShouldPersistBrowserState(entry.profileId)))
+
+  if (windows.length === 0) return
+
+  await Promise.all(windows.map(({ window }) => flushTabSessionForWindow(window)))
+
+  const restoreWindows = windows
+    .map(({ window, profileId }) => {
+      const tabSessionWindowId = getTabSessionWindowId(window.id)
+      if (!tabSessionWindowId) return null
+      return { profileId, tabSessionWindowId }
+    })
+    .filter((entry): entry is { profileId: string; tabSessionWindowId: string } => Boolean(entry))
+
+  writeUpdateRestartRestoreIntent(restoreWindows)
 }
 
 function restoreRecentlyClosedWindowEntry(
@@ -1464,7 +1577,9 @@ app.whenReady().then(async () => {
 
   await loadStoredWorkOSTokens()
   propagateAuthChanged()
-  setupBrowserShellAutoUpdater()
+  setupBrowserShellAutoUpdater({
+    beforeInstall: prepareUpdateRestartBrowserRestore,
+  })
   startWorkOSCallbackServer()
   onWorkOSTokensChanged(propagateAuthChanged)
   onAgentAuthChanged(() => {

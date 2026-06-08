@@ -51,6 +51,8 @@ function getSolAppIconImage(): NativeImage | null {
   const resourcesPath = typeof process.resourcesPath === 'string' ? process.resourcesPath : ''
   const appPath = typeof app?.getAppPath === 'function' ? app.getAppPath() : process.cwd()
   const candidates = [
+    join(resourcesPath, 'icons/sol-prod.png'),
+    join(resourcesPath, 'sol-prod.png'),
     join(appPath, 'resources/build/icons/sol-prod.png'),
     join(appPath, 'resources/build/icons/sol-prod.icns'),
     join(appPath, 'src/renderer/assets/brand/app-icon.png'),

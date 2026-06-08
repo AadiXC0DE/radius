@@ -115,6 +115,7 @@ test('composer runtime settings popup follows the Codex menu organization', asyn
   assert.match(source, /const speedMenuItemRef = React\.useRef/)
   assert.match(source, /getRuntimeSubmenuStyle\('model'/)
   assert.match(source, /getRuntimeSubmenuStyle\('speed'/)
+  assert.match(source, /<Tooltip\s+title="Select model"\s+shortcut="⌃⇧M"/)
   assert.match(source, /Intelligence/)
   assert.match(source, /Other models/)
   assert.match(source, /Speed/)
