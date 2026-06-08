@@ -124,6 +124,7 @@ import type {
   BrowserShellRecentlyClosedTabGroupRecordRequest,
   BrowserShellRecentlyClosedTabRecordRequest,
 } from '@shared/tabs/recently-closed'
+import { logSidebarDragDebug } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
 import {
   findBrowserShellRecentlyClosedEntry,
   newestBrowserShellRecentlyClosedEntry,
@@ -3715,6 +3716,13 @@ export function useContentViewRuntime(options: {
 
   const ungroupTab = React.useCallback((tabId: number) => {
     const sourceGroup = tabGroups.find((group) => group.tabIds.includes(tabId))
+    logSidebarDragDebug('runtime:ungroup-tab', {
+      sourceGroupId: sourceGroup?.id ?? null,
+      sourceGroupManaged: sourceGroup?.managed ?? false,
+      sourceGroupPinned: sourceGroup?.pinned ?? false,
+      sourceGroupTabIds: sourceGroup?.tabIds ?? null,
+      tabId,
+    })
     try {
       window.webContents?.ungroupTabs?.([tabId])
     } catch (error) {
@@ -3773,7 +3781,15 @@ export function useContentViewRuntime(options: {
           (options.index !== null && options.index !== undefined) ||
           options.order !== undefined
         )
-      if (isPinned === pinned && !shouldReorderPinned) return
+      if (isPinned === pinned && !shouldReorderPinned) {
+        logSidebarDragDebug('runtime:set-tab-pinned:skip', {
+          isPinned,
+          options,
+          pinned,
+          tabId,
+        })
+        return
+      }
 
       const remainingPinnedTabIds = handles
         .map((handle) => handle.id)
@@ -3817,6 +3833,15 @@ export function useContentViewRuntime(options: {
         }
         return nextIds
       })()
+      logSidebarDragDebug('runtime:set-tab-pinned:apply', {
+        currentPinnedTabIds: [...currentPinnedTabIds],
+        nextPinnedTabIds,
+        options,
+        pinned,
+        remainingPinnedTabIds,
+        tabId,
+        targetPinnedIndex,
+      })
       pinnedTabIdSetRef.current = new Set(nextPinnedTabIds)
       setPinnedTabIds(nextPinnedTabIds)
 

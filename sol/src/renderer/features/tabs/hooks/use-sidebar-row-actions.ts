@@ -17,6 +17,7 @@ import {
   buildGroupContextMenuShowRequest,
   buildTabContextMenuShowRequest,
 } from '@renderer/features/tabs/lib/tab-context-menu-request'
+import { logSidebarDragDebug } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 
 type SidebarTabHoverCard = {
@@ -154,6 +155,15 @@ export function useSidebarRowActions({
           screenY: point.y,
         }),
       )
+      logSidebarDragDebug('context-menu:tab-action', {
+        action: result.action,
+        groupId: group?.id ?? null,
+        groupManaged: group?.managed ?? false,
+        groupPinned: group?.pinned ?? false,
+        handledInMain: result.handledInMain ?? false,
+        tabId,
+        tabOwnPinned: tabById.get(tabId)?.pinned === true,
+      })
       if (result.action === 'new-tab-to-right') {
         void addTabToRight(tabId)
       } else if (result.action === 'reload-tab') {
@@ -166,7 +176,20 @@ export function useSidebarRowActions({
       } else if (result.action === 'pin-tab') {
         setTabPinned(tabId, true)
       } else if (result.action === 'unpin-tab') {
-        setTabPinned(tabId, false)
+        if (group?.pinned && !group.managed) {
+          logSidebarDragDebug('context-menu:unpin-pinned-group-tab', {
+            groupId: group.id,
+            groupTabIds: group.tabIds,
+            tabId,
+            tabOwnPinned: tabById.get(tabId)?.pinned === true,
+          })
+          ungroupTab(tabId)
+          if (tabById.get(tabId)?.pinned === true) {
+            setTabPinned(tabId, false)
+          }
+        } else {
+          setTabPinned(tabId, false)
+        }
       } else if (result.action === 'mute-tab') {
         if (!result.handledInMain) setTabMuted(tabId, true)
       } else if (result.action === 'unmute-tab') {

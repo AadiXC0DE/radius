@@ -5,6 +5,7 @@ import {
   resolveFinderTargetForTab,
   type TabFinderTargetState,
 } from './tab-finder-target'
+import { logSidebarDragDebug } from './sidebar-drag-debug-log'
 import type { TabGroup } from '../groups/tab-groups'
 
 type FinderTargetTabLike = {
@@ -63,12 +64,14 @@ export function buildTabContextMenuShowRequest({
 } & ScreenPoint): TabContextMenuShowRequest {
   const finderTargetPath = resolveFinderTargetForTab(tab, finderTargetState)
   const groupIsEditable = Boolean(group && !group.managed)
-  return {
+  const tabIsPinnedByGroup = group?.pinned === true
+  const request: TabContextMenuShowRequest = {
     tabId,
-    tabPinned: tab?.pinned === true,
+    tabPinned: tab?.pinned === true || tabIsPinnedByGroup,
     tabMuted: tab?.muted === true,
     tabMediaCapture: hasMediaCapture(tab),
     tabBookmarkable: true,
+    canPinTab: !tabIsPinnedByGroup || groupIsEditable,
     groupId: group?.id,
     groupCollapsed: group?.collapsed,
     groupPinned: group?.pinned,
@@ -84,6 +87,16 @@ export function buildTabContextMenuShowRequest({
     screenX,
     screenY,
   }
+  logSidebarDragDebug('context-menu:build-tab-request', {
+    canPinTab: request.canPinTab ?? null,
+    groupId: group?.id ?? null,
+    groupManaged: group?.managed ?? false,
+    groupPinned: group?.pinned ?? false,
+    tabId,
+    tabOwnPinned: tab?.pinned === true,
+    tabPinned: request.tabPinned ?? false,
+  })
+  return request
 }
 
 /**

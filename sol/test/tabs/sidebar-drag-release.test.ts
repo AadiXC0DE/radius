@@ -47,6 +47,7 @@ test('release plan commits the projected sidebar slot before pointer fallbacks',
     holdNormalRowsForPinnedHandoff: false,
     kind: 'sidebar-slot',
     pendingGroupDrop: projectedPendingGroupDrop,
+    shouldUnpinSourcePinnedTab: false,
   })
 })
 
@@ -55,11 +56,6 @@ test('release plan keeps standalone pinned projection ahead of stale pinned-grou
     targetGroupId: 'pinned-group',
     targetGroupTabIndex: 0,
     targetOrderIndex: 1,
-  })
-
-  const projection = createSidebarPendingDropProjection({
-    isPinnedGroupId: (groupId) => groupId === 'pinned-group',
-    pendingGroupDrop,
   })
 
   assert.deepEqual(resolveSidebarDragReleasePlan({
@@ -148,6 +144,7 @@ test('release plan does not let pinned geometry override a normal projection', (
     holdNormalRowsForPinnedHandoff: true,
     kind: 'sidebar-slot',
     pendingGroupDrop: projection.pendingGroupDrop,
+    shouldUnpinSourcePinnedTab: false,
   })
 })
 
@@ -171,6 +168,7 @@ test('release plan commits projected normal placement even when source started p
     holdNormalRowsForPinnedHandoff: true,
     kind: 'sidebar-slot',
     pendingGroupDrop: projection.pendingGroupDrop,
+    shouldUnpinSourcePinnedTab: true,
   })
 })
 
@@ -215,5 +213,6 @@ test('release plan preserves pinned handoff row hold for sidebar-slot cleanup', 
     holdNormalRowsForPinnedHandoff: true,
     kind: 'sidebar-slot',
     pendingGroupDrop: null,
+    shouldUnpinSourcePinnedTab: false,
   })
 })

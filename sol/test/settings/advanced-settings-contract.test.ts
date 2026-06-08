@@ -29,8 +29,16 @@ const SETTINGS_ROUTER_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/features/settings/settings-router.ts'),
   'utf8',
 )
+const MAIN_SOURCE = readFileSync(
+  join(process.cwd(), 'src/main/index.ts'),
+  'utf8',
+)
 const UPDATE_CONTROLLER_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/lib/updates/update-controller.ts'),
+  'utf8',
+)
+const SETTINGS_TYPES_SOURCE = readFileSync(
+  join(process.cwd(), 'src/shared/settings/types.ts'),
   'utf8',
 )
 const NATIVE_SETTINGS_SOURCE = readSourceTree(join(process.cwd(), 'native/macos-settings/src'))
@@ -128,6 +136,33 @@ test('info settings suppress update failure alerts', () => {
   assert.doesNotMatch(
     SETTINGS_ROUTER_SOURCE,
     /setNativeSettingsUpdateError|formatInlineUpdateError/,
+  )
+})
+
+test('renderer settings route update channel changes through the updater controller', () => {
+  assert.match(
+    MAIN_SOURCE,
+    /'browser-shell:settings:update-preferences', async/,
+  )
+  assert.match(
+    MAIN_SOURCE,
+    /applySettingsPreferenceUpdates\(updates\)/,
+  )
+  assert.match(
+    MAIN_SOURCE,
+    /setBrowserShellUpdateChannel\(updateChannel, \{ showNativePrompt: false \}\)/,
+  )
+  assert.doesNotMatch(
+    MAIN_SOURCE,
+    /updateNativeSettingsPreferences\(updates\)/,
+  )
+  assert.match(
+    SETTINGS_TYPES_SOURCE,
+    /\| \{ type: 'set-update-channel'; channel: DesktopUpdateChannel \}/,
+  )
+  assert.doesNotMatch(
+    SETTINGS_TYPES_SOURCE,
+    /\| 'updateChannel'/,
   )
 })
 

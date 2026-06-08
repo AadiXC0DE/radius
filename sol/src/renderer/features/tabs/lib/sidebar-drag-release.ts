@@ -22,6 +22,7 @@ export type SidebarDragReleasePlan =
       holdNormalRowsForPinnedHandoff: boolean
       kind: 'sidebar-slot'
       pendingGroupDrop: SidebarPendingGroupDropProjection | null
+      shouldUnpinSourcePinnedTab: boolean
     }
 
 export type SidebarDragReleasePlanInput = {
@@ -55,6 +56,9 @@ export function assertSidebarDragReleasePlanInvariant(
     }
     if (plan.pendingGroupDrop !== projectedPendingGroupDrop) {
       throw new Error('Sidebar drag release plan must commit the last projected sidebar placement')
+    }
+    if (plan.shouldUnpinSourcePinnedTab !== input.sourcePinned) {
+      throw new Error('Sidebar drag release plan must unpin source pinned tabs moved to normal/group slots')
     }
     return
   }
@@ -118,6 +122,7 @@ export function resolveSidebarDragReleasePlan(input: SidebarDragReleasePlanInput
       holdNormalRowsForPinnedHandoff: input.visitedPinnedDropSurface,
       kind: 'sidebar-slot',
       pendingGroupDrop: projectedPendingGroupDrop,
+      shouldUnpinSourcePinnedTab: input.sourcePinned,
     })
   }
 
@@ -165,5 +170,6 @@ export function resolveSidebarDragReleasePlan(input: SidebarDragReleasePlanInput
     holdNormalRowsForPinnedHandoff: input.visitedPinnedDropSurface && releaseIsActiveDrag,
     kind: 'sidebar-slot',
     pendingGroupDrop: projectedPendingGroupDrop,
+    shouldUnpinSourcePinnedTab: false,
   })
 }

@@ -134,6 +134,7 @@ export function registerTabContextMenuHandlers(): void {
           }
           items.push({
             label: request.tabPinned ? 'Unpin Tab' : 'Pin Tab',
+            enabled: request.canPinTab !== false,
             click: () => resolveAction(request.tabPinned ? 'unpin-tab' : 'pin-tab'),
           })
           pushSeparatorIfNeeded(items)

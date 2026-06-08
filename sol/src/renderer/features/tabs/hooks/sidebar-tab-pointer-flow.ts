@@ -255,7 +255,6 @@ export function handleSidebarTabPointerMove(
     clearSidebarRuntimeReorderPreview,
     collapsedGroupDragOpenRef,
     computePinnedGroupPlacementSlot,
-    computePinnedGroupSlotDropTarget,
     computeSidebarPlacementSlot,
     computeSidebarSlotDropTarget,
     createSidebarDragPreviewSnapshot,
@@ -1843,7 +1842,7 @@ export async function handleSidebarTabPointerEnd(
   const releaseProjection = current.dragProjection
   const projectionOwnsRelease =
     releaseProjection !== null &&
-    releaseProjection.kind !== 'tearout' &&
+    releaseProjection.placement.kind !== 'tearout' &&
     stageAtRelease !== 'pressed'
   const projectionPendingGroupDrop =
     resolveSidebarProjectionPendingGroupDrop(releaseProjection, current.tabId)
@@ -1971,6 +1970,8 @@ export async function handleSidebarTabPointerEnd(
     effectiveReleasedInPinnedDropZone,
     finalPinnedDropIndex,
     pendingGroupDrop: summarizeSidebarPendingDrop(pendingGroupDropRef.current),
+    projectedPendingGroupDrop: summarizeSidebarPendingDrop(projectionPendingGroupDrop),
+    projectionPlacement: releaseProjection?.placement ?? null,
     pointer: { x: event.clientX, y: event.clientY },
     releasePendingPinnedGroupMembership: summarizeSidebarPendingDrop(releasePendingPinnedGroupMembership),
     releasedInPinnedBoundary,
@@ -2120,6 +2121,10 @@ export async function handleSidebarTabPointerEnd(
     pendingGroupDrop: summarizeSidebarPendingDrop(pendingGroupDropRef.current),
     releasePlanKind: releasePlan.kind,
     releasePinnedGroupPendingDrop: summarizeSidebarPendingDrop(releasePinnedGroupPendingDrop),
+    shouldUnpinSourcePinnedTab:
+      releasePlan.kind === 'sidebar-slot'
+        ? releasePlan.shouldUnpinSourcePinnedTab
+        : false,
     stageAtRelease,
     tabId: current.tabId,
   })
@@ -2193,6 +2198,9 @@ export async function handleSidebarTabPointerEnd(
     updatePendingGroupDrop(releasePlan.pendingGroupDrop)
   }
   commitPendingGroupDrop(current.tabId)
+  if (releasePlan.shouldUnpinSourcePinnedTab) {
+    setTabPinned(current.tabId, false)
+  }
   settleSidebarRuntimeReorderPreviewAfterCommit()
   clearSidebarDragScene()
   dragSessionRef.current = null

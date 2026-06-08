@@ -50,6 +50,7 @@ export type TabContextMenuShowRequest = {
   tabMediaCapture?: boolean
   tabBookmarkable?: boolean
   tabBookmarked?: boolean
+  canPinTab?: boolean
   canMoveTabLeft?: boolean
   canMoveTabRight?: boolean
   canReopenClosedEntry?: boolean

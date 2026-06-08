@@ -16,7 +16,7 @@ type BrowserShellDebugLogWindow = Window & {
 }
 
 export function isSidebarDragDebugEnabled(): boolean {
-  if (!import.meta.env.DEV) return false
+  if (!import.meta.env?.DEV) return false
   if (typeof window === 'undefined') return false
   try {
     if (window.localStorage.getItem('browser-shell:pinned-group-drag-debug') === '0') return false
