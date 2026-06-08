@@ -247,7 +247,6 @@ export type NativeSettingsAction =
         | 'shareChatTelemetry'
         | 'arrowKeysMoveElement'
         | 'tabLayout'
-        | 'updateChannel'
         | 'shareContentData'
       value: string | number | boolean | null | string[]
     }

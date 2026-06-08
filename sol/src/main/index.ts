@@ -228,6 +228,7 @@ import { buildBrowserUserAgent } from '@main/lib/browser-user-agent'
 import { configureProfileSettingsActions, openSettingsWindow, refreshSettingsWindow } from '@main/features/settings/settings-router'
 import {
   getNativeSettingsPreferences,
+  type NativeSettingsPreferences,
   updateNativeSettingsPreferences,
 } from '@main/features/settings/settings-preferences-store'
 import {
@@ -265,6 +266,7 @@ import { getProfileWindowManager } from '@main/features/profiles/window-manager/
 import { registerInternalPagesForAllProfiles } from '@main/lib/internal-pages/register-internal-pages'
 import {
   getBrowserShellDevUpdateButtonOverride,
+  setBrowserShellUpdateChannel,
   setBrowserShellDevUpdateButtonOverride,
   setupBrowserShellAutoUpdater,
 } from '@main/lib/updates/update-controller'
@@ -1053,6 +1055,36 @@ async function deleteProfileFromSettings(profileId: string): Promise<string | nu
   return fallbackProfileId
 }
 
+function splitSettingsPreferenceUpdates(
+  updates: unknown,
+): {
+  plainPreferences: Partial<NativeSettingsPreferences>
+  updateChannel?: string
+} {
+  if (!updates || typeof updates !== 'object') {
+    return { plainPreferences: {} }
+  }
+
+  const { updateChannel, ...plainPreferences } = updates as Partial<NativeSettingsPreferences>
+  return {
+    plainPreferences,
+    updateChannel: typeof updateChannel === 'string' ? updateChannel : undefined,
+  }
+}
+
+async function applySettingsPreferenceUpdates(updates: unknown): Promise<NativeSettingsPreferences> {
+  const { plainPreferences, updateChannel } = splitSettingsPreferenceUpdates(updates)
+
+  if (Object.keys(plainPreferences).length > 0) {
+    updateNativeSettingsPreferences(plainPreferences)
+  }
+  if (updateChannel) {
+    await setBrowserShellUpdateChannel(updateChannel, { showNativePrompt: false })
+  }
+
+  return getNativeSettingsPreferences()
+}
+
 function registerSettingsHandlers(): void {
   ipcMain.handle('browser-shell:settings:open', (_event, options) => {
     return openSettingsWindow(options)
@@ -1062,8 +1094,8 @@ function registerSettingsHandlers(): void {
     return getNativeSettingsPreferences()
   })
 
-  ipcMain.handle('browser-shell:settings:update-preferences', (_event, updates) => {
-    const result = updateNativeSettingsPreferences(updates)
+  ipcMain.handle('browser-shell:settings:update-preferences', async (_event, updates) => {
+    const result = await applySettingsPreferenceUpdates(updates)
     for (const window of BrowserWindow.getAllWindows()) {
       if (!window.isDestroyed()) {
         window.webContents.send('settings-preferences-updated', result)

@@ -2501,6 +2501,17 @@ export function useContentViewRuntime(options: {
 
     const reconciledHandles = manager.list()
     const reconciledIds = reconciledHandles.map((handle) => handle.id)
+    if (reconciledIds.length === 0 && beforeHandles.length > 0) {
+      const replacement = manager.open(resolveInternalPageAlias(initialUrl))
+      setActiveTabId(replacement.id)
+      setTabSlots(tabSlotsFromTabIds([replacement.id], replacement.id))
+      syncTabs({}, replacement.id)
+      window.setTimeout(() => {
+        window.dispatchEvent(new CustomEvent('browser-shell:focus-active-address-bar'))
+      }, 0)
+      return
+    }
+
     const highlightedId =
       reconciledHandles.find((handle) => manager.observedState(handle)?.highlighted === true)?.id ?? null
     let nextActiveId = reconciledIds[0] ?? null
@@ -2528,11 +2539,7 @@ export function useContentViewRuntime(options: {
       return areTabGroupsEqual(prev, next) ? prev : next
     })
     syncTabs({}, nextActiveId)
-
-    if (reconciledIds.length === 0 && beforeHandles.length > 0) {
-      window.close()
-    }
-  }, [activeTabId, enabled, manager, syncTabs, webContentsReady])
+  }, [activeTabId, enabled, initialUrl, manager, syncTabs, webContentsReady])
 
   React.useEffect(() => {
     if (
@@ -3344,10 +3351,17 @@ export function useContentViewRuntime(options: {
       const allTabs = manager.list()
       if (allTabs.length <= 1) {
         const onlyTab = allTabs.find((wc) => wc.id === tabId)
-        if (onlyTab) {
-          await recordRecentlyClosedTab(onlyTab, 0)
-        }
-        window.close()
+        if (!onlyTab) return
+        await recordRecentlyClosedTab(onlyTab, 0)
+        const replacementTabId = await createTab(undefined, true)
+        if (replacementTabId === null) return
+        manager.close(onlyTab)
+        setTabSlots((prev) => removeTabFromSlots(prev, tabId).state)
+        setEditingTabGroupId((current) => {
+          const sourceGroup = tabGroups.find((group) => group.tabIds.includes(tabId))
+          return current === sourceGroup?.id ? null : current
+        })
+        syncTabs({}, replacementTabId)
         return
       }
 
@@ -3374,7 +3388,7 @@ export function useContentViewRuntime(options: {
       setTabSlots(slotsResult.state)
       syncTabs({}, nextActiveTabId)
     },
-    [activeTabId, manager, recordRecentlyClosedTab, syncTabs, tabGroups, tabSlots],
+    [activeTabId, createTab, manager, recordRecentlyClosedTab, syncTabs, tabGroups, tabSlots],
   )
 
   const clearEditingTabGroupIfEmpty = React.useCallback(() => {
