@@ -268,6 +268,7 @@ import {
   getBrowserShellDevUpdateButtonOverride,
   setBrowserShellUpdateChannel,
   setBrowserShellDevUpdateButtonOverride,
+  showBrowserShellDevUpdateProgressWindowPreview,
   setupBrowserShellAutoUpdater,
 } from '@main/lib/updates/update-controller'
 import { initSentryMain } from '@main/lib/observability/sentry-runtime'
@@ -478,6 +479,9 @@ function refreshApplicationMenu(): void {
       setForceUpdateButtonVisible: (enabled) => {
         setBrowserShellDevUpdateButtonOverride(enabled)
         refreshApplicationMenu()
+      },
+      showUpdateProgressWindowPreview: () => {
+        showBrowserShellDevUpdateProgressWindowPreview()
       },
       downloadsPreviewVisible: isDevNativeDownloadsPreviewVisible(),
       setDownloadsPreviewVisible: (enabled) => {

@@ -22,6 +22,7 @@ type ApplicationMenuDeps = {
     showDevMenu: boolean
     forceUpdateButtonVisible: boolean
     setForceUpdateButtonVisible: (enabled: boolean) => void
+    showUpdateProgressWindowPreview?: () => void
     downloadsPreviewVisible?: boolean
     setDownloadsPreviewVisible?: (enabled: boolean) => void
   }
@@ -200,6 +201,16 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
             deps.dev?.setForceUpdateButtonVisible(menuItem.checked)
           },
         },
+        ...(deps.dev?.showUpdateProgressWindowPreview
+          ? [
+              {
+                label: 'Show Update Progress Window Preview',
+                click: () => {
+                  deps.dev?.showUpdateProgressWindowPreview?.()
+                },
+              },
+            ]
+          : []),
         ...(process.platform === 'darwin' && deps.dev?.setDownloadsPreviewVisible
           ? [
               {
