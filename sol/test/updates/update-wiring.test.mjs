@@ -277,7 +277,7 @@ test('Sol 0.1.17 packaged updater path hands ReleaseKit policy feeds to electron
   assert.equal(updater.autoDownload, false)
 })
 
-test('local Sol Electron update journey moves stable to nightly and converges back to stable', async () => {
+test('local Sol Electron update journey moves between independent stable and nightly lanes', async () => {
   const tmp = tmpdir()
   const product = createSolReleaseKitProduct()
   const appPolicy = {
@@ -309,13 +309,6 @@ test('local Sol Electron update journey moves stable to nightly and converges ba
     platform: 'darwin',
     arch: 'arm64',
     feedUrl: stableFinalFeedUrl,
-  }
-  const nightlyConvergence = {
-    ...stableFinal,
-    id: 'solbrowser:nightly:darwin:arm64:0.1.25',
-    lane: 'nightly',
-    channel: 'nightly',
-    promotedFromReleaseId: stableFinal.id,
   }
   const releases = [nightlyPrerelease]
   let installedVersion = '0.1.24'
@@ -394,9 +387,13 @@ test('local Sol Electron update journey moves stable to nightly and converges ba
     const nightlyResult = await stableApp.updates.setChannel('nightly', { showNativePrompt: false })
     assert.equal(nightlyResult.ok, true)
     assert.equal(preferredChannel, 'nightly')
-    assert.equal(nightlyResult.state.status, 'update-available')
+    assert.equal(nightlyResult.state.status, 'forced-update-required')
     assert.equal(nightlyResult.state.version, '0.1.25-nightly.1')
     assert.equal(nightlyResult.state.channel, 'nightly')
+    assert.equal(nightlyResult.state.forced, true)
+    assert.equal(nightlyResult.state.policy.channelSwitch, true)
+    assert.equal(nightlyResult.state.policy.allowDowngrade, true)
+    assert.equal(stableApp.updater.allowDowngrade, true)
     assert.deepEqual(stableApp.feeds.at(-1), {
       provider: 'generic',
       url: nightlyPrereleaseFeedUrl,
@@ -413,44 +410,44 @@ test('local Sol Electron update journey moves stable to nightly and converges ba
     stableApp.updates.stop()
   }
 
-  releases.push(stableFinal, nightlyConvergence)
+  releases.push(stableFinal)
 
   const nightlyApp = launch()
   try {
-    const convergenceResult = await nightlyApp.updates.checkManually({ showNativePrompt: false })
-    assert.equal(convergenceResult.ok, true)
-    assert.equal(convergenceResult.state.status, 'update-available')
-    assert.equal(convergenceResult.state.version, '0.1.25')
-    assert.equal(convergenceResult.state.channel, 'nightly')
-    assert.deepEqual(nightlyApp.feeds.at(-1), {
+    const nightlyCheck = await nightlyApp.updates.checkManually({ showNativePrompt: false })
+    assert.equal(nightlyCheck.ok, true)
+    assert.equal(nightlyCheck.state.status, 'no-update')
+    assert.equal(nightlyCheck.state.version, '0.1.25-nightly.1')
+    assert.equal(nightlyCheck.state.channel, 'nightly')
+    assert.equal(nightlyApp.feeds.length, 0)
+    assert.equal(policyRequests.at(-1).channel, 'nightly')
+    assert.equal(policyRequests.at(-1).requestedChannel, 'nightly')
+  } finally {
+    nightlyApp.updates.stop()
+  }
+
+  const stableTargetApp = launch()
+  try {
+    const stableResult = await stableTargetApp.updates.setChannel('stable', { showNativePrompt: false })
+    assert.equal(stableResult.ok, true)
+    assert.equal(preferredChannel, 'stable')
+    assert.equal(stableResult.state.status, 'update-available')
+    assert.equal(stableResult.state.version, '0.1.25')
+    assert.equal(stableResult.state.channel, 'stable')
+    assert.deepEqual(stableTargetApp.feeds.at(-1), {
       provider: 'generic',
       url: stableFinalFeedUrl,
       useMultipleRangeRequest: false,
     })
-    assert.equal(policyRequests.at(-1).channel, 'nightly')
-    assert.equal(policyRequests.at(-1).requestedChannel, 'nightly')
-    await installAvailableUpdate(nightlyApp, {
+    assert.equal(policyRequests.at(-1).channel, 'stable')
+    assert.equal(policyRequests.at(-1).requestedChannel, 'stable')
+    await installAvailableUpdate(stableTargetApp, {
       version: '0.1.25',
       lane: 'production',
       channel: 'stable',
     })
   } finally {
-    nightlyApp.updates.stop()
-  }
-
-  const convergedStableApp = launch()
-  try {
-    const stableResult = await convergedStableApp.updates.setChannel('stable', { showNativePrompt: false })
-    assert.equal(stableResult.ok, true)
-    assert.equal(preferredChannel, 'stable')
-    assert.equal(stableResult.state.status, 'no-update')
-    assert.equal(stableResult.state.version, '0.1.25')
-    assert.equal(stableResult.state.channel, 'stable')
-    assert.equal(convergedStableApp.feeds.length, 0)
-    assert.equal(policyRequests.at(-1).channel, 'stable')
-    assert.equal(policyRequests.at(-1).requestedChannel, 'stable')
-  } finally {
-    convergedStableApp.updates.stop()
+    stableTargetApp.updates.stop()
   }
 })
 
