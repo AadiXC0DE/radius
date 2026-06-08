@@ -661,6 +661,13 @@ export function handleSidebarTabPointerMove(
           setPinnedDropPreviewIndex(pinnedDropIndex)
         }
       }
+      if (
+        current.pinnedDropIndex !== null &&
+        pinnedDropIndex !== null &&
+        current.pinnedDropIndex !== pinnedDropIndex
+      ) {
+        window.browserShell.performTearOutHapticFeedback('alignment')
+      }
       current.pinnedDropIndex = pinnedDropIndex
       const targetRect = pinnedPreviewLayout?.rect ?? null
       const visualUpdateVersion = nextDragVisualUpdateVersion(current)
