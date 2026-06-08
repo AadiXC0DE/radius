@@ -532,7 +532,13 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       entry.leaves.some((leaf) => leaf.tabId === pendingGroupDrop.tabId),
     )
       ? pendingGroupDrop.tabId
-      : null
+      : draggingTabId !== null &&
+          !pinnedDropTargetActive &&
+          pinnedTabSlotEntries.some((entry) =>
+            entry.leaves.some((leaf) => leaf.tabId === draggingTabId),
+          )
+        ? draggingTabId
+        : null
   const shouldCollapseSinglePinnedDragOut =
     pinnedTabSlotEntries.length === 1 &&
     draggedOutPinnedTabId !== null

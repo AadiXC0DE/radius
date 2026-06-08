@@ -119,7 +119,7 @@ test('pinned section anchor margin keeps normal rows on the row-step grid with a
   assert.equal(resolveSidebarPinnedSectionAnchorMarginPx(2), -4)
 })
 
-test('pinned runtime preview precomputes normal-to-pinned tile shifts', () => {
+test('pinned runtime preview falls back to structural layout for normal-to-pinned insertion', () => {
   const currentTable = prepareSidebarPinnedTargetTable({
     metrics: {
       paddingLeft: 8,
@@ -156,12 +156,7 @@ test('pinned runtime preview precomputes normal-to-pinned tile shifts', () => {
     previewTable,
   })
 
-  assert.ok(command)
-  assert.equal(command.sectionMarginBottomPx, -4)
-  assert.deepEqual([...command.transforms], [
-    ['pinned:b', 'translate3d(39px, 0px, 0)'],
-    ['pinned:c', 'translate3d(20px, 0px, 0)'],
-  ])
+  assert.equal(command, null)
 })
 
 test('pinned runtime preview precomputes source-pinned reorder shifts', () => {
@@ -200,7 +195,7 @@ test('pinned runtime preview precomputes source-pinned reorder shifts', () => {
   ])
 })
 
-test('pinned runtime preview precomputes temporary section height when insertion needs a new pinned row', () => {
+test('pinned runtime preview falls back to structural layout when insertion needs a new pinned row', () => {
   const currentTable = prepareSidebarPinnedTargetTable({
     metrics: {
       paddingLeft: 8,
@@ -238,10 +233,7 @@ test('pinned runtime preview precomputes temporary section height when insertion
     previewTable,
   })
 
-  assert.ok(command)
-  assert.equal(command.sectionMinHeightPx, 86)
-  assert.equal(command.sectionMarginBottomPx, -4)
-  assert.deepEqual([...command.transforms], [])
+  assert.equal(command, null)
 })
 
 test('collapsed single pinned drag-out still leaves a pinned re-entry target', () => {

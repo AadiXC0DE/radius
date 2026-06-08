@@ -159,6 +159,24 @@ function wait(ms: number): Promise<void> {
   })
 }
 
+function summarizeRuntimeTabIds(ids: readonly number[], limit = 10) {
+  return {
+    count: ids.length,
+    first: ids.slice(0, limit),
+    last: ids.length > limit ? ids.slice(-limit) : [],
+  }
+}
+
+function summarizeRuntimeTabGroups(groups: readonly TabGroup[], limit = 8) {
+  return groups.slice(0, limit).map((group) => ({
+    collapsed: group.collapsed,
+    id: group.id,
+    nativeGroupId: group.nativeGroupId ?? null,
+    pinned: Boolean(group.pinned),
+    tabIds: summarizeRuntimeTabIds(group.tabIds, 6),
+  }))
+}
+
 function getNativeTabGroups(anchor?: WebContentsHandle | null) {
   if (typeof window === 'undefined' || typeof window.webContents?.getTabGroups !== 'function') {
     return []
@@ -1717,6 +1735,22 @@ export function useContentViewRuntime(options: {
           )
         : moveTabIdBlockInOrder(liveTabIds, blockTabIds, newIndex)
 
+      logSidebarDragDebug('runtime:move-tab-to-sidebar-slot', {
+        blockTabIds,
+        liveTabIds,
+        newIndex,
+        nextOrder,
+        targetGroup,
+        targetGroupRecord: targetGroupRecord
+          ? {
+              id: targetGroupRecord.id,
+              pinned: Boolean(targetGroupRecord.pinned),
+              tabIds: targetGroupRecord.tabIds,
+            }
+          : null,
+        uniqueTabIds,
+      })
+
       reorderManagerToTabIds(nextOrder)
 
       try {
@@ -1983,6 +2017,20 @@ export function useContentViewRuntime(options: {
       didAttemptRestoreRef.current = true
       const explicitSnapshot = parsePersistedSnapshotValue(restoreSnapshot)
       const explicitActiveIndex = explicitSnapshot?.activeTabIndex ?? 0
+      logSidebarDragDebug('restore:adopt-native-handles:start', {
+        explicitActiveIndex,
+        explicitGroupCount: explicitSnapshot?.groups.length ?? 0,
+        explicitTabCount: explicitSnapshot?.tabs.length ?? 0,
+        managerSizeBefore: manager.size(),
+        nativeHandleIds: summarizeRuntimeTabIds(nativeWindowHandles.map((handle) => handle.id)),
+        nativeHandles: nativeWindowHandles.slice(0, 12).map((handle) => ({
+          groupId: (handle as BrowserWebContentsHandle).groupId ?? null,
+          highlighted: Boolean((handle as BrowserWebContentsHandle).highlighted),
+          id: handle.id,
+          pinned: Boolean((handle as BrowserWebContentsHandle).pinned),
+          url: handle.url,
+        })),
+      })
       manager.batch(() => {
         for (const [index, handle] of nativeWindowHandles.entries()) {
           const tab = explicitSnapshot?.tabs[index]
@@ -2023,7 +2071,15 @@ export function useContentViewRuntime(options: {
       pinnedTabIdSetRef.current = new Set(restoredPinnedTabIds)
       setPinnedTabIds(restoredPinnedTabIds)
       if (explicitSnapshot?.tabs.length && explicitSnapshot.groups.length > 0) {
-        setTabGroups(restoreNativeTabGroupModels(restoreTabGroupsFromSnapshot(explicitSnapshot, restoredIds)))
+        const restoredGroups = restoreNativeTabGroupModels(restoreTabGroupsFromSnapshot(explicitSnapshot, restoredIds))
+        logSidebarDragDebug('restore:adopt-native-handles:explicit-groups', {
+          restoredActiveId,
+          restoredGroups: summarizeRuntimeTabGroups(restoredGroups),
+          restoredGroupCount: restoredGroups.length,
+          restoredIds: summarizeRuntimeTabIds(restoredIds),
+          restoredPinnedTabIds: summarizeRuntimeTabIds(restoredPinnedTabIds),
+        })
+        setTabGroups(restoredGroups)
       } else {
         setTabGroups((prev) => {
           const nativeGroups = getNativeTabGroups(nativeWindowHandles[0])
@@ -2034,10 +2090,23 @@ export function useContentViewRuntime(options: {
           const nativeNext = nativeGroups.length > 0
             ? buildTabGroupsFromNativeSnapshots(nativeSnapshots, nativeGroups, prev)
             : pruneTabGroups(prev, restoredIds)
+          logSidebarDragDebug('restore:adopt-native-handles:native-groups', {
+            nativeGroupCount: nativeGroups.length,
+            nativeNextGroups: summarizeRuntimeTabGroups(nativeNext),
+            previousGroupCount: prev.length,
+            restoredActiveId,
+            restoredIds: summarizeRuntimeTabIds(restoredIds),
+            restoredPinnedTabIds: summarizeRuntimeTabIds(restoredPinnedTabIds),
+          })
           return areTabGroupsEqual(prev, nativeNext) ? prev : nativeNext
         })
       }
       syncTabs({}, restoredActiveId)
+      logSidebarDragDebug('restore:adopt-native-handles:complete', {
+        restoredActiveId,
+        restoredIds: summarizeRuntimeTabIds(restoredIds),
+        restoredPinnedTabIds: summarizeRuntimeTabIds(restoredPinnedTabIds),
+      })
       if (explicitSnapshot?.tabs.length) {
         onRestoreSnapshotConsumed?.()
       }
@@ -3794,7 +3863,7 @@ export function useContentViewRuntime(options: {
     (
       tabId: number,
       pinned: boolean,
-      options: { index?: number | null; order?: readonly number[] } = {},
+      options: { index?: number | null; order?: readonly number[]; preserveOrder?: boolean } = {},
     ) => {
       const handles = manager.list()
       const wc = handles.find((candidate) => candidate.id === tabId)
@@ -3897,7 +3966,7 @@ export function useContentViewRuntime(options: {
           const handle = handleById.get(pinnedTabId)
           if (handle) manager.move(handle, index)
         })
-      } else {
+      } else if (!options.preserveOrder) {
         const currentIndex = handles.indexOf(wc)
         if (pinned || currentIndex < remainingPinnedTabIds.length) {
           manager.move(wc, pinned ? targetPinnedIndex : remainingPinnedTabIds.length)

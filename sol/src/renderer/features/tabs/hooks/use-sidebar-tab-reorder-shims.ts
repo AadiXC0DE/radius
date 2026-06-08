@@ -5,6 +5,10 @@ import type {
   TabGroup,
   TabGroupMembershipTarget,
 } from '@renderer/features/tabs/groups/tab-groups'
+import { logSidebarDragDebug } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
+import {
+  resolveSidebarFrameGlobalInsertionIndex,
+} from '@renderer/features/tabs/lib/sidebar-frame-index'
 
 interface UseSidebarTabReorderShimsArgs {
   tabs: readonly BrowserTab[]
@@ -94,16 +98,67 @@ export function useSidebarTabReorderShims({
       const targetPinnedGroup = targetGroup
         ? tabGroups.some((group) => group.id === targetGroup.groupId && group.pinned)
         : false
-      const offset = targetPinnedGroup
-        ? standalonePinnedTabCountExcluding(draggedTabIds)
-        : sidebarPinnedAreaTabCountExcluding(draggedTabIds)
-      moveTabToSidebarSlot(tabIds, offset + newIndex, targetGroup)
+      const pinnedGroupTabIds = new Set<number>()
+      for (const group of tabGroups) {
+        if (!group.pinned) continue
+        for (const tabId of group.tabIds) {
+          pinnedGroupTabIds.add(tabId)
+        }
+      }
+      const liveTabIdsWithoutDragged = tabs
+        .map((tab) => tab.tabId)
+        .filter((tabId) => !draggedTabIds.has(tabId))
+      const frameTabIds = targetPinnedGroup
+        ? tabs
+            .filter((tab) => !draggedTabIds.has(tab.tabId) && pinnedGroupTabIds.has(tab.tabId))
+            .map((tab) => tab.tabId)
+        : tabs
+            .filter((tab) =>
+              !draggedTabIds.has(tab.tabId) &&
+              !tab.pinned &&
+              !pinnedGroupTabIds.has(tab.tabId),
+            )
+            .map((tab) => tab.tabId)
+      const absoluteIndex = resolveSidebarFrameGlobalInsertionIndex({
+        frameTabIds,
+        liveTabIds: liveTabIdsWithoutDragged,
+        newIndex,
+      })
+      logSidebarDragDebug('commit-shim:move-to-unpinned-sidebar-slot', {
+        absoluteIndex,
+        draggedTabIds: [...draggedTabIds],
+        frameTabIds,
+        legacyOffset: targetPinnedGroup
+          ? standalonePinnedTabCountExcluding(draggedTabIds)
+          : sidebarPinnedAreaTabCountExcluding(draggedTabIds),
+        liveTabIdsWithoutDragged,
+        pinnedGroupTabIds: [...pinnedGroupTabIds],
+        pinnedGroups: tabGroups
+          .filter((group) => group.pinned)
+          .map((group) => ({
+            id: group.id,
+            managed: group.managed ?? false,
+            tabIds: group.tabIds,
+          })),
+        pinnedTabsFromTabs: tabs
+          .filter((tab) => tab.pinned)
+          .map((tab) => tab.tabId),
+        requestedUnpinnedIndex: newIndex,
+        tabOrder: tabs.map((tab) => ({
+          pinned: tab.pinned,
+          tabId: tab.tabId,
+        })),
+        targetGroup,
+        targetPinnedGroup,
+      })
+      moveTabToSidebarSlot(tabIds, absoluteIndex, targetGroup)
     },
     [
       moveTabToSidebarSlot,
       sidebarPinnedAreaTabCountExcluding,
       standalonePinnedTabCountExcluding,
       tabGroups,
+      tabs,
     ],
   )
 

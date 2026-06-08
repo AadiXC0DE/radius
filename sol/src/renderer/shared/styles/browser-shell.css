@@ -2396,6 +2396,11 @@ html, body, #app {
   pointer-events: none;
 }
 
+.tabs-sidebar__pinned-tab--preview {
+  pointer-events: none;
+  visibility: hidden;
+}
+
 .tabs-sidebar__pinned-tab .tabs-sidebar__favicon {
   width: 20px;
   height: 20px;

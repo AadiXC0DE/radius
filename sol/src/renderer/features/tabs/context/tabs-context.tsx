@@ -478,7 +478,7 @@ interface TabsContextProps {
   setTabPinned: (
     tabId: number,
     pinned: boolean,
-    options?: { index?: number | null; order?: readonly number[] },
+    options?: { index?: number | null; order?: readonly number[]; preserveOrder?: boolean },
   ) => void
   setTabMuted: (tabId: number, muted: boolean) => boolean
   deleteTabGroup: (groupId: string) => void

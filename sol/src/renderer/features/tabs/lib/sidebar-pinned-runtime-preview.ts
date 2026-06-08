@@ -1,6 +1,5 @@
 import { recordSidebarDragPerformanceCounter } from './sidebar-drag-performance.ts'
 import {
-  SIDEBAR_PINNED_TILE_GAP_PX,
   resolveSidebarPinnedSectionAnchorMarginPx,
 } from './sidebar-pinned-section-layout.ts'
 import type {
@@ -50,11 +49,6 @@ function clampTargetIndex(value: number, max: number): number {
 
 function pinnedRuntimeElementKey(slotId: string): string {
   return `pinned:${slotId}`
-}
-
-function pinnedRuntimeGridContentHeight(table: PreparedSidebarPinnedTargetTable): number {
-  const tileHeight = table.targets[0]?.rect.height ?? 0
-  return table.rowCount * tileHeight + Math.max(0, table.rowCount - 1) * SIDEBAR_PINNED_TILE_GAP_PX
 }
 
 function shouldAnimatePinnedRuntimeTransform(): boolean {
@@ -156,28 +150,7 @@ export function buildSidebarPinnedRuntimeTransformCommand({
 
   const transforms = new Map<string, string>()
 
-  if (!preview.sourcePinned) {
-    if (previewTable.nextPinnedCount !== entries.length + 1) return null
-    const targetIndex = clampTargetIndex(preview.targetIndex, entries.length)
-
-    for (let index = 0; index < entries.length; index += 1) {
-      const baseRect = getTargetRect(currentTable, index)
-      const targetRect = getTargetRect(previewTable, index >= targetIndex ? index + 1 : index)
-      if (!baseRect || !targetRect) return null
-
-      const transform = transformBetween(baseRect, targetRect)
-      if (!transform) continue
-      transforms.set(pinnedRuntimeElementKey(entries[index].slotId), transform)
-    }
-
-    return {
-      sectionMarginBottomPx: resolveSidebarPinnedSectionAnchorMarginPx(previewTable.rowCount),
-      sectionMinHeightPx: previewTable.rowCount > currentTable.rowCount
-        ? pinnedRuntimeGridContentHeight(previewTable)
-        : null,
-      transforms,
-    }
-  }
+  if (!preview.sourcePinned) return null
 
   if (previewTable.nextPinnedCount !== entries.length) return null
   const sourceIndex = entries.findIndex((entry) =>

@@ -681,7 +681,7 @@ export function handleSidebarTabPointerMove(
               ? clientRect.height / 2
               : readRendererDragGhost()?.grabOffsetY ?? current.startY - current.tabRect.top
           const ghostLeft =
-            current.sourcePinned && targetPreviewShape === 'pinned'
+            targetPreviewShape === 'pinned'
               ? Math.round(event.clientX - clientRect.width / 2)
               : clientRect.x
           setRendererDragGhost({
@@ -2199,7 +2199,7 @@ export async function handleSidebarTabPointerEnd(
   }
   commitPendingGroupDrop(current.tabId)
   if (releasePlan.shouldUnpinSourcePinnedTab) {
-    setTabPinned(current.tabId, false)
+    setTabPinned(current.tabId, false, { preserveOrder: true })
   }
   settleSidebarRuntimeReorderPreviewAfterCommit()
   clearSidebarDragScene()

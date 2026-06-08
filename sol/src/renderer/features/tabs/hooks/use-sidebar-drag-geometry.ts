@@ -48,6 +48,7 @@ import {
   type TabGroupMembershipTarget,
 } from '@renderer/features/tabs/groups/tab-groups'
 import type { TabSlotView } from '@renderer/features/tabs/lib/tab-slots'
+import { isSidebarDragDebugEnabled, logSidebarDragDebug } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
 
 type SidebarDragGeometryCache = {
   groupRects: Map<string, SidebarScreenRect & { tabsY: number }>
@@ -144,6 +145,38 @@ function preparedClientRectToScreenRect(rect: PreparedSidebarRect): SidebarScree
     width: Math.round(rect.width),
     x: Math.round(window.screenX + rect.left),
     y: Math.round(window.screenY + rect.top),
+  }
+}
+
+function summarizePreparedRect(rect: PreparedSidebarRect | DOMRect | null | undefined) {
+  return rect
+    ? {
+        bottom: Math.round(rect.bottom),
+        height: Math.round(rect.height),
+        left: Math.round(rect.left),
+        right: Math.round(rect.right),
+        top: Math.round(rect.top),
+        width: Math.round(rect.width),
+      }
+    : null
+}
+
+function summarizeSidebarSlot(slot: SidebarTabGroupSlot<TabSlotEntry>) {
+  return {
+    key: getSidebarSlotKey(slot),
+    kind: slot.kind,
+    tabIds: getSidebarSlotTabIds(slot, (entry) => entry.leaves.map((leaf) => leaf.tabId)),
+    groupId: slot.kind === 'group-title-slot' || slot.kind === 'group-tab-slot'
+      ? slot.group.id
+      : null,
+  }
+}
+
+function summarizeIds(ids: readonly number[], limit = 8) {
+  return {
+    count: ids.length,
+    first: ids.slice(0, limit),
+    last: ids.length > limit ? ids.slice(-limit) : [],
   }
 }
 
@@ -251,6 +284,8 @@ export function useSidebarDragGeometry({
     rafId: null,
     tabRects: new Map(),
   })
+  const lastGeometryDebugSignatureRef = useRef<string | null>(null)
+  const lastPublishedLayoutDebugSignatureRef = useRef<string | null>(null)
   const publishTabsRef = useRef(tabs)
 
   sidebarSlotsRef.current = [...sidebarSlots]
@@ -375,12 +410,24 @@ export function useSidebarDragGeometry({
     recordSidebarDragPerformanceCounter('domRectReads')
     const listClientRect = stripRef.current?.getBoundingClientRect() ?? null
     const listPreparedRect = listClientRect ? toPreparedSidebarRect(listClientRect) : null
+    const expectedNormalSlotSummaries = isSidebarDragDebugEnabled()
+      ? sidebarSlotsRef.current.map(summarizeSidebarSlot)
+      : []
+    const expectedPinnedGroupSlotSummaries = isSidebarDragDebugEnabled()
+      ? pinnedGroupSidebarSlotsRef.current.map(summarizeSidebarSlot)
+      : []
+    const missingNormalSlotKeys: string[] = []
+    const missingPinnedGroupSlotKeys: string[] = []
     const prepareSlot = (
+      missingKeys: string[],
       slot: SidebarTabGroupSlot<TabSlotEntry>,
     ): PreparedSidebarSlot<TabSlotEntry> | null => {
       const key = getSidebarSlotKey(slot)
       const element = sidebarSlotElementRefs.current.get(key)
-      if (!element) return null
+      if (!element) {
+        missingKeys.push(key)
+        return null
+      }
       return {
         ...slot,
         key,
@@ -392,13 +439,14 @@ export function useSidebarDragGeometry({
       }
     }
     const normalSlots = sidebarSlotsRef.current
-      .map(prepareSlot)
+      .map((slot) => prepareSlot(missingNormalSlotKeys, slot))
       .filter((slot): slot is PreparedSidebarSlot<TabSlotEntry> => Boolean(slot))
     const pinnedGroupSlots = pinnedGroupSidebarSlotsRef.current
-      .map(prepareSlot)
+      .map((slot) => prepareSlot(missingPinnedGroupSlotKeys, slot))
       .filter((slot): slot is PreparedSidebarSlot<TabSlotEntry> => Boolean(slot))
     const preparedGroupRects = buildPreparedGroupRects([...pinnedGroupSlots, ...normalSlots])
     const blockItems: PreparedSidebarBlockItem[] = []
+    const missingBlockItemIds: string[] = []
     for (const item of buildSidebarDragItems()) {
       const rect = item.kind === 'group'
         ? preparedGroupRects.get(item.id.slice('group:'.length)) ?? null
@@ -406,7 +454,10 @@ export function useSidebarDragGeometry({
             const element = sidebarItemElementRefs.current.get(item.id)
             return element ? toPreparedSidebarRect(readStableElementClientRect(element)) : null
           })()
-      if (!rect) continue
+      if (!rect) {
+        missingBlockItemIds.push(item.id)
+        continue
+      }
       blockItems.push({
         id: item.id,
         kind: item.kind,
@@ -439,7 +490,56 @@ export function useSidebarDragGeometry({
         ? preparedClientRectToScreenRect(preparedGeometry.listRect)
         : null,
     }
-  }, [buildSidebarDragItems])
+
+    if (isSidebarDragDebugEnabled()) {
+      const visibleTabIds = tabs.map((tab) => tab.tabId)
+      const measuredNormalKeys = normalSlots.map((slot) => slot.key)
+      const measuredPinnedKeys = pinnedGroupSlots.map((slot) => slot.key)
+      const signature = JSON.stringify({
+        version: preparedSidebarDragGeometryVersionRef.current,
+        visibleTabIds,
+        normalKeys: measuredNormalKeys,
+        pinnedKeys: measuredPinnedKeys,
+        missingNormalSlotKeys,
+        missingPinnedGroupSlotKeys,
+        missingBlockItemIds,
+        width: listPreparedRect ? Math.round(listPreparedRect.width) : null,
+      })
+      const shouldLog =
+        signature !== lastGeometryDebugSignatureRef.current ||
+        missingNormalSlotKeys.length > 0 ||
+        missingPinnedGroupSlotKeys.length > 0 ||
+        missingBlockItemIds.length > 0
+      if (shouldLog) {
+        lastGeometryDebugSignatureRef.current = signature
+        logSidebarDragDebug('geometry:refresh', {
+          blockItemCount: blockItems.length,
+          expectedNormalSlotCount: sidebarSlotsRef.current.length,
+          expectedNormalSlots: expectedNormalSlotSummaries.slice(0, 16),
+          expectedPinnedGroupSlotCount: pinnedGroupSidebarSlotsRef.current.length,
+          expectedPinnedGroupSlots: expectedPinnedGroupSlotSummaries.slice(0, 16),
+          groupRectCount: preparedGeometry.groupRects.size,
+          listRect: summarizePreparedRect(preparedGeometry.listRect),
+          measuredNormalSlotCount: normalSlots.length,
+          measuredNormalSlots: normalSlots.slice(0, 16).map((slot) => ({
+            groupId: slot.kind === 'group-title-slot' || slot.kind === 'group-tab-slot'
+              ? slot.group.id
+              : null,
+            key: slot.key,
+            kind: slot.kind,
+            rect: summarizePreparedRect(slot.rect),
+            tabIds: slot.tabIds,
+          })),
+          measuredPinnedGroupSlotCount: pinnedGroupSlots.length,
+          missingBlockItemIds: missingBlockItemIds.slice(0, 16),
+          missingNormalSlotKeys: missingNormalSlotKeys.slice(0, 16),
+          missingPinnedGroupSlotKeys: missingPinnedGroupSlotKeys.slice(0, 16),
+          tabIds: summarizeIds(visibleTabIds),
+          version: preparedSidebarDragGeometryVersionRef.current,
+        })
+      }
+    }
+  }, [buildSidebarDragItems, tabs])
 
   const publishLayoutNow = useCallback(() => {
     const strip = stripRef.current
@@ -461,6 +561,28 @@ export function useSidebarDragGeometry({
       slots,
       orientation: 'vertical',
     })
+    if (isSidebarDragDebugEnabled()) {
+      const publishedTabIds = slots.map((slot) => slot.tabId)
+      const missingTabIds = publishTabsRef.current
+        .map((tab) => tab.tabId)
+        .filter((tabId) => !publishedTabIds.includes(tabId))
+      const signature = JSON.stringify({
+        missingTabIds,
+        publishedTabIds,
+        tabBarRect,
+      })
+      if (signature !== lastPublishedLayoutDebugSignatureRef.current || missingTabIds.length > 0) {
+        lastPublishedLayoutDebugSignatureRef.current = signature
+        logSidebarDragDebug('geometry:publish-target-layout', {
+          missingTabIds: summarizeIds(missingTabIds),
+          orientation: 'vertical',
+          publishedSlots: slots.slice(0, 16),
+          publishedTabIds: summarizeIds(publishedTabIds),
+          tabBarRect,
+          totalTabs: publishTabsRef.current.length,
+        })
+      }
+    }
   }, [])
 
   useEffect(() => {
