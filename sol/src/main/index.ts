@@ -484,7 +484,9 @@ function refreshApplicationMenu(): void {
     },
     setDefaultBrowser: () => {
       setDefaultBrowser()
+      refreshApplicationMenu()
     },
+    isDefaultBrowser: () => getDefaultBrowserStatus().isDefault,
     listProfiles: () => profileRegistry.listProfiles(),
     getFocusedProfileId: () => profileWindowManager.getFocusedWindowProfileId(),
     dev: {

@@ -29,12 +29,15 @@ test('application menu exposes the default-browser action', () => {
   const mainSource = source('src/main/index.ts')
 
   assert.match(applicationMenuSource, /setDefaultBrowser: \(\) => void/)
+  assert.match(applicationMenuSource, /isDefaultBrowser: \(\) => boolean/)
   assert.match(applicationMenuSource, /label: 'Set as Default Browser'/)
+  assert.match(applicationMenuSource, /enabled: !isDefaultBrowser/)
   assert.match(applicationMenuSource, /click: \(\) => deps\.setDefaultBrowser\(\)/)
   assert.match(
     mainSource,
-    /setDefaultBrowser: \(\) => \{\s*setDefaultBrowser\(\)\s*\}/,
+    /setDefaultBrowser: \(\) => \{\s*setDefaultBrowser\(\)\s*refreshApplicationMenu\(\)\s*\}/,
   )
+  assert.match(mainSource, /isDefaultBrowser: \(\) => getDefaultBrowserStatus\(\)\.isDefault/)
   assert.match(mainSource, /function setDefaultBrowser\(\): SetDefaultBrowserResponse/)
   assert.match(
     mainSource,
