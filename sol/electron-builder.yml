@@ -35,6 +35,11 @@ extraResources:
     to: native
     filter:
       - '*/build/Release/*.node'
+  - from: ../memories
+    to: memories
+    filter:
+      - 'read/templates/**'
+      - 'write/templates/**'
 asarUnpack:
   - 'node_modules/@earendil-works/pi-coding-agent/**'
   - 'node_modules/@earendil-works/pi-agent-core/**'

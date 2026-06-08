@@ -5,8 +5,10 @@ import {
   SOL_MEMORY_SUMMARY_PROMPT_TOKEN_LIMIT,
   SOL_MEMORY_WORKSPACE_DIFF_FILENAME,
 } from './memory-config.ts'
-
-const REFERENCE_ROOT = path.join(process.cwd(), 'memories')
+import {
+  readReferenceTemplate,
+  renderTemplate,
+} from './memory-template-loader.ts'
 
 const FALLBACK_READ_PATH = `## Memory
 
@@ -71,24 +73,6 @@ Read {{ phase2_workspace_diff_file }} first. Update MEMORY.md, memory_summary.md
 - skills/<skill-name>/SKILL.md are reusable procedures.
 
 Do not open original raw chat sources. Do not store secrets. Delete stale memory only when the workspace diff shows the supporting input was removed.`
-
-function readReferenceTemplate(relativePath: string, fallback: string): string {
-  const filePath = path.join(REFERENCE_ROOT, relativePath)
-  if (existsSync(filePath)) {
-    try {
-      return readFileSync(filePath, 'utf8')
-    } catch {
-      return fallback
-    }
-  }
-  return fallback
-}
-
-function renderTemplate(source: string, values: Record<string, string>): string {
-  return source.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (match, key: string) => {
-    return Object.prototype.hasOwnProperty.call(values, key) ? values[key] : match
-  })
-}
 
 function truncateWords(text: string, maxWords: number): string {
   const words = text.trim().split(/\s+/)
