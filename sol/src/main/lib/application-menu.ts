@@ -16,6 +16,7 @@ type ApplicationMenuDeps = {
   openSettings: (options?: SettingsWindowShowOptions) => void
   openProfileWindow: (profileId: string) => void
   importFromAnotherBrowser: () => void
+  setDefaultBrowser: () => void
   listProfiles: () => BrowserShellProfileRecord[]
   getFocusedProfileId: () => string | null
   dev?: {
@@ -117,6 +118,10 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
         {
           label: 'Import from Another Browser',
           click: () => deps.importFromAnotherBrowser(),
+        },
+        {
+          label: 'Set as Default Browser',
+          click: () => deps.setDefaultBrowser(),
         },
         { type: 'separator' },
         { role: 'services' },

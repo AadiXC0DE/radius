@@ -482,6 +482,9 @@ function refreshApplicationMenu(): void {
     importFromAnotherBrowser: () => {
       void importFromAnotherBrowser({ mode: 'in-app' })
     },
+    setDefaultBrowser: () => {
+      setDefaultBrowser()
+    },
     listProfiles: () => profileRegistry.listProfiles(),
     getFocusedProfileId: () => profileWindowManager.getFocusedWindowProfileId(),
     dev: {
@@ -1390,19 +1393,21 @@ function extractDefaultBrowserUrlsFromArgv(argv: readonly string[]): string[] {
 
 function registerDefaultBrowserHandlers(): void {
   ipcMain.handle(DEFAULT_BROWSER_GET_STATUS_CHANNEL, () => getDefaultBrowserStatus())
-  ipcMain.handle(DEFAULT_BROWSER_SET_CHANNEL, (): SetDefaultBrowserResponse => {
-    const requested = DEFAULT_BROWSER_SCHEMES.map((scheme) => app.setAsDefaultProtocolClient(scheme))
-    const status = getDefaultBrowserStatus()
-    const response = {
-      ...status,
-      success: status.isDefault || requested.some(Boolean),
-    }
-    recordDefaultBrowserDebugEvent('set-request', {
-      requested,
-      ...response,
-    })
-    return response
+  ipcMain.handle(DEFAULT_BROWSER_SET_CHANNEL, (): SetDefaultBrowserResponse => setDefaultBrowser())
+}
+
+function setDefaultBrowser(): SetDefaultBrowserResponse {
+  const requested = DEFAULT_BROWSER_SCHEMES.map((scheme) => app.setAsDefaultProtocolClient(scheme))
+  const status = getDefaultBrowserStatus()
+  const response = {
+    ...status,
+    success: status.isDefault || requested.some(Boolean),
+  }
+  recordDefaultBrowserDebugEvent('set-request', {
+    requested,
+    ...response,
   })
+  return response
 }
 
 app.on('open-url', (event, url) => {
