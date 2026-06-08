@@ -26,6 +26,7 @@ import { getCurrentUser } from '@main/lib/auth/workos-token-storage'
 import { getSolBrowserBuildMetadata } from '@main/lib/build-metadata'
 import { getInstallId } from '@main/lib/install-id'
 import { solReleaseKitProduct } from './release-kit-product'
+import { syncUpdateProgressWindow } from './update-progress-window'
 
 const { autoUpdater } = electronUpdater as typeof import('electron-updater')
 
@@ -33,6 +34,7 @@ let registered = false
 let nativeUpdatePromptInFlight: Promise<void> | null = null
 let activeNativeUpdatePromptKey: string | null = null
 let devForceUpdateButtonVisible = false
+let devUpdateProgressPreviewTimers: Array<ReturnType<typeof setTimeout>> = []
 const dismissedNativeUpdatePrompts = new Set<string>()
 const buildMetadata = getSolBrowserBuildMetadata()
 const updateDebugLoggingEnabled =
@@ -62,6 +64,7 @@ function broadcastState(next: BrowserShellUpdateState): void {
 
 function syncControllerState(next: ReleaseKitElectronUpdateState): BrowserShellUpdateState {
   state = withSolUpdateState(next)
+  syncUpdateProgressWindow(state)
   broadcastState(state)
   return state
 }
@@ -339,6 +342,53 @@ export function setBrowserShellDevUpdateButtonOverride(enabled: boolean): Browse
   }
   broadcastState(state)
   return state
+}
+
+export function showBrowserShellDevUpdateProgressWindowPreview(): void {
+  for (const timer of devUpdateProgressPreviewTimers) {
+    clearTimeout(timer)
+  }
+  devUpdateProgressPreviewTimers = []
+
+  const previewState: BrowserShellUpdateState = {
+    ...state,
+    status: 'downloading',
+    version: state.version ?? '0.1.33',
+    progress: 3,
+    message: 'Downloading update 3%',
+    canDownload: false,
+    canInstall: false,
+  }
+
+  syncUpdateProgressWindow(previewState)
+  devUpdateProgressPreviewTimers.push(
+    setTimeout(() => {
+      syncUpdateProgressWindow({
+        ...previewState,
+        progress: 38,
+        message: 'Downloading update 38%',
+      })
+    }, 900),
+    setTimeout(() => {
+      syncUpdateProgressWindow({
+        ...previewState,
+        progress: 82,
+        message: 'Downloading update 82%',
+      })
+    }, 1800),
+    setTimeout(() => {
+      syncUpdateProgressWindow({
+        ...previewState,
+        status: 'installing',
+        progress: 100,
+        message: 'Installing update',
+      })
+    }, 2900),
+    setTimeout(() => {
+      syncUpdateProgressWindow(state)
+      devUpdateProgressPreviewTimers = []
+    }, 5200),
+  )
 }
 
 function registerUpdateIpc(): void {

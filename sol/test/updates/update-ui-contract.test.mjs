@@ -20,6 +20,14 @@ const BROWSER_SHELL_CSS = readFileSync(
   join(root, 'src/renderer/shared/styles/browser-shell.css'),
   'utf8',
 )
+const UPDATE_CONTROLLER_SOURCE = readFileSync(
+  join(root, 'src/main/lib/updates/update-controller.ts'),
+  'utf8',
+)
+const UPDATE_PROGRESS_WINDOW_SOURCE = readFileSync(
+  join(root, 'src/main/lib/updates/update-progress-window.ts'),
+  'utf8',
+)
 
 test('browser update button only renders actionable available-update states', () => {
   assert.match(
@@ -91,32 +99,76 @@ test('browser update button uses macOS blue pill and compact icon styles', () =>
 })
 
 test('browser update progress renders in a popped-out status window', () => {
-  assert.match(
+  assert.doesNotMatch(
     UPDATE_BUTTON_SOURCE,
     /browser-update-button-popover/,
   )
   assert.match(
-    UPDATE_BUTTON_SOURCE,
-    /<output className="browser-update-button-popover">/,
+    UPDATE_CONTROLLER_SOURCE,
+    /syncUpdateProgressWindow\(state\)/,
   )
   assert.match(
-    UPDATE_BUTTON_SOURCE,
-    /aria-live=\{showProgressPopover \? 'polite' : undefined\}/,
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /new BrowserWindow\(\{/,
   )
   assert.match(
-    UPDATE_BUTTON_SOURCE,
-    /Math\.round\(state\.progress\)/,
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /frame: true/,
+  )
+  assert.doesNotMatch(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /transparent: true/,
+  )
+  assert.doesNotMatch(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /vibrancy: 'popover'/,
   )
   assert.match(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /title: 'Sol Updater'/,
+  )
+  assert.match(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /backgroundColor: nativeTheme\.shouldUseDarkColors/,
+  )
+  assert.match(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /getSolAppIconDataUrl/,
+  )
+  assert.match(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /resources\/build\/icons\/sol-prod\.png/,
+  )
+  assert.match(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /nativeImage\.createFromPath/,
+  )
+  assert.match(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /<img class="app-icon"/,
+  )
+  assert.doesNotMatch(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /class="mark"/,
+  )
+  assert.doesNotMatch(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /class="titlebar"/,
+  )
+  assert.match(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /status === 'downloading' \|\| state\.status === 'installing'/,
+  )
+  assert.match(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /Math\.round\(progress\)/,
+  )
+  assert.match(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /Sol Updater/,
+  )
+  assert.doesNotMatch(
     BROWSER_SHELL_CSS,
-    /\.browser-update-button-popover \{[\s\S]*position: absolute;[\s\S]*width: 172px;/,
-  )
-  assert.match(
-    BROWSER_SHELL_CSS,
-    /\.browser-update-button-shell--pill \.browser-update-button-popover \{[\s\S]*top: calc\(100% \+ 8px\);/,
-  )
-  assert.match(
-    BROWSER_SHELL_CSS,
-    /\.browser-update-button-shell--icon \.browser-update-button-popover \{[\s\S]*left: calc\(100% \+ 8px\);/,
+    /browser-update-button-popover/,
   )
 })
