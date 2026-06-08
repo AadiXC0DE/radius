@@ -15,6 +15,7 @@ import type {
   ImportChromeProfileInput,
 } from '@shared/profiles/contracts'
 import { isProfileColorId, pickDeterministicProfileColorId } from '@shared/profiles/palette'
+import { DEFAULT_SEARCH_PROVIDER, type SearchProvider } from '@shared/navigation/intent'
 
 import { getProfileRegistry, type ProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { buildProfilePartition } from '@main/features/profiles/registry/partition'
@@ -32,6 +33,7 @@ type BrowserProfileMetadata = {
   importedFromProfileName?: string
   importedFromWorkspaceName?: string
   pendingImportedTabsSnapshot?: BrowserShellImportedTabsSnapshot
+  searchProvider?: SearchProvider
   allowChromeHistory?: boolean
   allowChromeSettings?: boolean
   allowChromeWebUI?: boolean
@@ -63,10 +65,12 @@ type CreateOrImportOptions = {
   sourceWorkspaceName?: string
   pendingImportedTabsSnapshot?: BrowserShellImportedTabsSnapshot
   importOptions?: BrowserShellProfileImportStores
+  searchProvider?: SearchProvider
 }
 
 type BrowserProfileSession = Session & {
   getBrowserProfile?: () => BrowserProfileMetadata
+  setSearchProviderPrefs?: (patch: { searchProvider?: SearchProvider }) => boolean
   setChromeHistoryEnabled?: (enabled: boolean) => void
   setChromeSettingsEnabled?: (enabled: boolean) => void
   setChromeWebUIEnabled?: (enabled: boolean) => void
@@ -131,6 +135,7 @@ function toProfileRecord(
     importedFromProfileName?: string
     importedFromWorkspaceName?: string
     pendingImportedTabsSnapshot?: BrowserShellImportedTabsSnapshot
+    searchProvider?: SearchProvider
   },
 ): BrowserShellProfileRecord {
   return {
@@ -150,6 +155,7 @@ function toProfileRecord(
     importSummary: toImportSummary(metadata),
     pendingImportedTabsSnapshot: metadata.pendingImportedTabsSnapshot ?? fallback.pendingImportedTabsSnapshot,
     color: fallback.color,
+    searchProvider: metadata.searchProvider ?? fallback.searchProvider,
   }
 }
 
@@ -164,6 +170,7 @@ function createElectronProfileSession(options: {
   sourceWorkspaceName?: string
   pendingImportedTabsSnapshot?: BrowserShellImportedTabsSnapshot
   importOptions?: BrowserShellProfileImportStores
+  searchProvider?: SearchProvider
 }): BrowserProfileSession {
   const profileSessionFactory: typeof session & {
     createBrowserProfile?: (options: Record<string, unknown>) => BrowserProfileSession
@@ -183,6 +190,7 @@ function createElectronProfileSession(options: {
       importedFromProfileName: options.sourceProfileName,
       importedFromWorkspaceName: options.sourceWorkspaceName,
       pendingImportedTabsSnapshot: options.pendingImportedTabsSnapshot,
+      searchProvider: options.searchProvider,
       import: options.sourceBrowser
         ? {
             sourceBrowser: options.sourceBrowser,
@@ -220,6 +228,21 @@ function enableChromeInternalPages(
   // window load that follows profile bootstrap.
   void registerInternalPagesForSession(browserSession)
   return browserSession.getBrowserProfile?.() ?? {}
+}
+
+function applyDefaultSearchProvider(
+  browserSession: BrowserProfileSession,
+  searchProvider: SearchProvider | undefined,
+): void {
+  if (!searchProvider) return
+  try {
+    const applied = browserSession.setSearchProviderPrefs?.({ searchProvider })
+    if (applied === false) {
+      console.warn('[browser-shell:profiles] native default search provider was not changed')
+    }
+  } catch (error) {
+    console.warn('[browser-shell:profiles] failed to set native default search provider', error)
+  }
 }
 
 function toStartupTabsSnapshot(
@@ -283,6 +306,8 @@ function createOrImportProfileInternal(
   const color = options.color && isProfileColorId(options.color)
     ? options.color
     : pickDeterministicProfileColorId(id)
+  const searchProvider = options.searchProvider ??
+    (importPath ? undefined : DEFAULT_SEARCH_PROVIDER)
 
   const browserSession = createElectronProfileSession({
     id,
@@ -295,7 +320,9 @@ function createOrImportProfileInternal(
     sourceWorkspaceName: options.sourceWorkspaceName,
     pendingImportedTabsSnapshot: options.pendingImportedTabsSnapshot,
     importOptions: options.importOptions,
+    searchProvider,
   })
+  applyDefaultSearchProvider(browserSession, searchProvider)
 
   const metadata = enableChromeInternalPages(browserSession, partition)
   const startupTabsSnapshot = toStartupTabsSnapshot(options.pendingImportedTabsSnapshot)
@@ -312,6 +339,7 @@ function createOrImportProfileInternal(
     importedFromProfileName: options.sourceProfileName,
     importedFromWorkspaceName: options.sourceWorkspaceName,
     pendingImportedTabsSnapshot: options.pendingImportedTabsSnapshot,
+    searchProvider,
   })
   registerDownloadsForSession(browserSession, record)
 
@@ -360,6 +388,7 @@ export function createProfile(
       name: input.name,
       avatar: input.avatar,
       color: input.color,
+      searchProvider: DEFAULT_SEARCH_PROVIDER,
     },
     registry,
   )

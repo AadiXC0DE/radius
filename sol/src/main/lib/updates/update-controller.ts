@@ -267,30 +267,7 @@ function maybeShowNativeUpdatePrompt(
   }
 
   if ((nextState.status === 'ready-to-install' || nextState.status === 'downloaded') && nextState.canInstall) {
-    showNativeUpdatePrompt(`ready:${versionKey}:${forced ? 'forced' : 'optional'}`, {
-      forced,
-      allowDismiss: !forced,
-      show: async () => {
-        const parent = getNativeDialogParent()
-        focusNativeDialogParent(parent)
-        const result = await dialog.showMessageBox(parent, {
-          type: forced ? 'warning' : 'info',
-          message: forced ? 'Restart required' : 'Update ready to install',
-          detail: nextState.version
-            ? `Version ${nextState.version} has been downloaded. Restart Sol to finish installing it.`
-            : 'The update has been downloaded. Restart Sol to finish installing it.',
-          buttons: forced ? ['Restart Now'] : ['Restart Now', 'Later'],
-          defaultId: 0,
-          cancelId: forced ? 0 : 1,
-          noLink: true,
-        })
-        if (result.response === 0) {
-          installBrowserShellUpdate()
-          return false
-        }
-        return true
-      },
-    })
+    return
   }
 }
 
