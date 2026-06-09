@@ -74,8 +74,6 @@ import { buildTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import {
   isPiCodexIntelligenceLevel,
   isPiCodexSpeed,
-  type PiCodexIntelligenceLevel,
-  type PiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
 import {
   clampPiCodexIntelligenceLevelForRuntimeModel,
@@ -863,24 +861,10 @@ function ShellChatComposerControllerHost({
     [activeConversation.conversation.id, hostActions],
   )
 
-  React.useEffect(() => {
-    const clampedIntelligence = clampPiCodexIntelligenceLevelForRuntimeModel(
-      runtime.model,
-      runtime.intelligenceLevel,
-    )
-    const clampedSpeed = clampPiCodexSpeedForRuntimeModel(runtime.model, runtime.speed)
-    if (clampedIntelligence === runtime.intelligenceLevel && clampedSpeed === runtime.speed) return
-    hostActions.setRuntimeSelection(activeConversation.conversation.id, {
-      intelligenceLevel: clampedIntelligence,
-      speed: clampedSpeed,
-    })
-  }, [
-    activeConversation.conversation.id,
-    hostActions,
-    runtime.intelligenceLevel,
-    runtime.model,
-    runtime.speed,
-  ])
+  // Intelligence/speed arrive already clamped to runtime.model: getRuntimeSelection
+  // clamps on read (browser-shell-chat-host.tsx) and the reducer clamps on write
+  // (browser-shell-chat-host-reducer.ts:setRuntimeSelection). A mirroring effect
+  // here would only ever write back identical values, so it is omitted.
 
   const prewarmChat = React.useCallback(() => {
     if (runtime.provider !== 'pi') return

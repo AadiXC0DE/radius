@@ -149,14 +149,26 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   )
   const [intelligenceLevel, setIntelligenceLevel] = React.useState(PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL)
   const [speed, setSpeed] = React.useState(PI_CODEX_DEFAULT_SPEED)
-  const intelligenceOptions = React.useMemo(
-    () => intelligenceOptionsForPiRuntimeModel(model),
-    [model],
+  // Derive the effective selection during render instead of correcting state in
+  // effects: when the provider changes the stored model may no longer be valid,
+  // and intelligence/speed must stay clamped to the active model. The select
+  // handlers and startChat clamp on write too, so stored state stays clean.
+  const effectiveModel = providerModels.some((option) => option.id === model)
+    ? model
+    : defaultProviderModel
+  const effectiveIntelligenceLevel = clampPiCodexIntelligenceLevelForRuntimeModel(
+    effectiveModel,
+    intelligenceLevel,
   )
-  const showIntelligence = shouldShowPiIntelligenceControl(model)
+  const effectiveSpeed = clampPiCodexSpeedForRuntimeModel(effectiveModel, speed)
+  const intelligenceOptions = React.useMemo(
+    () => intelligenceOptionsForPiRuntimeModel(effectiveModel),
+    [effectiveModel],
+  )
+  const showIntelligence = shouldShowPiIntelligenceControl(effectiveModel)
   const speedOptions = React.useMemo(
-    () => speedOptionsForPiRuntimeModel(model),
-    [model],
+    () => speedOptionsForPiRuntimeModel(effectiveModel),
+    [effectiveModel],
   )
   const showSpeed = speedOptions.some((option) => option.id === 'fast')
   const [projectDropdownOpen, setProjectDropdownOpen] = React.useState(false)
@@ -224,19 +236,6 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   React.useEffect(() => {
     isTerminalOpenRef.current = isTerminalOpen
   }, [isTerminalOpen])
-
-  React.useEffect(() => {
-    if (providerModels.some((option) => option.id === model)) return
-    setModel(defaultProviderModel)
-  }, [defaultProviderModel, model, providerModels])
-  React.useEffect(() => {
-    const clamped = clampPiCodexIntelligenceLevelForRuntimeModel(model, intelligenceLevel)
-    if (clamped !== intelligenceLevel) setIntelligenceLevel(clamped)
-  }, [intelligenceLevel, model])
-  React.useEffect(() => {
-    const clamped = clampPiCodexSpeedForRuntimeModel(model, speed)
-    if (clamped !== speed) setSpeed(clamped)
-  }, [model, speed])
 
   React.useEffect(() => {
     let cancelled = false
@@ -451,9 +450,9 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
       navigationMode: 'replace',
       runtime: {
         provider: 'pi',
-        model,
-        intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(model, intelligenceLevel),
-        speed: clampPiCodexSpeedForRuntimeModel(model, speed),
+        model: effectiveModel,
+        intelligenceLevel: effectiveIntelligenceLevel,
+        speed: effectiveSpeed,
         permissionMode,
         chatMode,
       },
@@ -464,13 +463,13 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   }, [
     browserTabId,
     chatMode,
+    effectiveIntelligenceLevel,
+    effectiveModel,
+    effectiveSpeed,
     input,
-    intelligenceLevel,
     isSubmitting,
-    model,
     permissionMode,
     prepareLogoExitAnimation,
-    speed,
   ])
 
   const controller = React.useMemo<ChatComposerController>(() => ({
@@ -504,7 +503,7 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
       openDirection: 'down',
     },
     models: {
-      value: model,
+      value: effectiveModel,
       options: providerModels,
       onChange: (next) => {
         setModel(next)
@@ -515,14 +514,14 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
       enableShortcut: true,
     },
     intelligence: showIntelligence ? {
-      value: intelligenceLevel,
+      value: effectiveIntelligenceLevel,
       options: intelligenceOptions,
-      onChange: (next) => setIntelligenceLevel(clampPiCodexIntelligenceLevelForRuntimeModel(model, next)),
+      onChange: (next) => setIntelligenceLevel(clampPiCodexIntelligenceLevelForRuntimeModel(effectiveModel, next)),
     } : false,
     speed: showSpeed ? {
-      value: speed,
+      value: effectiveSpeed,
       options: speedOptions,
-      onChange: (next) => setSpeed(clampPiCodexSpeedForRuntimeModel(model, next)),
+      onChange: (next) => setSpeed(clampPiCodexSpeedForRuntimeModel(effectiveModel, next)),
     } : false,
     contextUsage: false,
     attachments: false,
@@ -545,18 +544,18 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
     branchProjectPath: null,
   }), [
     chatMode,
+    effectiveIntelligenceLevel,
+    effectiveModel,
+    effectiveSpeed,
     handlePickFiles,
     input,
     inputExtensions,
-    intelligenceLevel,
     intelligenceOptions,
     isSubmitting,
-    model,
     permissionMode,
     providerModels,
     showIntelligence,
     showSpeed,
-    speed,
     speedOptions,
     startChat,
     trimmedInput.length,

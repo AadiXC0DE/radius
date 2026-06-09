@@ -251,7 +251,7 @@ test('newtab composer exposes chat modes and forwards mode on start-chat', async
   assert.doesNotMatch(newtabSource, /activeMenu === 'mode'/)
   assert.doesNotMatch(newtabSource, /renderModeOptionIcon/)
   assert.doesNotMatch(newtabSource, /isOptionDisabled=\{\(option\) => option === 'Plan'/)
-  assert.match(newtabSource, /chatMode: chatModeForLabel\(modeLabel\)/)
+  assert.match(newtabSource, /chatMode: chatModeForLabel\(effectiveModeLabel\)/)
 })
 
 

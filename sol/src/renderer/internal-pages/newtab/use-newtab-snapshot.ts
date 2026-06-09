@@ -67,6 +67,11 @@ function initialTabSnapshot(info: ProjectAttachmentSource): NewtabTabSnapshot {
 export function useNewtabSnapshot(info: ProjectAttachmentSource) {
   const [global, setGlobalState] = React.useState<NewtabGlobalSnapshot>(EMPTY_GLOBAL)
   const [tab, setTabState] = React.useState<NewtabTabSnapshot>(() => initialTabSnapshot(info))
+  // Once the host pushes its authoritative tab snapshot, the URL query is no
+  // longer a source of truth for projectAttachment. This flag lets the
+  // URL-seed effect below stop re-seeding so a later `info` change (e.g. the
+  // contentview redirecting to a clean URL) can't clobber the host's value.
+  const hasHostSnapshotRef = React.useRef(false)
   const applyGlobalSnapshot = React.useCallback((detail: NewtabGlobalSnapshot | null | undefined) => {
     if (!detail) return
     applyPiRuntimeModelOverridesFromSettingsPreferences({
@@ -76,6 +81,7 @@ export function useNewtabSnapshot(info: ProjectAttachmentSource) {
   }, [])
   const applyTabSnapshot = React.useCallback((detail: NewtabTabSnapshot | null | undefined) => {
     if (!detail) return
+    hasHostSnapshotRef.current = true
     setTabState(detail)
   }, [])
 
@@ -97,11 +103,13 @@ export function useNewtabSnapshot(info: ProjectAttachmentSource) {
 
   /**
    * Refresh the URL-seeded attachment whenever `info` changes (e.g. the
-   * contentview redirects from `?projectAttached=1` back to a clean URL).
-   * Snapshots from the host arriving via the typed bridge still win because
-   * they apply after this effect.
+   * contentview redirects from `?projectAttached=1` back to a clean URL) —
+   * but only until the host has pushed its authoritative snapshot. After that
+   * the host (and optimistic user actions) own `projectAttachment`, so a stray
+   * `info` change must not overwrite it back to whatever the URL says.
    */
   React.useEffect(() => {
+    if (hasHostSnapshotRef.current) return
     setTabState((prev) => ({
       ...prev,
       projectAttachment: parseProjectAttachmentFromQuery(info),

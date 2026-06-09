@@ -259,14 +259,21 @@ export default function NewTab() {
   const [newtabTerminalId] = React.useState(() => `newtab-terminal-${crypto.randomUUID()}`)
   const attachedFilesRef = React.useRef<NewtabAttachedFile[]>([])
   const isPlanModeAvailable = isPlanModeAvailableForAgent(agent)
+  // Plan mode falls back to Agent when the active agent can't plan. Derived
+  // during render rather than corrected via effect, so there is no stale frame.
+  const effectiveModeLabel: ModeOption = isPlanModeAvailable ? modeLabel : 'Agent'
   const defaultModelLabel = defaultModelOptionForInferenceProvider(defaultInferenceProvider)
   const modelOptions = modelOptionsForInferenceProvider(defaultInferenceProvider)
   const primaryModelOptions = primaryModelOptionsForInferenceProvider(defaultInferenceProvider)
   const otherModelOptions = otherModelOptionsForInferenceProvider(defaultInferenceProvider)
   const fastModelOptions = fastModelOptionsForInferenceProvider(defaultInferenceProvider)
+  // When the inference provider changes the stored label may no longer be a
+  // valid option; fall back to the provider default. Deriving keeps the user's
+  // choice when it is still valid and avoids the render-then-correct effect.
+  const effectiveModelLabel = modelOptions.includes(modelLabel) ? modelLabel : defaultModelLabel
   const runtimeModelId = React.useMemo(
-    () => modelIdForLabel(defaultInferenceProvider, modelLabel),
-    [defaultInferenceProvider, modelLabel],
+    () => modelIdForLabel(defaultInferenceProvider, effectiveModelLabel),
+    [defaultInferenceProvider, effectiveModelLabel],
   )
   const intelligenceOptions = React.useMemo(
     () => intelligenceOptionsForModelId(runtimeModelId),
@@ -278,24 +285,12 @@ export default function NewTab() {
   )
   const showIntelligence = shouldShowIntelligenceForModelId(runtimeModelId)
   const showSpeed = speedOptions.some((option) => option.id === 'fast')
-  const selectedModelSupportsFastMode = fastModelOptions.includes(modelLabel)
-  React.useEffect(() => {
-    if (modelOptions.includes(modelLabel)) return
-    setModelLabel(defaultModelLabel)
-  }, [defaultModelLabel, modelLabel, modelOptions])
-  React.useEffect(() => {
-    const clamped = clampIntelligenceForModelId(runtimeModelId, intelligenceLevel)
-    if (clamped !== intelligenceLevel) setIntelligenceLevel(clamped)
-  }, [intelligenceLevel, runtimeModelId])
-  React.useEffect(() => {
-    const clamped = clampSpeedForModelId(runtimeModelId, speed)
-    if (clamped !== speed) setSpeed(clamped)
-  }, [runtimeModelId, speed])
-  React.useEffect(() => {
-    if (!isPlanModeAvailable && modeLabel === 'Plan') {
-      setModeLabel('Agent')
-    }
-  }, [isPlanModeAvailable, modeLabel])
+  const selectedModelSupportsFastMode = fastModelOptions.includes(effectiveModelLabel)
+  // Intelligence/speed are clamped to whatever the active model supports.
+  // Derived during render so a model change can't leave an out-of-range value
+  // on screen for a frame; the select handlers and submit clamp on write too.
+  const effectiveIntelligenceLevel = clampIntelligenceForModelId(runtimeModelId, intelligenceLevel)
+  const effectiveSpeed = clampSpeedForModelId(runtimeModelId, speed)
   React.useEffect(() => {
     attachedFilesRef.current = attachedFiles
   }, [attachedFiles])
@@ -394,13 +389,13 @@ export default function NewTab() {
       sendNewtabStartChat(post, prompt, {
         provider: providerForAgent(agent) ?? NEWTAB_RUNTIME_PROVIDER,
         model: runtimeModelId,
-        intelligenceLevel: clampIntelligenceForModelId(runtimeModelId, intelligenceLevel),
-        speed: clampSpeedForModelId(runtimeModelId, speed),
+        intelligenceLevel: effectiveIntelligenceLevel,
+        speed: effectiveSpeed,
         permissionMode: permissionModeForLabel(permissionLabel),
-        chatMode: chatModeForLabel(modeLabel),
+        chatMode: chatModeForLabel(effectiveModeLabel),
       }, mentionContexts, htmlContent)
     },
-    [agent, intelligenceLevel, modeLabel, permissionLabel, post, query, runtimeModelId, speed],
+    [agent, effectiveIntelligenceLevel, effectiveModeLabel, effectiveSpeed, permissionLabel, post, query, runtimeModelId],
   )
 
   const handleEditorKeyDown = React.useCallback((event: KeyboardEvent) => {
@@ -658,8 +653,8 @@ export default function NewTab() {
     }
   }, [activeMenu, updateBranchMenuPosition])
 
-  const modelTriggerLabel = compactModelLabel(modelLabel)
-  const intelligenceTriggerLabel = intelligenceLabelForId(intelligenceLevel)
+  const modelTriggerLabel = compactModelLabel(effectiveModelLabel)
+  const intelligenceTriggerLabel = intelligenceLabelForId(effectiveIntelligenceLevel)
   const newtabCardClassName = [
     'newtab-card',
     isFileDragOver
@@ -800,7 +795,7 @@ export default function NewTab() {
                     </div>
 
                     <div className="newtab-input-controls-right">
-                      {modeLabel === 'Plan' ? (
+                      {effectiveModeLabel === 'Plan' ? (
                         <PlanModeToggle
                           active
                           disabled={!isPlanModeAvailable}
@@ -811,14 +806,14 @@ export default function NewTab() {
 
                       <NewtabModelMenu
                         isOpen={activeMenu === 'model'}
-                        modelLabel={modelLabel}
+                        modelLabel={effectiveModelLabel}
                         primaryModelOptions={primaryModelOptions}
                         otherModelOptions={otherModelOptions}
                         fastModelOptions={fastModelOptions}
-                        intelligenceLevel={intelligenceLevel}
+                        intelligenceLevel={effectiveIntelligenceLevel}
                         intelligenceOptions={intelligenceOptions}
                         showIntelligence={showIntelligence}
-                        speed={speed}
+                        speed={effectiveSpeed}
                         speedOptions={speedOptions}
                         showSpeed={showSpeed}
                         onSelectModel={selectModel}
