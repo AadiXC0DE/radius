@@ -1994,6 +1994,13 @@ html, body, #app {
   height: 0;
 }
 
+.tabs-sidebar[data-group-pin-preview='true'] .tabs-sidebar__scroll-area,
+.tabs-sidebar[data-group-unpin-preview='true'] .tabs-sidebar__scroll-area {
+  position: relative;
+  z-index: 20;
+  overflow: visible;
+}
+
 /* Compact icon button used inside the sidebar header for the
  * profile-switcher dropdown. Visually pairs with `.tab-search-trigger`
  * (the chevron right next to it) so the two read as a button cluster. */
@@ -2435,12 +2442,28 @@ html, body, #app {
     opacity 120ms ease;
 }
 
+.tabs-sidebar[data-group-pin-preview='true'] .tabs-sidebar__pinned-groups-section {
+  overflow: visible;
+  z-index: 30;
+}
+
+.tabs-sidebar[data-group-unpin-preview='true'] .tabs-sidebar__pinned-groups-section {
+  overflow: visible;
+  z-index: 1;
+}
+
+.tabs-sidebar[data-group-unpin-preview='true'] .tabs-sidebar__list {
+  position: relative;
+  z-index: 40;
+}
+
 .tabs-sidebar__pinned-groups-section::after {
   content: '';
   position: absolute;
   right: 8px;
   bottom: 0;
   left: 8px;
+  z-index: 0;
   height: 1px;
   background: var(--tabs-sidebar-pinned-groups-divider-color);
   opacity: 1;
@@ -2448,6 +2471,10 @@ html, body, #app {
   transition:
     background-color var(--sidebar-motion-fast-duration) ease,
     opacity 140ms var(--sidebar-motion-ease);
+}
+
+.tabs-sidebar[data-group-unpin-preview='true'] .tabs-sidebar__pinned-groups-section::after {
+  opacity: 0;
 }
 
 .tabs-sidebar__pinned-groups-section[data-pending-drop='true'] {
@@ -2804,8 +2831,32 @@ html, body, #app {
 }
 
 .tabs-sidebar__group-row[data-drag-state='dragging'] {
+  position: relative;
   transform: translateY(var(--tabs-sidebar-group-drag-y, 0px));
-  z-index: 20;
+  z-index: 1000;
+}
+
+.tabs-sidebar__group-drag-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  pointer-events: none;
+}
+
+.tabs-sidebar__group-drag-overlay .tabs-sidebar__group-row {
+  list-style: none;
+  opacity: 1 !important;
+  pointer-events: none;
+}
+
+.tabs-sidebar__pinned-groups-section .tabs-sidebar__group-row[data-normal-group-preview='true'] {
+  z-index: 1100;
+}
+
+.tabs-sidebar__pinned-groups-section .tabs-sidebar__group-row[data-normal-group-preview='true'] > .tabs-sidebar__group-background-span {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--theme-fg-primary) 10%, transparent),
+    0 8px 18px color-mix(in srgb, var(--theme-fg-primary) 12%, transparent);
 }
 
 .tabs-sidebar__group-background-span {
@@ -3158,8 +3209,24 @@ html, body, #app {
   transition: none !important;
 }
 
-.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__pinned-groups-section::after {
+.tabs-sidebar[data-tab-dragging='true']:not([data-group-pin-preview='true']):not([data-group-unpin-preview='true']) .tabs-sidebar__pinned-groups-section::after {
   transition: none !important;
+}
+
+.tabs-sidebar[data-tab-dragging='true'][data-group-unpin-preview='true'] .tabs-sidebar__pinned-groups-section,
+.tabs-sidebar[data-tab-dragging='true'][data-group-pin-preview='true'] .tabs-sidebar__pinned-groups-section {
+  transition:
+    height var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease) !important,
+    margin var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease) !important,
+    opacity var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease) !important;
+}
+
+.tabs-sidebar[data-tab-dragging='true'][data-group-unpin-preview='true'] .tabs-sidebar__group-row,
+.tabs-sidebar[data-tab-dragging='true'][data-group-pin-preview='true'] .tabs-sidebar__group-row {
+  transition:
+    height var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease) !important,
+    margin var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease) !important,
+    opacity var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease) !important;
 }
 
 .tabs-sidebar__group-input {

@@ -66,7 +66,15 @@ export function useSidebarGroupDragController({
         logSidebarDragDebug('group-drag:pointerdown:ignored-control', {
           className: ignoredControl.className,
           groupId: group.id,
+          groupPinned: group.pinned ?? false,
+          pointer: {
+            clientX: event.clientX,
+            clientY: event.clientY,
+            pointerId: event.pointerId,
+          },
           tagName: ignoredControl.tagName,
+          targetClassName: target.className,
+          targetTagName: target.tagName,
         })
         return
       }
@@ -84,6 +92,26 @@ export function useSidebarGroupDragController({
         readGroupClientRect(group.id) ??
         event.currentTarget.getBoundingClientRect()
       const sourceOrderIndex = findBlockSourceOrderIndex(dragItems, draggedItemId)
+      if (group.pinned && sourceOrderIndex === null) {
+        logSidebarDragDebug('group-drag:pointerdown:pinned-source-not-in-normal-block-items', {
+          dragItems: dragItems.map((item) => ({ id: item.id, tabIds: item.tabIds })),
+          draggedItemId,
+          groupId: group.id,
+          groupRect: {
+            bottom: groupRect.bottom,
+            height: groupRect.height,
+            left: groupRect.left,
+            right: groupRect.right,
+            top: groupRect.top,
+            width: groupRect.width,
+          },
+          pointer: {
+            clientX: event.clientX,
+            clientY: event.clientY,
+            pointerId: event.pointerId,
+          },
+        })
+      }
       groupDragSessionRef.current = createPressedSidebarGroupDragSession({
         draggedTabIds: draggedItem?.tabIds ?? group.tabIds,
         grabOffsetY: event.clientY - groupRect.top,

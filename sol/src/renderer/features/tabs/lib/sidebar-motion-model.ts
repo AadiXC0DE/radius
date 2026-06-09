@@ -106,8 +106,10 @@ export type SidebarMotionGhostState = SidebarMotionRect & {
 
 export type SidebarMotionContext = {
   activePreviewGroupId?: string | null
+  animateRowsDuringGroupDrag?: boolean
   containerOffsetY?: number
   durationMs?: number
+  draggingGroupId?: string | null
   easing?: string
   ghost?: {
     current: SidebarMotionGhostState | null
@@ -116,6 +118,7 @@ export type SidebarMotionContext = {
   holdRowsForPinnedTabHandoff?: boolean
   holdRowsForPinnedGroupEntry?: boolean
   holdRowsForPinnedGroupExitToTop?: boolean
+  holdRemovedGroupId?: string | null
   isDraggingGroupVisual?: boolean
   pendingPreviewTabId?: number | null
   reorderingTabId?: number | null
@@ -140,6 +143,8 @@ function shouldHoldRow(
     Pick<
       SidebarMotionContext,
       | 'activePreviewGroupId'
+      | 'animateRowsDuringGroupDrag'
+      | 'draggingGroupId'
       | 'holdRowsForPinnedTabHandoff'
       | 'holdRowsForPinnedGroupEntry'
       | 'holdRowsForPinnedGroupExitToTop'
@@ -147,7 +152,12 @@ function shouldHoldRow(
       | 'reorderingTabId'
     >,
 ): SidebarMotionReason | null {
-  if (context.isDraggingGroupVisual) return 'dragging-group'
+  if (context.isDraggingGroupVisual) {
+    if (!context.animateRowsDuringGroupDrag) return 'dragging-group'
+    if (context.draggingGroupId && rowGroupId(row) === context.draggingGroupId) {
+      return 'dragging-group'
+    }
+  }
   if (context.holdRowsForPinnedTabHandoff) {
     return 'pinned-tab-handoff'
   }
@@ -244,6 +254,8 @@ export function planSidebarMotion<TabEntry extends { slotId: string }>(
     const previousRow = previousRows.get(row.motionKey)
     const holdReason = shouldHoldRow(row, {
       activePreviewGroupId: context.activePreviewGroupId ?? null,
+      animateRowsDuringGroupDrag: context.animateRowsDuringGroupDrag ?? false,
+      draggingGroupId: context.draggingGroupId ?? null,
       holdRowsForPinnedTabHandoff: context.holdRowsForPinnedTabHandoff ?? false,
       holdRowsForPinnedGroupEntry: context.holdRowsForPinnedGroupEntry ?? false,
       holdRowsForPinnedGroupExitToTop: context.holdRowsForPinnedGroupExitToTop ?? false,
@@ -335,6 +347,19 @@ export function planSidebarMotion<TabEntry extends { slotId: string }>(
 
   for (const row of previous?.rows ?? []) {
     if (nextRows.has(row.motionKey)) continue
+    if (rowGroupId(row) === context.holdRemovedGroupId) {
+      commands.push({
+        fromRowKind: row.kind,
+        kind: 'hold',
+        motionKey: row.motionKey,
+        renderKey: row.renderKey,
+        reason: 'dragging-group',
+        rowKey: row.renderKey,
+        rowKind: row.kind,
+        toRowKind: row.kind,
+      })
+      continue
+    }
     commands.push({
       durationMs,
       easing,
