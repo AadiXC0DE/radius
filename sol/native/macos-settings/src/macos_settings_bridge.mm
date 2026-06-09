@@ -33,6 +33,7 @@
 #import "controllers/render_tabs.inc.mm"
 #import "controllers/render_shortcuts.inc.mm"
 #import "controllers/render_rows.inc.mm"
+#import "controllers/render_account.inc.mm"
 #import "controllers/render_chat.inc.mm"
 #import "controllers/render_profiles.inc.mm"
 #import "controllers/render_fallback_about_factories.inc.mm"

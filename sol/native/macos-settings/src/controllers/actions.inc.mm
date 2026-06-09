@@ -56,7 +56,7 @@
 - (void)openElectronSectionFromButton:(NSButton*)sender {
   EmitActionPayload(@{
     @"type" : @"open-electron-section",
-    @"section" : NativeString(sender.identifier, self.selectedPaneId ?: @"tabs"),
+    @"section" : NativeString(sender.identifier, self.selectedPaneId ?: @"account"),
   });
 }
 

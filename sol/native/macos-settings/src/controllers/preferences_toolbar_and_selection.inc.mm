@@ -13,7 +13,7 @@
   toolbar.delegate = self;
   toolbar.displayMode = NSToolbarDisplayModeIconAndLabel;
   toolbar.allowsUserCustomization = NO;
-  toolbar.selectedItemIdentifier = self.selectedPaneId ?: @"tabs";
+  toolbar.selectedItemIdentifier = self.selectedPaneId ?: @"account";
   self.window.toolbar = toolbar;
 }
 
@@ -59,7 +59,7 @@
 #pragma mark - Pane Selection
 
 - (void)selectPane:(NSString*)paneId emitAction:(BOOL)emitAction {
-  NSString* newPaneId = paneId ?: @"tabs";
+  NSString* newPaneId = paneId ?: @"account";
   BOOL changed = ![newPaneId isEqualToString:(self.selectedPaneId ?: @"")];
   self.selectedPaneId = newPaneId;
 
@@ -92,16 +92,18 @@
     [sub removeFromSuperview];
   }
 
-  NSDictionary* pane = SnapshotPane(self.snapshot, self.selectedPaneId ?: @"tabs");
+  NSDictionary* pane = SnapshotPane(self.snapshot, self.selectedPaneId ?: @"account");
   if (!pane) return;
 
   NSString* kind = NativeString(pane[@"kind"], @"electron-fallback");
-  NSString* paneId = NativeString(pane[@"id"], self.selectedPaneId ?: @"tabs");
+  NSString* paneId = NativeString(pane[@"id"], self.selectedPaneId ?: @"account");
   BOOL isChatPane = [kind isEqualToString:@"chat"];
   self.scrollView.hasVerticalScroller = !isChatPane;
   self.scrollView.verticalScrollElasticity = isChatPane ? NSScrollElasticityNone : NSScrollElasticityAutomatic;
 
-  if ([kind isEqualToString:@"tabs"]) {
+  if ([kind isEqualToString:@"account"]) {
+    [self renderAccountPane:pane];
+  } else if ([kind isEqualToString:@"tabs"]) {
     [self renderTabsPane:pane];
   } else if ([kind isEqualToString:@"shortcuts"]) {
     [self renderShortcutsPane:pane];

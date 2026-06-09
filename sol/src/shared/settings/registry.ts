@@ -7,10 +7,13 @@ import type {
 } from './types'
 
 export const SETTINGS_GROUP_DEFINITIONS: SettingsGroupDefinition[] = [
+  { id: 'account', label: 'Account', icon: 'account' },
   { id: 'tabs', label: 'Tabs', icon: 'tabs' },
   { id: 'privacy', label: 'Privacy', icon: 'privacy' },
   { id: 'profiles', label: 'Profiles', icon: 'users' },
   { id: 'memory', label: 'Memory', icon: 'memory' },
+  { id: 'apps', label: 'Apps', icon: 'apps' },
+  { id: 'skills', label: 'Skills', icon: 'skills' },
   { id: 'chat', label: 'Chat', icon: 'message-square' },
   { id: 'shortcuts', label: 'Shortcuts', icon: 'keyboard' },
   { id: 'advanced', label: 'Advanced', icon: 'sliders' },
@@ -18,6 +21,15 @@ export const SETTINGS_GROUP_DEFINITIONS: SettingsGroupDefinition[] = [
 ]
 
 export const SETTINGS_SECTION_DEFINITIONS: SettingsSectionDefinition[] = [
+  {
+    id: 'account',
+    label: 'Account',
+    groupId: 'account',
+    icon: 'account',
+    aliases: ['user', 'login'],
+    showInSidebar: true,
+    showInNativeGroup: true,
+  },
   {
     id: 'general',
     label: 'General',
@@ -71,6 +83,24 @@ export const SETTINGS_SECTION_DEFINITIONS: SettingsSectionDefinition[] = [
     showInNativeGroup: true,
   },
   {
+    id: 'apps',
+    label: 'Apps',
+    groupId: 'apps',
+    icon: 'apps',
+    aliases: ['extensions'],
+    showInSidebar: true,
+    showInNativeGroup: true,
+  },
+  {
+    id: 'skills',
+    label: 'Skills',
+    groupId: 'skills',
+    icon: 'skills',
+    aliases: ['ai', 'mcp', 'agents'],
+    showInSidebar: true,
+    showInNativeGroup: true,
+  },
+  {
     id: 'agents',
     label: 'Agents',
     groupId: 'agents',
@@ -109,9 +139,13 @@ export const SETTINGS_SECTION_DEFINITIONS: SettingsSectionDefinition[] = [
 ]
 
 export const SETTINGS_NAV_SECTION_GROUPS: SettingsSectionId[][] = [
+  ['account'],
   ['tabs'],
   ['privacy'],
   ['profiles'],
+  ['memory'],
+  ['apps'],
+  ['skills'],
   ['chat'],
   ['shortcuts'],
   ['advanced'],
@@ -119,13 +153,15 @@ export const SETTINGS_NAV_SECTION_GROUPS: SettingsSectionId[][] = [
 ]
 
 export const SETTINGS_NATIVE_TOOLBAR_ITEMS: NativeSettingsToolbarItemSnapshot[] = [
+  { id: 'account', label: 'Account', paneId: 'account', icon: 'person.crop.rectangle' },
   { id: 'tabs', label: 'Tabs', paneId: 'tabs', icon: 'square.on.square' },
   { id: 'privacy', label: 'Privacy', paneId: 'privacy', icon: 'hand.raised' },
   { id: 'profiles', label: 'Profiles', paneId: 'profiles', icon: 'person.2' },
-  { id: 'chat', label: 'Chat', paneId: 'chat', icon: 'message' },
+  { id: 'memory', label: 'Memory', paneId: 'memory', icon: 'signature' },
+  { id: 'apps', label: 'Apps', paneId: 'apps', icon: 'app' },
+  { id: 'skills', label: 'Skills', paneId: 'skills', icon: 'list.bullet.rectangle' },
   { id: 'shortcuts', label: 'Shortcuts', paneId: 'shortcuts', icon: 'keyboard' },
   { id: 'advanced', label: 'Advanced', paneId: 'advanced', icon: 'slider.horizontal.3' },
-  { id: 'about', label: 'Info', paneId: 'about', icon: 'info.circle' },
 ]
 
 export const SETTINGS_SECTION_LABELS = Object.fromEntries(
@@ -161,14 +197,14 @@ const SETTINGS_ALIAS_LOOKUP = SETTINGS_SECTION_DEFINITIONS.reduce(
 )
 
 export function normalizeSettingsSection(section?: string): SettingsSectionId {
-  if (!section) return 'tabs'
+  if (!section) return 'account'
   if (section in SETTINGS_ALIAS_LOOKUP) {
     return SETTINGS_ALIAS_LOOKUP[section]
   }
   if (section in SETTINGS_SECTIONS_BY_ID) {
     return section as SettingsSectionId
   }
-  return 'tabs'
+  return 'account'
 }
 
 export function getSettingsGroupForSection(section: SettingsSectionId): SettingsGroupId {
@@ -176,11 +212,11 @@ export function getSettingsGroupForSection(section: SettingsSectionId): Settings
 }
 
 export function getSectionsForGroup(groupId: SettingsGroupId): SettingsSectionId[] {
-  return SETTINGS_GROUP_SECTIONS[groupId] ?? ['tabs']
+  return SETTINGS_GROUP_SECTIONS[groupId] ?? ['account']
 }
 
 export function getNativeToolbarItemIdForSection(section?: string): string {
   const normalizedSection = normalizeSettingsSection(section)
   const item = SETTINGS_NATIVE_TOOLBAR_ITEMS.find((toolbarItem) => toolbarItem.paneId === normalizedSection)
-  return item?.id ?? 'tabs'
+  return item?.id ?? 'account'
 }

@@ -18,11 +18,14 @@ import type {
 import type { DesktopUpdateChannel } from '@sandbox-technologies/release-kit/desktop'
 
 export type SettingsSectionId =
+  | 'account'
   | 'tabs'
   | 'privacy'
   | 'shortcuts'
   | 'general'
   | 'chat'
+  | 'apps'
+  | 'skills'
   | 'memory'
   | 'agents'
   | 'profiles'
@@ -30,11 +33,14 @@ export type SettingsSectionId =
   | 'about'
 
 export type SettingsGroupId =
+  | 'account'
   | 'tabs'
   | 'privacy'
   | 'shortcuts'
   | 'general'
   | 'chat'
+  | 'apps'
+  | 'skills'
   | 'memory'
   | 'agents'
   | 'profiles'
@@ -42,11 +48,14 @@ export type SettingsGroupId =
   | 'about'
 
 export type SettingsIconId =
+  | 'account'
   | 'tabs'
   | 'privacy'
   | 'keyboard'
   | 'settings'
   | 'message-square'
+  | 'apps'
+  | 'skills'
   | 'memory'
   | 'cpu'
   | 'users'
@@ -182,6 +191,7 @@ export type NativeSettingsShortcutsPaneSnapshot = BrowserKeybindingsSnapshot & {
 }
 
 export type NativeSettingsPaneKind =
+  | 'account'
   | 'tabs'
   | 'shortcuts'
   | 'general'

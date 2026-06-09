@@ -58,6 +58,7 @@
 - (BOOL)showBrowserImportProgressWithData:(NSDictionary*)data;
 - (BOOL)showBrowserImportOverwriteConfirmationWithData:(NSDictionary*)data;
 - (BOOL)closeBrowserImportDialog;
+- (void)renderAccountPane:(NSDictionary*)pane;
 - (void)renderTabsPane:(NSDictionary*)pane;
 - (void)renderChatPane:(NSDictionary*)pane;
 - (BOOL)applyChatPaneSnapshotIfPossible:(NSDictionary*)pane;

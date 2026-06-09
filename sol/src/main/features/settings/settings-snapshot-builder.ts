@@ -65,11 +65,14 @@ type ElectronContentBlockingSession = Session & {
 }
 
 const NATIVE_ICON_TO_SF_SYMBOL: Record<SettingsIconId, string> = {
+  account: 'person.crop.rectangle',
   tabs: 'square.on.square',
   privacy: 'hand.raised',
   keyboard: 'keyboard',
   settings: 'gearshape',
   'message-square': 'message',
+  apps: 'app',
+  skills: 'list.bullet.rectangle',
   memory: 'signature',
   cpu: 'cpu',
   users: 'person.2',
@@ -90,6 +93,8 @@ type ElectronProcess = NodeJS.Process & {
 
 function nativePaneKindForSection(sectionId: SettingsSectionId): NativeSettingsPaneSnapshot['kind'] {
   switch (sectionId) {
+    case 'account':
+      return 'account'
     case 'tabs':
       return 'tabs'
     case 'shortcuts':
@@ -115,13 +120,15 @@ const NATIVE_PANE_DEFINITIONS: NativePaneDefinition[] = SETTINGS_SECTION_DEFINIT
   }))
 
 const NATIVE_TOOLBAR_SECTION_ORDER: readonly SettingsSectionId[] = [
+  'account',
   'tabs',
   'privacy',
   'profiles',
-  'chat',
+  'memory',
+  'apps',
+  'skills',
   'shortcuts',
   'advanced',
-  'about',
 ]
 
 function resolveBrowserShellAssetPath(relativePath: string): string {
@@ -696,9 +703,6 @@ export async function buildNativeSettingsSnapshot(
     updatePhase === 'checking' ? 'loading' : updatePhase === 'checked' ? 'success' : 'none'
 
   const agentAuthStatuses = await getAgentAuthStatuses()
-  // Stubbed: in the full app these come from external services
-  const githubAuthenticated = false
-  const githubUsername: string | undefined = undefined
   const providerAuth = Object.fromEntries(
     PI_INFERENCE_PROVIDERS.map((provider) => [provider.id, {
       connected: agentAuthStatuses[provider.id]?.connected ?? false,
@@ -730,6 +734,35 @@ export async function buildNativeSettingsSnapshot(
     const label = SETTINGS_SECTION_LABELS[pane.sectionId]
 
     switch (pane.sectionId) {
+      case 'account':
+        panes.account = {
+          id: 'account',
+          label,
+          kind: 'account',
+          title: label,
+          toolbarLabel: pane.toolbarLabel,
+          toolbarIcon: pane.toolbarIcon,
+          fields: [
+            {
+              id: 'name',
+              label: 'Name',
+              value: 'Quentin Romero Lauro',
+            },
+            {
+              id: 'email',
+              label: 'Email',
+              value: 'dev@example.test',
+            },
+            {
+              id: 'password',
+              label: 'Password',
+              value: '••••••••••••',
+              masked: true,
+            },
+          ],
+        }
+        break
+
       case 'chat':
         panes.chat = {
           id: 'chat',
@@ -898,6 +931,40 @@ export async function buildNativeSettingsSnapshot(
         }
         break
 
+      case 'apps':
+        panes.apps = {
+          id: 'apps',
+          label,
+          kind: 'rows',
+          title: label,
+          toolbarLabel: pane.toolbarLabel,
+          toolbarIcon: pane.toolbarIcon,
+          rows: [
+            sectionHeader('apps-header', 'Apps'),
+            infoRow('apps-placeholder', 'Apps', {
+              value: 'Coming Soon',
+            }),
+          ],
+        }
+        break
+
+      case 'skills':
+        panes.skills = {
+          id: 'skills',
+          label,
+          kind: 'rows',
+          title: label,
+          toolbarLabel: pane.toolbarLabel,
+          toolbarIcon: pane.toolbarIcon,
+          rows: [
+            sectionHeader('skills-header', 'Skills'),
+            infoRow('skills-placeholder', 'Skills', {
+              value: 'Coming Soon',
+            }),
+          ],
+        }
+        break
+
       case 'profiles':
         panes.profiles = {
           id: 'profiles',
@@ -1029,7 +1096,7 @@ export async function buildNativeSettingsSnapshot(
     }
   }
 
-  const selectedToolbarItemId = toolbarItems.some((item) => item.paneId === selectedPaneId) ? selectedPaneId : 'tabs'
+  const selectedToolbarItemId = toolbarItems.some((item) => item.paneId === selectedPaneId) ? selectedPaneId : 'account'
 
   return {
     selectedPaneId,

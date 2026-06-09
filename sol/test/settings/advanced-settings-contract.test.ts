@@ -54,6 +54,33 @@ const NATIVE_CHAT_RENDER_SOURCE = readFileSync(
   join(process.cwd(), 'native/macos-settings/src/controllers/render_chat.inc.mm'),
   'utf8',
 )
+
+test('native settings expose a stubbed account pane first', () => {
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'account'[\s\S]*'tabs'[\s\S]*'privacy'[\s\S]*'profiles'[\s\S]*'memory'[\s\S]*'apps'[\s\S]*'skills'[\s\S]*'shortcuts'[\s\S]*'advanced'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /case 'account':[\s\S]*kind: 'account'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /label: 'Name'[\s\S]*value: 'Quentin Romero Lauro'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /label: 'Email'[\s\S]*value: 'quentin@cheepr\.ai'/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /- \(void\)renderAccountPane:\(NSDictionary\*\)pane/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /\[self renderAccountPane:pane\]/,
+  )
+})
 test('advanced settings omit removed rows', () => {
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -88,7 +115,7 @@ test('advanced settings omit removed rows', () => {
 test('info settings expose app version and update channel dropdown', () => {
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'about'/,
+    /case 'about':/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
