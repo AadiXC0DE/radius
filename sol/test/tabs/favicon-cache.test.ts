@@ -83,7 +83,7 @@ test('registered WebContents source resolves cached PNG bytes without passing a 
     await ensureFaviconDataUri(faviconUrl),
     'data:image/png;base64,AQIDBA==',
   )
-  assert.deepEqual(calls, [{ kind: 'webContents', args: [7, 16] }])
+  assert.deepEqual(calls, [{ kind: 'webContents', args: [7, 32] }])
   assert.equal(getCachedFaviconDataUri(faviconUrl), 'data:image/png;base64,AQIDBA==')
 })
 
@@ -110,7 +110,7 @@ test('saved page favicon lookup asks Chromium favicon storage for the page URL',
     await ensureSavedPageFaviconDataUri(pageUrl, { id: 42 }),
     'data:image/png;base64,BQYHCA==',
   )
-  assert.deepEqual(calls, [[42, pageUrl, 16]])
+  assert.deepEqual(calls, [[42, pageUrl, 32]])
   assert.equal(getCachedFaviconDataUri(pageUrl), 'data:image/png;base64,BQYHCA==')
   assert.equal(getRenderableFaviconSrc(pageUrl), 'data:image/png;base64,BQYHCA==')
   assert.equal(getCachedFaviconDataUri(faviconUrl), 'data:image/png;base64,BQYHCA==')

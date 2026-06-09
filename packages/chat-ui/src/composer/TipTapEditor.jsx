@@ -47,6 +47,8 @@ export function TipTapEditor({ value, onChange, placeholder = 'Plan, @ for conte
                 class: className,
             },
             handlePaste: (view, event) => {
+                if (event.defaultPrevented)
+                    return true;
                 const clipboardData = event.clipboardData;
                 if (!clipboardData)
                     return false;

@@ -90,6 +90,16 @@ function containsFiles(dataTransfer: DataTransfer | null): boolean {
   return (dataTransfer.files?.length ?? 0) > 0
 }
 
+function isDragEventInsideCurrentTarget(event: React.DragEvent<HTMLElement>): boolean {
+  const rect = event.currentTarget.getBoundingClientRect()
+  return (
+    event.clientX >= rect.left
+    && event.clientX <= rect.right
+    && event.clientY >= rect.top
+    && event.clientY <= rect.bottom
+  )
+}
+
 function createAttachmentId(): string {
   return randomId('img')
 }
@@ -342,6 +352,7 @@ export function useBrowserShellImageAttachments() {
     }
     event.preventDefault()
     event.stopPropagation()
+    event.dataTransfer.dropEffect = 'copy'
     dragDepthRef.current += 1
     setIsDragOver(true)
     debugImageAttachments('dragenter accepted', {
@@ -366,8 +377,9 @@ export function useBrowserShellImageAttachments() {
     if (!containsFiles(event.dataTransfer)) return
     event.preventDefault()
     event.stopPropagation()
-    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
-    if (dragDepthRef.current === 0) setIsDragOver(false)
+    if (isDragEventInsideCurrentTarget(event)) return
+    dragDepthRef.current = 0
+    setIsDragOver(false)
     debugImageAttachments('dragleave accepted', {
       depth: dragDepthRef.current,
       ...describeDataTransfer(event.dataTransfer),
@@ -375,6 +387,9 @@ export function useBrowserShellImageAttachments() {
   }, [])
 
   const handleDrop = React.useCallback((event: React.DragEvent<HTMLDivElement>) => {
+    if (!containsFiles(event.dataTransfer)) return
+    event.preventDefault()
+    event.stopPropagation()
     const imageFiles = getSupportedImageFilesFromDataTransfer(event.dataTransfer)
     dragDepthRef.current = 0
     setIsDragOver(false)
@@ -382,8 +397,6 @@ export function useBrowserShellImageAttachments() {
       debugImageAttachments('drop ignored', describeDataTransfer(event.dataTransfer))
       return
     }
-    event.preventDefault()
-    event.stopPropagation()
     debugImageAttachments('drop accepted', {
       acceptedCount: imageFiles.length,
       ...describeDataTransfer(event.dataTransfer),
@@ -392,15 +405,11 @@ export function useBrowserShellImageAttachments() {
   }, [addFiles])
 
   const handlePaste = React.useCallback((event: ClipboardEvent) => {
-    const items = Array.from(event.clipboardData?.items ?? [])
-    const imageFiles = items
-      .filter((item) => item.kind === 'file' && item.type && IMAGE_MIME_PATTERN.test(item.type))
-      .map((item) => item.getAsFile())
-      .filter((file): file is File => Boolean(file && isSupportedImageFile(file)))
-
+    const imageFiles = getSupportedImageFilesFromDataTransfer(event.clipboardData)
     if (imageFiles.length === 0) return
 
     event.preventDefault()
+    event.stopPropagation()
     debugImageAttachments('paste accepted', {
       acceptedCount: imageFiles.length,
       files: imageFiles.map((file) => ({ name: file.name, type: file.type, size: file.size })),

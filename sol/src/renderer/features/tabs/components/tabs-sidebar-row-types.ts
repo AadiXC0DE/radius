@@ -53,6 +53,7 @@ export type TabsSidebarRowActions = {
   groupMouseEnter: (groupId: string) => void
   groupMouseLeave: (groupId: string) => void
   groupNameCommit: (group: TabGroup, value: string) => void
+  consumeGroupHeaderClickSuppression: (groupId: string) => boolean
   selectTab: (tabId: number) => void
   showGroupContextMenu: (event: ReactMouseEvent<HTMLElement>, group: TabGroup) => void
   showTabContextMenu: (event: ReactMouseEvent<HTMLElement>, tabId: number, group: TabGroup | null) => void

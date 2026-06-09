@@ -313,18 +313,35 @@ test('pinned group drop zone supports a small retained bottom edge buffer', () =
   )
 })
 
-test('pinned boundary resolves to the normal list top', () => {
+test('empty pinned boundary overlaps the normal list like the empty drop zone', () => {
   const listRect = rect(120, 360)
   const boundary = resolveSidebarPinnedBoundaryClientRect({
     listRect,
     pinnedGroupsRect: null,
+    pinnedTabSlotEntriesLength: 0,
     sectionRect: rect(64, 64),
   })
 
   assert.deepEqual(boundary, {
     left: listRect.left,
     right: listRect.right,
-    y: listRect.top,
+    y: listRect.top + SIDEBAR_PINNED_EMPTY_DROP_ZONE_LIST_OVERLAP_PX,
+  })
+})
+
+test('non-empty pinned boundary resolves to the rendered pinned section edge', () => {
+  const listRect = rect(120, 360)
+  const boundary = resolveSidebarPinnedBoundaryClientRect({
+    listRect,
+    pinnedGroupsRect: null,
+    pinnedTabSlotEntriesLength: 2,
+    sectionRect: rect(64, 104),
+  })
+
+  assert.deepEqual(boundary, {
+    left: listRect.left,
+    right: listRect.right,
+    y: 120,
   })
 })
 
@@ -333,6 +350,7 @@ test('pinned boundary resolves above pinned groups when they exist', () => {
   const boundary = resolveSidebarPinnedBoundaryClientRect({
     listRect: rect(180, 420),
     pinnedGroupsRect,
+    pinnedTabSlotEntriesLength: 0,
     sectionRect: rect(52, 84),
   })
 

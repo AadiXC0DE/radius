@@ -38,6 +38,7 @@ type UseSidebarRowActionsOptions = {
   closeTabsOutsideGroup: (groupTabIds: readonly number[]) => void | Promise<unknown>
   closeTabsToRight: (tabId: number) => void | Promise<unknown>
   closeTabsToRightOfGroup: (groupTabIds: readonly number[]) => void | Promise<unknown>
+  consumeGroupHeaderClickSuppression: (groupId: string) => boolean
   createGroupWithTab: (tabId: number) => void
   deleteTabGroup: (groupId: string) => void
   dragSessionRef: SidebarDragSessionRef
@@ -69,6 +70,7 @@ export function useSidebarRowActions({
   closeTabsOutsideGroup,
   closeTabsToRight,
   closeTabsToRightOfGroup,
+  consumeGroupHeaderClickSuppression,
   createGroupWithTab,
   deleteTabGroup,
   dragSessionRef,
@@ -364,6 +366,7 @@ export function useSidebarRowActions({
   const rowActions: TabsSidebarRowActions = useMemo(() => ({
     cancelGroupEditing: () => setEditingTabGroupId(null),
     closeTab: handleCloseTab,
+    consumeGroupHeaderClickSuppression,
     deleteGroup: handleDeleteGroup,
     focusSplitCell: handleFocusSplitCell,
     groupMouseEnter: handleGroupMouseEnter,
@@ -377,6 +380,7 @@ export function useSidebarRowActions({
     toggleGroupCollapsed: toggleTabGroupCollapsed,
   }), [
     handleCloseTab,
+    consumeGroupHeaderClickSuppression,
     handleDeleteGroup,
     handleFocusSplitCell,
     handleGroupMouseEnter,
