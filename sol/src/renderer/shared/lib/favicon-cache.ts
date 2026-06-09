@@ -11,7 +11,7 @@ const inflight = new Map<string, Promise<string | null>>()
 const pageInflight = new Map<string, Promise<string | null>>()
 const faviconSources = new Map<string, FaviconWebContentsSource>()
 
-const DEFAULT_FAVICON_SIZE = 16
+const DEFAULT_FAVICON_SIZE = 32
 
 type NativeFaviconImageResult = {
   faviconUrl?: string | null

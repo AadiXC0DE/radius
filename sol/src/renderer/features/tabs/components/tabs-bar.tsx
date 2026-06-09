@@ -3587,7 +3587,14 @@ export const TabsBar = memo(function TabsBar() {
   })
 
   const isTabDragInProgress = draggingTabId !== null
-  const isHorizontalDragInProgress = draggingTabId !== null || draggingGroupId !== null
+  const isHorizontalDragInProgress =
+    draggingTabId !== null ||
+    draggingGroupId !== null ||
+    reorderingTabId !== null ||
+    reorderingGroupId !== null ||
+    horizontalDragGhost !== null ||
+    horizontalGroupDragGhost !== null ||
+    horizontalPinnedDragGhost !== null
   const horizontalPinnedFaviconSignature = useMemo(
     () => benchmarkTime('tabsBar.memo.pinnedFaviconSignature', () => pinnedTabSlotEntries
       .flatMap((entry) => {
@@ -4274,7 +4281,7 @@ export const TabsBar = memo(function TabsBar() {
           className="tab"
           data-active={isActiveSlot}
           data-dragging="false"
-          data-hovered={isActiveSlot ? 'false' : 'true'}
+          data-hovered="false"
           data-in-group="true"
           data-torn-out="false"
           data-reordering="false"

@@ -3091,7 +3091,7 @@ html, body, #app {
   opacity: 0;
 }
 
-.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__group-row--header[data-active='true']:not([data-pending-drop='true']):not([data-runtime-pending-drop='true']) > .tabs-sidebar__group-background-span {
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__group-row--header[data-active='true']:not([data-dragging='true']):not([data-pending-drop='true']):not([data-runtime-pending-drop='true']) > .tabs-sidebar__group-background-span {
   opacity: 0;
 }
 

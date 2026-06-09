@@ -5,6 +5,7 @@ export const SIDEBAR_PINNED_DROP_ZONE_EXIT_SLOP_PX = 36
 export const SIDEBAR_PINNED_GROUP_DROP_ZONE_EXIT_SLOP_PX = 12
 export const SIDEBAR_PINNED_BOUNDARY_ENTER_SLOP_PX = 4
 export const SIDEBAR_PINNED_BOUNDARY_EXIT_SLOP_PX = 18
+export const SIDEBAR_PINNED_BOUNDARY_SINGLE_SOURCE_EXIT_SLOP_PX = 4
 export const SIDEBAR_PINNED_BOUNDARY_NORMAL_TAB_EXIT_SLOP_PX = 8
 export const SIDEBAR_PINNED_GROUP_SLOT_HYSTERESIS_PX = 6
 export const SIDEBAR_PINNED_GROUP_DIVIDER_FADE_SHIFT_PX = 0.5
@@ -218,18 +219,27 @@ export function resolveSidebarPinnedDropZoneClientRect({
 export function resolveSidebarPinnedBoundaryClientRect({
   listRect,
   pinnedGroupsRect,
+  pinnedTabSlotEntriesLength = 1,
   sectionRect,
+  shouldCollapseSinglePinnedDragOut = false,
 }: {
   listRect: SidebarPinnedDropZoneRect | null
   pinnedGroupsRect: SidebarPinnedDropZoneRect | null
+  pinnedTabSlotEntriesLength?: number
   sectionRect: SidebarPinnedDropZoneRect | null
+  shouldCollapseSinglePinnedDragOut?: boolean
 }): SidebarPinnedBoundary | null {
   const anchorRect = listRect ?? pinnedGroupsRect ?? sectionRect
   if (!anchorRect) return null
   const nextContentTop = pinnedGroupsRect?.top ?? listRect?.top ?? sectionRect?.bottom ?? anchorRect.top
-  const stickySectionBottom = sectionRect
-    ? Math.max(sectionRect.bottom, nextContentTop)
-    : nextContentTop
+  const hasVisiblePinnedDropTiles =
+    pinnedTabSlotEntriesLength > 0 && !shouldCollapseSinglePinnedDragOut
+  const emptyDropBoundary = pinnedGroupsRect
+    ? nextContentTop
+    : nextContentTop + SIDEBAR_PINNED_EMPTY_DROP_ZONE_LIST_OVERLAP_PX
+  const stickySectionBottom = hasVisiblePinnedDropTiles
+    ? (sectionRect ? Math.max(sectionRect.bottom, nextContentTop) : nextContentTop)
+    : emptyDropBoundary
 
   return {
     left: anchorRect.left,

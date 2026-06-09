@@ -161,6 +161,47 @@ function summarizePreparedRect(rect: PreparedSidebarRect | DOMRect | null | unde
     : null
 }
 
+function summarizePreparedBlockItems(
+  items: readonly PreparedSidebarBlockItem[],
+  draggedItemId?: string,
+) {
+  return items.slice(0, 40).map((item, index) => ({
+    id: item.id,
+    index,
+    isDragged: item.id === draggedItemId,
+    kind: item.kind,
+    midpoint: Math.round(item.rect.top + item.rect.height / 2),
+    rect: summarizePreparedRect(item.rect),
+    tabIds: item.tabIds,
+  }))
+}
+
+function summarizeCrossedBlockItems(input: {
+  blockItems: readonly PreparedSidebarBlockItem[]
+  direction: 'down' | 'up'
+  draggedBounds: { bottom: number; top: number }
+  draggedItemId: string
+}) {
+  return input.blockItems
+    .filter((item) => item.id !== input.draggedItemId)
+    .map((item, index) => {
+      const midpoint = item.rect.top + item.rect.height / 2
+      const crossed = input.direction === 'up'
+        ? input.draggedBounds.top < midpoint
+        : input.draggedBounds.bottom > midpoint
+      return {
+        crossed,
+        id: item.id,
+        index,
+        kind: item.kind,
+        midpoint: Math.round(midpoint),
+        tabIds: item.tabIds,
+      }
+    })
+    .filter((item) => item.crossed)
+    .slice(0, 40)
+}
+
 function summarizeSidebarSlot(slot: SidebarTabGroupSlot<TabSlotEntry>) {
   return {
     key: getSidebarSlotKey(slot),
@@ -1003,12 +1044,31 @@ export function useSidebarDragGeometry({
       draggedItemId: string,
       direction: 'down' | 'up',
     ): number => {
-      return resolvePreparedSidebarBlockTargetIndex({
-        blockItems: preparedSidebarDragGeometryRef.current.blockItems,
+      const blockItems = preparedSidebarDragGeometryRef.current.blockItems
+      const targetIndex = resolvePreparedSidebarBlockTargetIndex({
+        blockItems,
         direction,
         draggedBounds,
         draggedItemId,
       })
+      if (isSidebarDragDebugEnabled()) {
+        logSidebarDragDebug('group-drag:block-target-resolve', {
+          blockItemCount: blockItems.length,
+          blockItems: summarizePreparedBlockItems(blockItems, draggedItemId),
+          crossedItems: summarizeCrossedBlockItems({
+            blockItems,
+            direction,
+            draggedBounds,
+            draggedItemId,
+          }),
+          direction,
+          draggedBounds,
+          draggedItemId,
+          targetIndex,
+          version: preparedSidebarDragGeometryVersionRef.current,
+        })
+      }
+      return targetIndex
     },
     [],
   )

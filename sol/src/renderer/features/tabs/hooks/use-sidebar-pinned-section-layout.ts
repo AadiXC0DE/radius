@@ -146,7 +146,9 @@ export function useSidebarPinnedSectionLayout({
     const boundary = resolveSidebarPinnedBoundaryClientRect({
       listRect,
       pinnedGroupsRect,
+      pinnedTabSlotEntriesLength,
       sectionRect,
+      shouldCollapseSinglePinnedDragOut,
     })
 
     const section = pinnedSectionRef.current
