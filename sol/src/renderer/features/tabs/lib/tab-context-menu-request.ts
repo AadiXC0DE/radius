@@ -1,4 +1,5 @@
 import type { TabContextMenuShowRequest } from '@shared/tabs/tab-context-menu'
+import { parseChatPageUrl } from '@shared/chat/chat-url'
 
 import {
   resolveFinderTargetForGroup,
@@ -42,6 +43,15 @@ function hasMediaCapture(tab: FinderTargetTabLike | null): boolean {
   )
 }
 
+/**
+ * Chat tabs are titled from their conversation's label, so renaming only makes
+ * sense once the tab points at a concrete conversation id. A fresh "New Chat"
+ * tab (no `?id=`) has no conversation row to rename, so the item stays hidden.
+ */
+function canRenameTabFromUrl(tab: FinderTargetTabLike | null): boolean {
+  return Boolean(tab && parseChatPageUrl(tab.url))
+}
+
 function canCreateWorktreeFromGroup(group: TabGroup | null): boolean {
   return group?.kind === 'project-chat' && typeof group.projectId === 'string' && group.projectId.length > 0
 }
@@ -83,6 +93,7 @@ export function buildTabContextMenuShowRequest({
     tabMuted: tab?.muted === true,
     tabMediaCapture: hasMediaCapture(tab),
     tabBookmarkable: true,
+    canRenameTab: canRenameTabFromUrl(tab),
     canPinTab: !tabIsPinnedByGroup || groupIsEditable,
     groupId: group?.id,
     groupCollapsed: group?.collapsed,

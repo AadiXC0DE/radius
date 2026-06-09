@@ -39,12 +39,12 @@ export type ChatAddressBarDisplayMetadata = {
   projectPath: string | null
 }
 
-type ChatTabConversationMatch = {
+export type ChatTabConversationMatch = {
   scopeId: string
   conversation: ChatTabDisplayConversation
 }
 
-function findChatTabConversationMatch(
+export function findChatTabConversationMatch(
   chatId: string | null | undefined,
   state: ChatTabDisplayState,
 ): ChatTabConversationMatch | null {

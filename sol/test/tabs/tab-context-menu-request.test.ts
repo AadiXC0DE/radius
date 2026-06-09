@@ -37,6 +37,41 @@ test('tab context menu treats editable pinned-group tabs as effectively pinned',
   assert.equal(request.canPinTab, true)
 })
 
+test('tab context menu offers rename for chat tabs backed by a conversation id', () => {
+  const request = buildTabContextMenuShowRequest({
+    finderTargetState: emptyFinderTargetState,
+    group: null,
+    screenX: 10,
+    screenY: 20,
+    tab: { tabId: 1, url: 'browser-shell://chat/?id=chat-1' },
+    tabId: 1,
+  })
+
+  assert.equal(request.canRenameTab, true)
+})
+
+test('tab context menu hides rename for non-chat and id-less chat tabs', () => {
+  const websiteRequest = buildTabContextMenuShowRequest({
+    finderTargetState: emptyFinderTargetState,
+    group: null,
+    screenX: 10,
+    screenY: 20,
+    tab: { tabId: 1, url: 'https://example.com' },
+    tabId: 1,
+  })
+  assert.equal(websiteRequest.canRenameTab, false)
+
+  const newChatRequest = buildTabContextMenuShowRequest({
+    finderTargetState: emptyFinderTargetState,
+    group: null,
+    screenX: 10,
+    screenY: 20,
+    tab: { tabId: 1, url: 'browser-shell://chat/' },
+    tabId: 1,
+  })
+  assert.equal(newChatRequest.canRenameTab, false)
+})
+
 test('tab context menu disables tab pin action for managed pinned-group tabs', () => {
   const request = buildTabContextMenuShowRequest({
     finderTargetState: emptyFinderTargetState,
