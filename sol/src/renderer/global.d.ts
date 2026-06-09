@@ -227,6 +227,11 @@ import type {
 } from '@shared/skills/contracts'
 import type { BrowserShellAgentAuthStatuses } from '@shared/agent-auth/contracts'
 import type {
+  BrowserShellWorkOSAuthActionResult,
+  BrowserShellWorkOSAuthSession,
+  BrowserShellWorkOSAuthSignInRequest,
+} from '@shared/workos-auth/contracts'
+import type {
   ProjectGitBranchDiffEnumerateRequest,
   ProjectGitBranchDiffEnumerateResponse,
   ProjectGitBranchDiffPathSummaryRequest,
@@ -1297,6 +1302,12 @@ declare global {
       }
 
       profiles: BrowserShellProfilesApi
+      auth: {
+        getSession: () => Promise<BrowserShellWorkOSAuthSession>
+        signIn: (request?: BrowserShellWorkOSAuthSignInRequest) => Promise<BrowserShellWorkOSAuthActionResult>
+        signOut: () => Promise<BrowserShellWorkOSAuthActionResult>
+        onChanged: (callback: (session: BrowserShellWorkOSAuthSession) => void) => () => void
+      }
       isAgentHarnessEnabled: boolean
       getAgentAuthStatuses: () => Promise<BrowserShellAgentAuthStatuses>
       onAgentAuthChanged: (

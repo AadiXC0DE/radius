@@ -27,7 +27,8 @@
     NSDictionary* field = index < fields.count ? fields[index] : @{};
     NSString* label = NativeString(DictionaryValue(field, @"label"), fallbackLabels[index]);
     NSString* value = NativeString(DictionaryValue(field, @"value"), fallbackValues[index]);
-    NSString* buttonLabel = fallbackButtons[index];
+    NSString* buttonLabel = NativeString(DictionaryValue(field, @"buttonLabel"), fallbackButtons[index]);
+    NSDictionary* actionPayload = ActionPayloadForRow(field);
     CGFloat rowY = cardHeight - ((index + 1) * rowHeight);
     CGFloat centerY = rowY + floor((rowHeight - 18.0) / 2.0);
 
@@ -42,16 +43,19 @@
     labelField.frame = NSMakeRect(sidePadding, centerY, 110.0, 18.0);
     [card addSubview:labelField];
 
-    NSButton* button = [self makeButton:buttonLabel action:@selector(performNativeRowAction:)];
-    button.frame = NSMakeRect(cardWidth - sidePadding - buttonWidth, rowY + floor((rowHeight - buttonHeight) / 2.0), buttonWidth, buttonHeight);
-    objc_setAssociatedObject(button, kActionPayloadKey, @{
-      @"type" : @"noop",
-      @"reason" : [NSString stringWithFormat:@"account-%@", NativeString(DictionaryValue(field, @"id"), label.lowercaseString)],
-    },
-      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [card addSubview:button];
+    CGFloat valueRight = cardWidth - sidePadding;
+    if (buttonLabel.length > 0) {
+      NSButton* button = [self makeButton:buttonLabel action:@selector(performNativeRowAction:)];
+      button.frame = NSMakeRect(cardWidth - sidePadding - buttonWidth, rowY + floor((rowHeight - buttonHeight) / 2.0), buttonWidth, buttonHeight);
+      objc_setAssociatedObject(button, kActionPayloadKey, actionPayload ?: @{
+        @"type" : @"noop",
+        @"reason" : [NSString stringWithFormat:@"account-%@", NativeString(DictionaryValue(field, @"id"), label.lowercaseString)],
+      },
+        OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      [card addSubview:button];
+      valueRight = button.frame.origin.x - 10.0;
+    }
 
-    CGFloat valueRight = button.frame.origin.x - 10.0;
     CGFloat valueX = sidePadding + 120.0;
     NSTextField* valueField = [self makeSecondaryLabel:value];
     valueField.alignment = NSTextAlignmentRight;

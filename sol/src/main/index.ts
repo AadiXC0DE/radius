@@ -119,6 +119,12 @@ import {
   registerAgentAuthIpcHandlers,
 } from '@main/lib/agent-auth/agent-auth-service'
 import {
+  handleWorkOSAuthCallbackUrl,
+  isWorkOSAuthCallbackUrl,
+  registerWorkOSAuthIpcHandlers,
+  registerWorkOSAuthProtocol,
+} from '@main/lib/workos-auth'
+import {
   BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL,
   BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL,
   CHAT_PERMISSION_REPLY_CHANNEL,
@@ -1249,6 +1255,8 @@ let defaultBrowserDebugServer: Server | null = null
 const pendingDefaultBrowserUrls: string[] = []
 const MAX_PENDING_DEFAULT_BROWSER_URLS = 32
 let defaultBrowserUrlRoutingReady = false
+let workOSAuthRoutingReady = false
+const pendingWorkOSAuthCallbackUrls: string[] = []
 let browserShellDebugLogServer: Server | null = null
 const defaultBrowserDebugEvents: Array<{
   timestamp: string
@@ -1372,9 +1380,48 @@ function setDefaultBrowser(): SetDefaultBrowserResponse {
 
 app.on('open-url', (event, url) => {
   event.preventDefault()
+  if (isWorkOSAuthCallbackUrl(url)) {
+    openWorkOSAuthCallbackUrl(url)
+    return
+  }
   recordDefaultBrowserDebugEvent('open-url', describeDefaultBrowserNavigationUrl(url))
   openDefaultBrowserUrl(url)
 })
+
+function openWorkOSAuthCallbackUrl(url: string): void {
+  if (!isWorkOSAuthCallbackUrl(url)) return
+  if (!app.isReady() || !workOSAuthRoutingReady) {
+    if (!pendingWorkOSAuthCallbackUrls.includes(url)) {
+      pendingWorkOSAuthCallbackUrls.push(url)
+    }
+    return
+  }
+
+  void handleWorkOSAuthCallbackUrl(url)
+    .then((result) => {
+      if (!result.success) {
+        console.warn('[browser-shell:workos-auth] callback failed:', result.error)
+      }
+      refreshSettingsWindow({
+        profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
+      })
+    })
+    .catch((error) => {
+      console.warn('[browser-shell:workos-auth] failed to handle callback:', error)
+    })
+}
+
+function flushPendingWorkOSAuthCallbackUrls(): void {
+  if (pendingWorkOSAuthCallbackUrls.length === 0) return
+  const urls = pendingWorkOSAuthCallbackUrls.splice(0)
+  for (const url of urls) {
+    openWorkOSAuthCallbackUrl(url)
+  }
+}
+
+function extractWorkOSAuthCallbackUrlsFromArgv(argv: readonly string[]): string[] {
+  return argv.filter(isWorkOSAuthCallbackUrl)
+}
 
 function registerBrowserShellDebugLogHandlers(): void {
   ipcMain.handle(DEBUG_LOG_RECORD_CHANNEL, (_event, payload: BrowserShellDebugLogPayload): boolean => {
@@ -1488,6 +1535,7 @@ function registerWindowControlHandlers(): void {
 }
 
 installTextContextMenu()
+registerWorkOSAuthProtocol()
 
 function setDevelopmentDockIcon(): void {
   if (app.isPackaged || process.platform !== 'darwin' || !app.dock) return
@@ -1557,6 +1605,18 @@ app.whenReady().then(async () => {
   registerBrowserShellDebugLogHandlers()
   startBrowserShellDebugLogServer()
   registerDefaultBrowserHandlers()
+  registerWorkOSAuthIpcHandlers({
+    onChanged: () => {
+      refreshSettingsWindow({
+        profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
+      })
+    },
+  })
+  workOSAuthRoutingReady = true
+  for (const url of extractWorkOSAuthCallbackUrlsFromArgv(process.argv)) {
+    openWorkOSAuthCallbackUrl(url)
+  }
+  flushPendingWorkOSAuthCallbackUrls()
   for (const url of extractDefaultBrowserUrlsFromArgv(process.argv)) {
     openDefaultBrowserUrl(url)
   }

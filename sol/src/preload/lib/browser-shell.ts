@@ -314,6 +314,15 @@ import {
   type BrowserShellAgentAuthStatuses,
 } from '@shared/agent-auth/contracts'
 import {
+  WORKOS_AUTH_CHANGED_EVENT,
+  WORKOS_AUTH_GET_SESSION_CHANNEL,
+  WORKOS_AUTH_SIGN_IN_CHANNEL,
+  WORKOS_AUTH_SIGN_OUT_CHANNEL,
+  type BrowserShellWorkOSAuthActionResult,
+  type BrowserShellWorkOSAuthSession,
+  type BrowserShellWorkOSAuthSignInRequest,
+} from '@shared/workos-auth/contracts'
+import {
   PROJECT_GIT_CHECKOUT_BRANCH_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_ENUMERATE_CHANNEL,
@@ -1613,6 +1622,27 @@ export const browserShell = {
   agentTabs: agentTabsApi,
 
   profiles: profilesApi,
+
+  auth: {
+    getSession: () => {
+      return ipcRenderer.invoke(WORKOS_AUTH_GET_SESSION_CHANNEL) as Promise<BrowserShellWorkOSAuthSession>
+    },
+    signIn: (request?: BrowserShellWorkOSAuthSignInRequest) => {
+      return ipcRenderer.invoke(WORKOS_AUTH_SIGN_IN_CHANNEL, request) as Promise<BrowserShellWorkOSAuthActionResult>
+    },
+    signOut: () => {
+      return ipcRenderer.invoke(WORKOS_AUTH_SIGN_OUT_CHANNEL) as Promise<BrowserShellWorkOSAuthActionResult>
+    },
+    onChanged: (callback: (session: BrowserShellWorkOSAuthSession) => void) => {
+      const handler = (_event: IpcRendererEvent, session: BrowserShellWorkOSAuthSession) => {
+        callback(session)
+      }
+      ipcRenderer.on(WORKOS_AUTH_CHANGED_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(WORKOS_AUTH_CHANGED_EVENT, handler)
+      }
+    },
+  },
 
   getAgentAuthStatuses: () => {
     return ipcRenderer.invoke(AGENT_AUTH_GET_STATUSES_CHANNEL) as Promise<BrowserShellAgentAuthStatuses>

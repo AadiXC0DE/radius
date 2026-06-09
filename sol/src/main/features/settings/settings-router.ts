@@ -17,6 +17,10 @@ import {
   disconnectAgentAuth,
 } from '@main/lib/agent-auth/agent-auth-service'
 import {
+  signInToWorkOSAuth,
+  signOutOfWorkOSAuth,
+} from '@main/lib/workos-auth'
+import {
   ensurePiAuthFile,
   ensurePiAgentDir,
   ensurePiModelsConfigFile,
@@ -362,6 +366,22 @@ async function handleMacNativeAction(action: NativeSettingsAction): Promise<void
     case 'open-url':
       await shell.openExternal(action.url)
       return
+    case 'connect-workos-auth': {
+      const result = await signInToWorkOSAuth(action.screenHint)
+      if (!result.success) {
+        throw new Error(result.error ?? 'Unable to start WorkOS sign-in')
+      }
+      scheduleMacPresenterRefresh()
+      return
+    }
+    case 'disconnect-workos-auth': {
+      const result = await signOutOfWorkOSAuth()
+      if (!result.success) {
+        throw new Error(result.error ?? 'Unable to sign out')
+      }
+      scheduleMacPresenterRefresh()
+      return
+    }
     case 'open-provider-setup': {
       const setup = getProviderSetupDialog(action.agent)
       const focusedWindow = BrowserWindow.getFocusedWindow()

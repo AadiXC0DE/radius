@@ -28,6 +28,8 @@ import { getNativeSettingsPreferences } from './settings-preferences-store'
 import { getNativeSettingsUpdatePhase } from './settings-ui-state'
 import { getNativeChatAgentConnectState } from './native-chat-agent-ui-state'
 import { getAgentAuthStatuses } from '@main/lib/agent-auth/agent-auth-service'
+import { getWorkOSAuthSession } from '@main/lib/workos-auth'
+import { getWorkOSAuthUserDisplayName } from '@shared/workos-auth/user'
 import { BROWSER_SHORTCUT_CATEGORIES } from '@shared/shortcuts/contracts'
 import { getBrowserKeybindingsSnapshot } from '@main/lib/keybindings/keybindings-store'
 import {
@@ -71,8 +73,6 @@ const NATIVE_ICON_TO_SF_SYMBOL: Record<SettingsIconId, string> = {
   keyboard: 'keyboard',
   settings: 'gearshape',
   'message-square': 'message',
-  apps: 'app',
-  skills: 'list.bullet.rectangle',
   memory: 'signature',
   cpu: 'cpu',
   users: 'person.2',
@@ -124,9 +124,6 @@ const NATIVE_TOOLBAR_SECTION_ORDER: readonly SettingsSectionId[] = [
   'tabs',
   'privacy',
   'profiles',
-  'memory',
-  'apps',
-  'skills',
   'shortcuts',
   'advanced',
 ]
@@ -703,6 +700,7 @@ export async function buildNativeSettingsSnapshot(
     updatePhase === 'checking' ? 'loading' : updatePhase === 'checked' ? 'success' : 'none'
 
   const agentAuthStatuses = await getAgentAuthStatuses()
+  const workOSAuthSession = await getWorkOSAuthSession()
   const providerAuth = Object.fromEntries(
     PI_INFERENCE_PROVIDERS.map((provider) => [provider.id, {
       connected: agentAuthStatuses[provider.id]?.connected ?? false,
@@ -742,24 +740,50 @@ export async function buildNativeSettingsSnapshot(
           title: label,
           toolbarLabel: pane.toolbarLabel,
           toolbarIcon: pane.toolbarIcon,
-          fields: [
-            {
-              id: 'name',
-              label: 'Name',
-              value: 'Quentin Romero Lauro',
-            },
-            {
-              id: 'email',
-              label: 'Email',
-              value: 'dev@example.test',
-            },
-            {
-              id: 'password',
-              label: 'Password',
-              value: '••••••••••••',
-              masked: true,
-            },
-          ],
+          fields: workOSAuthSession.authenticated && workOSAuthSession.user
+            ? [
+                {
+                  id: 'name',
+                  label: 'Name',
+                  value: getWorkOSAuthUserDisplayName(workOSAuthSession.user),
+                  buttonLabel: 'Sign Out',
+                  actionPayload: { type: 'disconnect-workos-auth' },
+                },
+                {
+                  id: 'email',
+                  label: 'Email',
+                  value: workOSAuthSession.user.email,
+                  buttonLabel: '',
+                },
+                {
+                  id: 'user-id',
+                  label: 'User ID',
+                  value: workOSAuthSession.user.id,
+                  buttonLabel: '',
+                },
+              ]
+            : [
+                {
+                  id: 'status',
+                  label: 'Status',
+                  value: 'Not signed in',
+                  buttonLabel: 'Sign In',
+                  actionPayload: { type: 'connect-workos-auth', screenHint: 'sign-in' },
+                },
+                {
+                  id: 'signup',
+                  label: 'Account',
+                  value: 'Create an account',
+                  buttonLabel: 'Sign Up',
+                  actionPayload: { type: 'connect-workos-auth', screenHint: 'sign-up' },
+                },
+                {
+                  id: 'redirect',
+                  label: 'Redirect',
+                  value: 'sol-workos-auth://callback',
+                  buttonLabel: '',
+                },
+              ],
         }
         break
 
@@ -926,40 +950,6 @@ export async function buildNativeSettingsSnapshot(
                 url: 'chrome://discards',
                 profileId: options?.profileId,
               },
-            }),
-          ],
-        }
-        break
-
-      case 'apps':
-        panes.apps = {
-          id: 'apps',
-          label,
-          kind: 'rows',
-          title: label,
-          toolbarLabel: pane.toolbarLabel,
-          toolbarIcon: pane.toolbarIcon,
-          rows: [
-            sectionHeader('apps-header', 'Apps'),
-            infoRow('apps-placeholder', 'Apps', {
-              value: 'Coming Soon',
-            }),
-          ],
-        }
-        break
-
-      case 'skills':
-        panes.skills = {
-          id: 'skills',
-          label,
-          kind: 'rows',
-          title: label,
-          toolbarLabel: pane.toolbarLabel,
-          toolbarIcon: pane.toolbarIcon,
-          rows: [
-            sectionHeader('skills-header', 'Skills'),
-            infoRow('skills-placeholder', 'Skills', {
-              value: 'Coming Soon',
             }),
           ],
         }

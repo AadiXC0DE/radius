@@ -24,8 +24,6 @@ export type SettingsSectionId =
   | 'shortcuts'
   | 'general'
   | 'chat'
-  | 'apps'
-  | 'skills'
   | 'memory'
   | 'agents'
   | 'profiles'
@@ -39,8 +37,6 @@ export type SettingsGroupId =
   | 'shortcuts'
   | 'general'
   | 'chat'
-  | 'apps'
-  | 'skills'
   | 'memory'
   | 'agents'
   | 'profiles'
@@ -54,8 +50,6 @@ export type SettingsIconId =
   | 'keyboard'
   | 'settings'
   | 'message-square'
-  | 'apps'
-  | 'skills'
   | 'memory'
   | 'cpu'
   | 'users'
@@ -73,6 +67,8 @@ export type NativeSettingsFieldSnapshot = {
   label: string
   value: string
   masked?: boolean
+  buttonLabel?: string
+  actionPayload?: NativeSettingsAction
 }
 
 export type NativeSettingsChatAgentId = PiInferenceProviderId | PiCustomProviderRowId | 'anthropic-api-key'
@@ -246,6 +242,8 @@ export type NativeSettingsAction =
   | { type: 'select-section'; section: SettingsSectionId }
   | { type: 'open-electron-section'; section: SettingsSectionId }
   | { type: 'open-url'; url: string }
+  | { type: 'connect-workos-auth'; screenHint?: 'sign-in' | 'sign-up' }
+  | { type: 'disconnect-workos-auth' }
   | { type: 'connect-github' }
   | { type: 'disconnect-github' }
   | {

@@ -55,10 +55,10 @@ const NATIVE_CHAT_RENDER_SOURCE = readFileSync(
   'utf8',
 )
 
-test('native settings expose a stubbed account pane first', () => {
+test('native settings expose a WorkOS account pane first', () => {
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'account'[\s\S]*'tabs'[\s\S]*'privacy'[\s\S]*'profiles'[\s\S]*'memory'[\s\S]*'apps'[\s\S]*'skills'[\s\S]*'shortcuts'[\s\S]*'advanced'/,
+    /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'account'[\s\S]*'tabs'[\s\S]*'privacy'[\s\S]*'profiles'[\s\S]*'shortcuts'[\s\S]*'advanced'/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -66,11 +66,27 @@ test('native settings expose a stubbed account pane first', () => {
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /label: 'Name'[\s\S]*value: 'Quentin Romero Lauro'/,
+    /getWorkOSAuthSession/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /label: 'Email'[\s\S]*value: 'quentin@cheepr\.ai'/,
+    /sol-workos-auth:\/\/callback/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /actionPayload: \{ type: 'connect-workos-auth', screenHint: 'sign-in' \}/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /actionPayload: \{ type: 'disconnect-workos-auth' \}/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /case 'connect-workos-auth':/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /case 'disconnect-workos-auth':/,
   )
   assert.match(
     NATIVE_SETTINGS_SOURCE,
