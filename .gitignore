@@ -91,3 +91,14 @@ memories/
 /vendor/
 
 /ref/harnesses/
+
+# Stray bundler output that lands in repo root during local builds
+/app-main-*.css
+/chat-*.js
+
+# Local Playwright source checkout (reference only, not part of this repo)
+/playwright/
+
+# Local npm auth/registry config — generated per-machine (holds a token).
+# Tracking it leaked a credential; keep it local-only from now on.
+.npmrc.local

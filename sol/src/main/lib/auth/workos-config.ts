@@ -15,15 +15,23 @@ import { randomBytes } from 'node:crypto'
 // If both run at once one will fail to bind; that's acceptable for now
 // since users rarely run both simultaneously.
 
-// Default client id matches `WEBSITE/src/app/api/app-config/route.ts`'s
-// `workosClientId` default. Override at build time with the
-// `WORKOS_CLIENT_ID` env var.
+// Default client id belongs to the dedicated Sol Browser WorkOS
+// application. Prefer the Sol-specific env var so shared dev env files can
+// still carry the legacy TryInspector `WORKOS_CLIENT_ID`.
 const DEFAULT_CLIENT_ID = 'client_01EXAMPLEWORKOSCLIENTID00'
 const DEFAULT_BACKEND_BASE_URL = 'https://solbrowser.com'
+const DEFAULT_AUTH_API_BASE_URL = 'https://api.solbrowser.com'
 
 export const LOOPBACK_AUTH_PORT = 19848
 export const LOOPBACK_AUTH_PATH = '/auth/callback'
 export const LOOPBACK_REDIRECT_URI = `http://127.0.0.1:${LOOPBACK_AUTH_PORT}${LOOPBACK_AUTH_PATH}`
+
+// Custom-scheme redirect used by the macOS ASWebAuthenticationSession path.
+// The session intercepts a redirect to this scheme itself — no loopback HTTP
+// server and no OS-level URL-handler registration is required (unlike a real
+// deep link). WorkOS must allow-list `sol://auth/callback` for this to work.
+export const SOL_AUTH_SCHEME = 'sol'
+export const SOL_AUTH_REDIRECT_URI = `${SOL_AUTH_SCHEME}://auth/callback`
 
 // Cap blocking auth roundtrips so a slow/unresponsive backend (e.g. a
 // dev Next.js server still compiling the route, or an upstream outage)
@@ -35,17 +43,26 @@ export interface WorkOSConfig {
   clientId: string
   redirectUri: string
   backendBaseUrl: string
+  authApiBaseUrl: string
 }
 
 export function getWorkOSConfig(): WorkOSConfig {
-  const clientId = (process.env.WORKOS_CLIENT_ID?.trim() || DEFAULT_CLIENT_ID).trim()
+  const clientId = (
+    process.env.SOL_WORKOS_CLIENT_ID?.trim() ||
+    process.env.WORKOS_CLIENT_ID?.trim() ||
+    DEFAULT_CLIENT_ID
+  ).trim()
   const backendBaseUrl = (
     process.env.INSPECTOR_API_BASE_URL?.trim() || DEFAULT_BACKEND_BASE_URL
+  ).replace(/\/$/, '')
+  const authApiBaseUrl = (
+    process.env.WORKOS_AUTH_API_BASE_URL?.trim() || DEFAULT_AUTH_API_BASE_URL
   ).replace(/\/$/, '')
   return {
     clientId,
     redirectUri: LOOPBACK_REDIRECT_URI,
     backendBaseUrl,
+    authApiBaseUrl,
   }
 }
 
@@ -56,20 +73,31 @@ export function getWorkOSConfig(): WorkOSConfig {
  */
 export function getWorkOSAuthorizationUrl(
   state: string,
-  options?: { screenHint?: 'sign-up' | 'sign-in' },
+  options?: {
+    screenHint?: 'sign-up' | 'sign-in'
+    loginHint?: string
+    provider?: 'authkit' | 'GoogleOAuth' | 'GitHubOAuth'
+    // Override the redirect URI baked into the authorize request. Defaults to
+    // the loopback URI; the web-auth path passes SOL_AUTH_REDIRECT_URI.
+    redirectUri?: string
+  },
 ): string {
   const config = getWorkOSConfig()
+  const provider = options?.provider ?? 'authkit'
   const params = new URLSearchParams({
     client_id: config.clientId,
-    redirect_uri: config.redirectUri,
+    redirect_uri: options?.redirectUri ?? config.redirectUri,
     response_type: 'code',
-    provider: 'authkit',
+    provider,
     state,
   })
-  if (options?.screenHint) {
+  if (provider === 'authkit' && options?.screenHint) {
     params.set('screen_hint', options.screenHint)
   }
-  return `https://api.workos.com/user_management/authorize?${params.toString()}`
+  if (options?.loginHint) {
+    params.set('login_hint', options.loginHint)
+  }
+  return `${config.authApiBaseUrl}/user_management/authorize?${params.toString()}`
 }
 
 export interface ExchangedTokens {
@@ -87,19 +115,37 @@ export interface ExchangedTokens {
   expiresIn: number
 }
 
+export interface EmailVerificationRequiredResult {
+  needsEmailVerification: true
+  pendingAuthenticationToken: string
+  email?: string
+}
+
+export type PasswordAuthResponse = ExchangedTokens | EmailVerificationRequiredResult
+
+export interface WorkOSPasswordCredentials {
+  email: string
+  password: string
+}
+
+export interface WorkOSEmailVerificationCredentials {
+  pendingAuthenticationToken: string
+  code: string
+}
+
 /**
  * Exchange the authorization code for access + refresh tokens via the
  * inspector website's backend proxy. The proxy holds the WorkOS API
  * key — the desktop client never sees it — so this is just a fetch.
  */
 export async function exchangeCodeForTokens(code: string): Promise<ExchangedTokens> {
-  const { backendBaseUrl } = getWorkOSConfig()
+  const { backendBaseUrl, clientId } = getWorkOSConfig()
   let response: Response
   try {
     response = await fetch(`${backendBaseUrl}/api/auth/workos/exchange`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code }),
+      body: JSON.stringify({ code, clientId }),
       signal: AbortSignal.timeout(AUTH_HTTP_TIMEOUT_MS),
     })
   } catch (error) {
@@ -122,6 +168,123 @@ export async function exchangeCodeForTokens(code: string): Promise<ExchangedToke
   }
   const result = (await response.json()) as ExchangedTokens
   return result
+}
+
+export async function exchangePasswordForTokens(
+  credentials: WorkOSPasswordCredentials,
+): Promise<PasswordAuthResponse> {
+  const { backendBaseUrl, clientId } = getWorkOSConfig()
+  let response: Response
+  try {
+    response = await fetch(`${backendBaseUrl}/api/auth/workos/password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        clientId,
+        email: credentials.email,
+        password: credentials.password,
+      }),
+      signal: AbortSignal.timeout(AUTH_HTTP_TIMEOUT_MS),
+    })
+  } catch (error) {
+    if ((error as { name?: string })?.name === 'TimeoutError') {
+      throw new Error(
+        `WorkOS password login timed out after ${AUTH_HTTP_TIMEOUT_MS / 1000}s. ` +
+        `The backend at ${backendBaseUrl} did not respond. Check that it is reachable and try again.`,
+      )
+    }
+    throw error
+  }
+
+  if (!response.ok) {
+    const errorBody = await response.text().catch(() => '')
+    let detail = errorBody
+    try {
+      const parsed = JSON.parse(errorBody) as { error?: string }
+      if (parsed.error) detail = parsed.error
+    } catch { /* use raw body */ }
+    throw new Error(`WorkOS password login failed (${response.status}): ${detail}`)
+  }
+
+  return (await response.json()) as PasswordAuthResponse
+}
+
+export async function signUpPasswordForTokens(
+  credentials: WorkOSPasswordCredentials,
+): Promise<PasswordAuthResponse> {
+  const { backendBaseUrl, clientId } = getWorkOSConfig()
+  let response: Response
+  try {
+    response = await fetch(`${backendBaseUrl}/api/auth/workos/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        clientId,
+        email: credentials.email,
+        password: credentials.password,
+      }),
+      signal: AbortSignal.timeout(AUTH_HTTP_TIMEOUT_MS),
+    })
+  } catch (error) {
+    if ((error as { name?: string })?.name === 'TimeoutError') {
+      throw new Error(
+        `WorkOS sign up timed out after ${AUTH_HTTP_TIMEOUT_MS / 1000}s. ` +
+        `The backend at ${backendBaseUrl} did not respond. Check that it is reachable and try again.`,
+      )
+    }
+    throw error
+  }
+
+  if (!response.ok) {
+    const errorBody = await response.text().catch(() => '')
+    let detail = errorBody
+    try {
+      const parsed = JSON.parse(errorBody) as { error?: string }
+      if (parsed.error) detail = parsed.error
+    } catch { /* use raw body */ }
+    throw new Error(`WorkOS sign up failed (${response.status}): ${detail}`)
+  }
+
+  return (await response.json()) as PasswordAuthResponse
+}
+
+export async function verifyEmailForTokens(
+  credentials: WorkOSEmailVerificationCredentials,
+): Promise<ExchangedTokens> {
+  const { backendBaseUrl, clientId } = getWorkOSConfig()
+  let response: Response
+  try {
+    response = await fetch(`${backendBaseUrl}/api/auth/workos/verify-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        clientId,
+        pendingAuthenticationToken: credentials.pendingAuthenticationToken,
+        code: credentials.code,
+      }),
+      signal: AbortSignal.timeout(AUTH_HTTP_TIMEOUT_MS),
+    })
+  } catch (error) {
+    if ((error as { name?: string })?.name === 'TimeoutError') {
+      throw new Error(
+        `WorkOS email verification timed out after ${AUTH_HTTP_TIMEOUT_MS / 1000}s. ` +
+        `The backend at ${backendBaseUrl} did not respond. Check that it is reachable and try again.`,
+      )
+    }
+    throw error
+  }
+
+  if (!response.ok) {
+    const errorBody = await response.text().catch(() => '')
+    let detail = errorBody
+    try {
+      const parsed = JSON.parse(errorBody) as { error?: string }
+      if (parsed.error) detail = parsed.error
+    } catch { /* use raw body */ }
+    throw new Error(`WorkOS email verification failed (${response.status}): ${detail}`)
+  }
+
+  return (await response.json()) as ExchangedTokens
 }
 
 export interface RefreshedTokens {
@@ -160,13 +323,13 @@ export class WorkOSRefreshError extends Error {
  * `error.kind` without parsing the message text.
  */
 export async function refreshAccessToken(refreshToken: string): Promise<RefreshedTokens> {
-  const { backendBaseUrl } = getWorkOSConfig()
+  const { backendBaseUrl, clientId } = getWorkOSConfig()
   let response: Response
   try {
     response = await fetch(`${backendBaseUrl}/api/auth/workos/refresh`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken }),
+      body: JSON.stringify({ refreshToken, clientId }),
       signal: AbortSignal.timeout(AUTH_HTTP_TIMEOUT_MS),
     })
   } catch (error) {

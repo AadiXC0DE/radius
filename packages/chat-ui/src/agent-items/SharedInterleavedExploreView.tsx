@@ -462,6 +462,7 @@ function hasOnlyRedundantSingleDetail(model: WorkModel, title: string, active: b
 
   const detail = model.details[0]
   if (!detail || detail.verb === 'ran' || detail.fileName) return false
+  if (isBrowserHarnessDetail(detail)) return false
   if (typeof detail.plus === 'number' || typeof detail.minus === 'number') return false
 
   return normalizeDisplayText(detailTitle(detail, active)) === normalizeDisplayText(title)
@@ -1027,4 +1028,5 @@ export const __sharedInterleavedExploreViewTest = {
   buildWorkModel,
   browserHarnessPayloadView,
   generateWorkSummary,
+  hasOnlyRedundantSingleDetail,
 }

@@ -243,6 +243,7 @@ export type NativeSettingsSnapshot = {
 
 export type NativeSettingsAction =
   | { type: 'open-account-portal' }
+  | { type: 'logout' }
   | { type: 'check-for-updates' }
   | { type: 'set-update-channel'; channel: DesktopUpdateChannel }
   | { type: 'select-section'; section: SettingsSectionId }

@@ -16,6 +16,8 @@ type ApplicationMenuDeps = {
   openSettings: (options?: SettingsWindowShowOptions) => void
   openProfileWindow: (profileId: string) => void
   importFromAnotherBrowser: () => void
+  setDefaultBrowser: () => void
+  isDefaultBrowser: () => boolean
   listProfiles: () => BrowserShellProfileRecord[]
   getFocusedProfileId: () => string | null
   dev?: {
@@ -84,6 +86,7 @@ function installDockMenu(deps: ApplicationMenuDeps): void {
 export function installApplicationMenu(deps: ApplicationMenuDeps): void {
   const isMac = process.platform === 'darwin'
   const focusedProfileId = deps.getFocusedProfileId()
+  const isDefaultBrowser = deps.isDefaultBrowser()
   const showDevMenu = deps.dev?.showDevMenu === true
   const developerMenuItems = shortcutMenuItems('developer')
   const profilesSubmenu: MenuItemConstructorOptions[] = deps.listProfiles().map((profile) => ({
@@ -117,6 +120,11 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
         {
           label: 'Import from Another Browser',
           click: () => deps.importFromAnotherBrowser(),
+        },
+        {
+          label: 'Set as Default Browser',
+          enabled: !isDefaultBrowser,
+          click: () => deps.setDefaultBrowser(),
         },
         { type: 'separator' },
         { role: 'services' },
