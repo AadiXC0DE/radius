@@ -25,6 +25,9 @@ test('keybinding catalog keeps stable command ids and categories', () => {
     'app.open-settings',
     'app.new-incognito-window',
     'page.find',
+    'page.zoom-in',
+    'page.zoom-out',
+    'page.zoom-reset',
     'address-bar.focus',
     'chat.toggle-side-panel',
     'chat.attach-project',
@@ -81,6 +84,10 @@ test('accelerators normalize consistently for comparison and Electron', () => {
     normalizeAcceleratorForElectron('CommandOrControl+\\', 'darwin'),
     'Command+\\',
   )
+  assert.equal(
+    normalizeAcceleratorForElectron('CommandOrControl+-', 'darwin'),
+    'Command+-',
+  )
 })
 
 test('shortcut display uses macOS menu glyphs', () => {
@@ -88,6 +95,7 @@ test('shortcut display uses macOS menu glyphs', () => {
   assert.equal(formatShortcutForDisplay('CommandOrControl+Shift+N'), '⇧⌘N')
   assert.equal(formatShortcutForDisplay('Alt+CommandOrControl+I'), '⌥⌘I')
   assert.equal(formatShortcutForDisplay('CommandOrControl+Plus'), '⌘+')
+  assert.equal(formatShortcutForDisplay('CommandOrControl+-'), '⌘-')
 })
 
 test('platform defaults and remapping flags are exposed from the catalog', () => {
@@ -95,6 +103,9 @@ test('platform defaults and remapping flags are exposed from the catalog', () =>
   assert.equal(getDefaultShortcutAccelerator('chat.toggle-side-panel', 'darwin'), 'CommandOrControl+Shift+E')
   assert.equal(getDefaultShortcutAccelerator('chat.attach-project', 'darwin'), 'CommandOrControl+O')
   assert.equal(getDefaultShortcutAccelerator('app.new-incognito-window', 'darwin'), 'CommandOrControl+Shift+N')
+  assert.equal(getDefaultShortcutAccelerator('page.zoom-in', 'darwin'), 'CommandOrControl+Plus')
+  assert.equal(getDefaultShortcutAccelerator('page.zoom-out', 'darwin'), 'CommandOrControl+-')
+  assert.equal(getDefaultShortcutAccelerator('page.zoom-reset', 'darwin'), 'CommandOrControl+0')
   assert.equal(getDefaultShortcutAccelerator('app.close-window', 'darwin'), null)
   assert.equal(getDefaultShortcutAccelerator('app.close-window', 'win32'), 'CommandOrControl+Shift+W')
   assert.equal(isShortcutRemappable(getShortcut('tabs.new')!), true)

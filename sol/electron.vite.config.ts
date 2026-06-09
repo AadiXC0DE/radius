@@ -14,6 +14,7 @@ import {
 import {
   buildSolViteAliases,
   SOL_VITE_DEDUPE,
+  SOL_VITE_RESOLVE_EXTENSIONS,
   type SolViteAlias,
 } from './build/sol-vite-aliases.ts'
 
@@ -79,7 +80,7 @@ export default defineConfig({
       externalizeDepsPlugin({ exclude: bundledMainDeps }),
       createSentrySourceMapPlugin(packageVersion),
     ].filter(Boolean),
-    resolve: { alias },
+    resolve: { alias, extensions: [...SOL_VITE_RESOLVE_EXTENSIONS] },
     define: buildMainSentryDefines(),
     build: {
       sourcemap: enableSourceMaps,
@@ -93,7 +94,7 @@ export default defineConfig({
   },
   preload: {
     plugins: [externalizeDepsPlugin({ exclude: bundledPreloadDeps })],
-    resolve: { alias },
+    resolve: { alias, extensions: [...SOL_VITE_RESOLVE_EXTENSIONS] },
     build: {
       sourcemap: enableSourceMaps,
       rollupOptions: {
@@ -112,7 +113,7 @@ export default defineConfig({
     root: './src/renderer',
     resolve: {
       alias,
-      extensions: ['.tsx', '.ts', '.jsx', '.js', '.mjs', '.json'],
+      extensions: [...SOL_VITE_RESOLVE_EXTENSIONS],
       // Dedupe React so files resolved from the monorepo's packages/
       // (via aliases above) share the same React instance as
       // browser-shell instead of picking up the monorepo's hoisted copy.

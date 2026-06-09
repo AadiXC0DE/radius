@@ -69,6 +69,15 @@ import {
   clearBenchmarkDiagnostics,
   getBenchmarkDiagnostics,
 } from '@renderer/features/tabs/lib/benchmark-diagnostics'
+import {
+  applyPageZoom,
+  PAGE_ZOOM_INDICATOR_EVENT,
+  type PageZoomCommand,
+  type PageZoomTarget,
+  zoomFactorToPercent,
+  zoomLevelToFactor,
+} from '@renderer/features/tabs/lib/page-zoom'
+import { logShortcutDebug } from '@renderer/lib/shortcuts/shortcut-debug'
 
 export const DEFAULT_TAB_URL = NEWTAB_URL
 const OPEN_ACTIVE_SPLIT_MENU_EVENT = 'browser-shell:open-active-split-menu'
@@ -703,6 +712,19 @@ function useStableTabsBarTabSlots(tabSlots: TabSlotView[]): TabSlotView[] {
   return stableTabSlotsRef.current
 }
 
+function readPageZoomValue(
+  target: PageZoomTarget | null,
+  method: 'getZoomFactor' | 'getZoomLevel',
+): number | string | null {
+  const read = target?.[method]
+  if (typeof read !== 'function') return null
+  try {
+    return read.call(target)
+  } catch (error) {
+    return `<threw: ${error instanceof Error ? error.message : String(error)}>`
+  }
+}
+
 export function TabsContextProvider({
   children,
   initialUrl = DEFAULT_TAB_URL,
@@ -909,6 +931,75 @@ export function TabsContextProvider({
   })
   useBrowserShortcut('tabs.reload-bypass-cache', () => {
     runtime.reload({ bypassCache: true })
+  })
+
+  const pageZoomIndicatorSequenceRef = React.useRef(0)
+  const runPageZoom = React.useCallback((command: PageZoomCommand) => {
+    const activeWebContents = runtime.activeWebContents
+    if (!activeWebContents) {
+      logShortcutDebug('tabs.pageZoom', {
+        command,
+        targetKind: 'none',
+        activeWebContentsId: null,
+        url: null,
+        applied: false,
+        error: 'missing-active-web-contents',
+      })
+      return
+    }
+
+    const target = activeWebContents as PageZoomTarget & {
+      id?: number
+      url?: string
+    }
+    const beforeFactor = readPageZoomValue(target, 'getZoomFactor')
+    const beforeLevel = readPageZoomValue(target, 'getZoomLevel')
+    const applied = applyPageZoom(target, command)
+    const afterFactor = readPageZoomValue(target, 'getZoomFactor')
+    const afterLevel = readPageZoomValue(target, 'getZoomLevel')
+    const afterFactorNumber = typeof afterFactor === 'number' ? afterFactor : null
+    const afterLevelNumber = typeof afterLevel === 'number' ? afterLevel : null
+    const zoomPercent = afterFactorNumber !== null
+      ? zoomFactorToPercent(afterFactorNumber)
+      : afterLevelNumber !== null
+        ? zoomFactorToPercent(zoomLevelToFactor(afterLevelNumber))
+        : null
+    logShortcutDebug('tabs.pageZoom', {
+      command,
+      targetKind: 'webContents-handle',
+      activeWebContentsId: activeWebContents.id,
+      url: activeWebContents.url ?? null,
+      hasGetZoomFactor: typeof target?.getZoomFactor === 'function',
+      hasSetZoomFactor: typeof target?.setZoomFactor === 'function',
+      hasGetZoomLevel: typeof target?.getZoomLevel === 'function',
+      hasSetZoomLevel: typeof target?.setZoomLevel === 'function',
+      beforeFactor,
+      afterFactor,
+      beforeLevel,
+      afterLevel,
+      applied,
+    })
+    if (applied && zoomPercent !== null) {
+      pageZoomIndicatorSequenceRef.current += 1
+      window.dispatchEvent(new CustomEvent(PAGE_ZOOM_INDICATOR_EVENT, {
+        detail: {
+          sequence: pageZoomIndicatorSequenceRef.current,
+          tabId: activeWebContents.id,
+          command,
+          zoomPercent,
+        },
+      }))
+    }
+  }, [runtime])
+
+  useBrowserShortcut('page.zoom-reset', () => {
+    runPageZoom('reset')
+  })
+  useBrowserShortcut('page.zoom-in', () => {
+    runPageZoom('in')
+  })
+  useBrowserShortcut('page.zoom-out', () => {
+    runPageZoom('out')
   })
   useBrowserShortcut('tabs.split', () => {
     window.dispatchEvent(new CustomEvent(OPEN_ACTIVE_SPLIT_MENU_EVENT))

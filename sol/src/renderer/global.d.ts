@@ -422,6 +422,8 @@ declare global {
   interface ImportMetaEnv {
     readonly VITE_INSPECTOR_PROJECT_GIT_TRACE?: string
     readonly VITE_INSPECTOR_PROJECT_GIT_AUTO_RELOAD?: string
+    readonly VITE_SOL_SHORTCUT_DEBUG?: string
+    readonly VITE_SOL_SHORTCUT_DEBUG_URL?: string
   }
 
   interface ImportMeta {
@@ -873,6 +875,10 @@ declare global {
     getURL(): string
     getTitle(): string
     getWebContentsId(): number
+    getZoomFactor?(): number
+    setZoomFactor?(factor: number): void
+    getZoomLevel?(): number
+    setZoomLevel?(level: number): void
     openDevTools(options?: { mode?: 'right' | 'bottom' | 'detach' | 'undocked'; activate?: boolean; title?: string }): void
     closeDevTools(): void
     send(channel: string, ...args: unknown[]): void

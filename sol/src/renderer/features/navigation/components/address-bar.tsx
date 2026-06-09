@@ -1,6 +1,6 @@
 import React, { useState, useRef, useCallback, useMemo, useEffect, useLayoutEffect } from 'react'
 import { AnimatePresence, LazyMotion, domAnimation, m } from 'framer-motion'
-import { Columns2, Download } from 'lucide-react'
+import { Columns2, Download, Search } from 'lucide-react'
 import {
   isBlankUrl,
   isValidAddressBarUrl,
@@ -41,6 +41,7 @@ import {
   type SearchProvider,
 } from '@shared/navigation/intent'
 import { isNewtabUrl, NEWTAB_URL } from '@shared/internal-pages/urls'
+import type { PageZoomIndicatorState } from '@shared/page-zoom'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
@@ -67,6 +68,8 @@ const EMPTY_BROWSER_TABS: BrowserTab[] = []
 const LOADING_BAR_START_PROGRESS = 0.06
 const LOADING_BAR_MAX_LOADING_PROGRESS = 0.94
 const LOADING_BAR_COMPLETE_HIDE_DELAY_MS = 180
+const PAGE_ZOOM_INDICATOR_VISIBLE_MS = 650
+const ADDRESS_BAR_ROLL_OFFSET_Y_PX = 24
 
 function clampLoadingBarProgress(progress: number): number {
   if (!Number.isFinite(progress)) return LOADING_BAR_START_PROGRESS
@@ -801,6 +804,7 @@ interface AddressBarProps {
   displayPathLabelTrailingSlash?: boolean
   isLoading: boolean
   loadProgress?: number
+  pageZoomIndicator?: PageZoomIndicatorState | null
   onSubmit: (value: string) => void
   webContents?: WebContentsHandle | null
   onReload?: () => void
@@ -869,6 +873,7 @@ function AddressBar({
   displayPathLabelTrailingSlash = false,
   isLoading,
   loadProgress = isLoading ? LOADING_BAR_START_PROGRESS : 1,
+  pageZoomIndicator = null,
   onSubmit,
   webContents,
   onReload,
@@ -896,6 +901,7 @@ function AddressBar({
 }: AddressBarProps) {
   const [isHovered, setIsHovered] = useState(false)
   const [loadingBarState, setLoadingBarState] = useState<LoadingBarState>(initialLoadingBarState)
+  const [visibleZoomIndicator, setVisibleZoomIndicator] = useState<PageZoomIndicatorState | null>(null)
   const [siteMenuOpen, setSiteMenuOpen] = useState(false)
   const [splitMenuOpen, setSplitMenuOpen] = useState(false)
   const siteMenuButtonRef = useRef<HTMLButtonElement>(null)
@@ -984,6 +990,19 @@ function AddressBar({
 
     return () => window.clearTimeout(hideTimer)
   }, [isLoading, loadingBarState.completing, loadingBarState.visible])
+
+  useEffect(() => {
+    if (!pageZoomIndicator) return undefined
+    setVisibleZoomIndicator(pageZoomIndicator)
+    const hideTimer = window.setTimeout(() => {
+      setVisibleZoomIndicator((current) => {
+        if (current?.sequence !== pageZoomIndicator.sequence) return current
+        return null
+      })
+    }, PAGE_ZOOM_INDICATOR_VISIBLE_MS)
+
+    return () => window.clearTimeout(hideTimer)
+  }, [pageZoomIndicator])
 
   const activeSuggestRequestRef = useRef<string | null>(null)
   const latestOmnibarInputRef = useRef('')
@@ -2396,6 +2415,7 @@ function AddressBar({
     displayPathLabel,
     displayPathLabelTrailingSlash,
     isLoading,
+    pageZoomIndicator,
     onSubmit,
     webContents,
     onReload,
@@ -2473,15 +2493,58 @@ function AddressBar({
           </AnimatePresence>
         </LazyMotion>
 
-        <StaticUrlDisplay
-          displayTitle={displayTitle}
-          displaySubtitle={displaySubtitle}
-          displayPathLabel={displayPathLabel}
-          displayPathLabelTrailingSlash={displayPathLabelTrailingSlash}
-          url={url}
-          segments={segments}
-          isHovered={isHovered}
-        />
+        <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+          <LazyMotion features={domAnimation}>
+            <AnimatePresence initial={false}>
+              {visibleZoomIndicator ? (
+                <m.div
+                  key={`zoom-${visibleZoomIndicator.sequence}`}
+                  className="absolute inset-0 flex items-center gap-1.5 pl-3.5 pr-28 text-[13px] font-medium leading-none text-(--theme-fg-primary)"
+                  initial={{ y: ADDRESS_BAR_ROLL_OFFSET_Y_PX }}
+                  animate={{ y: 0 }}
+                  exit={{
+                    y: -ADDRESS_BAR_ROLL_OFFSET_Y_PX,
+                    transition: { duration: 0.16, ease: [0.2, 0, 0, 1] },
+                  }}
+                  transition={{
+                    y: { duration: 0.16, ease: [0.2, 0, 0, 1] },
+                  }}
+                >
+                  <span
+                    className="flex size-[15px] items-center justify-center text-(--theme-fg-muted)"
+                  >
+                    <Search className="size-[15px]" strokeWidth={2.2} aria-hidden="true" />
+                  </span>
+                  <span>{visibleZoomIndicator.zoomPercent}%</span>
+                </m.div>
+              ) : (
+                <m.div
+                  key="address"
+                  className="absolute inset-0"
+                  initial={{ y: ADDRESS_BAR_ROLL_OFFSET_Y_PX }}
+                  animate={{ y: 0 }}
+                  exit={{
+                    y: -ADDRESS_BAR_ROLL_OFFSET_Y_PX,
+                    transition: { duration: 0.16, ease: [0.2, 0, 0, 1] },
+                  }}
+                  transition={{
+                    y: { duration: 0.16, ease: [0.2, 0, 0, 1] },
+                  }}
+                >
+                  <StaticUrlDisplay
+                    displayTitle={displayTitle}
+                    displaySubtitle={displaySubtitle}
+                    displayPathLabel={displayPathLabel}
+                    displayPathLabelTrailingSlash={displayPathLabelTrailingSlash}
+                    url={url}
+                    segments={segments}
+                    isHovered={isHovered}
+                  />
+                </m.div>
+              )}
+            </AnimatePresence>
+          </LazyMotion>
+        </div>
 
         <input
           ref={inputRef}

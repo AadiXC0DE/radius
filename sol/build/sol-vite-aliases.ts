@@ -21,6 +21,8 @@ export const SOL_VITE_DEDUPE = [
   'prosemirror-transform',
 ] as const
 
+export const SOL_VITE_RESOLVE_EXTENSIONS = ['.tsx', '.ts', '.jsx', '.js', '.mjs', '.json'] as const
+
 export function buildSolViteAliases(input: {
   rootDir: string
   packagesDir: string
