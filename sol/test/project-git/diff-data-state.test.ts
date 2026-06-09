@@ -16,11 +16,15 @@ import {
   createHardFileLimitLoadState,
   determineInitialLoadState,
   diffTargetsEqual,
+  findGuaranteedHardLimitMetrics,
+  getUtf8ByteLength,
+  loadFileEntry,
   makeTargetKey,
   patchSummarySuccess,
   selectAutoLoadFileIndexes,
   updateFileLoad,
 } from '../../src/renderer/features/project-git/components/project-git-diff-data-state.ts'
+import type { FileEntry } from '../../src/renderer/features/project-git/components/project-git-diff-panel-types.ts'
 
 function makeFile(overrides: Partial<ProjectGitBranchDiffEnumerateFile> = {}): ProjectGitBranchDiffEnumerateFile {
   const path = overrides.path ?? 'src/example.ts'
@@ -226,4 +230,114 @@ test('auto-load and initial body policies keep large files deferred or blocked',
     }).kind,
     'too-large',
   )
+})
+
+function makeFileEntry(overrides: Partial<ProjectGitBranchDiffEnumerateFile> = {}): FileEntry {
+  const file = makeFile(overrides)
+  return {
+    ...file,
+    key: `branch|${file.revision}`,
+    mode: 'branch',
+    exactBodyKey: `exact|${file.revision}`,
+    revisionBodyKey: `revision|${file.revision}`,
+    bodyFamilyKey: `family|${file.path}`,
+    bodyMetadata: null,
+    load: { kind: 'deferred', reason: 'manual-load', canLoad: true },
+  }
+}
+
+test('loadFileEntry rejects guaranteed-oversized content before parsing', async () => {
+  const entry = makeFileEntry({ status: 'added', baseBlobOid: null, hasLineStats: false })
+  const parseCalls: string[] = []
+
+  const load = await loadFileEntry(
+    '/repo',
+    entry,
+    {
+      automatic: false,
+      parseDiff: (oldFile, newFile) => {
+        parseCalls.push(`${oldFile.name}:${newFile.name}`)
+        return makeMetadata(entry.path)
+      },
+    },
+    async () => ({
+      success: true,
+      projectPath: '/repo',
+      path: entry.path,
+      mode: 'branch',
+      baseBlobOid: null,
+      baseContent: null,
+      currentContent: 'x\n'.repeat(16_000),
+      isBinary: false,
+    }),
+  )
+
+  assert.equal(load.kind, 'too-large')
+  if (load.kind === 'too-large') {
+    assert.equal(load.reason, 'hard-file-limit')
+  }
+  assert.deepEqual(parseCalls, [])
+})
+
+test('loadFileEntry parses through the injected async parser', async () => {
+  const entry = makeFileEntry()
+  const metadata = makeMetadata(entry.path)
+
+  const load = await loadFileEntry(
+    '/repo',
+    entry,
+    {
+      automatic: false,
+      parseDiff: async () => metadata,
+    },
+    async () => ({
+      success: true,
+      projectPath: '/repo',
+      path: entry.path,
+      mode: 'branch',
+      baseBlobOid: entry.baseBlobOid,
+      baseContent: 'base\n',
+      currentContent: 'current\n',
+      isBinary: false,
+    }),
+  )
+
+  assert.equal(load.kind, 'ready')
+  if (load.kind === 'ready') {
+    assert.equal(load.metadata, metadata)
+  }
+})
+
+test('pre-parse hard-limit screen only fires when rejection is guaranteed', () => {
+  const balancedBase = 'shared line\n'.repeat(5_000)
+  const balancedCurrent = `${'shared line\n'.repeat(5_000)}one new line\n`
+  assert.equal(
+    findGuaranteedHardLimitMetrics(
+      balancedBase,
+      balancedCurrent,
+      getUtf8ByteLength(balancedBase),
+      getUtf8ByteLength(balancedCurrent),
+    ),
+    null,
+  )
+
+  const giantAddition = 'x\n'.repeat(16_000)
+  const oneSided = findGuaranteedHardLimitMetrics(
+    '',
+    giantAddition,
+    0,
+    getUtf8ByteLength(giantAddition),
+  )
+  assert.ok(oneSided)
+  assert.ok((oneSided.changedLines ?? 0) > 15_000)
+
+  const grownByMegabytes = `${balancedBase}${'y'.repeat(4 * 1024 * 1024)}\n`
+  const growth = findGuaranteedHardLimitMetrics(
+    balancedBase,
+    grownByMegabytes,
+    getUtf8ByteLength(balancedBase),
+    getUtf8ByteLength(grownByMegabytes),
+  )
+  assert.ok(growth)
+  assert.ok((growth.changedBytes ?? 0) > 3 * 1024 * 1024)
 })

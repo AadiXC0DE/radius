@@ -12,6 +12,7 @@ import type {
   FileEntry,
   FileLoadState,
 } from './project-git-diff-panel-types'
+import { parseFileDiffOffThread } from './project-git-diff-parse-client'
 import {
   AUTO_LOAD_MAX_CONCURRENT_FILE_BODIES,
   EMPTY_BRANCH_OPTIONS_STATE,
@@ -580,7 +581,7 @@ export function useProjectGitDiffData({
     const promise = loadFileEntry(
       projectPath,
       target,
-      { automatic },
+      { automatic, parseDiff: parseFileDiffOffThread },
       () => requestBatchedFileBody(loadTarget, target),
       traceProjectGit,
     )
