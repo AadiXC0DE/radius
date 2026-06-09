@@ -51,10 +51,7 @@ export function getCachedTabPreviewSource(tabId: number): TabPreviewSource | und
 }
 
 export function getCachedTabPreviewPaneSource(tabId: number): string | undefined {
-  const source = cache.get(tabId)
-  if (!source) return undefined
-  if (source.previewDataUri) return source.previewDataUri
-  return source.thumbnailSource === 'native' ? source.thumbnailDataUri : undefined
+  return cache.get(tabId)?.previewDataUri
 }
 
 export function pruneTabPreviewSources(activeTabIds: ReadonlySet<number>): void {
