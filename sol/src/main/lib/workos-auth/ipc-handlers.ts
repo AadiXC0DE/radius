@@ -2,17 +2,25 @@ import { ipcMain } from 'electron'
 
 import {
   WORKOS_AUTH_GET_SESSION_CHANNEL,
+  WORKOS_AUTH_PASSWORD_SIGN_IN_CHANNEL,
+  WORKOS_AUTH_PASSWORD_SIGN_UP_CHANNEL,
   WORKOS_AUTH_SIGN_IN_CHANNEL,
   WORKOS_AUTH_SIGN_OUT_CHANNEL,
+  WORKOS_AUTH_VERIFY_EMAIL_CHANNEL,
   type BrowserShellWorkOSAuthActionResult,
-  type BrowserShellWorkOSAuthScreenHint,
+  type BrowserShellWorkOSAuthPasswordRequest,
+  type BrowserShellWorkOSAuthPasswordResult,
   type BrowserShellWorkOSAuthSession,
   type BrowserShellWorkOSAuthSignInRequest,
+  type BrowserShellWorkOSAuthVerifyEmailRequest,
 } from '@shared/workos-auth/contracts'
 
 export type WorkOSAuthIpcHandlers = {
   getSession: () => Promise<BrowserShellWorkOSAuthSession>
-  signIn: (screenHint?: BrowserShellWorkOSAuthScreenHint) => Promise<BrowserShellWorkOSAuthActionResult>
+  signIn: (request?: BrowserShellWorkOSAuthSignInRequest) => Promise<BrowserShellWorkOSAuthActionResult>
+  passwordSignIn: (request: BrowserShellWorkOSAuthPasswordRequest) => Promise<BrowserShellWorkOSAuthPasswordResult>
+  passwordSignUp: (request: BrowserShellWorkOSAuthPasswordRequest) => Promise<BrowserShellWorkOSAuthPasswordResult>
+  verifyEmail: (request: BrowserShellWorkOSAuthVerifyEmailRequest) => Promise<BrowserShellWorkOSAuthPasswordResult>
   signOut: () => Promise<BrowserShellWorkOSAuthActionResult>
 }
 
@@ -25,7 +33,19 @@ export function registerWorkOSAuthIpcHandlers(handlers: WorkOSAuthIpcHandlers): 
   ipcMain.handle(WORKOS_AUTH_GET_SESSION_CHANNEL, () => handlers.getSession())
   ipcMain.handle(
     WORKOS_AUTH_SIGN_IN_CHANNEL,
-    (_event, request?: BrowserShellWorkOSAuthSignInRequest) => handlers.signIn(request?.screenHint),
+    (_event, request?: BrowserShellWorkOSAuthSignInRequest) => handlers.signIn(request),
+  )
+  ipcMain.handle(
+    WORKOS_AUTH_PASSWORD_SIGN_IN_CHANNEL,
+    (_event, request: BrowserShellWorkOSAuthPasswordRequest) => handlers.passwordSignIn(request),
+  )
+  ipcMain.handle(
+    WORKOS_AUTH_PASSWORD_SIGN_UP_CHANNEL,
+    (_event, request: BrowserShellWorkOSAuthPasswordRequest) => handlers.passwordSignUp(request),
+  )
+  ipcMain.handle(
+    WORKOS_AUTH_VERIFY_EMAIL_CHANNEL,
+    (_event, request: BrowserShellWorkOSAuthVerifyEmailRequest) => handlers.verifyEmail(request),
   )
   ipcMain.handle(WORKOS_AUTH_SIGN_OUT_CHANNEL, () => handlers.signOut())
 }

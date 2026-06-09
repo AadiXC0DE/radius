@@ -1,42 +1,51 @@
+import { randomBytes } from 'node:crypto'
+
 import { safeStorage } from 'electron'
 import { createWorkOS } from '@workos-inc/node'
 import Store from 'electron-store'
-import type { User } from '@workos-inc/node'
 
 import type {
-  BrowserShellWorkOSAuthScreenHint,
+  BrowserShellWorkOSAuthOAuthProvider,
+  BrowserShellWorkOSAuthPasswordRequest,
+  BrowserShellWorkOSAuthPasswordResult,
   BrowserShellWorkOSAuthSession,
-  BrowserShellWorkOSAuthUser,
+  BrowserShellWorkOSAuthSignInRequest,
+  BrowserShellWorkOSAuthVerifyEmailRequest,
 } from '@shared/workos-auth/contracts'
+import {
+  isWorkOSAuthCallbackUrl,
+  parseWorkOSAuthCallbackUrl,
+  validateWorkOSAuthCallbackState,
+} from './callback-url'
+import { WORKOS_AUTH_REDIRECT_URI } from './protocol'
+import type {
+  AccessTokenPayload,
+  StoredWorkOSAuthSession,
+  StoredWorkOSAuthUser,
+  WorkOSAuthCallbackResult,
+  WorkOSAuthEndpoint,
+  WorkOSAuthStoreSchema,
+  WorkOSAuthTokenResponse,
+} from './types'
 
-export const WORKOS_AUTH_PROTOCOL = 'sol-workos-auth'
-export const WORKOS_AUTH_CALLBACK_HOST = 'callback'
-export const WORKOS_AUTH_REDIRECT_URI = `${WORKOS_AUTH_PROTOCOL}://${WORKOS_AUTH_CALLBACK_HOST}`
+export { isWorkOSAuthCallbackUrl, WORKOS_AUTH_REDIRECT_URI }
+export { WORKOS_AUTH_PROTOCOL } from './protocol'
+export type { WorkOSAuthCallbackResult } from './types'
 
-const CLIENT_ID = import.meta.env.MAIN_VITE_WORKOS_CLIENT_ID
-const PKCE_TTL_MS = 10 * 60 * 1000
-const TOKEN_REFRESH_BUFFER_MS = 10 * 1000
-
-type StoreSchema = {
-  session: {
-    accessToken: string
-    refreshToken: string
-    user: User
-  } | null
-  pkce: {
-    codeVerifier: string
-    expiresAt: number
-  } | null
+function requireConfig(name: string, value: string | undefined): string {
+  const trimmed = value?.trim()
+  if (!trimmed) throw new Error(`Missing required Sol auth config: ${name}`)
+  return trimmed
 }
 
-export type WorkOSAuthCallbackResult =
-  | { success: true; session: BrowserShellWorkOSAuthSession }
-  | { success: false; error: string }
-
-type AccessTokenPayload = { exp: number; sid?: string }
+const CLIENT_ID = requireConfig('MAIN_VITE_WORKOS_CLIENT_ID', import.meta.env.MAIN_VITE_WORKOS_CLIENT_ID)
+const BACKEND_BASE_URL = requireConfig('INSPECTOR_API_BASE_URL', process.env.INSPECTOR_API_BASE_URL).replace(/\/$/, '')
+const PKCE_TTL_MS = 10 * 60 * 1000
+const TOKEN_REFRESH_BUFFER_MS = 10 * 1000
+const AUTH_HTTP_TIMEOUT_MS = 30_000
 
 const workos = createWorkOS({ clientId: CLIENT_ID })
-const store = new Store<StoreSchema>({
+const store = new Store<WorkOSAuthStoreSchema>({
   name: 'workos-auth-session',
   encryptionKey: safeStorage.isEncryptionAvailable()
     ? safeStorage.encryptString('workos-auth-session-key').toString('base64')
@@ -44,33 +53,43 @@ const store = new Store<StoreSchema>({
   defaults: { session: null, pkce: null },
 })
 
+let inflightRefresh: Promise<BrowserShellWorkOSAuthSession> | null = null
+
 function parseJwtPayload(token: string): AccessTokenPayload {
-  return JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString()) as AccessTokenPayload
+  const parts = token.split('.')
+  if (parts.length !== 3 || !parts[1]) throw new Error('WorkOS access token is not a JWT')
+  const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as Record<string, unknown>
+  if (typeof payload.exp !== 'number') throw new Error('WorkOS access token is missing exp')
+  if (typeof payload.sid !== 'string' || !payload.sid) throw new Error('WorkOS access token is missing sid')
+  return { exp: payload.exp, sid: payload.sid }
 }
 
 function getTokenExpiresAt(accessToken: string): number {
   return parseJwtPayload(accessToken).exp * 1000
 }
 
-export function getSessionId(): string | null {
-  const session = store.get('session')
-  if (!session?.accessToken) return null
-  const { sid } = parseJwtPayload(session.accessToken)
-  return sid ?? null
+function getSessionIdFromToken(accessToken: string): string {
+  const { sid } = parseJwtPayload(accessToken)
+  return sid
 }
 
-function toPublicUser(user: User): BrowserShellWorkOSAuthUser {
-  return {
-    id: user.id,
-    email: user.email,
-    firstName: user.firstName,
-    lastName: user.lastName,
-    profilePictureUrl: user.profilePictureUrl,
-    emailVerified: user.emailVerified,
+function assertStoredSession(session: StoredWorkOSAuthSession): void {
+  if (typeof session.sessionId !== 'string' || !session.sessionId) {
+    throw new Error('Stored WorkOS session is missing sessionId')
+  }
+  if (typeof session.expiresAt !== 'number') {
+    throw new Error('Stored WorkOS session is missing expiresAt')
   }
 }
 
-function toPublicSession(session: StoreSchema['session']): BrowserShellWorkOSAuthSession {
+export function getSessionId(): string | null {
+  const session = store.get('session')
+  if (!session?.accessToken) return null
+  assertStoredSession(session)
+  return session.sessionId
+}
+
+function toPublicSession(session: StoredWorkOSAuthSession | null): BrowserShellWorkOSAuthSession {
   if (!session) {
     return {
       authenticated: false,
@@ -80,91 +99,124 @@ function toPublicSession(session: StoreSchema['session']): BrowserShellWorkOSAut
     }
   }
 
+  assertStoredSession(session)
   return {
     authenticated: true,
-    user: toPublicUser(session.user),
-    expiresAt: getTokenExpiresAt(session.accessToken),
-    sessionId: getSessionId(),
+    user: session.user,
+    expiresAt: session.expiresAt,
+    sessionId: session.sessionId,
   }
 }
 
-export function parseWorkOSAuthCallbackUrl(rawUrl: string):
-  | { ok: true; code: string }
-  | { ok: false; error: string; isAuthCallback: boolean } {
-  let parsed: URL
+function normalizeUser(user: NonNullable<WorkOSAuthTokenResponse['user']>): StoredWorkOSAuthUser {
+  return {
+    id: user.id,
+    email: user.email,
+    ...(user.firstName !== undefined ? { firstName: user.firstName } : {}),
+    ...(user.lastName !== undefined ? { lastName: user.lastName } : {}),
+    ...(user.profilePictureUrl !== undefined ? { profilePictureUrl: user.profilePictureUrl } : {}),
+    emailVerified: user.emailVerified,
+  }
+}
+
+function createStoredSession(
+  response: WorkOSAuthTokenResponse,
+  user: StoredWorkOSAuthUser,
+): StoredWorkOSAuthSession {
+  return {
+    accessToken: response.accessToken,
+    refreshToken: response.refreshToken,
+    user,
+    sessionId: getSessionIdFromToken(response.accessToken),
+    expiresAt: getTokenExpiresAt(response.accessToken),
+  }
+}
+
+function persistTokenResponse(
+  response: WorkOSAuthTokenResponse,
+  previousUser?: StoredWorkOSAuthUser,
+): BrowserShellWorkOSAuthSession {
+  if (!response.accessToken || !response.refreshToken) {
+    throw new Error('Auth response did not include tokens')
+  }
+
+  const user = response.user ? normalizeUser(response.user) : previousUser
+  if (!user) throw new Error('Auth response did not include a user')
+
+  const session = createStoredSession(response, user)
+  store.delete('pkce')
+  store.set('session', session)
+  return toPublicSession(session)
+}
+
+function randomState(): string {
+  return randomBytes(32).toString('base64url')
+}
+
+async function postAuthJson(
+  path: WorkOSAuthEndpoint,
+  body: Record<string, unknown>,
+): Promise<WorkOSAuthTokenResponse> {
+  let response: Response
   try {
-    parsed = new URL(rawUrl)
-  } catch {
-    return { ok: false, error: 'Invalid callback URL', isAuthCallback: false }
-  }
-
-  if (parsed.protocol !== `${WORKOS_AUTH_PROTOCOL}:`) {
-    return { ok: false, error: 'Unsupported callback scheme', isAuthCallback: false }
-  }
-
-  if (parsed.hostname !== WORKOS_AUTH_CALLBACK_HOST || (parsed.pathname && parsed.pathname !== '/')) {
-    return { ok: false, error: 'Unsupported WorkOS auth callback URL', isAuthCallback: true }
-  }
-
-  const providerError = parsed.searchParams.get('error')
-  if (providerError) {
-    return {
-      ok: false,
-      error: parsed.searchParams.get('error_description') || providerError,
-      isAuthCallback: true,
+    response = await fetch(`${BACKEND_BASE_URL}/api/auth/workos/${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clientId: CLIENT_ID, ...body }),
+      signal: AbortSignal.timeout(AUTH_HTTP_TIMEOUT_MS),
+    })
+  } catch (error) {
+    if ((error as { name?: string })?.name === 'TimeoutError') {
+      throw new Error(`Sol auth timed out after ${AUTH_HTTP_TIMEOUT_MS / 1000}s. Check your connection and try again.`)
     }
+    throw error
   }
 
-  const code = parsed.searchParams.get('code')
-  if (!code) {
-    return { ok: false, error: 'No authorization code in callback', isAuthCallback: true }
+  const text = await response.text()
+  const parsed: Partial<WorkOSAuthTokenResponse> = text
+    ? JSON.parse(text) as Partial<WorkOSAuthTokenResponse>
+    : {}
+  if (!response.ok) {
+    throw new Error(parsed.error || text || `Sol auth failed with HTTP ${response.status}`)
   }
-
-  return { ok: true, code }
+  return parsed as WorkOSAuthTokenResponse
 }
 
-export function isWorkOSAuthCallbackUrl(rawUrl: string): boolean {
-  const result = parseWorkOSAuthCallbackUrl(rawUrl)
-  if (result.ok) return true
-  return result.isAuthCallback
-}
-
-export async function getSignInUrl(screenHint: BrowserShellWorkOSAuthScreenHint = 'sign-in'): Promise<string> {
+export async function getSignInUrl(request: BrowserShellWorkOSAuthSignInRequest = {}): Promise<string> {
   const { codeVerifier, codeChallenge } = await workos.pkce.generate()
-  store.set('pkce', { codeVerifier, expiresAt: Date.now() + PKCE_TTL_MS })
+  const state = randomState()
+  const provider: BrowserShellWorkOSAuthOAuthProvider = request.provider ?? 'authkit'
+  const loginHint = request.loginHint?.trim()
+  const screenHint = provider === 'authkit' ? request.screenHint : undefined
+
+  store.set('pkce', { codeVerifier, state, expiresAt: Date.now() + PKCE_TTL_MS })
 
   return workos.userManagement.getAuthorizationUrl({
     redirectUri: WORKOS_AUTH_REDIRECT_URI,
     codeChallenge,
     codeChallengeMethod: 'S256',
-    provider: 'authkit',
+    provider,
+    state,
+    loginHint: loginHint || undefined,
     screenHint,
   })
 }
 
-export async function handleCallback(code: string): Promise<BrowserShellWorkOSAuthSession> {
+export async function handleCallback(code: string, state: string | null): Promise<BrowserShellWorkOSAuthSession> {
   const pkce = store.get('pkce')
   if (!pkce) throw new Error('No PKCE state found')
   if (pkce.expiresAt < Date.now()) {
     store.delete('pkce')
     throw new Error('PKCE expired')
   }
+  const stateValidation = validateWorkOSAuthCallbackState(state, pkce.state)
+  if (!stateValidation.ok) throw new Error(stateValidation.error)
 
-  const auth = await workos.userManagement.authenticateWithCode({
+  const auth = await postAuthJson('exchange', {
     code,
     codeVerifier: pkce.codeVerifier,
   })
-
-  const session = {
-    accessToken: auth.accessToken,
-    refreshToken: auth.refreshToken,
-    user: auth.user,
-  }
-
-  store.delete('pkce')
-  store.set('session', session)
-
-  return toPublicSession(session)
+  return persistTokenResponse(auth)
 }
 
 export async function handleCallbackUrl(rawUrl: string): Promise<WorkOSAuthCallbackResult> {
@@ -172,35 +224,126 @@ export async function handleCallbackUrl(rawUrl: string): Promise<WorkOSAuthCallb
   if (!parsed.ok) return { success: false, error: parsed.error }
 
   try {
-    return { success: true, session: await handleCallback(parsed.code) }
+    return { success: true, session: await handleCallback(parsed.code, parsed.state) }
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : String(error) }
   }
 }
 
+async function refreshSession(session: StoredWorkOSAuthSession): Promise<BrowserShellWorkOSAuthSession> {
+  const refreshed = await postAuthJson('refresh', {
+    refreshToken: session.refreshToken,
+  })
+  return persistTokenResponse(refreshed, session.user)
+}
+
 export async function getSession(): Promise<BrowserShellWorkOSAuthSession> {
   const session = store.get('session')
   if (!session?.accessToken) return toPublicSession(null)
+  assertStoredSession(session)
 
-  const expiresAt = getTokenExpiresAt(session.accessToken)
+  const expiresAt = session.expiresAt
   const tokenExpired = Date.now() > expiresAt - TOKEN_REFRESH_BUFFER_MS
   if (!tokenExpired) return toPublicSession(session)
 
   try {
-    const refreshed = await workos.userManagement.authenticateWithRefreshToken({
-      clientId: CLIENT_ID,
-      refreshToken: session.refreshToken,
-    })
-    const nextSession = {
-      accessToken: refreshed.accessToken,
-      refreshToken: refreshed.refreshToken,
-      user: refreshed.user,
+    if (!inflightRefresh) {
+      inflightRefresh = refreshSession(session).finally(() => {
+        inflightRefresh = null
+      })
     }
-    store.set('session', nextSession)
-    return toPublicSession(nextSession)
+    return await inflightRefresh
   } catch {
     clearSession()
     return toPublicSession(null)
+  }
+}
+
+function classifyPasswordError(error: unknown): BrowserShellWorkOSAuthPasswordResult {
+  const message = error instanceof Error ? error.message : String(error)
+  const lower = message.toLowerCase()
+  if (lower.includes('organization') || lower.includes('mfa') || lower.includes('sso')) {
+    return {
+      success: false,
+      reason: 'unsupported-auth-branch',
+      error: 'This account needs an additional AuthKit step. Continue in the browser to finish signing in.',
+    }
+  }
+  if (
+    lower.includes('invalid') ||
+    lower.includes('password') ||
+    lower.includes('credential') ||
+    lower.includes('authentication') ||
+    lower.includes('verification')
+  ) {
+    return { success: false, reason: 'invalid-credentials', error: message }
+  }
+  if (lower.includes('fetch') || lower.includes('network') || lower.includes('timed out')) {
+    return { success: false, reason: 'network-error', error: message }
+  }
+  return { success: false, reason: 'unknown-error', error: message }
+}
+
+async function passwordAuth(
+  endpoint: 'password' | 'signup',
+  request: BrowserShellWorkOSAuthPasswordRequest,
+): Promise<BrowserShellWorkOSAuthPasswordResult> {
+  const email = request.email.trim().toLowerCase()
+  const password = request.password
+  if (!email || !password) {
+    return {
+      success: false,
+      reason: 'invalid-credentials',
+      error: 'Enter your email and password.',
+    }
+  }
+
+  try {
+    const response = await postAuthJson(endpoint, { email, password })
+    if (response.needsEmailVerification) {
+      if (!response.pendingAuthenticationToken || !response.email) {
+        throw new Error('Auth response did not include email verification metadata')
+      }
+      return {
+        success: false,
+        reason: 'email-verification-required',
+        pendingAuthenticationToken: response.pendingAuthenticationToken,
+        email: response.email,
+        error: 'Enter the verification code WorkOS sent to your email.',
+      }
+    }
+    return { success: true, session: persistTokenResponse(response) }
+  } catch (error) {
+    return classifyPasswordError(error)
+  }
+}
+
+export function passwordSignIn(request: BrowserShellWorkOSAuthPasswordRequest): Promise<BrowserShellWorkOSAuthPasswordResult> {
+  return passwordAuth('password', request)
+}
+
+export function passwordSignUp(request: BrowserShellWorkOSAuthPasswordRequest): Promise<BrowserShellWorkOSAuthPasswordResult> {
+  return passwordAuth('signup', request)
+}
+
+export async function verifyEmail(
+  request: BrowserShellWorkOSAuthVerifyEmailRequest,
+): Promise<BrowserShellWorkOSAuthPasswordResult> {
+  const pendingAuthenticationToken = request.pendingAuthenticationToken.trim()
+  const code = request.code.trim()
+  if (!pendingAuthenticationToken || !code) {
+    return {
+      success: false,
+      reason: 'invalid-credentials',
+      error: 'Enter the verification code from your email.',
+    }
+  }
+
+  try {
+    const response = await postAuthJson('verify-email', { pendingAuthenticationToken, code })
+    return { success: true, session: persistTokenResponse(response) }
+  } catch (error) {
+    return classifyPasswordError(error)
   }
 }
 

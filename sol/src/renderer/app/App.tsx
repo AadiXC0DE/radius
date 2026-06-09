@@ -34,6 +34,7 @@ import {
 } from '@shared/profiles/palette'
 import type { PwaWindowContext } from '@shared/pwa/contracts'
 import type { BrowserShortcutId } from '@shared/shortcuts/contracts'
+import { AuthGate } from './AuthGate'
 
 function useDarkMode() {
   const [isDark, setIsDark] = useState(() => {
@@ -1060,7 +1061,9 @@ export default function App() {
         <ChatConversationsProvider>
           <ChatPanelProvider>
             <AppShortcuts>
-              <AppShell />
+              <AuthGate>
+                <AppShell />
+              </AuthGate>
             </AppShortcuts>
           </ChatPanelProvider>
         </ChatConversationsProvider>

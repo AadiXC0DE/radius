@@ -316,11 +316,17 @@ import {
 import {
   WORKOS_AUTH_CHANGED_EVENT,
   WORKOS_AUTH_GET_SESSION_CHANNEL,
+  WORKOS_AUTH_PASSWORD_SIGN_IN_CHANNEL,
+  WORKOS_AUTH_PASSWORD_SIGN_UP_CHANNEL,
   WORKOS_AUTH_SIGN_IN_CHANNEL,
   WORKOS_AUTH_SIGN_OUT_CHANNEL,
+  WORKOS_AUTH_VERIFY_EMAIL_CHANNEL,
   type BrowserShellWorkOSAuthActionResult,
+  type BrowserShellWorkOSAuthPasswordRequest,
+  type BrowserShellWorkOSAuthPasswordResult,
   type BrowserShellWorkOSAuthSession,
   type BrowserShellWorkOSAuthSignInRequest,
+  type BrowserShellWorkOSAuthVerifyEmailRequest,
 } from '@shared/workos-auth/contracts'
 import {
   PROJECT_GIT_CHECKOUT_BRANCH_CHANNEL,
@@ -1629,6 +1635,15 @@ export const browserShell = {
     },
     signIn: (request?: BrowserShellWorkOSAuthSignInRequest) => {
       return ipcRenderer.invoke(WORKOS_AUTH_SIGN_IN_CHANNEL, request) as Promise<BrowserShellWorkOSAuthActionResult>
+    },
+    passwordSignIn: (request: BrowserShellWorkOSAuthPasswordRequest) => {
+      return ipcRenderer.invoke(WORKOS_AUTH_PASSWORD_SIGN_IN_CHANNEL, request) as Promise<BrowserShellWorkOSAuthPasswordResult>
+    },
+    passwordSignUp: (request: BrowserShellWorkOSAuthPasswordRequest) => {
+      return ipcRenderer.invoke(WORKOS_AUTH_PASSWORD_SIGN_UP_CHANNEL, request) as Promise<BrowserShellWorkOSAuthPasswordResult>
+    },
+    verifyEmail: (request: BrowserShellWorkOSAuthVerifyEmailRequest) => {
+      return ipcRenderer.invoke(WORKOS_AUTH_VERIFY_EMAIL_CHANNEL, request) as Promise<BrowserShellWorkOSAuthPasswordResult>
     },
     signOut: () => {
       return ipcRenderer.invoke(WORKOS_AUTH_SIGN_OUT_CHANNEL) as Promise<BrowserShellWorkOSAuthActionResult>

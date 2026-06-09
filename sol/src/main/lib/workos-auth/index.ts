@@ -4,8 +4,11 @@ import { resolve } from 'node:path'
 import {
   WORKOS_AUTH_CHANGED_EVENT,
   type BrowserShellWorkOSAuthActionResult,
-  type BrowserShellWorkOSAuthScreenHint,
+  type BrowserShellWorkOSAuthPasswordRequest,
+  type BrowserShellWorkOSAuthPasswordResult,
   type BrowserShellWorkOSAuthSession,
+  type BrowserShellWorkOSAuthSignInRequest,
+  type BrowserShellWorkOSAuthVerifyEmailRequest,
 } from '@shared/workos-auth/contracts'
 
 import {
@@ -15,6 +18,9 @@ import {
   getSessionId,
   getSignInUrl,
   handleCallbackUrl,
+  passwordSignIn,
+  passwordSignUp,
+  verifyEmail,
   WORKOS_AUTH_PROTOCOL,
   type WorkOSAuthCallbackResult,
 } from './auth'
@@ -68,15 +74,45 @@ export async function getWorkOSAuthSession(): Promise<BrowserShellWorkOSAuthSess
 }
 
 export async function signInToWorkOSAuth(
-  screenHint: BrowserShellWorkOSAuthScreenHint = 'sign-in',
+  request: BrowserShellWorkOSAuthSignInRequest = {},
 ): Promise<BrowserShellWorkOSAuthActionResult> {
   try {
-    const url = await getSignInUrl(screenHint)
+    const url = await getSignInUrl(request)
     await shell.openExternal(url)
     return { success: true }
   } catch (error) {
     return { success: false, error: errorMessage(error) }
   }
+}
+
+export async function passwordSignInToWorkOSAuth(
+  request: BrowserShellWorkOSAuthPasswordRequest,
+): Promise<BrowserShellWorkOSAuthPasswordResult> {
+  const result = await passwordSignIn(request)
+  if (result.success) {
+    await emitWorkOSAuthChanged()
+  }
+  return result
+}
+
+export async function passwordSignUpToWorkOSAuth(
+  request: BrowserShellWorkOSAuthPasswordRequest,
+): Promise<BrowserShellWorkOSAuthPasswordResult> {
+  const result = await passwordSignUp(request)
+  if (result.success) {
+    await emitWorkOSAuthChanged()
+  }
+  return result
+}
+
+export async function verifyWorkOSAuthEmail(
+  request: BrowserShellWorkOSAuthVerifyEmailRequest,
+): Promise<BrowserShellWorkOSAuthPasswordResult> {
+  const result = await verifyEmail(request)
+  if (result.success) {
+    await emitWorkOSAuthChanged()
+  }
+  return result
 }
 
 export async function signOutOfWorkOSAuth(): Promise<BrowserShellWorkOSAuthActionResult> {
@@ -107,6 +143,9 @@ export function registerWorkOSAuthIpcHandlers(options: WorkOSAuthRuntime = {}): 
   const handlers: WorkOSAuthIpcHandlers = {
     getSession: getWorkOSAuthSession,
     signIn: signInToWorkOSAuth,
+    passwordSignIn: passwordSignInToWorkOSAuth,
+    passwordSignUp: passwordSignUpToWorkOSAuth,
+    verifyEmail: verifyWorkOSAuthEmail,
     signOut: signOutOfWorkOSAuth,
   }
   registerWorkOSAuthIpcAdapters(handlers)

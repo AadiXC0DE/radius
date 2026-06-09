@@ -367,7 +367,7 @@ async function handleMacNativeAction(action: NativeSettingsAction): Promise<void
       await shell.openExternal(action.url)
       return
     case 'connect-workos-auth': {
-      const result = await signInToWorkOSAuth(action.screenHint)
+      const result = await signInToWorkOSAuth({ screenHint: action.screenHint })
       if (!result.success) {
         throw new Error(result.error ?? 'Unable to start WorkOS sign-in')
       }

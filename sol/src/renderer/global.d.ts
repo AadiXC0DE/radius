@@ -228,8 +228,11 @@ import type {
 import type { BrowserShellAgentAuthStatuses } from '@shared/agent-auth/contracts'
 import type {
   BrowserShellWorkOSAuthActionResult,
+  BrowserShellWorkOSAuthPasswordRequest,
+  BrowserShellWorkOSAuthPasswordResult,
   BrowserShellWorkOSAuthSession,
   BrowserShellWorkOSAuthSignInRequest,
+  BrowserShellWorkOSAuthVerifyEmailRequest,
 } from '@shared/workos-auth/contracts'
 import type {
   ProjectGitBranchDiffEnumerateRequest,
@@ -1305,6 +1308,9 @@ declare global {
       auth: {
         getSession: () => Promise<BrowserShellWorkOSAuthSession>
         signIn: (request?: BrowserShellWorkOSAuthSignInRequest) => Promise<BrowserShellWorkOSAuthActionResult>
+        passwordSignIn: (request: BrowserShellWorkOSAuthPasswordRequest) => Promise<BrowserShellWorkOSAuthPasswordResult>
+        passwordSignUp: (request: BrowserShellWorkOSAuthPasswordRequest) => Promise<BrowserShellWorkOSAuthPasswordResult>
+        verifyEmail: (request: BrowserShellWorkOSAuthVerifyEmailRequest) => Promise<BrowserShellWorkOSAuthPasswordResult>
         signOut: () => Promise<BrowserShellWorkOSAuthActionResult>
         onChanged: (callback: (session: BrowserShellWorkOSAuthSession) => void) => () => void
       }
