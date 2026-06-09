@@ -75,7 +75,7 @@ function getProjectLabel(projectPath: string): string {
   return normalized.split(/[\\/]/).pop() || projectPath
 }
 
-function useDefaultInferenceProvider(): PiInferenceProviderId {
+function useDefaultInferenceProvider(): { provider: PiInferenceProviderId; revision: number } {
   const [state, setState] = React.useState<{ provider: PiInferenceProviderId; revision: number }>({
     provider: PI_DEFAULT_INFERENCE_PROVIDER_ID,
     revision: 0,
@@ -109,7 +109,7 @@ function useDefaultInferenceProvider(): PiInferenceProviderId {
     }
   }, [])
 
-  return state.provider
+  return state
 }
 
 function SolLogoMark({ className }: { className?: string }) {
@@ -141,9 +141,20 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   const [input, setInput] = React.useState('')
   const [permissionMode, setPermissionMode] = React.useState<BrowserShellPermissionMode>('default')
   const [chatMode, setChatMode] = React.useState<BrowserShellChatMode>('agent')
-  const defaultInferenceProvider = useDefaultInferenceProvider()
-  const defaultProviderModel = defaultModelForPiInferenceProvider(defaultInferenceProvider)
-  const providerModels = modelsForPiInferenceProvider(defaultInferenceProvider)
+  const { provider: defaultInferenceProvider, revision: providerCatalogRevision } =
+    useDefaultInferenceProvider()
+  // Memoize the provider model list so it keeps a stable identity across
+  // renders (the controller memo and the derived effectiveModel depend on it).
+  // The catalog is mutated in place when settings override the provider's
+  // models, so key on the revision the hook bumps on every preferences update.
+  const defaultProviderModel = React.useMemo(() => {
+    void providerCatalogRevision
+    return defaultModelForPiInferenceProvider(defaultInferenceProvider)
+  }, [defaultInferenceProvider, providerCatalogRevision])
+  const providerModels = React.useMemo(() => {
+    void providerCatalogRevision
+    return modelsForPiInferenceProvider(defaultInferenceProvider)
+  }, [defaultInferenceProvider, providerCatalogRevision])
   const [model, setModel] = React.useState(() =>
     defaultModelForPiInferenceProvider(PI_DEFAULT_INFERENCE_PROVIDER_ID),
   )

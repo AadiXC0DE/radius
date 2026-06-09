@@ -262,11 +262,27 @@ export default function NewTab() {
   // Plan mode falls back to Agent when the active agent can't plan. Derived
   // during render rather than corrected via effect, so there is no stale frame.
   const effectiveModeLabel: ModeOption = isPlanModeAvailable ? modeLabel : 'Agent'
-  const defaultModelLabel = defaultModelOptionForInferenceProvider(defaultInferenceProvider)
-  const modelOptions = modelOptionsForInferenceProvider(defaultInferenceProvider)
-  const primaryModelOptions = primaryModelOptionsForInferenceProvider(defaultInferenceProvider)
-  const otherModelOptions = otherModelOptionsForInferenceProvider(defaultInferenceProvider)
-  const fastModelOptions = fastModelOptionsForInferenceProvider(defaultInferenceProvider)
+  // Memoize the provider's model lists so they keep stable identities across
+  // renders (the model menu props and the derived effectiveModelLabel depend on
+  // them). The runtime catalog is mutated in place when settings override a
+  // provider's models; global.piRuntimeModelOverrides changes identity on each
+  // host snapshot, which is exactly when that catalog can change.
+  const {
+    defaultModelLabel,
+    modelOptions,
+    primaryModelOptions,
+    otherModelOptions,
+    fastModelOptions,
+  } = React.useMemo(() => {
+    void global.piRuntimeModelOverrides
+    return {
+      defaultModelLabel: defaultModelOptionForInferenceProvider(defaultInferenceProvider),
+      modelOptions: modelOptionsForInferenceProvider(defaultInferenceProvider),
+      primaryModelOptions: primaryModelOptionsForInferenceProvider(defaultInferenceProvider),
+      otherModelOptions: otherModelOptionsForInferenceProvider(defaultInferenceProvider),
+      fastModelOptions: fastModelOptionsForInferenceProvider(defaultInferenceProvider),
+    }
+  }, [defaultInferenceProvider, global.piRuntimeModelOverrides])
   // When the inference provider changes the stored label may no longer be a
   // valid option; fall back to the provider default. Deriving keeps the user's
   // choice when it is still valid and avoids the render-then-correct effect.

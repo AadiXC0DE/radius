@@ -290,7 +290,7 @@ test('start chat surface derives its Pi model menu from the settings inference p
     'utf8',
   )
 
-  assert.match(source, /function useDefaultInferenceProvider\(\): PiInferenceProviderId/)
+  assert.match(source, /function useDefaultInferenceProvider\(\): \{ provider: PiInferenceProviderId; revision: number \}/)
   assert.match(source, /getSettingsPreferences\(\)/)
   assert.match(source, /onSettingsPreferencesUpdated/)
   assert.match(source, /parsePiInferenceProviderId\(preferences\?\.defaultInferenceProvider\)/)
