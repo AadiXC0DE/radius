@@ -1,5 +1,7 @@
 import * as http from 'node:http'
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 
 import { LOOPBACK_AUTH_PATH, LOOPBACK_AUTH_PORT } from './workos-config'
 
@@ -23,6 +25,18 @@ let server: http.Server | null = null
 let starting = false
 let lastBindError: { code?: string; message: string; holders: PortHolder[] } | null = null
 const handlers = new Set<CallbackHandler>()
+const WORKOS_CALLBACK_LOGO_ASSET_PATH = path.join('auth', 'secondary-logo.svg')
+const WORKOS_CALLBACK_DM_SANS_FONT_ASSET_PATH = path.join('auth', 'fonts', 'dm-sans-400.ttf')
+const WORKOS_CALLBACK_DM_MONO_FONT_ASSET_PATH = path.join(
+  'packages',
+  'brand',
+  'src',
+  'fonts',
+  'dm-mono',
+  'dm-mono-400.ttf',
+)
+const assetDataUriCache = new Map<string, string | null>()
+let callbackLogoSvgCache: string | null | undefined
 
 interface PortHolder {
   pid: number
@@ -74,6 +88,184 @@ function escapeHtml(input: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;')
+}
+
+function authAssetPathCandidates(relativePath: string): string[] {
+  const electronProcess = process as typeof process & { resourcesPath?: string }
+  return [
+    relativePath === WORKOS_CALLBACK_LOGO_ASSET_PATH
+      ? path.join(process.cwd(), 'website', 'public', 'brand', 'sol', 'secondary-logo.svg')
+      : undefined,
+    electronProcess.resourcesPath ? path.join(electronProcess.resourcesPath, 'assets', relativePath) : undefined,
+    path.join(process.cwd(), 'assets', relativePath),
+    path.join(process.cwd(), 'sol', 'assets', relativePath),
+    path.join(process.cwd(), relativePath),
+  ].filter((candidate): candidate is string => Boolean(candidate))
+}
+
+function readCallbackLogoSvg(): string {
+  if (callbackLogoSvgCache !== undefined) return callbackLogoSvgCache ?? ''
+
+  for (const candidate of authAssetPathCandidates(WORKOS_CALLBACK_LOGO_ASSET_PATH)) {
+    try {
+      const svg = readFileSync(candidate, 'utf8')
+      callbackLogoSvgCache = svg
+        .replace('<svg ', '<svg class="sol-callback-logo__svg" aria-hidden="true" focusable="false" ')
+        .replaceAll('fill="white"', 'fill="currentColor"')
+      return callbackLogoSvgCache
+    } catch {
+      // Try the next runtime asset location.
+    }
+  }
+
+  callbackLogoSvgCache = null
+  return ''
+}
+
+function readCallbackAssetDataUri(relativePath: string, mimeType: string): string {
+  const cacheKey = `${mimeType}:${relativePath}`
+  if (assetDataUriCache.has(cacheKey)) {
+    return assetDataUriCache.get(cacheKey) ?? ''
+  }
+
+  for (const candidate of authAssetPathCandidates(relativePath)) {
+    try {
+      const dataUri = `data:${mimeType};base64,${readFileSync(candidate).toString('base64')}`
+      assetDataUriCache.set(cacheKey, dataUri)
+      return dataUri
+    } catch {
+      // Try the next runtime asset location.
+    }
+  }
+
+  assetDataUriCache.set(cacheKey, null)
+  return ''
+}
+
+function callbackFontFaceCss(): string {
+  const dmSans = readCallbackAssetDataUri(WORKOS_CALLBACK_DM_SANS_FONT_ASSET_PATH, 'font/ttf')
+  const dmMono = readCallbackAssetDataUri(WORKOS_CALLBACK_DM_MONO_FONT_ASSET_PATH, 'font/ttf')
+  const rules: string[] = []
+
+  if (dmSans) {
+    rules.push(`@font-face {
+  font-family: "DM Sans";
+  font-style: normal;
+  font-weight: 400;
+  src: url("${dmSans}") format("truetype");
+}`)
+  }
+
+  if (dmMono) {
+    rules.push(`@font-face {
+  font-family: "DM Mono";
+  font-style: normal;
+  font-weight: 400;
+  src: url("${dmMono}") format("truetype");
+}`)
+  }
+
+  return rules.join('\n\n')
+}
+
+function callbackPageHtml(options: {
+  autoClose?: boolean
+  body: string
+  heading: string
+  title: string
+}): string {
+  const logoSvg = readCallbackLogoSvg()
+  const logo = logoSvg ? `<div class="sol-callback-logo" aria-hidden="true">${logoSvg}</div>` : ''
+  const title = escapeHtml(options.title)
+  const heading = escapeHtml(options.heading)
+  const body = escapeHtml(options.body)
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>${title}</title>
+<style>
+${callbackFontFaceCss()}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+}
+
+body {
+  background: #fff;
+  color: #11110f;
+  font-family: "DM Sans", "Avenir Next", "Helvetica Neue", Arial, ui-sans-serif, system-ui, sans-serif;
+}
+
+.sol-callback-page {
+  display: grid;
+  min-height: 100vh;
+  min-height: 100svh;
+  place-items: center;
+  padding: 32px;
+}
+
+.sol-callback-content {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  max-width: 520px;
+  text-align: center;
+}
+
+.sol-callback-logo {
+  display: block;
+  width: clamp(5.75rem, 12vw, 8rem);
+  color: #11110f;
+}
+
+.sol-callback-logo__svg {
+  display: block;
+  height: auto;
+  width: 100%;
+}
+
+.sol-callback-heading {
+  margin: 6px 0 0;
+  color: #11110f;
+  font-family: "DM Sans", "Avenir Next", "Helvetica Neue", Arial, ui-sans-serif, system-ui, sans-serif;
+  font-size: clamp(2.75rem, 6vw, 5.25rem);
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 0.96;
+}
+
+.sol-callback-body {
+  margin: 0;
+  color: rgb(17 17 15 / 0.68);
+  font-family: "DM Mono", "SFMono-Regular", Consolas, "Liberation Mono", ui-monospace, monospace;
+  font-size: clamp(0.875rem, 1.45vw, 1rem);
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.5;
+}
+</style>
+</head>
+<body>
+<main class="sol-callback-page" aria-labelledby="sol-callback-heading">
+  <section class="sol-callback-content">
+    ${logo}
+    <h1 class="sol-callback-heading" id="sol-callback-heading">${heading}</h1>
+    <p class="sol-callback-body">${body}</p>
+  </section>
+</main>
+${options.autoClose ? '<script>setTimeout(() => window.close(), 1000)</script>' : ''}
+</body>
+</html>`
 }
 
 function dispatch(payload: WorkOSCallbackPayload): void {
@@ -128,7 +320,11 @@ export function startWorkOSCallbackServer(): void {
           const message = errorDescription || error
           dispatch({ success: false, error: message })
           res.end(
-            `<html><body><h1>Authorization failed</h1><p>${escapeHtml(message)}</p><p>You can close this window and return to Browser Shell.</p></body></html>`,
+            callbackPageHtml({
+              body: message,
+              heading: 'Sign in failed',
+              title: 'Sign in failed',
+            }),
           )
           return
         }
@@ -136,13 +332,22 @@ export function startWorkOSCallbackServer(): void {
         if (code && state) {
           dispatch({ success: true, code, state })
           res.end(
-            `<html><body><h1>You're logged in</h1><p>You can close this window and return to Browser Shell.</p><script>setTimeout(()=>window.close(), 1000);</script></body></html>`,
+            callbackPageHtml({
+              autoClose: true,
+              body: 'Return to Sol to continue.',
+              heading: "You're logged in",
+              title: "You're logged in",
+            }),
           )
           return
         }
 
         res.end(
-          `<html><body><h1>Missing parameters</h1><p>Expected <code>code</code> and <code>state</code> in the callback URL.</p></body></html>`,
+          callbackPageHtml({
+            body: 'Return to Sol and try signing in again.',
+            heading: 'Missing details',
+            title: 'Missing details',
+          }),
         )
       } catch {
         res.writeHead(500)

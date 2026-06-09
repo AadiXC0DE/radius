@@ -767,6 +767,10 @@ export async function buildNativeSettingsSnapshot(
             infoRow('plan-name', 'Current Plan', {
               value: activePlanName,
             }),
+            infoRow('logout', 'Logout', {
+              buttonLabel: 'Logout',
+              actionPayload: { type: 'logout' },
+            }),
             ...(isPro
               ? [infoRow('manage-plan', 'Manage Plan', {
                   buttonLabel: 'Manage Plan',
