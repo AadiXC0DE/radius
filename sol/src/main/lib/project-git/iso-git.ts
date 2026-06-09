@@ -15,6 +15,13 @@ export const FALLBACK_DEFAULT_BRANCH_NAMES = ['main', 'master', 'trunk', 'develo
 
 const BINARY_SNIFF_BYTES = 8 * 1024
 const GIT_STATUS_TIMEOUT_MS = 5000
+const GIT_STATUS_MAX_BUFFER_BYTES = 16 * 1024 * 1024
+// Diff enumeration gets a much larger budget than status polling: a big change
+// set legitimately produces a lot of output and can take a while on a cold FS
+// cache. Tripping this budget used to silently reroute enumeration onto the
+// in-process isomorphic-git walk, which is exactly the slow path we must avoid.
+const GIT_DIFF_TIMEOUT_MS = 30_000
+const GIT_DIFF_MAX_BUFFER_BYTES = 64 * 1024 * 1024
 const PROJECT_GIT_TRACE_ENABLED = process.env.INSPECTOR_PROJECT_GIT_TRACE === '1'
 const alternateObjectDirsCache = new Map<string, Promise<string[]>>()
 
@@ -332,12 +339,43 @@ export async function resolveBaseCommit(
   if (!baseOid) return { baseBranch, currentBranch, baseCommitOid: headOid }
 
   try {
-  const mergeBases = await git.findMergeBase({ fs: gitFs, dir, oids: [headOid, baseOid] })
-    const mergeBase = mergeBases[0] ?? baseOid
-    return { baseBranch, currentBranch, baseCommitOid: mergeBase }
+    const mergeBase = await findMergeBaseOid(dir, headOid, baseOid)
+    return { baseBranch, currentBranch, baseCommitOid: mergeBase ?? baseOid }
   } catch {
     return { baseBranch, currentBranch, baseCommitOid: baseOid }
   }
+}
+
+/**
+ * Merge-base of two commits, or `null` when they share no common ancestor.
+ *
+ * Native `git merge-base` first: isomorphic-git's `findMergeBase` walks commit
+ * history in-process and parses pack indexes in JS, which can block the main
+ * process for seconds on large repositories. isomorphic-git remains only as
+ * the fallback for machines without a `git` binary.
+ */
+async function findMergeBaseOid(
+  dir: string,
+  headOid: string,
+  baseOid: string,
+): Promise<string | null> {
+  try {
+    const stdout = await readGitOutput(dir, ['merge-base', headOid, baseOid], GIT_DIFF_OUTPUT_OPTIONS)
+    return stdout.trim() || null
+  } catch (error) {
+    // Exit code 1 with no output means "no common ancestor", not a failure.
+    if (isExecExitCode(error, 1)) return null
+    if (!isGitUnavailableError(error)) throw error
+    const mergeBases = await git.findMergeBase({ fs: gitFs, dir, oids: [headOid, baseOid] })
+    return mergeBases[0] ?? null
+  }
+}
+
+function isExecExitCode(error: unknown, exitCode: number): boolean {
+  return typeof error === 'object'
+    && error !== null
+    && 'code' in error
+    && (error as { code?: unknown }).code === exitCode
 }
 
 export async function resolveHeadCommit(dir: string): Promise<ResolvedHeadCommit> {
@@ -657,7 +695,7 @@ async function enumerateRawGitDiff({
       rightRef,
       '--',
       ...(scopePrefix ? [scopePrefix] : []),
-    ]),
+    ], GIT_DIFF_OUTPUT_OPTIONS),
     readGitOutput(dir, [
       'diff',
       '--numstat',
@@ -667,7 +705,7 @@ async function enumerateRawGitDiff({
       rightRef,
       '--',
       ...(scopePrefix ? [scopePrefix] : []),
-    ]),
+    ], GIT_DIFF_OUTPUT_OPTIONS),
   ])
   const statsByPath = parseNumstatStats(numstat)
   const entries = parseRawGitDiffEntries(rawDiff, statsByPath, scopePrefix, pathFilter)
@@ -706,15 +744,15 @@ async function enumerateGitDiffCommand({
       '--no-renames',
       '--abbrev=40',
       ...pathArgs,
-    ]),
+    ], GIT_DIFF_OUTPUT_OPTIONS),
     readGitOutput(dir, [
       ...numstatPrefixArgs,
       '--numstat',
       '-z',
       '--no-renames',
       ...pathArgs,
-    ]),
-    includeUntracked ? readPorcelainStatus(dir) : Promise.resolve(''),
+    ], GIT_DIFF_OUTPUT_OPTIONS),
+    includeUntracked ? readPorcelainStatus(dir, GIT_DIFF_OUTPUT_OPTIONS) : Promise.resolve(''),
   ])
 
   const entries = parseRawGitDiffEntries(
@@ -1145,29 +1183,70 @@ export async function listWorkdirChangedPaths(
   return { paths: changed, totalPathCount: changed.size }
 }
 
-function readPorcelainStatus(dir: string): Promise<string> {
-  return readGitOutput(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
+function readPorcelainStatus(dir: string, options?: GitOutputOptions): Promise<string> {
+  return readGitOutput(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], options)
 }
 
-function readGitOutput(dir: string, args: string[]): Promise<string> {
+interface GitOutputOptions {
+  timeoutMs?: number
+  maxBufferBytes?: number
+}
+
+const GIT_DIFF_OUTPUT_OPTIONS: GitOutputOptions = {
+  timeoutMs: GIT_DIFF_TIMEOUT_MS,
+  maxBufferBytes: GIT_DIFF_MAX_BUFFER_BYTES,
+}
+
+/**
+ * True when the failure means the `git` binary itself could not run (not
+ * installed / not on PATH), as opposed to git running and failing.
+ */
+export function isGitUnavailableError(error: unknown): boolean {
+  return typeof error === 'object'
+    && error !== null
+    && 'code' in error
+    && (error as { code?: unknown }).code === 'ENOENT'
+}
+
+function readGitOutput(dir: string, args: string[], options: GitOutputOptions = {}): Promise<string> {
+  const timeoutMs = options.timeoutMs ?? GIT_STATUS_TIMEOUT_MS
+  const maxBufferBytes = options.maxBufferBytes ?? GIT_STATUS_MAX_BUFFER_BYTES
   return new Promise((resolvePromise, reject) => {
     execFile(
       'git',
       ['-C', dir, ...args],
       {
         encoding: 'utf8',
-        timeout: GIT_STATUS_TIMEOUT_MS,
-        maxBuffer: 16 * 1024 * 1024,
+        timeout: timeoutMs,
+        maxBuffer: maxBufferBytes,
       },
       (error, stdout) => {
         if (error) {
-          reject(error)
+          reject(describeGitCommandError(error, args, timeoutMs, maxBufferBytes))
           return
         }
         resolvePromise(stdout)
       },
     )
   })
+}
+
+function describeGitCommandError(
+  error: Error & { code?: unknown; killed?: boolean; signal?: NodeJS.Signals | null },
+  args: string[],
+  timeoutMs: number,
+  maxBufferBytes: number,
+): Error {
+  // These two failure modes surface in the diff panel UI; the raw execFile
+  // messages ("Command failed", "maxBuffer length exceeded") are unhelpful
+  // there. Mutate the message in place so `code` and friends stay intact for
+  // callers that classify the error (e.g. isGitUnavailableError).
+  if (error.killed && error.signal === 'SIGTERM') {
+    error.message = `git ${args[0]} took longer than ${Math.round(timeoutMs / 1000)}s and was stopped.`
+  } else if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+    error.message = `git ${args[0]} produced more than ${Math.round(maxBufferBytes / (1024 * 1024))} MB of output.`
+  }
+  return error
 }
 
 function addChangedPath(changed: Set<string>, filepath: string, scopePrefix: string | null): void {

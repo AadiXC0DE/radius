@@ -39,6 +39,7 @@ import {
   enumerateNativeWorkdirDiffAgainstRef,
   enumerateDiffWalk,
   findGitRoot,
+  isGitUnavailableError,
   readBlobString,
   readWorkingFileString,
   resolveBaseCommit,
@@ -443,7 +444,13 @@ async function resolveComparison(
         if (!baseCommitOid) return []
         try {
           return await enumerateNativeWorkdirDiffAgainstRef(dir, baseCommitOid, scopePrefix)
-        } catch {
+        } catch (error) {
+          // Only fall back to the in-process isomorphic-git walk when the git
+          // binary itself cannot run. The walk reads and hashes objects in JS
+          // on the main process; routing large diffs onto it (e.g. after a
+          // native-git timeout) is what used to freeze the whole app. Real
+          // git failures surface as a panel error with manual retry instead.
+          if (!isGitUnavailableError(error)) throw error
           const committedEntries = headCommitOid
             ? await enumerateDiffWalk({
               dir,
