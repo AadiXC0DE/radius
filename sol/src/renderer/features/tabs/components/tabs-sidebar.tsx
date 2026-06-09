@@ -154,6 +154,17 @@ function projectPinnedTabGroupsForReorder<T extends { id: string }>(
   return next
 }
 
+function resolvePinnedGroupEntryOrder(
+  entry: TabSlotEntry,
+  tabOrderById: ReadonlyMap<number, number>,
+): number {
+  const orders = [
+    tabOrderById.get(entry.tab.tabId),
+    ...entry.leaves.map((leaf) => tabOrderById.get(leaf.tabId)),
+  ].filter((order): order is number => order !== undefined)
+  return Math.min(...orders, Number.MAX_SAFE_INTEGER)
+}
+
 function sidebarDebugRect(element: Element | null | undefined) {
   if (!element) return null
   const rect = element.getBoundingClientRect()
@@ -729,6 +740,14 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     () => new Set(visualPinnedTabGroups.flatMap((group) => group.tabIds)),
     [visualPinnedTabGroups],
   )
+  const pinnedGroupTabOrderById = useMemo(
+    () => new Map(
+      visualPinnedTabGroups
+        .flatMap((group) => group.tabIds)
+        .map((tabId, index) => [tabId, index] as const),
+    ),
+    [visualPinnedTabGroups],
+  )
   const pendingPinnedGroupTabId = useMemo(() => {
     if (!renderPendingGroupDrop?.targetGroupId) return null
     return visualPinnedTabGroups.some((group) => group.id === renderPendingGroupDrop.targetGroupId)
@@ -746,11 +765,16 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     [dragSourceGroupPlaceholder, renderPendingGroupDrop, visualPinnedTabGroups],
   )
   const pinnedGroupTabSlotEntries = useMemo(
-    () => tabSlotEntries.filter((entry) =>
-      pinnedGroupTabIds.has(entry.tab.tabId) ||
-      entry.leaves.some((leaf) => leaf.tabId === pendingPinnedGroupTabId),
-    ),
-    [pendingPinnedGroupTabId, pinnedGroupTabIds, tabSlotEntries],
+    () => tabSlotEntries
+      .filter((entry) =>
+        pinnedGroupTabIds.has(entry.tab.tabId) ||
+        entry.leaves.some((leaf) => leaf.tabId === pendingPinnedGroupTabId),
+      )
+      .sort((left, right) =>
+        resolvePinnedGroupEntryOrder(left, pinnedGroupTabOrderById) -
+        resolvePinnedGroupEntryOrder(right, pinnedGroupTabOrderById)
+      ),
+    [pendingPinnedGroupTabId, pinnedGroupTabIds, pinnedGroupTabOrderById, tabSlotEntries],
   )
   const pinnedGroupSidebarSlots = useMemo(
     () => buildSidebarSlotsWithPlaceholder(
@@ -787,12 +811,21 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
         : null
     return {
       activePreviewGroupId,
+      animateRowsDuringGroupDrag: pinnedGroupReorderPreview !== null,
+      draggingGroupId: draggingGroupVisual?.groupId ?? null,
       holdRemovedGroupId: normalGroupDragPreviewGroupId,
       isDraggingGroupVisual: Boolean(draggingGroupVisual),
       pendingPreviewTabId: renderPendingGroupDrop?.tabId ?? null,
       reorderingTabId,
     }
-  }, [draggingGroupVisual, normalGroupDragPreviewGroupId, pinnedTabGroups, renderPendingGroupDrop, reorderingTabId])
+  }, [
+    draggingGroupVisual,
+    normalGroupDragPreviewGroupId,
+    pinnedGroupReorderPreview,
+    pinnedTabGroups,
+    renderPendingGroupDrop,
+    reorderingTabId,
+  ])
 
   const {
     computeSidebarBlockTargetIndex,
@@ -1360,6 +1393,8 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
         groupHeader: sidebarDebugElementSnapshot(groupHeaderElement),
         groupId: previewGroupId,
         phase,
+        pinnedGroupRowsLength: pinnedGroupRows.length,
+        pinnedGroupTotalHeight: pinnedGroupLayout.totalHeight,
         pinnedGroupsSection: sidebarDebugElementSnapshot(pinnedGroupsSectionRef.current),
         pinnedSection: sidebarDebugElementSnapshot(pinnedSectionElementRef.current),
         previewKind,
@@ -1378,7 +1413,13 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       })
     })
     return () => window.cancelAnimationFrame(rafId)
-  }, [normalGroupDragPreviewGroupId, pinnedGroupDragPreviewGroupId, sidebarRowElementRefs])
+  }, [
+    normalGroupDragPreviewGroupId,
+    pinnedGroupDragPreviewGroupId,
+    pinnedGroupLayout.totalHeight,
+    pinnedGroupRows.length,
+    sidebarRowElementRefs,
+  ])
 
   useLayoutEffect(() => {
     const element = pinnedGroupsSectionRef.current
@@ -1731,6 +1772,9 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   const normalSidebarMotionEnabled =
     !sidebarMotionSuppressed ||
     normalGroupDragPreviewGroupId !== null
+  const pinnedGroupSidebarMotionEnabled =
+    !sidebarMotionSuppressed ||
+    pinnedGroupReorderPreview !== null
 
   useSidebarMotionController({
     containerRef: stripRef,
@@ -1742,7 +1786,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   useSidebarMotionController({
     containerRef: pinnedGroupsSectionRef,
     context: pinnedGroupMotionContext,
-    enabled: !sidebarMotionSuppressed,
+    enabled: pinnedGroupSidebarMotionEnabled,
     layout: pinnedGroupLayout,
     rowElementsRef: sidebarRowElementRefs,
   })
@@ -1821,6 +1865,15 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   const groupDragPreviewFloating =
     pinnedGroupDragPreviewGroupId !== null ||
     normalGroupDragPreviewGroupId !== null
+  const shouldRenderPinnedGroupsSection =
+    pinnedGroupRows.length > 0 ||
+    normalGroupDragPreviewGroupId !== null
+  const pinnedGroupsSectionStyle = useMemo<CSSProperties | undefined>(
+    () => shouldRenderPinnedGroupsSection
+      ? { height: `${pinnedGroupLayout.totalHeight}px` }
+      : undefined,
+    [pinnedGroupLayout.totalHeight, shouldRenderPinnedGroupsSection],
+  )
   const scrollAreaStyle = useMemo<CSSProperties | undefined>(
     () => groupDragPreviewFloating
       ? {
@@ -1882,16 +1935,18 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
         onScroll={handleSidebarScroll}
         style={scrollAreaStyle}
       >
-        {pinnedGroupRows.length > 0 ? (
+        {shouldRenderPinnedGroupsSection ? (
           <ul
             ref={setPinnedGroupsSectionRefs}
             className="tabs-sidebar__pinned-groups-section"
+            data-empty={pinnedGroupRows.length === 0 ? 'true' : 'false'}
             data-pending-drop={
               renderPendingGroupDrop?.targetGroupId &&
               pinnedTabGroups.some((group) => group.id === renderPendingGroupDrop.targetGroupId)
                 ? 'true'
                 : 'false'
             }
+            style={pinnedGroupsSectionStyle}
           >
             <TabsSidebarRows
               actions={sidebarRowActions}

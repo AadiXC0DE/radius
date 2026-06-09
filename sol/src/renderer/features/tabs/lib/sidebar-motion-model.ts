@@ -165,7 +165,11 @@ function shouldHoldRow(
     row.kind === 'phantom' ||
     row.kind === 'group-spacer' ||
     (row.kind === 'group-tab' && row.isPendingDrop) ||
-    rowTabId(row) === context.reorderingTabId
+    (
+      context.reorderingTabId !== null &&
+      context.reorderingTabId !== undefined &&
+      rowTabId(row) === context.reorderingTabId
+    )
   ) {
     return 'layout-only'
   }

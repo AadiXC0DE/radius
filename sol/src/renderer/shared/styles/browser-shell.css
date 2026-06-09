@@ -2428,6 +2428,7 @@ html, body, #app {
 
 .tabs-sidebar__pinned-groups-section {
   --tabs-sidebar-pinned-groups-divider-color: color-mix(in srgb, var(--theme-fg-primary) 10%, transparent);
+  box-sizing: border-box;
   display: flex;
   position: relative;
   flex: 0 0 auto;
@@ -2439,7 +2440,15 @@ html, body, #app {
   list-style: none;
   overflow: hidden;
   transition:
+    height var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease),
+    margin var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease),
+    padding var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease),
     opacity 120ms ease;
+}
+
+.tabs-sidebar__pinned-groups-section[data-empty='true'] {
+  margin-top: 0;
+  padding-bottom: 0;
 }
 
 .tabs-sidebar[data-group-pin-preview='true'] .tabs-sidebar__pinned-groups-section {
@@ -2473,7 +2482,7 @@ html, body, #app {
     opacity 140ms var(--sidebar-motion-ease);
 }
 
-.tabs-sidebar[data-group-unpin-preview='true'] .tabs-sidebar__pinned-groups-section::after {
+.tabs-sidebar[data-group-unpin-preview='true'] .tabs-sidebar__pinned-groups-section[data-empty='true']::after {
   opacity: 0;
 }
 
@@ -3218,6 +3227,7 @@ html, body, #app {
   transition:
     height var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease) !important,
     margin var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease) !important,
+    padding var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease) !important,
     opacity var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease) !important;
 }
 

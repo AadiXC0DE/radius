@@ -8,7 +8,9 @@ import {
 import {
   SIDEBAR_PINNED_GROUP_DROP_ZONE_EXIT_SLOP_PX,
   isClientPointInsideSidebarPinnedDropZone,
+  resolveSidebarPinnedGroupReorderTargetIndex,
   resolveSidebarPinnedGroupSourceExitBoundaryClientY,
+  shouldPrioritizePinnedGroupReorderInPinnedArea,
 } from '@renderer/features/tabs/lib/sidebar-pinned-section-layout'
 import { createSidebarGroupPreviewDataUrl } from '@renderer/features/tabs/lib/sidebar-preview-renderer'
 import {
@@ -49,32 +51,6 @@ function resolveGroupBlockTargetDirection(input: {
   if (input.lastTargetIndex < input.sourceOrderIndex) return 'up'
   if (input.lastTargetIndex > input.sourceOrderIndex) return 'down'
   return input.dragDirection
-}
-
-function resolvePinnedGroupReorderTargetIndex(input: {
-  draggedGroupId: string
-  pointerClientY: number
-  readGroupClientRect: (groupId: string) => DOMRect | null
-  tabGroups: readonly { id: string; pinned?: boolean }[]
-}): number | null {
-  const pinnedGroups = input.tabGroups.filter((group) => group.pinned)
-  const sourceIndex = pinnedGroups.findIndex((group) => group.id === input.draggedGroupId)
-
-  const pinnedGroupsWithoutDragged = pinnedGroups.filter((group) => group.id !== input.draggedGroupId)
-  let targetIndex = pinnedGroupsWithoutDragged.length
-  for (let index = 0; index < pinnedGroupsWithoutDragged.length; index += 1) {
-    const group = pinnedGroupsWithoutDragged[index]
-    if (!group) continue
-    const rect = input.readGroupClientRect(group.id)
-    if (!rect) continue
-    const midpoint = rect.top + rect.height / 2
-    if (input.pointerClientY < midpoint) {
-      targetIndex = index
-      break
-    }
-  }
-
-  return sourceIndex >= 0 && targetIndex === sourceIndex ? null : targetIndex
 }
 
 function summarizePinnedGroupTargets(input: {
@@ -328,10 +304,30 @@ export function handleSidebarGroupPointerMove(
       : 0
     const draggedGroupTopY = event.clientY - groupDrag.grabOffsetY
     const draggedGroupBottomY = draggedGroupTopY + groupDrag.groupRect.height
+    const draggedGroupBounds = group.collapsed
+      ? {
+          bottom: draggedGroupTopY + SIDEBAR_TAB_GEOMETRY.normalHeight,
+          top: draggedGroupTopY,
+        }
+      : {
+          bottom: draggedGroupBottomY,
+          top: draggedGroupTopY,
+        }
+    const sourcePinnedGroupIndex = tabGroups
+      .filter((candidate) => candidate.pinned)
+      .findIndex((candidate) => candidate.id === groupDrag.groupId)
+    const pinnedGroupTargetResolveDirection = group.pinned
+      ? dragDirection
+      : resolveGroupBlockTargetDirection({
+          dragDirection,
+          lastTargetIndex: groupDrag.lastTargetIndex,
+          sourceOrderIndex: sourcePinnedGroupIndex >= 0 ? sourcePinnedGroupIndex : null,
+        })
     const pinnedGroupTargetIndex = !group.pinned
-      ? resolvePinnedGroupReorderTargetIndex({
+      ? resolveSidebarPinnedGroupReorderTargetIndex({
+          direction: pinnedGroupTargetResolveDirection,
+          draggedBounds: draggedGroupBounds,
           draggedGroupId: groupDrag.groupId,
-          pointerClientY: event.clientY,
           readGroupClientRect,
           tabGroups,
         })
@@ -356,6 +352,13 @@ export function handleSidebarGroupPointerMove(
     const pointerExitedPinnedGroupZone =
       Boolean(pinnedGroupNormalPreviewThreshold?.nextActive) &&
       !leftStripBand
+    const shouldPrioritizePinnedGroupReorder =
+      shouldPrioritizePinnedGroupReorderInPinnedArea({
+        groupDropZoneRect: pinnedDropGeometry.groupDropZoneRect,
+        groupPinned: group.pinned ?? false,
+        pointer: { clientX: event.clientX, clientY: event.clientY },
+        slopPx: 4,
+      })
     if (group.pinned) {
       logSidebarDragDebugAlways('group-drag:normal-preview:threshold', {
         boundaryRect: debugRect(pinnedDropGeometry.boundaryRect),
@@ -368,6 +371,7 @@ export function handleSidebarGroupPointerMove(
         leftStripBand,
         pointer: { clientX: event.clientX, clientY: event.clientY, pointerId: event.pointerId },
         previousActive: groupDrag.normalGroupPreviewActive,
+        shouldPrioritizePinnedGroupReorder,
         threshold: pinnedGroupNormalPreviewThreshold,
       })
     } else {
@@ -386,10 +390,12 @@ export function handleSidebarGroupPointerMove(
           readGroupClientRect,
           tabGroups,
         }),
+        targetResolveDirection: pinnedGroupTargetResolveDirection,
         targetGroupIndex: pinnedGroupTargetIndex,
       })
     }
-    const visualOriginTop = groupDrag.pinnedGroupPreviewActive
+    const visualOriginTop = group.pinned
+      || groupDrag.pinnedGroupPreviewActive
       || groupDrag.normalGroupPreviewActive
       ? groupRect.top
       : groupDrag.groupRect.top
@@ -406,6 +412,49 @@ export function handleSidebarGroupPointerMove(
     }
     groupDrag.visualOffsetY = nextVisualOffsetY
     setDraggingGroupVisual({ groupId: groupDrag.groupId, offsetY: groupDrag.visualOffsetY })
+
+    if (group.pinned && shouldPrioritizePinnedGroupReorder) {
+      clearSidebarBlockReorderPreview()
+      updateSidebarRuntimeBlockReorderPreview(null)
+      const targetGroupIndex = resolveSidebarPinnedGroupReorderTargetIndex({
+        direction: pinnedGroupTargetResolveDirection,
+        draggedBounds: draggedGroupBounds,
+        draggedGroupId: groupDrag.groupId,
+        readGroupClientRect,
+        tabGroups,
+      })
+      if (groupDrag.normalGroupPreviewActive) {
+        groupDrag.normalGroupPreviewActive = false
+        groupDrag.normalGroupPreviewBoundaryY = null
+        setNormalGroupDragPreviewGroupId(null)
+      }
+      if (groupDrag.lastTargetIndex !== targetGroupIndex) {
+        groupDrag.lastTargetIndex = targetGroupIndex
+        if (targetGroupIndex === null) {
+          setPinnedGroupReorderPreview(null)
+        } else {
+          setPinnedGroupReorderPreview({
+            groupId: groupDrag.groupId,
+            targetGroupIndex,
+          })
+        }
+        logSidebarDragDebug('group-drag:pinned-reorder:target-change', {
+          groupDropZoneRect: debugRect(pinnedDropGeometry.groupDropZoneRect),
+          groupId: groupDrag.groupId,
+          pointer: { clientX: event.clientX, clientY: event.clientY, pointerId: event.pointerId },
+          preparedGroupRect: debugRect(groupRect),
+          sourcePinnedGroupIndex,
+          startGroupRect: debugRect(groupDrag.groupRect),
+          dragDirection,
+          targetResolveDirection: pinnedGroupTargetResolveDirection,
+          targetGroupIndex,
+          visualOriginTop,
+          visualOffsetY: groupDrag.visualOffsetY,
+        })
+        window.browserShell.performTearOutHapticFeedback('alignment')
+      }
+      return
+    }
 
     const updateNormalGroupBlockReorderTarget = (
       eventName: string,
@@ -543,39 +592,6 @@ export function handleSidebarGroupPointerMove(
       return
     }
 
-    if (group.pinned) {
-      clearSidebarBlockReorderPreview()
-      updateSidebarRuntimeBlockReorderPreview(null)
-      const targetGroupIndex = resolvePinnedGroupReorderTargetIndex({
-        draggedGroupId: groupDrag.groupId,
-        pointerClientY: event.clientY,
-        readGroupClientRect,
-        tabGroups,
-      })
-      if (groupDrag.lastTargetIndex !== targetGroupIndex) {
-        groupDrag.lastTargetIndex = targetGroupIndex
-        if (targetGroupIndex === null) {
-          setPinnedGroupReorderPreview(null)
-        } else {
-          setPinnedGroupReorderPreview({
-            groupId: groupDrag.groupId,
-            targetGroupIndex,
-          })
-        }
-        logSidebarDragDebug('group-drag:pinned-reorder:target-change', {
-          groupId: groupDrag.groupId,
-          pointer: { clientX: event.clientX, clientY: event.clientY, pointerId: event.pointerId },
-          sourcePinnedGroupIndex: tabGroups
-            .filter((candidate) => candidate.pinned)
-            .findIndex((candidate) => candidate.id === groupDrag.groupId),
-          targetGroupIndex,
-          visualOffsetY: groupDrag.visualOffsetY,
-        })
-        window.browserShell.performTearOutHapticFeedback('alignment')
-      }
-      return
-    }
-
     if (pointerInPinnedGroupPinZone) {
       clearSidebarBlockReorderPreview()
       updateSidebarRuntimeBlockReorderPreview(null)
@@ -699,11 +715,37 @@ export function handleSidebarGroupPointerEnd(
       pinnedGroupPreviewActive: groupDrag.pinnedGroupPreviewActive,
     })
     resetCollapsedGroupDragOpenDwell()
+    const draggedGroupAtRelease = context.tabGroups.find((group) => group.id === groupDrag.groupId)
+    const shouldDeferPinnedGroupReorderPreviewClear =
+      releaseStage === 'reordering' &&
+      targetIndex !== null &&
+      Boolean(draggedGroupAtRelease?.pinned) &&
+      !groupDrag.normalGroupPreviewActive &&
+      !groupDrag.pinnedGroupPreviewActive
+    const clearPinnedGroupReorderPreview = () => {
+      if (!shouldDeferPinnedGroupReorderPreviewClear) {
+        setPinnedGroupReorderPreview(null)
+        return
+      }
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          setPinnedGroupReorderPreview((preview) => {
+            if (groupDragSessionRef.current?.groupId === groupDrag.groupId) return preview
+            if (preview?.groupId !== groupDrag.groupId) return preview
+            logSidebarDragDebugAlways('group-drag:release:clear-deferred-pinned-reorder-preview', {
+              groupId: groupDrag.groupId,
+              targetIndex,
+            })
+            return null
+          })
+        })
+      })
+    }
     groupDragSessionRef.current = null
     setDraggingGroupVisual(null)
     setNormalGroupDragPreviewGroupId(null)
     setPinnedGroupDragPreviewGroupId(null)
-    setPinnedGroupReorderPreview(null)
+    clearPinnedGroupReorderPreview()
     setTornOutGroupId((groupId) => (groupId === groupDrag.groupId ? null : groupId))
     clearSidebarBlockReorderPreview()
     if (releaseStage === 'reordering' && groupDrag.pinnedGroupPreviewActive) {
@@ -733,8 +775,7 @@ export function handleSidebarGroupPointerEnd(
         clearSidebarRuntimeReorderPreview()
       }
     } else if (releaseStage === 'reordering' && targetIndex !== null) {
-      const draggedGroup = context.tabGroups.find((group) => group.id === groupDrag.groupId)
-      if (draggedGroup?.pinned) {
+      if (draggedGroupAtRelease?.pinned) {
         recordSidebarDragPerformanceCounter('commitWrites')
         logSidebarDragDebugAlways('group-drag:release:commit-pinned-reorder', {
           draggedTabIds,
