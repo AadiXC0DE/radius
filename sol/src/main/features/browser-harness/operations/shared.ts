@@ -8,6 +8,7 @@ import {
 } from '@shared/tabs/agent-tabs'
 
 import { agentTabsController } from '../agent-tabs/agent-tabs-controller.ts'
+import { getBrowserPageSession } from '../page-session/browser-page-session.ts'
 import {
   getAllTrackedWebContents,
   rememberClaimedTargetWebContents,
@@ -130,11 +131,89 @@ export function resolveAgentTabTarget(tab: AgentTabSnapshot, action: string): We
   return resolved
 }
 
+/**
+ * Layout size forced onto agent-owned background tabs. A background Agent Tab
+ * is never attached to a visible view, so without this its render widget lays
+ * out at 0x0 — `Page.getLayoutMetrics` then reports `viewport {0,0}` and
+ * screenshots have no surface to capture. Forcing device metrics gives the
+ * offscreen page a real viewport (the same technique headless Chrome uses), so
+ * observe/getViewport/screenshot work whether or not the tab is ever shown.
+ */
+const AGENT_TAB_VIEWPORT = { width: 1440, height: 900, deviceScaleFactor: 1 }
+
+/**
+ * Forces a real layout viewport on an offscreen agent tab via CDP. Best-effort:
+ * a failure here must not break the open/navigate flow, so the override is
+ * applied and any error swallowed. Safe to call repeatedly — CDP treats it as
+ * idempotent and the override persists across same-target navigations.
+ */
+export async function ensureAgentTabViewport(wc: WebContents): Promise<void> {
+  if (wc.isDestroyed()) return
+  try {
+    await getBrowserPageSession(wc).sendJson('Emulation.setDeviceMetricsOverride', {
+      width: AGENT_TAB_VIEWPORT.width,
+      height: AGENT_TAB_VIEWPORT.height,
+      deviceScaleFactor: AGENT_TAB_VIEWPORT.deviceScaleFactor,
+      mobile: false,
+    })
+  } catch {
+    // Offscreen viewport override is an enhancement, not a precondition.
+  }
+}
+
+/**
+ * True for the `ERR_ABORTED (-3)` rejection Electron raises when a fresh
+ * navigation cancels a WebContents' still-in-flight prior load (e.g. a newly
+ * created Agent Tab's initial `browser-shell://chat/` newtab load). The new
+ * navigation actually proceeds, so this is a false failure — but only when the
+ * aborted URL differs from the target. A genuine failure to load the target URL
+ * must still surface.
+ */
+function isSupersededNavigationAbort(error: unknown, targetUrl: string): boolean {
+  if (!error || typeof error !== 'object') return false
+  const typed = error as { errno?: number; code?: string; url?: string }
+  if (typed.errno !== -3 && typed.code !== 'ERR_ABORTED') return false
+  if (!typed.url) return true
+  const normalize = (raw: string): string => {
+    try {
+      const parsed = new URL(raw)
+      parsed.hash = ''
+      return `${parsed.origin}${parsed.pathname}${parsed.search}`
+    } catch {
+      return raw
+    }
+  }
+  return normalize(typed.url) !== normalize(targetUrl)
+}
+
+/**
+ * Navigates an already-selected target to `url`, tolerating the spurious
+ * ERR_ABORTED that fires when this navigation supersedes a prior in-flight load.
+ * After tolerating the abort it waits for the real target load to settle.
+ */
+export async function loadUrlInTarget(
+  wc: WebContents,
+  url: string,
+  timeoutMs: number,
+  label: string,
+): Promise<void> {
+  try {
+    await withTimeout(wc.loadURL(url), timeoutMs, label)
+  } catch (error) {
+    if (!isSupersededNavigationAbort(error, url)) throw error
+    await getBrowserPageSession(wc).waitForLoadState('load', timeoutMs).catch(() => undefined)
+  }
+}
+
 export async function openBackgroundAgentTabTarget(
   context: SolAgentHostBrowserHarnessContext | undefined,
   action: string,
+  url?: string,
 ): Promise<{ tab: AgentTabSnapshot; wc: WebContents }> {
-  const live = await agentTabsController.open(context, { background: true })
+  const live = await agentTabsController.open(
+    context,
+    url ? { background: true, url } : { background: true },
+  )
   if (!live.ok) {
     if (agentTabsUnavailable(live)) {
       throw new Error(`${action} cannot target the fullscreen chat page and could not open a background Agent Tab without an active browser harness turn.`)
@@ -146,6 +225,7 @@ export async function openBackgroundAgentTabTarget(
   }
 
   const wc = resolveAgentTabTarget(live.tab, action)
+  await ensureAgentTabViewport(wc)
   rememberClaimedTargetWebContents(context, wc.id)
   rememberResolvedTargetWebContents(context, wc.id)
   return { tab: live.tab, wc }
@@ -171,8 +251,14 @@ export async function navigateInBackgroundAgentTab(
   url: string,
   timeoutMs: number,
 ): Promise<Record<string, unknown>> {
-  const { tab, wc } = await openBackgroundAgentTabTarget(context, 'browser_navigate')
-  await withTimeout(wc.loadURL(url), timeoutMs, 'browser_navigate')
+  // Open the Agent Tab directly at the target URL instead of opening the bare
+  // newtab and re-navigating. The re-navigation aborts the tab's in-flight
+  // newtab load, which Electron surfaces as a spurious ERR_ABORTED (-3)
+  // rejection naming browser-shell://chat/ even though the real navigation
+  // succeeds. Opening at the URL removes that race and never leaves the tab
+  // stranded on the bare newtab for a later browser_run to drift onto.
+  const { tab, wc } = await openBackgroundAgentTabTarget(context, 'browser_navigate', url)
+  await getBrowserPageSession(wc).waitForLoadState('load', timeoutMs).catch(() => undefined)
 
   const observation = await observe(wc, context)
   return {
