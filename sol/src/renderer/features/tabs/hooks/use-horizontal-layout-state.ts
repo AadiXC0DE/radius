@@ -243,7 +243,11 @@ export function useHorizontalLayoutState({
 
   const horizontalMotionContext = useMemo(
     () => ({
-      isDraggingGroupVisual: draggingGroupId !== null,
+      // Keep the grouped rows held while the release ghost settles back to
+      // its slot. The real group remains hidden under `reorderingGroupId`, so
+      // letting its child tabs animate independently creates a visible flash
+      // when the ghost hands back to the real DOM.
+      isDraggingGroupVisual: draggingGroupId !== null || reorderingGroupId !== null,
       reorderingGroupId,
       reorderingTabId,
     }),

@@ -119,6 +119,7 @@ export type UseSidebarPointerGestureControllerOptions = {
   findCollapsedGroupTitleAtPointer: (clientY: number) => string | null
   groupDragSessionRef: MutableRef<SidebarGroupDragSession | null>
   pendingGroupDropRef: MutableRef<SidebarPendingGroupDropProjection | null>
+  pinnedTabSlotEntriesLength: number
   computePinnedGroupPlacementSlot: (
     pointerClientY: number,
     draggedTabIds: readonly number[],
@@ -187,6 +188,7 @@ export type UseSidebarPointerGestureControllerOptions = {
   readStableGroupTopClientY: (groupId: string) => number | null
   rendererDragGhost: SidebarRendererDragGhost | null
   reorderTabBlock: (tabIds: readonly number[], newIndex: number) => void
+  reorderTabGroup: (groupId: string, tabIds: readonly number[], newIndex: number) => void
   resetCollapsedGroupDragOpenDwell: () => void
   returnTabTearOutToDockedReplica: (
     previewSessionId: string,
@@ -219,6 +221,7 @@ export type UseSidebarPointerGestureControllerOptions = {
   setReorderingTabId: Dispatch<SetStateAction<number | null>>
   setTornOutGroupId: Dispatch<SetStateAction<string | null>>
   setTornOutTabId: Dispatch<SetStateAction<number | null>>
+  suppressNextGroupHeaderClick: (groupId: string) => void
   splitTabWithTab: (tabId: number, direction?: 'left' | 'right') => Promise<void>
   stripRef: RefObject<HTMLElement | null>
   tabElementRefs: MutableRef<Map<number, HTMLElement>>

@@ -5,6 +5,7 @@ import {
   type SidebarGroupDragSession,
 } from '@renderer/features/tabs/lib/sidebar-drag-sessions'
 import { beginSidebarDragPerformanceSession } from '@renderer/features/tabs/lib/sidebar-drag-performance'
+import { logSidebarDragDebug } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
 import { getScreenPointFromPointer } from '@renderer/features/tabs/lib/sidebar-screen-geometry'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 
@@ -41,13 +42,34 @@ export function useSidebarGroupDragController({
 
   const handleGroupHeaderPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLElement>, group: TabGroup) => {
-      if (event.button !== 0) return
+      if (event.button !== 0) {
+        logSidebarDragDebug('group-drag:pointerdown:ignored-button', {
+          button: event.button,
+          groupId: group.id,
+        })
+        return
+      }
       // Managed (project) groups are durable projections of conversation
       // membership, so they don't reorder via header drag — the reconcile
       // pass would snap them back. Bail before opening a drag session.
-      if (group.managed) return
+      if (group.managed) {
+        logSidebarDragDebug('group-drag:pointerdown:ignored-managed', {
+          groupId: group.id,
+          kind: group.kind ?? null,
+          tabIds: group.tabIds,
+        })
+        return
+      }
       const target = event.target as HTMLElement
-      if (target.closest('input, .tabs-sidebar__group-toggle, .tabs-sidebar__group-menu')) return
+      const ignoredControl = target.closest('input, .tabs-sidebar__group-toggle, .tabs-sidebar__group-menu')
+      if (ignoredControl) {
+        logSidebarDragDebug('group-drag:pointerdown:ignored-control', {
+          className: ignoredControl.className,
+          groupId: group.id,
+          tagName: ignoredControl.tagName,
+        })
+        return
+      }
       const draggedItemId = `group:${group.id}`
       onBeforeDragStart({
         activeDrag: {
@@ -61,6 +83,7 @@ export function useSidebarGroupDragController({
       const groupRect =
         readGroupClientRect(group.id) ??
         event.currentTarget.getBoundingClientRect()
+      const sourceOrderIndex = findBlockSourceOrderIndex(dragItems, draggedItemId)
       groupDragSessionRef.current = createPressedSidebarGroupDragSession({
         draggedTabIds: draggedItem?.tabIds ?? group.tabIds,
         grabOffsetY: event.clientY - groupRect.top,
@@ -68,9 +91,31 @@ export function useSidebarGroupDragController({
         groupRect,
         latestScreenPoint: getScreenPointFromPointer(event),
         pointerId: event.pointerId,
-        sourceOrderIndex: findBlockSourceOrderIndex(dragItems, draggedItemId),
+        sourceOrderIndex,
         startX: event.clientX,
         startY: event.clientY,
+      })
+      logSidebarDragDebug('group-drag:pointerdown:start', {
+        dragItems: dragItems.map((item) => ({ id: item.id, tabIds: item.tabIds })),
+        draggedItemId,
+        draggedTabIds: draggedItem?.tabIds ?? group.tabIds,
+        groupCollapsed: group.collapsed,
+        groupId: group.id,
+        groupPinned: group.pinned ?? false,
+        groupRect: {
+          bottom: groupRect.bottom,
+          height: groupRect.height,
+          left: groupRect.left,
+          right: groupRect.right,
+          top: groupRect.top,
+          width: groupRect.width,
+        },
+        pointer: {
+          clientX: event.clientX,
+          clientY: event.clientY,
+          pointerId: event.pointerId,
+        },
+        sourceOrderIndex,
       })
       beginSidebarDragPerformanceSession('group')
     },

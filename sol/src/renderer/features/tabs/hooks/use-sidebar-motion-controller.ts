@@ -10,7 +10,7 @@ import {
   type SidebarMotionPlan,
 } from '../lib/sidebar-motion-model.ts'
 
-type SidebarMotionElement = Pick<HTMLElement, 'animate' | 'style'>
+type SidebarMotionElement = Pick<HTMLElement, 'animate' | 'dataset' | 'style'>
 export type SidebarActiveMotion = {
   animation: Animation
   element: SidebarMotionElement
@@ -39,7 +39,17 @@ function translate(point: { x: number; y: number }): string {
   return `translate3d(${point.x}px, ${point.y}px, 0)`
 }
 
-function cleanupSidebarMotionElement(element: SidebarMotionElement) {
+function cleanupSidebarMotionElement(
+  element: SidebarMotionElement,
+  options?: { preserveRuntimeProjectionTransform?: boolean },
+) {
+  if (
+    options?.preserveRuntimeProjectionTransform === true &&
+    element.dataset.sidebarRuntimeProjectionTransform === 'true'
+  ) {
+    element.style.removeProperty('opacity')
+    return
+  }
   element.style.removeProperty('transform')
   element.style.removeProperty('opacity')
   element.style.removeProperty('will-change')
@@ -254,6 +264,7 @@ export function useSidebarMeasuredVerticalMotion(
     elementRef: { current: HTMLElement | null }
     enabled?: boolean
     motionKey: string
+    preserveRuntimeProjectionTransform?: boolean
   },
 ) {
   const previousTopRef = useRef<number | null>(null)
@@ -265,7 +276,9 @@ export function useSidebarMeasuredVerticalMotion(
       activeAnimationRef.current?.cancel()
       activeAnimationRef.current = null
       if (element) {
-        cleanupSidebarMotionElement(element)
+        cleanupSidebarMotionElement(element, {
+          preserveRuntimeProjectionTransform: input.preserveRuntimeProjectionTransform,
+        })
       }
       previousTopRef.current = element?.offsetTop ?? null
       return
@@ -279,6 +292,12 @@ export function useSidebarMeasuredVerticalMotion(
     })
     previousTopRef.current = nextTop
     if (!element || !command) return
+    if (
+      input.preserveRuntimeProjectionTransform === true &&
+      element.dataset.sidebarRuntimeProjectionTransform === 'true'
+    ) {
+      return
+    }
 
     activeAnimationRef.current?.cancel()
     cleanupSidebarMotionElement(element)
@@ -310,7 +329,11 @@ export function useSidebarMeasuredVerticalMotion(
       activeAnimationRef.current?.cancel()
       activeAnimationRef.current = null
       const element = input.elementRef.current
-      if (element) cleanupSidebarMotionElement(element)
+      if (element) {
+        cleanupSidebarMotionElement(element, {
+          preserveRuntimeProjectionTransform: input.preserveRuntimeProjectionTransform,
+        })
+      }
     }
-  }, [input.elementRef])
+  }, [input.elementRef, input.preserveRuntimeProjectionTransform])
 }

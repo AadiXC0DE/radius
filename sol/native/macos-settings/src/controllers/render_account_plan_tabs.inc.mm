@@ -145,6 +145,7 @@
   NSMutableArray* inlineRows = [NSMutableArray array];
   NSMutableArray<NSDictionary*>* cardSections = [NSMutableArray array];
   NSDictionary* managePlanRow = nil;
+  NSDictionary* logoutRow = nil;
   NSMutableDictionary* currentCardSection = nil;
 
   for (NSDictionary* row in rows) {
@@ -153,6 +154,10 @@
 
     if ([rowId isEqualToString:@"manage-plan"] || [rowId isEqualToString:@"upgrade-plan"]) {
       managePlanRow = row;
+      continue;
+    }
+    if ([rowId isEqualToString:@"logout"]) {
+      logoutRow = row;
       continue;
     }
 
@@ -189,17 +194,33 @@
     detailY += rowHeight;
   }
 
-  // Render manage/upgrade button
-  if (managePlanRow) {
-    NSString* buttonLabel = NativeString(managePlanRow[@"buttonLabel"], @"Manage Plan");
-    NSDictionary* actionPayload = ActionPayloadForRow(managePlanRow);
+  // Render account action buttons.
+  if (managePlanRow || logoutRow) {
     CGFloat btnY = margin + cardHeight - 32.0;
-    NSButton* btn = [self makeButton:buttonLabel action:@selector(performNativeRowAction:)];
-    objc_setAssociatedObject(btn, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [btn sizeToFit];
-    CGFloat btnWidth = MAX(btn.frame.size.width + 24.0, 120.0);
-    btn.frame = NSMakeRect(detailX + detailWidth - btnWidth, btnY, btnWidth, 28.0);
-    [self.paneContainer addSubview:btn];
+    CGFloat rightEdge = detailX + detailWidth;
+
+    if (managePlanRow) {
+      NSString* buttonLabel = NativeString(managePlanRow[@"buttonLabel"], @"Manage Plan");
+      NSDictionary* actionPayload = ActionPayloadForRow(managePlanRow);
+      NSButton* btn = [self makeButton:buttonLabel action:@selector(performNativeRowAction:)];
+      objc_setAssociatedObject(btn, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      [btn sizeToFit];
+      CGFloat btnWidth = MAX(btn.frame.size.width + 24.0, 120.0);
+      btn.frame = NSMakeRect(rightEdge - btnWidth, btnY, btnWidth, 28.0);
+      [self.paneContainer addSubview:btn];
+      rightEdge -= btnWidth + 8.0;
+    }
+
+    if (logoutRow) {
+      NSString* buttonLabel = NativeString(logoutRow[@"buttonLabel"], @"Logout");
+      NSDictionary* actionPayload = ActionPayloadForRow(logoutRow);
+      NSButton* btn = [self makeButton:buttonLabel action:@selector(performNativeRowAction:)];
+      objc_setAssociatedObject(btn, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      [btn sizeToFit];
+      CGFloat btnWidth = MAX(btn.frame.size.width + 24.0, 82.0);
+      btn.frame = NSMakeRect(rightEdge - btnWidth, btnY, btnWidth, 28.0);
+      [self.paneContainer addSubview:btn];
+    }
   }
 
   // Render card-style sections (Connections, etc.) on the right side below inline rows

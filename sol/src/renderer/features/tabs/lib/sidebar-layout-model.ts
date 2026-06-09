@@ -288,6 +288,7 @@ export function resolvePreparedSidebarBlockTargetIndex(
     slotsBeforePointer += item.tabIds.length
   }
 
+  if (input.direction === 'up') return slotsBeforePointer
   return targetIndex
 }
 

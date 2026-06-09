@@ -38,6 +38,7 @@ import { isSidebarDragDebugEnabled, logSidebarDragDebug } from '@renderer/featur
 import {
   SIDEBAR_PINNED_BOUNDARY_EXIT_SLOP_PX,
   SIDEBAR_PINNED_BOUNDARY_NORMAL_TAB_EXIT_SLOP_PX,
+  SIDEBAR_PINNED_BOUNDARY_SINGLE_SOURCE_EXIT_SLOP_PX,
   SIDEBAR_PINNED_DROP_ZONE_EXIT_SLOP_PX,
   SIDEBAR_PINNED_GROUP_DROP_ZONE_EXIT_SLOP_PX,
   isClientPointInsideSidebarPinnedDropZone,
@@ -126,6 +127,28 @@ function summarizeSidebarGroupBoundary(boundary: SidebarGroupBoundary | undefine
         top: boundary.top,
       }
     : null
+}
+
+function summarizeClientRect(rect: DOMRect | null) {
+  return rect
+    ? {
+        bottom: Math.round(rect.bottom * 100) / 100,
+        height: Math.round(rect.height * 100) / 100,
+        left: Math.round(rect.left * 100) / 100,
+        right: Math.round(rect.right * 100) / 100,
+        top: Math.round(rect.top * 100) / 100,
+        width: Math.round(rect.width * 100) / 100,
+      }
+    : null
+}
+
+function resolvePinnedSourceBoundaryExitSlopPx(input: {
+  pinnedTabSlotEntriesLength: number
+  sourcePinned: boolean
+}) {
+  return input.sourcePinned && input.pinnedTabSlotEntriesLength === 1
+    ? SIDEBAR_PINNED_BOUNDARY_SINGLE_SOURCE_EXIT_SLOP_PX
+    : SIDEBAR_PINNED_BOUNDARY_EXIT_SLOP_PX
 }
 
 function normalPreviewRectFromPointer(event: SidebarPointerMoveFrame, stripRect: DOMRect | null) {
@@ -262,6 +285,7 @@ export function handleSidebarTabPointerMove(
     dragSessionRef,
     findCollapsedGroupTitleAtPointer,
     pendingGroupDropRef,
+    pinnedTabSlotEntriesLength,
     readPinnedDropGeometryClientRects,
     readPinnedDropInsertionIndex,
     readPinnedPreviewLayout,
@@ -419,6 +443,10 @@ export function handleSidebarTabPointerMove(
     event.clientX >= pinnedBoundary.left &&
     event.clientX <= pinnedBoundary.right &&
     projectedSourceCenterY <= pinnedBoundary.y + SIDEBAR_PINNED_BOUNDARY_NORMAL_TAB_EXIT_SLOP_PX
+  const sourcePinnedBoundaryExitSlopPx = resolvePinnedSourceBoundaryExitSlopPx({
+    pinnedTabSlotEntriesLength,
+    sourcePinned: current.sourcePinned,
+  })
   const pinnedDropSurfaceEntered =
     !leftStripBand &&
     (current.sourcePinned
@@ -449,7 +477,7 @@ export function handleSidebarTabPointerMove(
               sourcePinned: current.sourcePinned,
             },
             pinnedBoundary,
-            SIDEBAR_PINNED_BOUNDARY_EXIT_SLOP_PX,
+            sourcePinnedBoundaryExitSlopPx,
           )
           : pointerInPinnedDropZoneExitBuffer)
       : (normalTabPinnedRetainActive || (
@@ -462,22 +490,56 @@ export function handleSidebarTabPointerMove(
   current.pinnedDropSurfaceLatched = pinnedDropSurfaceActive
   if (pinnedDropSurfaceActive !== wasPinnedDropSurfaceActive) {
     setPinnedDropTargetActive(pinnedDropSurfaceActive)
+    logSidebarDragDebug('pinned-drag:surface-change', {
+      draggedLeadingEdgeInPinnedDropZoneExitBuffer,
+      leftStripBand,
+      normalTabPinnedEntryActive,
+      normalTabPinnedRetainActive,
+      pinnedBoundary,
+      pinnedBoundaryRect: summarizeClientRect(pinnedBoundaryRect),
+      pinnedDropSurfaceActive,
+      pinnedDropSurfaceEntered,
+      pinnedDropSurfaceRetained,
+      pinnedDropZoneRect: summarizeClientRect(pinnedDropZoneRect),
+      pointer: { x: event.clientX, y: event.clientY },
+      pointerInPinnedDropZone,
+      pointerInPinnedDropZoneExitBuffer,
+      pointerInPinnedGroupDropZone,
+      projectedSourceCenterY,
+      projectedSourceTop,
+      sourceGrabOffsetY,
+      sourcePinnedBoundaryExitSlopPx,
+      sourcePinned: current.sourcePinned,
+      tabId: current.tabId,
+      wasPinnedDropSurfaceActive,
+    })
   }
   if (dragDebugEnabled) {
     logSidebarDragDebug('move:zones', {
       cachedPinnedGroupDrop: summarizeSidebarPendingDrop(current.lastPinnedGroupPendingDrop),
+      draggedLeadingEdgeInPinnedDropZoneExitBuffer,
       direction: current.lastMainAxisDirection,
       dragStage: current.dragStage,
       leftStripBand,
+      normalTabPinnedEntryActive,
+      normalTabPinnedRetainActive,
       pendingGroupDrop: summarizeSidebarPendingDrop(pendingGroupDropRef.current),
+      pinnedBoundary,
+      pinnedBoundaryRect: summarizeClientRect(pinnedBoundaryRect),
       pinnedDropSurfaceActive,
       pinnedDropSurfaceEntered,
       pinnedDropSurfaceRetained,
+      pinnedDropZoneRect: summarizeClientRect(pinnedDropZoneRect),
       pointer: { x: event.clientX, y: event.clientY },
       pointerInPinnedDropZone,
+      pointerInPinnedDropZoneExitBuffer,
       pointerInPinnedGroupDropZone,
       pointerInPinnedGroupDropZoneCore,
+      projectedSourceCenterY,
+      projectedSourceTop,
       sourceGroupId: current.sourceGroupId,
+      sourceGrabOffsetY,
+      sourcePinnedBoundaryExitSlopPx,
       sourcePinned: current.sourcePinned,
       tabId: current.tabId,
     })
@@ -651,6 +713,21 @@ export function handleSidebarTabPointerMove(
           sourcePinned: current.sourcePinned,
           targetIndex: pinnedDropIndex,
         })
+      logSidebarDragDebug('pinned-drag:preview', {
+        currentPinnedDropIndex: current.pinnedDropIndex,
+        pinnedDropIndex,
+        pinnedDropSurfaceActive,
+        pinnedPreviewLayout: pinnedPreviewLayout
+          ? {
+              index: pinnedPreviewLayout.index,
+              rect: pinnedPreviewLayout.rect,
+            }
+          : null,
+        pointer: { x: event.clientX, y: event.clientY },
+        sourcePinned: current.sourcePinned,
+        tabId: current.tabId,
+        usedPinnedRuntimePreview,
+      })
       if (usedPinnedRuntimePreview) {
         if (current.pinnedDropIndex !== pinnedDropIndex) {
           setPinnedDropPreviewIndex(null)
@@ -1616,6 +1693,13 @@ export function handleSidebarTabPointerMove(
           sourcePinned: true,
           targetIndex: pinnedDropIndex,
         })
+      logSidebarDragDebug('pinned-drag:initial-preview', {
+        pinnedDropIndex,
+        pinnedDropZoneRect: summarizeClientRect(pinnedDropZoneRect),
+        pointer: { x: event.clientX, y: event.clientY },
+        tabId: current.tabId,
+        usedInitialPinnedRuntimePreview,
+      })
     }
     const initialGrabOffsetY =
       current.sourcePinned && initialPreviewShape === 'pinned'
@@ -1819,6 +1903,7 @@ export async function handleSidebarTabPointerEnd(
     discardTabTearOutPrime,
     dragSessionRef,
     pendingGroupDropRef,
+    pinnedTabSlotEntriesLength,
     holdNormalRowsForPinnedTabHandoff,
     readGroupedDropSlotScreenRect,
     readPinnedDropGeometryClientRects,
@@ -1916,11 +2001,17 @@ export async function handleSidebarTabPointerEnd(
       : undefined,
   )
   const releasedSourceGrabOffsetY = current.startY - current.tabRect.top
+  const releasedProjectedSourceTop = event.clientY - releasedSourceGrabOffsetY
+  const releasedProjectedSourceCenterY = releasedProjectedSourceTop + current.tabRect.height / 2
+  const releasedSourcePinnedBoundaryExitSlopPx = resolvePinnedSourceBoundaryExitSlopPx({
+    pinnedTabSlotEntriesLength,
+    sourcePinned: current.sourcePinned,
+  })
   const releasedLeadingEdgeInPinnedDropZone = isSidebarPinnedDropLeadingEdgeActive(
     {
       clientX: event.clientX,
       direction: current.lastMainAxisDirection,
-      leadingEdgeY: event.clientY - releasedSourceGrabOffsetY,
+      leadingEdgeY: releasedProjectedSourceTop,
     },
     releasedPinnedDropZoneRect,
     current.pinnedDropSurfaceLatched
@@ -1930,13 +2021,13 @@ export async function handleSidebarTabPointerEnd(
   const releasedInPinnedBoundary = isSidebarPinnedBoundaryActive(
     {
       clientX: event.clientX,
-      leadingEdgeY: event.clientY - releasedSourceGrabOffsetY,
+      leadingEdgeY: releasedProjectedSourceTop,
       pointerY: event.clientY,
       sourcePinned: current.sourcePinned,
     },
     releasedPinnedBoundary,
     current.pinnedDropSurfaceLatched
-      ? SIDEBAR_PINNED_BOUNDARY_EXIT_SLOP_PX
+      ? releasedSourcePinnedBoundaryExitSlopPx
       : undefined,
   )
   const releasedInPinnedDropZone =
@@ -1985,9 +2076,17 @@ export async function handleSidebarTabPointerEnd(
     releasedInPinnedDropZone,
     releasedInPinnedGroupDropZone,
     releasedInPinnedGroupDropZoneCore,
+    releasedLeadingEdgeInPinnedDropZone,
+    releasedPinnedBoundary,
+    releasedPinnedBoundaryRect: summarizeClientRect(releasedPinnedBoundaryRect),
+    releasedPinnedDropZoneRect: summarizeClientRect(releasedPinnedDropZoneRect),
     releasedPinnedDropIndex,
     releasedPinnedGroupSourceExitActive,
     releasedPointerInPinnedDropZone,
+    releasedProjectedSourceCenterY,
+    releasedProjectedSourceTop,
+    releasedSourceGrabOffsetY,
+    releasedSourcePinnedBoundaryExitSlopPx,
     releaseSourcePinnedGroup,
     sourceGroupId: current.sourceGroupId,
     sourcePinned: current.sourcePinned,

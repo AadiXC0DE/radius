@@ -61,7 +61,10 @@ export function TabsSidebarGroupHeaderRow({
   const isProjectGroup = item.group.kind === 'project-chat'
   const isDraggingTabFromGroup =
     state.draggingTabId !== null && item.group.tabIds.includes(state.draggingTabId)
-  const headerDataActive = !groupBackgroundIsSuppressed && !isDraggingGroup && !isTornOutGroup && groupIsActive ? 'true' : 'false'
+  const headerDataActive =
+    !groupBackgroundIsSuppressed && !isTornOutGroup && (groupIsActive || isDraggingGroup)
+      ? 'true'
+      : 'false'
   const headerDataHovered =
     !groupBackgroundIsSuppressed &&
     (!state.isTabDragInProgress || isDraggingTabFromGroup) &&
@@ -107,6 +110,11 @@ export function TabsSidebarGroupHeaderRow({
         onClick={(event) => {
           const target = event.target as HTMLElement
           if (target.closest('input, .tabs-sidebar__group-toggle, .tabs-sidebar__group-menu')) return
+          if (actions.consumeGroupHeaderClickSuppression(item.group.id)) {
+            event.preventDefault()
+            event.stopPropagation()
+            return
+          }
           actions.toggleGroupCollapsed(item.group.id)
         }}
         onKeyDown={(event) => {

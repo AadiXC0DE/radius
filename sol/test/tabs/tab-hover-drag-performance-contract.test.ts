@@ -131,7 +131,7 @@ test('drag geometry and sidebar rows avoid per-pointer full-list work', async ()
   )
   assert.match(
     sidebarDragGeometry,
-    /resolvePreparedSidebarBlockTargetIndex\(\{[\s\S]*?blockItems: preparedSidebarDragGeometryRef\.current\.blockItems/,
+    /const blockItems = preparedSidebarDragGeometryRef\.current\.blockItems[\s\S]*?resolvePreparedSidebarBlockTargetIndex\(\{[\s\S]*?blockItems/,
     'sidebar block reordering should resolve targets from prepared geometry',
   )
 })
@@ -930,8 +930,8 @@ test('sidebar group-header reorder previews during pointermove and commits once 
   )
   assert.match(
     sidebarGroupPointerFlow,
-    /reorderTabBlock\(draggedTabIds, targetIndex\)/,
-    'group-header pointerup should commit the previewed block reorder once',
+    /reorderTabGroup\(groupDrag\.groupId, draggedTabIds, targetIndex\)/,
+    'group-header pointerup should commit the previewed group reorder once',
   )
 })
 

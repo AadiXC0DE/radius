@@ -102,7 +102,19 @@ import {
   type PermissionPopoverRequest,
 } from '@shared/permissions/contracts'
 import {
+  AUTH_CHANGED_EVENT,
+  AUTH_GET_STATUS_CHANNEL,
+  AUTH_LOGOUT_CHANNEL,
+  AUTH_PASSWORD_LOGIN_CHANNEL,
+  AUTH_PASSWORD_SIGNUP_CHANNEL,
+  AUTH_PASSWORD_VERIFY_EMAIL_CHANNEL,
+  AUTH_START_LOGIN_CHANNEL,
   AUTH_SHOW_DIALOG_CHANNEL,
+  type BrowserShellAuthLoginRequest,
+  type BrowserShellAuthLoginResult,
+  type BrowserShellAuthPasswordLoginRequest,
+  type BrowserShellAuthPasswordVerifyEmailRequest,
+  type BrowserShellAuthStatus,
   type BrowserShellAuthDialogRequest,
   type BrowserShellAuthDialogResponse,
 } from '@shared/auth/contracts'
@@ -1614,6 +1626,33 @@ export const browserShell = {
 
   profiles: profilesApi,
 
+  getAuthStatus: () => {
+    return ipcRenderer.invoke(AUTH_GET_STATUS_CHANNEL) as Promise<BrowserShellAuthStatus>
+  },
+  startLogin: (request?: BrowserShellAuthLoginRequest) => {
+    return ipcRenderer.invoke(AUTH_START_LOGIN_CHANNEL, request) as Promise<BrowserShellAuthLoginResult>
+  },
+  loginWithPassword: (request: BrowserShellAuthPasswordLoginRequest) => {
+    return ipcRenderer.invoke(AUTH_PASSWORD_LOGIN_CHANNEL, request) as Promise<BrowserShellAuthLoginResult>
+  },
+  signUpWithPassword: (request: BrowserShellAuthPasswordLoginRequest) => {
+    return ipcRenderer.invoke(AUTH_PASSWORD_SIGNUP_CHANNEL, request) as Promise<BrowserShellAuthLoginResult>
+  },
+  verifyEmailWithCode: (request: BrowserShellAuthPasswordVerifyEmailRequest) => {
+    return ipcRenderer.invoke(AUTH_PASSWORD_VERIFY_EMAIL_CHANNEL, request) as Promise<BrowserShellAuthLoginResult>
+  },
+  logout: () => {
+    return ipcRenderer.invoke(AUTH_LOGOUT_CHANNEL) as Promise<boolean>
+  },
+  onAuthChanged: (callback: (status: BrowserShellAuthStatus) => void) => {
+    const handler = (_event: IpcRendererEvent, status: BrowserShellAuthStatus) => {
+      callback(status)
+    }
+    ipcRenderer.on(AUTH_CHANGED_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(AUTH_CHANGED_EVENT, handler)
+    }
+  },
   isAuthenticated: () => {
     return ipcRenderer.invoke('browser-shell:auth:is-authenticated') as Promise<boolean>
   },

@@ -1647,21 +1647,43 @@ export function useContentViewRuntime(options: {
     (groupId: string, newIndex: number) => {
       const group = tabGroups.find((candidate) => candidate.id === groupId)
       if (!group) return
-      const groupTabIds = manager.list()
-        .map((handle) => handle.id)
-        .filter((tabId) => group.tabIds.includes(tabId))
+      const liveTabIds = manager.list().map((handle) => handle.id)
+      const groupTabIds = liveTabIds.filter((tabId) => group.tabIds.includes(tabId))
       if (groupTabIds.length === 0) return
+      const nextOrder = moveTabIdBlockInOrder(liveTabIds, groupTabIds, newIndex)
+      logSidebarDragDebug('runtime:reorder-tab-group', {
+        groupId,
+        groupTabIds,
+        liveTabIds,
+        newIndex,
+        nextOrder,
+      })
       const nativeGroupId = resolveNativeTabGroupId(group)
+      let movedNativeGroup = false
       if (nativeGroupId !== null) {
         try {
           window.webContents?.moveTabGroup?.(nativeGroupId, newIndex)
+          movedNativeGroup = true
         } catch (error) {
           console.warn('[browser-shell] failed to move native tab group', error)
         }
       }
-      reorderTabBlock(groupTabIds, newIndex)
+      const handleById = new Map(manager.list().map((handle) => [handle.id, handle]))
+      const orderedHandles: WebContentsHandle[] = []
+      for (const tabId of nextOrder) {
+        const handle = handleById.get(tabId)
+        if (handle) orderedHandles.push(handle)
+      }
+      if (movedNativeGroup) {
+        manager.reorderLocal(orderedHandles)
+      } else {
+        reorderManagerToTabIds(nextOrder)
+      }
+      setTabSlots((prev) => orderTabSlotsByTabIds(prev, nextOrder))
+      setTabGroups((prev) => pruneTabGroups(prev, nextOrder))
+      syncTabs()
     },
-    [manager, reorderTabBlock, tabGroups],
+    [manager, reorderManagerToTabIds, syncTabs, tabGroups],
   )
 
   const moveTabToSidebarSlot = React.useCallback(

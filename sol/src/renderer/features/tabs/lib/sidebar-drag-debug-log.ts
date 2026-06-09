@@ -1,5 +1,7 @@
 const SIDEBAR_DRAG_DEBUG_ENDPOINT = 'http://127.0.0.1:7432/sidebar-drag'
 const SIDEBAR_PINNED_GROUP_DEBUG_RUN_ID = 'pinned-group-drag-r1'
+const SIDEBAR_DRAG_DEBUG_STORAGE_KEY = 'browser-shell:sidebar-drag-debug'
+const LEGACY_PINNED_GROUP_DRAG_DEBUG_STORAGE_KEY = 'browser-shell:pinned-group-drag-debug'
 
 let sidebarDragDebugSeq = 0
 
@@ -19,10 +21,14 @@ export function isSidebarDragDebugEnabled(): boolean {
   if (!import.meta.env?.DEV) return false
   if (typeof window === 'undefined') return false
   try {
-    if (window.localStorage.getItem('browser-shell:pinned-group-drag-debug') === '0') return false
-    return true
+    return (
+      window.localStorage.getItem(SIDEBAR_DRAG_DEBUG_STORAGE_KEY) === '1' ||
+      window.sessionStorage.getItem(SIDEBAR_DRAG_DEBUG_STORAGE_KEY) === '1' ||
+      window.localStorage.getItem(LEGACY_PINNED_GROUP_DRAG_DEBUG_STORAGE_KEY) === '1' ||
+      window.sessionStorage.getItem(LEGACY_PINNED_GROUP_DRAG_DEBUG_STORAGE_KEY) === '1'
+    )
   } catch {
-    return true
+    return false
   }
 }
 

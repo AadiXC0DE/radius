@@ -8,6 +8,7 @@ import { is } from '@electron-toolkit/utils'
 import {
   buildBrowserWindowOptions,
   keepTrafficLightsVisibleInFullscreen,
+  type BrowserWindowMode,
 } from '@main/windows/browser-window-options'
 import { resolveInitialBrowserWindowState } from '@main/windows/window-session-state'
 import { getNativeSettingsPreferences } from '@main/features/settings/settings-preferences-store'
@@ -29,6 +30,7 @@ import {
 } from '@shared/tabs/tab-session'
 
 interface CreateBrowserWindowOptions {
+  authWindow?: boolean
   bounds?: Rectangle
   show?: boolean
   partition?: string
@@ -73,6 +75,7 @@ export function buildWindowOptions(
   additionalArguments: string[] = [],
   browserTabSessionWindow: BrowserShellTabSessionSnapshot | null = null,
   partition?: string,
+  mode: BrowserWindowMode = 'browser',
 ): BrowserWindowConstructorOptions {
   // Read the persisted tab layout so the macOS traffic-light origin
   // is correct from the very first paint. The settings IPC also
@@ -87,6 +90,7 @@ export function buildWindowOptions(
     additionalArguments,
     browserTabSessionWindow,
     partition,
+    mode,
   )
 }
 
@@ -215,6 +219,7 @@ function syncNativeBrowserTabRestore(
 
 export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): BrowserWindow {
   const {
+    authWindow = false,
     beforeLoad,
     bounds,
     browserTabSessionWindow,
@@ -224,21 +229,27 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     show = true,
     tabSessionWindowId,
   } = options
-  const persistedWindowState = browserTabSessionWindow?.window
-    ?? readTabSessionWindowState(profileId ?? null, tabSessionWindowId)
+  const mode: BrowserWindowMode = authWindow ? 'auth' : 'browser'
+  const persistedWindowState = authWindow
+    ? null
+    : (browserTabSessionWindow?.window
+      ?? readTabSessionWindowState(profileId ?? null, tabSessionWindowId))
   const initialWindowState = resolveInitialBrowserWindowState(
     bounds,
     bounds ? null : persistedWindowState,
   )
-  const initialTabSession = browserTabSessionWindow ?? (tabSessionWindowId
-    ? readTabSessionSnapshot(profileId ?? null, tabSessionWindowId)
-    : null)
+  const initialTabSession = authWindow
+    ? null
+    : browserTabSessionWindow ?? (tabSessionWindowId
+      ? readTabSessionSnapshot(profileId ?? null, tabSessionWindowId)
+      : null)
   const window = new BrowserWindow(buildWindowOptions(
     initialWindowState.bounds,
     show,
     initialTabSessionArguments(initialTabSession),
     initialTabSession,
     partition,
+    mode,
   ))
   const windowId = window.id
   const { webContents } = window

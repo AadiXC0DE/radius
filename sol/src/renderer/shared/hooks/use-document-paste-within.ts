@@ -7,10 +7,10 @@ import { useLatestRef } from './use-latest-ref'
  * target is inside the supplied container ref.
  *
  * Useful when the input we care about is composed deep inside a
- * third-party editor (TipTap) whose own paste handlers swallow the
- * `ClipboardEvent` before it bubbles to the input wrapper. The browser
- * fires `'paste'` on `document` regardless, so we filter by container
- * containment here.
+ * third-party editor (TipTap) whose own paste handlers can consume the
+ * `ClipboardEvent` before it bubbles to the input wrapper. Listen in
+ * capture phase so image clipboard payloads are attached before the
+ * editor falls back to inserting any accompanying text/html representation.
  */
 export function useDocumentPasteWithin(
   containerRef: React.RefObject<HTMLElement | null>,
@@ -26,7 +26,7 @@ export function useDocumentPasteWithin(
       onPasteRef.current(event)
     }
 
-    document.addEventListener('paste', handler)
-    return () => document.removeEventListener('paste', handler)
+    document.addEventListener('paste', handler, true)
+    return () => document.removeEventListener('paste', handler, true)
   }, [containerRef, onPasteRef])
 }

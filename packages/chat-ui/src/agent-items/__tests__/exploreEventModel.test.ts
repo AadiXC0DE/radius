@@ -198,6 +198,35 @@ describe('explore event model', () => {
     expect(payload.copyText).toContain('"status": 404')
   })
 
+  it('keeps a single completed browser harness row expandable even when its label matches the summary', () => {
+    const model = __sharedInterleavedExploreViewTest.buildWorkModel([
+      tool({
+        callId: 'browser-run',
+        toolName: 'browser_run',
+        label: 'Using the browser',
+        status: 'completed',
+        payload: {
+          args: {
+            code: "return document.body?.innerText || ''",
+          },
+          result: {
+            success: {
+              content: [{ type: 'text', text: 'visible text' }],
+              details: { ok: true },
+            },
+          },
+        },
+      }),
+    ])
+
+    expect(__sharedInterleavedExploreViewTest.generateWorkSummary(model)).toBe('Used the browser')
+    expect(__sharedInterleavedExploreViewTest.hasOnlyRedundantSingleDetail(
+      model,
+      'Used the browser',
+      false,
+    )).toBe(false)
+  })
+
   it('redacts browser screenshot image data, typed text, and clipboard text in expanded rows', () => {
     const screenshot = tool({
       callId: 'browser-screenshot',
