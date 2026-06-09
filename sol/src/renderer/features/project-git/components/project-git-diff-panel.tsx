@@ -1,16 +1,16 @@
 import * as React from 'react'
-import { Virtualizer, WorkerPoolContextProvider } from '@pierre/diffs/react'
+import { WorkerPoolContextProvider } from '@pierre/diffs/react'
 import DiffsWorkerUrl from '../project-git-diffs-worker.ts?worker&url'
 import { RefreshCw, X } from 'lucide-react'
 
 import type { ProjectGitDiffMode } from '@shared/project-git/contracts'
 import { DiffFileSection } from './project-git-diff-file-section'
-import { PROJECT_GIT_DIFF_RENDERED_FILE_PAGE_SIZE } from './project-git-diff-panel-constants'
 import { BranchCompareSelector, DiffScopeSelector } from './project-git-diff-panel-controls'
 import type { FileEntry, ProjectGitDiffPanelProps } from './project-git-diff-panel-types'
 import { DIFF_THEME } from './project-git-diff-rendering'
 import { useProjectGitDiffData, useDiffHeaderTotals } from './use-project-git-diff-data'
 import { useProjectGitPreferredEditor } from './use-project-git-preferred-editor'
+import { VirtualList, type VirtualListHandle, type VirtualListRow } from './project-git-virtual-list'
 
 const PROJECT_GIT_TRACE_ENABLED = import.meta.env.VITE_INSPECTOR_PROJECT_GIT_TRACE === '1'
 
@@ -29,9 +29,26 @@ const DIFF_HIGHLIGHTER_OPTIONS = {
   lineDiffType: 'word-alt',
 } as const
 
-const INITIAL_RENDERED_FILE_LIMIT = PROJECT_GIT_DIFF_RENDERED_FILE_PAGE_SIZE
-const RENDERED_FILE_INCREMENT = PROJECT_GIT_DIFF_RENDERED_FILE_PAGE_SIZE
-const INITIAL_SCROLL_PRESERVATION_SUPPRESSION_MS = 1600
+// Deterministic row-height model. Rows are monospace with a fixed line
+// height, so expanded heights are computable from hunk metadata before
+// anything renders; the virtual list measures rendered rows and corrects
+// any residual estimate error with exact scroll anchoring.
+const DIFF_ROW_HEADER_HEIGHT = 36
+const DIFF_ROW_LINE_HEIGHT = 22
+const DIFF_ROW_HUNK_SEPARATOR_HEIGHT = 22
+const DIFF_ROW_BODY_CHROME_HEIGHT = 10
+const DIFF_ROW_PLACEHOLDER_BODY_HEIGHT = 88
+
+export function estimateDiffRowHeight(entry: FileEntry): number {
+  const metadata = entry.bodyMetadata
+  if (metadata) {
+    return DIFF_ROW_HEADER_HEIGHT
+      + metadata.unifiedLineCount * DIFF_ROW_LINE_HEIGHT
+      + metadata.hunks.length * DIFF_ROW_HUNK_SEPARATOR_HEIGHT
+      + DIFF_ROW_BODY_CHROME_HEIGHT
+  }
+  return DIFF_ROW_HEADER_HEIGHT + DIFF_ROW_PLACEHOLDER_BODY_HEIGHT
+}
 
 const DIFF_SCROLLER_STYLE = {
   scrollbarColor: 'rgba(115, 115, 115, 0.35) transparent',
@@ -77,14 +94,13 @@ export function ProjectGitDiffPanel({
     state,
   } = useProjectGitDiffData({ projectPath, onInitialContentReady })
   const preferredEditor = useProjectGitPreferredEditor()
-  const virtualizerHostRef = React.useRef<HTMLDivElement | null>(null)
+  const listRef = React.useRef<VirtualListHandle | null>(null)
   const selectedTargetFiles = React.useMemo(
     () => hasLoadedSelectedTarget ? state.files : [],
     [hasLoadedSelectedTarget, state.files],
   )
   const selectedTargetError = hasLoadedSelectedTarget ? state.error : null
   const { totals, hasTotals, partialTotals } = useDiffHeaderTotals(selectedTargetFiles)
-  const [renderedFileLimit, setRenderedFileLimit] = React.useState(INITIAL_RENDERED_FILE_LIMIT)
   const normalizedInitialFilePath = React.useMemo(
     () => normalizeDiffTargetFilePath(initialFilePath),
     [initialFilePath],
@@ -95,115 +111,83 @@ export function ProjectGitDiffPanel({
       : -1,
     [normalizedInitialFilePath, selectedTargetFiles],
   )
-  const fileListIdentity = `${state.loadedTarget?.projectPath ?? projectPath}|${state.loadedTarget?.mode ?? ''}|${state.loadedTarget?.baseBranch ?? ''}|${state.baseCommitOid ?? ''}|${state.changeVersion ?? ''}|${selectedTargetFiles.length}|${selectedTargetFiles[0]?.key ?? ''}|${selectedTargetFiles.at(-1)?.key ?? ''}`
   const scrollTargetIdentity = `${state.loadedTarget?.projectPath ?? projectPath}|${state.loadedTarget?.mode ?? ''}|${state.loadedTarget?.baseBranch ?? ''}|${state.baseCommitOid ?? ''}`
   const previousScrollTargetIdentityRef = React.useRef<string | null>(null)
-  const [suppressInitialScrollPreservation, setSuppressInitialScrollPreservation] = React.useState(false)
 
-  React.useEffect(() => {
-    setRenderedFileLimit(INITIAL_RENDERED_FILE_LIMIT)
-  }, [fileListIdentity])
+  const listRows = React.useMemo<VirtualListRow[]>(
+    () => selectedTargetFiles.map((entry) => ({
+      key: entry.key,
+      estimatedHeight: estimateDiffRowHeight(entry),
+    })),
+    [selectedTargetFiles],
+  )
 
-  React.useEffect(() => {
-    if (initialFileIndex < 0) return
-    setRenderedFileLimit((current) => Math.max(current, initialFileIndex + 1))
-  }, [initialFileIndex])
+  // Position the list exactly once per loaded target: at the requested file
+  // when one was given, at the top otherwise. Exact arithmetic through the
+  // virtual list — heights are known before content renders.
+  React.useLayoutEffect(() => {
+    if (!hasLoadedSelectedTarget || selectedTargetFiles.length === 0) return
+    if (previousScrollTargetIdentityRef.current === scrollTargetIdentity) return
+    if (normalizedInitialFilePath && initialFileIndex < 0) return
+    previousScrollTargetIdentityRef.current = scrollTargetIdentity
+    if (initialFileIndex >= 0) {
+      listRef.current?.scrollToIndex(initialFileIndex)
+    } else {
+      listRef.current?.scrollToTop()
+    }
+  }, [
+    hasLoadedSelectedTarget,
+    initialFileIndex,
+    normalizedInitialFilePath,
+    scrollTargetIdentity,
+    selectedTargetFiles.length,
+  ])
 
   React.useEffect(() => {
     if (hasLoadedSelectedTarget && selectedTargetFiles.length > 0) return
     previousScrollTargetIdentityRef.current = null
-    setSuppressInitialScrollPreservation(false)
   }, [hasLoadedSelectedTarget, selectedTargetFiles.length])
 
-  const visibleFiles = React.useMemo(
-    () => selectedTargetFiles.slice(0, renderedFileLimit),
-    [renderedFileLimit, selectedTargetFiles],
-  )
-  useSharedViewportFileLoader({
-    enabled: hasLoadedSelectedTarget,
-    files: visibleFiles,
-    rootHostRef: virtualizerHostRef,
-    onRequestLoad: requestFileLoad,
-  })
-  const hiddenFileCount = Math.max(selectedTargetFiles.length - visibleFiles.length, 0)
-  const nextFileCount = Math.min(RENDERED_FILE_INCREMENT, hiddenFileCount)
-  const loadMoreFiles = React.useCallback(() => {
-    setRenderedFileLimit((current) => Math.min(current + RENDERED_FILE_INCREMENT, selectedTargetFiles.length))
-  }, [selectedTargetFiles.length])
-  const hasInitialAutoPreviewLoads = React.useMemo(
-    () => visibleFiles.some(isInitialAutoPreviewLoad),
-    [visibleFiles],
-  )
-  const diffScrollerStyle = React.useMemo(
-    () => ({
-      ...DIFF_SCROLLER_STYLE,
-      overflowAnchor: suppressInitialScrollPreservation ? 'none' : undefined,
-    }) as React.CSSProperties,
-    [suppressInitialScrollPreservation],
-  )
-  React.useLayoutEffect(() => {
-    if (!hasLoadedSelectedTarget || selectedTargetFiles.length === 0) return undefined
-    if (normalizedInitialFilePath) return undefined
-    if (previousScrollTargetIdentityRef.current === scrollTargetIdentity) return undefined
-    previousScrollTargetIdentityRef.current = scrollTargetIdentity
-    setSuppressInitialScrollPreservation(true)
-    scrollDiffPanelToTop(virtualizerHostRef.current)
-
-    let frameOne = 0
-    let frameTwo = 0
-    frameOne = window.requestAnimationFrame(() => {
-      scrollDiffPanelToTop(virtualizerHostRef.current)
-      frameTwo = window.requestAnimationFrame(() => {
-        scrollDiffPanelToTop(virtualizerHostRef.current)
-      })
-    })
-
-    return () => {
-      window.cancelAnimationFrame(frameOne)
-      window.cancelAnimationFrame(frameTwo)
-    }
-  }, [hasLoadedSelectedTarget, normalizedInitialFilePath, scrollTargetIdentity, selectedTargetFiles.length])
-
-  React.useLayoutEffect(() => {
-    if (!normalizedInitialFilePath || initialFileIndex < 0) return undefined
-    if (renderedFileLimit <= initialFileIndex) return undefined
-
-    let frameOne = 0
-    let frameTwo = 0
-    frameOne = window.requestAnimationFrame(() => {
-      frameTwo = window.requestAnimationFrame(() => {
-        scrollDiffPanelToFile(virtualizerHostRef.current, normalizedInitialFilePath)
-      })
-    })
-
-    return () => {
-      window.cancelAnimationFrame(frameOne)
-      window.cancelAnimationFrame(frameTwo)
-    }
-  }, [initialFileIndex, normalizedInitialFilePath, renderedFileLimit])
+  // Lazy body loads are driven by the virtual list's overscan window: any
+  // pending row entering it gets requested; the data hook bounds concurrency.
+  const [visibleRange, setVisibleRange] = React.useState<{ startIndex: number; endIndex: number } | null>(null)
+  const handleVisibleRangeChange = React.useCallback((startIndex: number, endIndex: number) => {
+    setVisibleRange((current) =>
+      current && current.startIndex === startIndex && current.endIndex === endIndex
+        ? current
+        : { startIndex, endIndex },
+    )
+  }, [])
 
   React.useEffect(() => {
-    if (!suppressInitialScrollPreservation) return undefined
-    if (hasInitialAutoPreviewLoads) {
-      const timeoutId = window.setTimeout(() => {
-        setSuppressInitialScrollPreservation(false)
-      }, INITIAL_SCROLL_PRESERVATION_SUPPRESSION_MS)
-      return () => window.clearTimeout(timeoutId)
+    if (!visibleRange || !hasLoadedSelectedTarget) return
+    for (
+      let index = visibleRange.startIndex;
+      index <= visibleRange.endIndex && index < selectedTargetFiles.length;
+      index += 1
+    ) {
+      const entry = selectedTargetFiles[index]
+      if (entry.load.kind === 'pending' || entry.load.kind === 'refreshing') {
+        requestFileLoad(entry.key)
+      }
     }
+  }, [hasLoadedSelectedTarget, requestFileLoad, selectedTargetFiles, visibleRange])
 
-    let frameOne = 0
-    let frameTwo = 0
-    frameOne = window.requestAnimationFrame(() => {
-      frameTwo = window.requestAnimationFrame(() => {
-        setSuppressInitialScrollPreservation(false)
-      })
-    })
+  const renderListRow = React.useCallback((row: VirtualListRow, index: number) => {
+    const entry = selectedTargetFiles[index]
+    if (!entry || entry.key !== row.key) return null
+    return (
+      <DiffFileSection
+        fileKey={entry.key}
+        filePath={entry.path}
+        entry={entry}
+        projectPath={projectPath}
+        preferredEditor={preferredEditor}
+        onRequestLoad={requestFileLoad}
+      />
+    )
+  }, [preferredEditor, projectPath, requestFileLoad, selectedTargetFiles])
 
-    return () => {
-      window.cancelAnimationFrame(frameOne)
-      window.cancelAnimationFrame(frameTwo)
-    }
-  }, [hasInitialAutoPreviewLoads, suppressInitialScrollPreservation])
   const showSelectedTargetContent = hasLoadedSelectedTarget
   const showLoadingState = !showSelectedTargetContent
   const currentBranchFromOptions = React.useMemo(
@@ -298,34 +282,14 @@ export function ProjectGitDiffPanel({
             poolOptions={DIFF_WORKER_POOL_OPTIONS}
             highlighterOptions={DIFF_HIGHLIGHTER_OPTIONS}
           >
-            <div ref={virtualizerHostRef} className="h-full min-h-0 min-w-0 overflow-hidden">
-              <Virtualizer
-                className={DIFF_SCROLLER_CLASS_NAME}
-                style={diffScrollerStyle}
-                contentClassName="flex min-w-0 w-full flex-col"
-              >
-                {visibleFiles.map((entry) => (
-                  <DiffFileSection
-                    key={entry.key}
-                    fileKey={entry.key}
-                    filePath={entry.path}
-                    entry={entry}
-                    projectPath={projectPath}
-                    preferredEditor={preferredEditor}
-                    preserveScrollOnBodyReady={!suppressInitialScrollPreservation}
-                    onRequestLoad={requestFileLoad}
-                  />
-                ))}
-                {hiddenFileCount > 0 ? (
-                  <LoadMoreDiffFiles
-                    key="load-more-diff-files"
-                    hiddenFileCount={hiddenFileCount}
-                    nextFileCount={nextFileCount}
-                    onLoadMore={loadMoreFiles}
-                  />
-                ) : null}
-              </Virtualizer>
-            </div>
+            <VirtualList
+              ref={listRef}
+              rows={listRows}
+              renderRow={renderListRow}
+              className={DIFF_SCROLLER_CLASS_NAME}
+              style={DIFF_SCROLLER_STYLE}
+              onVisibleRangeChange={handleVisibleRangeChange}
+            />
           </WorkerPoolContextProvider>
         )}
       </main>
@@ -333,37 +297,9 @@ export function ProjectGitDiffPanel({
   )
 }
 
-function isInitialAutoPreviewLoad(file: FileEntry): boolean {
-  return file.load.kind === 'pending'
-    || (file.load.kind === 'loading' && !file.load.reason)
-}
-
-function scrollDiffPanelToTop(host: HTMLDivElement | null) {
-  const scroller = getDiffPanelScroller(host)
-  if (!scroller) return
-  scroller.scrollTop = 0
-}
-
-function scrollDiffPanelToFile(host: HTMLDivElement | null, filePath: string) {
-  const scroller = getDiffPanelScroller(host)
-  if (!scroller) return
-  const target = scroller.querySelector<HTMLElement>(`[data-project-git-diff-file-path="${cssEscape(filePath)}"]`)
-  target?.scrollIntoView({ block: 'start' })
-}
-
-function getDiffPanelScroller(host: HTMLDivElement | null): HTMLElement | null {
-  const scroller = host?.firstElementChild
-  return scroller instanceof HTMLElement ? scroller : null
-}
-
 function normalizeDiffTargetFilePath(path?: string | null): string | null {
   const normalized = path?.trim().replace(/\\/g, '/').replace(/^\/+/, '')
   return normalized ? normalized : null
-}
-
-function cssEscape(value: string): string {
-  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') return CSS.escape(value)
-  return value.replace(/["\\]/g, '\\$&')
 }
 
 function EmptyDiffState({ mode }: { mode: ProjectGitDiffMode }) {
@@ -412,105 +348,4 @@ function getEmptyDiffCopy(mode: ProjectGitDiffMode): { title: string; subtitle: 
     title: 'No branch changes',
     subtitle: 'This branch matches the selected base',
   }
-}
-
-function LoadMoreDiffFiles({
-  hiddenFileCount,
-  nextFileCount,
-  onLoadMore,
-}: {
-  hiddenFileCount: number
-  nextFileCount: number
-  onLoadMore: () => void
-}) {
-  return (
-    <div
-      className="flex items-center justify-between gap-3 border-b px-3 py-2 text-[11px]"
-      style={{
-        background: 'var(--diffs-bg, #fff)',
-        borderColor: 'var(--window-c-separator, #e5e5e5)',
-      }}
-    >
-      <span className="min-w-0 truncate text-neutral-500 dark:text-neutral-400">
-        {hiddenFileCount.toLocaleString()} more files
-      </span>
-      <button
-        type="button"
-        className="shrink-0 rounded border px-2 py-1 font-medium text-neutral-700 transition-colors hover:bg-neutral-50 dark:text-neutral-200 dark:hover:bg-neutral-900"
-        style={{ borderColor: 'var(--window-c-separator, #e5e5e5)' }}
-        onClick={onLoadMore}
-      >
-        Load {nextFileCount.toLocaleString()} more diffs
-      </button>
-    </div>
-  )
-}
-
-function useSharedViewportFileLoader({
-  enabled,
-  files,
-  rootHostRef,
-  onRequestLoad,
-}: {
-  enabled: boolean
-  files: Array<{ key: string, load: { kind: string } }>
-  rootHostRef: React.RefObject<HTMLDivElement | null>
-  onRequestLoad: (fileKey: string) => void
-}) {
-  const pendingFileKeys = React.useMemo(
-    () => files
-      .filter((file) => file.load.kind === 'pending' || file.load.kind === 'refreshing')
-      .map((file) => file.key),
-    [files],
-  )
-  const pendingFileKey = pendingFileKeys.join('|')
-
-  React.useEffect(() => {
-    if (!enabled || pendingFileKey.length === 0) return undefined
-    const animationFrame = window.requestAnimationFrame(() => {
-      for (const fileKey of pendingFileKeys) {
-        onRequestLoad(fileKey)
-      }
-    })
-
-    const root = rootHostRef.current?.firstElementChild
-    if (!(root instanceof HTMLElement)) {
-      return () => window.cancelAnimationFrame(animationFrame)
-    }
-
-    const pendingNodes = Array.from(
-      root.querySelectorAll<HTMLElement>('[data-project-git-diff-load-pending="true"]'),
-    )
-    if (pendingNodes.length === 0) {
-      return () => window.cancelAnimationFrame(animationFrame)
-    }
-
-    if (!('IntersectionObserver' in window)) {
-      return () => window.cancelAnimationFrame(animationFrame)
-    }
-
-    const observer = new IntersectionObserver((entries) => {
-      for (const entry of entries) {
-        if (!entry.isIntersecting && entry.intersectionRatio <= 0) continue
-        const node = entry.target
-        if (!(node instanceof HTMLElement)) continue
-        const fileKey = node.dataset.projectGitDiffFileKey
-        if (!fileKey) continue
-        onRequestLoad(fileKey)
-        observer.unobserve(node)
-      }
-    }, {
-      root,
-      rootMargin: '800px 0px',
-      threshold: 0,
-    })
-
-    for (const node of pendingNodes) {
-      observer.observe(node)
-    }
-    return () => {
-      window.cancelAnimationFrame(animationFrame)
-      observer.disconnect()
-    }
-  }, [enabled, onRequestLoad, pendingFileKey, pendingFileKeys, rootHostRef])
 }

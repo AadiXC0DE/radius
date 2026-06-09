@@ -6,7 +6,7 @@ import type { ProjectGitOpenFileExternalApp } from '@shared/project-git/contract
 import { ProjectGitDiffFileHeader } from './project-git-diff-file-header'
 import { DiffFilePlaceholderBody } from './project-git-diff-placeholder'
 import { DIFF_OPTIONS, DIFF_STYLE } from './project-git-diff-rendering'
-import type { FileEntry, FileLoadState } from './project-git-diff-panel-types'
+import type { FileEntry } from './project-git-diff-panel-types'
 
 type DiffFileSectionProps = {
   fileKey: string
@@ -14,7 +14,6 @@ type DiffFileSectionProps = {
   entry: FileEntry
   projectPath: string
   preferredEditor: ProjectGitOpenFileExternalApp
-  preserveScrollOnBodyReady: boolean
   onRequestLoad: (fileKey: string) => void
 }
 
@@ -30,7 +29,6 @@ export const DiffFileSection = React.memo(function DiffFileSection({
   entry,
   projectPath,
   preferredEditor,
-  preserveScrollOnBodyReady,
   onRequestLoad,
 }: DiffFileSectionProps) {
   const openFile = React.useCallback(async () => {
@@ -41,9 +39,6 @@ export const DiffFileSection = React.memo(function DiffFileSection({
     })
   }, [entry.path, preferredEditor, projectPath])
 
-  const rowRef = React.useRef<HTMLDivElement | null>(null)
-  usePreserveScrollAnchorOnLoadChange(rowRef, entry.load.kind, preserveScrollOnBodyReady)
-
   const bodyMetadata = entry.bodyMetadata
   const hasRenderedBody = bodyMetadata !== null
   const renderedBodyIdentity = bodyMetadata ? getRenderedBodyIdentity(entry, bodyMetadata) : null
@@ -53,43 +48,41 @@ export const DiffFileSection = React.memo(function DiffFileSection({
     [bodyMetadata, entry],
   )
   const shouldShowPlaceholderBody = !hasRenderedBody
-  const shouldRenderPlainDiffBody = hasRenderedBody
 
+  // The panel's own virtual list owns scrolling and row positioning; Pierre's
+  // internal virtualization stays disabled for every row.
   const fileDiff = (
-    <FileDiff
-      key={`${shouldRenderPlainDiffBody ? 'plain' : 'virtual'}:${renderedBodyIdentity ?? 'placeholder'}`}
-      className="block w-full min-w-0"
-      fileDiff={renderedMetadata}
-      options={DIFF_OPTIONS}
-      style={DIFF_FILE_STYLE}
-      renderCustomHeader={() => (
-        <ProjectGitDiffFileHeader
-          additions={entry.additions}
-          deletions={entry.deletions}
-          filePath={entry.path}
-          hasLineStats={entry.hasLineStats}
-          onOpenFile={openFile}
-          status={entry.status}
-        />
-      )}
-    />
+    <VirtualizerContext.Provider value={undefined}>
+      <FileDiff
+        key={`${hasRenderedBody ? 'plain' : 'virtual'}:${renderedBodyIdentity ?? 'placeholder'}`}
+        className="block w-full min-w-0"
+        fileDiff={renderedMetadata}
+        options={DIFF_OPTIONS}
+        style={DIFF_FILE_STYLE}
+        renderCustomHeader={() => (
+          <ProjectGitDiffFileHeader
+            additions={entry.additions}
+            deletions={entry.deletions}
+            filePath={entry.path}
+            hasLineStats={entry.hasLineStats}
+            onOpenFile={openFile}
+            status={entry.status}
+          />
+        )}
+      />
+    </VirtualizerContext.Provider>
   )
 
   return (
     <div
       className="relative w-full min-w-0"
-      ref={rowRef}
       data-project-git-diff-file-key={fileKey}
       data-project-git-diff-file-path={normalizeDiffFilePath(filePath)}
       data-project-git-diff-load-kind={entry.load.kind}
       data-project-git-diff-load-pending={isLoadPending ? 'true' : undefined}
       data-project-git-diff-placeholder={shouldShowPlaceholderBody ? 'true' : undefined}
     >
-      {shouldRenderPlainDiffBody ? (
-        <VirtualizerContext.Provider value={undefined}>
-          {fileDiff}
-        </VirtualizerContext.Provider>
-      ) : fileDiff}
+      {fileDiff}
       {shouldShowPlaceholderBody ? (
         <DiffFilePlaceholderBody
           entry={entry}
@@ -108,94 +101,6 @@ function getRenderedBodyIdentity(entry: FileEntry, metadata: FileDiffMetadata): 
   return `${entry.exactBodyKey}:${metadata.cacheKey ?? entry.revisionBodyKey}`
 }
 
-function usePreserveScrollAnchorOnLoadChange(
-  rowRef: React.RefObject<HTMLDivElement | null>,
-  loadKind: FileLoadState['kind'],
-  enabled: boolean,
-) {
-  const previousSnapshotRef = React.useRef<{
-    height: number
-    loadKind: FileLoadState['kind']
-    scrollParent: HTMLElement
-    top: number
-  } | null>(null)
-
-  React.useLayoutEffect(() => {
-    const row = rowRef.current
-    const scrollParent = row ? findScrollParent(row) : null
-    if (!row || !scrollParent) return
-
-    const previousSnapshot = previousSnapshotRef.current
-    const rowRect = row.getBoundingClientRect()
-    if (
-      enabled
-      && previousSnapshot
-      && previousSnapshot.scrollParent === scrollParent
-      && shouldPreserveScrollAnchor(previousSnapshot.loadKind, loadKind)
-    ) {
-      preserveScrollPositionForRowChange(previousSnapshot, rowRect, scrollParent)
-    }
-
-    previousSnapshotRef.current = {
-      height: row.getBoundingClientRect().height,
-      loadKind,
-      scrollParent,
-      top: row.getBoundingClientRect().top,
-    }
-  })
-}
-
-function shouldPreserveScrollAnchor(
-  previousLoadKind: FileLoadState['kind'],
-  nextLoadKind: FileLoadState['kind'],
-): boolean {
-  const wasPlaceholder = previousLoadKind !== 'ready' && previousLoadKind !== 'refreshing'
-  const isRenderedBody = nextLoadKind === 'ready' || nextLoadKind === 'refreshing'
-  return wasPlaceholder && isRenderedBody
-}
-
-function preserveScrollPositionForRowChange(
-  previousSnapshot: {
-    height: number
-    top: number
-  },
-  nextRowRect: DOMRect,
-  scrollParent: HTMLElement,
-) {
-  const viewportRect = scrollParent.getBoundingClientRect()
-  const previousBottom = previousSnapshot.top + previousSnapshot.height
-
-  if (previousBottom <= viewportRect.top) {
-    const heightDelta = nextRowRect.height - previousSnapshot.height
-    if (Math.abs(heightDelta) > 0.5) {
-      scrollParent.scrollTop += heightDelta
-    }
-    return
-  }
-
-  if (!isRowNearScrollViewport(nextRowRect, scrollParent)) return
-  const topDelta = nextRowRect.top - previousSnapshot.top
-  if (Math.abs(topDelta) > 0.5) {
-    scrollParent.scrollTop += topDelta
-  }
-}
-
-function findScrollParent(node: HTMLElement): HTMLElement | null {
-  let current: HTMLElement | null = node.parentElement
-  while (current) {
-    const overflowY = window.getComputedStyle(current).overflowY
-    if (overflowY === 'auto' || overflowY === 'scroll') return current
-    current = current.parentElement
-  }
-  return null
-}
-
-function isRowNearScrollViewport(rowRect: DOMRect, scrollParent: HTMLElement): boolean {
-  const viewportRect = scrollParent.getBoundingClientRect()
-  const bufferPx = viewportRect.height * 0.5
-  return rowRect.bottom >= viewportRect.top - bufferPx
-    && rowRect.top <= viewportRect.bottom + bufferPx
-}
 function placeholderMetadata(entry: FileEntry): FileDiffMetadata {
   return {
     name: entry.path,
