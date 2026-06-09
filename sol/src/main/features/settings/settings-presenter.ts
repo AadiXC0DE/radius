@@ -7,7 +7,6 @@ import type {
 
 import type { MacNativeSettingsBridge } from './native-settings-bridge'
 import { buildNativeSettingsSnapshot } from './settings-snapshot-builder'
-import { getCurrentUser } from '@main/lib/auth/workos-token-storage'
 
 export class MacNativeSettingsPresenter implements SettingsWindowPresenter {
   private latestOptions: SettingsWindowShowOptions | undefined
@@ -71,6 +70,6 @@ export class MacNativeSettingsPresenter implements SettingsWindowPresenter {
   private async buildSnapshot(
     options?: SettingsWindowShowOptions,
   ): Promise<NativeSettingsSnapshot> {
-    return await buildNativeSettingsSnapshot(options, getCurrentUser())
+    return await buildNativeSettingsSnapshot(options)
   }
 }

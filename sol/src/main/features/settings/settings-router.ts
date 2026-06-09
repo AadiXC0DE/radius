@@ -16,7 +16,6 @@ import {
   connectAgentAuth,
   disconnectAgentAuth,
 } from '@main/lib/agent-auth/agent-auth-service'
-import { clearStoredWorkOSTokens } from '@main/lib/auth/workos-token-storage'
 import {
   ensurePiAuthFile,
   ensurePiAgentDir,
@@ -354,16 +353,6 @@ async function handleMacNativeActionFailure(action: NativeSettingsAction, error:
 
 async function handleMacNativeAction(action: NativeSettingsAction): Promise<void> {
   switch (action.type) {
-    case 'open-account-portal':
-      // Stubbed: would open billing portal
-      await shell.openExternal('https://app.tryinspector.com/account')
-      return
-    case 'logout':
-      await clearStoredWorkOSTokens()
-      macPresenter?.close()
-      latestMacOptions = undefined
-      stopPiConfigRefreshWatcher()
-      return
     case 'check-for-updates':
       await runQuietSettingsUpdate(() => checkForBrowserShellUpdatesManually({ showNativePrompt: false }))
       return

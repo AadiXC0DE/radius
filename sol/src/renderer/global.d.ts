@@ -80,10 +80,6 @@ import type {
   PermissionPopoverRequest,
 } from '@shared/permissions/contracts'
 import type {
-  BrowserShellAuthLoginRequest,
-  BrowserShellAuthLoginResult,
-  BrowserShellAuthPasswordLoginRequest,
-  BrowserShellAuthStatus,
   BrowserShellAuthDialogRequest,
   BrowserShellAuthDialogResponse,
 } from '@shared/auth/contracts'
@@ -1302,22 +1298,6 @@ declare global {
 
       profiles: BrowserShellProfilesApi
       isAgentHarnessEnabled: boolean
-      getAuthStatus: () => Promise<BrowserShellAuthStatus>
-      startLogin: (request?: BrowserShellAuthLoginRequest) => Promise<BrowserShellAuthLoginResult>
-      loginWithPassword: (
-        request: BrowserShellAuthPasswordLoginRequest,
-      ) => Promise<BrowserShellAuthLoginResult>
-      signUpWithPassword: (
-        request: BrowserShellAuthPasswordLoginRequest,
-      ) => Promise<BrowserShellAuthLoginResult>
-      verifyEmailWithCode: (
-        request: import('@shared/auth/contracts').BrowserShellAuthPasswordVerifyEmailRequest,
-      ) => Promise<BrowserShellAuthLoginResult>
-      logout: () => Promise<boolean>
-      onAuthChanged: (
-        callback: (status: BrowserShellAuthStatus) => void,
-      ) => () => void
-      isAuthenticated: () => Promise<boolean>
       getAgentAuthStatuses: () => Promise<BrowserShellAgentAuthStatuses>
       onAgentAuthChanged: (
         callback: (statuses: BrowserShellAgentAuthStatuses) => void,

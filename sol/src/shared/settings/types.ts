@@ -18,45 +18,36 @@ import type {
 import type { DesktopUpdateChannel } from '@sandbox-technologies/release-kit/desktop'
 
 export type SettingsSectionId =
-  | 'account'
-  | 'plan'
   | 'tabs'
   | 'privacy'
   | 'shortcuts'
   | 'general'
   | 'chat'
   | 'memory'
-  | 'pro'
   | 'agents'
   | 'profiles'
   | 'advanced'
   | 'about'
 
 export type SettingsGroupId =
-  | 'account'
-  | 'plan'
   | 'tabs'
   | 'privacy'
   | 'shortcuts'
   | 'general'
   | 'chat'
   | 'memory'
-  | 'pro'
   | 'agents'
   | 'profiles'
   | 'advanced'
   | 'about'
 
 export type SettingsIconId =
-  | 'user'
-  | 'creditcard'
   | 'tabs'
   | 'privacy'
   | 'keyboard'
   | 'settings'
   | 'message-square'
   | 'memory'
-  | 'pro'
   | 'cpu'
   | 'users'
   | 'sliders'
@@ -145,7 +136,7 @@ export type NativeSettingsInfoRowSnapshot = {
   checkboxValue?: boolean
   toggleValue?: boolean
   menuOptions?: NativeSettingsMenuOptionSnapshot[]
-  action?: 'open-account-portal' | 'check-for-updates' | 'open-electron-section'
+  action?: 'check-for-updates' | 'open-electron-section'
   actionPayload?: NativeSettingsAction
 }
 
@@ -191,8 +182,6 @@ export type NativeSettingsShortcutsPaneSnapshot = BrowserKeybindingsSnapshot & {
 }
 
 export type NativeSettingsPaneKind =
-  | 'account'
-  | 'plan'
   | 'tabs'
   | 'shortcuts'
   | 'general'
@@ -242,8 +231,6 @@ export type NativeSettingsSnapshot = {
 }
 
 export type NativeSettingsAction =
-  | { type: 'open-account-portal' }
-  | { type: 'logout' }
   | { type: 'check-for-updates' }
   | { type: 'set-update-channel'; channel: DesktopUpdateChannel }
   | { type: 'select-section'; section: SettingsSectionId }

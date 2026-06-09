@@ -13,7 +13,7 @@
   toolbar.delegate = self;
   toolbar.displayMode = NSToolbarDisplayModeIconAndLabel;
   toolbar.allowsUserCustomization = NO;
-  toolbar.selectedItemIdentifier = self.selectedPaneId ?: @"account";
+  toolbar.selectedItemIdentifier = self.selectedPaneId ?: @"tabs";
   self.window.toolbar = toolbar;
 }
 
@@ -59,22 +59,12 @@
 #pragma mark - Pane Selection
 
 - (void)selectPane:(NSString*)paneId emitAction:(BOOL)emitAction {
-  NSString* newPaneId = paneId ?: @"account";
+  NSString* newPaneId = paneId ?: @"tabs";
   BOOL changed = ![newPaneId isEqualToString:(self.selectedPaneId ?: @"")];
   self.selectedPaneId = newPaneId;
 
   if (changed) {
     self.window.toolbar.selectedItemIdentifier = newPaneId;
-
-    // Disable resizing on the plan pane; re-enable for all others
-    BOOL isPlan = [newPaneId isEqualToString:@"plan"];
-    NSWindowStyleMask mask = self.window.styleMask;
-    if (isPlan) {
-      mask &= ~NSWindowStyleMaskResizable;
-    } else {
-      mask |= NSWindowStyleMaskResizable;
-    }
-    self.window.styleMask = mask;
 
     [self rebuildPaneContent];
   }
@@ -102,21 +92,16 @@
     [sub removeFromSuperview];
   }
 
-  NSDictionary* pane = SnapshotPane(self.snapshot, self.selectedPaneId ?: @"account");
+  NSDictionary* pane = SnapshotPane(self.snapshot, self.selectedPaneId ?: @"tabs");
   if (!pane) return;
 
   NSString* kind = NativeString(pane[@"kind"], @"electron-fallback");
-  NSString* paneId = NativeString(pane[@"id"], self.selectedPaneId ?: @"account");
-  BOOL isPlanPane = [kind isEqualToString:@"plan"];
+  NSString* paneId = NativeString(pane[@"id"], self.selectedPaneId ?: @"tabs");
   BOOL isChatPane = [kind isEqualToString:@"chat"];
-  self.scrollView.hasVerticalScroller = !isPlanPane && !isChatPane;
+  self.scrollView.hasVerticalScroller = !isChatPane;
   self.scrollView.verticalScrollElasticity = isChatPane ? NSScrollElasticityNone : NSScrollElasticityAutomatic;
 
-  if ([kind isEqualToString:@"account"]) {
-    [self renderAccountPane:pane];
-  } else if (isPlanPane) {
-    [self renderPlanPane:pane];
-  } else if ([kind isEqualToString:@"tabs"]) {
+  if ([kind isEqualToString:@"tabs"]) {
     [self renderTabsPane:pane];
   } else if ([kind isEqualToString:@"shortcuts"]) {
     [self renderShortcutsPane:pane];

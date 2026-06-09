@@ -26,7 +26,6 @@ import {
 import { BrowserShortcutsProvider } from '@renderer/lib/shortcuts/browser-shortcuts-provider'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import { recordBenchmarkSample } from '@renderer/features/tabs/lib/benchmark-diagnostics'
-import { AuthGate } from '@renderer/app/AuthGate'
 import {
   DEFAULT_PROFILE_COLOR_ID,
   getProfileColorDefinition,
@@ -1056,18 +1055,16 @@ function AppShortcuts({ children }: { children: React.ReactNode }) {
 
 export default function App() {
   return (
-    <AuthGate>
-      <ProfilesProvider>
-        <BrowserShellChatHostProvider>
-          <ChatConversationsProvider>
-            <ChatPanelProvider>
-              <AppShortcuts>
-                <AppShell />
-              </AppShortcuts>
-            </ChatPanelProvider>
-          </ChatConversationsProvider>
-        </BrowserShellChatHostProvider>
-      </ProfilesProvider>
-    </AuthGate>
+    <ProfilesProvider>
+      <BrowserShellChatHostProvider>
+        <ChatConversationsProvider>
+          <ChatPanelProvider>
+            <AppShortcuts>
+              <AppShell />
+            </AppShortcuts>
+          </ChatPanelProvider>
+        </ChatConversationsProvider>
+      </BrowserShellChatHostProvider>
+    </ProfilesProvider>
   )
 }

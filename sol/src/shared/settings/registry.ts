@@ -7,37 +7,17 @@ import type {
 } from './types'
 
 export const SETTINGS_GROUP_DEFINITIONS: SettingsGroupDefinition[] = [
-  { id: 'plan', label: 'Account', icon: 'creditcard' },
   { id: 'tabs', label: 'Tabs', icon: 'tabs' },
   { id: 'privacy', label: 'Privacy', icon: 'privacy' },
   { id: 'profiles', label: 'Profiles', icon: 'users' },
   { id: 'memory', label: 'Memory', icon: 'memory' },
   { id: 'chat', label: 'Chat', icon: 'message-square' },
-  { id: 'pro', label: 'Sol Pro', icon: 'pro' },
   { id: 'shortcuts', label: 'Shortcuts', icon: 'keyboard' },
   { id: 'advanced', label: 'Advanced', icon: 'sliders' },
   { id: 'about', label: 'Info', icon: 'info' },
 ]
 
 export const SETTINGS_SECTION_DEFINITIONS: SettingsSectionDefinition[] = [
-  {
-    id: 'account',
-    label: 'Account',
-    groupId: 'account',
-    icon: 'user',
-    aliases: [],
-    showInSidebar: false,
-    showInNativeGroup: false,
-  },
-  {
-    id: 'plan',
-    label: 'Account',
-    groupId: 'plan',
-    icon: 'creditcard',
-    aliases: ['usage', 'spending', 'billing', 'subscription', 'pricing'],
-    showInSidebar: true,
-    showInNativeGroup: true,
-  },
   {
     id: 'general',
     label: 'General',
@@ -79,15 +59,6 @@ export const SETTINGS_SECTION_DEFINITIONS: SettingsSectionDefinition[] = [
     groupId: 'memory',
     icon: 'memory',
     aliases: ['performance', 'resources'],
-    showInSidebar: true,
-    showInNativeGroup: true,
-  },
-  {
-    id: 'pro',
-    label: 'Sol Pro',
-    groupId: 'pro',
-    icon: 'pro',
-    aliases: ['upgrade', 'subscription', 'billing', 'pricing'],
     showInSidebar: true,
     showInNativeGroup: true,
   },
@@ -138,7 +109,6 @@ export const SETTINGS_SECTION_DEFINITIONS: SettingsSectionDefinition[] = [
 ]
 
 export const SETTINGS_NAV_SECTION_GROUPS: SettingsSectionId[][] = [
-  ['plan'],
   ['tabs'],
   ['privacy'],
   ['profiles'],
@@ -149,7 +119,6 @@ export const SETTINGS_NAV_SECTION_GROUPS: SettingsSectionId[][] = [
 ]
 
 export const SETTINGS_NATIVE_TOOLBAR_ITEMS: NativeSettingsToolbarItemSnapshot[] = [
-  { id: 'plan', label: 'Account', paneId: 'plan', icon: 'creditcard' },
   { id: 'tabs', label: 'Tabs', paneId: 'tabs', icon: 'square.on.square' },
   { id: 'privacy', label: 'Privacy', paneId: 'privacy', icon: 'hand.raised' },
   { id: 'profiles', label: 'Profiles', paneId: 'profiles', icon: 'person.2' },
@@ -192,26 +161,26 @@ const SETTINGS_ALIAS_LOOKUP = SETTINGS_SECTION_DEFINITIONS.reduce(
 )
 
 export function normalizeSettingsSection(section?: string): SettingsSectionId {
-  if (!section) return 'plan'
+  if (!section) return 'tabs'
   if (section in SETTINGS_ALIAS_LOOKUP) {
     return SETTINGS_ALIAS_LOOKUP[section]
   }
   if (section in SETTINGS_SECTIONS_BY_ID) {
     return section as SettingsSectionId
   }
-  return 'plan'
+  return 'tabs'
 }
 
 export function getSettingsGroupForSection(section: SettingsSectionId): SettingsGroupId {
-  return SETTINGS_SECTIONS_BY_ID[section]?.groupId ?? 'plan'
+  return SETTINGS_SECTIONS_BY_ID[section]?.groupId ?? 'tabs'
 }
 
 export function getSectionsForGroup(groupId: SettingsGroupId): SettingsSectionId[] {
-  return SETTINGS_GROUP_SECTIONS[groupId] ?? ['account']
+  return SETTINGS_GROUP_SECTIONS[groupId] ?? ['tabs']
 }
 
 export function getNativeToolbarItemIdForSection(section?: string): string {
   const normalizedSection = normalizeSettingsSection(section)
   const item = SETTINGS_NATIVE_TOOLBAR_ITEMS.find((toolbarItem) => toolbarItem.paneId === normalizedSection)
-  return item?.id ?? 'account'
+  return item?.id ?? 'tabs'
 }

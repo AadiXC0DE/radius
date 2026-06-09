@@ -1,9 +1,5 @@
 #pragma mark - Actions
 
-- (void)openAccountPortalFromButton:(id)sender {
-  EmitActionPayload(@{@"type" : @"open-account-portal"});
-}
-
 - (void)cancelProfileSheet:(id)sender {
   [self closeProfileSheet];
   (void)sender;
@@ -60,29 +56,8 @@
 - (void)openElectronSectionFromButton:(NSButton*)sender {
   EmitActionPayload(@{
     @"type" : @"open-electron-section",
-    @"section" : NativeString(sender.identifier, self.selectedPaneId ?: @"account"),
+    @"section" : NativeString(sender.identifier, self.selectedPaneId ?: @"tabs"),
   });
-}
-
-- (void)showPlanCardMenu:(NSButton*)sender {
-  id associated = objc_getAssociatedObject(sender, kActionPayloadKey);
-  NSDictionary* actionPayload = [associated isKindOfClass:[NSDictionary class]] ? (NSDictionary*)associated : nil;
-
-  NSMenu* menu = [[NSMenu alloc] init];
-  menu.autoenablesItems = NO;
-  if (@available(macOS 14.0, *)) {
-    menu.presentationStyle = NSMenuPresentationStyleRegular;
-  }
-
-  NSMenuItem* disconnectItem = [[NSMenuItem alloc] initWithTitle:@"Disconnect" action:@selector(performNativeRowAction:) keyEquivalent:@""];
-  disconnectItem.target = self;
-  if (actionPayload) {
-    objc_setAssociatedObject(disconnectItem, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  }
-  [menu addItem:disconnectItem];
-
-  NSPoint point = NSMakePoint(NSMaxX(sender.bounds), NSMaxY(sender.bounds));
-  [menu popUpMenuPositioningItem:nil atLocation:point inView:sender];
 }
 
 - (void)showChatAgentMenu:(NSButton*)sender {

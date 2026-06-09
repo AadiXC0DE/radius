@@ -58,9 +58,14 @@
 - (BOOL)showBrowserImportProgressWithData:(NSDictionary*)data;
 - (BOOL)showBrowserImportOverwriteConfirmationWithData:(NSDictionary*)data;
 - (BOOL)closeBrowserImportDialog;
+- (void)renderTabsPane:(NSDictionary*)pane;
 - (void)renderChatPane:(NSDictionary*)pane;
 - (BOOL)applyChatPaneSnapshotIfPossible:(NSDictionary*)pane;
 - (void)renderShortcutsPane:(NSDictionary*)pane;
+- (void)renderProfilesPane:(NSDictionary*)pane;
+- (void)renderRowsPane:(NSDictionary*)pane;
+- (void)renderFallbackPane:(NSDictionary*)pane;
+- (void)renderAboutPane:(NSDictionary*)pane;
 - (void)renderDiaPrivacyPane:(NSDictionary*)pane;
 - (void)renderResilientChatPaneWithPlaceholder:(NSString*)placeholder
                                   popupEnabled:(BOOL)popupEnabled

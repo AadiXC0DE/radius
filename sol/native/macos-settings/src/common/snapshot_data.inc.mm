@@ -45,9 +45,9 @@ static NSDictionary* SnapshotPane(NSDictionary* snapshot, NSString* paneId) {
 static NSString* PaneIdForToolbarItem(NSDictionary* snapshot, NSString* itemId) {
   for (NSDictionary* item in SnapshotToolbarItems(snapshot)) {
     if ([NativeString(DictionaryValue(item, @"id"), @"") isEqualToString:itemId])
-      return NativeString(DictionaryValue(item, @"paneId"), @"account");
+      return NativeString(DictionaryValue(item, @"paneId"), @"tabs");
   }
-  return @"account";
+  return @"tabs";
 }
 
 static NSString* JsonString(NSDictionary* payload) {

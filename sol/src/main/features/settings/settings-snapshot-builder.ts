@@ -64,21 +64,13 @@ type ElectronContentBlockingSession = Session & {
   getContentBlockingPrefs?: () => Partial<ElectronContentBlockingPrefs>
 }
 
-export type NativeSettingsAccountSnapshotInput = {
-  name?: string | null
-  email?: string | null
-}
-
 const NATIVE_ICON_TO_SF_SYMBOL: Record<SettingsIconId, string> = {
-  user: 'person.crop.circle',
-  creditcard: 'creditcard',
   tabs: 'square.on.square',
   privacy: 'hand.raised',
   keyboard: 'keyboard',
   settings: 'gearshape',
   'message-square': 'message',
   memory: 'signature',
-  pro: 'seal',
   cpu: 'cpu',
   users: 'person.2',
   sliders: 'slider.horizontal.3',
@@ -98,10 +90,6 @@ type ElectronProcess = NodeJS.Process & {
 
 function nativePaneKindForSection(sectionId: SettingsSectionId): NativeSettingsPaneSnapshot['kind'] {
   switch (sectionId) {
-    case 'account':
-      return 'account'
-    case 'plan':
-      return 'plan'
     case 'tabs':
       return 'tabs'
     case 'shortcuts':
@@ -127,7 +115,6 @@ const NATIVE_PANE_DEFINITIONS: NativePaneDefinition[] = SETTINGS_SECTION_DEFINIT
   }))
 
 const NATIVE_TOOLBAR_SECTION_ORDER: readonly SettingsSectionId[] = [
-  'plan',
   'tabs',
   'privacy',
   'profiles',
@@ -698,10 +685,8 @@ function getContentBlockingPrefsForSettings(
 
 export async function buildNativeSettingsSnapshot(
   options?: SettingsWindowShowOptions,
-  account?: NativeSettingsAccountSnapshotInput
 ): Promise<NativeSettingsSnapshot> {
   const selectedPaneId = normalizeSettingsSection(options?.section)
-  const displayEmail = account?.email || 'Not available'
   const appVersion = typeof app?.getVersion === 'function' ? app.getVersion() : '0.0.0'
   const preferences = getNativeSettingsPreferences()
   const effectiveUpdateChannel = getBrowserShellUpdateState().requestedChannel
@@ -714,8 +699,6 @@ export async function buildNativeSettingsSnapshot(
   // Stubbed: in the full app these come from external services
   const githubAuthenticated = false
   const githubUsername: string | undefined = undefined
-  const activePlanName = 'Free'
-  const isPro = false
   const providerAuth = Object.fromEntries(
     PI_INFERENCE_PROVIDERS.map((provider) => [provider.id, {
       connected: agentAuthStatuses[provider.id]?.connected ?? false,
@@ -747,53 +730,6 @@ export async function buildNativeSettingsSnapshot(
     const label = SETTINGS_SECTION_LABELS[pane.sectionId]
 
     switch (pane.sectionId) {
-      case 'plan':
-        panes.plan = {
-          id: 'plan',
-          label,
-          kind: 'plan',
-          title: label,
-          toolbarLabel: pane.toolbarLabel,
-          toolbarIcon: pane.toolbarIcon,
-          heroTitle: 'Welcome to Sol',
-          heroSubtitle: 'One window for all your workflows',
-          heroFooter: isPro ? 'Thank you for being a pro' : undefined,
-          fields: [
-            { id: 'first-name', label: 'First Name', value: (account?.name?.trim().split(/\s+/)[0]) || 'Not available' },
-            { id: 'last-name', label: 'Last Name', value: (account?.name?.trim().split(/\s+/).slice(1).join(' ')) || '' },
-            { id: 'email', label: 'Email', value: displayEmail },
-          ],
-          rows: [
-            infoRow('plan-name', 'Current Plan', {
-              value: activePlanName,
-            }),
-            infoRow('logout', 'Logout', {
-              buttonLabel: 'Logout',
-              actionPayload: { type: 'logout' },
-            }),
-            ...(isPro
-              ? [infoRow('manage-plan', 'Manage Plan', {
-                  buttonLabel: 'Manage Plan',
-                  actionPayload: { type: 'open-account-portal' },
-                })]
-              : [infoRow('upgrade-plan', 'Upgrade', {
-                  buttonLabel: 'Upgrade to Pro',
-                  actionPayload: { type: 'open-account-portal' },
-                })]),
-            sectionHeader('connections-header', 'GitHub'),
-            githubAuthenticated
-              ? infoRow('github', githubUsername ? `@${githubUsername}` : 'GitHub', {
-                  buttonLabel: 'Disconnect',
-                  actionPayload: { type: 'disconnect-github' },
-                })
-              : infoRow('github', 'GitHub', {
-                  buttonLabel: 'Connect',
-                  actionPayload: { type: 'connect-github' },
-                }),
-          ],
-        }
-        break
-
       case 'chat':
         panes.chat = {
           id: 'chat',
@@ -962,27 +898,6 @@ export async function buildNativeSettingsSnapshot(
         }
         break
 
-      case 'pro':
-        panes.pro = {
-          id: 'pro',
-          label,
-          kind: 'rows',
-          title: label,
-          toolbarLabel: pane.toolbarLabel,
-          toolbarIcon: pane.toolbarIcon,
-          rows: [
-            sectionHeader('sol-pro-header', 'Sol Pro'),
-            infoRow('plan-name', 'Current Plan', {
-              value: activePlanName,
-            }),
-            infoRow('upgrade-plan', isPro ? 'Manage Plan' : 'Upgrade', {
-              buttonLabel: isPro ? 'Manage Plan' : 'Upgrade to Pro',
-              actionPayload: { type: 'open-account-portal' },
-            }),
-          ],
-        }
-        break
-
       case 'profiles':
         panes.profiles = {
           id: 'profiles',
@@ -1114,7 +1029,7 @@ export async function buildNativeSettingsSnapshot(
     }
   }
 
-  const selectedToolbarItemId = toolbarItems.some((item) => item.paneId === selectedPaneId) ? selectedPaneId : 'plan'
+  const selectedToolbarItemId = toolbarItems.some((item) => item.paneId === selectedPaneId) ? selectedPaneId : 'tabs'
 
   return {
     selectedPaneId,

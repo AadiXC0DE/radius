@@ -81,28 +81,6 @@ static NSRect AspectFillRect(NSSize sourceSize, NSRect destination) {
     ceil(filledSize.height));
 }
 
-static NSRect AspectFitRect(NSSize sourceSize, NSRect destination) {
-  if (sourceSize.width <= 0 || sourceSize.height <= 0 || NSWidth(destination) <= 0 || NSHeight(destination) <= 0) {
-    return NSZeroRect;
-  }
-
-  CGFloat sourceAspect = sourceSize.width / sourceSize.height;
-  CGFloat destinationAspect = NSWidth(destination) / NSHeight(destination);
-  NSSize fittedSize = destination.size;
-
-  if (sourceAspect > destinationAspect) {
-    fittedSize.height = fittedSize.width / sourceAspect;
-  } else {
-    fittedSize.width = fittedSize.height * sourceAspect;
-  }
-
-  return NSMakeRect(
-    floor(NSMinX(destination) + (NSWidth(destination) - fittedSize.width) / 2.0),
-    floor(NSMinY(destination) + (NSHeight(destination) - fittedSize.height) / 2.0),
-    floor(fittedSize.width),
-    floor(fittedSize.height));
-}
-
 static CGFloat ImportFlowDotOffset(NSUInteger index) {
   static const CGFloat offsets[] = {
     -18.0, 7.0, -4.0, 22.0, -12.0, 15.0, -24.0, 3.0,

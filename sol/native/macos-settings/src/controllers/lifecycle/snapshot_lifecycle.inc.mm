@@ -16,7 +16,7 @@
   if (!snapshot) return NO;
 
   self.snapshot = snapshot;
-  self.selectedPaneId = NativeString(DictionaryValue(snapshot, @"selectedPaneId"), @"account");
+  self.selectedPaneId = NativeString(DictionaryValue(snapshot, @"selectedPaneId"), @"tabs");
   self.selectedProfileId = NativeString(DictionaryValue(DictionaryValue(snapshot, @"metadata"), @"profileId"), @"");
   self.profileSelectionCleared = NO;
   [self applyAppearanceFromSnapshot];
@@ -35,14 +35,14 @@
     if (!snapshot) return NO;
 
     self.snapshot = snapshot;
-    NSString* nextPaneId = NativeString(DictionaryValue(snapshot, @"selectedPaneId"), @"account");
+    NSString* nextPaneId = NativeString(DictionaryValue(snapshot, @"selectedPaneId"), @"tabs");
     self.selectedPaneId = SnapshotPane(snapshot, self.selectedPaneId ?: @"") ? (self.selectedPaneId ?: nextPaneId) : nextPaneId;
     if (!self.profileSelectionCleared) {
       self.selectedProfileId = NativeString(DictionaryValue(DictionaryValue(snapshot, @"metadata"), @"profileId"), self.selectedProfileId ?: @"");
     }
     [self applyAppearanceFromSnapshot];
     [self rebuildToolbar];
-    NSDictionary* pane = SnapshotPane(self.snapshot, self.selectedPaneId ?: @"account");
+    NSDictionary* pane = SnapshotPane(self.snapshot, self.selectedPaneId ?: @"tabs");
     if (![self applyChatPaneSnapshotIfPossible:pane]) {
       [self rebuildPaneContent];
     }
