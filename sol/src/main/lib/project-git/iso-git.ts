@@ -1160,6 +1160,88 @@ function isGitInternalPath(filepath: string): boolean {
     || filepath.includes('/.git/')
 }
 
+/**
+ * Produce per-file unified patches with one native `git diff` call for a
+ * batch of paths. Returns a map from git-relative path to its patch section
+ * (including the `diff --git` header). Paths git reports nothing for (e.g.
+ * reverted between enumerate and fetch) are absent from the map — callers
+ * fall back to the full-content path for those.
+ *
+ * Sections are matched to requested paths via exact `+++ b/<path>` /
+ * `--- a/<path>` lines against the known path set (`core.quotepath=false`
+ * keeps non-ASCII paths literal), which avoids guessing at the ambiguous
+ * `diff --git a/x b/x` header for paths containing spaces.
+ */
+export async function readNativeDiffPatches(
+  dir: string,
+  diffPrefixArgs: string[],
+  gitRelPaths: string[],
+): Promise<Map<string, string>> {
+  const patchesByPath = new Map<string, string>()
+  if (gitRelPaths.length === 0) return patchesByPath
+
+  const output = await readGitOutput(dir, [
+    '-c',
+    'core.quotepath=false',
+    ...diffPrefixArgs,
+    '--unified=3',
+    '--no-color',
+    '--no-renames',
+    '--',
+    ...gitRelPaths,
+  ], GIT_DIFF_OUTPUT_OPTIONS)
+
+  const knownPaths = new Set(gitRelPaths)
+  for (const section of splitGitDiffSections(output)) {
+    const matchedPath = matchDiffSectionToPath(section, knownPaths)
+    if (matchedPath && !patchesByPath.has(matchedPath)) {
+      patchesByPath.set(matchedPath, section)
+    }
+  }
+  return patchesByPath
+}
+
+function splitGitDiffSections(output: string): string[] {
+  const sections: string[] = []
+  let start = output.startsWith('diff --git ') ? 0 : -1
+  let searchFrom = 0
+  while (true) {
+    const next = output.indexOf('\ndiff --git ', searchFrom)
+    if (next === -1) {
+      if (start >= 0) sections.push(output.slice(start))
+      return sections
+    }
+    if (start >= 0) sections.push(output.slice(start, next + 1))
+    start = next + 1
+    searchFrom = next + 1
+  }
+}
+
+function matchDiffSectionToPath(section: string, knownPaths: Set<string>): string | null {
+  // Only scan the section header (everything before the first hunk); hunk
+  // body lines starting with `+++`/`---` must not be misread as headers.
+  const firstHunkIndex = section.indexOf('\n@@')
+  const header = firstHunkIndex === -1 ? section : section.slice(0, firstHunkIndex)
+  for (const line of header.split('\n')) {
+    let candidate: string | null = null
+    if (line.startsWith('+++ b/')) candidate = line.slice('+++ b/'.length)
+    else if (line.startsWith('--- a/')) candidate = line.slice('--- a/'.length)
+    if (candidate !== null) {
+      const normalized = candidate.replace(/\t.*$/, '')
+      if (knownPaths.has(normalized)) return normalized
+    }
+  }
+  return null
+}
+
+/** True when a git patch section indicates binary content on either side. */
+export function isBinaryPatchSection(section: string): boolean {
+  const firstHunkIndex = section.indexOf('\n@@')
+  const header = firstHunkIndex === -1 ? section : section.slice(0, firstHunkIndex)
+  return header.includes('\nBinary files ') || header.includes('\nGIT binary patch')
+    || header.startsWith('Binary files ')
+}
+
 export async function listWorkdirChangedPaths(
   dir: string,
   scopePrefix: string | null = null,

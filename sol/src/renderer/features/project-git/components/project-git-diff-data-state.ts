@@ -1,5 +1,7 @@
 import { parseDiffFromFile, type FileContents, type FileDiffMetadata } from '@pierre/diffs'
 
+import { parsePatchToMetadata } from '../project-git-patch-parse'
+
 import type {
   ProjectGitBranchDiffEnumerateResponse,
   ProjectGitBranchDiffEnumerateFile,
@@ -873,12 +875,25 @@ export type ParseFileDiff = (
   newFile: FileContents,
 ) => FileDiffMetadata | Promise<FileDiffMetadata>
 
+export type ParseFilePatch = (
+  patch: string,
+  name: string,
+  cacheKey: string,
+) => FileDiffMetadata | Promise<FileDiffMetadata>
+
+// Sanity ceiling for parsing a single file's patch. Hard render limits reject
+// far below this post-parse; the ceiling only protects the parse worker from
+// pathological context inflation (unified context lines are not "changed"
+// content, so they evade the changed-bytes limits until after parsing).
+const PATCH_PARSE_CEILING_BYTES = 48 * 1024 * 1024
+
 export async function loadFileEntry(
   projectPath: string,
   target: FileEntry,
   options: {
     automatic: boolean
     parseDiff?: ParseFileDiff
+    parsePatch?: ParseFilePatch
   },
   fetchFile: () => Promise<ProjectGitBranchDiffFileResponse>,
   traceProjectGit: TraceProjectGit = () => undefined,
@@ -916,51 +931,88 @@ export async function loadFileEntry(
       return { kind: 'binary' }
     }
 
-    const baseContent = response.baseContent ?? ''
-    const currentContent = response.currentContent ?? ''
-    const baseBytes = getUtf8ByteLength(baseContent)
-    const currentBytes = getUtf8ByteLength(currentContent)
-    const contentBytes = baseBytes + currentBytes
-    if (options.automatic && contentBytes > AUTO_LOAD_MAX_CONTENT_BYTES) {
-      traceProjectGit('file-load:auto-size-paused', {
-        projectPath,
-        path: target.path,
-        elapsedMs: Math.round(performance.now() - startedAt),
-        contentBytes,
-      })
-      return { kind: 'deferred', reason: 'content-size', canLoad: true }
-    }
+    let metadata: FileDiffMetadata
+    let loadedBytes: number
+    if (typeof response.patch === 'string') {
+      // Patch path: git already computed the hunks; payload and parse cost
+      // scale with change size, not file size.
+      const patchBytes = getUtf8ByteLength(response.patch)
+      loadedBytes = patchBytes
+      if (options.automatic && patchBytes > AUTO_LOAD_MAX_CONTENT_BYTES) {
+        traceProjectGit('file-load:auto-size-paused', {
+          projectPath,
+          path: target.path,
+          elapsedMs: Math.round(performance.now() - startedAt),
+          patchBytes,
+        })
+        return { kind: 'deferred', reason: 'content-size', canLoad: true }
+      }
+      if (patchBytes > PATCH_PARSE_CEILING_BYTES) {
+        traceProjectGit('file-load:too-large', {
+          projectPath,
+          path: target.path,
+          elapsedMs: Math.round(performance.now() - startedAt),
+          preParse: true,
+          patchBytes,
+        })
+        return createHardFileLimitLoadState({
+          changedLines: null,
+          changedBytes: patchBytes,
+          maxChangedLineBytes: null,
+        })
+      }
+      metadata = await (options.parsePatch ?? parsePatchToMetadata)(
+        response.patch,
+        target.path,
+        `project-git-patch:${target.key}`,
+      )
+    } else {
+      const baseContent = response.baseContent ?? ''
+      const currentContent = response.currentContent ?? ''
+      const baseBytes = getUtf8ByteLength(baseContent)
+      const currentBytes = getUtf8ByteLength(currentContent)
+      loadedBytes = baseBytes + currentBytes
+      if (options.automatic && loadedBytes > AUTO_LOAD_MAX_CONTENT_BYTES) {
+        traceProjectGit('file-load:auto-size-paused', {
+          projectPath,
+          path: target.path,
+          elapsedMs: Math.round(performance.now() - startedAt),
+          contentBytes: loadedBytes,
+        })
+        return { kind: 'deferred', reason: 'content-size', canLoad: true }
+      }
 
-    const guaranteedHardLimit = findGuaranteedHardLimitMetrics(
-      baseContent,
-      currentContent,
-      baseBytes,
-      currentBytes,
-    )
-    if (guaranteedHardLimit) {
-      traceProjectGit('file-load:too-large', {
-        projectPath,
-        path: target.path,
-        elapsedMs: Math.round(performance.now() - startedAt),
-        preParse: true,
-        changedLines: guaranteedHardLimit.changedLines,
-        changedBytes: guaranteedHardLimit.changedBytes,
-        maxChangedLineBytes: guaranteedHardLimit.maxChangedLineBytes,
-      })
-      return createHardFileLimitLoadState(guaranteedHardLimit)
-    }
+      const guaranteedHardLimit = findGuaranteedHardLimitMetrics(
+        baseContent,
+        currentContent,
+        baseBytes,
+        currentBytes,
+      )
+      if (guaranteedHardLimit) {
+        traceProjectGit('file-load:too-large', {
+          projectPath,
+          path: target.path,
+          elapsedMs: Math.round(performance.now() - startedAt),
+          preParse: true,
+          changedLines: guaranteedHardLimit.changedLines,
+          changedBytes: guaranteedHardLimit.changedBytes,
+          maxChangedLineBytes: guaranteedHardLimit.maxChangedLineBytes,
+        })
+        return createHardFileLimitLoadState(guaranteedHardLimit)
+      }
 
-    const oldFile: FileContents = {
-      name: target.path,
-      contents: baseContent,
-      cacheKey: response.baseBlobOid ?? `${target.key}:base:none`,
+      const oldFile: FileContents = {
+        name: target.path,
+        contents: baseContent,
+        cacheKey: response.baseBlobOid ?? `${target.key}:base:none`,
+      }
+      const newFile: FileContents = {
+        name: target.path,
+        contents: currentContent,
+        cacheKey: target.currentBlobOid ?? `${target.key}:current:${currentContent.length}`,
+      }
+      metadata = await (options.parseDiff ?? parseDiffFromFile)(oldFile, newFile)
     }
-    const newFile: FileContents = {
-      name: target.path,
-      contents: currentContent,
-      cacheKey: target.currentBlobOid ?? `${target.key}:current:${currentContent.length}`,
-    }
-    const metadata = await (options.parseDiff ?? parseDiffFromFile)(oldFile, newFile)
     const renderMetrics = calculateRenderedDiffMetrics(metadata)
     if (isHardFileLimitExceeded(renderMetrics)) {
       traceProjectGit('file-load:too-large', {
@@ -986,8 +1038,8 @@ export async function loadFileEntry(
       projectPath,
       path: target.path,
       elapsedMs: Math.round(performance.now() - startedAt),
-      baseBytes,
-      currentBytes,
+      loadedBytes,
+      viaPatch: typeof response.patch === 'string',
     })
     return load
   } catch (error) {

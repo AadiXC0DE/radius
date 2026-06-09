@@ -280,6 +280,12 @@ export type ProjectGitBranchDiffFilesItemRequest = Omit<ProjectGitBranchDiffFile
 export interface ProjectGitBranchDiffFilesRequest {
   projectPath: string
   files: ProjectGitBranchDiffFilesItemRequest[]
+  /**
+   * Enumerate-snapshot base commit for branch mode. Lets the main process
+   * produce unified patches with `git diff <oid>` instead of shipping full
+   * file contents.
+   */
+  baseCommitOid?: string | null
 }
 
 export type ProjectGitBranchDiffFileResponse =
@@ -289,6 +295,12 @@ export type ProjectGitBranchDiffFileResponse =
       path: string
       mode: ProjectGitDiffMode
       baseBlobOid: string | null
+      /**
+       * Unified git patch for this file (`git diff` output, `--unified=3`).
+       * When set, the content fields are `null` and the renderer parses the
+       * patch instead — payload scales with change size, not file size.
+       */
+      patch?: string | null
       /** UTF-8 contents on the left side, `null` for added files or binaries. */
       baseContent: string | null
       /** UTF-8 contents on the right side, `null` for deleted files or binaries. */
@@ -301,6 +313,7 @@ export type ProjectGitBranchDiffFileResponse =
       path: string
       mode: ProjectGitDiffMode
       baseBlobOid: string | null
+      patch?: null
       baseContent: null
       currentContent: null
       isBinary: false

@@ -12,7 +12,7 @@ import type {
   FileEntry,
   FileLoadState,
 } from './project-git-diff-panel-types'
-import { parseFileDiffOffThread } from './project-git-diff-parse-client'
+import { parseFileDiffOffThread, parseFilePatchOffThread } from './project-git-diff-parse-client'
 import {
   AUTO_LOAD_MAX_CONCURRENT_FILE_BODIES,
   EMPTY_BRANCH_OPTIONS_STATE,
@@ -183,10 +183,14 @@ export function useProjectGitDiffData({
         baseBlobOid: pending.target.baseBlobOid,
         currentBlobOid: pending.target.currentBlobOid,
       }))
+      const loadedState = stateRef.current
+      const snapshotBaseCommitOid =
+        diffTargetsEqual(loadedState.loadedTarget, target) ? loadedState.baseCommitOid : null
       batchPromise = typeof window.browserShell.projectGit.branchDiffFiles === 'function'
         ? window.browserShell.projectGit.branchDiffFiles({
           projectPath: target.projectPath,
           files,
+          baseCommitOid: snapshotBaseCommitOid,
         })
         : Promise.all(files.map((file) =>
           window.browserShell.projectGit.branchDiffFile({
@@ -581,7 +585,7 @@ export function useProjectGitDiffData({
     const promise = loadFileEntry(
       projectPath,
       target,
-      { automatic, parseDiff: parseFileDiffOffThread },
+      { automatic, parseDiff: parseFileDiffOffThread, parsePatch: parseFilePatchOffThread },
       () => requestBatchedFileBody(loadTarget, target),
       traceProjectGit,
     )

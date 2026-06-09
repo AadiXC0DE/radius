@@ -39,7 +39,9 @@ import {
   enumerateNativeWorkdirDiffAgainstRef,
   enumerateDiffWalk,
   findGitRoot,
+  isBinaryPatchSection,
   isGitUnavailableError,
+  readNativeDiffPatches,
   readBlobString,
   readWorkingFileString,
   resolveBaseCommit,
@@ -823,6 +825,7 @@ export async function readBranchDiffFile(
 export async function readBranchDiffFiles(
   rawProjectPath: string,
   requests: ProjectGitBranchDiffFilesItemRequest[],
+  baseCommitOid?: string | null,
 ): Promise<ProjectGitBranchDiffFilesResponse> {
   const projectPath = normalizeProjectPath(rawProjectPath)
   const files = Array.isArray(requests) ? requests : []
@@ -869,6 +872,12 @@ export async function readBranchDiffFiles(
 
   try {
     const scopePrefix = getProjectScopePrefix(dir, projectPath)
+    const patchesByModeAndPath = await readBatchPatches({
+      dir,
+      scopePrefix,
+      requests: files,
+      baseCommitOid: baseCommitOid ?? null,
+    })
     const responses = await mapWithConcurrency(
       files,
       FILE_BODY_BATCH_CONCURRENCY,
@@ -877,6 +886,7 @@ export async function readBranchDiffFiles(
         dir,
         scopePrefix,
         request,
+        patchSection: patchesByModeAndPath.get(makePatchKey(request, scopePrefix)) ?? null,
       }),
     )
     traceProjectGit('files:success', {
@@ -907,16 +917,90 @@ export async function readBranchDiffFiles(
   }
 }
 
+/**
+ * Produce unified patches for every patch-eligible file in the batch with one
+ * native `git diff` call per mode. Untracked files (no blob oid on either
+ * side) have no git patch and use the content path. Patch generation is an
+ * optimization: any failure falls back to full contents per file.
+ */
+async function readBatchPatches({
+  dir,
+  scopePrefix,
+  requests,
+  baseCommitOid,
+}: {
+  dir: string
+  scopePrefix: string | null
+  requests: ProjectGitBranchDiffFilesItemRequest[]
+  baseCommitOid: string | null
+}): Promise<Map<string, string>> {
+  const gitRelPathsByMode = new Map<ProjectGitDiffMode, string[]>()
+  for (const request of requests) {
+    if (!isPatchEligibleRequest(request)) continue
+    const relPath = normalizeProjectRelativePath(request.path)
+    if (relPath === null) continue
+    const mode = normalizeDiffMode(request.mode)
+    const paths = gitRelPathsByMode.get(mode) ?? []
+    paths.push(toGitRelativePath(relPath, scopePrefix))
+    gitRelPathsByMode.set(mode, paths)
+  }
+
+  const merged = new Map<string, string>()
+  for (const [mode, gitRelPaths] of gitRelPathsByMode) {
+    const diffPrefixArgs = getModeDiffPrefixArgs(mode, baseCommitOid)
+    if (!diffPrefixArgs) continue
+    try {
+      const patches = await readNativeDiffPatches(dir, diffPrefixArgs, gitRelPaths)
+      for (const [gitRelPath, section] of patches) {
+        merged.set(`${mode}|${gitRelPath}`, section)
+      }
+    } catch (error) {
+      traceProjectGit('files:patch-batch-error', {
+        mode,
+        fileCount: gitRelPaths.length,
+        error: getErrorMessage(error),
+      })
+    }
+  }
+  return merged
+}
+
+function isPatchEligibleRequest(request: ProjectGitBranchDiffFilesItemRequest): boolean {
+  // Untracked additions have no blob on either side; git diff cannot express
+  // them without --no-index, so they stay on the full-content path.
+  return (request.baseBlobOid ?? null) !== null || (request.currentBlobOid ?? null) !== null
+}
+
+function getModeDiffPrefixArgs(
+  mode: ProjectGitDiffMode,
+  baseCommitOid: string | null,
+): string[] | null {
+  if (mode === 'staged') return ['diff', '--cached']
+  if (mode === 'unstaged') return ['diff']
+  return baseCommitOid ? ['diff', baseCommitOid] : null
+}
+
+function makePatchKey(
+  request: ProjectGitBranchDiffFilesItemRequest,
+  scopePrefix: string | null,
+): string {
+  const relPath = normalizeProjectRelativePath(request.path)
+  const mode = normalizeDiffMode(request.mode)
+  return relPath === null ? `${mode}|` : `${mode}|${toGitRelativePath(relPath, scopePrefix)}`
+}
+
 async function readBranchDiffFileInContext({
   projectPath,
   dir,
   scopePrefix,
   request,
+  patchSection,
 }: {
   projectPath: string
   dir: string
   scopePrefix: string | null
   request: ProjectGitBranchDiffFilesItemRequest
+  patchSection: string | null
 }): Promise<ProjectGitBranchDiffFileResponse> {
   const mode = normalizeDiffMode(request.mode)
   const normalizedRelPath = normalizeProjectRelativePath(request.path)
@@ -931,6 +1015,21 @@ async function readBranchDiffFileInContext({
       'File path must stay inside the project folder.',
       'git-command-failed',
     )
+  }
+
+  if (patchSection !== null) {
+    const isBinary = isBinaryPatchSection(patchSection)
+    return {
+      success: true,
+      projectPath,
+      path: relPath,
+      mode,
+      baseBlobOid: request.baseBlobOid ?? null,
+      patch: isBinary ? null : patchSection,
+      baseContent: null,
+      currentContent: null,
+      isBinary,
+    }
   }
 
   try {

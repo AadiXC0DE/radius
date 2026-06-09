@@ -341,3 +341,91 @@ test('pre-parse hard-limit screen only fires when rejection is guaranteed', () =
   assert.ok(growth)
   assert.ok((growth.changedBytes ?? 0) > 3 * 1024 * 1024)
 })
+
+test('loadFileEntry parses patch responses through the injected patch parser', async () => {
+  const entry = makeFileEntry()
+  const metadata = makeMetadata(entry.path)
+  const patch = [
+    'diff --git a/src/example.ts b/src/example.ts',
+    'index 1111111..2222222 100644',
+    '--- a/src/example.ts',
+    '+++ b/src/example.ts',
+    '@@ -1 +1 @@',
+    '-base',
+    '+changed',
+    '',
+  ].join('\n')
+  const patchCalls: Array<{ patch: string; name: string }> = []
+
+  const load = await loadFileEntry(
+    '/repo',
+    entry,
+    {
+      automatic: false,
+      parseDiff: () => {
+        throw new Error('content parser must not run for patch responses')
+      },
+      parsePatch: async (patchText, name) => {
+        patchCalls.push({ patch: patchText, name })
+        return metadata
+      },
+    },
+    async () => ({
+      success: true,
+      projectPath: '/repo',
+      path: entry.path,
+      mode: 'branch',
+      baseBlobOid: entry.baseBlobOid,
+      patch,
+      baseContent: null,
+      currentContent: null,
+      isBinary: false,
+    }),
+  )
+
+  assert.equal(load.kind, 'ready')
+  if (load.kind === 'ready') {
+    assert.equal(load.metadata, metadata)
+  }
+  assert.equal(patchCalls.length, 1)
+  assert.equal(patchCalls[0].patch, patch)
+  assert.equal(patchCalls[0].name, entry.path)
+})
+
+test('default patch parsing produces renderable metadata from a git patch', async () => {
+  const entry = makeFileEntry()
+  const patch = [
+    'diff --git a/src/example.ts b/src/example.ts',
+    'index 1111111..2222222 100644',
+    '--- a/src/example.ts',
+    '+++ b/src/example.ts',
+    '@@ -1,2 +1,2 @@',
+    '-base',
+    '+changed',
+    ' shared',
+    '',
+  ].join('\n')
+
+  const load = await loadFileEntry(
+    '/repo',
+    entry,
+    { automatic: false },
+    async () => ({
+      success: true,
+      projectPath: '/repo',
+      path: entry.path,
+      mode: 'branch',
+      baseBlobOid: entry.baseBlobOid,
+      patch,
+      baseContent: null,
+      currentContent: null,
+      isBinary: false,
+    }),
+  )
+
+  assert.equal(load.kind, 'ready')
+  if (load.kind === 'ready') {
+    assert.equal(load.metadata.name, entry.path)
+    assert.equal(load.metadata.hunks.length, 1)
+  }
+})

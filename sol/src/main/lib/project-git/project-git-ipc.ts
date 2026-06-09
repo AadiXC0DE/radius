@@ -98,6 +98,7 @@ export function registerProjectGitHandlers(): void {
       readBranchDiffFiles(
         request?.projectPath ?? '',
         Array.isArray(request?.files) ? request.files : [],
+        request?.baseCommitOid ?? null,
       ),
   )
   ipcMain.handle(

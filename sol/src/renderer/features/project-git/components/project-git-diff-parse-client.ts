@@ -12,6 +12,7 @@ import type {
   ParseDiffWorkerRequest,
   ParseDiffWorkerResponse,
 } from '../project-git-parse-worker.ts'
+import { parsePatchToMetadata } from '../project-git-patch-parse'
 
 const PARSE_WORKER_IDLE_SHUTDOWN_MS = 30_000
 
@@ -33,16 +34,28 @@ export async function parseFileDiffOffThread(
   newFile: FileContents,
 ): Promise<FileDiffMetadata> {
   try {
-    return await requestWorkerParse(oldFile, newFile)
+    return await requestWorkerParse({ kind: 'contents', oldFile, newFile })
   } catch (error) {
     if (error instanceof WorkerParseError) throw error
     return parseDiffFromFile(oldFile, newFile)
   }
 }
 
+export async function parseFilePatchOffThread(
+  patch: string,
+  name: string,
+  cacheKey: string,
+): Promise<FileDiffMetadata> {
+  try {
+    return await requestWorkerParse({ kind: 'patch', patch, name, cacheKey })
+  } catch (error) {
+    if (error instanceof WorkerParseError) throw error
+    return parsePatchToMetadata(patch, name, cacheKey)
+  }
+}
+
 function requestWorkerParse(
-  oldFile: FileContents,
-  newFile: FileContents,
+  request: Omit<ParseDiffWorkerRequest, 'id'>,
 ): Promise<FileDiffMetadata> {
   return new Promise((resolve, reject) => {
     let parseWorker: Worker
@@ -58,8 +71,7 @@ function requestWorkerParse(
     const id = ++nextRequestId
     pendingParses.set(id, { resolve, reject })
     clearIdleShutdownTimer()
-    const request: ParseDiffWorkerRequest = { id, oldFile, newFile }
-    parseWorker.postMessage(request)
+    parseWorker.postMessage({ ...request, id } satisfies ParseDiffWorkerRequest)
   })
 }
 
