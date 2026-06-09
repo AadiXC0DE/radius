@@ -112,6 +112,16 @@ function useDefaultInferenceProvider(): { provider: PiInferenceProviderId; revis
   return state
 }
 
+function readProviderModelCatalog(
+  provider: PiInferenceProviderId,
+  _catalogRevision: number,
+) {
+  return {
+    defaultProviderModel: defaultModelForPiInferenceProvider(provider),
+    providerModels: modelsForPiInferenceProvider(provider),
+  }
+}
+
 function SolLogoMark({ className }: { className?: string }) {
   return (
     <svg
@@ -147,14 +157,10 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   // renders (the controller memo and the derived effectiveModel depend on it).
   // The catalog is mutated in place when settings override the provider's
   // models, so key on the revision the hook bumps on every preferences update.
-  const defaultProviderModel = React.useMemo(() => {
-    void providerCatalogRevision
-    return defaultModelForPiInferenceProvider(defaultInferenceProvider)
-  }, [defaultInferenceProvider, providerCatalogRevision])
-  const providerModels = React.useMemo(() => {
-    void providerCatalogRevision
-    return modelsForPiInferenceProvider(defaultInferenceProvider)
-  }, [defaultInferenceProvider, providerCatalogRevision])
+  const { defaultProviderModel, providerModels } = React.useMemo(
+    () => readProviderModelCatalog(defaultInferenceProvider, providerCatalogRevision),
+    [defaultInferenceProvider, providerCatalogRevision],
+  )
   const [model, setModel] = React.useState(() =>
     defaultModelForPiInferenceProvider(PI_DEFAULT_INFERENCE_PROVIDER_ID),
   )

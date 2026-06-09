@@ -124,6 +124,19 @@ type NewtabSnapshotHandlers = {
   applyTabSnapshot: (snapshot: NewtabTabSnapshot | null | undefined) => void
 }
 
+function readNewtabModelCatalog(
+  provider: NewtabGlobalSnapshot['defaultInferenceProvider'],
+  _overridesIdentity: NewtabGlobalSnapshot['piRuntimeModelOverrides'],
+) {
+  return {
+    defaultModelLabel: defaultModelOptionForInferenceProvider(provider),
+    modelOptions: modelOptionsForInferenceProvider(provider),
+    primaryModelOptions: primaryModelOptionsForInferenceProvider(provider),
+    otherModelOptions: otherModelOptionsForInferenceProvider(provider),
+    fastModelOptions: fastModelOptionsForInferenceProvider(provider),
+  }
+}
+
 function createAttachedFileId(): string {
   return `newtab-file-${crypto.randomUUID()}`
 }
@@ -273,16 +286,10 @@ export default function NewTab() {
     primaryModelOptions,
     otherModelOptions,
     fastModelOptions,
-  } = React.useMemo(() => {
-    void global.piRuntimeModelOverrides
-    return {
-      defaultModelLabel: defaultModelOptionForInferenceProvider(defaultInferenceProvider),
-      modelOptions: modelOptionsForInferenceProvider(defaultInferenceProvider),
-      primaryModelOptions: primaryModelOptionsForInferenceProvider(defaultInferenceProvider),
-      otherModelOptions: otherModelOptionsForInferenceProvider(defaultInferenceProvider),
-      fastModelOptions: fastModelOptionsForInferenceProvider(defaultInferenceProvider),
-    }
-  }, [defaultInferenceProvider, global.piRuntimeModelOverrides])
+  } = React.useMemo(
+    () => readNewtabModelCatalog(defaultInferenceProvider, global.piRuntimeModelOverrides),
+    [defaultInferenceProvider, global.piRuntimeModelOverrides],
+  )
   // When the inference provider changes the stored label may no longer be a
   // valid option; fall back to the provider default. Deriving keeps the user's
   // choice when it is still valid and avoids the render-then-correct effect.
