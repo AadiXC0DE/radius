@@ -10,7 +10,7 @@ import path from 'node:path'
 
 import { getBrowserShellGitEnv, getEnhancedPath } from '@main/lib/process-env'
 import { solPiSessionsRoot } from '../persistence/sol-browser-state.ts'
-import { getPiAgentDir } from './pi-auth'
+import { getPiAgentDir, getPiAzureOpenAIDeploymentNameMap } from './pi-auth'
 
 const PI_CLI_RELATIVE_PATH = path.join(
   'node_modules',
@@ -162,6 +162,7 @@ function withPiNodeOptions(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 export function getPiRuntimeEnv(extraEnv: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   const nodeRuntime = getPiNodeRuntimeCommand()
+  const azureDeploymentNameMap = getPiAzureOpenAIDeploymentNameMap()
   return withPiNodeOptions({
     ...process.env,
     ...getBrowserShellGitEnv(),
@@ -169,6 +170,8 @@ export function getPiRuntimeEnv(extraEnv: NodeJS.ProcessEnv = {}): NodeJS.Proces
     FORCE_COLOR: '0',
     NO_COLOR: '1',
     PI_CODING_AGENT_DIR: getPiAgentDir(),
+    // Always assign so a pre-existing ambient value is cleared when no map is configured.
+    AZURE_OPENAI_DEPLOYMENT_NAME_MAP: azureDeploymentNameMap || undefined,
     ...nodeRuntime.env,
     ...extraEnv,
   })

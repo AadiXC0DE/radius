@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import {
   dropdownPositionFromTrigger,
   filterRecentProjects,
+  isProjectDropdownInternalTarget,
   nextHighlightedIndex,
 } from '../../src/renderer/internal-pages/newtab/components/project-dropdown.helpers.ts'
 
@@ -53,6 +54,43 @@ test('nextHighlightedIndex wraps backward and starts from -1 to last', () => {
 test('nextHighlightedIndex returns the input index when itemCount is 0', () => {
   assert.equal(nextHighlightedIndex(-1, 'next', 0), -1)
   assert.equal(nextHighlightedIndex(5, 'previous', 0), 5)
+})
+
+function fakeNode(): Node {
+  return { nodeType: 1 } as Node
+}
+
+function fakeElement(containedNodes: Iterable<Node>): HTMLElement {
+  const nodes = new Set(containedNodes)
+  return {
+    contains: (node: Node) => nodes.has(node),
+  } as HTMLElement
+}
+
+test('isProjectDropdownInternalTarget treats trigger descendants as internal', () => {
+  const target = fakeNode()
+  const trigger = fakeElement([target])
+  const dropdown = fakeElement([])
+
+  assert.equal(isProjectDropdownInternalTarget(target, trigger, dropdown), true)
+})
+
+test('isProjectDropdownInternalTarget treats dropdown descendants as internal', () => {
+  const target = fakeNode()
+  const trigger = fakeElement([])
+  const dropdown = fakeElement([target])
+
+  assert.equal(isProjectDropdownInternalTarget(target, trigger, dropdown), true)
+})
+
+test('isProjectDropdownInternalTarget rejects outside or non-node targets', () => {
+  const target = fakeNode()
+  const trigger = fakeElement([])
+  const dropdown = fakeElement([])
+
+  assert.equal(isProjectDropdownInternalTarget(target, trigger, dropdown), false)
+  assert.equal(isProjectDropdownInternalTarget(null, trigger, dropdown), false)
+  assert.equal(isProjectDropdownInternalTarget({} as EventTarget, trigger, dropdown), false)
 })
 
 function fakeTrigger(rect: { left: number; bottom: number }): HTMLElement {

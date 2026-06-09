@@ -10,8 +10,12 @@ import {
   type BrowserShellChatStartRequest,
 } from '@shared/chat/contracts'
 import {
+  clampPiCodexIntelligenceLevelForRuntimeModel,
+  clampPiCodexSpeedForRuntimeModel,
   parsePiRuntimeModel,
+  PI_AZURE_OPENAI_CONFIGURE_MODEL_ID,
   PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
+  type ParsedPiRuntimeModel,
 } from '@shared/pi/codex-models'
 import {
   getPiInferenceProviderDefinition,
@@ -39,7 +43,11 @@ import {
 } from '@main/lib/pi/pi-prompt-builder'
 import { getNativeSettingsPreferences } from '@main/features/settings/settings-preferences-store'
 import { getBundledPiCliPath } from './pi-cli'
-import { hasPiProviderAuth } from './pi-auth'
+import {
+  ensurePiProviderModelsConfig,
+  hasPiProviderAuth,
+  PI_AZURE_OPENAI_PROVIDER_ID,
+} from './pi-auth'
 import { isPiAuthError } from './pi-event-normalizer'
 import { buildPiPrompt } from './pi-prompt'
 
@@ -128,6 +136,20 @@ function parsePiRuntimeSettings(request: BrowserShellChatStartRequest): PiRuntim
   }
 }
 
+function clampPiRuntimeSettingsForModel(
+  settings: PiRuntimeSettings,
+  selectedModel: ParsedPiRuntimeModel,
+): PiRuntimeSettings {
+  return {
+    ...settings,
+    intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(
+      selectedModel.runtimeModelId,
+      settings.intelligenceLevel,
+    ),
+    speed: clampPiCodexSpeedForRuntimeModel(selectedModel.runtimeModelId, settings.speed),
+  }
+}
+
 function toBrowserHarnessContext(
   request: BrowserShellChatStartRequest,
   controlLease?: SolAgentHostBrowserHarnessControlLease,
@@ -170,7 +192,7 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
   const selectedModel = parsePiRuntimeModel(
     request.context.runtime.model?.trim() || request.request.model?.trim() || PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
   )
-  const runtimeSettings = parsePiRuntimeSettings(request)
+  const runtimeSettings = clampPiRuntimeSettingsForModel(parsePiRuntimeSettings(request), selectedModel)
   const modelId = selectedModel.runtimeModelId
   const runId = opts.runId ?? `pi-run-${randomUUID()}`
   const active: ActiveRun = {}
@@ -183,6 +205,21 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
   const sink = opts.sink
 
   try {
+    if (selectedModel.provider === PI_AZURE_OPENAI_PROVIDER_ID) {
+      await ensurePiProviderModelsConfig(PI_AZURE_OPENAI_PROVIDER_ID)
+      solAgentHostManager.resetIdlePiSessions()
+      if (selectedModel.modelId === PI_AZURE_OPENAI_CONFIGURE_MODEL_ID) {
+        const message = 'Configure an Azure OpenAI deployment in Settings > Chat before starting the Pi agent.'
+        sink.authFallback(message)
+        sink.end({
+          ok: false,
+          reason: 'error',
+          message,
+        })
+        return
+      }
+    }
+
     if (!await hasPiProviderAuth(selectedModel.provider)) {
       const provider = getPiInferenceProviderDefinition(selectedModel.provider)
       const message = `Connect ${provider.label} in Settings > Chat before starting the Pi agent.`
@@ -338,13 +375,24 @@ export async function prewarmPi(request?: BrowserShellChatPrewarmRequest): Promi
   const cwd = request?.identity.projectPath?.trim() || request?.identity.cwdPath?.trim()
   const chatId = request?.sessionId?.trim()
   if (request && cwd && chatId) {
+    const selectedModel = parsePiRuntimeModel(
+      request.runtime.model?.trim() || PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
+    )
+    if (selectedModel.provider === PI_AZURE_OPENAI_PROVIDER_ID) {
+      await ensurePiProviderModelsConfig(PI_AZURE_OPENAI_PROVIDER_ID)
+      solAgentHostManager.resetIdlePiSessions()
+      if (selectedModel.modelId === PI_AZURE_OPENAI_CONFIGURE_MODEL_ID) {
+        return { success: true, alreadyWarmed: false }
+      }
+    }
     await solAgentHostManager.prewarmPiSession({
       chatId,
       cwd,
-      selectedModel: parsePiRuntimeModel(
-        request.runtime.model?.trim() || PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
+      selectedModel,
+      runtimeSettings: clampPiRuntimeSettingsForModel(
+        parsePiRuntimeSettingsFromRuntime(request.runtime),
+        selectedModel,
       ),
-      runtimeSettings: parsePiRuntimeSettingsFromRuntime(request.runtime),
     })
   } else {
     await solAgentHostManager.prewarm()

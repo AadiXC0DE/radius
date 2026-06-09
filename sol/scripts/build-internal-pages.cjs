@@ -14,7 +14,7 @@ const path = require('node:path')
 
 // Bump when the build args/inputs or stamp shape change so all callers
 // invalidate their caches on next run.
-const STAMP_VERSION = 1
+const STAMP_VERSION = 2
 const STAMP_FILENAME = '.sol-stamp.json'
 
 const appRoot = path.join(__dirname, '..')
@@ -43,6 +43,9 @@ const forceRebuild = process.env.SOL_FORCE_REBUILD_INTERNAL_PAGES === '1'
 // Paths resolved relative to `appRoot` (the sol dir). `../` escapes to the
 // monorepo root for shared monorepo packages and the pnpm lockfile.
 const SHARED_INPUT_DIRS = [
+  // Some pages intentionally share sibling source folders. In particular,
+  // `chat/main.tsx` renders the `newtab` UI when there is no chat id.
+  'src/renderer/internal-pages',
   'src/renderer/shared',
   'src/shared',
   '../packages/chat-core/src',

@@ -89,6 +89,12 @@
 #pragma mark - Pane Content
 
 - (void)rebuildPaneContent {
+  self.chatProviderListContainer = nil;
+  self.chatProviderTableView = nil;
+  self.chatProviderTableAgents = nil;
+  self.chatProviderBottomBar = nil;
+  self.chatDetailContainer = nil;
+
   for (NSView* sub in self.paneContainer.subviews.copy) {
     if ([sub isKindOfClass:[MetalHeroView class]]) {
       [(MetalHeroView*)sub stopAnimation];
@@ -102,7 +108,9 @@
   NSString* kind = NativeString(pane[@"kind"], @"electron-fallback");
   NSString* paneId = NativeString(pane[@"id"], self.selectedPaneId ?: @"account");
   BOOL isPlanPane = [kind isEqualToString:@"plan"];
-  self.scrollView.hasVerticalScroller = !isPlanPane;
+  BOOL isChatPane = [kind isEqualToString:@"chat"];
+  self.scrollView.hasVerticalScroller = !isPlanPane && !isChatPane;
+  self.scrollView.verticalScrollElasticity = isChatPane ? NSScrollElasticityNone : NSScrollElasticityAutomatic;
 
   if ([kind isEqualToString:@"account"]) {
     [self renderAccountPane:pane];
@@ -130,7 +138,7 @@
                                      self.scrollView.contentSize.width,
                                      MAX(self.scrollView.contentSize.height, self.paneContainer.frame.size.height))];
 
-  self.scrollView.hasVerticalScroller = self.paneContainer.frame.size.height > self.scrollView.contentSize.height + 1.0;
+  self.scrollView.hasVerticalScroller = !isChatPane && self.paneContainer.frame.size.height > self.scrollView.contentSize.height + 1.0;
 
   // The profile pane rebuild may have replaced the dot view that the colour
   // popover is anchored to; re-anchor it to the new dot so picking colours in

@@ -1062,7 +1062,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
     if (pendingWorkEntries.length === 0) return
 
     const entries = pendingWorkEntries.splice(0, pendingWorkEntries.length)
-    const isActiveWorkBlock = isStreaming && isLastAgentRun && !hasFinalText && !hasFollowingContent
+    const isActiveWorkBlock = isStreaming && isLastAgentRun && !hasFollowingContent
 
     renderedItems.push(
       <div

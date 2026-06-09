@@ -2,9 +2,8 @@ import React from 'react'
 import {
   ArrowUp,
   ChevronDown,
+  Cpu,
   FileText,
-  Folder,
-  FolderPlus,
   GitBranch,
   Hand,
   Plus,
@@ -17,7 +16,11 @@ import {
 import { ImagePreviewCard, PageReferenceCard } from '@inspector/chat-ui/components'
 import { createChatInputExtensions, PlanModeToggle, TipTapEditor } from '@inspector/chat-ui/composer'
 
-import { CHAT_PAGE } from '@shared/internal-pages/contracts/chat'
+import {
+  CHAT_PAGE,
+  type NewtabGlobalSnapshot,
+  type NewtabTabSnapshot,
+} from '@shared/internal-pages/contracts/chat'
 import { buildTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import { BrowserShellMentionNode } from '@renderer/features/chat/input/browser-shell-mention-node'
 import { extractMentionContextsFromJSON } from '@renderer/features/chat/input/browser-shell-mention-context'
@@ -30,6 +33,8 @@ import { ProjectGitBranchMenu } from '@renderer/features/project-git/components/
 import { ProjectGitCommitCheckoutModal } from '@renderer/features/project-git/components/project-git-commit-checkout-modal'
 import { ProjectGitCreateBranchModal } from '@renderer/features/project-git/components/project-git-create-branch-modal'
 import {
+  NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
+  NEWTAB_TAB_SNAPSHOT_CHANNEL,
   sendNewtabAttachFiles,
   sendNewtabAttachProject,
   sendNewtabDefaultBrowserStatusRequest,
@@ -42,6 +47,11 @@ import {
 } from '@shared/internal-pages/newtab-commands'
 import Tooltip from '@renderer/components/native-tooltip'
 import { ProjectTerminalDock } from '@renderer/features/terminal/project-terminal-dock'
+import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
+import {
+  toRecentProjectWorkspaceOptions,
+  workspaceMetadataWithFallback,
+} from '@renderer/features/workspaces/lib/workspace-metadata'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
 import { NewtabMenuAnchor } from './components/newtab-menu-anchor'
 import { NewtabModelMenu } from './components/newtab-model-menu'
@@ -53,12 +63,22 @@ import {
   NEWTAB_RUNTIME_PROVIDER,
   PERMISSION_OPTIONS,
   chatModeForLabel,
+  clampIntelligenceForModelId,
+  clampSpeedForModelId,
   compactModelLabel,
+  defaultModelOptionForInferenceProvider,
+  fastModelOptionsForInferenceProvider,
   intelligenceLabelForId,
+  intelligenceOptionsForModelId,
   isPlanModeAvailableForAgent,
   modelIdForLabel,
+  modelOptionsForInferenceProvider,
+  otherModelOptionsForInferenceProvider,
   permissionModeForLabel,
+  primaryModelOptionsForInferenceProvider,
   providerForAgent,
+  shouldShowIntelligenceForModelId,
+  speedOptionsForModelId,
   type IntelligenceOption,
   type ModeOption,
   type ModelOption,
@@ -98,6 +118,11 @@ type NewtabEditorHandle = {
 }
 
 type DefaultBrowserPromptState = 'visible' | 'dismissed'
+
+type NewtabSnapshotHandlers = {
+  applyGlobalSnapshot: (snapshot: NewtabGlobalSnapshot | null | undefined) => void
+  applyTabSnapshot: (snapshot: NewtabTabSnapshot | null | undefined) => void
+}
 
 function createAttachedFileId(): string {
   return `newtab-file-${crypto.randomUUID()}`
@@ -171,6 +196,7 @@ function renderPermissionOptionIcon(option: PermissionOption): React.ReactNode {
 }
 
 export default function NewTab() {
+  const snapshotHandlersRef = React.useRef<NewtabSnapshotHandlers | null>(null)
   const { info, post } = useContentViewPage(CHAT_PAGE, {
     'theme:changed': ({ theme }) => {
       document.documentElement.dataset.theme = theme
@@ -196,12 +222,27 @@ export default function NewTab() {
     'newtab:default-browser-status': ({ isDefault, canPrompt }) => {
       console.info('[newtab:default-browser] status', { isDefault, canPrompt })
     },
+    [NEWTAB_GLOBAL_SNAPSHOT_CHANNEL]: (payload) => {
+      snapshotHandlersRef.current?.applyGlobalSnapshot(payload)
+    },
+    [NEWTAB_TAB_SNAPSHOT_CHANNEL]: (payload) => {
+      snapshotHandlersRef.current?.applyTabSnapshot(payload)
+    },
   })
 
-  const { global, tab, setProjectAttachment, suggestionLoader } = useNewtabSnapshot(info)
+  const {
+    global,
+    tab,
+    setProjectAttachment,
+    suggestionLoader,
+    applyGlobalSnapshot,
+    applyTabSnapshot,
+  } = useNewtabSnapshot(info)
+  snapshotHandlersRef.current = { applyGlobalSnapshot, applyTabSnapshot }
   const projectAttachment = tab.projectAttachment
   const recentProjects = global.recentProjects
   const agent = global.defaultChatAgent
+  const defaultInferenceProvider = global.defaultInferenceProvider
   const [query, setQuery] = React.useState('')
   const [attachedFiles, setAttachedFiles] = React.useState<NewtabAttachedFile[]>([])
   const [permissionLabel, setPermissionLabel] = React.useState<PermissionOption>(PERMISSION_OPTIONS[0])
@@ -218,6 +259,38 @@ export default function NewTab() {
   const [newtabTerminalId] = React.useState(() => `newtab-terminal-${crypto.randomUUID()}`)
   const attachedFilesRef = React.useRef<NewtabAttachedFile[]>([])
   const isPlanModeAvailable = isPlanModeAvailableForAgent(agent)
+  const defaultModelLabel = defaultModelOptionForInferenceProvider(defaultInferenceProvider)
+  const modelOptions = modelOptionsForInferenceProvider(defaultInferenceProvider)
+  const primaryModelOptions = primaryModelOptionsForInferenceProvider(defaultInferenceProvider)
+  const otherModelOptions = otherModelOptionsForInferenceProvider(defaultInferenceProvider)
+  const fastModelOptions = fastModelOptionsForInferenceProvider(defaultInferenceProvider)
+  const runtimeModelId = React.useMemo(
+    () => modelIdForLabel(defaultInferenceProvider, modelLabel),
+    [defaultInferenceProvider, modelLabel],
+  )
+  const intelligenceOptions = React.useMemo(
+    () => intelligenceOptionsForModelId(runtimeModelId),
+    [runtimeModelId],
+  )
+  const speedOptions = React.useMemo(
+    () => speedOptionsForModelId(runtimeModelId),
+    [runtimeModelId],
+  )
+  const showIntelligence = shouldShowIntelligenceForModelId(runtimeModelId)
+  const showSpeed = speedOptions.some((option) => option.id === 'fast')
+  const selectedModelSupportsFastMode = fastModelOptions.includes(modelLabel)
+  React.useEffect(() => {
+    if (modelOptions.includes(modelLabel)) return
+    setModelLabel(defaultModelLabel)
+  }, [defaultModelLabel, modelLabel, modelOptions])
+  React.useEffect(() => {
+    const clamped = clampIntelligenceForModelId(runtimeModelId, intelligenceLevel)
+    if (clamped !== intelligenceLevel) setIntelligenceLevel(clamped)
+  }, [intelligenceLevel, runtimeModelId])
+  React.useEffect(() => {
+    const clamped = clampSpeedForModelId(runtimeModelId, speed)
+    if (clamped !== speed) setSpeed(clamped)
+  }, [runtimeModelId, speed])
   React.useEffect(() => {
     if (!isPlanModeAvailable && modeLabel === 'Plan') {
       setModeLabel('Agent')
@@ -286,6 +359,14 @@ export default function NewTab() {
   }), [suggestionLoader])
   const hasAttachedProject = Boolean(projectAttachment.projectLabel || projectAttachment.projectPath)
   const hasAttachedFiles = attachedFiles.length > 0
+  const attachedRecentProject = React.useMemo(
+    () => recentProjects.find((project) => project.path === projectAttachment.projectPath) ?? null,
+    [projectAttachment.projectPath, recentProjects],
+  )
+  const projectAttachmentWorkspace = React.useMemo(
+    () => workspaceMetadataWithFallback(projectAttachment, attachedRecentProject),
+    [attachedRecentProject, projectAttachment],
+  )
   const projectTriggerLabel = projectAttachment.projectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
   const terminalProjectPath = projectAttachment.projectPath ?? null
   const terminalProjectLabel = projectAttachment.projectLabel
@@ -312,14 +393,14 @@ export default function NewTab() {
       if (!prompt && mentionContexts.length === 0) return
       sendNewtabStartChat(post, prompt, {
         provider: providerForAgent(agent) ?? NEWTAB_RUNTIME_PROVIDER,
-        model: modelIdForLabel(modelLabel),
-        intelligenceLevel,
-        speed,
+        model: runtimeModelId,
+        intelligenceLevel: clampIntelligenceForModelId(runtimeModelId, intelligenceLevel),
+        speed: clampSpeedForModelId(runtimeModelId, speed),
         permissionMode: permissionModeForLabel(permissionLabel),
         chatMode: chatModeForLabel(modeLabel),
       }, mentionContexts, htmlContent)
     },
-    [agent, intelligenceLevel, modeLabel, modelLabel, permissionLabel, post, query, speed],
+    [agent, intelligenceLevel, modeLabel, permissionLabel, post, query, runtimeModelId, speed],
   )
 
   const handleEditorKeyDown = React.useCallback((event: KeyboardEvent) => {
@@ -353,7 +434,13 @@ export default function NewTab() {
   }, [closeMenu, post])
 
   const handleRemoveProject = React.useCallback(() => {
-    setProjectAttachment({ projectPath: null, projectLabel: null })
+    setProjectAttachment({
+      projectPath: null,
+      projectLabel: null,
+      workspaceKind: null,
+      workspaceId: null,
+      sourceProjectPath: null,
+    })
     resetProjectBranches({ closeCreateBranch: true })
     sendNewtabRemoveProject(post)
     closeMenu()
@@ -361,8 +448,19 @@ export default function NewTab() {
 
   const handleSelectRecentProject = React.useCallback(
     (project: NewtabRecentProject) => {
-      setProjectAttachment({ projectPath: project.path, projectLabel: project.name })
-      sendNewtabSelectRecentProject(post, { path: project.path, label: project.name })
+      const workspaceOptions = toRecentProjectWorkspaceOptions(project)
+      setProjectAttachment({
+        projectPath: project.path,
+        projectLabel: project.name,
+        workspaceKind: workspaceOptions.kind ?? null,
+        workspaceId: workspaceOptions.workspaceId ?? null,
+        sourceProjectPath: workspaceOptions.sourceProjectPath ?? null,
+      })
+      sendNewtabSelectRecentProject(post, {
+        path: project.path,
+        label: project.name,
+        ...workspaceOptions,
+      })
       closeMenu()
     },
     [closeMenu, post, setProjectAttachment],
@@ -483,14 +581,18 @@ export default function NewTab() {
     withMenuClose(setPermissionLabel, closeMenu)(next)
   }, [closeMenu])
   const selectModel = React.useCallback((next: ModelOption) => {
-    withMenuClose(setModelLabel, closeMenu)(next)
-  }, [closeMenu])
+    setModelLabel(next)
+    const nextRuntimeModelId = modelIdForLabel(defaultInferenceProvider, next)
+    setIntelligenceLevel((current) => clampIntelligenceForModelId(nextRuntimeModelId, current))
+    setSpeed((current) => clampSpeedForModelId(nextRuntimeModelId, current))
+    closeMenu()
+  }, [closeMenu, defaultInferenceProvider])
   const selectIntelligence = React.useCallback((next: IntelligenceOption) => {
-    withMenuClose(setIntelligenceLevel, closeMenu)(next)
-  }, [closeMenu])
+    withMenuClose(setIntelligenceLevel, closeMenu)(clampIntelligenceForModelId(runtimeModelId, next))
+  }, [closeMenu, runtimeModelId])
   const selectSpeed = React.useCallback((next: SpeedOption) => {
-    withMenuClose(setSpeed, closeMenu)(next)
-  }, [closeMenu])
+    withMenuClose(setSpeed, closeMenu)(clampSpeedForModelId(runtimeModelId, next))
+  }, [closeMenu, runtimeModelId])
 
   const openModelMenuForKeyboard = React.useCallback(() => {
     if (activeMenu !== 'model') toggleMenu('model')
@@ -710,8 +812,15 @@ export default function NewTab() {
                       <NewtabModelMenu
                         isOpen={activeMenu === 'model'}
                         modelLabel={modelLabel}
+                        primaryModelOptions={primaryModelOptions}
+                        otherModelOptions={otherModelOptions}
+                        fastModelOptions={fastModelOptions}
                         intelligenceLevel={intelligenceLevel}
+                        intelligenceOptions={intelligenceOptions}
+                        showIntelligence={showIntelligence}
                         speed={speed}
+                        speedOptions={speedOptions}
+                        showSpeed={showSpeed}
                         onSelectModel={selectModel}
                         onSelectIntelligence={selectIntelligence}
                         onSelectSpeed={selectSpeed}
@@ -730,9 +839,15 @@ export default function NewTab() {
                             aria-expanded={activeMenu === 'model'}
                             aria-keyshortcuts="Control+Shift+M"
                           >
-                            <Zap size={15} strokeWidth={2.1} fill="currentColor" />
+                            {selectedModelSupportsFastMode ? (
+                              <Zap size={15} strokeWidth={2.1} fill="currentColor" />
+                            ) : (
+                              <Cpu size={15} strokeWidth={2} />
+                            )}
                             <span>{modelTriggerLabel}</span>
-                            <span className="newtab-model-intelligence-label">{intelligenceTriggerLabel}</span>
+                            {showIntelligence ? (
+                              <span className="newtab-model-intelligence-label">{intelligenceTriggerLabel}</span>
+                            ) : null}
                             <ChevronDown size={14} strokeWidth={1.8} />
                           </button>
                         </Tooltip>
@@ -762,11 +877,12 @@ export default function NewTab() {
                   aria-haspopup="menu"
                   title={projectTriggerLabel}
                 >
-                  {hasAttachedProject ? (
-                    <Folder size={15} strokeWidth={1.8} />
-                  ) : (
-                    <FolderPlus size={15} strokeWidth={1.8} />
-                  )}
+                  <WorkspaceIcon
+                    fallback={hasAttachedProject ? 'folder' : 'folder-plus'}
+                    size={14}
+                    strokeWidth={1.8}
+                    workspace={projectAttachmentWorkspace}
+                  />
                   <span className="newtab-control-label">{projectTriggerLabel}</span>
                   <ChevronDown size={14} strokeWidth={1.8} />
                 </button>
@@ -779,6 +895,7 @@ export default function NewTab() {
                   onSelectRecentProject={handleSelectRecentProject}
                   onPickProject={handleAttachProject}
                   onClearAttachedProject={handleRemoveProject}
+                  onDismiss={closeMenu}
                 />
               </div>
 

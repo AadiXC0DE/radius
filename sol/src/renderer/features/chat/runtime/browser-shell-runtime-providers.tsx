@@ -14,11 +14,16 @@ import {
 } from './browser-shell-runtime-provider-data'
 
 export {
+  applyRuntimeProviderModelsFromSettingsPreferences,
+  defaultModelForPiInferenceProvider,
   defaultModelForProvider,
   ENABLED_RUNTIME_PROVIDERS,
   isEnabledRuntimeProvider,
   isRuntimeProvider,
+  modelForDefaultPiInferenceProvider,
+  modelsForPiInferenceProvider,
   modelsForProvider,
+  modelsForRuntimeModel,
   providerForDefaultChatAgent,
 } from './browser-shell-runtime-provider-data'
 

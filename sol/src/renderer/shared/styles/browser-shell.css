@@ -3372,7 +3372,7 @@ html, body, #app {
 }
 
 /* Project (managed) groups in the horizontal tab strip swap the favicon
- * preview cluster for a folder glyph when collapsed, mirroring the
+ * preview cluster for a workspace glyph when collapsed, mirroring the
  * sidebar's group-toggle treatment. */
 .tab-group-run__folder-icon {
   display: inline-flex;
@@ -7043,6 +7043,146 @@ diffs-container {
 }
 
 .newtab-branch-modal-secondary:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.create-worktree-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(15, 23, 42, 0.16);
+  pointer-events: auto;
+}
+
+.create-worktree-modal {
+  position: relative;
+  width: min(420px, calc(100vw - 48px));
+  padding: 20px;
+  border: 1px solid color-mix(in srgb, var(--theme-border-subtle) 72%, rgba(0, 0, 0, 0.12));
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--theme-surface-panel) 92%, white);
+  color: var(--theme-fg-primary);
+  box-shadow: 0 22px 58px rgba(15, 23, 42, 0.24);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.create-worktree-modal-header {
+  display: block;
+  margin-bottom: 10px;
+  padding-right: 40px;
+}
+
+.create-worktree-modal-copy {
+  min-width: 0;
+}
+
+.create-worktree-modal-header h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 620;
+  line-height: 1.2;
+}
+
+.create-worktree-modal-description {
+  margin: 6px 0 0;
+  color: var(--theme-fg-secondary);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.create-worktree-modal-close {
+  appearance: none;
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  border: 0;
+  background: transparent;
+  color: var(--theme-fg-secondary);
+  cursor: pointer;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+}
+
+.create-worktree-modal-close:hover {
+  background: color-mix(in srgb, var(--theme-fg-primary) 8%, transparent);
+  color: var(--theme-fg-primary);
+}
+
+.create-worktree-modal-input {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--theme-border-subtle) 86%, rgba(0, 0, 0, 0.12));
+  border-radius: 10px;
+  outline: 0;
+  background: color-mix(in srgb, var(--theme-surface-input) 82%, white);
+  color: var(--theme-fg-primary);
+  font: inherit;
+  font-size: 14px;
+}
+
+.create-worktree-modal-input:focus {
+  border-color: color-mix(in srgb, var(--theme-border-subtle) 76%, var(--theme-fg-primary) 18%);
+  box-shadow: none;
+}
+
+.create-worktree-modal-error {
+  margin-top: 8px;
+  color: #b42318;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.create-worktree-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.create-worktree-modal-secondary,
+.create-worktree-modal-primary,
+.create-worktree-modal-danger {
+  appearance: none;
+  border: 0;
+  min-width: 76px;
+  height: 32px;
+  padding: 0 16px;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.create-worktree-modal-danger {
+  background: #c0362c;
+  color: #ffffff;
+}
+
+.create-worktree-modal-secondary {
+  border: 1px solid color-mix(in srgb, var(--theme-border-subtle) 82%, rgba(0, 0, 0, 0.12));
+  background: color-mix(in srgb, var(--theme-surface-panel) 96%, white);
+  color: var(--theme-fg-primary);
+}
+
+.create-worktree-modal-primary {
+  background: #1d1d20;
+  color: #ffffff;
+}
+
+.create-worktree-modal-primary:disabled,
+.create-worktree-modal-secondary:disabled,
+.create-worktree-modal-danger:disabled {
   opacity: 0.5;
   cursor: default;
 }

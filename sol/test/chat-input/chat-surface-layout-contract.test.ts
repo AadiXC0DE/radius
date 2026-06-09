@@ -251,6 +251,21 @@ test('chat surface layout receives composer content as a slot', async () => {
   )
 })
 
+test('start-chat project dropdown dismisses when focus moves outside it', async () => {
+  const source = await readFile(startChatSplitSurfacePath, 'utf8')
+
+  assert.match(
+    source,
+    /const closeProjectDropdown = React\.useCallback\(\(\) => \{[\s\S]*setProjectDropdownOpen\(false\)/,
+    'start-chat should own an explicit project dropdown dismiss callback',
+  )
+  assert.match(
+    source,
+    /<ProjectDropdown[\s\S]*onDismiss=\{closeProjectDropdown\}/,
+    'start-chat should pass the dismiss callback into the shared project dropdown',
+  )
+})
+
 test('docked chat panel focuses the composer after opening', async () => {
   const source = await readFile(chatSurfacePath, 'utf8')
 

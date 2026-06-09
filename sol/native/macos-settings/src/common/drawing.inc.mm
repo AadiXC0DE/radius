@@ -30,6 +30,15 @@ static void AdjustTrailingReturnGlyphForButton(NSButton* button, CGFloat baselin
   (void)baselineOffset;
 }
 
+static NSView* SettingsListFooterSeparator(CGFloat width) {
+  // Lift the separator one pixel into the list viewport so it visually covers
+  // the inset row divider that can sit directly above the footer controls.
+  NSView* separator = [[NSView alloc] initWithFrame:NSMakeRect(-1.0, -1.0, width + 2.0, 1.0)];
+  separator.wantsLayer = YES;
+  separator.layer.backgroundColor = [NSColor separatorColor].CGColor;
+  return separator;
+}
+
 static void DrawAspectFillImage(NSImage* image, NSRect destination, CGFloat fraction, NSCompositingOperation operation) {
   if (!image || image.size.width <= 0 || image.size.height <= 0) return;
 

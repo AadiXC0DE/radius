@@ -1,5 +1,6 @@
 import type { MentionContextDescriptor } from '@inspector/contracts'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '../chat/contracts.ts'
+import type { BrowserShellWorkspaceKind } from '../worktrees/contracts'
 
 export const NEWTAB_START_CHAT_COMMAND_ORIGIN = 'browser-shell://chat'
 export const LEGACY_NEWTAB_START_CHAT_COMMAND_ORIGIN = 'browser-shell://newtab'
@@ -15,17 +16,23 @@ function isNewtabCommandUrl(url: URL): boolean {
  * the first paint.
  *
  * `NEWTAB_GLOBAL_SNAPSHOT_DOM_EVENT` is identical across every newtab
- * webContents (skills, recent projects, default chat agent).
+ * webContents (skills, recent projects, default chat agent, inference
+ * provider).
  * `NEWTAB_TAB_SNAPSHOT_DOM_EVENT` is scoped to a single bound tab
  * (project attachment).
  */
 export const NEWTAB_GLOBAL_SNAPSHOT_DOM_EVENT = 'browser-shell:newtab-global-snapshot'
 export const NEWTAB_TAB_SNAPSHOT_DOM_EVENT = 'browser-shell:newtab-tab-snapshot'
+export const NEWTAB_GLOBAL_SNAPSHOT_CHANNEL = 'newtab:global-snapshot'
+export const NEWTAB_TAB_SNAPSHOT_CHANNEL = 'newtab:tab-snapshot'
 
 export type NewtabRecentProject = {
   path: string
   name: string
   lastOpened: number
+  kind?: BrowserShellWorkspaceKind
+  workspaceId?: string
+  sourceProjectPath?: string
 }
 
 /**
@@ -70,7 +77,13 @@ type NewtabSetDefaultBrowserPost = (
 ) => void
 type NewtabSelectRecentProjectPost = (
   channel: 'newtab:select-recent-project',
-  payload: { path: string; label: string },
+  payload: {
+    path: string
+    label: string
+    kind?: BrowserShellWorkspaceKind
+    workspaceId?: string
+    sourceProjectPath?: string
+  },
 ) => void
 
 export function buildStartChatCommandUrl(prompt: string): string {
@@ -245,12 +258,27 @@ export function isNewtabRemoveProjectCommandUrl(rawUrl: string | undefined): boo
 
 export function parseNewtabSelectRecentProjectCommandUrl(
   rawUrl: string | undefined,
-): { path: string; label: string } | null {
+): {
+  path: string
+  label: string
+  kind?: BrowserShellWorkspaceKind
+  workspaceId?: string
+  sourceProjectPath?: string
+} | null {
   return withNewtabHashUrl(rawUrl, NEWTAB_SELECT_RECENT_PROJECT_HASH_PREFIX, (params) => {
     const path = params.get('path')?.trim()
     const label = params.get('label')?.trim()
     if (!path || !label) return null
-    return { path, label }
+    const kind = params.get('kind')?.trim()
+    const workspaceId = params.get('workspaceId')?.trim()
+    const sourceProjectPath = params.get('sourceProjectPath')?.trim()
+    return {
+      path,
+      label,
+      ...(kind === 'worktree' || kind === 'project' ? { kind } : {}),
+      ...(workspaceId ? { workspaceId } : {}),
+      ...(sourceProjectPath ? { sourceProjectPath } : {}),
+    }
   })
 }
 
@@ -325,11 +353,21 @@ export function sendNewtabRemoveProject(post: NewtabRemoveProjectPost): void {
 
 export function sendNewtabSelectRecentProject(
   post: NewtabSelectRecentProjectPost,
-  payload: { path: string; label: string },
+  payload: {
+    path: string
+    label: string
+    kind?: BrowserShellWorkspaceKind
+    workspaceId?: string
+    sourceProjectPath?: string
+  },
 ): void {
   post('newtab:select-recent-project', payload)
+  const hashParams = new URLSearchParams({ path: payload.path, label: payload.label })
+  if (payload.kind) hashParams.set('kind', payload.kind)
+  if (payload.workspaceId) hashParams.set('workspaceId', payload.workspaceId)
+  if (payload.sourceProjectPath) hashParams.set('sourceProjectPath', payload.sourceProjectPath)
   emitNewtabHashSignal(
     NEWTAB_SELECT_RECENT_PROJECT_HASH_PREFIX,
-    new URLSearchParams({ path: payload.path, label: payload.label }),
+    hashParams,
   )
 }

@@ -35,8 +35,8 @@ export interface ChatHostReducerDeps {
   defaultModelForProvider: (provider: BrowserShellRuntimeProvider) => string
   defaultIntelligenceLevel: PiCodexIntelligenceLevel
   defaultSpeed: PiCodexSpeed
-  normalizeIntelligenceLevel: (level?: string | null) => PiCodexIntelligenceLevel
-  normalizeSpeed: (speed?: string | null) => PiCodexSpeed
+  normalizeIntelligenceLevel: (level?: string | null, model?: string | null) => PiCodexIntelligenceLevel
+  normalizeSpeed: (speed?: string | null, model?: string | null) => PiCodexSpeed
 }
 
 export type ChatHostAction =
@@ -116,10 +116,16 @@ export function chatHostReducer(
     case 'setRuntimeSelection': {
       const current = state.runtimeByConversationId[action.conversationId] ?? {}
       const provider = deps.normalizeRuntimeProvider(action.patch.provider ?? current.provider)
+      const model = action.patch.model ?? current.model
+      const modelForNormalization = model ?? deps.defaultModelForProvider(provider)
       const intelligenceLevel = deps.normalizeIntelligenceLevel(
         action.patch.intelligenceLevel ?? current.intelligenceLevel ?? deps.defaultIntelligenceLevel,
+        modelForNormalization,
       )
-      const speed = deps.normalizeSpeed(action.patch.speed ?? current.speed ?? deps.defaultSpeed)
+      const speed = deps.normalizeSpeed(
+        action.patch.speed ?? current.speed ?? deps.defaultSpeed,
+        modelForNormalization,
+      )
       const requestedChatMode = action.patch.chatMode ?? current.chatMode
       const chatMode = normalizeChatMode(requestedChatMode, provider)
       return {
@@ -130,7 +136,7 @@ export function chatHostReducer(
             ...current,
             ...action.patch,
             provider,
-            model: action.patch.model ?? current.model ?? deps.defaultModelForProvider(provider),
+            ...(model ? { model } : {}),
             intelligenceLevel,
             speed,
             chatMode,

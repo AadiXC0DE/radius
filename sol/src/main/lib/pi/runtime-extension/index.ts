@@ -184,7 +184,7 @@ function inspectorRuntimeSettings(pi: PiHost): void {
       return undefined
     }
     const sanitized = sanitizeProviderPayloadImages(event.payload)
-    if (options && options.speed === 'fast') {
+    if (options?.speed === 'fast' && options.selectedModel?.supportsPrioritySpeed === true) {
       const base = sanitized.changed ? (sanitized.value as Record<string, unknown>) : (event.payload as Record<string, unknown>)
       return {
         ...base,

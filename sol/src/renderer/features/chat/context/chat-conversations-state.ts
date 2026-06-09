@@ -1,4 +1,5 @@
 import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
+import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 import {
   migrateChatProjectsState,
 } from '../lib/chat-project-domain.ts'
@@ -7,6 +8,9 @@ export type ProjectRecord = {
   id: string
   rootPath: string
   label: string
+  kind?: BrowserShellWorkspaceKind
+  workspaceId?: string
+  sourceProjectPath?: string
   createdAt: number
   lastUsedAt: number
 }

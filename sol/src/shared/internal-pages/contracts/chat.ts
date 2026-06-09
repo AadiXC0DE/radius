@@ -9,8 +9,13 @@ import type {
   ProjectGitStatusResponse,
 } from '@shared/project-git/contracts'
 import type { BrowserShellSkillConfig } from '@shared/skills/contracts'
-import type { DefaultChatAgent } from '@shared/settings/contracts'
-import type { NewtabStartChatRuntime } from '../newtab-commands'
+import type { DefaultChatAgent, DefaultInferenceProvider } from '@shared/settings/contracts'
+import {
+  NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
+  NEWTAB_TAB_SNAPSHOT_CHANNEL,
+  type NewtabStartChatRuntime,
+} from '../newtab-commands'
+import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 
 export interface NewtabProjectGitRequestMetadata {
   requestId?: number
@@ -21,14 +26,26 @@ export const NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH = '__attached__'
 
 export interface NewtabGlobalSnapshot {
   skills: BrowserShellSkillConfig[]
-  recentProjects: Array<{ path: string; name: string; lastOpened: number }>
+  recentProjects: Array<{
+    path: string
+    name: string
+    lastOpened: number
+    kind?: BrowserShellWorkspaceKind
+    workspaceId?: string
+    sourceProjectPath?: string
+  }>
   defaultChatAgent: DefaultChatAgent
+  defaultInferenceProvider: DefaultInferenceProvider
+  piRuntimeModelOverrides?: Record<string, unknown>
 }
 
 export interface NewtabTabSnapshot {
   projectAttachment: {
     projectPath: string | null
     projectLabel: string | null
+    workspaceKind?: BrowserShellWorkspaceKind | null
+    workspaceId?: string | null
+    sourceProjectPath?: string | null
   }
 }
 
@@ -136,6 +153,9 @@ export const CHAT_PAGE = defineInternalPage({
     'newtab:select-recent-project': channel<{
       path: string
       label: string
+      kind?: BrowserShellWorkspaceKind
+      workspaceId?: string
+      sourceProjectPath?: string
     }>(),
   },
   hostMessages: {
@@ -150,6 +170,8 @@ export const CHAT_PAGE = defineInternalPage({
       fileNames: string[]
     }>(),
     'project-branches:updated': channel<ProjectGitStatusResponse>(),
+    [NEWTAB_GLOBAL_SNAPSHOT_CHANNEL]: channel<NewtabGlobalSnapshot>(),
+    [NEWTAB_TAB_SNAPSHOT_CHANNEL]: channel<NewtabTabSnapshot>(),
     'newtab:default-browser-status': channel<{
       isDefault: boolean
       canPrompt: boolean

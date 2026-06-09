@@ -1,6 +1,7 @@
 import * as React from 'react'
 
 import type { TearOutChatTransfer } from '@shared/tabs/tab-tearout'
+import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 import {
   getBrowserShellConversationScopeId,
   getBrowserShellConversationScopeKind,
@@ -24,9 +25,20 @@ import {
   parsePiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
 import {
+  clampPiCodexIntelligenceLevelForRuntimeModel,
+  clampPiCodexSpeedForRuntimeModel,
+} from '@shared/pi/codex-models'
+import {
+  applyRuntimeProviderModelsFromSettingsPreferences,
   defaultModelForProvider,
   isEnabledRuntimeProvider,
+  modelForDefaultPiInferenceProvider,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
+import {
+  parsePiInferenceProviderId,
+  PI_DEFAULT_INFERENCE_PROVIDER_ID,
+  type PiInferenceProviderId,
+} from '@shared/pi/inference-providers'
 import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-tab-title'
 import type { BrowserTabFaviconStatus } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
 import type { TabFinderTargetState } from '@renderer/features/tabs/lib/tab-finder-target'
@@ -236,8 +248,26 @@ export interface ChatHostActions {
   getBrowserTabChatTransfer: (browserTabId: number) => TearOutChatTransfer
   adoptBrowserTabChatTransfer: (transfer: TearOutChatTransfer | undefined, targetTabId: number) => void
   migrateActiveConversationToScope: (browserTabId: number, sourceScopeId: string, targetScopeId: string) => void
-  migrateEphemeralConversationToProjectScope: (browserTabId: number, projectPath: string, projectLabel?: string) => void
-  attachProjectToBrowserTab: (browserTabId: number, projectPath: string, projectLabel?: string) => void
+  migrateEphemeralConversationToProjectScope: (
+    browserTabId: number,
+    projectPath: string,
+    projectLabel?: string,
+    options?: {
+      workspaceKind?: BrowserShellWorkspaceKind
+      workspaceId?: string
+      sourceProjectPath?: string
+    },
+  ) => void
+  attachProjectToBrowserTab: (
+    browserTabId: number,
+    projectPath: string,
+    projectLabel?: string,
+    options?: {
+      workspaceKind?: BrowserShellWorkspaceKind
+      workspaceId?: string
+      sourceProjectPath?: string
+    },
+  ) => void
   detachProjectFromBrowserTab: (browserTabId: number) => void
   getScopeIdForTab: (request: EnsureConversationRequest) => string
   getScopeKindForTab: (request: EnsureConversationRequest) => BrowserShellConversationScopeKind
@@ -299,6 +329,43 @@ const DEFAULT_RUNTIME: BrowserShellRuntimeSelection = {
   chatMode: 'agent',
 }
 
+function useDefaultInferenceProvider(): PiInferenceProviderId {
+  const [state, setState] = React.useState<{ provider: PiInferenceProviderId; revision: number }>({
+    provider: PI_DEFAULT_INFERENCE_PROVIDER_ID,
+    revision: 0,
+  })
+
+  React.useEffect(() => {
+    let cancelled = false
+    const applyPreferences = (preferences: Record<string, unknown> | null | undefined): void => {
+      applyRuntimeProviderModelsFromSettingsPreferences(preferences)
+      const provider = parsePiInferenceProviderId(preferences?.defaultInferenceProvider)
+      setState((prev) => ({ provider, revision: prev.revision + 1 }))
+    }
+    void window.browserShell
+      .getSettingsPreferences()
+      .then((preferences) => {
+        if (cancelled) return
+        applyPreferences(preferences)
+      })
+      .catch(() => {
+        if (cancelled) return
+        setState((prev) => ({ provider: PI_DEFAULT_INFERENCE_PROVIDER_ID, revision: prev.revision + 1 }))
+      })
+
+    const unsubscribe = window.browserShell.onSettingsPreferencesUpdated((preferences) => {
+      applyPreferences(preferences)
+    })
+
+    return () => {
+      cancelled = true
+      unsubscribe()
+    }
+  }, [])
+
+  return state.provider
+}
+
 function normalizeRuntimeProvider(provider?: BrowserShellRuntimeProvider): BrowserShellRuntimeProvider {
   return isEnabledRuntimeProvider(provider) ? provider : DEFAULT_RUNTIME.provider
 }
@@ -336,14 +403,33 @@ const REDUCER_DEPS: ChatHostReducerDeps = {
   defaultModelForProvider,
   defaultIntelligenceLevel: PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
   defaultSpeed: PI_CODEX_DEFAULT_SPEED,
-  normalizeIntelligenceLevel: parsePiCodexIntelligenceLevel,
-  normalizeSpeed: parsePiCodexSpeed,
+  normalizeIntelligenceLevel: (level, model) => (
+    model
+      ? clampPiCodexIntelligenceLevelForRuntimeModel(model, level)
+      : parsePiCodexIntelligenceLevel(level)
+  ),
+  normalizeSpeed: (speed, model) => (
+    model ? clampPiCodexSpeedForRuntimeModel(model, speed) : parsePiCodexSpeed(speed)
+  ),
 }
 
 export function BrowserShellChatHostProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = React.useState<BrowserShellChatHostState>(createInitialHostState)
+  const defaultInferenceProvider = useDefaultInferenceProvider()
+  // Normalize intelligence/speed against the model the UI actually resolves for the
+  // default ('pi') runtime provider — which follows the default inference provider —
+  // not the hardcoded pi default model. Done in a ref so dispatch stays stable.
+  const reducerDeps = React.useMemo<ChatHostReducerDeps>(() => ({
+    ...REDUCER_DEPS,
+    defaultModelForProvider: (provider) =>
+      provider === 'pi'
+        ? modelForDefaultPiInferenceProvider(undefined, defaultInferenceProvider)
+        : defaultModelForProvider(provider),
+  }), [defaultInferenceProvider])
+  const reducerDepsRef = React.useRef(reducerDeps)
+  reducerDepsRef.current = reducerDeps
   const dispatch = React.useCallback((action: ChatHostAction) => {
-    setState((prev) => chatHostReducer(prev, action, REDUCER_DEPS))
+    setState((prev) => chatHostReducer(prev, action, reducerDepsRef.current))
   }, [])
   const stateRef = React.useRef(state)
   const tabExtrasSnapshot = React.useSyncExternalStore(
@@ -374,16 +460,19 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     const provider = patch?.provider && isEnabledRuntimeProvider(patch.provider)
       ? patch.provider
       : DEFAULT_RUNTIME.provider
+    const model = provider === 'pi'
+      ? modelForDefaultPiInferenceProvider(patch?.model, defaultInferenceProvider)
+      : patch?.model ?? defaultModelForProvider(provider)
     return {
       provider,
-      model: patch?.model ?? defaultModelForProvider(provider),
-      intelligenceLevel: parsePiCodexIntelligenceLevel(patch?.intelligenceLevel),
-      speed: parsePiCodexSpeed(patch?.speed),
+      model,
+      intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(model, patch?.intelligenceLevel),
+      speed: clampPiCodexSpeedForRuntimeModel(model, patch?.speed),
       agentExecutionMode: patch?.agentExecutionMode ?? DEFAULT_RUNTIME.agentExecutionMode,
       permissionMode: patch?.permissionMode ?? DEFAULT_RUNTIME.permissionMode,
       chatMode: normalizeChatMode(patch?.chatMode ?? DEFAULT_RUNTIME.chatMode, provider),
     }
-  }, [])
+  }, [defaultInferenceProvider])
 
   const dismissCurrentTabAttachment = React.useCallback((conversationId: string) => {
     dispatch({ kind: 'dismissCurrentTab', conversationId })
@@ -1260,7 +1349,11 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
 
   const updateBrowserTabExtras = React.useCallback((browserTabId: number, extras: Partial<BrowserShellChatTabExtras>) => {
     const project = extras.projectPath?.trim()
-      ? createProjectRecord(extras.projectPath, extras.projectLabel, Date.now())
+      ? createProjectRecord(extras.projectPath, extras.projectLabel, Date.now(), undefined, {
+          kind: extras.workspaceKind,
+          workspaceId: extras.workspaceId,
+          sourceProjectPath: extras.sourceProjectPath,
+        })
       : null
     browserShellTabExtrasStore.updateExtras(browserTabId, extras)
     setState((prev) => ({
@@ -1268,7 +1361,11 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       projectsById: project
         ? {
             ...prev.projectsById,
-            [project.id]: createProjectRecord(project.rootPath, project.label, Date.now(), prev.projectsById[project.id]),
+            [project.id]: createProjectRecord(project.rootPath, project.label, Date.now(), prev.projectsById[project.id], {
+              kind: extras.workspaceKind,
+              workspaceId: extras.workspaceId,
+              sourceProjectPath: extras.sourceProjectPath,
+            }),
           }
         : prev.projectsById,
       tabExtrasById: {
@@ -1377,8 +1474,21 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
   }, [])
 
   const migrateEphemeralConversationToProjectScope = React.useCallback(
-    (browserTabId: number, projectPath: string, projectLabel?: string) => {
-      const project = createProjectRecord(projectPath, projectLabel, Date.now())
+    (
+      browserTabId: number,
+      projectPath: string,
+      projectLabel?: string,
+      options: {
+        workspaceKind?: BrowserShellWorkspaceKind
+        workspaceId?: string
+        sourceProjectPath?: string
+      } = {},
+    ) => {
+      const project = createProjectRecord(projectPath, projectLabel, Date.now(), undefined, {
+        kind: options.workspaceKind,
+        workspaceId: options.workspaceId,
+        sourceProjectPath: options.sourceProjectPath,
+      })
       const extras = stateRef.current.tabExtrasById[browserTabId]
       const sourceScopeId = getBrowserShellConversationScopeId({
         browserTabId,
@@ -1391,10 +1501,27 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         ...prev,
         projectsById: {
           ...prev.projectsById,
-          [project.id]: createProjectRecord(project.rootPath, project.label, Date.now(), prev.projectsById[project.id]),
+          [project.id]: createProjectRecord(
+            project.rootPath,
+            project.label,
+            Date.now(),
+            prev.projectsById[project.id],
+            {
+              kind: options.workspaceKind,
+              workspaceId: options.workspaceId,
+              sourceProjectPath: options.sourceProjectPath,
+            },
+          ),
         },
       }))
-      updateBrowserTabExtras(browserTabId, { projectPath, projectLabel, persistenceRootPath: project.rootPath })
+      updateBrowserTabExtras(browserTabId, {
+        projectPath,
+        projectLabel,
+        persistenceRootPath: project.rootPath,
+        workspaceKind: options.workspaceKind,
+        workspaceId: options.workspaceId,
+        sourceProjectPath: options.sourceProjectPath,
+      })
       migrateActiveConversationToScope(browserTabId, sourceScopeId, targetScopeId)
       const conversationId = stateRef.current.activeConversationIdByBrowserTabId[browserTabId]
       if (conversationId) {
@@ -1405,8 +1532,17 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
   )
 
   const attachProjectToBrowserTab = React.useCallback(
-    (browserTabId: number, projectPath: string, projectLabel?: string) => {
-      migrateEphemeralConversationToProjectScope(browserTabId, projectPath, projectLabel)
+    (
+      browserTabId: number,
+      projectPath: string,
+      projectLabel?: string,
+      options?: {
+        workspaceKind?: BrowserShellWorkspaceKind
+        workspaceId?: string
+        sourceProjectPath?: string
+      },
+    ) => {
+      migrateEphemeralConversationToProjectScope(browserTabId, projectPath, projectLabel, options)
     },
     [migrateEphemeralConversationToProjectScope],
   )
@@ -1432,7 +1568,14 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
             browsingSessionId: extras?.browsingSessionId,
           })
         : extras?.persistenceRootPath
-      updateBrowserTabExtras(browserTabId, { projectPath: undefined, projectLabel: undefined, persistenceRootPath })
+      updateBrowserTabExtras(browserTabId, {
+        projectPath: undefined,
+        projectLabel: undefined,
+        persistenceRootPath,
+        workspaceKind: undefined,
+        workspaceId: undefined,
+        sourceProjectPath: undefined,
+      })
       migrateActiveConversationToScope(browserTabId, sourceScopeId, targetScopeId)
       if (conversationId) {
         setRuntimeSelection(conversationId, { agentExecutionMode: 'no-project-browsing' })

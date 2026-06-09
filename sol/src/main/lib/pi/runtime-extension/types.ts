@@ -104,6 +104,12 @@ export interface BlockedToolResult {
 export interface PiRuntimeOptions {
   chatMode?: 'agent' | 'plan'
   speed?: 'fast' | string
+  selectedModel?: {
+    provider?: string
+    modelId?: string
+    runtimeModelId?: string
+    supportsPrioritySpeed?: boolean
+  }
   purpose?: 'chat' | 'memory-consolidation' | 'title-generation'
   memoryRoot?: string
   browserHarness?: Record<string, unknown> | null

@@ -196,10 +196,7 @@
   bottomBar.wantsLayer = YES;
   bottomBar.layer.backgroundColor = [[NSColor windowBackgroundColor] CGColor];
 
-  NSView* topBorder = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, innerWidth, 1)];
-  topBorder.wantsLayer = YES;
-  topBorder.layer.backgroundColor = [[NSColor separatorColor] CGColor];
-  [bottomBar addSubview:topBorder];
+  [bottomBar addSubview:SettingsListFooterSeparator(innerWidth)];
 
   CGFloat btnW = 30.0;
   CGFloat btnH = 26.0;

@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { ChevronDown, Folder, FolderPlus, Plus, X } from 'lucide-react'
+import { ChevronDown, Plus, X } from 'lucide-react'
 
 import { buildTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '@shared/chat/contracts'
@@ -7,9 +7,14 @@ import type { NewtabRecentProject } from '@shared/internal-pages/newtab-commands
 import {
   PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
   PI_CODEX_DEFAULT_SPEED,
-  PI_CODEX_INTELLIGENCE_OPTIONS,
-  PI_CODEX_SPEED_OPTIONS,
 } from '@shared/pi/codex-runtime-settings'
+import {
+  clampPiCodexIntelligenceLevelForRuntimeModel,
+  clampPiCodexSpeedForRuntimeModel,
+  intelligenceOptionsForPiRuntimeModel,
+  shouldShowPiIntelligenceControl,
+  speedOptionsForPiRuntimeModel,
+} from '@shared/pi/codex-models'
 import { ChatPageShell } from '@inspector/chat-ui'
 import {
   ChatComposerCore,
@@ -23,11 +28,13 @@ import { createBrowserShellChatInputExtensions } from '@renderer/features/chat/i
 import { extractMentionContextsFromJSON } from '@renderer/features/chat/input/browser-shell-mention-context'
 import { type BrowserShellMentionTab } from '@renderer/features/chat/input/browser-shell-mention-tabs'
 import {
+  applyRuntimeProviderModelsFromSettingsPreferences,
   chatModeOptionsForProvider,
-  defaultModelForProvider,
-  modelsForProvider,
+  defaultModelForPiInferenceProvider,
+  modelsForPiInferenceProvider,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import { ProjectDropdown } from '@renderer/internal-pages/newtab/components/project-dropdown'
+import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import { ProjectTerminalDock } from '@renderer/features/terminal/project-terminal-dock'
 import { hexToRgbTriplet } from '@renderer/internal-pages/newtab/helpers/halo-color'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
@@ -36,7 +43,17 @@ import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projec
 import { dispatchNewtabStartChat } from '@renderer/features/tabs/internal-pages/newtab-events'
 import { useTabs } from '@renderer/features/tabs/context/tabs-context'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import {
+  toAttachProjectWorkspaceOptions,
+  toRecentProjectWorkspaceOptions,
+  workspaceMetadataWithFallback,
+} from '@renderer/features/workspaces/lib/workspace-metadata'
 import { DEFAULT_PROFILE_COLOR_ID, resolveProfileColor } from '@shared/profiles/palette'
+import {
+  parsePiInferenceProviderId,
+  PI_DEFAULT_INFERENCE_PROVIDER_ID,
+  type PiInferenceProviderId,
+} from '@shared/pi/inference-providers'
 
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
 const DEFAULT_START_CHAT_TERMINAL_HEIGHT_PX = 280
@@ -56,6 +73,43 @@ type StartChatEditorHandle = {
 function getProjectLabel(projectPath: string): string {
   const normalized = projectPath.replace(/[\\/]+$/, '')
   return normalized.split(/[\\/]/).pop() || projectPath
+}
+
+function useDefaultInferenceProvider(): PiInferenceProviderId {
+  const [state, setState] = React.useState<{ provider: PiInferenceProviderId; revision: number }>({
+    provider: PI_DEFAULT_INFERENCE_PROVIDER_ID,
+    revision: 0,
+  })
+
+  React.useEffect(() => {
+    let cancelled = false
+    const applyPreferences = (preferences: Record<string, unknown> | null | undefined): void => {
+      applyRuntimeProviderModelsFromSettingsPreferences(preferences)
+      const provider = parsePiInferenceProviderId(preferences?.defaultInferenceProvider)
+      setState((prev) => ({ provider, revision: prev.revision + 1 }))
+    }
+    void window.browserShell
+      .getSettingsPreferences()
+      .then((preferences) => {
+        if (cancelled) return
+        applyPreferences(preferences)
+      })
+      .catch(() => {
+        if (cancelled) return
+        setState((prev) => ({ provider: PI_DEFAULT_INFERENCE_PROVIDER_ID, revision: prev.revision + 1 }))
+      })
+
+    const unsubscribe = window.browserShell.onSettingsPreferencesUpdated((preferences) => {
+      applyPreferences(preferences)
+    })
+
+    return () => {
+      cancelled = true
+      unsubscribe()
+    }
+  }, [])
+
+  return state.provider
 }
 
 function SolLogoMark({ className }: { className?: string }) {
@@ -87,9 +141,24 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   const [input, setInput] = React.useState('')
   const [permissionMode, setPermissionMode] = React.useState<BrowserShellPermissionMode>('default')
   const [chatMode, setChatMode] = React.useState<BrowserShellChatMode>('agent')
-  const [model, setModel] = React.useState(() => defaultModelForProvider('pi'))
+  const defaultInferenceProvider = useDefaultInferenceProvider()
+  const defaultProviderModel = defaultModelForPiInferenceProvider(defaultInferenceProvider)
+  const providerModels = modelsForPiInferenceProvider(defaultInferenceProvider)
+  const [model, setModel] = React.useState(() =>
+    defaultModelForPiInferenceProvider(PI_DEFAULT_INFERENCE_PROVIDER_ID),
+  )
   const [intelligenceLevel, setIntelligenceLevel] = React.useState(PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL)
   const [speed, setSpeed] = React.useState(PI_CODEX_DEFAULT_SPEED)
+  const intelligenceOptions = React.useMemo(
+    () => intelligenceOptionsForPiRuntimeModel(model),
+    [model],
+  )
+  const showIntelligence = shouldShowPiIntelligenceControl(model)
+  const speedOptions = React.useMemo(
+    () => speedOptionsForPiRuntimeModel(model),
+    [model],
+  )
+  const showSpeed = speedOptions.some((option) => option.id === 'fast')
   const [projectDropdownOpen, setProjectDropdownOpen] = React.useState(false)
   const [isTerminalOpen, setIsTerminalOpen] = React.useState(false)
   const [terminalHeightPx, setTerminalHeightPx] = React.useState(DEFAULT_START_CHAT_TERMINAL_HEIGHT_PX)
@@ -111,6 +180,14 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   const attachedProjectPath = tabExtras?.projectPath ?? null
   const attachedProjectLabel = tabExtras?.projectLabel ?? null
   const hasAttachedProject = Boolean(attachedProjectPath || attachedProjectLabel)
+  const attachedRecentProject = React.useMemo(
+    () => recentProjects.find((project) => project.path === attachedProjectPath) ?? null,
+    [attachedProjectPath, recentProjects],
+  )
+  const attachedWorkspaceMetadata = React.useMemo(
+    () => workspaceMetadataWithFallback(tabExtras, attachedRecentProject),
+    [attachedRecentProject, tabExtras],
+  )
   const projectTriggerLabel = attachedProjectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
   const terminalProjectPath = attachedProjectPath ?? null
   const terminalProjectLabel = attachedProjectLabel
@@ -147,6 +224,19 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   React.useEffect(() => {
     isTerminalOpenRef.current = isTerminalOpen
   }, [isTerminalOpen])
+
+  React.useEffect(() => {
+    if (providerModels.some((option) => option.id === model)) return
+    setModel(defaultProviderModel)
+  }, [defaultProviderModel, model, providerModels])
+  React.useEffect(() => {
+    const clamped = clampPiCodexIntelligenceLevelForRuntimeModel(model, intelligenceLevel)
+    if (clamped !== intelligenceLevel) setIntelligenceLevel(clamped)
+  }, [intelligenceLevel, model])
+  React.useEffect(() => {
+    const clamped = clampPiCodexSpeedForRuntimeModel(model, speed)
+    if (clamped !== speed) setSpeed(clamped)
+  }, [model, speed])
 
   React.useEffect(() => {
     let cancelled = false
@@ -214,8 +304,17 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   }, [attachProjectToBrowserTab, browserTabId])
 
   const handleSelectRecentProject = React.useCallback((project: NewtabRecentProject) => {
-    attachProjectToBrowserTab(browserTabId, project.path, project.name)
-    recentProjectsStore.recordProjectOpen(project.path, project.name)
+    attachProjectToBrowserTab(
+      browserTabId,
+      project.path,
+      project.name,
+      toAttachProjectWorkspaceOptions(project),
+    )
+    recentProjectsStore.recordProjectOpen(
+      project.path,
+      project.name,
+      toRecentProjectWorkspaceOptions(project),
+    )
     setProjectDropdownOpen(false)
   }, [attachProjectToBrowserTab, browserTabId])
 
@@ -223,6 +322,10 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
     detachProjectFromBrowserTab(browserTabId)
     setProjectDropdownOpen(false)
   }, [browserTabId, detachProjectFromBrowserTab])
+
+  const closeProjectDropdown = React.useCallback(() => {
+    setProjectDropdownOpen(false)
+  }, [])
 
   const focusChatInput = React.useCallback(() => {
     window.requestAnimationFrame(() => {
@@ -349,8 +452,8 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
       runtime: {
         provider: 'pi',
         model,
-        intelligenceLevel,
-        speed,
+        intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(model, intelligenceLevel),
+        speed: clampPiCodexSpeedForRuntimeModel(model, speed),
         permissionMode,
         chatMode,
       },
@@ -402,21 +505,25 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
     },
     models: {
       value: model,
-      options: modelsForProvider('pi'),
-      onChange: setModel,
+      options: providerModels,
+      onChange: (next) => {
+        setModel(next)
+        setIntelligenceLevel((current) => clampPiCodexIntelligenceLevelForRuntimeModel(next, current))
+        setSpeed((current) => clampPiCodexSpeedForRuntimeModel(next, current))
+      },
       openDirection: 'down',
       enableShortcut: true,
     },
-    intelligence: {
+    intelligence: showIntelligence ? {
       value: intelligenceLevel,
-      options: PI_CODEX_INTELLIGENCE_OPTIONS,
-      onChange: (next) => setIntelligenceLevel(next as typeof intelligenceLevel),
-    },
-    speed: {
+      options: intelligenceOptions,
+      onChange: (next) => setIntelligenceLevel(clampPiCodexIntelligenceLevelForRuntimeModel(model, next)),
+    } : false,
+    speed: showSpeed ? {
       value: speed,
-      options: PI_CODEX_SPEED_OPTIONS,
-      onChange: (next) => setSpeed(next as typeof speed),
-    },
+      options: speedOptions,
+      onChange: (next) => setSpeed(clampPiCodexSpeedForRuntimeModel(model, next)),
+    } : false,
     contextUsage: false,
     attachments: false,
     queue: false,
@@ -442,10 +549,15 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
     input,
     inputExtensions,
     intelligenceLevel,
+    intelligenceOptions,
     isSubmitting,
     model,
     permissionMode,
+    providerModels,
+    showIntelligence,
+    showSpeed,
     speed,
+    speedOptions,
     startChat,
     trimmedInput.length,
   ])
@@ -481,11 +593,12 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
                 aria-haspopup="menu"
                 title={projectTriggerLabel}
               >
-                {hasAttachedProject ? (
-                  <Folder size={15} strokeWidth={1.8} />
-                ) : (
-                  <FolderPlus size={15} strokeWidth={1.8} />
-                )}
+                <WorkspaceIcon
+                  fallback={hasAttachedProject ? 'folder' : 'folder-plus'}
+                  size={14}
+                  strokeWidth={1.8}
+                  workspace={attachedWorkspaceMetadata}
+                />
                 <span className="newtab-control-label">{projectTriggerLabel}</span>
                 <ChevronDown size={14} strokeWidth={1.8} />
               </button>
@@ -498,6 +611,7 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
                 onSelectRecentProject={handleSelectRecentProject}
                 onPickProject={handlePickProject}
                 onClearAttachedProject={handleClearProject}
+                onDismiss={closeProjectDropdown}
               />
             </div>
           </div>

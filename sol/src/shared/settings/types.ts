@@ -6,9 +6,15 @@ import type {
 } from '@shared/shortcuts/contracts'
 import type { ProjectGitOpenFileExternalApp } from '@shared/project-git/contracts'
 import type {
+  PiCustomProviderRowId,
+  PiInferenceProviderAuthKind,
   PiInferenceProviderId,
   PiInferenceProviderLogo,
 } from '@shared/pi/inference-providers'
+import type {
+  BrowserShellAgentCredentialSource,
+  BrowserShellAgentCredentialType,
+} from '@shared/agent-auth/contracts'
 import type { DesktopUpdateChannel } from '@sandbox-technologies/release-kit/desktop'
 
 export type SettingsSectionId =
@@ -69,21 +75,35 @@ export type NativeSettingsFieldSnapshot = {
   masked?: boolean
 }
 
-export type NativeSettingsChatAgentId = PiInferenceProviderId
+export type NativeSettingsChatAgentId = PiInferenceProviderId | PiCustomProviderRowId | 'anthropic-api-key'
 export type NativeSettingsChatAgentLogo = PiInferenceProviderLogo
 
 export type NativeSettingsChatAgentSnapshot = {
   id: NativeSettingsChatAgentId
   label: string
   logo: NativeSettingsChatAgentLogo
+  description?: string
+  overview?: string
+  models?: string[]
+  setupItems?: string[]
+  authKind?: PiInferenceProviderAuthKind
+  credentialSource?: BrowserShellAgentCredentialSource
+  credentialType?: BrowserShellAgentCredentialType
+  connectionStatus?: 'connected' | 'connecting' | 'disconnected'
+  preferenceValue?: PiInferenceProviderId
+  defaultProvider?: boolean
+  menuActionLabel?: string
+  secondaryActionLabel?: string
   buttonLabel?: string
   buttonStyle?: 'primary' | 'secondary' | 'menu'
   buttonEnabled?: boolean
   actionPayload?: NativeSettingsAction
+  secondaryActionPayload?: NativeSettingsAction
+  disconnectActionPayload?: NativeSettingsAction
 }
 
 export type NativeSettingsChatPopupOptionSnapshot = {
-  id: NativeSettingsChatAgentId
+  id: PiInferenceProviderId
   label: string
   logo: NativeSettingsChatAgentLogo
   selected?: boolean
@@ -257,11 +277,20 @@ export type NativeSettingsAction =
     }
   | {
       type: 'connect-agent'
-      agent: NativeSettingsChatAgentId
+      agent: PiInferenceProviderId
     }
   | {
       type: 'disconnect-agent'
-      agent: NativeSettingsChatAgentId
+      agent: PiInferenceProviderId
+    }
+  | {
+      type: 'open-provider-config'
+      target: 'auth-file' | 'models-file' | 'agent-directory'
+      agent?: PiInferenceProviderId
+    }
+  | {
+      type: 'open-provider-setup'
+      agent: PiInferenceProviderId
     }
   | {
       type: 'reset-preference'

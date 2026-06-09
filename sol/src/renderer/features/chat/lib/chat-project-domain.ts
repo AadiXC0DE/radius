@@ -6,6 +6,8 @@ import type {
   ConversationWorkspace,
   ProjectRecord,
 } from '../context/chat-conversations-state'
+import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
+import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 
 export const PROJECT_SCOPE_PREFIX = 'scope:project:'
 
@@ -13,6 +15,7 @@ export type ProjectChatTabGroupInput = {
   name: string
   projectId: string
   tabIds: number[]
+  workspaceKind?: BrowserShellWorkspaceKind
 }
 
 type ChatTabLike = {
@@ -24,7 +27,9 @@ type ChatTabLike = {
 type ConversationBuckets = Pick<
   ChatConversationsState,
   'conversationHistoryByScopeId' | 'conversationsByScopeId' | 'projectsById'
->
+> & {
+  tabExtrasById?: Record<number, BrowserShellTabExtras>
+}
 
 type ScratchWorkspaceOptions = {
   cwdPath?: string | null
@@ -68,12 +73,23 @@ export function createProjectRecord(
   label: string | null | undefined,
   now: number,
   existing?: ProjectRecord,
+  options: {
+    kind?: BrowserShellWorkspaceKind
+    workspaceId?: string
+    sourceProjectPath?: string
+  } = {},
 ): ProjectRecord {
   const normalizedRootPath = normalizeProjectRootPath(rootPath)
+  const kind = options.kind ?? existing?.kind
+  const workspaceId = options.workspaceId ?? existing?.workspaceId
+  const sourceProjectPath = options.sourceProjectPath ?? existing?.sourceProjectPath
   return {
     id: projectIdForRootPath(normalizedRootPath),
     rootPath: normalizedRootPath,
     label: label?.trim() || existing?.label || projectLabelForRootPath(normalizedRootPath),
+    ...(kind ? { kind } : {}),
+    ...(workspaceId ? { workspaceId } : {}),
+    ...(sourceProjectPath ? { sourceProjectPath } : {}),
     createdAt: existing?.createdAt ?? now,
     lastUsedAt: Math.max(existing?.lastUsedAt ?? now, now),
   }
@@ -241,7 +257,31 @@ export function deriveProjectChatTabGroupInputs(
   }
 
   const tabIdsByProjectId = new Map<string, number[]>()
+  const workspaceKindByProjectId = new Map<string, BrowserShellWorkspaceKind>()
+  const projectLabelByProjectId = new Map<string, string>()
+
   for (const tab of tabs) {
+    const extras = state.tabExtrasById?.[tab.tabId]
+    if (extras?.projectPath) {
+      const project = createProjectRecord(
+        extras.projectPath,
+        extras.projectLabel,
+        Date.now(),
+        state.projectsById[projectIdForRootPath(extras.projectPath)],
+        {
+          kind: extras.workspaceKind,
+          workspaceId: extras.workspaceId,
+          sourceProjectPath: extras.sourceProjectPath,
+        },
+      )
+      const tabIds = tabIdsByProjectId.get(project.id) ?? []
+      tabIds.push(tab.tabId)
+      tabIdsByProjectId.set(project.id, tabIds)
+      projectLabelByProjectId.set(project.id, project.label)
+      if (extras.workspaceKind) workspaceKindByProjectId.set(project.id, extras.workspaceKind)
+      continue
+    }
+
     const conversationId = parseChatPageUrl(tab.url)
     const conversation = conversationId ? conversationsById.get(conversationId) : null
     const project = getProjectForConversation(conversation, state.projectsById)
@@ -249,17 +289,25 @@ export function deriveProjectChatTabGroupInputs(
     const tabIds = tabIdsByProjectId.get(project.id) ?? []
     tabIds.push(tab.tabId)
     tabIdsByProjectId.set(project.id, tabIds)
+    projectLabelByProjectId.set(project.id, project.label)
+    if (project.kind) workspaceKindByProjectId.set(project.id, project.kind)
   }
 
   return Array.from(tabIdsByProjectId.entries())
-    .map(([projectId, tabIds]) => {
+    .map(([
+      projectId,
+      tabIds,
+    ]): ProjectChatTabGroupInput | null => {
       const project = state.projectsById[projectId]
-      if (!project) return null
+      const fallbackName = projectLabelByProjectId.get(projectId)
+      if (!project && !fallbackName) return null
+      const workspaceKind = workspaceKindByProjectId.get(projectId)
       return {
-        name: project.label,
+        name: project?.label ?? fallbackName ?? 'Project',
         projectId,
         tabIds,
+        ...(workspaceKind ? { workspaceKind } : {}),
       }
     })
-    .filter((group): group is ProjectChatTabGroupInput => Boolean(group))
+    .filter((group): group is ProjectChatTabGroupInput => group !== null)
 }

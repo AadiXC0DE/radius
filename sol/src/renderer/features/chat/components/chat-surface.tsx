@@ -42,7 +42,7 @@ import { browserShellSkillSuggestionPluginKey } from '@renderer/features/chat/in
 import { browserTabMentionPluginKey } from '@renderer/features/chat/input/browser-shell-tab-mention-suggestion'
 import {
   chatModeOptionsForProvider,
-  modelsForProvider,
+  modelsForRuntimeModel,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import {
   ACCEPTED_BROWSER_SHELL_IMAGE_TYPES,
@@ -72,11 +72,18 @@ import { GRAPHITE_LOADER_FALLBACK } from '@renderer/features/profiles/lib/profil
 import { DEFAULT_PROFILE_COLOR_ID, resolveProfileColor } from '@shared/profiles/palette'
 import { buildTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import {
-  PI_CODEX_INTELLIGENCE_OPTIONS,
-  PI_CODEX_SPEED_OPTIONS,
+  isPiCodexIntelligenceLevel,
+  isPiCodexSpeed,
   type PiCodexIntelligenceLevel,
   type PiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
+import {
+  clampPiCodexIntelligenceLevelForRuntimeModel,
+  clampPiCodexSpeedForRuntimeModel,
+  intelligenceOptionsForPiRuntimeModel,
+  shouldShowPiIntelligenceControl,
+  speedOptionsForPiRuntimeModel,
+} from '@shared/pi/codex-models'
 import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
 import { ProjectTerminalDock } from '@renderer/features/terminal/project-terminal-dock'
 import {
@@ -146,14 +153,6 @@ export const BROWSER_SHELL_CHAT_PERMISSION_OPTIONS: ReadonlyArray<ChatInputPermi
     icon: <ShieldCheck className="size-3.5" strokeWidth={1.8} />,
   },
 ]
-
-function isPiCodexIntelligenceLevel(value: string): value is PiCodexIntelligenceLevel {
-  return PI_CODEX_INTELLIGENCE_OPTIONS.some((option) => option.id === value)
-}
-
-function isPiCodexSpeed(value: string): value is PiCodexSpeed {
-  return PI_CODEX_SPEED_OPTIONS.some((option) => option.id === value)
-}
 
 interface ChatSurfaceProps {
   className?: string
@@ -307,7 +306,17 @@ function ShellChatSurfaceControllerHost({
   }
   const runtime = chatContext.runtime
   const capabilities = chatContext.capabilities
-  const modelOptions = modelsForProvider(runtime.provider)
+  const modelOptions = modelsForRuntimeModel(runtime.model)
+  const intelligenceOptions = React.useMemo(
+    () => intelligenceOptionsForPiRuntimeModel(runtime.model),
+    [runtime.model],
+  )
+  const showIntelligence = shouldShowPiIntelligenceControl(runtime.model)
+  const speedOptions = React.useMemo(
+    () => speedOptionsForPiRuntimeModel(runtime.model),
+    [runtime.model],
+  )
+  const showSpeed = speedOptions.some((option) => option.id === 'fast')
   const currentProfile = useCurrentProfile()
   const profileColor = React.useMemo(
     () => resolveProfileColor(currentProfile),
@@ -679,6 +688,7 @@ function ShellChatSurfaceControllerHost({
                 chatContext={chatContext}
                 editorRef={editorRef}
                 fileInputRef={fileInputRef}
+                intelligenceOptions={intelligenceOptions}
                 modelOptions={modelOptions}
                 pendingSeed={pendingSeed}
                 pendingSeedMentionContexts={pendingSeedMentionContexts}
@@ -686,6 +696,9 @@ function ShellChatSurfaceControllerHost({
                 runtime={runtime}
                 session={session}
                 showBranchDropdown={presentation === 'fullscreen'}
+                showIntelligence={showIntelligence}
+                showSpeed={showSpeed}
+                speedOptions={speedOptions}
               />
             ),
         toolHost: {
@@ -709,13 +722,17 @@ interface ShellChatComposerControllerHostProps {
   chatContext: BrowserShellChatSession['chatContext']
   editorRef: React.RefObject<BrowserShellChatEditorHandle | null>
   fileInputRef: React.RefObject<HTMLInputElement | null>
-  modelOptions: ReturnType<typeof modelsForProvider>
+  intelligenceOptions: ReturnType<typeof intelligenceOptionsForPiRuntimeModel>
+  modelOptions: ReturnType<typeof modelsForRuntimeModel>
   pendingSeed: string | null
   pendingSeedMentionContexts: MentionContextDescriptor[]
   pendingSeedHtmlContent?: string
   runtime: BrowserShellChatSession['chatContext']['runtime']
   session: BrowserShellChatSession
   showBranchDropdown: boolean
+  showIntelligence: boolean
+  showSpeed: boolean
+  speedOptions: ReturnType<typeof speedOptionsForPiRuntimeModel>
 }
 
 export interface ChatComposerController {
@@ -752,6 +769,7 @@ function ShellChatComposerControllerHost({
   chatContext,
   editorRef,
   fileInputRef,
+  intelligenceOptions,
   modelOptions,
   pendingSeed,
   pendingSeedMentionContexts,
@@ -759,6 +777,9 @@ function ShellChatComposerControllerHost({
   runtime,
   session,
   showBranchDropdown,
+  showIntelligence,
+  showSpeed,
+  speedOptions,
 }: ShellChatComposerControllerHostProps) {
   // The composer only invokes chat-host actions; subscribing to the action
   // bag avoids unnecessary re-renders when unrelated chat-host state churns.
@@ -796,19 +817,23 @@ function ShellChatComposerControllerHost({
 
   const handleModelChange = React.useCallback(
     (nextModel: string) => {
-      hostActions.setRuntimeSelection(activeConversation.conversation.id, { model: nextModel })
+      hostActions.setRuntimeSelection(activeConversation.conversation.id, {
+        model: nextModel,
+        intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(nextModel, runtime.intelligenceLevel),
+        speed: clampPiCodexSpeedForRuntimeModel(nextModel, runtime.speed),
+      })
     },
-    [activeConversation.conversation.id, hostActions],
+    [activeConversation.conversation.id, hostActions, runtime.intelligenceLevel, runtime.speed],
   )
 
   const handleIntelligenceChange = React.useCallback(
     (nextLevel: string) => {
       if (!isPiCodexIntelligenceLevel(nextLevel)) return
       hostActions.setRuntimeSelection(activeConversation.conversation.id, {
-        intelligenceLevel: nextLevel,
+        intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(runtime.model, nextLevel),
       })
     },
-    [activeConversation.conversation.id, hostActions],
+    [activeConversation.conversation.id, hostActions, runtime.model],
   )
 
   const handleChatModeChange = React.useCallback(
@@ -823,10 +848,10 @@ function ShellChatComposerControllerHost({
     (nextSpeed: string) => {
       if (!isPiCodexSpeed(nextSpeed)) return
       hostActions.setRuntimeSelection(activeConversation.conversation.id, {
-        speed: nextSpeed,
+        speed: clampPiCodexSpeedForRuntimeModel(runtime.model, nextSpeed),
       })
     },
-    [activeConversation.conversation.id, hostActions],
+    [activeConversation.conversation.id, hostActions, runtime.model],
   )
 
   const handlePermissionModeChange = React.useCallback(
@@ -837,6 +862,25 @@ function ShellChatComposerControllerHost({
     },
     [activeConversation.conversation.id, hostActions],
   )
+
+  React.useEffect(() => {
+    const clampedIntelligence = clampPiCodexIntelligenceLevelForRuntimeModel(
+      runtime.model,
+      runtime.intelligenceLevel,
+    )
+    const clampedSpeed = clampPiCodexSpeedForRuntimeModel(runtime.model, runtime.speed)
+    if (clampedIntelligence === runtime.intelligenceLevel && clampedSpeed === runtime.speed) return
+    hostActions.setRuntimeSelection(activeConversation.conversation.id, {
+      intelligenceLevel: clampedIntelligence,
+      speed: clampedSpeed,
+    })
+  }, [
+    activeConversation.conversation.id,
+    hostActions,
+    runtime.intelligenceLevel,
+    runtime.model,
+    runtime.speed,
+  ])
 
   const prewarmChat = React.useCallback(() => {
     if (runtime.provider !== 'pi') return
@@ -1167,20 +1211,20 @@ function ShellChatComposerControllerHost({
     [handleModelChange, modelOptions, runtime.model],
   )
   const intelligenceFeature = React.useMemo(
-    () => ({
+    () => showIntelligence ? ({
       value: runtime.intelligenceLevel,
-      options: PI_CODEX_INTELLIGENCE_OPTIONS,
+      options: intelligenceOptions,
       onChange: handleIntelligenceChange,
-    }),
-    [handleIntelligenceChange, runtime.intelligenceLevel],
+    }) : false,
+    [handleIntelligenceChange, intelligenceOptions, runtime.intelligenceLevel, showIntelligence],
   )
   const speedFeature = React.useMemo(
-    () => ({
+    () => showSpeed ? ({
       value: runtime.speed,
-      options: PI_CODEX_SPEED_OPTIONS,
+      options: speedOptions,
       onChange: handleSpeedChange,
-    }),
-    [handleSpeedChange, runtime.speed],
+    }) : false,
+    [handleSpeedChange, runtime.speed, showSpeed, speedOptions],
   )
   const handleEditorReady = React.useCallback(
     (ref: React.MutableRefObject<unknown>) => {

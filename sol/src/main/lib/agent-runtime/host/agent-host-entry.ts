@@ -13,9 +13,18 @@ import type {
   SolAgentHostRuntimeSettings,
 } from '@shared/agent-runtime/agent-host-contracts'
 import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
-import type { ParsedPiRuntimeModel } from '@shared/pi/codex-models'
+import {
+  clampPiCodexIntelligenceLevelForRuntimeModel,
+  clampPiCodexSpeedForRuntimeModel,
+  supportsPiPrioritySpeedForRuntimeModel,
+  type ParsedPiRuntimeModel,
+} from '@shared/pi/codex-models'
 
-import { refreshPiOAuthProviderAuth } from '@main/lib/pi/pi-auth'
+import {
+  ensurePiProviderModelsConfig,
+  PI_AZURE_OPENAI_PROVIDER_ID,
+  refreshPiOAuthProviderAuth,
+} from '@main/lib/pi/pi-auth'
 import { isPiAuthError, normalizePiEvent, type PiRawEvent } from '@main/lib/pi/pi-event-normalizer'
 import {
   parsePiProviderRateLimitError,
@@ -168,6 +177,11 @@ function resetPiSession(session: PiSession): void {
   }
 }
 
+function isTrackedActiveRun(session: PiSession, run: PiRun): boolean {
+  const active = activeRuns.get(run.requestId)
+  return active?.session === session && active.run === run
+}
+
 function sendPiRpcCommand(
   session: PiSession,
   command: Record<string, unknown> & { type: string },
@@ -260,6 +274,9 @@ async function ensurePiSelectedModel(
   selectedModel: ParsedPiRuntimeModel,
 ): Promise<void> {
   try {
+    if (selectedModel.provider === PI_AZURE_OPENAI_PROVIDER_ID) {
+      await ensurePiProviderModelsConfig(PI_AZURE_OPENAI_PROVIDER_ID)
+    }
     await sendPiRpcCommand(session, {
       type: 'set_model',
       provider: selectedModel.provider,
@@ -286,14 +303,37 @@ async function ensurePiThinkingLevel(
   }
 }
 
+function clampRuntimeSettingsForSelectedModel(
+  settings: SolAgentHostRuntimeSettings,
+  selectedModel: ParsedPiRuntimeModel,
+): SolAgentHostRuntimeSettings {
+  return {
+    ...settings,
+    intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(
+      selectedModel.runtimeModelId,
+      settings.intelligenceLevel,
+    ),
+    speed: clampPiCodexSpeedForRuntimeModel(selectedModel.runtimeModelId, settings.speed),
+  }
+}
+
 async function writePiRuntimeOptions(
   session: PiSession,
   settings: SolAgentHostRuntimeSettings,
+  selectedModel: ParsedPiRuntimeModel,
   browserHarness?: SolAgentHostBrowserHarnessContext,
 ): Promise<void> {
+  const runtimeOptions = {
+    ...settings,
+    selectedModel: {
+      ...selectedModel,
+      supportsPrioritySpeed: supportsPiPrioritySpeedForRuntimeModel(selectedModel.runtimeModelId),
+    },
+    ...(browserHarness ? { browserHarness } : {}),
+  }
   await writeFile(
     session.runtimeOptionsPath,
-    JSON.stringify(browserHarness ? { ...settings, browserHarness } : settings, null, 2),
+    JSON.stringify(runtimeOptions, null, 2),
     'utf8',
   )
 }
@@ -572,14 +612,25 @@ async function startPiTurn(
 
   try {
     session = await getOrCreatePiSession(message.cwd, message.chatId, message.pi)
-    const activeSession = session
-    if (activeSession.currentRun) {
+    let activeSession = session
+    if (
+      activeSession.currentRun &&
+      isTrackedActiveRun(activeSession, activeSession.currentRun) &&
+      !activeSession.currentRun.aborted
+    ) {
       throw new Error('The inference provider is already working on this chat. Stop the current run before sending another message.')
     }
+    if (activeSession.currentRun) {
+      activeRuns.delete(activeSession.currentRun.requestId)
+      resetPiSession(activeSession)
+      session = await getOrCreatePiSession(message.cwd, message.chatId, message.pi)
+      activeSession = session
+    }
 
-    await writePiRuntimeOptions(activeSession, message.runtimeSettings, message.browserHarness)
+    const runtimeSettings = clampRuntimeSettingsForSelectedModel(message.runtimeSettings, message.selectedModel)
+    await writePiRuntimeOptions(activeSession, runtimeSettings, message.selectedModel, message.browserHarness)
     await ensurePiSelectedModel(activeSession, message.selectedModel)
-    await ensurePiThinkingLevel(activeSession, message.runtimeSettings.intelligenceLevel)
+    await ensurePiThinkingLevel(activeSession, runtimeSettings.intelligenceLevel)
 
     run = {
       commandId: '',
@@ -587,7 +638,7 @@ async function startPiTurn(
       conversationId: message.conversationId,
       runId: message.runId,
       modelId: message.modelId,
-      chatMode: message.runtimeSettings.chatMode,
+      chatMode: runtimeSettings.chatMode,
       assistantTextByKey: new Map(),
       aborted: false,
       emittedEventCount: 0,
@@ -742,9 +793,10 @@ async function prewarmPiSession(
   try {
     const session = await getOrCreatePiSession(message.cwd, message.chatId, message.pi)
     if (session.currentRun) return
-    await writePiRuntimeOptions(session, message.runtimeSettings)
+    const runtimeSettings = clampRuntimeSettingsForSelectedModel(message.runtimeSettings, message.selectedModel)
+    await writePiRuntimeOptions(session, runtimeSettings, message.selectedModel)
     await ensurePiSelectedModel(session, message.selectedModel)
-    await ensurePiThinkingLevel(session, message.runtimeSettings.intelligenceLevel)
+    await ensurePiThinkingLevel(session, runtimeSettings.intelligenceLevel)
   } catch (error) {
     sendError(error instanceof Error ? error.message : String(error))
   }

@@ -1,0 +1,190 @@
+diff --git a/dist/models.generated.d.ts b/dist/models.generated.d.ts
+index ccdb5d70e3ff90efc003520587c2e11b4d309571..e60455ce59f447b6ff2628ae0cc75412d3dcd7ee 100644
+--- a/dist/models.generated.d.ts
++++ b/dist/models.generated.d.ts
+@@ -1922,6 +1922,26 @@ export declare const MODELS: {
+             contextWindow: number;
+             maxTokens: number;
+         };
++        readonly "claude-opus-4-8": {
++            id: string;
++            name: string;
++            api: "anthropic-messages";
++            provider: string;
++            baseUrl: string;
++            reasoning: true;
++            thinkingLevelMap: {
++                xhigh: string;
++            };
++            input: ("image" | "text")[];
++            cost: {
++                input: number;
++                output: number;
++                cacheRead: number;
++                cacheWrite: number;
++            };
++            contextWindow: number;
++            maxTokens: number;
++        };
+         readonly "claude-sonnet-4-0": {
+             id: string;
+             name: string;
+diff --git a/dist/models.generated.js b/dist/models.generated.js
+index 9af023f00727d2240f4d02ccd468cbebfe68aa54..a0730cc7d99d35f09c569410d03ffb3944e44591 100644
+--- a/dist/models.generated.js
++++ b/dist/models.generated.js
+@@ -1902,6 +1902,24 @@ export const MODELS = {
+             contextWindow: 1000000,
+             maxTokens: 128000,
+         },
++        "claude-opus-4-8": {
++            id: "claude-opus-4-8",
++            name: "Claude Opus 4.8",
++            api: "anthropic-messages",
++            provider: "anthropic",
++            baseUrl: "https://api.anthropic.com",
++            reasoning: true,
++            thinkingLevelMap: { "xhigh": "xhigh" },
++            input: ["text", "image"],
++            cost: {
++                input: 5,
++                output: 25,
++                cacheRead: 0.5,
++                cacheWrite: 6.25,
++            },
++            contextWindow: 1000000,
++            maxTokens: 128000,
++        },
+         "claude-sonnet-4-0": {
+             id: "claude-sonnet-4-0",
+             name: "Claude Sonnet 4 (latest)",
+diff --git a/dist/providers/anthropic.js b/dist/providers/anthropic.js
+index 3f0cc9aef9fc12485096f89362fc89884ecf87a9..d4621b8745538536ea46b574e3574bf3567c3fa7 100644
+--- a/dist/providers/anthropic.js
++++ b/dist/providers/anthropic.js
+@@ -106,7 +106,32 @@ function convertContentBlocks(content) {
+     return blocks;
+ }
+ const FINE_GRAINED_TOOL_STREAMING_BETA = "fine-grained-tool-streaming-2025-05-14";
++const CLAUDE_CODE_BETA = "claude-code-20250219";
++const CLAUDE_CODE_OAUTH_BETA = "oauth-2025-04-20";
+ const INTERLEAVED_THINKING_BETA = "interleaved-thinking-2025-05-14";
++const CLAUDE_CODE_CONTEXT_MANAGEMENT_BETA = "context-management-2025-06-27";
++const CLAUDE_CODE_PROMPT_CACHING_SCOPE_BETA = "prompt-caching-scope-2026-01-05";
++function buildClaudeCodeOAuthBetas(betaFeatures = []) {
++    return [
++        CLAUDE_CODE_BETA,
++        CLAUDE_CODE_OAUTH_BETA,
++        ...betaFeatures,
++        CLAUDE_CODE_CONTEXT_MANAGEMENT_BETA,
++        CLAUDE_CODE_PROMPT_CACHING_SCOPE_BETA,
++    ];
++}
++function sanitizeMetadataPart(value, fallback) {
++    const raw = typeof value === "string" && value.trim().length > 0 ? value.trim() : fallback;
++    return raw.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80) || fallback;
++}
++function buildClaudeCodeMetadataUserId(options) {
++    const session = sanitizeMetadataPart(options?.sessionId, "session");
++    return `user_sol_account_pi_session_${session}`;
++}
++const PI_DOCUMENTATION_PROMPT_BLOCK = /\n\nPi documentation \(read only[\s\S]*?\n- Always read pi \.md files completely and follow links to related docs \(e\.g\., tui\.md for TUI API details\)/;
++function sanitizeClaudeCodeOAuthSystemPrompt(systemPrompt) {
++    return systemPrompt.replace(PI_DOCUMENTATION_PROMPT_BLOCK, "").trim();
++}
+ function getAnthropicCompat(model) {
+     return {
+         supportsEagerToolInputStreaming: model.compat?.supportsEagerToolInputStreaming ?? true,
+@@ -296,6 +321,7 @@ export const streamAnthropic = (model, context, options) => {
+         try {
+             let client;
+             let isOAuth;
++            let betas;
+             if (options?.client) {
+                 client = options.client;
+                 isOAuth = false;
+@@ -313,8 +339,9 @@ export const streamAnthropic = (model, context, options) => {
+                 const created = createClient(model, apiKey, options?.interleavedThinking ?? true, shouldUseFineGrainedToolStreamingBeta(model, context), options?.headers, copilotDynamicHeaders);
+                 client = created.client;
+                 isOAuth = created.isOAuthToken;
++                betas = created.betas;
+             }
+-            let params = buildParams(model, context, isOAuth, options);
++            let params = buildParams(model, context, isOAuth, options, betas);
+             const nextParams = await options?.onPayload?.(params, model);
+             if (nextParams !== undefined) {
+                 params = nextParams;
+@@ -324,7 +351,11 @@ export const streamAnthropic = (model, context, options) => {
+                 ...(options?.timeoutMs !== undefined ? { timeout: options.timeoutMs } : {}),
+                 ...(options?.maxRetries !== undefined ? { maxRetries: options.maxRetries } : {}),
+             };
+-            const response = await client.messages.create({ ...params, stream: true }, requestOptions).asResponse();
++            const messagesResource = isOAuth ? client.beta?.messages : client.messages;
++            if (!messagesResource) {
++                throw new Error("Anthropic beta Messages API is not available for OAuth requests");
++            }
++            const response = await messagesResource.create({ ...params, stream: true }, requestOptions).asResponse();
+             await options?.onResponse?.({ status: response.status, headers: headersToRecord(response.headers) }, model);
+             stream.push({ type: "start", partial: output });
+             const blocks = output.content;
+@@ -635,12 +666,11 @@ function createClient(model, apiKey, interleavedThinking, useFineGrainedToolStre
+             defaultHeaders: mergeHeaders({
+                 accept: "application/json",
+                 "anthropic-dangerous-direct-browser-access": "true",
+-                "anthropic-beta": ["claude-code-20250219", "oauth-2025-04-20", ...betaFeatures].join(","),
+-                "user-agent": `claude-cli/${claudeCodeVersion}`,
++                "user-agent": `claude-cli/${claudeCodeVersion} (external, sdk-ts)`,
+                 "x-app": "cli",
+             }, model.headers, optionsHeaders),
+         });
+-        return { client, isOAuthToken: true };
++        return { client, isOAuthToken: true, betas: buildClaudeCodeOAuthBetas(betaFeatures) };
+     }
+     // API key auth
+     const client = new Anthropic({
+@@ -655,8 +685,9 @@ function createClient(model, apiKey, interleavedThinking, useFineGrainedToolStre
+     });
+     return { client, isOAuthToken: false };
+ }
+-function buildParams(model, context, isOAuthToken, options) {
+-    const { cacheControl } = getCacheControl(model, options?.cacheRetention);
++function buildParams(model, context, isOAuthToken, options, betas) {
++    const cacheRetention = isOAuthToken ? options?.cacheRetention ?? "long" : options?.cacheRetention;
++    const { cacheControl } = getCacheControl(model, cacheRetention);
+     const params = {
+         model: model.id,
+         messages: convertMessages(context.messages, model, isOAuthToken, cacheControl),
+@@ -665,6 +696,9 @@ function buildParams(model, context, isOAuthToken, options) {
+     };
+     // For OAuth tokens, we MUST include Claude Code identity
+     if (isOAuthToken) {
++        if (betas?.length) {
++            params.betas = betas;
++        }
+         params.system = [
+             {
+                 type: "text",
+@@ -672,10 +706,11 @@ function buildParams(model, context, isOAuthToken, options) {
+                 ...(cacheControl ? { cache_control: cacheControl } : {}),
+             },
+         ];
+-        if (context.systemPrompt) {
++        const systemPrompt = context.systemPrompt ? sanitizeClaudeCodeOAuthSystemPrompt(context.systemPrompt) : "";
++        if (systemPrompt) {
+             params.system.push({
+                 type: "text",
+-                text: sanitizeSurrogates(context.systemPrompt),
++                text: sanitizeSurrogates(systemPrompt),
+                 ...(cacheControl ? { cache_control: cacheControl } : {}),
+             });
+         }
+@@ -734,6 +769,9 @@ function buildParams(model, context, isOAuthToken, options) {
+             params.metadata = { user_id: userId };
+         }
+     }
++    if (isOAuthToken && !params.metadata) {
++        params.metadata = { user_id: buildClaudeCodeMetadataUserId(options) };
++    }
+     if (options?.toolChoice) {
+         if (typeof options.toolChoice === "string") {
+             params.tool_choice = { type: options.toolChoice };

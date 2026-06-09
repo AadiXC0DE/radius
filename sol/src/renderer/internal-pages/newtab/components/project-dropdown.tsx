@@ -1,8 +1,9 @@
 import * as React from 'react'
 import { createPortal } from 'react-dom'
-import { Check, FolderClosed, FolderPlus, FolderX, Search } from 'lucide-react'
+import { Check, FolderPlus, FolderX, Search } from 'lucide-react'
 
 import type { NewtabRecentProject } from '@shared/internal-pages/newtab-commands'
+import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import {
   filterRecentProjects,
   nextHighlightedIndex,
@@ -18,6 +19,7 @@ interface ProjectDropdownProps {
   onSelectRecentProject: (project: NewtabRecentProject) => void
   onPickProject: () => void
   onClearAttachedProject: () => void
+  onDismiss: () => void
 }
 
 type FooterAction = {
@@ -48,8 +50,10 @@ export function ProjectDropdown({
   onSelectRecentProject,
   onPickProject,
   onClearAttachedProject,
+  onDismiss,
 }: ProjectDropdownProps) {
   const inputRef = React.useRef<HTMLInputElement | null>(null)
+  const dropdownRef = React.useRef<HTMLDivElement | null>(null)
   const {
     position,
     query,
@@ -59,10 +63,12 @@ export function ProjectDropdown({
   } = useDropdownLifecycle({
     isOpen,
     triggerRef,
+    dropdownRef,
     inputRef,
     width: DROPDOWN_WIDTH,
     verticalGap: DROPDOWN_VERTICAL_GAP,
     viewportPadding: VIEWPORT_PADDING,
+    onDismiss,
   })
 
   const handleQueryChange = React.useCallback(
@@ -133,6 +139,7 @@ export function ProjectDropdown({
 
   return createPortal(
     <div
+      ref={dropdownRef}
       className="newtab-project-dropdown"
       role="menu"
       style={{
@@ -177,7 +184,12 @@ export function ProjectDropdown({
                 onClick={() => onSelectRecentProject(project)}
                 onMouseEnter={() => setHighlightedIndex(index)}
               >
-                <FolderClosed size={14} strokeWidth={1.8} aria-hidden="true" />
+                <WorkspaceIcon
+                  fallback="folder-closed"
+                  size={14}
+                  strokeWidth={1.8}
+                  workspace={project}
+                />
                 <span className="newtab-project-dropdown-item-name">{project.name}</span>
                 {isSelected ? (
                   <Check
