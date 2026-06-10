@@ -10,7 +10,7 @@ import { writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, screen, session, type IpcMainEvent, type Rectangle, type SaveDialogOptions } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, session, type IpcMainEvent, type Rectangle, type SaveDialogOptions } from 'electron'
 
 const browserShellUserDataDir = process.env.BROWSER_SHELL_USER_DATA_DIR?.trim()
 if (browserShellUserDataDir) {
@@ -19,7 +19,7 @@ if (browserShellUserDataDir) {
   app.setPath('userData', resolvedUserDataDir)
 }
 
-import type { BrowserShellProfileRecord, OpenProfileWindowResult } from '@shared/profiles/contracts'
+import type { OpenProfileWindowResult } from '@shared/profiles/contracts'
 import { PROFILES_UPDATED_EVENT } from '@shared/profiles/channels'
 import {
   DEBUG_LOG_RECORD_CHANNEL,
@@ -90,6 +90,7 @@ import { registerJavaScriptDialogHandlers } from '@main/features/dialogs/javascr
 import { registerChatHistoryHandlers } from '@main/lib/chat/chat-history'
 import { registerChatTitleHandlers } from '@main/lib/chat/chat-title'
 import { registerProjectGitHandlers } from '@main/lib/project-git/project-git-ipc'
+import { closeAllProjectGitChangeWatches } from '@main/lib/project-git/project-git-change-service'
 import { registerTerminalHandlers } from '@main/lib/terminal/terminal-ipc'
 import { browserShellTerminalService } from '@main/lib/terminal/terminal-service'
 import { registerWorktreeHandlers } from '@main/features/worktrees/worktree-ipc'
@@ -118,6 +119,12 @@ import {
   onAgentAuthChanged,
   registerAgentAuthIpcHandlers,
 } from '@main/lib/agent-auth/agent-auth-service'
+import {
+  handleWorkOSAuthCallbackUrl,
+  isWorkOSAuthCallbackUrl,
+  registerWorkOSAuthIpcHandlers,
+  registerWorkOSAuthProtocol,
+} from '@main/lib/workos-auth'
 import {
   BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL,
   BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL,
@@ -153,34 +160,6 @@ import {
 import { resolvePermissionReply } from '@main/lib/agent-runtime/permission-router'
 import { chatTurnService } from '@main/lib/chat/chat-turn-service'
 import { prewarmPi } from '@main/lib/pi/pi-runner'
-import {
-  startWorkOSCallbackServer,
-  stopWorkOSCallbackServer,
-} from '@main/lib/auth/workos-callback-server'
-import { startWorkOSLogin } from '@main/lib/auth/workos-login'
-import { loginWithWorkOSPassword, signUpWithWorkOSPassword, verifyWorkOSEmailCode } from '@main/lib/auth/workos-password-login'
-import {
-  clearStoredWorkOSTokens,
-  getCurrentUser,
-  getWorkOSAccessTokenState,
-  isLoggedIn,
-  loadStoredWorkOSTokens,
-  onWorkOSTokensChanged,
-} from '@main/lib/auth/workos-token-storage'
-import {
-  AUTH_CHANGED_EVENT,
-  AUTH_GET_STATUS_CHANNEL,
-  AUTH_LOGOUT_CHANNEL,
-  AUTH_PASSWORD_LOGIN_CHANNEL,
-  AUTH_PASSWORD_SIGNUP_CHANNEL,
-  AUTH_PASSWORD_VERIFY_EMAIL_CHANNEL,
-  AUTH_START_LOGIN_CHANNEL,
-  type BrowserShellAuthLoginRequest,
-  type BrowserShellAuthPasswordLoginRequest,
-  type BrowserShellAuthPasswordVerifyEmailRequest,
-  type BrowserShellAuthStatus,
-  type BrowserShellAuthUser,
-} from '@shared/auth/contracts'
 import { registerDisplayMediaForAllProfiles } from '@main/features/profiles/session/display-media'
 import { registerDevToolsHandlers } from '@main/features/devtools/devtools'
 import { registerExtensionsHandlers, loadPersistedExtensionsForAllProfiles } from '@main/features/extensions/extensions'
@@ -237,6 +216,7 @@ import {
 import { registerSavedTabGroupHandlers } from '@main/features/tabs/saved-tab-groups-store'
 import {
   getTabSessionWindowId,
+  readTabSessionSnapshot,
   readTabSessionWindows,
   registerTabSessionHandlers,
   removeTabSessionWindow,
@@ -253,13 +233,16 @@ import { cleanupTabTearOutState, queuePendingTabAdoption, registerTabTearOutHand
 import { registerWindowDragHandlers } from '@main/features/window/window-drag'
 import { createBrowserWindow } from '@main/windows/create-browser-window'
 import {
-  applyBrowserWindowMode,
   applyTrafficLightPositionForLayout,
-  BROWSER_WINDOW_DEFAULT_SIZE,
   setTrafficLightVisibility,
 } from '@main/windows/browser-window-options'
 import { buildBrowserUserAgent } from '@main/lib/browser-user-agent'
-import { configureProfileSettingsActions, openSettingsWindow, refreshSettingsWindow } from '@main/features/settings/settings-router'
+import {
+  configureProfileSettingsActions,
+  openSettingsWindow,
+  refreshSettingsWindow,
+  shutdownSettingsRouter,
+} from '@main/features/settings/settings-router'
 import {
   getNativeSettingsPreferences,
   type NativeSettingsPreferences,
@@ -314,7 +297,6 @@ const BROWSER_SHELL_APP_NAME = 'Sol'
 app.setName(BROWSER_SHELL_APP_NAME)
 
 type CreateManagedWindowOptions = {
-  authWindow?: boolean
   bounds?: Rectangle
   browserTabSessionWindow?: BrowserShellTabSessionSnapshot
   profileId?: string
@@ -357,10 +339,13 @@ type IncognitoOptInExtensionApi = {
 const profileRegistry = getProfileRegistry()
 const profileWindowManager = getProfileWindowManager()
 const pwaWindowContexts = new Map<number, Extract<PwaWindowContext, { mode: 'pwa' }>>()
-const authWindowIds = new Set<number>()
 let refreshExtensionActionSessionListeners: RefreshExtensionActionSessionListeners = () => {}
 let refreshNewtabOverrideSessionListeners: () => void = () => {}
 let appQuitRequested = false
+let appQuitCleanupStarted = false
+let appQuitCleanupCompleted = false
+
+const APP_QUIT_CLEANUP_TIMEOUT_MS = 2_500
 
 initSentryMain()
 
@@ -474,132 +459,6 @@ function broadcastProfilesUpdated(): void {
   }
 }
 
-function normalizeAuthUser(user: ReturnType<typeof getCurrentUser>): BrowserShellAuthUser | undefined {
-  if (!user) return undefined
-  return {
-    id: user.id,
-    email: user.email,
-    name: user.name || [user.firstName, user.lastName].filter(Boolean).join(' ') || undefined,
-  }
-}
-
-async function getBrowserShellAuthStatus(): Promise<BrowserShellAuthStatus> {
-  const tokenState = await getWorkOSAccessTokenState()
-  if (tokenState.authenticated) {
-    return {
-      authenticated: true,
-      user: normalizeAuthUser(getCurrentUser()),
-    }
-  }
-  return {
-    authenticated: false,
-    reason: tokenState.reason,
-    ...(tokenState.message ? { message: tokenState.message } : {}),
-  }
-}
-
-function registerAuthWindow(window: BrowserWindow): void {
-  authWindowIds.add(window.id)
-  window.once('closed', () => {
-    authWindowIds.delete(window.id)
-  })
-}
-
-function browserWindowRestoreBounds(sourceWindow: BrowserWindow): Rectangle {
-  const workArea = screen.getDisplayMatching(sourceWindow.getBounds()).workArea
-  const width = Math.min(BROWSER_WINDOW_DEFAULT_SIZE.width, workArea.width)
-  const height = Math.min(BROWSER_WINDOW_DEFAULT_SIZE.height, workArea.height)
-  return {
-    width,
-    height,
-    x: Math.round(workArea.x + (workArea.width - width) / 2),
-    y: Math.round(workArea.y + (workArea.height - height) / 2),
-  }
-}
-
-function promoteAuthWindowsToBrowser(): void {
-  for (const windowId of [...authWindowIds]) {
-    const window = BrowserWindow.fromId(windowId)
-    if (!window || window.isDestroyed()) {
-      authWindowIds.delete(windowId)
-      continue
-    }
-    authWindowIds.delete(windowId)
-    applyBrowserWindowMode(window, 'browser')
-    if (window.isFullScreen()) {
-      window.setFullScreen(false)
-    }
-    window.setBounds(browserWindowRestoreBounds(window), true)
-    window.show()
-    app.focus({ steal: true })
-    window.focus()
-  }
-}
-
-function broadcastAuthChanged(): void {
-  void getBrowserShellAuthStatus()
-    .then((status) => {
-      if (status.authenticated) {
-        promoteAuthWindowsToBrowser()
-      }
-      for (const window of BrowserWindow.getAllWindows()) {
-        if (window.isDestroyed()) continue
-        window.webContents.send(AUTH_CHANGED_EVENT, status)
-      }
-    })
-    .catch((error) => {
-      const status: BrowserShellAuthStatus = {
-        authenticated: false,
-        reason: 'token-store-unreadable',
-        message: error instanceof Error ? error.message : String(error),
-      }
-      for (const window of BrowserWindow.getAllWindows()) {
-        if (window.isDestroyed()) continue
-        window.webContents.send(AUTH_CHANGED_EVENT, status)
-      }
-    })
-}
-
-function openStandaloneAuthLoginWindow(profileId = resolveProfileId()): void {
-  let authWindow: BrowserWindow | null = null
-  void startWorkOSLogin(
-    { screenHint: 'sign-in' },
-    {
-      closeWindowOnSuccess: false,
-      onCallbackReceived: () => {
-        if (authWindow && !authWindow.isDestroyed()) {
-          authWindow.close()
-        }
-      },
-      onAuthWindowCreated: (window) => {
-        authWindow = window
-      },
-      presentation: 'standalone',
-    },
-  )
-    .then((result) => {
-      if (appQuitRequested) return
-      if (!result.ok) {
-        if (result.reason !== 'aborted') {
-          console.warn('[browser-shell:auth] standalone login did not complete', result)
-        }
-        return
-      }
-
-      createAndRegisterManagedWindow({ profileId })
-      broadcastAuthChanged()
-      if (authWindow && !authWindow.isDestroyed()) {
-        authWindow.close()
-      }
-    })
-    .catch((error) => {
-      console.warn(
-        '[browser-shell:auth] standalone login failed',
-        error instanceof Error ? error.message : String(error),
-      )
-    })
-}
-
 function refreshNewtabOverrideSessionRefreshListeners(): void {
   refreshNewtabOverrideSessionListeners()
   refreshNewtabOverrideSessionListeners = registerNewtabOverrideProfileRefreshHandlers({
@@ -667,15 +526,13 @@ function refreshApplicationMenu(): void {
 function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserWindow {
   const profileId = resolveProfileId(options.profileId)
   const profile = profileRegistry.getProfile(profileId)
-  const authWindow = options.authWindow === true || !isLoggedIn()
   return createBrowserWindow({
-    authWindow,
     bounds: options.bounds,
-    browserTabSessionWindow: authWindow ? undefined : options.browserTabSessionWindow,
+    browserTabSessionWindow: options.browserTabSessionWindow,
     partition: profile?.partition,
     profileId,
     show: options.show,
-    tabSessionWindowId: authWindow ? undefined : options.tabSessionWindowId,
+    tabSessionWindowId: options.tabSessionWindowId,
     beforeLoad: options.beforeLoad,
     onClosed: (windowId, details) => {
       const closedProfileId = profileWindowManager.getWindowProfileId(windowId) ?? profileId
@@ -702,9 +559,6 @@ function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}
     beforeLoad: (createdWindow) => {
       options.beforeLoad?.(createdWindow)
       profileWindowManager.registerWindow(profileId, createdWindow)
-      if (options.authWindow === true || !isLoggedIn()) {
-        registerAuthWindow(createdWindow)
-      }
       profileRegistry.markOpened(profileId)
       registered = true
     },
@@ -1033,12 +887,6 @@ async function restoreInitialBrowserWindows(): Promise<void> {
   if (await restoreUpdateRestartBrowserWindows()) return
 
   const profileId = resolveProfileId()
-  const authStatus = await getBrowserShellAuthStatus()
-  if (!authStatus.authenticated) {
-    createAndRegisterManagedWindow({ profileId, authWindow: true })
-    return
-  }
-
   const restoredWindows = readTabSessionWindows(profileId)
   if (restoredWindows.length === 0) {
     createAndRegisterManagedWindow({ profileId })
@@ -1200,7 +1048,6 @@ async function importFromAnotherBrowser(options: { mode: BrowserImportLaunchMode
   try {
     await runBrowserImportLaunch(options, {
       runBrowserImportWizard: runChromeBrowserImportWizard,
-      getPristineSyntheticDefaultProfileId: pristineSyntheticDefaultProfileId,
       setDefaultProfile: (profileId) => {
         profileRegistry.setDefaultProfile(profileId)
       },
@@ -1212,7 +1059,6 @@ async function importFromAnotherBrowser(options: { mode: BrowserImportLaunchMode
           getWindowProfileId: (windowId) => profileWindowManager.getWindowProfileId(windowId),
         })
       },
-      removePristineSyntheticDefaultProfile,
       refreshApplicationMenu,
       refreshSettingsWindow,
     })
@@ -1223,41 +1069,6 @@ async function importFromAnotherBrowser(options: { mode: BrowserImportLaunchMode
       detail: error instanceof Error ? error.message : 'Please try again.',
     })
   }
-}
-
-function normalizedProfileName(name: string): string {
-  return name.trim().toLocaleLowerCase()
-}
-
-function isPristineSyntheticDefaultProfile(profile: BrowserShellProfileRecord): boolean {
-  return profile.id === 'default' &&
-    normalizedProfileName(profile.name) === 'default' &&
-    !profile.importedFrom &&
-    !profile.importedFromBrowser &&
-    !profile.importedFromProfileName &&
-    !profile.importedFromWorkspaceName &&
-    !profile.importSummary
-}
-
-function pristineSyntheticDefaultProfileId(): string | null {
-  const profiles = profileRegistry.listProfiles()
-  if (profiles.length !== 1) return null
-  const profile = profiles[0]
-  return profile && isPristineSyntheticDefaultProfile(profile) ? profile.id : null
-}
-
-function removePristineSyntheticDefaultProfile(
-  profileId: string | null,
-  preferredProfileId: string,
-): void {
-  if (!profileId || profileId === preferredProfileId) return
-  const profile = profileRegistry.getProfile(profileId)
-  if (!profile || !isPristineSyntheticDefaultProfile(profile)) return
-
-  for (const window of profileWindowManager.getWindowsForProfile(profileId)) {
-    window.close()
-  }
-  profileRegistry.removeProfile(profileId)
 }
 
 async function createProfileFromPrompt(name: string): Promise<string> {
@@ -1454,6 +1265,8 @@ let defaultBrowserDebugServer: Server | null = null
 const pendingDefaultBrowserUrls: string[] = []
 const MAX_PENDING_DEFAULT_BROWSER_URLS = 32
 let defaultBrowserUrlRoutingReady = false
+let workOSAuthRoutingReady = false
+const pendingWorkOSAuthCallbackUrls: string[] = []
 let browserShellDebugLogServer: Server | null = null
 const defaultBrowserDebugEvents: Array<{
   timestamp: string
@@ -1577,9 +1390,48 @@ function setDefaultBrowser(): SetDefaultBrowserResponse {
 
 app.on('open-url', (event, url) => {
   event.preventDefault()
+  if (isWorkOSAuthCallbackUrl(url)) {
+    openWorkOSAuthCallbackUrl(url)
+    return
+  }
   recordDefaultBrowserDebugEvent('open-url', describeDefaultBrowserNavigationUrl(url))
   openDefaultBrowserUrl(url)
 })
+
+function openWorkOSAuthCallbackUrl(url: string): void {
+  if (!isWorkOSAuthCallbackUrl(url)) return
+  if (!app.isReady() || !workOSAuthRoutingReady) {
+    if (!pendingWorkOSAuthCallbackUrls.includes(url)) {
+      pendingWorkOSAuthCallbackUrls.push(url)
+    }
+    return
+  }
+
+  void handleWorkOSAuthCallbackUrl(url)
+    .then((result) => {
+      if (!result.success) {
+        console.warn('[browser-shell:workos-auth] callback failed:', result.error)
+      }
+      refreshSettingsWindow({
+        profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
+      })
+    })
+    .catch((error) => {
+      console.warn('[browser-shell:workos-auth] failed to handle callback:', error)
+    })
+}
+
+function flushPendingWorkOSAuthCallbackUrls(): void {
+  if (pendingWorkOSAuthCallbackUrls.length === 0) return
+  const urls = pendingWorkOSAuthCallbackUrls.splice(0)
+  for (const url of urls) {
+    openWorkOSAuthCallbackUrl(url)
+  }
+}
+
+function extractWorkOSAuthCallbackUrlsFromArgv(argv: readonly string[]): string[] {
+  return argv.filter(isWorkOSAuthCallbackUrl)
+}
 
 function registerBrowserShellDebugLogHandlers(): void {
   ipcMain.handle(DEBUG_LOG_RECORD_CHANNEL, (_event, payload: BrowserShellDebugLogPayload): boolean => {
@@ -1693,6 +1545,7 @@ function registerWindowControlHandlers(): void {
 }
 
 installTextContextMenu()
+registerWorkOSAuthProtocol()
 
 function setDevelopmentDockIcon(): void {
   if (app.isPackaged || process.platform !== 'darwin' || !app.dock) return
@@ -1737,26 +1590,11 @@ app.whenReady().then(async () => {
   await loadPersistedExtensionsForAllProfiles()
   await loadStartupExtensionsForProfiles(profileRegistry.listProfiles())
 
-  // WorkOS auth: load any persisted token and start the loopback
-  // callback server so the OAuth redirect can land. Whenever tokens
-  // change (login / logout / refresh), poke the settings window so the
-  // Inspector Agent button label rebuilds from the new auth state.
-  const propagateAuthChanged = (): void => {
-    syncSentryUser()
-    broadcastAuthChanged()
-    emitAgentAuthChanged()
-    refreshSettingsWindow({
-      profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
-    })
-  }
-
-  await loadStoredWorkOSTokens()
-  propagateAuthChanged()
+  syncSentryUser()
+  emitAgentAuthChanged()
   setupBrowserShellAutoUpdater({
     beforeInstall: prepareUpdateRestartBrowserRestore,
   })
-  startWorkOSCallbackServer()
-  onWorkOSTokensChanged(propagateAuthChanged)
   onAgentAuthChanged(() => {
     refreshSettingsWindow({
       profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
@@ -1777,6 +1615,18 @@ app.whenReady().then(async () => {
   registerBrowserShellDebugLogHandlers()
   startBrowserShellDebugLogServer()
   registerDefaultBrowserHandlers()
+  registerWorkOSAuthIpcHandlers({
+    onChanged: () => {
+      refreshSettingsWindow({
+        profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
+      })
+    },
+  })
+  workOSAuthRoutingReady = true
+  for (const url of extractWorkOSAuthCallbackUrlsFromArgv(process.argv)) {
+    openWorkOSAuthCallbackUrl(url)
+  }
+  flushPendingWorkOSAuthCallbackUrls()
   for (const url of extractDefaultBrowserUrlsFromArgv(process.argv)) {
     openDefaultBrowserUrl(url)
   }
@@ -1877,52 +1727,6 @@ app.whenReady().then(async () => {
   // requiring a manual refresh.
   getReplayController().onStateChanged(() => refreshApplicationMenu())
   await applyReplayEnvAtStartup()
-  ipcMain.handle(AUTH_GET_STATUS_CHANNEL, () => getBrowserShellAuthStatus())
-  ipcMain.handle(
-    AUTH_START_LOGIN_CHANNEL,
-    async (event, request?: BrowserShellAuthLoginRequest) => {
-      const parentWindow = BrowserWindow.fromWebContents(event.sender)
-        ?? BrowserWindow.getFocusedWindow()
-      const result = await startWorkOSLogin(request, {
-        parentWindow,
-      })
-      broadcastAuthChanged()
-      return result
-    },
-  )
-  ipcMain.handle(
-    AUTH_PASSWORD_LOGIN_CHANNEL,
-    async (_event, request: BrowserShellAuthPasswordLoginRequest) => {
-      const result = await loginWithWorkOSPassword(request)
-      broadcastAuthChanged()
-      return result
-    },
-  )
-  ipcMain.handle(
-    AUTH_PASSWORD_SIGNUP_CHANNEL,
-    async (_event, request: BrowserShellAuthPasswordLoginRequest) => {
-      const result = await signUpWithWorkOSPassword(request)
-      broadcastAuthChanged()
-      return result
-    },
-  )
-  ipcMain.handle(
-    AUTH_PASSWORD_VERIFY_EMAIL_CHANNEL,
-    async (_event, request: BrowserShellAuthPasswordVerifyEmailRequest) => {
-      const result = await verifyWorkOSEmailCode(request)
-      broadcastAuthChanged()
-      return result
-    },
-  )
-  ipcMain.handle(AUTH_LOGOUT_CHANNEL, async () => {
-    await clearStoredWorkOSTokens()
-    broadcastAuthChanged()
-    return true
-  })
-  ipcMain.handle('browser-shell:auth:is-authenticated', async () => {
-    const status = await getBrowserShellAuthStatus()
-    return status.authenticated
-  })
   ipcMain.handle('browser-shell:clipboard:read-text', () => clipboard.readText())
   ipcMain.handle(BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL, (_event, text: string) => {
     clipboard.writeText(String(text ?? ''))
@@ -2122,11 +1926,7 @@ app.whenReady().then(async () => {
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      if (isLoggedIn()) {
-        createAndRegisterManagedWindow()
-      } else {
-        createAndRegisterManagedWindow({ authWindow: true })
-      }
+      createAndRegisterManagedWindow()
     }
   })
 })
@@ -2135,12 +1935,49 @@ app.on('window-all-closed', () => {
   app.quit()
 })
 
-// Release the loopback OAuth callback port before the process exits so
-// the next launch can rebind cleanly. Without this, electron-vite's
-// dev-mode reloads of the main process leave a zombie listener bound
-// to 19848, and the next attempt fails with EADDRINUSE.
-app.on('before-quit', () => {
+async function runAppQuitCleanup(): Promise<void> {
+  const cleanup = Promise.allSettled([
+    shutdownSettingsRouter(),
+    closeAllProjectGitChangeWatches(),
+  ]).then((results) => {
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        console.warn('[browser-shell] quit cleanup failed', result.reason)
+      }
+    }
+  })
+
+  let timeout: ReturnType<typeof setTimeout> | null = null
+  try {
+    await Promise.race([
+      cleanup,
+      new Promise<never>((_resolve, reject) => {
+        timeout = setTimeout(() => {
+          reject(new Error(`Quit cleanup timed out after ${APP_QUIT_CLEANUP_TIMEOUT_MS}ms`))
+        }, APP_QUIT_CLEANUP_TIMEOUT_MS)
+      }),
+    ])
+  } finally {
+    if (timeout) clearTimeout(timeout)
+  }
+}
+
+app.on('before-quit', (event) => {
   appQuitRequested = true
   browserShellTerminalService.stopAll()
-  stopWorkOSCallbackServer()
+
+  if (appQuitCleanupCompleted) return
+  event.preventDefault()
+  if (appQuitCleanupStarted) return
+  appQuitCleanupStarted = true
+
+  void runAppQuitCleanup()
+    .then(() => {
+      appQuitCleanupCompleted = true
+      app.quit()
+    })
+    .catch((error) => {
+      console.error('[browser-shell] quit cleanup timed out; forcing exit', error)
+      app.exit(0)
+    })
 })

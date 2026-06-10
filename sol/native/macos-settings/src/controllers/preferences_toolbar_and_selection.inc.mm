@@ -66,16 +66,6 @@
   if (changed) {
     self.window.toolbar.selectedItemIdentifier = newPaneId;
 
-    // Disable resizing on the plan pane; re-enable for all others
-    BOOL isPlan = [newPaneId isEqualToString:@"plan"];
-    NSWindowStyleMask mask = self.window.styleMask;
-    if (isPlan) {
-      mask &= ~NSWindowStyleMaskResizable;
-    } else {
-      mask |= NSWindowStyleMaskResizable;
-    }
-    self.window.styleMask = mask;
-
     [self rebuildPaneContent];
   }
 
@@ -107,15 +97,12 @@
 
   NSString* kind = NativeString(pane[@"kind"], @"electron-fallback");
   NSString* paneId = NativeString(pane[@"id"], self.selectedPaneId ?: @"account");
-  BOOL isPlanPane = [kind isEqualToString:@"plan"];
   BOOL isChatPane = [kind isEqualToString:@"chat"];
-  self.scrollView.hasVerticalScroller = !isPlanPane && !isChatPane;
+  self.scrollView.hasVerticalScroller = !isChatPane;
   self.scrollView.verticalScrollElasticity = isChatPane ? NSScrollElasticityNone : NSScrollElasticityAutomatic;
 
   if ([kind isEqualToString:@"account"]) {
     [self renderAccountPane:pane];
-  } else if (isPlanPane) {
-    [self renderPlanPane:pane];
   } else if ([kind isEqualToString:@"tabs"]) {
     [self renderTabsPane:pane];
   } else if ([kind isEqualToString:@"shortcuts"]) {

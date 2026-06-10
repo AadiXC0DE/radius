@@ -1042,6 +1042,7 @@ export const TabsBar = memo(function TabsBar() {
     deleteWorktreeFromProjectGroup,
     addTabToGroup,
     duplicateTab,
+    renameChatTab,
     renameTabGroup,
     reload,
     restoreLastRecentlyClosedEntry,
@@ -2300,6 +2301,7 @@ export const TabsBar = memo(function TabsBar() {
     createWorktreeFromProjectGroup,
     deleteWorktreeFromProjectGroup,
     duplicateTab,
+    renameChatTab,
     getFinderTargetState,
     reload,
     removeTab,
@@ -2327,6 +2329,7 @@ export const TabsBar = memo(function TabsBar() {
     createWorktreeFromProjectGroup,
     deleteWorktreeFromProjectGroup,
     duplicateTab,
+    renameChatTab,
     getFinderTargetState,
     reload,
     removeTab,
@@ -2370,6 +2373,8 @@ export const TabsBar = memo(function TabsBar() {
       state.reload({ tabId })
     } else if (result.action === 'duplicate-tab') {
       void state.duplicateTab(tabId)
+    } else if (result.action === 'rename-tab') {
+      state.renameChatTab(tabId)
     } else if (result.action === 'copy-tab-url') {
       const url = tab?.url?.trim()
       if (url) void navigator.clipboard.writeText(url)

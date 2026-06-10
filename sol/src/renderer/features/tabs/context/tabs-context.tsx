@@ -38,6 +38,9 @@ import { usePendingOpenUrlQueue } from '@renderer/features/tabs/hooks/use-pendin
 import { useProfileColorBridge } from '@renderer/features/tabs/hooks/use-profile-color-bridge'
 import { useAgentTabsBridge } from '@renderer/features/tabs/agent-tabs/use-agent-tabs-bridge'
 import { useWorktreeDialogs } from '@renderer/features/tabs/hooks/use-worktree-dialogs'
+import { useRenameChatDialog } from '@renderer/features/tabs/hooks/use-rename-chat-dialog'
+import { findChatTabConversationMatch } from '@renderer/features/tabs/lib/chat-tab-conversation-match'
+import { parseChatPageUrl } from '@shared/chat/chat-url'
 import { consumePendingImportedTabs } from '@renderer/features/profiles/lib/profile-window-actions'
 import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projects-store'
 import {
@@ -59,6 +62,7 @@ import type {
 import type { BrowserShellRecentlyClosedEntryType } from '@shared/tabs/recently-closed'
 import { isNewtabUrl, NEWTAB_URL } from '@shared/internal-pages/urls'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import { resolvePinnedTabCloseShortcutTarget } from '@renderer/features/tabs/lib/pinned-tab-close-shortcut'
 import type { BrowserTabDisplayMetadata } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
 import {
   deriveProjectChatTabGroupInputs,
@@ -482,6 +486,7 @@ interface TabsContextProps {
   addTabToGroupRight: (groupId: string) => Promise<number | null>
   createWorktreeFromProjectGroup: (group: TabGroup) => void
   deleteWorktreeFromProjectGroup: (group: TabGroup) => void
+  renameChatTab: (tabId: number) => void
   reconcileManagedProjectTabGroups: (projectGroups: readonly ProjectChatTabGroupInput[]) => void
   renameTabGroup: (groupId: string, name: string) => void
   toggleTabGroupCollapsed: (groupId: string) => void
@@ -606,6 +611,7 @@ type TabsBarContextProps = Pick<
   | 'duplicateTab'
   | 'createWorktreeFromProjectGroup'
   | 'deleteWorktreeFromProjectGroup'
+  | 'renameChatTab'
   | 'renameTabGroup'
   | 'reload'
   | 'restoreLastRecentlyClosedEntry'
@@ -741,6 +747,7 @@ export function TabsContextProvider({
     detachProjectFromBrowserTab,
     projectsById,
     tabExtrasById,
+    updateConversationLabel,
   } = chatHost
   const handleImportedTabsConsumed = React.useCallback(() => {
     if (!currentProfile?.id) return
@@ -803,6 +810,35 @@ export function TabsContextProvider({
     deleteWorktreeFromProjectGroup,
     worktreeDialogs,
   } = useWorktreeDialogs({ attachProjectToBrowserTab, projectsById, tabExtrasById, runtime })
+  const { openRenameChatDialog, renameChatDialog } = useRenameChatDialog({ updateConversationLabel })
+
+  // Resolve a chat tab to its backing conversation and open the rename dialog.
+  // The tab's title is derived from `conversation.label`, so we locate the
+  // conversation (open or history) by the id encoded in the tab URL and let the
+  // dialog commit through `updateConversationLabel`. Non-chat tabs and fresh
+  // "New Chat" tabs (no id) are ignored. A missing conversation row means the
+  // menu request and renderer state diverged, so keep that edge observable.
+  const renameChatTab = React.useCallback((tabId: number) => {
+    const tab = runtime.browser.tabs.find((candidate) => candidate.tabId === tabId)
+    const chatId = parseChatPageUrl(tab?.url)
+    if (!chatId) return
+    const match = findChatTabConversationMatch(chatId, {
+      conversationsByScopeId,
+      conversationHistoryByScopeId,
+    })
+    if (!match) {
+      console.warn(
+        '[tabs] cannot rename chat tab; conversation not found in renderer state',
+        { tabId, chatId },
+      )
+      return
+    }
+    openRenameChatDialog({
+      scopeId: match.scopeId,
+      conversationId: chatId,
+      currentLabel: match.conversation.label,
+    })
+  }, [conversationHistoryByScopeId, conversationsByScopeId, openRenameChatDialog, runtime.browser.tabs])
 
   const addTabToGroupRight = React.useCallback(async (groupId: string) => {
     const group = runtime.tabGroups.find((candidate) => candidate.id === groupId)
@@ -917,6 +953,17 @@ export function TabsContextProvider({
   })
   useBrowserShortcut('tabs.close', () => {
     if (!activeTab) return
+    const pinnedCloseShortcutTarget = resolvePinnedTabCloseShortcutTarget(
+      activeTab,
+      runtime.browser.tabs,
+      runtime.splitLayout,
+    )
+    if (pinnedCloseShortcutTarget !== undefined) {
+      if (pinnedCloseShortcutTarget !== null) {
+        void runtime.switchTab(pinnedCloseShortcutTarget)
+      }
+      return
+    }
     void runtime.closeTab(activeTab.tabId)
   })
   useBrowserShortcut('tabs.reopen-closed', () => {
@@ -1087,6 +1134,7 @@ export function TabsContextProvider({
     addTabToGroupRight,
     createWorktreeFromProjectGroup,
     deleteWorktreeFromProjectGroup,
+    renameChatTab,
     reconcileManagedProjectTabGroups: runtime.reconcileManagedProjectTabGroups,
     renameTabGroup: runtime.renameTabGroup,
     toggleTabGroupCollapsed: runtime.toggleTabGroupCollapsed,
@@ -1140,6 +1188,7 @@ export function TabsContextProvider({
     addTabToGroupRight,
     createWorktreeFromProjectGroup,
     deleteWorktreeFromProjectGroup,
+    renameChatTab,
     runtime.addTab,
     runtime.addTabToGroup,
     runtime.addTabToRight,
@@ -1329,6 +1378,7 @@ export function TabsContextProvider({
     addTabToGroup: runtime.addTabToGroup,
     createWorktreeFromProjectGroup,
     deleteWorktreeFromProjectGroup,
+    renameChatTab,
     duplicateTab: runtime.duplicateTab,
     renameTabGroup: runtime.renameTabGroup,
     reload: runtime.reload,
@@ -1383,6 +1433,7 @@ export function TabsContextProvider({
       duplicateTab: (...args) => currentActions().duplicateTab(...args),
       createWorktreeFromProjectGroup: (...args) => currentActions().createWorktreeFromProjectGroup(...args),
       deleteWorktreeFromProjectGroup: (...args) => currentActions().deleteWorktreeFromProjectGroup(...args),
+      renameChatTab: (...args) => currentActions().renameChatTab(...args),
       renameTabGroup: (...args) => currentActions().renameTabGroup(...args),
       reload: (...args) => currentActions().reload(...args),
       restoreLastRecentlyClosedEntry: (...args) => currentActions().restoreLastRecentlyClosedEntry(...args),
@@ -1426,6 +1477,7 @@ export function TabsContextProvider({
           <TabsBarContext.Provider value={tabsBarContextValue}>
             {children}
             {worktreeDialogs}
+            {renameChatDialog}
           </TabsBarContext.Provider>
         </TabsFrameContext.Provider>
       </TabsFrameActionContext.Provider>

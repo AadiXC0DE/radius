@@ -47,6 +47,7 @@ type UseSidebarRowActionsOptions = {
   duplicateTab: (tabId: number) => void | Promise<unknown>
   focusSplitCell: (cellId: string) => void | Promise<void>
   removeTab: (tabId: number) => void | Promise<void>
+  renameChatTab: (tabId: number) => void
   renameTabGroup: (groupId: string, name: string) => void
   reload: (options?: { tabId?: number | null }) => void
   restoreLastRecentlyClosedEntry: () => void | Promise<unknown>
@@ -81,6 +82,7 @@ export function useSidebarRowActions({
   duplicateTab,
   focusSplitCell,
   removeTab,
+  renameChatTab,
   renameTabGroup,
   reload,
   restoreLastRecentlyClosedEntry,
@@ -176,6 +178,8 @@ export function useSidebarRowActions({
         reload({ tabId })
       } else if (result.action === 'duplicate-tab') {
         void duplicateTab(tabId)
+      } else if (result.action === 'rename-tab') {
+        renameChatTab(tabId)
       } else if (result.action === 'copy-tab-url') {
         const url = tabById.get(tabId)?.url?.trim()
         if (url) void navigator.clipboard.writeText(url)
@@ -247,6 +251,7 @@ export function useSidebarRowActions({
       finderTargetState,
       reload,
       removeTab,
+      renameChatTab,
       restoreLastRecentlyClosedEntry,
       setEditingTabGroupId,
       setTabGroupPinned,

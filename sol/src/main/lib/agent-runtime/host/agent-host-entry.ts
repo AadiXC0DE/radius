@@ -40,7 +40,7 @@ import {
 import {
   ensurePiTccTelemetrySession,
   type PiTccTelemetrySession,
-} from './pi-tcc-telemetry'
+} from '@main/lib/observability/tcc/pi-session'
 
 const PI_RPC_COMMAND_TIMEOUT_MS = 30_000
 const PI_TITLE_GENERATION_TIMEOUT_MS = 20_000
@@ -822,7 +822,7 @@ async function generatePiTitle(
     await writePiRuntimeOptions(activeSession, {
       ...message.runtimeSettings,
       purpose: 'title-generation',
-    })
+    }, message.selectedModel)
     await ensurePiSelectedModel(activeSession, message.selectedModel)
     await ensurePiThinkingLevel(activeSession, message.runtimeSettings.intelligenceLevel)
 

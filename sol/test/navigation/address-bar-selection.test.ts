@@ -73,9 +73,11 @@ test('address bar routes focus to native omnibar instead of React editing', () =
 
   assert.match(source, /showOmnibarOverlay/)
   assert.match(source, /selectInitialText/)
-  assert.match(source, /initialSelectionStartForClientX/)
-  assert.match(source, /initialPointerClientX: event\.clientX/)
+  assert.match(source, /onClick: \(\) => \{\s*void handleNativeOmnibar\(\{\s*selectInitialText: true,\s*\}\)/)
   assert.match(source, /onOmnibarOverlayInput/)
+  assert.doesNotMatch(source, /initialSelectionStartForClientX/)
+  assert.doesNotMatch(source, /initialPointerClientX/)
+  assert.doesNotMatch(source, /selectInitialText: false/)
   assert.doesNotMatch(source, /setIsEditing\(true\)/)
   assert.doesNotMatch(source, /<SuggestionsDropdown/)
 })

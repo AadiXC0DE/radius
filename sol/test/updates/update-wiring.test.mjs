@@ -104,7 +104,7 @@ test('SolBrowser updater is initialized from the main process', () => {
   const source = readSource('src/main/index.ts')
   assert.match(source, /setupBrowserShellAutoUpdater\(\{/)
   assert.match(source, /beforeInstall: prepareUpdateRestartBrowserRestore/)
-  assert.match(source, /loadStoredWorkOSTokens\(\)/)
+  assert.doesNotMatch(source, /loadStoredWorkOSTokens\(\)/)
 })
 
 test('preload exposes the update API without renderer-side policy decisions', () => {

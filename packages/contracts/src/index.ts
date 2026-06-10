@@ -1,5 +1,43 @@
 export type ChatRole = 'system' | 'user' | 'assistant'
 
+export type {
+  WorkOSAuthCredentialResponse,
+  WorkOSAuthEmailVerificationRequiredResponse,
+  WorkOSAuthExchangeRequest,
+  WorkOSAuthPasswordRequest,
+  WorkOSAuthRefreshRequest,
+  WorkOSAuthSessionTokenResponse,
+  WorkOSAuthSignupRequest,
+  WorkOSAuthTokenResponse,
+  WorkOSAuthUser,
+  WorkOSAuthVerifyEmailRequest,
+} from './workos-auth'
+
+export {
+  buildTccAgentName,
+  buildTccIdentityMetadata,
+  buildTccModelMetadata,
+  buildTccRunMetadata,
+  compactTccString,
+  normalizeTccProvider,
+  parseTccRuntimeModel,
+  sanitizeTccAgentSegment,
+  stringTccMetadata,
+  stringifyTccMetadataValue,
+  tccEmailDomain,
+  tccEnvironmentFromApiKey,
+  tccMetadataFingerprint,
+} from './tcc-metadata.js'
+
+export type {
+  TccAuthenticatedIdentity,
+  TccEnvironment,
+  TccMetadataValue,
+  TccModelMetadataOptions,
+  TccRunMetadataOptions,
+  TccRuntimeModelMetadata,
+} from './tcc-metadata.js'
+
 export interface ChatAttachment {
   id?: string
   absolutePath?: string

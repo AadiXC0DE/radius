@@ -5,15 +5,20 @@ import {
   buildPiTccTelemetryFingerprint,
   buildPiTccTelemetryMetadata,
   createPiTccTelemetrySession,
+  shouldCreatePiTccTelemetrySession,
   shouldEnablePiTccTelemetry,
-} from '../../src/main/lib/agent-runtime/host/pi-tcc-telemetry.ts'
+} from '../../src/main/lib/observability/tcc/pi-session.ts'
 
 const failIfInstrumented = (() => {
   throw new Error('instrument should not be called')
 }) as never
 
 test('Pi TCC telemetry is disabled without an API key', () => {
-  assert.equal(createPiTccTelemetrySession('session-id', failIfInstrumented, {}), null)
+  assert.equal(createPiTccTelemetrySession('session-id', {
+    instrument: failIfInstrumented,
+    env: {},
+  }), null)
+  assert.equal(shouldCreatePiTccTelemetrySession(true, {}), false)
 })
 
 test('Pi TCC telemetry force-enables only for agent harness dev keys', () => {
@@ -29,13 +34,23 @@ test('Pi TCC telemetry force-enables only for agent harness dev keys', () => {
     TCC_API_KEY: 'tcc_prod_test-key',
     INSPECTOR_AGENT_HARNESS: '1',
   }), true)
+  assert.equal(shouldCreatePiTccTelemetrySession(true, {
+    TCC_API_KEY: 'tcc_prod_test-key',
+  }), true)
 })
 
 test('Pi TCC telemetry does not export agent harness runs with non-dev keys', () => {
-  assert.equal(createPiTccTelemetrySession('session-id', failIfInstrumented, {
+  assert.equal(createPiTccTelemetrySession('session-id', {
+    instrument: failIfInstrumented,
+    env: {
+      TCC_API_KEY: 'tcc_prod_test-key',
+      INSPECTOR_AGENT_HARNESS: '1',
+    },
+  }), null)
+  assert.equal(shouldCreatePiTccTelemetrySession(true, {
     TCC_API_KEY: 'tcc_prod_test-key',
     INSPECTOR_AGENT_HARNESS: '1',
-  }), null)
+  }), false)
 })
 
 test('Pi TCC telemetry metadata identifies live agent harness dev runs', () => {
@@ -62,7 +77,8 @@ test('Pi TCC telemetry metadata identifies live agent harness dev runs', () => {
     environment: 'development',
     worker: '2',
     provider: 'azure-openai-responses',
-    model: 'gpt-5.5',
+    model: 'azure-openai-responses/gpt-5.5',
+    modelId: 'gpt-5.5',
     runtimeModel: 'azure-openai-responses/gpt-5.5',
     reasoningEffort: 'high',
     intelligenceLevel: 'high',
@@ -105,7 +121,8 @@ test('Pi TCC telemetry metadata promotes user and organization identity', () => 
     feature: 'chat',
     environment: 'production',
     provider: 'openai-codex',
-    model: 'gpt-5.5',
+    model: 'openai-codex/gpt-5.5',
+    modelId: 'gpt-5.5',
     runtimeModel: 'openai-codex/gpt-5.5',
     reasoningEffort: 'xhigh',
     intelligenceLevel: 'xhigh',
@@ -148,21 +165,24 @@ test('Pi TCC telemetry dispose is idempotent', () => {
   let listenerCount = 0
   let unsubscribeCount = 0
   let capturedConfig: Record<string, unknown> | undefined
-  const session = createPiTccTelemetrySession('session-id', ((source, config) => {
-    capturedConfig = config as Record<string, unknown>
-    const unsubscribe = source.subscribe(() => {
-      listenerCount += 1
-    })
-    return {
-      setRunId() {},
-      unsubscribe() {
-        unsubscribeCount += 1
-        unsubscribe()
-      },
-    }
-  }) as never, {
-    TCC_API_KEY: 'dev_test-key',
-    TCC_DEBUG: '1',
+  const session = createPiTccTelemetrySession('session-id', {
+    instrument: ((source, config) => {
+      capturedConfig = config as Record<string, unknown>
+      const unsubscribe = source.subscribe(() => {
+        listenerCount += 1
+      })
+      return {
+        setRunId() {},
+        unsubscribe() {
+          unsubscribeCount += 1
+          unsubscribe()
+        },
+      }
+    }) as never,
+    env: {
+      TCC_API_KEY: 'dev_test-key',
+      TCC_DEBUG: '1',
+    },
   })
 
   assert.ok(session)

@@ -20,20 +20,13 @@ function profile(id: string): BrowserShellProfileRecord {
 
 function createDeps(options: {
   profiles: BrowserShellProfileRecord[]
-  placeholderProfileId?: string | null
   openedWindowId?: number
 }) {
   const events: string[] = []
-  let pristineLookupCount = 0
   const deps: BrowserImportLaunchDeps = {
     async runBrowserImportWizard() {
       events.push('run-wizard')
       return options.profiles
-    },
-    getPristineSyntheticDefaultProfileId() {
-      pristineLookupCount += 1
-      events.push('get-pristine-default')
-      return options.placeholderProfileId ?? 'default'
     },
     setDefaultProfile(profileId) {
       events.push(`set-default:${profileId}`)
@@ -44,9 +37,6 @@ function createDeps(options: {
     },
     closeSourceWindow(options) {
       events.push(`close-source:${options.importedProfileId}:${options.importedWindowId ?? 'none'}`)
-    },
-    removePristineSyntheticDefaultProfile(profileId, preferredProfileId) {
-      events.push(`remove-pristine:${profileId ?? 'none'}:${preferredProfileId}`)
     },
     refreshApplicationMenu() {
       events.push('refresh-menu')
@@ -59,21 +49,18 @@ function createDeps(options: {
   return {
     deps,
     events,
-    pristineLookupCount: () => pristineLookupCount,
   }
 }
 
-test('in-app browser import opens the imported profile and closes the source window without default replacement side effects', async () => {
+test('in-app browser import opens the imported profile and closes the source window', async () => {
   const imported = profile('imported-chrome')
-  const { deps, events, pristineLookupCount } = createDeps({ profiles: [imported], openedWindowId: 42 })
+  const { deps, events } = createDeps({ profiles: [imported], openedWindowId: 42 })
 
   const result = await runBrowserImportLaunch({ mode: 'in-app' }, deps)
 
   assert.deepEqual(result, {
     importedProfileId: imported.id,
-    replacedPristineDefault: false,
   })
-  assert.equal(pristineLookupCount(), 0)
   assert.deepEqual(events, [
     'run-wizard',
     `open:${imported.id}`,
@@ -83,47 +70,39 @@ test('in-app browser import opens the imported profile and closes the source win
   ])
 })
 
-test('NUX browser import replaces the pristine default before opening the imported profile', async () => {
+test('NUX browser import makes the imported profile default before opening it', async () => {
   const imported = profile('imported-chrome')
-  const { deps, events, pristineLookupCount } = createDeps({
+  const { deps, events } = createDeps({
     profiles: [imported],
-    placeholderProfileId: 'default',
   })
 
   const result = await runBrowserImportLaunch({ mode: 'nux' }, deps)
 
   assert.deepEqual(result, {
     importedProfileId: imported.id,
-    replacedPristineDefault: true,
   })
-  assert.equal(pristineLookupCount(), 1)
   assert.deepEqual(events, [
-    'get-pristine-default',
     'run-wizard',
     `set-default:${imported.id}`,
     `open:${imported.id}`,
-    `remove-pristine:default:${imported.id}`,
     'refresh-menu',
     `refresh-settings:${imported.id}:profiles`,
   ])
 })
 
 test('browser import launch does not mutate anything when the wizard imports no profiles', async () => {
-  const { deps: inAppDeps, events: inAppEvents, pristineLookupCount: inAppLookups } = createDeps({
+  const { deps: inAppDeps, events: inAppEvents } = createDeps({
     profiles: [],
   })
-  const { deps: nuxDeps, events: nuxEvents, pristineLookupCount: nuxLookups } = createDeps({
+  const { deps: nuxDeps, events: nuxEvents } = createDeps({
     profiles: [],
-    placeholderProfileId: 'default',
   })
 
   assert.equal(await runBrowserImportLaunch({ mode: 'in-app' }, inAppDeps), null)
   assert.equal(await runBrowserImportLaunch({ mode: 'nux' }, nuxDeps), null)
 
-  assert.equal(inAppLookups(), 0)
   assert.deepEqual(inAppEvents, ['run-wizard'])
-  assert.equal(nuxLookups(), 1)
-  assert.deepEqual(nuxEvents, ['get-pristine-default', 'run-wizard'])
+  assert.deepEqual(nuxEvents, ['run-wizard'])
 })
 
 test('browser import source-window cleanup only closes an existing profile source window', () => {

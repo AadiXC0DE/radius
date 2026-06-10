@@ -1,0 +1,271 @@
+import { app, BrowserWindow, shell } from 'electron'
+import { resolve } from 'node:path'
+
+import {
+  WORKOS_AUTH_CHANGED_EVENT,
+  type BrowserShellWorkOSAuthActionResult,
+  type BrowserShellWorkOSAuthPasswordRequest,
+  type BrowserShellWorkOSAuthPasswordResult,
+  type BrowserShellWorkOSAuthSession,
+  type BrowserShellWorkOSAuthSignInRequest,
+  type BrowserShellWorkOSAuthVerifyEmailRequest,
+} from '@shared/workos-auth/contracts'
+
+import {
+  clearSession,
+  getLogoutUrl,
+  getSession,
+  getSessionId,
+  getSignInUrl,
+  handleCallbackUrl,
+  passwordSignIn,
+  passwordSignUp,
+  verifyEmail,
+  WORKOS_AUTH_PROTOCOL,
+  type WorkOSAuthCallbackResult,
+} from './auth'
+import {
+  registerWorkOSAuthIpcHandlers as registerWorkOSAuthIpcAdapters,
+  type WorkOSAuthIpcHandlers,
+} from './ipc-handlers'
+import { startMacAuthSession } from './native-auth-session'
+
+export { isWorkOSAuthCallbackUrl, WORKOS_AUTH_PROTOCOL } from './auth'
+
+type WorkOSAuthRuntime = {
+  onChanged?: () => void
+}
+
+let runtime: WorkOSAuthRuntime = {}
+const AUTH_DEBUG_ENABLED = process.env.SOL_WORKOS_AUTH_DEBUG === '1'
+const AUTH_LOG_PREFIX = '[browser-shell:workos-auth]'
+const LOGOUT_HTTP_TIMEOUT_MS = 10_000
+
+function authDebug(event: string, detail: Record<string, unknown> = {}): void {
+  if (!AUTH_DEBUG_ENABLED) return
+  console.info(AUTH_LOG_PREFIX, event, detail)
+}
+
+function isDefaultAppProcess(): boolean {
+  return Boolean((process as NodeJS.Process & { defaultApp?: boolean }).defaultApp)
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function describeActionError(error: unknown): Record<string, unknown> {
+  if (!(error instanceof Error)) return { error: String(error) }
+  const withCause = error as Error & { cause?: unknown; code?: string }
+  return {
+    name: error.name,
+    message: error.message,
+    code: withCause.code,
+    cause: withCause.cause instanceof Error
+      ? {
+          name: withCause.cause.name,
+          message: withCause.cause.message,
+          code: (withCause.cause as Error & { code?: string }).code,
+        }
+      : withCause.cause,
+  }
+}
+
+function focusFirstWindow(): void {
+  const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+  if (!window || window.isDestroyed()) return
+  if (window.isMinimized()) window.restore()
+  window.focus()
+}
+
+async function emitWorkOSAuthChanged(): Promise<void> {
+  const session = await getSession()
+  authDebug('auth-changed:emit', {
+    authenticated: session.authenticated,
+    sessionId: session.sessionId,
+    windowCount: BrowserWindow.getAllWindows().length,
+  })
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (window.isDestroyed()) continue
+    window.webContents.send(WORKOS_AUTH_CHANGED_EVENT, session)
+  }
+  runtime.onChanged?.()
+}
+
+export function registerWorkOSAuthProtocol(): void {
+  if (isDefaultAppProcess() && process.argv.length >= 2) {
+    authDebug('protocol:register-default-app', {
+      protocol: WORKOS_AUTH_PROTOCOL,
+      execPath: process.execPath,
+      appPath: resolve(process.argv[1]),
+    })
+    app.setAsDefaultProtocolClient(WORKOS_AUTH_PROTOCOL, process.execPath, [resolve(process.argv[1])])
+    return
+  }
+  authDebug('protocol:register', {
+    protocol: WORKOS_AUTH_PROTOCOL,
+    execPath: process.execPath,
+  })
+  app.setAsDefaultProtocolClient(WORKOS_AUTH_PROTOCOL)
+}
+
+export async function getWorkOSAuthSession(): Promise<BrowserShellWorkOSAuthSession> {
+  return getSession()
+}
+
+export async function signInToWorkOSAuth(
+  request: BrowserShellWorkOSAuthSignInRequest = {},
+): Promise<BrowserShellWorkOSAuthActionResult> {
+  try {
+    authDebug('sign-in:start', {
+      provider: request.provider ?? 'authkit',
+      hasLoginHint: Boolean(request.loginHint?.trim()),
+      screenHint: request.screenHint,
+    })
+    const url = await getSignInUrl(request)
+    const parsedUrl = new URL(url)
+    authDebug('sign-in:url-ready', {
+      authorizationOrigin: parsedUrl.origin,
+      authorizationPath: parsedUrl.pathname,
+      authorizationSearchParams: Array.from(parsedUrl.searchParams.keys()),
+    })
+    const nativeResult = await startMacAuthSession(url, WORKOS_AUTH_PROTOCOL)
+    authDebug('sign-in:native-result', {
+      type: nativeResult.type,
+      hasCallbackUrl: nativeResult.type === 'success',
+      error: nativeResult.type === 'error' ? nativeResult.error : undefined,
+    })
+
+    if (nativeResult.type === 'success') {
+      const callbackResult = await handleWorkOSAuthCallbackUrl(nativeResult.callbackUrl)
+      authDebug('sign-in:callback-result', {
+        success: callbackResult.success,
+        error: callbackResult.success ? undefined : callbackResult.error,
+      })
+      return callbackResult.success
+        ? { success: true, session: callbackResult.session }
+        : { success: false, error: callbackResult.error }
+    }
+
+    if (nativeResult.type === 'canceled') {
+      return { success: false, error: 'Sign-in was canceled.' }
+    }
+
+    if (nativeResult.type === 'error') {
+      return { success: false, error: nativeResult.error }
+    }
+
+    authDebug('sign-in:fallback-open-external:start')
+    await shell.openExternal(url)
+    authDebug('sign-in:fallback-open-external:complete')
+    return { success: true }
+  } catch (error) {
+    authDebug('sign-in:failed', describeActionError(error))
+    return { success: false, error: errorMessage(error) }
+  }
+}
+
+export async function passwordSignInToWorkOSAuth(
+  request: BrowserShellWorkOSAuthPasswordRequest,
+): Promise<BrowserShellWorkOSAuthPasswordResult> {
+  authDebug('password-sign-in:ipc', {
+    hasEmail: Boolean(request.email?.trim()),
+    hasPassword: Boolean(request.password),
+  })
+  const result = await passwordSignIn(request)
+  if (result.success) {
+    await emitWorkOSAuthChanged()
+  }
+  return result
+}
+
+export async function passwordSignUpToWorkOSAuth(
+  request: BrowserShellWorkOSAuthPasswordRequest,
+): Promise<BrowserShellWorkOSAuthPasswordResult> {
+  authDebug('password-sign-up:ipc', {
+    hasEmail: Boolean(request.email?.trim()),
+    hasPassword: Boolean(request.password),
+  })
+  const result = await passwordSignUp(request)
+  if (result.success) {
+    await emitWorkOSAuthChanged()
+  }
+  return result
+}
+
+export async function verifyWorkOSAuthEmail(
+  request: BrowserShellWorkOSAuthVerifyEmailRequest,
+): Promise<BrowserShellWorkOSAuthPasswordResult> {
+  authDebug('verify-email:ipc', {
+    hasPendingAuthenticationToken: Boolean(request.pendingAuthenticationToken?.trim()),
+    hasCode: Boolean(request.code?.trim()),
+  })
+  const result = await verifyEmail(request)
+  if (result.success) {
+    await emitWorkOSAuthChanged()
+  }
+  return result
+}
+
+async function signOutWorkOSBrowserSession(sessionId: string): Promise<void> {
+  const url = getLogoutUrl(sessionId)
+  const parsedUrl = new URL(url)
+  authDebug('sign-out:workos-logout:start', {
+    logoutOrigin: parsedUrl.origin,
+    logoutPath: parsedUrl.pathname,
+  })
+
+  try {
+    const response = await fetch(url, {
+      method: 'GET',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(LOGOUT_HTTP_TIMEOUT_MS),
+    })
+    authDebug('sign-out:workos-logout:complete', {
+      status: response.status,
+      redirected: response.redirected,
+    })
+  } catch (error) {
+    authDebug('sign-out:workos-logout:failed', describeActionError(error))
+  }
+}
+
+export async function signOutOfWorkOSAuth(): Promise<BrowserShellWorkOSAuthActionResult> {
+  try {
+    const sessionId = getSessionId()
+    authDebug('sign-out:start', { hasSessionId: Boolean(sessionId) })
+    if (sessionId) {
+      await signOutWorkOSBrowserSession(sessionId)
+    }
+    clearSession()
+    await emitWorkOSAuthChanged()
+    return { success: true }
+  } catch (error) {
+    return { success: false, error: errorMessage(error) }
+  }
+}
+
+export async function handleWorkOSAuthCallbackUrl(rawUrl: string): Promise<WorkOSAuthCallbackResult> {
+  authDebug('callback-url:handle', {
+    isWorkOSCallback: rawUrl.startsWith(`${WORKOS_AUTH_PROTOCOL}://`),
+  })
+  const result = await handleCallbackUrl(rawUrl)
+  if (result.success) {
+    focusFirstWindow()
+    await emitWorkOSAuthChanged()
+  }
+  return result
+}
+
+export function registerWorkOSAuthIpcHandlers(options: WorkOSAuthRuntime = {}): void {
+  runtime = options
+  const handlers: WorkOSAuthIpcHandlers = {
+    getSession: getWorkOSAuthSession,
+    signIn: signInToWorkOSAuth,
+    passwordSignIn: passwordSignInToWorkOSAuth,
+    passwordSignUp: passwordSignUpToWorkOSAuth,
+    verifyEmail: verifyWorkOSAuthEmail,
+    signOut: signOutOfWorkOSAuth,
+  }
+  registerWorkOSAuthIpcAdapters(handlers)
+}
