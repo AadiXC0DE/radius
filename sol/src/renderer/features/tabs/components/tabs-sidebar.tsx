@@ -87,7 +87,10 @@ import {
   createSidebarRuntimeTransformCommand,
   type SidebarDragTransactionActiveDrag,
 } from '@renderer/features/tabs/lib/sidebar-drag-transaction'
-import { logSidebarDragDebug } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
+import {
+  logSidebarDragDebug,
+  logSidebarDragDebugAlways,
+} from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
 import {
   prepareSidebarDragScene,
   resolvePreparedSidebarDragSceneTargetCommand,
@@ -421,6 +424,35 @@ function prepareSidebarRenderRows(rows: SidebarRenderRows): PreparedSidebarRende
   }
 }
 
+function summarizeSidebarDebugRows(rows: SidebarRenderRows) {
+  return rows.map((row, index) => ({
+    groupId: row.kind === 'group-header' || row.kind === 'group-tab'
+      ? row.group.id
+      : row.kind === 'group-spacer'
+        ? row.groupId
+        : null,
+    height: row.layout.height,
+    index,
+    kind: row.kind,
+    motionKey: row.motionKey,
+    pendingDrop: row.kind === 'group-tab' ? row.isPendingDrop : false,
+    renderKey: row.renderKey,
+    tabId: row.kind === 'group-tab' || row.kind === 'ungrouped-tab'
+      ? row.tabId
+      : null,
+    top: row.layout.top,
+  }))
+}
+
+function summarizeSidebarDebugGroups(groups: readonly { id: string; pinned?: boolean; tabIds: readonly number[] }[]) {
+  return groups.map((group, index) => ({
+    id: group.id,
+    index,
+    pinned: group.pinned ?? false,
+    tabIds: group.tabIds,
+  }))
+}
+
 /**
  * Vertical-tabs sidebar layout. Activated by Settings → Tabs → Sidebar.
  *
@@ -553,6 +585,8 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     first: null,
     second: null,
   })
+  const sidebarLayoutDebugFrameBudgetRef = useRef(0)
+  const sidebarLayoutDebugSignatureRef = useRef<string | null>(null)
   const [sidebarMotionSuppressed, setSidebarMotionSuppressed] = useState(false)
   const sidebarDragVisualActive =
     draggingTabId !== null ||
@@ -1777,6 +1811,110 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   const pinnedGroupSidebarMotionEnabled =
     !sidebarMotionSuppressed ||
     pinnedGroupReorderPreview !== null
+
+  useLayoutEffect(() => {
+    const dragRelatedStateActive =
+      sidebarDragVisualActive ||
+      sidebarMotionSuppressed ||
+      sidebarBlockReorderPreviewState !== null ||
+      pinnedGroupReorderPreview !== null ||
+      normalGroupDragPreviewGroupId !== null ||
+      pinnedGroupDragPreviewGroupId !== null
+    if (dragRelatedStateActive) {
+      sidebarLayoutDebugFrameBudgetRef.current = 8
+    } else if (sidebarLayoutDebugFrameBudgetRef.current > 0) {
+      sidebarLayoutDebugFrameBudgetRef.current -= 1
+    } else {
+      return
+    }
+
+    const rowRefKeys = [...sidebarRowElementRefs.current.keys()]
+      .filter((key) => key !== SIDEBAR_FOOTER_RUNTIME_ROW_KEY)
+      .sort()
+    const expectedRowKeys = [...renderRows, ...pinnedGroupRows].map((row) => row.renderKey)
+    const missingRowRefs = expectedRowKeys
+      .filter((rowKey) => !sidebarRowElementRefs.current.has(rowKey))
+      .slice(0, 40)
+    const extraRowRefs = rowRefKeys
+      .filter((rowKey) => !expectedRowKeys.includes(rowKey))
+      .slice(0, 40)
+    const runtimeTransformKeys = [...sidebarRuntimeTransformFrameRef.current.keys()].sort()
+    const pinnedRuntimeTransformKeys = [...sidebarPinnedRuntimeTransformFrameRef.current.keys()].sort()
+    const signature = JSON.stringify({
+      draggingGroupVisual,
+      draggingTabId,
+      expectedRowKeys,
+      missingRowRefs,
+      normalGroupDragPreviewGroupId,
+      pinnedGroupDragPreviewGroupId,
+      pinnedGroupReorderPreview,
+      pinnedRuntimeTransformKeys,
+      renderPendingGroupDrop,
+      reorderingTabId,
+      rowRefKeys,
+      runtimeTransformKeys,
+      sidebarBlockReorderPreviewState,
+      sidebarDragVisualActive,
+      sidebarMotionSuppressed,
+      tornOutGroupId,
+      tornOutTabId,
+    })
+    if (signature === sidebarLayoutDebugSignatureRef.current) return
+    sidebarLayoutDebugSignatureRef.current = signature
+
+    logSidebarDragDebugAlways('sidebar:layout-debug-snapshot', {
+      activeTabId,
+      dragRelatedStateActive,
+      draggingGroupVisual,
+      draggingTabId,
+      extraRowRefs,
+      missingRowRefs,
+      normalGroupDragPreviewGroupId,
+      normalRows: summarizeSidebarDebugRows(renderRows),
+      pinnedGroupDragPreviewGroupId,
+      pinnedGroupReorderPreview,
+      pinnedGroups: summarizeSidebarDebugGroups(visualPinnedTabGroups),
+      pinnedRows: summarizeSidebarDebugRows(pinnedGroupRows),
+      pinnedRuntimeTransformCount: pinnedRuntimeTransformKeys.length,
+      pinnedRuntimeTransformKeys: pinnedRuntimeTransformKeys.slice(0, 40),
+      renderPendingGroupDrop,
+      reorderingTabId,
+      rowRefCount: rowRefKeys.length,
+      rowRefKeys: rowRefKeys.slice(0, 80),
+      runtimeTransformCount: runtimeTransformKeys.length,
+      runtimeTransformKeys: runtimeTransformKeys.slice(0, 40),
+      sidebarBlockReorderPreviewState,
+      sidebarDragVisualActive,
+      sidebarMotionSuppressed,
+      tabGroups: summarizeSidebarDebugGroups(sidebarTabGroups),
+      tabOrder: tabs.map((tab) => ({
+        pinned: tab.pinned,
+        tabId: tab.tabId,
+      })),
+      tornOutGroupId,
+      tornOutTabId,
+    })
+  }, [
+    activeTabId,
+    draggingGroupVisual,
+    draggingTabId,
+    normalGroupDragPreviewGroupId,
+    pinnedGroupDragPreviewGroupId,
+    pinnedGroupReorderPreview,
+    pinnedGroupRows,
+    renderPendingGroupDrop,
+    renderRows,
+    reorderingTabId,
+    sidebarBlockReorderPreviewState,
+    sidebarDragVisualActive,
+    sidebarMotionSuppressed,
+    sidebarRowElementRefs,
+    sidebarTabGroups,
+    tabs,
+    tornOutGroupId,
+    tornOutTabId,
+    visualPinnedTabGroups,
+  ])
 
   useSidebarMotionController({
     containerRef: stripRef,
