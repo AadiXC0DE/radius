@@ -1442,13 +1442,19 @@ html, body, #app {
 
 .start-chat-split-surface__project-row {
   position: relative;
-  z-index: 1;
+  z-index: 3;
   display: flex;
   width: 100%;
   align-items: center;
   justify-content: flex-start;
+  gap: 8px;
   margin-top: 8px;
   padding: 0 16px;
+}
+
+.start-chat-split-surface__project-row .browser-shell-chat-branch {
+  min-height: 32px;
+  padding: 0;
 }
 
 .browser-split-resize-handle {
