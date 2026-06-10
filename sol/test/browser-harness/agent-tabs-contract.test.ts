@@ -2,14 +2,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { WebContents } from 'electron'
 
 import {
   AGENT_TABS_COMMAND_CHANNEL,
   AGENT_TABS_ERROR_UNAVAILABLE,
   agentTabsReplyChannel,
-  type AgentTabSnapshot,
-  type AgentTabsResponse,
 } from '../../src/shared/tabs/agent-tabs.ts'
 import { parseBrowserClaimTabInput } from '../../src/main/features/browser-harness/operations/browser-harness-inputs.ts'
 import { prepareBrowserClaimTabArguments } from '../../src/main/lib/pi/runtime-extension/tools/prepare-arguments.ts'

@@ -103,6 +103,40 @@ export function tabRowForSessionPage(page: AgentPage, agentSelected: boolean): R
   }
 }
 
+/** Full Agent Tab snapshot for a session page — for AgentTabsResponse surfaces. */
+export function agentTabSnapshotForPage(page: AgentPage, agentSelected: boolean): AgentTabSnapshot {
+  const tabId = page.rendererTab?.tabId ?? String(page.wc.id)
+  const browserTabId = page.rendererTab?.browserTabId ?? String(page.wc.id)
+  const control = {
+    status: 'ready' as const,
+    targetId: page.targetId,
+    targetWebContentsId: page.wc.id,
+  }
+  return {
+    identity: {
+      tabId,
+      browserTabId,
+      browserWindowId: null,
+      rendererWebContentsId: page.wc.id,
+      targetId: page.targetId,
+      targetWebContentsId: page.wc.id,
+    },
+    tabId,
+    browserTabId,
+    browserWindowId: null,
+    webContentsId: page.wc.id,
+    targetId: page.targetId,
+    targetWebContentsId: page.wc.id,
+    title: page.title,
+    url: page.url,
+    active: false,
+    agentSelected,
+    ownership: page.kind,
+    groupId: null,
+    control,
+  }
+}
+
 /**
  * Releases a session page locally after the renderer tab UI has already been
  * released through the controller — flips rendererManaged off so the session
@@ -140,7 +174,7 @@ export function createSessionAgentTabsBridge(context: SolAgentHostBrowserHarness
         return {
           ok: true as const,
           requestId: 'session-open',
-          tab: tabRowForSessionPage(page, true) as unknown as AgentTabSnapshot,
+          tab: agentTabSnapshotForPage(page, true),
         }
       } catch (error) {
         return {
@@ -157,7 +191,7 @@ export function createSessionAgentTabsBridge(context: SolAgentHostBrowserHarness
           const page = await bindSnapshotToSession(context, response.tab)
           return {
             ...response,
-            tab: { ...response.tab, ...tabRowForSessionPage(page, true) } as AgentTabSnapshot,
+            tab: { ...response.tab, ...agentTabSnapshotForPage(page, true) },
           }
         } catch (error) {
           return {
@@ -191,8 +225,13 @@ export function createSessionAgentTabsBridge(context: SolAgentHostBrowserHarness
       const response = await agentTabsController.list(context)
       if (!response.ok || !Array.isArray(response.tabs)) return response
       const session = browserSessions.peek(context)
-      const rows = annotateTabRowsWithSession(session, response.tabs.map(normalizeAgentTabSnapshot))
-      return { ...response, tabs: rows as unknown as AgentTabSnapshot[] }
+      const activePage = session?.activePage?.isLive() ? session.activePage : null
+      const tabs = response.tabs.map((tab) => {
+        const page = sessionPageForTabRow(session, normalizeAgentTabSnapshot(tab))
+        if (!page) return tab
+        return { ...tab, ...agentTabSnapshotForPage(page, page === activePage) }
+      })
+      return { ...response, tabs }
     },
   }
 }

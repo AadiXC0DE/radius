@@ -1,6 +1,5 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import type { WebContents } from 'electron'
 
 import type { AgentTabSnapshot } from '../../src/shared/tabs/agent-tabs.ts'
 import {

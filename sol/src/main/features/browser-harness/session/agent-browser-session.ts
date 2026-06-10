@@ -2,7 +2,7 @@ import type { WebContents } from 'electron'
 
 import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 
-import { AgentPage, type AgentPagePresentation } from './agent-page.ts'
+import type { AgentPage, AgentPagePresentation } from './agent-page.ts'
 import { isChatSurfaceUrl } from './chat-surface-url.ts'
 
 export type AgentBrowserSessionDisposeReason =
