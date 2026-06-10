@@ -4,11 +4,7 @@ import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/ag
 
 import { agentTabsController } from '../agent-tabs/agent-tabs-controller.ts'
 import { showCursorBeforeInput } from '../cursor/browser-harness-cursor-input.ts'
-import { resolveTargetWebContents } from '../targets/browser-harness-targets.ts'
-import {
-  browserHarnessTargetUrl,
-  isBrowserHarnessDisallowedTargetUrl,
-} from '../targets/target-resolver.ts'
+import { browserSessions } from '../session/index.ts'
 import {
   runBrowserHarnessCode,
   type BrowserRunActionTraceMode,
@@ -32,9 +28,8 @@ import {
 import {
   captureTargetDeltaAround,
   getTargetSnapshots,
-  normalizedOpenedAgentTab,
+  normalizedOpenedPage,
   observe,
-  openBackgroundAgentTabTarget,
 } from './shared.ts'
 
 function resolveBrowserRunActionTraceMode(): BrowserRunActionTraceMode {
@@ -54,25 +49,15 @@ export async function runCode(
 ): Promise<Record<string, unknown>> {
   const { code, timeoutMs } = parseBrowserRunInput(input)
   const beforeTargets = getTargetSnapshots(context)
-  let opened: Record<string, unknown> | null = null
-  const wc = await (async () => {
-    try {
-      return resolveTargetWebContents(context)
-    } catch (error) {
-      if (!isBrowserHarnessDisallowedTargetUrl(browserHarnessTargetUrl(context))) {
-        throw error
-      }
-      const target = await openBackgroundAgentTabTarget(context, 'browser_run')
-      opened = normalizedOpenedAgentTab(target.tab, target.wc)
-      return target.wc
-    }
-  })()
+  const { page, created } = await browserSessions.for(context).ensureActivePageWithInfo(context)
+  const wc = page.wc
   const workspaceRoot = getBrowserHarnessWorkspaceRoot(app.getPath('userData'), context)
   const helpers = await loadBrowserHarnessHelperModules(workspaceRoot)
   const result = await runBrowserHarnessCode({
     code,
     timeoutMs,
     wc,
+    gotoUrl: (gotoTarget, gotoTimeoutMs, label) => page.goto(gotoTarget, { timeoutMs: gotoTimeoutMs, label }),
     context,
     helpers,
     getDomSummary: () => getDomSummary(wc),
@@ -97,6 +82,6 @@ export async function runCode(
     ...result,
     tab: normalizeBrowserHarnessTab(context, wc),
     targetDelta: diffBrowserHarnessTargets(beforeTargets, afterTargets),
-    ...(opened ? { opened, background: true } : {}),
+    ...(created ? { opened: normalizedOpenedPage(page), background: true } : {}),
   }
 }
