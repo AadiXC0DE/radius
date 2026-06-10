@@ -338,6 +338,7 @@ async function runConsolidationAgent(root: string): Promise<void> {
       },
       openBrowserTabs: [],
     },
+    telemetryEnabled: false,
     prompt: buildConsolidationPrompt(root),
     images: [],
   }, {
