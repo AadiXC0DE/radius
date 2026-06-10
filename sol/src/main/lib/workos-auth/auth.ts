@@ -65,26 +65,64 @@ function authDebug(event: string, detail: Record<string, unknown> = {}): void {
   console.info(AUTH_LOG_PREFIX, event, detail)
 }
 
-function describeAuthError(error: unknown): Record<string, unknown> {
+function redactedTextPreview(text: string): string {
+  return text
+    .slice(0, 700)
+    .replace(/("(?:accessToken|refreshToken|pendingAuthenticationToken|codeVerifier|password)"\s*:\s*")[^"]+/gi, '$1[redacted]')
+}
+
+function describeAuthError(error: unknown, depth = 0): Record<string, unknown> {
   if (!(error instanceof Error)) return { error: String(error) }
-  const withCause = error as Error & { cause?: unknown; code?: string }
+  const withCause = error as Error & {
+    cause?: unknown
+    code?: string
+    errno?: number
+    syscall?: string
+    address?: string
+    port?: number
+    errors?: unknown[]
+  }
   return {
     name: error.name,
     message: error.message,
     code: withCause.code,
-    cause: withCause.cause instanceof Error
-      ? {
-          name: withCause.cause.name,
-          message: withCause.cause.message,
-          code: (withCause.cause as Error & { code?: string }).code,
-        }
+    errno: withCause.errno,
+    syscall: withCause.syscall,
+    address: withCause.address,
+    port: withCause.port,
+    cause: depth < 3 && withCause.cause instanceof Error
+      ? describeAuthError(withCause.cause, depth + 1)
       : withCause.cause,
+    errors: depth < 3 && Array.isArray(withCause.errors)
+      ? withCause.errors.map((nestedError) => describeAuthError(nestedError, depth + 1))
+      : undefined,
   }
 }
 
 function authRequestUrl(path: WorkOSAuthEndpoint): string {
   return `${BACKEND_BASE_URL}/api/auth/workos/${path}`
 }
+
+function describeRequestBody(body: Record<string, unknown>): Record<string, unknown> {
+  return {
+    bodyKeys: Object.keys(body),
+    hasEmail: typeof body.email === 'string' && body.email.length > 0,
+    hasPassword: typeof body.password === 'string' && body.password.length > 0,
+    hasCode: typeof body.code === 'string' && body.code.length > 0,
+    hasCodeVerifier: typeof body.codeVerifier === 'string' && body.codeVerifier.length > 0,
+    hasRefreshToken: typeof body.refreshToken === 'string' && body.refreshToken.length > 0,
+    hasPendingAuthenticationToken:
+      typeof body.pendingAuthenticationToken === 'string' && body.pendingAuthenticationToken.length > 0,
+  }
+}
+
+authDebug('config:loaded', {
+  clientId: CLIENT_ID,
+  backendBaseUrl: BACKEND_BASE_URL,
+  redirectUri: WORKOS_AUTH_REDIRECT_URI,
+  timeoutMs: AUTH_HTTP_TIMEOUT_MS,
+  platform: process.platform,
+})
 
 function parseJwtPayload(token: string): AccessTokenPayload {
   const parts = token.split('.')
@@ -154,6 +192,12 @@ function createStoredSession(
 function persistTokenResponse(
   response: BrowserShellWorkOSAuthBackendResponse,
 ): BrowserShellWorkOSAuthSession {
+  authDebug('token-response:received', {
+    hasAccessToken: 'accessToken' in response && Boolean(response.accessToken),
+    hasRefreshToken: 'refreshToken' in response && Boolean(response.refreshToken),
+    hasUser: 'user' in response && Boolean(response.user),
+    needsEmailVerification: 'needsEmailVerification' in response ? response.needsEmailVerification : undefined,
+  })
   if (!('accessToken' in response) || !response.accessToken || !response.refreshToken) {
     throw new Error('Auth response did not include tokens')
   }
@@ -161,6 +205,11 @@ function persistTokenResponse(
   const session = createStoredSession(response)
   store.delete('pkce')
   store.set('session', session)
+  authDebug('session:persisted', {
+    userId: session.user.id,
+    sessionId: session.sessionId,
+    expiresAt: session.expiresAt,
+  })
   return toPublicSession(session)
 }
 
@@ -178,8 +227,8 @@ async function postAuthJson(
     path,
     url,
     clientId: CLIENT_ID,
-    bodyKeys: Object.keys(body),
     timeoutMs: AUTH_HTTP_TIMEOUT_MS,
+    ...describeRequestBody(body),
   })
 
   let response: Response
@@ -203,7 +252,20 @@ async function postAuthJson(
     throw error
   }
 
-  const text = await response.text()
+  let text = ''
+  try {
+    text = await response.text()
+  } catch (error) {
+    authDebug('backend-request:read-error', {
+      path,
+      url,
+      elapsedMs: Date.now() - startedAt,
+      status: response.status,
+      ...describeAuthError(error),
+    })
+    throw error
+  }
+
   authDebug('backend-request:response', {
     path,
     url,
@@ -212,10 +274,25 @@ async function postAuthJson(
     ok: response.ok,
     contentType: response.headers.get('content-type'),
     responseBytes: Buffer.byteLength(text),
+    responsePreview: response.ok ? undefined : redactedTextPreview(text),
   })
-  const parsed: Partial<BrowserShellWorkOSAuthBackendResponse> = text
-    ? JSON.parse(text) as Partial<BrowserShellWorkOSAuthBackendResponse>
-    : {}
+
+  let parsed: Partial<BrowserShellWorkOSAuthBackendResponse> = {}
+  try {
+    parsed = text
+      ? JSON.parse(text) as Partial<BrowserShellWorkOSAuthBackendResponse>
+      : {}
+  } catch (error) {
+    authDebug('backend-request:json-error', {
+      path,
+      url,
+      status: response.status,
+      responsePreview: redactedTextPreview(text),
+      ...describeAuthError(error),
+    })
+    throw error
+  }
+
   if (!response.ok) {
     throw new Error(parsed.error || text || `Sol auth failed with HTTP ${response.status}`)
   }
@@ -239,9 +316,10 @@ export async function getSignInUrl(request: BrowserShellWorkOSAuthSignInRequest 
     screenHint,
     stateLength: state.length,
     pkceExpiresAt: Date.now() + PKCE_TTL_MS,
+    codeChallengeLength: codeChallenge.length,
   })
 
-  return workos.userManagement.getAuthorizationUrl({
+  const authorizationUrl = workos.userManagement.getAuthorizationUrl({
     redirectUri: WORKOS_AUTH_REDIRECT_URI,
     codeChallenge,
     codeChallengeMethod: 'S256',
@@ -250,6 +328,13 @@ export async function getSignInUrl(request: BrowserShellWorkOSAuthSignInRequest 
     loginHint: loginHint || undefined,
     screenHint,
   })
+  const parsedAuthorizationUrl = new URL(authorizationUrl)
+  authDebug('authorization-url:created', {
+    origin: parsedAuthorizationUrl.origin,
+    pathname: parsedAuthorizationUrl.pathname,
+    searchParams: Array.from(parsedAuthorizationUrl.searchParams.keys()),
+  })
+  return authorizationUrl
 }
 
 export async function handleCallback(code: string, state: string | null): Promise<BrowserShellWorkOSAuthSession> {
@@ -273,6 +358,12 @@ export async function handleCallback(code: string, state: string | null): Promis
     code,
     codeVerifier: pkce.codeVerifier,
   })
+  authDebug('callback:exchange-complete', {
+    hasAccessToken: 'accessToken' in auth && Boolean(auth.accessToken),
+    hasRefreshToken: 'refreshToken' in auth && Boolean(auth.refreshToken),
+    hasUser: 'user' in auth && Boolean(auth.user),
+    needsEmailVerification: 'needsEmailVerification' in auth ? auth.needsEmailVerification : undefined,
+  })
   return persistTokenResponse(auth)
 }
 
@@ -295,6 +386,10 @@ export async function handleCallbackUrl(rawUrl: string): Promise<WorkOSAuthCallb
 }
 
 async function refreshSession(session: StoredWorkOSAuthSession): Promise<BrowserShellWorkOSAuthSession> {
+  authDebug('session:refresh:start', {
+    sessionId: session.sessionId,
+    expiresAt: session.expiresAt,
+  })
   const refreshed = await postAuthJson('refresh', {
     refreshToken: session.refreshToken,
   })
@@ -303,11 +398,20 @@ async function refreshSession(session: StoredWorkOSAuthSession): Promise<Browser
 
 export async function getSession(): Promise<BrowserShellWorkOSAuthSession> {
   const session = store.get('session')
-  if (!session?.accessToken) return toPublicSession(null)
+  if (!session?.accessToken) {
+    authDebug('session:get', { authenticated: false })
+    return toPublicSession(null)
+  }
   assertStoredSession(session)
 
   const expiresAt = session.expiresAt
   const tokenExpired = Date.now() > expiresAt - TOKEN_REFRESH_BUFFER_MS
+  authDebug('session:get', {
+    authenticated: true,
+    sessionId: session.sessionId,
+    expiresAt,
+    tokenExpired,
+  })
   if (!tokenExpired) return toPublicSession(session)
 
   try {
@@ -317,7 +421,8 @@ export async function getSession(): Promise<BrowserShellWorkOSAuthSession> {
       })
     }
     return await inflightRefresh
-  } catch {
+  } catch (error) {
+    authDebug('session:refresh-failed', describeAuthError(error))
     clearSession()
     return toPublicSession(null)
   }
@@ -363,6 +468,11 @@ async function passwordAuth(
   }
 
   try {
+    authDebug('password-auth:start', {
+      endpoint,
+      hasEmail: Boolean(email),
+      hasPassword: Boolean(password),
+    })
     const response = await postAuthJson(endpoint, { email, password })
     if (response.needsEmailVerification) {
       if (!response.pendingAuthenticationToken || !response.email) {
@@ -378,6 +488,10 @@ async function passwordAuth(
     }
     return { success: true, session: persistTokenResponse(response) }
   } catch (error) {
+    authDebug('password-auth:failed', {
+      endpoint,
+      ...describeAuthError(error),
+    })
     return classifyPasswordError(error)
   }
 }
@@ -404,14 +518,20 @@ export async function verifyEmail(
   }
 
   try {
+    authDebug('verify-email:start', {
+      hasPendingAuthenticationToken: Boolean(pendingAuthenticationToken),
+      hasCode: Boolean(code),
+    })
     const response = await postAuthJson('verify-email', { pendingAuthenticationToken, code })
     return { success: true, session: persistTokenResponse(response) }
   } catch (error) {
+    authDebug('verify-email:failed', describeAuthError(error))
     return classifyPasswordError(error)
   }
 }
 
 export function clearSession(): void {
+  authDebug('session:clear')
   store.delete('session')
   store.delete('pkce')
 }
