@@ -159,6 +159,89 @@ test('pinned tab handoff holds normal rows instead of animating a correction', (
   })
 })
 
+test('pinned group preview holds removed source group rows instead of exit animating them', () => {
+  const previous = layout([entry(1), entry(2)], [group('g', [1])])
+  const next = layout([entry(2)], [])
+  const plan = planSidebarMotion(previous, next, {
+    holdRemovedGroupId: 'g',
+  })
+
+  assert.deepEqual(command(plan.commands, 'group-header:g'), {
+    fromRowKind: 'group-header',
+    kind: 'hold',
+    motionKey: 'group-header:g',
+    renderKey: 'group-header:g',
+    reason: 'dragging-group',
+    rowKey: 'group-header:g',
+    rowKind: 'group-header',
+    toRowKind: 'group-header',
+  })
+  assert.deepEqual(command(plan.commands, 'group-tab:g:e1'), {
+    fromRowKind: 'group-tab',
+    kind: 'hold',
+    motionKey: 'tab:1',
+    renderKey: 'group-tab:g:e1',
+    reason: 'dragging-group',
+    rowKey: 'group-tab:g:e1',
+    rowKind: 'group-tab',
+    toRowKind: 'group-tab',
+  })
+})
+
+test('pinned group drag-out animates normal sibling rows during structural reorder', () => {
+  const previous = layout([entry(1), entry(2), entry(3), entry(4)], [group('g', [1, 2])])
+  const next = layout([entry(3), entry(1), entry(2), entry(4)], [group('g', [1, 2])])
+  const defaultPlan = planSidebarMotion(previous, next, {
+    isDraggingGroupVisual: true,
+  })
+  const animatedPlan = planSidebarMotion(previous, next, {
+    animateRowsDuringGroupDrag: true,
+    draggingGroupId: 'g',
+    isDraggingGroupVisual: true,
+  })
+
+  assert.equal(command(defaultPlan.commands, 'ungrouped-tab:e3').kind, 'hold')
+  assert.deepEqual(command(animatedPlan.commands, 'group-header:g'), {
+    fromRowKind: 'group-header',
+    kind: 'hold',
+    motionKey: 'group-header:g',
+    renderKey: 'group-header:g',
+    reason: 'dragging-group',
+    rowKey: 'group-header:g',
+    rowKind: 'group-header',
+    toRowKind: 'group-header',
+  })
+  assert.equal(command(animatedPlan.commands, 'ungrouped-tab:e3').kind, 'move')
+})
+
+test('pinned group reorder animates pinned sibling group rows during structural reorder', () => {
+  const groups = [group('g1', [1, 2]), group('g2', [3, 4])]
+  const previous = layout([entry(1), entry(2), entry(3), entry(4)], groups)
+  const next = layout([entry(3), entry(4), entry(1), entry(2)], groups)
+  const defaultPlan = planSidebarMotion(previous, next, {
+    isDraggingGroupVisual: true,
+  })
+  const animatedPlan = planSidebarMotion(previous, next, {
+    animateRowsDuringGroupDrag: true,
+    draggingGroupId: 'g1',
+    isDraggingGroupVisual: true,
+  })
+
+  assert.equal(command(defaultPlan.commands, 'group-header:g2').kind, 'hold')
+  assert.deepEqual(command(animatedPlan.commands, 'group-header:g1'), {
+    fromRowKind: 'group-header',
+    kind: 'hold',
+    motionKey: 'group-header:g1',
+    renderKey: 'group-header:g1',
+    reason: 'dragging-group',
+    rowKey: 'group-header:g1',
+    rowKind: 'group-header',
+    toRowKind: 'group-header',
+  })
+  assert.equal(command(animatedPlan.commands, 'group-header:g2').kind, 'move')
+  assert.equal(command(animatedPlan.commands, 'group-tab:g2:e3').kind, 'move')
+})
+
 test('add-to-group preview declares exact row movement paths', () => {
   const groups = [group('g', [2, 3])]
   const pending = {

@@ -21,6 +21,7 @@ import {
   BROWSER_SHELL_CHAT_PERMISSION_OPTIONS,
   type ChatComposerController,
 } from '@renderer/features/chat/components/chat-surface'
+import { ChatBranchDropdown } from '@renderer/features/chat/components/chat-branch-dropdown'
 import { BrowserShellChatComposerFrame } from '@renderer/features/chat/components/chat-surface-layout'
 import { buildChatSurfaceAccentStyle } from '@renderer/features/chat/components/chat-surface.helpers'
 import { useChatConversations } from '@renderer/features/chat/context/chat-conversations-context'
@@ -75,7 +76,7 @@ function getProjectLabel(projectPath: string): string {
   return normalized.split(/[\\/]/).pop() || projectPath
 }
 
-function useDefaultInferenceProvider(): PiInferenceProviderId {
+function useDefaultInferenceProvider(): { provider: PiInferenceProviderId; revision: number } {
   const [state, setState] = React.useState<{ provider: PiInferenceProviderId; revision: number }>({
     provider: PI_DEFAULT_INFERENCE_PROVIDER_ID,
     revision: 0,
@@ -109,7 +110,17 @@ function useDefaultInferenceProvider(): PiInferenceProviderId {
     }
   }, [])
 
-  return state.provider
+  return state
+}
+
+function readProviderModelCatalog(
+  provider: PiInferenceProviderId,
+  _catalogRevision: number,
+) {
+  return {
+    defaultProviderModel: defaultModelForPiInferenceProvider(provider),
+    providerModels: modelsForPiInferenceProvider(provider),
+  }
 }
 
 function SolLogoMark({ className }: { className?: string }) {
@@ -141,22 +152,41 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   const [input, setInput] = React.useState('')
   const [permissionMode, setPermissionMode] = React.useState<BrowserShellPermissionMode>('default')
   const [chatMode, setChatMode] = React.useState<BrowserShellChatMode>('agent')
-  const defaultInferenceProvider = useDefaultInferenceProvider()
-  const defaultProviderModel = defaultModelForPiInferenceProvider(defaultInferenceProvider)
-  const providerModels = modelsForPiInferenceProvider(defaultInferenceProvider)
+  const { provider: defaultInferenceProvider, revision: providerCatalogRevision } =
+    useDefaultInferenceProvider()
+  // Memoize the provider model list so it keeps a stable identity across
+  // renders (the controller memo and the derived effectiveModel depend on it).
+  // The catalog is mutated in place when settings override the provider's
+  // models, so key on the revision the hook bumps on every preferences update.
+  const { defaultProviderModel, providerModels } = React.useMemo(
+    () => readProviderModelCatalog(defaultInferenceProvider, providerCatalogRevision),
+    [defaultInferenceProvider, providerCatalogRevision],
+  )
   const [model, setModel] = React.useState(() =>
     defaultModelForPiInferenceProvider(PI_DEFAULT_INFERENCE_PROVIDER_ID),
   )
   const [intelligenceLevel, setIntelligenceLevel] = React.useState(PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL)
   const [speed, setSpeed] = React.useState(PI_CODEX_DEFAULT_SPEED)
-  const intelligenceOptions = React.useMemo(
-    () => intelligenceOptionsForPiRuntimeModel(model),
-    [model],
+  // Derive the effective selection during render instead of correcting state in
+  // effects: when the provider changes the stored model may no longer be valid,
+  // and intelligence/speed must stay clamped to the active model. The select
+  // handlers and startChat clamp on write too, so stored state stays clean.
+  const effectiveModel = providerModels.some((option) => option.id === model)
+    ? model
+    : defaultProviderModel
+  const effectiveIntelligenceLevel = clampPiCodexIntelligenceLevelForRuntimeModel(
+    effectiveModel,
+    intelligenceLevel,
   )
-  const showIntelligence = shouldShowPiIntelligenceControl(model)
+  const effectiveSpeed = clampPiCodexSpeedForRuntimeModel(effectiveModel, speed)
+  const intelligenceOptions = React.useMemo(
+    () => intelligenceOptionsForPiRuntimeModel(effectiveModel),
+    [effectiveModel],
+  )
+  const showIntelligence = shouldShowPiIntelligenceControl(effectiveModel)
   const speedOptions = React.useMemo(
-    () => speedOptionsForPiRuntimeModel(model),
-    [model],
+    () => speedOptionsForPiRuntimeModel(effectiveModel),
+    [effectiveModel],
   )
   const showSpeed = speedOptions.some((option) => option.id === 'fast')
   const [projectDropdownOpen, setProjectDropdownOpen] = React.useState(false)
@@ -224,19 +254,6 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   React.useEffect(() => {
     isTerminalOpenRef.current = isTerminalOpen
   }, [isTerminalOpen])
-
-  React.useEffect(() => {
-    if (providerModels.some((option) => option.id === model)) return
-    setModel(defaultProviderModel)
-  }, [defaultProviderModel, model, providerModels])
-  React.useEffect(() => {
-    const clamped = clampPiCodexIntelligenceLevelForRuntimeModel(model, intelligenceLevel)
-    if (clamped !== intelligenceLevel) setIntelligenceLevel(clamped)
-  }, [intelligenceLevel, model])
-  React.useEffect(() => {
-    const clamped = clampPiCodexSpeedForRuntimeModel(model, speed)
-    if (clamped !== speed) setSpeed(clamped)
-  }, [model, speed])
 
   React.useEffect(() => {
     let cancelled = false
@@ -451,9 +468,9 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
       navigationMode: 'replace',
       runtime: {
         provider: 'pi',
-        model,
-        intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(model, intelligenceLevel),
-        speed: clampPiCodexSpeedForRuntimeModel(model, speed),
+        model: effectiveModel,
+        intelligenceLevel: effectiveIntelligenceLevel,
+        speed: effectiveSpeed,
         permissionMode,
         chatMode,
       },
@@ -464,13 +481,13 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   }, [
     browserTabId,
     chatMode,
+    effectiveIntelligenceLevel,
+    effectiveModel,
+    effectiveSpeed,
     input,
-    intelligenceLevel,
     isSubmitting,
-    model,
     permissionMode,
     prepareLogoExitAnimation,
-    speed,
   ])
 
   const controller = React.useMemo<ChatComposerController>(() => ({
@@ -504,7 +521,7 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
       openDirection: 'down',
     },
     models: {
-      value: model,
+      value: effectiveModel,
       options: providerModels,
       onChange: (next) => {
         setModel(next)
@@ -515,14 +532,14 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
       enableShortcut: true,
     },
     intelligence: showIntelligence ? {
-      value: intelligenceLevel,
+      value: effectiveIntelligenceLevel,
       options: intelligenceOptions,
-      onChange: (next) => setIntelligenceLevel(clampPiCodexIntelligenceLevelForRuntimeModel(model, next)),
+      onChange: (next) => setIntelligenceLevel(clampPiCodexIntelligenceLevelForRuntimeModel(effectiveModel, next)),
     } : false,
     speed: showSpeed ? {
-      value: speed,
+      value: effectiveSpeed,
       options: speedOptions,
-      onChange: (next) => setSpeed(clampPiCodexSpeedForRuntimeModel(model, next)),
+      onChange: (next) => setSpeed(clampPiCodexSpeedForRuntimeModel(effectiveModel, next)),
     } : false,
     contextUsage: false,
     attachments: false,
@@ -540,23 +557,23 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
       },
       onSendWithContent: startChat,
     },
-    shortcuts: false,
+    shortcuts: undefined,
     showBranchDropdown: false,
     branchProjectPath: null,
   }), [
     chatMode,
+    effectiveIntelligenceLevel,
+    effectiveModel,
+    effectiveSpeed,
     handlePickFiles,
     input,
     inputExtensions,
-    intelligenceLevel,
     intelligenceOptions,
     isSubmitting,
-    model,
     permissionMode,
     providerModels,
     showIntelligence,
     showSpeed,
-    speed,
     speedOptions,
     startChat,
     trimmedInput.length,
@@ -614,6 +631,7 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
                 onDismiss={closeProjectDropdown}
               />
             </div>
+            {attachedProjectPath ? <ChatBranchDropdown projectPath={attachedProjectPath} /> : null}
           </div>
         </div>
         <ProjectTerminalDock

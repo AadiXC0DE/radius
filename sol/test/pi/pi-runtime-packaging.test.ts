@@ -230,7 +230,9 @@ test('Sol runs Pi through a long-lived background agent host sidecar', async () 
   assert.match(viteConfig, /const bundledPreloadDeps = \['@sandbox-technologies\/release-kit\/desktop', '@inspector\/chat-core', '@sentry\/electron'\]/)
   assert.match(viteConfig, /externalizeDepsPlugin\(\{ exclude: bundledMainDeps \}\)/)
   assert.match(viteConfig, /externalizeDepsPlugin\(\{ exclude: bundledPreloadDeps \}\)/)
+  assert.match(viteConfig, /SOL_VITE_RESOLVE_EXTENSIONS/)
   assert.match(viteAliases, /@inspector\/chat-core\/agent\/browser-harness/)
+  assert.match(viteAliases, /SOL_VITE_RESOLVE_EXTENSIONS = \['\.tsx', '\.ts', '\.jsx', '\.js', '\.mjs', '\.json'\]/)
 })
 
 test('Sol packages Pi runtime with browser harness tools and RPC bridge', async () => {

@@ -279,6 +279,52 @@ export function isClientPointInsideSidebarPinnedDropZone(
   )
 }
 
+export function shouldPrioritizePinnedGroupReorderInPinnedArea(input: {
+  groupDropZoneRect: DOMRect | null
+  groupPinned: boolean
+  pointer: { clientX: number; clientY: number }
+  slopPx?: number
+}): boolean {
+  if (!input.groupPinned || !input.groupDropZoneRect) return false
+  const slopPx = input.slopPx ?? 0
+  return (
+    input.pointer.clientX >= input.groupDropZoneRect.left &&
+    input.pointer.clientX <= input.groupDropZoneRect.right &&
+    input.pointer.clientY >= input.groupDropZoneRect.top - slopPx &&
+    input.pointer.clientY <= input.groupDropZoneRect.bottom + slopPx
+  )
+}
+
+export function resolveSidebarPinnedGroupReorderTargetIndex(input: {
+  direction: 'down' | 'up'
+  draggedBounds: { bottom: number; top: number }
+  draggedGroupId: string
+  readGroupClientRect: (groupId: string) => Pick<DOMRect, 'height' | 'top'> | null
+  tabGroups: readonly { id: string; pinned?: boolean }[]
+}): number | null {
+  const pinnedGroups = input.tabGroups.filter((group) => group.pinned)
+  const sourceIndex = pinnedGroups.findIndex((group) => group.id === input.draggedGroupId)
+  const pinnedGroupsWithoutDragged = pinnedGroups.filter((group) => group.id !== input.draggedGroupId)
+  let targetIndex = input.direction === 'up' ? pinnedGroupsWithoutDragged.length : 0
+
+  for (let index = 0; index < pinnedGroupsWithoutDragged.length; index += 1) {
+    const group = pinnedGroupsWithoutDragged[index]
+    if (!group) continue
+    const rect = input.readGroupClientRect(group.id)
+    if (!rect) continue
+    const midpoint = rect.top + rect.height / 2
+    if (input.direction === 'up' && input.draggedBounds.top < midpoint) {
+      targetIndex = index
+      break
+    }
+    if (input.direction === 'down' && input.draggedBounds.bottom > midpoint) {
+      targetIndex = index + 1
+    }
+  }
+
+  return sourceIndex >= 0 && targetIndex === sourceIndex ? null : targetIndex
+}
+
 export function resolveSidebarPinnedGroupSourceExitBoundaryClientY(
   rect: Pick<SidebarPinnedDropZoneRect, 'bottom' | 'top'> | null,
 ): number | null {

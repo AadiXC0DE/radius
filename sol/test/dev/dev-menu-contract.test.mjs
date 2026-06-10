@@ -71,6 +71,32 @@ test('incognito windows are exposed through shortcuts and menus', () => {
   assert.match(privateBrowsingSource, /name: 'Incognito'/)
 })
 
+test('page zoom menu items route through browser shortcuts, not Electron host zoom roles', () => {
+  const menuSource = readSource('src/main/lib/application-menu.ts')
+  const shortcutsSource = readSource('src/shared/shortcuts/contracts.ts')
+  const tabsContextSource = readSource('src/renderer/features/tabs/context/tabs-context.tsx')
+  const mainSource = readSource('src/main/index.ts')
+  const preloadSource = readSource('src/preload/lib/browser-shell.ts')
+
+  assert.doesNotMatch(menuSource, /role: 'resetZoom'/)
+  assert.doesNotMatch(menuSource, /role: 'zoomIn'/)
+  assert.doesNotMatch(menuSource, /role: 'zoomOut'/)
+  assert.match(shortcutsSource, /id: 'page\.zoom-reset'[\s\S]*accelerator: 'CommandOrControl\+0'[\s\S]*menu: \{ menuId: 'view', order: 20 \}/)
+  assert.match(shortcutsSource, /id: 'page\.zoom-in'[\s\S]*accelerator: 'CommandOrControl\+Plus'[\s\S]*menu: \{ menuId: 'view', order: 21 \}/)
+  assert.match(shortcutsSource, /id: 'page\.zoom-out'[\s\S]*accelerator: 'CommandOrControl\+-'[\s\S]*menu: \{ menuId: 'view', order: 22 \}/)
+  assert.match(tabsContextSource, /useBrowserShortcut\('page\.zoom-reset'/)
+  assert.match(tabsContextSource, /useBrowserShortcut\('page\.zoom-in'/)
+  assert.match(tabsContextSource, /useBrowserShortcut\('page\.zoom-out'/)
+  assert.match(tabsContextSource, /const activeWebContents = runtime\.activeWebContents/)
+  assert.match(tabsContextSource, /targetKind: 'webContents-handle'/)
+  assert.doesNotMatch(tabsContextSource, /runtime\.getContentViewElement\(\)/)
+  assert.doesNotMatch(tabsContextSource, /findContentViewElementForWebContents/)
+  assert.doesNotMatch(tabsContextSource, /window\.browserShell\.applyPageZoom/)
+  assert.doesNotMatch(tabsContextSource, /contentView \?\? activeWebContents/)
+  assert.doesNotMatch(mainSource, /registerPageZoomIpc\(\)/)
+  assert.doesNotMatch(preloadSource, /BROWSER_PAGE_ZOOM_APPLY_CHANNEL/)
+})
+
 test('the app display name is Sol in dev and packaged builds', () => {
   const mainSource = readSource('src/main/index.ts')
   const packageJson = JSON.parse(readSource('package.json'))

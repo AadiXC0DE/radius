@@ -439,7 +439,18 @@ export function reconcileProjectChatTabGroups(
     nextGroups.push({ ...group, tabIds })
   }
 
-  for (const projectGroup of projectGroupById.values()) {
+  const tabOrderIndex = new Map(orderedTabIds.map((tabId, index) => [tabId, index]))
+  const orderedProjectGroups = Array.from(projectGroupById.values()).sort((left, right) => {
+    const leftIndex = Math.min(
+      ...left.tabIds.map((tabId) => tabOrderIndex.get(tabId) ?? Number.MAX_SAFE_INTEGER),
+    )
+    const rightIndex = Math.min(
+      ...right.tabIds.map((tabId) => tabOrderIndex.get(tabId) ?? Number.MAX_SAFE_INTEGER),
+    )
+    return leftIndex - rightIndex
+  })
+
+  for (const projectGroup of orderedProjectGroups) {
     const existing = groups.find((group) =>
       group.kind === 'project-chat' &&
       group.projectId === projectGroup.projectId

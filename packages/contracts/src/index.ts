@@ -1,5 +1,18 @@
 export type ChatRole = 'system' | 'user' | 'assistant'
 
+export type {
+  WorkOSAuthCredentialResponse,
+  WorkOSAuthEmailVerificationRequiredResponse,
+  WorkOSAuthExchangeRequest,
+  WorkOSAuthPasswordRequest,
+  WorkOSAuthRefreshRequest,
+  WorkOSAuthSessionTokenResponse,
+  WorkOSAuthSignupRequest,
+  WorkOSAuthTokenResponse,
+  WorkOSAuthUser,
+  WorkOSAuthVerifyEmailRequest,
+} from './workos-auth'
+
 export interface ChatAttachment {
   id?: string
   absolutePath?: string

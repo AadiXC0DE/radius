@@ -16,7 +16,10 @@ import {
   connectAgentAuth,
   disconnectAgentAuth,
 } from '@main/lib/agent-auth/agent-auth-service'
-import { clearStoredWorkOSTokens } from '@main/lib/auth/workos-token-storage'
+import {
+  signInToWorkOSAuth,
+  signOutOfWorkOSAuth,
+} from '@main/lib/workos-auth'
 import {
   ensurePiAuthFile,
   ensurePiAgentDir,
@@ -283,7 +286,7 @@ function startPiConfigRefreshWatcher(): void {
     })
 }
 
-function stopPiConfigRefreshWatcher(): void {
+async function stopPiConfigRefreshWatcher(): Promise<void> {
   if (piConfigRefreshTimer) {
     clearTimeout(piConfigRefreshTimer)
     piConfigRefreshTimer = null
@@ -291,7 +294,12 @@ function stopPiConfigRefreshWatcher(): void {
 
   const watcher = piConfigWatcher
   piConfigWatcher = null
-  void watcher?.close()
+  if (!watcher) return
+  try {
+    await watcher.close()
+  } catch (error) {
+    console.warn('[settings-router] failed to close Pi config watcher', error)
+  }
 }
 
 function scheduleMacPresenterRefresh(): void {
@@ -307,6 +315,14 @@ function scheduleMacPresenterRefresh(): void {
     macRefreshTimer = null
     macPresenter?.refresh(latestMacOptions)
   }, 0)
+}
+
+function closeMacPresenterAfterAccountSignOut(): void {
+  if (macRefreshTimer) {
+    clearTimeout(macRefreshTimer)
+    macRefreshTimer = null
+  }
+  macPresenter?.close()
 }
 
 async function runQuietSettingsUpdate(action: () => Promise<unknown>): Promise<void> {
@@ -354,16 +370,6 @@ async function handleMacNativeActionFailure(action: NativeSettingsAction, error:
 
 async function handleMacNativeAction(action: NativeSettingsAction): Promise<void> {
   switch (action.type) {
-    case 'open-account-portal':
-      // Stubbed: would open billing portal
-      await shell.openExternal('https://app.tryinspector.com/account')
-      return
-    case 'logout':
-      await clearStoredWorkOSTokens()
-      macPresenter?.close()
-      latestMacOptions = undefined
-      stopPiConfigRefreshWatcher()
-      return
     case 'check-for-updates':
       await runQuietSettingsUpdate(() => checkForBrowserShellUpdatesManually({ showNativePrompt: false }))
       return
@@ -373,6 +379,22 @@ async function handleMacNativeAction(action: NativeSettingsAction): Promise<void
     case 'open-url':
       await shell.openExternal(action.url)
       return
+    case 'connect-workos-auth': {
+      const result = await signInToWorkOSAuth({ screenHint: action.screenHint })
+      if (!result.success) {
+        throw new Error(result.error ?? 'Unable to start WorkOS sign-in')
+      }
+      scheduleMacPresenterRefresh()
+      return
+    }
+    case 'disconnect-workos-auth': {
+      const result = await signOutOfWorkOSAuth()
+      if (!result.success) {
+        throw new Error(result.error ?? 'Unable to sign out')
+      }
+      closeMacPresenterAfterAccountSignOut()
+      return
+    }
     case 'open-provider-setup': {
       const setup = getProviderSetupDialog(action.agent)
       const focusedWindow = BrowserWindow.getFocusedWindow()
@@ -702,7 +724,12 @@ export function closeSettingsWindow(): void {
   }
 
   getMacPresenter().close()
-  stopPiConfigRefreshWatcher()
+  void stopPiConfigRefreshWatcher()
+}
+
+export async function shutdownSettingsRouter(): Promise<void> {
+  macPresenter?.close()
+  await stopPiConfigRefreshWatcher()
 }
 
 export function configureProfileSettingsActions(handlers: {

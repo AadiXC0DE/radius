@@ -68,6 +68,9 @@ export type SidebarGroupDragSession = {
   groupId: string
   groupRect: DOMRect
   lastClientY: number
+  normalGroupPreviewBoundaryY: number | null
+  normalGroupPreviewActive: boolean
+  pinnedGroupPreviewActive: boolean
   lastTargetIndex: number | null
   latestScreenPoint: ScreenPoint
   pointerId: number
@@ -200,6 +203,9 @@ export function createPressedSidebarGroupDragSession({
     groupId,
     groupRect,
     lastClientY: startY,
+    normalGroupPreviewBoundaryY: null,
+    normalGroupPreviewActive: false,
+    pinnedGroupPreviewActive: false,
     lastTargetIndex: null,
     latestScreenPoint,
     pointerId,

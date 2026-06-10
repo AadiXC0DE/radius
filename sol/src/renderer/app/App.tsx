@@ -26,7 +26,6 @@ import {
 import { BrowserShortcutsProvider } from '@renderer/lib/shortcuts/browser-shortcuts-provider'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import { recordBenchmarkSample } from '@renderer/features/tabs/lib/benchmark-diagnostics'
-import { AuthGate } from '@renderer/app/AuthGate'
 import {
   DEFAULT_PROFILE_COLOR_ID,
   getProfileColorDefinition,
@@ -35,6 +34,7 @@ import {
 } from '@shared/profiles/palette'
 import type { PwaWindowContext } from '@shared/pwa/contracts'
 import type { BrowserShortcutId } from '@shared/shortcuts/contracts'
+import { AuthGate } from './AuthGate'
 
 function useDarkMode() {
   const [isDark, setIsDark] = useState(() => {
@@ -1056,18 +1056,18 @@ function AppShortcuts({ children }: { children: React.ReactNode }) {
 
 export default function App() {
   return (
-    <AuthGate>
-      <ProfilesProvider>
-        <BrowserShellChatHostProvider>
-          <ChatConversationsProvider>
-            <ChatPanelProvider>
-              <AppShortcuts>
+    <ProfilesProvider>
+      <BrowserShellChatHostProvider>
+        <ChatConversationsProvider>
+          <ChatPanelProvider>
+            <AppShortcuts>
+              <AuthGate>
                 <AppShell />
-              </AppShortcuts>
-            </ChatPanelProvider>
-          </ChatConversationsProvider>
-        </BrowserShellChatHostProvider>
-      </ProfilesProvider>
-    </AuthGate>
+              </AuthGate>
+            </AppShortcuts>
+          </ChatPanelProvider>
+        </ChatConversationsProvider>
+      </BrowserShellChatHostProvider>
+    </ProfilesProvider>
   )
 }

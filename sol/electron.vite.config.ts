@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'path'
-import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
+import { defineConfig, externalizeDepsPlugin, loadEnv, type UserConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
@@ -14,6 +14,7 @@ import {
 import {
   buildSolViteAliases,
   SOL_VITE_DEDUPE,
+  SOL_VITE_RESOLVE_EXTENSIONS,
   type SolViteAlias,
 } from './build/sol-vite-aliases.ts'
 
@@ -38,8 +39,18 @@ const packageMetadata = JSON.parse(readFileSync(resolve(__dirname, 'package.json
 const packageVersion = readPackageVersion(packageMetadata)
 const enableSourceMaps = readSentrySourceMapsEnabled()
 const rendererSentryDefines = buildRendererSentryDefines(packageMetadata)
-const bundledMainDeps = ['@sandbox-technologies/release-kit/desktop', '@sandbox-technologies/release-kit/electron', '@inspector/chat-core']
-const bundledPreloadDeps = ['@sandbox-technologies/release-kit/desktop', '@inspector/chat-core', '@sentry/electron']
+const bundledMainDeps = [
+  '@sandbox-technologies/release-kit/desktop',
+  '@sandbox-technologies/release-kit/electron',
+  '@inspector/chat-core',
+  '@inspector/contracts',
+]
+const bundledPreloadDeps = [
+  '@sandbox-technologies/release-kit/desktop',
+  '@inspector/chat-core',
+  '@inspector/contracts',
+  '@sentry/electron',
+]
 const renderProbeAliases: SolViteAlias[] = RENDER_PROBE_ENABLED
   ? [
       // React 19's profiling entry exports the client APIs and imports
@@ -66,7 +77,29 @@ const alias = buildSolViteAliases({
   prependAliases: renderProbeAliases,
 })
 
-export default defineConfig({
+// Build-time auth config required by `src/main/lib/workos-auth/auth.ts`.
+// Vite inlines `import.meta.env.MAIN_VITE_*` into the main bundle during
+// build; when a var is unset the build still succeeds and the packaged app
+// throws at launch instead. Fail the build here so a misconfigured build
+// environment (e.g. ReleaseKit project env vars) can never ship.
+const REQUIRED_MAIN_BUILD_ENV = ['MAIN_VITE_WORKOS_CLIENT_ID', 'MAIN_VITE_INSPECTOR_API_BASE_URL']
+
+function assertRequiredMainBuildEnv(mode: string): void {
+  const fileEnv = loadEnv(mode, __dirname, 'MAIN_VITE_')
+  const missing = REQUIRED_MAIN_BUILD_ENV.filter(
+    (name) => !(process.env[name] ?? fileEnv[name])?.trim(),
+  )
+  if (missing.length > 0) {
+    throw new Error(
+      `Missing required Sol build env: ${missing.join(', ')}. ` +
+        'These are inlined into the packaged main bundle at build time. Set them in the build ' +
+        'environment (ReleaseKit project environment variables for releases) or in sol/.env — ' +
+        'see sol/.env.example.',
+    )
+  }
+}
+
+const config: UserConfig = {
   main: {
     // These Inspector workspace packages are shipped only as raw TypeScript.
     // Letting `externalizeDepsPlugin` mark them external makes the production
@@ -79,7 +112,7 @@ export default defineConfig({
       externalizeDepsPlugin({ exclude: bundledMainDeps }),
       createSentrySourceMapPlugin(packageVersion),
     ].filter(Boolean),
-    resolve: { alias },
+    resolve: { alias, extensions: [...SOL_VITE_RESOLVE_EXTENSIONS] },
     define: buildMainSentryDefines(),
     build: {
       sourcemap: enableSourceMaps,
@@ -93,7 +126,7 @@ export default defineConfig({
   },
   preload: {
     plugins: [externalizeDepsPlugin({ exclude: bundledPreloadDeps })],
-    resolve: { alias },
+    resolve: { alias, extensions: [...SOL_VITE_RESOLVE_EXTENSIONS] },
     build: {
       sourcemap: enableSourceMaps,
       rollupOptions: {
@@ -112,7 +145,7 @@ export default defineConfig({
     root: './src/renderer',
     resolve: {
       alias,
-      extensions: ['.tsx', '.ts', '.jsx', '.js', '.mjs', '.json'],
+      extensions: [...SOL_VITE_RESOLVE_EXTENSIONS],
       // Dedupe React so files resolved from the monorepo's packages/
       // (via aliases above) share the same React instance as
       // browser-shell instead of picking up the monorepo's hoisted copy.
@@ -136,4 +169,9 @@ export default defineConfig({
     },
     plugins: [react(), tailwindcss(), createSentrySourceMapPlugin(packageVersion)].filter(Boolean)
   }
+}
+
+export default defineConfig(({ command, mode }) => {
+  if (command === 'build') assertRequiredMainBuildEnv(mode)
+  return config
 })

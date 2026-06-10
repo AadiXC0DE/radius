@@ -57,6 +57,7 @@ export function TabsSidebarGroupTabRow({
   const groupIsActive = isTabSlotEntryVisiblyActive(groupSlotLeaves, state)
   const draggingGroupVisual = state.draggingGroupVisual
   const wholeGroupIsDragging = draggingGroupVisual?.groupId === item.group.id
+  const isNormalGroupDragPreview = state.normalGroupDragPreviewGroupId === item.group.id
   const groupIsVisuallyHovered = state.popoverPreviewTabId === groupTab.tabId
   const groupBackgroundIsHovered =
     state.hoveredGroupId === item.group.id ||
@@ -81,6 +82,7 @@ export function TabsSidebarGroupTabRow({
       data-group-last-row={groupIsLastVisibleRow ? 'true' : 'false'}
       data-group-row-index={item.groupTabIndex}
       data-hovered={!state.isTabDragInProgress && groupBackgroundIsHovered ? 'true' : 'false'}
+      data-normal-group-preview={isNormalGroupDragPreview ? 'true' : undefined}
       data-pending-drop={groupIsPendingDrop ? 'true' : 'false'}
       data-reordering={groupIsReordering ? 'true' : 'false'}
       data-row-kind="group-tab"

@@ -6,6 +6,7 @@ export type TabContextMenuAction =
   | 'new-tab-to-right'
   | 'reload-tab'
   | 'duplicate-tab'
+  | 'rename-tab'
   | 'bookmark-tab'
   | 'mute-tab'
   | 'unmute-tab'
@@ -52,6 +53,8 @@ export type TabContextMenuShowRequest = {
   tabMediaCapture?: boolean
   tabBookmarkable?: boolean
   tabBookmarked?: boolean
+  /** Chat tabs backed by a saved conversation can be renamed in place. */
+  canRenameTab?: boolean
   canPinTab?: boolean
   canMoveTabLeft?: boolean
   canMoveTabRight?: boolean

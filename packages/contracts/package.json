@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "build": "pnpm -C ../../sol exec tsc -p ../packages/contracts/tsconfig.json",
-    "typecheck": "pnpm -C ../../sol exec tsc --noEmit -p ../packages/contracts/tsconfig.json"
+    "typecheck": "pnpm -C ../../sol exec tsc --noEmit -p ../packages/contracts/tsconfig.json && pnpm -C ../../sol exec tsc --noEmit -p ../packages/contracts/tsconfig.type-tests.json"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
