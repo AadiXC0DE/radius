@@ -22,17 +22,28 @@ export type CreateOwnedPageOptions = {
  * behaviorally under `tsx --test`.
  */
 export type AgentBrowserSessionDeps = {
-  /** Main-owned page creation (page factory). */
-  createOwnedPage(options: CreateOwnedPageOptions): Promise<AgentPage>
+  /**
+   * Main-owned page creation (page factory). Receives the triggering call's
+   * context so the factory can use the live turn's renderer transport.
+   */
+  createOwnedPage(
+    options: CreateOwnedPageOptions,
+    context: SolAgentHostBrowserHarnessContext | undefined,
+  ): Promise<AgentPage>
   /** Wrap an existing (user) WebContents as a borrowed page. */
   wrapBorrowedPage(wc: WebContents): AgentPage
   /** Live, non-destroyed WebContents lookup by id. */
   findWebContentsById(id: number): WebContents | null
   /**
    * Release a renderer-managed page: restore claimed-tab group membership, or
-   * close/hand-over an owned tab. Must tolerate already-destroyed pages.
+   * close/hand-over an owned tab. Must tolerate already-destroyed pages and a
+   * missing context (session disposal runs after the turn's lease is gone).
    */
-  releaseRendererPage(page: AgentPage, options: { closeOwned: boolean }): Promise<void>
+  releaseRendererPage(
+    page: AgentPage,
+    options: { closeOwned: boolean },
+    context?: SolAgentHostBrowserHarnessContext,
+  ): Promise<void>
 }
 
 function parseWebContentsId(value: unknown): number | null {
@@ -106,16 +117,19 @@ export class AgentBrowserSession {
       return { page: seeded, created: false }
     }
 
-    const created = await this.deps.createOwnedPage({})
+    const created = await this.deps.createOwnedPage({}, context)
     this.adoptPage(created)
     this.bind(created)
     return { page: created, created: true }
   }
 
-  /** Create a main-owned page and make it the active target. */
-  async createPage(options: CreateOwnedPageOptions = {}): Promise<AgentPage> {
+  /** Create an agent-owned page and make it the active target. */
+  async createPage(
+    options: CreateOwnedPageOptions = {},
+    context?: SolAgentHostBrowserHarnessContext,
+  ): Promise<AgentPage> {
     this.touch()
-    const page = await this.deps.createOwnedPage(options)
+    const page = await this.deps.createOwnedPage(options, context)
     this.adoptPage(page)
     this.bind(page)
     return page
@@ -156,13 +170,17 @@ export class AgentBrowserSession {
    * way. A released active page leaves `activePage` null so the next tool call
    * re-seeds.
    */
-  async releasePage(page: AgentPage, options: { closeOwned?: boolean } = {}): Promise<void> {
+  async releasePage(
+    page: AgentPage,
+    options: { closeOwned?: boolean } = {},
+    context?: SolAgentHostBrowserHarnessContext,
+  ): Promise<void> {
     this.pages.delete(page.wc.id)
     if (this.activePage === page) this.activePage = null
     if (page.rendererManaged) {
       await this.deps.releaseRendererPage(page, {
         closeOwned: options.closeOwned === true && page.kind === 'owned',
-      })
+      }, context)
     }
   }
 

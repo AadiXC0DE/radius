@@ -35,7 +35,7 @@ const AGENT_TABS_OPEN_RESOLVE_ATTEMPTS = 10
 const AGENT_TABS_OPEN_RESOLVE_DELAY_MS = 100
 
 type AgentTabsTurn = {
-  lease: SolAgentHostBrowserHarnessControlLease
+  lease?: SolAgentHostBrowserHarnessControlLease
   webContents: WebContents
 }
 
@@ -87,7 +87,7 @@ export class AgentTabsController {
     const command: AgentTabsCommand = {
       ...payload,
       requestId,
-      controlLease: turn.lease,
+      ...(turn.lease ? { controlLease: turn.lease } : {}),
     }
     const channel = agentTabsReplyChannel(requestId)
     const timeoutMs = AGENT_TABS_TIMEOUT_MS
@@ -329,6 +329,38 @@ export class AgentTabsController {
       clearAgentSelectedTargetWebContents(context)
     }
     return rendererResponse
+  }
+
+  /**
+   * Sends a renderer Agent Tabs command to an explicit shell WebContents,
+   * outside any browser harness turn. Session lifecycle paths (conversation
+   * disposal, idle cleanup) use this after the turn's lease is gone.
+   */
+  sendTo(webContents: WebContents, payload: AgentTabsCommandPayload): Promise<AgentTabsResponse> {
+    if (webContents.isDestroyed()) {
+      return Promise.resolve(unresolvedResponse(
+        `agent-tabs-${randomUUID()}`,
+        'Agent Tabs shell window is no longer available.',
+        AGENT_TABS_ERROR_UNAVAILABLE,
+      ))
+    }
+    return this.sendRendererCommand({ webContents }, payload)
+  }
+
+  /**
+   * Raw renderer tab open for the session page factory: the renderer creates
+   * and groups the tab and replies with its snapshot (including the native
+   * browserTabId, which the factory resolves to a WebContents
+   * deterministically). No registry resolution, no snapshot diffing.
+   */
+  async openOwnedTab(
+    context: SolAgentHostBrowserHarnessContext | undefined,
+    input: Omit<Extract<AgentTabsCommandPayload, { kind: 'open' }>, 'kind'>,
+  ): Promise<AgentTabsResponse> {
+    const requestId = `agent-tabs-${randomUUID()}`
+    const turn = this.turnForContext(context, requestId)
+    if ('ok' in turn) return turn
+    return this.sendRendererCommand(turn, { kind: 'open', ...input })
   }
 
   list(context: SolAgentHostBrowserHarnessContext | undefined): Promise<AgentTabsResponse> {

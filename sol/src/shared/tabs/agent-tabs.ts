@@ -112,7 +112,12 @@ export type AgentTabsCommandPayload =
 
 export type AgentTabsCommand = AgentTabsCommandPayload & {
   requestId: string
-  controlLease: SolAgentHostBrowserHarnessControlLease
+  /**
+   * Present when the command runs inside an active browser harness turn.
+   * Session-lifecycle commands (e.g. releasing agent tabs when a conversation
+   * is disposed) run after the turn ended and carry no lease.
+   */
+  controlLease?: SolAgentHostBrowserHarnessControlLease
 }
 
 export type AgentTabsResponse =
