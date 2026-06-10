@@ -286,7 +286,7 @@ function startPiConfigRefreshWatcher(): void {
     })
 }
 
-function stopPiConfigRefreshWatcher(): void {
+async function stopPiConfigRefreshWatcher(): Promise<void> {
   if (piConfigRefreshTimer) {
     clearTimeout(piConfigRefreshTimer)
     piConfigRefreshTimer = null
@@ -294,7 +294,12 @@ function stopPiConfigRefreshWatcher(): void {
 
   const watcher = piConfigWatcher
   piConfigWatcher = null
-  void watcher?.close()
+  if (!watcher) return
+  try {
+    await watcher.close()
+  } catch (error) {
+    console.warn('[settings-router] failed to close Pi config watcher', error)
+  }
 }
 
 function scheduleMacPresenterRefresh(): void {
@@ -711,7 +716,12 @@ export function closeSettingsWindow(): void {
   }
 
   getMacPresenter().close()
-  stopPiConfigRefreshWatcher()
+  void stopPiConfigRefreshWatcher()
+}
+
+export async function shutdownSettingsRouter(): Promise<void> {
+  macPresenter?.close()
+  await stopPiConfigRefreshWatcher()
 }
 
 export function configureProfileSettingsActions(handlers: {

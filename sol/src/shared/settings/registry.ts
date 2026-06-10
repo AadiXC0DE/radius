@@ -134,6 +134,7 @@ export const SETTINGS_NATIVE_TOOLBAR_ITEMS: NativeSettingsToolbarItemSnapshot[] 
   { id: 'tabs', label: 'Tabs', paneId: 'tabs', icon: 'square.on.square' },
   { id: 'privacy', label: 'Privacy', paneId: 'privacy', icon: 'hand.raised' },
   { id: 'profiles', label: 'Profiles', paneId: 'profiles', icon: 'person.2' },
+  { id: 'chat', label: 'Chat', paneId: 'chat', icon: 'message' },
   { id: 'shortcuts', label: 'Shortcuts', paneId: 'shortcuts', icon: 'keyboard' },
   { id: 'advanced', label: 'Advanced', paneId: 'advanced', icon: 'slider.horizontal.3' },
 ]

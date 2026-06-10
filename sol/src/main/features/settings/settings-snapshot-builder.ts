@@ -124,6 +124,7 @@ const NATIVE_TOOLBAR_SECTION_ORDER: readonly SettingsSectionId[] = [
   'tabs',
   'privacy',
   'profiles',
+  'chat',
   'shortcuts',
   'advanced',
 ]
@@ -138,6 +139,15 @@ function resolveBrowserShellAssetPath(relativePath: string): string {
 
 function sectionHeader(id: string, label: string): NativeSettingsInfoRowSnapshot {
   return { id, label, kind: 'section-header' }
+}
+
+function getWorkOSAuthUserFirstName(
+  user: Awaited<ReturnType<typeof getWorkOSAuthSession>>['user'],
+): string {
+  const firstName = user?.firstName?.trim()
+  if (firstName) return firstName
+
+  return getWorkOSAuthUserDisplayName(user).split(/\s+/)[0]?.trim() || 'Account'
 }
 
 function infoRow(
@@ -701,6 +711,9 @@ export async function buildNativeSettingsSnapshot(
 
   const agentAuthStatuses = await getAgentAuthStatuses()
   const workOSAuthSession = await getWorkOSAuthSession()
+  const accountTitle = workOSAuthSession.authenticated && workOSAuthSession.user
+    ? getWorkOSAuthUserFirstName(workOSAuthSession.user)
+    : 'Account'
   const providerAuth = Object.fromEntries(
     PI_INFERENCE_PROVIDERS.map((provider) => [provider.id, {
       connected: agentAuthStatuses[provider.id]?.connected ?? false,
@@ -721,7 +734,7 @@ export async function buildNativeSettingsSnapshot(
     .filter((pane): pane is NativePaneDefinition => Boolean(pane))
     .map((pane) => ({
       id: pane.sectionId,
-      label: pane.toolbarLabel,
+      label: pane.sectionId === 'account' ? accountTitle : pane.toolbarLabel,
       paneId: pane.sectionId,
       icon: pane.toolbarIcon,
     }))
@@ -737,8 +750,8 @@ export async function buildNativeSettingsSnapshot(
           id: 'account',
           label,
           kind: 'account',
-          title: label,
-          toolbarLabel: pane.toolbarLabel,
+          title: accountTitle,
+          toolbarLabel: accountTitle,
           toolbarIcon: pane.toolbarIcon,
           fields: workOSAuthSession.authenticated && workOSAuthSession.user
             ? [
@@ -746,19 +759,12 @@ export async function buildNativeSettingsSnapshot(
                   id: 'name',
                   label: 'Name',
                   value: getWorkOSAuthUserDisplayName(workOSAuthSession.user),
-                  buttonLabel: 'Sign Out',
-                  actionPayload: { type: 'disconnect-workos-auth' },
+                  buttonLabel: '',
                 },
                 {
                   id: 'email',
                   label: 'Email',
                   value: workOSAuthSession.user.email,
-                  buttonLabel: '',
-                },
-                {
-                  id: 'user-id',
-                  label: 'User ID',
-                  value: workOSAuthSession.user.id,
                   buttonLabel: '',
                 },
               ]

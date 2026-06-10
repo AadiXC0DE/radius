@@ -90,6 +90,7 @@ import { registerJavaScriptDialogHandlers } from '@main/features/dialogs/javascr
 import { registerChatHistoryHandlers } from '@main/lib/chat/chat-history'
 import { registerChatTitleHandlers } from '@main/lib/chat/chat-title'
 import { registerProjectGitHandlers } from '@main/lib/project-git/project-git-ipc'
+import { closeAllProjectGitChangeWatches } from '@main/lib/project-git/project-git-change-service'
 import { registerTerminalHandlers } from '@main/lib/terminal/terminal-ipc'
 import { browserShellTerminalService } from '@main/lib/terminal/terminal-service'
 import { registerWorktreeHandlers } from '@main/features/worktrees/worktree-ipc'
@@ -236,7 +237,12 @@ import {
   setTrafficLightVisibility,
 } from '@main/windows/browser-window-options'
 import { buildBrowserUserAgent } from '@main/lib/browser-user-agent'
-import { configureProfileSettingsActions, openSettingsWindow, refreshSettingsWindow } from '@main/features/settings/settings-router'
+import {
+  configureProfileSettingsActions,
+  openSettingsWindow,
+  refreshSettingsWindow,
+  shutdownSettingsRouter,
+} from '@main/features/settings/settings-router'
 import {
   getNativeSettingsPreferences,
   type NativeSettingsPreferences,
@@ -336,6 +342,10 @@ const pwaWindowContexts = new Map<number, Extract<PwaWindowContext, { mode: 'pwa
 let refreshExtensionActionSessionListeners: RefreshExtensionActionSessionListeners = () => {}
 let refreshNewtabOverrideSessionListeners: () => void = () => {}
 let appQuitRequested = false
+let appQuitCleanupStarted = false
+let appQuitCleanupCompleted = false
+
+const APP_QUIT_CLEANUP_TIMEOUT_MS = 2_500
 
 initSentryMain()
 
@@ -1925,7 +1935,49 @@ app.on('window-all-closed', () => {
   app.quit()
 })
 
-app.on('before-quit', () => {
+async function runAppQuitCleanup(): Promise<void> {
+  const cleanup = Promise.allSettled([
+    shutdownSettingsRouter(),
+    closeAllProjectGitChangeWatches(),
+  ]).then((results) => {
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        console.warn('[browser-shell] quit cleanup failed', result.reason)
+      }
+    }
+  })
+
+  let timeout: ReturnType<typeof setTimeout> | null = null
+  try {
+    await Promise.race([
+      cleanup,
+      new Promise<never>((_resolve, reject) => {
+        timeout = setTimeout(() => {
+          reject(new Error(`Quit cleanup timed out after ${APP_QUIT_CLEANUP_TIMEOUT_MS}ms`))
+        }, APP_QUIT_CLEANUP_TIMEOUT_MS)
+      }),
+    ])
+  } finally {
+    if (timeout) clearTimeout(timeout)
+  }
+}
+
+app.on('before-quit', (event) => {
   appQuitRequested = true
   browserShellTerminalService.stopAll()
+
+  if (appQuitCleanupCompleted) return
+  event.preventDefault()
+  if (appQuitCleanupStarted) return
+  appQuitCleanupStarted = true
+
+  void runAppQuitCleanup()
+    .then(() => {
+      appQuitCleanupCompleted = true
+      app.quit()
+    })
+    .catch((error) => {
+      console.error('[browser-shell] quit cleanup timed out; forcing exit', error)
+      app.exit(0)
+    })
 })

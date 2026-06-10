@@ -1,0 +1,116 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+const appSource = readFileSync(join(process.cwd(), 'src/renderer/app/App.tsx'), 'utf8')
+const settingsSnapshotSource = readFileSync(
+  join(process.cwd(), 'src/main/features/settings/settings-snapshot-builder.ts'),
+  'utf8',
+)
+const authGateSource = readFileSync(join(process.cwd(), 'src/renderer/app/AuthGate.tsx'), 'utf8')
+const authGateBackgroundPath = join(
+  process.cwd(),
+  '../packages/brand/src/assets/imagery/wildflower_trail_cliffs.png',
+)
+const authGateOutlineLogoPath = join(
+  process.cwd(),
+  '../packages/brand/src/assets/logos/logo_outlines.svg',
+)
+const browserShellCssSource = readFileSync(
+  join(process.cwd(), 'src/renderer/shared/styles/browser-shell.css'),
+  'utf8',
+)
+
+test('WorkOS auth state gates the Sol renderer with a branded sign-in screen', () => {
+  assert.match(authGateSource, /import \{ GithubOriginalIcon, GoogleOriginalIcon \} from '@devicon\/react'/)
+  assert.match(authGateSource, /import \{ Eye, EyeOff \} from 'lucide-react'/)
+  assert.match(appSource, /import \{ AuthGate \} from '.\/AuthGate'/)
+  assert.match(appSource, /<AuthGate>\s*<AppShell \/>\s*<\/AuthGate>/)
+  assert.match(authGateSource, /window\.browserShell\.auth\.getSession\(\)/)
+  assert.match(authGateSource, /if \(session\.authenticated\) return <>\{children\}<\/>/)
+  assert.match(authGateSource, /React\.useState<AuthMode>\('signup'\)/)
+  assert.match(authGateSource, /data-auth-mode=\{mode\}/)
+  assert.match(authGateSource, /className="sol-auth-gate__credential-stack"/)
+  assert.ok(
+    authGateSource.indexOf('className="sol-auth-gate__credential-stack"') < authGateSource.indexOf('className="sol-auth-gate__title"')
+      && authGateSource.indexOf('className="sol-auth-gate__title"') < authGateSource.indexOf('<span>Email</span>'),
+    'title should live inside the credential stack so it moves with the first field',
+  )
+  assert.match(authGateSource, /className="sol-auth-gate__lower"/)
+  assert.doesNotMatch(authGateSource, /sol-logo-mask sol-auth-gate__logo/)
+  assert.match(authGateSource, /window\.browserShell\.auth\.passwordSignIn/)
+  assert.match(authGateSource, /window\.browserShell\.auth\.passwordSignUp/)
+  assert.match(authGateSource, /<span>Email<\/span>/)
+  assert.match(authGateSource, /<span>Password<\/span>/)
+  assert.match(authGateSource, /<span>Confirm Password<\/span>/)
+  assert.doesNotMatch(authGateSource, /<span>Name<\/span>/)
+  assert.doesNotMatch(authGateSource, /aria-label="Name"/)
+  assert.match(authGateSource, /aria-label="Confirm Password"/)
+  assert.match(authGateSource, /Passwords do not match/)
+  assert.match(authGateSource, /type=\{showPassword \? 'text' : 'password'\}/)
+  assert.match(authGateSource, /aria-label=\{showPassword \? 'Hide password' : 'Show password'\}/)
+  assert.match(authGateSource, /aria-pressed=\{showPassword\}/)
+  assert.match(authGateSource, /<Eye aria-hidden="true"/)
+  assert.match(authGateSource, /<EyeOff aria-hidden="true"/)
+  assert.ok(
+    (authGateSource.match(/className="sol-auth-gate__password-toggle"/g) ?? []).length >= 2,
+    'both password fields should have visibility toggles',
+  )
+  assert.match(authGateSource, /Create an account/)
+  assert.match(authGateSource, /Sign in/)
+  assert.doesNotMatch(authGateSource, /Continue with SSO/)
+  assert.match(authGateSource, /className="sol-auth-gate__social-row"/)
+  assert.match(authGateSource, /<GoogleOriginalIcon className="sol-auth-gate__provider-icon"/)
+  assert.match(authGateSource, /<GithubOriginalIcon className="sol-auth-gate__provider-icon"/)
+  assert.match(authGateSource, /Google/)
+  assert.match(authGateSource, /GitHub/)
+  assert.ok(
+    authGateSource.indexOf('className="sol-auth-gate__social-row"') < authGateSource.indexOf('className="sol-auth-gate__signup"'),
+    'account mode toggle should render below the social auth buttons',
+  )
+  assert.match(browserShellCssSource, /\.sol-auth-gate\s*\{/)
+  assert.match(browserShellCssSource, /font-family: var\(--sol-font-display\)/)
+  assert.match(browserShellCssSource, /text-transform: uppercase/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__title \{[\s\S]*min-height: 1\.9rem;/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__stack \{[\s\S]*gap: 0;/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__credential-stack \{[\s\S]*min-height: 300px;[\s\S]*align-content: end;/)
+  assert.doesNotMatch(browserShellCssSource, /\.sol-auth-gate__card\[data-auth-mode='signin'\] \.sol-auth-gate__credential-stack/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__lower \{[\s\S]*display: grid;[\s\S]*gap: 12px;/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__confirm-slot/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__confirm-slot \{[\s\S]*grid-template-rows: 0fr;[\s\S]*min-height: 0;[\s\S]*margin-top: -12px;/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__confirm-slot\[data-visible='true'\] \{[\s\S]*grid-template-rows: 1fr;[\s\S]*min-height: 56px;[\s\S]*margin-top: 0;/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__field input:focus \+ span/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__field input:not\(:placeholder-shown\) \+ span/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__field input:focus \{[\s\S]*border-color: rgb\(0 0 0 \/ 0\.38\);[\s\S]*box-shadow: 0 0 0 1px rgb\(0 0 0 \/ 0\.38\);/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__password-toggle/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__social-row/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__provider-icon/)
+  assert.match(browserShellCssSource, /height: 56px;/)
+  assert.match(browserShellCssSource, /border-radius: 8px;/)
+  assert.match(browserShellCssSource, /height: 40px;/)
+  assert.match(browserShellCssSource, /padding: 0 18px;/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__primary \{[\s\S]*width: 100%;[\s\S]*max-width: none;/)
+  assert.match(browserShellCssSource, /grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\)/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__signup \{[\s\S]*display: flex;[\s\S]*justify-content: center;[\s\S]*white-space: nowrap;/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__signup button \{[\s\S]*text-align: center;/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__error \{[\s\S]*border: 0;[\s\S]*background: transparent;[\s\S]*text-align: center;/)
+  assert.match(browserShellCssSource, /grid-template-columns: minmax\(480px, 1fr\) minmax\(420px, 1fr\)/)
+  assert.match(browserShellCssSource, /wildflower_trail_cliffs\.png/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__image-pane::after/)
+  assert.match(browserShellCssSource, /logo_outlines\.svg/)
+  assert.match(browserShellCssSource, /width: clamp\(640px, 74vw, 970px\);/)
+  assert.match(browserShellCssSource, /right: 0;/)
+  assert.match(browserShellCssSource, /transform: translate\(50%, -50%\);/)
+  assert.equal(existsSync(authGateBackgroundPath), true)
+  assert.equal(existsSync(authGateOutlineLogoPath), true)
+})
+
+test('WorkOS auth state remains reported by native settings', () => {
+  assert.match(settingsSnapshotSource, /getWorkOSAuthSession/)
+  assert.match(
+    settingsSnapshotSource,
+    /fields: workOSAuthSession\.authenticated && workOSAuthSession\.user/,
+  )
+  assert.match(settingsSnapshotSource, /actionPayload: \{ type: 'connect-workos-auth', screenHint: 'sign-in' \}/)
+})

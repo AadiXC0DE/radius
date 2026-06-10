@@ -7,10 +7,18 @@
   CGFloat cardX = floor((paneWidth - cardWidth) / 2.0);
   CGFloat cardY = 20.0;
   CGFloat rowHeight = 45.0;
-  CGFloat cardHeight = rowHeight * 3.0;
+  NSArray<NSString*>* fallbackLabels = @[ @"Name", @"Email", @"Password" ];
+  NSArray<NSString*>* fallbackValues = @[ @"", @"", @"••••••••••••" ];
+  NSArray<NSString*>* fallbackButtons = @[ @"", @"", @"Change..." ];
+  NSUInteger rowCount = fields.count > 0 ? fields.count : fallbackLabels.count;
+  CGFloat cardHeight = rowHeight * rowCount;
   CGFloat sidePadding = 12.0;
+  CGFloat footerPadding = 20.0;
   CGFloat buttonWidth = 84.0;
   CGFloat buttonHeight = 24.0;
+  CGFloat paneHeight = MAX(self.scrollView.contentSize.height, 330.0);
+  NSDictionary* signOutActionPayload = nil;
+  BOOL hasAuthenticatedAccount = NO;
 
   NSView* card = [[NSView alloc] initWithFrame:NSMakeRect(cardX, cardY, cardWidth, cardHeight)];
   card.wantsLayer = YES;
@@ -20,15 +28,22 @@
   card.layer.borderWidth = 1.0;
   [self.paneContainer addSubview:card];
 
-  NSArray<NSString*>* fallbackLabels = @[ @"Name", @"Email", @"Password" ];
-  NSArray<NSString*>* fallbackValues = @[ @"", @"", @"••••••••••••" ];
-  NSArray<NSString*>* fallbackButtons = @[ @"Edit", @"Edit", @"Change..." ];
-  for (NSUInteger index = 0; index < 3; index++) {
+  for (NSUInteger index = 0; index < rowCount; index++) {
     NSDictionary* field = index < fields.count ? fields[index] : @{};
-    NSString* label = NativeString(DictionaryValue(field, @"label"), fallbackLabels[index]);
-    NSString* value = NativeString(DictionaryValue(field, @"value"), fallbackValues[index]);
-    NSString* buttonLabel = NativeString(DictionaryValue(field, @"buttonLabel"), fallbackButtons[index]);
+    NSString* fallbackLabel = index < fallbackLabels.count ? fallbackLabels[index] : @"";
+    NSString* fallbackValue = index < fallbackValues.count ? fallbackValues[index] : @"";
+    NSString* fallbackButton = index < fallbackButtons.count ? fallbackButtons[index] : @"";
+    NSString* label = NativeString(DictionaryValue(field, @"label"), fallbackLabel);
+    NSString* value = NativeString(DictionaryValue(field, @"value"), fallbackValue);
+    NSString* buttonLabel = NativeString(DictionaryValue(field, @"buttonLabel"), fallbackButton);
     NSDictionary* actionPayload = ActionPayloadForRow(field);
+    if ([NativeString(DictionaryValue(field, @"id"), @"") isEqualToString:@"name"] && value.length > 0) {
+      hasAuthenticatedAccount = YES;
+    }
+    if (actionPayload && [NativeString(actionPayload[@"type"], @"") isEqualToString:@"disconnect-workos-auth"]) {
+      signOutActionPayload = actionPayload;
+      buttonLabel = @"";
+    }
     CGFloat rowY = cardHeight - ((index + 1) * rowHeight);
     CGFloat centerY = rowY + floor((rowHeight - 18.0) / 2.0);
 
@@ -64,5 +79,19 @@
     [card addSubview:valueField];
   }
 
-  [self.paneContainer setFrameSize:NSMakeSize(paneWidth, 330.0)];
+  if (hasAuthenticatedAccount) {
+    NSButton* signOutButton = [self makeButton:@"Sign Out" action:@selector(performNativeRowAction:)];
+    signOutButton.frame = NSMakeRect(
+      cardX + cardWidth - buttonWidth,
+      paneHeight - footerPadding - buttonHeight,
+      buttonWidth,
+      buttonHeight);
+    objc_setAssociatedObject(signOutButton, kActionPayloadKey, signOutActionPayload ?: @{
+      @"type" : @"disconnect-workos-auth",
+    },
+      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self.paneContainer addSubview:signOutButton];
+  }
+
+  [self.paneContainer setFrameSize:NSMakeSize(paneWidth, paneHeight)];
 }

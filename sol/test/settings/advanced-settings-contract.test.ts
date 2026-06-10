@@ -58,11 +58,23 @@ const NATIVE_CHAT_RENDER_SOURCE = readFileSync(
 test('native settings expose a WorkOS account pane first', () => {
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'account'[\s\S]*'tabs'[\s\S]*'privacy'[\s\S]*'profiles'[\s\S]*'shortcuts'[\s\S]*'advanced'/,
+    /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'account'[\s\S]*'tabs'[\s\S]*'privacy'[\s\S]*'profiles'[\s\S]*'chat'[\s\S]*'shortcuts'[\s\S]*'advanced'/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
     /case 'account':[\s\S]*kind: 'account'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /const accountTitle = workOSAuthSession\.authenticated && workOSAuthSession\.user[\s\S]*getWorkOSAuthUserFirstName\(workOSAuthSession\.user\)/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /title: accountTitle/,
+  )
+  assert.doesNotMatch(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /id: 'user-id'/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -78,7 +90,15 @@ test('native settings expose a WorkOS account pane first', () => {
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /actionPayload: \{ type: 'disconnect-workos-auth' \}/,
+    /id: 'name',\s+label: 'Name',\s+value: getWorkOSAuthUserDisplayName\(workOSAuthSession\.user\),\s+buttonLabel: '',/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /id: 'email',\s+label: 'Email',\s+value: workOSAuthSession\.user\.email,\s+buttonLabel: '',/,
+  )
+  assert.doesNotMatch(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /id: 'name',\s+label: 'Name',[\s\S]{0,240}disconnect-workos-auth/,
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,
@@ -95,6 +115,22 @@ test('native settings expose a WorkOS account pane first', () => {
   assert.match(
     NATIVE_SETTINGS_SOURCE,
     /\[self renderAccountPane:pane\]/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /NSUInteger rowCount = fields\.count > 0 \? fields\.count : fallbackLabels\.count;/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /NSArray<NSString\*>\* fallbackButtons = @\[ @"", @"", @"Change\.\.\." \];/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /NSButton\* signOutButton = \[self makeButton:@"Sign Out" action:@selector\(performNativeRowAction:\)\]/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /@"type" : @"disconnect-workos-auth"/,
   )
 })
 test('advanced settings omit removed rows', () => {
