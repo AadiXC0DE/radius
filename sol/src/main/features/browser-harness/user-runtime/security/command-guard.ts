@@ -31,7 +31,7 @@
  * keeps the chokepoint and classification in place without fabricating a
  * prompt surface that does not exist.
  */
-import { isBrowserHarnessDisallowedTargetUrl } from '../../targets/target-resolver.ts'
+import { isChatSurfaceUrl } from '../../session/chat-surface-url.ts'
 
 export type BrowserRunCommandKind = 'none' | 'targetUrl' | 'currentTab'
 
@@ -69,7 +69,7 @@ function urlScheme(raw: string): string | null {
  */
 export function classifyBrowserRunCommand(command: BrowserRunCommand): BrowserRunCommandDecision {
   if (command.kind === 'targetUrl') {
-    if (isBrowserHarnessDisallowedTargetUrl(command.url)) {
+    if (isChatSurfaceUrl(command.url)) {
       return deny(
         `${command.action} to the chat page is not allowed. Use browser_navigate or browser.tabs.open({ background: true }) to create an agent browser target first.`,
       )
@@ -80,7 +80,7 @@ export function classifyBrowserRunCommand(command: BrowserRunCommand): BrowserRu
     return ALLOW
   }
   if (command.kind === 'currentTab') {
-    if (isBrowserHarnessDisallowedTargetUrl(command.currentUrl)) {
+    if (isChatSurfaceUrl(command.currentUrl)) {
       return deny(
         `${command.action} cannot run against the chat page. Navigate the agent tab to a real page first.`,
       )
