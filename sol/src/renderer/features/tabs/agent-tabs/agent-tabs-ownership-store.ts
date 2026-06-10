@@ -27,4 +27,20 @@ export class AgentTabsOwnershipStore {
   ownership(tabId: number): AgentTabOwnership | null {
     return this.records.get(tabId)?.ownership ?? null
   }
+
+  /** Tab ids of agent-OWNED tabs — excluded from session persistence. */
+  ownedTabIds(): Set<number> {
+    const owned = new Set<number>()
+    for (const [tabId, record] of this.records) {
+      if (record.ownership === 'owned') owned.add(tabId)
+    }
+    return owned
+  }
 }
+
+/**
+ * One store per renderer window. A singleton (rather than per-hook instance)
+ * so session persistence can consult agent ownership without inverting the
+ * runtime → agent-tabs dependency.
+ */
+export const agentTabsOwnershipStore = new AgentTabsOwnershipStore()

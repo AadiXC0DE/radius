@@ -125,7 +125,7 @@ test('renderer agent tabs service resolves before committing borrowed tabs', asy
   const groups = await source('sol/src/renderer/features/tabs/groups/tab-groups.ts')
 
   assert.match(bridge, /AgentTabsRendererService/)
-  assert.match(bridge, /AgentTabsOwnershipStore/)
+  assert.match(bridge, /agentTabsOwnershipStore/)
   assert.match(bridge, /const subscribePopupOpened = runtime\.subscribePopupOpened/)
   assert.match(bridge, /\}, \[subscribePopupOpened\]\)/)
   assert.doesNotMatch(bridge, /\}, \[runtime\]\)/)

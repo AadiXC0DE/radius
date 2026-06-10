@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { unstable_batchedUpdates } from 'react-dom'
+import { agentTabsOwnershipStore } from '@renderer/features/tabs/agent-tabs/agent-tabs-ownership-store'
 import {
   closeDevToolsForWebContents,
   openDevToolsForPreference,
@@ -2672,6 +2673,9 @@ export function useContentViewRuntime(options: {
       })),
       tabGroups,
       activeTabId,
+      // Agent-owned pages belong to their conversation, not the window:
+      // they never enter the restored session.
+      { excludeTabIds: agentTabsOwnershipStore.ownedTabIds() },
     ))
   }, [activeTabId, browser.ready, browser.tabs, getTabChatRestoreMetadata, offTheRecord, tabGroups])
 

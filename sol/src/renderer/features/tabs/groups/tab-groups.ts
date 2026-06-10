@@ -875,13 +875,28 @@ export function serializeTabGroupsSnapshot(
   }[],
   groups: readonly TabGroup[],
   activeTabId: number | null,
+  options: {
+    /**
+     * Tabs that must not enter the persisted session at all — agent-OWNED
+     * pages, whose lifetime belongs to their conversation, not the window.
+     * Borrowed (claimed user) tabs are NOT excluded: they persist as normal
+     * tabs, just never under the transient agent group.
+     */
+    excludeTabIds?: ReadonlySet<number>
+  } = {},
 ): PersistedTabGroupsSnapshot {
-  const tabIndexById = new Map(tabs.map((tab, index) => [tab.tabId, index]))
-  const pinnedTabIds = new Set(tabs.filter((tab) => tab.pinned).map((tab) => tab.tabId))
+  const excludeTabIds = options.excludeTabIds ?? new Set<number>()
+  // The managed 'agent' group is conversation-scoped working UI: neither the
+  // group nor membership in it survives a restart.
+  const agentGroupIds = new Set(groups.filter((group) => group.kind === 'agent').map((group) => group.id))
+  const persistedTabs = tabs.filter((tab) => !excludeTabIds.has(tab.tabId))
+  const tabIndexById = new Map(persistedTabs.map((tab, index) => [tab.tabId, index]))
+  const pinnedTabIds = new Set(persistedTabs.filter((tab) => tab.pinned).map((tab) => tab.tabId))
   return {
     version: 1,
-    tabs: tabs.map((tab, index) => {
-      const groupId = tab.pinned ? null : groupIdForTab(groups, tab.tabId)
+    tabs: persistedTabs.map((tab, index) => {
+      const rawGroupId = tab.pinned ? null : groupIdForTab(groups, tab.tabId)
+      const groupId = rawGroupId && agentGroupIds.has(rawGroupId) ? null : rawGroupId
       const openerTabIndex =
         typeof tab.openerTabId === 'number' ? tabIndexById.get(tab.openerTabId) : undefined
       const chat = normalizePersistedTabChatRestoreMetadata(tab.chat)
@@ -902,6 +917,7 @@ export function serializeTabGroupsSnapshot(
       }
     }),
     groups: groups
+      .filter((group) => !agentGroupIds.has(group.id))
       .map((group) => ({
         id: group.id,
         ...(typeof group.nativeGroupId === 'number' ? { nativeGroupId: group.nativeGroupId } : {}),

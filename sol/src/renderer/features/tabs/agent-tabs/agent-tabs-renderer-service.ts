@@ -174,7 +174,9 @@ export class AgentTabsRendererService {
       name: AGENT_TABS_GROUP_NAME,
       kind: 'agent',
       managed: true,
-      collapsed: false,
+      // Collapsed while the agent works — the user can expand to watch live
+      // or audit afterwards without the strip filling with agent activity.
+      collapsed: true,
       pinned: true,
     })
   }
