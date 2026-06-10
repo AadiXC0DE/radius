@@ -2682,15 +2682,15 @@ html, body, #app {
     inset 0 -1px 0 rgba(255, 255, 255, 0.03);
 }
 
-.tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__pinned-tab:hover,
-.tabs-sidebar__pinned-tab[data-hovered='true'] {
+.tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__pinned-tab:not([data-active='true']):hover,
+.tabs-sidebar__pinned-tab:not([data-active='true'])[data-hovered='true'] {
   background:
     color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 6%, rgba(255, 255, 255, 0.88));
   border-color: color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 24%, rgba(15, 23, 42, 0.16));
 }
 
-:root.dark .tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__pinned-tab:hover,
-:root.dark .tabs-sidebar__pinned-tab[data-hovered='true'] {
+:root.dark .tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__pinned-tab:not([data-active='true']):hover,
+:root.dark .tabs-sidebar__pinned-tab:not([data-active='true'])[data-hovered='true'] {
   background:
     color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 10%, rgba(255, 255, 255, 0.18));
   border-color: color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 20%, rgba(255, 255, 255, 0.16));
@@ -4012,8 +4012,8 @@ html, body, #app {
     transform 120ms ease;
 }
 
-.profile-switcher-pill:not([data-tab-dragging='true']) .horizontal-pinned-tab:hover,
-.horizontal-pinned-tab[data-hovered='true'] {
+.profile-switcher-pill:not([data-tab-dragging='true']) .horizontal-pinned-tab:not([data-active='true']):hover,
+.horizontal-pinned-tab:not([data-active='true'])[data-hovered='true'] {
   background:
     color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 6%, rgba(255, 255, 255, 0.78));
   border-color: color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 20%, rgba(15, 23, 42, 0.12));
@@ -4060,8 +4060,8 @@ html, body, #app {
   z-index: 0;
 }
 
-:root.dark .profile-switcher-pill:not([data-tab-dragging='true']) .horizontal-pinned-tab:hover,
-:root.dark .horizontal-pinned-tab[data-hovered='true'] {
+:root.dark .profile-switcher-pill:not([data-tab-dragging='true']) .horizontal-pinned-tab:not([data-active='true']):hover,
+:root.dark .horizontal-pinned-tab:not([data-active='true'])[data-hovered='true'] {
   background:
     color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 10%, rgba(255, 255, 255, 0.18));
   border-color: color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 20%, rgba(255, 255, 255, 0.16));
