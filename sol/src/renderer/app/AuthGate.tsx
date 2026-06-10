@@ -2,7 +2,10 @@ import * as React from 'react'
 import { GithubOriginalIcon, GoogleOriginalIcon } from '@devicon/react'
 import { Eye, EyeOff } from 'lucide-react'
 
-import type { BrowserShellWorkOSAuthSession } from '@shared/workos-auth/contracts'
+import type {
+  BrowserShellWorkOSAuthPasswordResult,
+  BrowserShellWorkOSAuthSession,
+} from '@shared/workos-auth/contracts'
 
 const EMPTY_SESSION: BrowserShellWorkOSAuthSession = {
   authenticated: false,
@@ -13,6 +16,39 @@ const EMPTY_SESSION: BrowserShellWorkOSAuthSession = {
 
 type PendingAction = 'password' | 'google' | 'github' | 'signup' | null
 type AuthMode = 'signin' | 'signup'
+
+function getPasswordAuthErrorMessage(
+  result: BrowserShellWorkOSAuthPasswordResult,
+  mode: AuthMode,
+  email: string,
+): string {
+  if (result.success) return ''
+  if (result.reason === 'email-verification-required') {
+    return result.error || 'Check your email for the verification code to finish creating your account.'
+  }
+
+  const rawError = result.error.trim()
+  const lower = rawError.toLowerCase()
+  if (mode === 'signup') {
+    if (lower.includes('account already exists')) return rawError
+    if (lower.includes('invalid credentials')) {
+      return `An account already exists for ${email}. Sign in instead, or use the Google or GitHub button if that is how you created the account.`
+    }
+    if (lower.includes('stronger password') || lower.includes('password')) {
+      return rawError || 'Use a stronger password and try again.'
+    }
+    return rawError || 'Sol could not create that account. Check your details and try again.'
+  }
+
+  if (
+    lower.includes('invalid credentials') ||
+    lower.includes('invalid email or password')
+  ) {
+    return 'That email and password do not match. Check your password, or use the provider you used to create the account.'
+  }
+
+  return rawError || 'Sol could not sign in with those credentials.'
+}
 
 export function AuthGate({ children }: { children: React.ReactNode }) {
   const [session, setSession] = React.useState<BrowserShellWorkOSAuthSession>(EMPTY_SESSION)
@@ -76,7 +112,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         return
       }
 
-      setError(result.error || `Sol could not ${mode === 'signup' ? 'create that account' : 'sign in with those credentials'}.`)
+      setError(getPasswordAuthErrorMessage(result, mode, trimmedEmail))
     } catch (caught) {
       setError(caught instanceof Error
         ? caught.message

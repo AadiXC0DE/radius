@@ -8,6 +8,14 @@ const settingsSnapshotSource = readFileSync(
   join(process.cwd(), 'src/main/features/settings/settings-snapshot-builder.ts'),
   'utf8',
 )
+const workOSSignupRouteSource = readFileSync(
+  join(process.cwd(), '../website/src/app/api/auth/workos/signup/route.ts'),
+  'utf8',
+)
+const workOSVerifySource = readFileSync(
+  join(process.cwd(), '../website/src/lib/workos-verify.ts'),
+  'utf8',
+)
 const authGateSource = readFileSync(join(process.cwd(), 'src/renderer/app/AuthGate.tsx'), 'utf8')
 const authGateBackgroundPath = join(
   process.cwd(),
@@ -45,6 +53,10 @@ test('WorkOS auth state gates the Sol renderer with a branded sign-in screen', (
   assert.doesNotMatch(authGateSource, /sol-logo-mask sol-auth-gate__logo/)
   assert.match(authGateSource, /window\.browserShell\.auth\.passwordSignIn/)
   assert.match(authGateSource, /window\.browserShell\.auth\.passwordSignUp/)
+  assert.match(authGateSource, /function getPasswordAuthErrorMessage/)
+  assert.match(authGateSource, /An account already exists for \$\{email\}/)
+  assert.match(authGateSource, /use the Google or GitHub button/)
+  assert.match(authGateSource, /That email and password do not match/)
   assert.match(authGateSource, /<span>Email<\/span>/)
   assert.match(authGateSource, /<span>Password<\/span>/)
   assert.match(authGateSource, /<span>Confirm Password<\/span>/)
@@ -122,4 +134,14 @@ test('WorkOS auth state remains reported by native settings', () => {
     /fields: workOSAuthSession\.authenticated && workOSAuthSession\.user/,
   )
   assert.match(settingsSnapshotSource, /actionPayload: \{ type: 'connect-workos-auth', screenHint: 'sign-in' \}/)
+})
+
+test('WorkOS signup errors identify the existing auth provider when possible', () => {
+  assert.match(workOSVerifySource, /export async function getWorkOSUserIdentities/)
+  assert.match(workOSVerifySource, /workos\.userManagement\.getUserIdentities\(userId\)/)
+  assert.match(workOSSignupRouteSource, /getWorkOSUserIdentities/)
+  assert.match(workOSSignupRouteSource, /case 'GoogleOAuth':\s+return 'Google'/)
+  assert.match(workOSSignupRouteSource, /case 'GitHubOAuth':\s+return 'GitHub'/)
+  assert.match(workOSSignupRouteSource, /An account already exists for \$\{email\} using \$\{providerList\}/)
+  assert.match(workOSSignupRouteSource, /Continue with \$\{providerList\} instead/)
 })
