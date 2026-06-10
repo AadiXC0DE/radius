@@ -6,17 +6,18 @@ import {
   DEFAULT_CHAT_CHROME_TITLE,
   normalizeChatChromeTitle,
 } from './browser-tab-title.ts'
+import {
+  findChatTabConversationMatch,
+  type ChatTabConversation,
+  type ChatTabConversationLookupState,
+  type ChatTabConversationMatch,
+} from './chat-tab-conversation-match'
 import type {
   BrowserTabDisplayMetadata,
   BrowserTabFaviconStatus,
 } from './browser-tab-display-metadata'
 
-export type ChatTabDisplayConversation = {
-  id: string
-  label: string
-  projectId?: string
-  workspace?: { kind: 'project'; cwdPath: string; projectId: string } | { kind: 'scratch'; scratchId: string; cwdPath?: string }
-}
+export type ChatTabDisplayConversation = ChatTabConversation
 
 export type ChatTabDisplayExtras = {
   activeConversationId?: string | null
@@ -24,9 +25,7 @@ export type ChatTabDisplayExtras = {
   projectPath?: string | null
 }
 
-export type ChatTabDisplayState = {
-  conversationsByScopeId: Record<string, readonly ChatTabDisplayConversation[]>
-  conversationHistoryByScopeId: Record<string, readonly ChatTabDisplayConversation[]>
+export type ChatTabDisplayState = ChatTabConversationLookupState & {
   conversationFaviconStatusById?: Record<string, BrowserTabFaviconStatus | null | undefined>
   faviconBadgeColor?: string | null
   projectsById?: Record<string, { id: string; label: string; rootPath: string }>
@@ -39,26 +38,7 @@ export type ChatAddressBarDisplayMetadata = {
   projectPath: string | null
 }
 
-export type ChatTabConversationMatch = {
-  scopeId: string
-  conversation: ChatTabDisplayConversation
-}
-
-export function findChatTabConversationMatch(
-  chatId: string | null | undefined,
-  state: ChatTabDisplayState,
-): ChatTabConversationMatch | null {
-  if (!chatId) return null
-  for (const [scopeId, conversations] of Object.entries(state.conversationsByScopeId)) {
-    const match = conversations.find((conversation) => conversation.id === chatId)
-    if (match) return { scopeId, conversation: match }
-  }
-  for (const [scopeId, conversations] of Object.entries(state.conversationHistoryByScopeId)) {
-    const match = conversations.find((conversation) => conversation.id === chatId)
-    if (match) return { scopeId, conversation: match }
-  }
-  return null
-}
+export type { ChatTabConversationMatch }
 
 function getFolderName(path: string | null | undefined): string | null {
   const normalized = path?.trim().replace(/[\\/]+$/, '')

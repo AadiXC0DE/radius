@@ -14,6 +14,20 @@ const emptyFinderTargetState: TabFinderTargetState = {
   tabExtrasById: {},
 }
 
+const finderTargetStateWithConversation: TabFinderTargetState = {
+  ...emptyFinderTargetState,
+  conversationsByScopeId: {
+    'scope:default': [
+      {
+        id: 'chat-1',
+        label: 'Existing chat',
+        createdAt: 0,
+        lastUsedAt: 0,
+      },
+    ],
+  },
+}
+
 function group(options: Partial<TabGroup> & { id: string; tabIds: number[] }): TabGroup {
   return {
     collapsed: false,
@@ -37,7 +51,20 @@ test('tab context menu treats editable pinned-group tabs as effectively pinned',
   assert.equal(request.canPinTab, true)
 })
 
-test('tab context menu offers rename for chat tabs backed by a conversation id', () => {
+test('tab context menu offers rename for chat tabs backed by a known conversation', () => {
+  const request = buildTabContextMenuShowRequest({
+    finderTargetState: finderTargetStateWithConversation,
+    group: null,
+    screenX: 10,
+    screenY: 20,
+    tab: { tabId: 1, url: 'browser-shell://chat/?id=chat-1' },
+    tabId: 1,
+  })
+
+  assert.equal(request.canRenameTab, true)
+})
+
+test('tab context menu hides rename until the chat conversation is hydrated', () => {
   const request = buildTabContextMenuShowRequest({
     finderTargetState: emptyFinderTargetState,
     group: null,
@@ -47,7 +74,7 @@ test('tab context menu offers rename for chat tabs backed by a conversation id',
     tabId: 1,
   })
 
-  assert.equal(request.canRenameTab, true)
+  assert.equal(request.canRenameTab, false)
 })
 
 test('tab context menu hides rename for non-chat and id-less chat tabs', () => {

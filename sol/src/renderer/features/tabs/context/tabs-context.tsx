@@ -39,7 +39,7 @@ import { useProfileColorBridge } from '@renderer/features/tabs/hooks/use-profile
 import { useAgentTabsBridge } from '@renderer/features/tabs/agent-tabs/use-agent-tabs-bridge'
 import { useWorktreeDialogs } from '@renderer/features/tabs/hooks/use-worktree-dialogs'
 import { useRenameChatDialog } from '@renderer/features/tabs/hooks/use-rename-chat-dialog'
-import { findChatTabConversationMatch } from '@renderer/features/tabs/lib/chat-tab-display-title'
+import { findChatTabConversationMatch } from '@renderer/features/tabs/lib/chat-tab-conversation-match'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
 import { consumePendingImportedTabs } from '@renderer/features/profiles/lib/profile-window-actions'
 import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projects-store'
@@ -793,7 +793,8 @@ export function TabsContextProvider({
   // The tab's title is derived from `conversation.label`, so we locate the
   // conversation (open or history) by the id encoded in the tab URL and let the
   // dialog commit through `updateConversationLabel`. Non-chat tabs and fresh
-  // "New Chat" tabs (no id, or no conversation row yet) are silently ignored.
+  // "New Chat" tabs (no id) are ignored. A missing conversation row means the
+  // menu request and renderer state diverged, so keep that edge observable.
   const renameChatTab = React.useCallback((tabId: number) => {
     const tab = runtime.browser.tabs.find((candidate) => candidate.tabId === tabId)
     const chatId = parseChatPageUrl(tab?.url)
@@ -802,7 +803,13 @@ export function TabsContextProvider({
       conversationsByScopeId,
       conversationHistoryByScopeId,
     })
-    if (!match) return
+    if (!match) {
+      console.warn(
+        '[tabs] cannot rename chat tab; conversation not found in renderer state',
+        { tabId, chatId },
+      )
+      return
+    }
     openRenameChatDialog({
       scopeId: match.scopeId,
       conversationId: chatId,
