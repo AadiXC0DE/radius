@@ -1,6 +1,7 @@
 import { BrowserWindow, type WebContents } from 'electron'
 
 import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
+import type { AgentTabSnapshot } from '@shared/tabs/agent-tabs'
 
 import { agentTabsController } from '../agent-tabs/agent-tabs-controller.ts'
 import { getBrowserPageSession } from '../page-session/browser-page-session.ts'
@@ -19,7 +20,19 @@ import { findLiveWebContentsById, getAllTrackedWebContents } from './web-content
 export { AgentPage } from './agent-page.ts'
 export type { AgentBrowserSession } from './agent-browser-session.ts'
 export { isChatSurfaceUrl, CHAT_SURFACE_TARGET_ERROR } from './chat-surface-url.ts'
+export { rendererTabIdentity } from './page-factory.ts'
 export { findLiveWebContentsById, getAllTrackedWebContents } from './web-contents-tracker.ts'
+
+/**
+ * Resolve a renderer Agent Tab snapshot to its live main-process WebContents
+ * using the same authoritative keys as owned-page creation.
+ */
+export function resolveSnapshotWebContents(
+  snapshot: AgentTabSnapshot,
+  options: { attempts?: number; delayMs?: number } = {},
+): Promise<WebContents> {
+  return resolveOwnedPageWebContents(snapshot, resolveProviders, options)
+}
 
 type BrowserWindowWithBrowserTabs = BrowserWindow & {
   getBrowserTab?: (tabId: number) => { webContents?: WebContents | null } | null

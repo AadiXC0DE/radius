@@ -107,7 +107,7 @@ test('browser harness target caches are pruned when a turn ends', async () => {
 
 test('agent tabs controller routes through the browser harness turn registry', async () => {
   const controller = await source('sol/src/main/features/browser-harness/agent-tabs/agent-tabs-controller.ts')
-  const targets = await source('sol/src/main/features/browser-harness/agent-tabs/browser-tab-registry.ts')
+  const factory = await source('sol/src/main/features/browser-harness/session/index.ts')
   const registry = await source('sol/src/main/features/browser-harness/rpc/browser-harness-turn-registry.ts')
   const operations = await sourceOperationsAggregate()
   const runtime = await source('sol/src/main/features/browser-harness/user-runtime/facades/browser.ts')
@@ -115,25 +115,17 @@ test('agent tabs controller routes through the browser harness turn registry', a
   assert.match(controller, /getBrowserHarnessTurn\(lease\)/)
   assert.match(controller, /AGENT_TABS_COMMAND_CHANNEL/)
   assert.match(controller, /agentTabsReplyChannel\(requestId\)/)
-  assert.match(controller, /browserTabRegistry\.snapshot\(getAllTrackedWebContents\(\)\)/)
   assert.match(controller, /kind: 'resolve'/)
   assert.match(controller, /kind: 'commitClaim'/)
-  assert.match(controller, /rollbackOwnedTab/)
-  assert.match(controller, /const rollbackResponse = await this\.rollbackOwnedTab/)
-  assert.match(controller, /Rollback failed:/)
-  assert.match(controller, /browserTabId: tab\.identity\?\.browserTabId \?\? tab\.browserTabId/)
-  assert.match(controller, /browserTabRegistry\.annotateList/)
-  assert.match(controller, /getAgentSelectedTargetWebContentsId\(context\)/)
-  assert.match(controller, /rememberAgentSelectedTargetWebContents\(context, id\)/)
-  assert.match(targets, /payload\?\.kind === 'open'/)
-  assert.match(targets, /opened\.length === 1/)
-  assert.match(targets, /findByBrowserTabId/)
-  assert.match(targets, /findByVerifiedRendererId/)
-  assert.match(targets, /createRequire\(import\.meta\.url\)/)
-  assert.match(targets, /require\('electron'\)/)
-  assert.match(targets, /ElectronBrowserWindow\.getAllWindows\(\)/)
-  assert.match(targets, /\.getBrowserTab\?\.\(browserTabId\)/)
-  assert.match(targets, /URL fallback matched/)
+  // The controller is a UI transport only — target identity lives on the
+  // session, and the WebContents is resolved from authoritative fork identity
+  // in the session page factory, never inferred via registry diffing.
+  assert.doesNotMatch(controller, /browserTabRegistry/)
+  assert.doesNotMatch(controller, /rememberAgentSelectedTargetWebContents/)
+  assert.match(controller, /sendTo\(webContents: WebContents/)
+  assert.match(controller, /openOwnedTab/)
+  assert.match(factory, /\.getBrowserTab\?\.\(browserTabId\)/)
+  assert.match(factory, /resolveOwnedPageWebContents/)
   assert.match(registry, /registerBrowserHarnessTurn/)
   assert.match(registry, /getBrowserHarnessTurn/)
   assert.match(operations, /agentTabsController\.claim/)
@@ -145,14 +137,21 @@ test('agent tabs controller routes through the browser harness turn registry', a
 
 test('browser_claim_tab may start from a chat context while claiming a browser tab', async () => {
   const claimTab = await source('sol/src/main/features/browser-harness/operations/claim-tab.ts')
+  const sessionTabs = await source('sol/src/main/features/browser-harness/operations/session-tabs.ts')
+  const controller = await source('sol/src/main/features/browser-harness/agent-tabs/agent-tabs-controller.ts')
 
   assert.match(claimTab, /agentTabsController\.claim\(context, \{ tabId, browserTabId, targetId, url \}\)/)
-  assert.match(claimTab, /agentTabTargetWebContentsId\(live\.tab\)/)
+  assert.match(claimTab, /bindSnapshotToSession\(context, live\.tab\)/)
   assert.match(claimTab, /normalizeAgentTabSnapshot\(live\.tab\)/)
+  // Claiming never asserts on the STARTING context (the chat page is a legal
+  // starting point); the chat-surface guard applies to the claim TARGET, both
+  // before the renderer group move and after WebContents resolution.
   assert.doesNotMatch(claimTab, /assertBrowserHarnessTargetAllowed\(context\)/)
   assert.doesNotMatch(claimTab, /grouped the tab/)
-  assert.match(claimTab, /isBrowserHarnessDisallowedTargetUrl\(requested\.url\)/)
-  assert.match(claimTab, /isBrowserHarnessDisallowedTargetUrl\(resolved\.getURL\(\)\)/)
+  assert.match(controller, /isChatSurfaceUrl\(resolveResponse\.tab\.url\)/)
+  assert.match(sessionTabs, /isChatSurfaceUrl\(wc\.getURL\(\)\)/)
+  assert.match(claimTab, /isChatSurfaceUrl\(requested\.url\)/)
+  assert.match(claimTab, /isChatSurfaceUrl\(resolved\.getURL\(\)\)/)
 })
 
 test('renderer agent tabs service resolves before committing borrowed tabs', async () => {
@@ -405,11 +404,14 @@ test('browser_claim_tab cannot report a grouped-tab target failure after mutatin
   const controller = await source('sol/src/main/features/browser-harness/agent-tabs/agent-tabs-controller.ts')
   const claimTab = await source('sol/src/main/features/browser-harness/operations/claim-tab.ts')
   const resolveIndex = controller.indexOf("kind: 'resolve'")
+  const guardIndex = controller.indexOf('isChatSurfaceUrl(resolveResponse.tab.url)')
   const commitIndex = controller.indexOf("kind: 'commitClaim'")
 
+  // resolve → chat-surface guard → commitClaim: the renderer's ownership and
+  // group state are only mutated after the target is known to be claimable.
   assert.ok(resolveIndex >= 0)
-  assert.ok(commitIndex > resolveIndex)
-  assert.match(controller, /before claiming the tab/)
+  assert.ok(guardIndex > resolveIndex)
+  assert.ok(commitIndex > guardIndex)
   assert.doesNotMatch(claimTab, /grouped the tab but could not resolve/)
 })
 

@@ -11,6 +11,7 @@ import type { BrowserPopupOpenEvent } from '@renderer/features/tabs/popups/popup
 import type { AgentTabsOwnershipStore } from './agent-tabs-ownership-store.ts'
 import {
   AGENT_TABS_GROUP_NAME,
+  claimableTabSnapshots,
   currentMembership,
   findAgentGroup,
   parseTabId,
@@ -195,17 +196,12 @@ export class AgentTabsRendererService {
     return {
       ok: true,
       requestId,
-      // Conversation surfaces (browser-shell://chat?id=...) are the agent's own
-      // chat UI, never a controllable browser target. Listing them only pollutes
-      // browser_tabs with uncontrollable "New Chat" rows the agent must
-      // disambiguate from real web tabs. The bare newtab (no ?id=) stays — it is
-      // a real, navigable browser tab. See isBrowserHarnessDisallowedTargetUrl.
-      tabs: current.browser.tabs
-        .filter((tab) => parseChatPageUrl(tab.url) === null)
-        .map((tab) => {
-          const groupId = currentMembership(current.tabGroups, tab.tabId)?.groupId ?? null
-          return snapshotTab(tab, groupId, this.ownership.ownership(tab.tabId))
-        }),
+      tabs: claimableTabSnapshots(
+        current.browser.tabs,
+        current.tabGroups,
+        (tabId) => this.ownership.ownership(tabId),
+        (url) => parseChatPageUrl(url) !== null,
+      ),
     }
   }
 

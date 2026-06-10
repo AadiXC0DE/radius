@@ -78,8 +78,6 @@ export type AgentTabsCommitClaimCommand = {
   browserTabId?: string
   targetId?: string
   url?: string
-  resolvedTargetId: string
-  resolvedTargetWebContentsId: number
 }
 
 export type AgentTabsReleaseCommand = {
