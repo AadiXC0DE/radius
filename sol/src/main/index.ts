@@ -124,6 +124,7 @@ import {
   isWorkOSAuthCallbackUrl,
   registerWorkOSAuthIpcHandlers,
   registerWorkOSAuthProtocol,
+  shouldHandleWorkOSAuthOpenUrlCallback,
 } from '@main/lib/workos-auth'
 import {
   BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL,
@@ -1400,6 +1401,7 @@ app.on('open-url', (event, url) => {
 
 function openWorkOSAuthCallbackUrl(url: string): void {
   if (!isWorkOSAuthCallbackUrl(url)) return
+  if (!shouldHandleWorkOSAuthOpenUrlCallback(url)) return
   if (!app.isReady() || !workOSAuthRoutingReady) {
     if (!pendingWorkOSAuthCallbackUrls.includes(url)) {
       pendingWorkOSAuthCallbackUrls.push(url)
