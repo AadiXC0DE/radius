@@ -31,6 +31,7 @@ import {
 import {
   ensureTabPreviewSource,
   getCachedTabPreviewSource,
+  hasRealTabPreviewSource,
   pruneTabPreviewSources,
 } from '@renderer/features/tabs/lib/web-contents-preview'
 import { useTabManagerSnapshot } from './use-tab-manager-snapshot'
@@ -1770,8 +1771,8 @@ export function useContentViewRuntime(options: {
         for (const tab of browser.tabs) {
           if (cancelled || warmed >= TAB_PREVIEW_WARM_MAX_TABS) break
           if (tab.tabId === activeTabId) continue
-          const cachedPreview = getCachedTabPreviewSource(tab.tabId)
-          if (cachedPreview?.previewDataUri || cachedPreview?.thumbnailDataUri) continue
+          const cachedPreview = getCachedTabPreviewSource(tab)
+          if (hasRealTabPreviewSource(cachedPreview)) continue
           const wc = getWebContentsById(tab.tabId)
           if (!wc || wc.isDestroyed) continue
           warmed += 1
