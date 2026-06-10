@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  buildPiTccTelemetryFingerprint,
   buildPiTccTelemetryMetadata,
   createPiTccTelemetrySession,
   shouldEnablePiTccTelemetry,
@@ -42,13 +43,31 @@ test('Pi TCC telemetry metadata identifies live agent harness dev runs', () => {
     TCC_API_KEY: 'dev_test-key',
     INSPECTOR_AGENT_HARNESS: '1',
     INSPECTOR_AGENT_HARNESS_WORKER: '2',
+  }, {
+    selectedModel: {
+      provider: 'azure-openai-responses',
+      modelId: 'gpt-5.5',
+      runtimeModelId: 'azure-openai-responses/gpt-5.5',
+    },
+    runtimeSettings: {
+      intelligenceLevel: 'high',
+      speed: 'fast',
+      chatMode: 'agent',
+    },
   }), {
-    'tcc.agent': 'sol-browser-agent-harness',
+    'tcc.agent': 'sol-browser-agent-harness-azure-openai-responses',
     product: 'sol',
     agent: 'pi',
     feature: 'browser-harness',
     environment: 'development',
     worker: '2',
+    provider: 'azure-openai-responses',
+    model: 'gpt-5.5',
+    runtimeModel: 'azure-openai-responses/gpt-5.5',
+    reasoningEffort: 'high',
+    intelligenceLevel: 'high',
+    speed: 'fast',
+    chatMode: 'agent',
   })
 })
 
@@ -60,6 +79,69 @@ test('Pi TCC telemetry metadata identifies ordinary Sol Pi chat runs', () => {
     feature: 'chat',
     environment: 'production',
   })
+})
+
+test('Pi TCC telemetry metadata promotes user and organization identity', () => {
+  assert.deepEqual(buildPiTccTelemetryMetadata({ TCC_API_KEY: 'tcc_prod_test-key' }, {
+    selectedModel: {
+      provider: 'openai-codex',
+      modelId: 'gpt-5.5',
+      runtimeModelId: 'openai-codex/gpt-5.5',
+    },
+    runtimeSettings: {
+      intelligenceLevel: 'xhigh',
+      speed: 'priority',
+      chatMode: 'agent',
+    },
+    user: {
+      userId: 'user_123',
+      userName: 'Ada Lovelace',
+      userEmail: 'ada@tryinspector.com',
+    },
+  }), {
+    'tcc.agent': 'sol-browser-pi-openai-codex',
+    product: 'sol',
+    agent: 'pi',
+    feature: 'chat',
+    environment: 'production',
+    provider: 'openai-codex',
+    model: 'gpt-5.5',
+    runtimeModel: 'openai-codex/gpt-5.5',
+    reasoningEffort: 'xhigh',
+    intelligenceLevel: 'xhigh',
+    speed: 'priority',
+    chatMode: 'agent',
+    'tcc.userId': 'user_123',
+    userId: 'user_123',
+    'tcc.userName': 'Ada Lovelace',
+    userEmail: 'ada@tryinspector.com',
+    'tcc.orgId': 'domain:tryinspector.com',
+    orgId: 'domain:tryinspector.com',
+    'tcc.orgName': 'tryinspector.com',
+    orgName: 'tryinspector.com',
+  })
+})
+
+test('Pi TCC telemetry fingerprint changes when provider metadata changes', () => {
+  const baseContext = {
+    selectedModel: {
+      provider: 'openai-codex',
+      modelId: 'gpt-5.5',
+      runtimeModelId: 'openai-codex/gpt-5.5',
+    },
+  }
+  const nextContext = {
+    selectedModel: {
+      provider: 'anthropic',
+      modelId: 'claude-opus-4-8',
+      runtimeModelId: 'anthropic/claude-opus-4-8',
+    },
+  }
+  const env = { TCC_API_KEY: 'dev_test-key' }
+  assert.notEqual(
+    buildPiTccTelemetryFingerprint(env, baseContext),
+    buildPiTccTelemetryFingerprint(env, nextContext),
+  )
 })
 
 test('Pi TCC telemetry dispose is idempotent', () => {

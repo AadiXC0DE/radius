@@ -377,6 +377,9 @@ export function startWorkOSCallbackServer(): void {
         `[browser-shell:workos-callback] Listening on http://127.0.0.1:${LOOPBACK_AUTH_PORT}${LOOPBACK_AUTH_PATH}`,
       )
     })
+    // Don't let the loopback listener hold the process open during shutdown; the
+    // login flow that started it will stopWorkOSCallbackServer() when it's done.
+    server.unref()
   } finally {
     starting = false
   }

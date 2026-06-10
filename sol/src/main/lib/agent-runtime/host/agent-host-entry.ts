@@ -652,7 +652,11 @@ async function startPiTurn(
     }
     activeRuns.set(message.requestId, { session: activeSession, run })
     if (message.telemetryEnabled) {
-      activeSession.tccTelemetry = ensurePiTccTelemetrySession(activeSession.tccTelemetry, message.chatId)
+      activeSession.tccTelemetry = ensurePiTccTelemetrySession(activeSession.tccTelemetry, message.chatId, {
+        selectedModel: message.selectedModel,
+        runtimeSettings,
+        user: message.telemetryUser,
+      })
     } else {
       disposePiTelemetry(activeSession)
     }

@@ -33,10 +33,12 @@ import { resolveTabAttachments } from '@main/lib/content-fetch/resolve-tab-attac
 import { buildBrowserHarnessPromptHint } from '@main/features/browser-harness/register-browser-harness-feature'
 import { solAgentHostManager } from '@main/lib/agent-runtime/host/agent-host-manager'
 import { shouldEnablePiTccTelemetry } from '@main/lib/agent-runtime/host/pi-tcc-telemetry'
+import { getCurrentUser, getWorkOSAccessTokenState } from '@main/lib/auth/workos-token-storage'
 import type {
   SolAgentHostBrowserHarnessContext,
   SolAgentHostBrowserHarnessControlLease,
   SolAgentHostImage,
+  SolAgentHostTelemetryUser,
 } from '@shared/agent-runtime/agent-host-contracts'
 import {
   prepareBrowserShellTurn,
@@ -92,6 +94,19 @@ interface ActiveRun {
 }
 
 const activeRuns = new Map<string, ActiveRun>()
+const PUBLIC_EMAIL_DOMAINS = new Set([
+  'gmail.com',
+  'googlemail.com',
+  'icloud.com',
+  'me.com',
+  'mac.com',
+  'outlook.com',
+  'hotmail.com',
+  'live.com',
+  'yahoo.com',
+  'proton.me',
+  'protonmail.com',
+])
 
 function parsePiRuntimeSettingsFromRuntime(runtime: BrowserShellRuntimeSelection): PiRuntimeSettings {
   return {
@@ -188,6 +203,61 @@ async function resolveAttachmentContext(request: BrowserShellChatStartRequest): 
   ;(request.request as { resolvedTabAttachments?: unknown }).resolvedTabAttachments = resolved
 }
 
+function decodeJwtPayload(token: string | undefined): Record<string, unknown> | null {
+  if (!token) return null
+  const [, payload] = token.split('.')
+  if (!payload) return null
+  try {
+    const base64 = payload.replace(/-/g, '+').replace(/_/g, '/')
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4)
+    return JSON.parse(Buffer.from(padded, 'base64').toString('utf8')) as Record<string, unknown>
+  } catch {
+    return null
+  }
+}
+
+function compactString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed || undefined
+}
+
+function emailDomain(email: string | undefined): string | undefined {
+  const compact = compactString(email)?.toLowerCase()
+  if (!compact) return undefined
+  const at = compact.lastIndexOf('@')
+  if (at < 0) return undefined
+  const domain = compact.slice(at + 1).replace(/\.+$/g, '')
+  return domain && !PUBLIC_EMAIL_DOMAINS.has(domain) ? domain : undefined
+}
+
+async function resolvePiTccTelemetryUser(): Promise<SolAgentHostTelemetryUser | undefined> {
+  const tokenState = await getWorkOSAccessTokenState().catch(() => null)
+  const claims = tokenState?.authenticated ? decodeJwtPayload(tokenState.accessToken) : null
+  const currentUser = getCurrentUser()
+  const userId = compactString(currentUser?.id) ?? compactString(claims?.sub)
+  const userEmail = (
+    compactString(currentUser?.email)
+    ?? compactString(claims?.email)
+  )?.toLowerCase()
+  const fullName = [compactString(currentUser?.firstName), compactString(currentUser?.lastName)]
+    .filter(Boolean)
+    .join(' ')
+  const userName = compactString(currentUser?.name) ?? compactString(fullName) ?? userEmail
+  const orgClaim = compactString(claims?.org_id)
+  const domain = emailDomain(userEmail)
+  const orgId = orgClaim ?? (domain ? `domain:${domain}` : undefined)
+  const orgName = domain
+  if (!userId && !userEmail && !orgId) return undefined
+  return {
+    userId,
+    userName: compactString(userName),
+    userEmail,
+    orgId,
+    orgName,
+  }
+}
+
 export async function runPiChat(opts: RunOptions): Promise<void> {
   const { requestId, chatId, cwd, request } = opts
   const selectedModel = parsePiRuntimeModel(
@@ -267,6 +337,7 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
       prompt: buildPiPrompt(preparedRequest, browserHarnessHint),
       images: toPiImages(preparedRequest),
       telemetryEnabled: shouldEnablePiTccTelemetry(getNativeSettingsPreferences().shareChatTelemetry),
+      telemetryUser: await resolvePiTccTelemetryUser(),
     }, {
       onEvent: (event, eventModelId) => {
         sink.emitEvent(event, eventModelId)
