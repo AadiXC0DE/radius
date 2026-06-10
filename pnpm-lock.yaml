@@ -775,6 +775,9 @@ importers:
       '@contextcompany/custom':
         specifier: ^1.0.1
         version: 1.0.1
+      '@inspector/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
     devDependencies:
       '@playwright/test':
         specifier: ^1.49.0
