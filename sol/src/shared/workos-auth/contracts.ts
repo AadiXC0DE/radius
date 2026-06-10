@@ -9,7 +9,7 @@ export const WORKOS_AUTH_SIGN_OUT_CHANNEL = 'browser-shell:workos-auth:sign-out'
 export const WORKOS_AUTH_CHANGED_EVENT = 'browser-shell:workos-auth:changed'
 
 export type BrowserShellWorkOSAuthScreenHint = 'sign-in' | 'sign-up'
-export type BrowserShellWorkOSAuthOAuthProvider = 'authkit' | 'GoogleOAuth'
+export type BrowserShellWorkOSAuthOAuthProvider = 'authkit' | 'GoogleOAuth' | 'GitHubOAuth'
 
 export type BrowserShellWorkOSAuthUser = WorkOSAuthUser
 

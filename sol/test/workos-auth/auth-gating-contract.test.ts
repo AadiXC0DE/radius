@@ -16,6 +16,14 @@ const workOSVerifySource = readFileSync(
   join(process.cwd(), '../website/src/lib/workos-verify.ts'),
   'utf8',
 )
+const workOSMainSource = readFileSync(
+  join(process.cwd(), 'src/main/lib/workos-auth/index.ts'),
+  'utf8',
+)
+const workOSContractsSource = readFileSync(
+  join(process.cwd(), 'src/shared/workos-auth/contracts.ts'),
+  'utf8',
+)
 const authGateSource = readFileSync(join(process.cwd(), 'src/renderer/app/AuthGate.tsx'), 'utf8')
 const authGateBackgroundPath = join(
   process.cwd(),
@@ -77,6 +85,12 @@ test('WorkOS auth state gates the Sol renderer with a branded sign-in screen', (
   assert.match(authGateSource, /Sign in/)
   assert.doesNotMatch(authGateSource, /Continue with SSO/)
   assert.match(authGateSource, /className="sol-auth-gate__social-row"/)
+  assert.match(workOSContractsSource, /'GitHubOAuth'/)
+  assert.match(authGateSource, /const startGitHubAuth = React\.useCallback/)
+  assert.match(authGateSource, /provider: 'GitHubOAuth'/)
+  assert.match(authGateSource, /void startGitHubAuth\(\)/)
+  assert.doesNotMatch(authGateSource, /provider: 'authkit'[\s\S]{0,120}pending === 'github'/)
+  assert.doesNotMatch(authGateSource, /void startHostedAuth\('github'\)/)
   assert.match(authGateSource, /<GoogleOriginalIcon className="sol-auth-gate__provider-icon"/)
   assert.match(authGateSource, /<GithubOriginalIcon className="sol-auth-gate__provider-icon"/)
   assert.match(authGateSource, /Google/)
@@ -144,4 +158,12 @@ test('WorkOS signup errors identify the existing auth provider when possible', (
   assert.match(workOSSignupRouteSource, /case 'GitHubOAuth':\s+return 'GitHub'/)
   assert.match(workOSSignupRouteSource, /An account already exists for \$\{email\} using \$\{providerList\}/)
   assert.match(workOSSignupRouteSource, /Continue with \$\{providerList\} instead/)
+})
+
+test('WorkOS sign-out clears local state without opening an external logout error page', () => {
+  assert.match(workOSMainSource, /async function signOutWorkOSBrowserSession/)
+  assert.match(workOSMainSource, /fetch\(url, \{[\s\S]*redirect: 'manual'/)
+  assert.match(workOSMainSource, /await signOutWorkOSBrowserSession\(sessionId\)/)
+  assert.match(workOSMainSource, /clearSession\(\)[\s\S]*await emitWorkOSAuthChanged\(\)/)
+  assert.doesNotMatch(workOSMainSource, /shell\.openExternal\(getLogoutUrl\(sessionId\)\)/)
 })

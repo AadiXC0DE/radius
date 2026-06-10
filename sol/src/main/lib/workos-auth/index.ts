@@ -39,6 +39,7 @@ type WorkOSAuthRuntime = {
 let runtime: WorkOSAuthRuntime = {}
 const AUTH_DEBUG_ENABLED = process.env.SOL_WORKOS_AUTH_DEBUG === '1'
 const AUTH_LOG_PREFIX = '[browser-shell:workos-auth]'
+const LOGOUT_HTTP_TIMEOUT_MS = 10_000
 
 function authDebug(event: string, detail: Record<string, unknown> = {}): void {
   if (!AUTH_DEBUG_ENABLED) return
@@ -206,12 +207,35 @@ export async function verifyWorkOSAuthEmail(
   return result
 }
 
+async function signOutWorkOSBrowserSession(sessionId: string): Promise<void> {
+  const url = getLogoutUrl(sessionId)
+  const parsedUrl = new URL(url)
+  authDebug('sign-out:workos-logout:start', {
+    logoutOrigin: parsedUrl.origin,
+    logoutPath: parsedUrl.pathname,
+  })
+
+  try {
+    const response = await fetch(url, {
+      method: 'GET',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(LOGOUT_HTTP_TIMEOUT_MS),
+    })
+    authDebug('sign-out:workos-logout:complete', {
+      status: response.status,
+      redirected: response.redirected,
+    })
+  } catch (error) {
+    authDebug('sign-out:workos-logout:failed', describeActionError(error))
+  }
+}
+
 export async function signOutOfWorkOSAuth(): Promise<BrowserShellWorkOSAuthActionResult> {
   try {
     const sessionId = getSessionId()
     authDebug('sign-out:start', { hasSessionId: Boolean(sessionId) })
     if (sessionId) {
-      await shell.openExternal(getLogoutUrl(sessionId))
+      await signOutWorkOSBrowserSession(sessionId)
     }
     clearSession()
     await emitWorkOSAuthChanged()

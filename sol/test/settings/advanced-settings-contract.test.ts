@@ -109,6 +109,14 @@ test('native settings expose a WorkOS account pane first', () => {
     /case 'disconnect-workos-auth':/,
   )
   assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /function closeMacPresenterAfterAccountSignOut\(\): void[\s\S]*clearTimeout\(macRefreshTimer\)[\s\S]*macPresenter\?\.close\(\)/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /case 'disconnect-workos-auth':[\s\S]*signOutOfWorkOSAuth\(\)[\s\S]*closeMacPresenterAfterAccountSignOut\(\)/,
+  )
+  assert.match(
     NATIVE_SETTINGS_SOURCE,
     /- \(void\)renderAccountPane:\(NSDictionary\*\)pane/,
   )

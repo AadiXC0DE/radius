@@ -317,6 +317,14 @@ function scheduleMacPresenterRefresh(): void {
   }, 0)
 }
 
+function closeMacPresenterAfterAccountSignOut(): void {
+  if (macRefreshTimer) {
+    clearTimeout(macRefreshTimer)
+    macRefreshTimer = null
+  }
+  macPresenter?.close()
+}
+
 async function runQuietSettingsUpdate(action: () => Promise<unknown>): Promise<void> {
   const runId = ++settingsUpdateRunId
   const startedAt = Date.now()
@@ -384,7 +392,7 @@ async function handleMacNativeAction(action: NativeSettingsAction): Promise<void
       if (!result.success) {
         throw new Error(result.error ?? 'Unable to sign out')
       }
-      scheduleMacPresenterRefresh()
+      closeMacPresenterAfterAccountSignOut()
       return
     }
     case 'open-provider-setup': {

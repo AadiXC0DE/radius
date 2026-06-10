@@ -122,26 +122,6 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     }
   }, [confirmPassword, email, mode, password])
 
-  const startHostedAuth = React.useCallback(async (
-    nextPending: PendingAction,
-    screenHint: 'sign-in' | 'sign-up' = 'sign-in',
-  ) => {
-    setPending(nextPending)
-    setError(null)
-    try {
-      const result = await window.browserShell.auth.signIn({
-        provider: 'authkit',
-        screenHint,
-        loginHint: email.trim() || undefined,
-      })
-      if (!result.success) setError(result.error)
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Sol could not open sign in.')
-    } finally {
-      setPending(null)
-    }
-  }, [email])
-
   const startGoogleAuth = React.useCallback(async () => {
     setPending('google')
     setError(null)
@@ -153,6 +133,22 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       if (!result.success) setError(result.error)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Sol could not open Google sign in.')
+    } finally {
+      setPending(null)
+    }
+  }, [email])
+
+  const startGitHubAuth = React.useCallback(async () => {
+    setPending('github')
+    setError(null)
+    try {
+      const result = await window.browserShell.auth.signIn({
+        provider: 'GitHubOAuth',
+        loginHint: email.trim() || undefined,
+      })
+      if (!result.success) setError(result.error)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Sol could not open GitHub sign in.')
     } finally {
       setPending(null)
     }
@@ -288,7 +284,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                   className="sol-auth-gate__secondary"
                   disabled={busy}
                   onClick={() => {
-                    void startHostedAuth('github')
+                    void startGitHubAuth()
                   }}
                   type="button"
                 >
