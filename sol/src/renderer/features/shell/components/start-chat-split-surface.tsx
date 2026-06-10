@@ -21,6 +21,7 @@ import {
   BROWSER_SHELL_CHAT_PERMISSION_OPTIONS,
   type ChatComposerController,
 } from '@renderer/features/chat/components/chat-surface'
+import { ChatBranchDropdown } from '@renderer/features/chat/components/chat-branch-dropdown'
 import { BrowserShellChatComposerFrame } from '@renderer/features/chat/components/chat-surface-layout'
 import { buildChatSurfaceAccentStyle } from '@renderer/features/chat/components/chat-surface.helpers'
 import { useChatConversations } from '@renderer/features/chat/context/chat-conversations-context'
@@ -556,7 +557,7 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
       },
       onSendWithContent: startChat,
     },
-    shortcuts: false,
+    shortcuts: undefined,
     showBranchDropdown: false,
     branchProjectPath: null,
   }), [
@@ -630,6 +631,7 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
                 onDismiss={closeProjectDropdown}
               />
             </div>
+            {attachedProjectPath ? <ChatBranchDropdown projectPath={attachedProjectPath} /> : null}
           </div>
         </div>
         <ProjectTerminalDock
