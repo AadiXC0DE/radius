@@ -10,6 +10,7 @@ export type BrowserImportSurface =
   | 'history'
   | 'cookies'
   | 'passwords'
+  | 'creditCards'
   | 'autofill'
   | 'preferences'
   | 'siteStorage'
@@ -22,6 +23,7 @@ export type BrowserShellProfileImportStores = {
   history?: boolean
   cookies?: boolean
   passwords?: boolean
+  creditCards?: boolean
   autofill?: boolean
   bookmarks?: boolean
   preferences?: boolean

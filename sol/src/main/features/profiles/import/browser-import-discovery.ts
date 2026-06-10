@@ -11,6 +11,10 @@ import type {
   DiscoveredBrowserImportProfile,
   DiscoverBrowserImportsResult,
 } from '@shared/profiles/contracts'
+import {
+  discoverBrowserProfiles as discoverPackagedBrowserProfiles,
+  toSolDiscoverBrowserImportsResult,
+} from '@inspector/profile-extractor'
 
 import { readChromiumLastTabsSnapshot } from './chromium-session-import.ts'
 
@@ -35,6 +39,7 @@ const CHROMIUM_SURFACES: BrowserImportSurface[] = [
   'downloadHistory',
   'cookies',
   'passwords',
+  'creditCards',
   'siteStorage',
   'preferences',
   'favicons',
@@ -237,10 +242,28 @@ function chromiumDownloadHistoryCount(profilePath: string): number {
   }
 }
 
+function chromiumCreditCardCount(profilePath: string): number {
+  const webDataPath = join(profilePath, 'Web Data')
+  if (!existsSync(webDataPath)) return 0
+
+  try {
+    const rows = querySqliteSnapshot(webDataPath, `
+      SELECT COUNT(*) AS count
+      FROM credit_cards
+    `)
+    return Math.max(0, Number(rows[0]?.count ?? 0) || 0)
+  } catch {
+    return 0
+  }
+}
+
 function chromiumAvailability(
   profilePath: string,
   tabsSnapshot?: BrowserShellImportedTabsSnapshot | null,
+  source?: BrowserImportSource,
 ): BrowserImportAvailability[] {
+  const hasDiaEncryptedTabsDb = source === 'dia' && existsSync(join(profilePath, 'tabs.db'))
+  const hasSessionTabGroups = Boolean(tabsSnapshot?.groups.length)
   return CHROMIUM_SURFACES.map((surface) => {
     if (surface === 'cookies') {
       return {
@@ -256,11 +279,29 @@ function chromiumAvailability(
         requiresUserConsent: true,
       }
     }
+    if (surface === 'creditCards') {
+      return {
+        surface,
+        available: chromiumCreditCardCount(profilePath) > 0,
+        requiresUserConsent: true,
+      }
+    }
     if (surface === 'history') return { surface, available: existsSync(join(profilePath, 'History')) }
     if (surface === 'downloadHistory') return { surface, available: chromiumDownloadHistoryCount(profilePath) > 0 }
     if (surface === 'bookmarks') return { surface, available: hasAnyFile(profilePath, ['Bookmarks', 'Bookmarks.json']) }
     if (surface === 'tabs') return { surface, available: Boolean(tabsSnapshot?.tabs.length) }
-    if (surface === 'tabGroups') return { surface, available: Boolean(tabsSnapshot?.groups.length) }
+    if (surface === 'tabGroups') {
+      return {
+        surface,
+        available: hasSessionTabGroups || hasDiaEncryptedTabsDb,
+        ...(!hasSessionTabGroups && hasDiaEncryptedTabsDb
+          ? {
+              requiresUserConsent: true,
+              warning: 'Dia encrypted tab groups require the Dia Safe Storage Keychain item.',
+            }
+          : {}),
+      }
+    }
     if (surface === 'siteStorage') {
       return {
         surface,
@@ -978,15 +1019,14 @@ export function refreshDiaPinnedTabsForSelectedProfiles(
     if (profile.browser !== 'dia') return profile
     const sessionSnapshot = profile.pendingImportedTabsSnapshot
       ?? { version: 1, tabs: [], groups: [], activeTabIndex: null }
-    if (sessionSnapshot.tabs.some((tab) => tab.pinned === true)) return profile
 
-    const encryptedPinnedSnapshot = profile.userDataPath
+    const encryptedDiaSnapshot = profile.userDataPath
       ? readDiaEncryptedPinnedTabsSnapshot(profile.userDataPath, basename(profile.profilePath))
       : null
-    if (encryptedPinnedSnapshot) {
+    if (encryptedDiaSnapshot) {
       return {
         ...profile,
-        pendingImportedTabsSnapshot: mergePinnedTabsByUrl(sessionSnapshot, encryptedPinnedSnapshot),
+        pendingImportedTabsSnapshot: mergePinnedTabsByUrl(sessionSnapshot, encryptedDiaSnapshot),
       }
     }
 
@@ -1010,33 +1050,100 @@ function mergePinnedTabsByUrl(
   snapshot: BrowserShellImportedTabsSnapshot,
   pinnedSnapshot: BrowserShellImportedTabsSnapshot | null,
 ): BrowserShellImportedTabsSnapshot {
-  if (!pinnedSnapshot?.tabs.length) return snapshot
-  const pinnedByUrl = new Map<string, BrowserShellImportedTabsSnapshot['tabs'][number]>()
-  for (const tab of pinnedSnapshot.tabs) {
-    const url = tab.url.trim()
-    if (url) pinnedByUrl.set(url, tab)
-  }
-  if (pinnedByUrl.size === 0) return snapshot
-
+  if (!pinnedSnapshot || (pinnedSnapshot.tabs.length === 0 && pinnedSnapshot.groups.length === 0)) return snapshot
   let changed = false
-  const existingUrls = new Set<string>()
-  const tabs = snapshot.tabs.map((tab) => {
+  const tabs = [...snapshot.tabs]
+  const existingIndexesByUrl = new Map<string, number[]>()
+  for (const [index, tab] of tabs.entries()) {
     const url = tab.url.trim()
-    existingUrls.add(url)
-    if (!pinnedByUrl.has(url) || tab.pinned) return tab
-    changed = true
-    return { ...tab, pinned: true }
-  })
-
-  for (const pinnedTab of pinnedByUrl.values()) {
-    const url = pinnedTab.url.trim()
-    if (!url || existingUrls.has(url)) continue
-    existingUrls.add(url)
-    changed = true
-    tabs.push({ ...pinnedTab, url, pinned: true })
+    if (!url) continue
+    const indexes = existingIndexesByUrl.get(url) ?? []
+    indexes.push(index)
+    existingIndexesByUrl.set(url, indexes)
   }
 
-  return changed ? { ...snapshot, tabs } : snapshot
+  const usedGroupedExistingIndexes = new Set<number>()
+  const incomingIndexToMergedIndex = new Map<number, number>()
+
+  for (const [incomingIndex, incomingTab] of pinnedSnapshot.tabs.entries()) {
+    const url = incomingTab.url.trim()
+    if (!url) continue
+
+    const existingIndexes = existingIndexesByUrl.get(url) ?? []
+    const groupedExistingIndexes = existingIndexes.filter((index) =>
+      !usedGroupedExistingIndexes.has(index) &&
+      (tabs[index]?.groupId === incomingTab.groupId || !tabs[index]?.groupId)
+    )
+    const existingIndex = incomingTab.groupId
+      ? groupedExistingIndexes.find((index) => !tabs[index]?.pinned)
+        ?? groupedExistingIndexes.find((index) => tabs[index]?.groupId === incomingTab.groupId)
+      : existingIndexes[0]
+
+    if (existingIndex !== undefined) {
+      if (incomingTab.groupId) usedGroupedExistingIndexes.add(existingIndex)
+      incomingIndexToMergedIndex.set(incomingIndex, existingIndex)
+      const existingTab = tabs[existingIndex]
+      if (!existingTab) continue
+      const nextTab = {
+        ...existingTab,
+        ...(incomingTab.pinned && !existingTab.pinned ? { pinned: true } : {}),
+        ...(incomingTab.groupId && existingTab.groupId !== incomingTab.groupId ? { groupId: incomingTab.groupId } : {}),
+        ...(incomingTab.title && !existingTab.title ? { title: incomingTab.title } : {}),
+        ...(incomingTab.sourceId && !existingTab.sourceId ? { sourceId: incomingTab.sourceId } : {}),
+      }
+      if (nextTab !== existingTab) {
+        tabs[existingIndex] = nextTab
+        changed = true
+      }
+      continue
+    }
+
+    const mergedIndex = tabs.length
+    incomingIndexToMergedIndex.set(incomingIndex, mergedIndex)
+    const indexes = existingIndexesByUrl.get(url) ?? []
+    indexes.push(mergedIndex)
+    existingIndexesByUrl.set(url, indexes)
+    changed = true
+    tabs.push({ ...incomingTab, url })
+  }
+
+  const groups = snapshot.groups.map((group) => ({
+    ...group,
+    tabIndexes: [...group.tabIndexes],
+  }))
+  const groupIndexesById = new Map(groups.map((group, index) => [group.id, index]))
+
+  for (const incomingGroup of pinnedSnapshot.groups) {
+    const mappedTabIndexes = incomingGroup.tabIndexes.flatMap((incomingIndex) => {
+      const mappedIndex = incomingIndexToMergedIndex.get(incomingIndex)
+      return mappedIndex === undefined ? [] : [mappedIndex]
+    })
+    if (mappedTabIndexes.length === 0) continue
+
+    const existingGroupIndex = groupIndexesById.get(incomingGroup.id)
+    if (existingGroupIndex !== undefined) {
+      const existingGroup = groups[existingGroupIndex]
+      if (!existingGroup) continue
+      const tabIndexes = [...existingGroup.tabIndexes]
+      for (const mappedIndex of mappedTabIndexes) {
+        if (!tabIndexes.includes(mappedIndex)) tabIndexes.push(mappedIndex)
+      }
+      if (tabIndexes.length !== existingGroup.tabIndexes.length) {
+        groups[existingGroupIndex] = { ...existingGroup, tabIndexes }
+        changed = true
+      }
+      continue
+    }
+
+    groupIndexesById.set(incomingGroup.id, groups.length)
+    groups.push({
+      ...incomingGroup,
+      tabIndexes: mappedTabIndexes,
+    })
+    changed = true
+  }
+
+  return changed ? { ...snapshot, tabs, groups } : snapshot
 }
 
 function discoverChromiumProfiles(config: ChromiumBrowserConfig): DiscoveredBrowserImportProfile[] {
@@ -1102,7 +1209,7 @@ function discoverChromiumProfiles(config: ChromiumBrowserConfig): DiscoveredBrow
     const pendingImportedTabsSnapshot = workspace?.snapshot?.tabs.length
       ? snapshotWithLastSessionActiveTab(workspace.snapshot, sessionSnapshot)
       : sessionSnapshot ?? undefined
-    const availability = chromiumAvailability(profilePath, pendingImportedTabsSnapshot)
+    const availability = chromiumAvailability(profilePath, pendingImportedTabsSnapshot, config.source)
     profiles.push({
       id: workspace ? `${config.source}:${profilePath}:${workspace.id}` : `${config.source}:${profilePath}`,
       browser: config.source,
@@ -1242,32 +1349,27 @@ export function browserImportSourceDisplayName(source: BrowserImportSource): str
   return sourceDisplayName(source)
 }
 
+const PACKAGED_BROWSER_SOURCES = ['arc', 'dia', 'chrome', 'safari'] as const
+
+function discoverPackagedBrowserImports(home: string): DiscoverBrowserImportsResult {
+  const discovery = discoverPackagedBrowserProfiles({
+    homeDir: home,
+    browsers: [...PACKAGED_BROWSER_SOURCES],
+  })
+  const solDiscovery = toSolDiscoverBrowserImportsResult(discovery)
+  return {
+    profiles: solDiscovery.profiles as DiscoveredBrowserImportProfile[],
+    warnings: solDiscovery.warnings,
+  }
+}
+
 export function discoverBrowserImports(): DiscoverBrowserImportsResult {
   const home = homedir()
+  const packagedDiscovery = discoverPackagedBrowserImports(home)
+  const legacySafariProfiles = packagedDiscovery.profiles.some((profile) => profile.browser === 'safari')
+    ? []
+    : discoverSafariProfile()
   const chromiumConfigs: ChromiumBrowserConfig[] = [
-    {
-      source: 'arc',
-      name: sourceDisplayName('arc'),
-      userDataPaths: [
-        join(home, 'Library', 'Application Support', 'Arc', 'User Data'),
-      ],
-    },
-    {
-      source: 'dia',
-      name: sourceDisplayName('dia'),
-      userDataPaths: [
-        join(home, 'Library', 'Application Support', 'Dia', 'User Data'),
-        join(home, 'Library', 'Application Support', 'Dia'),
-        join(home, 'Library', 'Application Support', 'The Browser Company', 'Dia', 'User Data'),
-      ],
-    },
-    {
-      source: 'chrome',
-      name: sourceDisplayName('chrome'),
-      userDataPaths: [
-        join(home, 'Library', 'Application Support', 'Google', 'Chrome'),
-      ],
-    },
     {
       source: 'brave',
       name: sourceDisplayName('brave'),
@@ -1278,8 +1380,9 @@ export function discoverBrowserImports(): DiscoverBrowserImportsResult {
   ]
 
   const profiles = [
+    ...packagedDiscovery.profiles,
     ...chromiumConfigs.flatMap(discoverChromiumProfiles),
-    ...discoverSafariProfile(),
+    ...legacySafariProfiles,
     ...discoverFirefoxProfiles(),
   ].sort((a, b) => {
     const sourceDelta = DISCOVERY_ORDER.indexOf(a.browser) - DISCOVERY_ORDER.indexOf(b.browser)
@@ -1299,6 +1402,6 @@ export function discoverBrowserImports(): DiscoverBrowserImportsResult {
 
   return {
     profiles,
-    warnings: [],
+    warnings: packagedDiscovery.warnings,
   }
 }

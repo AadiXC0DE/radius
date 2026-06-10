@@ -32,9 +32,11 @@ test('browser import discovery covers the required browser sources in priority o
   const source = readBrowserShellSource('src/main/features/profiles/import/browser-import-discovery.ts')
 
   assert.match(source, /const DISCOVERY_ORDER: BrowserImportSource\[\] = \['arc', 'dia', 'chrome', 'brave', 'safari', 'firefox'\]/)
-  assert.match(source, /source: 'arc'/)
-  assert.match(source, /source: 'dia'/)
-  assert.match(source, /source: 'chrome'/)
+  assert.match(source, /from '@inspector\/profile-extractor'/)
+  assert.match(source, /PACKAGED_BROWSER_SOURCES = \['arc', 'dia', 'chrome', 'safari'\] as const/)
+  assert.match(source, /discoverPackagedBrowserProfiles/)
+  assert.match(source, /toSolDiscoverBrowserImportsResult/)
+  assert.match(source, /discoverPackagedBrowserImports\(home\)/)
   assert.match(source, /source: 'brave'/)
   assert.match(source, /discoverSafariProfile/)
   assert.match(source, /discoverFirefoxProfiles/)
@@ -55,6 +57,8 @@ test('browser import discovery covers the required browser sources in priority o
   assert.match(source, /savedTitle/)
   assert.match(source, /sourceId/)
   assert.match(source, /'downloadHistory'/)
+  assert.match(source, /'creditCards'/)
+  assert.match(source, /function chromiumCreditCardCount/)
   assert.match(source, /function chromiumDownloadHistoryCount/)
   assert.match(source, /FROM downloads/)
   assert.match(source, /surface === 'downloadHistory'/)
@@ -91,6 +95,7 @@ test('secret stores are converted through Electron import APIs instead of direct
 
   assert.match(orchestrator, /cookies: false/)
   assert.match(orchestrator, /passwords: false/)
+  assert.match(orchestrator, /creditCards: false/)
   assert.match(orchestrator, /importBrowserSecretsToProfile/)
   assert.match(orchestrator, /warningDetails/)
   assert.match(orchestrator, /sourceProfileName/)
@@ -113,6 +118,8 @@ test('secret stores are converted through Electron import APIs instead of direct
   assert.match(secrets, /safariArchivePath: options\.sourceProfilePath/)
   assert.match(secrets, /browserProfilePath: options\.sourceProfilePath/)
   assert.match(secrets, /function convertBrowserSecretsToProfile/)
+  assert.match(secrets, /SECRET_IMPORT_SURFACES = \['cookies', 'passwords', 'creditCards'\] as const/)
+  assert.match(secrets, /Credit card migration needs a Sol\/Electron autofill-card writer/)
   assert.match(secrets, /if \(options\.sourceBrowser !== 'safari'\) \{\s*return convertBrowserSecretsToProfile\(options\)/)
   assert.match(secrets, /decryptChromiumCookieValue\(row\.encrypted_value_hex, secret, host\)/)
   assert.match(secrets, /GOOGLE_BROWSER_BOUND_COOKIE_NAMES/)
@@ -165,7 +172,7 @@ test('new Sol profiles default to Google search without overriding imported prof
   assert.match(createOrImportProfile, /searchProvider: options\.searchProvider/)
 })
 
-test('Dia encrypted pinned tabs are read only after the user selects Dia', () => {
+test('Dia encrypted tabs metadata is read only after the user selects Dia', () => {
   const source = readBrowserShellSource('src/main/features/profiles/import/browser-import-discovery.ts')
   const discoverStart = source.indexOf('function discoverChromiumProfiles')
   const discoverEnd = source.indexOf('function discoverFirefoxProfiles')
@@ -183,7 +190,7 @@ test('Dia encrypted pinned tabs are read only after the user selects Dia', () =>
   assert.match(refreshBody, /readDiaEncryptedPinnedTabsSnapshot/)
 })
 
-test('Dia pinned tabs and secret import share one Safe Storage cache', () => {
+test('Dia encrypted tabs metadata and secret import share one Safe Storage cache', () => {
   const safeStorage = readBrowserShellSource('src/main/features/profiles/import/chromium-safe-storage.ts')
   const dia = readBrowserShellSource('src/main/features/profiles/import/dia-sqlcipher-tabs.ts')
   const secrets = readBrowserShellSource('src/main/features/profiles/import/browser-secret-import.ts')
@@ -192,6 +199,9 @@ test('Dia pinned tabs and secret import share one Safe Storage cache', () => {
   assert.match(safeStorage, /export function getChromiumSafeStoragePasswordSync/)
   assert.match(safeStorage, /export async function getChromiumSafeStoragePassword/)
   assert.match(dia, /getChromiumSafeStoragePasswordSync\('dia'\)/)
+  assert.match(dia, /DIA_GROUP_TABS_SQL/)
+  assert.match(dia, /FROM tab_groups/)
+  assert.match(dia, /window_node\.deleted_at IS NULL/)
   assert.match(secrets, /getChromiumSafeStoragePassword\(source\)/)
   assert.doesNotMatch(dia, /find-generic-password/)
   assert.doesNotMatch(secrets, /find-generic-password/)

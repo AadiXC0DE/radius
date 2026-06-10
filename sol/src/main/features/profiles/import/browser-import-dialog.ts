@@ -86,6 +86,13 @@ const IMPORT_ITEM_DEFS: ImportItemDef[] = [
     symbolName: 'key',
     requiresPasswordImport: true,
   },
+  {
+    surface: 'creditCards',
+    id: 'creditCards',
+    label: 'Credit Cards',
+    symbolName: 'creditcard',
+    requiresPasswordImport: true,
+  },
 ]
 
 const ARC_IMPORT_ITEM_DEFS: ImportItemDef[] = [
@@ -93,6 +100,13 @@ const ARC_IMPORT_ITEM_DEFS: ImportItemDef[] = [
   { surface: 'downloadHistory', id: 'arc-downloads', label: 'Downloads', symbolName: 'arrow.down.circle' },
   { surface: 'bookmarks', id: 'arc-favorites', label: 'Favorites', symbolName: 'star' },
   { surface: 'tabs', id: 'arc-pinned-tabs', label: 'Pinned Tabs', symbolName: 'pin' },
+  {
+    surface: 'creditCards',
+    id: 'arc-creditCards',
+    label: 'Credit Cards',
+    symbolName: 'creditcard',
+    requiresPasswordImport: true,
+  },
   { id: 'arc-spaces', label: 'Spaces', symbolName: 'rectangle.stack' },
 ]
 
@@ -444,6 +458,7 @@ function browserImportWarningSourceLabel(detail: BrowserImportWarningDetail): st
 function browserImportWarningSurfaceLabel(surface: BrowserImportSurface | undefined): string {
   if (surface === 'passwords') return 'passwords'
   if (surface === 'cookies') return 'cookies'
+  if (surface === 'creditCards') return 'credit cards'
   return surface ?? 'items'
 }
 
@@ -461,7 +476,7 @@ function browserImportWarningLines(result: BrowserImportRunResult): string[] {
     const normalized = warning.trim()
     if (!normalized) return false
     if (seen.has(normalized)) return false
-    if (structured.length > 0 && /^\d+\s+(cookies|passwords)\s+were skipped\.?$/i.test(normalized)) {
+    if (structured.length > 0 && /^\d+\s+(cookies|passwords|credit cards)\s+were skipped\.?$/i.test(normalized)) {
       return false
     }
     return true
@@ -539,10 +554,12 @@ function progressItemsForProfiles(options: {
   profiles: readonly DiscoveredBrowserImportProfile[]
   importCookies: boolean
   importPasswords: boolean
+  importCreditCards: boolean
 }): BrowserImportDialogItem[] {
   return importItemsForProfiles(options.browser, options.profiles).filter((item) => {
     if (item.id === 'cookies') return options.importCookies
     if (item.id === 'passwords') return options.importPasswords
+    if (item.id === 'creditCards' || item.id === 'arc-creditCards') return options.importCreditCards
     if (item.id === 'safari-passwords') return options.importPasswords
     return true
   })
@@ -683,6 +700,10 @@ export async function runBrowserImportWizard(): Promise<BrowserShellProfileRecor
       : requestedSecretImport &&
         isChromiumImportSource(profile.browser) &&
         profileSupportsSurface(profile, 'passwords')
+  const canImportCreditCards = (profile: DiscoveredBrowserImportProfile) =>
+    requestedSecretImport &&
+    isChromiumImportSource(profile.browser) &&
+    profileSupportsSurface(profile, 'creditCards')
 
   const selectedBrowser = selectedProfiles[0]?.browser
   if (selectedBrowser) {
@@ -691,6 +712,7 @@ export async function runBrowserImportWizard(): Promise<BrowserShellProfileRecor
       profiles: selectedProfiles,
       importCookies: selectedProfiles.some((profile) => canImportCookies(profile)),
       importPasswords: selectedProfiles.some((profile) => canImportPasswords(profile)),
+      importCreditCards: selectedProfiles.some((profile) => canImportCreditCards(profile)),
     })
     bridge.showBrowserImportProgress({
       includeSecrets: progressItems.some((item) => item.requiresPasswordImport === true),
@@ -712,6 +734,7 @@ export async function runBrowserImportWizard(): Promise<BrowserShellProfileRecor
         history: true,
         passwords: Boolean(result.safariArchivePath),
         cookies: false,
+        creditCards: false,
         autofill: false,
         preferences: false,
         siteStorage: false,
@@ -723,13 +746,14 @@ export async function runBrowserImportWizard(): Promise<BrowserShellProfileRecor
     return {
       cookies: canImportCookies(profile) && canUsePreparedSecretImport(profile),
       passwords: canImportPasswords(profile) && canUsePreparedSecretImport(profile),
+      creditCards: canImportCreditCards(profile) && canUsePreparedSecretImport(profile),
       downloadHistory: isChromiumImportSource(profile.browser) &&
         profileSupportsSurface(profile, 'downloadHistory'),
     }
   }
 
   const requestedSecretProfiles = selectedProfiles.filter((profile) =>
-    canImportCookies(profile) || canImportPasswords(profile),
+    canImportCookies(profile) || canImportPasswords(profile) || canImportCreditCards(profile),
   )
   if (requestedSecretProfiles.length > 0) {
     const secretAccess = await prepareBrowserSecretImportAccess(
@@ -738,6 +762,7 @@ export async function runBrowserImportWizard(): Promise<BrowserShellProfileRecor
         importOptions: {
           cookies: canImportCookies(profile),
           passwords: canImportPasswords(profile),
+          creditCards: canImportCreditCards(profile),
         },
       })),
     )
