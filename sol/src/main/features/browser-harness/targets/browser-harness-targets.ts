@@ -1,6 +1,8 @@
-import { app, webContents, type WebContents } from 'electron'
+import type { WebContents } from 'electron'
 
 import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
+
+import { getAllTrackedWebContents } from '../session/web-contents-tracker.ts'
 
 import {
   assertBrowserHarnessTargetAllowed,
@@ -10,13 +12,8 @@ import {
   isBrowserHarnessDisallowedTargetUrl,
 } from './target-resolver.ts'
 
-type TrackedWebContents = {
-  wc: WebContents
-  destroyed: boolean
-}
+export { getAllTrackedWebContents } from '../session/web-contents-tracker.ts'
 
-let lifecycleInstalled = false
-const trackedWebContents = new Map<number, TrackedWebContents>()
 const resolvedTargetByContext = new Map<string, number>()
 const agentSelectedTargetByContext = new Map<string, number>()
 // Agent-selected target keyed by conversation rather than turn. The two maps
@@ -35,37 +32,6 @@ function cacheKeyMatchesTurn(cacheKey: string, turnId: string): boolean {
   const prefix = cacheKey.slice(0, tabIndex)
   const sessionIndex = prefix.lastIndexOf(':')
   return sessionIndex >= 0 && prefix.slice(sessionIndex + 1) === turnId
-}
-
-function installWebContentsLifecycleTracker(): void {
-  if (lifecycleInstalled) return
-  lifecycleInstalled = true
-  app.on('web-contents-created', (_event, wc) => {
-    trackedWebContents.set(wc.id, { wc, destroyed: false })
-    wc.once('destroyed', () => {
-      const tracked = trackedWebContents.get(wc.id)
-      if (tracked) tracked.destroyed = true
-    })
-  })
-}
-
-export function getAllTrackedWebContents(): WebContents[] {
-  installWebContentsLifecycleTracker()
-  const seen = new Set<number>()
-  const candidates: WebContents[] = []
-
-  for (const wc of webContents.getAllWebContents()) {
-    seen.add(wc.id)
-    candidates.push(wc)
-  }
-
-  for (const entry of trackedWebContents.values()) {
-    if (entry.destroyed || seen.has(entry.wc.id)) continue
-    seen.add(entry.wc.id)
-    candidates.push(entry.wc)
-  }
-
-  return candidates
 }
 
 export function getTargetCacheKey(context: SolAgentHostBrowserHarnessContext | undefined): string | null {
