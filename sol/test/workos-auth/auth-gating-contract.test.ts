@@ -11,11 +11,15 @@ const settingsSnapshotSource = readFileSync(
 const authGateSource = readFileSync(join(process.cwd(), 'src/renderer/app/AuthGate.tsx'), 'utf8')
 const authGateBackgroundPath = join(
   process.cwd(),
-  '../packages/brand/src/assets/imagery/wildflower_trail_cliffs.png',
+  '../packages/brand/src/assets/imagery/ocean_waves_auth.png',
 )
-const authGateOutlineLogoPath = join(
+const authGateRoundLogoPath = join(
   process.cwd(),
-  '../packages/brand/src/assets/logos/logo_outlines.svg',
+  '../packages/brand/src/assets/logos/round-logo-on-white.png',
+)
+const authGateTexturePath = join(
+  process.cwd(),
+  '../packages/brand/src/assets/materials/cardboard_paper_texture.png',
 )
 const browserShellCssSource = readFileSync(
   join(process.cwd(), 'src/renderer/shared/styles/browser-shell.css'),
@@ -82,7 +86,8 @@ test('WorkOS auth state gates the Sol renderer with a branded sign-in screen', (
   assert.match(browserShellCssSource, /\.sol-auth-gate__confirm-slot\[data-visible='true'\] \{[\s\S]*grid-template-rows: 1fr;[\s\S]*min-height: 56px;[\s\S]*margin-top: 0;/)
   assert.match(browserShellCssSource, /\.sol-auth-gate__field input:focus \+ span/)
   assert.match(browserShellCssSource, /\.sol-auth-gate__field input:not\(:placeholder-shown\) \+ span/)
-  assert.match(browserShellCssSource, /\.sol-auth-gate__field input:focus \{[\s\S]*border-color: rgb\(0 0 0 \/ 0\.38\);[\s\S]*box-shadow: 0 0 0 1px rgb\(0 0 0 \/ 0\.38\);/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__field input:focus \{[^}]*border-color: rgb\(0 0 0 \/ 0\.12\);[^}]*\}/)
+  assert.doesNotMatch(browserShellCssSource, /\.sol-auth-gate__field input:focus \{[^}]*box-shadow:/)
   assert.match(browserShellCssSource, /\.sol-auth-gate__password-toggle/)
   assert.match(browserShellCssSource, /\.sol-auth-gate__social-row/)
   assert.match(browserShellCssSource, /\.sol-auth-gate__provider-icon/)
@@ -96,14 +101,18 @@ test('WorkOS auth state gates the Sol renderer with a branded sign-in screen', (
   assert.match(browserShellCssSource, /\.sol-auth-gate__signup button \{[\s\S]*text-align: center;/)
   assert.match(browserShellCssSource, /\.sol-auth-gate__error \{[\s\S]*border: 0;[\s\S]*background: transparent;[\s\S]*text-align: center;/)
   assert.match(browserShellCssSource, /grid-template-columns: minmax\(480px, 1fr\) minmax\(420px, 1fr\)/)
-  assert.match(browserShellCssSource, /wildflower_trail_cliffs\.png/)
+  assert.match(browserShellCssSource, /ocean_waves_auth\.png/)
+  assert.doesNotMatch(browserShellCssSource, /wildflower_trail_cliffs\.png/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__image-pane::before \{[\s\S]*cardboard_paper_texture\.png[\s\S]*mix-blend-mode: soft-light;[\s\S]*opacity: 0\.42;/)
   assert.match(browserShellCssSource, /\.sol-auth-gate__image-pane::after/)
-  assert.match(browserShellCssSource, /logo_outlines\.svg/)
-  assert.match(browserShellCssSource, /width: clamp\(640px, 74vw, 970px\);/)
-  assert.match(browserShellCssSource, /right: 0;/)
-  assert.match(browserShellCssSource, /transform: translate\(50%, -50%\);/)
+  assert.match(browserShellCssSource, /round-logo-on-white\.png/)
+  assert.doesNotMatch(browserShellCssSource, /logo_outlines\.svg/)
+  assert.match(browserShellCssSource, /width: clamp\(112px, 13vw, 180px\);/)
+  assert.match(browserShellCssSource, /left: 50%;/)
+  assert.match(browserShellCssSource, /transform: translate\(-50%, -50%\);/)
   assert.equal(existsSync(authGateBackgroundPath), true)
-  assert.equal(existsSync(authGateOutlineLogoPath), true)
+  assert.equal(existsSync(authGateRoundLogoPath), true)
+  assert.equal(existsSync(authGateTexturePath), true)
 })
 
 test('WorkOS auth state remains reported by native settings', () => {
