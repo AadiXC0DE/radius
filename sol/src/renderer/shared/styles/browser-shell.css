@@ -3579,13 +3579,15 @@ html, body, #app {
   -webkit-user-drag: none;
 }
 
-.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__item,
-.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__tab,
-.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__pinned-tab,
-.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__pinned-section,
-.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__pinned-groups-section,
-.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__group-row,
-.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__group-background-span,
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__item[data-reordering='true'],
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__item[data-torn-out='true'],
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__tab[data-dragging='true'],
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__pinned-tab[data-reordering='true'],
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__pinned-tab[data-torn-out='true'],
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__group-row[data-drag-state='dragging'],
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__group-row[data-drag-state='reordering'],
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__group-row[data-reordering='true'],
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__group-row[data-torn-out='true'],
 .tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__drag-ghost,
 .tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__drag-ghost > .tabs-sidebar__tab,
 .tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__drag-ghost .tabs-sidebar__favicon,
@@ -3593,8 +3595,7 @@ html, body, #app {
 .tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__drag-ghost .tabs-sidebar__split-favicon,
 .tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__drag-ghost .tabs-sidebar__split-favicon img,
 .tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__drag-ghost .tabs-sidebar__title,
-.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__drag-ghost .tabs-sidebar__split-title,
-.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__footer {
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__drag-ghost .tabs-sidebar__split-title {
   animation: none !important;
   transition: none !important;
 }

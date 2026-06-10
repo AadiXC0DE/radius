@@ -6,3 +6,4 @@ export const noopTitleGenerator = {
     isGenerating: () => false,
     generateTitle: async () => ({ title: null }),
 };
+export * from './tcc-metadata.js';

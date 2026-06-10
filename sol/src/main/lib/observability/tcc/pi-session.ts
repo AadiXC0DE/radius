@@ -2,6 +2,13 @@ import {
   instrumentPiSession,
   type PiInstrumentation,
 } from '@contextcompany/pi'
+import {
+  buildTccAgentName,
+  buildTccIdentityMetadata,
+  buildTccModelMetadata,
+  tccEnvironmentFromApiKey,
+  tccMetadataFingerprint,
+} from '@inspector/contracts'
 
 type PiTelemetryEvent = {
   type: string
@@ -19,15 +26,45 @@ type PiTccTelemetrySettings = {
   environment?: 'development' | 'production'
 }
 
+export type PiTccTelemetryUser = {
+  userId?: string
+  userName?: string
+  userEmail?: string
+  orgId?: string
+  orgName?: string
+}
+
+export type PiTccTelemetryMetadataContext = {
+  selectedModel?: {
+    provider: string
+    modelId: string
+    runtimeModelId: string
+  }
+  runtimeSettings?: {
+    intelligenceLevel?: string
+    speed?: string
+    chatMode?: string
+    purpose?: string
+  }
+  user?: PiTccTelemetryUser
+}
+
 export type PiTccTelemetrySession = {
+  metadataFingerprint: string
   emit(event: PiTelemetryEvent): void
   setRunId(runId: string): void
   dispose(): void
 }
 
+export type CreatePiTccTelemetrySessionOptions = {
+  context?: PiTccTelemetryMetadataContext
+  instrument?: InstrumentPiSession
+  env?: PiTccTelemetryEnv
+}
+
 const UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i
-const SOL_PI_AGENT_NAME = 'sol-browser-pi'
-const SOL_AGENT_HARNESS_AGENT_NAME = 'sol-browser-agent-harness'
+const SOL_PI_AGENT_PREFIX = 'sol-browser-pi'
+const SOL_AGENT_HARNESS_AGENT_PREFIX = 'sol-browser-agent-harness'
 
 function extractUuid(value: string): string {
   return value.match(UUID_PATTERN)?.[0] ?? value
@@ -45,12 +82,6 @@ function readPiTccTelemetrySettings(env: PiTccTelemetryEnv = process.env): PiTcc
   }
 }
 
-function tccEnvironmentFromApiKey(apiKey: string): PiTccTelemetrySettings['environment'] {
-  if (apiKey.startsWith('dev_')) return 'development'
-  if (apiKey.startsWith('tcc_prod')) return 'production'
-  return undefined
-}
-
 function hasTccDevApiKey(settings: PiTccTelemetrySettings): boolean {
   return settings.apiKey.startsWith('dev_')
 }
@@ -58,6 +89,10 @@ function hasTccDevApiKey(settings: PiTccTelemetrySettings): boolean {
 function shouldExportPiTccTelemetry(settings: PiTccTelemetrySettings): boolean {
   if (!settings.apiKey) return false
   return !settings.agentHarness || hasTccDevApiKey(settings)
+}
+
+function piTccAgentPrefix(settings: PiTccTelemetrySettings): string {
+  return settings.agentHarness ? SOL_AGENT_HARNESS_AGENT_PREFIX : SOL_PI_AGENT_PREFIX
 }
 
 export function shouldEnablePiTccTelemetry(
@@ -69,30 +104,65 @@ export function shouldEnablePiTccTelemetry(
   return settings.agentHarness && hasTccDevApiKey(settings)
 }
 
+export function shouldCreatePiTccTelemetrySession(
+  userPreference: boolean,
+  env: PiTccTelemetryEnv = process.env,
+): boolean {
+  const settings = readPiTccTelemetrySettings(env)
+  return shouldEnablePiTccTelemetry(userPreference, env) && shouldExportPiTccTelemetry(settings)
+}
+
 export function buildPiTccTelemetryMetadata(
   env: PiTccTelemetryEnv = process.env,
+  context: PiTccTelemetryMetadataContext = {},
 ): Record<string, unknown> {
   const settings = readPiTccTelemetrySettings(env)
-  const metadata: Record<string, unknown> = {
-    'tcc.agent': settings.agentHarness ? SOL_AGENT_HARNESS_AGENT_NAME : SOL_PI_AGENT_NAME,
+  const selectedModel = context.selectedModel
+  const runtimeSettings = context.runtimeSettings
+  return {
+    'tcc.agent': buildTccAgentName(piTccAgentPrefix(settings), selectedModel?.provider)
+      ?? piTccAgentPrefix(settings),
     product: 'sol',
     agent: 'pi',
     feature: settings.agentHarness ? 'browser-harness' : 'chat',
+    ...(settings.environment ? { environment: settings.environment } : {}),
+    ...(settings.agentHarness && settings.worker ? { worker: settings.worker } : {}),
+    ...buildTccModelMetadata({
+      provider: selectedModel?.provider,
+      model: selectedModel?.runtimeModelId,
+      modelId: selectedModel?.modelId,
+      runtimeModel: selectedModel?.runtimeModelId,
+      reasoningEffort: runtimeSettings?.intelligenceLevel,
+      intelligenceLevel: runtimeSettings?.intelligenceLevel,
+      speed: runtimeSettings?.speed,
+      chatMode: runtimeSettings?.chatMode,
+      purpose: runtimeSettings?.purpose,
+    }),
+    ...buildTccIdentityMetadata(context.user),
   }
-  if (settings.environment) metadata.environment = settings.environment
-  if (settings.agentHarness && settings.worker) metadata.worker = settings.worker
-  return metadata
+}
+
+export function buildPiTccTelemetryFingerprint(
+  env: PiTccTelemetryEnv = process.env,
+  context: PiTccTelemetryMetadataContext = {},
+): string {
+  return tccMetadataFingerprint(buildPiTccTelemetryMetadata(env, context))
 }
 
 export function createPiTccTelemetrySession(
   sessionId: string,
-  instrument: InstrumentPiSession = instrumentPiSession,
-  env: PiTccTelemetryEnv = process.env,
+  options: CreatePiTccTelemetrySessionOptions = {},
 ): PiTccTelemetrySession | null {
+  const {
+    context = {},
+    instrument = instrumentPiSession,
+    env = process.env,
+  } = options
   const settings = readPiTccTelemetrySettings(env)
   if (!shouldExportPiTccTelemetry(settings)) return null
 
   const listeners = new Set<PiTelemetryListener>()
+  const metadata = buildPiTccTelemetryMetadata(env, context)
   const instrumentation: PiInstrumentation = instrument({
     subscribe(listener) {
       listeners.add(listener)
@@ -103,12 +173,13 @@ export function createPiTccTelemetrySession(
   }, {
     sessionId,
     conversational: true,
-    metadata: buildPiTccTelemetryMetadata(env),
+    metadata,
     debug: settings.debug,
   })
 
   let disposed = false
   return {
+    metadataFingerprint: tccMetadataFingerprint(metadata),
     emit(event) {
       for (const listener of listeners) {
         try {
@@ -134,6 +205,10 @@ export function createPiTccTelemetrySession(
 export function ensurePiTccTelemetrySession(
   current: PiTccTelemetrySession | undefined,
   sessionId: string,
+  context: PiTccTelemetryMetadataContext = {},
 ): PiTccTelemetrySession | undefined {
-  return current ?? createPiTccTelemetrySession(sessionId) ?? undefined
+  const nextFingerprint = buildPiTccTelemetryFingerprint(process.env, context)
+  if (current?.metadataFingerprint === nextFingerprint) return current
+  current?.dispose()
+  return createPiTccTelemetrySession(sessionId, { context }) ?? undefined
 }
