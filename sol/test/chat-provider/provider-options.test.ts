@@ -121,6 +121,8 @@ test('composer runtime settings popup follows the Codex menu organization', asyn
   assert.match(source, /estimateRuntimeModelSubmenuHeight/)
   assert.match(source, /runtimeModelListMaxHeight/)
   assert.match(source, /maxHeight: runtimeModelSubmenuEstimatedHeight/)
+  assert.match(source, /RUNTIME_MODEL_OTHER_ROW_GAP = 4/)
+  assert.match(source, /rowHeight \+ otherModelsRowGap/)
   assert.match(source, /style=\{\{ maxHeight: runtimeModelListMaxHeight \}\}/)
   assert.doesNotMatch(source, /showOtherModels \? 320 : 132/)
   assert.doesNotMatch(source, /max-h-\[240px\]/)
