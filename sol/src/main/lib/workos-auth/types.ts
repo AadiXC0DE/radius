@@ -1,4 +1,10 @@
 import type {
+  WorkOSAuthEmailVerificationRequiredResponse,
+  WorkOSAuthSessionTokenResponse,
+  WorkOSAuthTokenResponse,
+  WorkOSAuthUser,
+} from '@inspector/contracts'
+import type {
   BrowserShellWorkOSAuthSession,
   BrowserShellWorkOSAuthUser,
 } from '@shared/workos-auth/contracts'
@@ -33,24 +39,17 @@ export type WorkOSAuthStoreSchema = {
   pkce: StoredWorkOSAuthPkce | null
 }
 
-export type WorkOSAuthTokenUser = {
-  id: string
-  email: string
-  firstName?: string
-  lastName?: string
-  profilePictureUrl?: string
-  emailVerified?: boolean
-}
+export type BrowserShellWorkOSAuthBackendResponse =
+  | (WorkOSAuthSessionTokenResponse & {
+      needsEmailVerification?: false
+      error?: string
+      code?: string
+    })
+  | (WorkOSAuthEmailVerificationRequiredResponse & {
+      error?: string
+      code?: string
+    })
 
-export type WorkOSAuthTokenResponse = {
-  accessToken: string
-  refreshToken: string
-  user?: WorkOSAuthTokenUser
-  needsEmailVerification?: boolean
-  pendingAuthenticationToken?: string
-  email?: string
-  error?: string
-  code?: string
-}
+export type { WorkOSAuthSessionTokenResponse, WorkOSAuthUser, WorkOSAuthTokenResponse }
 
 export type WorkOSAuthEndpoint = 'exchange' | 'password' | 'refresh' | 'signup' | 'verify-email'

@@ -55,6 +55,7 @@
     "@earendil-works/pi-coding-agent": "0.74.0",
     "@inspector/brand": "workspace:*",
     "@inspector/chat-core": "workspace:*",
+    "@inspector/contracts": "workspace:*",
     "@pierre/diffs": "^1.1.16",
     "@sandbox-technologies/release-kit": "workspace:*",
     "@sentry/electron": "^7.10.0",

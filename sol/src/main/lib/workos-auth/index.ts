@@ -28,6 +28,7 @@ import {
   registerWorkOSAuthIpcHandlers as registerWorkOSAuthIpcAdapters,
   type WorkOSAuthIpcHandlers,
 } from './ipc-handlers'
+import { startMacAuthSession } from './native-auth-session'
 
 export { isWorkOSAuthCallbackUrl, WORKOS_AUTH_PROTOCOL } from './auth'
 
@@ -78,6 +79,23 @@ export async function signInToWorkOSAuth(
 ): Promise<BrowserShellWorkOSAuthActionResult> {
   try {
     const url = await getSignInUrl(request)
+    const nativeResult = await startMacAuthSession(url, WORKOS_AUTH_PROTOCOL)
+
+    if (nativeResult.type === 'success') {
+      const callbackResult = await handleWorkOSAuthCallbackUrl(nativeResult.callbackUrl)
+      return callbackResult.success
+        ? { success: true, session: callbackResult.session }
+        : { success: false, error: callbackResult.error }
+    }
+
+    if (nativeResult.type === 'canceled') {
+      return { success: false, error: 'Sign-in was canceled.' }
+    }
+
+    if (nativeResult.type === 'error') {
+      return { success: false, error: nativeResult.error }
+    }
+
     await shell.openExternal(url)
     return { success: true }
   } catch (error) {

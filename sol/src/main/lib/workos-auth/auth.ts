@@ -21,11 +21,11 @@ import { WORKOS_AUTH_REDIRECT_URI } from './protocol'
 import type {
   AccessTokenPayload,
   StoredWorkOSAuthSession,
-  StoredWorkOSAuthUser,
+  BrowserShellWorkOSAuthBackendResponse,
   WorkOSAuthCallbackResult,
   WorkOSAuthEndpoint,
+  WorkOSAuthSessionTokenResponse,
   WorkOSAuthStoreSchema,
-  WorkOSAuthTokenResponse,
 } from './types'
 
 export { isWorkOSAuthCallbackUrl, WORKOS_AUTH_REDIRECT_URI }
@@ -39,7 +39,10 @@ function requireConfig(name: string, value: string | undefined): string {
 }
 
 const CLIENT_ID = requireConfig('MAIN_VITE_WORKOS_CLIENT_ID', import.meta.env.MAIN_VITE_WORKOS_CLIENT_ID)
-const BACKEND_BASE_URL = requireConfig('INSPECTOR_API_BASE_URL', process.env.INSPECTOR_API_BASE_URL).replace(/\/$/, '')
+const BACKEND_BASE_URL = requireConfig(
+  'MAIN_VITE_INSPECTOR_API_BASE_URL',
+  import.meta.env.MAIN_VITE_INSPECTOR_API_BASE_URL,
+).replace(/\/$/, '')
 const PKCE_TTL_MS = 10 * 60 * 1000
 const TOKEN_REFRESH_BUFFER_MS = 10 * 1000
 const AUTH_HTTP_TIMEOUT_MS = 30_000
@@ -108,42 +111,26 @@ function toPublicSession(session: StoredWorkOSAuthSession | null): BrowserShellW
   }
 }
 
-function normalizeUser(user: NonNullable<WorkOSAuthTokenResponse['user']>): StoredWorkOSAuthUser {
-  return {
-    id: user.id,
-    email: user.email,
-    ...(user.firstName !== undefined ? { firstName: user.firstName } : {}),
-    ...(user.lastName !== undefined ? { lastName: user.lastName } : {}),
-    ...(user.profilePictureUrl !== undefined ? { profilePictureUrl: user.profilePictureUrl } : {}),
-    emailVerified: user.emailVerified,
-  }
-}
-
 function createStoredSession(
-  response: WorkOSAuthTokenResponse,
-  user: StoredWorkOSAuthUser,
+  response: WorkOSAuthSessionTokenResponse,
 ): StoredWorkOSAuthSession {
   return {
     accessToken: response.accessToken,
     refreshToken: response.refreshToken,
-    user,
+    user: response.user,
     sessionId: getSessionIdFromToken(response.accessToken),
     expiresAt: getTokenExpiresAt(response.accessToken),
   }
 }
 
 function persistTokenResponse(
-  response: WorkOSAuthTokenResponse,
-  previousUser?: StoredWorkOSAuthUser,
+  response: BrowserShellWorkOSAuthBackendResponse,
 ): BrowserShellWorkOSAuthSession {
-  if (!response.accessToken || !response.refreshToken) {
+  if (!('accessToken' in response) || !response.accessToken || !response.refreshToken) {
     throw new Error('Auth response did not include tokens')
   }
 
-  const user = response.user ? normalizeUser(response.user) : previousUser
-  if (!user) throw new Error('Auth response did not include a user')
-
-  const session = createStoredSession(response, user)
+  const session = createStoredSession(response)
   store.delete('pkce')
   store.set('session', session)
   return toPublicSession(session)
@@ -156,7 +143,7 @@ function randomState(): string {
 async function postAuthJson(
   path: WorkOSAuthEndpoint,
   body: Record<string, unknown>,
-): Promise<WorkOSAuthTokenResponse> {
+): Promise<BrowserShellWorkOSAuthBackendResponse> {
   let response: Response
   try {
     response = await fetch(`${BACKEND_BASE_URL}/api/auth/workos/${path}`, {
@@ -173,13 +160,13 @@ async function postAuthJson(
   }
 
   const text = await response.text()
-  const parsed: Partial<WorkOSAuthTokenResponse> = text
-    ? JSON.parse(text) as Partial<WorkOSAuthTokenResponse>
+  const parsed: Partial<BrowserShellWorkOSAuthBackendResponse> = text
+    ? JSON.parse(text) as Partial<BrowserShellWorkOSAuthBackendResponse>
     : {}
   if (!response.ok) {
     throw new Error(parsed.error || text || `Sol auth failed with HTTP ${response.status}`)
   }
-  return parsed as WorkOSAuthTokenResponse
+  return parsed as BrowserShellWorkOSAuthBackendResponse
 }
 
 export async function getSignInUrl(request: BrowserShellWorkOSAuthSignInRequest = {}): Promise<string> {
@@ -234,7 +221,7 @@ async function refreshSession(session: StoredWorkOSAuthSession): Promise<Browser
   const refreshed = await postAuthJson('refresh', {
     refreshToken: session.refreshToken,
   })
-  return persistTokenResponse(refreshed, session.user)
+  return persistTokenResponse(refreshed)
 }
 
 export async function getSession(): Promise<BrowserShellWorkOSAuthSession> {

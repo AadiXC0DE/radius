@@ -540,6 +540,9 @@ importers:
       '@inspector/chat-core':
         specifier: workspace:*
         version: link:../packages/chat-core
+      '@inspector/contracts':
+        specifier: workspace:*
+        version: link:../packages/contracts
       '@pierre/diffs':
         specifier: ^1.1.16
         version: 1.1.16(react-dom@19.2.5(react@19.2.5))(react@19.2.5)

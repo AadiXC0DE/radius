@@ -39,8 +39,18 @@ const packageMetadata = JSON.parse(readFileSync(resolve(__dirname, 'package.json
 const packageVersion = readPackageVersion(packageMetadata)
 const enableSourceMaps = readSentrySourceMapsEnabled()
 const rendererSentryDefines = buildRendererSentryDefines(packageMetadata)
-const bundledMainDeps = ['@sandbox-technologies/release-kit/desktop', '@sandbox-technologies/release-kit/electron', '@inspector/chat-core']
-const bundledPreloadDeps = ['@sandbox-technologies/release-kit/desktop', '@inspector/chat-core', '@sentry/electron']
+const bundledMainDeps = [
+  '@sandbox-technologies/release-kit/desktop',
+  '@sandbox-technologies/release-kit/electron',
+  '@inspector/chat-core',
+  '@inspector/contracts',
+]
+const bundledPreloadDeps = [
+  '@sandbox-technologies/release-kit/desktop',
+  '@inspector/chat-core',
+  '@inspector/contracts',
+  '@sentry/electron',
+]
 const renderProbeAliases: SolViteAlias[] = RENDER_PROBE_ENABLED
   ? [
       // React 19's profiling entry exports the client APIs and imports
