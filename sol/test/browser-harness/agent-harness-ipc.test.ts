@@ -32,3 +32,22 @@ test('agent harness IPC is gated and returns browser RPC config with a synthetic
   assert.match(preloadApi, /releaseBrowserHarnessSession/)
   assert.match(preload, /agentHarnessApi/)
 })
+
+test('conversation disposal reaches the browser session registry end to end', async () => {
+  const contracts = await source('sol/src/shared/browser-harness/agent-harness-contracts.ts')
+  const ipc = await source('sol/src/main/features/browser-harness/rpc/agent-harness-ipc.ts')
+  const preloadApi = await source('sol/src/preload/features/browser-harness/api.ts')
+  const chatHost = await source('sol/src/renderer/features/chat/host/browser-shell-chat-host.tsx')
+  const main = await source('sol/src/main/index.ts')
+
+  assert.match(contracts, /BROWSER_HARNESS_CONVERSATION_DISPOSED_CHANNEL/)
+  assert.match(contracts, /reason: 'closed' \| 'deleted'/)
+  assert.match(preloadApi, /notifyConversationDisposed/)
+  // Closing a conversation hands agent tabs to the user; deleting closes them.
+  assert.match(chatHost, /notifyConversationDisposed\?\.\(\{\s*scopeId,\s*conversationId,\s*reason: 'closed',\s*\}\)/)
+  assert.match(chatHost, /notifyConversationDisposed\?\.\(\{\s*scopeId,\s*conversationId,\s*reason: 'deleted',\s*\}\)/)
+  assert.match(ipc, /disposeByConversation/)
+  assert.match(ipc, /payload\.reason === 'deleted' \? 'conversation-deleted' : 'conversation-closed'/)
+  // App quit detaches CDP across all sessions.
+  assert.match(main, /browserSessions\.disposeAll\('quit'\)/)
+})

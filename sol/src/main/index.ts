@@ -248,6 +248,7 @@ import {
 import { registerTooltipHandlers } from '@main/features/tooltip/tooltip'
 import { registerTranslationHandlers } from '@main/features/translation/translation-offers'
 import { registerBrowserHarnessFeature } from '@main/features/browser-harness/register-browser-harness-feature'
+import { browserSessions } from '@main/features/browser-harness/session/index'
 import { cleanupTabSwitcherSessionsForWindow, registerTabSwitcherHandlers } from '@main/features/tabs/tab-switcher'
 import { cleanupTabTearOutState, queuePendingTabAdoption, registerTabTearOutHandlers } from '@main/features/tabs/tab-tearout'
 import { registerWindowDragHandlers } from '@main/features/window/window-drag'
@@ -259,7 +260,12 @@ import {
   setTrafficLightVisibility,
 } from '@main/windows/browser-window-options'
 import { buildBrowserUserAgent } from '@main/lib/browser-user-agent'
-import { configureProfileSettingsActions, openSettingsWindow, refreshSettingsWindow } from '@main/features/settings/settings-router'
+import {
+  configureProfileSettingsActions,
+  openSettingsWindow,
+  refreshSettingsWindow,
+  shutdownSettingsRouter,
+} from '@main/features/settings/settings-router'
 import {
   getNativeSettingsPreferences,
   type NativeSettingsPreferences,
@@ -2141,6 +2147,11 @@ app.on('window-all-closed', () => {
 // to 19848, and the next attempt fails with EADDRINUSE.
 app.on('before-quit', () => {
   appQuitRequested = true
+  void shutdownSettingsRouter().catch((error) => {
+    console.warn('[main] Settings router shutdown failed', error)
+  })
   browserShellTerminalService.stopAll()
   stopWorkOSCallbackServer()
+  // Detach the browser harness's CDP sessions; Electron tears down the pages.
+  void browserSessions.disposeAll('quit')
 })

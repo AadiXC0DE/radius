@@ -470,6 +470,10 @@ test('native settings refreshes provider state after Pi config file edits', () =
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,
+    /persistent:\s*false/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
     /\.on\('add', onConfigChange\)[\s\S]*\.on\('change', onConfigChange\)[\s\S]*\.on\('unlink', onConfigChange\)/,
   )
   assert.match(
@@ -479,6 +483,14 @@ test('native settings refreshes provider state after Pi config file edits', () =
   assert.match(
     SETTINGS_ROUTER_SOURCE,
     /onClose: \(\) => \{[\s\S]*stopPiConfigRefreshWatcher\(\)/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /export async function shutdownSettingsRouter\(\): Promise<void>[\s\S]*await stopPiConfigRefreshWatcher\(\)/,
+  )
+  assert.match(
+    MAIN_SOURCE,
+    /app\.on\('before-quit', \(\) => \{[\s\S]*shutdownSettingsRouter\(\)/,
   )
 })
 

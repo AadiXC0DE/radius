@@ -5,11 +5,15 @@ import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/ag
 import {
   AGENT_HARNESS_CREATE_SESSION_CHANNEL,
   AGENT_HARNESS_RELEASE_SESSION_CHANNEL,
+  BROWSER_HARNESS_CONVERSATION_DISPOSED_CHANNEL,
   type AgentHarnessCreateSessionRequest,
   type AgentHarnessCreateSessionResponse,
   type AgentHarnessReleaseSessionRequest,
   type AgentHarnessReleaseSessionResponse,
+  type BrowserHarnessConversationDisposedEvent,
 } from '@shared/browser-harness/agent-harness-contracts'
+
+import { browserSessions } from '../session/index.ts'
 
 import {
   createBrowserHarnessControlLease,
@@ -77,6 +81,18 @@ export function registerAgentHarnessIpcHandlers(): void {
   ipcMain.handle(
     AGENT_HARNESS_RELEASE_SESSION_CHANNEL,
     (_event, request: AgentHarnessReleaseSessionRequest = {}) => releaseAgentHarnessSession(request),
+  )
+  ipcMain.on(
+    BROWSER_HARNESS_CONVERSATION_DISPOSED_CHANNEL,
+    (_event, payload: BrowserHarnessConversationDisposedEvent) => {
+      if (!payload || typeof payload.conversationId !== 'string' || !payload.conversationId) return
+      const reason = payload.reason === 'deleted' ? 'conversation-deleted' : 'conversation-closed'
+      void browserSessions.disposeByConversation(
+        typeof payload.scopeId === 'string' && payload.scopeId ? payload.scopeId : undefined,
+        payload.conversationId,
+        reason,
+      )
+    },
   )
 }
 

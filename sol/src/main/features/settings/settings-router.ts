@@ -220,7 +220,7 @@ function getMacPresenter(): SettingsWindowPresenter {
     bridge,
     onBridgeUnavailable: () => {
       macPresenter = null
-      stopPiConfigRefreshWatcher()
+      void stopPiConfigRefreshWatcher()
       notifyNoElectronSettingsWindow()
     },
     onAction: (action) => {
@@ -230,7 +230,7 @@ function getMacPresenter(): SettingsWindowPresenter {
     },
     onClose: () => {
       latestMacOptions = undefined
-      stopPiConfigRefreshWatcher()
+      void stopPiConfigRefreshWatcher()
     },
   })
 
@@ -266,6 +266,7 @@ function startPiConfigRefreshWatcher(): void {
     },
     disableGlobbing: true,
     ignoreInitial: true,
+    persistent: false,
   })
 
   const onConfigChange = (filePath: string): void => {
@@ -283,7 +284,7 @@ function startPiConfigRefreshWatcher(): void {
     })
 }
 
-function stopPiConfigRefreshWatcher(): void {
+async function stopPiConfigRefreshWatcher(): Promise<void> {
   if (piConfigRefreshTimer) {
     clearTimeout(piConfigRefreshTimer)
     piConfigRefreshTimer = null
@@ -291,7 +292,15 @@ function stopPiConfigRefreshWatcher(): void {
 
   const watcher = piConfigWatcher
   piConfigWatcher = null
-  void watcher?.close()
+  if (!watcher) {
+    return
+  }
+
+  try {
+    await watcher.close()
+  } catch (error) {
+    console.warn('[settings-router] Pi config watcher failed to close', error)
+  }
 }
 
 function scheduleMacPresenterRefresh(): void {
@@ -362,7 +371,7 @@ async function handleMacNativeAction(action: NativeSettingsAction): Promise<void
       await clearStoredWorkOSTokens()
       macPresenter?.close()
       latestMacOptions = undefined
-      stopPiConfigRefreshWatcher()
+      await stopPiConfigRefreshWatcher()
       return
     case 'check-for-updates':
       await runQuietSettingsUpdate(() => checkForBrowserShellUpdatesManually({ showNativePrompt: false }))
@@ -702,7 +711,26 @@ export function closeSettingsWindow(): void {
   }
 
   getMacPresenter().close()
-  stopPiConfigRefreshWatcher()
+  void stopPiConfigRefreshWatcher()
+}
+
+export async function shutdownSettingsRouter(): Promise<void> {
+  if (macRefreshTimer) {
+    clearTimeout(macRefreshTimer)
+    macRefreshTimer = null
+  }
+
+  latestMacOptions = undefined
+  const presenter = macPresenter
+  macPresenter = null
+
+  try {
+    presenter?.close()
+  } catch (error) {
+    console.warn('[settings-router] Native settings presenter failed to close', error)
+  }
+
+  await stopPiConfigRefreshWatcher()
 }
 
 export function configureProfileSettingsActions(handlers: {
