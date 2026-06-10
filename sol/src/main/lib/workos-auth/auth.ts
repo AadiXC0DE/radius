@@ -46,6 +46,8 @@ const BACKEND_BASE_URL = requireConfig(
 const PKCE_TTL_MS = 10 * 60 * 1000
 const TOKEN_REFRESH_BUFFER_MS = 10 * 1000
 const AUTH_HTTP_TIMEOUT_MS = 30_000
+const AUTH_DEBUG_ENABLED = process.env.SOL_WORKOS_AUTH_DEBUG === '1'
+const AUTH_LOG_PREFIX = '[browser-shell:workos-auth]'
 
 const workos = createWorkOS({ clientId: CLIENT_ID })
 const store = new Store<WorkOSAuthStoreSchema>({
@@ -57,6 +59,32 @@ const store = new Store<WorkOSAuthStoreSchema>({
 })
 
 let inflightRefresh: Promise<BrowserShellWorkOSAuthSession> | null = null
+
+function authDebug(event: string, detail: Record<string, unknown> = {}): void {
+  if (!AUTH_DEBUG_ENABLED) return
+  console.info(AUTH_LOG_PREFIX, event, detail)
+}
+
+function describeAuthError(error: unknown): Record<string, unknown> {
+  if (!(error instanceof Error)) return { error: String(error) }
+  const withCause = error as Error & { cause?: unknown; code?: string }
+  return {
+    name: error.name,
+    message: error.message,
+    code: withCause.code,
+    cause: withCause.cause instanceof Error
+      ? {
+          name: withCause.cause.name,
+          message: withCause.cause.message,
+          code: (withCause.cause as Error & { code?: string }).code,
+        }
+      : withCause.cause,
+  }
+}
+
+function authRequestUrl(path: WorkOSAuthEndpoint): string {
+  return `${BACKEND_BASE_URL}/api/auth/workos/${path}`
+}
 
 function parseJwtPayload(token: string): AccessTokenPayload {
   const parts = token.split('.')
@@ -144,15 +172,31 @@ async function postAuthJson(
   path: WorkOSAuthEndpoint,
   body: Record<string, unknown>,
 ): Promise<BrowserShellWorkOSAuthBackendResponse> {
+  const url = authRequestUrl(path)
+  const startedAt = Date.now()
+  authDebug('backend-request:start', {
+    path,
+    url,
+    clientId: CLIENT_ID,
+    bodyKeys: Object.keys(body),
+    timeoutMs: AUTH_HTTP_TIMEOUT_MS,
+  })
+
   let response: Response
   try {
-    response = await fetch(`${BACKEND_BASE_URL}/api/auth/workos/${path}`, {
+    response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ clientId: CLIENT_ID, ...body }),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(AUTH_HTTP_TIMEOUT_MS),
     })
   } catch (error) {
+    authDebug('backend-request:fetch-error', {
+      path,
+      url,
+      elapsedMs: Date.now() - startedAt,
+      ...describeAuthError(error),
+    })
     if ((error as { name?: string })?.name === 'TimeoutError') {
       throw new Error(`Sol auth timed out after ${AUTH_HTTP_TIMEOUT_MS / 1000}s. Check your connection and try again.`)
     }
@@ -160,6 +204,15 @@ async function postAuthJson(
   }
 
   const text = await response.text()
+  authDebug('backend-request:response', {
+    path,
+    url,
+    elapsedMs: Date.now() - startedAt,
+    status: response.status,
+    ok: response.ok,
+    contentType: response.headers.get('content-type'),
+    responseBytes: Buffer.byteLength(text),
+  })
   const parsed: Partial<BrowserShellWorkOSAuthBackendResponse> = text
     ? JSON.parse(text) as Partial<BrowserShellWorkOSAuthBackendResponse>
     : {}
@@ -177,6 +230,16 @@ export async function getSignInUrl(request: BrowserShellWorkOSAuthSignInRequest 
   const screenHint = provider === 'authkit' ? request.screenHint : undefined
 
   store.set('pkce', { codeVerifier, state, expiresAt: Date.now() + PKCE_TTL_MS })
+  authDebug('authorization-url:create', {
+    provider,
+    clientId: CLIENT_ID,
+    backendBaseUrl: BACKEND_BASE_URL,
+    redirectUri: WORKOS_AUTH_REDIRECT_URI,
+    hasLoginHint: Boolean(loginHint),
+    screenHint,
+    stateLength: state.length,
+    pkceExpiresAt: Date.now() + PKCE_TTL_MS,
+  })
 
   return workos.userManagement.getAuthorizationUrl({
     redirectUri: WORKOS_AUTH_REDIRECT_URI,
@@ -198,6 +261,13 @@ export async function handleCallback(code: string, state: string | null): Promis
   }
   const stateValidation = validateWorkOSAuthCallbackState(state, pkce.state)
   if (!stateValidation.ok) throw new Error(stateValidation.error)
+  authDebug('callback:validated', {
+    hasCode: Boolean(code),
+    codeLength: code.length,
+    hasState: Boolean(state),
+    stateLength: state?.length ?? 0,
+    pkceExpiresInMs: pkce.expiresAt - Date.now(),
+  })
 
   const auth = await postAuthJson('exchange', {
     code,
@@ -208,11 +278,18 @@ export async function handleCallback(code: string, state: string | null): Promis
 
 export async function handleCallbackUrl(rawUrl: string): Promise<WorkOSAuthCallbackResult> {
   const parsed = parseWorkOSAuthCallbackUrl(rawUrl)
+  authDebug('callback-url:parsed', {
+    ok: parsed.ok,
+    hasCode: parsed.ok ? Boolean(parsed.code) : false,
+    hasState: parsed.ok ? Boolean(parsed.state) : false,
+    error: parsed.ok ? undefined : parsed.error,
+  })
   if (!parsed.ok) return { success: false, error: parsed.error }
 
   try {
     return { success: true, session: await handleCallback(parsed.code, parsed.state) }
   } catch (error) {
+    authDebug('callback-url:failed', describeAuthError(error))
     return { success: false, error: error instanceof Error ? error.message : String(error) }
   }
 }

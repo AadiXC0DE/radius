@@ -27,27 +27,23 @@ export type WorkOSAuthCredentialResponse =
   | WorkOSAuthSessionTokenResponse
   | WorkOSAuthEmailVerificationRequiredResponse
 
-export type WorkOSAuthClientRequest = {
-  clientId?: string
-}
-
-export type WorkOSAuthExchangeRequest = WorkOSAuthClientRequest & {
+export type WorkOSAuthExchangeRequest = {
   code: string
   codeVerifier?: string
 }
 
-export type WorkOSAuthPasswordRequest = WorkOSAuthClientRequest & {
+export type WorkOSAuthPasswordRequest = {
   email: string
   password: string
 }
 
 export type WorkOSAuthSignupRequest = WorkOSAuthPasswordRequest
 
-export type WorkOSAuthVerifyEmailRequest = WorkOSAuthClientRequest & {
+export type WorkOSAuthVerifyEmailRequest = {
   pendingAuthenticationToken: string
   code: string
 }
 
-export type WorkOSAuthRefreshRequest = WorkOSAuthClientRequest & {
+export type WorkOSAuthRefreshRequest = {
   refreshToken: string
 }

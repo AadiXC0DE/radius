@@ -37,6 +37,13 @@ type WorkOSAuthRuntime = {
 }
 
 let runtime: WorkOSAuthRuntime = {}
+const AUTH_DEBUG_ENABLED = process.env.SOL_WORKOS_AUTH_DEBUG === '1'
+const AUTH_LOG_PREFIX = '[browser-shell:workos-auth]'
+
+function authDebug(event: string, detail: Record<string, unknown> = {}): void {
+  if (!AUTH_DEBUG_ENABLED) return
+  console.info(AUTH_LOG_PREFIX, event, detail)
+}
 
 function isDefaultAppProcess(): boolean {
   return Boolean((process as NodeJS.Process & { defaultApp?: boolean }).defaultApp)
@@ -78,11 +85,29 @@ export async function signInToWorkOSAuth(
   request: BrowserShellWorkOSAuthSignInRequest = {},
 ): Promise<BrowserShellWorkOSAuthActionResult> {
   try {
+    authDebug('sign-in:start', {
+      provider: request.provider ?? 'authkit',
+      hasLoginHint: Boolean(request.loginHint?.trim()),
+      screenHint: request.screenHint,
+    })
     const url = await getSignInUrl(request)
+    authDebug('sign-in:url-ready', {
+      authorizationOrigin: new URL(url).origin,
+      authorizationPath: new URL(url).pathname,
+    })
     const nativeResult = await startMacAuthSession(url, WORKOS_AUTH_PROTOCOL)
+    authDebug('sign-in:native-result', {
+      type: nativeResult.type,
+      hasCallbackUrl: nativeResult.type === 'success',
+      error: nativeResult.type === 'error' ? nativeResult.error : undefined,
+    })
 
     if (nativeResult.type === 'success') {
       const callbackResult = await handleWorkOSAuthCallbackUrl(nativeResult.callbackUrl)
+      authDebug('sign-in:callback-result', {
+        success: callbackResult.success,
+        error: callbackResult.success ? undefined : callbackResult.error,
+      })
       return callbackResult.success
         ? { success: true, session: callbackResult.session }
         : { success: false, error: callbackResult.error }
@@ -97,8 +122,12 @@ export async function signInToWorkOSAuth(
     }
 
     await shell.openExternal(url)
+    authDebug('sign-in:fallback-open-external')
     return { success: true }
   } catch (error) {
+    authDebug('sign-in:failed', {
+      error: error instanceof Error ? error.message : String(error),
+    })
     return { success: false, error: errorMessage(error) }
   }
 }
