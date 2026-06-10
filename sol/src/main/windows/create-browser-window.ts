@@ -6,6 +6,7 @@ import {
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
 import {
+  applyBrowserWindowMode,
   buildBrowserWindowOptions,
   keepTrafficLightsVisibleInFullscreen,
   type BrowserWindowMode,
@@ -253,6 +254,7 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
   ))
   const windowId = window.id
   const { webContents } = window
+  applyBrowserWindowMode(window, mode)
   keepTrafficLightsVisibleInFullscreen(window)
   syncNativeBrowserTabRestore(window, initialTabSession)
   if (tabSessionWindowId) {

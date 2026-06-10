@@ -225,7 +225,7 @@
   min-width: 0;
   min-height: 100vh;
   place-items: center;
-  padding: 42px 18px 18px;
+  padding: 0;
   background: #fff;
   color: var(--sol-text-primary);
   font-family: var(--sol-font-sans);
@@ -239,20 +239,72 @@
 .sol-auth-gate__panel {
   position: relative;
   display: grid;
-  width: min(100%, 360px);
-  gap: 18px;
-  padding: 8px 4px 0;
+  grid-template-columns: 1fr 1fr;
+  width: 100%;
+  height: 100vh;
+  min-height: 0;
+  gap: 0;
+  padding: 0;
   border: 0;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
-  -webkit-app-region: no-drag;
+  overflow: hidden;
+}
+
+.sol-auth-gate__content {
+  display: grid;
+  width: min(100% - 96px, 420px);
+  align-content: center;
+  justify-self: center;
+  gap: 20px;
+  min-height: 0;
+  padding: 48px 0 28px;
+}
+
+.sol-auth-gate__brand-panel {
+  position: relative;
+  min-width: 0;
+  min-height: 100%;
+  overflow: hidden;
+  background: var(--sol-color-sky);
+  isolation: isolate;
+}
+
+.sol-auth-gate__brand-panel::before {
+  content: none;
+}
+
+.sol-auth-gate__brand-panel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background:
+    linear-gradient(115deg, rgb(var(--sol-color-sky-rgb) / 0.64), transparent 48%),
+    linear-gradient(0deg, rgb(var(--sol-color-deep-night-rgb) / 0.28), transparent 46%);
+  pointer-events: none;
+}
+
+.sol-auth-gate__brand-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: saturate(0.96) contrast(1.04);
+}
+
+.sol-auth-gate__intro {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
 }
 
 .sol-auth-gate__mark-shell {
   display: grid;
-  width: 62px;
-  height: 62px;
+  width: 88px;
+  height: 88px;
   place-items: center;
   justify-self: center;
   border: 0;
@@ -261,13 +313,48 @@
 }
 
 .sol-auth-gate__mark {
-  width: 48px;
-  color: var(--sol-color-charcoal);
+  display: block;
+  width: 84px;
+  height: 84px;
+  object-fit: contain;
+}
+
+.sol-auth-gate__copy {
+  display: grid;
+  gap: 7px;
+  justify-items: center;
+  text-align: center;
+}
+
+.sol-auth-gate__title {
+  margin: 0;
+  color: var(--sol-text-primary);
+  font-family: var(--sol-font-display);
+  font-size: 1.75rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.05;
+}
+
+.sol-auth-gate__description {
+  max-width: 320px;
+  margin: 0;
+  color: rgb(var(--sol-color-deep-night-rgb) / 0.62);
+  font-family: var(--sol-font-sans);
+  font-size: 0.875rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.35;
+}
+
+.sol-auth-gate__description strong {
+  color: rgb(var(--sol-color-deep-night-rgb) / 0.76);
+  font-weight: 600;
 }
 
 .sol-auth-gate__form {
   display: grid;
-  gap: 18px;
+  gap: 14px;
   margin: 0;
 }
 
@@ -276,9 +363,40 @@
   gap: 10px;
 }
 
+.sol-auth-gate__fields--auth-mode[data-auth-mode="login"] {
+  animation: sol-auth-login-fields-in 180ms ease both;
+}
+
+.sol-auth-gate__fields--auth-mode[data-auth-mode="signup"] {
+  animation: sol-auth-signup-fields-in 200ms ease both;
+}
+
+.sol-auth-gate__conditional-field {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translateY(-4px);
+  transition:
+    grid-template-rows 210ms ease,
+    opacity 160ms ease,
+    transform 210ms ease;
+}
+
+.sol-auth-gate__conditional-field > .sol-auth-gate__field {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.sol-auth-gate__conditional-field[data-visible="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transform: translateY(0);
+}
+
 .sol-auth-gate__hint {
   margin: 0 0 4px;
   color: var(--sol-text-secondary);
+  font-family: var(--sol-font-sans);
   font-size: 0.875rem;
   line-height: 1.35;
   text-align: center;
@@ -288,47 +406,117 @@
   margin: 0;
 }
 
+@keyframes sol-auth-login-fields-in {
+  from {
+    opacity: 0.7;
+    transform: translateY(-6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes sol-auth-signup-fields-in {
+  from {
+    opacity: 0.7;
+    transform: translateY(6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .sol-auth-gate__field {
-  display: grid;
-  gap: 6px;
+  position: relative;
+  display: block;
   color: var(--sol-text-secondary);
-  font-size: 0.8125rem;
-  font-weight: 500;
 }
 
 .sol-auth-gate__field input {
-  height: 42px;
+  height: 54px;
   width: 100%;
   box-sizing: border-box;
   border: 1px solid rgb(var(--sol-color-deep-night-rgb) / 0.14);
   border-radius: 8px;
   background: #fff;
   color: var(--sol-text-primary);
-  font: inherit;
+  font-family: var(--sol-font-sans);
   font-size: 0.9375rem;
   font-weight: 400;
+  letter-spacing: 0;
   outline: none;
   padding: 0 12px;
+  -webkit-app-region: no-drag;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    padding 140ms ease;
+}
+
+.sol-auth-gate__field span {
+  position: absolute;
+  top: 7px;
+  left: 12px;
+  z-index: 1;
+  color: rgb(var(--sol-color-deep-night-rgb) / 0.44);
+  font-family: var(--sol-font-sans);
+  font-size: 0.6875rem;
+  font-weight: 400;
+  line-height: 1;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(6px);
+  transition:
+    color 140ms ease,
+    opacity 140ms ease,
+    transform 140ms ease;
 }
 
 .sol-auth-gate__field input::placeholder {
   color: rgb(var(--sol-color-deep-night-rgb) / 0.34);
+  font-weight: 400;
 }
 
 .sol-auth-gate__field input:focus {
-  border-color: rgb(var(--sol-color-deep-night-rgb) / 0.34);
-  box-shadow: 0 0 0 3px rgb(var(--sol-color-deep-night-rgb) / 0.05);
+  border-color: rgb(var(--sol-color-sky-rgb) / 0.92);
+  box-shadow: 0 0 0 1px rgb(var(--sol-color-sky-rgb) / 0.88);
+  padding-top: 16px;
+}
+
+.sol-auth-gate__field:has(input:focus) span,
+.sol-auth-gate__field:has(input:not(:placeholder-shown)) span {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.sol-auth-gate__field:has(input:focus) span {
+  color: rgb(var(--sol-color-deep-night-rgb) / 0.5);
+}
+
+.sol-auth-gate__field:has(input:focus) input::placeholder,
+.sol-auth-gate__field:has(input:not(:placeholder-shown)) input::placeholder {
+  color: transparent;
 }
 
 .sol-auth-gate__actions {
   display: grid;
-  gap: 8px;
+  gap: 12px;
 }
 
-.sol-auth-gate__oauth-row {
+.sol-auth-gate__oauth-group {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 8px;
+  gap: 10px;
+}
+
+.sol-auth-gate__primary,
+.sol-auth-gate__secondary,
+.sol-auth-gate__mode-switch,
+.sol-auth-gate__oauth-button {
+  -webkit-app-region: no-drag;
 }
 
 .sol-auth-gate__primary,
@@ -351,6 +539,45 @@
     background-color 140ms ease,
     color 140ms ease,
     transform 140ms ease;
+}
+
+.sol-auth-gate__mode-switch {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--sol-color-deep-night-rgb) / 0.62);
+  font-family: var(--sol-font-sans);
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.25;
+  padding: 0;
+  text-align: center;
+  transition:
+    color 140ms ease,
+    opacity 140ms ease;
+}
+
+.sol-auth-gate__mode-switch:hover:not(:disabled) {
+  color: var(--sol-text-primary);
+}
+
+.sol-auth-gate__button-label,
+.sol-auth-gate__mode-switch-label {
+  display: inline-block;
+  animation: sol-auth-copy-in 160ms ease both;
+}
+
+@keyframes sol-auth-copy-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .sol-auth-gate__primary {
@@ -380,6 +607,25 @@
   font-size: 0.875rem;
 }
 
+.sol-auth-gate__divider {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  color: rgb(var(--sol-color-deep-night-rgb) / 0.38);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1;
+  margin: 0;
+}
+
+.sol-auth-gate__divider::before,
+.sol-auth-gate__divider::after {
+  content: "";
+  height: 1px;
+  background: rgb(var(--sol-color-deep-night-rgb) / 0.12);
+}
+
 .sol-auth-gate__oauth-button:hover:not(:disabled) {
   border-color: rgb(var(--sol-color-deep-night-rgb) / 0.22);
   background: rgb(var(--sol-color-deep-night-rgb) / 0.025);
@@ -394,6 +640,7 @@
 
 .sol-auth-gate__primary:focus-visible,
 .sol-auth-gate__secondary:focus-visible,
+.sol-auth-gate__mode-switch:focus-visible,
 .sol-auth-gate__oauth-button:focus-visible {
   outline: 2px solid rgb(var(--sol-color-sky-rgb) / 0.76);
   outline-offset: 3px;
@@ -401,6 +648,7 @@
 
 .sol-auth-gate__primary:disabled,
 .sol-auth-gate__secondary:disabled,
+.sol-auth-gate__mode-switch:disabled,
 .sol-auth-gate__oauth-button:disabled {
   cursor: default;
   opacity: 0.58;
@@ -416,13 +664,13 @@
   line-height: 1.4;
 }
 
-@media (max-width: 520px) {
-  .sol-auth-gate {
-    padding: 42px 18px 18px;
-  }
-
-  .sol-auth-gate__panel {
-    width: min(100%, 340px);
+@media (prefers-reduced-motion: reduce) {
+  .sol-auth-gate__fields--auth-mode,
+  .sol-auth-gate__conditional-field,
+  .sol-auth-gate__button-label,
+  .sol-auth-gate__mode-switch-label {
+    animation: none;
+    transition: none;
   }
 }
 

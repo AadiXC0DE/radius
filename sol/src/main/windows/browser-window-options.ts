@@ -38,10 +38,10 @@ export const BROWSER_WINDOW_DEFAULT_SIZE = {
 } as const
 
 export const AUTH_WINDOW_DEFAULT_SIZE = {
-  width: 540,
-  height: 700,
-  minWidth: 460,
-  minHeight: 560,
+  width: 1120,
+  height: 760,
+  minWidth: 1120,
+  minHeight: 760,
 } as const
 
 type WithWindowButtonControls = BrowserWindow & {
@@ -109,6 +109,10 @@ export function applyBrowserWindowMode(
   if (window.isDestroyed()) return
   const size = mode === 'auth' ? AUTH_WINDOW_DEFAULT_SIZE : BROWSER_WINDOW_DEFAULT_SIZE
   window.setMinimumSize(size.minWidth, size.minHeight)
+  if (mode === 'auth') {
+    window.setSize(size.width, size.height, true)
+    window.center()
+  }
   window.setResizable(mode === 'browser')
   window.setMaximizable(mode === 'browser')
   window.setFullScreenable(mode === 'browser')
