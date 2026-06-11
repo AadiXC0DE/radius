@@ -6,6 +6,17 @@ import {
   findRowIndexAt,
   findVisibleRange,
 } from '../../src/renderer/features/project-git/components/project-git-virtual-list'
+import {
+  DIFF_ROW_BODY_CHROME_HEIGHT,
+  DIFF_ROW_ESTIMATED_CONTEXT_LINES,
+  DIFF_ROW_HEADER_HEIGHT,
+  DIFF_ROW_HUNK_SEPARATOR_HEIGHT,
+  DIFF_ROW_LINE_HEIGHT,
+  DIFF_ROW_PLACEHOLDER_BODY_HEIGHT,
+  estimateDiffRowHeight,
+} from '../../src/renderer/features/project-git/components/project-git-diff-row-height'
+import type { FileEntry } from '../../src/renderer/features/project-git/components/project-git-diff-panel-types'
+import { parsePatchToMetadata } from '../../src/renderer/features/project-git/project-git-patch-parse'
 
 test('computeRowOffsets builds prefix sums with the total at the end', () => {
   assert.deepEqual(computeRowOffsets([]), [0])
@@ -48,4 +59,133 @@ test('visible range stays small for a huge diff', () => {
   const range = findVisibleRange(offsets, 750_000, 900, 600)
   const renderedRows = range.endIndex - range.startIndex + 1
   assert.ok(renderedRows <= 9, `expected <= 9 rendered rows, got ${renderedRows}`)
+})
+
+function makeFileEntry(overrides: Partial<FileEntry> = {}): FileEntry {
+  return {
+    path: 'src/example.ts',
+    status: 'modified',
+    additions: 0,
+    deletions: 0,
+    hasLineStats: true,
+    baseBlobOid: 'base-oid',
+    currentBlobOid: 'current-oid',
+    isBinary: false,
+    revision: 'rev-1',
+    key: 'unstaged:src/example.ts',
+    mode: 'unstaged',
+    exactBodyKey: 'exact-key',
+    revisionBodyKey: 'revision-key',
+    bodyFamilyKey: 'family-key',
+    bodyMetadata: null,
+    load: { kind: 'pending' },
+    ...overrides,
+  }
+}
+
+// Two hunks deep inside a large file: 499 unchanged lines before the first
+// hunk and 393 between the hunks, both rendered as single separator rows.
+const DEEP_FILE_PATCH = [
+  'diff --git a/src/example.ts b/src/example.ts',
+  'index 1111111..2222222 100644',
+  '--- a/src/example.ts',
+  '+++ b/src/example.ts',
+  '@@ -500,7 +500,8 @@ function nearTheMiddle() {',
+  ' context1',
+  ' context2',
+  ' context3',
+  '-old line',
+  '+new line',
+  '+added line',
+  ' context4',
+  ' context5',
+  ' context6',
+  '@@ -900,6 +901,7 @@ function nearTheEnd() {',
+  ' context1',
+  ' context2',
+  ' context3',
+  '+another added line',
+  ' context4',
+  ' context5',
+  ' context6',
+  '',
+].join('\n')
+
+test('loaded rows are estimated from per-hunk patch lines, not collapsed gap lines', () => {
+  const metadata = parsePatchToMetadata(DEEP_FILE_PATCH, 'src/example.ts', 'test-cache-key')
+  const entry = makeFileEntry({
+    additions: 3,
+    deletions: 1,
+    bodyMetadata: metadata,
+    load: { kind: 'ready', metadata },
+  })
+
+  // 9 patch lines in the first hunk, 7 in the second; the file-level count
+  // additionally carries the 499 + 393 collapsed gap lines that render as
+  // one separator row each.
+  const patchLines = 9 + 7
+  assert.equal(metadata.unifiedLineCount, 499 + 9 + 393 + 7)
+  assert.equal(
+    estimateDiffRowHeight(entry),
+    DIFF_ROW_HEADER_HEIGHT
+      + patchLines * DIFF_ROW_LINE_HEIGHT
+      + 2 * DIFF_ROW_HUNK_SEPARATOR_HEIGHT
+      + DIFF_ROW_BODY_CHROME_HEIGHT,
+  )
+})
+
+test('a hunk at the top of the file reserves no separator row', () => {
+  const patch = [
+    'diff --git a/src/example.ts b/src/example.ts',
+    'index 1111111..2222222 100644',
+    '--- a/src/example.ts',
+    '+++ b/src/example.ts',
+    '@@ -1,3 +1,4 @@',
+    ' context1',
+    '+added line',
+    ' context2',
+    ' context3',
+    '',
+  ].join('\n')
+  const metadata = parsePatchToMetadata(patch, 'src/example.ts', 'test-cache-key')
+  const entry = makeFileEntry({
+    additions: 1,
+    bodyMetadata: metadata,
+    load: { kind: 'ready', metadata },
+  })
+
+  assert.equal(
+    estimateDiffRowHeight(entry),
+    DIFF_ROW_HEADER_HEIGHT + 4 * DIFF_ROW_LINE_HEIGHT + DIFF_ROW_BODY_CHROME_HEIGHT,
+  )
+})
+
+test('unloaded auto-loading rows reserve space from enumerate line stats', () => {
+  const expected = DIFF_ROW_HEADER_HEIGHT
+    + (150 + DIFF_ROW_ESTIMATED_CONTEXT_LINES) * DIFF_ROW_LINE_HEIGHT
+    + DIFF_ROW_HUNK_SEPARATOR_HEIGHT
+    + DIFF_ROW_BODY_CHROME_HEIGHT
+
+  const pending = makeFileEntry({ additions: 120, deletions: 30 })
+  assert.equal(estimateDiffRowHeight(pending), expected)
+
+  const loading = makeFileEntry({ additions: 120, deletions: 30, load: { kind: 'loading' } })
+  assert.equal(estimateDiffRowHeight(loading), expected)
+})
+
+test('rows whose placeholder is the steady state keep the placeholder height', () => {
+  const placeholderHeight = DIFF_ROW_HEADER_HEIGHT + DIFF_ROW_PLACEHOLDER_BODY_HEIGHT
+
+  const deferred = makeFileEntry({
+    additions: 120,
+    deletions: 30,
+    load: { kind: 'deferred', reason: 'manual-load', canLoad: true },
+  })
+  assert.equal(estimateDiffRowHeight(deferred), placeholderHeight)
+
+  const binary = makeFileEntry({ isBinary: true, load: { kind: 'binary' } })
+  assert.equal(estimateDiffRowHeight(binary), placeholderHeight)
+
+  const statless = makeFileEntry({ hasLineStats: false })
+  assert.equal(estimateDiffRowHeight(statless), placeholderHeight)
 })

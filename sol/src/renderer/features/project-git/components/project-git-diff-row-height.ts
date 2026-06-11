@@ -1,0 +1,52 @@
+/**
+ * Deterministic row-height model for the diff panel's virtual list. Rows are
+ * monospace with a fixed line height, so heights are computable before
+ * anything renders; the virtual list measures rendered rows and corrects any
+ * residual estimate error with exact scroll anchoring. Kept free of renderer
+ * imports so the arithmetic is unit-testable.
+ */
+import type { FileEntry, FileLoadState } from './project-git-diff-panel-types'
+
+export const DIFF_ROW_HEADER_HEIGHT = 36
+export const DIFF_ROW_LINE_HEIGHT = 22
+export const DIFF_ROW_HUNK_SEPARATOR_HEIGHT = 22
+export const DIFF_ROW_BODY_CHROME_HEIGHT = 10
+export const DIFF_ROW_PLACEHOLDER_BODY_HEIGHT = 88
+// Bodies that will load without user action reserve space from enumerate
+// line stats before the patch arrives: changed lines plus one hunk's worth
+// of context (3 lines either side) and its gap separator row.
+export const DIFF_ROW_ESTIMATED_CONTEXT_LINES = 6
+
+export function estimateDiffRowHeight(entry: FileEntry): number {
+  const metadata = entry.bodyMetadata
+  if (metadata) {
+    // The file-level unifiedLineCount also counts every unchanged line inside
+    // the collapsed gaps before/between hunks, but each gap renders as a
+    // single separator row: count only per-hunk patch lines plus one
+    // separator per non-empty gap.
+    let patchLineCount = 0
+    let separatorCount = 0
+    for (const hunk of metadata.hunks) {
+      patchLineCount += hunk.unifiedLineCount
+      if (hunk.collapsedBefore > 0) separatorCount += 1
+    }
+    return DIFF_ROW_HEADER_HEIGHT
+      + patchLineCount * DIFF_ROW_LINE_HEIGHT
+      + separatorCount * DIFF_ROW_HUNK_SEPARATOR_HEIGHT
+      + DIFF_ROW_BODY_CHROME_HEIGHT
+  }
+  if (entry.hasLineStats && willLoadBodyWithoutUserAction(entry.load)) {
+    const changedLines = entry.additions + entry.deletions
+    return DIFF_ROW_HEADER_HEIGHT
+      + (changedLines + DIFF_ROW_ESTIMATED_CONTEXT_LINES) * DIFF_ROW_LINE_HEIGHT
+      + DIFF_ROW_HUNK_SEPARATOR_HEIGHT
+      + DIFF_ROW_BODY_CHROME_HEIGHT
+  }
+  // Deferred/binary/too-large/error rows keep rendering the placeholder body,
+  // so the placeholder height is their steady state, not a transient.
+  return DIFF_ROW_HEADER_HEIGHT + DIFF_ROW_PLACEHOLDER_BODY_HEIGHT
+}
+
+function willLoadBodyWithoutUserAction(load: FileLoadState): boolean {
+  return load.kind === 'pending' || load.kind === 'loading'
+}

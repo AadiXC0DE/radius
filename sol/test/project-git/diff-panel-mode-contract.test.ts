@@ -63,6 +63,10 @@ const VIRTUAL_LIST_SOURCE = readFileSync(
   join(process.cwd(), 'src/renderer/features/project-git/components/project-git-virtual-list.tsx'),
   'utf8',
 )
+const ROW_HEIGHT_SOURCE = readFileSync(
+  join(process.cwd(), 'src/renderer/features/project-git/components/project-git-diff-row-height.ts'),
+  'utf8',
+)
 const PANEL_TYPES_SOURCE = readFileSync(
   join(process.cwd(), 'src/renderer/features/project-git/components/project-git-diff-panel-types.ts'),
   'utf8',
@@ -305,8 +309,18 @@ test('diff panel positions scroll by exact arithmetic through the virtual list',
   // Deterministic row heights: estimates come from hunk metadata before any
   // row renders, and the list self-corrects from measurements with exact
   // scroll anchoring instead of timers, double-rAF, or overflow-anchor hacks.
-  assert.match(PANEL_SOURCE, /export function estimateDiffRowHeight\(entry: FileEntry\): number/)
-  assert.match(PANEL_SOURCE, /metadata\.unifiedLineCount \* DIFF_ROW_LINE_HEIGHT/)
+  assert.match(PANEL_SOURCE, /import \{ estimateDiffRowHeight \} from '\.\/project-git-diff-row-height'/)
+  assert.match(ROW_HEIGHT_SOURCE, /export function estimateDiffRowHeight\(entry: FileEntry\): number/)
+  // Loaded rows count per-hunk patch lines plus one separator per collapsed
+  // gap — never the file-level unifiedLineCount, which also counts every
+  // unchanged line hidden inside the gaps.
+  assert.match(ROW_HEIGHT_SOURCE, /patchLineCount \+= hunk\.unifiedLineCount/)
+  assert.match(ROW_HEIGHT_SOURCE, /if \(hunk\.collapsedBefore > 0\) separatorCount \+= 1/)
+  assert.doesNotMatch(ROW_HEIGHT_SOURCE, /metadata\.unifiedLineCount/)
+  // Unloaded auto-loading rows reserve space from enumerate line stats so the
+  // scrollbar approximates the full diff from the first frame.
+  assert.match(ROW_HEIGHT_SOURCE, /entry\.hasLineStats && willLoadBodyWithoutUserAction\(entry\.load\)/)
+  assert.match(ROW_HEIGHT_SOURCE, /entry\.additions \+ entry\.deletions/)
   assert.doesNotMatch(PANEL_SOURCE, /INITIAL_SCROLL_PRESERVATION_SUPPRESSION_MS/)
   assert.doesNotMatch(PANEL_SOURCE, /suppressInitialScrollPreservation/)
   assert.doesNotMatch(PANEL_SOURCE, /overflowAnchor/)

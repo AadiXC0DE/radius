@@ -6,8 +6,9 @@ import { RefreshCw, X } from 'lucide-react'
 import type { ProjectGitDiffMode } from '@shared/project-git/contracts'
 import { DiffFileSection } from './project-git-diff-file-section'
 import { BranchCompareSelector, DiffScopeSelector } from './project-git-diff-panel-controls'
-import type { FileEntry, ProjectGitDiffPanelProps } from './project-git-diff-panel-types'
+import type { ProjectGitDiffPanelProps } from './project-git-diff-panel-types'
 import { DIFF_THEME } from './project-git-diff-rendering'
+import { estimateDiffRowHeight } from './project-git-diff-row-height'
 import { useProjectGitDiffData, useDiffHeaderTotals } from './use-project-git-diff-data'
 import { useProjectGitPreferredEditor } from './use-project-git-preferred-editor'
 import { VirtualList, type VirtualListHandle, type VirtualListRow } from './project-git-virtual-list'
@@ -28,27 +29,6 @@ const DIFF_HIGHLIGHTER_OPTIONS = {
   theme: DIFF_THEME,
   lineDiffType: 'word-alt',
 } as const
-
-// Deterministic row-height model. Rows are monospace with a fixed line
-// height, so expanded heights are computable from hunk metadata before
-// anything renders; the virtual list measures rendered rows and corrects
-// any residual estimate error with exact scroll anchoring.
-const DIFF_ROW_HEADER_HEIGHT = 36
-const DIFF_ROW_LINE_HEIGHT = 22
-const DIFF_ROW_HUNK_SEPARATOR_HEIGHT = 22
-const DIFF_ROW_BODY_CHROME_HEIGHT = 10
-const DIFF_ROW_PLACEHOLDER_BODY_HEIGHT = 88
-
-export function estimateDiffRowHeight(entry: FileEntry): number {
-  const metadata = entry.bodyMetadata
-  if (metadata) {
-    return DIFF_ROW_HEADER_HEIGHT
-      + metadata.unifiedLineCount * DIFF_ROW_LINE_HEIGHT
-      + metadata.hunks.length * DIFF_ROW_HUNK_SEPARATOR_HEIGHT
-      + DIFF_ROW_BODY_CHROME_HEIGHT
-  }
-  return DIFF_ROW_HEADER_HEIGHT + DIFF_ROW_PLACEHOLDER_BODY_HEIGHT
-}
 
 const DIFF_SCROLLER_STYLE = {
   scrollbarColor: 'rgba(115, 115, 115, 0.35) transparent',
