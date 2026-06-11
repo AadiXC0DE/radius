@@ -14,6 +14,7 @@ import {
   type ProjectGitDiffDockState,
   type ProjectGitDiffToggleDetail,
 } from './project-git-diff-dock-state'
+import { useProjectGitDiffPrewarm } from './use-project-git-diff-prewarm'
 
 const DEFAULT_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX = 420
 export const MIN_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX = 340
@@ -58,6 +59,11 @@ export function ProjectGitDiffDockProvider({
   const canOpen = Boolean(attachedProjectPath)
   const [dockState, setDockState] = React.useState<ProjectGitDiffDockState>(CLOSED_PROJECT_GIT_DIFF_DOCK_STATE)
   const [widthPx, setWidthPx] = React.useState(DEFAULT_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX)
+
+  // Warm the diff while the dock is still closed: watch + enumerate as soon
+  // as the project attaches, so first open paints the file list (with exact
+  // hunk-stats heights) from the main-process cache instead of a spinner.
+  useProjectGitDiffPrewarm(attachedProjectPath)
 
   React.useEffect(() => {
     setDockState((current) => reconcileProjectGitDiffDockStateForProject(current, attachedProjectPath))
