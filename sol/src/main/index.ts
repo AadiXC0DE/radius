@@ -88,7 +88,7 @@ import {
 import { registerAuthDialogHandlers } from '@main/features/auth/auth-dialogs'
 import { registerJavaScriptDialogHandlers } from '@main/features/dialogs/javascript-dialogs'
 import { registerChatHistoryHandlers } from '@main/lib/chat/chat-history'
-import { createChatImageAttachmentFromPath } from '@main/lib/chat/image-attachments'
+import { createChatImageAttachmentsFromPaths } from '@main/lib/chat/image-attachments'
 import { registerChatTitleHandlers } from '@main/lib/chat/chat-title'
 import { registerProjectGitHandlers } from '@main/lib/project-git/project-git-ipc'
 import { closeAllProjectGitChangeWatches } from '@main/lib/project-git/project-git-change-service'
@@ -1804,9 +1804,7 @@ app.whenReady().then(async () => {
         return { success: false, paths: [] }
       }
 
-      const imageAttachments = (
-        await Promise.all(result.filePaths.map((filePath) => createChatImageAttachmentFromPath(filePath)))
-      ).filter((attachment): attachment is NonNullable<typeof attachment> => Boolean(attachment))
+      const imageAttachments = await createChatImageAttachmentsFromPaths(result.filePaths)
 
       return {
         success: true,

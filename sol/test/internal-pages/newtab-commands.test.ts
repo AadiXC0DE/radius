@@ -350,7 +350,7 @@ test('newtab image attachments flow from picker and drop into the seeded chat se
   )
   assert.match(
     mainIndexSource,
-    /createChatImageAttachmentFromPath/,
+    /createChatImageAttachmentsFromPaths/,
     'main file picker should delegate picked-image materialization out of the app entrypoint',
   )
   assert.match(

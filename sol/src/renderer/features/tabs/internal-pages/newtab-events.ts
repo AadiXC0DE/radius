@@ -10,6 +10,8 @@ import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contra
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '@shared/chat/contracts'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 
+import { isChatAttachmentPayload } from './newtab-command-table'
+
 type NewtabEventDetailWithTabId = { browserTabId: number }
 export type NewtabNavigationMode = 'push' | 'replace'
 
@@ -108,21 +110,7 @@ function isMentionContexts(value: unknown): value is MentionContextDescriptor[] 
 function isImageAttachments(value: unknown): value is ChatAttachment[] | undefined {
   if (value === undefined) return true
   if (!Array.isArray(value)) return false
-  return value.every((item) => {
-    if (!item || typeof item !== 'object') return false
-    const candidate = item as Partial<ChatAttachment>
-    return (
-      typeof candidate.originalName === 'string'
-      && candidate.originalName.length > 0
-      && (candidate.id === undefined || typeof candidate.id === 'string')
-      && (candidate.absolutePath === undefined || typeof candidate.absolutePath === 'string')
-      && (candidate.relativePath === undefined || typeof candidate.relativePath === 'string')
-      && (candidate.mimeType === undefined || typeof candidate.mimeType === 'string')
-      && (candidate.size === undefined || typeof candidate.size === 'number')
-      && (candidate.createdAt === undefined || typeof candidate.createdAt === 'number')
-      && (candidate.dataUrl === undefined || typeof candidate.dataUrl === 'string')
-    )
-  })
+  return value.every(isChatAttachmentPayload)
 }
 
 const startChat = createNewtabEventBridge<NewtabStartChatRequest>(

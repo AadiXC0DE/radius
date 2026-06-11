@@ -105,27 +105,32 @@ export function extractHtmlContentFromPayload(payload: unknown): string | undefi
   return trimmed.length > 0 ? trimmed : undefined
 }
 
+/**
+ * Shape check for `ChatAttachment` values crossing the internal-page
+ * message boundary (untrusted, structured-cloned payloads).
+ */
+export function isChatAttachmentPayload(item: unknown): item is ChatAttachment {
+  if (!item || typeof item !== 'object') return false
+  const candidate = item as Partial<ChatAttachment>
+  return (
+    typeof candidate.originalName === 'string'
+    && candidate.originalName.length > 0
+    && (candidate.id === undefined || typeof candidate.id === 'string')
+    && (candidate.absolutePath === undefined || typeof candidate.absolutePath === 'string')
+    && (candidate.relativePath === undefined || typeof candidate.relativePath === 'string')
+    && (candidate.mimeType === undefined || typeof candidate.mimeType === 'string')
+    && (candidate.size === undefined || typeof candidate.size === 'number')
+    && (candidate.createdAt === undefined || typeof candidate.createdAt === 'number')
+    && (candidate.dataUrl === undefined || typeof candidate.dataUrl === 'string')
+  )
+}
+
 export function extractImageAttachmentsFromPayload(payload: unknown): ChatAttachment[] | undefined {
   if (!payload || typeof payload !== 'object') return undefined
   const imageAttachments = (payload as { imageAttachments?: unknown }).imageAttachments
   if (!Array.isArray(imageAttachments)) return undefined
 
-  const valid = imageAttachments.filter((item): item is ChatAttachment => {
-    if (!item || typeof item !== 'object') return false
-    const candidate = item as Partial<ChatAttachment>
-    return (
-      typeof candidate.originalName === 'string'
-      && candidate.originalName.length > 0
-      && (candidate.id === undefined || typeof candidate.id === 'string')
-      && (candidate.absolutePath === undefined || typeof candidate.absolutePath === 'string')
-      && (candidate.relativePath === undefined || typeof candidate.relativePath === 'string')
-      && (candidate.mimeType === undefined || typeof candidate.mimeType === 'string')
-      && (candidate.size === undefined || typeof candidate.size === 'number')
-      && (candidate.createdAt === undefined || typeof candidate.createdAt === 'number')
-      && (candidate.dataUrl === undefined || typeof candidate.dataUrl === 'string')
-    )
-  })
-
+  const valid = imageAttachments.filter(isChatAttachmentPayload)
   return valid.length > 0 ? valid : undefined
 }
 

@@ -17,6 +17,11 @@ const CHAT_IMAGE_MIME_BY_EXTENSION: Record<string, string> = {
   '.webp': 'image/webp',
 }
 
+export async function createChatImageAttachmentsFromPaths(filePaths: string[]): Promise<ChatAttachment[]> {
+  const attachments = await Promise.all(filePaths.map((filePath) => createChatImageAttachmentFromPath(filePath)))
+  return attachments.filter((attachment): attachment is ChatAttachment => attachment !== null)
+}
+
 export async function createChatImageAttachmentFromPath(filePath: string): Promise<ChatAttachment | null> {
   const extension = extname(filePath).toLowerCase()
   const mimeType = CHAT_IMAGE_MIME_BY_EXTENSION[extension]

@@ -246,6 +246,24 @@ export async function getStoredImageAttachmentDataUrl(id: string): Promise<strin
   return blobToDataUrl(record.blob, record.metadata.mimeType)
 }
 
+/**
+ * Resolve each ready attachment's persisted blob into a send-ready
+ * `ChatAttachment` (metadata + inline data URL). Attachments whose stored
+ * blob is missing are dropped.
+ */
+export async function materializeReadyImageAttachments(
+  readyAttachments: BrowserShellImageAttachment[],
+): Promise<ChatAttachment[]> {
+  const attachments = await Promise.all(
+    readyAttachments.map(async (attachment) => {
+      const dataUrl = await getStoredImageAttachmentDataUrl(attachment.id)
+      if (!dataUrl) return null
+      return { ...attachment.metadata, dataUrl }
+    }),
+  )
+  return attachments.filter((attachment): attachment is NonNullable<typeof attachment> => Boolean(attachment))
+}
+
 async function restoreImageAttachment(
   attachment: ChatAttachment,
 ): Promise<BrowserShellImageAttachment | null> {

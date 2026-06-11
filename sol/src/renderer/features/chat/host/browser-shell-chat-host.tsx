@@ -402,6 +402,67 @@ function createInitialHostState(): BrowserShellChatHostState {
   }
 }
 
+type PendingSeedMaps = Pick<
+  BrowserShellChatHostState,
+  | 'pendingSeedByBrowserTabId'
+  | 'pendingSeedMentionContextsByBrowserTabId'
+  | 'pendingSeedHtmlContentByBrowserTabId'
+  | 'pendingSeedImageAttachmentsByBrowserTabId'
+>
+
+interface PendingSeedUpdate {
+  prompt: string | null
+  mentionContexts?: MentionContextDescriptor[]
+  htmlContent?: string
+  imageAttachments?: ChatAttachment[]
+}
+
+/**
+ * The pending seed is stored as four per-tab maps that must stay in
+ * lockstep — always write them through these helpers so a seed update can
+ * never leave a stale mention/html/image entry behind for a tab.
+ */
+function setPendingSeedMaps(prev: PendingSeedMaps, browserTabId: number, update: PendingSeedUpdate): PendingSeedMaps {
+  return {
+    pendingSeedByBrowserTabId: {
+      ...prev.pendingSeedByBrowserTabId,
+      [browserTabId]: update.prompt,
+    },
+    pendingSeedMentionContextsByBrowserTabId: {
+      ...prev.pendingSeedMentionContextsByBrowserTabId,
+      [browserTabId]: update.mentionContexts ?? [],
+    },
+    pendingSeedHtmlContentByBrowserTabId: {
+      ...prev.pendingSeedHtmlContentByBrowserTabId,
+      [browserTabId]: update.htmlContent,
+    },
+    pendingSeedImageAttachmentsByBrowserTabId: {
+      ...prev.pendingSeedImageAttachmentsByBrowserTabId,
+      [browserTabId]: update.imageAttachments ?? [],
+    },
+  }
+}
+
+function clearPendingSeedMaps(prev: PendingSeedMaps, browserTabId: number): PendingSeedMaps {
+  return setPendingSeedMaps(prev, browserTabId, { prompt: null })
+}
+
+function removePendingSeedMaps(prev: PendingSeedMaps, browserTabId: number): PendingSeedMaps {
+  const { [browserTabId]: _removedSeed, ...pendingSeedByBrowserTabId } = prev.pendingSeedByBrowserTabId
+  const { [browserTabId]: _removedSeedMentions, ...pendingSeedMentionContextsByBrowserTabId } =
+    prev.pendingSeedMentionContextsByBrowserTabId
+  const { [browserTabId]: _removedSeedHtml, ...pendingSeedHtmlContentByBrowserTabId } =
+    prev.pendingSeedHtmlContentByBrowserTabId
+  const { [browserTabId]: _removedSeedImages, ...pendingSeedImageAttachmentsByBrowserTabId } =
+    prev.pendingSeedImageAttachmentsByBrowserTabId
+  return {
+    pendingSeedByBrowserTabId,
+    pendingSeedMentionContextsByBrowserTabId,
+    pendingSeedHtmlContentByBrowserTabId,
+    pendingSeedImageAttachmentsByBrowserTabId,
+  }
+}
+
 const REDUCER_DEPS: ChatHostReducerDeps = {
   normalizeRuntimeProvider,
   defaultModelForProvider,
@@ -943,18 +1004,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
           ...prev,
           activeBrowserTabId: targetTabId,
           modeByBrowserTabId: { ...prev.modeByBrowserTabId, [targetTabId]: mode },
-          pendingSeedByBrowserTabId: normalizedSeed
-            ? { ...prev.pendingSeedByBrowserTabId, [targetTabId]: normalizedSeed }
-            : prev.pendingSeedByBrowserTabId,
-          pendingSeedMentionContextsByBrowserTabId: normalizedSeed
-            ? { ...prev.pendingSeedMentionContextsByBrowserTabId, [targetTabId]: [] }
-            : prev.pendingSeedMentionContextsByBrowserTabId,
-          pendingSeedHtmlContentByBrowserTabId: normalizedSeed
-            ? { ...prev.pendingSeedHtmlContentByBrowserTabId, [targetTabId]: undefined }
-            : prev.pendingSeedHtmlContentByBrowserTabId,
-          pendingSeedImageAttachmentsByBrowserTabId: normalizedSeed
-            ? { ...prev.pendingSeedImageAttachmentsByBrowserTabId, [targetTabId]: [] }
-            : prev.pendingSeedImageAttachmentsByBrowserTabId,
+          ...(normalizedSeed ? setPendingSeedMaps(prev, targetTabId, { prompt: normalizedSeed }) : {}),
         }
       })
     },
@@ -998,18 +1048,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       ...prev,
       activeBrowserTabId: targetTabId,
       modeByBrowserTabId: { ...prev.modeByBrowserTabId, [targetTabId]: mode },
-      pendingSeedByBrowserTabId: normalizedSeed
-        ? { ...prev.pendingSeedByBrowserTabId, [targetTabId]: normalizedSeed }
-        : prev.pendingSeedByBrowserTabId,
-      pendingSeedMentionContextsByBrowserTabId: normalizedSeed
-        ? { ...prev.pendingSeedMentionContextsByBrowserTabId, [targetTabId]: [] }
-        : prev.pendingSeedMentionContextsByBrowserTabId,
-      pendingSeedHtmlContentByBrowserTabId: normalizedSeed
-        ? { ...prev.pendingSeedHtmlContentByBrowserTabId, [targetTabId]: undefined }
-        : prev.pendingSeedHtmlContentByBrowserTabId,
-      pendingSeedImageAttachmentsByBrowserTabId: normalizedSeed
-        ? { ...prev.pendingSeedImageAttachmentsByBrowserTabId, [targetTabId]: [] }
-        : prev.pendingSeedImageAttachmentsByBrowserTabId,
+      ...(normalizedSeed ? setPendingSeedMaps(prev, targetTabId, { prompt: normalizedSeed }) : {}),
     }))
 
     return {
@@ -1030,22 +1069,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       return {
         ...prev,
         modeByBrowserTabId: { ...prev.modeByBrowserTabId, [prev.activeBrowserTabId]: mode },
-        pendingSeedByBrowserTabId:
-          mode === 'closed'
-            ? { ...prev.pendingSeedByBrowserTabId, [prev.activeBrowserTabId]: null }
-            : prev.pendingSeedByBrowserTabId,
-        pendingSeedMentionContextsByBrowserTabId:
-          mode === 'closed'
-            ? { ...prev.pendingSeedMentionContextsByBrowserTabId, [prev.activeBrowserTabId]: [] }
-            : prev.pendingSeedMentionContextsByBrowserTabId,
-        pendingSeedHtmlContentByBrowserTabId:
-          mode === 'closed'
-            ? { ...prev.pendingSeedHtmlContentByBrowserTabId, [prev.activeBrowserTabId]: undefined }
-            : prev.pendingSeedHtmlContentByBrowserTabId,
-        pendingSeedImageAttachmentsByBrowserTabId:
-          mode === 'closed'
-            ? { ...prev.pendingSeedImageAttachmentsByBrowserTabId, [prev.activeBrowserTabId]: [] }
-            : prev.pendingSeedImageAttachmentsByBrowserTabId,
+        ...(mode === 'closed' ? clearPendingSeedMaps(prev, prev.activeBrowserTabId) : {}),
       }
     })
   }, [])
@@ -1056,22 +1080,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       if (!prev.pendingSeedByBrowserTabId[prev.activeBrowserTabId]) return prev
       return {
         ...prev,
-        pendingSeedByBrowserTabId: {
-          ...prev.pendingSeedByBrowserTabId,
-          [prev.activeBrowserTabId]: null,
-        },
-        pendingSeedMentionContextsByBrowserTabId: {
-          ...prev.pendingSeedMentionContextsByBrowserTabId,
-          [prev.activeBrowserTabId]: [],
-        },
-        pendingSeedHtmlContentByBrowserTabId: {
-          ...prev.pendingSeedHtmlContentByBrowserTabId,
-          [prev.activeBrowserTabId]: undefined,
-        },
-        pendingSeedImageAttachmentsByBrowserTabId: {
-          ...prev.pendingSeedImageAttachmentsByBrowserTabId,
-          [prev.activeBrowserTabId]: [],
-        },
+        ...clearPendingSeedMaps(prev, prev.activeBrowserTabId),
       }
     })
   }, [])
@@ -1081,22 +1090,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       if (!prev.pendingSeedByBrowserTabId[browserTabId]) return prev
       return {
         ...prev,
-        pendingSeedByBrowserTabId: {
-          ...prev.pendingSeedByBrowserTabId,
-          [browserTabId]: null,
-        },
-        pendingSeedMentionContextsByBrowserTabId: {
-          ...prev.pendingSeedMentionContextsByBrowserTabId,
-          [browserTabId]: [],
-        },
-        pendingSeedHtmlContentByBrowserTabId: {
-          ...prev.pendingSeedHtmlContentByBrowserTabId,
-          [browserTabId]: undefined,
-        },
-        pendingSeedImageAttachmentsByBrowserTabId: {
-          ...prev.pendingSeedImageAttachmentsByBrowserTabId,
-          [browserTabId]: [],
-        },
+        ...clearPendingSeedMaps(prev, browserTabId),
       }
     })
   }, [])
@@ -1112,22 +1106,14 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     const normalizedHtmlContent = htmlContent?.trim() || undefined
     setState((prev) => ({
       ...prev,
-      pendingSeedByBrowserTabId: {
-        ...prev.pendingSeedByBrowserTabId,
-        [browserTabId]: normalizedSeed,
-      },
-      pendingSeedMentionContextsByBrowserTabId: {
-        ...prev.pendingSeedMentionContextsByBrowserTabId,
-        [browserTabId]: normalizedSeed ? mentionContexts : [],
-      },
-      pendingSeedHtmlContentByBrowserTabId: {
-        ...prev.pendingSeedHtmlContentByBrowserTabId,
-        [browserTabId]: normalizedSeed ? normalizedHtmlContent : undefined,
-      },
-      pendingSeedImageAttachmentsByBrowserTabId: {
-        ...prev.pendingSeedImageAttachmentsByBrowserTabId,
-        [browserTabId]: normalizedSeed ? imageAttachments : [],
-      },
+      ...(normalizedSeed
+        ? setPendingSeedMaps(prev, browserTabId, {
+            prompt: normalizedSeed,
+            mentionContexts,
+            htmlContent: normalizedHtmlContent,
+            imageAttachments,
+          })
+        : clearPendingSeedMaps(prev, browserTabId)),
     }))
   }, [])
 
@@ -1137,19 +1123,12 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       const { [browserTabId]: _removed, ...rest } = prev.activeConversationIdByBrowserTabId
       const { [browserTabId]: _removedExtras, ...restExtras } = prev.tabExtrasById
       const { [browserTabId]: _removedMode, ...restModes } = prev.modeByBrowserTabId
-      const { [browserTabId]: _removedSeed, ...restSeeds } = prev.pendingSeedByBrowserTabId
-      const { [browserTabId]: _removedSeedMentions, ...restSeedMentions } = prev.pendingSeedMentionContextsByBrowserTabId
-      const { [browserTabId]: _removedSeedHtml, ...restSeedHtml } = prev.pendingSeedHtmlContentByBrowserTabId
-      const { [browserTabId]: _removedSeedImages, ...restSeedImages } = prev.pendingSeedImageAttachmentsByBrowserTabId
       return {
         ...prev,
         activeConversationIdByBrowserTabId: rest,
         tabExtrasById: restExtras,
         modeByBrowserTabId: restModes,
-        pendingSeedByBrowserTabId: restSeeds,
-        pendingSeedMentionContextsByBrowserTabId: restSeedMentions,
-        pendingSeedHtmlContentByBrowserTabId: restSeedHtml,
-        pendingSeedImageAttachmentsByBrowserTabId: restSeedImages,
+        ...removePendingSeedMaps(prev, browserTabId),
         activeBrowserTabId: prev.activeBrowserTabId === browserTabId ? null : prev.activeBrowserTabId,
       }
     })

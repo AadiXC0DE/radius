@@ -11,7 +11,7 @@ import type { BrowserShellChatContextPayload } from '@shared/chat/contracts'
 
 import { maybeGenerateConversationTitle } from '@renderer/features/chat/services/chat-title-service'
 import {
-  getStoredImageAttachmentDataUrl,
+  materializeReadyImageAttachments,
   stripTransientAttachmentData,
   type BrowserShellImageAttachment,
 } from '@renderer/features/chat/input/browser-shell-image-attachments'
@@ -138,15 +138,7 @@ export function useChatSend(options: UseChatSendOptions): {
       )
       if (!trimmed && readyAttachments.length === 0 && seededAttachmentsWithData.length === 0) return null
 
-      const storedAttachmentsWithData = (
-        await Promise.all(
-          readyAttachments.map(async (attachment) => {
-            const dataUrl = await getStoredImageAttachmentDataUrl(attachment.id)
-            if (!dataUrl) return null
-            return { ...attachment.metadata, dataUrl }
-          }),
-        )
-      ).filter((attachment): attachment is NonNullable<typeof attachment> => Boolean(attachment))
+      const storedAttachmentsWithData = await materializeReadyImageAttachments(readyAttachments)
       const attachmentsWithData = [...storedAttachmentsWithData, ...seededAttachmentsWithData]
 
       const attachmentMetadata = stripTransientAttachmentData(attachmentsWithData)

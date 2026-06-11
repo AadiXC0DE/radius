@@ -29,9 +29,8 @@ import { createBrowserShellChatInputExtensions } from '@renderer/features/chat/i
 import {
   ACCEPTED_BROWSER_SHELL_IMAGE_TYPES,
   buildChatInputAttachmentFeature,
-  getStoredImageAttachmentDataUrl,
+  materializeReadyImageAttachments,
   useBrowserShellImageAttachments,
-  type BrowserShellImageAttachment,
 } from '@renderer/features/chat/input/browser-shell-image-attachments'
 import { extractMentionContextsFromJSON } from '@renderer/features/chat/input/browser-shell-mention-context'
 import { type BrowserShellMentionTab } from '@renderer/features/chat/input/browser-shell-mention-tabs'
@@ -62,7 +61,6 @@ import {
   PI_DEFAULT_INFERENCE_PROVIDER_ID,
   type PiInferenceProviderId,
 } from '@shared/pi/inference-providers'
-import type { ChatAttachment } from '@inspector/contracts'
 
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
 const DEFAULT_START_CHAT_TERMINAL_HEIGHT_PX = 280
@@ -82,19 +80,6 @@ type StartChatEditorHandle = {
 function getProjectLabel(projectPath: string): string {
   const normalized = projectPath.replace(/[\\/]+$/, '')
   return normalized.split(/[\\/]/).pop() || projectPath
-}
-
-async function materializeReadyImageAttachments(
-  readyAttachments: BrowserShellImageAttachment[],
-): Promise<ChatAttachment[]> {
-  const attachments = await Promise.all(
-    readyAttachments.map(async (attachment) => {
-      const dataUrl = await getStoredImageAttachmentDataUrl(attachment.id)
-      if (!dataUrl) return null
-      return { ...attachment.metadata, dataUrl }
-    }),
-  )
-  return attachments.filter((attachment): attachment is NonNullable<typeof attachment> => Boolean(attachment))
 }
 
 function useDefaultInferenceProvider(): { provider: PiInferenceProviderId; revision: number } {
