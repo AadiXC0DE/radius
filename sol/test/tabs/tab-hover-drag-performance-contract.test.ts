@@ -601,8 +601,13 @@ test('sidebar drag performance tracing is opt-in and covers the remaining hot-pa
   )
   assert.match(
     tabsSidebar,
-    /requestAnimationFrame\([\s\S]*?updateNormalTabsScrolledUnderPinned\(element\)/,
-    'scroll divider state should be rAF coalesced instead of updating on every scroll event',
+    /data-normal-tabs-scrolled-under-footer=\{normalTabsScrolledUnderFooter \? 'true' : 'false'\}/,
+    'the sidebar should expose whether normal tabs are scrolled under the footer section',
+  )
+  assert.match(
+    tabsSidebar,
+    /requestAnimationFrame\([\s\S]*?updateSidebarScrollAffordances\(target\)/,
+    'scroll affordance state should be rAF coalesced instead of updating on every scroll event',
   )
 })
 
