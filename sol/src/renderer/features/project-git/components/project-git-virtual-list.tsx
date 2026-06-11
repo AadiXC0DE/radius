@@ -64,6 +64,36 @@ export function findRowIndexAt(offsets: number[], top: number): number {
   return low
 }
 
+/**
+ * A row whose estimate changed re-rendered with different content (placeholder
+ * → skeleton → loaded body), so its old measured height describes content that
+ * no longer exists. Drop those measurements so the fresh estimate positions
+ * the rows below in the same frame, instead of painting the grown content
+ * underneath them until a ResizeObserver round-trip lands. Returns whether
+ * anything was dropped; updates `previousEstimates` to the current estimates
+ * and prunes keys no longer present.
+ */
+export function dropStaleMeasurements(
+  rows: VirtualListRow[],
+  previousEstimates: Map<string, number>,
+  measuredHeights: Map<string, number>,
+): boolean {
+  let dropped = false
+  const liveKeys = new Set<string>()
+  for (const row of rows) {
+    liveKeys.add(row.key)
+    const previous = previousEstimates.get(row.key)
+    if (previous !== undefined && previous !== row.estimatedHeight) {
+      dropped = measuredHeights.delete(row.key) || dropped
+    }
+    previousEstimates.set(row.key, row.estimatedHeight)
+  }
+  for (const key of Array.from(previousEstimates.keys())) {
+    if (!liveKeys.has(key)) previousEstimates.delete(key)
+  }
+  return dropped
+}
+
 export function findVisibleRange(
   offsets: number[],
   scrollTop: number,
@@ -114,6 +144,16 @@ export const VirtualList = React.forwardRef(function VirtualList(
     const liveKeys = new Set(rows.map((row) => row.key))
     for (const key of Array.from(measured.keys())) {
       if (!liveKeys.has(key)) measured.delete(key)
+    }
+  }, [rows])
+
+  // Content transitions invalidate measurements before paint: the layout
+  // effect's state bump re-renders synchronously, so the rows below an
+  // expanding row move down in the same frame.
+  const previousEstimatesRef = React.useRef(new Map<string, number>())
+  React.useLayoutEffect(() => {
+    if (dropStaleMeasurements(rows, previousEstimatesRef.current, measuredHeightsRef.current)) {
+      setMeasurementVersion((version) => version + 1)
     }
   }, [rows])
 

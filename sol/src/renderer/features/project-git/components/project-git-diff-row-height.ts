@@ -36,15 +36,23 @@ export function estimateDiffRowHeight(entry: FileEntry): number {
       + DIFF_ROW_BODY_CHROME_HEIGHT
   }
   if (entry.hasLineStats && willLoadBodyWithoutUserAction(entry.load)) {
-    const changedLines = entry.additions + entry.deletions
-    return DIFF_ROW_HEADER_HEIGHT
-      + (changedLines + DIFF_ROW_ESTIMATED_CONTEXT_LINES) * DIFF_ROW_LINE_HEIGHT
-      + DIFF_ROW_HUNK_SEPARATOR_HEIGHT
-      + DIFF_ROW_BODY_CHROME_HEIGHT
+    return DIFF_ROW_HEADER_HEIGHT + estimateAutoLoadDiffBodyHeight(entry)
   }
   // Deferred/binary/too-large/error rows keep rendering the placeholder body,
   // so the placeholder height is their steady state, not a transient.
   return DIFF_ROW_HEADER_HEIGHT + DIFF_ROW_PLACEHOLDER_BODY_HEIGHT
+}
+
+/**
+ * Body-only estimate for a row whose patch is on its way. The loading
+ * skeleton reserves this same height so the row measures what the virtual
+ * list already reserved and the arriving body changes almost nothing.
+ */
+export function estimateAutoLoadDiffBodyHeight(entry: Pick<FileEntry, 'additions' | 'deletions'>): number {
+  const changedLines = entry.additions + entry.deletions
+  return (changedLines + DIFF_ROW_ESTIMATED_CONTEXT_LINES) * DIFF_ROW_LINE_HEIGHT
+    + DIFF_ROW_HUNK_SEPARATOR_HEIGHT
+    + DIFF_ROW_BODY_CHROME_HEIGHT
 }
 
 function willLoadBodyWithoutUserAction(load: FileLoadState): boolean {

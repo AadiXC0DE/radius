@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import {
   computeRowOffsets,
+  dropStaleMeasurements,
   findRowIndexAt,
   findVisibleRange,
 } from '../../src/renderer/features/project-git/components/project-git-virtual-list'
@@ -59,6 +60,57 @@ test('visible range stays small for a huge diff', () => {
   const range = findVisibleRange(offsets, 750_000, 900, 600)
   const renderedRows = range.endIndex - range.startIndex + 1
   assert.ok(renderedRows <= 9, `expected <= 9 rendered rows, got ${renderedRows}`)
+})
+
+test('an estimate change drops the stale measurement so space opens immediately', () => {
+  const previousEstimates = new Map<string, number>()
+  const measured = new Map<string, number>()
+
+  // First render: placeholder estimates, row "a" gets measured.
+  assert.equal(dropStaleMeasurements([
+    { key: 'a', estimatedHeight: 124 },
+    { key: 'b', estimatedHeight: 124 },
+  ], previousEstimates, measured), false)
+  measured.set('a', 126)
+
+  // Same estimates re-render: the measurement stays authoritative.
+  assert.equal(dropStaleMeasurements([
+    { key: 'a', estimatedHeight: 124 },
+    { key: 'b', estimatedHeight: 124 },
+  ], previousEstimates, measured), false)
+  assert.equal(measured.get('a'), 126)
+
+  // Row "a" transitions (placeholder -> loading skeleton): its content is
+  // about to change, so the stale 126px measurement must not pin the row.
+  assert.equal(dropStaleMeasurements([
+    { key: 'a', estimatedHeight: 420 },
+    { key: 'b', estimatedHeight: 124 },
+  ], previousEstimates, measured), true)
+  assert.equal(measured.has('a'), false)
+
+  // An estimate change with no measurement on record reports nothing dropped.
+  assert.equal(dropStaleMeasurements([
+    { key: 'a', estimatedHeight: 900 },
+    { key: 'b', estimatedHeight: 124 },
+  ], previousEstimates, measured), false)
+})
+
+test('dropStaleMeasurements prunes estimates for removed rows', () => {
+  const previousEstimates = new Map<string, number>()
+  const measured = new Map<string, number>()
+
+  dropStaleMeasurements([{ key: 'a', estimatedHeight: 124 }], previousEstimates, measured)
+  dropStaleMeasurements([{ key: 'b', estimatedHeight: 124 }], previousEstimates, measured)
+  assert.deepEqual(Array.from(previousEstimates.keys()), ['b'])
+
+  // A removed row's estimate history is gone: when it comes back with a
+  // different estimate there is nothing stale to drop.
+  measured.set('a', 126)
+  assert.equal(dropStaleMeasurements([
+    { key: 'a', estimatedHeight: 900 },
+    { key: 'b', estimatedHeight: 124 },
+  ], previousEstimates, measured), false)
+  assert.equal(measured.get('a'), 126)
 })
 
 function makeFileEntry(overrides: Partial<FileEntry> = {}): FileEntry {

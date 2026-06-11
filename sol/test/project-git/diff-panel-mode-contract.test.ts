@@ -334,6 +334,10 @@ test('diff panel positions scroll by exact arithmetic through the virtual list',
   assert.match(VIRTUAL_LIST_SOURCE, /container\.scrollTop = target/)
   assert.match(VIRTUAL_LIST_SOURCE, /new ResizeObserver/)
   assert.match(VIRTUAL_LIST_SOURCE, /data-virtual-row-key/)
+  // Content transitions (placeholder -> skeleton -> body) invalidate stale
+  // measurements pre-paint so rows below move down in the same frame.
+  assert.match(VIRTUAL_LIST_SOURCE, /export function dropStaleMeasurements/)
+  assert.match(VIRTUAL_LIST_SOURCE, /dropStaleMeasurements\(rows, previousEstimatesRef\.current, measuredHeightsRef\.current\)/)
 })
 
 test('diff panel uses path-summary watcher refreshes without blanking cached rows', () => {
@@ -507,13 +511,14 @@ test('diff panel frames expanded diff bodies without boxing collapsed rows', () 
 
 test('diff panel reserves skeleton body height for automatic and active manual loads', () => {
   assert.match(PANEL_FILE_SECTION_SOURCE, /const DIFF_PLACEHOLDER_MIN_BODY_HEIGHT = 86/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /const DIFF_PLACEHOLDER_MAX_RESERVED_BODY_HEIGHT = 360/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /const DIFF_PLACEHOLDER_CONTEXT_LINE_ESTIMATE = 8/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /function estimatePlaceholderBodyHeight\(entry: FileEntry, reserveBodyHeight = false\): number/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /if \(!reserveBodyHeight && !shouldReservePlaceholderBodyHeight\(entry\)\) return DIFF_PLACEHOLDER_MIN_BODY_HEIGHT/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /if \(!entry\.hasLineStats\) return DIFF_PLACEHOLDER_MIN_BODY_HEIGHT/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /entry\.additions \+ entry\.deletions/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /Math\.min\(DIFF_PLACEHOLDER_MAX_RESERVED_BODY_HEIGHT, estimatedHeight\)/)
+  // The skeleton fills the exact body height the virtual list reserved from
+  // line stats, so loading rows measure what was reserved instead of getting
+  // cut off under the rows below.
+  assert.match(PANEL_FILE_SECTION_SOURCE, /Math\.max\(DIFF_PLACEHOLDER_MIN_BODY_HEIGHT, estimateAutoLoadDiffBodyHeight\(entry\)\)/)
+  assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /DIFF_PLACEHOLDER_MAX_RESERVED_BODY_HEIGHT/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /const reservedBodyHeight = estimatePlaceholderBodyHeight\(entry\)/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /style=\{\{ minHeight: reservedBodyHeight \}\}/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /<DiffCodeSkeleton entry=\{entry\} reservedBodyHeight=\{reservedBodyHeight\} \/>/)
