@@ -9,6 +9,7 @@ import {
 
 import { agentTabsController } from '../agent-tabs/agent-tabs-controller.ts'
 import { getBrowserPageSession } from '../page-session/browser-page-session.ts'
+import { isSupersededNavigationAbort } from '../session/agent-page.ts'
 import {
   getAllTrackedWebContents,
   rememberClaimedTargetWebContents,
@@ -162,31 +163,6 @@ export async function ensureAgentTabViewport(wc: WebContents): Promise<void> {
 }
 
 /**
- * True for the `ERR_ABORTED (-3)` rejection Electron raises when a fresh
- * navigation cancels a WebContents' still-in-flight prior load (e.g. a newly
- * created Agent Tab's initial `browser-shell://chat/` newtab load). The new
- * navigation actually proceeds, so this is a false failure — but only when the
- * aborted URL differs from the target. A genuine failure to load the target URL
- * must still surface.
- */
-function isSupersededNavigationAbort(error: unknown, targetUrl: string): boolean {
-  if (!error || typeof error !== 'object') return false
-  const typed = error as { errno?: number; code?: string; url?: string }
-  if (typed.errno !== -3 && typed.code !== 'ERR_ABORTED') return false
-  if (!typed.url) return true
-  const normalize = (raw: string): string => {
-    try {
-      const parsed = new URL(raw)
-      parsed.hash = ''
-      return `${parsed.origin}${parsed.pathname}${parsed.search}`
-    } catch {
-      return raw
-    }
-  }
-  return normalize(typed.url) !== normalize(targetUrl)
-}
-
-/**
  * Navigates an already-selected target to `url`, tolerating the spurious
  * ERR_ABORTED that fires when this navigation supersedes a prior in-flight load.
  * After tolerating the abort it waits for the real target load to settle.
@@ -201,7 +177,7 @@ export async function loadUrlInTarget(
     await withTimeout(wc.loadURL(url), timeoutMs, label)
   } catch (error) {
     if (!isSupersededNavigationAbort(error, url)) throw error
-    await getBrowserPageSession(wc).waitForLoadState('load', timeoutMs).catch(() => undefined)
+    await getBrowserPageSession(wc).waitForLoadState('load', timeoutMs)
   }
 }
 

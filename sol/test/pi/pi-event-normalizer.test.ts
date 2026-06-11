@@ -459,6 +459,37 @@ test('Pi plan mode can extract a final proposed_plan from agent_end', () => {
   assert.equal(result.exitCode, 0)
 })
 
+test('Pi plan mode does not duplicate final plan events when agent_end repeats message_end text', () => {
+  const run = createRun({ chatMode: 'plan' })
+  const message = {
+    role: 'assistant',
+    responseId: 'plan-response',
+    content: [
+      {
+        type: 'text',
+        text: 'I will use read-only checks.\n<proposed_plan>\n# Plan\n\n1. Inspect the reducer\n</proposed_plan>\n',
+      },
+    ],
+  }
+
+  const messageEndEvents = normalizePiEvent({
+    type: 'message_end',
+    message,
+  }, run)
+  assert.equal(messageEndEvents.some((event) => event.type === 'tool_call'), true)
+
+  const agentEndEvents = normalizePiEvent({
+    type: 'agent_end',
+    message,
+  }, run)
+
+  assert.equal(agentEndEvents.length, 1)
+  const [result] = agentEndEvents
+  assert.equal(result?.type, 'result')
+  if (result?.type !== 'result') assert.fail('expected result event')
+  assert.equal(result.exitCode, 0)
+})
+
 test('Pi plan mode without a proposed_plan block remains normal assistant text', () => {
   const run = createRun({ chatMode: 'plan' })
   const [event] = normalizePiEvent({

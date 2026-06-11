@@ -557,13 +557,15 @@ test('browser harness keeps fullscreen chat fullscreen when browser tools start 
   assert.doesNotMatch(nativeSource, /allowDisallowedInitialTarget: true/)
   assert.match(nativeSource, /wc\.loadURL\(url\)/)
   assert.match(targetSource, /isBrowserHarnessDisallowedTargetUrl\(cached\.getURL\(\)\)/)
+  const loadUrlInTargetSource = sharedSource.match(/export async function loadUrlInTarget[\s\S]*?\n}\n/)?.[0] ?? ''
   // navigate tolerates the superseded-load ERR_ABORTED and waits for the real
   // target load to settle instead of failing the call with a (-3).
-  assert.match(sharedSource, /isSupersededNavigationAbort/)
-  assert.match(sharedSource, /errno !== -3 && typed\.code !== 'ERR_ABORTED'/)
-  assert.match(sharedSource, /export async function loadUrlInTarget/)
+  assert.match(sharedSource, /from '\.\.\/session\/agent-page\.ts'/)
+  assert.match(loadUrlInTargetSource, /isSupersededNavigationAbort/)
+  assert.match(loadUrlInTargetSource, /export async function loadUrlInTarget/)
   assert.match(nativeSource, /loadUrlInTarget\(wc, url, timeoutMs, 'browser_navigate'\)/)
-  assert.match(sharedSource, /waitForLoadState\('load', timeoutMs\)/)
+  assert.match(loadUrlInTargetSource, /waitForLoadState\('load', timeoutMs\)/)
+  assert.doesNotMatch(loadUrlInTargetSource, /\.catch\(/)
   // The agent target persists conversation-scoped so a follow-up turn in
   // full-screen chat reuses it instead of stranding on the chat page.
   assert.match(targetSource, /agentTargetByConversation/)

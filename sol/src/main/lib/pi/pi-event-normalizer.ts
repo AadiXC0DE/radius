@@ -76,6 +76,7 @@ export type PiRawEvent = Record<string, unknown> & {
 export type PiEventNormalizationRun = {
   runId: string
   assistantTextByKey: Map<string, string>
+  finalAssistantTextByKey?: Map<string, string>
   aborted: boolean
   chatMode?: BrowserShellChatMode
   memoryCitationOpen?: boolean
@@ -409,6 +410,11 @@ function normalizePiPlanModeFinalMessage(
   threadIds: string[],
   memoryCitation: AgentMemoryCitation | undefined,
 ): AgentEvent[] {
+  const finalAssistantTextByKey = run.finalAssistantTextByKey ?? new Map<string, string>()
+  run.finalAssistantTextByKey = finalAssistantTextByKey
+  if (finalAssistantTextByKey.get(key) === text) return []
+  finalAssistantTextByKey.set(key, text)
+
   const { visibleText, planText, sawPlanBlock } = parseProposedPlanText(text)
   run.assistantTextByKey.set(key, text)
   resetProposedPlanStreamState(run, key)
