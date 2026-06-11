@@ -172,6 +172,21 @@ test('browser-shell skills service exposes the bundled captcha solver skill for 
   })
 })
 
+test('browser-shell skills service exposes the bundled figma cookie skill for Pi', async () => {
+  await withTempSkills(async () => {
+    const defaultPaths = getDefaultSkillPaths()
+    const figmaSkillPath = defaultPaths.find((path) =>
+      path.endsWith(join('assets', 'default-skills', 'figma', 'SKILL.md'))
+    )
+
+    assert.ok(figmaSkillPath)
+    const content = await readFile(figmaSkillPath, 'utf8')
+    assert.match(content, /name: figma/)
+    assert.match(content, /figmaApi/)
+    assert.match(content, /multiplayer WebSocket/)
+  })
+})
+
 test('browser-shell skills service returns full content for a skill', async () => {
   await withTempSkills(async ({ inspectorDir }) => {
     await writeSkill(inspectorDir, 'full-skill', 'Full skill instructions.')
