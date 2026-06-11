@@ -1280,6 +1280,36 @@ function isGitInternalPath(filepath: string): boolean {
  * keeps non-ASCII paths literal), which avoids guessing at the ambiguous
  * `diff --git a/x b/x` header for paths containing spaces.
  */
+/**
+ * Paths git ignores under `scopePath`, git-root-relative (directories carry
+ * a trailing slash). Traditional `--ignored` collapsing reports one entry
+ * per ignored directory (e.g. `node_modules/`) instead of its contents, so
+ * the result stays small even for enormous trees. Best-effort: failures
+ * return an empty list.
+ */
+export async function listGitIgnoredPaths(gitRoot: string, scopePath: string): Promise<string[]> {
+  try {
+    const output = await readGitOutput(gitRoot, [
+      '-c',
+      'core.quotepath=false',
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '--ignored',
+      '--untracked-files=normal',
+      '--',
+      scopePath,
+    ], GIT_DIFF_OUTPUT_OPTIONS)
+    const ignoredPaths: string[] = []
+    for (const record of output.split('\0')) {
+      if (record.startsWith('!! ')) ignoredPaths.push(record.slice(3))
+    }
+    return ignoredPaths
+  } catch {
+    return []
+  }
+}
+
 export async function readNativeDiffPatches(
   dir: string,
   diffPrefixArgs: string[],

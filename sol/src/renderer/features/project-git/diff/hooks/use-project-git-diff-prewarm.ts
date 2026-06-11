@@ -7,15 +7,18 @@
  * height is already exact from the enumerate-time patch hunk stats — the
  * file list paints in one frame instead of after a spinner.
  *
- * Prewarms are reference-counted per project so several tabs attached to
- * the same project share one watch and one enumerate stream.
+ * Cost controls: re-enumerates are debounced well past the watcher's own
+ * coalescing window, and deferred entirely while the window is hidden (one
+ * flush on the next visibility). Prewarms are reference-counted per project
+ * so several tabs attached to the same project share one watch and one
+ * enumerate stream.
  */
 import * as React from 'react'
 
 import type { ProjectGitChangedEvent } from '@shared/project-git/contracts'
 
 /** Coalesce bursts of change events into one background re-enumerate. */
-const PREWARM_REENUMERATE_DEBOUNCE_MS = 250
+const PREWARM_REENUMERATE_DEBOUNCE_MS = 1_000
 
 /** The diff panel's initial target; keep in sync with useProjectGitDiffData. */
 const PREWARM_DIFF_MODE = 'branch'
@@ -25,6 +28,12 @@ export interface ProjectGitPrewarmApi {
   unwatchChanges: (request: { watchId: string }) => void
   onChanged: (callback: (event: ProjectGitChangedEvent) => void) => () => void
   enumerate: (projectPath: string) => void
+  /** When provided, re-enumerates are deferred while hidden. */
+  isHidden?: () => boolean
+  /** Subscribe to become-visible moments; returns an unsubscribe. */
+  onVisible?: (callback: () => void) => () => void
+  /** Test override for the re-enumerate debounce. */
+  reenumerateDebounceMs?: number
 }
 
 type PrewarmEntry = {
@@ -72,18 +81,35 @@ export function acquireProjectGitDiffPrewarm(
 }
 
 function startPrewarm(projectPath: string, api: ProjectGitPrewarmApi): () => void {
+  const debounceMs = api.reenumerateDebounceMs ?? PREWARM_REENUMERATE_DEBOUNCE_MS
   let disposed = false
   let watchId: string | null = null
   let reenumerateTimer: ReturnType<typeof setTimeout> | null = null
+  let pendingWhileHidden = false
 
-  const stopListening = api.onChanged((event) => {
+  const enumerateNowOrWhenVisible = () => {
+    if (disposed) return
+    if (api.isHidden?.()) {
+      pendingWhileHidden = true
+      return
+    }
+    pendingWhileHidden = false
+    api.enumerate(projectPath)
+  }
+
+  const stopVisibilityListener = api.onVisible?.(() => {
+    if (disposed || !pendingWhileHidden) return
+    enumerateNowOrWhenVisible()
+  }) ?? null
+
+  const stopChangeListener = api.onChanged((event) => {
     if (disposed) return
     if (watchId === null || event.watchId !== watchId) return
     if (reenumerateTimer) clearTimeout(reenumerateTimer)
     reenumerateTimer = setTimeout(() => {
       reenumerateTimer = null
-      if (!disposed) api.enumerate(projectPath)
-    }, PREWARM_REENUMERATE_DEBOUNCE_MS)
+      enumerateNowOrWhenVisible()
+    }, debounceMs)
   })
 
   void api.watchChanges({ projectPath }).then((response) => {
@@ -95,7 +121,7 @@ function startPrewarm(projectPath: string, api: ProjectGitPrewarmApi): () => voi
     watchId = response.watchId
     // Enumerate only after the watch is registered: the main process only
     // caches enumerate responses for actively watched projects.
-    api.enumerate(projectPath)
+    enumerateNowOrWhenVisible()
   }).catch(() => {
     // Prewarm is best-effort: without the watch the panel just loads cold.
   })
@@ -106,7 +132,8 @@ function startPrewarm(projectPath: string, api: ProjectGitPrewarmApi): () => voi
       clearTimeout(reenumerateTimer)
       reenumerateTimer = null
     }
-    stopListening()
+    stopChangeListener()
+    stopVisibilityListener?.()
     if (watchId) {
       api.unwatchChanges({ watchId })
       watchId = null
@@ -127,6 +154,14 @@ function makeBrowserShellPrewarmApi(): ProjectGitPrewarmApi | null {
       void projectGit
         .branchDiffEnumerate({ projectPath: targetProjectPath, mode: PREWARM_DIFF_MODE })
         .catch(() => {})
+    },
+    isHidden: () => document.visibilityState === 'hidden',
+    onVisible: (callback) => {
+      const handleVisibilityChange = () => {
+        if (document.visibilityState === 'visible') callback()
+      }
+      document.addEventListener('visibilitychange', handleVisibilityChange)
+      return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
     },
   }
 }

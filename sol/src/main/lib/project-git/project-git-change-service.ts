@@ -9,7 +9,7 @@ import type {
   ProjectGitWatchChangesResponse,
   ProjectGitUnwatchChangesResponse,
 } from '@shared/project-git/contracts'
-import { findGitRoot } from './iso-git.ts'
+import { findGitRoot, listGitIgnoredPaths } from './iso-git.ts'
 
 const WATCH_DEBOUNCE_MS = 250
 const WATCH_MAX_WAIT_MS = 1000
@@ -92,9 +92,18 @@ export async function watchProjectGitChanges(
 
   if (!record) {
     const gitDir = resolveGitDir(gitRoot)
+    // Prune git-ignored subtrees (node_modules and friends) from the watch:
+    // they cannot affect the diff, and letting chokidar's initial scan walk
+    // them turns watcher startup from ~1s into tens of seconds on real
+    // repos. Computed once per watcher; ignored dirs created later are
+    // watched until the watcher restarts, which only costs harmless bumps.
+    const ignoredPrefixes = (await listGitIgnoredPaths(gitRoot, projectPath))
+      .map((entry) => resolve(gitRoot, entry.replace(/\/+$/, '')))
     const projectWatcher = chokidar.watch(projectPath, {
       ignoreInitial: true,
-      ignored: (candidatePath) => isProjectGitInternalPath(projectPath, candidatePath),
+      ignored: (candidatePath) =>
+        isProjectGitInternalPath(projectPath, candidatePath)
+        || isGitIgnoredWatchPath(projectPath, ignoredPrefixes, candidatePath),
     })
     const gitWatcher = chokidar.watch(getGitMetadataWatchTargets(gitDir), {
       ignoreInitial: true,
@@ -407,6 +416,18 @@ function getGitMetadataWatchTargets(gitDir: string): string[] {
 function isProjectGitInternalPath(projectPath: string, candidatePath: string): boolean {
   const relPath = relative(projectPath, resolveMaybe(projectPath, candidatePath)).replace(/\\/g, '/')
   return relPath === '.git' || relPath.startsWith('.git/')
+}
+
+function isGitIgnoredWatchPath(
+  projectPath: string,
+  ignoredPrefixes: string[],
+  candidatePath: string,
+): boolean {
+  if (ignoredPrefixes.length === 0) return false
+  const absolutePath = resolveMaybe(projectPath, candidatePath)
+  return ignoredPrefixes.some(
+    (prefix) => absolutePath === prefix || absolutePath.startsWith(`${prefix}/`),
+  )
 }
 
 function isIgnoredGitMetadataPath(gitDir: string, candidatePath: string): boolean {

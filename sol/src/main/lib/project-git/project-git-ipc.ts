@@ -172,16 +172,31 @@ function registerChangeBroadcaster(): void {
   })
 }
 
+const watchCleanupHookedWebContentsIds = new Set<number>()
+
 function registerWebContentsWatch(webContents: WebContents, watchId: string): void {
-  let watchIds = watchIdsByWebContentsId.get(webContents.id)
+  const webContentsId = webContents.id
+  let watchIds = watchIdsByWebContentsId.get(webContentsId)
   if (!watchIds) {
     watchIds = new Set()
-    watchIdsByWebContentsId.set(webContents.id, watchIds)
-    webContents.once('destroyed', () => {
-      cleanupWebContentsWatches(webContents.id)
-    })
+    watchIdsByWebContentsId.set(webContentsId, watchIds)
   }
   watchIds.add(watchId)
+
+  if (!watchCleanupHookedWebContentsIds.has(webContentsId)) {
+    watchCleanupHookedWebContentsIds.add(webContentsId)
+    webContents.once('destroyed', () => {
+      watchCleanupHookedWebContentsIds.delete(webContentsId)
+      cleanupWebContentsWatches(webContentsId)
+    })
+    // A reload or navigation tears the page down without unmount cleanup
+    // ever running in the renderer; release its watches here or they would
+    // leak until the window closes (the fresh page re-registers its own).
+    webContents.on('did-start-navigation', (details) => {
+      if (!details.isMainFrame || details.isSameDocument) return
+      cleanupWebContentsWatches(webContentsId)
+    })
+  }
 }
 
 function unregisterWebContentsWatch(watchId: string): void {

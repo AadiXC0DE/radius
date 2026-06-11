@@ -8,13 +8,15 @@ import {
   type ProjectGitPrewarmApi,
 } from '../../src/renderer/features/project-git/diff/hooks/use-project-git-diff-prewarm'
 
-function makeFakeApi() {
+function makeFakeApi({ hidden = false }: { hidden?: boolean } = {}) {
   const calls = {
     watchChanges: [] as string[],
     unwatchChanges: [] as string[],
     enumerate: [] as string[],
   }
   let changedListener: ((event: ProjectGitChangedEvent) => void) | null = null
+  let visibleListener: (() => void) | null = null
+  let isHidden = hidden
   let nextWatchId = 0
 
   const api: ProjectGitPrewarmApi = {
@@ -35,11 +37,23 @@ function makeFakeApi() {
     enumerate: (projectPath) => {
       calls.enumerate.push(projectPath)
     },
+    isHidden: () => isHidden,
+    onVisible: (callback) => {
+      visibleListener = callback
+      return () => {
+        visibleListener = null
+      }
+    },
+    reenumerateDebounceMs: 40,
   }
 
   return {
     api,
     calls,
+    setHidden: (value: boolean) => {
+      isHidden = value
+      if (!value) visibleListener?.()
+    },
     emitChanged: (event: Partial<ProjectGitChangedEvent>) => {
       changedListener?.({
         watchId: 'watch-1',
@@ -56,7 +70,7 @@ function makeFakeApi() {
 }
 
 const flushMicrotasks = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
-const waitForDebounce = () => new Promise<void>((resolve) => setTimeout(resolve, 300))
+const waitForDebounce = () => new Promise<void>((resolve) => setTimeout(resolve, 80))
 
 test('prewarm enumerates only after the watch is registered', async () => {
   const { api, calls } = makeFakeApi()
@@ -112,6 +126,29 @@ test('change events re-enumerate after a debounce, filtered by watch id', async 
     assert.deepEqual(calls.enumerate, ['/project'], 'debounced, not immediate')
     await waitForDebounce()
     assert.deepEqual(calls.enumerate, ['/project', '/project'])
+  } finally {
+    release()
+  }
+})
+
+test('re-enumerates are deferred while hidden and flush once on visibility', async () => {
+  const { api, calls, emitChanged, setHidden } = makeFakeApi({ hidden: true })
+  const release = acquireProjectGitDiffPrewarm('/project', api)
+  try {
+    await flushMicrotasks()
+    // Even the initial enumerate waits for visibility.
+    assert.deepEqual(calls.enumerate, [])
+
+    emitChanged({})
+    emitChanged({})
+    await waitForDebounce()
+    assert.deepEqual(calls.enumerate, [], 'hidden windows do no enumerate work')
+
+    setHidden(false)
+    assert.deepEqual(calls.enumerate, ['/project'], 'one flush on becoming visible')
+
+    setHidden(false)
+    assert.deepEqual(calls.enumerate, ['/project'], 'no duplicate flush without new changes')
   } finally {
     release()
   }
