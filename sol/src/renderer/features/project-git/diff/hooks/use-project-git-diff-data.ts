@@ -11,8 +11,8 @@ import type {
   DiffTotals,
   FileEntry,
   FileLoadState,
-} from './project-git-diff-panel-types'
-import { parseFileDiffOffThread, parseFilePatchOffThread } from './project-git-diff-parse-client'
+} from '../lib/project-git-diff-panel-types'
+import { parseFileDiffOffThread, parseFilePatchOffThread } from '../lib/project-git-diff-parse-client'
 import {
   AUTO_LOAD_MAX_CONCURRENT_FILE_BODIES,
   EMPTY_BRANCH_OPTIONS_STATE,
@@ -37,7 +37,7 @@ import {
   syncSelectedTargetState,
   updateFileLoad,
   updateFileLoads,
-} from './project-git-diff-data-state'
+} from '../lib/project-git-diff-data-state'
 
 const FILE_BODY_BATCH_DELAY_MS = 16
 const AUTO_RELOAD_FILE_LIMIT = 500

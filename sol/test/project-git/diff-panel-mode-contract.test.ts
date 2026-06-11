@@ -22,36 +22,36 @@ function readSourceTree(directory: string): string {
 }
 
 const PANEL_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/project-git/components/project-git-diff-panel.tsx'),
+  join(process.cwd(), 'src/renderer/features/project-git/diff/components/project-git-diff-panel.tsx'),
   'utf8',
 )
 const PANEL_CONSTANTS_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/project-git/components/project-git-diff-panel-constants.ts'),
+  join(process.cwd(), 'src/renderer/features/project-git/diff/lib/project-git-diff-panel-constants.ts'),
   'utf8',
 )
 const PANEL_CONTROLS_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/project-git/components/project-git-diff-panel-controls.tsx'),
+  join(process.cwd(), 'src/renderer/features/project-git/diff/components/project-git-diff-panel-controls.tsx'),
   'utf8',
 )
 const PANEL_DATA_HOOK_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/project-git/components/use-project-git-diff-data.ts'),
+  join(process.cwd(), 'src/renderer/features/project-git/diff/hooks/use-project-git-diff-data.ts'),
   'utf8',
 )
 const PANEL_DATA_STATE_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/project-git/components/project-git-diff-data-state.ts'),
+  join(process.cwd(), 'src/renderer/features/project-git/diff/lib/project-git-diff-data-state.ts'),
   'utf8',
 )
 const PANEL_DATA_SOURCE = `${PANEL_DATA_HOOK_SOURCE}\n${PANEL_DATA_STATE_SOURCE}`
 const PANEL_FILE_SECTION_COMPONENT_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/project-git/components/project-git-diff-file-section.tsx'),
+  join(process.cwd(), 'src/renderer/features/project-git/diff/components/project-git-diff-file-section.tsx'),
   'utf8',
 )
 const PANEL_FILE_HEADER_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/project-git/components/project-git-diff-file-header.tsx'),
+  join(process.cwd(), 'src/renderer/features/project-git/diff/components/project-git-diff-file-header.tsx'),
   'utf8',
 )
 const PANEL_PLACEHOLDER_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/project-git/components/project-git-diff-placeholder.tsx'),
+  join(process.cwd(), 'src/renderer/features/project-git/diff/components/project-git-diff-placeholder.tsx'),
   'utf8',
 )
 const PANEL_FILE_SECTION_SOURCE = [
@@ -60,23 +60,23 @@ const PANEL_FILE_SECTION_SOURCE = [
   PANEL_PLACEHOLDER_SOURCE,
 ].join('\n')
 const VIRTUAL_LIST_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/project-git/components/project-git-virtual-list.tsx'),
+  join(process.cwd(), 'src/renderer/features/project-git/diff/components/project-git-virtual-list.tsx'),
   'utf8',
 )
 const ROW_HEIGHT_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/project-git/components/project-git-diff-row-height.ts'),
+  join(process.cwd(), 'src/renderer/features/project-git/diff/lib/project-git-diff-row-height.ts'),
   'utf8',
 )
 const PANEL_TYPES_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/project-git/components/project-git-diff-panel-types.ts'),
+  join(process.cwd(), 'src/renderer/features/project-git/diff/lib/project-git-diff-panel-types.ts'),
   'utf8',
 )
 const PANEL_RENDERING_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/project-git/components/project-git-diff-rendering.ts'),
+  join(process.cwd(), 'src/renderer/features/project-git/diff/lib/project-git-diff-rendering.ts'),
   'utf8',
 )
 const PANEL_EDITOR_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/project-git/components/use-project-git-preferred-editor.ts'),
+  join(process.cwd(), 'src/renderer/features/project-git/diff/hooks/use-project-git-preferred-editor.ts'),
   'utf8',
 )
 const BRANCH_DIFF_SOURCE = readFileSync(
@@ -116,7 +116,7 @@ test('diff panel enables staged and unstaged scope options', () => {
 })
 
 test('diff renderer cleanup keeps orchestration split from state, header, and placeholder helpers', () => {
-  assert.match(PANEL_DATA_HOOK_SOURCE, /from '\.\/project-git-diff-data-state'/)
+  assert.match(PANEL_DATA_HOOK_SOURCE, /from '\.\.\/lib\/project-git-diff-data-state'/)
   assert.match(PANEL_DATA_STATE_SOURCE, /export function createDiffTarget/)
   assert.match(PANEL_DATA_STATE_SOURCE, /export function commitSummarySuccess/)
   assert.match(PANEL_DATA_STATE_SOURCE, /export async function loadFileEntry/)
@@ -309,7 +309,7 @@ test('diff panel positions scroll by exact arithmetic through the virtual list',
   // Deterministic row heights: estimates come from hunk metadata before any
   // row renders, and the list self-corrects from measurements with exact
   // scroll anchoring instead of timers, double-rAF, or overflow-anchor hacks.
-  assert.match(PANEL_SOURCE, /import \{ estimateDiffRowHeight \} from '\.\/project-git-diff-row-height'/)
+  assert.match(PANEL_SOURCE, /import \{ estimateDiffRowHeight \} from '\.\.\/lib\/project-git-diff-row-height'/)
   assert.match(ROW_HEIGHT_SOURCE, /export function estimateDiffRowHeight\(entry: FileEntry\): number/)
   // Loaded rows count per-hunk patch lines plus one separator per collapsed
   // gap — never the file-level unifiedLineCount, which also counts every

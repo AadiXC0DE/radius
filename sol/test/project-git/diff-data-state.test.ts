@@ -23,8 +23,8 @@ import {
   patchSummarySuccess,
   selectAutoLoadFileIndexes,
   updateFileLoad,
-} from '../../src/renderer/features/project-git/components/project-git-diff-data-state.ts'
-import type { FileEntry } from '../../src/renderer/features/project-git/components/project-git-diff-panel-types.ts'
+} from '../../src/renderer/features/project-git/diff/lib/project-git-diff-data-state.ts'
+import type { FileEntry } from '../../src/renderer/features/project-git/diff/lib/project-git-diff-panel-types.ts'
 
 function makeFile(overrides: Partial<ProjectGitBranchDiffEnumerateFile> = {}): ProjectGitBranchDiffEnumerateFile {
   const path = overrides.path ?? 'src/example.ts'

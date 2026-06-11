@@ -7,12 +7,12 @@
  */
 import { parseDiffFromFile, type FileContents, type FileDiffMetadata } from '@pierre/diffs'
 
-import ParseWorkerUrl from '../project-git-parse-worker.ts?worker&url'
+import ParseWorkerUrl from '../../project-git-parse-worker.ts?worker&url'
 import type {
   ParseDiffWorkerRequest,
   ParseDiffWorkerResponse,
-} from '../project-git-parse-worker.ts'
-import { parsePatchToMetadata } from '../project-git-patch-parse'
+} from '../../project-git-parse-worker.ts'
+import { parsePatchToMetadata } from '../../project-git-patch-parse'
 
 const PARSE_WORKER_IDLE_SHUTDOWN_MS = 30_000
 

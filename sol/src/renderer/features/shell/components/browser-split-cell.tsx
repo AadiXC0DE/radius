@@ -22,7 +22,7 @@ import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diag
 import {
   ProjectGitDiffDockLayout,
   ProjectGitDiffDockProvider,
-} from '@renderer/features/project-git/components/project-git-diff-dock'
+} from '@renderer/features/project-git/diff/components/project-git-diff-dock'
 
 interface BrowserSplitCellProps {
   leaf: TabSlotLeaf

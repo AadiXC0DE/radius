@@ -1,6 +1,6 @@
 import { parseDiffFromFile, type FileContents, type FileDiffMetadata } from '@pierre/diffs'
 
-import { parsePatchToMetadata } from '../project-git-patch-parse'
+import { parsePatchToMetadata } from '../../project-git-patch-parse'
 
 import type {
   ProjectGitBranchDiffEnumerateResponse,

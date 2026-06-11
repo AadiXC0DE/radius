@@ -25,11 +25,11 @@ const splitCellPath = join(
 )
 const diffDockPath = join(
   import.meta.dirname,
-  '../../src/renderer/features/project-git/components/project-git-diff-dock.tsx',
+  '../../src/renderer/features/project-git/diff/components/project-git-diff-dock.tsx',
 )
 const diffDrawerPath = join(
   import.meta.dirname,
-  '../../src/renderer/features/project-git/components/project-git-diff-drawer.tsx',
+  '../../src/renderer/features/project-git/diff/components/project-git-diff-drawer.tsx',
 )
 const scrollableTranscriptPath = join(
   import.meta.dirname,

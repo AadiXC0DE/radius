@@ -18,7 +18,7 @@ import {
   getCachedPageTopBarTintColor,
   rememberPageTopBarTintColor,
 } from '@renderer/features/shell/lib/page-topbar-tint-cache'
-import { useOptionalProjectGitDiffDock } from '@renderer/features/project-git/components/project-git-diff-dock'
+import { useOptionalProjectGitDiffDock } from '@renderer/features/project-git/diff/components/project-git-diff-dock'
 
 const PROJECT_GIT_TRACE_ENABLED = import.meta.env.VITE_INSPECTOR_PROJECT_GIT_TRACE === '1'
 const MemoizedBrowserTopBar = React.memo(BrowserTopBar)

@@ -87,7 +87,7 @@ import {
 import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
 import { ProjectTerminalDock } from '@renderer/features/terminal/project-terminal-dock'
 import { useChatProjectTerminalDock } from '@renderer/features/chat/hooks/use-chat-project-terminal-dock'
-import { useOptionalProjectGitDiffDock } from '@renderer/features/project-git/components/project-git-diff-dock'
+import { useOptionalProjectGitDiffDock } from '@renderer/features/project-git/diff/components/project-git-diff-dock'
 
 import { AgentItemRenderer } from './agent-item-renderer'
 import { CitationSourceProvider } from './citation-source-context'

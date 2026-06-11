@@ -5,8 +5,8 @@ import type { FileDiffMetadata } from '@pierre/diffs'
 import type { ProjectGitOpenFileExternalApp } from '@shared/project-git/contracts'
 import { ProjectGitDiffFileHeader } from './project-git-diff-file-header'
 import { DiffFilePlaceholderBody } from './project-git-diff-placeholder'
-import { DIFF_OPTIONS, DIFF_STYLE } from './project-git-diff-rendering'
-import type { FileEntry } from './project-git-diff-panel-types'
+import { DIFF_OPTIONS, DIFF_STYLE } from '../lib/project-git-diff-rendering'
+import type { FileEntry } from '../lib/project-git-diff-panel-types'
 
 type DiffFileSectionProps = {
   fileKey: string

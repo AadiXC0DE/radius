@@ -1,7 +1,7 @@
 import * as React from 'react'
 
-import type { FileDeferredLoadReason, FileEntry } from './project-git-diff-panel-types'
-import { estimateAutoLoadDiffBodyHeight } from './project-git-diff-row-height'
+import type { FileDeferredLoadReason, FileEntry } from '../lib/project-git-diff-panel-types'
+import { estimateAutoLoadDiffBodyHeight } from '../lib/project-git-diff-row-height'
 
 type SkeletonSegment = {
   key: string

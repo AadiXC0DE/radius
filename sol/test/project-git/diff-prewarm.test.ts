@@ -6,7 +6,7 @@ import {
   acquireProjectGitDiffPrewarm,
   getActivePrewarmProjectPaths,
   type ProjectGitPrewarmApi,
-} from '../../src/renderer/features/project-git/components/use-project-git-diff-prewarm'
+} from '../../src/renderer/features/project-git/diff/hooks/use-project-git-diff-prewarm'
 
 function makeFakeApi() {
   const calls = {

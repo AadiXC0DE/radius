@@ -1,22 +1,22 @@
 import * as React from 'react'
 import { WorkerPoolContextProvider } from '@pierre/diffs/react'
-import DiffsWorkerUrl from '../project-git-diffs-worker.ts?worker&url'
+import DiffsWorkerUrl from '../../project-git-diffs-worker.ts?worker&url'
 import { RefreshCw, X } from 'lucide-react'
 
 import type { ProjectGitDiffMode } from '@shared/project-git/contracts'
 import { DiffFileSection } from './project-git-diff-file-section'
 import { BranchCompareSelector, DiffScopeSelector } from './project-git-diff-panel-controls'
-import type { ProjectGitDiffPanelProps } from './project-git-diff-panel-types'
-import { DIFF_THEME } from './project-git-diff-rendering'
+import type { ProjectGitDiffPanelProps } from '../lib/project-git-diff-panel-types'
+import { DIFF_THEME } from '../lib/project-git-diff-rendering'
 import {
   traceDiffPanelMounted,
   traceDiffRowEstimates,
   traceDiffRowMeasurement,
   type DiffRowMeasurement,
-} from './project-git-diff-height-trace'
-import { estimateDiffRowHeight } from './project-git-diff-row-height'
-import { useProjectGitDiffData, useDiffHeaderTotals } from './use-project-git-diff-data'
-import { useProjectGitPreferredEditor } from './use-project-git-preferred-editor'
+} from '../lib/project-git-diff-height-trace'
+import { estimateDiffRowHeight } from '../lib/project-git-diff-row-height'
+import { useProjectGitDiffData, useDiffHeaderTotals } from '../hooks/use-project-git-diff-data'
+import { useProjectGitPreferredEditor } from '../hooks/use-project-git-preferred-editor'
 import { VirtualList, type VirtualListHandle, type VirtualListRow } from './project-git-virtual-list'
 
 const PROJECT_GIT_TRACE_ENABLED = import.meta.env.VITE_INSPECTOR_PROJECT_GIT_TRACE === '1'

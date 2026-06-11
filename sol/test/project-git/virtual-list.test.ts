@@ -8,7 +8,7 @@ import {
   dropStaleMeasurements,
   findRowIndexAt,
   findVisibleRange,
-} from '../../src/renderer/features/project-git/components/project-git-virtual-list'
+} from '../../src/renderer/features/project-git/diff/components/project-git-virtual-list'
 import {
   DIFF_ROW_BODY_CHROME_HEIGHT,
   DIFF_ROW_ESTIMATED_CONTEXT_LINES,
@@ -19,8 +19,8 @@ import {
   DIFF_ROW_PLACEHOLDER_BODY_HEIGHT,
   computeDiffBodyHeight,
   estimateDiffRowHeight,
-} from '../../src/renderer/features/project-git/components/project-git-diff-row-height'
-import type { FileEntry } from '../../src/renderer/features/project-git/components/project-git-diff-panel-types'
+} from '../../src/renderer/features/project-git/diff/lib/project-git-diff-row-height'
+import type { FileEntry } from '../../src/renderer/features/project-git/diff/lib/project-git-diff-panel-types'
 import { parsePatchToMetadata } from '../../src/renderer/features/project-git/project-git-patch-parse'
 
 test('computeRowOffsets builds prefix sums with the total at the end', () => {

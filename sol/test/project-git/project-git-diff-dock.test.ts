@@ -5,7 +5,7 @@ import {
   reconcileProjectGitDiffDockStateForProject,
   shouldAcceptProjectGitDiffToggle,
   type ProjectGitDiffDockState,
-} from '../../src/renderer/features/project-git/components/project-git-diff-dock-state.ts'
+} from '../../src/renderer/features/project-git/diff/lib/project-git-diff-dock-state.ts'
 
 test('project diff dock guard accepts matching tab and project', () => {
   assert.equal(

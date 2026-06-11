@@ -13,8 +13,8 @@ import {
   shouldAcceptProjectGitDiffToggle,
   type ProjectGitDiffDockState,
   type ProjectGitDiffToggleDetail,
-} from './project-git-diff-dock-state'
-import { useProjectGitDiffPrewarm } from './use-project-git-diff-prewarm'
+} from '../lib/project-git-diff-dock-state'
+import { useProjectGitDiffPrewarm } from '../hooks/use-project-git-diff-prewarm'
 
 const DEFAULT_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX = 420
 export const MIN_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX = 340
