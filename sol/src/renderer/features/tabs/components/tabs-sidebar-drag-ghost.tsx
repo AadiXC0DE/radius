@@ -9,6 +9,7 @@ import { TabsSidebarSplitSegments } from '@renderer/features/tabs/components/tab
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import {
   getBrowserTabChromeTitle,
+  getBrowserTabChromeTitleAnimationIdentity,
   shouldAnimateBrowserTabChromeTitle,
 } from '@renderer/features/tabs/lib/browser-tab-title'
 import type { SidebarTabPreviewShape } from '@renderer/features/tabs/lib/sidebar-drag-model'
@@ -88,6 +89,7 @@ export function TabsSidebarDragGhost({
             <SidebarFavicon src={ghostFavicon} />
             <BrowserChromeTitleText
               animateFromNewChat={shouldAnimateBrowserTabChromeTitle(ghostTab)}
+              animationIdentity={getBrowserTabChromeTitleAnimationIdentity(ghostTab)}
               className="tabs-sidebar__title"
               title={ghostTitle}
             />

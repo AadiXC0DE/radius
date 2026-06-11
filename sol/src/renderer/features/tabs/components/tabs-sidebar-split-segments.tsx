@@ -11,6 +11,7 @@ import { BrowserChromeTitleText } from '@renderer/features/tabs/components/brows
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import {
   getBrowserTabChromeTitle,
+  getBrowserTabChromeTitleAnimationIdentity,
   shouldAnimateBrowserTabChromeTitle,
 } from '@renderer/features/tabs/lib/browser-tab-title'
 import { isTabSlotLeafActive } from '@renderer/features/tabs/lib/tab-slot-active-state'
@@ -64,6 +65,7 @@ export function TabsSidebarSplitSegments({
                   <SidebarFavicon src={childFavicon} variant="split" />
                   <BrowserChromeTitleText
                     animateFromNewChat={shouldAnimateBrowserTabChromeTitle(childTab)}
+                    animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}
                     className="tabs-sidebar__split-title"
                     title={childTitle}
                   />
@@ -87,6 +89,7 @@ export function TabsSidebarSplitSegments({
                   <SidebarFavicon src={childFavicon} variant="split" />
                   <BrowserChromeTitleText
                     animateFromNewChat={shouldAnimateBrowserTabChromeTitle(childTab)}
+                    animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}
                     className="tabs-sidebar__split-title"
                     title={childTitle}
                   />
