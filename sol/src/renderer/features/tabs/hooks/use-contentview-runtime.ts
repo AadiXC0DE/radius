@@ -737,6 +737,12 @@ function restoredObservedStateForTab(
   return {
     url: tab.url,
     title: tab.title ?? '',
+    ...(tab.favicons?.length
+      ? {
+          favicons: tab.favicons,
+          favicon: tab.favicons[0],
+        }
+      : {}),
     loading: false,
     loadProgress: 1,
     canGoBack: typeof activeHistoryIndex === 'number' && activeHistoryIndex > 0,

@@ -44,6 +44,7 @@ const bundledMainDeps = [
   '@sandbox-technologies/release-kit/electron',
   '@inspector/chat-core',
   '@inspector/contracts',
+  '@inspector/profile-extractor',
 ]
 const bundledPreloadDeps = [
   '@sandbox-technologies/release-kit/desktop',
