@@ -65,6 +65,14 @@ const DIFF_CODE_SKELETON_ROW_PATTERNS = [
 const DIFF_PLACEHOLDER_MIN_BODY_HEIGHT = 86
 const DIFF_PLACEHOLDER_LINE_HEIGHT = 18
 const DIFF_PLACEHOLDER_MAX_SKELETON_ROWS = 40
+// The DiffFilePlaceholderBody wrapper draws border-y (1px + 1px); subtract it
+// so the reserved box totals exactly the estimated body height.
+const DIFF_PLACEHOLDER_BORDER_HEIGHT = 2
+// Skeleton row pitch: min-h-[18px] rows in a gap-1.5 (6px) flex column.
+const DIFF_PLACEHOLDER_ROW_PITCH = DIFF_PLACEHOLDER_LINE_HEIGHT + 6
+// Vertical chrome around skeleton rows: py-3 (24) + h-8 header (32) + mt-3
+// (12) minus the final row's absent gap (6).
+const DIFF_PLACEHOLDER_SKELETON_CHROME_HEIGHT = 62
 export function DiffFilePlaceholderBody({
   entry,
   onRetry,
@@ -115,7 +123,7 @@ function AutoPreviewReserveBody({ entry }: { entry: FileEntry }) {
     <div
       aria-hidden="true"
       className="overflow-hidden"
-      style={{ minHeight: reservedBodyHeight }}
+      style={{ height: reservedBodyHeight }}
     >
       <DiffCodeSkeleton entry={entry} reservedBodyHeight={reservedBodyHeight} />
     </div>
@@ -166,7 +174,7 @@ function LoadingDiffBody({ entry }: { entry: FileEntry }) {
     <div
       aria-hidden="true"
       className="overflow-hidden"
-      style={{ minHeight: reservedBodyHeight }}
+      style={{ height: reservedBodyHeight }}
     >
       <DiffCodeSkeleton entry={entry} reservedBodyHeight={reservedBodyHeight} />
     </div>
@@ -200,9 +208,12 @@ function estimatePlaceholderBodyHeight(entry: FileEntry, reserveBodyHeight = fal
   if (!entry.hasLineStats) return DIFF_PLACEHOLDER_MIN_BODY_HEIGHT
 
   // Fill the exact space the virtual list reserved for this row from the
-  // same line stats, so the skeleton measures what was reserved and the
-  // arriving body barely moves anything.
-  return Math.max(DIFF_PLACEHOLDER_MIN_BODY_HEIGHT, estimateAutoLoadDiffBodyHeight(entry))
+  // same line stats (minus the wrapper border), so the skeleton row measures
+  // exactly what was reserved and the arriving body moves nothing.
+  return Math.max(
+    DIFF_PLACEHOLDER_LINE_HEIGHT,
+    estimateAutoLoadDiffBodyHeight(entry) - DIFF_PLACEHOLDER_BORDER_HEIGHT,
+  )
 }
 
 function shouldReservePlaceholderBodyHeight(entry: FileEntry): boolean {
@@ -307,10 +318,12 @@ function DiffCodeSkeletonRow({
 }
 
 function getCodeSkeletonRowCount(reservedBodyHeight: number): number {
-  const availableHeight = Math.max(reservedBodyHeight - 56, DIFF_PLACEHOLDER_LINE_HEIGHT * 4)
+  // As many full rows as fit inside the fixed reserved box; the box clips
+  // anything beyond, so never overflow it with extra rows.
+  const availableHeight = reservedBodyHeight - DIFF_PLACEHOLDER_SKELETON_CHROME_HEIGHT
   return Math.max(
-    4,
-    Math.min(DIFF_PLACEHOLDER_MAX_SKELETON_ROWS, Math.floor(availableHeight / DIFF_PLACEHOLDER_LINE_HEIGHT)),
+    1,
+    Math.min(DIFF_PLACEHOLDER_MAX_SKELETON_ROWS, Math.floor(availableHeight / DIFF_PLACEHOLDER_ROW_PITCH)),
   )
 }
 

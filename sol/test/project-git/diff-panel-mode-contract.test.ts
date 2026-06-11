@@ -514,10 +514,11 @@ test('diff panel reserves skeleton body height for automatic and active manual l
   assert.match(PANEL_FILE_SECTION_SOURCE, /function estimatePlaceholderBodyHeight\(entry: FileEntry, reserveBodyHeight = false\): number/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /if \(!reserveBodyHeight && !shouldReservePlaceholderBodyHeight\(entry\)\) return DIFF_PLACEHOLDER_MIN_BODY_HEIGHT/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /if \(!entry\.hasLineStats\) return DIFF_PLACEHOLDER_MIN_BODY_HEIGHT/)
-  // The skeleton fills the exact body height the virtual list reserved from
-  // line stats, so loading rows measure what was reserved instead of getting
-  // cut off under the rows below.
-  assert.match(PANEL_FILE_SECTION_SOURCE, /Math\.max\(DIFF_PLACEHOLDER_MIN_BODY_HEIGHT, estimateAutoLoadDiffBodyHeight\(entry\)\)/)
+  // The skeleton is a fixed-height clipped box at the exact body height the
+  // virtual list reserved (minus the wrapper border), so loading rows always
+  // measure what was reserved.
+  assert.match(PANEL_FILE_SECTION_SOURCE, /estimateAutoLoadDiffBodyHeight\(entry\) - DIFF_PLACEHOLDER_BORDER_HEIGHT/)
+  assert.match(PANEL_FILE_SECTION_SOURCE, /style=\{\{ height: reservedBodyHeight \}\}/)
   assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /DIFF_PLACEHOLDER_MAX_RESERVED_BODY_HEIGHT/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /const reservedBodyHeight = estimatePlaceholderBodyHeight\(entry\)/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /style=\{\{ minHeight: reservedBodyHeight \}\}/)

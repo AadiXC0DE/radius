@@ -13,9 +13,11 @@ import {
   DIFF_ROW_BODY_CHROME_HEIGHT,
   DIFF_ROW_ESTIMATED_CONTEXT_LINES,
   DIFF_ROW_HEADER_HEIGHT,
+  DIFF_ROW_HUNK_BLOCK_GAP_HEIGHT,
   DIFF_ROW_HUNK_SEPARATOR_HEIGHT,
   DIFF_ROW_LINE_HEIGHT,
   DIFF_ROW_PLACEHOLDER_BODY_HEIGHT,
+  computeDiffBodyHeight,
   estimateDiffRowHeight,
 } from '../../src/renderer/features/project-git/components/project-git-diff-row-height'
 import type { FileEntry } from '../../src/renderer/features/project-git/components/project-git-diff-panel-types'
@@ -184,7 +186,12 @@ test('loaded rows are estimated from per-hunk patch lines, not collapsed gap lin
     DIFF_ROW_HEADER_HEIGHT
       + patchLines * DIFF_ROW_LINE_HEIGHT
       + 2 * DIFF_ROW_HUNK_SEPARATOR_HEIGHT
+      + DIFF_ROW_HUNK_BLOCK_GAP_HEIGHT
       + DIFF_ROW_BODY_CHROME_HEIGHT,
+  )
+  assert.equal(
+    estimateDiffRowHeight(entry),
+    DIFF_ROW_HEADER_HEIGHT + computeDiffBodyHeight(patchLines, 2, 2),
   )
 })
 
@@ -254,10 +261,7 @@ test('enumerate hunk stats make the unloaded reservation exact', () => {
 
   assert.equal(
     estimateDiffRowHeight(pending),
-    DIFF_ROW_HEADER_HEIGHT
-      + 16 * DIFF_ROW_LINE_HEIGHT
-      + 2 * DIFF_ROW_HUNK_SEPARATOR_HEIGHT
-      + DIFF_ROW_BODY_CHROME_HEIGHT,
+    DIFF_ROW_HEADER_HEIGHT + computeDiffBodyHeight(16, 2, 2),
   )
 
   // Once the parsed body arrives, the metadata estimate must agree with the
@@ -281,7 +285,30 @@ test('separator height constant matches the height Pierre actually renders chips
     /\[data-separator='line-info'\][\s\S]{0,200}?height: (\d+)px/,
   )
   assert.ok(separatorHeight, "Pierre stylesheet no longer declares a line-info separator height — re-derive DIFF_ROW_HUNK_SEPARATOR_HEIGHT")
-  assert.equal(DIFF_ROW_HUNK_SEPARATOR_HEIGHT, Number(separatorHeight[1]))
+  // Chips also carry margin-block: --diffs-gap-block (8px), of which one
+  // margin survives collapsing — re-derive if Pierre drops the margin rule.
+  assert.match(pierreStylesheet, /\[data-separator='line-info'\][\s\S]{0,80}?margin-block: var\(--diffs-gap-block/)
+  assert.equal(DIFF_ROW_HUNK_SEPARATOR_HEIGHT, Number(separatorHeight[1]) + 8)
+})
+
+test('the body model reproduces instrumented real-world rendered heights', () => {
+  // Measured via the height trace on 2026-06-11 (ready-state ResizeObserver
+  // heights, minus the 36px header). If this fails after a Pierre upgrade,
+  // re-run the instrumentation and recalibrate the model terms.
+  const measured = [
+    { lineRows: 8, separators: 1, hunks: 1, bodyHeight: 258 - 36 },
+    { lineRows: 25, separators: 2, hunks: 3, bodyHeight: 688 - 36 },
+    { lineRows: 26, separators: 2, hunks: 2, bodyHeight: 702 - 36 },
+    { lineRows: 106, separators: 6, hunks: 6, bodyHeight: 2654 - 36 },
+    { lineRows: 16, separators: 2, hunks: 2, bodyHeight: 482 - 36 },
+  ]
+  for (const sample of measured) {
+    assert.equal(
+      computeDiffBodyHeight(sample.lineRows, sample.separators, sample.hunks),
+      sample.bodyHeight,
+      `body model mismatch for ${JSON.stringify(sample)}`,
+    )
+  }
 })
 
 test('rows whose placeholder is the steady state keep the placeholder height', () => {

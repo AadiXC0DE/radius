@@ -10,15 +10,29 @@ import type { FileEntry, FileLoadState } from './project-git-diff-panel-types'
 export const DIFF_ROW_HEADER_HEIGHT = 36
 export const DIFF_ROW_LINE_HEIGHT = 22
 // Pierre's stylesheet fixes [data-separator='line-info'] ("N unmodified
-// lines" chips) at 32px — taller than a code line.
-export const DIFF_ROW_HUNK_SEPARATOR_HEIGHT = 32
-// [data-code] padding: --diffs-gap-block (8px) top + max(0, 8px - 6px) bottom.
-export const DIFF_ROW_BODY_CHROME_HEIGHT = 10
+// lines" chips) at 32px plus margin-block: --diffs-gap-block (8px), of which
+// one margin is rendered per chip after collapsing: 40px each.
+export const DIFF_ROW_HUNK_SEPARATOR_HEIGHT = 40
+// Partial (patch-parsed) diffs render each hunk as its own code block;
+// consecutive blocks are separated by an extra --diffs-gap-block.
+export const DIFF_ROW_HUNK_BLOCK_GAP_HEIGHT = 8
+// Residual block padding. Calibrated against rendered rows: with the terms
+// above, measured ready-row heights match this model exactly (instrumented
+// 2026-06-11 across 11 files; see ATTEMPTS.md in rebuild-sol-diff-panel).
+export const DIFF_ROW_BODY_CHROME_HEIGHT = 6
 export const DIFF_ROW_PLACEHOLDER_BODY_HEIGHT = 88
 // Bodies that will load without user action reserve space from enumerate
 // line stats before the patch arrives: changed lines plus one hunk's worth
 // of context (3 lines either side) and its gap separator row.
 export const DIFF_ROW_ESTIMATED_CONTEXT_LINES = 6
+
+/** Rendered body height for a unified patch body with known shape. */
+export function computeDiffBodyHeight(lineRows: number, separators: number, hunks: number): number {
+  return lineRows * DIFF_ROW_LINE_HEIGHT
+    + separators * DIFF_ROW_HUNK_SEPARATOR_HEIGHT
+    + Math.max(0, hunks - 1) * DIFF_ROW_HUNK_BLOCK_GAP_HEIGHT
+    + DIFF_ROW_BODY_CHROME_HEIGHT
+}
 
 export function estimateDiffRowHeight(entry: FileEntry): number {
   return explainDiffRowHeight(entry).height
@@ -48,9 +62,7 @@ export function explainDiffRowHeight(entry: FileEntry): DiffRowHeightExplanation
     return {
       source: 'parsed-metadata',
       height: DIFF_ROW_HEADER_HEIGHT
-        + patchLineCount * DIFF_ROW_LINE_HEIGHT
-        + separatorCount * DIFF_ROW_HUNK_SEPARATOR_HEIGHT
-        + DIFF_ROW_BODY_CHROME_HEIGHT,
+        + computeDiffBodyHeight(patchLineCount, separatorCount, metadata.hunks.length),
       lineRows: patchLineCount,
       separators: separatorCount,
     }
@@ -88,19 +100,15 @@ export function estimateAutoLoadDiffBodyHeight(
   // count are exact, so the reservation matches the body that will arrive.
   const hunkStats = entry.patchHunkStats
   if (hunkStats) {
-    return hunkStats.lineRowCount * DIFF_ROW_LINE_HEIGHT
-      + hunkStats.separatorCount * DIFF_ROW_HUNK_SEPARATOR_HEIGHT
-      + DIFF_ROW_BODY_CHROME_HEIGHT
+    return computeDiffBodyHeight(hunkStats.lineRowCount, hunkStats.separatorCount, hunkStats.hunkCount)
   }
   const changedLines = entry.additions + entry.deletions
   // Added (incl. untracked) and deleted bodies render every line as a
   // change: no context lines, no gap chips.
   if (entry.status !== 'modified') {
-    return changedLines * DIFF_ROW_LINE_HEIGHT + DIFF_ROW_BODY_CHROME_HEIGHT
+    return computeDiffBodyHeight(changedLines, 0, 1)
   }
-  return (changedLines + DIFF_ROW_ESTIMATED_CONTEXT_LINES) * DIFF_ROW_LINE_HEIGHT
-    + DIFF_ROW_HUNK_SEPARATOR_HEIGHT
-    + DIFF_ROW_BODY_CHROME_HEIGHT
+  return computeDiffBodyHeight(changedLines + DIFF_ROW_ESTIMATED_CONTEXT_LINES, 1, 1)
 }
 
 function willLoadBodyWithoutUserAction(load: FileLoadState): boolean {
