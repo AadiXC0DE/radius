@@ -60,7 +60,9 @@
       "workerd"
     ],
     "patchedDependencies": {
-      "@earendil-works/pi-ai@0.74.0": "patches/@earendil-works__pi-ai@0.74.0.patch"
+      "@earendil-works/pi-ai@0.74.0": "patches/@earendil-works__pi-ai@0.74.0.patch",
+      "signal-exit@3.0.7": "patches/signal-exit@3.0.7.patch",
+      "signal-exit@4.1.0": "patches/signal-exit@4.1.0.patch"
     }
   }
 }
