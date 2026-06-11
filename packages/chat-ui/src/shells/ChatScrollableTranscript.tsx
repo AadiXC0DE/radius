@@ -16,6 +16,7 @@ import { ArrowUpRight, FileDiff, ChevronRight, Undo2 } from 'lucide-react'
 import type {
   AgentEventItem,
   AgentRunEntry,
+  InterleavedItem,
   InterleavedExploreItem,
   ThinkingSegment,
   ToolItem,
@@ -141,6 +142,69 @@ const STICKY_TRANSCRIPT_MASK_DEFAULT_HEIGHT = 39
 const STICKY_TRANSCRIPT_MASK_TOP_OVERSCAN = 10
 const STICKY_TRANSCRIPT_MASK_BOTTOM_OVERHANG = 2
 
+function parseTimestampMs(value: unknown): number | undefined {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined
+  if (value instanceof Date) {
+    const timestampMs = value.getTime()
+    return Number.isFinite(timestampMs) ? timestampMs : undefined
+  }
+  if (typeof value === 'string') {
+    const timestampMs = Date.parse(value)
+    return Number.isFinite(timestampMs) ? timestampMs : undefined
+  }
+  return undefined
+}
+
+function maxTimestampMs(current: number | undefined, ...values: unknown[]): number | undefined {
+  let next = current
+  for (const value of values) {
+    const timestampMs = parseTimestampMs(value)
+    if (timestampMs === undefined) continue
+    next = next === undefined ? timestampMs : Math.max(next, timestampMs)
+  }
+  return next
+}
+
+function getAgentItemLatestTimestampMs(item: AgentEventItem | InterleavedItem): number | undefined {
+  let latest = maxTimestampMs(
+    undefined,
+    (item as { startedAtMs?: unknown }).startedAtMs,
+    (item as { completedAtMs?: unknown }).completedAtMs,
+  )
+
+  if (item.kind === 'thinking') {
+    for (const child of item.children ?? []) {
+      latest = maxTimestampMs(latest, getAgentItemLatestTimestampMs(child))
+    }
+  } else if (item.kind === 'explore' || item.kind === 'interleaved-explore') {
+    for (const child of item.items) {
+      latest = maxTimestampMs(latest, getAgentItemLatestTimestampMs(child))
+    }
+  } else if (item.kind === 'tool') {
+    for (const content of item.contentHistory ?? []) {
+      latest = maxTimestampMs(latest, content.startedAtMs, content.completedAtMs)
+    }
+  }
+
+  return latest
+}
+
+function getAgentRunLatestTimestampMs(run: AgentRunEntry): number | undefined {
+  return run.items.reduce<number | undefined>(
+    (latest, item) => maxTimestampMs(latest, getAgentItemLatestTimestampMs(item)),
+    undefined,
+  )
+}
+
+function getUserEntrySentAtMs(entry: ChatTranscriptUserEntry): number | undefined {
+  return parseTimestampMs((entry as { sentAt?: unknown }).sentAt)
+}
+
+function formatTranscriptTime(timestampMs: number | undefined): string | null {
+  if (timestampMs === undefined) return null
+  return new Date(timestampMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+}
+
 // ----------------------------------------------------------------------------
 // AgentRunContent — wraps an agent run and shows the hover Copy button.
 // ----------------------------------------------------------------------------
@@ -149,34 +213,56 @@ const AgentRunCopyButton: React.FC<{
   itemKey: string
   dimmedClasses: string
   dimmedStyle?: React.CSSProperties
+  visualStyle: 'default' | 'inline-start'
+  timeLabel?: string | null
   suppressCopyHistoryButton?: boolean
 }> = ({
   itemKey,
   dimmedClasses,
   dimmedStyle,
+  visualStyle,
+  timeLabel,
   suppressCopyHistoryButton = false,
 }) => {
-  const { isAwaitingAgentEvent, lastAgentRunKey, userMessageEntries, agentRunEntries } =
+  const { isAwaitingAgentEvent, isCompacting, isStreaming, lastAgentRunKey, userMessageEntries, agentRunEntries } =
     React.useContext(AgentStreamingContext)
 
   const isPendingPlaceholder = itemKey === 'agent-pending-agent-run'
-  const isCurrentlyStreaming = lastAgentRunKey === itemKey && isAwaitingAgentEvent
-  const showCopyButton = !isPendingPlaceholder && !isCurrentlyStreaming && userMessageEntries.length > 0
+  const isMostRecentMessage = lastAgentRunKey === itemKey && !isPendingPlaceholder
+  const isActiveMostRecentMessage = isMostRecentMessage && (isAwaitingAgentEvent || isCompacting || isStreaming)
+  const showCopyButton = !isPendingPlaceholder && !isActiveMostRecentMessage && userMessageEntries.length > 0
 
   if (suppressCopyHistoryButton) return null
 
   return (
     <div
-      className={clsx('px-1 pb-2 pt-1 flex justify-end gap-2 transition-opacity duration-150', dimmedClasses, {
-        'opacity-0 group-hover:opacity-100': showCopyButton,
-        'opacity-0 pointer-events-none': !showCopyButton,
-      })}
+      data-chat-agent-run-actions="true"
+      data-chat-agent-run-actions-current={isMostRecentMessage ? 'true' : undefined}
+      className={clsx(
+        visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2',
+        'pb-2 pt-1 flex items-center justify-start gap-1.5 text-xs text-neutral-400 transition-opacity duration-150 dark:text-neutral-500',
+        dimmedClasses,
+        {
+          'opacity-100 pointer-events-auto': showCopyButton && isMostRecentMessage,
+          'opacity-0 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100':
+            showCopyButton && !isMostRecentMessage,
+          'opacity-0 pointer-events-none': !showCopyButton,
+        },
+      )}
       style={dimmedStyle}
     >
       <CopyChatHistoryButton
         userMessageEntries={userMessageEntries}
         agentRunEntries={agentRunEntries}
       />
+      {timeLabel ? (
+        <span
+          data-chat-agent-run-time="true"
+          className="max-w-0 overflow-hidden whitespace-nowrap text-[13.5px] opacity-0 transition-[max-width,opacity] duration-150 group-hover:max-w-[5rem] group-hover:opacity-100 group-focus-within:max-w-[5rem] group-focus-within:opacity-100"
+        >
+          {timeLabel}
+        </span>
+      ) : null}
     </div>
   )
 }
@@ -186,6 +272,8 @@ const AgentRunContent: React.FC<{
   children: React.ReactNode
   dimmedClasses: string
   dimmedStyle?: React.CSSProperties
+  visualStyle: 'default' | 'inline-start'
+  timeLabel?: string | null
   scrollContainerRef: React.RefObject<HTMLDivElement | null>
   stickyMask: StickyTranscriptMask | null
   suppressCopyHistoryButton?: boolean
@@ -195,6 +283,8 @@ const AgentRunContent: React.FC<{
   children,
   dimmedClasses,
   dimmedStyle,
+  visualStyle,
+  timeLabel,
   scrollContainerRef,
   stickyMask,
   suppressCopyHistoryButton = false,
@@ -268,6 +358,8 @@ const AgentRunContent: React.FC<{
           itemKey={itemKey}
           dimmedClasses={dimmedClasses}
           dimmedStyle={dimmedStyle}
+          visualStyle={visualStyle}
+          timeLabel={timeLabel}
           suppressCopyHistoryButton={suppressCopyHistoryButton}
         />
       ) : null}
@@ -905,6 +997,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   userMessageIndex,
   userMessageDimmed,
   userMessageDimOpacity,
+  timeLabel,
   suppressCopyHistoryButton = false,
 }: {
   item: { kind: 'agent'; entry: AgentRunEntry }
@@ -922,6 +1015,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   userMessageIndex: number
   userMessageDimmed: boolean
   userMessageDimOpacity: number
+  timeLabel?: string | null
   suppressCopyHistoryButton?: boolean
 }) {
   const { isAwaitingAgentEvent, isCompacting, isStreaming, lastAgentRunKey } = React.useContext(AgentStreamingContext)
@@ -1159,6 +1253,8 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
         itemKey={itemKey}
         dimmedClasses={dimmedClasses}
         dimmedStyle={dimmedStyle}
+        visualStyle={visualStyle}
+        timeLabel={timeLabel}
         suppressCopyHistoryButton={suppressCopyHistoryButton}
       />,
     )
@@ -1171,6 +1267,8 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
       itemKey={itemKey}
       dimmedClasses={dimmedClasses}
       dimmedStyle={dimmedStyle}
+      visualStyle={visualStyle}
+      timeLabel={timeLabel}
       scrollContainerRef={scrollContainerRef}
       stickyMask={stickyMask}
       suppressCopyHistoryButton={suppressCopyHistoryButton}
@@ -1269,6 +1367,15 @@ function TurnGroupContent<TUser extends ChatTranscriptUserEntry>({
       group.agentItem ? [group.agentItem.entry] : [],
     ) ?? undefined
   }, [group.agentItem, group.userEntry])
+  const agentRunTimeLabel = React.useMemo(() => {
+    if (!group.agentItem) return null
+    return formatTranscriptTime(
+      maxTimestampMs(
+        getAgentRunLatestTimestampMs(group.agentItem.entry),
+        getUserEntrySentAtMs(group.userEntry),
+      ),
+    )
+  }, [group.agentItem, group.userEntry])
 
   React.useLayoutEffect(() => {
     if (visualStyle !== 'inline-start' || !isLastGroup || !stickyUserMessage) return
@@ -1356,6 +1463,7 @@ function TurnGroupContent<TUser extends ChatTranscriptUserEntry>({
           userMessageIndex={index}
           userMessageDimmed={isAgentDimmed}
           userMessageDimOpacity={agentDimmedOpacity}
+          timeLabel={agentRunTimeLabel}
           suppressCopyHistoryButton={suppressAgentRunCopyButton}
         />
       )}
