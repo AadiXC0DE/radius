@@ -323,6 +323,7 @@ export async function enumerateBranchDiff(
         maxChangedLineBytes: entry.maxChangedLineBytes ?? null,
         tooLarge: entry.tooLarge,
         renderBlockReason: entry.renderBlockReason,
+        patchHunkStats: entry.patchHunkStats ?? null,
       }]
     }))
 
@@ -527,6 +528,9 @@ function mergeBranchAndWorkdirEntries(
       baseBlobOid,
       currentBlobOid,
       isBinary: committedEntry.isBinary || dirtyEntry.isBinary,
+      // The dirty entry's hunk stats describe a different comparison than
+      // the merged base-vs-worktree entry being built here.
+      patchHunkStats: null,
     })
   }
 

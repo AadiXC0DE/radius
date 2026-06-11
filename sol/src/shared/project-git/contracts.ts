@@ -204,6 +204,18 @@ export interface ProjectGitBranchDiffEnumerateFile {
   tooLarge?: boolean
   /** Why summary metadata says the body should not render. */
   renderBlockReason?: 'directory' | 'hard-file-limit'
+  /** Exact unified=3 patch shape from enumerate-time hunk headers, when available. */
+  patchHunkStats?: ProjectGitPatchHunkStats | null
+}
+
+/** Measured from `@@` hunk headers during enumerate; lets the renderer reserve exact diff body space before the patch loads. */
+export interface ProjectGitPatchHunkStats {
+  /** Number of hunks in the unified=3 patch. */
+  hunkCount: number
+  /** Unified-view line rows: additions + deletions + patch context lines. */
+  lineRowCount: number
+  /** Collapsed-gap separator chips the renderer will draw. */
+  separatorCount: number
 }
 
 export type ProjectGitBranchDiffEnumerateResponse =

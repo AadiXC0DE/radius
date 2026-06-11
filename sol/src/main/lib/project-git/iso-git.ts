@@ -238,6 +238,20 @@ export function isOsNoisePath(filepath: string): boolean {
 
 export type BranchDiffStatus = 'added' | 'modified' | 'deleted'
 
+/** Exact `-U3` patch shape measured from hunk headers at enumerate time. */
+export interface PatchHunkStats {
+  /** Number of `@@` hunks in the unified=3 patch. */
+  hunkCount: number
+  /** Unified-view line rows: additions + deletions + patch context lines. */
+  lineRowCount: number
+  /**
+   * Collapsed-gap separators the diff renderer will draw: one per gap of
+   * hidden unchanged lines (every between-hunk gap, plus the leading gap
+   * unless the first hunk starts at the top of the file).
+   */
+  separatorCount: number
+}
+
 export interface BranchDiffWalkEntry {
   /** Path relative to the git root, forward-slash separated. */
   path: string
@@ -259,6 +273,8 @@ export interface BranchDiffWalkEntry {
   tooLarge?: boolean
   /** Why summary metadata says the body should not render. */
   renderBlockReason?: 'directory' | 'hard-file-limit'
+  /** Exact patch shape from enumerate-time hunk headers, when available. */
+  patchHunkStats?: PatchHunkStats | null
 }
 
 export type DiffWalkerSource =
@@ -684,7 +700,7 @@ async function enumerateRawGitDiff({
     pathFilterSize: pathFilter?.size ?? 0,
   })
 
-  const [rawDiff, numstat] = await Promise.all([
+  const [rawDiff, numstat, patchText] = await Promise.all([
     readGitOutput(dir, [
       'diff',
       '--raw',
@@ -706,9 +722,16 @@ async function enumerateRawGitDiff({
       '--',
       ...(scopePrefix ? [scopePrefix] : []),
     ], GIT_DIFF_OUTPUT_OPTIONS),
+    readEnumeratePatchText(dir, ['diff', leftRef, rightRef], scopePrefix),
   ])
   const statsByPath = parseNumstatStats(numstat)
-  const entries = parseRawGitDiffEntries(rawDiff, statsByPath, scopePrefix, pathFilter)
+  const entries = parseRawGitDiffEntries(
+    rawDiff,
+    statsByPath,
+    scopePrefix,
+    pathFilter,
+    parsePatchHunkStats(patchText, statsByPath),
+  )
 
   traceProjectGit('raw-diff:success', {
     emittedCount: entries.length,
@@ -736,7 +759,7 @@ async function enumerateGitDiffCommand({
   traceProjectGit(`${traceName}:start`, { dir, scopePrefix, includeUntracked })
 
   const pathArgs = ['--', ...(scopePrefix ? [scopePrefix] : [])]
-  const [rawDiff, numstat, porcelainStatus] = await Promise.all([
+  const [rawDiff, numstat, porcelainStatus, patchText] = await Promise.all([
     readGitOutput(dir, [
       ...rawPrefixArgs,
       '--raw',
@@ -753,13 +776,16 @@ async function enumerateGitDiffCommand({
       ...pathArgs,
     ], GIT_DIFF_OUTPUT_OPTIONS),
     includeUntracked ? readPorcelainStatus(dir, GIT_DIFF_OUTPUT_OPTIONS) : Promise.resolve(''),
+    readEnumeratePatchText(dir, numstatPrefixArgs, scopePrefix),
   ])
 
+  const statsByPath = parseNumstatStats(numstat)
   const entries = parseRawGitDiffEntries(
     rawDiff,
-    parseNumstatStats(numstat),
+    statsByPath,
     scopePrefix,
     null,
+    parsePatchHunkStats(patchText, statsByPath),
   )
 
   if (includeUntracked) {
@@ -782,6 +808,7 @@ function parseRawGitDiffEntries(
   statsByPath: Map<string, DiffLineStats>,
   scopePrefix: string | null,
   pathFilter: Set<string> | null,
+  hunkStatsByPath: Map<string, PatchHunkStats> = new Map(),
 ): BranchDiffWalkEntry[] {
   const entries: BranchDiffWalkEntry[] = []
   const records = rawDiff.split('\0')
@@ -810,10 +837,91 @@ function parseRawGitDiffEntries(
       baseBlobOid: isNullGitOid(oldOid) ? null : oldOid,
       currentBlobOid: isNullGitOid(newOid) ? null : newOid,
       isBinary: stats?.isBinary ?? false,
+      patchHunkStats: hunkStatsByPath.get(filepath) ?? null,
     })
   }
 
   return entries
+}
+
+/**
+ * Patch text for enumerate-time hunk-header scanning. Best-effort: a failure
+ * (timeout, output cap on an enormous diff) only costs the optional
+ * patchHunkStats field, never the enumerate itself.
+ */
+function readEnumeratePatchText(
+  dir: string,
+  diffPrefixArgs: string[],
+  scopePrefix: string | null,
+): Promise<string> {
+  return readGitOutput(dir, [
+    '-c',
+    'core.quotepath=false',
+    ...diffPrefixArgs,
+    '--unified=3',
+    '--no-color',
+    '--no-renames',
+    '--',
+    ...(scopePrefix ? [scopePrefix] : []),
+  ], GIT_DIFF_OUTPUT_OPTIONS).catch(() => '')
+}
+
+const HUNK_HEADER_LINE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
+
+/**
+ * Measures the exact rendered shape of each file's unified=3 patch from its
+ * hunk headers. In `@@ -a,b +c,d @@`, `b` counts deletions + context lines,
+ * so `numstat additions + Σb` is exactly the unified-view line row count.
+ */
+function parsePatchHunkStats(
+  patchOutput: string,
+  statsByPath: Map<string, DiffLineStats>,
+): Map<string, PatchHunkStats> {
+  const hunkStatsByPath = new Map<string, PatchHunkStats>()
+  if (!patchOutput) return hunkStatsByPath
+
+  for (const section of splitGitDiffSections(patchOutput)) {
+    const path = extractDiffSectionPath(section)
+    if (!path || hunkStatsByPath.has(path)) continue
+    const stats = statsByPath.get(path)
+    if (!stats || stats.isBinary) continue
+
+    let hunkCount = 0
+    let oldLineTotal = 0
+    let firstHunkNewStart = 0
+    for (const line of section.split('\n')) {
+      const hunkHeader = line.match(HUNK_HEADER_LINE)
+      if (!hunkHeader) continue
+      hunkCount += 1
+      oldLineTotal += hunkHeader[2] !== undefined ? Number.parseInt(hunkHeader[2], 10) : 1
+      if (hunkCount === 1) firstHunkNewStart = Number.parseInt(hunkHeader[3], 10)
+    }
+    if (hunkCount === 0) continue
+
+    hunkStatsByPath.set(path, {
+      hunkCount,
+      lineRowCount: stats.additions + oldLineTotal,
+      // Hidden-gap separators: every between-hunk gap (unified=3 hunks merge
+      // when closer than that), plus the leading gap unless the first hunk
+      // starts at the top of the file.
+      separatorCount: hunkCount - (firstHunkNewStart <= 1 ? 1 : 0),
+    })
+  }
+  return hunkStatsByPath
+}
+
+function extractDiffSectionPath(section: string): string | null {
+  // Only scan the section header (everything before the first hunk); hunk
+  // body lines starting with `+++`/`---` must not be misread as headers.
+  const firstHunkIndex = section.indexOf('\n@@')
+  const header = firstHunkIndex === -1 ? section : section.slice(0, firstHunkIndex)
+  let deletedFilePath: string | null = null
+  for (const line of header.split('\n')) {
+    if (line.startsWith('+++ b/')) return line.slice('+++ b/'.length).replace(/\t.*$/, '')
+    if (line.startsWith('--- a/')) deletedFilePath = line.slice('--- a/'.length).replace(/\t.*$/, '')
+  }
+  // Deleted files have `+++ /dev/null`; fall back to the left-side path.
+  return deletedFilePath
 }
 
 interface DiffLineStats {

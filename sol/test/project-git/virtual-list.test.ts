@@ -227,6 +227,35 @@ test('unloaded auto-loading rows reserve space from enumerate line stats', () =>
   assert.equal(estimateDiffRowHeight(loading), expected)
 })
 
+test('enumerate hunk stats make the unloaded reservation exact', () => {
+  // DEEP_FILE_PATCH's shape: 16 unified rows across 2 hunks, both gapped.
+  const hunkStats = { hunkCount: 2, lineRowCount: 16, separatorCount: 2 }
+  const pending = makeFileEntry({
+    additions: 3,
+    deletions: 1,
+    patchHunkStats: hunkStats,
+  })
+
+  assert.equal(
+    estimateDiffRowHeight(pending),
+    DIFF_ROW_HEADER_HEIGHT
+      + 16 * DIFF_ROW_LINE_HEIGHT
+      + 2 * DIFF_ROW_HUNK_SEPARATOR_HEIGHT
+      + DIFF_ROW_BODY_CHROME_HEIGHT,
+  )
+
+  // Once the parsed body arrives, the metadata estimate must agree with the
+  // hunk-stats reservation so the swap moves nothing.
+  const loaded = makeFileEntry({
+    additions: 3,
+    deletions: 1,
+    patchHunkStats: hunkStats,
+    bodyMetadata: parsePatchToMetadata(DEEP_FILE_PATCH, 'src/example.ts', 'test-cache-key'),
+    load: { kind: 'loading' },
+  })
+  assert.equal(estimateDiffRowHeight(pending), estimateDiffRowHeight(loaded))
+})
+
 test('separator height constant matches the height Pierre actually renders chips at', () => {
   const pierreStylesheet = readFileSync(
     join(process.cwd(), 'node_modules/@pierre/diffs/dist/style.js'),

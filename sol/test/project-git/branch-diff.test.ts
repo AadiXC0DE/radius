@@ -1241,3 +1241,71 @@ test('readBranchDiffFiles staged mode patches come from the index', async () => 
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('enumerateBranchDiff ships patch hunk stats that match what Pierre will render', async () => {
+  const { processFile } = await import('@pierre/diffs')
+  const dir = makeTempRepo('hunk-stats')
+  try {
+    await initRepo(dir)
+    const lines = Array.from({ length: 60 }, (_, index) => `line ${index + 1}`)
+    await writeAndCommit(dir, {
+      'two-hunks.txt': `${lines.join('\n')}\n`,
+      'top-hunk.txt': 'first\nsecond\nthird\nfourth\n',
+    }, 'init')
+
+    // Two distant edits -> two unified=3 hunks, neither at the top.
+    const edited = [...lines]
+    edited[9] = 'line 10 changed'
+    edited[44] = 'line 45 changed'
+    writeFileSync(join(dir, 'two-hunks.txt'), `${edited.join('\n')}\n`)
+    // An edit on line 1 -> the single hunk starts at the top: no leading chip.
+    writeFileSync(join(dir, 'top-hunk.txt'), 'first changed\nsecond\nthird\nfourth\n')
+
+    const enumerated = await enumerateBranchDiff(dir, null, 'unstaged')
+    assert.equal(enumerated.success, true)
+    if (!enumerated.success) return
+
+    const twoHunks = enumerated.files.find((entry) => entry.path === 'two-hunks.txt')
+    assert.ok(twoHunks?.patchHunkStats, 'expected hunk stats for two-hunks.txt')
+    assert.equal(twoHunks!.patchHunkStats!.hunkCount, 2)
+    assert.equal(twoHunks!.patchHunkStats!.separatorCount, 2)
+
+    const topHunk = enumerated.files.find((entry) => entry.path === 'top-hunk.txt')
+    assert.ok(topHunk?.patchHunkStats, 'expected hunk stats for top-hunk.txt')
+    assert.equal(topHunk!.patchHunkStats!.hunkCount, 1)
+    assert.equal(topHunk!.patchHunkStats!.separatorCount, 0)
+
+    // Gold check: the enumerate-time prediction must equal what Pierre's
+    // parser derives from the actual patch the body fetch returns.
+    const response = await readBranchDiffFiles(dir, enumerated.files.map((file) => ({
+      path: file.path,
+      mode: 'unstaged' as const,
+      baseBlobOid: file.baseBlobOid,
+      currentBlobOid: file.currentBlobOid,
+    })), enumerated.baseCommitOid)
+    assert.equal(response.success, true)
+
+    for (const file of enumerated.files) {
+      const body = response.files.find((item) => item.path === file.path)
+      assert.ok(body?.success && body.patch, `expected a patch for ${file.path}`)
+      const metadata = processFile(body!.patch!, { isGitDiff: true })
+      assert.ok(metadata, `expected Pierre to parse the ${file.path} patch`)
+
+      const stats = file.patchHunkStats
+      assert.ok(stats, `expected hunk stats for ${file.path}`)
+      assert.equal(stats!.hunkCount, metadata!.hunks.length, `${file.path} hunkCount`)
+      assert.equal(
+        stats!.lineRowCount,
+        metadata!.hunks.reduce((total, hunk) => total + hunk.unifiedLineCount, 0),
+        `${file.path} lineRowCount`,
+      )
+      assert.equal(
+        stats!.separatorCount,
+        metadata!.hunks.filter((hunk) => hunk.collapsedBefore > 0).length,
+        `${file.path} separatorCount`,
+      )
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
