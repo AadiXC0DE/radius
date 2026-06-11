@@ -125,6 +125,19 @@ export function stripTransientAttachmentData(attachments: ChatAttachment[]): Cha
   return attachments.map(({ dataUrl: _dataUrl, ...attachment }) => attachment)
 }
 
+function dataUrlToBlob(dataUrl: string): Blob | null {
+  const match = /^data:([^;,]+);base64,(.*)$/s.exec(dataUrl)
+  if (!match) return null
+
+  const mimeType = match[1] || 'application/octet-stream'
+  const binary = atob(match[2] ?? '')
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index)
+  }
+  return new Blob([bytes], { type: mimeType })
+}
+
 export function getSupportedImageFilesFromDataTransfer(dataTransfer: DataTransfer | null): File[] {
   if (!dataTransfer) return []
   const files = new Map<string, File>()
@@ -233,6 +246,44 @@ export async function getStoredImageAttachmentDataUrl(id: string): Promise<strin
   return blobToDataUrl(record.blob, record.metadata.mimeType)
 }
 
+async function restoreImageAttachment(
+  attachment: ChatAttachment,
+): Promise<BrowserShellImageAttachment | null> {
+  const record = attachment.id
+    ? await getStoredImageAttachment(attachment.id).catch(() => null)
+    : null
+  const blob = record?.blob ?? (attachment.dataUrl ? dataUrlToBlob(attachment.dataUrl) : null)
+  if (!blob) return null
+
+  const id = attachment.id ?? record?.metadata.id ?? createAttachmentId()
+  const originalName = attachment.originalName || record?.metadata.originalName || 'image'
+  const mimeType =
+    attachment.mimeType
+    || record?.metadata.mimeType
+    || blob.type
+    || 'application/octet-stream'
+  const size = attachment.size ?? record?.metadata.size ?? blob.size
+  const createdAt = attachment.createdAt ?? record?.metadata.createdAt ?? Date.now()
+  const metadata: BrowserShellImageAttachmentMetadata = {
+    ...record?.metadata,
+    ...attachment,
+    id,
+    originalName,
+    mimeType,
+    size,
+    createdAt,
+  }
+  const file = new File([blob], originalName, { type: mimeType, lastModified: createdAt })
+
+  return {
+    id,
+    file,
+    previewUrl: URL.createObjectURL(file),
+    metadata,
+    status: 'ready',
+  }
+}
+
 export function useBrowserShellImageAttachments() {
   const latestAttachmentsRef = React.useRef<BrowserShellImageAttachment[]>([])
   const dragDepthRef = React.useRef(0)
@@ -329,6 +380,33 @@ export function useBrowserShellImageAttachments() {
       }
       current.forEach((attachment) => URL.revokeObjectURL(attachment.previewUrl))
       return []
+    })
+  }, [])
+
+  const restoreAttachments = React.useCallback(async (imageAttachments: ChatAttachment[]) => {
+    const restoredAttachments = (
+      await Promise.all(imageAttachments.map((attachment) => restoreImageAttachment(attachment)))
+    ).filter((attachment): attachment is BrowserShellImageAttachment => Boolean(attachment))
+
+    if (restoredAttachments.length === 0) return
+
+    setAttachments((current) => {
+      const existingIds = new Set(current.map((attachment) => attachment.id))
+      const uniqueAttachments: BrowserShellImageAttachment[] = []
+      for (const attachment of restoredAttachments) {
+        if (existingIds.has(attachment.id)) {
+          URL.revokeObjectURL(attachment.previewUrl)
+          continue
+        }
+        uniqueAttachments.push(attachment)
+      }
+
+      if (uniqueAttachments.length === 0) return current
+      debugImageAttachments('restored composer image attachments', {
+        count: uniqueAttachments.length,
+        ids: uniqueAttachments.map((attachment) => attachment.id),
+      })
+      return [...current, ...uniqueAttachments]
     })
   }, [])
 
@@ -450,6 +528,7 @@ export function useBrowserShellImageAttachments() {
     isDragOver,
     addFiles,
     clearAttachments,
+    restoreAttachments,
     removeAttachment,
     handleDragEnter,
     handleDragOver,
@@ -461,7 +540,6 @@ export function useBrowserShellImageAttachments() {
 
 interface BuildChatInputAttachmentFeatureOptions {
   enabled: boolean
-  isStreaming: boolean
   imagePicker?: {
     icon: React.ReactNode
     onClick: () => void
@@ -478,7 +556,7 @@ interface BuildChatInputAttachmentFeatureOptions {
  *
  * Pure builder so the chat surface can call it inline without an extra
  * `useMemo` wrapper. The picker callbacks are passed verbatim, so the
- * feature object's identity changes with `items`/`isStreaming` only.
+ * feature object's identity changes with `items` only.
  */
 export function buildChatInputAttachmentFeature(
   attachments: ReturnType<typeof useBrowserShellImageAttachments>,
@@ -500,7 +578,6 @@ export function buildChatInputAttachmentFeature(
             onClick: options.imagePicker.onClick,
             ariaLabel: options.imagePicker.ariaLabel,
             title: options.imagePicker.title,
-            disabled: options.isStreaming,
           },
         }
       : {}),

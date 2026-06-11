@@ -21,6 +21,7 @@ import { MAX_CONSOLE_LOG_SNAPSHOTS, EMPTY_ATTACHMENTS } from './constants'
 import { getAutomaticResubmitAction } from './resubmitState'
 import { mapExistingAttachments } from './utils'
 import type {
+  AttachedImageLike,
   ExistingAttachmentEntry,
   ExtractMentionContexts,
   PageReferenceLike,
@@ -54,6 +55,29 @@ const EMPTY_ATTACHMENT_FEATURE: UserMessageAttachmentsFeature = {
   handleDragLeave: () => {},
   handleDrop: () => {},
   handlePaste: () => {},
+}
+
+function fallbackExistingAttachmentMetadata(attachment: ExistingAttachmentEntry): ChatAttachment {
+  return {
+    id: attachment.id,
+    originalName: attachment.originalName,
+    ...(attachment.absolutePath ? { absolutePath: attachment.absolutePath } : {}),
+    ...(attachment.relativePath ? { relativePath: attachment.relativePath } : {}),
+    ...(attachment.mimeType ? { mimeType: attachment.mimeType } : {}),
+    ...(typeof attachment.size === 'number' ? { size: attachment.size } : {}),
+    ...(typeof attachment.createdAt === 'number' ? { createdAt: attachment.createdAt } : {}),
+    ...(attachment.dataUrl ? { dataUrl: attachment.dataUrl } : {}),
+  }
+}
+
+function fallbackNewAttachmentMetadata(attachment: AttachedImageLike): ChatAttachment {
+  return {
+    ...attachment.metadata,
+    id: attachment.metadata?.id ?? attachment.id,
+    originalName: attachment.metadata?.originalName ?? attachment.originalName,
+    ...(attachment.absolutePath ? { absolutePath: attachment.absolutePath } : {}),
+    ...(attachment.relativePath ? { relativePath: attachment.relativePath } : {}),
+  }
 }
 
 export interface UserMessageState {
@@ -742,90 +766,101 @@ export const useUserMessageState = (props: UserMessageProps): UserMessageState =
       log.warn('[UserMessage] Missing console log snapshots for resubmit', missingSnapshots)
     }
 
-    const existingAttachmentMetadata = activeExistingAttachments
-      .filter((attachment) => attachment.absolutePath)
-      .map<ChatAttachment>((attachment) => ({
-        absolutePath: attachment.absolutePath!,
-        relativePath: attachment.relativePath ?? '',
-        originalName: attachment.originalName,
-      }))
-    const newAttachmentMetadata = attachmentsFeature.readyAttachments
-      .filter((attachment) => attachment.absolutePath)
-      .map<ChatAttachment>((attachment) => ({
-        absolutePath: attachment.absolutePath!,
-        relativePath: attachment.relativePath ?? '',
-        originalName: attachment.originalName,
-      }))
-
-    const attachmentMetadata: ChatAttachment[] = [
-      ...existingAttachmentMetadata,
-      ...newAttachmentMetadata,
-    ]
-
-    const attachmentNote = attachmentMetadata.length
-      ? [
-          `Attached image${attachmentMetadata.length > 1 ? 's' : ''}:`,
-          ...attachmentMetadata.map(
-            (attachment, index) => `${index + 1}. ${attachment.absolutePath}`,
-          ),
-        ].join('\n')
-      : ''
-
-    const segments: string[] = []
-    if (trimmedDraft.length > 0) segments.push(trimmedDraft)
-    if (consoleLogSections.length > 0) segments.push(...consoleLogSections)
-    if (attachmentNote) segments.push(attachmentNote)
-
-    const combinedMessage = segments.join('\n\n')
-    if (!combinedMessage) return
-
-    const metadataPayload: ResubmitMessageMetadata = {}
-    if (messageHTML) metadataPayload.htmlContent = messageHTML
-    if (attachmentMetadata.length) metadataPayload.imageAttachments = attachmentMetadata
-    if (pageReferences && pageReferences.length > 0) {
-      metadataPayload.pageReferences = pageReferences as PageReferenceLike[]
+    const materializeAttachment = async (
+      attachment: ExistingAttachmentEntry | AttachedImageLike,
+      fallback: ChatAttachment,
+    ): Promise<ChatAttachment> => {
+      if (!attachmentsFeature.materializeAttachment) return fallback
+      try {
+        return await attachmentsFeature.materializeAttachment(attachment) ?? fallback
+      } catch (error) {
+        log.error('[UserMessage] Failed to materialize image attachment for resubmit', error)
+        return fallback
+      }
     }
-    metadataPayload.provider = provider
-    metadataPayload.model = model
 
-    const body: ResubmitMessageRequest['body'] = {
-      model,
-      provider,
-    }
-    const allMentionContexts: MentionContextDescriptor[] =
-      pageReferences && pageReferences.length > 0
+    void (async () => {
+      const existingAttachmentMetadata = await Promise.all(
+        activeExistingAttachments.map((attachment) =>
+          materializeAttachment(attachment, fallbackExistingAttachmentMetadata(attachment)),
+        ),
+      )
+      const newAttachmentMetadata = await Promise.all(
+        attachmentsFeature.readyAttachments.map((attachment) =>
+          materializeAttachment(attachment, fallbackNewAttachmentMetadata(attachment)),
+        ),
+      )
+
+      const attachmentMetadata: ChatAttachment[] = [
+        ...existingAttachmentMetadata,
+        ...newAttachmentMetadata,
+      ]
+
+      const attachmentNote = attachmentMetadata.length
         ? [
-            ...fileMentions,
-            ...pageReferences.map((reference) => ({
-              path: reference.path,
-              label: reference.label,
-              id: reference.id,
-            })),
-          ]
-        : fileMentions
-    if (allMentionContexts.length) body.mentionContexts = allMentionContexts
-    if (attachmentMetadata.length) body.imageAttachments = attachmentMetadata
+            `Attached image${attachmentMetadata.length > 1 ? 's' : ''}:`,
+            ...attachmentMetadata.map(
+              (attachment, index) => `${index + 1}. ${attachment.absolutePath ?? attachment.originalName}`,
+            ),
+          ].join('\n')
+        : ''
 
-    const basePayload: Omit<ResubmitMessageRequest, 'action'> = {
-      messageIndex: historyIndex,
-      combinedMessage,
-      ...(Object.keys(metadataPayload).length ? { metadata: metadataPayload } : {}),
-      body,
-    }
+      const segments: string[] = []
+      if (trimmedDraft.length > 0) segments.push(trimmedDraft)
+      if (consoleLogSections.length > 0) segments.push(...consoleLogSections)
+      if (attachmentNote) segments.push(attachmentNote)
 
-    setPendingResubmitPayload(basePayload)
+      const combinedMessage = segments.join('\n\n')
+      if (!combinedMessage) return
 
-    const automaticAction = getAutomaticResubmitAction({
-      hasAlreadyReverted,
-      skipConfirmation: resubmitSkipConfirmation,
-      defaultAction: resubmitDefaultAction,
-      isActiveTurnInFlight,
-    })
+      const metadataPayload: ResubmitMessageMetadata = {}
+      if (messageHTML) metadataPayload.htmlContent = messageHTML
+      if (attachmentMetadata.length) metadataPayload.imageAttachments = attachmentMetadata
+      if (pageReferences && pageReferences.length > 0) {
+        metadataPayload.pageReferences = pageReferences as PageReferenceLike[]
+      }
+      metadataPayload.provider = provider
+      metadataPayload.model = model
 
-    const fallbackAction = resubmitDefaultAction === 'cancel'
-      ? 'continueAndRevert'
-      : resubmitDefaultAction
-    void submitWithAction(automaticAction ?? fallbackAction, basePayload)
+      const body: ResubmitMessageRequest['body'] = {
+        model,
+        provider,
+      }
+      const allMentionContexts: MentionContextDescriptor[] =
+        pageReferences && pageReferences.length > 0
+          ? [
+              ...fileMentions,
+              ...pageReferences.map((reference) => ({
+                path: reference.path,
+                label: reference.label,
+                id: reference.id,
+              })),
+            ]
+          : fileMentions
+      if (allMentionContexts.length) body.mentionContexts = allMentionContexts
+      if (attachmentMetadata.length) body.imageAttachments = attachmentMetadata
+
+      const basePayload: Omit<ResubmitMessageRequest, 'action'> = {
+        messageIndex: historyIndex,
+        combinedMessage,
+        ...(Object.keys(metadataPayload).length ? { metadata: metadataPayload } : {}),
+        body,
+      }
+
+      setPendingResubmitPayload(basePayload)
+
+      const automaticAction = getAutomaticResubmitAction({
+        hasAlreadyReverted,
+        skipConfirmation: resubmitSkipConfirmation,
+        defaultAction: resubmitDefaultAction,
+        isActiveTurnInFlight,
+      })
+
+      const fallbackAction = resubmitDefaultAction === 'cancel'
+        ? 'continueAndRevert'
+        : resubmitDefaultAction
+      void submitWithAction(automaticAction ?? fallbackAction, basePayload)
+    })()
   }, [
     isEditing,
     isSubmitting,
@@ -842,6 +877,7 @@ export const useUserMessageState = (props: UserMessageProps): UserMessageState =
     isActiveTurnInFlight,
     submitWithAction,
     activeExistingAttachments,
+    attachmentsFeature.materializeAttachment,
     provider,
     model,
     pageReferences,

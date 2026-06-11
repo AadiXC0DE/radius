@@ -6,7 +6,7 @@
  * in `use-contentview-runtime.ts`.
  */
 
-import type { MentionContextDescriptor } from '@inspector/contracts'
+import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '@shared/chat/contracts'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 
@@ -56,6 +56,7 @@ export type NewtabStartChatRequest = NewtabEventDetailWithTabId & {
   runtime?: NewtabRuntimeSelectionRequest
   mentionContexts?: MentionContextDescriptor[]
   htmlContent?: string
+  imageAttachments?: ChatAttachment[]
 }
 export type NewtabAttachFilesRequest = NewtabEventDetailWithTabId
 export type NewtabAttachProjectRequest = NewtabEventDetailWithTabId
@@ -104,6 +105,26 @@ function isMentionContexts(value: unknown): value is MentionContextDescriptor[] 
   })
 }
 
+function isImageAttachments(value: unknown): value is ChatAttachment[] | undefined {
+  if (value === undefined) return true
+  if (!Array.isArray(value)) return false
+  return value.every((item) => {
+    if (!item || typeof item !== 'object') return false
+    const candidate = item as Partial<ChatAttachment>
+    return (
+      typeof candidate.originalName === 'string'
+      && candidate.originalName.length > 0
+      && (candidate.id === undefined || typeof candidate.id === 'string')
+      && (candidate.absolutePath === undefined || typeof candidate.absolutePath === 'string')
+      && (candidate.relativePath === undefined || typeof candidate.relativePath === 'string')
+      && (candidate.mimeType === undefined || typeof candidate.mimeType === 'string')
+      && (candidate.size === undefined || typeof candidate.size === 'number')
+      && (candidate.createdAt === undefined || typeof candidate.createdAt === 'number')
+      && (candidate.dataUrl === undefined || typeof candidate.dataUrl === 'string')
+    )
+  })
+}
+
 const startChat = createNewtabEventBridge<NewtabStartChatRequest>(
   'browser-shell:newtab-start-chat',
   (detail): detail is NewtabStartChatRequest =>
@@ -112,7 +133,8 @@ const startChat = createNewtabEventBridge<NewtabStartChatRequest>(
     && isNavigationMode(detail.navigationMode)
     && isRuntimeSelection(detail.runtime)
     && isMentionContexts(detail.mentionContexts)
-    && (detail.htmlContent === undefined || typeof detail.htmlContent === 'string'),
+    && (detail.htmlContent === undefined || typeof detail.htmlContent === 'string')
+    && isImageAttachments(detail.imageAttachments),
 )
 
 const attachProject = createNewtabEventBridge<NewtabAttachProjectRequest>(

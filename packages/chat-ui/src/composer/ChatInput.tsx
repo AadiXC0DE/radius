@@ -17,10 +17,6 @@ import {
   Button,
   Claude,
   Cursor,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
   Inspector,
   OpenAI,
   ZLM,
@@ -197,6 +193,7 @@ export function ChatInput({
   const [hideScreenshot, setHideScreenshot] = React.useState(false)
   const [hideAgentText, setHideAgentText] = React.useState(false)
   const [compactRuntimeControls, setCompactRuntimeControls] = React.useState(false)
+  const [openQueuedMessageMenuId, setOpenQueuedMessageMenuId] = React.useState<string | null>(null)
 
   React.useEffect(() => {
     if (!providerFeature) return
@@ -257,7 +254,8 @@ export function ChatInput({
   const hasQueuedMessages = queuedMessages.length > 0
   const isDragOver = attachmentFeature?.isDragOver ?? false
   const canSend = value.trim().length > 0 || hasAttachments
-  const actionIsStop = isStreaming && typeof onStop === 'function'
+  const actionQueuesWhileStreaming = isStreaming && canSend && typeof editor?.onQueueWithContent === 'function'
+  const actionIsStop = isStreaming && !actionQueuesWhileStreaming && typeof onStop === 'function'
   const actionDisabled = actionIsStop ? false : disabled || sendDisabled || !canSend
   const planProviderOption = providerOptions.find((option) => option.id === 'plan' && !option.hidden)
   const agentProviderOption = providerOptions.find((option) => option.id === 'agent' && !option.hidden)
@@ -266,6 +264,35 @@ export function ChatInput({
     && Boolean(planProviderOption && !planProviderOption.disabled)
     && Boolean(agentProviderOption && !agentProviderOption.disabled)
   const showPlanToggle = providerPresentation === 'plan-toggle' && providerValue === 'plan'
+
+  React.useEffect(() => {
+    if (!openQueuedMessageMenuId) return
+    if (queuedMessages.some((message) => message.id === openQueuedMessageMenuId)) return
+    setOpenQueuedMessageMenuId(null)
+  }, [openQueuedMessageMenuId, queuedMessages])
+
+  React.useEffect(() => {
+    if (!openQueuedMessageMenuId) return
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('[data-chat-queued-message-menu]')) return
+      setOpenQueuedMessageMenuId(null)
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpenQueuedMessageMenuId(null)
+      }
+    }
+
+    document.addEventListener('pointerdown', handlePointerDown)
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown)
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [openQueuedMessageMenuId])
 
   const cycleProvider = React.useCallback(
     (direction: 1 | -1 = 1) => {
@@ -348,12 +375,15 @@ export function ChatInput({
     }
 
     if (!canSend) return
+    if (editor?.isSendBlocked?.(editorRef.current) === true) return
+
+    if (isStreaming) {
+      editor?.onQueueWithContent?.(getCurrentEditorContent())
+      return
+    }
 
     if (editor?.onSendWithContent && editorRef.current) {
-      editor.onSendWithContent({
-        text: value,
-        html: editorRef.current.getHTML(),
-      })
+      editor.onSendWithContent(getCurrentEditorContent())
     } else {
       onSend?.()
     }
@@ -491,38 +521,65 @@ export function ChatInput({
           >
             <Trash2 className="size-3.5" />
           </Button>
-          <div className="shrink-0 pr-0.5">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="size-6 shrink-0 rounded-md text-neutral-400 hover:bg-[var(--chat-surface-muted)] hover:text-neutral-700 data-[state=open]:bg-[var(--chat-surface-muted)] dark:text-neutral-500 dark:hover:text-neutral-200"
-                  aria-label="Queued message actions"
-                  title="More"
-                >
-                  <MoreHorizontal className="size-3.5" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" side="bottom" sideOffset={4} className="w-[176px]">
-                <DropdownMenuItem
-                  className="h-8 whitespace-nowrap text-[13px]"
+          <div className="relative shrink-0 pr-0.5" data-chat-queued-message-menu="">
+            <Button
+              variant="ghost"
+              size="icon"
+              className={cn(
+                'size-6 shrink-0 rounded-md text-neutral-400 hover:bg-[var(--chat-surface-muted)] hover:text-neutral-700 dark:text-neutral-500 dark:hover:text-neutral-200',
+                openQueuedMessageMenuId === message.id && 'bg-[var(--chat-surface-muted)] text-neutral-700 dark:text-neutral-200',
+              )}
+              aria-label="Queued message actions"
+              title="More"
+              aria-haspopup="menu"
+              aria-expanded={openQueuedMessageMenuId === message.id}
+              onClick={(event) => {
+                event.preventDefault()
+                event.stopPropagation()
+                setOpenQueuedMessageMenuId((current) => current === message.id ? null : message.id)
+              }}
+            >
+              <MoreHorizontal className="size-3.5" />
+            </Button>
+            {openQueuedMessageMenuId === message.id ? (
+              <div
+                className="absolute right-0 top-[calc(100%+4px)] z-[80] w-[176px] overflow-hidden rounded-xl border border-neutral-200 bg-white p-1 shadow-[0_14px_32px_rgba(15,23,42,0.16)] dark:border-neutral-700 dark:bg-neutral-900 dark:shadow-[0_18px_36px_rgba(0,0,0,0.42)]"
+                role="menu"
+                data-chat-queued-message-menu-content=""
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] text-neutral-700 outline-none hover:bg-neutral-100 disabled:pointer-events-none disabled:opacity-50 dark:text-neutral-100 dark:hover:bg-neutral-800"
                   disabled={!queueFeature?.onEdit}
-                  onSelect={() => queueFeature?.onEdit?.(message.id)}
+                  data-chat-queued-message-edit=""
+                  onClick={(event) => {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    setOpenQueuedMessageMenuId(null)
+                    queueFeature?.onEdit?.(message.id)
+                  }}
                 >
                   <Pencil className="size-4" />
-                  Edit message
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  className="h-8 whitespace-nowrap text-[13px]"
+                  <span>Edit message</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] text-neutral-700 outline-none hover:bg-neutral-100 disabled:pointer-events-none disabled:opacity-50 dark:text-neutral-100 dark:hover:bg-neutral-800"
                   disabled={!queueFeature?.onTurnOffQueueing}
-                  onSelect={() => queueFeature?.onTurnOffQueueing?.()}
+                  onClick={(event) => {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    setOpenQueuedMessageMenuId(null)
+                    queueFeature?.onTurnOffQueueing?.()
+                  }}
                 >
                   <ListX className="size-4" />
-                  Turn off queueing
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+                  <span>Turn off queueing</span>
+                </button>
+              </div>
+            ) : null}
           </div>
         </div>
       ))}
@@ -533,11 +590,6 @@ export function ChatInput({
   const containerClasses = minimal
     ? 'border-none shadow-none bg-transparent dark:bg-transparent px-2 py-1'
     : 'rounded-2xl border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-3 pt-1 pb-2 shadow-[var(--chat-input-shadow)] transition-all duration-150'
-
-  const dropContainerClasses = cn(
-    'overflow-hidden border-2 border-dashed border-neutral-300 bg-neutral-50/95 shadow-none dark:border-neutral-700 dark:bg-neutral-900/90',
-    minimal ? 'rounded-2xl px-2 py-1' : 'rounded-[18px] px-3 py-2',
-  )
 
   return (
     <div
@@ -551,8 +603,8 @@ export function ChatInput({
         minimal && !value && !isDragOver ? 'pb-0' : 'pb-0.5',
       )}
     >
-      {!isDragOver && (reviewFeature?.visible || queuedMessagesPanel || showGeneratingIndicator) ? (
-        <div className="pointer-events-auto absolute bottom-full left-0 right-0 z-20 px-2">
+      {reviewFeature?.visible || queuedMessagesPanel || showGeneratingIndicator ? (
+        <div className="pointer-events-auto absolute bottom-full left-0 right-0 z-40 px-2">
           <div className="flex flex-col">
             {reviewFeature?.visible ? (
               <ReviewActionsPanel
@@ -577,26 +629,13 @@ export function ChatInput({
         ref={containerRef}
         className={cn(
           'relative z-30 mt-0 w-full self-start transition-colors',
-          isDragOver ? dropContainerClasses : containerClasses,
-          isDragOver && 'min-h-[124px]',
+          containerClasses,
+          isDragOver && 'border-[rgb(96_165_250)] dark:border-[rgb(96_165_250)]',
           shellClassName,
         )}
         data-chat-input-drop-active={isDragOver ? 'true' : undefined}
       >
-        {isDragOver ? (
-          <div
-            data-chat-input-drop-indicator=""
-            className="pointer-events-none flex min-h-[108px] flex-col items-center justify-center px-4 py-8 text-center"
-          >
-            <p className="text-[15px] font-semibold leading-5 text-neutral-800 dark:text-neutral-100">
-              Drop files here to attach
-            </p>
-            <p className="mt-1 text-[12px] leading-4 text-neutral-500 dark:text-neutral-400">
-              Images will be attached to your message
-            </p>
-          </div>
-        ) : (
-          <div className="flex flex-col">
+        <div className="flex flex-col">
             <div className="flex flex-col gap-1">
             {attachmentItems.length > 0 ? (
               <div className="-mx-1 flex flex-row gap-2 overflow-x-auto overflow-y-visible rounded-t-2xl px-1 pb-2 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -819,7 +858,6 @@ export function ChatInput({
             </div>
             </div>
           </div>
-        )}
       </div>
     </div>
   )

@@ -68,6 +68,8 @@ test('browser-shell chat composer keeps Pi implicit and uses the newtab-style le
   assert.match(source, /projectContext: projectContextFeature/)
   assert.match(source, /projectContext=\{controller\.projectContext\}/)
   assert.match(source, /ariaLabel: 'Add context'/)
+  assert.match(source, /disabled: !capabilities\.images/)
+  assert.doesNotMatch(source, /disabled: isStreaming \|\| !capabilities\.images/)
 })
 
 test('chat composer toolbar controls share the same hover surface', async () => {

@@ -1,6 +1,11 @@
 import * as React from 'react'
 
-import type { BrowserTabAttachmentDescriptor, ChatMessageMetadata, MentionContextDescriptor } from '@inspector/contracts'
+import type {
+  BrowserTabAttachmentDescriptor,
+  ChatAttachment,
+  ChatMessageMetadata,
+  MentionContextDescriptor,
+} from '@inspector/contracts'
 import type { SendMessageOptions } from '@inspector/chat-core'
 import type { BrowserShellChatContextPayload } from '@shared/chat/contracts'
 
@@ -72,6 +77,7 @@ interface SendTextOptions {
    * to its label.
    */
   htmlContent?: string
+  imageAttachments?: ChatAttachment[]
 }
 
 export interface PreparedChatSend {
@@ -102,7 +108,12 @@ export function useChatSend(options: UseChatSendOptions): {
   handleSend: (input: string) => Promise<void>
   handleSendWithContent: (content: { text: string; html: string }) => Promise<void>
   handleSteerWithContent: (content: { text: string; html: string }) => Promise<boolean>
-  handleSendSeed: (seed: string, mentionContexts?: MentionContextDescriptor[], htmlContent?: string) => void
+  handleSendSeed: (
+    seed: string,
+    mentionContexts?: MentionContextDescriptor[],
+    htmlContent?: string,
+    imageAttachments?: ChatAttachment[],
+  ) => void
 } {
   const optionsRef = useLatestRef(options)
 
@@ -121,9 +132,13 @@ export function useChatSend(options: UseChatSendOptions): {
 
       const trimmed = text.trim()
       if (hasPendingAttachments || hasErroredAttachments) return null
-      if (!trimmed && readyAttachments.length === 0) return null
+      const seededAttachmentsWithData = (sendOptions.imageAttachments ?? []).filter(
+        (attachment): attachment is ChatAttachment & { dataUrl: string } =>
+          typeof attachment.dataUrl === 'string' && attachment.dataUrl.length > 0,
+      )
+      if (!trimmed && readyAttachments.length === 0 && seededAttachmentsWithData.length === 0) return null
 
-      const attachmentsWithData = (
+      const storedAttachmentsWithData = (
         await Promise.all(
           readyAttachments.map(async (attachment) => {
             const dataUrl = await getStoredImageAttachmentDataUrl(attachment.id)
@@ -132,6 +147,7 @@ export function useChatSend(options: UseChatSendOptions): {
           }),
         )
       ).filter((attachment): attachment is NonNullable<typeof attachment> => Boolean(attachment))
+      const attachmentsWithData = [...storedAttachmentsWithData, ...seededAttachmentsWithData]
 
       const attachmentMetadata = stripTransientAttachmentData(attachmentsWithData)
       const attachmentNote = buildAttachmentNote(attachmentMetadata)
@@ -311,8 +327,13 @@ export function useChatSend(options: UseChatSendOptions): {
   )
 
   const handleSendSeed = React.useCallback(
-    (seed: string, mentionContexts: MentionContextDescriptor[] = [], htmlContent?: string) => {
-      void handleSendText(seed, mentionContexts, { htmlContent })
+    (
+      seed: string,
+      mentionContexts: MentionContextDescriptor[] = [],
+      htmlContent?: string,
+      imageAttachments?: ChatAttachment[],
+    ) => {
+      void handleSendText(seed, mentionContexts, { htmlContent, imageAttachments })
     },
     [handleSendText],
   )

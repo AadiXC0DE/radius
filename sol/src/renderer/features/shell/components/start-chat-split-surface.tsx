@@ -26,6 +26,13 @@ import { BrowserShellChatComposerFrame } from '@renderer/features/chat/component
 import { buildChatSurfaceAccentStyle } from '@renderer/features/chat/components/chat-surface.helpers'
 import { useChatConversations } from '@renderer/features/chat/context/chat-conversations-context'
 import { createBrowserShellChatInputExtensions } from '@renderer/features/chat/input/browser-shell-chat-input-extensions'
+import {
+  ACCEPTED_BROWSER_SHELL_IMAGE_TYPES,
+  buildChatInputAttachmentFeature,
+  getStoredImageAttachmentDataUrl,
+  useBrowserShellImageAttachments,
+  type BrowserShellImageAttachment,
+} from '@renderer/features/chat/input/browser-shell-image-attachments'
 import { extractMentionContextsFromJSON } from '@renderer/features/chat/input/browser-shell-mention-context'
 import { type BrowserShellMentionTab } from '@renderer/features/chat/input/browser-shell-mention-tabs'
 import {
@@ -55,6 +62,7 @@ import {
   PI_DEFAULT_INFERENCE_PROVIDER_ID,
   type PiInferenceProviderId,
 } from '@shared/pi/inference-providers'
+import type { ChatAttachment } from '@inspector/contracts'
 
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
 const DEFAULT_START_CHAT_TERMINAL_HEIGHT_PX = 280
@@ -74,6 +82,19 @@ type StartChatEditorHandle = {
 function getProjectLabel(projectPath: string): string {
   const normalized = projectPath.replace(/[\\/]+$/, '')
   return normalized.split(/[\\/]/).pop() || projectPath
+}
+
+async function materializeReadyImageAttachments(
+  readyAttachments: BrowserShellImageAttachment[],
+): Promise<ChatAttachment[]> {
+  const attachments = await Promise.all(
+    readyAttachments.map(async (attachment) => {
+      const dataUrl = await getStoredImageAttachmentDataUrl(attachment.id)
+      if (!dataUrl) return null
+      return { ...attachment.metadata, dataUrl }
+    }),
+  )
+  return attachments.filter((attachment): attachment is NonNullable<typeof attachment> => Boolean(attachment))
 }
 
 function useDefaultInferenceProvider(): { provider: PiInferenceProviderId; revision: number } {
@@ -196,6 +217,7 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   const [isSubmitting, setIsSubmitting] = React.useState(false)
   const [defaultBrowserPromptVisible, setDefaultBrowserPromptVisible] = React.useState(true)
   const editorRef = React.useRef<StartChatEditorHandle | null>(null)
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null)
   const didAutoFocusComposerRef = React.useRef(false)
   const isTerminalOpenRef = React.useRef(false)
   const logoRef = React.useRef<HTMLHeadingElement | null>(null)
@@ -223,6 +245,19 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   const terminalProjectLabel = attachedProjectLabel
     ?? (attachedProjectPath ? getProjectLabel(attachedProjectPath) : 'Home')
   const trimmedInput = input.trim()
+  const attachments = useBrowserShellImageAttachments()
+  const {
+    addFiles,
+    clearAttachments,
+    handleDragEnter,
+    handleDragOver,
+    handleDragLeave,
+    handleDrop,
+    hasErroredAttachments,
+    hasPendingAttachments,
+    isDragOver,
+    readyAttachments,
+  } = attachments
   const currentProfile = useCurrentProfile()
   const profileColor = React.useMemo(
     () => resolveProfileColor(currentProfile),
@@ -307,7 +342,7 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   )
 
   const handlePickFiles = React.useCallback(() => {
-    void window.browserShell.pickAgentFiles()
+    fileInputRef.current?.click()
   }, [])
 
   const handlePickProject = React.useCallback(() => {
@@ -447,7 +482,7 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
 
   const startChat = React.useCallback((content?: { text: string; html: string }) => {
     const text = (content?.text ?? input).trim()
-    if (!text || isSubmitting) return
+    if (!text || isSubmitting || hasPendingAttachments || hasErroredAttachments) return
     const composerRect = composerRef.current?.getBoundingClientRect()
     if (composerRect) {
       const activeComposerTop = window.innerHeight - composerRect.height - 4
@@ -462,33 +497,68 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
     const mentionContexts = extractMentionContextsFromJSON(editorRef.current?.getJSON?.())
     const startLogoExitAnimation = prepareLogoExitAnimation()
     setIsSubmitting(true)
-    dispatchNewtabStartChat({
-      browserTabId,
-      prompt: text,
-      navigationMode: 'replace',
-      runtime: {
-        provider: 'pi',
-        model: effectiveModel,
-        intelligenceLevel: effectiveIntelligenceLevel,
-        speed: effectiveSpeed,
-        permissionMode,
-        chatMode,
-      },
-      ...(mentionContexts.length ? { mentionContexts } : {}),
-      ...(content?.html ? { htmlContent: content.html } : {}),
-    })
-    window.requestAnimationFrame(startLogoExitAnimation)
+    void materializeReadyImageAttachments(readyAttachments)
+      .then((imageAttachments) => {
+        dispatchNewtabStartChat({
+          browserTabId,
+          prompt: text,
+          navigationMode: 'replace',
+          runtime: {
+            provider: 'pi',
+            model: effectiveModel,
+            intelligenceLevel: effectiveIntelligenceLevel,
+            speed: effectiveSpeed,
+            permissionMode,
+            chatMode,
+          },
+          ...(mentionContexts.length ? { mentionContexts } : {}),
+          ...(content?.html ? { htmlContent: content.html } : {}),
+          ...(imageAttachments.length ? { imageAttachments } : {}),
+        })
+        clearAttachments()
+        window.requestAnimationFrame(startLogoExitAnimation)
+      })
+      .catch((error: unknown) => {
+        console.warn('[start-chat] failed to prepare image attachments', error)
+        setIsSubmitting(false)
+      })
   }, [
     browserTabId,
     chatMode,
+    clearAttachments,
     effectiveIntelligenceLevel,
     effectiveModel,
     effectiveSpeed,
+    hasErroredAttachments,
+    hasPendingAttachments,
     input,
     isSubmitting,
     permissionMode,
     prepareLogoExitAnimation,
+    readyAttachments,
   ])
+
+  const attachmentFeature = React.useMemo(
+    () => {
+      const feature = buildChatInputAttachmentFeature(attachments, { enabled: true })
+      return feature ? { ...feature, isDragOver: false } : feature
+    },
+    [attachments],
+  )
+
+  const fileInput = (
+    <input
+      ref={fileInputRef}
+      type="file"
+      accept={ACCEPTED_BROWSER_SHELL_IMAGE_TYPES}
+      multiple
+      className="hidden"
+      onChange={(event) => {
+        addFiles(event.currentTarget.files ?? [])
+        event.currentTarget.value = ''
+      }}
+    />
+  )
 
   const controller = React.useMemo<ChatComposerController>(() => ({
     input,
@@ -496,7 +566,7 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
     onSend: () => startChat(),
     isStreaming: false,
     onStop: () => {},
-    sendDisabled: trimmedInput.length === 0 || isSubmitting,
+    sendDisabled: trimmedInput.length === 0 || isSubmitting || hasPendingAttachments || hasErroredAttachments,
     projectContext: {
       picker: {
         icon: <Plus className="size-4" />,
@@ -542,8 +612,9 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
       onChange: (next) => setSpeed(clampPiCodexSpeedForRuntimeModel(effectiveModel, next)),
     } : false,
     contextUsage: false,
-    attachments: false,
+    attachments: attachmentFeature,
     queue: false,
+    shellClassName: isDragOver ? 'browser-shell-chat-input-drop-outline' : undefined,
     editor: {
       extensions: inputExtensions,
       onEditorReady: (nextEditorRef) => {
@@ -561,14 +632,18 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
     showBranchDropdown: false,
     branchProjectPath: null,
   }), [
+    attachmentFeature,
     chatMode,
     effectiveIntelligenceLevel,
     effectiveModel,
     effectiveSpeed,
     handlePickFiles,
+    hasErroredAttachments,
+    hasPendingAttachments,
     input,
     inputExtensions,
     intelligenceOptions,
+    isDragOver,
     isSubmitting,
     permissionMode,
     providerModels,
@@ -596,6 +671,13 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
           </h1>
           <div ref={composerRef} className="start-chat-split-surface__composer">
             <BrowserShellChatComposerFrame
+              dragHandlers={{
+                onDragEnterCapture: handleDragEnter,
+                onDragOverCapture: handleDragOver,
+                onDragLeaveCapture: handleDragLeave,
+                onDropCapture: handleDrop,
+              }}
+              fileInput={fileInput}
               inputContent={<ChatComposerCore controller={controller} />}
             />
           </div>

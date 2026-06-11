@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { ImagePreviewCard, PageReferenceCard } from '@inspector/chat-ui/components'
 import { createChatInputExtensions, PlanModeToggle, TipTapEditor } from '@inspector/chat-ui/composer'
+import type { ChatAttachment } from '@inspector/contracts'
 
 import {
   CHAT_PAGE,
@@ -105,6 +106,7 @@ type NewtabAttachedFile = {
   name: string
   previewUrl?: string
   previewObjectUrl?: boolean
+  imageAttachment?: ChatAttachment
 }
 
 type NewtabEditorHandle = {
@@ -163,15 +165,78 @@ function createAttachedFilesFromNames(fileNames: string[]): NewtabAttachedFile[]
     }))
 }
 
-function createAttachedFilesFromDrop(fileList: FileList): NewtabAttachedFile[] {
-  return Array.from(fileList)
-    .filter(isImageAttachmentFile)
-    .map((file) => ({
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result)
+        return
+      }
+      reject(new Error('Failed to read dropped image attachment'))
+    }
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read dropped image attachment'))
+    reader.readAsDataURL(file)
+  })
+}
+
+async function createDroppedImageAttachment(file: File): Promise<ChatAttachment | null> {
+  try {
+    return {
       id: createAttachedFileId(),
-      name: file.name,
-      previewUrl: URL.createObjectURL(file),
-      previewObjectUrl: true,
-    }))
+      originalName: file.name || 'image',
+      mimeType: file.type || 'application/octet-stream',
+      size: file.size,
+      createdAt: file.lastModified || Date.now(),
+      dataUrl: await readFileAsDataUrl(file),
+    }
+  } catch (error) {
+    console.warn('[newtab] failed to read dropped image attachment', file.name, error)
+    return null
+  }
+}
+
+async function createAttachedFilesFromDrop(fileList: FileList): Promise<NewtabAttachedFile[]> {
+  const imageFiles = Array.from(fileList).filter(isImageAttachmentFile)
+  const attachments = await Promise.all(
+    imageFiles.map(async (file) => {
+      const imageAttachment = await createDroppedImageAttachment(file)
+      if (!imageAttachment) return null
+      return {
+        id: imageAttachment.id ?? createAttachedFileId(),
+        name: file.name,
+        previewUrl: URL.createObjectURL(file),
+        previewObjectUrl: true,
+        imageAttachment,
+      }
+    }),
+  )
+  return attachments.filter((attachment): attachment is NonNullable<typeof attachment> => Boolean(attachment))
+}
+
+function createAttachedFilesFromImageAttachments(
+  imageAttachments: ChatAttachment[],
+  fileNames: string[],
+): NewtabAttachedFile[] {
+  const imageNameCounts = new Map<string, number>()
+  const imageCards = imageAttachments.map((attachment) => {
+    const name = attachment.originalName || attachment.absolutePath?.split(/[\\/]/).pop() || 'image'
+    imageNameCounts.set(name, (imageNameCounts.get(name) ?? 0) + 1)
+    return {
+      id: attachment.id ?? createAttachedFileId(),
+      name,
+      previewUrl: attachment.dataUrl,
+      imageAttachment: attachment,
+    }
+  })
+
+  const remainingFileNames = fileNames.filter((fileName) => {
+    const count = imageNameCounts.get(fileName) ?? 0
+    if (count <= 0) return true
+    imageNameCounts.set(fileName, count - 1)
+    return false
+  })
+  return [...imageCards, ...createAttachedFilesFromNames(remainingFileNames)]
 }
 
 function revokeAttachedFilePreview(attachment: NewtabAttachedFile): void {
@@ -226,8 +291,8 @@ export default function NewTab() {
     'newtab:toggle-terminal': () => {
       toggleTerminal()
     },
-    'file-attachment:updated': ({ fileNames }) => {
-      replaceAttachedFiles(createAttachedFilesFromNames(fileNames))
+    'file-attachment:updated': ({ fileNames, imageAttachments }) => {
+      replaceAttachedFiles(createAttachedFilesFromImageAttachments(imageAttachments ?? [], fileNames))
     },
     'project-branches:updated': (payload) => {
       handleProjectBranchesUpdated(payload)
@@ -408,6 +473,9 @@ export default function NewTab() {
       const prompt = (editor?.getText() ?? query).trim()
       const mentionContexts = editor ? extractMentionContextsFromJSON(editor.getJSON()) : []
       const htmlContent = editor?.getHTML()
+      const imageAttachments = attachedFiles
+        .map((attachment) => attachment.imageAttachment)
+        .filter((attachment): attachment is ChatAttachment => Boolean(attachment))
       if (!prompt && mentionContexts.length === 0) return
       sendNewtabStartChat(post, prompt, {
         provider: providerForAgent(agent) ?? NEWTAB_RUNTIME_PROVIDER,
@@ -416,9 +484,19 @@ export default function NewTab() {
         speed: effectiveSpeed,
         permissionMode: permissionModeForLabel(permissionLabel),
         chatMode: chatModeForLabel(effectiveModeLabel),
-      }, mentionContexts, htmlContent)
+      }, mentionContexts, htmlContent, imageAttachments)
     },
-    [agent, effectiveIntelligenceLevel, effectiveModeLabel, effectiveSpeed, permissionLabel, post, query, runtimeModelId],
+    [
+      agent,
+      attachedFiles,
+      effectiveIntelligenceLevel,
+      effectiveModeLabel,
+      effectiveSpeed,
+      permissionLabel,
+      post,
+      query,
+      runtimeModelId,
+    ],
   )
 
   const handleEditorKeyDown = React.useCallback((event: KeyboardEvent) => {
@@ -588,11 +666,13 @@ export default function NewTab() {
     if (!dragEventContainsFiles(event.dataTransfer)) return
     event.preventDefault()
     event.stopPropagation()
+    const fileList = event.dataTransfer.files
     setIsFileDragOver(false)
-    const nextAttachments = createAttachedFilesFromDrop(event.dataTransfer.files)
-    if (nextAttachments.length > 0) {
-      replaceAttachedFiles(nextAttachments)
-    }
+    void createAttachedFilesFromDrop(fileList).then((nextAttachments) => {
+      if (nextAttachments.length > 0) {
+        replaceAttachedFiles(nextAttachments)
+      }
+    })
   }, [replaceAttachedFiles])
 
   const selectPermission = React.useCallback((next: PermissionOption) => {
@@ -680,11 +760,7 @@ export default function NewTab() {
   const intelligenceTriggerLabel = intelligenceLabelForId(effectiveIntelligenceLevel)
   const newtabCardClassName = [
     'newtab-card',
-    isFileDragOver
-      ? 'newtab-card--file-drag-over'
-      : hasAttachedFiles
-        ? 'newtab-card--has-attachments'
-        : null,
+    hasAttachedFiles ? 'newtab-card--has-attachments' : null,
   ].filter(Boolean).join(' ')
   const newtabRootClassName = [
     'newtab-root',
@@ -714,46 +790,35 @@ export default function NewTab() {
           <div className="newtab-halo" aria-hidden="true" />
           <div ref={cardRef} className={newtabCardClassName}>
             <div
-              className={
-                isFileDragOver
-                  ? 'newtab-composer-shell newtab-composer-shell--drag-over'
-                  : 'newtab-composer-shell'
-              }
+              className="newtab-composer-shell"
               data-newtab-file-drop-active={isFileDragOver ? 'true' : undefined}
               onDragEnter={handleFileDragEnter}
               onDragOver={handleFileDragOver}
               onDragLeave={handleFileDragLeave}
               onDrop={handleFileDrop}
             >
-              {isFileDragOver ? (
-                <div className="newtab-drop-target" data-newtab-file-drop-indicator="">
-                  <p className="newtab-drop-target-title">Drop files here to attach</p>
-                  <p className="newtab-drop-target-description">Images will be attached to your message</p>
+              {hasAttachedFiles ? (
+                <div className="newtab-attachment-strip" data-newtab-attachment-cards="">
+                  {attachedFiles.map((attachment) => (
+                    attachment.previewUrl ? (
+                      <ImagePreviewCard
+                        key={attachment.id}
+                        src={attachment.previewUrl}
+                        alt={attachment.name}
+                        onRemove={() => removeAttachedFile(attachment.id)}
+                      />
+                    ) : (
+                      <PageReferenceCard
+                        key={attachment.id}
+                        title={attachment.name}
+                        subtitle="File attachment"
+                        icon={<FileText size={18} strokeWidth={1.8} />}
+                        onRemove={() => removeAttachedFile(attachment.id)}
+                      />
+                    )
+                  ))}
                 </div>
-              ) : (
-                <>
-                  {hasAttachedFiles ? (
-                    <div className="newtab-attachment-strip" data-newtab-attachment-cards="">
-                      {attachedFiles.map((attachment) => (
-                        attachment.previewUrl ? (
-                          <ImagePreviewCard
-                            key={attachment.id}
-                            src={attachment.previewUrl}
-                            alt={attachment.name}
-                            onRemove={() => removeAttachedFile(attachment.id)}
-                          />
-                        ) : (
-                          <PageReferenceCard
-                            key={attachment.id}
-                            title={attachment.name}
-                            subtitle="File attachment"
-                            icon={<FileText size={18} strokeWidth={1.8} />}
-                            onRemove={() => removeAttachedFile(attachment.id)}
-                          />
-                        )
-                      ))}
-                    </div>
-                  ) : null}
+              ) : null}
 
                   <div className="newtab-input-row">
                     <div className="newtab-tiptap-wrap">
@@ -881,8 +946,6 @@ export default function NewTab() {
                       </button>
                     </div>
                   </div>
-                </>
-              )}
             </div>
             <div className="newtab-controls">
               <div className="newtab-menu-anchor">

@@ -75,7 +75,10 @@ export function useNewtabAttachProjectSubscription(
           : []
         const webContents = resolveWebContents(browserTabId)
         if (webContents) {
-          await applyFileAttachmentToNewtabPage(webContents, { fileNames })
+          await applyFileAttachmentToNewtabPage(webContents, {
+            fileNames,
+            imageAttachments: result.success ? result.imageAttachments ?? [] : [],
+          })
         }
       })
     })

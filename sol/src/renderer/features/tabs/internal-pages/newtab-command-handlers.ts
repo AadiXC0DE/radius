@@ -21,6 +21,7 @@ import type { DefaultBrowserStatus, SetDefaultBrowserResponse } from '@shared/de
 import { NEWTAB_URL } from '@shared/internal-pages/urls'
 import {
   extractHtmlContentFromPayload,
+  extractImageAttachmentsFromPayload,
   extractMentionContextsFromPayload,
   extractRuntimeFromPayload,
   markUrlHandledOnce,
@@ -106,14 +107,20 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
   }
 
   const handleStartChat = (rawPayload: unknown) => {
-    const payload = toPageMessagePayload(rawPayload)
-    const duplicate = shouldSkipDuplicateMessage('newtab:start-chat', rawPayload)
-    const prompt = String(payload?.prompt || '').trim()
-    if (duplicate) return
+    const rawPagePayload = toPageMessagePayload(rawPayload)
+    const prompt = String(rawPagePayload?.prompt || '').trim()
     if (prompt) {
-      const runtime = extractRuntimeFromPayload(payload)
-      const mentionContexts = extractMentionContextsFromPayload(payload)
-      const htmlContent = extractHtmlContentFromPayload(payload)
+      const runtime = extractRuntimeFromPayload(rawPagePayload)
+      const mentionContexts = extractMentionContextsFromPayload(rawPagePayload)
+      const htmlContent = extractHtmlContentFromPayload(rawPagePayload)
+      const imageAttachments = extractImageAttachmentsFromPayload(rawPagePayload)
+      const payload = {
+        prompt,
+        ...(runtime ? { runtime } : {}),
+        ...(htmlContent ? { htmlContent } : {}),
+      }
+      const duplicate = shouldSkipDuplicateMessage('newtab:start-chat', payload)
+      if (duplicate) return
       onStartChat({
         prompt,
         browserTabId: activeWebContents.id,
@@ -121,6 +128,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
         runtime,
         mentionContexts,
         htmlContent,
+        imageAttachments,
       })
     }
   }

@@ -11,7 +11,7 @@ import {
   getBrowserShellRuntimeCapabilities,
   type BrowserShellChatCapabilities,
 } from '@shared/chat/capabilities'
-import type { BrowserTabContext, MentionContextDescriptor } from '@inspector/contracts'
+import type { BrowserTabContext, ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import type {
   BrowserShellChatMode,
   BrowserShellPermissionMode,
@@ -152,6 +152,7 @@ export type BrowserShellChatHostState = ChatConversationsState & {
   pendingSeedByBrowserTabId: Record<number, string | null>
   pendingSeedMentionContextsByBrowserTabId: Record<number, MentionContextDescriptor[]>
   pendingSeedHtmlContentByBrowserTabId: Record<number, string | undefined>
+  pendingSeedImageAttachmentsByBrowserTabId: Record<number, ChatAttachment[]>
   browserTabs: BrowserShellHostBrowserTab[]
   runtimeByConversationId: RuntimeSelectionByConversationId
   /**
@@ -186,6 +187,7 @@ export type ChatHostStateSnapshot = BrowserShellChatHostState & {
   pendingSeed: string | null
   pendingSeedMentionContexts: MentionContextDescriptor[]
   pendingSeedHtmlContent?: string
+  pendingSeedImageAttachments: ChatAttachment[]
   activeConversation: ActiveConversationIdentity | null
   activeChatContext: BrowserShellChatContext | null
 }
@@ -216,6 +218,7 @@ export interface ChatHostActions {
     seedPrompt: string | null | undefined,
     mentionContexts?: MentionContextDescriptor[],
     htmlContent?: string,
+    imageAttachments?: ChatAttachment[],
   ) => void
   getConversationsForScope: (scopeId: string) => BrowserShellChatConversation[]
   getConversationHistoryForScope: (scopeId: string) => BrowserShellChatConversation[]
@@ -390,6 +393,7 @@ function createInitialHostState(): BrowserShellChatHostState {
     pendingSeedByBrowserTabId: {},
     pendingSeedMentionContextsByBrowserTabId: {},
     pendingSeedHtmlContentByBrowserTabId: {},
+    pendingSeedImageAttachmentsByBrowserTabId: {},
     browserTabs: [],
     runtimeByConversationId: {},
     dismissedCurrentTabByConversationId: {},
@@ -948,6 +952,9 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
           pendingSeedHtmlContentByBrowserTabId: normalizedSeed
             ? { ...prev.pendingSeedHtmlContentByBrowserTabId, [targetTabId]: undefined }
             : prev.pendingSeedHtmlContentByBrowserTabId,
+          pendingSeedImageAttachmentsByBrowserTabId: normalizedSeed
+            ? { ...prev.pendingSeedImageAttachmentsByBrowserTabId, [targetTabId]: [] }
+            : prev.pendingSeedImageAttachmentsByBrowserTabId,
         }
       })
     },
@@ -1000,6 +1007,9 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       pendingSeedHtmlContentByBrowserTabId: normalizedSeed
         ? { ...prev.pendingSeedHtmlContentByBrowserTabId, [targetTabId]: undefined }
         : prev.pendingSeedHtmlContentByBrowserTabId,
+      pendingSeedImageAttachmentsByBrowserTabId: normalizedSeed
+        ? { ...prev.pendingSeedImageAttachmentsByBrowserTabId, [targetTabId]: [] }
+        : prev.pendingSeedImageAttachmentsByBrowserTabId,
     }))
 
     return {
@@ -1032,6 +1042,10 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
           mode === 'closed'
             ? { ...prev.pendingSeedHtmlContentByBrowserTabId, [prev.activeBrowserTabId]: undefined }
             : prev.pendingSeedHtmlContentByBrowserTabId,
+        pendingSeedImageAttachmentsByBrowserTabId:
+          mode === 'closed'
+            ? { ...prev.pendingSeedImageAttachmentsByBrowserTabId, [prev.activeBrowserTabId]: [] }
+            : prev.pendingSeedImageAttachmentsByBrowserTabId,
       }
     })
   }, [])
@@ -1054,6 +1068,10 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
           ...prev.pendingSeedHtmlContentByBrowserTabId,
           [prev.activeBrowserTabId]: undefined,
         },
+        pendingSeedImageAttachmentsByBrowserTabId: {
+          ...prev.pendingSeedImageAttachmentsByBrowserTabId,
+          [prev.activeBrowserTabId]: [],
+        },
       }
     })
   }, [])
@@ -1075,6 +1093,10 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
           ...prev.pendingSeedHtmlContentByBrowserTabId,
           [browserTabId]: undefined,
         },
+        pendingSeedImageAttachmentsByBrowserTabId: {
+          ...prev.pendingSeedImageAttachmentsByBrowserTabId,
+          [browserTabId]: [],
+        },
       }
     })
   }, [])
@@ -1084,6 +1106,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     seedPrompt: string | null | undefined,
     mentionContexts: MentionContextDescriptor[] = [],
     htmlContent?: string,
+    imageAttachments: ChatAttachment[] = [],
   ) => {
     const normalizedSeed = seedPrompt && seedPrompt.trim().length > 0 ? seedPrompt.trim() : null
     const normalizedHtmlContent = htmlContent?.trim() || undefined
@@ -1101,6 +1124,10 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         ...prev.pendingSeedHtmlContentByBrowserTabId,
         [browserTabId]: normalizedSeed ? normalizedHtmlContent : undefined,
       },
+      pendingSeedImageAttachmentsByBrowserTabId: {
+        ...prev.pendingSeedImageAttachmentsByBrowserTabId,
+        [browserTabId]: normalizedSeed ? imageAttachments : [],
+      },
     }))
   }, [])
 
@@ -1113,6 +1140,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       const { [browserTabId]: _removedSeed, ...restSeeds } = prev.pendingSeedByBrowserTabId
       const { [browserTabId]: _removedSeedMentions, ...restSeedMentions } = prev.pendingSeedMentionContextsByBrowserTabId
       const { [browserTabId]: _removedSeedHtml, ...restSeedHtml } = prev.pendingSeedHtmlContentByBrowserTabId
+      const { [browserTabId]: _removedSeedImages, ...restSeedImages } = prev.pendingSeedImageAttachmentsByBrowserTabId
       return {
         ...prev,
         activeConversationIdByBrowserTabId: rest,
@@ -1121,6 +1149,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         pendingSeedByBrowserTabId: restSeeds,
         pendingSeedMentionContextsByBrowserTabId: restSeedMentions,
         pendingSeedHtmlContentByBrowserTabId: restSeedHtml,
+        pendingSeedImageAttachmentsByBrowserTabId: restSeedImages,
         activeBrowserTabId: prev.activeBrowserTabId === browserTabId ? null : prev.activeBrowserTabId,
       }
     })
@@ -1339,6 +1368,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       pendingSeedByBrowserTabId: {},
       pendingSeedMentionContextsByBrowserTabId: {},
       pendingSeedHtmlContentByBrowserTabId: {},
+      pendingSeedImageAttachmentsByBrowserTabId: {},
       runtimeByConversationId: {},
       dismissedCurrentTabByConversationId: {},
       displayedCurrentTabByConversationId: {},
@@ -1683,6 +1713,12 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     [state.activeBrowserTabId, state.pendingSeedMentionContextsByBrowserTabId],
   )
   const pendingSeedHtmlContent = state.activeBrowserTabId === null ? undefined : state.pendingSeedHtmlContentByBrowserTabId[state.activeBrowserTabId]
+  const pendingSeedImageAttachments = React.useMemo(
+    () => state.activeBrowserTabId === null
+      ? []
+      : state.pendingSeedImageAttachmentsByBrowserTabId[state.activeBrowserTabId] ?? [],
+    [state.activeBrowserTabId, state.pendingSeedImageAttachmentsByBrowserTabId],
+  )
 
   // Reactive snapshot — re-renders consumers of `useChatHostState()` only
   // when one of these fields changes.
@@ -1698,6 +1734,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       pendingSeedByBrowserTabId: state.pendingSeedByBrowserTabId,
       pendingSeedMentionContextsByBrowserTabId: state.pendingSeedMentionContextsByBrowserTabId,
       pendingSeedHtmlContentByBrowserTabId: state.pendingSeedHtmlContentByBrowserTabId,
+      pendingSeedImageAttachmentsByBrowserTabId: state.pendingSeedImageAttachmentsByBrowserTabId,
       browserTabs: state.browserTabs,
       runtimeByConversationId: state.runtimeByConversationId,
       dismissedCurrentTabByConversationId: state.dismissedCurrentTabByConversationId,
@@ -1707,6 +1744,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       pendingSeed,
       pendingSeedMentionContexts,
       pendingSeedHtmlContent,
+      pendingSeedImageAttachments,
       activeConversation,
       activeChatContext,
     }),
@@ -1716,6 +1754,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       mode,
       pendingSeed,
       pendingSeedHtmlContent,
+      pendingSeedImageAttachments,
       pendingSeedMentionContexts,
       state.activeBrowserTabId,
       state.activeConversationIdByBrowserTabId,
@@ -1728,6 +1767,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       state.modeByBrowserTabId,
       state.pendingSeedByBrowserTabId,
       state.pendingSeedHtmlContentByBrowserTabId,
+      state.pendingSeedImageAttachmentsByBrowserTabId,
       state.pendingSeedMentionContextsByBrowserTabId,
       state.projectsById,
       state.runtimeByConversationId,
