@@ -10,9 +10,8 @@ import {
 
 import { parseBrowserNavigateInput } from './browser-harness-inputs.ts'
 import { normalizeBrowserHarnessTab } from './browser-harness-observation.ts'
-import { withTimeout } from './browser-harness-utils.ts'
 
-import { navigateInBackgroundAgentTab, observe } from './shared.ts'
+import { loadUrlInTarget, navigateInBackgroundAgentTab, observe } from './shared.ts'
 
 /**
  * Backing implementation for the `browser_navigate` tool. Falls back to
@@ -34,7 +33,7 @@ export async function navigate(
     return navigateInBackgroundAgentTab(context, url, timeoutMs)
   }
 
-  await withTimeout(wc.loadURL(url), timeoutMs, 'browser_navigate')
+  await loadUrlInTarget(wc, url, timeoutMs, 'browser_navigate')
 
   const observation = await observe(wc, context)
   return {

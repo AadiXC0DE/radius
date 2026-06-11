@@ -936,6 +936,10 @@ html, body, #app {
   background: color-mix(in srgb, var(--theme-fg-primary) 8%, transparent);
 }
 
+.browser-bookmarks-bar__item--editing {
+  background: color-mix(in srgb, var(--theme-fg-primary) 8%, transparent);
+}
+
 .browser-bookmarks-bar__icon {
   width: 16px;
   height: 16px;
@@ -949,6 +953,23 @@ html, body, #app {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.browser-bookmarks-bar__rename-input,
+.browser-bookmarks-bar__overflow-rename-input {
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--theme-fg-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.2;
+}
+
+.browser-bookmarks-bar__rename-input {
+  height: 16px;
+  padding: 0;
 }
 
 .browser-bookmarks-bar__overflow {
@@ -1023,6 +1044,13 @@ html, body, #app {
   text-overflow: ellipsis;
 }
 
+.browser-bookmarks-bar__overflow-rename-input {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 18px;
+  padding: 0;
+}
+
 .browser-bookmarks-bar__measure {
   position: absolute;
   inset: 0 auto auto 0;
@@ -1032,6 +1060,125 @@ html, body, #app {
   overflow: hidden;
   visibility: hidden;
   pointer-events: none;
+}
+
+.browser-bookmark-address-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 125;
+  width: min(348px, calc(100vw - 48px));
+  max-width: calc(100vw - 48px);
+  height: fit-content;
+  max-height: calc(100vh - 48px);
+  margin: auto;
+  padding: 24px 24px 18px;
+  border: 1px solid color-mix(in srgb, var(--theme-border-subtle) 80%, rgba(0, 0, 0, 0.14));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--theme-surface-panel) 94%, white);
+  color: var(--theme-fg-primary);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.24);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.browser-bookmark-address-modal::backdrop {
+  background: rgba(0, 0, 0, 0.36);
+}
+
+.browser-bookmark-address-modal-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-bottom: 12px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--theme-surface-input) 82%, white);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+
+.browser-bookmark-address-modal h2 {
+  margin: 0 0 10px;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+.browser-bookmark-address-modal-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 2px solid #4a95ff;
+  border-radius: 7px;
+  outline: 0;
+  background: color-mix(in srgb, var(--theme-surface-input) 86%, white);
+  color: var(--theme-fg-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.2;
+}
+
+.browser-bookmark-address-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 22px;
+}
+
+.browser-bookmark-address-modal-secondary,
+.browser-bookmark-address-modal-primary {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  height: 32px;
+  gap: 7px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.browser-bookmark-address-modal-secondary {
+  background: color-mix(in srgb, var(--theme-fg-primary) 8%, transparent);
+  color: var(--theme-fg-primary);
+}
+
+.browser-bookmark-address-modal-primary {
+  background: #1e1e22;
+  color: #ffffff;
+}
+
+.browser-bookmark-address-modal-primary:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.browser-bookmark-address-modal-secondary kbd {
+  min-width: 24px;
+  padding: 2px 5px 1px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--theme-surface-panel) 82%, white);
+  color: inherit;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1;
+  opacity: 0.48;
+  text-align: center;
+}
+
+.browser-bookmark-address-modal-return-glyph {
+  margin-left: 3px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  opacity: 0.72;
 }
 
 .browser-nav-arrow-button {
@@ -1442,13 +1589,19 @@ html, body, #app {
 
 .start-chat-split-surface__project-row {
   position: relative;
-  z-index: 1;
+  z-index: 3;
   display: flex;
   width: 100%;
   align-items: center;
   justify-content: flex-start;
+  gap: 8px;
   margin-top: 8px;
   padding: 0 16px;
+}
+
+.start-chat-split-surface__project-row .browser-shell-chat-branch {
+  min-height: 32px;
+  padding: 0;
 }
 
 .browser-split-resize-handle {
@@ -1578,6 +1731,11 @@ html, body, #app {
 .browser-shell-chat-composer-stack {
   isolation: isolate;
   position: relative;
+}
+
+.browser-shell-chat-input-drop-outline {
+  border-color: rgb(96 165 250) !important;
+  box-shadow: var(--chat-input-shadow) !important;
 }
 
 :root[data-chat-input-drop-animation='true']
@@ -3573,13 +3731,15 @@ html, body, #app {
   -webkit-user-drag: none;
 }
 
-.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__item,
-.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__tab,
-.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__pinned-tab,
-.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__pinned-section,
-.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__pinned-groups-section,
-.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__group-row,
-.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__group-background-span,
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__item[data-reordering='true'],
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__item[data-torn-out='true'],
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__tab[data-dragging='true'],
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__pinned-tab[data-reordering='true'],
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__pinned-tab[data-torn-out='true'],
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__group-row[data-drag-state='dragging'],
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__group-row[data-drag-state='reordering'],
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__group-row[data-reordering='true'],
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__group-row[data-torn-out='true'],
 .tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__drag-ghost,
 .tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__drag-ghost > .tabs-sidebar__tab,
 .tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__drag-ghost .tabs-sidebar__favicon,
@@ -3587,8 +3747,7 @@ html, body, #app {
 .tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__drag-ghost .tabs-sidebar__split-favicon,
 .tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__drag-ghost .tabs-sidebar__split-favicon img,
 .tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__drag-ghost .tabs-sidebar__title,
-.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__drag-ghost .tabs-sidebar__split-title,
-.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__footer {
+.tabs-sidebar[data-tab-dragging='true'] .tabs-sidebar__drag-ghost .tabs-sidebar__split-title {
   animation: none !important;
   transition: none !important;
 }
@@ -3749,19 +3908,46 @@ html, body, #app {
 }
 
 .tabs-sidebar__footer {
+  position: relative;
   flex-shrink: 0;
   display: flex;
   align-items: stretch;
   /* Match the tab list's horizontal inset so the New Tab row lines up
-   * with the tab rows above it. The visual gap between the last tab
-   * and this row is owned by `.tabs-sidebar__list { padding-bottom }`
-   * (so the inter-tab gap and the tab→footer gap stay in sync) — keep
-   * `margin-top: 0` here to avoid double-counting. The bottom margin
-   * keeps the sidebar's visual bottom inset (still a drag region). */
-  padding: 0 8px;
+   * with the tab rows above it. The component renders this row inline
+   * while the list bottom is visible, then as a bottom section once
+   * overflowing tabs hide that natural inline position. */
+  padding: 0 8px 8px 8px;
   margin-top: 0;
-  margin-bottom: 8px;
+  margin-bottom: 0;
+  background: transparent;
   transition: opacity 120ms ease;
+}
+
+.tabs-sidebar__footer::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: transparent;
+  pointer-events: none;
+}
+
+.tabs-sidebar[data-normal-tabs-scrolled-under-footer='true'] .tabs-sidebar__footer::before {
+  background: color-mix(in srgb, var(--theme-fg-primary) 10%, transparent);
+}
+
+.tabs-sidebar[data-normal-tabs-scrolled-under-footer='true'] .tabs-sidebar__footer {
+  /* Keep this transparent: the sidebar surface is a translucent profile
+   * wash, so repainting it here double-tints the docked footer. The top
+   * padding makes the raised divider area belong to the footer's layout
+   * instead of letting scrolled tab content sit underneath it. */
+  padding-top: 4px;
+}
+
+:root.dark .tabs-sidebar[data-normal-tabs-scrolled-under-footer='true'] .tabs-sidebar__footer::before {
+  background: color-mix(in srgb, var(--theme-fg-primary) 16%, transparent);
 }
 
 .tabs-sidebar__footer-item {
@@ -6678,22 +6864,6 @@ diffs-container {
   min-height: 178px;
 }
 
-.newtab-composer-shell--drag-over {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 20px;
-  border: 2px dashed color-mix(in srgb, var(--newtab-fg-subtle) 58%, transparent);
-  background: color-mix(in srgb, var(--newtab-card-bg) 94%, white);
-  box-shadow: none;
-}
-
-:root[data-page='newtab'].dark .newtab-composer-shell--drag-over,
-:root[data-page='newtab'][data-theme='dark'] .newtab-composer-shell--drag-over {
-  background: color-mix(in srgb, var(--newtab-card-bg) 88%, rgba(255, 255, 255, 0.08));
-  border-color: color-mix(in srgb, var(--newtab-fg-muted) 40%, transparent);
-}
-
 .newtab-attachment-strip {
   display: flex;
   flex-direction: row;
@@ -6708,30 +6878,9 @@ diffs-container {
   display: none;
 }
 
-.newtab-drop-target {
-  pointer-events: none;
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-}
-
-.newtab-drop-target-title {
-  margin: 0;
-  color: var(--newtab-fg);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.25;
-}
-
-.newtab-drop-target-description {
-  margin: 5px 0 0;
-  color: var(--newtab-fg-muted);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.25;
+.newtab-composer-shell[data-newtab-file-drop-active='true'] {
+  border-color: rgb(96 165 250);
+  box-shadow: var(--newtab-card-shadow);
 }
 
 .newtab-input-row {

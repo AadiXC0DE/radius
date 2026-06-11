@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { Hand, Plus, ShieldCheck, ShieldQuestion } from 'lucide-react'
 
-import type { MentionContextDescriptor } from '@inspector/contracts'
+import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import type { BrowserShellChatEditorHandle } from '@renderer/features/chat/host/types'
 
 // Tree-shaking via the chat-ui public surface (root barrel + per-area
@@ -84,11 +84,8 @@ import {
 } from '@shared/pi/codex-models'
 import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
 import { ProjectTerminalDock } from '@renderer/features/terminal/project-terminal-dock'
-import {
-  MAX_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX,
-  MIN_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX,
-  useChatProjectDocks,
-} from '@renderer/features/chat/hooks/use-chat-project-docks'
+import { useChatProjectTerminalDock } from '@renderer/features/chat/hooks/use-chat-project-terminal-dock'
+import { useOptionalProjectGitDiffDock } from '@renderer/features/project-git/diff/components/project-git-diff-dock'
 
 import { AgentItemRenderer } from './agent-item-renderer'
 import { CitationSourceProvider } from './citation-source-context'
@@ -99,7 +96,6 @@ import { ChatBranchDropdown } from './chat-branch-dropdown'
 import { BrowserShellUserMessage } from './browser-shell-user-message'
 import { BrowserShellChatErrorBanner } from './chat-error-banner'
 import { ChatSurfaceLayout } from './chat-surface-layout'
-import { ProjectGitDiffDrawer } from './project-git-diff-drawer'
 import {
   buildChatSurfaceAccentStyle,
   buildChatSurfaceLayoutStyle,
@@ -129,6 +125,10 @@ type QueuedComposerMessage = {
   html: string
   queuedAtMs: number
   prepared: PreparedChatSend
+}
+
+function getPreparedImageAttachments(prepared: PreparedChatSend): ChatAttachment[] {
+  return prepared.body.imageAttachments ?? prepared.metadata?.imageAttachments ?? []
 }
 
 export const BROWSER_SHELL_CHAT_PERMISSION_OPTIONS: ReadonlyArray<ChatInputPermissionOption> = [
@@ -220,12 +220,6 @@ export function ChatSurfaceCore({
         bottomDockHeight={controller.bottomDockHeight}
         bottomDockOpen={controller.bottomDockOpen}
         bottomDock={controller.bottomDock}
-        rightDockOpen={controller.rightDockOpen}
-        rightDockWidth={controller.rightDockWidth}
-        rightDockMinWidth={controller.rightDockMinWidth}
-        rightDockMaxWidth={controller.rightDockMaxWidth}
-        onRightDockWidthChange={controller.onRightDockWidthChange}
-        rightDock={controller.rightDock}
         compactInputGap={controller.compactInputGap}
         messagesContent={controller.messagesContent}
         permissionBanner={controller.permissionBanner}
@@ -255,12 +249,6 @@ export interface ChatSurfaceController {
   bottomDockHeight: number
   bottomDockOpen: boolean
   bottomDock: React.ReactNode
-  rightDockOpen: boolean
-  rightDockWidth: number
-  rightDockMinWidth: number
-  rightDockMaxWidth: number
-  onRightDockWidthChange: (width: number) => void
-  rightDock: React.ReactNode
   compactInputGap: boolean
   messagesContent: React.ReactNode
   permissionBanner: React.ReactNode
@@ -295,6 +283,7 @@ function ShellChatSurfaceControllerHost({
   const pendingSeed = host.pendingSeedByBrowserTabId[activeConversation.browserTabId] ?? null
   const pendingSeedMentionContexts = host.pendingSeedMentionContextsByBrowserTabId[activeConversation.browserTabId] ?? []
   const pendingSeedHtmlContent = host.pendingSeedHtmlContentByBrowserTabId[activeConversation.browserTabId]
+  const pendingSeedImageAttachments = host.pendingSeedImageAttachmentsByBrowserTabId[activeConversation.browserTabId] ?? []
   const session = useBrowserShellChatSession(activeConversation)
   const { isStreaming, error, messages, agentRuns } = session
   const { setConversationFaviconStatus } = host
@@ -330,6 +319,15 @@ function ShellChatSurfaceControllerHost({
   const inputShellRef = React.useRef<HTMLDivElement | null>(null)
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
+  const focusChatInput = React.useCallback(() => {
+    const focusInput = () => {
+      ;(editorRef.current as BrowserShellRichEditorHandle | null)?.commands?.focus?.('end')
+    }
+    window.requestAnimationFrame(() => {
+      focusInput()
+      window.setTimeout(focusInput, 0)
+    })
+  }, [])
 
   // Ensure unknown persisted providers normalize to the bundled runtime before any
   // other hook reads runtime.provider downstream.
@@ -400,29 +398,18 @@ function ShellChatSurfaceControllerHost({
     userMessageEntries,
     isStreaming,
     runtimeChatMode: runtime.chatMode,
+    lastTurnEnd: session.lastTurnEnd,
     hostActions,
   })
 
   React.useEffect(() => {
     if (mode !== 'docked' || activePlanReply) return
-
-    let timeoutId: number | null = null
-    const focusInput = () => {
-      ;(editorRef.current as BrowserShellRichEditorHandle | null)?.commands?.focus?.('end')
-    }
-    const frameId = window.requestAnimationFrame(() => {
-      focusInput()
-      timeoutId = window.setTimeout(focusInput, 0)
-    })
-
-    return () => {
-      window.cancelAnimationFrame(frameId)
-      if (timeoutId !== null) window.clearTimeout(timeoutId)
-    }
+    focusChatInput()
   }, [
     activeConversation.browserTabId,
     activeConversation.conversation.id,
     activePlanReply,
+    focusChatInput,
     mode,
   ])
 
@@ -490,36 +477,24 @@ function ShellChatSurfaceControllerHost({
     [chatSurfaceStyle, isDockedSideChat],
   )
   const {
-    closeDiffDrawer,
     closeTerminal,
-    diffDrawer,
-    diffDrawerWidthPx,
     isTerminalOpen,
-    setDiffDrawerWidthPx,
     setTerminalHeightPx,
     terminalHeightPx,
-  } = useChatProjectDocks({
+  } = useChatProjectTerminalDock({
     activeBrowserTabId: activeConversation.browserTabId,
     isFullscreen,
+    onTerminalClosed: focusChatInput,
     projectPath: chatContext.identity.projectPath,
   })
-  const canOpenReviewDiffDrawer = isFullscreen && Boolean(chatContext.identity.projectPath)
+  const diffDock = useOptionalProjectGitDiffDock()
+  const canOpenReviewDiffDrawer = isFullscreen && Boolean(diffDock?.canOpen)
   const handleReviewFileChanges = React.useCallback((context: ChatFileChangeSummaryActionContext) => {
-    if (!canOpenReviewDiffDrawer || !chatContext.identity.projectPath) return
-    window.dispatchEvent(new CustomEvent('browser-shell:project-git-diff-toggle', {
-      detail: {
-        action: 'open',
-        browserTabId: activeConversation.browserTabId,
-        initialFilePath: context.selectedFilePath,
-        projectPath: chatContext.identity.projectPath,
-        projectLabel: chatContext.identity.projectLabel,
-      },
-    }))
+    if (!canOpenReviewDiffDrawer || !diffDock) return
+    diffDock.open({ initialFilePath: context.selectedFilePath })
   }, [
-    activeConversation.browserTabId,
     canOpenReviewDiffDrawer,
-    chatContext.identity.projectLabel,
-    chatContext.identity.projectPath,
+    diffDock,
   ])
   const { addTab } = useTabs()
   const handlePopOutTerminal = React.useCallback((terminalInstanceId: string) => {
@@ -613,20 +588,6 @@ function ShellChatSurfaceControllerHost({
             scopeId={activeConversation.scopeId}
           />
         ),
-        rightDockOpen: diffDrawer.open && Boolean(diffDrawer.projectPath),
-        rightDockWidth: diffDrawerWidthPx,
-        rightDockMinWidth: MIN_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX,
-        rightDockMaxWidth: MAX_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX,
-        onRightDockWidthChange: setDiffDrawerWidthPx,
-        rightDock: (
-          <ProjectGitDiffDrawer
-            open={diffDrawer.open}
-            initialFilePath={diffDrawer.initialFilePath}
-            projectPath={diffDrawer.projectPath}
-            projectLabel={diffDrawer.projectLabel}
-            onClose={closeDiffDrawer}
-          />
-        ),
         compactInputGap: Boolean(activePlanReply),
         messagesContent,
         permissionBanner: pendingPermissionSurface.pendingPermissionItem
@@ -691,6 +652,7 @@ function ShellChatSurfaceControllerHost({
                 pendingSeed={pendingSeed}
                 pendingSeedMentionContexts={pendingSeedMentionContexts}
                 pendingSeedHtmlContent={pendingSeedHtmlContent}
+                pendingSeedImageAttachments={pendingSeedImageAttachments}
                 runtime={runtime}
                 session={session}
                 showBranchDropdown={presentation === 'fullscreen'}
@@ -725,6 +687,7 @@ interface ShellChatComposerControllerHostProps {
   pendingSeed: string | null
   pendingSeedMentionContexts: MentionContextDescriptor[]
   pendingSeedHtmlContent?: string
+  pendingSeedImageAttachments: ChatAttachment[]
   runtime: BrowserShellChatSession['chatContext']['runtime']
   session: BrowserShellChatSession
   showBranchDropdown: boolean
@@ -750,6 +713,7 @@ export interface ChatComposerController {
   contextUsage: ChatInputProps['contextUsage']
   attachments: ChatInputProps['attachments']
   queue: ChatInputProps['queue']
+  shellClassName?: ChatInputProps['shellClassName']
   editor: ChatInputProps['editor']
   shortcuts: ChatInputProps['shortcuts']
   showBranchDropdown: boolean
@@ -772,6 +736,7 @@ function ShellChatComposerControllerHost({
   pendingSeed,
   pendingSeedMentionContexts,
   pendingSeedHtmlContent,
+  pendingSeedImageAttachments,
   runtime,
   session,
   showBranchDropdown,
@@ -800,6 +765,7 @@ function ShellChatComposerControllerHost({
     hasPendingAttachments,
     hasErroredAttachments,
     clearAttachments,
+    restoreAttachments,
   } = attachments
   const isStreaming = session.isStreaming
   const queuedMessageIdRef = React.useRef(0)
@@ -1024,6 +990,10 @@ function ShellChatComposerControllerHost({
         })
         .join('\n\n')
       commitInput(nextInput)
+      const queuedImageAttachments = getPreparedImageAttachments(queuedMessage.prepared)
+      if (queuedImageAttachments.length > 0) {
+        void restoreAttachments(queuedImageAttachments)
+      }
       const restoreEditorContent = () => {
         const editor = editorRef.current as BrowserShellRichEditorHandle | null
         if (!editor?.commands?.setContent) return
@@ -1038,7 +1008,7 @@ function ShellChatComposerControllerHost({
         window.setTimeout(restoreEditorContent, 0)
       }
     },
-    [commitInput, editorRef, input, queuedMessages],
+    [commitInput, editorRef, input, queuedMessages, restoreAttachments],
   )
 
   const handleQueuedSteer = React.useCallback(
@@ -1090,6 +1060,7 @@ function ShellChatComposerControllerHost({
     pendingSeed,
     pendingSeedMentionContexts,
     pendingSeedHtmlContent,
+    pendingSeedImageAttachments,
     isStreaming,
     clearPendingSeedForBrowserTab,
     onSendSeed: handleSendSeed,
@@ -1102,18 +1073,17 @@ function ShellChatComposerControllerHost({
         onClick: () => fileInputRef.current?.click(),
         ariaLabel: 'Add context',
         title: 'Add context',
-        disabled: isStreaming || !capabilities.images,
+        disabled: !capabilities.images,
       },
     }),
-    [capabilities.images, fileInputRef, isStreaming],
+    [capabilities.images, fileInputRef],
   )
   const baseAttachmentFeature = React.useMemo(
     () =>
       buildChatInputAttachmentFeature(attachments, {
         enabled: capabilities.images,
-        isStreaming,
       }),
-    [attachments, capabilities.images, isStreaming],
+    [attachments, capabilities.images],
   )
 
   // Auto-attach the active browser tab as a `PageReferenceCard` (favicon +
@@ -1346,6 +1316,7 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
         contextUsage={controller.contextUsage}
         attachments={controller.attachments}
         queue={controller.queue}
+        shellClassName={controller.shellClassName}
         editor={controller.editor}
         shortcuts={controller.shortcuts}
       />

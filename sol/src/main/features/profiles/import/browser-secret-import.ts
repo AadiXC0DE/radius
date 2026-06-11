@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { session } from 'electron'
+import { extractBrowserProfiles } from '@inspector/profile-extractor'
 
 import type {
   BrowserImportSource,
@@ -80,6 +81,7 @@ type BrowserProfileDataImportSession = PasswordImportSession & {
       favicons?: boolean
       cookies?: boolean
       passwords?: boolean
+      creditCards?: boolean
     }
     conflictPolicy?: PasswordConflictPolicy
     flushProfileStores?: boolean
@@ -120,7 +122,7 @@ type SecretAccessResult = {
   warnings: string[]
 }
 
-const SECRET_IMPORT_SURFACES = ['cookies', 'passwords'] as const
+const SECRET_IMPORT_SURFACES = ['cookies', 'passwords', 'creditCards'] as const
 const CHROMIUM_PASSWORD_STORE_NAMES = ['Login Data For Account', 'Login Data'] as const
 const GOOGLE_AUTH_COOKIE_NAMES = new Set(['SID', 'SSID', 'HSID', 'SIDCC', 'SAPISID', 'APISID', 'LSID', 'NID', 'OTZ'])
 const GOOGLE_BROWSER_BOUND_COOKIE_NAMES = new Set(['__Host-GAPS', '__Host-1PLSID', '__Host-3PLSID'])
@@ -154,6 +156,21 @@ function chromiumPasswordDbPaths(profilePath: string): string[] {
   return CHROMIUM_PASSWORD_STORE_NAMES
     .map((name) => join(profilePath, name))
     .filter((path) => existsSync(path))
+}
+
+function chromiumCreditCardCount(profilePath: string): number {
+  const webDataPath = join(profilePath, 'Web Data')
+  if (!existsSync(webDataPath)) return 0
+
+  try {
+    const rows = querySqliteSnapshot(webDataPath, `
+      SELECT COUNT(*) AS count
+      FROM credit_cards
+    `)
+    return Math.max(0, Number(rows[0]?.count ?? 0) || 0)
+  } catch {
+    return 0
+  }
 }
 
 function importResultCount(result: ElectronImportResult | undefined, surface: BrowserImportSurface): number {
@@ -246,7 +263,7 @@ async function convertBrowserSecretsToProfile(options: {
   sourceBrowser: BrowserImportSource
   sourceProfilePath: string
   profile: BrowserShellProfileRecord
-  stores: Pick<BrowserShellProfileImportStores, 'cookies' | 'passwords'>
+  stores: Pick<BrowserShellProfileImportStores, 'cookies' | 'passwords' | 'creditCards'>
   warning?: string
 }): Promise<BrowserSecretImportResult> {
   const result: BrowserSecretImportResult = {
@@ -295,11 +312,34 @@ async function convertBrowserSecretsToProfile(options: {
       }
     }
 
+    if (options.stores.creditCards === true) {
+      const creditCardCount = chromiumCreditCardCount(options.sourceProfilePath)
+      result.counts.creditCards = 0
+      result.skipped.creditCards = creditCardCount
+      result.warnings.push('Credit card migration needs a Sol/Electron autofill-card writer and was skipped in this build.')
+      if (creditCardCount > 0) {
+        result.warningDetails = [
+          ...(result.warningDetails ?? []),
+          {
+            surface: 'creditCards',
+            count: creditCardCount,
+            reason: 'destination autofill-card writer is unavailable',
+          },
+        ]
+      }
+    }
+
     return result
   }
 
   if (options.sourceBrowser === 'safari') {
-    result.warnings.push('Safari password import requires session.importBrowserProfileData() in this Electron build.')
+    if (options.stores.passwords === true) {
+      result.warnings.push('Safari password import requires session.importBrowserProfileData() in this Electron build.')
+    }
+    if (options.stores.creditCards === true) {
+      result.counts.creditCards = 0
+      result.warnings.push('Safari credit card migration is not supported by the Safari export archive.')
+    }
   } else if (options.stores.passwords === true) {
     result.warnings.push(`${options.sourceBrowser} password import needs a converter and was skipped in this build.`)
   }
@@ -311,7 +351,7 @@ export async function importBrowserSecretsToProfile(options: {
   sourceBrowser: BrowserImportSource
   sourceProfilePath: string
   profile: BrowserShellProfileRecord
-  stores: Pick<BrowserShellProfileImportStores, 'cookies' | 'passwords'>
+  stores: Pick<BrowserShellProfileImportStores, 'cookies' | 'passwords' | 'creditCards'>
   allowKeychainPrompt?: boolean
   conflictPolicy?: PasswordConflictPolicy
 }): Promise<BrowserSecretImportResult> {
@@ -338,6 +378,7 @@ export async function importBrowserSecretsToProfile(options: {
     favicons: false,
     cookies: options.stores.cookies === true,
     passwords: options.stores.passwords === true,
+    creditCards: options.stores.creditCards === true,
   }
 
   const sourceOptions = options.sourceBrowser === 'safari'
@@ -379,7 +420,9 @@ export async function prepareBrowserSecretImportAccess(requests: readonly {
   const chromiumSources = new Set<Extract<BrowserImportSource, 'arc' | 'dia' | 'chrome' | 'brave'>>()
 
   for (const request of requests) {
-    const wantsSecrets = request.importOptions?.cookies === true || request.importOptions?.passwords === true
+    const wantsSecrets = request.importOptions?.cookies === true ||
+      request.importOptions?.passwords === true ||
+      request.importOptions?.creditCards === true
     if (!wantsSecrets) continue
     if (isChromiumSecretSource(request.sourceBrowser)) {
       chromiumSources.add(request.sourceBrowser)
@@ -449,6 +492,37 @@ function readFirefoxCookies(cookieDbPath: string): ImportedCookie[] {
       expiresUnixSeconds: firefoxExpiryToUnixSeconds(row.expiry),
     }))
     .filter((cookie) => cookie.name.length > 0 && cookie.host.length > 0)
+}
+
+function readSafariCookies(profilePath: string): { cookies: ImportedCookie[]; warnings: string[] } {
+  const homeDir = dirname(dirname(profilePath))
+  const result = extractBrowserProfiles({
+    homeDir,
+    browsers: ['safari'],
+    includeCookies: true,
+    includeBookmarks: false,
+    includeHistory: false,
+    includeDownloadHistory: false,
+    includeAutofill: false,
+    includePreferences: false,
+    includeFavicons: false,
+    includeSiteStorage: false,
+  })
+  const profile = result.profiles[0]
+  return {
+    cookies: (profile?.cookies?.entries ?? []).map((cookie) => ({
+      name: cookie.name,
+      value: cookie.value,
+      host: cookie.host,
+      path: cookie.path,
+      secure: cookie.secure === true,
+      httpOnly: cookie.httpOnly === true,
+      hasExpire: cookie.hasExpire === true,
+      persistent: cookie.persistent === true,
+      expiresUnixSeconds: cookie.expiresAt ? Math.floor(cookie.expiresAt / 1000) : undefined,
+    })),
+    warnings: result.warnings.map((warning) => warning.message),
+  }
 }
 
 function targetUrlForCookie(cookie: ImportedCookie): string {
@@ -571,10 +645,11 @@ export async function importCookiesToProfile(options: {
       return setCookiesOnProfile(options.profile, readFirefoxCookies(options.cookieDbPath))
     }
     if (options.sourceBrowser === 'safari') {
+      const result = readSafariCookies(options.cookieDbPath)
+      const imported = await setCookiesOnProfile(options.profile, result.cookies)
       return {
-        importedCount: 0,
-        skippedCount: 0,
-        warnings: ['Safari cookie import requires the binarycookies reader and is not wired into Sol yet.'],
+        ...imported,
+        warnings: [...result.warnings, ...imported.warnings],
       }
     }
 

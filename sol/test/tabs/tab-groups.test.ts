@@ -1173,6 +1173,54 @@ test('snapshot restore preserves pinned tabs outside groups', () => {
   ])
 })
 
+test('snapshot restore preserves tab favicons for first paint', () => {
+  const snapshot = serializeTabGroupsSnapshot(
+    [
+      {
+        tabId: 10,
+        url: 'https://a.test',
+        title: 'A',
+        favicons: ['data:image/png;base64,a'],
+      },
+      {
+        tabId: 20,
+        url: 'https://b.test',
+        title: 'B',
+        favicons: [],
+      },
+    ],
+    [],
+    10,
+  )
+
+  assert.deepEqual(snapshot.tabs, [
+    {
+      url: 'https://a.test',
+      title: 'A',
+      favicons: ['data:image/png;base64,a'],
+    },
+    {
+      url: 'https://b.test',
+      title: 'B',
+    },
+  ])
+
+  const parsed = parseTabGroupsSnapshot(JSON.stringify({
+    ...snapshot,
+    tabs: [
+      ...snapshot.tabs,
+      { url: 'https://empty-favicon.test', favicons: ['', null] },
+    ],
+  }))
+
+  assert.ok(parsed)
+  assert.deepEqual(parsed.tabs.map((tab) => tab.favicons), [
+    ['data:image/png;base64,a'],
+    undefined,
+    undefined,
+  ])
+})
+
 test('snapshot restore preserves chat restore metadata', () => {
   const snapshot = serializeTabGroupsSnapshot(
     [

@@ -414,6 +414,7 @@ export default function BrowserTopBar({
           <BookmarksBar
             items={newtabBookmarks}
             onOpenUrl={onSubmit}
+            host={webContents}
             faviconSource={webContents}
           />
         </BrowserFrameBenchmarkProfiler>

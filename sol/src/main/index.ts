@@ -112,6 +112,7 @@ import {
 import { registerAuthDialogHandlers } from '@main/features/auth/auth-dialogs'
 import { registerJavaScriptDialogHandlers } from '@main/features/dialogs/javascript-dialogs'
 import { registerChatHistoryHandlers } from '@main/lib/chat/chat-history'
+import { createChatImageAttachmentsFromPaths } from '@main/lib/chat/image-attachments'
 import { registerChatTitleHandlers } from '@main/lib/chat/chat-title'
 import { registerProjectGitHandlers } from '@main/lib/project-git/project-git-ipc'
 import { closeAllProjectGitChangeWatches } from '@main/lib/project-git/project-git-change-service'
@@ -148,6 +149,7 @@ import {
   isWorkOSAuthCallbackUrl,
   registerWorkOSAuthIpcHandlers,
   registerWorkOSAuthProtocol,
+  shouldHandleWorkOSAuthOpenUrlCallback,
 } from '@main/lib/workos-auth'
 import {
   BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL,
@@ -1424,6 +1426,7 @@ app.on('open-url', (event, url) => {
 
 function openWorkOSAuthCallbackUrl(url: string): void {
   if (!isWorkOSAuthCallbackUrl(url)) return
+  if (!shouldHandleWorkOSAuthOpenUrlCallback(url)) return
   if (!app.isReady() || !workOSAuthRoutingReady) {
     if (!pendingWorkOSAuthCallbackUrls.includes(url)) {
       pendingWorkOSAuthCallbackUrls.push(url)
@@ -1827,7 +1830,13 @@ app.whenReady().then(async () => {
         return { success: false, paths: [] }
       }
 
-      return { success: true, paths: result.filePaths }
+      const imageAttachments = await createChatImageAttachmentsFromPaths(result.filePaths)
+
+      return {
+        success: true,
+        paths: result.filePaths,
+        ...(imageAttachments.length ? { imageAttachments } : {}),
+      }
     },
   )
   ipcMain.handle(

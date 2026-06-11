@@ -17,6 +17,8 @@ export const DEFAULT_TOKEN_LIMITS = {
     'claude-3-opus': 200_000,
     'claude-opus-4': 200_000,
     'claude-opus-4-7': 1_000_000,
+    'claude-opus-4-8': 1_000_000,
+    'anthropic/claude-opus-4-8': 1_000_000,
     'claude-opus-4-6': 200_000,
     'claude-sonnet-4': 200_000,
     'claude-sonnet-4-6': 200_000,

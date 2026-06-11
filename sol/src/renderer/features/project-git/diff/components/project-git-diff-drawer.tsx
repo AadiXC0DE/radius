@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { AnimatePresence, motion, type Transition } from 'framer-motion'
 
-import { ProjectGitDiffPanel } from '@renderer/features/project-git/components/project-git-diff-panel'
+import { ProjectGitDiffPanel } from './project-git-diff-panel'
 
 const PROJECT_GIT_DIFF_DRAWER_TRANSITION: Transition = {
   duration: 0.18,

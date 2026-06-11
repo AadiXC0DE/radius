@@ -50,6 +50,7 @@ export type AttachedImageLike = {
   status: 'pending' | 'ready' | 'error'
   absolutePath?: string
   relativePath?: string
+  metadata?: ChatAttachment
 }
 
 export type ConsoleLogsSnapshot = {
@@ -107,6 +108,9 @@ export type UserMessageAttachmentsFeature = {
   handleDrop: React.DragEventHandler<HTMLDivElement>
   handlePaste: (event: ClipboardEvent) => void
   addFiles?: (files: File[] | FileList) => void
+  materializeAttachment?: (
+    attachment: ExistingAttachmentEntry | AttachedImageLike,
+  ) => ChatAttachment | null | Promise<ChatAttachment | null>
 }
 
 export type UserMessageRenderSelectorApi = {

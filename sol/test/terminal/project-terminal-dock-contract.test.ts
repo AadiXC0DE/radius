@@ -43,9 +43,9 @@ const chatSurfacePath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/components/chat-surface.tsx',
 )
-const chatProjectDocksPath = join(
+const chatProjectTerminalDockPath = join(
   import.meta.dirname,
-  '../../src/renderer/features/chat/hooks/use-chat-project-docks.ts',
+  '../../src/renderer/features/chat/hooks/use-chat-project-terminal-dock.ts',
 )
 
 test('project terminal dock remains a fullscreen chat bottom dock', async () => {
@@ -262,12 +262,12 @@ test('project terminal top edge uses the side-chat resize affordance behavior', 
 
 test('chat surface reserves the dragged terminal height', async () => {
   const source = await readFile(chatSurfacePath, 'utf8')
-  const chatProjectDocksSource = await readFile(chatProjectDocksPath, 'utf8')
+  const chatProjectTerminalDockSource = await readFile(chatProjectTerminalDockPath, 'utf8')
 
   assert.match(
-    chatProjectDocksSource,
+    chatProjectTerminalDockSource,
     /const \[terminalHeightPx, setTerminalHeightPx\] = React\.useState\(DEFAULT_PROJECT_TERMINAL_HEIGHT_PX\)/,
-    'chat project dock state should own the terminal height so layout can respond to resize drags',
+    'chat terminal dock state should own the terminal height so layout can respond to resize drags',
   )
   assert.match(
     source,

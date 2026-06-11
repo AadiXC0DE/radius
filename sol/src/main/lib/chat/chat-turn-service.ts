@@ -28,6 +28,10 @@ import {
   type BrowserShellChatTurnSteerResponse,
   type BrowserShellPermissionReplyPayload,
 } from '@shared/chat/contracts'
+import {
+  buildStoppedChatStatusNoticePayload,
+  getStoppedChatStatusEventId,
+} from '@shared/chat/stopped-turn'
 import { parsePiRuntimeModel, PI_CODEX_DEFAULT_RUNTIME_MODEL_ID } from '@shared/pi/codex-models'
 
 import { resolveCwdForChat } from '@main/lib/chat/chat-cwd'
@@ -133,6 +137,7 @@ interface ActiveTurn {
   turnId: string
   runId: string
   modelId: string
+  startedAt: number
   webContents: WebContents
   nextSeq: number
   completedEmitted: boolean
@@ -195,6 +200,7 @@ export class ChatTurnService {
       turnId,
       runId,
       modelId,
+      startedAt: now,
       webContents,
       nextSeq: 1,
       completedEmitted: false,
@@ -433,6 +439,7 @@ export class ChatTurnService {
     kind: SolAgentEventKind,
     payload: Record<string, unknown> = {},
     status?: CanonicalSolAgentEvent['status'],
+    eventId?: string,
   ): CanonicalSolAgentEvent[] {
     if (kind === 'turn.completed' && active.completedEmitted) return []
     if (kind === 'turn.error' && active.errorEmitted) return []
@@ -440,6 +447,7 @@ export class ChatTurnService {
       conversationId: active.conversationId,
       turnId: active.turnId,
       seq: active.nextSeq++,
+      eventId,
       kind,
       status,
       source: 'pi',
@@ -455,22 +463,38 @@ export class ChatTurnService {
   private endTurn(active: ActiveTurn, payload: BrowserShellChatEndPayload): void {
     if (!this.activeByTurnId.has(active.turnId)) return
     const status = turnStatusFromEnd(payload)
+    const completedAt = Date.now()
+    const endPayload: BrowserShellChatEndPayload = status === 'cancelled'
+      ? {
+          ...payload,
+          durationMs: payload.durationMs ?? Math.max(0, completedAt - active.startedAt),
+        }
+      : payload
     if (status === 'cancelled') this.cancelPendingPermissions(active)
+    if (status === 'cancelled') {
+      this.appendServiceEvent(
+        active,
+        'system.notice',
+        buildStoppedChatStatusNoticePayload(endPayload.durationMs),
+        'cancelled',
+        getStoppedChatStatusEventId(active.turnId),
+      )
+    }
     if (status === 'failed') {
       this.appendServiceEvent(active, 'turn.error', {
-        message: payload.message ?? 'Inference provider turn failed.',
+        message: endPayload.message ?? 'Inference provider turn failed.',
       }, 'failed')
     }
     this.appendServiceEvent(active, 'turn.completed', {
       exitCode: status === 'completed' ? 0 : status === 'cancelled' ? 130 : 1,
-      reason: payload.reason,
+      reason: endPayload.reason,
     }, status === 'completed' ? 'completed' : status === 'cancelled' ? 'cancelled' : 'failed')
-    this.journal.completeTurn(active.turnId, status, payload.message)
+    this.journal.completeTurn(active.turnId, status, endPayload.message, completedAt)
     const events = this.journal.getEventsAfter(active.turnId, 0)
-    void persistChatTurnCompletedHistory(active.request, events, payload).catch((error) => {
+    void persistChatTurnCompletedHistory(active.request, events, endPayload).catch((error) => {
       console.warn('[chat-turn-service] failed to persist completed chat history:', error instanceof Error ? error.message : String(error))
     })
-    this.sendEnd(active, payload)
+    this.sendEnd(active, endPayload)
     this.disposeActiveTurn(active)
   }
 

@@ -329,6 +329,59 @@ test('renderer agent tabs open resolves createTab ids only in the renderer names
   assert.deepEqual(groupedTabIds, [6])
 })
 
+test('renderer agent tabs list omits chat conversation surfaces but keeps newtab and web tabs', async () => {
+  const tabs = [
+    fakeBrowserTab({
+      tabId: 1,
+      webContentsId: 1,
+      browserTabId: 1,
+      title: 'New Chat',
+      url: 'browser-shell://chat/?id=chat%3Ae063a1be',
+      active: true,
+    }),
+    fakeBrowserTab({
+      tabId: 2,
+      webContentsId: 2,
+      browserTabId: 2,
+      title: 'New Tab',
+      url: 'browser-shell://chat/',
+      active: false,
+    }),
+    fakeBrowserTab({
+      tabId: 3,
+      webContentsId: 3,
+      browserTabId: 3,
+      title: 'Example Domain',
+      url: 'https://example.com/',
+      active: false,
+    }),
+  ]
+  const runtime = {
+    browser: { tabs },
+    tabGroups: [],
+    createTab: async () => null,
+    closeTab: async () => {},
+    switchTab: async () => {},
+    getWebContentsById: () => null,
+    createGroupWithTab: () => 'native-1',
+    addTabToGroup: () => {},
+    restoreTabGroupMembership: () => {},
+    setTabGroupPinned: () => {},
+    setTabPinned: () => {},
+    subscribePopupOpened: () => () => {},
+  }
+  const service = new AgentTabsRendererService(
+    () => runtime as never,
+    new AgentTabsOwnershipStore(),
+  )
+
+  const listed = await service.handleCommand({ kind: 'list', requestId: 'list-1' } as never)
+
+  assert.equal(listed.ok, true)
+  const urls = listed.ok ? (listed.tabs ?? []).map((tab) => tab.url) : []
+  assert.deepEqual(urls, ['browser-shell://chat/', 'https://example.com/'])
+})
+
 test('browser_claim_tab accepts browserTabId and numeric tab ids from tools', () => {
   assert.deepEqual(parseBrowserClaimTabInput({ tabId: 3 }), {
     tabId: '3',

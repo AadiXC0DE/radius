@@ -72,7 +72,7 @@ export const UserMessage = (props) => {
         ? cn('relative w-full rounded-2xl text-(--chat-inline-bubble-text)', isEditing
             ? 'border border-[var(--chat-inline-bubble-border)] bg-[var(--chat-inline-bubble-bg)] px-4 py-2 shadow-[var(--chat-inline-bubble-shadow)]'
             : 'ml-auto w-fit max-w-[min(100%,36rem)] border border-[var(--chat-inline-bubble-read-border)] bg-[var(--chat-inline-bubble-read-bg)] px-4 py-2.5 text-left shadow-none')
-        : 'relative w-full self-start rounded-2xl border border-(--chat-message-border) bg-(--chat-message-bg) px-2 py-1.5 text-(--chat-message-text) shadow-[0_1px_2px_rgba(15,23,42,0.06)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.22)]', isDragOver && 'border-[var(--chat-browser-accent-border)] bg-[var(--chat-browser-accent-soft)]');
+        : 'relative w-full self-start rounded-2xl border border-(--chat-message-border) bg-(--chat-message-bg) px-2 py-1.5 text-(--chat-message-text) shadow-[0_1px_2px_rgba(15,23,42,0.06)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.22)]', isDragOver && 'border-[rgb(96_165_250)]');
     const toolbarButtonClassName = 'size-8 text-(--chat-toolbar-icon) hover:bg-transparent hover:text-(--chat-toolbar-icon-hover) transition-none';
     const sendButtonClassName = 'size-8 rounded-full bg-(--chat-input-send-bg) text-(--chat-input-send-fg) hover:bg-(--chat-input-send-bg-hover) transition-none';
     const inlineActionButtonClassName = 'inline-flex size-6 items-center justify-center rounded-[9px] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 dark:text-neutral-500 dark:hover:bg-neutral-800 dark:hover:text-neutral-200';

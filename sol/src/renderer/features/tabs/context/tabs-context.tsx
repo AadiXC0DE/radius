@@ -62,6 +62,7 @@ import type {
 import type { BrowserShellRecentlyClosedEntryType } from '@shared/tabs/recently-closed'
 import { isNewtabUrl, NEWTAB_URL } from '@shared/internal-pages/urls'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import { resolvePinnedTabCloseShortcutTarget } from '@renderer/features/tabs/lib/pinned-tab-close-shortcut'
 import type { BrowserTabDisplayMetadata } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
 import {
   deriveProjectChatTabGroupInputs,
@@ -952,6 +953,17 @@ export function TabsContextProvider({
   })
   useBrowserShortcut('tabs.close', () => {
     if (!activeTab) return
+    const pinnedCloseShortcutTarget = resolvePinnedTabCloseShortcutTarget(
+      activeTab,
+      runtime.browser.tabs,
+      runtime.splitLayout,
+    )
+    if (pinnedCloseShortcutTarget !== undefined) {
+      if (pinnedCloseShortcutTarget !== null) {
+        void runtime.switchTab(pinnedCloseShortcutTarget)
+      }
+      return
+    }
     void runtime.closeTab(activeTab.tabId)
   })
   useBrowserShortcut('tabs.reopen-closed', () => {

@@ -7,11 +7,15 @@
 // intent flows back as the IPC return value, which the renderer
 // translates into `cv.bookmarks.{update,move,create,remove}` calls.
 
-import { BrowserWindow, ipcMain } from 'electron'
+import { BrowserWindow, Menu, ipcMain, type MenuItemConstructorOptions } from 'electron'
 
 import {
+  BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL,
   BOOKMARKS_HIDE_POPOVER_CHANNEL,
   BOOKMARKS_SHOW_POPOVER_CHANNEL,
+  type BookmarkContextMenuAction,
+  type BookmarkContextMenuShowRequest,
+  type BookmarkContextMenuShowResponse,
   type BookmarkPopoverHideRequest,
   type BookmarkPopoverShowRequest,
   type BookmarkPopoverShowResponse,
@@ -27,6 +31,46 @@ const DISMISSED_RESPONSE: BookmarkPopoverShowResponse = {
 
 export function registerBookmarkHandlers(): void {
   const bridge = getNativeBookmarkPopoverBridge()
+
+  ipcMain.handle(
+    BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL,
+    async (
+      event,
+      request: BookmarkContextMenuShowRequest,
+    ): Promise<BookmarkContextMenuShowResponse> => {
+      const sourceWindow = BrowserWindow.fromWebContents(event.sender)
+      if (!sourceWindow || sourceWindow.isDestroyed()) {
+        return { action: null }
+      }
+
+      return new Promise<BookmarkContextMenuShowResponse>((resolve) => {
+        const resolveAction = (action: BookmarkContextMenuAction) => resolve({ action })
+        const items: MenuItemConstructorOptions[] = [
+          {
+            label: 'Rename...',
+            click: () => resolveAction('rename'),
+          },
+          {
+            label: 'Edit Address...',
+            click: () => resolveAction('edit-address'),
+          },
+          { type: 'separator' },
+          {
+            label: 'Delete',
+            click: () => resolveAction('delete'),
+          },
+        ]
+        const menu = Menu.buildFromTemplate(items)
+
+        menu.popup({
+          window: sourceWindow,
+          x: Math.round(Number(request?.screenX ?? 0) - sourceWindow.getBounds().x),
+          y: Math.round(Number(request?.screenY ?? 0) - sourceWindow.getBounds().y),
+          callback: () => resolve({ action: null }),
+        })
+      })
+    },
+  )
 
   ipcMain.handle(
     BOOKMARKS_SHOW_POPOVER_CHANNEL,

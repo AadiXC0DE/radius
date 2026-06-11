@@ -126,7 +126,10 @@ import type {
   BrowserShellRecentlyClosedTabGroupRecordRequest,
   BrowserShellRecentlyClosedTabRecordRequest,
 } from '@shared/tabs/recently-closed'
-import { logSidebarDragDebug } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
+import {
+  logSidebarDragDebug,
+  logSidebarDragDebugAlways,
+} from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
 import {
   findBrowserShellRecentlyClosedEntry,
   newestBrowserShellRecentlyClosedEntry,
@@ -167,6 +170,18 @@ function summarizeRuntimeTabIds(ids: readonly number[], limit = 10) {
     first: ids.slice(0, limit),
     last: ids.length > limit ? ids.slice(-limit) : [],
   }
+}
+
+function summarizeRuntimeTabGroupsDetailed(groups: readonly TabGroup[]) {
+  return groups.map((group, index) => ({
+    id: group.id,
+    index,
+    kind: group.kind ?? null,
+    managed: group.managed ?? false,
+    nativeGroupId: group.nativeGroupId ?? null,
+    pinned: group.pinned ?? false,
+    tabIds: group.tabIds,
+  }))
 }
 
 function summarizeRuntimeTabGroups(groups: readonly TabGroup[], limit = 8) {
@@ -723,6 +738,12 @@ function restoredObservedStateForTab(
   return {
     url: tab.url,
     title: tab.title ?? '',
+    ...(tab.favicons?.length
+      ? {
+          favicons: tab.favicons,
+          favicon: tab.favicons[0],
+        }
+      : {}),
     loading: false,
     loadProgress: 1,
     canGoBack: typeof activeHistoryIndex === 'number' && activeHistoryIndex > 0,
@@ -1652,12 +1673,21 @@ export function useContentViewRuntime(options: {
       const groupTabIds = liveTabIds.filter((tabId) => group.tabIds.includes(tabId))
       if (groupTabIds.length === 0) return
       const nextOrder = moveTabIdBlockInOrder(liveTabIds, groupTabIds, newIndex)
-      logSidebarDragDebug('runtime:reorder-tab-group', {
+      logSidebarDragDebugAlways('runtime:reorder-tab-group:start', {
+        group: {
+          id: group.id,
+          kind: group.kind ?? null,
+          managed: group.managed ?? false,
+          nativeGroupId: group.nativeGroupId ?? null,
+          pinned: group.pinned ?? false,
+          tabIds: group.tabIds,
+        },
         groupId,
         groupTabIds,
         liveTabIds,
         newIndex,
         nextOrder,
+        tabGroups: summarizeRuntimeTabGroupsDetailed(tabGroups),
       })
       const nativeGroupId = resolveNativeTabGroupId(group)
       let movedNativeGroup = false
@@ -1680,6 +1710,15 @@ export function useContentViewRuntime(options: {
       } else {
         reorderManagerToTabIds(nextOrder)
       }
+      logSidebarDragDebugAlways('runtime:reorder-tab-group:manager-updated', {
+        groupId,
+        liveTabIds,
+        managerOrderAfter: manager.list().map((handle) => handle.id),
+        movedNativeGroup,
+        nativeGroupId,
+        newIndex,
+        nextOrder,
+      })
       setTabSlots((prev) => orderTabSlotsByTabIds(prev, nextOrder))
       setTabGroups((prev) => pruneTabGroups(prev, nextOrder))
       syncTabs()
@@ -2645,6 +2684,16 @@ export function useContentViewRuntime(options: {
         ? buildTabGroupsFromNativeSnapshots(browser.tabs, nativeGroups, prev)
         : pruneTabGroups(prev, orderedTabIds)
       const next = mergeNativeAndProductTabGroups(prev, nativeNext, orderedTabIds)
+      if (!areTabGroupsEqual(prev, next)) {
+        logSidebarDragDebugAlways('runtime:tab-groups-reconcile', {
+          nativeGroupCount: nativeGroups.length,
+          nativeGroups,
+          nativeNext: summarizeRuntimeTabGroupsDetailed(nativeNext),
+          next: summarizeRuntimeTabGroupsDetailed(next),
+          orderedTabIds,
+          previous: summarizeRuntimeTabGroupsDetailed(prev),
+        })
+      }
       return areTabGroupsEqual(prev, next) ? prev : next
     })
     setPinnedTabIds((prev) => {

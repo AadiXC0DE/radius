@@ -211,6 +211,7 @@ export function projectCanonicalSolEventToAgentEvents(event) {
                 level: event.payload.level ?? 'info',
                 message: stringPayload(event.payload.message),
                 display: event.payload.display === 'status' ? 'status' : 'notice',
+                ...(event.payload.presentation === 'stopped' ? { presentation: 'stopped' } : {}),
             };
             return [system];
         }
@@ -296,7 +297,12 @@ export function agentEventToCanonicalSolEvents(event, context) {
         case 'result':
             return [mk('turn.completed', { exitCode: event.exitCode }, event.exitCode && event.exitCode !== 0 ? 'failed' : 'completed')];
         case 'system':
-            return [mk('system.notice', { level: event.level, message: event.message, display: event.display })];
+            return [mk('system.notice', {
+                    level: event.level,
+                    message: event.message,
+                    display: event.display,
+                    ...(event.presentation === 'stopped' ? { presentation: 'stopped' } : {}),
+                })];
         case 'error':
             return [mk('turn.error', { message: event.message }, 'failed')];
         case 'log': {

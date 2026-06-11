@@ -40,10 +40,14 @@ import {
 import {
   ensurePiTccTelemetrySession,
   type PiTccTelemetrySession,
-} from './pi-tcc-telemetry'
+} from '@main/lib/observability/tcc/pi-session'
 
 const PI_RPC_COMMAND_TIMEOUT_MS = 30_000
 const PI_TITLE_GENERATION_TIMEOUT_MS = 20_000
+const PI_ABORT_KILL_GRACE_MS = 5_000
+// Slightly longer than the abort kill grace so a hung abort resolves (via process
+// exit) before we give up waiting and reset the session ourselves.
+const PI_RUN_SETTLE_TIMEOUT_MS = 6_000
 const providerRetryCoordinator = new PiProviderRetryCoordinator()
 
 type PiRpcResponse = {
@@ -96,6 +100,7 @@ type PiSession = {
 }
 
 const piSessions = new Map<string, PiSession>()
+const piSessionCreations = new Map<string, Promise<PiSession>>()
 const activeRuns = new Map<string, { session: PiSession; run: PiRun }>()
 
 function send(message: SolAgentHostServerMessage): void {
@@ -127,13 +132,20 @@ function getSkillPathsKey(pi: SolAgentHostPiConfig): string {
   return (pi.skillPaths ?? []).join('\0')
 }
 
-function getPiCliArgs(pi: SolAgentHostPiConfig, sessionDir: string): string[] {
+type PiSessionMode = 'persistent' | 'ephemeral'
+
+function getPiCliArgs(pi: SolAgentHostPiConfig, sessionDir: string, sessionMode: PiSessionMode): string[] {
   const args = [
     pi.cliPath,
     '--mode',
     'rpc',
     '--session-dir',
     sessionDir,
+    // Persistent chats resume the most recent session in the per-chat dir so a
+    // respawned process (after abort, crash, or idle reset) keeps the conversation
+    // instead of starting blank. Ephemeral runs (title generation) skip persistence
+    // entirely so they never leave session files behind.
+    sessionMode === 'persistent' ? '--continue' : '--no-session',
     '--extension',
     pi.extensionPath,
   ]
@@ -180,6 +192,24 @@ function resetPiSession(session: PiSession): void {
 function isTrackedActiveRun(session: PiSession, run: PiRun): boolean {
   const active = activeRuns.get(run.requestId)
   return active?.session === session && active.run === run
+}
+
+function waitForPiRunToSettle(session: PiSession, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const startedAt = Date.now()
+    const tick = () => {
+      if (!session.currentRun) {
+        resolve(true)
+        return
+      }
+      if (Date.now() - startedAt >= timeoutMs) {
+        resolve(false)
+        return
+      }
+      setTimeout(tick, 50).unref()
+    }
+    tick()
+  })
 }
 
 function sendPiRpcCommand(
@@ -499,23 +529,17 @@ function attachPiProcessHandlers(session: PiSession): void {
   })
 }
 
-async function getOrCreatePiSession(
+async function createPiSession(
   cwd: string,
-  chatId: string,
+  key: string,
+  skillPathsKey: string,
   pi: SolAgentHostPiConfig,
+  sessionMode: PiSessionMode,
 ): Promise<PiSession> {
-  const key = getSessionKey(cwd, chatId)
-  const skillPathsKey = getSkillPathsKey(pi)
-  const existing = piSessions.get(key)
-  if (existing && !existing.child.killed) {
-    if (existing.skillPathsKey === skillPathsKey) return existing
-    resetPiSession(existing)
-  }
-
   const sessionDir = sessionDirFor(pi.sessionsRoot, key)
   await mkdir(sessionDir, { recursive: true })
   const runtimeOptionsPath = path.join(sessionDir, 'inspector-runtime-options.json')
-  const child = spawn(process.execPath, getPiCliArgs(pi, sessionDir), {
+  const child = spawn(process.execPath, getPiCliArgs(pi, sessionDir, sessionMode), {
     cwd,
     env: {
       ...pi.env,
@@ -539,6 +563,38 @@ async function getOrCreatePiSession(
   piSessions.set(key, session)
   attachPiProcessHandlers(session)
   return session
+}
+
+async function getOrCreatePiSession(
+  cwd: string,
+  chatId: string,
+  pi: SolAgentHostPiConfig,
+  sessionMode: PiSessionMode = 'persistent',
+): Promise<PiSession> {
+  const key = getSessionKey(cwd, chatId)
+  const skillPathsKey = getSkillPathsKey(pi)
+  // Serialize creation per key: concurrent callers (turn, prewarm, title) used to
+  // each spawn a child, leaking processes and splitting one chat across multiple
+  // session files.
+  while (true) {
+    const pending = piSessionCreations.get(key)
+    if (pending) {
+      await pending.catch(() => undefined)
+      continue
+    }
+    const existing = piSessions.get(key)
+    if (existing && !existing.child.killed) {
+      if (existing.skillPathsKey === skillPathsKey) return existing
+      resetPiSession(existing)
+    }
+    const creation = createPiSession(cwd, key, skillPathsKey, pi, sessionMode)
+    piSessionCreations.set(key, creation)
+    try {
+      return await creation
+    } finally {
+      piSessionCreations.delete(key)
+    }
+  }
 }
 
 function continuationPromptAfterProviderRetry(originalPrompt: string): string {
@@ -621,8 +677,14 @@ async function startPiTurn(
       throw new Error('The inference provider is already working on this chat. Stop the current run before sending another message.')
     }
     if (activeSession.currentRun) {
-      activeRuns.delete(activeSession.currentRun.requestId)
-      resetPiSession(activeSession)
+      // An aborted run is usually still settling here. Wait for it so the live
+      // process — and its in-memory conversation, including the partial aborted
+      // turn — can be reused; kill the process only if it never settles.
+      const settled = await waitForPiRunToSettle(activeSession, PI_RUN_SETTLE_TIMEOUT_MS)
+      if (!settled && activeSession.currentRun) {
+        activeRuns.delete(activeSession.currentRun.requestId)
+        resetPiSession(activeSession)
+      }
       session = await getOrCreatePiSession(message.cwd, message.chatId, message.pi)
       activeSession = session
     }
@@ -652,7 +714,11 @@ async function startPiTurn(
     }
     activeRuns.set(message.requestId, { session: activeSession, run })
     if (message.telemetryEnabled) {
-      activeSession.tccTelemetry = ensurePiTccTelemetrySession(activeSession.tccTelemetry, message.chatId)
+      activeSession.tccTelemetry = ensurePiTccTelemetrySession(activeSession.tccTelemetry, message.chatId, {
+        selectedModel: message.selectedModel,
+        runtimeSettings,
+        user: message.telemetryUser,
+      })
     } else {
       disposePiTelemetry(activeSession)
     }
@@ -809,7 +875,7 @@ async function generatePiTitle(
   let run: PiRun | undefined
 
   try {
-    session = await getOrCreatePiSession(message.cwd, message.chatId, message.pi)
+    session = await getOrCreatePiSession(message.cwd, message.chatId, message.pi, 'ephemeral')
     const activeSession = session
     if (activeSession.currentRun) {
       throw new Error('The inference provider is already working on this title request.')
@@ -818,7 +884,7 @@ async function generatePiTitle(
     await writePiRuntimeOptions(activeSession, {
       ...message.runtimeSettings,
       purpose: 'title-generation',
-    })
+    }, message.selectedModel)
     await ensurePiSelectedModel(activeSession, message.selectedModel)
     await ensurePiThinkingLevel(activeSession, message.runtimeSettings.intelligenceLevel)
 
@@ -913,7 +979,7 @@ function abortPiTurn(requestId: string): void {
     if (session.currentRun === run && !session.child.killed) {
       session.child.kill('SIGTERM')
     }
-  }, 1000).unref()
+  }, PI_ABORT_KILL_GRACE_MS).unref()
 }
 
 function steerPiTurn(

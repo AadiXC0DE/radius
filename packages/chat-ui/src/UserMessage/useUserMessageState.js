@@ -24,6 +24,27 @@ const EMPTY_ATTACHMENT_FEATURE = {
     handleDrop: () => { },
     handlePaste: () => { },
 };
+function fallbackExistingAttachmentMetadata(attachment) {
+    return {
+        id: attachment.id,
+        originalName: attachment.originalName,
+        ...(attachment.absolutePath ? { absolutePath: attachment.absolutePath } : {}),
+        ...(attachment.relativePath ? { relativePath: attachment.relativePath } : {}),
+        ...(attachment.mimeType ? { mimeType: attachment.mimeType } : {}),
+        ...(typeof attachment.size === 'number' ? { size: attachment.size } : {}),
+        ...(typeof attachment.createdAt === 'number' ? { createdAt: attachment.createdAt } : {}),
+        ...(attachment.dataUrl ? { dataUrl: attachment.dataUrl } : {}),
+    };
+}
+function fallbackNewAttachmentMetadata(attachment) {
+    return {
+        ...attachment.metadata,
+        id: attachment.metadata?.id ?? attachment.id,
+        originalName: attachment.metadata?.originalName ?? attachment.originalName,
+        ...(attachment.absolutePath ? { absolutePath: attachment.absolutePath } : {}),
+        ...(attachment.relativePath ? { relativePath: attachment.relativePath } : {}),
+    };
+}
 export const useUserMessageState = (props) => {
     const { text, providerOptions, modelOptions: modelOptionsProp, defaultProvider, defaultModel, providerConnectionStatus, refreshConnectionStatus: refreshConnectionStatusProp, onProviderChange, contentAsHTML = false, showToolbar = false, attachments, pageReferences, messageKey, messageIndex, historyIndex, enableEditing = true, turnIndex, onResubmitMessage, consoleLogs, sessionLifecycle, attachmentsFeature: attachmentsFeatureProp, extractMentionContexts: extractMentionContextsProp, formatConsoleLogsSnapshot, getInlineSpacer, imagesEventName, } = props;
     const attachmentList = attachments ?? EMPTY_ATTACHMENTS;
@@ -554,85 +575,86 @@ export const useUserMessageState = (props) => {
         if (missingSnapshots.length > 0) {
             log.warn('[UserMessage] Missing console log snapshots for resubmit', missingSnapshots);
         }
-        const existingAttachmentMetadata = activeExistingAttachments
-            .filter((attachment) => attachment.absolutePath)
-            .map((attachment) => ({
-            absolutePath: attachment.absolutePath,
-            relativePath: attachment.relativePath ?? '',
-            originalName: attachment.originalName,
-        }));
-        const newAttachmentMetadata = attachmentsFeature.readyAttachments
-            .filter((attachment) => attachment.absolutePath)
-            .map((attachment) => ({
-            absolutePath: attachment.absolutePath,
-            relativePath: attachment.relativePath ?? '',
-            originalName: attachment.originalName,
-        }));
-        const attachmentMetadata = [
-            ...existingAttachmentMetadata,
-            ...newAttachmentMetadata,
-        ];
-        const attachmentNote = attachmentMetadata.length
-            ? [
-                `Attached image${attachmentMetadata.length > 1 ? 's' : ''}:`,
-                ...attachmentMetadata.map((attachment, index) => `${index + 1}. ${attachment.absolutePath}`),
-            ].join('\n')
-            : '';
-        const segments = [];
-        if (trimmedDraft.length > 0)
-            segments.push(trimmedDraft);
-        if (consoleLogSections.length > 0)
-            segments.push(...consoleLogSections);
-        if (attachmentNote)
-            segments.push(attachmentNote);
-        const combinedMessage = segments.join('\n\n');
-        if (!combinedMessage)
-            return;
-        const metadataPayload = {};
-        if (messageHTML)
-            metadataPayload.htmlContent = messageHTML;
-        if (attachmentMetadata.length)
-            metadataPayload.imageAttachments = attachmentMetadata;
-        if (pageReferences && pageReferences.length > 0) {
-            metadataPayload.pageReferences = pageReferences;
-        }
-        metadataPayload.provider = provider;
-        metadataPayload.model = model;
-        const body = {
-            model,
-            provider,
+        const materializeAttachment = async (attachment, fallback) => {
+            if (!attachmentsFeature.materializeAttachment)
+                return fallback;
+            try {
+                return await attachmentsFeature.materializeAttachment(attachment) ?? fallback;
+            }
+            catch (error) {
+                log.error('[UserMessage] Failed to materialize image attachment for resubmit', error);
+                return fallback;
+            }
         };
-        const allMentionContexts = pageReferences && pageReferences.length > 0
-            ? [
-                ...fileMentions,
-                ...pageReferences.map((reference) => ({
-                    path: reference.path,
-                    label: reference.label,
-                    id: reference.id,
-                })),
-            ]
-            : fileMentions;
-        if (allMentionContexts.length)
-            body.mentionContexts = allMentionContexts;
-        if (attachmentMetadata.length)
-            body.imageAttachments = attachmentMetadata;
-        const basePayload = {
-            messageIndex: historyIndex,
-            combinedMessage,
-            ...(Object.keys(metadataPayload).length ? { metadata: metadataPayload } : {}),
-            body,
-        };
-        setPendingResubmitPayload(basePayload);
-        const automaticAction = getAutomaticResubmitAction({
-            hasAlreadyReverted,
-            skipConfirmation: resubmitSkipConfirmation,
-            defaultAction: resubmitDefaultAction,
-            isActiveTurnInFlight,
-        });
-        const fallbackAction = resubmitDefaultAction === 'cancel'
-            ? 'continueAndRevert'
-            : resubmitDefaultAction;
-        void submitWithAction(automaticAction ?? fallbackAction, basePayload);
+        void (async () => {
+            const existingAttachmentMetadata = await Promise.all(activeExistingAttachments.map((attachment) => materializeAttachment(attachment, fallbackExistingAttachmentMetadata(attachment))));
+            const newAttachmentMetadata = await Promise.all(attachmentsFeature.readyAttachments.map((attachment) => materializeAttachment(attachment, fallbackNewAttachmentMetadata(attachment))));
+            const attachmentMetadata = [
+                ...existingAttachmentMetadata,
+                ...newAttachmentMetadata,
+            ];
+            const attachmentNote = attachmentMetadata.length
+                ? [
+                    `Attached image${attachmentMetadata.length > 1 ? 's' : ''}:`,
+                    ...attachmentMetadata.map((attachment, index) => `${index + 1}. ${attachment.absolutePath ?? attachment.originalName}`),
+                ].join('\n')
+                : '';
+            const segments = [];
+            if (trimmedDraft.length > 0)
+                segments.push(trimmedDraft);
+            if (consoleLogSections.length > 0)
+                segments.push(...consoleLogSections);
+            if (attachmentNote)
+                segments.push(attachmentNote);
+            const combinedMessage = segments.join('\n\n');
+            if (!combinedMessage)
+                return;
+            const metadataPayload = {};
+            if (messageHTML)
+                metadataPayload.htmlContent = messageHTML;
+            if (attachmentMetadata.length)
+                metadataPayload.imageAttachments = attachmentMetadata;
+            if (pageReferences && pageReferences.length > 0) {
+                metadataPayload.pageReferences = pageReferences;
+            }
+            metadataPayload.provider = provider;
+            metadataPayload.model = model;
+            const body = {
+                model,
+                provider,
+            };
+            const allMentionContexts = pageReferences && pageReferences.length > 0
+                ? [
+                    ...fileMentions,
+                    ...pageReferences.map((reference) => ({
+                        path: reference.path,
+                        label: reference.label,
+                        id: reference.id,
+                    })),
+                ]
+                : fileMentions;
+            if (allMentionContexts.length)
+                body.mentionContexts = allMentionContexts;
+            if (attachmentMetadata.length)
+                body.imageAttachments = attachmentMetadata;
+            const basePayload = {
+                messageIndex: historyIndex,
+                combinedMessage,
+                ...(Object.keys(metadataPayload).length ? { metadata: metadataPayload } : {}),
+                body,
+            };
+            setPendingResubmitPayload(basePayload);
+            const automaticAction = getAutomaticResubmitAction({
+                hasAlreadyReverted,
+                skipConfirmation: resubmitSkipConfirmation,
+                defaultAction: resubmitDefaultAction,
+                isActiveTurnInFlight,
+            });
+            const fallbackAction = resubmitDefaultAction === 'cancel'
+                ? 'continueAndRevert'
+                : resubmitDefaultAction;
+            void submitWithAction(automaticAction ?? fallbackAction, basePayload);
+        })();
     }, [
         isEditing,
         isSubmitting,
@@ -649,6 +671,7 @@ export const useUserMessageState = (props) => {
         isActiveTurnInFlight,
         submitWithAction,
         activeExistingAttachments,
+        attachmentsFeature.materializeAttachment,
         provider,
         model,
         pageReferences,

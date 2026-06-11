@@ -977,6 +977,7 @@ export class IncrementalAgentProcessor {
       level: evt.level,
       message: evt.message,
       display: evt.display,
+      presentation: evt.presentation,
       runId,
     }
     if (evt.display === 'status') {

@@ -597,8 +597,11 @@ test('staged mode reports staged modified added and deleted files', async () => 
     )
     assert.equal(modifiedFile.success, true)
     if (modifiedFile.success) {
-      assert.equal(modifiedFile.baseContent, 'base\n')
-      assert.equal(modifiedFile.currentContent, 'staged change\n')
+      // Tracked staged changes ship as unified patches now, not contents.
+      assert.match(modifiedFile.patch ?? '', /-base/)
+      assert.match(modifiedFile.patch ?? '', /\+staged change/)
+      assert.equal(modifiedFile.baseContent, null)
+      assert.equal(modifiedFile.currentContent, null)
     }
 
     const added = response.files.find((file) => file.path === 'added.txt')
@@ -666,8 +669,11 @@ test('unstaged mode reports worktree modified added and deleted files', async ()
     )
     assert.equal(modifiedFile.success, true)
     if (modifiedFile.success) {
-      assert.equal(modifiedFile.baseContent, 'base\n')
-      assert.equal(modifiedFile.currentContent, 'worktree change\n')
+      // Tracked worktree changes ship as unified patches now, not contents.
+      assert.match(modifiedFile.patch ?? '', /-base/)
+      assert.match(modifiedFile.patch ?? '', /\+worktree change/)
+      assert.equal(modifiedFile.baseContent, null)
+      assert.equal(modifiedFile.currentContent, null)
     }
 
     const added = response.files.find((file) => file.path === 'added.txt')
@@ -727,10 +733,12 @@ test('partial staging has different staged and unstaged file contents', async ()
     assert.equal(stagedContents.success, true)
     assert.equal(unstagedContents.success, true)
     if (stagedContents.success && unstagedContents.success) {
-      assert.equal(stagedContents.baseContent, 'base\n')
-      assert.equal(stagedContents.currentContent, 'staged\n')
-      assert.equal(unstagedContents.baseContent, 'staged\n')
-      assert.equal(unstagedContents.currentContent, 'unstaged\n')
+      // Each mode's patch must diff against its own base: staged = HEAD vs
+      // index, unstaged = index vs worktree.
+      assert.match(stagedContents.patch ?? '', /-base/)
+      assert.match(stagedContents.patch ?? '', /\+staged/)
+      assert.match(unstagedContents.patch ?? '', /-staged/)
+      assert.match(unstagedContents.patch ?? '', /\+unstaged/)
     }
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -995,13 +1003,15 @@ test('readBranchDiffFiles reads staged and unstaged current contents from the ri
     const [stagedBody, unstagedBody] = batch.files
     assert.equal(stagedBody?.success, true)
     assert.equal(unstagedBody?.success, true)
+    // A mixed-mode batch must group per mode: the staged patch diffs HEAD vs
+    // index, the unstaged patch diffs index vs worktree.
     if (stagedBody?.success) {
-      assert.equal(stagedBody.baseContent, 'base\n')
-      assert.equal(stagedBody.currentContent, 'staged\n')
+      assert.match(stagedBody.patch ?? '', /-base/)
+      assert.match(stagedBody.patch ?? '', /\+staged/)
     }
     if (unstagedBody?.success) {
-      assert.equal(unstagedBody.baseContent, 'staged\n')
-      assert.equal(unstagedBody.currentContent, 'unstaged\n')
+      assert.match(unstagedBody.patch ?? '', /-staged/)
+      assert.match(unstagedBody.patch ?? '', /\+unstaged/)
     }
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -1114,6 +1124,186 @@ test('enumerateBranchDiff returns not-git-repository for non-git folders', async
     assert.equal(response.success, false)
     if (!response.success) {
       assert.equal(response.errorType, 'not-git-repository')
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('readBranchDiffFiles returns unified patches for tracked changes', async () => {
+  const dir = makeTempRepo('patches')
+  try {
+    await initRepo(dir)
+    await writeAndCommit(dir, { 'tracked.txt': 'base\nshared\n' }, 'init')
+    writeFileSync(join(dir, 'tracked.txt'), 'changed\nshared\n')
+    writeFileSync(join(dir, 'untracked.txt'), 'brand new\n')
+
+    const enumerated = await enumerateBranchDiff(dir)
+    assert.equal(enumerated.success, true)
+    if (!enumerated.success) return
+
+    const requests = enumerated.files.map((file) => ({
+      path: file.path,
+      mode: enumerated.mode,
+      baseBlobOid: file.baseBlobOid,
+      currentBlobOid: file.currentBlobOid,
+    }))
+    const response = await readBranchDiffFiles(dir, requests, enumerated.baseCommitOid)
+    assert.equal(response.success, true)
+
+    const tracked = response.files.find((file) => file.path === 'tracked.txt')
+    assert.ok(tracked?.success)
+    if (tracked?.success) {
+      assert.equal(typeof tracked.patch, 'string')
+      assert.match(tracked.patch!, /^diff --git /)
+      assert.match(tracked.patch!, /@@/)
+      assert.match(tracked.patch!, /\+changed/)
+      assert.match(tracked.patch!, /-base/)
+      assert.equal(tracked.baseContent, null)
+      assert.equal(tracked.currentContent, null)
+    }
+
+    const untracked = response.files.find((file) => file.path === 'untracked.txt')
+    assert.ok(untracked?.success)
+    if (untracked?.success) {
+      assert.ok(untracked.patch === null || untracked.patch === undefined)
+      assert.equal(untracked.currentContent, 'brand new\n')
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('readBranchDiffFiles reports binary patch sections as binary', async () => {
+  const dir = makeTempRepo('patch-binary')
+  try {
+    await initRepo(dir)
+    const binaryBase = Buffer.from([0x42, 0x00, 0x01, 0x02])
+    writeFileSync(join(dir, 'blob.bin'), binaryBase)
+    await git.add({ fs, dir, filepath: 'blob.bin' })
+    await git.commit({ fs, dir, message: 'init', author: AUTHOR })
+    writeFileSync(join(dir, 'blob.bin'), Buffer.from([0x42, 0x00, 0x09, 0x08]))
+
+    const enumerated = await enumerateBranchDiff(dir)
+    assert.equal(enumerated.success, true)
+    if (!enumerated.success) return
+
+    const file = enumerated.files.find((entry) => entry.path === 'blob.bin')
+    assert.ok(file)
+    const response = await readBranchDiffFiles(dir, [{
+      path: file!.path,
+      mode: enumerated.mode,
+      baseBlobOid: file!.baseBlobOid,
+      currentBlobOid: file!.currentBlobOid,
+    }], enumerated.baseCommitOid)
+    assert.equal(response.success, true)
+    const binary = response.files[0]
+    assert.ok(binary.success)
+    if (binary.success) {
+      assert.equal(binary.isBinary, true)
+      assert.ok(binary.patch === null || binary.patch === undefined)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('readBranchDiffFiles staged mode patches come from the index', async () => {
+  const dir = makeTempRepo('patch-staged')
+  try {
+    await initRepo(dir)
+    await writeAndCommit(dir, { 'staged.txt': 'one\n' }, 'init')
+    writeFileSync(join(dir, 'staged.txt'), 'two\n')
+    await git.add({ fs, dir, filepath: 'staged.txt' })
+    // Worktree drifts past the index; the staged patch must show index state.
+    writeFileSync(join(dir, 'staged.txt'), 'three\n')
+
+    const enumerated = await enumerateBranchDiff(dir, null, 'staged')
+    assert.equal(enumerated.success, true)
+    if (!enumerated.success) return
+    const file = enumerated.files.find((entry) => entry.path === 'staged.txt')
+    assert.ok(file)
+
+    const response = await readBranchDiffFiles(dir, [{
+      path: file!.path,
+      mode: 'staged',
+      baseBlobOid: file!.baseBlobOid,
+      currentBlobOid: file!.currentBlobOid,
+    }], enumerated.baseCommitOid)
+    assert.equal(response.success, true)
+    const staged = response.files[0]
+    assert.ok(staged.success)
+    if (staged.success) {
+      assert.match(staged.patch ?? '', /\+two/)
+      assert.doesNotMatch(staged.patch ?? '', /\+three/)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('enumerateBranchDiff ships patch hunk stats that match what Pierre will render', async () => {
+  const { processFile } = await import('@pierre/diffs')
+  const dir = makeTempRepo('hunk-stats')
+  try {
+    await initRepo(dir)
+    const lines = Array.from({ length: 60 }, (_, index) => `line ${index + 1}`)
+    await writeAndCommit(dir, {
+      'two-hunks.txt': `${lines.join('\n')}\n`,
+      'top-hunk.txt': 'first\nsecond\nthird\nfourth\n',
+    }, 'init')
+
+    // Two distant edits -> two unified=3 hunks, neither at the top.
+    const edited = [...lines]
+    edited[9] = 'line 10 changed'
+    edited[44] = 'line 45 changed'
+    writeFileSync(join(dir, 'two-hunks.txt'), `${edited.join('\n')}\n`)
+    // An edit on line 1 -> the single hunk starts at the top: no leading chip.
+    writeFileSync(join(dir, 'top-hunk.txt'), 'first changed\nsecond\nthird\nfourth\n')
+
+    const enumerated = await enumerateBranchDiff(dir, null, 'unstaged')
+    assert.equal(enumerated.success, true)
+    if (!enumerated.success) return
+
+    const twoHunks = enumerated.files.find((entry) => entry.path === 'two-hunks.txt')
+    assert.ok(twoHunks?.patchHunkStats, 'expected hunk stats for two-hunks.txt')
+    assert.equal(twoHunks!.patchHunkStats!.hunkCount, 2)
+    assert.equal(twoHunks!.patchHunkStats!.separatorCount, 2)
+
+    const topHunk = enumerated.files.find((entry) => entry.path === 'top-hunk.txt')
+    assert.ok(topHunk?.patchHunkStats, 'expected hunk stats for top-hunk.txt')
+    assert.equal(topHunk!.patchHunkStats!.hunkCount, 1)
+    assert.equal(topHunk!.patchHunkStats!.separatorCount, 0)
+
+    // Gold check: the enumerate-time prediction must equal what Pierre's
+    // parser derives from the actual patch the body fetch returns.
+    const response = await readBranchDiffFiles(dir, enumerated.files.map((file) => ({
+      path: file.path,
+      mode: 'unstaged' as const,
+      baseBlobOid: file.baseBlobOid,
+      currentBlobOid: file.currentBlobOid,
+    })), enumerated.baseCommitOid)
+    assert.equal(response.success, true)
+
+    for (const file of enumerated.files) {
+      const body = response.files.find((item) => item.path === file.path)
+      assert.ok(body?.success && body.patch, `expected a patch for ${file.path}`)
+      const metadata = processFile(body!.patch!, { isGitDiff: true })
+      assert.ok(metadata, `expected Pierre to parse the ${file.path} patch`)
+
+      const stats = file.patchHunkStats
+      assert.ok(stats, `expected hunk stats for ${file.path}`)
+      assert.equal(stats!.hunkCount, metadata!.hunks.length, `${file.path} hunkCount`)
+      assert.equal(
+        stats!.lineRowCount,
+        metadata!.hunks.reduce((total, hunk) => total + hunk.unifiedLineCount, 0),
+        `${file.path} lineRowCount`,
+      )
+      assert.equal(
+        stats!.separatorCount,
+        metadata!.hunks.filter((hunk) => hunk.collapsedBefore > 0).length,
+        `${file.path} separatorCount`,
+      )
     }
   } finally {
     rmSync(dir, { recursive: true, force: true })

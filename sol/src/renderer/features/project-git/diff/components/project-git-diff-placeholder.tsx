@@ -1,6 +1,7 @@
 import * as React from 'react'
 
-import type { FileDeferredLoadReason, FileEntry } from './project-git-diff-panel-types'
+import type { FileDeferredLoadReason, FileEntry } from '../lib/project-git-diff-panel-types'
+import { estimateAutoLoadDiffBodyHeight } from '../lib/project-git-diff-row-height'
 
 type SkeletonSegment = {
   key: string
@@ -61,11 +62,20 @@ const DIFF_CODE_SKELETON_ROW_PATTERNS = [
   [30, 18, 26],
   [52, 16],
 ] as const
-const DIFF_PLACEHOLDER_MIN_BODY_HEIGHT = 86
-const DIFF_PLACEHOLDER_MAX_RESERVED_BODY_HEIGHT = 360
-const DIFF_PLACEHOLDER_VERTICAL_CHROME_HEIGHT = 42
+// 103 content + the wrapper's 2px border-y = the row model's 105px
+// placeholder body; also stops the deferred card oscillating while its
+// width-driven skeleton bars settle.
+const DIFF_PLACEHOLDER_MIN_BODY_HEIGHT = 103
 const DIFF_PLACEHOLDER_LINE_HEIGHT = 18
-const DIFF_PLACEHOLDER_CONTEXT_LINE_ESTIMATE = 8
+const DIFF_PLACEHOLDER_MAX_SKELETON_ROWS = 40
+// The DiffFilePlaceholderBody wrapper draws border-y (1px + 1px); subtract it
+// so the reserved box totals exactly the estimated body height.
+const DIFF_PLACEHOLDER_BORDER_HEIGHT = 2
+// Skeleton row pitch: min-h-[18px] rows in a gap-1.5 (6px) flex column.
+const DIFF_PLACEHOLDER_ROW_PITCH = DIFF_PLACEHOLDER_LINE_HEIGHT + 6
+// Vertical chrome around skeleton rows: py-3 (24) + h-8 header (32) + mt-3
+// (12) minus the final row's absent gap (6).
+const DIFF_PLACEHOLDER_SKELETON_CHROME_HEIGHT = 62
 export function DiffFilePlaceholderBody({
   entry,
   onRetry,
@@ -116,7 +126,7 @@ function AutoPreviewReserveBody({ entry }: { entry: FileEntry }) {
     <div
       aria-hidden="true"
       className="overflow-hidden"
-      style={{ minHeight: reservedBodyHeight }}
+      style={{ height: reservedBodyHeight }}
     >
       <DiffCodeSkeleton entry={entry} reservedBodyHeight={reservedBodyHeight} />
     </div>
@@ -167,7 +177,7 @@ function LoadingDiffBody({ entry }: { entry: FileEntry }) {
     <div
       aria-hidden="true"
       className="overflow-hidden"
-      style={{ minHeight: reservedBodyHeight }}
+      style={{ height: reservedBodyHeight }}
     >
       <DiffCodeSkeleton entry={entry} reservedBodyHeight={reservedBodyHeight} />
     </div>
@@ -196,21 +206,16 @@ function DiffPlaceholderFrame({
   )
 }
 
-function estimatePlaceholderBodyHeight(entry: FileEntry, reserveBodyHeight = false): number {
-  if (!reserveBodyHeight && !shouldReservePlaceholderBodyHeight(entry)) return DIFF_PLACEHOLDER_MIN_BODY_HEIGHT
+function estimatePlaceholderBodyHeight(entry: FileEntry): number {
+  if (!shouldReservePlaceholderBodyHeight(entry)) return DIFF_PLACEHOLDER_MIN_BODY_HEIGHT
   if (!entry.hasLineStats) return DIFF_PLACEHOLDER_MIN_BODY_HEIGHT
 
-  const changedLines = entry.additions + entry.deletions
-  const estimatedRows = Math.max(
-    4,
-    Math.min(18, changedLines + DIFF_PLACEHOLDER_CONTEXT_LINE_ESTIMATE),
-  )
-  const estimatedHeight =
-    DIFF_PLACEHOLDER_VERTICAL_CHROME_HEIGHT + estimatedRows * DIFF_PLACEHOLDER_LINE_HEIGHT
-
+  // Fill the exact space the virtual list reserved for this row from the
+  // same line stats (minus the wrapper border), so the skeleton row measures
+  // exactly what was reserved and the arriving body moves nothing.
   return Math.max(
-    DIFF_PLACEHOLDER_MIN_BODY_HEIGHT,
-    Math.min(DIFF_PLACEHOLDER_MAX_RESERVED_BODY_HEIGHT, estimatedHeight),
+    DIFF_PLACEHOLDER_LINE_HEIGHT,
+    estimateAutoLoadDiffBodyHeight(entry) - DIFF_PLACEHOLDER_BORDER_HEIGHT,
   )
 }
 
@@ -316,10 +321,12 @@ function DiffCodeSkeletonRow({
 }
 
 function getCodeSkeletonRowCount(reservedBodyHeight: number): number {
-  const availableHeight = Math.max(reservedBodyHeight - 56, DIFF_PLACEHOLDER_LINE_HEIGHT * 4)
+  // As many full rows as fit inside the fixed reserved box; the box clips
+  // anything beyond, so never overflow it with extra rows.
+  const availableHeight = reservedBodyHeight - DIFF_PLACEHOLDER_SKELETON_CHROME_HEIGHT
   return Math.max(
-    4,
-    Math.min(12, Math.floor(availableHeight / DIFF_PLACEHOLDER_LINE_HEIGHT)),
+    1,
+    Math.min(DIFF_PLACEHOLDER_MAX_SKELETON_ROWS, Math.floor(availableHeight / DIFF_PLACEHOLDER_ROW_PITCH)),
   )
 }
 

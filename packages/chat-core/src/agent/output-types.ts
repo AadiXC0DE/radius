@@ -148,6 +148,7 @@ export type SystemItem = {
   level: SystemNoticeLevel
   message: string
   display?: 'notice' | 'status'
+  presentation?: 'stopped'
   runId?: string
 }
 

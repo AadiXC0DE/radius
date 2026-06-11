@@ -22,36 +22,36 @@ function readSourceTree(directory: string): string {
 }
 
 const PANEL_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/project-git/components/project-git-diff-panel.tsx'),
+  join(process.cwd(), 'src/renderer/features/project-git/diff/components/project-git-diff-panel.tsx'),
   'utf8',
 )
 const PANEL_CONSTANTS_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/project-git/components/project-git-diff-panel-constants.ts'),
+  join(process.cwd(), 'src/renderer/features/project-git/diff/lib/project-git-diff-panel-constants.ts'),
   'utf8',
 )
 const PANEL_CONTROLS_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/project-git/components/project-git-diff-panel-controls.tsx'),
+  join(process.cwd(), 'src/renderer/features/project-git/diff/components/project-git-diff-panel-controls.tsx'),
   'utf8',
 )
 const PANEL_DATA_HOOK_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/project-git/components/use-project-git-diff-data.ts'),
+  join(process.cwd(), 'src/renderer/features/project-git/diff/hooks/use-project-git-diff-data.ts'),
   'utf8',
 )
 const PANEL_DATA_STATE_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/project-git/components/project-git-diff-data-state.ts'),
+  join(process.cwd(), 'src/renderer/features/project-git/diff/lib/project-git-diff-data-state.ts'),
   'utf8',
 )
 const PANEL_DATA_SOURCE = `${PANEL_DATA_HOOK_SOURCE}\n${PANEL_DATA_STATE_SOURCE}`
 const PANEL_FILE_SECTION_COMPONENT_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/project-git/components/project-git-diff-file-section.tsx'),
+  join(process.cwd(), 'src/renderer/features/project-git/diff/components/project-git-diff-file-section.tsx'),
   'utf8',
 )
 const PANEL_FILE_HEADER_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/project-git/components/project-git-diff-file-header.tsx'),
+  join(process.cwd(), 'src/renderer/features/project-git/diff/components/project-git-diff-file-header.tsx'),
   'utf8',
 )
 const PANEL_PLACEHOLDER_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/project-git/components/project-git-diff-placeholder.tsx'),
+  join(process.cwd(), 'src/renderer/features/project-git/diff/components/project-git-diff-placeholder.tsx'),
   'utf8',
 )
 const PANEL_FILE_SECTION_SOURCE = [
@@ -59,16 +59,24 @@ const PANEL_FILE_SECTION_SOURCE = [
   PANEL_FILE_HEADER_SOURCE,
   PANEL_PLACEHOLDER_SOURCE,
 ].join('\n')
+const VIRTUAL_LIST_SOURCE = readFileSync(
+  join(process.cwd(), 'src/renderer/features/project-git/diff/components/project-git-virtual-list.tsx'),
+  'utf8',
+)
+const ROW_HEIGHT_SOURCE = readFileSync(
+  join(process.cwd(), 'src/renderer/features/project-git/diff/lib/project-git-diff-row-height.ts'),
+  'utf8',
+)
 const PANEL_TYPES_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/project-git/components/project-git-diff-panel-types.ts'),
+  join(process.cwd(), 'src/renderer/features/project-git/diff/lib/project-git-diff-panel-types.ts'),
   'utf8',
 )
 const PANEL_RENDERING_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/project-git/components/project-git-diff-rendering.ts'),
+  join(process.cwd(), 'src/renderer/features/project-git/diff/lib/project-git-diff-rendering.ts'),
   'utf8',
 )
 const PANEL_EDITOR_SOURCE = readFileSync(
-  join(process.cwd(), 'src/renderer/features/project-git/components/use-project-git-preferred-editor.ts'),
+  join(process.cwd(), 'src/renderer/features/project-git/diff/hooks/use-project-git-preferred-editor.ts'),
   'utf8',
 )
 const BRANCH_DIFF_SOURCE = readFileSync(
@@ -108,7 +116,7 @@ test('diff panel enables staged and unstaged scope options', () => {
 })
 
 test('diff renderer cleanup keeps orchestration split from state, header, and placeholder helpers', () => {
-  assert.match(PANEL_DATA_HOOK_SOURCE, /from '\.\/project-git-diff-data-state'/)
+  assert.match(PANEL_DATA_HOOK_SOURCE, /from '\.\.\/lib\/project-git-diff-data-state'/)
   assert.match(PANEL_DATA_STATE_SOURCE, /export function createDiffTarget/)
   assert.match(PANEL_DATA_STATE_SOURCE, /export function commitSummarySuccess/)
   assert.match(PANEL_DATA_STATE_SOURCE, /export async function loadFileEntry/)
@@ -212,12 +220,14 @@ test('diff panel queues automatic body loads and size-checks before rendering', 
   assert.match(PANEL_DATA_SOURCE, /function makeFileBodyBatchKey/)
   assert.match(PANEL_DATA_SOURCE, /autoLoadQueueRef/)
   assert.match(PANEL_DATA_SOURCE, /autoLoadActiveKeysRef/)
-  assert.match(PANEL_SOURCE, /const pendingFileKeys = React\.useMemo/)
-  assert.match(PANEL_SOURCE, /for \(const fileKey of pendingFileKeys\)/)
+  assert.match(PANEL_SOURCE, /onVisibleRangeChange=\{handleVisibleRangeChange\}/)
+  assert.match(PANEL_SOURCE, /entry\.load\.kind === 'pending' \|\| entry\.load\.kind === 'refreshing'/)
+  assert.match(PANEL_SOURCE, /requestFileLoad\(entry\.key\)/)
   assert.match(PANEL_DATA_SOURCE, /autoLoadActiveKeysRef\.current\.size < AUTO_LOAD_MAX_CONCURRENT_FILE_BODIES/)
   assert.match(PANEL_DATA_SOURCE, /requestBatchedFileBody\(loadTarget, target\)/)
   assert.match(PANEL_DATA_SOURCE, /window\.browserShell\.projectGit\.branchDiffFiles/)
-  assert.match(PANEL_DATA_SOURCE, /options\.automatic && contentBytes > AUTO_LOAD_MAX_CONTENT_BYTES/)
+  assert.match(PANEL_DATA_SOURCE, /options\.automatic && patchBytes > AUTO_LOAD_MAX_CONTENT_BYTES/)
+  assert.match(PANEL_DATA_SOURCE, /options\.automatic && loadedBytes > AUTO_LOAD_MAX_CONTENT_BYTES/)
   assert.match(PANEL_DATA_SOURCE, /reason: 'content-size'/)
   assert.match(PANEL_DATA_SOURCE, /kind: 'too-large'/)
   assert.match(PANEL_DATA_SOURCE, /function createSummaryBlockedLoadState/)
@@ -259,11 +269,6 @@ test('diff panel keeps body rendering stable across automatic loads and cached t
   assert.match(PANEL_DATA_SOURCE, /window\.requestAnimationFrame\(flushPendingAutomaticLoadCommits\)/)
   assert.match(PANEL_DATA_SOURCE, /if \(!automatic && target\.load\.kind !== 'refreshing'\)/)
   assert.match(PANEL_DATA_SOURCE, /function updateFileLoads\(state: DiffPanelState, updates: FileLoadUpdate\[\]\)/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /const rowRef = React\.useRef<HTMLDivElement \| null>\(null\)/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /preserveScrollOnBodyReady: boolean/)
-  assert.match(PANEL_SOURCE, /preserveScrollOnBodyReady=\{!suppressInitialScrollPreservation\}/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /usePreserveScrollAnchorOnLoadChange\(rowRef, entry\.load\.kind, preserveScrollOnBodyReady\)/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /enabled\s*&& previousSnapshot/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /const bodyMetadata = entry\.bodyMetadata/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /const renderedMetadata = React\.useMemo/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /bodyMetadata \?\? placeholderMetadata\(entry\)/)
@@ -271,10 +276,9 @@ test('diff panel keeps body rendering stable across automatic loads and cached t
   assert.match(PANEL_FILE_SECTION_SOURCE, /display: 'block'/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /className="block w-full min-w-0"/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /fileDiff=\{renderedMetadata\}/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /getDiffOptions\(collapsed\)/)
+  assert.match(PANEL_FILE_SECTION_SOURCE, /options=\{DIFF_OPTIONS\}/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /const renderedBodyIdentity = bodyMetadata \? getRenderedBodyIdentity\(entry, bodyMetadata\) : null/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /const shouldShowPlaceholderBody = !collapsed && !hasRenderedBody/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /const shouldRenderPlainDiffBody = hasRenderedBody/)
   assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /paintedBodyIdentity/)
   assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /plainRenderedBodyIdentity/)
   assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /paintReserveHeight/)
@@ -283,35 +287,59 @@ test('diff panel keeps body rendering stable across automatic loads and cached t
   assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /isRenderedDiffBodyPainted/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /className="relative w-full min-w-0"/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /VirtualizerContext\.Provider value=\{undefined\}/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /key=\{`\$\{shouldRenderPlainDiffBody \? 'plain' : 'virtual'\}:/)
+  assert.match(PANEL_FILE_SECTION_SOURCE, /key=\{`\$\{hasRenderedBody \? 'plain' : 'virtual'\}:/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /\{shouldShowPlaceholderBody \? \(/)
   assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /shouldShowPaintReserveOverlay/)
   assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /DiffBodyPaintOverlay/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /function AutoPreviewReserveBody/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /isAutoPreviewPending \? \(/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /function shouldPreserveScrollAnchor/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /function preserveScrollPositionForRowChange/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /scrollParent\.scrollTop \+= heightDelta/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /function findScrollParent/)
+  // Rows live in pre-reserved slots in the panel's own virtual list; the old
+  // per-row scroll-preservation machinery must stay deleted.
+  assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /usePreserveScrollAnchorOnLoadChange/)
+  assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /preserveScrollOnBodyReady/)
+  assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /findScrollParent/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /cacheKey: `project-git-placeholder:\$\{entry\.key\}`/)
   assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /function DiffFileBody/)
   assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /project-git-placeholder:\$\{entry\.key\}:\$\{entry\.load\.kind\}/)
 })
 
-test('diff panel resets scroll for a newly loaded target without initial body anchor compensation', () => {
-  assert.match(PANEL_SOURCE, /const INITIAL_SCROLL_PRESERVATION_SUPPRESSION_MS = 1600/)
+test('diff panel positions scroll by exact arithmetic through the virtual list', () => {
   assert.match(PANEL_SOURCE, /const scrollTargetIdentity = `\$\{state\.loadedTarget\?\.projectPath \?\? projectPath\}/)
   assert.match(PANEL_SOURCE, /previousScrollTargetIdentityRef/)
-  assert.match(PANEL_SOURCE, /setSuppressInitialScrollPreservation\(true\)/)
-  assert.match(PANEL_SOURCE, /scrollDiffPanelToTop\(virtualizerHostRef\.current\)/)
-  assert.match(PANEL_SOURCE, /overflowAnchor: suppressInitialScrollPreservation \? 'none' : undefined/)
-  assert.match(PANEL_SOURCE, /function isInitialAutoPreviewLoad\(file: FileEntry\): boolean/)
-  assert.match(PANEL_SOURCE, /visibleFiles\.some\(isInitialAutoPreviewLoad\)/)
-  assert.match(PANEL_SOURCE, /hasInitialAutoPreviewLoads/)
-  assert.match(PANEL_SOURCE, /window\.setTimeout\(\(\) => \{\s*setSuppressInitialScrollPreservation\(false\)/)
-  assert.match(PANEL_SOURCE, /function scrollDiffPanelToTop\(host: HTMLDivElement \| null\)/)
-  assert.match(PANEL_SOURCE, /scroller\.scrollTop = 0/)
-  assert.match(PANEL_SOURCE, /function getDiffPanelScroller\(host: HTMLDivElement \| null\): HTMLElement \| null/)
+  assert.match(PANEL_SOURCE, /listRef\.current\?\.scrollToIndex\(initialFileIndex\)/)
+  assert.match(PANEL_SOURCE, /listRef\.current\?\.scrollToTop\(\)/)
+  // Deterministic row heights: estimates come from hunk metadata before any
+  // row renders, and the list self-corrects from measurements with exact
+  // scroll anchoring instead of timers, double-rAF, or overflow-anchor hacks.
+  assert.match(PANEL_SOURCE, /import \{ estimateDiffRowHeight \} from '\.\.\/lib\/project-git-diff-row-height'/)
+  assert.match(ROW_HEIGHT_SOURCE, /export function estimateDiffRowHeight\(entry: FileEntry, collapsed = false\): number/)
+  assert.match(ROW_HEIGHT_SOURCE, /source: 'collapsed'/)
+  assert.match(ROW_HEIGHT_SOURCE, /height: DIFF_ROW_HEADER_HEIGHT/)
+  // Loaded rows count per-hunk patch lines plus one separator per collapsed
+  // gap — never the file-level unifiedLineCount, which also counts every
+  // unchanged line hidden inside the gaps.
+  assert.match(ROW_HEIGHT_SOURCE, /patchLineCount \+= hunk\.unifiedLineCount/)
+  assert.match(ROW_HEIGHT_SOURCE, /if \(hunk\.collapsedBefore > 0\) separatorCount \+= 1/)
+  assert.doesNotMatch(ROW_HEIGHT_SOURCE, /metadata\.unifiedLineCount/)
+  // Unloaded auto-loading rows reserve space from enumerate line stats so the
+  // scrollbar approximates the full diff from the first frame.
+  assert.match(ROW_HEIGHT_SOURCE, /entry\.hasLineStats && willLoadBodyWithoutUserAction\(entry\.load\)/)
+  assert.match(ROW_HEIGHT_SOURCE, /entry\.additions \+ entry\.deletions/)
+  assert.doesNotMatch(PANEL_SOURCE, /INITIAL_SCROLL_PRESERVATION_SUPPRESSION_MS/)
+  assert.doesNotMatch(PANEL_SOURCE, /suppressInitialScrollPreservation/)
+  assert.doesNotMatch(PANEL_SOURCE, /overflowAnchor/)
+  assert.doesNotMatch(PANEL_SOURCE, /requestAnimationFrame/)
+  assert.doesNotMatch(PANEL_SOURCE, /scrollDiffPanelToTop/)
+  assert.doesNotMatch(PANEL_SOURCE, /scrollIntoView/)
+  assert.match(VIRTUAL_LIST_SOURCE, /export function computeRowOffsets/)
+  assert.match(VIRTUAL_LIST_SOURCE, /export function findRowIndexAt/)
+  assert.match(VIRTUAL_LIST_SOURCE, /export function findVisibleRange/)
+  assert.match(VIRTUAL_LIST_SOURCE, /findRowIndexAt\(previous\.offsets, previous\.scrollTop\)/)
+  assert.match(VIRTUAL_LIST_SOURCE, /container\.scrollTop = target/)
+  assert.match(VIRTUAL_LIST_SOURCE, /new ResizeObserver/)
+  assert.match(VIRTUAL_LIST_SOURCE, /data-virtual-row-key/)
+  // Content transitions (placeholder -> skeleton -> body) invalidate stale
+  // measurements pre-paint so rows below move down in the same frame.
+  assert.match(VIRTUAL_LIST_SOURCE, /export function dropStaleMeasurements/)
+  assert.match(VIRTUAL_LIST_SOURCE, /dropStaleMeasurements\(rows, previousEstimatesRef\.current, measuredHeightsRef\.current\)/)
 })
 
 test('diff panel uses path-summary watcher refreshes without blanking cached rows', () => {
@@ -336,7 +364,7 @@ test('diff panel renders rows only from the selected target summary cache', () =
   assert.match(PANEL_DATA_SOURCE, /function makeBodyFamilyKey/)
   assert.match(PANEL_DATA_SOURCE, /kind: 'refreshing'/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /entry\.bodyMetadata/)
-  assert.match(PANEL_SOURCE, /file\.load\.kind === 'pending' \|\| file\.load\.kind === 'refreshing'/)
+  assert.match(PANEL_SOURCE, /entry\.load\.kind === 'pending' \|\| entry\.load\.kind === 'refreshing'/)
   assert.match(PANEL_DATA_SOURCE, /function beginLoadingState\(current: DiffPanelState, target: DiffTarget, requestId: number\)/)
   assert.match(PANEL_DATA_SOURCE, /return syncSelectedTargetState\(next, target, targetKey\)/)
   assert.match(PANEL_DATA_SOURCE, /Boolean\(state\.summariesByTargetKey\[requestedTargetKey\]\)/)
@@ -358,30 +386,32 @@ test('diff panel uses the centered status treatment for loading and empty states
   assert.doesNotMatch(PANEL_SOURCE, /px-3 py-3 text-xs text-neutral-500[^\\n]*Loading diffs/)
 })
 
-test('diff panel pages rendered files instead of mounting every row', () => {
+test('diff panel virtualizes every file row in one continuous list', () => {
   assert.match(PANEL_CONSTANTS_SOURCE, /export const PROJECT_GIT_DIFF_RENDERED_FILE_PAGE_SIZE = 50/)
-  assert.match(PANEL_SOURCE, /import \{ Virtualizer, WorkerPoolContextProvider \} from '@pierre\/diffs\/react'/)
+  assert.match(PANEL_SOURCE, /import \{ WorkerPoolContextProvider \} from '@pierre\/diffs\/react'/)
   assert.match(
     PANEL_SOURCE,
     /className="browser-shell-diff-panel relative flex h-full w-full min-w-0 flex-col overflow-hidden"/,
     'diff panel should fill a resized drawer instead of leaving blank drawer surface to the right',
   )
-  assert.match(PANEL_SOURCE, /const INITIAL_RENDERED_FILE_LIMIT = PROJECT_GIT_DIFF_RENDERED_FILE_PAGE_SIZE/)
-  assert.match(PANEL_SOURCE, /const RENDERED_FILE_INCREMENT = PROJECT_GIT_DIFF_RENDERED_FILE_PAGE_SIZE/)
   assert.match(PANEL_SOURCE, /overflow-x-hidden overflow-y-scroll/)
   assert.doesNotMatch(PANEL_SOURCE, /overflow-x-auto overflow-y-scroll/)
-  assert.match(PANEL_SOURCE, /selectedTargetFiles\.slice\(0, renderedFileLimit\)/)
-  assert.match(PANEL_SOURCE, /useSharedViewportFileLoader/)
-  assert.match(PANEL_SOURCE, /<Virtualizer\s+className=\{DIFF_SCROLLER_CLASS_NAME\}/)
-  assert.match(PANEL_SOURCE, /contentClassName="flex min-w-0 w-full flex-col"/)
+  // One continuous virtual list over the whole diff: no paging, no Pierre
+  // outer Virtualizer, no "Load 50 more diffs" footer.
+  assert.match(PANEL_SOURCE, /<VirtualList\s+ref=\{listRef\}/)
+  assert.match(PANEL_SOURCE, /rows=\{listRows\}/)
+  assert.match(PANEL_SOURCE, /renderRow=\{renderListRow\}/)
+  assert.match(PANEL_SOURCE, /className=\{DIFF_SCROLLER_CLASS_NAME\}/)
+  assert.doesNotMatch(PANEL_SOURCE, /renderedFileLimit/)
+  assert.doesNotMatch(PANEL_SOURCE, /LoadMoreDiffFiles/)
+  assert.doesNotMatch(PANEL_SOURCE, /useSharedViewportFileLoader/)
+  assert.doesNotMatch(PANEL_SOURCE, /hiddenFileCount/)
+  assert.doesNotMatch(PANEL_SOURCE, /<Virtualizer/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /className="relative w-full min-w-0"/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /className="block w-full min-w-0"/)
   assert.match(PANEL_SOURCE, /state\.loadedTarget\?\.projectPath/)
   assert.match(PANEL_SOURCE, /state\.loadedTarget\?\.mode/)
   assert.match(PANEL_SOURCE, /state\.loadedTarget\?\.baseBranch/)
-  assert.match(PANEL_SOURCE, /hiddenFileCount > 0/)
-  assert.match(PANEL_SOURCE, /function LoadMoreDiffFiles/)
-  assert.match(PANEL_SOURCE, /Load \{nextFileCount\.toLocaleString\(\)\} more diffs/)
 })
 
 test('project-git enumerate path normalizes diff ordering before caching', () => {
@@ -421,12 +451,33 @@ test('project-git exposes incremental path-summary IPC for cached diff rows', ()
   assert.match(BRANCH_DIFF_SOURCE, /removedPaths/)
 })
 
-test('diff panel memoizes file rows so one toggle does not rerender every visible row', () => {
+test('diff panel memoizes file rows so one row update does not rerender every visible row', () => {
   assert.match(PANEL_FILE_SECTION_SOURCE, /export const DiffFileSection = React\.memo/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /onToggleCollapsed: \(fileKey: string\) => void/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /onToggleCollapsed\(fileKey\)/)
+  // Row props must be stable references: the load callback comes straight
+  // from the hook and the row renderer is memoized in the panel.
+  assert.match(PANEL_SOURCE, /onRequestLoad=\{requestFileLoad\}/)
   assert.match(PANEL_SOURCE, /onToggleCollapsed=\{toggleFileCollapsed\}/)
-  assert.doesNotMatch(PANEL_SOURCE, /onToggleCollapsed=\{\(\) => toggleFileCollapsed/)
+  assert.match(PANEL_SOURCE, /const renderListRow = React\.useCallback/)
+  assert.doesNotMatch(PANEL_SOURCE, /onRequestLoad=\{\(\) =>/)
+})
+
+test('diff panel collapses file rows without mounting expensive diff bodies', () => {
+  assert.match(PANEL_SOURCE, /collapsedFileKeysByTargetKey/)
+  assert.match(PANEL_SOURCE, /estimatedHeight: estimateDiffRowHeight\(entry, collapsedFileKeys\.has\(entry\.key\)\)/)
+  assert.match(PANEL_SOURCE, /if \(collapsedFileKeys\.has\(entry\.key\)\) continue/)
+  assert.match(PANEL_FILE_SECTION_COMPONENT_SOURCE, /collapsed: boolean/)
+  assert.match(PANEL_FILE_SECTION_COMPONENT_SOURCE, /const renderedMetadata = React\.useMemo<FileDiffMetadata \| null>/)
+  assert.match(PANEL_FILE_SECTION_COMPONENT_SOURCE, /\(\) => collapsed \? null : bodyMetadata \?\? placeholderMetadata\(entry\)/)
+  assert.match(PANEL_FILE_SECTION_COMPONENT_SOURCE, /const shouldShowPlaceholderBody = !collapsed && !hasRenderedBody/)
+  assert.match(PANEL_FILE_SECTION_COMPONENT_SOURCE, /data-project-git-diff-collapsed=\{collapsed \? 'true' : undefined\}/)
+  assert.match(PANEL_FILE_HEADER_SOURCE, /ChevronDown/)
+  assert.match(PANEL_FILE_HEADER_SOURCE, /transition-transform duration-150 ease-out/)
+  assert.match(PANEL_FILE_HEADER_SOURCE, /collapsed \? '-rotate-90' : 'rotate-0'/)
+  assert.match(PANEL_FILE_HEADER_SOURCE, /data-project-git-diff-header-toggle/)
+  assert.match(PANEL_FILE_HEADER_SOURCE, /onClick=\{onToggleCollapsed\}/)
+  assert.match(PANEL_FILE_HEADER_SOURCE, /aria-expanded=\{!collapsed\}/)
+  assert.match(PANEL_FILE_HEADER_SOURCE, /title=\{filePath\}/)
+  assert.doesNotMatch(PANEL_FILE_HEADER_SOURCE, /title=\{`Open \$\{filePath\}`\}/)
 })
 
 test('diff panel toolbar keeps action controls out of the totals lane', () => {
@@ -457,13 +508,14 @@ test('diff panel placeholder headers keep Pierre chrome with one line-stat sourc
   assert.match(PANEL_FILE_HEADER_SOURCE, /function abbreviatePathFromLeft/)
   assert.match(PANEL_FILE_HEADER_SOURCE, /\+\{additions\}/)
   assert.match(PANEL_FILE_HEADER_SOURCE, /-\{deletions\}/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /renderCustomHeader=\{\(\) => \(/)
+  // The header renders outside Pierre (it must paint with the placeholder,
+  // not after Pierre's async first render); Pierre's own header is hidden.
+  assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /renderCustomHeader/)
+  assert.match(PANEL_FILE_SECTION_SOURCE, /<div className="sticky top-0 z-\[3\]">\s*<ProjectGitDiffFileHeader/)
   assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /disableWorkerPool/)
   assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /data-inspector-diff-placeholder-header/)
   assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /new IntersectionObserver/)
-  assert.match(PANEL_RENDERING_SOURCE, /\[data-diffs-header='custom'\] \{/)
-  assert.match(PANEL_RENDERING_SOURCE, /\[data-diffs-header='custom'\] \{[\s\S]*position: sticky;[\s\S]*background-color: var\(--diffs-bg\);/)
-  assert.match(PANEL_RENDERING_SOURCE, /\[data-diffs-header='custom'\] slot\[name='header-custom'\] \{[\s\S]*display: block;/)
+  assert.match(PANEL_RENDERING_SOURCE, /\[data-diffs-header\] \{[\s\S]*?display: none;/)
   assert.doesNotMatch(PANEL_RENDERING_SOURCE, /direction: rtl/)
   assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /function PlaceholderHeader/)
   assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /function LineStats/)
@@ -472,7 +524,6 @@ test('diff panel placeholder headers keep Pierre chrome with one line-stat sourc
 
 test('diff panel frames expanded diff bodies without boxing collapsed rows', () => {
   assert.match(PANEL_RENDERING_SOURCE, /\[data-code\] \{/)
-  assert.match(PANEL_RENDERING_SOURCE, /\[data-diffs-header='custom'\] \{[\s\S]*position: sticky;/)
   assert.match(PANEL_RENDERING_SOURCE, /box-sizing: border-box/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /className="border-y text-\[11px\]"/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /borderColor: 'var\(--window-c-separator, #e5e5e5\)'/)
@@ -481,14 +532,16 @@ test('diff panel frames expanded diff bodies without boxing collapsed rows', () 
 })
 
 test('diff panel reserves skeleton body height for automatic and active manual loads', () => {
-  assert.match(PANEL_FILE_SECTION_SOURCE, /const DIFF_PLACEHOLDER_MIN_BODY_HEIGHT = 86/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /const DIFF_PLACEHOLDER_MAX_RESERVED_BODY_HEIGHT = 360/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /const DIFF_PLACEHOLDER_CONTEXT_LINE_ESTIMATE = 8/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /function estimatePlaceholderBodyHeight\(entry: FileEntry, reserveBodyHeight = false\): number/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /if \(!reserveBodyHeight && !shouldReservePlaceholderBodyHeight\(entry\)\) return DIFF_PLACEHOLDER_MIN_BODY_HEIGHT/)
+  assert.match(PANEL_FILE_SECTION_SOURCE, /const DIFF_PLACEHOLDER_MIN_BODY_HEIGHT = 103/)
+  assert.match(PANEL_FILE_SECTION_SOURCE, /function estimatePlaceholderBodyHeight\(entry: FileEntry\): number/)
+  assert.match(PANEL_FILE_SECTION_SOURCE, /if \(!shouldReservePlaceholderBodyHeight\(entry\)\) return DIFF_PLACEHOLDER_MIN_BODY_HEIGHT/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /if \(!entry\.hasLineStats\) return DIFF_PLACEHOLDER_MIN_BODY_HEIGHT/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /entry\.additions \+ entry\.deletions/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /Math\.min\(DIFF_PLACEHOLDER_MAX_RESERVED_BODY_HEIGHT, estimatedHeight\)/)
+  // The skeleton is a fixed-height clipped box at the exact body height the
+  // virtual list reserved (minus the wrapper border), so loading rows always
+  // measure what was reserved.
+  assert.match(PANEL_FILE_SECTION_SOURCE, /estimateAutoLoadDiffBodyHeight\(entry\) - DIFF_PLACEHOLDER_BORDER_HEIGHT/)
+  assert.match(PANEL_FILE_SECTION_SOURCE, /style=\{\{ height: reservedBodyHeight \}\}/)
+  assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /DIFF_PLACEHOLDER_MAX_RESERVED_BODY_HEIGHT/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /const reservedBodyHeight = estimatePlaceholderBodyHeight\(entry\)/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /style=\{\{ minHeight: reservedBodyHeight \}\}/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /<DiffCodeSkeleton entry=\{entry\} reservedBodyHeight=\{reservedBodyHeight\} \/>/)

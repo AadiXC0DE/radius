@@ -207,6 +207,7 @@ export interface AgentSystemEvent extends AgentEventBase {
   level: SystemNoticeLevel
   message: string
   display?: 'notice' | 'status'
+  presentation?: 'stopped'
 }
 
 /**

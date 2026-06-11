@@ -6,6 +6,7 @@ import { BrowserChromeTitleText } from '@renderer/features/tabs/components/brows
 import { TabsSidebarSplitSegments } from '@renderer/features/tabs/components/tabs-sidebar-split-segments'
 import {
   getBrowserTabChromeTitle,
+  getBrowserTabChromeTitleAnimationIdentity,
   shouldAnimateBrowserTabChromeTitle,
 } from '@renderer/features/tabs/lib/browser-tab-title'
 import { sidebarRenderRowKey } from '@renderer/features/tabs/lib/sidebar-layout-model'
@@ -133,6 +134,7 @@ export function TabsSidebarGroupTabRow({
               <SidebarFavicon src={groupFavicon} />
               <BrowserChromeTitleText
                 animateFromNewChat={shouldAnimateBrowserTabChromeTitle(groupTab)}
+                animationIdentity={getBrowserTabChromeTitleAnimationIdentity(groupTab)}
                 className="tabs-sidebar__title"
                 title={groupTabTitle}
               />

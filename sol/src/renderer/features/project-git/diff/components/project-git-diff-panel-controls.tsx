@@ -5,7 +5,7 @@ import type {
   ProjectGitBranch,
   ProjectGitDiffMode,
 } from '@shared/project-git/contracts'
-import { ProjectGitBranchMenu } from './project-git-branch-menu'
+import { ProjectGitBranchMenu } from '../../components/project-git-branch-menu'
 
 const DIFF_BRANCH_MENU_WIDTH = 296
 const DIFF_BRANCH_MENU_MIN_WIDTH = 208

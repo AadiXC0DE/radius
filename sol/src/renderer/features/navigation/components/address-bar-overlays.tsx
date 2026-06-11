@@ -1,5 +1,6 @@
 import React from 'react'
 import { BrowserChromeTitleText } from '@renderer/features/tabs/components/browser-chrome-title-text'
+import { getBrowserTabChromeTitleAnimationIdentity } from '@renderer/features/tabs/lib/browser-tab-title'
 import {
   formatAddressBarFriendlyPathTail,
   getAddressBarUrlDisplayParts,
@@ -38,6 +39,10 @@ export function StaticUrlDisplay({
       >
         <BrowserChromeTitleText
           animateFromNewChat
+          animationIdentity={getBrowserTabChromeTitleAnimationIdentity({
+            displayTitleSource: 'chat',
+            url,
+          })}
           title={displayTitle.trim()}
           className="min-w-0 truncate font-medium"
         />

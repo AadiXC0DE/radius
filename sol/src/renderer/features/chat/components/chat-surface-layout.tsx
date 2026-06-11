@@ -117,7 +117,8 @@ export function BrowserShellChatComposerFrame({
       <div
         ref={setDropZoneRef}
         data-chat-input-drop-zone=""
-        className={`rounded-2xl transition-colors ${isDragOver ? 'ring-2 ring-inset ring-blue-400' : ''}`}
+        data-chat-input-frame-drop-active={isDragOver ? 'true' : undefined}
+        className="rounded-2xl transition-colors"
         {...dragHandlers}
       >
         {fileInput}

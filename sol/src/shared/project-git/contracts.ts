@@ -10,6 +10,8 @@ export const PROJECT_GIT_BRANCH_DIFF_FILES_CHANNEL = 'browser-shell:project-git:
 export const PROJECT_GIT_OPEN_FILE_CHANNEL = 'browser-shell:project-git:open-file'
 export const PROJECT_GIT_WATCH_CHANGES_CHANNEL = 'browser-shell:project-git:watch-changes'
 export const PROJECT_GIT_UNWATCH_CHANGES_CHANNEL = 'browser-shell:project-git:unwatch-changes'
+/** Dev-only diff row-height instrumentation, appended to a JSONL file by the main process. */
+export const PROJECT_GIT_HEIGHT_TRACE_CHANNEL = 'browser-shell:project-git:height-trace'
 export const PROJECT_GIT_CHANGED_EVENT = 'browser-shell:project-git:changed'
 
 export interface ProjectGitStatusRequest {
@@ -204,6 +206,18 @@ export interface ProjectGitBranchDiffEnumerateFile {
   tooLarge?: boolean
   /** Why summary metadata says the body should not render. */
   renderBlockReason?: 'directory' | 'hard-file-limit'
+  /** Exact unified=3 patch shape from enumerate-time hunk headers, when available. */
+  patchHunkStats?: ProjectGitPatchHunkStats | null
+}
+
+/** Measured from `@@` hunk headers during enumerate; lets the renderer reserve exact diff body space before the patch loads. */
+export interface ProjectGitPatchHunkStats {
+  /** Number of hunks in the unified=3 patch. */
+  hunkCount: number
+  /** Unified-view line rows: additions + deletions + patch context lines. */
+  lineRowCount: number
+  /** Collapsed-gap separator chips the renderer will draw. */
+  separatorCount: number
 }
 
 export type ProjectGitBranchDiffEnumerateResponse =
@@ -280,6 +294,12 @@ export type ProjectGitBranchDiffFilesItemRequest = Omit<ProjectGitBranchDiffFile
 export interface ProjectGitBranchDiffFilesRequest {
   projectPath: string
   files: ProjectGitBranchDiffFilesItemRequest[]
+  /**
+   * Enumerate-snapshot base commit for branch mode. Lets the main process
+   * produce unified patches with `git diff <oid>` instead of shipping full
+   * file contents.
+   */
+  baseCommitOid?: string | null
 }
 
 export type ProjectGitBranchDiffFileResponse =
@@ -289,6 +309,12 @@ export type ProjectGitBranchDiffFileResponse =
       path: string
       mode: ProjectGitDiffMode
       baseBlobOid: string | null
+      /**
+       * Unified git patch for this file (`git diff` output, `--unified=3`).
+       * When set, the content fields are `null` and the renderer parses the
+       * patch instead — payload scales with change size, not file size.
+       */
+      patch?: string | null
       /** UTF-8 contents on the left side, `null` for added files or binaries. */
       baseContent: string | null
       /** UTF-8 contents on the right side, `null` for deleted files or binaries. */
@@ -301,6 +327,7 @@ export type ProjectGitBranchDiffFileResponse =
       path: string
       mode: ProjectGitDiffMode
       baseBlobOid: string | null
+      patch?: null
       baseContent: null
       currentContent: null
       isBinary: false

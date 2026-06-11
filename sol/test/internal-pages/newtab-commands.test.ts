@@ -30,6 +30,42 @@ const newtabPagePath = join(
   import.meta.dirname,
   '../../src/renderer/internal-pages/newtab/NewTab.tsx',
 )
+const startChatSurfacePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/shell/components/start-chat-split-surface.tsx',
+)
+const newtabHostBridgePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/internal-pages/newtab-host-bridge.ts',
+)
+const newtabStartChatSubscriptionPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/hooks/use-newtab-start-chat-subscription.ts',
+)
+const chatTabRoutingPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/hooks/use-chat-tab-routing.ts',
+)
+const chatHostPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/chat/host/browser-shell-chat-host.tsx',
+)
+const pendingSeedDispatchPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/chat/host/hooks/use-pending-seed-dispatch.ts',
+)
+const chatSendPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/chat/host/hooks/use-chat-send.ts',
+)
+const mainIndexPath = join(
+  import.meta.dirname,
+  '../../src/main/index.ts',
+)
+const mainImageAttachmentsPath = join(
+  import.meta.dirname,
+  '../../src/main/lib/chat/image-attachments.ts',
+)
 const browserShellStylesPath = join(
   import.meta.dirname,
   '../../src/renderer/shared/styles/browser-shell.css',
@@ -181,6 +217,159 @@ test('newtab start-chat can carry selected skill mention contexts', () => {
   ])
 })
 
+test('newtab start-chat carries image attachments through the typed bridge only', () => {
+  const posted: Array<{ channel: string; payload: unknown }> = []
+  const previousWindow = (globalThis as typeof globalThis & { window?: unknown }).window
+  let hash = ''
+  ;(globalThis as typeof globalThis & { window?: unknown }).window = {
+    location: {
+      set hash(next: string) {
+        hash = next
+      },
+      get hash() {
+        return hash
+      },
+    },
+  }
+
+  try {
+    sendNewtabStartChat(
+      (channel, payload) => posted.push({ channel, payload }),
+      'inspect this',
+      undefined,
+      undefined,
+      undefined,
+      [{
+        id: 'picked-image-1',
+        originalName: 'screenshot.png',
+        mimeType: 'image/png',
+        size: 12,
+        createdAt: 123,
+        dataUrl: 'data:image/png;base64,abc',
+      }],
+    )
+  } finally {
+    if (previousWindow === undefined) {
+      delete (globalThis as typeof globalThis & { window?: unknown }).window
+    } else {
+      ;(globalThis as typeof globalThis & { window?: unknown }).window = previousWindow
+    }
+  }
+
+  assert.deepEqual(posted, [
+    {
+      channel: 'newtab:start-chat',
+      payload: {
+        prompt: 'inspect this',
+        imageAttachments: [{
+          id: 'picked-image-1',
+          originalName: 'screenshot.png',
+          mimeType: 'image/png',
+          size: 12,
+          createdAt: 123,
+          dataUrl: 'data:image/png;base64,abc',
+        }],
+      },
+    },
+  ])
+  assert.match(hash, /^start-chat-\d+\?prompt=inspect\+this$/)
+  assert.doesNotMatch(hash, /data:image/, 'hash fallback must not carry large image payloads')
+})
+
+test('newtab image attachments flow from picker and drop into the seeded chat send', async () => {
+  const newtabPageSource = await readFile(newtabPagePath, 'utf8')
+  const startChatSurfaceSource = await readFile(startChatSurfacePath, 'utf8')
+  const hostBridgeSource = await readFile(newtabHostBridgePath, 'utf8')
+  const subscriptionSource = await readFile(newtabStartChatSubscriptionPath, 'utf8')
+  const routingSource = await readFile(chatTabRoutingPath, 'utf8')
+  const chatHostSource = await readFile(chatHostPath, 'utf8')
+  const pendingSeedDispatchSource = await readFile(pendingSeedDispatchPath, 'utf8')
+  const chatSendSource = await readFile(chatSendPath, 'utf8')
+  const mainIndexSource = await readFile(mainIndexPath, 'utf8')
+  const mainImageAttachmentsSource = await readFile(mainImageAttachmentsPath, 'utf8')
+
+  assert.match(
+    newtabPageSource,
+    /sendNewtabStartChat\(post,[\s\S]*imageAttachments\)/,
+    'internal newtab should include image attachments when it starts chat',
+  )
+  assert.match(
+    newtabPageSource,
+    /createAttachedFilesFromImageAttachments/,
+    'file-picker responses should restore image cards with payloads on internal newtab',
+  )
+  assert.match(
+    newtabPageSource,
+    /readFileAsDataUrl/,
+    'dropped images on internal newtab should become outbound data URLs',
+  )
+  assert.match(
+    startChatSurfaceSource,
+    /ACCEPTED_BROWSER_SHELL_IMAGE_TYPES/,
+    'inline start-chat surface should expose the same image file picker as chat',
+  )
+  assert.match(
+    startChatSurfaceSource,
+    /materializeReadyImageAttachments/,
+    'inline start-chat surface should materialize ready image blobs before dispatch',
+  )
+  assert.match(
+    startChatSurfaceSource,
+    /imageAttachments\.length \? \{ imageAttachments \}/,
+    'inline start-chat dispatch should carry selected or dropped images',
+  )
+  assert.match(
+    hostBridgeSource,
+    /imageAttachments: payload\.imageAttachments \?\? \[\]/,
+    'host bridge should fan image attachments back to the internal newtab page after picker selection',
+  )
+  assert.match(
+    subscriptionSource,
+    /seedImageAttachments: imageAttachments/,
+    'newtab start-chat subscription should pass images into chat routing',
+  )
+  assert.match(
+    routingSource,
+    /options\.seedImageAttachments/,
+    'chat routing should persist images alongside the pending seed',
+  )
+  assert.match(
+    chatHostSource,
+    /pendingSeedImageAttachmentsByBrowserTabId/,
+    'chat host should store pending seed image attachments by browser tab',
+  )
+  assert.match(
+    pendingSeedDispatchSource,
+    /onSendSeed\(pendingSeed, pendingSeedMentionContexts, pendingSeedHtmlContent, pendingSeedImageAttachments\)/,
+    'pending seed dispatch should deliver images to the send hook',
+  )
+  assert.match(
+    chatSendSource,
+    /sendOptions\.imageAttachments/,
+    'chat send hook should include seeded image attachments in the outbound body',
+  )
+  assert.match(
+    mainIndexSource,
+    /createChatImageAttachmentsFromPaths/,
+    'main file picker should delegate picked-image materialization out of the app entrypoint',
+  )
+  assert.match(
+    mainImageAttachmentsSource,
+    /data:\$\{mimeType\};base64,\$\{bytes\.toString\('base64'\)\}/,
+    'main image attachment helper should materialize picked images as data URLs',
+  )
+  assert.match(
+    mainImageAttachmentsSource,
+    /if \(fileStats\.size > MAX_READ_IMAGE_BYTES\)[\s\S]*?return null[\s\S]*?await readFile\(/,
+    'main image attachment helper should reject oversized files before reading them',
+  )
+  assert.match(
+    mainImageAttachmentsSource,
+    /downscaleImage\(/,
+    'main image attachment helper should downscale oversized images instead of attaching them verbatim',
+  )
+})
+
 test('newtab default-browser prompt uses typed bridge commands', async () => {
   const posted: Array<{ channel: string; payload: unknown }> = []
   const pageSource = await readFile(newtabPagePath, 'utf8')
@@ -195,7 +384,7 @@ test('newtab default-browser prompt uses typed bridge commands', async () => {
     { channel: 'newtab:set-default-browser', payload: {} },
   ])
   assert.match(pageSource, /newtab-default-browser-prompt/, 'newtab should render the bottom default-browser prompt')
-  assert.match(pageSource, /Make Sol your default browser/, 'prompt should clearly describe the default-browser action')
+  assert.match(pageSource, /Sol works best as your default browser/, 'prompt should clearly describe the default-browser action')
   assert.match(
     pageSource,
     /useState<DefaultBrowserPromptState>\('visible'\)/,
@@ -246,10 +435,10 @@ test('newtab composer has the same file drop affordance as chat inputs', async (
 
   assert.match(source, /dragEventContainsFiles/, 'newtab drag state should accept OS file drags')
   assert.match(source, /data-newtab-file-drop-active/, 'newtab should mark the active file drop target')
-  assert.match(source, /data-newtab-file-drop-indicator/, 'newtab should render a dedicated drop indicator')
-  assert.match(source, /newtab-card--file-drag-over/, 'newtab should style only the input card while dragging')
-  assert.match(source, /newtab-composer-shell--drag-over/, 'newtab should replace the composer shell while dragging')
-  assert.match(source, /Drop files here to attach/, 'newtab drop copy should match the chat composer')
+  assert.doesNotMatch(source, /data-newtab-file-drop-indicator/, 'newtab should not replace the composer with a drop indicator')
+  assert.doesNotMatch(source, /newtab-card--file-drag-over/, 'newtab should not resize the card while dragging')
+  assert.doesNotMatch(source, /newtab-composer-shell--drag-over/, 'newtab should not replace the composer shell while dragging')
+  assert.doesNotMatch(source, /Drop files here to attach/, 'newtab drag affordance should stay to the outline only')
   assert.match(source, /ImagePreviewCard/, 'dropped screenshots should render the same image cards as chat input')
   assert.match(source, /PageReferenceCard/, 'dialog-selected files without previews should still render as cards')
   assert.match(source, /data-newtab-attachment-cards/, 'newtab should render attached files in a card strip')
@@ -265,12 +454,16 @@ test('newtab composer has the same file drop affordance as chat inputs', async (
   assert.match(styles, /\.newtab-composer-shell\s*\{[^}]*background: var\(--newtab-card-bg\)/)
   assert.match(styles, /\.newtab-composer-shell\s*\{[^}]*min-height: 106px/)
   assert.match(styles, /\.newtab-card--has-attachments \.newtab-composer-shell\s*\{[^}]*min-height: 178px/)
-  assert.match(styles, /\.newtab-composer-shell--drag-over\s*\{[^}]*border: 2px dashed/)
+  const newtabDropStyle = styles.match(/\.newtab-composer-shell\[data-newtab-file-drop-active='true'\]\s*\{[^}]*\}/)?.[0] ?? ''
+  assert.match(newtabDropStyle, /border-color: rgb\(96 165 250\)/)
+  assert.doesNotMatch(newtabDropStyle, /0 0 0 2px/, 'newtab drop stroke should match the normal input border width')
+  const sharedDropStyle = styles.match(/\.browser-shell-chat-input-drop-outline\s*\{[^}]*\}/)?.[0] ?? ''
+  assert.match(sharedDropStyle, /border-color: rgb\(96 165 250\)/)
+  assert.doesNotMatch(sharedDropStyle, /0 0 0 2px/, 'shared chat drop stroke should match the normal input border width')
   assert.match(styles, /\.newtab-tiptap-editor\s*\{[^}]*overflow-wrap: anywhere/)
   assert.doesNotMatch(styles, /\.newtab-card::before\s*\{[^}]*height: 106px/)
-  assert.match(styles, /\.newtab-composer-shell--drag-over/)
   assert.match(styles, /\.newtab-attachment-strip/)
-  assert.match(styles, /\.newtab-drop-target/)
+  assert.doesNotMatch(styles, /\.newtab-drop-target/)
 })
 
 test('legacy start-chat command URLs are consumed as replace navigations', async () => {
