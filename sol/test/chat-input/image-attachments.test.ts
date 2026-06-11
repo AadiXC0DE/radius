@@ -80,7 +80,7 @@ test('browser-shell image attachment feature forwards drag state to shared compo
     },
   )
 
-  assert.notEqual(feature, false)
+  if (!feature) assert.fail('expected enabled attachment feature')
   assert.equal(feature.isDragOver, true)
   assert.equal(feature.onDragEnter, handleDragEnter)
   assert.equal(feature.onDragOver, handleDragOver)
@@ -109,7 +109,7 @@ test('browser-shell image attachment picker stays enabled while streaming', () =
     },
   )
 
-  assert.notEqual(feature, false)
+  if (!feature) assert.fail('expected enabled attachment feature')
   assert.equal(feature.imagePicker?.disabled, undefined)
 })
 

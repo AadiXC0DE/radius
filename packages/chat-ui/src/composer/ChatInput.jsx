@@ -1,6 +1,6 @@
 'use client';
 import * as React from 'react';
-import { ArrowUp, CornerDownRight, CornerUpRight, Folder, ListX, MoreHorizontal, Pencil, Trash2, X, } from 'lucide-react';
+import { ArrowUp, Folder, X, } from 'lucide-react';
 import { Button, Claude, Cursor, Inspector, OpenAI, ZLM, cn, } from '@inspector/ui';
 import { ImagePreviewCard } from '../components/ImagePreviewCard';
 import { PageReferenceCard } from '../components/PageReferenceCard';
@@ -11,6 +11,7 @@ import { ModelSelector } from './ModelSelector';
 import { PermissionSelector } from './PermissionSelector';
 import { PlanModeToggle } from './PlanModeToggle';
 import { ProviderSelector } from './ProviderSelector';
+import { QueuedMessagesPanel } from './QueuedMessagesPanel';
 import { ReviewActionsPanel } from '../components/ReviewActionsPanel';
 import { TipTapEditor } from './TipTapEditor';
 function getProviderIcon(provider) {
@@ -77,7 +78,6 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
     const [hideScreenshot, setHideScreenshot] = React.useState(false);
     const [hideAgentText, setHideAgentText] = React.useState(false);
     const [compactRuntimeControls, setCompactRuntimeControls] = React.useState(false);
-    const [openQueuedMessageMenuId, setOpenQueuedMessageMenuId] = React.useState(null);
     React.useEffect(() => {
         if (!providerFeature)
             return;
@@ -141,34 +141,6 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
         && Boolean(planProviderOption && !planProviderOption.disabled)
         && Boolean(agentProviderOption && !agentProviderOption.disabled);
     const showPlanToggle = providerPresentation === 'plan-toggle' && providerValue === 'plan';
-    React.useEffect(() => {
-        if (!openQueuedMessageMenuId)
-            return;
-        if (queuedMessages.some((message) => message.id === openQueuedMessageMenuId))
-            return;
-        setOpenQueuedMessageMenuId(null);
-    }, [openQueuedMessageMenuId, queuedMessages]);
-    React.useEffect(() => {
-        if (!openQueuedMessageMenuId)
-            return;
-        const handlePointerDown = (event) => {
-            const target = event.target;
-            if (target?.closest('[data-chat-queued-message-menu]'))
-                return;
-            setOpenQueuedMessageMenuId(null);
-        };
-        const handleKeyDown = (event) => {
-            if (event.key === 'Escape') {
-                setOpenQueuedMessageMenuId(null);
-            }
-        };
-        document.addEventListener('pointerdown', handlePointerDown);
-        window.addEventListener('keydown', handleKeyDown);
-        return () => {
-            document.removeEventListener('pointerdown', handlePointerDown);
-            window.removeEventListener('keydown', handleKeyDown);
-        };
-    }, [openQueuedMessageMenuId]);
     const cycleProvider = React.useCallback((direction = 1) => {
         if (!providerFeature)
             return;
@@ -320,50 +292,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
         }
         return false;
     };
-    const queuedMessagesPanel = hasQueuedMessages ? (<div className="mx-auto w-[calc(100%-24px)] max-w-[752px] min-w-0 overflow-visible rounded-t-2xl border border-b-0 border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] shadow-[var(--chat-input-shadow)] sm:w-[calc(100%-48px)]">
-      {queuedMessages.map((message) => (<div key={message.id} data-chat-queued-message="" className="flex min-h-8 items-center gap-2 border-t border-[var(--chat-input-border)] px-3 py-1.5 text-[13px] leading-5 text-neutral-600 first:border-t-0 dark:text-neutral-300">
-          <CornerDownRight className="size-3.5 shrink-0 text-neutral-400 dark:text-neutral-500"/>
-          <span className="min-w-0 flex-1 truncate" title={message.text}>
-            {message.text}
-          </span>
-          <Button variant="ghost" size="sm" className="h-6 shrink-0 gap-1 rounded-md px-1.5 text-[13px] font-normal text-neutral-500 hover:bg-[var(--chat-surface-muted)] hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-100" disabled={!queueFeature?.onSteer} onClick={() => queueFeature?.onSteer?.(message.id)} aria-label="Steer with queued message" title="Steer">
-            <CornerUpRight className="size-3.5"/>
-            <span>Steer</span>
-          </Button>
-          <Button variant="ghost" size="icon" className="size-6 shrink-0 rounded-md text-neutral-400 hover:bg-[var(--chat-surface-muted)] hover:text-neutral-700 dark:text-neutral-500 dark:hover:text-neutral-200" disabled={!queueFeature?.onDelete} onClick={() => queueFeature?.onDelete?.(message.id)} aria-label="Delete queued message" title="Delete">
-            <Trash2 className="size-3.5"/>
-          </Button>
-          <div className="relative shrink-0 pr-0.5" data-chat-queued-message-menu="">
-            <Button variant="ghost" size="icon" className={cn('size-6 shrink-0 rounded-md text-neutral-400 hover:bg-[var(--chat-surface-muted)] hover:text-neutral-700 dark:text-neutral-500 dark:hover:text-neutral-200', openQueuedMessageMenuId === message.id && 'bg-[var(--chat-surface-muted)] text-neutral-700 dark:text-neutral-200')} aria-label="Queued message actions" title="More" aria-haspopup="menu" aria-expanded={openQueuedMessageMenuId === message.id} onClick={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                setOpenQueuedMessageMenuId((current) => current === message.id ? null : message.id);
-            }}>
-              <MoreHorizontal className="size-3.5"/>
-            </Button>
-            {openQueuedMessageMenuId === message.id ? (<div className="absolute right-0 top-[calc(100%+4px)] z-[80] w-[176px] overflow-hidden rounded-xl border border-neutral-200 bg-white p-1 shadow-[0_14px_32px_rgba(15,23,42,0.16)] dark:border-neutral-700 dark:bg-neutral-900 dark:shadow-[0_18px_36px_rgba(0,0,0,0.42)]" role="menu" data-chat-queued-message-menu-content="">
-                <button type="button" role="menuitem" className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] text-neutral-700 outline-none hover:bg-neutral-100 disabled:pointer-events-none disabled:opacity-50 dark:text-neutral-100 dark:hover:bg-neutral-800" disabled={!queueFeature?.onEdit} data-chat-queued-message-edit="" onClick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    setOpenQueuedMessageMenuId(null);
-                    queueFeature?.onEdit?.(message.id);
-                }}>
-                  <Pencil className="size-4"/>
-                  <span>Edit message</span>
-                </button>
-                <button type="button" role="menuitem" className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] text-neutral-700 outline-none hover:bg-neutral-100 disabled:pointer-events-none disabled:opacity-50 dark:text-neutral-100 dark:hover:bg-neutral-800" disabled={!queueFeature?.onTurnOffQueueing} onClick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    setOpenQueuedMessageMenuId(null);
-                    queueFeature?.onTurnOffQueueing?.();
-                }}>
-                  <ListX className="size-4"/>
-                  <span>Turn off queueing</span>
-                </button>
-              </div>) : null}
-          </div>
-        </div>))}
-    </div>) : null;
+    const queuedMessagesPanel = hasQueuedMessages ? <QueuedMessagesPanel queueFeature={queueFeature}/> : null;
     const showGeneratingIndicator = !hasQueuedMessages && !reviewFeature?.visible && isStreaming;
     const containerClasses = minimal
         ? 'border-none shadow-none bg-transparent dark:bg-transparent px-2 py-1'

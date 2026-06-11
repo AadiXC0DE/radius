@@ -58,6 +58,14 @@ const chatSendPath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/host/hooks/use-chat-send.ts',
 )
+const mainIndexPath = join(
+  import.meta.dirname,
+  '../../src/main/index.ts',
+)
+const mainImageAttachmentsPath = join(
+  import.meta.dirname,
+  '../../src/main/lib/chat/image-attachments.ts',
+)
 const browserShellStylesPath = join(
   import.meta.dirname,
   '../../src/renderer/shared/styles/browser-shell.css',
@@ -277,6 +285,8 @@ test('newtab image attachments flow from picker and drop into the seeded chat se
   const chatHostSource = await readFile(chatHostPath, 'utf8')
   const pendingSeedDispatchSource = await readFile(pendingSeedDispatchPath, 'utf8')
   const chatSendSource = await readFile(chatSendPath, 'utf8')
+  const mainIndexSource = await readFile(mainIndexPath, 'utf8')
+  const mainImageAttachmentsSource = await readFile(mainImageAttachmentsPath, 'utf8')
 
   assert.match(
     newtabPageSource,
@@ -337,6 +347,16 @@ test('newtab image attachments flow from picker and drop into the seeded chat se
     chatSendSource,
     /sendOptions\.imageAttachments/,
     'chat send hook should include seeded image attachments in the outbound body',
+  )
+  assert.match(
+    mainIndexSource,
+    /createChatImageAttachmentFromPath/,
+    'main file picker should delegate picked-image materialization out of the app entrypoint',
+  )
+  assert.match(
+    mainImageAttachmentsSource,
+    /data:\$\{mimeType\};base64,\$\{bytes\.toString\('base64'\)\}/,
+    'main image attachment helper should materialize picked images as data URLs',
   )
 })
 

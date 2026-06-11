@@ -4,15 +4,13 @@
 import '@main/lib/swallow-stdio-epipe'
 import '@main/lib/internal-pages/register-browser-shell-scheme'
 
-import { randomUUID } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import { mkdirSync } from 'node:fs'
-import { readFile, stat, writeFile } from 'node:fs/promises'
-import { basename, extname, join, resolve } from 'node:path'
+import { writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, session, type IpcMainEvent, type Rectangle, type SaveDialogOptions } from 'electron'
-import type { ChatAttachment } from '@inspector/contracts'
 
 const browserShellUserDataDir = process.env.BROWSER_SHELL_USER_DATA_DIR?.trim()
 if (browserShellUserDataDir) {
@@ -90,6 +88,7 @@ import {
 import { registerAuthDialogHandlers } from '@main/features/auth/auth-dialogs'
 import { registerJavaScriptDialogHandlers } from '@main/features/dialogs/javascript-dialogs'
 import { registerChatHistoryHandlers } from '@main/lib/chat/chat-history'
+import { createChatImageAttachmentFromPath } from '@main/lib/chat/image-attachments'
 import { registerChatTitleHandlers } from '@main/lib/chat/chat-title'
 import { registerProjectGitHandlers } from '@main/lib/project-git/project-git-ipc'
 import { closeAllProjectGitChangeWatches } from '@main/lib/project-git/project-git-change-service'
@@ -1562,41 +1561,6 @@ function setDevelopmentDockIconFrame(iconPath: string): void {
   }
 }
 
-const CHAT_IMAGE_MIME_BY_EXTENSION: Record<string, string> = {
-  '.apng': 'image/apng',
-  '.avif': 'image/avif',
-  '.bmp': 'image/bmp',
-  '.gif': 'image/gif',
-  '.ico': 'image/x-icon',
-  '.jpeg': 'image/jpeg',
-  '.jpg': 'image/jpeg',
-  '.png': 'image/png',
-  '.svg': 'image/svg+xml',
-  '.webp': 'image/webp',
-}
-
-async function createChatImageAttachmentFromPath(filePath: string): Promise<ChatAttachment | null> {
-  const extension = extname(filePath).toLowerCase()
-  const mimeType = CHAT_IMAGE_MIME_BY_EXTENSION[extension]
-  if (!mimeType) return null
-
-  try {
-    const [fileStats, bytes] = await Promise.all([stat(filePath), readFile(filePath)])
-    return {
-      id: `picked-image-${randomUUID()}`,
-      absolutePath: filePath,
-      originalName: basename(filePath) || 'image',
-      mimeType,
-      size: fileStats.size,
-      createdAt: Math.round(fileStats.mtimeMs),
-      dataUrl: `data:${mimeType};base64,${bytes.toString('base64')}`,
-    }
-  } catch (error) {
-    console.warn('[browser-shell] failed to prepare picked image attachment', filePath, error)
-    return null
-  }
-}
-
 app.whenReady().then(async () => {
   setDevelopmentDockIcon()
   setTelemetrySink(createSentryContentFetchTelemetrySink())
@@ -1842,7 +1806,7 @@ app.whenReady().then(async () => {
 
       const imageAttachments = (
         await Promise.all(result.filePaths.map((filePath) => createChatImageAttachmentFromPath(filePath)))
-      ).filter((attachment): attachment is ChatAttachment => Boolean(attachment))
+      ).filter((attachment): attachment is NonNullable<typeof attachment> => Boolean(attachment))
 
       return {
         success: true,
