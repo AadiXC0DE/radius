@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync, type Stats } from 'node:fs'
+import { readdirSync, readFileSync, statSync, watch as watchFileTree, type FSWatcher as NodeFsWatcher, type Stats } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 import chokidar from 'chokidar'
@@ -31,7 +31,7 @@ interface ProjectWatchRecord {
   readyAtMs: number | null
   gitMetadataBaseline: Map<string, FileSnapshot>
   watchIds: Set<string>
-  projectWatcher: chokidar.FSWatcher
+  projectWatcher: NodeFsWatcher
   gitWatcher: chokidar.FSWatcher
   pending: PendingChange | null
   debounceTimer: ReturnType<typeof setTimeout> | null
@@ -92,19 +92,17 @@ export async function watchProjectGitChanges(
 
   if (!record) {
     const gitDir = resolveGitDir(gitRoot)
-    // Prune git-ignored subtrees (node_modules and friends) from the watch:
-    // they cannot affect the diff, and letting chokidar's initial scan walk
-    // them turns watcher startup from ~1s into tens of seconds on real
-    // repos. Computed once per watcher; ignored dirs created later are
-    // watched until the watcher restarts, which only costs harmless bumps.
+    // One native recursive watch (FSEvents on macOS) covers the whole tree
+    // with a single descriptor and no initial scan. Per-directory watchers
+    // (chokidar v4) opened one fd per directory, which both delayed readiness
+    // by tens of seconds and exhausted the process fd table on real repos —
+    // fd exhaustion in the main process takes the whole app down.
+    const projectWatcher = watchFileTree(projectPath, { recursive: true })
+    // Git-ignored subtrees (node_modules and friends) cannot affect the
+    // diff; drop their events. Computed once per watcher; ignored dirs
+    // created later only cost harmless bumps until the watcher restarts.
     const ignoredPrefixes = (await listGitIgnoredPaths(gitRoot, projectPath))
       .map((entry) => resolve(gitRoot, entry.replace(/\/+$/, '')))
-    const projectWatcher = chokidar.watch(projectPath, {
-      ignoreInitial: true,
-      ignored: (candidatePath) =>
-        isProjectGitInternalPath(projectPath, candidatePath)
-        || isGitIgnoredWatchPath(projectPath, ignoredPrefixes, candidatePath),
-    })
     const gitWatcher = chokidar.watch(getGitMetadataWatchTargets(gitDir), {
       ignoreInitial: true,
       ignored: (candidatePath) => isIgnoredGitMetadataPath(gitDir, candidatePath),
@@ -128,9 +126,9 @@ export async function watchProjectGitChanges(
     recordsByProject.set(projectPath, record)
 
     try {
-      wireProjectWatcher(record)
+      wireProjectWatcher(record, ignoredPrefixes)
       wireGitMetadataWatcher(record)
-      await Promise.all([waitForWatcherReady(projectWatcher), waitForWatcherReady(gitWatcher)])
+      await waitForWatcherReady(gitWatcher)
       record.readyAtMs = Date.now()
     } catch (error) {
       recordsByProject.delete(projectPath)
@@ -230,11 +228,17 @@ export function onProjectGitChangeVersion(listener: VersionListener): () => void
   }
 }
 
-function wireProjectWatcher(record: ProjectWatchRecord): void {
-  record.projectWatcher.on('all', (eventName, changedPath, stats) => {
-    if (isPreExistingWatchEvent(record, eventName, changedPath, stats)) return
-    const relPath = toProjectRelativeChangePath(record.projectPath, changedPath)
-    scheduleInvalidation(record, 'watcher', eventName, relPath ? [relPath] : [])
+function wireProjectWatcher(record: ProjectWatchRecord, ignoredPrefixes: string[]): void {
+  record.projectWatcher.on('change', (eventType, filename) => {
+    const relFilename = typeof filename === 'string' && filename.length > 0 ? filename : null
+    const absolutePath = relFilename ? join(record.projectPath, relFilename) : record.projectPath
+    if (isProjectGitInternalPath(record.projectPath, absolutePath)) return
+    if (isGitIgnoredWatchPath(record.projectPath, ignoredPrefixes, absolutePath)) return
+    const relPath = toProjectRelativeChangePath(record.projectPath, absolutePath)
+    scheduleInvalidation(record, 'watcher', String(eventType), relPath ? [relPath] : [])
+  })
+  record.projectWatcher.on('error', () => {
+    // A dead project watcher only loses live updates; never crash main.
   })
 }
 
@@ -340,10 +344,8 @@ function appendReason(current: string, next: string): string {
 async function closeRecord(record: ProjectWatchRecord): Promise<void> {
   clearRecordTimers(record)
   record.pending = null
-  await Promise.allSettled([
-    record.projectWatcher.close(),
-    record.gitWatcher.close(),
-  ])
+  record.projectWatcher.close()
+  await Promise.allSettled([record.gitWatcher.close()])
 }
 
 function clearRecordTimers(record: ProjectWatchRecord): void {
