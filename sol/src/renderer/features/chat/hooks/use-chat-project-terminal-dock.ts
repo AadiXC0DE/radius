@@ -13,23 +13,37 @@ interface ProjectTerminalToggleDetail {
 interface UseChatProjectTerminalDockArgs {
   activeBrowserTabId: number
   isFullscreen: boolean
+  onTerminalClosed?: () => void
   projectPath?: string | null
 }
 
 export function useChatProjectTerminalDock({
   activeBrowserTabId,
   isFullscreen,
+  onTerminalClosed,
   projectPath,
 }: UseChatProjectTerminalDockArgs) {
   const conversationProjectPath = projectPath?.trim() || ''
   const [isTerminalOpen, setIsTerminalOpen] = React.useState(false)
   const [terminalHeightPx, setTerminalHeightPx] = React.useState(DEFAULT_PROJECT_TERMINAL_HEIGHT_PX)
+  const isTerminalOpenRef = React.useRef(false)
+
+  React.useEffect(() => {
+    isTerminalOpenRef.current = isTerminalOpen
+  }, [isTerminalOpen])
+
+  const setTerminalOpen = React.useCallback((next: boolean) => {
+    const wasOpen = isTerminalOpenRef.current
+    isTerminalOpenRef.current = next
+    setIsTerminalOpen(next)
+    if (wasOpen && !next) onTerminalClosed?.()
+  }, [onTerminalClosed])
 
   const isTerminalAvailable = isFullscreen
   const toggleTerminal = React.useCallback(() => {
     if (!isTerminalAvailable) return
-    setIsTerminalOpen((current) => !current)
-  }, [isTerminalAvailable])
+    setTerminalOpen(!isTerminalOpenRef.current)
+  }, [isTerminalAvailable, setTerminalOpen])
   useBrowserShortcut('terminal.toggle', toggleTerminal)
 
   React.useEffect(() => {
@@ -47,7 +61,7 @@ export function useChatProjectTerminalDock({
         return
       }
 
-      setIsTerminalOpen((current) => !current)
+      setTerminalOpen(!isTerminalOpenRef.current)
     }
 
     window.addEventListener('browser-shell:project-terminal-toggle', handleToggleTerminal)
@@ -58,11 +72,12 @@ export function useChatProjectTerminalDock({
     activeBrowserTabId,
     conversationProjectPath,
     isFullscreen,
+    setTerminalOpen,
   ])
 
   const closeTerminal = React.useCallback(() => {
-    setIsTerminalOpen(false)
-  }, [])
+    setTerminalOpen(false)
+  }, [setTerminalOpen])
 
   return {
     closeTerminal,

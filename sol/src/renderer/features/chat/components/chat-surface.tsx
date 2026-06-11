@@ -319,6 +319,15 @@ function ShellChatSurfaceControllerHost({
   const inputShellRef = React.useRef<HTMLDivElement | null>(null)
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
+  const focusChatInput = React.useCallback(() => {
+    const focusInput = () => {
+      ;(editorRef.current as BrowserShellRichEditorHandle | null)?.commands?.focus?.('end')
+    }
+    window.requestAnimationFrame(() => {
+      focusInput()
+      window.setTimeout(focusInput, 0)
+    })
+  }, [])
 
   // Ensure unknown persisted providers normalize to the bundled runtime before any
   // other hook reads runtime.provider downstream.
@@ -395,24 +404,12 @@ function ShellChatSurfaceControllerHost({
 
   React.useEffect(() => {
     if (mode !== 'docked' || activePlanReply) return
-
-    let timeoutId: number | null = null
-    const focusInput = () => {
-      ;(editorRef.current as BrowserShellRichEditorHandle | null)?.commands?.focus?.('end')
-    }
-    const frameId = window.requestAnimationFrame(() => {
-      focusInput()
-      timeoutId = window.setTimeout(focusInput, 0)
-    })
-
-    return () => {
-      window.cancelAnimationFrame(frameId)
-      if (timeoutId !== null) window.clearTimeout(timeoutId)
-    }
+    focusChatInput()
   }, [
     activeConversation.browserTabId,
     activeConversation.conversation.id,
     activePlanReply,
+    focusChatInput,
     mode,
   ])
 
@@ -487,6 +484,7 @@ function ShellChatSurfaceControllerHost({
   } = useChatProjectTerminalDock({
     activeBrowserTabId: activeConversation.browserTabId,
     isFullscreen,
+    onTerminalClosed: focusChatInput,
     projectPath: chatContext.identity.projectPath,
   })
   const diffDock = useOptionalProjectGitDiffDock()
