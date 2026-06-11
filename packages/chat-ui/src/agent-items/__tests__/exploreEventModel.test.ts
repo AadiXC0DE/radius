@@ -227,6 +227,37 @@ describe('explore event model', () => {
     )).toBe(false)
   })
 
+  it('keeps sed reads in the command detail lane', () => {
+    const command = "sed -n '1,120p' sol/src/renderer/features/tabs/components/tabs-bar.tsx"
+    const model = __sharedInterleavedExploreViewTest.buildWorkModel([
+      tool({
+        callId: 'sed-read',
+        toolName: 'Read',
+        label: 'Reading tabs-bar.tsx:1-120',
+        payload: {
+          args: { command },
+          result: {
+            success: {
+              command,
+              stdout: 'file contents',
+              stderr: '',
+              exitCode: 0,
+            },
+          },
+        },
+        tool: { kind: 'read', protocol: 'bash', isExploreLike: true, command },
+      }),
+    ])
+
+    expect(model.details).toMatchObject([
+      {
+        verb: 'ran',
+        label: command,
+      },
+    ])
+    expect(__sharedInterleavedExploreViewTest.generateWorkSummary(model)).toBe('Ran 1 command')
+  })
+
   it('redacts browser screenshot image data, typed text, and clipboard text in expanded rows', () => {
     const screenshot = tool({
       callId: 'browser-screenshot',

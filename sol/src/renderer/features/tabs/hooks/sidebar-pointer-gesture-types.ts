@@ -189,6 +189,7 @@ export type UseSidebarPointerGestureControllerOptions = {
   rendererDragGhost: SidebarRendererDragGhost | null
   reorderTabBlock: (tabIds: readonly number[], newIndex: number) => void
   reorderTabGroup: (groupId: string, tabIds: readonly number[], newIndex: number) => void
+  reorderPinnedTabGroup: (groupId: string, newGroupIndex: number) => void
   resetCollapsedGroupDragOpenDwell: () => void
   returnTabTearOutToDockedReplica: (
     previewSessionId: string,
@@ -210,8 +211,12 @@ export type UseSidebarPointerGestureControllerOptions = {
   setDragSourceGroupPlaceholder: Dispatch<SetStateAction<SidebarSourceGroupPlaceholder | null>>
   setDraggingGroupVisual: Dispatch<SetStateAction<{ groupId: string; offsetY: number } | null>>
   setDraggingTabId: Dispatch<SetStateAction<number | null>>
+  setNormalGroupDragPreviewGroupId: Dispatch<SetStateAction<string | null>>
   setPinnedDropPreviewIndex: Dispatch<SetStateAction<number | null>>
   setPinnedDropTargetActive: Dispatch<SetStateAction<boolean>>
+  setPinnedGroupDragPreviewGroupId: Dispatch<SetStateAction<string | null>>
+  setPinnedGroupReorderPreview: Dispatch<SetStateAction<{ groupId: string; targetGroupIndex: number } | null>>
+  setTabGroupPinned: (groupId: string, pinned: boolean) => void
   setTabPinned: (
     tabId: number,
     pinned: boolean,

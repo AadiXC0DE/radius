@@ -34,6 +34,7 @@ export type PersistedTabChatRestoreMetadata = {
 export type PersistedTabEntry = {
   url: string
   title?: string
+  favicons?: string[]
   navigationHistory?: BrowserShellPersistedNavigationHistory
   groupId?: string
   pinned?: boolean
@@ -439,7 +440,18 @@ export function reconcileProjectChatTabGroups(
     nextGroups.push({ ...group, tabIds })
   }
 
-  for (const projectGroup of projectGroupById.values()) {
+  const tabOrderIndex = new Map(orderedTabIds.map((tabId, index) => [tabId, index]))
+  const orderedProjectGroups = Array.from(projectGroupById.values()).sort((left, right) => {
+    const leftIndex = Math.min(
+      ...left.tabIds.map((tabId) => tabOrderIndex.get(tabId) ?? Number.MAX_SAFE_INTEGER),
+    )
+    const rightIndex = Math.min(
+      ...right.tabIds.map((tabId) => tabOrderIndex.get(tabId) ?? Number.MAX_SAFE_INTEGER),
+    )
+    return leftIndex - rightIndex
+  })
+
+  for (const projectGroup of orderedProjectGroups) {
     const existing = groups.find((group) =>
       group.kind === 'project-chat' &&
       group.projectId === projectGroup.projectId
@@ -864,6 +876,7 @@ export function serializeTabGroupsSnapshot(
     tabId: number
     url: string
     title?: string
+    favicons?: readonly string[]
     navigationHistory?: BrowserShellPersistedNavigationHistory
     pinned?: boolean
     muted?: boolean
@@ -903,6 +916,7 @@ export function serializeTabGroupsSnapshot(
       return {
         url: tab.url,
         ...(tab.title ? { title: tab.title } : {}),
+        ...(tab.favicons?.length ? { favicons: [...tab.favicons] } : {}),
         ...(tab.navigationHistory ? { navigationHistory: tab.navigationHistory } : {}),
         ...(groupId ? { groupId } : {}),
         ...(tab.pinned ? { pinned: true } : {}),
@@ -957,11 +971,15 @@ export function parseTabGroupsSnapshot(raw: string | null): PersistedTabGroupsSn
           const openerTabIndex = typeof tab.openerTabIndex === 'number' && Number.isInteger(tab.openerTabIndex)
             ? tab.openerTabIndex
             : null
+          const favicons = Array.isArray(tab.favicons)
+            ? tab.favicons.filter((favicon): favicon is string => typeof favicon === 'string' && favicon.length > 0)
+            : []
           return {
             url: tab.url,
             ...(typeof tab.title === 'string' && tab.title.length > 0
               ? { title: tab.title }
               : {}),
+            ...(favicons.length > 0 ? { favicons } : {}),
             ...(navigationHistory ? { navigationHistory } : {}),
             ...(typeof tab.groupId === 'string' ? { groupId: tab.groupId } : {}),
             ...(tab.pinned === true ? { pinned: true } : {}),

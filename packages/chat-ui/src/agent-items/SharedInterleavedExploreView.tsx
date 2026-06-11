@@ -9,6 +9,7 @@ import type {
 } from '@inspector/chat-core'
 import {
   fileFromShellReadCommand,
+  isShellSedCommand,
   isMcpTool,
   meaningfulToolLabel,
   searchQueryFromShellCommand,
@@ -292,6 +293,10 @@ function classifyTool(item: ToolItem): WorkDetail {
   }
 
   const command = commandFromTool(item)
+  if (command && isShellSedCommand(command)) {
+    return { key: item.key, verb: 'ran', label: command, tool: item }
+  }
+
   const kind = metadata?.kind === 'read' || metadata?.kind === 'ls' || metadata?.kind === 'grep' || metadata?.kind === 'search'
     ? metadata.kind
     : command

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { ImagePreviewCard, PageReferenceCard } from '@inspector/chat-ui/components'
 import { createChatInputExtensions, PlanModeToggle, TipTapEditor } from '@inspector/chat-ui/composer'
+import type { ChatAttachment } from '@inspector/contracts'
 
 import {
   CHAT_PAGE,
@@ -105,6 +106,7 @@ type NewtabAttachedFile = {
   name: string
   previewUrl?: string
   previewObjectUrl?: boolean
+  imageAttachment?: ChatAttachment
 }
 
 type NewtabEditorHandle = {
@@ -122,6 +124,19 @@ type DefaultBrowserPromptState = 'visible' | 'dismissed'
 type NewtabSnapshotHandlers = {
   applyGlobalSnapshot: (snapshot: NewtabGlobalSnapshot | null | undefined) => void
   applyTabSnapshot: (snapshot: NewtabTabSnapshot | null | undefined) => void
+}
+
+function readNewtabModelCatalog(
+  provider: NewtabGlobalSnapshot['defaultInferenceProvider'],
+  _overridesIdentity: NewtabGlobalSnapshot['piRuntimeModelOverrides'],
+) {
+  return {
+    defaultModelLabel: defaultModelOptionForInferenceProvider(provider),
+    modelOptions: modelOptionsForInferenceProvider(provider),
+    primaryModelOptions: primaryModelOptionsForInferenceProvider(provider),
+    otherModelOptions: otherModelOptionsForInferenceProvider(provider),
+    fastModelOptions: fastModelOptionsForInferenceProvider(provider),
+  }
 }
 
 function createAttachedFileId(): string {
@@ -150,15 +165,78 @@ function createAttachedFilesFromNames(fileNames: string[]): NewtabAttachedFile[]
     }))
 }
 
-function createAttachedFilesFromDrop(fileList: FileList): NewtabAttachedFile[] {
-  return Array.from(fileList)
-    .filter(isImageAttachmentFile)
-    .map((file) => ({
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result)
+        return
+      }
+      reject(new Error('Failed to read dropped image attachment'))
+    }
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read dropped image attachment'))
+    reader.readAsDataURL(file)
+  })
+}
+
+async function createDroppedImageAttachment(file: File): Promise<ChatAttachment | null> {
+  try {
+    return {
       id: createAttachedFileId(),
-      name: file.name,
-      previewUrl: URL.createObjectURL(file),
-      previewObjectUrl: true,
-    }))
+      originalName: file.name || 'image',
+      mimeType: file.type || 'application/octet-stream',
+      size: file.size,
+      createdAt: file.lastModified || Date.now(),
+      dataUrl: await readFileAsDataUrl(file),
+    }
+  } catch (error) {
+    console.warn('[newtab] failed to read dropped image attachment', file.name, error)
+    return null
+  }
+}
+
+async function createAttachedFilesFromDrop(fileList: FileList): Promise<NewtabAttachedFile[]> {
+  const imageFiles = Array.from(fileList).filter(isImageAttachmentFile)
+  const attachments = await Promise.all(
+    imageFiles.map(async (file) => {
+      const imageAttachment = await createDroppedImageAttachment(file)
+      if (!imageAttachment) return null
+      return {
+        id: imageAttachment.id ?? createAttachedFileId(),
+        name: file.name,
+        previewUrl: URL.createObjectURL(file),
+        previewObjectUrl: true,
+        imageAttachment,
+      }
+    }),
+  )
+  return attachments.filter((attachment): attachment is NonNullable<typeof attachment> => Boolean(attachment))
+}
+
+function createAttachedFilesFromImageAttachments(
+  imageAttachments: ChatAttachment[],
+  fileNames: string[],
+): NewtabAttachedFile[] {
+  const imageNameCounts = new Map<string, number>()
+  const imageCards = imageAttachments.map((attachment) => {
+    const name = attachment.originalName || attachment.absolutePath?.split(/[\\/]/).pop() || 'image'
+    imageNameCounts.set(name, (imageNameCounts.get(name) ?? 0) + 1)
+    return {
+      id: attachment.id ?? createAttachedFileId(),
+      name,
+      previewUrl: attachment.dataUrl,
+      imageAttachment: attachment,
+    }
+  })
+
+  const remainingFileNames = fileNames.filter((fileName) => {
+    const count = imageNameCounts.get(fileName) ?? 0
+    if (count <= 0) return true
+    imageNameCounts.set(fileName, count - 1)
+    return false
+  })
+  return [...imageCards, ...createAttachedFilesFromNames(remainingFileNames)]
 }
 
 function revokeAttachedFilePreview(attachment: NewtabAttachedFile): void {
@@ -213,8 +291,8 @@ export default function NewTab() {
     'newtab:toggle-terminal': () => {
       toggleTerminal()
     },
-    'file-attachment:updated': ({ fileNames }) => {
-      replaceAttachedFiles(createAttachedFilesFromNames(fileNames))
+    'file-attachment:updated': ({ fileNames, imageAttachments }) => {
+      replaceAttachedFiles(createAttachedFilesFromImageAttachments(imageAttachments ?? [], fileNames))
     },
     'project-branches:updated': (payload) => {
       handleProjectBranchesUpdated(payload)
@@ -259,14 +337,31 @@ export default function NewTab() {
   const [newtabTerminalId] = React.useState(() => `newtab-terminal-${crypto.randomUUID()}`)
   const attachedFilesRef = React.useRef<NewtabAttachedFile[]>([])
   const isPlanModeAvailable = isPlanModeAvailableForAgent(agent)
-  const defaultModelLabel = defaultModelOptionForInferenceProvider(defaultInferenceProvider)
-  const modelOptions = modelOptionsForInferenceProvider(defaultInferenceProvider)
-  const primaryModelOptions = primaryModelOptionsForInferenceProvider(defaultInferenceProvider)
-  const otherModelOptions = otherModelOptionsForInferenceProvider(defaultInferenceProvider)
-  const fastModelOptions = fastModelOptionsForInferenceProvider(defaultInferenceProvider)
+  // Plan mode falls back to Agent when the active agent can't plan. Derived
+  // during render rather than corrected via effect, so there is no stale frame.
+  const effectiveModeLabel: ModeOption = isPlanModeAvailable ? modeLabel : 'Agent'
+  // Memoize the provider's model lists so they keep stable identities across
+  // renders (the model menu props and the derived effectiveModelLabel depend on
+  // them). The runtime catalog is mutated in place when settings override a
+  // provider's models; global.piRuntimeModelOverrides changes identity on each
+  // host snapshot, which is exactly when that catalog can change.
+  const {
+    defaultModelLabel,
+    modelOptions,
+    primaryModelOptions,
+    otherModelOptions,
+    fastModelOptions,
+  } = React.useMemo(
+    () => readNewtabModelCatalog(defaultInferenceProvider, global.piRuntimeModelOverrides),
+    [defaultInferenceProvider, global.piRuntimeModelOverrides],
+  )
+  // When the inference provider changes the stored label may no longer be a
+  // valid option; fall back to the provider default. Deriving keeps the user's
+  // choice when it is still valid and avoids the render-then-correct effect.
+  const effectiveModelLabel = modelOptions.includes(modelLabel) ? modelLabel : defaultModelLabel
   const runtimeModelId = React.useMemo(
-    () => modelIdForLabel(defaultInferenceProvider, modelLabel),
-    [defaultInferenceProvider, modelLabel],
+    () => modelIdForLabel(defaultInferenceProvider, effectiveModelLabel),
+    [defaultInferenceProvider, effectiveModelLabel],
   )
   const intelligenceOptions = React.useMemo(
     () => intelligenceOptionsForModelId(runtimeModelId),
@@ -278,24 +373,12 @@ export default function NewTab() {
   )
   const showIntelligence = shouldShowIntelligenceForModelId(runtimeModelId)
   const showSpeed = speedOptions.some((option) => option.id === 'fast')
-  const selectedModelSupportsFastMode = fastModelOptions.includes(modelLabel)
-  React.useEffect(() => {
-    if (modelOptions.includes(modelLabel)) return
-    setModelLabel(defaultModelLabel)
-  }, [defaultModelLabel, modelLabel, modelOptions])
-  React.useEffect(() => {
-    const clamped = clampIntelligenceForModelId(runtimeModelId, intelligenceLevel)
-    if (clamped !== intelligenceLevel) setIntelligenceLevel(clamped)
-  }, [intelligenceLevel, runtimeModelId])
-  React.useEffect(() => {
-    const clamped = clampSpeedForModelId(runtimeModelId, speed)
-    if (clamped !== speed) setSpeed(clamped)
-  }, [runtimeModelId, speed])
-  React.useEffect(() => {
-    if (!isPlanModeAvailable && modeLabel === 'Plan') {
-      setModeLabel('Agent')
-    }
-  }, [isPlanModeAvailable, modeLabel])
+  const selectedModelSupportsFastMode = fastModelOptions.includes(effectiveModelLabel)
+  // Intelligence/speed are clamped to whatever the active model supports.
+  // Derived during render so a model change can't leave an out-of-range value
+  // on screen for a frame; the select handlers and submit clamp on write too.
+  const effectiveIntelligenceLevel = clampIntelligenceForModelId(runtimeModelId, intelligenceLevel)
+  const effectiveSpeed = clampSpeedForModelId(runtimeModelId, speed)
   React.useEffect(() => {
     attachedFilesRef.current = attachedFiles
   }, [attachedFiles])
@@ -390,17 +473,30 @@ export default function NewTab() {
       const prompt = (editor?.getText() ?? query).trim()
       const mentionContexts = editor ? extractMentionContextsFromJSON(editor.getJSON()) : []
       const htmlContent = editor?.getHTML()
+      const imageAttachments = attachedFiles
+        .map((attachment) => attachment.imageAttachment)
+        .filter((attachment): attachment is ChatAttachment => Boolean(attachment))
       if (!prompt && mentionContexts.length === 0) return
       sendNewtabStartChat(post, prompt, {
         provider: providerForAgent(agent) ?? NEWTAB_RUNTIME_PROVIDER,
         model: runtimeModelId,
-        intelligenceLevel: clampIntelligenceForModelId(runtimeModelId, intelligenceLevel),
-        speed: clampSpeedForModelId(runtimeModelId, speed),
+        intelligenceLevel: effectiveIntelligenceLevel,
+        speed: effectiveSpeed,
         permissionMode: permissionModeForLabel(permissionLabel),
-        chatMode: chatModeForLabel(modeLabel),
-      }, mentionContexts, htmlContent)
+        chatMode: chatModeForLabel(effectiveModeLabel),
+      }, mentionContexts, htmlContent, imageAttachments)
     },
-    [agent, intelligenceLevel, modeLabel, permissionLabel, post, query, runtimeModelId, speed],
+    [
+      agent,
+      attachedFiles,
+      effectiveIntelligenceLevel,
+      effectiveModeLabel,
+      effectiveSpeed,
+      permissionLabel,
+      post,
+      query,
+      runtimeModelId,
+    ],
   )
 
   const handleEditorKeyDown = React.useCallback((event: KeyboardEvent) => {
@@ -570,11 +666,13 @@ export default function NewTab() {
     if (!dragEventContainsFiles(event.dataTransfer)) return
     event.preventDefault()
     event.stopPropagation()
+    const fileList = event.dataTransfer.files
     setIsFileDragOver(false)
-    const nextAttachments = createAttachedFilesFromDrop(event.dataTransfer.files)
-    if (nextAttachments.length > 0) {
-      replaceAttachedFiles(nextAttachments)
-    }
+    void createAttachedFilesFromDrop(fileList).then((nextAttachments) => {
+      if (nextAttachments.length > 0) {
+        replaceAttachedFiles(nextAttachments)
+      }
+    })
   }, [replaceAttachedFiles])
 
   const selectPermission = React.useCallback((next: PermissionOption) => {
@@ -658,15 +756,11 @@ export default function NewTab() {
     }
   }, [activeMenu, updateBranchMenuPosition])
 
-  const modelTriggerLabel = compactModelLabel(modelLabel)
-  const intelligenceTriggerLabel = intelligenceLabelForId(intelligenceLevel)
+  const modelTriggerLabel = compactModelLabel(effectiveModelLabel)
+  const intelligenceTriggerLabel = intelligenceLabelForId(effectiveIntelligenceLevel)
   const newtabCardClassName = [
     'newtab-card',
-    isFileDragOver
-      ? 'newtab-card--file-drag-over'
-      : hasAttachedFiles
-        ? 'newtab-card--has-attachments'
-        : null,
+    hasAttachedFiles ? 'newtab-card--has-attachments' : null,
   ].filter(Boolean).join(' ')
   const newtabRootClassName = [
     'newtab-root',
@@ -696,46 +790,35 @@ export default function NewTab() {
           <div className="newtab-halo" aria-hidden="true" />
           <div ref={cardRef} className={newtabCardClassName}>
             <div
-              className={
-                isFileDragOver
-                  ? 'newtab-composer-shell newtab-composer-shell--drag-over'
-                  : 'newtab-composer-shell'
-              }
+              className="newtab-composer-shell"
               data-newtab-file-drop-active={isFileDragOver ? 'true' : undefined}
               onDragEnter={handleFileDragEnter}
               onDragOver={handleFileDragOver}
               onDragLeave={handleFileDragLeave}
               onDrop={handleFileDrop}
             >
-              {isFileDragOver ? (
-                <div className="newtab-drop-target" data-newtab-file-drop-indicator="">
-                  <p className="newtab-drop-target-title">Drop files here to attach</p>
-                  <p className="newtab-drop-target-description">Images will be attached to your message</p>
+              {hasAttachedFiles ? (
+                <div className="newtab-attachment-strip" data-newtab-attachment-cards="">
+                  {attachedFiles.map((attachment) => (
+                    attachment.previewUrl ? (
+                      <ImagePreviewCard
+                        key={attachment.id}
+                        src={attachment.previewUrl}
+                        alt={attachment.name}
+                        onRemove={() => removeAttachedFile(attachment.id)}
+                      />
+                    ) : (
+                      <PageReferenceCard
+                        key={attachment.id}
+                        title={attachment.name}
+                        subtitle="File attachment"
+                        icon={<FileText size={18} strokeWidth={1.8} />}
+                        onRemove={() => removeAttachedFile(attachment.id)}
+                      />
+                    )
+                  ))}
                 </div>
-              ) : (
-                <>
-                  {hasAttachedFiles ? (
-                    <div className="newtab-attachment-strip" data-newtab-attachment-cards="">
-                      {attachedFiles.map((attachment) => (
-                        attachment.previewUrl ? (
-                          <ImagePreviewCard
-                            key={attachment.id}
-                            src={attachment.previewUrl}
-                            alt={attachment.name}
-                            onRemove={() => removeAttachedFile(attachment.id)}
-                          />
-                        ) : (
-                          <PageReferenceCard
-                            key={attachment.id}
-                            title={attachment.name}
-                            subtitle="File attachment"
-                            icon={<FileText size={18} strokeWidth={1.8} />}
-                            onRemove={() => removeAttachedFile(attachment.id)}
-                          />
-                        )
-                      ))}
-                    </div>
-                  ) : null}
+              ) : null}
 
                   <div className="newtab-input-row">
                     <div className="newtab-tiptap-wrap">
@@ -800,7 +883,7 @@ export default function NewTab() {
                     </div>
 
                     <div className="newtab-input-controls-right">
-                      {modeLabel === 'Plan' ? (
+                      {effectiveModeLabel === 'Plan' ? (
                         <PlanModeToggle
                           active
                           disabled={!isPlanModeAvailable}
@@ -811,14 +894,14 @@ export default function NewTab() {
 
                       <NewtabModelMenu
                         isOpen={activeMenu === 'model'}
-                        modelLabel={modelLabel}
+                        modelLabel={effectiveModelLabel}
                         primaryModelOptions={primaryModelOptions}
                         otherModelOptions={otherModelOptions}
                         fastModelOptions={fastModelOptions}
-                        intelligenceLevel={intelligenceLevel}
+                        intelligenceLevel={effectiveIntelligenceLevel}
                         intelligenceOptions={intelligenceOptions}
                         showIntelligence={showIntelligence}
-                        speed={speed}
+                        speed={effectiveSpeed}
                         speedOptions={speedOptions}
                         showSpeed={showSpeed}
                         onSelectModel={selectModel}
@@ -863,8 +946,6 @@ export default function NewTab() {
                       </button>
                     </div>
                   </div>
-                </>
-              )}
             </div>
             <div className="newtab-controls">
               <div className="newtab-menu-anchor">

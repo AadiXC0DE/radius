@@ -32,7 +32,8 @@ import {
 import { resolveTabAttachments } from '@main/lib/content-fetch/resolve-tab-attachments'
 import { buildBrowserHarnessPromptHint } from '@main/features/browser-harness/register-browser-harness-feature'
 import { solAgentHostManager } from '@main/lib/agent-runtime/host/agent-host-manager'
-import { shouldEnablePiTccTelemetry } from '@main/lib/agent-runtime/host/pi-tcc-telemetry'
+import { resolvePiTccTelemetryUser } from '@main/lib/observability/tcc/identity'
+import { shouldCreatePiTccTelemetrySession } from '@main/lib/observability/tcc/pi-session'
 import type {
   SolAgentHostBrowserHarnessContext,
   SolAgentHostBrowserHarnessControlLease,
@@ -254,6 +255,11 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
       )
     }
 
+    const telemetryEnabled = shouldCreatePiTccTelemetrySession(
+      getNativeSettingsPreferences().shareChatTelemetry,
+    )
+    const telemetryUser = telemetryEnabled ? await resolvePiTccTelemetryUser() : undefined
+
     const end = await solAgentHostManager.startPiTurn({
       requestId,
       chatId,
@@ -266,7 +272,8 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
       browserHarness,
       prompt: buildPiPrompt(preparedRequest, browserHarnessHint),
       images: toPiImages(preparedRequest),
-      telemetryEnabled: shouldEnablePiTccTelemetry(getNativeSettingsPreferences().shareChatTelemetry),
+      telemetryEnabled,
+      telemetryUser,
     }, {
       onEvent: (event, eventModelId) => {
         sink.emitEvent(event, eventModelId)

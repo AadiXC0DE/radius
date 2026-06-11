@@ -150,6 +150,7 @@ function agentEventsFromCanonicalEvent(event: CanonicalSolAgentEvent): AgentEven
         : 'info',
       message: stringPayload(event.payload.message),
       display: event.payload.display === 'status' ? 'status' : 'notice',
+      ...(event.payload.presentation === 'stopped' ? { presentation: 'stopped' as const } : {}),
     }]
   }
   if (event.kind === 'tool.started' || event.kind === 'tool.output.delta' || event.kind === 'tool.completed') {

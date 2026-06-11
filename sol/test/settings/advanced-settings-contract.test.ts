@@ -54,6 +54,93 @@ const NATIVE_CHAT_RENDER_SOURCE = readFileSync(
   join(process.cwd(), 'native/macos-settings/src/controllers/render_chat.inc.mm'),
   'utf8',
 )
+
+test('native settings expose a WorkOS account pane first', () => {
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'account'[\s\S]*'tabs'[\s\S]*'privacy'[\s\S]*'profiles'[\s\S]*'chat'[\s\S]*'shortcuts'[\s\S]*'advanced'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /case 'account':[\s\S]*kind: 'account'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /const accountTitle = workOSAuthSession\.authenticated && workOSAuthSession\.user[\s\S]*getWorkOSAuthUserFirstName\(workOSAuthSession\.user\)/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /title: accountTitle/,
+  )
+  assert.doesNotMatch(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /id: 'user-id'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /getWorkOSAuthSession/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /sol-workos-auth:\/\/callback/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /actionPayload: \{ type: 'connect-workos-auth', screenHint: 'sign-in' \}/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /id: 'name',\s+label: 'Name',\s+value: getWorkOSAuthUserDisplayName\(workOSAuthSession\.user\),\s+buttonLabel: '',/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /id: 'email',\s+label: 'Email',\s+value: workOSAuthSession\.user\.email,\s+buttonLabel: '',/,
+  )
+  assert.doesNotMatch(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /id: 'name',\s+label: 'Name',[\s\S]{0,240}disconnect-workos-auth/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /case 'connect-workos-auth':/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /case 'disconnect-workos-auth':/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /function closeMacPresenterAfterAccountSignOut\(\): void[\s\S]*clearTimeout\(macRefreshTimer\)[\s\S]*macPresenter\?\.close\(\)/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /case 'disconnect-workos-auth':[\s\S]*signOutOfWorkOSAuth\(\)[\s\S]*closeMacPresenterAfterAccountSignOut\(\)/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /- \(void\)renderAccountPane:\(NSDictionary\*\)pane/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /\[self renderAccountPane:pane\]/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /NSUInteger rowCount = fields\.count > 0 \? fields\.count : fallbackLabels\.count;/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /NSArray<NSString\*>\* fallbackButtons = @\[ @"", @"", @"Change\.\.\." \];/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /NSButton\* signOutButton = \[self makeButton:@"Sign Out" action:@selector\(performNativeRowAction:\)\]/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /@"type" : @"disconnect-workos-auth"/,
+  )
+})
 test('advanced settings omit removed rows', () => {
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -88,7 +175,7 @@ test('advanced settings omit removed rows', () => {
 test('info settings expose app version and update channel dropdown', () => {
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'about'/,
+    /case 'about':/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -488,9 +575,15 @@ test('native settings refreshes provider state after Pi config file edits', () =
     SETTINGS_ROUTER_SOURCE,
     /export async function shutdownSettingsRouter\(\): Promise<void>[\s\S]*await stopPiConfigRefreshWatcher\(\)/,
   )
+  // shutdownSettingsRouter runs inside the timeout-guarded quit cleanup that
+  // before-quit kicks off (runAppQuitCleanup), not inline in the handler.
   assert.match(
     MAIN_SOURCE,
-    /app\.on\('before-quit', \(\) => \{[\s\S]*shutdownSettingsRouter\(\)/,
+    /async function runAppQuitCleanup\(\): Promise<void>[\s\S]*shutdownSettingsRouter\(\)/,
+  )
+  assert.match(
+    MAIN_SOURCE,
+    /app\.on\('before-quit', \(event\) => \{[\s\S]*runAppQuitCleanup\(\)/,
   )
 })
 

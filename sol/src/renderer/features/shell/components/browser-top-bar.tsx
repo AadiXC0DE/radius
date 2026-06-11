@@ -12,6 +12,7 @@ import { useDragOrClick } from '@renderer/shared/hooks/use-drag-or-click'
 import { resolvePageTopBarTint } from '@renderer/features/shell/lib/page-topbar-tint'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/lib/tab-manager'
+import type { PageZoomIndicatorState } from '@shared/page-zoom'
 import {
   buildNavigationHistoryMenuEntries,
   goToNavigationHistoryIndex,
@@ -57,6 +58,7 @@ interface BrowserTopBarProps {
   pageThemeColor?: string | null
   isLoading: boolean
   loadProgress?: number
+  pageZoomIndicator?: PageZoomIndicatorState | null
   canGoBack: boolean
   canGoForward: boolean
   onSubmit: (value: string) => void
@@ -124,6 +126,7 @@ export default function BrowserTopBar({
   pageThemeColor = null,
   isLoading,
   loadProgress,
+  pageZoomIndicator = null,
   canGoBack,
   canGoForward,
   onSubmit,
@@ -307,6 +310,7 @@ export default function BrowserTopBar({
               url={url}
               isLoading={isLoading}
               loadProgress={loadProgress}
+              pageZoomIndicator={pageZoomIndicator}
               onSubmit={onSubmit}
               webContents={webContents}
               onReload={reloadAddressBar}
@@ -410,6 +414,7 @@ export default function BrowserTopBar({
           <BookmarksBar
             items={newtabBookmarks}
             onOpenUrl={onSubmit}
+            host={webContents}
             faviconSource={webContents}
           />
         </BrowserFrameBenchmarkProfiler>

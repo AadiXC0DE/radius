@@ -14,6 +14,7 @@ import {
   isSidebarPinnedGroupSourceExitActive,
   prepareSidebarPinnedTargetTable,
   resolvePreparedSidebarPinnedTarget,
+  resolveSidebarPinnedGroupReorderTargetIndex,
   resolveSidebarPinnedGroupBottomDropTarget,
   resolveSidebarPinnedGroupReleasePendingDrop,
   resolveSidebarPinnedGroupSourceExitBoundaryClientY,
@@ -23,6 +24,7 @@ import {
   shouldCommitSidebarPinnedGroupDropOnRelease,
   shouldUseSidebarPinnedDropZoneRelease,
   shouldFadeSidebarPinnedGroupDivider,
+  shouldPrioritizePinnedGroupReorderInPinnedArea,
   stabilizeSidebarPinnedGroupDropTarget,
 } from '../../src/renderer/features/tabs/lib/sidebar-pinned-section-layout.ts'
 import {
@@ -63,6 +65,92 @@ test('non-empty pinned drop zone keeps the rendered pinned section bounds', () =
   })
 
   assert.deepEqual(zone, sectionRect)
+})
+
+test('pinned group pointer inside pinned group area keeps reorder ahead of unpin preview', () => {
+  const groupDropZoneRect = {
+    bottom: 300,
+    height: 220,
+    left: 8,
+    right: 248,
+    top: 80,
+    width: 240,
+    x: 8,
+    y: 80,
+    toJSON: () => ({}),
+  } as DOMRect
+
+  assert.equal(
+    shouldPrioritizePinnedGroupReorderInPinnedArea({
+      groupDropZoneRect,
+      groupPinned: true,
+      pointer: { clientX: 128, clientY: 210 },
+    }),
+    true,
+  )
+  assert.equal(
+    shouldPrioritizePinnedGroupReorderInPinnedArea({
+      groupDropZoneRect,
+      groupPinned: true,
+      pointer: { clientX: 128, clientY: 306 },
+      slopPx: 4,
+    }),
+    false,
+  )
+  assert.equal(
+    shouldPrioritizePinnedGroupReorderInPinnedArea({
+      groupDropZoneRect,
+      groupPinned: false,
+      pointer: { clientX: 128, clientY: 210 },
+    }),
+    false,
+  )
+})
+
+test('pinned group reorder uses dragged directional edges like normal group reorder', () => {
+  const groups = [
+    { id: 'first', pinned: true },
+    { id: 'dragged', pinned: true },
+    { id: 'last', pinned: true },
+  ]
+  const rects = new Map([
+    ['first', { height: 100, top: 100 }],
+    ['dragged', { height: 72, top: 220 }],
+    ['last', { height: 100, top: 340 }],
+  ])
+  const readGroupClientRect = (groupId: string) => rects.get(groupId) ?? null
+
+  assert.equal(
+    resolveSidebarPinnedGroupReorderTargetIndex({
+      direction: 'down',
+      draggedBounds: { bottom: 388, top: 316 },
+      draggedGroupId: 'dragged',
+      readGroupClientRect,
+      tabGroups: groups,
+    }),
+    null,
+    'downward drag should not advance until the bottom edge crosses the next midpoint',
+  )
+  assert.equal(
+    resolveSidebarPinnedGroupReorderTargetIndex({
+      direction: 'down',
+      draggedBounds: { bottom: 392, top: 320 },
+      draggedGroupId: 'dragged',
+      readGroupClientRect,
+      tabGroups: groups,
+    }),
+    2,
+  )
+  assert.equal(
+    resolveSidebarPinnedGroupReorderTargetIndex({
+      direction: 'up',
+      draggedBounds: { bottom: 154, top: 82 },
+      draggedGroupId: 'dragged',
+      readGroupClientRect,
+      tabGroups: groups,
+    }),
+    0,
+  )
 })
 
 test('prepared pinned target table resolves tile index and rect by lookup', () => {

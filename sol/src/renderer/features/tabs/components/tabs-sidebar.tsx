@@ -86,8 +86,12 @@ import {
   SIDEBAR_FOOTER_RUNTIME_ROW_KEY,
   createSidebarRuntimeTransformCommand,
   type SidebarDragTransactionActiveDrag,
+  type SidebarRuntimeTransformCommand,
 } from '@renderer/features/tabs/lib/sidebar-drag-transaction'
-import { logSidebarDragDebug } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
+import {
+  logSidebarDragDebug,
+  logSidebarDragDebugAlways,
+} from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
 import {
   prepareSidebarDragScene,
   resolvePreparedSidebarDragSceneTargetCommand,
@@ -105,7 +109,9 @@ import { useDragOrClick } from '@renderer/shared/hooks/use-drag-or-click'
 
 type SidebarStyle = CSSProperties & Record<`--${string}`, string | number | undefined>
 type DraggingGroupVisual = { groupId: string; offsetY: number }
+type PinnedGroupReorderPreview = { groupId: string; targetGroupIndex: number }
 type SidebarRenderRows = ReturnType<typeof useSidebarLayoutState>['renderRows']
+const SIDEBAR_SCROLL_AFFORDANCE_EPSILON_PX = 0.5
 
 const SIDEBAR_WINDOW_DRAG_INTERACTIVE_SELECTOR = [
   'button',
@@ -128,6 +134,22 @@ function shouldStartSidebarWindowDrag(event: PointerEvent<HTMLElement>): boolean
   return !target.closest(SIDEBAR_WINDOW_DRAG_INTERACTIVE_SELECTOR)
 }
 
+function omitFooterRuntimeTransform(
+  command: SidebarRuntimeTransformCommand,
+  footerDocked: boolean,
+): SidebarRuntimeTransformCommand {
+  if (!footerDocked || !command.transforms.has(SIDEBAR_FOOTER_RUNTIME_ROW_KEY)) {
+    return command
+  }
+
+  const transforms = new Map(command.transforms)
+  transforms.delete(SIDEBAR_FOOTER_RUNTIME_ROW_KEY)
+  return {
+    ...command,
+    transforms,
+  }
+}
+
 type PreparedSidebarRenderRows = {
   groupHeaderIndexById: ReadonlyMap<string, number>
   insertionTopByIndex: readonly number[]
@@ -136,6 +158,70 @@ type PreparedSidebarRenderRows = {
 
 function dragFramePx(value: number): string {
   return `${Math.round(value * 100) / 100}px`
+}
+
+function projectPinnedTabGroupsForReorder<T extends { id: string }>(
+  groups: readonly T[],
+  preview: PinnedGroupReorderPreview | null,
+): T[] {
+  if (!preview) return [...groups]
+  const sourceIndex = groups.findIndex((group) => group.id === preview.groupId)
+  if (sourceIndex < 0) return [...groups]
+  const next = [...groups]
+  const [draggedGroup] = next.splice(sourceIndex, 1)
+  if (!draggedGroup) return [...groups]
+  const targetIndex = Math.max(0, Math.min(preview.targetGroupIndex, next.length))
+  next.splice(targetIndex, 0, draggedGroup)
+  return next
+}
+
+function resolvePinnedGroupEntryOrder(
+  entry: TabSlotEntry,
+  tabOrderById: ReadonlyMap<number, number>,
+): number {
+  const orders = [
+    tabOrderById.get(entry.tab.tabId),
+    ...entry.leaves.map((leaf) => tabOrderById.get(leaf.tabId)),
+  ].filter((order): order is number => order !== undefined)
+  return Math.min(...orders, Number.MAX_SAFE_INTEGER)
+}
+
+function sidebarDebugRect(element: Element | null | undefined) {
+  if (!element) return null
+  const rect = element.getBoundingClientRect()
+  return {
+    bottom: Math.round(rect.bottom * 100) / 100,
+    height: Math.round(rect.height * 100) / 100,
+    left: Math.round(rect.left * 100) / 100,
+    right: Math.round(rect.right * 100) / 100,
+    top: Math.round(rect.top * 100) / 100,
+    width: Math.round(rect.width * 100) / 100,
+  }
+}
+
+function sidebarDebugElementSnapshot(element: HTMLElement | null | undefined) {
+  if (!element) return null
+  const style = window.getComputedStyle(element)
+  return {
+    className: element.className,
+    dataset: {
+      dragState: element.dataset.dragState ?? null,
+      dragging: element.dataset.dragging ?? null,
+      groupPinPreview: element.dataset.groupPinPreview ?? null,
+      groupUnpinPreview: element.dataset.groupUnpinPreview ?? null,
+      groupId: element.dataset.groupId ?? null,
+      normalGroupPreview: element.dataset.normalGroupPreview ?? null,
+      rowKind: element.dataset.rowKind ?? null,
+    },
+    overflow: {
+      x: style.overflowX,
+      y: style.overflowY,
+    },
+    position: style.position,
+    rect: sidebarDebugRect(element),
+    transform: style.transform === 'none' ? null : style.transform,
+    zIndex: style.zIndex,
+  }
 }
 
 function dragGhostNeedsReactCommit(
@@ -165,14 +251,100 @@ function applyRendererDragGhostFrame(
   }
 }
 
+type DraggingGroupOverlayRow = {
+  clone: HTMLElement
+  source: HTMLElement
+}
+
+type DraggingGroupOverlay = {
+  container: HTMLDivElement
+  groupId: string
+  rows: DraggingGroupOverlayRow[]
+}
+
+let activeDraggingGroupOverlay: DraggingGroupOverlay | null = null
+
+function sortedDraggingGroupRows(rowElements: ReadonlySet<HTMLElement>): HTMLElement[] {
+  return [...rowElements].sort((a, b) => {
+    const aRect = a.getBoundingClientRect()
+    const bRect = b.getBoundingClientRect()
+    if (aRect.top !== bRect.top) return aRect.top - bRect.top
+    return aRect.left - bRect.left
+  })
+}
+
+function clearDraggingGroupOverlay() {
+  const overlay = activeDraggingGroupOverlay
+  if (!overlay) return
+  for (const { source } of overlay.rows) {
+    source.style.removeProperty('opacity')
+    source.style.removeProperty('pointer-events')
+  }
+  overlay.container.remove()
+  activeDraggingGroupOverlay = null
+}
+
+function cloneDraggingGroupRow(source: HTMLElement): HTMLElement {
+  const clone = source.cloneNode(true) as HTMLElement
+  clone.removeAttribute('id')
+  clone.setAttribute('aria-hidden', 'true')
+  clone.dataset.dragOverlay = 'true'
+  clone.querySelectorAll<HTMLElement>('[id]').forEach((element) => element.removeAttribute('id'))
+  clone.querySelectorAll<HTMLElement>('button, input, [tabindex]').forEach((element) => {
+    element.tabIndex = -1
+  })
+  clone.style.position = 'fixed'
+  clone.style.margin = '0'
+  clone.style.pointerEvents = 'none'
+  clone.style.transform = 'none'
+  clone.style.zIndex = '2147483647'
+  return clone
+}
+
+function ensureDraggingGroupOverlay(
+  groupId: string,
+  rowElements: readonly HTMLElement[],
+): DraggingGroupOverlay {
+  const current = activeDraggingGroupOverlay
+  const sourcesMatch =
+    current?.groupId === groupId &&
+    current.rows.length === rowElements.length &&
+    current.rows.every((row, index) => row.source === rowElements[index])
+  if (current && sourcesMatch) return current
+
+  clearDraggingGroupOverlay()
+  const container = document.createElement('div')
+  container.className = 'tabs-sidebar__group-drag-overlay'
+  container.setAttribute('aria-hidden', 'true')
+  const rows = rowElements.map((source) => {
+    const clone = cloneDraggingGroupRow(source)
+    container.append(clone)
+    return { clone, source }
+  })
+  document.body.append(container)
+  activeDraggingGroupOverlay = { container, groupId, rows }
+  return activeDraggingGroupOverlay
+}
+
 function applyDraggingGroupVisualFrame(
   groupRowElements: ReadonlyMap<string, ReadonlySet<HTMLElement>>,
   visual: DraggingGroupVisual,
 ) {
   const rowElements = groupRowElements.get(visual.groupId)
   if (!rowElements) return
-  for (const element of rowElements) {
+  const sortedRows = sortedDraggingGroupRows(rowElements)
+  for (const element of sortedRows) {
     element.style.setProperty('--tabs-sidebar-group-drag-y', dragFramePx(visual.offsetY))
+  }
+  const overlay = ensureDraggingGroupOverlay(visual.groupId, sortedRows)
+  for (const { clone, source } of overlay.rows) {
+    source.style.setProperty('opacity', '0', 'important')
+    source.style.setProperty('pointer-events', 'none')
+    const rect = source.getBoundingClientRect()
+    clone.style.left = dragFramePx(rect.left)
+    clone.style.top = dragFramePx(rect.top)
+    clone.style.width = dragFramePx(rect.width)
+    clone.style.height = dragFramePx(rect.height)
   }
 }
 
@@ -180,6 +352,7 @@ function clearDraggingGroupVisualFrame(
   groupRowElements: ReadonlyMap<string, ReadonlySet<HTMLElement>>,
   groupId: string,
 ) {
+  clearDraggingGroupOverlay()
   const rowElements = groupRowElements.get(groupId)
   if (!rowElements) return
   for (const element of rowElements) {
@@ -269,6 +442,35 @@ function prepareSidebarRenderRows(rows: SidebarRenderRows): PreparedSidebarRende
   }
 }
 
+function summarizeSidebarDebugRows(rows: SidebarRenderRows) {
+  return rows.map((row, index) => ({
+    groupId: row.kind === 'group-header' || row.kind === 'group-tab'
+      ? row.group.id
+      : row.kind === 'group-spacer'
+        ? row.groupId
+        : null,
+    height: row.layout.height,
+    index,
+    kind: row.kind,
+    motionKey: row.motionKey,
+    pendingDrop: row.kind === 'group-tab' ? row.isPendingDrop : false,
+    renderKey: row.renderKey,
+    tabId: row.kind === 'group-tab' || row.kind === 'ungrouped-tab'
+      ? row.tabId
+      : null,
+    top: row.layout.top,
+  }))
+}
+
+function summarizeSidebarDebugGroups(groups: readonly { id: string; pinned?: boolean; tabIds: readonly number[] }[]) {
+  return groups.map((group, index) => ({
+    id: group.id,
+    index,
+    pinned: group.pinned ?? false,
+    tabIds: group.tabIds,
+  }))
+}
+
 /**
  * Vertical-tabs sidebar layout. Activated by Settings → Tabs → Sidebar.
  *
@@ -331,6 +533,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     deleteWorktreeFromProjectGroup,
     duplicateTab,
     moveTabToSidebarSlot,
+    renameChatTab,
     renameTabGroup,
     reload,
     restoreLastRecentlyClosedEntry,
@@ -369,7 +572,10 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   const [hoveredGroupId, setHoveredGroupId] = useState<string | null>(null)
   const [draggingTabId, setDraggingTabId] = useState<number | null>(null)
   const [draggingGroupVisual, setDraggingGroupVisual] = useState<DraggingGroupVisual | null>(null)
+  const [normalGroupDragPreviewGroupId, setNormalGroupDragPreviewGroupId] = useState<string | null>(null)
+  const [pinnedGroupReorderPreview, setPinnedGroupReorderPreview] = useState<PinnedGroupReorderPreview | null>(null)
   const [tornOutGroupId, setTornOutGroupId] = useState<string | null>(null)
+  const [pinnedGroupDragPreviewGroupId, setPinnedGroupDragPreviewGroupId] = useState<string | null>(null)
   const [tornOutTabId, setTornOutTabId] = useState<number | null>(null)
   const [reorderingTabId, setReorderingTabId] = useState<number | null>(null)
   const [pinnedDropTargetActive, setPinnedDropTargetActive] = useState(false)
@@ -380,6 +586,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     useState<SidebarBlockReorderPreviewState | null>(null)
   const [holdNormalRowsForPinnedTabHandoff, setHoldNormalRowsForPinnedTabHandoff] = useState(false)
   const [normalTabsScrolledUnderPinned, setNormalTabsScrolledUnderPinned] = useState(false)
+  const [normalTabsScrolledUnderFooter, setNormalTabsScrolledUnderFooter] = useState(false)
   const draggingGroupVisualRef = useRef<DraggingGroupVisual | null>(null)
   const rendererDragGhostRef = useRef<SidebarRendererDragGhost | null>(null)
   const rendererDragGhostElementRef = useRef<HTMLDivElement | null>(null)
@@ -387,6 +594,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   const pinnedSectionElementRef = useRef<HTMLDivElement | null>(null)
   const scrollAreaElementRef = useRef<HTMLDivElement | null>(null)
   const scrollDividerRafRef = useRef<number | null>(null)
+  const scrollAreaResizeObserverRef = useRef<ResizeObserver | null>(null)
   const sidebarRuntimeTransformFrameRef = useRef(new Map<string, string>())
   const sidebarPinnedRuntimeTransformFrameRef = useRef(new Map<string, string>())
   const runtimePreviewGroupIdRef = useRef<string | null>(null)
@@ -397,6 +605,8 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     first: null,
     second: null,
   })
+  const sidebarLayoutDebugFrameBudgetRef = useRef(0)
+  const sidebarLayoutDebugSignatureRef = useRef<string | null>(null)
   const [sidebarMotionSuppressed, setSidebarMotionSuppressed] = useState(false)
   const sidebarDragVisualActive =
     draggingTabId !== null ||
@@ -425,37 +635,9 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       if (secondFrameId !== null) window.cancelAnimationFrame(secondFrameId)
     }
   }, [sidebarDragVisualActive])
-  const updateNormalTabsScrolledUnderPinned = useCallback((element: HTMLDivElement | null) => {
-    const nextScrolled = element ? element.scrollTop > 0.5 : false
-    setNormalTabsScrolledUnderPinned((previous) =>
-      previous === nextScrolled ? previous : nextScrolled
-    )
-  }, [])
-  const setScrollAreaElement = useCallback((element: HTMLDivElement | null) => {
-    scrollAreaElementRef.current = element
-    if (scrollDividerRafRef.current !== null) {
-      window.cancelAnimationFrame(scrollDividerRafRef.current)
-      scrollDividerRafRef.current = null
-    }
-    updateNormalTabsScrolledUnderPinned(element)
-  }, [updateNormalTabsScrolledUnderPinned])
-  const handleSidebarScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
-    const element = event.currentTarget
-    scrollAreaElementRef.current = element
-    if (scrollDividerRafRef.current !== null) return
-    scrollDividerRafRef.current = window.requestAnimationFrame(() => {
-      scrollDividerRafRef.current = null
-      updateNormalTabsScrolledUnderPinned(element)
-    })
-  }, [updateNormalTabsScrolledUnderPinned])
-  useEffect(() => () => {
-    if (scrollDividerRafRef.current !== null) {
-      window.cancelAnimationFrame(scrollDividerRafRef.current)
-      scrollDividerRafRef.current = null
-    }
-  }, [])
   const {
     moveTabToUnpinnedSidebarSlot,
+    reorderPinnedTabGroup,
     reorderUnpinnedTabBlock,
     reorderUnpinnedTabGroup,
   } = useSidebarTabReorderShims({
@@ -522,7 +704,9 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     draggingGroupVisual,
     dragSourceGroupPlaceholder,
     hoverInsertionState,
+    normalGroupDragPreviewGroupId,
     pendingGroupDrop,
+    pinnedGroupDragPreviewGroupId,
     pinningPreviewTabId,
     reorderingTabId,
     tabById,
@@ -551,15 +735,43 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     pinnedTabSlotEntries.length === 1 &&
     draggedOutPinnedTabId !== null
   const pinnedTabGroups = useMemo(
-    () => sidebarTabGroups.filter((group) => group.pinned),
-    [sidebarTabGroups],
+    () => sidebarTabGroups.filter((group) =>
+      group.pinned && group.id !== normalGroupDragPreviewGroupId
+    ),
+    [normalGroupDragPreviewGroupId, sidebarTabGroups],
+  )
+  const previewPinnedTabGroups = useMemo(() => {
+    if (!pinnedGroupDragPreviewGroupId) return pinnedTabGroups
+    const previewGroup = sidebarTabGroups.find((group) =>
+      group.id === pinnedGroupDragPreviewGroupId && !group.pinned
+    )
+    if (!previewGroup) return pinnedTabGroups
+    return [
+      ...pinnedTabGroups,
+      {
+        ...previewGroup,
+        pinned: true,
+      },
+    ]
+  }, [pinnedGroupDragPreviewGroupId, pinnedTabGroups, sidebarTabGroups])
+  const reorderedPreviewPinnedTabGroups = useMemo(
+    () => projectPinnedTabGroupsForReorder(previewPinnedTabGroups, pinnedGroupReorderPreview),
+    [pinnedGroupReorderPreview, previewPinnedTabGroups],
   )
   const visualPinnedTabGroups = useMemo(
-    () => projectSidebarTabGroupsForPreview(pinnedTabGroups, renderPendingGroupDrop),
-    [pinnedTabGroups, renderPendingGroupDrop],
+    () => projectSidebarTabGroupsForPreview(reorderedPreviewPinnedTabGroups, renderPendingGroupDrop),
+    [reorderedPreviewPinnedTabGroups, renderPendingGroupDrop],
   )
   const pinnedGroupTabIds = useMemo(
     () => new Set(visualPinnedTabGroups.flatMap((group) => group.tabIds)),
+    [visualPinnedTabGroups],
+  )
+  const pinnedGroupTabOrderById = useMemo(
+    () => new Map(
+      visualPinnedTabGroups
+        .flatMap((group) => group.tabIds)
+        .map((tabId, index) => [tabId, index] as const),
+    ),
     [visualPinnedTabGroups],
   )
   const pendingPinnedGroupTabId = useMemo(() => {
@@ -579,11 +791,16 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     [dragSourceGroupPlaceholder, renderPendingGroupDrop, visualPinnedTabGroups],
   )
   const pinnedGroupTabSlotEntries = useMemo(
-    () => tabSlotEntries.filter((entry) =>
-      pinnedGroupTabIds.has(entry.tab.tabId) ||
-      entry.leaves.some((leaf) => leaf.tabId === pendingPinnedGroupTabId),
-    ),
-    [pendingPinnedGroupTabId, pinnedGroupTabIds, tabSlotEntries],
+    () => tabSlotEntries
+      .filter((entry) =>
+        pinnedGroupTabIds.has(entry.tab.tabId) ||
+        entry.leaves.some((leaf) => leaf.tabId === pendingPinnedGroupTabId),
+      )
+      .sort((left, right) =>
+        resolvePinnedGroupEntryOrder(left, pinnedGroupTabOrderById) -
+        resolvePinnedGroupEntryOrder(right, pinnedGroupTabOrderById)
+      ),
+    [pendingPinnedGroupTabId, pinnedGroupTabIds, pinnedGroupTabOrderById, tabSlotEntries],
   )
   const pinnedGroupSidebarSlots = useMemo(
     () => buildSidebarSlotsWithPlaceholder(
@@ -620,11 +837,21 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
         : null
     return {
       activePreviewGroupId,
+      animateRowsDuringGroupDrag: pinnedGroupReorderPreview !== null,
+      draggingGroupId: draggingGroupVisual?.groupId ?? null,
+      holdRemovedGroupId: normalGroupDragPreviewGroupId,
       isDraggingGroupVisual: Boolean(draggingGroupVisual),
       pendingPreviewTabId: renderPendingGroupDrop?.tabId ?? null,
       reorderingTabId,
     }
-  }, [draggingGroupVisual, pinnedTabGroups, renderPendingGroupDrop, reorderingTabId])
+  }, [
+    draggingGroupVisual,
+    normalGroupDragPreviewGroupId,
+    pinnedGroupReorderPreview,
+    pinnedTabGroups,
+    renderPendingGroupDrop,
+    reorderingTabId,
+  ])
 
   const {
     computeSidebarBlockTargetIndex,
@@ -669,6 +896,76 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     tornOutGroupId,
     tornOutTabId,
   })
+  const updateSidebarScrollAffordances = useCallback((element: HTMLDivElement | null) => {
+    const nextScrolled = element ? element.scrollTop > 0.5 : false
+    const listElement = stripRef.current
+    const listBottom = element && listElement
+      ? listElement.offsetTop + listElement.offsetHeight
+      : null
+    const viewportBottom = element
+      ? element.scrollTop + element.clientHeight
+      : null
+    const nextScrolledUnderFooter =
+      listBottom !== null && viewportBottom !== null
+        ? viewportBottom < listBottom - SIDEBAR_SCROLL_AFFORDANCE_EPSILON_PX
+        : false
+    setNormalTabsScrolledUnderPinned((previous) =>
+      previous === nextScrolled ? previous : nextScrolled
+    )
+    setNormalTabsScrolledUnderFooter((previous) =>
+      previous === nextScrolledUnderFooter ? previous : nextScrolledUnderFooter
+    )
+  }, [stripRef])
+  const scheduleSidebarScrollAffordanceUpdate = useCallback((element?: HTMLDivElement | null) => {
+    const target = element ?? scrollAreaElementRef.current
+    if (scrollDividerRafRef.current !== null) return
+    scrollDividerRafRef.current = window.requestAnimationFrame(() => {
+      scrollDividerRafRef.current = null
+      updateSidebarScrollAffordances(target)
+    })
+  }, [updateSidebarScrollAffordances])
+  const setScrollAreaElement = useCallback((element: HTMLDivElement | null) => {
+    scrollAreaElementRef.current = element
+    scrollAreaResizeObserverRef.current?.disconnect()
+    scrollAreaResizeObserverRef.current = null
+    if (scrollDividerRafRef.current !== null) {
+      window.cancelAnimationFrame(scrollDividerRafRef.current)
+      scrollDividerRafRef.current = null
+    }
+    updateSidebarScrollAffordances(element)
+
+    const ResizeObserverCtor = window.ResizeObserver
+    if (!element || !ResizeObserverCtor) return
+
+    const observer = new ResizeObserverCtor(() => {
+      scheduleSidebarScrollAffordanceUpdate(element)
+    })
+    observer.observe(element)
+    scrollAreaResizeObserverRef.current = observer
+  }, [scheduleSidebarScrollAffordanceUpdate, updateSidebarScrollAffordances])
+  const handleSidebarScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
+    const element = event.currentTarget
+    scrollAreaElementRef.current = element
+    scheduleSidebarScrollAffordanceUpdate(element)
+  }, [scheduleSidebarScrollAffordanceUpdate])
+  useEffect(() => () => {
+    if (scrollDividerRafRef.current !== null) {
+      window.cancelAnimationFrame(scrollDividerRafRef.current)
+      scrollDividerRafRef.current = null
+    }
+    scrollAreaResizeObserverRef.current?.disconnect()
+    scrollAreaResizeObserverRef.current = null
+  }, [])
+  useLayoutEffect(() => {
+    scheduleSidebarScrollAffordanceUpdate()
+  }, [
+    collapsed,
+    pinnedGroupLayout.totalHeight,
+    renderRows.length,
+    scheduleSidebarScrollAffordanceUpdate,
+    sidebarLayout.totalHeight,
+    sidebarWidth,
+  ])
   const readRendererDragGhost = useCallback(() => rendererDragGhostRef.current, [])
   const setRendererDragGhostFast = useCallback((action: SetStateAction<SidebarRendererDragGhost | null>) => {
     const previous = rendererDragGhostRef.current
@@ -706,6 +1003,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       setDraggingGroupVisual(next)
     }
   }, [sidebarGroupRowElementRefs])
+  useEffect(() => clearDraggingGroupOverlay, [])
 
   const cancelSidebarRuntimeReorderPreviewSettle = useCallback(() => {
     const scheduled = sidebarRuntimeProjectionSettleRafRef.current
@@ -835,7 +1133,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     if (preparedCommand) {
       recordSidebarDragPerformanceCounter('targetTableHits')
     }
-    const runtimeCommand =
+    const rawRuntimeCommand =
       preparedCommand?.runtimeCommand ??
       (() => {
         const projection = computeSidebarRuntimeRowTransformProjection({
@@ -843,7 +1141,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
         })
         return projection ? createSidebarRuntimeTransformCommand(projection) : null
       })()
-    if (!runtimeCommand) {
+    if (!rawRuntimeCommand) {
       logSidebarDragDebug('normal-drag:runtime-preview:runtime-command-null', {
         next,
         preparedCommand: Boolean(preparedCommand),
@@ -852,9 +1150,12 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       clearSidebarRuntimeReorderPreview()
       return false
     }
+    const runtimeCommand = omitFooterRuntimeTransform(rawRuntimeCommand, normalTabsScrolledUnderFooter)
 
     logSidebarDragDebug('normal-drag:runtime-preview:apply', {
       footerElementFound: sidebarRowElementRefs.current.has(SIDEBAR_FOOTER_RUNTIME_ROW_KEY),
+      footerTransformSuppressed:
+        normalTabsScrolledUnderFooter && rawRuntimeCommand.transforms.has(SIDEBAR_FOOTER_RUNTIME_ROW_KEY),
       footerTransform: runtimeCommand.transforms.get(SIDEBAR_FOOTER_RUNTIME_ROW_KEY) ?? null,
       next,
       preparedCommand: Boolean(preparedCommand),
@@ -908,6 +1209,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     cancelSidebarRuntimeReorderPreviewSettle,
     clearSidebarRuntimeReorderPreview,
     computeSidebarRuntimeRowTransformProjection,
+    normalTabsScrolledUnderFooter,
     sidebarRowElementRefs,
     updatePendingGroupDropCommitIntent,
   ])
@@ -953,7 +1255,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     if (preparedCommand) {
       recordSidebarDragPerformanceCounter('targetTableHits')
     }
-    const runtimeCommand =
+    const rawRuntimeCommand =
       preparedCommand?.runtimeCommand ??
       (() => {
         const projection = computeSidebarRuntimeRowTransformProjection({
@@ -961,7 +1263,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
         })
         return projection ? createSidebarRuntimeTransformCommand(projection) : null
       })()
-    if (!runtimeCommand) {
+    if (!rawRuntimeCommand) {
       logSidebarDragDebug('group-drag:runtime-block-preview:runtime-command-null', {
         hasPreparedScene,
         next,
@@ -971,12 +1273,15 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       clearSidebarRuntimeReorderPreview()
       return false
     }
+    const runtimeCommand = omitFooterRuntimeTransform(rawRuntimeCommand, normalTabsScrolledUnderFooter)
 
     const missingRowKeys = [...runtimeCommand.transforms.keys()]
       .filter((rowKey) => !sidebarRowElementRefs.current.has(rowKey))
       .slice(0, 40)
     logSidebarDragDebug('group-drag:runtime-block-preview:apply', {
       groupBackgroundHeights: [...runtimeCommand.groupBackgroundHeights.entries()].slice(0, 20),
+      footerTransformSuppressed:
+        normalTabsScrolledUnderFooter && rawRuntimeCommand.transforms.has(SIDEBAR_FOOTER_RUNTIME_ROW_KEY),
       hasPreparedScene,
       missingRowKeys,
       next,
@@ -996,6 +1301,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     cancelSidebarRuntimeReorderPreviewSettle,
     clearSidebarRuntimeReorderPreview,
     computeSidebarRuntimeRowTransformProjection,
+    normalTabsScrolledUnderFooter,
     sidebarRowElementRefs,
   ])
 
@@ -1151,6 +1457,73 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     },
     [setPinnedGroupsSectionElement],
   )
+
+  useLayoutEffect(() => {
+    const previewGroupId = pinnedGroupDragPreviewGroupId ?? normalGroupDragPreviewGroupId
+    if (!previewGroupId) return
+    const previewKind = pinnedGroupDragPreviewGroupId ? 'pin' : 'unpin'
+
+    const logGroupPinPreviewDom = (phase: 'layout' | 'raf' | 'second-raf') => {
+      const groupHeaderElement = sidebarRowElementRefs.current.get(
+        `group-header:${previewGroupId}`,
+      )
+      const groupHeaderRect = sidebarDebugRect(groupHeaderElement)
+      const samplePoint = groupHeaderRect
+        ? {
+            x: Math.round((groupHeaderRect.left + groupHeaderRect.right) / 2),
+            y: Math.round((groupHeaderRect.top + groupHeaderRect.bottom) / 2),
+          }
+        : null
+      const stackAtPreviewCenter = samplePoint
+        ? document.elementsFromPoint(samplePoint.x, samplePoint.y)
+            .slice(0, 8)
+            .map((element) => ({
+              className: element.className,
+              dataset: element instanceof HTMLElement
+                ? {
+                    dragState: element.dataset.dragState ?? null,
+                    dragging: element.dataset.dragging ?? null,
+                    groupPinPreview: element.dataset.groupPinPreview ?? null,
+                    groupUnpinPreview: element.dataset.groupUnpinPreview ?? null,
+                    groupId: element.dataset.groupId ?? null,
+                    normalGroupPreview: element.dataset.normalGroupPreview ?? null,
+                    rowKind: element.dataset.rowKind ?? null,
+                  }
+                : null,
+              tagName: element.tagName,
+            }))
+        : []
+      logSidebarDragDebug('group-drag:pin-state-preview:dom', {
+        groupHeader: sidebarDebugElementSnapshot(groupHeaderElement),
+        groupId: previewGroupId,
+        phase,
+        pinnedGroupRowsLength: pinnedGroupRows.length,
+        pinnedGroupTotalHeight: pinnedGroupLayout.totalHeight,
+        pinnedGroupsSection: sidebarDebugElementSnapshot(pinnedGroupsSectionRef.current),
+        pinnedSection: sidebarDebugElementSnapshot(pinnedSectionElementRef.current),
+        previewKind,
+        samplePoint,
+        scrollArea: sidebarDebugElementSnapshot(scrollAreaElementRef.current),
+        sidebar: sidebarDebugElementSnapshot(scrollAreaElementRef.current?.closest('.tabs-sidebar') as HTMLElement | null),
+        stackAtPreviewCenter,
+      })
+    }
+
+    logGroupPinPreviewDom('layout')
+    const rafId = window.requestAnimationFrame(() => {
+      logGroupPinPreviewDom('raf')
+      window.requestAnimationFrame(() => {
+        logGroupPinPreviewDom('second-raf')
+      })
+    })
+    return () => window.cancelAnimationFrame(rafId)
+  }, [
+    normalGroupDragPreviewGroupId,
+    pinnedGroupDragPreviewGroupId,
+    pinnedGroupLayout.totalHeight,
+    pinnedGroupRows.length,
+    sidebarRowElementRefs,
+  ])
 
   useLayoutEffect(() => {
     const element = pinnedGroupsSectionRef.current
@@ -1418,6 +1791,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     readStableGroupBottomClientY,
     readStableGroupTopClientY,
     rendererDragGhost,
+    reorderPinnedTabGroup,
     reorderTabBlock: reorderUnpinnedTabBlock,
     reorderTabGroup: reorderUnpinnedTabGroup,
     resetCollapsedGroupDragOpenDwell,
@@ -1428,8 +1802,12 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     setDragSourceGroupPlaceholder,
     setDraggingGroupVisual: setDraggingGroupVisualFast,
     setDraggingTabId,
+    setNormalGroupDragPreviewGroupId,
     setPinnedDropPreviewIndex,
     setPinnedDropTargetActive,
+    setPinnedGroupDragPreviewGroupId,
+    setPinnedGroupReorderPreview,
+    setTabGroupPinned,
     setTabPinned,
     setRendererDragGhost: setRendererDragGhostFast,
     setReorderingTabId,
@@ -1473,6 +1851,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     duplicateTab,
     focusSplitCell,
     removeTab,
+    renameChatTab,
     renameTabGroup,
     reload,
     restoreLastRecentlyClosedEntry,
@@ -1493,19 +1872,130 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   const effectiveSidebarMotionContext = useMemo(() => ({
     ...sidebarMotionContext,
     holdRowsForPinnedTabHandoff: holdNormalRowsForPinnedTabHandoff,
-  }), [holdNormalRowsForPinnedTabHandoff, sidebarMotionContext])
+    holdRemovedGroupId: pinnedGroupDragPreviewGroupId,
+  }), [holdNormalRowsForPinnedTabHandoff, pinnedGroupDragPreviewGroupId, sidebarMotionContext])
+  const normalSidebarMotionEnabled =
+    !sidebarMotionSuppressed ||
+    normalGroupDragPreviewGroupId !== null
+  const pinnedGroupSidebarMotionEnabled =
+    !sidebarMotionSuppressed ||
+    pinnedGroupReorderPreview !== null
+
+  useLayoutEffect(() => {
+    const dragRelatedStateActive =
+      sidebarDragVisualActive ||
+      sidebarMotionSuppressed ||
+      sidebarBlockReorderPreviewState !== null ||
+      pinnedGroupReorderPreview !== null ||
+      normalGroupDragPreviewGroupId !== null ||
+      pinnedGroupDragPreviewGroupId !== null
+    if (dragRelatedStateActive) {
+      sidebarLayoutDebugFrameBudgetRef.current = 8
+    } else if (sidebarLayoutDebugFrameBudgetRef.current > 0) {
+      sidebarLayoutDebugFrameBudgetRef.current -= 1
+    } else {
+      return
+    }
+
+    const rowRefKeys = [...sidebarRowElementRefs.current.keys()]
+      .filter((key) => key !== SIDEBAR_FOOTER_RUNTIME_ROW_KEY)
+      .sort()
+    const expectedRowKeys = [...renderRows, ...pinnedGroupRows].map((row) => row.renderKey)
+    const missingRowRefs = expectedRowKeys
+      .filter((rowKey) => !sidebarRowElementRefs.current.has(rowKey))
+      .slice(0, 40)
+    const extraRowRefs = rowRefKeys
+      .filter((rowKey) => !expectedRowKeys.includes(rowKey))
+      .slice(0, 40)
+    const runtimeTransformKeys = [...sidebarRuntimeTransformFrameRef.current.keys()].sort()
+    const pinnedRuntimeTransformKeys = [...sidebarPinnedRuntimeTransformFrameRef.current.keys()].sort()
+    const signature = JSON.stringify({
+      draggingGroupVisual,
+      draggingTabId,
+      expectedRowKeys,
+      missingRowRefs,
+      normalGroupDragPreviewGroupId,
+      pinnedGroupDragPreviewGroupId,
+      pinnedGroupReorderPreview,
+      pinnedRuntimeTransformKeys,
+      renderPendingGroupDrop,
+      reorderingTabId,
+      rowRefKeys,
+      runtimeTransformKeys,
+      sidebarBlockReorderPreviewState,
+      sidebarDragVisualActive,
+      sidebarMotionSuppressed,
+      tornOutGroupId,
+      tornOutTabId,
+    })
+    if (signature === sidebarLayoutDebugSignatureRef.current) return
+    sidebarLayoutDebugSignatureRef.current = signature
+
+    logSidebarDragDebugAlways('sidebar:layout-debug-snapshot', {
+      activeTabId,
+      dragRelatedStateActive,
+      draggingGroupVisual,
+      draggingTabId,
+      extraRowRefs,
+      missingRowRefs,
+      normalGroupDragPreviewGroupId,
+      normalRows: summarizeSidebarDebugRows(renderRows),
+      pinnedGroupDragPreviewGroupId,
+      pinnedGroupReorderPreview,
+      pinnedGroups: summarizeSidebarDebugGroups(visualPinnedTabGroups),
+      pinnedRows: summarizeSidebarDebugRows(pinnedGroupRows),
+      pinnedRuntimeTransformCount: pinnedRuntimeTransformKeys.length,
+      pinnedRuntimeTransformKeys: pinnedRuntimeTransformKeys.slice(0, 40),
+      renderPendingGroupDrop,
+      reorderingTabId,
+      rowRefCount: rowRefKeys.length,
+      rowRefKeys: rowRefKeys.slice(0, 80),
+      runtimeTransformCount: runtimeTransformKeys.length,
+      runtimeTransformKeys: runtimeTransformKeys.slice(0, 40),
+      sidebarBlockReorderPreviewState,
+      sidebarDragVisualActive,
+      sidebarMotionSuppressed,
+      tabGroups: summarizeSidebarDebugGroups(sidebarTabGroups),
+      tabOrder: tabs.map((tab) => ({
+        pinned: tab.pinned,
+        tabId: tab.tabId,
+      })),
+      tornOutGroupId,
+      tornOutTabId,
+    })
+  }, [
+    activeTabId,
+    draggingGroupVisual,
+    draggingTabId,
+    normalGroupDragPreviewGroupId,
+    pinnedGroupDragPreviewGroupId,
+    pinnedGroupReorderPreview,
+    pinnedGroupRows,
+    renderPendingGroupDrop,
+    renderRows,
+    reorderingTabId,
+    sidebarBlockReorderPreviewState,
+    sidebarDragVisualActive,
+    sidebarMotionSuppressed,
+    sidebarRowElementRefs,
+    sidebarTabGroups,
+    tabs,
+    tornOutGroupId,
+    tornOutTabId,
+    visualPinnedTabGroups,
+  ])
 
   useSidebarMotionController({
     containerRef: stripRef,
     context: effectiveSidebarMotionContext,
-    enabled: !sidebarMotionSuppressed,
+    enabled: normalSidebarMotionEnabled,
     layout: sidebarLayout,
     rowElementsRef: sidebarRowElementRefs,
   })
   useSidebarMotionController({
     containerRef: pinnedGroupsSectionRef,
     context: pinnedGroupMotionContext,
-    enabled: !sidebarMotionSuppressed,
+    enabled: pinnedGroupSidebarMotionEnabled,
     layout: pinnedGroupLayout,
     rowElementsRef: sidebarRowElementRefs,
   })
@@ -1515,11 +2005,10 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   })
   useSidebarMeasuredVerticalMotion({
     elementRef: footerRef,
-    enabled: !sidebarMotionSuppressed,
+    enabled: !sidebarMotionSuppressed && !normalTabsScrolledUnderFooter,
     motionKey: SIDEBAR_FOOTER_RUNTIME_ROW_KEY,
     preserveRuntimeProjectionTransform: true,
   })
-
   const {
     isTabDragInProgress,
     sidebarRowActions,
@@ -1535,6 +2024,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     groupHeaderPointerDown: handleGroupHeaderPointerDown,
     groupTabPointerDown: handleGroupTabPointerDown,
     hoveredGroupId,
+    normalGroupDragPreviewGroupId,
     pendingGroupDrop: renderPendingGroupDrop,
     phantomGhostRef,
     phantomSlotRef,
@@ -1552,8 +2042,20 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   })
   const pinnedGroupRowDragHandlers = useMemo<typeof sidebarRowDragHandlers>(() => ({
     ...sidebarRowDragHandlers,
-    groupHeaderPointerDown: (event) => {
+    groupHeaderPointerDown: (event, group) => {
       event.stopPropagation()
+      logSidebarDragDebug('group-drag:pinned-header:pointerdown:forward', {
+        groupId: group.id,
+        groupPinned: group.pinned ?? false,
+        pointer: {
+          clientX: event.clientX,
+          clientY: event.clientY,
+          pointerId: event.pointerId,
+        },
+        targetClassName: (event.target as HTMLElement | null)?.className ?? null,
+        targetTagName: (event.target as HTMLElement | null)?.tagName ?? null,
+      })
+      sidebarRowDragHandlers.groupHeaderPointerDown(event, group)
     },
   }), [sidebarRowDragHandlers])
   const { onPointerDown: handleSidebarWindowDragPointerDown } = useDragOrClick({
@@ -1568,12 +2070,37 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     if (!shouldStartSidebarWindowDrag(event)) return
     handleSidebarWindowDragPointerDown(event)
   }, [handleSidebarWindowDragPointerDown])
+  const groupDragPreviewFloating =
+    pinnedGroupDragPreviewGroupId !== null ||
+    normalGroupDragPreviewGroupId !== null
+  const shouldRenderPinnedGroupsSection =
+    pinnedGroupRows.length > 0 ||
+    normalGroupDragPreviewGroupId !== null
+  const pinnedGroupsSectionStyle = useMemo<CSSProperties | undefined>(
+    () => shouldRenderPinnedGroupsSection
+      ? { height: `${pinnedGroupLayout.totalHeight}px` }
+      : undefined,
+    [pinnedGroupLayout.totalHeight, shouldRenderPinnedGroupsSection],
+  )
+  const scrollAreaStyle = useMemo<CSSProperties | undefined>(
+    () => groupDragPreviewFloating
+      ? {
+          overflow: 'visible',
+          position: 'relative',
+          zIndex: 20,
+        }
+      : undefined,
+    [groupDragPreviewFloating],
+  )
 
   return (
     <aside
       className="tabs-sidebar"
       data-collapsed={collapsed ? 'true' : 'false'}
+      data-group-pin-preview={pinnedGroupDragPreviewGroupId !== null ? 'true' : 'false'}
+      data-group-unpin-preview={normalGroupDragPreviewGroupId !== null ? 'true' : 'false'}
       data-normal-tabs-scrolled={normalTabsScrolledUnderPinned ? 'true' : 'false'}
+      data-normal-tabs-scrolled-under-footer={normalTabsScrolledUnderFooter ? 'true' : 'false'}
       data-resizing={isResizingSidebar ? 'true' : 'false'}
       data-tab-dragging={sidebarMotionSuppressed ? 'true' : 'false'}
       aria-hidden={collapsed}
@@ -1615,17 +2142,20 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
         ref={setScrollAreaElement}
         className="tabs-sidebar__scroll-area"
         onScroll={handleSidebarScroll}
+        style={scrollAreaStyle}
       >
-        {pinnedGroupRows.length > 0 ? (
+        {shouldRenderPinnedGroupsSection ? (
           <ul
             ref={setPinnedGroupsSectionRefs}
             className="tabs-sidebar__pinned-groups-section"
+            data-empty={pinnedGroupRows.length === 0 ? 'true' : 'false'}
             data-pending-drop={
               renderPendingGroupDrop?.targetGroupId &&
               pinnedTabGroups.some((group) => group.id === renderPendingGroupDrop.targetGroupId)
                 ? 'true'
                 : 'false'
             }
+            style={pinnedGroupsSectionStyle}
           >
             <TabsSidebarRows
               actions={sidebarRowActions}
@@ -1651,8 +2181,14 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
           />
         </ul>
 
-        <TabsSidebarFooter footerRef={setFooterElement} onNewTab={handleNewTab} />
+        {normalTabsScrolledUnderFooter ? null : (
+          <TabsSidebarFooter footerRef={setFooterElement} onNewTab={handleNewTab} />
+        )}
       </div>
+
+      {normalTabsScrolledUnderFooter ? (
+        <TabsSidebarFooter footerRef={setFooterElement} onNewTab={handleNewTab} />
+      ) : null}
 
       <TabsSidebarDragGhost
         activeCellId={activeCellId}

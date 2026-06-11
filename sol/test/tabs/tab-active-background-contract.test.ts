@@ -64,22 +64,22 @@ test('pinned tab hover surfaces are suppressed while dragging a tab', () => {
 
   assert.match(
     stylesSource,
-    /\.tabs-sidebar:not\(\[data-tab-dragging='true'\]\)\s+\.tabs-sidebar__pinned-tab:hover,\s*\n\.tabs-sidebar__pinned-tab\[data-hovered='true'\]/,
+    /\.tabs-sidebar:not\(\[data-tab-dragging='true'\]\)\s+\.tabs-sidebar__pinned-tab:not\(\[data-active='true'\]\):hover,\s*\n\.tabs-sidebar__pinned-tab:not\(\[data-active='true'\]\)\[data-hovered='true'\]/,
     'sidebar pinned tab hover should be gated by the sidebar drag state',
   )
   assert.match(
     stylesSource,
-    /:root\.dark\s+\.tabs-sidebar:not\(\[data-tab-dragging='true'\]\)\s+\.tabs-sidebar__pinned-tab:hover,\s*\n:root\.dark\s+\.tabs-sidebar__pinned-tab\[data-hovered='true'\]/,
+    /:root\.dark\s+\.tabs-sidebar:not\(\[data-tab-dragging='true'\]\)\s+\.tabs-sidebar__pinned-tab:not\(\[data-active='true'\]\):hover,\s*\n:root\.dark\s+\.tabs-sidebar__pinned-tab:not\(\[data-active='true'\]\)\[data-hovered='true'\]/,
     'dark sidebar pinned tab hover should be gated by the sidebar drag state',
   )
   assert.match(
     stylesSource,
-    /\.profile-switcher-pill:not\(\[data-tab-dragging='true'\]\)\s+\.horizontal-pinned-tab:hover,\s*\n\.horizontal-pinned-tab\[data-hovered='true'\]/,
+    /\.profile-switcher-pill:not\(\[data-tab-dragging='true'\]\)\s+\.horizontal-pinned-tab:not\(\[data-active='true'\]\):hover,\s*\n\.horizontal-pinned-tab:not\(\[data-active='true'\]\)\[data-hovered='true'\]/,
     'horizontal pinned tab hover should be gated by the horizontal drag state',
   )
   assert.match(
     stylesSource,
-    /:root\.dark\s+\.profile-switcher-pill:not\(\[data-tab-dragging='true'\]\)\s+\.horizontal-pinned-tab:hover,\s*\n:root\.dark\s+\.horizontal-pinned-tab\[data-hovered='true'\]/,
+    /:root\.dark\s+\.profile-switcher-pill:not\(\[data-tab-dragging='true'\]\)\s+\.horizontal-pinned-tab:not\(\[data-active='true'\]\):hover,\s*\n:root\.dark\s+\.horizontal-pinned-tab:not\(\[data-active='true'\]\)\[data-hovered='true'\]/,
     'dark horizontal pinned tab hover should be gated by the horizontal drag state',
   )
 })
@@ -152,7 +152,7 @@ test('sidebar group background is only exposed by active or drop-preview states'
   )
   assert.match(
     stylesSource,
-    /\.tabs-sidebar\[data-tab-dragging='true'\] \.tabs-sidebar__group-row--header\[data-active='true'\]:not\(\[data-pending-drop='true'\]\):not\(\[data-runtime-pending-drop='true'\]\) > \.tabs-sidebar__group-background-span\s*\{\s*opacity:\s*0;/,
+    /\.tabs-sidebar\[data-tab-dragging='true'\] \.tabs-sidebar__group-row--header\[data-active='true'\]:not\(\[data-dragging='true'\]\):not\(\[data-pending-drop='true'\]\):not\(\[data-runtime-pending-drop='true'\]\) > \.tabs-sidebar__group-background-span\s*\{\s*opacity:\s*0;/,
     'dragging should hide the base active group background unless the group is the live drop preview',
   )
 })

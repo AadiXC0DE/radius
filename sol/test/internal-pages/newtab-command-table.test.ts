@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import {
   extractHtmlContentFromPayload,
+  extractImageAttachmentsFromPayload,
   extractMentionContextsFromPayload,
   extractRuntimeFromPayload,
   markUrlHandledOnce,
@@ -160,4 +161,35 @@ test('extractHtmlContentFromPayload keeps non-empty TipTap HTML', () => {
   assert.equal(extractHtmlContentFromPayload({ htmlContent: '   ' }), undefined)
   assert.equal(extractHtmlContentFromPayload({ htmlContent: 5 }), undefined)
   assert.equal(extractHtmlContentFromPayload({}), undefined)
+})
+
+test('extractImageAttachmentsFromPayload keeps valid image attachment descriptors', () => {
+  assert.deepEqual(
+    extractImageAttachmentsFromPayload({
+      imageAttachments: [
+        {
+          id: 'img-1',
+          originalName: 'screenshot.png',
+          mimeType: 'image/png',
+          size: 42,
+          createdAt: 123,
+          dataUrl: 'data:image/png;base64,abc',
+        },
+        { id: 'missing-name', dataUrl: 'data:image/png;base64,abc' },
+        'invalid',
+      ],
+    }),
+    [
+      {
+        id: 'img-1',
+        originalName: 'screenshot.png',
+        mimeType: 'image/png',
+        size: 42,
+        createdAt: 123,
+        dataUrl: 'data:image/png;base64,abc',
+      },
+    ],
+  )
+  assert.equal(extractImageAttachmentsFromPayload({ imageAttachments: [] }), undefined)
+  assert.equal(extractImageAttachmentsFromPayload({}), undefined)
 })

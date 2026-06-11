@@ -50,7 +50,9 @@ type UseSidebarLayoutStateOptions = {
   draggingGroupVisual: { groupId: string; offsetY: number } | null
   dragSourceGroupPlaceholder: SidebarSourceGroupPlaceholder | null
   hoverInsertionState: SidebarHoverInsertionState | null
+  normalGroupDragPreviewGroupId: string | null
   pendingGroupDrop: SidebarPendingGroupDropProjection | null
+  pinnedGroupDragPreviewGroupId: string | null
   pinningPreviewTabId: number | null
   reorderingTabId: number | null
   tabById: ReadonlyMap<number, BrowserTab>
@@ -64,7 +66,9 @@ export function useSidebarLayoutState({
   draggingGroupVisual,
   dragSourceGroupPlaceholder,
   hoverInsertionState,
+  normalGroupDragPreviewGroupId,
   pendingGroupDrop,
+  pinnedGroupDragPreviewGroupId,
   pinningPreviewTabId,
   reorderingTabId,
   tabById,
@@ -80,17 +84,29 @@ export function useSidebarLayoutState({
   )
 
   const normalTabGroups = useMemo(
-    () => tabGroups.filter((group) => !group.pinned),
-    [tabGroups],
+    () => tabGroups
+      .filter((group) => (
+        (!group.pinned || group.id === normalGroupDragPreviewGroupId) &&
+        group.id !== pinnedGroupDragPreviewGroupId
+      ))
+      .map((group) =>
+        group.id === normalGroupDragPreviewGroupId
+          ? { ...group, pinned: false }
+          : group
+      ),
+    [normalGroupDragPreviewGroupId, pinnedGroupDragPreviewGroupId, tabGroups],
   )
 
   const pinnedGroupTabIds = useMemo(
     () => new Set(
       tabGroups
-        .filter((group) => group.pinned)
+        .filter((group) => (
+          (group.pinned || group.id === pinnedGroupDragPreviewGroupId) &&
+          group.id !== normalGroupDragPreviewGroupId
+        ))
         .flatMap((group) => group.tabIds),
     ),
-    [tabGroups],
+    [normalGroupDragPreviewGroupId, pinnedGroupDragPreviewGroupId, tabGroups],
   )
 
   const pinnedTabSlotEntries = useMemo(
@@ -158,7 +174,9 @@ export function useSidebarLayoutState({
     pendingDropTargetsNormalArea,
     pendingGroupDrop,
   })
-  const useTransformOnlyBlockReorder = blockReorderPreviewState !== null
+  const useTransformOnlyBlockReorder =
+    blockReorderPreviewState !== null &&
+    normalGroupDragPreviewGroupId === null
   const renderPendingGroupDrop = useTransformOnlyPendingDrop ? null : pendingGroupDrop
 
   const renderUnpinnedTabSlotEntries = useMemo(() => {
@@ -458,13 +476,15 @@ export function useSidebarLayoutState({
     )
     return {
       activePreviewGroupId,
+      animateRowsDuringGroupDrag: normalGroupDragPreviewGroupId !== null,
+      draggingGroupId: draggingGroupVisual?.groupId ?? null,
       holdRowsForPinnedGroupEntry,
       holdRowsForPinnedGroupExitToTop,
       isDraggingGroupVisual: Boolean(draggingGroupVisual),
       pendingPreviewTabId: renderPendingGroupDrop?.tabId ?? null,
       reorderingTabId,
     }
-  }, [draggingGroupVisual, normalTabGroups, renderPendingGroupDrop, reorderingTabId, tabGroups])
+  }, [draggingGroupVisual, normalGroupDragPreviewGroupId, normalTabGroups, renderPendingGroupDrop, reorderingTabId, tabGroups])
 
   return {
     hoverPhantomSlotHeight,

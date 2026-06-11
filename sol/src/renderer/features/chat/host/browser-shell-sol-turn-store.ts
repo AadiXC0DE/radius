@@ -1,4 +1,5 @@
 import {
+  createCanonicalSolAgentEvent,
   createSolAgentEventReducerState,
   SolAgentEventReducer,
   type AgentRunEntry,
@@ -6,6 +7,10 @@ import {
   type SolAgentEventReducerState,
 } from '@inspector/chat-core'
 import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
+import {
+  buildStoppedChatStatusNoticePayload,
+  getStoppedChatStatusEventId,
+} from '@shared/chat/stopped-turn'
 
 type Listener = () => void
 
@@ -258,6 +263,41 @@ class BrowserShellSolTurnStore {
       session.end = input.end
       this.publish(session, { immediate: true })
     }
+  }
+
+  markActiveTurnStopped(scopeId: string, sessionId: string): void {
+    const session = this.sessions.get(this.getKey(scopeId, sessionId))
+    if (!session || !session.activeTurnId || !session.isStreaming) return
+    const activeTurnId = session.activeTurnId
+    const state = session.reducer.getState()
+    const activeTurnEvents = state.events.filter((event) => event.turnId === activeTurnId)
+    const lastSeq = activeTurnEvents.reduce((max, event) => Math.max(max, event.seq), 0)
+    const runId = activeTurnEvents[0]?.runId ?? activeTurnId
+    const durationMs = session.metrics.turnStartedAt === null
+      ? undefined
+      : Math.max(0, Math.round(nowMs() - session.metrics.turnStartedAt))
+
+    session.reducer.apply([
+      createCanonicalSolAgentEvent({
+        conversationId: activeTurnEvents[0]?.conversationId ?? session.sessionId,
+        turnId: activeTurnId,
+        seq: lastSeq === 0 ? 2 : lastSeq + 1,
+        eventId: getStoppedChatStatusEventId(activeTurnId),
+        kind: 'system.notice',
+        status: 'cancelled',
+        source: 'pi',
+        runId,
+        payload: buildStoppedChatStatusNoticePayload(durationMs),
+      }),
+    ], { isStreaming: false })
+    session.isStreaming = false
+    session.activeTurnHydrated = false
+    session.end = {
+      ok: false,
+      reason: 'aborted',
+      ...(durationMs !== undefined ? { durationMs } : {}),
+    }
+    this.publish(session, { immediate: true })
   }
 
   resetSession(scopeId: string, sessionId: string): void {

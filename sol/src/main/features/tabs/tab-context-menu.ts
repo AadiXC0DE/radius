@@ -113,6 +113,12 @@ export function registerTabContextMenuHandlers(): void {
             label: 'Duplicate Tab',
             click: () => resolveAction('duplicate-tab'),
           })
+          if (request.canRenameTab === true) {
+            items.push({
+              label: 'Rename Chat...',
+              click: () => resolveAction('rename-tab'),
+            })
+          }
           items.push({
             label: request.tabBookmarked ? 'Edit Bookmark...' : 'Bookmark Tab...',
             enabled: request.tabBookmarkable === true,

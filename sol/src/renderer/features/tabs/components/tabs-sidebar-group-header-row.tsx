@@ -41,6 +41,7 @@ export function TabsSidebarGroupHeaderRow({
   const groupPreviewVariant = 'grid'
   const isEditing = state.editingTabGroupId === item.group.id && !item.group.managed
   const isDraggingGroup = state.draggingGroupVisual?.groupId === item.group.id
+  const isNormalGroupDragPreview = state.normalGroupDragPreviewGroupId === item.group.id
   const isTornOutGroup = state.tornOutGroupId === item.group.id
   const groupDragVisualOffsetY =
     isDraggingGroup ? state.draggingGroupVisual?.offsetY ?? 0 : 0
@@ -89,6 +90,7 @@ export function TabsSidebarGroupHeaderRow({
       data-drag-state={isDraggingGroup ? 'dragging' : undefined}
       data-group-id={item.group.id}
       data-hovered={headerDataHovered}
+      data-normal-group-preview={isNormalGroupDragPreview ? 'true' : undefined}
       data-pending-drop={groupHasPendingDrop ? 'true' : 'false'}
       data-row-kind="group-header"
       data-torn-out={isTornOutGroup ? 'true' : 'false'}

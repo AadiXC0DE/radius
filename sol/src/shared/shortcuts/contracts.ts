@@ -94,6 +94,9 @@ export type BrowserShortcutId =
   | 'page.find'
   | 'page.find-next'
   | 'page.find-prev'
+  | 'page.zoom-in'
+  | 'page.zoom-out'
+  | 'page.zoom-reset'
   // Address bar
   | 'address-bar.focus'
   // Chat
@@ -366,6 +369,30 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     description: 'Move to the previous find result.',
     category: 'edit',
     menu: { menuId: 'edit', order: 32 },
+  },
+  {
+    id: 'page.zoom-reset',
+    accelerator: 'CommandOrControl+0',
+    label: 'Actual Size',
+    description: 'Reset the active page zoom to 100%.',
+    category: 'view',
+    menu: { menuId: 'view', order: 20 },
+  },
+  {
+    id: 'page.zoom-in',
+    accelerator: 'CommandOrControl+Plus',
+    label: 'Zoom In',
+    description: 'Increase the active page zoom.',
+    category: 'view',
+    menu: { menuId: 'view', order: 21 },
+  },
+  {
+    id: 'page.zoom-out',
+    accelerator: 'CommandOrControl+-',
+    label: 'Zoom Out',
+    description: 'Decrease the active page zoom.',
+    category: 'view',
+    menu: { menuId: 'view', order: 22 },
   },
   {
     id: 'address-bar.focus',

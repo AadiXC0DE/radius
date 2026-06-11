@@ -362,12 +362,22 @@ test('sidebar drag animation ownership stays in the runtime projection layer', a
   )
   assert.match(
     tabsSidebar,
-    /enabled: !sidebarMotionSuppressed,[\s\S]*?layout: sidebarLayout/,
+    /const normalSidebarMotionEnabled =\s*!sidebarMotionSuppressed[\s\S]*?normalGroupDragPreviewGroupId !== null/,
+    'normal row WAAPI motion should be suspended while drag projection owns row movement',
+  )
+  assert.match(
+    tabsSidebar,
+    /enabled: normalSidebarMotionEnabled,[\s\S]*?layout: sidebarLayout/,
     'normal row WAAPI motion should be disabled while drag projection owns row movement',
   )
   assert.match(
     tabsSidebar,
-    /enabled: !sidebarMotionSuppressed,[\s\S]*?layout: pinnedGroupLayout/,
+    /const pinnedGroupSidebarMotionEnabled =\s*!sidebarMotionSuppressed[\s\S]*?pinnedGroupReorderPreview !== null/,
+    'pinned-group row WAAPI motion should be suspended while drag projection owns row movement',
+  )
+  assert.match(
+    tabsSidebar,
+    /enabled: pinnedGroupSidebarMotionEnabled,[\s\S]*?layout: pinnedGroupLayout/,
     'pinned-group row WAAPI motion should be disabled while drag projection owns row movement',
   )
   assert.match(
@@ -375,10 +385,15 @@ test('sidebar drag animation ownership stays in the runtime projection layer', a
     /data-tab-dragging=\{sidebarMotionSuppressed \? 'true' : 'false'\}/,
     'dragging data attribute should stay active through the release suppression window',
   )
+  assert.doesNotMatch(
+    css,
+    /\.tabs-sidebar\[data-tab-dragging='true'\] \.tabs-sidebar__(?:item|tab|group-row),/,
+    'ordinary sidebar rows should keep their CSS transitions to avoid whole-list repaint flashes',
+  )
   assert.match(
     css,
-    /\.tabs-sidebar\[data-tab-dragging='true'\] \.tabs-sidebar__item,[\s\S]*?\.tabs-sidebar\[data-tab-dragging='true'\] \.tabs-sidebar__drag-ghost[\s\S]*?transition: none !important;/,
-    'sidebar row and ghost CSS transitions should be disabled while dragging',
+    /\.tabs-sidebar\[data-tab-dragging='true'\] \.tabs-sidebar__item\[data-reordering='true'\],[\s\S]*?\.tabs-sidebar\[data-tab-dragging='true'\] \.tabs-sidebar__drag-ghost[\s\S]*?transition: none !important;/,
+    'actively dragged/reordering sidebar rows and ghosts should still suppress CSS transitions',
   )
 })
 
@@ -586,8 +601,13 @@ test('sidebar drag performance tracing is opt-in and covers the remaining hot-pa
   )
   assert.match(
     tabsSidebar,
-    /requestAnimationFrame\([\s\S]*?updateNormalTabsScrolledUnderPinned\(element\)/,
-    'scroll divider state should be rAF coalesced instead of updating on every scroll event',
+    /data-normal-tabs-scrolled-under-footer=\{normalTabsScrolledUnderFooter \? 'true' : 'false'\}/,
+    'the sidebar should expose whether normal tabs are scrolled under the footer section',
+  )
+  assert.match(
+    tabsSidebar,
+    /requestAnimationFrame\([\s\S]*?updateSidebarScrollAffordances\(target\)/,
+    'scroll affordance state should be rAF coalesced instead of updating on every scroll event',
   )
 })
 

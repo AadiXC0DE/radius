@@ -68,6 +68,8 @@ test('browser-shell chat composer keeps Pi implicit and uses the newtab-style le
   assert.match(source, /projectContext: projectContextFeature/)
   assert.match(source, /projectContext=\{controller\.projectContext\}/)
   assert.match(source, /ariaLabel: 'Add context'/)
+  assert.match(source, /disabled: !capabilities\.images/)
+  assert.doesNotMatch(source, /disabled: isStreaming \|\| !capabilities\.images/)
 })
 
 test('chat composer toolbar controls share the same hover surface', async () => {
@@ -121,6 +123,8 @@ test('composer runtime settings popup follows the Codex menu organization', asyn
   assert.match(source, /estimateRuntimeModelSubmenuHeight/)
   assert.match(source, /runtimeModelListMaxHeight/)
   assert.match(source, /maxHeight: runtimeModelSubmenuEstimatedHeight/)
+  assert.match(source, /RUNTIME_MODEL_OTHER_ROW_GAP = 4/)
+  assert.match(source, /rowHeight \+ otherModelsRowGap/)
   assert.match(source, /style=\{\{ maxHeight: runtimeModelListMaxHeight \}\}/)
   assert.doesNotMatch(source, /showOtherModels \? 320 : 132/)
   assert.doesNotMatch(source, /max-h-\[240px\]/)
@@ -251,7 +255,7 @@ test('newtab composer exposes chat modes and forwards mode on start-chat', async
   assert.doesNotMatch(newtabSource, /activeMenu === 'mode'/)
   assert.doesNotMatch(newtabSource, /renderModeOptionIcon/)
   assert.doesNotMatch(newtabSource, /isOptionDisabled=\{\(option\) => option === 'Plan'/)
-  assert.match(newtabSource, /chatMode: chatModeForLabel\(modeLabel\)/)
+  assert.match(newtabSource, /chatMode: chatModeForLabel\(effectiveModeLabel\)/)
 })
 
 
@@ -290,13 +294,14 @@ test('start chat surface derives its Pi model menu from the settings inference p
     'utf8',
   )
 
-  assert.match(source, /function useDefaultInferenceProvider\(\): PiInferenceProviderId/)
+  assert.match(source, /function useDefaultInferenceProvider\(\): \{ provider: PiInferenceProviderId; revision: number \}/)
   assert.match(source, /getSettingsPreferences\(\)/)
   assert.match(source, /onSettingsPreferencesUpdated/)
   assert.match(source, /parsePiInferenceProviderId\(preferences\?\.defaultInferenceProvider\)/)
   assert.match(source, /applyRuntimeProviderModelsFromSettingsPreferences\(preferences\)/)
-  assert.match(source, /defaultModelForPiInferenceProvider\(defaultInferenceProvider\)/)
-  assert.match(source, /modelsForPiInferenceProvider\(defaultInferenceProvider\)/)
+  assert.match(source, /readProviderModelCatalog\(defaultInferenceProvider, providerCatalogRevision\)/)
+  assert.match(source, /defaultModelForPiInferenceProvider\(provider\)/)
+  assert.match(source, /modelsForPiInferenceProvider\(provider\)/)
   assert.match(source, /providerModels\.some\(\(option\) => option\.id === model\)/)
   assert.match(source, /options: providerModels/)
   assert.doesNotMatch(source, /modelsForProvider\('pi'\)/)

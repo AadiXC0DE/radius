@@ -9,6 +9,7 @@ import {
   type SidebarMotionContext,
   type SidebarMotionPlan,
 } from '../lib/sidebar-motion-model.ts'
+import { logSidebarDragDebugAlways } from '../lib/sidebar-drag-debug-log.ts'
 
 type SidebarMotionElement = Pick<HTMLElement, 'animate' | 'dataset' | 'style'>
 export type SidebarActiveMotion = {
@@ -37,6 +38,19 @@ export type SidebarMotionTraceFrame<TabEntry extends { slotId: string }> = {
 
 function translate(point: { x: number; y: number }): string {
   return `translate3d(${point.x}px, ${point.y}px, 0)`
+}
+
+function summarizeSidebarMotionCommand(command: SidebarMotionCommand) {
+  return {
+    fromY: command.kind === 'hold' ? null : command.from.y,
+    kind: command.kind,
+    motionKey: command.motionKey,
+    reason: command.kind === 'exit' || command.kind === 'hold' ? command.reason : null,
+    renderKey: command.renderKey,
+    rowKey: command.rowKey,
+    rowKind: command.rowKind,
+    toY: command.kind === 'hold' ? null : command.to.y,
+  }
 }
 
 function cleanupSidebarMotionElement(
@@ -231,6 +245,39 @@ export function useSidebarMotionController<TabEntry extends { slotId: string }>(
         : input.context
     const plan = planSidebarMotion(previous, input.layout, context)
     previousLayoutRef.current = input.layout
+
+    const enterExitCount = plan.commands.filter((command) =>
+      command.kind === 'enter' || command.kind === 'exit'
+    ).length
+    const shouldLogMotionPlan =
+      plan.commands.length > 0 &&
+      (
+        enterExitCount > 0 ||
+        context?.animateRowsDuringGroupDrag ||
+        context?.draggingGroupId ||
+        context?.holdRemovedGroupId ||
+        context?.isDraggingGroupVisual
+      )
+    if (shouldLogMotionPlan) {
+      logSidebarDragDebugAlways('sidebar:motion-plan', {
+        commandCount: plan.commands.length,
+        commands: plan.commands.slice(0, 80).map(summarizeSidebarMotionCommand),
+        context: context ?? null,
+        enterExitCount,
+        nextRows: input.layout.rows.map((row) => ({
+          kind: row.kind,
+          motionKey: row.motionKey,
+          renderKey: row.renderKey,
+          top: row.layout.top,
+        })),
+        previousRows: previous?.rows.map((row) => ({
+          kind: row.kind,
+          motionKey: row.motionKey,
+          renderKey: row.renderKey,
+          top: row.layout.top,
+        })) ?? null,
+      })
+    }
 
     applySidebarMotionCommands(
       plan.commands,

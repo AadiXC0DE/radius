@@ -28,20 +28,11 @@ const TRAFFIC_LIGHT_POSITIONS: Record<TabLayoutPreference, { x: number; y: numbe
   sidebar: { x: 16, y: 18 },
 }
 
-export type BrowserWindowMode = 'browser' | 'auth'
-
 export const BROWSER_WINDOW_DEFAULT_SIZE = {
   width: 1280,
   height: 840,
   minWidth: 900,
   minHeight: 640,
-} as const
-
-export const AUTH_WINDOW_DEFAULT_SIZE = {
-  width: 540,
-  height: 700,
-  minWidth: 460,
-  minHeight: 560,
 } as const
 
 type WithWindowButtonControls = BrowserWindow & {
@@ -102,18 +93,6 @@ export function applyTrafficLightPositionForLayout(
   }
 }
 
-export function applyBrowserWindowMode(
-  window: BrowserWindow,
-  mode: BrowserWindowMode,
-): void {
-  if (window.isDestroyed()) return
-  const size = mode === 'auth' ? AUTH_WINDOW_DEFAULT_SIZE : BROWSER_WINDOW_DEFAULT_SIZE
-  window.setMinimumSize(size.minWidth, size.minHeight)
-  window.setResizable(mode === 'browser')
-  window.setMaximizable(mode === 'browser')
-  window.setFullScreenable(mode === 'browser')
-}
-
 function applyTrafficLightVisibility(
   window: BrowserWindow,
   visible: boolean,
@@ -157,7 +136,6 @@ export function buildBrowserWindowOptions(
   additionalArguments: string[] = [],
   browserTabSessionWindow: BrowserShellTabSessionSnapshot | null = null,
   partition?: string,
-  mode: BrowserWindowMode = 'browser',
 ): BrowserWindowConstructorOptions {
   const resolvedBrowserTabSessionWindow = resolveBrowserTabSessionWindowUrls(browserTabSessionWindow)
   const disableWindowEffectsForResizeDebug =
@@ -168,22 +146,17 @@ export function buildBrowserWindowOptions(
   const options: BrowserTabSessionWindowOptions = {
     ...(bounds
       ? { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }
-      : mode === 'auth'
-        ? {
-            width: AUTH_WINDOW_DEFAULT_SIZE.width,
-            height: AUTH_WINDOW_DEFAULT_SIZE.height,
-          }
-        : {
-            width: BROWSER_WINDOW_DEFAULT_SIZE.width,
-            height: BROWSER_WINDOW_DEFAULT_SIZE.height,
-          }),
+      : {
+          width: BROWSER_WINDOW_DEFAULT_SIZE.width,
+          height: BROWSER_WINDOW_DEFAULT_SIZE.height,
+        }),
     show,
     paintWhenInitiallyHidden: true,
-    minWidth: mode === 'auth' ? AUTH_WINDOW_DEFAULT_SIZE.minWidth : BROWSER_WINDOW_DEFAULT_SIZE.minWidth,
-    minHeight: mode === 'auth' ? AUTH_WINDOW_DEFAULT_SIZE.minHeight : BROWSER_WINDOW_DEFAULT_SIZE.minHeight,
-    resizable: mode === 'browser',
-    maximizable: mode === 'browser',
-    fullscreenable: mode === 'browser',
+    minWidth: BROWSER_WINDOW_DEFAULT_SIZE.minWidth,
+    minHeight: BROWSER_WINDOW_DEFAULT_SIZE.minHeight,
+    resizable: true,
+    maximizable: true,
+    fullscreenable: true,
     ...(disableWindowEffectsForResizeDebug
       ? { frame: true }
       : {

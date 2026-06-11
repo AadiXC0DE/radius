@@ -17,8 +17,8 @@ import type {
   ThinkingItem,
   ToolItem,
 } from '@inspector/chat-core'
-import { extractPlanDocumentPayload } from '../../../../../../packages/chat-ui/src/tools/PlanDocument/payload.ts'
 import type { BrowserShellAgentAuthStatuses } from '@shared/agent-auth/contracts'
+import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
 
 // 1x1 transparent gif used as a fallback when an attachment preview URL
 // can't be resolved (rather than rendering a broken-image icon).
@@ -54,6 +54,19 @@ export interface CompletedPlanSurface {
   markdown: string
   title: string
   turnIndex: number
+}
+
+type PlanDocumentPayloadShape = {
+  args?: { markdown?: unknown }
+  result?: { success?: { markdown?: unknown; title?: unknown } }
+}
+
+export interface CompletedPlanReplyVisibilityInput {
+  isStreaming: boolean
+  latestCompletedPlan: CompletedPlanSurface | null
+  latestUserTurnIndex: number
+  handledPlanKey: string | undefined
+  lastTurnEnd?: BrowserShellChatEndPayload | null
 }
 
 /**
@@ -188,12 +201,20 @@ export function buildProviderConnectionStatus(
 
 function findCompletedPlanInTool(item: ToolItem, turnIndex: number): CompletedPlanSurface | null {
   if (item.status !== 'completed') return null
-  const plan = extractPlanDocumentPayload(item)
-  if (!plan) return null
+  if (item.toolName?.toLowerCase() !== 'codexplan') return null
+  const payload = item.payload as PlanDocumentPayloadShape | undefined
+  const rawMarkdown = payload?.result?.success?.markdown ?? payload?.args?.markdown
+  const markdown = typeof rawMarkdown === 'string'
+    ? rawMarkdown
+    : rawMarkdown == null
+      ? ''
+      : String(rawMarkdown)
+  if (!markdown.trim()) return null
+  const rawTitle = payload?.result?.success?.title
   return {
     item,
-    markdown: plan.markdown.trim(),
-    title: plan.title,
+    markdown: markdown.trim(),
+    title: typeof rawTitle === 'string' && rawTitle.trim() ? rawTitle : item.label || 'Plan',
     turnIndex,
   }
 }
@@ -252,6 +273,19 @@ export function findLatestCompletedPlanSurface(agentRuns: readonly AgentRunEntry
     }
   }
   return null
+}
+
+export function shouldOfferCompletedPlanReply({
+  isStreaming,
+  latestCompletedPlan,
+  latestUserTurnIndex,
+  handledPlanKey,
+  lastTurnEnd,
+}: CompletedPlanReplyVisibilityInput): boolean {
+  if (isStreaming || !latestCompletedPlan) return false
+  if (lastTurnEnd && !lastTurnEnd.ok) return false
+  if (latestCompletedPlan.turnIndex < latestUserTurnIndex) return false
+  return latestCompletedPlan.item.key !== handledPlanKey
 }
 
 function findPendingPermissionToolInTool(item: ToolItem): ToolItem | null {

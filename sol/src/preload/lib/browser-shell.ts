@@ -102,19 +102,7 @@ import {
   type PermissionPopoverRequest,
 } from '@shared/permissions/contracts'
 import {
-  AUTH_CHANGED_EVENT,
-  AUTH_GET_STATUS_CHANNEL,
-  AUTH_LOGOUT_CHANNEL,
-  AUTH_PASSWORD_LOGIN_CHANNEL,
-  AUTH_PASSWORD_SIGNUP_CHANNEL,
-  AUTH_PASSWORD_VERIFY_EMAIL_CHANNEL,
-  AUTH_START_LOGIN_CHANNEL,
   AUTH_SHOW_DIALOG_CHANNEL,
-  type BrowserShellAuthLoginRequest,
-  type BrowserShellAuthLoginResult,
-  type BrowserShellAuthPasswordLoginRequest,
-  type BrowserShellAuthPasswordVerifyEmailRequest,
-  type BrowserShellAuthStatus,
   type BrowserShellAuthDialogRequest,
   type BrowserShellAuthDialogResponse,
 } from '@shared/auth/contracts'
@@ -158,8 +146,11 @@ import {
   type TranslationShowOfferResponse,
 } from '@shared/translation/contracts'
 import {
+  BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL,
   BOOKMARKS_HIDE_POPOVER_CHANNEL,
   BOOKMARKS_SHOW_POPOVER_CHANNEL,
+  type BookmarkContextMenuShowRequest,
+  type BookmarkContextMenuShowResponse,
   type BookmarkPopoverHideRequest,
   type BookmarkPopoverShowRequest,
   type BookmarkPopoverShowResponse,
@@ -326,6 +317,21 @@ import {
   type BrowserShellAgentAuthStatuses,
 } from '@shared/agent-auth/contracts'
 import {
+  WORKOS_AUTH_CHANGED_EVENT,
+  WORKOS_AUTH_GET_SESSION_CHANNEL,
+  WORKOS_AUTH_PASSWORD_SIGN_IN_CHANNEL,
+  WORKOS_AUTH_PASSWORD_SIGN_UP_CHANNEL,
+  WORKOS_AUTH_SIGN_IN_CHANNEL,
+  WORKOS_AUTH_SIGN_OUT_CHANNEL,
+  WORKOS_AUTH_VERIFY_EMAIL_CHANNEL,
+  type BrowserShellWorkOSAuthActionResult,
+  type BrowserShellWorkOSAuthPasswordRequest,
+  type BrowserShellWorkOSAuthPasswordResult,
+  type BrowserShellWorkOSAuthSession,
+  type BrowserShellWorkOSAuthSignInRequest,
+  type BrowserShellWorkOSAuthVerifyEmailRequest,
+} from '@shared/workos-auth/contracts'
+import {
   PROJECT_GIT_CHECKOUT_BRANCH_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_ENUMERATE_CHANNEL,
@@ -337,6 +343,7 @@ import {
   PROJECT_GIT_CREATE_AND_CHECKOUT_BRANCH_CHANNEL,
   PROJECT_GIT_OPEN_FILE_CHANNEL,
   PROJECT_GIT_STATUS_CHANNEL,
+  PROJECT_GIT_HEIGHT_TRACE_CHANNEL,
   PROJECT_GIT_UNWATCH_CHANGES_CHANNEL,
   PROJECT_GIT_WATCH_CHANGES_CHANNEL,
   type ProjectGitChangedEvent,
@@ -1281,6 +1288,12 @@ export const browserShell = {
   hideBookmarkPopover: (request: BookmarkPopoverHideRequest) => {
     return ipcRenderer.invoke(BOOKMARKS_HIDE_POPOVER_CHANNEL, request) as Promise<boolean>
   },
+  showBookmarkContextMenu: (request: BookmarkContextMenuShowRequest) => {
+    return ipcRenderer.invoke(
+      BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL,
+      request,
+    ) as Promise<BookmarkContextMenuShowResponse>
+  },
 
   showSiteMenu: (request: SiteMenuShowRequest) => {
     return ipcRenderer.invoke(SITE_MENU_SHOW_CHANNEL, request) as Promise<SiteMenuShowResponse>
@@ -1626,36 +1639,36 @@ export const browserShell = {
 
   profiles: profilesApi,
 
-  getAuthStatus: () => {
-    return ipcRenderer.invoke(AUTH_GET_STATUS_CHANNEL) as Promise<BrowserShellAuthStatus>
+  auth: {
+    getSession: () => {
+      return ipcRenderer.invoke(WORKOS_AUTH_GET_SESSION_CHANNEL) as Promise<BrowserShellWorkOSAuthSession>
+    },
+    signIn: (request?: BrowserShellWorkOSAuthSignInRequest) => {
+      return ipcRenderer.invoke(WORKOS_AUTH_SIGN_IN_CHANNEL, request) as Promise<BrowserShellWorkOSAuthActionResult>
+    },
+    passwordSignIn: (request: BrowserShellWorkOSAuthPasswordRequest) => {
+      return ipcRenderer.invoke(WORKOS_AUTH_PASSWORD_SIGN_IN_CHANNEL, request) as Promise<BrowserShellWorkOSAuthPasswordResult>
+    },
+    passwordSignUp: (request: BrowserShellWorkOSAuthPasswordRequest) => {
+      return ipcRenderer.invoke(WORKOS_AUTH_PASSWORD_SIGN_UP_CHANNEL, request) as Promise<BrowserShellWorkOSAuthPasswordResult>
+    },
+    verifyEmail: (request: BrowserShellWorkOSAuthVerifyEmailRequest) => {
+      return ipcRenderer.invoke(WORKOS_AUTH_VERIFY_EMAIL_CHANNEL, request) as Promise<BrowserShellWorkOSAuthPasswordResult>
+    },
+    signOut: () => {
+      return ipcRenderer.invoke(WORKOS_AUTH_SIGN_OUT_CHANNEL) as Promise<BrowserShellWorkOSAuthActionResult>
+    },
+    onChanged: (callback: (session: BrowserShellWorkOSAuthSession) => void) => {
+      const handler = (_event: IpcRendererEvent, session: BrowserShellWorkOSAuthSession) => {
+        callback(session)
+      }
+      ipcRenderer.on(WORKOS_AUTH_CHANGED_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(WORKOS_AUTH_CHANGED_EVENT, handler)
+      }
+    },
   },
-  startLogin: (request?: BrowserShellAuthLoginRequest) => {
-    return ipcRenderer.invoke(AUTH_START_LOGIN_CHANNEL, request) as Promise<BrowserShellAuthLoginResult>
-  },
-  loginWithPassword: (request: BrowserShellAuthPasswordLoginRequest) => {
-    return ipcRenderer.invoke(AUTH_PASSWORD_LOGIN_CHANNEL, request) as Promise<BrowserShellAuthLoginResult>
-  },
-  signUpWithPassword: (request: BrowserShellAuthPasswordLoginRequest) => {
-    return ipcRenderer.invoke(AUTH_PASSWORD_SIGNUP_CHANNEL, request) as Promise<BrowserShellAuthLoginResult>
-  },
-  verifyEmailWithCode: (request: BrowserShellAuthPasswordVerifyEmailRequest) => {
-    return ipcRenderer.invoke(AUTH_PASSWORD_VERIFY_EMAIL_CHANNEL, request) as Promise<BrowserShellAuthLoginResult>
-  },
-  logout: () => {
-    return ipcRenderer.invoke(AUTH_LOGOUT_CHANNEL) as Promise<boolean>
-  },
-  onAuthChanged: (callback: (status: BrowserShellAuthStatus) => void) => {
-    const handler = (_event: IpcRendererEvent, status: BrowserShellAuthStatus) => {
-      callback(status)
-    }
-    ipcRenderer.on(AUTH_CHANGED_EVENT, handler)
-    return () => {
-      ipcRenderer.removeListener(AUTH_CHANGED_EVENT, handler)
-    }
-  },
-  isAuthenticated: () => {
-    return ipcRenderer.invoke('browser-shell:auth:is-authenticated') as Promise<boolean>
-  },
+
   getAgentAuthStatuses: () => {
     return ipcRenderer.invoke(AGENT_AUTH_GET_STATUSES_CHANNEL) as Promise<BrowserShellAgentAuthStatuses>
   },
@@ -1755,6 +1768,9 @@ export const browserShell = {
     },
     unwatchChanges: (request: ProjectGitUnwatchChangesRequest) => {
       return ipcRenderer.invoke(PROJECT_GIT_UNWATCH_CHANGES_CHANNEL, request) as Promise<ProjectGitUnwatchChangesResponse>
+    },
+    reportHeightTrace: (payload: Record<string, unknown>) => {
+      ipcRenderer.send(PROJECT_GIT_HEIGHT_TRACE_CHANNEL, payload)
     },
     onChanged: (callback: (payload: ProjectGitChangedEvent) => void) => {
       const handler = (_event: IpcRendererEvent, payload: ProjectGitChangedEvent) => {

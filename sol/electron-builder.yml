@@ -73,20 +73,33 @@ mac:
       NODE_OPTIONS: "--max-old-space-size=4096"
 dmg:
   icon: resources/build/icons/sol-prod.icns
+  background: resources/build/dmg-background.png
   sign: true
   writeUpdateInfo: false
   artifactName: ${productName}-${version}-${arch}.${ext}
+  iconSize: 128
+  iconTextSize: 13
   contents:
-    - x: 153
-      y: 219
+    - x: 190
+      y: 210
       type: file
-    - x: 388
-      y: 219
+    - x: 465
+      y: 210
       type: link
       path: /Applications
+    - x: 320
+      y: 220
+      type: file
+      path: resources/build/dmg-background.png
+      name: .background.png
+    - x: 320
+      y: 92
+      type: file
+      path: resources/build/icons/sol-prod.icns
+      name: .VolumeIcon.icns
   window:
-    width: 540
-    height: 380
+    width: 640
+    height: 440
 publish:
   - provider: generic
     url: https://storage.googleapis.com/example-delivery-bucket/stable

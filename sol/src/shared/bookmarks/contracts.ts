@@ -8,6 +8,7 @@
 
 export const BOOKMARKS_SHOW_POPOVER_CHANNEL = 'browser-shell:bookmarks:show-popover'
 export const BOOKMARKS_HIDE_POPOVER_CHANNEL = 'browser-shell:bookmarks:hide-popover'
+export const BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL = 'browser-shell:bookmarks:context-menu:show'
 
 export type BookmarkPopoverFolderEntry = {
   /** Stable bookmark-node id from cv.bookmarks. */
@@ -64,4 +65,18 @@ export interface BookmarkPopoverShowResponse {
 
 export interface BookmarkPopoverHideRequest {
   promptId: string
+}
+
+export type BookmarkContextMenuAction =
+  | 'rename'
+  | 'edit-address'
+  | 'delete'
+
+export interface BookmarkContextMenuShowRequest {
+  screenX: number
+  screenY: number
+}
+
+export interface BookmarkContextMenuShowResponse {
+  action: BookmarkContextMenuAction | null
 }

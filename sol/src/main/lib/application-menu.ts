@@ -188,10 +188,9 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
             { type: 'separator' as const },
             ...developerMenuItems,
           ]),
-      { type: 'separator' },
-      { role: 'resetZoom' },
-      { role: 'zoomIn' },
-      { role: 'zoomOut' },
+      // Page zoom is registry-driven. Electron's built-in zoom roles target
+      // the focused host webContents, which scales the Sol shell instead of
+      // the active contentview tab.
       { type: 'separator' },
       { role: 'togglefullscreen' },
     ],

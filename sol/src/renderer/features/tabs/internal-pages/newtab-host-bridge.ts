@@ -13,6 +13,7 @@ import type {
   NewtabGlobalSnapshot,
   NewtabTabSnapshot,
 } from '@shared/internal-pages/contracts/chat'
+import type { ChatAttachment } from '@inspector/contracts'
 import type { ProjectGitStatusResponse } from '@shared/project-git/contracts'
 import {
   dispatchDomEventInWebContents,
@@ -30,6 +31,7 @@ export {
 
 export type FileAttachmentPayload = {
   fileNames: string[]
+  imageAttachments?: ChatAttachment[]
 }
 
 export const FILE_ATTACHMENT_CHANNEL = 'file-attachment:updated'
@@ -110,5 +112,6 @@ export async function applyFileAttachmentToNewtabPage(
   fanOutInternalPageMessage(wc, FILE_ATTACHMENT_CHANNEL, payload)
   return dispatchDomEventInWebContents(wc, FILE_ATTACHMENT_CHANNEL, {
     fileNames: payload.fileNames,
+    imageAttachments: payload.imageAttachments ?? [],
   })
 }

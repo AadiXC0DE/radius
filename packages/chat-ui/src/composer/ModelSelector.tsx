@@ -49,6 +49,7 @@ const RUNTIME_MODEL_SUBMENU_MAX_HEIGHT = 320
 const RUNTIME_MODEL_ROW_HEIGHT = 28
 const RUNTIME_MODEL_MENU_CHROME_HEIGHT = 32
 const RUNTIME_MODEL_SEARCH_HEIGHT = 28
+const RUNTIME_MODEL_OTHER_ROW_GAP = 4
 
 function compactModelLabel(label: string): string {
   return label.replace(/^GPT[-\s]*/i, '')
@@ -89,9 +90,10 @@ function estimateRuntimeModelSubmenuHeight({
   const rowCount = visibleModelCount + (!isOtherModelsView && hasOtherModelsRow ? 1 : 0)
   const rowHeight = Math.max(1, Math.min(rowCount, 8)) * RUNTIME_MODEL_ROW_HEIGHT
   const searchHeight = isOtherModelsView ? RUNTIME_MODEL_SEARCH_HEIGHT : 0
+  const otherModelsRowGap = !isOtherModelsView && hasOtherModelsRow ? RUNTIME_MODEL_OTHER_ROW_GAP : 0
   return Math.min(
     RUNTIME_MODEL_SUBMENU_MAX_HEIGHT,
-    RUNTIME_MODEL_MENU_CHROME_HEIGHT + searchHeight + rowHeight,
+    RUNTIME_MODEL_MENU_CHROME_HEIGHT + searchHeight + rowHeight + otherModelsRowGap,
   )
 }
 

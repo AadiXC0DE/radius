@@ -1,4 +1,4 @@
-import type { MentionContextDescriptor } from '@inspector/contracts'
+import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '../chat/contracts.ts'
 import type { BrowserShellWorkspaceKind } from '../worktrees/contracts'
 
@@ -62,6 +62,7 @@ type NewtabStartChatPost = (
     runtime?: NewtabStartChatRuntime
     mentionContexts?: MentionContextDescriptor[]
     htmlContent?: string
+    imageAttachments?: ChatAttachment[]
   },
 ) => void
 type NewtabAttachFilesPost = (channel: 'newtab:attach-files', payload: Record<string, never>) => void
@@ -293,6 +294,7 @@ export function sendNewtabStartChat(
   runtime?: NewtabStartChatRuntime,
   mentionContexts?: MentionContextDescriptor[],
   htmlContent?: string,
+  imageAttachments?: ChatAttachment[],
 ): void {
   const trimmedHtmlContent = htmlContent?.trim()
   const payload = {
@@ -300,6 +302,7 @@ export function sendNewtabStartChat(
     ...(runtime ? { runtime } : {}),
     ...(mentionContexts?.length ? { mentionContexts } : {}),
     ...(trimmedHtmlContent ? { htmlContent: trimmedHtmlContent } : {}),
+    ...(imageAttachments?.length ? { imageAttachments } : {}),
   }
   post('newtab:start-chat', payload)
   const hashParams = new URLSearchParams({ prompt })
