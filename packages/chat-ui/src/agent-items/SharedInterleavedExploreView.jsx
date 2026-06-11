@@ -1,7 +1,7 @@
 import * as React from 'react';
 import clsx from 'clsx';
 import { Check, ChevronRight, Copy, Globe, ListTree, PencilLine, Search, SquareTerminal } from 'lucide-react';
-import { fileFromShellReadCommand, isMcpTool, meaningfulToolLabel, searchQueryFromShellCommand, shellArgCommand, shellArgPath, shellCommandKind, stripToolLabelPrefix, } from '@inspector/chat-core';
+import { fileFromShellReadCommand, isShellSedCommand, isMcpTool, meaningfulToolLabel, searchQueryFromShellCommand, shellArgCommand, shellArgPath, shellCommandKind, stripToolLabelPrefix, } from '@inspector/chat-core';
 import { buildBrowserHarnessPayloadView as browserHarnessPayloadView, getBrowserHarnessDetailLabel, getBrowserHarnessTranscriptTitle, isBrowserHarnessToolName, stringifyBrowserHarnessJson, } from '@inspector/chat-core/agent/browser-harness';
 import { SharedStreamingThinkingSegment } from './SharedStreamingThinkingSegment';
 import { getSearchDetailLabel } from './exploreEventModel';
@@ -194,6 +194,9 @@ function classifyTool(item) {
         };
     }
     const command = commandFromTool(item);
+    if (command && isShellSedCommand(command)) {
+        return { key: item.key, verb: 'ran', label: command, tool: item };
+    }
     const kind = metadata?.kind === 'read' || metadata?.kind === 'ls' || metadata?.kind === 'grep' || metadata?.kind === 'search'
         ? metadata.kind
         : command
