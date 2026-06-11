@@ -55,7 +55,7 @@ test('transcript renders steer bubbles inside the active agent turn at the steer
   assert.match(transcriptSource, /for \(let groupIndex = groups\.length - 1; groupIndex >= 0; groupIndex -= 1\)/)
   assert.match(transcriptSource, /function isTranscriptStatusItem/)
   assert.match(transcriptSource, /item\.kind === 'system' && item\.display === 'status'/)
-  assert.match(transcriptSource, /!isFinalAssistantText && !isTranscriptStatusItem\(orderedAgentItem\)/)
+  assert.match(transcriptSource, /!isFinalAssistantText &&\s*!isTranscriptStatusItem\(orderedAgentItem\) &&\s*!isPlanDocumentItem\(orderedAgentItem\)/)
   assert.match(transcriptSource, /const flushWorkEntries = \(hasFollowingContent: boolean\)/)
   assert.match(transcriptSource, /flushWorkEntries\(true\)[\s\S]*renderedItems\.push\(entry\.content\)/)
   assert.match(transcriptSource, /if \(isTranscriptStatusItem\(entry\.agentItem\)\) \{\s*renderNextIntraTurnUserEntry\(\)/)

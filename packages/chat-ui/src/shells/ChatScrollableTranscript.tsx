@@ -23,6 +23,7 @@ import type {
 
 import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider'
 import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper'
+import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload'
 import { ChatEmptyState } from './ChatEmptyState'
 import { CopyChatHistoryButton } from './CopyChatHistoryButton'
 import { PlanningTransition } from '../agent-items/PlanningTransition'
@@ -354,6 +355,15 @@ function isTranscriptStatusItem(item: AgentEventItem): boolean {
   return item.kind === 'system' && item.display === 'status'
 }
 
+/**
+ * Plan documents (plan-mode proposals) are turn results, not work activity:
+ * they must stay visible after the run completes instead of collapsing into
+ * the "Worked for Xs" disclosure alongside tool calls.
+ */
+function isPlanDocumentItem(item: AgentEventItem): boolean {
+  return item.kind === 'tool' && extractPlanDocumentPayload(item) !== null
+}
+
 function isSteeringTranscriptUserEntry(entry: ChatTranscriptUserEntry): boolean {
   return entry.delivery === 'steer'
 }
@@ -465,6 +475,7 @@ function hasRenderableWorkSurface(item: AgentEventItem): boolean {
     hasRenderableAgentItemSurface(item) &&
     !isTranscriptStatusItem(item) &&
     !isContextCompactionItem(item) &&
+    !isPlanDocumentItem(item) &&
     item.kind !== 'assistant'
   )
 }
@@ -1018,7 +1029,10 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
         key: itemReactKey,
         content,
         agentItem: orderedAgentItem,
-        isWorkItem: !isFinalAssistantText && !isTranscriptStatusItem(orderedAgentItem),
+        isWorkItem:
+          !isFinalAssistantText &&
+          !isTranscriptStatusItem(orderedAgentItem) &&
+          !isPlanDocumentItem(orderedAgentItem),
       })
     }
   }

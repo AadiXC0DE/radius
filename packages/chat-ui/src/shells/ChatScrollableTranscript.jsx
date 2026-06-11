@@ -13,6 +13,7 @@ import clsx from 'clsx';
 import { ArrowUpRight, FileDiff, ChevronRight, Undo2 } from 'lucide-react';
 import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider';
 import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper';
+import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload';
 import { ChatEmptyState } from './ChatEmptyState';
 import { CopyChatHistoryButton } from './CopyChatHistoryButton';
 import { PlanningTransition } from '../agent-items/PlanningTransition';
@@ -167,6 +168,14 @@ function isContextCompactionItem(item) {
 function isTranscriptStatusItem(item) {
     return item.kind === 'system' && item.display === 'status';
 }
+/**
+ * Plan documents (plan-mode proposals) are turn results, not work activity:
+ * they must stay visible after the run completes instead of collapsing into
+ * the "Worked for Xs" disclosure alongside tool calls.
+ */
+function isPlanDocumentItem(item) {
+    return item.kind === 'tool' && extractPlanDocumentPayload(item) !== null;
+}
 function isSteeringTranscriptUserEntry(entry) {
     return entry.delivery === 'steer';
 }
@@ -249,6 +258,7 @@ function hasRenderableWorkSurface(item) {
     return (hasRenderableAgentItemSurface(item) &&
         !isTranscriptStatusItem(item) &&
         !isContextCompactionItem(item) &&
+        !isPlanDocumentItem(item) &&
         item.kind !== 'assistant');
 }
 function hasLaterRenderableWorkItem(items, originalIdx, orderedIdx, orderedAgentItems) {
@@ -594,7 +604,9 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
                 key: itemReactKey,
                 content,
                 agentItem: orderedAgentItem,
-                isWorkItem: !isFinalAssistantText && !isTranscriptStatusItem(orderedAgentItem),
+                isWorkItem: !isFinalAssistantText &&
+                    !isTranscriptStatusItem(orderedAgentItem) &&
+                    !isPlanDocumentItem(orderedAgentItem),
             });
         }
     }
@@ -618,7 +630,7 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
         if (pendingWorkEntries.length === 0)
             return;
         const entries = pendingWorkEntries.splice(0, pendingWorkEntries.length);
-        const isActiveWorkBlock = isStreaming && isLastAgentRun && !hasFinalText && !hasFollowingContent;
+        const isActiveWorkBlock = isStreaming && isLastAgentRun && !hasFollowingContent;
         renderedItems.push(<div key={`${itemKey}-worked-${workBlockIndex++}`} className={workShellClassName} style={dimmedStyle}>
         <WorkedActivityDisclosure workItems={entries.map((entry) => entry.agentItem)} isActive={isActiveWorkBlock} defaultOpen={isActiveWorkBlock} hasError={hasErrorWorkItem} hasFollowingContent={hasFollowingContent} bodyClassName={visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2'}>
           {entries.map((entry) => entry.content)}
