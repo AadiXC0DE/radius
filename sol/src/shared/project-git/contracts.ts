@@ -10,6 +10,8 @@ export const PROJECT_GIT_BRANCH_DIFF_FILES_CHANNEL = 'browser-shell:project-git:
 export const PROJECT_GIT_OPEN_FILE_CHANNEL = 'browser-shell:project-git:open-file'
 export const PROJECT_GIT_WATCH_CHANGES_CHANNEL = 'browser-shell:project-git:watch-changes'
 export const PROJECT_GIT_UNWATCH_CHANGES_CHANNEL = 'browser-shell:project-git:unwatch-changes'
+/** Dev-only diff row-height instrumentation, appended to a JSONL file by the main process. */
+export const PROJECT_GIT_HEIGHT_TRACE_CHANNEL = 'browser-shell:project-git:height-trace'
 export const PROJECT_GIT_CHANGED_EVENT = 'browser-shell:project-git:changed'
 
 export interface ProjectGitStatusRequest {

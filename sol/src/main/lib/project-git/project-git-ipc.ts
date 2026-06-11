@@ -1,7 +1,9 @@
-import { BrowserWindow, ipcMain, type WebContents } from 'electron'
+import { BrowserWindow, app, ipcMain, type WebContents } from 'electron'
+import { appendFile } from 'node:fs/promises'
 
 import {
   PROJECT_GIT_CHECKOUT_BRANCH_CHANNEL,
+  PROJECT_GIT_HEIGHT_TRACE_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_ENUMERATE_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_PATH_SUMMARY_CHANNEL,
@@ -53,8 +55,18 @@ import {
 const watchIdsByWebContentsId = new Map<number, Set<string>>()
 let changeBroadcasterRegistered = false
 
+const HEIGHT_TRACE_FILE = '/tmp/sol-project-git-height-trace.jsonl'
+
 export function registerProjectGitHandlers(): void {
   registerChangeBroadcaster()
+
+  // Dev-only height instrumentation sink: the renderer streams expected vs
+  // rendered row heights here so they can be inspected without DevTools.
+  ipcMain.on(PROJECT_GIT_HEIGHT_TRACE_CHANNEL, (_event, line: unknown) => {
+    if (app.isPackaged) return
+    const record = { at: new Date().toISOString(), ...(typeof line === 'object' && line !== null ? line : { line }) }
+    void appendFile(HEIGHT_TRACE_FILE, `${JSON.stringify(record)}\n`).catch(() => {})
+  })
 
   ipcMain.handle(
     PROJECT_GIT_STATUS_CHANNEL,

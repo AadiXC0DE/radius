@@ -15,14 +15,19 @@ import { VirtualList, type VirtualListHandle, type VirtualListRow } from './proj
 
 const PROJECT_GIT_TRACE_ENABLED = import.meta.env.VITE_INSPECTOR_PROJECT_GIT_TRACE === '1'
 
-// Runtime toggle for height instrumentation, no rebuild needed:
-//   localStorage.setItem('inspector:project-git-height-trace', '1')
+// Height instrumentation: always on in dev. Events go to the console AND,
+// through the main process, to /tmp/sol-project-git-height-trace.jsonl so
+// they can be inspected without touching DevTools.
 function isHeightTraceEnabled(): boolean {
-  if (PROJECT_GIT_TRACE_ENABLED) return true
+  return import.meta.env.DEV || PROJECT_GIT_TRACE_ENABLED
+}
+
+function logHeightTrace(event: string, details: Record<string, unknown>) {
+  console.info(`[project-git:height] ${event}`, details)
   try {
-    return globalThis.localStorage?.getItem('inspector:project-git-height-trace') === '1'
+    window.browserShell?.projectGit?.reportHeightTrace?.({ event, ...details })
   } catch {
-    return false
+    // Instrumentation must never break the panel.
   }
 }
 
@@ -127,7 +132,7 @@ export function ProjectGitDiffPanel({
       const fingerprint = `${entry.load.kind}|${explanation.source}|${explanation.height}`
       if (logged.get(entry.key) === fingerprint) continue
       logged.set(entry.key, fingerprint)
-      console.info('[project-git:height] estimate', {
+      logHeightTrace('estimate', {
         path: entry.path,
         loadKind: entry.load.kind,
         source: explanation.source,
@@ -155,7 +160,7 @@ export function ProjectGitDiffPanel({
     const delta = measurement.estimatedHeight !== null
       ? Math.round((measurement.measuredHeight - measurement.estimatedHeight) * 10) / 10
       : null
-    console.info('[project-git:height] measured', {
+    logHeightTrace('measured', {
       path: entry?.path ?? measurement.key,
       loadKind: entry?.load.kind,
       source: explanation?.source,

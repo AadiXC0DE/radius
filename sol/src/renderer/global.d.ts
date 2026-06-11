@@ -1350,6 +1350,7 @@ declare global {
         openFile: (request: ProjectGitOpenFileRequest) => Promise<ProjectGitOpenFileResponse>
         watchChanges: (request: ProjectGitWatchChangesRequest) => Promise<ProjectGitWatchChangesResponse>
         unwatchChanges: (request: ProjectGitUnwatchChangesRequest) => Promise<ProjectGitUnwatchChangesResponse>
+        reportHeightTrace?: (payload: Record<string, unknown>) => void
         onChanged: (callback: (payload: ProjectGitChangedEvent) => void) => () => void
         checkoutBranch: (request: ProjectGitCheckoutBranchRequest) => Promise<ProjectGitStatusResponse>
         createAndCheckoutBranch: (request: ProjectGitCheckoutBranchRequest) => Promise<ProjectGitStatusResponse>
