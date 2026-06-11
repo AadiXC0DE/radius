@@ -146,8 +146,11 @@ import {
   type TranslationShowOfferResponse,
 } from '@shared/translation/contracts'
 import {
+  BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL,
   BOOKMARKS_HIDE_POPOVER_CHANNEL,
   BOOKMARKS_SHOW_POPOVER_CHANNEL,
+  type BookmarkContextMenuShowRequest,
+  type BookmarkContextMenuShowResponse,
   type BookmarkPopoverHideRequest,
   type BookmarkPopoverShowRequest,
   type BookmarkPopoverShowResponse,
@@ -1284,6 +1287,12 @@ export const browserShell = {
   },
   hideBookmarkPopover: (request: BookmarkPopoverHideRequest) => {
     return ipcRenderer.invoke(BOOKMARKS_HIDE_POPOVER_CHANNEL, request) as Promise<boolean>
+  },
+  showBookmarkContextMenu: (request: BookmarkContextMenuShowRequest) => {
+    return ipcRenderer.invoke(
+      BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL,
+      request,
+    ) as Promise<BookmarkContextMenuShowResponse>
   },
 
   showSiteMenu: (request: SiteMenuShowRequest) => {
