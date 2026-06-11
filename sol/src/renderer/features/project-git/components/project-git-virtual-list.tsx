@@ -33,6 +33,12 @@ type VirtualListProps = {
   /** Rendered after the last row, inside the scrolled content. */
   footer?: React.ReactNode
   onVisibleRangeChange?: (startIndex: number, endIndex: number) => void
+  /** Fires whenever a rendered row's measured height is recorded. */
+  onRowMeasured?: (measurement: {
+    key: string
+    measuredHeight: number
+    estimatedHeight: number | null
+  }) => void
 }
 
 const DEFAULT_OVERSCAN_PX = 600
@@ -119,6 +125,7 @@ export const VirtualList = React.forwardRef(function VirtualList(
     overscanPx = DEFAULT_OVERSCAN_PX,
     footer,
     onVisibleRangeChange,
+    onRowMeasured,
   }: VirtualListProps,
   handleRef: React.ForwardedRef<VirtualListHandle>,
 ) {
@@ -190,6 +197,11 @@ export const VirtualList = React.forwardRef(function VirtualList(
     }
   })
 
+  const estimatesByKeyRef = React.useRef(new Map<string, number>())
+  estimatesByKeyRef.current = new Map(rows.map((row) => [row.key, row.estimatedHeight]))
+  const onRowMeasuredRef = React.useRef(onRowMeasured)
+  onRowMeasuredRef.current = onRowMeasured
+
   const rowObserverRef = React.useRef<ResizeObserver | null>(null)
   const getRowObserver = React.useCallback((): ResizeObserver | null => {
     if (rowObserverRef.current) return rowObserverRef.current
@@ -207,6 +219,11 @@ export const VirtualList = React.forwardRef(function VirtualList(
         const known = measuredHeightsRef.current.get(key)
         if (known !== undefined && Math.abs(known - measuredHeight) <= 0.5) continue
         measuredHeightsRef.current.set(key, measuredHeight)
+        onRowMeasuredRef.current?.({
+          key,
+          measuredHeight,
+          estimatedHeight: estimatesByKeyRef.current.get(key) ?? null,
+        })
         changed = true
       }
       if (changed) setMeasurementVersion((version) => version + 1)

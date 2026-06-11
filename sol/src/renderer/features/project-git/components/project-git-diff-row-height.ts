@@ -21,6 +21,18 @@ export const DIFF_ROW_PLACEHOLDER_BODY_HEIGHT = 88
 export const DIFF_ROW_ESTIMATED_CONTEXT_LINES = 6
 
 export function estimateDiffRowHeight(entry: FileEntry): number {
+  return explainDiffRowHeight(entry).height
+}
+
+/** Estimate plus where it came from and its terms, for height instrumentation. */
+export type DiffRowHeightExplanation = {
+  source: 'parsed-metadata' | 'enumerate-hunk-stats' | 'heuristic-added-deleted' | 'heuristic-modified' | 'placeholder'
+  height: number
+  lineRows: number | null
+  separators: number | null
+}
+
+export function explainDiffRowHeight(entry: FileEntry): DiffRowHeightExplanation {
   const metadata = entry.bodyMetadata
   if (metadata) {
     // The file-level unifiedLineCount also counts every unchanged line inside
@@ -33,17 +45,35 @@ export function estimateDiffRowHeight(entry: FileEntry): number {
       patchLineCount += hunk.unifiedLineCount
       if (hunk.collapsedBefore > 0) separatorCount += 1
     }
-    return DIFF_ROW_HEADER_HEIGHT
-      + patchLineCount * DIFF_ROW_LINE_HEIGHT
-      + separatorCount * DIFF_ROW_HUNK_SEPARATOR_HEIGHT
-      + DIFF_ROW_BODY_CHROME_HEIGHT
+    return {
+      source: 'parsed-metadata',
+      height: DIFF_ROW_HEADER_HEIGHT
+        + patchLineCount * DIFF_ROW_LINE_HEIGHT
+        + separatorCount * DIFF_ROW_HUNK_SEPARATOR_HEIGHT
+        + DIFF_ROW_BODY_CHROME_HEIGHT,
+      lineRows: patchLineCount,
+      separators: separatorCount,
+    }
   }
   if (entry.hasLineStats && willLoadBodyWithoutUserAction(entry.load)) {
-    return DIFF_ROW_HEADER_HEIGHT + estimateAutoLoadDiffBodyHeight(entry)
+    const hunkStats = entry.patchHunkStats
+    return {
+      source: hunkStats
+        ? 'enumerate-hunk-stats'
+        : entry.status !== 'modified' ? 'heuristic-added-deleted' : 'heuristic-modified',
+      height: DIFF_ROW_HEADER_HEIGHT + estimateAutoLoadDiffBodyHeight(entry),
+      lineRows: hunkStats?.lineRowCount ?? null,
+      separators: hunkStats?.separatorCount ?? null,
+    }
   }
   // Deferred/binary/too-large/error rows keep rendering the placeholder body,
   // so the placeholder height is their steady state, not a transient.
-  return DIFF_ROW_HEADER_HEIGHT + DIFF_ROW_PLACEHOLDER_BODY_HEIGHT
+  return {
+    source: 'placeholder',
+    height: DIFF_ROW_HEADER_HEIGHT + DIFF_ROW_PLACEHOLDER_BODY_HEIGHT,
+    lineRows: null,
+    separators: null,
+  }
 }
 
 /**

@@ -309,7 +309,7 @@ test('diff panel positions scroll by exact arithmetic through the virtual list',
   // Deterministic row heights: estimates come from hunk metadata before any
   // row renders, and the list self-corrects from measurements with exact
   // scroll anchoring instead of timers, double-rAF, or overflow-anchor hacks.
-  assert.match(PANEL_SOURCE, /import \{ estimateDiffRowHeight \} from '\.\/project-git-diff-row-height'/)
+  assert.match(PANEL_SOURCE, /import \{ estimateDiffRowHeight, explainDiffRowHeight \} from '\.\/project-git-diff-row-height'/)
   assert.match(ROW_HEIGHT_SOURCE, /export function estimateDiffRowHeight\(entry: FileEntry\): number/)
   // Loaded rows count per-hunk patch lines plus one separator per collapsed
   // gap — never the file-level unifiedLineCount, which also counts every

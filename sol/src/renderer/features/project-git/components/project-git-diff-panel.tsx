@@ -8,12 +8,23 @@ import { DiffFileSection } from './project-git-diff-file-section'
 import { BranchCompareSelector, DiffScopeSelector } from './project-git-diff-panel-controls'
 import type { ProjectGitDiffPanelProps } from './project-git-diff-panel-types'
 import { DIFF_THEME } from './project-git-diff-rendering'
-import { estimateDiffRowHeight } from './project-git-diff-row-height'
+import { estimateDiffRowHeight, explainDiffRowHeight } from './project-git-diff-row-height'
 import { useProjectGitDiffData, useDiffHeaderTotals } from './use-project-git-diff-data'
 import { useProjectGitPreferredEditor } from './use-project-git-preferred-editor'
 import { VirtualList, type VirtualListHandle, type VirtualListRow } from './project-git-virtual-list'
 
 const PROJECT_GIT_TRACE_ENABLED = import.meta.env.VITE_INSPECTOR_PROJECT_GIT_TRACE === '1'
+
+// Runtime toggle for height instrumentation, no rebuild needed:
+//   localStorage.setItem('inspector:project-git-height-trace', '1')
+function isHeightTraceEnabled(): boolean {
+  if (PROJECT_GIT_TRACE_ENABLED) return true
+  try {
+    return globalThis.localStorage?.getItem('inspector:project-git-height-trace') === '1'
+  } catch {
+    return false
+  }
+}
 
 function traceProjectGit(event: string, details: Record<string, unknown> = {}) {
   if (!PROJECT_GIT_TRACE_ENABLED) return
@@ -101,6 +112,61 @@ export function ProjectGitDiffPanel({
     })),
     [selectedTargetFiles],
   )
+
+  // Height instrumentation: log every estimate change (expected) and every
+  // ResizeObserver measurement (rendered) per file, with the estimate's
+  // source and terms, so estimate-vs-reality mismatches are attributable.
+  const loggedEstimatesRef = React.useRef(new Map<string, string>())
+  React.useEffect(() => {
+    if (!isHeightTraceEnabled()) return
+    const logged = loggedEstimatesRef.current
+    const liveKeys = new Set<string>()
+    for (const entry of selectedTargetFiles) {
+      liveKeys.add(entry.key)
+      const explanation = explainDiffRowHeight(entry)
+      const fingerprint = `${entry.load.kind}|${explanation.source}|${explanation.height}`
+      if (logged.get(entry.key) === fingerprint) continue
+      logged.set(entry.key, fingerprint)
+      console.info('[project-git:height] estimate', {
+        path: entry.path,
+        loadKind: entry.load.kind,
+        source: explanation.source,
+        estimated: explanation.height,
+        lineRows: explanation.lineRows,
+        separators: explanation.separators,
+        additions: entry.additions,
+        deletions: entry.deletions,
+        hunkStats: entry.patchHunkStats ?? null,
+      })
+    }
+    for (const key of Array.from(logged.keys())) {
+      if (!liveKeys.has(key)) logged.delete(key)
+    }
+  }, [selectedTargetFiles])
+
+  const handleRowMeasured = React.useCallback((measurement: {
+    key: string
+    measuredHeight: number
+    estimatedHeight: number | null
+  }) => {
+    if (!isHeightTraceEnabled()) return
+    const entry = selectedTargetFiles.find((file) => file.key === measurement.key)
+    const explanation = entry ? explainDiffRowHeight(entry) : null
+    const delta = measurement.estimatedHeight !== null
+      ? Math.round((measurement.measuredHeight - measurement.estimatedHeight) * 10) / 10
+      : null
+    console.info('[project-git:height] measured', {
+      path: entry?.path ?? measurement.key,
+      loadKind: entry?.load.kind,
+      source: explanation?.source,
+      estimated: measurement.estimatedHeight,
+      measured: Math.round(measurement.measuredHeight * 10) / 10,
+      delta,
+      lineRows: explanation?.lineRows ?? null,
+      separators: explanation?.separators ?? null,
+      hunkStats: entry?.patchHunkStats ?? null,
+    })
+  }, [selectedTargetFiles])
 
   // Position the list exactly once per loaded target: at the requested file
   // when one was given, at the top otherwise. Exact arithmetic through the
@@ -269,6 +335,7 @@ export function ProjectGitDiffPanel({
               className={DIFF_SCROLLER_CLASS_NAME}
               style={DIFF_SCROLLER_STYLE}
               onVisibleRangeChange={handleVisibleRangeChange}
+              onRowMeasured={handleRowMeasured}
             />
           </WorkerPoolContextProvider>
         )}
