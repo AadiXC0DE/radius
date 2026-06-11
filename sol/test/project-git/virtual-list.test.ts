@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import {
   computeRowOffsets,
@@ -223,6 +225,18 @@ test('unloaded auto-loading rows reserve space from enumerate line stats', () =>
 
   const loading = makeFileEntry({ additions: 120, deletions: 30, load: { kind: 'loading' } })
   assert.equal(estimateDiffRowHeight(loading), expected)
+})
+
+test('separator height constant matches the height Pierre actually renders chips at', () => {
+  const pierreStylesheet = readFileSync(
+    join(process.cwd(), 'node_modules/@pierre/diffs/dist/style.js'),
+    'utf8',
+  )
+  const separatorHeight = pierreStylesheet.match(
+    /\[data-separator='line-info'\][\s\S]{0,200}?height: (\d+)px/,
+  )
+  assert.ok(separatorHeight, "Pierre stylesheet no longer declares a line-info separator height — re-derive DIFF_ROW_HUNK_SEPARATOR_HEIGHT")
+  assert.equal(DIFF_ROW_HUNK_SEPARATOR_HEIGHT, Number(separatorHeight[1]))
 })
 
 test('rows whose placeholder is the steady state keep the placeholder height', () => {

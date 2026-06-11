@@ -9,7 +9,10 @@ import type { FileEntry, FileLoadState } from './project-git-diff-panel-types'
 
 export const DIFF_ROW_HEADER_HEIGHT = 36
 export const DIFF_ROW_LINE_HEIGHT = 22
-export const DIFF_ROW_HUNK_SEPARATOR_HEIGHT = 22
+// Pierre's stylesheet fixes [data-separator='line-info'] ("N unmodified
+// lines" chips) at 32px — taller than a code line.
+export const DIFF_ROW_HUNK_SEPARATOR_HEIGHT = 32
+// [data-code] padding: --diffs-gap-block (8px) top + max(0, 8px - 6px) bottom.
 export const DIFF_ROW_BODY_CHROME_HEIGHT = 10
 export const DIFF_ROW_PLACEHOLDER_BODY_HEIGHT = 88
 // Bodies that will load without user action reserve space from enumerate
