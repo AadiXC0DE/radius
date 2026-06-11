@@ -3756,19 +3756,46 @@ html, body, #app {
 }
 
 .tabs-sidebar__footer {
+  position: relative;
   flex-shrink: 0;
   display: flex;
   align-items: stretch;
   /* Match the tab list's horizontal inset so the New Tab row lines up
-   * with the tab rows above it. The visual gap between the last tab
-   * and this row is owned by `.tabs-sidebar__list { padding-bottom }`
-   * (so the inter-tab gap and the tab→footer gap stay in sync) — keep
-   * `margin-top: 0` here to avoid double-counting. The bottom margin
-   * keeps the sidebar's visual bottom inset (still a drag region). */
-  padding: 0 8px;
+   * with the tab rows above it. The component renders this row inline
+   * while the list bottom is visible, then as a bottom section once
+   * overflowing tabs hide that natural inline position. */
+  padding: 0 8px 8px 8px;
   margin-top: 0;
-  margin-bottom: 8px;
+  margin-bottom: 0;
+  background: transparent;
   transition: opacity 120ms ease;
+}
+
+.tabs-sidebar__footer::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: transparent;
+  pointer-events: none;
+}
+
+.tabs-sidebar[data-normal-tabs-scrolled-under-footer='true'] .tabs-sidebar__footer::before {
+  background: color-mix(in srgb, var(--theme-fg-primary) 10%, transparent);
+}
+
+.tabs-sidebar[data-normal-tabs-scrolled-under-footer='true'] .tabs-sidebar__footer {
+  /* Keep this transparent: the sidebar surface is a translucent profile
+   * wash, so repainting it here double-tints the docked footer. The top
+   * padding makes the raised divider area belong to the footer's layout
+   * instead of letting scrolled tab content sit underneath it. */
+  padding-top: 4px;
+}
+
+:root.dark .tabs-sidebar[data-normal-tabs-scrolled-under-footer='true'] .tabs-sidebar__footer::before {
+  background: color-mix(in srgb, var(--theme-fg-primary) 16%, transparent);
 }
 
 .tabs-sidebar__footer-item {
