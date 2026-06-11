@@ -76,6 +76,28 @@ test('chat turn journal exposes terminal end payloads', async () => {
   })
 })
 
+test('chat turn journal includes cancelled turn duration in terminal end payloads', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai-codex/gpt-5.5',
+      createdAt: 1_000,
+    })
+
+    journal.completeTurn('turn-1', 'cancelled', undefined, 273_000)
+
+    assert.deepEqual(journal.getEndPayload('turn-1'), {
+      ok: false,
+      reason: 'aborted',
+      message: undefined,
+      durationMs: 272_000,
+    })
+  })
+})
+
 test('chat turn journal hydrates conversation turns with canonical events', async () => {
   await withJournal((journal) => {
     journal.createTurn({

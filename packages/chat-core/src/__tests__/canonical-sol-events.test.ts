@@ -60,31 +60,35 @@ describe('canonical Sol agent events', () => {
     const [projected] = projectCanonicalSolEventsToAgentEvents([
       event(1, 'system.notice', {
         level: 'info',
-        message: 'Steered conversation',
+        message: 'You stopped after 9s',
         display: 'status',
+        presentation: 'stopped',
       }),
     ])
 
     expect(projected).toMatchObject({
       type: 'system',
       level: 'info',
-      message: 'Steered conversation',
+      message: 'You stopped after 9s',
       display: 'status',
+      presentation: 'stopped',
     })
 
     const reducer = new SolAgentEventReducer()
     const state = reducer.apply([
       event(1, 'system.notice', {
         level: 'info',
-        message: 'Steered conversation',
+        message: 'You stopped after 9s',
         display: 'status',
+        presentation: 'stopped',
       }),
     ])
 
     expect(state.agentRuns[0]?.items[0]).toMatchObject({
       kind: 'system',
-      message: 'Steered conversation',
+      message: 'You stopped after 9s',
       display: 'status',
+      presentation: 'stopped',
     })
   })
 

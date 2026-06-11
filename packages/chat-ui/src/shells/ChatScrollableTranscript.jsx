@@ -618,7 +618,7 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
         if (pendingWorkEntries.length === 0)
             return;
         const entries = pendingWorkEntries.splice(0, pendingWorkEntries.length);
-        const isActiveWorkBlock = isStreaming && isLastAgentRun && !hasFinalText && !hasFollowingContent;
+        const isActiveWorkBlock = isStreaming && isLastAgentRun && !hasFollowingContent;
         renderedItems.push(<div key={`${itemKey}-worked-${workBlockIndex++}`} className={workShellClassName} style={dimmedStyle}>
         <WorkedActivityDisclosure workItems={entries.map((entry) => entry.agentItem)} isActive={isActiveWorkBlock} defaultOpen={isActiveWorkBlock} hasError={hasErrorWorkItem} hasFollowingContent={hasFollowingContent} bodyClassName={visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2'}>
           {entries.map((entry) => entry.content)}

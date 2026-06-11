@@ -28,14 +28,14 @@ import { useBrowserShellSolTurnSnapshot } from './use-browser-shell-sol-turn-sna
 
 export type BrowserShellUseChatSessionReturn =
   Omit<UseChatSessionReturn<ChatMessage>, 'sendMessageWithPreflight'> & {
-  chatContext: NonNullable<ReturnType<typeof useBrowserShellChatHost>['activeChatContext']>
-  steerMessage: (input: MessageInput, options?: SendMessageOptions) => Promise<boolean>
-  sendMessageWithPreflight: (
-    input: MessageInput,
-    options?: BrowserShellSendMessageWithPreflightOptions,
-  ) => Promise<void>
-  resubmitMessage: (payload: ResubmitMessageRequest) => Promise<void>
-}
+    chatContext: NonNullable<ReturnType<typeof useBrowserShellChatHost>['activeChatContext']>
+    steerMessage: (input: MessageInput, options?: SendMessageOptions) => Promise<boolean>
+    sendMessageWithPreflight: (
+      input: MessageInput,
+      options?: BrowserShellSendMessageWithPreflightOptions,
+    ) => Promise<void>
+    resubmitMessage: (payload: ResubmitMessageRequest) => Promise<void>
+  }
 
 type OptionsWithBody = { body?: SendMessageOptions['body'] }
 export type BrowserShellPreflightBodyPatch = Partial<NonNullable<SendMessageOptions['body']>>
@@ -158,6 +158,7 @@ function useBoundChatSession(
     workspacePath: chatContext.identity.cwdPath,
     persistenceContext,
   })
+  const stopBaseSession = baseSession.stop
   const solTurnSnapshot = useBrowserShellSolTurnSnapshot(scopeId, sessionId)
   const hydratedConversationRef = React.useRef<string | null>(null)
 
@@ -273,6 +274,11 @@ function useBoundChatSession(
     },
     [baseSession, chatContext],
   )
+
+  const stop = React.useCallback(() => {
+    browserShellSolTurnStore.markActiveTurnStopped(scopeId, sessionId)
+    stopBaseSession()
+  }, [scopeId, sessionId, stopBaseSession])
 
   const steerMessage = React.useCallback(
     async (input: MessageInput, options?: SendMessageOptions) => {
@@ -412,6 +418,7 @@ function useBoundChatSession(
     contextState: solTurnSnapshot.state.contextState ?? baseSession.contextState,
     sendMessage,
     sendMessageWithPreflight,
+    stop,
     chatContext,
     steerMessage,
     resubmitMessage,

@@ -12,6 +12,7 @@ import { useBrowserShellChatHost } from '@renderer/features/chat/host/browser-sh
 import type { ActiveConversationIdentity } from '@renderer/features/chat/context/chat-conversations-state'
 import { setBrowserShellChatContext } from '@renderer/features/chat/host/browser-shell-chat-context-registry'
 import { BrowserShellStreamingSessionService } from '@renderer/features/chat/host/browser-shell-streaming-session'
+import { browserShellSolTurnStore } from '@renderer/features/chat/host/browser-shell-sol-turn-store'
 import { browserShellChatPersistence } from '@renderer/features/chat/transport/browser-shell-chat-persistence'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import type { BrowserTab } from './use-contentview-runtime'
@@ -362,7 +363,9 @@ export function useChatInternalPageBridge({
       } else if (command.type === 'cancel') {
         const session = ensureCommandSession(command.chatId)
         if (session) {
-          BrowserShellStreamingSessionService.stop(session.context.identity.scopeId, session.context.identity.sessionId)
+          const { scopeId, sessionId } = session.context.identity
+          browserShellSolTurnStore.markActiveTurnStopped(scopeId, sessionId)
+          BrowserShellStreamingSessionService.stop(scopeId, sessionId)
         }
       }
     }) ?? (() => {})

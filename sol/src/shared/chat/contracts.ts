@@ -223,6 +223,7 @@ export interface BrowserShellChatEndPayload {
   ok: boolean
   reason?: 'completed' | 'aborted' | 'error' | 'unsupported-runtime'
   message?: string
+  durationMs?: number
 }
 
 export interface BrowserShellChatAuthFallbackPayload {
