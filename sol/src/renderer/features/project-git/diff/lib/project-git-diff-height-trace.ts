@@ -13,6 +13,7 @@ import { explainDiffRowHeight } from './project-git-diff-row-height'
 import type { FileEntry } from './project-git-diff-panel-types'
 
 const PROJECT_GIT_TRACE_ENABLED = import.meta.env.VITE_INSPECTOR_PROJECT_GIT_TRACE === '1'
+const EMPTY_COLLAPSED_FILE_KEYS = new Set<string>()
 
 export interface DiffRowMeasurement {
   key: string
@@ -37,13 +38,14 @@ export function traceDiffPanelMounted(projectPath: string): void {
  */
 export function traceDiffRowEstimates(
   files: FileEntry[],
+  collapsedFileKeys: ReadonlySet<string>,
   loggedFingerprints: Map<string, string>,
 ): void {
   if (!isHeightTraceEnabled()) return
   const liveKeys = new Set<string>()
   for (const entry of files) {
     liveKeys.add(entry.key)
-    const explanation = explainDiffRowHeight(entry)
+    const explanation = explainDiffRowHeight(entry, collapsedFileKeys.has(entry.key))
     const fingerprint = `${entry.load.kind}|${explanation.source}|${explanation.height}`
     if (loggedFingerprints.get(entry.key) === fingerprint) continue
     loggedFingerprints.set(entry.key, fingerprint)
@@ -68,10 +70,11 @@ export function traceDiffRowEstimates(
 export function traceDiffRowMeasurement(
   files: FileEntry[],
   measurement: DiffRowMeasurement,
+  collapsedFileKeys: ReadonlySet<string> = EMPTY_COLLAPSED_FILE_KEYS,
 ): void {
   if (!isHeightTraceEnabled()) return
   const entry = files.find((file) => file.key === measurement.key)
-  const explanation = entry ? explainDiffRowHeight(entry) : null
+  const explanation = entry ? explainDiffRowHeight(entry, collapsedFileKeys.has(entry.key)) : null
   const delta = measurement.estimatedHeight !== null
     ? round1(measurement.measuredHeight - measurement.estimatedHeight)
     : null

@@ -9,12 +9,14 @@ import { DIFF_OPTIONS, DIFF_STYLE } from '../lib/project-git-diff-rendering'
 import type { FileEntry } from '../lib/project-git-diff-panel-types'
 
 type DiffFileSectionProps = {
+  collapsed: boolean
   fileKey: string
   filePath: string
   entry: FileEntry
   projectPath: string
   preferredEditor: ProjectGitOpenFileExternalApp
   onRequestLoad: (fileKey: string) => void
+  onToggleCollapsed: (fileKey: string) => void
 }
 
 const DIFF_FILE_STYLE = {
@@ -24,12 +26,14 @@ const DIFF_FILE_STYLE = {
 } satisfies React.CSSProperties
 
 export const DiffFileSection = React.memo(function DiffFileSection({
+  collapsed,
   fileKey,
   filePath,
   entry,
   projectPath,
   preferredEditor,
   onRequestLoad,
+  onToggleCollapsed,
 }: DiffFileSectionProps) {
   const openFile = React.useCallback(async () => {
     await window.browserShell.projectGit.openFile({
@@ -38,20 +42,23 @@ export const DiffFileSection = React.memo(function DiffFileSection({
       app: preferredEditor,
     })
   }, [entry.path, preferredEditor, projectPath])
+  const toggleCollapsed = React.useCallback(() => {
+    onToggleCollapsed(fileKey)
+  }, [fileKey, onToggleCollapsed])
 
   const bodyMetadata = entry.bodyMetadata
   const hasRenderedBody = bodyMetadata !== null
   const renderedBodyIdentity = bodyMetadata ? getRenderedBodyIdentity(entry, bodyMetadata) : null
   const isLoadPending = entry.load.kind === 'pending' || entry.load.kind === 'refreshing'
-  const renderedMetadata = React.useMemo(
-    () => bodyMetadata ?? placeholderMetadata(entry),
-    [bodyMetadata, entry],
+  const renderedMetadata = React.useMemo<FileDiffMetadata | null>(
+    () => collapsed ? null : bodyMetadata ?? placeholderMetadata(entry),
+    [bodyMetadata, collapsed, entry],
   )
-  const shouldShowPlaceholderBody = !hasRenderedBody
+  const shouldShowPlaceholderBody = !collapsed && !hasRenderedBody
 
   // The panel's own virtual list owns scrolling and row positioning; Pierre's
   // internal virtualization stays disabled for every row.
-  const fileDiff = (
+  const fileDiff = renderedMetadata ? (
     <VirtualizerContext.Provider value={undefined}>
       <FileDiff
         key={`${hasRenderedBody ? 'plain' : 'virtual'}:${renderedBodyIdentity ?? 'placeholder'}`}
@@ -61,7 +68,7 @@ export const DiffFileSection = React.memo(function DiffFileSection({
         style={DIFF_FILE_STYLE}
       />
     </VirtualizerContext.Provider>
-  )
+  ) : null
 
   return (
     <div
@@ -69,6 +76,7 @@ export const DiffFileSection = React.memo(function DiffFileSection({
       data-project-git-diff-file-key={fileKey}
       data-project-git-diff-file-path={normalizeDiffFilePath(filePath)}
       data-project-git-diff-load-kind={entry.load.kind}
+      data-project-git-diff-collapsed={collapsed ? 'true' : undefined}
       data-project-git-diff-load-pending={isLoadPending ? 'true' : undefined}
       data-project-git-diff-placeholder={shouldShowPlaceholderBody ? 'true' : undefined}
     >
@@ -79,10 +87,12 @@ export const DiffFileSection = React.memo(function DiffFileSection({
       <div className="sticky top-0 z-[3]">
         <ProjectGitDiffFileHeader
           additions={entry.additions}
+          collapsed={collapsed}
           deletions={entry.deletions}
           filePath={entry.path}
           hasLineStats={entry.hasLineStats}
           onOpenFile={openFile}
+          onToggleCollapsed={toggleCollapsed}
           status={entry.status}
         />
       </div>
