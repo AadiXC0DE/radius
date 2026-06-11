@@ -19,6 +19,30 @@ if (browserShellUserDataDir) {
   app.setPath('userData', resolvedUserDataDir)
 }
 
+const SOL_WEBAUTHN_KEYCHAIN_ACCESS_GROUP = 'B4BHNQSDZ5.com.inspector.solbrowser.webauthn'
+
+function configureSolWebAuthn(): void {
+  if (process.platform !== 'darwin' || !app.isPackaged) return
+
+  const appWithWebAuthn = app as typeof app & {
+    configureWebAuthn?: (options: {
+      touchID: {
+        keychainAccessGroup: string
+        promptReason?: string
+      }
+    }) => void
+  }
+
+  appWithWebAuthn.configureWebAuthn?.({
+    touchID: {
+      keychainAccessGroup: SOL_WEBAUTHN_KEYCHAIN_ACCESS_GROUP,
+      promptReason: 'verify your identity on $1',
+    },
+  })
+}
+
+configureSolWebAuthn()
+
 import type { OpenProfileWindowResult } from '@shared/profiles/contracts'
 import { PROFILES_UPDATED_EVENT } from '@shared/profiles/channels'
 import {

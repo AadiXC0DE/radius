@@ -3445,12 +3445,18 @@ export function useContentViewRuntime(options: {
       const index = allTabs.findIndex((wc) => wc.id === tabId)
       const wc = allTabs[index]
       if (!wc) return
+      const openerTabId = typeof wc.openerTabId === 'number' ? wc.openerTabId : null
+      const openerStillOpen = openerTabId !== null &&
+        openerTabId !== tabId &&
+        allTabs.some((candidate) => candidate.id === openerTabId)
       const nextActiveTabId = activeTabId === tabId
-        ? tabToActivateAfterClosingTabSlot(
-            tabSlots,
-            tabId,
-            allTabs.map((tab) => tab.id),
-          )
+        ? openerStillOpen
+          ? openerTabId
+          : tabToActivateAfterClosingTabSlot(
+              tabSlots,
+              tabId,
+              allTabs.map((tab) => tab.id),
+            )
         : activeTabId
       const slotsResult = removeTabFromSlots(tabSlots, tabId)
       const sourceGroup = tabGroups.find((group) => group.tabIds.includes(tabId))
@@ -3467,6 +3473,22 @@ export function useContentViewRuntime(options: {
     },
     [activeTabId, createTab, manager, recordRecentlyClosedTab, syncTabs, tabGroups, tabSlots],
   )
+
+  React.useEffect(() => {
+    const cleanups: Array<() => void> = []
+    for (const wc of managerSnapshot.tabs) {
+      const handleCloseRequested = () => {
+        void closeTab(wc.id)
+      }
+      wc.addEventListener('close', handleCloseRequested)
+      cleanups.push(() => {
+        wc.removeEventListener('close', handleCloseRequested)
+      })
+    }
+    return () => {
+      for (const cleanup of cleanups) cleanup()
+    }
+  }, [closeTab, managerSnapshot.tabs])
 
   const clearEditingTabGroupIfEmpty = React.useCallback(() => {
     const liveTabIds = new Set(manager.list().map((wc) => wc.id))

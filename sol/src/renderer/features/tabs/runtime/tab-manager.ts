@@ -124,6 +124,7 @@ function scheduleManagerSnapshotEmit(callback: () => void): void {
 type TabAttachOptions = {
   initialObservedState?: WebContentsObservedState
   seedFromNative?: boolean
+  index?: number
 }
 
 type ContiguousTabBlockMove = {
@@ -927,7 +928,10 @@ export class TabManager {
 
   private attach(wc: WebContentsHandle, options: TabAttachOptions = {}): void {
     if (this.subs.has(wc)) return
-    this.tabs.push(wc)
+    const insertIndex = typeof options.index === 'number' && Number.isFinite(options.index)
+      ? Math.max(0, Math.min(this.tabs.length, Math.floor(options.index)))
+      : this.tabs.length
+    this.tabs.splice(insertIndex, 0, wc)
     const initialObservedState = options.initialObservedState ??
       (options.seedFromNative === false ? undefined : readInitialObservedState(wc))
     if (initialObservedState) {
@@ -975,10 +979,12 @@ export class TabManager {
       const url = typeof popupEvent.url === 'string' ? popupEvent.url : ''
       const targetUrl = url ? this.resolveLoadTarget(url) : ''
       const targetWebContentsId = Number(popupEvent.targetWebContentsId)
+      const sourceIndex = this.tabs.indexOf(wc)
+      const popupIndex = sourceIndex >= 0 ? sourceIndex + 1 : this.tabs.length
       const opened = Number.isInteger(targetWebContentsId) && targetWebContentsId > 0
         ? window.webContents?.fromId?.(targetWebContentsId, {
           adopt: true,
-          index: this.tabs.length,
+          index: popupIndex,
         }) ?? null
         : null
       if (opened && targetUrl && targetUrl !== url) {
@@ -987,7 +993,7 @@ export class TabManager {
       const webContents = opened ?? (targetUrl ? this.open(targetUrl) : null)
       if (!webContents) return
       if (opened) {
-        this.adopt(opened)
+        this.adopt(opened, { index: popupIndex })
       }
       this.popupOpenHandler?.({
         source: wc,
