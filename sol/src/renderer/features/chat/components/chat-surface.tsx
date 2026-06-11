@@ -86,11 +86,8 @@ import {
 } from '@shared/pi/codex-models'
 import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
 import { ProjectTerminalDock } from '@renderer/features/terminal/project-terminal-dock'
-import {
-  MAX_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX,
-  MIN_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX,
-  useChatProjectDocks,
-} from '@renderer/features/chat/hooks/use-chat-project-docks'
+import { useChatProjectTerminalDock } from '@renderer/features/chat/hooks/use-chat-project-terminal-dock'
+import { useOptionalProjectGitDiffDock } from '@renderer/features/project-git/components/project-git-diff-dock'
 
 import { AgentItemRenderer } from './agent-item-renderer'
 import { CitationSourceProvider } from './citation-source-context'
@@ -101,7 +98,6 @@ import { ChatBranchDropdown } from './chat-branch-dropdown'
 import { BrowserShellUserMessage } from './browser-shell-user-message'
 import { BrowserShellChatErrorBanner } from './chat-error-banner'
 import { ChatSurfaceLayout } from './chat-surface-layout'
-import { ProjectGitDiffDrawer } from './project-git-diff-drawer'
 import {
   buildChatSurfaceAccentStyle,
   buildChatSurfaceLayoutStyle,
@@ -222,12 +218,6 @@ export function ChatSurfaceCore({
         bottomDockHeight={controller.bottomDockHeight}
         bottomDockOpen={controller.bottomDockOpen}
         bottomDock={controller.bottomDock}
-        rightDockOpen={controller.rightDockOpen}
-        rightDockWidth={controller.rightDockWidth}
-        rightDockMinWidth={controller.rightDockMinWidth}
-        rightDockMaxWidth={controller.rightDockMaxWidth}
-        onRightDockWidthChange={controller.onRightDockWidthChange}
-        rightDock={controller.rightDock}
         compactInputGap={controller.compactInputGap}
         messagesContent={controller.messagesContent}
         permissionBanner={controller.permissionBanner}
@@ -257,12 +247,6 @@ export interface ChatSurfaceController {
   bottomDockHeight: number
   bottomDockOpen: boolean
   bottomDock: React.ReactNode
-  rightDockOpen: boolean
-  rightDockWidth: number
-  rightDockMinWidth: number
-  rightDockMaxWidth: number
-  onRightDockWidthChange: (width: number) => void
-  rightDock: React.ReactNode
   compactInputGap: boolean
   messagesContent: React.ReactNode
   permissionBanner: React.ReactNode
@@ -492,36 +476,23 @@ function ShellChatSurfaceControllerHost({
     [chatSurfaceStyle, isDockedSideChat],
   )
   const {
-    closeDiffDrawer,
     closeTerminal,
-    diffDrawer,
-    diffDrawerWidthPx,
     isTerminalOpen,
-    setDiffDrawerWidthPx,
     setTerminalHeightPx,
     terminalHeightPx,
-  } = useChatProjectDocks({
+  } = useChatProjectTerminalDock({
     activeBrowserTabId: activeConversation.browserTabId,
     isFullscreen,
     projectPath: chatContext.identity.projectPath,
   })
-  const canOpenReviewDiffDrawer = isFullscreen && Boolean(chatContext.identity.projectPath)
+  const diffDock = useOptionalProjectGitDiffDock()
+  const canOpenReviewDiffDrawer = isFullscreen && Boolean(diffDock?.canOpen)
   const handleReviewFileChanges = React.useCallback((context: ChatFileChangeSummaryActionContext) => {
-    if (!canOpenReviewDiffDrawer || !chatContext.identity.projectPath) return
-    window.dispatchEvent(new CustomEvent('browser-shell:project-git-diff-toggle', {
-      detail: {
-        action: 'open',
-        browserTabId: activeConversation.browserTabId,
-        initialFilePath: context.selectedFilePath,
-        projectPath: chatContext.identity.projectPath,
-        projectLabel: chatContext.identity.projectLabel,
-      },
-    }))
+    if (!canOpenReviewDiffDrawer || !diffDock) return
+    diffDock.open({ initialFilePath: context.selectedFilePath })
   }, [
-    activeConversation.browserTabId,
     canOpenReviewDiffDrawer,
-    chatContext.identity.projectLabel,
-    chatContext.identity.projectPath,
+    diffDock,
   ])
   const { addTab } = useTabs()
   const handlePopOutTerminal = React.useCallback((terminalInstanceId: string) => {
@@ -613,20 +584,6 @@ function ShellChatSurfaceControllerHost({
             projectLabel={chatContext.identity.projectLabel ?? (chatContext.identity.projectPath ? undefined : 'Home')}
             projectPath={chatContext.identity.projectPath}
             scopeId={activeConversation.scopeId}
-          />
-        ),
-        rightDockOpen: diffDrawer.open && Boolean(diffDrawer.projectPath),
-        rightDockWidth: diffDrawerWidthPx,
-        rightDockMinWidth: MIN_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX,
-        rightDockMaxWidth: MAX_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX,
-        onRightDockWidthChange: setDiffDrawerWidthPx,
-        rightDock: (
-          <ProjectGitDiffDrawer
-            open={diffDrawer.open}
-            initialFilePath={diffDrawer.initialFilePath}
-            projectPath={diffDrawer.projectPath}
-            projectLabel={diffDrawer.projectLabel}
-            onClose={closeDiffDrawer}
           />
         ),
         compactInputGap: Boolean(activePlanReply),

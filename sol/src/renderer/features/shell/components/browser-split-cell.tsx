@@ -13,11 +13,16 @@ import {
   type BrowserCellContextValue,
   type BrowserCellPermissions,
 } from '@renderer/features/shell/contexts/browser-cell-context'
+import { useChatConversations } from '@renderer/features/chat/context/chat-conversations-context'
 import { useBrowserCellActions } from '@renderer/features/shell/hooks/use-browser-cell-actions'
 import { BrowserCellTopBar } from '@renderer/features/shell/components/browser-cell-top-bar'
 import { BrowserCellContent } from '@renderer/features/shell/components/browser-cell-content'
 import { BrowserFrameBenchmarkProfiler } from '@renderer/features/shell/components/browser-frame-benchmark-profiler'
 import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
+import {
+  ProjectGitDiffDockLayout,
+  ProjectGitDiffDockProvider,
+} from '@renderer/features/project-git/components/project-git-diff-dock'
 
 interface BrowserSplitCellProps {
   leaf: TabSlotLeaf
@@ -83,7 +88,9 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
     tabs,
     toggleChatPanel,
   } = frame
+  const { tabExtrasById } = useChatConversations()
   const tab = tabs.find((candidate) => candidate.tabId === leaf.tabId) ?? null
+  const tabExtras = tabExtrasById[leaf.tabId]
   const webContents = getWebContentsById(leaf.tabId)
   const isFocused =
     activeCellId === leaf.id ||
@@ -106,6 +113,9 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
   const chatId = parseChatPageUrl(cellUrl)
   const isNewtab = isNewtabUrl(cellUrl)
   const terminalPopout = parseTerminalPopoutPageUrl(cellUrl)
+  const attachedProjectPath = tabExtras?.projectPath?.trim() || null
+  const attachedProjectLabel = tabExtras?.projectLabel?.trim() || null
+  const diffDockEnabled = Boolean((chatId !== null || isNewtab) && attachedProjectPath)
 
   const latestLeafIdRef = React.useRef(leaf.id)
   latestLeafIdRef.current = leaf.id
@@ -225,23 +235,32 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
 
   return (
     <BrowserCellProvider value={cellValue}>
-      <BrowserFrameBenchmarkProfiler id="Cell">
-        <div
-          className="browser-split-cell"
-          data-focused={isFocused ? 'true' : 'false'}
-          data-last-visible={isLastVisible ? 'true' : 'false'}
-          data-split={isSplit ? 'true' : 'false'}
-          onPointerDownCapture={handleFocus}
-          onFocusCapture={handleFocus}
-        >
-          <BrowserFrameBenchmarkProfiler id="CellTopBar">
-            <BrowserCellTopBar />
-          </BrowserFrameBenchmarkProfiler>
-          <BrowserFrameBenchmarkProfiler id="CellContent">
-            <BrowserCellContent />
-          </BrowserFrameBenchmarkProfiler>
-        </div>
-      </BrowserFrameBenchmarkProfiler>
+      <ProjectGitDiffDockProvider
+        browserTabId={leaf.tabId}
+        enabled={diffDockEnabled}
+        projectPath={attachedProjectPath}
+        projectLabel={attachedProjectLabel}
+      >
+        <BrowserFrameBenchmarkProfiler id="Cell">
+          <div
+            className="browser-split-cell"
+            data-focused={isFocused ? 'true' : 'false'}
+            data-last-visible={isLastVisible ? 'true' : 'false'}
+            data-split={isSplit ? 'true' : 'false'}
+            onPointerDownCapture={handleFocus}
+            onFocusCapture={handleFocus}
+          >
+            <ProjectGitDiffDockLayout>
+              <BrowserFrameBenchmarkProfiler id="CellTopBar">
+                <BrowserCellTopBar />
+              </BrowserFrameBenchmarkProfiler>
+              <BrowserFrameBenchmarkProfiler id="CellContent">
+                <BrowserCellContent />
+              </BrowserFrameBenchmarkProfiler>
+            </ProjectGitDiffDockLayout>
+          </div>
+        </BrowserFrameBenchmarkProfiler>
+      </ProjectGitDiffDockProvider>
     </BrowserCellProvider>
   )
 })

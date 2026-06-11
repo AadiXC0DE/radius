@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { X } from 'lucide-react'
+import { Maximize2, X } from 'lucide-react'
 
 import { useChatPanel } from '@renderer/features/chat/context/chat-panel-context'
 import { ChatSurface } from '@renderer/features/chat/components/chat-surface'
@@ -29,7 +29,7 @@ import { HeaderActionButton } from './header-action-button'
  * the close button.
  */
 export function ChatSidePanel() {
-  const { mode, close } = useChatPanel()
+  const { mode, expandToFullscreen, close } = useChatPanel()
   useBrowserShortcut('chat.close-side-panel', close)
 
   React.useEffect(() => {
@@ -99,6 +99,11 @@ export function ChatSidePanel() {
         >
           <div className="flex h-[37px] items-center gap-1 pl-2 pr-1">
             <div className="flex-1" />
+            <HeaderActionButton
+              title="Expand chat"
+              icon={<Maximize2 className="size-[18px]" />}
+              onClick={expandToFullscreen}
+            />
             <HeaderActionButton
               title="Close chat"
               icon={<X className="size-[18px]" />}

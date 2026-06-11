@@ -34,6 +34,30 @@ test('chat URL without an id displays New Chat while routing canonicalizes it', 
   )
 })
 
+test('chat address bar display uses attached project metadata for new chat tabs', () => {
+  assert.deepEqual(
+    deriveChatAddressBarDisplayMetadata(
+      'browser-shell://chat/',
+      {
+        conversationsByScopeId: {},
+        conversationHistoryByScopeId: {},
+        tabExtrasById: {
+          7: {
+            projectPath: '/Users/dev/work/inspector',
+            projectLabel: 'inspector',
+          },
+        },
+      },
+      7,
+    ),
+    {
+      displayTitle: DEFAULT_CHAT_CHROME_TITLE,
+      displaySubtitle: 'inspector',
+      projectPath: '/Users/dev/work/inspector',
+    },
+  )
+})
+
 test('chat tab title comes from open conversations first', () => {
   assert.deepEqual(
     deriveChatTabDisplayMetadata('browser-shell://chat/?id=chat-1', {

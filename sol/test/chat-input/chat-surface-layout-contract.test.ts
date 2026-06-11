@@ -19,13 +19,17 @@ const startChatSplitSurfacePath = join(
   import.meta.dirname,
   '../../src/renderer/features/shell/components/start-chat-split-surface.tsx',
 )
-const chatProjectDocksPath = join(
+const splitCellPath = join(
   import.meta.dirname,
-  '../../src/renderer/features/chat/hooks/use-chat-project-docks.ts',
+  '../../src/renderer/features/shell/components/browser-split-cell.tsx',
+)
+const diffDockPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/project-git/components/project-git-diff-dock.tsx',
 )
 const diffDrawerPath = join(
   import.meta.dirname,
-  '../../src/renderer/features/chat/components/project-git-diff-drawer.tsx',
+  '../../src/renderer/features/project-git/components/project-git-diff-drawer.tsx',
 )
 const scrollableTranscriptPath = join(
   import.meta.dirname,
@@ -173,10 +177,10 @@ test('chat surface fullscreen bottom dock bumps input and transcript instead of 
   )
 })
 
-test('project diff drawer is a fullscreen right dock separate from the terminal dock', async () => {
+test('project diff drawer is a shared browser-cell right dock', async () => {
   const chatSurfaceSource = await readFile(chatSurfacePath, 'utf8')
-  const chatProjectDocksSource = await readFile(chatProjectDocksPath, 'utf8')
-  const layoutSource = await readFile(layoutPath, 'utf8')
+  const splitCellSource = await readFile(splitCellPath, 'utf8')
+  const diffDockSource = await readFile(diffDockPath, 'utf8')
   const drawerSource = await readFile(diffDrawerPath, 'utf8')
 
   assert.match(
@@ -184,45 +188,40 @@ test('project diff drawer is a fullscreen right dock separate from the terminal 
     /bottomDock:\s*\([\s\S]*<ProjectTerminalDock/,
     'terminal should continue to render through the bottom dock slot',
   )
-  assert.match(
-    chatSurfaceSource,
-    /rightDock:\s*\([\s\S]*<ProjectGitDiffDrawer/,
-    'project diffs should render through the right dock slot',
-  )
-  assert.match(
-    chatProjectDocksSource,
-    /const \[diffDrawerWidthPx, setDiffDrawerWidthPx\] = React\.useState\(DEFAULT_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX\)/,
-    'chat project dock state should own the diff drawer width so drag changes persist while the chat is open',
-  )
-  assert.match(
-    chatSurfaceSource,
-    /rightDockWidth:\s*diffDrawerWidthPx[\s\S]*onRightDockWidthChange:\s*setDiffDrawerWidthPx/,
-    'chat surface should pass the dragged diff drawer width back into layout',
-  )
   assert.doesNotMatch(
     chatSurfaceSource,
-    /bottomDock:\s*\(\s*<ProjectGitDiffDrawer/,
-    'project diffs must not be nested inside the terminal dock',
+    /rightDock:\s*\([\s\S]*<ProjectGitDiffDrawer/,
+    'chat surface should not own the project diff drawer',
   )
   assert.match(
-    layoutSource,
-    /<\/div>\s*\{isFullscreen \? bottomDock : null\}\s*\{isFullscreen \? \(/,
-    'terminal should render at the fullscreen surface root, not inside the resized chat frame',
+    splitCellSource,
+    /<ProjectGitDiffDockProvider[\s\S]*<ProjectGitDiffDockLayout>[\s\S]*<BrowserCellTopBar \/>[\s\S]*<BrowserCellContent \/>/,
+    'browser cell should wrap the top bar and page surface in the shared project diff dock host',
   )
   assert.match(
-    layoutSource,
+    splitCellSource,
+    /const tabExtras = tabExtrasById\[leaf\.tabId\][\s\S]*projectPath=\{attachedProjectPath\}/,
+    'diff dock project context should come from the attached tab extras',
+  )
+  assert.match(
+    diffDockSource,
+    /const \[widthPx, setWidthPx\] = React\.useState\(DEFAULT_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX\)/,
+    'shared project diff dock should own the dragged drawer width',
+  )
+  assert.match(
+    diffDockSource,
+    /right: activeDockWidth/,
+    'shared project diff dock should resize hosted content away from the drawer',
+  )
+  assert.match(
+    diffDockSource,
     /className="absolute right-0 top-0 z-40 overflow-hidden"/,
-    'diff dock should occupy the right side above the terminal',
+    'shared project diff dock should occupy the right side of the browser cell surface',
   )
   assert.match(
-    layoutSource,
-    /width: activeRightDockWidth/,
-    'right dock should reserve real layout width instead of overlaying chat content',
-  )
-  assert.match(
-    layoutSource,
-    /bottom: activeBottomDockHeight/,
-    'right dock should not overlap the full-width terminal dock',
+    diffDockSource,
+    /aria-label="Resize diff viewer"/,
+    'shared project diff dock should keep the accessible resize handle',
   )
   assert.match(
     drawerSource,

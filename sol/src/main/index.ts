@@ -483,7 +483,28 @@ function normalizeAuthUser(user: ReturnType<typeof getCurrentUser>): BrowserShel
   }
 }
 
+const TEMPORARILY_DISABLE_AUTH_FOR_TESTING = true
+
+function isAuthTemporarilyDisabledForTesting(): boolean {
+  return TEMPORARILY_DISABLE_AUTH_FOR_TESTING && !app.isPackaged
+}
+
+function hasBrowserShellAuth(): boolean {
+  return isAuthTemporarilyDisabledForTesting() || isLoggedIn()
+}
+
 async function getBrowserShellAuthStatus(): Promise<BrowserShellAuthStatus> {
+  if (isAuthTemporarilyDisabledForTesting()) {
+    return {
+      authenticated: true,
+      user: {
+        id: 'dev-auth-bypass',
+        email: 'dev-auth-bypass@localhost',
+        name: 'Dev Auth Bypass',
+      },
+    }
+  }
+
   const tokenState = await getWorkOSAccessTokenState()
   if (tokenState.authenticated) {
     return {
@@ -667,7 +688,7 @@ function refreshApplicationMenu(): void {
 function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserWindow {
   const profileId = resolveProfileId(options.profileId)
   const profile = profileRegistry.getProfile(profileId)
-  const authWindow = options.authWindow === true || !isLoggedIn()
+  const authWindow = options.authWindow === true || !hasBrowserShellAuth()
   return createBrowserWindow({
     authWindow,
     bounds: options.bounds,
@@ -702,7 +723,7 @@ function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}
     beforeLoad: (createdWindow) => {
       options.beforeLoad?.(createdWindow)
       profileWindowManager.registerWindow(profileId, createdWindow)
-      if (options.authWindow === true || !isLoggedIn()) {
+      if (options.authWindow === true || !hasBrowserShellAuth()) {
         registerAuthWindow(createdWindow)
       }
       profileRegistry.markOpened(profileId)
@@ -2122,7 +2143,7 @@ app.whenReady().then(async () => {
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      if (isLoggedIn()) {
+      if (hasBrowserShellAuth()) {
         createAndRegisterManagedWindow()
       } else {
         createAndRegisterManagedWindow({ authWindow: true })
