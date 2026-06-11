@@ -30,9 +30,38 @@ export async function bindSnapshotToSession(
     throw new Error('browser_claim_tab cannot claim the chat page target.')
   }
   const session = browserSessions.for(context)
-  const page = session.bindWebContents(wc, { rendererManaged: true })
+  const page = session.bindWebContents(wc, { rendererManaged: true, context })
   page.rendererTab = rendererTabIdentity(snapshot)
   return page
+}
+
+/**
+ * Claim-path binding. By the time this runs the renderer has already
+ * committed the claim (group move + borrowed ownership), so a binding
+ * failure must roll that commit back — otherwise a failed claim strands the
+ * tab in the Agent Tabs group with mutated ownership. The rollback is
+ * best-effort; the original binding error is what the caller sees.
+ */
+export async function bindClaimedSnapshotToSession(
+  context: SolAgentHostBrowserHarnessContext | undefined,
+  snapshot: AgentTabSnapshot,
+): Promise<AgentPage> {
+  try {
+    return await bindSnapshotToSession(context, snapshot)
+  } catch (error) {
+    const identity = rendererTabIdentity(snapshot)
+    const rollback = await agentTabsController
+      .release(context, { ...identity, closeOwned: false })
+      .catch(() => null)
+    if (!rollback?.ok) {
+      console.warn('[browser-harness:session] claim rollback failed after binding error', {
+        tabId: identity.tabId,
+        browserTabId: identity.browserTabId,
+        rollbackError: rollback && !rollback.ok ? rollback.error : 'release rejected',
+      })
+    }
+    throw error
+  }
 }
 
 /** The session page (if any) a renderer tab row refers to. */
@@ -188,7 +217,7 @@ export function createSessionAgentTabsBridge(context: SolAgentHostBrowserHarness
       const response = await agentTabsController.claim(context, input)
       if (response.ok && response.tab) {
         try {
-          const page = await bindSnapshotToSession(context, response.tab)
+          const page = await bindClaimedSnapshotToSession(context, response.tab)
           return {
             ...response,
             tab: { ...response.tab, ...agentTabSnapshotForPage(page, true) },

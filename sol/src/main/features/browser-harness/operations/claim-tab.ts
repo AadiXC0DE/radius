@@ -13,7 +13,7 @@ import {
 } from './browser-harness-inputs.ts'
 import { normalizeBrowserHarnessTab } from './browser-harness-observation.ts'
 
-import { bindSnapshotToSession } from './session-tabs.ts'
+import { bindClaimedSnapshotToSession } from './session-tabs.ts'
 import {
   agentTabsUnavailable,
   normalizeAgentTabSnapshot,
@@ -35,7 +35,7 @@ export async function claimTab(
   const { tabId, browserTabId, targetId, url } = parseBrowserClaimTabInput(input)
   const live = await agentTabsController.claim(context, { tabId, browserTabId, targetId, url })
   if (live.ok && live.tab) {
-    const page = await bindSnapshotToSession(context, live.tab)
+    const page = await bindClaimedSnapshotToSession(context, live.tab)
     return {
       ok: true,
       claimed: {
@@ -65,7 +65,7 @@ export async function claimTab(
     if (isChatSurfaceUrl(resolved.getURL())) {
       throw new Error('browser_claim_tab cannot claim the chat page target.')
     }
-    const page = browserSessions.for(context).bindWebContents(resolved)
+    const page = browserSessions.for(context).bindWebContents(resolved, { context })
     const target = normalizeBrowserHarnessTab(context, page.wc)
     return {
       ok: true,
@@ -111,7 +111,7 @@ export async function claimTab(
     currentBrowserTab: requested,
     browserUrl: requested.url ?? context.browserUrl,
   }
-  const page = browserSessions.for(context).bindWebContents(resolved)
+  const page = browserSessions.for(context).bindWebContents(resolved, { context })
   const target = normalizeBrowserHarnessTab(claimContext, page.wc)
   return {
     ok: true,

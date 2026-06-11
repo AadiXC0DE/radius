@@ -11,6 +11,7 @@ function makeRegistry(options: { idleTtlMs?: number } = {}) {
   let nextId = 500
   const releases: Array<{ wcId: number; closeOwned: boolean }> = []
   const deps: AgentBrowserSessionDeps = {
+    noteShell: () => undefined,
     createOwnedPage: async () => {
       const wc = new FakeWebContents(nextId++)
       const page = new AgentPage({
@@ -47,6 +48,20 @@ test('registry keys sessions by scope + conversation', () => {
   assert.notEqual(a2, a1)
   assert.notEqual(b1, a1)
   assert.equal(registry.sessionCount(), 3)
+})
+
+test('identity-less contexts never share one scope-wide session', () => {
+  const { registry } = makeRegistry()
+  const tabOnlyContext = (browserTabId: number) =>
+    ({ identity: { browserTabId } }) as unknown as Parameters<typeof registry.for>[0]
+
+  // No conversationId, sessionId, or lease: the hosting tab keys the session,
+  // so two unrelated identity-less conversations cannot drive each other's
+  // pages for the whole idle TTL.
+  const tab7 = registry.for(tabOnlyContext(7))
+  const tab8 = registry.for(tabOnlyContext(8))
+  assert.equal(registry.for(tabOnlyContext(7)), tab7)
+  assert.notEqual(tab8, tab7)
 })
 
 test('peek never creates a session', () => {

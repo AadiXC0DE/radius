@@ -94,6 +94,8 @@ function createSessionDeps(): AgentBrowserSessionDeps {
   }
 
   return {
+    noteShell,
+
     async createOwnedPage(
       options: CreateOwnedPageOptions,
       context: SolAgentHostBrowserHarnessContext | undefined,

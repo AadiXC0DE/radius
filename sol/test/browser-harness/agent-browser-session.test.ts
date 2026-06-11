@@ -13,16 +13,23 @@ type Harness = {
   tracked: Map<number, FakeWebContents>
   createdPages: AgentPage[]
   releases: Array<{ wcId: number; closeOwned: boolean }>
+  noteShellContexts: Array<unknown>
   addTracked: (wc: FakeWebContents) => void
+  setBeforeCreateReturns: (fn: () => Promise<void>) => void
 }
 
 function makeHarness(): Harness {
   const tracked = new Map<number, FakeWebContents>()
   const createdPages: AgentPage[] = []
   const releases: Array<{ wcId: number; closeOwned: boolean }> = []
+  const noteShellContexts: Array<unknown> = []
+  let beforeCreateReturns: (() => Promise<void>) | null = null
   let nextOwnedId = 100
 
   const deps: AgentBrowserSessionDeps = {
+    noteShell: (context) => {
+      noteShellContexts.push(context)
+    },
     createOwnedPage: async (options) => {
       const wc = new FakeWebContents(nextOwnedId++, options.url ?? 'about:blank')
       tracked.set(wc.id, wc)
@@ -35,6 +42,7 @@ function makeHarness(): Harness {
       })
       page.markReady()
       createdPages.push(page)
+      if (beforeCreateReturns) await beforeCreateReturns()
       return page
     },
     wrapBorrowedPage: (wc: WebContents) => {
@@ -61,7 +69,11 @@ function makeHarness(): Harness {
     tracked,
     createdPages,
     releases,
+    noteShellContexts,
     addTracked: (wc) => tracked.set(wc.id, wc),
+    setBeforeCreateReturns: (fn) => {
+      beforeCreateReturns = fn
+    },
   }
 }
 
@@ -208,4 +220,66 @@ test('a disposed session refuses further browsing', async () => {
     harness.session.ensureActivePage(makeHarnessContext({})),
     /disposed/,
   )
+})
+
+test('seeding refuses a context tab whose live URL disagrees with the context', async () => {
+  const harness = makeHarness()
+  // Stale context: tab id 2 claims to be tumblr, but WebContents 2 is
+  // actually the newtab page (the incident the old URL-match guard caught).
+  harness.addTracked(new FakeWebContents(2, 'browser-shell://chat/'))
+
+  const { page, created } = await harness.session.ensureActivePageWithInfo(makeHarnessContext({
+    currentBrowserTab: { tabId: '2', title: 'Trending topics on Tumblr', url: 'https://www.tumblr.com/' },
+  }))
+
+  // The mismatched tab is never bound; the session creates an owned page.
+  assert.equal(created, true)
+  assert.equal(page.kind, 'owned')
+  assert.notEqual(page.wc.id, 2)
+})
+
+test('seeding tolerates hash-only differences between context and live URL', async () => {
+  const harness = makeHarness()
+  harness.addTracked(new FakeWebContents(7, 'https://example.com/path?x=1'))
+
+  const { page, created } = await harness.session.ensureActivePageWithInfo(makeHarnessContext({
+    currentBrowserTab: { tabId: '7', title: 'Example', url: 'https://example.com/path?x=1#section' },
+  }))
+
+  assert.equal(created, false)
+  assert.equal(page.kind, 'borrowed')
+  assert.equal(page.wc.id, 7)
+})
+
+test('every session entry point notes the renderer shell for later disposal', async () => {
+  const harness = makeHarness()
+  const userTab = new FakeWebContents(31, 'https://docs.example/')
+  harness.addTracked(userTab)
+
+  const context = makeHarnessContext({
+    currentBrowserTab: { tabId: '31', title: 'Docs', url: 'https://docs.example/' },
+  })
+  await harness.session.ensureActivePage(context)
+  harness.session.bindWebContents(userTab.asWebContents(), { rendererManaged: true, context })
+
+  // ensureActivePage notes once, its seeding bind notes again, and the
+  // explicit claim-style bind notes a third time — a claim-only session must
+  // still have a shell recorded by disposal time.
+  assert.equal(harness.noteShellContexts.length, 3)
+  assert.ok(harness.noteShellContexts.every((entry) => entry === context))
+})
+
+test('a page that finishes creating after disposal is discarded, not adopted', async () => {
+  const harness = makeHarness()
+  const context = makeHarnessContext({
+    browserTabId: 5,
+    currentBrowserTab: { tabId: '5', title: 'New Chat', url: CHAT_SURFACE_URL },
+  })
+  harness.setBeforeCreateReturns(() => harness.session.dispose('conversation-closed'))
+
+  await assert.rejects(harness.session.ensureActivePage(context), /disposed/)
+  assert.equal(harness.session.pages.size, 0)
+  assert.equal(harness.session.activePage, null)
+  // The orphaned owned page's renderer tab is closed rather than leaked.
+  assert.deepEqual(harness.releases, [{ wcId: 100, closeOwned: true }])
 })

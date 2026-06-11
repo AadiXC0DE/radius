@@ -100,7 +100,7 @@ test('browser_claim_tab may start from a chat context while claiming a browser t
   const controller = await source('sol/src/main/features/browser-harness/agent-tabs/agent-tabs-controller.ts')
 
   assert.match(claimTab, /agentTabsController\.claim\(context, \{ tabId, browserTabId, targetId, url \}\)/)
-  assert.match(claimTab, /bindSnapshotToSession\(context, live\.tab\)/)
+  assert.match(claimTab, /bindClaimedSnapshotToSession\(context, live\.tab\)/)
   assert.match(claimTab, /normalizeAgentTabSnapshot\(live\.tab\)/)
   // Claiming never asserts on the STARTING context (the chat page is a legal
   // starting point); the chat-surface guard applies to the claim TARGET, both
@@ -372,6 +372,14 @@ test('browser_claim_tab cannot report a grouped-tab target failure after mutatin
   assert.ok(guardIndex > resolveIndex)
   assert.ok(commitIndex > guardIndex)
   assert.doesNotMatch(claimTab, /grouped the tab but could not resolve/)
+
+  // WebContents resolution runs after commitClaim, so a binding failure must
+  // roll the committed claim back (best-effort release) instead of stranding
+  // the tab in the Agent Tabs group with mutated ownership.
+  const sessionTabs = await source('sol/src/main/features/browser-harness/operations/session-tabs.ts')
+  assert.match(sessionTabs, /export async function bindClaimedSnapshotToSession/)
+  assert.match(sessionTabs, /\.release\(context, \{ \.\.\.identity, closeOwned: false \}\)/)
+  assert.match(claimTab, /bindClaimedSnapshotToSession\(context, live\.tab\)/)
 })
 
 function fakeBrowserTab(overrides: Partial<BrowserTab>) {
