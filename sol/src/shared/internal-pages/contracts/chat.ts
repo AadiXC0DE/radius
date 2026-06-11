@@ -1,5 +1,5 @@
 import { channel, defineInternalPage } from '@shared/internal-pages/define'
-import type { ChatMessage, MentionContextDescriptor } from '@inspector/contracts'
+import type { ChatAttachment, ChatMessage, MentionContextDescriptor } from '@inspector/contracts'
 import type {
   BrowserShellChatContextPayload,
   BrowserShellRuntimeSelection,
@@ -140,6 +140,7 @@ export const CHAT_PAGE = defineInternalPage({
       runtime?: NewtabStartChatRuntime
       mentionContexts?: MentionContextDescriptor[]
       htmlContent?: string
+      imageAttachments?: ChatAttachment[]
     }>(),
     'newtab:attach-files': channel<Record<string, never>>(),
     'newtab:attach-project': channel<Record<string, never>>(),
@@ -168,6 +169,7 @@ export const CHAT_PAGE = defineInternalPage({
     }>(),
     'file-attachment:updated': channel<{
       fileNames: string[]
+      imageAttachments?: ChatAttachment[]
     }>(),
     'project-branches:updated': channel<ProjectGitStatusResponse>(),
     [NEWTAB_GLOBAL_SNAPSHOT_CHANNEL]: channel<NewtabGlobalSnapshot>(),

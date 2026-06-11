@@ -1,4 +1,4 @@
-import type { BrowserTabContext, ChatMessage, ChatRequest } from '@inspector/contracts'
+import type { BrowserTabContext, ChatAttachment, ChatMessage, ChatRequest } from '@inspector/contracts'
 import type { AgentPermissionDecisionId, CanonicalSolAgentEvent } from '@inspector/chat-core'
 import type {
   PiCodexIntelligenceLevel,
@@ -216,7 +216,7 @@ export type BrowserShellPickProjectDirectoryResponse =
   | { success: false; path: null }
 
 export type BrowserShellPickFilesResponse =
-  | { success: true; paths: string[] }
+  | { success: true; paths: string[]; imageAttachments?: ChatAttachment[] }
   | { success: false; paths: [] }
 
 export interface BrowserShellChatEndPayload {
