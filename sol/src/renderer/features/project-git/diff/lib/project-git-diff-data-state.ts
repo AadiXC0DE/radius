@@ -1,5 +1,7 @@
 import { parseDiffFromFile, type FileContents, type FileDiffMetadata } from '@pierre/diffs'
 
+import { parsePatchToMetadata } from '../../project-git-patch-parse'
+
 import type {
   ProjectGitBranchDiffEnumerateResponse,
   ProjectGitBranchDiffEnumerateFile,
@@ -868,11 +870,30 @@ export function isHardFileLimitExceeded(metrics: RenderedDiffMetrics): boolean {
     || metrics.maxChangedLineBytes > CODEX_HARD_FILE_MAX_CHANGED_LINE_BYTE_LIMIT
 }
 
+export type ParseFileDiff = (
+  oldFile: FileContents,
+  newFile: FileContents,
+) => FileDiffMetadata | Promise<FileDiffMetadata>
+
+export type ParseFilePatch = (
+  patch: string,
+  name: string,
+  cacheKey: string,
+) => FileDiffMetadata | Promise<FileDiffMetadata>
+
+// Sanity ceiling for parsing a single file's patch. Hard render limits reject
+// far below this post-parse; the ceiling only protects the parse worker from
+// pathological context inflation (unified context lines are not "changed"
+// content, so they evade the changed-bytes limits until after parsing).
+const PATCH_PARSE_CEILING_BYTES = 48 * 1024 * 1024
+
 export async function loadFileEntry(
   projectPath: string,
   target: FileEntry,
   options: {
     automatic: boolean
+    parseDiff?: ParseFileDiff
+    parsePatch?: ParseFilePatch
   },
   fetchFile: () => Promise<ProjectGitBranchDiffFileResponse>,
   traceProjectGit: TraceProjectGit = () => undefined,
@@ -910,30 +931,88 @@ export async function loadFileEntry(
       return { kind: 'binary' }
     }
 
-    const baseContent = response.baseContent ?? ''
-    const currentContent = response.currentContent ?? ''
-    const contentBytes = getUtf8ByteLength(baseContent) + getUtf8ByteLength(currentContent)
-    if (options.automatic && contentBytes > AUTO_LOAD_MAX_CONTENT_BYTES) {
-      traceProjectGit('file-load:auto-size-paused', {
-        projectPath,
-        path: target.path,
-        elapsedMs: Math.round(performance.now() - startedAt),
-        contentBytes,
-      })
-      return { kind: 'deferred', reason: 'content-size', canLoad: true }
-    }
+    let metadata: FileDiffMetadata
+    let loadedBytes: number
+    if (typeof response.patch === 'string') {
+      // Patch path: git already computed the hunks; payload and parse cost
+      // scale with change size, not file size.
+      const patchBytes = getUtf8ByteLength(response.patch)
+      loadedBytes = patchBytes
+      if (options.automatic && patchBytes > AUTO_LOAD_MAX_CONTENT_BYTES) {
+        traceProjectGit('file-load:auto-size-paused', {
+          projectPath,
+          path: target.path,
+          elapsedMs: Math.round(performance.now() - startedAt),
+          patchBytes,
+        })
+        return { kind: 'deferred', reason: 'content-size', canLoad: true }
+      }
+      if (patchBytes > PATCH_PARSE_CEILING_BYTES) {
+        traceProjectGit('file-load:too-large', {
+          projectPath,
+          path: target.path,
+          elapsedMs: Math.round(performance.now() - startedAt),
+          preParse: true,
+          patchBytes,
+        })
+        return createHardFileLimitLoadState({
+          changedLines: null,
+          changedBytes: patchBytes,
+          maxChangedLineBytes: null,
+        })
+      }
+      metadata = await (options.parsePatch ?? parsePatchToMetadata)(
+        response.patch,
+        target.path,
+        `project-git-patch:${target.key}`,
+      )
+    } else {
+      const baseContent = response.baseContent ?? ''
+      const currentContent = response.currentContent ?? ''
+      const baseBytes = getUtf8ByteLength(baseContent)
+      const currentBytes = getUtf8ByteLength(currentContent)
+      loadedBytes = baseBytes + currentBytes
+      if (options.automatic && loadedBytes > AUTO_LOAD_MAX_CONTENT_BYTES) {
+        traceProjectGit('file-load:auto-size-paused', {
+          projectPath,
+          path: target.path,
+          elapsedMs: Math.round(performance.now() - startedAt),
+          contentBytes: loadedBytes,
+        })
+        return { kind: 'deferred', reason: 'content-size', canLoad: true }
+      }
 
-    const oldFile: FileContents = {
-      name: target.path,
-      contents: baseContent,
-      cacheKey: response.baseBlobOid ?? `${target.key}:base:none`,
+      const guaranteedHardLimit = findGuaranteedHardLimitMetrics(
+        baseContent,
+        currentContent,
+        baseBytes,
+        currentBytes,
+      )
+      if (guaranteedHardLimit) {
+        traceProjectGit('file-load:too-large', {
+          projectPath,
+          path: target.path,
+          elapsedMs: Math.round(performance.now() - startedAt),
+          preParse: true,
+          changedLines: guaranteedHardLimit.changedLines,
+          changedBytes: guaranteedHardLimit.changedBytes,
+          maxChangedLineBytes: guaranteedHardLimit.maxChangedLineBytes,
+        })
+        return createHardFileLimitLoadState(guaranteedHardLimit)
+      }
+
+      const oldFile: FileContents = {
+        name: target.path,
+        contents: baseContent,
+        cacheKey: response.baseBlobOid ?? `${target.key}:base:none`,
+      }
+      const newFile: FileContents = {
+        name: target.path,
+        contents: currentContent,
+        cacheKey: target.currentBlobOid ?? `${target.key}:current:${currentContent.length}`,
+      }
+      metadata = await (options.parseDiff ?? parseDiffFromFile)(oldFile, newFile)
     }
-    const newFile: FileContents = {
-      name: target.path,
-      contents: currentContent,
-      cacheKey: target.currentBlobOid ?? `${target.key}:current:${currentContent.length}`,
-    }
-    const metadata = parseDiffFromFile(oldFile, newFile)
     const renderMetrics = calculateRenderedDiffMetrics(metadata)
     if (isHardFileLimitExceeded(renderMetrics)) {
       traceProjectGit('file-load:too-large', {
@@ -959,8 +1038,8 @@ export async function loadFileEntry(
       projectPath,
       path: target.path,
       elapsedMs: Math.round(performance.now() - startedAt),
-      baseBytes: getUtf8ByteLength(baseContent),
-      currentBytes: getUtf8ByteLength(currentContent),
+      loadedBytes,
+      viaPatch: typeof response.patch === 'string',
     })
     return load
   } catch (error) {
@@ -974,6 +1053,93 @@ export async function loadFileEntry(
       kind: 'error',
       message: error instanceof Error ? error.message : 'Failed to load file diff.',
     }
+  }
+}
+
+// Slack between cheap pre-parse measurements and the exact post-parse metrics
+// (line terminators are counted here but not in rendered-line bytes, etc.).
+// Rejection must only fire when the post-parse check is guaranteed to reject.
+const PRE_PARSE_LINE_SLACK = 2
+const PRE_PARSE_BYTE_SLACK = 256 * 1024
+
+/**
+ * Cheap pre-parse screen for files that `isHardFileLimitExceeded` is
+ * guaranteed to reject after parsing. Parsing is O(content) on this thread,
+ * so refusing obviously-oversized content here avoids paying a multi-MB parse
+ * just to discard its result. Returns `null` whenever the outcome is not
+ * provable from content sizes alone — those files go through the real parse.
+ */
+export function findGuaranteedHardLimitMetrics(
+  baseContent: string,
+  currentContent: string,
+  baseBytes: number,
+  currentBytes: number,
+): {
+  changedLines: number | null
+  changedBytes: number | null
+  maxChangedLineBytes: number | null
+} | null {
+  // One side empty: every line of the other side is a changed line, so its
+  // measurements are lower bounds on the changed metrics.
+  if (baseContent.length === 0 || currentContent.length === 0) {
+    const content = baseContent.length === 0 ? currentContent : baseContent
+    const bytes = baseContent.length === 0 ? currentBytes : baseBytes
+    if (content.length === 0) return null
+
+    const { lineCount, maxLineChars } = measureContentLines(content)
+    if (lineCount - PRE_PARSE_LINE_SLACK > CODEX_HARD_FILE_CHANGED_LINE_LIMIT) {
+      return { changedLines: lineCount, changedBytes: bytes, maxChangedLineBytes: null }
+    }
+    if (bytes - lineCount - PRE_PARSE_BYTE_SLACK > CODEX_HARD_FILE_CHANGED_BYTE_LIMIT) {
+      return { changedLines: null, changedBytes: bytes, maxChangedLineBytes: null }
+    }
+    // UTF-16 length is a lower bound on UTF-8 byte length.
+    if (maxLineChars - PRE_PARSE_LINE_SLACK > CODEX_HARD_FILE_MAX_CHANGED_LINE_BYTE_LIMIT) {
+      return { changedLines: null, changedBytes: null, maxChangedLineBytes: maxLineChars }
+    }
+    return null
+  }
+
+  // Both sides present: unchanged lines contribute equally to both sides, so
+  // any net growth/shrinkage must live on changed lines. If the net byte
+  // delta alone exceeds the changed-bytes limit (with slack covering line
+  // terminators), the parse outcome is already decided.
+  const byteDelta = Math.abs(currentBytes - baseBytes)
+  if (byteDelta - PRE_PARSE_BYTE_SLACK > CODEX_HARD_FILE_CHANGED_BYTE_LIMIT) {
+    return { changedLines: null, changedBytes: byteDelta, maxChangedLineBytes: null }
+  }
+
+  const lineDelta = Math.abs(countContentLines(currentContent) - countContentLines(baseContent))
+  if (lineDelta - PRE_PARSE_LINE_SLACK > CODEX_HARD_FILE_CHANGED_LINE_LIMIT) {
+    return { changedLines: lineDelta, changedBytes: null, maxChangedLineBytes: null }
+  }
+
+  return null
+}
+
+function measureContentLines(content: string): { lineCount: number; maxLineChars: number } {
+  let lineCount = 0
+  let maxLineChars = 0
+  let start = 0
+  while (start <= content.length) {
+    const newlineIndex = content.indexOf('\n', start)
+    const end = newlineIndex === -1 ? content.length : newlineIndex
+    lineCount += 1
+    maxLineChars = Math.max(maxLineChars, end - start)
+    if (newlineIndex === -1) break
+    start = newlineIndex + 1
+  }
+  return { lineCount, maxLineChars }
+}
+
+function countContentLines(content: string): number {
+  let lineCount = 1
+  let start = 0
+  while (true) {
+    const newlineIndex = content.indexOf('\n', start)
+    if (newlineIndex === -1) return lineCount
+    lineCount += 1
+    start = newlineIndex + 1
   }
 }
 

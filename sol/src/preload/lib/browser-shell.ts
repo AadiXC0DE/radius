@@ -340,6 +340,7 @@ import {
   PROJECT_GIT_CREATE_AND_CHECKOUT_BRANCH_CHANNEL,
   PROJECT_GIT_OPEN_FILE_CHANNEL,
   PROJECT_GIT_STATUS_CHANNEL,
+  PROJECT_GIT_HEIGHT_TRACE_CHANNEL,
   PROJECT_GIT_UNWATCH_CHANGES_CHANNEL,
   PROJECT_GIT_WATCH_CHANGES_CHANNEL,
   type ProjectGitChangedEvent,
@@ -1758,6 +1759,9 @@ export const browserShell = {
     },
     unwatchChanges: (request: ProjectGitUnwatchChangesRequest) => {
       return ipcRenderer.invoke(PROJECT_GIT_UNWATCH_CHANGES_CHANNEL, request) as Promise<ProjectGitUnwatchChangesResponse>
+    },
+    reportHeightTrace: (payload: Record<string, unknown>) => {
+      ipcRenderer.send(PROJECT_GIT_HEIGHT_TRACE_CHANNEL, payload)
     },
     onChanged: (callback: (payload: ProjectGitChangedEvent) => void) => {
       const handler = (_event: IpcRendererEvent, payload: ProjectGitChangedEvent) => {

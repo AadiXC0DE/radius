@@ -116,6 +116,49 @@ test('project git change service coalesces watcher events into one version bump'
   }
 })
 
+test('project git change service does not watch or bump for git-ignored subtrees', async () => {
+  await _resetProjectGitChangeServiceForTests()
+  const dir = makeTempRepo('ignored-subtree')
+  try {
+    await initRepo(dir)
+    mkdirSync(join(dir, 'node_modules', 'pkg'), { recursive: true })
+    writeFileSync(join(dir, 'node_modules', 'pkg', 'index.js'), 'module.exports = 1\n')
+    await writeAndCommit(dir, {
+      '.gitignore': 'node_modules/\n',
+      'tracked.txt': 'base\n',
+    }, 'init')
+
+    const watch = await watchProjectGitChanges(dir)
+    assert.equal(watch.success, true)
+    if (!watch.success) return
+
+    let eventCount = 0
+    const unsubscribe = onProjectGitChanged((event) => {
+      if (event.watchId === watch.watchId) eventCount += 1
+    })
+
+    // Churn inside the ignored subtree must not bump the version: ignored
+    // paths cannot affect the diff, and pruning them is what keeps watcher
+    // startup fast on real repos.
+    writeFileSync(join(dir, 'node_modules', 'pkg', 'index.js'), 'module.exports = 2\n')
+    writeFileSync(join(dir, 'node_modules', 'pkg', 'extra.js'), 'module.exports = 3\n')
+    await delay(1300)
+    assert.equal(eventCount, 0, 'ignored-subtree churn must not produce change events')
+
+    // A tracked change still bumps.
+    const eventPromise = waitForChange((event) => event.watchId === watch.watchId)
+    writeFileSync(join(dir, 'tracked.txt'), 'changed\n')
+    const event = await eventPromise
+    assert.equal(event.source, 'watcher')
+    unsubscribe()
+
+    await unwatchProjectGitChanges(watch.watchId)
+  } finally {
+    await _resetProjectGitChangeServiceForTests()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('project git change service watches attached project folders without leaking repo-root paths', async () => {
   await _resetProjectGitChangeServiceForTests()
   const dir = makeTempRepo('attached')
