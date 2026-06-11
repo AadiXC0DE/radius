@@ -103,3 +103,24 @@ test('Sol exposes host clipboard and save-file bridges for plan affordances', ()
   assert.match(globalSource, /writeClipboardText: \(text: string\) => Promise<boolean>/)
   assert.match(globalSource, /saveTextFile: \(request: BrowserShellSaveTextFileRequest\)/)
 })
+
+test('completed plan documents stay visible instead of collapsing into the Worked disclosure', () => {
+  const transcriptSource = readSource(
+    resolve(repoRoot, 'packages/chat-ui/src/shells/ChatScrollableTranscript.tsx'),
+  )
+
+  // Plan cards are turn results: they must be excluded from work-item
+  // classification so the "Worked for Xs" auto-collapse never hides them.
+  assert.match(transcriptSource, /function isPlanDocumentItem/)
+  assert.match(transcriptSource, /item\.kind === 'tool' && extractPlanDocumentPayload\(item\) !== null/)
+  assert.match(
+    transcriptSource,
+    /isWorkItem:\s*!isFinalAssistantText &&\s*!isTranscriptStatusItem\(orderedAgentItem\) &&\s*!isPlanDocumentItem\(orderedAgentItem\)/,
+  )
+  // Assistant text followed only by a plan card still counts as final text,
+  // so it renders outside the collapsed work block as well.
+  assert.match(
+    transcriptSource,
+    /!isContextCompactionItem\(item\) &&\s*!isPlanDocumentItem\(item\) &&\s*item\.kind !== 'assistant'/,
+  )
+})
