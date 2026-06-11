@@ -380,6 +380,17 @@ test('browser_claim_tab cannot report a grouped-tab target failure after mutatin
   assert.match(sessionTabs, /export async function bindClaimedSnapshotToSession/)
   assert.match(sessionTabs, /\.release\(context, \{ \.\.\.identity, closeOwned: false \}\)/)
   assert.match(claimTab, /bindClaimedSnapshotToSession\(context, live\.tab\)/)
+
+  // bindSnapshotToSession captures the session BEFORE the async WebContents
+  // resolution and re-checks disposal after it: a conversation disposed
+  // mid-resolve must fail the bind (rolled back above), not mint a phantom
+  // session that outlives its already-fired disposal IPC.
+  const captureIndex = sessionTabs.indexOf('const session = browserSessions.for(context)')
+  const resolveAwaitIndex = sessionTabs.indexOf('await resolveSnapshotWebContents')
+  const disposedCheckIndex = sessionTabs.indexOf('session.isDisposed()')
+  assert.ok(captureIndex >= 0)
+  assert.ok(resolveAwaitIndex > captureIndex)
+  assert.ok(disposedCheckIndex > resolveAwaitIndex)
 })
 
 function fakeBrowserTab(overrides: Partial<BrowserTab>) {

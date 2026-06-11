@@ -110,11 +110,11 @@ export class AgentBrowserSession {
   async ensureActivePageWithInfo(
     context: SolAgentHostBrowserHarnessContext | undefined,
   ): Promise<{ page: AgentPage; created: boolean }> {
-    this.touch()
-    this.deps.noteShell(context)
     if (this.disposed) {
       throw new Error('Browser session has been disposed; start a new conversation turn to browse.')
     }
+    this.touch()
+    this.deps.noteShell(context)
     if (this.activePage?.isLive()) {
       return { page: this.activePage, created: false }
     }
@@ -140,11 +140,11 @@ export class AgentBrowserSession {
     options: CreateOwnedPageOptions = {},
     context?: SolAgentHostBrowserHarnessContext,
   ): Promise<AgentPage> {
-    this.touch()
-    this.deps.noteShell(context)
     if (this.disposed) {
       throw new Error('Browser session has been disposed; start a new conversation turn to browse.')
     }
+    this.touch()
+    this.deps.noteShell(context)
     const page = await this.deps.createOwnedPage(options, context)
     if (this.disposed) {
       await this.discardPageAfterDisposal(page, context)

@@ -25,11 +25,20 @@ export async function bindSnapshotToSession(
   snapshot: AgentTabSnapshot,
   options: { attempts?: number } = {},
 ): Promise<AgentPage> {
+  // Capture the session BEFORE the async resolution: if the conversation is
+  // disposed mid-resolve, calling for() afterwards would mint a phantom
+  // session the disposal IPC (already fired) can never clean up — it would
+  // survive to the idle sweep holding a tab that should have been closed or
+  // released. The post-await disposed check makes the race a clean failure,
+  // and bindClaimedSnapshotToSession rolls the renderer claim back.
+  const session = browserSessions.for(context)
   const wc = await resolveSnapshotWebContents(snapshot, { attempts: options.attempts ?? 3 })
+  if (session.isDisposed()) {
+    throw new Error('Browser session was disposed while resolving the claim target.')
+  }
   if (isChatSurfaceUrl(wc.getURL())) {
     throw new Error('browser_claim_tab cannot claim the chat page target.')
   }
-  const session = browserSessions.for(context)
   const page = session.bindWebContents(wc, { rendererManaged: true, context })
   page.rendererTab = rendererTabIdentity(snapshot)
   return page

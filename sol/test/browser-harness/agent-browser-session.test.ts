@@ -213,13 +213,20 @@ test('dispose on quit detaches CDP without touching renderer tab UI', async () =
   assert.equal((page.cdp as FakeCdp).detached, 1)
 })
 
-test('a disposed session refuses further browsing', async () => {
+test('a disposed session refuses further browsing without bumping lastUsedAt', async () => {
   const harness = makeHarness()
   await harness.session.dispose('conversation-closed')
+  const stamp = harness.session.lastUsedAt
   await assert.rejects(
     harness.session.ensureActivePage(makeHarnessContext({})),
     /disposed/,
   )
+  await assert.rejects(
+    harness.session.createPage({}, makeHarnessContext({})),
+    /disposed/,
+  )
+  // A disposed session is not "active": rejected calls must not refresh it.
+  assert.equal(harness.session.lastUsedAt, stamp)
 })
 
 test('seeding refuses a context tab whose live URL disagrees with the context', async () => {
