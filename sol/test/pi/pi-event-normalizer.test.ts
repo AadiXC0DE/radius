@@ -289,6 +289,7 @@ test('Pi browser harness active and legacy tools get native labels and redact ty
     assert.equal(event?.type, 'tool_call')
     assert.equal(event.toolName, toolName)
     assert.equal(event.toolLabel, label)
+    assert.ok(event.tool)
     assert.equal(event.tool.protocol, 'native')
     if (toolName === 'browser_type' || toolName === 'browser_clipboard_write_text' || toolName === 'browser_dom_type') {
       assert.deepEqual(event.args, { text: '[redacted 12 chars]' })
@@ -302,11 +303,80 @@ test('Pi browser harness active and legacy tools get native labels and redact ty
   }
 })
 
-test('Pi plan mode streams assistant text as a plan document tool item', () => {
+test('Pi plan mode keeps prose as assistant text and streams proposed_plan as a plan document', () => {
   const run = createRun({ chatMode: 'plan' })
+  const [intro] = normalizePiEvent({
+    type: 'message_update',
+    assistantMessageEvent: { type: 'text_delta', delta: 'I will inspect the current wiring first.\n' },
+    message: {
+      role: 'assistant',
+      responseId: 'plan-response',
+      content: [],
+    },
+  }, run)
+
+  assert.equal(intro?.type, 'assistant')
+  assert.equal(intro?.text, 'I will inspect the current wiring first.\n')
+
+  const [firstPlan] = normalizePiEvent({
+    type: 'message_update',
+    assistantMessageEvent: { type: 'text_delta', delta: '<proposed_plan>\n# Plan\n\n1. Inspect the reducer\n' },
+    message: {
+      role: 'assistant',
+      responseId: 'plan-response',
+      content: [],
+    },
+  }, run)
+
+  assert.equal(firstPlan?.type, 'tool_call')
+  assert.equal(firstPlan?.subtype, 'completed')
+  assert.equal(firstPlan?.toolName, 'CodexPlan')
+  assert.equal(firstPlan?.toolLabel, 'Plan')
+  assert.equal(firstPlan?.callId, 'pi-plan-pi-run-test-plan-response')
+  assert.deepEqual(firstPlan?.result, {
+    success: {
+      markdown: '# Plan\n\n1. Inspect the reducer\n',
+      title: 'Plan',
+    },
+  })
+
+  const [secondPlan] = normalizePiEvent({
+    type: 'message_update',
+    assistantMessageEvent: { type: 'text_delta', delta: '2. Wire Pi plan mode\n</proposed_plan>\n' },
+    message: {
+      role: 'assistant',
+      responseId: 'plan-response',
+      content: [],
+    },
+  }, run)
+
+  assert.equal(secondPlan?.type, 'tool_call')
+  assert.equal(secondPlan?.toolName, 'CodexPlan')
+  assert.deepEqual(secondPlan?.result, {
+    success: {
+      markdown: '# Plan\n\n1. Inspect the reducer\n2. Wire Pi plan mode\n',
+      title: 'Plan',
+    },
+  })
+})
+
+test('Pi plan mode buffers split proposed_plan tags before streaming the plan', () => {
+  const run = createRun({ chatMode: 'plan' })
+  const first = normalizePiEvent({
+    type: 'message_update',
+    assistantMessageEvent: { type: 'text_delta', delta: '<proposed' },
+    message: {
+      role: 'assistant',
+      responseId: 'plan-response',
+      content: [],
+    },
+  }, run)
+
+  assert.deepEqual(first, [])
+
   const [event] = normalizePiEvent({
     type: 'message_update',
-    assistantMessageEvent: { type: 'text_delta', delta: '# Plan\n\n1. Inspect the reducer\n' },
+    assistantMessageEvent: { type: 'text_delta', delta: '_plan>\n# Plan\n' },
     message: {
       role: 'assistant',
       responseId: 'plan-response',
@@ -315,19 +385,81 @@ test('Pi plan mode streams assistant text as a plan document tool item', () => {
   }, run)
 
   assert.equal(event?.type, 'tool_call')
-  assert.equal(event?.subtype, 'completed')
   assert.equal(event?.toolName, 'CodexPlan')
-  assert.equal(event?.toolLabel, 'Plan')
-  assert.equal(event?.callId, 'pi-plan-pi-run-test-plan-response')
   assert.deepEqual(event?.result, {
     success: {
-      markdown: '# Plan\n\n1. Inspect the reducer\n',
+      markdown: '# Plan\n',
       title: 'Plan',
     },
   })
 })
 
-test('Pi plan mode final assistant messages update the same plan document', () => {
+test('Pi plan mode final assistant messages extract proposed_plan as the same plan document', () => {
+  const run = createRun({ chatMode: 'plan' })
+  const events = normalizePiEvent({
+    type: 'message_end',
+    message: {
+      role: 'assistant',
+      responseId: 'plan-response',
+      content: [
+        {
+          type: 'text',
+          text: 'I will use read-only checks.\n<proposed_plan>\n# Plan\n\n1. Inspect the reducer\n2. Wire Pi plan mode\n</proposed_plan>\n',
+        },
+      ],
+    },
+  }, run)
+
+  const assistant = events.find((event) => event.type === 'assistant')
+  const plan = events.find((event) => event.type === 'tool_call')
+
+  assert.equal(assistant?.type, 'assistant')
+  assert.equal(assistant.text, 'I will use read-only checks.\n')
+  assert.equal(plan?.type, 'tool_call')
+  assert.equal(plan.toolName, 'CodexPlan')
+  assert.equal(plan.callId, 'pi-plan-pi-run-test-plan-response')
+  assert.deepEqual(plan.result, {
+    success: {
+      markdown: '# Plan\n\n1. Inspect the reducer\n2. Wire Pi plan mode\n',
+      title: 'Plan',
+    },
+  })
+})
+
+test('Pi plan mode can extract a final proposed_plan from agent_end', () => {
+  const run = createRun({ chatMode: 'plan' })
+  const events = normalizePiEvent({
+    type: 'agent_end',
+    message: {
+      role: 'assistant',
+      responseId: 'plan-response',
+      content: [
+        {
+          type: 'text',
+          text: '<proposed_plan>\n# Plan\n\n1. Finalize from agent end\n</proposed_plan>\n',
+        },
+      ],
+    },
+  }, run)
+
+  const plan = events[0]
+  const result = events[1]
+
+  assert.equal(plan?.type, 'tool_call')
+  if (plan?.type !== 'tool_call') assert.fail('expected plan tool event')
+  assert.equal(plan.toolName, 'CodexPlan')
+  assert.deepEqual(plan.result, {
+    success: {
+      markdown: '# Plan\n\n1. Finalize from agent end\n',
+      title: 'Plan',
+    },
+  })
+  assert.equal(result?.type, 'result')
+  if (result?.type !== 'result') assert.fail('expected result event')
+  assert.equal(result.exitCode, 0)
+})
+
+test('Pi plan mode without a proposed_plan block remains normal assistant text', () => {
   const run = createRun({ chatMode: 'plan' })
   const [event] = normalizePiEvent({
     type: 'message_end',
@@ -337,19 +469,13 @@ test('Pi plan mode final assistant messages update the same plan document', () =
       content: [
         {
           type: 'text',
-          text: '# Plan\n\n1. Inspect the reducer\n2. Wire Pi plan mode\n',
+          text: 'I am still checking the repository shape.\n',
         },
       ],
     },
   }, run)
 
-  assert.equal(event?.type, 'tool_call')
-  assert.equal(event?.toolName, 'CodexPlan')
-  assert.equal(event?.callId, 'pi-plan-pi-run-test-plan-response')
-  assert.deepEqual(event?.result, {
-    success: {
-      markdown: '# Plan\n\n1. Inspect the reducer\n2. Wire Pi plan mode\n',
-      title: 'Plan',
-    },
-  })
+  assert.equal(event?.type, 'assistant')
+  assert.equal(event.text, 'I am still checking the repository shape.\n')
+  assert.equal(event.isFinal, true)
 })

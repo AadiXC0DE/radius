@@ -406,12 +406,23 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       else window.browserShell.chatTurnCancel({ requestId: activeRequestId })
     }
 
+    const endAbortedTurnInStore = () => {
+      if (!turnId) return
+      browserShellSolTurnStore.endTurn({
+        scopeId: context.identity.scopeId,
+        sessionId,
+        turnId,
+        end: { ok: false, reason: 'aborted' },
+      })
+    }
+
     const abortTurn = () => {
       cancelTurn()
       if (finished) return
       aborted = true
       finished = true
       pendingEvents = []
+      endAbortedTurnInStore()
       detachTurnListeners()
       queue.fail(createAbortError())
     }
