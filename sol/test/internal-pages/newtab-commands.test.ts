@@ -358,6 +358,16 @@ test('newtab image attachments flow from picker and drop into the seeded chat se
     /data:\$\{mimeType\};base64,\$\{bytes\.toString\('base64'\)\}/,
     'main image attachment helper should materialize picked images as data URLs',
   )
+  assert.match(
+    mainImageAttachmentsSource,
+    /if \(fileStats\.size > MAX_READ_IMAGE_BYTES\)[\s\S]*?return null[\s\S]*?await readFile\(/,
+    'main image attachment helper should reject oversized files before reading them',
+  )
+  assert.match(
+    mainImageAttachmentsSource,
+    /downscaleImage\(/,
+    'main image attachment helper should downscale oversized images instead of attaching them verbatim',
+  )
 })
 
 test('newtab default-browser prompt uses typed bridge commands', async () => {

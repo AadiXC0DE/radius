@@ -114,9 +114,12 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
       const mentionContexts = extractMentionContextsFromPayload(rawPagePayload)
       const htmlContent = extractHtmlContentFromPayload(rawPagePayload)
       const imageAttachments = extractImageAttachmentsFromPayload(rawPagePayload)
+      // Dedupe on everything except imageAttachments — their data URLs are
+      // too large to stringify into the key.
       const payload = {
         prompt,
         ...(runtime ? { runtime } : {}),
+        ...(mentionContexts?.length ? { mentionContexts } : {}),
         ...(htmlContent ? { htmlContent } : {}),
       }
       const duplicate = shouldSkipDuplicateMessage('newtab:start-chat', payload)
