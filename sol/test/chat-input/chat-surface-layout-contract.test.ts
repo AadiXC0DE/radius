@@ -301,9 +301,10 @@ test('chat surface layout wires drag-over state into the drop-zone frame', async
   )
   assert.match(
     source,
-    /className=\{`rounded-2xl transition-colors \$\{isDragOver \? 'ring-2 ring-inset ring-blue-400' : ''\}`\}/,
-    'drop-zone frame should keep a drag-over visual state',
+    /data-chat-input-frame-drop-active=\{isDragOver \? 'true' : undefined\}/,
+    'drop-zone frame should expose drag-over state without drawing its own ring',
   )
+  assert.doesNotMatch(source, /ring-2 ring-inset ring-blue-400/)
 })
 
 test('fullscreen chat keeps branch row compact below the composer', async () => {

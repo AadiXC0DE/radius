@@ -8,7 +8,7 @@ import { isRuntimeProvider } from '@renderer/features/chat/runtime/browser-shell
 import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-tab-title'
 import { buildChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '@shared/chat/contracts'
-import type { MentionContextDescriptor } from '@inspector/contracts'
+import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import {
   parsePiCodexIntelligenceLevel,
   parsePiCodexSpeed,
@@ -73,6 +73,7 @@ export interface OpenChatInCurrentTabOptions {
   seedPrompt?: string
   seedMentionContexts?: MentionContextDescriptor[]
   seedHtmlContent?: string
+  seedImageAttachments?: ChatAttachment[]
   forceNewConversation?: boolean
   navigationMode?: BrowserTabNavigationMode
   transitionInPlace?: boolean
@@ -207,6 +208,7 @@ export function useChatTabRouting(runtime: ContentViewRuntime, activeTab: Browse
           normalizedSeed,
           options.seedMentionContexts,
           options.seedHtmlContent,
+          options.seedImageAttachments,
         )
       }
 

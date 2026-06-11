@@ -6,9 +6,11 @@
  * in `use-contentview-runtime.ts`.
  */
 
-import type { MentionContextDescriptor } from '@inspector/contracts'
+import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '@shared/chat/contracts'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
+
+import { isChatAttachmentPayload } from './newtab-command-table'
 
 type NewtabEventDetailWithTabId = { browserTabId: number }
 export type NewtabNavigationMode = 'push' | 'replace'
@@ -56,6 +58,7 @@ export type NewtabStartChatRequest = NewtabEventDetailWithTabId & {
   runtime?: NewtabRuntimeSelectionRequest
   mentionContexts?: MentionContextDescriptor[]
   htmlContent?: string
+  imageAttachments?: ChatAttachment[]
 }
 export type NewtabAttachFilesRequest = NewtabEventDetailWithTabId
 export type NewtabAttachProjectRequest = NewtabEventDetailWithTabId
@@ -104,6 +107,12 @@ function isMentionContexts(value: unknown): value is MentionContextDescriptor[] 
   })
 }
 
+function isImageAttachments(value: unknown): value is ChatAttachment[] | undefined {
+  if (value === undefined) return true
+  if (!Array.isArray(value)) return false
+  return value.every(isChatAttachmentPayload)
+}
+
 const startChat = createNewtabEventBridge<NewtabStartChatRequest>(
   'browser-shell:newtab-start-chat',
   (detail): detail is NewtabStartChatRequest =>
@@ -112,7 +121,8 @@ const startChat = createNewtabEventBridge<NewtabStartChatRequest>(
     && isNavigationMode(detail.navigationMode)
     && isRuntimeSelection(detail.runtime)
     && isMentionContexts(detail.mentionContexts)
-    && (detail.htmlContent === undefined || typeof detail.htmlContent === 'string'),
+    && (detail.htmlContent === undefined || typeof detail.htmlContent === 'string')
+    && isImageAttachments(detail.imageAttachments),
 )
 
 const attachProject = createNewtabEventBridge<NewtabAttachProjectRequest>(

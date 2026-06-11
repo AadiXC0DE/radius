@@ -1586,6 +1586,11 @@ html, body, #app {
   position: relative;
 }
 
+.browser-shell-chat-input-drop-outline {
+  border-color: rgb(96 165 250) !important;
+  box-shadow: var(--chat-input-shadow) !important;
+}
+
 :root[data-chat-input-drop-animation='true']
   [data-browser-shell-chat-presentation='fullscreen']
   [data-chat-input-frame] {
@@ -6685,22 +6690,6 @@ diffs-container {
   min-height: 178px;
 }
 
-.newtab-composer-shell--drag-over {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 20px;
-  border: 2px dashed color-mix(in srgb, var(--newtab-fg-subtle) 58%, transparent);
-  background: color-mix(in srgb, var(--newtab-card-bg) 94%, white);
-  box-shadow: none;
-}
-
-:root[data-page='newtab'].dark .newtab-composer-shell--drag-over,
-:root[data-page='newtab'][data-theme='dark'] .newtab-composer-shell--drag-over {
-  background: color-mix(in srgb, var(--newtab-card-bg) 88%, rgba(255, 255, 255, 0.08));
-  border-color: color-mix(in srgb, var(--newtab-fg-muted) 40%, transparent);
-}
-
 .newtab-attachment-strip {
   display: flex;
   flex-direction: row;
@@ -6715,30 +6704,9 @@ diffs-container {
   display: none;
 }
 
-.newtab-drop-target {
-  pointer-events: none;
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-}
-
-.newtab-drop-target-title {
-  margin: 0;
-  color: var(--newtab-fg);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.25;
-}
-
-.newtab-drop-target-description {
-  margin: 5px 0 0;
-  color: var(--newtab-fg-muted);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.25;
+.newtab-composer-shell[data-newtab-file-drop-active='true'] {
+  border-color: rgb(96 165 250);
+  box-shadow: var(--newtab-card-shadow);
 }
 
 .newtab-input-row {

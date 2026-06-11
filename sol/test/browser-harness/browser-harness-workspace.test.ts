@@ -545,7 +545,10 @@ test('browser harness keeps fullscreen chat fullscreen when browser tools start 
   assert.match(nativeSource, /resolveTargetWebContents\(context\)/)
   assert.match(nativeSource, /navigateInBackgroundAgentTab/)
   assert.match(sharedSource, /openBackgroundAgentTabTarget/)
-  assert.match(sharedSource, /agentTabsController\.open\(context, \{ background: true \}\)/)
+  // navigate opens the Agent Tab directly at the target URL (avoiding the
+  // newtab -> target re-navigation that triggers a spurious ERR_ABORTED);
+  // browser_run still opens it blank.
+  assert.match(sharedSource, /url \? \{ background: true, url \} : \{ background: true \}/)
   assert.match(sharedSource, /rememberClaimedTargetWebContents\(context, wc\.id\)/)
   assert.match(runSource, /isBrowserHarnessDisallowedTargetUrl\(browserHarnessTargetUrl\(context\)\)/)
   assert.match(runSource, /openBackgroundAgentTabTarget\(context, 'browser_run'\)/)
@@ -554,6 +557,31 @@ test('browser harness keeps fullscreen chat fullscreen when browser tools start 
   assert.doesNotMatch(nativeSource, /allowDisallowedInitialTarget: true/)
   assert.match(nativeSource, /wc\.loadURL\(url\)/)
   assert.match(targetSource, /isBrowserHarnessDisallowedTargetUrl\(cached\.getURL\(\)\)/)
+  const loadUrlInTargetSource = sharedSource.match(/export async function loadUrlInTarget[\s\S]*?\n}\n/)?.[0] ?? ''
+  // navigate tolerates the superseded-load ERR_ABORTED and waits for the real
+  // target load to settle instead of failing the call with a (-3).
+  assert.match(sharedSource, /from '\.\.\/session\/agent-page\.ts'/)
+  assert.match(loadUrlInTargetSource, /isSupersededNavigationAbort/)
+  assert.match(loadUrlInTargetSource, /export async function loadUrlInTarget/)
+  assert.match(nativeSource, /loadUrlInTarget\(wc, url, timeoutMs, 'browser_navigate'\)/)
+  assert.match(loadUrlInTargetSource, /waitForLoadState\('load', timeoutMs\)/)
+  assert.doesNotMatch(loadUrlInTargetSource, /\.catch\(/)
+  // The agent target persists conversation-scoped so a follow-up turn in
+  // full-screen chat reuses it instead of stranding on the chat page.
+  assert.match(targetSource, /agentTargetByConversation/)
+  assert.match(targetSource, /getConversationTargetCacheKey/)
+  assert.match(targetSource, /:conversation:/)
+  assert.match(targetSource, /isBrowserHarnessDisallowedTargetUrl\(browserHarnessTargetUrl\(context\)\)/)
+  // The conversation-durable fallback MUST resolve before
+  // findBrowserHarnessTargetCandidateByTabId, which asserts the target is
+  // allowed and throws on the chat page — running after it makes the fallback
+  // dead code in exactly the full-screen case it exists for.
+  const resolveBody = targetSource.slice(targetSource.indexOf('export function resolveTargetWebContents'))
+  assert.ok(
+    resolveBody.indexOf('agentTargetByConversation,') <
+      resolveBody.indexOf('const tabScoped = findBrowserHarnessTargetCandidateByTabId'),
+    'conversation-durable fallback must precede the throwing tab-scoped resolution',
+  )
   assert.match(runtimeExtensionAggregate, /export const BrowserNavigateParams: JsonSchema = \{/)
   assert.match(runtimeExtensionAggregate, /name: 'browser_navigate'/)
   assert.match(runtimeExtensionAggregate, /executeBrowserHarnessRpcTool\('browser_navigate'/)

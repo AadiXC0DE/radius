@@ -88,6 +88,7 @@ import {
 import { registerAuthDialogHandlers } from '@main/features/auth/auth-dialogs'
 import { registerJavaScriptDialogHandlers } from '@main/features/dialogs/javascript-dialogs'
 import { registerChatHistoryHandlers } from '@main/lib/chat/chat-history'
+import { createChatImageAttachmentsFromPaths } from '@main/lib/chat/image-attachments'
 import { registerChatTitleHandlers } from '@main/lib/chat/chat-title'
 import { registerProjectGitHandlers } from '@main/lib/project-git/project-git-ipc'
 import { closeAllProjectGitChangeWatches } from '@main/lib/project-git/project-git-change-service'
@@ -1805,7 +1806,13 @@ app.whenReady().then(async () => {
         return { success: false, paths: [] }
       }
 
-      return { success: true, paths: result.filePaths }
+      const imageAttachments = await createChatImageAttachmentsFromPaths(result.filePaths)
+
+      return {
+        success: true,
+        paths: result.filePaths,
+        ...(imageAttachments.length ? { imageAttachments } : {}),
+      }
     },
   )
   ipcMain.handle(

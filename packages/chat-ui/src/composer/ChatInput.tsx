@@ -3,13 +3,7 @@
 import * as React from 'react'
 import {
   ArrowUp,
-  CornerDownRight,
-  CornerUpRight,
   Folder,
-  ListX,
-  MoreHorizontal,
-  Pencil,
-  Trash2,
   X,
 } from 'lucide-react'
 
@@ -17,10 +11,6 @@ import {
   Button,
   Claude,
   Cursor,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
   Inspector,
   OpenAI,
   ZLM,
@@ -37,6 +27,7 @@ import { ModelSelector } from './ModelSelector'
 import { PermissionSelector } from './PermissionSelector'
 import { PlanModeToggle } from './PlanModeToggle'
 import { ProviderSelector } from './ProviderSelector'
+import { QueuedMessagesPanel } from './QueuedMessagesPanel'
 import { ReviewActionsPanel } from '../components/ReviewActionsPanel'
 import { TipTapEditor } from './TipTapEditor'
 import type {
@@ -257,7 +248,8 @@ export function ChatInput({
   const hasQueuedMessages = queuedMessages.length > 0
   const isDragOver = attachmentFeature?.isDragOver ?? false
   const canSend = value.trim().length > 0 || hasAttachments
-  const actionIsStop = isStreaming && typeof onStop === 'function'
+  const actionQueuesWhileStreaming = isStreaming && canSend && typeof editor?.onQueueWithContent === 'function'
+  const actionIsStop = isStreaming && !actionQueuesWhileStreaming && typeof onStop === 'function'
   const actionDisabled = actionIsStop ? false : disabled || sendDisabled || !canSend
   const planProviderOption = providerOptions.find((option) => option.id === 'plan' && !option.hidden)
   const agentProviderOption = providerOptions.find((option) => option.id === 'agent' && !option.hidden)
@@ -348,12 +340,15 @@ export function ChatInput({
     }
 
     if (!canSend) return
+    if (editor?.isSendBlocked?.(editorRef.current) === true) return
+
+    if (isStreaming) {
+      editor?.onQueueWithContent?.(getCurrentEditorContent())
+      return
+    }
 
     if (editor?.onSendWithContent && editorRef.current) {
-      editor.onSendWithContent({
-        text: value,
-        html: editorRef.current.getHTML(),
-      })
+      editor.onSendWithContent(getCurrentEditorContent())
     } else {
       onSend?.()
     }
@@ -456,88 +451,12 @@ export function ChatInput({
     return false
   }
 
-  const queuedMessagesPanel = hasQueuedMessages ? (
-    <div className="mx-auto w-[calc(100%-24px)] max-w-[752px] min-w-0 overflow-visible rounded-t-2xl border border-b-0 border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] shadow-[var(--chat-input-shadow)] sm:w-[calc(100%-48px)]">
-      {queuedMessages.map((message) => (
-        <div
-          key={message.id}
-          data-chat-queued-message=""
-          className="flex min-h-8 items-center gap-2 border-t border-[var(--chat-input-border)] px-3 py-1.5 text-[13px] leading-5 text-neutral-600 first:border-t-0 dark:text-neutral-300"
-        >
-          <CornerDownRight className="size-3.5 shrink-0 text-neutral-400 dark:text-neutral-500" />
-          <span className="min-w-0 flex-1 truncate" title={message.text}>
-            {message.text}
-          </span>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-6 shrink-0 gap-1 rounded-md px-1.5 text-[13px] font-normal text-neutral-500 hover:bg-[var(--chat-surface-muted)] hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-100"
-            disabled={!queueFeature?.onSteer}
-            onClick={() => queueFeature?.onSteer?.(message.id)}
-            aria-label="Steer with queued message"
-            title="Steer"
-          >
-            <CornerUpRight className="size-3.5" />
-            <span>Steer</span>
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-6 shrink-0 rounded-md text-neutral-400 hover:bg-[var(--chat-surface-muted)] hover:text-neutral-700 dark:text-neutral-500 dark:hover:text-neutral-200"
-            disabled={!queueFeature?.onDelete}
-            onClick={() => queueFeature?.onDelete?.(message.id)}
-            aria-label="Delete queued message"
-            title="Delete"
-          >
-            <Trash2 className="size-3.5" />
-          </Button>
-          <div className="shrink-0 pr-0.5">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="size-6 shrink-0 rounded-md text-neutral-400 hover:bg-[var(--chat-surface-muted)] hover:text-neutral-700 data-[state=open]:bg-[var(--chat-surface-muted)] dark:text-neutral-500 dark:hover:text-neutral-200"
-                  aria-label="Queued message actions"
-                  title="More"
-                >
-                  <MoreHorizontal className="size-3.5" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" side="bottom" sideOffset={4} className="w-[176px]">
-                <DropdownMenuItem
-                  className="h-8 whitespace-nowrap text-[13px]"
-                  disabled={!queueFeature?.onEdit}
-                  onSelect={() => queueFeature?.onEdit?.(message.id)}
-                >
-                  <Pencil className="size-4" />
-                  Edit message
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  className="h-8 whitespace-nowrap text-[13px]"
-                  disabled={!queueFeature?.onTurnOffQueueing}
-                  onSelect={() => queueFeature?.onTurnOffQueueing?.()}
-                >
-                  <ListX className="size-4" />
-                  Turn off queueing
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </div>
-      ))}
-    </div>
-  ) : null
+  const queuedMessagesPanel = hasQueuedMessages ? <QueuedMessagesPanel queueFeature={queueFeature} /> : null
   const showGeneratingIndicator = !hasQueuedMessages && !reviewFeature?.visible && isStreaming
 
   const containerClasses = minimal
     ? 'border-none shadow-none bg-transparent dark:bg-transparent px-2 py-1'
     : 'rounded-2xl border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-3 pt-1 pb-2 shadow-[var(--chat-input-shadow)] transition-all duration-150'
-
-  const dropContainerClasses = cn(
-    'overflow-hidden border-2 border-dashed border-neutral-300 bg-neutral-50/95 shadow-none dark:border-neutral-700 dark:bg-neutral-900/90',
-    minimal ? 'rounded-2xl px-2 py-1' : 'rounded-[18px] px-3 py-2',
-  )
 
   return (
     <div
@@ -551,8 +470,8 @@ export function ChatInput({
         minimal && !value && !isDragOver ? 'pb-0' : 'pb-0.5',
       )}
     >
-      {!isDragOver && (reviewFeature?.visible || queuedMessagesPanel || showGeneratingIndicator) ? (
-        <div className="pointer-events-auto absolute bottom-full left-0 right-0 z-20 px-2">
+      {reviewFeature?.visible || queuedMessagesPanel || showGeneratingIndicator ? (
+        <div className="pointer-events-auto absolute bottom-full left-0 right-0 z-40 px-2">
           <div className="flex flex-col">
             {reviewFeature?.visible ? (
               <ReviewActionsPanel
@@ -577,26 +496,13 @@ export function ChatInput({
         ref={containerRef}
         className={cn(
           'relative z-30 mt-0 w-full self-start transition-colors',
-          isDragOver ? dropContainerClasses : containerClasses,
-          isDragOver && 'min-h-[124px]',
+          containerClasses,
+          isDragOver && 'border-[rgb(96_165_250)] dark:border-[rgb(96_165_250)]',
           shellClassName,
         )}
         data-chat-input-drop-active={isDragOver ? 'true' : undefined}
       >
-        {isDragOver ? (
-          <div
-            data-chat-input-drop-indicator=""
-            className="pointer-events-none flex min-h-[108px] flex-col items-center justify-center px-4 py-8 text-center"
-          >
-            <p className="text-[15px] font-semibold leading-5 text-neutral-800 dark:text-neutral-100">
-              Drop files here to attach
-            </p>
-            <p className="mt-1 text-[12px] leading-4 text-neutral-500 dark:text-neutral-400">
-              Images will be attached to your message
-            </p>
-          </div>
-        ) : (
-          <div className="flex flex-col">
+        <div className="flex flex-col">
             <div className="flex flex-col gap-1">
             {attachmentItems.length > 0 ? (
               <div className="-mx-1 flex flex-row gap-2 overflow-x-auto overflow-y-visible rounded-t-2xl px-1 pb-2 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -819,7 +725,6 @@ export function ChatInput({
             </div>
             </div>
           </div>
-        )}
       </div>
     </div>
   )
