@@ -166,8 +166,10 @@
   --chat-inline-bubble-border: var(--theme-border-default);
   --chat-inline-bubble-text: var(--theme-fg-primary);
   --chat-inline-bubble-shadow: 0 12px 30px rgba(15, 23, 42, 0.1);
-  --chat-inline-bubble-read-bg: color-mix(in srgb, var(--chat-input-send-bg) 5%, #f1f1f2);
-  --chat-inline-bubble-read-border: transparent;
+  --chat-user-bubble-bg: color-mix(in srgb, var(--chat-input-send-bg) 24%, var(--chat-canvas));
+  --chat-user-bubble-text: var(--theme-fg-primary);
+  --chat-inline-bubble-read-bg: var(--chat-user-bubble-bg);
+  --chat-inline-bubble-read-text: var(--chat-user-bubble-text);
   /* Status tokens consumed by EditToolView, GrepView, PlainDiffFallback,
      etc. Browser-shell does not define `--theme-status-*`, so wire concrete
      Tailwind 600-stop palettes that match desktop's resolved values. */
@@ -698,8 +700,10 @@
   --chat-inline-bubble-border: var(--theme-border-default);
   --chat-inline-bubble-text: var(--theme-fg-primary);
   --chat-inline-bubble-shadow: 0 12px 30px rgba(0, 0, 0, 0.32);
-  --chat-inline-bubble-read-bg: color-mix(in srgb, var(--chat-input-send-bg) 12%, rgba(255, 255, 255, 0.08));
-  --chat-inline-bubble-read-border: transparent;
+  --chat-user-bubble-bg: color-mix(in srgb, var(--chat-input-send-bg) 24%, var(--chat-canvas));
+  --chat-user-bubble-text: var(--theme-fg-primary);
+  --chat-inline-bubble-read-bg: var(--chat-user-bubble-bg);
+  --chat-inline-bubble-read-text: var(--chat-user-bubble-text);
   /* Dark-mode status tokens — Tailwind 400-stop palettes for legibility on
      low-contrast surfaces. */
   --chat-browser-status-success: #4ade80;
@@ -8490,6 +8494,11 @@ body[data-debug-layout='true'] .browser-split-cell::before {
 }
 
 .internal-chat-page {
+  --chat-input-send-bg: rgba(var(--newtab-halo-rgb, 67, 101, 245), 1);
+  --chat-input-send-bg-hover: color-mix(in srgb, var(--chat-input-send-bg) 88%, #000);
+  --chat-input-send-fg: #ffffff;
+  --chat-user-bubble-bg: color-mix(in srgb, var(--chat-input-send-bg) 24%, var(--window-c-bg-base, #ffffff));
+  --chat-user-bubble-text: var(--theme-fg-primary, #111);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -8543,7 +8552,8 @@ body[data-debug-layout='true'] .browser-split-cell::before {
   max-width: 560px;
   padding: 10px 14px;
   border-radius: 18px;
-  background: var(--theme-bg-tertiary, #eef0f7);
+  color: var(--chat-user-bubble-text, var(--theme-fg-primary, #111));
+  background: var(--chat-user-bubble-bg, #eef0f7);
 }
 
 .internal-chat-page__message--assistant {
@@ -8597,8 +8607,12 @@ body[data-debug-layout='true'] .browser-split-cell::before {
 .internal-chat-page__send {
   padding: 0 16px;
   border: 0;
-  color: #fff;
-  background: var(--theme-accent, #0a84ff);
+  color: var(--chat-input-send-fg, #fff);
+  background: var(--chat-input-send-bg, var(--theme-accent, #0a84ff));
+}
+
+.internal-chat-page__send:hover:not(:disabled) {
+  background: var(--chat-input-send-bg-hover, var(--theme-accent, #0a84ff));
 }
 
 .internal-chat-page__send:disabled {

@@ -504,6 +504,10 @@ export function buildChatSurfaceAccentStyle(accent: string): React.CSSProperties
   return {
     ['--chat-input-send-bg' as string]: accent,
     ['--chat-input-send-bg-hover' as string]: accent,
+    ['--chat-user-bubble-bg' as string]: 'color-mix(in srgb, var(--chat-input-send-bg) 24%, var(--chat-canvas, #ffffff))',
+    ['--chat-user-bubble-text' as string]: 'var(--theme-fg-primary)',
+    ['--chat-inline-bubble-read-bg' as string]: 'var(--chat-user-bubble-bg)',
+    ['--chat-inline-bubble-read-text' as string]: 'var(--chat-user-bubble-text)',
     ['--chat-page-glow-primary-start' as string]: `color-mix(in srgb, ${accent} 4%, transparent)`,
     ['--chat-page-glow-primary-mid' as string]: `color-mix(in srgb, ${accent} 1%, transparent)`,
     ['--chat-page-glow-secondary-start' as string]: `color-mix(in srgb, ${accent} 5%, transparent)`,
