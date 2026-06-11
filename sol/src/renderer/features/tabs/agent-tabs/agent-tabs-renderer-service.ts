@@ -2,6 +2,7 @@ import type {
   AgentTabsCommand,
   AgentTabsResponse,
 } from '@shared/tabs/agent-tabs'
+import { parseChatPageUrl } from '../../../../shared/chat/chat-url.ts'
 import type { BrowserState, BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
@@ -194,10 +195,17 @@ export class AgentTabsRendererService {
     return {
       ok: true,
       requestId,
-      tabs: current.browser.tabs.map((tab) => {
-        const groupId = currentMembership(current.tabGroups, tab.tabId)?.groupId ?? null
-        return snapshotTab(tab, groupId, this.ownership.ownership(tab.tabId))
-      }),
+      // Conversation surfaces (browser-shell://chat?id=...) are the agent's own
+      // chat UI, never a controllable browser target. Listing them only pollutes
+      // browser_tabs with uncontrollable "New Chat" rows the agent must
+      // disambiguate from real web tabs. The bare newtab (no ?id=) stays — it is
+      // a real, navigable browser tab. See isBrowserHarnessDisallowedTargetUrl.
+      tabs: current.browser.tabs
+        .filter((tab) => parseChatPageUrl(tab.url) === null)
+        .map((tab) => {
+          const groupId = currentMembership(current.tabGroups, tab.tabId)?.groupId ?? null
+          return snapshotTab(tab, groupId, this.ownership.ownership(tab.tabId))
+        }),
     }
   }
 

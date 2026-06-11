@@ -19,6 +19,11 @@ import {
   rememberPageTopBarTintColor,
 } from '@renderer/features/shell/lib/page-topbar-tint-cache'
 import { useOptionalProjectGitDiffDock } from '@renderer/features/project-git/diff/components/project-git-diff-dock'
+import {
+  PAGE_ZOOM_INDICATOR_EVENT,
+  type PageZoomIndicatorEventDetail,
+  type PageZoomIndicatorState,
+} from '@shared/page-zoom'
 
 const PROJECT_GIT_TRACE_ENABLED = import.meta.env.VITE_INSPECTOR_PROJECT_GIT_TRACE === '1'
 const MemoizedBrowserTopBar = React.memo(BrowserTopBar)
@@ -179,6 +184,8 @@ function BrowserCellTopBarBody({
   const terminalProjectPath = chatAddressBarDisplay?.projectPath ?? null
   const terminalProjectLabel = chatAddressBarDisplay?.displaySubtitle ?? null
   const canToggleTerminal = Boolean(tab && chatAddressBarDisplay)
+  const pageZoomTargetId = cell.webContents?.id ?? tab?.tabId ?? null
+  const [pageZoomIndicator, setPageZoomIndicator] = React.useState<PageZoomIndicatorState | null>(null)
   const handleToggleDiffPanel = React.useCallback(() => {
     if (tab?.tabId === undefined || !diffDock?.canOpen) return
     traceProjectGit('toggle-click', {
@@ -211,6 +218,26 @@ function BrowserCellTopBarBody({
     cell.chatButton.onToggle?.()
   }, [cell.chatButton])
 
+  React.useEffect(() => {
+    const handlePageZoomIndicator = (event: Event) => {
+      const detail = (event as CustomEvent<PageZoomIndicatorEventDetail>).detail
+      if (!detail || detail.tabId !== pageZoomTargetId) return
+      setPageZoomIndicator({
+        sequence: detail.sequence,
+        command: detail.command,
+        zoomPercent: detail.zoomPercent,
+      })
+    }
+    window.addEventListener(PAGE_ZOOM_INDICATOR_EVENT, handlePageZoomIndicator)
+    return () => {
+      window.removeEventListener(PAGE_ZOOM_INDICATOR_EVENT, handlePageZoomIndicator)
+    }
+  }, [pageZoomTargetId])
+
+  React.useEffect(() => {
+    setPageZoomIndicator(null)
+  }, [pageZoomTargetId])
+
   useBrowserCellTopBarRenderCauseDiagnostics({
     tab,
     webContents: cell.webContents,
@@ -232,6 +259,8 @@ function BrowserCellTopBarBody({
     chatAddressBarDisplay,
     newtabBookmarkItems,
     pageThemeColor,
+    pageZoomTargetId,
+    pageZoomIndicator,
   })
 
   return (
@@ -249,6 +278,7 @@ function BrowserCellTopBarBody({
         pageThemeColor={pageThemeColor}
         isLoading={tab?.loading ?? fallback.loading}
         loadProgress={tab?.loadProgress ?? fallback.loadProgress}
+        pageZoomIndicator={pageZoomIndicator}
         canGoBack={tab?.canGoBack ?? fallback.canGoBack}
         canGoForward={tab?.canGoForward ?? fallback.canGoForward}
         onSubmit={cell.actions.submit}

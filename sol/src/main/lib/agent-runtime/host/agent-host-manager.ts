@@ -9,6 +9,7 @@ import type {
   SolAgentHostPiConfig,
   SolAgentHostRuntimeSettings,
   SolAgentHostServerMessage,
+  SolAgentHostTelemetryUser,
 } from '@shared/agent-runtime/agent-host-contracts'
 import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
 import type { ParsedPiRuntimeModel } from '@shared/pi/codex-models'
@@ -41,6 +42,7 @@ export type StartHostedPiTurnOptions = {
   prompt: string
   images: SolAgentHostImage[]
   telemetryEnabled: boolean
+  telemetryUser?: SolAgentHostTelemetryUser
 }
 
 export type PrewarmHostedPiSessionOptions = {

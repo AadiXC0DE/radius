@@ -200,6 +200,13 @@ export function hasActiveProjectGitChangeWatch(rawProjectPath: string): boolean 
   return Boolean(projectPath && recordsByProject.has(projectPath))
 }
 
+export async function closeAllProjectGitChangeWatches(): Promise<void> {
+  const records = Array.from(recordsByProject.values())
+  recordsByProject.clear()
+  projectForWatchId.clear()
+  await Promise.allSettled(records.map((record) => closeRecord(record)))
+}
+
 export function onProjectGitChanged(listener: ChangeListener): () => void {
   changeListeners.add(listener)
   return () => {

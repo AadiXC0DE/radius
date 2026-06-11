@@ -13,6 +13,11 @@ import {
   WEBSITE_KEYBINDING_EVENT,
   type WebsiteKeybindingEventDetail,
 } from '@renderer/lib/shortcuts/keybindings-state'
+import {
+  logShortcutDebug,
+  shouldLogShortcutAcceleratorDebug,
+  shouldLogShortcutDebug,
+} from '@renderer/lib/shortcuts/shortcut-debug'
 
 // One-shop registry for renderer-side shortcut handlers.
 //
@@ -75,10 +80,30 @@ export function BrowserShortcutsProvider({
       // top-level fallback, it should still defer to the feature).
       const handler =
         imperativeRef.current[event.id] ?? declarativeRef.current[event.id]
+      if (shouldLogShortcutDebug(event.id)) {
+        logShortcutDebug('provider.shortcut.received', {
+          id: event.id,
+          hasImperative: Boolean(imperativeRef.current[event.id]),
+          hasDeclarative: Boolean(declarativeRef.current[event.id]),
+          hasHandler: Boolean(handler),
+        })
+      }
       if (!handler) return
       try {
+        if (shouldLogShortcutDebug(event.id)) {
+          logShortcutDebug('provider.shortcut.invoke', { id: event.id })
+        }
         handler()
+        if (shouldLogShortcutDebug(event.id)) {
+          logShortcutDebug('provider.shortcut.done', { id: event.id })
+        }
       } catch (error) {
+        if (shouldLogShortcutDebug(event.id)) {
+          logShortcutDebug('provider.shortcut.error', {
+            id: event.id,
+            error: error instanceof Error ? error.message : String(error),
+          })
+        }
         console.error(
           `[browser-shortcuts] handler for "${event.id}" threw`,
           error,
@@ -93,6 +118,14 @@ export function BrowserShortcutsProvider({
       const detail = (event as CustomEvent<WebsiteKeybindingEventDetail>).detail
       if (!detail?.accelerator) return
       const entry = findWebsiteShortcutEntry(detail.accelerator)
+      if (shouldLogShortcutDebug(entry?.id) || shouldLogShortcutAcceleratorDebug(detail.accelerator)) {
+        logShortcutDebug('provider.website-keybinding', {
+          accelerator: detail.accelerator,
+          defaultPrevented: detail.defaultPrevented,
+          entryId: entry?.id ?? null,
+          conflictPolicy: entry?.conflictPolicy ?? null,
+        })
+      }
       if (!entry) return
       const action =
         imperativeRef.current[entry.id] ?? declarativeRef.current[entry.id]

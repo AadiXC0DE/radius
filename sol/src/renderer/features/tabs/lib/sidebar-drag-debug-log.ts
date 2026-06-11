@@ -20,6 +20,7 @@ type BrowserShellDebugLogWindow = Window & {
 export function isSidebarDragDebugEnabled(): boolean {
   if (!import.meta.env?.DEV) return false
   if (typeof window === 'undefined') return false
+  if (import.meta.env?.VITE_SIDEBAR_DRAG_DEBUG === '1') return true
   try {
     return (
       window.localStorage.getItem(SIDEBAR_DRAG_DEBUG_STORAGE_KEY) === '1' ||
@@ -34,7 +35,16 @@ export function isSidebarDragDebugEnabled(): boolean {
 
 export function logSidebarDragDebug(event: string, data: Record<string, unknown> = {}): void {
   if (!isSidebarDragDebugEnabled()) return
+  writeSidebarDragDebug(event, data)
+}
 
+export function logSidebarDragDebugAlways(event: string, data: Record<string, unknown> = {}): void {
+  if (!import.meta.env?.DEV) return
+  if (typeof window === 'undefined') return
+  writeSidebarDragDebug(event, data)
+}
+
+function writeSidebarDragDebug(event: string, data: Record<string, unknown> = {}): void {
   const payload = {
     data,
     event,

@@ -329,6 +329,46 @@ test('reconciling an existing managed group keeps it pinned and stable', () => {
   assert.equal(next[0].pinned, true)
 })
 
+test('project chat reconciliation follows reordered tab order for managed pinned groups', () => {
+  const groups: TabGroup[] = [
+    {
+      id: 'project-chat:a',
+      name: 'A',
+      tabIds: [1],
+      collapsed: false,
+      createdAt: 1,
+      pinned: true,
+      kind: 'project-chat',
+      managed: true,
+      projectId: 'a',
+    },
+    {
+      id: 'project-chat:b',
+      name: 'B',
+      tabIds: [2],
+      collapsed: false,
+      createdAt: 2,
+      pinned: true,
+      kind: 'project-chat',
+      managed: true,
+      projectId: 'b',
+    },
+  ]
+
+  assert.deepEqual(
+    reconcileProjectChatTabGroups(
+      groups,
+      [2, 1],
+      [
+        { name: 'A', projectId: 'a', tabIds: [1] },
+        { name: 'B', projectId: 'b', tabIds: [2] },
+      ],
+      99,
+    ).map((group) => group.id),
+    ['project-chat:b', 'project-chat:a'],
+  )
+})
+
 test('project chat reconciliation drops stale managed groups', () => {
   const groups: TabGroup[] = [
     {
@@ -1130,6 +1170,54 @@ test('snapshot restore preserves pinned tabs outside groups', () => {
   assert.deepEqual(restorePinnedTabIdsFromSnapshot(parsed, [101, 102, 103]), [101, 103])
   assert.deepEqual(restoreTabGroupsFromSnapshot(parsed, [101, 102, 103]), [
     { ...groups[0], tabIds: [102] },
+  ])
+})
+
+test('snapshot restore preserves tab favicons for first paint', () => {
+  const snapshot = serializeTabGroupsSnapshot(
+    [
+      {
+        tabId: 10,
+        url: 'https://a.test',
+        title: 'A',
+        favicons: ['data:image/png;base64,a'],
+      },
+      {
+        tabId: 20,
+        url: 'https://b.test',
+        title: 'B',
+        favicons: [],
+      },
+    ],
+    [],
+    10,
+  )
+
+  assert.deepEqual(snapshot.tabs, [
+    {
+      url: 'https://a.test',
+      title: 'A',
+      favicons: ['data:image/png;base64,a'],
+    },
+    {
+      url: 'https://b.test',
+      title: 'B',
+    },
+  ])
+
+  const parsed = parseTabGroupsSnapshot(JSON.stringify({
+    ...snapshot,
+    tabs: [
+      ...snapshot.tabs,
+      { url: 'https://empty-favicon.test', favicons: ['', null] },
+    ],
+  }))
+
+  assert.ok(parsed)
+  assert.deepEqual(parsed.tabs.map((tab) => tab.favicons), [
+    ['data:image/png;base64,a'],
+    undefined,
+    undefined,
   ])
 })
 

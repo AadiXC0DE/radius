@@ -45,6 +45,9 @@ test('Sol plan actions replace the composer input and queue the correct mode', (
   const planReplyFlowSource = readSource(
     resolve(solRoot, 'src/renderer/features/chat/components/use-plan-reply-flow.ts'),
   )
+  const transportSource = readSource(
+    resolve(solRoot, 'src/renderer/features/chat/transport/browser-shell-chat-transport.ts'),
+  )
 
   assert.match(chatSurfaceSource, /usePlanReplyFlow/)
   assert.match(chatSurfaceSource, /PlanReplyCard/)
@@ -56,6 +59,10 @@ test('Sol plan actions replace the composer input and queue the correct mode', (
   assert.doesNotMatch(planReplyFlowSource, /Revise the plan with this feedback:/)
   assert.match(planReplyFlowSource, /setPendingPlanFollowup\(/)
   assert.match(planReplyFlowSource, /\(runtimeChatMode \?\? 'agent'\) !== pendingPlanFollowup\.chatMode/)
+  assert.match(planReplyFlowSource, /lastTurnEnd/)
+  assert.match(planReplyFlowSource, /shouldOfferCompletedPlanReply/)
+  assert.match(transportSource, /endAbortedTurnInStore/)
+  assert.match(transportSource, /end: \{ ok: false, reason: 'aborted' \}/)
   assert.match(planReplyFlowSource, /setPendingSeedForBrowserTab\(\s*pendingPlanFollowup\.browserTabId/s)
   assert.match(chatSurfaceSource, /inputContent: activePlanReply/s)
   assert.match(chatSurfaceSource, /planKey=\{activePlanReply\.item\.key\}/)
@@ -72,7 +79,8 @@ test('Sol derives the latest completed Codex plan from agent runs', () => {
   )
 
   assert.match(helperSource, /findLatestCompletedPlanSurface/)
-  assert.match(helperSource, /extractPlanDocumentPayload/)
+  assert.match(helperSource, /PlanDocumentPayloadShape/)
+  assert.match(helperSource, /item\.toolName\?\.toLowerCase\(\) !== 'codexplan'/)
   assert.match(helperSource, /item\.status !== 'completed'/)
   assert.match(payloadSource, /item\.toolName\?\.toLowerCase\(\) !== 'codexplan'/)
   assert.match(payloadSource, /planPayload\?\.result\?\.success\?\.markdown/)

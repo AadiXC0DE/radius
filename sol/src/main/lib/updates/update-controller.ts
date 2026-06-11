@@ -22,7 +22,6 @@ import {
   getNativeSettingsPreferenceOverrides,
   updateNativeSettingsPreferences,
 } from '@main/features/settings/settings-preferences-store'
-import { getCurrentUser } from '@main/lib/auth/workos-token-storage'
 import { getSolBrowserBuildMetadata } from '@main/lib/build-metadata'
 import { getInstallId } from '@main/lib/install-id'
 import { solReleaseKitProduct } from './release-kit-product'
@@ -102,10 +101,9 @@ const releaseKitUpdates = createReleaseKitElectronProductUpdates(solReleaseKitPr
     },
   },
   userContext: () => {
-    const user = getCurrentUser()
     return {
-      userId: user?.id ?? null,
-      userEmail: user?.email ?? null,
+      userId: getInstallId(),
+      userEmail: null,
     }
   },
   ui: {

@@ -114,10 +114,78 @@ const DIA_PINNED_TABS_SQL = `
     web_contents.id
 `
 
+const DIA_GROUP_TABS_SQL = `
+  SELECT
+    tab_groups.id AS group_id,
+    tab_groups.title AS group_title,
+    tab_groups.creation_date AS group_creation_date,
+    group_node.id AS group_node_id,
+    group_node."order" AS group_order,
+    tab_node."order" AS tab_order,
+    tabs.id AS tab_id,
+    web_contents.url AS url,
+    web_contents.title AS title
+  FROM tab_groups
+  JOIN nodes group_node
+    ON group_node.id = tab_groups.node_id
+    AND group_node.kind = 'group'
+    AND group_node.deleted_at IS NULL
+  JOIN nodes window_node
+    ON window_node.id = group_node.parent_id
+    AND window_node.kind = 'window'
+    AND window_node.deleted_at IS NULL
+  JOIN nodes tab_node
+    ON tab_node.parent_id = group_node.id
+    AND tab_node.kind = 'tab'
+    AND tab_node.deleted_at IS NULL
+  JOIN tabs
+    ON tabs.node_id = tab_node.id
+  LEFT JOIN nodes content_pane_node
+    ON content_pane_node.parent_id = tab_node.id
+    AND content_pane_node.kind = 'content_pane'
+    AND content_pane_node.deleted_at IS NULL
+  LEFT JOIN content_panes
+    ON content_panes.node_id = content_pane_node.id
+  LEFT JOIN web_contents
+    ON web_contents.content_pane_id = content_panes.id
+  WHERE length(web_contents.url) > 0
+  ORDER BY
+    window_node."order",
+    group_node."order",
+    tab_node."order",
+    web_contents.id
+`
+
 let diaDatabaseRootKeyCache: Buffer | null | undefined
 
 function valueAsString(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null
+}
+
+function isImportableRestoredUrl(value: string): boolean {
+  const url = value.trim()
+  if (!url || url === 'about:blank' || url === 'about:srcdoc') return false
+
+  try {
+    const parsed = new URL(url)
+    return ['http:', 'https:', 'file:'].includes(parsed.protocol)
+  } catch {
+    return false
+  }
+}
+
+function diaEncryptedGroupId(value: string): string {
+  const normalized = value.replace(/[^A-Za-z0-9_.:-]+/g, '-').replace(/^-+|-+$/g, '')
+  return `dia-${normalized || 'group'}`
+}
+
+function diaDateToUnixMs(value: unknown): number | null {
+  const text = valueAsString(value)
+  if (!text) return null
+  const normalized = text.includes('T') ? text : text.replace(' ', 'T')
+  const withZone = /(?:Z|[+-]\d\d:?\d\d)$/.test(normalized) ? normalized : `${normalized}Z`
+  const parsed = Date.parse(withZone)
+  return Number.isFinite(parsed) ? parsed : null
 }
 
 function existingDiaGrdbPath(): string | null {
@@ -208,18 +276,16 @@ export function readDiaEncryptedPinnedTabsSnapshot(
 ): BrowserShellImportedTabsSnapshot | null {
   const tabsDbPath = join(userDataPath, profileDirectoryName, 'tabs.db')
   if (!existsSync(tabsDbPath)) return null
+  const databaseIdentifier = `profile/${profileDirectoryName}/tabs`
 
-  const rows = queryDiaSqlcipherSnapshotRows(
-    tabsDbPath,
-    `profile/${profileDirectoryName}/tabs`,
-    DIA_PINNED_TABS_SQL,
-  )
+  const pinnedRows = queryDiaSqlcipherSnapshotRows(tabsDbPath, databaseIdentifier, DIA_PINNED_TABS_SQL)
+  const groupRows = queryDiaSqlcipherSnapshotRows(tabsDbPath, databaseIdentifier, DIA_GROUP_TABS_SQL)
   const seenUrls = new Set<string>()
   const tabs: BrowserShellImportedTabsSnapshot['tabs'] = []
 
-  for (const row of rows) {
+  for (const row of pinnedRows) {
     const url = valueAsString(row.url)
-    if (!url || seenUrls.has(url)) continue
+    if (!url || !isImportableRestoredUrl(url) || seenUrls.has(url)) continue
     seenUrls.add(url)
 
     const title = valueAsString(row.title)
@@ -232,11 +298,52 @@ export function readDiaEncryptedPinnedTabsSnapshot(
     })
   }
 
-  return tabs.length > 0
+  const groupsById = new Map<string, { name: string; createdAt: number; tabIndexes: number[] }>()
+  const seenGroupTabs = new Set<string>()
+
+  for (const row of groupRows) {
+    const rawGroupId = valueAsString(row.group_id) ?? valueAsString(row.group_node_id)
+    const url = valueAsString(row.url)
+    if (!rawGroupId || !url || !isImportableRestoredUrl(url)) continue
+
+    const groupId = diaEncryptedGroupId(rawGroupId)
+    const sourceId = valueAsString(row.tab_id)
+    const tabKey = `${groupId}\0${sourceId ?? valueAsString(row.tab_order) ?? url}`
+    if (seenGroupTabs.has(tabKey)) continue
+    seenGroupTabs.add(tabKey)
+
+    const existingGroup = groupsById.get(groupId)
+    const group = existingGroup ?? {
+      name: valueAsString(row.group_title) ?? `Dia Group ${groupsById.size + 1}`,
+      createdAt: diaDateToUnixMs(row.group_creation_date) ?? Date.now(),
+      tabIndexes: [],
+    }
+    if (!existingGroup) groupsById.set(groupId, group)
+
+    const title = valueAsString(row.title)
+    const tabIndex = tabs.length
+    tabs.push({
+      url,
+      ...(title ? { title } : {}),
+      ...(sourceId ? { sourceId } : {}),
+      groupId,
+    })
+    group.tabIndexes.push(tabIndex)
+  }
+
+  const groups = [...groupsById.entries()].map(([id, group]) => ({
+    id,
+    name: group.name,
+    collapsed: false,
+    createdAt: group.createdAt,
+    tabIndexes: group.tabIndexes,
+  }))
+
+  return tabs.length > 0 || groups.length > 0
     ? {
         version: 1,
         tabs,
-        groups: [],
+        groups,
         activeTabIndex: null,
       }
     : null

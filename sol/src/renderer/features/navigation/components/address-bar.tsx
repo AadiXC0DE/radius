@@ -1,6 +1,6 @@
 import React, { useState, useRef, useCallback, useMemo, useEffect, useLayoutEffect } from 'react'
 import { AnimatePresence, LazyMotion, domAnimation, m } from 'framer-motion'
-import { Columns2, Download } from 'lucide-react'
+import { Columns2, Download, Search } from 'lucide-react'
 import {
   isBlankUrl,
   isValidAddressBarUrl,
@@ -41,6 +41,7 @@ import {
   type SearchProvider,
 } from '@shared/navigation/intent'
 import { isNewtabUrl, NEWTAB_URL } from '@shared/internal-pages/urls'
+import type { PageZoomIndicatorState } from '@shared/page-zoom'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
@@ -62,11 +63,12 @@ const ADDRESS_BAR_INACTIVE_HOVER_STYLE = {
   '--address-bar-hover-bg': 'var(--browser-chrome-hover-bg)',
   borderColor: 'transparent',
 } as React.CSSProperties
-const ADDRESS_BAR_TEXT_LEFT_PADDING_PX = 14
 const EMPTY_BROWSER_TABS: BrowserTab[] = []
 const LOADING_BAR_START_PROGRESS = 0.06
 const LOADING_BAR_MAX_LOADING_PROGRESS = 0.94
 const LOADING_BAR_COMPLETE_HIDE_DELAY_MS = 180
+const PAGE_ZOOM_INDICATOR_VISIBLE_MS = 650
+const ADDRESS_BAR_ROLL_OFFSET_Y_PX = 24
 
 function clampLoadingBarProgress(progress: number): number {
   if (!Number.isFinite(progress)) return LOADING_BAR_START_PROGRESS
@@ -801,6 +803,7 @@ interface AddressBarProps {
   displayPathLabelTrailingSlash?: boolean
   isLoading: boolean
   loadProgress?: number
+  pageZoomIndicator?: PageZoomIndicatorState | null
   onSubmit: (value: string) => void
   webContents?: WebContentsHandle | null
   onReload?: () => void
@@ -869,6 +872,7 @@ function AddressBar({
   displayPathLabelTrailingSlash = false,
   isLoading,
   loadProgress = isLoading ? LOADING_BAR_START_PROGRESS : 1,
+  pageZoomIndicator = null,
   onSubmit,
   webContents,
   onReload,
@@ -896,6 +900,7 @@ function AddressBar({
 }: AddressBarProps) {
   const [isHovered, setIsHovered] = useState(false)
   const [loadingBarState, setLoadingBarState] = useState<LoadingBarState>(initialLoadingBarState)
+  const [visibleZoomIndicator, setVisibleZoomIndicator] = useState<PageZoomIndicatorState | null>(null)
   const [siteMenuOpen, setSiteMenuOpen] = useState(false)
   const [splitMenuOpen, setSplitMenuOpen] = useState(false)
   const siteMenuButtonRef = useRef<HTMLButtonElement>(null)
@@ -914,7 +919,6 @@ function AddressBar({
   )
 
   const inputRef = useRef<HTMLInputElement>(null)
-  const textMeasureCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const currentProfile = useCurrentProfile()
   const profileSearchProvider = useMemo(
     () => resolveProfileSearchProvider(currentProfile as { searchProvider?: Partial<SearchProvider> | null } | null),
@@ -984,6 +988,19 @@ function AddressBar({
 
     return () => window.clearTimeout(hideTimer)
   }, [isLoading, loadingBarState.completing, loadingBarState.visible])
+
+  useEffect(() => {
+    if (!pageZoomIndicator) return undefined
+    setVisibleZoomIndicator(pageZoomIndicator)
+    const hideTimer = window.setTimeout(() => {
+      setVisibleZoomIndicator((current) => {
+        if (current?.sequence !== pageZoomIndicator.sequence) return current
+        return null
+      })
+    }, PAGE_ZOOM_INDICATOR_VISIBLE_MS)
+
+    return () => window.clearTimeout(hideTimer)
+  }, [pageZoomIndicator])
 
   const activeSuggestRequestRef = useRef<string | null>(null)
   const latestOmnibarInputRef = useRef('')
@@ -1846,44 +1863,8 @@ function AddressBar({
     return true
   }, [])
 
-  const initialSelectionStartForClientX = useCallback((clientX: number, value: string): number => {
-    if (!value) return 0
-    const input = inputRef.current
-    if (!input) return 0
-    const rect = input.getBoundingClientRect()
-    const styles = getComputedStyle(input)
-    const paddingLeft = Number.parseFloat(styles.paddingLeft) || ADDRESS_BAR_TEXT_LEFT_PADDING_PX
-    const paddingRight = Number.parseFloat(styles.paddingRight) || 0
-    const textWidth = Math.max(0, rect.width - paddingLeft - paddingRight)
-    const targetX = Math.min(Math.max(clientX - rect.left - paddingLeft, 0), textWidth)
-    const canvas = textMeasureCanvasRef.current ?? document.createElement('canvas')
-    textMeasureCanvasRef.current = canvas
-    const context = canvas.getContext('2d')
-    if (!context) return 0
-    context.font = styles.font
-
-    let low = 0
-    let high = value.length
-    while (low < high) {
-      const mid = Math.ceil((low + high) / 2)
-      if (context.measureText(value.slice(0, mid)).width <= targetX) {
-        low = mid
-      } else {
-        high = mid - 1
-      }
-    }
-
-    const leftWidth = context.measureText(value.slice(0, low)).width
-    const right = Math.min(value.length, low + 1)
-    const rightWidth = context.measureText(value.slice(0, right)).width
-    return Math.abs(targetX - rightWidth) < Math.abs(targetX - leftWidth)
-      ? right
-      : low
-  }, [])
-
   const handleNativeOmnibar = useCallback(async (options: {
     selectInitialText?: boolean
-    initialPointerClientX?: number
   } = {}): Promise<boolean> => {
     if (nativeOmnibarOpenRef.current) return true
     const node = addressBarRootRef.current
@@ -1893,10 +1874,6 @@ function AddressBar({
     const rawInitialValue = opensAsEmptyInput ? '' : url
     const initialValue = addressBarDisplayValue || rawInitialValue
     const selectInitialText = options.selectInitialText !== false
-    const initialSelectionStart =
-      !selectInitialText && typeof options.initialPointerClientX === 'number'
-        ? initialSelectionStartForClientX(options.initialPointerClientX, initialValue)
-        : undefined
     const isShowingFriendlyUrlValue = Boolean(addressBarDisplayValue && addressBarDisplayValue !== rawInitialValue)
     const rect = node.getBoundingClientRect()
     const rootStyles = getComputedStyle(document.documentElement)
@@ -2145,7 +2122,6 @@ function AddressBar({
         },
         initialValue,
         selectInitialText,
-        ...(initialSelectionStart !== undefined ? { initialSelectionStart } : {}),
         placeholder: opensAsEmptyInput ? '' : 'Search or enter URL',
         accentColor,
         scope: overlayScopeForKeywordMode(nativeKeywordModeRef.current),
@@ -2319,7 +2295,6 @@ function AddressBar({
     displaySubtitle,
     displayTitle,
     handleNativeOmniboxActionCommand,
-    initialSelectionStartForClientX,
     clearNativeSuggestState,
     loadNativeSuggestions,
     openPageSearch,
@@ -2371,10 +2346,9 @@ function AddressBar({
   // classified. The keyboard Cmd+L path still goes through
   // `handleFocus` above.
   const { onPointerDown: handleSurfacePointerDown } = useDragOrClick({
-    onClick: (event) => {
+    onClick: () => {
       void handleNativeOmnibar({
-        selectInitialText: false,
-        initialPointerClientX: event.clientX,
+        selectInitialText: true,
       })
     },
     onDragStart: ({ screenX, screenY }) => {
@@ -2396,6 +2370,7 @@ function AddressBar({
     displayPathLabel,
     displayPathLabelTrailingSlash,
     isLoading,
+    pageZoomIndicator,
     onSubmit,
     webContents,
     onReload,
@@ -2473,15 +2448,58 @@ function AddressBar({
           </AnimatePresence>
         </LazyMotion>
 
-        <StaticUrlDisplay
-          displayTitle={displayTitle}
-          displaySubtitle={displaySubtitle}
-          displayPathLabel={displayPathLabel}
-          displayPathLabelTrailingSlash={displayPathLabelTrailingSlash}
-          url={url}
-          segments={segments}
-          isHovered={isHovered}
-        />
+        <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+          <LazyMotion features={domAnimation}>
+            <AnimatePresence initial={false}>
+              {visibleZoomIndicator ? (
+                <m.div
+                  key={`zoom-${visibleZoomIndicator.sequence}`}
+                  className="absolute inset-0 flex items-center gap-1.5 pl-3.5 pr-28 text-[13px] font-medium leading-none text-(--theme-fg-primary)"
+                  initial={{ y: ADDRESS_BAR_ROLL_OFFSET_Y_PX }}
+                  animate={{ y: 0 }}
+                  exit={{
+                    y: -ADDRESS_BAR_ROLL_OFFSET_Y_PX,
+                    transition: { duration: 0.16, ease: [0.2, 0, 0, 1] },
+                  }}
+                  transition={{
+                    y: { duration: 0.16, ease: [0.2, 0, 0, 1] },
+                  }}
+                >
+                  <span
+                    className="flex size-[15px] items-center justify-center text-(--theme-fg-muted)"
+                  >
+                    <Search className="size-[15px]" strokeWidth={2.2} aria-hidden="true" />
+                  </span>
+                  <span>{visibleZoomIndicator.zoomPercent}%</span>
+                </m.div>
+              ) : (
+                <m.div
+                  key="address"
+                  className="absolute inset-0"
+                  initial={{ y: ADDRESS_BAR_ROLL_OFFSET_Y_PX }}
+                  animate={{ y: 0 }}
+                  exit={{
+                    y: -ADDRESS_BAR_ROLL_OFFSET_Y_PX,
+                    transition: { duration: 0.16, ease: [0.2, 0, 0, 1] },
+                  }}
+                  transition={{
+                    y: { duration: 0.16, ease: [0.2, 0, 0, 1] },
+                  }}
+                >
+                  <StaticUrlDisplay
+                    displayTitle={displayTitle}
+                    displaySubtitle={displaySubtitle}
+                    displayPathLabel={displayPathLabel}
+                    displayPathLabelTrailingSlash={displayPathLabelTrailingSlash}
+                    url={url}
+                    segments={segments}
+                    isHovered={isHovered}
+                  />
+                </m.div>
+              )}
+            </AnimatePresence>
+          </LazyMotion>
+        </div>
 
         <input
           ref={inputRef}

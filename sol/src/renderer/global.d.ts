@@ -80,10 +80,6 @@ import type {
   PermissionPopoverRequest,
 } from '@shared/permissions/contracts'
 import type {
-  BrowserShellAuthLoginRequest,
-  BrowserShellAuthLoginResult,
-  BrowserShellAuthPasswordLoginRequest,
-  BrowserShellAuthStatus,
   BrowserShellAuthDialogRequest,
   BrowserShellAuthDialogResponse,
 } from '@shared/auth/contracts'
@@ -230,6 +226,14 @@ import type {
   BrowserShellSkillsLoadResponse,
 } from '@shared/skills/contracts'
 import type { BrowserShellAgentAuthStatuses } from '@shared/agent-auth/contracts'
+import type {
+  BrowserShellWorkOSAuthActionResult,
+  BrowserShellWorkOSAuthPasswordRequest,
+  BrowserShellWorkOSAuthPasswordResult,
+  BrowserShellWorkOSAuthSession,
+  BrowserShellWorkOSAuthSignInRequest,
+  BrowserShellWorkOSAuthVerifyEmailRequest,
+} from '@shared/workos-auth/contracts'
 import type {
   ProjectGitBranchDiffEnumerateRequest,
   ProjectGitBranchDiffEnumerateResponse,
@@ -426,6 +430,8 @@ declare global {
   interface ImportMetaEnv {
     readonly VITE_INSPECTOR_PROJECT_GIT_TRACE?: string
     readonly VITE_INSPECTOR_PROJECT_GIT_AUTO_RELOAD?: string
+    readonly VITE_SOL_SHORTCUT_DEBUG?: string
+    readonly VITE_SOL_SHORTCUT_DEBUG_URL?: string
   }
 
   interface ImportMeta {
@@ -877,6 +883,10 @@ declare global {
     getURL(): string
     getTitle(): string
     getWebContentsId(): number
+    getZoomFactor?(): number
+    setZoomFactor?(factor: number): void
+    getZoomLevel?(): number
+    setZoomLevel?(level: number): void
     openDevTools(options?: { mode?: 'right' | 'bottom' | 'detach' | 'undocked'; activate?: boolean; title?: string }): void
     closeDevTools(): void
     send(channel: string, ...args: unknown[]): void
@@ -1295,23 +1305,16 @@ declare global {
       }
 
       profiles: BrowserShellProfilesApi
+      auth: {
+        getSession: () => Promise<BrowserShellWorkOSAuthSession>
+        signIn: (request?: BrowserShellWorkOSAuthSignInRequest) => Promise<BrowserShellWorkOSAuthActionResult>
+        passwordSignIn: (request: BrowserShellWorkOSAuthPasswordRequest) => Promise<BrowserShellWorkOSAuthPasswordResult>
+        passwordSignUp: (request: BrowserShellWorkOSAuthPasswordRequest) => Promise<BrowserShellWorkOSAuthPasswordResult>
+        verifyEmail: (request: BrowserShellWorkOSAuthVerifyEmailRequest) => Promise<BrowserShellWorkOSAuthPasswordResult>
+        signOut: () => Promise<BrowserShellWorkOSAuthActionResult>
+        onChanged: (callback: (session: BrowserShellWorkOSAuthSession) => void) => () => void
+      }
       isAgentHarnessEnabled: boolean
-      getAuthStatus: () => Promise<BrowserShellAuthStatus>
-      startLogin: (request?: BrowserShellAuthLoginRequest) => Promise<BrowserShellAuthLoginResult>
-      loginWithPassword: (
-        request: BrowserShellAuthPasswordLoginRequest,
-      ) => Promise<BrowserShellAuthLoginResult>
-      signUpWithPassword: (
-        request: BrowserShellAuthPasswordLoginRequest,
-      ) => Promise<BrowserShellAuthLoginResult>
-      verifyEmailWithCode: (
-        request: import('@shared/auth/contracts').BrowserShellAuthPasswordVerifyEmailRequest,
-      ) => Promise<BrowserShellAuthLoginResult>
-      logout: () => Promise<boolean>
-      onAuthChanged: (
-        callback: (status: BrowserShellAuthStatus) => void,
-      ) => () => void
-      isAuthenticated: () => Promise<boolean>
       getAgentAuthStatuses: () => Promise<BrowserShellAgentAuthStatuses>
       onAgentAuthChanged: (
         callback: (statuses: BrowserShellAgentAuthStatuses) => void,

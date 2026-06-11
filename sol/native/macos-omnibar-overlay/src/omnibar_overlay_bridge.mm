@@ -1122,6 +1122,8 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 - (void)refreshVisibleSuggestionRows;
 - (void)applySelectionPreviewIfNeeded;
 - (void)restoreUserTypedValueFromSelectionPreview;
+- (void)selectInitialEditorText;
+- (void)placeCaretAtInitialSelection;
 - (void)show;
 - (void)dismiss;
 - (void)updateSuggestions:(NSArray*)suggestions;
@@ -1487,16 +1489,16 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   __weak BSOmnibarOverlay* weakSelf = self;
   [self.panel makeFirstResponder:self.textField];
   if (self.selectInitialTextOnShow) {
-    [self.textField selectText:nil];
+    [self selectInitialEditorText];
+    dispatch_async(dispatch_get_main_queue(), ^{
+      BSOmnibarOverlay* strongSelf = weakSelf;
+      if (!strongSelf || strongSelf.finished || strongSelf.hasUserEditedInput) {
+        return;
+      }
+      [strongSelf selectInitialEditorText];
+    });
   } else {
-    NSText* editor = self.textField.currentEditor;
-    NSString* editorValue = editor.string ?: self.textField.stringValue ?: @"";
-    NSUInteger location =
-        MIN((NSUInteger)self.initialSelectionLocation, editorValue.length);
-    if (editor) {
-      [editor setSelectedRange:NSMakeRange(location, 0)];
-      [editor scrollRangeToVisible:NSMakeRange(location, 0)];
-    }
+    [self placeCaretAtInitialSelection];
   }
 
   dispatch_async(dispatch_get_main_queue(), ^{
@@ -1883,6 +1885,29 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   [self refreshVisibleSuggestionRows];
 }
 
+- (void)selectInitialEditorText {
+  NSText* editor = self.textField.currentEditor;
+  NSString* editorValue = editor.string ?: self.textField.stringValue ?: @"";
+  NSRange fullRange = NSMakeRange(0, editorValue.length);
+  if (editor) {
+    [editor setSelectedRange:fullRange];
+    [editor scrollRangeToVisible:fullRange];
+    return;
+  }
+  [self.textField selectText:nil];
+}
+
+- (void)placeCaretAtInitialSelection {
+  NSText* editor = self.textField.currentEditor;
+  NSString* editorValue = editor.string ?: self.textField.stringValue ?: @"";
+  NSUInteger location =
+      MIN((NSUInteger)self.initialSelectionLocation, editorValue.length);
+  if (editor) {
+    [editor setSelectedRange:NSMakeRange(location, 0)];
+    [editor scrollRangeToVisible:NSMakeRange(location, 0)];
+  }
+}
+
 - (void)layoutInputAffordance {
   if (!self.textField) return;
   BOOL hasScope = [self hasActiveScope];
@@ -1938,6 +1963,8 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   NSString* rawValue = self.textField
       ? (self.previewingSelectionValue ? (self.userTypedRawValue ?: @"") : [self currentRawValue])
       : @"";
+  BOOL shouldRestoreInitialSelection =
+      self.selectInitialTextOnShow && !self.hasUserEditedInput;
   if ([scopePayload isKindOfClass:[NSDictionary class]]) {
     NSDictionary* scope = (NSDictionary*)scopePayload;
     NSString* keyword = [self keywordFromScopePayload:scope];
@@ -1953,6 +1980,9 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
       self.activeScopePlaceholder = placeholder.length > 0 ? placeholder : @"Enter a word or two";
       [self layoutInputAffordance];
       [self setDisplayValueForRawValue:rawValue selectEnd:NO];
+      if (shouldRestoreInitialSelection) {
+        [self selectInitialEditorText];
+      }
       return;
     }
   }
@@ -1962,6 +1992,9 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.activeScopePlaceholder = @"";
   [self layoutInputAffordance];
   [self setDisplayValueForRawValue:rawValue selectEnd:NO];
+  if (shouldRestoreInitialSelection) {
+    [self selectInitialEditorText];
+  }
 }
 
 - (NSString*)scopeLabelFromSuggestion:(NSDictionary*)suggestion {

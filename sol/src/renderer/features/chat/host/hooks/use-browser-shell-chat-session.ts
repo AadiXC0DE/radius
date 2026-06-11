@@ -7,6 +7,7 @@ import {
 import type { ResubmitMessageRequest } from '@inspector/chat-ui/UserMessage'
 import type { ChatAttachment, ChatMessage, ChatMessageMetadata } from '@inspector/contracts'
 import type { MessageInput, SendMessageOptions, SendMessageWithPreflightOptions } from '@inspector/chat-core'
+import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
 import type { BrowserShellChatPersistenceState } from '@shared/chat/history-contracts'
 
 import { browserShellChatPersistence } from '../../transport/browser-shell-chat-persistence'
@@ -28,14 +29,15 @@ import { useBrowserShellSolTurnSnapshot } from './use-browser-shell-sol-turn-sna
 
 export type BrowserShellUseChatSessionReturn =
   Omit<UseChatSessionReturn<ChatMessage>, 'sendMessageWithPreflight'> & {
-  chatContext: NonNullable<ReturnType<typeof useBrowserShellChatHost>['activeChatContext']>
-  steerMessage: (input: MessageInput, options?: SendMessageOptions) => Promise<boolean>
-  sendMessageWithPreflight: (
-    input: MessageInput,
-    options?: BrowserShellSendMessageWithPreflightOptions,
-  ) => Promise<void>
-  resubmitMessage: (payload: ResubmitMessageRequest) => Promise<void>
-}
+    chatContext: NonNullable<ReturnType<typeof useBrowserShellChatHost>['activeChatContext']>
+    lastTurnEnd: BrowserShellChatEndPayload | null
+    steerMessage: (input: MessageInput, options?: SendMessageOptions) => Promise<boolean>
+    sendMessageWithPreflight: (
+      input: MessageInput,
+      options?: BrowserShellSendMessageWithPreflightOptions,
+    ) => Promise<void>
+    resubmitMessage: (payload: ResubmitMessageRequest) => Promise<void>
+  }
 
 type OptionsWithBody = { body?: SendMessageOptions['body'] }
 export type BrowserShellPreflightBodyPatch = Partial<NonNullable<SendMessageOptions['body']>>
@@ -410,6 +412,7 @@ function useBoundChatSession(
     agentItems,
     agentRuns,
     contextState: solTurnSnapshot.state.contextState ?? baseSession.contextState,
+    lastTurnEnd: solTurnSnapshot.end,
     sendMessage,
     sendMessageWithPreflight,
     chatContext,

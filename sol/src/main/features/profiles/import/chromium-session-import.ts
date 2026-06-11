@@ -18,6 +18,8 @@ const COMMAND_SET_ACTIVE_WINDOW = 20
 const COMMAND_TAB_NAVIGATION_PATH_PRUNED = 24
 const COMMAND_SET_TAB_GROUP = 25
 const COMMAND_SET_TAB_GROUP_METADATA = 27
+const COMMAND_SET_TAB_SPLIT = 36
+const COMMAND_SET_TAB_SPLIT_METADATA = 37
 const COMMAND_INITIAL_STATE_MARKER = 255
 
 type ParsedNavigation = {
@@ -33,6 +35,7 @@ type ParsedTab = {
   selectedNavigationIndex?: number
   pinned?: boolean
   groupId?: string
+  splitId?: string
   navigations: Map<number, ParsedNavigation>
 }
 
@@ -45,6 +48,12 @@ type ParsedGroup = {
   id: string
   name?: string
   collapsed?: boolean
+}
+
+type ParsedSplit = {
+  id: string
+  axis: 'horizontal' | 'vertical'
+  ratio?: number
 }
 
 class PickleReader {
@@ -93,6 +102,11 @@ class PickleReader {
   readUInt64(): bigint | null {
     const offset = this.advance(8)
     return offset === null ? null : this.data.readBigUInt64LE(offset)
+  }
+
+  readDouble(): number | null {
+    const offset = this.advance(8)
+    return offset === null ? null : this.data.readDoubleLE(offset)
   }
 
   readString(): string | null {
@@ -234,6 +248,38 @@ function parseTabGroupMetadata(payload: Buffer): ParsedGroup | null {
   }
 }
 
+function parseTabSplitPayload(payload: Buffer): { tabId: number; splitId?: string } | null {
+  if (payload.length < 24) return null
+  const tabId = payload.readInt32LE(0)
+  const high = payload.readBigUInt64LE(8)
+  const low = payload.readBigUInt64LE(16)
+  return {
+    tabId,
+    ...(high !== 0n || low !== 0n ? { splitId: tokenId(high, low) } : {}),
+  }
+}
+
+function chromiumSplitAxisFromOrientation(value: string | null): 'horizontal' | 'vertical' {
+  const orientation = value?.toLowerCase()
+  // Chrome names the divider orientation: a vertical divider creates left/right panes.
+  return orientation === 'horizontal' ? 'vertical' : 'horizontal'
+}
+
+function parseTabSplitMetadata(payload: Buffer): ParsedSplit | null {
+  const reader = new PickleReader(payload)
+  const high = reader.readUInt64()
+  const low = reader.readUInt64()
+  const ratio = reader.readDouble()
+  const orientation = reader.readString()
+  if (high === null || low === null) return null
+
+  return {
+    id: tokenId(high, low),
+    axis: chromiumSplitAxisFromOrientation(orientation),
+    ...(ratio !== null && ratio > 0 && ratio < 1 ? { ratio } : {}),
+  }
+}
+
 function getParsedTab(tabs: Map<number, ParsedTab>, id: number): ParsedTab {
   const existing = tabs.get(id)
   if (existing) return existing
@@ -301,12 +347,14 @@ function buildImportedTabsSnapshot(
   tabsById: Map<number, ParsedTab>,
   windowsById: Map<number, ParsedWindow>,
   groupsById: Map<string, ParsedGroup>,
+  splitsById: Map<string, ParsedSplit>,
   activeWindowId: number | null,
 ): BrowserShellImportedTabsSnapshot | null {
   const windows = [...windowsById.values()].sort((a, b) => a.id - b.id)
   const fallbackWindow = windows.length === 0 ? [{ id: 0 }] : windows
   const importedTabs: BrowserShellImportedTabsSnapshot['tabs'] = []
   const groupTabIndexes = new Map<string, number[]>()
+  const splitTabIndexes = new Map<string, number[]>()
   let activeTabIndex: number | null = null
 
   for (const window of fallbackWindow) {
@@ -334,6 +382,11 @@ function buildImportedTabsSnapshot(
         indexes.push(index)
         groupTabIndexes.set(tab.groupId, indexes)
       }
+      if (tab.splitId) {
+        const indexes = splitTabIndexes.get(tab.splitId) ?? []
+        indexes.push(index)
+        splitTabIndexes.set(tab.splitId, indexes)
+      }
     }
 
     if (activeTabIndex === null && (activeWindowId === null || activeWindowId === window.id)) {
@@ -359,11 +412,28 @@ function buildImportedTabsSnapshot(
         tabIndexes,
       }
     })
+  const splits = [...splitTabIndexes.entries()]
+    .filter(([, tabIndexes]) => tabIndexes.length > 1)
+    .map(([id, tabIndexes]) => {
+      const split = splitsById.get(id)
+      const ratio = split?.ratio
+      const sizes = typeof ratio === 'number' && tabIndexes.length === 2
+        ? [ratio, 1 - ratio]
+        : undefined
+      return {
+        id,
+        axis: split?.axis ?? 'horizontal',
+        tabIndexes,
+        ...(sizes ? { sizes } : {}),
+        ...(activeTabIndex !== null && tabIndexes.includes(activeTabIndex) ? { activeTabIndex } : {}),
+      }
+    })
 
   return {
     version: 1,
     tabs: importedTabs,
     groups,
+    ...(splits.length > 0 ? { splits } : {}),
     activeTabIndex: activeTabIndex !== null && activeTabIndex >= 0 && activeTabIndex < importedTabs.length
       ? activeTabIndex
       : 0,
@@ -378,6 +448,7 @@ export function parseChromiumSessionBuffer(data: Buffer): BrowserShellImportedTa
   const tabsById = new Map<number, ParsedTab>()
   const windowsById = new Map<number, ParsedWindow>()
   const groupsById = new Map<string, ParsedGroup>()
+  const splitsById = new Map<string, ParsedSplit>()
   let activeWindowId: number | null = null
   let offset = SESSION_HEADER_BYTES
 
@@ -455,10 +526,24 @@ export function parseChromiumSessionBuffer(data: Buffer): BrowserShellImportedTa
         if (parsed) groupsById.set(parsed.id, parsed)
         break
       }
+      case COMMAND_SET_TAB_SPLIT: {
+        const parsed = parseTabSplitPayload(payload)
+        if (parsed) {
+          const tab = getParsedTab(tabsById, parsed.tabId)
+          if (parsed.splitId) tab.splitId = parsed.splitId
+          else delete tab.splitId
+        }
+        break
+      }
+      case COMMAND_SET_TAB_SPLIT_METADATA: {
+        const parsed = parseTabSplitMetadata(payload)
+        if (parsed) splitsById.set(parsed.id, parsed)
+        break
+      }
     }
   }
 
-  return buildImportedTabsSnapshot(tabsById, windowsById, groupsById, activeWindowId)
+  return buildImportedTabsSnapshot(tabsById, windowsById, groupsById, splitsById, activeWindowId)
 }
 
 export function readChromiumLastTabsSnapshot(profilePath: string): BrowserShellImportedTabsSnapshot | null {

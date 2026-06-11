@@ -41,12 +41,13 @@ const BROWSER_HARNESS_TOOL_DEFINITIONS_RAW: Omit<ToolDefinition, 'label'>[] = [
   {
     name: 'browser_navigate',
     description:
-      'Navigate the agent-selected Sol browser target to an absolute URL. When starting from the full-screen chat page, this opens and selects a background Agent Tab while keeping the chat full-screen.',
+      'Navigate the agent-selected Sol browser target to an absolute URL, selecting a persistent agent browser target. When starting from the full-screen chat page, this opens and selects a background Agent Tab while keeping the chat full-screen; that target stays selected for later turns.',
     promptSnippet:
-      'browser_navigate: navigate the agent-selected Sol browser target to a URL; from full-screen chat it opens a background Agent Tab and keeps the chat full-screen.',
+      'browser_navigate: navigate the agent-selected Sol browser target to a URL; from full-screen chat it opens a background Agent Tab and keeps the chat full-screen. The selected target persists across turns.',
     promptGuidelines: [
       'Use browser_navigate for page navigation instead of calling CDP Page.navigate from browser_run.',
       'After browser_navigate completes, go directly to browser_run for page audits, route crawls, form summaries, or button inventories; reserve browser_observe for a quick sanity check.',
+      'The target selected by browser_navigate persists across turns: in a later turn, run browser_run on it directly without re-navigating or calling browser_tabs/browser_claim_tab to re-select it.',
     ],
     parameters: BrowserNavigateParams,
     prepareArguments: prepareBrowserNavigateArguments,

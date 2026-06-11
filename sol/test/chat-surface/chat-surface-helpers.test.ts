@@ -8,6 +8,7 @@ import {
   buildUserMessageEntryRecords,
   buildUserMessageEntries,
   getLastUserText,
+  shouldOfferCompletedPlanReply,
 } from '../../src/renderer/features/chat/components/chat-surface.helpers.ts'
 
 test('buildUserMessageEntries skips non-user messages and keeps text from text parts', () => {
@@ -249,6 +250,44 @@ test('buildPendingPermissionSurface preserves run identity when no approval is p
 
   assert.equal(surface.pendingPermissionItem, null)
   assert.equal(surface.transcriptAgentRuns, runs)
+})
+
+test('shouldOfferCompletedPlanReply suppresses cancelled completed plans', () => {
+  const latestCompletedPlan = {
+    item: {
+      kind: 'tool',
+      key: 'plan-tool-1',
+      runId: 'run-1',
+      callId: 'plan-1',
+      label: 'Plan',
+      toolName: 'codexplan',
+      status: 'completed',
+    },
+    markdown: '# Plan',
+    title: 'Plan',
+    turnIndex: 0,
+  } as const
+
+  assert.equal(
+    shouldOfferCompletedPlanReply({
+      isStreaming: false,
+      latestCompletedPlan,
+      latestUserTurnIndex: 0,
+      handledPlanKey: undefined,
+      lastTurnEnd: { ok: true, reason: 'completed' },
+    }),
+    true,
+  )
+  assert.equal(
+    shouldOfferCompletedPlanReply({
+      isStreaming: false,
+      latestCompletedPlan,
+      latestUserTurnIndex: 0,
+      handledPlanKey: undefined,
+      lastTurnEnd: { ok: false, reason: 'aborted' },
+    }),
+    false,
+  )
 })
 
 test('buildAttachmentNote pluralizes and lists each name', () => {

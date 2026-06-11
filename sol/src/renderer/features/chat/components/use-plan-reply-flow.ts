@@ -2,12 +2,13 @@ import * as React from 'react'
 
 import type { AgentRunEntry } from '@inspector/chat-core'
 import type { ToolHostPlanReply } from '@inspector/chat-ui/tools'
-import type { BrowserShellChatMode } from '@shared/chat/contracts'
+import type { BrowserShellChatEndPayload, BrowserShellChatMode } from '@shared/chat/contracts'
 
 import type { ActiveConversationIdentity } from '../context/chat-conversations-context'
 import type { ChatHostActions } from '../host/browser-shell-chat-host'
 import {
   findLatestCompletedPlanSurface,
+  shouldOfferCompletedPlanReply,
   type UserMessageEntry,
 } from './chat-surface.helpers'
 
@@ -24,6 +25,7 @@ type UsePlanReplyFlowArgs = {
   userMessageEntries: readonly UserMessageEntry[]
   isStreaming: boolean
   runtimeChatMode: BrowserShellChatMode | undefined
+  lastTurnEnd?: BrowserShellChatEndPayload | null
   hostActions: Pick<ChatHostActions, 'setRuntimeSelection' | 'setPendingSeedForBrowserTab'>
 }
 
@@ -33,6 +35,7 @@ export function usePlanReplyFlow({
   userMessageEntries,
   isStreaming,
   runtimeChatMode,
+  lastTurnEnd,
   hostActions,
 }: UsePlanReplyFlowArgs) {
   const [handledPlanKeyByConversationId, setHandledPlanKeyByConversationId] =
@@ -46,10 +49,13 @@ export function usePlanReplyFlow({
   )
   const latestUserTurnIndex = userMessageEntries[userMessageEntries.length - 1]?.turnIndex ?? -1
   const handledPlanKey = handledPlanKeyByConversationId[activeConversation.conversation.id]
-  const activePlanReply = !isStreaming
-    && latestCompletedPlan
-    && latestCompletedPlan.turnIndex >= latestUserTurnIndex
-    && latestCompletedPlan.item.key !== handledPlanKey
+  const activePlanReply = shouldOfferCompletedPlanReply({
+    isStreaming,
+    latestCompletedPlan,
+    latestUserTurnIndex,
+    handledPlanKey,
+    lastTurnEnd,
+  })
     ? latestCompletedPlan
     : null
 
