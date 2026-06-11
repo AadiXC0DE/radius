@@ -309,7 +309,7 @@ test('diff panel positions scroll by exact arithmetic through the virtual list',
   // Deterministic row heights: estimates come from hunk metadata before any
   // row renders, and the list self-corrects from measurements with exact
   // scroll anchoring instead of timers, double-rAF, or overflow-anchor hacks.
-  assert.match(PANEL_SOURCE, /import \{ estimateDiffRowHeight, explainDiffRowHeight \} from '\.\/project-git-diff-row-height'/)
+  assert.match(PANEL_SOURCE, /import \{ estimateDiffRowHeight \} from '\.\/project-git-diff-row-height'/)
   assert.match(ROW_HEIGHT_SOURCE, /export function estimateDiffRowHeight\(entry: FileEntry\): number/)
   // Loaded rows count per-hunk patch lines plus one separator per collapsed
   // gap — never the file-level unifiedLineCount, which also counts every
@@ -511,8 +511,8 @@ test('diff panel frames expanded diff bodies without boxing collapsed rows', () 
 
 test('diff panel reserves skeleton body height for automatic and active manual loads', () => {
   assert.match(PANEL_FILE_SECTION_SOURCE, /const DIFF_PLACEHOLDER_MIN_BODY_HEIGHT = 103/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /function estimatePlaceholderBodyHeight\(entry: FileEntry, reserveBodyHeight = false\): number/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /if \(!reserveBodyHeight && !shouldReservePlaceholderBodyHeight\(entry\)\) return DIFF_PLACEHOLDER_MIN_BODY_HEIGHT/)
+  assert.match(PANEL_FILE_SECTION_SOURCE, /function estimatePlaceholderBodyHeight\(entry: FileEntry\): number/)
+  assert.match(PANEL_FILE_SECTION_SOURCE, /if \(!shouldReservePlaceholderBodyHeight\(entry\)\) return DIFF_PLACEHOLDER_MIN_BODY_HEIGHT/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /if \(!entry\.hasLineStats\) return DIFF_PLACEHOLDER_MIN_BODY_HEIGHT/)
   // The skeleton is a fixed-height clipped box at the exact body height the
   // virtual list reserved (minus the wrapper border), so loading rows always

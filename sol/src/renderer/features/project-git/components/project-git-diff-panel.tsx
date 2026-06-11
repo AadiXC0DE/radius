@@ -8,52 +8,18 @@ import { DiffFileSection } from './project-git-diff-file-section'
 import { BranchCompareSelector, DiffScopeSelector } from './project-git-diff-panel-controls'
 import type { ProjectGitDiffPanelProps } from './project-git-diff-panel-types'
 import { DIFF_THEME } from './project-git-diff-rendering'
-import { estimateDiffRowHeight, explainDiffRowHeight } from './project-git-diff-row-height'
+import {
+  traceDiffPanelMounted,
+  traceDiffRowEstimates,
+  traceDiffRowMeasurement,
+  type DiffRowMeasurement,
+} from './project-git-diff-height-trace'
+import { estimateDiffRowHeight } from './project-git-diff-row-height'
 import { useProjectGitDiffData, useDiffHeaderTotals } from './use-project-git-diff-data'
 import { useProjectGitPreferredEditor } from './use-project-git-preferred-editor'
 import { VirtualList, type VirtualListHandle, type VirtualListRow } from './project-git-virtual-list'
 
 const PROJECT_GIT_TRACE_ENABLED = import.meta.env.VITE_INSPECTOR_PROJECT_GIT_TRACE === '1'
-
-// Height instrumentation: always on in dev. Events go to the console AND,
-// through the main process, to /tmp/sol-project-git-height-trace.jsonl so
-// they can be inspected without touching DevTools.
-function isHeightTraceEnabled(): boolean {
-  return import.meta.env.DEV || PROJECT_GIT_TRACE_ENABLED
-}
-
-function logHeightTrace(event: string, details: Record<string, unknown>) {
-  console.info(`[project-git:height] ${event}`, details)
-  try {
-    window.browserShell?.projectGit?.reportHeightTrace?.({ event, ...details })
-  } catch {
-    // Instrumentation must never break the panel.
-  }
-}
-
-function round1(value: number): number {
-  return Math.round(value * 10) / 10
-}
-
-/**
- * Splits a measured row into its visual parts so the trace shows which part
- * arrives late: our slotted file header, the placeholder/skeleton body, and
- * Pierre's diffs-container element (header + body once rendered).
- */
-function measureRowBreakdown(element: HTMLElement): Record<string, number | boolean> {
-  const diffsElement = element.querySelector('diffs-container') as HTMLElement | null
-  const header = (element.querySelector('[data-project-git-diff-custom-header]')
-    ?? diffsElement?.shadowRoot?.querySelector('[data-project-git-diff-custom-header]')
-    ?? null) as HTMLElement | null
-  const placeholderBody = element.querySelector('[data-project-git-diff-placeholder-body]') as HTMLElement | null
-  return {
-    headerPx: round1(header?.getBoundingClientRect().height ?? 0),
-    headerPresent: header !== null,
-    placeholderBodyPx: round1(placeholderBody?.getBoundingClientRect().height ?? 0),
-    diffsElementPx: round1(diffsElement?.getBoundingClientRect().height ?? 0),
-    diffsElementPresent: diffsElement !== null,
-  }
-}
 
 function traceProjectGit(event: string, details: Record<string, unknown> = {}) {
   if (!PROJECT_GIT_TRACE_ENABLED) return
@@ -98,7 +64,7 @@ export function ProjectGitDiffPanel({
 }: ProjectGitDiffPanelProps) {
   React.useEffect(() => {
     traceProjectGit('mount', { projectPath })
-    if (isHeightTraceEnabled()) logHeightTrace('panel-mounted', { projectPath })
+    traceDiffPanelMounted(projectPath)
     return () => traceProjectGit('unmount', { projectPath })
   }, [projectPath])
 
@@ -143,61 +109,15 @@ export function ProjectGitDiffPanel({
     [selectedTargetFiles],
   )
 
-  // Height instrumentation: log every estimate change (expected) and every
-  // ResizeObserver measurement (rendered) per file, with the estimate's
-  // source and terms, so estimate-vs-reality mismatches are attributable.
+  // Height instrumentation: log expected (estimate) vs rendered (measured)
+  // heights per file; see project-git-diff-height-trace.
   const loggedEstimatesRef = React.useRef(new Map<string, string>())
   React.useEffect(() => {
-    if (!isHeightTraceEnabled()) return
-    const logged = loggedEstimatesRef.current
-    const liveKeys = new Set<string>()
-    for (const entry of selectedTargetFiles) {
-      liveKeys.add(entry.key)
-      const explanation = explainDiffRowHeight(entry)
-      const fingerprint = `${entry.load.kind}|${explanation.source}|${explanation.height}`
-      if (logged.get(entry.key) === fingerprint) continue
-      logged.set(entry.key, fingerprint)
-      logHeightTrace('estimate', {
-        path: entry.path,
-        loadKind: entry.load.kind,
-        source: explanation.source,
-        estimated: explanation.height,
-        lineRows: explanation.lineRows,
-        separators: explanation.separators,
-        additions: entry.additions,
-        deletions: entry.deletions,
-        hunkStats: entry.patchHunkStats ?? null,
-      })
-    }
-    for (const key of Array.from(logged.keys())) {
-      if (!liveKeys.has(key)) logged.delete(key)
-    }
+    traceDiffRowEstimates(selectedTargetFiles, loggedEstimatesRef.current)
   }, [selectedTargetFiles])
 
-  const handleRowMeasured = React.useCallback((measurement: {
-    key: string
-    measuredHeight: number
-    estimatedHeight: number | null
-    element: HTMLElement
-  }) => {
-    if (!isHeightTraceEnabled()) return
-    const entry = selectedTargetFiles.find((file) => file.key === measurement.key)
-    const explanation = entry ? explainDiffRowHeight(entry) : null
-    const delta = measurement.estimatedHeight !== null
-      ? Math.round((measurement.measuredHeight - measurement.estimatedHeight) * 10) / 10
-      : null
-    logHeightTrace('measured', {
-      path: entry?.path ?? measurement.key,
-      loadKind: entry?.load.kind,
-      source: explanation?.source,
-      estimated: measurement.estimatedHeight,
-      measured: Math.round(measurement.measuredHeight * 10) / 10,
-      delta,
-      lineRows: explanation?.lineRows ?? null,
-      separators: explanation?.separators ?? null,
-      hunkStats: entry?.patchHunkStats ?? null,
-      ...measureRowBreakdown(measurement.element),
-    })
+  const handleRowMeasured = React.useCallback((measurement: DiffRowMeasurement) => {
+    traceDiffRowMeasurement(selectedTargetFiles, measurement)
   }, [selectedTargetFiles])
 
   // Position the list exactly once per loaded target: at the requested file

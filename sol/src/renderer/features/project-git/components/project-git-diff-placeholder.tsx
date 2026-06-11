@@ -206,8 +206,8 @@ function DiffPlaceholderFrame({
   )
 }
 
-function estimatePlaceholderBodyHeight(entry: FileEntry, reserveBodyHeight = false): number {
-  if (!reserveBodyHeight && !shouldReservePlaceholderBodyHeight(entry)) return DIFF_PLACEHOLDER_MIN_BODY_HEIGHT
+function estimatePlaceholderBodyHeight(entry: FileEntry): number {
+  if (!shouldReservePlaceholderBodyHeight(entry)) return DIFF_PLACEHOLDER_MIN_BODY_HEIGHT
   if (!entry.hasLineStats) return DIFF_PLACEHOLDER_MIN_BODY_HEIGHT
 
   // Fill the exact space the virtual list reserved for this row from the
