@@ -92,6 +92,12 @@ function uint64(value: bigint): AnyBuffer {
   return buffer
 }
 
+function double(value: number): AnyBuffer {
+  const buffer = Buffer.alloc(8)
+  buffer.writeDoubleLE(value)
+  return buffer
+}
+
 function alignPickleValue(value: AnyBuffer): AnyBuffer {
   const paddingLength = (4 - (value.length % 4)) % 4
   return paddingLength === 0 ? value : Buffer.concat([value, Buffer.alloc(paddingLength)])
@@ -178,6 +184,24 @@ function setTabGroupMetadata(high: bigint, low: bigint, title: string, collapsed
   ])
 }
 
+function setTabSplit(tabId: number, high: bigint, low: bigint): AnyBuffer {
+  const payload = Buffer.alloc(32)
+  payload.writeInt32LE(tabId, 0)
+  payload.writeBigUInt64LE(high, 8)
+  payload.writeBigUInt64LE(low, 16)
+  payload.writeUInt32LE(1, 24)
+  return payload
+}
+
+function setTabSplitMetadata(high: bigint, low: bigint, ratio: number, orientation: string): AnyBuffer {
+  return pickle([
+    uint64(high),
+    uint64(low),
+    double(ratio),
+    pickleString(orientation),
+  ])
+}
+
 test('Chromium SNSS parser extracts active tab, pinned tabs, and tab groups', () => {
   const groupHigh = 0x11n
   const groupLow = 0x22n
@@ -202,6 +226,36 @@ test('Chromium SNSS parser extracts active tab, pinned tabs, and tab groups', ()
   assert.equal(snapshot?.tabs[1]?.groupId, 'chromium-11-22')
   assert.equal(snapshot?.groups[0]?.name, 'Research')
   assert.deepEqual(snapshot?.groups[0]?.tabIndexes, [1])
+})
+
+test('Chromium SNSS parser extracts Chrome split tab metadata', () => {
+  const splitHigh = 0x33n
+  const splitLow = 0x44n
+  const snapshot = parseChromiumSessionBuffer(session([
+    command(0, setTabWindow(7, 101)),
+    command(2, idAndIndex(101, 0)),
+    command(6, updateTabNavigation(101, 0, 'https://left.example/', 'Left')),
+    command(7, idAndIndex(101, 0)),
+    command(36, setTabSplit(101, splitHigh, splitLow)),
+    command(0, setTabWindow(7, 202)),
+    command(2, idAndIndex(202, 1)),
+    command(6, updateTabNavigation(202, 0, 'https://right.example/', 'Right')),
+    command(7, idAndIndex(202, 0)),
+    command(36, setTabSplit(202, splitHigh, splitLow)),
+    command(37, setTabSplitMetadata(splitHigh, splitLow, 0.35, 'Vertical')),
+    command(8, idAndIndex(7, 0)),
+    command(20, int32(7)),
+  ]))
+
+  assert.deepEqual(snapshot?.splits, [
+    {
+      id: 'chromium-33-44',
+      axis: 'horizontal',
+      tabIndexes: [0, 1],
+      sizes: [0.35, 0.65],
+      activeTabIndex: 0,
+    },
+  ])
 })
 
 test('extractBrowserProfiles discovers and extracts a Chrome fixture', () => {
@@ -603,6 +657,186 @@ test('extractBrowserProfiles does not require browsers to be open for live-tab o
   assert.deepEqual(profile?.liveWindows, [])
   assert.equal(profile?.warnings.some((entry) => entry.code === 'browser_not_running'), false)
   assert.equal(profile?.warnings.some((entry) => entry.code === 'live_tabs_empty'), false)
+})
+
+test('discoverBrowserProfiles preserves Arc split rows and duplicate sidebar URLs', () => {
+  const home = mkdtempSync(join(tmpdir(), 'profile-extractor-arc-splits-home-'))
+  const arcRoot = join(home, 'Library', 'Application Support', 'Arc')
+  const userDataPath = join(arcRoot, 'User Data')
+  const profilePath = join(userDataPath, 'Default')
+  mkdirSync(profilePath, { recursive: true })
+  writeFileSync(join(userDataPath, 'Local State'), JSON.stringify({
+    profile: {
+      last_used: 'Default',
+      info_cache: {
+        Default: { name: 'Quentin' },
+      },
+    },
+  }))
+  writeFileSync(join(arcRoot, 'StorableSidebar.json'), JSON.stringify({
+    sidebar: {
+      containers: {
+        main: {
+          spaces: {
+            workspace: {
+              id: 'workspace-1',
+              title: 'Quentin',
+              profile: { default: true },
+              containerIDs: ['pinned', 'pinned-root'],
+            },
+          },
+          items: {
+            'pinned-root': {
+              id: 'pinned-root',
+              data: { list: {} },
+              childrenIds: ['arc-basics'],
+            },
+            'arc-basics': {
+              id: 'arc-basics',
+              title: 'Arc Basics',
+              data: { list: {} },
+              childrenIds: [
+                'split-top',
+                'getting-started',
+                'import-logins',
+                'browser-duplicate',
+                'split-bottom',
+              ],
+            },
+            'split-top': {
+              id: 'split-top',
+              data: {
+                splitView: {
+                  layoutOrientation: 'horizontal',
+                  focusItemID: 'browser-youtube',
+                  itemWidthFactors: ['browser-youtube', 0.5, 'try-arc', 0.25],
+                },
+              },
+              childrenIds: ['try-arc', 'browser-youtube', 'arc-resources'],
+            },
+            'try-arc': {
+              id: 'try-arc',
+              title: 'Try Arc Max',
+              data: {
+                tab: {
+                  savedURL: 'https://arc.net/max/tutorial',
+                  savedTitle: 'Try Arc Max',
+                },
+              },
+            },
+            'browser-youtube': {
+              id: 'browser-youtube',
+              title: 'The Browser Company',
+              data: {
+                tab: {
+                  savedURL: 'https://www.youtube.com/@TheBrowserCompany/videos',
+                  savedTitle: 'The Browser Company - YouTube',
+                },
+              },
+            },
+            'arc-resources': {
+              id: 'arc-resources',
+              title: 'Arc Resources',
+              data: {
+                tab: {
+                  savedURL: 'https://resources.arc.net/',
+                  savedTitle: 'Arc Resources',
+                },
+              },
+            },
+            'getting-started': {
+              id: 'getting-started',
+              title: 'Getting Started',
+              data: {},
+            },
+            'import-logins': {
+              id: 'import-logins',
+              title: 'Import Logins & Bookmarks',
+              data: {
+                tab: {
+                  savedURL: 'https://resources.arc.net/hc/en-us/articles/import-bookmarks',
+                  savedTitle: 'Import Logins & Bookmarks',
+                },
+              },
+            },
+            'browser-duplicate': {
+              id: 'browser-duplicate',
+              title: 'The Browser Company',
+              data: {
+                tab: {
+                  savedURL: 'https://www.youtube.com/@TheBrowserCompany/videos',
+                  savedTitle: 'The Browser Company',
+                },
+              },
+            },
+            'split-bottom': {
+              id: 'split-bottom',
+              data: {
+                splitView: {
+                  layoutOrientation: 'horizontal',
+                  itemWidthFactors: ['keeping-tabs', 0.5],
+                },
+              },
+              childrenIds: ['keeping-tabs', 'arc-twitter'],
+            },
+            'keeping-tabs': {
+              id: 'keeping-tabs',
+              title: 'Keeping Tabs',
+              data: {
+                tab: {
+                  savedURL: 'https://browsercompany.substack.com/archive',
+                  savedTitle: 'Keeping Tabs',
+                },
+              },
+            },
+            'arc-twitter': {
+              id: 'arc-twitter',
+              title: 'Arc',
+              data: {
+                tab: {
+                  savedURL: 'https://twitter.com/arcinternet',
+                  savedTitle: 'Arc',
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  }))
+
+  const discovery = discoverBrowserProfiles({ homeDir: home, browsers: ['arc'] })
+  const profile = discovery.profiles.find((entry) => entry.workspaceId === 'workspace-1')
+  const snapshot = profile?.pendingTabsSnapshot
+
+  assert.equal(profile?.browser, 'arc')
+  assert.equal(snapshot?.tabs.length, 7)
+  assert.deepEqual(snapshot?.tabs.map((tab) => tab.sourceId), [
+    'try-arc',
+    'browser-youtube',
+    'arc-resources',
+    'import-logins',
+    'browser-duplicate',
+    'keeping-tabs',
+    'arc-twitter',
+  ])
+  assert.deepEqual(snapshot?.groups[0]?.tabIndexes, [0, 1, 2, 3, 4, 5, 6])
+  assert.equal(snapshot?.tabs[1]?.url, snapshot?.tabs[4]?.url)
+  assert.deepEqual(snapshot?.splits, [
+    {
+      id: 'split-top',
+      axis: 'horizontal',
+      tabIndexes: [0, 1, 2],
+      sizes: [0.25, 0.5, 0.25],
+      activeTabIndex: 1,
+    },
+    {
+      id: 'split-bottom',
+      axis: 'horizontal',
+      tabIndexes: [5, 6],
+      sizes: [0.5, 0.5],
+    },
+  ])
 })
 
 test('Sol compatibility helpers preserve selected profile inputs and filter unsupported surfaces', () => {

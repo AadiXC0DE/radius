@@ -162,10 +162,19 @@ export type ExtractedTabGroup = {
   tabIndexes: number[]
 }
 
+export type ExtractedTabSplit = {
+  id: string
+  axis: 'horizontal' | 'vertical'
+  tabIndexes: number[]
+  sizes?: number[]
+  activeTabIndex?: number | null
+}
+
 export type ExtractedTabsSnapshot = {
   version: 1
   tabs: ExtractedTab[]
   groups: ExtractedTabGroup[]
+  splits?: ExtractedTabSplit[]
   activeTabIndex: number | null
 }
 

@@ -64,6 +64,8 @@ const COMMAND_SET_ACTIVE_WINDOW = 20
 const COMMAND_TAB_NAVIGATION_PATH_PRUNED = 24
 const COMMAND_SET_TAB_GROUP = 25
 const COMMAND_SET_TAB_GROUP_METADATA = 27
+const COMMAND_SET_TAB_SPLIT = 36
+const COMMAND_SET_TAB_SPLIT_METADATA = 37
 const COMMAND_INITIAL_STATE_MARKER = 255
 
 const SQLITE_CLI_CANDIDATES = ['/usr/bin/sqlite3', '/opt/homebrew/bin/sqlite3', 'sqlite3'] as const
@@ -230,6 +232,7 @@ type ParsedTab = {
   selectedNavigationIndex?: number
   pinned?: boolean
   groupId?: string
+  splitId?: string
   navigations: Map<number, ParsedNavigation>
 }
 
@@ -244,10 +247,17 @@ type ParsedGroup = {
   collapsed?: boolean
 }
 
+type ParsedSplit = {
+  id: string
+  axis: 'horizontal' | 'vertical'
+  ratio?: number
+}
+
 type ParsedSessionState = {
   tabsById: Map<number, ParsedTab>
   windowsById: Map<number, ParsedWindow>
   groupsById: Map<string, ParsedGroup>
+  splitsById: Map<string, ParsedSplit>
   activeWindowId: number | null
   currentTabRestoreTabId: number | null
 }
@@ -262,9 +272,10 @@ type ArcWorkspaceSnapshot = {
 type ArcTabCollectorState = {
   tabs: ExtractedTabsSnapshot['tabs']
   groups: Map<string, { name: string; tabIndexes: number[] }>
+  splits: NonNullable<ExtractedTabsSnapshot['splits']>
   itemsById: Map<string, Record<string, unknown>>
   seenItemIds: Set<string>
-  seenUrls: Map<string, number>
+  seenTabKeys: Map<string, number>
 }
 
 type SqliteSnapshot = {
@@ -328,6 +339,11 @@ class PickleReader {
   readUInt64(): bigint | null {
     const offset = this.advance(8)
     return offset === null ? null : this.data.readBigUInt64LE(offset)
+  }
+
+  readDouble(): number | null {
+    const offset = this.advance(8)
+    return offset === null ? null : this.data.readDoubleLE(offset)
   }
 
   readString(): string | null {
@@ -1857,6 +1873,38 @@ function parseTabGroupMetadata(payload: Buffer): ParsedGroup | null {
   }
 }
 
+function parseTabSplitPayload(payload: Buffer): { tabId: number; splitId?: string } | null {
+  if (payload.length < 24) return null
+  const tabId = payload.readInt32LE(0)
+  const high = payload.readBigUInt64LE(8)
+  const low = payload.readBigUInt64LE(16)
+  return {
+    tabId,
+    ...(high !== 0n || low !== 0n ? { splitId: tokenId(high, low) } : {}),
+  }
+}
+
+function chromiumSplitAxisFromOrientation(value: string | null): 'horizontal' | 'vertical' {
+  const orientation = value?.toLowerCase()
+  // Chrome names the divider orientation: a vertical divider creates left/right panes.
+  return orientation === 'horizontal' ? 'vertical' : 'horizontal'
+}
+
+function parseTabSplitMetadata(payload: Buffer): ParsedSplit | null {
+  const reader = new PickleReader(payload)
+  const high = reader.readUInt64()
+  const low = reader.readUInt64()
+  const ratio = reader.readDouble()
+  const orientation = reader.readString()
+  if (high === null || low === null) return null
+
+  return {
+    id: tokenId(high, low),
+    axis: chromiumSplitAxisFromOrientation(orientation),
+    ...(ratio !== null && ratio > 0 && ratio < 1 ? { ratio } : {}),
+  }
+}
+
 function getParsedTab(tabs: Map<number, ParsedTab>, id: number): ParsedTab {
   const existing = tabs.get(id)
   if (existing) return existing
@@ -1927,6 +1975,7 @@ function buildImportedTabsSnapshot(
   const fallbackWindow = windows.length === 0 ? [{ id: 0 }] : windows
   const importedTabs: ExtractedTabsSnapshot['tabs'] = []
   const groupTabIndexes = new Map<string, number[]>()
+  const splitTabIndexes = new Map<string, number[]>()
   let activeTabIndex: number | null = null
 
   for (const window of fallbackWindow) {
@@ -1955,6 +2004,11 @@ function buildImportedTabsSnapshot(
         indexes.push(index)
         groupTabIndexes.set(tab.groupId, indexes)
       }
+      if (tab.splitId) {
+        const indexes = splitTabIndexes.get(tab.splitId) ?? []
+        indexes.push(index)
+        splitTabIndexes.set(tab.splitId, indexes)
+      }
     }
 
     if (activeTabIndex === null && (state.activeWindowId === null || state.activeWindowId === window.id)) {
@@ -1980,11 +2034,28 @@ function buildImportedTabsSnapshot(
         tabIndexes,
       }
     })
+  const splits = [...splitTabIndexes.entries()]
+    .filter(([, tabIndexes]) => tabIndexes.length > 1)
+    .map(([id, tabIndexes]) => {
+      const split = state.splitsById.get(id)
+      const ratio = split?.ratio
+      const sizes = typeof ratio === 'number' && tabIndexes.length === 2
+        ? [ratio, 1 - ratio]
+        : undefined
+      return {
+        id,
+        axis: split?.axis ?? 'horizontal',
+        tabIndexes,
+        ...(sizes ? { sizes } : {}),
+        ...(activeTabIndex !== null && tabIndexes.includes(activeTabIndex) ? { activeTabIndex } : {}),
+      }
+    })
 
   return {
     version: 1,
     tabs: importedTabs,
     groups,
+    ...(splits.length > 0 ? { splits } : {}),
     activeTabIndex: activeTabIndex !== null && activeTabIndex >= 0 && activeTabIndex < importedTabs.length
       ? activeTabIndex
       : 0,
@@ -1996,6 +2067,7 @@ function createParsedSessionState(): ParsedSessionState {
     tabsById: new Map<number, ParsedTab>(),
     windowsById: new Map<number, ParsedWindow>(),
     groupsById: new Map<string, ParsedGroup>(),
+    splitsById: new Map<string, ParsedSplit>(),
     activeWindowId: null,
     currentTabRestoreTabId: null,
   }
@@ -2105,6 +2177,20 @@ function parseChromiumSessionBufferIntoState(data: Buffer, state: ParsedSessionS
         if (parsed) state.groupsById.set(parsed.id, parsed)
         break
       }
+      case COMMAND_SET_TAB_SPLIT: {
+        const parsed = parseTabSplitPayload(payload)
+        if (parsed) {
+          const tab = getParsedTab(state.tabsById, parsed.tabId)
+          if (parsed.splitId) tab.splitId = parsed.splitId
+          else delete tab.splitId
+        }
+        break
+      }
+      case COMMAND_SET_TAB_SPLIT_METADATA: {
+        const parsed = parseTabSplitMetadata(payload)
+        if (parsed) state.splitsById.set(parsed.id, parsed)
+        break
+      }
     }
   }
 }
@@ -2191,12 +2277,15 @@ function addArcImportedTab(
   pinned: boolean,
   title?: string,
   sourceId?: string,
-): void {
+): number | null {
   const normalizedUrl = url.trim()
-  const existingIndex = state.seenUrls.get(normalizedUrl)
+  if (!normalizedUrl) return null
+
+  const tabKey = sourceId ? `source:${sourceId}` : `url:${normalizedUrl}`
+  const existingIndex = state.seenTabKeys.get(tabKey)
   if (existingIndex !== undefined) {
     if (pinned) state.tabs[existingIndex] = { ...state.tabs[existingIndex], pinned: true }
-    return
+    return existingIndex
   }
 
   const groupId = currentGroupName ? arcImportedGroupId(currentGroupName) : undefined
@@ -2208,13 +2297,15 @@ function addArcImportedTab(
     ...(groupId ? { groupId } : {}),
     ...(pinned ? { pinned: true } : {}),
   })
-  state.seenUrls.set(normalizedUrl, tabIndex)
+  state.seenTabKeys.set(tabKey, tabIndex)
 
   if (groupId && currentGroupName) {
     const group = state.groups.get(groupId) ?? { name: currentGroupName, tabIndexes: [] }
     group.tabIndexes.push(tabIndex)
     state.groups.set(groupId, group)
   }
+
+  return tabIndex
 }
 
 function arcTabUrlFromItem(item: Record<string, unknown>): string | null {
@@ -2235,32 +2326,113 @@ function arcTabTitleFromItem(item: Record<string, unknown>): string | undefined 
     ?? undefined
 }
 
+function arcSplitAxisFromView(splitView: Record<string, unknown>): 'horizontal' | 'vertical' {
+  return valueAsString(splitView.layoutOrientation)?.toLowerCase() === 'vertical'
+    ? 'vertical'
+    : 'horizontal'
+}
+
+function arcSplitSizeByChildId(splitView: Record<string, unknown>): Map<string, number> {
+  const sizesByChildId = new Map<string, number>()
+  const factors = Array.isArray(splitView.itemWidthFactors) ? splitView.itemWidthFactors : []
+  for (let index = 0; index < factors.length - 1; index += 2) {
+    const childId = valueAsString(factors[index])
+    const size = valueAsNumber(factors[index + 1])
+    if (childId && size !== undefined && size > 0) sizesByChildId.set(childId, size)
+  }
+  return sizesByChildId
+}
+
+function arcSplitSizesFromView(
+  splitView: Record<string, unknown>,
+  childIds: readonly string[],
+  childTabIndexGroups: readonly number[][],
+): number[] | undefined {
+  const sizesByChildId = arcSplitSizeByChildId(splitView)
+  if (sizesByChildId.size === 0) return undefined
+
+  const sizes: Array<number | undefined> = []
+  for (const [childIndex, tabIndexes] of childTabIndexGroups.entries()) {
+    if (tabIndexes.length === 0) continue
+    if (tabIndexes.length > 1) return undefined
+    sizes.push(sizesByChildId.get(childIds[childIndex] ?? ''))
+  }
+  if (sizes.length === 0 || sizes.every((size) => size === undefined)) return undefined
+
+  let knownTotal = 0
+  for (const size of sizes) knownTotal += size ?? 0
+  const missingCount = sizes.filter((size) => size === undefined).length
+  const missingSize = missingCount > 0
+    ? Math.max(1 - knownTotal, 0) / missingCount
+    : 0
+  const filledSizes = sizes.map((size) => size ?? missingSize)
+  let total = 0
+  for (const size of filledSizes) total += size
+  return total > 0 ? filledSizes.map((size) => size / total) : undefined
+}
+
+function arcSplitActiveTabIndex(
+  splitView: Record<string, unknown>,
+  childIds: readonly string[],
+  childTabIndexGroups: readonly number[][],
+): number | null {
+  const focusItemId = valueAsString(splitView.focusItemID)
+  if (!focusItemId) return null
+  const childIndex = childIds.indexOf(focusItemId)
+  return childIndex >= 0 ? childTabIndexGroups[childIndex]?.[0] ?? null : null
+}
+
 function collectArcItemById(
   itemId: string,
   state: ArcTabCollectorState,
   currentGroupName: string | null,
   pinned: boolean,
-): void {
-  if (state.seenItemIds.has(itemId)) return
+): number[] {
+  if (state.seenItemIds.has(itemId)) return []
   state.seenItemIds.add(itemId)
 
   const item = state.itemsById.get(itemId)
-  if (!item) return
+  if (!item) return []
 
   const data = recordValue(item, 'data')
   const childIds = stringEntriesFromArray(item.childrenIds)
+  const splitView = recordValue(data, 'splitView')
+
+  if (splitView) {
+    const childTabIndexGroups = childIds.map((childId) =>
+      collectArcItemById(childId, state, currentGroupName, pinned),
+    )
+    const tabIndexes = childTabIndexGroups.flat()
+    if (tabIndexes.length > 1) {
+      const sizes = arcSplitSizesFromView(splitView, childIds, childTabIndexGroups)
+      const activeTabIndex = arcSplitActiveTabIndex(splitView, childIds, childTabIndexGroups)
+      state.splits.push({
+        id: itemId,
+        axis: arcSplitAxisFromView(splitView),
+        tabIndexes,
+        ...(sizes ? { sizes } : {}),
+        ...(activeTabIndex !== null ? { activeTabIndex } : {}),
+      })
+    }
+    return tabIndexes
+  }
+
   const url = arcTabUrlFromItem(item)
   const title = valueAsString(item.title) ?? valueAsString(item.name)
   const isList = Boolean(recordValue(data, 'list')) || (childIds.length > 0 && title !== null)
   const nextGroupName = !url && isList && title ? title : currentGroupName
+  const tabIndexes: number[] = []
 
   if (url) {
-    addArcImportedTab(state, url, currentGroupName, pinned, arcTabTitleFromItem(item), itemId)
+    const tabIndex = addArcImportedTab(state, url, currentGroupName, pinned, arcTabTitleFromItem(item), itemId)
+    if (tabIndex !== null) tabIndexes.push(tabIndex)
   }
 
   for (const childId of childIds) {
-    collectArcItemById(childId, state, nextGroupName, pinned)
+    tabIndexes.push(...collectArcItemById(childId, state, nextGroupName, pinned))
   }
+
+  return tabIndexes
 }
 
 function normalizeArcProfileDirectoryName(value: string | null): string | null {
@@ -2355,6 +2527,7 @@ function arcSpaceContainerRefs(space: Record<string, unknown>): Array<{ id: stri
 function snapshotFromCollectedArcTabs(
   tabs: ExtractedTabsSnapshot['tabs'],
   groups: Map<string, { name: string; tabIndexes: number[] }>,
+  splits: NonNullable<ExtractedTabsSnapshot['splits']> = [],
 ): ExtractedTabsSnapshot {
   const groupedTabIndexes = new Set([...groups.values()].flatMap((group) => group.tabIndexes))
   return {
@@ -2372,6 +2545,7 @@ function snapshotFromCollectedArcTabs(
       createdAt: Date.now(),
       tabIndexes: group.tabIndexes,
     })),
+    ...(splits.length > 0 ? { splits } : {}),
     activeTabIndex: tabs.length > 0 ? 0 : null,
   }
 }
@@ -2491,9 +2665,10 @@ function arcSidebarWorkspaceSnapshots(parsed: Record<string, unknown>): ArcWorks
       const state: ArcTabCollectorState = {
         tabs,
         groups,
+        splits: [],
         itemsById,
         seenItemIds: new Set<string>(),
-        seenUrls: new Map<string, number>(),
+        seenTabKeys: new Map<string, number>(),
       }
 
       const topAppContainerId = arcTopAppContainerIdForSpace(container, space)
@@ -2507,7 +2682,7 @@ function arcSidebarWorkspaceSnapshots(parsed: Record<string, unknown>): ArcWorks
         id,
         name,
         profileDirectoryName: arcWorkspaceProfileDirectoryName(space),
-        snapshot: snapshotFromCollectedArcTabs(tabs, groups),
+        snapshot: snapshotFromCollectedArcTabs(tabs, groups, state.splits),
       })
     }
   }

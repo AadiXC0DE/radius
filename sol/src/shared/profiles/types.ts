@@ -58,10 +58,19 @@ export type BrowserShellImportedTabGroup = {
   tabIndexes: number[]
 }
 
+export type BrowserShellImportedTabSplit = {
+  id: string
+  axis: 'horizontal' | 'vertical'
+  tabIndexes: number[]
+  sizes?: number[]
+  activeTabIndex?: number | null
+}
+
 export type BrowserShellImportedTabsSnapshot = {
   version: 1
   tabs: BrowserShellImportedTabEntry[]
   groups: BrowserShellImportedTabGroup[]
+  splits?: BrowserShellImportedTabSplit[]
   activeTabIndex: number | null
 }
 
