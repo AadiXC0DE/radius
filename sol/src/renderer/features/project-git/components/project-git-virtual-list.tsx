@@ -38,6 +38,7 @@ type VirtualListProps = {
     key: string
     measuredHeight: number
     estimatedHeight: number | null
+    element: HTMLElement
   }) => void
 }
 
@@ -223,6 +224,7 @@ export const VirtualList = React.forwardRef(function VirtualList(
           key,
           measuredHeight,
           estimatedHeight: estimatesByKeyRef.current.get(key) ?? null,
+          element,
         })
         changed = true
       }

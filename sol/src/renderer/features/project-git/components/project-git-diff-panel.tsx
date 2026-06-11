@@ -31,6 +31,30 @@ function logHeightTrace(event: string, details: Record<string, unknown>) {
   }
 }
 
+function round1(value: number): number {
+  return Math.round(value * 10) / 10
+}
+
+/**
+ * Splits a measured row into its visual parts so the trace shows which part
+ * arrives late: our slotted file header, the placeholder/skeleton body, and
+ * Pierre's diffs-container element (header + body once rendered).
+ */
+function measureRowBreakdown(element: HTMLElement): Record<string, number | boolean> {
+  const diffsElement = element.querySelector('diffs-container') as HTMLElement | null
+  const header = (element.querySelector('[data-project-git-diff-custom-header]')
+    ?? diffsElement?.shadowRoot?.querySelector('[data-project-git-diff-custom-header]')
+    ?? null) as HTMLElement | null
+  const placeholderBody = element.querySelector('[data-project-git-diff-placeholder-body]') as HTMLElement | null
+  return {
+    headerPx: round1(header?.getBoundingClientRect().height ?? 0),
+    headerPresent: header !== null,
+    placeholderBodyPx: round1(placeholderBody?.getBoundingClientRect().height ?? 0),
+    diffsElementPx: round1(diffsElement?.getBoundingClientRect().height ?? 0),
+    diffsElementPresent: diffsElement !== null,
+  }
+}
+
 function traceProjectGit(event: string, details: Record<string, unknown> = {}) {
   if (!PROJECT_GIT_TRACE_ENABLED) return
   console.info('[project-git:diff-panel]', event, details)
@@ -74,6 +98,7 @@ export function ProjectGitDiffPanel({
 }: ProjectGitDiffPanelProps) {
   React.useEffect(() => {
     traceProjectGit('mount', { projectPath })
+    if (isHeightTraceEnabled()) logHeightTrace('panel-mounted', { projectPath })
     return () => traceProjectGit('unmount', { projectPath })
   }, [projectPath])
 
@@ -153,6 +178,7 @@ export function ProjectGitDiffPanel({
     key: string
     measuredHeight: number
     estimatedHeight: number | null
+    element: HTMLElement
   }) => {
     if (!isHeightTraceEnabled()) return
     const entry = selectedTargetFiles.find((file) => file.key === measurement.key)
@@ -170,6 +196,7 @@ export function ProjectGitDiffPanel({
       lineRows: explanation?.lineRows ?? null,
       separators: explanation?.separators ?? null,
       hunkStats: entry?.patchHunkStats ?? null,
+      ...measureRowBreakdown(measurement.element),
     })
   }, [selectedTargetFiles])
 
