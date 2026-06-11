@@ -184,6 +184,13 @@ test('browser-shell skills service exposes the bundled figma cookie skill for Pi
     assert.match(content, /name: figma/)
     assert.match(content, /figmaApi/)
     assert.match(content, /multiplayer WebSocket/)
+
+    // The skill is a router that defers detail to references (progressive disclosure).
+    const refDir = join(figmaSkillPath.replace(/SKILL\.md$/, ''), 'references')
+    for (const ref of ['cookie-endpoints.md', 'dev-mode-read.md', 'design-to-code.md', 'writes.md']) {
+      assert.match(content, new RegExp(`references/${ref.replace('.', '\\.')}`))
+      await readFile(join(refDir, ref), 'utf8') // throws if the referenced file is missing
+    }
   })
 })
 
