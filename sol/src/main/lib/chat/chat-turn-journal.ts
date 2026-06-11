@@ -27,7 +27,7 @@ export interface ChatTurnHydrationRecord extends ChatTurnRecord {
 
 export interface ChatTurnJournal {
   createTurn(record: ChatTurnRecord): void
-  completeTurn(turnId: string, status: ChatTurnStatus, error?: string): void
+  completeTurn(turnId: string, status: ChatTurnStatus, error?: string, completedAt?: number): void
   appendEvents(events: CanonicalSolAgentEvent[]): void
   flushTurn(turnId: string): void
   flushAll(): void
@@ -87,7 +87,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
       ORDER BY seq ASC
     `)
     this.selectTurn = this.db.prepare(`
-      SELECT status, error FROM turns WHERE id = ?
+      SELECT status, error, created_at, completed_at FROM turns WHERE id = ?
     `)
     const appendEvents = (events: CanonicalSolAgentEvent[]) => {
       for (const event of events) this.insertOneEvent(event)
@@ -110,9 +110,9 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     )
   }
 
-  completeTurn(turnId: string, status: ChatTurnStatus, error?: string): void {
+  completeTurn(turnId: string, status: ChatTurnStatus, error?: string, completedAt = Date.now()): void {
     this.flushTurn(turnId)
-    this.completeTurnStmt.run(status, Date.now(), error ?? null, turnId)
+    this.completeTurnStmt.run(status, completedAt, error ?? null, turnId)
   }
 
   appendEvents(events: CanonicalSolAgentEvent[]): void {
@@ -198,8 +198,17 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   }
 
   getEndPayload(turnId: string): BrowserShellChatEndPayload | undefined {
-    const row = this.selectTurn.get(turnId) as { status?: ChatTurnStatus; error?: string | null } | undefined
+    const row = this.selectTurn.get(turnId) as {
+      status?: ChatTurnStatus
+      error?: string | null
+      created_at?: number | null
+      completed_at?: number | null
+    } | undefined
     if (!row || row.status === 'running') return undefined
+    const durationMs = row.status === 'cancelled' && row.created_at !== null && row.created_at !== undefined
+      && row.completed_at !== null && row.completed_at !== undefined
+      ? Math.max(0, row.completed_at - row.created_at)
+      : undefined
     return {
       ok: row.status === 'completed',
       reason: row.status === 'completed'
@@ -208,6 +217,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
           ? 'aborted'
           : 'error',
       message: row.error ?? undefined,
+      ...(durationMs !== undefined ? { durationMs } : {}),
     }
   }
 

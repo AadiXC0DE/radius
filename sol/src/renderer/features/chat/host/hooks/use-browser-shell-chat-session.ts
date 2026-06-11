@@ -160,6 +160,7 @@ function useBoundChatSession(
     workspacePath: chatContext.identity.cwdPath,
     persistenceContext,
   })
+  const stopBaseSession = baseSession.stop
   const solTurnSnapshot = useBrowserShellSolTurnSnapshot(scopeId, sessionId)
   const hydratedConversationRef = React.useRef<string | null>(null)
 
@@ -275,6 +276,11 @@ function useBoundChatSession(
     },
     [baseSession, chatContext],
   )
+
+  const stop = React.useCallback(() => {
+    browserShellSolTurnStore.markActiveTurnStopped(scopeId, sessionId)
+    stopBaseSession()
+  }, [scopeId, sessionId, stopBaseSession])
 
   const steerMessage = React.useCallback(
     async (input: MessageInput, options?: SendMessageOptions) => {
@@ -415,6 +421,7 @@ function useBoundChatSession(
     lastTurnEnd: solTurnSnapshot.end,
     sendMessage,
     sendMessageWithPreflight,
+    stop,
     chatContext,
     steerMessage,
     resubmitMessage,
