@@ -114,6 +114,8 @@ import type {
   TranslationShowOfferResponse,
 } from '@shared/translation/contracts'
 import type {
+  BookmarkContextMenuShowRequest,
+  BookmarkContextMenuShowResponse,
   BookmarkPopoverHideRequest,
   BookmarkPopoverShowRequest,
   BookmarkPopoverShowResponse,
@@ -1161,6 +1163,9 @@ declare global {
         request: BookmarkPopoverShowRequest,
       ) => Promise<BookmarkPopoverShowResponse>
       hideBookmarkPopover: (request: BookmarkPopoverHideRequest) => Promise<boolean>
+      showBookmarkContextMenu: (
+        request: BookmarkContextMenuShowRequest,
+      ) => Promise<BookmarkContextMenuShowResponse>
 
       showSiteMenu: (request: SiteMenuShowRequest) => Promise<SiteMenuShowResponse>
       showSiteCertificatePanel: (
