@@ -35,6 +35,14 @@ export type AgentBrowserSessionDeps = {
   /** Live, non-destroyed WebContents lookup by id. */
   findWebContentsById(id: number): WebContents | null
   /**
+   * Fork-native lookup: browser tab id → live WebContents. Context tab ids
+   * (`currentBrowserTab.tabId`, `identity.browserTabId`) are browser tab ids,
+   * NOT WebContents ids — the chat host sends `String(identity.browserTabId)`
+   * — so seeding must resolve through this before falling back to a raw
+   * WebContents-id lookup.
+   */
+  findWebContentsByBrowserTabId(id: number): WebContents | null
+  /**
    * Record the renderer shell behind the current leased call. Disposal runs
    * after the turn's lease is gone, so the wiring needs a shell noted on
    * EVERY session entry point (seed, bind, create) — not just owned-page
@@ -272,18 +280,26 @@ export class AgentBrowserSession {
     ]
     for (const id of candidates) {
       if (id === null) continue
-      const wc = this.deps.findWebContentsById(id)
-      if (!wc) continue
-      const liveUrl = safeUrl(wc)
-      if (isChatSurfaceUrl(liveUrl)) continue
-      // Context tab ids are WebContents ids, but they can go stale and point
-      // at a different page than the context URL describes. Seeding is the
-      // one place identity is inferred from the context rather than bound by
-      // an explicit claim, so when the context names a URL the live page must
-      // corroborate it; on mismatch, fall through to an owned page instead of
-      // durably binding the wrong tab.
-      if (expectedUrl && !urlsMatch(liveUrl, expectedUrl)) continue
-      return this.bindWebContents(wc, { context })
+      // Context tab ids are fork-native browser tab ids, so that lookup is
+      // authoritative; the WebContents-id lookup stays as a fallback for
+      // harness-driven contexts that address WebContents directly.
+      const resolved = [
+        this.deps.findWebContentsByBrowserTabId(id),
+        this.deps.findWebContentsById(id),
+      ]
+      for (const wc of resolved) {
+        if (!wc) continue
+        const liveUrl = safeUrl(wc)
+        if (isChatSurfaceUrl(liveUrl)) continue
+        // Either lookup can go stale and point at a different page than the
+        // context describes. Seeding is the one place identity is inferred
+        // from the context rather than bound by an explicit claim, so when
+        // the context names a URL the live page must corroborate it; on
+        // mismatch, fall through to an owned page instead of durably binding
+        // the wrong tab.
+        if (expectedUrl && !urlsMatch(liveUrl, expectedUrl)) continue
+        return this.bindWebContents(wc, { context })
+      }
     }
     return null
   }

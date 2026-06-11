@@ -30,6 +30,7 @@ function makeRegistry(options: { idleTtlMs?: number } = {}) {
       return page
     },
     findWebContentsById: () => null,
+    findWebContentsByBrowserTabId: () => null,
     releaseRendererPage: async (page, opts) => {
       releases.push({ wcId: page.wc.id, closeOwned: opts.closeOwned })
     },

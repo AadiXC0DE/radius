@@ -138,13 +138,18 @@ test('renderer agent tabs service resolves before committing borrowed tabs', asy
   assert.match(store, /ownership: AgentTabOwnership/)
   assert.match(service, /ownership: 'owned'/)
   assert.match(service, /ownership: 'borrowed'/)
-  assert.match(service, /previousMembership: currentMembership/)
+  assert.match(service, /previousMembership = currentMembership/)
+  assert.match(service, /previousGroup/)
   assert.match(service, /previousPinned: tab\.pinned/)
   assert.match(service, /current\.setTabGroupPinned\(existing\.id, true\)/)
   assert.match(service, /current\.setTabPinned\(tab\.tabId, false\)/)
   assert.match(service, /pinned: true/)
-  assert.match(service, /current\.restoreTabGroupMembership/)
+  assert.match(service, /restoreBorrowedMembership/)
   assert.match(service, /command\.closeOwned/)
+  // Release must mirror membership restoration into the NATIVE strip — the
+  // claim moved the tab natively, and native membership wins reconciliation.
+  assert.match(runtime, /failed to restore native tab group membership/)
+  assert.match(runtime, /const restoreTabGroupMembership = React\.useCallback[\s\S]{0,900}?ungroupTabs\?\.\(\[tabId\]\)/)
   assert.match(runtime, /subscribePopupOpened/)
   assert.match(groups, /kind\?: 'user' \| 'project-chat' \| 'agent'/)
 })
@@ -338,6 +343,147 @@ test('renderer agent tabs list omits chat conversation surfaces but keeps newtab
   assert.equal(listed.ok, true)
   const urls = listed.ok ? (listed.tabs ?? []).map((tab) => tab.url) : []
   assert.deepEqual(urls, ['browser-shell://chat/', 'https://example.com/'])
+})
+
+type FakeRuntimeCall = { kind: string; tabId?: number; groupId?: string | null; target?: unknown; options?: unknown }
+
+/**
+ * Group-accurate fake runtime: createGroupWithTab and addTabToGroup move the
+ * tab between groups and prune emptied groups, matching the renderer model
+ * (claiming the only tab of a group deletes that group).
+ */
+function makeGroupTrackingRuntime(tabs: BrowserTab[], initialGroups: Array<{
+  id: string
+  name: string
+  tabIds: number[]
+  collapsed: boolean
+  createdAt: number
+  kind?: 'user' | 'project-chat' | 'agent'
+  managed?: boolean
+  pinned?: boolean
+}>) {
+  let tabGroups = initialGroups
+  let createdCount = 0
+  const calls: FakeRuntimeCall[] = []
+  const withoutTab = (tabId: number) => tabGroups
+    .map((group) => ({ ...group, tabIds: group.tabIds.filter((id) => id !== tabId) }))
+    .filter((group) => group.tabIds.length > 0)
+  const runtime = {
+    browser: { tabs },
+    get tabGroups() {
+      return tabGroups
+    },
+    createTab: async () => null,
+    closeTab: async () => {},
+    switchTab: async () => {},
+    getWebContentsById: () => null,
+    createGroupWithTab: (tabId: number, options?: {
+      name?: string
+      kind?: 'user' | 'project-chat' | 'agent'
+      managed?: boolean
+      collapsed?: boolean
+      pinned?: boolean
+    }) => {
+      const id = `created-${++createdCount}`
+      calls.push({ kind: 'createGroupWithTab', tabId, options })
+      tabGroups = [
+        ...withoutTab(tabId),
+        {
+          id,
+          name: options?.name ?? 'Group',
+          tabIds: [tabId],
+          collapsed: options?.collapsed ?? false,
+          createdAt: 1,
+          kind: options?.kind,
+          managed: options?.managed,
+          pinned: options?.pinned,
+        },
+      ]
+      return id
+    },
+    addTabToGroup: (tabId: number, groupId: string) => {
+      calls.push({ kind: 'addTabToGroup', tabId, groupId })
+      tabGroups = withoutTab(tabId).map((group) => (
+        group.id === groupId ? { ...group, tabIds: [...group.tabIds, tabId] } : group
+      ))
+    },
+    restoreTabGroupMembership: (tabId: number, target: { groupId: string; tabIndex: number } | null) => {
+      calls.push({ kind: 'restoreTabGroupMembership', tabId, target })
+      tabGroups = target
+        ? withoutTab(tabId).map((group) => (
+            group.id === target.groupId ? { ...group, tabIds: [...group.tabIds, tabId] } : group
+          ))
+        : withoutTab(tabId)
+    },
+    setTabGroupPinned: () => {},
+    setTabPinned: () => {},
+    subscribePopupOpened: () => () => {},
+  }
+  return { runtime, calls }
+}
+
+test('release restores surviving claim-time group membership', async () => {
+  const claimed = fakeBrowserTab({ tabId: 4, webContentsId: 4, browserTabId: 9, title: 'Docs', url: 'https://docs.example/' })
+  const sibling = fakeBrowserTab({ tabId: 5, webContentsId: 5, browserTabId: 10, title: 'More docs', url: 'https://docs.example/more' })
+  const { runtime, calls } = makeGroupTrackingRuntime([claimed, sibling], [
+    { id: 'user-group', name: 'User Group', tabIds: [4, 5], collapsed: false, createdAt: 1 },
+  ])
+  const service = new AgentTabsRendererService(() => runtime as never, new AgentTabsOwnershipStore())
+
+  await service.handleCommand({ kind: 'commitClaim', requestId: 'claim-1', tabId: '4' } as never)
+  const released = await service.handleCommand({ kind: 'release', requestId: 'release-1', tabId: '4' } as never)
+
+  assert.equal(released.ok, true)
+  assert.equal(released.ok ? released.tab?.groupId : null, 'user-group')
+  assert.deepEqual(calls.filter((call) => call.kind === 'restoreTabGroupMembership'), [
+    { kind: 'restoreTabGroupMembership', tabId: 4, target: { groupId: 'user-group', tabIndex: 0 } },
+  ])
+})
+
+test('release rebuilds the claim-time group when claiming its only tab pruned it', async () => {
+  const claimed = fakeBrowserTab({ tabId: 4, webContentsId: 4, browserTabId: 9, title: 'Docs', url: 'https://docs.example/' })
+  const { runtime, calls } = makeGroupTrackingRuntime([claimed], [
+    { id: 'user-group', name: 'PR181 User Group', tabIds: [4], collapsed: false, createdAt: 1 },
+  ])
+  const service = new AgentTabsRendererService(() => runtime as never, new AgentTabsOwnershipStore())
+
+  await service.handleCommand({ kind: 'commitClaim', requestId: 'claim-1', tabId: '4' } as never)
+  // The claim emptied 'user-group', so the model pruned it.
+  assert.equal(runtime.tabGroups.some((group) => group.id === 'user-group'), false)
+
+  const released = await service.handleCommand({ kind: 'release', requestId: 'release-1', tabId: '4' } as never)
+
+  assert.equal(released.ok, true)
+  const rebuild = calls.filter((call) => (
+    call.kind === 'createGroupWithTab' &&
+    (call.options as { name?: string } | undefined)?.name === 'PR181 User Group'
+  ))
+  assert.equal(rebuild.length, 1)
+  assert.deepEqual(rebuild[0].options, {
+    name: 'PR181 User Group',
+    kind: undefined,
+    managed: false,
+    collapsed: false,
+    pinned: undefined,
+  })
+  assert.equal(released.ok ? released.tab?.groupId : null, runtime.tabGroups.find((group) => group.name === 'PR181 User Group')?.id)
+  // Restoring into the dead groupId would silently no-op — it must not happen.
+  assert.deepEqual(calls.filter((call) => call.kind === 'restoreTabGroupMembership'), [])
+})
+
+test('release of a previously ungrouped tab restores it to no group', async () => {
+  const claimed = fakeBrowserTab({ tabId: 4, webContentsId: 4, browserTabId: 9, title: 'Docs', url: 'https://docs.example/' })
+  const { runtime, calls } = makeGroupTrackingRuntime([claimed], [])
+  const service = new AgentTabsRendererService(() => runtime as never, new AgentTabsOwnershipStore())
+
+  await service.handleCommand({ kind: 'commitClaim', requestId: 'claim-1', tabId: '4' } as never)
+  const released = await service.handleCommand({ kind: 'release', requestId: 'release-1', tabId: '4' } as never)
+
+  assert.equal(released.ok, true)
+  assert.equal(released.ok ? released.tab?.groupId : null, null)
+  assert.deepEqual(calls.filter((call) => call.kind === 'restoreTabGroupMembership'), [
+    { kind: 'restoreTabGroupMembership', tabId: 4, target: null },
+  ])
 })
 
 test('browser_claim_tab accepts browserTabId and numeric tab ids from tools', () => {

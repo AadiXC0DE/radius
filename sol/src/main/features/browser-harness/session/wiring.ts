@@ -142,6 +142,8 @@ function createSessionDeps(): AgentBrowserSessionDeps {
 
     findWebContentsById: findLiveWebContentsById,
 
+    findWebContentsByBrowserTabId: (id) => forkBrowserTabTarget(id, null),
+
     async releaseRendererPage(page, options, context): Promise<void> {
       noteShell(context)
       if (!page.rendererTab) return

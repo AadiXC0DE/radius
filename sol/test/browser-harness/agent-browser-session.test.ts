@@ -15,11 +15,13 @@ type Harness = {
   releases: Array<{ wcId: number; closeOwned: boolean }>
   noteShellContexts: Array<unknown>
   addTracked: (wc: FakeWebContents) => void
+  mapBrowserTab: (browserTabId: number, wc: FakeWebContents) => void
   setBeforeCreateReturns: (fn: () => Promise<void>) => void
 }
 
 function makeHarness(): Harness {
   const tracked = new Map<number, FakeWebContents>()
+  const browserTabs = new Map<number, FakeWebContents>()
   const createdPages: AgentPage[] = []
   const releases: Array<{ wcId: number; closeOwned: boolean }> = []
   const noteShellContexts: Array<unknown> = []
@@ -59,6 +61,10 @@ function makeHarness(): Harness {
       const wc = tracked.get(id)
       return wc && !wc.isDestroyed() ? wc.asWebContents() : null
     },
+    findWebContentsByBrowserTabId: (id) => {
+      const wc = browserTabs.get(id)
+      return wc && !wc.isDestroyed() ? wc.asWebContents() : null
+    },
     releaseRendererPage: async (page, options) => {
       releases.push({ wcId: page.wc.id, closeOwned: options.closeOwned })
     },
@@ -71,6 +77,7 @@ function makeHarness(): Harness {
     releases,
     noteShellContexts,
     addTracked: (wc) => tracked.set(wc.id, wc),
+    mapBrowserTab: (browserTabId, wc) => browserTabs.set(browserTabId, wc),
     setBeforeCreateReturns: (fn) => {
       beforeCreateReturns = fn
     },
@@ -243,6 +250,26 @@ test('seeding refuses a context tab whose live URL disagrees with the context', 
   assert.equal(created, true)
   assert.equal(page.kind, 'owned')
   assert.notEqual(page.wc.id, 2)
+})
+
+test('seeding resolves context tab ids as fork-native browser tab ids first', async () => {
+  const harness = makeHarness()
+  // The live incident: context tab ids are browser tab ids, not WebContents
+  // ids. Browser tab 7 is hosted by WebContents 50; WebContents 7 is some
+  // unrelated page. A WebContents-id-only lookup finds the wrong page, fails
+  // URL corroboration, and wrongly falls through to an owned page.
+  const host = new FakeWebContents(50, 'https://example.com/?sidechat=seed')
+  harness.addTracked(host)
+  harness.mapBrowserTab(7, host)
+  harness.addTracked(new FakeWebContents(7, 'https://unrelated.example/'))
+
+  const { page, created } = await harness.session.ensureActivePageWithInfo(makeHarnessContext({
+    currentBrowserTab: { tabId: '7', title: 'Example', url: 'https://example.com/?sidechat=seed' },
+  }))
+
+  assert.equal(created, false)
+  assert.equal(page.kind, 'borrowed')
+  assert.equal(page.wc.id, 50)
 })
 
 test('seeding tolerates hash-only differences between context and live URL', async () => {
