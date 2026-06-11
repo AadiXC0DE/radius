@@ -693,19 +693,19 @@ importers:
     devDependencies:
       '@electron-toolkit/preload':
         specifier: ^3.0.2
-        version: 3.0.2(@sandbox-technologies/electron@42.3.5)
+        version: 3.0.2(@sandbox-technologies/electron@42.3.7)
       '@electron-toolkit/tsconfig':
         specifier: ^2.0.0
         version: 2.0.0(@types/node@25.6.0)
       '@electron-toolkit/utils':
         specifier: ^4.0.0
-        version: 4.0.0(@sandbox-technologies/electron@42.3.5)
+        version: 4.0.0(@sandbox-technologies/electron@42.3.7)
       '@eslint/js':
         specifier: ^9.39.4
         version: 9.39.4
       '@sandbox-technologies/electron':
-        specifier: 42.3.5
-        version: 42.3.5
+        specifier: 42.3.7
+        version: 42.3.7
       '@sentry/vite-plugin':
         specifier: ^5.1.1
         version: 5.1.1(encoding@0.1.13)(rollup@4.60.2)
@@ -731,8 +731,8 @@ importers:
         specifier: ^5.2.0
         version: 5.2.0(vite@7.3.2(@types/node@25.6.0)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.46.0)(tsx@4.21.0)(yaml@2.8.4))
       electron:
-        specifier: npm:@sandbox-technologies/electron@42.3.5
-        version: '@sandbox-technologies/electron@42.3.5'
+        specifier: npm:@sandbox-technologies/electron@42.3.7
+        version: '@sandbox-technologies/electron@42.3.7'
       electron-builder:
         specifier: ^26.0.12
         version: 26.8.1(electron-builder-squirrel-windows@26.8.1)
@@ -3875,8 +3875,8 @@ packages:
   '@rushstack/eslint-patch@1.16.1':
     resolution: {integrity: sha512-TvZbIpeKqGQQ7X0zSCvPH9riMSFQFSggnfBjFZ1mEoILW+UuXCKwOoPcgjMwiUtRqFZ8jWhPJc4um14vC6I4ag==}
 
-  '@sandbox-technologies/electron@42.3.5':
-    resolution: {integrity: sha512-pASG2FjfvoaKsOwHwBbumuuTig8/YnXiQOYRfKsYiUyyeHLpWT+QEA2ZMyEsyv3lP1Jay5lXMqcc58lmNZdL7g==}
+  '@sandbox-technologies/electron@42.3.7':
+    resolution: {integrity: sha512-U8SxMTFitGffy2Zuptjj0VXWrSTb9qi4kkYc2Cyl8dwk2lFiPBvKZXYQ+nOYbAJmBT4HS3Wnu0G59d9ur10mAw==}
     engines: {node: '>= 22.12.0'}
     hasBin: true
 
@@ -11513,17 +11513,17 @@ snapshots:
 
   '@electric-sql/pglite@0.4.5': {}
 
-  '@electron-toolkit/preload@3.0.2(@sandbox-technologies/electron@42.3.5)':
+  '@electron-toolkit/preload@3.0.2(@sandbox-technologies/electron@42.3.7)':
     dependencies:
-      electron: '@sandbox-technologies/electron@42.3.5'
+      electron: '@sandbox-technologies/electron@42.3.7'
 
   '@electron-toolkit/tsconfig@2.0.0(@types/node@25.6.0)':
     dependencies:
       '@types/node': 25.6.0
 
-  '@electron-toolkit/utils@4.0.0(@sandbox-technologies/electron@42.3.5)':
+  '@electron-toolkit/utils@4.0.0(@sandbox-technologies/electron@42.3.7)':
     dependencies:
-      electron: '@sandbox-technologies/electron@42.3.5'
+      electron: '@sandbox-technologies/electron@42.3.7'
 
   '@electron/asar@3.4.1':
     dependencies:
@@ -11557,7 +11557,7 @@ snapshots:
       env-paths: 3.0.0
       graceful-fs: 4.2.11
       progress: 2.0.3
-      semver: 7.8.0
+      semver: 7.8.3
       sumchecker: 3.0.1
     optionalDependencies:
       undici: 7.27.0
@@ -13020,11 +13020,11 @@ snapshots:
 
   '@npmcli/fs@3.1.1':
     dependencies:
-      semver: 7.8.0
+      semver: 7.8.3
 
   '@npmcli/fs@4.0.0':
     dependencies:
-      semver: 7.8.0
+      semver: 7.8.3
 
   '@opentelemetry/api-logs@0.207.0':
     dependencies:
@@ -13924,7 +13924,7 @@ snapshots:
 
   '@rushstack/eslint-patch@1.16.1': {}
 
-  '@sandbox-technologies/electron@42.3.5':
+  '@sandbox-technologies/electron@42.3.7':
     dependencies:
       '@electron/get': 5.0.0
       '@types/node': 24.10.13
@@ -15350,7 +15350,7 @@ snapshots:
       globby: 11.1.0
       is-glob: 4.0.3
       minimatch: 9.0.3
-      semver: 7.8.0
+      semver: 7.8.3
       ts-api-utils: 1.4.3(typescript@5.9.3)
     optionalDependencies:
       typescript: 5.9.3
@@ -15396,7 +15396,7 @@ snapshots:
       '@typescript-eslint/types': 6.21.0
       '@typescript-eslint/typescript-estree': 6.21.0(typescript@5.9.3)
       eslint: 8.57.1
-      semver: 7.8.0
+      semver: 7.8.3
     transitivePeerDependencies:
       - supports-color
       - typescript
@@ -18161,7 +18161,7 @@ snapshots:
       es6-error: 4.1.1
       matcher: 3.0.0
       roarr: 2.15.4
-      semver: 7.8.0
+      semver: 7.8.3
       serialize-error: 7.0.1
     optional: true
 
@@ -18552,7 +18552,7 @@ snapshots:
 
   is-bun-module@2.0.0:
     dependencies:
-      semver: 7.8.0
+      semver: 7.8.3
 
   is-callable@1.2.7: {}
 
@@ -18936,7 +18936,7 @@ snapshots:
       chalk: 5.6.2
       console-table-printer: 2.15.0
       p-queue: 6.6.2
-      semver: 7.8.0
+      semver: 7.8.3
       uuid: 10.0.0
     optionalDependencies:
       '@opentelemetry/api': 1.9.0
@@ -19177,7 +19177,7 @@ snapshots:
 
   make-dir@4.0.0:
     dependencies:
-      semver: 7.8.0
+      semver: 7.8.3
 
   make-fetch-happen@13.0.1:
     dependencies:
@@ -19922,12 +19922,12 @@ snapshots:
 
   node-abi@3.92.0:
     dependencies:
-      semver: 7.8.0
+      semver: 7.8.3
     optional: true
 
   node-abi@4.26.0:
     dependencies:
-      semver: 7.8.0
+      semver: 7.8.3
 
   node-addon-api@1.7.2:
     optional: true
@@ -19936,7 +19936,7 @@ snapshots:
 
   node-api-version@0.2.1:
     dependencies:
-      semver: 7.8.0
+      semver: 7.8.3
 
   node-domexception@1.0.0: {}
 
@@ -19982,7 +19982,7 @@ snapshots:
       make-fetch-happen: 14.0.3
       nopt: 8.1.0
       proc-log: 5.0.0
-      semver: 7.8.0
+      semver: 7.8.3
       tar: 7.5.9
       tinyglobby: 0.2.16
       which: 5.0.0

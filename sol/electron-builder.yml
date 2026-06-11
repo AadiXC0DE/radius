@@ -61,6 +61,12 @@ mac:
     - zip
   entitlements: resources/build/entitlements.mac.plist
   entitlementsInherit: resources/build/entitlements.mac.plist
+  helperBundleId: com.inspector.solbrowser.helper
+  helperRendererBundleId: com.inspector.solbrowser.helper.Renderer
+  helperPluginBundleId: com.inspector.solbrowser.helper.Plugin
+  helperGPUBundleId: com.inspector.solbrowser.helper.GPU
+  helperEHBundleId: com.inspector.solbrowser.helper.EH
+  helperNPBundleId: com.inspector.solbrowser.helper.NP
   hardenedRuntime: true
   gatekeeperAssess: false
   notarize: true
@@ -70,6 +76,7 @@ mac:
     NSMicrophoneUsageDescription: "Sol requests access to the device's microphone."
     NSDownloadsFolderUsageDescription: "Sol requests access to the user's Downloads folder."
     LSEnvironment:
+      ELECTRON_OS_CRYPT_APP_NAME: "Sol"
       NODE_OPTIONS: "--max-old-space-size=4096"
 dmg:
   icon: resources/build/icons/sol-prod.icns
