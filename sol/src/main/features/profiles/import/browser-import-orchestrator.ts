@@ -63,7 +63,8 @@ function defaultImportOptions(input: ImportBrowserProfileInput): BrowserShellPro
     creditCards: false,
     autofill: true,
     preferences: true,
-    siteStorage: true,
+    // Copying live Chromium LevelDB stores is noisy and brittle across browser builds.
+    siteStorage: false,
     favicons: true,
     downloadHistory: true,
     ...input.importOptions,

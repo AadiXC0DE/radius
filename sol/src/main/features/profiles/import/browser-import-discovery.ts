@@ -13,10 +13,10 @@ import type {
 } from '@shared/profiles/contracts'
 import {
   discoverBrowserProfiles as discoverPackagedBrowserProfiles,
-  toSolDiscoverBrowserImportsResult,
 } from '@inspector/profile-extractor'
 
 import { readChromiumLastTabsSnapshot } from './chromium-session-import.ts'
+import { toSolDiscoverBrowserImportsResult } from './lib/profile-extractor-sol-adapter.ts'
 
 import { querySqliteSnapshot } from './browser-sqlite.ts'
 import { readDiaEncryptedPinnedTabsSnapshot } from './dia-sqlcipher-tabs.ts'
@@ -1457,7 +1457,7 @@ function discoverPackagedBrowserImports(home: string): DiscoverBrowserImportsRes
   })
   const solDiscovery = toSolDiscoverBrowserImportsResult(discovery)
   return {
-    profiles: solDiscovery.profiles as DiscoveredBrowserImportProfile[],
+    profiles: solDiscovery.profiles,
     warnings: solDiscovery.warnings,
   }
 }

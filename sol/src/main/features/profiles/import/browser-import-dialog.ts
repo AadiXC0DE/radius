@@ -1,8 +1,5 @@
-import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 
 import { app, dialog } from 'electron'
 
@@ -27,6 +24,13 @@ import {
 } from './browser-import-discovery'
 import { runBrowserImport } from './browser-import-orchestrator'
 import { prepareBrowserSecretImportAccess } from './browser-secret-import'
+import {
+  arcSidebarCacheKeyForItemId,
+  faviconForUrl,
+  loadArcSidebarFaviconCache,
+  loadFaviconMaps,
+  type SourceFaviconMaps,
+} from './lib/source-favicon-maps.ts'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
 
@@ -50,20 +54,12 @@ const BROWSER_LOGO_ASSETS: Partial<
 }
 
 const IMPORT_PROGRESS_PAINT_DELAY_MS = 50
-const SQLITE_CLI_CANDIDATES = ['/usr/bin/sqlite3', '/opt/homebrew/bin/sqlite3', 'sqlite3']
-
 type ImportItemDef = {
   surface?: BrowserImportSurface
   id: string
   label: string
   symbolName: string
   requiresPasswordImport?: boolean
-}
-
-type FaviconMaps = {
-  byUrl: Map<string, string>
-  byOrigin: Map<string, string>
-  byHost: Map<string, string>
 }
 
 const IMPORT_ITEM_DEFS: ImportItemDef[] = [
@@ -122,32 +118,6 @@ function isChromiumImportSource(
   return browser === 'arc' || browser === 'dia' || browser === 'chrome' || browser === 'brave'
 }
 
-function normalizePreviewUrl(url: string): string | null {
-  try {
-    const parsed = new URL(url)
-    parsed.hash = ''
-    return parsed.href
-  } catch {
-    return null
-  }
-}
-
-function originForUrl(url: string): string | null {
-  try {
-    return new URL(url).origin
-  } catch {
-    return null
-  }
-}
-
-function hostForUrl(url: string): string | null {
-  try {
-    return new URL(url).hostname.replace(/^www\./, '')
-  } catch {
-    return null
-  }
-}
-
 function titleForPreviewUrl(url: string): string {
   try {
     const host = new URL(url).hostname.replace(/^www\./, '')
@@ -173,133 +143,9 @@ function domainForPreviewUrl(url: string): string {
   }
 }
 
-function copySqliteSnapshot(sourcePath: string): { path: string; cleanup: () => void } {
-  const dir = join(tmpdir(), `sol-browser-import-preview-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`)
-  mkdirSync(dir, { recursive: true })
-  const targetPath = join(dir, basename(sourcePath))
-  copyFileSync(sourcePath, targetPath)
-
-  for (const suffix of ['-wal', '-shm']) {
-    const sidecar = `${sourcePath}${suffix}`
-    if (!existsSync(sidecar)) continue
-    try {
-      copyFileSync(sidecar, `${targetPath}${suffix}`)
-    } catch {
-      // Sidecars can rotate while Arc is running; the base snapshot is still useful.
-    }
-  }
-
-  return {
-    path: targetPath,
-    cleanup: () => {
-      try {
-        rmSync(dir, { recursive: true, force: true })
-      } catch {
-        // Best-effort temp cleanup.
-      }
-    },
-  }
-}
-
-function readSqliteRows(dbPath: string, sql: string): Array<Record<string, unknown>> {
-  let lastError: unknown = null
-  for (const sqlitePath of SQLITE_CLI_CANDIDATES) {
-    if (sqlitePath.startsWith('/') && !existsSync(sqlitePath)) continue
-    try {
-      const output = execFileSync(sqlitePath, ['-readonly', '-json', dbPath, sql], {
-        encoding: 'utf8',
-        maxBuffer: 64 * 1024 * 1024,
-      }).trim()
-      return output ? JSON.parse(output) as Array<Record<string, unknown>> : []
-    } catch (error) {
-      lastError = error
-    }
-  }
-  throw new Error(`Could not read ${basename(dbPath)} with sqlite3: ${lastError instanceof Error ? lastError.message : String(lastError)}`)
-}
-
-function readSqliteSnapshotRows(dbPath: string, sql: string): Array<Record<string, unknown>> {
-  const snapshot = copySqliteSnapshot(dbPath)
-  try {
-    return readSqliteRows(snapshot.path, sql)
-  } finally {
-    snapshot.cleanup()
-  }
-}
-
-function loadFaviconMaps(profilePath: string): FaviconMaps {
-  const dbPath = join(profilePath, 'Favicons')
-  const maps: FaviconMaps = { byUrl: new Map(), byOrigin: new Map(), byHost: new Map() }
-  if (!existsSync(dbPath)) return maps
-
-  try {
-    const rows = readSqliteSnapshotRows(dbPath, `
-      SELECT icon_mapping.page_url, hex(favicon_bitmaps.image_data) AS image_data_hex
-      FROM icon_mapping
-      JOIN favicons ON icon_mapping.icon_id = favicons.id
-      JOIN favicon_bitmaps ON favicon_bitmaps.icon_id = favicons.id
-      WHERE length(favicon_bitmaps.image_data) > 0
-      ORDER BY favicon_bitmaps.width DESC
-    `)
-    for (const row of rows) {
-      const pageUrl = String(row.page_url ?? '')
-      const imageHex = String(row.image_data_hex ?? '')
-      if (!pageUrl || !imageHex || maps.byUrl.has(pageUrl)) continue
-      const dataUrl = `data:image/png;base64,${Buffer.from(imageHex, 'hex').toString('base64')}`
-      const normalized = normalizePreviewUrl(pageUrl) ?? pageUrl
-      maps.byUrl.set(normalized, dataUrl)
-      const origin = originForUrl(pageUrl)
-      if (origin && !maps.byOrigin.has(origin)) maps.byOrigin.set(origin, dataUrl)
-      const host = hostForUrl(pageUrl)
-      if (host && !maps.byHost.has(host)) maps.byHost.set(host, dataUrl)
-    }
-  } catch {
-    return maps
-  }
-
-  return maps
-}
-
-function loadArcSidebarFaviconCache(userDataPath: string | undefined): Map<string, string> {
-  const cache = new Map<string, string>()
-  if (!userDataPath) return cache
-
-  const cacheDir = join(dirname(userDataPath), 'SidebarItemsFaviconCache')
-  if (!existsSync(cacheDir)) return cache
-
-  let entries: string[] = []
-  try {
-    entries = readdirSync(cacheDir)
-  } catch {
-    return cache
-  }
-
-  for (const entry of entries) {
-    const path = join(cacheDir, entry)
-    try {
-      cache.set(entry, `data:image/png;base64,${readFileSync(path).toString('base64')}`)
-    } catch {
-      // Arc can rotate this cache while running; missing one icon is harmless.
-    }
-  }
-
-  return cache
-}
-
-function arcSidebarCacheKeyForItemId(itemId: string): string {
-  return createHash('md5').update(itemId).digest('hex')
-}
-
-function faviconForUrl(maps: FaviconMaps, url: string): string | undefined {
-  const normalized = normalizePreviewUrl(url) ?? url
-  return maps.byUrl.get(normalized)
-    ?? maps.byOrigin.get(originForUrl(url) ?? '')
-    ?? maps.byHost.get(hostForUrl(url) ?? '')
-}
-
 function arcPreviewItemsForProfile(
   profile: DiscoveredBrowserImportProfile,
-  faviconCache: Map<string, FaviconMaps>,
+  faviconCache: Map<string, SourceFaviconMaps>,
   arcSidebarFaviconCache: Map<string, Map<string, string>>,
 ) {
   const tabs = profile.pendingImportedTabsSnapshot?.tabs ?? []
@@ -573,7 +419,7 @@ function waitForImportProgressPaint(): Promise<void> {
 
 function buildBrowserCards(profiles: readonly DiscoveredBrowserImportProfile[]): BrowserImportDialogCard[] {
   const byBrowser = new Map<BrowserImportSource, DiscoveredBrowserImportProfile[]>()
-  const faviconCache = new Map<string, FaviconMaps>()
+  const faviconCache = new Map<string, SourceFaviconMaps>()
   const arcSidebarFaviconCache = new Map<string, Map<string, string>>()
   for (const profile of profiles) {
     byBrowser.set(profile.browser, [...(byBrowser.get(profile.browser) ?? []), profile])
@@ -747,6 +593,7 @@ export async function runBrowserImportWizard(): Promise<BrowserShellProfileRecor
       cookies: canImportCookies(profile) && canUsePreparedSecretImport(profile),
       passwords: canImportPasswords(profile) && canUsePreparedSecretImport(profile),
       creditCards: canImportCreditCards(profile) && canUsePreparedSecretImport(profile),
+      siteStorage: false,
       downloadHistory: isChromiumImportSource(profile.browser) &&
         profileSupportsSurface(profile, 'downloadHistory'),
     }
