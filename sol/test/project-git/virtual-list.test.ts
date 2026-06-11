@@ -227,6 +227,22 @@ test('unloaded auto-loading rows reserve space from enumerate line stats', () =>
   assert.equal(estimateDiffRowHeight(loading), expected)
 })
 
+test('added and deleted files reserve no context lines or gap chips', () => {
+  // Untracked files never have hunk stats; their bodies render every line
+  // as a change with nothing collapsed.
+  const untracked = makeFileEntry({ status: 'added', additions: 73, deletions: 0 })
+  assert.equal(
+    estimateDiffRowHeight(untracked),
+    DIFF_ROW_HEADER_HEIGHT + 73 * DIFF_ROW_LINE_HEIGHT + DIFF_ROW_BODY_CHROME_HEIGHT,
+  )
+
+  const deleted = makeFileEntry({ status: 'deleted', additions: 0, deletions: 40, patchHunkStats: null })
+  assert.equal(
+    estimateDiffRowHeight(deleted),
+    DIFF_ROW_HEADER_HEIGHT + 40 * DIFF_ROW_LINE_HEIGHT + DIFF_ROW_BODY_CHROME_HEIGHT,
+  )
+})
+
 test('enumerate hunk stats make the unloaded reservation exact', () => {
   // DEEP_FILE_PATCH's shape: 16 unified rows across 2 hunks, both gapped.
   const hunkStats = { hunkCount: 2, lineRowCount: 16, separatorCount: 2 }

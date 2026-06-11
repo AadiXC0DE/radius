@@ -52,7 +52,7 @@ export function estimateDiffRowHeight(entry: FileEntry): number {
  * list already reserved and the arriving body changes almost nothing.
  */
 export function estimateAutoLoadDiffBodyHeight(
-  entry: Pick<FileEntry, 'additions' | 'deletions' | 'patchHunkStats'>,
+  entry: Pick<FileEntry, 'additions' | 'deletions' | 'status' | 'patchHunkStats'>,
 ): number {
   // Enumerate measured the patch's hunk headers: the row count and chip
   // count are exact, so the reservation matches the body that will arrive.
@@ -63,6 +63,11 @@ export function estimateAutoLoadDiffBodyHeight(
       + DIFF_ROW_BODY_CHROME_HEIGHT
   }
   const changedLines = entry.additions + entry.deletions
+  // Added (incl. untracked) and deleted bodies render every line as a
+  // change: no context lines, no gap chips.
+  if (entry.status !== 'modified') {
+    return changedLines * DIFF_ROW_LINE_HEIGHT + DIFF_ROW_BODY_CHROME_HEIGHT
+  }
   return (changedLines + DIFF_ROW_ESTIMATED_CONTEXT_LINES) * DIFF_ROW_LINE_HEIGHT
     + DIFF_ROW_HUNK_SEPARATOR_HEIGHT
     + DIFF_ROW_BODY_CHROME_HEIGHT
