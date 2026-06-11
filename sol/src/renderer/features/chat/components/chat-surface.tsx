@@ -400,6 +400,7 @@ function ShellChatSurfaceControllerHost({
     userMessageEntries,
     isStreaming,
     runtimeChatMode: runtime.chatMode,
+    lastTurnEnd: session.lastTurnEnd,
     hostActions,
   })
 
