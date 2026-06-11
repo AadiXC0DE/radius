@@ -278,7 +278,7 @@ test('diff panel keeps body rendering stable across automatic loads and cached t
   assert.match(PANEL_FILE_SECTION_SOURCE, /fileDiff=\{renderedMetadata\}/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /options=\{DIFF_OPTIONS\}/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /const renderedBodyIdentity = bodyMetadata \? getRenderedBodyIdentity\(entry, bodyMetadata\) : null/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /const shouldShowPlaceholderBody = !hasRenderedBody/)
+  assert.match(PANEL_FILE_SECTION_SOURCE, /const shouldShowPlaceholderBody = !collapsed && !hasRenderedBody/)
   assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /paintedBodyIdentity/)
   assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /plainRenderedBodyIdentity/)
   assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /paintReserveHeight/)
@@ -310,7 +310,9 @@ test('diff panel positions scroll by exact arithmetic through the virtual list',
   // row renders, and the list self-corrects from measurements with exact
   // scroll anchoring instead of timers, double-rAF, or overflow-anchor hacks.
   assert.match(PANEL_SOURCE, /import \{ estimateDiffRowHeight \} from '\.\.\/lib\/project-git-diff-row-height'/)
-  assert.match(ROW_HEIGHT_SOURCE, /export function estimateDiffRowHeight\(entry: FileEntry\): number/)
+  assert.match(ROW_HEIGHT_SOURCE, /export function estimateDiffRowHeight\(entry: FileEntry, collapsed = false\): number/)
+  assert.match(ROW_HEIGHT_SOURCE, /source: 'collapsed'/)
+  assert.match(ROW_HEIGHT_SOURCE, /height: DIFF_ROW_HEADER_HEIGHT/)
   // Loaded rows count per-hunk patch lines plus one separator per collapsed
   // gap — never the file-level unifiedLineCount, which also counts every
   // unchanged line hidden inside the gaps.
@@ -454,8 +456,28 @@ test('diff panel memoizes file rows so one row update does not rerender every vi
   // Row props must be stable references: the load callback comes straight
   // from the hook and the row renderer is memoized in the panel.
   assert.match(PANEL_SOURCE, /onRequestLoad=\{requestFileLoad\}/)
+  assert.match(PANEL_SOURCE, /onToggleCollapsed=\{toggleFileCollapsed\}/)
   assert.match(PANEL_SOURCE, /const renderListRow = React\.useCallback/)
   assert.doesNotMatch(PANEL_SOURCE, /onRequestLoad=\{\(\) =>/)
+})
+
+test('diff panel collapses file rows without mounting expensive diff bodies', () => {
+  assert.match(PANEL_SOURCE, /collapsedFileKeysByTargetKey/)
+  assert.match(PANEL_SOURCE, /estimatedHeight: estimateDiffRowHeight\(entry, collapsedFileKeys\.has\(entry\.key\)\)/)
+  assert.match(PANEL_SOURCE, /if \(collapsedFileKeys\.has\(entry\.key\)\) continue/)
+  assert.match(PANEL_FILE_SECTION_COMPONENT_SOURCE, /collapsed: boolean/)
+  assert.match(PANEL_FILE_SECTION_COMPONENT_SOURCE, /const renderedMetadata = React\.useMemo<FileDiffMetadata \| null>/)
+  assert.match(PANEL_FILE_SECTION_COMPONENT_SOURCE, /\(\) => collapsed \? null : bodyMetadata \?\? placeholderMetadata\(entry\)/)
+  assert.match(PANEL_FILE_SECTION_COMPONENT_SOURCE, /const shouldShowPlaceholderBody = !collapsed && !hasRenderedBody/)
+  assert.match(PANEL_FILE_SECTION_COMPONENT_SOURCE, /data-project-git-diff-collapsed=\{collapsed \? 'true' : undefined\}/)
+  assert.match(PANEL_FILE_HEADER_SOURCE, /ChevronDown/)
+  assert.match(PANEL_FILE_HEADER_SOURCE, /transition-transform duration-150 ease-out/)
+  assert.match(PANEL_FILE_HEADER_SOURCE, /collapsed \? '-rotate-90' : 'rotate-0'/)
+  assert.match(PANEL_FILE_HEADER_SOURCE, /data-project-git-diff-header-toggle/)
+  assert.match(PANEL_FILE_HEADER_SOURCE, /onClick=\{onToggleCollapsed\}/)
+  assert.match(PANEL_FILE_HEADER_SOURCE, /aria-expanded=\{!collapsed\}/)
+  assert.match(PANEL_FILE_HEADER_SOURCE, /title=\{filePath\}/)
+  assert.doesNotMatch(PANEL_FILE_HEADER_SOURCE, /title=\{`Open \$\{filePath\}`\}/)
 })
 
 test('diff panel toolbar keeps action controls out of the totals lane', () => {

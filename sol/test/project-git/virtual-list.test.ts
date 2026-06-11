@@ -19,6 +19,7 @@ import {
   DIFF_ROW_PLACEHOLDER_BODY_HEIGHT,
   computeDiffBodyHeight,
   estimateDiffRowHeight,
+  explainDiffRowHeight,
 } from '../../src/renderer/features/project-git/diff/lib/project-git-diff-row-height'
 import type { FileEntry } from '../../src/renderer/features/project-git/diff/lib/project-git-diff-panel-types'
 import { parsePatchToMetadata } from '../../src/renderer/features/project-git/project-git-patch-parse'
@@ -329,4 +330,11 @@ test('rows whose placeholder is the steady state keep the placeholder height', (
 
   const statless = makeFileEntry({ hasLineStats: false })
   assert.equal(estimateDiffRowHeight(statless), placeholderHeight)
+})
+
+test('collapsed file rows reserve only the file header height', () => {
+  const entry = makeFileEntry({ additions: 120, deletions: 30 })
+
+  assert.equal(estimateDiffRowHeight(entry, true), DIFF_ROW_HEADER_HEIGHT)
+  assert.equal(explainDiffRowHeight(entry, true).source, 'collapsed')
 })

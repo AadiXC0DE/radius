@@ -38,19 +38,28 @@ export function computeDiffBodyHeight(lineRows: number, separators: number, hunk
     + DIFF_ROW_BODY_CHROME_HEIGHT
 }
 
-export function estimateDiffRowHeight(entry: FileEntry): number {
-  return explainDiffRowHeight(entry).height
+export function estimateDiffRowHeight(entry: FileEntry, collapsed = false): number {
+  return explainDiffRowHeight(entry, collapsed).height
 }
 
 /** Estimate plus where it came from and its terms, for height instrumentation. */
 export type DiffRowHeightExplanation = {
-  source: 'parsed-metadata' | 'enumerate-hunk-stats' | 'heuristic-added-deleted' | 'heuristic-modified' | 'placeholder'
+  source: 'collapsed' | 'parsed-metadata' | 'enumerate-hunk-stats' | 'heuristic-added-deleted' | 'heuristic-modified' | 'placeholder'
   height: number
   lineRows: number | null
   separators: number | null
 }
 
-export function explainDiffRowHeight(entry: FileEntry): DiffRowHeightExplanation {
+export function explainDiffRowHeight(entry: FileEntry, collapsed = false): DiffRowHeightExplanation {
+  if (collapsed) {
+    return {
+      source: 'collapsed',
+      height: DIFF_ROW_HEADER_HEIGHT,
+      lineRows: null,
+      separators: null,
+    }
+  }
+
   const metadata = entry.bodyMetadata
   if (metadata) {
     // The file-level unifiedLineCount also counts every unchanged line inside

@@ -56,6 +56,8 @@ const DIFF_SCROLLER_CLASS_NAME = [
   'dark:[&::-webkit-scrollbar-thumb]:bg-neutral-400/35',
 ].join(' ')
 
+const EMPTY_COLLAPSED_FILE_KEYS = new Set<string>()
+
 export function ProjectGitDiffPanel({
   initialFilePath,
   projectPath,
@@ -82,11 +84,16 @@ export function ProjectGitDiffPanel({
   } = useProjectGitDiffData({ projectPath, onInitialContentReady })
   const preferredEditor = useProjectGitPreferredEditor()
   const listRef = React.useRef<VirtualListHandle | null>(null)
+  const [collapsedFileKeysByTargetKey, setCollapsedFileKeysByTargetKey] = React.useState<Record<string, ReadonlySet<string>>>({})
   const selectedTargetFiles = React.useMemo(
     () => hasLoadedSelectedTarget ? state.files : [],
     [hasLoadedSelectedTarget, state.files],
   )
   const selectedTargetError = hasLoadedSelectedTarget ? state.error : null
+  const collapseTargetKey = state.selectedTargetKey ?? ''
+  const collapsedFileKeys = collapseTargetKey
+    ? collapsedFileKeysByTargetKey[collapseTargetKey] ?? EMPTY_COLLAPSED_FILE_KEYS
+    : EMPTY_COLLAPSED_FILE_KEYS
   const { totals, hasTotals, partialTotals } = useDiffHeaderTotals(selectedTargetFiles)
   const normalizedInitialFilePath = React.useMemo(
     () => normalizeDiffTargetFilePath(initialFilePath),
@@ -100,25 +107,46 @@ export function ProjectGitDiffPanel({
   )
   const scrollTargetIdentity = `${state.loadedTarget?.projectPath ?? projectPath}|${state.loadedTarget?.mode ?? ''}|${state.loadedTarget?.baseBranch ?? ''}|${state.baseCommitOid ?? ''}`
   const previousScrollTargetIdentityRef = React.useRef<string | null>(null)
+  const toggleFileCollapsed = React.useCallback((fileKey: string) => {
+    if (!collapseTargetKey) return
+    setCollapsedFileKeysByTargetKey((current) => {
+      const currentKeys = current[collapseTargetKey] ?? EMPTY_COLLAPSED_FILE_KEYS
+      const nextKeys = new Set(currentKeys)
+      if (nextKeys.has(fileKey)) {
+        nextKeys.delete(fileKey)
+      } else {
+        nextKeys.add(fileKey)
+      }
+      if (nextKeys.size === 0) {
+        if (!current[collapseTargetKey]) return current
+        const { [collapseTargetKey]: _removed, ...rest } = current
+        return rest
+      }
+      return {
+        ...current,
+        [collapseTargetKey]: nextKeys,
+      }
+    })
+  }, [collapseTargetKey])
 
   const listRows = React.useMemo<VirtualListRow[]>(
     () => selectedTargetFiles.map((entry) => ({
       key: entry.key,
-      estimatedHeight: estimateDiffRowHeight(entry),
+      estimatedHeight: estimateDiffRowHeight(entry, collapsedFileKeys.has(entry.key)),
     })),
-    [selectedTargetFiles],
+    [collapsedFileKeys, selectedTargetFiles],
   )
 
   // Height instrumentation: log expected (estimate) vs rendered (measured)
   // heights per file; see project-git-diff-height-trace.
   const loggedEstimatesRef = React.useRef(new Map<string, string>())
   React.useEffect(() => {
-    traceDiffRowEstimates(selectedTargetFiles, loggedEstimatesRef.current)
-  }, [selectedTargetFiles])
+    traceDiffRowEstimates(selectedTargetFiles, collapsedFileKeys, loggedEstimatesRef.current)
+  }, [collapsedFileKeys, selectedTargetFiles])
 
   const handleRowMeasured = React.useCallback((measurement: DiffRowMeasurement) => {
-    traceDiffRowMeasurement(selectedTargetFiles, measurement)
-  }, [selectedTargetFiles])
+    traceDiffRowMeasurement(selectedTargetFiles, measurement, collapsedFileKeys)
+  }, [collapsedFileKeys, selectedTargetFiles])
 
   // Position the list exactly once per loaded target: at the requested file
   // when one was given, at the top otherwise. Exact arithmetic through the
@@ -165,26 +193,29 @@ export function ProjectGitDiffPanel({
       index += 1
     ) {
       const entry = selectedTargetFiles[index]
+      if (collapsedFileKeys.has(entry.key)) continue
       if (entry.load.kind === 'pending' || entry.load.kind === 'refreshing') {
         requestFileLoad(entry.key)
       }
     }
-  }, [hasLoadedSelectedTarget, requestFileLoad, selectedTargetFiles, visibleRange])
+  }, [collapsedFileKeys, hasLoadedSelectedTarget, requestFileLoad, selectedTargetFiles, visibleRange])
 
   const renderListRow = React.useCallback((row: VirtualListRow, index: number) => {
     const entry = selectedTargetFiles[index]
     if (!entry || entry.key !== row.key) return null
     return (
       <DiffFileSection
+        collapsed={collapsedFileKeys.has(entry.key)}
         fileKey={entry.key}
         filePath={entry.path}
         entry={entry}
         projectPath={projectPath}
         preferredEditor={preferredEditor}
         onRequestLoad={requestFileLoad}
+        onToggleCollapsed={toggleFileCollapsed}
       />
     )
-  }, [preferredEditor, projectPath, requestFileLoad, selectedTargetFiles])
+  }, [collapsedFileKeys, preferredEditor, projectPath, requestFileLoad, selectedTargetFiles, toggleFileCollapsed])
 
   const showSelectedTargetContent = hasLoadedSelectedTarget
   const showLoadingState = !showSelectedTargetContent
