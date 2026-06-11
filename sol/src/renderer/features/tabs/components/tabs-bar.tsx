@@ -57,6 +57,7 @@ import {
 } from '@renderer/features/tabs/lib/pinned-favicon-border'
 import {
   getBrowserTabChromeTitle,
+  getBrowserTabChromeTitleAnimationIdentity,
   shouldAnimateBrowserTabChromeTitle,
 } from '@renderer/features/tabs/lib/browser-tab-title'
 import {
@@ -907,6 +908,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
                     </span>
                     <BrowserChromeTitleText
                       animateFromNewChat={shouldAnimateBrowserTabChromeTitle(childTab)}
+                      animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}
                       className="tab-split-title"
                       title={childTitle}
                     />
@@ -946,6 +948,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
             </div>
             <BrowserChromeTitleText
               animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
+              animationIdentity={getBrowserTabChromeTitleAnimationIdentity(tab)}
               className="tab-title"
               title={tabTitle}
             />
@@ -4211,6 +4214,7 @@ export const TabsBar = memo(function TabsBar() {
                       </span>
                       <BrowserChromeTitleText
                         animateFromNewChat={shouldAnimateBrowserTabChromeTitle(childTab)}
+                        animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}
                         className="tab-split-title"
                         title={childTitle}
                       />
@@ -4236,6 +4240,7 @@ export const TabsBar = memo(function TabsBar() {
               </div>
               <BrowserChromeTitleText
                 animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
+                animationIdentity={getBrowserTabChromeTitleAnimationIdentity(tab)}
                 className="tab-title"
                 title={tabTitle}
               />
@@ -4345,6 +4350,7 @@ export const TabsBar = memo(function TabsBar() {
               </div>
               <BrowserChromeTitleText
                 animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
+                animationIdentity={getBrowserTabChromeTitleAnimationIdentity(tab)}
                 className="tab-title"
                 title={tabTitle}
               />

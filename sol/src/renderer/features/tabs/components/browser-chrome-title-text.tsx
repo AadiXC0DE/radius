@@ -4,9 +4,12 @@ import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-t
 
 type BrowserChromeTitleTextProps = {
   animateFromNewChat?: boolean
+  animationIdentity?: string | null
   className?: string
   title: string
 }
+
+const rememberedTitleByAnimationIdentity = new Map<string, string>()
 
 function prefersReducedMotion(): boolean {
   return (
@@ -16,8 +19,20 @@ function prefersReducedMotion(): boolean {
   )
 }
 
+function rememberTitleForAnimationIdentity(animationIdentity: string | null | undefined, title: string): void {
+  if (!animationIdentity) return
+
+  const rememberedTitle = rememberedTitleByAnimationIdentity.get(animationIdentity)
+  if (title === DEFAULT_CHAT_CHROME_TITLE && rememberedTitle && rememberedTitle !== DEFAULT_CHAT_CHROME_TITLE) {
+    return
+  }
+
+  rememberedTitleByAnimationIdentity.set(animationIdentity, title)
+}
+
 export function BrowserChromeTitleText({
   animateFromNewChat = false,
+  animationIdentity = null,
   className,
   title,
 }: BrowserChromeTitleTextProps) {
@@ -36,11 +51,17 @@ export function BrowserChromeTitleText({
   }, [])
 
   React.useEffect(() => {
-    const previousTitle = previousTitleRef.current
+    const rememberedTitle = animationIdentity
+      ? rememberedTitleByAnimationIdentity.get(animationIdentity)
+      : undefined
+    const previousTitle = animationIdentity
+      ? rememberedTitle
+      : previousTitleRef.current
 
     if (!mountedRef.current) {
       mountedRef.current = true
       previousTitleRef.current = title
+      rememberTitleForAnimationIdentity(animationIdentity, title)
       setDisplayTitle(title)
       setIsTyping(false)
       return
@@ -57,6 +78,7 @@ export function BrowserChromeTitleText({
         timerRef.current = null
       }
       previousTitleRef.current = title
+      rememberTitleForAnimationIdentity(animationIdentity, title)
       setDisplayTitle(title)
       setIsTyping(false)
       return
@@ -75,6 +97,7 @@ export function BrowserChromeTitleText({
     }
 
     previousTitleRef.current = title
+    rememberTitleForAnimationIdentity(animationIdentity, title)
     setDisplayTitle('')
     setIsTyping(true)
     timerRef.current = window.setTimeout(typeNextCharacter, 22)
@@ -85,7 +108,7 @@ export function BrowserChromeTitleText({
         timerRef.current = null
       }
     }
-  }, [animateFromNewChat, title])
+  }, [animateFromNewChat, animationIdentity, title])
 
   if (!isTyping) {
     return <span className={className}>{displayTitle}</span>
