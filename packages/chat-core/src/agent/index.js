@@ -5,7 +5,7 @@
  * AI agents (Cursor, Claude Code, Codex, etc.) with a unified interface.
  */
 export { DEFAULT_TOOL_LABELS } from './types';
-export { basenameFromPath, fileFromShellReadCommand, meaningfulToolLabel, searchQueryFromShellCommand, shellArgCommand, shellArgPath, shellCommandKind, stripShellWrapper, stripToolLabelPrefix, summarizeShellCommand, unquoteShellToken, } from './shell-command-summary';
+export { basenameFromPath, fileFromShellReadCommand, meaningfulToolLabel, isShellSedCommand, searchQueryFromShellCommand, shellArgCommand, shellArgPath, shellCommandKind, stripShellWrapper, stripToolLabelPrefix, summarizeShellCommand, unquoteShellToken, } from './shell-command-summary';
 export { SOL_AGENT_EVENT_PROTOCOL, SOL_AGENT_EVENT_VERSION, createSolAgentEventBase, projectSolAgentEventToAgentEvents, projectSolAgentEventsToAgentEvents, } from './sol-events';
 export { agentEventToCanonicalSolEvents, createCanonicalSolAgentEvent, isCanonicalSolAgentEvent, projectCanonicalSolEventToAgentEvents, projectCanonicalSolEventsToAgentEvents, } from './canonical-sol-events';
 export { SolAgentEventReducer, createSolAgentEventReducerState, } from './sol-event-reducer';
