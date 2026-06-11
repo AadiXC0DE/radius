@@ -338,8 +338,8 @@ test('browser harness keeps fullscreen chat fullscreen when browser tools start 
     join(repoRoot, 'sol/src/main/features/browser-harness/operations/run.ts'),
     'utf8',
   )
-  const sharedSource = await readFile(
-    join(repoRoot, 'sol/src/main/features/browser-harness/operations/shared.ts'),
+  const sessionTabsSource = await readFile(
+    join(repoRoot, 'sol/src/main/features/browser-harness/operations/session-tabs.ts'),
     'utf8',
   )
   const runtimeExtensionAggregate = await readRuntimeExtensionAggregate()
@@ -361,7 +361,7 @@ test('browser harness keeps fullscreen chat fullscreen when browser tools start 
   assert.match(runSource, /ensureActivePageWithInfo\(context\)/)
   assert.doesNotMatch(runSource, /isBrowserHarnessDisallowedTargetUrl/)
   assert.match(runSource, /gotoUrl: \(gotoTarget, gotoTimeoutMs, label\) => page\.goto\(/)
-  assert.match(sharedSource, /export function normalizedOpenedPage/)
+  assert.match(sessionTabsSource, /export function normalizedOpenedPage/)
   assert.match(runtimeExtensionAggregate, /export const BrowserNavigateParams: JsonSchema = \{/)
   assert.match(runtimeExtensionAggregate, /name: 'browser_navigate'/)
   assert.match(runtimeExtensionAggregate, /executeBrowserHarnessRpcTool\('browser_navigate'/)

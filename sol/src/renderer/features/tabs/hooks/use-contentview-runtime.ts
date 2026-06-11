@@ -2664,6 +2664,15 @@ export function useContentViewRuntime(options: {
     })
   }, [browser.tabs, getActiveWebContents])
 
+  // Ownership lives in an external store mutated from IPC handling; subscribe
+  // so ownership flips (claim/release/hand-over) re-run persistence even when
+  // no tab or group state changed in the same commit. Without this, a tab
+  // handed back to the user right before quit could be missing from restore.
+  const agentTabOwnershipVersion = React.useSyncExternalStore(
+    agentTabsOwnershipStore.subscribe,
+    agentTabsOwnershipStore.getVersion,
+  )
+
   const saveCurrentTabSessionSnapshot = React.useCallback(async (): Promise<boolean> => {
     if (!browser.ready || offTheRecord || typeof window === 'undefined') return false
     return savePersistedTabGroupsSnapshot(serializeTabGroupsSnapshot(
@@ -2681,7 +2690,7 @@ export function useContentViewRuntime(options: {
 
   React.useEffect(() => {
     void saveCurrentTabSessionSnapshot()
-  }, [pinnedTabIds, saveCurrentTabSessionSnapshot])
+  }, [agentTabOwnershipVersion, pinnedTabIds, saveCurrentTabSessionSnapshot])
 
   React.useEffect(() => {
     if (offTheRecord || typeof window === 'undefined') return

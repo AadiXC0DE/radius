@@ -13,7 +13,13 @@ export function useAgentTabsBridge(runtime: AgentTabsRuntime): void {
   const serviceRef = React.useRef<AgentTabsRendererService | null>(null)
   const subscribePopupOpened = runtime.subscribePopupOpened
 
-  runtimeRef.current = runtime
+  // Latest-ref update in an effect, not during render: a discarded render
+  // (StrictMode/concurrent) must not leave runtime state that never committed
+  // visible to IPC command handling. Commands only arrive after the
+  // subscription effect below runs, so post-commit freshness is sufficient.
+  React.useEffect(() => {
+    runtimeRef.current = runtime
+  })
 
   if (!serviceRef.current) {
     serviceRef.current = new AgentTabsRendererService(

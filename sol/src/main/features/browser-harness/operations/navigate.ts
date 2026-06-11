@@ -5,7 +5,8 @@ import { browserSessions } from '../session/index.ts'
 import { parseBrowserNavigateInput } from './browser-harness-inputs.ts'
 import { normalizeBrowserHarnessTab } from './browser-harness-observation.ts'
 
-import { normalizedOpenedPage, observe } from './shared.ts'
+import { normalizedOpenedPage } from './session-tabs.ts'
+import { observe } from './shared.ts'
 
 /**
  * Backing implementation for the `browser_navigate` tool. The session supplies

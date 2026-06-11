@@ -24,11 +24,10 @@ import {
   getVisibleDom,
 } from './browser-harness-observe-ops.ts'
 
-import { createSessionAgentTabsBridge } from './session-tabs.ts'
+import { createSessionAgentTabsBridge, normalizedOpenedPage } from './session-tabs.ts'
 import {
   captureTargetDeltaAround,
   getTargetSnapshots,
-  normalizedOpenedPage,
   observe,
 } from './shared.ts'
 

@@ -66,7 +66,7 @@ test('turn end does not clear browser target identity', async () => {
 
 test('agent tabs controller routes through the browser harness turn registry', async () => {
   const controller = await source('sol/src/main/features/browser-harness/agent-tabs/agent-tabs-controller.ts')
-  const factory = await source('sol/src/main/features/browser-harness/session/index.ts')
+  const factory = await source('sol/src/main/features/browser-harness/session/wiring.ts')
   const registry = await source('sol/src/main/features/browser-harness/rpc/browser-harness-turn-registry.ts')
   const operations = await sourceOperationsAggregate()
   const runtime = await source('sol/src/main/features/browser-harness/user-runtime/facades/browser.ts')

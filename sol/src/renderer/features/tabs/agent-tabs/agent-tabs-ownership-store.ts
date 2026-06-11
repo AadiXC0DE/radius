@@ -9,6 +9,24 @@ export type AgentTabRecord = {
 
 export class AgentTabsOwnershipStore {
   private readonly records = new Map<number, AgentTabRecord>()
+  private readonly listeners = new Set<() => void>()
+  private version = 0
+
+  /**
+   * External-store contract for React (useSyncExternalStore): ownership
+   * mutations arrive from IPC command handling, outside any render, so
+   * consumers that derive UI or persistence state from this store must
+   * subscribe rather than read it as an unsynchronized side channel.
+   */
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  /** Monotonic change counter — the snapshot for useSyncExternalStore. */
+  readonly getVersion = (): number => this.version
 
   get(tabId: number): AgentTabRecord | undefined {
     return this.records.get(tabId)
@@ -16,12 +34,23 @@ export class AgentTabsOwnershipStore {
 
   set(tabId: number, record: AgentTabRecord): void {
     this.records.set(tabId, record)
+    this.notify()
   }
 
   delete(tabId: number): AgentTabRecord | undefined {
     const record = this.records.get(tabId)
-    this.records.delete(tabId)
+    if (record !== undefined) {
+      this.records.delete(tabId)
+      this.notify()
+    }
     return record
+  }
+
+  private notify(): void {
+    this.version += 1
+    for (const listener of [...this.listeners]) {
+      listener()
+    }
   }
 
   ownership(tabId: number): AgentTabOwnership | null {

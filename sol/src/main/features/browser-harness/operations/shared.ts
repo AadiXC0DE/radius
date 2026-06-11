@@ -7,7 +7,6 @@ import {
   type AgentTabsResponse,
 } from '@shared/tabs/agent-tabs'
 
-import type { AgentPage } from '../session/agent-page.ts'
 import { getAllTrackedWebContents } from '../session/web-contents-tracker.ts'
 
 import { BROWSER_INPUT_TIMEOUT_MS, BROWSER_VISIBLE_DOM_TEXT_LIMIT } from './browser-harness-constants.ts'
@@ -103,28 +102,6 @@ export async function captureTargetDeltaAround(
     ok: true,
     result,
     targetDelta: diffBrowserHarnessTargets(beforeTargets, afterTargets),
-  }
-}
-
-/**
- * Tool-response shape for a session page the current call brought into
- * existence (`opened` in browser_navigate/browser_run responses). Mirrors the
- * Agent Tab snapshot fields the Pi tool copy documents.
- */
-export function normalizedOpenedPage(page: AgentPage): Record<string, unknown> {
-  return {
-    tabId: page.rendererTab?.tabId ?? String(page.wc.id),
-    browserTabId: page.rendererTab?.browserTabId ?? String(page.wc.id),
-    targetId: page.targetId,
-    targetWebContentsId: page.wc.id,
-    webContentsId: page.wc.id,
-    title: page.title,
-    url: page.url,
-    current: true,
-    active: false,
-    agentSelected: true,
-    ownership: page.kind,
-    groupId: null,
   }
 }
 

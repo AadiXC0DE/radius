@@ -115,7 +115,13 @@ export function annotateTabRowsWithSession(
   return annotated
 }
 
-export function tabRowForSessionPage(page: AgentPage, agentSelected: boolean): Record<string, unknown> {
+/**
+ * The one description of how a session page renders as a tab row. The three
+ * view builders below (plain row, opened-page response, full AgentTabSnapshot)
+ * differ only in flags and the identity/control envelope — they must not
+ * restate these fields or they drift apart.
+ */
+function sessionPageTabFields(page: AgentPage) {
   return {
     tabId: page.rendererTab?.tabId ?? String(page.wc.id),
     browserTabId: page.rendererTab?.browserTabId ?? String(page.wc.id),
@@ -124,45 +130,53 @@ export function tabRowForSessionPage(page: AgentPage, agentSelected: boolean): R
     webContentsId: page.wc.id,
     title: page.title,
     url: page.url,
-    current: false,
     active: false,
-    agentSelected,
     ownership: page.kind,
     groupId: null,
   }
 }
 
+export function tabRowForSessionPage(page: AgentPage, agentSelected: boolean): Record<string, unknown> {
+  return {
+    ...sessionPageTabFields(page),
+    current: false,
+    agentSelected,
+  }
+}
+
+/**
+ * Tool-response shape for a session page the current call brought into
+ * existence (`opened` in browser_navigate/browser_run responses). Mirrors the
+ * Agent Tab snapshot fields the Pi tool copy documents.
+ */
+export function normalizedOpenedPage(page: AgentPage): Record<string, unknown> {
+  return {
+    ...sessionPageTabFields(page),
+    current: true,
+    agentSelected: true,
+  }
+}
+
 /** Full Agent Tab snapshot for a session page — for AgentTabsResponse surfaces. */
 export function agentTabSnapshotForPage(page: AgentPage, agentSelected: boolean): AgentTabSnapshot {
-  const tabId = page.rendererTab?.tabId ?? String(page.wc.id)
-  const browserTabId = page.rendererTab?.browserTabId ?? String(page.wc.id)
-  const control = {
-    status: 'ready' as const,
-    targetId: page.targetId,
-    targetWebContentsId: page.wc.id,
-  }
+  const fields = sessionPageTabFields(page)
   return {
     identity: {
-      tabId,
-      browserTabId,
+      tabId: fields.tabId,
+      browserTabId: fields.browserTabId,
       browserWindowId: null,
       rendererWebContentsId: page.wc.id,
       targetId: page.targetId,
       targetWebContentsId: page.wc.id,
     },
-    tabId,
-    browserTabId,
+    ...fields,
     browserWindowId: null,
-    webContentsId: page.wc.id,
-    targetId: page.targetId,
-    targetWebContentsId: page.wc.id,
-    title: page.title,
-    url: page.url,
-    active: false,
     agentSelected,
-    ownership: page.kind,
-    groupId: null,
-    control,
+    control: {
+      status: 'ready' as const,
+      targetId: page.targetId,
+      targetWebContentsId: page.wc.id,
+    },
   }
 }
 
@@ -177,8 +191,8 @@ export async function unbindReleasedPages(
 ): Promise<void> {
   const session = browserSessions.peek(context)
   if (!session) return
+  const ids = [input.tabId, input.browserTabId, input.targetId].filter(Boolean) as string[]
   for (const page of session.listPages()) {
-    const ids = [input.tabId, input.browserTabId, input.targetId].filter(Boolean) as string[]
     const matches = ids.some((id) => (
       page.rendererTab?.tabId === id ||
       page.rendererTab?.browserTabId === id ||
