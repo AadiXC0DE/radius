@@ -1,8 +1,13 @@
 import * as React from 'react'
 import { Maximize2, X } from 'lucide-react'
 
+import { useChatConversations } from '@renderer/features/chat/context/chat-conversations-context'
 import { useChatPanel } from '@renderer/features/chat/context/chat-panel-context'
 import { ChatSurface } from '@renderer/features/chat/components/chat-surface'
+import {
+  ProjectGitDiffDockLayout,
+  ProjectGitDiffDockProvider,
+} from '@renderer/features/project-git/diff/components/project-git-diff-dock'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import {
   WEBSITE_KEYBINDING_EVENT,
@@ -29,7 +34,8 @@ import { HeaderActionButton } from './header-action-button'
  * the close button.
  */
 export function ChatSidePanel() {
-  const { mode, expandToFullscreen, close } = useChatPanel()
+  const { mode, activeConversation, expandToFullscreen, close } = useChatPanel()
+  const { projectsById, tabExtrasById } = useChatConversations()
   useBrowserShortcut('chat.close-side-panel', close)
 
   React.useEffect(() => {
@@ -77,6 +83,16 @@ export function ChatSidePanel() {
   }
 
   const isDocked = mode === 'docked'
+  const activeTabExtras = activeConversation
+    ? tabExtrasById[activeConversation.browserTabId]
+    : undefined
+  const conversationWorkspace = activeConversation?.conversation.workspace
+  const workspaceProject = conversationWorkspace?.kind === 'project' ? conversationWorkspace : null
+  const projectId = activeConversation?.conversation.projectId ?? workspaceProject?.projectId
+  const project = projectId ? projectsById[projectId] : null
+  const diffProjectPath = project?.rootPath ?? workspaceProject?.cwdPath ?? activeTabExtras?.projectPath ?? null
+  const diffProjectLabel = project?.label ?? activeTabExtras?.projectLabel ?? null
+  const chatSurface = <ChatSurface presentation="fullscreen" />
 
   return (
     <div
@@ -123,7 +139,20 @@ export function ChatSidePanel() {
         </div>
       )}
       <div className="min-h-0 flex-1 overflow-hidden">
-        <ChatSurface presentation="fullscreen" />
+        {!isDocked && activeConversation ? (
+          <ProjectGitDiffDockProvider
+            browserTabId={activeConversation.browserTabId}
+            enabled={Boolean(diffProjectPath)}
+            projectPath={diffProjectPath}
+            projectLabel={diffProjectLabel}
+          >
+            <ProjectGitDiffDockLayout>
+              {chatSurface}
+            </ProjectGitDiffDockLayout>
+          </ProjectGitDiffDockProvider>
+        ) : (
+          chatSurface
+        )}
       </div>
     </div>
   )

@@ -65,9 +65,14 @@ export function ProjectGitDiffDockProvider({
   // hunk-stats heights) from the main-process cache instead of a spinner.
   useProjectGitDiffPrewarm(attachedProjectPath)
 
-  React.useEffect(() => {
+  // A dock left open for a previous project closes when the attached project
+  // changes — adjusted during render instead of synced in an effect, so no
+  // frame ever commits with the stale state.
+  const [reconciledProjectPath, setReconciledProjectPath] = React.useState(attachedProjectPath)
+  if (reconciledProjectPath !== attachedProjectPath) {
+    setReconciledProjectPath(attachedProjectPath)
     setDockState((current) => reconcileProjectGitDiffDockStateForProject(current, attachedProjectPath))
-  }, [attachedProjectPath])
+  }
 
   const close = React.useCallback(() => {
     setDockState(CLOSED_PROJECT_GIT_DIFF_DOCK_STATE)
@@ -224,7 +229,7 @@ export function ProjectGitDiffDockLayout({
   }, [isResizingDock])
 
   return (
-    <div ref={rootRef} className="relative flex min-h-0 flex-1 overflow-hidden">
+    <div ref={rootRef} className="relative flex h-full min-h-0 flex-1 overflow-hidden">
       <div
         className="absolute inset-y-0 left-0 flex min-w-0 flex-col overflow-hidden"
         style={{

@@ -72,13 +72,14 @@ export function findRowIndexAt(offsets: number[], top: number): number {
 }
 
 /**
- * A row whose estimate changed re-rendered with different content (placeholder
- * → skeleton → loaded body), so its old measured height describes content that
- * no longer exists. Drop those measurements so the fresh estimate positions
- * the rows below in the same frame, instead of painting the grown content
- * underneath them until a ResizeObserver round-trip lands. Returns whether
- * anything was dropped; updates `previousEstimates` to the current estimates
- * and prunes keys no longer present.
+ * A row whose estimate changed is re-rendering with different content
+ * (placeholder → skeleton → loaded body), so its old measured height
+ * describes content that no longer exists. Drop those measurements before
+ * heights derive, so the fresh estimate positions the rows below in the same
+ * render instead of painting the grown content underneath them until a
+ * ResizeObserver round-trip lands. Also prunes both caches to the live row
+ * set. Idempotent, so re-renders and StrictMode double-invokes converge.
+ * Returns whether anything was dropped.
  */
 export function dropStaleMeasurements(
   rows: VirtualListRow[],
@@ -97,6 +98,9 @@ export function dropStaleMeasurements(
   }
   for (const key of Array.from(previousEstimates.keys())) {
     if (!liveKeys.has(key)) previousEstimates.delete(key)
+  }
+  for (const key of Array.from(measuredHeights.keys())) {
+    if (!liveKeys.has(key)) measuredHeights.delete(key)
   }
   return dropped
 }
@@ -137,33 +141,18 @@ export const VirtualList = React.forwardRef(function VirtualList(
   const [viewportHeight, setViewportHeight] = React.useState(0)
   const [, setMeasurementVersion] = React.useState(0)
 
+  // Content transitions invalidate measurements during render, before heights
+  // derive: the rows below an expanding row move down in this same render
+  // instead of after an effect-driven second commit.
+  const previousEstimatesRef = React.useRef(new Map<string, number>())
+  dropStaleMeasurements(rows, previousEstimatesRef.current, measuredHeightsRef.current)
+
   const heights = rows.map((row) =>
     measuredHeightsRef.current.get(row.key) ?? row.estimatedHeight,
   )
   const offsets = computeRowOffsets(heights)
   const totalHeight = offsets[rows.length] ?? 0
   const { startIndex, endIndex } = findVisibleRange(offsets, scrollTop, viewportHeight, overscanPx)
-
-  // Drop measurements for rows that no longer exist so the cache cannot grow
-  // across refreshes.
-  React.useEffect(() => {
-    const measured = measuredHeightsRef.current
-    if (measured.size === 0) return
-    const liveKeys = new Set(rows.map((row) => row.key))
-    for (const key of Array.from(measured.keys())) {
-      if (!liveKeys.has(key)) measured.delete(key)
-    }
-  }, [rows])
-
-  // Content transitions invalidate measurements before paint: the layout
-  // effect's state bump re-renders synchronously, so the rows below an
-  // expanding row move down in the same frame.
-  const previousEstimatesRef = React.useRef(new Map<string, number>())
-  React.useLayoutEffect(() => {
-    if (dropStaleMeasurements(rows, previousEstimatesRef.current, measuredHeightsRef.current)) {
-      setMeasurementVersion((version) => version + 1)
-    }
-  }, [rows])
 
   // Anchor preservation: whenever layout inputs change, keep the row at the
   // top of the viewport at the same on-screen position by exact arithmetic.

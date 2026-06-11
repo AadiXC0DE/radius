@@ -77,7 +77,6 @@ export function useProjectGitDiffData({
     React.useState<{ projectPath: string, branch: string } | null>(null)
   const [selectedDiffMode, setSelectedDiffMode] =
     React.useState<ProjectGitDiffMode>('branch')
-  const [collapsedFiles, setCollapsedFiles] = React.useState<Set<string>>(() => new Set())
   const [hasStartedLoad, setHasStartedLoad] = React.useState(false)
   const requestIdRef = React.useRef(0)
   const branchRequestIdRef = React.useRef(0)
@@ -250,10 +249,15 @@ export function useProjectGitDiffData({
     }
   }), [clearFileBodyBatch, flushFileBodyBatch])
 
-  React.useEffect(() => {
+  // A project switch restarts the initial-content lifecycle — adjusted
+  // during render instead of synced in an effect, so no frame commits with
+  // the previous project's load progress.
+  const [loadLifecycleProjectPath, setLoadLifecycleProjectPath] = React.useState(projectPath)
+  if (loadLifecycleProjectPath !== projectPath) {
+    setLoadLifecycleProjectPath(projectPath)
     initialContentReadyRef.current = false
     setHasStartedLoad(false)
-  }, [projectPath])
+  }
 
   React.useEffect(() => () => {
     clearFileBodyBatch('Diff panel unmounted.')
@@ -498,21 +502,6 @@ export function useProjectGitDiffData({
     }
   }, [hasStartedLoad, onInitialContentReady, state.error, state.files, state.loading])
 
-  // Drop collapsed-file entries that no longer exist after a refresh.
-  React.useEffect(() => {
-    setCollapsedFiles((current) => {
-      if (current.size === 0) return current
-
-      const visibleKeys = new Set(state.files.map((file) => file.key))
-      const next = new Set<string>()
-      current.forEach((fileKey) => {
-        if (visibleKeys.has(fileKey)) next.add(fileKey)
-      })
-
-      return next.size === current.size ? current : next
-    })
-  }, [state.files])
-
   const refreshDiffPanel = React.useCallback(() => {
     void loadDiff()
     void loadBranchOptions()
@@ -546,18 +535,6 @@ export function useProjectGitDiffData({
     setState((current) => beginLoadingState(current, target, requestId))
     setSelectedDiffMode(mode)
   }, [clearFileBodyBatch, clearPendingAutomaticLoadCommits, projectPath, selectedBaseBranch])
-
-  const toggleFileCollapsed = React.useCallback((fileKey: string) => {
-    setCollapsedFiles((current) => {
-      const next = new Set(current)
-      if (next.has(fileKey)) {
-        next.delete(fileKey)
-      } else {
-        next.add(fileKey)
-      }
-      return next
-    })
-  }, [])
 
   const drainAutoLoadQueueRef = React.useRef<() => void>(() => undefined)
   const startFileLoad = React.useCallback((fileKey: string, target: FileEntry, automatic: boolean) => {
@@ -691,7 +668,6 @@ export function useProjectGitDiffData({
 
   return {
     branchOptionsState,
-    collapsedFiles,
     hasLoadedSelectedTarget,
     isLoadingSelectedTarget,
     loadBranchOptions,
@@ -703,7 +679,6 @@ export function useProjectGitDiffData({
     selectedBaseBranch,
     selectedDiffMode,
     state,
-    toggleFileCollapsed,
   }
 }
 
@@ -715,18 +690,22 @@ export function useDiffHeaderTotals(files: FileEntry[]): {
   const rawTotals = React.useMemo(() => calculateDiffTotals(files), [files])
   const hasPendingTotals = React.useMemo(() => files.some(hasPendingDiffTotals), [files])
   const partialTotals = React.useMemo(() => files.some(hasPartialDiffTotals), [files])
-  const lastVisibleTotalsRef = React.useRef<DiffTotals>({ additions: 0, deletions: 0 })
   const hasRawTotals = hasDiffTotals(rawTotals)
-  const hasLastVisibleTotals = hasDiffTotals(lastVisibleTotalsRef.current)
-  const totals = hasPendingTotals && !hasRawTotals && hasLastVisibleTotals
-    ? lastVisibleTotalsRef.current
-    : rawTotals
 
-  React.useEffect(() => {
-    if (hasRawTotals || !hasPendingTotals) {
-      lastVisibleTotalsRef.current = rawTotals
-    }
-  }, [hasPendingTotals, hasRawTotals, rawTotals])
+  // While a refresh has totals pending, keep showing the last settled totals
+  // — held as state adjusted during render, not synced through an effect.
+  const [lastVisibleTotals, setLastVisibleTotals] = React.useState<DiffTotals>({ additions: 0, deletions: 0 })
+  if (
+    (hasRawTotals || !hasPendingTotals)
+    && (lastVisibleTotals.additions !== rawTotals.additions
+      || lastVisibleTotals.deletions !== rawTotals.deletions)
+  ) {
+    setLastVisibleTotals(rawTotals)
+  }
+
+  const totals = hasPendingTotals && !hasRawTotals && hasDiffTotals(lastVisibleTotals)
+    ? lastVisibleTotals
+    : rawTotals
 
   return {
     totals,

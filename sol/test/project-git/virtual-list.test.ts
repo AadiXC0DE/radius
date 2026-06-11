@@ -99,13 +99,15 @@ test('an estimate change drops the stale measurement so space opens immediately'
   ], previousEstimates, measured), false)
 })
 
-test('dropStaleMeasurements prunes estimates for removed rows', () => {
+test('dropStaleMeasurements prunes estimates and measurements for removed rows', () => {
   const previousEstimates = new Map<string, number>()
   const measured = new Map<string, number>()
 
   dropStaleMeasurements([{ key: 'a', estimatedHeight: 124 }], previousEstimates, measured)
+  measured.set('a', 126)
   dropStaleMeasurements([{ key: 'b', estimatedHeight: 124 }], previousEstimates, measured)
   assert.deepEqual(Array.from(previousEstimates.keys()), ['b'])
+  assert.equal(measured.has('a'), false, 'measurements for removed rows are pruned too')
 
   // A removed row's estimate history is gone: when it comes back with a
   // different estimate there is nothing stale to drop.

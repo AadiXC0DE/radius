@@ -124,7 +124,12 @@ export function ProjectGitDiffPanel({
   // when one was given, at the top otherwise. Exact arithmetic through the
   // virtual list — heights are known before content renders.
   React.useLayoutEffect(() => {
-    if (!hasLoadedSelectedTarget || selectedTargetFiles.length === 0) return
+    if (!hasLoadedSelectedTarget || selectedTargetFiles.length === 0) {
+      // Re-arm positioning when the target unloads so the same identity
+      // scrolls again on its next load.
+      previousScrollTargetIdentityRef.current = null
+      return
+    }
     if (previousScrollTargetIdentityRef.current === scrollTargetIdentity) return
     if (normalizedInitialFilePath && initialFileIndex < 0) return
     previousScrollTargetIdentityRef.current = scrollTargetIdentity
@@ -140,11 +145,6 @@ export function ProjectGitDiffPanel({
     scrollTargetIdentity,
     selectedTargetFiles.length,
   ])
-
-  React.useEffect(() => {
-    if (hasLoadedSelectedTarget && selectedTargetFiles.length > 0) return
-    previousScrollTargetIdentityRef.current = null
-  }, [hasLoadedSelectedTarget, selectedTargetFiles.length])
 
   // Lazy body loads are driven by the virtual list's overscan window: any
   // pending row entering it gets requested; the data hook bounds concurrency.
