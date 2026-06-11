@@ -62,7 +62,10 @@ const DIFF_CODE_SKELETON_ROW_PATTERNS = [
   [30, 18, 26],
   [52, 16],
 ] as const
-const DIFF_PLACEHOLDER_MIN_BODY_HEIGHT = 86
+// 103 content + the wrapper's 2px border-y = the row model's 105px
+// placeholder body; also stops the deferred card oscillating while its
+// width-driven skeleton bars settle.
+const DIFF_PLACEHOLDER_MIN_BODY_HEIGHT = 103
 const DIFF_PLACEHOLDER_LINE_HEIGHT = 18
 const DIFF_PLACEHOLDER_MAX_SKELETON_ROWS = 40
 // The DiffFilePlaceholderBody wrapper draws border-y (1px + 1px); subtract it

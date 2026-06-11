@@ -293,14 +293,15 @@ test('separator height constant matches the height Pierre actually renders chips
 
 test('the body model reproduces instrumented real-world rendered heights', () => {
   // Measured via the height trace on 2026-06-11 (ready-state ResizeObserver
-  // heights, minus the 36px header). If this fails after a Pierre upgrade,
-  // re-run the instrumentation and recalibrate the model terms.
+  // row heights, minus the 40px file header — headerPx instrumented). If
+  // this fails after a Pierre upgrade, re-run the instrumentation and
+  // recalibrate the model terms.
   const measured = [
-    { lineRows: 8, separators: 1, hunks: 1, bodyHeight: 258 - 36 },
-    { lineRows: 25, separators: 2, hunks: 3, bodyHeight: 688 - 36 },
-    { lineRows: 26, separators: 2, hunks: 2, bodyHeight: 702 - 36 },
-    { lineRows: 106, separators: 6, hunks: 6, bodyHeight: 2654 - 36 },
-    { lineRows: 16, separators: 2, hunks: 2, bodyHeight: 482 - 36 },
+    { lineRows: 8, separators: 1, hunks: 1, bodyHeight: 258 - DIFF_ROW_HEADER_HEIGHT },
+    { lineRows: 25, separators: 2, hunks: 3, bodyHeight: 688 - DIFF_ROW_HEADER_HEIGHT },
+    { lineRows: 26, separators: 2, hunks: 2, bodyHeight: 702 - DIFF_ROW_HEADER_HEIGHT },
+    { lineRows: 106, separators: 6, hunks: 6, bodyHeight: 2654 - DIFF_ROW_HEADER_HEIGHT },
+    { lineRows: 16, separators: 2, hunks: 2, bodyHeight: 482 - DIFF_ROW_HEADER_HEIGHT },
   ]
   for (const sample of measured) {
     assert.equal(

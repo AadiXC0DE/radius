@@ -59,16 +59,6 @@ export const DiffFileSection = React.memo(function DiffFileSection({
         fileDiff={renderedMetadata}
         options={DIFF_OPTIONS}
         style={DIFF_FILE_STYLE}
-        renderCustomHeader={() => (
-          <ProjectGitDiffFileHeader
-            additions={entry.additions}
-            deletions={entry.deletions}
-            filePath={entry.path}
-            hasLineStats={entry.hasLineStats}
-            onOpenFile={openFile}
-            status={entry.status}
-          />
-        )}
       />
     </VirtualizerContext.Provider>
   )
@@ -82,6 +72,20 @@ export const DiffFileSection = React.memo(function DiffFileSection({
       data-project-git-diff-load-pending={isLoadPending ? 'true' : undefined}
       data-project-git-diff-placeholder={shouldShowPlaceholderBody ? 'true' : undefined}
     >
+      {/* The header lives outside Pierre so it paints with the placeholder
+          on first render instead of waiting for Pierre's async lifecycle
+          (worker pool / highlighter init). Pierre's own header is hidden via
+          DIFF_HEADER_CSS. */}
+      <div className="sticky top-0 z-[3]">
+        <ProjectGitDiffFileHeader
+          additions={entry.additions}
+          deletions={entry.deletions}
+          filePath={entry.path}
+          hasLineStats={entry.hasLineStats}
+          onOpenFile={openFile}
+          status={entry.status}
+        />
+      </div>
       {fileDiff}
       {shouldShowPlaceholderBody ? (
         <DiffFilePlaceholderBody

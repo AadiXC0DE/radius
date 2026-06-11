@@ -3,16 +3,10 @@ import type { CSSProperties } from 'react'
 export const DIFF_THEME = { dark: 'github-dark', light: 'github-light' } as const
 
 const DIFF_HEADER_CSS = /* css */ `
-[data-diffs-header='custom'] {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  display: block;
-  background-color: var(--diffs-bg);
-}
-
-[data-diffs-header='custom'] slot[name='header-custom'] {
-  display: block;
+/* The file header is rendered by the panel outside Pierre (so it paints
+   before Pierre's async first render); hide Pierre's own header chrome. */
+[data-diffs-header] {
+  display: none;
 }
 
 [data-code] {

@@ -7,7 +7,9 @@
  */
 import type { FileEntry, FileLoadState } from './project-git-diff-panel-types'
 
-export const DIFF_ROW_HEADER_HEIGHT = 36
+// The file header content is h-8 (32px) + py-1 (8px) = 40px; its min-h-9
+// is a floor, not the rendered height (instrumented headerPx: 40).
+export const DIFF_ROW_HEADER_HEIGHT = 40
 export const DIFF_ROW_LINE_HEIGHT = 22
 // Pierre's stylesheet fixes [data-separator='line-info'] ("N unmodified
 // lines" chips) at 32px plus margin-block: --diffs-gap-block (8px), of which
@@ -19,8 +21,10 @@ export const DIFF_ROW_HUNK_BLOCK_GAP_HEIGHT = 8
 // Residual block padding. Calibrated against rendered rows: with the terms
 // above, measured ready-row heights match this model exactly (instrumented
 // 2026-06-11 across 11 files; see ATTEMPTS.md in rebuild-sol-diff-panel).
-export const DIFF_ROW_BODY_CHROME_HEIGHT = 6
-export const DIFF_ROW_PLACEHOLDER_BODY_HEIGHT = 88
+export const DIFF_ROW_BODY_CHROME_HEIGHT = 2
+// The deferred/binary/error card renders at 103px content + 2px borders
+// (instrumented placeholderBodyPx: 105).
+export const DIFF_ROW_PLACEHOLDER_BODY_HEIGHT = 105
 // Bodies that will load without user action reserve space from enumerate
 // line stats before the patch arrives: changed lines plus one hunk's worth
 // of context (3 lines either side) and its gap separator row.

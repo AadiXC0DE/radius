@@ -486,13 +486,14 @@ test('diff panel placeholder headers keep Pierre chrome with one line-stat sourc
   assert.match(PANEL_FILE_HEADER_SOURCE, /function abbreviatePathFromLeft/)
   assert.match(PANEL_FILE_HEADER_SOURCE, /\+\{additions\}/)
   assert.match(PANEL_FILE_HEADER_SOURCE, /-\{deletions\}/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /renderCustomHeader=\{\(\) => \(/)
+  // The header renders outside Pierre (it must paint with the placeholder,
+  // not after Pierre's async first render); Pierre's own header is hidden.
+  assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /renderCustomHeader/)
+  assert.match(PANEL_FILE_SECTION_SOURCE, /<div className="sticky top-0 z-\[3\]">\s*<ProjectGitDiffFileHeader/)
   assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /disableWorkerPool/)
   assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /data-inspector-diff-placeholder-header/)
   assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /new IntersectionObserver/)
-  assert.match(PANEL_RENDERING_SOURCE, /\[data-diffs-header='custom'\] \{/)
-  assert.match(PANEL_RENDERING_SOURCE, /\[data-diffs-header='custom'\] \{[\s\S]*position: sticky;[\s\S]*background-color: var\(--diffs-bg\);/)
-  assert.match(PANEL_RENDERING_SOURCE, /\[data-diffs-header='custom'\] slot\[name='header-custom'\] \{[\s\S]*display: block;/)
+  assert.match(PANEL_RENDERING_SOURCE, /\[data-diffs-header\] \{[\s\S]*?display: none;/)
   assert.doesNotMatch(PANEL_RENDERING_SOURCE, /direction: rtl/)
   assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /function PlaceholderHeader/)
   assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /function LineStats/)
@@ -501,7 +502,6 @@ test('diff panel placeholder headers keep Pierre chrome with one line-stat sourc
 
 test('diff panel frames expanded diff bodies without boxing collapsed rows', () => {
   assert.match(PANEL_RENDERING_SOURCE, /\[data-code\] \{/)
-  assert.match(PANEL_RENDERING_SOURCE, /\[data-diffs-header='custom'\] \{[\s\S]*position: sticky;/)
   assert.match(PANEL_RENDERING_SOURCE, /box-sizing: border-box/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /className="border-y text-\[11px\]"/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /borderColor: 'var\(--window-c-separator, #e5e5e5\)'/)
@@ -510,7 +510,7 @@ test('diff panel frames expanded diff bodies without boxing collapsed rows', () 
 })
 
 test('diff panel reserves skeleton body height for automatic and active manual loads', () => {
-  assert.match(PANEL_FILE_SECTION_SOURCE, /const DIFF_PLACEHOLDER_MIN_BODY_HEIGHT = 86/)
+  assert.match(PANEL_FILE_SECTION_SOURCE, /const DIFF_PLACEHOLDER_MIN_BODY_HEIGHT = 103/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /function estimatePlaceholderBodyHeight\(entry: FileEntry, reserveBodyHeight = false\): number/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /if \(!reserveBodyHeight && !shouldReservePlaceholderBodyHeight\(entry\)\) return DIFF_PLACEHOLDER_MIN_BODY_HEIGHT/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /if \(!entry\.hasLineStats\) return DIFF_PLACEHOLDER_MIN_BODY_HEIGHT/)
