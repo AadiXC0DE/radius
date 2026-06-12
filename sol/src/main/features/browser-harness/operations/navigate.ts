@@ -1,44 +1,34 @@
-import type { WebContents } from 'electron'
-
 import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 
-import { resolveTargetWebContents } from '../targets/browser-harness-targets.ts'
-import {
-  browserHarnessTargetUrl,
-  isBrowserHarnessDisallowedTargetUrl,
-} from '../targets/target-resolver.ts'
+import { browserSessions } from '../session/index.ts'
 
 import { parseBrowserNavigateInput } from './browser-harness-inputs.ts'
 import { normalizeBrowserHarnessTab } from './browser-harness-observation.ts'
 
-import { loadUrlInTarget, navigateInBackgroundAgentTab, observe } from './shared.ts'
+import { normalizedOpenedPage } from './session-tabs.ts'
+import { observe } from './shared.ts'
 
 /**
- * Backing implementation for the `browser_navigate` tool. Falls back to
- * opening a background Agent Tab when the current harness target is the
- * disallowed chat page.
+ * Backing implementation for the `browser_navigate` tool. The session supplies
+ * the durable target (seeding a borrowed side-chat page or creating an
+ * agent-owned page on first use); `AgentPage.goto` supplies the one navigation
+ * contract — a freshly created page's in-flight newtab load is the tolerated
+ * superseded abort, while genuine load failures reach the agent as tool
+ * errors in both chat modes.
  */
 export async function navigate(
   context: SolAgentHostBrowserHarnessContext | undefined,
   input: unknown,
 ): Promise<Record<string, unknown>> {
   const { url, timeoutMs } = parseBrowserNavigateInput(input)
-  let wc: WebContents
-  try {
-    wc = resolveTargetWebContents(context)
-  } catch (error) {
-    if (!isBrowserHarnessDisallowedTargetUrl(browserHarnessTargetUrl(context))) {
-      throw error
-    }
-    return navigateInBackgroundAgentTab(context, url, timeoutMs)
-  }
+  const { page, created } = await browserSessions.for(context).ensureActivePageWithInfo(context)
+  await page.goto(url, { timeoutMs, label: 'browser_navigate' })
 
-  await loadUrlInTarget(wc, url, timeoutMs, 'browser_navigate')
-
-  const observation = await observe(wc, context)
+  const observation = await observe(page.wc, context)
   return {
     ok: true,
-    tab: normalizeBrowserHarnessTab(context, wc),
+    tab: normalizeBrowserHarnessTab(context, page.wc),
     observation,
+    ...(created ? { opened: normalizedOpenedPage(page), background: true } : {}),
   }
 }

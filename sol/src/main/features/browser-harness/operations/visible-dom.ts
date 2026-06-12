@@ -1,6 +1,6 @@
 import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 
-import { resolveTargetWebContents } from '../targets/browser-harness-targets.ts'
+import { browserSessions } from '../session/index.ts'
 
 import { BROWSER_STATE_TIMEOUT_MS } from './browser-harness-constants.ts'
 import { parseBrowserVisibleDomInput } from './browser-harness-inputs.ts'
@@ -13,7 +13,7 @@ export async function visibleDom(
   input: unknown,
 ): Promise<Record<string, unknown>> {
   const { maxChars } = parseBrowserVisibleDomInput(input)
-  const wc = resolveTargetWebContents(context)
+  const wc = (await browserSessions.for(context).ensureActivePage(context)).wc
   const observation = await withTimeout(
     observe(wc, context, maxChars),
     BROWSER_STATE_TIMEOUT_MS,

@@ -1301,6 +1301,11 @@ declare global {
         releaseBrowserHarnessSession: (
           request?: AgentHarnessReleaseSessionRequest,
         ) => Promise<AgentHarnessReleaseSessionResponse>
+        notifyConversationDisposed: (event: {
+          scopeId: string
+          conversationId: string
+          reason: 'closed' | 'deleted'
+        }) => void
       }
 
       agentTabs: {

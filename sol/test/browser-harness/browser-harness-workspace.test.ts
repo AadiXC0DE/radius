@@ -17,11 +17,9 @@ import {
   normalizeBrowserHarnessTab,
 } from '../../src/main/features/browser-harness/operations/browser-harness-observation.ts'
 import {
-  assertBrowserHarnessTargetAllowed,
-  findBrowserHarnessTargetCandidateByTabId,
-  findBrowserHarnessTargetCandidate,
-  isBrowserHarnessDisallowedTargetUrl,
-} from '../../src/main/features/browser-harness/targets/target-resolver.ts'
+  CHAT_SURFACE_TARGET_ERROR,
+  isChatSurfaceUrl,
+} from '../../src/main/features/browser-harness/session/chat-surface-url.ts'
 import type { SolAgentHostBrowserHarnessContext } from '../../src/shared/agent-runtime/agent-host-contracts.ts'
 
 const repoRoot = join(import.meta.dirname, '../../..')
@@ -277,135 +275,6 @@ test('browser run route inspection helpers keep crawls bounded and same-origin b
   )
 })
 
-test('browser harness resolves targets by current tab URL rather than renderer tab id', () => {
-  const context = makeContext('https://app.example.com/path?x=1#section')
-  const candidates = [
-    { id: 9999, url: 'https://wrong.example.com/', destroyed: false },
-    { id: 42, url: 'https://app.example.com/path?x=1', destroyed: false },
-  ].map((candidate) => ({
-    id: candidate.id,
-    getURL: () => candidate.url,
-    isDestroyed: () => candidate.destroyed,
-  }))
-
-  const resolved = findBrowserHarnessTargetCandidate(context, candidates)
-
-  assert.equal(resolved?.id, 42)
-})
-
-test('browser harness does not trust a numeric renderer tab id when the current tab URL disagrees', () => {
-  const context: SolAgentHostBrowserHarnessContext = {
-    ...makeContext('https://www.tumblr.com/'),
-    identity: {
-      ...makeContext().identity,
-      browserTabId: 2,
-    },
-    currentBrowserTab: {
-      tabId: '2',
-      title: 'Trending topics on Tumblr',
-      url: 'https://www.tumblr.com/',
-    },
-    openBrowserTabs: [
-      { tabId: '1', title: 'New Tab', url: 'sol://newtab/' },
-      { tabId: '2', title: 'Trending topics on Tumblr', url: 'https://www.tumblr.com/' },
-    ],
-  }
-  const candidates = [
-    { id: 2, url: 'sol://newtab/', destroyed: false },
-    { id: 3, url: 'https://www.tumblr.com/', destroyed: false },
-  ].map((candidate) => ({
-    id: candidate.id,
-    getURL: () => candidate.url,
-    isDestroyed: () => candidate.destroyed,
-  }))
-
-  assert.equal(findBrowserHarnessTargetCandidateByTabId(context, candidates), null)
-  assert.equal(findBrowserHarnessTargetCandidate(context, candidates)?.id, 3)
-})
-
-test('browser harness prefers the explicit current tab WebContents id over same-URL hidden targets', () => {
-  const context: SolAgentHostBrowserHarnessContext = {
-    ...makeContext('https://sso.gatech.edu/cas/login?service=https%3A%2F%2Fdegreeaudit.gatech.edu%2Flogin%2Fcas'),
-    identity: {
-      ...makeContext().identity,
-      browserTabId: 5,
-    },
-    currentBrowserTab: {
-      tabId: '5',
-      title: 'GT | GT Login',
-      url: 'https://sso.gatech.edu/cas/login?service=https%3A%2F%2Fdegreeaudit.gatech.edu%2Flogin%2Fcas',
-    },
-  }
-  const candidates = [
-    { id: 17, url: context.currentBrowserTab?.url ?? '', destroyed: false },
-    { id: 5, url: context.currentBrowserTab?.url ?? '', destroyed: false },
-  ].map((candidate) => ({
-    id: candidate.id,
-    getURL: () => candidate.url,
-    isDestroyed: () => candidate.destroyed,
-  }))
-
-  assert.equal(findBrowserHarnessTargetCandidateByTabId(context, candidates)?.id, 5)
-  assert.equal(findBrowserHarnessTargetCandidate(context, candidates)?.id, 5)
-})
-
-test('browser harness claim resolution does not trust stale tab ids over the requested URL', () => {
-  const context: SolAgentHostBrowserHarnessContext = {
-    ...makeContext('https://gatech.instructure.com/courses/553000/modules'),
-    identity: {
-      ...makeContext().identity,
-      browserTabId: 3,
-    },
-    currentBrowserTab: {
-      tabId: '2',
-      title: 'Course Modules',
-      url: 'https://gatech.instructure.com/courses/553000/modules',
-    },
-  }
-  const candidates = [
-    { id: 2, url: 'sol://newtab/', destroyed: false },
-    { id: 3, url: 'sol://newtab/', destroyed: false },
-    { id: 7, url: 'https://gatech.instructure.com/courses/553000/modules', destroyed: false },
-  ].map((candidate) => ({
-    id: candidate.id,
-    getURL: () => candidate.url,
-    isDestroyed: () => candidate.destroyed,
-  }))
-
-  assert.equal(
-    findBrowserHarnessTargetCandidate(context, candidates, { requireCurrentTabUrlMatch: true })?.id,
-    7,
-  )
-})
-
-test('browser harness claim resolution fails closed when stale tab metadata has no live URL match', () => {
-  const context: SolAgentHostBrowserHarnessContext = {
-    ...makeContext('https://gatech.instructure.com/courses/553000/modules'),
-    identity: {
-      ...makeContext().identity,
-      browserTabId: 3,
-    },
-    currentBrowserTab: {
-      tabId: '2',
-      title: 'Course Modules',
-      url: 'https://gatech.instructure.com/courses/553000/modules',
-    },
-  }
-  const candidates = [
-    { id: 2, url: 'sol://newtab/', destroyed: false },
-    { id: 3, url: 'sol://newtab/', destroyed: false },
-  ].map((candidate) => ({
-    id: candidate.id,
-    getURL: () => candidate.url,
-    isDestroyed: () => candidate.destroyed,
-  }))
-
-  assert.equal(
-    findBrowserHarnessTargetCandidate(context, candidates, { requireCurrentTabUrlMatch: true }),
-    null,
-  )
-})
-
 test('browser harness tab identity does not alias hidden same-URL targets to the visible tab id', () => {
   const url = 'https://sso.gatech.edu/cas/login?service=https%3A%2F%2Fdegreeaudit.gatech.edu%2Flogin%2Fcas'
   const context: SolAgentHostBrowserHarnessContext = {
@@ -437,87 +306,31 @@ test('browser harness tab identity does not alias hidden same-URL targets to the
 })
 
 test('browser harness refuses chat pages but allows newtab as a transient target', () => {
-  const chatContext = makeContext('sol://chat/?id=chat%3Aabc')
-  const chatCandidates = [
-    {
-      id: 42,
-      getURL: () => 'sol://chat/?id=chat%3Aabc',
-      isDestroyed: () => false,
-    },
-  ]
-
-  assert.equal(isBrowserHarnessDisallowedTargetUrl('sol://chat/?id=chat%3Aabc'), true)
-  assert.equal(isBrowserHarnessDisallowedTargetUrl('sol://newtab/'), false)
-  assert.equal(isBrowserHarnessDisallowedTargetUrl('https://example.com/'), false)
-
-  assert.throws(
-    () => assertBrowserHarnessTargetAllowed(chatContext),
-    /Browser harness cannot target the chat page/,
-  )
-  assert.throws(
-    () => findBrowserHarnessTargetCandidate(chatContext, chatCandidates),
-    /Browser harness cannot target the chat page/,
-  )
-  assert.equal(
-    findBrowserHarnessTargetCandidate(chatContext, chatCandidates, { allowDisallowedInitialTarget: true })?.id,
-    42,
-  )
-  assert.doesNotThrow(() => assertBrowserHarnessTargetAllowed(makeContext('sol://newtab/')))
-})
-
-test('browser harness refuses fullscreen chat context instead of aliasing to a stale browser tab id', () => {
-  const context: SolAgentHostBrowserHarnessContext = {
-    ...makeContext('sol://chat/?id=chat%3Afullscreen'),
-    identity: {
-      ...makeContext().identity,
-      browserTabId: 2,
-    },
-    currentBrowserTab: {
-      tabId: '2',
-      title: 'Chat',
-      url: 'sol://chat/?id=chat%3Afullscreen',
-    },
-    openBrowserTabs: [
-      { tabId: '1', title: 'New Tab', url: 'sol://newtab/' },
-      { tabId: '2', title: 'Trending topics on Tumblr', url: 'https://www.tumblr.com/' },
-    ],
-  }
-  const candidates = [
-    { id: 2, url: 'sol://newtab/', destroyed: false },
-    { id: 3, url: 'https://www.tumblr.com/', destroyed: false },
-  ].map((candidate) => ({
-    id: candidate.id,
-    getURL: () => candidate.url,
-    isDestroyed: () => candidate.destroyed,
-  }))
-
-  assert.throws(
-    () => findBrowserHarnessTargetCandidate(context, candidates),
-    /Browser harness cannot target the chat page/,
-  )
-  assert.equal(
-    findBrowserHarnessTargetCandidate(context, candidates, { allowDisallowedInitialTarget: true }),
-    null,
-  )
+  // sol:// aliases browser-shell:// — the chat-surface exclusion must hold
+  // for both schemes or the agent could navigate its own chat UI.
+  assert.equal(isChatSurfaceUrl('sol://chat/?id=chat%3Aabc'), true)
+  assert.equal(isChatSurfaceUrl('sol://chat/'), false)
+  assert.equal(isChatSurfaceUrl('sol://newtab/'), false)
+  assert.equal(isChatSurfaceUrl('browser-shell://chat/?id=chat%3Aabc'), true)
+  assert.equal(isChatSurfaceUrl('browser-shell://chat/'), false)
+  assert.equal(isChatSurfaceUrl('browser-shell://newtab/'), false)
+  assert.equal(isChatSurfaceUrl('https://example.com/'), false)
+  assert.match(CHAT_SURFACE_TARGET_ERROR, /cannot target the chat page/)
 })
 
 test('browser harness service keeps resolved tab identity across navigation', async () => {
-  const targetSource = await readFile(
-    join(repoRoot, 'sol/src/main/features/browser-harness/targets/browser-harness-targets.ts'),
+  const sessionSource = await readFile(
+    join(repoRoot, 'sol/src/main/features/browser-harness/session/agent-browser-session.ts'),
     'utf8',
   )
 
-  assert.match(targetSource, /resolvedTargetByContext/)
-  assert.match(targetSource, /agentSelectedTargetByContext/)
-  assert.match(targetSource, /getTargetCacheKey/)
-  assert.match(targetSource, /context\?\.controlLease\?\.turnId/)
-  assert.match(targetSource, /getCachedTarget/)
-  assert.match(targetSource, /rememberAgentSelectedTargetWebContents/)
-  assert.match(targetSource, /rememberClaimedTargetWebContents/)
-  assert.match(targetSource, /findBrowserHarnessTargetCandidateByTabId/)
-  assert.match(targetSource, /getCachedTarget\(candidates, cacheKey, agentSelectedTargetByContext\)/)
-  assert.match(targetSource, /resolvedTargetByContext\.set\(cacheKey, tabScoped\.id\)/)
-  assert.match(targetSource, /resolvedTargetByContext\.set\(cacheKey, resolved\.id\)/)
+  // Identity is the session's activePage: bound once, durable across
+  // navigation and turns, self-healing on WebContents destruction. No
+  // per-call cache keys, no turn-scoped maps.
+  assert.match(sessionSource, /activePage: AgentPage \| null/)
+  assert.match(sessionSource, /ensureActivePageWithInfo/)
+  assert.match(sessionSource, /onDestroyed/)
+  assert.doesNotMatch(sessionSource, /turnId/)
 })
 
 test('browser harness keeps fullscreen chat fullscreen when browser tools start browsing', async () => {
@@ -530,58 +343,30 @@ test('browser harness keeps fullscreen chat fullscreen when browser tools start 
     join(repoRoot, 'sol/src/main/features/browser-harness/operations/run.ts'),
     'utf8',
   )
-  const sharedSource = await readFile(
-    join(repoRoot, 'sol/src/main/features/browser-harness/operations/shared.ts'),
-    'utf8',
-  )
-  const targetSource = await readFile(
-    join(repoRoot, 'sol/src/main/features/browser-harness/targets/browser-harness-targets.ts'),
+  const sessionTabsSource = await readFile(
+    join(repoRoot, 'sol/src/main/features/browser-harness/operations/session-tabs.ts'),
     'utf8',
   )
   const runtimeExtensionAggregate = await readRuntimeExtensionAggregate()
 
   assert.match(serviceSource, /case 'browser_navigate':/)
   assert.match(nativeSource, /parseBrowserNavigateInput/)
-  assert.match(nativeSource, /resolveTargetWebContents\(context\)/)
-  assert.match(nativeSource, /navigateInBackgroundAgentTab/)
-  assert.match(sharedSource, /openBackgroundAgentTabTarget/)
-  // navigate opens the Agent Tab directly at the target URL (avoiding the
-  // newtab -> target re-navigation that triggers a spurious ERR_ABORTED);
-  // browser_run still opens it blank.
-  assert.match(sharedSource, /url \? \{ background: true, url \} : \{ background: true \}/)
-  assert.match(sharedSource, /rememberClaimedTargetWebContents\(context, wc\.id\)/)
-  assert.match(runSource, /isBrowserHarnessDisallowedTargetUrl\(browserHarnessTargetUrl\(context\)\)/)
-  assert.match(runSource, /openBackgroundAgentTabTarget\(context, 'browser_run'\)/)
-  assert.match(runSource, /normalizedOpenedAgentTab\(target\.tab, target\.wc\)/)
-  assert.match(runSource, /background: true/)
-  assert.doesNotMatch(nativeSource, /allowDisallowedInitialTarget: true/)
-  assert.match(nativeSource, /wc\.loadURL\(url\)/)
-  assert.match(targetSource, /isBrowserHarnessDisallowedTargetUrl\(cached\.getURL\(\)\)/)
-  const loadUrlInTargetSource = sharedSource.match(/export async function loadUrlInTarget[\s\S]*?\n}\n/)?.[0] ?? ''
-  // navigate tolerates the superseded-load ERR_ABORTED and waits for the real
-  // target load to settle instead of failing the call with a (-3).
-  assert.match(sharedSource, /from '\.\.\/session\/agent-page\.ts'/)
-  assert.match(loadUrlInTargetSource, /isSupersededNavigationAbort/)
-  assert.match(loadUrlInTargetSource, /export async function loadUrlInTarget/)
-  assert.match(nativeSource, /loadUrlInTarget\(wc, url, timeoutMs, 'browser_navigate'\)/)
-  assert.match(loadUrlInTargetSource, /waitForLoadState\('load', timeoutMs\)/)
-  assert.doesNotMatch(loadUrlInTargetSource, /\.catch\(/)
-  // The agent target persists conversation-scoped so a follow-up turn in
-  // full-screen chat reuses it instead of stranding on the chat page.
-  assert.match(targetSource, /agentTargetByConversation/)
-  assert.match(targetSource, /getConversationTargetCacheKey/)
-  assert.match(targetSource, /:conversation:/)
-  assert.match(targetSource, /isBrowserHarnessDisallowedTargetUrl\(browserHarnessTargetUrl\(context\)\)/)
-  // The conversation-durable fallback MUST resolve before
-  // findBrowserHarnessTargetCandidateByTabId, which asserts the target is
-  // allowed and throws on the chat page — running after it makes the fallback
-  // dead code in exactly the full-screen case it exists for.
-  const resolveBody = targetSource.slice(targetSource.indexOf('export function resolveTargetWebContents'))
-  assert.ok(
-    resolveBody.indexOf('agentTargetByConversation,') <
-      resolveBody.indexOf('const tabScoped = findBrowserHarnessTargetCandidateByTabId'),
-    'conversation-durable fallback must precede the throwing tab-scoped resolution',
-  )
+  // Target identity is the conversation session's activePage — operations
+  // never run per-call cache/waterfall resolution. The goto error contract
+  // (superseded-abort tolerance, genuine failures thrown) and the seeding
+  // rules are covered behaviorally in agent-page.test.ts and
+  // agent-browser-session.test.ts; this test only pins the wiring.
+  assert.match(nativeSource, /browserSessions\.for\(context\)/)
+  assert.doesNotMatch(nativeSource, /resolveTargetWebContents/)
+  assert.doesNotMatch(nativeSource, /allowDisallowedInitialTarget/)
+  assert.match(nativeSource, /ensureActivePageWithInfo\(context\)/)
+  assert.match(nativeSource, /page\.goto\(url, \{ timeoutMs, label: 'browser_navigate' \}\)/)
+  // browser_run reuses the durable session target — no chat-page fallback
+  // fork, no second open path; user-code navigation shares goto.
+  assert.match(runSource, /ensureActivePageWithInfo\(context\)/)
+  assert.doesNotMatch(runSource, /isBrowserHarnessDisallowedTargetUrl/)
+  assert.match(runSource, /gotoUrl: \(gotoTarget, gotoTimeoutMs, label\) => page\.goto\(/)
+  assert.match(sessionTabsSource, /export function normalizedOpenedPage/)
   assert.match(runtimeExtensionAggregate, /export const BrowserNavigateParams: JsonSchema = \{/)
   assert.match(runtimeExtensionAggregate, /name: 'browser_navigate'/)
   assert.match(runtimeExtensionAggregate, /executeBrowserHarnessRpcTool\('browser_navigate'/)
