@@ -3067,7 +3067,7 @@ html, body, #app {
   border-radius: var(--tabs-sidebar-pinned-radius);
   background: var(--tabs-sidebar-pinned-tile-background);
   color: var(--window-c-tab-inactive-text);
-  cursor: pointer;
+  cursor: default;
   padding: 0;
   position: relative;
   -webkit-app-region: no-drag;
@@ -3342,7 +3342,7 @@ html, body, #app {
   border-radius: var(--sidebar-group-radius);
   background: transparent;
   color: var(--window-c-tab-inactive-text);
-  cursor: pointer;
+  cursor: default;
   -webkit-app-region: no-drag;
   position: relative;
   transition:
@@ -4080,7 +4080,7 @@ html, body, #app {
   border: 0;
   background: transparent;
   color: inherit;
-  cursor: pointer;
+  cursor: default;
   padding: 0 2px 0 4px;
   font: inherit;
   -webkit-app-region: no-drag;
