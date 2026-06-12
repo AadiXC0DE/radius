@@ -2574,13 +2574,32 @@ export async function loginToPiOAuthProvider(
   let openError: Error | undefined
   let stopManualWaiter: (() => void) | undefined
 
+  const handleAuthInfo = (info: OAuthAuthInfo): void => {
+    authUrl = info.url
+    void options.openExternal(info.url).catch((error) => {
+      openError = error instanceof Error ? error : new Error(String(error))
+    })
+    options.onAuth?.(info)
+  }
+
   const credentials = await provider.login({
-    onAuth: (info) => {
-      authUrl = info.url
-      void options.openExternal(info.url).catch((error) => {
-        openError = error instanceof Error ? error : new Error(String(error))
+    onAuth: handleAuthInfo,
+    // Device-code providers (GitHub Copilot) report the verification URL and
+    // user code here instead of onAuth.
+    onDeviceCode: (info) => {
+      handleAuthInfo({
+        url: info.verificationUri,
+        instructions: `Enter code: ${info.userCode}`,
       })
-      options.onAuth?.(info)
+    },
+    onSelect: async (prompt) => {
+      const onPrompt = options.onPrompt
+      if (!onPrompt) return undefined
+      const labels = prompt.options.map((option) => option.label).join(', ')
+      const input = (await onPrompt({ message: `${prompt.message} (${labels})` })).trim().toLowerCase()
+      return prompt.options.find((option) => (
+        option.id.toLowerCase() === input || option.label.toLowerCase() === input
+      ))?.id
     },
     onPrompt: options.onPrompt ?? promptNotSupported,
     onProgress: options.onProgress,
