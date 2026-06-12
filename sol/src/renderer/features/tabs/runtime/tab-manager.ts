@@ -2,6 +2,7 @@ import type { BrowserShellBrowserSurface } from '../../../../shared/browser-surf
 import {
   resolveInternalPageAlias,
   resolveNewtabLoadTarget,
+  toUserFacingInternalPageUrl,
 } from '../../../../shared/internal-pages/urls.ts'
 import {
   resolveSolWebUiBranding,
@@ -180,7 +181,7 @@ function readInitialObservedState(wc: WebContentsHandle): WebContentsObservedSta
   }
   const state: Partial<WebContentsObservedState> = {}
   try {
-    if (typeof wc.url === 'string') state.url = wc.url
+    if (typeof wc.url === 'string') state.url = toUserFacingInternalPageUrl(wc.url)
   } catch {
     // Some bridged getters may synchronously cross process boundaries.
   }
@@ -836,7 +837,7 @@ export class TabManager {
   private updateObservedStateInternal(wc: WebContentsHandle, state: WebContentsObservedState): boolean {
     const current = this.observedStates.get(wc)
     const next = { ...current }
-    if (state.url !== undefined) next.url = state.url
+    if (state.url !== undefined) next.url = toUserFacingInternalPageUrl(state.url)
     if (state.title !== undefined) next.title = state.title
     if (state.loading !== undefined) next.loading = state.loading
     if (state.loadProgress !== undefined) next.loadProgress = state.loadProgress
@@ -970,6 +971,19 @@ export class TabManager {
     const onDestroyed = () => {
       this.detach(wc)
     }
+    const onWillNavigate = (event: Event) => {
+      const typedEvent = event as Event & {
+        url?: string
+        detail?: { url?: string }
+        preventDefault?: () => void
+      }
+      const rawUrl = typedEvent.url ?? typedEvent.detail?.url ?? ''
+      if (!rawUrl) return
+      const targetUrl = resolveInternalPageAlias(rawUrl)
+      if (targetUrl === rawUrl) return
+      typedEvent.preventDefault?.()
+      wc.loadURL(targetUrl)
+    }
     const onNewWindow = (event: Event) => {
       const popupEvent = event as Event & {
         url?: unknown
@@ -1102,6 +1116,7 @@ export class TabManager {
     wc.addEventListener('page-title-updated', emit)
     wc.addEventListener('page-title-updated', refreshExtensionPageFavicon)
     wc.addEventListener('page-favicon-updated', onFaviconUpdated)
+    wc.addEventListener('will-navigate', onWillNavigate)
     wc.addEventListener('did-navigate', emit)
     wc.addEventListener('did-navigate', refreshChromeWebStoreBranding)
     wc.addEventListener('did-navigate', refreshExtensionPageFavicon)
@@ -1119,6 +1134,7 @@ export class TabManager {
       () => wc.removeEventListener('page-title-updated', emit),
       () => wc.removeEventListener('page-title-updated', refreshExtensionPageFavicon),
       () => wc.removeEventListener('page-favicon-updated', onFaviconUpdated),
+      () => wc.removeEventListener('will-navigate', onWillNavigate),
       () => wc.removeEventListener('did-navigate', emit),
       () => wc.removeEventListener('did-navigate', refreshChromeWebStoreBranding),
       () => wc.removeEventListener('did-navigate', refreshExtensionPageFavicon),

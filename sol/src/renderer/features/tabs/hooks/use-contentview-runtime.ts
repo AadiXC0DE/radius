@@ -711,7 +711,7 @@ export type BrowserTabActionOptions = {
   navigationMode?: BrowserTabNavigationMode
 }
 
-const SITE_DETAILS_SETTINGS_URL = 'chrome://settings/content/siteDetails?site='
+const SITE_DETAILS_SETTINGS_URL = 'sol://settings/content/siteDetails?site='
 const LOG_NEWTAB_COMMANDS = import.meta.env.DEV
 
 function createInitialBrowserState(initialUrl: string): BrowserState {
@@ -841,6 +841,53 @@ function parsePersistedSnapshotValue(value: unknown): PersistedTabGroupsSnapshot
   }
 }
 
+function toUserFacingNavigationHistory(
+  navigationHistory: BrowserShellPersistedNavigationHistory | undefined,
+): BrowserShellPersistedNavigationHistory | undefined {
+  if (!navigationHistory) return undefined
+  let changed = false
+  const entries = navigationHistory.entries.map((entry) => {
+    const url = toUserFacingInternalPageUrl(entry.url)
+    if (url === entry.url) return entry
+    changed = true
+    return { ...entry, url }
+  })
+  return changed ? { ...navigationHistory, entries } : navigationHistory
+}
+
+function resolveNavigationHistoryLoadUrls(
+  navigationHistory: BrowserShellPersistedNavigationHistory | undefined,
+): BrowserShellPersistedNavigationHistory | undefined {
+  if (!navigationHistory) return undefined
+  let changed = false
+  const entries = navigationHistory.entries.map((entry) => {
+    const url = resolveInternalPageAlias(entry.url)
+    if (url === entry.url) return entry
+    changed = true
+    return { ...entry, url }
+  })
+  return changed ? { ...navigationHistory, entries } : navigationHistory
+}
+
+function resolvePersistedSnapshotLoadUrls(
+  snapshot: PersistedTabGroupsSnapshot,
+): PersistedTabGroupsSnapshot {
+  let changed = false
+  const tabs = snapshot.tabs.map((tab) => {
+    const url = resolveInternalPageAlias(tab.url)
+    const navigationHistory = resolveNavigationHistoryLoadUrls(tab.navigationHistory)
+    const tabChanged = url !== tab.url || navigationHistory !== tab.navigationHistory
+    if (!tabChanged) return tab
+    changed = true
+    return {
+      ...tab,
+      url,
+      ...(navigationHistory ? { navigationHistory } : {}),
+    }
+  })
+  return changed ? { ...snapshot, tabs } : snapshot
+}
+
 function writeLocalTabGroupsSnapshot(snapshot: PersistedTabGroupsSnapshot): void {
   if (typeof window === 'undefined') return
   try {
@@ -924,7 +971,7 @@ function navigationHistorySnapshotForWebContents(
       }))
       .filter((entry) => entry.url.length > 0)
       .map((entry) => ({
-        url: entry.url,
+        url: toUserFacingInternalPageUrl(entry.url),
         ...(entry.title ? { title: entry.title } : {}),
       }))
     const activeIndex = navigationHistory.getActiveIndex()
@@ -1159,7 +1206,7 @@ function isDownloadsInternalPageInfo(info: unknown): boolean {
 function isLegacyDownloadsFallbackPage(webContents: WebContentsHandle): boolean {
   const typed = webContents as BrowserWebContentsHandle
   if (isDownloadsInternalPageInfo(typed.internalPages?.getInfo?.())) return true
-  return (webContents.url || '').startsWith('browser-shell://downloads')
+  return isDownloadsUrl(webContents.url || '')
 }
 
 function postDownloadsListToInternalPage(webContents: WebContentsHandle): void {
@@ -2149,7 +2196,7 @@ export function useContentViewRuntime(options: {
         const activeIndex = snapshot.activeTabIndex ?? 0
         if (typeof window.webContents?.restoreWindowSession === 'function') {
           try {
-            const restored = window.webContents.restoreWindowSession(snapshot, {
+            const restored = window.webContents.restoreWindowSession(resolvePersistedSnapshotLoadUrls(snapshot), {
               partition: manager.partition,
               allowPopups: true,
               allowChromeHistory,
@@ -2296,7 +2343,7 @@ export function useContentViewRuntime(options: {
       createNewtabCommandHandlers({
         activeWebContents,
         state: newtabCommandStateRef.current,
-        onOpenUrl: (url) => activeWebContents.loadURL(url),
+        onOpenUrl: (url) => activeWebContents.loadURL(resolveInternalPageAlias(url)),
         onStartChat: dispatchNewtabStartChat,
         onAttachFiles: dispatchNewtabAttachFiles,
         onAttachProject: dispatchNewtabAttachProject,
@@ -2968,9 +3015,10 @@ export function useContentViewRuntime(options: {
       const target = await resolveTargetUrl(rawValue, initialUrl)
       if (!target) return null
       const loadTarget = resolveInternalPageAlias(target)
+      const displayTarget = toUserFacingInternalPageUrl(loadTarget)
 
       if (!options?.tabId || options.tabId === activeTabId) {
-        setBrowser((prev) => ({ ...prev, currentUrl: target, loading: true }))
+        setBrowser((prev) => ({ ...prev, currentUrl: displayTarget, loading: true }))
       }
 
       const typed = wc as BrowserWebContentsHandle
@@ -2986,7 +3034,7 @@ export function useContentViewRuntime(options: {
       } else {
         wc.loadURL(loadTarget)
       }
-      return target
+      return displayTarget
     },
     [activeTabId, getTargetWebContents, initialUrl],
   )
@@ -2999,6 +3047,7 @@ export function useContentViewRuntime(options: {
       const target = await resolveTargetUrl(rawValue, initialUrl)
       if (!target) return null
       const loadTarget = resolveInternalPageAlias(target)
+      const displayTarget = toUserFacingInternalPageUrl(loadTarget)
       const typed = wc as BrowserWebContentsHandle
       if (typeof typed.executeJavaScript !== 'function') {
         return loadAddress(rawValue, { ...options, navigationMode: 'replace' })
@@ -3024,10 +3073,10 @@ export function useContentViewRuntime(options: {
       }
 
       if (!options?.tabId || options.tabId === activeTabId) {
-        setBrowser((prev) => ({ ...prev, currentUrl: target, loading: false }))
+        setBrowser((prev) => ({ ...prev, currentUrl: displayTarget, loading: false }))
       }
       syncTabs({ loading: false }, wc.id)
-      return target
+      return displayTarget
     },
     [activeTabId, getTargetWebContents, initialUrl, loadAddress, syncTabs],
   )
@@ -3135,14 +3184,14 @@ export function useContentViewRuntime(options: {
       } | undefined
       const groupId = tabGroups.find((group) => group.tabIds.includes(wc.id))?.id
       return {
-        url: wc.url || 'about:blank',
+        url: toUserFacingInternalPageUrl(wc.url) || 'about:blank',
         tabIndex,
         active: activeTabId === wc.id,
         pinned: pinnedTabIdSetRef.current.has(wc.id) || typed.pinned === true,
         muted: typed.muted === true || observed?.muted === true,
         frozen: typed.frozen === true || observed?.frozen === true,
         discarded: typed.discarded === true || observed?.discarded === true,
-        navigationHistory: navigationHistorySnapshotForWebContents(wc),
+        navigationHistory: toUserFacingNavigationHistory(navigationHistorySnapshotForWebContents(wc)),
         ...(wc.title ? { title: wc.title } : {}),
         ...(typed.autoDiscardable === false || observed?.autoDiscardable === false
           ? { autoDiscardable: false }
@@ -3205,7 +3254,7 @@ export function useContentViewRuntime(options: {
       const activeIndex = snapshot.activeTabIndex ?? 0
       if (typeof window.webContents?.restoreWindowSession === 'function') {
         try {
-          const restored = window.webContents.restoreWindowSession(snapshot, {
+          const restored = window.webContents.restoreWindowSession(resolvePersistedSnapshotLoadUrls(snapshot), {
             partition: manager.partition,
             allowPopups: true,
             allowChromeHistory,

@@ -57,7 +57,7 @@ test('tab context menu offers rename for chat tabs backed by a known conversatio
     group: null,
     screenX: 10,
     screenY: 20,
-    tab: { tabId: 1, url: 'browser-shell://chat/?id=chat-1' },
+    tab: { tabId: 1, url: 'sol://chat/?id=chat-1' },
     tabId: 1,
   })
 
@@ -70,7 +70,7 @@ test('tab context menu hides rename until the chat conversation is hydrated', ()
     group: null,
     screenX: 10,
     screenY: 20,
-    tab: { tabId: 1, url: 'browser-shell://chat/?id=chat-1' },
+    tab: { tabId: 1, url: 'sol://chat/?id=chat-1' },
     tabId: 1,
   })
 
@@ -93,7 +93,7 @@ test('tab context menu hides rename for non-chat and id-less chat tabs', () => {
     group: null,
     screenX: 10,
     screenY: 20,
-    tab: { tabId: 1, url: 'browser-shell://chat/' },
+    tab: { tabId: 1, url: 'sol://chat/' },
     tabId: 1,
   })
   assert.equal(newChatRequest.canRenameTab, false)

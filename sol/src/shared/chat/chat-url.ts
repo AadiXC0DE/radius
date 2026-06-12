@@ -1,4 +1,8 @@
-const CHAT_URL_PREFIX = 'browser-shell://chat/'
+const CHAT_URL_PREFIX = 'sol://chat/'
+
+function isChatPageProtocol(url: URL): boolean {
+  return url.protocol === 'sol:' || url.protocol === 'browser-shell:'
+}
 
 export function buildChatPageUrl(chatId: string): string {
   const id = chatId.trim()
@@ -11,7 +15,7 @@ export function parseChatPageUrl(rawUrl: string | undefined | null): string | nu
   if (!rawUrl) return null
   try {
     const url = new URL(rawUrl)
-    if (url.protocol !== 'browser-shell:' || url.hostname !== 'chat') return null
+    if (!isChatPageProtocol(url) || url.hostname !== 'chat') return null
     const id = url.searchParams.get('id')?.trim()
     return id || null
   } catch {
@@ -23,7 +27,7 @@ export function isChatPageUrl(rawUrl: string | undefined | null): boolean {
   if (!rawUrl) return false
   try {
     const url = new URL(rawUrl)
-    return url.protocol === 'browser-shell:' && url.hostname === 'chat'
+    return isChatPageProtocol(url) && url.hostname === 'chat'
   } catch {
     return false
   }

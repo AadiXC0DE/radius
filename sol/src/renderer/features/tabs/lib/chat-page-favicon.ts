@@ -6,8 +6,8 @@ export const SOL_INTERNAL_PAGE_FAVICON_DATA_URI =
   `data:image/svg+xml;charset=utf-8,${encodeURIComponent(SOL_INTERNAL_PAGE_FAVICON_SVG)}`
 
 // Compatibility exports for callers that still think in chat-specific terms.
-// The visual contract is now simple: every browser-shell internal page uses
-// the Sol logomark as its tab favicon.
+// The visual contract is now simple: every Sol internal page uses the Sol
+// logomark as its tab favicon.
 export const CHAT_PAGE_FAVICON_DATA_URI = SOL_INTERNAL_PAGE_FAVICON_DATA_URI
 export const CHAT_PAGE_STREAMING_FAVICON_DATA_URI = SOL_INTERNAL_PAGE_FAVICON_DATA_URI
 export const CHAT_PAGE_DONE_FAVICON_DATA_URI = SOL_INTERNAL_PAGE_FAVICON_DATA_URI
@@ -24,7 +24,8 @@ export function getChatPageDoneFaviconDataUri(_color?: string | null): string {
 function isBrowserShellInternalPageUrl(rawUrl: string | undefined): boolean {
   if (!rawUrl) return false
   try {
-    return new URL(rawUrl).protocol === 'browser-shell:'
+    const protocol = new URL(rawUrl).protocol
+    return protocol === 'sol:' || protocol === 'browser-shell:'
   } catch {
     return false
   }

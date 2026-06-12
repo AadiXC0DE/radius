@@ -4,7 +4,7 @@ import Tooltip from '@renderer/components/native-tooltip'
 import { useTabs } from '@renderer/features/tabs/context/tabs-context'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { DownloadsBrowserSurface } from '@shared/downloads/contracts'
-import { CHROME_DOWNLOADS_URL } from '@shared/internal-pages/urls'
+import { DOWNLOADS_URL } from '@shared/internal-pages/urls'
 
 import { useDownloadsHistory } from '../hooks/useDownloadsHistory'
 import { DownloadTrayIcon } from './DownloadTrayIcon'
@@ -50,7 +50,7 @@ export function DownloadsTrigger() {
   }, [downloadsApi])
 
   const openDownloadsPage = useCallback(() => {
-    void addTab(CHROME_DOWNLOADS_URL)
+    void addTab(DOWNLOADS_URL)
     setIsOpen(false)
   }, [addTab])
 

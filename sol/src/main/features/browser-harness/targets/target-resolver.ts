@@ -57,11 +57,13 @@ export function isBrowserHarnessDisallowedTargetUrl(raw: string | undefined): bo
   if (!raw) return false
   try {
     const url = new URL(raw)
-    // The new-tab page is served at the chat URL (NEWTAB_URL = browser-shell://chat/),
-    // so a bare browser-shell://chat tab is a real, navigable browser tab the harness
-    // may target. Only an actual chat conversation (browser-shell://chat?id=...) is the
+    // The new-tab page is served at the chat URL (NEWTAB_URL = sol://chat/),
+    // so a bare sol://chat tab is a real, navigable browser tab the harness
+    // may target. Only an actual chat conversation (sol://chat?id=...) is the
     // agent's own UI surface that must not be targeted.
-    return url.protocol === 'browser-shell:' && url.hostname === 'chat' && !isNewtabUrl(raw)
+    return (url.protocol === 'sol:' || url.protocol === 'browser-shell:') &&
+      url.hostname === 'chat' &&
+      !isNewtabUrl(raw)
   } catch {
     return false
   }

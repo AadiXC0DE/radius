@@ -198,7 +198,7 @@ test('renderer agent tabs service keeps renderer tabId separate from native brow
       webContentsId: 1,
       browserTabId: 2,
       title: 'New Tab',
-      url: 'browser-shell://newtab/',
+      url: 'sol://newtab/',
       active: false,
     }),
     fakeBrowserTab({
@@ -269,7 +269,7 @@ test('renderer agent tabs open resolves createTab ids only in the renderer names
       webContentsId: 20,
       browserTabId: 6,
       title: 'New Chat',
-      url: 'browser-shell://chat/?id=chat%3Afullscreen',
+      url: 'sol://chat/?id=chat%3Afullscreen',
       active: true,
     }),
   ]
@@ -336,7 +336,7 @@ test('renderer agent tabs list omits chat conversation surfaces but keeps newtab
       webContentsId: 1,
       browserTabId: 1,
       title: 'New Chat',
-      url: 'browser-shell://chat/?id=chat%3Ae063a1be',
+      url: 'sol://chat/?id=chat%3Ae063a1be',
       active: true,
     }),
     fakeBrowserTab({
@@ -344,7 +344,7 @@ test('renderer agent tabs list omits chat conversation surfaces but keeps newtab
       webContentsId: 2,
       browserTabId: 2,
       title: 'New Tab',
-      url: 'browser-shell://chat/',
+      url: 'sol://chat/',
       active: false,
     }),
     fakeBrowserTab({
@@ -379,7 +379,7 @@ test('renderer agent tabs list omits chat conversation surfaces but keeps newtab
 
   assert.equal(listed.ok, true)
   const urls = listed.ok ? (listed.tabs ?? []).map((tab) => tab.url) : []
-  assert.deepEqual(urls, ['browser-shell://chat/', 'https://example.com/'])
+  assert.deepEqual(urls, ['sol://chat/', 'https://example.com/'])
 })
 
 test('browser_claim_tab accepts browserTabId and numeric tab ids from tools', () => {
@@ -414,7 +414,7 @@ test('browser_claim_tab cannot report a grouped-tab target failure after mutatin
 })
 
 test('agent tabs target resolver separates renderer tab ids from harness targets', () => {
-  const beforeCandidate = fakeTarget(10, 'browser-shell://chat/?id=chat%3Aabc')
+  const beforeCandidate = fakeTarget(10, 'sol://chat/?id=chat%3Aabc')
   const openedTarget = fakeTarget(11, '')
   const before = snapshotAgentTabsTargets([beforeCandidate])
   const response: AgentTabsResponse = {
@@ -456,7 +456,7 @@ test('agent tabs target resolver separates renderer tab ids from harness targets
 })
 
 test('agent tabs target resolver refuses renderer id matches when the URL points at chat', () => {
-  const chatTarget = fakeTarget(10, 'browser-shell://chat/?id=chat%3Aabc')
+  const chatTarget = fakeTarget(10, 'sol://chat/?id=chat%3Aabc')
   const googleTarget = fakeTarget(11, 'https://www.google.com/search?q=good%20brunch%20spots%20in%20SF')
   const before = snapshotAgentTabsTargets([chatTarget, googleTarget])
   const response: AgentTabsResponse = {
@@ -487,7 +487,7 @@ test('agent tabs target resolver refuses renderer id matches when the URL points
 })
 
 test('agent tabs list annotates resolved targets and the selected agent tab', () => {
-  const chatTarget = fakeTarget(10, 'browser-shell://chat/?id=chat%3Aabc')
+  const chatTarget = fakeTarget(10, 'sol://chat/?id=chat%3Aabc')
   const googleTarget = fakeTarget(11, 'https://www.google.com/search?q=good%20brunch%20spots%20in%20SF')
   const docsTarget = fakeTarget(12, 'https://docs.example.test/')
   const response: AgentTabsResponse = {
@@ -501,7 +501,7 @@ test('agent tabs list annotates resolved targets and the selected agent tab', ()
         targetId: null,
         targetWebContentsId: null,
         title: 'Chat',
-        url: 'browser-shell://chat/?id=chat%3Aabc',
+        url: 'sol://chat/?id=chat%3Aabc',
         active: true,
         agentSelected: false,
         ownership: null,

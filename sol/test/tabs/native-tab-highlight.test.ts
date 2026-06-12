@@ -9,7 +9,7 @@ import type {
 
 class FakeWebContents implements WebContentsHandle {
   readonly id: number
-  url = 'browser-shell://newtab/'
+  url = 'sol://newtab/'
   title = 'New Tab'
   loading = false
   canGoBack = false

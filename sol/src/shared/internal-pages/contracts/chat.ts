@@ -127,7 +127,7 @@ export type ChatPageCommand =
   | { type: 'open-settings'; section?: 'chat' | string }
 
 export const CHAT_PAGE = defineInternalPage({
-  scheme: 'browser-shell',
+  scheme: 'sol',
   pattern: '/chat',
   outputDir: 'chat',
   pageMessages: {

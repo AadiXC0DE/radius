@@ -893,7 +893,7 @@ export async function buildNativeSettingsSnapshot(
               buttonLabel: 'Advanced Settings',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'chrome://settings/privacy',
+                url: 'sol://settings/privacy',
                 profileId: options?.profileId,
               },
             }),
@@ -945,7 +945,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'gauge.with.dots.needle.bottom.50percent',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'chrome://settings/performance',
+                url: 'sol://settings/performance',
                 profileId: options?.profileId,
               },
             }),
@@ -953,7 +953,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'rectangle.stack',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'chrome://discards',
+                url: 'sol://discards',
                 profileId: options?.profileId,
               },
             }),
@@ -975,7 +975,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'lock.shield',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'chrome://settings/privacy',
+                url: 'sol://settings/privacy',
                 profileId: options?.profileId,
               },
             }),
@@ -983,7 +983,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'shield',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'chrome://settings/security',
+                url: 'sol://settings/security',
                 profileId: options?.profileId,
               },
             }),
@@ -991,7 +991,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'key',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'chrome://password-manager/passwords',
+                url: 'sol://password-manager/passwords',
                 profileId: options?.profileId,
               },
             }),
@@ -999,7 +999,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'creditcard',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'chrome://settings/payments',
+                url: 'sol://settings/payments',
                 profileId: options?.profileId,
               },
             }),
@@ -1007,7 +1007,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'bell.badge',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'chrome://settings/content/notifications',
+                url: 'sol://settings/content/notifications',
                 profileId: options?.profileId,
               },
             }),

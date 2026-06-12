@@ -195,7 +195,7 @@ export class AgentTabsRendererService {
     return {
       ok: true,
       requestId,
-      // Conversation surfaces (browser-shell://chat?id=...) are the agent's own
+      // Conversation surfaces (sol://chat?id=...) are the agent's own
       // chat UI, never a controllable browser target. Listing them only pollutes
       // browser_tabs with uncontrollable "New Chat" rows the agent must
       // disambiguate from real web tabs. The bare newtab (no ?id=) stays — it is

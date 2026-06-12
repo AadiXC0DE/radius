@@ -2,7 +2,7 @@
 // process into a specific browser-shell window's renderer, which then
 // opens it as a new tab. Used by the native settings panel's profile
 // pane (Privacy, Passwords, Credit Cards, Notifications) to open
-// chrome:// pages in the correct profile window.
+// sol:// Chrome-WebUI aliases in the correct profile window.
 
 export const OPEN_URL_IN_TAB_EVENT = 'browser-shell:tabs:open-url'
 

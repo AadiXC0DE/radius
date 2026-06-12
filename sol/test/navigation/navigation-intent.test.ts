@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  classifyNavigationInput,
   extractSearchTermsFromUrl,
   getSearchProviderById,
   searchProviderFromNativeEnginesInfo,
@@ -109,4 +110,10 @@ test('search result urls expose the original search terms for history suggestion
     extractSearchTermsFromUrl('https://example.com/search?q=not-a-configured-provider'),
     null,
   )
+})
+
+test('sol aliases for unsafe chrome commands are treated as search input', () => {
+  const intent = classifyNavigationInput('sol://crash')
+  assert.equal(intent.direct, false)
+  assert.equal(intent.reason, 'unsafe-chrome-command')
 })

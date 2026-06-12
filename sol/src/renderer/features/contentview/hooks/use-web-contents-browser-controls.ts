@@ -1,6 +1,7 @@
 import { useCallback } from 'react'
 
 import { isValidAddressBarUrl, normalizeAddressBarInput } from '@renderer/features/navigation/lib/url'
+import { resolveInternalPageAlias } from '@shared/internal-pages/urls'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
 import {
   type BrowserWebContentsHandle,
@@ -30,7 +31,7 @@ export function useWebContentsBrowserControls(
     if (!typedWebContents || typedWebContents.isDestroyed) return
     const target = normalizeAddressTarget(raw)
     if (!target) return
-    typedWebContents.loadURL(target)
+    typedWebContents.loadURL(resolveInternalPageAlias(target))
     onNavigate()
   }, [onNavigate, typedWebContents])
 

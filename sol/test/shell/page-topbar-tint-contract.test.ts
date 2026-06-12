@@ -23,7 +23,7 @@ test('Sol browser chrome consumes native top-edge color state', () => {
   assert.equal(normalizePageThemeColor('#36d'), '#3366dd')
   assert.equal(resolvePageTopBarTint('#000000', 'https://example.test')?.foregroundColor, 'rgba(255, 255, 255, 0.94)')
   assert.equal(resolvePageTopBarTint('#ffffff', 'https://example.test')?.foregroundColor, 'rgba(0, 0, 0, 0.84)')
-  assert.equal(resolvePageTopBarTint('#3367d6', 'browser-shell://newtab'), null)
+  assert.equal(resolvePageTopBarTint('#3367d6', 'sol://newtab'), null)
 
   const topBar = source('src/renderer/features/shell/components/browser-top-bar.tsx')
   const cellTopBar = source('src/renderer/features/shell/components/browser-cell-top-bar.tsx')
@@ -101,6 +101,6 @@ test('page top-bar tint color cache reuses exact and same-origin samples', () =>
   assert.equal(getCachedPageTopBarTintColor('file:///Users/dev/example.html#two'), '#123456')
   assert.equal(getCachedPageTopBarTintColor('file:///Users/dev/other.html'), null)
 
-  rememberPageTopBarTintColor('browser-shell://newtab', '#000000')
-  assert.equal(getCachedPageTopBarTintColor('browser-shell://newtab'), null)
+  rememberPageTopBarTintColor('sol://newtab', '#000000')
+  assert.equal(getCachedPageTopBarTintColor('sol://newtab'), null)
 })

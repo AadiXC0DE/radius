@@ -1603,7 +1603,7 @@ app.whenReady().then(async () => {
   enableChromeInternalPagesForAllProfiles(profileRegistry)
   await registerDownloadsForAllProfiles(profileRegistry)
   await registerDisplayMediaForAllProfiles(profileRegistry)
-  // Mount browser-shell:// for any profile sessions that already existed
+  // Mount sol:// for any profile sessions that already existed
   // before this launch. New profiles created after startup get registered
   // through `enableChromeInternalPages` in create-or-import-profile.ts.
   await registerInternalPagesForAllProfiles(profileRegistry)

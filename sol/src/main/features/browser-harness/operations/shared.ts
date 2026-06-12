@@ -230,7 +230,7 @@ export async function navigateInBackgroundAgentTab(
   // Open the Agent Tab directly at the target URL instead of opening the bare
   // newtab and re-navigating. The re-navigation aborts the tab's in-flight
   // newtab load, which Electron surfaces as a spurious ERR_ABORTED (-3)
-  // rejection naming browser-shell://chat/ even though the real navigation
+  // rejection naming sol://chat/ even though the real navigation
   // succeeds. Opening at the URL removes that race and never leaves the tab
   // stranded on the bare newtab for a later browser_run to drift onto.
   const { tab, wc } = await openBackgroundAgentTabTarget(context, 'browser_navigate', url)

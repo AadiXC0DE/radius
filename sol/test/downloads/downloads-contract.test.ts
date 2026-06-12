@@ -127,17 +127,17 @@ test('electron download snapshot observers unregister before self-removal', (t) 
   )
 })
 
-test('chrome downloads route is user-facing and no longer rewritten in browser-shell', () => {
+test('downloads route is canonical sol and chrome downloads aliases to it', () => {
   const urlsSource = readSource('src/shared/internal-pages/urls.ts')
   const runtimeSource = readSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
   const triggerSource = readSource('src/renderer/features/downloads/components/DownloadsTrigger.tsx')
 
   assert.match(urlsSource, /CHROME_DOWNLOADS_URL = 'chrome:\/\/downloads'/)
-  assert.match(urlsSource, /DOWNLOADS_URL = 'browser-shell:\/\/downloads'/)
+  assert.match(urlsSource, /DOWNLOADS_URL = 'sol:\/\/downloads'/)
   assert.match(runtimeSource, /resolveInternalPageAlias\(target\)/)
   assert.match(runtimeSource, /toUserFacingInternalPageUrl\(observedUrl\)/)
-  assert.match(triggerSource, /addTab\(CHROME_DOWNLOADS_URL\)/)
-  assert.doesNotMatch(urlsSource, /return `\$\{DOWNLOADS_URL\}/)
+  assert.match(triggerSource, /addTab\(DOWNLOADS_URL\)/)
+  assert.match(urlsSource, /return `\$\{DOWNLOADS_URL\}/)
 })
 
 test('native downloads refresh file icons after downloads finish', () => {

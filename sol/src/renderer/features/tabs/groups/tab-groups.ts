@@ -2,6 +2,7 @@ import {
   normalizeBrowserShellNavigationHistory,
   type BrowserShellPersistedNavigationHistory,
 } from '../../../../shared/tabs/tab-session.ts'
+import { toUserFacingInternalPageUrl } from '../../../../shared/internal-pages/urls.ts'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 
 export const TAB_GROUPS_STORAGE_KEY = 'browser-shell:tab-groups:v1'
@@ -55,6 +56,19 @@ export type PersistedTabGroupsSnapshot = {
   tabs: PersistedTabEntry[]
   groups: PersistedTabGroup[]
   activeTabIndex: number | null
+}
+
+function toUserFacingPersistedNavigationHistory(
+  navigationHistory: BrowserShellPersistedNavigationHistory | undefined,
+): BrowserShellPersistedNavigationHistory | undefined {
+  if (!navigationHistory) return undefined
+  return {
+    ...navigationHistory,
+    entries: navigationHistory.entries.map((entry) => ({
+      ...entry,
+      url: toUserFacingInternalPageUrl(entry.url),
+    })),
+  }
 }
 
 export type GroupedTabRenderItem<TabEntry> =
@@ -950,7 +964,9 @@ export function parseTabGroupsSnapshot(raw: string | null): PersistedTabGroupsSn
       tabs: parsed.tabs
         .filter((tab): tab is PersistedTabEntry => typeof tab?.url === 'string' && tab.url.length > 0)
         .map((tab) => {
-          const navigationHistory = normalizeBrowserShellNavigationHistory(tab.navigationHistory)
+          const navigationHistory = toUserFacingPersistedNavigationHistory(
+            normalizeBrowserShellNavigationHistory(tab.navigationHistory),
+          )
           const chat = normalizePersistedTabChatRestoreMetadata(tab.chat)
           const openerTabIndex = typeof tab.openerTabIndex === 'number' && Number.isInteger(tab.openerTabIndex)
             ? tab.openerTabIndex
@@ -959,7 +975,7 @@ export function parseTabGroupsSnapshot(raw: string | null): PersistedTabGroupsSn
             ? tab.favicons.filter((favicon): favicon is string => typeof favicon === 'string' && favicon.length > 0)
             : []
           return {
-            url: tab.url,
+            url: toUserFacingInternalPageUrl(tab.url),
             ...(typeof tab.title === 'string' && tab.title.length > 0
               ? { title: tab.title }
               : {}),

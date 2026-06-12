@@ -2,11 +2,12 @@ import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contra
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '../chat/contracts.ts'
 import type { BrowserShellWorkspaceKind } from '../worktrees/contracts'
 
-export const NEWTAB_START_CHAT_COMMAND_ORIGIN = 'browser-shell://chat'
-export const LEGACY_NEWTAB_START_CHAT_COMMAND_ORIGIN = 'browser-shell://newtab'
+export const NEWTAB_START_CHAT_COMMAND_ORIGIN = 'sol://chat'
+export const LEGACY_NEWTAB_START_CHAT_COMMAND_ORIGIN = 'sol://newtab'
 
 function isNewtabCommandUrl(url: URL): boolean {
-  return url.protocol === 'browser-shell:' && (url.hostname === 'chat' || url.hostname === 'newtab')
+  return (url.protocol === 'sol:' || url.protocol === 'browser-shell:') &&
+    (url.hostname === 'chat' || url.hostname === 'newtab')
 }
 
 /**

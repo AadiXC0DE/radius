@@ -18,7 +18,7 @@ import {
   type NewtabHostWebContents,
 } from './newtab-host-bridge'
 import type { DefaultBrowserStatus, SetDefaultBrowserResponse } from '@shared/default-browser/contracts'
-import { NEWTAB_URL } from '@shared/internal-pages/urls'
+import { NEWTAB_URL, resolveInternalPageAlias } from '@shared/internal-pages/urls'
 import {
   extractHtmlContentFromPayload,
   extractImageAttachmentsFromPayload,
@@ -103,7 +103,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     const duplicate = shouldSkipDuplicateMessage('newtab:open-url', rawPayload)
     const url = String(payload?.url || '')
     if (duplicate) return
-    if (url) onOpenUrl(url)
+    if (url) onOpenUrl(resolveInternalPageAlias(url))
   }
 
   const handleStartChat = (rawPayload: unknown) => {
@@ -282,7 +282,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
         if (shouldSkipDuplicateMessage('newtab:open-url', payload)) {
           return true
         }
-        onOpenUrl(openUrl)
+        onOpenUrl(resolveInternalPageAlias(openUrl))
         return true
       }
 

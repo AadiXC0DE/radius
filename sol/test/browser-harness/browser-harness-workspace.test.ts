@@ -306,12 +306,12 @@ test('browser harness does not trust a numeric renderer tab id when the current 
       url: 'https://www.tumblr.com/',
     },
     openBrowserTabs: [
-      { tabId: '1', title: 'New Tab', url: 'browser-shell://newtab/' },
+      { tabId: '1', title: 'New Tab', url: 'sol://newtab/' },
       { tabId: '2', title: 'Trending topics on Tumblr', url: 'https://www.tumblr.com/' },
     ],
   }
   const candidates = [
-    { id: 2, url: 'browser-shell://newtab/', destroyed: false },
+    { id: 2, url: 'sol://newtab/', destroyed: false },
     { id: 3, url: 'https://www.tumblr.com/', destroyed: false },
   ].map((candidate) => ({
     id: candidate.id,
@@ -363,8 +363,8 @@ test('browser harness claim resolution does not trust stale tab ids over the req
     },
   }
   const candidates = [
-    { id: 2, url: 'browser-shell://newtab/', destroyed: false },
-    { id: 3, url: 'browser-shell://newtab/', destroyed: false },
+    { id: 2, url: 'sol://newtab/', destroyed: false },
+    { id: 3, url: 'sol://newtab/', destroyed: false },
     { id: 7, url: 'https://gatech.instructure.com/courses/553000/modules', destroyed: false },
   ].map((candidate) => ({
     id: candidate.id,
@@ -392,8 +392,8 @@ test('browser harness claim resolution fails closed when stale tab metadata has 
     },
   }
   const candidates = [
-    { id: 2, url: 'browser-shell://newtab/', destroyed: false },
-    { id: 3, url: 'browser-shell://newtab/', destroyed: false },
+    { id: 2, url: 'sol://newtab/', destroyed: false },
+    { id: 3, url: 'sol://newtab/', destroyed: false },
   ].map((candidate) => ({
     id: candidate.id,
     getURL: () => candidate.url,
@@ -437,17 +437,17 @@ test('browser harness tab identity does not alias hidden same-URL targets to the
 })
 
 test('browser harness refuses chat pages but allows newtab as a transient target', () => {
-  const chatContext = makeContext('browser-shell://chat/?id=chat%3Aabc')
+  const chatContext = makeContext('sol://chat/?id=chat%3Aabc')
   const chatCandidates = [
     {
       id: 42,
-      getURL: () => 'browser-shell://chat/?id=chat%3Aabc',
+      getURL: () => 'sol://chat/?id=chat%3Aabc',
       isDestroyed: () => false,
     },
   ]
 
-  assert.equal(isBrowserHarnessDisallowedTargetUrl('browser-shell://chat/?id=chat%3Aabc'), true)
-  assert.equal(isBrowserHarnessDisallowedTargetUrl('browser-shell://newtab/'), false)
+  assert.equal(isBrowserHarnessDisallowedTargetUrl('sol://chat/?id=chat%3Aabc'), true)
+  assert.equal(isBrowserHarnessDisallowedTargetUrl('sol://newtab/'), false)
   assert.equal(isBrowserHarnessDisallowedTargetUrl('https://example.com/'), false)
 
   assert.throws(
@@ -462,12 +462,12 @@ test('browser harness refuses chat pages but allows newtab as a transient target
     findBrowserHarnessTargetCandidate(chatContext, chatCandidates, { allowDisallowedInitialTarget: true })?.id,
     42,
   )
-  assert.doesNotThrow(() => assertBrowserHarnessTargetAllowed(makeContext('browser-shell://newtab/')))
+  assert.doesNotThrow(() => assertBrowserHarnessTargetAllowed(makeContext('sol://newtab/')))
 })
 
 test('browser harness refuses fullscreen chat context instead of aliasing to a stale browser tab id', () => {
   const context: SolAgentHostBrowserHarnessContext = {
-    ...makeContext('browser-shell://chat/?id=chat%3Afullscreen'),
+    ...makeContext('sol://chat/?id=chat%3Afullscreen'),
     identity: {
       ...makeContext().identity,
       browserTabId: 2,
@@ -475,15 +475,15 @@ test('browser harness refuses fullscreen chat context instead of aliasing to a s
     currentBrowserTab: {
       tabId: '2',
       title: 'Chat',
-      url: 'browser-shell://chat/?id=chat%3Afullscreen',
+      url: 'sol://chat/?id=chat%3Afullscreen',
     },
     openBrowserTabs: [
-      { tabId: '1', title: 'New Tab', url: 'browser-shell://newtab/' },
+      { tabId: '1', title: 'New Tab', url: 'sol://newtab/' },
       { tabId: '2', title: 'Trending topics on Tumblr', url: 'https://www.tumblr.com/' },
     ],
   }
   const candidates = [
-    { id: 2, url: 'browser-shell://newtab/', destroyed: false },
+    { id: 2, url: 'sol://newtab/', destroyed: false },
     { id: 3, url: 'https://www.tumblr.com/', destroyed: false },
   ].map((candidate) => ({
     id: candidate.id,

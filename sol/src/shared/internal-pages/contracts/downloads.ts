@@ -2,7 +2,7 @@ import { channel, defineInternalPage } from '@shared/internal-pages/define'
 import type { DownloadRecord } from '@shared/downloads/types'
 
 export const DOWNLOADS_PAGE = defineInternalPage({
-  scheme: 'browser-shell',
+  scheme: 'sol',
   pattern: '/downloads',
   outputDir: 'downloads',
   pageMessages: {
