@@ -2,8 +2,10 @@ import * as React from 'react';
 import { EditToolPresentation } from './Presentation';
 import { detectLanguageFromPath, getSetiIconData } from '../../agent-items/languageIcon';
 import { normalizeLanguage } from '../../helpers/diffUtils';
-import { deriveFileResultViewModel, deriveIsNewFile, extractFileResults, fileContentFromToolContent, getFileName, toolContentToString, } from '../../helpers/toolViewUtils';
+import { deriveFileResultViewModel, deriveIsNewFile, extractFileResults, fileContentFromToolContent, getFileName, mergeToolResultDetails, toolContentToString, } from '../../helpers/toolViewUtils';
 import { useToolHostContext } from '../ToolHostContext';
+const EDIT_DIFF_ACTION_CLASS_NAME = 'inline-flex size-5 items-center justify-center rounded text-(--browser-chrome-icon) transition-colors hover:bg-black/5 hover:text-(--chat-message-text) dark:hover:bg-white/10';
+const EDIT_DIFF_FILE_NAME_CLASS_NAME = 'inline-flex min-w-0 max-w-[min(24rem,50vw)] truncate text-left font-normal text-(--theme-fg-muted) transition-colors hover:text-(--theme-fg-primary)';
 export const EditTool = ({ item, payload }) => {
     const { isGlobalStreaming, renderOpenInEditor, workspacePath, shimmerStyle } = useToolHostContext();
     const active = (item.status === 'started' || item.status === 'streaming') && isGlobalStreaming;
@@ -11,20 +13,21 @@ export const EditTool = ({ item, payload }) => {
         ((item.status === 'started' || item.status === 'streaming') && !isGlobalStreaming);
     const result = payload && typeof payload === 'object' ? payload.result : undefined;
     const success = result && typeof result === 'object' ? result.success : undefined;
+    const successView = mergeToolResultDetails(success);
     const error = (result && typeof result === 'object' ? result.error : undefined) ??
         (payload && typeof payload === 'object' ? payload.error : undefined);
     const args = payload && typeof payload === 'object' ? (payload.args ?? {}) : {};
     const streamingOutput = toolContentToString(payload?.streamingOutput);
-    const path = (success && typeof success === 'object' ? success.path : undefined) ??
+    const path = (successView && typeof successView === 'object' ? successView.path : undefined) ??
         args?.path ??
         args?.file_path ??
         '';
-    const diffContent = React.useMemo(() => toolContentToString(success?.diffString) || toolContentToString(success?.diff), [success?.diffString, success?.diff]);
-    const beforeContent = toolContentToString(success?.beforeFullFileContent);
-    const afterContent = toolContentToString(success?.afterFullFileContent) ||
-        fileContentFromToolContent(success?.content) ||
+    const diffContent = React.useMemo(() => toolContentToString(successView?.diffString) || toolContentToString(successView?.diff), [successView?.diffString, successView?.diff]);
+    const beforeContent = toolContentToString(successView?.beforeFullFileContent);
+    const afterContent = toolContentToString(successView?.afterFullFileContent) ||
+        fileContentFromToolContent(successView?.content) ||
         toolContentToString(args?.content);
-    const fileResults = extractFileResults(success);
+    const fileResults = extractFileResults(successView);
     const fileName = React.useMemo(() => getFileName(path), [path]);
     const iconData = React.useMemo(() => getSetiIconData(path), [path]);
     const IconComponent = iconData.component;
@@ -34,25 +37,44 @@ export const EditTool = ({ item, payload }) => {
         return (<div className="space-y-1.5">
         {fileResults.map((fileSuccess, index) => {
                 const view = deriveFileResultViewModel(fileSuccess, index);
+                const childFileName = getFileName(view.filePath) || 'file';
                 const childIconData = getSetiIconData(view.filePath);
                 const ChildIconComponent = childIconData.component;
-                return (<EditToolPresentation key={`${view.filePath}-${index}`} active={active} wasCancelled={wasCancelled} hasError={Boolean(error)} fileName={getFileName(view.filePath) || 'file'} newFile={view.isNewFile} diffContent={view.diffContent} oldContent={view.beforeContent} newContent={view.afterContent} streamingOutput="" language={normalizeLanguage(detectLanguageFromPath(view.filePath))} linesAdded={view.linesAdded} linesRemoved={view.linesRemoved} replacements={view.replacements} shimmerStyle={shimmerStyle} leading={<ChildIconComponent className={`size-4 ${childIconData.colorClass}`} fontSize="1.85em"/>} actionSlot={renderOpenInEditor
+                return (<EditToolPresentation key={view.filePath} active={active} wasCancelled={wasCancelled} hasError={Boolean(error)} fileName={childFileName} newFile={view.isNewFile} diffContent={view.diffContent} oldContent={view.beforeContent} newContent={view.afterContent} streamingOutput="" language={normalizeLanguage(detectLanguageFromPath(view.filePath))} linesAdded={view.linesAdded} linesRemoved={view.linesRemoved} replacements={view.replacements} shimmerStyle={shimmerStyle} leading={<ChildIconComponent className={`size-4 ${childIconData.colorClass}`} fontSize="1.85em"/>} actionSlot={renderOpenInEditor
                         ? renderOpenInEditor(view.filePath, {
                             workspacePath,
                             variant: 'button',
                             size: 'sm',
                             showLabel: false,
+                            className: EDIT_DIFF_ACTION_CLASS_NAME,
+                        })
+                        : undefined} fileNameSlot={renderOpenInEditor
+                        ? renderOpenInEditor(view.filePath, {
+                            workspacePath,
+                            variant: 'link',
+                            showLabel: true,
+                            className: EDIT_DIFF_FILE_NAME_CLASS_NAME,
+                            children: childFileName,
                         })
                         : undefined} debugFilePath={view.filePath}/>);
             })}
       </div>);
     }
-    return (<EditToolPresentation active={active} wasCancelled={wasCancelled} hasError={Boolean(error)} fileName={fileName || 'file'} newFile={deriveIsNewFile(beforeContent, afterContent, success?.newFile)} diffContent={diffContent} oldContent={beforeContent} newContent={afterContent} streamingOutput={streamingOutput} language={language} linesAdded={success?.linesAdded} linesRemoved={success?.linesRemoved} replacements={success?.replacements} shimmerStyle={shimmerStyle} leading={<IconComponent className={`size-4 ${iconData.colorClass}`} fontSize="1.85em"/>} actionSlot={canOpenInEditor && renderOpenInEditor
+    return (<EditToolPresentation active={active} wasCancelled={wasCancelled} hasError={Boolean(error)} fileName={fileName || 'file'} newFile={deriveIsNewFile(beforeContent, afterContent, successView?.newFile)} diffContent={diffContent} oldContent={beforeContent} newContent={afterContent} streamingOutput={streamingOutput} language={language} linesAdded={successView?.linesAdded} linesRemoved={successView?.linesRemoved} replacements={successView?.replacements} shimmerStyle={shimmerStyle} leading={<IconComponent className={`size-4 ${iconData.colorClass}`} fontSize="1.85em"/>} actionSlot={canOpenInEditor && renderOpenInEditor
             ? renderOpenInEditor(path, {
                 workspacePath,
                 variant: 'button',
                 size: 'sm',
                 showLabel: false,
+                className: EDIT_DIFF_ACTION_CLASS_NAME,
+            })
+            : undefined} fileNameSlot={canOpenInEditor && renderOpenInEditor
+            ? renderOpenInEditor(path, {
+                workspacePath,
+                variant: 'link',
+                showLabel: true,
+                className: EDIT_DIFF_FILE_NAME_CLASS_NAME,
+                children: fileName || 'file',
             })
             : undefined} debugFilePath={String(path)}/>);
 };

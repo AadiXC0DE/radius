@@ -96,6 +96,14 @@ export function toolContentToString(value: unknown): string {
   return textFromContentBlock(value)
 }
 
+export function mergeToolResultDetails(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+  const record = value as Record<string, unknown>
+  const details = record.details
+  if (!details || typeof details !== 'object' || Array.isArray(details)) return value
+  return { ...record, ...(details as Record<string, unknown>) }
+}
+
 const FILE_WRITE_STATUS_RE =
   /^(?:successfully\s+)?(?:wrote|written|created|updated)\s+([\d,]+)\s+bytes?\s+to\s+.+$/i
 

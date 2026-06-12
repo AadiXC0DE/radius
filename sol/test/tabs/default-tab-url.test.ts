@@ -3,6 +3,7 @@ import test from 'node:test'
 
 import {
   DOWNLOADS_URL,
+  EDITING_EVENTS_URL,
   NEWTAB_URL,
   resolveInternalPageAlias,
   toUserFacingInternalPageUrl,
@@ -33,8 +34,12 @@ test('chrome webui routes display as sol aliases while loading chrome internals'
 
 test('sol-owned internal pages are canonical sol routes', () => {
   assert.equal(DOWNLOADS_URL, 'sol://downloads')
+  assert.equal(EDITING_EVENTS_URL, 'sol://editing-events')
   assert.equal(resolveInternalPageAlias('chrome://downloads'), 'sol://downloads')
   assert.equal(resolveInternalPageAlias('browser-shell://downloads/index.html'), 'sol://downloads')
+  assert.equal(resolveInternalPageAlias('sol://editing-events'), 'sol://editing-events')
+  assert.equal(resolveInternalPageAlias('browser-shell://editing-events'), 'sol://editing-events')
   assert.equal(toUserFacingInternalPageUrl('browser-shell://chat/?id=abc'), 'sol://chat/?id=abc')
   assert.equal(toUserFacingInternalPageUrl('browser-shell://downloads/index.html'), 'sol://downloads')
+  assert.equal(toUserFacingInternalPageUrl('browser-shell://editing-events'), 'sol://editing-events')
 })

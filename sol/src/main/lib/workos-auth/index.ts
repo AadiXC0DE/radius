@@ -18,6 +18,7 @@ import {
   getSessionId,
   getSignInUrl,
   handleCallbackUrl,
+  isWorkOSAuthCallbackUrl,
   passwordSignIn,
   passwordSignUp,
   verifyEmail,

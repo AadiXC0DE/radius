@@ -7,6 +7,7 @@ export const CHROME_URL_PREFIX = 'chrome://'
 export const NEWTAB_URL = 'sol://chat/'
 export const LEGACY_NEWTAB_URL = 'sol://newtab/'
 export const TERMINAL_URL = 'sol://terminal/'
+export const EDITING_EVENTS_URL = 'sol://editing-events'
 export const CHROME_NEWTAB_URL = 'chrome://newtab'
 export const CHROME_NEW_TAB_PAGE_URL = 'chrome://new-tab-page'
 export const DOWNLOADS_URL = 'sol://downloads'
@@ -16,6 +17,7 @@ export const CHROME_PRINT_URL = 'chrome://print'
 const SOL_INTERNAL_PAGE_HOSTS = new Set([
   'chat',
   'downloads',
+  'editing-events',
   'newtab',
   'tab-tearout-debug',
   'terminal',

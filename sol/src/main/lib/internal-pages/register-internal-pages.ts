@@ -14,6 +14,7 @@ import {
 } from '@shared/internal-pages/define'
 import { CHAT_PAGE } from '@shared/internal-pages/contracts/chat'
 import { DOWNLOADS_PAGE } from '@shared/internal-pages/contracts/downloads'
+import { EDITING_EVENTS_PAGE } from '@shared/internal-pages/contracts/editing-events'
 import { TAB_TEAROUT_DEBUG_PAGE } from '@shared/internal-pages/contracts/tab-tearout-debug'
 
 // Catalogue of every internal page Sol ships. Each entry is a
@@ -23,6 +24,7 @@ import { TAB_TEAROUT_DEBUG_PAGE } from '@shared/internal-pages/contracts/tab-tea
 // source under `src/renderer/internal-pages/<name>/`.
 export const INTERNAL_PAGES: readonly InternalPage[] = [
   TAB_TEAROUT_DEBUG_PAGE,
+  EDITING_EVENTS_PAGE,
   DOWNLOADS_PAGE,
   CHAT_PAGE,
 ]
