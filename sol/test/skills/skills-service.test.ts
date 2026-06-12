@@ -172,6 +172,22 @@ test('browser-shell skills service exposes the bundled captcha solver skill for 
   })
 })
 
+test('browser-shell skills service exposes the bundled github skill for Pi', async () => {
+  await withTempSkills(async () => {
+    const defaultPaths = getDefaultSkillPaths()
+    const githubSkillPath = defaultPaths.find((path) =>
+      path.endsWith(join('assets', 'default-skills', 'github', 'SKILL.md'))
+    )
+
+    assert.ok(githubSkillPath)
+    const content = await readFile(githubSkillPath, 'utf8')
+    assert.match(content, /name: github/)
+    assert.match(content, /gh pr diff/)
+    assert.match(content, /references\/url-cookbook\.md/)
+    assert.match(content, /Never run `gh auth token`/)
+  })
+})
+
 test('browser-shell skills service returns full content for a skill', async () => {
   await withTempSkills(async ({ inspectorDir }) => {
     await writeSkill(inspectorDir, 'full-skill', 'Full skill instructions.')
