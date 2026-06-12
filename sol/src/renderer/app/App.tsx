@@ -872,11 +872,6 @@ function AppShell() {
   })
 
   useEffect(() => {
-    document.body.setAttribute('data-chat-open', String(rightPanelOpen))
-    return () => document.body.removeAttribute('data-chat-open')
-  }, [rightPanelOpen])
-
-  useEffect(() => {
     void window.browserShell.setTrafficLightsVisible(!(isPwaWindow || (isSidebar && sidebarCollapsed)))
   }, [isPwaWindow, isSidebar, sidebarCollapsed])
 
