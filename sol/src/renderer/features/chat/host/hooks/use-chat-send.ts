@@ -91,6 +91,15 @@ interface PrepareSendRequest {
   text: string
 }
 
+function preparedRuntimeMetadata(
+  chatContext: BrowserShellChatContextPayload,
+): Pick<ChatMessageMetadata, 'provider' | 'model'> {
+  return {
+    provider: chatContext.runtime.provider,
+    model: chatContext.runtime.model,
+  }
+}
+
 export function useChatSend(options: UseChatSendOptions): {
   prepareSendText: (
     text: string,
@@ -227,7 +236,10 @@ export function useChatSend(options: UseChatSendOptions): {
 
       const input = {
         text: prepared.text,
-        metadata: prepared.metadata,
+        metadata: {
+          ...prepared.metadata,
+          ...preparedRuntimeMetadata(chatContext),
+        },
       }
       if (prepareSend) {
         await sendMessageWithPreflight(input, {
@@ -253,6 +265,7 @@ export function useChatSend(options: UseChatSendOptions): {
           text: prepared.text,
           metadata: {
             ...prepared.metadata,
+            ...preparedRuntimeMetadata(optionsRef.current.chatContext),
             delivery: 'steer',
           },
         },
