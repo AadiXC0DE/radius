@@ -44,6 +44,15 @@ export interface UserMessageEntryRecord {
   entry: UserMessageEntry
 }
 
+export interface ModelChangeEvent {
+  key: string
+  beforeUserMessageKey: string
+  fromModelId: string
+  toModelId: string
+  fromModelLabel: string
+  toModelLabel: string
+}
+
 export interface PendingPermissionSurface {
   pendingPermissionItem: ToolItem | null
   transcriptAgentRuns: AgentRunEntry[]
@@ -180,6 +189,46 @@ export function buildUserMessageEntryRecords(
     }
   })
   return records
+}
+
+function defaultModelLabel(modelId: string): string {
+  const modelName = modelId.split('/').pop() || modelId
+  return modelName
+    .split('-')
+    .filter(Boolean)
+    .map((part) => {
+      if (/^gpt$/i.test(part)) return 'GPT'
+      if (/^api$/i.test(part)) return 'API'
+      return part.charAt(0).toUpperCase() + part.slice(1)
+    })
+    .join(' ')
+}
+
+export function buildModelChangeEvents(
+  entries: readonly UserMessageEntry[],
+  resolveModelLabel: (modelId: string) => string = defaultModelLabel,
+): ModelChangeEvent[] {
+  const events: ModelChangeEvent[] = []
+  let previousModelId: string | undefined
+
+  for (const entry of entries) {
+    if (entry.delivery === 'steer') continue
+    const modelId = entry.modelId?.trim()
+    if (!modelId) continue
+    if (previousModelId && previousModelId !== modelId) {
+      events.push({
+        key: `model-change-${entry.key}`,
+        beforeUserMessageKey: entry.key,
+        fromModelId: previousModelId,
+        toModelId: modelId,
+        fromModelLabel: resolveModelLabel(previousModelId),
+        toModelLabel: resolveModelLabel(modelId),
+      })
+    }
+    previousModelId = modelId
+  }
+
+  return events
 }
 
 export type ProviderConnectionStatus = {

@@ -78,6 +78,7 @@ import {
 import {
   clampPiCodexIntelligenceLevelForRuntimeModel,
   clampPiCodexSpeedForRuntimeModel,
+  getPiRuntimeModelOption,
   intelligenceOptionsForPiRuntimeModel,
   shouldShowPiIntelligenceControl,
   speedOptionsForPiRuntimeModel,
@@ -99,6 +100,7 @@ import { ChatSurfaceLayout } from './chat-surface-layout'
 import {
   buildChatSurfaceAccentStyle,
   buildChatSurfaceLayoutStyle,
+  buildModelChangeEvents,
   buildPendingPermissionSurface,
   buildUserMessageEntryRecords,
   buildProviderConnectionStatus,
@@ -387,6 +389,13 @@ function ShellChatSurfaceControllerHost({
     userMessageEntryRecordsRef.current = nextRecords
     return nextRecords.map((record) => record.entry)
   }, [messages])
+  const resolveModelLabel = React.useCallback((modelId: string) => {
+    return getPiRuntimeModelOption(modelId)?.label ?? modelId
+  }, [])
+  const modelChangeEvents = React.useMemo(
+    () => buildModelChangeEvents(userMessageEntries, resolveModelLabel),
+    [resolveModelLabel, userMessageEntries],
+  )
   const pendingPermissionSurface = React.useMemo(
     () => buildPendingPermissionSurface(agentRuns),
     [agentRuns],
@@ -530,6 +539,7 @@ function ShellChatSurfaceControllerHost({
       <ChatScrollableTranscript<(typeof userMessageEntries)[number]>
         userMessageEntries={displayedUserMessageEntries}
         agentRunEntries={displayedAgentRuns}
+        modelChangeEvents={syntheticMarkdownStream.userMessageEntries ? [] : modelChangeEvents}
         renderUserMessage={renderUserMessage}
         renderAgentItem={renderAgentItem}
         isStreaming={displayedIsStreaming}
