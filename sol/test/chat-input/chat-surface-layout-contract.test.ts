@@ -378,6 +378,16 @@ test('fullscreen chat input drop animation releases its composited transform aft
   )
 })
 
+test('start-chat composer does not inherit the profile-tinted card glow', async () => {
+  const css = await readFile(browserShellCssPath, 'utf8')
+
+  assert.match(
+    css,
+    /\.start-chat-split-surface\s*\{[^}]*--chat-input-shadow:\s*none;/s,
+    'start-chat uses the shared chat input but should not show a profile-tinted shadow/glow',
+  )
+})
+
 test('first fullscreen chat message gets a quick one-shot fade-in', async () => {
   const [css, transcriptSource] = await Promise.all([
     readFile(browserShellCssPath, 'utf8'),
