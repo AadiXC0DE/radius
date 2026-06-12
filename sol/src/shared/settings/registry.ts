@@ -8,6 +8,7 @@ import type {
 
 export const SETTINGS_GROUP_DEFINITIONS: SettingsGroupDefinition[] = [
   { id: 'account', label: 'Account', icon: 'account' },
+  { id: 'general', label: 'General', icon: 'settings' },
   { id: 'tabs', label: 'Tabs', icon: 'tabs' },
   { id: 'privacy', label: 'Privacy', icon: 'privacy' },
   { id: 'profiles', label: 'Profiles', icon: 'users' },
@@ -33,8 +34,8 @@ export const SETTINGS_SECTION_DEFINITIONS: SettingsSectionDefinition[] = [
     label: 'General',
     groupId: 'general',
     icon: 'settings',
-    showInSidebar: false,
-    showInNativeGroup: false,
+    showInSidebar: true,
+    showInNativeGroup: true,
   },
   {
     id: 'tabs',
@@ -120,6 +121,7 @@ export const SETTINGS_SECTION_DEFINITIONS: SettingsSectionDefinition[] = [
 
 export const SETTINGS_NAV_SECTION_GROUPS: SettingsSectionId[][] = [
   ['account'],
+  ['general'],
   ['tabs'],
   ['privacy'],
   ['profiles'],
@@ -131,6 +133,7 @@ export const SETTINGS_NAV_SECTION_GROUPS: SettingsSectionId[][] = [
 
 export const SETTINGS_NATIVE_TOOLBAR_ITEMS: NativeSettingsToolbarItemSnapshot[] = [
   { id: 'account', label: 'Account', paneId: 'account', icon: 'person.crop.rectangle' },
+  { id: 'general', label: 'General', paneId: 'general', icon: 'gearshape' },
   { id: 'tabs', label: 'Tabs', paneId: 'tabs', icon: 'square.on.square' },
   { id: 'privacy', label: 'Privacy', paneId: 'privacy', icon: 'hand.raised' },
   { id: 'profiles', label: 'Profiles', paneId: 'profiles', icon: 'person.2' },

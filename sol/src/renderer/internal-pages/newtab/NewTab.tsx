@@ -53,6 +53,7 @@ import {
   toRecentProjectWorkspaceOptions,
   workspaceMetadataWithFallback,
 } from '@renderer/features/workspaces/lib/workspace-metadata'
+import { applyInternalPageTheme } from '@renderer/lib/internal-pages/theme'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
 import { NewtabMenuAnchor } from './components/newtab-menu-anchor'
 import { NewtabModelMenu } from './components/newtab-model-menu'
@@ -277,11 +278,10 @@ export default function NewTab() {
   const snapshotHandlersRef = React.useRef<NewtabSnapshotHandlers | null>(null)
   const { info, post } = useContentViewPage(CHAT_PAGE, {
     'theme:changed': ({ theme }) => {
-      document.documentElement.dataset.theme = theme
-      document.documentElement.classList.toggle('dark', theme === 'dark')
+      applyInternalPageTheme(theme)
     },
-    'profiles:updated': ({ colorHex }) => {
-      handleNewtabAccentUpdate({ colorHex })
+    'profiles:updated': ({ colorHex, offTheRecord }) => {
+      handleNewtabAccentUpdate({ colorHex, offTheRecord })
     },
     'newtab:focus-input': () => {
       window.requestAnimationFrame(() => {

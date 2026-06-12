@@ -166,6 +166,7 @@ export const CHAT_PAGE = defineInternalPage({
       profileId: string
       colorId: string
       colorHex: string
+      offTheRecord?: boolean
     }>(),
     'file-attachment:updated': channel<{
       fileNames: string[]

@@ -135,8 +135,8 @@
   listBackground.wantsLayer = YES;
   listBackground.layer.cornerRadius = 5.0;
   listBackground.layer.borderWidth = 1.0;
-  listBackground.layer.borderColor = [[NSColor separatorColor] colorWithAlphaComponent:0.12].CGColor;
-  listBackground.layer.backgroundColor = [[NSColor controlBackgroundColor] colorWithAlphaComponent:0.18].CGColor;
+  listBackground.layer.borderColor = SettingsListBorderColorForView(self.paneContainer).CGColor;
+  listBackground.layer.backgroundColor = SettingsListBackgroundColorForView(self.paneContainer).CGColor;
   [self.paneContainer addSubview:listBackground];
 
   NSScrollView* listScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(sidePadding, listY, listWidth, listHeight)];

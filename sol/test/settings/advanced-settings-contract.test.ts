@@ -590,10 +590,10 @@ test('native settings refreshes provider state after Pi config file edits', () =
 test('native settings list footers draw a continuous separator above controls', () => {
   assert.match(
     NATIVE_SETTINGS_SOURCE,
-    /SettingsListFooterSeparator\(CGFloat width\)[\s\S]*NSMakeRect\(-1\.0, -1\.0, width \+ 2\.0, 1\.0\)/,
+    /SettingsListFooterSeparator\(CGFloat width, NSView\* appearanceSourceView\)[\s\S]*NSMakeRect\(-1\.0, -1\.0, width \+ 2\.0, 1\.0\)/,
   )
   assert.equal(
-    NATIVE_SETTINGS_SOURCE.match(/SettingsListFooterSeparator\(innerWidth\)/g)?.length,
+    NATIVE_SETTINGS_SOURCE.match(/SettingsListFooterSeparator\(innerWidth, listContainer\)/g)?.length,
     2,
   )
 })

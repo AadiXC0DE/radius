@@ -30,12 +30,58 @@ static void AdjustTrailingReturnGlyphForButton(NSButton* button, CGFloat baselin
   (void)baselineOffset;
 }
 
-static NSView* SettingsListFooterSeparator(CGFloat width) {
+static BOOL SettingsAppearanceIsDark(NSAppearance* appearance) {
+  NSAppearance* resolvedAppearance = appearance ?: NSApp.effectiveAppearance;
+  NSArray<NSAppearanceName>* matches = @[ NSAppearanceNameDarkAqua, NSAppearanceNameAqua ];
+  NSAppearanceName bestMatch = [resolvedAppearance bestMatchFromAppearancesWithNames:matches];
+  return [bestMatch isEqualToString:NSAppearanceNameDarkAqua];
+}
+
+static BOOL SettingsViewUsesDarkAppearance(NSView* view) {
+  return SettingsAppearanceIsDark(view.effectiveAppearance ?: view.window.effectiveAppearance);
+}
+
+static NSColor* SettingsCardBackgroundColorForView(NSView* view) {
+  return SettingsViewUsesDarkAppearance(view)
+           ? [NSColor colorWithSRGBRed:0.180 green:0.158 blue:0.176 alpha:1.0]
+           : HexColor(0xE9E8EF);
+}
+
+static NSColor* SettingsCardBorderColorForView(NSView* view) {
+  return SettingsViewUsesDarkAppearance(view)
+           ? [[NSColor whiteColor] colorWithAlphaComponent:0.10]
+           : HexColor(0xDCDBE2);
+}
+
+static NSColor* SettingsListBackgroundColorForView(NSView* view) {
+  return SettingsViewUsesDarkAppearance(view)
+           ? [NSColor colorWithSRGBRed:0.160 green:0.142 blue:0.157 alpha:1.0]
+           : [NSColor controlBackgroundColor];
+}
+
+static NSColor* SettingsListFooterBackgroundColorForView(NSView* view) {
+  return SettingsViewUsesDarkAppearance(view)
+           ? [NSColor colorWithSRGBRed:0.190 green:0.170 blue:0.187 alpha:1.0]
+           : [NSColor windowBackgroundColor];
+}
+
+static NSColor* SettingsSeparatorColorForView(NSView* view, CGFloat alpha) {
+  CGFloat clampedAlpha = MAX(0.0, MIN(1.0, alpha));
+  return SettingsViewUsesDarkAppearance(view)
+           ? [[NSColor whiteColor] colorWithAlphaComponent:clampedAlpha]
+           : [[NSColor separatorColor] colorWithAlphaComponent:clampedAlpha];
+}
+
+static NSColor* SettingsListBorderColorForView(NSView* view) {
+  return SettingsSeparatorColorForView(view, SettingsViewUsesDarkAppearance(view) ? 0.12 : 0.18);
+}
+
+static NSView* SettingsListFooterSeparator(CGFloat width, NSView* appearanceSourceView) {
   // Lift the separator one pixel into the list viewport so it visually covers
   // the inset row divider that can sit directly above the footer controls.
   NSView* separator = [[NSView alloc] initWithFrame:NSMakeRect(-1.0, -1.0, width + 2.0, 1.0)];
   separator.wantsLayer = YES;
-  separator.layer.backgroundColor = [NSColor separatorColor].CGColor;
+  separator.layer.backgroundColor = SettingsListBorderColorForView(appearanceSourceView).CGColor;
   return separator;
 }
 

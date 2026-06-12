@@ -100,6 +100,21 @@ BOOL AnchorRectUsesScreenCoordinates(NSDictionary* payload) {
          [(NSString*)raw isEqualToString:@"screen"];
 }
 
+BOOL PayloadUsesDarkAppearance(NSDictionary* payload) {
+  id raw = payload[@"appearance"];
+  return [raw isKindOfClass:[NSString class]] &&
+         [(NSString*)raw isEqualToString:@"dark"];
+}
+
+NSAppearance* AppearanceForPayload(NSDictionary* payload) {
+  if (@available(macOS 10.14, *)) {
+    return [NSAppearance appearanceNamed:PayloadUsesDarkAppearance(payload)
+                                         ? NSAppearanceNameDarkAqua
+                                         : NSAppearanceNameAqua];
+  }
+  return nil;
+}
+
 // Renderer-supplied placement hint. `below` (default) anchors the menu
 // underneath the chevron with right edges aligned; `left` flips the
 // anchor so the menu sits to the LEFT of the chevron, vertically
@@ -898,6 +913,10 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
   menu.autoenablesItems = NO;
   menu.minimumWidth = kMenuMinWidth;
   menu.delegate = helper;
+  NSAppearance* appearance = AppearanceForPayload(payload);
+  if (appearance && [menu respondsToSelector:@selector(setAppearance:)]) {
+    [(id)menu setAppearance:appearance];
+  }
   if (@available(macOS 14.0, *)) {
     menu.presentationStyle = NSMenuPresentationStyleRegular;
   }

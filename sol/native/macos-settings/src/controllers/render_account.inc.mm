@@ -22,9 +22,9 @@
 
   NSView* card = [[NSView alloc] initWithFrame:NSMakeRect(cardX, cardY, cardWidth, cardHeight)];
   card.wantsLayer = YES;
-  card.layer.backgroundColor = HexColor(0xE9E8EF).CGColor;
+  card.layer.backgroundColor = SettingsCardBackgroundColorForView(self.paneContainer).CGColor;
   card.layer.cornerRadius = 6.0;
-  card.layer.borderColor = HexColor(0xDAD9E0).CGColor;
+  card.layer.borderColor = SettingsCardBorderColorForView(self.paneContainer).CGColor;
   card.layer.borderWidth = 1.0;
   [self.paneContainer addSubview:card];
 
@@ -50,7 +50,7 @@
     if (index > 0) {
       NSView* separator = [[NSView alloc] initWithFrame:NSMakeRect(sidePadding, rowY + rowHeight, cardWidth - (sidePadding * 2.0), 1.0)];
       separator.wantsLayer = YES;
-      separator.layer.backgroundColor = [[NSColor separatorColor] colorWithAlphaComponent:0.22].CGColor;
+      separator.layer.backgroundColor = SettingsSeparatorColorForView(self.paneContainer, 0.18).CGColor;
       [card addSubview:separator];
     }
 

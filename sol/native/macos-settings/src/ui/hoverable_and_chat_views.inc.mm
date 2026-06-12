@@ -193,7 +193,7 @@ static void ClearCustomHoverStateInView(NSView* view) {
 
   self.separator = [[NSView alloc] initWithFrame:NSZeroRect];
   self.separator.wantsLayer = YES;
-  self.separator.layer.backgroundColor = HexColor(0xD7D2D2).CGColor;
+  self.separator.layer.backgroundColor = SettingsSeparatorColorForView(self, 0.16).CGColor;
   [self addSubview:self.separator];
 
   self.iconPlate = [[NSView alloc] initWithFrame:NSZeroRect];
@@ -208,7 +208,7 @@ static void ClearCustomHoverStateInView(NSView* view) {
 
   self.labelField = [NSTextField labelWithString:@""];
   self.labelField.font = [NSFont systemFontOfSize:14 weight:NSFontWeightMedium];
-  self.labelField.textColor = HexColor(0x2D2828);
+  self.labelField.textColor = [NSColor labelColor];
   [self addSubview:self.labelField];
 
   self.actionButton = [NSButton buttonWithTitle:@"" target:nil action:nil];
@@ -298,7 +298,7 @@ static void ClearCustomHoverStateInView(NSView* view) {
 
   self.separator = [[NSView alloc] initWithFrame:NSZeroRect];
   self.separator.wantsLayer = YES;
-  self.separator.layer.backgroundColor = [NSColor separatorColor].CGColor;
+  self.separator.layer.backgroundColor = SettingsSeparatorColorForView(self, 0.16).CGColor;
   [self addSubview:self.separator];
 
   return self;
@@ -349,6 +349,7 @@ static void ClearCustomHoverStateInView(NSView* view) {
   self.subtitleLabel.textColor = secondaryText;
   self.statusDot.layer.backgroundColor = (statusColor ?: [NSColor systemGrayColor]).CGColor;
   self.statusDot.toolTip = statusLabel ?: @"";
+  self.separator.layer.backgroundColor = SettingsSeparatorColorForView(self, 0.16).CGColor;
   self.separator.hidden = !drawsSeparator;
   [self setNeedsLayout:YES];
 }

@@ -1,0 +1,228 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import test from 'node:test'
+
+import {
+  nextThemePreferenceForToggle,
+  normalizeThemePreference,
+  resolveEffectiveTheme,
+  resolveEffectiveUiTheme,
+} from '../../src/renderer/shared/hooks/use-appearance.ts'
+
+const root = process.cwd()
+
+function source(path: string): string {
+  return readFileSync(join(root, path), 'utf8')
+}
+
+test('appearance preference resolves system, explicit themes, and shortcut toggles', () => {
+  assert.equal(normalizeThemePreference('light'), 'light')
+  assert.equal(normalizeThemePreference('dark'), 'dark')
+  assert.equal(normalizeThemePreference('system'), 'system')
+  assert.equal(normalizeThemePreference('purple'), 'system')
+  assert.equal(normalizeThemePreference(null), 'system')
+
+  assert.equal(resolveEffectiveTheme('system', true), 'dark')
+  assert.equal(resolveEffectiveTheme('system', false), 'light')
+  assert.equal(resolveEffectiveTheme('dark', false), 'dark')
+  assert.equal(resolveEffectiveTheme('light', true), 'light')
+  assert.equal(resolveEffectiveUiTheme('light'), 'light')
+  assert.equal(resolveEffectiveUiTheme('light', 'dark'), 'dark')
+  assert.equal(resolveEffectiveUiTheme('dark', 'dark'), 'dark')
+
+  assert.equal(nextThemePreferenceForToggle('dark'), 'light')
+  assert.equal(nextThemePreferenceForToggle('light'), 'dark')
+})
+
+test('renderer appearance wiring uses persisted settings and private root state', () => {
+  const hook = source('src/renderer/shared/hooks/use-appearance.ts')
+  const app = source('src/renderer/app/App.tsx')
+  const main = source('src/main/index.ts')
+
+  assert.match(hook, /getSettingsPreferences\(\)/)
+  assert.match(hook, /onSettingsPreferencesUpdated/)
+  assert.match(hook, /updateSettingsPreferences\(\{\s*themePreference: preference/s)
+  assert.match(hook, /root\.classList\.toggle\('dark', isDark\)/)
+  assert.match(hook, /root\.setAttribute\('data-theme', effectiveTheme\)/)
+  assert.match(hook, /root\.setAttribute\('data-theme-preference', themePreference\)/)
+
+  assert.match(app, /import \{ useAppearance \} from '@renderer\/shared\/hooks\/use-appearance'/)
+  assert.doesNotMatch(app, /function useDarkMode\(/)
+  assert.match(app, /import \{ buildProfileFrameStyle \} from '@renderer\/features\/profiles\/lib\/profile-frame-style'/)
+  assert.doesNotMatch(app, /const PROFILE_TINT_OPACITY_PCT/)
+  assert.match(app, /const privateBrowsing = currentProfile\?\.offTheRecord === true/)
+  assert.match(app, /data-private-browsing=\{privateBrowsing \? 'true' : 'false'\}/)
+  assert.match(app, /ActivePageTintFrameSync enabled=\{!isPwaWindow && !isSidebar && !privateBrowsing\}/)
+  assert.match(app, /const \{ profiles, openProfileWindow, currentProfile \} = useProfiles\(\)/)
+  assert.match(app, /forceTheme: privateBrowsing \? 'dark' : undefined/)
+
+  assert.match(main, /nativeTheme/)
+  assert.match(main, /nativeTheme\.themeSource = getNativeSettingsPreferences\(\)\.themePreference/)
+})
+
+test('native settings expose a General Appearance menu backed by themePreference', () => {
+  const registry = source('src/shared/settings/registry.ts')
+  const snapshot = source('src/main/features/settings/settings-snapshot-builder.ts')
+  const types = source('src/shared/settings/types.ts')
+
+  assert.match(registry, /\{ id: 'general', label: 'General', icon: 'settings' \}/)
+  assert.match(registry, /id: 'general'[\s\S]*showInSidebar: true/)
+  assert.match(snapshot, /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'account'[\s\S]*'general'[\s\S]*'tabs'/)
+  assert.match(snapshot, /case 'general':[\s\S]*infoRow\('theme-preference'[\s\S]*buildThemePreferenceMenuOptions/)
+  assert.match(snapshot, /key: 'themePreference' as const/)
+  assert.match(snapshot, /systemSymbol: 'circle\.lefthalf\.filled'/)
+  assert.match(types, /export type ThemePreference = 'light' \| 'dark' \| 'system'/)
+})
+
+test('native settings dark appearance uses shared adaptive surfaces', () => {
+  const drawing = source('native/macos-settings/src/common/drawing.inc.mm')
+  const rows = source('native/macos-settings/src/controllers/render_rows.inc.mm')
+  const account = source('native/macos-settings/src/controllers/render_account.inc.mm')
+  const profiles = source('native/macos-settings/src/controllers/render_profiles.inc.mm')
+  const chat = source('native/macos-settings/src/controllers/render_chat.inc.mm')
+  const shortcuts = source('native/macos-settings/src/controllers/render_shortcuts.inc.mm')
+
+  assert.match(drawing, /SettingsViewUsesDarkAppearance/)
+  assert.match(drawing, /SettingsCardBackgroundColorForView/)
+  assert.match(drawing, /SettingsListBackgroundColorForView/)
+  assert.match(drawing, /SettingsViewUsesDarkAppearance\(view\) \? 0\.12 : 0\.18/)
+  assert.match(drawing, /SettingsListFooterSeparator\(CGFloat width, NSView\* appearanceSourceView\)/)
+
+  assert.match(rows, /SettingsCardBackgroundColorForView\(self\.paneContainer\)/)
+  assert.match(rows, /SettingsCardBorderColorForView\(self\.paneContainer\)/)
+  assert.doesNotMatch(rows, /card\.layer\.backgroundColor = HexColor\(0xE9E8EF\)/)
+
+  assert.match(account, /SettingsCardBackgroundColorForView\(self\.paneContainer\)/)
+  assert.match(account, /SettingsCardBorderColorForView\(self\.paneContainer\)/)
+  assert.doesNotMatch(account, /card\.layer\.backgroundColor = HexColor\(0xE9E8EF\)/)
+
+  assert.match(profiles, /SettingsListBackgroundColorForView\(self\.paneContainer\)/)
+  assert.match(profiles, /SettingsListFooterBackgroundColorForView\(listContainer\)/)
+  assert.match(profiles, /listContainer\.layer\.masksToBounds = YES/)
+  assert.match(chat, /SettingsListBackgroundColorForView\(self\.paneContainer\)/)
+  assert.match(chat, /SettingsCardBackgroundColorForView\(self\.paneContainer\)/)
+  assert.doesNotMatch(chat, /color:HexColor\(0x312D2D\)/)
+  assert.doesNotMatch(chat, /card\.layer\.backgroundColor = HexColor\(0xE9E8EF\)/)
+
+  assert.match(shortcuts, /SettingsListBackgroundColorForView\(self\.paneContainer\)/)
+  assert.match(shortcuts, /SettingsListBorderColorForView\(self\.paneContainer\)/)
+})
+
+test('private browsing theme is frame-scoped and token-driven', () => {
+  const styles = source('src/renderer/shared/styles/browser-shell.css')
+  const profileSwitcher = source('src/renderer/features/profiles/components/profile-switcher-button.tsx')
+  const addressBar = source('src/renderer/features/navigation/components/address-bar.tsx')
+  const hatGlasses = source('src/renderer/shared/icons/hat-glasses.ts')
+
+  assert.match(
+    styles,
+    /\.window-frame\[data-private-browsing='true'\]:not\(\[data-app-mode='pwa'\]\)\s*\{[\s\S]*--private-accent:/,
+  )
+  assert.match(
+    styles,
+    /\.window-frame\[data-private-browsing='true'\]:not\(\[data-app-mode='pwa'\]\)\s*\{[\s\S]*--theme-surface-chrome:/,
+  )
+  assert.match(
+    styles,
+    /\.window-frame\[data-private-browsing='true'\]:not\(\[data-app-mode='pwa'\]\)\s*\{[\s\S]*--chat-canvas:/,
+  )
+  assert.match(
+    styles,
+    /:root\.dark \.window-frame\[data-private-browsing='true'\]:not\(\[data-app-mode='pwa'\]\)/,
+  )
+  assert.match(styles, /\.browser-private-site-badge/)
+  assert.match(styles, /\.profile-switcher-pill\[data-private-browsing='true'\]/)
+  assert.match(
+    styles,
+    /:root\.dark\s*\{[\s\S]*--browser-bookmarks-bar-bg:\s*color-mix\(in srgb, var\(--pane-bg-solid\) 92%, var\(--theme-surface-chrome\) 8%\);/,
+  )
+  assert.match(
+    styles,
+    /\.window-frame\[data-private-browsing='true'\]:not\(\[data-app-mode='pwa'\]\)\s*\{[\s\S]*--browser-bookmarks-bar-bg:\s*color-mix\(in srgb, var\(--pane-bg-solid\) 92%, var\(--private-chrome\) 8%\);/,
+  )
+
+  assert.match(hatGlasses, /createLucideIcon\('hat-glasses'/)
+  assert.match(profileSwitcher, /HatGlasses/)
+  assert.match(profileSwitcher, /data-private-browsing=\{privateBrowsing \? 'true' : 'false'\}/)
+  assert.match(addressBar, /HatGlasses/)
+  assert.match(addressBar, /privateBrowsing = currentProfile\?\.offTheRecord === true/)
+  assert.match(addressBar, /browser-private-site-badge/)
+})
+
+test('profile switcher menu exposes incognito window action', () => {
+  const nativeMenu = source('native/macos-settings/src/menus/profile_menu_napi.inc.mm')
+  const menuHelper = source('native/macos-settings/src/menus/menu_helpers.inc.mm')
+  const profileIpc = source('src/main/features/profiles/ipc/register-profile-ipc.ts')
+  const contracts = source('src/shared/profiles/contracts.ts')
+  const profileSwitcher = source('src/renderer/features/profiles/components/profile-switcher-button.tsx')
+
+  assert.match(nativeMenu, /Incognito/)
+  assert.match(nativeMenu, /@selector\(openPrivateWindow:\)/)
+  assert.match(menuHelper, /self\.selectedAction = @"open-private-window"/)
+  assert.match(profileIpc, /result\.action === 'open-private-window'/)
+  assert.match(contracts, /action: 'open-private-window'/)
+  assert.match(profileSwitcher, /window\.browserShell\.openPrivateWindow\(\)/)
+})
+
+test('native overlays receive explicit appearance payloads', () => {
+  const nativeAppearance = source('src/main/lib/native-appearance.ts')
+  const omnibarMain = source('src/main/features/navigation/omnibar-overlay.ts')
+  const tabSearchMain = source('src/main/features/tabs/tab-search.ts')
+  const splitWithTabMain = source('src/main/features/tabs/split-with-tab.ts')
+  const tabTearoutMain = source('src/main/features/tabs/tab-tearout.ts')
+  const omnibarNative = source('native/macos-omnibar-overlay/src/omnibar_overlay_bridge.mm')
+  const tabSearchNative = source('native/macos-tab-search-popover/src/tab_search_popover_bridge.mm')
+  const tabTearoutNative = source('native/macos-tab-tearout-preview/src/tab_tearout_preview_bridge.mm')
+
+  assert.match(nativeAppearance, /nativeTheme\.shouldUseDarkColors/)
+  assert.match(nativeAppearance, /getNativeAppearanceForWindow/)
+  assert.match(nativeAppearance, /getPrivateBrowsingProfile\(profileId\)/)
+  assert.match(nativeAppearance, /return 'dark'/)
+  assert.match(omnibarMain, /getNativeAppearanceForWindow\(sourceWindow\)/)
+  assert.match(tabSearchMain, /getNativeAppearanceForWindow\(sourceWindow\)/)
+  assert.match(splitWithTabMain, /getNativeAppearanceForWindow\(sourceWindow\)/)
+  assert.match(tabTearoutMain, /getSessionAppearance\(session\)/)
+  assert.match(tabTearoutMain, /getNativeAppearanceForWindow\(sourceWindow\)/)
+
+  assert.match(omnibarNative, /OmnibarPayloadUsesDarkAppearance/)
+  assert.match(omnibarNative, /OmnibarAdaptiveColor/)
+  assert.match(omnibarNative, /NSAppearanceNameDarkAqua/)
+  assert.match(omnibarNative, /self\.panel\.appearance = overlayAppearance/)
+  assert.match(omnibarNative, /kOmnibarInputFontSize = 15\.0/)
+  assert.match(omnibarNative, /NSFontAttributeName: self\.textField\.font/)
+  assert.match(tabSearchNative, /AppearanceForPayload/)
+  assert.match(tabSearchNative, /\[menu respondsToSelector:@selector\(setAppearance:\)\]/)
+  assert.match(tabSearchNative, /\[\(id\)menu setAppearance:appearance\]/)
+  assert.match(tabTearoutNative, /kAppearanceKey/)
+  assert.match(tabTearoutNative, /NativeAppearanceForPayload/)
+  assert.match(tabTearoutNative, /\[view setDarkMode:PayloadUsesDarkAppearance\(session\.lastPayload\)\]/)
+  assert.match(tabTearoutNative, /panel\.appearance = appearance/)
+})
+
+test('internal pages receive theme and private profile state', () => {
+  const chatBridge = source('src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts')
+  const profileBridge = source('src/renderer/features/tabs/hooks/use-profile-color-bridge.ts')
+  const theme = source('src/renderer/lib/internal-pages/theme.ts')
+  const chatPage = source('src/renderer/internal-pages/chat/main.tsx')
+  const newtabAccent = source('src/renderer/internal-pages/newtab/use-newtab-accent-sync.ts')
+  const styles = source('src/renderer/shared/styles/browser-shell.css')
+
+  assert.match(chatBridge, /postThemeToInternalPage/)
+  assert.match(chatBridge, /subscribeToNewtabReady/)
+  assert.match(chatBridge, /theme:changed/)
+  assert.match(chatBridge, /forceTheme: privateBrowsing \? 'dark' : undefined/)
+  assert.match(profileBridge, /offTheRecord: currentProfile\?\.offTheRecord === true/)
+  assert.match(profileBridge, /subscribeToNewtabReady/)
+  assert.match(profileBridge, /profiles:updated/)
+
+  assert.match(theme, /applyInternalPageTheme/)
+  assert.match(theme, /applyInternalPagePrivateState/)
+  assert.match(theme, /dataset\.privateBrowsing/)
+  assert.match(chatPage, /profiles:updated/)
+  assert.match(chatPage, /applyInternalPagePrivateState/)
+  assert.match(newtabAccent, /offTheRecord/)
+  assert.match(newtabAccent, /dataset\.privateBrowsing/)
+  assert.match(styles, /:root\[data-private-browsing='true'\]/)
+  assert.match(styles, /:root\[data-page='newtab'\]\[data-private-browsing='true'\]/)
+})

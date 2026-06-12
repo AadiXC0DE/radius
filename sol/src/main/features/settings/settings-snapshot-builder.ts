@@ -16,6 +16,7 @@ import {
   type SettingsIconId,
   type SettingsSectionId,
   type SettingsWindowShowOptions,
+  type ThemePreference,
 } from '@shared/settings/contracts'
 import {
   PROJECT_GIT_OPEN_FILE_APP_OPTIONS,
@@ -121,6 +122,7 @@ const NATIVE_PANE_DEFINITIONS: NativePaneDefinition[] = SETTINGS_SECTION_DEFINIT
 
 const NATIVE_TOOLBAR_SECTION_ORDER: readonly SettingsSectionId[] = [
   'account',
+  'general',
   'tabs',
   'privacy',
   'profiles',
@@ -247,6 +249,37 @@ function buildUpdateChannelMenuOptions(selectedChannel: string) {
 
 function updateChannelOptions() {
   return getBrowserShellUpdateChannelOptions()
+}
+
+function getThemePreferenceLabel(preference: ThemePreference): string {
+  switch (preference) {
+    case 'light':
+      return 'Light'
+    case 'dark':
+      return 'Dark'
+    case 'system':
+    default:
+      return 'System'
+  }
+}
+
+function buildThemePreferenceMenuOptions(selectedPreference: ThemePreference) {
+  const options: Array<{ id: ThemePreference; label: string; systemSymbol: string }> = [
+    { id: 'system', label: 'System', systemSymbol: 'circle.lefthalf.filled' },
+    { id: 'light', label: 'Light', systemSymbol: 'sun.max' },
+    { id: 'dark', label: 'Dark', systemSymbol: 'moon' },
+  ]
+  return options.map((option) => ({
+    id: option.id,
+    label: option.label,
+    systemSymbol: option.systemSymbol,
+    selected: option.id === selectedPreference,
+    actionPayload: {
+      type: 'update-preference' as const,
+      key: 'themePreference' as const,
+      value: option.id,
+    },
+  }))
 }
 
 type ProviderAuthSnapshot = {
@@ -807,6 +840,24 @@ export async function buildNativeSettingsSnapshot(
             anthropicCredentialAuth,
           }),
           rows: [],
+        }
+        break
+
+      case 'general':
+        panes.general = {
+          id: 'general',
+          label,
+          kind: 'rows',
+          title: label,
+          toolbarLabel: pane.toolbarLabel,
+          toolbarIcon: pane.toolbarIcon,
+          rows: [
+            sectionHeader('appearance-header', 'Appearance'),
+            infoRow('theme-preference', 'Appearance', {
+              value: getThemePreferenceLabel(preferences.themePreference),
+              menuOptions: buildThemePreferenceMenuOptions(preferences.themePreference),
+            }),
+          ],
         }
         break
 
