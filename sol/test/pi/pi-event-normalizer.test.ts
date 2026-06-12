@@ -16,7 +16,7 @@ function createRun(overrides: Partial<PiEventNormalizationRun> = {}): PiEventNor
   }
 }
 
-test('Pi terminal tool labels expose the file target for numbered read commands', () => {
+test('Pi terminal tool labels keep numbered sed reads in the command lane', () => {
   const command = "nl -ba packages/chat-ui/src/agent-items/SharedInterleavedExploreView.tsx | sed -n '1,120p'"
   const [event] = normalizePiEvent({
     type: 'tool_execution_start',
@@ -26,7 +26,10 @@ test('Pi terminal tool labels expose the file target for numbered read commands'
   }, createRun())
 
   assert.equal(event?.type, 'tool_call')
-  assert.equal(event?.toolLabel, 'Reading SharedInterleavedExploreView.tsx:1-120')
+  assert.equal(
+    event?.toolLabel.startsWith('Running nl -ba packages/chat-ui/src/agent-items/SharedInterleavedExploreView'),
+    true,
+  )
   assert.deepEqual(event?.tool, {
     kind: 'terminal',
     protocol: 'bash',
@@ -40,6 +43,29 @@ test('Pi auth error detection includes invalidated ChatGPT OAuth tokens', () => 
   assert.equal(isPiAuthError('provider returned invalid_grant while refreshing oauth'), true)
   assert.equal(isPiAuthError('Your authentication token has been invalidated. Please try signing in again.'), true)
   assert.equal(isPiAuthError('ordinary browser harness target error'), false)
+})
+
+test('Pi text deltas hide split memory citation tags and keep later visible text', () => {
+  const run = createRun()
+  const first = normalizePiEvent({
+    type: 'message_update',
+    message: { role: 'assistant', responseId: 'response-memory' },
+    assistantMessageEvent: {
+      type: 'text_delta',
+      delta: 'Visible answer.\n<oai-mem-cit',
+    },
+  }, run)
+  const second = normalizePiEvent({
+    type: 'message_update',
+    message: { role: 'assistant', responseId: 'response-memory' },
+    assistantMessageEvent: {
+      type: 'text_delta',
+      delta: 'ation><citation_entries></citation_entries><rollout_ids></rollout_ids></oai-mem-citation>\nStill visible.',
+    },
+  }, run)
+
+  assert.deepEqual(first.map((event) => event.type === 'assistant' ? event.text : ''), ['Visible answer.\n'])
+  assert.deepEqual(second.map((event) => event.type === 'assistant' ? event.text : ''), ['\nStill visible.'])
 })
 
 test('Pi terminal tool labels keep generic copy only when no command is available', () => {

@@ -4,16 +4,17 @@ import { openAgentChatDatabase } from '../chat/chat-sqlite.ts'
 import { solMemoryRoot } from './memory-config.ts'
 import { SolMemoryStore } from './memory-sqlite.ts'
 
-const MEMORY_CITATION_BLOCK_RE = /<oai-mem-citation>[\s\S]*?<\/oai-mem-citation>/g
+const COMPLETE_MEMORY_CITATION_BLOCK_RE = /<oai-mem-citation>[\s\S]*?<\/oai-mem-citation>/g
+const MEMORY_CITATION_STRIP_RE = /(?:\r?\n)?<oai-mem-citation>[\s\S]*?(?:<\/oai-mem-citation>|$)/g
 
 export function stripMemoryCitationBlocks(text: string): string {
   if (!text.includes('<oai-mem-citation>')) return text
-  return text.replace(MEMORY_CITATION_BLOCK_RE, '').trimEnd()
+  return text.replace(MEMORY_CITATION_STRIP_RE, '').trimEnd()
 }
 
 export function extractMemoryThreadIds(text: string): string[] {
   const ids = new Set<string>()
-  for (const blockMatch of text.matchAll(MEMORY_CITATION_BLOCK_RE)) {
+  for (const blockMatch of text.matchAll(COMPLETE_MEMORY_CITATION_BLOCK_RE)) {
     const block = blockMatch[0]
     const rolloutSection = /<rollout_ids>\s*([\s\S]*?)\s*<\/rollout_ids>/m.exec(block)?.[1] ?? ''
     for (const line of rolloutSection.split(/\r?\n/)) {
@@ -31,7 +32,7 @@ export function extractMemoryThreadIds(text: string): string[] {
 
 export function parseMemoryCitationEntries(text: string): AgentMemoryCitationEntry[] {
   const entries: AgentMemoryCitationEntry[] = []
-  for (const blockMatch of text.matchAll(MEMORY_CITATION_BLOCK_RE)) {
+  for (const blockMatch of text.matchAll(COMPLETE_MEMORY_CITATION_BLOCK_RE)) {
     const block = blockMatch[0]
     const entriesSection = /<citation_entries>\s*([\s\S]*?)\s*<\/citation_entries>/m.exec(block)?.[1] ?? ''
     for (const line of entriesSection.split(/\r?\n/)) {
