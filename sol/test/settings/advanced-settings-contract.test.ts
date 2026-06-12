@@ -172,6 +172,33 @@ test('advanced settings omit removed rows', () => {
   )
 })
 
+test('tabs settings disable top-of-window layout as coming soon', () => {
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /id: 'top-of-window',\s+label: 'Top of Window',\s+imagePath: resolveBrowserShellAssetPath\('settings\/tabs\/top_window_tabs\.png'\),\s+disabled: true,\s+badgeLabel: 'Coming soon',/,
+  )
+  assert.doesNotMatch(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /id: 'top-of-window'[\s\S]{0,320}value: 'top-of-window'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /id: 'sidebar',\s+label: 'Sidebar'[\s\S]*?actionPayload: \{\s+type: 'update-preference',\s+key: 'tabLayout',\s+value: 'sidebar'/,
+  )
+  assert.match(
+    SETTINGS_TYPES_SOURCE,
+    /disabled\?: boolean[\s\S]*badgeLabel\?: string/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /if \(actionPayload && !isDisabled\)/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /badgeLabel\.length > 0[\s\S]*labelWithString:badgeLabel/,
+  )
+})
+
 test('info settings expose app version and update channel dropdown', () => {
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,

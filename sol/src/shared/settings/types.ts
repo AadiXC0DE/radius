@@ -150,6 +150,8 @@ export type NativeSettingsTabLayoutOptionSnapshot = {
   label: string
   imagePath: string
   selected?: boolean
+  disabled?: boolean
+  badgeLabel?: string
   actionPayload?: NativeSettingsAction
 }
 

@@ -27,7 +27,9 @@
   for (NSUInteger index = 0; index < layoutOptions.count; index++) {
     NSDictionary* option = layoutOptions[index];
     BOOL isSelected = [option[@"selected"] respondsToSelector:@selector(boolValue)] ? [option[@"selected"] boolValue] : NO;
+    BOOL isDisabled = [option[@"disabled"] respondsToSelector:@selector(boolValue)] ? [option[@"disabled"] boolValue] : NO;
     NSString* label = NativeString(option[@"label"], @"");
+    NSString* badgeLabel = NativeString(option[@"badgeLabel"], @"");
     NSString* imagePath = NativeString(option[@"imagePath"], @"");
     NSDictionary* actionPayload = NativeDictionary(option[@"actionPayload"]);
     CGFloat previewX = previewStartX + (index * (previewWidth + previewGap));
@@ -61,14 +63,29 @@
     imageView.imageScaling = NSImageScaleProportionallyUpOrDown;
     imageView.imageAlignment = NSImageAlignCenter;
     imageView.image = previewImage;
+    imageView.alphaValue = isDisabled ? 0.46 : 1.0;
     [self.paneContainer addSubview:imageView];
 
-    if (actionPayload) {
+    if (actionPayload && !isDisabled) {
       NSButton* toggleButton = [NSButton buttonWithTitle:@"" target:self action:@selector(performNativeRowAction:)];
       toggleButton.bordered = NO;
       toggleButton.frame = NSMakeRect(previewX - selectionInset, y - selectionInset, previewWidth + (selectionInset * 2.0), previewHeight + (selectionInset * 2.0));
       objc_setAssociatedObject(toggleButton, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
       [self.paneContainer addSubview:toggleButton];
+    }
+
+    if (badgeLabel.length > 0) {
+      CGFloat badgeWidth = 86.0;
+      CGFloat badgeHeight = 20.0;
+      NSTextField* badge = [NSTextField labelWithString:badgeLabel];
+      badge.font = [NSFont systemFontOfSize:11 weight:NSFontWeightSemibold];
+      badge.textColor = [NSColor whiteColor];
+      badge.alignment = NSTextAlignmentCenter;
+      badge.wantsLayer = YES;
+      badge.layer.cornerRadius = badgeHeight / 2.0;
+      badge.layer.backgroundColor = HexColor(0x111111).CGColor;
+      badge.frame = NSMakeRect(previewX + previewWidth - badgeWidth - 8.0, y + 8.0, badgeWidth, badgeHeight);
+      [self.paneContainer addSubview:badge];
     }
 
     if (!imageView.image) {
@@ -82,7 +99,7 @@
 
     NSTextField* caption = [NSTextField labelWithString:label];
     caption.font = [NSFont systemFontOfSize:13 weight:isSelected ? NSFontWeightSemibold : NSFontWeightRegular];
-    caption.textColor = [NSColor labelColor];
+    caption.textColor = isDisabled ? [NSColor secondaryLabelColor] : [NSColor labelColor];
     caption.alignment = NSTextAlignmentCenter;
     caption.frame = NSMakeRect(previewX - 8.0, y + previewHeight + 10.0, previewWidth + 16.0, 18.0);
     [self.paneContainer addSubview:caption];
