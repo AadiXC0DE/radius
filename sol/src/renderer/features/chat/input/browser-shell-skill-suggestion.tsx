@@ -143,6 +143,10 @@ const SkillCommandList = React.forwardRef<
 function getSkillMenuAnchor(editor: Editor): HTMLElement | null {
   const editorElement = editor.view.dom as HTMLElement | null
   return (
+    editorElement?.closest('[data-chat-input-shell]') as HTMLElement | null
+  ) ?? (
+    editorElement?.closest('.newtab-composer-shell') as HTMLElement | null
+  ) ?? (
     editorElement?.closest('.browser-shell-chat-composer-stack') as HTMLElement | null
   ) ?? (
     editorElement?.closest('.newtab-card-wrap') as HTMLElement | null

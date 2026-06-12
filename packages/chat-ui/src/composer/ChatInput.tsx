@@ -494,6 +494,7 @@ export function ChatInput({
 
       <div
         ref={containerRef}
+        data-chat-input-shell=""
         className={cn(
           'relative z-30 mt-0 w-full self-start transition-colors',
           containerClasses,

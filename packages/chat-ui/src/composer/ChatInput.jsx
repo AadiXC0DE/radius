@@ -306,7 +306,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
           </div>
         </div>) : null}
 
-      <div ref={containerRef} className={cn('relative z-30 mt-0 w-full self-start transition-colors', containerClasses, isDragOver && 'border-[rgb(96_165_250)] dark:border-[rgb(96_165_250)]', shellClassName)} data-chat-input-drop-active={isDragOver ? 'true' : undefined}>
+      <div ref={containerRef} data-chat-input-shell="" className={cn('relative z-30 mt-0 w-full self-start transition-colors', containerClasses, isDragOver && 'border-[rgb(96_165_250)] dark:border-[rgb(96_165_250)]', shellClassName)} data-chat-input-drop-active={isDragOver ? 'true' : undefined}>
         <div className="flex flex-col">
             <div className="flex flex-col gap-1">
             {attachmentItems.length > 0 ? (<div className="-mx-1 flex flex-row gap-2 overflow-x-auto overflow-y-visible rounded-t-2xl px-1 pb-2 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
