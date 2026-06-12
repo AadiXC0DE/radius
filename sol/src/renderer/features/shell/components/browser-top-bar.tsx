@@ -9,7 +9,6 @@ import type { UseBookmarkStateResult } from '@renderer/features/bookmarks/hooks/
 import Tooltip from '@renderer/components/native-tooltip'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import { useDragOrClick } from '@renderer/shared/hooks/use-drag-or-click'
-import { resolvePageTopBarTint } from '@renderer/features/shell/lib/page-topbar-tint'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/lib/tab-manager'
 import type { PageZoomIndicatorState } from '@shared/page-zoom'
@@ -123,7 +122,6 @@ export default function BrowserTopBar({
   displayPathLabel = null,
   displayPathLabelTrailingSlash = false,
   url,
-  pageThemeColor = null,
   isLoading,
   loadProgress,
   pageZoomIndicator = null,
@@ -172,10 +170,6 @@ export default function BrowserTopBar({
 }: BrowserTopBarProps) {
   const newtabBookmarks = newtabBookmarkItems ?? []
   const showNewtabBookmarksBar = typeof newtabBookmarkItems !== 'undefined'
-  const pageTint = React.useMemo(
-    () => resolvePageTopBarTint(pageThemeColor, url),
-    [pageThemeColor, url],
-  )
   const reloadAddressBar = React.useCallback(() => {
     onReload()
   }, [onReload])
@@ -231,27 +225,11 @@ export default function BrowserTopBar({
     <>
       <div
         className={`browser-top-bar relative z-10 w-full overflow-visible rounded-t-md py-[3px] transition-all duration-200 ease-in-out ${
-          showNewtabBookmarksBar || pageTint ? '' : 'border-b'
+          showNewtabBookmarksBar ? '' : 'border-b'
         }`}
         style={{
-          borderColor: pageTint?.borderColor ?? 'var(--theme-border-subtle)',
-          background: pageTint?.background ?? 'var(--theme-surface-chrome)',
-          ...(pageTint
-            ? {
-                ['--browser-page-theme-color' as string]: pageTint.color,
-                ['--browser-bookmarks-bar-bg' as string]: pageTint.bookmarksBackground,
-                ['--browser-bookmarks-bar-border' as string]: pageTint.bookmarksBorderColor,
-                ['--browser-chrome-icon' as string]: pageTint.mutedForegroundColor,
-                ['--browser-chrome-icon-hover' as string]: pageTint.foregroundColor,
-                ['--browser-chrome-icon-disabled' as string]: pageTint.disabledForegroundColor,
-                ['--browser-chrome-hover-bg' as string]: pageTint.hoverBackground,
-                ['--theme-fg-primary' as string]: pageTint.foregroundColor,
-                ['--theme-fg-muted' as string]: pageTint.mutedForegroundColor,
-                ['--theme-fg-disabled' as string]: pageTint.disabledForegroundColor,
-                ['--theme-surface-input' as string]: pageTint.surfaceInput,
-                ['--theme-surface-input-hover' as string]: pageTint.surfaceInputHover,
-              }
-            : {}),
+          borderColor: 'var(--theme-border-subtle)',
+          background: 'var(--theme-surface-chrome)',
         }}
         onPointerDown={handleTopBarPointerDown}
       >
