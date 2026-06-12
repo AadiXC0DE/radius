@@ -81,6 +81,12 @@ export class AgentPage {
   readonly cdp: AgentPageCdp
   presentation: AgentPagePresentation
   rendererManaged: boolean
+  /**
+   * Renderer tab-strip identity for renderer-managed pages. Release/focus
+   * commands address the tab UI by these ids; the WebContents id alone is not
+   * guaranteed to match the renderer's tab handle id.
+   */
+  rendererTab: { tabId: string; browserTabId: string } | null = null
 
   private stateValue: AgentPageState
   private readonly presenter: AgentPagePresenter | null

@@ -28,10 +28,20 @@ function contextScope(context: SolAgentHostBrowserHarnessContext | undefined): s
 
 function contextConversation(context: SolAgentHostBrowserHarnessContext | undefined): string {
   const identity = context?.identity
+  // Sessions are durable (30-min idle TTL), so the key must never collapse
+  // unrelated conversations into one shared target. Without a conversation or
+  // chat-session id, fall back to the turn lease, then to the hosting tab —
+  // a scope-wide 'default' is the last resort for contexts with no identity
+  // at all (e.g. no-turn claims with a bare targetId).
+  const browserTabId = identity?.browserTabId
+  const tabKey = browserTabId !== undefined && browserTabId !== null && String(browserTabId) !== ''
+    ? `tab:${String(browserTabId)}`
+    : null
   return (
     identity?.conversationId ??
     identity?.sessionId ??
     context?.controlLease?.requestId ??
+    tabKey ??
     'default'
   )
 }

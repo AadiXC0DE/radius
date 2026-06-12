@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { unstable_batchedUpdates } from 'react-dom'
+import { agentTabsOwnershipStore } from '@renderer/features/tabs/agent-tabs/agent-tabs-ownership-store'
 import {
   closeDevToolsForWebContents,
   openDevToolsForPreference,
@@ -2760,6 +2761,15 @@ export function useContentViewRuntime(options: {
     })
   }, [browser.tabs, getActiveWebContents])
 
+  // Ownership lives in an external store mutated from IPC handling; subscribe
+  // so ownership flips (claim/release/hand-over) re-run persistence even when
+  // no tab or group state changed in the same commit. Without this, a tab
+  // handed back to the user right before quit could be missing from restore.
+  const agentTabOwnershipVersion = React.useSyncExternalStore(
+    agentTabsOwnershipStore.subscribe,
+    agentTabsOwnershipStore.getVersion,
+  )
+
   const saveCurrentTabSessionSnapshot = React.useCallback(async (): Promise<boolean> => {
     if (!browser.ready || offTheRecord || typeof window === 'undefined') return false
     return savePersistedTabGroupsSnapshot(serializeTabGroupsSnapshot(
@@ -2769,12 +2779,15 @@ export function useContentViewRuntime(options: {
       })),
       tabGroups,
       activeTabId,
+      // Agent-owned pages belong to their conversation, not the window:
+      // they never enter the restored session.
+      { excludeTabIds: agentTabsOwnershipStore.ownedTabIds() },
     ))
   }, [activeTabId, browser.ready, browser.tabs, getTabChatRestoreMetadata, offTheRecord, tabGroups])
 
   React.useEffect(() => {
     void saveCurrentTabSessionSnapshot()
-  }, [pinnedTabIds, saveCurrentTabSessionSnapshot])
+  }, [agentTabOwnershipVersion, pinnedTabIds, saveCurrentTabSessionSnapshot])
 
   React.useEffect(() => {
     if (offTheRecord || typeof window === 'undefined') return
@@ -3948,8 +3961,23 @@ export function useContentViewRuntime(options: {
   }, [tabGroups])
 
   const restoreTabGroupMembership = React.useCallback((tabId: number, target: TabGroupMembershipTarget) => {
+    // The renderer model alone is not enough: the claim moved the tab in the
+    // NATIVE strip too (addTabToGroup → groupTabs), and native membership
+    // wins reconciliation — without the mirror call here the tab visibly
+    // stays in the Agent Tabs group after release.
+    const targetGroup = target ? tabGroups.find((group) => group.id === target.groupId) ?? null : null
+    const nativeGroupId = resolveNativeTabGroupId(targetGroup ?? target?.groupId ?? null)
+    try {
+      if (nativeGroupId !== null) {
+        window.webContents?.groupTabs?.([tabId], { groupId: nativeGroupId })
+      } else {
+        window.webContents?.ungroupTabs?.([tabId])
+      }
+    } catch (error) {
+      console.warn('[browser-shell] failed to restore native tab group membership', error)
+    }
     setTabGroups((prev) => moveTabGroupMembership(prev, tabId, target))
-  }, [])
+  }, [tabGroups])
 
   const subscribePopupOpened = React.useCallback((listener: (event: BrowserPopupOpenEvent) => void) => {
     popupOpenListenersRef.current.add(listener)

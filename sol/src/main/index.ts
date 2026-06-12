@@ -258,6 +258,7 @@ import {
 import { registerTooltipHandlers } from '@main/features/tooltip/tooltip'
 import { registerTranslationHandlers } from '@main/features/translation/translation-offers'
 import { registerBrowserHarnessFeature } from '@main/features/browser-harness/register-browser-harness-feature'
+import { browserSessions } from '@main/features/browser-harness/session/index'
 import { cleanupTabSwitcherSessionsForWindow, registerTabSwitcherHandlers } from '@main/features/tabs/tab-switcher'
 import { cleanupTabTearOutState, queuePendingTabAdoption, registerTabTearOutHandlers } from '@main/features/tabs/tab-tearout'
 import { registerWindowDragHandlers } from '@main/features/window/window-drag'
@@ -1981,6 +1982,8 @@ async function runAppQuitCleanup(): Promise<void> {
   const cleanup = Promise.allSettled([
     shutdownSettingsRouter(),
     closeAllProjectGitChangeWatches(),
+    // Detach the browser harness's CDP sessions; Electron tears down the pages.
+    browserSessions.disposeAll('quit'),
   ]).then((results) => {
     for (const result of results) {
       if (result.status === 'rejected') {

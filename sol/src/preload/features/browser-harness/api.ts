@@ -15,10 +15,12 @@ import {
 import {
   AGENT_HARNESS_CREATE_SESSION_CHANNEL,
   AGENT_HARNESS_RELEASE_SESSION_CHANNEL,
+  BROWSER_HARNESS_CONVERSATION_DISPOSED_CHANNEL,
   type AgentHarnessCreateSessionRequest,
   type AgentHarnessCreateSessionResponse,
   type AgentHarnessReleaseSessionRequest,
   type AgentHarnessReleaseSessionResponse,
+  type BrowserHarnessConversationDisposedEvent,
 } from '@shared/browser-harness/agent-harness-contracts'
 
 export const browserHarnessCursorApi = {
@@ -63,5 +65,8 @@ export const agentHarnessApi = {
       AGENT_HARNESS_RELEASE_SESSION_CHANNEL,
       request,
     ) as Promise<AgentHarnessReleaseSessionResponse>
+  },
+  notifyConversationDisposed: (event: BrowserHarnessConversationDisposedEvent) => {
+    ipcRenderer.send(BROWSER_HARNESS_CONVERSATION_DISPOSED_CHANNEL, event)
   },
 }

@@ -2,7 +2,7 @@ import type { WebContents } from 'electron'
 
 import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 
-import { AgentPage, type AgentPagePresentation } from './agent-page.ts'
+import type { AgentPage, AgentPagePresentation } from './agent-page.ts'
 import { isChatSurfaceUrl } from './chat-surface-url.ts'
 
 export type AgentBrowserSessionDisposeReason =
@@ -22,17 +22,43 @@ export type CreateOwnedPageOptions = {
  * behaviorally under `tsx --test`.
  */
 export type AgentBrowserSessionDeps = {
-  /** Main-owned page creation (page factory). */
-  createOwnedPage(options: CreateOwnedPageOptions): Promise<AgentPage>
+  /**
+   * Main-owned page creation (page factory). Receives the triggering call's
+   * context so the factory can use the live turn's renderer transport.
+   */
+  createOwnedPage(
+    options: CreateOwnedPageOptions,
+    context: SolAgentHostBrowserHarnessContext | undefined,
+  ): Promise<AgentPage>
   /** Wrap an existing (user) WebContents as a borrowed page. */
   wrapBorrowedPage(wc: WebContents): AgentPage
   /** Live, non-destroyed WebContents lookup by id. */
   findWebContentsById(id: number): WebContents | null
   /**
-   * Release a renderer-managed page: restore claimed-tab group membership, or
-   * close/hand-over an owned tab. Must tolerate already-destroyed pages.
+   * Fork-native lookup: browser tab id → live WebContents. Context tab ids
+   * (`currentBrowserTab.tabId`, `identity.browserTabId`) are browser tab ids,
+   * NOT WebContents ids — the chat host sends `String(identity.browserTabId)`
+   * — so seeding must resolve through this before falling back to a raw
+   * WebContents-id lookup.
    */
-  releaseRendererPage(page: AgentPage, options: { closeOwned: boolean }): Promise<void>
+  findWebContentsByBrowserTabId(id: number): WebContents | null
+  /**
+   * Record the renderer shell behind the current leased call. Disposal runs
+   * after the turn's lease is gone, so the wiring needs a shell noted on
+   * EVERY session entry point (seed, bind, create) — not just owned-page
+   * creation — or claim-only sessions can never release their tab UI.
+   */
+  noteShell(context: SolAgentHostBrowserHarnessContext | undefined): void
+  /**
+   * Release a renderer-managed page: restore claimed-tab group membership, or
+   * close/hand-over an owned tab. Must tolerate already-destroyed pages and a
+   * missing context (session disposal runs after the turn's lease is gone).
+   */
+  releaseRendererPage(
+    page: AgentPage,
+    options: { closeOwned: boolean },
+    context?: SolAgentHostBrowserHarnessContext,
+  ): Promise<void>
 }
 
 function parseWebContentsId(value: unknown): number | null {
@@ -92,10 +118,11 @@ export class AgentBrowserSession {
   async ensureActivePageWithInfo(
     context: SolAgentHostBrowserHarnessContext | undefined,
   ): Promise<{ page: AgentPage; created: boolean }> {
-    this.touch()
     if (this.disposed) {
       throw new Error('Browser session has been disposed; start a new conversation turn to browse.')
     }
+    this.touch()
+    this.deps.noteShell(context)
     if (this.activePage?.isLive()) {
       return { page: this.activePage, created: false }
     }
@@ -106,24 +133,43 @@ export class AgentBrowserSession {
       return { page: seeded, created: false }
     }
 
-    const created = await this.deps.createOwnedPage({})
+    const created = await this.deps.createOwnedPage({}, context)
+    if (this.disposed) {
+      await this.discardPageAfterDisposal(created, context)
+      throw new Error('Browser session was disposed while creating its page; start a new conversation turn to browse.')
+    }
     this.adoptPage(created)
     this.bind(created)
     return { page: created, created: true }
   }
 
-  /** Create a main-owned page and make it the active target. */
-  async createPage(options: CreateOwnedPageOptions = {}): Promise<AgentPage> {
+  /** Create an agent-owned page and make it the active target. */
+  async createPage(
+    options: CreateOwnedPageOptions = {},
+    context?: SolAgentHostBrowserHarnessContext,
+  ): Promise<AgentPage> {
+    if (this.disposed) {
+      throw new Error('Browser session has been disposed; start a new conversation turn to browse.')
+    }
     this.touch()
-    const page = await this.deps.createOwnedPage(options)
+    this.deps.noteShell(context)
+    const page = await this.deps.createOwnedPage(options, context)
+    if (this.disposed) {
+      await this.discardPageAfterDisposal(page, context)
+      throw new Error('Browser session was disposed while creating its page; start a new conversation turn to browse.')
+    }
     this.adoptPage(page)
     this.bind(page)
     return page
   }
 
   /** Wrap an existing user tab as a borrowed page and make it the active target. */
-  bindWebContents(wc: WebContents, options: { rendererManaged?: boolean } = {}): AgentPage {
+  bindWebContents(
+    wc: WebContents,
+    options: { rendererManaged?: boolean; context?: SolAgentHostBrowserHarnessContext } = {},
+  ): AgentPage {
     this.touch()
+    this.deps.noteShell(options.context)
     const existing = this.pages.get(wc.id)
     if (existing?.isLive()) {
       if (options.rendererManaged) existing.rendererManaged = true
@@ -156,13 +202,17 @@ export class AgentBrowserSession {
    * way. A released active page leaves `activePage` null so the next tool call
    * re-seeds.
    */
-  async releasePage(page: AgentPage, options: { closeOwned?: boolean } = {}): Promise<void> {
+  async releasePage(
+    page: AgentPage,
+    options: { closeOwned?: boolean } = {},
+    context?: SolAgentHostBrowserHarnessContext,
+  ): Promise<void> {
     this.pages.delete(page.wc.id)
     if (this.activePage === page) this.activePage = null
     if (page.rendererManaged) {
       await this.deps.releaseRendererPage(page, {
         closeOwned: options.closeOwned === true && page.kind === 'owned',
-      })
+      }, context)
     }
   }
 
@@ -205,17 +255,51 @@ export class AgentBrowserSession {
     })
   }
 
+  /**
+   * A page that finished creating after dispose() already ran would leak: the
+   * dispose pass cleared `pages` before this page existed. Close it instead
+   * of adopting it into a dead session.
+   */
+  private async discardPageAfterDisposal(
+    page: AgentPage,
+    context: SolAgentHostBrowserHarnessContext | undefined,
+  ): Promise<void> {
+    if (page.rendererManaged) {
+      await this.deps
+        .releaseRendererPage(page, { closeOwned: true }, context)
+        .catch(() => undefined)
+    }
+    await page.detachCdp()
+  }
+
   private seedFromContext(context: SolAgentHostBrowserHarnessContext | undefined): AgentPage | null {
+    const expectedUrl = context?.currentBrowserTab?.url?.trim() ?? ''
     const candidates = [
       parseWebContentsId(context?.currentBrowserTab?.tabId),
       parseWebContentsId(context?.identity?.browserTabId),
     ]
     for (const id of candidates) {
       if (id === null) continue
-      const wc = this.deps.findWebContentsById(id)
-      if (!wc) continue
-      if (isChatSurfaceUrl(safeUrl(wc))) continue
-      return this.bindWebContents(wc)
+      // Context tab ids are fork-native browser tab ids, so that lookup is
+      // authoritative; the WebContents-id lookup stays as a fallback for
+      // harness-driven contexts that address WebContents directly.
+      const resolved = [
+        this.deps.findWebContentsByBrowserTabId(id),
+        this.deps.findWebContentsById(id),
+      ]
+      for (const wc of resolved) {
+        if (!wc) continue
+        const liveUrl = safeUrl(wc)
+        if (isChatSurfaceUrl(liveUrl)) continue
+        // Either lookup can go stale and point at a different page than the
+        // context describes. Seeding is the one place identity is inferred
+        // from the context rather than bound by an explicit claim, so when
+        // the context names a URL the live page must corroborate it; on
+        // mismatch, fall through to an owned page instead of durably binding
+        // the wrong tab.
+        if (expectedUrl && !urlsMatch(liveUrl, expectedUrl)) continue
+        return this.bindWebContents(wc, { context })
+      }
     }
     return null
   }
@@ -227,4 +311,19 @@ function safeUrl(wc: WebContents): string {
   } catch {
     return ''
   }
+}
+
+function normalizeUrlForMatch(raw: string): string {
+  try {
+    const url = new URL(raw)
+    url.hash = ''
+    return `${url.origin}${url.pathname}${url.search}`
+  } catch {
+    return raw
+  }
+}
+
+function urlsMatch(left: string, right: string): boolean {
+  if (!left || !right) return false
+  return left === right || normalizeUrlForMatch(left) === normalizeUrlForMatch(right)
 }
