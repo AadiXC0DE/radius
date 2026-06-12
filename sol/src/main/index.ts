@@ -25,8 +25,19 @@ if (browserShellUserDataDir) {
 
 const SOL_WEBAUTHN_KEYCHAIN_ACCESS_GROUP = 'B4BHNQSDZ5.com.inspector.solbrowser.webauthn'
 
+function isSolTouchIdWebAuthnEnabled(): boolean {
+  return (
+    import.meta.env.MAIN_VITE_ENABLE_TOUCH_ID_WEBAUTHN === '1' ||
+    process.env.SOL_ENABLE_TOUCH_ID_WEBAUTHN === '1' ||
+    process.env.CV_WEBAUTHN_PASSKEYS === '1'
+  )
+}
+
 function configureSolWebAuthn(): void {
   if (process.platform !== 'darwin' || !app.isPackaged) return
+  // Touch ID WebAuthn uses restricted macOS entitlements. Ordinary Developer ID
+  // builds must not enter this path unless a matching provisioning profile is embedded.
+  if (!isSolTouchIdWebAuthnEnabled()) return
 
   const appWithWebAuthn = app as typeof app & {
     configureWebAuthn?: (options: {
