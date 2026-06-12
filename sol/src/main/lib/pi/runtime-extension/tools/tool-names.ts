@@ -16,6 +16,7 @@ export const BROWSER_HARNESS_TOOL_NAMES = [
   'browser_claim_tab',
   'browser_run',
   'browser_save_skill',
+  'figma_run',
   'done',
 ] as const
 

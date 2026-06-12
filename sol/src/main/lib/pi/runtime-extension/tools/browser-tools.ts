@@ -9,6 +9,7 @@ import {
   BrowserSaveSkillParams,
   BrowserTabsParams,
   DoneParams,
+  FigmaRunParams,
 } from './parameter-schemas.ts'
 import {
   prepareBrowserClaimTabArguments,
@@ -16,6 +17,7 @@ import {
   prepareBrowserObserveArguments,
   prepareBrowserRunArguments,
   prepareBrowserSaveSkillArguments,
+  prepareFigmaRunArguments,
   sanitizeObjectInput,
 } from './prepare-arguments.ts'
 import type { ToolDefinition } from '../types.ts'
@@ -107,6 +109,24 @@ const BROWSER_HARNESS_TOOL_DEFINITIONS_RAW: Omit<ToolDefinition, 'label'>[] = [
     parameters: BrowserRunParams,
     prepareArguments: prepareBrowserRunArguments,
     execute: async (_toolCallId, params) => executeBrowserHarnessRpcTool('browser_run', params),
+  },
+  {
+    name: 'figma_run',
+    description:
+      'Run JavaScript against the Figma Plugin API in the user\'s open Figma editor, through the Sol Bridge plugin (Track B). The `figma` global is in scope, giving the true node tree, local variables, real selection, canvas edits, and exact asset export that the cookie/Dev-Mode read tier cannot reach. Returns connected:false when the bridge plugin is not running — fall back to the cookie tier then. Gate any document-mutating call behind explicit user confirmation.',
+    promptSnippet:
+      'figma_run: execute Figma Plugin-API JS (figma.*) in the open editor via the Sol Bridge plugin — paginate the node tree, select nodes, edit the canvas, export assets. Confirm before any write. Falls back (connected:false) when the bridge is not connected.',
+    promptGuidelines: [
+      'Use figma_run only for things the cookie/Dev-Mode read tier cannot do: full node-tree pagination, local (unpublished) variables, true node selection, canvas edits, and exact node export. For published tokens, comments, versions, file metadata, and renders, prefer the cookie helper.',
+      'Paginate large trees: list pages via figma.root.children, then drill one level per call by node id (id/type/name/x/y/w/h only). Do not dump the whole tree.',
+      'Set figma.skipInvisibleInstanceChildren = true before findAll* for speed; call figma.setCurrentPageAsync at most once per figma_run.',
+      'For an image/asset, return { image: { mimeType: "image/png", data: figma.base64Encode(await node.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 2 } })) } } — one scaled image, never a stack.',
+      'Confirm with the user before any document-mutating figma_run (creating/moving/restyling nodes); reads need no confirmation.',
+      'If the result reports connected:false, tell the user to launch the "Sol Bridge" plugin in the open Figma file, and use the cookie/Dev-Mode read tier meanwhile.',
+    ],
+    parameters: FigmaRunParams,
+    prepareArguments: prepareFigmaRunArguments,
+    execute: async (_toolCallId, params) => executeBrowserHarnessRpcTool('figma_run', params),
   },
   {
     name: 'browser_save_skill',

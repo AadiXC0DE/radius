@@ -1,0 +1,97 @@
+<!-- Sol Bridge UI — runs in the plugin iframe (the only half with network access). -->
+<!-- Holds the WebSocket to Sol's localhost relay and pumps {run}/{result} between relay and sandbox. -->
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body { font: 12px -apple-system, system-ui, sans-serif; margin: 0; padding: 12px; color: #333; }
+      .row { display: flex; gap: 6px; margin-bottom: 6px; align-items: center; }
+      label { width: 44px; color: #666; }
+      input { flex: 1; padding: 5px 6px; border: 1px solid #ccc; border-radius: 5px; font: inherit; }
+      button { padding: 6px 10px; border: 0; border-radius: 5px; background: #0d99ff; color: #fff; cursor: pointer; font: inherit; }
+      button.secondary { background: #e6e6e6; color: #333; }
+      .status { margin-top: 8px; padding: 7px 9px; border-radius: 6px; font-weight: 600; }
+      .ok { background: #e7f7ec; color: #1a7f37; }
+      .bad { background: #fdecea; color: #b42318; }
+      .muted { color: #888; font-weight: 400; margin-top: 8px; line-height: 1.4; }
+      .count { color: #888; font-weight: 400; font-size: 11px; }
+    </style>
+  </head>
+  <body>
+    <div class="row"><label>Relay</label><input id="url" value="ws://127.0.0.1:3927" /></div>
+    <div class="row"><label>Token</label><input id="token" placeholder="from ~/.inspector/figma-bridge.json" /></div>
+    <div class="row">
+      <button id="connect">Connect</button>
+      <button id="disconnect" class="secondary">Disconnect</button>
+      <span id="count" class="count"></span>
+    </div>
+    <div id="status" class="status bad">Disconnected</div>
+    <div class="muted">
+      Keep this plugin running while the Sol agent works. Sol reads/edits the open file through the Figma
+      Plugin API. Token is in <code>~/.inspector/figma-bridge.json</code> on the machine running Sol.
+    </div>
+
+    <script>
+      let ws = null
+      let handled = 0
+      const $ = (id) => document.getElementById(id)
+      const setStatus = (text, ok) => {
+        const el = $('status')
+        el.textContent = text
+        el.className = 'status ' + (ok ? 'ok' : 'bad')
+      }
+      const post = (msg) => parent.postMessage({ pluginMessage: msg }, '*')
+
+      function connect() {
+        const base = $('url').value.trim().replace(/\/+$/, '')
+        const token = $('token').value.trim()
+        if (!base) return setStatus('Enter the relay URL', false)
+        post({ type: 'save-config', cfg: { url: base, token } })
+        try {
+          if (ws) ws.close()
+        } catch (_) {}
+        const full = base + (token ? '/?token=' + encodeURIComponent(token) : '/')
+        setStatus('Connecting…', false)
+        ws = new WebSocket(full)
+        ws.onopen = () => {
+          setStatus('Connected to Sol', true)
+          try { ws.send(JSON.stringify({ type: 'hello', editor: 'figma' })) } catch (_) {}
+        }
+        ws.onclose = (e) => setStatus('Disconnected' + (e && e.code ? ' (' + e.code + ')' : ''), false)
+        ws.onerror = () => setStatus('Connection error — is Sol running with the relay?', false)
+        ws.onmessage = (e) => {
+          let msg
+          try { msg = JSON.parse(e.data) } catch (_) { return }
+          if (msg && msg.type === 'run') post({ type: 'run', id: msg.id, code: msg.code })
+        }
+      }
+
+      function disconnect() {
+        try { if (ws) ws.close() } catch (_) {}
+        ws = null
+        setStatus('Disconnected', false)
+      }
+
+      $('connect').onclick = connect
+      $('disconnect').onclick = disconnect
+
+      // Messages from the sandbox (code.js).
+      window.onmessage = (event) => {
+        const msg = event.data && event.data.pluginMessage
+        if (!msg) return
+        if (msg.type === 'config') {
+          if (msg.cfg && msg.cfg.url) $('url').value = msg.cfg.url
+          if (msg.cfg && msg.cfg.token) $('token').value = msg.cfg.token
+          if (msg.cfg && msg.cfg.url) connect() // auto-connect with saved config
+          return
+        }
+        if (msg.type === 'result') {
+          if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg))
+          handled++
+          $('count').textContent = handled + ' call' + (handled === 1 ? '' : 's')
+        }
+      }
+    </script>
+  </body>
+</html>

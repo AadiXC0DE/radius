@@ -21,6 +21,7 @@ import {
   scroll,
   typeText,
 } from './input-dispatch.ts'
+import { figmaRun } from './figma-run.ts'
 import { navigate } from './navigate.ts'
 import { getState, observeBrowser } from './observe.ts'
 import { runCode } from './run.ts'
@@ -64,6 +65,7 @@ export const browserHarnessOperations = {
   runCode,
   saveSkill,
   buildPromptHint,
+  figmaRun,
 } as const
 
 export type BrowserHarnessOperations = typeof browserHarnessOperations

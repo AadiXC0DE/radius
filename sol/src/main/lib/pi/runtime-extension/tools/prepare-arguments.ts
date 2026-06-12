@@ -34,6 +34,19 @@ export function prepareBrowserRunArguments(input: unknown): Record<string, unkno
   return prepared
 }
 
+export function prepareFigmaRunArguments(input: unknown): Record<string, unknown> {
+  const candidate = sanitizeObjectInput(input)
+  const code =
+    typeof candidate.code === 'string'
+      ? candidate.code
+      : typeof candidate.script === 'string'
+        ? candidate.script
+        : ''
+  const prepared: Record<string, unknown> = { code }
+  if (isFiniteNumber(candidate.timeoutMs)) prepared.timeoutMs = candidate.timeoutMs
+  return prepared
+}
+
 export function prepareBrowserNavigateArguments(input: unknown): Record<string, unknown> {
   const candidate = typeof input === 'string' ? { url: input } : sanitizeObjectInput(input)
   const prepared: Record<string, unknown> = {

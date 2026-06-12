@@ -77,6 +77,8 @@ class BrowserHarnessService {
         return this.operations.wait(context, input)
       case 'browser_run':
         return this.operations.runCode(context, input)
+      case 'figma_run':
+        return this.operations.figmaRun(context, input)
       case 'browser_save_skill':
         return this.operations.saveSkill(context, input)
       default:

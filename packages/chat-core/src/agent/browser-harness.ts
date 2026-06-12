@@ -7,6 +7,7 @@ export const BROWSER_HARNESS_ACTIVE_TOOL_NAMES = [
   'browser_claim_tab',
   'browser_run',
   'browser_save_skill',
+  'figma_run',
   'done',
 ] as const
 
@@ -117,6 +118,16 @@ const TOOL_METADATA: Record<BrowserHarnessToolName, BrowserHarnessToolMetadata> 
     completedTitle: 'Saved browser skill',
     failedTitle: 'Browser skill save failed',
     displayName: 'Save browser skill',
+  },
+  figma_run: {
+    name: 'figma_run',
+    layer: 'workbench',
+    active: true,
+    noun: 'Figma',
+    runningTitle: 'Using Figma',
+    completedTitle: 'Used Figma',
+    failedTitle: 'Figma action failed',
+    displayName: 'Figma',
   },
   done: {
     name: 'done',
