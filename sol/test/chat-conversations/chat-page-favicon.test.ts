@@ -5,6 +5,7 @@ import {
   SOL_INTERNAL_PAGE_FAVICON_DATA_URI,
   TERMINAL_PAGE_FAVICON_DATA_URI,
   getBrowserTabFaviconsForUrl,
+  isSolInternalPageFavicon,
 } from '../../src/renderer/features/tabs/lib/chat-page-favicon.ts'
 
 test('sol internal page URLs use the Sol logomark favicon', () => {
@@ -51,6 +52,14 @@ test('chat status metadata does not replace the internal-page logomark favicon',
     ),
     [SOL_INTERNAL_PAGE_FAVICON_DATA_URI],
   )
+})
+
+test('sol internal page favicon can be identified for chrome theming', () => {
+  assert.equal(isSolInternalPageFavicon(SOL_INTERNAL_PAGE_FAVICON_DATA_URI), true)
+  assert.equal(isSolInternalPageFavicon(` ${SOL_INTERNAL_PAGE_FAVICON_DATA_URI} `), true)
+  assert.equal(isSolInternalPageFavicon(TERMINAL_PAGE_FAVICON_DATA_URI), false)
+  assert.equal(isSolInternalPageFavicon('https://example.com/favicon.ico'), false)
+  assert.equal(isSolInternalPageFavicon(null), false)
 })
 
 test('terminal page metadata can override the internal-page favicon with the terminal icon', () => {

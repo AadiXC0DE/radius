@@ -3511,6 +3511,14 @@ html, body, #app {
   -webkit-user-drag: none;
 }
 
+:root.dark [data-sol-internal-favicon='true'] > img,
+:root[data-theme='dark'] [data-sol-internal-favicon='true'] > img,
+:root[data-private-browsing='true'] [data-sol-internal-favicon='true'] > img,
+.window-frame[data-private-browsing='true']:not([data-app-mode='pwa'])
+  [data-sol-internal-favicon='true'] > img {
+  filter: brightness(0) invert(1);
+}
+
 .tabs-sidebar__title {
   flex: 1;
   min-width: 0;
