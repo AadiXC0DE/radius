@@ -142,3 +142,134 @@ test('chat turn journal hydrates conversation turns with canonical events', asyn
     })
   })
 })
+
+test('chat turn journal persists bounded events without raw Pi payload duplication', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai-codex/gpt-5.5',
+      createdAt: 1,
+    })
+
+    const fullContent = 'x'.repeat(240_000)
+    const diff = [
+      'diff --git a/Presentation.tsx b/Presentation.tsx',
+      '--- a/Presentation.tsx',
+      '+++ b/Presentation.tsx',
+      '@@ -1,1 +1,1 @@',
+      '-old',
+      '+new',
+    ].join('\n')
+    const toolEvent: CanonicalSolAgentEvent = {
+      ...event(1, 'tool.completed', {
+        toolName: 'edit',
+        result: {
+          success: {
+            path: 'Presentation.tsx',
+            linesAdded: 1,
+            linesRemoved: 1,
+            details: {
+              diff,
+              beforeFullFileContent: fullContent,
+              afterFullFileContent: fullContent,
+            },
+          },
+        },
+      }),
+      parentId: 'tool-1',
+      raw: {
+        type: 'tool_execution_end',
+        result: {
+          success: {
+            details: {
+              diff,
+              beforeFullFileContent: fullContent,
+              afterFullFileContent: fullContent,
+            },
+          },
+        },
+      },
+    }
+
+    journal.appendEvents([toolEvent])
+    journal.flushAll()
+
+    const [persisted] = journal.getEventsAfter('turn-1', 0)
+    assert.equal('raw' in persisted, false)
+    const result = persisted.payload.result as { success: { details: Record<string, unknown> } }
+    assert.equal(result.success.details.diff, diff)
+    assert.deepEqual(result.success.details.beforeFullFileContent, {
+      omitted: true,
+      reason: 'full file content omitted from chat journal because a diff is available',
+      originalLength: fullContent.length,
+    })
+    assert.deepEqual(result.success.details.afterFullFileContent, {
+      omitted: true,
+      reason: 'full file content omitted from chat journal because a diff is available',
+      originalLength: fullContent.length,
+    })
+  })
+})
+
+test('chat turn journal serializes circular and non-json payload values before sqlite binding', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai-codex/gpt-5.5',
+      createdAt: 1,
+    })
+
+    const circular: Record<string, unknown> = { label: 'cycle' }
+    circular.self = circular
+    circular.details = circular
+    journal.appendEvents([
+      event(1, 'tool.completed', {
+        circular,
+        bigint: 42n,
+        fn: () => 'skip',
+        symbol: Symbol('skip'),
+      }),
+    ])
+    journal.flushAll()
+
+    const [persisted] = journal.getEventsAfter('turn-1', 0)
+    assert.deepEqual(persisted.payload.circular, {
+      label: 'cycle',
+      self: '[Circular]',
+      details: '[Circular]',
+    })
+    assert.equal(persisted.payload.bigint, '42')
+    assert.equal('fn' in persisted.payload, false)
+    assert.equal('symbol' in persisted.payload, false)
+  })
+})
+
+test('chat turn journal coerces malformed event metadata before sqlite binding', async () => {
+  await withJournal((journal) => {
+    const malformed = {
+      ...event(1, 'message.delta', { text: 'hi' }),
+      turnId: undefined,
+      seq: Number.NaN,
+      eventId: Symbol('event'),
+      kind: undefined,
+      createdAt: Number.POSITIVE_INFINITY,
+    } as unknown as CanonicalSolAgentEvent
+
+    journal.appendEvents([malformed])
+    assert.doesNotThrow(() => journal.flushAll())
+
+    const [persisted] = journal.getEventsAfter('unknown-turn', -1)
+    assert.equal(persisted.turnId, 'unknown-turn')
+    assert.equal(persisted.seq, 0)
+    assert.equal(persisted.eventId, 'unknown-turn:0')
+    assert.equal(persisted.kind, 'system.notice')
+    assert.equal(Number.isFinite(persisted.createdAt), true)
+    assert.deepEqual(persisted.payload, { text: 'hi' })
+  })
+})

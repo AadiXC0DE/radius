@@ -134,6 +134,79 @@ test('SQLite chat history ignores empty saves instead of erasing messages', asyn
   })
 })
 
+test('SQLite chat history persists malformed message values as valid bounded JSON', async () => {
+  await withStore(async (store) => {
+    const circular: Record<string, unknown> = { label: 'cycle' }
+    circular.self = circular
+
+    await store.save({
+      scopeId: 'scope',
+      sessionId: 'session',
+      persistenceRootPath: '/repo',
+      state: {
+        persistence: { updatedAt: 1 },
+        messages: [{
+          id: 'm1',
+          role: 'assistant',
+          parts: [{ type: 'data-normalizedAgentEvent', data: circular }],
+          bigint: 7n,
+          fn: () => 'skip',
+          symbol: Symbol('skip'),
+        }],
+      },
+    })
+
+    const loaded = await store.load({
+      scopeId: 'scope',
+      sessionId: 'session',
+      persistenceRootPath: '/repo',
+    })
+
+    assert.equal(loaded.messages.length, 1)
+    assert.equal(loaded.messages[0].bigint, '7')
+    assert.equal('fn' in loaded.messages[0], false)
+    assert.equal('symbol' in loaded.messages[0], false)
+    assert.deepEqual(loaded.messages[0].parts, [{
+      type: 'data-normalizedAgentEvent',
+      data: {
+        label: 'cycle',
+        self: '[Circular]',
+      },
+    }])
+  })
+})
+
+test('SQLite chat history truncates oversized message strings as valid JSON', async () => {
+  await withStore(async (store) => {
+    await store.save({
+      scopeId: 'scope',
+      sessionId: 'session',
+      persistenceRootPath: '/repo',
+      state: {
+        persistence: { updatedAt: 1 },
+        messages: [{
+          id: 'm1',
+          role: 'assistant',
+          parts: [{ type: 'text', text: 'x'.repeat(1_200_000) }],
+        }],
+      },
+    })
+
+    const loaded = await store.load({
+      scopeId: 'scope',
+      sessionId: 'session',
+      persistenceRootPath: '/repo',
+    })
+
+    assert.equal(loaded.messages.length, 1)
+    assert.equal(loaded.messages[0].id, 'm1')
+    assert.equal(loaded.messages[0].role, 'assistant')
+    const text = String((loaded.messages[0].parts as Array<{ text?: unknown }>)[0]?.text)
+    assert.match(text, /truncated 1000000 chars for chat history/)
+    assert.ok(text.length < 250_000)
+  })
+})
+
 test('default agent chat DB path lives under the Sol browser durable state root', async () => {
   const previous = process.env.SOL_BROWSER_HOME
   const dir = await mkdtemp(join(tmpdir(), 'sol-chat-home-'))
