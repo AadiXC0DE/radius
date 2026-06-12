@@ -8,7 +8,6 @@ import path from 'node:path'
 import { BROWSER_HARNESS_TOOL_DEFINITIONS } from './tools/browser-tools.ts'
 import { HOSTED_WEB_SEARCH_TOOL_DEFINITION } from './tools/web-search-tool.ts'
 import {
-  BROWSER_HARNESS_DEFAULT_ACTIVE_TOOL_NAMES,
   BROWSER_HARNESS_TOOL_NAMES,
   HOSTED_WEB_SEARCH_TOOL_NAMES,
   NORMAL_MODE_TOOLS,
@@ -31,7 +30,6 @@ import type {
   PiBeforeAgentStartEvent,
   PiBeforeProviderRequestEvent,
   PiContextEvent,
-  PiMessage,
   PiHost,
   PiRuntimeOptions,
   PiToolCallEvent,
@@ -176,34 +174,6 @@ function handleMemoryConsolidationCommandTool(event: PiToolCallEvent & { input?:
   }
 }
 
-// figma_run is gated on the agent having read the figma skill this session. Sticky: once the skill
-// body (which carries this unique marker) is present in context, figma_run stays active for the
-// session — including after a `--continue` respawn, since the read result is in the resumed transcript.
-let figmaSkillReadInSession = false
-const FIGMA_SKILL_MARKER = 'figmaApi: cookie-authed reads'
-
-function detectFigmaSkillRead(messages: readonly PiMessage[]): void {
-  if (figmaSkillReadInSession) return
-  for (const message of messages) {
-    let text: string
-    try {
-      text = typeof message.content === 'string' ? message.content : JSON.stringify(message.content)
-    } catch {
-      continue
-    }
-    if (text && text.includes(FIGMA_SKILL_MARKER)) {
-      figmaSkillReadInSession = true
-      return
-    }
-  }
-}
-
-function activeBrowserHarnessTools(): string[] {
-  const tools = BROWSER_HARNESS_DEFAULT_ACTIVE_TOOL_NAMES.concat(HOSTED_WEB_SEARCH_TOOL_NAMES)
-  if (figmaSkillReadInSession) tools.push('figma_run')
-  return tools
-}
-
 function inspectorRuntimeSettings(pi: PiHost): void {
   registerBrowserHarnessTools(pi)
 
@@ -226,7 +196,6 @@ function inspectorRuntimeSettings(pi: PiHost): void {
 
   pi.on('context', async (rawEvent) => {
     const event = rawEvent as PiContextEvent
-    detectFigmaSkillRead(event.messages)
     if (runtimeChatMode() === 'plan') return undefined
     return {
       messages: event.messages.filter((message) => !isPlanModeContextMessage(message)),
@@ -255,7 +224,7 @@ function inspectorRuntimeSettings(pi: PiHost): void {
     pi.setActiveTools(
       planModeEnabled
         ? PLAN_MODE_TOOLS
-        : NORMAL_MODE_TOOLS.concat(activeBrowserHarnessTools()),
+        : NORMAL_MODE_TOOLS.concat(BROWSER_HARNESS_TOOL_NAMES, HOSTED_WEB_SEARCH_TOOL_NAMES),
     )
     if (!planModeEnabled) {
       return {

@@ -83,20 +83,6 @@ export const BrowserRunParams: JsonSchema = {
   },
 }
 
-export const FigmaRunParams: JsonSchema = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['code'],
-  properties: {
-    code: {
-      type: 'string',
-      description:
-        'Async JavaScript body run in the open Figma editor via the Plugin API (Track B bridge). The `figma` global is in scope (figma.currentPage, figma.getNodeByIdAsync, figma.variables, node.exportAsync, …); use top-level await and return JSON-serializable data. For an image, return { image: { mimeType: "image/png", data: figma.base64Encode(bytes) } }. Requires the "Sol Bridge" plugin to be running/connected; otherwise the result reports connected:false and you should use the cookie/Dev-Mode read tier.',
-    },
-    timeoutMs: { type: 'number', description: 'Optional timeout from 1000 to 120000 milliseconds.' },
-  },
-}
-
 export const BrowserSaveSkillParams: JsonSchema = {
   type: 'object',
   additionalProperties: false,

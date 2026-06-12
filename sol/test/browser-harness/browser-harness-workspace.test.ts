@@ -639,7 +639,6 @@ test('browser harness exposes the active native surface and keeps legacy RPC ren
       'browser_claim_tab',
       'browser_run',
       'browser_save_skill',
-      'figma_run',
       'done',
     ],
   )
@@ -651,7 +650,6 @@ test('browser harness exposes the active native surface and keeps legacy RPC ren
     'browser_claim_tab',
     'browser_run',
     'browser_save_skill',
-    'figma_run',
     'done',
   ]) {
     assert.match(runtimeExtensionAggregate, new RegExp(`name: '${method}'`))

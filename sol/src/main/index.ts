@@ -230,7 +230,6 @@ import {
 import { registerTooltipHandlers } from '@main/features/tooltip/tooltip'
 import { registerTranslationHandlers } from '@main/features/translation/translation-offers'
 import { registerBrowserHarnessFeature } from '@main/features/browser-harness/register-browser-harness-feature'
-import { bootstrapFigmaBridge } from '@main/features/figma-bridge/register-figma-bridge-feature'
 import { cleanupTabSwitcherSessionsForWindow, registerTabSwitcherHandlers } from '@main/features/tabs/tab-switcher'
 import { cleanupTabTearOutState, queuePendingTabAdoption, registerTabTearOutHandlers } from '@main/features/tabs/tab-tearout'
 import { registerWindowDragHandlers } from '@main/features/window/window-drag'
@@ -1720,7 +1719,6 @@ app.whenReady().then(async () => {
   registerRecentWorkspaceHandlers()
   registerTerminalHandlers()
   registerBrowserHarnessFeature()
-  void bootstrapFigmaBridge()
   installContentFetchIpcBridge()
   installPDFJSBackend()
   installTesseractOCRBackend()

@@ -16,21 +16,10 @@ export const BROWSER_HARNESS_TOOL_NAMES = [
   'browser_claim_tab',
   'browser_run',
   'browser_save_skill',
-  'figma_run',
   'done',
 ] as const
 
 export type BrowserHarnessToolName = (typeof BROWSER_HARNESS_TOOL_NAMES)[number]
-
-// `figma_run` is REGISTERED (so it can be activated) but is NOT active by default. It is a
-// skill-gated tool: it only enters the agent's active tool set once the agent has read the figma
-// skill (the Track B editing tier shouldn't exist for the model on unrelated tasks). See
-// before_agent_start in runtime-extension/index.ts. Map: skill marker -> tool to unlock.
-export const SKILL_GATED_TOOL_NAMES = ['figma_run'] as const
-
-export const BROWSER_HARNESS_DEFAULT_ACTIVE_TOOL_NAMES: readonly string[] = BROWSER_HARNESS_TOOL_NAMES.filter(
-  (name) => !(SKILL_GATED_TOOL_NAMES as readonly string[]).includes(name),
-)
 
 export function isBrowserHarnessToolName(toolName: string): boolean {
   return (BROWSER_HARNESS_TOOL_NAMES as readonly string[]).includes(toolName)
