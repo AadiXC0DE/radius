@@ -80,6 +80,7 @@ export type PiEventNormalizationRun = {
   aborted: boolean
   chatMode?: BrowserShellChatMode
   memoryCitationOpen?: boolean
+  memoryCitationPendingText?: string
   proposedPlanByKey?: Map<string, ProposedPlanStreamState>
 }
 
@@ -159,18 +160,53 @@ function getMessageKey(message: PiMessage | undefined): string {
 }
 
 function stripMemoryCitationDelta(run: PiEventNormalizationRun, delta: string): string {
+  const startTag = '<oai-mem-citation>'
   const endTag = '</oai-mem-citation>'
-  if (run.memoryCitationOpen) {
-    const endIndex = delta.indexOf(endTag)
-    if (endIndex < 0) return ''
-    run.memoryCitationOpen = false
-    return delta.slice(endIndex + endTag.length)
+  let input = `${run.memoryCitationPendingText ?? ''}${delta}`
+  run.memoryCitationPendingText = undefined
+  let output = ''
+
+  while (input.length > 0) {
+    if (run.memoryCitationOpen) {
+      const endIndex = input.indexOf(endTag)
+      if (endIndex < 0) {
+        run.memoryCitationPendingText = trailingTagPrefix(input, endTag)
+        return output
+      }
+      run.memoryCitationOpen = false
+      input = input.slice(endIndex + endTag.length)
+      continue
+    }
+
+    const startIndex = input.indexOf(startTag)
+    if (startIndex >= 0) {
+      output += input.slice(0, startIndex)
+      run.memoryCitationOpen = true
+      input = input.slice(startIndex + startTag.length)
+      continue
+    }
+
+    const pendingStart = trailingTagPrefix(input, startTag)
+    if (pendingStart) {
+      output += input.slice(0, -pendingStart.length)
+      run.memoryCitationPendingText = pendingStart
+      return output
+    }
+
+    output += input
+    return output
   }
 
-  const startIndex = delta.indexOf('<oai-mem-citation>')
-  if (startIndex < 0) return delta
-  run.memoryCitationOpen = true
-  return delta.slice(0, startIndex)
+  return output
+}
+
+function trailingTagPrefix(value: string, tag: string): string {
+  const max = Math.min(value.length, tag.length - 1)
+  for (let length = max; length > 0; length--) {
+    const suffix = value.slice(-length)
+    if (tag.startsWith(suffix)) return suffix
+  }
+  return ''
 }
 
 function getProposedPlanStreamState(
