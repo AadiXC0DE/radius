@@ -187,6 +187,8 @@
   --chat-surface-border: var(--theme-border-subtle);
   --chat-surface-shadow: 0 8px 30px rgba(15, 23, 42, 0.12);
   --chat-input-bg: color-mix(in srgb, var(--address-bar-bg) 96%, white);
+  --chat-input-text: var(--theme-fg-primary);
+  --chat-input-placeholder: var(--theme-fg-disabled);
   --chat-input-border: var(--theme-border-subtle);
   --chat-input-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
   --chat-input-send-bg-hover: var(--chat-input-send-bg);
@@ -722,6 +724,8 @@
   --chat-surface-border: var(--theme-border-subtle);
   --chat-surface-shadow: 0 8px 30px rgba(0, 0, 0, 0.38);
   --chat-input-bg: color-mix(in srgb, var(--address-bar-bg) 96%, rgba(255, 255, 255, 0.04));
+  --chat-input-text: var(--theme-fg-primary);
+  --chat-input-placeholder: var(--theme-fg-disabled);
   --chat-input-border: var(--theme-border-subtle);
   --chat-input-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
   --chat-input-send-bg-hover: var(--chat-input-send-bg);
@@ -835,7 +839,7 @@
   --browser-chrome-hover-bg: var(--private-hover);
   --browser-chrome-active-bg: rgba(213, 204, 255, 0.13);
   --browser-chrome-focus-ring: var(--private-accent-ring);
-  --browser-bookmarks-bar-bg: color-mix(in srgb, var(--pane-bg-solid) 92%, var(--private-chrome) 8%);
+  --browser-bookmarks-bar-bg: var(--theme-surface-chrome);
   --browser-bookmarks-bar-border: rgba(213, 204, 255, 0.08);
 
   --chat-input-send-bg: var(--private-accent);
@@ -862,6 +866,8 @@
   --chat-surface-border: var(--private-border);
   --chat-surface-shadow: 0 10px 34px rgba(0, 0, 0, 0.42);
   --chat-input-bg: color-mix(in srgb, var(--private-input) 92%, rgba(213, 204, 255, 0.06));
+  --chat-input-text: var(--theme-fg-primary);
+  --chat-input-placeholder: var(--theme-fg-disabled);
   --chat-input-border: var(--private-border);
   --chat-input-shadow: 0 2px 8px rgba(0, 0, 0, 0.34);
   --chat-input-send-fg: #111019;
@@ -1667,6 +1673,21 @@ html, body, #app {
   inset: 0;
   z-index: 1;
   background: var(--pane-bg-solid);
+}
+
+.browser-chat-split-surface-layer[data-surface='start-chat'] {
+  background: var(--newtab-bg, var(--pane-bg-solid));
+}
+
+.window-frame[data-private-browsing='true']:not([data-app-mode='pwa'])
+  .browser-chat-split-surface-layer[data-surface='start-chat'],
+.window-frame[data-private-browsing='true']:not([data-app-mode='pwa'])
+  .start-chat-split-surface {
+  --newtab-bg: #101016;
+  --newtab-fg: #f7f4ff;
+  --newtab-fg-muted: rgba(235, 228, 255, 0.72);
+  --newtab-fg-subtle: rgba(235, 228, 255, 0.46);
+  background: var(--newtab-bg);
 }
 
 .start-chat-split-surface {
@@ -6546,6 +6567,12 @@ body[data-chat-open='true'] .window-frame[data-page-topbar-tint='true'] .tab[dat
   min-height: 38px;
   max-height: 256px;
   height: auto;
+  color: var(--chat-input-text, var(--theme-fg-primary));
+  caret-color: var(--chat-input-text, var(--theme-fg-primary));
+}
+
+.chat-input-scroll.ProseMirror p.is-editor-empty:first-child::before {
+  color: var(--chat-input-placeholder, var(--theme-fg-disabled));
 }
 
 /* TipTap mention chip layout (inline-flex pill) used by both the input and
@@ -6923,6 +6950,10 @@ diffs-container {
 :root[data-page='newtab'][data-theme='dark'],
 :root[data-start-chat-surface='true'].dark,
 :root[data-start-chat-surface='true'][data-theme='dark'] {
+  --newtab-bg: #0f0f14;
+  --newtab-fg: #f5f5f5;
+  --newtab-fg-muted: #a3a0a2;
+  --newtab-fg-subtle: #6f6a6c;
   --newtab-title-fg: #f5f5f5;
   --newtab-card-bg: rgba(25, 25, 29, 0.92);
   --newtab-popover-bg: #19191d;
@@ -6933,6 +6964,15 @@ diffs-container {
   --newtab-control-active-bg: color-mix(in srgb, var(--newtab-accent) 10%, rgba(255, 255, 255, 0.1));
   --newtab-submit-bg: var(--newtab-accent);
   --newtab-submit-bg-active: var(--newtab-accent);
+}
+
+:root[data-page='newtab'],
+:root[data-page='newtab'] body,
+:root[data-page='newtab'] #app,
+:root[data-start-chat-surface='true'],
+:root[data-start-chat-surface='true'] body,
+:root[data-start-chat-surface='true'] #app {
+  background: var(--newtab-bg);
 }
 
 :root[data-private-browsing='true'] {

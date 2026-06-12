@@ -15,6 +15,12 @@ import { BrowserShellStreamingSessionService } from '@renderer/features/chat/hos
 import { browserShellSolTurnStore } from '@renderer/features/chat/host/browser-shell-sol-turn-store'
 import { browserShellChatPersistence } from '@renderer/features/chat/transport/browser-shell-chat-persistence'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import { resolveProfileColor } from '@shared/profiles/palette'
+import {
+  postProfileStateToInternalPage,
+  type InternalPageProfileStatePayload,
+  type ProfileStateWebContents,
+} from '@renderer/features/tabs/hooks/use-profile-color-bridge'
 import { useAppearance } from '@renderer/shared/hooks/use-appearance'
 import { subscribeToNewtabReady } from '@renderer/features/tabs/internal-pages/newtab-events'
 import type { BrowserTab } from './use-contentview-runtime'
@@ -39,6 +45,15 @@ function postThemeToInternalPage(
   wc.internalPages?.postMessage?.('theme:changed', payload)
   wc.internalPages?.send?.('theme:changed', payload)
   wc.sendToInternalPage?.('theme:changed', payload)
+}
+
+function postAppearanceStateToInternalPage(
+  wc: (InternalPageThemeWebContents & ProfileStateWebContents) | null,
+  theme: 'light' | 'dark',
+  profilePayload: InternalPageProfileStatePayload,
+): void {
+  postThemeToInternalPage(wc, theme)
+  postProfileStateToInternalPage(wc, profilePayload)
 }
 
 function toMessagePayload(payload: unknown): InternalPageMessagePayload {
@@ -138,6 +153,21 @@ export function useChatInternalPageBridge({
   const { effectiveTheme } = useAppearance({
     forceTheme: privateBrowsing ? 'dark' : undefined,
   })
+  const profileColor = React.useMemo(
+    () => resolveProfileColor(currentProfile),
+    [currentProfile],
+  )
+  const profilePayload = React.useMemo<InternalPageProfileStatePayload>(() => ({
+    profileId: currentProfile?.id ?? '',
+    colorId: profileColor.id,
+    colorHex: profileColor.hex,
+    offTheRecord: privateBrowsing,
+  }), [
+    currentProfile?.id,
+    privateBrowsing,
+    profileColor.hex,
+    profileColor.id,
+  ])
   const {
     conversationFaviconStatusById,
     resolveChatContext,
@@ -147,18 +177,18 @@ export function useChatInternalPageBridge({
   } = useBrowserShellChatHost()
 
   React.useEffect(() => {
-    const wc = activeWebContents as InternalPageThemeWebContents | null
-    postThemeToInternalPage(wc, effectiveTheme)
-  }, [activeWebContents, effectiveTheme])
+    const wc = activeWebContents as (InternalPageThemeWebContents & ProfileStateWebContents) | null
+    postAppearanceStateToInternalPage(wc, effectiveTheme, profilePayload)
+  }, [activeWebContents, effectiveTheme, profilePayload])
 
   React.useEffect(() => {
     const unsubscribe = subscribeToNewtabReady(({ browserTabId }) => {
-      const wc = activeWebContents as InternalPageThemeWebContents | null
+      const wc = activeWebContents as (InternalPageThemeWebContents & ProfileStateWebContents) | null
       if (!wc || wc.id !== browserTabId) return
-      postThemeToInternalPage(wc, effectiveTheme)
+      postAppearanceStateToInternalPage(wc, effectiveTheme, profilePayload)
     })
     return unsubscribe
-  }, [activeWebContents, effectiveTheme])
+  }, [activeWebContents, effectiveTheme, profilePayload])
 
   React.useEffect(() => {
     const wc = activeWebContents as
@@ -302,6 +332,11 @@ export function useChatInternalPageBridge({
     })
 
     const handleReady = (chatId: string | null) => {
+      postAppearanceStateToInternalPage(
+        wc as (InternalPageThemeWebContents & ProfileStateWebContents) | null,
+        effectiveTheme,
+        profilePayload,
+      )
       if (!chatId) {
         void openChatInCurrentTab({
           browserTabId: activeTab.tabId,
@@ -418,8 +453,10 @@ export function useChatInternalPageBridge({
     activeTab,
     activeWebContents,
     currentProfile?.id,
+    effectiveTheme,
     openChatInCurrentTab,
     openChatSplit,
+    profilePayload,
     conversationFaviconStatusById,
     resolveChatContext,
     selectConversationForTab,
