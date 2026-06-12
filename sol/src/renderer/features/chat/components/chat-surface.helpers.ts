@@ -497,8 +497,9 @@ export function buildAttachmentNote(attachments: Array<{ originalName: string }>
  *
  * The keys mirror the variables consumed by `browser-shell.css`:
  * `--chat-input-send-bg`, `--chat-input-send-bg-hover`,
- * `--chat-page-glow-primary-{start,mid}` and the `-secondary-` /
- * `-dark` variants.
+ * `--chat-page-glow-primary-{start,mid}` and the `-secondary-` variants.
+ * Dark surfaces intentionally keep the page background flat, so their glow
+ * variables resolve to transparent while the send-button accent stays tinted.
  */
 export function buildChatSurfaceAccentStyle(accent: string): React.CSSProperties {
   return {
@@ -512,10 +513,10 @@ export function buildChatSurfaceAccentStyle(accent: string): React.CSSProperties
     ['--chat-page-glow-primary-mid' as string]: `color-mix(in srgb, ${accent} 1%, transparent)`,
     ['--chat-page-glow-secondary-start' as string]: `color-mix(in srgb, ${accent} 5%, transparent)`,
     ['--chat-page-glow-secondary-mid' as string]: `color-mix(in srgb, ${accent} 1%, transparent)`,
-    ['--chat-page-glow-primary-start-dark' as string]: `color-mix(in srgb, ${accent} 22%, transparent)`,
-    ['--chat-page-glow-primary-mid-dark' as string]: `color-mix(in srgb, ${accent} 7%, transparent)`,
-    ['--chat-page-glow-secondary-start-dark' as string]: `color-mix(in srgb, ${accent} 14%, transparent)`,
-    ['--chat-page-glow-secondary-mid-dark' as string]: `color-mix(in srgb, ${accent} 5%, transparent)`,
+    ['--chat-page-glow-primary-start-dark' as string]: 'transparent',
+    ['--chat-page-glow-primary-mid-dark' as string]: 'transparent',
+    ['--chat-page-glow-secondary-start-dark' as string]: 'transparent',
+    ['--chat-page-glow-secondary-mid-dark' as string]: 'transparent',
   }
 }
 

@@ -64,6 +64,13 @@ import {
 
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
 const DEFAULT_START_CHAT_TERMINAL_HEIGHT_PX = 280
+const START_CHAT_PAGE_BACKGROUND_OVERRIDES = {
+  background: 'var(--newtab-bg)',
+  ['--chat-page-glow-primary-start-dark' as string]: 'transparent',
+  ['--chat-page-glow-primary-mid-dark' as string]: 'transparent',
+  ['--chat-page-glow-secondary-start-dark' as string]: 'transparent',
+  ['--chat-page-glow-secondary-mid-dark' as string]: 'transparent',
+} satisfies React.CSSProperties
 
 interface StartChatSplitSurfaceProps {
   browserTabId: number
@@ -251,7 +258,10 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   const chatSubmitAccent =
     profileColor.id === DEFAULT_PROFILE_COLOR_ID ? GRAPHITE_LOADER_FALLBACK : profileColor.hex
   const chatSurfaceStyle = React.useMemo(
-    () => buildChatSurfaceAccentStyle(chatSubmitAccent),
+    () => ({
+      ...buildChatSurfaceAccentStyle(chatSubmitAccent),
+      ...START_CHAT_PAGE_BACKGROUND_OVERRIDES,
+    }),
     [chatSubmitAccent],
   )
   const {

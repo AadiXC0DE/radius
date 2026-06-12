@@ -1951,6 +1951,12 @@ html, body, #app {
   display: none;
 }
 
+:root.dark [data-browser-shell-chat-presentation='fullscreen'],
+:root[data-theme='dark'] [data-browser-shell-chat-presentation='fullscreen'] {
+  --chat-input-bg: rgba(25, 25, 29, 0.92);
+  --chat-input-border: rgba(255, 255, 255, 0.12);
+}
+
 .browser-shell-chat-composer-stack {
   isolation: isolate;
   position: relative;
@@ -5866,7 +5872,7 @@ html, body, #app {
 :root[data-page='newtab'][data-theme='dark'],
 :root[data-start-chat-surface='true'].dark,
 :root[data-start-chat-surface='true'][data-theme='dark'] {
-  --newtab-bg: #0f0f14;
+  --newtab-bg: #000000;
   --newtab-fg: #f5f5f5;
   --newtab-fg-muted: #a3a0a2;
   --newtab-fg-subtle: #6f6a6c;
@@ -5879,7 +5885,7 @@ html, body, #app {
   --newtab-inner-bg: rgba(0, 0, 0, 0.1);
 
   /* Mix against the dark surface instead of white so the tint stays subtle
-     against the #0f0f14 page bg. */
+     against the black page bg. */
   --newtab-row-selected-bg: color-mix(in srgb, rgba(var(--newtab-halo-rgb), 1) 22%, #18141c);
   --newtab-row-hover-bg: color-mix(in srgb, rgba(var(--newtab-halo-rgb), 1) 12%, #1a1720);
 
@@ -6440,7 +6446,7 @@ html, body, #app {
   :root[data-page='newtab']:not(.dark):not([data-theme='light']) {
     color-scheme: dark;
 
-    --newtab-bg: #0f0f14;
+    --newtab-bg: #000000;
     --newtab-fg: #f5f5f5;
     --newtab-fg-muted: #a3a0a2;
     --newtab-fg-subtle: #6f6a6c;
@@ -6953,7 +6959,7 @@ diffs-container {
 :root[data-page='newtab'][data-theme='dark'],
 :root[data-start-chat-surface='true'].dark,
 :root[data-start-chat-surface='true'][data-theme='dark'] {
-  --newtab-bg: #0f0f14;
+  --newtab-bg: #000000;
   --newtab-fg: #f5f5f5;
   --newtab-fg-muted: #a3a0a2;
   --newtab-fg-subtle: #6f6a6c;
@@ -7032,6 +7038,13 @@ diffs-container {
 .newtab-root::before,
 .newtab-root::after {
   opacity: 0.12;
+}
+
+:root[data-page='newtab'].dark .newtab-root::before,
+:root[data-page='newtab'][data-theme='dark'] .newtab-root::before,
+:root[data-page='newtab'].dark .newtab-root::after,
+:root[data-page='newtab'][data-theme='dark'] .newtab-root::after {
+  opacity: 0;
 }
 
 .newtab-stack {

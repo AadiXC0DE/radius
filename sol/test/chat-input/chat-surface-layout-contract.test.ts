@@ -15,6 +15,10 @@ const chatSurfacePath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/components/chat-surface.tsx',
 )
+const chatSurfaceHelpersPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/chat/components/chat-surface.helpers.ts',
+)
 const startChatSplitSurfacePath = join(
   import.meta.dirname,
   '../../src/renderer/features/shell/components/start-chat-split-surface.tsx',
@@ -35,6 +39,10 @@ const scrollableTranscriptPath = join(
   import.meta.dirname,
   '../../../packages/chat-ui/src/shells/ChatScrollableTranscript.tsx',
 )
+const chatPageShellPath = join(
+  import.meta.dirname,
+  '../../../packages/chat-ui/src/shells/ChatPageShell.tsx',
+)
 
 test('chat surface input wrapper matches desktop docked and fullscreen geometry', async () => {
   const source = await readFile(layoutPath, 'utf8')
@@ -51,7 +59,7 @@ test('chat surface input wrapper matches desktop docked and fullscreen geometry'
   )
   assert.match(
     source,
-    /className=\{`pointer-events-none absolute bottom-0 left-1\/2 w-\[calc\(100%-2rem\)\] max-w-3xl -translate-x-1\/2 bg-\[#fffefe\] dark:bg-\[#0f0f14\] \$\{compactInputGap \? 'top-\[12px\]' : 'top-\[24px\]'\}`\}/,
+    /className=\{`pointer-events-none absolute bottom-0 left-1\/2 w-\[calc\(100%-2rem\)\] max-w-3xl -translate-x-1\/2 bg-\[#fffefe\] dark:bg-\[#000000\] \$\{compactInputGap \? 'top-\[12px\]' : 'top-\[24px\]'\}`\}/,
     'the fullscreen input underlay should match the composer width, keep the scrollbar lane visible, and start below the frame top padding',
   )
   assert.match(
@@ -73,6 +81,36 @@ test('chat surface input wrapper matches desktop docked and fullscreen geometry'
     source,
     /relative mx-auto w-full max-w-3xl shrink-0 px-3 py-3/,
     'docked chat must not inherit the old centered padded fullscreen wrapper',
+  )
+})
+
+test('fullscreen chat dark mode uses a black canvas with the lighter composer surface', async () => {
+  const [layoutSource, shellSource, helpersSource, cssSource] = await Promise.all([
+    readFile(layoutPath, 'utf8'),
+    readFile(chatPageShellPath, 'utf8'),
+    readFile(chatSurfaceHelpersPath, 'utf8'),
+    readFile(browserShellCssPath, 'utf8'),
+  ])
+
+  assert.match(
+    shellSource,
+    /className=\{`relative h-full w-full overflow-hidden bg-\[#fffefe\] dark:bg-\[#000000\]/,
+    'ChatPageShell should use a black dark-mode canvas',
+  )
+  assert.match(
+    layoutSource,
+    /dark:bg-\[#000000\]/,
+    'the fullscreen input underlay should not reintroduce the old tinted dark canvas',
+  )
+  assert.match(
+    helpersSource,
+    /--chat-page-glow-primary-start-dark' as string\]: 'transparent'[\s\S]*--chat-page-glow-secondary-mid-dark' as string\]: 'transparent'/,
+    'fullscreen chat should keep the profile accent for controls without painting dark-mode page glows',
+  )
+  assert.match(
+    cssSource,
+    /:root\.dark \[data-browser-shell-chat-presentation='fullscreen'\],[\s\S]*?--chat-input-bg:\s*rgba\(25, 25, 29, 0\.92\);[\s\S]*?--chat-input-border:\s*rgba\(255, 255, 255, 0\.12\);/,
+    'fullscreen chat should use the same lighter dark composer surface as the start/composer view',
   )
 })
 
@@ -379,12 +417,25 @@ test('fullscreen chat input drop animation releases its composited transform aft
 })
 
 test('start-chat composer does not inherit the profile-tinted card glow', async () => {
-  const css = await readFile(browserShellCssPath, 'utf8')
+  const [css, startChatSplitSurfaceSource] = await Promise.all([
+    readFile(browserShellCssPath, 'utf8'),
+    readFile(startChatSplitSurfacePath, 'utf8'),
+  ])
 
   assert.match(
     css,
     /\.start-chat-split-surface\s*\{[^}]*--chat-input-shadow:\s*none;/s,
     'start-chat uses the shared chat input but should not show a profile-tinted shadow/glow',
+  )
+  assert.match(
+    startChatSplitSurfaceSource,
+    /background:\s*'var\(--newtab-bg\)'/,
+    'start-chat should override ChatPageShell dark background with the plain newtab background token',
+  )
+  assert.match(
+    startChatSplitSurfaceSource,
+    /--chat-page-glow-primary-start-dark' as string\]: 'transparent'[\s\S]*--chat-page-glow-secondary-mid-dark' as string\]: 'transparent'/,
+    'start-chat should suppress ChatPageShell ambient glow variables in dark mode',
   )
 })
 
