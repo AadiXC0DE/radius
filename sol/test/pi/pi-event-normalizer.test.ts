@@ -510,3 +510,76 @@ test('Pi plan mode without a proposed_plan block remains normal assistant text',
   assert.equal(event.text, 'I am still checking the repository shape.\n')
   assert.equal(event.isFinal, true)
 })
+
+test('Pi compaction start/end pair shares a callId and reports summarized tokens', () => {
+  const run = createRun()
+
+  const [startEvent] = normalizePiEvent({
+    type: 'compaction_start',
+    reason: 'threshold',
+  }, run)
+  assert.equal(startEvent?.type, 'tool_call')
+  if (startEvent?.type !== 'tool_call') assert.fail('expected tool_call event')
+  assert.equal(startEvent.subtype, 'started')
+  assert.equal(startEvent.toolName, 'PiCompaction')
+  assert.equal(startEvent.toolLabel, 'Compacting context')
+
+  const [endEvent] = normalizePiEvent({
+    type: 'compaction_end',
+    reason: 'threshold',
+    result: { summary: 'summary text', firstKeptEntryId: 'entry-1', tokensBefore: 248_000 },
+    aborted: false,
+    willRetry: false,
+  }, run)
+  assert.equal(endEvent?.type, 'tool_call')
+  if (endEvent?.type !== 'tool_call') assert.fail('expected tool_call event')
+  assert.equal(endEvent.subtype, 'completed')
+  assert.equal(endEvent.callId, startEvent.callId)
+  assert.equal(endEvent.toolLabel, 'Compacted context')
+  const success = endEvent.result?.success as { markdown?: string } | undefined
+  assert.equal(success?.markdown, 'Summarized ~248K tokens of earlier conversation to free up context.')
+})
+
+test('Pi overflow compaction start uses the recovery label', () => {
+  const [event] = normalizePiEvent({
+    type: 'compaction_start',
+    reason: 'overflow',
+  }, createRun())
+  assert.equal(event?.type, 'tool_call')
+  if (event?.type !== 'tool_call') assert.fail('expected tool_call event')
+  assert.equal(event.toolLabel, 'Compacting context to recover from the context limit')
+})
+
+test('Pi compaction failure renders a cancelled row with the error message', () => {
+  const run = createRun()
+  normalizePiEvent({ type: 'compaction_start', reason: 'overflow' }, run)
+
+  const [event] = normalizePiEvent({
+    type: 'compaction_end',
+    reason: 'overflow',
+    result: undefined,
+    aborted: false,
+    willRetry: false,
+    errorMessage: 'Context overflow recovery failed after one compact-and-retry attempt.',
+  }, run)
+  assert.equal(event?.type, 'tool_call')
+  if (event?.type !== 'tool_call') assert.fail('expected tool_call event')
+  assert.equal(event.subtype, 'cancelled')
+  assert.equal(event.toolLabel, 'Context compaction failed')
+  assert.equal(event.result?.error, 'Context overflow recovery failed after one compact-and-retry attempt.')
+})
+
+test('Pi sequential compactions get distinct callIds', () => {
+  const run = createRun()
+  const [first] = normalizePiEvent({ type: 'compaction_start', reason: 'threshold' }, run)
+  normalizePiEvent({
+    type: 'compaction_end',
+    reason: 'threshold',
+    result: { summary: 's', firstKeptEntryId: 'e', tokensBefore: 100 },
+    aborted: false,
+    willRetry: false,
+  }, run)
+  const [second] = normalizePiEvent({ type: 'compaction_start', reason: 'threshold' }, run)
+  if (first?.type !== 'tool_call' || second?.type !== 'tool_call') assert.fail('expected tool_call events')
+  assert.notEqual(second.callId, first.callId)
+})
