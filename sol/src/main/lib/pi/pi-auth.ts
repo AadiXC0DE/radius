@@ -6,7 +6,7 @@ import type {
 import { getOAuthProvider } from '@earendil-works/pi-ai/oauth'
 import { createHash, randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile } from 'node:fs/promises'
 import { createServer, type Server, type ServerResponse } from 'node:http'
 import { homedir } from 'node:os'
 import path from 'node:path'
@@ -22,6 +22,7 @@ import type {
   PiCodexModelOption,
   PiRuntimeModelOverridesByProvider,
 } from '../../../shared/pi/codex-models.ts'
+import { writeUtf8File } from '../encoding/safe-utf8.ts'
 
 export { PI_AZURE_OPENAI_PROVIDER_ID, PI_OPENAI_API_PROVIDER_ID, PI_OPENAI_CODEX_PROVIDER_ID }
 export const PI_OPENAI_CODEX_PROVIDER_NAME = 'Codex account'
@@ -1408,7 +1409,7 @@ export async function readPiAuthFile(authPath = getPiAuthPath()): Promise<PiAuth
 
 export async function writePiAuthFile(auth: PiAuthData, authPath = getPiAuthPath()): Promise<void> {
   await mkdir(path.dirname(authPath), { recursive: true, mode: 0o700 })
-  await writeFile(authPath, `${JSON.stringify(auth, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
+  await writeUtf8File(authPath, `${JSON.stringify(auth, null, 2)}\n`, { mode: 0o600 })
   try {
     await chmod(authPath, 0o600)
   } catch {
@@ -1435,7 +1436,7 @@ export async function ensurePiProviderAuthConfig(
   }
 
   await writePiAuthFile(
-    prioritizeRecordEntry(auth, providerId, {
+    prioritizeRecordEntry<PiAuthCredential>(auth, providerId, {
       type: 'api_key',
       key: '',
     }),
@@ -1460,10 +1461,7 @@ export async function ensurePiModelsConfigFile(modelsPath = getPiModelsPath()): 
   } catch (error) {
     if (!isNodeError(error) || error.code !== 'ENOENT') throw error
     await mkdir(path.dirname(modelsPath), { recursive: true, mode: 0o700 })
-    await writeFile(modelsPath, `${JSON.stringify({ providers: {} }, null, 2)}\n`, {
-      encoding: 'utf8',
-      mode: 0o600,
-    })
+    await writeUtf8File(modelsPath, `${JSON.stringify({ providers: {} }, null, 2)}\n`, { mode: 0o600 })
     try {
       await chmod(modelsPath, 0o600)
     } catch {
@@ -1609,10 +1607,7 @@ function readPiModelsConfigSync(modelsPath = getPiModelsPath()): PiModelsConfig 
 
 async function writePiModelsConfig(config: PiModelsConfig, modelsPath = getPiModelsPath()): Promise<void> {
   await mkdir(path.dirname(modelsPath), { recursive: true, mode: 0o700 })
-  await writeFile(modelsPath, formatPiModelsConfig(config), {
-    encoding: 'utf8',
-    mode: 0o600,
-  })
+  await writeUtf8File(modelsPath, formatPiModelsConfig(config), { mode: 0o600 })
   try {
     await chmod(modelsPath, 0o600)
   } catch {

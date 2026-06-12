@@ -24,6 +24,7 @@ import {
 import { browserHarnessRpcServer } from '@main/features/browser-harness/register-browser-harness-feature'
 import { captureProcessHealthDiagnostic } from '@main/lib/observability/process-health-sentry-adapter'
 import { loadEnabledSkillPaths, onSkillsChanged } from '@main/lib/skills/skills-service'
+import { writeJsonLineToWritable } from '@main/lib/encoding/safe-utf8'
 
 type PiTurnCallbacks = {
   onEvent(event: AgentEvent, modelId: string): void
@@ -272,7 +273,7 @@ class SolAgentHostManager {
     if (!this.child || this.child.killed) {
       throw new Error('Sol agent host is not running.')
     }
-    this.child.stdin.write(`${JSON.stringify(message)}\n`)
+    writeJsonLineToWritable(this.child.stdin, message)
   }
 
   private sendIfStarted(message: SolAgentHostClientMessage): void {

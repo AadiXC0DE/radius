@@ -2,6 +2,8 @@ import { app, safeStorage } from 'electron'
 import { promises as fs } from 'node:fs'
 import { dirname, join } from 'node:path'
 
+import { writeUtf8File } from '../encoding/safe-utf8.ts'
+
 type StoreOptions<T> = {
   fileName: string
   validate: (value: unknown) => value is T
@@ -31,7 +33,7 @@ export class SecureJsonStore<T> {
     if (safeStorage.isEncryptionAvailable()) {
       await fs.writeFile(filePath, safeStorage.encryptString(plaintext))
     } else {
-      await fs.writeFile(filePath, plaintext, 'utf8')
+      await writeUtf8File(filePath, plaintext)
     }
     this.cached = value
     this.cacheLoaded = true

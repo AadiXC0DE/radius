@@ -1,7 +1,9 @@
 import { app } from 'electron'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+
+import { writeJsonAtomic } from '../encoding/safe-utf8.ts'
 
 const LOG = '[browser-shell:chat-cwd]'
 
@@ -34,7 +36,7 @@ function persistMap(): void {
     const path = mapPath()
     const dir = path.slice(0, path.lastIndexOf('/'))
     if (dir && !existsSync(dir)) mkdirSync(dir, { recursive: true })
-    writeFileSync(path, JSON.stringify(cached, null, 2), 'utf8')
+    writeJsonAtomic(path, cached, { space: 2, trailingNewline: false })
   } catch (err) {
     console.warn(`${LOG} persist failed:`, err)
   }

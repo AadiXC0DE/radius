@@ -3,6 +3,7 @@ import * as React from 'react'
 import { ReadToolPresentation as ReadToolView } from '../Read'
 import type { ToolItem } from '@inspector/chat-core'
 import { getFileName } from '../helpers'
+import { isMemoryFilePath } from '../../helpers/memoryDisplay'
 import { useToolHostContext } from '../ToolHostContext'
 
 function extractInnerCommand(command: string): string {
@@ -75,22 +76,24 @@ export const CodexReadTool: React.FC<{ item: ToolItem; payload: any }> = ({ item
   const rawOutput = streamingOutput || result?.stdout || ''
   const output = filterSandboxNoise(rawOutput)
   const filePath = extractFileFromCommand(command)
-  const fileName = getFileName(filePath) || 'file'
+  const isMemoryRead = isMemoryFilePath(filePath) || isMemoryFilePath(command)
+  const fileName = isMemoryRead ? 'memory' : getFileName(filePath) || 'file'
   const lineRange = extractLineRange(command)
   const lineCount = countLines(output)
 
   return (
     <ReadToolView
       active={active}
-      path={filePath}
+      path={isMemoryRead ? '' : filePath}
       displayName={fileName}
       range={
-        lineRange?.start && lineRange?.end
+        !isMemoryRead && lineRange?.start && lineRange?.end
           ? { startLine: lineRange.start, endLine: lineRange.end }
           : undefined
       }
-      meta={!lineRange && !active && lineCount > 0 ? { totalLines: lineCount } : undefined}
+      meta={!isMemoryRead && !lineRange && !active && lineCount > 0 ? { totalLines: lineCount } : undefined}
       shimmerStyle={shimmerStyle}
+      className={isMemoryRead ? 'flex min-w-0 items-center gap-1.5 text-sm leading-6 text-(--browser-chrome-icon)' : undefined}
     />
   )
 }
