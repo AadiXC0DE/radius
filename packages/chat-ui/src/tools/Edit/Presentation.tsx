@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { ChevronDown, CircleX, PencilLine, X } from 'lucide-react'
+import { Check, ChevronDown, CircleX, Copy, PencilLine, X } from 'lucide-react'
 import { MultiFileDiff, PatchDiff } from '@pierre/diffs/react'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
 import { vscDarkPlus, vs } from 'react-syntax-highlighter/dist/cjs/styles/prism'
@@ -60,7 +60,42 @@ export interface EditToolPresentationProps {
   shimmerStyle?: React.CSSProperties
   leading?: React.ReactNode
   actionSlot?: React.ReactNode
+  fileNameSlot?: React.ReactNode
   debugFilePath?: string
+}
+
+type BrowserShellHost = {
+  writeClipboardText?: (text: string) => Promise<boolean>
+}
+
+function getBrowserShellHost(): BrowserShellHost | undefined {
+  if (typeof window === 'undefined') return undefined
+  return (window as Window & { browserShell?: BrowserShellHost }).browserShell
+}
+
+async function copyText(text: string): Promise<boolean> {
+  const browserShell = getBrowserShellHost()
+  if (browserShell?.writeClipboardText) {
+    await browserShell.writeClipboardText(text)
+    return true
+  }
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text)
+    return true
+  }
+  if (typeof document === 'undefined') return false
+  const textarea = document.createElement('textarea')
+  textarea.value = text
+  textarea.setAttribute('readonly', '')
+  textarea.style.position = 'fixed'
+  textarea.style.left = '-9999px'
+  document.body.appendChild(textarea)
+  textarea.select()
+  try {
+    return document.execCommand('copy')
+  } finally {
+    document.body.removeChild(textarea)
+  }
 }
 
 function useIsDarkMode() {
@@ -219,6 +254,112 @@ function createNewFilePatch(fileName: string, content: string) {
   ].join('\n')
 }
 
+const HUNK_HEADER_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/
+
+function lineCountsAsOld(line: string): boolean {
+  return line.startsWith(' ') || line.startsWith('-') || (!line.startsWith('+') && !line.startsWith('\\'))
+}
+
+function lineCountsAsNew(line: string): boolean {
+  return line.startsWith(' ') || line.startsWith('+') || (!line.startsWith('-') && !line.startsWith('\\'))
+}
+
+function patchHeaderForFile(filePath: string, fallbackName: string) {
+  const path = (filePath || fallbackName || 'file').trim()
+  return [
+    `diff --git a/${path} b/${path}`,
+    `--- a/${path}`,
+    `+++ b/${path}`,
+  ]
+}
+
+function visibleHunkStart(
+  lines: string[],
+  visibleStart: number,
+  oldStart: number,
+  newStart: number,
+) {
+  let nextOldStart = oldStart
+  let nextNewStart = newStart
+
+  for (let index = 0; index < visibleStart; index += 1) {
+    const line = lines[index]
+    if (lineCountsAsOld(line)) nextOldStart += 1
+    if (lineCountsAsNew(line)) nextNewStart += 1
+  }
+
+  return { oldStart: nextOldStart, newStart: nextNewStart }
+}
+
+function visibleHunkCounts(lines: string[]) {
+  let oldCount = 0
+  let newCount = 0
+
+  for (const line of lines) {
+    if (lineCountsAsOld(line)) oldCount += 1
+    if (lineCountsAsNew(line)) newCount += 1
+  }
+
+  return { oldCount, newCount }
+}
+
+function createFocusedPatch(patch: string, filePath: string, fallbackName: string): string {
+  const trimmedPatch = patch.trim()
+  if (!trimmedPatch) return ''
+
+  const lines = trimmedPatch.split('\n')
+  const hunkHeaderIndex = lines.findIndex((line) => HUNK_HEADER_RE.test(line))
+  if (hunkHeaderIndex < 0) return trimmedPatch
+
+  const hunkHeader = lines[hunkHeaderIndex]
+  const hunkMatch = hunkHeader.match(HUNK_HEADER_RE)
+  if (!hunkMatch) return trimmedPatch
+
+  const hunkEndIndex = (() => {
+    for (let index = hunkHeaderIndex + 1; index < lines.length; index += 1) {
+      if (HUNK_HEADER_RE.test(lines[index]) || lines[index].startsWith('diff --git ')) return index
+    }
+    return lines.length
+  })()
+  const hunkLines = lines.slice(hunkHeaderIndex + 1, hunkEndIndex)
+  const firstChangeIndex = hunkLines.findIndex((line) =>
+    (line.startsWith('-') && !line.startsWith('---')) ||
+    (line.startsWith('+') && !line.startsWith('+++')),
+  )
+  if (firstChangeIndex < 0) return trimmedPatch
+
+  let lastChangeIndex = firstChangeIndex
+  for (let index = firstChangeIndex + 1; index < hunkLines.length; index += 1) {
+    const line = hunkLines[index]
+    if (
+      (line.startsWith('-') && !line.startsWith('---')) ||
+      (line.startsWith('+') && !line.startsWith('+++'))
+    ) {
+      lastChangeIndex = index
+      continue
+    }
+    if (line.startsWith(' ')) break
+  }
+
+  const visibleStart = Math.max(0, firstChangeIndex - 1)
+  const visibleEnd = Math.min(hunkLines.length, lastChangeIndex + 2)
+  const visibleLines = hunkLines.slice(visibleStart, visibleEnd)
+  const { oldStart, newStart } = visibleHunkStart(
+    hunkLines,
+    visibleStart,
+    Number.parseInt(hunkMatch[1], 10),
+    Number.parseInt(hunkMatch[3], 10),
+  )
+  const { oldCount, newCount } = visibleHunkCounts(visibleLines)
+  const hunkContext = hunkMatch[5] ?? ''
+
+  return [
+    ...patchHeaderForFile(filePath, fallbackName),
+    `@@ -${oldStart},${oldCount} +${newStart},${newCount} @@${hunkContext}`,
+    ...visibleLines,
+  ].join('\n')
+}
+
 export function EditToolPresentation({
   active,
   wasCancelled,
@@ -234,13 +375,11 @@ export function EditToolPresentation({
   linesRemoved,
   replacements,
   shimmerStyle,
-  leading,
   actionSlot,
+  fileNameSlot,
   debugFilePath,
 }: EditToolPresentationProps) {
   const [contentVisible, setContentVisible] = React.useState(true)
-  const [isHeaderHovered, setIsHeaderHovered] = React.useState(false)
-  const [isActionButtonHovered, setIsActionButtonHovered] = React.useState(false)
   const [usePlainFallback, setUsePlainFallback] = React.useState(false)
   const streamingContainerRef = React.useRef<HTMLDivElement>(null)
   const diffContainerRef = React.useRef<HTMLDivElement>(null)
@@ -257,9 +396,15 @@ export function EditToolPresentation({
     return createNewFilePatch(displayName, newContent)
   }, [displayName, explicitPatch, newContent, newFile, oldContent])
   const renderPatch = explicitPatch || synthesizedNewFilePatch
+  const focusedPatch = React.useMemo(
+    () => createFocusedPatch(renderPatch, debugFilePath ?? displayName, displayName),
+    [debugFilePath, displayName, renderPatch],
+  )
+  const displayPatch = focusedPatch || renderPatch
+  const copyPatch = (focusedPatch || renderPatch || diffContent).trim()
   const hasRenderableFiles = oldContent.length > 0 || newContent.length > 0
   const canRenderPatch =
-    renderPatch.length > 0 && /(^diff --git)|(^--- )|(^@@ )/m.test(renderPatch)
+    displayPatch.length > 0 && /(^diff --git)|(^--- )|(^@@ )/m.test(displayPatch)
   const showDiff = !hasError && (hasRenderableFiles || canRenderPatch)
   const oldFileData = React.useMemo(
     () => ({ name: displayName, contents: oldContent, lang: normalizedLanguage }),
@@ -298,6 +443,16 @@ export function EditToolPresentation({
   const displayRemoved = useContentCountsForNewFile
     ? contentChangeCounts.removed
     : computedRemoved || (!renderPatch ? contentChangeCounts.removed : 0)
+  const effectiveAdded =
+    displayAdded === displayRemoved && replacements && replacements > 0
+      ? replacements
+      : displayAdded
+  const effectiveRemoved =
+    displayAdded === displayRemoved && replacements && replacements > 0
+      ? replacements
+      : displayRemoved
+  const hasChangeCounts = !active && !hasError && (effectiveAdded > 0 || effectiveRemoved > 0)
+  const expandedStatusLabel = newFile ? 'Created file' : 'Edited file'
   const diffStyle = React.useMemo(
     () =>
       ({
@@ -324,7 +479,7 @@ export function EditToolPresentation({
       theme: { dark: 'pierre-dark', light: 'pierre-light' },
       themeType: isDarkMode ? ('dark' as const) : ('light' as const),
       diffStyle: 'unified' as const,
-      hunkSeparators: 'line-info-basic' as const,
+      hunkSeparators: 'simple' as const,
       overflow: 'scroll' as const,
       disableFileHeader: true,
       tokenizeMaxLineLength: 1000,
@@ -333,10 +488,31 @@ export function EditToolPresentation({
     }),
     [isDarkMode],
   )
-  const showHoverEffect = isHeaderHovered && !isActionButtonHovered && !active && showDiff
   const statusLabel = getEditStatusLabel({ active, hasError, wasCancelled, newFile })
   const showStatusLabel = active || hasError || wasCancelled
-  const compact = !active && !showDiff && !diffContent && !hasRenderableFiles
+  const compact = (active && !streamingOutput) || (!active && !showDiff && !diffContent && !hasRenderableFiles)
+  const [copiedPatch, setCopiedPatch] = React.useState(false)
+  const copyTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const handleCopyPatch = React.useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation()
+      if (!copyPatch) return
+      void copyText(copyPatch.endsWith('\n') ? copyPatch : `${copyPatch}\n`).then((success) => {
+        if (!success) return
+        setCopiedPatch(true)
+        if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current)
+        copyTimeoutRef.current = setTimeout(() => setCopiedPatch(false), 1400)
+      })
+    },
+    [copyPatch],
+  )
+
+  React.useEffect(() => {
+    return () => {
+      if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current)
+    }
+  }, [])
 
   React.useEffect(() => {
     setUsePlainFallback(false)
@@ -364,6 +540,31 @@ export function EditToolPresentation({
         'data-replay-has-diff': showDiff ? 'true' : 'false',
       }
     : undefined
+  const changeCounts = hasChangeCounts ? (
+    <span className="flex shrink-0 items-center gap-1 text-current">
+      {effectiveAdded > 0 ? (
+        <span className="font-normal text-(--chat-browser-status-success)">+{effectiveAdded}</span>
+      ) : null}
+      {effectiveRemoved > 0 ? (
+        <span className="font-normal text-(--chat-browser-status-danger)">-{effectiveRemoved}</span>
+      ) : null}
+    </span>
+  ) : null
+  const copyButton = copyPatch ? (
+    <button
+      type="button"
+      className="inline-flex size-5 shrink-0 items-center justify-center rounded text-(--browser-chrome-icon) transition-colors hover:bg-black/5 hover:text-(--chat-message-text) dark:hover:bg-white/10"
+      aria-label={copiedPatch ? 'Copied diff' : 'Copy diff'}
+      title={copiedPatch ? 'Copied' : 'Copy diff'}
+      onClick={handleCopyPatch}
+    >
+      {copiedPatch ? (
+        <Check className="size-3.5" strokeWidth={1.8} />
+      ) : (
+        <Copy className="size-3.5" strokeWidth={1.8} />
+      )}
+    </button>
+  ) : null
 
   if (compact) {
     return (
@@ -376,9 +577,93 @@ export function EditToolPresentation({
           <PencilLine className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8} />
         )}
         <span className="flex min-w-0 max-w-[min(56rem,calc(100vw-10rem))] items-center gap-1.5 overflow-hidden truncate text-sm leading-5">
-          <span className="shrink-0 text-current">{statusLabel}</span>
-          <span className="truncate text-current">{displayName}</span>
+          <span className="flex min-w-0 items-center gap-1.5 overflow-hidden truncate">
+            <span className="shrink-0 text-current" style={active ? shimmerStyle : undefined}>
+              {statusLabel}
+            </span>
+            <span className="truncate text-[#4DABFF]" style={active ? shimmerStyle : undefined}>
+              {displayName}
+            </span>
+          </span>
         </span>
+      </div>
+    )
+  }
+
+  if (!active && showDiff) {
+    return (
+      <div className="min-w-0 max-w-full space-y-1.5 text-xs" {...replayDebugAttrs}>
+        <button
+          type="button"
+          className="group inline-flex max-w-full items-center gap-1.5 self-start text-left text-sm leading-5 text-neutral-500 transition-colors hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-100"
+          onClick={() => setContentVisible(!contentVisible)}
+        >
+          <span className="shrink-0 font-normal">
+            {contentVisible ? expandedStatusLabel : statusLabel}
+          </span>
+          {!contentVisible ? (
+            <>
+              <span className="min-w-0 truncate text-[#4DABFF]">
+                {displayName}
+              </span>
+              {changeCounts}
+            </>
+          ) : null}
+          <ChevronDown className={`size-3.5 shrink-0 text-current opacity-75 transition-transform ${contentVisible ? '' : '-rotate-90'}`} />
+        </button>
+
+        {contentVisible ? (
+          <div className="min-w-0 max-w-full overflow-hidden rounded-lg border border-(--chat-surface-border) text-xs">
+            <header className="flex min-h-7 min-w-0 items-center gap-1 bg-(--chat-surface-muted) px-2 py-1 text-[13px] leading-4">
+              {fileNameSlot ?? (
+                <span className="min-w-0 truncate font-normal text-(--theme-fg-muted)">
+                  {displayName}
+                </span>
+              )}
+              {changeCounts}
+              {copyButton ? (
+                <>
+                  <div className="flex-1" />
+                  <div onClick={(event) => event.stopPropagation()}>
+                    {copyButton}
+                  </div>
+                </>
+              ) : null}
+            </header>
+
+            <div
+              ref={diffContainerRef}
+              className="max-h-[420px] min-w-0 max-w-full overflow-auto border-t border-(--chat-surface-border) bg-(--chat-canvas) px-2 py-1 scrollbar-hide"
+            >
+              {usePlainFallback ? (
+                <PlainDiffFallback
+                  oldContent={oldContent}
+                  newContent={newContent}
+                  language={normalizedLanguage}
+                />
+              ) : canRenderPatch ? (
+                <PatchDiff
+                  patch={displayPatch}
+                  options={diffOptions}
+                  style={diffStyle}
+                  disableWorkerPool
+                />
+              ) : hasRenderableFiles ? (
+                <MultiFileDiff
+                  oldFile={oldFileData}
+                  newFile={newFileData}
+                  options={diffOptions}
+                  style={diffStyle}
+                  disableWorkerPool
+                />
+              ) : (
+                <div className="px-1 py-1">
+                  <p className="text-[11px] text-(--browser-chrome-icon)">Diff data was provided in a non-patch format.</p>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : null}
       </div>
     )
   }
@@ -389,12 +674,7 @@ export function EditToolPresentation({
       {...replayDebugAttrs}
     >
       <header
-        className={`flex items-center gap-1.5 px-2 py-1.5 text-xs leading-3.5 transition-colors duration-150 ${
-          showHoverEffect ? 'bg-(--browser-chrome-hover-bg)' : ''
-        } ${!active && showDiff ? 'cursor-pointer' : ''}`}
-        onClick={!active && showDiff ? () => setContentVisible(!contentVisible) : undefined}
-        onMouseEnter={() => setIsHeaderHovered(true)}
-        onMouseLeave={() => setIsHeaderHovered(false)}
+        className="flex items-center gap-1.5 px-2 py-1.5 text-xs leading-3.5"
       >
         <div className="relative size-4 shrink-0">
           {active ? (
@@ -408,60 +688,27 @@ export function EditToolPresentation({
               <CircleX className="size-4 text-(--browser-chrome-icon)" />
             </div>
           ) : (
-            <>
-              <div className={`absolute inset-0 flex translate-y-[0.5px] items-center justify-center transition-opacity duration-150 ${showHoverEffect ? 'opacity-0' : 'opacity-100'}`}>
-                {leading}
-              </div>
-              <div className={`absolute inset-0 flex translate-y-[0.5px] items-center justify-center transition-opacity duration-150 ${showHoverEffect ? 'opacity-100' : 'opacity-0'}`}>
-                <ChevronDown className={`size-4 text-(--browser-chrome-icon) transition-transform duration-150 ${!contentVisible ? '-rotate-90' : ''}`} />
-              </div>
-            </>
+            <PencilLine className="size-4 text-(--browser-chrome-icon)" />
           )}
         </div>
 
-        <span
-          className="flex min-w-0 translate-y-[0.5px] items-center gap-1 font-medium leading-3.5 text-(--browser-chrome-icon)"
-          style={active ? shimmerStyle : undefined}
-        >
+        <span className="flex min-w-0 translate-y-[0.5px] items-center gap-1 font-medium leading-3.5 text-(--browser-chrome-icon)">
           {showStatusLabel ? (
-            <span className="shrink-0 text-(--browser-chrome-icon)">{statusLabel}</span>
+            <span className="shrink-0 text-(--browser-chrome-icon)" style={active ? shimmerStyle : undefined}>
+              {statusLabel}
+            </span>
           ) : null}
-          <span className="truncate font-normal text-(--browser-chrome-icon)">{displayName}</span>
+          <span className="truncate font-normal text-[#4DABFF]" style={active ? shimmerStyle : undefined}>
+            {displayName}
+          </span>
         </span>
 
-        {!active && !hasError && (displayAdded > 0 || displayRemoved > 0) ? (
-          <div className="flex items-center gap-1.5">
-            {(() => {
-              const effectiveAdded =
-                displayAdded === displayRemoved && replacements && replacements > 0
-                  ? replacements
-                  : displayAdded
-              const effectiveRemoved =
-                displayAdded === displayRemoved && replacements && replacements > 0
-                  ? replacements
-                  : displayRemoved
-              return (
-                <>
-                  {effectiveAdded > 0 ? (
-                    <span className="font-mono text-[10px] font-medium text-(--chat-browser-status-success)">+{effectiveAdded}</span>
-                  ) : null}
-                  {effectiveRemoved > 0 ? (
-                    <span className="font-mono text-[10px] font-medium text-(--chat-browser-status-danger)">-{effectiveRemoved}</span>
-                  ) : null}
-                </>
-              )
-            })()}
-          </div>
-        ) : null}
+        {changeCounts}
 
         {!active && actionSlot ? (
           <>
             <div className="flex-1" />
-            <div
-              onMouseEnter={() => setIsActionButtonHovered(true)}
-              onMouseLeave={() => setIsActionButtonHovered(false)}
-              onClick={(event) => event.stopPropagation()}
-            >
+            <div onClick={(event) => event.stopPropagation()}>
               {actionSlot}
             </div>
           </>
@@ -494,42 +741,6 @@ export function EditToolPresentation({
               </div>
             ))}
           </div>
-        </div>
-      ) : null}
-
-      {!active && showDiff ? (
-        <div
-          ref={diffContainerRef}
-          className={`border-t border-(--chat-surface-border) bg-(--chat-canvas) px-2 py-1 ${
-            contentVisible ? 'max-h-[420px] overflow-y-auto scrollbar-hide' : 'hidden'
-          }`}
-        >
-          {usePlainFallback ? (
-            <PlainDiffFallback
-              oldContent={oldContent}
-              newContent={newContent}
-              language={normalizedLanguage}
-            />
-          ) : canRenderPatch ? (
-            <PatchDiff
-              patch={renderPatch}
-              options={diffOptions}
-              style={diffStyle}
-              disableWorkerPool
-            />
-          ) : hasRenderableFiles ? (
-            <MultiFileDiff
-              oldFile={oldFileData}
-              newFile={newFileData}
-              options={diffOptions}
-              style={diffStyle}
-              disableWorkerPool
-            />
-          ) : (
-            <div className="px-1 py-1">
-              <p className="text-[11px] text-(--browser-chrome-icon)">Diff data was provided in a non-patch format.</p>
-            </div>
-          )}
         </div>
       ) : null}
 

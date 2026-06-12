@@ -1,6 +1,7 @@
 export const NEWTAB_URL = 'browser-shell://chat/'
 export const LEGACY_NEWTAB_URL = 'browser-shell://newtab/'
 export const TERMINAL_URL = 'browser-shell://terminal/'
+export const EDITING_EVENTS_URL = 'browser-shell://editing-events'
 export const CHROME_NEWTAB_URL = 'chrome://newtab'
 export const CHROME_NEW_TAB_PAGE_URL = 'chrome://new-tab-page'
 export const DOWNLOADS_URL = 'browser-shell://downloads'
