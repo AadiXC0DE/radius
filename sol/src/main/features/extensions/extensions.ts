@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 
 import {
   app,
@@ -37,6 +37,7 @@ import {
 import { profileAllowsExtensionAccess } from '@shared/profiles/extension-access'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
+import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
 
 type ExtensionSession = Session & {
   extensions?: Extensions
@@ -72,9 +73,7 @@ function readState(): PersistedExtensionState {
 }
 
 function writeState(state: PersistedExtensionState): void {
-  const path = getStatePath()
-  mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, JSON.stringify(state, null, 2))
+  writeJsonAtomic(getStatePath(), state, { space: 2, trailingNewline: false })
 }
 
 function normalizeExtensionPath(path: string): string {

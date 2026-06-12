@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { app } from 'electron'
@@ -20,6 +20,7 @@ import {
   type BrowserShortcutId,
   type BrowserShortcutSnapshotEntry,
 } from '@shared/shortcuts/contracts'
+import { writeJsonAtomic } from '../encoding/safe-utf8.ts'
 
 const KEYBINDINGS_FILE = 'keybindings.json'
 const STORE_VERSION = 1
@@ -114,7 +115,7 @@ function readStore(): KeybindingsFile {
 }
 
 function writeStore(next: KeybindingsFile): void {
-  writeFileSync(keybindingsPath(), JSON.stringify(sanitizeStore(next), null, 2), 'utf-8')
+  writeJsonAtomic(keybindingsPath(), sanitizeStore(next), { space: 2, trailingNewline: false })
 }
 
 function getPlatformStore(

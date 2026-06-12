@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import process from 'node:process'
 
@@ -30,6 +30,7 @@ import {
   parsePiProviderRateLimitError,
   type PiProviderRateLimitError,
 } from '@main/lib/pi/pi-provider-errors'
+import { writeJsonLineToWritable, writeUtf8File } from '@main/lib/encoding/safe-utf8'
 import {
   formatProviderRetryNotice,
   PiProviderRetryCoordinator,
@@ -104,7 +105,11 @@ const piSessionCreations = new Map<string, Promise<PiSession>>()
 const activeRuns = new Map<string, { session: PiSession; run: PiRun }>()
 
 function send(message: SolAgentHostServerMessage): void {
-  process.stdout.write(`${JSON.stringify(message)}\n`)
+  writeJsonLineToWritable(process.stdout, message)
+}
+
+function sendToPiSession(session: PiSession, payload: unknown): void {
+  writeJsonLineToWritable(session.child.stdin, payload)
 }
 
 function sendError(message: string, requestId?: string): void {
@@ -233,7 +238,7 @@ function sendPiRpcCommand(
     })
 
     try {
-      session.child.stdin.write(`${JSON.stringify(payload)}\n`)
+      sendToPiSession(session, payload)
     } catch (error) {
       clearTimeout(timeout)
       session.pendingResponses.delete(id)
@@ -361,10 +366,9 @@ async function writePiRuntimeOptions(
     },
     ...(browserHarness ? { browserHarness } : {}),
   }
-  await writeFile(
+  await writeUtf8File(
     session.runtimeOptionsPath,
     JSON.stringify(runtimeOptions, null, 2),
-    'utf8',
   )
 }
 
@@ -737,12 +741,12 @@ async function startPiTurn(
         activeRun.resolve = resolve
         activeRun.reject = reject
         activeSession.currentRun = activeRun
-        activeSession.child.stdin.write(`${JSON.stringify({
+        sendToPiSession(activeSession, {
           id: commandId,
           type: 'prompt',
           message: promptText,
           images: message.images,
-        })}\n`)
+        })
       })
 
       const providerRetry = activeRun.providerRetry as PiProviderRateLimitError | undefined
@@ -926,11 +930,11 @@ async function generatePiTitle(
       activeRun.resolve = () => settle(resolve)
       activeRun.reject = (error) => settle(() => reject(error))
       activeSession.currentRun = activeRun
-      activeSession.child.stdin.write(`${JSON.stringify({
+      sendToPiSession(activeSession, {
         id: commandId,
         type: 'prompt',
         message: message.prompt,
-      })}\n`)
+      })
     })
 
     if (run.providerRetry) {
@@ -971,7 +975,7 @@ function abortPiTurn(requestId: string): void {
   const { session, run } = active
   run.aborted = true
   try {
-    session.child.stdin.write(`${JSON.stringify({ id: `${run.commandId}-abort`, type: 'abort' })}\n`)
+    sendToPiSession(session, { id: `${run.commandId}-abort`, type: 'abort' })
   } catch {
     // If stdin is gone, terminate below.
   }
@@ -992,12 +996,12 @@ function steerPiTurn(
   }
   const { session, run } = active
   try {
-    session.child.stdin.write(`${JSON.stringify({
+    sendToPiSession(session, {
       id: `${run.commandId}-steer-${++session.nextCommand}`,
       type: 'steer',
       message: message.message,
       images: message.images,
-    })}\n`)
+    })
   } catch (error) {
     sendError(error instanceof Error ? error.message : String(error), message.requestId)
   }

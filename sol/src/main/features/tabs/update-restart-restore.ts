@@ -1,6 +1,8 @@
 import { app } from 'electron'
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'fs'
-import { dirname, join } from 'path'
+import { existsSync, readFileSync, unlinkSync } from 'fs'
+import { join } from 'path'
+
+import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
 
 export type UpdateRestartRestoreWindow = {
   profileId: string
@@ -66,10 +68,7 @@ export function writeUpdateRestartRestoreIntent(
   if (!intent) return false
 
   const filePath = restoreIntentPath()
-  mkdirSync(dirname(filePath), { recursive: true })
-  const tempPath = `${filePath}.${process.pid}.tmp`
-  writeFileSync(tempPath, `${JSON.stringify(intent)}\n`)
-  renameSync(tempPath, filePath)
+  writeJsonAtomic(filePath, intent)
   return true
 }
 

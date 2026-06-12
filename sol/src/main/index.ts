@@ -6,11 +6,11 @@ import '@main/lib/internal-pages/register-browser-shell-scheme'
 
 import { createServer, type Server } from 'node:http'
 import { mkdirSync } from 'node:fs'
-import { writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, session, type IpcMainEvent, type Rectangle, type SaveDialogOptions } from 'electron'
+import { writeUtf8File } from '@main/lib/encoding/safe-utf8'
 
 const browserShellUserDataDir = process.env.BROWSER_SHELL_USER_DATA_DIR?.trim()
 if (browserShellUserDataDir) {
@@ -1777,7 +1777,7 @@ app.whenReady().then(async () => {
         return { success: false, canceled: true }
       }
       try {
-        await writeFile(result.filePath, content, 'utf8')
+        await writeUtf8File(result.filePath, content)
         return { success: true, path: result.filePath }
       } catch (error) {
         return {

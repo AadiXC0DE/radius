@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'fs'
+import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 
 import { app } from 'electron'
@@ -20,6 +20,7 @@ import {
   parsePiInferenceProviderId,
   PI_DEFAULT_INFERENCE_PROVIDER_ID,
 } from '@shared/pi/inference-providers'
+import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
 
 export type NativeSettingsPreferences = {
   themePreference: ThemePreference
@@ -160,6 +161,6 @@ export function updateNativeSettingsPreferences(
     ...updates,
   })
 
-  writeFileSync(getPreferencesPath(), JSON.stringify(next, null, 2), 'utf-8')
+  writeJsonAtomic(getPreferencesPath(), next, { space: 2, trailingNewline: false })
   return next
 }

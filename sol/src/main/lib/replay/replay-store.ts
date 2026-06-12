@@ -29,6 +29,7 @@ import type {
   ReplayWebSocketHead,
   ReplayWebSocketMessage,
 } from '@shared/replay/contracts'
+import { encodeUtf8, writeJsonAtomic } from '../encoding/safe-utf8.ts'
 
 const LOG = '[browser-shell:replay-store]'
 
@@ -86,7 +87,7 @@ export class ReplayStore {
   saveManifest(manifest: ReplayManifest): void {
     this.ensureScenarioDir(manifest.scenario)
     const path = this.manifestPath(manifest.scenario)
-    writeFileSync(path, JSON.stringify(manifest, null, 2), 'utf-8')
+    writeJsonAtomic(path, manifest, { space: 2, trailingNewline: false })
   }
 
   listScenarios(): ReplayScenarioInfo[] {
@@ -136,21 +137,21 @@ export class ResponseWriter {
   }
 
   async writeHead(head: ReplayResponseHead): Promise<void> {
-    await this.fh.write(`${JSON.stringify(head)}\n`)
+    await this.fh.write(encodeUtf8(`${JSON.stringify(head)}\n`))
   }
 
   async writeChunk(bytes: Uint8Array): Promise<void> {
     if (this.firstChunkAt === null) this.firstChunkAt = Date.now()
     const t = Date.now() - this.firstChunkAt
     const chunk: ReplayResponseChunk = { kind: 'chunk', t, b64: Buffer.from(bytes).toString('base64') }
-    await this.fh.write(`${JSON.stringify(chunk)}\n`)
+    await this.fh.write(encodeUtf8(`${JSON.stringify(chunk)}\n`))
     this.bytesWritten += bytes.byteLength
   }
 
   async finish(): Promise<{ totalMs: number; bytesWritten: number }> {
     const totalMs = this.firstChunkAt === null ? 0 : Date.now() - this.firstChunkAt
     const foot: ReplayResponseFooter = { kind: 'foot', totalMs }
-    await this.fh.write(`${JSON.stringify(foot)}\n`)
+    await this.fh.write(encodeUtf8(`${JSON.stringify(foot)}\n`))
     await this.fh.close()
     return { totalMs, bytesWritten: this.bytesWritten }
   }
@@ -174,8 +175,9 @@ export async function writeResponseRecords(
   const path = store.responsePath(scenario, provider, fingerprint)
   mkdirSync(dirname(path), { recursive: true })
   const body = records.map((record) => JSON.stringify(record)).join('\n') + '\n'
-  writeFileSync(path, body, 'utf-8')
-  return { path, bytesWritten: Buffer.byteLength(body) }
+  const encoded = encodeUtf8(body)
+  writeFileSync(path, encoded)
+  return { path, bytesWritten: encoded.byteLength }
 }
 
 /**

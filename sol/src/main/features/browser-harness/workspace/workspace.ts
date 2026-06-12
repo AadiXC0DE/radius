@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
+import { writeUtf8File } from '@main/lib/encoding/safe-utf8'
 
 import { BROWSER_HARNESS_EXTENSION_ID } from './browser-harness-ids.ts'
 
@@ -161,16 +162,16 @@ export async function saveBrowserHarnessArtifact(
   }
 
   await mkdir(path.dirname(filePath), { recursive: true })
-  await writeFile(filePath, content, 'utf8')
+  await writeUtf8File(filePath, content)
   if (attemptsPath) {
     const existingAttempts = await readIfExists(attemptsPath)
     if (!existingAttempts?.trim()) {
-      await writeFile(attemptsPath, [
+      await writeUtf8File(attemptsPath, [
         '# Attempts',
         '',
         'Append observations after each workflow run. Include prompt, URL/title, browser tool-call count, JS snippets attempted, screenshots/DOM use, saved helpers, failures, tests, `is this done?`, and the next hypothesis.',
         '',
-      ].join('\n'), 'utf8')
+      ].join('\n'))
     }
   }
   return {

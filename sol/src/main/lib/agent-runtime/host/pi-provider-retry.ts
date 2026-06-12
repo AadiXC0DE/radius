@@ -1,8 +1,9 @@
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import process from 'node:process'
 
 import type { PiProviderRateLimitError } from '@main/lib/pi/pi-provider-errors'
+import { appendUtf8FileSync } from '@main/lib/encoding/safe-utf8'
 
 export type PiProviderRetryState = {
   attempts: number
@@ -144,10 +145,9 @@ export class PiProviderRetryCoordinator {
     if (!this.sharedCooldownFilePath) return
     try {
       mkdirSync(dirname(this.sharedCooldownFilePath), { recursive: true })
-      appendFileSync(
+      appendUtf8FileSync(
         this.sharedCooldownFilePath,
         `${JSON.stringify({ key, cooldownUntil, writtenAt: this.now() })}\n`,
-        'utf8',
       )
     } catch {
       // Cross-process coordination is best-effort; the local cooldown still applies.

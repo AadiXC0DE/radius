@@ -1,6 +1,5 @@
 import { app, BrowserWindow, ipcMain, session, type Rectangle, type Session } from 'electron'
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'fs'
-import { dirname } from 'path'
+import { existsSync, readFileSync, unlinkSync } from 'fs'
 import {
   TAB_SESSION_LOAD_CHANNEL,
   TAB_SESSION_SAVE_CHANNEL,
@@ -17,6 +16,7 @@ import {
 } from '@shared/tabs/tab-session'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { tabSessionCandidatePaths } from '@main/features/tabs/tab-session-paths'
+import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
 
 type ResolveProfileId = (windowId: number) => string | null
 type RegisterTabSessionHandlersOptions = {
@@ -108,10 +108,7 @@ function sessionPathsFor(profileId: string | null): string[] {
 }
 
 function writeProfileSnapshotFile(filePath: string, snapshot: BrowserShellProfileTabSessionSnapshot): void {
-  mkdirSync(dirname(filePath), { recursive: true })
-  const tempPath = `${filePath}.${process.pid}.tmp`
-  writeFileSync(tempPath, `${JSON.stringify(snapshot)}\n`)
-  renameSync(tempPath, filePath)
+  writeJsonAtomic(filePath, snapshot)
 }
 
 function readNativeProfileSnapshot(profileId: string | null): BrowserShellProfileTabSessionSnapshot | null {

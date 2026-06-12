@@ -2,6 +2,8 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 
+import { normalizeSqliteBindArgs } from '../encoding/safe-utf8.ts'
+
 export interface StatementLike {
   run(...args: unknown[]): unknown
   get(...args: unknown[]): unknown
@@ -23,6 +25,26 @@ interface NodeSqliteModule {
   DatabaseSync: new (dbPath: string) => NodeSqliteDatabase
 }
 
+class SafeUtf8StatementAdapter implements StatementLike {
+  private readonly statement: StatementLike
+
+  constructor(statement: StatementLike) {
+    this.statement = statement
+  }
+
+  run(...args: unknown[]): unknown {
+    return this.statement.run(...normalizeSqliteBindArgs(args))
+  }
+
+  get(...args: unknown[]): unknown {
+    return this.statement.get(...normalizeSqliteBindArgs(args))
+  }
+
+  all(...args: unknown[]): unknown[] {
+    return this.statement.all(...normalizeSqliteBindArgs(args))
+  }
+}
+
 class NodeSqliteDatabaseAdapter implements SqliteDatabaseLike {
   private readonly db: NodeSqliteDatabase
 
@@ -35,7 +57,7 @@ class NodeSqliteDatabaseAdapter implements SqliteDatabaseLike {
   }
 
   prepare(sql: string): StatementLike {
-    return this.db.prepare(sql)
+    return new SafeUtf8StatementAdapter(this.db.prepare(sql))
   }
 
   transaction<T extends (...args: unknown[]) => unknown>(fn: T): T {
