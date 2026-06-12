@@ -58,9 +58,9 @@ test('shouldSkipDuplicateMessage distinguishes by channel + payload key', () => 
 
 test('markUrlHandledOnce returns false on first call and true on replay', () => {
   const state: HandledUrlsState = { handledCommandUrls: new Set() }
-  assert.equal(markUrlHandledOnce(state, 'browser-shell://newtab/#x-1'), false)
-  assert.equal(state.handledCommandUrls.has('browser-shell://newtab/#x-1'), true)
-  assert.equal(markUrlHandledOnce(state, 'browser-shell://newtab/#x-1'), true)
+  assert.equal(markUrlHandledOnce(state, 'sol://newtab/#x-1'), false)
+  assert.equal(state.handledCommandUrls.has('sol://newtab/#x-1'), true)
+  assert.equal(markUrlHandledOnce(state, 'sol://newtab/#x-1'), true)
 })
 
 test('markUrlHandledOnce keeps separate URLs independent', () => {

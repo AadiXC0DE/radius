@@ -55,6 +55,12 @@ export type BrowserRunRuntimeOptions = {
   code: string
   timeoutMs: number
   wc: WebContents
+  /**
+   * Session-page navigation (AgentPage.goto): superseded-abort tolerant,
+   * genuine load failures thrown. When provided, `tab.navigate` routes
+   * through it so user-code navigation shares the harness error contract.
+   */
+  gotoUrl?: (url: string, timeoutMs: number, label: string) => Promise<void>
   context: SolAgentHostBrowserHarnessContext | undefined
   helpers: Record<string, unknown>
   getDomSummary: () => Promise<unknown>
@@ -153,7 +159,11 @@ function createBrowserRuntimeApi(
   ) => {
     const parsed = parseBrowserRunNavigateInput({ url, timeoutMs })
     await ensureBrowserRunCommandAllowed({ kind: 'targetUrl', action: label, url: parsed.url })
-    await withTimeout(wc.loadURL(parsed.url), parsed.timeoutMs, label)
+    if (options.gotoUrl) {
+      await options.gotoUrl(parsed.url, parsed.timeoutMs, label)
+    } else {
+      await withTimeout(wc.loadURL(parsed.url), parsed.timeoutMs, label)
+    }
     await waitForLoad(waitUntil, { timeoutMs: parsed.timeoutMs }).catch(() => undefined)
     await options.recordAction?.({
       action: 'NAVIGATE',

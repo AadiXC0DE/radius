@@ -11,6 +11,12 @@ import type {
   SetProfileColorInput,
 } from './types'
 
+export type ProfileSwitcherMenuResult =
+  | { action: 'select-profile'; profileId: string }
+  | { action: 'open-private-window' }
+  | { action: 'edit-profiles' }
+  | null
+
 export type BrowserShellProfilesApi = {
   listProfiles: () => Promise<BrowserShellProfileRecord[]>
   getCurrentProfile: () => Promise<CurrentProfileContext>
@@ -41,7 +47,7 @@ export type BrowserShellProfilesApi = {
   showProfileSwitcherMenu: (
     screenX: number,
     screenY: number,
-  ) => Promise<{ action: 'select-profile'; profileId: string } | { action: 'edit-profiles' } | null>
+  ) => Promise<ProfileSwitcherMenuResult>
 }
 
 export type {

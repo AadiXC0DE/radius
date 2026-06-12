@@ -31,6 +31,7 @@ import { getSearchDetailLabel } from './exploreEventModel'
 import { shimmerTextStyles } from '../styles/shimmerStyles'
 import { formatDurationShort, getThoughtTitle } from '../helpers/streamingTextUtils'
 import { fileContentFromToolContent, getFileName, toolContentToString } from '../helpers/toolViewUtils'
+import { isMemoryFilePath, isMemoryReadShellCommand } from '../helpers/memoryDisplay'
 
 function isToolVisible(tool: ToolItem): boolean {
   if (tool.status === 'started' || tool.status === 'streaming') {
@@ -93,6 +94,7 @@ type WorkDetail = {
   verb: WorkVerb
   label: string
   fileName?: string
+  isMemoryRead?: boolean
   plus?: number
   minus?: number
   isRunning?: boolean
@@ -262,6 +264,8 @@ function classifyTool(item: ToolItem): WorkDetail {
   const label = item.label || item.toolName || 'tool'
   const toolName = (item.toolName || '').toLowerCase()
   const metadata = item.tool
+  const command = commandFromTool(item)
+  const path = pathFromTool(item)
 
   if (isBrowserHarnessToolName(toolName)) {
     return {
@@ -292,7 +296,10 @@ function classifyTool(item: ToolItem): WorkDetail {
     }
   }
 
-  const command = commandFromTool(item)
+  if ((path && isMemoryFilePath(path)) || (command && isMemoryReadShellCommand(command))) {
+    return { key: item.key, verb: 'explored', label: 'memory', isMemoryRead: true, tool: item }
+  }
+
   if (command && isShellSedCommand(command)) {
     return { key: item.key, verb: 'ran', label: command, tool: item }
   }
@@ -304,7 +311,10 @@ function classifyTool(item: ToolItem): WorkDetail {
       : metadata?.kind
 
   if (kind === 'read') {
-    const file = pathFromTool(item) || fileFromShellReadCommand(command) || stripToolLabelPrefix(label, /^read(?:ing)?\s+/i)
+    const file = path || fileFromShellReadCommand(command) || stripToolLabelPrefix(label, /^read(?:ing)?\s+/i)
+    if (isMemoryFilePath(file)) {
+      return { key: item.key, verb: 'explored', label: 'memory', isMemoryRead: true, tool: item }
+    }
     if (file) return { key: item.key, verb: 'explored', label: getFileName(file) || file, tool: item }
     if (command) return { key: item.key, verb: 'ran', label: command, tool: item }
     return { key: item.key, verb: 'explored', label: 'file', tool: item }
@@ -379,6 +389,10 @@ function pushBrowserSummaryPart(parts: string[], count: number, active = false) 
 
 function generateWorkSummary(model: WorkModel): string {
   const { counts } = model
+  if (model.details.length > 0 && model.details.every((detail) => detail.isMemoryRead)) {
+    return model.details.some((detail) => detail.isRunning) ? 'Reading memory' : 'Read memory'
+  }
+
   const parts: string[] = []
   pushSummaryPart(parts, 'created', counts.created, 'file')
   pushSummaryPart(parts, 'created', counts.runningCreated, 'file', undefined, true)

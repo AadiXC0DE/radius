@@ -45,7 +45,7 @@ export interface ResolveTabAttachmentsOptions {
  *    card is dismissed), synthesize a single browser-tab descriptor
  *    for it so the agent gets the active page's content for free —
  *    same way prefetched URL-chips already work.
- *  - Internal pages (browser-shell://, chrome://, about:, etc.) are
+ *  - Internal pages (sol://, chrome://, about:, etc.) are
  *    skipped because the generic extractor emits noise for them.
  */
 export function getEffectiveTabAttachmentDescriptors(

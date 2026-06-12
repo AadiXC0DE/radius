@@ -148,3 +148,10 @@ export type SolAgentHostServerMessage =
       requestId?: string
       message: string
     }
+  | {
+      type: 'host_diagnostic'
+      kind: 'fatal-signal-listener-blocked' | 'pi-exited-abnormally'
+      processName: 'agent-host' | 'pi'
+      message: string
+      extra?: Record<string, string | number | boolean | null>
+    }

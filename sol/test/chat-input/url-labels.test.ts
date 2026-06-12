@@ -8,7 +8,7 @@ import {
 } from '../../src/renderer/features/chat/input/browser-shell-url-labels.ts'
 
 test('isInternalTabUrl flags the documented internal schemes', () => {
-  assert.equal(isInternalTabUrl('browser-shell://newtab/'), true)
+  assert.equal(isInternalTabUrl('sol://newtab/'), true)
   assert.equal(isInternalTabUrl('chat://session/abc'), true)
   assert.equal(isInternalTabUrl('inspector://settings'), true)
   assert.equal(isInternalTabUrl('about:blank'), true)

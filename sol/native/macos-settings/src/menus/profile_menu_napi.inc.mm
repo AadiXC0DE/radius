@@ -78,6 +78,15 @@ static napi_value ShowProfileMenu(napi_env env, napi_callback_info info) {
 
     [menu addItem:[NSMenuItem separatorItem]];
 
+    NSMenuItem* privateItem = [[NSMenuItem alloc] initWithTitle:@"Incognito" action:@selector(openPrivateWindow:) keyEquivalent:@""];
+    privateItem.target = helper;
+    if (@available(macOS 11.0, *)) {
+      privateItem.image = [NSImage imageWithSystemSymbolName:@"eyeglasses" accessibilityDescription:@"Incognito"];
+    }
+    [menu addItem:privateItem];
+
+    [menu addItem:[NSMenuItem separatorItem]];
+
     NSMenuItem* editItem = [[NSMenuItem alloc] initWithTitle:@"Edit Profiles\u2026" action:@selector(editProfiles:) keyEquivalent:@""];
     editItem.target = helper;
     if (@available(macOS 11.0, *)) {

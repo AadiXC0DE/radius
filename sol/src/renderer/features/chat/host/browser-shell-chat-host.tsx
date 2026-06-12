@@ -1222,6 +1222,13 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         displayedCurrentTabByConversationId: restDisplayed,
       }
     })
+    // The browser harness releases the conversation's agent browser session:
+    // closing hands agent-owned tabs to the user, deleting closes them.
+    window.browserShell?.agentHarness?.notifyConversationDisposed?.({
+      scopeId,
+      conversationId,
+      reason: 'closed',
+    })
   }, [])
 
   const openConversationFromHistory = React.useCallback((scopeId: string, browserTabId: number, conversationId: string) => {
@@ -1291,6 +1298,11 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         },
         conversationFaviconStatusById: restStatuses,
       }
+    })
+    window.browserShell?.agentHarness?.notifyConversationDisposed?.({
+      scopeId,
+      conversationId,
+      reason: 'deleted',
     })
   }, [])
 

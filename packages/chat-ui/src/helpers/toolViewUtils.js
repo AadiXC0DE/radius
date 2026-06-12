@@ -78,6 +78,15 @@ export function toolContentToString(value) {
     }
     return textFromContentBlock(value);
 }
+export function mergeToolResultDetails(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+        return value;
+    const record = value;
+    const details = record.details;
+    if (!details || typeof details !== 'object' || Array.isArray(details))
+        return value;
+    return { ...record, ...details };
+}
 const FILE_WRITE_STATUS_RE = /^(?:successfully\s+)?(?:wrote|written|created|updated)\s+([\d,]+)\s+bytes?\s+to\s+.+$/i;
 export function isFileWriteStatusMessage(value) {
     const text = toolContentToString(value).trim();

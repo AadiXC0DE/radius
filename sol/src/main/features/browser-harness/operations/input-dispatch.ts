@@ -2,7 +2,7 @@ import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/ag
 
 import { showCursorBeforeInput } from '../cursor/browser-harness-cursor-input.ts'
 import { getBrowserPageSession } from '../page-session/index.ts'
-import { resolveTargetWebContents } from '../targets/browser-harness-targets.ts'
+import { browserSessions } from '../session/index.ts'
 
 import {
   parseBrowserClickInput,
@@ -21,7 +21,7 @@ export async function click(
   input: unknown,
 ): Promise<Record<string, unknown>> {
   const { x, y, button, clickCount } = parseBrowserClickInput(input)
-  const wc = resolveTargetWebContents(context)
+  const wc = (await browserSessions.for(context).ensureActivePage(context)).wc
   return withActionObservation(context, wc, 'browser_click', {
     action: 'click',
     x,
@@ -39,7 +39,7 @@ export async function doubleClick(
   input: unknown,
 ): Promise<Record<string, unknown>> {
   const parsed = parseBrowserClickInput({ ...(input && typeof input === 'object' ? input as Record<string, unknown> : {}), clickCount: 2 })
-  const wc = resolveTargetWebContents(context)
+  const wc = (await browserSessions.for(context).ensureActivePage(context)).wc
   return withActionObservation(context, wc, 'browser_double_click', {
     action: 'double_click',
     x: parsed.x,
@@ -59,7 +59,7 @@ export async function doubleClick(
 export async function copy(
   context: SolAgentHostBrowserHarnessContext | undefined,
 ): Promise<Record<string, unknown>> {
-  const wc = resolveTargetWebContents(context)
+  const wc = (await browserSessions.for(context).ensureActivePage(context)).wc
   return withActionObservation(context, wc, 'browser_copy', {
     action: 'copy',
   }, async () => {
@@ -70,7 +70,7 @@ export async function copy(
 export async function paste(
   context: SolAgentHostBrowserHarnessContext | undefined,
 ): Promise<Record<string, unknown>> {
-  const wc = resolveTargetWebContents(context)
+  const wc = (await browserSessions.for(context).ensureActivePage(context)).wc
   return withActionObservation(context, wc, 'browser_paste', {
     action: 'paste',
   }, async () => {
@@ -83,7 +83,7 @@ export async function move(
   input: unknown,
 ): Promise<Record<string, unknown>> {
   const { x, y } = parseBrowserMoveInput(input)
-  const wc = resolveTargetWebContents(context)
+  const wc = (await browserSessions.for(context).ensureActivePage(context)).wc
   return withActionObservation(context, wc, 'browser_move', {
     action: 'move',
     x,
@@ -99,7 +99,7 @@ export async function drag(
   input: unknown,
 ): Promise<Record<string, unknown>> {
   const { path, button, modifiers } = parseBrowserDragInput(input)
-  const wc = resolveTargetWebContents(context)
+  const wc = (await browserSessions.for(context).ensureActivePage(context)).wc
   const [first] = path
   return withActionObservation(context, wc, 'browser_drag', {
     action: 'drag',
@@ -122,7 +122,7 @@ export async function typeText(
   input: unknown,
 ): Promise<Record<string, unknown>> {
   const { text } = parseBrowserTypeInput(input)
-  const wc = resolveTargetWebContents(context)
+  const wc = (await browserSessions.for(context).ensureActivePage(context)).wc
   return withActionObservation(context, wc, 'browser_type', {
     action: 'type',
     charCount: text.length,
@@ -134,7 +134,7 @@ export async function keypress(
   input: unknown,
 ): Promise<Record<string, unknown>> {
   const { key, modifiers } = parseBrowserKeypressInput(input)
-  const wc = resolveTargetWebContents(context)
+  const wc = (await browserSessions.for(context).ensureActivePage(context)).wc
   return withActionObservation(context, wc, 'browser_keypress', {
     action: 'keypress',
     key,
@@ -149,7 +149,7 @@ export async function scroll(
   input: unknown,
 ): Promise<Record<string, unknown>> {
   const parsed = parseBrowserScrollInput(input)
-  const wc = resolveTargetWebContents(context)
+  const wc = (await browserSessions.for(context).ensureActivePage(context)).wc
   const viewport = await getBrowserHarnessViewportInfo(wc)
   const x = parsed.x ?? Math.max(0, Math.floor(viewport.width / 2))
   const y = parsed.y ?? Math.max(0, Math.floor(viewport.height / 2))

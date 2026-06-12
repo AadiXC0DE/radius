@@ -16,6 +16,7 @@ import {
   type SettingsIconId,
   type SettingsSectionId,
   type SettingsWindowShowOptions,
+  type ThemePreference,
 } from '@shared/settings/contracts'
 import {
   PROJECT_GIT_OPEN_FILE_APP_OPTIONS,
@@ -121,6 +122,7 @@ const NATIVE_PANE_DEFINITIONS: NativePaneDefinition[] = SETTINGS_SECTION_DEFINIT
 
 const NATIVE_TOOLBAR_SECTION_ORDER: readonly SettingsSectionId[] = [
   'account',
+  'general',
   'tabs',
   'privacy',
   'profiles',
@@ -247,6 +249,37 @@ function buildUpdateChannelMenuOptions(selectedChannel: string) {
 
 function updateChannelOptions() {
   return getBrowserShellUpdateChannelOptions()
+}
+
+function getThemePreferenceLabel(preference: ThemePreference): string {
+  switch (preference) {
+    case 'light':
+      return 'Light'
+    case 'dark':
+      return 'Dark'
+    case 'system':
+    default:
+      return 'System'
+  }
+}
+
+function buildThemePreferenceMenuOptions(selectedPreference: ThemePreference) {
+  const options: Array<{ id: ThemePreference; label: string; systemSymbol: string }> = [
+    { id: 'system', label: 'System', systemSymbol: 'circle.lefthalf.filled' },
+    { id: 'light', label: 'Light', systemSymbol: 'sun.max' },
+    { id: 'dark', label: 'Dark', systemSymbol: 'moon' },
+  ]
+  return options.map((option) => ({
+    id: option.id,
+    label: option.label,
+    systemSymbol: option.systemSymbol,
+    selected: option.id === selectedPreference,
+    actionPayload: {
+      type: 'update-preference' as const,
+      key: 'themePreference' as const,
+      value: option.id,
+    },
+  }))
 }
 
 type ProviderAuthSnapshot = {
@@ -810,6 +843,24 @@ export async function buildNativeSettingsSnapshot(
         }
         break
 
+      case 'general':
+        panes.general = {
+          id: 'general',
+          label,
+          kind: 'rows',
+          title: label,
+          toolbarLabel: pane.toolbarLabel,
+          toolbarIcon: pane.toolbarIcon,
+          rows: [
+            sectionHeader('appearance-header', 'Appearance'),
+            infoRow('theme-preference', 'Appearance', {
+              value: getThemePreferenceLabel(preferences.themePreference),
+              menuOptions: buildThemePreferenceMenuOptions(preferences.themePreference),
+            }),
+          ],
+        }
+        break
+
       case 'tabs':
         panes.tabs = {
           id: 'tabs',
@@ -893,7 +944,7 @@ export async function buildNativeSettingsSnapshot(
               buttonLabel: 'Advanced Settings',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'chrome://settings/privacy',
+                url: 'sol://settings/privacy',
                 profileId: options?.profileId,
               },
             }),
@@ -945,7 +996,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'gauge.with.dots.needle.bottom.50percent',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'chrome://settings/performance',
+                url: 'sol://settings/performance',
                 profileId: options?.profileId,
               },
             }),
@@ -953,7 +1004,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'rectangle.stack',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'chrome://discards',
+                url: 'sol://discards',
                 profileId: options?.profileId,
               },
             }),
@@ -975,7 +1026,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'lock.shield',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'chrome://settings/privacy',
+                url: 'sol://settings/privacy',
                 profileId: options?.profileId,
               },
             }),
@@ -983,7 +1034,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'shield',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'chrome://settings/security',
+                url: 'sol://settings/security',
                 profileId: options?.profileId,
               },
             }),
@@ -991,7 +1042,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'key',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'chrome://password-manager/passwords',
+                url: 'sol://password-manager/passwords',
                 profileId: options?.profileId,
               },
             }),
@@ -999,7 +1050,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'creditcard',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'chrome://settings/payments',
+                url: 'sol://settings/payments',
                 profileId: options?.profileId,
               },
             }),
@@ -1007,7 +1058,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'bell.badge',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'chrome://settings/content/notifications',
+                url: 'sol://settings/content/notifications',
                 profileId: options?.profileId,
               },
             }),

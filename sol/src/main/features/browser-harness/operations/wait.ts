@@ -1,7 +1,7 @@
 import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 
 import { getBrowserPageSession } from '../page-session/index.ts'
-import { resolveTargetWebContents } from '../targets/browser-harness-targets.ts'
+import { browserSessions } from '../session/index.ts'
 
 import { parseBrowserWaitInput } from './browser-harness-inputs.ts'
 import { normalizeBrowserHarnessTab } from './browser-harness-observation.ts'
@@ -20,7 +20,7 @@ export async function wait(
   input: unknown,
 ): Promise<Record<string, unknown>> {
   const { kind, urlPattern, loadState, timeoutMs } = parseBrowserWaitInput(input)
-  const wc = resolveTargetWebContents(context)
+  const wc = (await browserSessions.for(context).ensureActivePage(context)).wc
   const startedAt = Date.now()
 
   if (kind === 'timeout') {

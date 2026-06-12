@@ -232,12 +232,12 @@ test('chat action opens docked chat only for eligible tabs', async () => {
     ['openDocked', undefined, 1],
   ])
 
-  assert.equal(canChatWithTab({ tabId: 2, url: 'browser-shell://newtab/' }), false)
-  assert.equal(canChatWithTab({ tabId: 3, url: 'browser-shell://chat/?id=chat-1' }), false)
+  assert.equal(canChatWithTab({ tabId: 2, url: 'sol://newtab/' }), false)
+  assert.equal(canChatWithTab({ tabId: 3, url: 'sol://chat/?id=chat-1' }), false)
 
   const ineligible = createDispatcher([
-    { tabId: 2, url: 'browser-shell://newtab/' },
-    { tabId: 3, url: 'browser-shell://chat/?id=chat-1' },
+    { tabId: 2, url: 'sol://newtab/' },
+    { tabId: 3, url: 'sol://chat/?id=chat-1' },
   ])
   await dispatchTabHoverCardAction(
     { action: 'click', buttonId: 'comment', tabId: 2 },

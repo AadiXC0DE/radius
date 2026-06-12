@@ -1,12 +1,17 @@
 import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 
 import { agentTabsController } from '../agent-tabs/agent-tabs-controller.ts'
+import { browserSessions } from '../session/index.ts'
 
+import { annotateTabRowsWithSession } from './session-tabs.ts'
 import { agentTabsUnavailable, normalizeAgentTabSnapshot } from './shared.ts'
 
 /**
- * Backing implementation for the `browser_tabs` tool. Prefers the live
- * Agent Tabs controller; falls back to the context's open-tab snapshot when
+ * Backing implementation for the `browser_tabs` tool. The renderer lists the
+ * claimable tab strip (chat surfaces excluded at the source); the conversation
+ * session overlays durable target identity — which row is the agent-selected
+ * target — and contributes pages the strip does not show. Listing never
+ * creates pages (`peek`). Falls back to the context's open-tab snapshot when
  * no turn is active.
  */
 export async function tabs(
@@ -14,8 +19,9 @@ export async function tabs(
 ): Promise<Record<string, unknown>> {
   const live = await agentTabsController.list(context)
   if (live.ok && Array.isArray(live.tabs)) {
-    const tabsList = live.tabs.map(normalizeAgentTabSnapshot)
-    const current = tabsList.find((tab) => tab.current) ?? null
+    const session = browserSessions.peek(context)
+    const tabsList = annotateTabRowsWithSession(session, live.tabs.map(normalizeAgentTabSnapshot))
+    const current = tabsList.find((tab) => tab.current === true) ?? null
     return {
       ok: true,
       currentBrowserTab: current,

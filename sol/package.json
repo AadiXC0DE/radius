@@ -1,7 +1,7 @@
 {
   "name": "solbrowser",
   "productName": "Sol",
-  "version": "0.1.39",
+  "version": "0.1.40",
   "private": true,
   "packageManager": "pnpm@10.24.0",
   "type": "module",
@@ -43,7 +43,7 @@
     "test:worktrees": "tsx --tsconfig tsconfig.test.json --test test/worktrees/*.test.ts",
     "test:memory": "tsx --test test/memory/*.test.ts",
     "test:release-packaging": "node --test test/packaging/*.test.mjs",
-    "start": "sh -c 'unset USE_LOCAL_LINK_ELECTRON ELECTRON_EXEC_PATH ELECTRON_OVERRIDE_DIST_PATH; INTERNAL_PAGE_SCHEME_ARGS=\"--standard-schemes=browser-shell --secure-schemes=browser-shell --cors-schemes=browser-shell --fetch-schemes=browser-shell\"; exec electron . $INTERNAL_PAGE_SCHEME_ARGS'",
+    "start": "sh -c 'unset USE_LOCAL_LINK_ELECTRON ELECTRON_EXEC_PATH ELECTRON_OVERRIDE_DIST_PATH; INTERNAL_PAGE_SCHEME_ARGS=\"--standard-schemes=sol --secure-schemes=sol --cors-schemes=sol --fetch-schemes=sol\"; exec electron . $INTERNAL_PAGE_SCHEME_ARGS'",
     "start:fresh": "pnpm build && pnpm start",
     "release:dry-run": "pnpm build:mac:unsigned"
   },

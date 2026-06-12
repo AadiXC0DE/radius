@@ -5,6 +5,7 @@ import {
   type BrowserShellTabSessionSnapshot,
   type BrowserShellProfileWindowSession,
 } from './tab-session.ts'
+import { toUserFacingInternalPageUrl } from '../internal-pages/urls.ts'
 
 export const RECENTLY_CLOSED_TABS_RECORD_CHANNEL = 'browser-shell:tabs:recently-closed:record'
 export const RECENTLY_CLOSED_TAB_GROUPS_RECORD_CHANNEL = 'browser-shell:tabs:recently-closed:record-group'
@@ -22,6 +23,19 @@ type NormalizeOptions = {
   maxEntries?: number
   maxTabs?: number
   maxWindows?: number
+}
+
+function toUserFacingNavigationHistory(
+  navigationHistory: BrowserShellPersistedTabEntry['navigationHistory'] | undefined,
+): BrowserShellPersistedTabEntry['navigationHistory'] | undefined {
+  if (!navigationHistory) return undefined
+  return {
+    ...navigationHistory,
+    entries: navigationHistory.entries.map((entry) => ({
+      ...entry,
+      url: toUserFacingInternalPageUrl(entry.url),
+    })),
+  }
 }
 
 export type BrowserShellRecentlyClosedTabEntry = {
@@ -153,7 +167,9 @@ export function normalizeBrowserShellRecentlyClosedTabEntry(
   const closedAt = finiteNumberValue(record['closedAt'])
   if (!id || !url || typeof closedAt !== 'number') return null
   const title = stringValue(record['title'])
-  const navigationHistory = normalizeBrowserShellNavigationHistory(record['navigationHistory'])
+  const navigationHistory = toUserFacingNavigationHistory(
+    normalizeBrowserShellNavigationHistory(record['navigationHistory']),
+  )
   const windowId = stringValue(record['windowId'])
   const tabIndex = nonNegativeIntegerValue(record['tabIndex'])
   const openerTabIndex = nonNegativeIntegerValue(record['openerTabIndex'])
@@ -161,7 +177,7 @@ export function normalizeBrowserShellRecentlyClosedTabEntry(
   return {
     id,
     closedAt,
-    url,
+    url: toUserFacingInternalPageUrl(url),
     ...(title ? { title } : {}),
     ...(navigationHistory ? { navigationHistory } : {}),
     ...(windowId ? { windowId } : {}),

@@ -2,8 +2,6 @@ import type { WebContents } from 'electron'
 
 import type { SolAgentHostBrowserHarnessControlLease } from '@shared/agent-runtime/agent-host-contracts'
 
-import { clearBrowserHarnessTargetCacheForTurn } from '../targets/browser-harness-targets.ts'
-
 export type BrowserHarnessTurn = {
   requestId: string
   turnId: string
@@ -42,7 +40,9 @@ export function unregisterBrowserHarnessTurn(
   if (!turn || turn.token !== lease.token) return
   turnsByLeaseKey.delete(key)
   turnsByTurnId.delete(lease.turnId)
-  clearBrowserHarnessTargetCacheForTurn(lease.turnId)
+  // Deliberately no target-state cleanup here: the turn lease is authorization
+  // only. Target identity is conversation-scoped (AgentBrowserSession) and is
+  // disposed on conversation close/delete, idle TTL, or app quit.
 }
 
 export function getBrowserHarnessTurn(

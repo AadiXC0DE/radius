@@ -5,6 +5,10 @@ import { basename, dirname, join } from 'node:path'
 
 const REPLACEMENT_CHARACTER = 0xfffd
 const TWO_BYTE_SENTINEL = '\u0100'
+const MAX_SQLITE_TEXT_BIND_CHARS = 16_000_000
+
+export type SqliteBindScalar = string | number | null | Uint8Array
+export type SqliteBindArg = SqliteBindScalar | Record<string, SqliteBindScalar>
 
 function writeUtf8CodePoint(out: Buffer, offset: number, codePoint: number): number {
   if (codePoint < 0x80) {
@@ -124,28 +128,78 @@ export function normalizeStringForUtf8Boundary(value: string): string {
   return needsTwoByteUtf8Workaround(value) ? forceTwoByteString(value) : value
 }
 
+function truncateSqliteTextBind(value: string): string {
+  if (value.length <= MAX_SQLITE_TEXT_BIND_CHARS) return value
+  return `${value.slice(0, MAX_SQLITE_TEXT_BIND_CHARS)}\n... truncated ${value.length - MAX_SQLITE_TEXT_BIND_CHARS} chars before SQLite bind ...`
+}
+
+function normalizeSqliteTextBind(value: string): string {
+  return normalizeStringForUtf8Boundary(truncateSqliteTextBind(value))
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object') return false
   const prototype = Object.getPrototypeOf(value)
   return prototype === Object.prototype || prototype === null
 }
 
-export function normalizeSqliteBindValue(value: unknown): unknown {
-  if (typeof value === 'string') return normalizeStringForUtf8Boundary(value)
-  if (!isPlainObject(value)) return value
-
-  let changed = false
-  const normalized: Record<string, unknown> = Object.create(Object.getPrototypeOf(value))
-  for (const key of Object.getOwnPropertyNames(value)) {
-    const current = value[key]
-    const shouldNormalize = typeof current === 'string' && needsTwoByteUtf8Workaround(current)
-    const next = shouldNormalize ? forceTwoByteString(current) : current
-    normalized[key] = next
-    changed ||= shouldNormalize
-  }
-  return changed ? normalized : value
+function isNamedSqliteParametersObject(value: unknown): value is Record<string, unknown> {
+  if (!isPlainObject(value)) return false
+  const keys = Object.keys(value)
+  return keys.length > 0 && keys.every((key) => key.startsWith('$') || key.startsWith(':') || key.startsWith('@'))
 }
 
-export function normalizeSqliteBindArgs(args: readonly unknown[]): unknown[] {
-  return args.map((arg) => normalizeSqliteBindValue(arg))
+function stringifySqliteBindObject(value: object): string {
+  const seen = new WeakSet<object>()
+  try {
+    const json = JSON.stringify(value, (_key, current: unknown) => {
+      if (current === undefined || typeof current === 'function' || typeof current === 'symbol') return undefined
+      if (typeof current === 'bigint') return current.toString()
+      if (typeof current === 'number') return Number.isFinite(current) ? current : null
+      if (typeof current === 'string') return normalizeSqliteTextBind(current)
+      if (current && typeof current === 'object') {
+        if (seen.has(current)) return '[Circular]'
+        seen.add(current)
+      }
+      return current
+    })
+    if (typeof json === 'string') return json
+  } catch {
+    // Fall through to a stable, bind-safe description.
+  }
+  return Object.prototype.toString.call(value)
+}
+
+export function normalizeSqliteBindValue(value: unknown): SqliteBindScalar {
+  if (value === null || value === undefined) return null
+  if (typeof value === 'string') return normalizeSqliteTextBind(value)
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (typeof value === 'bigint') return value.toString()
+  if (typeof value === 'boolean') return value ? 1 : 0
+  if (typeof value === 'function' || typeof value === 'symbol') return null
+  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.toISOString() : null
+  if (value instanceof URL) return value.toString()
+  if (value instanceof ArrayBuffer) return new Uint8Array(value)
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+  }
+  if (typeof value === 'object') return normalizeSqliteTextBind(stringifySqliteBindObject(value))
+  return null
+}
+
+function normalizeNamedSqliteParameters(value: Record<string, unknown>): Record<string, SqliteBindScalar> {
+  const normalized: Record<string, SqliteBindScalar> = {}
+  for (const key of Object.keys(value)) {
+    normalized[key] = normalizeSqliteBindValue(value[key])
+  }
+  return normalized
+}
+
+export function normalizeSqliteBindArg(value: unknown): SqliteBindArg {
+  if (isNamedSqliteParametersObject(value)) return normalizeNamedSqliteParameters(value)
+  return normalizeSqliteBindValue(value)
+}
+
+export function normalizeSqliteBindArgs(args: readonly unknown[]): SqliteBindArg[] {
+  return args.map((arg) => normalizeSqliteBindArg(arg))
 }

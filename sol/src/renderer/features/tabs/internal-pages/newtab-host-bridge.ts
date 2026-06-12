@@ -15,6 +15,7 @@ import type {
 } from '@shared/internal-pages/contracts/chat'
 import type { ChatAttachment } from '@inspector/contracts'
 import type { ProjectGitStatusResponse } from '@shared/project-git/contracts'
+import { resolveInternalPageAlias } from '@shared/internal-pages/urls'
 import {
   dispatchDomEventInWebContents,
   fanOutInternalPageMessage,
@@ -83,18 +84,19 @@ export function clearWebContentsHash(wc: NewtabHostWebContents): void {
 }
 
 export function replaceWebContentsLocation(wc: NewtabHostWebContents, targetUrl: string): void {
+  const loadTarget = resolveInternalPageAlias(targetUrl)
   if (typeof wc.executeJavaScript === 'function') {
     void wc.executeJavaScript(`
       (() => {
-        window.location.replace(${JSON.stringify(targetUrl)});
+        window.location.replace(${JSON.stringify(loadTarget)});
         return true;
       })()
     `).catch(() => {
-      wc.loadURL(targetUrl)
+      wc.loadURL(loadTarget)
     })
     return
   }
-  wc.loadURL(targetUrl)
+  wc.loadURL(loadTarget)
 }
 
 export function postProjectBranchesToNewtabPage(

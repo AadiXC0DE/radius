@@ -3,35 +3,45 @@ import { EditToolPresentation } from '../Edit/Presentation';
 import { WriteToolPresentation } from './Presentation';
 import { detectLanguageFromPath, getSetiIconData } from '../../agent-items/languageIcon';
 import { normalizeLanguage } from '../../helpers/diffUtils';
-import { bytesWrittenFromToolContent, fileContentFromToolContent, getFileName, toolContentToString, } from '../../helpers/toolViewUtils';
+import { bytesWrittenFromToolContent, fileContentFromToolContent, getFileName, mergeToolResultDetails, toolContentToString, } from '../../helpers/toolViewUtils';
 import { useToolHostContext } from '../ToolHostContext';
+const WRITE_DIFF_FILE_NAME_CLASS_NAME = 'inline-flex min-w-0 max-w-[min(24rem,50vw)] truncate text-left font-normal text-(--theme-fg-muted) transition-colors hover:text-(--theme-fg-primary)';
 export const WriteTool = ({ item, payload }) => {
-    const { isGlobalStreaming, shimmerStyle } = useToolHostContext();
+    const { isGlobalStreaming, renderOpenInEditor, workspacePath, shimmerStyle } = useToolHostContext();
     const active = (item.status === 'started' || item.status === 'streaming') && isGlobalStreaming;
     const wasCancelled = item.status === 'cancelled' || ((item.status === 'started' || item.status === 'streaming') && !isGlobalStreaming);
     const success = payload?.result?.success;
+    const successView = mergeToolResultDetails(success);
     const error = payload?.result?.error ?? payload?.error;
     const args = payload?.args ?? {};
-    const path = success?.path ??
+    const path = successView?.path ??
         args?.path ??
         args?.file_path ??
         args?.filePath ??
         '';
-    const bytesWritten = typeof success?.bytes_written === 'number'
-        ? success.bytes_written
-        : bytesWrittenFromToolContent(success?.content);
-    const isNewFile = success?.newFile ?? true;
-    const diffContent = toolContentToString(success?.diffString) || toolContentToString(success?.diff);
-    const beforeContent = toolContentToString(success?.beforeFullFileContent);
-    const afterContent = toolContentToString(success?.afterFullFileContent) ||
-        fileContentFromToolContent(success?.content);
+    const bytesWritten = typeof successView?.bytes_written === 'number'
+        ? successView.bytes_written
+        : bytesWrittenFromToolContent(successView?.content);
+    const isNewFile = successView?.newFile ?? true;
+    const diffContent = toolContentToString(successView?.diffString) || toolContentToString(successView?.diff);
+    const beforeContent = toolContentToString(successView?.beforeFullFileContent);
+    const afterContent = toolContentToString(successView?.afterFullFileContent) ||
+        fileContentFromToolContent(successView?.content);
     const fileName = React.useMemo(() => getFileName(path), [path]);
     const iconData = React.useMemo(() => getSetiIconData(path), [path]);
     const IconComponent = iconData.component;
     const language = React.useMemo(() => normalizeLanguage(detectLanguageFromPath(path)), [path]);
     const leading = IconComponent ? (<IconComponent className={`size-4 ${iconData.colorClass}`} fontSize="1.85em"/>) : undefined;
     if (!active && !wasCancelled && !error && (diffContent || afterContent)) {
-        return (<EditToolPresentation active={false} wasCancelled={false} hasError={false} fileName={fileName || 'file'} newFile={isNewFile} diffContent={diffContent} oldContent={beforeContent} newContent={afterContent} language={language} linesAdded={success?.linesAdded} linesRemoved={success?.linesRemoved} replacements={success?.replacements} shimmerStyle={shimmerStyle} leading={leading}/>);
+        return (<EditToolPresentation active={false} wasCancelled={false} hasError={false} fileName={fileName || 'file'} newFile={isNewFile} diffContent={diffContent} oldContent={beforeContent} newContent={afterContent} language={language} linesAdded={successView?.linesAdded} linesRemoved={successView?.linesRemoved} replacements={successView?.replacements} shimmerStyle={shimmerStyle} leading={leading} fileNameSlot={path && renderOpenInEditor
+                ? renderOpenInEditor(path, {
+                    workspacePath,
+                    variant: 'link',
+                    showLabel: true,
+                    className: WRITE_DIFF_FILE_NAME_CLASS_NAME,
+                    children: fileName || 'file',
+                })
+                : undefined} debugFilePath={String(path)}/>);
     }
     return (<WriteToolPresentation active={active} wasCancelled={wasCancelled} hasError={Boolean(error)} fileName={fileName || undefined} bytesWritten={bytesWritten} isNewFile={isNewFile} shimmerStyle={shimmerStyle} leading={leading}/>);
 };

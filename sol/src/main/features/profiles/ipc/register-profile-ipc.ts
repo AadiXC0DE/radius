@@ -154,6 +154,9 @@ export function registerProfileIpc(deps: RegisterProfileIpcDeps): void {
       if (result.action === 'select-profile' && result.profileId) {
         return { action: 'select-profile' as const, profileId: result.profileId }
       }
+      if (result.action === 'open-private-window') {
+        return { action: 'open-private-window' as const }
+      }
       if (result.action === 'edit-profiles') {
         return { action: 'edit-profiles' as const }
       }
