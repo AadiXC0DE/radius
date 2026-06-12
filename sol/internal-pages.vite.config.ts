@@ -16,8 +16,8 @@ import {
   SOL_VITE_RESOLVE_EXTENSIONS,
 } from './build/sol-vite-aliases.ts'
 
-// Each browser-shell internal page is built as its own self-contained bundle so
-// that asset URLs resolve correctly under the `browser-shell://<page>` scheme
+// Each Sol internal page is built as its own self-contained bundle so
+// that asset URLs resolve correctly under the `sol://<page>` scheme
 // (vite's multi-page mode shares an `assets/` dir at outDir root, which would
 // not resolve once mapped through `contentViewPages.registerPage({ directory })`).
 //

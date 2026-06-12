@@ -6,7 +6,7 @@ import { AgentBrowserSession, type AgentBrowserSessionDeps } from '../../src/mai
 import { AgentPage } from '../../src/main/features/browser-harness/session/agent-page.ts'
 import { FakeCdp, FakeWebContents, makeHarnessContext } from './helpers/session-fakes.ts'
 
-const CHAT_SURFACE_URL = 'browser-shell://chat/?id=chat%3Aabc'
+const CHAT_SURFACE_URL = 'sol://chat/?id=chat%3Aabc'
 
 type Harness = {
   session: AgentBrowserSession

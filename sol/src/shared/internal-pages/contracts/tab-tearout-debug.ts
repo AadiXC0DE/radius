@@ -7,7 +7,7 @@ import type {
 } from '@shared/tabs/tab-tearout-debug'
 
 export const TAB_TEAROUT_DEBUG_PAGE = defineInternalPage({
-  scheme: 'browser-shell',
+  scheme: 'sol',
   pattern: '/tab-tearout-debug',
   outputDir: 'tab-tearout-debug',
   pageMessages: {
@@ -32,4 +32,3 @@ export const TAB_TEAROUT_DEBUG_PAGE = defineInternalPage({
 })
 
 export type TabTearOutDebugPage = typeof TAB_TEAROUT_DEBUG_PAGE
-

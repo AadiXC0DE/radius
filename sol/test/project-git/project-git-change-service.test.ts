@@ -18,6 +18,7 @@ import {
   watchProjectGitChanges,
   _getProjectGitChangeServiceSnapshotForTests,
   _resetProjectGitChangeServiceForTests,
+  _setProjectGitChangeWatcherFactoriesForTests,
 } from '../../src/main/lib/project-git/project-git-change-service.ts'
 import type { ProjectGitChangedEvent } from '../../src/shared/project-git/contracts.ts'
 
@@ -78,6 +79,58 @@ async function expectNoChangeDuring(action: () => void | Promise<void>, ms = 450
     unsubscribe()
   }
   assert.equal(count, 0)
+}
+
+function createNoopProjectWatcher(onClose?: () => void): unknown {
+  const watcher = {
+    on() {
+      return watcher
+    },
+    close() {
+      onClose?.()
+    },
+  }
+  return watcher
+}
+
+function createReadyGitWatcher(onClose?: () => void): unknown {
+  type Listener = (...args: unknown[]) => void
+  const listeners = new Map<string, Set<Listener>>()
+
+  const watcher = {
+    on(eventName: string, listener: Listener) {
+      let eventListeners = listeners.get(eventName)
+      if (!eventListeners) {
+        eventListeners = new Set()
+        listeners.set(eventName, eventListeners)
+      }
+      eventListeners.add(listener)
+      return watcher
+    },
+    once(eventName: string, listener: Listener) {
+      const onceListener: Listener = (...args) => {
+        watcher.off(eventName, onceListener)
+        listener(...args)
+      }
+      watcher.on(eventName, onceListener)
+      if (eventName === 'ready') {
+        queueMicrotask(() => {
+          for (const readyListener of [...(listeners.get('ready') ?? [])]) readyListener()
+        })
+      }
+      return watcher
+    },
+    off(eventName: string, listener: Listener) {
+      listeners.get(eventName)?.delete(listener)
+      return watcher
+    },
+    close() {
+      onClose?.()
+      return Promise.resolve()
+    },
+  }
+
+  return watcher
 }
 
 test('project git change service coalesces watcher events into one version bump', async () => {
@@ -153,6 +206,94 @@ test('project git change service does not watch or bump for git-ignored subtrees
     unsubscribe()
 
     await unwatchProjectGitChanges(watch.watchId)
+  } finally {
+    await _resetProjectGitChangeServiceForTests()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('project git change service uses one native recursive project watcher', async () => {
+  await _resetProjectGitChangeServiceForTests()
+  const dir = makeTempRepo('watch-strategy')
+  const projectWatchCalls: Array<{ projectPath: string; options: unknown }> = []
+  const gitWatchCalls: Array<{
+    targets: string[]
+    options: { ignoreInitial?: boolean; ignored?: (candidatePath: string) => boolean }
+  }> = []
+  let projectCloseCount = 0
+  let gitCloseCount = 0
+
+  _setProjectGitChangeWatcherFactoriesForTests({
+    createProjectWatcher: (projectPath, options) => {
+      projectWatchCalls.push({ projectPath, options })
+      return createNoopProjectWatcher(() => {
+        projectCloseCount += 1
+      }) as never
+    },
+    createGitMetadataWatcher: (targets, options) => {
+      gitWatchCalls.push({ targets, options })
+      return createReadyGitWatcher(() => {
+        gitCloseCount += 1
+      }) as never
+    },
+  })
+
+  try {
+    await initRepo(dir)
+    await writeAndCommit(dir, { 'tracked.txt': 'base\n' }, 'init')
+
+    const watch = await watchProjectGitChanges(dir)
+    assert.equal(watch.success, true)
+    if (!watch.success) return
+
+    assert.deepEqual(projectWatchCalls, [{ projectPath: dir, options: { recursive: true } }])
+    assert.equal(gitWatchCalls.length, 1)
+    assert.deepEqual(gitWatchCalls[0].targets, [
+      join(dir, '.git', 'HEAD'),
+      join(dir, '.git', 'index'),
+      join(dir, '.git', 'refs'),
+      join(dir, '.git', 'packed-refs'),
+    ])
+    assert.equal(gitWatchCalls[0].options.ignoreInitial, true)
+    assert.equal(gitWatchCalls[0].options.ignored?.(join(dir, '.git', 'objects', 'aa')), true)
+    assert.equal(gitWatchCalls[0].options.ignored?.(join(dir, '.git', 'refs', 'heads', 'main')), false)
+
+    await unwatchProjectGitChanges(watch.watchId)
+    assert.equal(projectCloseCount, 1)
+    assert.equal(gitCloseCount, 1)
+  } finally {
+    await _resetProjectGitChangeServiceForTests()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('project git change service returns failure when native watcher creation fails', async () => {
+  await _resetProjectGitChangeServiceForTests()
+  const dir = makeTempRepo('watch-failure')
+  let triedGitWatcher = false
+
+  _setProjectGitChangeWatcherFactoriesForTests({
+    createProjectWatcher: () => {
+      throw Object.assign(new Error('EMFILE: too many open files, watch'), { code: 'EMFILE' })
+    },
+    createGitMetadataWatcher: () => {
+      triedGitWatcher = true
+      return createReadyGitWatcher() as never
+    },
+  })
+
+  try {
+    await initRepo(dir)
+    await writeAndCommit(dir, { 'tracked.txt': 'base\n' }, 'init')
+
+    const watch = await watchProjectGitChanges(dir)
+    assert.equal(watch.success, false)
+    if (watch.success) return
+
+    assert.equal(watch.watchId, null)
+    assert.match(watch.error, /EMFILE/)
+    assert.equal(triedGitWatcher, false)
+    assert.deepEqual(_getProjectGitChangeServiceSnapshotForTests().activeProjects, [])
   } finally {
     await _resetProjectGitChangeServiceForTests()
     rmSync(dir, { recursive: true, force: true })

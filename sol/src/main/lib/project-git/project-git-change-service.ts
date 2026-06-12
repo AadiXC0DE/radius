@@ -16,6 +16,17 @@ const WATCH_MAX_WAIT_MS = 1000
 
 type ChangeListener = (payload: ProjectGitChangedEvent) => void
 type VersionListener = (payload: { projectPath: string; changeVersion: number }) => void
+type ProjectWatcherOptions = { recursive: true }
+type ProjectTreeWatcher = Pick<NodeFsWatcher, 'on' | 'close'>
+type GitMetadataWatchOptions = {
+  ignoreInitial: boolean
+  ignored: (candidatePath: string) => boolean
+}
+
+interface WatcherFactories {
+  createProjectWatcher: (projectPath: string, options: ProjectWatcherOptions) => ProjectTreeWatcher
+  createGitMetadataWatcher: (targets: string[], options: GitMetadataWatchOptions) => chokidar.FSWatcher
+}
 
 interface PendingChange {
   source: ProjectGitChangeSource
@@ -31,7 +42,7 @@ interface ProjectWatchRecord {
   readyAtMs: number | null
   gitMetadataBaseline: Map<string, FileSnapshot>
   watchIds: Set<string>
-  projectWatcher: NodeFsWatcher
+  projectWatcher: ProjectTreeWatcher
   gitWatcher: chokidar.FSWatcher
   pending: PendingChange | null
   debounceTimer: ReturnType<typeof setTimeout> | null
@@ -58,6 +69,7 @@ const changeListeners = new Set<ChangeListener>()
 const versionListeners = new Set<VersionListener>()
 
 let nextWatchNumber = 1
+let watcherFactories: WatcherFactories = createDefaultWatcherFactories()
 
 export async function watchProjectGitChanges(
   rawProjectPath: string,
@@ -92,47 +104,53 @@ export async function watchProjectGitChanges(
 
   if (!record) {
     const gitDir = resolveGitDir(gitRoot)
-    // One native recursive watch (FSEvents on macOS) covers the whole tree
-    // with a single descriptor and no initial scan. Per-directory watchers
-    // (chokidar v4) opened one fd per directory, which both delayed readiness
-    // by tens of seconds and exhausted the process fd table on real repos —
-    // fd exhaustion in the main process takes the whole app down.
-    const projectWatcher = watchFileTree(projectPath, { recursive: true })
-    // Git-ignored subtrees (node_modules and friends) cannot affect the
-    // diff; drop their events. Computed once per watcher; ignored dirs
-    // created later only cost harmless bumps until the watcher restarts.
-    const ignoredPrefixes = (await listGitIgnoredPaths(gitRoot, projectPath))
-      .map((entry) => resolve(gitRoot, entry.replace(/\/+$/, '')))
-    const gitWatcher = chokidar.watch(getGitMetadataWatchTargets(gitDir), {
-      ignoreInitial: true,
-      ignored: (candidatePath) => isIgnoredGitMetadataPath(gitDir, candidatePath),
-    })
-
-    record = {
-      projectPath,
-      gitRoot,
-      gitDir,
-      startedAtMs: Date.now(),
-      readyAtMs: null,
-      gitMetadataBaseline: collectGitMetadataBaseline(gitDir),
-      watchIds: new Set(),
-      projectWatcher,
-      gitWatcher,
-      pending: null,
-      debounceTimer: null,
-      maxWaitTimer: null,
-    }
-
-    recordsByProject.set(projectPath, record)
+    let projectWatcher: ProjectTreeWatcher | null = null
+    let gitWatcher: chokidar.FSWatcher | null = null
 
     try {
+      // Git-ignored subtrees (node_modules and friends) cannot affect the
+      // diff; drop their events. Computed once per watcher; ignored dirs
+      // created later only cost harmless bumps until the watcher restarts.
+      const ignoredPrefixes = (await listGitIgnoredPaths(gitRoot, projectPath))
+        .map((entry) => resolve(gitRoot, entry.replace(/\/+$/, '')))
+      // One native recursive watch (FSEvents on macOS) covers the whole tree
+      // with a single descriptor and no initial scan. Per-directory watchers
+      // (chokidar v4) opened one fd per directory, which both delayed readiness
+      // by tens of seconds and exhausted the process fd table on real repos.
+      projectWatcher = watcherFactories.createProjectWatcher(projectPath, { recursive: true })
+      gitWatcher = watcherFactories.createGitMetadataWatcher(getGitMetadataWatchTargets(gitDir), {
+        ignoreInitial: true,
+        ignored: (candidatePath) => isIgnoredGitMetadataPath(gitDir, candidatePath),
+      })
+
+      record = {
+        projectPath,
+        gitRoot,
+        gitDir,
+        startedAtMs: Date.now(),
+        readyAtMs: null,
+        gitMetadataBaseline: collectGitMetadataBaseline(gitDir),
+        watchIds: new Set(),
+        projectWatcher,
+        gitWatcher,
+        pending: null,
+        debounceTimer: null,
+        maxWaitTimer: null,
+      }
+
+      recordsByProject.set(projectPath, record)
       wireProjectWatcher(record, ignoredPrefixes)
       wireGitMetadataWatcher(record)
       await waitForWatcherReady(gitWatcher)
       record.readyAtMs = Date.now()
     } catch (error) {
-      recordsByProject.delete(projectPath)
-      await closeRecord(record)
+      if (record) {
+        recordsByProject.delete(projectPath)
+        await closeRecord(record)
+      } else {
+        closeProjectWatcher(projectWatcher)
+        await closeGitMetadataWatcher(gitWatcher)
+      }
       return {
         success: false,
         watchId: null,
@@ -242,6 +260,13 @@ function wireProjectWatcher(record: ProjectWatchRecord, ignoredPrefixes: string[
   })
 }
 
+function createDefaultWatcherFactories(): WatcherFactories {
+  return {
+    createProjectWatcher: (projectPath, options) => watchFileTree(projectPath, options),
+    createGitMetadataWatcher: (targets, options) => chokidar.watch(targets, options),
+  }
+}
+
 function wireGitMetadataWatcher(record: ProjectWatchRecord): void {
   record.gitWatcher.on('all', (eventName, changedPath, stats) => {
     if (isPreExistingWatchEvent(record, eventName, changedPath, stats)) return
@@ -344,8 +369,20 @@ function appendReason(current: string, next: string): string {
 async function closeRecord(record: ProjectWatchRecord): Promise<void> {
   clearRecordTimers(record)
   record.pending = null
-  record.projectWatcher.close()
-  await Promise.allSettled([record.gitWatcher.close()])
+  closeProjectWatcher(record.projectWatcher)
+  await closeGitMetadataWatcher(record.gitWatcher)
+}
+
+function closeProjectWatcher(watcher: ProjectTreeWatcher | null | undefined): void {
+  try {
+    watcher?.close()
+  } catch {
+    // Watch cleanup is best effort; setup failure paths still need to return.
+  }
+}
+
+async function closeGitMetadataWatcher(watcher: chokidar.FSWatcher | null | undefined): Promise<void> {
+  await Promise.allSettled(watcher ? [watcher.close()] : [])
 }
 
 function clearRecordTimers(record: ProjectWatchRecord): void {
@@ -576,5 +613,15 @@ export async function _resetProjectGitChangeServiceForTests(): Promise<void> {
   versionsByProject.clear()
   changeListeners.clear()
   nextWatchNumber = 1
+  watcherFactories = createDefaultWatcherFactories()
   await Promise.allSettled(records.map((record) => closeRecord(record)))
+}
+
+export function _setProjectGitChangeWatcherFactoriesForTests(
+  factories: Partial<WatcherFactories> | null,
+): void {
+  watcherFactories = {
+    ...createDefaultWatcherFactories(),
+    ...(factories ?? {}),
+  }
 }

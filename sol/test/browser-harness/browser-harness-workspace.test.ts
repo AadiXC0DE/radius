@@ -306,6 +306,11 @@ test('browser harness tab identity does not alias hidden same-URL targets to the
 })
 
 test('browser harness refuses chat pages but allows newtab as a transient target', () => {
+  // sol:// aliases browser-shell:// — the chat-surface exclusion must hold
+  // for both schemes or the agent could navigate its own chat UI.
+  assert.equal(isChatSurfaceUrl('sol://chat/?id=chat%3Aabc'), true)
+  assert.equal(isChatSurfaceUrl('sol://chat/'), false)
+  assert.equal(isChatSurfaceUrl('sol://newtab/'), false)
   assert.equal(isChatSurfaceUrl('browser-shell://chat/?id=chat%3Aabc'), true)
   assert.equal(isChatSurfaceUrl('browser-shell://chat/'), false)
   assert.equal(isChatSurfaceUrl('browser-shell://newtab/'), false)

@@ -1,3 +1,10 @@
+import {
+  LEGACY_BROWSER_SHELL_SCHEME,
+  LEGACY_BROWSER_SHELL_URL_PREFIX,
+  SOL_INTERNAL_PAGE_SCHEME,
+  SOL_URL_PREFIX,
+} from '../../../shared/internal-pages/urls.ts'
+
 export type SolOwnedWebContentsContext = {
   ownedHostWindow?: boolean
 }
@@ -29,9 +36,11 @@ export function isSolOwnedWebContents(
 
   try {
     const url = new URL(rawUrl)
-    return url.protocol === 'browser-shell:'
+    return url.protocol === `${SOL_INTERNAL_PAGE_SCHEME}:` ||
+      url.protocol === `${LEGACY_BROWSER_SHELL_SCHEME}:`
   } catch {
-    return rawUrl.startsWith('browser-shell://')
+    return rawUrl.startsWith(SOL_URL_PREFIX) ||
+      rawUrl.startsWith(LEGACY_BROWSER_SHELL_URL_PREFIX)
   }
 }
 

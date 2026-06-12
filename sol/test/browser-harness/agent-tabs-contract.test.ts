@@ -161,7 +161,7 @@ test('renderer agent tabs service keeps renderer tabId separate from native brow
       webContentsId: 1,
       browserTabId: 2,
       title: 'New Tab',
-      url: 'browser-shell://newtab/',
+      url: 'sol://newtab/',
       active: false,
     }),
     fakeBrowserTab({
@@ -232,7 +232,7 @@ test('renderer agent tabs open resolves createTab ids only in the renderer names
       webContentsId: 20,
       browserTabId: 6,
       title: 'New Chat',
-      url: 'browser-shell://chat/?id=chat%3Afullscreen',
+      url: 'sol://chat/?id=chat%3Afullscreen',
       active: true,
     }),
   ]
@@ -299,7 +299,7 @@ test('renderer agent tabs list omits chat conversation surfaces but keeps newtab
       webContentsId: 1,
       browserTabId: 1,
       title: 'New Chat',
-      url: 'browser-shell://chat/?id=chat%3Ae063a1be',
+      url: 'sol://chat/?id=chat%3Ae063a1be',
       active: true,
     }),
     fakeBrowserTab({
@@ -307,7 +307,7 @@ test('renderer agent tabs list omits chat conversation surfaces but keeps newtab
       webContentsId: 2,
       browserTabId: 2,
       title: 'New Tab',
-      url: 'browser-shell://chat/',
+      url: 'sol://chat/',
       active: false,
     }),
     fakeBrowserTab({
@@ -342,7 +342,7 @@ test('renderer agent tabs list omits chat conversation surfaces but keeps newtab
 
   assert.equal(listed.ok, true)
   const urls = listed.ok ? (listed.tabs ?? []).map((tab) => tab.url) : []
-  assert.deepEqual(urls, ['browser-shell://chat/', 'https://example.com/'])
+  assert.deepEqual(urls, ['sol://chat/', 'https://example.com/'])
 })
 
 type FakeRuntimeCall = { kind: string; tabId?: number; groupId?: string | null; target?: unknown; options?: unknown }

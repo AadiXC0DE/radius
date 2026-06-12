@@ -116,8 +116,8 @@ test('horizontal project tab inputs include only open project chat tabs', () => 
   assert.deepEqual(
     deriveProjectChatTabGroupInputs(
       [
-        { tabId: 1, url: 'browser-shell://chat/?id=chat%3Aproject' },
-        { tabId: 2, url: 'browser-shell://chat/?id=chat%3Ascratch' },
+        { tabId: 1, url: 'sol://chat/?id=chat%3Aproject' },
+        { tabId: 2, url: 'sol://chat/?id=chat%3Ascratch' },
       ],
       state,
     ),

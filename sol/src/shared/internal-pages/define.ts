@@ -1,4 +1,4 @@
-// Shared contract format for browser-shell internal pages.
+// Shared contract format for Sol internal pages.
 //
 // One contract per page (e.g. `contracts/chat.ts`) is imported by:
 //   * the main process — to derive `contentViewPages.registerPage(...)` args
@@ -32,7 +32,7 @@ export interface InternalPage<
   TPageMessages extends ChannelMap = ChannelMap,
   THostMessages extends ChannelMap = ChannelMap,
 > {
-  // Custom protocol scheme that hosts the page (e.g. `browser-shell`).
+  // Custom protocol scheme that hosts the page (e.g. `sol`).
   readonly scheme: string
   // Route pattern under the scheme (e.g. `/newtab`, `/profile/:id`).
   readonly pattern: string

@@ -4,8 +4,6 @@ import {
   ExternalLink as LucideExternalLink,
 } from 'lucide-react'
 
-const DIFF_HEADER_PATH_MAX_CHARS = 52
-
 export function ProjectGitDiffFileHeader({
   additions,
   collapsed,
@@ -45,15 +43,17 @@ export function ProjectGitDiffFileHeader({
           title={collapsed ? 'Expand diff' : 'Collapse diff'}
           onClick={onToggleCollapsed}
         >
-          <span
-            className="min-w-0 shrink truncate text-left text-sm leading-5 text-neutral-900 dark:text-neutral-100"
-            title={filePath}
-          >
-            {abbreviatePathFromLeft(filePath)}
+          <span className="flex min-w-0 flex-1 items-center gap-2">
+            <span
+              className="min-w-0 shrink truncate text-left text-sm leading-5 text-neutral-900 [direction:rtl] dark:text-neutral-100"
+              title={filePath}
+            >
+              {filePath}
+            </span>
+            {status === 'deleted' ? (
+              <span className="size-1 shrink-0 rounded-full bg-red-500 dark:bg-red-400" aria-hidden="true" />
+            ) : null}
           </span>
-          {status === 'deleted' ? (
-            <span className="size-1 shrink-0 rounded-full bg-red-500 dark:bg-red-400" aria-hidden="true" />
-          ) : null}
           {hasLineStats ? (
             <span className="ml-auto flex min-w-[4.5rem] shrink-0 items-center justify-end gap-1 text-right text-sm font-normal leading-5 tabular-nums">
               <span className="text-green-600 dark:text-green-400">+{additions}</span>
@@ -129,9 +129,4 @@ function OpenInEditorButton({
       <LucideExternalLink className="size-3 shrink-0" />
     </button>
   )
-}
-
-function abbreviatePathFromLeft(path: string): string {
-  if (path.length <= DIFF_HEADER_PATH_MAX_CHARS) return path
-  return `...${path.slice(-(DIFF_HEADER_PATH_MAX_CHARS - 3))}`
 }

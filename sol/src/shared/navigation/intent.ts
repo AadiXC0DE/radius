@@ -240,14 +240,17 @@ function hasDottedHost(input: string): boolean {
 
 function isUnsafeChromeCommandUrl(rawUrl: string): boolean {
   const value = rawUrl.trim().toLowerCase()
-  if (!value.startsWith('chrome://')) return false
-  return value === 'chrome://crash' ||
-    value === 'chrome://hang' ||
-    value === 'chrome://kill' ||
-    value === 'chrome://quit' ||
-    value === 'chrome://restart' ||
-    value.startsWith('chrome://crash/') ||
-    value.startsWith('chrome://hang/')
+  const chromeCommand = value.startsWith('sol://')
+    ? `chrome://${value.slice('sol://'.length)}`
+    : value
+  if (!chromeCommand.startsWith('chrome://')) return false
+  return chromeCommand === 'chrome://crash' ||
+    chromeCommand === 'chrome://hang' ||
+    chromeCommand === 'chrome://kill' ||
+    chromeCommand === 'chrome://quit' ||
+    chromeCommand === 'chrome://restart' ||
+    chromeCommand.startsWith('chrome://crash/') ||
+    chromeCommand.startsWith('chrome://hang/')
 }
 
 export function classifyNavigationInput(

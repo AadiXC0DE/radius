@@ -45,7 +45,8 @@ function acceleratorFromEvent(event: KeyboardEvent): string | null {
 }
 
 function isInternalPage(): boolean {
-  return location.protocol === 'browser-shell:' ||
+  return location.protocol === 'sol:' ||
+    location.protocol === 'browser-shell:' ||
     location.protocol === 'chrome:' ||
     location.protocol === 'devtools:'
 }

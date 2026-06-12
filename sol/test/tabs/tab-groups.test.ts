@@ -1226,7 +1226,7 @@ test('snapshot restore preserves chat restore metadata', () => {
     [
       {
         tabId: 10,
-        url: 'browser-shell://chat/?id=chat%3Aone',
+        url: 'sol://chat/?id=chat%3Aone',
         chat: {
           conversationId: 'chat:one',
           scopeId: 'no-project:default:10',
@@ -1241,7 +1241,7 @@ test('snapshot restore preserves chat restore metadata', () => {
 
   assert.deepEqual(snapshot.tabs, [
     {
-      url: 'browser-shell://chat/?id=chat%3Aone',
+      url: 'sol://chat/?id=chat%3Aone',
       chat: {
         conversationId: 'chat:one',
         scopeId: 'no-project:default:10',
@@ -1292,7 +1292,7 @@ test('snapshot restore preserves managed worktree group metadata', () => {
     },
   ]
   const snapshot = serializeTabGroupsSnapshot(
-    [{ tabId: 10, url: 'browser-shell://chat/?id=chat%3Aone' }],
+    [{ tabId: 10, url: 'sol://chat/?id=chat%3Aone' }],
     groups,
     10,
   )

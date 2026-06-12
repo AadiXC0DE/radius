@@ -6,6 +6,7 @@ export type PreviewCapableWebContents = WebContentsHandle & {
   getPreview?: (options?: {
     includeThumbnail?: boolean
     includePreview?: boolean
+    preferLastFrame?: boolean
     previewSize?: { width: number; height: number }
   }) => Promise<{
     title: string
@@ -14,20 +15,81 @@ export type PreviewCapableWebContents = WebContentsHandle & {
     previewPngData: Uint8Array | null
     thumbnailError: string
     previewError: string
+    previewSource?: string
+    previewCapturedAt?: number
+    previewAgeMs?: number
+    previewSequence?: number
+    previewFromLastFrame?: boolean
+    lastFramePreviewAvailable?: boolean
+    previewWidth?: number
+    previewHeight?: number
   } | null>
 }
 
 export interface TabPreviewSource {
+  capturedAt: number
+  identity: TabPreviewIdentity
   previewDataUri?: string
+  previewSource?: 'last-frame' | 'live-capture' | 'native' | 'synthetic'
   thumbnailDataUri?: string
   thumbnailSource?: 'favicon' | 'native'
 }
 
+export interface TabPreviewIdentity {
+  tabId: number
+  webContentsId: number
+  url: string
+}
+
+type TabPreviewTab = Pick<BrowserTab, 'favicons' | 'tabId' | 'title' | 'url'> &
+  Partial<Pick<BrowserTab, 'displayTitle' | 'webContentsId'>>
+
+interface EnsureTabPreviewSourceOptions {
+  isCurrentIdentity?: (identity: TabPreviewIdentity) => boolean
+}
+
 const PREVIEW_WIDTH = 264
 const PREVIEW_HEIGHT = 168
+const SYNTHETIC_PREVIEW_DATA_URI =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII='
 
-const cache = new Map<number, TabPreviewSource>()
-const inflight = new Map<number, Promise<TabPreviewSource | null>>()
+const cache = new Map<string, TabPreviewSource>()
+const inflight = new Map<string, Promise<TabPreviewSource | null>>()
+
+function tabPreviewIdentity(tab: Pick<TabPreviewTab, 'tabId' | 'url'> & { webContentsId?: number }): TabPreviewIdentity {
+  const tabId = Number(tab.tabId)
+  const webContentsId = typeof tab.webContentsId === 'number' ? tab.webContentsId : tabId
+  return {
+    tabId,
+    webContentsId,
+    url: typeof tab.url === 'string' ? tab.url : '',
+  }
+}
+
+function identityKey(identity: TabPreviewIdentity): string {
+  return `${identity.tabId}:${identity.webContentsId}:${identity.url}`
+}
+
+export function isTabPreviewIdentityForTab(
+  tab: Pick<TabPreviewTab, 'tabId' | 'url'> & { webContentsId?: number },
+  identity: TabPreviewIdentity,
+): boolean {
+  const current = tabPreviewIdentity(tab)
+  return current.tabId === identity.tabId &&
+    current.webContentsId === identity.webContentsId &&
+    current.url === identity.url
+}
+
+function cachedByTabId(tabId: number): TabPreviewSource | undefined {
+  let newest: TabPreviewSource | undefined
+  for (const source of cache.values()) {
+    if (source.identity.tabId !== tabId) continue
+    if (!newest || source.capturedAt > newest.capturedAt) {
+      newest = source
+    }
+  }
+  return newest
+}
 
 function bytesToDataUri(bytes: Uint8Array | null | undefined, type = 'image/png'): Promise<string | null> {
   if (!bytes || bytes.length === 0) return Promise.resolve(null)
@@ -46,28 +108,231 @@ function bytesToDataUri(bytes: Uint8Array | null | undefined, type = 'image/png'
   })
 }
 
-export function getCachedTabPreviewSource(tabId: number): TabPreviewSource | undefined {
-  return cache.get(tabId)
+function blobToDataUri(blob: Blob): Promise<string | null> {
+  if (typeof FileReader === 'undefined') {
+    return blob.arrayBuffer()
+      .then((buffer) => {
+        const bytes = new Uint8Array(buffer)
+        let binary = ''
+        for (const byte of bytes) binary += String.fromCharCode(byte)
+        return `data:${blob.type || 'application/octet-stream'};base64,${btoa(binary)}`
+      })
+      .catch(() => null)
+  }
+
+  return new Promise((resolve) => {
+    const reader = new FileReader()
+    reader.onerror = () => resolve(null)
+    reader.onload = () => {
+      const result = reader.result
+      resolve(typeof result === 'string' ? result : null)
+    }
+    reader.readAsDataURL(blob)
+  })
 }
 
-export function getCachedTabPreviewPaneSource(tabId: number): string | undefined {
-  return cache.get(tabId)?.previewDataUri
+function ellipsizeCanvasText(
+  context: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+): string {
+  if (context.measureText(text).width <= maxWidth) return text
+  let next = text
+  while (next.length > 1 && context.measureText(`${next}...`).width > maxWidth) {
+    next = next.slice(0, -1)
+  }
+  return `${next}...`
+}
+
+function displayUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return `${parsed.hostname}${parsed.pathname === '/' ? '' : parsed.pathname}`
+    }
+  } catch {
+    // Fall through to raw display.
+  }
+  return rawUrl || 'New Tab'
+}
+
+function firstTitleLetter(title: string): string {
+  const trimmed = title.trim()
+  return (trimmed[0] || 'S').toUpperCase()
+}
+
+async function drawFavicon(
+  context: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D,
+  faviconDataUri: string | null,
+  title: string,
+): Promise<void> {
+  const x = 24
+  const y = 24
+  const size = 44
+
+  if (faviconDataUri && typeof fetch === 'function' && typeof createImageBitmap === 'function') {
+    try {
+      const response = await fetch(faviconDataUri)
+      const blob = await response.blob()
+      const bitmap = await createImageBitmap(blob)
+      context.drawImage(bitmap, x, y, size, size)
+      bitmap.close()
+      return
+    } catch {
+      // Use the letter fallback below.
+    }
+  }
+
+  context.fillStyle = '#4f8cff'
+  context.beginPath()
+  context.roundRect(x, y, size, size, 12)
+  context.fill()
+  context.fillStyle = '#ffffff'
+  context.font = '600 22px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+  context.textAlign = 'center'
+  context.textBaseline = 'middle'
+  context.fillText(firstTitleLetter(title), x + size / 2, y + size / 2 + 1)
+}
+
+async function createSyntheticPreviewDataUri(
+  tab: TabPreviewTab,
+  faviconDataUri: string | null,
+): Promise<string> {
+  try {
+    const canvas = typeof OffscreenCanvas !== 'undefined'
+      ? new OffscreenCanvas(PREVIEW_WIDTH, PREVIEW_HEIGHT)
+      : typeof document !== 'undefined'
+        ? document.createElement('canvas')
+        : null
+    if (!canvas) return SYNTHETIC_PREVIEW_DATA_URI
+    canvas.width = PREVIEW_WIDTH
+    canvas.height = PREVIEW_HEIGHT
+    const context = canvas.getContext('2d') as
+      | OffscreenCanvasRenderingContext2D
+      | CanvasRenderingContext2D
+      | null
+    if (!context) return SYNTHETIC_PREVIEW_DATA_URI
+
+    const title = tab.displayTitle || tab.title || displayUrl(tab.url)
+    const subtitle = displayUrl(tab.url)
+
+    context.fillStyle = '#20242c'
+    context.fillRect(0, 0, PREVIEW_WIDTH, PREVIEW_HEIGHT)
+    context.fillStyle = '#2d3440'
+    context.fillRect(0, 0, PREVIEW_WIDTH, 8)
+    context.fillStyle = '#171a20'
+    context.fillRect(0, PREVIEW_HEIGHT - 32, PREVIEW_WIDTH, 32)
+
+    await drawFavicon(context, faviconDataUri, title)
+
+    context.textAlign = 'left'
+    context.textBaseline = 'alphabetic'
+    context.fillStyle = '#f4f7fb'
+    context.font = '600 20px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+    context.fillText(ellipsizeCanvasText(context, title, 184), 82, 48)
+    context.fillStyle = '#aab4c4'
+    context.font = '13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+    context.fillText(ellipsizeCanvasText(context, subtitle, 216), 24, 105)
+    context.fillStyle = '#5e6878'
+    context.font = '11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+    context.fillText('Preview pending', 24, 146)
+
+    if ('convertToBlob' in canvas && typeof canvas.convertToBlob === 'function') {
+      const blob = await canvas.convertToBlob({ type: 'image/png' })
+      return await blobToDataUri(blob) ?? SYNTHETIC_PREVIEW_DATA_URI
+    }
+    if ('toDataURL' in canvas && typeof canvas.toDataURL === 'function') {
+      return canvas.toDataURL('image/png')
+    }
+  } catch {
+    // Fall through to fixed PNG.
+  }
+  return SYNTHETIC_PREVIEW_DATA_URI
+}
+
+export function getCachedTabPreviewSource(
+  tab: number | (Pick<TabPreviewTab, 'tabId' | 'url'> & { webContentsId?: number }),
+): TabPreviewSource | undefined {
+  if (typeof tab === 'number') return cachedByTabId(tab)
+  return cache.get(identityKey(tabPreviewIdentity(tab)))
+}
+
+export function getCachedTabPreviewPaneSource(
+  tab: number | (Pick<TabPreviewTab, 'tabId' | 'url'> & { webContentsId?: number }),
+): string | undefined {
+  return getCachedTabPreviewSource(tab)?.previewDataUri
+}
+
+export function hasRealTabPreviewSource(source: TabPreviewSource | undefined): boolean {
+  return Boolean(
+    source?.previewDataUri &&
+    source.previewSource !== 'synthetic',
+  )
 }
 
 export function pruneTabPreviewSources(activeTabIds: ReadonlySet<number>): void {
-  for (const tabId of cache.keys()) {
-    if (!activeTabIds.has(tabId)) cache.delete(tabId)
+  for (const [key, source] of cache) {
+    if (!activeTabIds.has(source.identity.tabId)) cache.delete(key)
   }
+  for (const [key, task] of inflight) {
+    void task
+    const tabId = Number(key.split(':', 1)[0])
+    if (!activeTabIds.has(tabId)) inflight.delete(key)
+  }
+}
+
+export async function ensureSyntheticTabPreviewSource(tab: TabPreviewTab): Promise<TabPreviewSource> {
+  const identity = tabPreviewIdentity(tab)
+  const key = identityKey(identity)
+  const existing = cache.get(key)
+  if (existing?.previewDataUri) return existing
+
+  const favicon = tab.favicons[0]
+  const faviconDataUri = getCachedFaviconDataUri(favicon) ?? await ensureFaviconDataUri(favicon)
+  const previewDataUri = await createSyntheticPreviewDataUri(tab, faviconDataUri)
+  const next: TabPreviewSource = {
+    ...existing,
+    capturedAt: Date.now(),
+    identity,
+    previewDataUri,
+    previewSource: 'synthetic',
+    thumbnailDataUri: existing?.thumbnailDataUri ?? faviconDataUri ?? undefined,
+    thumbnailSource: existing?.thumbnailSource ?? (faviconDataUri ? 'favicon' : undefined),
+  }
+  cache.set(key, next)
+  return next
+}
+
+export function setLiveCapturedTabPreviewSource(
+  tab: TabPreviewTab,
+  previewDataUri: string | null | undefined,
+): TabPreviewSource | null {
+  if (!previewDataUri) return null
+  const identity = tabPreviewIdentity(tab)
+  const key = identityKey(identity)
+  const existing = cache.get(key)
+  const next: TabPreviewSource = {
+    ...existing,
+    capturedAt: Date.now(),
+    identity,
+    previewDataUri,
+    previewSource: 'live-capture',
+  }
+  cache.set(key, next)
+  return next
 }
 
 export async function ensureTabPreviewSource(
   wc: PreviewCapableWebContents | null | undefined,
-  tab: Pick<BrowserTab, 'favicons' | 'tabId' | 'title' | 'url'>,
+  tab: TabPreviewTab,
+  options: EnsureTabPreviewSourceOptions = {},
 ): Promise<TabPreviewSource | null> {
+  const identity = tabPreviewIdentity(tab)
+  const key = identityKey(identity)
   const getPreview = wc?.getPreview
   if (!getPreview || !tab.tabId) return null
 
-  const existing = inflight.get(tab.tabId)
+  const existing = inflight.get(key)
   if (existing) return existing
 
   const task = (async () => {
@@ -75,35 +340,51 @@ export async function ensureTabPreviewSource(
       const result = await getPreview.call(wc, {
         includeThumbnail: true,
         includePreview: true,
+        preferLastFrame: true,
         previewSize: { width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT },
       })
-      if (!result) return null
+      if (options.isCurrentIdentity && !options.isCurrentIdentity(identity)) return null
+      if (!result) return cache.get(key) ?? null
 
       const [nativeThumbnail, nativePreview] = await Promise.all([
         bytesToDataUri(result.thumbnailPngData),
         bytesToDataUri(result.previewPngData),
       ])
+      if (options.isCurrentIdentity && !options.isCurrentIdentity(identity)) return null
 
       const favicon = tab.favicons[0]
       const faviconThumbnail = nativeThumbnail
         ? null
         : getCachedFaviconDataUri(favicon) ?? await ensureFaviconDataUri(favicon)
       const thumbnailDataUri = nativeThumbnail ?? faviconThumbnail ?? undefined
+      const previous = cache.get(key)
+      const retainedPreview = nativePreview
+        ? null
+        : hasRealTabPreviewSource(previous) ? previous?.previewDataUri : null
+      if (options.isCurrentIdentity && !options.isCurrentIdentity(identity)) return null
 
       const next: TabPreviewSource = {
-        previewDataUri: nativePreview ?? undefined,
+        capturedAt: result.previewCapturedAt && result.previewCapturedAt > 0
+          ? result.previewCapturedAt
+          : Date.now(),
+        identity,
+        previewDataUri: nativePreview ?? retainedPreview ?? undefined,
+        previewSource: nativePreview
+          ? result.previewSource === 'last-frame' ? 'last-frame' : 'native'
+          : retainedPreview ? previous?.previewSource : undefined,
         thumbnailDataUri,
         thumbnailSource: nativeThumbnail ? 'native' : faviconThumbnail ? 'favicon' : undefined,
       }
-      cache.set(tab.tabId, next)
+      cache.set(key, next)
       return next
     } catch {
-      return null
+      if (options.isCurrentIdentity && !options.isCurrentIdentity(identity)) return null
+      return cache.get(key) ?? null
     } finally {
-      inflight.delete(tab.tabId)
+      inflight.delete(key)
     }
   })()
 
-  inflight.set(tab.tabId, task)
+  inflight.set(key, task)
   return task
 }

@@ -16,7 +16,7 @@ import { CHAT_PAGE } from '@shared/internal-pages/contracts/chat'
 import { DOWNLOADS_PAGE } from '@shared/internal-pages/contracts/downloads'
 import { TAB_TEAROUT_DEBUG_PAGE } from '@shared/internal-pages/contracts/tab-tearout-debug'
 
-// Catalogue of every internal page the browser-shell ships. Each entry is a
+// Catalogue of every internal page Sol ships. Each entry is a
 // contract from `@shared/internal-pages/contracts/<name>.ts` — the contract
 // owns the scheme, route pattern, output directory, and the message channel
 // declarations. Adding a page is one line here plus the matching React
@@ -64,7 +64,7 @@ function getContentViewPagesApi(ses: Session): ContentViewPagesApi | null {
   return api ?? null
 }
 
-// Wire `browser-shell://` plus every page in `INTERNAL_PAGES` into the given
+// Wire `sol://` plus every page in `INTERNAL_PAGES` into the given
 // session. Safe to call multiple times for the same session.
 export async function registerInternalPagesForSession(
   ses: Session,
@@ -124,7 +124,7 @@ export async function registerInternalPagesForSession(
   } catch (error) {
     // Reset the guard so a subsequent retry can re-attempt registration.
     handledSessions.delete(ses)
-    console.error('[internal-pages] failed to register browser-shell pages', error)
+    console.error('[internal-pages] failed to register Sol internal pages', error)
   }
 }
 

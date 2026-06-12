@@ -2,6 +2,10 @@
 // before anything else can log, so a Ctrl+C teardown that closes the
 // parent pipe doesn't surface as an EPIPE uncaught exception popup.
 import '@main/lib/swallow-stdio-epipe'
+// Strips and blocks JS listeners for synchronous fatal signals (SIGTRAP &
+// co.) that would turn native traps into event-loop livelocks instead of
+// crashes — install before any dependency can register one.
+import '@main/lib/observability/fatal-signal-guard-install'
 import '@main/lib/internal-pages/register-browser-shell-scheme'
 
 import { createServer, type Server } from 'node:http'
@@ -18,6 +22,30 @@ if (browserShellUserDataDir) {
   mkdirSync(resolvedUserDataDir, { recursive: true })
   app.setPath('userData', resolvedUserDataDir)
 }
+
+const SOL_WEBAUTHN_KEYCHAIN_ACCESS_GROUP = 'B4BHNQSDZ5.com.inspector.solbrowser.webauthn'
+
+function configureSolWebAuthn(): void {
+  if (process.platform !== 'darwin' || !app.isPackaged) return
+
+  const appWithWebAuthn = app as typeof app & {
+    configureWebAuthn?: (options: {
+      touchID: {
+        keychainAccessGroup: string
+        promptReason?: string
+      }
+    }) => void
+  }
+
+  appWithWebAuthn.configureWebAuthn?.({
+    touchID: {
+      keychainAccessGroup: SOL_WEBAUTHN_KEYCHAIN_ACCESS_GROUP,
+      promptReason: 'verify your identity on $1',
+    },
+  })
+}
+
+configureSolWebAuthn()
 
 import type { OpenProfileWindowResult } from '@shared/profiles/contracts'
 import { PROFILES_UPDATED_EVENT } from '@shared/profiles/channels'
@@ -293,6 +321,7 @@ import {
   setupBrowserShellAutoUpdater,
 } from '@main/lib/updates/update-controller'
 import { initSentryMain } from '@main/lib/observability/sentry-runtime'
+import { installFatalSignalGuardSentryReporter } from '@main/lib/observability/process-health-sentry-adapter'
 import { syncSentryUser } from '@main/lib/observability/sentry-user'
 import { createSentryContentFetchTelemetrySink } from '@main/lib/content-fetch/content-fetch-sentry-adapter'
 
@@ -351,6 +380,10 @@ let appQuitCleanupCompleted = false
 const APP_QUIT_CLEANUP_TIMEOUT_MS = 2_500
 
 initSentryMain()
+// Flushes fatal-signal-listener registrations the guard blocked during
+// startup (see the fatal-signal-guard-install import at the top of this
+// file) and reports any blocked after this point.
+installFatalSignalGuardSentryReporter()
 
 // Browser-shell should present as a browser, not as an Electron embedder.
 // Some sign-in risk systems reject the Electron product token after submit.
@@ -1571,7 +1604,7 @@ app.whenReady().then(async () => {
   enableChromeInternalPagesForAllProfiles(profileRegistry)
   await registerDownloadsForAllProfiles(profileRegistry)
   await registerDisplayMediaForAllProfiles(profileRegistry)
-  // Mount browser-shell:// for any profile sessions that already existed
+  // Mount sol:// for any profile sessions that already existed
   // before this launch. New profiles created after startup get registered
   // through `enableChromeInternalPages` in create-or-import-profile.ts.
   await registerInternalPagesForAllProfiles(profileRegistry)

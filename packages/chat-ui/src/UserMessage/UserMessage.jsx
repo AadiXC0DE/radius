@@ -69,9 +69,9 @@ export const UserMessage = (props) => {
         };
     }, []);
     const containerClasses = cn(isInlineStart
-        ? cn('relative w-full rounded-2xl text-(--chat-inline-bubble-text)', isEditing
-            ? 'border border-[var(--chat-inline-bubble-border)] bg-[var(--chat-inline-bubble-bg)] px-4 py-2 shadow-[var(--chat-inline-bubble-shadow)]'
-            : 'ml-auto w-fit max-w-[min(100%,36rem)] border border-[var(--chat-inline-bubble-read-border)] bg-[var(--chat-inline-bubble-read-bg)] px-4 py-2.5 text-left shadow-none')
+        ? cn('relative w-full rounded-2xl', isEditing
+            ? 'border border-[var(--chat-inline-bubble-border)] bg-[var(--chat-inline-bubble-bg)] px-4 py-2 text-(--chat-inline-bubble-text) shadow-[var(--chat-inline-bubble-shadow)]'
+            : 'ml-auto w-fit max-w-[min(100%,36rem)] bg-[var(--chat-inline-bubble-read-bg)] px-4 py-2.5 text-left text-(--chat-inline-bubble-read-text) shadow-none')
         : 'relative w-full self-start rounded-2xl border border-(--chat-message-border) bg-(--chat-message-bg) px-2 py-1.5 text-(--chat-message-text) shadow-[0_1px_2px_rgba(15,23,42,0.06)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.22)]', isDragOver && 'border-[rgb(96_165_250)]');
     const toolbarButtonClassName = 'size-8 text-(--chat-toolbar-icon) hover:bg-transparent hover:text-(--chat-toolbar-icon-hover) transition-none';
     const sendButtonClassName = 'size-8 rounded-full bg-(--chat-input-send-bg) text-(--chat-input-send-fg) hover:bg-(--chat-input-send-bg-hover) transition-none';
@@ -161,7 +161,9 @@ export const UserMessage = (props) => {
                 }
             }
         }} placeholder="" disabled={!isEditing} editorRef={editorRef} workspacePath={workspacePath} onKeyDown={handleEditorKeyDown} extensions={editorExtensions} immediatelyRender={isInlineReadOnly} readOnlyCollapsedMaxHeight={isInlineReadOnly ? COLLAPSED_SENT_MESSAGE_MAX_HEIGHT_PX : undefined} readOnlyExpanded={isSentMessageExpanded} onReadOnlyOverflowChange={isInlineReadOnly ? handleSentMessageOverflowChange : undefined} className={cn('chat-input-scroll w-full bg-transparent py-0 text-sm focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed resize-none overflow-y-auto', visualStyle === 'inline-start'
-            ? 'px-0 text-[15px] leading-6 text-(--chat-inline-bubble-text)'
+            ? cn('px-0 text-[15px] leading-6', isInlineReadOnly
+                ? 'text-(--chat-inline-bubble-read-text)'
+                : 'text-(--chat-inline-bubble-text)')
             : 'px-1 text-(--chat-message-text) placeholder:text-(--theme-fg-disabled)')}/>
 
             {isInlineReadOnly && canExpandSentMessage ? (<button type="button" className="flex h-6 w-fit items-center gap-1 px-0 text-[15px] leading-6 text-neutral-500 transition-colors hover:text-neutral-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-300 dark:text-neutral-400 dark:hover:text-neutral-200 dark:focus-visible:ring-neutral-700" data-prevent-edit="true" aria-expanded={isSentMessageExpanded} onClick={(event) => {

@@ -174,6 +174,31 @@ test('address bar forwards rich native omnibox metadata and opens selected rows 
   assert.match(source, /omnibox\.openSelection\(selectionPayload\)/)
 })
 
+test('address bar routes sol chrome-webui aliases through renderer navigation', () => {
+  const source = readAddressBarSource()
+
+  assert.match(
+    source,
+    /const selectedSuggestionAliasTarget = selectedSuggestion\?\.url[\s\S]*?resolveInternalPageAlias\(selectedSuggestion\.url\)/,
+    'selected native suggestions should compute the real load target for user-facing sol aliases',
+  )
+  assert.match(
+    source,
+    /selectedSuggestionAliasTarget !== selectedSuggestion\.url/,
+    'renderer navigation should be required when the display URL differs from the load target',
+  )
+  assert.match(
+    source,
+    /omnibox\?\.openSelection &&[\s\S]*?!selectedSuggestionNeedsRendererNavigation/,
+    'native openSelection should not open sol:// aliases that must load as chrome:// URLs',
+  )
+  assert.match(
+    source,
+    /selectedSuggestionNeedsRendererNavigation[\s\S]*\? selectedSuggestionAliasTarget[\s\S]*: selectedSuggestion\.url/,
+    'fallback submit should pass the resolved load target when native opening is bypassed',
+  )
+})
+
 test('address bar filters entity suggestions before showing native rows', () => {
   const source = readAddressBarSource()
 

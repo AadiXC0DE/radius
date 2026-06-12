@@ -6,7 +6,10 @@ import type {
 } from 'electron'
 
 import type { TabLayoutPreference } from '../../shared/settings/contracts.ts'
-import type { BrowserShellTabSessionSnapshot } from '../../shared/tabs/tab-session.ts'
+import type {
+  BrowserShellPersistedNavigationHistory,
+  BrowserShellTabSessionSnapshot,
+} from '../../shared/tabs/tab-session.ts'
 import { resolveInternalPageAlias } from '../../shared/internal-pages/urls.ts'
 
 /**
@@ -54,6 +57,20 @@ type BrowserTabSessionWindowOptions = BrowserWindowConstructorOptions & {
   }
 }
 
+function resolveNavigationHistoryLoadUrls(
+  navigationHistory: BrowserShellPersistedNavigationHistory | undefined,
+): BrowserShellPersistedNavigationHistory | undefined {
+  if (!navigationHistory) return undefined
+  let changed = false
+  const entries = navigationHistory.entries.map((entry) => {
+    const url = resolveInternalPageAlias(entry.url)
+    if (url === entry.url) return entry
+    changed = true
+    return { ...entry, url }
+  })
+  return changed ? { ...navigationHistory, entries } : navigationHistory
+}
+
 function resolveBrowserTabSessionWindowUrls(
   snapshot: BrowserShellTabSessionSnapshot | null,
 ): BrowserShellTabSessionSnapshot | null {
@@ -62,9 +79,14 @@ function resolveBrowserTabSessionWindowUrls(
   let changed = false
   const tabs = snapshot.tabs.map((tab) => {
     const url = resolveInternalPageAlias(tab.url)
-    if (url === tab.url) return tab
+    const navigationHistory = resolveNavigationHistoryLoadUrls(tab.navigationHistory)
+    if (url === tab.url && navigationHistory === tab.navigationHistory) return tab
     changed = true
-    return { ...tab, url }
+    return {
+      ...tab,
+      url,
+      ...(navigationHistory ? { navigationHistory } : {}),
+    }
   })
 
   return changed ? { ...snapshot, tabs } : snapshot
