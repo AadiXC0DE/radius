@@ -17,6 +17,7 @@ NSString* const kWindowSnapshotKey = @"windowSnapshotDataUrl";
 NSString* const kTabSnapshotKey = @"tabSnapshotDataUrl";
 NSString* const kPointerKey = @"pointer";
 NSString* const kAccentColorKey = @"accentColor";
+NSString* const kAppearanceKey = @"appearance";
 /**
  * Source-strip orientation. When set to `"vertical"` the docked
  * replica visual switches from a horizontal tab shape (with optional
@@ -121,6 +122,21 @@ CGFloat NumberOrDefault(NSDictionary* dictionary, NSString* key, CGFloat fallbac
 BOOL BoolOrDefault(NSDictionary* dictionary, NSString* key, BOOL fallback) {
   id value = [dictionary isKindOfClass:[NSDictionary class]] ? dictionary[key] : nil;
   return [value respondsToSelector:@selector(boolValue)] ? [value boolValue] : fallback;
+}
+
+BOOL PayloadUsesDarkAppearance(NSDictionary* payload) {
+  id raw = [payload isKindOfClass:[NSDictionary class]] ? payload[kAppearanceKey] : nil;
+  return [raw isKindOfClass:[NSString class]] &&
+         [(NSString*)raw isEqualToString:@"dark"];
+}
+
+NSAppearance* NativeAppearanceForPayload(NSDictionary* payload) {
+  if (@available(macOS 10.14, *)) {
+    return [NSAppearance appearanceNamed:PayloadUsesDarkAppearance(payload)
+                                         ? NSAppearanceNameDarkAqua
+                                         : NSAppearanceNameAqua];
+  }
+  return nil;
 }
 
 BSTabTearOutDebugTuning ResolveDebugTuning(NSDictionary* payload) {
@@ -1089,6 +1105,32 @@ void ShowSplitDropZonesForSession(BSTabTearOutPreviewSession* session, BOOL expa
 void HideSplitDropZonesForSession(BSTabTearOutPreviewSession* session, BOOL animated);
 NSColor* ResolvedSystemAccentColor();
 
+NSColor* SplitDropZoneNeutralColor(BOOL darkMode) {
+  return darkMode
+      ? [NSColor colorWithSRGBRed:0.78 green:0.74 blue:0.88 alpha:0.9]
+      : [NSColor colorWithWhite:0.34 alpha:0.82];
+}
+
+NSColor* SplitDropZoneDashColor(BOOL darkMode, CGFloat alpha) {
+  return darkMode
+      ? [NSColor colorWithSRGBRed:0.62 green:0.56 blue:0.78 alpha:alpha]
+      : [NSColor colorWithWhite:0.54 alpha:alpha];
+}
+
+NSColor* SplitDropZoneCardColor(BOOL darkMode, BOOL active, NSColor* accentColor) {
+  NSColor* accent = accentColor ?: ResolvedSystemAccentColor();
+  if (active) {
+    NSColor* base = darkMode
+        ? [NSColor colorWithSRGBRed:0.10 green:0.09 blue:0.14 alpha:1.0]
+        : NSColor.whiteColor;
+    return [accent blendedColorWithFraction:(darkMode ? 0.76 : 0.86)
+                                    ofColor:base];
+  }
+  return darkMode
+      ? [NSColor colorWithSRGBRed:0.12 green:0.11 blue:0.16 alpha:0.96]
+      : [NSColor colorWithWhite:1.0 alpha:0.96];
+}
+
 @interface BSSplitDropZoneView : NSView
 - (instancetype)initWithFrame:(NSRect)frameRect label:(NSString*)label;
 - (instancetype)initWithFrame:(NSRect)frameRect
@@ -1097,6 +1139,7 @@ NSColor* ResolvedSystemAccentColor();
                baseVisualSize:(NSSize)baseVisualSize;
 - (BOOL)isMagnetActive;
 - (void)setAccentColor:(NSColor*)accentColor;
+- (void)setDarkMode:(BOOL)darkMode;
 - (void)setMagnetProgress:(CGFloat)progress active:(BOOL)active;
 - (void)playSnapWobble;
 - (void)playSnapReleaseJiggle;
@@ -1115,6 +1158,7 @@ NSColor* ResolvedSystemAccentColor();
   NSSize _baseVisualSize;
   BOOL _active;
   CGFloat _magnetProgress;
+  BOOL _darkMode;
 }
 
 - (BOOL)isFlipped {
@@ -1204,9 +1248,10 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
   _baseVisualSize = baseVisualSize.width > 1.0 && baseVisualSize.height > 1.0
       ? baseVisualSize
       : NSInsetRect(frameRect, kSplitDropZoneShadowPadding, kSplitDropZoneShadowPadding).size;
+  _darkMode = NO;
 
   _cardLayer = [CALayer layer];
-  _cardLayer.backgroundColor = [NSColor colorWithWhite:1.0 alpha:0.96].CGColor;
+  _cardLayer.backgroundColor = SplitDropZoneCardColor(_darkMode, NO, nil).CGColor;
   _cardLayer.cornerRadius = 17.0;
   _cardLayer.shadowColor = NSColor.blackColor.CGColor;
   _cardLayer.shadowOpacity = 0.22;
@@ -1217,7 +1262,7 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
 
   _dashLayer = [CAShapeLayer layer];
   _dashLayer.fillColor = NSColor.clearColor.CGColor;
-  _dashLayer.strokeColor = [NSColor colorWithWhite:0.54 alpha:0.34].CGColor;
+  _dashLayer.strokeColor = SplitDropZoneDashColor(_darkMode, 0.34).CGColor;
   _dashLayer.lineWidth = 2.5;
   _dashLayer.lineDashPattern = @[ @7, @7 ];
   [_cardLayer addSublayer:_dashLayer];
@@ -1226,7 +1271,7 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
   _iconView.image = SplitDropZoneIconImage(fillLeft);
   _iconView.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:24.0
                                                                                  weight:NSFontWeightMedium];
-  _iconView.contentTintColor = [NSColor colorWithWhite:0.34 alpha:0.82];
+  _iconView.contentTintColor = SplitDropZoneNeutralColor(_darkMode);
   _iconView.imageScaling = NSImageScaleProportionallyUpOrDown;
   [self addSubview:_iconView];
 
@@ -1254,7 +1299,7 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
   _labelView = [NSTextField labelWithString:label ?: @""];
   _labelView.alignment = NSTextAlignmentCenter;
   _labelView.font = [NSFont systemFontOfSize:18.0 weight:NSFontWeightMedium];
-  _labelView.textColor = [NSColor colorWithWhite:0.32 alpha:0.82];
+  _labelView.textColor = SplitDropZoneNeutralColor(_darkMode);
   _labelView.backgroundColor = NSColor.clearColor;
   [_labelView setLineBreakMode:NSLineBreakByTruncatingTail];
   [self addSubview:_labelView];
@@ -1295,6 +1340,22 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
   _accentColor = accentColor;
 }
 
+- (void)setDarkMode:(BOOL)darkMode {
+  if (_darkMode == darkMode) {
+    return;
+  }
+  _darkMode = darkMode;
+  NSColor* accentColor = _accentColor ?: ResolvedSystemAccentColor();
+  NSColor* resolvedColor = _active ? accentColor : SplitDropZoneNeutralColor(_darkMode);
+  _iconView.contentTintColor = resolvedColor;
+  _labelView.textColor = resolvedColor;
+  _cardLayer.backgroundColor = SplitDropZoneCardColor(_darkMode, _active, accentColor).CGColor;
+  _cardLayer.shadowOpacity = (_darkMode ? 0.30 : 0.22) + (0.04 * _magnetProgress);
+  _dashLayer.strokeColor = (_active
+      ? accentColor
+      : SplitDropZoneDashColor(_darkMode, 0.34 + (0.22 * _magnetProgress))).CGColor;
+}
+
 - (BOOL)isMagnetActive {
   return _active;
 }
@@ -1319,7 +1380,7 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
   _magnetProgress = clampedProgress;
   _active = active;
 
-  NSColor* neutralColor = [NSColor colorWithWhite:0.34 alpha:0.82];
+  NSColor* neutralColor = SplitDropZoneNeutralColor(_darkMode);
   NSColor* accentColor = _accentColor ?: ResolvedSystemAccentColor();
   NSColor* resolvedColor = active ? accentColor : neutralColor;
   _iconView.contentTintColor = resolvedColor;
@@ -1329,10 +1390,8 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
   const CGFloat borderAlpha = active ? 0.92 : (0.34 + (0.22 * clampedProgress));
   NSColor* dashColor = active
       ? accentColor
-      : [NSColor colorWithWhite:0.54 alpha:borderAlpha];
-  NSColor* backgroundColor = active
-      ? [accentColor blendedColorWithFraction:0.86 ofColor:NSColor.whiteColor]
-      : [NSColor colorWithWhite:1.0 alpha:0.96];
+      : SplitDropZoneDashColor(_darkMode, borderAlpha);
+  NSColor* backgroundColor = SplitDropZoneCardColor(_darkMode, active, accentColor);
   const CGFloat contentScale = MAX(0.62, MIN(1.0, _cardLayer.bounds.size.width / MAX(1.0, _baseVisualSize.width)));
 
   [CATransaction begin];
@@ -1344,7 +1403,7 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
   }
   _cardLayer.backgroundColor = backgroundColor.CGColor;
   _cardLayer.transform = CATransform3DMakeScale(scale, scale, 1.0);
-  _cardLayer.shadowOpacity = 0.22 + (0.04 * clampedProgress);
+  _cardLayer.shadowOpacity = (_darkMode ? 0.30 : 0.22) + (0.04 * clampedProgress);
   _cardLayer.shadowOffset = CGSizeMake(0, (10 + (2 * clampedProgress)) * contentScale);
   _cardLayer.shadowRadius = (16.0 + (4.0 * clampedProgress)) * contentScale;
   _dashLayer.strokeColor = dashColor.CGColor;
@@ -1635,6 +1694,10 @@ void UpdateSplitDropZonesForSession(BSTabTearOutPreviewSession* session, NSDicti
 
   for (NSUInteger i = 0; i < session.splitDropZonePanels.count && i < sides.count; i++) {
     NSPanel* panel = session.splitDropZonePanels[i];
+    NSAppearance* appearance = NativeAppearanceForPayload(payload);
+    if (appearance) {
+      panel.appearance = appearance;
+    }
     BSSplitDropZoneView* dropZoneView = [panel.contentView isKindOfClass:[BSSplitDropZoneView class]]
         ? (BSSplitDropZoneView*)panel.contentView
         : nil;
@@ -1705,6 +1768,7 @@ void UpdateSplitDropZonesForSession(BSTabTearOutPreviewSession* session, NSDicti
     }
 
     [dropZoneView setAccentColor:SplitDropZoneAccentColorForPayload(payload)];
+    [dropZoneView setDarkMode:PayloadUsesDarkAppearance(payload)];
     [dropZoneView setMagnetProgress:progress active:active];
 
     if (shouldMovePanels && !NSEqualRects(panel.frame, targetFrame)) {
@@ -1731,12 +1795,17 @@ NSPanel* CreateSplitDropZonePanel(BSTabTearOutPreviewSession* session, NSString*
   [panel setLevel:NSFloatingWindowLevel - 1];
   [panel setReleasedWhenClosed:NO];
   [panel setAlphaValue:0.0];
+  NSAppearance* appearance = NativeAppearanceForPayload(session.lastPayload);
+  if (appearance) {
+    panel.appearance = appearance;
+  }
 
   BSSplitDropZoneView* view = [[BSSplitDropZoneView alloc] initWithFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)
                                                                    label:label
                                                                fillLeft:[side isEqualToString:@"left"]
                                                           baseVisualSize:SplitDropZoneVisualFrameForSession(session, side, YES).size];
   [view setAccentColor:SplitDropZoneAccentColorForPayload(session.lastPayload)];
+  [view setDarkMode:PayloadUsesDarkAppearance(session.lastPayload)];
   view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   [panel setContentView:view];
   return panel;
@@ -1950,6 +2019,10 @@ bool ReturnToDockedReplicaForSessionId(NSString* sessionId, NSDictionary* target
       : [[NSMutableDictionary alloc] init];
   dockedPayload[kAlphaOverrideKey] = @(targetPanelAlpha);
   session.lastPayload = [dockedPayload copy];
+  NSAppearance* dockedAppearance = NativeAppearanceForPayload(session.lastPayload);
+  if (dockedAppearance) {
+    session.panel.appearance = dockedAppearance;
+  }
 
   const NSRect targetFrame = ScreenRectToCocoaRect(targetBoundsDict);
   // The drag session is still alive after re-docking into the source strip.
@@ -2326,6 +2399,10 @@ bool StartPreviewForSessionId(NSString* sessionId, NSView* sourceView, NSDiction
   [panel setLevel:NSFloatingWindowLevel];
   [panel setReleasedWhenClosed:NO];
   [panel setAlphaValue:initialPanelAlpha];
+  NSAppearance* appearance = NativeAppearanceForPayload(payload);
+  if (appearance) {
+    panel.appearance = appearance;
+  }
 
   BSTabTearOutPreviewView* previewView =
       [[BSTabTearOutPreviewView alloc] initWithFrame:NSMakeRect(0, 0, initialFrame.size.width, initialFrame.size.height)
@@ -2409,6 +2486,10 @@ bool UpdatePreviewForSessionId(NSString* sessionId, NSDictionary* payload) {
   [mergedPayload addEntriesFromDictionary:payload];
   session.debugTuning = ResolveDebugTuning(mergedPayload);
   session.lastPayload = [mergedPayload copy];
+  NSAppearance* appearance = NativeAppearanceForPayload(session.lastPayload);
+  if (appearance) {
+    session.panel.appearance = appearance;
+  }
   const NSRect nextFrame = ScreenRectToCocoaRect(boundsDictionary);
   const NSRect currentFrame = session.hasLastDockedFrame ? session.lastDockedFrame : session.panel.frame;
   session.hasLastDockedFrame = YES;

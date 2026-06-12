@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto'
 import { BrowserWindow, ipcMain, screen } from 'electron'
 import { createNativeTabTearOutPreviewBridge } from '@main/features/tabs/native-tab-tearout-preview-bridge'
+import { getNativeAppearanceForWindow, type NativeAppearance } from '@main/lib/native-appearance'
 import {
   getTabTearOutDebugConfig,
   getTabTearOutDebugExport,
@@ -417,6 +418,12 @@ export function registerTabTearOutHandlers(
     }
   }
 
+  function getSessionAppearance(session: TearOutPreviewSession): NativeAppearance {
+    return getNativeAppearanceForWindow(
+      BrowserWindow.fromId(session.sourceWindowId) ?? session.targetWindow,
+    )
+  }
+
   /**
    * Mirror the cross-window hover state to the *source* renderer so its
    * pointerEnd handler can override its in-source-Y-band check and
@@ -725,6 +732,7 @@ export function registerTabTearOutHandlers(
 
       tearOutPreviewBridge.startPreview(previewSessionId, sourceWindow.getNativeWindowHandle(), {
         accentColor: request.accentColor,
+        appearance: getNativeAppearanceForWindow(sourceWindow),
         alphaOverride: request.alphaOverride,
         bounds: previewBounds,
         debugTuning: getTabTearOutDebugConfig(),
@@ -796,6 +804,7 @@ export function registerTabTearOutHandlers(
       session.lastPreviewBounds = nextPanelBounds
       tearOutPreviewBridge.updatePreview(request.previewSessionId, {
         alphaOverride: request.alphaOverride,
+        appearance: getSessionAppearance(session),
         bounds: nextPanelBounds,
         debugTuning: getTabTearOutDebugConfig(),
         debugRunId: session.debugRunId,
@@ -860,6 +869,7 @@ export function registerTabTearOutHandlers(
       // bridge merges last-payload) keeps the panel hidden across
       // subsequent sliding-phase updates without re-sending the field.
       tearOutPreviewBridge.updatePreview(request.previewSessionId, {
+        appearance: getSessionAppearance(session),
         bounds: liftedPanelBounds,
         debugTuning: getTabTearOutDebugConfig(),
         debugRunId: session.debugRunId,
@@ -872,6 +882,7 @@ export function registerTabTearOutHandlers(
       // it via alpha), so we don't need `beginLift` here — just the
       // bounds + alpha restore.
       tearOutPreviewBridge.updatePreview(request.previewSessionId, {
+        appearance: getSessionAppearance(session),
         bounds: liftedPanelBounds,
         debugTuning: getTabTearOutDebugConfig(),
         debugRunId: session.debugRunId,
@@ -886,6 +897,7 @@ export function registerTabTearOutHandlers(
     } else {
       // `idle`: standard lifted-follow update.
       tearOutPreviewBridge.updatePreview(request.previewSessionId, {
+        appearance: getSessionAppearance(session),
         bounds: liftedPanelBounds,
         debugTuning: getTabTearOutDebugConfig(),
         debugRunId: session.debugRunId,
@@ -935,6 +947,7 @@ export function registerTabTearOutHandlers(
       tearOutPreviewBridge.performHapticFeedback('levelChange')
       return tearOutPreviewBridge.returnToDockedReplica(request.previewSessionId, {
         alphaOverride: request.alphaOverride,
+        appearance: getSessionAppearance(session),
         bounds: dockedBounds,
       })
     },

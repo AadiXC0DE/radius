@@ -40,6 +40,7 @@ export type NativeTabPreviewStartPayload = {
   alphaOverride?: number
   /** Resolved app/profile accent color for native split-drop affordances. */
   accentColor?: string
+  appearance?: 'light' | 'dark'
   bounds: ScreenRect
   debugTuning?: TabTearOutDebugConfig
   debugRunId?: string
@@ -75,6 +76,7 @@ export type NativeTabPreviewStartPayload = {
 }
 
 export type NativeTabPreviewUpdatePayload = {
+  appearance?: 'light' | 'dark'
   bounds: ScreenRect
   debugTuning?: TabTearOutDebugConfig
   debugRunId?: string
@@ -102,6 +104,7 @@ export type NativeTabPreviewUpdatePayload = {
 export type NativeTabPreviewReturnToDockedPayload = {
   /** Optional final NSPanel alpha while returned to docked replica. */
   alphaOverride?: number
+  appearance?: 'light' | 'dark'
   bounds: ScreenRect
 }
 

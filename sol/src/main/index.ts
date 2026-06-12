@@ -10,7 +10,7 @@ import { writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, session, type IpcMainEvent, type Rectangle, type SaveDialogOptions } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, session, type IpcMainEvent, type Rectangle, type SaveDialogOptions } from 'electron'
 
 const browserShellUserDataDir = process.env.BROWSER_SHELL_USER_DATA_DIR?.trim()
 if (browserShellUserDataDir) {
@@ -1202,6 +1202,9 @@ async function applySettingsPreferenceUpdates(updates: unknown): Promise<NativeS
 
   if (Object.keys(plainPreferences).length > 0) {
     updateNativeSettingsPreferences(plainPreferences)
+    if ('themePreference' in plainPreferences) {
+      nativeTheme.themeSource = getNativeSettingsPreferences().themePreference
+    }
   }
   if (updateChannel) {
     await setBrowserShellUpdateChannel(updateChannel, { showNativePrompt: false })
@@ -1588,6 +1591,7 @@ function setDevelopmentDockIconFrame(iconPath: string): void {
 }
 
 app.whenReady().then(async () => {
+  nativeTheme.themeSource = getNativeSettingsPreferences().themePreference
   setDevelopmentDockIcon()
   setTelemetrySink(createSentryContentFetchTelemetrySink())
   ensureDefaultProfile(profileRegistry)

@@ -15,10 +15,31 @@ import { BrowserShellStreamingSessionService } from '@renderer/features/chat/hos
 import { browserShellSolTurnStore } from '@renderer/features/chat/host/browser-shell-sol-turn-store'
 import { browserShellChatPersistence } from '@renderer/features/chat/transport/browser-shell-chat-persistence'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import { useAppearance } from '@renderer/shared/hooks/use-appearance'
+import { subscribeToNewtabReady } from '@renderer/features/tabs/internal-pages/newtab-events'
 import type { BrowserTab } from './use-contentview-runtime'
 import type { WebContentsHandle } from '../runtime/tab-manager'
 
 type InternalPageMessagePayload = Record<string, unknown>
+
+type InternalPageThemeWebContents = WebContentsHandle & {
+  internalPages?: {
+    postMessage?: (channel: string, payload?: unknown) => void
+    send?: (channel: string, payload?: unknown) => void
+  }
+  sendToInternalPage?: (channel: string, payload?: unknown) => void
+}
+
+function postThemeToInternalPage(
+  wc: InternalPageThemeWebContents | null,
+  theme: 'light' | 'dark',
+): void {
+  if (!wc) return
+  const payload = { theme }
+  wc.internalPages?.postMessage?.('theme:changed', payload)
+  wc.internalPages?.send?.('theme:changed', payload)
+  wc.sendToInternalPage?.('theme:changed', payload)
+}
 
 function toMessagePayload(payload: unknown): InternalPageMessagePayload {
   return payload !== null && typeof payload === 'object' ? payload as InternalPageMessagePayload : {}
@@ -113,6 +134,10 @@ export function useChatInternalPageBridge({
   openChatSplit: (options?: { chatId?: string }) => Promise<number | null>
 }) {
   const currentProfile = useCurrentProfile()
+  const privateBrowsing = currentProfile?.offTheRecord === true
+  const { effectiveTheme } = useAppearance({
+    forceTheme: privateBrowsing ? 'dark' : undefined,
+  })
   const {
     conversationFaviconStatusById,
     resolveChatContext,
@@ -120,6 +145,20 @@ export function useChatInternalPageBridge({
     setRuntimeSelection,
     updateConversationInputState,
   } = useBrowserShellChatHost()
+
+  React.useEffect(() => {
+    const wc = activeWebContents as InternalPageThemeWebContents | null
+    postThemeToInternalPage(wc, effectiveTheme)
+  }, [activeWebContents, effectiveTheme])
+
+  React.useEffect(() => {
+    const unsubscribe = subscribeToNewtabReady(({ browserTabId }) => {
+      const wc = activeWebContents as InternalPageThemeWebContents | null
+      if (!wc || wc.id !== browserTabId) return
+      postThemeToInternalPage(wc, effectiveTheme)
+    })
+    return unsubscribe
+  }, [activeWebContents, effectiveTheme])
 
   React.useEffect(() => {
     const wc = activeWebContents as
