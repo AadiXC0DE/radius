@@ -875,12 +875,8 @@ export async function buildNativeSettingsSnapshot(
                 id: 'top-of-window',
                 label: 'Top of Window',
                 imagePath: resolveBrowserShellAssetPath('settings/tabs/top_window_tabs.png'),
-                selected: preferences.tabLayout === 'top-of-window',
-                actionPayload: {
-                  type: 'update-preference',
-                  key: 'tabLayout',
-                  value: 'top-of-window',
-                },
+                disabled: true,
+                badgeLabel: 'Coming soon',
               },
               {
                 id: 'sidebar',
