@@ -385,6 +385,7 @@ function buildPiCompactionEndEvent(
       success: {
         markdown,
         title: 'Context compacted',
+        ...(tokensBefore !== undefined ? { tokensBefore } : {}),
       },
     },
     tool: PI_COMPACTION_TOOL_METADATA,
