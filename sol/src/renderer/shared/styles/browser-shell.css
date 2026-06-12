@@ -1724,6 +1724,7 @@ html, body, #app {
   justify-content: center;
   padding: 24px;
   overflow: hidden;
+  --chat-input-shadow: none;
 }
 
 .start-chat-split-surface--terminal-open {
