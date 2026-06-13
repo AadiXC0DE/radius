@@ -4,9 +4,15 @@ import { join } from 'path'
 
 import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
 
+import {
+  normalizeBrowserShellTabSessionSnapshot,
+  type BrowserShellTabSessionSnapshot,
+} from '@shared/tabs/tab-session'
+
 export type UpdateRestartRestoreWindow = {
   profileId: string
   tabSessionWindowId: string
+  snapshot: BrowserShellTabSessionSnapshot
 }
 
 export type UpdateRestartRestoreIntent = {
@@ -41,11 +47,12 @@ function normalizeRestoreIntent(value: unknown): UpdateRestartRestoreIntent | nu
       const entryRecord = entry as Record<string, unknown>
       const profileId = nonEmptyString(entryRecord.profileId)
       const tabSessionWindowId = nonEmptyString(entryRecord.tabSessionWindowId)
-      if (!profileId || !tabSessionWindowId) return null
+      const snapshot = normalizeBrowserShellTabSessionSnapshot(entryRecord.snapshot)
+      if (!profileId || !tabSessionWindowId || !snapshot) return null
       const key = `${profileId}:${tabSessionWindowId}`
       if (seen.has(key)) return null
       seen.add(key)
-      return { profileId, tabSessionWindowId }
+      return { profileId, tabSessionWindowId, snapshot }
     })
     .filter((entry): entry is UpdateRestartRestoreWindow => Boolean(entry))
 
