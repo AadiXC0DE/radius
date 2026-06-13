@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { ChevronsDownUp } from 'lucide-react'
+import { Layers } from 'lucide-react'
 
 import type { ToolItem } from '@inspector/chat-core'
 import { shimmerTextStyles } from '../../styles/shimmerStyles'
@@ -39,12 +39,12 @@ export const CompactionTool: React.FC<{ item: ToolItem; payload: any }> = ({ ite
   return (
     <div className="text-sm">
       <div className="inline-flex w-fit max-w-full items-center gap-1.5 self-start leading-5 text-neutral-400 dark:text-neutral-500">
-        <ChevronsDownUp className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8} />
+        <Layers className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8} />
         <span
           className="flex min-w-0 max-w-[min(56rem,calc(100vw-10rem))] items-center gap-1.5 overflow-hidden truncate leading-5"
           style={active ? shimmerTextStyles : undefined}
         >
-          <span className="shrink-0">{title}</span>
+          <span className="shrink-0">{title}:</span>
           <span className="min-w-0 truncate text-neutral-400/80 dark:text-neutral-500/80">{detail}</span>
         </span>
       </div>
