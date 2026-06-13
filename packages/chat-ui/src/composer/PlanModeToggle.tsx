@@ -44,7 +44,7 @@ export function PlanModeToggle({
         aria-label="Toggle plan mode"
         aria-pressed="true"
         className={cn(
-          'group inline-flex h-8 max-w-[140px] items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent bg-transparent px-2 text-[13px] font-normal leading-[18px] text-[var(--chat-toolbar-icon-hover)] transition-colors hover:bg-[var(--chat-surface-muted)] hover:text-[var(--chat-toolbar-icon-hover)] focus-visible:bg-[var(--chat-surface-muted)] active:bg-[var(--chat-surface-muted)] disabled:cursor-not-allowed disabled:opacity-50',
+          'group inline-flex h-8 max-w-[140px] items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent bg-transparent px-2 text-[13px] font-normal leading-[18px] text-[var(--chat-toolbar-icon)] transition-colors hover:bg-[var(--chat-surface-muted)] hover:text-[var(--chat-toolbar-icon-hover)] focus-visible:bg-[var(--chat-surface-muted)] active:bg-[var(--chat-surface-muted)] disabled:cursor-not-allowed disabled:opacity-50',
           className,
         )}
       >

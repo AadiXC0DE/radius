@@ -7,7 +7,7 @@ import * as React from 'react'
  *
  * Provides:
  *  - The radial-gradient background blobs, themeable through CSS vars.
- *  - The base canvas color (`bg-[#fffefe] dark:bg-[#0f0f14]`).
+ *  - The base canvas color (`bg-[#fffefe] dark:bg-[#000000]`).
  *  - The `max-w-6xl` outer column layout by default, with an opt-in
  *    full-width content mode for surfaces that need viewport-edge chrome
  *    such as native scrollbars.
@@ -35,7 +35,7 @@ export function ChatPageShell({
 
   return (
     <div
-      className={`relative h-full w-full overflow-hidden bg-[#fffefe] dark:bg-[#0f0f14] ${className ?? ''}`.trim()}
+      className={`relative h-full w-full overflow-hidden bg-[#fffefe] dark:bg-[#000000] ${className ?? ''}`.trim()}
       style={style}
     >
       <div className="pointer-events-none absolute inset-0">

@@ -44,7 +44,7 @@ type SkillsCacheEntry = {
 }
 
 const DEFAULT_SKILLS_CACHE_TTL_MS = 10_000
-const DEFAULT_SOL_SKILL_IDS = ['captcha-solver'] as const
+const DEFAULT_SOL_SKILL_IDS = ['captcha-solver', 'github'] as const
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url))
 
 let skillsCache: SkillsCacheEntry | null = null

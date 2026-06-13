@@ -11,7 +11,7 @@
 import * as React from 'react'
 
 import clsx from 'clsx'
-import { ArrowUpRight, FileDiff, ChevronRight, Undo2 } from 'lucide-react'
+import { ArrowUpRight, Box, FileDiff, ChevronRight, Info, Undo2 } from 'lucide-react'
 
 import type {
   AgentEventItem,
@@ -61,6 +61,13 @@ export interface ChatScrollableTranscriptUserMessageRenderArgs {
   copyText?: string
 }
 
+export interface ChatTranscriptModelChangeEvent {
+  key: string
+  beforeUserMessageKey: string
+  fromModelLabel: string
+  toModelLabel: string
+}
+
 export interface ChatFileChangeSummaryFile {
   path: string
   additions: number
@@ -80,6 +87,7 @@ export interface ChatFileChangeSummaryActionContext {
 export interface ChatScrollableTranscriptProps<TUser extends ChatTranscriptUserEntry = ChatTranscriptUserEntry> {
   userMessageEntries: TUser[]
   agentRunEntries: AgentRunEntry[]
+  modelChangeEvents?: readonly ChatTranscriptModelChangeEvent[]
   /** Render the host-specific UserMessage for one entry. */
   renderUserMessage: (entry: TUser, args: ChatScrollableTranscriptUserMessageRenderArgs) => React.ReactNode
   /** Render one agent item (tool, assistant text, thinking, system, etc.). */
@@ -141,6 +149,40 @@ interface StickyTranscriptMaskMetrics {
 const STICKY_TRANSCRIPT_MASK_DEFAULT_HEIGHT = 39
 const STICKY_TRANSCRIPT_MASK_TOP_OVERSCAN = 10
 const STICKY_TRANSCRIPT_MASK_BOTTOM_OVERHANG = 2
+const EMPTY_MODEL_CHANGE_EVENTS: readonly ChatTranscriptModelChangeEvent[] = []
+
+function ModelChangeDivider({
+  event,
+  visualStyle,
+}: {
+  event: ChatTranscriptModelChangeEvent
+  visualStyle: 'default' | 'inline-start'
+}) {
+  return (
+    <div
+      data-chat-model-change-event="true"
+      className={clsx(
+        visualStyle === 'inline-start' ? 'px-0 py-4' : 'px-2 py-3',
+        'flex items-center gap-3 text-[13px] leading-none text-neutral-500 dark:text-neutral-400',
+      )}
+      aria-label={`Model changed from ${event.fromModelLabel} to ${event.toModelLabel}`}
+    >
+      <div className="h-px min-w-0 flex-1 bg-neutral-200 dark:bg-neutral-800" />
+      <div className="flex shrink-0 items-center gap-1.5">
+        <Box className="size-4" strokeWidth={1.75} aria-hidden="true" />
+        <span>
+          Model changed from {event.fromModelLabel} to {event.toModelLabel}.
+        </span>
+        <Info
+          className="size-3.5 text-neutral-400 dark:text-neutral-500"
+          strokeWidth={1.8}
+          aria-hidden="true"
+        />
+      </div>
+      <div className="h-px min-w-0 flex-1 bg-neutral-200 dark:bg-neutral-800" />
+    </div>
+  )
+}
 
 function parseTimestampMs(value: unknown): number | undefined {
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined
@@ -1520,6 +1562,7 @@ function isAtBottom(container: HTMLElement): boolean {
 export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry = ChatTranscriptUserEntry>({
   userMessageEntries,
   agentRunEntries,
+  modelChangeEvents = EMPTY_MODEL_CHANGE_EVENTS,
   renderUserMessage,
   renderAgentItem,
   renderEmptyState,
@@ -1707,6 +1750,14 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
 
     return groups
   }, [allItems, userMessageEntries])
+
+  const modelChangeEventsByUserKey = React.useMemo(() => {
+    const eventsByUserKey = new Map<string, ChatTranscriptModelChangeEvent>()
+    for (const event of modelChangeEvents) {
+      eventsByUserKey.set(event.beforeUserMessageKey, event)
+    }
+    return eventsByUserKey
+  }, [modelChangeEvents])
 
   const stickyTranscriptMask = React.useMemo<StickyTranscriptMask | null>(() => {
     if (visualStyle !== 'inline-start' || !stickyUserMessage) return null
@@ -2065,33 +2116,43 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
                           : 'px-1 -mr-2 w-[calc(100%+8px)]'
                       }
                     >
-                      {turnGroups.map((group, index) => (
-                        <MemoizedTurnGroupContent
-                          key={`turn-${group.userEntry.key}`}
-                          group={group}
-                          index={index}
-                          editingIndex={editingState.index}
-                          undoBaseline={undoBaseline}
-                          minHeight={
-                            stickyUserMessage && index === turnGroups.length - 1
-                              ? lastGroupState.minHeight
-                              : undefined
-                          }
-                          visualStyle={visualStyle}
-                          scrollContainerRef={scrollContainerRef}
-                          stickyMask={stickyTranscriptMask}
-                          isLastGroup={index === turnGroups.length - 1}
-                          stickyUserMessage={stickyUserMessage}
-                          animateUserMessageEntrance={group.userEntry.key === firstUserMessageEntranceKey}
-                          onUndoFileChanges={onUndoFileChanges}
-                          onReviewFileChanges={onReviewFileChanges}
-                          fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled}
-                          suppressAgentRunCopyButton={suppressAgentRunCopyButton}
-                          onStickyMaskMetricsChange={handleStickyMaskMetricsChange}
-                          renderUserMessage={renderUserMessage}
-                          renderAgentItem={renderAgentItem}
-                        />
-                      ))}
+                      {turnGroups.map((group, index) => {
+                        const modelChangeEvent = modelChangeEventsByUserKey.get(group.userEntry.key)
+                        return (
+                          <React.Fragment key={`turn-${group.userEntry.key}`}>
+                            {modelChangeEvent ? (
+                              <ModelChangeDivider
+                                event={modelChangeEvent}
+                                visualStyle={visualStyle}
+                              />
+                            ) : null}
+                            <MemoizedTurnGroupContent
+                              group={group}
+                              index={index}
+                              editingIndex={editingState.index}
+                              undoBaseline={undoBaseline}
+                              minHeight={
+                                stickyUserMessage && index === turnGroups.length - 1
+                                  ? lastGroupState.minHeight
+                                  : undefined
+                              }
+                              visualStyle={visualStyle}
+                              scrollContainerRef={scrollContainerRef}
+                              stickyMask={stickyTranscriptMask}
+                              isLastGroup={index === turnGroups.length - 1}
+                              stickyUserMessage={stickyUserMessage}
+                              animateUserMessageEntrance={group.userEntry.key === firstUserMessageEntranceKey}
+                              onUndoFileChanges={onUndoFileChanges}
+                              onReviewFileChanges={onReviewFileChanges}
+                              fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled}
+                              suppressAgentRunCopyButton={suppressAgentRunCopyButton}
+                              onStickyMaskMetricsChange={handleStickyMaskMetricsChange}
+                              renderUserMessage={renderUserMessage}
+                              renderAgentItem={renderAgentItem}
+                            />
+                          </React.Fragment>
+                        )
+                      })}
                     </div>
                   </div>
                 )}

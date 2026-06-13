@@ -1,6 +1,6 @@
 'use client';
 import * as React from 'react';
-import { ArrowUp, Folder, X, } from 'lucide-react';
+import { ArrowUp, Folder, Lightbulb, X, } from 'lucide-react';
 import { Button, Claude, Cursor, Inspector, OpenAI, ZLM, cn, } from '@inspector/ui';
 import { ImagePreviewCard } from '../components/ImagePreviewCard';
 import { PageReferenceCard } from '../components/PageReferenceCard';
@@ -38,6 +38,7 @@ function renderToolbarAction(action) {
       {action.icon}
     </Button>);
 }
+const PLAN_PROMPT_TRIGGER_PATTERN = /\bplan\b/i;
 export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, sendDisabled = false, onSend, isStreaming = false, onStop, minimal = false, providers = false, permissions = false, models = false, intelligence = false, speed = false, contextUsage = false, attachments = false, projectContext = false, review = false, queue = false, actions, shellClassName, editor, shortcuts, }) {
     const containerRef = React.useRef(null);
     const editorRef = React.useRef(null);
@@ -78,6 +79,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
     const [hideScreenshot, setHideScreenshot] = React.useState(false);
     const [hideAgentText, setHideAgentText] = React.useState(false);
     const [compactRuntimeControls, setCompactRuntimeControls] = React.useState(false);
+    const [dismissedPlanPromptValue, setDismissedPlanPromptValue] = React.useState(null);
     React.useEffect(() => {
         if (!providerFeature)
             return;
@@ -141,6 +143,17 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
         && Boolean(planProviderOption && !planProviderOption.disabled)
         && Boolean(agentProviderOption && !agentProviderOption.disabled);
     const showPlanToggle = providerPresentation === 'plan-toggle' && providerValue === 'plan';
+    const trimmedValue = value.trim();
+    const showPlanPrompt = providerPresentation === 'plan-toggle'
+        && providerValue !== 'plan'
+        && canTogglePlanMode
+        && PLAN_PROMPT_TRIGGER_PATTERN.test(trimmedValue)
+        && dismissedPlanPromptValue !== trimmedValue;
+    React.useEffect(() => {
+        if (!dismissedPlanPromptValue || PLAN_PROMPT_TRIGGER_PATTERN.test(trimmedValue))
+            return;
+        setDismissedPlanPromptValue(null);
+    }, [dismissedPlanPromptValue, trimmedValue]);
     const cycleProvider = React.useCallback((direction = 1) => {
         if (!providerFeature)
             return;
@@ -170,6 +183,11 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
         editorRef.current?.commands.focus();
         return true;
     }, [canTogglePlanMode, disabled, providerFeature, providerOptions, providerPresentation, providerValue]);
+    const handlePlanPromptToggle = React.useCallback(() => {
+        if (handlePlanModeToggle()) {
+            setDismissedPlanPromptValue(null);
+        }
+    }, [handlePlanModeToggle]);
     const handlePermissionChange = React.useCallback((nextPermissionMode) => {
         setPermissionValue(nextPermissionMode);
         permissionFeature?.onChange?.(nextPermissionMode);
@@ -294,11 +312,12 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
     };
     const queuedMessagesPanel = hasQueuedMessages ? <QueuedMessagesPanel queueFeature={queueFeature}/> : null;
     const showGeneratingIndicator = !hasQueuedMessages && !reviewFeature?.visible && isStreaming;
+    const hasComposerOverlay = Boolean(reviewFeature?.visible || queuedMessagesPanel || showGeneratingIndicator);
     const containerClasses = minimal
         ? 'border-none shadow-none bg-transparent dark:bg-transparent px-2 py-1'
         : 'rounded-2xl border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-3 pt-1 pb-2 shadow-[var(--chat-input-shadow)] transition-all duration-150';
     return (<div data-chat-input-drop-zone="" onDragEnter={attachmentFeature?.onDragEnter} onDragOver={attachmentFeature?.onDragOver} onDragLeave={attachmentFeature?.onDragLeave} onDrop={attachmentFeature?.onDrop} className={cn('relative overflow-visible px-2 transition-all duration-120 ease-in-out', minimal && !value && !isDragOver ? 'pb-0' : 'pb-0.5')}>
-      {reviewFeature?.visible || queuedMessagesPanel || showGeneratingIndicator ? (<div className="pointer-events-auto absolute bottom-full left-0 right-0 z-40 px-2">
+      {hasComposerOverlay ? (<div className="pointer-events-auto absolute bottom-full left-0 right-0 z-40 px-2">
           <div className="flex flex-col">
             {reviewFeature?.visible ? (<ReviewActionsPanel onUndoAll={reviewFeature.onUndoAll} onKeepAll={reviewFeature.onKeepAll} onStop={reviewFeature.onStop} files={reviewFeature.files} fileCount={reviewFeature.fileCount} isProcessing={reviewFeature.isProcessing} isStreaming={reviewFeature.isStreaming}/>) : null}
             {queuedMessagesPanel}
@@ -306,7 +325,23 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
           </div>
         </div>) : null}
 
-      <div ref={containerRef} className={cn('relative z-30 mt-0 w-full self-start transition-colors', containerClasses, isDragOver && 'border-[rgb(96_165_250)] dark:border-[rgb(96_165_250)]', shellClassName)} data-chat-input-drop-active={isDragOver ? 'true' : undefined}>
+      {showPlanPrompt && !hasComposerOverlay ? (<div className="pointer-events-auto absolute bottom-full left-0 right-0 z-40 mb-2 flex justify-center px-2">
+          <div className="inline-flex max-w-full items-center gap-2.5 rounded-2xl border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-3 py-2 text-[13px] leading-5 text-[var(--chat-toolbar-icon-hover)] shadow-[var(--chat-input-shadow)]">
+            <Lightbulb className="size-3.5 shrink-0 text-[var(--chat-toolbar-icon)]" strokeWidth={1.9}/>
+            <span className="shrink-0 font-medium">Tip:</span>
+            <span className="shrink-0 rounded-md bg-[var(--chat-surface-muted)] px-1.5 py-0.5 text-[12px] leading-4 text-[var(--chat-toolbar-icon)]">
+              Shift + Tab
+            </span>
+            <button type="button" className="min-w-0 rounded-md px-0 text-left font-medium text-[var(--chat-toolbar-icon-hover)] underline-offset-4 transition-colors hover:text-[var(--chat-input-send-bg-hover)] hover:underline" onClick={handlePlanPromptToggle}>
+              <span className="truncate">to use Plan Mode</span>
+            </button>
+            <button type="button" className="-mr-1 flex size-6 shrink-0 items-center justify-center rounded-full text-[var(--chat-toolbar-icon)] transition-colors hover:bg-[var(--chat-surface-muted)] hover:text-[var(--chat-toolbar-icon-hover)]" onClick={() => setDismissedPlanPromptValue(trimmedValue)} aria-label="Dismiss plan suggestion">
+              <X className="size-3.5"/>
+            </button>
+          </div>
+        </div>) : null}
+
+      <div ref={containerRef} data-chat-input-shell="" className={cn('relative z-30 mt-0 w-full self-start transition-colors', containerClasses, isDragOver && 'border-[rgb(96_165_250)] dark:border-[rgb(96_165_250)]', shellClassName)} data-chat-input-drop-active={isDragOver ? 'true' : undefined}>
         <div className="flex flex-col">
             <div className="flex flex-col gap-1">
             {attachmentItems.length > 0 ? (<div className="-mx-1 flex flex-row gap-2 overflow-x-auto overflow-y-visible rounded-t-2xl px-1 pb-2 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">

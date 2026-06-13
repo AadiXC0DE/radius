@@ -74,6 +74,7 @@ const NATIVE_ICON_TO_SF_SYMBOL: Record<SettingsIconId, string> = {
   keyboard: 'keyboard',
   settings: 'gearshape',
   'message-square': 'message',
+  providers: 'character.cursor.ibeam',
   memory: 'signature',
   cpu: 'cpu',
   users: 'person.2',
@@ -875,12 +876,8 @@ export async function buildNativeSettingsSnapshot(
                 id: 'top-of-window',
                 label: 'Top of Window',
                 imagePath: resolveBrowserShellAssetPath('settings/tabs/top_window_tabs.png'),
-                selected: preferences.tabLayout === 'top-of-window',
-                actionPayload: {
-                  type: 'update-preference',
-                  key: 'tabLayout',
-                  value: 'top-of-window',
-                },
+                disabled: true,
+                badgeLabel: 'Coming soon',
               },
               {
                 id: 'sidebar',

@@ -44,6 +44,15 @@ export interface UserMessageEntryRecord {
   entry: UserMessageEntry
 }
 
+export interface ModelChangeEvent {
+  key: string
+  beforeUserMessageKey: string
+  fromModelId: string
+  toModelId: string
+  fromModelLabel: string
+  toModelLabel: string
+}
+
 export interface PendingPermissionSurface {
   pendingPermissionItem: ToolItem | null
   transcriptAgentRuns: AgentRunEntry[]
@@ -180,6 +189,46 @@ export function buildUserMessageEntryRecords(
     }
   })
   return records
+}
+
+function defaultModelLabel(modelId: string): string {
+  const modelName = modelId.split('/').pop() || modelId
+  return modelName
+    .split('-')
+    .filter(Boolean)
+    .map((part) => {
+      if (/^gpt$/i.test(part)) return 'GPT'
+      if (/^api$/i.test(part)) return 'API'
+      return part.charAt(0).toUpperCase() + part.slice(1)
+    })
+    .join(' ')
+}
+
+export function buildModelChangeEvents(
+  entries: readonly UserMessageEntry[],
+  resolveModelLabel: (modelId: string) => string = defaultModelLabel,
+): ModelChangeEvent[] {
+  const events: ModelChangeEvent[] = []
+  let previousModelId: string | undefined
+
+  for (const entry of entries) {
+    if (entry.delivery === 'steer') continue
+    const modelId = entry.modelId?.trim()
+    if (!modelId) continue
+    if (previousModelId && previousModelId !== modelId) {
+      events.push({
+        key: `model-change-${entry.key}`,
+        beforeUserMessageKey: entry.key,
+        fromModelId: previousModelId,
+        toModelId: modelId,
+        fromModelLabel: resolveModelLabel(previousModelId),
+        toModelLabel: resolveModelLabel(modelId),
+      })
+    }
+    previousModelId = modelId
+  }
+
+  return events
 }
 
 export type ProviderConnectionStatus = {
@@ -497,8 +546,9 @@ export function buildAttachmentNote(attachments: Array<{ originalName: string }>
  *
  * The keys mirror the variables consumed by `browser-shell.css`:
  * `--chat-input-send-bg`, `--chat-input-send-bg-hover`,
- * `--chat-page-glow-primary-{start,mid}` and the `-secondary-` /
- * `-dark` variants.
+ * `--chat-page-glow-primary-{start,mid}` and the `-secondary-` variants.
+ * Dark surfaces intentionally keep the page background flat, so their glow
+ * variables resolve to transparent while the send-button accent stays tinted.
  */
 export function buildChatSurfaceAccentStyle(accent: string): React.CSSProperties {
   return {
@@ -512,10 +562,10 @@ export function buildChatSurfaceAccentStyle(accent: string): React.CSSProperties
     ['--chat-page-glow-primary-mid' as string]: `color-mix(in srgb, ${accent} 1%, transparent)`,
     ['--chat-page-glow-secondary-start' as string]: `color-mix(in srgb, ${accent} 5%, transparent)`,
     ['--chat-page-glow-secondary-mid' as string]: `color-mix(in srgb, ${accent} 1%, transparent)`,
-    ['--chat-page-glow-primary-start-dark' as string]: `color-mix(in srgb, ${accent} 22%, transparent)`,
-    ['--chat-page-glow-primary-mid-dark' as string]: `color-mix(in srgb, ${accent} 7%, transparent)`,
-    ['--chat-page-glow-secondary-start-dark' as string]: `color-mix(in srgb, ${accent} 14%, transparent)`,
-    ['--chat-page-glow-secondary-mid-dark' as string]: `color-mix(in srgb, ${accent} 5%, transparent)`,
+    ['--chat-page-glow-primary-start-dark' as string]: 'transparent',
+    ['--chat-page-glow-primary-mid-dark' as string]: 'transparent',
+    ['--chat-page-glow-secondary-start-dark' as string]: 'transparent',
+    ['--chat-page-glow-secondary-mid-dark' as string]: 'transparent',
   }
 }
 

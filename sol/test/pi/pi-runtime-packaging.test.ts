@@ -512,7 +512,7 @@ test('Sol connects inference providers through Pi OAuth instead of asking users 
   assert.match(host, /resetPiSession\(session\)/)
   assert.match(host, /startPiTurn\(message, \{ refreshedAuth: true \}\)/)
   assert.match(runner, /hasPiProviderAuth\(selectedModel\.provider\)/)
-  assert.match(runner, /Connect \$\{provider\.label\} in Settings > Chat/)
+  assert.match(runner, /Connect \$\{provider\.label\} in Settings > Providers/)
   assert.doesNotMatch(authService, /Run \/login inside Pi/)
   assert.match(settings, /Inference Provider/)
   assert.match(settings, /type: 'disconnect-agent'/)

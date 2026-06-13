@@ -139,7 +139,7 @@ async function connectAgentAuthOnce(providerId: PiInferenceProviderId): Promise<
   if (provider.authKind !== 'oauth') {
     return {
       ok: false,
-      message: `${provider.label} is configured through Pi auth.json, environment variables, or models.json. Open Settings > Chat and use Configure instead of browser login.`,
+      message: `${provider.label} is configured through Pi auth.json, environment variables, or models.json. Open Settings > Providers and use Configure instead of browser login.`,
     }
   }
 

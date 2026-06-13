@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react'
 
 import type { TabLayoutPreference } from '@shared/settings/contracts'
 
-const DEFAULT_TAB_LAYOUT: TabLayoutPreference = 'top-of-window'
+const DEFAULT_TAB_LAYOUT: TabLayoutPreference = 'sidebar'
 
-function parseTabLayout(value: unknown): TabLayoutPreference {
-  return value === 'sidebar' ? 'sidebar' : 'top-of-window'
+function parseTabLayout(_value: unknown): TabLayoutPreference {
+  return 'sidebar'
 }
 
 /**

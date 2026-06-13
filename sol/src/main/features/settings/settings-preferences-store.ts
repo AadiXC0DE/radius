@@ -55,8 +55,8 @@ function parseThemePreference(value: string | null | undefined): ThemePreference
   return 'system'
 }
 
-function parseTabLayoutPreference(value: unknown): TabLayoutPreference {
-  return value === 'sidebar' ? 'sidebar' : 'top-of-window'
+function parseTabLayoutPreference(_value: unknown): TabLayoutPreference {
+  return 'sidebar'
 }
 
 function isDefaultChatAgent(value: unknown): value is DefaultChatAgent {
@@ -79,7 +79,7 @@ function parseUpdateChannel(value: unknown): DesktopUpdateChannel {
 
 const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   themePreference: 'system',
-  tabLayout: 'top-of-window',
+  tabLayout: 'sidebar',
   devToolsMode: 'inline',
   suppressNextjsOverlay: false,
   enabledCursorModels: [],

@@ -43,6 +43,7 @@ export {
   type ChatFileChangeSummaryFile,
   type ChatScrollableTranscriptProps,
   type ChatScrollableTranscriptUserMessageRenderArgs,
+  type ChatTranscriptModelChangeEvent,
 } from './shells/ChatScrollableTranscript'
 export {
   ChatTranscript,
