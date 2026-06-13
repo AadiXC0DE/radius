@@ -40,6 +40,8 @@ const updateDebugLoggingEnabled =
   process.env.SOL_BROWSER_DEBUG_UPDATES === '1' ||
   process.env.RELEASE_KIT_DEBUG_UPDATES === '1'
 let beforeInstallBrowserShellUpdate: (() => Promise<void> | void) | null = null
+let armUpdateRestartWindowCloseGuard: (() => (() => void) | void) | null = null
+let disarmUpdateRestartWindowCloseGuard: (() => void) | null = null
 
 function logSolUpdateDebug(message: string, metadata?: unknown): void {
   if (!updateDebugLoggingEnabled) return
@@ -64,6 +66,10 @@ function broadcastState(next: BrowserShellUpdateState): void {
 
 function syncControllerState(next: ReleaseKitElectronUpdateState): BrowserShellUpdateState {
   state = withSolUpdateState(next)
+  if (state.status === 'error') {
+    disarmUpdateRestartWindowCloseGuard?.()
+    disarmUpdateRestartWindowCloseGuard = null
+  }
   syncUpdateProgressWindow(state)
   broadcastState(state)
   return state
@@ -318,6 +324,18 @@ function updateStateCanInstall(next: ReleaseKitElectronUpdateState): boolean {
     next.status === 'downloaded'
 }
 
+function installPreparedBrowserShellUpdate(): BrowserShellUpdateActionResult {
+  if (!disarmUpdateRestartWindowCloseGuard) {
+    disarmUpdateRestartWindowCloseGuard = armUpdateRestartWindowCloseGuard?.() ?? null
+  }
+  const result = toSolActionResult(releaseKitUpdates.install())
+  if (!result.ok) {
+    disarmUpdateRestartWindowCloseGuard?.()
+    disarmUpdateRestartWindowCloseGuard = null
+  }
+  return result
+}
+
 export async function downloadBrowserShellUpdate(
   options: { installAfterDownload?: boolean } = { installAfterDownload: true },
 ): Promise<BrowserShellUpdateActionResult> {
@@ -332,12 +350,12 @@ export async function downloadBrowserShellUpdate(
   }
 
   await prepareBrowserShellUpdateInstall()
-  return toSolActionResult(releaseKitUpdates.install())
+  return installPreparedBrowserShellUpdate()
 }
 
 export async function installBrowserShellUpdate(): Promise<BrowserShellUpdateActionResult> {
   await prepareBrowserShellUpdateInstall()
-  return toSolActionResult(releaseKitUpdates.install())
+  return installPreparedBrowserShellUpdate()
 }
 
 export function getBrowserShellUpdateState(): BrowserShellUpdateState {
@@ -429,8 +447,10 @@ function registerUpdateIpc(): void {
 
 export function setupBrowserShellAutoUpdater(options: {
   beforeInstall?: () => Promise<void> | void
+  armRestartWindowCloseGuard?: () => (() => void) | void
 } = {}): void {
   beforeInstallBrowserShellUpdate = options.beforeInstall ?? null
+  armUpdateRestartWindowCloseGuard = options.armRestartWindowCloseGuard ?? null
   if (registered) return
   registered = true
   registerUpdateIpc()
