@@ -32,6 +32,23 @@ test('sol internal page URLs use the Sol logomark favicon', () => {
   )
 })
 
+test('chrome webui URLs use the Sol logomark favicon when Chromium emits no favicon', () => {
+  for (const url of [
+    'chrome://password-manager',
+    'chrome://password-manager/passwords',
+    'chrome://settings/security',
+  ]) {
+    assert.deepEqual(
+      getBrowserTabFaviconsForUrl(
+        url,
+        [],
+        null,
+      ),
+      [SOL_INTERNAL_PAGE_FAVICON_DATA_URI],
+    )
+  }
+})
+
 test('chat status metadata does not replace the internal-page logomark favicon', () => {
   assert.deepEqual(
     getBrowserTabFaviconsForUrl(
