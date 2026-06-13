@@ -44,7 +44,7 @@ import { isNewtabUrl, NEWTAB_URL } from '@shared/internal-pages/urls'
 import type { PageZoomIndicatorState } from '@shared/page-zoom'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
-import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import { buildSplitWithTabMenuEntries } from '@renderer/features/tabs/lib/tab-hover-card-actions'
 import {
   ensureFaviconDataUri,
   ensureSavedPageFaviconDataUri,
@@ -838,6 +838,8 @@ interface AddressBarProps {
   tabs?: BrowserTab[]
   getTabs?: () => readonly BrowserTab[]
   activeTabId?: number | null
+  splitMenuSourceTabId?: number | null
+  splitMenuExcludedTabIds?: readonly number[]
   onPopoverPreviewTab?: (tabId: number | null) => void
   onSwitchToTab?: (tabId: number) => Promise<void> | void
   onSplitWithTab?: (tabId: number) => Promise<void> | void
@@ -900,6 +902,8 @@ function AddressBar({
   tabs = EMPTY_BROWSER_TABS,
   getTabs,
   activeTabId = null,
+  splitMenuSourceTabId,
+  splitMenuExcludedTabIds,
   onPopoverPreviewTab,
   onSwitchToTab,
   onSplitWithTab,
@@ -1701,7 +1705,20 @@ function AddressBar({
     if (!node) return
 
     const currentTabs = readTabs()
-    await Promise.all(currentTabs.map((tab) => ensureFaviconDataUri(tab.favicons[0])))
+    const sourceTabId = splitMenuSourceTabId ?? activeTabId
+    const tabIdsToExclude =
+      splitMenuExcludedTabIds && splitMenuExcludedTabIds.length > 0
+        ? splitMenuExcludedTabIds
+        : sourceTabId === null
+          ? []
+          : [sourceTabId]
+    const excludedTabIds = new Set(tabIdsToExclude)
+    const faviconPromises: Promise<string | null>[] = []
+    for (const tab of currentTabs) {
+      if (excludedTabIds.has(tab.tabId)) continue
+      faviconPromises.push(ensureFaviconDataUri(tab.favicons[0]))
+    }
+    await Promise.all(faviconPromises)
 
     const rect = node.getBoundingClientRect()
     const promptId =
@@ -1725,13 +1742,12 @@ function AddressBar({
           width: rect.width,
           height: rect.height,
         },
-        tabs: currentTabs.filter((tab) => tab.tabId !== activeTabId).map((tab) => ({
-          tabId: tab.tabId,
-          title: getBrowserTabChromeTitle(tab),
-          url: tab.url || '',
-          faviconDataUri: getCachedFaviconDataUri(tab.favicons[0]) ?? null,
-          active: tab.tabId === activeTabId,
-        })),
+        tabs: buildSplitWithTabMenuEntries(
+          sourceTabId ?? -1,
+          currentTabs,
+          getCachedFaviconDataUri,
+          excludedTabIds,
+        ),
       })
       if (response.action === 'select' && typeof response.tabId === 'number') {
         await onSplitWithTab?.(response.tabId)
@@ -1745,7 +1761,16 @@ function AddressBar({
       onPopoverPreviewTab?.(null)
       setSplitMenuOpen(false)
     }
-  }, [activeTabId, onPopoverPreviewTab, onSplitWithNewTab, onSplitWithTab, readTabs, splitMenuOpen])
+  }, [
+    activeTabId,
+    onPopoverPreviewTab,
+    onSplitWithNewTab,
+    onSplitWithTab,
+    readTabs,
+    splitMenuExcludedTabIds,
+    splitMenuOpen,
+    splitMenuSourceTabId,
+  ])
 
   useEffect(() => {
     const handleOpenActiveSplitMenu = () => {
@@ -2399,6 +2424,8 @@ function AddressBar({
     tabs,
     getTabs,
     activeTabId,
+    splitMenuSourceTabId,
+    splitMenuExcludedTabIds,
     onPopoverPreviewTab,
     onSwitchToTab,
     onSplitWithTab,

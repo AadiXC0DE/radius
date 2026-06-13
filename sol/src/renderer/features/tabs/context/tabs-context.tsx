@@ -599,6 +599,7 @@ type TabsBarContextProps = Pick<
   | 'setActiveTab'
   | 'setTabPinned'
   | 'splitTabWithTab'
+  | 'splitTabWithNewTab'
   | 'focusSplitCell'
   | 'removeTab'
   | 'commitTabGroupTearOut'
@@ -1367,6 +1368,7 @@ export function TabsContextProvider({
     setActiveTab: runtime.switchTab,
     setTabPinned: runtime.setTabPinned,
     splitTabWithTab: runtime.splitTabWithTab,
+    splitTabWithNewTab: runtime.splitTabWithNewTab,
     focusSplitCell: runtime.focusSplitCell,
     removeTab: runtime.closeTab,
     commitTabGroupTearOut: runtime.commitTabGroupTearOut,
@@ -1421,6 +1423,7 @@ export function TabsContextProvider({
       setActiveTab: (...args) => currentActions().setActiveTab(...args),
       setTabPinned: (...args) => currentActions().setTabPinned(...args),
       splitTabWithTab: (...args) => currentActions().splitTabWithTab(...args),
+      splitTabWithNewTab: (...args) => currentActions().splitTabWithNewTab(...args),
       focusSplitCell: (...args) => currentActions().focusSplitCell(...args),
       removeTab: (...args) => currentActions().removeTab(...args),
       commitTabGroupTearOut: (...args) => currentActions().commitTabGroupTearOut(...args),

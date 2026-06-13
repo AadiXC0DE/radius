@@ -82,6 +82,8 @@ interface BrowserTopBarProps {
   tabs?: BrowserTab[]
   getTabs?: () => readonly BrowserTab[]
   activeTabId?: number | null
+  splitMenuSourceTabId?: number | null
+  splitMenuExcludedTabIds?: readonly number[]
   extensionActionTab?: BrowserTab | null
   onPopoverPreviewTab?: (tabId: number | null) => void
   onSwitchToTab?: (tabId: number) => Promise<void> | void
@@ -149,6 +151,8 @@ export default function BrowserTopBar({
   tabs,
   getTabs,
   activeTabId,
+  splitMenuSourceTabId,
+  splitMenuExcludedTabIds,
   extensionActionTab,
   onPopoverPreviewTab,
   onSwitchToTab,
@@ -308,6 +312,8 @@ export default function BrowserTopBar({
               tabs={tabs}
               getTabs={getTabs}
               activeTabId={activeTabId}
+              splitMenuSourceTabId={splitMenuSourceTabId}
+              splitMenuExcludedTabIds={splitMenuExcludedTabIds}
               onPopoverPreviewTab={onPopoverPreviewTab}
               onSwitchToTab={onSwitchToTab}
               onSplitWithTab={onSplitWithTab}

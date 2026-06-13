@@ -96,6 +96,10 @@ export function useBrowserShellFrameSession({
     () => (activeSlot ? flattenLeaves(activeSlot.root) : []),
     [activeSlot],
   )
+  const visibleTabIds = React.useMemo(
+    () => visibleLeaves.map((leaf) => leaf.tabId),
+    [visibleLeaves],
+  )
   const isSplit = visibleLeaves.length > 1
   const firstVisibleCellId = visibleLeaves[0]?.id ?? null
   const lastVisibleCellId = visibleLeaves[visibleLeaves.length - 1]?.id ?? null
@@ -211,6 +215,7 @@ export function useBrowserShellFrameSession({
     tabSlots,
     activeSlot,
     visibleLeaves,
+    visibleTabIds,
     isSplit,
     firstVisibleCellId,
     lastVisibleCellId,
@@ -237,6 +242,7 @@ export function useBrowserShellFrameSession({
       activeTabId,
       activeCellId,
       isSplit,
+      visibleTabIds,
       firstVisibleCellId,
       lastVisibleCellId,
       browserFallback,
@@ -269,6 +275,7 @@ export function useBrowserShellFrameSession({
       getWebContentsById,
       isSplit,
       lastVisibleCellId,
+      visibleTabIds,
       setActiveTab,
       setPopoverPreviewTabId,
       setSplitSizes,

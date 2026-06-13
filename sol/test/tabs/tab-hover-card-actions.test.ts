@@ -12,6 +12,7 @@ import {
   isSplitHoverCardButtonId,
   LEGACY_HOVER_CARD_SPLIT_BUTTON_ID,
   ROOT_BOOKMARKS_BAR_ID,
+  splitTabIdsForSourceTab,
   toggleBookmarkForTab,
   type HoverCardActionDispatcher,
   type HoverCardActionTab,
@@ -219,6 +220,36 @@ test('split menu entries exclude the source tab and preserve cached favicons', (
       active: false,
     },
   ])
+})
+
+test('split menu entries exclude every tab already in the source split', () => {
+  const excluded = splitTabIdsForSourceTab(2, [
+    {
+      leaves: [
+        { tabId: 1 },
+      ],
+    },
+    {
+      leaves: [
+        { tabId: 2 },
+        { tabId: 3 },
+        { tabId: 4 },
+      ],
+    },
+  ])
+  const entries = buildSplitWithTabMenuEntries(
+    2,
+    [
+      { tabId: 1, title: 'Outside', url: 'https://outside.test/' },
+      { tabId: 2, title: 'Source', url: 'https://source.test/' },
+      { tabId: 3, title: 'Sibling A', url: 'https://a.test/' },
+      { tabId: 4, title: 'Sibling B', url: 'https://b.test/' },
+    ],
+    () => null,
+    excluded,
+  )
+
+  assert.deepEqual(entries.map((entry) => entry.tabId), [1])
 })
 
 test('chat action opens docked chat only for eligible tabs', async () => {
