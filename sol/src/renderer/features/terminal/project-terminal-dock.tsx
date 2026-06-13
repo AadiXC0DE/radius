@@ -118,7 +118,7 @@ export function ProjectTerminalDock({
   return (
     <motion.section
       aria-label="Project terminal"
-      className={`absolute inset-x-0 bottom-0 z-30 flex flex-col overflow-hidden border-t border-neutral-200 bg-white ${
+      className={`absolute inset-x-0 bottom-0 z-30 flex flex-col overflow-hidden border-t border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950 ${
         isOpen ? 'pointer-events-auto' : 'pointer-events-none'
       }`}
       style={{ height }}

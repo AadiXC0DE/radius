@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
-import type { IDisposable } from '@xterm/xterm'
+import type { IDisposable, ITheme } from '@xterm/xterm'
 
 import type { BrowserShellTerminalSnapshot } from '@shared/terminal/contracts'
 
@@ -34,7 +34,83 @@ interface UseTerminalXtermViewsOptions {
   scopeId: string
 }
 
-function createXterm(): Terminal {
+type TerminalDocumentTheme = 'light' | 'dark'
+
+const XTERM_LIGHT_THEME: ITheme = {
+  background: '#ffffff',
+  black: '#24292f',
+  blue: '#0969da',
+  brightBlack: '#57606a',
+  brightBlue: '#218bff',
+  brightCyan: '#3192aa',
+  brightGreen: '#1a7f37',
+  brightMagenta: '#8250df',
+  brightRed: '#cf222e',
+  brightWhite: '#f6f8fa',
+  brightYellow: '#9a6700',
+  cursor: '#111827',
+  cyan: '#1b7c83',
+  foreground: '#24292f',
+  green: '#116329',
+  magenta: '#8250df',
+  red: '#cf222e',
+  selectionBackground: '#dbeafe',
+  white: '#eaeef2',
+  yellow: '#9a6700',
+}
+
+const XTERM_DARK_THEME: ITheme = {
+  background: '#0a0a0a',
+  black: '#1f2937',
+  blue: '#60a5fa',
+  brightBlack: '#6b7280',
+  brightBlue: '#93c5fd',
+  brightCyan: '#67e8f9',
+  brightGreen: '#6ee7b7',
+  brightMagenta: '#d8b4fe',
+  brightRed: '#fca5a5',
+  brightWhite: '#ffffff',
+  brightYellow: '#fcd34d',
+  cursor: '#f9fafb',
+  cyan: '#22d3ee',
+  foreground: '#e5e7eb',
+  green: '#34d399',
+  magenta: '#c084fc',
+  red: '#f87171',
+  selectionBackground: '#1d4ed8',
+  white: '#e5e7eb',
+  yellow: '#fbbf24',
+}
+
+function getXtermTheme(documentTheme: TerminalDocumentTheme): ITheme {
+  return documentTheme === 'dark' ? XTERM_DARK_THEME : XTERM_LIGHT_THEME
+}
+
+function getDocumentTerminalTheme(): TerminalDocumentTheme {
+  if (typeof document === 'undefined') return 'light'
+  const root = document.documentElement
+  return root.dataset.theme === 'dark' || root.classList.contains('dark') ? 'dark' : 'light'
+}
+
+function subscribeDocumentTerminalTheme(notify: () => void): () => void {
+  if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return () => {}
+  const observer = new MutationObserver(notify)
+  observer.observe(document.documentElement, {
+    attributeFilter: ['class', 'data-theme'],
+    attributes: true,
+  })
+  return () => observer.disconnect()
+}
+
+function useDocumentTerminalTheme(): TerminalDocumentTheme {
+  return React.useSyncExternalStore(
+    subscribeDocumentTerminalTheme,
+    getDocumentTerminalTheme,
+    () => 'light',
+  )
+}
+
+function createXterm(documentTheme: TerminalDocumentTheme): Terminal {
   return new Terminal({
     allowProposedApi: false,
     convertEol: false,
@@ -46,28 +122,7 @@ function createXterm(): Terminal {
     rows: DEFAULT_TERMINAL_ROWS,
     scrollback: 5_000,
     tabStopWidth: 8,
-    theme: {
-      background: '#ffffff',
-      black: '#24292f',
-      blue: '#0969da',
-      brightBlack: '#57606a',
-      brightBlue: '#218bff',
-      brightCyan: '#3192aa',
-      brightGreen: '#1a7f37',
-      brightMagenta: '#8250df',
-      brightRed: '#cf222e',
-      brightWhite: '#f6f8fa',
-      brightYellow: '#9a6700',
-      cursor: '#111827',
-      cyan: '#1b7c83',
-      foreground: '#24292f',
-      green: '#116329',
-      magenta: '#8250df',
-      red: '#cf222e',
-      selectionBackground: '#dbeafe',
-      white: '#eaeef2',
-      yellow: '#9a6700',
-    },
+    theme: getXtermTheme(documentTheme),
   })
 }
 
@@ -81,6 +136,7 @@ export function useTerminalXtermViews({
   projectPath,
   scopeId,
 }: UseTerminalXtermViewsOptions) {
+  const documentTheme = useDocumentTerminalTheme()
   const terminalViewsRef = React.useRef<Map<string, TerminalView>>(new Map())
   const snapshotsByInstanceRef = React.useRef<Map<string, BrowserShellTerminalSnapshot>>(new Map())
   const activeInstanceIdRef = React.useRef(activeInstanceId)
@@ -115,6 +171,13 @@ export function useTerminalXtermViews({
   React.useEffect(() => {
     onSnapshotChangeRef.current = onSnapshotChange
   }, [onSnapshotChange])
+
+  React.useEffect(() => {
+    const theme = getXtermTheme(documentTheme)
+    for (const view of terminalViewsRef.current.values()) {
+      view.terminal.options.theme = theme
+    }
+  }, [documentTheme])
 
   const syncSnapshot = React.useCallback((
     next: BrowserShellTerminalSnapshot | null,
@@ -289,7 +352,7 @@ export function useTerminalXtermViews({
       }
       if (terminalViewsRef.current.has(instanceId)) return
 
-      const terminal = createXterm()
+      const terminal = createXterm(documentTheme)
       const fitAddon = new FitAddon()
       terminal.loadAddon(fitAddon)
       terminal.open(container)
@@ -327,7 +390,7 @@ export function useTerminalXtermViews({
 
     containerRefCallbacksRef.current.set(instanceId, callback)
     return callback
-  }, [disposeTerminalView, writeTerminalData])
+  }, [disposeTerminalView, documentTheme, writeTerminalData])
 
   const stopTerminalInstance = React.useCallback((instanceId: string) => {
     const snapshot = snapshotsByInstanceRef.current.get(instanceId)
