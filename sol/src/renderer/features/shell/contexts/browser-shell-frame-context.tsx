@@ -25,6 +25,7 @@ export interface BrowserShellFrameContextValue {
   activeCellId: string | null
   /** True when there is more than one visible leaf in the active slot. */
   isSplit: boolean
+  visibleTabIds: readonly number[]
   firstVisibleCellId: string | null
   lastVisibleCellId: string | null
   /** Used as fallback chrome state when a leaf has no live tab yet. */
