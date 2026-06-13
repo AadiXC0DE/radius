@@ -80,6 +80,60 @@ test('Pi terminal tool labels keep generic copy only when no command is availabl
   assert.equal(event?.toolLabel, 'Running command')
 })
 
+test('Pi edit tool start carries path args while end carries only result details', () => {
+  const run = createRun()
+  const [started] = normalizePiEvent({
+    type: 'tool_execution_start',
+    toolCallId: 'edit-1',
+    toolName: 'edit',
+    args: {
+      path: 'src/app.ts',
+      edits: [{ oldText: 'old', newText: 'new' }],
+    },
+  }, run)
+  const [completed] = normalizePiEvent({
+    type: 'tool_execution_end',
+    toolCallId: 'edit-1',
+    toolName: 'edit',
+    result: {
+      content: [{ type: 'text', text: 'Successfully replaced 1 block(s) in src/app.ts.' }],
+      details: {
+        diff: '@@\n-old\n+new\n',
+        firstChangedLine: 12,
+      },
+    },
+    isError: false,
+  }, run)
+
+  assert.equal(started?.type, 'tool_call')
+  assert.equal(started.subtype, 'started')
+  assert.equal(started.toolName, 'edit')
+  assert.equal(started.toolLabel, 'Editing src/app.ts')
+  assert.deepEqual(started.args, {
+    path: 'src/app.ts',
+    edits: [{ oldText: 'old', newText: 'new' }],
+  })
+  assert.deepEqual(started.tool, {
+    kind: 'edit',
+    protocol: 'native',
+    isExploreLike: false,
+  })
+
+  assert.equal(completed?.type, 'tool_call')
+  assert.equal(completed.subtype, 'completed')
+  assert.equal(completed.toolName, 'edit')
+  assert.equal(completed.args, undefined)
+  assert.deepEqual(completed.result, {
+    success: {
+      content: [{ type: 'text', text: 'Successfully replaced 1 block(s) in src/app.ts.' }],
+      details: {
+        diff: '@@\n-old\n+new\n',
+        firstChangedLine: 12,
+      },
+    },
+  })
+})
+
 test('Pi browser harness tools keep native labels and structured results', () => {
   const [event] = normalizePiEvent({
     type: 'tool_execution_end',

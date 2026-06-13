@@ -386,6 +386,8 @@ function hasOnlyRedundantSingleDetail(model, title, active) {
     return normalizeDisplayText(detailTitle(detail, active)) === normalizeDisplayText(title);
 }
 function isDetailActive(detail, isActiveBatch, isLatestDetail) {
+    if (isFileChangeDetail(detail))
+        return detail.isRunning === true;
     return detail.isRunning === true || (isActiveBatch && isLatestDetail);
 }
 function WorkDetailContent({ detail, active }) {
@@ -668,8 +670,11 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
     const activeEditTitle = compactActiveFileChange && latestDetail.verb === 'edited'
         ? latestDetail
         : null;
+    const activeEditTitleIsRunning = activeEditTitle
+        ? isDetailActive(activeEditTitle, isActive, true)
+        : false;
     const summaryTitleContent = activeEditTitle ? (<>
-      <span className="shrink-0 text-current">{detailPrefix(activeEditTitle.verb, true)}</span>
+      <span className="shrink-0 text-current">{detailPrefix(activeEditTitle.verb, activeEditTitleIsRunning)}</span>
       <span className="min-w-0 truncate text-(--chat-browser-accent)">{activeEditTitle.fileName}</span>
       {typeof activeEditTitle.plus === 'number' ? (<span className="shrink-0 text-emerald-600 dark:text-emerald-400">+{activeEditTitle.plus}</span>) : null}
       {typeof activeEditTitle.minus === 'number' ? (<span className="shrink-0 text-red-500 dark:text-red-400">-{activeEditTitle.minus}</span>) : null}
