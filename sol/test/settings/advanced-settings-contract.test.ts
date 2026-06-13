@@ -33,6 +33,10 @@ const AGENT_AUTH_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/lib/agent-auth/agent-auth-service.ts'),
   'utf8',
 )
+const PI_AUTH_SOURCE = readFileSync(
+  join(process.cwd(), 'src/main/lib/pi/pi-auth.ts'),
+  'utf8',
+)
 const MAIN_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/index.ts'),
   'utf8',
@@ -547,6 +551,41 @@ test('native chat provider buttons keep provider-scoped config actions', () => {
   assert.match(
     SETTINGS_ROUTER_SOURCE,
     /action\.agent\s+\?\s+await ensurePiProviderAuthConfig\(action\.agent\)/,
+  )
+})
+
+test('native chat provider auth can be cancelled while opening', () => {
+  assert.match(
+    SETTINGS_TYPES_SOURCE,
+    /buttonAccessoryLabel\?: string[\s\S]*buttonAccessoryActionPayload\?: NativeSettingsAction/,
+  )
+  assert.match(
+    SETTINGS_TYPES_SOURCE,
+    /type: 'cancel-agent'[\s\S]*agent: PiInferenceProviderId/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /connectState === 'running'[\s\S]*buttonLabel: 'Opening\.\.\.'[\s\S]*buttonAccessoryLabel: 'Cancel'[\s\S]*buttonAccessoryActionPayload: \{ type: 'cancel-agent', agent: provider\.id \}/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /ChatProviderIsConnecting\(agent\)[\s\S]*buttonAccessoryLabel = @"Cancel"[\s\S]*@"type" : @"cancel-agent"[\s\S]*accessoryButton[\s\S]*applyChatButtonStyle:@"secondary" title:buttonAccessoryLabel enabled:YES/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /case 'cancel-agent'[\s\S]*cancelAgentAuth\(providerId\)[\s\S]*setNativeChatAgentConnectState\(providerId, 'idle'\)/,
+  )
+  assert.match(
+    AGENT_AUTH_SOURCE,
+    /loginToPiOAuthProvider\(providerId, \{[\s\S]*signal,/,
+  )
+  assert.match(
+    AGENT_AUTH_SOURCE,
+    /new AbortController\(\)[\s\S]*export function cancelAgentAuth/,
+  )
+  assert.match(
+    PI_AUTH_SOURCE,
+    /signal\?: AbortSignal[\s\S]*createPiOAuthAbortError[\s\S]*server\.cancelWait\(\)/,
   )
 })
 

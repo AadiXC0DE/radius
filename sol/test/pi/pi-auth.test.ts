@@ -750,18 +750,62 @@ test('Claude Code callback server returns a confirmation page on localhost callb
 
     const response = await requestUrl(`http://[::1]:${preferredPort}/callback?code=mock-code&state=expected-state`)
     assert.equal(response.statusCode, 200)
-    assert.match(response.body, /Signed in/)
+    assert.match(response.body, /You&#39;re all set\./)
     assert.doesNotMatch(response.body, /Signed in to/)
-    assert.match(response.body, /#C0AA88/)
-    assert.match(response.body, /sol-auth-logo/)
+    assert.match(response.body, /sol-auth-hero-image/)
+    assert.match(response.body, /sol-auth-round-logo/)
+    assert.doesNotMatch(response.body, /sol-auth-logomark/)
     assert.match(response.body, /Return to Sol to continue\./)
-    assert.match(response.body, /font-family: "Atelia"/)
+    assert.doesNotMatch(response.body, /font-family: "Atelia"/)
     assert.match(response.body, /font-family: "DM Sans"/)
+    assert.match(response.body, /data:image\/jpeg;base64/)
     assert.match(response.body, /data:image\/png;base64/)
     assert.deepEqual(await server.waitForCallback(), { code: 'mock-code', state: 'expected-state' })
   } finally {
     server.close()
   }
+})
+
+test('OpenAI Codex login can be cancelled while waiting for the browser callback', async () => {
+  const authPath = await tempAuthPath()
+  const controller = new AbortController()
+  let promptCalled = false
+
+  await assert.rejects(
+    loginToPiOpenAICodex({
+      authPath,
+      signal: controller.signal,
+      openExternal: async () => {
+        controller.abort()
+      },
+      onPrompt: async () => {
+        promptCalled = true
+        return ''
+      },
+    }),
+    (error) => error instanceof Error && error.name === 'AbortError',
+  )
+
+  assert.equal(promptCalled, false)
+  assert.equal(await hasPiOpenAICodexAuth(authPath), false)
+})
+
+test('Claude Code login can be cancelled while waiting for the browser callback', async () => {
+  const authPath = await tempAuthPath()
+  const controller = new AbortController()
+
+  await assert.rejects(
+    loginToPiAnthropicOAuth({
+      authPath,
+      signal: controller.signal,
+      openExternal: async () => {
+        controller.abort()
+      },
+    }),
+    (error) => error instanceof Error && error.name === 'AbortError',
+  )
+
+  assert.equal(await hasPiOAuthProviderAuth(PI_ANTHROPIC_PROVIDER_ID, authPath), false)
 })
 
 test('OpenAI Codex login keeps preferred callback port and exchanges the same redirect URI when one host is occupied', async (t) => {
@@ -821,10 +865,11 @@ test('OpenAI Codex login keeps preferred callback port and exchanges the same re
         callbackUrl.searchParams.set('state', state)
         const response = await requestUrl(`http://[::1]:${callbackUrl.port}${callbackUrl.pathname}${callbackUrl.search}`)
         assert.equal(response.statusCode, 200)
-        assert.match(response.body, /Signed in/)
+        assert.match(response.body, /You&#39;re all set\./)
         assert.doesNotMatch(response.body, /Signed in to/)
-        assert.match(response.body, /#C0AA88/)
-        assert.match(response.body, /sol-auth-logo/)
+        assert.match(response.body, /sol-auth-hero-image/)
+        assert.match(response.body, /sol-auth-round-logo/)
+        assert.doesNotMatch(response.body, /sol-auth-logomark/)
         assert.match(response.body, /Return to Sol to continue\./)
       },
       onPrompt: async () => '',
@@ -904,10 +949,11 @@ test('Claude Code login keeps localhost callback reachable and stores OAuth cred
         callbackUrl.searchParams.set('state', state)
         const response = await requestUrl(`http://[::1]:${callbackUrl.port}${callbackUrl.pathname}${callbackUrl.search}`)
         assert.equal(response.statusCode, 200)
-        assert.match(response.body, /Signed in/)
+        assert.match(response.body, /You&#39;re all set\./)
         assert.doesNotMatch(response.body, /Signed in to/)
-        assert.match(response.body, /#C0AA88/)
-        assert.match(response.body, /sol-auth-logo/)
+        assert.match(response.body, /sol-auth-hero-image/)
+        assert.match(response.body, /sol-auth-round-logo/)
+        assert.doesNotMatch(response.body, /sol-auth-logomark/)
         assert.match(response.body, /Return to Sol to continue\./)
       },
       onPrompt: async () => '',

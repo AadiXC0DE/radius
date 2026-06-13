@@ -494,15 +494,44 @@ static BOOL ChatProviderIsDefaultRow(NSDictionary* agent, NSString* defaultId) {
   [detail addSubview:detailFooter];
 
   NSString* buttonLabel = NativeString(DictionaryValue(agent, @"buttonLabel"), ChatProviderIsConnected(agent) ? @"" : @"Connect");
+  NSString* buttonAccessoryLabel = NativeString(DictionaryValue(agent, @"buttonAccessoryLabel"), @"");
+  NSDictionary* buttonAccessoryPayload = NativeDictionary(DictionaryValue(agent, @"buttonAccessoryActionPayload"));
+  if (ChatProviderIsConnecting(agent)) {
+    if (buttonAccessoryLabel.length == 0) {
+      buttonAccessoryLabel = @"Cancel";
+    }
+    if (!buttonAccessoryPayload) {
+      NSString* cancelAgentId = ChatProviderPreferenceValue(agent);
+      if (cancelAgentId.length > 0) {
+        buttonAccessoryPayload = @{
+          @"type" : @"cancel-agent",
+          @"agent" : cancelAgentId,
+        };
+      }
+    }
+  }
   NSString* buttonStyle = NativeString(DictionaryValue(agent, @"buttonStyle"), ChatProviderIsConnected(agent) ? @"menu" : @"primary");
   id buttonEnabledValue = DictionaryValue(agent, @"buttonEnabled");
   BOOL buttonEnabled = [buttonEnabledValue respondsToSelector:@selector(boolValue)] ? [buttonEnabledValue boolValue] : YES;
   NSButton* actionButton = [NSButton buttonWithTitle:@"" target:self action:nil];
   CGFloat actionWidth = buttonLabel.length > 12 ? 136.0 : ([buttonLabel isEqualToString:@"Disconnect"] ? 112.0 : 96.0);
-  actionButton.frame = NSMakeRect(frame.size.width - actionWidth - 8.0, 8.0, actionWidth, 30);
+  CGFloat actionX = frame.size.width - actionWidth - 8.0;
+  actionButton.frame = NSMakeRect(actionX, 8.0, actionWidth, 30);
   [self applyChatButtonStyle:buttonStyle title:buttonLabel enabled:buttonEnabled toButton:actionButton];
   objc_setAssociatedObject(actionButton, kActionPayloadKey, ActionPayloadForRow(agent), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   [detailFooter addSubview:actionButton];
+
+  if (buttonAccessoryLabel.length > 0 && buttonAccessoryPayload) {
+    CGFloat accessoryWidth = buttonAccessoryLabel.length > 10 ? 112.0 : 82.0;
+    CGFloat accessoryX = actionX - accessoryWidth - 8.0;
+    if (accessoryX >= 8.0) {
+      NSButton* accessoryButton = [NSButton buttonWithTitle:@"" target:self action:nil];
+      accessoryButton.frame = NSMakeRect(accessoryX, 8.0, accessoryWidth, 30.0);
+      [self applyChatButtonStyle:@"secondary" title:buttonAccessoryLabel enabled:YES toButton:accessoryButton];
+      objc_setAssociatedObject(accessoryButton, kActionPayloadKey, buttonAccessoryPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      [detailFooter addSubview:accessoryButton];
+    }
+  }
 
   CGFloat y = 8.0;
   [detailDocument addSubview:[self makeChatLabel:@"Overview"

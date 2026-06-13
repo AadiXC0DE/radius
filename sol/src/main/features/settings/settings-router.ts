@@ -13,6 +13,7 @@ import { getNativeSettingsPreferences, updateNativeSettingsPreferences } from '.
 import { getSettingsPreferencesPayload } from './settings-preferences-payload'
 import { setNativeChatAgentConnectState } from './native-chat-agent-ui-state'
 import {
+  cancelAgentAuth,
   connectAgentAuth,
   disconnectAgentAuth,
 } from '@main/lib/agent-auth/agent-auth-service'
@@ -460,6 +461,7 @@ async function handleMacNativeAction(action: NativeSettingsAction): Promise<void
         .then((result) => {
           setNativeChatAgentConnectState(providerId, result.ok ? 'success' : 'idle')
           scheduleMacPresenterRefresh()
+          if (result.canceled) return
           const focusedWindow = BrowserWindow.getFocusedWindow()
           void dialog.showMessageBox(focusedWindow ?? undefined, {
             type: result.ok ? 'info' : 'error',
@@ -485,6 +487,13 @@ async function handleMacNativeAction(action: NativeSettingsAction): Promise<void
             })
             .catch(() => {})
         })
+      return
+    }
+    case 'cancel-agent': {
+      const providerId = parsePiInferenceProviderId(action.agent)
+      cancelAgentAuth(providerId)
+      setNativeChatAgentConnectState(providerId, 'idle')
+      scheduleMacPresenterRefresh()
       return
     }
     case 'disconnect-agent': {

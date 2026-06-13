@@ -22,6 +22,10 @@ import type {
   PiCodexModelOption,
   PiRuntimeModelOverridesByProvider,
 } from '../../../shared/pi/codex-models.ts'
+import {
+  renderPiOAuthErrorHtml,
+  renderPiOAuthSuccessHtml,
+} from './oauth-page/pi-oauth-page.ts'
 
 export { PI_AZURE_OPENAI_PROVIDER_ID, PI_OPENAI_API_PROVIDER_ID, PI_OPENAI_CODEX_PROVIDER_ID }
 export const PI_OPENAI_CODEX_PROVIDER_NAME = 'Codex account'
@@ -29,17 +33,9 @@ export const PI_ANTHROPIC_PROVIDER_ID = 'anthropic'
 export const PI_ANTHROPIC_PROVIDER_NAME = 'Claude Code'
 export const PI_OAUTH_TIMEOUT_MS = 5 * 60 * 1000
 
-const PI_OAUTH_BRAND_LOGO_ASSET_PATH = path.join('auth', 'secondary-logo.svg')
-const PI_OAUTH_BRAND_TEXTURE_ASSET_PATH = path.join('auth', 'cardboard-paper-texture.png')
-const PI_OAUTH_ATELIA_FONT_ASSET_PATH = path.join('auth', 'fonts', 'atelia-regular.woff2')
-const PI_OAUTH_DM_SANS_FONT_ASSET_PATH = path.join('auth', 'fonts', 'dm-sans-400.ttf')
-const PI_OAUTH_BRAND_BACKGROUND = '#C0AA88'
-const PI_OAUTH_BRAND_INK = '#FFFFFF'
 const PI_AZURE_OPENAI_BASE_URL_PLACEHOLDER = 'https://YOUR_RESOURCE_NAME.openai.azure.com/openai/v1'
 const PI_AZURE_OPENAI_DEPLOYMENT_PLACEHOLDER = 'YOUR_DEPLOYMENT_NAME'
 const PI_AZURE_OPENAI_DEFAULT_MODEL_ID = 'gpt-5.5'
-let piOAuthBrandLogoSvgCache: string | null | undefined
-const piOAuthAssetDataUriCache = new Map<string, string | null>()
 const PI_OPENAI_CODEX_CALLBACK_HOSTS = ['127.0.0.1', '::1'] as const
 const PI_OPENAI_CODEX_PREFERRED_CALLBACK_PORT = 1455
 const PI_OPENAI_CODEX_DYNAMIC_PORT_ATTEMPTS = 10
@@ -60,291 +56,12 @@ const PI_ANTHROPIC_LOG_PREFIX = '[browser-shell:pi-auth:anthropic]'
 
 type PiOpenAICodexLogDetails = Record<string, boolean | number | string | string[] | null | undefined>
 
-function escapePiOAuthHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;')
-}
-
-function piOAuthAssetPathCandidates(relativePath: string): string[] {
-  const electronProcess = process as typeof process & { resourcesPath?: string }
-  return [
-    electronProcess.resourcesPath ? path.join(electronProcess.resourcesPath, 'assets', relativePath) : undefined,
-    path.join(process.cwd(), 'assets', relativePath),
-    path.join(process.cwd(), 'sol', 'assets', relativePath),
-  ].filter((candidate): candidate is string => Boolean(candidate))
-}
-
-function readPiOAuthBrandLogoSvg(): string {
-  if (piOAuthBrandLogoSvgCache !== undefined) {
-    return piOAuthBrandLogoSvgCache ?? ''
-  }
-
-  for (const candidate of piOAuthAssetPathCandidates(PI_OAUTH_BRAND_LOGO_ASSET_PATH)) {
-    try {
-      const svg = readFileSync(candidate, 'utf8')
-      piOAuthBrandLogoSvgCache = svg
-        .replace('<svg ', '<svg class="sol-auth-logo__svg" aria-hidden="true" focusable="false" ')
-        .replaceAll('fill="white"', 'fill="currentColor"')
-      return piOAuthBrandLogoSvgCache
-    } catch {
-      // Try the next runtime asset location.
-    }
-  }
-
-  piOAuthBrandLogoSvgCache = null
-  return ''
-}
-
-function readPiOAuthAssetDataUri(relativePath: string, mimeType: string): string {
-  const cacheKey = `${mimeType}:${relativePath}`
-  if (piOAuthAssetDataUriCache.has(cacheKey)) {
-    return piOAuthAssetDataUriCache.get(cacheKey) ?? ''
-  }
-
-  for (const candidate of piOAuthAssetPathCandidates(relativePath)) {
-    try {
-      const dataUri = `data:${mimeType};base64,${readFileSync(candidate).toString('base64')}`
-      piOAuthAssetDataUriCache.set(cacheKey, dataUri)
-      return dataUri
-    } catch {
-      // Try the next runtime asset location.
-    }
-  }
-
-  piOAuthAssetDataUriCache.set(cacheKey, null)
-  return ''
-}
-
-function piOAuthFontFaceCss(): string {
-  const atelia = readPiOAuthAssetDataUri(PI_OAUTH_ATELIA_FONT_ASSET_PATH, 'font/woff2')
-  const dmSans = readPiOAuthAssetDataUri(PI_OAUTH_DM_SANS_FONT_ASSET_PATH, 'font/ttf')
-  const rules: string[] = []
-
-  if (atelia) {
-    rules.push(`@font-face {
-  font-family: "Atelia";
-  font-style: normal;
-  font-weight: 400;
-  src: url("${atelia}") format("woff2");
-}`)
-  }
-
-  if (dmSans) {
-    rules.push(`@font-face {
-  font-family: "DM Sans";
-  font-style: normal;
-  font-weight: 400;
-  src: url("${dmSans}") format("truetype");
-}`)
-  }
-
-  return rules.join('\n\n')
-}
-
-function piOAuthTextureCss(): string {
-  const texture = readPiOAuthAssetDataUri(PI_OAUTH_BRAND_TEXTURE_ASSET_PATH, 'image/png')
-  if (!texture) return ''
-
-  return `background-image:
-    linear-gradient(rgba(192, 170, 136, 0.78), rgba(192, 170, 136, 0.78)),
-    url("${texture}");
-  background-blend-mode: normal, multiply;
-  background-position: center;
-  background-size: cover;`
-}
-
-function piOAuthPageHtml(input: {
-  body: string
-  heading: string
-  title: string
-  variant: 'error' | 'success'
-}): string {
-  const title = escapePiOAuthHtml(input.title)
-  const heading = escapePiOAuthHtml(input.heading)
-  const body = escapePiOAuthHtml(input.body)
-  const logoSvg = readPiOAuthBrandLogoSvg()
-  const logo = logoSvg ? `<div class="sol-auth-logo" aria-hidden="true">${logoSvg}</div>` : ''
-  const fontFaceCss = piOAuthFontFaceCss()
-  const textureCss = piOAuthTextureCss()
-
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light">
-<title>${title}</title>
-<style>
-${fontFaceCss}
-
-* {
-  box-sizing: border-box;
-}
-
-html,
-body {
-  margin: 0;
-  min-height: 100%;
-}
-
-body {
-  background: ${PI_OAUTH_BRAND_BACKGROUND};
-  color: ${PI_OAUTH_BRAND_INK};
-  font-family: "DM Sans", "Avenir Next", "Helvetica Neue", Arial, ui-sans-serif, system-ui, sans-serif;
-  text-align: center;
-}
-
-body::before {
-  ${textureCss}
-  content: "";
-  inset: 0;
-  pointer-events: none;
-  position: fixed;
-  z-index: -1;
-}
-
-.sol-auth-page {
-  align-items: center;
-  display: grid;
-  isolation: isolate;
-  justify-items: center;
-  min-height: 100vh;
-  overflow: hidden;
-  padding: 56px 32px;
-  position: relative;
-}
-
-.sol-auth-content {
-  align-items: center;
-  color: ${PI_OAUTH_BRAND_INK};
-  display: flex;
-  flex-direction: column;
-  max-width: 820px;
-  position: relative;
-  text-align: center;
-  width: 100%;
-}
-
-.sol-auth-heading {
-  color: currentColor;
-  font-family: "Atelia", "DM Sans", "Avenir Next", "Helvetica Neue", Arial, ui-sans-serif, system-ui, sans-serif;
-  font-size: 76px;
-  font-weight: 400;
-  letter-spacing: 0;
-  line-height: 1.16;
-  margin: 0;
-  max-width: 820px;
-  text-align: center;
-  text-wrap: balance;
-}
-
-.sol-auth-body {
-  color: currentColor;
-  font-size: 24px;
-  font-weight: 400;
-  letter-spacing: 0;
-  line-height: 1.4;
-  margin: 18px 0 0;
-  max-width: 620px;
-  text-align: center;
-}
-
-.sol-auth-logo {
-  color: currentColor;
-  display: block;
-  margin: 0 0 56px;
-  min-width: 150px;
-  width: 176px;
-}
-
-.sol-auth-logo__svg {
-  display: block;
-  height: auto;
-  max-width: 100%;
-  width: 100%;
-}
-
-@media (max-width: 900px) {
-  .sol-auth-page {
-    padding: 48px 28px;
-  }
-
-  .sol-auth-logo {
-    margin-bottom: 48px;
-    width: 158px;
-  }
-
-  .sol-auth-heading {
-    font-size: 54px;
-    line-height: 1.14;
-  }
-
-  .sol-auth-body {
-    font-size: 21px;
-  }
-}
-
-@media (max-width: 480px) {
-  .sol-auth-page {
-    padding: 36px 24px;
-  }
-
-  .sol-auth-logo {
-    margin-bottom: 40px;
-    width: 150px;
-  }
-
-  .sol-auth-heading {
-    font-size: 42px;
-  }
-
-  .sol-auth-body {
-    font-size: 19px;
-  }
-}
-</style>
-</head>
-<body>
-<main class="sol-auth-page sol-auth-page--${input.variant}">
-<section class="sol-auth-content" aria-labelledby="sol-auth-heading">
-${logo}
-<h1 class="sol-auth-heading" id="sol-auth-heading">${heading}</h1>
-<p class="sol-auth-body">${body}</p>
-</section>
-</main>
-</body>
-</html>`
-}
-
-function piOAuthSuccessHtml(): string {
-  return piOAuthPageHtml({
-    body: 'Return to Sol to continue.',
-    heading: 'Signed in',
-    title: 'Signed in',
-    variant: 'success',
-  })
-}
-
-let piOAuthSuccessHtmlMemo: string | null = null
-
-// The success page embeds ~1.4 MB of base64 (brand texture + fonts). Build it
-// lazily on the first OAuth callback instead of eagerly at module load, and
-// memoize the single shared copy — both providers render the same page.
 function getPiOAuthSuccessHtml(): string {
-  return (piOAuthSuccessHtmlMemo ??= piOAuthSuccessHtml())
+  return renderPiOAuthSuccessHtml()
 }
 
 function piOAuthErrorHtml(providerName: string, message: string): string {
-  return piOAuthPageHtml({
-    body: message,
-    heading: `${providerName} sign-in failed`,
-    title: `${providerName} sign-in failed`,
-    variant: 'error',
-  })
+  return renderPiOAuthErrorHtml(providerName, message)
 }
 
 function piOpenAICodexErrorHtml(message: string): string {
@@ -477,6 +194,7 @@ type PiAnthropicLocalServer = Omit<PiOpenAICodexLocalServer, 'waitForCallback'> 
 export interface PiOAuthProviderLoginOptions {
   authPath?: string
   openExternal: (url: string) => Promise<void>
+  signal?: AbortSignal
   timeoutMs?: number
   onAuth?: (info: OAuthAuthInfo) => void
   onProgress?: (message: string) => void
@@ -2335,7 +2053,33 @@ function promptNotSupported(prompt: OAuthPrompt): Promise<string> {
   ))
 }
 
+function createPiOAuthAbortError(providerName: string): Error {
+  const error = new Error(`${providerName} login canceled.`)
+  error.name = 'AbortError'
+  return error
+}
+
+function throwIfPiOAuthAborted(signal: AbortSignal | undefined, providerName: string): void {
+  if (signal?.aborted) {
+    throw createPiOAuthAbortError(providerName)
+  }
+}
+
+function addPiOAuthAbortListener(
+  signal: AbortSignal | undefined,
+  onAbort: () => void,
+): () => void {
+  if (!signal) return () => {}
+  if (signal.aborted) {
+    onAbort()
+    return () => {}
+  }
+  signal.addEventListener('abort', onAbort, { once: true })
+  return () => signal.removeEventListener('abort', onAbort)
+}
+
 export async function loginToPiAnthropicOAuth(options: PiAnthropicOAuthLoginOptions): Promise<void> {
+  throwIfPiOAuthAborted(options.signal, PI_ANTHROPIC_PROVIDER_NAME)
   const state = createPiAnthropicState()
   const server = await startPiAnthropicLocalServer(state, options.callbackServerOptions)
   const { verifier, url } = await createPiAnthropicAuthorizationFlow(state, server.redirectUri)
@@ -2365,6 +2109,13 @@ export async function loginToPiAnthropicOAuth(options: PiAnthropicOAuthLoginOpti
   })
 
   let timeout: NodeJS.Timeout | undefined
+  let removeAbortListener: (() => void) | undefined
+  const abortPromise = new Promise<never>((_resolve, reject) => {
+    removeAbortListener = addPiOAuthAbortListener(options.signal, () => {
+      server.cancelWait()
+      reject(createPiOAuthAbortError(PI_ANTHROPIC_PROVIDER_NAME))
+    })
+  })
   const timeoutPromise = new Promise<never>((_resolve, reject) => {
     const timeoutMs = options.timeoutMs ?? PI_OAUTH_TIMEOUT_MS
     const startedAt = Date.now()
@@ -2381,8 +2132,10 @@ export async function loginToPiAnthropicOAuth(options: PiAnthropicOAuthLoginOpti
     const callbackResult = await Promise.race([
       server.waitForCallback(),
       timeoutPromise,
+      abortPromise,
     ])
     if (timeout) clearTimeout(timeout)
+    throwIfPiOAuthAborted(options.signal, PI_ANTHROPIC_PROVIDER_NAME)
     if (openError) {
       throw new Error(`Could not open ${PI_ANTHROPIC_PROVIDER_NAME} OAuth URL: ${openError.message}`)
     }
@@ -2406,12 +2159,14 @@ export async function loginToPiAnthropicOAuth(options: PiAnthropicOAuthLoginOpti
     })
     await savePiOAuthProviderAuth(PI_ANTHROPIC_PROVIDER_ID, credentials, options.authPath)
   } finally {
+    removeAbortListener?.()
     if (timeout) clearTimeout(timeout)
     server.close()
   }
 }
 
 export async function loginToPiOpenAICodex(options: PiOpenAICodexLoginOptions): Promise<void> {
+  throwIfPiOAuthAborted(options.signal, PI_OPENAI_CODEX_PROVIDER_NAME)
   const state = createPiOpenAICodexState()
   const server = await startPiOpenAICodexLocalServer(state, options.callbackServerOptions)
   const { verifier, url } = await createPiOpenAICodexAuthorizationFlow(state, server.redirectUri)
@@ -2427,6 +2182,8 @@ export async function loginToPiOpenAICodex(options: PiOpenAICodexLoginOptions): 
   let manualResult: PiOpenAICodexCallbackResult | null = null
   let manualError: Error | undefined
   let stopManualWaiter: (() => void) | undefined
+  let removeAbortListener: (() => void) | undefined
+  let loginAborted = false
 
   piOpenAICodexLog('opening external browser', describePiOpenAICodexUrl(url))
   void options.openExternal(url)
@@ -2487,6 +2244,7 @@ export async function loginToPiOpenAICodex(options: PiOpenAICodexLoginOptions): 
     }
   })
     .then(async () => {
+      if (loginAborted || options.signal?.aborted) return
       const input = await (options.onPrompt ?? promptNotSupported)({
         message: 'Paste the authorization code or full redirect URL:',
         allowEmpty: true,
@@ -2504,12 +2262,26 @@ export async function loginToPiOpenAICodex(options: PiOpenAICodexLoginOptions): 
       server.cancelWait()
     })
 
+  const abortPromise = new Promise<never>((_resolve, reject) => {
+    removeAbortListener = addPiOAuthAbortListener(options.signal, () => {
+      loginAborted = true
+      stopManualWaiter?.()
+      server.cancelWait()
+      reject(createPiOAuthAbortError(PI_OPENAI_CODEX_PROVIDER_NAME))
+    })
+  })
+
   try {
     piOpenAICodexLog('waiting for callback')
-    const callbackResult = await server.waitForCallback()
+    const callbackResult = await Promise.race([
+      server.waitForCallback(),
+      abortPromise,
+    ])
     piOpenAICodexLog('callback wait completed', { resultType: callbackResult?.type ?? null })
+    throwIfPiOAuthAborted(options.signal, PI_OPENAI_CODEX_PROVIDER_NAME)
     stopManualWaiter?.()
     await manualPromise
+    throwIfPiOAuthAborted(options.signal, PI_OPENAI_CODEX_PROVIDER_NAME)
     if (manualError) throw manualError
 
     const result = callbackResult ?? manualResult
@@ -2531,6 +2303,7 @@ export async function loginToPiOpenAICodex(options: PiOpenAICodexLoginOptions): 
     })
     await savePiOpenAICodexAuth(credentials, options.authPath)
   } finally {
+    removeAbortListener?.()
     stopManualWaiter?.()
     server.close()
   }
@@ -2564,6 +2337,7 @@ export async function loginToPiOAuthProvider(
     return
   }
 
+  throwIfPiOAuthAborted(options.signal, getPiInferenceProviderDefinition(providerId).label)
   const provider = getOAuthProvider(providerId)
   const providerLabel = getPiInferenceProviderDefinition(providerId).label
   if (!provider) {
@@ -2584,16 +2358,19 @@ export async function loginToPiOAuthProvider(
     },
     onPrompt: options.onPrompt ?? promptNotSupported,
     onProgress: options.onProgress,
+    signal: options.signal,
     onManualCodeInput: () => new Promise<string>((resolve, reject) => {
       const timeoutMs = options.timeoutMs ?? PI_OAUTH_TIMEOUT_MS
       const startedAt = Date.now()
       let settled = false
       let timeout: NodeJS.Timeout
+      let removeAbortListener: (() => void) | undefined
       const finish = (settle: () => void) => {
         if (settled) return
         settled = true
         clearInterval(interval)
         clearTimeout(timeout)
+        removeAbortListener?.()
         settle()
       }
       const interval = setInterval(() => {
@@ -2610,11 +2387,17 @@ export async function loginToPiOAuthProvider(
           reject(new Error(`Timed out after ${seconds}s waiting for ${providerLabel} OAuth to finish in the browser.`))
         })
       }, timeoutMs)
+      removeAbortListener = addPiOAuthAbortListener(options.signal, () => {
+        finish(() => {
+          reject(createPiOAuthAbortError(providerLabel))
+        })
+      })
       stopManualWaiter = () => finish(() => resolve(''))
     }),
   }).finally(() => {
     stopManualWaiter?.()
   })
 
+  throwIfPiOAuthAborted(options.signal, providerLabel)
   await savePiOAuthProviderAuth(providerId, credentials, options.authPath)
 }

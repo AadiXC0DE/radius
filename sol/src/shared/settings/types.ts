@@ -91,9 +91,11 @@ export type NativeSettingsChatAgentSnapshot = {
   menuActionLabel?: string
   secondaryActionLabel?: string
   buttonLabel?: string
+  buttonAccessoryLabel?: string
   buttonStyle?: 'primary' | 'secondary' | 'menu'
   buttonEnabled?: boolean
   actionPayload?: NativeSettingsAction
+  buttonAccessoryActionPayload?: NativeSettingsAction
   secondaryActionPayload?: NativeSettingsAction
   disconnectActionPayload?: NativeSettingsAction
 }
@@ -273,6 +275,10 @@ export type NativeSettingsAction =
     }
   | {
       type: 'connect-agent'
+      agent: PiInferenceProviderId
+    }
+  | {
+      type: 'cancel-agent'
       agent: PiInferenceProviderId
     }
   | {
