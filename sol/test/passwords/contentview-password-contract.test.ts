@@ -48,10 +48,33 @@ test('tab runtime creates real native contentview tabs and activates them throug
   assert.match(source, /syncTabs\(\)/)
 })
 
-test('browser-shell enables built-in save prompts for handle-backed tabs', () => {
+test('browser-shell routes password save prompts through the native Sol overlay', () => {
   const managerSource = readBrowserShellSource('src/renderer/features/tabs/runtime/tab-manager.ts')
+  const overlaySource = readBrowserShellSource('src/renderer/features/passwords/components/password-save-prompt-overlay.tsx')
+  const shellSource = readBrowserShellSource('src/renderer/features/shell/components/browser-shell-frame-shell.tsx')
+  const mainSource = readBrowserShellSource('src/main/features/passwords/password-save-prompt.ts')
+  const preloadSource = readBrowserShellSource('src/preload/lib/browser-shell.ts')
+  const nativeBridgeSource = readBrowserShellSource('src/main/features/passwords/native-password-save-prompt-bridge.ts')
+  const nativeAddonSource = readBrowserShellSource('native/macos-password-save-prompt/src/password_save_prompt_bridge.mm')
 
-  assert.match(managerSource, /passwords\?\.setSavePromptEnabled\?\.\(true\)/)
+  assert.match(managerSource, /BROWSER_PASSWORD_SAVE_REQUEST_EVENT/)
+  assert.match(managerSource, /passwords\?\.setSavePromptEnabled\?\.\(false\)/)
+  assert.match(managerSource, /passwords\?\.onSaveRequest\?/)
+  assert.match(managerSource, /event\.preventDefault\?\.\(\)/)
+  assert.match(managerSource, /event\.resolve\?\.\(decision\)/)
+  assert.match(overlaySource, /passwordSavePrompt\.show/)
+  assert.match(overlaySource, /isNativeAvailable/)
+  assert.match(overlaySource, /promptDecisionFromNative/)
+  assert.match(overlaySource, /settle\('never'\)/)
+  assert.match(overlaySource, /settle\('decline'\)/)
+  assert.match(overlaySource, /settle\('save'\)/)
+  assert.match(overlaySource, /event\.target === event\.currentTarget/)
+  assert.match(shellSource, /<PasswordSavePromptOverlay \/>/)
+  assert.match(mainSource, /PASSWORD_SAVE_PROMPT_SHOW_CHANNEL/)
+  assert.match(preloadSource, /passwordSavePrompt:/)
+  assert.match(nativeBridgeSource, /macos-password-save-prompt/)
+  assert.match(nativeAddonSource, /showPasswordSavePrompt/)
+  assert.match(nativeAddonSource, /NSWindowStyleMaskNonactivatingPanel/)
 })
 
 test('handle-backed webContents attach autofill before password manager', {
@@ -175,6 +198,8 @@ test('password save and observability events route through per-webcontents bridg
 
   assert.match(webContentsSource, /onSaveRequest: \(handler: \(e: PasswordSaveRequestEvent\) => void\)/)
   assert.match(webContentsSource, /passwordsSetSavePromptEnabled/)
+  assert.match(webContentsSource, /normalizePasswordSaveDecision/)
+  assert.match(webContentsSource, /'never'/)
   assert.match(webContentsSource, /isBuiltInSavePromptVisibleForTest/)
   assert.match(webContentsSource, /acceptBuiltInSavePromptForTest/)
   assert.match(webContentsSource, /dismissBuiltInSavePromptForTest/)

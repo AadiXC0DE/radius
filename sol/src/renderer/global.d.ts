@@ -161,6 +161,11 @@ import type {
   NativeTooltipShowRequest,
 } from '@shared/tooltip/contracts'
 import type {
+  PasswordSavePromptDecision,
+  PasswordSavePromptHideRequest,
+  PasswordSavePromptShowRequest,
+} from '@shared/password-save-prompt/contracts'
+import type {
   BrowserHarnessCursorAck,
   BrowserHarnessCursorHideEvent,
   BrowserHarnessCursorMoveEvent,
@@ -1280,6 +1285,12 @@ declare global {
       tooltip: {
         show: (request: NativeTooltipShowRequest) => Promise<boolean>
         hide: (request: NativeTooltipHideRequest) => Promise<boolean>
+      }
+
+      passwordSavePrompt: {
+        show: (request: PasswordSavePromptShowRequest) => Promise<PasswordSavePromptDecision>
+        hide: (request: PasswordSavePromptHideRequest) => Promise<boolean>
+        isNativeAvailable: () => Promise<boolean>
       }
 
       browserHarnessCursor: {
