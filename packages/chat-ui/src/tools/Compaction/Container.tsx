@@ -1,7 +1,8 @@
 import * as React from 'react'
+import { ChevronsDownUp } from 'lucide-react'
 
-import { InlineToolStatusView } from '../../InlineToolStatusView'
 import type { ToolItem } from '@inspector/chat-core'
+import { shimmerTextStyles } from '../../styles/shimmerStyles'
 import { useToolHostContext } from '../ToolHostContext'
 
 function formatTokenCount(value: number): string {
@@ -11,7 +12,7 @@ function formatTokenCount(value: number): string {
 }
 
 export const CompactionTool: React.FC<{ item: ToolItem; payload: any }> = ({ item, payload }) => {
-  const { isGlobalStreaming, shimmerStyle } = useToolHostContext()
+  const { isGlobalStreaming } = useToolHostContext()
   const active = (item.status === 'started' || item.status === 'streaming') && isGlobalStreaming
 
   const result = payload && typeof payload === 'object' ? payload.result : undefined
@@ -22,30 +23,31 @@ export const CompactionTool: React.FC<{ item: ToolItem; payload: any }> = ({ ite
     : undefined
 
   const failed = item.status === 'cancelled' || (Boolean(error) && !success)
-  const completedDetail = failed
-    ? (typeof error === 'string' && error.trim() ? error.trim() : 'compaction failed')
-    : tokensBefore !== undefined
-      ? `summarized ~${formatTokenCount(tokensBefore)} tokens of earlier conversation`
-      : 'summarized earlier conversation'
+  const title = active
+    ? 'Compacting context'
+    : failed
+      ? 'Context compaction failed'
+      : 'Compacted context'
+  const detail = active
+    ? 'summarizing earlier conversation'
+    : failed
+      ? (typeof error === 'string' && error.trim() ? error.trim() : 'compaction failed')
+      : tokensBefore !== undefined
+        ? `summarized ~${formatTokenCount(tokensBefore)} tokens of earlier conversation`
+        : 'summarized earlier conversation'
 
   return (
-    <InlineToolStatusView
-      active={active}
-      shimmerStyle={shimmerStyle}
-      activeLabel={
-        <>
-          <span className="shrink-0 text-neutral-500 dark:text-neutral-400">Compacting context</span>
-          <span className="truncate text-neutral-400 dark:text-neutral-500">summarizing earlier conversation</span>
-        </>
-      }
-      completedLabel={
-        <>
-          <span className="shrink-0 text-neutral-500 dark:text-neutral-400">
-            {failed ? 'Context compaction failed' : 'Compacted context'}
-          </span>
-          <span className="truncate text-neutral-400 dark:text-neutral-500">{completedDetail}</span>
-        </>
-      }
-    />
+    <div className="text-sm">
+      <div className="inline-flex w-fit max-w-full items-center gap-1.5 self-start leading-5 text-neutral-400 dark:text-neutral-500">
+        <ChevronsDownUp className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8} />
+        <span
+          className="flex min-w-0 max-w-[min(56rem,calc(100vw-10rem))] items-center gap-1.5 overflow-hidden truncate leading-5"
+          style={active ? shimmerTextStyles : undefined}
+        >
+          <span className="shrink-0">{title}</span>
+          <span className="min-w-0 truncate text-neutral-400/80 dark:text-neutral-500/80">{detail}</span>
+        </span>
+      </div>
+    </div>
   )
 }
