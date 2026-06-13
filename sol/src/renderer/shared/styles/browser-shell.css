@@ -4220,7 +4220,7 @@ html, body, #app {
   height: 34px;
   padding: 0 8px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--sidebar-group-radius);
   background: transparent;
   /* Muted text colour at rest so the New Tab row reads as a secondary
    * affordance against the bright tab titles above. Brightens to the
