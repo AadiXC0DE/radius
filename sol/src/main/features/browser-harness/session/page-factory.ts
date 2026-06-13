@@ -1,0 +1,129 @@
+import type { WebContents } from 'electron'
+
+import type { AgentTabSnapshot } from '@shared/tabs/agent-tabs'
+
+/**
+ * Deterministic owned-page target resolution. The renderer constructs the tab
+ * (it owns the fork-specific creation options: partition, popups, preload) and
+ * replies with the tab's identity; main resolves the live WebContents from
+ * AUTHORITATIVE keys only:
+ *
+ *   1. the fork's native browser-tab registry (BrowserWindow.getBrowserTab),
+ *      keyed by the snapshot's browserTabId;
+ *   2. a tracked candidate whose fork identity carries that browserTabId;
+ *   3. the renderer-reported WebContents id.
+ *
+ * No before/after snapshot diffing and no URL matching — the failure mode of
+ * the old open path was precisely that it inferred identity instead of being
+ * told it. A short bounded retry covers the native registration race between
+ * the renderer's reply and the main process observing the new WebContents.
+ */
+
+export type OwnedPageResolveProviders = {
+  /** Fork-native lookup: BrowserWindow.getBrowserTab(browserTabId).webContents. */
+  browserTabTarget(browserTabId: number, browserWindowId: number | null): WebContents | null
+  /** All live tracked WebContents (session/web-contents-tracker). */
+  candidates(): WebContents[]
+  sleep(ms: number): Promise<void>
+}
+
+export const OWNED_PAGE_RESOLVE_ATTEMPTS = 8
+export const OWNED_PAGE_RESOLVE_DELAY_MS = 100
+
+type ForkIdentityCarrier = WebContents & {
+  browserTabId?: number
+  getBrowserIdentity?: () => { browserTabId?: number }
+}
+
+function parsePositiveInteger(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return value
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!/^\d+$/.test(trimmed)) return null
+  const parsed = Number(trimmed)
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
+}
+
+function candidateBrowserTabId(candidate: WebContents): number | null {
+  const typed = candidate as ForkIdentityCarrier
+  if (typeof typed.browserTabId === 'number' && Number.isSafeInteger(typed.browserTabId) && typed.browserTabId > 0) {
+    return typed.browserTabId
+  }
+  try {
+    const identity = typed.getBrowserIdentity?.()
+    if (
+      typeof identity?.browserTabId === 'number' &&
+      Number.isSafeInteger(identity.browserTabId) &&
+      identity.browserTabId > 0
+    ) {
+      return identity.browserTabId
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+function live(candidate: WebContents | null | undefined): WebContents | null {
+  if (!candidate) return null
+  try {
+    return candidate.isDestroyed() ? null : candidate
+  } catch {
+    return null
+  }
+}
+
+function resolveOnce(
+  snapshot: AgentTabSnapshot,
+  providers: OwnedPageResolveProviders,
+): WebContents | null {
+  const identity = snapshot.identity
+  const browserTabId = parsePositiveInteger(identity?.browserTabId) ?? parsePositiveInteger(snapshot.browserTabId)
+  const browserWindowId = parsePositiveInteger(identity?.browserWindowId)
+
+  if (browserTabId !== null) {
+    const native = live(providers.browserTabTarget(browserTabId, browserWindowId))
+    if (native) return native
+
+    const matches = providers.candidates().filter((candidate) => (
+      live(candidate) && candidateBrowserTabId(candidate) === browserTabId
+    ))
+    if (matches.length === 1) return matches[0]
+  }
+
+  const rendererId = parsePositiveInteger(identity?.rendererWebContentsId) ?? parsePositiveInteger(snapshot.webContentsId)
+  if (rendererId !== null) {
+    const byId = providers.candidates().find((candidate) => candidate.id === rendererId)
+    const liveById = live(byId)
+    if (liveById) return liveById
+  }
+
+  return null
+}
+
+export async function resolveOwnedPageWebContents(
+  snapshot: AgentTabSnapshot,
+  providers: OwnedPageResolveProviders,
+  options: { attempts?: number; delayMs?: number } = {},
+): Promise<WebContents> {
+  const attempts = options.attempts ?? OWNED_PAGE_RESOLVE_ATTEMPTS
+  const delayMs = options.delayMs ?? OWNED_PAGE_RESOLVE_DELAY_MS
+
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (attempt > 0) await providers.sleep(delayMs)
+    const resolved = resolveOnce(snapshot, providers)
+    if (resolved) return resolved
+  }
+
+  throw new Error(
+    `Agent browser page opened in the renderer (browserTabId ${snapshot.identity?.browserTabId ?? snapshot.browserTabId}) ` +
+    'but no matching WebContents appeared in the main process.',
+  )
+}
+
+export function rendererTabIdentity(snapshot: AgentTabSnapshot): { tabId: string; browserTabId: string } {
+  return {
+    tabId: snapshot.identity?.tabId ?? snapshot.tabId,
+    browserTabId: snapshot.identity?.browserTabId ?? snapshot.browserTabId,
+  }
+}

@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+
+import { writeUtf8FileSync } from './encoding/safe-utf8.ts'
 
 const BRANCH_NAME_MARKUP_TOKEN = '{{BRANCH_NAME_MARKUP}}'
 const BRANCH_NAME_CLIP_PATH = 'M16 174H373C402.823 174 427 149.823 427 120V50H16V174Z'
@@ -75,7 +77,7 @@ export function createDevelopmentDockIconPath(appPath: string, tempPath: string)
       includeHoverAnimation: false,
     })
 
-    writeFileSync(svgPath, svg)
+    writeUtf8FileSync(svgPath, svg)
     execFileSync('sips', ['-s', 'format', 'png', svgPath, '--out', pngPath], {
       stdio: ['ignore', 'ignore', 'ignore'],
     })
@@ -109,7 +111,7 @@ export function createDevelopmentDockIconFramePaths(appPath: string, tempPath: s
         includeHoverAnimation: false,
       })
 
-      writeFileSync(svgPath, svg)
+      writeUtf8FileSync(svgPath, svg)
       execFileSync('sips', ['-s', 'format', 'png', svgPath, '--out', pngPath], {
         stdio: ['ignore', 'ignore', 'ignore'],
       })

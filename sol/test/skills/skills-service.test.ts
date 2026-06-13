@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 
 import {
@@ -150,10 +150,15 @@ test('browser-shell skills service exposes enabled SKILL.md paths for Pi', async
     const captchaSkillPath = paths.find((path) =>
       path.endsWith(join('assets', 'default-skills', 'captcha-solver', 'SKILL.md'))
     )
+    const githubSkillPath = paths.find((path) =>
+      path.endsWith(join('assets', 'default-skills', 'github', 'SKILL.md'))
+    )
 
     assert.equal(paths[0], join(codexSkillsDir, 'codex-skill', 'SKILL.md'))
     assert.ok(captchaSkillPath)
     assert.equal(paths.filter((path) => path === captchaSkillPath).length, 1)
+    assert.ok(githubSkillPath)
+    assert.equal(paths.filter((path) => path === githubSkillPath).length, 1)
   })
 })
 
@@ -169,6 +174,40 @@ test('browser-shell skills service exposes the bundled captcha solver skill for 
     assert.match(content, /name: captcha-solver/)
     assert.match(content, /Use the `captcha` global in REPL/)
     assert.match(content, /verify you are human/)
+  })
+})
+
+test('browser-shell skills service exposes the bundled github skill for Pi', async () => {
+  await withTempSkills(async () => {
+    const defaultPaths = getDefaultSkillPaths()
+    const githubSkillPath = defaultPaths.find((path) =>
+      path.endsWith(join('assets', 'default-skills', 'github', 'SKILL.md'))
+    )
+
+    assert.ok(githubSkillPath)
+    const content = await readFile(githubSkillPath, 'utf8')
+    assert.match(content, /name: github/)
+    assert.match(content, /gh pr diff/)
+    assert.match(content, /references\/url-cookbook\.md/)
+    assert.match(content, /Never run `gh auth token`/)
+
+    const githubSkillDir = dirname(githubSkillPath)
+    const prReviewReference = await readFile(
+      join(githubSkillDir, 'references', 'pr-review.md'),
+      'utf8',
+    )
+    const actionsDebuggingReference = await readFile(
+      join(githubSkillDir, 'references', 'actions-debugging.md'),
+      'utf8',
+    )
+    const urlCookbookReference = await readFile(
+      join(githubSkillDir, 'references', 'url-cookbook.md'),
+      'utf8',
+    )
+
+    assert.match(prReviewReference, /Reviewing a Pull Request/)
+    assert.match(actionsDebuggingReference, /Debugging GitHub Actions/)
+    assert.match(urlCookbookReference, /GitHub URL Cookbook/)
   })
 })
 

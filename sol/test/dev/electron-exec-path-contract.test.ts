@@ -14,6 +14,8 @@ test('Sol dev forces electron-vite to use the Sol Electron fork alias', async ()
     await readFile(join(solRoot, 'package.json'), 'utf8'),
   ) as { scripts?: Record<string, string> }
   const devScript = packageJson.scripts?.dev ?? ''
+  const builderConfig = await readFile(join(solRoot, 'electron-builder.yml'), 'utf8')
+  const makefile = await readFile(join(solRoot, '..', 'Makefile'), 'utf8')
 
   assert.match(
     devScript,
@@ -36,6 +38,21 @@ test('Sol dev forces electron-vite to use the Sol Electron fork alias', async ()
     resolved,
     /@sandbox-technologies[+/]electron/,
     'Sol-local electron alias should resolve to @sandbox-technologies/electron',
+  )
+  assert.match(
+    makefile,
+    /ELECTRON_OS_CRYPT_APP_NAME="Sol"/,
+    'local Electron.app launches should pin the macOS OSCrypt Keychain identity to Sol before app.setName runs',
+  )
+  assert.match(
+    builderConfig,
+    /helperBundleId: com\.inspector\.solbrowser\.helper/,
+    'packaged helpers should use stable Sol bundle identifiers for macOS trust decisions',
+  )
+  assert.match(
+    builderConfig,
+    /ELECTRON_OS_CRYPT_APP_NAME: "Sol"/,
+    'packaged launches should pin Chromium OSCrypt to the Sol keychain identity',
   )
 })
 

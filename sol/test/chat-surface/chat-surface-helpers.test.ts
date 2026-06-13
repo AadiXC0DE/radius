@@ -3,11 +3,13 @@ import assert from 'node:assert/strict'
 
 import {
   buildAttachmentNote,
+  buildModelChangeEvents,
   buildPendingPermissionSurface,
   buildProviderConnectionStatus,
   buildUserMessageEntryRecords,
   buildUserMessageEntries,
   getLastUserText,
+  shouldOfferCompletedPlanReply,
 } from '../../src/renderer/features/chat/components/chat-surface.helpers.ts'
 
 test('buildUserMessageEntries skips non-user messages and keeps text from text parts', () => {
@@ -90,6 +92,59 @@ test('buildUserMessageEntryRecords reuses unchanged entries when a follow-up is 
   assert.equal(followUpRecords.length, 2)
   assert.equal(followUpRecords[0].entry, initialRecords[0].entry)
   assert.equal(followUpRecords[1].entry.text, 'follow up')
+})
+
+test('buildModelChangeEvents marks top-level user messages that switch models', () => {
+  const events = buildModelChangeEvents([
+    {
+      key: 'u1',
+      turnIndex: 0,
+      messageIndex: 0,
+      text: 'first',
+      contentAsHTML: false,
+      modelId: 'openai-codex/gpt-5.5',
+      imageAttachments: [],
+    },
+    {
+      key: 'steer-1',
+      turnIndex: 0,
+      messageIndex: 1,
+      text: 'steer',
+      contentAsHTML: false,
+      delivery: 'steer',
+      modelId: 'openai-codex/gpt-5.4',
+      imageAttachments: [],
+    },
+    {
+      key: 'u2',
+      turnIndex: 1,
+      messageIndex: 2,
+      text: 'second',
+      contentAsHTML: false,
+      modelId: 'openai-codex/gpt-5.4',
+      imageAttachments: [],
+    },
+    {
+      key: 'u3',
+      turnIndex: 2,
+      messageIndex: 3,
+      text: 'third',
+      contentAsHTML: false,
+      modelId: 'openai-codex/gpt-5.4',
+      imageAttachments: [],
+    },
+  ], (modelId) => modelId.split('/').pop()?.toUpperCase() ?? modelId)
+
+  assert.deepEqual(events, [
+    {
+      key: 'model-change-u2',
+      beforeUserMessageKey: 'u2',
+      fromModelId: 'openai-codex/gpt-5.5',
+      toModelId: 'openai-codex/gpt-5.4',
+      fromModelLabel: 'GPT-5.5',
+      toModelLabel: 'GPT-5.4',
+    },
+  ])
 })
 
 test('buildProviderConnectionStatus reports nulls for missing statuses and bool for known ones', () => {
@@ -249,6 +304,44 @@ test('buildPendingPermissionSurface preserves run identity when no approval is p
 
   assert.equal(surface.pendingPermissionItem, null)
   assert.equal(surface.transcriptAgentRuns, runs)
+})
+
+test('shouldOfferCompletedPlanReply suppresses cancelled completed plans', () => {
+  const latestCompletedPlan = {
+    item: {
+      kind: 'tool',
+      key: 'plan-tool-1',
+      runId: 'run-1',
+      callId: 'plan-1',
+      label: 'Plan',
+      toolName: 'codexplan',
+      status: 'completed',
+    },
+    markdown: '# Plan',
+    title: 'Plan',
+    turnIndex: 0,
+  } as const
+
+  assert.equal(
+    shouldOfferCompletedPlanReply({
+      isStreaming: false,
+      latestCompletedPlan,
+      latestUserTurnIndex: 0,
+      handledPlanKey: undefined,
+      lastTurnEnd: { ok: true, reason: 'completed' },
+    }),
+    true,
+  )
+  assert.equal(
+    shouldOfferCompletedPlanReply({
+      isStreaming: false,
+      latestCompletedPlan,
+      latestUserTurnIndex: 0,
+      handledPlanKey: undefined,
+      lastTurnEnd: { ok: false, reason: 'aborted' },
+    }),
+    false,
+  )
 })
 
 test('buildAttachmentNote pluralizes and lists each name', () => {

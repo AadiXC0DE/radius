@@ -45,6 +45,9 @@ test('Sol plan actions replace the composer input and queue the correct mode', (
   const planReplyFlowSource = readSource(
     resolve(solRoot, 'src/renderer/features/chat/components/use-plan-reply-flow.ts'),
   )
+  const transportSource = readSource(
+    resolve(solRoot, 'src/renderer/features/chat/transport/browser-shell-chat-transport.ts'),
+  )
 
   assert.match(chatSurfaceSource, /usePlanReplyFlow/)
   assert.match(chatSurfaceSource, /PlanReplyCard/)
@@ -56,6 +59,10 @@ test('Sol plan actions replace the composer input and queue the correct mode', (
   assert.doesNotMatch(planReplyFlowSource, /Revise the plan with this feedback:/)
   assert.match(planReplyFlowSource, /setPendingPlanFollowup\(/)
   assert.match(planReplyFlowSource, /\(runtimeChatMode \?\? 'agent'\) !== pendingPlanFollowup\.chatMode/)
+  assert.match(planReplyFlowSource, /lastTurnEnd/)
+  assert.match(planReplyFlowSource, /shouldOfferCompletedPlanReply/)
+  assert.match(transportSource, /endAbortedTurnInStore/)
+  assert.match(transportSource, /end: \{ ok: false, reason: 'aborted' \}/)
   assert.match(planReplyFlowSource, /setPendingSeedForBrowserTab\(\s*pendingPlanFollowup\.browserTabId/s)
   assert.match(chatSurfaceSource, /inputContent: activePlanReply/s)
   assert.match(chatSurfaceSource, /planKey=\{activePlanReply\.item\.key\}/)
@@ -72,7 +79,8 @@ test('Sol derives the latest completed Codex plan from agent runs', () => {
   )
 
   assert.match(helperSource, /findLatestCompletedPlanSurface/)
-  assert.match(helperSource, /extractPlanDocumentPayload/)
+  assert.match(helperSource, /PlanDocumentPayloadShape/)
+  assert.match(helperSource, /item\.toolName\?\.toLowerCase\(\) !== 'codexplan'/)
   assert.match(helperSource, /item\.status !== 'completed'/)
   assert.match(payloadSource, /item\.toolName\?\.toLowerCase\(\) !== 'codexplan'/)
   assert.match(payloadSource, /planPayload\?\.result\?\.success\?\.markdown/)
@@ -94,4 +102,25 @@ test('Sol exposes host clipboard and save-file bridges for plan affordances', ()
   assert.doesNotMatch(mainSource, /filters:\s*\[/)
   assert.match(globalSource, /writeClipboardText: \(text: string\) => Promise<boolean>/)
   assert.match(globalSource, /saveTextFile: \(request: BrowserShellSaveTextFileRequest\)/)
+})
+
+test('completed plan documents stay visible instead of collapsing into the Worked disclosure', () => {
+  const transcriptSource = readSource(
+    resolve(repoRoot, 'packages/chat-ui/src/shells/ChatScrollableTranscript.tsx'),
+  )
+
+  // Plan cards are turn results: they must be excluded from work-item
+  // classification so the "Worked for Xs" auto-collapse never hides them.
+  assert.match(transcriptSource, /function isPlanDocumentItem/)
+  assert.match(transcriptSource, /item\.kind === 'tool' && extractPlanDocumentPayload\(item\) !== null/)
+  assert.match(
+    transcriptSource,
+    /isWorkItem:\s*!isFinalAssistantText &&\s*!isTranscriptStatusItem\(orderedAgentItem\) &&\s*!isPlanDocumentItem\(orderedAgentItem\)/,
+  )
+  // Assistant text followed only by a plan card still counts as final text,
+  // so it renders outside the collapsed work block as well.
+  assert.match(
+    transcriptSource,
+    /!isContextCompactionItem\(item\) &&\s*!isPlanDocumentItem\(item\) &&\s*item\.kind !== 'assistant'/,
+  )
 })

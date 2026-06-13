@@ -5,13 +5,15 @@ import {
   SOL_INTERNAL_PAGE_FAVICON_DATA_URI,
   TERMINAL_PAGE_FAVICON_DATA_URI,
   getBrowserTabFaviconsForUrl,
+  isSolInternalPageFavicon,
 } from '../../src/renderer/features/tabs/lib/chat-page-favicon.ts'
 
-test('browser-shell internal page URLs use the Sol logomark favicon', () => {
+test('sol internal page URLs use the Sol logomark favicon', () => {
   for (const url of [
-    'browser-shell://newtab/',
-    'browser-shell://downloads/',
-    'browser-shell://chat/?id=chat-1',
+    'sol://newtab/',
+    'sol://downloads/',
+    'sol://chat/?id=chat-1',
+    'browser-shell://chat/?id=legacy-chat-1',
   ]) {
     assert.deepEqual(
       getBrowserTabFaviconsForUrl(
@@ -30,10 +32,27 @@ test('browser-shell internal page URLs use the Sol logomark favicon', () => {
   )
 })
 
+test('chrome webui URLs use the Sol logomark favicon when Chromium emits no favicon', () => {
+  for (const url of [
+    'chrome://password-manager',
+    'chrome://password-manager/passwords',
+    'chrome://settings/security',
+  ]) {
+    assert.deepEqual(
+      getBrowserTabFaviconsForUrl(
+        url,
+        [],
+        null,
+      ),
+      [SOL_INTERNAL_PAGE_FAVICON_DATA_URI],
+    )
+  }
+})
+
 test('chat status metadata does not replace the internal-page logomark favicon', () => {
   assert.deepEqual(
     getBrowserTabFaviconsForUrl(
-      'browser-shell://chat/?id=chat-1',
+      'sol://chat/?id=chat-1',
       ['data:image/png;base64,generic'],
       null,
       'streaming',
@@ -42,7 +61,7 @@ test('chat status metadata does not replace the internal-page logomark favicon',
   )
   assert.deepEqual(
     getBrowserTabFaviconsForUrl(
-      'browser-shell://chat/?id=chat-1',
+      'sol://chat/?id=chat-1',
       ['data:image/png;base64,generic'],
       null,
       'done',
@@ -52,10 +71,18 @@ test('chat status metadata does not replace the internal-page logomark favicon',
   )
 })
 
+test('sol internal page favicon can be identified for chrome theming', () => {
+  assert.equal(isSolInternalPageFavicon(SOL_INTERNAL_PAGE_FAVICON_DATA_URI), true)
+  assert.equal(isSolInternalPageFavicon(` ${SOL_INTERNAL_PAGE_FAVICON_DATA_URI} `), true)
+  assert.equal(isSolInternalPageFavicon(TERMINAL_PAGE_FAVICON_DATA_URI), false)
+  assert.equal(isSolInternalPageFavicon('https://example.com/favicon.ico'), false)
+  assert.equal(isSolInternalPageFavicon(null), false)
+})
+
 test('terminal page metadata can override the internal-page favicon with the terminal icon', () => {
   assert.deepEqual(
     getBrowserTabFaviconsForUrl(
-      'browser-shell://terminal/',
+      'sol://terminal/',
       ['data:image/png;base64,generic'],
       null,
       null,

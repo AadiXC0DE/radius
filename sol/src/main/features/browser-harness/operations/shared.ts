@@ -7,12 +7,7 @@ import {
   type AgentTabsResponse,
 } from '@shared/tabs/agent-tabs'
 
-import { agentTabsController } from '../agent-tabs/agent-tabs-controller.ts'
-import {
-  getAllTrackedWebContents,
-  rememberClaimedTargetWebContents,
-  rememberResolvedTargetWebContents,
-} from '../targets/browser-harness-targets.ts'
+import { getAllTrackedWebContents } from '../session/web-contents-tracker.ts'
 
 import { BROWSER_INPUT_TIMEOUT_MS, BROWSER_VISIBLE_DOM_TEXT_LIMIT } from './browser-harness-constants.ts'
 import { parseBrowserHarnessTargetId } from './browser-harness-inputs.ts'
@@ -107,80 +102,6 @@ export async function captureTargetDeltaAround(
     ok: true,
     result,
     targetDelta: diffBrowserHarnessTargets(beforeTargets, afterTargets),
-  }
-}
-
-/**
- * Looks up the live WebContents associated with an Agent Tab snapshot. Throws
- * with the calling action's label so the user-visible error names the
- * triggering operation.
- */
-export function resolveAgentTabTarget(tab: AgentTabSnapshot, action: string): WebContents {
-  const webContentsId = agentTabTargetWebContentsId(tab)
-  if (webContentsId === null) {
-    throw new Error(`${action} opened an Agent Tab but could not resolve its browser harness target.`)
-  }
-
-  const resolved = getAllTrackedWebContents().find((candidate) => (
-    candidate.id === webContentsId && !candidate.isDestroyed()
-  ))
-  if (!resolved) {
-    throw new Error(`${action} opened an Agent Tab but could not resolve its WebContents target.`)
-  }
-  return resolved
-}
-
-export async function openBackgroundAgentTabTarget(
-  context: SolAgentHostBrowserHarnessContext | undefined,
-  action: string,
-): Promise<{ tab: AgentTabSnapshot; wc: WebContents }> {
-  const live = await agentTabsController.open(context, { background: true })
-  if (!live.ok) {
-    if (agentTabsUnavailable(live)) {
-      throw new Error(`${action} cannot target the fullscreen chat page and could not open a background Agent Tab without an active browser harness turn.`)
-    }
-    throw new Error(`${action} could not open a background Agent Tab: ${live.error}`)
-  }
-  if (!live.tab) {
-    throw new Error(`${action} opened a background Agent Tab but did not receive a tab snapshot.`)
-  }
-
-  const wc = resolveAgentTabTarget(live.tab, action)
-  rememberClaimedTargetWebContents(context, wc.id)
-  rememberResolvedTargetWebContents(context, wc.id)
-  return { tab: live.tab, wc }
-}
-
-export function normalizedOpenedAgentTab(tab: AgentTabSnapshot, wc: WebContents) {
-  return {
-    ...normalizeAgentTabSnapshot(tab),
-    targetId: `wc:${wc.id}`,
-    targetWebContentsId: wc.id,
-    title: wc.getTitle(),
-    url: wc.getURL(),
-    agentSelected: true,
-  }
-}
-
-/**
- * Fallback path for `browser_navigate` when the current context's target is
- * the chat page: opens a background Agent Tab and navigates that instead.
- */
-export async function navigateInBackgroundAgentTab(
-  context: SolAgentHostBrowserHarnessContext | undefined,
-  url: string,
-  timeoutMs: number,
-): Promise<Record<string, unknown>> {
-  const { tab, wc } = await openBackgroundAgentTabTarget(context, 'browser_navigate')
-  await withTimeout(wc.loadURL(url), timeoutMs, 'browser_navigate')
-
-  const observation = await observe(wc, context)
-  return {
-    ok: true,
-    tab: normalizeBrowserHarnessTab(context, wc),
-    opened: normalizedOpenedAgentTab(tab, wc),
-    background: true,
-    observation,
   }
 }
 

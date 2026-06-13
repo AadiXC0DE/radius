@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import {
   extractHtmlContentFromPayload,
+  extractImageAttachmentsFromPayload,
   extractMentionContextsFromPayload,
   extractRuntimeFromPayload,
   markUrlHandledOnce,
@@ -57,9 +58,9 @@ test('shouldSkipDuplicateMessage distinguishes by channel + payload key', () => 
 
 test('markUrlHandledOnce returns false on first call and true on replay', () => {
   const state: HandledUrlsState = { handledCommandUrls: new Set() }
-  assert.equal(markUrlHandledOnce(state, 'browser-shell://newtab/#x-1'), false)
-  assert.equal(state.handledCommandUrls.has('browser-shell://newtab/#x-1'), true)
-  assert.equal(markUrlHandledOnce(state, 'browser-shell://newtab/#x-1'), true)
+  assert.equal(markUrlHandledOnce(state, 'sol://newtab/#x-1'), false)
+  assert.equal(state.handledCommandUrls.has('sol://newtab/#x-1'), true)
+  assert.equal(markUrlHandledOnce(state, 'sol://newtab/#x-1'), true)
 })
 
 test('markUrlHandledOnce keeps separate URLs independent', () => {
@@ -160,4 +161,35 @@ test('extractHtmlContentFromPayload keeps non-empty TipTap HTML', () => {
   assert.equal(extractHtmlContentFromPayload({ htmlContent: '   ' }), undefined)
   assert.equal(extractHtmlContentFromPayload({ htmlContent: 5 }), undefined)
   assert.equal(extractHtmlContentFromPayload({}), undefined)
+})
+
+test('extractImageAttachmentsFromPayload keeps valid image attachment descriptors', () => {
+  assert.deepEqual(
+    extractImageAttachmentsFromPayload({
+      imageAttachments: [
+        {
+          id: 'img-1',
+          originalName: 'screenshot.png',
+          mimeType: 'image/png',
+          size: 42,
+          createdAt: 123,
+          dataUrl: 'data:image/png;base64,abc',
+        },
+        { id: 'missing-name', dataUrl: 'data:image/png;base64,abc' },
+        'invalid',
+      ],
+    }),
+    [
+      {
+        id: 'img-1',
+        originalName: 'screenshot.png',
+        mimeType: 'image/png',
+        size: 42,
+        createdAt: 123,
+        dataUrl: 'data:image/png;base64,abc',
+      },
+    ],
+  )
+  assert.equal(extractImageAttachmentsFromPayload({ imageAttachments: [] }), undefined)
+  assert.equal(extractImageAttachmentsFromPayload({}), undefined)
 })

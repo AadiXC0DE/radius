@@ -2,6 +2,7 @@ import type { BrowserShellBrowserSurface } from '../../../../shared/browser-surf
 import {
   resolveInternalPageAlias,
   resolveNewtabLoadTarget,
+  toUserFacingInternalPageUrl,
 } from '../../../../shared/internal-pages/urls.ts'
 import {
   resolveSolWebUiBranding,
@@ -124,6 +125,7 @@ function scheduleManagerSnapshotEmit(callback: () => void): void {
 type TabAttachOptions = {
   initialObservedState?: WebContentsObservedState
   seedFromNative?: boolean
+  index?: number
 }
 
 type ContiguousTabBlockMove = {
@@ -179,7 +181,7 @@ function readInitialObservedState(wc: WebContentsHandle): WebContentsObservedSta
   }
   const state: Partial<WebContentsObservedState> = {}
   try {
-    if (typeof wc.url === 'string') state.url = wc.url
+    if (typeof wc.url === 'string') state.url = toUserFacingInternalPageUrl(wc.url)
   } catch {
     // Some bridged getters may synchronously cross process boundaries.
   }
@@ -835,7 +837,7 @@ export class TabManager {
   private updateObservedStateInternal(wc: WebContentsHandle, state: WebContentsObservedState): boolean {
     const current = this.observedStates.get(wc)
     const next = { ...current }
-    if (state.url !== undefined) next.url = state.url
+    if (state.url !== undefined) next.url = toUserFacingInternalPageUrl(state.url)
     if (state.title !== undefined) next.title = state.title
     if (state.loading !== undefined) next.loading = state.loading
     if (state.loadProgress !== undefined) next.loadProgress = state.loadProgress
@@ -927,7 +929,10 @@ export class TabManager {
 
   private attach(wc: WebContentsHandle, options: TabAttachOptions = {}): void {
     if (this.subs.has(wc)) return
-    this.tabs.push(wc)
+    const insertIndex = typeof options.index === 'number' && Number.isFinite(options.index)
+      ? Math.max(0, Math.min(this.tabs.length, Math.floor(options.index)))
+      : this.tabs.length
+    this.tabs.splice(insertIndex, 0, wc)
     const initialObservedState = options.initialObservedState ??
       (options.seedFromNative === false ? undefined : readInitialObservedState(wc))
     if (initialObservedState) {
@@ -966,6 +971,19 @@ export class TabManager {
     const onDestroyed = () => {
       this.detach(wc)
     }
+    const onWillNavigate = (event: Event) => {
+      const typedEvent = event as Event & {
+        url?: string
+        detail?: { url?: string }
+        preventDefault?: () => void
+      }
+      const rawUrl = typedEvent.url ?? typedEvent.detail?.url ?? ''
+      if (!rawUrl) return
+      const targetUrl = resolveInternalPageAlias(rawUrl)
+      if (targetUrl === rawUrl) return
+      typedEvent.preventDefault?.()
+      wc.loadURL(targetUrl)
+    }
     const onNewWindow = (event: Event) => {
       const popupEvent = event as Event & {
         url?: unknown
@@ -975,10 +993,12 @@ export class TabManager {
       const url = typeof popupEvent.url === 'string' ? popupEvent.url : ''
       const targetUrl = url ? this.resolveLoadTarget(url) : ''
       const targetWebContentsId = Number(popupEvent.targetWebContentsId)
+      const sourceIndex = this.tabs.indexOf(wc)
+      const popupIndex = sourceIndex >= 0 ? sourceIndex + 1 : this.tabs.length
       const opened = Number.isInteger(targetWebContentsId) && targetWebContentsId > 0
         ? window.webContents?.fromId?.(targetWebContentsId, {
           adopt: true,
-          index: this.tabs.length,
+          index: popupIndex,
         }) ?? null
         : null
       if (opened && targetUrl && targetUrl !== url) {
@@ -987,7 +1007,7 @@ export class TabManager {
       const webContents = opened ?? (targetUrl ? this.open(targetUrl) : null)
       if (!webContents) return
       if (opened) {
-        this.adopt(opened)
+        this.adopt(opened, { index: popupIndex })
       }
       this.popupOpenHandler?.({
         source: wc,
@@ -1096,6 +1116,7 @@ export class TabManager {
     wc.addEventListener('page-title-updated', emit)
     wc.addEventListener('page-title-updated', refreshExtensionPageFavicon)
     wc.addEventListener('page-favicon-updated', onFaviconUpdated)
+    wc.addEventListener('will-navigate', onWillNavigate)
     wc.addEventListener('did-navigate', emit)
     wc.addEventListener('did-navigate', refreshChromeWebStoreBranding)
     wc.addEventListener('did-navigate', refreshExtensionPageFavicon)
@@ -1113,6 +1134,7 @@ export class TabManager {
       () => wc.removeEventListener('page-title-updated', emit),
       () => wc.removeEventListener('page-title-updated', refreshExtensionPageFavicon),
       () => wc.removeEventListener('page-favicon-updated', onFaviconUpdated),
+      () => wc.removeEventListener('will-navigate', onWillNavigate),
       () => wc.removeEventListener('did-navigate', emit),
       () => wc.removeEventListener('did-navigate', refreshChromeWebStoreBranding),
       () => wc.removeEventListener('did-navigate', refreshExtensionPageFavicon),

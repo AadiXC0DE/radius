@@ -4,6 +4,7 @@ import { UserRound } from 'lucide-react'
 
 import { useProfiles } from '@renderer/features/profiles/hooks/use-profiles'
 import { truncateProfileSwitcherLabel } from '@renderer/features/profiles/lib/profile-switcher-label'
+import { HatGlasses } from '@renderer/shared/icons/hat-glasses'
 
 type ProfileSwitcherButtonProps = {
   children?: React.ReactNode
@@ -46,9 +47,11 @@ export default function ProfileSwitcherButton({
   const buttonRef = React.useRef<HTMLButtonElement | null>(null)
   const [busy, setBusy] = React.useState(false)
   const profileName = currentProfile?.name ?? 'Profile'
+  const privateBrowsing = currentProfile?.offTheRecord === true
   const profileLabel = labelMaxLength === undefined
     ? profileName
     : truncateProfileSwitcherLabel(profileName, labelMaxLength)
+  const ariaProfileMode = privateBrowsing ? 'private profile' : 'profile'
 
   const handleManageProfiles = React.useCallback(() => {
     void window.browserShell.openSettings({
@@ -71,6 +74,8 @@ export default function ProfileSwitcherButton({
       if (!result) return
       if (result.action === 'select-profile') {
         await openProfileWindow(result.profileId)
+      } else if (result.action === 'open-private-window') {
+        await window.browserShell.openPrivateWindow()
       } else if (result.action === 'edit-profiles') {
         handleManageProfiles()
       }
@@ -99,9 +104,13 @@ export default function ProfileSwitcherButton({
             void handleClick()
           }}
           aria-haspopup="menu"
-          aria-label={`Switch profile (current: ${profileName})`}
+          aria-label={`Switch ${ariaProfileMode} (current: ${profileName})`}
         >
-          <UserRound size={16} strokeWidth={1.75} />
+          {privateBrowsing ? (
+            <HatGlasses size={16} strokeWidth={1.75} />
+          ) : (
+            <UserRound size={16} strokeWidth={1.75} />
+          )}
         </button>
       </div>
     )
@@ -113,6 +122,7 @@ export default function ProfileSwitcherButton({
       className="profile-switcher-pill"
       data-drop-target-active={dropTargetActive ? 'true' : 'false'}
       data-has-pinned-tabs={children ? 'true' : 'false'}
+      data-private-browsing={privateBrowsing ? 'true' : 'false'}
       data-tab-dragging={tabDragging ? 'true' : 'false'}
       style={{
         WebkitAppRegion: 'no-drag',
@@ -135,8 +145,16 @@ export default function ProfileSwitcherButton({
           void handleClick()
         }}
         aria-haspopup="menu"
-        aria-label={`Switch profile (current: ${profileName})`}
+        aria-label={`Switch ${ariaProfileMode} (current: ${profileName})`}
       >
+        {privateBrowsing ? (
+          <HatGlasses
+            className="profile-switcher-pill__private-icon"
+            size={14}
+            strokeWidth={1.8}
+            aria-hidden="true"
+          />
+        ) : null}
         <span className="profile-switcher-pill__name" title={profileName}>
           {profileLabel}
         </span>

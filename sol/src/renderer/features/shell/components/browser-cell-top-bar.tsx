@@ -18,6 +18,7 @@ import {
   getCachedPageTopBarTintColor,
   rememberPageTopBarTintColor,
 } from '@renderer/features/shell/lib/page-topbar-tint-cache'
+import { useOptionalProjectGitDiffDock } from '@renderer/features/project-git/diff/components/project-git-diff-dock'
 import {
   PAGE_ZOOM_INDICATOR_EVENT,
   type PageZoomIndicatorEventDetail,
@@ -177,29 +178,24 @@ function BrowserCellTopBarBody({
     () => derivePageAddressBarDisplayMetadata(cell.cellUrl, tab?.title ?? null),
     [cell.cellUrl, tab?.title],
   )
-  const diffProjectPath = chatAddressBarDisplay?.projectPath ?? null
-  const diffProjectLabel = chatAddressBarDisplay?.displaySubtitle ?? null
+  const diffDock = useOptionalProjectGitDiffDock()
+  const diffProjectPath = diffDock?.projectPath ?? null
+  const diffProjectLabel = diffDock?.projectLabel ?? null
   const terminalProjectPath = chatAddressBarDisplay?.projectPath ?? null
   const terminalProjectLabel = chatAddressBarDisplay?.displaySubtitle ?? null
   const canToggleTerminal = Boolean(tab && chatAddressBarDisplay)
   const pageZoomTargetId = cell.webContents?.id ?? tab?.tabId ?? null
   const [pageZoomIndicator, setPageZoomIndicator] = React.useState<PageZoomIndicatorState | null>(null)
   const handleToggleDiffPanel = React.useCallback(() => {
-    if (tab?.tabId === undefined) return
+    if (tab?.tabId === undefined || !diffDock?.canOpen) return
     traceProjectGit('toggle-click', {
       browserTabId: tab.tabId,
       projectPath: diffProjectPath,
       projectLabel: diffProjectLabel,
       url: cell.cellUrl,
     })
-    window.dispatchEvent(new CustomEvent('browser-shell:project-git-diff-toggle', {
-      detail: {
-        browserTabId: tab.tabId,
-        projectPath: diffProjectPath,
-        projectLabel: diffProjectLabel,
-      },
-    }))
-  }, [cell.cellUrl, diffProjectLabel, diffProjectPath, tab?.tabId])
+    diffDock.toggle()
+  }, [cell.cellUrl, diffDock, diffProjectLabel, diffProjectPath, tab?.tabId])
   const handleToggleTerminal = React.useCallback(() => {
     if (tab?.tabId === undefined) return
     if (newtab) {
@@ -311,7 +307,7 @@ function BrowserCellTopBarBody({
         onSplitWithTab={frame.splitWithTab}
         onSplitWithNewTab={frame.splitWithNewTab}
         onToggleChatPanel={cell.chatButton.onToggle ? handleToggleChatPanel : undefined}
-        onToggleDiffPanel={diffProjectPath && tab ? handleToggleDiffPanel : undefined}
+        onToggleDiffPanel={diffDock?.canOpen && tab ? handleToggleDiffPanel : undefined}
         onToggleTerminal={canToggleTerminal ? handleToggleTerminal : undefined}
         reserveChatButtonSlot={cell.chatButton.reserveSlot}
         showTerminalToggleButton={chatAddressBarDisplay !== null}

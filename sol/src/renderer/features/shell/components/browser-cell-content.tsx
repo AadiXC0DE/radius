@@ -101,7 +101,7 @@ export function BrowserCellContent() {
           />
         </div>
       ) : isNewtab ? (
-        <div className="browser-chat-split-surface-layer">
+        <div className="browser-chat-split-surface-layer" data-surface="start-chat">
           <StartChatSplitSurface browserTabId={leaf.tabId} />
         </div>
       ) : chatId ? (

@@ -15,21 +15,33 @@ const chatSurfacePath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/components/chat-surface.tsx',
 )
+const chatSurfaceHelpersPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/chat/components/chat-surface.helpers.ts',
+)
 const startChatSplitSurfacePath = join(
   import.meta.dirname,
   '../../src/renderer/features/shell/components/start-chat-split-surface.tsx',
 )
-const chatProjectDocksPath = join(
+const splitCellPath = join(
   import.meta.dirname,
-  '../../src/renderer/features/chat/hooks/use-chat-project-docks.ts',
+  '../../src/renderer/features/shell/components/browser-split-cell.tsx',
+)
+const diffDockPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/project-git/diff/components/project-git-diff-dock.tsx',
 )
 const diffDrawerPath = join(
   import.meta.dirname,
-  '../../src/renderer/features/chat/components/project-git-diff-drawer.tsx',
+  '../../src/renderer/features/project-git/diff/components/project-git-diff-drawer.tsx',
 )
 const scrollableTranscriptPath = join(
   import.meta.dirname,
   '../../../packages/chat-ui/src/shells/ChatScrollableTranscript.tsx',
+)
+const chatPageShellPath = join(
+  import.meta.dirname,
+  '../../../packages/chat-ui/src/shells/ChatPageShell.tsx',
 )
 
 test('chat surface input wrapper matches desktop docked and fullscreen geometry', async () => {
@@ -47,7 +59,7 @@ test('chat surface input wrapper matches desktop docked and fullscreen geometry'
   )
   assert.match(
     source,
-    /className=\{`pointer-events-none absolute bottom-0 left-1\/2 w-\[calc\(100%-2rem\)\] max-w-3xl -translate-x-1\/2 bg-\[#fffefe\] dark:bg-\[#0f0f14\] \$\{compactInputGap \? 'top-\[12px\]' : 'top-\[24px\]'\}`\}/,
+    /className=\{`pointer-events-none absolute bottom-0 left-1\/2 w-\[calc\(100%-2rem\)\] max-w-3xl -translate-x-1\/2 bg-\[#fffefe\] dark:bg-\[#000000\] \$\{compactInputGap \? 'top-\[12px\]' : 'top-\[24px\]'\}`\}/,
     'the fullscreen input underlay should match the composer width, keep the scrollbar lane visible, and start below the frame top padding',
   )
   assert.match(
@@ -69,6 +81,36 @@ test('chat surface input wrapper matches desktop docked and fullscreen geometry'
     source,
     /relative mx-auto w-full max-w-3xl shrink-0 px-3 py-3/,
     'docked chat must not inherit the old centered padded fullscreen wrapper',
+  )
+})
+
+test('fullscreen chat dark mode uses a black canvas with the lighter composer surface', async () => {
+  const [layoutSource, shellSource, helpersSource, cssSource] = await Promise.all([
+    readFile(layoutPath, 'utf8'),
+    readFile(chatPageShellPath, 'utf8'),
+    readFile(chatSurfaceHelpersPath, 'utf8'),
+    readFile(browserShellCssPath, 'utf8'),
+  ])
+
+  assert.match(
+    shellSource,
+    /className=\{`relative h-full w-full overflow-hidden bg-\[#fffefe\] dark:bg-\[#000000\]/,
+    'ChatPageShell should use a black dark-mode canvas',
+  )
+  assert.match(
+    layoutSource,
+    /dark:bg-\[#000000\]/,
+    'the fullscreen input underlay should not reintroduce the old tinted dark canvas',
+  )
+  assert.match(
+    helpersSource,
+    /--chat-page-glow-primary-start-dark' as string\]: 'transparent'[\s\S]*--chat-page-glow-secondary-mid-dark' as string\]: 'transparent'/,
+    'fullscreen chat should keep the profile accent for controls without painting dark-mode page glows',
+  )
+  assert.match(
+    cssSource,
+    /:root\.dark \[data-browser-shell-chat-presentation='fullscreen'\],[\s\S]*?--chat-input-bg:\s*rgba\(25, 25, 29, 0\.92\);[\s\S]*?--chat-input-border:\s*rgba\(255, 255, 255, 0\.12\);/,
+    'fullscreen chat should use the same lighter dark composer surface as the start/composer view',
   )
 })
 
@@ -173,10 +215,10 @@ test('chat surface fullscreen bottom dock bumps input and transcript instead of 
   )
 })
 
-test('project diff drawer is a fullscreen right dock separate from the terminal dock', async () => {
+test('project diff drawer is a shared browser-cell right dock', async () => {
   const chatSurfaceSource = await readFile(chatSurfacePath, 'utf8')
-  const chatProjectDocksSource = await readFile(chatProjectDocksPath, 'utf8')
-  const layoutSource = await readFile(layoutPath, 'utf8')
+  const splitCellSource = await readFile(splitCellPath, 'utf8')
+  const diffDockSource = await readFile(diffDockPath, 'utf8')
   const drawerSource = await readFile(diffDrawerPath, 'utf8')
 
   assert.match(
@@ -184,45 +226,40 @@ test('project diff drawer is a fullscreen right dock separate from the terminal 
     /bottomDock:\s*\([\s\S]*<ProjectTerminalDock/,
     'terminal should continue to render through the bottom dock slot',
   )
-  assert.match(
-    chatSurfaceSource,
-    /rightDock:\s*\([\s\S]*<ProjectGitDiffDrawer/,
-    'project diffs should render through the right dock slot',
-  )
-  assert.match(
-    chatProjectDocksSource,
-    /const \[diffDrawerWidthPx, setDiffDrawerWidthPx\] = React\.useState\(DEFAULT_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX\)/,
-    'chat project dock state should own the diff drawer width so drag changes persist while the chat is open',
-  )
-  assert.match(
-    chatSurfaceSource,
-    /rightDockWidth:\s*diffDrawerWidthPx[\s\S]*onRightDockWidthChange:\s*setDiffDrawerWidthPx/,
-    'chat surface should pass the dragged diff drawer width back into layout',
-  )
   assert.doesNotMatch(
     chatSurfaceSource,
-    /bottomDock:\s*\(\s*<ProjectGitDiffDrawer/,
-    'project diffs must not be nested inside the terminal dock',
+    /rightDock:\s*\([\s\S]*<ProjectGitDiffDrawer/,
+    'chat surface should not own the project diff drawer',
   )
   assert.match(
-    layoutSource,
-    /<\/div>\s*\{isFullscreen \? bottomDock : null\}\s*\{isFullscreen \? \(/,
-    'terminal should render at the fullscreen surface root, not inside the resized chat frame',
+    splitCellSource,
+    /<ProjectGitDiffDockProvider[\s\S]*<ProjectGitDiffDockLayout>[\s\S]*<BrowserCellTopBar \/>[\s\S]*<BrowserCellContent \/>/,
+    'browser cell should wrap the top bar and page surface in the shared project diff dock host',
   )
   assert.match(
-    layoutSource,
+    splitCellSource,
+    /const tabExtras = tabExtrasById\[leaf\.tabId\][\s\S]*projectPath=\{attachedProjectPath\}/,
+    'diff dock project context should come from the attached tab extras',
+  )
+  assert.match(
+    diffDockSource,
+    /const \[widthPx, setWidthPx\] = React\.useState\(DEFAULT_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX\)/,
+    'shared project diff dock should own the dragged drawer width',
+  )
+  assert.match(
+    diffDockSource,
+    /right: activeDockWidth/,
+    'shared project diff dock should resize hosted content away from the drawer',
+  )
+  assert.match(
+    diffDockSource,
     /className="absolute right-0 top-0 z-40 overflow-hidden"/,
-    'diff dock should occupy the right side above the terminal',
+    'shared project diff dock should occupy the right side of the browser cell surface',
   )
   assert.match(
-    layoutSource,
-    /width: activeRightDockWidth/,
-    'right dock should reserve real layout width instead of overlaying chat content',
-  )
-  assert.match(
-    layoutSource,
-    /bottom: activeBottomDockHeight/,
-    'right dock should not overlap the full-width terminal dock',
+    diffDockSource,
+    /aria-label="Resize diff viewer"/,
+    'shared project diff dock should keep the accessible resize handle',
   )
   assert.match(
     drawerSource,
@@ -301,9 +338,10 @@ test('chat surface layout wires drag-over state into the drop-zone frame', async
   )
   assert.match(
     source,
-    /className=\{`rounded-2xl transition-colors \$\{isDragOver \? 'ring-2 ring-inset ring-blue-400' : ''\}`\}/,
-    'drop-zone frame should keep a drag-over visual state',
+    /data-chat-input-frame-drop-active=\{isDragOver \? 'true' : undefined\}/,
+    'drop-zone frame should expose drag-over state without drawing its own ring',
   )
+  assert.doesNotMatch(source, /ring-2 ring-inset ring-blue-400/)
 })
 
 test('fullscreen chat keeps branch row compact below the composer', async () => {
@@ -375,6 +413,29 @@ test('fullscreen chat input drop animation releases its composited transform aft
     css,
     /@keyframes startChatLogoExit\s*\{[^@]*(?:[1-9]\d?)%\s*\{/s,
     'logo exit should use one continuous fade without a staged intermediate opacity stop',
+  )
+})
+
+test('start-chat composer does not inherit the profile-tinted card glow', async () => {
+  const [css, startChatSplitSurfaceSource] = await Promise.all([
+    readFile(browserShellCssPath, 'utf8'),
+    readFile(startChatSplitSurfacePath, 'utf8'),
+  ])
+
+  assert.match(
+    css,
+    /\.start-chat-split-surface\s*\{[^}]*--chat-input-shadow:\s*none;/s,
+    'start-chat uses the shared chat input but should not show a profile-tinted shadow/glow',
+  )
+  assert.match(
+    startChatSplitSurfaceSource,
+    /background:\s*'var\(--newtab-bg\)'/,
+    'start-chat should override ChatPageShell dark background with the plain newtab background token',
+  )
+  assert.match(
+    startChatSplitSurfaceSource,
+    /--chat-page-glow-primary-start-dark' as string\]: 'transparent'[\s\S]*--chat-page-glow-secondary-mid-dark' as string\]: 'transparent'/,
+    'start-chat should suppress ChatPageShell ambient glow variables in dark mode',
   )
 })
 

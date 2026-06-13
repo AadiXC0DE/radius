@@ -32,7 +32,8 @@ import {
 import { resolveTabAttachments } from '@main/lib/content-fetch/resolve-tab-attachments'
 import { buildBrowserHarnessPromptHint } from '@main/features/browser-harness/register-browser-harness-feature'
 import { solAgentHostManager } from '@main/lib/agent-runtime/host/agent-host-manager'
-import { shouldEnablePiTccTelemetry } from '@main/lib/agent-runtime/host/pi-tcc-telemetry'
+import { resolvePiTccTelemetryUser } from '@main/lib/observability/tcc/identity'
+import { shouldCreatePiTccTelemetrySession } from '@main/lib/observability/tcc/pi-session'
 import type {
   SolAgentHostBrowserHarnessContext,
   SolAgentHostBrowserHarnessControlLease,
@@ -210,7 +211,7 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
       await ensurePiProviderModelsConfig(PI_AZURE_OPENAI_PROVIDER_ID)
       solAgentHostManager.resetIdlePiSessions()
       if (selectedModel.modelId === PI_AZURE_OPENAI_CONFIGURE_MODEL_ID) {
-        const message = 'Configure an Azure OpenAI deployment in Settings > Chat before starting the Pi agent.'
+        const message = 'Configure an Azure OpenAI deployment in Settings > Providers before starting the Pi agent.'
         sink.authFallback(message)
         sink.end({
           ok: false,
@@ -223,7 +224,7 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
 
     if (!await hasPiProviderAuth(selectedModel.provider)) {
       const provider = getPiInferenceProviderDefinition(selectedModel.provider)
-      const message = `Connect ${provider.label} in Settings > Chat before starting the Pi agent.`
+      const message = `Connect ${provider.label} in Settings > Providers before starting the Pi agent.`
       sink.authFallback(message)
       sink.end({
         ok: false,
@@ -254,6 +255,11 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
       )
     }
 
+    const telemetryEnabled = shouldCreatePiTccTelemetrySession(
+      getNativeSettingsPreferences().shareChatTelemetry,
+    )
+    const telemetryUser = telemetryEnabled ? await resolvePiTccTelemetryUser() : undefined
+
     const end = await solAgentHostManager.startPiTurn({
       requestId,
       chatId,
@@ -266,7 +272,8 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
       browserHarness,
       prompt: buildPiPrompt(preparedRequest, browserHarnessHint),
       images: toPiImages(preparedRequest),
-      telemetryEnabled: shouldEnablePiTccTelemetry(getNativeSettingsPreferences().shareChatTelemetry),
+      telemetryEnabled,
+      telemetryUser,
     }, {
       onEvent: (event, eventModelId) => {
         sink.emitEvent(event, eventModelId)
@@ -338,7 +345,7 @@ export async function generatePiChatTitle(options: GeneratePiChatTitleOptions): 
   const selectedModel = parsePiRuntimeModel(runtime.model?.trim() || PI_CODEX_DEFAULT_RUNTIME_MODEL_ID)
   if (!await hasPiProviderAuth(selectedModel.provider)) {
     const provider = getPiInferenceProviderDefinition(selectedModel.provider)
-    throw new Error(`Connect ${provider.label} in Settings > Chat before generating chat titles.`)
+    throw new Error(`Connect ${provider.label} in Settings > Providers before generating chat titles.`)
   }
 
   const titlePrompt = [

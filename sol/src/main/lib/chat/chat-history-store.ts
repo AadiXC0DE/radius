@@ -33,6 +33,11 @@ export interface SqliteChatHistorySaveRequest extends SqliteChatHistoryLoadReque
 }
 
 const historySaveQueues = new Map<string, Promise<void>>()
+const CHAT_HISTORY_MAX_DEPTH = 12
+const CHAT_HISTORY_MAX_ARRAY_ITEMS = 500
+const CHAT_HISTORY_MAX_OBJECT_KEYS = 200
+const CHAT_HISTORY_MAX_STRING_CHARS = 200_000
+const CHAT_HISTORY_MAX_MESSAGE_JSON_CHARS = 1_000_000
 
 interface ChatHistoryKey {
   scopeId: string
@@ -40,6 +45,91 @@ interface ChatHistoryKey {
   persistenceRootPath: string
   scopeHash: string
   sessionHash: string
+}
+
+type ChatHistoryJson =
+  | string
+  | number
+  | boolean
+  | null
+  | ChatHistoryJson[]
+  | { [key: string]: ChatHistoryJson }
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+}
+
+function truncateHistoryString(value: string): string {
+  if (value.length <= CHAT_HISTORY_MAX_STRING_CHARS) return value
+  return `${value.slice(0, CHAT_HISTORY_MAX_STRING_CHARS)}\n... truncated ${value.length - CHAT_HISTORY_MAX_STRING_CHARS} chars for chat history ...`
+}
+
+function sanitizeHistoryJsonValue(
+  value: unknown,
+  seen: WeakSet<object>,
+  depth = 0,
+): ChatHistoryJson | undefined {
+  if (value === null) return null
+  if (typeof value === 'string') return truncateHistoryString(value)
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (typeof value === 'boolean') return value
+  if (typeof value === 'bigint') return value.toString()
+  if (typeof value === 'undefined' || typeof value === 'function' || typeof value === 'symbol') return undefined
+  if (depth >= CHAT_HISTORY_MAX_DEPTH) return '[truncated: max chat history depth reached]'
+
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return '[Circular]'
+    seen.add(value)
+    const output: ChatHistoryJson[] = []
+    const limit = Math.min(value.length, CHAT_HISTORY_MAX_ARRAY_ITEMS)
+    for (let index = 0; index < limit; index++) {
+      output.push(sanitizeHistoryJsonValue(value[index], seen, depth + 1) ?? null)
+    }
+    if (value.length > limit) {
+      output.push(`[truncated: ${value.length - limit} array items omitted from chat history]`)
+    }
+    seen.delete(value)
+    return output
+  }
+
+  if (!isRecord(value)) return String(value)
+  if (seen.has(value)) return '[Circular]'
+  seen.add(value)
+  const output: Record<string, ChatHistoryJson> = {}
+  const entries = Object.entries(value)
+  const limit = Math.min(entries.length, CHAT_HISTORY_MAX_OBJECT_KEYS)
+  for (let index = 0; index < limit; index++) {
+    const [key, current] = entries[index]
+    const sanitized = sanitizeHistoryJsonValue(current, seen, depth + 1)
+    if (sanitized !== undefined) output[key] = sanitized
+  }
+  if (entries.length > limit) {
+    output.__chatHistoryTruncatedKeys = `${entries.length - limit} object keys omitted from chat history`
+  }
+  seen.delete(value)
+  return output
+}
+
+function fallbackHistoryMessage(message: SqliteChatHistoryMessage, reason: string): SqliteChatHistoryMessage {
+  return {
+    ...(typeof message.id === 'string' ? { id: message.id } : {}),
+    role: typeof message.role === 'string' ? message.role : 'assistant',
+    parts: [{
+      type: 'text',
+      text: `A chat history message was too large or malformed to persist verbatim. ${reason}`,
+    }],
+  }
+}
+
+function stringifyHistoryMessage(message: SqliteChatHistoryMessage): string {
+  try {
+    const sanitized = sanitizeHistoryJsonValue(message, new WeakSet<object>())
+    const json = JSON.stringify(isRecord(sanitized) ? sanitized : fallbackHistoryMessage(message, 'The message was not an object.'))
+    if (typeof json === 'string' && json.length <= CHAT_HISTORY_MAX_MESSAGE_JSON_CHARS) return json
+    return JSON.stringify(fallbackHistoryMessage(message, `Serialized length exceeded ${CHAT_HISTORY_MAX_MESSAGE_JSON_CHARS} chars.`))
+  } catch (error) {
+    return JSON.stringify(fallbackHistoryMessage(message, error instanceof Error ? error.message : String(error)))
+  }
 }
 
 function emptyChatHistory(): SqlitePersistedChatSession {
@@ -212,7 +302,7 @@ export class SqliteChatHistoryStore {
         index,
         typeof message.id === 'string' ? message.id : null,
         typeof message.role === 'string' ? message.role : null,
-        JSON.stringify(message),
+        stringifyHistoryMessage(message),
       )
     })
   }

@@ -33,6 +33,10 @@ const AGENT_AUTH_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/lib/agent-auth/agent-auth-service.ts'),
   'utf8',
 )
+const PI_AUTH_SOURCE = readFileSync(
+  join(process.cwd(), 'src/main/lib/pi/pi-auth.ts'),
+  'utf8',
+)
 const MAIN_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/index.ts'),
   'utf8',
@@ -169,6 +173,33 @@ test('advanced settings omit removed rows', () => {
   assert.doesNotMatch(
     SETTINGS_SNAPSHOT_SOURCE,
     /infoRow\('arrow-keys-move', 'Arrow Keys Move Selected Element'/,
+  )
+})
+
+test('tabs settings disable top-of-window layout as coming soon', () => {
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /id: 'top-of-window',\s+label: 'Top of Window',\s+imagePath: resolveBrowserShellAssetPath\('settings\/tabs\/top_window_tabs\.png'\),\s+disabled: true,\s+badgeLabel: 'Coming soon',/,
+  )
+  assert.doesNotMatch(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /id: 'top-of-window'[\s\S]{0,320}value: 'top-of-window'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /id: 'sidebar',\s+label: 'Sidebar'[\s\S]*?actionPayload: \{\s+type: 'update-preference',\s+key: 'tabLayout',\s+value: 'sidebar'/,
+  )
+  assert.match(
+    SETTINGS_TYPES_SOURCE,
+    /disabled\?: boolean[\s\S]*badgeLabel\?: string/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /if \(actionPayload && !isDisabled\)/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /badgeLabel\.length > 0[\s\S]*labelWithString:badgeLabel/,
   )
 })
 
@@ -550,10 +581,49 @@ test('native chat provider buttons keep provider-scoped config actions', () => {
   )
 })
 
+test('native chat provider auth can be cancelled while opening', () => {
+  assert.match(
+    SETTINGS_TYPES_SOURCE,
+    /buttonAccessoryLabel\?: string[\s\S]*buttonAccessoryActionPayload\?: NativeSettingsAction/,
+  )
+  assert.match(
+    SETTINGS_TYPES_SOURCE,
+    /type: 'cancel-agent'[\s\S]*agent: PiInferenceProviderId/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /connectState === 'running'[\s\S]*buttonLabel: 'Opening\.\.\.'[\s\S]*buttonAccessoryLabel: 'Cancel'[\s\S]*buttonAccessoryActionPayload: \{ type: 'cancel-agent', agent: provider\.id \}/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /ChatProviderIsConnecting\(agent\)[\s\S]*buttonAccessoryLabel = @"Cancel"[\s\S]*@"type" : @"cancel-agent"[\s\S]*accessoryButton[\s\S]*applyChatButtonStyle:@"secondary" title:buttonAccessoryLabel enabled:YES/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /case 'cancel-agent'[\s\S]*cancelAgentAuth\(providerId\)[\s\S]*setNativeChatAgentConnectState\(providerId, 'idle'\)/,
+  )
+  assert.match(
+    AGENT_AUTH_SOURCE,
+    /loginToPiOAuthProvider\(providerId, \{[\s\S]*signal,/,
+  )
+  assert.match(
+    AGENT_AUTH_SOURCE,
+    /new AbortController\(\)[\s\S]*export function cancelAgentAuth/,
+  )
+  assert.match(
+    PI_AUTH_SOURCE,
+    /signal\?: AbortSignal[\s\S]*createPiOAuthAbortError[\s\S]*server\.cancelWait\(\)/,
+  )
+})
+
 test('native settings refreshes provider state after Pi config file edits', () => {
   assert.match(
     SETTINGS_ROUTER_SOURCE,
     /chokidar\.watch\(\[getPiAuthPath\(\), getPiModelsPath\(\)\]/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /persistent:\s*false/,
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,
@@ -567,15 +637,29 @@ test('native settings refreshes provider state after Pi config file edits', () =
     SETTINGS_ROUTER_SOURCE,
     /onClose: \(\) => \{[\s\S]*stopPiConfigRefreshWatcher\(\)/,
   )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /export async function shutdownSettingsRouter\(\): Promise<void>[\s\S]*await stopPiConfigRefreshWatcher\(\)/,
+  )
+  // shutdownSettingsRouter runs inside the timeout-guarded quit cleanup that
+  // before-quit kicks off (runAppQuitCleanup), not inline in the handler.
+  assert.match(
+    MAIN_SOURCE,
+    /async function runAppQuitCleanup\(\): Promise<void>[\s\S]*shutdownSettingsRouter\(\)/,
+  )
+  assert.match(
+    MAIN_SOURCE,
+    /app\.on\('before-quit', \(event\) => \{[\s\S]*runAppQuitCleanup\(\)/,
+  )
 })
 
 test('native settings list footers draw a continuous separator above controls', () => {
   assert.match(
     NATIVE_SETTINGS_SOURCE,
-    /SettingsListFooterSeparator\(CGFloat width\)[\s\S]*NSMakeRect\(-1\.0, -1\.0, width \+ 2\.0, 1\.0\)/,
+    /SettingsListFooterSeparator\(CGFloat width, NSView\* appearanceSourceView\)[\s\S]*NSMakeRect\(-1\.0, -1\.0, width \+ 2\.0, 1\.0\)/,
   )
   assert.equal(
-    NATIVE_SETTINGS_SOURCE.match(/SettingsListFooterSeparator\(innerWidth\)/g)?.length,
+    NATIVE_SETTINGS_SOURCE.match(/SettingsListFooterSeparator\(innerWidth, listContainer\)/g)?.length,
     2,
   )
 })

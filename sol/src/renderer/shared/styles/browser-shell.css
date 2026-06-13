@@ -166,8 +166,10 @@
   --chat-inline-bubble-border: var(--theme-border-default);
   --chat-inline-bubble-text: var(--theme-fg-primary);
   --chat-inline-bubble-shadow: 0 12px 30px rgba(15, 23, 42, 0.1);
-  --chat-inline-bubble-read-bg: color-mix(in srgb, var(--chat-input-send-bg) 5%, #f1f1f2);
-  --chat-inline-bubble-read-border: transparent;
+  --chat-user-bubble-bg: color-mix(in srgb, var(--chat-input-send-bg) 24%, var(--chat-canvas));
+  --chat-user-bubble-text: var(--theme-fg-primary);
+  --chat-inline-bubble-read-bg: var(--chat-user-bubble-bg);
+  --chat-inline-bubble-read-text: var(--chat-user-bubble-text);
   /* Status tokens consumed by EditToolView, GrepView, PlainDiffFallback,
      etc. Browser-shell does not define `--theme-status-*`, so wire concrete
      Tailwind 600-stop palettes that match desktop's resolved values. */
@@ -185,6 +187,8 @@
   --chat-surface-border: var(--theme-border-subtle);
   --chat-surface-shadow: 0 8px 30px rgba(15, 23, 42, 0.12);
   --chat-input-bg: color-mix(in srgb, var(--address-bar-bg) 96%, white);
+  --chat-input-text: var(--theme-fg-primary);
+  --chat-input-placeholder: var(--theme-fg-disabled);
   --chat-input-border: var(--theme-border-subtle);
   --chat-input-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
   --chat-input-send-bg-hover: var(--chat-input-send-bg);
@@ -599,16 +603,16 @@
   --window-titlebar-font-weight: normal;
 
   /* Liquid Glass System - Dark mode */
-  --glass-blur: 24px;
-  --glass-saturation: 1.2;
-  --glass-brightness: 1.05;
-  --glass-tint: rgba(0, 0, 0, 0.18);
-  --glass-tint-subtle: transparent;
-  --glass-border: rgba(255, 255, 255, 0.12);
-  --glass-border-subtle: rgba(255, 255, 255, 0.06);
-  --glass-highlight: linear-gradient(135deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0) 50%);
-  --glass-inner-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.08), inset 0 -1px 1px rgba(0, 0, 0, 0.2);
-  --glass-outer-shadow: 0 3px 5px rgba(0, 0, 0, 0.15), 0 1px 2px rgba(0, 0, 0, 0.08);
+  --glass-blur: 34px;
+  --glass-saturation: 1.45;
+  --glass-brightness: 1.08;
+  --glass-tint: rgba(12, 12, 18, 0.34);
+  --glass-tint-subtle: rgba(12, 12, 18, 0.18);
+  --glass-border: rgba(255, 255, 255, 0.16);
+  --glass-border-subtle: rgba(255, 255, 255, 0.085);
+  --glass-highlight: linear-gradient(135deg, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.04) 42%, rgba(255, 255, 255, 0) 62%);
+  --glass-inner-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.12), inset 0 -1px 1px rgba(0, 0, 0, 0.26);
+  --glass-outer-shadow: 0 10px 32px rgba(0, 0, 0, 0.22), 0 1px 2px rgba(0, 0, 0, 0.16);
 
   --liquid-color-1: rgba(80, 140, 255, 0.12);
   --liquid-color-2: rgba(108, 132, 255, 0.09);
@@ -617,11 +621,13 @@
 
   /* Window frame colors */
   --window-c-background: transparent;
-  --window-c-titlebar-background: transparent;
-  --window-c-titlebar-border: rgba(255, 255, 255, 0.04);
+  --window-c-titlebar-background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.065), rgba(255, 255, 255, 0.018)),
+    var(--glass-tint-subtle);
+  --window-c-titlebar-border: rgba(255, 255, 255, 0.085);
   --window-c-text: #ffffffd8;
   --window-c-hover: rgba(255, 255, 255, 0.08);
-  --window-c-separator: rgba(255, 255, 255, 0.06);
+  --window-c-separator: rgba(255, 255, 255, 0.085);
 
   --window-c-popup-background: rgba(35, 35, 40, 0.9);
   --window-c-popup-border: rgba(255, 255, 255, 0.1);
@@ -636,18 +642,20 @@
   --window-c-scrollbar-thumb-hover: rgba(255, 255, 255, 0.2);
 
   /* Tab-specific colors */
-  --window-c-tab-active-bg: rgba(60, 60, 65, 0.7);
+  --window-c-tab-active-bg: rgba(36, 36, 44, 0.58);
   --window-c-tab-active-text: #fff;
   --window-c-tab-inactive-text: rgba(255, 255, 255, 0.7);
   --window-c-tab-favicon-bg: rgba(255, 255, 255, 0.08);
   --window-c-tab-active-favicon-bg: rgba(255, 255, 255, 0.1);
   /* Matches the dark-mode `.tab-add:hover` value. */
-  --window-c-tab-hover-bg: rgba(255, 255, 255, 0.08);
-  --window-c-tab-active-shadow: 0 1px 3px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --window-c-tab-hover-bg: rgba(255, 255, 255, 0.105);
+  --window-c-tab-active-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.095);
 
   /* Address bar */
-  --address-bar-bg: #0F0F0F;
-  --header-bar-bg: rgba(24, 24, 27, 0.62);
+  --address-bar-bg: rgba(12, 12, 16, 0.58);
+  --header-bar-bg: rgba(16, 16, 22, 0.48);
 
   /* Semantic theme roles */
   --theme-fg-primary: rgb(245 245 245);
@@ -658,7 +666,7 @@
   --theme-border-default: rgba(255, 255, 255, 0.12);
   --theme-border-strong: rgba(255, 255, 255, 0.18);
   --theme-surface-chrome: var(--header-bar-bg);
-  --theme-surface-panel: rgba(24, 24, 27, 0.94);
+  --theme-surface-panel: rgba(24, 24, 29, 0.72);
   --theme-surface-hover: rgba(255, 255, 255, 0.08);
   --theme-surface-active: rgba(255, 255, 255, 0.1);
   --theme-surface-input: var(--address-bar-bg);
@@ -675,6 +683,8 @@
   --browser-chrome-hover-bg: var(--theme-surface-hover);
   --browser-chrome-active-bg: var(--theme-surface-active);
   --browser-chrome-focus-ring: var(--theme-accent-ring);
+  --browser-bookmarks-bar-bg: color-mix(in srgb, var(--theme-surface-chrome) 86%, transparent);
+  --browser-bookmarks-bar-border: rgba(255, 255, 255, 0.065);
 
   --chat-input-send-bg: var(--profile-loader-color, var(--profile-color, var(--theme-accent)));
   --chat-input-send-trace: color-mix(in srgb, var(--chat-input-send-bg) 56%, white);
@@ -698,8 +708,10 @@
   --chat-inline-bubble-border: var(--theme-border-default);
   --chat-inline-bubble-text: var(--theme-fg-primary);
   --chat-inline-bubble-shadow: 0 12px 30px rgba(0, 0, 0, 0.32);
-  --chat-inline-bubble-read-bg: color-mix(in srgb, var(--chat-input-send-bg) 12%, rgba(255, 255, 255, 0.08));
-  --chat-inline-bubble-read-border: transparent;
+  --chat-user-bubble-bg: color-mix(in srgb, var(--chat-input-send-bg) 24%, var(--chat-canvas));
+  --chat-user-bubble-text: var(--theme-fg-primary);
+  --chat-inline-bubble-read-bg: var(--chat-user-bubble-bg);
+  --chat-inline-bubble-read-text: var(--chat-user-bubble-text);
   /* Dark-mode status tokens — Tailwind 400-stop palettes for legibility on
      low-contrast surfaces. */
   --chat-browser-status-success: #4ade80;
@@ -716,6 +728,8 @@
   --chat-surface-border: var(--theme-border-subtle);
   --chat-surface-shadow: 0 8px 30px rgba(0, 0, 0, 0.38);
   --chat-input-bg: color-mix(in srgb, var(--address-bar-bg) 96%, rgba(255, 255, 255, 0.04));
+  --chat-input-text: var(--theme-fg-primary);
+  --chat-input-placeholder: var(--theme-fg-disabled);
   --chat-input-border: var(--theme-border-subtle);
   --chat-input-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
   --chat-input-send-bg-hover: var(--chat-input-send-bg);
@@ -743,6 +757,160 @@
 
   --pane-bg: #262626;
   --pane-bg-solid: #0F0F0F;
+}
+
+/* Private browsing theme.
+   Scoped to the host frame so webpage content keeps its own color scheme. PWA
+   windows retain site-provided PWA chrome colors. */
+.window-frame[data-private-browsing='true']:not([data-app-mode='pwa']) {
+  color-scheme: dark;
+
+  --private-accent: #B9A7FF;
+  --private-accent-strong: #9F8CF1;
+  --private-accent-soft: rgba(185, 167, 255, 0.16);
+  --private-accent-ring: rgba(185, 167, 255, 0.34);
+  --private-chrome: rgba(20, 19, 28, 0.5);
+  --private-chrome-solid: #15141d;
+  --private-panel: rgba(25, 24, 34, 0.96);
+  --private-panel-strong: rgba(31, 29, 43, 0.98);
+  --private-input: rgba(16, 15, 23, 0.96);
+  --private-hover: rgba(255, 255, 255, 0.09);
+  --private-border: rgba(213, 204, 255, 0.14);
+  --private-border-strong: rgba(213, 204, 255, 0.22);
+
+  --glass-tint: rgba(18, 17, 26, 0.28);
+  --glass-border: rgba(213, 204, 255, 0.16);
+  --glass-border-subtle: rgba(213, 204, 255, 0.08);
+  --glass-highlight: linear-gradient(135deg, rgba(213, 204, 255, 0.12) 0%, rgba(213, 204, 255, 0) 52%);
+  --glass-inner-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.08), inset 0 -1px 1px rgba(0, 0, 0, 0.28);
+  --glass-outer-shadow: 0 12px 30px rgba(0, 0, 0, 0.22), 0 1px 2px rgba(0, 0, 0, 0.18);
+
+  --window-c-titlebar-background:
+    linear-gradient(180deg, rgba(213, 204, 255, 0.075), rgba(213, 204, 255, 0.024)),
+    var(--glass-tint);
+  --window-c-titlebar-border: var(--private-border);
+  --window-c-text: rgba(248, 247, 255, 0.92);
+  --window-c-hover: var(--private-hover);
+  --window-c-separator: var(--private-border);
+  --window-c-popup-background: rgba(25, 24, 34, 0.96);
+  --window-c-popup-border: var(--private-border-strong);
+  --window-c-popup-shadow: rgba(0, 0, 0, 0.58);
+  --window-c-control-hover: rgba(255, 255, 255, 0.11);
+  --window-c-scrollbar-thumb: rgba(213, 204, 255, 0.18);
+  --window-c-scrollbar-thumb-hover: rgba(213, 204, 255, 0.28);
+
+  --window-c-tab-active-bg: rgba(38, 35, 54, 0.66);
+  --window-c-tab-active-text: #FAF8FF;
+  --window-c-tab-inactive-text: rgba(232, 227, 255, 0.74);
+  --window-c-tab-favicon-bg: rgba(213, 204, 255, 0.1);
+  --window-c-tab-active-favicon-bg: rgba(213, 204, 255, 0.16);
+  --window-c-tab-hover-bg: rgba(213, 204, 255, 0.1);
+  --window-c-tab-active-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    inset 0 -1px 0 rgba(185, 167, 255, 0.12);
+
+  --address-bar-bg: var(--private-input);
+  --header-bar-bg: var(--private-chrome);
+  --pane-bg: #17161f;
+  --pane-bg-solid: #111019;
+
+  --theme-fg-primary: #FAF8FF;
+  --theme-fg-secondary: rgba(232, 227, 255, 0.82);
+  --theme-fg-muted: rgba(214, 207, 244, 0.66);
+  --theme-fg-disabled: rgba(214, 207, 244, 0.34);
+  --theme-border-subtle: var(--private-border);
+  --theme-border-default: rgba(213, 204, 255, 0.18);
+  --theme-border-strong: var(--private-border-strong);
+  --theme-surface-chrome: var(--private-chrome);
+  --theme-surface-panel: var(--private-panel);
+  --theme-surface-hover: var(--private-hover);
+  --theme-surface-active: rgba(213, 204, 255, 0.13);
+  --theme-surface-input: var(--private-input);
+  --theme-surface-input-hover: color-mix(in srgb, var(--private-input) 82%, rgba(213, 204, 255, 0.16));
+  --theme-accent: var(--private-accent);
+  --theme-accent-strong: var(--private-accent-strong);
+  --theme-accent-foreground: #111019;
+  --theme-accent-soft: var(--private-accent-soft);
+  --theme-accent-ring: var(--private-accent-ring);
+
+  --browser-chrome-icon: var(--theme-fg-muted);
+  --browser-chrome-icon-hover: var(--theme-fg-primary);
+  --browser-chrome-icon-disabled: var(--theme-fg-disabled);
+  --browser-chrome-hover-bg: var(--private-hover);
+  --browser-chrome-active-bg: rgba(213, 204, 255, 0.13);
+  --browser-chrome-focus-ring: var(--private-accent-ring);
+  --browser-bookmarks-bar-bg: var(--theme-surface-chrome);
+  --browser-bookmarks-bar-border: rgba(213, 204, 255, 0.08);
+
+  --chat-input-send-bg: var(--private-accent);
+  --chat-input-send-trace: color-mix(in srgb, var(--private-accent) 48%, white);
+  --chat-browser-accent: var(--private-accent);
+  --chat-browser-accent-strong: var(--private-accent-strong);
+  --chat-browser-accent-foreground: #111019;
+  --chat-browser-accent-soft: var(--private-accent-soft);
+  --chat-browser-accent-border: rgba(185, 167, 255, 0.36);
+  --chat-browser-link: #D5CCFF;
+  --chat-canvas: var(--pane-bg-solid);
+  --chat-canvas-scrim: color-mix(in srgb, var(--pane-bg-solid) 86%, transparent);
+  --chat-message-bg: rgba(38, 35, 54, 0.96);
+  --chat-message-border: rgba(213, 204, 255, 0.16);
+  --chat-message-text: var(--theme-fg-primary);
+  --chat-inline-bubble-bg: var(--private-panel-strong);
+  --chat-inline-bubble-border: var(--theme-border-default);
+  --chat-inline-bubble-text: var(--theme-fg-primary);
+  --chat-inline-bubble-shadow: 0 14px 34px rgba(0, 0, 0, 0.38);
+  --chat-user-bubble-bg: color-mix(in srgb, var(--private-accent) 18%, var(--chat-canvas));
+  --chat-user-bubble-text: var(--theme-fg-primary);
+  --chat-surface-elevated: var(--private-panel);
+  --chat-surface-muted: rgba(213, 204, 255, 0.08);
+  --chat-surface-border: var(--private-border);
+  --chat-surface-shadow: 0 10px 34px rgba(0, 0, 0, 0.42);
+  --chat-input-bg: color-mix(in srgb, var(--private-input) 92%, rgba(213, 204, 255, 0.06));
+  --chat-input-text: var(--theme-fg-primary);
+  --chat-input-placeholder: var(--theme-fg-disabled);
+  --chat-input-border: var(--private-border);
+  --chat-input-shadow: 0 2px 8px rgba(0, 0, 0, 0.34);
+  --chat-input-send-fg: #111019;
+  --chat-toolbar-icon-active-bg: var(--private-accent-soft);
+  --chat-toolbar-icon-active-fg: #D5CCFF;
+  --chat-tab-active-bg: rgba(38, 35, 54, 0.92);
+  --chat-tab-active-border: var(--private-border-strong);
+  --chat-tab-pill-active-bg: var(--private-panel-strong);
+  --chat-tab-pill-active-border: var(--private-border-strong);
+  --chat-tab-pill-active-text: var(--theme-fg-primary);
+  --chat-tab-pill-inactive-text: var(--theme-fg-muted);
+  --chat-tab-pill-hover-bg: rgba(213, 204, 255, 0.09);
+  --chat-tab-pill-shadow: 0 10px 26px rgba(0, 0, 0, 0.32);
+  --chat-empty-card-bg: var(--private-panel);
+  --chat-empty-card-shadow: 0 10px 30px rgba(0, 0, 0, 0.42);
+  --code-block-bg: #0C0B12;
+
+  --app-selection-bg: color-mix(in srgb, var(--private-accent) 34%, transparent);
+  --app-overlay-selection-bg: color-mix(in srgb, var(--private-accent) 44%, transparent);
+  --app-overlay-selection-fg: var(--theme-fg-primary);
+}
+
+:root.dark .window-frame[data-private-browsing='true']:not([data-app-mode='pwa']) {
+  --private-chrome: rgba(17, 16, 25, 0.54);
+  --private-chrome-solid: #111019;
+  --private-panel: rgba(21, 20, 30, 0.97);
+  --private-panel-strong: rgba(28, 26, 40, 0.98);
+  --private-input: rgba(12, 11, 18, 0.9);
+  --pane-bg: #14131c;
+  --pane-bg-solid: #0C0B12;
+  --header-bar-bg: var(--private-chrome);
+  --address-bar-bg: var(--private-input);
+}
+
+.window-frame[data-private-browsing='true']:not([data-app-mode='pwa']) .browser-top-bar {
+  box-shadow:
+    inset 0 1px 0 rgba(213, 204, 255, 0.09),
+    inset 0 -1px 0 rgba(185, 167, 255, 0.08);
+}
+
+.window-frame[data-private-browsing='true']:not([data-app-mode='pwa']) .window-titlebar {
+  border-bottom-color: var(--private-border);
 }
 
 /* =========================================================================== */
@@ -782,6 +950,28 @@ html, body, #app {
   flex-shrink: 0;
   position: relative;
   z-index: 100;
+}
+
+.window-titlebar,
+.window-content,
+.tabs-sidebar,
+.browser-top-bar,
+.browser-bookmarks-bar {
+  backdrop-filter: saturate(var(--glass-saturation)) brightness(var(--glass-brightness)) blur(var(--glass-blur));
+  -webkit-backdrop-filter: saturate(var(--glass-saturation)) brightness(var(--glass-brightness)) blur(var(--glass-blur));
+}
+
+:root.dark .window-titlebar,
+:root.dark .window-content,
+:root.dark .tabs-sidebar {
+  box-shadow: var(--glass-inner-shadow);
+}
+
+:root.dark .browser-top-bar,
+:root.dark .browser-bookmarks-bar {
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--glass-border) 58%, transparent),
+    inset 0 -1px 0 color-mix(in srgb, var(--glass-border-subtle) 82%, transparent);
 }
 
 .window-titlebar--pwa {
@@ -875,6 +1065,23 @@ html, body, #app {
   -webkit-app-region: no-drag;
 }
 
+.browser-private-site-badge {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  display: inline-flex;
+  width: 11px;
+  height: 11px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--theme-surface-chrome);
+  border-radius: 999px;
+  background: var(--theme-accent);
+  color: var(--theme-accent-foreground);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+}
+
 .browser-bookmarks-bar {
   position: relative;
   box-sizing: border-box;
@@ -936,6 +1143,10 @@ html, body, #app {
   background: color-mix(in srgb, var(--theme-fg-primary) 8%, transparent);
 }
 
+.browser-bookmarks-bar__item--editing {
+  background: color-mix(in srgb, var(--theme-fg-primary) 8%, transparent);
+}
+
 .browser-bookmarks-bar__icon {
   width: 16px;
   height: 16px;
@@ -949,6 +1160,23 @@ html, body, #app {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.browser-bookmarks-bar__rename-input,
+.browser-bookmarks-bar__overflow-rename-input {
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--theme-fg-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.2;
+}
+
+.browser-bookmarks-bar__rename-input {
+  height: 16px;
+  padding: 0;
 }
 
 .browser-bookmarks-bar__overflow {
@@ -1023,6 +1251,13 @@ html, body, #app {
   text-overflow: ellipsis;
 }
 
+.browser-bookmarks-bar__overflow-rename-input {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 18px;
+  padding: 0;
+}
+
 .browser-bookmarks-bar__measure {
   position: absolute;
   inset: 0 auto auto 0;
@@ -1032,6 +1267,125 @@ html, body, #app {
   overflow: hidden;
   visibility: hidden;
   pointer-events: none;
+}
+
+.browser-bookmark-address-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 125;
+  width: min(348px, calc(100vw - 48px));
+  max-width: calc(100vw - 48px);
+  height: fit-content;
+  max-height: calc(100vh - 48px);
+  margin: auto;
+  padding: 24px 24px 18px;
+  border: 1px solid color-mix(in srgb, var(--theme-border-subtle) 80%, rgba(0, 0, 0, 0.14));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--theme-surface-panel) 94%, white);
+  color: var(--theme-fg-primary);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.24);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.browser-bookmark-address-modal::backdrop {
+  background: rgba(0, 0, 0, 0.36);
+}
+
+.browser-bookmark-address-modal-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-bottom: 12px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--theme-surface-input) 82%, white);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+
+.browser-bookmark-address-modal h2 {
+  margin: 0 0 10px;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+.browser-bookmark-address-modal-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 2px solid #4a95ff;
+  border-radius: 7px;
+  outline: 0;
+  background: color-mix(in srgb, var(--theme-surface-input) 86%, white);
+  color: var(--theme-fg-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.2;
+}
+
+.browser-bookmark-address-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 22px;
+}
+
+.browser-bookmark-address-modal-secondary,
+.browser-bookmark-address-modal-primary {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  height: 32px;
+  gap: 7px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.browser-bookmark-address-modal-secondary {
+  background: color-mix(in srgb, var(--theme-fg-primary) 8%, transparent);
+  color: var(--theme-fg-primary);
+}
+
+.browser-bookmark-address-modal-primary {
+  background: #1e1e22;
+  color: #ffffff;
+}
+
+.browser-bookmark-address-modal-primary:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.browser-bookmark-address-modal-secondary kbd {
+  min-width: 24px;
+  padding: 2px 5px 1px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--theme-surface-panel) 82%, white);
+  color: inherit;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1;
+  opacity: 0.48;
+  text-align: center;
+}
+
+.browser-bookmark-address-modal-return-glyph {
+  margin-left: 3px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  opacity: 0.72;
 }
 
 .browser-nav-arrow-button {
@@ -1346,6 +1700,21 @@ html, body, #app {
   background: var(--pane-bg-solid);
 }
 
+.browser-chat-split-surface-layer[data-surface='start-chat'] {
+  background: var(--newtab-bg, var(--pane-bg-solid));
+}
+
+.window-frame[data-private-browsing='true']:not([data-app-mode='pwa'])
+  .browser-chat-split-surface-layer[data-surface='start-chat'],
+.window-frame[data-private-browsing='true']:not([data-app-mode='pwa'])
+  .start-chat-split-surface {
+  --newtab-bg: #101016;
+  --newtab-fg: #f7f4ff;
+  --newtab-fg-muted: rgba(235, 228, 255, 0.72);
+  --newtab-fg-subtle: rgba(235, 228, 255, 0.46);
+  background: var(--newtab-bg);
+}
+
 .start-chat-split-surface {
   position: relative;
   display: flex;
@@ -1355,6 +1724,7 @@ html, body, #app {
   justify-content: center;
   padding: 24px;
   overflow: hidden;
+  --chat-input-shadow: none;
 }
 
 .start-chat-split-surface--terminal-open {
@@ -1581,9 +1951,20 @@ html, body, #app {
   display: none;
 }
 
+:root.dark [data-browser-shell-chat-presentation='fullscreen'],
+:root[data-theme='dark'] [data-browser-shell-chat-presentation='fullscreen'] {
+  --chat-input-bg: rgba(25, 25, 29, 0.92);
+  --chat-input-border: rgba(255, 255, 255, 0.12);
+}
+
 .browser-shell-chat-composer-stack {
   isolation: isolate;
   position: relative;
+}
+
+.browser-shell-chat-input-drop-outline {
+  border-color: rgb(96 165 250) !important;
+  box-shadow: var(--chat-input-shadow) !important;
 }
 
 :root[data-chat-input-drop-animation='true']
@@ -2274,7 +2655,11 @@ html, body, #app {
 
 :root.dark .tabs-sidebar {
   --tabs-sidebar-pinned-tile-background:
-    color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 12%, rgba(0, 0, 0, 0.36));
+    color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 12%, rgba(0, 0, 0, 0.22));
+  --tabs-sidebar-active-shadow:
+    0 1px 3px rgba(255, 255, 255, 0.18),
+    0 8px 18px rgba(255, 255, 255, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.11);
 }
 
 .tabs-sidebar[data-collapsed='true'] {
@@ -2420,6 +2805,10 @@ html, body, #app {
   color: var(--theme-fg-primary, #1a1a1a);
 }
 
+.window-frame[data-private-browsing='true'] .profile-switcher-icon {
+  color: var(--theme-accent);
+}
+
 :root.dark .profile-switcher-icon:focus-visible {
   background: rgba(255, 255, 255, 0.08);
   color: var(--theme-fg-primary, #f5f5f5);
@@ -2469,6 +2858,13 @@ html, body, #app {
     inset 0 1px 0 rgba(255, 255, 255, 0.42);
 }
 
+.profile-switcher-pill[data-private-browsing='true'] {
+  --profile-switcher-pill-border: color-mix(in srgb, var(--theme-accent) 46%, var(--theme-border-default));
+  background:
+    linear-gradient(180deg, rgba(213, 204, 255, 0.12), rgba(213, 204, 255, 0.06)),
+    var(--theme-surface-panel);
+}
+
 :root.dark .profile-switcher-pill {
   --profile-switcher-pill-border: color-mix(in srgb, var(--profile-color, var(--theme-accent)) 14%, var(--theme-border-subtle));
   background:
@@ -2490,6 +2886,7 @@ html, body, #app {
 .profile-switcher-pill__button {
   display: inline-flex;
   align-items: center;
+  gap: 6px;
   flex: 1 1 auto;
   min-width: 0;
   max-width: var(--profile-switcher-pill-button-max-width, 154px);
@@ -2505,6 +2902,11 @@ html, body, #app {
   padding: 0 10px;
   -webkit-app-region: no-drag;
   transition: background-color 120ms ease;
+}
+
+.profile-switcher-pill__private-icon {
+  flex: none;
+  color: var(--theme-accent);
 }
 
 .profile-switcher-pill__button:hover {
@@ -2665,7 +3067,7 @@ html, body, #app {
   border-radius: var(--tabs-sidebar-pinned-radius);
   background: var(--tabs-sidebar-pinned-tile-background);
   color: var(--window-c-tab-inactive-text);
-  cursor: pointer;
+  cursor: default;
   padding: 0;
   position: relative;
   -webkit-app-region: no-drag;
@@ -2716,10 +3118,8 @@ html, body, #app {
 }
 
 :root.dark .tabs-sidebar__pinned-tab[data-active='true'] {
-  background: var(--theme-surface-panel);
-  box-shadow:
-    0 3px 10px rgba(0, 0, 0, 0.2),
-    inset 0 1px 1px rgba(255, 255, 255, 0.06);
+  background: var(--window-c-tab-active-bg);
+  box-shadow: var(--tabs-sidebar-active-shadow);
 }
 
 .tabs-sidebar__pinned-tab[data-active='true'][data-favicon-border='true'] {
@@ -2766,9 +3166,8 @@ html, body, #app {
 }
 
 :root.dark .tabs-sidebar__pinned-tab[data-active='true'][data-favicon-border='true']::before {
-  background: var(--theme-surface-panel);
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.18);
+  background: var(--window-c-tab-active-bg);
+  box-shadow: var(--tabs-sidebar-active-shadow);
 }
 
 .tabs-sidebar__pinned-tab[data-reordering='true'],
@@ -2957,7 +3356,7 @@ html, body, #app {
   border-radius: var(--sidebar-group-radius);
   background: transparent;
   color: var(--window-c-tab-inactive-text);
-  cursor: pointer;
+  cursor: default;
   -webkit-app-region: no-drag;
   position: relative;
   transition:
@@ -3023,18 +3422,14 @@ html, body, #app {
 }
 
 :root.dark .tabs-sidebar__tab[data-active='true'] {
-  /* Dark-mode counterpart: the panel surface token (slightly lifted
-   * from the page background) keeps the active pill from disappearing
-   * into the dark sidebar. Same two-layer recipe with darker alpha so
-   * it reads against the dark wash. */
-  background: var(--theme-surface-panel);
-  box-shadow:
-    0 1px 1px rgba(0, 0, 0, 0.22),
-    0 4px 11px rgba(0, 0, 0, 0.22);
+  /* Dark-mode counterpart: keep the active pill lifted with a soft
+   * white shadow against the sidebar glass. */
+  background: var(--window-c-tab-active-bg);
+  box-shadow: var(--tabs-sidebar-active-shadow);
 }
 
 :root.dark .tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__tab:not([data-active='true']):active {
-  background: var(--theme-surface-panel);
+  background: var(--window-c-tab-active-bg);
   box-shadow:
     0 1px 1px rgba(0, 0, 0, 0.22),
     0 2px 5px rgba(0, 0, 0, 0.16);
@@ -3116,9 +3511,8 @@ html, body, #app {
 }
 
 :root.dark .tabs-sidebar__drag-ghost[data-shape='pinned'] > .tabs-sidebar__tab[data-active='true'] {
-  background: var(--theme-surface-panel);
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.06);
+  background: var(--window-c-tab-active-bg);
+  box-shadow: var(--tabs-sidebar-active-shadow);
 }
 
 .tabs-sidebar__drag-ghost[data-shape='pinned'] .tabs-sidebar__favicon {
@@ -3157,6 +3551,14 @@ html, body, #app {
   pointer-events: none;
   user-select: none;
   -webkit-user-drag: none;
+}
+
+:root.dark [data-sol-internal-favicon='true'] > img,
+:root[data-theme='dark'] [data-sol-internal-favicon='true'] > img,
+:root[data-private-browsing='true'] [data-sol-internal-favicon='true'] > img,
+.window-frame[data-private-browsing='true']:not([data-app-mode='pwa'])
+  [data-sol-internal-favicon='true'] > img {
+  filter: brightness(0) invert(1);
 }
 
 .tabs-sidebar__title {
@@ -3683,7 +4085,7 @@ html, body, #app {
   border: 0;
   background: transparent;
   color: inherit;
-  cursor: pointer;
+  cursor: default;
   padding: 0 2px 0 4px;
   font: inherit;
   -webkit-app-region: no-drag;
@@ -3761,19 +4163,46 @@ html, body, #app {
 }
 
 .tabs-sidebar__footer {
+  position: relative;
   flex-shrink: 0;
   display: flex;
   align-items: stretch;
   /* Match the tab list's horizontal inset so the New Tab row lines up
-   * with the tab rows above it. The visual gap between the last tab
-   * and this row is owned by `.tabs-sidebar__list { padding-bottom }`
-   * (so the inter-tab gap and the tab→footer gap stay in sync) — keep
-   * `margin-top: 0` here to avoid double-counting. The bottom margin
-   * keeps the sidebar's visual bottom inset (still a drag region). */
-  padding: 0 8px;
+   * with the tab rows above it. The component renders this row inline
+   * while the list bottom is visible, then as a bottom section once
+   * overflowing tabs hide that natural inline position. */
+  padding: 0 8px 8px 8px;
   margin-top: 0;
-  margin-bottom: 8px;
+  margin-bottom: 0;
+  background: transparent;
   transition: opacity 120ms ease;
+}
+
+.tabs-sidebar__footer::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: transparent;
+  pointer-events: none;
+}
+
+.tabs-sidebar[data-normal-tabs-scrolled-under-footer='true'] .tabs-sidebar__footer::before {
+  background: color-mix(in srgb, var(--theme-fg-primary) 10%, transparent);
+}
+
+.tabs-sidebar[data-normal-tabs-scrolled-under-footer='true'] .tabs-sidebar__footer {
+  /* Keep this transparent: the sidebar surface is a translucent profile
+   * wash, so repainting it here double-tints the docked footer. The top
+   * padding makes the raised divider area belong to the footer's layout
+   * instead of letting scrolled tab content sit underneath it. */
+  padding-top: 4px;
+}
+
+:root.dark .tabs-sidebar[data-normal-tabs-scrolled-under-footer='true'] .tabs-sidebar__footer::before {
+  background: color-mix(in srgb, var(--theme-fg-primary) 16%, transparent);
 }
 
 .tabs-sidebar__footer-item {
@@ -3796,7 +4225,7 @@ html, body, #app {
   height: 34px;
   padding: 0 8px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--sidebar-group-radius);
   background: transparent;
   /* Muted text colour at rest so the New Tab row reads as a secondary
    * affordance against the bright tab titles above. Brightens to the
@@ -4080,9 +4509,8 @@ html, body, #app {
 }
 
 :root.dark .horizontal-pinned-tab[data-active='true'] {
-  background: var(--theme-surface-panel);
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.06);
+  background: var(--window-c-tab-active-bg);
+  box-shadow: var(--window-c-tab-active-shadow);
 }
 
 :root.dark .horizontal-pinned-tab[data-active='true'][data-favicon-border='true'] {
@@ -4099,9 +4527,8 @@ html, body, #app {
 }
 
 :root.dark .horizontal-pinned-tab[data-active='true'][data-favicon-border='true']::before {
-  background: var(--theme-surface-panel);
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.18);
+  background: var(--window-c-tab-active-bg);
+  box-shadow: var(--window-c-tab-active-shadow);
 }
 
 .horizontal-pinned-tab[data-reordering='true'],
@@ -4219,20 +4646,12 @@ html, body, #app {
 }
 
 :root.dark .tab[data-active='true'] {
-  background: #0F0F12;
-}
-
-:root.dark body[data-chat-open='true'] .tab[data-active='true'] {
-  background: #1A1A1A;
+  background: var(--window-c-tab-active-bg);
+  box-shadow: var(--window-c-tab-active-shadow);
 }
 
 .window-frame[data-page-topbar-tint='true'] .tab[data-active='true'] {
   background: var(--window-c-tab-active-bg);
-}
-
-body[data-chat-open='true'] .window-frame[data-page-topbar-tint='true'] .tab[data-active='true'] {
-  background: var(--pane-bg-solid, #ffffff);
-  color: var(--theme-fg-primary, #000000);
 }
 
 .window-tabs-list:not([data-tab-dragging='true']) .tab:hover:not([data-active='true']),
@@ -4745,7 +5164,7 @@ body[data-chat-open='true'] .window-frame[data-page-topbar-tint='true'] .tab[dat
 }
 
 :root.dark .tab[data-in-group='true'][data-active='true'] {
-  background: #0F0F12;
+  background: var(--window-c-tab-active-bg);
 }
 
 .window-frame[data-page-topbar-tint='true'] .tab[data-in-group='true'][data-active='true'] {
@@ -4797,19 +5216,11 @@ body[data-chat-open='true'] .window-frame[data-page-topbar-tint='true'] .tab[dat
 }
 
 :root.dark .tab-flare svg {
-  fill: #0F0F12;
-}
-
-:root.dark body[data-chat-open='true'] .tab-flare svg {
-  fill: #1A1A1A;
+  fill: var(--window-c-tab-active-bg);
 }
 
 .window-frame[data-page-topbar-tint='true'] .tab[data-active='true'] .tab-flare svg {
   fill: var(--window-c-tab-active-bg);
-}
-
-body[data-chat-open='true'] .window-frame[data-page-topbar-tint='true'] .tab[data-active='true'] .tab-flare svg {
-  fill: var(--pane-bg-solid, #ffffff);
 }
 
 /* Shadow layer for active tab */
@@ -5074,19 +5485,11 @@ body[data-chat-open='true'] .window-frame[data-page-topbar-tint='true'] .tab[dat
 }
 
 :root.dark .tab-active-bg {
-  background: #0F0F12;
-}
-
-:root.dark body[data-chat-open='true'] .tab-active-bg {
-  background: #1A1A1A;
+  background: var(--window-c-tab-active-bg);
 }
 
 .window-frame[data-page-topbar-tint='true'] .tab[data-active='true'] .tab-active-bg {
   background: var(--window-c-tab-active-bg);
-}
-
-body[data-chat-open='true'] .window-frame[data-page-topbar-tint='true'] .tab[data-active='true'] .tab-active-bg {
-  background: var(--pane-bg-solid, #ffffff);
 }
 
 /* Tab favicon */
@@ -5105,10 +5508,6 @@ body[data-chat-open='true'] .window-frame[data-page-topbar-tint='true'] .tab[dat
 }
 
 .tab[data-active='true'] .tab-favicon {
-  background: var(--window-c-tab-active-favicon-bg);
-}
-
-body[data-chat-open='true'] .window-frame[data-page-topbar-tint='true'] .tab[data-active='true'] .tab-favicon {
   background: var(--window-c-tab-active-favicon-bg);
 }
 
@@ -5478,7 +5877,7 @@ body[data-chat-open='true'] .window-frame[data-page-topbar-tint='true'] .tab[dat
 :root[data-page='newtab'][data-theme='dark'],
 :root[data-start-chat-surface='true'].dark,
 :root[data-start-chat-surface='true'][data-theme='dark'] {
-  --newtab-bg: #0f0f14;
+  --newtab-bg: #000000;
   --newtab-fg: #f5f5f5;
   --newtab-fg-muted: #a3a0a2;
   --newtab-fg-subtle: #6f6a6c;
@@ -5491,7 +5890,7 @@ body[data-chat-open='true'] .window-frame[data-page-topbar-tint='true'] .tab[dat
   --newtab-inner-bg: rgba(0, 0, 0, 0.1);
 
   /* Mix against the dark surface instead of white so the tint stays subtle
-     against the #0f0f14 page bg. */
+     against the black page bg. */
   --newtab-row-selected-bg: color-mix(in srgb, rgba(var(--newtab-halo-rgb), 1) 22%, #18141c);
   --newtab-row-hover-bg: color-mix(in srgb, rgba(var(--newtab-halo-rgb), 1) 12%, #1a1720);
 
@@ -6052,7 +6451,7 @@ body[data-chat-open='true'] .window-frame[data-page-topbar-tint='true'] .tab[dat
   :root[data-page='newtab']:not(.dark):not([data-theme='light']) {
     color-scheme: dark;
 
-    --newtab-bg: #0f0f14;
+    --newtab-bg: #000000;
     --newtab-fg: #f5f5f5;
     --newtab-fg-muted: #a3a0a2;
     --newtab-fg-subtle: #6f6a6c;
@@ -6179,6 +6578,12 @@ body[data-chat-open='true'] .window-frame[data-page-topbar-tint='true'] .tab[dat
   min-height: 38px;
   max-height: 256px;
   height: auto;
+  color: var(--chat-input-text, var(--theme-fg-primary));
+  caret-color: var(--chat-input-text, var(--theme-fg-primary));
+}
+
+.chat-input-scroll.ProseMirror p.is-editor-empty:first-child::before {
+  color: var(--chat-input-placeholder, var(--theme-fg-disabled));
 }
 
 /* TipTap mention chip layout (inline-flex pill) used by both the input and
@@ -6550,12 +6955,19 @@ diffs-container {
   --newtab-submit-bg: var(--newtab-accent);
   --newtab-submit-bg-active: var(--newtab-accent);
   --newtab-submit-fg: #ffffff;
+  --chat-input-bg: var(--newtab-card-bg);
+  --chat-input-border: var(--newtab-card-border);
+  --chat-input-shadow: var(--newtab-card-shadow);
 }
 
 :root[data-page='newtab'].dark,
 :root[data-page='newtab'][data-theme='dark'],
 :root[data-start-chat-surface='true'].dark,
 :root[data-start-chat-surface='true'][data-theme='dark'] {
+  --newtab-bg: #000000;
+  --newtab-fg: #f5f5f5;
+  --newtab-fg-muted: #a3a0a2;
+  --newtab-fg-subtle: #6f6a6c;
   --newtab-title-fg: #f5f5f5;
   --newtab-card-bg: rgba(25, 25, 29, 0.92);
   --newtab-popover-bg: #19191d;
@@ -6568,6 +6980,60 @@ diffs-container {
   --newtab-submit-bg-active: var(--newtab-accent);
 }
 
+:root[data-page='newtab'],
+:root[data-page='newtab'] body,
+:root[data-page='newtab'] #app,
+:root[data-start-chat-surface='true'],
+:root[data-start-chat-surface='true'] body,
+:root[data-start-chat-surface='true'] #app {
+  background: var(--newtab-bg);
+}
+
+:root[data-private-browsing='true'] {
+  color-scheme: dark;
+  --window-c-bg-base: #101016;
+  --pane-bg-solid: #101016;
+  --theme-bg-primary: #101016;
+  --theme-bg-secondary: rgba(255, 255, 255, 0.06);
+  --theme-fg-primary: #f7f4ff;
+  --theme-fg-secondary: rgba(235, 228, 255, 0.72);
+  --theme-fg-tertiary: rgba(235, 228, 255, 0.54);
+  --theme-border-subtle: rgba(196, 181, 253, 0.16);
+  --theme-border-strong: rgba(196, 181, 253, 0.26);
+  --theme-accent: #b9a7ff;
+  --chat-canvas: #101016;
+  --chat-canvas-scrim: rgba(16, 16, 22, 0.86);
+  --chat-user-bubble-bg: rgba(185, 167, 255, 0.18);
+  --chat-user-bubble-text: #f7f4ff;
+}
+
+:root[data-page='newtab'][data-private-browsing='true'],
+:root[data-start-chat-surface='true'][data-private-browsing='true'] {
+  color-scheme: dark;
+  --newtab-bg: #101016;
+  --newtab-fg: #f7f4ff;
+  --newtab-fg-muted: rgba(235, 228, 255, 0.72);
+  --newtab-fg-subtle: rgba(235, 228, 255, 0.46);
+  --newtab-title-fg: #f7f4ff;
+  --newtab-card-bg: rgba(31, 29, 42, 0.94);
+  --newtab-popover-bg: #1d1b28;
+  --newtab-card-border: rgba(196, 181, 253, 0.18);
+  --newtab-card-shadow: 0 18px 48px rgba(8, 7, 13, 0.38),
+    0 0 0 1px rgba(196, 181, 253, 0.08);
+  --newtab-accent: #b9a7ff;
+  --newtab-project-strip-bg: transparent;
+  --newtab-row-selected-bg: rgba(185, 167, 255, 0.18);
+  --newtab-row-hover-bg: rgba(185, 167, 255, 0.11);
+  --newtab-pill-bg: rgba(255, 255, 255, 0.06);
+  --newtab-pill-border: rgba(196, 181, 253, 0.16);
+  --newtab-pill-hover-bg: rgba(185, 167, 255, 0.12);
+  --newtab-control-hover-bg: rgba(185, 167, 255, 0.12);
+  --newtab-control-active-bg: rgba(185, 167, 255, 0.18);
+  --newtab-submit-bg: #6f5bd6;
+  --newtab-submit-bg-active: #7d68ec;
+  --newtab-submit-fg: #ffffff;
+}
+
 .newtab-root {
   align-items: flex-start;
   padding: clamp(112px, 34vh, 280px) clamp(16px, 4vw, 32px) 32px;
@@ -6577,6 +7043,13 @@ diffs-container {
 .newtab-root::before,
 .newtab-root::after {
   opacity: 0.12;
+}
+
+:root[data-page='newtab'].dark .newtab-root::before,
+:root[data-page='newtab'][data-theme='dark'] .newtab-root::before,
+:root[data-page='newtab'].dark .newtab-root::after,
+:root[data-page='newtab'][data-theme='dark'] .newtab-root::after {
+  opacity: 0;
 }
 
 .newtab-stack {
@@ -6690,22 +7163,6 @@ diffs-container {
   min-height: 178px;
 }
 
-.newtab-composer-shell--drag-over {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 20px;
-  border: 2px dashed color-mix(in srgb, var(--newtab-fg-subtle) 58%, transparent);
-  background: color-mix(in srgb, var(--newtab-card-bg) 94%, white);
-  box-shadow: none;
-}
-
-:root[data-page='newtab'].dark .newtab-composer-shell--drag-over,
-:root[data-page='newtab'][data-theme='dark'] .newtab-composer-shell--drag-over {
-  background: color-mix(in srgb, var(--newtab-card-bg) 88%, rgba(255, 255, 255, 0.08));
-  border-color: color-mix(in srgb, var(--newtab-fg-muted) 40%, transparent);
-}
-
 .newtab-attachment-strip {
   display: flex;
   flex-direction: row;
@@ -6720,30 +7177,9 @@ diffs-container {
   display: none;
 }
 
-.newtab-drop-target {
-  pointer-events: none;
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-}
-
-.newtab-drop-target-title {
-  margin: 0;
-  color: var(--newtab-fg);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.25;
-}
-
-.newtab-drop-target-description {
-  margin: 5px 0 0;
-  color: var(--newtab-fg-muted);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.25;
+.newtab-composer-shell[data-newtab-file-drop-active='true'] {
+  border-color: rgb(96 165 250);
+  box-shadow: var(--newtab-card-shadow);
 }
 
 .newtab-input-row {
@@ -8353,6 +8789,11 @@ body[data-debug-layout='true'] .browser-split-cell::before {
 }
 
 .internal-chat-page {
+  --chat-input-send-bg: rgba(var(--newtab-halo-rgb, 67, 101, 245), 1);
+  --chat-input-send-bg-hover: color-mix(in srgb, var(--chat-input-send-bg) 88%, #000);
+  --chat-input-send-fg: #ffffff;
+  --chat-user-bubble-bg: color-mix(in srgb, var(--chat-input-send-bg) 24%, var(--window-c-bg-base, #ffffff));
+  --chat-user-bubble-text: var(--theme-fg-primary, #111);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -8406,7 +8847,8 @@ body[data-debug-layout='true'] .browser-split-cell::before {
   max-width: 560px;
   padding: 10px 14px;
   border-radius: 18px;
-  background: var(--theme-bg-tertiary, #eef0f7);
+  color: var(--chat-user-bubble-text, var(--theme-fg-primary, #111));
+  background: var(--chat-user-bubble-bg, #eef0f7);
 }
 
 .internal-chat-page__message--assistant {
@@ -8460,8 +8902,12 @@ body[data-debug-layout='true'] .browser-split-cell::before {
 .internal-chat-page__send {
   padding: 0 16px;
   border: 0;
-  color: #fff;
-  background: var(--theme-accent, #0a84ff);
+  color: var(--chat-input-send-fg, #fff);
+  background: var(--chat-input-send-bg, var(--theme-accent, #0a84ff));
+}
+
+.internal-chat-page__send:hover:not(:disabled) {
+  background: var(--chat-input-send-bg-hover, var(--theme-accent, #0a84ff));
 }
 
 .internal-chat-page__send:disabled {

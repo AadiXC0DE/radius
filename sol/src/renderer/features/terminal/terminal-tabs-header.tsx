@@ -47,7 +47,7 @@ export function TerminalTabsHeader({
   title,
 }: TerminalTabsHeaderProps) {
   return (
-    <header className="flex h-10 shrink-0 items-center gap-1.5 bg-white px-1.5">
+    <header className="flex h-10 shrink-0 items-center gap-1.5 bg-white px-1.5 dark:bg-neutral-950">
       <div className="flex min-w-0 items-center gap-1.5" role="tablist" aria-label="Project terminals">
         <LayoutGroup id={layoutGroupId}>
           {tabs.map((tab) => {
@@ -65,8 +65,8 @@ export function TerminalTabsHeader({
                   isDraggedTab ? 'relative z-20' : ''
                 } ${
                   isActiveTab
-                    ? 'bg-neutral-100 text-neutral-900'
-                    : 'bg-transparent text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900'
+                    ? 'bg-neutral-100 text-neutral-900 dark:bg-neutral-800 dark:text-neutral-100'
+                    : 'bg-transparent text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100'
                 }`}
                 style={isDraggedTab ? { x: tabDragVisual.offsetX } : undefined}
                 role="tab"
@@ -81,7 +81,7 @@ export function TerminalTabsHeader({
                   <SquareTerminal className="absolute inset-0 size-3.5 text-current group-hover:hidden group-focus-within:hidden" />
                   <button
                     type="button"
-                    className="absolute -inset-0.5 hidden items-center justify-center rounded-lg text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 group-hover:flex group-focus-within:flex"
+                    className="absolute -inset-0.5 hidden items-center justify-center rounded-lg text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 group-hover:flex group-focus-within:flex dark:text-neutral-400 dark:hover:bg-neutral-700 dark:hover:text-neutral-100"
                     title={tabs.length <= 1 ? 'Close' : 'Close terminal'}
                     aria-label="Close terminal tab"
                     onPointerDown={(event) => event.stopPropagation()}
@@ -101,7 +101,7 @@ export function TerminalTabsHeader({
       </div>
       <button
         type="button"
-        className="flex size-7 shrink-0 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
+        className="flex size-7 shrink-0 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900 disabled:opacity-40 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
         title="New terminal"
         aria-label="New terminal"
         onClick={onNewTerminal}
@@ -111,7 +111,7 @@ export function TerminalTabsHeader({
       </button>
       <button
         type="button"
-        className="ml-auto flex size-7 shrink-0 items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
+        className="ml-auto flex size-7 shrink-0 items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
         title="Pop out terminal"
         aria-label="Pop out terminal"
         onClick={() => onPopOutTerminal(activeInstanceId)}
@@ -120,7 +120,7 @@ export function TerminalTabsHeader({
       </button>
       <button
         type="button"
-        className="flex size-7 shrink-0 items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
+        className="flex size-7 shrink-0 items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
         title="Minimize terminal"
         aria-label="Minimize terminal"
         onClick={onMinimizeTerminal}

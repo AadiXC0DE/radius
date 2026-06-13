@@ -17,8 +17,8 @@ import type {
   ThinkingItem,
   ToolItem,
 } from '@inspector/chat-core'
-import { extractPlanDocumentPayload } from '../../../../../../packages/chat-ui/src/tools/PlanDocument/payload.ts'
 import type { BrowserShellAgentAuthStatuses } from '@shared/agent-auth/contracts'
+import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
 
 // 1x1 transparent gif used as a fallback when an attachment preview URL
 // can't be resolved (rather than rendering a broken-image icon).
@@ -44,6 +44,15 @@ export interface UserMessageEntryRecord {
   entry: UserMessageEntry
 }
 
+export interface ModelChangeEvent {
+  key: string
+  beforeUserMessageKey: string
+  fromModelId: string
+  toModelId: string
+  fromModelLabel: string
+  toModelLabel: string
+}
+
 export interface PendingPermissionSurface {
   pendingPermissionItem: ToolItem | null
   transcriptAgentRuns: AgentRunEntry[]
@@ -54,6 +63,19 @@ export interface CompletedPlanSurface {
   markdown: string
   title: string
   turnIndex: number
+}
+
+type PlanDocumentPayloadShape = {
+  args?: { markdown?: unknown }
+  result?: { success?: { markdown?: unknown; title?: unknown } }
+}
+
+export interface CompletedPlanReplyVisibilityInput {
+  isStreaming: boolean
+  latestCompletedPlan: CompletedPlanSurface | null
+  latestUserTurnIndex: number
+  handledPlanKey: string | undefined
+  lastTurnEnd?: BrowserShellChatEndPayload | null
 }
 
 /**
@@ -169,6 +191,46 @@ export function buildUserMessageEntryRecords(
   return records
 }
 
+function defaultModelLabel(modelId: string): string {
+  const modelName = modelId.split('/').pop() || modelId
+  return modelName
+    .split('-')
+    .filter(Boolean)
+    .map((part) => {
+      if (/^gpt$/i.test(part)) return 'GPT'
+      if (/^api$/i.test(part)) return 'API'
+      return part.charAt(0).toUpperCase() + part.slice(1)
+    })
+    .join(' ')
+}
+
+export function buildModelChangeEvents(
+  entries: readonly UserMessageEntry[],
+  resolveModelLabel: (modelId: string) => string = defaultModelLabel,
+): ModelChangeEvent[] {
+  const events: ModelChangeEvent[] = []
+  let previousModelId: string | undefined
+
+  for (const entry of entries) {
+    if (entry.delivery === 'steer') continue
+    const modelId = entry.modelId?.trim()
+    if (!modelId) continue
+    if (previousModelId && previousModelId !== modelId) {
+      events.push({
+        key: `model-change-${entry.key}`,
+        beforeUserMessageKey: entry.key,
+        fromModelId: previousModelId,
+        toModelId: modelId,
+        fromModelLabel: resolveModelLabel(previousModelId),
+        toModelLabel: resolveModelLabel(modelId),
+      })
+    }
+    previousModelId = modelId
+  }
+
+  return events
+}
+
 export type ProviderConnectionStatus = {
   pi: boolean
 }
@@ -188,12 +250,20 @@ export function buildProviderConnectionStatus(
 
 function findCompletedPlanInTool(item: ToolItem, turnIndex: number): CompletedPlanSurface | null {
   if (item.status !== 'completed') return null
-  const plan = extractPlanDocumentPayload(item)
-  if (!plan) return null
+  if (item.toolName?.toLowerCase() !== 'codexplan') return null
+  const payload = item.payload as PlanDocumentPayloadShape | undefined
+  const rawMarkdown = payload?.result?.success?.markdown ?? payload?.args?.markdown
+  const markdown = typeof rawMarkdown === 'string'
+    ? rawMarkdown
+    : rawMarkdown == null
+      ? ''
+      : String(rawMarkdown)
+  if (!markdown.trim()) return null
+  const rawTitle = payload?.result?.success?.title
   return {
     item,
-    markdown: plan.markdown.trim(),
-    title: plan.title,
+    markdown: markdown.trim(),
+    title: typeof rawTitle === 'string' && rawTitle.trim() ? rawTitle : item.label || 'Plan',
     turnIndex,
   }
 }
@@ -252,6 +322,19 @@ export function findLatestCompletedPlanSurface(agentRuns: readonly AgentRunEntry
     }
   }
   return null
+}
+
+export function shouldOfferCompletedPlanReply({
+  isStreaming,
+  latestCompletedPlan,
+  latestUserTurnIndex,
+  handledPlanKey,
+  lastTurnEnd,
+}: CompletedPlanReplyVisibilityInput): boolean {
+  if (isStreaming || !latestCompletedPlan) return false
+  if (lastTurnEnd && !lastTurnEnd.ok) return false
+  if (latestCompletedPlan.turnIndex < latestUserTurnIndex) return false
+  return latestCompletedPlan.item.key !== handledPlanKey
 }
 
 function findPendingPermissionToolInTool(item: ToolItem): ToolItem | null {
@@ -463,21 +546,26 @@ export function buildAttachmentNote(attachments: Array<{ originalName: string }>
  *
  * The keys mirror the variables consumed by `browser-shell.css`:
  * `--chat-input-send-bg`, `--chat-input-send-bg-hover`,
- * `--chat-page-glow-primary-{start,mid}` and the `-secondary-` /
- * `-dark` variants.
+ * `--chat-page-glow-primary-{start,mid}` and the `-secondary-` variants.
+ * Dark surfaces intentionally keep the page background flat, so their glow
+ * variables resolve to transparent while the send-button accent stays tinted.
  */
 export function buildChatSurfaceAccentStyle(accent: string): React.CSSProperties {
   return {
     ['--chat-input-send-bg' as string]: accent,
     ['--chat-input-send-bg-hover' as string]: accent,
+    ['--chat-user-bubble-bg' as string]: 'color-mix(in srgb, var(--chat-input-send-bg) 24%, var(--chat-canvas, #ffffff))',
+    ['--chat-user-bubble-text' as string]: 'var(--theme-fg-primary)',
+    ['--chat-inline-bubble-read-bg' as string]: 'var(--chat-user-bubble-bg)',
+    ['--chat-inline-bubble-read-text' as string]: 'var(--chat-user-bubble-text)',
     ['--chat-page-glow-primary-start' as string]: `color-mix(in srgb, ${accent} 4%, transparent)`,
     ['--chat-page-glow-primary-mid' as string]: `color-mix(in srgb, ${accent} 1%, transparent)`,
     ['--chat-page-glow-secondary-start' as string]: `color-mix(in srgb, ${accent} 5%, transparent)`,
     ['--chat-page-glow-secondary-mid' as string]: `color-mix(in srgb, ${accent} 1%, transparent)`,
-    ['--chat-page-glow-primary-start-dark' as string]: `color-mix(in srgb, ${accent} 22%, transparent)`,
-    ['--chat-page-glow-primary-mid-dark' as string]: `color-mix(in srgb, ${accent} 7%, transparent)`,
-    ['--chat-page-glow-secondary-start-dark' as string]: `color-mix(in srgb, ${accent} 14%, transparent)`,
-    ['--chat-page-glow-secondary-mid-dark' as string]: `color-mix(in srgb, ${accent} 5%, transparent)`,
+    ['--chat-page-glow-primary-start-dark' as string]: 'transparent',
+    ['--chat-page-glow-primary-mid-dark' as string]: 'transparent',
+    ['--chat-page-glow-secondary-start-dark' as string]: 'transparent',
+    ['--chat-page-glow-secondary-mid-dark' as string]: 'transparent',
   }
 }
 

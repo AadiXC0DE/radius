@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { unstable_batchedUpdates } from 'react-dom'
+import { agentTabsOwnershipStore } from '@renderer/features/tabs/agent-tabs/agent-tabs-ownership-store'
 import {
   closeDevToolsForWebContents,
   openDevToolsForPreference,
@@ -31,6 +32,7 @@ import {
 import {
   ensureTabPreviewSource,
   getCachedTabPreviewSource,
+  hasRealTabPreviewSource,
   pruneTabPreviewSources,
 } from '@renderer/features/tabs/lib/web-contents-preview'
 import { useTabManagerSnapshot } from './use-tab-manager-snapshot'
@@ -710,7 +712,7 @@ export type BrowserTabActionOptions = {
   navigationMode?: BrowserTabNavigationMode
 }
 
-const SITE_DETAILS_SETTINGS_URL = 'chrome://settings/content/siteDetails?site='
+const SITE_DETAILS_SETTINGS_URL = 'sol://settings/content/siteDetails?site='
 const LOG_NEWTAB_COMMANDS = import.meta.env.DEV
 
 function createInitialBrowserState(initialUrl: string): BrowserState {
@@ -737,6 +739,12 @@ function restoredObservedStateForTab(
   return {
     url: tab.url,
     title: tab.title ?? '',
+    ...(tab.favicons?.length
+      ? {
+          favicons: tab.favicons,
+          favicon: tab.favicons[0],
+        }
+      : {}),
     loading: false,
     loadProgress: 1,
     canGoBack: typeof activeHistoryIndex === 'number' && activeHistoryIndex > 0,
@@ -834,6 +842,53 @@ function parsePersistedSnapshotValue(value: unknown): PersistedTabGroupsSnapshot
   }
 }
 
+function toUserFacingNavigationHistory(
+  navigationHistory: BrowserShellPersistedNavigationHistory | undefined,
+): BrowserShellPersistedNavigationHistory | undefined {
+  if (!navigationHistory) return undefined
+  let changed = false
+  const entries = navigationHistory.entries.map((entry) => {
+    const url = toUserFacingInternalPageUrl(entry.url)
+    if (url === entry.url) return entry
+    changed = true
+    return { ...entry, url }
+  })
+  return changed ? { ...navigationHistory, entries } : navigationHistory
+}
+
+function resolveNavigationHistoryLoadUrls(
+  navigationHistory: BrowserShellPersistedNavigationHistory | undefined,
+): BrowserShellPersistedNavigationHistory | undefined {
+  if (!navigationHistory) return undefined
+  let changed = false
+  const entries = navigationHistory.entries.map((entry) => {
+    const url = resolveInternalPageAlias(entry.url)
+    if (url === entry.url) return entry
+    changed = true
+    return { ...entry, url }
+  })
+  return changed ? { ...navigationHistory, entries } : navigationHistory
+}
+
+function resolvePersistedSnapshotLoadUrls(
+  snapshot: PersistedTabGroupsSnapshot,
+): PersistedTabGroupsSnapshot {
+  let changed = false
+  const tabs = snapshot.tabs.map((tab) => {
+    const url = resolveInternalPageAlias(tab.url)
+    const navigationHistory = resolveNavigationHistoryLoadUrls(tab.navigationHistory)
+    const tabChanged = url !== tab.url || navigationHistory !== tab.navigationHistory
+    if (!tabChanged) return tab
+    changed = true
+    return {
+      ...tab,
+      url,
+      ...(navigationHistory ? { navigationHistory } : {}),
+    }
+  })
+  return changed ? { ...snapshot, tabs } : snapshot
+}
+
 function writeLocalTabGroupsSnapshot(snapshot: PersistedTabGroupsSnapshot): void {
   if (typeof window === 'undefined') return
   try {
@@ -917,7 +972,7 @@ function navigationHistorySnapshotForWebContents(
       }))
       .filter((entry) => entry.url.length > 0)
       .map((entry) => ({
-        url: entry.url,
+        url: toUserFacingInternalPageUrl(entry.url),
         ...(entry.title ? { title: entry.title } : {}),
       }))
     const activeIndex = navigationHistory.getActiveIndex()
@@ -1152,7 +1207,7 @@ function isDownloadsInternalPageInfo(info: unknown): boolean {
 function isLegacyDownloadsFallbackPage(webContents: WebContentsHandle): boolean {
   const typed = webContents as BrowserWebContentsHandle
   if (isDownloadsInternalPageInfo(typed.internalPages?.getInfo?.())) return true
-  return (webContents.url || '').startsWith('browser-shell://downloads')
+  return isDownloadsUrl(webContents.url || '')
 }
 
 function postDownloadsListToInternalPage(webContents: WebContentsHandle): void {
@@ -1803,8 +1858,8 @@ export function useContentViewRuntime(options: {
         for (const tab of browser.tabs) {
           if (cancelled || warmed >= TAB_PREVIEW_WARM_MAX_TABS) break
           if (tab.tabId === activeTabId) continue
-          const cachedPreview = getCachedTabPreviewSource(tab.tabId)
-          if (cachedPreview?.previewDataUri || cachedPreview?.thumbnailDataUri) continue
+          const cachedPreview = getCachedTabPreviewSource(tab)
+          if (hasRealTabPreviewSource(cachedPreview)) continue
           const wc = getWebContentsById(tab.tabId)
           if (!wc || wc.isDestroyed) continue
           warmed += 1
@@ -2142,7 +2197,7 @@ export function useContentViewRuntime(options: {
         const activeIndex = snapshot.activeTabIndex ?? 0
         if (typeof window.webContents?.restoreWindowSession === 'function') {
           try {
-            const restored = window.webContents.restoreWindowSession(snapshot, {
+            const restored = window.webContents.restoreWindowSession(resolvePersistedSnapshotLoadUrls(snapshot), {
               partition: manager.partition,
               allowPopups: true,
               allowChromeHistory,
@@ -2289,7 +2344,7 @@ export function useContentViewRuntime(options: {
       createNewtabCommandHandlers({
         activeWebContents,
         state: newtabCommandStateRef.current,
-        onOpenUrl: (url) => activeWebContents.loadURL(url),
+        onOpenUrl: (url) => activeWebContents.loadURL(resolveInternalPageAlias(url)),
         onStartChat: dispatchNewtabStartChat,
         onAttachFiles: dispatchNewtabAttachFiles,
         onAttachProject: dispatchNewtabAttachProject,
@@ -2706,6 +2761,15 @@ export function useContentViewRuntime(options: {
     })
   }, [browser.tabs, getActiveWebContents])
 
+  // Ownership lives in an external store mutated from IPC handling; subscribe
+  // so ownership flips (claim/release/hand-over) re-run persistence even when
+  // no tab or group state changed in the same commit. Without this, a tab
+  // handed back to the user right before quit could be missing from restore.
+  const agentTabOwnershipVersion = React.useSyncExternalStore(
+    agentTabsOwnershipStore.subscribe,
+    agentTabsOwnershipStore.getVersion,
+  )
+
   const saveCurrentTabSessionSnapshot = React.useCallback(async (): Promise<boolean> => {
     if (!browser.ready || offTheRecord || typeof window === 'undefined') return false
     return savePersistedTabGroupsSnapshot(serializeTabGroupsSnapshot(
@@ -2715,12 +2779,15 @@ export function useContentViewRuntime(options: {
       })),
       tabGroups,
       activeTabId,
+      // Agent-owned pages belong to their conversation, not the window:
+      // they never enter the restored session.
+      { excludeTabIds: agentTabsOwnershipStore.ownedTabIds() },
     ))
   }, [activeTabId, browser.ready, browser.tabs, getTabChatRestoreMetadata, offTheRecord, tabGroups])
 
   React.useEffect(() => {
     void saveCurrentTabSessionSnapshot()
-  }, [pinnedTabIds, saveCurrentTabSessionSnapshot])
+  }, [agentTabOwnershipVersion, pinnedTabIds, saveCurrentTabSessionSnapshot])
 
   React.useEffect(() => {
     if (offTheRecord || typeof window === 'undefined') return
@@ -2961,9 +3028,10 @@ export function useContentViewRuntime(options: {
       const target = await resolveTargetUrl(rawValue, initialUrl)
       if (!target) return null
       const loadTarget = resolveInternalPageAlias(target)
+      const displayTarget = toUserFacingInternalPageUrl(loadTarget)
 
       if (!options?.tabId || options.tabId === activeTabId) {
-        setBrowser((prev) => ({ ...prev, currentUrl: target, loading: true }))
+        setBrowser((prev) => ({ ...prev, currentUrl: displayTarget, loading: true }))
       }
 
       const typed = wc as BrowserWebContentsHandle
@@ -2979,7 +3047,7 @@ export function useContentViewRuntime(options: {
       } else {
         wc.loadURL(loadTarget)
       }
-      return target
+      return displayTarget
     },
     [activeTabId, getTargetWebContents, initialUrl],
   )
@@ -2992,6 +3060,7 @@ export function useContentViewRuntime(options: {
       const target = await resolveTargetUrl(rawValue, initialUrl)
       if (!target) return null
       const loadTarget = resolveInternalPageAlias(target)
+      const displayTarget = toUserFacingInternalPageUrl(loadTarget)
       const typed = wc as BrowserWebContentsHandle
       if (typeof typed.executeJavaScript !== 'function') {
         return loadAddress(rawValue, { ...options, navigationMode: 'replace' })
@@ -3017,10 +3086,10 @@ export function useContentViewRuntime(options: {
       }
 
       if (!options?.tabId || options.tabId === activeTabId) {
-        setBrowser((prev) => ({ ...prev, currentUrl: target, loading: false }))
+        setBrowser((prev) => ({ ...prev, currentUrl: displayTarget, loading: false }))
       }
       syncTabs({ loading: false }, wc.id)
-      return target
+      return displayTarget
     },
     [activeTabId, getTargetWebContents, initialUrl, loadAddress, syncTabs],
   )
@@ -3128,14 +3197,14 @@ export function useContentViewRuntime(options: {
       } | undefined
       const groupId = tabGroups.find((group) => group.tabIds.includes(wc.id))?.id
       return {
-        url: wc.url || 'about:blank',
+        url: toUserFacingInternalPageUrl(wc.url) || 'about:blank',
         tabIndex,
         active: activeTabId === wc.id,
         pinned: pinnedTabIdSetRef.current.has(wc.id) || typed.pinned === true,
         muted: typed.muted === true || observed?.muted === true,
         frozen: typed.frozen === true || observed?.frozen === true,
         discarded: typed.discarded === true || observed?.discarded === true,
-        navigationHistory: navigationHistorySnapshotForWebContents(wc),
+        navigationHistory: toUserFacingNavigationHistory(navigationHistorySnapshotForWebContents(wc)),
         ...(wc.title ? { title: wc.title } : {}),
         ...(typed.autoDiscardable === false || observed?.autoDiscardable === false
           ? { autoDiscardable: false }
@@ -3198,7 +3267,7 @@ export function useContentViewRuntime(options: {
       const activeIndex = snapshot.activeTabIndex ?? 0
       if (typeof window.webContents?.restoreWindowSession === 'function') {
         try {
-          const restored = window.webContents.restoreWindowSession(snapshot, {
+          const restored = window.webContents.restoreWindowSession(resolvePersistedSnapshotLoadUrls(snapshot), {
             partition: manager.partition,
             allowPopups: true,
             allowChromeHistory,
@@ -3487,12 +3556,18 @@ export function useContentViewRuntime(options: {
       const index = allTabs.findIndex((wc) => wc.id === tabId)
       const wc = allTabs[index]
       if (!wc) return
+      const openerTabId = typeof wc.openerTabId === 'number' ? wc.openerTabId : null
+      const openerStillOpen = openerTabId !== null &&
+        openerTabId !== tabId &&
+        allTabs.some((candidate) => candidate.id === openerTabId)
       const nextActiveTabId = activeTabId === tabId
-        ? tabToActivateAfterClosingTabSlot(
-            tabSlots,
-            tabId,
-            allTabs.map((tab) => tab.id),
-          )
+        ? openerStillOpen
+          ? openerTabId
+          : tabToActivateAfterClosingTabSlot(
+              tabSlots,
+              tabId,
+              allTabs.map((tab) => tab.id),
+            )
         : activeTabId
       const slotsResult = removeTabFromSlots(tabSlots, tabId)
       const sourceGroup = tabGroups.find((group) => group.tabIds.includes(tabId))
@@ -3509,6 +3584,22 @@ export function useContentViewRuntime(options: {
     },
     [activeTabId, createTab, manager, recordRecentlyClosedTab, syncTabs, tabGroups, tabSlots],
   )
+
+  React.useEffect(() => {
+    const cleanups: Array<() => void> = []
+    for (const wc of managerSnapshot.tabs) {
+      const handleCloseRequested = () => {
+        void closeTab(wc.id)
+      }
+      wc.addEventListener('close', handleCloseRequested)
+      cleanups.push(() => {
+        wc.removeEventListener('close', handleCloseRequested)
+      })
+    }
+    return () => {
+      for (const cleanup of cleanups) cleanup()
+    }
+  }, [closeTab, managerSnapshot.tabs])
 
   const clearEditingTabGroupIfEmpty = React.useCallback(() => {
     const liveTabIds = new Set(manager.list().map((wc) => wc.id))
@@ -3870,8 +3961,23 @@ export function useContentViewRuntime(options: {
   }, [tabGroups])
 
   const restoreTabGroupMembership = React.useCallback((tabId: number, target: TabGroupMembershipTarget) => {
+    // The renderer model alone is not enough: the claim moved the tab in the
+    // NATIVE strip too (addTabToGroup → groupTabs), and native membership
+    // wins reconciliation — without the mirror call here the tab visibly
+    // stays in the Agent Tabs group after release.
+    const targetGroup = target ? tabGroups.find((group) => group.id === target.groupId) ?? null : null
+    const nativeGroupId = resolveNativeTabGroupId(targetGroup ?? target?.groupId ?? null)
+    try {
+      if (nativeGroupId !== null) {
+        window.webContents?.groupTabs?.([tabId], { groupId: nativeGroupId })
+      } else {
+        window.webContents?.ungroupTabs?.([tabId])
+      }
+    } catch (error) {
+      console.warn('[browser-shell] failed to restore native tab group membership', error)
+    }
     setTabGroups((prev) => moveTabGroupMembership(prev, tabId, target))
-  }, [])
+  }, [tabGroups])
 
   const subscribePopupOpened = React.useCallback((listener: (event: BrowserPopupOpenEvent) => void) => {
     popupOpenListenersRef.current.add(listener)

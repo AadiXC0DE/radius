@@ -40,7 +40,7 @@ import {
   resolveProfileSearchProvider,
   type SearchProvider,
 } from '@shared/navigation/intent'
-import { isNewtabUrl, NEWTAB_URL } from '@shared/internal-pages/urls'
+import { isNewtabUrl, NEWTAB_URL, resolveInternalPageAlias } from '@shared/internal-pages/urls'
 import type { PageZoomIndicatorState } from '@shared/page-zoom'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
@@ -51,6 +51,7 @@ import {
   getCachedFaviconDataUri,
 } from '@renderer/shared/lib/favicon-cache'
 import { useDragOrClick } from '@renderer/shared/hooks/use-drag-or-click'
+import { HatGlasses } from '@renderer/shared/icons/hat-glasses'
 import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import { FIND_COMMAND_EVENT } from '@renderer/features/shell/lib/find-in-page-result'
 
@@ -733,13 +734,14 @@ function SiteSettingsIcon({ className }: { className?: string }) {
 
 interface SiteMenuTriggerButtonProps {
   pendingPermission: PendingPermissionPrompt | null
+  privateBrowsing?: boolean
   registerPermissionAnchor?: (rect: DOMRect | null) => void
   siteMenuOpen: boolean
   onClick: () => void
 }
 const SiteMenuTriggerButton = React.forwardRef<HTMLButtonElement, SiteMenuTriggerButtonProps>(
   function SiteMenuTriggerButton(
-    { pendingPermission, registerPermissionAnchor, siteMenuOpen, onClick },
+    { pendingPermission, privateBrowsing = false, registerPermissionAnchor, siteMenuOpen, onClick },
     ref,
   ) {
     const localRef = useRef<HTMLButtonElement | null>(null)
@@ -763,9 +765,10 @@ const SiteMenuTriggerButton = React.forwardRef<HTMLButtonElement, SiteMenuTrigge
       return () => registerPermissionAnchor(null)
     }, [pendingPermission, registerPermissionAnchor])
 
-    const ariaLabel = pendingPermission
+    const baseAriaLabel = pendingPermission
       ? `${pendingPermission.kind} permission requested for ${pendingPermission.host}`
       : 'Site settings'
+    const ariaLabel = privateBrowsing ? `${baseAriaLabel} (private browsing)` : baseAriaLabel
 
     return (
       <Tooltip title={ariaLabel}>
@@ -775,7 +778,7 @@ const SiteMenuTriggerButton = React.forwardRef<HTMLButtonElement, SiteMenuTrigge
           aria-label={ariaLabel}
           aria-haspopup="menu"
           aria-expanded={siteMenuOpen}
-          className={`flex h-6 w-6 items-center justify-center rounded-md border border-transparent bg-transparent text-[var(--theme-fg-muted)] transition-colors hover:bg-[var(--browser-chrome-hover-bg)] hover:text-[var(--theme-fg-primary)] ${
+          className={`relative flex h-6 w-6 items-center justify-center rounded-md border border-transparent bg-transparent text-[var(--theme-fg-muted)] transition-colors hover:bg-[var(--browser-chrome-hover-bg)] hover:text-[var(--theme-fg-primary)] ${
             siteMenuOpen ? 'bg-[var(--browser-chrome-hover-bg)] text-[var(--theme-fg-primary)]' : ''
           }`}
           onMouseDown={(event) => {
@@ -789,6 +792,11 @@ const SiteMenuTriggerButton = React.forwardRef<HTMLButtonElement, SiteMenuTrigge
           }}
         >
           <SiteSettingsIcon className="size-[16px]" />
+          {privateBrowsing ? (
+            <span className="browser-private-site-badge" aria-hidden="true">
+              <HatGlasses size={9} strokeWidth={2.1} />
+            </span>
+          ) : null}
         </button>
       </Tooltip>
     )
@@ -920,6 +928,7 @@ function AddressBar({
 
   const inputRef = useRef<HTMLInputElement>(null)
   const currentProfile = useCurrentProfile()
+  const privateBrowsing = currentProfile?.offTheRecord === true
   const profileSearchProvider = useMemo(
     () => resolveProfileSearchProvider(currentProfile as { searchProvider?: Partial<SearchProvider> | null } | null),
     [currentProfile],
@@ -1644,7 +1653,7 @@ function AddressBar({
           onOpenAdvancedSettings?.()
           return
         case 'open-threat-protection-settings':
-          onSubmit('chrome://settings/security')
+          onSubmit('sol://settings/security')
           return
         case 'prune-expired-threat-rules': {
           const security = (webContents as SecurityCapableWebContents | null)?.security
@@ -1838,10 +1847,10 @@ function AddressBar({
         return true
       case 'clear-browsing-data':
       case 'clear-browsing-data-incognito':
-        onSubmit('chrome://settings/clearBrowserData')
+        onSubmit('sol://settings/clearBrowserData')
         return true
       case 'manage-passwords':
-        onSubmit('chrome://password-manager/passwords')
+        onSubmit('sol://password-manager/passwords')
         return true
       default:
         console.warn('[address-bar] unsupported native omnibox action command', command)
@@ -2193,6 +2202,14 @@ function AddressBar({
               disposition,
             } as const
           : null
+        const selectedSuggestionAliasTarget = selectedSuggestion?.url
+          ? resolveInternalPageAlias(selectedSuggestion.url)
+          : ''
+        const selectedSuggestionNeedsRendererNavigation = Boolean(
+          selectedSuggestion?.requestId &&
+          selectedSuggestion?.url &&
+          selectedSuggestionAliasTarget !== selectedSuggestion.url,
+        )
         if (
           selectedNativeSuggestion.index >= 0 &&
           selectedSuggestion?.type !== 'keyword-scope-placeholder'
@@ -2237,7 +2254,12 @@ function AddressBar({
           await onSwitchToTab?.(openTabTarget.tabId)
           return true
         }
-        if (selectionPayload && selectedSuggestion?.requestId && omnibox?.openSelection) {
+        if (
+          selectionPayload &&
+          selectedSuggestion?.requestId &&
+          omnibox?.openSelection &&
+          !selectedSuggestionNeedsRendererNavigation
+        ) {
           const openResult = await omnibox.openSelection(selectionPayload)
           if (openResult.handled) {
             if (openResult.command) {
@@ -2262,7 +2284,9 @@ function AddressBar({
           return true
         }
         const nativeTarget = selectedSuggestion?.requestId && selectedSuggestion.url
-          ? selectedSuggestion.url
+          ? selectedSuggestionNeedsRendererNavigation
+            ? selectedSuggestionAliasTarget
+            : selectedSuggestion.url
           : ''
         onSubmit(nativeTarget || normalizeAddressBarInput(
           trimmed,
@@ -2582,6 +2606,7 @@ function AddressBar({
               <SiteMenuTriggerButton
                 ref={siteMenuButtonRef}
                 pendingPermission={pendingPermission}
+                privateBrowsing={privateBrowsing}
                 registerPermissionAnchor={registerPermissionAnchor}
                 siteMenuOpen={siteMenuOpen}
                 onClick={() => {

@@ -1173,12 +1173,60 @@ test('snapshot restore preserves pinned tabs outside groups', () => {
   ])
 })
 
+test('snapshot restore preserves tab favicons for first paint', () => {
+  const snapshot = serializeTabGroupsSnapshot(
+    [
+      {
+        tabId: 10,
+        url: 'https://a.test',
+        title: 'A',
+        favicons: ['data:image/png;base64,a'],
+      },
+      {
+        tabId: 20,
+        url: 'https://b.test',
+        title: 'B',
+        favicons: [],
+      },
+    ],
+    [],
+    10,
+  )
+
+  assert.deepEqual(snapshot.tabs, [
+    {
+      url: 'https://a.test',
+      title: 'A',
+      favicons: ['data:image/png;base64,a'],
+    },
+    {
+      url: 'https://b.test',
+      title: 'B',
+    },
+  ])
+
+  const parsed = parseTabGroupsSnapshot(JSON.stringify({
+    ...snapshot,
+    tabs: [
+      ...snapshot.tabs,
+      { url: 'https://empty-favicon.test', favicons: ['', null] },
+    ],
+  }))
+
+  assert.ok(parsed)
+  assert.deepEqual(parsed.tabs.map((tab) => tab.favicons), [
+    ['data:image/png;base64,a'],
+    undefined,
+    undefined,
+  ])
+})
+
 test('snapshot restore preserves chat restore metadata', () => {
   const snapshot = serializeTabGroupsSnapshot(
     [
       {
         tabId: 10,
-        url: 'browser-shell://chat/?id=chat%3Aone',
+        url: 'sol://chat/?id=chat%3Aone',
         chat: {
           conversationId: 'chat:one',
           scopeId: 'no-project:default:10',
@@ -1193,7 +1241,7 @@ test('snapshot restore preserves chat restore metadata', () => {
 
   assert.deepEqual(snapshot.tabs, [
     {
-      url: 'browser-shell://chat/?id=chat%3Aone',
+      url: 'sol://chat/?id=chat%3Aone',
       chat: {
         conversationId: 'chat:one',
         scopeId: 'no-project:default:10',
@@ -1244,7 +1292,7 @@ test('snapshot restore preserves managed worktree group metadata', () => {
     },
   ]
   const snapshot = serializeTabGroupsSnapshot(
-    [{ tabId: 10, url: 'browser-shell://chat/?id=chat%3Aone' }],
+    [{ tabId: 10, url: 'sol://chat/?id=chat%3Aone' }],
     groups,
     10,
   )
@@ -1253,5 +1301,49 @@ test('snapshot restore preserves managed worktree group metadata', () => {
   assert.ok(parsed)
   assert.deepEqual(restoreTabGroupsFromSnapshot(parsed, [101]), [
     { ...groups[0], tabIds: [101] },
+  ])
+})
+
+test('snapshot serialization excludes agent-owned tabs and the agent group', () => {
+  const groups: TabGroup[] = [
+    { id: 'user-group', name: 'Research', tabIds: [20], collapsed: false, createdAt: 1 },
+    {
+      id: 'agent-group',
+      name: 'Agent Tabs',
+      tabIds: [30, 40],
+      collapsed: true,
+      createdAt: 2,
+      kind: 'agent',
+      managed: true,
+      pinned: true,
+    },
+  ]
+  const snapshot = serializeTabGroupsSnapshot(
+    [
+      { tabId: 10, url: 'https://a.test' },
+      { tabId: 20, url: 'https://b.test' },
+      // Agent-OWNED page: conversation-scoped, never persisted.
+      { tabId: 30, url: 'https://agent-owned.test' },
+      // Claimed (borrowed) user tab: persists as a normal tab, but its
+      // membership in the transient agent group does not.
+      { tabId: 40, url: 'https://claimed.test' },
+    ],
+    groups,
+    40,
+    { excludeTabIds: new Set([30]) },
+  )
+
+  assert.deepEqual(snapshot.tabs, [
+    { url: 'https://a.test' },
+    { url: 'https://b.test', groupId: 'user-group' },
+    { url: 'https://claimed.test' },
+  ])
+  assert.deepEqual(snapshot.groups.map((group) => group.id), ['user-group'])
+  assert.equal(snapshot.activeTabIndex, 2)
+
+  const parsed = parseTabGroupsSnapshot(JSON.stringify(snapshot))
+  assert.ok(parsed)
+  assert.deepEqual(restoreTabGroupsFromSnapshot(parsed, [101, 102, 103]), [
+    { id: 'user-group', name: 'Research', tabIds: [102], collapsed: false, createdAt: 1 },
   ])
 })

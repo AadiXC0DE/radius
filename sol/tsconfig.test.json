@@ -15,6 +15,7 @@
       "@renderer/*": ["src/renderer/*"],
       "@shared/*": ["src/shared/*"],
       "@inspector/contracts": ["../packages/contracts/src/index.ts"],
+      "@inspector/profile-extractor": ["../packages/profile-extractor/src/index.ts"],
       "@sandbox-technologies/release-kit/electron": ["../release-kit/packages/desktop-updates/src/electron.ts"],
       "@sandbox-technologies/release-kit/desktop": ["../release-kit/packages/desktop-updates/src/index.ts"],
       "@inspector/chat-core": ["../packages/chat-core/src/index.ts"],

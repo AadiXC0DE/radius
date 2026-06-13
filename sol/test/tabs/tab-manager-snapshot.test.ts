@@ -166,7 +166,7 @@ function createThrowingWebContents(id: number): WebContentsHandle {
 test('TabManager snapshot reference is stable until the manager changes', () => {
   const { restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'browser-shell://newtab' })
+    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
     const first = manager.getSnapshot()
     assert.equal(manager.getSnapshot(), first)
 
@@ -182,7 +182,7 @@ test('TabManager snapshot reference is stable until the manager changes', () => 
 test('TabManager skips identical observed-state updates', () => {
   const { restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'browser-shell://newtab' })
+    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
     const tab = manager.open()
     let emitCount = 0
     const unsubscribe = manager.subscribe(() => {
@@ -202,11 +202,11 @@ test('TabManager skips identical observed-state updates', () => {
 test('TabManager seeds initial native navigation state when a tab attaches', () => {
   const { restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'browser-shell://newtab' })
+    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
     const tab = manager.open()
 
     assert.deepEqual(manager.observedState(tab), {
-      url: 'browser-shell://newtab',
+      url: 'sol://chat/',
       title: '',
       loading: false,
       canGoBack: false,
@@ -217,10 +217,25 @@ test('TabManager seeds initial native navigation state when a tab attaches', () 
   }
 })
 
+test('TabManager caches internal page URLs in user-facing form', () => {
+  const { restoreWindow } = installWebContentsCreate()
+  try {
+    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const tab = manager.open('chrome://settings/security')
+
+    assert.equal(manager.observedState(tab)?.url, 'sol://settings/security')
+
+    tab.pushObservedState({ url: 'chrome://history/' })
+    assert.equal(manager.observedState(tab)?.url, 'sol://history/')
+  } finally {
+    restoreWindow()
+  }
+})
+
 test('TabManager coalesces observed-state callback emits', async () => {
   const { created, restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'browser-shell://newtab' })
+    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
     const tab = manager.open()
     const fakeTab = created[0]
     let emitCount = 0
@@ -245,7 +260,7 @@ test('TabManager coalesces observed-state callback emits', async () => {
 test('TabManager caches observed navigation fields from state callbacks', async () => {
   const { created, restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'browser-shell://newtab' })
+    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
     const tab = manager.open()
     const fakeTab = created[0]
 
@@ -378,7 +393,7 @@ test('deriveBrowserState does not read inactive native getters when cache is par
 test('TabManager batch coalesces bulk restore emissions', () => {
   const { restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'browser-shell://newtab' })
+    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
     const restoredHandles = Array.from(
       { length: 60 },
       (_, index) => new FakeWebContents(index + 1, `https://example-${index + 1}.test`),
@@ -407,7 +422,7 @@ test('TabManager batch coalesces bulk restore emissions', () => {
 test('TabManager reorder applies a long single-tab drag as one native move', () => {
   const { restoreWindow } = installWebContentsCreate()
   try {
-    const manager = new TabManager({ defaultUrl: 'browser-shell://newtab' })
+    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
     const handles = Array.from(
       { length: 50 },
       (_, index) => new FakeWebContents(index + 1, `https://example-${index + 1}.test`),

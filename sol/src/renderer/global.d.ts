@@ -114,6 +114,8 @@ import type {
   TranslationShowOfferResponse,
 } from '@shared/translation/contracts'
 import type {
+  BookmarkContextMenuShowRequest,
+  BookmarkContextMenuShowResponse,
   BookmarkPopoverHideRequest,
   BookmarkPopoverShowRequest,
   BookmarkPopoverShowResponse,
@@ -1161,6 +1163,9 @@ declare global {
         request: BookmarkPopoverShowRequest,
       ) => Promise<BookmarkPopoverShowResponse>
       hideBookmarkPopover: (request: BookmarkPopoverHideRequest) => Promise<boolean>
+      showBookmarkContextMenu: (
+        request: BookmarkContextMenuShowRequest,
+      ) => Promise<BookmarkContextMenuShowResponse>
 
       showSiteMenu: (request: SiteMenuShowRequest) => Promise<SiteMenuShowResponse>
       showSiteCertificatePanel: (
@@ -1296,6 +1301,11 @@ declare global {
         releaseBrowserHarnessSession: (
           request?: AgentHarnessReleaseSessionRequest,
         ) => Promise<AgentHarnessReleaseSessionResponse>
+        notifyConversationDisposed: (event: {
+          scopeId: string
+          conversationId: string
+          reason: 'closed' | 'deleted'
+        }) => void
       }
 
       agentTabs: {
@@ -1353,6 +1363,7 @@ declare global {
         openFile: (request: ProjectGitOpenFileRequest) => Promise<ProjectGitOpenFileResponse>
         watchChanges: (request: ProjectGitWatchChangesRequest) => Promise<ProjectGitWatchChangesResponse>
         unwatchChanges: (request: ProjectGitUnwatchChangesRequest) => Promise<ProjectGitUnwatchChangesResponse>
+        reportHeightTrace?: (payload: Record<string, unknown>) => void
         onChanged: (callback: (payload: ProjectGitChangedEvent) => void) => () => void
         checkoutBranch: (request: ProjectGitCheckoutBranchRequest) => Promise<ProjectGitStatusResponse>
         createAndCheckoutBranch: (request: ProjectGitCheckoutBranchRequest) => Promise<ProjectGitStatusResponse>

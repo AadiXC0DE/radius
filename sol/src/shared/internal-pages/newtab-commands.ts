@@ -1,12 +1,13 @@
-import type { MentionContextDescriptor } from '@inspector/contracts'
+import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '../chat/contracts.ts'
 import type { BrowserShellWorkspaceKind } from '../worktrees/contracts'
 
-export const NEWTAB_START_CHAT_COMMAND_ORIGIN = 'browser-shell://chat'
-export const LEGACY_NEWTAB_START_CHAT_COMMAND_ORIGIN = 'browser-shell://newtab'
+export const NEWTAB_START_CHAT_COMMAND_ORIGIN = 'sol://chat'
+export const LEGACY_NEWTAB_START_CHAT_COMMAND_ORIGIN = 'sol://newtab'
 
 function isNewtabCommandUrl(url: URL): boolean {
-  return url.protocol === 'browser-shell:' && (url.hostname === 'chat' || url.hostname === 'newtab')
+  return (url.protocol === 'sol:' || url.protocol === 'browser-shell:') &&
+    (url.hostname === 'chat' || url.hostname === 'newtab')
 }
 
 /**
@@ -62,6 +63,7 @@ type NewtabStartChatPost = (
     runtime?: NewtabStartChatRuntime
     mentionContexts?: MentionContextDescriptor[]
     htmlContent?: string
+    imageAttachments?: ChatAttachment[]
   },
 ) => void
 type NewtabAttachFilesPost = (channel: 'newtab:attach-files', payload: Record<string, never>) => void
@@ -293,6 +295,7 @@ export function sendNewtabStartChat(
   runtime?: NewtabStartChatRuntime,
   mentionContexts?: MentionContextDescriptor[],
   htmlContent?: string,
+  imageAttachments?: ChatAttachment[],
 ): void {
   const trimmedHtmlContent = htmlContent?.trim()
   const payload = {
@@ -300,6 +303,7 @@ export function sendNewtabStartChat(
     ...(runtime ? { runtime } : {}),
     ...(mentionContexts?.length ? { mentionContexts } : {}),
     ...(trimmedHtmlContent ? { htmlContent: trimmedHtmlContent } : {}),
+    ...(imageAttachments?.length ? { imageAttachments } : {}),
   }
   post('newtab:start-chat', payload)
   const hashParams = new URLSearchParams({ prompt })

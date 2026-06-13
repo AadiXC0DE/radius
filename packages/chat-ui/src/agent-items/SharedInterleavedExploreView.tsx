@@ -9,6 +9,7 @@ import type {
 } from '@inspector/chat-core'
 import {
   fileFromShellReadCommand,
+  isShellSedCommand,
   isMcpTool,
   meaningfulToolLabel,
   searchQueryFromShellCommand,
@@ -30,6 +31,7 @@ import { getSearchDetailLabel } from './exploreEventModel'
 import { shimmerTextStyles } from '../styles/shimmerStyles'
 import { formatDurationShort, getThoughtTitle } from '../helpers/streamingTextUtils'
 import { fileContentFromToolContent, getFileName, toolContentToString } from '../helpers/toolViewUtils'
+import { isMemoryFilePath, isMemoryReadShellCommand } from '../helpers/memoryDisplay'
 
 function isToolVisible(tool: ToolItem): boolean {
   if (tool.status === 'started' || tool.status === 'streaming') {
@@ -92,6 +94,7 @@ type WorkDetail = {
   verb: WorkVerb
   label: string
   fileName?: string
+  isMemoryRead?: boolean
   plus?: number
   minus?: number
   isRunning?: boolean
@@ -261,6 +264,8 @@ function classifyTool(item: ToolItem): WorkDetail {
   const label = item.label || item.toolName || 'tool'
   const toolName = (item.toolName || '').toLowerCase()
   const metadata = item.tool
+  const command = commandFromTool(item)
+  const path = pathFromTool(item)
 
   if (isBrowserHarnessToolName(toolName)) {
     return {
@@ -291,7 +296,14 @@ function classifyTool(item: ToolItem): WorkDetail {
     }
   }
 
-  const command = commandFromTool(item)
+  if ((path && isMemoryFilePath(path)) || (command && isMemoryReadShellCommand(command))) {
+    return { key: item.key, verb: 'explored', label: 'memory', isMemoryRead: true, tool: item }
+  }
+
+  if (command && isShellSedCommand(command)) {
+    return { key: item.key, verb: 'ran', label: command, tool: item }
+  }
+
   const kind = metadata?.kind === 'read' || metadata?.kind === 'ls' || metadata?.kind === 'grep' || metadata?.kind === 'search'
     ? metadata.kind
     : command
@@ -299,7 +311,10 @@ function classifyTool(item: ToolItem): WorkDetail {
       : metadata?.kind
 
   if (kind === 'read') {
-    const file = pathFromTool(item) || fileFromShellReadCommand(command) || stripToolLabelPrefix(label, /^read(?:ing)?\s+/i)
+    const file = path || fileFromShellReadCommand(command) || stripToolLabelPrefix(label, /^read(?:ing)?\s+/i)
+    if (isMemoryFilePath(file)) {
+      return { key: item.key, verb: 'explored', label: 'memory', isMemoryRead: true, tool: item }
+    }
     if (file) return { key: item.key, verb: 'explored', label: getFileName(file) || file, tool: item }
     if (command) return { key: item.key, verb: 'ran', label: command, tool: item }
     return { key: item.key, verb: 'explored', label: 'file', tool: item }
@@ -374,6 +389,10 @@ function pushBrowserSummaryPart(parts: string[], count: number, active = false) 
 
 function generateWorkSummary(model: WorkModel): string {
   const { counts } = model
+  if (model.details.length > 0 && model.details.every((detail) => detail.isMemoryRead)) {
+    return model.details.some((detail) => detail.isRunning) ? 'Reading memory' : 'Read memory'
+  }
+
   const parts: string[] = []
   pushSummaryPart(parts, 'created', counts.created, 'file')
   pushSummaryPart(parts, 'created', counts.runningCreated, 'file', undefined, true)
@@ -469,6 +488,7 @@ function hasOnlyRedundantSingleDetail(model: WorkModel, title: string, active: b
 }
 
 function isDetailActive(detail: WorkDetail, isActiveBatch: boolean, isLatestDetail: boolean): boolean {
+  if (isFileChangeDetail(detail)) return detail.isRunning === true
   return detail.isRunning === true || (isActiveBatch && isLatestDetail)
 }
 
@@ -944,9 +964,12 @@ export function SharedInterleavedExploreView({
   const activeEditTitle = compactActiveFileChange && latestDetail.verb === 'edited'
     ? latestDetail
     : null
+  const activeEditTitleIsRunning = activeEditTitle
+    ? isDetailActive(activeEditTitle, isActive, true)
+    : false
   const summaryTitleContent = activeEditTitle ? (
     <>
-      <span className="shrink-0 text-current">{detailPrefix(activeEditTitle.verb, true)}</span>
+      <span className="shrink-0 text-current">{detailPrefix(activeEditTitle.verb, activeEditTitleIsRunning)}</span>
       <span className="min-w-0 truncate text-(--chat-browser-accent)">{activeEditTitle.fileName}</span>
       {typeof activeEditTitle.plus === 'number' ? (
         <span className="shrink-0 text-emerald-600 dark:text-emerald-400">+{activeEditTitle.plus}</span>

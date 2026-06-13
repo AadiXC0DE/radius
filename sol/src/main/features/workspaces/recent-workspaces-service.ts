@@ -1,15 +1,12 @@
-import { randomUUID } from 'node:crypto'
 import {
   existsSync,
   readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
 
 import { solBrowserStatePath } from '@main/lib/persistence/sol-browser-state'
 import { listSolWorktrees, touchSolWorktreeWorkspace } from '@main/features/worktrees/worktree-service'
+import { writeUtf8Atomic } from '@main/lib/encoding/safe-utf8'
 import type { BrowserShellWorkspaceRecord } from '@shared/worktrees/contracts'
 import {
   RECENT_WORKSPACES_CHANGED_EVENT,
@@ -113,17 +110,7 @@ function readRecentWorkspacesState(): RecentWorkspacesState {
 }
 
 function atomicWrite(filePath: string, contents: string): void {
-  const tempPath = path.join(
-    path.dirname(filePath),
-    `.${path.basename(filePath)}.tmp-${Date.now()}-${randomUUID()}`,
-  )
-  try {
-    writeFileSync(tempPath, contents, 'utf8')
-    renameSync(tempPath, filePath)
-  } catch (error) {
-    rmSync(tempPath, { force: true })
-    throw error
-  }
+  writeUtf8Atomic(filePath, contents)
 }
 
 function writeRecentWorkspacesState(state: RecentWorkspacesState): void {

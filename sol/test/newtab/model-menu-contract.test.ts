@@ -151,6 +151,24 @@ test('newtab hero uses the profile-tinted Sol logo instead of prompt copy', asyn
   assert.match(cssSource, /prefers-reduced-motion:\s*reduce/)
 })
 
+test('newtab dark mode keeps the page background black without ambient halo wash', async () => {
+  const cssSource = await readFile(cssPath, 'utf8')
+
+  assert.match(
+    cssSource,
+    /:root\[data-page='newtab'\]\.dark,[\s\S]*?--newtab-bg:\s*#000000;/,
+  )
+  assert.match(
+    cssSource,
+    /:root\[data-page='newtab'\]\.dark \.newtab-root::before,[\s\S]*?:root\[data-page='newtab'\]\[data-theme='dark'\] \.newtab-root::after\s*\{\s*opacity:\s*0;/,
+  )
+  assert.match(
+    cssSource,
+    /:root\[data-start-chat-surface='true'\]\.dark,[\s\S]*?--newtab-bg:\s*#000000;/,
+  )
+  assert.doesNotMatch(cssSource, /--newtab-bg:\s*#0f0f14;/)
+})
+
 test('newtab can toggle a home-directory terminal dock', async () => {
   const [newtabSource, cssSource, contractSource] = await Promise.all([
     readFile(newtabPath, 'utf8'),

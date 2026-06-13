@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   fileFromShellReadCommand,
+  isShellSedCommand,
   meaningfulToolLabel,
   searchQueryFromShellCommand,
   shellArgCommand,
@@ -11,12 +12,22 @@ import {
 } from '../agent/shell-command-summary'
 
 describe('shell command summary helpers', () => {
-  it('summarizes numbered file reads with line ranges', () => {
+  it('keeps sed line-selection commands in the terminal command lane', () => {
     const command = "nl -ba packages/chat-ui/src/agent-items/SharedInterleavedExploreView.tsx | sed -n '1,120p'"
 
+    expect(isShellSedCommand(command)).toBe(true)
+    expect(shellCommandKind(command)).toBe('command')
+    expect(fileFromShellReadCommand(command)).toBe('')
+    expect(summarizeShellCommand(command)).toMatch(/^Running nl -ba .*SharedInterleavedExploreView/)
+  })
+
+  it('still treats numbered file reads without sed as reads', () => {
+    const command = 'nl -ba packages/chat-ui/src/agent-items/SharedInterleavedExploreView.tsx'
+
+    expect(isShellSedCommand(command)).toBe(false)
     expect(shellCommandKind(command)).toBe('read')
     expect(fileFromShellReadCommand(command)).toBe('packages/chat-ui/src/agent-items/SharedInterleavedExploreView.tsx')
-    expect(summarizeShellCommand(command)).toBe('Reading SharedInterleavedExploreView.tsx:1-120')
+    expect(summarizeShellCommand(command)).toBe('Reading SharedInterleavedExploreView.tsx')
   })
 
   it('extracts common command args and path args from tool payloads', () => {

@@ -1,0 +1,177 @@
+// @vitest-environment jsdom
+
+import * as React from 'react'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { AgentEventItem, AgentRunEntry } from '@inspector/chat-core'
+
+import { ChatScrollableTranscript } from '../ChatScrollableTranscript'
+
+;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
+  .IS_REACT_ACT_ENVIRONMENT = true
+
+function userEntry(key: string, turnIndex: number, sentAt: number) {
+  return {
+    key,
+    turnIndex,
+    messageIndex: turnIndex,
+    text: `Prompt ${turnIndex}`,
+    sentAt,
+  }
+}
+
+function assistantRun(key: string, turnIndex: number): AgentRunEntry {
+  return {
+    key,
+    turnIndex,
+    runId: key,
+    items: [
+      {
+        kind: 'assistant',
+        key: `${key}-assistant`,
+        runId: key,
+        segmentId: `${key}-segment`,
+        text: `Reply ${turnIndex}`,
+        isFinal: true,
+      },
+    ],
+  }
+}
+
+function renderAgentItem(item: AgentEventItem): React.ReactNode {
+  if (item.kind === 'assistant') return <p>{item.text}</p>
+  return null
+}
+
+describe('ChatScrollableTranscript assistant actions', () => {
+  let container: HTMLDivElement
+  let root: Root
+
+  beforeEach(() => {
+    window.requestAnimationFrame = ((callback: FrameRequestCallback) => {
+      void callback
+      return 0
+    }) as typeof window.requestAnimationFrame
+    window.cancelAnimationFrame = (() => {}) as typeof window.cancelAnimationFrame
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn().mockResolvedValue(undefined) },
+    })
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+  })
+
+  afterEach(() => {
+    act(() => {
+      root.unmount()
+    })
+    container.remove()
+    vi.restoreAllMocks()
+  })
+
+  it('keeps the latest copy button visible while older assistant actions reveal on hover', async () => {
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 20)),
+            userEntry('user-2', 1, Date.UTC(2026, 5, 11, 18, 25)),
+          ]}
+          agentRunEntries={[
+            assistantRun('run-1', 0),
+            assistantRun('run-2', 1),
+          ]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderAgentItem}
+          visualStyle="inline-start"
+          suppressEmptyState
+        />,
+      )
+    })
+
+    const rows = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-chat-agent-run-actions="true"]'),
+    )
+    expect(rows).toHaveLength(2)
+
+    expect(rows[0].dataset.chatAgentRunActionsCurrent).toBeUndefined()
+    expect(rows[0].className).toContain('opacity-0')
+    expect(rows[0].className).toContain('group-hover:opacity-100')
+
+    expect(rows[1].dataset.chatAgentRunActionsCurrent).toBe('true')
+    expect(rows[1].className).toContain('opacity-100')
+
+    const latestTime = rows[1].querySelector<HTMLElement>('[data-chat-agent-run-time="true"]')
+    expect(latestTime?.textContent).toMatch(/\d/)
+    expect(latestTime?.className).toContain('max-w-0')
+    expect(latestTime?.className).toContain('group-hover:max-w-[5rem]')
+  })
+
+  it('hides the latest copy button while the agent run is streaming', async () => {
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 25)),
+          ]}
+          agentRunEntries={[
+            assistantRun('run-1', 0),
+          ]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderAgentItem}
+          visualStyle="inline-start"
+          isStreaming
+          suppressEmptyState
+        />,
+      )
+    })
+
+    const row = container.querySelector<HTMLElement>('[data-chat-agent-run-actions="true"]')
+    expect(row).not.toBeNull()
+    expect(row?.dataset.chatAgentRunActionsCurrent).toBe('true')
+    expect(row?.className).toContain('opacity-0')
+    expect(row?.className).toContain('pointer-events-none')
+  })
+
+  it('renders model change dividers before the message that switched models', async () => {
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 20)),
+            userEntry('user-2', 1, Date.UTC(2026, 5, 11, 18, 25)),
+          ]}
+          agentRunEntries={[
+            assistantRun('run-1', 0),
+            assistantRun('run-2', 1),
+          ]}
+          modelChangeEvents={[
+            {
+              key: 'model-change-user-2',
+              beforeUserMessageKey: 'user-2',
+              fromModelLabel: 'GPT-5.5',
+              toModelLabel: 'GPT-5.4',
+            },
+          ]}
+          renderUserMessage={(entry) => <div data-user-entry={entry.key}>{entry.text}</div>}
+          renderAgentItem={renderAgentItem}
+          visualStyle="inline-start"
+          suppressEmptyState
+        />,
+      )
+    })
+
+    const divider = container.querySelector<HTMLElement>('[data-chat-model-change-event="true"]')
+    expect(divider).not.toBeNull()
+    expect(divider?.textContent).toContain('Model changed from GPT-5.5 to GPT-5.4.')
+
+    const orderedNodes = Array.from(container.querySelectorAll<HTMLElement>(
+      '[data-chat-model-change-event="true"], [data-user-entry="user-2"]',
+    ))
+    expect(orderedNodes[0].dataset.chatModelChangeEvent).toBe('true')
+    expect(orderedNodes[1].dataset.userEntry).toBe('user-2')
+  })
+})

@@ -2,25 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { WebContents } from 'electron'
 
 import {
   AGENT_TABS_COMMAND_CHANNEL,
   AGENT_TABS_ERROR_UNAVAILABLE,
   agentTabsReplyChannel,
-  type AgentTabSnapshot,
-  type AgentTabsResponse,
 } from '../../src/shared/tabs/agent-tabs.ts'
-import {
-  attachAgentTabsListControlTargets,
-  attachAgentTabsControlTarget,
-  resolveAgentTabsControlTarget,
-  snapshotAgentTabsTargets,
-} from '../../src/main/features/browser-harness/agent-tabs/agent-tabs-targets.ts'
-import {
-  BrowserTabRegistry,
-  browserTabRegistry,
-} from '../../src/main/features/browser-harness/agent-tabs/browser-tab-registry.ts'
 import { parseBrowserClaimTabInput } from '../../src/main/features/browser-harness/operations/browser-harness-inputs.ts'
 import { prepareBrowserClaimTabArguments } from '../../src/main/lib/pi/runtime-extension/tools/prepare-arguments.ts'
 import { AgentTabsRendererService } from '../../src/renderer/features/tabs/agent-tabs/agent-tabs-renderer-service.ts'
@@ -44,36 +31,6 @@ async function sourceOperationsAggregate(): Promise<string> {
   return sources.join('\n')
 }
 
-function fakeAgentTabSnapshot(
-  snapshot: Omit<AgentTabSnapshot, 'identity' | 'control'>,
-): AgentTabSnapshot {
-  const targetWebContentsId = snapshot.targetWebContentsId ?? null
-  const browserWindowId = snapshot.browserWindowId ?? null
-  return {
-    ...snapshot,
-    browserWindowId,
-    targetWebContentsId,
-    identity: {
-      tabId: snapshot.tabId,
-      browserTabId: snapshot.browserTabId,
-      browserWindowId,
-      rendererWebContentsId: snapshot.webContentsId,
-      targetId: snapshot.targetId,
-      targetWebContentsId,
-    },
-    control: snapshot.targetId && targetWebContentsId !== null
-      ? {
-          status: 'ready',
-          targetId: snapshot.targetId,
-          targetWebContentsId,
-        }
-      : {
-          status: 'unresolved',
-          reason: 'pending',
-        },
-  }
-}
-
 test('agent tabs use a typed main-to-renderer command and reply contract', () => {
   assert.equal(AGENT_TABS_COMMAND_CHANNEL, 'browser-shell:agent-tabs:command')
   assert.equal(AGENT_TABS_ERROR_UNAVAILABLE, 'agent-tabs/unavailable')
@@ -94,20 +51,22 @@ test('agent tabs unavailable detection prefers the typed error sentinel', async 
   assert.match(controller, /AGENT_TABS_ERROR_UNAVAILABLE/)
 })
 
-test('browser harness target caches are pruned when a turn ends', async () => {
-  const targets = await source('sol/src/main/features/browser-harness/targets/browser-harness-targets.ts')
+test('turn end does not clear browser target identity', async () => {
   const turnRegistry = await source('sol/src/main/features/browser-harness/rpc/browser-harness-turn-registry.ts')
+  const sessionRegistry = await source('sol/src/main/features/browser-harness/session/session-registry.ts')
 
-  assert.match(targets, /function cacheKeyMatchesTurn/)
-  assert.match(targets, /export function clearBrowserHarnessTargetCacheForTurn/)
-  assert.match(targets, /resolvedTargetByContext\.delete\(key\)/)
-  assert.match(targets, /agentSelectedTargetByContext\.delete\(key\)/)
-  assert.match(turnRegistry, /clearBrowserHarnessTargetCacheForTurn\(lease\.turnId\)/)
+  // Target identity is conversation-scoped: the turn lease authorizes browser
+  // control but its end clears nothing. Lifetime is owned by the session
+  // registry (conversation disposal + idle TTL), not by turn cleanup.
+  assert.doesNotMatch(turnRegistry, /clearBrowserHarnessTargetCacheForTurn/)
+  assert.match(sessionRegistry, /disposeByConversation/)
+  assert.match(sessionRegistry, /SESSION_IDLE_TTL_MS/)
+  assert.match(sessionRegistry, /sweepIdle/)
 })
 
 test('agent tabs controller routes through the browser harness turn registry', async () => {
   const controller = await source('sol/src/main/features/browser-harness/agent-tabs/agent-tabs-controller.ts')
-  const targets = await source('sol/src/main/features/browser-harness/agent-tabs/browser-tab-registry.ts')
+  const factory = await source('sol/src/main/features/browser-harness/session/wiring.ts')
   const registry = await source('sol/src/main/features/browser-harness/rpc/browser-harness-turn-registry.ts')
   const operations = await sourceOperationsAggregate()
   const runtime = await source('sol/src/main/features/browser-harness/user-runtime/facades/browser.ts')
@@ -115,25 +74,17 @@ test('agent tabs controller routes through the browser harness turn registry', a
   assert.match(controller, /getBrowserHarnessTurn\(lease\)/)
   assert.match(controller, /AGENT_TABS_COMMAND_CHANNEL/)
   assert.match(controller, /agentTabsReplyChannel\(requestId\)/)
-  assert.match(controller, /browserTabRegistry\.snapshot\(getAllTrackedWebContents\(\)\)/)
   assert.match(controller, /kind: 'resolve'/)
   assert.match(controller, /kind: 'commitClaim'/)
-  assert.match(controller, /rollbackOwnedTab/)
-  assert.match(controller, /const rollbackResponse = await this\.rollbackOwnedTab/)
-  assert.match(controller, /Rollback failed:/)
-  assert.match(controller, /browserTabId: tab\.identity\?\.browserTabId \?\? tab\.browserTabId/)
-  assert.match(controller, /browserTabRegistry\.annotateList/)
-  assert.match(controller, /getAgentSelectedTargetWebContentsId\(context\)/)
-  assert.match(controller, /rememberAgentSelectedTargetWebContents\(context, id\)/)
-  assert.match(targets, /payload\?\.kind === 'open'/)
-  assert.match(targets, /opened\.length === 1/)
-  assert.match(targets, /findByBrowserTabId/)
-  assert.match(targets, /findByVerifiedRendererId/)
-  assert.match(targets, /createRequire\(import\.meta\.url\)/)
-  assert.match(targets, /require\('electron'\)/)
-  assert.match(targets, /ElectronBrowserWindow\.getAllWindows\(\)/)
-  assert.match(targets, /\.getBrowserTab\?\.\(browserTabId\)/)
-  assert.match(targets, /URL fallback matched/)
+  // The controller is a UI transport only — target identity lives on the
+  // session, and the WebContents is resolved from authoritative fork identity
+  // in the session page factory, never inferred via registry diffing.
+  assert.doesNotMatch(controller, /browserTabRegistry/)
+  assert.doesNotMatch(controller, /rememberAgentSelectedTargetWebContents/)
+  assert.match(controller, /sendTo\(webContents: WebContents/)
+  assert.match(controller, /openOwnedTab/)
+  assert.match(factory, /\.getBrowserTab\?\.\(browserTabId\)/)
+  assert.match(factory, /resolveOwnedPageWebContents/)
   assert.match(registry, /registerBrowserHarnessTurn/)
   assert.match(registry, /getBrowserHarnessTurn/)
   assert.match(operations, /agentTabsController\.claim/)
@@ -145,14 +96,21 @@ test('agent tabs controller routes through the browser harness turn registry', a
 
 test('browser_claim_tab may start from a chat context while claiming a browser tab', async () => {
   const claimTab = await source('sol/src/main/features/browser-harness/operations/claim-tab.ts')
+  const sessionTabs = await source('sol/src/main/features/browser-harness/operations/session-tabs.ts')
+  const controller = await source('sol/src/main/features/browser-harness/agent-tabs/agent-tabs-controller.ts')
 
   assert.match(claimTab, /agentTabsController\.claim\(context, \{ tabId, browserTabId, targetId, url \}\)/)
-  assert.match(claimTab, /agentTabTargetWebContentsId\(live\.tab\)/)
+  assert.match(claimTab, /bindClaimedSnapshotToSession\(context, live\.tab\)/)
   assert.match(claimTab, /normalizeAgentTabSnapshot\(live\.tab\)/)
+  // Claiming never asserts on the STARTING context (the chat page is a legal
+  // starting point); the chat-surface guard applies to the claim TARGET, both
+  // before the renderer group move and after WebContents resolution.
   assert.doesNotMatch(claimTab, /assertBrowserHarnessTargetAllowed\(context\)/)
   assert.doesNotMatch(claimTab, /grouped the tab/)
-  assert.match(claimTab, /isBrowserHarnessDisallowedTargetUrl\(requested\.url\)/)
-  assert.match(claimTab, /isBrowserHarnessDisallowedTargetUrl\(resolved\.getURL\(\)\)/)
+  assert.match(controller, /isChatSurfaceUrl\(resolveResponse\.tab\.url\)/)
+  assert.match(sessionTabs, /isChatSurfaceUrl\(wc\.getURL\(\)\)/)
+  assert.match(claimTab, /isChatSurfaceUrl\(requested\.url\)/)
+  assert.match(claimTab, /isChatSurfaceUrl\(resolved\.getURL\(\)\)/)
 })
 
 test('renderer agent tabs service resolves before committing borrowed tabs', async () => {
@@ -164,7 +122,7 @@ test('renderer agent tabs service resolves before committing borrowed tabs', asy
   const groups = await source('sol/src/renderer/features/tabs/groups/tab-groups.ts')
 
   assert.match(bridge, /AgentTabsRendererService/)
-  assert.match(bridge, /AgentTabsOwnershipStore/)
+  assert.match(bridge, /agentTabsOwnershipStore/)
   assert.match(bridge, /const subscribePopupOpened = runtime\.subscribePopupOpened/)
   assert.match(bridge, /\}, \[subscribePopupOpened\]\)/)
   assert.doesNotMatch(bridge, /\}, \[runtime\]\)/)
@@ -180,13 +138,18 @@ test('renderer agent tabs service resolves before committing borrowed tabs', asy
   assert.match(store, /ownership: AgentTabOwnership/)
   assert.match(service, /ownership: 'owned'/)
   assert.match(service, /ownership: 'borrowed'/)
-  assert.match(service, /previousMembership: currentMembership/)
+  assert.match(service, /previousMembership = currentMembership/)
+  assert.match(service, /previousGroup/)
   assert.match(service, /previousPinned: tab\.pinned/)
   assert.match(service, /current\.setTabGroupPinned\(existing\.id, true\)/)
   assert.match(service, /current\.setTabPinned\(tab\.tabId, false\)/)
   assert.match(service, /pinned: true/)
-  assert.match(service, /current\.restoreTabGroupMembership/)
+  assert.match(service, /restoreBorrowedMembership/)
   assert.match(service, /command\.closeOwned/)
+  // Release must mirror membership restoration into the NATIVE strip — the
+  // claim moved the tab natively, and native membership wins reconciliation.
+  assert.match(runtime, /failed to restore native tab group membership/)
+  assert.match(runtime, /const restoreTabGroupMembership = React\.useCallback[\s\S]{0,900}?ungroupTabs\?\.\(\[tabId\]\)/)
   assert.match(runtime, /subscribePopupOpened/)
   assert.match(groups, /kind\?: 'user' \| 'project-chat' \| 'agent'/)
 })
@@ -198,7 +161,7 @@ test('renderer agent tabs service keeps renderer tabId separate from native brow
       webContentsId: 1,
       browserTabId: 2,
       title: 'New Tab',
-      url: 'browser-shell://newtab/',
+      url: 'sol://newtab/',
       active: false,
     }),
     fakeBrowserTab({
@@ -269,7 +232,7 @@ test('renderer agent tabs open resolves createTab ids only in the renderer names
       webContentsId: 20,
       browserTabId: 6,
       title: 'New Chat',
-      url: 'browser-shell://chat/?id=chat%3Afullscreen',
+      url: 'sol://chat/?id=chat%3Afullscreen',
       active: true,
     }),
   ]
@@ -329,6 +292,200 @@ test('renderer agent tabs open resolves createTab ids only in the renderer names
   assert.deepEqual(groupedTabIds, [6])
 })
 
+test('renderer agent tabs list omits chat conversation surfaces but keeps newtab and web tabs', async () => {
+  const tabs = [
+    fakeBrowserTab({
+      tabId: 1,
+      webContentsId: 1,
+      browserTabId: 1,
+      title: 'New Chat',
+      url: 'sol://chat/?id=chat%3Ae063a1be',
+      active: true,
+    }),
+    fakeBrowserTab({
+      tabId: 2,
+      webContentsId: 2,
+      browserTabId: 2,
+      title: 'New Tab',
+      url: 'sol://chat/',
+      active: false,
+    }),
+    fakeBrowserTab({
+      tabId: 3,
+      webContentsId: 3,
+      browserTabId: 3,
+      title: 'Example Domain',
+      url: 'https://example.com/',
+      active: false,
+    }),
+  ]
+  const runtime = {
+    browser: { tabs },
+    tabGroups: [],
+    createTab: async () => null,
+    closeTab: async () => {},
+    switchTab: async () => {},
+    getWebContentsById: () => null,
+    createGroupWithTab: () => 'native-1',
+    addTabToGroup: () => {},
+    restoreTabGroupMembership: () => {},
+    setTabGroupPinned: () => {},
+    setTabPinned: () => {},
+    subscribePopupOpened: () => () => {},
+  }
+  const service = new AgentTabsRendererService(
+    () => runtime as never,
+    new AgentTabsOwnershipStore(),
+  )
+
+  const listed = await service.handleCommand({ kind: 'list', requestId: 'list-1' } as never)
+
+  assert.equal(listed.ok, true)
+  const urls = listed.ok ? (listed.tabs ?? []).map((tab) => tab.url) : []
+  assert.deepEqual(urls, ['sol://chat/', 'https://example.com/'])
+})
+
+type FakeRuntimeCall = { kind: string; tabId?: number; groupId?: string | null; target?: unknown; options?: unknown }
+
+/**
+ * Group-accurate fake runtime: createGroupWithTab and addTabToGroup move the
+ * tab between groups and prune emptied groups, matching the renderer model
+ * (claiming the only tab of a group deletes that group).
+ */
+function makeGroupTrackingRuntime(tabs: BrowserTab[], initialGroups: Array<{
+  id: string
+  name: string
+  tabIds: number[]
+  collapsed: boolean
+  createdAt: number
+  kind?: 'user' | 'project-chat' | 'agent'
+  managed?: boolean
+  pinned?: boolean
+}>) {
+  let tabGroups = initialGroups
+  let createdCount = 0
+  const calls: FakeRuntimeCall[] = []
+  const withoutTab = (tabId: number) => tabGroups
+    .map((group) => ({ ...group, tabIds: group.tabIds.filter((id) => id !== tabId) }))
+    .filter((group) => group.tabIds.length > 0)
+  const runtime = {
+    browser: { tabs },
+    get tabGroups() {
+      return tabGroups
+    },
+    createTab: async () => null,
+    closeTab: async () => {},
+    switchTab: async () => {},
+    getWebContentsById: () => null,
+    createGroupWithTab: (tabId: number, options?: {
+      name?: string
+      kind?: 'user' | 'project-chat' | 'agent'
+      managed?: boolean
+      collapsed?: boolean
+      pinned?: boolean
+    }) => {
+      const id = `created-${++createdCount}`
+      calls.push({ kind: 'createGroupWithTab', tabId, options })
+      tabGroups = [
+        ...withoutTab(tabId),
+        {
+          id,
+          name: options?.name ?? 'Group',
+          tabIds: [tabId],
+          collapsed: options?.collapsed ?? false,
+          createdAt: 1,
+          kind: options?.kind,
+          managed: options?.managed,
+          pinned: options?.pinned,
+        },
+      ]
+      return id
+    },
+    addTabToGroup: (tabId: number, groupId: string) => {
+      calls.push({ kind: 'addTabToGroup', tabId, groupId })
+      tabGroups = withoutTab(tabId).map((group) => (
+        group.id === groupId ? { ...group, tabIds: [...group.tabIds, tabId] } : group
+      ))
+    },
+    restoreTabGroupMembership: (tabId: number, target: { groupId: string; tabIndex: number } | null) => {
+      calls.push({ kind: 'restoreTabGroupMembership', tabId, target })
+      tabGroups = target
+        ? withoutTab(tabId).map((group) => (
+            group.id === target.groupId ? { ...group, tabIds: [...group.tabIds, tabId] } : group
+          ))
+        : withoutTab(tabId)
+    },
+    setTabGroupPinned: () => {},
+    setTabPinned: () => {},
+    subscribePopupOpened: () => () => {},
+  }
+  return { runtime, calls }
+}
+
+test('release restores surviving claim-time group membership', async () => {
+  const claimed = fakeBrowserTab({ tabId: 4, webContentsId: 4, browserTabId: 9, title: 'Docs', url: 'https://docs.example/' })
+  const sibling = fakeBrowserTab({ tabId: 5, webContentsId: 5, browserTabId: 10, title: 'More docs', url: 'https://docs.example/more' })
+  const { runtime, calls } = makeGroupTrackingRuntime([claimed, sibling], [
+    { id: 'user-group', name: 'User Group', tabIds: [4, 5], collapsed: false, createdAt: 1 },
+  ])
+  const service = new AgentTabsRendererService(() => runtime as never, new AgentTabsOwnershipStore())
+
+  await service.handleCommand({ kind: 'commitClaim', requestId: 'claim-1', tabId: '4' } as never)
+  const released = await service.handleCommand({ kind: 'release', requestId: 'release-1', tabId: '4' } as never)
+
+  assert.equal(released.ok, true)
+  assert.equal(released.ok ? released.tab?.groupId : null, 'user-group')
+  assert.deepEqual(calls.filter((call) => call.kind === 'restoreTabGroupMembership'), [
+    { kind: 'restoreTabGroupMembership', tabId: 4, target: { groupId: 'user-group', tabIndex: 0 } },
+  ])
+})
+
+test('release rebuilds the claim-time group when claiming its only tab pruned it', async () => {
+  const claimed = fakeBrowserTab({ tabId: 4, webContentsId: 4, browserTabId: 9, title: 'Docs', url: 'https://docs.example/' })
+  const { runtime, calls } = makeGroupTrackingRuntime([claimed], [
+    { id: 'user-group', name: 'PR181 User Group', tabIds: [4], collapsed: false, createdAt: 1 },
+  ])
+  const service = new AgentTabsRendererService(() => runtime as never, new AgentTabsOwnershipStore())
+
+  await service.handleCommand({ kind: 'commitClaim', requestId: 'claim-1', tabId: '4' } as never)
+  // The claim emptied 'user-group', so the model pruned it.
+  assert.equal(runtime.tabGroups.some((group) => group.id === 'user-group'), false)
+
+  const released = await service.handleCommand({ kind: 'release', requestId: 'release-1', tabId: '4' } as never)
+
+  assert.equal(released.ok, true)
+  const rebuild = calls.filter((call) => (
+    call.kind === 'createGroupWithTab' &&
+    (call.options as { name?: string } | undefined)?.name === 'PR181 User Group'
+  ))
+  assert.equal(rebuild.length, 1)
+  assert.deepEqual(rebuild[0].options, {
+    name: 'PR181 User Group',
+    kind: undefined,
+    managed: false,
+    collapsed: false,
+    pinned: undefined,
+  })
+  assert.equal(released.ok ? released.tab?.groupId : null, runtime.tabGroups.find((group) => group.name === 'PR181 User Group')?.id)
+  // Restoring into the dead groupId would silently no-op — it must not happen.
+  assert.deepEqual(calls.filter((call) => call.kind === 'restoreTabGroupMembership'), [])
+})
+
+test('release of a previously ungrouped tab restores it to no group', async () => {
+  const claimed = fakeBrowserTab({ tabId: 4, webContentsId: 4, browserTabId: 9, title: 'Docs', url: 'https://docs.example/' })
+  const { runtime, calls } = makeGroupTrackingRuntime([claimed], [])
+  const service = new AgentTabsRendererService(() => runtime as never, new AgentTabsOwnershipStore())
+
+  await service.handleCommand({ kind: 'commitClaim', requestId: 'claim-1', tabId: '4' } as never)
+  const released = await service.handleCommand({ kind: 'release', requestId: 'release-1', tabId: '4' } as never)
+
+  assert.equal(released.ok, true)
+  assert.equal(released.ok ? released.tab?.groupId : null, null)
+  assert.deepEqual(calls.filter((call) => call.kind === 'restoreTabGroupMembership'), [
+    { kind: 'restoreTabGroupMembership', tabId: 4, target: null },
+  ])
+})
+
 test('browser_claim_tab accepts browserTabId and numeric tab ids from tools', () => {
   assert.deepEqual(parseBrowserClaimTabInput({ tabId: 3 }), {
     tabId: '3',
@@ -352,321 +509,35 @@ test('browser_claim_tab cannot report a grouped-tab target failure after mutatin
   const controller = await source('sol/src/main/features/browser-harness/agent-tabs/agent-tabs-controller.ts')
   const claimTab = await source('sol/src/main/features/browser-harness/operations/claim-tab.ts')
   const resolveIndex = controller.indexOf("kind: 'resolve'")
+  const guardIndex = controller.indexOf('isChatSurfaceUrl(resolveResponse.tab.url)')
   const commitIndex = controller.indexOf("kind: 'commitClaim'")
 
+  // resolve → chat-surface guard → commitClaim: the renderer's ownership and
+  // group state are only mutated after the target is known to be claimable.
   assert.ok(resolveIndex >= 0)
-  assert.ok(commitIndex > resolveIndex)
-  assert.match(controller, /before claiming the tab/)
+  assert.ok(guardIndex > resolveIndex)
+  assert.ok(commitIndex > guardIndex)
   assert.doesNotMatch(claimTab, /grouped the tab but could not resolve/)
+
+  // WebContents resolution runs after commitClaim, so a binding failure must
+  // roll the committed claim back (best-effort release) instead of stranding
+  // the tab in the Agent Tabs group with mutated ownership.
+  const sessionTabs = await source('sol/src/main/features/browser-harness/operations/session-tabs.ts')
+  assert.match(sessionTabs, /export async function bindClaimedSnapshotToSession/)
+  assert.match(sessionTabs, /\.release\(context, \{ \.\.\.identity, closeOwned: false \}\)/)
+  assert.match(claimTab, /bindClaimedSnapshotToSession\(context, live\.tab\)/)
+
+  // bindSnapshotToSession captures the session BEFORE the async WebContents
+  // resolution and re-checks disposal after it: a conversation disposed
+  // mid-resolve must fail the bind (rolled back above), not mint a phantom
+  // session that outlives its already-fired disposal IPC.
+  const captureIndex = sessionTabs.indexOf('const session = browserSessions.for(context)')
+  const resolveAwaitIndex = sessionTabs.indexOf('await resolveSnapshotWebContents')
+  const disposedCheckIndex = sessionTabs.indexOf('session.isDisposed()')
+  assert.ok(captureIndex >= 0)
+  assert.ok(resolveAwaitIndex > captureIndex)
+  assert.ok(disposedCheckIndex > resolveAwaitIndex)
 })
-
-test('agent tabs target resolver separates renderer tab ids from harness targets', () => {
-  const beforeCandidate = fakeTarget(10, 'browser-shell://chat/?id=chat%3Aabc')
-  const openedTarget = fakeTarget(11, '')
-  const before = snapshotAgentTabsTargets([beforeCandidate])
-  const response: AgentTabsResponse = {
-    ok: true,
-    requestId: 'request-1',
-    tab: fakeAgentTabSnapshot({
-      tabId: '10',
-      browserTabId: '10',
-      webContentsId: 10,
-      targetId: null,
-      targetWebContentsId: null,
-      title: 'good brunch spots in SF - Google Search',
-      url: 'https://www.google.com/search?q=good%20brunch%20spots%20in%20SF',
-      active: false,
-      agentSelected: false,
-      ownership: 'owned',
-      groupId: 'group-1',
-    }),
-  }
-
-  const resolved = resolveAgentTabsControlTarget({
-    payload: {
-      kind: 'open',
-      url: 'https://www.google.com/search?q=good%20brunch%20spots%20in%20SF',
-      background: true,
-    },
-    response,
-    before,
-    after: [beforeCandidate, openedTarget],
-  })
-  assert.equal(resolved?.id, 11)
-
-  const enriched = attachAgentTabsControlTarget(response, resolved, { agentSelected: true })
-  assert.equal(enriched.ok, true)
-  assert.equal(enriched.ok ? enriched.tab?.targetId : null, 'wc:11')
-  assert.equal(enriched.ok ? enriched.tab?.targetWebContentsId : null, 11)
-  assert.equal(enriched.ok ? enriched.tab?.webContentsId : null, 10)
-  assert.equal(enriched.ok ? enriched.tab?.agentSelected : null, true)
-})
-
-test('agent tabs target resolver refuses renderer id matches when the URL points at chat', () => {
-  const chatTarget = fakeTarget(10, 'browser-shell://chat/?id=chat%3Aabc')
-  const googleTarget = fakeTarget(11, 'https://www.google.com/search?q=good%20brunch%20spots%20in%20SF')
-  const before = snapshotAgentTabsTargets([chatTarget, googleTarget])
-  const response: AgentTabsResponse = {
-    ok: true,
-    requestId: 'request-2',
-    tab: fakeAgentTabSnapshot({
-      tabId: '10',
-      browserTabId: '10',
-      webContentsId: 10,
-      targetId: null,
-      targetWebContentsId: null,
-      title: 'good brunch spots in SF - Google Search',
-      url: 'https://www.google.com/search?q=good%20brunch%20spots%20in%20SF',
-      active: false,
-      agentSelected: false,
-      ownership: 'owned',
-      groupId: 'group-1',
-    }),
-  }
-
-  const resolved = resolveAgentTabsControlTarget({
-    payload: { kind: 'claim', tabId: '10' },
-    response,
-    before,
-    after: [chatTarget, googleTarget],
-  })
-  assert.equal(resolved?.id, 11)
-})
-
-test('agent tabs list annotates resolved targets and the selected agent tab', () => {
-  const chatTarget = fakeTarget(10, 'browser-shell://chat/?id=chat%3Aabc')
-  const googleTarget = fakeTarget(11, 'https://www.google.com/search?q=good%20brunch%20spots%20in%20SF')
-  const docsTarget = fakeTarget(12, 'https://docs.example.test/')
-  const response: AgentTabsResponse = {
-    ok: true,
-    requestId: 'request-3',
-    tabs: [
-      fakeAgentTabSnapshot({
-        tabId: '10',
-        browserTabId: '10',
-        webContentsId: 10,
-        targetId: null,
-        targetWebContentsId: null,
-        title: 'Chat',
-        url: 'browser-shell://chat/?id=chat%3Aabc',
-        active: true,
-        agentSelected: false,
-        ownership: null,
-        groupId: null,
-      }),
-      fakeAgentTabSnapshot({
-        tabId: '11',
-        browserTabId: '11',
-        webContentsId: 11,
-        targetId: null,
-        targetWebContentsId: null,
-        title: 'Search',
-        url: 'https://www.google.com/search?q=good%20brunch%20spots%20in%20SF',
-        active: false,
-        agentSelected: false,
-        ownership: 'owned',
-        groupId: 'group-1',
-      }),
-      fakeAgentTabSnapshot({
-        tabId: '12',
-        browserTabId: '12',
-        webContentsId: 12,
-        targetId: null,
-        targetWebContentsId: null,
-        title: 'Docs',
-        url: 'https://docs.example.test/',
-        active: false,
-        agentSelected: false,
-        ownership: null,
-        groupId: null,
-      }),
-    ],
-  }
-
-  const enriched = attachAgentTabsListControlTargets(
-    response,
-    [chatTarget, googleTarget, docsTarget],
-    11,
-  )
-
-  assert.equal(enriched.ok, true)
-  assert.equal(enriched.ok ? enriched.tabs?.[0]?.targetId : null, null)
-  assert.equal(enriched.ok ? enriched.tabs?.[0]?.agentSelected : null, false)
-  assert.equal(enriched.ok ? enriched.tabs?.[1]?.targetId : null, 'wc:11')
-  assert.equal(enriched.ok ? enriched.tabs?.[1]?.targetWebContentsId : null, 11)
-  assert.equal(enriched.ok ? enriched.tabs?.[1]?.agentSelected : null, true)
-  assert.equal(enriched.ok ? enriched.tabs?.[2]?.targetId : null, 'wc:12')
-  assert.equal(enriched.ok ? enriched.tabs?.[2]?.agentSelected : null, false)
-})
-
-test('agent tabs annotateResponse preserves tabs list control metadata without empty-candidate resolution', () => {
-  const registry = new BrowserTabRegistry(() => null)
-  const response: AgentTabsResponse = {
-    ok: true,
-    requestId: 'request-tabs',
-    tabs: [
-      fakeAgentTabSnapshot({
-        tabId: '11',
-        browserTabId: '11',
-        webContentsId: 11,
-        targetId: 'wc:11',
-        targetWebContentsId: 11,
-        title: 'Search',
-        url: 'https://www.google.com/search?q=good%20brunch%20spots%20in%20SF',
-        active: false,
-        agentSelected: true,
-        ownership: 'owned',
-        groupId: 'group-1',
-      }),
-    ],
-  }
-
-  const enriched = registry.annotateResponse(response, {
-    status: 'unresolved',
-    reason: 'No candidates should be used for tabs lists.',
-  })
-
-  assert.equal(enriched.ok ? enriched.tabs?.[0]?.targetId : null, 'wc:11')
-  assert.equal(enriched.ok ? enriched.tabs?.[0]?.targetWebContentsId : null, 11)
-  assert.equal(enriched.ok ? enriched.tabs?.[0]?.control.status : null, 'ready')
-  assert.equal(enriched.ok ? enriched.tabs?.[0]?.agentSelected : null, true)
-})
-
-test('agent tabs registry resolves duplicate URLs by native browserTabId before URL fallback', () => {
-  const tab = {
-    tabId: 'renderer-7',
-    browserTabId: '202',
-    webContentsId: 7,
-    targetId: null,
-    targetWebContentsId: null,
-    title: 'Example Domain',
-    url: 'https://example.com/',
-    active: false,
-    agentSelected: false,
-    ownership: 'borrowed',
-    groupId: 'group-1',
-    identity: {
-      tabId: 'renderer-7',
-      browserTabId: '202',
-      browserWindowId: '1',
-      rendererWebContentsId: 7,
-      targetId: null,
-      targetWebContentsId: null,
-    },
-    control: {
-      status: 'unresolved',
-      reason: 'pending',
-    },
-  } as const
-
-  const resolution = browserTabRegistry.resolve({
-    payload: { kind: 'claim', tabId: 'renderer-7' },
-    tab,
-    candidates: [
-      fakeTarget(101, 'https://example.com/', 101),
-      fakeTarget(202, 'https://example.com/', 202),
-    ],
-  })
-
-  assert.equal(resolution.status, 'ready')
-  assert.equal(resolution.status === 'ready' ? resolution.target.id : null, 202)
-})
-
-test('agent tabs registry resolves native BrowserWindow tab handles before URL fallback', () => {
-  const nativeTarget = fakeTarget(404, 'https://example.net/')
-  const registry = new BrowserTabRegistry((browserTabId, browserWindowId) => {
-    assert.equal(browserTabId, 3)
-    assert.equal(browserWindowId, null)
-    return nativeTarget
-  })
-  const tab = {
-    tabId: '3',
-    browserTabId: '3',
-    webContentsId: 3,
-    targetId: null,
-    targetWebContentsId: null,
-    title: 'Example Domain',
-    url: 'https://example.net/',
-    active: true,
-    agentSelected: false,
-    ownership: null,
-    groupId: null,
-    identity: {
-      tabId: '3',
-      browserTabId: '3',
-      browserWindowId: null,
-      rendererWebContentsId: 3,
-      targetId: null,
-      targetWebContentsId: null,
-    },
-    control: {
-      status: 'unresolved',
-      reason: 'pending',
-    },
-  } as const
-
-  const resolution = registry.resolve({
-    payload: { kind: 'claim', browserTabId: '3' },
-    tab,
-    candidates: [
-      fakeTarget(101, 'https://example.net/'),
-      fakeTarget(202, 'https://example.net/'),
-    ],
-  })
-
-  assert.equal(resolution.status, 'ready')
-  assert.equal(resolution.status === 'ready' ? resolution.target.id : null, 404)
-})
-
-test('agent tabs registry returns unresolved control for ambiguous URL fallback', () => {
-  const tab = {
-    tabId: 'renderer-7',
-    browserTabId: '999',
-    webContentsId: 7,
-    targetId: null,
-    targetWebContentsId: null,
-    title: 'Example Domain',
-    url: 'https://example.com/',
-    active: false,
-    agentSelected: false,
-    ownership: 'borrowed',
-    groupId: 'group-1',
-    identity: {
-      tabId: 'renderer-7',
-      browserTabId: '999',
-      browserWindowId: '1',
-      rendererWebContentsId: 7,
-      targetId: null,
-      targetWebContentsId: null,
-    },
-    control: {
-      status: 'unresolved',
-      reason: 'pending',
-    },
-  } as const
-
-  const resolution = browserTabRegistry.resolve({
-    payload: { kind: 'claim', tabId: 'renderer-7' },
-    tab,
-    candidates: [
-      fakeTarget(101, 'https://example.com/', 101),
-      fakeTarget(202, 'https://example.com/', 202),
-    ],
-  })
-
-  assert.equal(resolution.status, 'unresolved')
-  assert.match(resolution.status === 'unresolved' ? resolution.reason : '', /URL fallback matched 2/)
-})
-
-function fakeTarget(id: number, url: string, browserTabId?: number) {
-  return {
-    id,
-    browserTabId,
-    getURL: () => url,
-    getTitle: () => '',
-    isDestroyed: () => false,
-  } as unknown as WebContents & { browserTabId?: number }
-}
 
 function fakeBrowserTab(overrides: Partial<BrowserTab>) {
   return {

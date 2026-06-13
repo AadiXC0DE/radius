@@ -41,7 +41,7 @@ export const CopyChatHistoryButton = ({ userMessageEntries, agentRunEntries, }) 
     if (!chatHistoryString) {
         return null;
     }
-    return (<button onClick={handleCopy} className="p-1.5 text-neutral-500 hover:text-neutral-300 transition-colors duration-150" title="Copy chat history">
+    return (<button type="button" onClick={handleCopy} className="p-1.5 text-neutral-500 hover:text-neutral-300 transition-colors duration-150" aria-label="Copy chat history" title="Copy chat history">
       {copied ? (<Check className="w-4 h-4"/>) : (<Copy className="w-4 h-4"/>)}
     </button>);
 };

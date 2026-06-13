@@ -13,6 +13,7 @@ import { getNativeSettingsPreferences, updateNativeSettingsPreferences } from '.
 import { getSettingsPreferencesPayload } from './settings-preferences-payload'
 import { setNativeChatAgentConnectState } from './native-chat-agent-ui-state'
 import {
+  cancelAgentAuth,
   connectAgentAuth,
   disconnectAgentAuth,
 } from '@main/lib/agent-auth/agent-auth-service'
@@ -223,7 +224,7 @@ function getMacPresenter(): SettingsWindowPresenter {
     bridge,
     onBridgeUnavailable: () => {
       macPresenter = null
-      stopPiConfigRefreshWatcher()
+      void stopPiConfigRefreshWatcher()
       notifyNoElectronSettingsWindow()
     },
     onAction: (action) => {
@@ -233,7 +234,7 @@ function getMacPresenter(): SettingsWindowPresenter {
     },
     onClose: () => {
       latestMacOptions = undefined
-      stopPiConfigRefreshWatcher()
+      void stopPiConfigRefreshWatcher()
     },
   })
 
@@ -269,6 +270,7 @@ function startPiConfigRefreshWatcher(): void {
     },
     disableGlobbing: true,
     ignoreInitial: true,
+    persistent: false,
   })
 
   const onConfigChange = (filePath: string): void => {
@@ -460,6 +462,7 @@ async function handleMacNativeAction(action: NativeSettingsAction): Promise<void
         .then((result) => {
           setNativeChatAgentConnectState(providerId, result.ok ? 'success' : 'idle')
           scheduleMacPresenterRefresh()
+          if (result.canceled) return
           const focusedWindow = BrowserWindow.getFocusedWindow()
           void dialog.showMessageBox(focusedWindow ?? undefined, {
             type: result.ok ? 'info' : 'error',
@@ -485,6 +488,13 @@ async function handleMacNativeAction(action: NativeSettingsAction): Promise<void
             })
             .catch(() => {})
         })
+      return
+    }
+    case 'cancel-agent': {
+      const providerId = parsePiInferenceProviderId(action.agent)
+      cancelAgentAuth(providerId)
+      setNativeChatAgentConnectState(providerId, 'idle')
+      scheduleMacPresenterRefresh()
       return
     }
     case 'disconnect-agent': {
@@ -728,7 +738,21 @@ export function closeSettingsWindow(): void {
 }
 
 export async function shutdownSettingsRouter(): Promise<void> {
-  macPresenter?.close()
+  if (macRefreshTimer) {
+    clearTimeout(macRefreshTimer)
+    macRefreshTimer = null
+  }
+
+  latestMacOptions = undefined
+  const presenter = macPresenter
+  macPresenter = null
+
+  try {
+    presenter?.close()
+  } catch (error) {
+    console.warn('[settings-router] Native settings presenter failed to close', error)
+  }
+
   await stopPiConfigRefreshWatcher()
 }
 

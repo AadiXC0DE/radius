@@ -23,6 +23,10 @@ const viewportPath = join(
   import.meta.dirname,
   '../../src/renderer/features/terminal/terminal-viewport.tsx',
 )
+const popoutSurfacePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/terminal/terminal-popout-surface.tsx',
+)
 const reorderHookPath = join(
   import.meta.dirname,
   '../../src/renderer/features/terminal/use-terminal-tab-reorder.ts',
@@ -43,9 +47,9 @@ const chatSurfacePath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/components/chat-surface.tsx',
 )
-const chatProjectDocksPath = join(
+const chatProjectTerminalDockPath = join(
   import.meta.dirname,
-  '../../src/renderer/features/chat/hooks/use-chat-project-docks.ts',
+  '../../src/renderer/features/chat/hooks/use-chat-project-terminal-dock.ts',
 )
 
 test('project terminal dock remains a fullscreen chat bottom dock', async () => {
@@ -117,6 +121,47 @@ test('project terminal renders xterm and pipes raw PTY data through it', async (
     /fitAddon\.fit\(\)/,
     'terminal should not fit to every possible row because that can clip the prompt at the dock edge',
   )
+})
+
+test('project terminal follows the resolved dark appearance', async () => {
+  const dockSource = await readFile(dockPath, 'utf8')
+  const headerSource = await readFile(tabsHeaderPath, 'utf8')
+  const popoutSource = await readFile(popoutSurfacePath, 'utf8')
+  const viewportSource = await readFile(viewportPath, 'utf8')
+  const xtermSource = await readFile(xtermViewsPath, 'utf8')
+
+  assert.match(
+    xtermSource,
+    /const XTERM_DARK_THEME: ITheme = \{[\s\S]*background: '#0a0a0a'[\s\S]*foreground: '#e5e7eb'/,
+    'xterm should define a real dark palette instead of always rendering on white',
+  )
+  assert.match(
+    xtermSource,
+    /React\.useSyncExternalStore\([\s\S]*subscribeDocumentTerminalTheme[\s\S]*getDocumentTerminalTheme/,
+    'xterm should subscribe to the root resolved appearance so live theme toggles repaint terminals',
+  )
+  assert.match(
+    xtermSource,
+    /new MutationObserver\(notify\)[\s\S]*attributeFilter: \['class', 'data-theme'\]/,
+    'xterm should observe the root class/data-theme values written by the appearance bridge',
+  )
+  assert.match(
+    xtermSource,
+    /view\.terminal\.options\.theme = theme/,
+    'existing xterm instances should be updated when the app theme changes',
+  )
+  assert.match(
+    xtermSource,
+    /createXterm\(documentTheme\)/,
+    'new xterm instances should start with the current app theme',
+  )
+  assert.match(dockSource, /dark:border-neutral-800 dark:bg-neutral-950/)
+  assert.match(headerSource, /dark:bg-neutral-950/)
+  assert.match(headerSource, /dark:bg-neutral-800 dark:text-neutral-100/)
+  assert.match(popoutSource, /dark:bg-neutral-950/)
+  assert.match(viewportSource, /dark:bg-neutral-950/)
+  assert.match(viewportSource, /dark:\[&_\.xterm-screen\]:!bg-neutral-950/)
+  assert.match(viewportSource, /dark:\[&_\.xterm-viewport\]:!bg-neutral-950/)
 })
 
 test('project terminal restarts attached-project sessions without a component reset race', async () => {
@@ -262,12 +307,12 @@ test('project terminal top edge uses the side-chat resize affordance behavior', 
 
 test('chat surface reserves the dragged terminal height', async () => {
   const source = await readFile(chatSurfacePath, 'utf8')
-  const chatProjectDocksSource = await readFile(chatProjectDocksPath, 'utf8')
+  const chatProjectTerminalDockSource = await readFile(chatProjectTerminalDockPath, 'utf8')
 
   assert.match(
-    chatProjectDocksSource,
+    chatProjectTerminalDockSource,
     /const \[terminalHeightPx, setTerminalHeightPx\] = React\.useState\(DEFAULT_PROJECT_TERMINAL_HEIGHT_PX\)/,
-    'chat project dock state should own the terminal height so layout can respond to resize drags',
+    'chat terminal dock state should own the terminal height so layout can respond to resize drags',
   )
   assert.match(
     source,

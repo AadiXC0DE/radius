@@ -20,6 +20,11 @@ const workOSMainSource = readFileSync(
   join(process.cwd(), 'src/main/lib/workos-auth/index.ts'),
   'utf8',
 )
+const workOSAuthSource = readFileSync(
+  join(process.cwd(), 'src/main/lib/workos-auth/auth.ts'),
+  'utf8',
+)
+const mainProcessSource = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8')
 const workOSContractsSource = readFileSync(
   join(process.cwd(), 'src/shared/workos-auth/contracts.ts'),
   'utf8',
@@ -166,4 +171,18 @@ test('WorkOS sign-out clears local state without opening an external logout erro
   assert.match(workOSMainSource, /await signOutWorkOSBrowserSession\(sessionId\)/)
   assert.match(workOSMainSource, /clearSession\(\)[\s\S]*await emitWorkOSAuthChanged\(\)/)
   assert.doesNotMatch(workOSMainSource, /shell\.openExternal\(getLogoutUrl\(sessionId\)\)/)
+})
+
+test('WorkOS native sign-in owns callbacks while ASWebAuthenticationSession is active', () => {
+  assert.match(workOSMainSource, /let nativeWorkOSAuthCallbackOwnerActive = false/)
+  assert.match(workOSMainSource, /const nativeOwnedWorkOSAuthCallbackUrls = new Map<string, number>\(\)/)
+  assert.match(workOSMainSource, /export function shouldHandleWorkOSAuthOpenUrlCallback\(url: string\): boolean/)
+  assert.match(workOSMainSource, /callback-url:open-url-owned-by-native-session/)
+  assert.match(workOSMainSource, /callback-url:open-url-ignored-native-owned/)
+  assert.match(workOSMainSource, /beginNativeWorkOSAuthCallbackOwner\(\)[\s\S]*startMacAuthSession/)
+  assert.match(workOSMainSource, /finishNativeWorkOSAuthCallbackOwner\(nativeResult\.callbackUrl\)[\s\S]*handleWorkOSAuthCallbackUrl/)
+  assert.match(mainProcessSource, /shouldHandleWorkOSAuthOpenUrlCallback/)
+  assert.match(mainProcessSource, /if \(!shouldHandleWorkOSAuthOpenUrlCallback\(url\)\) return/)
+  assert.doesNotMatch(workOSAuthSource, /inflightCallbacks/)
+  assert.doesNotMatch(workOSAuthSource, /callbackResults/)
 })

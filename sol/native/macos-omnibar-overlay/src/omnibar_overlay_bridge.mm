@@ -19,6 +19,7 @@ static constexpr CGFloat kOmnibarTailRowFallbackTextRatio = 0.32;
 static constexpr CGFloat kOmnibarTailRowMaxTextRatio = 0.42;
 static constexpr CGFloat kOmnibarTailRowMinTextWidth = 280.0;
 static constexpr CGFloat kOmnibarTailPrefixWidthScale = 0.92;
+static constexpr CGFloat kOmnibarInputFontSize = 15.0;
 static constexpr NSUInteger kOmnibarMaxVisibleSuggestions = 6;
 static constexpr NSTimeInterval kOmnibarSuggestionShrinkDebounceSeconds = 0.12;
 
@@ -80,6 +81,34 @@ BOOL BoolFromPayload(NSDictionary* payload, NSString* key, BOOL fallback) {
   id raw = payload[key];
   return [raw respondsToSelector:@selector(boolValue)] ? [raw boolValue]
                                                        : fallback;
+}
+
+BOOL OmnibarPayloadUsesDarkAppearance(NSDictionary* payload) {
+  id raw = payload[@"appearance"];
+  return [raw isKindOfClass:[NSString class]] &&
+         [(NSString*)raw isEqualToString:@"dark"];
+}
+
+NSAppearance* OmnibarAppearanceForDarkMode(BOOL darkMode) {
+  if (@available(macOS 10.14, *)) {
+    return [NSAppearance appearanceNamed:darkMode ? NSAppearanceNameDarkAqua
+                                                  : NSAppearanceNameAqua];
+  }
+  return nil;
+}
+
+NSColor* OmnibarAdaptiveColor(BOOL darkMode,
+                              CGFloat lightRed,
+                              CGFloat lightGreen,
+                              CGFloat lightBlue,
+                              CGFloat lightAlpha,
+                              CGFloat darkRed,
+                              CGFloat darkGreen,
+                              CGFloat darkBlue,
+                              CGFloat darkAlpha) {
+  return darkMode
+      ? [NSColor colorWithSRGBRed:darkRed green:darkGreen blue:darkBlue alpha:darkAlpha]
+      : [NSColor colorWithSRGBRed:lightRed green:lightGreen blue:lightBlue alpha:lightAlpha];
 }
 
 NSInteger IntegerFromPayload(NSDictionary* payload, NSString* key,
@@ -369,31 +398,35 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
 @end
 
 @interface BSOmnibarActionPill : NSView
-- (instancetype)initWithFrame:(NSRect)frame title:(NSString*)title;
+- (instancetype)initWithFrame:(NSRect)frame title:(NSString*)title darkMode:(BOOL)darkMode;
 @end
 
 @implementation BSOmnibarActionPill
-- (instancetype)initWithFrame:(NSRect)frame title:(NSString*)title {
+- (instancetype)initWithFrame:(NSRect)frame title:(NSString*)title darkMode:(BOOL)darkMode {
   self = [super initWithFrame:frame];
   if (!self) return nil;
 
   self.wantsLayer = YES;
   self.layer.cornerRadius = frame.size.height / 2.0;
   self.layer.masksToBounds = YES;
-  self.layer.backgroundColor = [NSColor colorWithSRGBRed:1 green:1 blue:1 alpha:0.94].CGColor;
+  self.layer.backgroundColor = OmnibarAdaptiveColor(
+      darkMode, 1, 1, 1, 0.94, 0.16, 0.15, 0.20, 0.96).CGColor;
   self.layer.borderWidth = 1;
-  self.layer.borderColor = [NSColor colorWithSRGBRed:0.90 green:0.90 blue:0.90 alpha:1.0].CGColor;
+  self.layer.borderColor = OmnibarAdaptiveColor(
+      darkMode, 0.90, 0.90, 0.90, 1.0, 0.34, 0.31, 0.43, 0.72).CGColor;
 
   NSTextField* plus = [NSTextField labelWithString:@"+"];
   plus.font = [NSFont systemFontOfSize:19 weight:NSFontWeightRegular];
-  plus.textColor = [NSColor colorWithSRGBRed:0.48 green:0.48 blue:0.48 alpha:1.0];
+  plus.textColor = OmnibarAdaptiveColor(
+      darkMode, 0.48, 0.48, 0.48, 1.0, 0.72, 0.68, 0.82, 1.0);
   plus.alignment = NSTextAlignmentCenter;
   plus.frame = NSMakeRect(12, 5, 12, 18);
   [self addSubview:plus];
 
   NSTextField* label = [NSTextField labelWithString:title];
   label.font = [NSFont systemFontOfSize:14 weight:NSFontWeightRegular];
-  label.textColor = [NSColor colorWithSRGBRed:0.42 green:0.42 blue:0.42 alpha:1.0];
+  label.textColor = OmnibarAdaptiveColor(
+      darkMode, 0.42, 0.42, 0.42, 1.0, 0.76, 0.72, 0.86, 1.0);
   label.frame = NSMakeRect(32, 6, frame.size.width - 42, 18);
   [self addSubview:label];
 
@@ -406,14 +439,20 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
 @end
 
 @interface BSOmnibarIconButton : NSControl
-- (instancetype)initWithFrame:(NSRect)frame symbolName:(NSString*)symbolName circular:(BOOL)circular;
+- (instancetype)initWithFrame:(NSRect)frame
+                   symbolName:(NSString*)symbolName
+                     circular:(BOOL)circular
+                     darkMode:(BOOL)darkMode;
 @end
 
 @implementation BSOmnibarIconButton {
   NSImageView* _iconView;
 }
 
-- (instancetype)initWithFrame:(NSRect)frame symbolName:(NSString*)symbolName circular:(BOOL)circular {
+- (instancetype)initWithFrame:(NSRect)frame
+                   symbolName:(NSString*)symbolName
+                     circular:(BOOL)circular
+                     darkMode:(BOOL)darkMode {
   self = [super initWithFrame:frame];
   if (!self) return nil;
 
@@ -421,7 +460,8 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
   self.layer.cornerRadius = circular ? frame.size.height / 2.0 : 8;
   self.layer.masksToBounds = YES;
   self.layer.backgroundColor =
-      circular ? [NSColor colorWithSRGBRed:0.95 green:0.95 blue:0.95 alpha:1.0].CGColor
+      circular ? OmnibarAdaptiveColor(
+                     darkMode, 0.95, 0.95, 0.95, 1.0, 0.20, 0.19, 0.25, 1.0).CGColor
                : NSColor.clearColor.CGColor;
 
   if (@available(macOS 11.0, *)) {
@@ -434,7 +474,8 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
                                  image.size.width,
                                  image.size.height)];
     _iconView.image = image;
-    _iconView.contentTintColor = [NSColor colorWithSRGBRed:0.62 green:0.62 blue:0.62 alpha:1.0];
+    _iconView.contentTintColor = OmnibarAdaptiveColor(
+        darkMode, 0.62, 0.62, 0.62, 1.0, 0.68, 0.64, 0.78, 1.0);
     [self addSubview:_iconView];
   }
 
@@ -448,6 +489,7 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
 
 @interface BSOmnibarKeycapView : NSView
 @property(nonatomic, assign) BOOL pressed;
+@property(nonatomic, assign) BOOL darkMode;
 @end
 
 @implementation BSOmnibarKeycapView
@@ -471,17 +513,22 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
   self.needsDisplay = YES;
 }
 
+- (void)setDarkMode:(BOOL)darkMode {
+  _darkMode = darkMode;
+  self.needsDisplay = YES;
+}
+
 - (void)drawRect:(NSRect)dirtyRect {
   (void)dirtyRect;
   NSRect keycapRect = NSInsetRect(self.bounds, 0.5, 0.5);
   NSBezierPath* keycapPath =
       [NSBezierPath bezierPathWithRoundedRect:keycapRect xRadius:5 yRadius:5];
   NSColor* background = self.pressed
-      ? [NSColor colorWithSRGBRed:0.89 green:0.89 blue:0.89 alpha:1.0]
-      : [NSColor colorWithSRGBRed:0.94 green:0.94 blue:0.94 alpha:1.0];
+      ? OmnibarAdaptiveColor(self.darkMode, 0.89, 0.89, 0.89, 1.0, 0.29, 0.27, 0.35, 1.0)
+      : OmnibarAdaptiveColor(self.darkMode, 0.94, 0.94, 0.94, 1.0, 0.22, 0.21, 0.28, 1.0);
   NSColor* border = self.pressed
-      ? [NSColor colorWithSRGBRed:0.72 green:0.72 blue:0.72 alpha:1.0]
-      : [NSColor colorWithSRGBRed:0.84 green:0.84 blue:0.84 alpha:1.0];
+      ? OmnibarAdaptiveColor(self.darkMode, 0.72, 0.72, 0.72, 1.0, 0.45, 0.40, 0.56, 1.0)
+      : OmnibarAdaptiveColor(self.darkMode, 0.84, 0.84, 0.84, 1.0, 0.36, 0.32, 0.45, 1.0);
   [background setFill];
   [keycapPath fill];
   [border setStroke];
@@ -492,7 +539,7 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
         [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(keycapRect, 2.0, 2.0)
                                         xRadius:4
                                         yRadius:4];
-    [[NSColor colorWithSRGBRed:0 green:0 blue:0 alpha:0.03] setStroke];
+    [OmnibarAdaptiveColor(self.darkMode, 0, 0, 0, 0.03, 1, 1, 1, 0.04) setStroke];
     innerRim.lineWidth = 1;
     [innerRim stroke];
   }
@@ -502,7 +549,8 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
   NSDictionary* attributes = @{
     NSFontAttributeName: [NSFont systemFontOfSize:(self.pressed ? 10.0 : 11.0)
                                           weight:NSFontWeightMedium],
-    NSForegroundColorAttributeName: [NSColor colorWithSRGBRed:0.42 green:0.42 blue:0.42 alpha:1.0],
+    NSForegroundColorAttributeName: OmnibarAdaptiveColor(
+        self.darkMode, 0.42, 0.42, 0.42, 1.0, 0.78, 0.74, 0.86, 1.0),
     NSParagraphStyleAttributeName: paragraph,
   };
   NSAttributedString* title = [[NSAttributedString alloc] initWithString:@"Tab"
@@ -520,7 +568,7 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
 
 @interface BSOmnibarChatButton : NSControl
 @property(nonatomic, copy) void (^onClick)(void);
-- (instancetype)initWithFrame:(NSRect)frame;
+- (instancetype)initWithFrame:(NSRect)frame darkMode:(BOOL)darkMode;
 - (void)setTabPressed:(BOOL)pressed;
 @end
 
@@ -529,23 +577,27 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
   BSOmnibarKeycapView* _keycap;
 }
 
-- (instancetype)initWithFrame:(NSRect)frame {
+- (instancetype)initWithFrame:(NSRect)frame darkMode:(BOOL)darkMode {
   self = [super initWithFrame:frame];
   if (!self) return nil;
   self.wantsLayer = YES;
   self.layer.cornerRadius = frame.size.height / 2.0;
   self.layer.masksToBounds = YES;
-  self.layer.backgroundColor = [NSColor colorWithSRGBRed:1 green:1 blue:1 alpha:0.94].CGColor;
+  self.layer.backgroundColor = OmnibarAdaptiveColor(
+      darkMode, 1, 1, 1, 0.94, 0.16, 0.15, 0.20, 0.96).CGColor;
   self.layer.borderWidth = 1;
-  self.layer.borderColor = [NSColor colorWithSRGBRed:0.88 green:0.88 blue:0.88 alpha:1.0].CGColor;
+  self.layer.borderColor = OmnibarAdaptiveColor(
+      darkMode, 0.88, 0.88, 0.88, 1.0, 0.34, 0.31, 0.43, 0.72).CGColor;
 
   _label = [NSTextField labelWithString:@"to chat"];
   _label.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
-  _label.textColor = [NSColor colorWithSRGBRed:0.36 green:0.36 blue:0.36 alpha:1.0];
+  _label.textColor = OmnibarAdaptiveColor(
+      darkMode, 0.36, 0.36, 0.36, 1.0, 0.78, 0.74, 0.86, 1.0);
   _label.frame = NSMakeRect(49, 7, 50, 18);
   [self addSubview:_label];
 
   _keycap = [[BSOmnibarKeycapView alloc] initWithFrame:NSMakeRect(15, 7, 30, 18)];
+  _keycap.darkMode = darkMode;
   [self addSubview:_keycap];
   return self;
 }
@@ -565,7 +617,9 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
 
 @interface BSOmnibarGoogleButton : NSControl
 @property(nonatomic, copy) void (^onClick)(void);
-- (instancetype)initWithFrame:(NSRect)frame accentColor:(NSColor*)accentColor;
+- (instancetype)initWithFrame:(NSRect)frame
+                  accentColor:(NSColor*)accentColor
+                     darkMode:(BOOL)darkMode;
 - (void)setHasQuery:(BOOL)hasQuery;
 @end
 
@@ -575,13 +629,17 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
   NSColor* _activeBackground;
   NSColor* _disabledBackground;
 }
-- (instancetype)initWithFrame:(NSRect)frame accentColor:(NSColor*)accentColor {
+- (instancetype)initWithFrame:(NSRect)frame
+                  accentColor:(NSColor*)accentColor
+                     darkMode:(BOOL)darkMode {
   self = [super initWithFrame:frame];
   if (!self) return nil;
 
   NSColor* baseAccent = accentColor ?: NSColor.controlAccentColor;
   _activeBackground = MixColors(baseAccent, NSColor.blackColor, 0.18);
-  _disabledBackground = MixColors(baseAccent, NSColor.whiteColor, 0.56);
+  _disabledBackground = darkMode
+      ? MixColors(baseAccent, [NSColor colorWithSRGBRed:0.16 green:0.15 blue:0.20 alpha:1.0], 0.54)
+      : MixColors(baseAccent, NSColor.whiteColor, 0.56);
 
   self.wantsLayer = YES;
   self.layer.cornerRadius = frame.size.height / 2.0;
@@ -631,7 +689,7 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
 @property(nonatomic, copy) void (^onClick)(void);
 @property(nonatomic, copy) void (^onHover)(void);
 @property(nonatomic, assign) BOOL selected;
-- (instancetype)initWithFrame:(NSRect)frame;
+- (instancetype)initWithFrame:(NSRect)frame darkMode:(BOOL)darkMode;
 - (void)setAccentColor:(NSColor*)accentColor;
 - (void)setSuggestion:(NSDictionary*)suggestion typedPrefix:(NSString*)typedPrefix;
 @end
@@ -644,11 +702,13 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
   BOOL _hovered;
   BOOL _usesTailLayout;
   CGFloat _tailTextX;
+  BOOL _darkMode;
 }
 
-- (instancetype)initWithFrame:(NSRect)frame {
+- (instancetype)initWithFrame:(NSRect)frame darkMode:(BOOL)darkMode {
   self = [super initWithFrame:frame];
   if (!self) return nil;
+  _darkMode = darkMode;
 
   self.wantsLayer = YES;
   self.layer.cornerRadius = 11;
@@ -661,14 +721,16 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
     image.size = NSMakeSize(14, 14);
     _iconView = [[NSImageView alloc] initWithFrame:NSMakeRect(kOmnibarRowIconX, 11, 16, 16)];
     _iconView.image = image;
-    _iconView.contentTintColor = [NSColor colorWithSRGBRed:0.46 green:0.46 blue:0.46 alpha:1.0];
+    _iconView.contentTintColor = OmnibarAdaptiveColor(
+        darkMode, 0.46, 0.46, 0.46, 1.0, 0.68, 0.64, 0.78, 1.0);
     _iconView.wantsLayer = YES;
     [self addSubview:_iconView];
   }
 
   _titleLabel = [NSTextField labelWithString:@""];
   _titleLabel.font = [NSFont systemFontOfSize:14 weight:NSFontWeightRegular];
-  _titleLabel.textColor = [NSColor colorWithSRGBRed:0.18 green:0.18 blue:0.18 alpha:1.0];
+  _titleLabel.textColor = OmnibarAdaptiveColor(
+      darkMode, 0.18, 0.18, 0.18, 1.0, 0.92, 0.89, 0.98, 1.0);
   _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
   _titleLabel.frame = NSMakeRect(kOmnibarRowTextX, 9, frame.size.width - (kOmnibarRowTextX + 18), 22);
   [self addSubview:_titleLabel];
@@ -728,10 +790,13 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
 
 - (void)setAccentColor:(NSColor*)accentColor {
   NSColor* baseAccent = accentColor ?: NSColor.controlAccentColor;
-  _selectedBackground = [MixColors(baseAccent, NSColor.whiteColor, 0.72)
-      colorWithAlphaComponent:0.55];
-  _hoverBackground = [MixColors(baseAccent, NSColor.whiteColor, 0.84)
-      colorWithAlphaComponent:0.38];
+  NSColor* mixBase = _darkMode
+      ? [NSColor colorWithSRGBRed:0.11 green:0.10 blue:0.15 alpha:1.0]
+      : NSColor.whiteColor;
+  _selectedBackground = [MixColors(baseAccent, mixBase, _darkMode ? 0.68 : 0.72)
+      colorWithAlphaComponent:_darkMode ? 0.44 : 0.55];
+  _hoverBackground = [MixColors(baseAccent, mixBase, _darkMode ? 0.78 : 0.84)
+      colorWithAlphaComponent:_darkMode ? 0.32 : 0.38];
   [self updateBackground];
 }
 
@@ -810,7 +875,8 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
   NSMutableAttributedString* line =
       [[NSMutableAttributedString alloc] initWithString:title
                                              attributes:@{
-        NSForegroundColorAttributeName: [NSColor colorWithSRGBRed:0.16 green:0.16 blue:0.16 alpha:1.0],
+        NSForegroundColorAttributeName: OmnibarAdaptiveColor(
+            _darkMode, 0.16, 0.16, 0.16, 1.0, 0.92, 0.89, 0.98, 1.0),
         NSFontAttributeName: titleRegularFont,
       }];
   if (isTailSuggestion) {
@@ -834,7 +900,8 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
     NSString* suffix = [NSString stringWithFormat:@"  —  %@", subtitle];
     [line appendAttributedString:[[NSAttributedString alloc] initWithString:suffix
                                                                  attributes:@{
-      NSForegroundColorAttributeName: [NSColor colorWithSRGBRed:0.50 green:0.50 blue:0.50 alpha:1.0],
+      NSForegroundColorAttributeName: OmnibarAdaptiveColor(
+          _darkMode, 0.50, 0.50, 0.50, 1.0, 0.64, 0.60, 0.72, 1.0),
       NSFontAttributeName: [NSFont systemFontOfSize:13 weight:NSFontWeightRegular],
     }]];
   }
@@ -879,7 +946,8 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
     NSImage* image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
     image.size = NSMakeSize(17, 17);
     _iconView.image = image;
-    _iconView.contentTintColor = [NSColor colorWithSRGBRed:0.46 green:0.46 blue:0.46 alpha:1.0];
+    _iconView.contentTintColor = OmnibarAdaptiveColor(
+        _darkMode, 0.46, 0.46, 0.46, 1.0, 0.68, 0.64, 0.78, 1.0);
     _iconView.layer.cornerRadius = 0;
     _iconView.layer.masksToBounds = NO;
   }
@@ -940,6 +1008,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 @property(nonatomic, assign) NSRect cardRect;
 @property(nonatomic, assign) CGFloat cornerRadius;
 @property(nonatomic, assign) BOOL debugGeometry;
+@property(nonatomic, assign) BOOL darkMode;
 - (void)updateWithPanelWidth:(CGFloat)panelWidth
                        cardX:(CGFloat)cardX
                    cardWidth:(CGFloat)cardWidth
@@ -989,11 +1058,12 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
       [NSBezierPath bezierPathWithRoundedRect:self.cardRect
                                       xRadius:self.cornerRadius
                                       yRadius:self.cornerRadius];
-  NSColor* shadowCasterFill = [NSColor colorWithSRGBRed:1 green:1 blue:1 alpha:1.0];
+  NSColor* shadowCasterFill = OmnibarAdaptiveColor(
+      self.darkMode, 1, 1, 1, 1.0, 0.12, 0.11, 0.16, 1.0);
 
   CGFloat productionOffsetY = -11.0;
   CGFloat productionBlurRadius = 18.0;
-  CGFloat productionShadowAlpha = 0.08;
+  CGFloat productionShadowAlpha = self.darkMode ? 0.30 : 0.08;
 
   NSShadow* ambientShadow = [[NSShadow alloc] init];
   ambientShadow.shadowOffset = NSMakeSize(0, self.debugGeometry ? -18 : productionOffsetY);
@@ -1073,6 +1143,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 @property(nonatomic, assign) BOOL selectInitialTextOnShow;
 @property(nonatomic, assign) BOOL selectionHighlightVisible;
 @property(nonatomic, assign) NSInteger initialSelectionLocation;
+@property(nonatomic, assign) BOOL darkMode;
 - (instancetype)initWithPromptId:(NSString*)promptId
                       sourceView:(NSView*)sourceView
                          payload:(NSDictionary*)payload
@@ -1177,6 +1248,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.selectInitialTextOnShow = BoolFromPayload(payload, @"selectInitialText", YES);
   self.selectionHighlightVisible = NO;
   self.initialSelectionLocation = IntegerFromPayload(payload, @"initialSelectionStart", 0);
+  self.darkMode = OmnibarPayloadUsesDarkAppearance(payload);
   self.parentWindow = sourceView.window;
   __weak BSOmnibarOverlay* weakSelf = self;
   if (self.parentWindow) {
@@ -1223,12 +1295,19 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.panel.hasShadow = NO;
   self.panel.releasedWhenClosed = NO;
   self.panel.hidesOnDeactivate = NO;
+  NSAppearance* overlayAppearance = OmnibarAppearanceForDarkMode(self.darkMode);
+  if (overlayAppearance) {
+    self.panel.appearance = overlayAppearance;
+  }
 
   BSOmnibarContentView* content = [[BSOmnibarContentView alloc]
       initWithFrame:NSMakeRect(0, 0, panelRect.size.width, panelRect.size.height)];
   content.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   content.wantsLayer = YES;
   content.layer.backgroundColor = NSColor.clearColor.CGColor;
+  if (overlayAppearance) {
+    content.appearance = overlayAppearance;
+  }
   self.panel.contentView = content;
 
   BOOL debugGeometry = OmnibarDebugGeometryEnabled();
@@ -1241,6 +1320,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.shadowCanvas = [[BSOmnibarShadowCanvas alloc]
       initWithFrame:NSMakeRect(0, 0, panelRect.size.width, panelRect.size.height)];
   self.shadowCanvas.debugGeometry = debugGeometry;
+  self.shadowCanvas.darkMode = self.darkMode;
   self.shadowCanvas.alphaValue = debugGeometry ? 1 : 0;
   [self.shadowCanvas updateWithPanelWidth:panelRect.size.width
                                     cardX:cardX
@@ -1256,7 +1336,8 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.cardView.layer.backgroundColor =
       (debugGeometry
            ? [NSColor colorWithSRGBRed:1 green:1 blue:0 alpha:0.90]
-           : [NSColor colorWithSRGBRed:1 green:1 blue:1 alpha:1.0]).CGColor;
+           : OmnibarAdaptiveColor(
+                 self.darkMode, 1, 1, 1, 1.0, 0.12, 0.11, 0.16, 1.0)).CGColor;
   self.cardView.layer.borderWidth = 0.0;
   self.cardView.layer.borderColor = NSColor.clearColor.CGColor;
   if (debugGeometry) {
@@ -1275,7 +1356,8 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
     image.size = NSMakeSize(14, 14);
     NSImageView* icon = [[NSImageView alloc] initWithFrame:NSMakeRect(cardX + 21, 21, 16, 16)];
     icon.image = image;
-    icon.contentTintColor = [NSColor colorWithSRGBRed:0.46 green:0.46 blue:0.46 alpha:1.0];
+    icon.contentTintColor = OmnibarAdaptiveColor(
+        self.darkMode, 0.46, 0.46, 0.46, 1.0, 0.70, 0.66, 0.80, 1.0);
     [content addSubview:icon];
   }
 
@@ -1294,7 +1376,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 
   self.scopeLabel = [NSTextField labelWithString:@""];
   self.scopeLabel.hidden = YES;
-  self.scopeLabel.font = [NSFont systemFontOfSize:14 weight:NSFontWeightRegular];
+  self.scopeLabel.font = [NSFont systemFontOfSize:kOmnibarInputFontSize weight:NSFontWeightRegular];
   self.scopeLabel.textColor = accentColor;
   self.scopeLabel.lineBreakMode = NSLineBreakByTruncatingTail;
   self.scopeLabel.cell.wraps = NO;
@@ -1305,7 +1387,8 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.scopeSeparator.hidden = YES;
   self.scopeSeparator.wantsLayer = YES;
   self.scopeSeparator.layer.backgroundColor =
-      [NSColor colorWithSRGBRed:0.64 green:0.64 blue:0.64 alpha:0.55].CGColor;
+      OmnibarAdaptiveColor(
+          self.darkMode, 0.64, 0.64, 0.64, 0.55, 0.55, 0.50, 0.66, 0.62).CGColor;
   self.scopeSeparator.layer.cornerRadius = 0.5;
   [content addSubview:self.scopeSeparator];
 
@@ -1314,8 +1397,9 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.textField.stringValue = initialValue;
   self.textField.placeholderString = placeholder;
   self.textField.delegate = self;
-  self.textField.font = [NSFont systemFontOfSize:14 weight:NSFontWeightRegular];
-  self.textField.textColor = [NSColor colorWithSRGBRed:0.09 green:0.09 blue:0.09 alpha:1.0];
+  self.textField.font = [NSFont systemFontOfSize:kOmnibarInputFontSize weight:NSFontWeightRegular];
+  self.textField.textColor = OmnibarAdaptiveColor(
+      self.darkMode, 0.09, 0.09, 0.09, 1.0, 0.94, 0.91, 0.99, 1.0);
   self.textField.drawsBackground = NO;
   self.textField.bezeled = NO;
   self.textField.bordered = NO;
@@ -1331,7 +1415,8 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   for (NSInteger index = 0; index < (NSInteger)kOmnibarMaxVisibleSuggestions; ++index) {
     BSOmnibarResultRow* row = [[BSOmnibarResultRow alloc]
         initWithFrame:NSMakeRect(cardX + 8, kOmnibarRowsTop + (index * kOmnibarRowPitch),
-                                 cardWidth - 16, kOmnibarRowHeight)];
+                                 cardWidth - 16, kOmnibarRowHeight)
+             darkMode:self.darkMode];
     [row setAccentColor:accentColor];
     row.autoresizingMask = NSViewWidthSizable;
     row.hidden = YES;
@@ -1373,7 +1458,8 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 
   BSOmnibarGoogleButton* googleButton = [[BSOmnibarGoogleButton alloc]
       initWithFrame:NSMakeRect(cardX + cardWidth - 116, screenRect.size.height - 45, 100, 32)
-        accentColor:accentColor];
+        accentColor:accentColor
+           darkMode:self.darkMode];
   googleButton.autoresizingMask = NSViewMinXMargin;
   googleButton.alphaValue = 0;
   googleButton.onClick = ^{
@@ -1383,7 +1469,8 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.googleButton = googleButton;
 
   BSOmnibarChatButton* chatButton = [[BSOmnibarChatButton alloc]
-      initWithFrame:NSMakeRect(cardX + 16, screenRect.size.height - 45, 116, 32)];
+      initWithFrame:NSMakeRect(cardX + 16, screenRect.size.height - 45, 116, 32)
+           darkMode:self.darkMode];
   chatButton.alphaValue = 0;
   chatButton.onClick = ^{
     [weakSelf chatInstead];
@@ -1931,7 +2018,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
                                     gapBeforeSeparator -
                                     gapAfterSeparator));
     NSDictionary* attributes = @{
-      NSFontAttributeName: self.scopeLabel.font ?: [NSFont systemFontOfSize:14],
+      NSFontAttributeName: self.scopeLabel.font ?: [NSFont systemFontOfSize:kOmnibarInputFontSize],
     };
     CGFloat desiredScopeWidth =
         ceil([scopeLabel sizeWithAttributes:attributes].width) + 4.0;
@@ -1947,9 +2034,17 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
                                     self.textField.frame.origin.y,
                                     MAX(48.0, self.textFieldRightX - nextTextX),
                                     self.textField.frame.size.height);
-  self.textField.placeholderString = hasScope && self.activeScopePlaceholder.length > 0
+  NSString* nextPlaceholder = hasScope && self.activeScopePlaceholder.length > 0
       ? self.activeScopePlaceholder
       : (self.plainPlaceholder ?: @"Search or enter URL");
+  self.textField.placeholderString = nextPlaceholder;
+  self.textField.placeholderAttributedString =
+      [[NSAttributedString alloc] initWithString:nextPlaceholder
+                                      attributes:@{
+    NSFontAttributeName: self.textField.font ?: [NSFont systemFontOfSize:kOmnibarInputFontSize],
+    NSForegroundColorAttributeName: OmnibarAdaptiveColor(
+        self.darkMode, 0.54, 0.54, 0.54, 1.0, 0.56, 0.52, 0.64, 1.0),
+  }];
 }
 
 - (NSString*)keywordFromScopePayload:(NSDictionary*)scopePayload {

@@ -1,15 +1,21 @@
+import {
+  CHROME_URL_PREFIX,
+  LEGACY_BROWSER_SHELL_URL_PREFIX,
+  SOL_URL_PREFIX,
+} from '@shared/internal-pages/urls'
+
 // Address-bar-side helpers for the bookmark feature.
 //
 // `isBookmarkableUrl` decides whether the bookmark icon is enabled for
 // the currently-displayed URL. The list intentionally includes a few
 // safe non-http schemes (file:// for local files the user opened) but
-// rejects in-app chrome (about:, chrome://, browser-shell://, devtools://)
-// and the explicit blank page so the icon doesn't tease an action that
-// would just silently no-op.
+// rejects in-app chrome, Sol internal pages, and the explicit blank page
+// so the icon doesn't tease an action that would just silently no-op.
 
 const REJECTED_PREFIXES = [
-  'chrome://',
-  'browser-shell://',
+  CHROME_URL_PREFIX,
+  SOL_URL_PREFIX,
+  LEGACY_BROWSER_SHELL_URL_PREFIX,
   'devtools://',
   'view-source:',
   'data:',

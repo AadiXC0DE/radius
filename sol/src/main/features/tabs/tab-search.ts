@@ -9,6 +9,7 @@
 
 import { BrowserWindow, ipcMain } from 'electron'
 
+import { getNativeAppearanceForWindow } from '@main/lib/native-appearance'
 import {
   TAB_SEARCH_HIDE_POPOVER_CHANNEL,
   TAB_SEARCH_HOVER_PREVIEW_EVENT,
@@ -90,6 +91,7 @@ export function registerTabSearchHandlers(): void {
             // popover always open with the default right-edge
             // alignment regardless of what the renderer requested.
             placement: request?.placement === 'left' ? 'left' : 'below',
+            appearance: getNativeAppearanceForWindow(sourceWindow),
           },
           onPreview,
         )

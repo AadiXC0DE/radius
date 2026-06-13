@@ -63,6 +63,7 @@ export function projectSolAgentEventToAgentEvents(event) {
                     level: event.level,
                     message: event.message,
                     display: event.display,
+                    presentation: event.presentation,
                     raw: event,
                     __adapter: event.source,
                 }];

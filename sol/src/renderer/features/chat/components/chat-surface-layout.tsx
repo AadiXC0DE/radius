@@ -117,7 +117,8 @@ export function BrowserShellChatComposerFrame({
       <div
         ref={setDropZoneRef}
         data-chat-input-drop-zone=""
-        className={`rounded-2xl transition-colors ${isDragOver ? 'ring-2 ring-inset ring-blue-400' : ''}`}
+        data-chat-input-frame-drop-active={isDragOver ? 'true' : undefined}
+        className="rounded-2xl transition-colors"
         {...dragHandlers}
       >
         {fileInput}
@@ -266,7 +267,7 @@ export function ChatSurfaceLayout({
             <div
               aria-hidden="true"
               data-chat-input-frame-underlay=""
-              className={`pointer-events-none absolute bottom-0 left-1/2 w-[calc(100%-2rem)] max-w-3xl -translate-x-1/2 bg-[#fffefe] dark:bg-[#0f0f14] ${compactInputGap ? 'top-[12px]' : 'top-[24px]'}`}
+              className={`pointer-events-none absolute bottom-0 left-1/2 w-[calc(100%-2rem)] max-w-3xl -translate-x-1/2 bg-[#fffefe] dark:bg-[#000000] ${compactInputGap ? 'top-[12px]' : 'top-[24px]'}`}
             />
           ) : null}
           <BrowserShellChatComposerFrame

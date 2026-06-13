@@ -1,10 +1,22 @@
-import type { AgentEvent, AgentToolCallEvent, ToolKind, ToolMetadata } from '@inspector/chat-core'
+import type {
+  AgentEvent,
+  AgentMemoryCitation,
+  AgentToolCallEvent,
+  ToolKind,
+  ToolMetadata,
+} from '@inspector/chat-core'
 import * as browserHarnessModule from '@inspector/chat-core/agent/browser-harness'
 import * as shellCommandSummary from '@inspector/chat-core/agent/shell-command-summary'
 import type { BrowserShellChatMode } from '@shared/chat/contracts'
 import {
   splitMemoryCitationFromText,
 } from '@main/lib/memory/memory-usage'
+import {
+  createProposedPlanStreamState,
+  parseProposedPlanDelta,
+  parseProposedPlanText,
+  type ProposedPlanStreamState,
+} from './proposed-plan-parser'
 
 type BrowserHarnessModule = typeof import('@inspector/chat-core/agent/browser-harness')
 type ShellCommandSummaryModule = typeof import('@inspector/chat-core/agent/shell-command-summary')
@@ -64,9 +76,12 @@ export type PiRawEvent = Record<string, unknown> & {
 export type PiEventNormalizationRun = {
   runId: string
   assistantTextByKey: Map<string, string>
+  finalAssistantTextByKey?: Map<string, string>
   aborted: boolean
   chatMode?: BrowserShellChatMode
   memoryCitationOpen?: boolean
+  memoryCitationPendingText?: string
+  proposedPlanByKey?: Map<string, ProposedPlanStreamState>
 }
 
 export function isPiAuthError(message: string): boolean {
@@ -145,18 +160,70 @@ function getMessageKey(message: PiMessage | undefined): string {
 }
 
 function stripMemoryCitationDelta(run: PiEventNormalizationRun, delta: string): string {
+  const startTag = '<oai-mem-citation>'
   const endTag = '</oai-mem-citation>'
-  if (run.memoryCitationOpen) {
-    const endIndex = delta.indexOf(endTag)
-    if (endIndex < 0) return ''
-    run.memoryCitationOpen = false
-    return delta.slice(endIndex + endTag.length)
+  let input = `${run.memoryCitationPendingText ?? ''}${delta}`
+  run.memoryCitationPendingText = undefined
+  let output = ''
+
+  while (input.length > 0) {
+    if (run.memoryCitationOpen) {
+      const endIndex = input.indexOf(endTag)
+      if (endIndex < 0) {
+        run.memoryCitationPendingText = trailingTagPrefix(input, endTag)
+        return output
+      }
+      run.memoryCitationOpen = false
+      input = input.slice(endIndex + endTag.length)
+      continue
+    }
+
+    const startIndex = input.indexOf(startTag)
+    if (startIndex >= 0) {
+      output += input.slice(0, startIndex)
+      run.memoryCitationOpen = true
+      input = input.slice(startIndex + startTag.length)
+      continue
+    }
+
+    const pendingStart = trailingTagPrefix(input, startTag)
+    if (pendingStart) {
+      output += input.slice(0, -pendingStart.length)
+      run.memoryCitationPendingText = pendingStart
+      return output
+    }
+
+    output += input
+    return output
   }
 
-  const startIndex = delta.indexOf('<oai-mem-citation>')
-  if (startIndex < 0) return delta
-  run.memoryCitationOpen = true
-  return delta.slice(0, startIndex)
+  return output
+}
+
+function trailingTagPrefix(value: string, tag: string): string {
+  const max = Math.min(value.length, tag.length - 1)
+  for (let length = max; length > 0; length--) {
+    const suffix = value.slice(-length)
+    if (tag.startsWith(suffix)) return suffix
+  }
+  return ''
+}
+
+function getProposedPlanStreamState(
+  run: PiEventNormalizationRun,
+  key: string,
+): ProposedPlanStreamState {
+  run.proposedPlanByKey ??= new Map()
+  let state = run.proposedPlanByKey.get(key)
+  if (!state) {
+    state = createProposedPlanStreamState()
+    run.proposedPlanByKey.set(key, state)
+  }
+  return state
+}
+
+function resetProposedPlanStreamState(run: PiEventNormalizationRun, key: string): void {
+  run.proposedPlanByKey?.delete(key)
 }
 
 function getToolKind(toolName: string): ToolKind {
@@ -284,6 +351,145 @@ function buildPiPlanEvent(
   }]
 }
 
+function buildPiAssistantEvent(
+  raw: PiRawEvent,
+  run: PiEventNormalizationRun,
+  text: string,
+  modelCallId: string,
+  timestampMs: number,
+  isFinal: boolean,
+  options: {
+    threadIds?: string[]
+    memoryCitation?: AgentMemoryCitation
+  } = {},
+): AgentEvent[] {
+  if (!text) return []
+  return [{
+    type: 'assistant',
+    runId: run.runId,
+    timestampMs,
+    raw: {
+      ...raw,
+      __adapter: 'pi',
+      ...(options.threadIds?.length ? { __memoryThreadIds: options.threadIds } : {}),
+    },
+    __adapter: 'pi',
+    text,
+    modelCallId,
+    isFinal,
+    ...(options.memoryCitation ? { memoryCitation: options.memoryCitation } : {}),
+  }]
+}
+
+function normalizePiPlanModeTextDelta(
+  raw: PiRawEvent,
+  run: PiEventNormalizationRun,
+  key: string,
+  delta: string,
+  timestampMs: number,
+): AgentEvent[] {
+  const state = getProposedPlanStreamState(run, key)
+  const segments = parseProposedPlanDelta(state.parser, delta)
+  const events: AgentEvent[] = []
+
+  for (const segment of segments) {
+    if (segment.type === 'normal') {
+      state.pendingVisibleText += segment.text
+      if (!state.emittedVisibleText && !state.pendingVisibleText.trim()) {
+        continue
+      }
+      const visibleDelta = state.pendingVisibleText
+      state.pendingVisibleText = ''
+      state.emittedVisibleText = true
+      events.push(...buildPiAssistantEvent(raw, run, visibleDelta, key, timestampMs, false))
+      continue
+    }
+
+    if (segment.type === 'plan_start') {
+      state.planText = ''
+      continue
+    }
+
+    if (segment.type === 'plan_delta') {
+      state.planText += segment.text
+      events.push(...buildPiPlanEvent(raw, run, state.planText, key, timestampMs))
+    }
+  }
+
+  return events
+}
+
+function normalizePiPlanModeTextSnapshot(
+  raw: PiRawEvent,
+  run: PiEventNormalizationRun,
+  key: string,
+  text: string,
+  timestampMs: number,
+): AgentEvent[] {
+  const previous = run.assistantTextByKey.get(key) ?? ''
+  if (text === previous) return []
+  run.assistantTextByKey.set(key, text)
+  if (text.startsWith(previous)) {
+    return normalizePiPlanModeTextDelta(raw, run, key, text.slice(previous.length), timestampMs)
+  }
+
+  resetProposedPlanStreamState(run, key)
+  return normalizePiPlanModeTextDelta(raw, run, key, text, timestampMs)
+}
+
+function normalizePiPlanModeFinalMessage(
+  raw: PiRawEvent,
+  run: PiEventNormalizationRun,
+  key: string,
+  text: string,
+  timestampMs: number,
+  threadIds: string[],
+  memoryCitation: AgentMemoryCitation | undefined,
+): AgentEvent[] {
+  const finalAssistantTextByKey = run.finalAssistantTextByKey ?? new Map<string, string>()
+  run.finalAssistantTextByKey = finalAssistantTextByKey
+  if (finalAssistantTextByKey.get(key) === text) return []
+  finalAssistantTextByKey.set(key, text)
+
+  const { visibleText, planText, sawPlanBlock } = parseProposedPlanText(text)
+  run.assistantTextByKey.set(key, text)
+  resetProposedPlanStreamState(run, key)
+
+  const events: AgentEvent[] = []
+  if (visibleText.trim()) {
+    events.push(...buildPiAssistantEvent(raw, run, visibleText, key, timestampMs, true, {
+      threadIds,
+      memoryCitation,
+    }))
+  }
+  if (sawPlanBlock) {
+    events.push(...buildPiPlanEvent(raw, run, planText, key, timestampMs))
+    return events
+  }
+
+  return events
+}
+
+function normalizePiPlanModeFinalAssistantMessage(
+  raw: PiRawEvent,
+  run: PiEventNormalizationRun,
+  message: PiMessage,
+  timestampMs: number,
+): AgentEvent[] {
+  const rawText = extractMessageText(message)
+  const { text, threadIds, memoryCitation } = splitMemoryCitationFromText(rawText)
+  if (!text) return []
+  return normalizePiPlanModeFinalMessage(
+    raw,
+    run,
+    getMessageKey(message),
+    text,
+    timestampMs,
+    threadIds,
+    memoryCitation,
+  )
+}
+
 export function normalizePiEvent(raw: PiRawEvent, run: PiEventNormalizationRun): AgentEvent[] {
   const eventRaw = redactPiRawEvent(raw)
   const timestampMs = Date.now()
@@ -332,7 +538,7 @@ export function normalizePiEvent(raw: PiRawEvent, run: PiEventNormalizationRun):
           const key = getMessageKey(eventRaw.message)
           const text = `${run.assistantTextByKey.get(key) ?? ''}${delta}`
           run.assistantTextByKey.set(key, text)
-          return buildPiPlanEvent(raw, run, text, key, timestampMs)
+          return normalizePiPlanModeTextDelta(eventRaw, run, key, delta, timestampMs)
         }
         return [{
           ...base,
@@ -351,7 +557,8 @@ export function normalizePiEvent(raw: PiRawEvent, run: PiEventNormalizationRun):
       run.assistantTextByKey.set(key, text)
       if (text === previous) return []
       if (run.chatMode === 'plan') {
-        return buildPiPlanEvent(raw, run, text, key, timestampMs)
+        run.assistantTextByKey.set(key, previous)
+        return normalizePiPlanModeTextSnapshot(eventRaw, run, key, text, timestampMs)
       }
       return [{
         ...base,
@@ -372,7 +579,15 @@ export function normalizePiEvent(raw: PiRawEvent, run: PiEventNormalizationRun):
       const key = getMessageKey(eventRaw.message)
       run.assistantTextByKey.set(key, text)
       if (run.chatMode === 'plan') {
-        return buildPiPlanEvent(raw, run, text, key, timestampMs)
+        return normalizePiPlanModeFinalMessage(
+          eventRaw,
+          run,
+          key,
+          text,
+          timestampMs,
+          threadIds,
+          memoryCitation,
+        )
       }
       return [{
         ...base,
@@ -452,7 +667,11 @@ export function normalizePiEvent(raw: PiRawEvent, run: PiEventNormalizationRun):
           },
         ]
       }
-      return [{
+      const finalAssistantMessage = eventRaw.message?.role === 'assistant' ? eventRaw.message : undefined
+      const finalAssistantEvents = finalAssistantMessage && run.chatMode === 'plan'
+        ? normalizePiPlanModeFinalAssistantMessage(eventRaw, run, finalAssistantMessage, timestampMs)
+        : []
+      return [...finalAssistantEvents, {
         ...base,
         type: 'result',
         exitCode: run.aborted ? 130 : 0,

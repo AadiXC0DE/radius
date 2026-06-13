@@ -1,7 +1,8 @@
-import { BrowserWindow, ipcMain, type WebContents } from 'electron'
+import { BrowserWindow, app, ipcMain, type WebContents } from 'electron'
 
 import {
   PROJECT_GIT_CHECKOUT_BRANCH_CHANNEL,
+  PROJECT_GIT_HEIGHT_TRACE_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_ENUMERATE_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_PATH_SUMMARY_CHANNEL,
@@ -49,12 +50,23 @@ import {
   unwatchProjectGitChanges,
   watchProjectGitChanges,
 } from './project-git-change-service.ts'
+import { appendUtf8File } from '../encoding/safe-utf8.ts'
 
 const watchIdsByWebContentsId = new Map<number, Set<string>>()
 let changeBroadcasterRegistered = false
 
+const HEIGHT_TRACE_FILE = '/tmp/sol-project-git-height-trace.jsonl'
+
 export function registerProjectGitHandlers(): void {
   registerChangeBroadcaster()
+
+  // Dev-only height instrumentation sink: the renderer streams expected vs
+  // rendered row heights here so they can be inspected without DevTools.
+  ipcMain.on(PROJECT_GIT_HEIGHT_TRACE_CHANNEL, (_event, line: unknown) => {
+    if (app.isPackaged) return
+    const record = { at: new Date().toISOString(), ...(typeof line === 'object' && line !== null ? line : { line }) }
+    void appendUtf8File(HEIGHT_TRACE_FILE, `${JSON.stringify(record)}\n`).catch(() => {})
+  })
 
   ipcMain.handle(
     PROJECT_GIT_STATUS_CHANNEL,
@@ -98,6 +110,7 @@ export function registerProjectGitHandlers(): void {
       readBranchDiffFiles(
         request?.projectPath ?? '',
         Array.isArray(request?.files) ? request.files : [],
+        request?.baseCommitOid ?? null,
       ),
   )
   ipcMain.handle(
@@ -159,16 +172,31 @@ function registerChangeBroadcaster(): void {
   })
 }
 
+const watchCleanupHookedWebContentsIds = new Set<number>()
+
 function registerWebContentsWatch(webContents: WebContents, watchId: string): void {
-  let watchIds = watchIdsByWebContentsId.get(webContents.id)
+  const webContentsId = webContents.id
+  let watchIds = watchIdsByWebContentsId.get(webContentsId)
   if (!watchIds) {
     watchIds = new Set()
-    watchIdsByWebContentsId.set(webContents.id, watchIds)
-    webContents.once('destroyed', () => {
-      cleanupWebContentsWatches(webContents.id)
-    })
+    watchIdsByWebContentsId.set(webContentsId, watchIds)
   }
   watchIds.add(watchId)
+
+  if (!watchCleanupHookedWebContentsIds.has(webContentsId)) {
+    watchCleanupHookedWebContentsIds.add(webContentsId)
+    webContents.once('destroyed', () => {
+      watchCleanupHookedWebContentsIds.delete(webContentsId)
+      cleanupWebContentsWatches(webContentsId)
+    })
+    // A reload or navigation tears the page down without unmount cleanup
+    // ever running in the renderer; release its watches here or they would
+    // leak until the window closes (the fresh page re-registers its own).
+    webContents.on('did-start-navigation', (details) => {
+      if (!details.isMainFrame || details.isSameDocument) return
+      cleanupWebContentsWatches(webContentsId)
+    })
+  }
 }
 
 function unregisterWebContentsWatch(watchId: string): void {

@@ -68,6 +68,8 @@ test('browser-shell chat composer keeps Pi implicit and uses the newtab-style le
   assert.match(source, /projectContext: projectContextFeature/)
   assert.match(source, /projectContext=\{controller\.projectContext\}/)
   assert.match(source, /ariaLabel: 'Add context'/)
+  assert.match(source, /disabled: !capabilities\.images/)
+  assert.doesNotMatch(source, /disabled: isStreaming \|\| !capabilities\.images/)
 })
 
 test('chat composer toolbar controls share the same hover surface', async () => {
@@ -214,6 +216,11 @@ test('browser-shell chat composer exposes modes instead of runtime providers', a
   assert.doesNotMatch(chatSurfaceSource, /options: PROVIDER_OPTIONS/)
   assert.match(inputSource, /providerPresentation === 'plan-toggle'/)
   assert.match(inputSource, /handlePlanModeToggle/)
+  assert.match(inputSource, /showPlanPrompt/)
+  assert.match(inputSource, /\\bplan\\b/i)
+  assert.match(inputSource, /Tip:/)
+  assert.match(inputSource, /to use Plan Mode/)
+  assert.match(inputSource, /handlePlanPromptToggle/)
   assert.match(inputSource, /event\.key === 'Tab' && event\.shiftKey/)
   assert.match(inputSource, /providerPresentation !== 'plan-toggle' \|\| showPlanToggle/)
   assert.match(planToggleSource, /title="Create a plan"/)

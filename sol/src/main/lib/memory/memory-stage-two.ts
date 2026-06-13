@@ -7,7 +7,6 @@ import {
   rm,
   stat,
   unlink,
-  writeFile,
 } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -36,6 +35,7 @@ import {
 } from './memory-config.ts'
 import { buildConsolidationPrompt } from './memory-prompts.ts'
 import type { MemoryStage1Output, SolMemoryStore } from './memory-sqlite.ts'
+import { writeUtf8File } from '../encoding/safe-utf8.ts'
 
 const AUTHOR = { name: 'Sol Memory', email: 'memory@sol.local' } as const
 
@@ -208,16 +208,15 @@ function renderRolloutSummary(output: MemoryStage1Output): string {
 
 async function syncMemoryArtifacts(root: string, outputs: MemoryStage1Output[]): Promise<void> {
   await mkdir(solMemoryRolloutSummariesDir(root), { recursive: true })
-  await writeFile(solMemoryRawMemoriesFile(root), renderRawMemories(outputs), 'utf8')
+  await writeUtf8File(solMemoryRawMemoriesFile(root), renderRawMemories(outputs))
 
   const selectedFiles = new Set<string>()
   for (const output of outputs) {
     const fileName = rolloutSummaryFileName(output)
     selectedFiles.add(fileName)
-    await writeFile(
+    await writeUtf8File(
       path.join(solMemoryRolloutSummariesDir(root), fileName),
       renderRolloutSummary(output),
-      'utf8',
     )
   }
 
@@ -338,6 +337,7 @@ async function runConsolidationAgent(root: string): Promise<void> {
       },
       openBrowserTabs: [],
     },
+    telemetryEnabled: false,
     prompt: buildConsolidationPrompt(root),
     images: [],
   }, {
@@ -410,10 +410,9 @@ export async function runSolMemoryStageTwo(
       return { claimed: true, selected: selectedOutputs.length, changed: false, agentRan: false }
     }
 
-    await writeFile(
+    await writeUtf8File(
       solMemoryWorkspaceDiffFile(root),
       truncateByBytes(diff, SOL_MEMORY_WORKSPACE_DIFF_MAX_BYTES),
-      'utf8',
     )
     await runConsolidationAgentWithHeartbeat(store, claim.ownershipToken, root)
     await resetMemoryBaseline(root)

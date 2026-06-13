@@ -66,7 +66,7 @@ export function resolveHostedSearchTransport(ctx: ToolContext | undefined): Host
   if (model.provider === OPENAI_CODEX_PROVIDER_ID) {
     const credential = readOpenAICodexCredential()
     if (!credential) {
-      throw new Error('No Codex account credentials are available for web_search. Connect Codex account in Settings > Chat.')
+      throw new Error('No Codex account credentials are available for web_search. Connect Codex account in Settings > Providers.')
     }
     return {
       url: resolveCodexResponsesUrl(model.baseUrl),

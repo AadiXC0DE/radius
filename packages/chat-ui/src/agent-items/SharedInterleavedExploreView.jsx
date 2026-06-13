@@ -1,13 +1,14 @@
 import * as React from 'react';
 import clsx from 'clsx';
 import { Check, ChevronRight, Copy, Globe, ListTree, PencilLine, Search, SquareTerminal } from 'lucide-react';
-import { fileFromShellReadCommand, isMcpTool, meaningfulToolLabel, searchQueryFromShellCommand, shellArgCommand, shellArgPath, shellCommandKind, stripToolLabelPrefix, } from '@inspector/chat-core';
+import { fileFromShellReadCommand, isShellSedCommand, isMcpTool, meaningfulToolLabel, searchQueryFromShellCommand, shellArgCommand, shellArgPath, shellCommandKind, stripToolLabelPrefix, } from '@inspector/chat-core';
 import { buildBrowserHarnessPayloadView as browserHarnessPayloadView, getBrowserHarnessDetailLabel, getBrowserHarnessTranscriptTitle, isBrowserHarnessToolName, stringifyBrowserHarnessJson, } from '@inspector/chat-core/agent/browser-harness';
 import { SharedStreamingThinkingSegment } from './SharedStreamingThinkingSegment';
 import { getSearchDetailLabel } from './exploreEventModel';
 import { shimmerTextStyles } from '../styles/shimmerStyles';
 import { formatDurationShort, getThoughtTitle } from '../helpers/streamingTextUtils';
 import { fileContentFromToolContent, getFileName, toolContentToString } from '../helpers/toolViewUtils';
+import { isMemoryFilePath, isMemoryReadShellCommand } from '../helpers/memoryDisplay';
 function isToolVisible(tool) {
     if (tool.status === 'started' || tool.status === 'streaming') {
         const toolName = tool.toolName?.toLowerCase() ?? '';
@@ -168,6 +169,8 @@ function classifyTool(item) {
     const label = item.label || item.toolName || 'tool';
     const toolName = (item.toolName || '').toLowerCase();
     const metadata = item.tool;
+    const command = commandFromTool(item);
+    const path = pathFromTool(item);
     if (isBrowserHarnessToolName(toolName)) {
         return {
             key: item.key,
@@ -193,14 +196,22 @@ function classifyTool(item) {
             tool: item,
         };
     }
-    const command = commandFromTool(item);
+    if ((path && isMemoryFilePath(path)) || (command && isMemoryReadShellCommand(command))) {
+        return { key: item.key, verb: 'explored', label: 'memory', isMemoryRead: true, tool: item };
+    }
+    if (command && isShellSedCommand(command)) {
+        return { key: item.key, verb: 'ran', label: command, tool: item };
+    }
     const kind = metadata?.kind === 'read' || metadata?.kind === 'ls' || metadata?.kind === 'grep' || metadata?.kind === 'search'
         ? metadata.kind
         : command
             ? shellCommandKind(command)
             : metadata?.kind;
     if (kind === 'read') {
-        const file = pathFromTool(item) || fileFromShellReadCommand(command) || stripToolLabelPrefix(label, /^read(?:ing)?\s+/i);
+        const file = path || fileFromShellReadCommand(command) || stripToolLabelPrefix(label, /^read(?:ing)?\s+/i);
+        if (isMemoryFilePath(file)) {
+            return { key: item.key, verb: 'explored', label: 'memory', isMemoryRead: true, tool: item };
+        }
         if (file)
             return { key: item.key, verb: 'explored', label: getFileName(file) || file, tool: item };
         if (command)
@@ -281,6 +292,9 @@ function pushBrowserSummaryPart(parts, count, active = false) {
 }
 function generateWorkSummary(model) {
     const { counts } = model;
+    if (model.details.length > 0 && model.details.every((detail) => detail.isMemoryRead)) {
+        return model.details.some((detail) => detail.isRunning) ? 'Reading memory' : 'Read memory';
+    }
     const parts = [];
     pushSummaryPart(parts, 'created', counts.created, 'file');
     pushSummaryPart(parts, 'created', counts.runningCreated, 'file', undefined, true);
@@ -372,6 +386,8 @@ function hasOnlyRedundantSingleDetail(model, title, active) {
     return normalizeDisplayText(detailTitle(detail, active)) === normalizeDisplayText(title);
 }
 function isDetailActive(detail, isActiveBatch, isLatestDetail) {
+    if (isFileChangeDetail(detail))
+        return detail.isRunning === true;
     return detail.isRunning === true || (isActiveBatch && isLatestDetail);
 }
 function WorkDetailContent({ detail, active }) {
@@ -654,8 +670,11 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
     const activeEditTitle = compactActiveFileChange && latestDetail.verb === 'edited'
         ? latestDetail
         : null;
+    const activeEditTitleIsRunning = activeEditTitle
+        ? isDetailActive(activeEditTitle, isActive, true)
+        : false;
     const summaryTitleContent = activeEditTitle ? (<>
-      <span className="shrink-0 text-current">{detailPrefix(activeEditTitle.verb, true)}</span>
+      <span className="shrink-0 text-current">{detailPrefix(activeEditTitle.verb, activeEditTitleIsRunning)}</span>
       <span className="min-w-0 truncate text-(--chat-browser-accent)">{activeEditTitle.fileName}</span>
       {typeof activeEditTitle.plus === 'number' ? (<span className="shrink-0 text-emerald-600 dark:text-emerald-400">+{activeEditTitle.plus}</span>) : null}
       {typeof activeEditTitle.minus === 'number' ? (<span className="shrink-0 text-red-500 dark:text-red-400">-{activeEditTitle.minus}</span>) : null}

@@ -28,7 +28,13 @@ Quick memory pass:
 1. Skim MEMORY_SUMMARY and extract keywords.
 2. Search {{ base_path }}/MEMORY.md with those keywords.
 3. Open only the 1-2 most relevant rollout summaries or skills.
-4. If you use memory, append an <oai-mem-citation> block as the final hidden block of your answer. Put Sol memory thread ids in <rollout_ids>.
+4. If you actually use memory content in the answer, append one complete <oai-mem-citation> block as the final hidden block of your answer. Put Sol memory thread ids in <rollout_ids>.
+
+Memory citation rules:
+- Do not emit <oai-mem-citation>, <citation_entries>, or <rollout_ids> tags when memory was not used or the memory search found nothing useful.
+- Do not emit empty citation scaffolding. Omit the entire block unless it has at least one citation entry or one rollout id.
+- Each citation entry must include a non-empty path and line range, for example: MEMORY.md:10-12|note=[used prior chat-ui decision]
+- Never mention these hidden citation tags in the visible answer.
 
 There are no dedicated memory tools. Use existing filesystem/search capabilities such as read, grep, find, ls, or shell search against the absolute paths above.
 
@@ -101,6 +107,7 @@ export function buildMemoryDeveloperInstructions(memoryRoot: string): string | n
       'Sol-specific memory usage tracking:',
       '- Sol rollout_summaries are markdown files generated from selected chat snapshots.',
       '- When you cite Sol memory, include the relevant `thread_id` values in the final `<rollout_ids>` block so usage can be counted.',
+      '- Do not emit an empty `<oai-mem-citation>` block. If no Sol memory informed the answer, omit the block entirely.',
       '- A Sol `thread_id` is formatted as `scope_hash:session_hash` and appears in raw_memories.md and rollout_summaries/*.md.',
     ].join('\n'),
   ].join('\n\n')

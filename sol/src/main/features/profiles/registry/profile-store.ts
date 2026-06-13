@@ -1,8 +1,9 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import { app } from 'electron'
 
+import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
 import type { ProfileStoreData } from './types'
 
 const PROFILE_STORE_FILENAME = 'browser-shell-profiles.json'
@@ -33,6 +34,5 @@ export function loadProfiles(): ProfileStoreData {
 
 export function saveProfiles(data: ProfileStoreData): void {
   const path = getProfileStorePath()
-  mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
+  writeJsonAtomic(path, data, { space: 2 })
 }

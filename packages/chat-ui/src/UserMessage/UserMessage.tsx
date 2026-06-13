@@ -151,13 +151,13 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
   const containerClasses = cn(
     isInlineStart
       ? cn(
-          'relative w-full rounded-2xl text-(--chat-inline-bubble-text)',
+          'relative w-full rounded-2xl',
           isEditing
-            ? 'border border-[var(--chat-inline-bubble-border)] bg-[var(--chat-inline-bubble-bg)] px-4 py-2 shadow-[var(--chat-inline-bubble-shadow)]'
-            : 'ml-auto w-fit max-w-[min(100%,36rem)] border border-[var(--chat-inline-bubble-read-border)] bg-[var(--chat-inline-bubble-read-bg)] px-4 py-2.5 text-left shadow-none',
+            ? 'border border-[var(--chat-inline-bubble-border)] bg-[var(--chat-inline-bubble-bg)] px-4 py-2 text-(--chat-inline-bubble-text) shadow-[var(--chat-inline-bubble-shadow)]'
+            : 'ml-auto w-fit max-w-[min(100%,36rem)] bg-[var(--chat-inline-bubble-read-bg)] px-4 py-2.5 text-left text-(--chat-inline-bubble-read-text) shadow-none',
         )
       : 'relative w-full self-start rounded-2xl border border-(--chat-message-border) bg-(--chat-message-bg) px-2 py-1.5 text-(--chat-message-text) shadow-[0_1px_2px_rgba(15,23,42,0.06)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.22)]',
-    isDragOver && 'border-[var(--chat-browser-accent-border)] bg-[var(--chat-browser-accent-soft)]',
+    isDragOver && 'border-[rgb(96_165_250)]',
   )
   const toolbarButtonClassName =
     'size-8 text-(--chat-toolbar-icon) hover:bg-transparent hover:text-(--chat-toolbar-icon-hover) transition-none'
@@ -352,7 +352,12 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
               className={cn(
                 'chat-input-scroll w-full bg-transparent py-0 text-sm focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed resize-none overflow-y-auto',
                 visualStyle === 'inline-start'
-                  ? 'px-0 text-[15px] leading-6 text-(--chat-inline-bubble-text)'
+                  ? cn(
+                      'px-0 text-[15px] leading-6',
+                      isInlineReadOnly
+                        ? 'text-(--chat-inline-bubble-read-text)'
+                        : 'text-(--chat-inline-bubble-text)',
+                    )
                   : 'px-1 text-(--chat-message-text) placeholder:text-(--theme-fg-disabled)',
               )}
             />

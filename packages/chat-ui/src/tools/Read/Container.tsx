@@ -2,6 +2,7 @@ import * as React from 'react'
 
 import { ReadToolPresentation } from './Presentation'
 import { getFileName } from '../../helpers/toolViewUtils'
+import { isMemoryFilePath } from '../../helpers/memoryDisplay'
 import type { ToolItem } from '@inspector/chat-core'
 import { useToolHostContext } from '../ToolHostContext'
 
@@ -25,18 +26,20 @@ export const ReadTool: React.FC<{ item: ToolItem; payload: any }> = ({ item, pay
   }
 
   const fileName = React.useMemo(() => getFileName(path), [path])
+  const isMemoryRead = isMemoryFilePath(path)
   const title = active ? 'Reading' : 'Read'
-  const displayName = path ? fileName : 'file'
+  const displayName = isMemoryRead ? 'memory' : path ? fileName : 'file'
 
   return (
     <ReadToolPresentation
       active={active}
       title={title}
-      path={path}
+      path={isMemoryRead ? '' : path}
       displayName={displayName}
-      range={range}
-      meta={meta}
+      range={isMemoryRead ? undefined : range}
+      meta={isMemoryRead ? undefined : meta}
       shimmerStyle={shimmerStyle}
+      className={isMemoryRead ? 'flex min-w-0 items-center gap-1.5 text-sm leading-6 text-(--browser-chrome-icon)' : undefined}
       renderPath={
         renderOpenInEditor
           ? (name, filePath) =>

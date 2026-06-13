@@ -1,6 +1,6 @@
 import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 
-import { resolveTargetWebContents } from '../targets/browser-harness-targets.ts'
+import { browserSessions } from '../session/index.ts'
 
 import { BROWSER_STATE_TIMEOUT_MS } from './browser-harness-constants.ts'
 import { parseBrowserObserveInput } from './browser-harness-inputs.ts'
@@ -23,7 +23,7 @@ export async function observeBrowser(
   input: unknown,
 ): Promise<Record<string, unknown>> {
   const parsed = parseBrowserObserveInput(input)
-  const wc = resolveTargetWebContents(context)
+  const wc = (await browserSessions.for(context).ensureActivePage(context)).wc
 
   if (parsed.screenshot) {
     const screenshotResult = await statePart(

@@ -18,6 +18,7 @@ import {
   getSessionId,
   getSignInUrl,
   handleCallbackUrl,
+  isWorkOSAuthCallbackUrl,
   passwordSignIn,
   passwordSignUp,
   verifyEmail,
@@ -28,7 +29,7 @@ import {
   registerWorkOSAuthIpcHandlers as registerWorkOSAuthIpcAdapters,
   type WorkOSAuthIpcHandlers,
 } from './ipc-handlers'
-import { startMacAuthSession } from './native-auth-session'
+import { startMacAuthSession, type MacAuthSessionResult } from './native-auth-session'
 
 export { isWorkOSAuthCallbackUrl, WORKOS_AUTH_PROTOCOL } from './auth'
 
@@ -40,10 +41,52 @@ let runtime: WorkOSAuthRuntime = {}
 const AUTH_DEBUG_ENABLED = process.env.SOL_WORKOS_AUTH_DEBUG === '1'
 const AUTH_LOG_PREFIX = '[browser-shell:workos-auth]'
 const LOGOUT_HTTP_TIMEOUT_MS = 10_000
+const NATIVE_CALLBACK_OWNER_TTL_MS = 60_000
+let nativeWorkOSAuthCallbackOwnerActive = false
+const nativeOwnedWorkOSAuthCallbackUrls = new Map<string, number>()
 
 function authDebug(event: string, detail: Record<string, unknown> = {}): void {
   if (!AUTH_DEBUG_ENABLED) return
   console.info(AUTH_LOG_PREFIX, event, detail)
+}
+
+function pruneNativeOwnedWorkOSAuthCallbackUrls(now = Date.now()): void {
+  for (const [url, expiresAt] of nativeOwnedWorkOSAuthCallbackUrls) {
+    if (expiresAt <= now) nativeOwnedWorkOSAuthCallbackUrls.delete(url)
+  }
+}
+
+function rememberNativeOwnedWorkOSAuthCallbackUrl(url: string): void {
+  if (!isWorkOSAuthCallbackUrl(url)) return
+  nativeOwnedWorkOSAuthCallbackUrls.set(url, Date.now() + NATIVE_CALLBACK_OWNER_TTL_MS)
+}
+
+function beginNativeWorkOSAuthCallbackOwner(): void {
+  pruneNativeOwnedWorkOSAuthCallbackUrls()
+  nativeWorkOSAuthCallbackOwnerActive = true
+}
+
+function finishNativeWorkOSAuthCallbackOwner(callbackUrl?: string): void {
+  if (callbackUrl) rememberNativeOwnedWorkOSAuthCallbackUrl(callbackUrl)
+  nativeWorkOSAuthCallbackOwnerActive = false
+}
+
+export function shouldHandleWorkOSAuthOpenUrlCallback(url: string): boolean {
+  if (!isWorkOSAuthCallbackUrl(url)) return false
+  pruneNativeOwnedWorkOSAuthCallbackUrls()
+
+  if (nativeWorkOSAuthCallbackOwnerActive) {
+    rememberNativeOwnedWorkOSAuthCallbackUrl(url)
+    authDebug('callback-url:open-url-owned-by-native-session')
+    return false
+  }
+
+  if (nativeOwnedWorkOSAuthCallbackUrls.has(url)) {
+    authDebug('callback-url:open-url-ignored-native-owned')
+    return false
+  }
+
+  return true
 }
 
 function isDefaultAppProcess(): boolean {
@@ -129,7 +172,14 @@ export async function signInToWorkOSAuth(
       authorizationPath: parsedUrl.pathname,
       authorizationSearchParams: Array.from(parsedUrl.searchParams.keys()),
     })
-    const nativeResult = await startMacAuthSession(url, WORKOS_AUTH_PROTOCOL)
+    beginNativeWorkOSAuthCallbackOwner()
+    let nativeResult: MacAuthSessionResult
+    try {
+      nativeResult = await startMacAuthSession(url, WORKOS_AUTH_PROTOCOL)
+    } catch (error) {
+      finishNativeWorkOSAuthCallbackOwner()
+      throw error
+    }
     authDebug('sign-in:native-result', {
       type: nativeResult.type,
       hasCallbackUrl: nativeResult.type === 'success',
@@ -137,6 +187,7 @@ export async function signInToWorkOSAuth(
     })
 
     if (nativeResult.type === 'success') {
+      finishNativeWorkOSAuthCallbackOwner(nativeResult.callbackUrl)
       const callbackResult = await handleWorkOSAuthCallbackUrl(nativeResult.callbackUrl)
       authDebug('sign-in:callback-result', {
         success: callbackResult.success,
@@ -147,6 +198,7 @@ export async function signInToWorkOSAuth(
         : { success: false, error: callbackResult.error }
     }
 
+    finishNativeWorkOSAuthCallbackOwner()
     if (nativeResult.type === 'canceled') {
       return { success: false, error: 'Sign-in was canceled.' }
     }

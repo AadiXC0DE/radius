@@ -8,11 +8,12 @@ import type {
 
 export const SETTINGS_GROUP_DEFINITIONS: SettingsGroupDefinition[] = [
   { id: 'account', label: 'Account', icon: 'account' },
+  { id: 'general', label: 'General', icon: 'settings' },
   { id: 'tabs', label: 'Tabs', icon: 'tabs' },
   { id: 'privacy', label: 'Privacy', icon: 'privacy' },
   { id: 'profiles', label: 'Profiles', icon: 'users' },
   { id: 'memory', label: 'Memory', icon: 'memory' },
-  { id: 'chat', label: 'Chat', icon: 'message-square' },
+  { id: 'chat', label: 'Providers', icon: 'providers' },
   { id: 'shortcuts', label: 'Shortcuts', icon: 'keyboard' },
   { id: 'advanced', label: 'Advanced', icon: 'sliders' },
   { id: 'about', label: 'Info', icon: 'info' },
@@ -33,8 +34,8 @@ export const SETTINGS_SECTION_DEFINITIONS: SettingsSectionDefinition[] = [
     label: 'General',
     groupId: 'general',
     icon: 'settings',
-    showInSidebar: false,
-    showInNativeGroup: false,
+    showInSidebar: true,
+    showInNativeGroup: true,
   },
   {
     id: 'tabs',
@@ -74,9 +75,10 @@ export const SETTINGS_SECTION_DEFINITIONS: SettingsSectionDefinition[] = [
   },
   {
     id: 'chat',
-    label: 'Chat',
+    label: 'Providers',
     groupId: 'chat',
-    icon: 'message-square',
+    icon: 'providers',
+    aliases: ['provider', 'providers', 'inference', 'models', 'ai'],
     showInSidebar: true,
     showInNativeGroup: true,
   },
@@ -120,6 +122,7 @@ export const SETTINGS_SECTION_DEFINITIONS: SettingsSectionDefinition[] = [
 
 export const SETTINGS_NAV_SECTION_GROUPS: SettingsSectionId[][] = [
   ['account'],
+  ['general'],
   ['tabs'],
   ['privacy'],
   ['profiles'],
@@ -131,10 +134,11 @@ export const SETTINGS_NAV_SECTION_GROUPS: SettingsSectionId[][] = [
 
 export const SETTINGS_NATIVE_TOOLBAR_ITEMS: NativeSettingsToolbarItemSnapshot[] = [
   { id: 'account', label: 'Account', paneId: 'account', icon: 'person.crop.rectangle' },
+  { id: 'general', label: 'General', paneId: 'general', icon: 'gearshape' },
   { id: 'tabs', label: 'Tabs', paneId: 'tabs', icon: 'square.on.square' },
   { id: 'privacy', label: 'Privacy', paneId: 'privacy', icon: 'hand.raised' },
   { id: 'profiles', label: 'Profiles', paneId: 'profiles', icon: 'person.2' },
-  { id: 'chat', label: 'Chat', paneId: 'chat', icon: 'message' },
+  { id: 'chat', label: 'Providers', paneId: 'chat', icon: 'character.cursor.ibeam' },
   { id: 'shortcuts', label: 'Shortcuts', paneId: 'shortcuts', icon: 'keyboard' },
   { id: 'advanced', label: 'Advanced', paneId: 'advanced', icon: 'slider.horizontal.3' },
 ]

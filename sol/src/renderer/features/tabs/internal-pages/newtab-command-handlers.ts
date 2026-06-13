@@ -18,9 +18,10 @@ import {
   type NewtabHostWebContents,
 } from './newtab-host-bridge'
 import type { DefaultBrowserStatus, SetDefaultBrowserResponse } from '@shared/default-browser/contracts'
-import { NEWTAB_URL } from '@shared/internal-pages/urls'
+import { NEWTAB_URL, resolveInternalPageAlias } from '@shared/internal-pages/urls'
 import {
   extractHtmlContentFromPayload,
+  extractImageAttachmentsFromPayload,
   extractMentionContextsFromPayload,
   extractRuntimeFromPayload,
   markUrlHandledOnce,
@@ -102,18 +103,27 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     const duplicate = shouldSkipDuplicateMessage('newtab:open-url', rawPayload)
     const url = String(payload?.url || '')
     if (duplicate) return
-    if (url) onOpenUrl(url)
+    if (url) onOpenUrl(resolveInternalPageAlias(url))
   }
 
   const handleStartChat = (rawPayload: unknown) => {
-    const payload = toPageMessagePayload(rawPayload)
-    const duplicate = shouldSkipDuplicateMessage('newtab:start-chat', rawPayload)
-    const prompt = String(payload?.prompt || '').trim()
-    if (duplicate) return
+    const rawPagePayload = toPageMessagePayload(rawPayload)
+    const prompt = String(rawPagePayload?.prompt || '').trim()
     if (prompt) {
-      const runtime = extractRuntimeFromPayload(payload)
-      const mentionContexts = extractMentionContextsFromPayload(payload)
-      const htmlContent = extractHtmlContentFromPayload(payload)
+      const runtime = extractRuntimeFromPayload(rawPagePayload)
+      const mentionContexts = extractMentionContextsFromPayload(rawPagePayload)
+      const htmlContent = extractHtmlContentFromPayload(rawPagePayload)
+      const imageAttachments = extractImageAttachmentsFromPayload(rawPagePayload)
+      // Dedupe on everything except imageAttachments — their data URLs are
+      // too large to stringify into the key.
+      const payload = {
+        prompt,
+        ...(runtime ? { runtime } : {}),
+        ...(mentionContexts?.length ? { mentionContexts } : {}),
+        ...(htmlContent ? { htmlContent } : {}),
+      }
+      const duplicate = shouldSkipDuplicateMessage('newtab:start-chat', payload)
+      if (duplicate) return
       onStartChat({
         prompt,
         browserTabId: activeWebContents.id,
@@ -121,6 +131,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
         runtime,
         mentionContexts,
         htmlContent,
+        imageAttachments,
       })
     }
   }
@@ -271,7 +282,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
         if (shouldSkipDuplicateMessage('newtab:open-url', payload)) {
           return true
         }
-        onOpenUrl(openUrl)
+        onOpenUrl(resolveInternalPageAlias(openUrl))
         return true
       }
 

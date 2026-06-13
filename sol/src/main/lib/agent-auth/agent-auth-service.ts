@@ -26,11 +26,15 @@ import { resetIdlePiSessions } from '@main/lib/pi/pi-runner'
 type AgentAuthResult = {
   ok: boolean
   message?: string
+  canceled?: boolean
 }
 
 const listeners = new Set<() => void>()
 let registered = false
-const connectInFlightByProvider = new Map<PiInferenceProviderId, Promise<AgentAuthResult>>()
+const connectInFlightByProvider = new Map<PiInferenceProviderId, {
+  controller: AbortController
+  promise: Promise<AgentAuthResult>
+}>()
 let solDialogIcon: NativeImage | null | undefined
 
 type ElectronProcess = NodeJS.Process & {
@@ -134,17 +138,26 @@ export async function getAgentAuthStatuses(): Promise<BrowserShellAgentAuthStatu
   return statuses
 }
 
-async function connectAgentAuthOnce(providerId: PiInferenceProviderId): Promise<AgentAuthResult> {
+function isAgentAuthCancellationError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  return error.name === 'AbortError' || /aborted|cancelled|canceled|login cancelled/i.test(error.message)
+}
+
+async function connectAgentAuthOnce(
+  providerId: PiInferenceProviderId,
+  signal: AbortSignal,
+): Promise<AgentAuthResult> {
   const provider = getPiInferenceProviderDefinition(providerId)
   if (provider.authKind !== 'oauth') {
     return {
       ok: false,
-      message: `${provider.label} is configured through Pi auth.json, environment variables, or models.json. Open Settings > Chat and use Configure instead of browser login.`,
+      message: `${provider.label} is configured through Pi auth.json, environment variables, or models.json. Open Settings > Providers and use Configure instead of browser login.`,
     }
   }
 
   try {
     await loginToPiOAuthProvider(providerId, {
+      signal,
       openExternal: (url) => shell.openExternal(url),
       onAuth: (info) => {
         if (!info.instructions) return
@@ -174,6 +187,13 @@ async function connectAgentAuthOnce(providerId: PiInferenceProviderId): Promise<
     }
   } catch (error) {
     emitAgentAuthChanged()
+    if (signal.aborted || isAgentAuthCancellationError(error)) {
+      return {
+        ok: false,
+        canceled: true,
+        message: `${provider.label} login canceled.`,
+      }
+    }
     return {
       ok: false,
       message: error instanceof Error ? error.message : String(error),
@@ -185,19 +205,40 @@ export function connectAgentAuth(
   provider: PiInferenceProviderId = PI_DEFAULT_INFERENCE_PROVIDER_ID,
 ): Promise<AgentAuthResult> {
   const providerId = parsePiInferenceProviderId(provider)
-  let inFlight = connectInFlightByProvider.get(providerId)
-  if (!inFlight) {
-    inFlight = connectAgentAuthOnce(providerId).finally(() => {
-      connectInFlightByProvider.delete(providerId)
-    })
-    connectInFlightByProvider.set(providerId, inFlight)
+  const existing = connectInFlightByProvider.get(providerId)
+  if (existing && !existing.controller.signal.aborted) {
+    return existing.promise
   }
-  return inFlight
+
+  const controller = new AbortController()
+  const promise = connectAgentAuthOnce(providerId, controller.signal).finally(() => {
+    if (connectInFlightByProvider.get(providerId)?.promise === promise) {
+      connectInFlightByProvider.delete(providerId)
+    }
+  })
+  connectInFlightByProvider.set(providerId, {
+    controller,
+    promise,
+  })
+  return promise
+}
+
+export function cancelAgentAuth(
+  provider: PiInferenceProviderId = PI_DEFAULT_INFERENCE_PROVIDER_ID,
+): boolean {
+  const providerId = parsePiInferenceProviderId(provider)
+  const inFlight = connectInFlightByProvider.get(providerId)
+  if (!inFlight) return false
+
+  inFlight.controller.abort()
+  connectInFlightByProvider.delete(providerId)
+  return true
 }
 
 export async function disconnectAgentAuth(
   provider: PiInferenceProviderId = PI_DEFAULT_INFERENCE_PROVIDER_ID,
 ): Promise<void> {
+  cancelAgentAuth(provider)
   await clearPiOAuthProviderAuth(parsePiInferenceProviderId(provider))
   resetIdlePiSessions()
   emitAgentAuthChanged()

@@ -50,6 +50,7 @@ export type SettingsIconId =
   | 'keyboard'
   | 'settings'
   | 'message-square'
+  | 'providers'
   | 'memory'
   | 'cpu'
   | 'users'
@@ -91,9 +92,11 @@ export type NativeSettingsChatAgentSnapshot = {
   menuActionLabel?: string
   secondaryActionLabel?: string
   buttonLabel?: string
+  buttonAccessoryLabel?: string
   buttonStyle?: 'primary' | 'secondary' | 'menu'
   buttonEnabled?: boolean
   actionPayload?: NativeSettingsAction
+  buttonAccessoryActionPayload?: NativeSettingsAction
   secondaryActionPayload?: NativeSettingsAction
   disconnectActionPayload?: NativeSettingsAction
 }
@@ -150,6 +153,8 @@ export type NativeSettingsTabLayoutOptionSnapshot = {
   label: string
   imagePath: string
   selected?: boolean
+  disabled?: boolean
+  badgeLabel?: string
   actionPayload?: NativeSettingsAction
 }
 
@@ -273,6 +278,10 @@ export type NativeSettingsAction =
     }
   | {
       type: 'connect-agent'
+      agent: PiInferenceProviderId
+    }
+  | {
+      type: 'cancel-agent'
       agent: PiInferenceProviderId
     }
   | {

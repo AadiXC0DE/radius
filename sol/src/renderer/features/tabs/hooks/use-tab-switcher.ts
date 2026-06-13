@@ -7,11 +7,13 @@ import {
 } from '@renderer/shared/lib/favicon-cache'
 import {
   captureActiveTabThumbnail,
-  getCachedTabThumbnail,
 } from '@renderer/features/tabs/lib/tab-thumbnails'
 import {
   ensureTabPreviewSource,
   getCachedTabPreviewSource,
+  isTabPreviewIdentityForTab,
+  setLiveCapturedTabPreviewSource,
+  type TabPreviewIdentity,
 } from '@renderer/features/tabs/lib/web-contents-preview'
 import type {
   TabSwitcherInputEvent,
@@ -78,18 +80,22 @@ function buildSlotTitle(node: TabSlotNode, tabsById: ReadonlyMap<number, Browser
   return node.children.map((child) => buildSlotTitle(child, tabsById)).join(separator)
 }
 
-function buildPreviewLayout(node: TabSlotNode): TabSwitcherPreviewLayout {
+function buildPreviewLayout(
+  node: TabSlotNode,
+  tabsById: ReadonlyMap<number, BrowserTab>,
+): TabSwitcherPreviewLayout {
   if (node.kind === 'leaf') {
+    const tab = tabsById.get(node.tabId)
     return {
       kind: 'leaf',
       tabId: node.tabId,
-      preview: getCachedTabPreviewSource(node.tabId)?.previewDataUri ?? getCachedTabThumbnail(node.tabId),
+      preview: tab ? getCachedTabPreviewSource(tab)?.previewDataUri : undefined,
     }
   }
   return {
     kind: 'split',
     axis: node.axis,
-    children: node.children.map(buildPreviewLayout),
+    children: node.children.map((child) => buildPreviewLayout(child, tabsById)),
     sizes: node.sizes ? [...node.sizes] : undefined,
   }
 }
@@ -98,9 +104,8 @@ function buildSwitcherTabs(entries: SwitcherEntry[]): TabSwitcherTab[] {
   return entries.map(({ slot, tabs, leadTab }) => {
     const tab = leadTab
     const rawFavicon = tab.favicons[0]
-    const nativePreview = getCachedTabPreviewSource(tab.tabId)
-    const legacyPreview = getCachedTabThumbnail(tab.tabId)
-    const preview = nativePreview?.previewDataUri ?? legacyPreview
+    const nativePreview = getCachedTabPreviewSource(tab)
+    const preview = nativePreview?.previewDataUri
     const tabsById = new Map(tabs.map((entry) => [entry.tabId, entry]))
     return {
       tabId: tab.tabId,
@@ -112,7 +117,7 @@ function buildSwitcherTabs(entries: SwitcherEntry[]): TabSwitcherTab[] {
       favicon: getCachedFaviconDataUri(rawFavicon),
       thumbnail: nativePreview?.thumbnailDataUri ?? getCachedFaviconDataUri(rawFavicon),
       preview,
-      previewLayout: slot.split ? buildPreviewLayout(slot.root) : undefined,
+      previewLayout: slot.split ? buildPreviewLayout(slot.root, tabsById) : undefined,
       labelItems: slot.split
         ? tabs.map((entry) => ({
             tabId: entry.tabId,
@@ -122,6 +127,14 @@ function buildSwitcherTabs(entries: SwitcherEntry[]): TabSwitcherTab[] {
         : undefined,
     }
   })
+}
+
+function isCurrentPreviewIdentity(
+  tabs: readonly BrowserTab[],
+  identity: TabPreviewIdentity,
+): boolean {
+  const current = tabs.find((tab) => tab.tabId === identity.tabId)
+  return current ? isTabPreviewIdentityForTab(current, identity) : false
 }
 
 function generateSessionId(): string {
@@ -289,7 +302,10 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
       // previews arrive.
       void Promise.allSettled(
         visibleEntries.flatMap((entry) => entry.tabs).map((tab) =>
-          ensureTabPreviewSource(opts.getWebContentsById(tab.tabId), tab),
+          ensureTabPreviewSource(opts.getWebContentsById(tab.tabId), tab, {
+            isCurrentIdentity: (identity) =>
+              isCurrentPreviewIdentity(optionsRef.current.tabs, identity),
+          }),
         ),
       ).then(() => {
         if (sessionRef.current?.sessionId === sessionId) {
@@ -314,13 +330,17 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
       // Refresh the active tab's thumbnail in the background, then push a
       // follow-up update so the overlay reflects the freshest snapshot.
       if (activeId) {
+        const activeTab = optionsRef.current.tabs.find((tab) => tab.tabId === activeId)
         const refreshed = await captureActiveTabThumbnail(
           opts.getContentViewElement() as
             | Parameters<typeof captureActiveTabThumbnail>[0]
             | null,
           activeId,
         )
-        if (refreshed && sessionRef.current?.sessionId === sessionId) {
+        if (refreshed && activeTab) {
+          setLiveCapturedTabPreviewSource(activeTab, refreshed)
+        }
+        if (refreshed && activeTab && sessionRef.current?.sessionId === sessionId) {
           await sendUpdate(sessionRef.current)
         }
       }

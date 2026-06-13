@@ -4,7 +4,7 @@ import {
   type NewtabNavigationMode,
   type NewtabRuntimeSelectionRequest,
 } from '@renderer/features/tabs/internal-pages/newtab-events'
-import type { MentionContextDescriptor } from '@inspector/contracts'
+import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
 
 export function useNewtabStartChatSubscription(
@@ -13,6 +13,7 @@ export function useNewtabStartChatSubscription(
     seedPrompt: string
     seedMentionContexts?: MentionContextDescriptor[]
     seedHtmlContent?: string
+    seedImageAttachments?: ChatAttachment[]
     forceNewConversation?: boolean
     navigationMode?: NewtabNavigationMode
     transitionInPlace?: boolean
@@ -26,12 +27,21 @@ export function useNewtabStartChatSubscription(
   const handlerRef = useLatestRef(openChatInCurrentTab)
 
   React.useEffect(() => {
-    return subscribeToNewtabStartChat(({ prompt, browserTabId, navigationMode, runtime, mentionContexts, htmlContent }) => {
+    return subscribeToNewtabStartChat(({
+      prompt,
+      browserTabId,
+      navigationMode,
+      runtime,
+      mentionContexts,
+      htmlContent,
+      imageAttachments,
+    }) => {
       void handlerRef.current({
         browserTabId,
         seedPrompt: prompt,
         seedMentionContexts: mentionContexts,
         seedHtmlContent: htmlContent,
+        seedImageAttachments: imageAttachments,
         forceNewConversation: true,
         navigationMode,
         transitionInPlace: true,

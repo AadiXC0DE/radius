@@ -141,9 +141,9 @@
     // Card background (rounded rect, Apple Settings style)
     NSView* card = [[NSView alloc] initWithFrame:NSMakeRect(sidePadding, y, contentWidth, cardHeight)];
     card.wantsLayer = YES;
-    card.layer.backgroundColor = HexColor(0xE9E8EF).CGColor;
+    card.layer.backgroundColor = SettingsCardBackgroundColorForView(self.paneContainer).CGColor;
     card.layer.cornerRadius = cardCornerRadius;
-    card.layer.borderColor = HexColor(0xDCDBE2).CGColor;
+    card.layer.borderColor = SettingsCardBorderColorForView(self.paneContainer).CGColor;
     card.layer.borderWidth = 1.0;
     [self.paneContainer addSubview:card];
 
@@ -166,7 +166,7 @@
       if (i > 0) {
         NSView* separator = [[NSView alloc] initWithFrame:NSMakeRect(cardPaddingH, rowY, innerWidth, 1.0)];
         separator.wantsLayer = YES;
-        separator.layer.backgroundColor = [[NSColor separatorColor] colorWithAlphaComponent:0.15].CGColor;
+        separator.layer.backgroundColor = SettingsSeparatorColorForView(self.paneContainer, 0.15).CGColor;
         [card addSubview:separator];
       }
 

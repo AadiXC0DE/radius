@@ -9,6 +9,7 @@ import type {
   SolAgentHostPiConfig,
   SolAgentHostRuntimeSettings,
   SolAgentHostServerMessage,
+  SolAgentHostTelemetryUser,
 } from '@shared/agent-runtime/agent-host-contracts'
 import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
 import type { ParsedPiRuntimeModel } from '@shared/pi/codex-models'
@@ -21,7 +22,9 @@ import {
   getPiSessionsRoot,
 } from '@main/lib/pi/pi-cli'
 import { browserHarnessRpcServer } from '@main/features/browser-harness/register-browser-harness-feature'
+import { captureProcessHealthDiagnostic } from '@main/lib/observability/process-health-sentry-adapter'
 import { loadEnabledSkillPaths, onSkillsChanged } from '@main/lib/skills/skills-service'
+import { writeJsonLineToWritable } from '@main/lib/encoding/safe-utf8'
 
 type PiTurnCallbacks = {
   onEvent(event: AgentEvent, modelId: string): void
@@ -41,6 +44,7 @@ export type StartHostedPiTurnOptions = {
   prompt: string
   images: SolAgentHostImage[]
   telemetryEnabled: boolean
+  telemetryUser?: SolAgentHostTelemetryUser
 }
 
 export type PrewarmHostedPiSessionOptions = {
@@ -245,8 +249,17 @@ class SolAgentHostManager {
     child.once('error', (error) => {
       this.handleHostTerminated(error instanceof Error ? error : new Error(String(error)))
     })
-    child.once('exit', (code) => {
-      this.handleHostTerminated(new Error(`Sol agent host exited with code ${code ?? 'unknown'}`))
+    child.once('exit', (code, signal) => {
+      const exitDescription = signal ? `signal ${signal}` : `code ${code ?? 'unknown'}`
+      if (signal !== null || (code !== null && code !== 0)) {
+        captureProcessHealthDiagnostic({
+          kind: 'agent-host-exited-abnormally',
+          processName: 'agent-host',
+          message: `Sol agent host exited abnormally with ${exitDescription}.`,
+          extra: { code, signal },
+        })
+      }
+      this.handleHostTerminated(new Error(`Sol agent host exited with ${exitDescription}`))
     })
 
     return this.readyPromise
@@ -260,7 +273,7 @@ class SolAgentHostManager {
     if (!this.child || this.child.killed) {
       throw new Error('Sol agent host is not running.')
     }
-    this.child.stdin.write(`${JSON.stringify(message)}\n`)
+    writeJsonLineToWritable(this.child.stdin, message)
   }
 
   private sendIfStarted(message: SolAgentHostClientMessage): void {
@@ -297,6 +310,15 @@ class SolAgentHostManager {
         this.resolveHostReady()
         return
       case 'pong':
+        return
+      case 'host_diagnostic':
+        captureProcessHealthDiagnostic({
+          kind: message.kind,
+          processName: message.processName,
+          level: message.kind === 'fatal-signal-listener-blocked' ? 'warning' : 'error',
+          message: message.message,
+          extra: message.extra,
+        })
         return
       case 'pi_event': {
         const pending = this.pendingPiTurns.get(message.requestId)

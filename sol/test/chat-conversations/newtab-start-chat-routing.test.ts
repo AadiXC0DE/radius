@@ -159,7 +159,7 @@ test('chat tabs keep the full shell chat surface until the internal page reaches
   const stylesSource = readSolSource('src/renderer/shared/styles/browser-shell.css')
 
   assert.match(cellContentSource, /<StartChatSplitSurface/)
-  assert.match(cellContentSource, /\{webContents && !chatId && !isNewtab \? \(/)
+  assert.match(cellContentSource, /\{webContents && !chatId && !isNewtab && !terminalPopout \? \(/)
   assert.match(cellContentSource, /ChatSplitSurface/)
   assert.match(cellContentSource, /browser-chat-split-surface-layer/)
   assert.match(sidePanelSource, /<ChatSurface presentation="fullscreen" \/>/)
@@ -172,7 +172,7 @@ test('chat cells unmount the native contentview while rendering the React chat s
   const stylesSource = readSolSource('src/renderer/shared/styles/browser-shell.css')
 
   assert.match(cellContentSource, /<StartChatSplitSurface/)
-  assert.match(cellContentSource, /\{webContents && !chatId && !isNewtab \? \(/)
+  assert.match(cellContentSource, /\{webContents && !chatId && !isNewtab && !terminalPopout \? \(/)
   assert.match(cellContentSource, /ChatSplitSurface/)
   assert.match(cellContentSource, /browser-chat-split-surface-layer/)
   assert.match(sidePanelSource, /<ChatSurface presentation="fullscreen" \/>/)
