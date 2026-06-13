@@ -29,7 +29,7 @@ function isBrowserShellInternalPageUrl(rawUrl: string | undefined): boolean {
   if (!rawUrl) return false
   try {
     const protocol = new URL(rawUrl).protocol
-    return protocol === 'sol:' || protocol === 'browser-shell:'
+    return protocol === 'sol:' || protocol === 'browser-shell:' || protocol === 'chrome:'
   } catch {
     return false
   }
