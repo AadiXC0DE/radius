@@ -11,7 +11,7 @@
 import * as React from 'react'
 
 import clsx from 'clsx'
-import { ArrowUpRight, Box, FileDiff, ChevronRight, Info, Undo2 } from 'lucide-react'
+import { ArrowUpRight, Box, FileDiff, ChevronRight, Info } from 'lucide-react'
 
 import type {
   AgentEventItem,
@@ -817,17 +817,13 @@ const FileChangesSummaryCard: React.FC<{
   onUndoFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
   onReviewFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
   actionsDisabled?: boolean
-}> = ({ run, files, onUndoFileChanges, onReviewFileChanges, actionsDisabled = false }) => {
+}> = ({ run, files, onReviewFileChanges, actionsDisabled = false }) => {
   const additions = React.useMemo(() => files.reduce((total, file) => total + file.additions, 0), [files])
   const deletions = React.useMemo(() => files.reduce((total, file) => total + file.deletions, 0), [files])
   const actionContext = React.useMemo<ChatFileChangeSummaryActionContext>(
     () => ({ run, files, additions, deletions }),
     [additions, deletions, files, run],
   )
-
-  const handleUndo = React.useCallback(() => {
-    void onUndoFileChanges?.(actionContext)
-  }, [actionContext, onUndoFileChanges])
 
   const handleReview = React.useCallback(() => {
     void onReviewFileChanges?.(actionContext)
@@ -854,7 +850,14 @@ const FileChangesSummaryCard: React.FC<{
         data-streaming-style-part="files-changed-summary-header"
         className="group/files-changed-header flex min-h-14 cursor-default select-none items-center justify-between gap-3 border-b border-neutral-200 px-3 py-2 transition-colors hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-white/5"
       >
-        <div className="flex min-w-0 items-center gap-2.5">
+        <button
+          type="button"
+          data-streaming-style-part="files-changed-summary-trigger"
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-none bg-transparent p-0 text-left text-current disabled:cursor-default"
+          disabled={actionsDisabled || !onReviewFileChanges}
+          onClick={handleReview}
+          aria-label="Review file changes"
+        >
           <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-neutral-50 text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
             <FileDiff className="size-5" strokeWidth={1.8} />
           </div>
@@ -878,19 +881,8 @@ const FileChangesSummaryCard: React.FC<{
               )}
             </div>
           </div>
-        </div>
+        </button>
         <div className="flex shrink-0 items-center gap-4 text-neutral-900 dark:text-neutral-100">
-          <button
-            type="button"
-            data-streaming-style-part="files-changed-undo"
-            className="inline-flex items-center gap-1 border-none bg-transparent p-0 text-sm leading-5 text-current transition-colors hover:text-neutral-600 disabled:cursor-not-allowed disabled:opacity-35 dark:hover:text-neutral-300"
-            disabled={actionsDisabled || !onUndoFileChanges}
-            onClick={handleUndo}
-            aria-label="Undo file changes"
-          >
-            <span>Undo</span>
-            <Undo2 className="size-3.5" strokeWidth={1.8} />
-          </button>
           <button
             type="button"
             data-streaming-style-part="files-changed-review"
