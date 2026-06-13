@@ -74,6 +74,23 @@ const PI_ABORT_KILL_GRACE_MS = 5_000
 // Slightly longer than the abort kill grace so a hung abort resolves (via process
 // exit) before we give up waiting and reset the session ourselves.
 const PI_RUN_SETTLE_TIMEOUT_MS = 6_000
+// Pi performs post-turn work (auto-compaction, retry/queued-message continuations)
+// after emitting agent_end, and its prompt RPC response acks at preflight rather
+// than completion — so there is no end-of-post-run signal to wait on. Hold the
+// turn open briefly after agent_end; a compaction_start or agent_start arriving
+// inside the window keeps streaming into the same turn instead of being dropped.
+const PI_AGENT_END_FINALIZE_GRACE_MS = 250
+// Once pi has signalled more work (compaction in flight, agent_end willRetry),
+// wait much longer — but still finalize with the stored outcome rather than
+// hanging the turn if the continuation never materializes.
+const PI_CONTINUATION_FALLBACK_MS = 180_000
+// After a compaction completes, pi may continue the agent even when the event's
+// willRetry is false — `_runAutoCompaction` returns `hasQueuedMessages()`, so a
+// queued/steering message resumes the turn. That continuation's agent_start
+// reopens the turn (clearing finalization), but it can take longer than the
+// post-agent_end grace to arrive; wait a beat longer so the resume is not
+// finalized out from under, while still bounding the idle case to ~1.5s.
+const PI_POST_COMPACTION_FINALIZE_GRACE_MS = 1_500
 const providerRetryCoordinator = new PiProviderRetryCoordinator()
 
 type PiRpcResponse = {
@@ -92,6 +109,12 @@ type PendingPiResponse = {
   reject: (error: Error) => void
 }
 
+type PiRunPendingFinalization = {
+  timer: NodeJS.Timeout
+  terminalEvents: AgentEvent[]
+  errorMessage?: string
+}
+
 type PiRun = {
   commandId: string
   requestId: string
@@ -107,6 +130,7 @@ type PiRun = {
   providerRetryState: PiProviderRetryState
   completionReason?: BrowserShellChatEndPayload['reason']
   completionMessage?: string
+  pendingFinalization?: PiRunPendingFinalization
   resolve: () => void
   reject: (error: Error) => void
 }
@@ -242,6 +266,7 @@ function resetPiSession(session: PiSession): void {
   piSessions.delete(session.key)
   disposePiTelemetry(session)
   rejectPendingResponses(session, new Error('Inference provider session reset.'))
+  if (session.currentRun) clearPiRunFinalization(session.currentRun)
   session.currentRun = undefined
   try {
     if (!session.child.killed) {
@@ -355,7 +380,60 @@ function rateLimitFromPiEvent(event: PiRawEvent): PiProviderRateLimitError | nul
   return null
 }
 
+function clearPiRunFinalization(run: PiRun): void {
+  const pending = run.pendingFinalization
+  if (!pending) return
+  clearTimeout(pending.timer)
+  run.pendingFinalization = undefined
+}
+
+function finalizePiRun(session: PiSession, run: PiRun): void {
+  const pending = run.pendingFinalization
+  if (!pending) return
+  run.pendingFinalization = undefined
+  clearTimeout(pending.timer)
+  // The run may have been torn down (abort kill, child exit, session reset)
+  // while the finalization timer was pending.
+  if (session.currentRun !== run) return
+
+  for (const event of pending.terminalEvents) {
+    emitEvent(run, event)
+  }
+  if (pending.errorMessage && !run.aborted) {
+    if (isPiAuthError(pending.errorMessage)) {
+      sendPiAuthFallback(run, pending.errorMessage)
+    }
+    run.completionReason = 'error'
+    run.completionMessage = pending.errorMessage
+  } else {
+    run.completionReason = run.aborted ? 'aborted' : 'completed'
+  }
+  run.resolve()
+}
+
+function schedulePiRunFinalization(
+  session: PiSession,
+  run: PiRun,
+  terminalEvents: AgentEvent[],
+  errorMessage: string | undefined,
+  delayMs: number,
+): void {
+  clearPiRunFinalization(run)
+  const timer = setTimeout(() => finalizePiRun(session, run), delayMs)
+  timer.unref()
+  run.pendingFinalization = { timer, terminalEvents, errorMessage }
+}
+
+function deferPiRunFinalization(session: PiSession, run: PiRun, delayMs: number): void {
+  const pending = run.pendingFinalization
+  if (!pending) return
+  clearTimeout(pending.timer)
+  pending.timer = setTimeout(() => finalizePiRun(session, run), delayMs)
+  pending.timer.unref()
+}
+
 function markProviderRetry(run: PiRun, error: PiProviderRateLimitError): void {
+  clearPiRunFinalization(run)
   run.providerRetry = error
   run.completionReason = undefined
   run.completionMessage = undefined
@@ -480,6 +558,7 @@ function handlePiLine(session: PiSession, line: string): void {
       })
       run.completionReason = 'error'
       run.completionMessage = message
+      clearPiRunFinalization(run)
       run.resolve()
     }
     return
@@ -518,25 +597,60 @@ function handlePiLine(session: PiSession, line: string): void {
     return
   }
 
+  // Pi keeps working after agent_end when it auto-compacts or continues the
+  // agent (overflow recovery, auto-retry, queued messages). While a
+  // finalization is pending, those signals keep the turn open so the extra
+  // events stream into the same chat turn instead of being dropped.
+  if (run.pendingFinalization) {
+    if (event.type === 'agent_start') {
+      // The agent resumed; the previous agent_end outcome (including any
+      // overflow error pi is recovering from) is stale. A later agent_end
+      // produces the real outcome.
+      clearPiRunFinalization(run)
+    } else if (event.type === 'compaction_start') {
+      deferPiRunFinalization(session, run, PI_CONTINUATION_FALLBACK_MS)
+    }
+  }
+
   const normalizedEvents = normalizePiEvent(event as PiRawEvent, run)
+
+  if (event.type === 'agent_end') {
+    const terminalEvents: AgentEvent[] = normalizedEvents.filter(
+      (normalized) => normalized.type === 'error' || normalized.type === 'result',
+    )
+    for (const normalized of normalizedEvents) {
+      if (!terminalEvents.includes(normalized)) emitEvent(run, normalized)
+    }
+    const terminalError = terminalEvents.find(
+      (normalized): normalized is Extract<AgentEvent, { type: 'error' }> => normalized.type === 'error',
+    )
+    const willRetry = (event as PiRawEvent & { willRetry?: unknown }).willRetry === true
+    schedulePiRunFinalization(
+      session,
+      run,
+      terminalEvents,
+      terminalError && !run.aborted ? terminalError.message : undefined,
+      willRetry ? PI_CONTINUATION_FALLBACK_MS : PI_AGENT_END_FINALIZE_GRACE_MS,
+    )
+    return
+  }
+
   for (const normalized of normalizedEvents) {
     emitEvent(run, normalized)
   }
 
-  if (event.type === 'agent_end') {
-    const terminalError = normalizedEvents.find(
-      (normalized): normalized is Extract<AgentEvent, { type: 'error' }> => normalized.type === 'error',
+  if (event.type === 'compaction_end' && run.pendingFinalization) {
+    // After compaction, pi may continue the agent: explicitly when willRetry is
+    // set (overflow recovery / retry), or implicitly when it had queued messages
+    // to deliver. willRetry only flags the former, so even when it is false a
+    // resume can still arrive — wait long enough for that continuation's
+    // agent_start (which reopens the turn) instead of the 250ms agent_end grace.
+    const willRetry = (event as PiRawEvent & { willRetry?: unknown }).willRetry === true
+    deferPiRunFinalization(
+      session,
+      run,
+      willRetry ? PI_CONTINUATION_FALLBACK_MS : PI_POST_COMPACTION_FINALIZE_GRACE_MS,
     )
-    if (terminalError && !run.aborted) {
-      if (isPiAuthError(terminalError.message)) {
-        sendPiAuthFallback(run, terminalError.message)
-      }
-      run.completionReason = 'error'
-      run.completionMessage = terminalError.message
-    } else {
-      run.completionReason = run.aborted ? 'aborted' : 'completed'
-    }
-    run.resolve()
   }
 }
 
@@ -618,7 +732,10 @@ function attachPiProcessHandlers(session: PiSession): void {
     piSessions.delete(session.key)
     disposePiTelemetry(session)
     rejectPendingResponses(session, error)
-    session.currentRun?.reject(error)
+    if (session.currentRun) {
+      clearPiRunFinalization(session.currentRun)
+      session.currentRun.reject(error)
+    }
   })
 
   session.child.once('exit', (code, signal) => {
@@ -629,6 +746,7 @@ function attachPiProcessHandlers(session: PiSession): void {
     rejectPendingResponses(session, new Error(`Inference provider exited with ${exitDescription}`))
     if (!session.currentRun) return
     const run = session.currentRun
+    clearPiRunFinalization(run)
     run.completionReason = run.aborted ? 'aborted' : 'error'
     run.completionMessage = run.aborted ? undefined : `Inference provider exited with ${exitDescription}`
     emitEvent(run, {

@@ -14,6 +14,7 @@ import type { ToolItem } from '@inspector/chat-core'
 
 import { BashLsTool } from './BashLs'
 import { CodexLsTool } from './CodexLs'
+import { CompactionTool } from './Compaction'
 import { CodexReadTool } from './CodexRead'
 import { CodexSearchTool, type CodexSearchPayload } from './CodexSearch'
 import { EditTool } from './Edit'
@@ -42,6 +43,7 @@ import {
   isBashFindCommand,
   isBashLsCommand,
   isCommandExecutionTool,
+  isCompactionTool,
   isGenericFileWrite,
   isImageProcessingEdit,
   isPlanModeTool,
@@ -81,6 +83,10 @@ export const ToolEventRenderer: React.FC<{ item: ToolItem; nestedInSharedHeading
       default:
         return <TerminalTool item={item} payload={payload} />
     }
+  }
+
+  if (isCompactionTool(item.toolName)) {
+    return <CompactionTool item={item} payload={payload} />
   }
 
   if (isTaskTool(item.toolName)) {
