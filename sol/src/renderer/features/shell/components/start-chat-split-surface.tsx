@@ -29,7 +29,7 @@ import { createBrowserShellChatInputExtensions } from '@renderer/features/chat/i
 import {
   ACCEPTED_BROWSER_SHELL_IMAGE_TYPES,
   buildChatInputAttachmentFeature,
-  materializeReadyImageAttachments,
+  materializeImageAttachmentsForSend,
   useBrowserShellImageAttachments,
 } from '@renderer/features/chat/input/browser-shell-image-attachments'
 import { extractMentionContextsFromJSON } from '@renderer/features/chat/input/browser-shell-mention-context'
@@ -240,15 +240,13 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   const attachments = useBrowserShellImageAttachments()
   const {
     addFiles,
+    attachments: imageAttachments,
     clearAttachments,
     handleDragEnter,
     handleDragOver,
     handleDragLeave,
     handleDrop,
-    hasErroredAttachments,
-    hasPendingAttachments,
     isDragOver,
-    readyAttachments,
   } = attachments
   const currentProfile = useCurrentProfile()
   const profileColor = React.useMemo(
@@ -477,7 +475,7 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
 
   const startChat = React.useCallback((content?: { text: string; html: string }) => {
     const text = (content?.text ?? input).trim()
-    if (!text || isSubmitting || hasPendingAttachments || hasErroredAttachments) return
+    if (!text || isSubmitting) return
     const composerRect = composerRef.current?.getBoundingClientRect()
     if (composerRect) {
       const activeComposerTop = window.innerHeight - composerRect.height - 4
@@ -492,7 +490,7 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
     const mentionContexts = extractMentionContextsFromJSON(editorRef.current?.getJSON?.())
     const startLogoExitAnimation = prepareLogoExitAnimation()
     setIsSubmitting(true)
-    void materializeReadyImageAttachments(readyAttachments)
+    void materializeImageAttachmentsForSend(imageAttachments)
       .then((imageAttachments) => {
         dispatchNewtabStartChat({
           browserTabId,
@@ -524,13 +522,11 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
     effectiveIntelligenceLevel,
     effectiveModel,
     effectiveSpeed,
-    hasErroredAttachments,
-    hasPendingAttachments,
+    imageAttachments,
     input,
     isSubmitting,
     permissionMode,
     prepareLogoExitAnimation,
-    readyAttachments,
   ])
 
   const attachmentFeature = React.useMemo(
@@ -561,7 +557,7 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
     onSend: () => startChat(),
     isStreaming: false,
     onStop: () => {},
-    sendDisabled: trimmedInput.length === 0 || isSubmitting || hasPendingAttachments || hasErroredAttachments,
+    sendDisabled: trimmedInput.length === 0 || isSubmitting,
     projectContext: {
       picker: {
         icon: <Plus className="size-4" />,
@@ -633,8 +629,6 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
     effectiveModel,
     effectiveSpeed,
     handlePickFiles,
-    hasErroredAttachments,
-    hasPendingAttachments,
     input,
     inputExtensions,
     intelligenceOptions,

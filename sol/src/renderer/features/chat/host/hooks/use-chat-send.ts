@@ -11,7 +11,7 @@ import type { BrowserShellChatContextPayload } from '@shared/chat/contracts'
 
 import { maybeGenerateConversationTitle } from '@renderer/features/chat/services/chat-title-service'
 import {
-  materializeReadyImageAttachments,
+  materializeImageAttachmentsForSend,
   stripTransientAttachmentData,
   type BrowserShellImageAttachment,
 } from '@renderer/features/chat/input/browser-shell-image-attachments'
@@ -39,9 +39,7 @@ interface UseChatSendOptions {
   activeConversation: ActiveConversationIdentity
   chatContext: BrowserShellChatContextPayload
   pendingSeed: string | null
-  readyAttachments: BrowserShellImageAttachment[]
-  hasPendingAttachments: boolean
-  hasErroredAttachments: boolean
+  imageAttachments: BrowserShellImageAttachment[]
   clearAttachments: () => void
   persistInput: (value: string) => void
   updateConversationLabel: (scopeId: string, conversationId: string, label: string) => void
@@ -134,20 +132,17 @@ export function useChatSend(options: UseChatSendOptions): {
     ): Promise<PreparedChatSend | null> => {
       const opts = optionsRef.current
       const {
-        readyAttachments,
-        hasPendingAttachments,
-        hasErroredAttachments,
+        imageAttachments,
       } = opts
 
       const trimmed = text.trim()
-      if (hasPendingAttachments || hasErroredAttachments) return null
       const seededAttachmentsWithData = (sendOptions.imageAttachments ?? []).filter(
         (attachment): attachment is ChatAttachment & { dataUrl: string } =>
           typeof attachment.dataUrl === 'string' && attachment.dataUrl.length > 0,
       )
-      if (!trimmed && readyAttachments.length === 0 && seededAttachmentsWithData.length === 0) return null
+      if (!trimmed && imageAttachments.length === 0 && seededAttachmentsWithData.length === 0) return null
 
-      const storedAttachmentsWithData = await materializeReadyImageAttachments(readyAttachments)
+      const storedAttachmentsWithData = await materializeImageAttachmentsForSend(imageAttachments)
       const attachmentsWithData = [...storedAttachmentsWithData, ...seededAttachmentsWithData]
 
       const attachmentMetadata = stripTransientAttachmentData(attachmentsWithData)
