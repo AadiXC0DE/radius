@@ -135,4 +135,43 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(row?.className).toContain('opacity-0')
     expect(row?.className).toContain('pointer-events-none')
   })
+
+  it('renders model change dividers before the message that switched models', async () => {
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 20)),
+            userEntry('user-2', 1, Date.UTC(2026, 5, 11, 18, 25)),
+          ]}
+          agentRunEntries={[
+            assistantRun('run-1', 0),
+            assistantRun('run-2', 1),
+          ]}
+          modelChangeEvents={[
+            {
+              key: 'model-change-user-2',
+              beforeUserMessageKey: 'user-2',
+              fromModelLabel: 'GPT-5.5',
+              toModelLabel: 'GPT-5.4',
+            },
+          ]}
+          renderUserMessage={(entry) => <div data-user-entry={entry.key}>{entry.text}</div>}
+          renderAgentItem={renderAgentItem}
+          visualStyle="inline-start"
+          suppressEmptyState
+        />,
+      )
+    })
+
+    const divider = container.querySelector<HTMLElement>('[data-chat-model-change-event="true"]')
+    expect(divider).not.toBeNull()
+    expect(divider?.textContent).toContain('Model changed from GPT-5.5 to GPT-5.4.')
+
+    const orderedNodes = Array.from(container.querySelectorAll<HTMLElement>(
+      '[data-chat-model-change-event="true"], [data-user-entry="user-2"]',
+    ))
+    expect(orderedNodes[0].dataset.chatModelChangeEvent).toBe('true')
+    expect(orderedNodes[1].dataset.userEntry).toBe('user-2')
+  })
 })

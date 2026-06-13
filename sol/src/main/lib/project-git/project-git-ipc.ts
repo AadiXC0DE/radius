@@ -1,5 +1,4 @@
 import { BrowserWindow, app, ipcMain, type WebContents } from 'electron'
-import { appendFile } from 'node:fs/promises'
 
 import {
   PROJECT_GIT_CHECKOUT_BRANCH_CHANNEL,
@@ -51,6 +50,7 @@ import {
   unwatchProjectGitChanges,
   watchProjectGitChanges,
 } from './project-git-change-service.ts'
+import { appendUtf8File } from '../encoding/safe-utf8.ts'
 
 const watchIdsByWebContentsId = new Map<number, Set<string>>()
 let changeBroadcasterRegistered = false
@@ -65,7 +65,7 @@ export function registerProjectGitHandlers(): void {
   ipcMain.on(PROJECT_GIT_HEIGHT_TRACE_CHANNEL, (_event, line: unknown) => {
     if (app.isPackaged) return
     const record = { at: new Date().toISOString(), ...(typeof line === 'object' && line !== null ? line : { line }) }
-    void appendFile(HEIGHT_TRACE_FILE, `${JSON.stringify(record)}\n`).catch(() => {})
+    void appendUtf8File(HEIGHT_TRACE_FILE, `${JSON.stringify(record)}\n`).catch(() => {})
   })
 
   ipcMain.handle(

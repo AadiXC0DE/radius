@@ -8,9 +8,10 @@
  * `browser-shell/scripts/tab-context/` operate on the same file.
  */
 
-import { promises as fs } from 'node:fs'
-import { appendFileSync, existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
+
+import { appendUtf8File, appendUtf8FileSync } from '../encoding/safe-utf8.ts'
 
 function isTabContextSkillRoot(cursorDir: string): boolean {
   return existsSync(path.join(cursorDir, 'skills', 'tab-context-iteration', 'SKILL.md'))
@@ -70,7 +71,7 @@ function format(parts: unknown[]): string {
 function appendSync(parts: unknown[]): void {
   ensureDir()
   try {
-    appendFileSync(LOG_PATH, format(parts), 'utf8')
+    appendUtf8FileSync(LOG_PATH, format(parts))
   } catch {
     // Don't blow up the pipeline because of a logging failure.
   }
@@ -79,7 +80,7 @@ function appendSync(parts: unknown[]): void {
 async function appendAsync(parts: unknown[]): Promise<void> {
   ensureDir()
   try {
-    await fs.appendFile(LOG_PATH, format(parts), 'utf8')
+    await appendUtf8File(LOG_PATH, format(parts))
   } catch {
     // Don't blow up the pipeline because of a logging failure.
   }

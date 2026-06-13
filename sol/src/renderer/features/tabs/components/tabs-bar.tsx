@@ -55,8 +55,10 @@ import {
   getPinnedFaviconBorderColors,
   type PinnedFaviconBorderColors,
 } from '@renderer/features/tabs/lib/pinned-favicon-border'
+import { isSolInternalPageFavicon } from '@renderer/features/tabs/lib/chat-page-favicon'
 import {
   getBrowserTabChromeTitle,
+  getBrowserTabChromeTitleAnimationIdentity,
   shouldAnimateBrowserTabChromeTitle,
 } from '@renderer/features/tabs/lib/browser-tab-title'
 import {
@@ -703,6 +705,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
   const isSplitGroup = entry.kind === 'split'
   const favicon = tab.favicons[0] || ''
   const faviconSrc = getRenderableFaviconSrc(favicon)
+  const isSolFavicon = isSolInternalPageFavicon(faviconSrc)
   const splitPreviewItems = isSplitGroup
     ? slotLeaves.map((leaf) => {
         const childTab = tabById.get(leaf.tabId)
@@ -880,6 +883,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
               const childTitle = getBrowserTabChromeTitle(childTab)
               const childFavicon = childTab?.favicons[0] || ''
               const childFaviconSrc = getRenderableFaviconSrc(childFavicon)
+              const childIsSolFavicon = isSolInternalPageFavicon(childFaviconSrc)
               const childActive = isTabSlotLeafActive(leaf, activeSlotState)
               return (
                 <div
@@ -896,7 +900,11 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
                     }}
                     aria-label={`Focus split tab ${childTitle}`}
                   >
-                    <span className="tab-split-favicon" data-has-image={childFaviconSrc ? 'true' : 'false'}>
+                    <span
+                      className="tab-split-favicon"
+                      data-has-image={childFaviconSrc ? 'true' : 'false'}
+                      data-sol-internal-favicon={childIsSolFavicon ? 'true' : undefined}
+                    >
                       {childFaviconSrc ? (
                         <img src={childFaviconSrc} alt="" />
                       ) : (
@@ -907,6 +915,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
                     </span>
                     <BrowserChromeTitleText
                       animateFromNewChat={shouldAnimateBrowserTabChromeTitle(childTab)}
+                      animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}
                       className="tab-split-title"
                       title={childTitle}
                     />
@@ -931,7 +940,11 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
           </div>
         ) : (
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', width: '100%', minWidth: 0 }}>
-            <div className="tab-favicon" data-has-image={faviconSrc ? 'true' : 'false'}>
+            <div
+              className="tab-favicon"
+              data-has-image={faviconSrc ? 'true' : 'false'}
+              data-sol-internal-favicon={isSolFavicon ? 'true' : undefined}
+            >
               {faviconSrc ? (
                 <img
                   src={faviconSrc}
@@ -946,6 +959,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
             </div>
             <BrowserChromeTitleText
               animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
+              animationIdentity={getBrowserTabChromeTitleAnimationIdentity(tab)}
               className="tab-title"
               title={tabTitle}
             />
@@ -3762,6 +3776,7 @@ export const TabsBar = memo(function TabsBar() {
     const isSplitGroup = entry.kind === 'split'
     const favicon = isSplitGroup ? '' : tab.favicons[0] || ''
     const faviconSrc = getRenderableFaviconSrc(favicon)
+    const isSolFavicon = isSolInternalPageFavicon(faviconSrc)
     const splitPreviewItems = isSplitGroup
       ? entry.leaves.map((leaf) => {
           const childTab = tabById.get(leaf.tabId)
@@ -3861,6 +3876,7 @@ export const TabsBar = memo(function TabsBar() {
           className="horizontal-pinned-tab__favicon"
           data-has-image={faviconSrc ? 'true' : 'false'}
           data-icon={isSplitGroup ? 'split' : undefined}
+          data-sol-internal-favicon={isSolFavicon ? 'true' : undefined}
         >
           {isSplitGroup ? (
             <SplitTabIcon />
@@ -3911,6 +3927,7 @@ export const TabsBar = memo(function TabsBar() {
     const isSplitGroup = entry.kind === 'split'
     const favicon = isSplitGroup ? '' : tab.favicons[0] || ''
     const faviconSrc = getRenderableFaviconSrc(favicon)
+    const isSolFavicon = isSolInternalPageFavicon(faviconSrc)
     const isActiveSlot = isTabSlotEntryActive(entry.leaves, activeSlotState)
     const faviconBorderColors = favicon
       ? horizontalPinnedFaviconBorderColorsByFavicon.get(favicon)
@@ -3949,6 +3966,7 @@ export const TabsBar = memo(function TabsBar() {
             className="horizontal-pinned-tab__favicon"
             data-has-image={faviconSrc ? 'true' : 'false'}
             data-icon={isSplitGroup ? 'split' : undefined}
+            data-sol-internal-favicon={isSolFavicon ? 'true' : undefined}
           >
             {isSplitGroup ? (
               <SplitTabIcon />
@@ -4133,6 +4151,7 @@ export const TabsBar = memo(function TabsBar() {
     const isSplitGroup = entry.kind === 'split'
     const favicon = tab.favicons[0] || ''
     const faviconSrc = getRenderableFaviconSrc(favicon)
+    const isSolFavicon = isSolInternalPageFavicon(faviconSrc)
     const isActiveSlot = isTabSlotEntryActive(slotLeaves, activeSlotState)
     return (
       <div
@@ -4192,6 +4211,7 @@ export const TabsBar = memo(function TabsBar() {
                 const childTitle = getBrowserTabChromeTitle(childTab)
                 const childFavicon = childTab?.favicons[0] || ''
                 const childFaviconSrc = getRenderableFaviconSrc(childFavicon)
+                const childIsSolFavicon = isSolInternalPageFavicon(childFaviconSrc)
                 const childActive = isTabSlotLeafActive(leaf, activeSlotState)
                 return (
                   <div
@@ -4200,7 +4220,11 @@ export const TabsBar = memo(function TabsBar() {
                     data-active={childActive ? 'true' : 'false'}
                   >
                     <div className="tab-split-focus" aria-label={`Focus split tab ${childTitle}`}>
-                      <span className="tab-split-favicon" data-has-image={childFaviconSrc ? 'true' : 'false'}>
+                      <span
+                        className="tab-split-favicon"
+                        data-has-image={childFaviconSrc ? 'true' : 'false'}
+                        data-sol-internal-favicon={childIsSolFavicon ? 'true' : undefined}
+                      >
                         {childFaviconSrc ? (
                           <img src={childFaviconSrc} alt="" />
                         ) : (
@@ -4211,6 +4235,7 @@ export const TabsBar = memo(function TabsBar() {
                       </span>
                       <BrowserChromeTitleText
                         animateFromNewChat={shouldAnimateBrowserTabChromeTitle(childTab)}
+                        animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}
                         className="tab-split-title"
                         title={childTitle}
                       />
@@ -4221,7 +4246,11 @@ export const TabsBar = memo(function TabsBar() {
             </div>
           ) : (
             <div className="horizontal-tab-drag-ghost__single">
-              <div className="tab-favicon" data-has-image={faviconSrc ? 'true' : 'false'}>
+              <div
+                className="tab-favicon"
+                data-has-image={faviconSrc ? 'true' : 'false'}
+                data-sol-internal-favicon={isSolFavicon ? 'true' : undefined}
+              >
                 {faviconSrc ? (
                   <img
                     src={faviconSrc}
@@ -4236,6 +4265,7 @@ export const TabsBar = memo(function TabsBar() {
               </div>
               <BrowserChromeTitleText
                 animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
+                animationIdentity={getBrowserTabChromeTitleAnimationIdentity(tab)}
                 className="tab-title"
                 title={tabTitle}
               />
@@ -4279,6 +4309,7 @@ export const TabsBar = memo(function TabsBar() {
       const tabTitle = getBrowserTabChromeTitle(tab)
       const favicon = tab.favicons[0] || ''
       const faviconSrc = getRenderableFaviconSrc(favicon)
+      const isSolFavicon = isSolInternalPageFavicon(faviconSrc)
       const isActiveSlot = isTabSlotEntryActive(entry.leaves, activeSlotState)
       return (
         <div
@@ -4330,7 +4361,11 @@ export const TabsBar = memo(function TabsBar() {
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', width: '100%', minWidth: 0 }}>
-              <div className="tab-favicon" data-has-image={faviconSrc ? 'true' : 'false'}>
+              <div
+                className="tab-favicon"
+                data-has-image={faviconSrc ? 'true' : 'false'}
+                data-sol-internal-favicon={isSolFavicon ? 'true' : undefined}
+              >
                 {faviconSrc ? (
                   <img
                     src={faviconSrc}
@@ -4345,6 +4380,7 @@ export const TabsBar = memo(function TabsBar() {
               </div>
               <BrowserChromeTitleText
                 animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
+                animationIdentity={getBrowserTabChromeTitleAnimationIdentity(tab)}
                 className="tab-title"
                 title={tabTitle}
               />
@@ -4404,11 +4440,13 @@ export const TabsBar = memo(function TabsBar() {
               {previewTabs.map((tab) => {
                 const groupFavicon = tab.favicons[0] || ''
                 const groupFaviconSrc = getRenderableFaviconSrc(groupFavicon)
+                const groupIsSolFavicon = isSolInternalPageFavicon(groupFaviconSrc)
                 return (
                   <span
                     key={tab.tabId}
                     className="tab-group-run__favicon-chip"
                     data-has-image={groupFaviconSrc ? 'true' : 'false'}
+                    data-sol-internal-favicon={groupIsSolFavicon ? 'true' : undefined}
                   >
                     {groupFaviconSrc ? (
                       <img src={groupFaviconSrc} alt="" />
@@ -4603,11 +4641,13 @@ export const TabsBar = memo(function TabsBar() {
               {previewTabs.map((tab) => {
                 const groupFavicon = tab.favicons[0] || ''
                 const groupFaviconSrc = getRenderableFaviconSrc(groupFavicon)
+                const groupIsSolFavicon = isSolInternalPageFavicon(groupFaviconSrc)
                 return (
                   <span
                     key={tab.tabId}
                     className="tab-group-run__favicon-chip"
                     data-has-image={groupFaviconSrc ? 'true' : 'false'}
+                    data-sol-internal-favicon={groupIsSolFavicon ? 'true' : undefined}
                   >
                     {groupFaviconSrc ? (
                       <img src={groupFaviconSrc} alt="" />
@@ -4701,6 +4741,7 @@ export const TabsBar = memo(function TabsBar() {
           //     follow without any React re-renders.
           const phantomFavicon = hoverInsertionState?.group ? '' : hoverInsertionState?.tab.favicon || ''
           const phantomFaviconSrc = getRenderableFaviconSrc(phantomFavicon)
+          const phantomIsSolFavicon = isSolInternalPageFavicon(phantomFaviconSrc)
           const phantomTitle = hoverInsertionState?.group
             ? `${hoverInsertionState.group.name} (${hoverInsertionState.group.tabs.length})`
             : hoverInsertionState?.tab.title || ''
@@ -4757,7 +4798,11 @@ export const TabsBar = memo(function TabsBar() {
                     minWidth: 0,
                   }}
                 >
-                  <div className="tab-favicon" data-has-image={phantomFaviconSrc ? 'true' : 'false'}>
+                  <div
+                    className="tab-favicon"
+                    data-has-image={phantomFaviconSrc ? 'true' : 'false'}
+                    data-sol-internal-favicon={phantomIsSolFavicon ? 'true' : undefined}
+                  >
                     {phantomFaviconSrc ? (
                       <img
                         src={phantomFaviconSrc}

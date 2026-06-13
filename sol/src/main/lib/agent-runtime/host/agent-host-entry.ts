@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import process from 'node:process'
 
@@ -21,6 +21,15 @@ import {
 } from '@shared/pi/codex-models'
 
 import {
+  installFatalSignalGuard,
+  setFatalSignalGuardReporter,
+} from '@main/lib/observability/fatal-signal-guard'
+import {
+  buildPiFatalSignalGuardSource,
+  PI_FATAL_SIGNAL_GUARD_FILENAME,
+  PI_FATAL_SIGNAL_GUARD_STDERR_MARKER,
+} from '@main/lib/pi/pi-fatal-signal-guard-source'
+import {
   ensurePiProviderModelsConfig,
   PI_AZURE_OPENAI_PROVIDER_ID,
   refreshPiOAuthProviderAuth,
@@ -30,6 +39,7 @@ import {
   parsePiProviderRateLimitError,
   type PiProviderRateLimitError,
 } from '@main/lib/pi/pi-provider-errors'
+import { writeJsonLineToWritable, writeUtf8File } from '@main/lib/encoding/safe-utf8'
 import {
   formatProviderRetryNotice,
   PiProviderRetryCoordinator,
@@ -41,6 +51,22 @@ import {
   ensurePiTccTelemetrySession,
   type PiTccTelemetrySession,
 } from '@main/lib/observability/tcc/pi-session'
+
+// A JS listener for a synchronous fatal signal (signal-exit grabs SIGTRAP via
+// proper-lockfile) turns a native trap into an infinite livelock instead of a
+// crash — this froze the whole app on June 11 2026. Install before anything
+// else runs in this process; blocked registrations are forwarded to the main
+// process (and Sentry) once the stdout channel is up.
+installFatalSignalGuard()
+setFatalSignalGuardReporter(({ signal, registrarStack }) => {
+  send({
+    type: 'host_diagnostic',
+    kind: 'fatal-signal-listener-blocked',
+    processName: 'agent-host',
+    message: `Blocked a JS listener registration for fatal signal ${signal} in the agent host.`,
+    extra: { signal, registrarStack },
+  })
+})
 
 const PI_RPC_COMMAND_TIMEOUT_MS = 30_000
 const PI_TITLE_GENERATION_TIMEOUT_MS = 20_000
@@ -93,6 +119,9 @@ type PiSession = {
   skillPathsKey: string
   stdoutBuffer: string
   stderrBuffer: string
+  // Rolling tail of recent stderr output, kept for the abnormal-exit
+  // diagnostic so a crash report carries the provider's last words.
+  recentStderr: string
   nextCommand: number
   pendingResponses: Map<string, PendingPiResponse>
   currentRun?: PiRun
@@ -104,7 +133,11 @@ const piSessionCreations = new Map<string, Promise<PiSession>>()
 const activeRuns = new Map<string, { session: PiSession; run: PiRun }>()
 
 function send(message: SolAgentHostServerMessage): void {
-  process.stdout.write(`${JSON.stringify(message)}\n`)
+  writeJsonLineToWritable(process.stdout, message)
+}
+
+function sendToPiSession(session: PiSession, payload: unknown): void {
+  writeJsonLineToWritable(session.child.stdin, payload)
 }
 
 function sendError(message: string, requestId?: string): void {
@@ -134,8 +167,38 @@ function getSkillPathsKey(pi: SolAgentHostPiConfig): string {
 
 type PiSessionMode = 'persistent' | 'ephemeral'
 
-function getPiCliArgs(pi: SolAgentHostPiConfig, sessionDir: string, sessionMode: PiSessionMode): string[] {
+// Written once per agent-host lifetime; every Pi child --requires it so a
+// native trap in the provider crashes (and reports) instead of livelocking.
+let piFatalSignalGuardPath: Promise<string | null> | null = null
+
+function ensurePiFatalSignalGuard(sessionsRoot: string): Promise<string | null> {
+  if (!piFatalSignalGuardPath) {
+    piFatalSignalGuardPath = (async () => {
+      try {
+        const guardPath = path.join(sessionsRoot, PI_FATAL_SIGNAL_GUARD_FILENAME)
+        await mkdir(sessionsRoot, { recursive: true })
+        await writeFile(guardPath, buildPiFatalSignalGuardSource(), 'utf8')
+        return guardPath
+      } catch {
+        // The guard is protective instrumentation — never block a chat turn
+        // on being able to write it.
+        return null
+      }
+    })()
+  }
+  return piFatalSignalGuardPath
+}
+
+function getPiCliArgs(
+  pi: SolAgentHostPiConfig,
+  sessionDir: string,
+  sessionMode: PiSessionMode,
+  guardPath: string | null,
+): string[] {
   const args = [
+    // `--require` runs before the CLI entry, in the same node process the
+    // Electron binary boots in node mode.
+    ...(guardPath ? ['--require', guardPath] : []),
     pi.cliPath,
     '--mode',
     'rpc',
@@ -233,7 +296,7 @@ function sendPiRpcCommand(
     })
 
     try {
-      session.child.stdin.write(`${JSON.stringify(payload)}\n`)
+      sendToPiSession(session, payload)
     } catch (error) {
       clearTimeout(timeout)
       session.pendingResponses.delete(id)
@@ -361,10 +424,9 @@ async function writePiRuntimeOptions(
     },
     ...(browserHarness ? { browserHarness } : {}),
   }
-  await writeFile(
+  await writeUtf8File(
     session.runtimeOptionsPath,
     JSON.stringify(runtimeOptions, null, 2),
-    'utf8',
   )
 }
 
@@ -478,6 +540,51 @@ function handlePiLine(session: PiSession, line: string): void {
   }
 }
 
+// The injected pi-fatal-signal-guard.cjs reports blocked registrations on
+// stderr as `<marker> {"signal":...,"registrarStack":...}`; relay them to the
+// main process so they reach Sentry.
+function forwardPiGuardReport(line: string): void {
+  let signal = 'unknown'
+  let registrarStack = line
+  const payload = safeJsonParse(line.slice(PI_FATAL_SIGNAL_GUARD_STDERR_MARKER.length).trim())
+  if (payload && typeof payload === 'object') {
+    const parsed = payload as { signal?: unknown; registrarStack?: unknown }
+    if (typeof parsed.signal === 'string') signal = parsed.signal
+    if (typeof parsed.registrarStack === 'string') registrarStack = parsed.registrarStack
+  }
+  send({
+    type: 'host_diagnostic',
+    kind: 'fatal-signal-listener-blocked',
+    processName: 'pi',
+    message: `Blocked a JS listener registration for fatal signal ${signal} in the inference provider.`,
+    extra: { signal, registrarStack },
+  })
+}
+
+function reportAbnormalPiExit(
+  session: PiSession,
+  code: number | null,
+  signal: NodeJS.Signals | null,
+): void {
+  // `killed` flips synchronously when we terminate the child ourselves
+  // (abort grace kill, session reset, idle reset) — those are expected.
+  if (session.child.killed) return
+  if (signal === null && (code === null || code === 0)) return
+  send({
+    type: 'host_diagnostic',
+    kind: 'pi-exited-abnormally',
+    processName: 'pi',
+    message: `Inference provider exited abnormally with ${signal ? `signal ${signal}` : `code ${code}`}.`,
+    extra: {
+      code,
+      signal,
+      hadActiveRun: session.currentRun !== undefined,
+      runAborted: session.currentRun?.aborted ?? false,
+      stderrTail: session.recentStderr.slice(-1500) || null,
+    },
+  })
+}
+
 function attachPiProcessHandlers(session: PiSession): void {
   session.child.stdout.on('data', (chunk) => {
     session.stdoutBuffer += chunk.toString('utf8')
@@ -491,12 +598,18 @@ function attachPiProcessHandlers(session: PiSession): void {
   })
 
   session.child.stderr.on('data', (chunk) => {
-    session.stderrBuffer += chunk.toString('utf8')
+    const text = chunk.toString('utf8')
+    session.recentStderr = (session.recentStderr + text).slice(-2000)
+    session.stderrBuffer += text
     let newlineIndex = session.stderrBuffer.indexOf('\n')
     while (newlineIndex >= 0) {
       const line = session.stderrBuffer.slice(0, newlineIndex).trim()
       session.stderrBuffer = session.stderrBuffer.slice(newlineIndex + 1)
-      if (line) console.warn('[sol-agent-host:pi] stderr:', line)
+      if (line.startsWith(PI_FATAL_SIGNAL_GUARD_STDERR_MARKER)) {
+        forwardPiGuardReport(line)
+      } else if (line) {
+        console.warn('[sol-agent-host:pi] stderr:', line)
+      }
       newlineIndex = session.stderrBuffer.indexOf('\n')
     }
   })
@@ -508,14 +621,16 @@ function attachPiProcessHandlers(session: PiSession): void {
     session.currentRun?.reject(error)
   })
 
-  session.child.once('exit', (code) => {
+  session.child.once('exit', (code, signal) => {
     piSessions.delete(session.key)
     disposePiTelemetry(session)
-    rejectPendingResponses(session, new Error(`Inference provider exited with code ${code ?? 'unknown'}`))
+    reportAbnormalPiExit(session, code, signal)
+    const exitDescription = signal ? `signal ${signal}` : `code ${code ?? 'unknown'}`
+    rejectPendingResponses(session, new Error(`Inference provider exited with ${exitDescription}`))
     if (!session.currentRun) return
     const run = session.currentRun
     run.completionReason = run.aborted ? 'aborted' : 'error'
-    run.completionMessage = run.aborted ? undefined : `Inference provider exited with code ${code ?? 'unknown'}`
+    run.completionMessage = run.aborted ? undefined : `Inference provider exited with ${exitDescription}`
     emitEvent(run, {
       type: 'result',
       runId: run.runId,
@@ -539,7 +654,8 @@ async function createPiSession(
   const sessionDir = sessionDirFor(pi.sessionsRoot, key)
   await mkdir(sessionDir, { recursive: true })
   const runtimeOptionsPath = path.join(sessionDir, 'inspector-runtime-options.json')
-  const child = spawn(process.execPath, getPiCliArgs(pi, sessionDir, sessionMode), {
+  const guardPath = await ensurePiFatalSignalGuard(pi.sessionsRoot)
+  const child = spawn(process.execPath, getPiCliArgs(pi, sessionDir, sessionMode, guardPath), {
     cwd,
     env: {
       ...pi.env,
@@ -557,6 +673,7 @@ async function createPiSession(
     skillPathsKey,
     stdoutBuffer: '',
     stderrBuffer: '',
+    recentStderr: '',
     nextCommand: 0,
     pendingResponses: new Map(),
   }
@@ -737,12 +854,12 @@ async function startPiTurn(
         activeRun.resolve = resolve
         activeRun.reject = reject
         activeSession.currentRun = activeRun
-        activeSession.child.stdin.write(`${JSON.stringify({
+        sendToPiSession(activeSession, {
           id: commandId,
           type: 'prompt',
           message: promptText,
           images: message.images,
-        })}\n`)
+        })
       })
 
       const providerRetry = activeRun.providerRetry as PiProviderRateLimitError | undefined
@@ -926,11 +1043,11 @@ async function generatePiTitle(
       activeRun.resolve = () => settle(resolve)
       activeRun.reject = (error) => settle(() => reject(error))
       activeSession.currentRun = activeRun
-      activeSession.child.stdin.write(`${JSON.stringify({
+      sendToPiSession(activeSession, {
         id: commandId,
         type: 'prompt',
         message: message.prompt,
-      })}\n`)
+      })
     })
 
     if (run.providerRetry) {
@@ -971,7 +1088,7 @@ function abortPiTurn(requestId: string): void {
   const { session, run } = active
   run.aborted = true
   try {
-    session.child.stdin.write(`${JSON.stringify({ id: `${run.commandId}-abort`, type: 'abort' })}\n`)
+    sendToPiSession(session, { id: `${run.commandId}-abort`, type: 'abort' })
   } catch {
     // If stdin is gone, terminate below.
   }
@@ -992,12 +1109,12 @@ function steerPiTurn(
   }
   const { session, run } = active
   try {
-    session.child.stdin.write(`${JSON.stringify({
+    sendToPiSession(session, {
       id: `${run.commandId}-steer-${++session.nextCommand}`,
       type: 'steer',
       message: message.message,
       images: message.images,
-    })}\n`)
+    })
   } catch (error) {
     sendError(error instanceof Error ? error.message : String(error), message.requestId)
   }

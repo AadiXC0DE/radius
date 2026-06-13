@@ -2,6 +2,7 @@ import {
   normalizeBrowserShellNavigationHistory,
   type BrowserShellPersistedNavigationHistory,
 } from '../../../../shared/tabs/tab-session.ts'
+import { toUserFacingInternalPageUrl } from '../../../../shared/internal-pages/urls.ts'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 
 export const TAB_GROUPS_STORAGE_KEY = 'browser-shell:tab-groups:v1'
@@ -55,6 +56,19 @@ export type PersistedTabGroupsSnapshot = {
   tabs: PersistedTabEntry[]
   groups: PersistedTabGroup[]
   activeTabIndex: number | null
+}
+
+function toUserFacingPersistedNavigationHistory(
+  navigationHistory: BrowserShellPersistedNavigationHistory | undefined,
+): BrowserShellPersistedNavigationHistory | undefined {
+  if (!navigationHistory) return undefined
+  return {
+    ...navigationHistory,
+    entries: navigationHistory.entries.map((entry) => ({
+      ...entry,
+      url: toUserFacingInternalPageUrl(entry.url),
+    })),
+  }
 }
 
 export type GroupedTabRenderItem<TabEntry> =
@@ -888,13 +902,28 @@ export function serializeTabGroupsSnapshot(
   }[],
   groups: readonly TabGroup[],
   activeTabId: number | null,
+  options: {
+    /**
+     * Tabs that must not enter the persisted session at all — agent-OWNED
+     * pages, whose lifetime belongs to their conversation, not the window.
+     * Borrowed (claimed user) tabs are NOT excluded: they persist as normal
+     * tabs, just never under the transient agent group.
+     */
+    excludeTabIds?: ReadonlySet<number>
+  } = {},
 ): PersistedTabGroupsSnapshot {
-  const tabIndexById = new Map(tabs.map((tab, index) => [tab.tabId, index]))
-  const pinnedTabIds = new Set(tabs.filter((tab) => tab.pinned).map((tab) => tab.tabId))
+  const excludeTabIds = options.excludeTabIds ?? new Set<number>()
+  // The managed 'agent' group is conversation-scoped working UI: neither the
+  // group nor membership in it survives a restart.
+  const agentGroupIds = new Set(groups.filter((group) => group.kind === 'agent').map((group) => group.id))
+  const persistedTabs = tabs.filter((tab) => !excludeTabIds.has(tab.tabId))
+  const tabIndexById = new Map(persistedTabs.map((tab, index) => [tab.tabId, index]))
+  const pinnedTabIds = new Set(persistedTabs.filter((tab) => tab.pinned).map((tab) => tab.tabId))
   return {
     version: 1,
-    tabs: tabs.map((tab, index) => {
-      const groupId = tab.pinned ? null : groupIdForTab(groups, tab.tabId)
+    tabs: persistedTabs.map((tab, index) => {
+      const rawGroupId = tab.pinned ? null : groupIdForTab(groups, tab.tabId)
+      const groupId = rawGroupId && agentGroupIds.has(rawGroupId) ? null : rawGroupId
       const openerTabIndex =
         typeof tab.openerTabId === 'number' ? tabIndexById.get(tab.openerTabId) : undefined
       const chat = normalizePersistedTabChatRestoreMetadata(tab.chat)
@@ -916,6 +945,7 @@ export function serializeTabGroupsSnapshot(
       }
     }),
     groups: groups
+      .filter((group) => !agentGroupIds.has(group.id))
       .map((group) => ({
         id: group.id,
         ...(typeof group.nativeGroupId === 'number' ? { nativeGroupId: group.nativeGroupId } : {}),
@@ -950,7 +980,9 @@ export function parseTabGroupsSnapshot(raw: string | null): PersistedTabGroupsSn
       tabs: parsed.tabs
         .filter((tab): tab is PersistedTabEntry => typeof tab?.url === 'string' && tab.url.length > 0)
         .map((tab) => {
-          const navigationHistory = normalizeBrowserShellNavigationHistory(tab.navigationHistory)
+          const navigationHistory = toUserFacingPersistedNavigationHistory(
+            normalizeBrowserShellNavigationHistory(tab.navigationHistory),
+          )
           const chat = normalizePersistedTabChatRestoreMetadata(tab.chat)
           const openerTabIndex = typeof tab.openerTabIndex === 'number' && Number.isInteger(tab.openerTabIndex)
             ? tab.openerTabIndex
@@ -959,7 +991,7 @@ export function parseTabGroupsSnapshot(raw: string | null): PersistedTabGroupsSn
             ? tab.favicons.filter((favicon): favicon is string => typeof favicon === 'string' && favicon.length > 0)
             : []
           return {
-            url: tab.url,
+            url: toUserFacingInternalPageUrl(tab.url),
             ...(typeof tab.title === 'string' && tab.title.length > 0
               ? { title: tab.title }
               : {}),

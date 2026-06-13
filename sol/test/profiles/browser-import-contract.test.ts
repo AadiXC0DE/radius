@@ -460,6 +460,8 @@ test('secret import reads browser sqlite stores through the sqlite CLI', () => {
   assert.match(codec, /createHash\('sha256'\)\.update\(hostKey\)\.digest\(\)/)
   assert.match(codec, /stripChromiumCookieHostDigest\(decrypted, hostKey\)/)
   assert.match(source, /decryptChromiumCookieValue\(row\.encrypted_value_hex, secret, host\)/)
+  assert.match(source, /prepareProfilePasswordStoreForImport/)
+  assert.match(source, /preparePasswordStoreForImport/)
 })
 
 test('Electron fork accepts browserProfilePath and has session password import', () => {
@@ -482,6 +484,8 @@ test('Electron fork accepts browserProfilePath and has session password import',
     assert.match(contextCc, /browserProfileImportPath/)
     assert.match(sessionCc, /Session::ImportPasswords/)
     assert.match(sessionCc, /SetMethod\("importPasswords"/)
+    assert.match(sessionCc, /Session::PreparePasswordStoreForImport/)
+    assert.match(sessionCc, /SetMethod\("preparePasswordStoreForImport"/)
     const profileImporter = readFileSync(
       resolve(repoRoot, '../electron-dev/src/electron/shell/browser/electron_browser_profile_importer.cc'),
       'utf8',

@@ -51,3 +51,30 @@ test('memory citations are hidden from assistant text and expose Sol thread ids 
     },
   })
 })
+
+test('empty memory citation scaffolding is stripped without creating a citation', () => {
+  const text = [
+    'Visible answer.',
+    '<oai-mem-citation>',
+    '<citation_entries>',
+    '</citation_entries>',
+    '<rollout_ids>',
+    '</rollout_ids>',
+    '</oai-mem-citation>',
+  ].join('\n')
+
+  const split = splitMemoryCitationFromText(text)
+  assert.deepEqual(split, {
+    text: 'Visible answer.',
+    threadIds: [],
+  })
+})
+
+test('unfinished memory citation blocks are stripped from visible assistant text', () => {
+  const split = splitMemoryCitationFromText('Visible answer.\n<oai-mem-citation>\n<citation_entries>')
+
+  assert.deepEqual(split, {
+    text: 'Visible answer.',
+    threadIds: [],
+  })
+})

@@ -72,7 +72,7 @@ test('chat tabs prefer the conversation project record over stale tab extras', (
 
   assert.equal(
     resolveFinderTargetForTab(
-      { tabId: 10, url: 'browser-shell://chat/?id=chat-1' },
+      { tabId: 10, url: 'sol://chat/?id=chat-1' },
       state,
     ),
     '/fresh',
@@ -100,7 +100,7 @@ test('scratch chat tabs do not fall back to tab extras', () => {
 
   assert.equal(
     resolveFinderTargetForTab(
-      { tabId: 12, url: 'browser-shell://chat/?id=chat-2' },
+      { tabId: 12, url: 'sol://chat/?id=chat-2' },
       state,
     ),
     null,
@@ -113,7 +113,7 @@ test('tabs without a resolved conversation can use tab extras as a fallback', ()
 
   assert.equal(
     resolveFinderTargetForTab(
-      { tabId: 20, url: 'browser-shell://newtab/' },
+      { tabId: 20, url: 'sol://newtab/' },
       state,
     ),
     '/attached-project',

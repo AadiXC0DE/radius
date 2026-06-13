@@ -464,8 +464,12 @@ test('Sol starts Pi RPC with a background Node runtime instead of the main app e
   assert.match(cli, /ELECTRON_RUN_AS_NODE/)
   assert.match(manager, /const runtime = getPiNodeRuntimeCommand\(\)/)
   assert.match(manager, /spawn\(runtime\.command, \[this\.getHostEntryPath\(\)\]/)
-  assert.match(host, /spawn\(process\.execPath, getPiCliArgs\(pi, sessionDir, sessionMode\)/)
-  assert.match(host, /function getPiCliArgs\(pi: SolAgentHostPiConfig, sessionDir: string, sessionMode: PiSessionMode\): string\[\]/)
+  assert.match(host, /spawn\(process\.execPath, getPiCliArgs\(pi, sessionDir, sessionMode, guardPath\)/)
+  assert.match(host, /function getPiCliArgs\(\n  pi: SolAgentHostPiConfig,\n  sessionDir: string,\n  sessionMode: PiSessionMode,\n  guardPath: string \| null,\n\): string\[\]/)
+  // The Pi child must boot with the fatal-signal guard so a native trap
+  // crashes (and reports) instead of livelocking on a signal-exit listener.
+  assert.match(host, /'--require', guardPath/)
+  assert.match(host, /ensurePiFatalSignalGuard\(pi\.sessionsRoot\)/)
   assert.match(runner, /solAgentHostManager\.startPiTurn/)
   assert.match(cli, /PI_CODING_AGENT_DIR: getPiAgentDir\(\)/)
   assert.match(cli, /withPiNodeOptions/)
@@ -511,7 +515,7 @@ test('Sol connects inference providers through Pi OAuth instead of asking users 
   assert.match(host, /resetPiSession\(session\)/)
   assert.match(host, /startPiTurn\(message, \{ refreshedAuth: true \}\)/)
   assert.match(runner, /hasPiProviderAuth\(selectedModel\.provider\)/)
-  assert.match(runner, /Connect \$\{provider\.label\} in Settings > Chat/)
+  assert.match(runner, /Connect \$\{provider\.label\} in Settings > Providers/)
   assert.doesNotMatch(authService, /Run \/login inside Pi/)
   assert.match(settings, /Inference Provider/)
   assert.match(settings, /type: 'disconnect-agent'/)

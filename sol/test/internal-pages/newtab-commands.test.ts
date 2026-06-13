@@ -26,6 +26,10 @@ const contentViewRuntimePath = join(
   import.meta.dirname,
   '../../src/renderer/features/tabs/hooks/use-contentview-runtime.ts',
 )
+const contentViewControlsPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/contentview/hooks/use-web-contents-browser-controls.ts',
+)
 const newtabPagePath = join(
   import.meta.dirname,
   '../../src/renderer/internal-pages/newtab/NewTab.tsx',
@@ -72,37 +76,42 @@ const browserShellStylesPath = join(
 )
 
 test('newtab start-chat parser extracts the prompt from a chat-command URL', () => {
-  const routedUrl = 'browser-shell://chat/?startChat=1&prompt=hello%20browser%20shell'
-  const legacyUrl = 'browser-shell://newtab/start-chat?prompt=hello%20browser%20shell'
+  const routedUrl = 'sol://chat/?startChat=1&prompt=hello%20browser%20shell'
+  const legacyUrl = 'sol://newtab/start-chat?prompt=hello%20browser%20shell'
   assert.equal(parseNewtabStartChatCommandUrl(routedUrl), 'hello browser shell')
   assert.equal(parseNewtabStartChatCommandUrl(legacyUrl), 'hello browser shell')
+  assert.equal(
+    parseNewtabStartChatCommandUrl('browser-shell://chat/?startChat=1&prompt=old%20scheme'),
+    'old scheme',
+  )
 })
 
 test('newtab start-chat command URL builder escapes the prompt', () => {
   assert.equal(
     buildStartChatCommandUrl('hello browser shell'),
-    'browser-shell://chat/?startChat=1&prompt=hello+browser+shell',
+    'sol://chat/?startChat=1&prompt=hello+browser+shell',
   )
 })
 
 test('newtab start-chat parser ignores unrelated URLs', () => {
-  assert.equal(parseNewtabStartChatCommandUrl('browser-shell://chat/other?prompt=x'), null)
-  assert.equal(parseNewtabStartChatCommandUrl('browser-shell://newtab/other?prompt=x'), null)
+  assert.equal(parseNewtabStartChatCommandUrl('sol://chat/other?prompt=x'), null)
+  assert.equal(parseNewtabStartChatCommandUrl('sol://newtab/other?prompt=x'), null)
   assert.equal(parseNewtabStartChatCommandUrl('https://example.com'), null)
 })
 
 test('newtab start-chat hash parser extracts the prompt from same-page fallback URLs', () => {
-  const url = 'browser-shell://chat/#start-chat-123?prompt=hello%20fallback&htmlContent=%3Cp%3Ehello%20fallback%3C%2Fp%3E'
+  const url = 'sol://chat/#start-chat-123?prompt=hello%20fallback&htmlContent=%3Cp%3Ehello%20fallback%3C%2Fp%3E'
   assert.equal(parseNewtabStartChatHashCommandUrl(url), 'hello fallback')
   assert.equal(parseNewtabStartChatHtmlContentFromHashUrl(url), '<p>hello fallback</p>')
-  assert.equal(parseNewtabStartChatHashCommandUrl('browser-shell://newtab/#start-chat-123?prompt=legacy'), 'legacy')
-  assert.equal(parseNewtabStartChatHashCommandUrl('browser-shell://newtab/#attach-project-123'), null)
+  assert.equal(parseNewtabStartChatHashCommandUrl('sol://newtab/#start-chat-123?prompt=legacy'), 'legacy')
+  assert.equal(parseNewtabStartChatHashCommandUrl('browser-shell://newtab/#start-chat-123?prompt=old'), 'old')
+  assert.equal(parseNewtabStartChatHashCommandUrl('sol://newtab/#attach-project-123'), null)
   assert.equal(parseNewtabStartChatHashCommandUrl('https://example.com/#start-chat-123?prompt=x'), null)
 })
 
 test('newtab start-chat hash parser carries runtime settings', () => {
   const url = [
-    'browser-shell://chat/#start-chat-123?prompt=hello',
+    'sol://chat/#start-chat-123?prompt=hello',
     'provider=pi',
     'model=openai-codex%2Fgpt-5.5',
     'intelligenceLevel=xhigh',
@@ -529,6 +538,39 @@ test('newtab page messages are consumed from the bound contentview element', asy
     runtimeSource,
     /handlePageMessage\(channel, payload\)/,
     'contentview page messages should flow through the same deduped command handlers',
+  )
+})
+
+test('newtab open-url commands resolve sol chrome-webui aliases before navigation', async () => {
+  const commandHandlerSource = await readFile(commandHandlersPath, 'utf8')
+  const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+  const hostBridgeSource = await readFile(newtabHostBridgePath, 'utf8')
+  const contentViewControlsSource = await readFile(contentViewControlsPath, 'utf8')
+
+  assert.match(
+    commandHandlerSource,
+    /onOpenUrl\(resolveInternalPageAlias\(url\)\)/,
+    'typed newtab open-url messages should resolve sol:// chrome-webui aliases before loading',
+  )
+  assert.match(
+    commandHandlerSource,
+    /onOpenUrl\(resolveInternalPageAlias\(openUrl\)\)/,
+    'hash fallback open-url commands should resolve sol:// chrome-webui aliases before loading',
+  )
+  assert.match(
+    runtimeSource,
+    /onOpenUrl: \(url\) => activeWebContents\.loadURL\(resolveInternalPageAlias\(url\)\)/,
+    'runtime newtab open-url callback should not load user-facing sol:// chrome-webui aliases directly',
+  )
+  assert.match(
+    hostBridgeSource,
+    /const loadTarget = resolveInternalPageAlias\(targetUrl\)/,
+    'history/replace navigation helpers should resolve user-facing sol:// aliases before replacing location',
+  )
+  assert.match(
+    contentViewControlsSource,
+    /typedWebContents\.loadURL\(resolveInternalPageAlias\(target\)\)/,
+    'standalone contentview controls should use the same alias resolver as tab runtime controls',
   )
 })
 

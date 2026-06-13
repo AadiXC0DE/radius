@@ -15,6 +15,12 @@ patchedDependencies:
   '@earendil-works/pi-ai@0.74.0':
     hash: 22dcea9f4c84bb3423009a3ee233012166ed41f46f301f7ae3d3ec4731e57997
     path: patches/@earendil-works__pi-ai@0.74.0.patch
+  signal-exit@3.0.7:
+    hash: 4c99e68ab3d42dbbe17d49f485f357c9ac14449e0dcc6a2743d572affbcf0a44
+    path: patches/signal-exit@3.0.7.patch
+  signal-exit@4.1.0:
+    hash: b1b077e563464a59b9f25513ef7209c70e59a5fb937ccae52aa8546aeb214345
+    path: patches/signal-exit@4.1.0.patch
 
 importers:
 
@@ -702,19 +708,19 @@ importers:
     devDependencies:
       '@electron-toolkit/preload':
         specifier: ^3.0.2
-        version: 3.0.2(@sandbox-technologies/electron@42.3.6)
+        version: 3.0.2(@sandbox-technologies/electron@42.3.8)
       '@electron-toolkit/tsconfig':
         specifier: ^2.0.0
         version: 2.0.0(@types/node@25.6.0)
       '@electron-toolkit/utils':
         specifier: ^4.0.0
-        version: 4.0.0(@sandbox-technologies/electron@42.3.6)
+        version: 4.0.0(@sandbox-technologies/electron@42.3.8)
       '@eslint/js':
         specifier: ^9.39.4
         version: 9.39.4
       '@sandbox-technologies/electron':
-        specifier: 42.3.6
-        version: 42.3.6
+        specifier: 42.3.8
+        version: 42.3.8
       '@sentry/vite-plugin':
         specifier: ^5.1.1
         version: 5.1.1(encoding@0.1.13)(rollup@4.60.2)
@@ -740,8 +746,8 @@ importers:
         specifier: ^5.2.0
         version: 5.2.0(vite@7.3.2(@types/node@25.6.0)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.46.0)(tsx@4.21.0)(yaml@2.8.4))
       electron:
-        specifier: npm:@sandbox-technologies/electron@42.3.6
-        version: '@sandbox-technologies/electron@42.3.6'
+        specifier: npm:@sandbox-technologies/electron@42.3.8
+        version: '@sandbox-technologies/electron@42.3.8'
       electron-builder:
         specifier: ^26.0.12
         version: 26.8.1(electron-builder-squirrel-windows@26.8.1)
@@ -3887,8 +3893,8 @@ packages:
   '@rushstack/eslint-patch@1.16.1':
     resolution: {integrity: sha512-TvZbIpeKqGQQ7X0zSCvPH9riMSFQFSggnfBjFZ1mEoILW+UuXCKwOoPcgjMwiUtRqFZ8jWhPJc4um14vC6I4ag==}
 
-  '@sandbox-technologies/electron@42.3.6':
-    resolution: {integrity: sha512-5IpxVLLQzgaZDhqoFW+UGndkBgJPOwNKVHiHB+K2wCLEAAdfwzCbNIOh1HM+aM9L3K61r6MnFIMr9jY4/FkT3A==}
+  '@sandbox-technologies/electron@42.3.8':
+    resolution: {integrity: sha512-97kpPNRIGLSAainvSApqNspUAAlZwKoFYJBADStaK3+2uBrLA6JpayGD6sVizoSf5VBR/yzdPxuS59jyvaZUHg==}
     engines: {node: '>= 22.12.0'}
     hasBin: true
 
@@ -11525,17 +11531,17 @@ snapshots:
 
   '@electric-sql/pglite@0.4.5': {}
 
-  '@electron-toolkit/preload@3.0.2(@sandbox-technologies/electron@42.3.6)':
+  '@electron-toolkit/preload@3.0.2(@sandbox-technologies/electron@42.3.8)':
     dependencies:
-      electron: '@sandbox-technologies/electron@42.3.6'
+      electron: '@sandbox-technologies/electron@42.3.8'
 
   '@electron-toolkit/tsconfig@2.0.0(@types/node@25.6.0)':
     dependencies:
       '@types/node': 25.6.0
 
-  '@electron-toolkit/utils@4.0.0(@sandbox-technologies/electron@42.3.6)':
+  '@electron-toolkit/utils@4.0.0(@sandbox-technologies/electron@42.3.8)':
     dependencies:
-      electron: '@sandbox-technologies/electron@42.3.6'
+      electron: '@sandbox-technologies/electron@42.3.8'
 
   '@electron/asar@3.4.1':
     dependencies:
@@ -11569,7 +11575,7 @@ snapshots:
       env-paths: 3.0.0
       graceful-fs: 4.2.11
       progress: 2.0.3
-      semver: 7.8.0
+      semver: 7.8.3
       sumchecker: 3.0.1
     optionalDependencies:
       undici: 7.27.0
@@ -12340,7 +12346,7 @@ snapshots:
       '@inquirer/type': 3.0.10(@types/node@22.19.13)
       cli-width: 4.1.0
       mute-stream: 2.0.0
-      signal-exit: 4.1.0
+      signal-exit: 4.1.0(patch_hash=b1b077e563464a59b9f25513ef7209c70e59a5fb937ccae52aa8546aeb214345)
       wrap-ansi: 6.2.0
       yoctocolors-cjs: 2.1.3
     optionalDependencies:
@@ -12353,7 +12359,7 @@ snapshots:
       '@inquirer/type': 3.0.10(@types/node@25.6.0)
       cli-width: 4.1.0
       mute-stream: 2.0.0
-      signal-exit: 4.1.0
+      signal-exit: 4.1.0(patch_hash=b1b077e563464a59b9f25513ef7209c70e59a5fb937ccae52aa8546aeb214345)
       wrap-ansi: 6.2.0
       yoctocolors-cjs: 2.1.3
     optionalDependencies:
@@ -13032,11 +13038,11 @@ snapshots:
 
   '@npmcli/fs@3.1.1':
     dependencies:
-      semver: 7.8.0
+      semver: 7.8.3
 
   '@npmcli/fs@4.0.0':
     dependencies:
-      semver: 7.8.0
+      semver: 7.8.3
 
   '@opentelemetry/api-logs@0.207.0':
     dependencies:
@@ -13936,7 +13942,7 @@ snapshots:
 
   '@rushstack/eslint-patch@1.16.1': {}
 
-  '@sandbox-technologies/electron@42.3.6':
+  '@sandbox-technologies/electron@42.3.8':
     dependencies:
       '@electron/get': 5.0.0
       '@types/node': 24.10.13
@@ -15362,7 +15368,7 @@ snapshots:
       globby: 11.1.0
       is-glob: 4.0.3
       minimatch: 9.0.3
-      semver: 7.8.0
+      semver: 7.8.3
       ts-api-utils: 1.4.3(typescript@5.9.3)
     optionalDependencies:
       typescript: 5.9.3
@@ -15408,7 +15414,7 @@ snapshots:
       '@typescript-eslint/types': 6.21.0
       '@typescript-eslint/typescript-estree': 6.21.0(typescript@5.9.3)
       eslint: 8.57.1
-      semver: 7.8.0
+      semver: 7.8.3
     transitivePeerDependencies:
       - supports-color
       - typescript
@@ -17219,7 +17225,7 @@ snapshots:
       eslint: 9.39.4(jiti@2.7.0)
       eslint-import-resolver-node: 0.3.9
       eslint-import-resolver-typescript: 3.10.1(eslint-plugin-import@2.32.0(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0))
-      eslint-plugin-import: 2.32.0(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.4(jiti@2.7.0))
+      eslint-plugin-import: 2.32.0(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0))
       eslint-plugin-jsx-a11y: 6.10.2(eslint@9.39.4(jiti@2.7.0))
       eslint-plugin-react: 7.37.5(eslint@9.39.4(jiti@2.7.0))
       eslint-plugin-react-hooks: 7.0.1(eslint@9.39.4(jiti@2.7.0))
@@ -17252,7 +17258,7 @@ snapshots:
       tinyglobby: 0.2.16
       unrs-resolver: 1.11.1
     optionalDependencies:
-      eslint-plugin-import: 2.32.0(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.4(jiti@2.7.0))
+      eslint-plugin-import: 2.32.0(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0))
     transitivePeerDependencies:
       - supports-color
 
@@ -17321,7 +17327,7 @@ snapshots:
       - eslint-import-resolver-webpack
       - supports-color
 
-  eslint-plugin-import@2.32.0(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.4(jiti@2.7.0)):
+  eslint-plugin-import@2.32.0(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0)))(eslint@9.39.4(jiti@2.7.0)):
     dependencies:
       '@rtsao/scc': 1.1.0
       array-includes: 3.1.9
@@ -17637,7 +17643,7 @@ snapshots:
       merge-stream: 2.0.0
       npm-run-path: 5.3.0
       onetime: 6.0.0
-      signal-exit: 3.0.7
+      signal-exit: 3.0.7(patch_hash=4c99e68ab3d42dbbe17d49f485f357c9ac14449e0dcc6a2743d572affbcf0a44)
       strip-final-newline: 3.0.0
 
   execa@9.6.1:
@@ -17651,7 +17657,7 @@ snapshots:
       is-stream: 4.0.1
       npm-run-path: 6.0.0
       pretty-ms: 9.3.0
-      signal-exit: 4.1.0
+      signal-exit: 4.1.0(patch_hash=b1b077e563464a59b9f25513ef7209c70e59a5fb937ccae52aa8546aeb214345)
       strip-final-newline: 4.0.0
       yoctocolors: 2.1.2
 
@@ -17865,7 +17871,7 @@ snapshots:
   foreground-child@3.3.1:
     dependencies:
       cross-spawn: 7.0.6
-      signal-exit: 4.1.0
+      signal-exit: 4.1.0(patch_hash=b1b077e563464a59b9f25513ef7209c70e59a5fb937ccae52aa8546aeb214345)
 
   form-data@4.0.5:
     dependencies:
@@ -18173,7 +18179,7 @@ snapshots:
       es6-error: 4.1.1
       matcher: 3.0.0
       roarr: 2.15.4
-      semver: 7.8.0
+      semver: 7.8.3
       serialize-error: 7.0.1
     optional: true
 
@@ -18564,7 +18570,7 @@ snapshots:
 
   is-bun-module@2.0.0:
     dependencies:
-      semver: 7.8.0
+      semver: 7.8.3
 
   is-callable@1.2.7: {}
 
@@ -18948,7 +18954,7 @@ snapshots:
       chalk: 5.6.2
       console-table-printer: 2.15.0
       p-queue: 6.6.2
-      semver: 7.8.0
+      semver: 7.8.3
       uuid: 10.0.0
     optionalDependencies:
       '@opentelemetry/api': 1.9.0
@@ -19189,7 +19195,7 @@ snapshots:
 
   make-dir@4.0.0:
     dependencies:
-      semver: 7.8.0
+      semver: 7.8.3
 
   make-fetch-happen@13.0.1:
     dependencies:
@@ -19934,12 +19940,12 @@ snapshots:
 
   node-abi@3.92.0:
     dependencies:
-      semver: 7.8.0
+      semver: 7.8.3
     optional: true
 
   node-abi@4.26.0:
     dependencies:
-      semver: 7.8.0
+      semver: 7.8.3
 
   node-addon-api@1.7.2:
     optional: true
@@ -19948,7 +19954,7 @@ snapshots:
 
   node-api-version@0.2.1:
     dependencies:
-      semver: 7.8.0
+      semver: 7.8.3
 
   node-domexception@1.0.0: {}
 
@@ -19994,7 +20000,7 @@ snapshots:
       make-fetch-happen: 14.0.3
       nopt: 8.1.0
       proc-log: 5.0.0
-      semver: 7.8.0
+      semver: 7.8.3
       tar: 7.5.9
       tinyglobby: 0.2.16
       which: 5.0.0
@@ -20488,7 +20494,7 @@ snapshots:
     dependencies:
       graceful-fs: 4.2.11
       retry: 0.12.0
-      signal-exit: 3.0.7
+      signal-exit: 3.0.7(patch_hash=4c99e68ab3d42dbbe17d49f485f357c9ac14449e0dcc6a2743d572affbcf0a44)
 
   property-information@7.1.0: {}
 
@@ -21141,12 +21147,12 @@ snapshots:
   restore-cursor@3.1.0:
     dependencies:
       onetime: 5.1.2
-      signal-exit: 3.0.7
+      signal-exit: 3.0.7(patch_hash=4c99e68ab3d42dbbe17d49f485f357c9ac14449e0dcc6a2743d572affbcf0a44)
 
   restore-cursor@5.1.0:
     dependencies:
       onetime: 7.0.0
-      signal-exit: 4.1.0
+      signal-exit: 4.1.0(patch_hash=b1b077e563464a59b9f25513ef7209c70e59a5fb937ccae52aa8546aeb214345)
 
   retry@0.12.0: {}
 
@@ -21446,9 +21452,9 @@ snapshots:
 
   siginfo@2.0.0: {}
 
-  signal-exit@3.0.7: {}
+  signal-exit@3.0.7(patch_hash=4c99e68ab3d42dbbe17d49f485f357c9ac14449e0dcc6a2743d572affbcf0a44): {}
 
-  signal-exit@4.1.0: {}
+  signal-exit@4.1.0(patch_hash=b1b077e563464a59b9f25513ef7209c70e59a5fb937ccae52aa8546aeb214345): {}
 
   simple-concat@1.0.1: {}
 

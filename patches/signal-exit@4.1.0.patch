@@ -1,0 +1,34 @@
+diff --git a/dist/cjs/signals.js b/dist/cjs/signals.js
+index 28afc5027d51d89d0966985bd6dd0af0723c3576..edf4bf09f6580a10a5fc14ae836c9f4ee139eecc 100644
+--- a/dist/cjs/signals.js
++++ b/dist/cjs/signals.js
+@@ -30,7 +30,11 @@ exports.signals = void 0;
+ exports.signals = [];
+ exports.signals.push('SIGHUP', 'SIGINT', 'SIGTERM');
+ if (process.platform !== 'win32') {
+-    exports.signals.push('SIGALRM', 'SIGABRT', 'SIGVTALRM', 'SIGXCPU', 'SIGXFSZ', 'SIGUSR2', 'SIGTRAP', 'SIGSYS', 'SIGQUIT', 'SIGIOT'
++    // SOL PATCH: SIGABRT, SIGIOT, SIGTRAP and SIGSYS removed — a JS listener
++    // for a synchronous fatal signal turns a native trap into an infinite
++    // handler livelock (frozen app) instead of a crash, and preempts
++    // Crashpad/Sentry minidumps (June 11 2026 prod freeze).
++    exports.signals.push('SIGALRM', 'SIGVTALRM', 'SIGXCPU', 'SIGXFSZ', 'SIGUSR2', 'SIGQUIT'
+     // should detect profiler and enable/disable accordingly.
+     // see #21
+     // 'SIGPROF'
+diff --git a/dist/mjs/signals.js b/dist/mjs/signals.js
+index 7dbf15a5a63212d29186a43832656846931f4ed5..8e569090c7ce65b12a78c88706c33a9dbf287d09 100644
+--- a/dist/mjs/signals.js
++++ b/dist/mjs/signals.js
+@@ -27,7 +27,11 @@
+ export const signals = [];
+ signals.push('SIGHUP', 'SIGINT', 'SIGTERM');
+ if (process.platform !== 'win32') {
+-    signals.push('SIGALRM', 'SIGABRT', 'SIGVTALRM', 'SIGXCPU', 'SIGXFSZ', 'SIGUSR2', 'SIGTRAP', 'SIGSYS', 'SIGQUIT', 'SIGIOT'
++    // SOL PATCH: SIGABRT, SIGIOT, SIGTRAP and SIGSYS removed — a JS listener
++    // for a synchronous fatal signal turns a native trap into an infinite
++    // handler livelock (frozen app) instead of a crash, and preempts
++    // Crashpad/Sentry minidumps (June 11 2026 prod freeze).
++    signals.push('SIGALRM', 'SIGVTALRM', 'SIGXCPU', 'SIGXFSZ', 'SIGUSR2', 'SIGQUIT'
+     // should detect profiler and enable/disable accordingly.
+     // see #21
+     // 'SIGPROF'

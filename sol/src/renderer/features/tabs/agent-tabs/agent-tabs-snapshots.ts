@@ -76,3 +76,25 @@ export function snapshotTab(
     },
   }
 }
+
+/**
+ * The claimable tab list exposed to the agent. Chat conversation surfaces
+ * (browser-shell://chat?id=...) are the agent's own UI, never a controllable
+ * browser target — they are excluded HERE, at construction, so they never
+ * enter the wire type. The bare newtab (no ?id=) stays: it is a real,
+ * navigable browser tab. This is the single place the exclusion happens.
+ */
+export function claimableTabSnapshots(
+  tabs: readonly BrowserTab[],
+  tabGroups: readonly TabGroup[],
+  ownershipOf: (tabId: number) => AgentTabOwnership | null,
+  isChatSurface: (url: string) => boolean,
+): AgentTabSnapshot[] {
+  return tabs
+    .filter((tab) => !isChatSurface(tab.url))
+    .map((tab) => snapshotTab(
+      tab,
+      currentMembership(tabGroups, tab.tabId)?.groupId ?? null,
+      ownershipOf(tab.tabId),
+    ))
+}

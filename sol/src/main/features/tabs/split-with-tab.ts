@@ -2,6 +2,7 @@
 
 import { BrowserWindow, ipcMain } from 'electron'
 
+import { getNativeAppearanceForWindow } from '@main/lib/native-appearance'
 import {
   SPLIT_WITH_TAB_HIDE_MENU_CHANNEL,
   SPLIT_WITH_TAB_SHOW_MENU_CHANNEL,
@@ -69,6 +70,7 @@ export function registerSplitWithTabHandlers(): void {
             menuKind: 'split-with-tab',
             sectionTitle: 'SPLIT WITH TAB',
             includeNewTabItem: true,
+            appearance: getNativeAppearanceForWindow(sourceWindow),
           },
           onPreview,
         )

@@ -4,7 +4,7 @@ import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/ag
 
 import { showCursorBeforeInput } from '../cursor/browser-harness-cursor-input.ts'
 import { getBrowserPageSession } from '../page-session/index.ts'
-import { resolveTargetWebContents } from '../targets/browser-harness-targets.ts'
+import { browserSessions } from '../session/index.ts'
 
 import { BROWSER_INPUT_TIMEOUT_MS } from './browser-harness-constants.ts'
 import {
@@ -21,7 +21,7 @@ export async function domClick(
   input: unknown,
 ): Promise<Record<string, unknown>> {
   const { nodeId } = parseBrowserDomNodeInput(input, 'browser_dom_click')
-  const wc = resolveTargetWebContents(context)
+  const wc = (await browserSessions.for(context).ensureActivePage(context)).wc
   const rect = await withTimeout(
     getBrowserPageSession(wc).resolveDomNodeRect(nodeId),
     BROWSER_INPUT_TIMEOUT_MS,
@@ -46,7 +46,7 @@ export async function domDoubleClick(
   input: unknown,
 ): Promise<Record<string, unknown>> {
   const { nodeId } = parseBrowserDomNodeInput(input, 'browser_dom_double_click')
-  const wc = resolveTargetWebContents(context)
+  const wc = (await browserSessions.for(context).ensureActivePage(context)).wc
   const rect = await withTimeout(
     getBrowserPageSession(wc).resolveDomNodeRect(nodeId),
     BROWSER_INPUT_TIMEOUT_MS,
@@ -71,7 +71,7 @@ export async function domScroll(
   input: unknown,
 ): Promise<Record<string, unknown>> {
   const parsed = parseBrowserDomScrollInput(input)
-  const wc = resolveTargetWebContents(context)
+  const wc = (await browserSessions.for(context).ensureActivePage(context)).wc
   if (parsed.nodeId) {
     const rect = await withTimeout(
       getBrowserPageSession(wc).resolveDomNodeRect(parsed.nodeId).catch(() => null),

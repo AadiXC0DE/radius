@@ -9,7 +9,14 @@
 //     (assigned during render) rather than via a `useEffect` mirror.
 
 export { useColResizeCursor } from './use-col-resize-cursor'
-export { useDarkMode } from './use-dark-mode'
+export {
+  useAppearance,
+  useDarkMode,
+  normalizeThemePreference,
+  nextThemePreferenceForToggle,
+  resolveEffectiveTheme,
+  type EffectiveTheme,
+} from './use-appearance'
 export { useDocumentPasteWithin } from './use-document-paste-within'
 export { useDragHandle } from './use-drag-handle'
 export { useDragOrClick } from './use-drag-or-click'

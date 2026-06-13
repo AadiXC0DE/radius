@@ -54,6 +54,7 @@ export type TabSearchPopoverPayload = {
   menuKind?: 'tab-search' | 'split-with-tab'
   sectionTitle?: string
   includeNewTabItem?: boolean
+  appearance?: 'light' | 'dark'
 }
 
 export type TabSearchPopoverIntent = {

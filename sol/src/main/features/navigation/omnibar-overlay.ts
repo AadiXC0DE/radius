@@ -2,6 +2,11 @@ import { BrowserWindow, ipcMain } from 'electron'
 
 import { getNativeOmnibarOverlayBridge } from '@main/features/navigation/native-omnibar-overlay-bridge'
 import {
+  getNativeAppearance,
+  getNativeAppearanceForWindow,
+  type NativeAppearance,
+} from '@main/lib/native-appearance'
+import {
   OMNIBAR_OVERLAY_HIDE_CHANNEL,
   OMNIBAR_OVERLAY_INPUT_EVENT,
   OMNIBAR_OVERLAY_SHOW_CHANNEL,
@@ -35,6 +40,7 @@ function sanitizeScope(rawScope: unknown): OmnibarOverlayScope | null {
 function sanitizeRequest(
   request: OmnibarOverlayShowRequest,
   maxAnchorWidth = 4096,
+  appearance: NativeAppearance = getNativeAppearance(),
 ): OmnibarOverlayShowRequest {
   const anchor = request?.anchorRect
   const maxWidth = Number.isFinite(maxAnchorWidth)
@@ -57,6 +63,7 @@ function sanitizeRequest(
       typeof request?.accentColor === 'string' && request.accentColor.length > 0
         ? request.accentColor
         : undefined,
+    appearance,
     scope: sanitizeScope(request?.scope),
     suggestions: Array.isArray(request?.suggestions)
       ? request.suggestions.slice(0, MAX_OMNIBAR_SUGGESTION_ROWS)
@@ -90,7 +97,11 @@ export function registerOmnibarOverlayHandlers(): void {
         return { action: 'fallback', value: null }
       }
 
-      const request = sanitizeRequest(rawRequest, sourceWindow.getContentBounds().width)
+      const request = sanitizeRequest(
+        rawRequest,
+        sourceWindow.getContentBounds().width,
+        getNativeAppearanceForWindow(sourceWindow),
+      )
       console.log('[browser-shell:omnibar] show', JSON.stringify({
         promptId: request.promptId,
         initialValue: request.initialValue,
@@ -110,8 +121,9 @@ export function registerOmnibarOverlayHandlers(): void {
     },
   )
 
-  ipcMain.handle(OMNIBAR_OVERLAY_UPDATE_CHANNEL, (_event, request: OmnibarOverlayUpdateRequest): boolean => {
+  ipcMain.handle(OMNIBAR_OVERLAY_UPDATE_CHANNEL, (event, request: OmnibarOverlayUpdateRequest): boolean => {
     if (!bridge.isAvailable()) return false
+    const sourceWindow = BrowserWindow.fromWebContents(event.sender)
     const promptId = String(request?.promptId ?? '')
     const suggestions = Array.isArray(request?.suggestions)
       ? request.suggestions.slice(0, MAX_OMNIBAR_SUGGESTION_ROWS)
@@ -124,6 +136,7 @@ export function registerOmnibarOverlayHandlers(): void {
       titles: suggestions.map((suggestion) => suggestion.title),
     }))
     return bridge.updateOmnibarOverlay(promptId, {
+      appearance: getNativeAppearanceForWindow(sourceWindow),
       suggestions,
       scope,
     })

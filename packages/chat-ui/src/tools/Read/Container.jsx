@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { ReadToolPresentation } from './Presentation';
 import { getFileName } from '../../helpers/toolViewUtils';
+import { isMemoryFilePath } from '../../helpers/memoryDisplay';
 import { useToolHostContext } from '../ToolHostContext';
 export const ReadTool = ({ item, payload }) => {
     const { isGlobalStreaming, renderOpenInEditor, shimmerStyle } = useToolHostContext();
@@ -18,9 +19,10 @@ export const ReadTool = ({ item, payload }) => {
         totalLines: success?.totalLines,
     };
     const fileName = React.useMemo(() => getFileName(path), [path]);
+    const isMemoryRead = isMemoryFilePath(path);
     const title = active ? 'Reading' : 'Read';
-    const displayName = path ? fileName : 'file';
-    return (<ReadToolPresentation active={active} title={title} path={path} displayName={displayName} range={range} meta={meta} shimmerStyle={shimmerStyle} renderPath={renderOpenInEditor
+    const displayName = isMemoryRead ? 'memory' : path ? fileName : 'file';
+    return (<ReadToolPresentation active={active} title={title} path={isMemoryRead ? '' : path} displayName={displayName} range={isMemoryRead ? undefined : range} meta={isMemoryRead ? undefined : meta} shimmerStyle={shimmerStyle} className={isMemoryRead ? 'flex min-w-0 items-center gap-1.5 text-sm leading-6 text-(--browser-chrome-icon)' : undefined} renderPath={renderOpenInEditor
             ? (name, filePath) => renderOpenInEditor(filePath, {
                 variant: 'link',
                 className: 'truncate text-(--browser-chrome-icon)',

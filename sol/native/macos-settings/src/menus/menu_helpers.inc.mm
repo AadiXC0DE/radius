@@ -16,6 +16,9 @@
 - (void)editProfiles:(id)sender {
   self.selectedAction = @"edit-profiles";
 }
+- (void)openPrivateWindow:(id)sender {
+  self.selectedAction = @"open-private-window";
+}
 @end
 
 #pragma mark - Site Menu Helper

@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { ReadToolPresentation as ReadToolView } from '../Read';
 import { getFileName } from '../helpers';
+import { isMemoryFilePath } from '../../helpers/memoryDisplay';
 import { useToolHostContext } from '../ToolHostContext';
 function extractInnerCommand(command) {
     const shellWrapperMatch = command.match(/(?:\/bin\/(?:zsh|bash|sh)|zsh|bash|sh)\s+(?:-[a-z]+\s+)*['"]?(.+?)['"]?$/);
@@ -65,10 +66,11 @@ export const CodexReadTool = ({ item, payload }) => {
     const rawOutput = streamingOutput || result?.stdout || '';
     const output = filterSandboxNoise(rawOutput);
     const filePath = extractFileFromCommand(command);
-    const fileName = getFileName(filePath) || 'file';
+    const isMemoryRead = isMemoryFilePath(filePath) || isMemoryFilePath(command);
+    const fileName = isMemoryRead ? 'memory' : getFileName(filePath) || 'file';
     const lineRange = extractLineRange(command);
     const lineCount = countLines(output);
-    return (<ReadToolView active={active} path={filePath} displayName={fileName} range={lineRange?.start && lineRange?.end
+    return (<ReadToolView active={active} path={isMemoryRead ? '' : filePath} displayName={fileName} range={!isMemoryRead && lineRange?.start && lineRange?.end
             ? { startLine: lineRange.start, endLine: lineRange.end }
-            : undefined} meta={!lineRange && !active && lineCount > 0 ? { totalLines: lineCount } : undefined} shimmerStyle={shimmerStyle}/>);
+            : undefined} meta={!isMemoryRead && !lineRange && !active && lineCount > 0 ? { totalLines: lineCount } : undefined} shimmerStyle={shimmerStyle} className={isMemoryRead ? 'flex min-w-0 items-center gap-1.5 text-sm leading-6 text-(--browser-chrome-icon)' : undefined}/>);
 };

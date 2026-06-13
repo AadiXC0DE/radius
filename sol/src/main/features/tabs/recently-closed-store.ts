@@ -1,8 +1,8 @@
 import { app, BrowserWindow, ipcMain, session, type Session } from 'electron'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
-import { dirname } from 'path'
+import { existsSync, readFileSync } from 'fs'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { recentlyClosedTabsCandidatePaths } from '@main/features/tabs/tab-session-paths'
+import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
 import {
   RECENTLY_CLOSED_TABS_CLEAR_CHANNEL,
   RECENTLY_CLOSED_ENTRIES_REMOVE_CHANNEL,
@@ -170,10 +170,7 @@ function writeSnapshot(
     }
   }
   const filePath = recentlyClosedPathsFor(profileId)[0]
-  mkdirSync(dirname(filePath), { recursive: true })
-  const tempPath = `${filePath}.${process.pid}.tmp`
-  writeFileSync(tempPath, `${JSON.stringify(normalized)}\n`)
-  renameSync(tempPath, filePath)
+  writeJsonAtomic(filePath, normalized)
   return normalized
 }
 

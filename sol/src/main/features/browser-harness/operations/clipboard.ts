@@ -2,7 +2,7 @@ import { clipboard, nativeImage } from 'electron'
 
 import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 
-import { resolveTargetWebContents } from '../targets/browser-harness-targets.ts'
+import { browserSessions } from '../session/index.ts'
 
 import {
   parseBrowserClipboardItemsInput,
@@ -13,7 +13,7 @@ import {
 export async function clipboardReadText(
   context: SolAgentHostBrowserHarnessContext | undefined,
 ): Promise<Record<string, unknown>> {
-  resolveTargetWebContents(context)
+  await browserSessions.for(context).ensureActivePage(context)
   const text = clipboard.readText()
   return {
     ok: true,
@@ -25,7 +25,7 @@ export async function clipboardReadText(
 export async function clipboardRead(
   context: SolAgentHostBrowserHarnessContext | undefined,
 ): Promise<Record<string, unknown>> {
-  resolveTargetWebContents(context)
+  await browserSessions.for(context).ensureActivePage(context)
   const entries: BrowserHarnessClipboardEntry[] = []
   const text = clipboard.readText()
   const html = clipboard.readHTML()
@@ -49,7 +49,7 @@ export async function clipboardWrite(
   input: unknown,
 ): Promise<Record<string, unknown>> {
   const items = parseBrowserClipboardItemsInput(input)
-  resolveTargetWebContents(context)
+  await browserSessions.for(context).ensureActivePage(context)
   const data: Parameters<typeof clipboard.write>[0] = {}
   let entryCount = 0
   for (const item of items) {
@@ -89,7 +89,7 @@ export async function clipboardWriteText(
   input: unknown,
 ): Promise<Record<string, unknown>> {
   const { text } = parseBrowserTypeInput(input)
-  resolveTargetWebContents(context)
+  await browserSessions.for(context).ensureActivePage(context)
   clipboard.writeText(text)
   return {
     ok: true,

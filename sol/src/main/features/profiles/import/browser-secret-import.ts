@@ -58,6 +58,7 @@ type CookieImportSession = {
 }
 
 type PasswordImportSession = {
+  preparePasswordStoreForImport?: () => Promise<ElectronImportResult>
   importPasswords?: (
     entries: ImportedPasswordEntry[],
     options?: { conflictPolicy?: PasswordConflictPolicy },
@@ -274,6 +275,24 @@ async function convertBrowserSecretsToProfile(options: {
   }
 
   if (isChromiumSecretSource(options.sourceBrowser)) {
+    if (options.stores.passwords === true) {
+      const loginDataPaths = chromiumPasswordDbPaths(options.sourceProfilePath)
+      if (loginDataPaths.length > 0) {
+        mergeSecretImportResult(
+          result,
+          'passwords',
+          await importChromiumPasswordsToProfile({
+            sourceBrowser: options.sourceBrowser,
+            loginDataPaths,
+            profile: options.profile,
+          }),
+        )
+      } else {
+        result.counts.passwords = 0
+        result.warnings.push('Chromium password databases were not found for this browser profile.')
+      }
+    }
+
     if (options.stores.cookies === true) {
       const cookieDbPath = chromiumCookieDbPath(options.sourceProfilePath)
       if (cookieDbPath) {
@@ -290,24 +309,6 @@ async function convertBrowserSecretsToProfile(options: {
       } else {
         result.counts.cookies = 0
         result.warnings.push('Cookie database was not found for this browser profile.')
-      }
-    }
-
-    if (options.stores.passwords === true) {
-      const loginDataPaths = chromiumPasswordDbPaths(options.sourceProfilePath)
-      if (loginDataPaths.length > 0) {
-        mergeSecretImportResult(
-          result,
-          'passwords',
-          await importChromiumPasswordsToProfile({
-            sourceBrowser: options.sourceBrowser,
-            loginDataPaths,
-            profile: options.profile,
-          }),
-        )
-      } else {
-        result.counts.passwords = 0
-        result.warnings.push('Chromium password databases were not found for this browser profile.')
       }
     }
 
@@ -778,6 +779,38 @@ async function waitForStoredPasswordEntries(
   return latestCount === null ? null : Math.min(latestCount, expectedCount)
 }
 
+async function prepareProfilePasswordStoreForImport(
+  profile: BrowserShellProfileRecord,
+): Promise<SecretImportResult | null> {
+  const browserSession: PasswordImportSession = session.fromPartition(profile.partition)
+  if (typeof browserSession.preparePasswordStoreForImport !== 'function') return null
+
+  try {
+    const result = await browserSession.preparePasswordStoreForImport()
+    if (result?.success !== false) return null
+    const warning = Array.isArray(result.warnings) && result.warnings.length > 0
+      ? result.warnings.join('\n')
+      : 'Sol could not unlock its password store for import.'
+    return {
+      importedCount: 0,
+      skippedCount: 0,
+      warnings: [warning],
+      warningDetails: importResultWarningDetails(result, 'passwords'),
+    }
+  } catch (error) {
+    return {
+      importedCount: 0,
+      skippedCount: 0,
+      warnings: [error instanceof Error ? error.message : String(error)],
+      warningDetails: [{
+        surface: 'passwords',
+        count: 0,
+        reason: 'destination-password-store-prepare-failed',
+      }],
+    }
+  }
+}
+
 export async function importPasswordEntriesToProfile(
   profile: BrowserShellProfileRecord,
   entries: ImportedPasswordEntry[],
@@ -830,6 +863,9 @@ export async function importChromiumPasswordsToProfile(options: {
   profile: BrowserShellProfileRecord
 }): Promise<SecretImportResult> {
   try {
+    const prepareResult = await prepareProfilePasswordStoreForImport(options.profile)
+    if (prepareResult) return prepareResult
+
     const password = await getChromiumSafeStoragePassword(options.sourceBrowser)
     const secret = deriveChromiumMacSecret(password)
     const entries = dedupePasswordEntriesForElectron(readChromiumPasswordStores(options.loginDataPaths, secret))

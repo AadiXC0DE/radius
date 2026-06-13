@@ -1,8 +1,8 @@
 import { EventEmitter } from 'node:events'
 import type { WebContents } from 'electron'
 
-import type { SolAgentHostBrowserHarnessContext } from '../../src/shared/agent-runtime/agent-host-contracts.ts'
-import type { AgentPageCdp } from '../../src/main/features/browser-harness/session/agent-page.ts'
+import type { SolAgentHostBrowserHarnessContext } from '../../../src/shared/agent-runtime/agent-host-contracts.ts'
+import type { AgentPageCdp } from '../../../src/main/features/browser-harness/session/agent-page.ts'
 
 export class FakeWebContents extends EventEmitter {
   readonly id: number

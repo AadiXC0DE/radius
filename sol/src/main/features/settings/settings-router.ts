@@ -223,7 +223,7 @@ function getMacPresenter(): SettingsWindowPresenter {
     bridge,
     onBridgeUnavailable: () => {
       macPresenter = null
-      stopPiConfigRefreshWatcher()
+      void stopPiConfigRefreshWatcher()
       notifyNoElectronSettingsWindow()
     },
     onAction: (action) => {
@@ -233,7 +233,7 @@ function getMacPresenter(): SettingsWindowPresenter {
     },
     onClose: () => {
       latestMacOptions = undefined
-      stopPiConfigRefreshWatcher()
+      void stopPiConfigRefreshWatcher()
     },
   })
 
@@ -269,6 +269,7 @@ function startPiConfigRefreshWatcher(): void {
     },
     disableGlobbing: true,
     ignoreInitial: true,
+    persistent: false,
   })
 
   const onConfigChange = (filePath: string): void => {
@@ -728,7 +729,21 @@ export function closeSettingsWindow(): void {
 }
 
 export async function shutdownSettingsRouter(): Promise<void> {
-  macPresenter?.close()
+  if (macRefreshTimer) {
+    clearTimeout(macRefreshTimer)
+    macRefreshTimer = null
+  }
+
+  latestMacOptions = undefined
+  const presenter = macPresenter
+  macPresenter = null
+
+  try {
+    presenter?.close()
+  } catch (error) {
+    console.warn('[settings-router] Native settings presenter failed to close', error)
+  }
+
   await stopPiConfigRefreshWatcher()
 }
 

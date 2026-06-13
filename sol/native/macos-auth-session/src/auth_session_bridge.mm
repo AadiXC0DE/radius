@@ -37,6 +37,22 @@ static SolAuthSessionPresentationProvider* gPresentationProvider = nil;
 static napi_env gCurrentEnv = nullptr;
 static napi_deferred gCurrentDeferred = nullptr;
 
+// #region agent-log H2
+NSString* RedactedUrlForOAuthLog(NSURL* url) {
+  if (!url) return @"(nil)";
+  NSURLComponents* components = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
+  NSMutableArray<NSString*>* queryKeys = [NSMutableArray array];
+  for (NSURLQueryItem* item in components.queryItems ?: @[]) {
+    if (item.name.length > 0) [queryKeys addObject:item.name];
+  }
+  components.query = nil;
+  components.fragment = nil;
+  return [NSString stringWithFormat:@"%@ queryKeys=%@",
+                                    components.string ?: url.absoluteString,
+                                    [queryKeys componentsJoinedByString:@","]];
+}
+// #endregion agent-log
+
 void ClearCurrentSession() {
   gCurrentSession = nil;
   gPresentationProvider = nil;
@@ -101,6 +117,16 @@ void ResolveCurrentSession(bool success, NSURL* callbackUrl, bool canceled, NSEr
     errorMessage = error.localizedDescription ?: @"Authentication session failed.";
   }
 
+  // #region agent-log H2
+  NSLog(@"[OAUTH][H2] macos-auth-session resolve success=%d canceled=%d callback=%@ errorDomain=%@ errorCode=%ld error=%@",
+        success ? 1 : 0,
+        canceled ? 1 : 0,
+        RedactedUrlForOAuthLog(callbackUrl),
+        error.domain ?: @"",
+        static_cast<long>(error.code),
+        errorMessage ?: @"");
+  // #endregion agent-log
+
   napi_value result = CreateResultObject(
     gCurrentEnv,
     success,
@@ -123,6 +149,9 @@ void StartSessionOnMainQueue(NSString* urlString, NSString* callbackScheme) {
   if (!gCurrentEnv || !gCurrentDeferred) return;
 
   if (gCurrentSession) {
+    // #region agent-log H2
+    NSLog(@"[OAUTH][H2] macos-auth-session rejected existing-session");
+    // #endregion agent-log
     NSError* error = [NSError errorWithDomain:@"SolAuthSession"
                                          code:1
                                      userInfo:@{NSLocalizedDescriptionKey : @"Another authentication session is already running."}];
@@ -132,6 +161,11 @@ void StartSessionOnMainQueue(NSString* urlString, NSString* callbackScheme) {
 
   NSURL* url = [NSURL URLWithString:urlString];
   if (!url || callbackScheme.length == 0) {
+    // #region agent-log H2
+    NSLog(@"[OAUTH][H2] macos-auth-session invalid-input hasUrl=%d callbackSchemeLength=%lu",
+          url ? 1 : 0,
+          static_cast<unsigned long>(callbackScheme.length));
+    // #endregion agent-log
     NSError* error = [NSError errorWithDomain:@"SolAuthSession"
                                          code:2
                                      userInfo:@{NSLocalizedDescriptionKey : @"Invalid authentication session URL."}];
@@ -140,6 +174,10 @@ void StartSessionOnMainQueue(NSString* urlString, NSString* callbackScheme) {
   }
 
   if (![SolAuthSessionPresentationProvider currentPresentationAnchor]) {
+    // #region agent-log H2
+    NSLog(@"[OAUTH][H2] macos-auth-session missing-presentation-anchor windowCount=%lu",
+          static_cast<unsigned long>([NSApp windows].count));
+    // #endregion agent-log
     NSError* error = [NSError errorWithDomain:@"SolAuthSession"
                                          code:3
                                      userInfo:@{NSLocalizedDescriptionKey : @"Authentication needs an app window to present from."}];
@@ -147,12 +185,25 @@ void StartSessionOnMainQueue(NSString* urlString, NSString* callbackScheme) {
     return;
   }
 
+  // #region agent-log H2
+  NSLog(@"[OAUTH][H2] macos-auth-session start url=%@ callbackScheme=%@ windowCount=%lu",
+        RedactedUrlForOAuthLog(url),
+        callbackScheme,
+        static_cast<unsigned long>([NSApp windows].count));
+  // #endregion agent-log
+
   gPresentationProvider = [SolAuthSessionPresentationProvider new];
   gCurrentSession = [[ASWebAuthenticationSession alloc]
           initWithURL:url
     callbackURLScheme:callbackScheme
     completionHandler:^(NSURL* callbackURL, NSError* error) {
       dispatch_async(dispatch_get_main_queue(), ^{
+        // #region agent-log H2
+        NSLog(@"[OAUTH][H2] macos-auth-session completion callback=%@ errorDomain=%@ errorCode=%ld",
+              RedactedUrlForOAuthLog(callbackURL),
+              error.domain ?: @"",
+              static_cast<long>(error.code));
+        // #endregion agent-log
         if (callbackURL) {
           ResolveCurrentSession(true, callbackURL, false, nil);
           return;
@@ -165,10 +216,17 @@ void StartSessionOnMainQueue(NSString* urlString, NSString* callbackScheme) {
   gCurrentSession.prefersEphemeralWebBrowserSession = NO;
 
   if (![gCurrentSession start]) {
+    // #region agent-log H2
+    NSLog(@"[OAUTH][H2] macos-auth-session start-returned-false");
+    // #endregion agent-log
     NSError* error = [NSError errorWithDomain:@"SolAuthSession"
                                          code:4
                                      userInfo:@{NSLocalizedDescriptionKey : @"Could not start authentication session."}];
     ResolveCurrentSession(false, nil, false, error);
+  } else {
+    // #region agent-log H2
+    NSLog(@"[OAUTH][H2] macos-auth-session start-returned-true");
+    // #endregion agent-log
   }
 }
 
@@ -195,6 +253,12 @@ napi_value StartAuthSession(napi_env env, napi_callback_info info) {
 
   std::string url = GetStringArgument(env, args[0]);
   std::string callbackScheme = GetStringArgument(env, args[1]);
+
+  // #region agent-log H2
+  NSLog(@"[OAUTH][H2] macos-auth-session napi-start urlLength=%zu callbackScheme=%s",
+        url.size(),
+        callbackScheme.c_str());
+  // #endregion agent-log
 
   gCurrentEnv = env;
   gCurrentDeferred = deferred;

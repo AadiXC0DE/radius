@@ -2,15 +2,19 @@
 // before anything else can log, so a Ctrl+C teardown that closes the
 // parent pipe doesn't surface as an EPIPE uncaught exception popup.
 import '@main/lib/swallow-stdio-epipe'
+// Strips and blocks JS listeners for synchronous fatal signals (SIGTRAP &
+// co.) that would turn native traps into event-loop livelocks instead of
+// crashes — install before any dependency can register one.
+import '@main/lib/observability/fatal-signal-guard-install'
 import '@main/lib/internal-pages/register-browser-shell-scheme'
 
 import { createServer, type Server } from 'node:http'
 import { mkdirSync } from 'node:fs'
-import { writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, session, type IpcMainEvent, type Rectangle, type SaveDialogOptions } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, session, type IpcMainEvent, type Rectangle, type SaveDialogOptions } from 'electron'
+import { writeUtf8File } from '@main/lib/encoding/safe-utf8'
 
 const browserShellUserDataDir = process.env.BROWSER_SHELL_USER_DATA_DIR?.trim()
 if (browserShellUserDataDir) {
@@ -18,6 +22,41 @@ if (browserShellUserDataDir) {
   mkdirSync(resolvedUserDataDir, { recursive: true })
   app.setPath('userData', resolvedUserDataDir)
 }
+
+const SOL_WEBAUTHN_KEYCHAIN_ACCESS_GROUP = 'B4BHNQSDZ5.com.inspector.solbrowser.webauthn'
+
+function isSolTouchIdWebAuthnEnabled(): boolean {
+  return (
+    import.meta.env.MAIN_VITE_ENABLE_TOUCH_ID_WEBAUTHN === '1' ||
+    process.env.SOL_ENABLE_TOUCH_ID_WEBAUTHN === '1' ||
+    process.env.CV_WEBAUTHN_PASSKEYS === '1'
+  )
+}
+
+function configureSolWebAuthn(): void {
+  if (process.platform !== 'darwin' || !app.isPackaged) return
+  // Touch ID WebAuthn uses restricted macOS entitlements. Ordinary Developer ID
+  // builds must not enter this path unless a matching provisioning profile is embedded.
+  if (!isSolTouchIdWebAuthnEnabled()) return
+
+  const appWithWebAuthn = app as typeof app & {
+    configureWebAuthn?: (options: {
+      touchID: {
+        keychainAccessGroup: string
+        promptReason?: string
+      }
+    }) => void
+  }
+
+  appWithWebAuthn.configureWebAuthn?.({
+    touchID: {
+      keychainAccessGroup: SOL_WEBAUTHN_KEYCHAIN_ACCESS_GROUP,
+      promptReason: 'verify your identity on $1',
+    },
+  })
+}
+
+configureSolWebAuthn()
 
 import type { OpenProfileWindowResult } from '@shared/profiles/contracts'
 import { PROFILES_UPDATED_EVENT } from '@shared/profiles/channels'
@@ -230,6 +269,7 @@ import {
 import { registerTooltipHandlers } from '@main/features/tooltip/tooltip'
 import { registerTranslationHandlers } from '@main/features/translation/translation-offers'
 import { registerBrowserHarnessFeature } from '@main/features/browser-harness/register-browser-harness-feature'
+import { browserSessions } from '@main/features/browser-harness/session/index'
 import { cleanupTabSwitcherSessionsForWindow, registerTabSwitcherHandlers } from '@main/features/tabs/tab-switcher'
 import { cleanupTabTearOutState, queuePendingTabAdoption, registerTabTearOutHandlers } from '@main/features/tabs/tab-tearout'
 import { registerWindowDragHandlers } from '@main/features/window/window-drag'
@@ -292,6 +332,7 @@ import {
   setupBrowserShellAutoUpdater,
 } from '@main/lib/updates/update-controller'
 import { initSentryMain } from '@main/lib/observability/sentry-runtime'
+import { installFatalSignalGuardSentryReporter } from '@main/lib/observability/process-health-sentry-adapter'
 import { syncSentryUser } from '@main/lib/observability/sentry-user'
 import { createSentryContentFetchTelemetrySink } from '@main/lib/content-fetch/content-fetch-sentry-adapter'
 
@@ -350,6 +391,10 @@ let appQuitCleanupCompleted = false
 const APP_QUIT_CLEANUP_TIMEOUT_MS = 2_500
 
 initSentryMain()
+// Flushes fatal-signal-listener registrations the guard blocked during
+// startup (see the fatal-signal-guard-install import at the top of this
+// file) and reports any blocked after this point.
+installFatalSignalGuardSentryReporter()
 
 // Browser-shell should present as a browser, not as an Electron embedder.
 // Some sign-in risk systems reject the Electron product token after submit.
@@ -1178,6 +1223,9 @@ async function applySettingsPreferenceUpdates(updates: unknown): Promise<NativeS
 
   if (Object.keys(plainPreferences).length > 0) {
     updateNativeSettingsPreferences(plainPreferences)
+    if ('themePreference' in plainPreferences) {
+      nativeTheme.themeSource = getNativeSettingsPreferences().themePreference
+    }
   }
   if (updateChannel) {
     await setBrowserShellUpdateChannel(updateChannel, { showNativePrompt: false })
@@ -1564,13 +1612,14 @@ function setDevelopmentDockIconFrame(iconPath: string): void {
 }
 
 app.whenReady().then(async () => {
+  nativeTheme.themeSource = getNativeSettingsPreferences().themePreference
   setDevelopmentDockIcon()
   setTelemetrySink(createSentryContentFetchTelemetrySink())
   ensureDefaultProfile(profileRegistry)
   enableChromeInternalPagesForAllProfiles(profileRegistry)
   await registerDownloadsForAllProfiles(profileRegistry)
   await registerDisplayMediaForAllProfiles(profileRegistry)
-  // Mount browser-shell:// for any profile sessions that already existed
+  // Mount sol:// for any profile sessions that already existed
   // before this launch. New profiles created after startup get registered
   // through `enableChromeInternalPages` in create-or-import-profile.ts.
   await registerInternalPagesForAllProfiles(profileRegistry)
@@ -1753,7 +1802,7 @@ app.whenReady().then(async () => {
         return { success: false, canceled: true }
       }
       try {
-        await writeFile(result.filePath, content, 'utf8')
+        await writeUtf8File(result.filePath, content)
         return { success: true, path: result.filePath }
       } catch (error) {
         return {
@@ -1948,6 +1997,8 @@ async function runAppQuitCleanup(): Promise<void> {
   const cleanup = Promise.allSettled([
     shutdownSettingsRouter(),
     closeAllProjectGitChangeWatches(),
+    // Detach the browser harness's CDP sessions; Electron tears down the pages.
+    browserSessions.disposeAll('quit'),
   ]).then((results) => {
     for (const result of results) {
       if (result.status === 'rejected') {

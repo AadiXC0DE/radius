@@ -7,10 +7,8 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
-  renameSync,
   rmSync,
   statSync,
-  writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -27,6 +25,7 @@ import {
   type BrowserShellWorkspaceRecord,
 } from '@shared/worktrees/contracts'
 import { ensureSolBrowserDir, solBrowserHome } from '@main/lib/persistence/sol-browser-state'
+import { writeUtf8Atomic } from '@main/lib/encoding/safe-utf8'
 
 const GIT_TIMEOUT_MS = 60_000
 const WORKTREES_METADATA_FILE = 'worktrees.json'
@@ -249,17 +248,7 @@ function readWorktreesMetadata(): BrowserShellWorkspaceRecord[] {
 }
 
 function atomicWriteFile(filePath: string, contents: string): void {
-  const tempPath = path.join(
-    path.dirname(filePath),
-    `.${path.basename(filePath)}.tmp-${Date.now()}-${randomUUID()}`,
-  )
-  try {
-    writeFileSync(tempPath, contents, 'utf8')
-    renameSync(tempPath, filePath)
-  } catch (error) {
-    rmSync(tempPath, { force: true })
-    throw error
-  }
+  writeUtf8Atomic(filePath, contents)
 }
 
 function writeWorktreesMetadata(records: readonly BrowserShellWorkspaceRecord[]): void {

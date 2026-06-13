@@ -1,4 +1,5 @@
 const INTERNAL_URL_SCHEMES = new Set<string>([
+  'sol:',
   'browser-shell:',
   'chat:',
   'inspector:',

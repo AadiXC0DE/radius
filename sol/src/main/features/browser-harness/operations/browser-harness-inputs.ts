@@ -1,5 +1,7 @@
 import type { Rectangle } from 'electron'
 
+import { resolveInternalPageAlias } from '../../../../shared/internal-pages/urls.ts'
+
 import {
   BROWSER_NAVIGATE_TIMEOUT_MS,
   BROWSER_PAGE_QUERY_TIMEOUT_MS,
@@ -140,15 +142,15 @@ export function parseBrowserNavigateInput(input: unknown): { url: string; timeou
   const url = candidate.url.trim()
   try {
     const parsed = new URL(url)
-    if (!['http:', 'https:', 'browser-shell:'].includes(parsed.protocol)) {
+    if (!['http:', 'https:', 'sol:', 'browser-shell:'].includes(parsed.protocol)) {
       throw new Error(`Unsupported navigation protocol: ${parsed.protocol}`)
     }
     const isAllowedStartPage =
       (parsed.hostname === 'chat' || parsed.hostname === 'newtab') &&
       (parsed.pathname === '/' || parsed.pathname === '') &&
       !parsed.searchParams.has('id')
-    if (parsed.protocol === 'browser-shell:' && !isAllowedStartPage) {
-      throw new Error('browser_navigate only allows browser-shell://chat/ internal navigation.')
+    if ((parsed.protocol === 'sol:' || parsed.protocol === 'browser-shell:') && !isAllowedStartPage) {
+      throw new Error('browser_navigate only allows sol://chat/ internal navigation.')
     }
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('Unsupported navigation protocol')) {
@@ -163,7 +165,7 @@ export function parseBrowserNavigateInput(input: unknown): { url: string; timeou
   const timeoutMs = typeof candidate.timeoutMs === 'number' && Number.isFinite(candidate.timeoutMs)
     ? Math.max(1_000, Math.min(candidate.timeoutMs, BROWSER_NAVIGATE_TIMEOUT_MS))
     : BROWSER_NAVIGATE_TIMEOUT_MS
-  return { url, timeoutMs }
+  return { url: resolveInternalPageAlias(url), timeoutMs }
 }
 
 export function parseFigmaCopySvgInput(input: unknown): { nodeUrl: string | null; savePath: string | null } {

@@ -1,4 +1,5 @@
 import type { BrowserHarnessCursorPoint } from '@shared/browser-harness/cursor-contracts'
+import { resolveInternalPageAlias } from '../../../../shared/internal-pages/urls.ts'
 
 import {
   BROWSER_RUN_NAVIGATE_TIMEOUT_MS,
@@ -75,15 +76,15 @@ export function parseBrowserRunNavigateInput(input: { url: string; timeoutMs?: u
   const url = input.url.trim()
   try {
     const parsed = new URL(url)
-    if (!['http:', 'https:', 'browser-shell:'].includes(parsed.protocol)) {
+    if (!['http:', 'https:', 'sol:', 'browser-shell:'].includes(parsed.protocol)) {
       throw new Error(`Unsupported navigation protocol: ${parsed.protocol}`)
     }
     const isAllowedStartPage =
       (parsed.hostname === 'chat' || parsed.hostname === 'newtab') &&
       (parsed.pathname === '/' || parsed.pathname === '') &&
       !parsed.searchParams.has('id')
-    if (parsed.protocol === 'browser-shell:' && !isAllowedStartPage) {
-      throw new Error('tab.goto only allows browser-shell://chat/ internal navigation.')
+    if ((parsed.protocol === 'sol:' || parsed.protocol === 'browser-shell:') && !isAllowedStartPage) {
+      throw new Error('tab.goto only allows sol://chat/ internal navigation.')
     }
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('Unsupported navigation protocol')) throw error
@@ -91,7 +92,7 @@ export function parseBrowserRunNavigateInput(input: { url: string; timeoutMs?: u
     throw new Error(`tab.goto expects a valid URL: ${error instanceof Error ? error.message : String(error)}`)
   }
   return {
-    url,
+    url: resolveInternalPageAlias(url),
     timeoutMs: clampTimeout(input.timeoutMs, BROWSER_RUN_NAVIGATE_TIMEOUT_MS, BROWSER_RUN_NAVIGATE_TIMEOUT_MS),
   }
 }

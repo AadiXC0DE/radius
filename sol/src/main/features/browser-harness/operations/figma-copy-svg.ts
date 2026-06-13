@@ -5,9 +5,7 @@ import { isAbsolute, join } from 'node:path'
 
 import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 
-import { getBrowserPageSession } from '../page-session/index.ts'
-import { resolveTargetWebContents } from '../targets/browser-harness-targets.ts'
-import { browserHarnessTargetUrl } from '../targets/target-resolver.ts'
+import { browserSessions } from '../session/index.ts'
 
 import { parseFigmaCopySvgInput } from './browser-harness-inputs.ts'
 
@@ -47,11 +45,14 @@ export async function figmaCopySvg(
   input: unknown,
 ): Promise<Record<string, unknown>> {
   const { nodeUrl, savePath } = parseFigmaCopySvgInput(input)
-  const wc = resolveTargetWebContents(context)
+  // Resolve the durable session's active page (opens/owns one if needed) rather
+  // than the raw target — keeps fullscreen chat fullscreen and handles disallowed
+  // initial targets the same way the rest of the harness does.
+  const { page } = await browserSessions.for(context).ensureActivePageWithInfo(context)
+  const wc = page.wc
 
   // Defense in depth: the tool is only announced to the model on a figma.com
   // tab, but never drive this menu choreography against a non-Figma page.
-  const contextUrl = browserHarnessTargetUrl(context)
   const liveUrl = (() => {
     try {
       return wc.getURL()
@@ -59,15 +60,12 @@ export async function figmaCopySvg(
       return ''
     }
   })()
-  if (!isFigmaDesignUrl(nodeUrl || liveUrl || contextUrl)) {
+  if (!isFigmaDesignUrl(nodeUrl || liveUrl)) {
     throw new Error('figma_copy_svg only runs on a figma.com tab (or with a figma.com nodeUrl).')
   }
 
-  const session = getBrowserPageSession(wc)
-  await session.attach()
-
   const evalMain = async (expression: string): Promise<unknown> => {
-    const raw = (await session.send('Runtime.evaluate', {
+    const raw = (await page.cdp.sendJson('Runtime.evaluate', {
       expression,
       returnByValue: true,
       awaitPromise: true,
@@ -93,8 +91,8 @@ export async function figmaCopySvg(
     return null
   }
   const pressEscape = async (): Promise<void> => {
-    await session.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }).catch(() => undefined)
-    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }).catch(() => undefined)
+    await page.cdp.sendJson('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }).catch(() => undefined)
+    await page.cdp.sendJson('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }).catch(() => undefined)
   }
 
   const centerSelector = async (selector: string): Promise<MenuHit | null> =>
@@ -114,35 +112,30 @@ export async function figmaCopySvg(
       ).catch(() => false),
     )
 
-  // Foreground the Figma tab. Synthetic input only actuates the editor menu when
-  // the tab is the composited/active view — a background WebContentsView's portal
-  // overlays are not hit-testable, so the click is silently dropped. We select the
-  // tab in the UI, run the export, and restore the previous tab in `finally`.
-  // Emulate focus + active lifecycle so a background/occluded tab does not get
-  // throttled while we drive its editor. We do NOT foreground the tab in the UI:
-  // the menu is driven via in-page DOM event dispatch (below), which bypasses
-  // compositor hit-testing, so the user's visible tab is left untouched.
-  await session.send('Page.bringToFront').catch(() => undefined)
-  await session.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => undefined)
-  await session.send('Page.setWebLifecycleState', { state: 'active' }).catch(() => undefined)
+  // Select the node. When a node URL is given, always navigate to it with a
+  // unique cache-buster so Figma treats it as a fresh navigation and re-selects
+  // the node — navigating to the URL already in the address bar (or relying on a
+  // stale selection) does NOT reselect. Without a node URL, use the live selection.
+  if (nodeUrl) {
+    const sep = nodeUrl.includes('?') ? '&' : '?'
+    const freshUrl = `${nodeUrl}${sep}solsvgexport=${Date.now()}`
+    await page.goto(freshUrl, { timeoutMs: 30_000, label: 'figma_copy_svg' }).catch(() => undefined)
+    await sleep(3_000)
+  }
+
+  // We do NOT foreground the tab in the UI: the menu is driven via in-page DOM
+  // event dispatch (below), which bypasses compositor hit-testing, so the user's
+  // visible tab is left untouched. Emulate focus + active lifecycle so a
+  // background/occluded tab is not throttled while we drive its editor.
+  await page.cdp.sendJson('Page.bringToFront').catch(() => undefined)
+  await page.cdp.sendJson('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => undefined)
+  await page.cdp.sendJson('Page.setWebLifecycleState', { state: 'active' }).catch(() => undefined)
   try {
     wc.focus()
   } catch {
     // best effort
   }
   await pressEscape()
-
-  // Select the node. When a node URL is given, always navigate to it with a
-  // unique cache-buster so Figma treats it as a fresh navigation and re-selects
-  // the node — navigating to the URL already in the address bar (or relying on a
-  // stale selection) does NOT reselect. Without a node URL, use the live
-  // selection.
-  if (nodeUrl) {
-    const sep = nodeUrl.includes('?') ? '&' : '?'
-    const freshUrl = `${nodeUrl}${sep}solsvgexport=${Date.now()}`
-    await session.send('Page.navigate', { url: freshUrl }).catch(() => undefined)
-    await sleep(3_000)
-  }
 
   // Wait for the editor to be ready (selection active + Main menu rendered).
   // Figma can take several seconds to boot after a navigation.
