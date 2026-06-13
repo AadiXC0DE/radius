@@ -247,21 +247,35 @@ export async function getStoredImageAttachmentDataUrl(id: string): Promise<strin
 }
 
 /**
- * Resolve each ready attachment's persisted blob into a send-ready
- * `ChatAttachment` (metadata + inline data URL). Attachments whose stored
- * blob is missing are dropped.
+ * Resolve composer attachments into send-ready `ChatAttachment`s (metadata +
+ * inline data URL). Read from the live `File` instead of waiting on the
+ * IndexedDB preview cache so a pending cache write never blocks typed text.
  */
-export async function materializeReadyImageAttachments(
-  readyAttachments: BrowserShellImageAttachment[],
+export async function materializeImageAttachmentsForSend(
+  imageAttachments: BrowserShellImageAttachment[],
 ): Promise<ChatAttachment[]> {
   const attachments = await Promise.all(
-    readyAttachments.map(async (attachment) => {
-      const dataUrl = await getStoredImageAttachmentDataUrl(attachment.id)
+    imageAttachments.map(async (attachment) => {
+      const dataUrl = await blobToDataUrl(attachment.file, attachment.metadata.mimeType)
+        .catch((error) => {
+          debugImageAttachments('failed to materialize image attachment for send', {
+            id: attachment.id,
+            name: attachment.metadata.originalName,
+            error: error instanceof Error ? error.message : String(error),
+          })
+          return null
+        })
       if (!dataUrl) return null
       return { ...attachment.metadata, dataUrl }
     }),
   )
   return attachments.filter((attachment): attachment is NonNullable<typeof attachment> => Boolean(attachment))
+}
+
+export async function materializeReadyImageAttachments(
+  readyAttachments: BrowserShellImageAttachment[],
+): Promise<ChatAttachment[]> {
+  return materializeImageAttachmentsForSend(readyAttachments)
 }
 
 async function restoreImageAttachment(

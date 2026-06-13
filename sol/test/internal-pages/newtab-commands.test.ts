@@ -319,8 +319,8 @@ test('newtab image attachments flow from picker and drop into the seeded chat se
   )
   assert.match(
     startChatSurfaceSource,
-    /materializeReadyImageAttachments/,
-    'inline start-chat surface should materialize ready image blobs before dispatch',
+    /materializeImageAttachmentsForSend/,
+    'inline start-chat surface should materialize image blobs before dispatch',
   )
   assert.match(
     startChatSurfaceSource,

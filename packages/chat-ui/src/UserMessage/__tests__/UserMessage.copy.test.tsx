@@ -137,4 +137,197 @@ describe('UserMessage copy button', () => {
     expect(editorEl?.style.maxHeight).toBe('none')
     expect(showLessButton).not.toBeNull()
   })
+
+  it('renders sent attachments outside the read-only bubble', async () => {
+    await act(async () => {
+      root.render(
+        <UserMessage
+          text="what should i work on?"
+          visualStyle="inline-start"
+          providerOptions={[]}
+          modelOptions={[]}
+          turnIndex={0}
+          attachments={[{ id: 'capture-1', originalName: 'screenshot.png' }]}
+          resolveAttachmentUrl={() => 'data:image/png;base64,preview'}
+        />,
+      )
+    })
+
+    const previewButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Preview screenshot.png"]',
+    )
+    const bubble = container.querySelector<HTMLElement>('[data-chat-user-message-bubble="true"]')
+
+    expect(previewButton).not.toBeNull()
+    expect(previewButton?.textContent).toContain('Capture')
+    expect(bubble?.textContent).toContain('what should i work on?')
+    expect(bubble?.textContent).not.toContain('screenshot.png')
+  })
+
+  it('expands stacked sent attachments with the see all button', async () => {
+    await act(async () => {
+      root.render(
+        <UserMessage
+          text="hmmm"
+          visualStyle="inline-start"
+          providerOptions={[]}
+          modelOptions={[]}
+          turnIndex={0}
+          attachments={[
+            { id: 'capture-1', originalName: 'one.png' },
+            { id: 'capture-2', originalName: 'two.png' },
+            { id: 'capture-3', originalName: 'three.png' },
+            { id: 'capture-4', originalName: 'four.png' },
+          ]}
+          resolveAttachmentUrl={(attachment) => `data:image/png;base64,${attachment.id}`}
+        />,
+      )
+    })
+
+    expect(container.querySelector('button[aria-label="Preview four.png"]')).toBeNull()
+
+    const seeAllButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent?.toLowerCase().includes('see all'))
+    expect(seeAllButton).not.toBeNull()
+
+    await act(async () => {
+      seeAllButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    expect(container.querySelector('button[aria-label="Preview one.png"]')).not.toBeNull()
+    expect(container.querySelector('button[aria-label="Preview two.png"]')).not.toBeNull()
+    expect(container.querySelector('button[aria-label="Preview three.png"]')).not.toBeNull()
+    expect(container.querySelector('button[aria-label="Preview four.png"]')).not.toBeNull()
+    expect(container.textContent?.toLowerCase()).not.toContain('see all')
+  })
+
+  it('right-aligns the trailing item in an odd expanded sent attachment grid', async () => {
+    await act(async () => {
+      root.render(
+        <UserMessage
+          text="three"
+          visualStyle="inline-start"
+          providerOptions={[]}
+          modelOptions={[]}
+          turnIndex={0}
+          attachments={[
+            { id: 'capture-1', originalName: 'one.png' },
+            { id: 'capture-2', originalName: 'two.png' },
+            { id: 'capture-3', originalName: 'three.png' },
+          ]}
+          resolveAttachmentUrl={(attachment) => `data:image/png;base64,${attachment.id}`}
+        />,
+      )
+    })
+
+    const seeAllButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent?.toLowerCase().includes('see all'))
+    await act(async () => {
+      seeAllButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    const firstPreview = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Preview one.png"]',
+    )
+    const secondPreview = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Preview two.png"]',
+    )
+    const thirdPreview = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Preview three.png"]',
+    )
+    const expandedGrid = thirdPreview?.parentElement
+
+    expect(expandedGrid?.className).toContain('self-end')
+    expect(firstPreview?.className).not.toContain('col-start-2')
+    expect(secondPreview?.className).not.toContain('col-start-2')
+    expect(thirdPreview?.className).toContain('col-start-2')
+  })
+
+  it('keeps the first sent attachment in the front stack position', async () => {
+    await act(async () => {
+      root.render(
+        <UserMessage
+          text="this?"
+          visualStyle="inline-start"
+          providerOptions={[]}
+          modelOptions={[]}
+          turnIndex={0}
+          attachments={[
+            { id: 'capture-1', originalName: 'first.png' },
+            { id: 'capture-2', originalName: 'second.png' },
+          ]}
+          resolveAttachmentUrl={(attachment) => `data:image/png;base64,${attachment.id}`}
+        />,
+      )
+    })
+
+    const firstPreview = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Preview first.png"]',
+    )
+    const secondPreview = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Preview second.png"]',
+    )
+    const seeAllButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent?.toLowerCase().includes('see all'))
+    const firstStackItem = firstPreview?.closest<HTMLDivElement>('div.absolute')
+    const secondStackItem = secondPreview?.closest<HTMLDivElement>('div.absolute')
+
+    expect(seeAllButton?.style.top).toBe('6px')
+    expect(firstStackItem?.style.zIndex).toBe('2')
+    expect(firstStackItem?.style.top).toBe('38px')
+    expect(firstStackItem?.style.right).toBe('0px')
+    expect(secondStackItem?.style.zIndex).toBe('1')
+    expect(secondStackItem?.style.top).toBe('19px')
+    expect(secondStackItem?.style.right).toBe('-8px')
+    expect(secondStackItem?.style.opacity).toBe('1')
+    expect(secondStackItem?.style.transform).toContain('scale(0.92)')
+    expect(secondStackItem?.style.transform).toContain('translateY(0px)')
+    expect(secondStackItem?.style.transform).toContain('rotate(3deg)')
+
+    await act(async () => {
+      secondStackItem?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    })
+
+    expect(secondStackItem?.style.transform).toContain('translateY(-3px)')
+    expect(secondStackItem?.style.transform).toContain('rotate(6deg)')
+
+    await act(async () => {
+      secondStackItem?.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }))
+    })
+
+    expect(secondStackItem?.style.transform).toContain('translateY(0px)')
+    expect(secondStackItem?.style.transform).toContain('rotate(3deg)')
+  })
+
+  it('places the third sent attachment farther right, smaller, and more angled', async () => {
+    await act(async () => {
+      root.render(
+        <UserMessage
+          text="three"
+          visualStyle="inline-start"
+          providerOptions={[]}
+          modelOptions={[]}
+          turnIndex={0}
+          attachments={[
+            { id: 'capture-1', originalName: 'first.png' },
+            { id: 'capture-2', originalName: 'second.png' },
+            { id: 'capture-3', originalName: 'third.png' },
+          ]}
+          resolveAttachmentUrl={(attachment) => `data:image/png;base64,${attachment.id}`}
+        />,
+      )
+    })
+
+    const thirdPreview = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Preview third.png"]',
+    )
+    const thirdStackItem = thirdPreview?.closest<HTMLDivElement>('div.absolute')
+
+    expect(thirdStackItem?.style.zIndex).toBe('1')
+    expect(thirdStackItem?.style.top).toBe('0px')
+    expect(thirdStackItem?.style.right).toBe('-14px')
+    expect(thirdStackItem?.style.opacity).toBe('1')
+    expect(thirdStackItem?.style.transform).toContain('scale(0.84)')
+    expect(thirdStackItem?.style.transform).toContain('rotate(8deg)')
+  })
 })

@@ -7,10 +7,36 @@ import {
   buildChatInputAttachmentFeature,
   getSupportedImageFilesFromDataTransfer,
   isSupportedImageFile,
+  materializeImageAttachmentsForSend,
   stripTransientAttachmentData,
+  useBrowserShellImageAttachments,
 } from '../../src/renderer/features/chat/input/browser-shell-image-attachments.ts'
 
 const repoRoot = join(import.meta.dirname, '../../..')
+
+function makeImageAttachmentState(
+  overrides: Partial<ReturnType<typeof useBrowserShellImageAttachments>> = {},
+): ReturnType<typeof useBrowserShellImageAttachments> {
+  return {
+    attachments: [],
+    attachmentItems: [],
+    readyAttachments: [],
+    hasAttachments: false,
+    hasPendingAttachments: false,
+    hasErroredAttachments: false,
+    isDragOver: false,
+    addFiles: () => {},
+    clearAttachments: () => {},
+    restoreAttachments: async () => {},
+    removeAttachment: () => {},
+    handleDragEnter: () => {},
+    handleDragOver: () => {},
+    handleDragLeave: () => {},
+    handleDrop: () => {},
+    handlePaste: () => {},
+    ...overrides,
+  }
+}
 
 test('browser-shell image attachment helper filters supported image files', () => {
   assert.equal(isSupportedImageFile(new File(['x'], 'photo.png', { type: 'image/png' })), true)
@@ -53,6 +79,29 @@ test('browser-shell image attachment helper strips transient data URLs', () => {
   )
 })
 
+test('browser-shell image attachment materialization reads pending files directly', async () => {
+  const file = new File(['hello'], 'photo.png', { type: 'image/png' })
+  const attachments = await materializeImageAttachmentsForSend([
+    {
+      id: 'img-1',
+      file,
+      previewUrl: 'blob:preview',
+      metadata: {
+        id: 'img-1',
+        originalName: 'photo.png',
+        mimeType: 'image/png',
+        size: file.size,
+        createdAt: 1,
+      },
+      status: 'pending',
+    },
+  ])
+
+  assert.equal(attachments.length, 1)
+  assert.equal(attachments[0].originalName, 'photo.png')
+  assert.match(attachments[0].dataUrl ?? '', /^data:image\/png;base64,/)
+})
+
 test('browser-shell image attachment feature forwards drag state to shared composer', () => {
   const handleDragEnter = () => {}
   const handleDragOver = () => {}
@@ -61,7 +110,7 @@ test('browser-shell image attachment feature forwards drag state to shared compo
   const removeAttachment = () => {}
 
   const feature = buildChatInputAttachmentFeature(
-    {
+    makeImageAttachmentState({
       attachmentItems: [],
       isDragOver: true,
       removeAttachment,
@@ -69,7 +118,7 @@ test('browser-shell image attachment feature forwards drag state to shared compo
       handleDragOver,
       handleDragLeave,
       handleDrop,
-    } as any,
+    }),
     {
       enabled: true,
       imagePicker: {
@@ -90,7 +139,7 @@ test('browser-shell image attachment feature forwards drag state to shared compo
 
 test('browser-shell image attachment picker stays enabled while streaming', () => {
   const feature = buildChatInputAttachmentFeature(
-    {
+    makeImageAttachmentState({
       attachmentItems: [],
       isDragOver: false,
       removeAttachment: () => {},
@@ -98,7 +147,7 @@ test('browser-shell image attachment picker stays enabled while streaming', () =
       handleDragOver: () => {},
       handleDragLeave: () => {},
       handleDrop: () => {},
-    } as any,
+    }),
     {
       enabled: true,
       imagePicker: {
@@ -122,6 +171,20 @@ test('chat input file drag keeps the composer visible and uses the input border 
   assert.doesNotMatch(inputSource, /Drop files here to attach/)
   assert.doesNotMatch(inputSource, /Images will be attached to your message/)
   assert.doesNotMatch(inputSource, /dropContainerClasses/)
+})
+
+test('typed chat sends are not disabled by image attachment cache state', async () => {
+  const [chatSurfaceSource, startChatSurfaceSource, sendHookSource] = await Promise.all([
+    readFile(join(repoRoot, 'sol/src/renderer/features/chat/components/chat-surface.tsx'), 'utf8'),
+    readFile(join(repoRoot, 'sol/src/renderer/features/shell/components/start-chat-split-surface.tsx'), 'utf8'),
+    readFile(join(repoRoot, 'sol/src/renderer/features/chat/host/hooks/use-chat-send.ts'), 'utf8'),
+  ])
+
+  assert.match(sendHookSource, /materializeImageAttachmentsForSend\(imageAttachments\)/)
+  assert.doesNotMatch(sendHookSource, /hasPendingAttachments \|\| hasErroredAttachments/)
+  assert.match(chatSurfaceSource, /sendDisabled: false/)
+  assert.match(startChatSurfaceSource, /sendDisabled: trimmedInput\.length === 0 \|\| isSubmitting/)
+  assert.doesNotMatch(startChatSurfaceSource, /hasPendingAttachments \|\| hasErroredAttachments/)
 })
 
 test('browser-shell edited user messages accept dragged image attachments', async () => {
