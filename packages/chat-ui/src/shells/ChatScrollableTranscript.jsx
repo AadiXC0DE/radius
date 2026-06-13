@@ -10,7 +10,7 @@
  */
 import * as React from 'react';
 import clsx from 'clsx';
-import { ArrowUpRight, FileDiff, ChevronRight, Undo2 } from 'lucide-react';
+import { ArrowUpRight, FileDiff, ChevronRight } from 'lucide-react';
 import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider';
 import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper';
 import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload';
@@ -478,13 +478,10 @@ const FileDeltaText = ({ additions = 0, deletions = 0 }) => (<span className="in
     <span className="text-emerald-600 dark:text-emerald-400">+{additions}</span>
     <span className="text-red-500 dark:text-red-400">-{deletions}</span>
   </span>);
-const FileChangesSummaryCard = ({ run, files, onUndoFileChanges, onReviewFileChanges, actionsDisabled = false }) => {
+const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabled = false }) => {
     const additions = React.useMemo(() => files.reduce((total, file) => total + file.additions, 0), [files]);
     const deletions = React.useMemo(() => files.reduce((total, file) => total + file.deletions, 0), [files]);
     const actionContext = React.useMemo(() => ({ run, files, additions, deletions }), [additions, deletions, files, run]);
-    const handleUndo = React.useCallback(() => {
-        void onUndoFileChanges?.(actionContext);
-    }, [actionContext, onUndoFileChanges]);
     const handleReview = React.useCallback(() => {
         void onReviewFileChanges?.(actionContext);
     }, [actionContext, onReviewFileChanges]);
@@ -500,7 +497,7 @@ const FileChangesSummaryCard = ({ run, files, onUndoFileChanges, onReviewFileCha
     const totalLabel = `Edited ${pluralFiles(files.length)}`;
     return (<div data-streaming-style-part="files-changed-summary" className="overflow-hidden rounded-lg border border-neutral-200 bg-white text-sm leading-5 text-neutral-900 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100">
       <div data-streaming-style-part="files-changed-summary-header" className="group/files-changed-header flex min-h-14 cursor-default select-none items-center justify-between gap-3 border-b border-neutral-200 px-3 py-2 transition-colors hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-white/5">
-        <div className="flex min-w-0 items-center gap-2.5">
+        <button type="button" data-streaming-style-part="files-changed-summary-trigger" className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-none bg-transparent p-0 text-left text-current disabled:cursor-default" disabled={actionsDisabled || !onReviewFileChanges} onClick={handleReview} aria-label="Review file changes">
           <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-neutral-50 text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
             <FileDiff className="size-5" strokeWidth={1.8}/>
           </div>
@@ -520,12 +517,8 @@ const FileChangesSummaryCard = ({ run, files, onUndoFileChanges, onReviewFileCha
                 </>) : (<FileDeltaText additions={additions} deletions={deletions}/>)}
             </div>
           </div>
-        </div>
+        </button>
         <div className="flex shrink-0 items-center gap-4 text-neutral-900 dark:text-neutral-100">
-          <button type="button" data-streaming-style-part="files-changed-undo" className="inline-flex items-center gap-1 border-none bg-transparent p-0 text-sm leading-5 text-current transition-colors hover:text-neutral-600 disabled:cursor-not-allowed disabled:opacity-35 dark:hover:text-neutral-300" disabled={actionsDisabled || !onUndoFileChanges} onClick={handleUndo} aria-label="Undo file changes">
-            <span>Undo</span>
-            <Undo2 className="size-3.5" strokeWidth={1.8}/>
-          </button>
           <button type="button" data-streaming-style-part="files-changed-review" className="inline-flex min-h-7 items-center rounded-lg border border-neutral-200 bg-white px-2.5 text-sm leading-5 text-current shadow-[0_1px_1px_rgba(0,0,0,0.03)] transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-35 dark:border-neutral-800 dark:bg-neutral-950 dark:hover:bg-neutral-900" disabled={actionsDisabled || !onReviewFileChanges} onClick={handleReview} aria-label="Review file changes">
             <span>Review</span>
           </button>
