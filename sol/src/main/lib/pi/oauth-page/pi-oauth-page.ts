@@ -3,12 +3,17 @@ import path from 'node:path'
 
 const PI_OAUTH_PAGE_TEMPLATE_ASSET_PATH = path.join('auth', 'oauth-page.html')
 const PI_OAUTH_PAGE_CSS_ASSET_PATH = path.join('auth', 'oauth-page.css')
+const PI_OAUTH_FAVICON_ASSET_PATH = path.join('auth', 'logos', 'logomark.png')
 const PI_OAUTH_ROUND_LOGO_ASSET_PATH = path.join('auth', 'logos', 'round-logo-on-white.png')
 const PI_OAUTH_HERO_IMAGE_ASSET_PATH = path.join('auth', 'imagery', 'wildflower-trail-cliffs.jpg')
 const PI_OAUTH_DM_SANS_FONT_ASSET_PATH = path.join('auth', 'fonts', 'dm-sans', 'dm-sans-400.ttf')
 const PI_OAUTH_DM_SANS_BOLD_FONT_ASSET_PATH = path.join('auth', 'fonts', 'dm-sans', 'dm-sans-700.ttf')
 
 const PI_OAUTH_SOURCE_ASSET_FALLBACKS = new Map<string, string[]>([
+  [
+    PI_OAUTH_FAVICON_ASSET_PATH,
+    [path.join('packages', 'brand', 'src', 'assets', 'logos', 'logomark.png')],
+  ],
   [
     PI_OAUTH_ROUND_LOGO_ASSET_PATH,
     [path.join('packages', 'brand', 'src', 'assets', 'logos', 'round-logo-on-white.png')],
@@ -114,6 +119,11 @@ function piOAuthPageCss(): string {
   return replacePiOAuthTemplateTokens(readPiOAuthTextAsset(PI_OAUTH_PAGE_CSS_ASSET_PATH), {})
 }
 
+function piOAuthFaviconLinkHtml(): string {
+  const image = readPiOAuthAssetDataUri(PI_OAUTH_FAVICON_ASSET_PATH, 'image/png')
+  return image ? `<link rel="icon" type="image/png" href="${image}">` : ''
+}
+
 function piOAuthHeroImageHtml(): string {
   const image = readPiOAuthAssetDataUri(PI_OAUTH_HERO_IMAGE_ASSET_PATH, 'image/jpeg')
   return image ? `<img class="sol-auth-hero-image" src="${image}" alt="">` : ''
@@ -153,6 +163,7 @@ export function renderPiOAuthPageHtml(input: PiOAuthPageInput): string {
 
   return replacePiOAuthTemplateTokens(template, {
     body: escapePiOAuthHtml(input.body),
+    faviconLink: piOAuthFaviconLinkHtml(),
     fontFaceCss: piOAuthFontFaceCss(),
     heroImage: piOAuthHeroImageHtml(),
     heading: escapePiOAuthHtml(input.heading),
