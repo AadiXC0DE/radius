@@ -74,6 +74,7 @@ const NATIVE_ICON_TO_SF_SYMBOL: Record<SettingsIconId, string> = {
   keyboard: 'keyboard',
   settings: 'gearshape',
   'message-square': 'message',
+  providers: 'character.cursor.ibeam',
   memory: 'signature',
   cpu: 'cpu',
   users: 'person.2',

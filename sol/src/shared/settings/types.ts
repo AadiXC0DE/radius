@@ -50,6 +50,7 @@ export type SettingsIconId =
   | 'keyboard'
   | 'settings'
   | 'message-square'
+  | 'providers'
   | 'memory'
   | 'cpu'
   | 'users'
