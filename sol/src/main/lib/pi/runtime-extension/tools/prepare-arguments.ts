@@ -43,6 +43,19 @@ export function prepareBrowserNavigateArguments(input: unknown): Record<string, 
   return prepared
 }
 
+export function prepareFigmaCopySvgArguments(input: unknown): Record<string, unknown> {
+  const candidate = typeof input === 'string' ? { nodeUrl: input } : sanitizeObjectInput(input)
+  const prepared: Record<string, unknown> = {}
+  const nodeUrl = typeof candidate.nodeUrl === 'string'
+    ? candidate.nodeUrl
+    : typeof candidate.url === 'string'
+      ? candidate.url
+      : ''
+  if (nodeUrl.trim()) prepared.nodeUrl = nodeUrl.trim()
+  if (typeof candidate.savePath === 'string' && candidate.savePath.trim()) prepared.savePath = candidate.savePath.trim()
+  return prepared
+}
+
 export function prepareBrowserObserveArguments(input: unknown): Record<string, unknown> {
   const candidate = sanitizeObjectInput(input)
   const prepared: Record<string, unknown> = {}

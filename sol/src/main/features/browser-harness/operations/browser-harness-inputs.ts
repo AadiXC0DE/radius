@@ -166,6 +166,34 @@ export function parseBrowserNavigateInput(input: unknown): { url: string; timeou
   return { url, timeoutMs }
 }
 
+export function parseFigmaCopySvgInput(input: unknown): { nodeUrl: string | null; savePath: string | null } {
+  const candidate = typeof input === 'string'
+    ? { nodeUrl: input }
+    : input && typeof input === 'object'
+      ? input as { nodeUrl?: unknown; url?: unknown; savePath?: unknown }
+      : {}
+
+  const rawUrl = typeof candidate.nodeUrl === 'string'
+    ? candidate.nodeUrl
+    : typeof candidate.url === 'string'
+      ? candidate.url
+      : ''
+  let nodeUrl: string | null = null
+  if (rawUrl.trim()) {
+    const trimmed = rawUrl.trim()
+    if (!/^https?:\/\/([a-z0-9-]+\.)?figma\.com\//i.test(trimmed)) {
+      throw new Error('figma_copy_svg nodeUrl must be a figma.com URL.')
+    }
+    nodeUrl = trimmed
+  }
+
+  const savePath = typeof candidate.savePath === 'string' && candidate.savePath.trim()
+    ? candidate.savePath.trim()
+    : null
+
+  return { nodeUrl, savePath }
+}
+
 function finiteNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
