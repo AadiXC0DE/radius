@@ -112,21 +112,72 @@ export async function figmaCopySvg(
       ).catch(() => false),
     )
 
-  // Select the node. When a node URL is given, always navigate to it with a
-  // unique cache-buster so Figma treats it as a fresh navigation and re-selects
-  // the node — navigating to the URL already in the address bar (or relying on a
-  // stale selection) does NOT reselect. Without a node URL, use the live selection.
+  // Select the node. Use CDP Page.navigate (not wc.loadURL/page.goto — Figma's
+  // service worker makes wc.loadURL reject). Navigate to the node URL and confirm
+  // by checking the editor both has a selection AND the live URL's node-id matches
+  // what we asked for, retrying until it does — Figma's router can drop the
+  // requested node-id and land on the file default (node-id=0-1). Crucially, do
+  // this BEFORE any focus/lifecycle emulation: emulating focus on the tab before
+  // navigating makes Figma restore its last view instead of honoring the deep-link.
+  // Without a node URL, use the live selection.
+  const requestedNodeId = nodeUrl ? (nodeUrl.match(/[?&]node-id=([^&]+)/)?.[1] ?? null) : null
+  // Returns the active selection's node-id (from the URL) when a node is selected,
+  // else null.
+  const selectedNodeId = async (): Promise<string | null> =>
+    ((await evalMain(`(()=>{
+      const sel = Boolean(window._fullscreen_&&window._fullscreen_._hasSelection&&window._fullscreen_._hasSelection());
+      if (!sel) return null;
+      try { return new URLSearchParams(location.search).get('node-id') || ''; } catch (e) { return ''; }
+    })()`).catch(() => null)) as string | null)
+
+  // Clear any focus emulation left over from a prior export on this tab (ours, or
+  // the AgentPage's): with focus emulation enabled, Figma restores its last view
+  // instead of honoring the deep-link node-id, which makes the 2nd+ export on a tab
+  // fail. Navigation must happen with emulation OFF.
+  await page.cdp.sendJson('Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => undefined)
+
+  let selectionConfirmed = false
   if (nodeUrl) {
     const sep = nodeUrl.includes('?') ? '&' : '?'
-    const freshUrl = `${nodeUrl}${sep}solsvgexport=${Date.now()}`
-    await page.goto(freshUrl, { timeoutMs: 30_000, label: 'figma_copy_svg' }).catch(() => undefined)
-    await sleep(3_000)
+    for (let attempt = 0; attempt < 4 && !selectionConfirmed; attempt += 1) {
+      const freshUrl = `${nodeUrl}${sep}solsvgexport=${Date.now()}_${attempt}`
+      await page.cdp.sendJson('Page.navigate', { url: freshUrl }).catch(() => undefined)
+      await sleep(3_000)
+      await pressEscape()
+      const norm = (s: string | null): string => (s ?? '').replace(/:/g, '-')
+      const want = norm(requestedNodeId)
+      const matched = await pollFor(async () => {
+        const cur = await selectedNodeId()
+        // Accept once a node is selected and the URL carries the requested node-id
+        // (tolerating dash/colon formatting). Fall back to any selection if the URL
+        // node-id can't be read.
+        if (cur === null) return null
+        return norm(cur) === want || cur === '' ? true : null
+      }, 16, 500)
+      selectionConfirmed = Boolean(matched)
+    }
+  } else {
+    await pressEscape()
+    selectionConfirmed = Boolean(await pollFor(async () => ((await hasSelection()) ? true : null), 14, 600))
+  }
+  if (!selectionConfirmed) {
+    // Report where Figma actually landed so a wrong node-id is easy to spot.
+    const landedNodeId = (await evalMain(
+      `(()=>{ try { return new URLSearchParams(location.search).get('node-id'); } catch (e) { return null; } })()`,
+    ).catch(() => null)) as string | null
+    throw new Error(
+      nodeUrl
+        ? `Figma did not select node ${requestedNodeId} after navigation (it landed on node-id ${landedNodeId ?? 'unknown'}). Double-check the node-id is valid in this file.`
+        : 'No Figma node is selected. Pass a nodeUrl with ?node-id=… or select a layer first.',
+    )
   }
 
-  // We do NOT foreground the tab in the UI: the menu is driven via in-page DOM
-  // event dispatch (below), which bypasses compositor hit-testing, so the user's
-  // visible tab is left untouched. Emulate focus + active lifecycle so a
-  // background/occluded tab is not throttled while we drive its editor.
+  // Now that the node is selected, emulate focus + active lifecycle so the menu's
+  // portal overlay is composited and the in-page DOM event dispatch (below) lands.
+  // This is done AFTER navigation on purpose — doing it before makes Figma restore
+  // its last view instead of honoring the deep-link node-id. We do NOT foreground
+  // the tab in the UI; the menu is driven via DOM dispatch, so the user's visible
+  // tab is left untouched.
   await page.cdp.sendJson('Page.bringToFront').catch(() => undefined)
   await page.cdp.sendJson('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => undefined)
   await page.cdp.sendJson('Page.setWebLifecycleState', { state: 'active' }).catch(() => undefined)
@@ -135,21 +186,16 @@ export async function figmaCopySvg(
   } catch {
     // best effort
   }
-  await pressEscape()
 
-  // Wait for the editor to be ready (selection active + Main menu rendered).
-  // Figma can take several seconds to boot after a navigation.
-  let selectionConfirmed = await pollFor(async () => ((await hasSelection()) ? true : null), 24, 750)
-  if (!selectionConfirmed) selectionConfirmed = await hasSelection()
-  if (!selectionConfirmed) {
-    throw new Error(
-      nodeUrl
-        ? 'Figma did not report a selection after navigating to the node URL; double-check the node-id.'
-        : 'No Figma node is selected. Pass a nodeUrl with ?node-id=… or select a layer first.',
-    )
-  }
-
-  const nodeName = ((await evalMain(`(()=>{const h=document.querySelector('h1'); return h? (h.textContent||'').trim().slice(0,120): null;})()`).catch(() => null)) as string | null) ?? null
+  // Best-effort selected-node name. Do not fall back to the page <h1>: in Figma
+  // that is usually the file name, which is misleading when returned as nodeName.
+  const nodeName = ((await evalMain(`(()=>{
+    const el = document.querySelector('[data-testid="node-name-editor"]')
+      || document.querySelector('[data-testid="layer-name"]')
+      || document.querySelector('[class*="layerName"], [class*="layer_name"]');
+    if (el) return (el.textContent||'').trim().slice(0,120) || null;
+    return null;
+  })()`).catch(() => null)) as string | null) ?? null
 
   // Drive the menu by dispatching full pointer/mouse event sequences directly on
   // the elements in the page (Runtime.evaluate, main world) rather than synthetic
@@ -199,7 +245,7 @@ export async function figmaCopySvg(
       const el=cands[0];
       if(!el) return {ok:false, items:[...document.querySelectorAll('[role="menuitem"]')].map(e=>(e.innerText||'').trim().split('\\n')[0]).filter(Boolean).slice(0,40)};
       const disabled=el.getAttribute('aria-disabled')==='true';
-      __fire(el, ${mode === 'hover' ? '__hoverSeq' : '__clickSeq'});
+      if(!disabled) __fire(el, ${mode === 'hover' ? '__hoverSeq' : '__clickSeq'});
       return {ok:true, disabled};
     })()`).catch(() => ({ ok: false }))) as FireResult)
 
@@ -235,24 +281,26 @@ export async function figmaCopySvg(
   // (deepest submenu); hover to keep parents open, click leaves to invoke.
   await walkStep(() => fireSelector('button[aria-label="Main menu"]'), 'Edit', 'click', { preferRight: true })
   await walkStep(() => fireMenuItem('Edit', 'hover', { preferRight: true }), 'Copy as', 'hover', { preferRight: true })
+
+  // Plant a sentinel in BOTH clipboard channels BEFORE the click that copies. The
+  // copy is asynchronous and Figma may write the SVG to either the text or the
+  // html channel, so writing only one channel could leave a stale SVG in the
+  // other (a false positive), and writing after the click could clobber a copy
+  // that already landed (a false negative). Sentinel-first, single click, then poll.
+  const sentinel = `__figma_copy_svg_sentinel_${Date.now()}__`
+  clipboard.write({ text: sentinel, html: sentinel })
+
   const copySvg = await walkStep(() => fireMenuItem('Copy as', 'hover', { preferRight: true }), 'Copy as SVG', 'click', { preferRight: true })
   if (copySvg.disabled) throw new Error('Figma "Copy as SVG" is disabled for the current selection.')
 
-  // Plant a sentinel so we can confirm the copy actually replaced the clipboard
-  // rather than reading stale contents.
-  const sentinel = `__figma_copy_svg_sentinel_${Date.now()}__`
-  clipboard.writeText(sentinel)
-  // Re-fire the Copy as SVG item to trigger the copy.
-  await fireMenuItem('Copy as SVG', 'click', { preferRight: true })
-
-  // Poll the system clipboard for the SVG.
+  // Poll the system clipboard for the SVG (it replaces the sentinel asynchronously).
   let svg = ''
   for (let attempt = 0; attempt < 25; attempt += 1) {
     await sleep(200)
     const text = clipboard.readText()
     const html = clipboard.readHTML()
     const source = text.includes('<svg') ? text : html.includes('<svg') ? html : ''
-    if (source && source !== sentinel) {
+    if (source) {
       const match = source.match(/<svg[\s\S]*?<\/svg>/i)
       if (match) {
         svg = match[0]
@@ -265,7 +313,12 @@ export async function figmaCopySvg(
   }
 
   const shapeCount = SHAPE_TAGS.reduce((total, tag) => total + (svg.match(new RegExp(`<${tag}[\\s>]`, 'gi'))?.length ?? 0), 0)
-  const looksEmpty = shapeCount <= 1
+  // Empty means no shape-bearing elements. A lone rect may just be a background
+  // layer, but it can also be a legitimate one-shape export, so expose it as
+  // separate metadata instead of folding it into looksEmpty.
+  const singleRectOnly = shapeCount === 1 && /<rect[\s>]/i.test(svg) &&
+    !/<(path|image|use|text|circle|ellipse|polygon|polyline|line)[\s>]/i.test(svg)
+  const looksEmpty = shapeCount === 0
 
   // Persist the SVG to a file (avoids dumping a large string into model context).
   const targetPath = savePath && isAbsolute(savePath)
@@ -280,6 +333,10 @@ export async function figmaCopySvg(
     saveError = error instanceof Error ? error.message : String(error)
   }
 
+  // Leave the tab clean: focus emulation off, so a subsequent export (or normal
+  // use) navigates with emulation disabled and Figma honors deep-link node-ids.
+  await page.cdp.sendJson('Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => undefined)
+
   return {
     ok: true,
     savedPath,
@@ -287,6 +344,7 @@ export async function figmaCopySvg(
     byteLength: Buffer.byteLength(svg, 'utf8'),
     shapeCount,
     looksEmpty,
+    singleRectOnly,
     nodeName,
     selectionConfirmed,
     svgHead: svg.slice(0, 200),
