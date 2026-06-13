@@ -99,11 +99,18 @@ function hasSameExploreContent(prev: ExploreItem, next: ExploreItem): boolean {
 }
 
 function hasSameSystemContent(prev: SystemItem, next: SystemItem): boolean {
-  return prev.message === next.message && prev.level === next.level
+  return prev.message === next.message &&
+    prev.level === next.level &&
+    prev.display === next.display &&
+    prev.presentation === next.presentation &&
+    JSON.stringify(prev.details ?? null) === JSON.stringify(next.details ?? null)
 }
 
 function hasSameErrorContent(prev: ErrorItem, next: ErrorItem): boolean {
-  return prev.message === next.message && prev.runId === next.runId
+  return prev.message === next.message &&
+    prev.runId === next.runId &&
+    prev.source === next.source &&
+    JSON.stringify(prev.details ?? null) === JSON.stringify(next.details ?? null)
 }
 
 function hasSameLogContent(prev: LogItem, next: LogItem): boolean {

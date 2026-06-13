@@ -600,9 +600,11 @@ export class IncrementalAgentProcessor {
             // Task tools (subagents) should render as standalone cards with spinner/shimmer
             // They should NOT be absorbed into interleaved batches
             const isTaskTool = toolName === 'task';
-            if (isTaskTool) {
-                // Task tools close the current batch and render standalone with spinner/shimmer
-                // This ensures the Task card is visible during subagent execution
+            // Context compaction is runtime housekeeping, not agent exploration; it
+            // renders as its own status row instead of joining a "Ran …" group.
+            const isCompactionTool = toolName === 'picompaction';
+            if (isTaskTool || isCompactionTool) {
+                // Standalone tools close the current batch so their dedicated UI stays visible.
                 this.closeCurrentInterleavedBatch(runId, evt.timestampMs);
             }
             else if (isInspectorNativeTool(item.toolName)) {
@@ -879,6 +881,7 @@ export class IncrementalAgentProcessor {
             message: evt.message,
             display: evt.display,
             presentation: evt.presentation,
+            details: evt.details,
             runId,
         };
         if (evt.display === 'status') {
@@ -900,12 +903,17 @@ export class IncrementalAgentProcessor {
                 tool.payload = { ...(tool.payload || {}), error: { message: evt.message } };
             }
         }
+        const lastError = this.errorItems[this.errorItems.length - 1];
+        if (lastError?.runId === runId && lastError.message === evt.message && lastError.source === source) {
+            return;
+        }
         this.errorItems.push({
             kind: 'error',
             key: this.nextKey('error'),
             runId,
             message: evt.message,
             source,
+            ...(evt.details ? { details: evt.details } : {}),
         });
     }
     logItems = [];

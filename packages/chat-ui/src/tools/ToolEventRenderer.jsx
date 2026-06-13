@@ -10,6 +10,7 @@
 import * as React from 'react';
 import { BashLsTool } from './BashLs';
 import { CodexLsTool } from './CodexLs';
+import { CompactionTool } from './Compaction';
 import { CodexReadTool } from './CodexRead';
 import { CodexSearchTool } from './CodexSearch';
 import { EditTool } from './Edit';
@@ -30,7 +31,7 @@ import { TodosTool } from './Todos';
 import { WebFetchTool } from './WebFetch';
 import { WebSearchTool } from './WebSearch';
 import { WriteTool } from './Write';
-import { detectToolTypeForItem, findMatchingPendingMcpToolCall, getCodexCommandViewKind, hasEditableContent, isBashFindCommand, isBashLsCommand, isCommandExecutionTool, isGenericFileWrite, isImageProcessingEdit, isPlanModeTool, isSkillTool, isTaskTool, } from './helpers';
+import { detectToolTypeForItem, findMatchingPendingMcpToolCall, getCodexCommandViewKind, hasEditableContent, isBashFindCommand, isBashLsCommand, isCommandExecutionTool, isCompactionTool, isGenericFileWrite, isImageProcessingEdit, isPlanModeTool, isSkillTool, isTaskTool, } from './helpers';
 import { PermissionApprovalCard } from './PermissionApproval';
 import { useToolHostContext } from './ToolHostContext';
 export const ToolEventRenderer = ({ item, nestedInSharedHeading = false, }) => {
@@ -57,6 +58,9 @@ export const ToolEventRenderer = ({ item, nestedInSharedHeading = false, }) => {
             default:
                 return <TerminalTool item={item} payload={payload}/>;
         }
+    }
+    if (isCompactionTool(item.toolName)) {
+        return <CompactionTool item={item} payload={payload}/>;
     }
     if (isTaskTool(item.toolName)) {
         return <TaskTool item={item} payload={payload}/>;

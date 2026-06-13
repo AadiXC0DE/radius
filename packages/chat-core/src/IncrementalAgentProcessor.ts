@@ -982,6 +982,7 @@ export class IncrementalAgentProcessor {
       message: evt.message,
       display: evt.display,
       presentation: evt.presentation,
+      details: evt.details,
       runId,
     }
     if (evt.display === 'status') {
@@ -1005,6 +1006,11 @@ export class IncrementalAgentProcessor {
         tool.payload = { ...(tool.payload as object || {}), error: { message: evt.message } }
       }
     }
+
+    const lastError = this.errorItems[this.errorItems.length - 1]
+    if (lastError?.runId === runId && lastError.message === evt.message && lastError.source === source) {
+      return
+    }
     
     this.errorItems.push({
       kind: 'error',
@@ -1012,6 +1018,7 @@ export class IncrementalAgentProcessor {
       runId,
       message: evt.message,
       source,
+      ...(evt.details ? { details: evt.details } : {}),
     })
   }
 

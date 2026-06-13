@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { IncrementalAgentProcessor } from '../IncrementalAgentProcessor'
-import type { AgentThinkingEvent, AgentAssistantEvent, AgentToolCallEvent, AgentSystemEvent, AgentResultEvent, AgentEvent } from '../agent/types'
+import type { AgentThinkingEvent, AgentAssistantEvent, AgentToolCallEvent, AgentSystemEvent, AgentResultEvent, AgentErrorEvent, AgentEvent } from '../agent/types'
 import type { AssistantItem, InterleavedExploreItem } from '../agent/output-types'
 
 function processWithOpencode(events: AgentEvent[], opts?: { isStreaming?: boolean }) {
@@ -543,6 +543,64 @@ describe('IncrementalAgentProcessor', () => {
       expect((workItems[0].completedAtMs ?? 0) - (workItems[0].startedAtMs ?? 0)).toBe(8_000)
       expect(workItems[1].startedAtMs).toBe(postSteerWorkAt)
       expect(workItems[1].completedAtMs).toBe(turnCompletedAt)
+    })
+  })
+
+  describe('error event rendering model', () => {
+    it('preserves generic runtime error details for disclosure', () => {
+      const events: AgentEvent[] = [
+        {
+          type: 'error',
+          runId: 'run-1',
+          message: 'Provider request failed.',
+          details: {
+            status: 401,
+            code: 'invalid_token',
+          },
+          __adapter: 'pi',
+        } as AgentErrorEvent,
+      ]
+
+      const result = processWithPi(events)
+      const [error] = result.items.filter((item) => item.kind === 'error')
+
+      expect(error).toMatchObject({
+        kind: 'error',
+        message: 'Provider request failed.',
+        source: 'pi',
+        details: {
+          status: 401,
+          code: 'invalid_token',
+        },
+      })
+    })
+
+    it('deduplicates consecutive identical runtime errors within a run', () => {
+      const message = "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message."
+      const events: AgentEvent[] = [
+        {
+          type: 'error',
+          runId: 'run-1',
+          message,
+          __adapter: 'pi',
+        } as AgentErrorEvent,
+        {
+          type: 'error',
+          runId: 'run-1',
+          message,
+          __adapter: 'pi',
+        } as AgentErrorEvent,
+      ]
+
+      const result = processWithPi(events)
+      const errors = result.items.filter((item) => item.kind === 'error')
+
+      expect(errors).toHaveLength(1)
+      expect(errors[0]).toMatchObject({
+        kind: 'error',
+        message,
+        source: 'pi',
+      })
     })
   })
 

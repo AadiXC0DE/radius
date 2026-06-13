@@ -126,6 +126,16 @@ function numberPayload(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
 
+function recordPayload(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined
+}
+
+function systemPresentationPayload(value: unknown): AgentSystemEvent['presentation'] | undefined {
+  return value === 'stopped' || value === 'provider-backoff' ? value : undefined
+}
+
 function isMemoryCitationPayload(value: unknown): value is AgentMemoryCitation {
   if (!value || typeof value !== 'object') return false
   const citation = value as Partial<AgentMemoryCitation>
@@ -171,10 +181,12 @@ export function projectCanonicalSolEventToAgentEvents(event: CanonicalSolAgentEv
     }
 
     case 'turn.error': {
+      const details = recordPayload(event.payload.details)
       const error: AgentErrorEvent = {
         ...base,
         type: 'error',
         message: stringPayload(event.payload.message, 'Agent turn failed.'),
+        ...(details ? { details } : {}),
       }
       return [error]
     }
@@ -301,13 +313,16 @@ export function projectCanonicalSolEventToAgentEvents(event: CanonicalSolAgentEv
       return []
 
     case 'system.notice': {
+      const presentation = systemPresentationPayload(event.payload.presentation)
+      const details = recordPayload(event.payload.details)
       const system: AgentSystemEvent = {
         ...base,
         type: 'system',
         level: (event.payload.level as AgentSystemEvent['level']) ?? 'info',
         message: stringPayload(event.payload.message),
         display: event.payload.display === 'status' ? 'status' : 'notice',
-        ...(event.payload.presentation === 'stopped' ? { presentation: 'stopped' as const } : {}),
+        ...(presentation ? { presentation } : {}),
+        ...(details ? { details } : {}),
       }
       return [system]
     }
@@ -425,11 +440,15 @@ export function agentEventToCanonicalSolEvents(
         level: event.level,
         message: event.message,
         display: event.display,
-        ...(event.presentation === 'stopped' ? { presentation: 'stopped' as const } : {}),
+        ...(event.presentation ? { presentation: event.presentation } : {}),
+        ...(event.details ? { details: event.details } : {}),
       })]
 
     case 'error':
-      return [mk('turn.error', { message: event.message }, 'failed')]
+      return [mk('turn.error', {
+        message: event.message,
+        ...(event.details ? { details: event.details } : {}),
+      }, 'failed')]
 
     case 'log': {
       const payload: Record<string, unknown> = {

@@ -868,23 +868,36 @@ function emitProviderRetryNotice(
   plan: PiProviderRetryPlan,
 ): void {
   run.providerRetryNoticeCount += 1
+  const maxRetries = providerRetryCoordinator.policy.maxRetries
   emitEvent(run, {
     type: 'system',
-    level: 'warning',
+    level: 'info',
     runId: run.runId,
     timestampMs: Date.now(),
+    display: 'status',
+    presentation: 'provider-backoff',
     message: formatProviderRetryNotice({
       key,
       attempt: plan.attempt,
-      maxRetries: providerRetryCoordinator.policy.maxRetries,
+      maxRetries,
       delayMs: plan.delayMs,
       pausedMs: plan.pausedMsAfterDelay,
     }),
+    details: {
+      reason: 'rate_limit',
+      key,
+      attempt: plan.attempt,
+      maxRetries,
+      delayMs: plan.delayMs,
+      retryAfterMs: plan.retryAfterMs,
+      pausedMs: plan.pausedMsAfterDelay,
+    },
     raw: {
       __adapter: 'pi',
       providerRateLimitBackoff: {
         key,
         attempt: plan.attempt,
+        maxRetries,
         delayMs: plan.delayMs,
         retryAfterMs: plan.retryAfterMs,
         pausedMs: plan.pausedMsAfterDelay,

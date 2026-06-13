@@ -162,12 +162,17 @@ export function formatProviderRetryNotice(options: {
   delayMs: number
   pausedMs: number
 }): string {
-  return [
-    `[provider-rate-limit-backoff delayMs=${options.delayMs} attempt=${options.attempt} maxRetries=${options.maxRetries} pausedMs=${options.pausedMs}]`,
-    `Provider rate-limited ${options.key}; retrying in ${options.delayMs}ms.`,
-  ].join(' ')
+  return `Waiting for model capacity; retrying in ${formatRetryDelay(options.delayMs)} (attempt ${options.attempt}/${options.maxRetries}).`
 }
 
 export function providerRetryKey(provider: string, modelId: string): string {
   return `${provider}/${modelId}`
+}
+
+function formatRetryDelay(delayMs: number): string {
+  if (!Number.isFinite(delayMs) || delayMs <= 0) return '0ms'
+  if (delayMs < 1000) return `${Math.round(delayMs)}ms`
+  const seconds = delayMs / 1000
+  const rounded = Math.round(seconds * 10) / 10
+  return Number.isInteger(rounded) ? `${rounded}s` : `${rounded.toFixed(1)}s`
 }

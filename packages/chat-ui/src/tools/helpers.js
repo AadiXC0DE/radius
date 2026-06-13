@@ -123,6 +123,9 @@ export function isTaskTool(toolName) {
 export function isSkillTool(toolName) {
     return toolName?.toLowerCase() === 'skill';
 }
+export function isCompactionTool(toolName) {
+    return toolName?.toLowerCase() === 'picompaction';
+}
 export function isPlanModeTool(toolName) {
     const lower = toolName?.toLowerCase() ?? '';
     return lower === 'enterplanmode' || lower === 'exitplanmode';

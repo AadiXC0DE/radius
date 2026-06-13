@@ -207,7 +207,8 @@ export interface AgentSystemEvent extends AgentEventBase {
   level: SystemNoticeLevel
   message: string
   display?: 'notice' | 'status'
-  presentation?: 'stopped'
+  presentation?: 'stopped' | 'provider-backoff'
+  details?: Record<string, unknown>
 }
 
 /**
@@ -216,6 +217,7 @@ export interface AgentSystemEvent extends AgentEventBase {
 export interface AgentErrorEvent extends AgentEventBase {
   type: 'error'
   message: string
+  details?: Record<string, unknown>
 }
 
 /**
