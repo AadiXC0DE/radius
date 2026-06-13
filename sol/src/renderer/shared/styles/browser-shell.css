@@ -2365,6 +2365,7 @@ html, body, #app {
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
+  position: relative;
   scrollbar-width: none;
   transition: opacity 120ms ease;
   -webkit-overflow-scrolling: touch;
@@ -2377,7 +2378,6 @@ html, body, #app {
 
 .tabs-sidebar[data-group-pin-preview='true'] .tabs-sidebar__scroll-area,
 .tabs-sidebar[data-group-unpin-preview='true'] .tabs-sidebar__scroll-area {
-  position: relative;
   z-index: 20;
   overflow: visible;
 }
@@ -2583,7 +2583,7 @@ html, body, #app {
 }
 
 .tabs-sidebar__pinned-section:not([data-empty='true']) + .tabs-sidebar__scroll-area .tabs-sidebar__list,
-.tabs-sidebar__pinned-groups-section + .tabs-sidebar__list {
+.tabs-sidebar__section-boundary[data-boundary-id='pinned-tab-groups:normal-tabs'][data-visible='true'] + .tabs-sidebar__list {
   padding-top: 4px;
 }
 
@@ -2808,7 +2808,6 @@ html, body, #app {
 }
 
 .tabs-sidebar__pinned-groups-section {
-  --tabs-sidebar-pinned-groups-divider-color: color-mix(in srgb, var(--theme-fg-primary) 10%, transparent);
   box-sizing: border-box;
   display: flex;
   position: relative;
@@ -2820,16 +2819,23 @@ html, body, #app {
   padding: 0 8px 8px;
   list-style: none;
   overflow: hidden;
+  /* Must match the FLIP/WAAPI row motion (200ms, same ease) exactly: rows
+     animate container-relative deltas while this flow transition carries the
+     container, so mismatched timing makes their composition wobble. */
   transition:
-    height var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease),
-    margin var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease),
-    padding var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease),
+    height var(--sidebar-motion-row-duration) var(--sidebar-motion-ease),
+    margin var(--sidebar-motion-row-duration) var(--sidebar-motion-ease),
+    padding var(--sidebar-motion-row-duration) var(--sidebar-motion-ease),
     opacity 120ms ease;
 }
 
 .tabs-sidebar__pinned-groups-section[data-empty='true'] {
   margin-top: 0;
   padding-bottom: 0;
+}
+
+.tabs-sidebar[data-group-preview-flow-immediate='true'] .tabs-sidebar__pinned-groups-section {
+  transition: opacity 120ms ease;
 }
 
 .tabs-sidebar[data-group-pin-preview='true'] .tabs-sidebar__pinned-groups-section {
@@ -2847,15 +2853,27 @@ html, body, #app {
   z-index: 40;
 }
 
-.tabs-sidebar__pinned-groups-section::after {
+.tabs-sidebar__section-boundary {
+  --tabs-sidebar-section-boundary-color: color-mix(in srgb, var(--theme-fg-primary) 10%, transparent);
+  position: absolute;
+  top: var(--tabs-sidebar-section-boundary-y, 0);
+  right: 0;
+  left: 0;
+  height: 0;
+  margin: 0;
+  pointer-events: none;
+  z-index: 45;
+}
+
+.tabs-sidebar__section-boundary::before {
   content: '';
   position: absolute;
   right: 8px;
-  bottom: 0;
+  top: 0;
   left: 8px;
   z-index: 0;
   height: 1px;
-  background: var(--tabs-sidebar-pinned-groups-divider-color);
+  background: var(--tabs-sidebar-section-boundary-color);
   opacity: 1;
   pointer-events: none;
   transition:
@@ -2863,28 +2881,24 @@ html, body, #app {
     opacity 140ms var(--sidebar-motion-ease);
 }
 
-.tabs-sidebar[data-group-unpin-preview='true'] .tabs-sidebar__pinned-groups-section[data-empty='true']::after {
+.tabs-sidebar__section-boundary[data-state='hidden']::before {
   opacity: 0;
 }
 
-.tabs-sidebar__pinned-groups-section[data-pending-drop='true'] {
-  --tabs-sidebar-pinned-groups-divider-color: color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 28%, transparent);
-}
-
-.tabs-sidebar__pinned-groups-section[data-divider-motion='fading']::after {
-  opacity: 0;
+.tabs-sidebar__section-boundary[data-pending-drop='true'] {
+  --tabs-sidebar-section-boundary-color: color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 28%, transparent);
 }
 
 .tabs-sidebar__pinned-groups-section .tabs-sidebar__group-row--header {
   padding: 0 8px;
 }
 
-:root.dark .tabs-sidebar__pinned-groups-section {
-  --tabs-sidebar-pinned-groups-divider-color: color-mix(in srgb, var(--theme-fg-primary) 16%, transparent);
+:root.dark .tabs-sidebar__section-boundary {
+  --tabs-sidebar-section-boundary-color: color-mix(in srgb, var(--theme-fg-primary) 16%, transparent);
 }
 
-:root.dark .tabs-sidebar__pinned-groups-section[data-pending-drop='true'] {
-  --tabs-sidebar-pinned-groups-divider-color: color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 34%, transparent);
+:root.dark .tabs-sidebar__section-boundary[data-pending-drop='true'] {
+  --tabs-sidebar-section-boundary-color: color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 34%, transparent);
 }
 
 .tabs-sidebar__item {
@@ -3600,24 +3614,15 @@ html, body, #app {
   transition: none !important;
 }
 
-.tabs-sidebar[data-tab-dragging='true']:not([data-group-pin-preview='true']):not([data-group-unpin-preview='true']) .tabs-sidebar__pinned-groups-section::after {
+.tabs-sidebar[data-tab-dragging='true']:not([data-group-pin-preview='true']):not([data-group-unpin-preview='true']) .tabs-sidebar__section-boundary::before {
   transition: none !important;
-}
-
-.tabs-sidebar[data-tab-dragging='true'][data-group-unpin-preview='true'] .tabs-sidebar__pinned-groups-section,
-.tabs-sidebar[data-tab-dragging='true'][data-group-pin-preview='true'] .tabs-sidebar__pinned-groups-section {
-  transition:
-    height var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease) !important,
-    margin var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease) !important,
-    padding var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease) !important,
-    opacity var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease) !important;
 }
 
 .tabs-sidebar[data-tab-dragging='true'][data-group-unpin-preview='true'] .tabs-sidebar__group-row,
 .tabs-sidebar[data-tab-dragging='true'][data-group-pin-preview='true'] .tabs-sidebar__group-row {
   transition:
-    height var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease) !important,
-    margin var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease) !important,
+    height var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease),
+    margin var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease),
     opacity var(--sidebar-group-row-exit-duration) var(--sidebar-motion-ease) !important;
 }
 

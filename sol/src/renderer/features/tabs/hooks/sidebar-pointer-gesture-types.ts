@@ -150,6 +150,10 @@ export type UseSidebarPointerGestureControllerOptions = {
     groupDropZoneRect: DOMRect | null
   }
   readPinnedDropZoneClientRect: () => DOMRect | null
+  readPinnedGroupSectionBoundaryModelClientYs: () => {
+    baseY: number | null
+    currentY: number | null
+  }
   readPinnedDropInsertionIndex: (
     pointer: { clientX: number; clientY: number },
     options?: { sourcePinned?: boolean; zoneRect?: DOMRect | null },

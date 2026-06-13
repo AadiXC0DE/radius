@@ -22,6 +22,7 @@ import {
   type SidebarRendererDragGhost,
 } from '@renderer/features/tabs/components/tabs-sidebar-drag-ghost'
 import { TabsSidebarPinnedSection } from '@renderer/features/tabs/components/tabs-sidebar-pinned-section'
+import { TabsSidebarSectionBoundary } from '@renderer/features/tabs/components/tabs-sidebar-section-boundary'
 import { useTabs } from '@renderer/features/tabs/context/tabs-context'
 import { useTabHoverCard } from '@renderer/features/tabs/hooks/use-tab-hover-card'
 import { useSidebarCollapsedGroupDwell } from '@renderer/features/tabs/hooks/use-sidebar-collapsed-group-dwell'
@@ -44,6 +45,7 @@ import { useSidebarTabDragController } from '@renderer/features/tabs/hooks/use-s
 import { useSidebarTabReorderShims } from '@renderer/features/tabs/hooks/use-sidebar-tab-reorder-shims'
 import {
   useSidebarMeasuredVerticalMotion,
+  useSidebarLogicalVerticalMotion,
   useSidebarMotionController,
 } from '@renderer/features/tabs/hooks/use-sidebar-motion-controller'
 import { useSidebarWidth } from '@renderer/features/tabs/hooks/use-sidebar-width'
@@ -73,8 +75,10 @@ import {
   buildSidebarTabGroupIdByTabId,
 } from '@renderer/features/tabs/lib/sidebar-tab-groups'
 import {
-  shouldFadeSidebarPinnedGroupDivider,
-} from '@renderer/features/tabs/lib/sidebar-pinned-section-layout'
+  SIDEBAR_PINNED_GROUP_SECTION_MARGIN_TOP_PX,
+  buildSidebarSectionsModel,
+  resolveSidebarPinnedGroupBoundaryTop,
+} from '@renderer/features/tabs/lib/sidebar-sections'
 import {
   applySidebarPinnedRuntimeTransformCommandFrame,
   buildSidebarPinnedRuntimeTransformCommand,
@@ -103,7 +107,10 @@ import {
 import {
   SIDEBAR_TAB_GEOMETRY,
 } from '@renderer/features/tabs/lib/sidebar-drag-constants'
-import { getScreenRect } from '@renderer/features/tabs/lib/sidebar-screen-geometry'
+import {
+  getScreenRect,
+  readSidebarRowLayoutRect,
+} from '@renderer/features/tabs/lib/sidebar-screen-geometry'
 import { useDragOrClick } from '@renderer/shared/hooks/use-drag-or-click'
 
 type SidebarStyle = CSSProperties & Record<`--${string}`, string | number | undefined>
@@ -187,12 +194,17 @@ function sidebarDebugElementSnapshot(element: HTMLElement | null | undefined) {
   return {
     className: element.className,
     dataset: {
+      boundaryId: element.dataset.boundaryId ?? null,
       dragState: element.dataset.dragState ?? null,
       dragging: element.dataset.dragging ?? null,
+      fromSection: element.dataset.fromSection ?? null,
       groupPinPreview: element.dataset.groupPinPreview ?? null,
       groupUnpinPreview: element.dataset.groupUnpinPreview ?? null,
       groupId: element.dataset.groupId ?? null,
       normalGroupPreview: element.dataset.normalGroupPreview ?? null,
+      state: element.dataset.state ?? null,
+      toSection: element.dataset.toSection ?? null,
+      visible: element.dataset.visible ?? null,
       rowKind: element.dataset.rowKind ?? null,
     },
     overflow: {
@@ -202,6 +214,86 @@ function sidebarDebugElementSnapshot(element: HTMLElement | null | undefined) {
     position: style.position,
     rect: sidebarDebugRect(element),
     transform: style.transform === 'none' ? null : style.transform,
+    zIndex: style.zIndex,
+  }
+}
+
+function sidebarDebugComputedStyleSnapshot(
+  element: HTMLElement | null | undefined,
+  pseudoElement?: string,
+) {
+  if (!element) return null
+  const style = window.getComputedStyle(element, pseudoElement)
+  return {
+    bottom: style.bottom,
+    display: style.display,
+    height: style.height,
+    left: style.left,
+    marginBottom: style.marginBottom,
+    marginTop: style.marginTop,
+    opacity: style.opacity,
+    overflow: {
+      x: style.overflowX,
+      y: style.overflowY,
+    },
+    paddingBottom: style.paddingBottom,
+    paddingTop: style.paddingTop,
+    position: style.position,
+    right: style.right,
+    transform: style.transform === 'none' ? null : style.transform,
+    transitionDelay: style.transitionDelay,
+    transitionDuration: style.transitionDuration,
+    transitionProperty: style.transitionProperty,
+    transitionTimingFunction: style.transitionTimingFunction,
+    zIndex: style.zIndex,
+  }
+}
+
+function sidebarDebugAnimationSnapshot(element: HTMLElement | null | undefined) {
+  if (!element) return []
+  return element.getAnimations({ subtree: false }).slice(0, 8).map((animation) => {
+    const timing = animation.effect?.getTiming()
+    return {
+      currentTime: typeof animation.currentTime === 'number'
+        ? Math.round(animation.currentTime * 100) / 100
+        : animation.currentTime,
+      delay: timing?.delay ?? null,
+      duration: timing?.duration ?? null,
+      fill: timing?.fill ?? null,
+      id: animation.id || null,
+      playState: animation.playState,
+      playbackRate: animation.playbackRate,
+    }
+  })
+}
+
+function sidebarDebugRowDomSnapshot(element: HTMLElement) {
+  const style = window.getComputedStyle(element)
+  return {
+    animations: sidebarDebugAnimationSnapshot(element),
+    className: element.className,
+    dataset: {
+      dragOverlay: element.dataset.dragOverlay ?? null,
+      dragOverlaySource: element.dataset.dragOverlaySource ?? null,
+      dragState: element.dataset.dragState ?? null,
+      groupId: element.dataset.groupId ?? null,
+      normalGroupPreview: element.dataset.normalGroupPreview ?? null,
+      pendingDrop: element.dataset.pendingDrop ?? null,
+      rowKind: element.dataset.rowKind ?? null,
+      tornOut: element.dataset.tornOut ?? null,
+    },
+    inlineStyle: {
+      opacity: element.style.opacity || null,
+      transform: element.style.transform || null,
+      willChange: element.style.willChange || null,
+    },
+    opacity: style.opacity,
+    rect: sidebarDebugRect(element),
+    transform: style.transform === 'none' ? null : style.transform,
+    transitionDelay: style.transitionDelay,
+    transitionDuration: style.transitionDuration,
+    transitionProperty: style.transitionProperty,
+    visibility: style.visibility,
     zIndex: style.zIndex,
   }
 }
@@ -234,13 +326,19 @@ function applyRendererDragGhostFrame(
 }
 
 type DraggingGroupOverlayRow = {
+  baseRect: {
+    height: number
+    left: number
+    top: number
+    width: number
+  }
   clone: HTMLElement
-  source: HTMLElement
 }
 
 type DraggingGroupOverlay = {
   container: HTMLDivElement
   groupId: string
+  hiddenSources: Set<HTMLElement>
   rows: DraggingGroupOverlayRow[]
 }
 
@@ -258,9 +356,11 @@ function sortedDraggingGroupRows(rowElements: ReadonlySet<HTMLElement>): HTMLEle
 function clearDraggingGroupOverlay() {
   const overlay = activeDraggingGroupOverlay
   if (!overlay) return
-  for (const { source } of overlay.rows) {
+  for (const source of overlay.hiddenSources) {
+    delete source.dataset.dragOverlaySource
     source.style.removeProperty('opacity')
     source.style.removeProperty('pointer-events')
+    source.style.removeProperty('transition')
   }
   overlay.container.remove()
   activeDraggingGroupOverlay = null
@@ -271,6 +371,7 @@ function cloneDraggingGroupRow(source: HTMLElement): HTMLElement {
   clone.removeAttribute('id')
   clone.setAttribute('aria-hidden', 'true')
   clone.dataset.dragOverlay = 'true'
+  delete clone.dataset.dragOverlaySource
   clone.querySelectorAll<HTMLElement>('[id]').forEach((element) => element.removeAttribute('id'))
   clone.querySelectorAll<HTMLElement>('button, input, [tabindex]').forEach((element) => {
     element.tabIndex = -1
@@ -283,16 +384,25 @@ function cloneDraggingGroupRow(source: HTMLElement): HTMLElement {
   return clone
 }
 
+function readDraggingGroupOverlayBaseRect(source: HTMLElement) {
+  const measuredRect = source.getBoundingClientRect()
+  const layoutRect = readSidebarRowLayoutRect(source)
+  const width = source.offsetWidth || measuredRect.width
+  const height = source.offsetHeight || measuredRect.height
+  return {
+    height,
+    left: layoutRect.left,
+    top: layoutRect.top,
+    width,
+  }
+}
+
 function ensureDraggingGroupOverlay(
   groupId: string,
   rowElements: readonly HTMLElement[],
 ): DraggingGroupOverlay {
   const current = activeDraggingGroupOverlay
-  const sourcesMatch =
-    current?.groupId === groupId &&
-    current.rows.length === rowElements.length &&
-    current.rows.every((row, index) => row.source === rowElements[index])
-  if (current && sourcesMatch) return current
+  if (current?.groupId === groupId) return current
 
   clearDraggingGroupOverlay()
   const container = document.createElement('div')
@@ -301,10 +411,13 @@ function ensureDraggingGroupOverlay(
   const rows = rowElements.map((source) => {
     const clone = cloneDraggingGroupRow(source)
     container.append(clone)
-    return { clone, source }
+    return {
+      baseRect: readDraggingGroupOverlayBaseRect(source),
+      clone,
+    }
   })
   document.body.append(container)
-  activeDraggingGroupOverlay = { container, groupId, rows }
+  activeDraggingGroupOverlay = { container, groupId, hiddenSources: new Set(), rows }
   return activeDraggingGroupOverlay
 }
 
@@ -313,20 +426,26 @@ function applyDraggingGroupVisualFrame(
   visual: DraggingGroupVisual,
 ) {
   const rowElements = groupRowElements.get(visual.groupId)
-  if (!rowElements) return
-  const sortedRows = sortedDraggingGroupRows(rowElements)
+  const sortedRows = rowElements ? sortedDraggingGroupRows(rowElements) : []
+  if (sortedRows.length === 0 && activeDraggingGroupOverlay?.groupId !== visual.groupId) return
   for (const element of sortedRows) {
     element.style.setProperty('--tabs-sidebar-group-drag-y', dragFramePx(visual.offsetY))
   }
   const overlay = ensureDraggingGroupOverlay(visual.groupId, sortedRows)
-  for (const { clone, source } of overlay.rows) {
+  for (const source of sortedRows) {
+    source.dataset.dragOverlaySource = 'true'
+    source.style.setProperty('transition', 'none', 'important')
     source.style.setProperty('opacity', '0', 'important')
     source.style.setProperty('pointer-events', 'none')
-    const rect = source.getBoundingClientRect()
-    clone.style.left = dragFramePx(rect.left)
-    clone.style.top = dragFramePx(rect.top)
-    clone.style.width = dragFramePx(rect.width)
-    clone.style.height = dragFramePx(rect.height)
+    overlay.hiddenSources.add(source)
+  }
+  for (const { baseRect, clone } of overlay.rows) {
+    Object.assign(clone.style, {
+      height: dragFramePx(baseRect.height),
+      left: dragFramePx(baseRect.left),
+      top: dragFramePx(baseRect.top + visual.offsetY),
+      width: dragFramePx(baseRect.width),
+    })
   }
 }
 
@@ -749,6 +868,57 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     ),
     [normalGroupDragPreviewGroupId, sidebarTabGroups],
   )
+  // Pinned groups by committed state, ignoring both drag preview directions.
+  // This is the section's true "base": during an unpin preview the dragged
+  // group is still pinned in state, so the base keeps its height and the
+  // flow compensation below can hold the normal list perfectly still.
+  const statePinnedTabGroups = useMemo(
+    () => sidebarTabGroups.filter((group) => group.pinned),
+    [sidebarTabGroups],
+  )
+  const pinnedGroupBaseTabMetadata = useMemo(() => {
+    const tabIds = new Set<number>()
+    const tabOrderById = new Map<number, number>()
+    let orderIndex = 0
+    for (const group of statePinnedTabGroups) {
+      for (const tabId of group.tabIds) {
+        tabIds.add(tabId)
+        tabOrderById.set(tabId, orderIndex)
+        orderIndex += 1
+      }
+    }
+    return { tabIds, tabOrderById }
+  }, [statePinnedTabGroups])
+  const pinnedGroupBaseTabIds = pinnedGroupBaseTabMetadata.tabIds
+  const pinnedGroupBaseTabOrderById = pinnedGroupBaseTabMetadata.tabOrderById
+  const pinnedGroupBaseTabSlotEntries = useMemo(
+    () => tabSlotEntries
+      .filter((entry) =>
+        pinnedGroupBaseTabIds.has(entry.tab.tabId) ||
+        entry.leaves.some((leaf) => pinnedGroupBaseTabIds.has(leaf.tabId)),
+      )
+      .sort((left, right) =>
+        resolvePinnedGroupEntryOrder(left, pinnedGroupBaseTabOrderById) -
+        resolvePinnedGroupEntryOrder(right, pinnedGroupBaseTabOrderById)
+      ),
+    [pinnedGroupBaseTabIds, pinnedGroupBaseTabOrderById, tabSlotEntries],
+  )
+  const pinnedGroupBaseSidebarSlots = useMemo(
+    () => buildSidebarSlotsWithPlaceholder(
+      pinnedGroupBaseTabSlotEntries,
+      statePinnedTabGroups,
+      (entry) => entry.tab.tabId,
+      (entry) => entry.leaves.map((leaf) => leaf.tabId),
+      null,
+    ),
+    [pinnedGroupBaseTabSlotEntries, statePinnedTabGroups],
+  )
+  const pinnedGroupBaseLayout = useMemo(
+    () => buildSidebarLayoutSnapshot({
+      slots: pinnedGroupBaseSidebarSlots,
+    }),
+    [pinnedGroupBaseSidebarSlots],
+  )
   const previewPinnedTabGroups = useMemo(() => {
     if (!pinnedGroupDragPreviewGroupId) return pinnedTabGroups
     const previewGroup = sidebarTabGroups.find((group) =>
@@ -848,7 +1018,11 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       activePreviewGroupId,
       animateRowsDuringGroupDrag: pinnedGroupReorderPreview !== null,
       draggingGroupId: draggingGroupVisual?.groupId ?? null,
-      holdRemovedGroupId: normalGroupDragPreviewGroupId,
+      // When a pin preview clears mid-drag, the dragged group's rows leave the
+      // pinned layout but remount into the normal list under the same rowKeys.
+      // Without a hold, this controller would issue exit fades against those
+      // freshly remounted elements (the row element map is shared).
+      holdRemovedGroupId: normalGroupDragPreviewGroupId ?? draggingGroupVisual?.groupId ?? null,
       isDraggingGroupVisual: Boolean(draggingGroupVisual),
       pendingPreviewTabId: renderPendingGroupDrop?.tabId ?? null,
       reorderingTabId,
@@ -942,6 +1116,16 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       setDraggingGroupVisual(next)
     }
   }, [sidebarGroupRowElementRefs])
+  // Pin/unpin previews remount the dragged group's rows into the other
+  // section. The fresh elements paint pristine (full opacity, translated under
+  // the pointer) until the next pointermove frame re-hides them behind the
+  // fixed overlay — a one-frame duplicate flash. Re-apply the visual frame in
+  // a layout effect so every render commits with the sources already hidden.
+  useLayoutEffect(() => {
+    const visual = draggingGroupVisualRef.current
+    if (!visual) return
+    applyDraggingGroupVisualFrame(sidebarGroupRowElementRefs.current, visual)
+  })
   useEffect(() => clearDraggingGroupOverlay, [])
 
   const cancelSidebarRuntimeReorderPreviewSettle = useCallback(() => {
@@ -1362,11 +1546,87 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       sidebarRowElementRefs.current.delete(SIDEBAR_FOOTER_RUNTIME_ROW_KEY)
     }
   }, [sidebarRowElementRefs])
-  const previousPinnedGroupsDividerBottomRef = useRef<number | null>(null)
-  const pinnedGroupsDividerFadeTimeoutRef = useRef<number | null>(null)
+  const pinnedGroupsBoundaryRef = useRef<HTMLDivElement | null>(null)
+  const previousPinnedGroupsDividerDebugRef = useRef<{
+    bottom: number | null
+    previewMode: string
+    totalHeight: number
+  } | null>(null)
   const pinnedGroupsDividerSignature = pinnedGroupRows
     .map((row) => `${row.motionKey}:${row.layout.top}:${row.layout.height}`)
     .join('|')
+  const pinnedGroupsPreviewMode =
+    pinnedGroupDragPreviewGroupId !== null
+      ? 'pin'
+      : normalGroupDragPreviewGroupId !== null
+        ? 'unpin'
+        : pinnedGroupReorderPreview !== null
+          ? 'pinned-reorder'
+          : 'none'
+  const groupDragPreviewFloating =
+    pinnedGroupDragPreviewGroupId !== null ||
+    normalGroupDragPreviewGroupId !== null
+  const keepPinnedGroupsSectionMountedForGroupDrag =
+    draggingGroupVisual !== null ||
+    groupDragPreviewFloating
+  const shouldRenderPinnedGroupsSection =
+    pinnedGroupRows.length > 0 ||
+    keepPinnedGroupsSectionMountedForGroupDrag
+  const pinnedGroupsSectionHeight =
+    pinnedGroupRows.length > 0
+      ? pinnedGroupLayout.totalHeight
+      : 0
+  // Both preview directions take real space immediately: the section reserves
+  // the projected target band in normal layout flow, while FLIP/WAAPI animates
+  // the displaced rows visually. Animating the flow height itself leaves one
+  // paint where the section is still zero-height and normal rows jump upward.
+  // Model-derived section boundary positions for drag hit-testing. The base
+  // boundary excludes preview rows (stable while a preview toggles); the
+  // current boundary is where the divider visually settles right now. Both
+  // are computed from layout model heights, never from mid-transition DOM
+  // rects, so preview-driven DOM mutations cannot flip drag decisions.
+  const pinnedGroupSectionBoundaryModelStateRef = useRef({
+    baseBoundaryTop: 0,
+    currentBoundaryTop: 0,
+  })
+  pinnedGroupSectionBoundaryModelStateRef.current = {
+    baseBoundaryTop: resolveSidebarPinnedGroupBoundaryTop({
+      pinnedGroupHeight:
+        pinnedGroupBaseLayout.rows.length > 0 ? pinnedGroupBaseLayout.totalHeight : 0,
+      pinnedGroupRowsLength: pinnedGroupBaseLayout.rows.length,
+    }),
+    currentBoundaryTop: resolveSidebarPinnedGroupBoundaryTop({
+      pinnedGroupHeight: pinnedGroupsSectionHeight,
+      pinnedGroupRowsLength: pinnedGroupRows.length,
+    }),
+  }
+  const readPinnedGroupSectionBoundaryModelClientYs = useCallback(() => {
+    const scrollArea = scrollAreaElementRef.current
+    if (!scrollArea) return { baseY: null, currentY: null }
+    const scrollAreaRect = scrollArea.getBoundingClientRect()
+    const contentTop = scrollAreaRect.top - scrollArea.scrollTop
+    const boundaryState = pinnedGroupSectionBoundaryModelStateRef.current
+    return {
+      baseY: contentTop + boundaryState.baseBoundaryTop,
+      currentY: contentTop + boundaryState.currentBoundaryTop,
+    }
+  }, [])
+  const pinnedGroupsSectionRefDebugStateRef = useRef({
+    pinnedGroupDragPreviewGroupId: null as string | null,
+    pinnedGroupLayoutTotalHeight: 0,
+    pinnedGroupReorderPreview: null as PinnedGroupReorderPreview | null,
+    pinnedGroupRows: [] as SidebarRenderRows,
+    pinnedGroupsSectionVisualHeight: 0,
+    pinnedGroupsPreviewMode: 'none',
+  })
+  pinnedGroupsSectionRefDebugStateRef.current = {
+    pinnedGroupDragPreviewGroupId,
+    pinnedGroupLayoutTotalHeight: pinnedGroupLayout.totalHeight,
+    pinnedGroupReorderPreview,
+    pinnedGroupRows,
+    pinnedGroupsSectionVisualHeight: pinnedGroupsSectionHeight,
+    pinnedGroupsPreviewMode,
+  }
   const holdNormalRowsDuringPinnedTabHandoff = useCallback(() => {
     const token = pinnedTabHandoffHoldTokenRef.current + 1
     pinnedTabHandoffHoldTokenRef.current = token
@@ -1382,9 +1642,17 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     (element: HTMLUListElement | null) => {
       pinnedGroupsSectionRef.current = element
       setPinnedGroupsSectionElement(element)
-      if (!element) {
-        previousPinnedGroupsDividerBottomRef.current = null
-      }
+      const debugState = pinnedGroupsSectionRefDebugStateRef.current
+      logSidebarDragDebugAlways('group-drag:pinned-groups-section:ref', {
+        mounted: Boolean(element),
+        pinnedGroupDragPreviewGroupId: debugState.pinnedGroupDragPreviewGroupId,
+        pinnedGroupLayoutTotalHeight: debugState.pinnedGroupLayoutTotalHeight,
+        pinnedGroupReorderPreview: debugState.pinnedGroupReorderPreview,
+        pinnedGroupsSectionVisualHeight: debugState.pinnedGroupsSectionVisualHeight,
+        pinnedGroupsPreviewMode: debugState.pinnedGroupsPreviewMode,
+        pinnedGroupRows: summarizeSidebarDebugRows(debugState.pinnedGroupRows),
+        rect: sidebarDebugRect(element),
+      })
     },
     [setPinnedGroupsSectionElement],
   )
@@ -1457,35 +1725,323 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   ])
 
   useLayoutEffect(() => {
-    const element = pinnedGroupsSectionRef.current
-    if (!element) return
+    const previous = previousPinnedGroupsDividerDebugRef.current
+    if (pinnedGroupsPreviewMode === 'none' && !previous) return
 
-    const nextBottom = element.getBoundingClientRect().bottom
-    const previousBottom = previousPinnedGroupsDividerBottomRef.current
-    previousPinnedGroupsDividerBottomRef.current = nextBottom
-    if (!shouldFadeSidebarPinnedGroupDivider({ nextBottom, previousBottom })) {
-      return
+    const pinnedGroupsSection = pinnedGroupsSectionRef.current
+    const pinnedGroupsBoundary = pinnedGroupsBoundaryRef.current
+    const layoutSectionRect = sidebarDebugRect(pinnedGroupsSection)
+    const layoutBoundaryRect = sidebarDebugRect(pinnedGroupsBoundary)
+    const layoutBottom = layoutBoundaryRect?.top ?? layoutSectionRect?.bottom ?? null
+    const previousBottom = previous?.bottom ?? null
+    const pendingDropTargetsPinnedGroup = Boolean(
+      renderPendingGroupDrop?.targetGroupId &&
+      pinnedTabGroups.some((group) => group.id === renderPendingGroupDrop.targetGroupId),
+    )
+    const pinnedGroupsBoundaryLogicalTop =
+      pinnedGroupRows.length > 0
+        ? SIDEBAR_PINNED_GROUP_SECTION_MARGIN_TOP_PX + pinnedGroupLayout.totalHeight
+        : 0
+
+    const logPinnedGroupsDividerGeometry = (phase: 'layout' | 'raf' | 'second-raf') => {
+      const currentSectionRect = sidebarDebugRect(pinnedGroupsSection)
+      const currentBoundaryRect = sidebarDebugRect(pinnedGroupsBoundary)
+      const currentScrollAreaRect = sidebarDebugRect(scrollAreaElementRef.current)
+      const currentBottom = currentBoundaryRect?.top ?? currentSectionRect?.bottom ?? null
+      const pinnedGroupsBoundaryLogicalClientY =
+        currentScrollAreaRect?.top !== undefined
+          ? Math.round((currentScrollAreaRect.top + pinnedGroupsBoundaryLogicalTop) * 100) / 100
+          : null
+      const dividerDeltaY =
+        previousBottom !== null && currentBottom !== null
+          ? Math.round((currentBottom - previousBottom) * 100) / 100
+          : null
+      logSidebarDragDebugAlways('group-drag:pinned-divider:geometry', {
+        dividerBottom: currentBottom,
+        dividerDeltaY,
+        normalGroupDragPreviewGroupId,
+        normalList: sidebarDebugElementSnapshot(stripRef.current),
+        pendingDropTargetsPinnedGroup,
+        phase,
+        pinnedGroupDragPreviewGroupId,
+        pinnedGroupLayoutTotalHeight: pinnedGroupLayout.totalHeight,
+        pinnedGroupReorderPreview,
+        pinnedGroupsSectionVisualHeight: pinnedGroupsSectionHeight,
+        pinnedGroupsBoundaryLogicalClientY,
+        pinnedGroupsBoundaryLogicalTop,
+        pinnedGroupsBoundary: sidebarDebugElementSnapshot(pinnedGroupsBoundary),
+        pinnedGroupsBoundaryLineStyle: sidebarDebugComputedStyleSnapshot(pinnedGroupsBoundary, '::before'),
+        pinnedGroupsPreviewMode,
+        pinnedGroupsRows: summarizeSidebarDebugRows(pinnedGroupRows),
+        pinnedGroupsSection: sidebarDebugElementSnapshot(pinnedGroupsSection),
+        pinnedGroupsSectionComputedStyle: sidebarDebugComputedStyleSnapshot(pinnedGroupsSection),
+        previousDividerBottom: previousBottom,
+        previousPreviewMode: previous?.previewMode ?? null,
+        previousTotalHeight: previous?.totalHeight ?? null,
+        renderPendingGroupDrop,
+        scrollArea: sidebarDebugElementSnapshot(scrollAreaElementRef.current),
+      })
     }
 
-    element.dataset.dividerMotion = 'fading'
-    if (pinnedGroupsDividerFadeTimeoutRef.current !== null) {
-      window.clearTimeout(pinnedGroupsDividerFadeTimeoutRef.current)
+    logPinnedGroupsDividerGeometry('layout')
+    previousPinnedGroupsDividerDebugRef.current =
+      pinnedGroupsPreviewMode === 'none'
+        ? null
+        : {
+            bottom: layoutBottom,
+            previewMode: pinnedGroupsPreviewMode,
+            totalHeight: pinnedGroupLayout.totalHeight,
+          }
+
+    let secondRafId: number | null = null
+    const rafId = window.requestAnimationFrame(() => {
+      logPinnedGroupsDividerGeometry('raf')
+      secondRafId = window.requestAnimationFrame(() => {
+        logPinnedGroupsDividerGeometry('second-raf')
+      })
+    })
+    return () => {
+      window.cancelAnimationFrame(rafId)
+      if (secondRafId !== null) window.cancelAnimationFrame(secondRafId)
     }
-    pinnedGroupsDividerFadeTimeoutRef.current = window.setTimeout(() => {
-      if (element.dataset.dividerMotion === 'fading') {
-        delete element.dataset.dividerMotion
-      }
-      pinnedGroupsDividerFadeTimeoutRef.current = null
-    }, 140)
-  }, [pinnedGroupsDividerSignature])
+  }, [
+    normalGroupDragPreviewGroupId,
+    pinnedGroupDragPreviewGroupId,
+    pinnedGroupLayout.totalHeight,
+    pinnedGroupReorderPreview,
+    pinnedGroupRows,
+    pinnedGroupsDividerSignature,
+    pinnedGroupsSectionHeight,
+    pinnedGroupsPreviewMode,
+    pinnedTabGroups,
+    renderPendingGroupDrop,
+    stripRef,
+  ])
 
   useEffect(() => {
-    return () => {
-      if (pinnedGroupsDividerFadeTimeoutRef.current !== null) {
-        window.clearTimeout(pinnedGroupsDividerFadeTimeoutRef.current)
-      }
+    // Stay attached when previewMode returns to 'none' so the exit-direction
+    // section transitions (height shrinking back) are logged too.
+    const element = pinnedGroupsSectionRef.current
+    if (!element) return
+    const boundary = pinnedGroupsBoundaryRef.current
+
+    const handleTransitionEvent = (event: TransitionEvent) => {
+      if (event.target !== element) return
+      logSidebarDragDebugAlways('group-drag:pinned-divider:transition', {
+        elapsedTime: event.elapsedTime,
+        eventType: event.type,
+        normalGroupDragPreviewGroupId,
+        pinnedGroupDragPreviewGroupId,
+        pinnedGroupLayoutTotalHeight: pinnedGroupLayout.totalHeight,
+        pinnedGroupReorderPreview,
+        pinnedGroupsBoundary: sidebarDebugElementSnapshot(boundary),
+        pinnedGroupsBoundaryLineStyle: sidebarDebugComputedStyleSnapshot(boundary, '::before'),
+        pinnedGroupsPreviewMode,
+        pinnedGroupsSection: sidebarDebugElementSnapshot(element),
+        pinnedGroupsSectionComputedStyle: sidebarDebugComputedStyleSnapshot(element),
+        propertyName: event.propertyName,
+        pseudoElement: event.pseudoElement || null,
+      })
     }
-  }, [])
+
+    element.addEventListener('transitionrun', handleTransitionEvent)
+    element.addEventListener('transitionend', handleTransitionEvent)
+    element.addEventListener('transitioncancel', handleTransitionEvent)
+    return () => {
+      element.removeEventListener('transitionrun', handleTransitionEvent)
+      element.removeEventListener('transitionend', handleTransitionEvent)
+      element.removeEventListener('transitioncancel', handleTransitionEvent)
+    }
+  }, [
+    normalGroupDragPreviewGroupId,
+    pinnedGroupDragPreviewGroupId,
+    pinnedGroupLayout.totalHeight,
+    pinnedGroupReorderPreview,
+    pinnedGroupsDividerSignature,
+    pinnedGroupsPreviewMode,
+  ])
+
+  useLayoutEffect(() => {
+    const shouldLogPinnedRows =
+      sidebarDragVisualActive ||
+      pinnedGroupsPreviewMode !== 'none' ||
+      pinnedGroupRows.length > 0
+    if (!shouldLogPinnedRows) return
+
+    const logPinnedRowsDom = (phase: 'layout' | 'raf' | 'second-raf') => {
+      const section = pinnedGroupsSectionRef.current
+      const boundary = pinnedGroupsBoundaryRef.current
+      const directRows = section
+        ? Array.from(section.children).filter((child): child is HTMLElement =>
+            child instanceof HTMLElement &&
+            child.classList.contains('tabs-sidebar__group-row')
+          )
+        : []
+      const overlay = document.querySelector<HTMLElement>('.tabs-sidebar__group-drag-overlay')
+      const overlayRows = overlay
+        ? Array.from(overlay.querySelectorAll<HTMLElement>('.tabs-sidebar__group-row'))
+        : []
+      const rowRefSnapshots = pinnedGroupRows
+        .map((row) => {
+          const element = sidebarRowElementRefs.current.get(row.renderKey)
+          return element
+            ? {
+                renderKey: row.renderKey,
+                snapshot: sidebarDebugRowDomSnapshot(element),
+              }
+            : {
+                renderKey: row.renderKey,
+                snapshot: null,
+              }
+        })
+
+      logSidebarDragDebugAlways('group-drag:pinned-rows:dom', {
+        draggingGroupVisual,
+        normalGroupDragPreviewGroupId,
+        phase,
+        pinnedGroupDragPreviewGroupId,
+        pinnedGroupLayoutTotalHeight: pinnedGroupLayout.totalHeight,
+        pinnedGroupReorderPreview,
+        pinnedGroupsPreviewMode,
+        pinnedGroupsRows: summarizeSidebarDebugRows(pinnedGroupRows),
+        rowRefSnapshots,
+        rows: directRows.map(sidebarDebugRowDomSnapshot),
+        section: sidebarDebugElementSnapshot(section),
+        sectionStyle: sidebarDebugComputedStyleSnapshot(section),
+        sectionBoundary: sidebarDebugElementSnapshot(boundary),
+        sectionBoundaryLineStyle: sidebarDebugComputedStyleSnapshot(boundary, '::before'),
+        overlay: sidebarDebugElementSnapshot(overlay),
+        overlayRows: overlayRows.map(sidebarDebugRowDomSnapshot),
+      })
+    }
+
+    logPinnedRowsDom('layout')
+    let secondRafId: number | null = null
+    const rafId = window.requestAnimationFrame(() => {
+      logPinnedRowsDom('raf')
+      secondRafId = window.requestAnimationFrame(() => {
+        logPinnedRowsDom('second-raf')
+      })
+    })
+    return () => {
+      window.cancelAnimationFrame(rafId)
+      if (secondRafId !== null) window.cancelAnimationFrame(secondRafId)
+    }
+  }, [
+    draggingGroupVisual,
+    normalGroupDragPreviewGroupId,
+    pinnedGroupDragPreviewGroupId,
+    pinnedGroupLayout.totalHeight,
+    pinnedGroupReorderPreview,
+    pinnedGroupRows,
+    pinnedGroupsDividerSignature,
+    pinnedGroupsPreviewMode,
+    sidebarDragVisualActive,
+    sidebarRowElementRefs,
+  ])
+
+  // Mirror of the pinned-rows DOM logger for the normal list: the unpin
+  // direction remounts the dragged group's rows here, and the release commit
+  // reveals them here, neither of which the pinned-section logger can see.
+  useLayoutEffect(() => {
+    const shouldLogNormalRows =
+      sidebarDragVisualActive ||
+      normalGroupDragPreviewGroupId !== null ||
+      pinnedGroupDragPreviewGroupId !== null
+    if (!shouldLogNormalRows) return
+
+    const logNormalRowsDom = (phase: 'layout' | 'raf' | 'second-raf') => {
+      const list = stripRef.current
+      const directRows = list
+        ? Array.from(list.children)
+            .filter((child): child is HTMLElement => child instanceof HTMLElement)
+            .slice(0, 10)
+        : []
+      const overlay = document.querySelector<HTMLElement>('.tabs-sidebar__group-drag-overlay')
+      logSidebarDragDebugAlways('group-drag:normal-rows:dom', {
+        draggingGroupVisual,
+        list: sidebarDebugElementSnapshot(list),
+        normalGroupDragPreviewGroupId,
+        overlay: sidebarDebugElementSnapshot(overlay),
+        phase,
+        pinnedGroupDragPreviewGroupId,
+        pinnedGroupsPreviewMode,
+        rows: directRows.map(sidebarDebugRowDomSnapshot),
+        sidebarDragVisualActive,
+      })
+    }
+
+    logNormalRowsDom('layout')
+    let secondRafId: number | null = null
+    const rafId = window.requestAnimationFrame(() => {
+      logNormalRowsDom('raf')
+      secondRafId = window.requestAnimationFrame(() => {
+        logNormalRowsDom('second-raf')
+      })
+    })
+    return () => {
+      window.cancelAnimationFrame(rafId)
+      if (secondRafId !== null) window.cancelAnimationFrame(secondRafId)
+    }
+  }, [
+    draggingGroupVisual,
+    normalGroupDragPreviewGroupId,
+    pinnedGroupDragPreviewGroupId,
+    pinnedGroupsPreviewMode,
+    renderRows,
+    sidebarDragVisualActive,
+    stripRef,
+  ])
+
+  useEffect(() => {
+    if (!sidebarDragVisualActive && pinnedGroupsPreviewMode === 'none') return
+    const section = pinnedGroupsSectionRef.current
+    if (!section) return
+
+    const handleRowMotionEvent = (event: TransitionEvent | AnimationEvent) => {
+      const target = event.target
+      if (!(target instanceof HTMLElement)) return
+      const row = target.closest<HTMLElement>('.tabs-sidebar__group-row')
+      if (!row || !section.contains(row)) return
+
+      logSidebarDragDebugAlways('group-drag:pinned-rows:motion-event', {
+        animationName: event instanceof AnimationEvent ? event.animationName : null,
+        elapsedTime: event.elapsedTime,
+        eventType: event.type,
+        normalGroupDragPreviewGroupId,
+        pinnedGroupDragPreviewGroupId,
+        pinnedGroupLayoutTotalHeight: pinnedGroupLayout.totalHeight,
+        pinnedGroupReorderPreview,
+        pinnedGroupsPreviewMode,
+        propertyName: event instanceof TransitionEvent ? event.propertyName : null,
+        pseudoElement: event instanceof TransitionEvent ? event.pseudoElement || null : null,
+        row: sidebarDebugRowDomSnapshot(row),
+        section: sidebarDebugElementSnapshot(section),
+      })
+    }
+
+    section.addEventListener('transitionrun', handleRowMotionEvent)
+    section.addEventListener('transitionend', handleRowMotionEvent)
+    section.addEventListener('transitioncancel', handleRowMotionEvent)
+    section.addEventListener('animationstart', handleRowMotionEvent)
+    section.addEventListener('animationend', handleRowMotionEvent)
+    section.addEventListener('animationcancel', handleRowMotionEvent)
+    return () => {
+      section.removeEventListener('transitionrun', handleRowMotionEvent)
+      section.removeEventListener('transitionend', handleRowMotionEvent)
+      section.removeEventListener('transitioncancel', handleRowMotionEvent)
+      section.removeEventListener('animationstart', handleRowMotionEvent)
+      section.removeEventListener('animationend', handleRowMotionEvent)
+      section.removeEventListener('animationcancel', handleRowMotionEvent)
+    }
+  }, [
+    normalGroupDragPreviewGroupId,
+    pinnedGroupDragPreviewGroupId,
+    pinnedGroupLayout.totalHeight,
+    pinnedGroupReorderPreview,
+    pinnedGroupsPreviewMode,
+    sidebarDragVisualActive,
+  ])
 
   const createSidebarDragPreviewSnapshot = useCallback(
     (
@@ -1707,6 +2263,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     readPinnedDropGeometryClientRects,
     readPinnedDropInsertionIndex,
     readPinnedDropZoneClientRect,
+    readPinnedGroupSectionBoundaryModelClientYs,
     readPinnedPreviewLayout,
     readPinnedPreviewTargetTable,
     readPinnedPreviewTargetScreenRect,
@@ -1800,17 +2357,69 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     ungroupTabGroup,
   })
 
+  // Normal rows displaced by the pin preview (between the divider and the
+  // dragged group's source slot) must FLIP-animate instead of being held.
+  // Keep the flag up for one render after the preview clears too — that is
+  // the commit where the rows shift back, so gating on the current value
+  // alone would snap them.
+  const previousPinnedGroupDragPreviewGroupIdRef = useRef<string | null>(null)
+  const pinnedGroupDragPreviewRecentlyActive =
+    pinnedGroupDragPreviewGroupId !== null ||
+    previousPinnedGroupDragPreviewGroupIdRef.current !== null
+  previousPinnedGroupDragPreviewGroupIdRef.current = pinnedGroupDragPreviewGroupId
+  // Symmetric latch for the unpin direction: the render where the unpin
+  // preview clears is when the section regrows and the list rows shift back.
+  const previousNormalGroupDragPreviewGroupIdRef = useRef<string | null>(null)
+  const normalGroupDragPreviewRecentlyActive =
+    normalGroupDragPreviewGroupId !== null ||
+    previousNormalGroupDragPreviewGroupIdRef.current !== null
+  previousNormalGroupDragPreviewGroupIdRef.current = normalGroupDragPreviewGroupId
+  const groupDragPreviewRecentlyActive =
+    pinnedGroupDragPreviewRecentlyActive || normalGroupDragPreviewRecentlyActive
   const effectiveSidebarMotionContext = useMemo(() => ({
     ...sidebarMotionContext,
+    animateRowsDuringGroupDrag:
+      Boolean(sidebarMotionContext.animateRowsDuringGroupDrag) ||
+      groupDragPreviewRecentlyActive,
+    containerOffsetSplitGroupId: groupDragPreviewRecentlyActive
+      ? pinnedGroupDragPreviewGroupId ??
+        normalGroupDragPreviewGroupId ??
+        draggingGroupVisual?.groupId ??
+        null
+      : null,
     holdRowsForPinnedTabHandoff: holdNormalRowsForPinnedTabHandoff,
-    holdRemovedGroupId: pinnedGroupDragPreviewGroupId,
-  }), [holdNormalRowsForPinnedTabHandoff, pinnedGroupDragPreviewGroupId, sidebarMotionContext])
+    // The dragged group's rows leave this layout both when a pin preview
+    // begins and when an unpin preview clears; in both cases they remount
+    // into the pinned section under the same rowKeys (shared element map),
+    // so exit fades would hit the freshly remounted elements.
+    holdRemovedGroupId: pinnedGroupDragPreviewGroupId ?? draggingGroupVisual?.groupId ?? null,
+  }), [
+    draggingGroupVisual,
+    groupDragPreviewRecentlyActive,
+    holdNormalRowsForPinnedTabHandoff,
+    normalGroupDragPreviewGroupId,
+    pinnedGroupDragPreviewGroupId,
+    sidebarMotionContext,
+  ])
+  // The enabled gate needs the same one-render latch: the render where the
+  // pin preview clears is exactly when the displaced rows shift back, and a
+  // disabled controller would snap them instead of planning the return moves.
   const normalSidebarMotionEnabled =
     !sidebarMotionSuppressed ||
-    normalGroupDragPreviewGroupId !== null
+    groupDragPreviewRecentlyActive
+  // The pinned controller needs the same latch: during pin/unpin previews it
+  // owns the rows inside the section, and a disabled controller both skips the
+  // return-move plans at exit and cancels in-flight animations mid-frame.
   const pinnedGroupSidebarMotionEnabled =
     !sidebarMotionSuppressed ||
-    pinnedGroupReorderPreview !== null
+    pinnedGroupReorderPreview !== null ||
+    groupDragPreviewRecentlyActive
+  const effectivePinnedGroupMotionContext = useMemo(() => ({
+    ...pinnedGroupMotionContext,
+    animateRowsDuringGroupDrag:
+      Boolean(pinnedGroupMotionContext.animateRowsDuringGroupDrag) ||
+      groupDragPreviewRecentlyActive,
+  }), [groupDragPreviewRecentlyActive, pinnedGroupMotionContext])
 
   useLayoutEffect(() => {
     const dragRelatedStateActive =
@@ -1871,6 +2480,8 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       missingRowRefs,
       normalGroupDragPreviewGroupId,
       normalRows: summarizeSidebarDebugRows(renderRows),
+      normalSidebarMotionEnabled,
+      pinnedGroupSidebarMotionEnabled,
       pinnedGroupDragPreviewGroupId,
       pinnedGroupReorderPreview,
       pinnedGroups: summarizeSidebarDebugGroups(visualPinnedTabGroups),
@@ -1899,9 +2510,11 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     draggingGroupVisual,
     draggingTabId,
     normalGroupDragPreviewGroupId,
+    normalSidebarMotionEnabled,
     pinnedGroupDragPreviewGroupId,
     pinnedGroupReorderPreview,
     pinnedGroupRows,
+    pinnedGroupSidebarMotionEnabled,
     renderPendingGroupDrop,
     renderRows,
     reorderingTabId,
@@ -1925,7 +2538,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   })
   useSidebarMotionController({
     containerRef: pinnedGroupsSectionRef,
-    context: pinnedGroupMotionContext,
+    context: effectivePinnedGroupMotionContext,
     enabled: pinnedGroupSidebarMotionEnabled,
     layout: pinnedGroupLayout,
     rowElementsRef: sidebarRowElementRefs,
@@ -2002,18 +2615,42 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     if (!shouldStartSidebarWindowDrag(event)) return
     handleSidebarWindowDragPointerDown(event)
   }, [handleSidebarWindowDragPointerDown])
-  const groupDragPreviewFloating =
-    pinnedGroupDragPreviewGroupId !== null ||
-    normalGroupDragPreviewGroupId !== null
-  const shouldRenderPinnedGroupsSection =
-    pinnedGroupRows.length > 0 ||
-    normalGroupDragPreviewGroupId !== null
   const pinnedGroupsSectionStyle = useMemo<CSSProperties | undefined>(
-    () => shouldRenderPinnedGroupsSection
-      ? { height: `${pinnedGroupLayout.totalHeight}px` }
-      : undefined,
-    [pinnedGroupLayout.totalHeight, shouldRenderPinnedGroupsSection],
+    () => {
+      if (!shouldRenderPinnedGroupsSection) return undefined
+      return {
+        height: `${pinnedGroupsSectionHeight}px`,
+      }
+    },
+    [
+      pinnedGroupsSectionHeight,
+      shouldRenderPinnedGroupsSection,
+    ],
   )
+  const pendingDropTargetsPinnedGroup = Boolean(
+    renderPendingGroupDrop?.targetGroupId &&
+    pinnedTabGroups.some((group) => group.id === renderPendingGroupDrop.targetGroupId),
+  )
+  const sidebarSections = useMemo(() => buildSidebarSectionsModel({
+    groupDragPreviewActive: groupDragPreviewFloating,
+    normalRowsLength: renderRows.length,
+    pendingDropTargetsPinnedGroup,
+    pinnedGroupHeight: pinnedGroupsSectionHeight,
+    pinnedGroupRowsLength: pinnedGroupRows.length,
+    pinnedGroupSectionMounted: shouldRenderPinnedGroupsSection,
+  }), [
+    groupDragPreviewFloating,
+    pendingDropTargetsPinnedGroup,
+    pinnedGroupRows.length,
+    pinnedGroupsSectionHeight,
+    renderRows.length,
+    shouldRenderPinnedGroupsSection,
+  ])
+  useSidebarLogicalVerticalMotion({
+    elementRef: pinnedGroupsBoundaryRef,
+    motionKey: sidebarSections.pinnedGroupBoundary.motionKey,
+    top: sidebarSections.pinnedGroupBoundary.top,
+  })
   const scrollAreaStyle = useMemo<CSSProperties | undefined>(
     () => groupDragPreviewFloating
       ? {
@@ -2030,6 +2667,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       className="tabs-sidebar"
       data-collapsed={collapsed ? 'true' : 'false'}
       data-group-pin-preview={pinnedGroupDragPreviewGroupId !== null ? 'true' : 'false'}
+      data-group-preview-flow-immediate={groupDragPreviewRecentlyActive ? 'true' : 'false'}
       data-group-unpin-preview={normalGroupDragPreviewGroupId !== null ? 'true' : 'false'}
       data-normal-tabs-scrolled={normalTabsScrolledUnderPinned ? 'true' : 'false'}
       data-resizing={isResizingSidebar ? 'true' : 'false'}
@@ -2079,13 +2717,8 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
           <ul
             ref={setPinnedGroupsSectionRefs}
             className="tabs-sidebar__pinned-groups-section"
-            data-empty={pinnedGroupRows.length === 0 ? 'true' : 'false'}
-            data-pending-drop={
-              renderPendingGroupDrop?.targetGroupId &&
-              pinnedTabGroups.some((group) => group.id === renderPendingGroupDrop.targetGroupId)
-                ? 'true'
-                : 'false'
-            }
+            data-empty={sidebarSections.pinnedTabGroups.empty ? 'true' : 'false'}
+            data-section-id={sidebarSections.pinnedTabGroups.id}
             style={pinnedGroupsSectionStyle}
           >
             <TabsSidebarRows
@@ -2099,6 +2732,11 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
             />
           </ul>
         ) : null}
+
+        <TabsSidebarSectionBoundary
+          boundary={sidebarSections.pinnedGroupBoundary}
+          boundaryRef={pinnedGroupsBoundaryRef}
+        />
 
         <ul ref={stripRef} className="tabs-sidebar__list">
           <TabsSidebarRows
