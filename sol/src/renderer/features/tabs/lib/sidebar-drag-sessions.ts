@@ -68,8 +68,11 @@ export type SidebarGroupDragSession = {
   groupId: string
   groupRect: DOMRect
   lastClientY: number
-  normalGroupPreviewBoundaryY: number | null
+  lastNormalTargetIndex: number | null
+  lastPinnedCrossingLogKey: string | null
+  lastPinnedGroupTargetIndex: number | null
   normalGroupPreviewActive: boolean
+  placementProjection: SidebarGroupPlacementProjection | null
   pinnedGroupPreviewActive: boolean
   lastTargetIndex: number | null
   latestScreenPoint: ScreenPoint
@@ -81,6 +84,10 @@ export type SidebarGroupDragSession = {
   startY: number
   visualOffsetY: number
 }
+
+export type SidebarGroupPlacementProjection =
+  | { section: 'normal'; targetOrderIndex: number | null }
+  | { section: 'pinned'; targetGroupIndex: number | null }
 
 export type SidebarTabDragGroupReentryMemory = Pick<
   SidebarTabDragSession,
@@ -203,8 +210,11 @@ export function createPressedSidebarGroupDragSession({
     groupId,
     groupRect,
     lastClientY: startY,
-    normalGroupPreviewBoundaryY: null,
+    lastNormalTargetIndex: null,
+    lastPinnedCrossingLogKey: null,
+    lastPinnedGroupTargetIndex: null,
     normalGroupPreviewActive: false,
+    placementProjection: null,
     pinnedGroupPreviewActive: false,
     lastTargetIndex: null,
     latestScreenPoint,

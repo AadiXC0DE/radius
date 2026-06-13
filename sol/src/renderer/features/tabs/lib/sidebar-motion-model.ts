@@ -108,6 +108,13 @@ export type SidebarMotionContext = {
   activePreviewGroupId?: string | null
   animateRowsDuringGroupDrag?: boolean
   containerOffsetY?: number
+  /**
+   * During a group pin/unpin preview, the normal list container can move while
+   * the dragged group is structurally removed/inserted inside that same list.
+   * Rows before the source group should ride the container; rows at/after the
+   * source need the measured offset to cancel local compaction.
+   */
+  containerOffsetSplitGroupId?: string | null
   durationMs?: number
   draggingGroupId?: string | null
   easing?: string
@@ -122,17 +129,23 @@ export type SidebarMotionContext = {
   isDraggingGroupVisual?: boolean
   pendingPreviewTabId?: number | null
   reorderingTabId?: number | null
+  /**
+   * When a container's screen motion is animated externally, FLIP deltas can
+   * stay container-relative: rows ride that external transition while transforms
+   * animate only their relative displacement.
+   */
+  suppressMeasuredContainerOffsetY?: boolean
 }
 
 type SidebarRenderRowKind = SidebarRenderRow<{ slotId: string }>['kind']
 
-function rowGroupId(row: SidebarRenderRow<{ slotId: string }>): string | null {
+function rowGroupId<TabEntry extends { slotId: string }>(row: SidebarRenderRow<TabEntry>): string | null {
   if (row.kind === 'group-header' || row.kind === 'group-tab') return row.group.id
   if (row.kind === 'group-spacer') return row.groupId
   return null
 }
 
-function rowTabId(row: SidebarRenderRow<{ slotId: string }>): number | null {
+function rowTabId<TabEntry extends { slotId: string }>(row: SidebarRenderRow<TabEntry>): number | null {
   if (row.kind === 'group-tab' || row.kind === 'ungrouped-tab') return row.tabId
   return null
 }
@@ -215,6 +228,37 @@ function isPinnedGroupSoftHoldReason(reason: SidebarMotionReason): boolean {
   return reason === 'pinned-group-entry' || reason === 'pinned-group-exit-top'
 }
 
+function resolveContainerOffsetSplitTop<TabEntry extends { slotId: string }>(
+  previous: SidebarLayoutSnapshot<TabEntry> | null,
+  next: SidebarLayoutSnapshot<TabEntry>,
+  groupId: string | null | undefined,
+): number | null {
+  if (!groupId) return null
+  let top: number | null = null
+  const readRows = (rows: readonly SidebarRenderRow<TabEntry>[]) => {
+    for (const row of rows) {
+      if (rowGroupId(row) !== groupId) continue
+      top = top === null ? row.layout.top : Math.min(top, row.layout.top)
+    }
+  }
+  readRows(previous?.rows ?? [])
+  readRows(next.rows)
+  return top
+}
+
+function resolveRowContainerOffsetY<TabEntry extends { slotId: string }>(
+  row: SidebarRenderRow<TabEntry>,
+  previousRow: SidebarRenderRow<TabEntry> | undefined,
+  containerOffsetY: number,
+  splitTop: number | null,
+): number {
+  if (splitTop === null) return containerOffsetY
+  const rowTop = previousRow?.layout.top ?? row.layout.top
+  return rowTop >= splitTop - SIDEBAR_MOTION_DEFAULTS.epsilonPx
+    ? containerOffsetY
+    : 0
+}
+
 export function planSidebarGhostMotion(input: {
   current: SidebarMotionGhostState | null
   durationMs?: number
@@ -250,12 +294,23 @@ export function planSidebarMotion<TabEntry extends { slotId: string }>(
   const durationMs = context.durationMs ?? SIDEBAR_MOTION_DEFAULTS.durationMs
   const easing = context.easing ?? SIDEBAR_MOTION_DEFAULTS.easing
   const containerOffsetY = context.containerOffsetY ?? 0
+  const containerOffsetSplitTop = resolveContainerOffsetSplitTop(
+    previous,
+    next,
+    context.containerOffsetSplitGroupId,
+  )
   const previousRows = new Map(previous?.rows.map((row) => [row.motionKey, row]) ?? [])
   const nextRows = new Map(next.rows.map((row) => [row.motionKey, row]))
   const commands: SidebarMotionCommand[] = []
 
   for (const row of next.rows) {
     const previousRow = previousRows.get(row.motionKey)
+    const rowContainerOffsetY = resolveRowContainerOffsetY(
+      row,
+      previousRow,
+      containerOffsetY,
+      containerOffsetSplitTop,
+    )
     const holdReason = shouldHoldRow(row, {
       activePreviewGroupId: context.activePreviewGroupId ?? null,
       animateRowsDuringGroupDrag: context.animateRowsDuringGroupDrag ?? false,
@@ -270,11 +325,11 @@ export function planSidebarMotion<TabEntry extends { slotId: string }>(
     let softHoldDelta: SidebarMotionPoint | null = null
     if (holdReason) {
       const hasContainerMotion =
-        Math.abs(containerOffsetY) >= SIDEBAR_MOTION_DEFAULTS.epsilonPx
+        Math.abs(rowContainerOffsetY) >= SIDEBAR_MOTION_DEFAULTS.epsilonPx
       const canPromoteSoftHoldToMove =
         previousRow && hasContainerMotion && isPinnedGroupSoftHoldReason(holdReason)
       if (canPromoteSoftHoldToMove) {
-        softHoldDelta = layoutDelta(previousRow.layout, row.layout, containerOffsetY)
+        softHoldDelta = layoutDelta(previousRow.layout, row.layout, rowContainerOffsetY)
       }
       if (
         !softHoldDelta ||
@@ -315,7 +370,7 @@ export function planSidebarMotion<TabEntry extends { slotId: string }>(
     }
 
     const delta =
-      softHoldDelta ?? layoutDelta(previousRow.layout, row.layout, containerOffsetY)
+      softHoldDelta ?? layoutDelta(previousRow.layout, row.layout, rowContainerOffsetY)
     if (
       Math.abs(delta.x) < SIDEBAR_MOTION_DEFAULTS.epsilonPx &&
       Math.abs(delta.y) < SIDEBAR_MOTION_DEFAULTS.epsilonPx
