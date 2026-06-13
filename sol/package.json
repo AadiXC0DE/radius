@@ -9,6 +9,7 @@
   "scripts": {
     "predev": "pnpm build:release-kit-sdk && pnpm build:native:addons && pnpm build:internal-pages && pnpm build:pi-runtime-extension",
     "dev": "sh -c 'unset USE_LOCAL_LINK_ELECTRON ELECTRON_OVERRIDE_DIST_PATH; export NODE_PATH=\"$PWD/node_modules${NODE_PATH:+:$NODE_PATH}\"; export ELECTRON_EXEC_PATH=\"$(node ./scripts/resolve-electron-exec-path.cjs)\"; exec electron-vite dev'",
+    "dev:pi-oauth-page": "tsx scripts/preview-pi-oauth-page.ts",
     "dev:internal-pages": "INTERNAL_PAGE=${INTERNAL_PAGE:-newtab} vite build --watch --config internal-pages.vite.config.ts",
     "build": "pnpm build:release-kit-sdk && pnpm build:native:addons && electron-vite build && pnpm build:internal-pages && pnpm build:pi-runtime-extension && pnpm lint:release-packaging",
     "build:mac": "./scripts/build-mac.sh",

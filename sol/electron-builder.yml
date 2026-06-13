@@ -31,6 +31,16 @@ extraResources:
     to: assets
     filter:
       - '**/*'
+  - from: ../packages/brand/src/assets/logos
+    to: assets/auth/logos
+    filter:
+      - logomark.png
+      - round-logo-on-white.png
+  - from: ../packages/brand/src/fonts/dm-sans
+    to: assets/auth/fonts/dm-sans
+    filter:
+      - dm-sans-400.ttf
+      - dm-sans-700.ttf
   - from: native
     to: native
     filter:

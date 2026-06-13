@@ -427,16 +427,21 @@ function providerSecondaryAction(
 }
 
 function providerPrimaryButton(
-  provider: PiInferenceProviderDefinition,
+  provider: PiInferenceProviderDefinition & { id: PiInferenceProviderId },
   auth: ProviderAuthSnapshot,
   connectState: ReturnType<typeof getNativeChatAgentConnectState>,
-): Pick<NativeSettingsChatAgentSnapshot, 'buttonLabel' | 'buttonStyle' | 'buttonEnabled' | 'menuActionLabel'> {
+): Pick<
+  NativeSettingsChatAgentSnapshot,
+  'buttonLabel' | 'buttonAccessoryLabel' | 'buttonStyle' | 'buttonEnabled' | 'menuActionLabel' | 'buttonAccessoryActionPayload'
+> {
   if (connectState === 'running') {
     return {
       buttonLabel: 'Opening...',
+      buttonAccessoryLabel: 'Cancel',
       buttonStyle: 'primary',
       buttonEnabled: false,
       menuActionLabel: 'Opening...',
+      buttonAccessoryActionPayload: { type: 'cancel-agent', agent: provider.id },
     }
   }
   if (connectState === 'success' && !auth.connected) {
