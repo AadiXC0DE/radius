@@ -39,7 +39,7 @@ export function ProfilesProvider({ children }: { children: React.ReactNode }) {
 
   // The macOS native settings panel mutates profile state out of band (e.g.
   // changing a profile colour). Subscribe to the main-process push so the
-  // chrome tint and profile list refresh without requiring a window switch.
+  // accent tokens and profile list refresh without requiring a window switch.
   React.useEffect(() => {
     const unsubscribe = onProfilesUpdated(() => {
       void refreshProfiles()

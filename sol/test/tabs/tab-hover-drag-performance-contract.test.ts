@@ -589,6 +589,11 @@ test('sidebar drag performance tracing is opt-in and covers the remaining hot-pa
     /--tabs-sidebar-sticky-background|\.tabs-sidebar__pinned-section \{[^}]*backdrop-filter:/,
     'pinned tabs should not use a separate frosted overlay that changes the sidebar color',
   )
+  assert.doesNotMatch(
+    css,
+    /\.window-titlebar,\s*\.window-content,\s*\.tabs-sidebar,\s*\.browser-top-bar,\s*\.browser-bookmarks-bar\s*\{[\s\S]*?backdrop-filter:/,
+    'window glass should come from native vibrancy, not a renderer backdrop-filter that samples the active page',
+  )
   assert.match(
     tabsSidebar,
     /<TabsSidebarPinnedSection[\s\S]*?\/>\s*<div[\s\S]*?className="tabs-sidebar__scroll-area"[\s\S]*?onScroll=\{handleSidebarScroll\}/,
