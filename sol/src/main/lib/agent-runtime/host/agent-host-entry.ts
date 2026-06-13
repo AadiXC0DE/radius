@@ -83,6 +83,13 @@ const PI_AGENT_END_FINALIZE_GRACE_MS = 250
 // wait much longer — but still finalize with the stored outcome rather than
 // hanging the turn if the continuation never materializes.
 const PI_CONTINUATION_FALLBACK_MS = 180_000
+// After a compaction completes, pi may continue the agent even when the event's
+// willRetry is false — `_runAutoCompaction` returns `hasQueuedMessages()`, so a
+// queued/steering message resumes the turn. That continuation's agent_start
+// reopens the turn (clearing finalization), but it can take longer than the
+// post-agent_end grace to arrive; wait a beat longer so the resume is not
+// finalized out from under, while still bounding the idle case to ~1.5s.
+const PI_POST_COMPACTION_FINALIZE_GRACE_MS = 1_500
 const providerRetryCoordinator = new PiProviderRetryCoordinator()
 
 type PiRpcResponse = {
@@ -629,14 +636,16 @@ function handlePiLine(session: PiSession, line: string): void {
   }
 
   if (event.type === 'compaction_end' && run.pendingFinalization) {
-    // After compaction, pi either continues the agent (compaction willRetry)
-    // or finishes its post-turn work; fall back to the short grace window so
-    // the turn finalizes with the outcome stored at agent_end.
+    // After compaction, pi may continue the agent: explicitly when willRetry is
+    // set (overflow recovery / retry), or implicitly when it had queued messages
+    // to deliver. willRetry only flags the former, so even when it is false a
+    // resume can still arrive — wait long enough for that continuation's
+    // agent_start (which reopens the turn) instead of the 250ms agent_end grace.
     const willRetry = (event as PiRawEvent & { willRetry?: unknown }).willRetry === true
     deferPiRunFinalization(
       session,
       run,
-      willRetry ? PI_CONTINUATION_FALLBACK_MS : PI_AGENT_END_FINALIZE_GRACE_MS,
+      willRetry ? PI_CONTINUATION_FALLBACK_MS : PI_POST_COMPACTION_FINALIZE_GRACE_MS,
     )
   }
 }
