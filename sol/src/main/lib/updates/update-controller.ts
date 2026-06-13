@@ -39,9 +39,11 @@ const buildMetadata = getSolBrowserBuildMetadata()
 const updateDebugLoggingEnabled =
   process.env.SOL_BROWSER_DEBUG_UPDATES === '1' ||
   process.env.RELEASE_KIT_DEBUG_UPDATES === '1'
+type UpdateRestartWindowCloseGuardDisarm = () => void
+type UpdateRestartWindowCloseGuardArm = () => UpdateRestartWindowCloseGuardDisarm
 let beforeInstallBrowserShellUpdate: (() => Promise<void> | void) | null = null
-let armUpdateRestartWindowCloseGuard: (() => (() => void) | void) | null = null
-let disarmUpdateRestartWindowCloseGuard: (() => void) | null = null
+let armUpdateRestartWindowCloseGuard: UpdateRestartWindowCloseGuardArm | null = null
+let disarmUpdateRestartWindowCloseGuard: UpdateRestartWindowCloseGuardDisarm | null = null
 
 function logSolUpdateDebug(message: string, metadata?: unknown): void {
   if (!updateDebugLoggingEnabled) return
@@ -64,11 +66,22 @@ function broadcastState(next: BrowserShellUpdateState): void {
   }
 }
 
+function disarmUpdateRestartWindowCloseGuardIfArmed(): void {
+  disarmUpdateRestartWindowCloseGuard?.()
+  disarmUpdateRestartWindowCloseGuard = null
+}
+
+function shouldDisarmUpdateRestartWindowCloseGuard(next: BrowserShellUpdateState): boolean {
+  return next.status !== 'installing'
+}
+
 function syncControllerState(next: ReleaseKitElectronUpdateState): BrowserShellUpdateState {
   state = withSolUpdateState(next)
-  if (state.status === 'error') {
-    disarmUpdateRestartWindowCloseGuard?.()
-    disarmUpdateRestartWindowCloseGuard = null
+  if (
+    disarmUpdateRestartWindowCloseGuard &&
+    shouldDisarmUpdateRestartWindowCloseGuard(state)
+  ) {
+    disarmUpdateRestartWindowCloseGuardIfArmed()
   }
   syncUpdateProgressWindow(state)
   broadcastState(state)
@@ -329,9 +342,8 @@ function installPreparedBrowserShellUpdate(): BrowserShellUpdateActionResult {
     disarmUpdateRestartWindowCloseGuard = armUpdateRestartWindowCloseGuard?.() ?? null
   }
   const result = toSolActionResult(releaseKitUpdates.install())
-  if (!result.ok) {
-    disarmUpdateRestartWindowCloseGuard?.()
-    disarmUpdateRestartWindowCloseGuard = null
+  if (!result.ok || shouldDisarmUpdateRestartWindowCloseGuard(result.state)) {
+    disarmUpdateRestartWindowCloseGuardIfArmed()
   }
   return result
 }
@@ -447,7 +459,7 @@ function registerUpdateIpc(): void {
 
 export function setupBrowserShellAutoUpdater(options: {
   beforeInstall?: () => Promise<void> | void
-  armRestartWindowCloseGuard?: () => (() => void) | void
+  armRestartWindowCloseGuard?: UpdateRestartWindowCloseGuardArm
 } = {}): void {
   beforeInstallBrowserShellUpdate = options.beforeInstall ?? null
   armUpdateRestartWindowCloseGuard = options.armRestartWindowCloseGuard ?? null
