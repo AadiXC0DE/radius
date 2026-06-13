@@ -697,10 +697,12 @@ export class IncrementalAgentProcessor {
       // Task tools (subagents) should render as standalone cards with spinner/shimmer
       // They should NOT be absorbed into interleaved batches
       const isTaskTool = toolName === 'task'
-      
-      if (isTaskTool) {
-        // Task tools close the current batch and render standalone with spinner/shimmer
-        // This ensures the Task card is visible during subagent execution
+      // Context compaction is runtime housekeeping, not agent exploration; it
+      // renders as its own status row instead of joining a "Ran …" group.
+      const isCompactionTool = toolName === 'picompaction'
+
+      if (isTaskTool || isCompactionTool) {
+        // Standalone tools close the current batch so their dedicated UI stays visible.
         this.closeCurrentInterleavedBatch(runId, evt.timestampMs)
       } else if (isInspectorNativeTool(item.toolName)) {
         // Inspector native tools (screenshot, navigate, scroll) close the batch

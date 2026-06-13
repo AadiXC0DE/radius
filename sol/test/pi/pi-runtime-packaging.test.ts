@@ -50,8 +50,8 @@ test('Sol packages runtime dependencies used by production main-process agents',
   const lockfile = await readFile(join(repoRoot, 'pnpm-lock.yaml'), 'utf8')
   const solImporter = lockfile.match(/^ {2}sol:\n([\s\S]*?)(?=^ {2}\S|\npackages:)/m)?.[1] ?? ''
 
-  assert.equal(packageJson.dependencies?.['@earendil-works/pi-coding-agent'], '0.74.0')
-  assert.equal(packageJson.dependencies?.['@earendil-works/pi-ai'], '0.74.0')
+  assert.equal(packageJson.dependencies?.['@earendil-works/pi-coding-agent'], '0.79.1')
+  assert.equal(packageJson.dependencies?.['@earendil-works/pi-ai'], '0.79.1')
   assert.equal(packageJson.dependencies?.['better-sqlite3'], undefined)
   assert.equal(packageJson.dependencies?.['rope-sequence'], undefined)
   assert.equal(packageJson.devDependencies?.['@types/better-sqlite3'], undefined)
@@ -65,11 +65,11 @@ test('Sol packages runtime dependencies used by production main-process agents',
   assert.match(builder, /dmg:\n(?:[\s\S]*?\n)? {2}icon: resources\/build\/icons\/sol-prod\.icns/)
   assert.match(
     solImporter,
-    /'@earendil-works\/pi-coding-agent':[\s\S]*specifier: 0\.74\.0/,
+    /'@earendil-works\/pi-coding-agent':[\s\S]*specifier: 0\.79\.1/,
   )
   assert.match(
     solImporter,
-    /'@earendil-works\/pi-ai':[\s\S]*specifier: 0\.74\.0/,
+    /'@earendil-works\/pi-ai':[\s\S]*specifier: 0\.79\.1/,
   )
   assert.doesNotMatch(solImporter, /better-sqlite3/)
   assert.doesNotMatch(solImporter, /rope-sequence/)

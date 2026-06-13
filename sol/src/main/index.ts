@@ -229,6 +229,7 @@ import { registerRepostFormDialogHandlers } from '@main/features/navigation/repo
 import { registerChooserHandlers } from '@main/features/permissions/choosers'
 import { registerFileDialogHandlers } from '@main/features/permissions/file-dialogs'
 import { registerPermissionsHandlers } from '@main/features/permissions/permissions'
+import { registerPasswordSavePromptHandlers } from '@main/features/passwords/password-save-prompt'
 import { configurePictureInPictureExperience } from '@main/lib/picture-in-picture'
 import { registerPrintHandlers } from '@main/features/print/print'
 import { registerPrintPreviewSurfaceHandlers } from '@main/features/print/print-preview-surface'
@@ -1746,6 +1747,7 @@ app.whenReady().then(async () => {
     (windowId) => profileWindowManager.getWindowProfileId(windowId),
   )
   registerPermissionsHandlers()
+  registerPasswordSavePromptHandlers()
   registerJavaScriptDialogHandlers()
   registerExternalProtocolDialogHandlers()
   registerProtocolHandlerPickerDialogHandlers()

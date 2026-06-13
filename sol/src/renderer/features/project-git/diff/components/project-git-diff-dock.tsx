@@ -229,10 +229,15 @@ export function ProjectGitDiffDockLayout({
   }, [isResizingDock])
 
   return (
-    <div ref={rootRef} className="relative flex h-full min-h-0 flex-1 overflow-hidden">
+    <div
+      ref={rootRef}
+      className="relative flex h-full min-h-0 flex-1 overflow-hidden"
+      style={{ borderRadius: 'inherit' }}
+    >
       <div
         className="absolute inset-y-0 left-0 flex min-w-0 flex-col overflow-hidden"
         style={{
+          borderRadius: 'inherit',
           right: activeDockWidth,
           transition: isResizingDock ? 'none' : 'right 180ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}

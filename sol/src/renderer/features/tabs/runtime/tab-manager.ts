@@ -46,8 +46,32 @@ export interface TabManagerSnapshot {
 type PasswordPromptCapableWebContents = WebContentsHandle & {
   passwords?: {
     setSavePromptEnabled?: (enabled: boolean) => Promise<void>
+    onSaveRequest?: (handler: (event: PasswordSaveRequestEvent) => void) => () => void
   }
 }
+
+export type PasswordSaveDecision = 'save' | 'decline' | 'never'
+
+export interface PasswordSaveRequestEvent {
+  origin: string
+  username: string
+  isUpdate: boolean
+  existingId?: string
+  preventDefault?: () => void
+  resolve?: (decision: boolean | PasswordSaveDecision) => void
+}
+
+export interface BrowserPasswordSavePromptRequest {
+  id: string
+  webContents: WebContentsHandle
+  origin: string
+  username: string
+  isUpdate: boolean
+  existingId?: string
+  resolve: (decision: PasswordSaveDecision) => void
+}
+
+export const BROWSER_PASSWORD_SAVE_REQUEST_EVENT = 'browser-shell:password-save-request'
 
 type InstalledWebAppRecord = {
   appId: string
@@ -112,6 +136,13 @@ type PromptRequestEvent = Event & {
 
 interface PerTabSubscription {
   cleanups: Array<() => void>
+}
+
+function randomRequestId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}:${crypto.randomUUID()}`
+  }
+  return `${prefix}:${Date.now()}:${Math.random().toString(36).slice(2)}`
 }
 
 function scheduleManagerSnapshotEmit(callback: () => void): void {
@@ -939,12 +970,32 @@ export class TabManager {
       this.updateObservedStateInternal(wc, initialObservedState)
     }
 
-    const passwordCapable = wc as PasswordPromptCapableWebContents
-    void passwordCapable.passwords?.setSavePromptEnabled?.(true).catch((error) => {
-      console.warn('[tab-manager] failed to enable password save prompt', error)
-    })
-
     const cleanups: Array<() => void> = []
+    const passwordCapable = wc as PasswordPromptCapableWebContents
+    void passwordCapable.passwords?.setSavePromptEnabled?.(false).catch((error) => {
+      console.warn('[tab-manager] failed to disable built-in password save prompt', error)
+    })
+    const unsubscribePasswordSaveRequest = passwordCapable.passwords?.onSaveRequest?.((event) => {
+      event.preventDefault?.()
+      window.dispatchEvent(new CustomEvent<BrowserPasswordSavePromptRequest>(
+        BROWSER_PASSWORD_SAVE_REQUEST_EVENT,
+        {
+          detail: {
+            id: randomRequestId(`password-save:${wc.id}`),
+            webContents: wc,
+            origin: event.origin,
+            username: event.username,
+            isUpdate: event.isUpdate,
+            existingId: event.existingId,
+            resolve: (decision) => {
+              event.resolve?.(decision)
+            },
+          },
+        },
+      ))
+    })
+    if (unsubscribePasswordSaveRequest) cleanups.push(unsubscribePasswordSaveRequest)
+
     const emit = () => this.emitSoon()
     const refreshChromeWebStoreBranding = () => {
       void applyChromeWebStoreBranding(wc).catch((error) => {
