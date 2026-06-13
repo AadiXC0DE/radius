@@ -9,6 +9,7 @@ import {
   BrowserSaveSkillParams,
   BrowserTabsParams,
   DoneParams,
+  FigmaCopySvgParams,
 } from './parameter-schemas.ts'
 import {
   prepareBrowserClaimTabArguments,
@@ -16,6 +17,7 @@ import {
   prepareBrowserObserveArguments,
   prepareBrowserRunArguments,
   prepareBrowserSaveSkillArguments,
+  prepareFigmaCopySvgArguments,
   sanitizeObjectInput,
 } from './prepare-arguments.ts'
 import type { ToolDefinition } from '../types.ts'
@@ -134,5 +136,30 @@ const BROWSER_HARNESS_TOOL_DEFINITIONS_RAW: Omit<ToolDefinition, 'label'>[] = [
 ]
 
 export const BROWSER_HARNESS_TOOL_DEFINITIONS: ToolDefinition[] = BROWSER_HARNESS_TOOL_DEFINITIONS_RAW.map(
+  (definition) => ({ ...definition, label: getBrowserHarnessDisplayName(definition.name) }),
+)
+
+// Site-specific tools. Registered alongside the rest of the harness surface but
+// only activated when the active tab is on the matching site (see the
+// `before_agent_start` gate in `index.ts`).
+const FIGMA_BROWSER_TOOL_DEFINITIONS_RAW: Omit<ToolDefinition, 'label'>[] = [
+  {
+    name: 'figma_copy_svg',
+    description:
+      'Export a Figma node as SVG from the open Figma editor, without a plugin or API token. Drives Figma\'s own Main menu → Edit → Copy as → Copy as SVG and reads the SVG off the clipboard, then writes it to a file and returns the path plus shape-count metadata so you can confirm it is not an empty node. Only available on a figma.com tab. Pass nodeUrl (with ?node-id=…) to select a specific node, or omit it to export the current selection.',
+    promptSnippet:
+      'figma_copy_svg: export the selected Figma node (or a nodeUrl) as SVG to a file; returns savedPath, byteLength, shapeCount, looksEmpty, and singleRectOnly. Prefer this over driving the Copy-as-SVG menu by hand.',
+    promptGuidelines: [
+      'Use figma_copy_svg instead of synthesizing the Copy-as-SVG context menu via browser_run/CDP — it is the supported, reliable path.',
+      'Pass { nodeUrl } with a ?node-id=… URL to select and export a specific node; omit it to export whatever is currently selected.',
+      'Check looksEmpty before reporting success. Treat singleRectOnly as a soft warning that the export may just be a background rectangle, but do not call it empty without other context.',
+    ],
+    parameters: FigmaCopySvgParams,
+    prepareArguments: prepareFigmaCopySvgArguments,
+    execute: async (_toolCallId, params) => executeBrowserHarnessRpcTool('figma_copy_svg', params),
+  },
+]
+
+export const FIGMA_BROWSER_TOOL_DEFINITIONS: ToolDefinition[] = FIGMA_BROWSER_TOOL_DEFINITIONS_RAW.map(
   (definition) => ({ ...definition, label: getBrowserHarnessDisplayName(definition.name) }),
 )

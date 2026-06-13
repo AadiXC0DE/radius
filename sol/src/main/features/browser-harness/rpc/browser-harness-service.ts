@@ -79,6 +79,8 @@ class BrowserHarnessService {
         return this.operations.runCode(context, input)
       case 'browser_save_skill':
         return this.operations.saveSkill(context, input)
+      case 'figma_copy_svg':
+        return this.operations.figmaCopySvg(context, input)
       default:
         throw new Error(`Unsupported browser harness method: ${payload.method ?? 'unknown'}`)
     }

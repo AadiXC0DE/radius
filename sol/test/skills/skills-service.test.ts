@@ -177,6 +177,28 @@ test('browser-shell skills service exposes the bundled captcha solver skill for 
   })
 })
 
+test('browser-shell skills service exposes the bundled figma cookie skill for Pi', async () => {
+  await withTempSkills(async () => {
+    const defaultPaths = getDefaultSkillPaths()
+    const figmaSkillPath = defaultPaths.find((path) =>
+      path.endsWith(join('assets', 'default-skills', 'figma', 'SKILL.md'))
+    )
+
+    assert.ok(figmaSkillPath)
+    const content = await readFile(figmaSkillPath, 'utf8')
+    assert.match(content, /name: figma/)
+    assert.match(content, /figmaApi/)
+    assert.match(content, /multiplayer WebSocket/)
+
+    // The skill is a router that defers detail to references (progressive disclosure).
+    const refDir = join(figmaSkillPath.replace(/SKILL\.md$/, ''), 'references')
+    for (const ref of ['cookie-endpoints.md', 'dev-mode-read.md', 'design-to-code.md', 'writes.md']) {
+      assert.match(content, new RegExp(`references/${ref.replace('.', '\\.')}`))
+      await readFile(join(refDir, ref), 'utf8') // throws if the referenced file is missing
+    }
+  })
+})
+
 test('browser-shell skills service exposes the bundled github skill for Pi', async () => {
   await withTempSkills(async () => {
     const defaultPaths = getDefaultSkillPaths()

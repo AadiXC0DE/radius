@@ -7,6 +7,7 @@ export const BROWSER_HARNESS_ACTIVE_TOOL_NAMES = [
   'browser_claim_tab',
   'browser_run',
   'browser_save_skill',
+  'figma_copy_svg',
   'done',
 ] as const
 
@@ -117,6 +118,16 @@ const TOOL_METADATA: Record<BrowserHarnessToolName, BrowserHarnessToolMetadata> 
     completedTitle: 'Saved browser skill',
     failedTitle: 'Browser skill save failed',
     displayName: 'Save browser skill',
+  },
+  figma_copy_svg: {
+    name: 'figma_copy_svg',
+    layer: 'native',
+    active: true,
+    noun: 'Figma SVG export',
+    runningTitle: 'Exporting Figma SVG',
+    completedTitle: 'Exported Figma SVG',
+    failedTitle: 'Figma SVG export failed',
+    displayName: 'Figma copy SVG',
   },
   done: {
     name: 'done',
