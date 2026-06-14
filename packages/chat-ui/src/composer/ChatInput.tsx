@@ -250,8 +250,10 @@ export function ChatInput({
   const queuedMessages = queueFeature?.messages ?? []
   const hasAttachments = attachmentItems.length > 0
   const hasQueuedMessages = queuedMessages.length > 0
+  const nextQueuedMessageId = queuedMessages[0]?.id
   const isDragOver = attachmentFeature?.isDragOver ?? false
   const canSend = value.trim().length > 0 || hasAttachments
+  const canSteerQueuedMessage = Boolean(nextQueuedMessageId && queueFeature?.onSteer)
   const actionQueuesWhileStreaming = isStreaming && canSend && typeof editor?.onQueueWithContent === 'function'
   const actionIsStop = isStreaming && !actionQueuesWhileStreaming && typeof onStop === 'function'
   const actionDisabled = actionIsStop ? false : disabled || sendDisabled || !canSend
@@ -427,19 +429,27 @@ export function ChatInput({
       !disabled &&
       !sendDisabled &&
       isStreaming &&
-      canSend
+      (canSend || canSteerQueuedMessage)
     ) {
       if (editor?.isSendBlocked?.(editorRef.current) === true) {
         return false
       }
 
-      if (event.metaKey && !event.ctrlKey && !event.altKey && editor?.onSteerWithContent) {
-        event.preventDefault()
-        editor.onSteerWithContent(getCurrentEditorContent())
-        return true
+      if (event.metaKey && !event.ctrlKey && !event.altKey) {
+        if (canSend && editor?.onSteerWithContent) {
+          event.preventDefault()
+          editor.onSteerWithContent(getCurrentEditorContent())
+          return true
+        }
+
+        if (!canSend && nextQueuedMessageId && queueFeature?.onSteer) {
+          event.preventDefault()
+          queueFeature.onSteer(nextQueuedMessageId)
+          return true
+        }
       }
 
-      if (!event.metaKey && !event.ctrlKey && !event.altKey && editor?.onQueueWithContent) {
+      if (canSend && !event.metaKey && !event.ctrlKey && !event.altKey && editor?.onQueueWithContent) {
         event.preventDefault()
         editor.onQueueWithContent(getCurrentEditorContent())
         return true
