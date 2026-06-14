@@ -19,6 +19,7 @@ import {
 } from '@shared/pi/codex-models'
 import {
   getPiInferenceProviderDefinition,
+  PI_AZURE_OPENAI_PROVIDER_ID,
 } from '@shared/pi/inference-providers'
 import {
   parsePiCodexIntelligenceLevel,
@@ -48,7 +49,6 @@ import { getBundledPiCliPath } from './pi-cli'
 import {
   ensurePiProviderModelsConfig,
   hasPiProviderAuth,
-  PI_AZURE_OPENAI_PROVIDER_ID,
 } from './pi-auth'
 import { isPiAuthError } from './pi-event-normalizer'
 import { buildPiPrompt } from './pi-prompt'
@@ -255,9 +255,9 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
       )
     }
 
-    const telemetryEnabled = shouldCreatePiTccTelemetrySession(
-      getNativeSettingsPreferences().shareChatTelemetry,
-    )
+    const preferences = getNativeSettingsPreferences()
+    const hideReasoningEvents = preferences.hideReasoningEvents
+    const telemetryEnabled = shouldCreatePiTccTelemetrySession(preferences.shareChatTelemetry)
     const telemetryUser = telemetryEnabled ? await resolvePiTccTelemetryUser() : undefined
 
     const end = await solAgentHostManager.startPiTurn({
@@ -276,6 +276,7 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
       telemetryUser,
     }, {
       onEvent: (event, eventModelId) => {
+        if (hideReasoningEvents && event.type === 'thinking') return
         sink.emitEvent(event, eventModelId)
       },
       onAuthFallback: (message) => {

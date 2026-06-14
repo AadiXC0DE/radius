@@ -263,6 +263,7 @@ export type NativeSettingsAction =
         | 'devServerPort'
         | 'agentCompletionSound'
         | 'shareChatTelemetry'
+        | 'hideReasoningEvents'
         | 'arrowKeysMoveElement'
         | 'tabLayout'
         | 'shareContentData'

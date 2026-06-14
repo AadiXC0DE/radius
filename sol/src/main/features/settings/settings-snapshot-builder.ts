@@ -1095,6 +1095,15 @@ export async function buildNativeSettingsSnapshot(
                 value: !preferences.shareChatTelemetry,
               },
             }),
+            infoRow('hide-reasoning-events', 'Hide reasoning events', {
+              description: 'Hide streamed agent reasoning updates for every chat provider.',
+              checkboxValue: preferences.hideReasoningEvents,
+              actionPayload: {
+                type: 'update-preference',
+                key: 'hideReasoningEvents',
+                value: !preferences.hideReasoningEvents,
+              },
+            }),
             infoRow('completion-sound', 'Agent Completion Sound', {
               checkboxValue: preferences.agentCompletionSound,
               actionPayload: {
