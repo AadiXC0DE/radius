@@ -18,6 +18,9 @@ import {
   PI_OPENAI_CODEX_PROVIDER_ID,
   type PiInferenceProviderId,
 } from '../../../shared/pi/inference-providers.ts'
+import {
+  getPiCatalogModel,
+} from '../../../shared/pi/codex-models.ts'
 import type {
   PiCodexModelOption,
   PiRuntimeModelOverridesByProvider,
@@ -1393,10 +1396,30 @@ function parseAzureOpenAIBaseUrl(value: string): { baseUrl: string; deploymentNa
   return { baseUrl: trimmed }
 }
 
-function azureDeploymentModelConfig(deploymentName: string): Record<string, unknown> {
+function formatAzureContextWindow(value: number | undefined): string | null {
+  if (!value || !Number.isFinite(value)) return null
+  if (value >= 1_000_000) return `${Math.round(value / 100_000) / 10}M`
+  if (value >= 1_000) return `${Math.round(value / 1_000)}K`
+  return String(value)
+}
+
+// Pi registers configured Azure `models[]` entries with `contextWindow ?? 128000`,
+// so a bare `{ id, name }` deployment entry makes Pi compact at 128K even when the
+// underlying model has a far larger window. When the deployment maps to a known
+// logical model (e.g. gpt-5.5), copy the context window / max output Pi employs
+// for that model from its catalog so compaction uses the truthful budget.
+function azureDeploymentModelConfig(
+  deploymentName: string,
+  logicalModelId?: string,
+): Record<string, unknown> {
+  const catalog = logicalModelId
+    ? getPiCatalogModel(PI_AZURE_OPENAI_PROVIDER_ID, logicalModelId)
+    : undefined
   return {
     id: deploymentName,
     name: deploymentName,
+    ...(catalog?.contextWindow ? { contextWindow: catalog.contextWindow } : {}),
+    ...(catalog?.maxTokens ? { maxTokens: catalog.maxTokens } : {}),
   }
 }
 
@@ -1405,15 +1428,30 @@ function azureDeploymentModelOption(
   label: string,
   modelId = deploymentName,
 ): PiCodexModelOption {
+  const catalog = modelId !== deploymentName
+    ? getPiCatalogModel(PI_AZURE_OPENAI_PROVIDER_ID, modelId)
+    : undefined
+  const thinking = catalog
+    ? Boolean(catalog.reasoning)
+    : modelId !== deploymentName && modelId.startsWith('gpt-5')
+  const supportsImages = catalog
+    ? (catalog.input?.includes('image') ?? false)
+    : modelId !== deploymentName && modelId.startsWith('gpt-5')
+  const contextWindow = formatAzureContextWindow(catalog?.contextWindow)
+  const maxOutput = formatAzureContextWindow(catalog?.maxTokens)
+  const capabilities = [
+    contextWindow ? `${contextWindow} context` : null,
+    maxOutput ? `${maxOutput} max output` : null,
+  ].filter(Boolean).join(', ')
   return {
     modelId,
     runtimeModelId: `${PI_AZURE_OPENAI_PROVIDER_ID}/${modelId}`,
     label,
     description: modelId === deploymentName
       ? 'Azure OpenAI deployment configured in Pi models.json.'
-      : `Azure OpenAI deployment for ${modelId}.`,
-    thinking: modelId !== deploymentName && modelId.startsWith('gpt-5'),
-    supportsImages: modelId !== deploymentName && modelId.startsWith('gpt-5'),
+      : `Azure OpenAI deployment for ${modelId}${capabilities ? ` (${capabilities})` : ''}.`,
+    thinking,
+    supportsImages,
   }
 }
 
@@ -1582,19 +1620,49 @@ function ensurePiProviderModelsConfigFields(
       changed = true
     }
   } else {
-    const realModels = nextConfig.models.filter((model) => modelConfigDeploymentName(model))
-    if (realModels.length !== nextConfig.models.length) {
-      nextConfig = realModels.length > 0
-        ? {
-            ...nextConfig,
-            models: realModels.map((model) => (
-              isRecord(model) ? model : azureDeploymentModelConfig(String(model))
-            )),
-          }
-        : {
-            ...nextConfig,
-            models: undefined,
-          }
+    // Map each deployment back to the logical model it serves so model entries
+    // can carry the context window / max output Pi actually employs.
+    const deploymentToModelId = new Map<string, string>()
+    for (const { modelId, deploymentName } of azureDeploymentMapEntries(nextConfig)) {
+      deploymentToModelId.set(deploymentName, modelId)
+    }
+
+    const normalizedModels: Record<string, unknown>[] = []
+    let modelsChanged = false
+    for (const model of nextConfig.models) {
+      const deploymentName = modelConfigDeploymentName(model)
+      if (!deploymentName) {
+        modelsChanged = true
+        continue
+      }
+      const logicalModelId = deploymentToModelId.get(deploymentName)
+      if (isRecord(model)) {
+        const catalog = logicalModelId
+          ? getPiCatalogModel(PI_AZURE_OPENAI_PROVIDER_ID, logicalModelId)
+          : undefined
+        const additions: Record<string, unknown> = {}
+        if (model.contextWindow === undefined && catalog?.contextWindow) {
+          additions.contextWindow = catalog.contextWindow
+        }
+        if (model.maxTokens === undefined && catalog?.maxTokens) {
+          additions.maxTokens = catalog.maxTokens
+        }
+        if (Object.keys(additions).length > 0) {
+          normalizedModels.push({ ...model, ...additions })
+          modelsChanged = true
+        } else {
+          normalizedModels.push(model)
+        }
+      } else {
+        normalizedModels.push(azureDeploymentModelConfig(deploymentName, logicalModelId))
+        modelsChanged = true
+      }
+    }
+
+    if (modelsChanged) {
+      nextConfig = normalizedModels.length > 0
+        ? { ...nextConfig, models: normalizedModels }
+        : { ...nextConfig, models: undefined }
       changed = true
     }
   }
@@ -2343,13 +2411,32 @@ export async function loginToPiOAuthProvider(
   let openError: Error | undefined
   let stopManualWaiter: (() => void) | undefined
 
+  const handleAuthInfo = (info: OAuthAuthInfo): void => {
+    authUrl = info.url
+    void options.openExternal(info.url).catch((error) => {
+      openError = error instanceof Error ? error : new Error(String(error))
+    })
+    options.onAuth?.(info)
+  }
+
   const credentials = await provider.login({
-    onAuth: (info) => {
-      authUrl = info.url
-      void options.openExternal(info.url).catch((error) => {
-        openError = error instanceof Error ? error : new Error(String(error))
+    onAuth: handleAuthInfo,
+    // Device-code providers (GitHub Copilot) report the verification URL and
+    // user code here instead of onAuth.
+    onDeviceCode: (info) => {
+      handleAuthInfo({
+        url: info.verificationUri,
+        instructions: `Enter code: ${info.userCode}`,
       })
-      options.onAuth?.(info)
+    },
+    onSelect: async (prompt) => {
+      const onPrompt = options.onPrompt
+      if (!onPrompt) return undefined
+      const labels = prompt.options.map((option) => option.label).join(', ')
+      const input = (await onPrompt({ message: `${prompt.message} (${labels})` })).trim().toLowerCase()
+      return prompt.options.find((option) => (
+        option.id.toLowerCase() === input || option.label.toLowerCase() === input
+      ))?.id
     },
     onPrompt: options.onPrompt ?? promptNotSupported,
     onProgress: options.onProgress,

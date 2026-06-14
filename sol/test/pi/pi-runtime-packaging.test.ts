@@ -50,8 +50,8 @@ test('Sol packages runtime dependencies used by production main-process agents',
   const lockfile = await readFile(join(repoRoot, 'pnpm-lock.yaml'), 'utf8')
   const solImporter = lockfile.match(/^ {2}sol:\n([\s\S]*?)(?=^ {2}\S|\npackages:)/m)?.[1] ?? ''
 
-  assert.equal(packageJson.dependencies?.['@earendil-works/pi-coding-agent'], '0.74.0')
-  assert.equal(packageJson.dependencies?.['@earendil-works/pi-ai'], '0.74.0')
+  assert.equal(packageJson.dependencies?.['@earendil-works/pi-coding-agent'], '0.79.1')
+  assert.equal(packageJson.dependencies?.['@earendil-works/pi-ai'], '0.79.1')
   assert.equal(packageJson.dependencies?.['better-sqlite3'], undefined)
   assert.equal(packageJson.dependencies?.['rope-sequence'], undefined)
   assert.equal(packageJson.devDependencies?.['@types/better-sqlite3'], undefined)
@@ -65,11 +65,11 @@ test('Sol packages runtime dependencies used by production main-process agents',
   assert.match(builder, /dmg:\n(?:[\s\S]*?\n)? {2}icon: resources\/build\/icons\/sol-prod\.icns/)
   assert.match(
     solImporter,
-    /'@earendil-works\/pi-coding-agent':[\s\S]*specifier: 0\.74\.0/,
+    /'@earendil-works\/pi-coding-agent':[\s\S]*specifier: 0\.79\.1/,
   )
   assert.match(
     solImporter,
-    /'@earendil-works\/pi-ai':[\s\S]*specifier: 0\.74\.0/,
+    /'@earendil-works\/pi-ai':[\s\S]*specifier: 0\.79\.1/,
   )
   assert.doesNotMatch(solImporter, /better-sqlite3/)
   assert.doesNotMatch(solImporter, /rope-sequence/)
@@ -346,7 +346,10 @@ test('Sol packages Pi runtime with browser harness tools and RPC bridge', async 
   assert.doesNotMatch(runtimeExtension, /return \{[\s\S]{0,120}result: await handler/)
   assert.match(runtimeExtension, /INSPECTOR_BROWSER_HARNESS_RPC_URL/)
   assert.match(runtimeExtension, /INSPECTOR_BROWSER_HARNESS_RPC_TOKEN/)
-  assert.match(runtimeExtension, /NORMAL_MODE_TOOLS\.concat\(BROWSER_HARNESS_TOOL_NAMES, HOSTED_WEB_SEARCH_TOOL_NAMES\)/)
+  assert.match(runtimeExtension, /NORMAL_MODE_TOOLS\.concat\(activeBrowserHarnessToolNames\(\)\)/)
+  // Site-specific tools (figma_copy_svg) are only announced on a figma.com tab.
+  assert.match(runtimeExtension, /figma_copy_svg/)
+  assert.match(runtimeExtension, /isFigmaBrowserContext/)
   assert.match(runtimeExtension, /normalizeFilesystemPathKey/)
   assert.match(runtimeExtension, /key\.endsWith\('path'\)/)
   assert.match(runtimeExtension, /'source'/)
@@ -472,6 +475,30 @@ test('Sol starts Pi RPC with a background Node runtime instead of the main app e
   assert.match(cli, /withPiNodeOptions/)
   assert.match(cli, /NODE_OPTIONS/)
   assert.match(cli, /--experimental-websocket/)
+})
+
+test('Pi runner hides reasoning events for every provider when the setting is enabled', async () => {
+  const runner = await readFile(
+    join(repoRoot, 'sol/src/main/lib/pi/pi-runner.ts'),
+    'utf8',
+  )
+
+  assert.match(
+    runner,
+    /const preferences = getNativeSettingsPreferences\(\)/,
+  )
+  assert.match(
+    runner,
+    /const hideReasoningEvents = preferences\.hideReasoningEvents/,
+  )
+  assert.match(
+    runner,
+    /if \(hideReasoningEvents && event\.type === 'thinking'\) return/,
+  )
+  assert.doesNotMatch(
+    runner,
+    /OPENAI_REASONING_EVENT_PROVIDER_IDS|hideOpenAIReasoningEvents|hideReasoningEvents[\s\S]{0,160}selectedModel\.provider/,
+  )
 })
 
 test('Sol connects inference providers through Pi OAuth instead of asking users to run /login', async () => {

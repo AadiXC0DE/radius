@@ -229,6 +229,7 @@ import { registerRepostFormDialogHandlers } from '@main/features/navigation/repo
 import { registerChooserHandlers } from '@main/features/permissions/choosers'
 import { registerFileDialogHandlers } from '@main/features/permissions/file-dialogs'
 import { registerPermissionsHandlers } from '@main/features/permissions/permissions'
+import { registerPasswordSavePromptHandlers } from '@main/features/passwords/password-save-prompt'
 import { configurePictureInPictureExperience } from '@main/lib/picture-in-picture'
 import { registerPrintHandlers } from '@main/features/print/print'
 import { registerPrintPreviewSurfaceHandlers } from '@main/features/print/print-preview-surface'
@@ -387,6 +388,7 @@ let refreshNewtabOverrideSessionListeners: () => void = () => {}
 let appQuitRequested = false
 let appQuitCleanupStarted = false
 let appQuitCleanupCompleted = false
+let updateRestartWindowCloseGuarded = false
 
 const APP_QUIT_CLEANUP_TIMEOUT_MS = 2_500
 
@@ -583,7 +585,7 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
     beforeLoad: options.beforeLoad,
     onClosed: (windowId, details) => {
       const closedProfileId = profileWindowManager.getWindowProfileId(windowId) ?? profileId
-      if (!appQuitRequested && details.tabSessionWindowId) {
+      if (!appQuitRequested && !updateRestartWindowCloseGuarded && details.tabSessionWindowId) {
         const closedWindow = removeTabSessionWindow(closedProfileId, details.tabSessionWindowId)
         if (closedWindow) {
           recordRecentlyClosedWindow(closedProfileId, { window: closedWindow })
@@ -889,6 +891,13 @@ async function restoreProfileBrowserWindows(
   await waitForRestoredBrowserWindowExtensions(profileId, restoredWindows)
   for (const restoredWindow of restoredWindows) {
     createAndRegisterManagedWindow({
+      browserTabSessionWindow: {
+        version: 1,
+        tabs: restoredWindow.tabs,
+        groups: restoredWindow.groups,
+        activeTabIndex: restoredWindow.activeTabIndex,
+        ...(restoredWindow.window ? { window: restoredWindow.window } : {}),
+      },
       profileId,
       tabSessionWindowId: restoredWindow.id,
     })
@@ -905,18 +914,13 @@ async function restoreUpdateRestartBrowserWindows(): Promise<boolean> {
   for (const windowIntent of intent.windows) {
     if (!profileIdShouldPersistBrowserState(windowIntent.profileId)) continue
     if (!profileRegistry.getProfile(windowIntent.profileId)) continue
-    const snapshot = readTabSessionSnapshot(
-      windowIntent.profileId,
-      windowIntent.tabSessionWindowId,
-    )
-    if (!snapshot) continue
     const restoredWindow: BrowserShellProfileWindowSession = {
       id: windowIntent.tabSessionWindowId,
       updatedAt: intent.createdAt,
-      tabs: snapshot.tabs,
-      groups: snapshot.groups,
-      activeTabIndex: snapshot.activeTabIndex,
-      ...(snapshot.window ? { window: snapshot.window } : {}),
+      tabs: windowIntent.snapshot.tabs,
+      groups: windowIntent.snapshot.groups,
+      activeTabIndex: windowIntent.snapshot.activeTabIndex,
+      ...(windowIntent.snapshot.window ? { window: windowIntent.snapshot.window } : {}),
     }
     windowsByProfileId.set(windowIntent.profileId, [
       ...(windowsByProfileId.get(windowIntent.profileId) ?? []),
@@ -991,11 +995,24 @@ async function prepareUpdateRestartBrowserRestore(): Promise<void> {
     .map(({ window, profileId }) => {
       const tabSessionWindowId = getTabSessionWindowId(window.id)
       if (!tabSessionWindowId) return null
-      return { profileId, tabSessionWindowId }
+      const snapshot = readTabSessionSnapshot(profileId, tabSessionWindowId)
+      if (!snapshot) return null
+      return { profileId, tabSessionWindowId, snapshot }
     })
-    .filter((entry): entry is { profileId: string; tabSessionWindowId: string } => Boolean(entry))
+    .filter((entry): entry is {
+      profileId: string
+      tabSessionWindowId: string
+      snapshot: BrowserShellTabSessionSnapshot
+    } => Boolean(entry))
 
   writeUpdateRestartRestoreIntent(restoreWindows)
+}
+
+function armUpdateRestartWindowCloseGuard(): () => void {
+  updateRestartWindowCloseGuarded = true
+  return () => {
+    updateRestartWindowCloseGuarded = false
+  }
 }
 
 function restoreRecentlyClosedWindowEntry(
@@ -1646,6 +1663,7 @@ app.whenReady().then(async () => {
   emitAgentAuthChanged()
   setupBrowserShellAutoUpdater({
     beforeInstall: prepareUpdateRestartBrowserRestore,
+    armRestartWindowCloseGuard: armUpdateRestartWindowCloseGuard,
   })
   onAgentAuthChanged(() => {
     refreshSettingsWindow({
@@ -1746,6 +1764,7 @@ app.whenReady().then(async () => {
     (windowId) => profileWindowManager.getWindowProfileId(windowId),
   )
   registerPermissionsHandlers()
+  registerPasswordSavePromptHandlers()
   registerJavaScriptDialogHandlers()
   registerExternalProtocolDialogHandlers()
   registerProtocolHandlerPickerDialogHandlers()

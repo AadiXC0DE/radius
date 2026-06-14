@@ -220,6 +220,14 @@ import {
   type NativeTooltipShowRequest,
 } from '@shared/tooltip/contracts'
 import {
+  PASSWORD_SAVE_PROMPT_HIDE_CHANNEL,
+  PASSWORD_SAVE_PROMPT_IS_NATIVE_AVAILABLE_CHANNEL,
+  PASSWORD_SAVE_PROMPT_SHOW_CHANNEL,
+  type PasswordSavePromptDecision,
+  type PasswordSavePromptHideRequest,
+  type PasswordSavePromptShowRequest,
+} from '@shared/password-save-prompt/contracts'
+import {
   OPEN_URL_IN_TAB_EVENT,
   type OpenUrlInTabRequest,
 } from '@shared/tabs/open-url-in-tab'
@@ -1628,6 +1636,26 @@ export const browserShell = {
     },
     hide: (request: NativeTooltipHideRequest) => {
       return ipcRenderer.invoke(NATIVE_TOOLTIP_HIDE_CHANNEL, request) as Promise<boolean>
+    },
+  },
+
+  passwordSavePrompt: {
+    show: (request: PasswordSavePromptShowRequest) => {
+      return ipcRenderer.invoke(
+        PASSWORD_SAVE_PROMPT_SHOW_CHANNEL,
+        request,
+      ) as Promise<PasswordSavePromptDecision>
+    },
+    hide: (request: PasswordSavePromptHideRequest) => {
+      return ipcRenderer.invoke(
+        PASSWORD_SAVE_PROMPT_HIDE_CHANNEL,
+        request,
+      ) as Promise<boolean>
+    },
+    isNativeAvailable: () => {
+      return ipcRenderer.invoke(
+        PASSWORD_SAVE_PROMPT_IS_NATIVE_AVAILABLE_CHANNEL,
+      ) as Promise<boolean>
     },
   },
 

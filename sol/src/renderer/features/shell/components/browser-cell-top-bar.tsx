@@ -4,6 +4,7 @@ import BrowserTopBar from '@renderer/features/shell/components/browser-top-bar'
 import { useChatHostState } from '@renderer/features/chat/host/browser-shell-chat-host'
 import { useBrowserCell } from '@renderer/features/shell/contexts/browser-cell-context'
 import { useBrowserShellFrame } from '@renderer/features/shell/contexts/browser-shell-frame-context'
+import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import {
   deriveChatAddressBarDisplayMetadata,
   type ChatAddressBarDisplayMetadata,
@@ -301,6 +302,8 @@ function BrowserCellTopBarBody({
         bookmark={cell.bookmark}
         getTabs={getTopBarTabs}
         activeTabId={frame.activeTabId}
+        splitMenuSourceTabId={cell.leaf.tabId}
+        splitMenuExcludedTabIds={frame.visibleTabIds}
         extensionActionTab={tab}
         onPopoverPreviewTab={frame.onPopoverPreviewTab}
         onSwitchToTab={frame.switchToTab}

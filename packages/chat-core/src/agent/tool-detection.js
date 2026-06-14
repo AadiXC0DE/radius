@@ -140,8 +140,17 @@ export function isImageProcessingEdit(toolName, label, payload) {
         return true;
     const p = payload;
     const args = p.args;
-    const path = (args?.path ?? args?.file_path ?? args?.target_file ?? '');
-    return !path;
+    const result = p.result;
+    const success = result?.success;
+    const path = (args?.path ??
+        args?.filePath ??
+        args?.file_path ??
+        args?.target_file ??
+        success?.path ??
+        success?.filePath ??
+        success?.file_path ??
+        '');
+    return !path && !Array.isArray(success?.files);
 }
 /**
  * Check if this is an Inspector native MCP tool (visual debug, browser control).

@@ -81,10 +81,17 @@ function hasSameExploreContent(prev, next) {
     return true;
 }
 function hasSameSystemContent(prev, next) {
-    return prev.message === next.message && prev.level === next.level;
+    return prev.message === next.message &&
+        prev.level === next.level &&
+        prev.display === next.display &&
+        prev.presentation === next.presentation &&
+        JSON.stringify(prev.details ?? null) === JSON.stringify(next.details ?? null);
 }
 function hasSameErrorContent(prev, next) {
-    return prev.message === next.message && prev.runId === next.runId;
+    return prev.message === next.message &&
+        prev.runId === next.runId &&
+        prev.source === next.source &&
+        JSON.stringify(prev.details ?? null) === JSON.stringify(next.details ?? null);
 }
 function hasSameLogContent(prev, next) {
     return prev.text === next.text && prev.source === next.source && prev.runId === next.runId;

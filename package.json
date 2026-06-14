@@ -1,6 +1,6 @@
 {
   "name": "inspector-monorepo",
-  "version": "0.1.41",
+  "version": "0.1.42",
   "private": true,
   "packageManager": "pnpm@10.24.0",
   "scripts": {
@@ -60,7 +60,8 @@
       "workerd"
     ],
     "patchedDependencies": {
-      "@earendil-works/pi-ai@0.74.0": "patches/@earendil-works__pi-ai@0.74.0.patch",
+      "@earendil-works/pi-ai@0.79.1": "patches/@earendil-works__pi-ai@0.79.1.patch",
+      "@earendil-works/pi-coding-agent@0.79.1": "patches/@earendil-works__pi-coding-agent@0.79.1.patch",
       "signal-exit@3.0.7": "patches/signal-exit@3.0.7.patch",
       "signal-exit@4.1.0": "patches/signal-exit@4.1.0.patch"
     }

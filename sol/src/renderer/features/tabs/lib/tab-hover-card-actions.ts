@@ -68,6 +68,28 @@ export type SplitWithTabMenuEntry = {
   url: string
 }
 
+export type SplitWithTabMenuSlot = {
+  leaves: readonly { tabId: number }[]
+}
+
+function normalizeExcludedTabIds(tabIds: ReadonlySet<number> | readonly number[]): ReadonlySet<number> {
+  if (typeof (tabIds as ReadonlySet<number>).has === 'function') {
+    return tabIds as ReadonlySet<number>
+  }
+  return new Set(tabIds as readonly number[])
+}
+
+export function splitTabIdsForSourceTab(
+  sourceTabId: number,
+  tabSlots: readonly SplitWithTabMenuSlot[],
+): ReadonlySet<number> {
+  const sourceSlot = tabSlots.find((slot) =>
+    slot.leaves.some((leaf) => leaf.tabId === sourceTabId)
+  )
+  if (!sourceSlot || sourceSlot.leaves.length <= 1) return new Set([sourceTabId])
+  return new Set(sourceSlot.leaves.map((leaf) => leaf.tabId))
+}
+
 export function isSplitHoverCardButtonId(buttonId: string): boolean {
   return buttonId === HOVER_CARD_SPLIT_BUTTON_ID ||
     buttonId === LEGACY_HOVER_CARD_SPLIT_BUTTON_ID
@@ -124,9 +146,11 @@ export function buildSplitWithTabMenuEntries(
   sourceTabId: number,
   tabs: readonly HoverCardActionTab[],
   getCachedFaviconDataUri: (favicon?: string) => string | null | undefined,
+  excludedTabIds: ReadonlySet<number> | readonly number[] = [sourceTabId],
 ): SplitWithTabMenuEntry[] {
+  const excluded = normalizeExcludedTabIds(excludedTabIds)
   return tabs
-    .filter((tab) => tab.tabId !== sourceTabId)
+    .filter((tab) => !excluded.has(tab.tabId))
     .map((tab) => {
       const favicon = tab.favicons?.[0]
       return {

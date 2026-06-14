@@ -55,7 +55,6 @@ export const PI_GITHUB_COPILOT_CALLABLE_MODEL_IDS = [
   'gpt-5-mini',
   'claude-haiku-4.5',
   'gpt-4.1',
-  'gpt-4o',
 ] as const
 
 export type PiCodexModelOption = {
@@ -293,7 +292,7 @@ export const PI_CODEX_MODELS: readonly PiCodexModelOption[] = [
     modelId: 'gpt-5.5',
     runtimeModelId: runtimeModelId('gpt-5.5', PI_AZURE_OPENAI_PROVIDER_ID),
     label: 'GPT-5.5 (Azure Foundry)',
-    description: 'Azure OpenAI Foundry deployment with reasoning, image input, 272K context, and 128K max output.',
+    description: 'Azure OpenAI Foundry deployment with reasoning, image input, 1.0M context, and 128K max output.',
     thinking: true,
     supportsImages: true,
     rank: 'Foundry',
@@ -326,16 +325,8 @@ export const PI_CODEX_MODELS: readonly PiCodexModelOption[] = [
   {
     modelId: 'gpt-5.4-mini',
     runtimeModelId: runtimeModelId('gpt-5.4-mini'),
-    label: 'GPT-5.4 Mini',
+    label: 'GPT-5.4 mini',
     description: 'Smaller ChatGPT Codex model with reasoning, image input, 272K context, and 128K max output.',
-    thinking: true,
-    supportsImages: true,
-  },
-  {
-    modelId: 'gpt-5.3-codex',
-    runtimeModelId: runtimeModelId('gpt-5.3-codex'),
-    label: 'GPT-5.3 Codex',
-    description: 'ChatGPT Codex model with reasoning, image input, 272K context, and 128K max output.',
     thinking: true,
     supportsImages: true,
   },
@@ -346,46 +337,6 @@ export const PI_CODEX_MODELS: readonly PiCodexModelOption[] = [
     description: 'Text-only ChatGPT Codex research preview with reasoning, 128K context, and 128K max output.',
     thinking: true,
     supportsImages: false,
-  },
-  {
-    modelId: 'gpt-5.2-codex',
-    runtimeModelId: runtimeModelId('gpt-5.2-codex'),
-    label: 'GPT-5.2 Codex',
-    description: 'ChatGPT Codex model with reasoning, image input, 272K context, and 128K max output.',
-    thinking: true,
-    supportsImages: true,
-  },
-  {
-    modelId: 'gpt-5.2',
-    runtimeModelId: runtimeModelId('gpt-5.2'),
-    label: 'GPT-5.2',
-    description: 'ChatGPT Codex model with reasoning, image input, 272K context, and 128K max output.',
-    thinking: true,
-    supportsImages: true,
-  },
-  {
-    modelId: 'gpt-5.1-codex-max',
-    runtimeModelId: runtimeModelId('gpt-5.1-codex-max'),
-    label: 'GPT-5.1 Codex Max',
-    description: 'ChatGPT Codex model with reasoning, image input, 272K context, and 128K max output.',
-    thinking: true,
-    supportsImages: true,
-  },
-  {
-    modelId: 'gpt-5.1',
-    runtimeModelId: runtimeModelId('gpt-5.1'),
-    label: 'GPT-5.1',
-    description: 'ChatGPT Codex model with reasoning, image input, 272K context, and 128K max output.',
-    thinking: true,
-    supportsImages: true,
-  },
-  {
-    modelId: 'gpt-5.1-codex-mini',
-    runtimeModelId: runtimeModelId('gpt-5.1-codex-mini'),
-    label: 'GPT-5.1 Codex Mini',
-    description: 'Smaller ChatGPT Codex model with reasoning, image input, 272K context, and 128K max output.',
-    thinking: true,
-    supportsImages: true,
   },
 ] as const
 
@@ -486,16 +437,31 @@ export function isPiCodexRuntimeModel(value?: string | null): boolean {
   return hasPiRuntimeModel(rawProvider, modelId)
 }
 
+// Pi's own model catalog entry for a provider/modelId, or undefined when the id
+// is not a catalog model (e.g. a bare Azure deployment name). This is the source
+// of truth for context window / max output / reasoning that Pi actually employs,
+// read dynamically so it stays correct across Pi version bumps.
+export function getPiCatalogModel(
+  provider: PiInferenceProviderId,
+  modelId: string,
+): PiAgentModel | undefined {
+  return (getModels(provider as never) as PiAgentModel[])
+    .find((model) => model.id === modelId)
+}
+
 function getPiAgentModel(provider: PiInferenceProviderId, modelId: string): PiAgentModel | undefined {
   const overrideModel = runtimeModelOverridesForProvider(provider)
     ?.find((model) => model.modelId === modelId)
   if (overrideModel) {
+    const catalog = getPiCatalogModel(provider, modelId)
     return {
       id: overrideModel.modelId,
       name: overrideModel.label,
       provider,
       reasoning: overrideModel.thinking,
       input: overrideModel.supportsImages ? ['text', 'image'] : ['text'],
+      ...(catalog?.contextWindow ? { contextWindow: catalog.contextWindow } : {}),
+      ...(catalog?.maxTokens ? { maxTokens: catalog.maxTokens } : {}),
     }
   }
 
@@ -503,6 +469,7 @@ function getPiAgentModel(provider: PiInferenceProviderId, modelId: string): PiAg
     const azureOption = getPiRuntimeModelsForProvider(provider)
       .find((model) => model.modelId === modelId)
     if (azureOption) {
+      const catalog = getPiCatalogModel(provider, modelId)
       return {
         id: azureOption.modelId,
         name: azureOption.label,
@@ -510,12 +477,13 @@ function getPiAgentModel(provider: PiInferenceProviderId, modelId: string): PiAg
         provider,
         reasoning: azureOption.thinking,
         input: azureOption.supportsImages ? ['text', 'image'] : ['text'],
+        ...(catalog?.contextWindow ? { contextWindow: catalog.contextWindow } : {}),
+        ...(catalog?.maxTokens ? { maxTokens: catalog.maxTokens } : {}),
       }
     }
   }
 
-  return (getModels(provider as never) as PiAgentModel[])
-    .find((model) => model.id === modelId)
+  return getPiCatalogModel(provider, modelId)
 }
 
 export function getPiRuntimeModelOption(runtimeModelId?: string | null): PiCodexModelOption | undefined {

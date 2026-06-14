@@ -8,7 +8,8 @@ export type SharedSystemItem = {
   level: SharedSystemNoticeLevel
   message: string
   display?: 'notice' | 'status'
-  presentation?: 'stopped'
+  presentation?: 'stopped' | 'provider-backoff'
+  details?: Record<string, unknown>
   runId?: string
 }
 

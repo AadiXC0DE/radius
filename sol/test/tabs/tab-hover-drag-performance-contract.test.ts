@@ -21,6 +21,7 @@ const sidebarDragProjectionPath = join(solRoot, 'src/renderer/features/tabs/lib/
 const sidebarDragProjectionResolverPath = join(solRoot, 'src/renderer/features/tabs/lib/sidebar-drag-projection-resolver.ts')
 const sidebarDragReleasePath = join(solRoot, 'src/renderer/features/tabs/lib/sidebar-drag-release.ts')
 const sidebarDragScenePath = join(solRoot, 'src/renderer/features/tabs/lib/sidebar-drag-scene.ts')
+const sidebarDragSessionsPath = join(solRoot, 'src/renderer/features/tabs/lib/sidebar-drag-sessions.ts')
 const sidebarDragTransactionPath = join(solRoot, 'src/renderer/features/tabs/lib/sidebar-drag-transaction.ts')
 const sidebarLayoutStatePath = join(solRoot, 'src/renderer/features/tabs/hooks/use-sidebar-layout-state.ts')
 const sidebarMotionControllerPath = join(solRoot, 'src/renderer/features/tabs/hooks/use-sidebar-motion-controller.ts')
@@ -417,6 +418,150 @@ test('sidebar pinned handoffs clear stale group reentry memory', async () => {
   )
 })
 
+test('sidebar pinned group preview keeps section layout neutral while the divider animates', async () => {
+  const css = await readFile(browserShellCssPath, 'utf8')
+  const dragSessions = await readFile(sidebarDragSessionsPath, 'utf8')
+  const motionController = await readFile(sidebarMotionControllerPath, 'utf8')
+  const sidebarGroupPointerFlow = await readFile(sidebarGroupPointerFlowPath, 'utf8')
+  const tabsSidebar = await readFile(tabsSidebarPath, 'utf8')
+
+  assert.doesNotMatch(
+    css,
+    /\.tabs-sidebar__pinned-groups-section::after/,
+    'pinned group dividers should be rendered by the section boundary, not the row list',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar__section-boundary::before\s*\{/,
+    'section boundaries should own the visible divider line',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar__section-boundary\s*\{[\s\S]*?position:\s*absolute;[\s\S]*?top:\s*var\(--tabs-sidebar-section-boundary-y, 0\);/,
+    'section boundaries should be model-positioned overlays instead of flex-flow dividers',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar__section-boundary\[data-boundary-id='pinned-tab-groups:normal-tabs'\]\[data-visible='true'\] \+ \.tabs-sidebar__list/,
+    'normal-list spacing should key off the boundary between pinned groups and normal tabs',
+  )
+  assert.doesNotMatch(
+    css,
+    /data-divider-motion='fading'/,
+    'section boundary movement should use reorder-style transform motion, not fade-on-shift',
+  )
+  assert.match(
+    motionController,
+    /export function useSidebarLogicalVerticalMotion[\s\S]*?planSidebarMeasuredVerticalMotion/,
+    'logical section boundary motion should reuse the same previous-top/next-top math as reorder motion',
+  )
+  assert.match(
+    tabsSidebar,
+    /useSidebarLogicalVerticalMotion\(\{[\s\S]*?motionKey:\s*sidebarSections\.pinnedGroupBoundary\.motionKey,[\s\S]*?top:\s*sidebarSections\.pinnedGroupBoundary\.top,/,
+    'the pinned group boundary should animate from section-model coordinates',
+  )
+  assert.doesNotMatch(
+    tabsSidebar,
+    /pinnedGroupsSectionFlowCompensationPx/,
+    'pin/unpin previews must take real layout space: compensating section flow while the structural preview also inserts the group double-counts the dragged band',
+  )
+  assert.doesNotMatch(
+    css,
+    /transition:[^;]*!important\s*,/,
+    'transition declarations should put !important once at the end, not on each comma item',
+  )
+  assert.doesNotMatch(
+    css,
+    /\.tabs-sidebar\[data-tab-dragging='true'\]\[data-group-(?:un)?pin-preview='true'\] \.tabs-sidebar__pinned-groups-section/,
+    'pinned group previews should not key flow behavior off the broad tab-dragging flag',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar__pinned-groups-section\s*\{[\s\S]*?transition:\s*\n\s*height var\(--sidebar-motion-row-duration\) var\(--sidebar-motion-ease\),/,
+    'idle pinned group section changes can still use the standard row-motion timing',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar\[data-group-preview-flow-immediate='true'\] \.tabs-sidebar__pinned-groups-section\s*\{[\s\S]*?transition:\s*opacity 120ms ease;/,
+    'group pin/unpin preview should reserve section flow immediately; row FLIP owns the visual animation so normal rows never paint at the top before height catches up',
+  )
+  assert.match(
+    tabsSidebar,
+    /data-group-preview-flow-immediate=\{groupDragPreviewRecentlyActive \? 'true' : 'false'\}/,
+    'the immediate-flow override should stay active for the preview-clear render too, so collapse does not animate flow for one stale frame',
+  )
+  assert.doesNotMatch(
+    tabsSidebar,
+    /suppressMeasuredContainerOffsetY:/,
+    'with preview flow reserved immediately, normal-row FLIP should include measured container offsets instead of suppressing them',
+  )
+  assert.match(
+    tabsSidebar,
+    /containerOffsetSplitGroupId: groupDragPreviewRecentlyActive[\s\S]*?pinnedGroupDragPreviewGroupId[\s\S]*?normalGroupDragPreviewGroupId[\s\S]*?draggingGroupVisual\?\.groupId/,
+    'normal group pin previews should split measured container offset at the dragged group so above-source rows ride the list instead of flashing upward',
+  )
+  assert.match(
+    motionController,
+    /containerOffsetY:[\s\S]*?measuredContainerOffsetY/,
+    'the measured container offset should still be passed to the motion model for rows that need source-removal compaction cancellation',
+  )
+  assert.match(
+    tabsSidebar,
+    /useLayoutEffect\(\(\) => \{\s*\n\s*const visual = draggingGroupVisualRef\.current\s*\n\s*if \(!visual\) return\s*\n\s*applyDraggingGroupVisualFrame\(/,
+    'preview remounts must re-hide the dragged group rows before paint: relying on the next pointermove frame leaves a one-frame full-opacity duplicate of the group at its new slot',
+  )
+  assert.match(
+    tabsSidebar,
+    /if \(current\?\.groupId === groupId\) return current/,
+    'the fixed group drag overlay should survive source/target row remounts instead of rebuilding from the newly mounted section',
+  )
+  assert.match(
+    tabsSidebar,
+    /hiddenSources: new Set\(\)/,
+    'all layout rows hidden behind the stable drag overlay should be tracked for cleanup, including rows mounted after a section crossing',
+  )
+  assert.match(
+    sidebarGroupPointerFlow,
+    /const visualOriginTop = groupDrag\.groupRect\.top/,
+    'the group drag overlay should stay anchored to the drag-start rect, not retarget to the hidden source or target row during pinned-section crossings',
+  )
+  assert.match(
+    dragSessions,
+    /placementProjection: SidebarGroupPlacementProjection \| null/,
+    'group drags should have one active placement projection for release instead of committing from a shared target index',
+  )
+  assert.match(
+    dragSessions,
+    /lastNormalTargetIndex: number \| null[\s\S]*lastPinnedGroupTargetIndex: number \| null/,
+    'normal-list and pinned-group targets should keep separate crossing memory',
+  )
+  assert.match(
+    sidebarGroupPointerFlow,
+    /lastTargetIndex:\s*groupDrag\.lastNormalTargetIndex/,
+    'normal group reorder direction should use normal target memory only',
+  )
+  assert.match(
+    sidebarGroupPointerFlow,
+    /lastTargetIndex:\s*groupDrag\.lastPinnedGroupTargetIndex/,
+    'pinned group reorder direction should use pinned target memory only',
+  )
+  assert.match(
+    sidebarGroupPointerFlow,
+    /const targetIndex = readGroupPlacementProjectionTargetIndex\(groupDrag\.placementProjection\)/,
+    'release should commit from the active placement projection rather than stale target memory from another section',
+  )
+  assert.doesNotMatch(
+    sidebarGroupPointerFlow,
+    /groupDrag\.lastTargetIndex = null/,
+    'section crossings should not erase the shared target index directly; clearing the active placement projection preserves per-section memory',
+  )
+  assert.match(
+    sidebarGroupPointerFlow,
+    /updateNormalGroupBlockReorderTarget\('group-drag:pinned-preview:exit-target', \{\s*\n\s*forcePreviewUpdate: true,\s*\n\s*forceStructuralPreview: true,/,
+    'leaving pinned preview should write the normal structural preview in the same pointer frame even when the target index did not numerically change',
+  )
+})
+
 test('sidebar pinned surface exit clears the temporary normal-order anchor', async () => {
   const tabPointerFlow = await readFile(sidebarTabPointerFlowPath, 'utf8')
 
@@ -588,6 +733,11 @@ test('sidebar drag performance tracing is opt-in and covers the remaining hot-pa
     css,
     /--tabs-sidebar-sticky-background|\.tabs-sidebar__pinned-section \{[^}]*backdrop-filter:/,
     'pinned tabs should not use a separate frosted overlay that changes the sidebar color',
+  )
+  assert.doesNotMatch(
+    css,
+    /\.window-titlebar,\s*\.window-content,\s*\.tabs-sidebar,\s*\.browser-top-bar,\s*\.browser-bookmarks-bar\s*\{[\s\S]*?backdrop-filter:/,
+    'window glass should come from native vibrancy, not a renderer backdrop-filter that samples the active page',
   )
   assert.match(
     tabsSidebar,
@@ -952,6 +1102,31 @@ test('sidebar group-header reorder previews during pointermove and commits once 
     sidebarGroupPointerFlow,
     /reorderTabGroup\(groupDrag\.groupId, draggedTabIds, targetIndex\)/,
     'group-header pointerup should commit the previewed group reorder once',
+  )
+})
+
+test('sidebar group normal placement preview is source-agnostic', async () => {
+  const sidebarGroupPointerFlow = await readFile(sidebarGroupPointerFlowPath, 'utf8')
+
+  assert.match(
+    sidebarGroupPointerFlow,
+    /enterNormalGroupPlacementPreview\('fallthrough-normal-reorder', \{ haptic: false \}\)[\s\S]*?updateNormalGroupBlockReorderTarget\('group-drag:normal-preview:target-change', \{[\s\S]*?forceStructuralPreview: true/,
+    'normal-source group drags should enter the live structural normal preview instead of only saving a drop target',
+  )
+  assert.match(
+    sidebarGroupPointerFlow,
+    /enterNormalGroupPlacementPreview\('pinned-preview-exit', \{ haptic: false \}\)[\s\S]*?updateNormalGroupBlockReorderTarget\('group-drag:pinned-preview:exit-target', \{[\s\S]*?forceStructuralPreview: true/,
+    'leaving a pin preview should re-enter the same structural normal preview in the crossing frame',
+  )
+  assert.match(
+    sidebarGroupPointerFlow,
+    /if \(groupDrag\.normalGroupPreviewActive\) \{[\s\S]*?if \(group\.pinned\) \{[\s\S]*?exitNormalGroupPlacementPreview\('idle-zone-reentry'\)[\s\S]*?updateNormalGroupBlockReorderTarget\('group-drag:normal-preview:target-change', \{[\s\S]*?forceStructuralPreview: true/,
+    'normal-source groups should keep the normal preview active while they remain in the normal list',
+  )
+  assert.match(
+    sidebarGroupPointerFlow,
+    /else if \(releaseStage === 'reordering' && groupDrag\.normalGroupPreviewActive\) \{[\s\S]*?if \(draggedGroupAtRelease\?\.pinned\) \{[\s\S]*?group-drag:release:commit-unpin-group[\s\S]*?\} else if \(targetIndex !== null\) \{[\s\S]*?group-drag:release:commit-reorder/,
+    'normal placement preview should commit an unpin only for pinned source groups and a reorder for normal source groups',
   )
 })
 

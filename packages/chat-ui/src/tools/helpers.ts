@@ -160,6 +160,10 @@ export function isSkillTool(toolName?: string): boolean {
   return toolName?.toLowerCase() === 'skill'
 }
 
+export function isCompactionTool(toolName?: string): boolean {
+  return toolName?.toLowerCase() === 'picompaction'
+}
+
 export function isPlanModeTool(toolName?: string): boolean {
   const lower = toolName?.toLowerCase() ?? ''
   return lower === 'enterplanmode' || lower === 'exitplanmode'

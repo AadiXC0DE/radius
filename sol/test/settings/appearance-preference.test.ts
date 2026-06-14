@@ -39,6 +39,8 @@ test('renderer appearance wiring uses persisted settings and private root state'
   const hook = source('src/renderer/shared/hooks/use-appearance.ts')
   const app = source('src/renderer/app/App.tsx')
   const main = source('src/main/index.ts')
+  const profileFrameStyle = source('src/renderer/features/profiles/lib/profile-frame-style.ts')
+  const styles = source('src/renderer/shared/styles/browser-shell.css')
 
   assert.match(hook, /getSettingsPreferences\(\)/)
   assert.match(hook, /onSettingsPreferencesUpdated/)
@@ -51,6 +53,16 @@ test('renderer appearance wiring uses persisted settings and private root state'
   assert.doesNotMatch(app, /function useDarkMode\(/)
   assert.match(app, /import \{ buildProfileFrameStyle \} from '@renderer\/features\/profiles\/lib\/profile-frame-style'/)
   assert.doesNotMatch(app, /const PROFILE_TINT_OPACITY_PCT/)
+  assert.doesNotMatch(profileFrameStyle, /PROFILE_TINT_OPACITY_PCT/)
+  assert.doesNotMatch(profileFrameStyle, /--window-c-titlebar-background/)
+  assert.match(profileFrameStyle, /GRAPHITE_GLASS_TINT_COLOR = '#D7D9E1'/)
+  assert.match(profileFrameStyle, /GRAPHITE_GLASS_TINT_STRENGTH = '22%'/)
+  assert.match(profileFrameStyle, /PROFILE_GLASS_TINT_STRENGTH = '30%'/)
+  assert.match(profileFrameStyle, /\['--profile-glass-color' as string\]: glassColor/)
+  assert.match(profileFrameStyle, /\['--profile-glass-tint-strength' as string\]: glassTintStrength/)
+  assert.match(styles, /:root\s*\{[\s\S]*--window-profile-glass-tint:\s*var\(--glass-tint-subtle\);/)
+  assert.match(styles, /\.window-frame\s*\{[\s\S]*--window-profile-glass-tint:\s*color-mix\([\s\S]*var\(--profile-glass-color, var\(--profile-color, transparent\)\) var\(--profile-glass-tint-strength, 30%\),[\s\S]*var\(--glass-tint-subtle\)[\s\S]*\);/)
+  assert.match(styles, /\.window-frame\s*\{[\s\S]*--window-c-titlebar-background:\s*var\(--window-titlebar-glass-highlight\), var\(--window-profile-glass-tint\);/)
   assert.match(app, /const privateBrowsing = currentProfile\?\.offTheRecord === true/)
   assert.match(app, /data-private-browsing=\{privateBrowsing \? 'true' : 'false'\}/)
   assert.match(app, /ActivePageTintFrameSync enabled=\{!isPwaWindow && !isSidebar && !privateBrowsing\}/)
@@ -61,17 +73,23 @@ test('renderer appearance wiring uses persisted settings and private root state'
   assert.match(main, /nativeTheme\.themeSource = getNativeSettingsPreferences\(\)\.themePreference/)
 })
 
-test('native settings expose a General Appearance menu backed by themePreference', () => {
+test('native settings expose an Account Appearance menu backed by themePreference without a General tab', () => {
   const registry = source('src/shared/settings/registry.ts')
   const snapshot = source('src/main/features/settings/settings-snapshot-builder.ts')
+  const account = source('native/macos-settings/src/controllers/render_account.inc.mm')
   const types = source('src/shared/settings/types.ts')
 
-  assert.match(registry, /\{ id: 'general', label: 'General', icon: 'settings' \}/)
-  assert.match(registry, /id: 'general'[\s\S]*showInSidebar: true/)
-  assert.match(snapshot, /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'account'[\s\S]*'general'[\s\S]*'tabs'/)
-  assert.match(snapshot, /case 'general':[\s\S]*infoRow\('theme-preference'[\s\S]*buildThemePreferenceMenuOptions/)
+  assert.match(registry, /\{ id: 'account', label: 'Account', icon: 'account' \}/)
+  assert.doesNotMatch(registry, /id: 'general'/)
+  assert.match(snapshot, /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'account',\s+'tabs'/)
+  assert.doesNotMatch(snapshot, /'general'/)
+  assert.match(snapshot, /case 'account':[\s\S]*rows: \[[\s\S]*sectionHeader\('appearance-header', 'Appearance'\)[\s\S]*infoRow\('theme-preference', 'Appearance'[\s\S]*buildThemePreferenceMenuOptions/)
+  assert.match(account, /NSDictionary\* appearanceRow = RowWithId\(rows, @"theme-preference"\)/)
+  assert.match(account, /popup\.action = @selector\(settingsPopupSelectionChanged:\)/)
+  assert.match(account, /settingsMenuIconImageForOption:option label:optionLabel/)
   assert.match(snapshot, /key: 'themePreference' as const/)
   assert.match(snapshot, /systemSymbol: 'circle\.lefthalf\.filled'/)
+  assert.doesNotMatch(types, /\| 'general'/)
   assert.match(types, /export type ThemePreference = 'light' \| 'dark' \| 'system'/)
 })
 
@@ -135,11 +153,11 @@ test('private browsing theme is frame-scoped and token-driven', () => {
   assert.match(styles, /\.profile-switcher-pill\[data-private-browsing='true'\]/)
   assert.match(
     styles,
-    /:root\.dark\s*\{[\s\S]*--browser-bookmarks-bar-bg:\s*color-mix\(in srgb, var\(--pane-bg-solid\) 92%, var\(--theme-surface-chrome\) 8%\);/,
+    /:root\.dark\s*\{[\s\S]*--browser-bookmarks-bar-bg:\s*color-mix\(in srgb, var\(--theme-surface-chrome\) 86%, transparent\);/,
   )
   assert.match(
     styles,
-    /\.window-frame\[data-private-browsing='true'\]:not\(\[data-app-mode='pwa'\]\)\s*\{[\s\S]*--browser-bookmarks-bar-bg:\s*color-mix\(in srgb, var\(--pane-bg-solid\) 92%, var\(--private-chrome\) 8%\);/,
+    /\.window-frame\[data-private-browsing='true'\]:not\(\[data-app-mode='pwa'\]\)\s*\{[\s\S]*--browser-bookmarks-bar-bg:\s*var\(--theme-surface-chrome\);/,
   )
 
   assert.match(hatGlasses, /createLucideIcon\('hat-glasses'/)

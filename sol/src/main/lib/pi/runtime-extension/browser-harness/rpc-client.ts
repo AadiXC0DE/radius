@@ -34,7 +34,21 @@ function browserHarnessRpcConfig(): RpcConfig {
   return { url, token }
 }
 
-function callBrowserHarnessRpc(url: string, token: string, payload: RpcPayload): Promise<unknown> {
+// Most browser-harness RPCs are quick. A few drive multi-step editor flows that
+// can legitimately run longer (figma_copy_svg navigates the Figma editor, retries
+// flaky selection, walks the menu, and polls the clipboard), so they get a longer
+// client timeout than the default.
+const DEFAULT_RPC_TIMEOUT_MS = 35_000
+const SLOW_RPC_METHOD_TIMEOUTS: Record<string, number> = {
+  figma_copy_svg: 120_000,
+}
+
+function callBrowserHarnessRpc(
+  url: string,
+  token: string,
+  payload: RpcPayload,
+  timeoutMs: number = DEFAULT_RPC_TIMEOUT_MS,
+): Promise<unknown> {
   return new Promise((resolve, reject) => {
     let endpoint: URL
     try {
@@ -58,7 +72,7 @@ function callBrowserHarnessRpc(url: string, token: string, payload: RpcPayload):
           'content-type': 'application/json',
           'content-length': Buffer.byteLength(body),
         },
-        timeout: 35_000,
+        timeout: timeoutMs,
       },
       (response) => {
         let responseBody = ''
@@ -98,15 +112,20 @@ function callBrowserHarnessRpc(url: string, token: string, payload: RpcPayload):
 
 export async function browserHarnessRpcRequest(method: string, input: unknown): Promise<unknown> {
   const { url, token } = browserHarnessRpcConfig()
-  return callBrowserHarnessRpc(url, token, {
-    jsonrpc: '2.0',
-    id: 'browser-harness-' + Date.now() + '-' + Math.random().toString(16).slice(2),
-    method,
-    params: {
-      input,
-      context: readBrowserHarnessContext(),
+  return callBrowserHarnessRpc(
+    url,
+    token,
+    {
+      jsonrpc: '2.0',
+      id: 'browser-harness-' + Date.now() + '-' + Math.random().toString(16).slice(2),
+      method,
+      params: {
+        input,
+        context: readBrowserHarnessContext(),
+      },
     },
-  })
+    SLOW_RPC_METHOD_TIMEOUTS[method] ?? DEFAULT_RPC_TIMEOUT_MS,
+  )
 }
 
 export async function executeBrowserHarnessRpcTool(

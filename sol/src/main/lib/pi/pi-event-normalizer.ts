@@ -82,6 +82,8 @@ export type PiEventNormalizationRun = {
   memoryCitationOpen?: boolean
   memoryCitationPendingText?: string
   proposedPlanByKey?: Map<string, ProposedPlanStreamState>
+  compactionCount?: number
+  activeCompactionCallId?: string
 }
 
 export function isPiAuthError(message: string): boolean {
@@ -321,6 +323,109 @@ function redactPiRawEvent(raw: PiRawEvent): PiRawEvent {
   const args = redactedBrowserToolArgs(toolName, raw.args)
   if (args === raw.args) return raw
   return { ...raw, args }
+}
+
+const PI_COMPACTION_TOOL_METADATA: ToolMetadata = {
+  kind: 'unknown',
+  protocol: 'native',
+  isExploreLike: false,
+}
+
+function formatTokenCount(value: number): string {
+  if (value >= 1_000_000) return `${Math.round(value / 100_000) / 10}M`
+  if (value >= 1_000) return `${Math.round(value / 1_000)}K`
+  return String(value)
+}
+
+function compactionReason(raw: PiRawEvent): string {
+  return typeof raw.reason === 'string' && raw.reason ? raw.reason : 'threshold'
+}
+
+function compactionStartLabel(reason: string): string {
+  if (reason === 'overflow') return 'Compacting context to recover from the context limit'
+  return 'Compacting context'
+}
+
+function buildPiCompactionStartEvent(
+  raw: PiRawEvent,
+  run: PiEventNormalizationRun,
+  base: Pick<AgentToolCallEvent, 'runId' | 'timestampMs' | 'raw' | '__adapter'>,
+): AgentEvent[] {
+  const reason = compactionReason(raw)
+  const count = (run.compactionCount ?? 0) + 1
+  run.compactionCount = count
+  const callId = `pi-compaction-${run.runId}-${count}`
+  run.activeCompactionCallId = callId
+  return [{
+    ...base,
+    type: 'tool_call',
+    subtype: 'started',
+    callId,
+    toolName: 'PiCompaction',
+    toolLabel: compactionStartLabel(reason),
+    args: { reason },
+    tool: PI_COMPACTION_TOOL_METADATA,
+  }]
+}
+
+function buildPiCompactionEndEvent(
+  raw: PiRawEvent,
+  run: PiEventNormalizationRun,
+  base: Pick<AgentToolCallEvent, 'runId' | 'timestampMs' | 'raw' | '__adapter'>,
+): AgentEvent[] {
+  const reason = compactionReason(raw)
+  const callId = run.activeCompactionCallId
+    ?? `pi-compaction-${run.runId}-${(run.compactionCount ?? 0) + 1}`
+  run.activeCompactionCallId = undefined
+
+  const result = raw.result && typeof raw.result === 'object'
+    ? raw.result as { summary?: unknown; tokensBefore?: unknown }
+    : undefined
+  const aborted = raw.aborted === true
+  const errorMessage = typeof raw.errorMessage === 'string' && raw.errorMessage.trim()
+    ? raw.errorMessage.trim()
+    : undefined
+
+  if (!result || aborted) {
+    return [{
+      ...base,
+      type: 'tool_call',
+      subtype: 'cancelled',
+      callId,
+      toolName: 'PiCompaction',
+      toolLabel: aborted ? 'Context compaction stopped' : 'Context compaction failed',
+      args: { reason },
+      result: {
+        error: errorMessage
+          ?? (aborted ? 'Compaction was interrupted.' : 'Compaction did not produce a summary.'),
+      },
+      tool: PI_COMPACTION_TOOL_METADATA,
+    }]
+  }
+
+  const tokensBefore = typeof result.tokensBefore === 'number' && Number.isFinite(result.tokensBefore) && result.tokensBefore > 0
+    ? result.tokensBefore
+    : undefined
+  const markdown = tokensBefore
+    ? `Summarized ~${formatTokenCount(tokensBefore)} tokens of earlier conversation to free up context.`
+    : 'Summarized earlier conversation to free up context.'
+  return [{
+    ...base,
+    type: 'tool_call',
+    subtype: 'completed',
+    callId,
+    toolName: 'PiCompaction',
+    toolLabel: 'Compacted context',
+    args: { reason },
+    result: {
+      success: {
+        markdown,
+        title: 'Context compacted',
+        ...(tokensBefore !== undefined ? { tokensBefore } : {}),
+      },
+    },
+    tool: PI_COMPACTION_TOOL_METADATA,
+  }]
 }
 
 function buildPiPlanEvent(
@@ -650,6 +755,12 @@ export function normalizePiEvent(raw: PiRawEvent, run: PiEventNormalizationRun):
         tool: getToolMetadata(toolName, args),
       }]
     }
+
+    case 'compaction_start':
+      return buildPiCompactionStartEvent(eventRaw, run, base)
+
+    case 'compaction_end':
+      return buildPiCompactionEndEvent(eventRaw, run, base)
 
     case 'agent_end': {
       const message = terminalProviderErrorMessage(agentEndAssistantMessage(eventRaw))

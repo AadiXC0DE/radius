@@ -39,6 +39,14 @@ function stringPayload(value, fallback = '') {
 function numberPayload(value) {
     return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
+function recordPayload(value) {
+    return value && typeof value === 'object' && !Array.isArray(value)
+        ? value
+        : undefined;
+}
+function systemPresentationPayload(value) {
+    return value === 'stopped' || value === 'provider-backoff' ? value : undefined;
+}
 function isMemoryCitationPayload(value) {
     if (!value || typeof value !== 'object')
         return false;
@@ -82,10 +90,12 @@ export function projectCanonicalSolEventToAgentEvents(event) {
             return [result];
         }
         case 'turn.error': {
+            const details = recordPayload(event.payload.details);
             const error = {
                 ...base,
                 type: 'error',
                 message: stringPayload(event.payload.message, 'Agent turn failed.'),
+                ...(details ? { details } : {}),
             };
             return [error];
         }
@@ -205,13 +215,16 @@ export function projectCanonicalSolEventToAgentEvents(event) {
         case 'file.patch.updated':
             return [];
         case 'system.notice': {
+            const presentation = systemPresentationPayload(event.payload.presentation);
+            const details = recordPayload(event.payload.details);
             const system = {
                 ...base,
                 type: 'system',
                 level: event.payload.level ?? 'info',
                 message: stringPayload(event.payload.message),
                 display: event.payload.display === 'status' ? 'status' : 'notice',
-                ...(event.payload.presentation === 'stopped' ? { presentation: 'stopped' } : {}),
+                ...(presentation ? { presentation } : {}),
+                ...(details ? { details } : {}),
             };
             return [system];
         }
@@ -301,10 +314,14 @@ export function agentEventToCanonicalSolEvents(event, context) {
                     level: event.level,
                     message: event.message,
                     display: event.display,
-                    ...(event.presentation === 'stopped' ? { presentation: 'stopped' } : {}),
+                    ...(event.presentation ? { presentation: event.presentation } : {}),
+                    ...(event.details ? { details: event.details } : {}),
                 })];
         case 'error':
-            return [mk('turn.error', { message: event.message }, 'failed')];
+            return [mk('turn.error', {
+                    message: event.message,
+                    ...(event.details ? { details: event.details } : {}),
+                }, 'failed')];
         case 'log': {
             const payload = {
                 toolId: `log-${createdAt}`,

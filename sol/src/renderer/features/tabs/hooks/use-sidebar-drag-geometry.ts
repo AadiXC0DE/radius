@@ -639,6 +639,18 @@ export function useSidebarDragGeometry({
     ro.observe(strip)
     const scrollParent = strip.parentElement
     scrollParent?.addEventListener('scroll', updateLayoutCaches, { passive: true })
+    // The pinned groups section CSS-transitions its flow size (height/margin)
+    // during group pin/unpin previews, which moves the whole strip below it.
+    // Slot-change refreshes fire one frame into that transition and bake
+    // mid-flight positions into the prepared rects, so refresh again once the
+    // section settles. Transition events bubble to the scroll parent.
+    const handleSectionFlowTransitionSettled = (event: TransitionEvent) => {
+      const target = event.target as HTMLElement | null
+      if (!target?.classList?.contains('tabs-sidebar__pinned-groups-section')) return
+      updateLayoutCaches()
+    }
+    scrollParent?.addEventListener('transitionend', handleSectionFlowTransitionSettled)
+    scrollParent?.addEventListener('transitioncancel', handleSectionFlowTransitionSettled)
     window.addEventListener('resize', updateLayoutCaches)
     let lastScreenX = window.screenX
     let lastScreenY = window.screenY
@@ -652,6 +664,8 @@ export function useSidebarDragGeometry({
     return () => {
       ro.disconnect()
       scrollParent?.removeEventListener('scroll', updateLayoutCaches)
+      scrollParent?.removeEventListener('transitionend', handleSectionFlowTransitionSettled)
+      scrollParent?.removeEventListener('transitioncancel', handleSectionFlowTransitionSettled)
       window.removeEventListener('resize', updateLayoutCaches)
       window.clearInterval(pollIntervalId)
       if (frameCache.rafId !== null) {

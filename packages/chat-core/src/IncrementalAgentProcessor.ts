@@ -625,11 +625,17 @@ export class IncrementalAgentProcessor {
     // shows no "Editing ..." placeholder and appears to hang.
     //
     // Only suppress image-processing edits when the tool call is completed.
-    if (
-      evt.subtype === 'completed' &&
-      isImageProcessingEdit(evt.toolName, evt.toolLabel, evt.args ? { args: evt.args } : undefined)
-    ) {
-      return
+    if (evt.subtype === 'completed') {
+      const existingPayload = this.toolByCallId.get(evt.callId)?.payload as
+        | { args?: Record<string, unknown>; result?: unknown }
+        | undefined
+      const imageEditPayload = {
+        args: evt.args ?? existingPayload?.args,
+        result: evt.result ?? existingPayload?.result,
+      }
+      if (isImageProcessingEdit(evt.toolName, evt.toolLabel, imageEditPayload)) {
+        return
+      }
     }
     
     // NOTE: Tool calls happen DURING thinking, not after.
@@ -664,9 +670,9 @@ export class IncrementalAgentProcessor {
 
     const usesInterleavedBatches = isInterleavedAdapter(this.adapterId)
 
-    // For adapters that use interleaved batches: add explore-like tools to current batch on FIRST occurrence
-    // (regardless of subtype - some adapters might send 'completed' first)
-    // EXCEPT for edit tools - those should render separately AND close the current batch
+    // For adapters that use interleaved batches: add work tools to the current batch
+    // on FIRST occurrence (regardless of subtype - some adapters might send
+    // 'completed' first).
     if (usesInterleavedBatches && isNewTool) {
       const label = item.label.toLowerCase()
       const toolName = (item.toolName || '').toLowerCase()
@@ -691,14 +697,12 @@ export class IncrementalAgentProcessor {
       // Task tools (subagents) should render as standalone cards with spinner/shimmer
       // They should NOT be absorbed into interleaved batches
       const isTaskTool = toolName === 'task'
-      
-      if (isEditTool) {
-        // Edit tools close the current batch (like assistant text does)
-        // This ensures: Explored -> Edit -> Explored pattern
-        this.closeCurrentInterleavedBatch(runId, evt.timestampMs)
-      } else if (isTaskTool) {
-        // Task tools close the current batch and render standalone with spinner/shimmer
-        // This ensures the Task card is visible during subagent execution
+      // Context compaction is runtime housekeeping, not agent exploration; it
+      // renders as its own status row instead of joining a "Ran …" group.
+      const isCompactionTool = toolName === 'picompaction'
+
+      if (isTaskTool || isCompactionTool) {
+        // Standalone tools close the current batch so their dedicated UI stays visible.
         this.closeCurrentInterleavedBatch(runId, evt.timestampMs)
       } else if (isInspectorNativeTool(item.toolName)) {
         // Inspector native tools (screenshot, navigate, scroll) close the batch
@@ -706,9 +710,9 @@ export class IncrementalAgentProcessor {
         // inline in the chat instead of being collapsed into "Explored …".
         this.closeCurrentInterleavedBatch(runId, evt.timestampMs)
       } else if (!isPlanTool) {
-        // For Codex Desktop-style streams (Codex, OpenCode, Pi): add ALL non-edit,
+        // For Codex Desktop-style streams (Codex, OpenCode, Pi): add all
         // non-plan tools to interleaved batches.
-        // For Claude Code/Cursor: only add explore-like tools (read, grep, ls, explore tasks)
+        // For Claude Code/Cursor: add explore-like tools plus file edits.
         // IMPORTANT: Use evt.args for payload check since item.payload isn't set yet
         const eventPayload = evt.args ? { args: evt.args } : item.payload
         const isExploreLike = item.tool?.isExploreLike ?? isExploreLikeTool(item.toolName, item.label, eventPayload)
@@ -716,7 +720,7 @@ export class IncrementalAgentProcessor {
           Boolean(evt.permissionRequest) || isSyntheticPermissionCallId(evt.callId)
         const shouldAddToInterleaved =
           !isPermissionLifecycleTool &&
-          (this.adapterId === 'codex' || this.adapterId === 'opencode' || this.adapterId === 'pi' || isExploreLike)
+          (this.adapterId === 'codex' || this.adapterId === 'opencode' || this.adapterId === 'pi' || isExploreLike || isEditTool)
         
         if (shouldAddToInterleaved) {
           const batch = this.getCurrentInterleavedBatch(runId, evt.timestampMs)
@@ -978,6 +982,7 @@ export class IncrementalAgentProcessor {
       message: evt.message,
       display: evt.display,
       presentation: evt.presentation,
+      details: evt.details,
       runId,
     }
     if (evt.display === 'status') {
@@ -1001,6 +1006,11 @@ export class IncrementalAgentProcessor {
         tool.payload = { ...(tool.payload as object || {}), error: { message: evt.message } }
       }
     }
+
+    const lastError = this.errorItems[this.errorItems.length - 1]
+    if (lastError?.runId === runId && lastError.message === evt.message && lastError.source === source) {
+      return
+    }
     
     this.errorItems.push({
       kind: 'error',
@@ -1008,6 +1018,7 @@ export class IncrementalAgentProcessor {
       runId,
       message: evt.message,
       source,
+      ...(evt.details ? { details: evt.details } : {}),
     })
   }
 

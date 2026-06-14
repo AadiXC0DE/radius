@@ -456,6 +456,38 @@ describe('processor parity (buildAgentItemsOnce vs IncrementalAgentProcessor)', 
       expect(allToolsInBatches.some(t => t.toolName === 'Grep')).toBe(true)
     })
 
+    it('edit tools are grouped in interleaved-explore (claude-code)', () => {
+      const events: AgentEvent[] = [
+        {
+          type: 'tool_call',
+          subtype: 'started',
+          runId: 'run-1',
+          callId: 'tool-edit-1',
+          toolName: 'Edit',
+          toolLabel: 'Editing',
+          args: { path: 'index.ts', old_string: 'before', new_string: 'after' },
+          tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+        } as AgentToolCallEvent,
+        {
+          type: 'tool_call',
+          subtype: 'completed',
+          runId: 'run-1',
+          callId: 'tool-edit-1',
+          toolName: 'Edit',
+          toolLabel: 'Editing',
+          result: { success: { path: 'index.ts', diffString: '@@\n-before\n+after\n' } },
+          tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+        } as AgentToolCallEvent,
+      ]
+
+      const items = buildAgentItems(events, { isStreaming: true, adapterId: 'claude-code' })
+      const interleavedItems = items.filter(i => i.kind === 'interleaved-explore') as InterleavedExploreItem[]
+      const allToolsInBatches = interleavedItems.flatMap(ie => ie.items.filter(sub => sub.kind === 'tool'))
+
+      expect(allToolsInBatches.some(t => t.toolName === 'Edit')).toBe(true)
+      expect(items.some(i => i.kind === 'tool' && i.toolName === 'Edit')).toBe(false)
+    })
+
     // ========================================================================
     // Bash tool rendering: hidden until command is known (flash fix)
     // ========================================================================

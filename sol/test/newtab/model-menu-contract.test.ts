@@ -169,6 +169,21 @@ test('newtab dark mode keeps the page background black without ambient halo wash
   assert.doesNotMatch(cssSource, /--newtab-bg:\s*#0f0f14;/)
 })
 
+test('embedded start chat surface does not paint behind window glass', async () => {
+  const cssSource = await readFile(cssPath, 'utf8')
+  const startChatRootBackgroundSelectors = Array.from(
+    cssSource.matchAll(/([^{}]*:root\[data-start-chat-surface='true'\][^{}]*)\{[^}]*background\s*:/g),
+    (match) => match[1].trim(),
+  )
+
+  assert.deepEqual(startChatRootBackgroundSelectors, [])
+  assertAnyCssBlockMatches(
+    cssSource,
+    ".browser-chat-split-surface-layer[data-surface='start-chat']",
+    /background:\s*var\(--newtab-bg,\s*var\(--pane-bg-solid\)\);/,
+  )
+})
+
 test('newtab can toggle a home-directory terminal dock', async () => {
   const [newtabSource, cssSource, contractSource] = await Promise.all([
     readFile(newtabPath, 'utf8'),

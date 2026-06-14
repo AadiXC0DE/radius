@@ -115,7 +115,7 @@
     [self renderAboutPane:pane];
   } else if ([paneId isEqualToString:@"privacy"]) {
     [self renderDiaPrivacyPane:pane];
-  } else if ([kind isEqualToString:@"general"] || [kind isEqualToString:@"rows"]) {
+  } else if ([kind isEqualToString:@"rows"]) {
     [self renderRowsPane:pane];
   } else {
     [self renderFallbackPane:pane];

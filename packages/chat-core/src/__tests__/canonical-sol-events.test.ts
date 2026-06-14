@@ -56,6 +56,44 @@ describe('canonical Sol agent events', () => {
     expect(projected.every((item) => item.__adapter === 'pi')).toBe(true)
   })
 
+  it('preserves generic error disclosure details through canonical projection', () => {
+    const [projected] = projectCanonicalSolEventsToAgentEvents([
+      event(1, 'turn.error', {
+        message: 'Provider request failed.',
+        details: {
+          status: 401,
+          code: 'invalid_token',
+        },
+      }),
+    ])
+
+    expect(projected).toMatchObject({
+      type: 'error',
+      message: 'Provider request failed.',
+      details: {
+        status: 401,
+        code: 'invalid_token',
+      },
+    })
+
+    const [canonical] = agentEventToCanonicalSolEvents(projected, {
+      conversationId: 'conversation-1',
+      turnId: 'turn-1',
+      nextSeq: () => 1,
+    })
+
+    expect(canonical).toMatchObject({
+      kind: 'turn.error',
+      payload: {
+        message: 'Provider request failed.',
+        details: {
+          status: 401,
+          code: 'invalid_token',
+        },
+      },
+    })
+  })
+
   it('preserves transcript status display metadata on system notices', () => {
     const [projected] = projectCanonicalSolEventsToAgentEvents([
       event(1, 'system.notice', {
@@ -89,6 +127,35 @@ describe('canonical Sol agent events', () => {
       message: 'You stopped after 9s',
       display: 'status',
       presentation: 'stopped',
+    })
+  })
+
+  it('preserves provider backoff status metadata on system notices', () => {
+    const details = {
+      reason: 'rate_limit',
+      key: 'openai/gpt-5.5',
+      attempt: 1,
+      maxRetries: 10,
+      delayMs: 3368,
+      pausedMs: 3368,
+    }
+    const [projected] = projectCanonicalSolEventsToAgentEvents([
+      event(1, 'system.notice', {
+        level: 'info',
+        message: 'Waiting for model capacity; retrying in 3.4s (attempt 1/10).',
+        display: 'status',
+        presentation: 'provider-backoff',
+        details,
+      }),
+    ])
+
+    expect(projected).toMatchObject({
+      type: 'system',
+      level: 'info',
+      message: 'Waiting for model capacity; retrying in 3.4s (attempt 1/10).',
+      display: 'status',
+      presentation: 'provider-backoff',
+      details,
     })
   })
 
