@@ -198,7 +198,8 @@ test('Sol applies Codex intelligence and speed settings through Pi', async () =>
   assert.match(runtimeExtension, /INSPECTOR_PI_RUNTIME_OPTIONS_FILE/)
   assert.match(runtimeExtension, /before_provider_request/)
   assert.match(runtimeExtension, /supportsPrioritySpeed === true/)
-  assert.match(runtimeExtension, /service_tier: 'priority'/)
+  assert.match(runtimeExtension, /serviceTierForPiSpeed\(options\.speed\)/)
+  assert.match(runtimeExtension, /speed === 'fast' \? 'priority' : 'default'/)
 })
 
 test('Sol runs Pi through a long-lived background agent host sidecar', async () => {
@@ -459,7 +460,9 @@ test('Sol starts Pi RPC with a background Node runtime instead of the main app e
   )
 
   assert.match(cli, /getPiNodeRuntimeCommand/)
-  assert.match(cli, /npm_node_execpath/)
+  assert.match(cli, /MINIMUM_PI_NODE_RUNTIME_VERSION = '22\.19\.0'/)
+  assert.match(cli, /getCompatibleEnvExecutable\('npm_node_execpath', 'NODE'\)/)
+  assert.match(cli, /isCompatiblePiNodeRuntime\('PATH node', 'node'\)/)
   assert.match(cli, /helperExecPath/)
   assert.match(cli, /ELECTRON_RUN_AS_NODE/)
   assert.match(manager, /const runtime = getPiNodeRuntimeCommand\(\)/)
@@ -475,6 +478,30 @@ test('Sol starts Pi RPC with a background Node runtime instead of the main app e
   assert.match(cli, /withPiNodeOptions/)
   assert.match(cli, /NODE_OPTIONS/)
   assert.match(cli, /--experimental-websocket/)
+})
+
+test('Pi runner hides reasoning events for every provider when the setting is enabled', async () => {
+  const runner = await readFile(
+    join(repoRoot, 'sol/src/main/lib/pi/pi-runner.ts'),
+    'utf8',
+  )
+
+  assert.match(
+    runner,
+    /const preferences = getNativeSettingsPreferences\(\)/,
+  )
+  assert.match(
+    runner,
+    /const hideReasoningEvents = preferences\.hideReasoningEvents/,
+  )
+  assert.match(
+    runner,
+    /if \(hideReasoningEvents && event\.type === 'thinking'\) return/,
+  )
+  assert.doesNotMatch(
+    runner,
+    /OPENAI_REASONING_EVENT_PROVIDER_IDS|hideOpenAIReasoningEvents|hideReasoningEvents[\s\S]{0,160}selectedModel\.provider/,
+  )
 })
 
 test('Sol connects inference providers through Pi OAuth instead of asking users to run /login', async () => {

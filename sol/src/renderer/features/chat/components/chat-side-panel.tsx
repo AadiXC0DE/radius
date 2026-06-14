@@ -145,6 +145,7 @@ export function ChatSidePanel() {
             enabled={Boolean(diffProjectPath)}
             projectPath={diffProjectPath}
             projectLabel={diffProjectLabel}
+            surface="side-panel"
           >
             <ProjectGitDiffDockLayout>
               {chatSurface}

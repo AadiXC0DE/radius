@@ -379,6 +379,7 @@ export default function NewTab() {
   // on screen for a frame; the select handlers and submit clamp on write too.
   const effectiveIntelligenceLevel = clampIntelligenceForModelId(runtimeModelId, intelligenceLevel)
   const effectiveSpeed = clampSpeedForModelId(runtimeModelId, speed)
+  const fastSpeedEnabled = effectiveSpeed === 'fast' && selectedModelSupportsFastMode
   React.useEffect(() => {
     attachedFilesRef.current = attachedFiles
   }, [attachedFiles])
@@ -922,7 +923,7 @@ export default function NewTab() {
                             aria-expanded={activeMenu === 'model'}
                             aria-keyshortcuts="Control+Shift+M"
                           >
-                            {selectedModelSupportsFastMode ? (
+                            {fastSpeedEnabled ? (
                               <Zap size={15} strokeWidth={2.1} fill="currentColor" />
                             ) : (
                               <Cpu size={15} strokeWidth={2} />

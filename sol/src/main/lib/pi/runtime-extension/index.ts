@@ -25,6 +25,7 @@ import {
   isPlanModeContextMessage,
 } from './policies/plan-mode.ts'
 import { sanitizeProviderPayloadImages } from './policies/provider-images.ts'
+import { serviceTierForPiSpeed } from './policies/service-tier.ts'
 import { rewritePiSkillsSystemPrompt } from './skills-prompt.ts'
 import type {
   BlockedToolResult,
@@ -219,11 +220,11 @@ function inspectorRuntimeSettings(pi: PiHost): void {
       return undefined
     }
     const sanitized = sanitizeProviderPayloadImages(event.payload)
-    if (options?.speed === 'fast' && options.selectedModel?.supportsPrioritySpeed === true) {
+    if (options?.selectedModel?.supportsPrioritySpeed === true) {
       const base = sanitized.changed ? (sanitized.value as Record<string, unknown>) : (event.payload as Record<string, unknown>)
       return {
         ...base,
-        service_tier: 'priority',
+        service_tier: serviceTierForPiSpeed(options.speed),
       }
     }
     return sanitized.changed ? sanitized.value : undefined

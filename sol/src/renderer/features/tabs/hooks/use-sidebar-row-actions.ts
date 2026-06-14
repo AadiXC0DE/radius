@@ -33,7 +33,7 @@ type SidebarDragSessionRef = {
 type UseSidebarRowActionsOptions = {
   addTab: () => void | Promise<unknown>
   addTabToRight: (tabId: number) => void | Promise<unknown>
-  addTabToGroupRight: (groupId: string) => void | Promise<unknown>
+  addTabToGroupRight: (groupId: string) => Promise<number | null>
   closeOtherTabs: (tabId: number) => void | Promise<unknown>
   closeTabsOutsideGroup: (groupTabIds: readonly number[]) => void | Promise<unknown>
   closeTabsToRight: (tabId: number) => void | Promise<unknown>
@@ -121,6 +121,13 @@ export function useSidebarRowActions({
   const handleNewTab = useCallback(() => {
     void addTab()
   }, [addTab])
+
+  const handleAddTabToGroupRight = useCallback(async (groupId: string) => {
+    const tabId = await addTabToGroupRight(groupId)
+    if (tabId !== null) {
+      void setActiveTab(tabId)
+    }
+  }, [addTabToGroupRight, setActiveTab])
 
   const handleGroupNameCommit = useCallback(
     (group: TabGroup, value: string) => {
@@ -385,6 +392,7 @@ export function useSidebarRowActions({
   )
 
   const rowActions: TabsSidebarRowActions = useMemo(() => ({
+    addTabToGroupRight: handleAddTabToGroupRight,
     cancelGroupEditing: () => setEditingTabGroupId(null),
     closeTab: handleCloseTab,
     consumeGroupHeaderClickSuppression,
@@ -400,6 +408,7 @@ export function useSidebarRowActions({
     tabMouseLeave: handleTabMouseLeave,
     toggleGroupCollapsed: toggleTabGroupCollapsed,
   }), [
+    handleAddTabToGroupRight,
     handleCloseTab,
     consumeGroupHeaderClickSuppression,
     handleDeleteGroup,

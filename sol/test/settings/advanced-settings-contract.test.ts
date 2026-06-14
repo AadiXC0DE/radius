@@ -29,6 +29,10 @@ const SETTINGS_ROUTER_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/features/settings/settings-router.ts'),
   'utf8',
 )
+const SETTINGS_PREFERENCES_SOURCE = readFileSync(
+  join(process.cwd(), 'src/main/features/settings/settings-preferences-store.ts'),
+  'utf8',
+)
 const AGENT_AUTH_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/lib/agent-auth/agent-auth-service.ts'),
   'utf8',
@@ -53,6 +57,10 @@ const SETTINGS_TYPES_SOURCE = readFileSync(
   join(process.cwd(), 'src/shared/settings/types.ts'),
   'utf8',
 )
+const SETTINGS_REGISTRY_SOURCE = readFileSync(
+  join(process.cwd(), 'src/shared/settings/registry.ts'),
+  'utf8',
+)
 const NATIVE_SETTINGS_SOURCE = readSourceTree(join(process.cwd(), 'native/macos-settings/src'))
 const NATIVE_CHAT_RENDER_SOURCE = readFileSync(
   join(process.cwd(), 'native/macos-settings/src/controllers/render_chat.inc.mm'),
@@ -62,7 +70,7 @@ const NATIVE_CHAT_RENDER_SOURCE = readFileSync(
 test('native settings expose a WorkOS account pane first', () => {
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'account'[\s\S]*'tabs'[\s\S]*'privacy'[\s\S]*'profiles'[\s\S]*'chat'[\s\S]*'shortcuts'[\s\S]*'advanced'/,
+    /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'account'[\s\S]*'tabs'[\s\S]*'privacy'[\s\S]*'profiles'[\s\S]*'chat'[\s\S]*'shortcuts'[\s\S]*'advanced'[\s\S]*'about'/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -204,6 +212,14 @@ test('tabs settings disable top-of-window layout as coming soon', () => {
 })
 
 test('info settings expose app version and update channel dropdown', () => {
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'advanced',\s+'about',/,
+  )
+  assert.match(
+    SETTINGS_REGISTRY_SOURCE,
+    /\{ id: 'about', label: 'Info', paneId: 'about', icon: 'info\.circle' \}/,
+  )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
     /case 'about':/,
@@ -578,6 +594,41 @@ test('native chat provider buttons keep provider-scoped config actions', () => {
   assert.match(
     SETTINGS_ROUTER_SOURCE,
     /action\.agent\s+\?\s+await ensurePiProviderAuthConfig\(action\.agent\)/,
+  )
+})
+
+test('advanced settings expose provider-agnostic reasoning event privacy setting', () => {
+  assert.match(
+    SETTINGS_PREFERENCES_SOURCE,
+    /hideReasoningEvents: true/,
+  )
+  assert.match(
+    SETTINGS_PREFERENCES_SOURCE,
+    /hideOpenAIReasoningEvents\?: unknown/,
+  )
+  assert.match(
+    SETTINGS_TYPES_SOURCE,
+    /'hideReasoningEvents'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /case 'advanced':[\s\S]*infoRow\('hide-reasoning-events', 'Hide reasoning events'[\s\S]*checkboxValue: preferences\.hideReasoningEvents[\s\S]*key: 'hideReasoningEvents'/,
+  )
+  assert.doesNotMatch(
+    SETTINGS_TYPES_SOURCE,
+    /settingsRows\?: NativeSettingsInfoRowSnapshot\[\]/,
+  )
+  assert.doesNotMatch(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /providerSettingsRows|OPENAI_REASONING_EVENT_PROVIDER_IDS|hideOpenAIReasoningEvents/,
+  )
+  assert.doesNotMatch(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /DictionaryValue\(agent, @"settingsRows"\)/,
+  )
+  assert.doesNotMatch(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /addChatProviderSettingsRows/,
   )
 })
 

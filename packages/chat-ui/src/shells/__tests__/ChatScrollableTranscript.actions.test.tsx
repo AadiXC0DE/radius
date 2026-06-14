@@ -40,6 +40,24 @@ function assistantRun(key: string, turnIndex: number): AgentRunEntry {
   }
 }
 
+function compactionRun(key: string, turnIndex: number): AgentRunEntry {
+  return {
+    key,
+    turnIndex,
+    runId: key,
+    items: [
+      {
+        kind: 'system',
+        key: `${key}-compaction`,
+        runId: key,
+        level: 'info',
+        message: '[compacted]',
+        display: 'status',
+      },
+    ],
+  }
+}
+
 function renderAgentItem(item: AgentEventItem): React.ReactNode {
   if (item.kind === 'assistant') return <p>{item.text}</p>
   return null
@@ -167,11 +185,41 @@ describe('ChatScrollableTranscript assistant actions', () => {
     const divider = container.querySelector<HTMLElement>('[data-chat-model-change-event="true"]')
     expect(divider).not.toBeNull()
     expect(divider?.textContent).toContain('Model changed from GPT-5.5 to GPT-5.4.')
+    expect(divider?.querySelectorAll('svg')).toHaveLength(1)
 
     const orderedNodes = Array.from(container.querySelectorAll<HTMLElement>(
       '[data-chat-model-change-event="true"], [data-user-entry="user-2"]',
     ))
     expect(orderedNodes[0].dataset.chatModelChangeEvent).toBe('true')
     expect(orderedNodes[1].dataset.userEntry).toBe('user-2')
+  })
+
+  it('renders compaction dividers with the model change divider chrome', async () => {
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 20)),
+          ]}
+          agentRunEntries={[
+            compactionRun('run-1', 0),
+          ]}
+          renderUserMessage={(entry) => <div data-user-entry={entry.key}>{entry.text}</div>}
+          renderAgentItem={renderAgentItem}
+          visualStyle="inline-start"
+          suppressEmptyState
+        />,
+      )
+    })
+
+    const divider = container.querySelector<HTMLElement>('[data-streaming-style-part="context-compaction-divider"]')
+    expect(divider).not.toBeNull()
+    expect(divider?.textContent).toContain('Context automatically compacted.')
+    expect(divider?.className).toContain('gap-3')
+    expect(divider?.className).toContain('text-[13px]')
+    expect(divider?.querySelectorAll('svg')).toHaveLength(1)
+
+    const shell = divider?.parentElement
+    expect(shell?.className).toContain('py-4')
   })
 })

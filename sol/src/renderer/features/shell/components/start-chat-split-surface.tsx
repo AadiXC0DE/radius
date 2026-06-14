@@ -43,6 +43,14 @@ import {
 import { ProjectDropdown } from '@renderer/internal-pages/newtab/components/project-dropdown'
 import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import { ProjectTerminalDock } from '@renderer/features/terminal/project-terminal-dock'
+import {
+  evictTerminalDockState,
+  getTerminalDockUi,
+  updateTerminalDockUi,
+  useTerminalDockUi,
+} from '@renderer/features/terminal/terminal-dock-store'
+import { buildTerminalDockUiKey } from '@renderer/features/terminal/terminal-session-keys'
+import { registerTabDestroyedCleanup } from '@renderer/features/tabs/state/tab-destroyed-cleanup'
 import { hexToRgbTriplet } from '@renderer/internal-pages/newtab/helpers/halo-color'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
 import { GRAPHITE_LOADER_FALLBACK } from '@renderer/features/profiles/lib/profile-frame-style'
@@ -203,9 +211,39 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   )
   const showSpeed = speedOptions.some((option) => option.id === 'fast')
   const [projectDropdownOpen, setProjectDropdownOpen] = React.useState(false)
-  const [isTerminalOpen, setIsTerminalOpen] = React.useState(false)
-  const [terminalHeightPx, setTerminalHeightPx] = React.useState(DEFAULT_START_CHAT_TERMINAL_HEIGHT_PX)
-  const [terminalScopeId] = React.useState(() => `newtab-terminal-${crypto.randomUUID()}`)
+  // Keyed by browser tab (not a per-mount UUID): the surface unmounts on
+  // every tab switch, and a stable scope lets the dock reattach to the
+  // same pty sessions instead of orphaning them and spawning fresh ones.
+  const terminalScopeId = `newtab-terminal-tab-${browserTabId}`
+  const terminalDockUiKey = buildTerminalDockUiKey({
+    scopeId: terminalScopeId,
+    conversationId: terminalScopeId,
+  })
+  const { isOpen: isTerminalOpen, heightPx: terminalHeightPx } = useTerminalDockUi(
+    terminalDockUiKey,
+    DEFAULT_START_CHAT_TERMINAL_HEIGHT_PX,
+  )
+  const setIsTerminalOpen = React.useCallback((next: boolean) => {
+    updateTerminalDockUi(
+      terminalDockUiKey,
+      (current) => ({ ...current, isOpen: next }),
+      DEFAULT_START_CHAT_TERMINAL_HEIGHT_PX,
+    )
+  }, [terminalDockUiKey])
+  const setTerminalHeightPx = React.useCallback((next: number) => {
+    updateTerminalDockUi(
+      terminalDockUiKey,
+      (current) => ({ ...current, heightPx: next }),
+      DEFAULT_START_CHAT_TERMINAL_HEIGHT_PX,
+    )
+  }, [terminalDockUiKey])
+  React.useEffect(() => {
+    registerTabDestroyedCleanup(
+      browserTabId,
+      `terminal-dock:${terminalDockUiKey}`,
+      () => evictTerminalDockState(terminalDockUiKey),
+    )
+  }, [browserTabId, terminalDockUiKey])
   const [isSubmitting, setIsSubmitting] = React.useState(false)
   const [defaultBrowserPromptVisible, setDefaultBrowserPromptVisible] = React.useState(true)
   const editorRef = React.useRef<StartChatEditorHandle | null>(null)
@@ -382,7 +420,7 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
     isTerminalOpenRef.current = false
     setIsTerminalOpen(false)
     focusChatInput()
-  }, [focusChatInput])
+  }, [focusChatInput, setIsTerminalOpen])
 
   const handleSetDefaultBrowser = React.useCallback(() => {
     console.info('[start-chat:default-browser] set-default-click')
@@ -397,18 +435,16 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   }, [])
 
   const toggleTerminal = React.useCallback(() => {
-    setIsTerminalOpen((current) => {
-      const next = !current
-      isTerminalOpenRef.current = next
-      if (next) {
-        editorRef.current?.commands?.blur?.()
-        window.getSelection()?.removeAllRanges()
-      } else {
-        focusChatInput()
-      }
-      return next
-    })
-  }, [focusChatInput])
+    const next = !getTerminalDockUi(terminalDockUiKey, DEFAULT_START_CHAT_TERMINAL_HEIGHT_PX).isOpen
+    isTerminalOpenRef.current = next
+    setIsTerminalOpen(next)
+    if (next) {
+      editorRef.current?.commands?.blur?.()
+      window.getSelection()?.removeAllRanges()
+    } else {
+      focusChatInput()
+    }
+  }, [focusChatInput, setIsTerminalOpen, terminalDockUiKey])
   const handleNewtabTerminalToggle = React.useEffectEvent(() => {
     toggleTerminal()
   })
@@ -707,6 +743,7 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
         </div>
         <ProjectTerminalDock
           allowHomeDirectory
+          browserTabId={browserTabId}
           conversationId={terminalScopeId}
           height={terminalHeightPx}
           isOpen={isTerminalOpen}

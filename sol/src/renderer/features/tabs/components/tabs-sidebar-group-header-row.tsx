@@ -1,4 +1,4 @@
-import { ChevronDown, X } from 'lucide-react'
+import { ChevronDown, SquarePen, X } from 'lucide-react'
 
 import { SidebarGroupFaviconPreview } from '@renderer/features/tabs/components/tabs-sidebar-primitives'
 import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
@@ -60,6 +60,7 @@ export function TabsSidebarGroupHeaderRow({
   const groupHasPendingDrop = pendingDropVisualGroupId === item.group.id
   const groupBackgroundIsSuppressed = backgroundSuppressedGroupId === item.group.id
   const isProjectGroup = item.group.kind === 'project-chat'
+  const hasProjectMetadata = typeof item.group.projectId === 'string' && item.group.projectId.length > 0
   const isDraggingTabFromGroup =
     state.draggingTabId !== null && item.group.tabIds.includes(state.draggingTabId)
   const headerDataActive =
@@ -188,15 +189,23 @@ export function TabsSidebarGroupHeaderRow({
           }}
           onClick={(event) => {
             event.stopPropagation()
-            actions.deleteGroup(item.group)
+            if (hasProjectMetadata) {
+              actions.addTabToGroupRight(item.group.id)
+            } else {
+              actions.deleteGroup(item.group)
+            }
           }}
           onContextMenu={(event) => {
             event.preventDefault()
             event.stopPropagation()
           }}
-          aria-label="Close tab group"
+          aria-label={hasProjectMetadata ? 'New tab in project group' : 'Close tab group'}
         >
-          <X size={16} strokeWidth={2.4} />
+          {hasProjectMetadata ? (
+            <SquarePen size={15} strokeWidth={2.2} />
+          ) : (
+            <X size={16} strokeWidth={2.4} />
+          )}
         </button>
       </div>
     </li>

@@ -145,6 +145,8 @@ test('composer runtime settings popup follows the Codex menu organization', asyn
   assert.match(source, /text-\[13px\] leading-\[18px\]/)
   assert.doesNotMatch(source, /text-\[15px\] leading-5/)
   assert.match(source, /selected-model-label/)
+  assert.match(source, /fastSpeedEnabled && !compact/)
+  assert.match(source, /option\.supportsPrioritySpeed === true/)
   assert.match(source, /text-neutral-800/)
   assert.match(source, /selected-intelligence-label/)
   assert.match(source, /text-neutral-500/)

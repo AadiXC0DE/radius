@@ -6,14 +6,21 @@ import test from 'node:test'
 const repoRoot = join(import.meta.dirname, '../../..')
 
 test('chat input routes Enter to queueing and Command+Enter to steering while streaming', async () => {
-  const [typesSource, inputSource, queuedPanelSource] = await Promise.all([
+  const [typesSource, inputSource, queuedPanelSource, pageAttachmentSource] = await Promise.all([
     readFile(join(repoRoot, 'packages/chat-ui/src/composer/composerTypes.ts'), 'utf8'),
     readFile(join(repoRoot, 'packages/chat-ui/src/composer/ChatInput.tsx'), 'utf8'),
     readFile(join(repoRoot, 'packages/chat-ui/src/composer/QueuedMessagesPanel.tsx'), 'utf8'),
+    readFile(join(repoRoot, 'sol/src/renderer/features/chat/input/browser-shell-page-attachment.tsx'), 'utf8'),
   ])
 
   assert.match(typesSource, /export type ChatInputQueueFeature/)
   assert.doesNotMatch(typesSource, /imageCount\?: number/)
+  assert.match(typesSource, /countsForSubmit\?: boolean/)
+  assert.match(inputSource, /function attachmentCountsForSubmit\(item: ChatInputAttachmentItem\)/)
+  assert.match(inputSource, /return item\.countsForSubmit !== false/)
+  assert.match(inputSource, /const hasSubmitAttachments = attachmentItems\.some\(attachmentCountsForSubmit\)/)
+  assert.match(inputSource, /const canSend = value\.trim\(\)\.length > 0 \|\| hasSubmitAttachments/)
+  assert.match(pageAttachmentSource, /countsForSubmit: false/)
   assert.match(typesSource, /onQueueWithContent\?: \(content: \{ text: string; html: string \}\) => void/)
   assert.match(typesSource, /onSteerWithContent\?: \(content: \{ text: string; html: string \}\) => void/)
   assert.match(inputSource, /QueuedMessagesPanel/)
@@ -29,7 +36,12 @@ test('chat input routes Enter to queueing and Command+Enter to steering while st
   assert.match(inputSource, /const actionIsStop = isStreaming && !actionQueuesWhileStreaming && typeof onStop === 'function'/)
   assert.match(inputSource, /if \(isStreaming\) \{[\s\S]*editor\?\.onQueueWithContent\?\.\(getCurrentEditorContent\(\)\)/)
   assert.match(inputSource, /event\.key === 'Enter'[\s\S]*isStreaming[\s\S]*canSend/)
+  assert.match(inputSource, /const nextQueuedMessageId = queuedMessages\[0\]\?\.id/)
+  assert.match(inputSource, /const canSteerQueuedMessage = Boolean\(nextQueuedMessageId && queueFeature\?\.onSteer\)/)
+  assert.match(inputSource, /\(canSend \|\| canSteerQueuedMessage\)/)
   assert.match(inputSource, /event\.metaKey[\s\S]*editor\?\.onSteerWithContent/)
+  assert.match(inputSource, /if \(!canSend && nextQueuedMessageId && queueFeature\?\.onSteer\) \{[\s\S]*queueFeature\.onSteer\(nextQueuedMessageId\)/)
+  assert.match(inputSource, /if \(canSend && !event\.metaKey && !event\.ctrlKey && !event\.altKey && editor\?\.onQueueWithContent\)/)
   assert.match(inputSource, /editor\?\.onQueueWithContent/)
   assert.match(queuedPanelSource, /Edit message/)
   assert.match(queuedPanelSource, /Turn off queueing/)
@@ -92,6 +104,9 @@ test('Sol composer prepares queued payloads once and drains them after the activ
   assert.match(surfaceSource, /if \(sent\) return[\s\S]*setQueuedMessages\(\(current\) => \[nextQueuedMessage, \.\.\.current\]\)/)
   assert.match(surfaceSource, /queue: queueFeature/)
   assert.match(surfaceSource, /queue=\{controller\.queue\}/)
+  assert.match(sessionHookSource, /const effectiveIsStreaming = baseSession\.isStreaming \|\| solTurnSnapshot\.isStreaming/)
+  assert.match(sessionHookSource, /window\.browserShell\.chatTurnCancel/)
+  assert.match(sessionHookSource, /isStreaming: effectiveIsStreaming/)
   assert.match(sessionHookSource, /steerActiveBrowserShellChatTurn/)
   assert.match(sessionHookSource, /steerMessage: \(input: MessageInput/)
   assert.match(streamingServiceSource, /case 'append-message': \{[\s\S]*appendChunk\.message\.role === 'user'[\s\S]*assistantMessage = null/)

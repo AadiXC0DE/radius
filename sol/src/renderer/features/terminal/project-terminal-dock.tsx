@@ -7,6 +7,7 @@ import {
   MAX_TERMINAL_HEIGHT_PX,
   MIN_TERMINAL_HEIGHT_PX,
 } from './terminal-constants'
+import { buildTerminalDockTabsKey } from './terminal-session-keys'
 import { TerminalTabsHeader } from './terminal-tabs-header'
 import { TerminalViewport } from './terminal-viewport'
 import type { TerminalTab } from './terminal-types'
@@ -17,6 +18,8 @@ import { useTerminalXtermViews } from './use-terminal-xterm-views'
 
 interface ProjectTerminalDockProps {
   allowHomeDirectory?: boolean
+  /** Required in the browser shell; omitted on the standalone newtab page. */
+  browserTabId?: number
   conversationId: string
   height: number
   isOpen: boolean
@@ -30,6 +33,7 @@ interface ProjectTerminalDockProps {
 
 export function ProjectTerminalDock({
   allowHomeDirectory = false,
+  browserTabId,
   conversationId,
   height,
   isOpen,
@@ -41,15 +45,15 @@ export function ProjectTerminalDock({
   scopeId,
 }: ProjectTerminalDockProps) {
   const [isResizeHandleHovered, setIsResizeHandleHovered] = React.useState(false)
+  const tabsKey = buildTerminalDockTabsKey({ scopeId, conversationId, projectPath })
   const {
     activeInstanceId,
     closeTerminalTab,
     handleNewTerminal,
-    resetTerminalTabs,
     setActiveInstanceId,
     setTabs,
     tabs,
-  } = useTerminalTabs({ onClose })
+  } = useTerminalTabs({ tabsKey, onClose })
   const {
     focusTerminalInstance,
     getTerminalContainerRef,
@@ -57,10 +61,12 @@ export function ProjectTerminalDock({
   } = useTerminalXtermViews({
     activeInstanceId,
     allowHomeDirectory,
+    browserTabId,
     conversationId,
     isOpen,
     projectLabel,
     projectPath,
+    retentionScope: 'dock',
     scopeId,
   })
   const {
@@ -80,10 +86,6 @@ export function ProjectTerminalDock({
     height,
     onHeightChange,
   })
-
-  React.useEffect(() => {
-    resetTerminalTabs()
-  }, [conversationId, projectPath, resetTerminalTabs, scopeId])
 
   const handleCloseTerminalTab = React.useCallback((tab: TerminalTab) => {
     closeTerminalTab(tab, stopTerminalInstance)

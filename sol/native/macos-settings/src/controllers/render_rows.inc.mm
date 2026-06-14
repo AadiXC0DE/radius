@@ -1,4 +1,4 @@
-#pragma mark - Rendering: Rows (General, About, and section-specific panes)
+#pragma mark - Rendering: Rows (section-specific panes)
 
 - (void)renderDiaPrivacyPane:(NSDictionary*)pane {
   NSArray* rows = [pane[@"rows"] isKindOfClass:[NSArray class]] ? pane[@"rows"] : @[];

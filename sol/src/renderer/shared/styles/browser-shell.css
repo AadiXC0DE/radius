@@ -2257,6 +2257,10 @@ html, body, #app {
   color: var(--chat-toolbar-icon-hover);
 }
 
+.browser-shell-chat-branch-trigger > svg {
+  flex: 0 0 auto;
+}
+
 .browser-shell-chat-branch-trigger span {
   min-width: 0;
   overflow: hidden;
@@ -8645,6 +8649,17 @@ diffs-container {
   border-radius: 9999px;
   font-size: 13px;
   font-weight: 400;
+}
+
+.newtab-bottom-control > svg {
+  flex: 0 0 auto;
+}
+
+.newtab-bottom-control > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @media (max-height: 720px) {

@@ -10,7 +10,7 @@
  */
 import * as React from 'react';
 import clsx from 'clsx';
-import { ArrowUpRight, Box, FileDiff, ChevronRight, Info } from 'lucide-react';
+import { ArrowUpRight, Box, FileDiff, ChevronRight } from 'lucide-react';
 import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider';
 import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper';
 import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload';
@@ -38,7 +38,6 @@ function ModelChangeDivider({ event, visualStyle, }) {
         <span>
           Model changed from {event.fromModelLabel} to {event.toModelLabel}.
         </span>
-        <Info className="size-3.5 text-neutral-400 dark:text-neutral-500" strokeWidth={1.8} aria-hidden="true"/>
       </div>
       <div className="h-px min-w-0 flex-1 bg-neutral-200 dark:bg-neutral-800"/>
     </div>);
@@ -632,7 +631,7 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
             const isActiveCompaction = isLastAgentRun &&
                 (isCompacting || (isStreaming && !hasLaterVisibleActivity));
             const itemReactKey = agentItem.key ?? originalIdx;
-            const content = (<div key={itemReactKey} className={clsx(visualStyle === 'inline-start' ? 'px-0' : 'px-2', 'py-3', dimmedClasses)} style={dimmedStyle}>
+            const content = (<div key={itemReactKey} className={clsx(visualStyle === 'inline-start' ? 'px-0 py-4' : 'px-2 py-3', dimmedClasses)} style={dimmedStyle}>
           <ContextCompactionDivider state={isActiveCompaction ? 'active' : 'completed'}/>
         </div>);
             renderedEntries.push({

@@ -1,7 +1,11 @@
 import * as React from 'react'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
 import { useChatHostActions } from '@renderer/features/chat/host/browser-shell-chat-host'
-import { DEFAULT_CHAT_CHROME_TITLE, getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import {
+  DEFAULT_CHAT_CHROME_TITLE,
+  getBrowserShellWindowTitle,
+  getBrowserTabChromeTitle,
+} from '@renderer/features/tabs/lib/browser-tab-title'
 import type { BrowserTab } from './use-contentview-runtime'
 
 export function useActiveTabHostSync(tabs: BrowserTab[], activeTab: BrowserTab | null) {
@@ -17,6 +21,10 @@ export function useActiveTabHostSync(tabs: BrowserTab[], activeTab: BrowserTab |
       return activeTabTitle?.trim() || DEFAULT_CHAT_CHROME_TITLE
     },
     [activeTabDisplayTitle, activeTabTitle],
+  )
+  const activeWindowTitle = React.useMemo(
+    () => getBrowserShellWindowTitle(activeTab),
+    [activeTab],
   )
   const hostTabs = React.useMemo(
     () => tabs.map((tab) => ({
@@ -43,6 +51,11 @@ export function useActiveTabHostSync(tabs: BrowserTab[], activeTab: BrowserTab |
   React.useEffect(() => {
     syncBrowserTabs(hostTabs)
   }, [hostTabs, syncBrowserTabs])
+
+  React.useEffect(() => {
+    if (typeof document === 'undefined') return
+    document.title = activeWindowTitle
+  }, [activeWindowTitle])
 
   React.useEffect(() => {
     if (!activeTabContext) return

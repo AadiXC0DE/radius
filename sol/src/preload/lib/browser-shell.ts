@@ -406,6 +406,7 @@ import {
   TERMINAL_RESIZE_CHANNEL,
   TERMINAL_START_CHANNEL,
   TERMINAL_STOP_CHANNEL,
+  TERMINAL_STOP_SESSION_CHANNEL,
   TERMINAL_WRITE_CHANNEL,
   terminalDataChannel,
   terminalStateChannel,
@@ -418,6 +419,7 @@ import {
   type BrowserShellTerminalStartRequest,
   type BrowserShellTerminalStartResponse,
   type BrowserShellTerminalStopRequest,
+  type BrowserShellTerminalStopSessionRequest,
   type BrowserShellTerminalWriteRequest,
 } from '@shared/terminal/contracts'
 import {
@@ -1888,6 +1890,9 @@ export const browserShell = {
     },
     stop: (request: BrowserShellTerminalStopRequest) => {
       return ipcRenderer.invoke(TERMINAL_STOP_CHANNEL, request) as Promise<BrowserShellTerminalActionResponse>
+    },
+    stopSession: (request: BrowserShellTerminalStopSessionRequest) => {
+      return ipcRenderer.invoke(TERMINAL_STOP_SESSION_CHANNEL, request) as Promise<BrowserShellTerminalActionResponse>
     },
     list: (request?: BrowserShellTerminalListRequest) => {
       return ipcRenderer.invoke(TERMINAL_LIST_CHANNEL, request) as Promise<BrowserShellTerminalSnapshot[]>

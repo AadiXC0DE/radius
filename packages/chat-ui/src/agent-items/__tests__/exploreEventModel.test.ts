@@ -255,7 +255,55 @@ describe('explore event model', () => {
         label: command,
       },
     ])
+    expect(__sharedInterleavedExploreViewTest.shouldRenderCommandShellDisclosure(model.details[0])).toBe(true)
     expect(__sharedInterleavedExploreViewTest.generateWorkSummary(model)).toBe('Ran 1 command')
+  })
+
+  it('keeps list-only shell exploration expandable with command metadata', () => {
+    const command = 'ls -la packages/chat-ui/src'
+    const model = __sharedInterleavedExploreViewTest.buildWorkModel([
+      tool({
+        callId: 'list-files',
+        toolName: 'CodexCommandExec',
+        label: 'Listed files',
+        payload: {
+          args: { command },
+          result: {
+            success: {
+              command,
+              stdout: 'agent-items\nhelpers\ntools\n',
+              stderr: '',
+              exitCode: 0,
+            },
+          },
+        },
+        tool: { kind: 'terminal', protocol: 'bash', isExploreLike: true, command },
+      }),
+    ])
+
+    expect(model.details).toMatchObject([
+      {
+        verb: 'listed',
+        label: 'files',
+      },
+    ])
+    expect(__sharedInterleavedExploreViewTest.generateWorkSummary(model)).toBe('Listed files')
+    expect(__sharedInterleavedExploreViewTest.hasOnlyRedundantSingleDetail(
+      model,
+      'Listed files',
+      false,
+    )).toBe(false)
+    expect(__sharedInterleavedExploreViewTest.getDirectCommandShellDetail(model)).toMatchObject({
+      verb: 'listed',
+      label: 'files',
+    })
+    expect(__sharedInterleavedExploreViewTest.shouldRenderCommandShellDisclosure(model.details[0])).toBe(true)
+    expect(__sharedInterleavedExploreViewTest.commandOutputFromTool(model.details[0].tool!)).toMatchObject({
+      command,
+      output: 'agent-items\nhelpers\ntools\n',
+      exitCode: 0,
+      hasError: false,
+    })
   })
 
   it('summarizes memory file reads without exposing implementation filenames', () => {
@@ -280,6 +328,7 @@ describe('explore event model', () => {
         isMemoryRead: true,
       },
     ])
+    expect(__sharedInterleavedExploreViewTest.shouldRenderCommandShellDisclosure(model.details[0])).toBe(false)
     expect(__sharedInterleavedExploreViewTest.generateWorkSummary(model)).toBe('Read memory')
   })
 
@@ -312,6 +361,7 @@ describe('explore event model', () => {
         isMemoryRead: true,
       },
     ])
+    expect(__sharedInterleavedExploreViewTest.shouldRenderCommandShellDisclosure(model.details[0])).toBe(false)
     expect(__sharedInterleavedExploreViewTest.generateWorkSummary(model)).toBe('Read memory')
   })
 

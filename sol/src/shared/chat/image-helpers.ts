@@ -12,7 +12,7 @@
  * downstream SDK / RPC expects.
  */
 export interface PreparedImageAttachment {
-  /** Validated to start with `image/` (e.g. `image/png`). */
+  /** Provider-safe image MIME type (e.g. `image/png`). */
   mimeType: string
   /** Original file name supplied by the renderer, or `'image'` as a fallback. */
   fileName: string
@@ -20,6 +20,12 @@ export interface PreparedImageAttachment {
   dataUrl: string
   /** Base64 payload with the `data:...;base64,` prefix stripped. */
   base64Data: string
+  /** Original MIME type before provider normalization (for example `image/svg+xml`). */
+  originalMimeType?: string
+  /** Original text source for vector formats that were rasterized before provider send. */
+  sourceText?: string
+  /** True when `sourceText` was clipped before inclusion in the prompt. */
+  sourceTextTruncated?: boolean
 }
 
 /**
@@ -31,6 +37,18 @@ export function stripDataUrlPrefix(dataUrl: string): string {
   const commaIndex = dataUrl.indexOf(',')
   if (commaIndex === -1) return ''
   return dataUrl.slice(commaIndex + 1)
+}
+
+const PROVIDER_IMAGE_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/gif',
+  'image/webp',
+])
+
+export function isProviderImageMimeType(mimeType: string): boolean {
+  return PROVIDER_IMAGE_MIME_TYPES.has(mimeType.toLowerCase())
 }
 
 /**

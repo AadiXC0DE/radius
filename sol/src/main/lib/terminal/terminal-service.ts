@@ -4,6 +4,7 @@ import type {
   BrowserShellTerminalSnapshot,
   BrowserShellTerminalStartRequest,
   BrowserShellTerminalStartResponse,
+  BrowserShellTerminalStopSessionRequest,
   BrowserShellTerminalWriteRequest,
   BrowserShellTerminalResizeRequest,
 } from '@shared/terminal/contracts'
@@ -80,6 +81,27 @@ export class BrowserShellTerminalService {
     try {
       const session = this.requireSession(terminalId)
       return { success: true, snapshot: session.stop() }
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  }
+
+  stopSession(request: BrowserShellTerminalStopSessionRequest): BrowserShellTerminalActionResponse {
+    try {
+      const projectPath = resolveTerminalCwd(request.projectPath)
+      const terminalInstanceId = request.terminalInstanceId?.trim() || DEFAULT_TERMINAL_INSTANCE_ID
+      const key = buildTerminalSessionKey({
+        conversationId: request.conversationId,
+        scopeId: request.scopeId,
+        projectPath,
+        terminalInstanceId,
+      })
+      const terminalId = this.sessionIdByKey.get(key)
+      if (!terminalId) return { success: true }
+      return this.stop(terminalId)
     } catch (error) {
       return {
         success: false,
