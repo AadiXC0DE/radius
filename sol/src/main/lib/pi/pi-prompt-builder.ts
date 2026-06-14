@@ -7,7 +7,8 @@ import type {
   ResolvedAttachmentContent,
 } from '@inspector/contracts'
 import type { BrowserShellChatStartRequest } from '@shared/chat/contracts'
-import { stripDataUrlPrefix, type PreparedImageAttachment } from '../../../shared/chat/image-helpers.ts'
+import { type PreparedImageAttachment } from '../../../shared/chat/image-helpers.ts'
+import { normalizeChatAttachmentForProvider } from '../chat/image-normalization.ts'
 import { getSkill } from '../skills/skills-service.ts'
 import { getTokenizerRegistry } from '../content-fetch/tokenizer.ts'
 import { solMemoryRoot } from '../memory/memory-config.ts'
@@ -81,47 +82,54 @@ function extractSystemText(request: BrowserShellChatStartRequest): string {
     .join('\n\n')
 }
 
-function currentTurnImages(request: BrowserShellChatStartRequest): {
+async function currentTurnImages(request: BrowserShellChatStartRequest): Promise<{
   images: PreparedImageAttachment[]
   parts: PiPromptFilePart[]
+  sourceTextParts: string[]
   ignoredCount: number
-} {
+}> {
   const attachments = Array.isArray(request.request.imageAttachments)
     ? request.request.imageAttachments
     : []
   const images: PreparedImageAttachment[] = []
   const parts: PiPromptFilePart[] = []
+  const sourceTextParts: string[] = []
   let ignoredCount = 0
 
   for (const attachment of attachments) {
-    const dataUrl = typeof attachment.dataUrl === 'string' ? attachment.dataUrl : ''
-    const mimeType = typeof attachment.mimeType === 'string' ? attachment.mimeType : ''
-    const originalName = typeof attachment.originalName === 'string'
-      ? attachment.originalName.trim()
-      : ''
-
-    if (!dataUrl.startsWith('data:image/') || !mimeType.startsWith('image/')) {
+    const normalized = await normalizeChatAttachmentForProvider(attachment)
+    if (!normalized) {
       ignoredCount += 1
       continue
     }
 
-    const base64Data = stripDataUrlPrefix(dataUrl)
-    if (!base64Data) {
+    if (normalized.sourceText) {
+      const truncationNote = normalized.sourceTextTruncated
+        ? '\n\nNote: this SVG source was truncated before prompting.'
+        : ''
+      sourceTextParts.push([
+        `Attached SVG source for ${normalized.fileName}. A rasterized PNG preview was sent as the visual image input; use this source for exact vector details.${truncationNote}`,
+        '<svg_source>',
+        normalized.sourceText,
+        '</svg_source>',
+      ].join('\n'))
+    }
+
+    if (!normalized.image) {
       ignoredCount += 1
       continue
     }
 
-    const fileName = originalName || 'image'
-    images.push({ mimeType, fileName, dataUrl, base64Data })
+    images.push(normalized.image)
     parts.push({
       type: 'file',
-      mime: mimeType,
-      filename: fileName,
-      url: dataUrl,
+      mime: normalized.image.mimeType,
+      filename: normalized.fileName,
+      url: normalized.image.dataUrl,
     })
   }
 
-  return { images, parts, ignoredCount }
+  return { images, parts, sourceTextParts, ignoredCount }
 }
 
 function normalizeTab(tab: BrowserTabContext | null | undefined): BrowserTabContext | undefined {
@@ -520,12 +528,15 @@ export async function preparePiPrompt(
     await buildMentionContext(cwd, fileMentionContexts),
   ].filter((part): part is string => Boolean(part?.trim()))
 
-  const promptText = [normalizePiSkillCommandText(currentUserText), ...contexts].join('\n\n')
+  const imageResult = await currentTurnImages(request)
+  const promptText = [
+    normalizePiSkillCommandText(currentUserText),
+    ...imageResult.sourceTextParts,
+    ...contexts,
+  ].join('\n\n')
   const system = [extractSystemText(request), memoryContext, selectedSkillContext]
     .filter((part): part is string => Boolean(part?.trim()))
     .join('\n\n')
-
-  const imageResult = currentTurnImages(request)
 
   return {
     currentUserText,

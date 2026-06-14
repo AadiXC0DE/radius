@@ -47,6 +47,7 @@ import {
   unregisterBrowserHarnessCursorTurn,
 } from '@main/features/browser-harness/cursor/browser-harness-cursor'
 import { abortPiRun, runPiChat, steerPiRun } from '@main/lib/pi/pi-runner'
+import { normalizeProviderImagesForPi } from './image-normalization'
 import { startSolMemoryStartupTask } from '@main/lib/memory/memory-pipeline'
 import { memoryThreadIdForChatIdentity } from '@main/lib/memory/memory-sqlite'
 import { recordMemoryUsageFromCanonicalEvents } from '@main/lib/memory/memory-usage'
@@ -180,7 +181,7 @@ export class ChatTurnService {
   ): Promise<BrowserShellChatTurnStartResponse> {
     const cwd = resolveRuntimeCwd(request)
     const existingActive = this.findActiveTurnForRequest(request, cwd)
-    if (existingActive) return this.steerActiveTurnFromStartRequest(existingActive, request)
+    if (existingActive) return await this.steerActiveTurnFromStartRequest(existingActive, request)
 
     const selectedModel = parsePiRuntimeModel(
       request.context.runtime.model?.trim() || request.request.model?.trim() || PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
@@ -319,7 +320,7 @@ export class ChatTurnService {
     abortPiRun(active.requestId)
   }
 
-  steerTurn(request: BrowserShellChatTurnSteerRequest): BrowserShellChatTurnSteerResponse {
+  async steerTurn(request: BrowserShellChatTurnSteerRequest): Promise<BrowserShellChatTurnSteerResponse> {
     const active = this.activeByTurnId.get(request.turnId)
     if (!active || active.requestId !== request.requestId) {
       return { ok: false, error: 'Unknown active chat turn.' }
@@ -328,12 +329,13 @@ export class ChatTurnService {
     const message = request.message.trim()
     if (!message) return { ok: false, error: 'Cannot steer with an empty message.' }
 
+    const images = await normalizeProviderImagesForPi(request.images)
     this.appendServiceEvent(active, 'system.notice', {
       level: 'info',
       message: 'Steered conversation',
       display: 'status',
     })
-    steerPiRun(active.requestId, message, request.images)
+    steerPiRun(active.requestId, message, images)
     return { ok: true }
   }
 
@@ -384,14 +386,14 @@ export class ChatTurnService {
     return null
   }
 
-  private steerActiveTurnFromStartRequest(
+  private async steerActiveTurnFromStartRequest(
     active: ActiveTurn,
     request: BrowserShellChatTurnStartRequest,
-  ): BrowserShellChatTurnStartResponse {
+  ): Promise<BrowserShellChatTurnStartResponse> {
     const message = latestUserTextFromRequest(request)
     const images = steerImagesFromRequest(request)
     if (message || images?.length) {
-      const response = this.steerTurn({
+      const response = await this.steerTurn({
         turnId: active.turnId,
         requestId: active.requestId,
         message,
