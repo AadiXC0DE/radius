@@ -1936,9 +1936,9 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle(
     CHAT_TURN_STEER_CHANNEL,
-    (_event, request: BrowserShellChatTurnSteerRequest): BrowserShellChatTurnSteerResponse => {
+    async (_event, request: BrowserShellChatTurnSteerRequest): Promise<BrowserShellChatTurnSteerResponse> => {
       try {
-        return chatTurnService.steerTurn(request)
+        return await chatTurnService.steerTurn(request)
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }
