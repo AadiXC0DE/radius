@@ -329,13 +329,14 @@ export class ChatTurnService {
     const message = request.message.trim()
     if (!message) return { ok: false, error: 'Cannot steer with an empty message.' }
 
-    const images = await normalizeProviderImagesForPi(request.images)
+    const normalizedImages = await normalizeProviderImagesForPi(request.images)
+    const steeredMessage = [message, ...normalizedImages.sourceTextParts].join('\n\n')
     this.appendServiceEvent(active, 'system.notice', {
       level: 'info',
       message: 'Steered conversation',
       display: 'status',
     })
-    steerPiRun(active.requestId, message, images)
+    steerPiRun(active.requestId, steeredMessage, normalizedImages.images)
     return { ok: true }
   }
 

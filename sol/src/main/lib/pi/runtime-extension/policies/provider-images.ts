@@ -1,3 +1,5 @@
+import { isProviderImageMimeType } from '../../../../../shared/chat/image-helpers.ts'
+
 // Drop empty, invalid, or provider-unsupported `data:image/...;base64,` parts before
 // forwarding the provider payload. Some providers reject the entire request if any image
 // URL is invalid or uses an unsupported media type (for example `image/svg+xml`), even
@@ -5,18 +7,10 @@
 // untouched. Sol rasterizes SVGs to PNG before this point, so an SVG reaching this guard
 // is a missed normalization path rather than a provider-safe payload.
 
-const PROVIDER_IMAGE_MIME_TYPES = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/jpg',
-  'image/gif',
-  'image/webp',
-])
-
 export function validDataImageUrl(value: unknown): boolean {
   if (typeof value !== 'string') return false
   const match = /^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=\s]+)$/i.exec(value.trim())
-  if (!match || !PROVIDER_IMAGE_MIME_TYPES.has(match[1].toLowerCase())) return false
+  if (!match || !isProviderImageMimeType(match[1])) return false
   return match[2].replace(/\s/g, '').length > 0
 }
 

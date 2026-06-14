@@ -8,7 +8,10 @@ import type {
 } from '@inspector/contracts'
 import type { BrowserShellChatStartRequest } from '@shared/chat/contracts'
 import { type PreparedImageAttachment } from '../../../shared/chat/image-helpers.ts'
-import { normalizeChatAttachmentForProvider } from '../chat/image-normalization.ts'
+import {
+  normalizeChatAttachmentForProvider,
+  sourceTextPartForNormalizedImage,
+} from '../chat/image-normalization.ts'
 import { getSkill } from '../skills/skills-service.ts'
 import { getTokenizerRegistry } from '../content-fetch/tokenizer.ts'
 import { solMemoryRoot } from '../memory/memory-config.ts'
@@ -103,17 +106,8 @@ async function currentTurnImages(request: BrowserShellChatStartRequest): Promise
       continue
     }
 
-    if (normalized.sourceText) {
-      const truncationNote = normalized.sourceTextTruncated
-        ? '\n\nNote: this SVG source was truncated before prompting.'
-        : ''
-      sourceTextParts.push([
-        `Attached SVG source for ${normalized.fileName}. A rasterized PNG preview was sent as the visual image input; use this source for exact vector details.${truncationNote}`,
-        '<svg_source>',
-        normalized.sourceText,
-        '</svg_source>',
-      ].join('\n'))
-    }
+    const sourceTextPart = sourceTextPartForNormalizedImage(normalized)
+    if (sourceTextPart) sourceTextParts.push(sourceTextPart)
 
     if (!normalized.image) {
       ignoredCount += 1

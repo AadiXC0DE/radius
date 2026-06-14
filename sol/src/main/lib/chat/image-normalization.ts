@@ -12,7 +12,8 @@ const MAX_RASTER_INPUT_BYTES = 50 * 1024 * 1024
 const MAX_SVG_SOURCE_CHARS = 64_000
 const MAX_IMAGE_EDGE_PX = 2048
 const SVG_RASTER_DENSITY = 192
-const SHARP_LIMIT_INPUT_PIXELS = MAX_IMAGE_EDGE_PX * MAX_IMAGE_EDGE_PX * 4
+// sharp limitInputPixels is a pixel count, not a byte count.
+const SHARP_LIMIT_INPUT_PIXELS = MAX_IMAGE_EDGE_PX * MAX_IMAGE_EDGE_PX
 
 export type ProviderImagePayload = { type: 'image'; data: string; mimeType: string }
 
@@ -24,10 +25,46 @@ export interface NormalizedChatAttachmentForProvider {
   sourceTextTruncated?: boolean
 }
 
+export interface NormalizedProviderImagesForPi {
+  images?: ProviderImagePayload[]
+  sourceTextParts: string[]
+}
+
 interface ParsedImageDataUrl {
   mimeType: string
   base64Data: string
   bytes: Buffer
+}
+
+function formatSvgSourcePromptPart({
+  fileName,
+  sourceText,
+  sourceTextTruncated,
+}: {
+  fileName: string
+  sourceText: string
+  sourceTextTruncated?: boolean
+}): string {
+  const truncationNote = sourceTextTruncated
+    ? '\n\nNote: this SVG source was truncated before prompting.'
+    : ''
+  return [
+    `Attached SVG source for ${fileName}. A rasterized PNG preview was sent as the visual image input; use this source for exact vector details.${truncationNote}`,
+    '<svg_source>',
+    sourceText,
+    '</svg_source>',
+  ].join('\n')
+}
+
+export function sourceTextPartForNormalizedImage(
+  normalized: Pick<NormalizedChatAttachmentForProvider, 'fileName' | 'sourceText' | 'sourceTextTruncated'>,
+): string | null {
+  if (!normalized.sourceText) return null
+  return formatSvgSourcePromptPart({
+    fileName: normalized.fileName,
+    sourceText: normalized.sourceText,
+    sourceTextTruncated: normalized.sourceTextTruncated,
+  })
 }
 
 function normalizeImageMimeType(mimeType: string | undefined): string {
@@ -179,27 +216,35 @@ export async function normalizeChatAttachmentForProvider(
 
 export async function normalizeProviderImageForPi(
   image: ProviderImagePayload,
-): Promise<ProviderImagePayload | null> {
+): Promise<NormalizedChatAttachmentForProvider | null> {
   const mimeType = normalizeImageMimeType(image.mimeType)
-  const normalized = await normalizeChatAttachmentForProvider({
+  return await normalizeChatAttachmentForProvider({
     originalName: 'image',
     mimeType,
     dataUrl: `data:${mimeType};base64,${image.data}`,
   })
-  if (!normalized?.image) return null
-  return {
-    type: 'image',
-    mimeType: normalized.image.mimeType,
-    data: normalized.image.base64Data,
-  }
 }
 
 export async function normalizeProviderImagesForPi(
   images: ProviderImagePayload[] | undefined,
-): Promise<ProviderImagePayload[] | undefined> {
-  if (!images?.length) return undefined
-  const normalized = (
-    await Promise.all(images.map((image) => normalizeProviderImageForPi(image)))
-  ).filter((image): image is ProviderImagePayload => Boolean(image))
-  return normalized.length > 0 ? normalized : undefined
+): Promise<NormalizedProviderImagesForPi> {
+  if (!images?.length) return { sourceTextParts: [] }
+  const normalized = await Promise.all(images.map((image) => normalizeProviderImageForPi(image)))
+  const providerImages = normalized
+    .map((item): ProviderImagePayload | null => {
+      if (!item?.image) return null
+      return {
+        type: 'image',
+        mimeType: item.image.mimeType,
+        data: item.image.base64Data,
+      }
+    })
+    .filter((image): image is ProviderImagePayload => Boolean(image))
+  const sourceTextParts = normalized
+    .map((item) => item ? sourceTextPartForNormalizedImage(item) : null)
+    .filter((part): part is string => Boolean(part))
+  return {
+    ...(providerImages.length > 0 ? { images: providerImages } : {}),
+    sourceTextParts,
+  }
 }
