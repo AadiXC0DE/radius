@@ -4,8 +4,8 @@ import { getBrowserHarnessTranscriptTitle, isBrowserHarnessToolName, redactBrows
 import { MemoizedMarkdownMessage } from '../markdown/MemoizedMarkdownMessage';
 import { BoundedStreamView } from '../components/BoundedStreamView';
 import { CodeBlock } from '../markdown/CodeBlock';
-import { EditToolPresentation } from '../tools/Edit';
-import { GenericToolPresentation } from '../tools/Generic';
+import { EditToolPresentation } from '../tools/Edit/Presentation';
+import { GenericToolPresentation } from '../tools/Generic/Presentation';
 import { McpToolPresentation } from '../tools/Mcp';
 import { PlanDocumentTool, extractPlanDocumentPayload } from '../tools/PlanDocument';
 import { ReadToolPresentation } from '../tools/Read';
@@ -17,7 +17,7 @@ import { WebSearchToolPresentation } from '../tools/WebSearch';
 import { WriteToolPresentation } from '../tools/Write';
 import { SharedAssistantTextView } from './SharedAssistantTextView';
 import { createAssistantMarkdownComponents } from '../markdown/assistantMarkdownComponents';
-import { bytesWrittenFromToolContent, deriveFileResultViewModel, deriveIsNewFile, extractFileResults, fileContentFromToolContent, getDomain, getFileName, toolContentToString, } from '../helpers/toolViewUtils';
+import { bytesWrittenFromToolContent, deriveFileResultViewModel, deriveIsNewFile, extractFileResults, fileContentFromToolContent, getDomain, getFileName, mergeToolResultDetails, toolContentToString, } from '../helpers/toolViewUtils';
 import { normalizeLanguage } from '../helpers/diffUtils';
 import { getSetiIconData } from './languageIcon';
 const assistantMarkdownComponents = createAssistantMarkdownComponents();
@@ -118,7 +118,8 @@ function SharedToolItemView({ item, nestedInSharedHeading, }) {
     const wasCancelled = item.status === 'cancelled' || item.status === 'skipped';
     const payload = (item.payload ?? {});
     const args = payload.args ?? {};
-    const success = (payload.result?.success ?? {});
+    const mergedSuccess = mergeToolResultDetails(payload.result?.success);
+    const success = (mergedSuccess && typeof mergedSuccess === 'object' ? mergedSuccess : {});
     const errorObj = (payload.result?.error ?? payload.error);
     const hasError = Boolean(errorObj);
     const toolName = (item.toolName ?? '').toLowerCase();
@@ -168,7 +169,8 @@ function SharedToolItemView({ item, nestedInSharedHeading, }) {
                     const view = deriveFileResultViewModel(fileSuccess, index);
                     const iconData = getSetiIconData(view.filePath);
                     const IconComponent = iconData.component;
-                    return (<EditToolPresentation key={`${view.filePath}-${index}`} active={active} wasCancelled={wasCancelled} fileName={getFileName(view.filePath || 'file')} language={normalizeLanguage(view.filePath.split('.').pop() || 'text')} diffContent={view.diffContent || undefined} oldContent={view.beforeContent} newContent={view.afterContent} hasError={hasError} leading={<IconComponent className={`size-4 ${iconData.colorClass}`} fontSize="1.85em"/>} newFile={view.isNewFile} linesAdded={view.linesAdded} linesRemoved={view.linesRemoved} replacements={view.replacements} debugFilePath={view.filePath}/>);
+                    const renderKey = fileResultRenderKey(fileSuccess, view);
+                    return (<EditToolPresentation key={renderKey} active={active} wasCancelled={wasCancelled} fileName={getFileName(view.filePath || 'file')} language={normalizeLanguage(view.filePath.split('.').pop() || 'text')} diffContent={view.diffContent || undefined} oldContent={view.beforeContent} newContent={view.afterContent} hasError={hasError} leading={<IconComponent className={`size-4 ${iconData.colorClass}`} fontSize="1.85em"/>} newFile={view.isNewFile} linesAdded={view.linesAdded} linesRemoved={view.linesRemoved} replacements={view.replacements} debugFilePath={view.filePath} embeddedInDisclosure={nestedInSharedHeading}/>);
                 })}
         </div>);
         }
@@ -194,7 +196,7 @@ function SharedToolItemView({ item, nestedInSharedHeading, }) {
         const replacements = typeof success.replacements === 'number' ? success.replacements : undefined;
         const isNewFile = deriveIsNewFile(beforeContent, content, success.newFile);
         if (diffString || content || streamingOutput) {
-            return (<EditToolPresentation active={active} wasCancelled={wasCancelled} fileName={getFileName(filePath || 'file')} language={normalizeLanguage(filePath.split('.').pop() || 'text')} diffContent={diffString} oldContent={beforeContent} newContent={content} streamingOutput={streamingOutput} hasError={hasError} leading={leading} newFile={isNewFile} linesAdded={linesAdded} linesRemoved={linesRemoved} replacements={replacements} debugFilePath={filePath}/>);
+            return (<EditToolPresentation active={active} wasCancelled={wasCancelled} fileName={getFileName(filePath || 'file')} language={normalizeLanguage(filePath.split('.').pop() || 'text')} diffContent={diffString} oldContent={beforeContent} newContent={content} streamingOutput={streamingOutput} hasError={hasError} leading={leading} newFile={isNewFile} linesAdded={linesAdded} linesRemoved={linesRemoved} replacements={replacements} debugFilePath={filePath} embeddedInDisclosure={nestedInSharedHeading}/>);
         }
         return (<WriteToolPresentation active={active} wasCancelled={wasCancelled} fileName={getFileName(filePath || 'file')} bytesWritten={bytesWrittenFromToolContent(success.content)} isNewFile={Boolean(success.newFile ?? true)} hasError={hasError} leading={leading}/>);
     }
@@ -219,6 +221,24 @@ function SharedToolItemView({ item, nestedInSharedHeading, }) {
         return <CodeBlock code={success} language="text"/>;
     }
     return (<GenericToolPresentation label={item.label || item.toolName || 'Tool'} status={active ? 'active' : wasCancelled ? 'cancelled' : 'idle'} summary={null} hasError={hasError} jsonString={safeJson(success || args)}/>);
+}
+function fileResultRenderKey(fileSuccess, view) {
+    const sourceKey = fileSuccess.id ??
+        fileSuccess.key ??
+        fileSuccess.path ??
+        fileSuccess.filePath ??
+        fileSuccess.file_path ??
+        view.filePath;
+    const contentSignature = view.diffContent
+        ? view.diffContent.slice(0, 120)
+        : `${view.beforeContent.length}:${view.afterContent.length}`;
+    return [
+        String(sourceKey || 'file'),
+        view.linesAdded ?? '',
+        view.linesRemoved ?? '',
+        view.replacements ?? '',
+        contentSignature,
+    ].join(':');
 }
 function safeJson(value) {
     if (typeof value === 'string')

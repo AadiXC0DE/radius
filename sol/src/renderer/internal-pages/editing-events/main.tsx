@@ -196,6 +196,90 @@ function editSuccessResult() {
   }
 }
 
+const fullContentFixturePath = 'src/renderer/features/agents/components/agent-send-button.tsx'
+const fullContentBefore = Array.from({ length: 230 }, (_, index) => {
+  const lineNumber = index + 1
+  if (lineNumber === 36) return '  ariaLabel?: string'
+  if (lineNumber === 37) return '  /** Current mode, accepted for compatibility; styling stays orange across modes. */'
+  if (lineNumber === 38) return '  mode?: AgentMode'
+  if (lineNumber === 217) return '  // Send button styling (orange across modes)'
+  if (lineNumber === 220) return '  const modeClass ='
+  if (lineNumber === 221) return '    "!bg-orange-500 hover:!bg-orange-600 !text-white !shadow-none"'
+  return `  // fixture context line ${lineNumber}`
+}).join('\n')
+const fullContentAfter = Array.from({ length: 230 }, (_, index) => {
+  const lineNumber = index + 1
+  if (lineNumber === 36) return '  ariaLabel?: string'
+  if (lineNumber === 37) return '  /** Current mode, accepted for compatibility; styling stays pink across modes. */'
+  if (lineNumber === 38) return '  mode?: AgentMode'
+  if (lineNumber === 217) return '  // Send button styling (pink across modes)'
+  if (lineNumber === 220) return '  const modeClass ='
+  if (lineNumber === 221) return '    "!bg-pink-500 hover:!bg-pink-600 !text-white !shadow-none"'
+  return `  // fixture context line ${lineNumber}`
+}).join('\n')
+
+function editFullContentSuccessResult() {
+  return {
+    content: [
+      {
+        type: 'text',
+        text: `Successfully replaced 3 block(s) in ${fullContentFixturePath}`,
+      },
+    ],
+    details: {
+      beforeFullFileContent: fullContentBefore,
+      afterFullFileContent: fullContentAfter,
+      linesAdded: 3,
+      linesRemoved: 3,
+    },
+  }
+}
+
+const numberedDiffContent = [
+  '     ...',
+  '  33   /** Button size */',
+  '  34   size?: "sm" | "default" | "lg"',
+  '  35   /** Custom aria-label */',
+  '  36   ariaLabel?: string',
+  '- 37   /** Current mode, accepted for compatibility; styling stays pink across modes. */',
+  '+ 37   /** Current mode, accepted for compatibility; styling stays purple across modes. */',
+  '  38   mode?: AgentMode',
+  '  39   /** Whether input has content (used during streaming to show send-to-queue arrow) */',
+  '  40   hasContent?: boolean',
+  '  41   /** Whether to show voice input mode (mic icon when no content) */',
+  '     ...',
+  ' 214   const glowClass = shouldShowGlow',
+  ' 215     ? "shadow-[0_0_0_2px_white,0_0_0_4px_rgba(0,0,0,0.06)] dark:shadow-[0_0_0_2px_#1a1a1a,0_0_0_4px_rgba(255,255,255,0.08)]"',
+  ' 216     : undefined',
+  ' 217 ',
+  '-218   // Send button styling (pink across modes)',
+  '+218   // Send button styling (purple across modes)',
+  ' 219   // Recording state uses same styling as normal mode (wave indicator shows recording state)',
+  ' 220   const modeClass =',
+  '-221     "!bg-pink-500 hover:!bg-pink-600 !text-white !shadow-none"',
+  '+221     "!bg-purple-500 hover:!bg-purple-600 !text-white !shadow-none"',
+  ' 222 ',
+  ' 223   // Handle button interactions for voice mode',
+  ' 224   // Supports both hold-to-talk AND click-to-toggle',
+  ' 225   const handleMouseDown = () => {',
+  '     ...',
+].join('\n')
+
+function editNumberedDiffSuccessResult() {
+  return {
+    content: [
+      {
+        type: 'text',
+        text: `Successfully replaced 2 block(s) in ${fullContentFixturePath}.`,
+      },
+    ],
+    details: {
+      diff: numberedDiffContent,
+      firstChangedLine: 37,
+    },
+  }
+}
+
 function writeSuccessResult() {
   return {
     content: [
@@ -263,6 +347,58 @@ const scenarios: PiEditingScenario[] = [
         toolName: 'edit',
         args: presentationEditArgs,
         result: editSuccessResult(),
+        isError: false,
+      },
+    ],
+  },
+  {
+    id: 'edit-full-content-success',
+    title: 'edit full content success',
+    description: 'Completed edit with before/after file contents and no explicit patch, matching distant hunk rendering.',
+    isStreaming: false,
+    rawEvents: [
+      {
+        type: 'tool_execution_start',
+        toolCallId: 'pi-edit-full-content-success',
+        toolName: 'edit',
+        args: {
+          path: fullContentFixturePath,
+        },
+      },
+      {
+        type: 'tool_execution_end',
+        toolCallId: 'pi-edit-full-content-success',
+        toolName: 'edit',
+        args: {
+          path: fullContentFixturePath,
+        },
+        result: editFullContentSuccessResult(),
+        isError: false,
+      },
+    ],
+  },
+  {
+    id: 'edit-numbered-diff-success',
+    title: 'edit numbered diff success',
+    description: 'Completed edit with a Pi-style numbered diff in details.diff and no full file contents.',
+    isStreaming: false,
+    rawEvents: [
+      {
+        type: 'tool_execution_start',
+        toolCallId: 'pi-edit-numbered-diff-success',
+        toolName: 'edit',
+        args: {
+          path: fullContentFixturePath,
+        },
+      },
+      {
+        type: 'tool_execution_end',
+        toolCallId: 'pi-edit-numbered-diff-success',
+        toolName: 'edit',
+        args: {
+          path: fullContentFixturePath,
+        },
+        result: editNumberedDiffSuccessResult(),
         isError: false,
       },
     ],

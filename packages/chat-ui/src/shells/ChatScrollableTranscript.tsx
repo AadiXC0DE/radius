@@ -44,7 +44,7 @@ import {
 import type { ChatTranscriptUserEntry } from '../contexts/ChatTranscriptUserEntry'
 import { computePlanningStatusOverride } from '../helpers/computePlanningStatusOverride'
 import { formatDurationShort } from '../helpers/streamingTextUtils'
-import { fileContentFromToolContent, toolContentToString } from '../helpers/toolViewUtils'
+import { fileContentFromToolContent, mergeToolResultDetails, toolContentToString } from '../helpers/toolViewUtils'
 import type { SessionLifecycleLike } from '../UserMessage/UserMessage.types'
 import { buildChatHistoryString } from './copyChatHistory'
 import { setUserMessageEditingState } from './chatEditingStateCache'
@@ -643,9 +643,10 @@ function extractToolPayload(item: ToolItem): {
 } {
   const payload = isPlainObject(item.payload) ? item.payload : {}
   const result = isPlainObject(payload.result) ? payload.result : {}
+  const mergedSuccess = mergeToolResultDetails(result.success)
   return {
     args: isPlainObject(payload.args) ? payload.args : {},
-    success: isPlainObject(result.success) ? result.success : {},
+    success: isPlainObject(mergedSuccess) ? mergedSuccess : {},
     streamingOutput: typeof payload.streamingOutput === 'string' ? payload.streamingOutput : undefined,
   }
 }

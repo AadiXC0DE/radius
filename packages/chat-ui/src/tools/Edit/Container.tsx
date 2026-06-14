@@ -18,9 +18,13 @@ import { useToolHostContext } from '../ToolHostContext'
 const EDIT_DIFF_ACTION_CLASS_NAME =
   'inline-flex size-5 items-center justify-center rounded text-(--browser-chrome-icon) transition-colors hover:bg-black/5 hover:text-(--chat-message-text) dark:hover:bg-white/10'
 const EDIT_DIFF_FILE_NAME_CLASS_NAME =
-  'inline-flex min-w-0 max-w-[min(24rem,50vw)] truncate text-left font-normal text-(--theme-fg-muted) transition-colors hover:text-(--theme-fg-primary)'
+  'inline-flex min-w-0 max-w-[min(24rem,50vw)] truncate text-left font-normal text-(--theme-fg-muted) no-underline hover:text-(--theme-fg-muted) hover:no-underline'
 
-export const EditTool: React.FC<{ item: ToolItem; payload: any }> = ({ item, payload }) => {
+export const EditTool: React.FC<{
+  item: ToolItem
+  payload: any
+  nestedInSharedHeading?: boolean
+}> = ({ item, payload, nestedInSharedHeading = false }) => {
   const { isGlobalStreaming, renderOpenInEditor, workspacePath, shimmerStyle } = useToolHostContext()
   const active = (item.status === 'started' || item.status === 'streaming') && isGlobalStreaming
   const wasCancelled =
@@ -111,6 +115,7 @@ export const EditTool: React.FC<{ item: ToolItem; payload: any }> = ({ item, pay
                   : undefined
               }
               debugFilePath={view.filePath}
+              embeddedInDisclosure={nestedInSharedHeading}
             />
           )
         })}
@@ -160,6 +165,7 @@ export const EditTool: React.FC<{ item: ToolItem; payload: any }> = ({ item, pay
           : undefined
       }
       debugFilePath={String(path)}
+      embeddedInDisclosure={nestedInSharedHeading}
     />
   )
 }

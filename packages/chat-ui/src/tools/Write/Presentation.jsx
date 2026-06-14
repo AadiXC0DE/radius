@@ -19,7 +19,7 @@ export function WriteToolPresentation({ active, wasCancelled, hasError, fileName
           <span className="shrink-0 text-current" style={active ? shimmerStyle : undefined}>
             {statusLabel}
           </span>
-          <span className="truncate text-[#4DABFF]" style={active ? shimmerStyle : undefined}>
+          <span className="truncate text-[#339CFF] decoration-[#339CFF] underline-offset-2 hover:underline" style={active ? shimmerStyle : undefined}>
             {displayName}
           </span>
         </span>

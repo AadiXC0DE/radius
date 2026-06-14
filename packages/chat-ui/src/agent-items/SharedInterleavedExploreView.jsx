@@ -7,8 +7,10 @@ import { SharedStreamingThinkingSegment } from './SharedStreamingThinkingSegment
 import { getSearchDetailLabel } from './exploreEventModel';
 import { shimmerTextStyles } from '../styles/shimmerStyles';
 import { formatDurationShort, getThoughtTitle } from '../helpers/streamingTextUtils';
-import { fileContentFromToolContent, getFileName, toolContentToString } from '../helpers/toolViewUtils';
+import { fileContentFromToolContent, getFileName, mergeToolResultDetails, toolContentToString } from '../helpers/toolViewUtils';
 import { isMemoryFilePath, isMemoryReadShellCommand } from '../helpers/memoryDisplay';
+import { useToolHostContext } from '../tools/ToolHostContext';
+const FILE_LINK_CLASS_NAME = 'inline-flex min-w-0 truncate text-left text-[#339CFF] decoration-[#339CFF] underline-offset-2 hover:underline focus-visible:underline';
 function isToolVisible(tool) {
     if (tool.status === 'started' || tool.status === 'streaming') {
         const toolName = tool.toolName?.toLowerCase() ?? '';
@@ -101,8 +103,9 @@ function extractPayload(item) {
     const result = payload.result && typeof payload.result === 'object'
         ? payload.result
         : {};
-    const success = result.success && typeof result.success === 'object'
-        ? result.success
+    const mergedSuccess = mergeToolResultDetails(result.success);
+    const success = mergedSuccess && typeof mergedSuccess === 'object'
+        ? mergedSuccess
         : {};
     const rawError = result.error ?? payload.error;
     const error = rawError && typeof rawError === 'object'
@@ -147,7 +150,7 @@ function fileChangeDetail(item) {
         toolContentToString(args.content);
     const diff = toolContentToString(success.diffString) ||
         toolContentToString(success.diff) ||
-        streamingOutput;
+        fileContentFromToolContent(streamingOutput);
     const plus = typeof success.linesAdded === 'number' ? success.linesAdded : countPatchLines(diff, '+');
     const minus = typeof success.linesRemoved === 'number' ? success.linesRemoved : countPatchLines(diff, '-');
     const explicitNewFile = success.newFile === true;
@@ -158,6 +161,7 @@ function fileChangeDetail(item) {
     return {
         key: item.key,
         verb,
+        filePath: path,
         fileName,
         label: fileName,
         plus,
@@ -366,9 +370,40 @@ function detailTitle(detail, active) {
     ].filter(Boolean);
     return [detailPrefix(detail.verb, active), label, ...deltas].filter(Boolean).join(' ');
 }
+function expandedFileChangeTitle(detail) {
+    if (detail.verb === 'created')
+        return 'Created file';
+    if (detail.verb === 'deleted')
+        return 'Deleted file';
+    return 'Edited file';
+}
 function isFileChangeDetail(detail) {
     return Boolean(detail?.fileName &&
         (detail.verb === 'created' || detail.verb === 'edited' || detail.verb === 'deleted'));
+}
+function fileChangeDetailHasPanel(detail) {
+    if (!detail.tool)
+        return false;
+    const { success, streamingOutput } = extractPayload(detail.tool);
+    const files = Array.isArray(success.files)
+        ? success.files.filter((file) => Boolean(file) && typeof file === 'object')
+        : [];
+    if (files.some((file) => Boolean(toolContentToString(file.diffString) ||
+        toolContentToString(file.diff) ||
+        toolContentToString(file.beforeFullFileContent) ||
+        toolContentToString(file.afterFullFileContent) ||
+        fileContentFromToolContent(file.content)))) {
+        return true;
+    }
+    return Boolean(fileContentFromToolContent(streamingOutput) ||
+        toolContentToString(success.diffString) ||
+        toolContentToString(success.diff) ||
+        toolContentToString(success.beforeFullFileContent) ||
+        toolContentToString(success.afterFullFileContent) ||
+        fileContentFromToolContent(success.content));
+}
+function shouldRenderFileChangeDisclosure(detail) {
+    return isFileChangeDetail(detail) && fileChangeDetailHasPanel(detail);
 }
 function normalizeDisplayText(value) {
     return value.replace(/\s+/g, ' ').trim().toLowerCase();
@@ -377,8 +412,12 @@ function hasOnlyRedundantSingleDetail(model, title, active) {
     if (model.details.length !== 1)
         return false;
     const detail = model.details[0];
-    if (!detail || detail.verb === 'ran' || detail.fileName)
+    if (!detail || detail.verb === 'ran')
         return false;
+    if (isFileChangeDetail(detail)) {
+        return !shouldRenderFileChangeDisclosure(detail) &&
+            normalizeDisplayText(detailTitle(detail, active)) === normalizeDisplayText(title);
+    }
     if (isBrowserHarnessDetail(detail))
         return false;
     if (shouldRenderCommandShellDisclosure(detail))
@@ -392,12 +431,39 @@ function isDetailActive(detail, isActiveBatch, isLatestDetail) {
         return detail.isRunning === true;
     return detail.isRunning === true || (isActiveBatch && isLatestDetail);
 }
-function WorkDetailContent({ detail, active }) {
+function isDisclosureKey(event) {
+    return event.key === 'Enter' || event.key === ' ';
+}
+function FileNameLink({ detail, mode = 'button', }) {
+    const { openInEditor, workspacePath } = useToolHostContext();
+    const filePath = detail.filePath?.trim();
+    if (filePath && openInEditor && mode === 'target') {
+        return (<span data-interleaved-file-link="" data-file-path={filePath} className={`${FILE_LINK_CLASS_NAME} cursor-pointer`} title={`Open ${filePath}`}>
+        {detail.fileName}
+      </span>);
+    }
+    if (filePath && openInEditor) {
+        return (<button type="button" data-interleaved-file-link="" data-file-path={filePath} className={`${FILE_LINK_CLASS_NAME} cursor-pointer`} title={`Open ${filePath}`} onClick={(event) => {
+                event.stopPropagation();
+                void openInEditor(filePath, { workspacePath });
+            }} onKeyDown={(event) => event.stopPropagation()}>
+        {detail.fileName}
+      </button>);
+    }
+    return <span data-interleaved-file-link="" className={FILE_LINK_CLASS_NAME}>{detail.fileName}</span>;
+}
+function filePathFromEventTarget(target) {
+    if (!(target instanceof Element))
+        return null;
+    const link = target.closest('[data-interleaved-file-link]');
+    return link?.dataset.filePath?.trim() || null;
+}
+function WorkDetailContent({ detail, active, fileNameMode = 'button', }) {
     const prefix = detailPrefix(detail.verb, active);
     if (detail.fileName) {
         return (<>
         <span className="shrink-0 text-(--browser-chrome-icon)">{prefix}</span>
-        <span className="min-w-0 truncate text-(--chat-browser-accent)">{detail.fileName}</span>
+        <FileNameLink detail={detail} mode={fileNameMode}/>
         {typeof detail.plus === 'number' ? (<span className="shrink-0 text-emerald-600 dark:text-emerald-400">+{detail.plus}</span>) : null}
         {typeof detail.minus === 'number' ? (<span className="shrink-0 text-red-500 dark:text-red-400">-{detail.minus}</span>) : null}
       </>);
@@ -409,7 +475,7 @@ function WorkDetailContent({ detail, active }) {
 }
 function WorkDetailRow({ detail, renderTool, }) {
     const active = detail.isRunning === true;
-    if (detail.fileName && detail.tool && renderTool) {
+    if (detail.fileName && detail.tool && renderTool && shouldRenderFileChangeDisclosure(detail)) {
         return (<FileChangeDisclosure detail={detail} active={active} renderTool={renderTool}/>);
     }
     if (isBrowserHarnessDetail(detail)) {
@@ -442,45 +508,55 @@ function getDirectFileChangeDetail(model) {
     if (model.details.length !== 1)
         return null;
     const detail = model.details[0];
-    return detail && isFileChangeDetail(detail) && detail.tool
-        ? { ...detail, tool: detail.tool }
+    return detail && shouldRenderFileChangeDisclosure(detail) ? detail : null;
+}
+function FileChangePanel({ detail, active, renderTool, flush = false, }) {
+    const renderedTool = detail.tool
+        ? renderTool(detail.tool, active, { nestedInSharedHeading: true })
         : null;
+    if (!renderedTool)
+        return null;
+    return (<div data-streaming-style-part="interleaved-file-change-card" className={clsx(!flush && 'mt-1')}>
+      {renderedTool}
+    </div>);
 }
 function FileChangeDisclosure({ detail, active, renderTool, }) {
     const [open, setOpen] = React.useState(false);
-    const title = `${detailPrefix(detail.verb, active)} file`;
-    const renderedTool = open && detail.tool
-        ? renderTool(detail.tool, active, { nestedInSharedHeading: true })
-        : null;
+    const { openInEditor, workspacePath } = useToolHostContext();
+    const expandedTitle = expandedFileChangeTitle(detail);
+    const openDisclosure = React.useCallback(() => setOpen(true), []);
+    const toggleDisclosure = React.useCallback(() => setOpen((prev) => !prev), []);
+    const handleCollapsedClick = React.useCallback((event) => {
+        const filePath = filePathFromEventTarget(event.target);
+        if (filePath && openInEditor) {
+            event.preventDefault();
+            event.stopPropagation();
+            void openInEditor(filePath, { workspacePath });
+            return;
+        }
+        openDisclosure();
+    }, [openDisclosure, openInEditor, workspacePath]);
+    const handleDisclosureKeyDown = React.useCallback((event) => {
+        if (!isDisclosureKey(event))
+            return;
+        event.preventDefault();
+        openDisclosure();
+    }, [openDisclosure]);
     if (!open) {
-        return (<button type="button" data-streaming-style-part="interleaved-file-change-title" aria-expanded={false} className="group/file-change-row flex w-full min-w-0 cursor-pointer cursor-interaction items-center gap-1.5 overflow-hidden text-left text-sm leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none" onClick={() => setOpen(true)}>
-        <WorkDetailContent detail={detail} active={active}/>
+        return (<button type="button" data-streaming-style-part="interleaved-file-change-title" aria-expanded={false} className="group/file-change-row flex w-full min-w-0 cursor-pointer cursor-interaction items-center gap-1.5 overflow-hidden text-left text-sm leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none" onClick={handleCollapsedClick} onKeyDown={handleDisclosureKeyDown}>
+        <WorkDetailContent detail={detail} active={active} fileNameMode="target"/>
         <ChevronRight className="size-3.5 shrink-0 text-current opacity-0 transition-opacity group-hover/file-change-row:opacity-70" strokeWidth={1.8}/>
       </button>);
     }
-    if (!renderedTool) {
-        return (<div data-streaming-style-part="interleaved-detail-row" className="flex min-w-0 items-center gap-1.5 overflow-hidden text-sm leading-6 text-(--browser-chrome-icon)">
-        <WorkDetailContent detail={detail} active={active}/>
-      </div>);
-    }
     return (<div data-streaming-style-part="interleaved-file-change-row" className="min-w-0">
-      <button type="button" data-streaming-style-part="interleaved-file-change-title" aria-expanded={open} className="group/file-change-row flex w-full min-w-0 cursor-pointer cursor-interaction items-center gap-1 overflow-hidden text-left text-sm leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none" onClick={() => setOpen((prev) => !prev)}>
-        <span className="min-w-0 truncate" style={active ? shimmerTextStyles : undefined} title={title}>
-          {title}
+      <button type="button" data-streaming-style-part="interleaved-file-change-title" aria-expanded={open} className="group/file-change-row flex w-full min-w-0 cursor-pointer cursor-interaction items-center gap-1.5 overflow-hidden text-left text-sm leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none" onClick={toggleDisclosure}>
+        <span className="flex min-w-0 items-center gap-1.5 overflow-hidden" style={active ? shimmerTextStyles : undefined} title={expandedTitle}>
+          {expandedTitle}
         </span>
         <ChevronRight className={`size-3.5 shrink-0 text-current opacity-70 transition-transform ${open ? 'rotate-90' : ''}`} strokeWidth={1.8}/>
       </button>
 
-      {open ? (<div data-streaming-style-part="interleaved-file-change-card" className="mt-1">
-          {renderedTool}
-        </div>) : null}
-    </div>);
-}
-function DirectFileChangeCard({ detail, renderTool, }) {
-    const active = detail.isRunning === true;
-    const renderedTool = renderTool(detail.tool, active, { nestedInSharedHeading: true });
-    return (<div data-streaming-style-part="interleaved-file-change-card" className="min-w-0">
-      {renderedTool}
+      {open ? (<FileChangePanel detail={detail} active={active} renderTool={renderTool}/>) : null}
     </div>);
 }
 function BrowserHarnessDisclosure({ detail, active }) {
@@ -627,6 +703,7 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
     const { items, isActive: itemIsActive, startedAtMs, completedAtMs } = item;
     const isActive = itemIsActive && isStreaming;
     const [userToggled, setUserToggled] = React.useState(false);
+    const { openInEditor, workspacePath } = useToolHostContext();
     const prevActiveRef = React.useRef(false);
     React.useEffect(() => {
         if (isActive && !prevActiveRef.current)
@@ -641,6 +718,10 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
     const summary = React.useMemo(() => {
         return toolSummary || taskDescription || '';
     }, [taskDescription, toolSummary]);
+    const latestDetail = workModel.details[workModel.details.length - 1];
+    const singleFileChangeDetail = workModel.details.length === 1 && isFileChangeDetail(latestDetail)
+        ? latestDetail
+        : null;
     const durationText = React.useMemo(() => {
         if (hasTools || isActive)
             return null;
@@ -653,7 +734,9 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
         return null;
     }, [hasTools, isActive, startedAtMs, completedAtMs]);
     const titlePrefix = React.useMemo(() => {
-        const latestDetail = workModel.details[workModel.details.length - 1];
+        if (hasTools && singleFileChangeDetail) {
+            return detailTitle(singleFileChangeDetail, isDetailActive(singleFileChangeDetail, isActive, true));
+        }
         if (hasTools && isActive && latestDetail) {
             if (latestDetail.verb === 'created')
                 return summary;
@@ -666,7 +749,27 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
         if (startedAtMs && completedAtMs)
             return getThoughtTitle(completedAtMs - startedAtMs, summary);
         return 'Thought';
-    }, [hasTools, isActive, startedAtMs, completedAtMs, summary, workModel.details]);
+    }, [hasTools, singleFileChangeDetail, isActive, latestDetail, startedAtMs, completedAtMs, summary]);
+    const toggleSummary = React.useCallback(() => {
+        if (!isActive)
+            setUserToggled((prev) => !prev);
+    }, [isActive]);
+    const handleSummaryClick = React.useCallback((event) => {
+        const filePath = filePathFromEventTarget(event.target);
+        if (filePath && openInEditor) {
+            event.preventDefault();
+            event.stopPropagation();
+            void openInEditor(filePath, { workspacePath });
+            return;
+        }
+        toggleSummary();
+    }, [openInEditor, toggleSummary, workspacePath]);
+    const handleSummaryKeyDown = React.useCallback((event) => {
+        if (!isDisclosureKey(event))
+            return;
+        event.preventDefault();
+        toggleSummary();
+    }, [toggleSummary]);
     const renderInterleavedItem = (interleavedItem) => {
         if (interleavedItem.kind === 'thinking-segment') {
             if (!interleavedItem.text || interleavedItem.text.trim() === '')
@@ -690,7 +793,6 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
     const hasSearches = workModel.counts.searches + workModel.counts.runningSearches > 0;
     const hasLists = workModel.counts.lists + workModel.counts.runningLists > 0;
     const hasWebSearches = workModel.details.some((detail) => detail.verb === 'searched' && detail.tool?.tool?.protocol === 'web');
-    const latestDetail = workModel.details[workModel.details.length - 1];
     const compactActiveFileChange = isActive && isFileChangeDetail(latestDetail);
     const ActivityIcon = isActive && latestDetail
         ? activityIconForDetail(latestDetail)
@@ -703,37 +805,42 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
                     : SquareTerminal;
     const hasDetailRows = workModel.details.length > 0;
     const directCommandShellDetail = getDirectCommandShellDetail(workModel);
-    const directFileChangeDetail = renderTool ? getDirectFileChangeDetail(workModel) : null;
+    const directFileChangeDetail = getDirectFileChangeDetail(workModel);
     const isExpandable = hasDetailRows && !hasOnlyRedundantSingleDetail(workModel, titlePrefix, isActive);
     const showContent = isExpandable && ((!compactActiveFileChange && isActive) || userToggled);
     const summaryClassName = clsx('group/collapsed-tool-activity group/summary inline-flex w-fit max-w-full items-center gap-1 self-start text-left leading-5 text-neutral-400 transition-colors focus-visible:outline-none dark:text-neutral-500', isExpandable
         ? 'cursor-pointer cursor-interaction hover:text-neutral-700 dark:hover:text-neutral-200'
         : 'cursor-default');
-    const activeEditTitle = compactActiveFileChange && latestDetail.verb === 'edited'
-        ? latestDetail
-        : null;
-    const activeEditTitleIsRunning = activeEditTitle
-        ? isDetailActive(activeEditTitle, isActive, true)
+    const inlineFileChangeTitle = singleFileChangeDetail && !directFileChangeDetail
+        ? singleFileChangeDetail
+        : compactActiveFileChange && latestDetail.verb === 'edited'
+            ? latestDetail
+            : null;
+    const collapsedFileChangeTitleDetail = inlineFileChangeTitle ?? directFileChangeDetail;
+    const expandedFileChangeTitleDetail = directFileChangeDetail ?? singleFileChangeDetail;
+    const fileChangeTitleDetail = !showContent ? collapsedFileChangeTitleDetail : null;
+    const fileChangeTitleIsRunning = fileChangeTitleDetail
+        ? isDetailActive(fileChangeTitleDetail, isActive, true)
         : false;
-    const summaryTitleContent = activeEditTitle ? (<>
-      <span className="shrink-0 text-current">{detailPrefix(activeEditTitle.verb, activeEditTitleIsRunning)}</span>
-      <span className="min-w-0 truncate text-(--chat-browser-accent)">{activeEditTitle.fileName}</span>
-      {typeof activeEditTitle.plus === 'number' ? (<span className="shrink-0 text-emerald-600 dark:text-emerald-400">+{activeEditTitle.plus}</span>) : null}
-      {typeof activeEditTitle.minus === 'number' ? (<span className="shrink-0 text-red-500 dark:text-red-400">-{activeEditTitle.minus}</span>) : null}
-    </>) : (<span data-streaming-style-part="interleaved-title" className="font-normal text-current">{titlePrefix}</span>);
+    const displayedTitlePrefix = showContent && expandedFileChangeTitleDetail
+        ? expandedFileChangeTitle(expandedFileChangeTitleDetail)
+        : titlePrefix;
+    const summaryTitleContent = fileChangeTitleDetail ? (<>
+      <span className="shrink-0 text-current">{detailPrefix(fileChangeTitleDetail.verb, fileChangeTitleIsRunning)}</span>
+      <FileNameLink detail={fileChangeTitleDetail} mode="target"/>
+      {typeof fileChangeTitleDetail.plus === 'number' ? (<span className="shrink-0 text-emerald-600 dark:text-emerald-400">+{fileChangeTitleDetail.plus}</span>) : null}
+      {typeof fileChangeTitleDetail.minus === 'number' ? (<span className="shrink-0 text-red-500 dark:text-red-400">-{fileChangeTitleDetail.minus}</span>) : null}
+    </>) : (<span data-streaming-style-part="interleaved-title" className="font-normal text-current">{displayedTitlePrefix}</span>);
     const summaryContent = (<>
       <ActivityIcon className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8}/>
-      <span data-streaming-style-part="interleaved-header" className={clsx('flex min-w-0 max-w-[min(56rem,calc(100vw-10rem))] items-center gap-1.5 overflow-hidden truncate text-sm leading-5', isExpandable && 'group-hover/collapsed-tool-activity:text-neutral-700 dark:group-hover/collapsed-tool-activity:text-neutral-200')} style={isActive && !activeEditTitle ? shimmerTextStyles : undefined} title={[titlePrefix, durationText].filter(Boolean).join(' ')}>
+      <span data-streaming-style-part="interleaved-header" className={clsx('flex min-w-0 max-w-[min(56rem,calc(100vw-10rem))] items-center gap-1.5 overflow-hidden truncate text-sm leading-5', isExpandable && 'group-hover/collapsed-tool-activity:text-neutral-700 dark:group-hover/collapsed-tool-activity:text-neutral-200')} style={isActive && !fileChangeTitleDetail ? shimmerTextStyles : undefined} title={[displayedTitlePrefix, durationText].filter(Boolean).join(' ')}>
         {summaryTitleContent}
         {durationText && <span data-streaming-style-part="interleaved-duration" className="ml-1.5 font-normal text-current">{durationText}</span>}
       </span>
       {isExpandable ? (<ChevronRight data-streaming-style-part="interleaved-chevron" className={`size-3.5 shrink-0 text-current opacity-0 transition group-hover/summary:opacity-100 ${showContent || (isActive && !compactActiveFileChange) ? 'rotate-90 opacity-60' : ''}`} strokeWidth={1.8}/>) : null}
     </>);
     return (<div data-streaming-style-part="interleaved-root" className="text-sm">
-      {isExpandable ? (<button type="button" data-streaming-style-part="interleaved-button" aria-expanded={showContent} className={summaryClassName} onClick={() => {
-                if (!isActive)
-                    setUserToggled((prev) => !prev);
-            }}>
+      {isExpandable ? (<button type="button" data-streaming-style-part="interleaved-button" aria-expanded={showContent} className={summaryClassName} onClick={handleSummaryClick} onKeyDown={handleSummaryKeyDown}>
           {summaryContent}
         </button>) : (<div data-streaming-style-part="interleaved-button" className={summaryClassName}>
           {summaryContent}
@@ -741,7 +848,7 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
 
       {showContent && (<div data-streaming-style-part="interleaved-body-wrapper" className="mt-1">
           <div className="space-y-1">
-            {directCommandShellDetail ? (<CommandShellPanel detail={directCommandShellDetail} active={directCommandShellDetail.isRunning === true} flush/>) : directFileChangeDetail && renderTool ? (<DirectFileChangeCard detail={directFileChangeDetail} renderTool={renderTool}/>) : hasDetailRows ? workModel.details.map((detail) => (<WorkDetailRow key={detail.key} detail={detail} renderTool={renderTool}/>)) : null}
+            {directCommandShellDetail ? (<CommandShellPanel detail={directCommandShellDetail} active={directCommandShellDetail.isRunning === true} flush/>) : directFileChangeDetail && renderTool ? (<FileChangePanel detail={directFileChangeDetail} active={directFileChangeDetail.isRunning === true} renderTool={renderTool} flush/>) : hasDetailRows ? workModel.details.map((detail) => (<WorkDetailRow key={detail.key} detail={detail} renderTool={renderTool}/>)) : null}
           </div>
         </div>)}
     </div>);
@@ -750,9 +857,12 @@ export const __sharedInterleavedExploreViewTest = {
     buildWorkModel,
     browserHarnessPayloadView,
     commandOutputFromTool,
+    fileLinkClassName: FILE_LINK_CLASS_NAME,
     generateWorkSummary,
+    expandedFileChangeTitle,
     getDirectCommandShellDetail,
     getDirectFileChangeDetail,
     hasOnlyRedundantSingleDetail,
+    shouldRenderFileChangeDisclosure,
     shouldRenderCommandShellDisclosure,
 };

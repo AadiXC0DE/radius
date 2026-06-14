@@ -17,6 +17,12 @@
 @source '../../../../../packages/brand-icons/src/**/*.{ts,tsx}';
 @source '../../../../../packages/design-panel-ui/src/**/*.{ts,tsx}';
 
+[data-interleaved-file-link]:hover,
+[data-interleaved-file-link]:focus-visible {
+  text-decoration-line: underline;
+  text-decoration-color: #339CFF;
+}
+
 /* ====================================================================   Browser Shell Design System - Liquid Glass Edition
    Extracted from Inspector's window.css for standalone use
    =========================================================================== */

@@ -46,6 +46,10 @@ export interface ToolHostPlanReply {
 }
 
 /** Optional render function for "open in editor" affordance on file paths. */
+export type OpenInEditor = (filePath: string, options?: {
+  workspacePath?: string
+}) => void | Promise<void>
+
 export type RenderOpenInEditor = (filePath: string, options?: {
   workspacePath?: string
   variant?: 'button' | 'link'
@@ -106,6 +110,8 @@ export interface ToolHostContextValue {
    * tool views render the file path as plain text.
    */
   renderOpenInEditor?: RenderOpenInEditor
+  /** Opens a file in the host editor without rendering host chrome. */
+  openInEditor?: OpenInEditor
   /** Open an image in the host's image preview modal. */
   onPreviewImage?: (image: ToolHostImage) => void
   /** Inspector-specific view overrides (desktop only). */

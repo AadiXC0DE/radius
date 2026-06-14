@@ -11,8 +11,8 @@ import type { SolRendererRegistry } from '../sol'
 import { MemoizedMarkdownMessage } from '../markdown/MemoizedMarkdownMessage'
 import { BoundedStreamView } from '../components/BoundedStreamView'
 import { CodeBlock } from '../markdown/CodeBlock'
-import { EditToolPresentation } from '../tools/Edit'
-import { GenericToolPresentation } from '../tools/Generic'
+import { EditToolPresentation } from '../tools/Edit/Presentation'
+import { GenericToolPresentation } from '../tools/Generic/Presentation'
 import { McpToolPresentation } from '../tools/Mcp'
 import { PlanDocumentTool, extractPlanDocumentPayload } from '../tools/PlanDocument'
 import { ReadToolPresentation } from '../tools/Read'
@@ -32,6 +32,7 @@ import {
   fileContentFromToolContent,
   getDomain,
   getFileName,
+  mergeToolResultDetails,
   toolContentToString,
 } from '../helpers/toolViewUtils'
 import { normalizeLanguage } from '../helpers/diffUtils'
@@ -216,7 +217,8 @@ function SharedToolItemView({
     streamingOutput?: string
   }
   const args = payload.args ?? {}
-  const success = (payload.result?.success ?? {}) as Record<string, unknown>
+  const mergedSuccess = mergeToolResultDetails(payload.result?.success)
+  const success = (mergedSuccess && typeof mergedSuccess === 'object' ? mergedSuccess : {}) as Record<string, unknown>
   const errorObj = (payload.result?.error ?? payload.error) as Record<string, unknown> | undefined
   const hasError = Boolean(errorObj)
   const toolName = (item.toolName ?? '').toLowerCase()
@@ -304,10 +306,11 @@ function SharedToolItemView({
             const view = deriveFileResultViewModel(fileSuccess, index)
             const iconData = getSetiIconData(view.filePath)
             const IconComponent = iconData.component
+            const renderKey = fileResultRenderKey(fileSuccess, view)
 
             return (
               <EditToolPresentation
-                key={`${view.filePath}-${index}`}
+                key={renderKey}
                 active={active}
                 wasCancelled={wasCancelled}
                 fileName={getFileName(view.filePath || 'file')}
@@ -324,6 +327,7 @@ function SharedToolItemView({
                 linesRemoved={view.linesRemoved}
                 replacements={view.replacements}
                 debugFilePath={view.filePath}
+                embeddedInDisclosure={nestedInSharedHeading}
               />
             )
           })}
@@ -375,6 +379,7 @@ function SharedToolItemView({
           linesRemoved={linesRemoved}
           replacements={replacements}
           debugFilePath={filePath}
+          embeddedInDisclosure={nestedInSharedHeading}
         />
       )
     }
@@ -425,6 +430,30 @@ function SharedToolItemView({
       jsonString={safeJson(success || args)}
     />
   )
+}
+
+function fileResultRenderKey(
+  fileSuccess: Record<string, unknown>,
+  view: ReturnType<typeof deriveFileResultViewModel>,
+): string {
+  const sourceKey =
+    fileSuccess.id ??
+    fileSuccess.key ??
+    fileSuccess.path ??
+    fileSuccess.filePath ??
+    fileSuccess.file_path ??
+    view.filePath
+  const contentSignature = view.diffContent
+    ? view.diffContent.slice(0, 120)
+    : `${view.beforeContent.length}:${view.afterContent.length}`
+
+  return [
+    String(sourceKey || 'file'),
+    view.linesAdded ?? '',
+    view.linesRemoved ?? '',
+    view.replacements ?? '',
+    contentSignature,
+  ].join(':')
 }
 
 function safeJson(value: unknown): string {

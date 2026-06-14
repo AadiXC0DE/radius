@@ -1,0 +1,129 @@
+// @vitest-environment jsdom
+
+import * as React from 'react'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+import { EditToolPresentation } from '../Presentation'
+
+;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
+  .IS_REACT_ACT_ENVIRONMENT = true
+
+async function waitFor(predicate: () => boolean, label: string): Promise<void> {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    if (predicate()) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error(`Timed out waiting for ${label}`)
+}
+
+describe('EditToolPresentation', () => {
+  let container: HTMLDivElement
+  let root: Root
+  let originalResizeObserver: typeof ResizeObserver | undefined
+
+  class ResizeObserverMock {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+
+  beforeEach(() => {
+    originalResizeObserver = globalThis.ResizeObserver
+    Object.defineProperty(globalThis, 'ResizeObserver', {
+      configurable: true,
+      writable: true,
+      value: ResizeObserverMock,
+    })
+
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+  })
+
+  afterEach(() => {
+    act(() => {
+      root.unmount()
+    })
+    container.remove()
+    if (originalResizeObserver) {
+      Object.defineProperty(globalThis, 'ResizeObserver', {
+        configurable: true,
+        writable: true,
+        value: originalResizeObserver,
+      })
+    } else {
+      Reflect.deleteProperty(globalThis, 'ResizeObserver')
+    }
+  })
+
+  it('renders expanded diffs with the Sol diff renderer theme', async () => {
+    const diffContent = [
+      'diff --git a/src/Example.tsx b/src/Example.tsx',
+      '--- a/src/Example.tsx',
+      '+++ b/src/Example.tsx',
+      '@@ -1,3 +1,3 @@',
+      ' import * as React from "react"',
+      '-const label = "old"',
+      '+const label = "new"',
+      ' export function Example() { return <button>{label}</button> }',
+    ].join('\n')
+
+    await act(async () => {
+      root.render(
+        <EditToolPresentation
+          active={false}
+          wasCancelled={false}
+          hasError={false}
+          fileName="Example.tsx"
+          diffContent={diffContent}
+          language="tsx"
+          linesAdded={1}
+          linesRemoved={1}
+        />,
+      )
+    })
+
+    const diffHost = container.querySelector<HTMLElement>('diffs-container')
+
+    expect(diffHost).not.toBeNull()
+    expect(diffHost?.style.getPropertyValue('--diffs-light')).toBe('#1A1C1F')
+    expect(diffHost?.style.getPropertyValue('--diffs-addition-color-override')).toBe('#0EA54F')
+    expect(diffHost?.style.getPropertyValue('--diffs-deletion-color-override')).toBe('#D93036')
+    expect(diffHost?.style.getPropertyValue('--diffs-modified-color-override')).toBe('#339CFF')
+    expect(container.querySelector('[data-diff-preview-row]')).toBeNull()
+  })
+
+  it('omits unmodified-line count separators in inline chat diffs', async () => {
+    const oldLines = Array.from({ length: 120 }, (_, index) => `const line${index + 1} = ${index + 1}`)
+    const newLines = [...oldLines]
+    newLines[18] = 'const changedNearTop = true'
+    newLines[92] = 'const changedNearBottom = true'
+
+    await act(async () => {
+      root.render(
+        <EditToolPresentation
+          active={false}
+          wasCancelled={false}
+          hasError={false}
+          fileName="Example.tsx"
+          oldContent={oldLines.join('\n')}
+          newContent={newLines.join('\n')}
+          linesAdded={2}
+          linesRemoved={2}
+        />,
+      )
+    })
+
+    const diffHost = container.querySelector<HTMLElement>('diffs-container')
+    expect(diffHost).not.toBeNull()
+
+    await waitFor(
+      () => diffHost?.shadowRoot?.textContent?.includes('changedNearBottom') ?? false,
+      'inline diff render',
+    )
+
+    expect(diffHost?.shadowRoot?.textContent).not.toMatch(/\d+ unmodified lines/)
+  })
+})

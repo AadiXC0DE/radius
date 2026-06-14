@@ -121,7 +121,7 @@ export const ToolEventRenderer: React.FC<{ item: ToolItem; nestedInSharedHeading
   }
 
   if (isGenericFileWrite(payload)) {
-    return <WriteTool item={item} payload={payload} />
+    return <WriteTool item={item} payload={payload} nestedInSharedHeading={nestedInSharedHeading} />
   }
 
   if (inspector?.isNavigateTool?.(item.toolName) && inspector.renderNavigate) {
@@ -138,7 +138,7 @@ export const ToolEventRenderer: React.FC<{ item: ToolItem; nestedInSharedHeading
     case 'read':
       return <ReadTool item={item} payload={payload} />
     case 'edit':
-      return <EditTool item={item} payload={payload} />
+      return <EditTool item={item} payload={payload} nestedInSharedHeading={nestedInSharedHeading} />
     case 'write': {
       // Brand-new file creations render as a compact "Created file" header
       // (WriteView) — the diff body would otherwise be every line of the
@@ -148,9 +148,9 @@ export const ToolEventRenderer: React.FC<{ item: ToolItem; nestedInSharedHeading
       const successData = (payload as { result?: { success?: { newFile?: unknown } } } | undefined)?.result?.success
       const isNewFile = successData?.newFile === true
       if (!isNewFile && hasEditableContent(payload)) {
-        return <EditTool item={item} payload={payload} />
+        return <EditTool item={item} payload={payload} nestedInSharedHeading={nestedInSharedHeading} />
       }
-      return <WriteTool item={item} payload={payload} />
+      return <WriteTool item={item} payload={payload} nestedInSharedHeading={nestedInSharedHeading} />
     }
     case 'ls':
       return <LsTool item={item} payload={payload} />

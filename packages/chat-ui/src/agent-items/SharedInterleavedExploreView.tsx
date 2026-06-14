@@ -30,8 +30,11 @@ import { SharedStreamingThinkingSegment } from './SharedStreamingThinkingSegment
 import { getSearchDetailLabel } from './exploreEventModel'
 import { shimmerTextStyles } from '../styles/shimmerStyles'
 import { formatDurationShort, getThoughtTitle } from '../helpers/streamingTextUtils'
-import { fileContentFromToolContent, getFileName, toolContentToString } from '../helpers/toolViewUtils'
+import { fileContentFromToolContent, getFileName, mergeToolResultDetails, toolContentToString } from '../helpers/toolViewUtils'
 import { isMemoryFilePath, isMemoryReadShellCommand } from '../helpers/memoryDisplay'
+import { useToolHostContext } from '../tools/ToolHostContext'
+
+const FILE_LINK_CLASS_NAME = 'inline-flex min-w-0 truncate text-left text-[#339CFF] decoration-[#339CFF] underline-offset-2 hover:underline focus-visible:underline'
 
 function isToolVisible(tool: ToolItem): boolean {
   if (tool.status === 'started' || tool.status === 'streaming') {
@@ -93,6 +96,7 @@ type WorkDetail = {
   key: string
   verb: WorkVerb
   label: string
+  filePath?: string
   fileName?: string
   isMemoryRead?: boolean
   plus?: number
@@ -190,8 +194,9 @@ function extractPayload(item: ToolItem): {
   const result = payload.result && typeof payload.result === 'object'
     ? payload.result as Record<string, unknown>
     : {}
-  const success = result.success && typeof result.success === 'object'
-    ? result.success as Record<string, unknown>
+  const mergedSuccess = mergeToolResultDetails(result.success)
+  const success = mergedSuccess && typeof mergedSuccess === 'object'
+    ? mergedSuccess as Record<string, unknown>
     : {}
   const rawError = result.error ?? payload.error
   const error = rawError && typeof rawError === 'object'
@@ -240,7 +245,7 @@ function fileChangeDetail(item: ToolItem): WorkDetail {
   const diff =
     toolContentToString(success.diffString) ||
     toolContentToString(success.diff) ||
-    streamingOutput
+    fileContentFromToolContent(streamingOutput)
   const plus = typeof success.linesAdded === 'number' ? success.linesAdded : countPatchLines(diff, '+')
   const minus = typeof success.linesRemoved === 'number' ? success.linesRemoved : countPatchLines(diff, '-')
   const explicitNewFile = success.newFile === true
@@ -252,6 +257,7 @@ function fileChangeDetail(item: ToolItem): WorkDetail {
   return {
     key: item.key,
     verb,
+    filePath: path,
     fileName,
     label: fileName,
     plus,
@@ -465,11 +471,51 @@ function detailTitle(detail: WorkDetail, active: boolean): string {
   return [detailPrefix(detail.verb, active), label, ...deltas].filter(Boolean).join(' ')
 }
 
+function expandedFileChangeTitle(detail: WorkDetail): string {
+  if (detail.verb === 'created') return 'Created file'
+  if (detail.verb === 'deleted') return 'Deleted file'
+  return 'Edited file'
+}
+
 function isFileChangeDetail(detail: WorkDetail | undefined): detail is WorkDetail & { fileName: string } {
   return Boolean(
     detail?.fileName &&
     (detail.verb === 'created' || detail.verb === 'edited' || detail.verb === 'deleted'),
   )
+}
+
+function fileChangeDetailHasPanel(detail: WorkDetail): boolean {
+  if (!detail.tool) return false
+
+  const { success, streamingOutput } = extractPayload(detail.tool)
+  const files = Array.isArray(success.files)
+    ? success.files.filter((file): file is Record<string, unknown> => Boolean(file) && typeof file === 'object')
+    : []
+
+  if (files.some((file) =>
+    Boolean(
+      toolContentToString(file.diffString) ||
+      toolContentToString(file.diff) ||
+      toolContentToString(file.beforeFullFileContent) ||
+      toolContentToString(file.afterFullFileContent) ||
+      fileContentFromToolContent(file.content),
+    ),
+  )) {
+    return true
+  }
+
+  return Boolean(
+    fileContentFromToolContent(streamingOutput) ||
+    toolContentToString(success.diffString) ||
+    toolContentToString(success.diff) ||
+    toolContentToString(success.beforeFullFileContent) ||
+    toolContentToString(success.afterFullFileContent) ||
+    fileContentFromToolContent(success.content),
+  )
+}
+
+function shouldRenderFileChangeDisclosure(detail: WorkDetail): detail is WorkDetail & { fileName: string } {
+  return isFileChangeDetail(detail) && fileChangeDetailHasPanel(detail)
 }
 
 function normalizeDisplayText(value: string): string {
@@ -480,7 +526,11 @@ function hasOnlyRedundantSingleDetail(model: WorkModel, title: string, active: b
   if (model.details.length !== 1) return false
 
   const detail = model.details[0]
-  if (!detail || detail.verb === 'ran' || detail.fileName) return false
+  if (!detail || detail.verb === 'ran') return false
+  if (isFileChangeDetail(detail)) {
+    return !shouldRenderFileChangeDisclosure(detail) &&
+      normalizeDisplayText(detailTitle(detail, active)) === normalizeDisplayText(title)
+  }
   if (isBrowserHarnessDetail(detail)) return false
   if (shouldRenderCommandShellDisclosure(detail)) return false
   if (typeof detail.plus === 'number' || typeof detail.minus === 'number') return false
@@ -493,14 +543,79 @@ function isDetailActive(detail: WorkDetail, isActiveBatch: boolean, isLatestDeta
   return detail.isRunning === true || (isActiveBatch && isLatestDetail)
 }
 
-function WorkDetailContent({ detail, active }: { detail: WorkDetail; active: boolean }) {
+function isDisclosureKey(event: React.KeyboardEvent): boolean {
+  return event.key === 'Enter' || event.key === ' '
+}
+
+type FileNameLinkMode = 'button' | 'target'
+
+function FileNameLink({
+  detail,
+  mode = 'button',
+}: {
+  detail: WorkDetail & { fileName: string }
+  mode?: FileNameLinkMode
+}) {
+  const { openInEditor, workspacePath } = useToolHostContext()
+  const filePath = detail.filePath?.trim()
+
+  if (filePath && openInEditor && mode === 'target') {
+    return (
+      <span
+        data-interleaved-file-link=""
+        data-file-path={filePath}
+        className={`${FILE_LINK_CLASS_NAME} cursor-pointer`}
+        title={`Open ${filePath}`}
+      >
+        {detail.fileName}
+      </span>
+    )
+  }
+
+  if (filePath && openInEditor) {
+    return (
+      <button
+        type="button"
+        data-interleaved-file-link=""
+        data-file-path={filePath}
+        className={`${FILE_LINK_CLASS_NAME} cursor-pointer`}
+        title={`Open ${filePath}`}
+        onClick={(event) => {
+          event.stopPropagation()
+          void openInEditor(filePath, { workspacePath })
+        }}
+        onKeyDown={(event) => event.stopPropagation()}
+      >
+        {detail.fileName}
+      </button>
+    )
+  }
+
+  return <span data-interleaved-file-link="" className={FILE_LINK_CLASS_NAME}>{detail.fileName}</span>
+}
+
+function filePathFromEventTarget(target: EventTarget | null): string | null {
+  if (!(target instanceof Element)) return null
+  const link = target.closest<HTMLElement>('[data-interleaved-file-link]')
+  return link?.dataset.filePath?.trim() || null
+}
+
+function WorkDetailContent({
+  detail,
+  active,
+  fileNameMode = 'button',
+}: {
+  detail: WorkDetail
+  active: boolean
+  fileNameMode?: FileNameLinkMode
+}) {
   const prefix = detailPrefix(detail.verb, active)
 
   if (detail.fileName) {
     return (
       <>
         <span className="shrink-0 text-(--browser-chrome-icon)">{prefix}</span>
-        <span className="min-w-0 truncate text-(--chat-browser-accent)">{detail.fileName}</span>
+        <FileNameLink detail={detail as WorkDetail & { fileName: string }} mode={fileNameMode} />
         {typeof detail.plus === 'number' ? (
           <span className="shrink-0 text-emerald-600 dark:text-emerald-400">+{detail.plus}</span>
         ) : null}
@@ -528,7 +643,7 @@ function WorkDetailRow({
 }) {
   const active = detail.isRunning === true
 
-  if (detail.fileName && detail.tool && renderTool) {
+  if (detail.fileName && detail.tool && renderTool && shouldRenderFileChangeDisclosure(detail)) {
     return (
       <FileChangeDisclosure
         detail={detail}
@@ -581,6 +696,39 @@ function getDirectCommandShellDetail(model: WorkModel): WorkDetail | null {
   return detail && shouldRenderCommandShellDisclosure(detail) ? detail : null
 }
 
+function getDirectFileChangeDetail(model: WorkModel): (WorkDetail & { fileName: string }) | null {
+  if (model.details.length !== 1) return null
+  const detail = model.details[0]
+  return detail && shouldRenderFileChangeDisclosure(detail) ? detail : null
+}
+
+function FileChangePanel({
+  detail,
+  active,
+  renderTool,
+  flush = false,
+}: {
+  detail: WorkDetail
+  active: boolean
+  renderTool: InterleavedToolRenderer
+  flush?: boolean
+}) {
+  const renderedTool = detail.tool
+    ? renderTool(detail.tool, active, { nestedInSharedHeading: true })
+    : null
+
+  if (!renderedTool) return null
+
+  return (
+    <div
+      data-streaming-style-part="interleaved-file-change-card"
+      className={clsx(!flush && 'mt-1')}
+    >
+      {renderedTool}
+    </div>
+  )
+}
+
 function FileChangeDisclosure({
   detail,
   active,
@@ -591,10 +739,26 @@ function FileChangeDisclosure({
   renderTool: InterleavedToolRenderer
 }) {
   const [open, setOpen] = React.useState(false)
-  const title = `${detailPrefix(detail.verb, active)} file`
-  const renderedTool = open && detail.tool
-    ? renderTool(detail.tool, active, { nestedInSharedHeading: true })
-    : null
+  const { openInEditor, workspacePath } = useToolHostContext()
+  const expandedTitle = expandedFileChangeTitle(detail)
+  const openDisclosure = React.useCallback(() => setOpen(true), [])
+  const toggleDisclosure = React.useCallback(() => setOpen((prev) => !prev), [])
+  const handleCollapsedClick = React.useCallback((event: React.MouseEvent) => {
+    const filePath = filePathFromEventTarget(event.target)
+    if (filePath && openInEditor) {
+      event.preventDefault()
+      event.stopPropagation()
+      void openInEditor(filePath, { workspacePath })
+      return
+    }
+
+    openDisclosure()
+  }, [openDisclosure, openInEditor, workspacePath])
+  const handleDisclosureKeyDown = React.useCallback((event: React.KeyboardEvent) => {
+    if (!isDisclosureKey(event)) return
+    event.preventDefault()
+    openDisclosure()
+  }, [openDisclosure])
 
   if (!open) {
     return (
@@ -603,25 +767,15 @@ function FileChangeDisclosure({
         data-streaming-style-part="interleaved-file-change-title"
         aria-expanded={false}
         className="group/file-change-row flex w-full min-w-0 cursor-pointer cursor-interaction items-center gap-1.5 overflow-hidden text-left text-sm leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none"
-        onClick={() => setOpen(true)}
+        onClick={handleCollapsedClick}
+        onKeyDown={handleDisclosureKeyDown}
       >
-        <WorkDetailContent detail={detail} active={active} />
+        <WorkDetailContent detail={detail} active={active} fileNameMode="target" />
         <ChevronRight
           className="size-3.5 shrink-0 text-current opacity-0 transition-opacity group-hover/file-change-row:opacity-70"
           strokeWidth={1.8}
         />
       </button>
-    )
-  }
-
-  if (!renderedTool) {
-    return (
-      <div
-        data-streaming-style-part="interleaved-detail-row"
-        className="flex min-w-0 items-center gap-1.5 overflow-hidden text-sm leading-6 text-(--browser-chrome-icon)"
-      >
-        <WorkDetailContent detail={detail} active={active} />
-      </div>
     )
   }
 
@@ -631,15 +785,15 @@ function FileChangeDisclosure({
         type="button"
         data-streaming-style-part="interleaved-file-change-title"
         aria-expanded={open}
-        className="group/file-change-row flex w-full min-w-0 cursor-pointer cursor-interaction items-center gap-1 overflow-hidden text-left text-sm leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none"
-        onClick={() => setOpen((prev) => !prev)}
+        className="group/file-change-row flex w-full min-w-0 cursor-pointer cursor-interaction items-center gap-1.5 overflow-hidden text-left text-sm leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none"
+        onClick={toggleDisclosure}
       >
         <span
-          className="min-w-0 truncate"
+          className="flex min-w-0 items-center gap-1.5 overflow-hidden"
           style={active ? shimmerTextStyles : undefined}
-          title={title}
+          title={expandedTitle}
         >
-          {title}
+          {expandedTitle}
         </span>
         <ChevronRight
           className={`size-3.5 shrink-0 text-current opacity-70 transition-transform ${open ? 'rotate-90' : ''}`}
@@ -648,9 +802,7 @@ function FileChangeDisclosure({
       </button>
 
       {open ? (
-        <div data-streaming-style-part="interleaved-file-change-card" className="mt-1">
-          {renderedTool}
-        </div>
+        <FileChangePanel detail={detail} active={active} renderTool={renderTool} />
       ) : null}
     </div>
   )
@@ -908,6 +1060,7 @@ export function SharedInterleavedExploreView({
   const { items, isActive: itemIsActive, startedAtMs, completedAtMs } = item
   const isActive = itemIsActive && isStreaming
   const [userToggled, setUserToggled] = React.useState(false)
+  const { openInEditor, workspacePath } = useToolHostContext()
 
   const prevActiveRef = React.useRef(false)
   React.useEffect(() => {
@@ -927,6 +1080,10 @@ export function SharedInterleavedExploreView({
   const summary = React.useMemo(() => {
     return toolSummary || taskDescription || ''
   }, [taskDescription, toolSummary])
+  const latestDetail = workModel.details[workModel.details.length - 1]
+  const singleFileChangeDetail = workModel.details.length === 1 && isFileChangeDetail(latestDetail)
+    ? latestDetail
+    : null
 
   const durationText = React.useMemo(() => {
     if (hasTools || isActive) return null
@@ -939,7 +1096,12 @@ export function SharedInterleavedExploreView({
   }, [hasTools, isActive, startedAtMs, completedAtMs])
 
   const titlePrefix = React.useMemo(() => {
-    const latestDetail = workModel.details[workModel.details.length - 1]
+    if (hasTools && singleFileChangeDetail) {
+      return detailTitle(
+        singleFileChangeDetail,
+        isDetailActive(singleFileChangeDetail, isActive, true),
+      )
+    }
     if (hasTools && isActive && latestDetail) {
       if (latestDetail.verb === 'created') return summary
       return detailTitle(latestDetail, isDetailActive(latestDetail, isActive, true))
@@ -948,7 +1110,26 @@ export function SharedInterleavedExploreView({
     if (isActive) return 'Thinking'
     if (startedAtMs && completedAtMs) return getThoughtTitle(completedAtMs - startedAtMs, summary)
     return 'Thought'
-  }, [hasTools, isActive, startedAtMs, completedAtMs, summary, workModel.details])
+  }, [hasTools, singleFileChangeDetail, isActive, latestDetail, startedAtMs, completedAtMs, summary])
+  const toggleSummary = React.useCallback(() => {
+    if (!isActive) setUserToggled((prev) => !prev)
+  }, [isActive])
+  const handleSummaryClick = React.useCallback((event: React.MouseEvent) => {
+    const filePath = filePathFromEventTarget(event.target)
+    if (filePath && openInEditor) {
+      event.preventDefault()
+      event.stopPropagation()
+      void openInEditor(filePath, { workspacePath })
+      return
+    }
+
+    toggleSummary()
+  }, [openInEditor, toggleSummary, workspacePath])
+  const handleSummaryKeyDown = React.useCallback((event: React.KeyboardEvent) => {
+    if (!isDisclosureKey(event)) return
+    event.preventDefault()
+    toggleSummary()
+  }, [toggleSummary])
 
   const renderInterleavedItem = (interleavedItem: InterleavedItem) => {
     if (interleavedItem.kind === 'thinking-segment') {
@@ -985,7 +1166,6 @@ export function SharedInterleavedExploreView({
   const hasSearches = workModel.counts.searches + workModel.counts.runningSearches > 0
   const hasLists = workModel.counts.lists + workModel.counts.runningLists > 0
   const hasWebSearches = workModel.details.some((detail) => detail.verb === 'searched' && detail.tool?.tool?.protocol === 'web')
-  const latestDetail = workModel.details[workModel.details.length - 1]
   const compactActiveFileChange = isActive && isFileChangeDetail(latestDetail)
   const ActivityIcon = isActive && latestDetail
     ? activityIconForDetail(latestDetail)
@@ -998,6 +1178,7 @@ export function SharedInterleavedExploreView({
         : SquareTerminal
   const hasDetailRows = workModel.details.length > 0
   const directCommandShellDetail = getDirectCommandShellDetail(workModel)
+  const directFileChangeDetail = getDirectFileChangeDetail(workModel)
   const isExpandable = hasDetailRows && !hasOnlyRedundantSingleDetail(workModel, titlePrefix, isActive)
   const showContent = isExpandable && ((!compactActiveFileChange && isActive) || userToggled)
   const summaryClassName = clsx(
@@ -1006,25 +1187,33 @@ export function SharedInterleavedExploreView({
       ? 'cursor-pointer cursor-interaction hover:text-neutral-700 dark:hover:text-neutral-200'
       : 'cursor-default',
   )
-  const activeEditTitle = compactActiveFileChange && latestDetail.verb === 'edited'
-    ? latestDetail
-    : null
-  const activeEditTitleIsRunning = activeEditTitle
-    ? isDetailActive(activeEditTitle, isActive, true)
+  const inlineFileChangeTitle = singleFileChangeDetail && !directFileChangeDetail
+    ? singleFileChangeDetail
+    : compactActiveFileChange && latestDetail.verb === 'edited'
+      ? latestDetail
+      : null
+  const collapsedFileChangeTitleDetail = inlineFileChangeTitle ?? directFileChangeDetail
+  const expandedFileChangeTitleDetail = directFileChangeDetail ?? singleFileChangeDetail
+  const fileChangeTitleDetail = !showContent ? collapsedFileChangeTitleDetail : null
+  const fileChangeTitleIsRunning = fileChangeTitleDetail
+    ? isDetailActive(fileChangeTitleDetail, isActive, true)
     : false
-  const summaryTitleContent = activeEditTitle ? (
+  const displayedTitlePrefix = showContent && expandedFileChangeTitleDetail
+    ? expandedFileChangeTitle(expandedFileChangeTitleDetail)
+    : titlePrefix
+  const summaryTitleContent = fileChangeTitleDetail ? (
     <>
-      <span className="shrink-0 text-current">{detailPrefix(activeEditTitle.verb, activeEditTitleIsRunning)}</span>
-      <span className="min-w-0 truncate text-(--chat-browser-accent)">{activeEditTitle.fileName}</span>
-      {typeof activeEditTitle.plus === 'number' ? (
-        <span className="shrink-0 text-emerald-600 dark:text-emerald-400">+{activeEditTitle.plus}</span>
+      <span className="shrink-0 text-current">{detailPrefix(fileChangeTitleDetail.verb, fileChangeTitleIsRunning)}</span>
+      <FileNameLink detail={fileChangeTitleDetail} mode="target" />
+      {typeof fileChangeTitleDetail.plus === 'number' ? (
+        <span className="shrink-0 text-emerald-600 dark:text-emerald-400">+{fileChangeTitleDetail.plus}</span>
       ) : null}
-      {typeof activeEditTitle.minus === 'number' ? (
-        <span className="shrink-0 text-red-500 dark:text-red-400">-{activeEditTitle.minus}</span>
+      {typeof fileChangeTitleDetail.minus === 'number' ? (
+        <span className="shrink-0 text-red-500 dark:text-red-400">-{fileChangeTitleDetail.minus}</span>
       ) : null}
     </>
   ) : (
-    <span data-streaming-style-part="interleaved-title" className="font-normal text-current">{titlePrefix}</span>
+    <span data-streaming-style-part="interleaved-title" className="font-normal text-current">{displayedTitlePrefix}</span>
   )
   const summaryContent = (
     <>
@@ -1035,8 +1224,8 @@ export function SharedInterleavedExploreView({
           'flex min-w-0 max-w-[min(56rem,calc(100vw-10rem))] items-center gap-1.5 overflow-hidden truncate text-sm leading-5',
           isExpandable && 'group-hover/collapsed-tool-activity:text-neutral-700 dark:group-hover/collapsed-tool-activity:text-neutral-200',
         )}
-        style={isActive && !activeEditTitle ? shimmerTextStyles : undefined}
-        title={[titlePrefix, durationText].filter(Boolean).join(' ')}
+        style={isActive && !fileChangeTitleDetail ? shimmerTextStyles : undefined}
+        title={[displayedTitlePrefix, durationText].filter(Boolean).join(' ')}
       >
         {summaryTitleContent}
         {durationText && <span data-streaming-style-part="interleaved-duration" className="ml-1.5 font-normal text-current">{durationText}</span>}
@@ -1055,9 +1244,8 @@ export function SharedInterleavedExploreView({
           data-streaming-style-part="interleaved-button"
           aria-expanded={showContent}
           className={summaryClassName}
-          onClick={() => {
-            if (!isActive) setUserToggled((prev) => !prev)
-          }}
+          onClick={handleSummaryClick}
+          onKeyDown={handleSummaryKeyDown}
         >
           {summaryContent}
         </button>
@@ -1077,6 +1265,13 @@ export function SharedInterleavedExploreView({
               <CommandShellPanel
                 detail={directCommandShellDetail}
                 active={directCommandShellDetail.isRunning === true}
+                flush
+              />
+            ) : directFileChangeDetail && renderTool ? (
+              <FileChangePanel
+                detail={directFileChangeDetail}
+                active={directFileChangeDetail.isRunning === true}
+                renderTool={renderTool}
                 flush
               />
             ) : hasDetailRows ? workModel.details.map((detail) => (
@@ -1102,8 +1297,12 @@ export const __sharedInterleavedExploreViewTest = {
   buildWorkModel,
   browserHarnessPayloadView,
   commandOutputFromTool,
+  fileLinkClassName: FILE_LINK_CLASS_NAME,
   generateWorkSummary,
+  expandedFileChangeTitle,
   getDirectCommandShellDetail,
+  getDirectFileChangeDetail,
   hasOnlyRedundantSingleDetail,
+  shouldRenderFileChangeDisclosure,
   shouldRenderCommandShellDisclosure,
 }

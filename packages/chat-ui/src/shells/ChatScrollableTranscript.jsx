@@ -23,7 +23,7 @@ import { UndoBaselineContext } from '../contexts/UndoBaselineContext';
 import { UserMessageEditingStateContext, } from '../contexts/UserMessageEditingStateContext';
 import { computePlanningStatusOverride } from '../helpers/computePlanningStatusOverride';
 import { formatDurationShort } from '../helpers/streamingTextUtils';
-import { fileContentFromToolContent, toolContentToString } from '../helpers/toolViewUtils';
+import { fileContentFromToolContent, mergeToolResultDetails, toolContentToString } from '../helpers/toolViewUtils';
 import { buildChatHistoryString } from './copyChatHistory';
 import { setUserMessageEditingState } from './chatEditingStateCache';
 const STICKY_TRANSCRIPT_MASK_DEFAULT_HEIGHT = 39;
@@ -351,9 +351,10 @@ function isPlainObject(value) {
 function extractToolPayload(item) {
     const payload = isPlainObject(item.payload) ? item.payload : {};
     const result = isPlainObject(payload.result) ? payload.result : {};
+    const mergedSuccess = mergeToolResultDetails(result.success);
     return {
         args: isPlainObject(payload.args) ? payload.args : {},
-        success: isPlainObject(result.success) ? result.success : {},
+        success: isPlainObject(mergedSuccess) ? mergedSuccess : {},
         streamingOutput: typeof payload.streamingOutput === 'string' ? payload.streamingOutput : undefined,
     };
 }
