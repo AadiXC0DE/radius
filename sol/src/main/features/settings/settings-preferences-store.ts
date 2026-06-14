@@ -36,6 +36,7 @@ export type NativeSettingsPreferences = {
   devServerPort: number | null
   agentCompletionSound: boolean
   shareChatTelemetry: boolean
+  hideReasoningEvents: boolean
   arrowKeysMoveElement: boolean
   updateChannel: DesktopUpdateChannel
   shareContentData: boolean
@@ -91,6 +92,7 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   devServerPort: null,
   agentCompletionSound: false,
   shareChatTelemetry: true,
+  hideReasoningEvents: true,
   arrowKeysMoveElement: true,
   updateChannel: 'stable',
   shareContentData: true,
@@ -101,10 +103,19 @@ function getPreferencesPath(): string {
 }
 
 function sanitizePreferences(input: Partial<NativeSettingsPreferences> | null | undefined): NativeSettingsPreferences {
+  const legacyInput = input as Partial<NativeSettingsPreferences> & {
+    hideOpenAIReasoningEvents?: unknown
+  } | null | undefined
   const next = {
     ...DEFAULT_SETTINGS_PREFERENCES,
     ...(input ?? {}),
   }
+  const hideReasoningEvents =
+    typeof input?.hideReasoningEvents === 'boolean'
+      ? input.hideReasoningEvents
+      : typeof legacyInput?.hideOpenAIReasoningEvents === 'boolean'
+        ? legacyInput.hideOpenAIReasoningEvents
+        : true
 
   return {
     themePreference: parseThemePreference(input?.themePreference ?? next.themePreference ?? 'system'),
@@ -123,6 +134,7 @@ function sanitizePreferences(input: Partial<NativeSettingsPreferences> | null | 
       typeof next.devServerPort === 'number' && Number.isFinite(next.devServerPort) ? next.devServerPort : null,
     agentCompletionSound: Boolean(next.agentCompletionSound),
     shareChatTelemetry: Boolean(next.shareChatTelemetry),
+    hideReasoningEvents,
     arrowKeysMoveElement: Boolean(next.arrowKeysMoveElement),
     updateChannel: parseUpdateChannel(next.updateChannel),
     shareContentData: Boolean(next.shareContentData),

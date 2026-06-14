@@ -477,6 +477,30 @@ test('Sol starts Pi RPC with a background Node runtime instead of the main app e
   assert.match(cli, /--experimental-websocket/)
 })
 
+test('Pi runner hides reasoning events for every provider when the setting is enabled', async () => {
+  const runner = await readFile(
+    join(repoRoot, 'sol/src/main/lib/pi/pi-runner.ts'),
+    'utf8',
+  )
+
+  assert.match(
+    runner,
+    /const preferences = getNativeSettingsPreferences\(\)/,
+  )
+  assert.match(
+    runner,
+    /const hideReasoningEvents = preferences\.hideReasoningEvents/,
+  )
+  assert.match(
+    runner,
+    /if \(hideReasoningEvents && event\.type === 'thinking'\) return/,
+  )
+  assert.doesNotMatch(
+    runner,
+    /OPENAI_REASONING_EVENT_PROVIDER_IDS|hideOpenAIReasoningEvents|hideReasoningEvents[\s\S]{0,160}selectedModel\.provider/,
+  )
+})
+
 test('Sol connects inference providers through Pi OAuth instead of asking users to run /login', async () => {
   const authService = await readFile(
     join(repoRoot, 'sol/src/main/lib/agent-auth/agent-auth-service.ts'),

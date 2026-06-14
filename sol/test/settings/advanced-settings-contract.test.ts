@@ -29,6 +29,10 @@ const SETTINGS_ROUTER_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/features/settings/settings-router.ts'),
   'utf8',
 )
+const SETTINGS_PREFERENCES_SOURCE = readFileSync(
+  join(process.cwd(), 'src/main/features/settings/settings-preferences-store.ts'),
+  'utf8',
+)
 const AGENT_AUTH_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/lib/agent-auth/agent-auth-service.ts'),
   'utf8',
@@ -590,6 +594,41 @@ test('native chat provider buttons keep provider-scoped config actions', () => {
   assert.match(
     SETTINGS_ROUTER_SOURCE,
     /action\.agent\s+\?\s+await ensurePiProviderAuthConfig\(action\.agent\)/,
+  )
+})
+
+test('advanced settings expose provider-agnostic reasoning event privacy setting', () => {
+  assert.match(
+    SETTINGS_PREFERENCES_SOURCE,
+    /hideReasoningEvents: true/,
+  )
+  assert.match(
+    SETTINGS_PREFERENCES_SOURCE,
+    /hideOpenAIReasoningEvents\?: unknown/,
+  )
+  assert.match(
+    SETTINGS_TYPES_SOURCE,
+    /'hideReasoningEvents'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /case 'advanced':[\s\S]*infoRow\('hide-reasoning-events', 'Hide reasoning events'[\s\S]*checkboxValue: preferences\.hideReasoningEvents[\s\S]*key: 'hideReasoningEvents'/,
+  )
+  assert.doesNotMatch(
+    SETTINGS_TYPES_SOURCE,
+    /settingsRows\?: NativeSettingsInfoRowSnapshot\[\]/,
+  )
+  assert.doesNotMatch(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /providerSettingsRows|OPENAI_REASONING_EVENT_PROVIDER_IDS|hideOpenAIReasoningEvents/,
+  )
+  assert.doesNotMatch(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /DictionaryValue\(agent, @"settingsRows"\)/,
+  )
+  assert.doesNotMatch(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /addChatProviderSettingsRows/,
   )
 })
 
