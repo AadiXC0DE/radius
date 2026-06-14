@@ -1,0 +1,293 @@
+#!/usr/bin/env node
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+
+const sharpRuntimeByArch = {
+  arm64: {
+    bindingPackage: '@img/sharp-darwin-arm64',
+    bindingPath: path.join('node_modules', '@img', 'sharp-darwin-arm64', 'lib', 'sharp-darwin-arm64.node'),
+    libvipsPackage: '@img/sharp-libvips-darwin-arm64',
+    libvipsPath: path.join('node_modules', '@img', 'sharp-libvips-darwin-arm64', 'lib', 'libvips-cpp.8.17.3.dylib'),
+  },
+  x64: {
+    bindingPackage: '@img/sharp-darwin-x64',
+    bindingPath: path.join('node_modules', '@img', 'sharp-darwin-x64', 'lib', 'sharp-darwin-x64.node'),
+    libvipsPackage: '@img/sharp-libvips-darwin-x64',
+    libvipsPath: path.join('node_modules', '@img', 'sharp-libvips-darwin-x64', 'lib', 'libvips-cpp.8.17.3.dylib'),
+  },
+}
+
+function fail(message) {
+  console.error(`Packaged runtime verification failed: ${message}`)
+  process.exit(1)
+}
+
+function assertFile(filePath, label, minBytes = 1) {
+  if (!existsSync(filePath)) {
+    fail(`${label} is missing at ${filePath}`)
+  }
+
+  const stat = statSync(filePath)
+  if (!stat.isFile()) {
+    fail(`${label} is not a file at ${filePath}`)
+  }
+
+  if (stat.size < minBytes) {
+    fail(`${label} is unexpectedly small (${stat.size} bytes) at ${filePath}`)
+  }
+
+  return stat
+}
+
+function findAppBundles(root, depth = 2) {
+  if (depth < 0 || !existsSync(root)) return []
+
+  const stat = statSync(root)
+  if (stat.isDirectory() && root.endsWith('.app')) {
+    return [root]
+  }
+
+  if (!stat.isDirectory()) return []
+
+  const bundles = []
+  for (const entry of readdirSync(root)) {
+    const child = path.join(root, entry)
+    if (entry.endsWith('.app') && statSync(child).isDirectory()) {
+      bundles.push(child)
+      continue
+    }
+    if (depth > 0) {
+      bundles.push(...findAppBundles(child, depth - 1))
+    }
+  }
+  return bundles
+}
+
+function resolveAppPath(inputPath) {
+  const resolved = path.resolve(projectRoot, inputPath)
+  if (!existsSync(resolved)) {
+    fail(`app path does not exist: ${resolved}`)
+  }
+
+  if (resolved.endsWith('.app') && statSync(resolved).isDirectory()) {
+    return resolved
+  }
+
+  const bundles = findAppBundles(resolved)
+  if (bundles.length === 0) {
+    fail(`no .app bundle found under ${resolved}`)
+  }
+  if (bundles.length > 1) {
+    fail(`multiple .app bundles found under ${resolved}: ${bundles.join(', ')}`)
+  }
+  return bundles[0]
+}
+
+function parseArgs(argv) {
+  const args = {
+    appPathOrDirectory: null,
+    arch: '',
+    skipExecute: false,
+    makeFixture: '',
+  }
+
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index]
+    if (arg === '--skip-execute') {
+      args.skipExecute = true
+      continue
+    }
+    if (arg === '--arch') {
+      args.arch = argv[++index] ?? ''
+      continue
+    }
+    if (arg.startsWith('--arch=')) {
+      args.arch = arg.slice('--arch='.length)
+      continue
+    }
+    if (arg === '--make-fixture') {
+      args.makeFixture = argv[++index] ?? ''
+      continue
+    }
+    if (arg.startsWith('--make-fixture=')) {
+      args.makeFixture = arg.slice('--make-fixture='.length)
+      continue
+    }
+    if (arg.startsWith('-')) {
+      fail(`unknown option: ${arg}`)
+    }
+    if (args.appPathOrDirectory) {
+      fail(`unexpected extra argument: ${arg}`)
+    }
+    args.appPathOrDirectory = arg
+  }
+
+  return args
+}
+
+function executablePathForApp(appPath) {
+  const macosPath = path.join(appPath, 'Contents', 'MacOS')
+  if (!existsSync(macosPath)) {
+    fail(`MacOS executable directory is missing at ${macosPath}`)
+  }
+
+  const executables = readdirSync(macosPath)
+    .map((entry) => path.join(macosPath, entry))
+    .filter((candidate) => statSync(candidate).isFile())
+
+  if (executables.length === 0) {
+    fail(`no executable found in ${macosPath}`)
+  }
+
+  const namedSol = executables.find((candidate) => path.basename(candidate) === 'Sol')
+  return namedSol ?? executables[0]
+}
+
+function normalizeArch(value) {
+  if (value === 'x64' || value === 'arm64') return value
+  if (value === 'amd64') return 'x64'
+  if (value === 'aarch64') return 'arm64'
+  return ''
+}
+
+function detectExecutableArch(executablePath) {
+  if (process.platform !== 'darwin') return ''
+
+  try {
+    const output = execFileSync('/usr/bin/lipo', ['-archs', executablePath], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    const arches = output.trim().split(/\s+/).map(normalizeArch).filter(Boolean)
+    if (arches.length === 1) return arches[0]
+  } catch {
+    return ''
+  }
+
+  return ''
+}
+
+function expectedArch({ requestedArch, executablePath }) {
+  return normalizeArch(requestedArch)
+    || normalizeArch(process.env.RELEASE_KIT_ARCH || '')
+    || normalizeArch(process.env.npm_config_arch || '')
+    || detectExecutableArch(executablePath)
+    || normalizeArch(process.arch)
+}
+
+function assertPackagedSharpRuntime(resourcesPath, arch) {
+  const runtime = sharpRuntimeByArch[arch]
+  if (!runtime) {
+    fail(`unsupported macOS architecture "${arch}". Expected one of: ${Object.keys(sharpRuntimeByArch).join(', ')}`)
+  }
+
+  const asarPath = path.join(resourcesPath, 'app.asar')
+  const unpackedPath = path.join(resourcesPath, 'app.asar.unpacked')
+  assertFile(asarPath, 'app.asar', 1024)
+
+  if (!existsSync(unpackedPath) || !statSync(unpackedPath).isDirectory()) {
+    fail(`app.asar.unpacked is missing at ${unpackedPath}`)
+  }
+
+  assertFile(
+    path.join(unpackedPath, runtime.bindingPath),
+    `${runtime.bindingPackage} native binding`,
+    1024,
+  )
+  assertFile(
+    path.join(unpackedPath, runtime.libvipsPath),
+    `${runtime.libvipsPackage} libvips dylib`,
+    1024,
+  )
+}
+
+function runSharpRequireSmoke({ appPath, executablePath, arch, skipExecute }) {
+  if (skipExecute) {
+    console.log('Skipped packaged sharp require smoke (--skip-execute).')
+    return
+  }
+
+  if (process.platform !== 'darwin') {
+    console.log('Skipped packaged sharp require smoke (not running on macOS).')
+    return
+  }
+
+  if (normalizeArch(process.arch) !== arch) {
+    console.log(`Skipped packaged sharp require smoke (runner is ${process.arch}, app is ${arch}).`)
+    return
+  }
+
+  const resourcesPath = path.join(appPath, 'Contents', 'Resources')
+  const code = [
+    "const path = require('node:path')",
+    `const resourcesPath = ${JSON.stringify(resourcesPath)}`,
+    "const sharp = require(path.join(resourcesPath, 'app.asar', 'node_modules', 'sharp'))",
+    "if (!sharp.versions?.sharp || !sharp.versions?.vips) throw new Error('sharp loaded without version metadata')",
+    "console.log(`sharp=${sharp.versions.sharp} vips=${sharp.versions.vips}`)",
+  ].join(';')
+
+  try {
+    const output = execFileSync(executablePath, ['-e', code], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: '1',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim()
+    console.log(`Verified packaged sharp require smoke: ${output}`)
+  } catch (error) {
+    const stderr = error?.stderr ? String(error.stderr).trim() : ''
+    const stdout = error?.stdout ? String(error.stdout).trim() : ''
+    fail(`packaged Electron could not require sharp${stdout ? `\nstdout:\n${stdout}` : ''}${stderr ? `\nstderr:\n${stderr}` : ''}`)
+  }
+}
+
+function verifyPackagedRuntime({ appPathOrDirectory, arch: requestedArch, skipExecute }) {
+  if (!appPathOrDirectory) {
+    fail('usage: node scripts/verify-packaged-runtime.mjs <path-to-Sol.app-or-output-dir> [--arch arm64|x64] [--skip-execute]')
+  }
+
+  const appPath = resolveAppPath(appPathOrDirectory)
+  const executablePath = executablePathForApp(appPath)
+  const arch = expectedArch({ requestedArch, executablePath })
+  const resourcesPath = path.join(appPath, 'Contents', 'Resources')
+
+  assertPackagedSharpRuntime(resourcesPath, arch)
+  runSharpRequireSmoke({ appPath, executablePath, arch, skipExecute })
+  console.log(`Verified packaged Sol native runtime: ${path.relative(projectRoot, appPath)} (${arch})`)
+}
+
+function makeFixture(root, arch) {
+  const runtime = sharpRuntimeByArch[arch]
+  if (!runtime) fail(`unsupported fixture architecture: ${arch}`)
+
+  const appPath = path.resolve(root, 'Sol.app')
+  const resourcesPath = path.join(appPath, 'Contents', 'Resources')
+  const executablePath = path.join(appPath, 'Contents', 'MacOS', 'Sol')
+
+  mkdirSync(path.dirname(executablePath), { recursive: true })
+  mkdirSync(resourcesPath, { recursive: true })
+  writeFileSync(executablePath, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  writeFileSync(path.join(resourcesPath, 'app.asar'), 'fake asar'.repeat(200))
+  writeFileSync(path.join(resourcesPath, 'Info.plist'), '<plist></plist>')
+
+  for (const relativePath of [runtime.bindingPath, runtime.libvipsPath]) {
+    const filePath = path.join(resourcesPath, 'app.asar.unpacked', relativePath)
+    mkdirSync(path.dirname(filePath), { recursive: true })
+    writeFileSync(filePath, 'fake native runtime'.repeat(200))
+  }
+
+  console.log(appPath)
+}
+
+const args = parseArgs(process.argv.slice(2))
+if (args.makeFixture) {
+  makeFixture(args.makeFixture, normalizeArch(args.arch) || 'arm64')
+} else {
+  verifyPackagedRuntime(args)
+}

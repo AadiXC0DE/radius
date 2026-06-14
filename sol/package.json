@@ -26,6 +26,7 @@
     "lint:native:all": "node ./scripts/lint-native-sources.mjs --all",
     "lint:native:fix": "node ./scripts/lint-native-sources.mjs --changed --fix",
     "lint:release-packaging": "node ./scripts/lint-release-packaging.mjs",
+    "verify:packaged-runtime": "node ./scripts/verify-packaged-runtime.mjs",
     "native:clangd": "node ./scripts/write-native-compile-flags.mjs",
     "test": "pnpm test:content-blocking && pnpm test:passwords && pnpm test:pip && pnpm test:profiles && pnpm test:replay && pnpm test:observability && pnpm test:settings && pnpm test:updates && pnpm test:project-git && pnpm test:worktrees && pnpm test:memory && pnpm test:browser-harness && pnpm test:release-packaging",
     "test:content-blocking": "tsx --test test/content-blocking/*.test.ts",
@@ -108,6 +109,12 @@
     "tesseract.js": "^7.0.0",
     "ws": "^8.20.0",
     "zod": "4.3.6"
+  },
+  "optionalDependencies": {
+    "@img/sharp-darwin-arm64": "0.34.5",
+    "@img/sharp-darwin-x64": "0.34.5",
+    "@img/sharp-libvips-darwin-arm64": "1.2.4",
+    "@img/sharp-libvips-darwin-x64": "1.2.4"
   },
   "devDependencies": {
     "@electron-toolkit/preload": "^3.0.2",

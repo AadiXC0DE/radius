@@ -57,6 +57,10 @@ asarUnpack:
   - 'node_modules/@earendil-works/pi-tui/**'
   - 'node_modules/@silvia-odwyer/photon-node/**'
   - 'node_modules/@mariozechner/clipboard/**'
+  - 'node_modules/@img/sharp-darwin-arm64/**'
+  - 'node_modules/@img/sharp-darwin-x64/**'
+  - 'node_modules/@img/sharp-libvips-darwin-arm64/**'
+  - 'node_modules/@img/sharp-libvips-darwin-x64/**'
   - 'node_modules/koffi/**'
   - 'node_modules/node-pty/**'
   # Pi loads the runtime extension via `createRequire(...).require()` from a child Node

@@ -1,10 +1,11 @@
-import sharp from 'sharp'
-
 import type { ChatAttachment } from '@inspector/contracts'
 import {
   isProviderImageMimeType,
   type PreparedImageAttachment,
 } from '../../../shared/chat/image-helpers.ts'
+
+type SharpFactory = typeof import('sharp')
+type SharpImportResult = SharpFactory | { default: SharpFactory }
 
 const PNG_MIME_TYPE = 'image/png'
 const SVG_MIME_TYPE = 'image/svg+xml'
@@ -14,6 +15,8 @@ const MAX_IMAGE_EDGE_PX = 2048
 const SVG_RASTER_DENSITY = 192
 // sharp limitInputPixels is a pixel count, not a byte count.
 const SHARP_LIMIT_INPUT_PIXELS = MAX_IMAGE_EDGE_PX * MAX_IMAGE_EDGE_PX
+
+let sharpFactoryPromise: Promise<SharpFactory | null> | null = null
 
 export type ProviderImagePayload = { type: 'image'; data: string; mimeType: string }
 
@@ -103,6 +106,9 @@ function decodeSvgSource(bytes: Buffer): { sourceText: string; truncated: boolea
 async function rasterizeToPng(bytes: Buffer): Promise<Buffer | null> {
   if (bytes.length > MAX_RASTER_INPUT_BYTES) return null
 
+  const sharp = await loadSharp()
+  if (!sharp) return null
+
   try {
     return await sharp(bytes, {
       density: SVG_RASTER_DENSITY,
@@ -123,6 +129,30 @@ async function rasterizeToPng(bytes: Buffer): Promise<Buffer | null> {
     )
     return null
   }
+}
+
+async function loadSharp(): Promise<SharpFactory | null> {
+  sharpFactoryPromise ??= import('sharp')
+    .then((module): SharpFactory => resolveSharpFactory(module))
+    .catch((error) => {
+      console.warn(
+        '[browser-shell] failed to load sharp image normalizer',
+        error instanceof Error ? error.message : String(error),
+      )
+      return null
+    })
+  return await sharpFactoryPromise
+}
+
+function resolveSharpFactory(module: SharpImportResult): SharpFactory {
+  if (hasDefaultSharpFactory(module)) {
+    return module.default
+  }
+  return module
+}
+
+function hasDefaultSharpFactory(module: SharpImportResult): module is { default: SharpFactory } {
+  return typeof (module as { default?: unknown }).default === 'function'
 }
 
 function preparedImage({

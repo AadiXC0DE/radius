@@ -15,6 +15,13 @@ test('release packaging lint accepts production icons and packaged runtime depen
       dependencies: {
         '@earendil-works/pi-coding-agent': '1.0.0',
         'node-pty': '1.0.0',
+        'sharp': '0.34.5',
+      },
+      optionalDependencies: {
+        '@img/sharp-darwin-arm64': '0.34.5',
+        '@img/sharp-darwin-x64': '0.34.5',
+        '@img/sharp-libvips-darwin-arm64': '1.2.4',
+        '@img/sharp-libvips-darwin-x64': '1.2.4',
       },
       devDependencies: {},
     },
@@ -24,6 +31,10 @@ test('release packaging lint accepts production icons and packaged runtime depen
       '  - node_modules/**',
       'asarUnpack:',
       "  - 'node_modules/@earendil-works/pi-coding-agent/**'",
+      "  - 'node_modules/@img/sharp-darwin-arm64/**'",
+      "  - 'node_modules/@img/sharp-darwin-x64/**'",
+      "  - 'node_modules/@img/sharp-libvips-darwin-arm64/**'",
+      "  - 'node_modules/@img/sharp-libvips-darwin-x64/**'",
       "  - 'node_modules/node-pty/**'",
       'mac:',
       '  icon: resources/build/icons/sol-prod.icns',
@@ -34,6 +45,7 @@ test('release packaging lint accepts production icons and packaged runtime depen
     mainSource: [
       "import '@earendil-works/pi-coding-agent'",
       "import 'node-pty'",
+      "import 'sharp'",
       "import { app } from 'electron'",
       "import { readFile } from 'node:fs/promises'",
       '',
@@ -82,6 +94,42 @@ test('release packaging lint rejects dev icons, unpacked SDKs, excluded runtime 
   assert.match(message, /Move it to dependencies/)
   assert.match(message, /excluded by electron-builder files pattern/)
   assert.match(message, /asarUnpack must include node_modules\/@earendil-works\/pi-coding-agent/)
+})
+
+test('release packaging lint rejects sharp without macOS runtime packages and unpack rules', () => {
+  const fixture = createFixture({
+    packageJson: {
+      name: 'fixture-app',
+      version: '1.0.0',
+      type: 'module',
+      dependencies: {
+        'sharp': '0.34.5',
+      },
+      optionalDependencies: {},
+      devDependencies: {},
+    },
+    builderConfig: [
+      'files:',
+      '  - out/**',
+      '  - node_modules/**',
+      'asarUnpack:',
+      'mac:',
+      '  icon: resources/build/icons/sol-prod.icns',
+      'dmg:',
+      '  icon: resources/build/icons/sol-prod.icns',
+      '',
+    ].join('\n'),
+    mainSource: "import 'sharp'\n",
+    iconName: 'sol-prod.icns',
+  })
+
+  const result = validateReleasePackaging(fixture)
+  const message = result.errors.join('\n')
+
+  assert.match(message, /optionalDependency @img\/sharp-darwin-arm64/)
+  assert.match(message, /optionalDependency @img\/sharp-libvips-darwin-arm64/)
+  assert.match(message, /asarUnpack must include node_modules\/@img\/sharp-darwin-arm64/)
+  assert.match(message, /asarUnpack must include node_modules\/@img\/sharp-libvips-darwin-arm64/)
 })
 
 function createFixture({ packageJson, builderConfig, mainSource, iconName }) {
