@@ -89,7 +89,6 @@ const SkillCommandList = React.forwardRef<
       data-browser-shell-skill-menu=""
       className="browser-shell-skill-menu"
       style={{ maxHeight: 'var(--browser-shell-skill-menu-max-height, 320px)' }}
-      onMouseLeave={() => setSelectedIndex(0)}
     >
       <div className="browser-shell-skill-menu-heading">
         Skills
