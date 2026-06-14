@@ -1,38 +1,81 @@
 import * as React from 'react';
 import { Check, ChevronDown, CircleX, Copy, PencilLine, X } from 'lucide-react';
-import { MultiFileDiff, PatchDiff } from '@pierre/diffs/react';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
-import { vscDarkPlus, vs } from 'react-syntax-highlighter/dist/cjs/styles/prism';
+import { parseDiffFromFile } from '@pierre/diffs';
+import { FileDiff as PierreFileDiff, PatchDiff } from '@pierre/diffs/react';
 import { GradientSpinner } from '../../components/GradientSpinner';
-import { createTransparentTheme, normalizeLanguage, } from '../../helpers/diffUtils';
 import { isReplayDebugEnabled } from '../../helpers/replayDebug';
 import { toolContentToString } from '../../helpers/toolViewUtils';
-const vsDarkTransparent = createTransparentTheme(vscDarkPlus);
-const vsLightTransparent = createTransparentTheme(vs);
 const plainTextStyles = {
     fontFamily: 'SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
     fontSize: '0.75rem',
     lineHeight: 1.5,
 };
-// Shared SyntaxHighlighter base props so the two fallback renderers
-// (and the streaming output above them) stay visually consistent.
-// Per-callsite extras (`display: 'inline'` for inline runs, `minWidth`
-// for block-level patches, etc.) are spread on top of these defaults.
-const HIGHLIGHTER_BASE_CUSTOM_STYLE = {
-    margin: 0,
-    padding: 0,
-    background: 'transparent',
-    border: 'none',
-    boxShadow: 'none',
-    fontSize: '0.75rem',
-    lineHeight: 1.5,
+const SOL_DIFF_THEME = { dark: 'github-dark', light: 'github-light' };
+const SOL_DIFF_HEADER_CSS = /* css */ `
+[data-diffs-header] {
+  display: none;
+}
+
+[data-code] {
+  box-sizing: border-box;
+  scrollbar-width: none;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+[data-code]::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+`;
+const SOL_DIFF_STYLE = {
+    '--diffs-font-family': "ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace",
+    '--diffs-font-size': '12px',
+    '--diffs-line-height': '22px',
+    '--diffs-tab-size': '2',
+    '--diffs-header-font-family': "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', 'Noto Sans', 'Liberation Sans', Arial, sans-serif",
+    '--diffs-font-features': 'normal',
+    '--diffs-min-number-column-width': '3ch',
+    '--diffs-light': '#1A1C1F',
+    '--diffs-light-bg': '#FFFFFF',
+    '--diffs-dark': '#FFFFFF',
+    '--diffs-dark-bg': '#181818',
+    '--diffs-fg-number-override': 'rgb(107, 114, 128)',
+    '--diffs-addition-color-override': '#0EA54F',
+    '--diffs-deletion-color-override': '#D93036',
+    '--diffs-modified-color-override': '#339CFF',
+    '--diffs-bg-context-override': '#F7F7F8',
+    '--diffs-bg-hover-override': '#F2F3F5',
+    '--diffs-bg-addition-override': '#EAF7ED',
+    '--diffs-bg-addition-number-override': '#DFF1E5',
+    '--diffs-bg-addition-hover-override': '#DDF2E5',
+    '--diffs-bg-addition-emphasis-override': 'rgba(14, 165, 79, 0.12)',
+    '--diffs-bg-deletion-override': '#FBE9E8',
+    '--diffs-bg-deletion-number-override': '#F7DAD8',
+    '--diffs-bg-deletion-hover-override': '#F6D6D4',
+    '--diffs-bg-deletion-emphasis-override': 'rgba(217, 48, 54, 0.12)',
+    '--diffs-selection-color-override': '#339CFF',
+    '--diffs-bg-selection-override': 'rgba(51, 156, 255, 0.18)',
+    '--diffs-bg-selection-number-override': 'rgba(51, 156, 255, 0.32)',
+    '--diffs-gap-inline': '8px',
+    '--diffs-gap-block': '8px',
+    display: 'block',
+    minWidth: 0,
+    fontWeight: 400,
+    fontSynthesisWeight: 'none',
 };
-const HIGHLIGHTER_CODE_TAG_STYLE = {
-    fontFamily: plainTextStyles.fontFamily,
-    fontSize: '0.75rem',
-    background: 'transparent',
-    border: 'none',
-    boxShadow: 'none',
+const SOL_DIFF_OPTIONS = {
+    diffStyle: 'unified',
+    diffIndicators: 'bars',
+    hunkSeparators: 'simple',
+    expansionLineCount: 80,
+    collapsedContextThreshold: 3,
+    lineDiffType: 'word-alt',
+    overflow: 'scroll',
+    disableBackground: false,
+    themeType: 'system',
+    theme: SOL_DIFF_THEME,
+    unsafeCSS: SOL_DIFF_HEADER_CSS,
 };
 function getBrowserShellHost() {
     if (typeof window === 'undefined')
@@ -85,32 +128,10 @@ function useIsDarkMode() {
     }, []);
     return isDarkMode;
 }
-function PlainDiffFallback({ oldContent, newContent, language, }) {
-    const oldLines = oldContent ? oldContent.split('\n') : [];
-    const newLines = newContent ? newContent.split('\n') : [];
-    const lines = newLines.length > 0
-        ? newLines.map((line, index) => ({ type: 'add', number: index + 1, text: line }))
-        : oldLines.map((line, index) => ({ type: 'del', number: index + 1, text: line }));
-    return (<div className="overflow-x-auto bg-(--chat-canvas) px-1 py-1 font-mono text-xs">
-      <div className="min-w-max">
-        {lines.map((line) => (<div key={`${line.type}-${line.number}`} className="grid grid-cols-[3rem_1fr] border-l-[3px]" style={{
-                borderLeftColor: line.type === 'add' ? 'var(--chat-browser-status-success)' : 'var(--chat-browser-status-danger)',
-                background: line.type === 'add' ? 'rgba(16, 185, 129, 0.08)' : 'rgba(239, 68, 68, 0.08)',
-            }}>
-            <span className="select-none px-2 text-right text-(--browser-chrome-icon)">{line.number}</span>
-            <SyntaxHighlighter language={language} style={vsLightTransparent} customStyle={{ ...HIGHLIGHTER_BASE_CUSTOM_STYLE, display: 'inline' }} codeTagProps={{ style: HIGHLIGHTER_CODE_TAG_STYLE }} PreTag="span">
-              {line.text || ' '}
-            </SyntaxHighlighter>
-          </div>))}
-      </div>
-    </div>);
-}
-function PlainPatchFallback({ content, isDarkMode, }) {
-    return (<div className="overflow-x-auto bg-(--chat-canvas) px-2 py-2 font-mono text-xs">
-      <SyntaxHighlighter language="diff" style={isDarkMode ? vsDarkTransparent : vsLightTransparent} customStyle={{ ...HIGHLIGHTER_BASE_CUSTOM_STYLE, minWidth: 'max-content' }} codeTagProps={{ style: HIGHLIGHTER_CODE_TAG_STYLE }}>
-        {content}
-      </SyntaxHighlighter>
-    </div>);
+function PlainPatchFallback({ content, }) {
+    return (<pre className="m-0 overflow-x-auto bg-(--chat-canvas) px-2 py-2 font-mono text-xs leading-5 text-(--chat-message-text)" style={{ fontFamily: plainTextStyles.fontFamily }}>
+      {content}
+    </pre>);
 }
 function getEditStatusLabel({ active, hasError, wasCancelled, newFile, }) {
     if (active)
@@ -247,18 +268,161 @@ function createFocusedPatch(patch, filePath, fallbackName) {
         ...visibleLines,
     ].join('\n');
 }
-export function EditToolPresentation({ active, wasCancelled, hasError, fileName, newFile = false, diffContent: rawDiffContent = '', oldContent: rawOldContent = '', newContent: rawNewContent = '', streamingOutput: rawStreamingOutput = '', language, linesAdded, linesRemoved, replacements, shimmerStyle, actionSlot, fileNameSlot, debugFilePath, }) {
+function createDeletedFilePatch(fileName, content) {
+    const lines = splitContentLines(content);
+    const removedLines = lines.map((line) => `-${line}`).join('\n');
+    const body = removedLines ? `${removedLines}\n` : '';
+    return [
+        `diff --git a/${fileName} b/${fileName}`,
+        'deleted file mode 100644',
+        'index 0000000..0000000',
+        `--- a/${fileName}`,
+        '+++ /dev/null',
+        `@@ -1,${lines.length} +0,0 @@`,
+        body,
+    ].join('\n');
+}
+function createContentPreviewPatch(fileName, oldContent, newContent, newFile) {
+    if (!oldContent && newContent)
+        return createNewFilePatch(fileName, newContent);
+    if (oldContent && !newContent && !newFile)
+        return createDeletedFilePatch(fileName, oldContent);
+    if (!oldContent || !newContent)
+        return '';
+    const oldLines = splitContentLines(oldContent);
+    const newLines = splitContentLines(newContent);
+    let prefix = 0;
+    while (prefix < oldLines.length &&
+        prefix < newLines.length &&
+        oldLines[prefix] === newLines[prefix]) {
+        prefix += 1;
+    }
+    let suffix = 0;
+    while (suffix < oldLines.length - prefix &&
+        suffix < newLines.length - prefix &&
+        oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]) {
+        suffix += 1;
+    }
+    if (prefix === oldLines.length && prefix === newLines.length)
+        return '';
+    const leadingContext = Math.min(3, prefix);
+    const trailingContext = Math.min(3, suffix);
+    const visibleStart = prefix - leadingContext;
+    const oldChangeEnd = oldLines.length - suffix;
+    const newChangeEnd = newLines.length - suffix;
+    const oldVisibleEnd = Math.min(oldLines.length, oldChangeEnd + trailingContext);
+    const newVisibleEnd = Math.min(newLines.length, newChangeEnd + trailingContext);
+    const body = [];
+    for (let index = visibleStart; index < prefix; index += 1) {
+        body.push(` ${oldLines[index]}`);
+    }
+    for (let index = prefix; index < oldChangeEnd; index += 1) {
+        body.push(`-${oldLines[index]}`);
+    }
+    for (let index = prefix; index < newChangeEnd; index += 1) {
+        body.push(`+${newLines[index]}`);
+    }
+    for (let index = newChangeEnd; index < newVisibleEnd; index += 1) {
+        body.push(` ${newLines[index]}`);
+    }
+    const oldCount = oldVisibleEnd - visibleStart;
+    const newCount = newVisibleEnd - visibleStart;
+    const start = visibleStart + 1;
+    return [
+        ...patchHeaderForFile(fileName, fileName),
+        `@@ -${start},${oldCount} +${start},${newCount} @@`,
+        ...body,
+    ].join('\n');
+}
+const NUMBERED_DIFF_LINE_RE = /^([+-])?(\s*)(\d+)(.*)$/;
+function parseNumberedDiffParts(diff) {
+    const parts = [];
+    const lines = diff.trimEnd().split('\n');
+    for (const rawLine of lines) {
+        if (/^\s*\.{3}\s*$/.test(rawLine)) {
+            parts.push({ kind: 'separator' });
+            continue;
+        }
+        const match = rawLine.match(NUMBERED_DIFF_LINE_RE);
+        if (!match)
+            continue;
+        const marker = (match[1] ?? '');
+        const lineNumber = Number.parseInt(match[3], 10);
+        const text = match[4]?.replace(/^\s/, '') ?? '';
+        const type = marker === '+' ? 'addition' : marker === '-' ? 'deletion' : 'context';
+        parts.push({
+            kind: 'line',
+            line: {
+                type,
+                oldLine: type === 'addition' ? undefined : lineNumber,
+                newLine: type === 'deletion' ? undefined : lineNumber,
+                marker,
+                text,
+            },
+        });
+    }
+    return parts;
+}
+function createNumberedDiffPreviewPatch(diff, fileName) {
+    const parts = parseNumberedDiffParts(diff);
+    const groups = [];
+    let current = [];
+    for (const part of parts) {
+        if (part.kind === 'separator') {
+            if (current.length > 0) {
+                groups.push(current);
+                current = [];
+            }
+            continue;
+        }
+        current.push(part.line);
+    }
+    if (current.length > 0)
+        groups.push(current);
+    if (groups.length === 0)
+        return '';
+    const patchLines = patchHeaderForFile(fileName, fileName);
+    for (const group of groups) {
+        const oldStart = group.find((line) => line.oldLine !== undefined)?.oldLine
+            ?? group.find((line) => line.newLine !== undefined)?.newLine
+            ?? 1;
+        const newStart = group.find((line) => line.newLine !== undefined)?.newLine
+            ?? group.find((line) => line.oldLine !== undefined)?.oldLine
+            ?? 1;
+        const oldCount = group.filter((line) => line.type !== 'addition').length;
+        const newCount = group.filter((line) => line.type !== 'deletion').length;
+        patchLines.push(`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`);
+        for (const line of group) {
+            patchLines.push(`${line.marker || ' '}${line.text}`);
+        }
+    }
+    return patchLines.join('\n');
+}
+function createContentPreviewMetadata(fileName, oldContent, newContent) {
+    try {
+        return parseDiffFromFile({ name: fileName, contents: oldContent }, { name: fileName, contents: newContent }, { context: 3 });
+    }
+    catch {
+        return undefined;
+    }
+}
+function SolDiffPreview({ patch, metadata, }) {
+    if (metadata) {
+        return (<PierreFileDiff fileDiff={metadata} options={SOL_DIFF_OPTIONS} style={SOL_DIFF_STYLE} disableWorkerPool/>);
+    }
+    if (!patch)
+        return null;
+    return (<PatchDiff patch={patch} options={SOL_DIFF_OPTIONS} style={SOL_DIFF_STYLE} disableWorkerPool/>);
+}
+export function EditToolPresentation({ active, wasCancelled, hasError, fileName, newFile = false, diffContent: rawDiffContent = '', oldContent: rawOldContent = '', newContent: rawNewContent = '', streamingOutput: rawStreamingOutput = '', linesAdded, linesRemoved, replacements, shimmerStyle, actionSlot, fileNameSlot, debugFilePath, embeddedInDisclosure = false, }) {
     const [contentVisible, setContentVisible] = React.useState(true);
-    const [usePlainFallback, setUsePlainFallback] = React.useState(false);
     const streamingContainerRef = React.useRef(null);
-    const diffContainerRef = React.useRef(null);
     const isDarkMode = useIsDarkMode();
     const displayName = fileName || 'file';
     const diffContent = toolContentToString(rawDiffContent);
     const oldContent = toolContentToString(rawOldContent);
     const newContent = toolContentToString(rawNewContent);
     const streamingOutput = toolContentToString(rawStreamingOutput);
-    const normalizedLanguage = React.useMemo(() => normalizeLanguage(language), [language]);
     const explicitPatch = React.useMemo(() => diffContent.trim(), [diffContent]);
     const synthesizedNewFilePatch = React.useMemo(() => {
         if (explicitPatch || oldContent || !newContent || !newFile)
@@ -268,12 +432,27 @@ export function EditToolPresentation({ active, wasCancelled, hasError, fileName,
     const renderPatch = explicitPatch || synthesizedNewFilePatch;
     const focusedPatch = React.useMemo(() => createFocusedPatch(renderPatch, debugFilePath ?? displayName, displayName), [debugFilePath, displayName, renderPatch]);
     const displayPatch = focusedPatch || renderPatch;
-    const copyPatch = (focusedPatch || renderPatch || diffContent).trim();
     const hasRenderableFiles = oldContent.length > 0 || newContent.length > 0;
     const canRenderPatch = displayPatch.length > 0 && /(^diff --git)|(^--- )|(^@@ )/m.test(displayPatch);
-    const showDiff = !hasError && (hasRenderableFiles || canRenderPatch);
-    const oldFileData = React.useMemo(() => ({ name: displayName, contents: oldContent, lang: normalizedLanguage }), [displayName, oldContent, normalizedLanguage]);
-    const newFileData = React.useMemo(() => ({ name: displayName, contents: newContent, lang: normalizedLanguage }), [displayName, newContent, normalizedLanguage]);
+    const contentPreviewPatch = React.useMemo(() => !canRenderPatch && hasRenderableFiles
+        ? createContentPreviewPatch(debugFilePath ?? displayName, oldContent, newContent, newFile)
+        : '', [canRenderPatch, debugFilePath, displayName, hasRenderableFiles, newContent, newFile, oldContent]);
+    const contentPreviewMetadata = React.useMemo(() => !canRenderPatch && hasRenderableFiles
+        ? createContentPreviewMetadata(debugFilePath ?? displayName, oldContent, newContent)
+        : undefined, [canRenderPatch, debugFilePath, displayName, hasRenderableFiles, newContent, oldContent]);
+    const numberedPreviewPatch = React.useMemo(() => !canRenderPatch && !hasRenderableFiles && explicitPatch
+        ? createNumberedDiffPreviewPatch(explicitPatch, debugFilePath ?? displayName)
+        : '', [canRenderPatch, debugFilePath, displayName, explicitPatch, hasRenderableFiles]);
+    const previewMetadata = canRenderPatch ? undefined : contentPreviewMetadata;
+    const previewPatch = canRenderPatch
+        ? displayPatch
+        : numberedPreviewPatch || (previewMetadata ? '' : contentPreviewPatch);
+    const copyPatch = (focusedPatch ||
+        renderPatch ||
+        numberedPreviewPatch ||
+        contentPreviewPatch ||
+        diffContent).trim();
+    const showDiff = !hasError && (Boolean(previewPatch) || Boolean(previewMetadata));
     const computedAdded = React.useMemo(() => {
         const explicitAdded = typeof linesAdded === 'number' ? linesAdded : undefined;
         const explicitRemoved = typeof linesRemoved === 'number' ? linesRemoved : undefined;
@@ -310,33 +489,6 @@ export function EditToolPresentation({ active, wasCancelled, hasError, fileName,
         : displayRemoved;
     const hasChangeCounts = !active && !hasError && (effectiveAdded > 0 || effectiveRemoved > 0);
     const expandedStatusLabel = newFile ? 'Created file' : 'Edited file';
-    const diffStyle = React.useMemo(() => ({
-        '--diffs-font-family': plainTextStyles.fontFamily,
-        '--diffs-header-font-family': 'Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-        '--diffs-font-size': '12px',
-        '--diffs-line-height': '18px',
-        '--diffs-gap-inline': '0px',
-        '--diffs-gap-block': '0px',
-        '--diffs-selection-color-override': 'var(--chat-browser-accent)',
-        '--diffs-bg-selection-override': 'var(--chat-browser-accent-soft)',
-        '--diffs-bg-selection-number-override': 'var(--chat-browser-accent-border)',
-        '--diffs-bg-selection-background-override': 'var(--chat-browser-accent-soft)',
-        '--diffs-bg-selection-number-background-override': 'var(--chat-browser-accent-border)',
-        '--diffs-addition-color-override': 'var(--chat-browser-status-success)',
-        '--diffs-deletion-color-override': 'var(--chat-browser-status-danger)',
-        '--diffs-modified-color-override': 'var(--chat-browser-status-info)',
-    }), []);
-    const diffOptions = React.useMemo(() => ({
-        theme: { dark: 'pierre-dark', light: 'pierre-light' },
-        themeType: isDarkMode ? 'dark' : 'light',
-        diffStyle: 'unified',
-        hunkSeparators: 'simple',
-        overflow: 'scroll',
-        disableFileHeader: true,
-        tokenizeMaxLineLength: 1000,
-        expansionLineCount: 40,
-        collapsedContextThreshold: 1,
-    }), [isDarkMode]);
     const statusLabel = getEditStatusLabel({ active, hasError, wasCancelled, newFile });
     const showStatusLabel = active || hasError || wasCancelled;
     const compact = (active && !streamingOutput) || (!active && !showDiff && !diffContent && !hasRenderableFiles);
@@ -361,19 +513,6 @@ export function EditToolPresentation({ active, wasCancelled, hasError, fileName,
                 clearTimeout(copyTimeoutRef.current);
         };
     }, []);
-    React.useEffect(() => {
-        setUsePlainFallback(false);
-    }, [diffContent, oldContent, newContent, fileName]);
-    React.useEffect(() => {
-        if (!showDiff || !contentVisible)
-            return;
-        const wrapper = diffContainerRef.current;
-        const diffsEl = wrapper?.querySelector('diffs-container');
-        const hasRenderedRows = Boolean(diffsEl?.shadowRoot?.querySelector('pre, [data-diff], [data-file], [data-line], code'));
-        if (!hasRenderedRows && (newContent || oldContent || diffContent)) {
-            setUsePlainFallback(true);
-        }
-    }, [showDiff, contentVisible, diffContent, oldContent, newContent]);
     const replayDebugAttrs = isReplayDebugEnabled()
         ? {
             'data-replay-edit-card': '',
@@ -399,7 +538,7 @@ export function EditToolPresentation({ active, wasCancelled, hasError, fileName,
             <span className="shrink-0 text-current" style={active ? shimmerStyle : undefined}>
               {statusLabel}
             </span>
-            <span className="truncate text-[#4DABFF]" style={active ? shimmerStyle : undefined}>
+            <span className="truncate text-[#339CFF] decoration-[#339CFF] underline-offset-2 hover:underline" style={active ? shimmerStyle : undefined}>
               {displayName}
             </span>
           </span>
@@ -407,13 +546,38 @@ export function EditToolPresentation({ active, wasCancelled, hasError, fileName,
       </div>);
     }
     if (!active && showDiff) {
+        const diffCard = (<div className="min-w-0 max-w-full overflow-hidden rounded-lg border border-(--chat-surface-border) text-xs">
+        <header className="flex min-h-7 min-w-0 items-center gap-1 bg-(--chat-surface-muted) px-2 py-1 text-[13px] leading-4">
+          {fileNameSlot ?? (<span className="min-w-0 truncate font-normal text-(--theme-fg-muted)">
+              {displayName}
+            </span>)}
+          {changeCounts}
+          {copyButton ? (<>
+              <div className="flex-1"/>
+              <div onClick={(event) => event.stopPropagation()}>
+                {copyButton}
+              </div>
+            </>) : null}
+        </header>
+
+        <div className="max-h-[420px] min-w-0 max-w-full overflow-auto border-t border-(--chat-surface-border) bg-(--chat-canvas) scrollbar-hide">
+          {previewPatch || previewMetadata ? (<SolDiffPreview patch={previewPatch || undefined} metadata={previewMetadata}/>) : (<div className="px-1 py-1">
+              <p className="text-[11px] text-(--browser-chrome-icon)">Diff data was provided in a non-patch format.</p>
+            </div>)}
+        </div>
+      </div>);
+        if (embeddedInDisclosure) {
+            return (<div className="min-w-0 max-w-full text-xs" {...replayDebugAttrs}>
+          {diffCard}
+        </div>);
+        }
         return (<div className="min-w-0 max-w-full space-y-1.5 text-xs" {...replayDebugAttrs}>
         <button type="button" className="group inline-flex max-w-full items-center gap-1.5 self-start text-left text-sm leading-5 text-neutral-500 transition-colors hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-100" onClick={() => setContentVisible(!contentVisible)}>
           <span className="shrink-0 font-normal">
             {contentVisible ? expandedStatusLabel : statusLabel}
           </span>
           {!contentVisible ? (<>
-              <span className="min-w-0 truncate text-[#4DABFF]">
+              <span className="min-w-0 truncate text-[#339CFF] decoration-[#339CFF] underline-offset-2 hover:underline">
                 {displayName}
               </span>
               {changeCounts}
@@ -421,26 +585,7 @@ export function EditToolPresentation({ active, wasCancelled, hasError, fileName,
           <ChevronDown className={`size-3.5 shrink-0 text-current opacity-75 transition-transform ${contentVisible ? '' : '-rotate-90'}`}/>
         </button>
 
-        {contentVisible ? (<div className="min-w-0 max-w-full overflow-hidden rounded-lg border border-(--chat-surface-border) text-xs">
-            <header className="flex min-h-7 min-w-0 items-center gap-1 bg-(--chat-surface-muted) px-2 py-1 text-[13px] leading-4">
-              {fileNameSlot ?? (<span className="min-w-0 truncate font-normal text-(--theme-fg-muted)">
-                  {displayName}
-                </span>)}
-              {changeCounts}
-              {copyButton ? (<>
-                  <div className="flex-1"/>
-                  <div onClick={(event) => event.stopPropagation()}>
-                    {copyButton}
-                  </div>
-                </>) : null}
-            </header>
-
-            <div ref={diffContainerRef} className="max-h-[420px] min-w-0 max-w-full overflow-auto border-t border-(--chat-surface-border) bg-(--chat-canvas) px-2 py-1 scrollbar-hide">
-              {usePlainFallback ? (<PlainDiffFallback oldContent={oldContent} newContent={newContent} language={normalizedLanguage}/>) : canRenderPatch ? (<PatchDiff patch={displayPatch} options={diffOptions} style={diffStyle} disableWorkerPool/>) : hasRenderableFiles ? (<MultiFileDiff oldFile={oldFileData} newFile={newFileData} options={diffOptions} style={diffStyle} disableWorkerPool/>) : (<div className="px-1 py-1">
-                  <p className="text-[11px] text-(--browser-chrome-icon)">Diff data was provided in a non-patch format.</p>
-                </div>)}
-            </div>
-          </div>) : null}
+        {contentVisible ? (diffCard) : null}
       </div>);
     }
     return (<div className="overflow-hidden rounded-lg border border-(--chat-surface-border) text-xs" {...replayDebugAttrs}>
@@ -457,7 +602,7 @@ export function EditToolPresentation({ active, wasCancelled, hasError, fileName,
           {showStatusLabel ? (<span className="shrink-0 text-(--browser-chrome-icon)" style={active ? shimmerStyle : undefined}>
               {statusLabel}
             </span>) : null}
-          <span className="truncate font-normal text-[#4DABFF]" style={active ? shimmerStyle : undefined}>
+          <span className="truncate font-normal text-[#339CFF] decoration-[#339CFF] underline-offset-2 hover:underline" style={active ? shimmerStyle : undefined}>
             {displayName}
           </span>
         </span>
@@ -477,15 +622,13 @@ export function EditToolPresentation({ active, wasCancelled, hasError, fileName,
             {streamingOutput.split('\n').map((line, index) => (<div key={index} className="whitespace-pre border-l-[3px] bg-amber-50/50 px-3 dark:bg-amber-900/20" style={{
                     borderLeftColor: isDarkMode ? '#92702B' : '#D4A847',
                 }}>
-                <SyntaxHighlighter language={normalizedLanguage} style={isDarkMode ? vsDarkTransparent : vsLightTransparent} customStyle={{ ...HIGHLIGHTER_BASE_CUSTOM_STYLE, display: 'inline' }} codeTagProps={{ style: HIGHLIGHTER_CODE_TAG_STYLE }} PreTag="span">
-                  {line || ' '}
-                </SyntaxHighlighter>
+                <span style={plainTextStyles}>{line || ' '}</span>
               </div>))}
           </div>
         </div>) : null}
 
       {!active && !hasError && !hasRenderableFiles && !canRenderPatch && diffContent ? (<div className={`border-t border-(--chat-surface-border) ${contentVisible ? 'max-h-[420px] overflow-y-auto scrollbar-hide' : 'hidden'}`}>
-          <PlainPatchFallback content={diffContent} isDarkMode={isDarkMode}/>
+          <PlainPatchFallback content={diffContent}/>
         </div>) : null}
     </div>);
 }

@@ -58,6 +58,63 @@ function compactionRun(key: string, turnIndex: number): AgentRunEntry {
   }
 }
 
+function assistantRunWithPiEditDetails(key: string, turnIndex: number): AgentRunEntry {
+  return {
+    key,
+    turnIndex,
+    runId: key,
+    items: [
+      {
+        kind: 'interleaved-explore',
+        key: `${key}-work`,
+        runId: key,
+        isActive: false,
+        items: [
+          {
+            kind: 'tool',
+            key: `${key}-edit`,
+            runId: key,
+            callId: `${key}-edit-call`,
+            label: 'Edited agent-send-button.tsx',
+            status: 'completed',
+            toolName: 'edit',
+            tool: { kind: 'edit', protocol: 'native', isExploreLike: true },
+            payload: {
+              args: {
+                path: 'src/renderer/features/agents/components/agent-send-button.tsx',
+              },
+              result: {
+                success: {
+                  content: [{
+                    type: 'text',
+                    text: 'Successfully replaced 3 block(s) in src/renderer/features/agents/components/agent-send-button.tsx.',
+                  }],
+                  details: {
+                    diff: [
+                      '-  const oldClass = "bg-violet-500"',
+                      '+  const newClass = "bg-blue-500"',
+                    ].join('\n'),
+                    linesAdded: 8,
+                    linesRemoved: 3,
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+      {
+        kind: 'assistant',
+        key: `${key}-assistant`,
+        runId: key,
+        segmentId: `${key}-segment`,
+        text: `Reply ${turnIndex}`,
+        isFinal: true,
+      },
+    ],
+  }
+}
+
 function renderAgentItem(item: AgentEventItem): React.ReactNode {
   if (item.kind === 'assistant') return <p>{item.text}</p>
   return null
@@ -221,5 +278,32 @@ describe('ChatScrollableTranscript assistant actions', () => {
 
     const shell = divider?.parentElement
     expect(shell?.className).toContain('py-4')
+  })
+
+  it('uses Pi edit details for file summary diff totals', async () => {
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 25)),
+          ]}
+          agentRunEntries={[
+            assistantRunWithPiEditDetails('run-1', 0),
+          ]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderAgentItem}
+          visualStyle="inline-start"
+          suppressEmptyState
+        />,
+      )
+    })
+
+    const summary = container.querySelector<HTMLElement>('[data-streaming-style-part="files-changed-summary"]')
+    expect(summary).not.toBeNull()
+    expect(summary?.textContent).toContain('Edited 1 file')
+    expect(summary?.textContent).toContain('+8')
+    expect(summary?.textContent).toContain('-3')
+    expect(summary?.textContent).not.toContain('+0')
+    expect(summary?.textContent).not.toContain('-0')
   })
 })

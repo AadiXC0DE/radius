@@ -14,7 +14,7 @@ import { ExternalLink } from 'lucide-react'
 
 // Subpath imports keep the renderer bundle scoped to the tools area; the
 // chat-ui root barrel is reserved for cross-cutting starter symbols.
-import { ToolHostProvider, type RenderOpenInEditor, type ToolHostContextValue } from '@inspector/chat-ui/tools'
+import { ToolHostProvider, type OpenInEditor, type RenderOpenInEditor, type ToolHostContextValue } from '@inspector/chat-ui/tools'
 import { shimmerTextStyles } from '@inspector/chat-ui/styles'
 
 interface BrowserShellToolHostProviderProps {
@@ -38,9 +38,18 @@ export function BrowserShellToolHostProvider({
     window.browserShell?.chatPermissionReply?.(payload)
   }, [])
 
+  const openInEditor = React.useCallback<OpenInEditor>((filePath, options) => {
+    const projectPath = projectPathForFile(filePath, options?.workspacePath, workspacePath)
+    if (!projectPath) return
+
+    void window.browserShell?.projectGit?.openFile({
+      projectPath,
+      filePath,
+    })
+  }, [workspacePath])
+
   const renderOpenInEditor = React.useCallback<RenderOpenInEditor>((filePath, options) => {
-    const workspace = options?.workspacePath?.trim() || workspacePath?.trim() || ''
-    const projectPath = workspace || parentDirectoryForAbsolutePath(filePath)
+    const projectPath = projectPathForFile(filePath, options?.workspacePath, workspacePath)
     const className = options?.className ?? (
       options?.variant === 'button'
         ? 'inline-flex size-7 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/5 hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-neutral-100'
@@ -68,16 +77,14 @@ export function BrowserShellToolHostProvider({
         onClick={(event) => {
           event.preventDefault()
           event.stopPropagation()
-          void window.browserShell?.projectGit?.openFile({
-            projectPath,
-            filePath,
-          })
+          void openInEditor(filePath, options)
         }}
+        onKeyDown={(event) => event.stopPropagation()}
       >
         {label}
       </button>
     )
-  }, [workspacePath])
+  }, [openInEditor, workspacePath])
 
   const value = React.useMemo<ToolHostContextValue>(
     () => ({
@@ -86,6 +93,7 @@ export function BrowserShellToolHostProvider({
       pendingMcpToolCalls: [],
       approvalMode: 'run_everything',
       workspacePath,
+      openInEditor,
       renderOpenInEditor,
       onPermissionReply,
       onPlanReply,
@@ -96,12 +104,18 @@ export function BrowserShellToolHostProvider({
       onPermissionReply,
       onPlanDismiss,
       onPlanReply,
+      openInEditor,
       renderOpenInEditor,
       workspacePath,
     ],
   )
 
   return <ToolHostProvider value={value}>{children}</ToolHostProvider>
+}
+
+function projectPathForFile(filePath: string, overrideWorkspacePath?: string, fallbackWorkspacePath?: string): string {
+  const workspace = overrideWorkspacePath?.trim() || fallbackWorkspacePath?.trim() || ''
+  return workspace || parentDirectoryForAbsolutePath(filePath)
 }
 
 function parentDirectoryForAbsolutePath(filePath: string): string {

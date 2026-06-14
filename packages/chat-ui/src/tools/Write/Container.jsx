@@ -5,8 +5,8 @@ import { detectLanguageFromPath, getSetiIconData } from '../../agent-items/langu
 import { normalizeLanguage } from '../../helpers/diffUtils';
 import { bytesWrittenFromToolContent, fileContentFromToolContent, getFileName, mergeToolResultDetails, toolContentToString, } from '../../helpers/toolViewUtils';
 import { useToolHostContext } from '../ToolHostContext';
-const WRITE_DIFF_FILE_NAME_CLASS_NAME = 'inline-flex min-w-0 max-w-[min(24rem,50vw)] truncate text-left font-normal text-(--theme-fg-muted) transition-colors hover:text-(--theme-fg-primary)';
-export const WriteTool = ({ item, payload }) => {
+const WRITE_DIFF_FILE_NAME_CLASS_NAME = 'inline-flex min-w-0 max-w-[min(24rem,50vw)] truncate text-left font-normal text-(--theme-fg-muted) no-underline hover:text-(--theme-fg-muted) hover:no-underline';
+export const WriteTool = ({ item, payload, nestedInSharedHeading = false }) => {
     const { isGlobalStreaming, renderOpenInEditor, workspacePath, shimmerStyle } = useToolHostContext();
     const active = (item.status === 'started' || item.status === 'streaming') && isGlobalStreaming;
     const wasCancelled = item.status === 'cancelled' || ((item.status === 'started' || item.status === 'streaming') && !isGlobalStreaming);
@@ -41,7 +41,7 @@ export const WriteTool = ({ item, payload }) => {
                     className: WRITE_DIFF_FILE_NAME_CLASS_NAME,
                     children: fileName || 'file',
                 })
-                : undefined} debugFilePath={String(path)}/>);
+                : undefined} debugFilePath={String(path)} embeddedInDisclosure={nestedInSharedHeading}/>);
     }
     return (<WriteToolPresentation active={active} wasCancelled={wasCancelled} hasError={Boolean(error)} fileName={fileName || undefined} bytesWritten={bytesWritten} isNewFile={isNewFile} shimmerStyle={shimmerStyle} leading={leading}/>);
 };
