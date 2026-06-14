@@ -124,3 +124,12 @@ test('browser-shell skill mentions use the same blue token as file links', () =>
   assert.doesNotMatch(skillMentionButtonRule, /#007aff|#4da2ff/)
   assert.doesNotMatch(skillMentionIconRule, /#007aff|#4da2ff/)
 })
+
+test('browser-shell skill menu preserves the last hovered selection after mouse leave', () => {
+  const skillSuggestionSource = readSolSource(
+    'src/renderer/features/chat/input/browser-shell-skill-suggestion.tsx',
+  )
+
+  assert.match(skillSuggestionSource, /onMouseEnter=\{\(\) => setSelectedIndex\(index\)\}/)
+  assert.doesNotMatch(skillSuggestionSource, /onMouseLeave=\{\(\) => setSelectedIndex\(0\)\}/)
+})
