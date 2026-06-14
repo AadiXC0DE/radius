@@ -53,6 +53,10 @@ const SETTINGS_TYPES_SOURCE = readFileSync(
   join(process.cwd(), 'src/shared/settings/types.ts'),
   'utf8',
 )
+const SETTINGS_REGISTRY_SOURCE = readFileSync(
+  join(process.cwd(), 'src/shared/settings/registry.ts'),
+  'utf8',
+)
 const NATIVE_SETTINGS_SOURCE = readSourceTree(join(process.cwd(), 'native/macos-settings/src'))
 const NATIVE_CHAT_RENDER_SOURCE = readFileSync(
   join(process.cwd(), 'native/macos-settings/src/controllers/render_chat.inc.mm'),
@@ -62,7 +66,7 @@ const NATIVE_CHAT_RENDER_SOURCE = readFileSync(
 test('native settings expose a WorkOS account pane first', () => {
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'account'[\s\S]*'tabs'[\s\S]*'privacy'[\s\S]*'profiles'[\s\S]*'chat'[\s\S]*'shortcuts'[\s\S]*'advanced'/,
+    /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'account'[\s\S]*'tabs'[\s\S]*'privacy'[\s\S]*'profiles'[\s\S]*'chat'[\s\S]*'shortcuts'[\s\S]*'advanced'[\s\S]*'about'/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -204,6 +208,14 @@ test('tabs settings disable top-of-window layout as coming soon', () => {
 })
 
 test('info settings expose app version and update channel dropdown', () => {
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'advanced',\s+'about',/,
+  )
+  assert.match(
+    SETTINGS_REGISTRY_SOURCE,
+    /\{ id: 'about', label: 'Info', paneId: 'about', icon: 'info\.circle' \}/,
+  )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
     /case 'about':/,

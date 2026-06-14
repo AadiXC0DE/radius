@@ -72,7 +72,6 @@ const NATIVE_ICON_TO_SF_SYMBOL: Record<SettingsIconId, string> = {
   tabs: 'square.on.square',
   privacy: 'hand.raised',
   keyboard: 'keyboard',
-  settings: 'gearshape',
   'message-square': 'message',
   providers: 'character.cursor.ibeam',
   memory: 'signature',
@@ -123,13 +122,13 @@ const NATIVE_PANE_DEFINITIONS: NativePaneDefinition[] = SETTINGS_SECTION_DEFINIT
 
 const NATIVE_TOOLBAR_SECTION_ORDER: readonly SettingsSectionId[] = [
   'account',
-  'general',
   'tabs',
   'privacy',
   'profiles',
   'chat',
   'shortcuts',
   'advanced',
+  'about',
 ]
 
 function resolveBrowserShellAssetPath(relativePath: string): string {
@@ -829,6 +828,13 @@ export async function buildNativeSettingsSnapshot(
                   buttonLabel: '',
                 },
               ],
+          rows: [
+            sectionHeader('appearance-header', 'Appearance'),
+            infoRow('theme-preference', 'Appearance', {
+              value: getThemePreferenceLabel(preferences.themePreference),
+              menuOptions: buildThemePreferenceMenuOptions(preferences.themePreference),
+            }),
+          ],
         }
         break
 
@@ -846,24 +852,6 @@ export async function buildNativeSettingsSnapshot(
             anthropicCredentialAuth,
           }),
           rows: [],
-        }
-        break
-
-      case 'general':
-        panes.general = {
-          id: 'general',
-          label,
-          kind: 'rows',
-          title: label,
-          toolbarLabel: pane.toolbarLabel,
-          toolbarIcon: pane.toolbarIcon,
-          rows: [
-            sectionHeader('appearance-header', 'Appearance'),
-            infoRow('theme-preference', 'Appearance', {
-              value: getThemePreferenceLabel(preferences.themePreference),
-              menuOptions: buildThemePreferenceMenuOptions(preferences.themePreference),
-            }),
-          ],
         }
         break
 

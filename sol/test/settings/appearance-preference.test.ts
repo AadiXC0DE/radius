@@ -73,17 +73,23 @@ test('renderer appearance wiring uses persisted settings and private root state'
   assert.match(main, /nativeTheme\.themeSource = getNativeSettingsPreferences\(\)\.themePreference/)
 })
 
-test('native settings expose a General Appearance menu backed by themePreference', () => {
+test('native settings expose an Account Appearance menu backed by themePreference without a General tab', () => {
   const registry = source('src/shared/settings/registry.ts')
   const snapshot = source('src/main/features/settings/settings-snapshot-builder.ts')
+  const account = source('native/macos-settings/src/controllers/render_account.inc.mm')
   const types = source('src/shared/settings/types.ts')
 
-  assert.match(registry, /\{ id: 'general', label: 'General', icon: 'settings' \}/)
-  assert.match(registry, /id: 'general'[\s\S]*showInSidebar: true/)
-  assert.match(snapshot, /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'account'[\s\S]*'general'[\s\S]*'tabs'/)
-  assert.match(snapshot, /case 'general':[\s\S]*infoRow\('theme-preference'[\s\S]*buildThemePreferenceMenuOptions/)
+  assert.match(registry, /\{ id: 'account', label: 'Account', icon: 'account' \}/)
+  assert.doesNotMatch(registry, /id: 'general'/)
+  assert.match(snapshot, /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'account',\s+'tabs'/)
+  assert.doesNotMatch(snapshot, /'general'/)
+  assert.match(snapshot, /case 'account':[\s\S]*rows: \[[\s\S]*sectionHeader\('appearance-header', 'Appearance'\)[\s\S]*infoRow\('theme-preference', 'Appearance'[\s\S]*buildThemePreferenceMenuOptions/)
+  assert.match(account, /NSDictionary\* appearanceRow = RowWithId\(rows, @"theme-preference"\)/)
+  assert.match(account, /popup\.action = @selector\(settingsPopupSelectionChanged:\)/)
+  assert.match(account, /settingsMenuIconImageForOption:option label:optionLabel/)
   assert.match(snapshot, /key: 'themePreference' as const/)
   assert.match(snapshot, /systemSymbol: 'circle\.lefthalf\.filled'/)
+  assert.doesNotMatch(types, /\| 'general'/)
   assert.match(types, /export type ThemePreference = 'light' \| 'dark' \| 'system'/)
 })
 
