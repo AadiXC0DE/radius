@@ -53,6 +53,7 @@ import {
   createProjectRecord,
   getProjectForConversation,
   projectPathFromScopeId,
+  projectWorkspaceTabExtras,
   scratchPersistenceRootForConversation,
   upsertProjectRecord,
   withProjectWorkspace,
@@ -593,8 +594,16 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       const scopeId = getBrowserShellConversationScopeId(request)
       const now = Date.now()
       const currentState = stateRef.current
-      const requestProject = request.projectPath?.trim()
+      const rawRequestProject = request.projectPath?.trim()
         ? createProjectRecord(request.projectPath, request.projectLabel, now)
+        : null
+      const requestProject = rawRequestProject
+        ? createProjectRecord(
+            rawRequestProject.rootPath,
+            request.projectLabel ?? currentState.projectsById[rawRequestProject.id]?.label,
+            now,
+            currentState.projectsById[rawRequestProject.id],
+          )
         : null
       const existingExtras = browserShellTabExtrasStore.getExtras(request.browserTabId) ?? currentState.tabExtrasById[request.browserTabId]
       const existingConversationForRequest =
@@ -623,8 +632,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       browserShellTabExtrasStore.updateExtras(request.browserTabId, {
         activeConversationId: request.conversationId,
         profileId: request.profileId ?? existingExtras?.profileId,
-        projectPath: requestProject?.rootPath,
-        projectLabel: requestProject?.label,
+        ...projectWorkspaceTabExtras(requestProject),
         browsingSessionId: request.browsingSessionId ?? existingExtras?.browsingSessionId,
         persistenceRootPath: tabPersistenceRootPath,
       })
@@ -638,6 +646,11 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
                 requestProject.label,
                 now,
                 prev.projectsById[requestProject.id],
+                {
+                  kind: requestProject.kind,
+                  workspaceId: requestProject.workspaceId,
+                  sourceProjectPath: requestProject.sourceProjectPath,
+                },
               ),
             }
           : prev.projectsById
@@ -690,8 +703,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
               ...prev.tabExtrasById[request.browserTabId],
               activeConversationId: conversation.id,
               profileId: request.profileId ?? prev.tabExtrasById[request.browserTabId]?.profileId,
-              projectPath: project?.rootPath,
-              projectLabel: project?.label,
+              ...projectWorkspaceTabExtras(project),
               browsingSessionId:
                 request.browsingSessionId ?? prev.tabExtrasById[request.browserTabId]?.browsingSessionId,
               persistenceRootPath: nextPersistenceRootPath,
@@ -720,7 +732,15 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     (scopeId: string, browserTabId: number, label?: string): ActiveConversationIdentity => {
       const now = Date.now()
       const scopeProjectPath = projectPathFromScopeId(scopeId)
-      const scopeProject = scopeProjectPath ? createProjectRecord(scopeProjectPath, null, now) : null
+      const rawScopeProject = scopeProjectPath ? createProjectRecord(scopeProjectPath, null, now) : null
+      const scopeProject = rawScopeProject
+        ? createProjectRecord(
+            rawScopeProject.rootPath,
+            stateRef.current.projectsById[rawScopeProject.id]?.label,
+            now,
+            stateRef.current.projectsById[rawScopeProject.id],
+          )
+        : null
       const baseConversation: BrowserShellChatConversation = {
         id: generateConversationId(browserTabId),
         label: label?.trim() || DEFAULT_CHAT_CHROME_TITLE,
@@ -742,6 +762,11 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
                 scopeProject.label,
                 now,
                 prev.projectsById[scopeProject.id],
+                {
+                  kind: scopeProject.kind,
+                  workspaceId: scopeProject.workspaceId,
+                  sourceProjectPath: scopeProject.sourceProjectPath,
+                },
               ),
             }
           : prev.projectsById
@@ -769,8 +794,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
             [browserTabId]: {
               ...prev.tabExtrasById[browserTabId],
               activeConversationId: conversation.id,
-              projectPath: scopeProject?.rootPath,
-              projectLabel: scopeProject?.label,
+              ...projectWorkspaceTabExtras(scopeProject),
               persistenceRootPath: scopeProject?.rootPath ?? scratchRootPath,
             },
           },
@@ -779,8 +803,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       })
       browserShellTabExtrasStore.updateExtras(browserTabId, {
         activeConversationId: conversation.id,
-        projectPath: scopeProject?.rootPath,
-        projectLabel: scopeProject?.label,
+        ...projectWorkspaceTabExtras(scopeProject),
         persistenceRootPath: scopeProject?.rootPath ?? scratchRootPath,
       })
       return { browserTabId, scopeId, conversation }
@@ -929,9 +952,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       )
       const extrasPatch: Partial<BrowserShellChatTabExtras> = {
         activeConversationId: found.conversation.id,
-        ...(project
-          ? { projectPath: project.rootPath, projectLabel: project.label }
-          : { projectPath: undefined, projectLabel: undefined }),
+        ...projectWorkspaceTabExtras(project),
         persistenceRootPath,
       }
       browserShellTabExtrasStore.updateExtras(request.browserTabId, extrasPatch)
@@ -1146,9 +1167,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     )
     const extrasPatch: Partial<BrowserShellChatTabExtras> = {
       activeConversationId: conversationId,
-      ...(project
-        ? { projectPath: project.rootPath, projectLabel: project.label }
-        : { projectPath: undefined, projectLabel: undefined }),
+      ...projectWorkspaceTabExtras(project),
       persistenceRootPath,
     }
     if (
@@ -1157,6 +1176,9 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       currentExtras?.activeConversationId === conversationId &&
       currentExtras?.projectPath === extrasPatch.projectPath &&
       currentExtras?.projectLabel === extrasPatch.projectLabel &&
+      currentExtras?.workspaceKind === extrasPatch.workspaceKind &&
+      currentExtras?.workspaceId === extrasPatch.workspaceId &&
+      currentExtras?.sourceProjectPath === extrasPatch.sourceProjectPath &&
       currentExtras?.persistenceRootPath === extrasPatch.persistenceRootPath
     ) {
       return
@@ -1169,6 +1191,9 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         prev.tabExtrasById[browserTabId]?.activeConversationId === conversationId &&
         prev.tabExtrasById[browserTabId]?.projectPath === extrasPatch.projectPath &&
         prev.tabExtrasById[browserTabId]?.projectLabel === extrasPatch.projectLabel &&
+        prev.tabExtrasById[browserTabId]?.workspaceKind === extrasPatch.workspaceKind &&
+        prev.tabExtrasById[browserTabId]?.workspaceId === extrasPatch.workspaceId &&
+        prev.tabExtrasById[browserTabId]?.sourceProjectPath === extrasPatch.sourceProjectPath &&
         prev.tabExtrasById[browserTabId]?.persistenceRootPath === extrasPatch.persistenceRootPath
       ) {
         return prev
@@ -1245,9 +1270,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     )
     const extrasPatch: Partial<BrowserShellChatTabExtras> = {
       activeConversationId: conversationId,
-      ...(project
-        ? { projectPath: project.rootPath, projectLabel: project.label }
-        : { projectPath: undefined, projectLabel: undefined }),
+      ...projectWorkspaceTabExtras(project),
       persistenceRootPath,
     }
     browserShellTabExtrasStore.updateExtras(browserTabId, extrasPatch)
