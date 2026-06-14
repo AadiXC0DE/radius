@@ -1,7 +1,4 @@
 import * as React from 'react'
-import { FitAddon } from '@xterm/addon-fit'
-import { Terminal } from '@xterm/xterm'
-import type { IDisposable, ITheme } from '@xterm/xterm'
 
 import type { BrowserShellTerminalSnapshot } from '@shared/terminal/contracts'
 
@@ -10,80 +7,46 @@ import {
   DEFAULT_TERMINAL_ROWS,
   TERMINAL_BOTTOM_GUTTER_ROWS,
 } from './terminal-constants'
+import { buildRendererTerminalSessionKey } from './terminal-session-keys'
+import {
+  killTerminalSession,
+  registerTerminalSessionOwner,
+  setTerminalSessionTerminalId,
+} from './terminal-session-lifecycle'
+import {
+  acquireRetainedTerminalView,
+  applyRetainedViewSnapshot,
+  buildTerminalViewRetainKey,
+  getRetainedTerminalView,
+  setRetainedTerminalTheme,
+  type RetainedTerminalView,
+  type TerminalDocumentTheme,
+} from './terminal-view-retention'
 import type { TerminalSize } from './terminal-types'
-
-interface TerminalView {
-  terminal: Terminal
-  fitAddon: FitAddon
-  inputDisposable: IDisposable
-  resizeObserver: ResizeObserver
-  offData: (() => void) | null
-  offState: (() => void) | null
-  startedSessionKey: string | null
-  startToken: symbol | null
-}
 
 interface UseTerminalXtermViewsOptions {
   activeInstanceId: string
   allowHomeDirectory?: boolean
+  /**
+   * Owning browser tab; pty sessions die when their last owner tab
+   * closes. Omitted only outside the browser shell (the standalone
+   * newtab internal page), where tab handles are not observable and
+   * sessions fall back to living until app quit.
+   */
+  browserTabId?: number
   conversationId: string
   isOpen: boolean
   onSnapshotChange?: (snapshot: BrowserShellTerminalSnapshot | null, instanceId: string) => void
   projectLabel?: string | null
   projectPath?: string | null
+  /**
+   * Namespace for retained xterm views, e.g. 'dock' or `popout:<tabId>`.
+   * Distinct surfaces showing the same session each keep their own
+   * xterm (they can be visible simultaneously in a split), but a
+   * remounting surface reclaims its own retained view.
+   */
+  retentionScope: string
   scopeId: string
-}
-
-type TerminalDocumentTheme = 'light' | 'dark'
-
-const XTERM_LIGHT_THEME: ITheme = {
-  background: '#ffffff',
-  black: '#24292f',
-  blue: '#0969da',
-  brightBlack: '#57606a',
-  brightBlue: '#218bff',
-  brightCyan: '#3192aa',
-  brightGreen: '#1a7f37',
-  brightMagenta: '#8250df',
-  brightRed: '#cf222e',
-  brightWhite: '#f6f8fa',
-  brightYellow: '#9a6700',
-  cursor: '#111827',
-  cyan: '#1b7c83',
-  foreground: '#24292f',
-  green: '#116329',
-  magenta: '#8250df',
-  red: '#cf222e',
-  selectionBackground: '#dbeafe',
-  white: '#eaeef2',
-  yellow: '#9a6700',
-}
-
-const XTERM_DARK_THEME: ITheme = {
-  background: '#0a0a0a',
-  black: '#1f2937',
-  blue: '#60a5fa',
-  brightBlack: '#6b7280',
-  brightBlue: '#93c5fd',
-  brightCyan: '#67e8f9',
-  brightGreen: '#6ee7b7',
-  brightMagenta: '#d8b4fe',
-  brightRed: '#fca5a5',
-  brightWhite: '#ffffff',
-  brightYellow: '#fcd34d',
-  cursor: '#f9fafb',
-  cyan: '#22d3ee',
-  foreground: '#e5e7eb',
-  green: '#34d399',
-  magenta: '#c084fc',
-  red: '#f87171',
-  selectionBackground: '#1d4ed8',
-  white: '#e5e7eb',
-  yellow: '#fbbf24',
-}
-
-function getXtermTheme(documentTheme: TerminalDocumentTheme): ITheme {
-  return documentTheme === 'dark' ? XTERM_DARK_THEME : XTERM_LIGHT_THEME
 }
 
 function getDocumentTerminalTheme(): TerminalDocumentTheme {
@@ -110,59 +73,38 @@ function useDocumentTerminalTheme(): TerminalDocumentTheme {
   )
 }
 
-function createXterm(documentTheme: TerminalDocumentTheme): Terminal {
-  return new Terminal({
-    allowProposedApi: false,
-    convertEol: false,
-    cursorBlink: true,
-    cursorStyle: 'bar',
-    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
-    fontSize: 12,
-    lineHeight: 1.35,
-    rows: DEFAULT_TERMINAL_ROWS,
-    scrollback: 5_000,
-    tabStopWidth: 8,
-    theme: getXtermTheme(documentTheme),
-  })
-}
-
+/**
+ * Binds terminal containers to retained xterm views. Views (and their
+ * pty subscriptions) live in `terminal-view-retention` so unmounting -
+ * which happens on every browser-tab switch - only detaches the DOM
+ * host. Remounting reparents the same xterm: scrollback, scroll
+ * position, and selection survive, and no replay is needed for a
+ * still-running session.
+ */
 export function useTerminalXtermViews({
   activeInstanceId,
   allowHomeDirectory = false,
+  browserTabId,
   conversationId,
   isOpen,
   onSnapshotChange,
   projectLabel,
   projectPath,
+  retentionScope,
   scopeId,
 }: UseTerminalXtermViewsOptions) {
   const documentTheme = useDocumentTerminalTheme()
-  const terminalViewsRef = React.useRef<Map<string, TerminalView>>(new Map())
-  const snapshotsByInstanceRef = React.useRef<Map<string, BrowserShellTerminalSnapshot>>(new Map())
   const activeInstanceIdRef = React.useRef(activeInstanceId)
-  const lastSizeByInstanceRef = React.useRef<Map<string, TerminalSize>>(new Map())
-  const containerRefCallbacksRef = React.useRef<Map<string, (container: HTMLDivElement | null) => void>>(new Map())
-  const writeErrorRef = React.useRef<(instanceId: string, message: string) => void>(() => {})
   const onSnapshotChangeRef = React.useRef(onSnapshotChange)
+  const mountedContainersRef = React.useRef<Map<string, HTMLDivElement>>(new Map())
+  const attachedRetainKeysRef = React.useRef<Map<string, string>>(new Map())
+  const containerRefCallbacksRef = React.useRef<Map<string, (container: HTMLDivElement | null) => void>>(new Map())
   const resizePtyToFitRef = React.useRef<(instanceId: string) => TerminalSize>(() => ({
     cols: DEFAULT_TERMINAL_COLS,
     rows: DEFAULT_TERMINAL_ROWS,
   }))
   const startTerminalRef = React.useRef<(instanceId: string) => void>(() => {})
-
-  const focusTerminalInstance = React.useCallback((instanceId = activeInstanceIdRef.current) => {
-    const view = terminalViewsRef.current.get(instanceId)
-    if (!view) return
-    view.terminal.focus()
-  }, [])
-
-  const writeTerminalData = React.useCallback((instanceId: string, data: string) => {
-    const terminalId = snapshotsByInstanceRef.current.get(instanceId)?.id
-    if (!terminalId) return
-    void window.browserShell.terminal.write({ terminalId, data }).then((response) => {
-      if (!response.success) writeErrorRef.current(instanceId, response.error)
-    })
-  }, [])
+  const attachInstanceRef = React.useRef<(instanceId: string, container: HTMLDivElement) => void>(() => {})
 
   React.useEffect(() => {
     activeInstanceIdRef.current = activeInstanceId
@@ -173,32 +115,35 @@ export function useTerminalXtermViews({
   }, [onSnapshotChange])
 
   React.useEffect(() => {
-    const theme = getXtermTheme(documentTheme)
-    for (const view of terminalViewsRef.current.values()) {
-      view.terminal.options.theme = theme
-    }
+    setRetainedTerminalTheme(documentTheme)
   }, [documentTheme])
 
-  const syncSnapshot = React.useCallback((
-    next: BrowserShellTerminalSnapshot | null,
-    instanceId = activeInstanceIdRef.current,
-  ) => {
-    if (next) {
-      snapshotsByInstanceRef.current.set(instanceId, next)
-    } else {
-      snapshotsByInstanceRef.current.delete(instanceId)
-    }
-    onSnapshotChangeRef.current?.(next, instanceId)
+  const sessionKeyFor = React.useCallback((instanceId: string) =>
+    buildRendererTerminalSessionKey({
+      scopeId,
+      conversationId,
+      projectPath,
+      terminalInstanceId: instanceId,
+    }), [conversationId, projectPath, scopeId])
+
+  const retainKeyFor = React.useCallback((instanceId: string) =>
+    buildTerminalViewRetainKey(sessionKeyFor(instanceId), retentionScope), [retentionScope, sessionKeyFor])
+
+  /** The view this hook last attached for the instance (keys may have moved on since). */
+  const attachedViewFor = React.useCallback((instanceId: string): RetainedTerminalView | null => {
+    const retainKey = attachedRetainKeysRef.current.get(instanceId)
+    return retainKey ? getRetainedTerminalView(retainKey) : null
   }, [])
 
-  const writeError = React.useCallback((instanceId: string, message: string) => {
-    terminalViewsRef.current.get(instanceId)?.terminal.writeln(`\r\n${message}`)
-  }, [])
-  writeErrorRef.current = writeError
+  const focusTerminalInstance = React.useCallback((instanceId = activeInstanceIdRef.current) => {
+    attachedViewFor(instanceId)?.terminal.focus()
+  }, [attachedViewFor])
 
   const resizePtyToFit = React.useCallback((instanceId = activeInstanceIdRef.current): TerminalSize => {
-    const view = terminalViewsRef.current.get(instanceId)
-    if (!view) return { cols: DEFAULT_TERMINAL_COLS, rows: DEFAULT_TERMINAL_ROWS }
+    const view = attachedViewFor(instanceId)
+    if (!view || !view.host.isConnected) {
+      return view?.lastSize ?? { cols: DEFAULT_TERMINAL_COLS, rows: DEFAULT_TERMINAL_ROWS }
+    }
     const { terminal, fitAddon } = view
 
     try {
@@ -218,35 +163,43 @@ export function useTerminalXtermViews({
       cols: Math.max(20, terminal.cols || DEFAULT_TERMINAL_COLS),
       rows: Math.max(4, terminal.rows || DEFAULT_TERMINAL_ROWS),
     }
-    const previous = lastSizeByInstanceRef.current.get(instanceId)
-    lastSizeByInstanceRef.current.set(instanceId, size)
+    const previous = view.lastSize
+    view.lastSize = size
 
-    const terminalId = snapshotsByInstanceRef.current.get(instanceId)?.id
+    const terminalId = view.snapshot?.id
     if (
       terminalId
       && (!previous || previous.cols !== size.cols || previous.rows !== size.rows)
     ) {
       void window.browserShell.terminal.resize({ terminalId, ...size }).then((response) => {
-        if (!response.success) writeError(instanceId, response.error)
+        if (!response.success) view.terminal.writeln(`\r\n${response.error}`)
       })
     }
 
     return size
-  }, [writeError])
+  }, [attachedViewFor])
   resizePtyToFitRef.current = resizePtyToFit
 
   const startTerminal = React.useCallback((instanceId: string) => {
-    const view = terminalViewsRef.current.get(instanceId)
+    const view = attachedViewFor(instanceId)
     const requestedProjectPath = projectPath?.trim() || null
     const canStartTerminal = Boolean(requestedProjectPath || allowHomeDirectory)
     if (!isOpen || !canStartTerminal || !view) return
 
-    const sessionKey = `${scopeId}:${conversationId}:${requestedProjectPath ?? 'home'}:${instanceId}`
-    const snapshot = snapshotsByInstanceRef.current.get(instanceId)
+    const sessionKey = sessionKeyFor(instanceId)
+    const hasManagedOwner = browserTabId !== undefined
+    if (hasManagedOwner) {
+      registerTerminalSessionOwner(sessionKey, browserTabId, {
+        conversationId,
+        scopeId,
+        projectPath: requestedProjectPath,
+        terminalInstanceId: instanceId,
+      })
+    }
     if (
       view.startedSessionKey === sessionKey
-      && snapshot
-      && (snapshot.state === 'running' || snapshot.state === 'starting')
+      && view.snapshot
+      && (view.snapshot.state === 'running' || view.snapshot.state === 'starting')
     ) {
       resizePtyToFit(instanceId)
       if (activeInstanceIdRef.current === instanceId) focusTerminalInstance(instanceId)
@@ -261,7 +214,7 @@ export function useTerminalXtermViews({
     view.offState?.()
     view.offState = null
     view.startedSessionKey = null
-    syncSnapshot(null, instanceId)
+    applyRetainedViewSnapshot(view, null)
     view.terminal.reset()
 
     void window.browserShell.terminal
@@ -275,16 +228,24 @@ export function useTerminalXtermViews({
         rows: size.rows,
       })
       .then((response) => {
-        const currentView = terminalViewsRef.current.get(instanceId)
-        if (!currentView || currentView.startToken !== token) return
         if (!response.success) {
-          syncSnapshot(null, instanceId)
-          writeError(instanceId, response.error)
+          const currentView = getRetainedTerminalView(buildTerminalViewRetainKey(sessionKey, retentionScope))
+          if (!currentView || currentView.startToken !== token) return
+          applyRetainedViewSnapshot(currentView, null)
+          currentView.terminal.writeln(`\r\n${response.error}`)
           return
         }
 
+        if (hasManagedOwner && !setTerminalSessionTerminalId(sessionKey, response.snapshot.id)) {
+          void window.browserShell.terminal.stop({ terminalId: response.snapshot.id })
+          return
+        }
+
+        const currentView = getRetainedTerminalView(buildTerminalViewRetainKey(sessionKey, retentionScope))
+        if (!currentView || currentView.startToken !== token) return
+
         currentView.startedSessionKey = sessionKey
-        syncSnapshot(response.snapshot, instanceId)
+        applyRetainedViewSnapshot(currentView, response.snapshot)
         currentView.terminal.reset()
         if (response.replayData) {
           currentView.terminal.write(response.replayData)
@@ -299,7 +260,7 @@ export function useTerminalXtermViews({
           currentView.terminal.write(payload.data)
         })
         currentView.offState = window.browserShell.terminal.onState(response.snapshot.id, (next) => {
-          syncSnapshot(next, next.terminalInstanceId)
+          applyRetainedViewSnapshot(currentView, next)
         })
 
         void window.browserShell.terminal.resize({
@@ -309,37 +270,75 @@ export function useTerminalXtermViews({
         })
       })
       .catch((err) => {
-        const currentView = terminalViewsRef.current.get(instanceId)
+        const currentView = getRetainedTerminalView(buildTerminalViewRetainKey(sessionKey, retentionScope))
         if (!currentView || currentView.startToken !== token) return
-        syncSnapshot(null, instanceId)
-        writeError(instanceId, err instanceof Error ? err.message : String(err))
+        applyRetainedViewSnapshot(currentView, null)
+        currentView.terminal.writeln(`\r\n${err instanceof Error ? err.message : String(err)}`)
       })
   }, [
     allowHomeDirectory,
+    attachedViewFor,
+    browserTabId,
     conversationId,
     focusTerminalInstance,
     isOpen,
     projectLabel,
     projectPath,
     resizePtyToFit,
+    retentionScope,
     scopeId,
-    syncSnapshot,
-    writeError,
+    sessionKeyFor,
   ])
   startTerminalRef.current = startTerminal
 
-  const disposeTerminalView = React.useCallback((instanceId: string) => {
-    const view = terminalViewsRef.current.get(instanceId)
+  const detachInstance = React.useCallback((instanceId: string) => {
+    const retainKey = attachedRetainKeysRef.current.get(instanceId)
+    attachedRetainKeysRef.current.delete(instanceId)
+    if (!retainKey) return
+    const view = getRetainedTerminalView(retainKey)
     if (!view) return
-    view.resizeObserver.disconnect()
-    view.inputDisposable.dispose()
-    view.offData?.()
-    view.offState?.()
-    view.terminal.dispose()
-    terminalViewsRef.current.delete(instanceId)
-    lastSizeByInstanceRef.current.delete(instanceId)
-    containerRefCallbacksRef.current.delete(instanceId)
+    view.resizeObserver?.disconnect()
+    view.resizeObserver = null
+    view.onSnapshotChanged = null
+    view.host.remove()
   }, [])
+
+  const attachInstance = React.useCallback((instanceId: string, container: HTMLDivElement) => {
+    const retainKey = retainKeyFor(instanceId)
+    const view = acquireRetainedTerminalView(retainKey, documentTheme)
+    attachedRetainKeysRef.current.set(instanceId, retainKey)
+    if (view.host.parentElement !== container) {
+      container.appendChild(view.host)
+    }
+    if (!view.opened) {
+      view.terminal.open(view.host)
+      view.opened = true
+    }
+    view.onSnapshotChanged = (snapshot) => {
+      onSnapshotChangeRef.current?.(snapshot, instanceId)
+    }
+    onSnapshotChangeRef.current?.(view.snapshot, instanceId)
+    view.resizeObserver?.disconnect()
+    const resizeObserver = new ResizeObserver(() => {
+      resizePtyToFitRef.current(instanceId)
+    })
+    resizeObserver.observe(container)
+    view.resizeObserver = resizeObserver
+    resizePtyToFitRef.current(instanceId)
+    startTerminalRef.current(instanceId)
+  }, [documentTheme, retainKeyFor])
+  attachInstanceRef.current = attachInstance
+
+  // Conversation/project changes re-key the retained views while the
+  // containers stay mounted (the dock is not keyed by project): move
+  // each mounted container over to the view for the new key.
+  React.useEffect(() => {
+    for (const [instanceId, container] of mountedContainersRef.current) {
+      if (attachedRetainKeysRef.current.get(instanceId) === retainKeyFor(instanceId)) continue
+      detachInstance(instanceId)
+      attachInstance(instanceId, container)
+    }
+  }, [attachInstance, detachInstance, retainKeyFor])
 
   const getTerminalContainerRef = React.useCallback((instanceId: string) => {
     const cached = containerRefCallbacksRef.current.get(instanceId)
@@ -347,57 +346,25 @@ export function useTerminalXtermViews({
 
     const callback = (container: HTMLDivElement | null) => {
       if (!container) {
-        disposeTerminalView(instanceId)
+        mountedContainersRef.current.delete(instanceId)
+        detachInstance(instanceId)
         return
       }
-      if (terminalViewsRef.current.has(instanceId)) return
-
-      const terminal = createXterm(documentTheme)
-      const fitAddon = new FitAddon()
-      terminal.loadAddon(fitAddon)
-      terminal.open(container)
-      terminal.attachCustomKeyEventHandler((event) => {
-        if (event.type !== 'keydown') return true
-        if (!event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return true
-        if (event.key !== 'Backspace') return true
-        event.preventDefault()
-        writeTerminalData(instanceId, '\u0015')
-        return false
-      })
-
-      const inputDisposable = terminal.onData((data) => {
-        writeTerminalData(instanceId, data)
-      })
-
-      const resizeObserver = new ResizeObserver(() => {
-        resizePtyToFitRef.current(instanceId)
-      })
-      resizeObserver.observe(container)
-
-      terminalViewsRef.current.set(instanceId, {
-        terminal,
-        fitAddon,
-        inputDisposable,
-        resizeObserver,
-        offData: null,
-        offState: null,
-        startedSessionKey: null,
-        startToken: null,
-      })
-      resizePtyToFitRef.current(instanceId)
-      startTerminalRef.current(instanceId)
+      mountedContainersRef.current.set(instanceId, container)
+      attachInstanceRef.current(instanceId, container)
     }
 
     containerRefCallbacksRef.current.set(instanceId, callback)
     return callback
-  }, [disposeTerminalView, documentTheme, writeTerminalData])
+  }, [detachInstance])
 
+  /** Explicit terminal-tab close: stop the pty and drop all retained views for it. */
   const stopTerminalInstance = React.useCallback((instanceId: string) => {
-    const snapshot = snapshotsByInstanceRef.current.get(instanceId)
-    if (!snapshot) return
-    void window.browserShell.terminal.stop({ terminalId: snapshot.id })
-    syncSnapshot(null, instanceId)
-  }, [syncSnapshot])
+    mountedContainersRef.current.delete(instanceId)
+    containerRefCallbacksRef.current.delete(instanceId)
+    attachedRetainKeysRef.current.delete(instanceId)
+    killTerminalSession(sessionKeyFor(instanceId))
+  }, [sessionKeyFor])
 
   React.useEffect(() => {
     if (!isOpen) return
@@ -410,12 +377,6 @@ export function useTerminalXtermViews({
   React.useEffect(() => {
     startTerminal(activeInstanceId)
   }, [activeInstanceId, startTerminal])
-
-  React.useEffect(() => () => {
-    for (const instanceId of terminalViewsRef.current.keys()) {
-      disposeTerminalView(instanceId)
-    }
-  }, [disposeTerminalView])
 
   return {
     getTerminalContainerRef,

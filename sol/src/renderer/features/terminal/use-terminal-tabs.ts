@@ -1,62 +1,86 @@
 import * as React from 'react'
 
-import { DEFAULT_TERMINAL_INSTANCE_ID } from './terminal-constants'
 import {
-  createDefaultTerminalTabs,
+  updateTerminalDockTabs,
+  useTerminalDockTabs,
+} from './terminal-dock-store'
+import {
   createTerminalInstanceId,
   getTerminalTabCloseState,
 } from './terminal-tabs-state'
 import type { TerminalTab } from './terminal-types'
 
 interface UseTerminalTabsOptions {
+  /** scope:conversation:project key — see `buildTerminalDockTabsKey`. */
+  tabsKey: string
   onClose: () => void
 }
 
+/**
+ * Terminal tab list backed by the persistent dock store, so the tab
+ * set and active selection survive the dock unmounting on browser-tab
+ * switches. Keyed per project, which also covers the old
+ * reset-on-project-change effect: a new project reads a fresh default
+ * entry.
+ */
 export function useTerminalTabs({
+  tabsKey,
   onClose,
 }: UseTerminalTabsOptions) {
-  const nextTerminalOrdinalRef = React.useRef(2)
-  const [tabs, setTabs] = React.useState<TerminalTab[]>(createDefaultTerminalTabs)
-  const [activeInstanceId, setActiveInstanceId] = React.useState(DEFAULT_TERMINAL_INSTANCE_ID)
+  const { tabs, activeInstanceId } = useTerminalDockTabs(tabsKey)
 
-  const resetTerminalTabs = React.useCallback(() => {
-    nextTerminalOrdinalRef.current = 2
-    setTabs(createDefaultTerminalTabs())
-    setActiveInstanceId(DEFAULT_TERMINAL_INSTANCE_ID)
-  }, [])
+  const setActiveInstanceId = React.useCallback((action: React.SetStateAction<string>) => {
+    updateTerminalDockTabs(tabsKey, (current) => ({
+      ...current,
+      activeInstanceId: typeof action === 'function' ? action(current.activeInstanceId) : action,
+    }))
+  }, [tabsKey])
+
+  const setTabs = React.useCallback((action: React.SetStateAction<TerminalTab[]>) => {
+    updateTerminalDockTabs(tabsKey, (current) => ({
+      ...current,
+      tabs: typeof action === 'function' ? action(current.tabs) : action,
+    }))
+  }, [tabsKey])
 
   const handleNewTerminal = React.useCallback(() => {
-    const ordinal = nextTerminalOrdinalRef.current++
     const instanceId = createTerminalInstanceId()
-    setTabs((previous) => [...previous, { instanceId, ordinal }])
-    setActiveInstanceId(instanceId)
-  }, [])
+    updateTerminalDockTabs(tabsKey, (current) => ({
+      tabs: [...current.tabs, { instanceId, ordinal: current.nextOrdinal }],
+      activeInstanceId: instanceId,
+      nextOrdinal: current.nextOrdinal + 1,
+    }))
+  }, [tabsKey])
 
   const closeTerminalTab = React.useCallback((
     tab: TerminalTab,
     stopTerminalInstance: (instanceId: string) => void,
   ) => {
-    if (tabs.length <= 1) {
-      onClose()
-      return
-    }
-
-    stopTerminalInstance(tab.instanceId)
-
-    setTabs((previous) => {
-      const next = getTerminalTabCloseState(previous, activeInstanceId, tab.instanceId)
-      if (next.activeInstanceId !== activeInstanceId) {
-        setActiveInstanceId(next.activeInstanceId)
+    let shouldCloseDock = false
+    let terminalToStop: string | null = null
+    updateTerminalDockTabs(tabsKey, (current) => {
+      const closingTabExists = current.tabs.some((candidate) => candidate.instanceId === tab.instanceId)
+      if (!closingTabExists) return current
+      const next = getTerminalTabCloseState(current.tabs, current.activeInstanceId, tab.instanceId)
+      if (next.shouldHide) {
+        shouldCloseDock = true
+        return current
       }
-      return next.tabs
+      terminalToStop = tab.instanceId
+      return {
+        ...current,
+        tabs: next.tabs,
+        activeInstanceId: next.activeInstanceId,
+      }
     })
-  }, [activeInstanceId, onClose, tabs.length])
+    if (terminalToStop) stopTerminalInstance(terminalToStop)
+    if (shouldCloseDock) onClose()
+  }, [onClose, tabsKey])
 
   return {
     activeInstanceId,
     closeTerminalTab,
     handleNewTerminal,
-    resetTerminalTabs,
     setActiveInstanceId,
     setTabs,
     tabs,

@@ -4,6 +4,8 @@ import { flushSync } from 'react-dom'
 import { useColResizeCursor } from '@renderer/shared/hooks/use-col-resize-cursor'
 import { useDragHandle } from '@renderer/shared/hooks/use-drag-handle'
 
+import { registerTabDestroyedCleanup } from '@renderer/features/tabs/state/tab-destroyed-cleanup'
+
 import { ProjectGitDiffDrawer } from './project-git-diff-drawer'
 import {
   CLOSED_PROJECT_GIT_DIFF_DOCK_STATE,
@@ -11,9 +13,14 @@ import {
   normalizedProjectGitDockString,
   reconcileProjectGitDiffDockStateForProject,
   shouldAcceptProjectGitDiffToggle,
-  type ProjectGitDiffDockState,
   type ProjectGitDiffToggleDetail,
 } from '../lib/project-git-diff-dock-state'
+import {
+  evictProjectGitDiffDockEntry,
+  updateProjectGitDiffDockEntry,
+  useProjectGitDiffDockEntry,
+  type ProjectGitDiffDockStoreEntry,
+} from '../lib/project-git-diff-dock-store'
 import { useProjectGitDiffPrewarm } from '../hooks/use-project-git-diff-prewarm'
 
 const DEFAULT_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX = 420
@@ -42,6 +49,12 @@ interface ProjectGitDiffDockProviderProps {
   projectPath?: string | null
   projectLabel?: string | null
   enabled?: boolean
+  /**
+   * Disambiguates providers that can coexist for the same browser tab
+   * (the split cell and the chat side panel) in the persistent dock
+   * store.
+   */
+  surface?: 'cell' | 'side-panel'
   children: React.ReactNode
 }
 
@@ -52,56 +65,87 @@ export function ProjectGitDiffDockProvider({
   projectPath,
   projectLabel,
   enabled = true,
+  surface = 'cell',
   children,
 }: ProjectGitDiffDockProviderProps) {
   const attachedProjectPath = enabled ? normalizedProjectGitDockString(projectPath) : null
   const attachedProjectLabel = enabled ? normalizedProjectGitDockString(projectLabel) : null
   const canOpen = Boolean(attachedProjectPath)
-  const [dockState, setDockState] = React.useState<ProjectGitDiffDockState>(CLOSED_PROJECT_GIT_DIFF_DOCK_STATE)
-  const [widthPx, setWidthPx] = React.useState(DEFAULT_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX)
+  // Open/width state outlives this provider (it unmounts on every
+  // browser-tab switch) in a store keyed per tab; the entry dies with
+  // the tab.
+  const storeKey = `${surface}:${browserTabId}`
+  const { dockState, widthPx } = useProjectGitDiffDockEntry(storeKey, DEFAULT_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX)
+  const updateEntry = React.useCallback((
+    updater: (entry: ProjectGitDiffDockStoreEntry) => ProjectGitDiffDockStoreEntry,
+  ) => {
+    updateProjectGitDiffDockEntry(storeKey, DEFAULT_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX, updater)
+  }, [storeKey])
+
+  React.useEffect(() => {
+    registerTabDestroyedCleanup(
+      browserTabId,
+      `project-git-diff-dock:${storeKey}`,
+      () => evictProjectGitDiffDockEntry(storeKey),
+    )
+  }, [browserTabId, storeKey])
 
   // Warm the diff while the dock is still closed: watch + enumerate as soon
   // as the project attaches, so first open paints the file list (with exact
   // hunk-stats heights) from the main-process cache instead of a spinner.
   useProjectGitDiffPrewarm(attachedProjectPath)
 
-  // A dock left open for a previous project closes when the attached project
-  // changes — adjusted during render instead of synced in an effect, so no
-  // frame ever commits with the stale state.
-  const [reconciledProjectPath, setReconciledProjectPath] = React.useState(attachedProjectPath)
-  if (reconciledProjectPath !== attachedProjectPath) {
-    setReconciledProjectPath(attachedProjectPath)
-    setDockState((current) => reconcileProjectGitDiffDockStateForProject(current, attachedProjectPath))
-  }
+  // A dock left open for a previous project closes when a different
+  // project attaches. Display already derives closed from the mismatch
+  // (see `stateMatchesAttachedProject`); this stops the stale state from
+  // resurrecting later. Transient detached renders (project extras not
+  // hydrated yet) are skipped so they can't wipe persisted open state.
+  React.useEffect(() => {
+    if (!attachedProjectPath) return
+    updateEntry((current) => {
+      const reconciled = reconcileProjectGitDiffDockStateForProject(current.dockState, attachedProjectPath)
+      return reconciled === current.dockState ? current : { ...current, dockState: reconciled }
+    })
+  }, [attachedProjectPath, updateEntry])
+
+  const setWidthPx = React.useCallback((width: number) => {
+    updateEntry((current) => ({ ...current, widthPx: width }))
+  }, [updateEntry])
 
   const close = React.useCallback(() => {
-    setDockState(CLOSED_PROJECT_GIT_DIFF_DOCK_STATE)
-  }, [])
+    updateEntry((current) => ({ ...current, dockState: CLOSED_PROJECT_GIT_DIFF_DOCK_STATE }))
+  }, [updateEntry])
 
   const open = React.useCallback((options?: { initialFilePath?: string | null }) => {
     if (!attachedProjectPath) return
-    setDockState({
-      open: true,
-      initialFilePath: initialFilePathFromValue(options?.initialFilePath),
-      projectPath: attachedProjectPath,
-      projectLabel: attachedProjectLabel,
-    })
-  }, [attachedProjectLabel, attachedProjectPath])
+    updateEntry((current) => ({
+      ...current,
+      dockState: {
+        open: true,
+        initialFilePath: initialFilePathFromValue(options?.initialFilePath),
+        projectPath: attachedProjectPath,
+        projectLabel: attachedProjectLabel,
+      },
+    }))
+  }, [attachedProjectLabel, attachedProjectPath, updateEntry])
 
   const toggle = React.useCallback(() => {
     if (!attachedProjectPath) return
-    setDockState((current) => {
-      if (current.open && current.projectPath === attachedProjectPath) {
-        return CLOSED_PROJECT_GIT_DIFF_DOCK_STATE
+    updateEntry((current) => {
+      if (current.dockState.open && current.dockState.projectPath === attachedProjectPath) {
+        return { ...current, dockState: CLOSED_PROJECT_GIT_DIFF_DOCK_STATE }
       }
       return {
-        open: true,
-        initialFilePath: null,
-        projectPath: attachedProjectPath,
-        projectLabel: attachedProjectLabel,
+        ...current,
+        dockState: {
+          open: true,
+          initialFilePath: null,
+          projectPath: attachedProjectPath,
+          projectLabel: attachedProjectLabel,
+        },
       }
     })
-  }, [attachedProjectLabel, attachedProjectPath])
+  }, [attachedProjectLabel, attachedProjectPath, updateEntry])
 
   React.useEffect(() => {
     const handleToggleDiffDrawer = (event: Event) => {
@@ -143,6 +187,7 @@ export function ProjectGitDiffDockProvider({
     close,
     dockState.initialFilePath,
     dockState.open,
+    setWidthPx,
     dockState.projectPath,
     open,
     toggle,

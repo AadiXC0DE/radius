@@ -5,6 +5,7 @@ import {
   TERMINAL_RESIZE_CHANNEL,
   TERMINAL_START_CHANNEL,
   TERMINAL_STOP_CHANNEL,
+  TERMINAL_STOP_SESSION_CHANNEL,
   TERMINAL_WRITE_CHANNEL,
   type BrowserShellTerminalActionResponse,
   type BrowserShellTerminalListRequest,
@@ -13,6 +14,7 @@ import {
   type BrowserShellTerminalStartRequest,
   type BrowserShellTerminalStartResponse,
   type BrowserShellTerminalStopRequest,
+  type BrowserShellTerminalStopSessionRequest,
   type BrowserShellTerminalWriteRequest,
 } from '@shared/terminal/contracts'
 import { browserShellTerminalService } from './terminal-service.ts'
@@ -37,6 +39,11 @@ export function registerTerminalHandlers(): void {
     TERMINAL_STOP_CHANNEL,
     (_event, request: BrowserShellTerminalStopRequest): BrowserShellTerminalActionResponse =>
       browserShellTerminalService.stop(request.terminalId),
+  )
+  ipcMain.handle(
+    TERMINAL_STOP_SESSION_CHANNEL,
+    (_event, request: BrowserShellTerminalStopSessionRequest): BrowserShellTerminalActionResponse =>
+      browserShellTerminalService.stopSession(request),
   )
   ipcMain.handle(
     TERMINAL_LIST_CHANNEL,

@@ -492,9 +492,11 @@ function ShellChatSurfaceControllerHost({
     terminalHeightPx,
   } = useChatProjectTerminalDock({
     activeBrowserTabId: activeConversation.browserTabId,
+    conversationId: activeConversation.conversation.id,
     isFullscreen,
     onTerminalClosed: focusChatInput,
     projectPath: chatContext.identity.projectPath,
+    scopeId: activeConversation.scopeId,
   })
   const diffDock = useOptionalProjectGitDiffDock()
   const canOpenReviewDiffDrawer = isFullscreen && Boolean(diffDock?.canOpen)
@@ -587,6 +589,7 @@ function ShellChatSurfaceControllerHost({
         bottomDock: (
           <ProjectTerminalDock
             allowHomeDirectory
+            browserTabId={activeConversation.browserTabId}
             conversationId={activeConversation.conversation.id}
             height={terminalHeightPx}
             isOpen={isTerminalOpen}

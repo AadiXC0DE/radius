@@ -51,6 +51,10 @@ const chatProjectTerminalDockPath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/hooks/use-chat-project-terminal-dock.ts',
 )
+const viewRetentionPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/terminal/terminal-view-retention.ts',
+)
 
 test('project terminal dock remains a fullscreen chat bottom dock', async () => {
   const source = await readFile(dockPath, 'utf8')
@@ -85,20 +89,21 @@ test('project terminal dock remains a fullscreen chat bottom dock', async () => 
 test('project terminal renders xterm and pipes raw PTY data through it', async () => {
   const dockSource = await readFile(dockPath, 'utf8')
   const xtermSource = await readFile(xtermViewsPath, 'utf8')
+  const retentionSource = await readFile(viewRetentionPath, 'utf8')
   const viewportSource = await readFile(viewportPath, 'utf8')
   const constantsSource = await readFile(terminalConstantsPath, 'utf8')
 
   assert.match(dockSource, /@xterm\/xterm\/css\/xterm\.css/)
-  assert.match(xtermSource, /from '@xterm\/xterm'/)
-  assert.match(xtermSource, /from '@xterm\/addon-fit'/)
-  assert.match(xtermSource, /terminal\.onData/)
-  assert.match(xtermSource, /terminal\.attachCustomKeyEventHandler/)
-  assert.match(xtermSource, /event\.metaKey[\s\S]*event\.key !== 'Backspace'[\s\S]*writeTerminalData\(instanceId, '\\u0015'\)/)
+  assert.match(retentionSource, /from '@xterm\/xterm'/)
+  assert.match(retentionSource, /from '@xterm\/addon-fit'/)
+  assert.match(retentionSource, /terminal\.onData/)
+  assert.match(retentionSource, /terminal\.attachCustomKeyEventHandler/)
+  assert.match(retentionSource, /event\.metaKey[\s\S]*event\.key !== 'Backspace'[\s\S]*writeToRetainedTerminalSession\(view, '\\u0015'\)/)
   assert.match(xtermSource, /window\.browserShell\.terminal\.onData\(response\.snapshot\.id/)
   assert.match(
     xtermSource,
     /currentView\.terminal\.reset\(\)[\s\S]*response\.replayData[\s\S]*currentView\.terminal\.write\(response\.replayData\)/,
-    'terminal open should clear the fresh xterm and replay the PTY buffer',
+    'starting a fresh session should clear the xterm and replay the PTY buffer',
   )
   assert.doesNotMatch(
     `${dockSource}\n${viewportSource}`,
@@ -106,7 +111,7 @@ test('project terminal renders xterm and pipes raw PTY data through it', async (
     'terminal should not use a separate React input under the output',
   )
   assert.doesNotMatch(
-    `${dockSource}\n${xtermSource}\n${viewportSource}`,
+    `${dockSource}\n${xtermSource}\n${retentionSource}\n${viewportSource}`,
     /cleanTerminalText|ANSI_PATTERN|outputEntries/,
     'terminal should not strip or re-render ANSI output as React text',
   )
@@ -117,7 +122,7 @@ test('project terminal renders xterm and pipes raw PTY data through it', async (
     'terminal fit should reserve a bottom row so the active prompt is never clipped',
   )
   assert.doesNotMatch(
-    xtermSource,
+    `${xtermSource}\n${retentionSource}`,
     /fitAddon\.fit\(\)/,
     'terminal should not fit to every possible row because that can clip the prompt at the dock edge',
   )
@@ -129,9 +134,10 @@ test('project terminal follows the resolved dark appearance', async () => {
   const popoutSource = await readFile(popoutSurfacePath, 'utf8')
   const viewportSource = await readFile(viewportPath, 'utf8')
   const xtermSource = await readFile(xtermViewsPath, 'utf8')
+  const retentionSource = await readFile(viewRetentionPath, 'utf8')
 
   assert.match(
-    xtermSource,
+    retentionSource,
     /const XTERM_DARK_THEME: ITheme = \{[\s\S]*background: '#0a0a0a'[\s\S]*foreground: '#e5e7eb'/,
     'xterm should define a real dark palette instead of always rendering on white',
   )
@@ -146,13 +152,13 @@ test('project terminal follows the resolved dark appearance', async () => {
     'xterm should observe the root class/data-theme values written by the appearance bridge',
   )
   assert.match(
-    xtermSource,
+    retentionSource,
     /view\.terminal\.options\.theme = theme/,
     'existing xterm instances should be updated when the app theme changes',
   )
   assert.match(
-    xtermSource,
-    /createXterm\(documentTheme\)/,
+    `${xtermSource}\n${retentionSource}`,
+    /acquireRetainedTerminalView\(retainKey, documentTheme\)[\s\S]*createXterm\(documentTheme\)/,
     'new xterm instances should start with the current app theme',
   )
   assert.match(dockSource, /dark:border-neutral-800 dark:bg-neutral-950/)
@@ -170,34 +176,35 @@ test('project terminal restarts attached-project sessions without a component re
 
   assert.doesNotMatch(
     dockSource,
-    /resetTerminalViews/,
+    /resetTerminalViews|resetTerminalTabs/,
     'terminal views should not be reset by a later ProjectTerminalDock effect after the xterm hook starts a new PTY',
   )
   assert.match(
     dockSource,
-    /React\.useEffect\(\(\) => \{\s*resetTerminalTabs\(\)\s*\}, \[conversationId, projectPath, resetTerminalTabs, scopeId\]\)/,
-    'project or conversation changes may reset terminal tabs, but not the xterm session view after start',
+    /buildTerminalDockTabsKey\(\{ scopeId, conversationId, projectPath \}\)/,
+    'project or conversation changes should re-key the persisted tab list instead of resetting component state',
   )
   assert.match(
     xtermSource,
-    /view\.offData\?\.\(\)[\s\S]*view\.offState\?\.\(\)[\s\S]*view\.startedSessionKey = null[\s\S]*syncSnapshot\(null, instanceId\)[\s\S]*view\.terminal\.reset\(\)[\s\S]*window\.browserShell\.terminal\s*\.\s*start/,
+    /view\.offData\?\.\(\)[\s\S]*view\.offState\?\.\(\)[\s\S]*view\.startedSessionKey = null[\s\S]*applyRetainedViewSnapshot\(view, null\)[\s\S]*view\.terminal\.reset\(\)[\s\S]*window\.browserShell\.terminal\s*\.\s*start/,
     'the xterm hook should clear stale terminal state before starting the replacement project session',
   )
 })
 
 test('project terminal tabs own isolated xterm views', async () => {
   const xtermSource = await readFile(xtermViewsPath, 'utf8')
+  const retentionSource = await readFile(viewRetentionPath, 'utf8')
   const viewportSource = await readFile(viewportPath, 'utf8')
 
   assert.match(
-    xtermSource,
-    /interface TerminalView[\s\S]*terminal: Terminal[\s\S]*fitAddon: FitAddon/,
+    retentionSource,
+    /interface RetainedTerminalView[\s\S]*terminal: Terminal[\s\S]*fitAddon: FitAddon/,
     'each terminal tab should own its xterm and fit addon',
   )
   assert.match(
-    xtermSource,
-    /terminalViewsRef = React\.useRef<Map<string, TerminalView>>/,
-    'terminal views should be stored per terminal instance',
+    retentionSource,
+    /retainedViews = new Map<string, RetainedTerminalView>/,
+    'terminal views should be retained per session and surface, outside the React tree',
   )
   assert.match(
     viewportSource,
@@ -311,8 +318,8 @@ test('chat surface reserves the dragged terminal height', async () => {
 
   assert.match(
     chatProjectTerminalDockSource,
-    /const \[terminalHeightPx, setTerminalHeightPx\] = React\.useState\(DEFAULT_PROJECT_TERMINAL_HEIGHT_PX\)/,
-    'chat terminal dock state should own the terminal height so layout can respond to resize drags',
+    /heightPx: terminalHeightPx \} = useTerminalDockUi\(/,
+    'chat terminal dock height should come from the persistent dock store so layout responds to resize drags and survives tab switches',
   )
   assert.match(
     source,

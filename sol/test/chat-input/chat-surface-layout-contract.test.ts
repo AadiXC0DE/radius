@@ -243,8 +243,8 @@ test('project diff drawer is a shared browser-cell right dock', async () => {
   )
   assert.match(
     diffDockSource,
-    /const \[widthPx, setWidthPx\] = React\.useState\(DEFAULT_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX\)/,
-    'shared project diff dock should own the dragged drawer width',
+    /\{ dockState, widthPx \} = useProjectGitDiffDockEntry\(storeKey, DEFAULT_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX\)/,
+    'shared project diff dock should own the dragged drawer width through the persistent per-tab store',
   )
   assert.match(
     diffDockSource,
