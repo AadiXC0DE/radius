@@ -12,6 +12,7 @@ import type {
   DiscoverBrowserImportsResult,
 } from '@shared/profiles/contracts'
 import {
+  chromiumExtensionCount,
   discoverBrowserProfiles as discoverPackagedBrowserProfiles,
 } from '@inspector/profile-extractor'
 
@@ -43,6 +44,7 @@ const CHROMIUM_SURFACES: BrowserImportSurface[] = [
   'siteStorage',
   'preferences',
   'favicons',
+  'extensions',
 ]
 
 const CHROMIUM_PASSWORD_STORE_NAMES = ['Login Data For Account', 'Login Data'] as const
@@ -312,6 +314,7 @@ function chromiumAvailability(
     }
     if (surface === 'preferences') return { surface, available: existsSync(join(profilePath, 'Preferences')) }
     if (surface === 'favicons') return { surface, available: existsSync(join(profilePath, 'Favicons')) }
+    if (surface === 'extensions') return { surface, available: chromiumExtensionCount(profilePath) > 0 }
     return { surface, available: true }
   })
 }

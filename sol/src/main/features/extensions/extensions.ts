@@ -80,6 +80,15 @@ function normalizeExtensionPath(path: string): string {
   return resolve(path)
 }
 
+export function persistExtensionPathForProfile(profileId: string, path: string): void {
+  const extensionPath = normalizeExtensionPath(path)
+  const state = readState()
+  const paths = new Set(state.profiles[profileId] ?? [])
+  paths.add(extensionPath)
+  state.profiles[profileId] = [...paths]
+  writeState(state)
+}
+
 function profileIdForWindow(window: BrowserWindow | null): string | null {
   return window ? getProfileWindowManager().getWindowProfileId(window.id) : null
 }
@@ -143,7 +152,7 @@ function installSessionListeners(ses: ExtensionSession): void {
   })
 }
 
-async function loadExtensionIntoSession(
+export async function loadExtensionIntoSession(
   profileId: string | null,
   ses: ExtensionSession,
   request: BrowserShellExtensionLoadRequest,
@@ -158,11 +167,7 @@ async function loadExtensionIntoSession(
     allowTemporarySession: Boolean(request.allowTemporarySession),
   })
   if (request.persist !== false && profileId) {
-    const state = readState()
-    const paths = new Set(state.profiles[profileId] ?? [])
-    paths.add(extensionPath)
-    state.profiles[profileId] = [...paths]
-    writeState(state)
+    persistExtensionPathForProfile(profileId, extensionPath)
   }
   return serializeExtension(extension)
 }

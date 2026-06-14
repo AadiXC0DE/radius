@@ -85,6 +85,11 @@ import {
   type BrowserShortcutTriggerEvent,
 } from '@shared/shortcuts/contracts'
 import {
+  WINDOW_CONTROLS_SET_CONTENTVIEW_HTML_FULLSCREEN_CHANNEL,
+  WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
+  type BrowserShellContentViewHtmlFullscreenRequest,
+} from '@shared/window-controls/contracts'
+import {
   FIND_IN_PAGE_EVENT_CHANNEL,
   FIND_IN_PAGE_HIDE_CHANNEL,
   FIND_IN_PAGE_SHOW_CHANNEL,
@@ -967,8 +972,14 @@ export const browserShell = {
   },
   setTrafficLightsVisible: (visible: boolean) => {
     return ipcRenderer.invoke(
-      'browser-shell:window-controls:set-traffic-lights-visible',
+      WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
       visible,
+    ) as Promise<boolean>
+  },
+  setContentViewHtmlFullscreen: (request: BrowserShellContentViewHtmlFullscreenRequest) => {
+    return ipcRenderer.invoke(
+      WINDOW_CONTROLS_SET_CONTENTVIEW_HTML_FULLSCREEN_CHANNEL,
+      request,
     ) as Promise<boolean>
   },
   onSettingsPreferencesUpdated: (callback: (preferences: Record<string, unknown>) => void) => {

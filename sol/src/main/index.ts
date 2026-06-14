@@ -111,6 +111,11 @@ import {
   setChatPanelEscapeShortcutActive,
 } from '@main/lib/browser-shortcuts'
 import {
+  WINDOW_CONTROLS_SET_CONTENTVIEW_HTML_FULLSCREEN_CHANNEL,
+  WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
+  type BrowserShellContentViewHtmlFullscreenRequest,
+} from '@shared/window-controls/contracts'
+import {
   createDevelopmentDockIconPath,
 } from '@main/lib/dev-dock-icon'
 import { registerBookmarkHandlers } from '@main/features/bookmarks/bookmarks'
@@ -277,6 +282,7 @@ import { registerWindowDragHandlers } from '@main/features/window/window-drag'
 import { createBrowserWindow } from '@main/windows/create-browser-window'
 import {
   applyTrafficLightPositionForLayout,
+  setContentViewHtmlFullscreen,
   setTrafficLightVisibility,
 } from '@main/windows/browser-window-options'
 import { buildBrowserUserAgent } from '@main/lib/browser-user-agent'
@@ -1604,12 +1610,21 @@ function registerExtensionInstallHandlers(): void {
 }
 
 function registerWindowControlHandlers(): void {
-  ipcMain.handle('browser-shell:window-controls:set-traffic-lights-visible', (event, visible) => {
+  ipcMain.handle(WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL, (event, visible) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (!window) return false
     setTrafficLightVisibility(window, visible !== false)
     return true
   })
+
+  ipcMain.handle(
+    WINDOW_CONTROLS_SET_CONTENTVIEW_HTML_FULLSCREEN_CHANNEL,
+    (event, request: BrowserShellContentViewHtmlFullscreenRequest) => {
+      const window = BrowserWindow.fromWebContents(event.sender)
+      if (!window) return false
+      return setContentViewHtmlFullscreen(window, request)
+    },
+  )
 }
 
 installTextContextMenu()

@@ -1,5 +1,12 @@
 export * from './types.js'
 export {
+  chromiumExtensionCount,
+  discoverChromiumExtensions,
+} from './chromium-extensions.js'
+export type {
+  ChromiumExtensionInstallation,
+} from './chromium-extensions.js'
+export {
   discoverBrowserProfiles,
   extractBrowserProfiles,
   extractProfile,

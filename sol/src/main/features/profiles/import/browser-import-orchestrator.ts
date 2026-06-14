@@ -24,6 +24,7 @@ import {
   importBrowserSecretsToProfile,
   importCookiesToProfile,
 } from './browser-secret-import'
+import { importBrowserExtensionsToProfile } from './browser-extension-import'
 import { importSafariArchiveToProfile } from './safari-archive-import'
 
 const IMPORT_PROFILE_STAGE_YIELD_MS = 16
@@ -49,6 +50,7 @@ function defaultImportOptions(input: ImportBrowserProfileInput): BrowserShellPro
       siteStorage: false,
       favicons: false,
       downloadHistory: false,
+      extensions: false,
       ...input.importOptions,
     }
   }
@@ -67,6 +69,7 @@ function defaultImportOptions(input: ImportBrowserProfileInput): BrowserShellPro
     siteStorage: false,
     favicons: true,
     downloadHistory: true,
+    extensions: true,
     ...input.importOptions,
   }
 }
@@ -309,6 +312,36 @@ async function importSafariArchive(
   await importCookies(input, profile, summary)
 }
 
+async function importBrowserExtensions(
+  input: ImportBrowserProfileInput,
+  profile: BrowserShellProfileRecord,
+  summary: BrowserShellProfileImportSummary,
+): Promise<void> {
+  if (summary.stores?.extensions !== true) return
+  if (!isChromiumSource(input.sourceBrowser)) return
+
+  const result = await importBrowserExtensionsToProfile({
+    sourceBrowser: input.sourceBrowser,
+    sourceProfilePath: input.sourceProfilePath,
+    profile,
+  })
+
+  summary.counts = { ...summary.counts, extensions: result.importedCount }
+  if (result.importedCount > 0) summary.imported.push('extensions')
+  summary.warnings.push(...result.warnings)
+  if (result.skippedCount > 0) {
+    addImportWarningDetail(
+      summary,
+      {
+        surface: 'extensions',
+        count: result.skippedCount,
+        reason: 'extension load failed',
+      },
+      `Extension import skipped ${result.skippedCount} extension${result.skippedCount === 1 ? '' : 's'}.`,
+    )
+  }
+}
+
 export async function runSingleBrowserImport(input: ImportBrowserProfileInput): Promise<BrowserImportProfileResult> {
   const options = defaultImportOptions(input)
   const summary = buildInitialSummary(input, options)
@@ -320,6 +353,7 @@ export async function runSingleBrowserImport(input: ImportBrowserProfileInput): 
     cookies: false,
     passwords: false,
     creditCards: false,
+    extensions: false,
   }
 
   try {
@@ -335,6 +369,7 @@ export async function runSingleBrowserImport(input: ImportBrowserProfileInput): 
     } else {
       await importBrowserSecrets(input, profile, mergedSummary)
     }
+    await importBrowserExtensions(input, profile, mergedSummary)
 
     if (!isChromiumSource(input.sourceBrowser) && input.sourceBrowser !== 'safari') {
       const unsupported = ['tabs', 'tabGroups', 'bookmarks', 'history'].filter(
@@ -353,6 +388,7 @@ export async function runSingleBrowserImport(input: ImportBrowserProfileInput): 
     if ((mergedSummary.counts?.creditCards ?? 0) > 0) importedSurfaces.push('creditCards')
     if ((mergedSummary.counts?.bookmarks ?? 0) > 0) importedSurfaces.push('bookmarks')
     if ((mergedSummary.counts?.history ?? 0) > 0) importedSurfaces.push('history')
+    if ((mergedSummary.counts?.extensions ?? 0) > 0) importedSurfaces.push('extensions')
     if (mergedSummary.stores?.downloadHistory === true) importedSurfaces.push('downloadHistory')
     if (input.pendingImportedTabsSnapshot?.tabs.length) {
       importedSurfaces.push('tabs')

@@ -16,6 +16,7 @@ export type BrowserImportSurface =
   | 'siteStorage'
   | 'favicons'
   | 'downloadHistory'
+  | 'extensions'
 
 export type BrowserShellProfileImportStores = {
   tabs?: boolean
@@ -30,6 +31,7 @@ export type BrowserShellProfileImportStores = {
   siteStorage?: boolean
   favicons?: boolean
   downloadHistory?: boolean
+  extensions?: boolean
 }
 
 export type BrowserImportWarningDetail = {

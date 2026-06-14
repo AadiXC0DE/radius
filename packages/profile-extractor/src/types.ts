@@ -17,6 +17,7 @@ export type ProfileExtractorSurface =
   | 'siteStorage'
   | 'liveTabs'
   | 'diaPinnedTabs'
+  | 'extensions'
 
 export type SolBrowserImportSurface =
   | 'tabs'
@@ -31,6 +32,7 @@ export type SolBrowserImportSurface =
   | 'siteStorage'
   | 'favicons'
   | 'downloadHistory'
+  | 'extensions'
 
 export type SolBrowserProfileImportStores = {
   tabs?: boolean
@@ -45,6 +47,7 @@ export type SolBrowserProfileImportStores = {
   siteStorage?: boolean
   favicons?: boolean
   downloadHistory?: boolean
+  extensions?: boolean
 }
 
 export type ProfileExtractorPermission =

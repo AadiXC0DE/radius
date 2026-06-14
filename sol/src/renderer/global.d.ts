@@ -70,6 +70,9 @@ import type {
   BrowserShortcutTriggerEvent,
 } from '@shared/shortcuts/contracts'
 import type {
+  BrowserShellContentViewHtmlFullscreenRequest,
+} from '@shared/window-controls/contracts'
+import type {
   FindInPageHideRequest,
   FindInPageNativeEvent,
   FindInPageShowRequest,
@@ -728,6 +731,10 @@ declare global {
     readonly discarded?: boolean
     readonly needsAttention?: boolean
     readonly autoDiscardable?: boolean
+    readonly boundToViewport?: boolean
+    readonly viewportVisible?: boolean
+    readonly pageVisible?: boolean
+    readonly lifecycleVisibility?: string
     readonly audible?: boolean
     readonly muted?: boolean
     readonly topEdgeColor?: string | null
@@ -773,6 +780,69 @@ declare global {
     favicons?: ReadonlyArray<string>
   }
 
+  type BrowserShellElectronWebContentsRef = number | ElectronWebContents
+
+  type BrowserShellElectronWebContentsPlacement =
+    | number
+    | 'start'
+    | 'end'
+    | { index: number }
+    | { before: BrowserShellElectronWebContentsRef }
+    | { after: BrowserShellElectronWebContentsRef }
+
+  interface BrowserShellElectronWebContentsTabGroupOptions {
+    groupId?: number
+    index?: number
+    placement?: BrowserShellElectronWebContentsPlacement
+    title?: string
+    color?: string
+    collapsed?: boolean
+  }
+
+  type BrowserShellElectronWebContentsCreateTabGroup =
+    | number
+    | 'inherit-opener'
+    | 'none'
+    | BrowserShellElectronWebContentsTabGroupOptions
+    | null
+
+  interface BrowserShellElectronWebContentsCreateTabOptions {
+    url?: string
+    partition?: string
+    allowPopups?: boolean
+    allowChromeHistory?: boolean
+    allowChromeSettings?: boolean
+    allowChromeWebUI?: boolean
+    browserName?: string
+    browserLogo?: string
+    preload?: string
+    preloadPath?: string
+    muted?: boolean
+    active?: boolean
+    opener?: BrowserShellElectronWebContentsRef | null
+    placement?: BrowserShellElectronWebContentsPlacement
+    group?: BrowserShellElectronWebContentsCreateTabGroup
+    pinned?: boolean
+    initialObservedState?: Partial<ElectronWebContentsObservedState>
+    initialHydration?: 'full' | 'identity' | 'none'
+  }
+
+  interface BrowserShellElectronWebContentsMoveTabsResult {
+    handles: ElectronWebContents[]
+    order: number[]
+  }
+
+  interface BrowserShellElectronWebContentsDuplicateTabOptions
+    extends Omit<
+      BrowserShellElectronWebContentsCreateTabOptions,
+      'url' | 'opener' | 'group' | 'placement' | 'pinned' | 'muted'
+    > {
+    placement?: BrowserShellElectronWebContentsPlacement | 'after-source'
+    group?: BrowserShellElectronWebContentsCreateTabGroup | 'same'
+    pinned?: boolean | 'same'
+    muted?: boolean | 'same'
+  }
+
   interface ElectronWebContentsNamespace {
     create(options: {
       url?: string
@@ -784,8 +854,18 @@ declare global {
       browserName?: string
       browserLogo?: string
       preload?: string
+      preloadPath?: string
     }): ElectronWebContents
-    fromId?(
+    createTab(options?: BrowserShellElectronWebContentsCreateTabOptions): ElectronWebContents
+    moveTabs(
+      tabs: ReadonlyArray<BrowserShellElectronWebContentsRef>,
+      options: { placement: BrowserShellElectronWebContentsPlacement },
+    ): BrowserShellElectronWebContentsMoveTabsResult
+    duplicateTab(
+      source: BrowserShellElectronWebContentsRef,
+      options?: BrowserShellElectronWebContentsDuplicateTabOptions,
+    ): ElectronWebContents
+    fromId(
       id: number,
       options?: { adopt?: boolean; index?: number },
     ): ElectronWebContents | null
@@ -798,8 +878,8 @@ declare global {
       pageUrl: string,
       size?: number,
     ): Promise<ElectronWebContentsFaviconImageResult>
-    getAll?(options?: { adopt?: boolean }): ElectronWebContents[]
-    restoreWindowSession?(
+    getAll(options?: { adopt?: boolean }): ElectronWebContents[]
+    restoreWindowSession(
       session: BrowserShellTabSessionSnapshot,
       options?: {
         partition?: string
@@ -809,6 +889,7 @@ declare global {
         allowChromeWebUI?: boolean
         browserName?: string
         browserLogo?: string
+        preloadPath?: string
         maxTabs?: number
       },
     ): {
@@ -827,10 +908,23 @@ declare global {
       groupIdMap: Record<string, number>
       errors: string[]
     }
-    onCurrentWindowChanged?(callback: (webContentsIds: number[]) => void): () => void
-    groupTabs?(tabs: ReadonlyArray<number | ElectronWebContents>, options?: { groupId?: number }): number
-    ungroupTabs?(tabs: ReadonlyArray<number | ElectronWebContents>): boolean
-    getTabGroups?(anchor?: number | ElectronWebContents): Array<{
+    onCurrentWindowChanged(callback: (webContentsIds: number[]) => void): () => void
+    groupTabs(
+      tabs: ReadonlyArray<BrowserShellElectronWebContentsRef>,
+      options?: BrowserShellElectronWebContentsTabGroupOptions,
+    ): number
+    ungroupTabs(tabs: ReadonlyArray<BrowserShellElectronWebContentsRef>): boolean
+    setTabPinned(
+      tab: BrowserShellElectronWebContentsRef,
+      pinned: boolean,
+      options?: {
+        index?: number
+        placement?: BrowserShellElectronWebContentsPlacement
+        preserveOrder?: boolean
+        ungroup?: boolean
+      },
+    ): boolean
+    getTabGroups(anchor?: BrowserShellElectronWebContentsRef): Array<{
       id: number
       groupId: number
       windowId: number
@@ -839,10 +933,10 @@ declare global {
       title?: string
       shared: boolean
     }>
-    updateTabGroup?(
+    updateTabGroup(
       groupId: number,
       properties: { collapsed?: boolean; color?: string; title?: string },
-      anchor?: number | ElectronWebContents,
+      anchor?: BrowserShellElectronWebContentsRef,
     ): {
       id: number
       groupId: number
@@ -852,10 +946,10 @@ declare global {
       title?: string
       shared: boolean
     }
-    moveTabGroup?(
+    moveTabGroup(
       groupId: number,
       index: number,
-      anchor?: number | ElectronWebContents,
+      anchor?: BrowserShellElectronWebContentsRef,
     ): {
       id: number
       groupId: number
@@ -1040,6 +1134,9 @@ declare global {
       getSettingsPreferences: () => Promise<Record<string, unknown>>
       updateSettingsPreferences: (updates: Record<string, unknown>) => Promise<Record<string, unknown>>
       setTrafficLightsVisible: (visible: boolean) => Promise<boolean>
+      setContentViewHtmlFullscreen: (
+        request: BrowserShellContentViewHtmlFullscreenRequest,
+      ) => Promise<boolean>
       onSettingsPreferencesUpdated: (callback: (preferences: Record<string, unknown>) => void) => () => void
       showAuthDialog: (
         request: BrowserShellAuthDialogRequest,
@@ -1453,6 +1550,10 @@ declare global {
     discarded?: boolean
     needsAttention?: boolean
     autoDiscardable?: boolean
+    boundToViewport?: boolean
+    viewportVisible?: boolean
+    pageVisible?: boolean
+    lifecycleVisibility?: string
     audible?: boolean
     muted?: boolean
     mediaCapture?: unknown

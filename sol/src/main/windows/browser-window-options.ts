@@ -7,6 +7,9 @@ import type {
 
 import type { TabLayoutPreference } from '../../shared/settings/contracts.ts'
 import type {
+  BrowserShellContentViewHtmlFullscreenRequest,
+} from '../../shared/window-controls/contracts.ts'
+import type {
   BrowserShellPersistedNavigationHistory,
   BrowserShellTabSessionSnapshot,
 } from '../../shared/tabs/tab-session.ts'
@@ -44,6 +47,10 @@ type WithWindowButtonControls = BrowserWindow & {
 }
 
 const requestedTrafficLightVisibility = new WeakMap<BrowserWindow, boolean>()
+const contentViewHtmlFullscreenState = new WeakMap<
+  BrowserWindow,
+  { webContentsId: number; enteredNativeFullscreen: boolean }
+>()
 
 type BrowserTabSessionWindowOptions = BrowserWindowConstructorOptions & {
   browserTabSessionWindow?: BrowserShellTabSessionSnapshot
@@ -148,6 +155,38 @@ export function keepTrafficLightsVisibleInFullscreen(window: BrowserWindow): voi
   window.on('leave-full-screen', () => {
     refreshTrafficLightVisibilityForFullscreenState(window)
   })
+}
+
+export function setContentViewHtmlFullscreen(
+  window: BrowserWindow,
+  request: BrowserShellContentViewHtmlFullscreenRequest,
+): boolean {
+  if (window.isDestroyed()) return false
+  const webContentsId = Number(request?.webContentsId)
+  if (!Number.isInteger(webContentsId) || webContentsId <= 0) return false
+
+  if (request.fullscreen === true) {
+    const existing = contentViewHtmlFullscreenState.get(window)
+    let enteredNativeFullscreen = existing?.enteredNativeFullscreen === true
+    if (!window.isFullScreen()) {
+      window.setFullScreen(true)
+      enteredNativeFullscreen = true
+    }
+    contentViewHtmlFullscreenState.set(window, {
+      webContentsId,
+      enteredNativeFullscreen,
+    })
+    return true
+  }
+
+  const existing = contentViewHtmlFullscreenState.get(window)
+  if (!existing || existing.webContentsId !== webContentsId) return true
+
+  contentViewHtmlFullscreenState.delete(window)
+  if (existing.enteredNativeFullscreen) {
+    window.setFullScreen(false)
+  }
+  return true
 }
 
 export function buildBrowserWindowOptions(

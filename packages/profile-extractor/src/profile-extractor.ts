@@ -45,6 +45,7 @@ import type {
   ProfileExtractorWarning,
   SurfaceAvailability,
 } from './types.js'
+import { chromiumExtensionCount } from './chromium-extensions.js'
 
 const SESSION_SIGNATURE = 'SNSS'
 const SESSION_HEADER_BYTES = 8
@@ -1727,6 +1728,10 @@ function chromiumAvailability(
     { surface: 'autofill', available: Boolean(chromiumAutofillSummary(profilePath)) },
     { surface: 'preferences', available: Boolean(preferencesPath && pathExists(preferencesPath)) },
     { surface: 'favicons', available: Boolean(faviconsPath && pathExists(faviconsPath)) },
+    {
+      surface: 'extensions',
+      available: chromiumExtensionCount(profilePath) > 0,
+    },
     {
       surface: 'siteStorage',
       available: ['Local Storage', 'IndexedDB', 'Service Worker', 'Session Storage'].some((name) => pathExists(join(profilePath, name))),

@@ -54,6 +54,7 @@ const PROFILE_EXTRACTOR_SURFACE_TO_SOL_SURFACE = {
   preferences: 'preferences',
   favicons: 'favicons',
   siteStorage: 'siteStorage',
+  extensions: 'extensions',
 } satisfies Partial<Record<ProfileExtractorSurface, BrowserImportSurface>>
 
 function isSolImportInputSettings(value: SolImportInputOptions | undefined): value is SolImportInputSettings {

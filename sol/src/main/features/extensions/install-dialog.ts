@@ -14,6 +14,22 @@ type ExtensionInstallDialogMessage =
 
 const DEFAULT_MODAL_WIDTH = 520
 const DEFAULT_MODAL_HEIGHT = 340
+const DIALOG_DOCUMENT_URL = 'about:blank'
+const ACCEPT_HASH = '#accept'
+const CANCEL_HASH = '#cancel'
+
+function responseFromDialogUrl(
+  url: string,
+): BrowserShellExtensionInstallConfirmResponse | null {
+  try {
+    const { hash } = new URL(url)
+    if (hash === ACCEPT_HASH) return { install: true }
+    if (hash === CANCEL_HASH) return { install: false }
+  } catch {
+    return null
+  }
+  return null
+}
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (char) => {
@@ -295,6 +311,8 @@ function extensionInstallDialogHtml(
     });
     function send(message) {
       if (port) port.postMessage(message);
+      const hash = message.type === 'accept' ? '${ACCEPT_HASH}' : '${CANCEL_HASH}';
+      if (window.location.hash !== hash) window.location.hash = hash;
     }
     document.querySelector('#cancel').addEventListener('click', () => send({ type: 'cancel' }));
     document.querySelector('#accept').addEventListener('click', () => send({ type: 'accept' }));
@@ -309,12 +327,14 @@ function extensionInstallDialogHtml(
         send({ type: 'accept' });
       }
     });
-    window.addEventListener('load', () => {
-      document.querySelector('#accept').focus();
-    });
+    document.querySelector('#accept').focus();
   </script>
 </body>
 </html>`
+}
+
+function writeDialogDocumentScript(html: string): string {
+  return `document.open(); document.write(${JSON.stringify(html)}); document.close();`
 }
 
 export function showExtensionInstallDialog(
@@ -366,13 +386,35 @@ export function showExtensionInstallDialog(
     }
 
     modalWindow.setMenuBarVisibility(false)
-    modalWindow.webContents.on('will-navigate', (event) => event.preventDefault())
+    const settleFromUrl = (url: string): boolean => {
+      const response = responseFromDialogUrl(url)
+      if (!response) return false
+      settle(response)
+      return true
+    }
+    modalWindow.webContents.on('will-navigate', (event, url) => {
+      settleFromUrl(url)
+      event.preventDefault()
+    })
+    modalWindow.webContents.on('did-navigate-in-page', (_event, url) => {
+      settleFromUrl(url)
+    })
     modalWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     modalWindow.webContents.once('did-finish-load', () => {
-      modalWindow.webContents.postMessage('browser-shell-extension-install-dialog-port', null, [
-        port2,
-      ])
-      if (!modalWindow.isDestroyed()) modalWindow.show()
+      void modalWindow.webContents
+        .executeJavaScript(
+          writeDialogDocumentScript(extensionInstallDialogHtml(request, appName)),
+        )
+        .then(() => {
+          if (modalWindow.isDestroyed()) return
+          modalWindow.webContents.postMessage(
+            'browser-shell-extension-install-dialog-port',
+            null,
+            [port2],
+          )
+          if (!modalWindow.isDestroyed()) modalWindow.show()
+        })
+        .catch(() => settle({ install: false }))
     })
     modalWindow.once('closed', () => settle({ install: false }))
     parent?.once('closed', () => settle({ install: false }))
@@ -390,10 +432,6 @@ export function showExtensionInstallDialog(
     })
     port1.start()
 
-    void modalWindow.loadURL(
-      `data:text/html;charset=utf-8,${encodeURIComponent(
-        extensionInstallDialogHtml(request, appName),
-      )}`,
-    )
+    void modalWindow.loadURL(DIALOG_DOCUMENT_URL)
   })
 }

@@ -146,20 +146,31 @@ export function tabSlotsFromTabIds(
   previous: TabSlotsState = EMPTY_TAB_SLOTS,
 ): TabSlotsState {
   const tabIdSet = new Set(tabIds)
-  const preserved: TabSlot[] = []
-  const seen = new Set<number>()
+  const preservedByTabId = new Map<number, TabSlot>()
 
   for (const slot of previous.slots) {
     const leaves = flattenLeaves(slot.root)
     const survivingLeaves = leaves.filter((leaf) => tabIdSet.has(leaf.tabId))
     if (survivingLeaves.length === 0) continue
-    for (const leaf of survivingLeaves) seen.add(leaf.tabId)
     const root = pruneNodeToTabIds(slot.root, tabIdSet)
-    if (root) preserved.push({ ...slot, root })
+    if (!root) continue
+    const preservedSlot = { ...slot, root }
+    for (const leaf of survivingLeaves) {
+      preservedByTabId.set(leaf.tabId, preservedSlot)
+    }
   }
 
+  const preserved: TabSlot[] = []
+  const emittedSlotIds = new Set<string>()
   for (const tabId of tabIds) {
-    if (!seen.has(tabId)) preserved.push(makeSingleTabSlot(tabId))
+    const slot = preservedByTabId.get(tabId)
+    if (!slot) {
+      preserved.push(makeSingleTabSlot(tabId))
+      continue
+    }
+    if (emittedSlotIds.has(slot.id)) continue
+    emittedSlotIds.add(slot.id)
+    preserved.push(slot)
   }
 
   let activeSlotId = previous.activeSlotId

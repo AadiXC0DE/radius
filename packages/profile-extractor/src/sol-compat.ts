@@ -36,6 +36,7 @@ const SOL_SURFACE_BY_EXTRACTOR_SURFACE: Partial<Record<ProfileExtractorSurface, 
   preferences: 'preferences',
   favicons: 'favicons',
   siteStorage: 'siteStorage',
+  extensions: 'extensions',
 }
 
 function warningText(warning: ProfileExtractorWarning): string {

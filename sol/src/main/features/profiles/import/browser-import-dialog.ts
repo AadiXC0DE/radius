@@ -66,6 +66,7 @@ const IMPORT_ITEM_DEFS: ImportItemDef[] = [
   { surface: 'bookmarks', id: 'bookmarks', label: 'Bookmarks', symbolName: 'bookmark' },
   { surface: 'history', id: 'history', label: 'History', symbolName: 'book' },
   { surface: 'downloadHistory', id: 'downloads', label: 'Downloads', symbolName: 'arrow.down.circle' },
+  { surface: 'extensions', id: 'extensions', label: 'Extensions', symbolName: 'puzzlepiece.extension' },
   { surface: 'tabs', id: 'tabs', label: 'Tabs', symbolName: 'rectangle.stack' },
   { surface: 'tabGroups', id: 'tabGroups', label: 'Groups', symbolName: 'square.grid.2x2' },
   {
@@ -95,6 +96,7 @@ const ARC_IMPORT_ITEM_DEFS: ImportItemDef[] = [
   { surface: 'history', id: 'arc-history', label: 'History', symbolName: 'book' },
   { surface: 'downloadHistory', id: 'arc-downloads', label: 'Downloads', symbolName: 'arrow.down.circle' },
   { surface: 'bookmarks', id: 'arc-favorites', label: 'Favorites', symbolName: 'star' },
+  { surface: 'extensions', id: 'arc-extensions', label: 'Extensions', symbolName: 'puzzlepiece.extension' },
   { surface: 'tabs', id: 'arc-pinned-tabs', label: 'Pinned Tabs', symbolName: 'pin' },
   {
     surface: 'creditCards',
@@ -596,6 +598,8 @@ export async function runBrowserImportWizard(): Promise<BrowserShellProfileRecor
       siteStorage: false,
       downloadHistory: isChromiumImportSource(profile.browser) &&
         profileSupportsSurface(profile, 'downloadHistory'),
+      extensions: isChromiumImportSource(profile.browser) &&
+        profileSupportsSurface(profile, 'extensions'),
     }
   }
 

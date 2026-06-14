@@ -421,6 +421,7 @@ export function importBrowserProfile(
     ...input.importOptions,
     cookies: false,
     passwords: false,
+    extensions: false,
   }
   return createOrImportProfileInternal(
     {

@@ -5,6 +5,7 @@ import type { BrowserWindow } from 'electron'
 import {
   buildBrowserWindowOptions,
   keepTrafficLightsVisibleInFullscreen,
+  setContentViewHtmlFullscreen,
   setTrafficLightVisibility,
 } from '../../src/main/windows/browser-window-options.ts'
 
@@ -61,4 +62,87 @@ test('traffic lights stay visible while fullscreen and restore requested state a
   for (const listener of listeners.get('leave-full-screen') ?? []) listener()
 
   assert.deepEqual(visibilityCalls, [false, true, false])
+})
+
+test('contentview HTML fullscreen toggles native fullscreen when Sol was windowed', () => {
+  const fullscreenCalls: boolean[] = []
+  let fullscreen = false
+
+  const window = {
+    isDestroyed: () => false,
+    isFullScreen: () => fullscreen,
+    setFullScreen: (value: boolean) => {
+      fullscreen = value
+      fullscreenCalls.push(value)
+    },
+  } as unknown as BrowserWindow
+
+  assert.equal(setContentViewHtmlFullscreen(window, {
+    webContentsId: 42,
+    fullscreen: true,
+  }), true)
+  assert.equal(setContentViewHtmlFullscreen(window, {
+    webContentsId: 42,
+    fullscreen: false,
+  }), true)
+
+  assert.deepEqual(fullscreenCalls, [true, false])
+})
+
+test('contentview HTML fullscreen preserves user-entered native fullscreen', () => {
+  const fullscreenCalls: boolean[] = []
+  let fullscreen = true
+
+  const window = {
+    isDestroyed: () => false,
+    isFullScreen: () => fullscreen,
+    setFullScreen: (value: boolean) => {
+      fullscreen = value
+      fullscreenCalls.push(value)
+    },
+  } as unknown as BrowserWindow
+
+  assert.equal(setContentViewHtmlFullscreen(window, {
+    webContentsId: 43,
+    fullscreen: true,
+  }), true)
+  assert.equal(setContentViewHtmlFullscreen(window, {
+    webContentsId: 43,
+    fullscreen: false,
+  }), true)
+
+  assert.deepEqual(fullscreenCalls, [])
+})
+
+test('contentview HTML fullscreen ignores stale leave events from superseded guests', () => {
+  const fullscreenCalls: boolean[] = []
+  let fullscreen = false
+
+  const window = {
+    isDestroyed: () => false,
+    isFullScreen: () => fullscreen,
+    setFullScreen: (value: boolean) => {
+      fullscreen = value
+      fullscreenCalls.push(value)
+    },
+  } as unknown as BrowserWindow
+
+  assert.equal(setContentViewHtmlFullscreen(window, {
+    webContentsId: 44,
+    fullscreen: true,
+  }), true)
+  assert.equal(setContentViewHtmlFullscreen(window, {
+    webContentsId: 45,
+    fullscreen: true,
+  }), true)
+  assert.equal(setContentViewHtmlFullscreen(window, {
+    webContentsId: 44,
+    fullscreen: false,
+  }), true)
+  assert.equal(setContentViewHtmlFullscreen(window, {
+    webContentsId: 45,
+    fullscreen: false,
+  }), true)
+
+  assert.deepEqual(fullscreenCalls, [true, false])
 })

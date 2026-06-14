@@ -99,9 +99,20 @@ let browserDisplayNamePromise: Promise<string> | null = null
 const extensionPageFaviconCache = new Map<string, string | null>()
 
 function getWebContentsNamespace(): ElectronWebContentsNamespace {
-  if (typeof window === 'undefined' || !window.webContents) {
+  if (
+    typeof window === 'undefined' ||
+    !window.webContents ||
+    typeof window.webContents.createTab !== 'function' ||
+    typeof window.webContents.moveTabs !== 'function' ||
+    typeof window.webContents.duplicateTab !== 'function' ||
+    typeof window.webContents.setTabPinned !== 'function' ||
+    typeof window.webContents.groupTabs !== 'function' ||
+    typeof window.webContents.ungroupTabs !== 'function' ||
+    typeof window.webContents.getAll !== 'function' ||
+    typeof window.webContents.fromId !== 'function'
+  ) {
     throw new Error(
-      '[tab-manager] window.webContents is not available; Electron renderer init must run first.',
+      '[tab-manager] required fork tab APIs are not available; Electron renderer init must run first.',
     )
   }
   return window.webContents
@@ -157,6 +168,12 @@ type TabAttachOptions = {
   initialObservedState?: WebContentsObservedState
   seedFromNative?: boolean
   index?: number
+  active?: boolean
+  opener?: BrowserShellElectronWebContentsRef | null
+  placement?: BrowserShellElectronWebContentsPlacement
+  group?: BrowserShellElectronWebContentsCreateTabGroup
+  pinned?: boolean
+  muted?: boolean
 }
 
 type ContiguousTabBlockMove = {
@@ -190,6 +207,34 @@ function valuesEqual(left: unknown, right: unknown): boolean {
   return false
 }
 
+function webContentsRefId(ref: BrowserShellElectronWebContentsRef): number {
+  return typeof ref === 'number' ? ref : ref.id
+}
+
+function localPlacementIndex(
+  placement: BrowserShellElectronWebContentsPlacement | undefined,
+  handles: readonly WebContentsHandle[],
+  fallback: number,
+): number {
+  if (placement === undefined || placement === 'end') return fallback
+  if (placement === 'start') return 0
+  if (typeof placement === 'number') {
+    return Math.max(0, Math.min(handles.length, Math.floor(placement)))
+  }
+  if ('index' in placement) {
+    return Math.max(0, Math.min(handles.length, Math.floor(placement.index)))
+  }
+
+  const refId = webContentsRefId('before' in placement ? placement.before : placement.after)
+  const refIndex = handles.findIndex((handle) => handle.id === refId)
+  if (refIndex < 0) return fallback
+  return 'before' in placement ? refIndex : refIndex + 1
+}
+
+type Mutable<T> = {
+  -readonly [Key in keyof T]: T[Key]
+}
+
 function readInitialObservedState(wc: WebContentsHandle): WebContentsObservedState {
   const typed = wc as WebContentsHandle & {
     readonly loadProgress?: number
@@ -210,7 +255,7 @@ function readInitialObservedState(wc: WebContentsHandle): WebContentsObservedSta
     readonly topEdgeColor?: string | null
     getBrowserIdentity?: () => { browserTabId?: number; browserWindowId?: number }
   }
-  const state: Partial<WebContentsObservedState> = {}
+  const state: Mutable<Partial<WebContentsObservedState>> = {}
   try {
     if (typeof wc.url === 'string') state.url = toUserFacingInternalPageUrl(wc.url)
   } catch {
@@ -673,7 +718,9 @@ export class TabManager {
 
   open(url?: string, options: TabAttachOptions = {}): WebContentsHandle {
     const targetUrl = this.resolveLoadTarget(url ?? this.defaultUrl)
-    const handle = getWebContentsNamespace().create({
+    const placement = options.placement ??
+      (typeof options.index === 'number' ? { index: options.index } : undefined)
+    const handle = getWebContentsNamespace().createTab({
       url: targetUrl,
       partition: this.partition,
       allowPopups: true,
@@ -682,9 +729,43 @@ export class TabManager {
       allowChromeWebUI: this.allowChromeWebUI,
       browserName: this.browserName,
       browserLogo: this.browserLogo,
-      preload: window.browserShell.getContentViewKeybindingsPreloadPath?.(),
+      preloadPath: window.browserShell.getContentViewKeybindingsPreloadPath?.(),
+      active: options.active,
+      opener: options.opener,
+      placement,
+      group: options.group ?? 'none',
+      pinned: options.pinned,
+      muted: options.muted,
+      initialObservedState: options.initialObservedState,
     })
     this.attach(handle, options)
+    if (placement !== undefined || options.group !== undefined || options.pinned !== undefined) {
+      this.syncLocalOrderFromNative()
+    }
+    return handle
+  }
+
+  duplicate(
+    source: WebContentsHandle,
+    options: BrowserShellElectronWebContentsDuplicateTabOptions = {},
+  ): WebContentsHandle {
+    const handle = getWebContentsNamespace().duplicateTab(source, options)
+    this.attach(handle, {
+      active: options.active,
+      placement: options.placement === 'after-source' ? { after: source } : options.placement,
+      group: options.group === 'same'
+        ? ((source as WebContentsHandle & { groupId?: number }).groupId ?? -1) > 0
+          ? { groupId: (source as WebContentsHandle & { groupId: number }).groupId }
+          : null
+        : options.group,
+      pinned: options.pinned === 'same'
+        ? (source as WebContentsHandle & { pinned?: boolean }).pinned
+        : options.pinned,
+      muted: options.muted === 'same'
+        ? (source as WebContentsHandle & { muted?: boolean }).muted
+        : options.muted,
+    })
+    this.syncLocalOrderFromNative()
     return handle
   }
 
@@ -723,12 +804,8 @@ export class TabManager {
     if (from < 0) return
     const target = Math.max(0, Math.min(this.tabs.length - 1, Math.floor(to)))
     if (target === from) return
-    if (typeof wc.moveToIndex === 'function' && !wc.moveToIndex(target)) {
-      return
-    }
-    this.tabs.splice(from, 1)
-    this.tabs.splice(target, 0, wc)
-    this.emit()
+    getWebContentsNamespace().moveTabs([wc], { placement: target })
+    this.syncLocalOrderFromNative()
   }
 
   reorder(orderedHandles: readonly WebContentsHandle[]): void {
@@ -749,73 +826,44 @@ export class TabManager {
     }
 
     const current = [...this.tabs]
-    let moved = false
     for (let targetIndex = 0; targetIndex < next.length; targetIndex += 1) {
       const targetHandle = next[targetIndex]
       if (current[targetIndex] === targetHandle) continue
       const sourceIndex = current.indexOf(targetHandle, targetIndex + 1)
       if (sourceIndex < 0) continue
-      if (
-        typeof targetHandle.moveToIndex === 'function' &&
-        !targetHandle.moveToIndex(targetIndex)
-      ) {
-        if (moved) {
-          this.tabs = current
-          this.emit()
-        }
-        return
-      }
+      getWebContentsNamespace().moveTabs([targetHandle], { placement: targetIndex })
       current.splice(sourceIndex, 1)
       current.splice(targetIndex, 0, targetHandle)
-      moved = true
     }
 
-    this.tabs = next
-    this.emit()
+    this.syncLocalOrderFromNative()
   }
 
   private applyContiguousBlockReorder(next: readonly WebContentsHandle[]): boolean {
     const move = findContiguousTabBlockMove(this.tabs, next)
     if (!move) return false
 
-    const staged = [...this.tabs]
-    let moved = false
-    const moveHandle = (handle: WebContentsHandle, targetIndex: number): boolean => {
-      const sourceIndex = staged.indexOf(handle)
-      if (sourceIndex < 0 || sourceIndex === targetIndex) return true
-      if (typeof handle.moveToIndex === 'function' && !handle.moveToIndex(targetIndex)) {
-        if (moved) {
-          this.tabs = staged
-          this.emit()
-        }
-        return false
-      }
-      staged.splice(sourceIndex, 1)
-      staged.splice(targetIndex, 0, handle)
-      moved = true
-      return true
-    }
+    const targetIndex = next.indexOf(move.handles[0])
+    getWebContentsNamespace().moveTabs(move.handles, { placement: targetIndex })
+    this.syncLocalOrderFromNative()
+    return true
+  }
 
-    if (move.direction === 'right') {
-      for (const handle of move.handles) {
-        if (!moveHandle(handle, move.targetIndex)) return true
-      }
-    } else {
-      for (let offset = 0; offset < move.handles.length; offset += 1) {
-        const handle = move.handles[offset]
-        if (!moveHandle(handle, move.targetIndex + offset)) return true
-      }
+  syncLocalOrderFromNative(): void {
+    const nativeHandles = getWebContentsNamespace().getAll({ adopt: true })
+    const nativeSet = new Set(nativeHandles)
+    const next = [
+      ...nativeHandles.filter((handle) => this.subs.has(handle)),
+      ...this.tabs.filter((handle) => !nativeSet.has(handle)),
+    ]
+    if (
+      next.length === this.tabs.length &&
+      next.every((handle, index) => handle === this.tabs[index])
+    ) {
+      return
     }
-
-    if (staged.some((handle, index) => handle !== next[index])) {
-      this.tabs = staged
-      this.emit()
-      return true
-    }
-
     this.tabs = next
     this.emit()
-    return true
   }
 
   reorderLocal(orderedHandles: readonly WebContentsHandle[]): void {
@@ -960,9 +1008,10 @@ export class TabManager {
 
   private attach(wc: WebContentsHandle, options: TabAttachOptions = {}): void {
     if (this.subs.has(wc)) return
-    const insertIndex = typeof options.index === 'number' && Number.isFinite(options.index)
+    const indexedInsert = typeof options.index === 'number' && Number.isFinite(options.index)
       ? Math.max(0, Math.min(this.tabs.length, Math.floor(options.index)))
       : this.tabs.length
+    const insertIndex = localPlacementIndex(options.placement, this.tabs, indexedInsert)
     this.tabs.splice(insertIndex, 0, wc)
     const initialObservedState = options.initialObservedState ??
       (options.seedFromNative === false ? undefined : readInitialObservedState(wc))
@@ -1019,8 +1068,22 @@ export class TabManager {
       if (changed) this.emitSoon()
       if (!favicons) refreshExtensionPageFavicon()
     }
+    const requestContentViewHtmlFullscreen = (fullscreen: boolean) => {
+      void window.browserShell
+        .setContentViewHtmlFullscreen({ webContentsId: wc.id, fullscreen })
+        .catch((error) => {
+          console.warn('[tab-manager] failed to sync contentview HTML fullscreen', error)
+        })
+    }
     const onDestroyed = () => {
+      requestContentViewHtmlFullscreen(false)
       this.detach(wc)
+    }
+    const onEnterHtmlFullScreen = () => {
+      requestContentViewHtmlFullscreen(true)
+    }
+    const onLeaveHtmlFullScreen = () => {
+      requestContentViewHtmlFullscreen(false)
     }
     const onWillNavigate = (event: Event) => {
       const typedEvent = event as Event & {
@@ -1047,10 +1110,10 @@ export class TabManager {
       const sourceIndex = this.tabs.indexOf(wc)
       const popupIndex = sourceIndex >= 0 ? sourceIndex + 1 : this.tabs.length
       const opened = Number.isInteger(targetWebContentsId) && targetWebContentsId > 0
-        ? window.webContents?.fromId?.(targetWebContentsId, {
+        ? getWebContentsNamespace().fromId(targetWebContentsId, {
           adopt: true,
           index: popupIndex,
-        }) ?? null
+        })
         : null
       if (opened && targetUrl && targetUrl !== url) {
         opened.loadURL?.(targetUrl)
@@ -1178,6 +1241,8 @@ export class TabManager {
     wc.addEventListener('loading-state-changed', refreshExtensionPageFavicon)
     wc.addEventListener('new-window', onNewWindow)
     wc.addEventListener('prompt-request', onPromptRequest)
+    wc.addEventListener('enter-html-full-screen', onEnterHtmlFullScreen)
+    wc.addEventListener('leave-html-full-screen', onLeaveHtmlFullScreen)
     wc.addEventListener('destroyed', onDestroyed)
     refreshChromeWebStoreBranding()
     refreshExtensionPageFavicon()
@@ -1196,6 +1261,8 @@ export class TabManager {
       () => wc.removeEventListener('loading-state-changed', refreshExtensionPageFavicon),
       () => wc.removeEventListener('new-window', onNewWindow),
       () => wc.removeEventListener('prompt-request', onPromptRequest),
+      () => wc.removeEventListener('enter-html-full-screen', onEnterHtmlFullScreen),
+      () => wc.removeEventListener('leave-html-full-screen', onLeaveHtmlFullScreen),
       () => wc.removeEventListener('destroyed', onDestroyed),
     )
 

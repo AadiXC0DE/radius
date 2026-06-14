@@ -62,6 +62,7 @@ test('browser import discovery covers the required browser sources in priority o
   assert.match(source, /savedTitle/)
   assert.match(source, /sourceId/)
   assert.match(source, /'downloadHistory'/)
+  assert.match(source, /'extensions'/)
   assert.match(source, /'creditCards'/)
   assert.match(source, /function chromiumCreditCardCount/)
   assert.match(source, /function chromiumDownloadHistoryCount/)
@@ -115,7 +116,10 @@ test('secret stores are converted through Electron import APIs instead of direct
   assert.match(orchestrator, /siteStorage: false/)
   assert.doesNotMatch(orchestrator, /siteStorage: true/)
   assert.match(orchestrator, /downloadHistory: true/)
+  assert.match(orchestrator, /extensions: true/)
+  assert.match(orchestrator, /importBrowserExtensionsToProfile/)
   assert.match(orchestrator, /stores\?\.downloadHistory === true/)
+  assert.match(orchestrator, /counts\?\.extensions/)
   assert.match(orchestrator, /registerDownloadsForSession\(session\.fromPartition\(persistedProfile\.partition\), persistedProfile\)/)
 
   assert.match(secrets, /importBrowserProfileData/)
