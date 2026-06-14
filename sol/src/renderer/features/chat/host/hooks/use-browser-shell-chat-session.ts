@@ -86,6 +86,19 @@ function mergeOptionsWithHostBody<T extends OptionsWithBody>(
   } as T & { body: NonNullable<SendMessageOptions['body']> }
 }
 
+function cancelActiveBrowserShellSolTurn(scopeId: string, sessionId: string): void {
+  const {
+    activeTurnId,
+    activeRequestId,
+  } = browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
+  if (!activeTurnId && !activeRequestId) return
+
+  window.browserShell.chatTurnCancel({
+    ...(activeTurnId ? { turnId: activeTurnId } : {}),
+    ...(activeRequestId ? { requestId: activeRequestId } : {}),
+  })
+}
+
 /**
  * Bind a chat session to a specific browser-shell conversation identity.
  *
@@ -162,6 +175,7 @@ function useBoundChatSession(
   })
   const stopBaseSession = baseSession.stop
   const solTurnSnapshot = useBrowserShellSolTurnSnapshot(scopeId, sessionId)
+  const effectiveIsStreaming = baseSession.isStreaming || solTurnSnapshot.isStreaming
   const hydratedConversationRef = React.useRef<string | null>(null)
 
   React.useEffect(() => {
@@ -278,6 +292,7 @@ function useBoundChatSession(
   )
 
   const stop = React.useCallback(() => {
+    cancelActiveBrowserShellSolTurn(scopeId, sessionId)
     browserShellSolTurnStore.markActiveTurnStopped(scopeId, sessionId)
     stopBaseSession()
   }, [scopeId, sessionId, stopBaseSession])
@@ -414,6 +429,7 @@ function useBoundChatSession(
 
   return {
     ...baseSession,
+    isStreaming: effectiveIsStreaming,
     agentEvents,
     agentItems,
     agentRuns,

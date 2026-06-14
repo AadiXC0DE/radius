@@ -138,6 +138,7 @@ export function useBrowserShellPageAttachment({
     return {
       id: pageAttachmentIdForConversation(conversationId),
       kind: 'page',
+      countsForSubmit: false,
       title,
       subtitle,
       icon: (
