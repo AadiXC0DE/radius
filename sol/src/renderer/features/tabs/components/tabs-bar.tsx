@@ -16,6 +16,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { SquarePen, X } from 'lucide-react'
 import ProfileSwitcherButton from '@renderer/features/profiles/components/profile-switcher-button'
 import { DownloadsTrigger } from '@renderer/features/downloads/components/DownloadsTrigger'
 import { BrowserChromeTitleText } from '@renderer/features/tabs/components/browser-chrome-title-text'
@@ -4494,6 +4495,7 @@ export const TabsBar = memo(function TabsBar() {
   ): ReactNode => {
     const pinned = options.pinned === true
     const isProjectGroup = item.group.kind === 'project-chat'
+    const hasProjectMetadata = typeof item.group.projectId === 'string' && item.group.projectId.length > 0
     const isEditing = editingTabGroupId === item.group.id && !item.group.managed
     const selectedCollapsedGroupTabs = item.group.collapsed
       ? item.tabs.filter((entry) => isTabSlotEntryActive(entry.leaves, activeSlotState))
@@ -4685,17 +4687,28 @@ export const TabsBar = memo(function TabsBar() {
           }}
           onClick={(event) => {
             event.stopPropagation()
-            closeTabGroup(item.group)
+            if (hasProjectMetadata) {
+              void addTabToGroupRight(item.group.id).then((tabId) => {
+                if (tabId !== null) {
+                  void setActiveTab(tabId)
+                }
+              })
+            } else {
+              closeTabGroup(item.group)
+            }
           }}
-          aria-label={item.group.managed ? 'Close project tabs' : 'Close tab group'}
+          aria-label={hasProjectMetadata ? 'New tab in project group' : 'Close tab group'}
         >
-          <svg width="14" height="14" viewBox="0 0 8 8" fill="currentColor">
-            <path d="M4.7 4l2.15-2.15a.5.5 0 0 0-.7-.7L4 3.29 1.85 1.15a.5.5 0 1 0-.7.7L3.29 4 1.15 6.15a.5.5 0 0 0 .7.7L4 4.71l2.15 2.14a.5.5 0 0 0 .7-.7L4.71 4z" />
-          </svg>
+          {hasProjectMetadata ? (
+            <SquarePen size={15} strokeWidth={2.2} />
+          ) : (
+            <X size={14} strokeWidth={2.4} />
+          )}
         </button>
       </div>
     )
   }, [
+    addTabToGroupRight,
     activeSlotState,
     closeTabGroup,
     draggingGroupId,
@@ -4707,6 +4720,7 @@ export const TabsBar = memo(function TabsBar() {
     renderTabItem,
     reorderingGroupId,
     setEditingTabGroupId,
+    setActiveTab,
     setGroupElementRef,
     setGroupSurfaceElementRef,
     toggleTabGroupCollapsed,
