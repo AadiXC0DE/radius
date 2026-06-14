@@ -9,15 +9,26 @@ export const SKILLS_GET_CHANNEL = 'browser-shell:skills:get'
  */
 export const SKILLS_CHANGED_CHANNEL = 'browser-shell:skills:changed'
 
+export type BrowserShellSkillSource =
+  | 'sol-user'
+  | 'sol-bundled'
+  | 'codex'
+  | 'inspector'
+
 export interface BrowserShellSkillConfig {
   id: string
   name: string
   description: string
   enabled: boolean
   path: string
+  source?: BrowserShellSkillSource
+  readOnly?: boolean
   author?: string
   version?: string
   hidden?: boolean
+  system?: boolean
+  toolsets?: string[]
+  tools?: string[]
 }
 
 export interface BrowserShellSkillsLoadResponse {

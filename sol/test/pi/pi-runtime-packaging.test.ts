@@ -248,7 +248,7 @@ test('Sol packages Pi runtime with browser harness tools and RPC bridge', async 
     'utf8',
   )
   const browserHarnessPrompt = await readFile(
-    join(repoRoot, 'sol/assets/prompts/browser-harness-agent-prompt.md'),
+    join(repoRoot, 'sol/assets/default-skills/sol-browser-harness/SKILL.md'),
     'utf8',
   )
   const browserHarnessWorkspace = await readFile(
@@ -334,9 +334,12 @@ test('Sol packages Pi runtime with browser harness tools and RPC bridge', async 
   assert.match(agentSystemPrompt, /browser-harness-context-message/)
   assert.match(agentSystemPrompt, /Use existing browser authentication when available/)
   assert.match(agentSystemPrompt, /plan-mode-context-message/)
+  assert.match(browserHarnessPrompt, /name: sol-browser-harness/)
+  assert.match(browserHarnessPrompt, /tools:\n  - browser_observe[\s\S]*  - figma_copy_svg/)
   assert.match(browserHarnessPrompt, /## Browser Harness/)
   assert.match(browserHarnessPrompt, /Prefer browser_run as the efficient Sol path/)
   assert.match(browserHarnessWorkspace, /loadBrowserHarnessAgentPrompt/)
+  assert.match(browserHarnessWorkspace, /BROWSER_HARNESS_SYSTEM_SKILL_ID = 'sol-browser-harness'/)
   assert.doesNotMatch(browserHarnessWorkspace, /'## Browser Harness'/)
   assert.match(piRuntimeBuildScript, /agent-system-prompt\.md/)
   assert.doesNotMatch(browserTools, /browserHarnessToolError/)
@@ -416,7 +419,10 @@ test('Sol feeds enabled skills into Pi built-in skill loading', async () => {
   assert.match(skillsService, /export async function loadEnabledSkillPaths/)
   assert.match(skillsService, /join\(skill\.path, 'SKILL\.md'\)/)
   assert.match(skillsService, /getDefaultSkillPaths/)
+  assert.match(skillsService, /getSolSkillsDir/)
+  assert.match(skillsService, /seedBundledDefaultSkills/)
   assert.match(skillsService, /captcha-solver/)
+  assert.match(skillsService, /sol-browser-harness/)
   assert.match(captchaSolverSkill, /name: captcha-solver/)
   assert.match(captchaSolverSkill, /Use the `captcha` global in REPL/)
   assert.match(contracts, /skillPaths\?: string\[\]/)

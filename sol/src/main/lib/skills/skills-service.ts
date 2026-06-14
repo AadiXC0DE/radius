@@ -1,14 +1,19 @@
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile } from 'node:fs/promises'
+import { cp, mkdir, readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type {
   BrowserShellSkillConfig,
+  BrowserShellSkillSource,
   BrowserShellSkillsGetResponse,
   BrowserShellSkillsLoadResponse,
 } from '@shared/skills/contracts'
+import {
+  solBrowserHome,
+  solBrowserStatePath,
+} from '../persistence/sol-browser-state.ts'
 
 type SkillsState = {
   enabled?: Record<string, boolean>
@@ -20,10 +25,15 @@ type SkillFrontmatter = {
   author?: string
   version?: string
   hidden?: boolean
+  system?: boolean
+  toolsets?: string[]
+  tools?: string[]
 }
 
 type SkillSource = {
   skillsDir: string
+  kind: BrowserShellSkillSource
+  readOnly?: boolean
 }
 
 type SkillRead = {
@@ -44,7 +54,7 @@ type SkillsCacheEntry = {
 }
 
 const DEFAULT_SKILLS_CACHE_TTL_MS = 10_000
-const DEFAULT_SOL_SKILL_IDS = ['captcha-solver', 'github', 'figma'] as const
+const DEFAULT_SOL_SKILL_IDS = ['sol-browser-harness', 'captcha-solver', 'github', 'figma'] as const
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url))
 
 let skillsCache: SkillsCacheEntry | null = null
@@ -93,6 +103,10 @@ export function getSkillsDir(): string {
   return join(getInspectorDir(), 'skills')
 }
 
+export function getSolSkillsDir(): string {
+  return process.env.BROWSER_SHELL_SOL_SKILLS_DIR?.trim() || join(solBrowserHome(), 'skills')
+}
+
 export function getUserCodexHome(): string {
   return process.env.BROWSER_SHELL_USER_CODEX_HOME?.trim()
     || process.env.CODEX_HOME?.trim()
@@ -104,7 +118,7 @@ export function getUserCodexSkillsDir(): string {
 }
 
 export function getSkillsStatePath(): string {
-  return join(getInspectorDir(), 'skills-state.json')
+  return solBrowserStatePath('skills-state.json')
 }
 
 export function invalidateSkillsCache(): void {
@@ -143,6 +157,25 @@ function parseFrontmatterBoolean(value: string): boolean | undefined {
   return undefined
 }
 
+function parseFrontmatterListValue(value: string): string[] {
+  const trimmed = stripQuotes(value)
+  if (!trimmed) return []
+  const unwrapped = trimmed.startsWith('[') && trimmed.endsWith(']')
+    ? trimmed.slice(1, -1)
+    : trimmed
+  return unwrapped
+    .split(',')
+    .map((item) => stripQuotes(item))
+    .filter(Boolean)
+}
+
+export function stripSkillFrontmatter(content: string): string {
+  if (!content.startsWith('---')) return content
+  const end = content.indexOf('\n---', 3)
+  if (end === -1) return content
+  return content.slice(end + '\n---'.length).replace(/^(?:\r?\n)+/, '')
+}
+
 function parseSkillFrontmatter(content: string): SkillFrontmatter | null {
   if (!content.startsWith('---')) return null
   const end = content.indexOf('\n---', 3)
@@ -152,19 +185,27 @@ function parseSkillFrontmatter(content: string): SkillFrontmatter | null {
   const result: SkillFrontmatter = {}
   const lines = frontmatter.split(/\r?\n/)
   let inSkillport = false
+  let listKey: 'toolsets' | 'tools' | null = null
 
   for (const line of lines) {
     const topLevel = line.match(/^([A-Za-z0-9_.-]+):\s*(.*)$/)
     if (topLevel) {
       inSkillport = false
+      listKey = null
       const [, key, rawValue] = topLevel
       const value = stripQuotes(rawValue)
       if (key === 'name') result.name = value
       if (key === 'description') result.description = value
       if (key === 'author') result.author = value
       if (key === 'version') result.version = value
+      if (key === 'system') result.system = parseFrontmatterBoolean(rawValue)
       if (key === 'hidden' || key === 'metadata.skillport.hidden') {
         result.hidden = parseFrontmatterBoolean(rawValue)
+      }
+      if (key === 'toolsets' || key === 'tools') {
+        const values = parseFrontmatterListValue(rawValue)
+        result[key] = values
+        if (values.length === 0) listKey = key
       }
       continue
     }
@@ -172,6 +213,11 @@ function parseSkillFrontmatter(content: string): SkillFrontmatter | null {
     if (/^\s+skillport:\s*$/.test(line)) {
       inSkillport = true
       continue
+    }
+
+    if (listKey) {
+      const nested = line.match(/^\s+-\s*(.+)$/)
+      if (nested) result[listKey]?.push(stripQuotes(nested[1]))
     }
 
     if (inSkillport) {
@@ -189,10 +235,15 @@ async function loadSkillsState(): Promise<SkillsState> {
 
 function getSkillSources(): SkillSource[] {
   const seen = new Set<string>()
-  return [
-    { skillsDir: getUserCodexSkillsDir() },
-    { skillsDir: getSkillsDir() },
-  ].filter((source) => {
+  const sources: SkillSource[] = [
+    { skillsDir: getSolSkillsDir(), kind: 'sol-user' },
+    ...getDefaultSkillsRootCandidates()
+      .filter((skillsDir) => existsSync(skillsDir))
+      .map((skillsDir): SkillSource => ({ skillsDir, kind: 'sol-bundled', readOnly: true })),
+    { skillsDir: getUserCodexSkillsDir(), kind: 'codex' },
+    { skillsDir: getSkillsDir(), kind: 'inspector' },
+  ]
+  return sources.filter((source) => {
     if (seen.has(source.skillsDir)) return false
     seen.add(source.skillsDir)
     return true
@@ -238,6 +289,32 @@ export function getDefaultSkillPaths(): string[] {
   return uniquePaths(paths)
 }
 
+async function seedBundledDefaultSkills(): Promise<void> {
+  const solSkillsDir = getSolSkillsDir()
+  await mkdir(solSkillsDir, { recursive: true })
+  for (const sourceSkillPath of getDefaultSkillPaths()) {
+    const sourceSkillDir = dirname(sourceSkillPath)
+    const skillId = sourceSkillDir.split(/[\\/]/).pop()
+    if (!skillId) continue
+
+    const destinationSkillDir = join(solSkillsDir, skillId)
+    const destinationSkillPath = join(destinationSkillDir, 'SKILL.md')
+    if (existsSync(destinationSkillPath)) continue
+
+    try {
+      await cp(sourceSkillDir, destinationSkillDir, {
+        recursive: true,
+        errorOnExist: false,
+        force: false,
+      })
+    } catch (error) {
+      if (!existsSync(destinationSkillPath)) {
+        console.warn(`[skills-service] failed to seed bundled Sol skill ${skillId}:`, error)
+      }
+    }
+  }
+}
+
 function getSkillsCacheKey(sources = getSkillSources()): string {
   return [
     getSkillsStatePath(),
@@ -247,9 +324,10 @@ function getSkillsCacheKey(sources = getSkillSources()): string {
 
 async function readSkillFromDir(
   skillId: string,
-  skillsDir: string,
+  source: SkillSource,
   state?: SkillsState,
 ): Promise<SkillRead | null> {
+  const skillsDir = source.skillsDir
   const skillDir = join(skillsDir, skillId)
   const skillPath = join(skillDir, 'SKILL.md')
   let content = ''
@@ -270,9 +348,14 @@ async function readSkillFromDir(
       description: frontmatter.description,
       enabled,
       path: skillDir,
+      source: source.kind,
+      readOnly: source.readOnly,
       author: frontmatter.author,
       version: frontmatter.version,
       hidden: frontmatter.hidden,
+      system: frontmatter.system,
+      toolsets: frontmatter.toolsets,
+      tools: frontmatter.tools,
     },
     content,
   }
@@ -280,19 +363,29 @@ async function readSkillFromDir(
 
 async function loadSkillsRegistryUncached(): Promise<SkillsRegistry> {
   const sources = getSkillSources()
-  await Promise.all(sources.map((source) => mkdir(source.skillsDir, { recursive: true })))
+  await seedBundledDefaultSkills()
+  await Promise.all(sources
+    .filter((source) => !source.readOnly)
+    .map((source) => mkdir(source.skillsDir, { recursive: true })))
   const state = await loadSkillsState()
   const byId = new Map<string, SkillRead>()
   const skills: BrowserShellSkillConfig[] = []
 
   for (const source of sources) {
-    const entries = await readdir(source.skillsDir, { withFileTypes: true })
+    let entries
+    try {
+      entries = await readdir(source.skillsDir, { withFileTypes: true })
+    } catch {
+      continue
+    }
     for (const entry of entries) {
       if (!entry.isDirectory() || byId.has(entry.name)) continue
-      const read = await readSkillFromDir(entry.name, source.skillsDir, state)
-      if (read?.skill.enabled && !read.skill.hidden) {
+      const read = await readSkillFromDir(entry.name, source, state)
+      if (read?.skill.enabled) {
         byId.set(read.skill.id, read)
-        skills.push(read.skill)
+        if (!read.skill.hidden && !read.skill.system) {
+          skills.push(read.skill)
+        }
       }
     }
   }
@@ -359,10 +452,7 @@ export async function getSkill(skillId: string): Promise<BrowserShellSkillsGetRe
 
 export async function loadEnabledSkillPaths(): Promise<string[]> {
   const registry = await loadSkillsRegistry()
-  return uniquePaths([
-    ...registry.skills.map((skill) => join(skill.path, 'SKILL.md')),
-    ...getDefaultSkillPaths(),
-  ])
+  return uniquePaths(registry.skills.map((skill) => join(skill.path, 'SKILL.md')))
 }
 
 export async function generateSkillHint(): Promise<string> {

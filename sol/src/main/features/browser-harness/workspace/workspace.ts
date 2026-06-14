@@ -1,14 +1,18 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL } from 'node:url'
 
 import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
-import { writeUtf8File } from '@main/lib/encoding/safe-utf8'
+import { writeUtf8File } from '../../../lib/encoding/safe-utf8.ts'
+import {
+  getSkill,
+  stripSkillFrontmatter,
+} from '../../../lib/skills/skills-service.ts'
 
 import { BROWSER_HARNESS_EXTENSION_ID } from './browser-harness-ids.ts'
 
-const BROWSER_HARNESS_AGENT_PROMPT_PATH = path.join('assets', 'prompts', 'browser-harness-agent-prompt.md')
+const BROWSER_HARNESS_SYSTEM_SKILL_ID = 'sol-browser-harness'
 
 let browserHarnessAgentPromptCache: string | null = null
 
@@ -189,47 +193,18 @@ async function readIfExists(filePath: string): Promise<string | null> {
   }
 }
 
-function browserHarnessModuleDir(): string {
-  return path.dirname(fileURLToPath(import.meta.url))
-}
-
-function uniquePaths(paths: string[]): string[] {
-  return Array.from(new Set(paths.map((item) => path.resolve(item))))
-}
-
-function browserHarnessAgentPromptCandidates(): string[] {
-  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
-  const roots = [
-    resourcesPath,
-    process.cwd(),
-    path.join(process.cwd(), 'sol'),
-  ].filter((root): root is string => Boolean(root?.trim()))
-
-  let current = browserHarnessModuleDir()
-  for (let i = 0; i < 8; i += 1) {
-    roots.push(current)
-    roots.push(path.join(current, 'sol'))
-    const parent = path.dirname(current)
-    if (parent === current) break
-    current = parent
-  }
-
-  return uniquePaths(roots.map((root) => path.join(root, BROWSER_HARNESS_AGENT_PROMPT_PATH)))
-}
-
 async function loadBrowserHarnessAgentPrompt(): Promise<string> {
   if (browserHarnessAgentPromptCache) return browserHarnessAgentPromptCache
 
-  const candidates = browserHarnessAgentPromptCandidates()
-  for (const candidate of candidates) {
-    const content = await readIfExists(candidate)
-    if (content?.trim()) {
-      browserHarnessAgentPromptCache = content.trim()
-      return browserHarnessAgentPromptCache
-    }
+  const skill = await getSkill(BROWSER_HARNESS_SYSTEM_SKILL_ID)
+  if (skill.success && skill.content?.trim()) {
+    browserHarnessAgentPromptCache = stripSkillFrontmatter(skill.content).trim()
+    return browserHarnessAgentPromptCache
   }
 
-  throw new Error(`Browser harness agent prompt markdown not found. Searched: ${candidates.join(', ')}`)
+  throw new Error(
+    `Browser harness system skill not found: ${BROWSER_HARNESS_SYSTEM_SKILL_ID}`,
+  )
 }
 
 async function readInteractionSkills(workspaceRoot: string, limit: number): Promise<Array<{ name: string; content: string }>> {

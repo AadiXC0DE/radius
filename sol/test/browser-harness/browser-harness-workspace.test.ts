@@ -10,6 +10,9 @@ import {
   saveBrowserHarnessArtifact,
 } from '../../src/main/features/browser-harness/workspace/workspace.ts'
 import {
+  invalidateSkillsCache,
+} from '../../src/main/lib/skills/skills-service.ts'
+import {
   normalizeBrowserRunInspectRoutesOptions,
   resolveBrowserRunInspectRouteUrls,
 } from '../../src/main/features/browser-harness/user-runtime/inspection.ts'
@@ -81,9 +84,14 @@ async function readOperationsAggregate(): Promise<string> {
 
 async function withTempWorkspace(fn: (workspaceRoot: string) => Promise<void>): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), 'sol-browser-harness-'))
+  const prevSolBrowserHome = process.env.SOL_BROWSER_HOME
+  process.env.SOL_BROWSER_HOME = join(root, '.sol-browser')
   try {
     await fn(root)
   } finally {
+    if (prevSolBrowserHome === undefined) delete process.env.SOL_BROWSER_HOME
+    else process.env.SOL_BROWSER_HOME = prevSolBrowserHome
+    invalidateSkillsCache()
     await rm(root, { recursive: true, force: true })
   }
 }
@@ -398,7 +406,7 @@ test('browser harness exposes the active native surface and keeps legacy RPC ren
     'utf8',
   )
   const browserHarnessPrompt = await readFile(
-    join(repoRoot, 'sol/assets/prompts/browser-harness-agent-prompt.md'),
+    join(repoRoot, 'sol/assets/default-skills/sol-browser-harness/SKILL.md'),
     'utf8',
   )
   const agentSystemPrompt = await readFile(
@@ -468,9 +476,11 @@ test('browser harness exposes the active native surface and keeps legacy RPC ren
     assert.doesNotMatch(activeToolSource, new RegExp(method))
   }
 
-  assert.match(workspaceSource, /browser-harness-agent-prompt\.md/)
+  assert.match(workspaceSource, /BROWSER_HARNESS_SYSTEM_SKILL_ID = 'sol-browser-harness'/)
+  assert.match(workspaceSource, /stripSkillFrontmatter/)
   assert.match(workspaceSource, /loadBrowserHarnessAgentPrompt/)
   assert.match(browserHarnessPrompt, /Browser tools: browser_observe, browser_navigate, browser_tabs, browser_claim_tab, browser_run, browser_save_skill, done/)
+  assert.match(browserHarnessPrompt, /tools:\n  - browser_observe[\s\S]*  - figma_copy_svg/)
   assert.match(browserHarnessPrompt, /tab\.query\.searchPage/)
   assert.match(browserHarnessPrompt, /tab\.query\.findText/)
   assert.match(browserHarnessPrompt, /tab\.query\.findElements/)
