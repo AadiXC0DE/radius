@@ -163,6 +163,7 @@ export function NewtabModelMenu({
     [fastModelSet],
   )
   const selectedModelSupportsFastMode = modelSupportsFastMode(modelLabel)
+  const fastSpeedEnabled = speed === 'fast' && selectedModelSupportsFastMode
   const displayedSubmenu = activeSubmenu === 'speed' && !showSpeed
     ? 'model'
     : activeSubmenu ?? (isOpen ? 'model' : null)
@@ -390,7 +391,7 @@ export function NewtabModelMenu({
               }}
             >
               <span className="newtab-tiered-menu-icon-label">
-                {selectedModelSupportsFastMode ? (
+                {fastSpeedEnabled ? (
                   <Zap size={16} strokeWidth={2.1} fill="currentColor" />
                 ) : (
                   <Cpu size={16} strokeWidth={2} />
@@ -437,6 +438,7 @@ export function NewtabModelMenu({
               {displayedPrimaryModelOptions.map((option) => {
                 const isSelected = option === modelLabel
                 const supportsFastMode = modelSupportsFastMode(option)
+                const showFastIcon = fastSpeedEnabled && supportsFastMode
 
                 return (
                   <button
@@ -447,7 +449,7 @@ export function NewtabModelMenu({
                     aria-checked={isSelected}
                     onClick={() => onSelectModel(option)}
                   >
-                    {supportsFastMode ? (
+                    {showFastIcon ? (
                       <span className="newtab-tiered-menu-icon-label">
                         <Zap size={16} strokeWidth={2.1} fill="currentColor" />
                         <span>{option}</span>
@@ -486,6 +488,7 @@ export function NewtabModelMenu({
                   {otherModelOptions.map((option) => {
                     const isSelected = option === modelLabel
                     const supportsFastMode = modelSupportsFastMode(option)
+                    const showFastIcon = fastSpeedEnabled && supportsFastMode
 
                     return (
                       <button
@@ -496,7 +499,7 @@ export function NewtabModelMenu({
                         aria-checked={isSelected}
                         onClick={() => onSelectModel(option)}
                       >
-                        {supportsFastMode ? (
+                        {showFastIcon ? (
                           <span className="newtab-tiered-menu-icon-label">
                             <Zap size={16} strokeWidth={2.1} fill="currentColor" />
                             <span>{option}</span>

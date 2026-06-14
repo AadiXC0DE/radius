@@ -64,6 +64,8 @@ export function ModelSelector({ value, options, disabled, onChange, onModelSelec
     const selectedIntelligence = React.useMemo(() => intelligence?.options.find((option) => option.id === intelligence.value) ?? intelligence?.options[0], [intelligence]);
     const selectedModelLabel = compactModelLabel(selected?.label ?? value);
     const combinedSettingsMenu = Boolean(intelligence || speed);
+    const selectedModelSupportsFastMode = selected?.supportsPrioritySpeed === true;
+    const fastSpeedEnabled = speed?.value === 'fast' && selectedModelSupportsFastMode;
     const primaryModelOptions = React.useMemo(() => getPrimaryModelOptions(options), [options]);
     const primaryModelIds = React.useMemo(() => new Set(primaryModelOptions.map((option) => option.id)), [primaryModelOptions]);
     const otherModelOptions = React.useMemo(() => options.filter((option) => !primaryModelIds.has(option.id)), [options, primaryModelIds]);
@@ -316,7 +318,7 @@ export function ModelSelector({ value, options, disabled, onChange, onModelSelec
             ? 'bg-[var(--chat-surface-muted)] dark:bg-neutral-800'
             : 'hover:bg-[var(--chat-surface-muted)] dark:hover:bg-neutral-800'}`} aria-haspopup="menu" aria-expanded={open} aria-label="Select model">
           {combinedSettingsMenu ? (<>
-              {!compact ? (<Zap className="size-3.5 flex-shrink-0 fill-current text-neutral-400 dark:text-neutral-500"/>) : null}
+              {fastSpeedEnabled && !compact ? (<Zap className="size-3.5 flex-shrink-0 fill-current text-neutral-400 dark:text-neutral-500"/>) : null}
               <span className="flex min-w-0 items-baseline gap-1 truncate">
                 <span className="selected-model-label truncate text-neutral-800 dark:text-neutral-100">
                   {selectedModelLabel}
@@ -376,7 +378,7 @@ export function ModelSelector({ value, options, disabled, onChange, onModelSelec
                         setSearchQuery('');
                     }} className={`flex w-full items-center justify-between rounded-[9px] px-3 py-[5px] text-[13px] leading-[18px] text-neutral-800 dark:text-neutral-100 ${activeSubmenu === 'model' ? 'bg-[var(--chat-surface-muted)] dark:bg-neutral-800' : 'hover:bg-[var(--chat-surface-muted)] dark:hover:bg-neutral-800'}`}>
                         <span className="inline-flex min-w-0 items-center gap-2">
-                          <Zap className="size-3.5 shrink-0 fill-current"/>
+                          {fastSpeedEnabled ? (<Zap className="size-3.5 shrink-0 fill-current"/>) : null}
                           <span className="truncate">{selected?.label ?? value}</span>
                         </span>
                         <ChevronRight className="size-3.5 shrink-0 text-neutral-400"/>
@@ -410,17 +412,20 @@ export function ModelSelector({ value, options, disabled, onChange, onModelSelec
                             <input ref={searchInputRef} type="text" placeholder="Search models" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} onKeyDown={handleSearchKeyDown} className="w-full bg-transparent text-[12px] text-neutral-800 placeholder:text-neutral-500 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500"/>
                           </div>) : null}
                         <div className="scrollbar-transparent overflow-y-auto" onMouseLeave={() => setHighlightedIndex(-1)} style={{ maxHeight: runtimeModelListMaxHeight }}>
-                          {visibleRuntimeModelOptions.map((option, index) => (<button key={option.id} ref={(element) => {
-                                itemRefs.current[index] = element;
-                            }} type="button" disabled={option.disabled} onClick={() => selectModelOption(option)} onMouseEnter={() => setHighlightedIndex(index)} className={`flex w-full items-center justify-between rounded-[9px] px-3 py-[5px] text-[13px] leading-[18px] ${option.disabled
-                                ? 'cursor-not-allowed text-neutral-400 dark:text-neutral-500'
-                                : `text-neutral-800 hover:bg-[var(--chat-surface-muted)] dark:text-neutral-100 dark:hover:bg-neutral-800 ${highlightedIndex === index ? 'bg-[var(--chat-surface-muted)] dark:bg-neutral-800' : ''}`}`}>
+                          {visibleRuntimeModelOptions.map((option, index) => {
+                            const showFastIcon = fastSpeedEnabled && option.supportsPrioritySpeed === true;
+                            return (<button key={option.id} ref={(element) => {
+                                    itemRefs.current[index] = element;
+                                }} type="button" disabled={option.disabled} onClick={() => selectModelOption(option)} onMouseEnter={() => setHighlightedIndex(index)} className={`flex w-full items-center justify-between rounded-[9px] px-3 py-[5px] text-[13px] leading-[18px] ${option.disabled
+                                    ? 'cursor-not-allowed text-neutral-400 dark:text-neutral-500'
+                                    : `text-neutral-800 hover:bg-[var(--chat-surface-muted)] dark:text-neutral-100 dark:hover:bg-neutral-800 ${highlightedIndex === index ? 'bg-[var(--chat-surface-muted)] dark:bg-neutral-800' : ''}`}`}>
                               <span className="inline-flex min-w-0 items-center gap-2">
-                                <Zap className="size-3.5 shrink-0 fill-current"/>
+                                {showFastIcon ? (<Zap className="size-3.5 shrink-0 fill-current"/>) : null}
                                 <span className="truncate">{option.label}</span>
                               </span>
                               {option.id === value ? (<Check className="size-3.5 shrink-0 text-neutral-500 dark:text-neutral-400"/>) : null}
-                            </button>))}
+                            </button>);
+                        })}
                         </div>
                         {!showOtherModels && otherModelOptions.length > 0 ? (<button type="button" onClick={() => {
                                 setShowOtherModels(true);

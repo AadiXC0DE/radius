@@ -28,6 +28,7 @@ export type ChatInputModelOption = {
   label: string
   description?: string
   thinking?: boolean
+  supportsPrioritySpeed?: boolean
   rank?: string
   provider?: string
   disabled?: boolean

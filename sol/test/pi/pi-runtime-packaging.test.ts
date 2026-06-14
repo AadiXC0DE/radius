@@ -198,7 +198,8 @@ test('Sol applies Codex intelligence and speed settings through Pi', async () =>
   assert.match(runtimeExtension, /INSPECTOR_PI_RUNTIME_OPTIONS_FILE/)
   assert.match(runtimeExtension, /before_provider_request/)
   assert.match(runtimeExtension, /supportsPrioritySpeed === true/)
-  assert.match(runtimeExtension, /service_tier: 'priority'/)
+  assert.match(runtimeExtension, /serviceTierForPiSpeed\(options\.speed\)/)
+  assert.match(runtimeExtension, /speed === 'fast' \? 'priority' : 'default'/)
 })
 
 test('Sol runs Pi through a long-lived background agent host sidecar', async () => {
@@ -459,7 +460,9 @@ test('Sol starts Pi RPC with a background Node runtime instead of the main app e
   )
 
   assert.match(cli, /getPiNodeRuntimeCommand/)
-  assert.match(cli, /npm_node_execpath/)
+  assert.match(cli, /MINIMUM_PI_NODE_RUNTIME_VERSION = '22\.19\.0'/)
+  assert.match(cli, /getCompatibleEnvExecutable\('npm_node_execpath', 'NODE'\)/)
+  assert.match(cli, /isCompatiblePiNodeRuntime\('PATH node', 'node'\)/)
   assert.match(cli, /helperExecPath/)
   assert.match(cli, /ELECTRON_RUN_AS_NODE/)
   assert.match(manager, /const runtime = getPiNodeRuntimeCommand\(\)/)
