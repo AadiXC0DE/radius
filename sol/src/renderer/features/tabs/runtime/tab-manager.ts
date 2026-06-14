@@ -733,7 +733,7 @@ export class TabManager {
       active: options.active,
       opener: options.opener,
       placement,
-      group: options.group ?? 'none',
+      group: options.group,
       pinned: options.pinned,
       muted: options.muted,
       initialObservedState: options.initialObservedState,

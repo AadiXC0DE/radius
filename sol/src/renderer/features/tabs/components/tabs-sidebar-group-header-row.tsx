@@ -190,7 +190,7 @@ export function TabsSidebarGroupHeaderRow({
           onClick={(event) => {
             event.stopPropagation()
             if (hasProjectMetadata) {
-              actions.addTabToGroupRight(item.group.id)
+              void actions.addTabToGroupRight(item.group.id)
             } else {
               actions.deleteGroup(item.group)
             }

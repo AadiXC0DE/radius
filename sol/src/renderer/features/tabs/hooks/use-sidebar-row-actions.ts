@@ -125,8 +125,9 @@ export function useSidebarRowActions({
   const handleAddTabToGroupRight = useCallback(async (groupId: string) => {
     const tabId = await addTabToGroupRight(groupId)
     if (tabId !== null) {
-      void setActiveTab(tabId)
+      await Promise.resolve(setActiveTab(tabId))
     }
+    return tabId
   }, [addTabToGroupRight, setActiveTab])
 
   const handleGroupNameCommit = useCallback(
@@ -224,7 +225,7 @@ export function useSidebarRowActions({
       } else if (result.action === 'new-group-with-tab') {
         createGroupWithTab(tabId)
       } else if (result.action === 'new-tab-in-group' && group) {
-        void addTabToGroupRight(group.id)
+        void handleAddTabToGroupRight(group.id)
       } else if (result.action === 'create-worktree' && group) {
         createWorktreeFromProjectGroup(group)
       } else if (result.action === 'delete-worktree' && group) {
@@ -246,7 +247,6 @@ export function useSidebarRowActions({
       }
     },
     [
-      addTabToGroupRight,
       addTabToRight,
       closeOtherTabs,
       closeTabsToRight,
@@ -256,6 +256,7 @@ export function useSidebarRowActions({
       deleteTabGroup,
       duplicateTab,
       finderTargetState,
+      handleAddTabToGroupRight,
       reload,
       removeTab,
       renameChatTab,
@@ -287,7 +288,7 @@ export function useSidebarRowActions({
         }),
       )
       if (result.action === 'new-tab-in-group') {
-        void addTabToGroupRight(group.id)
+        void handleAddTabToGroupRight(group.id)
       } else if (result.action === 'create-worktree') {
         createWorktreeFromProjectGroup(group)
       } else if (result.action === 'delete-worktree') {
@@ -317,13 +318,13 @@ export function useSidebarRowActions({
       }
     },
     [
-      addTabToGroupRight,
       closeTabsOutsideGroup,
       closeTabsToRightOfGroup,
       deleteTabGroup,
       createWorktreeFromProjectGroup,
       deleteWorktreeFromProjectGroup,
       finderTargetState,
+      handleAddTabToGroupRight,
       setEditingTabGroupId,
       setTabGroupPinned,
       setTabMuted,

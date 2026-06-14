@@ -334,6 +334,22 @@ function nativeTabGroupColorFor(group: TabGroup): string | undefined {
   return group.color && group.color !== 'grey' ? group.color : undefined
 }
 
+function createNativeTabGroupForExistingGroup(group: TabGroup): number | null {
+  if (group.tabIds.length === 0) return null
+  const color = nativeTabGroupColorFor(group)
+  try {
+    const nativeGroupId = getWebContentsNamespace().groupTabs(group.tabIds, {
+      collapsed: group.collapsed,
+      title: group.name,
+      ...(color ? { color } : {}),
+    })
+    return nativeGroupId > 0 ? nativeGroupId : null
+  } catch (error) {
+    console.warn('[browser-shell] failed to create native tab group', error)
+    return null
+  }
+}
+
 function restoreNativeTabGroupModels(restoredGroups: readonly TabGroup[]): TabGroup[] {
   return restoredGroups.map((group) => {
     if (group.managed || group.kind === 'project-chat') {
@@ -3705,27 +3721,58 @@ export function useContentViewRuntime(options: {
       reorderManagerToTabIds(nextOrder)
       setTabSlots((prev) => orderTabSlotsByTabIds(prev, nextOrder))
     }
-    const nativeGroupId = resolveNativeTabGroupId(existing ?? groupId)
-    if (nativeGroupId !== null) {
-      try {
-        getWebContentsNamespace().groupTabs([tabId], { groupId: nativeGroupId, index: tabIndex })
-      } catch (error) {
-        console.warn('[browser-shell] failed to add tab to native group', error)
-      }
+    let nativeGroupId = resolveNativeTabGroupId(existing ?? groupId)
+    if ((nativeGroupId === null || nativeGroupId <= 0) && existing) {
+      nativeGroupId = createNativeTabGroupForExistingGroup(existing)
     }
-    setTabGroups((prev) => addTabToGroupModel(prev, tabId, groupId, tabIndex))
+    if (nativeGroupId === null || nativeGroupId <= 0) {
+      console.warn('[browser-shell] cannot add tab to group without a native tab group', { tabId, groupId })
+      return false
+    }
+    try {
+      getWebContentsNamespace().groupTabs([tabId], { groupId: nativeGroupId, index: tabIndex })
+    } catch (error) {
+      console.warn('[browser-shell] failed to add tab to native group', error)
+      return false
+    }
+    setTabGroups((prev) =>
+      addTabToGroupModel(prev, tabId, groupId, tabIndex).map((group) =>
+        group.id === groupId
+          ? { ...group, nativeGroupId }
+          : group
+      )
+    )
     if (sourceGroup?.tabIds.length === 1) {
       setEditingTabGroupId((current) => (current === sourceGroup.id ? null : current))
     }
     syncTabs()
+    return true
   }, [manager, reorderManagerToTabIds, syncTabs, tabGroups])
 
   const addTabToGroupRight = React.useCallback(async (groupId: string): Promise<number | null> => {
-    const tabId = await createTab(undefined, false)
+    const group = tabGroups.find((candidate) => candidate.id === groupId)
+    if (!group) return null
+
+    const groupHandles = new Map(manager.list().map((handle) => [handle.id, handle]))
+    const lastGroupHandle = [...group.tabIds]
+      .reverse()
+      .map((tabId) => groupHandles.get(tabId))
+      .find((handle): handle is BrowserWebContentsHandle => Boolean(handle))
+
+    const tabId = await createTab(undefined, true, {
+      placement: lastGroupHandle ? { after: lastGroupHandle } : undefined,
+    })
     if (tabId === null) return null
-    addTabToGroup(tabId, groupId)
+    addTabToGroup(tabId, groupId, group.tabIds.length)
+    setActiveTabId(tabId)
+    setTabSlots((prev) => setActiveTabSlot(tabSlotsFromTabIds(
+      manager.list().map((handle) => handle.id),
+      tabId,
+      prev,
+    ), tabId))
+    syncTabs({}, tabId)
     return tabId
-  }, [addTabToGroup, createTab])
+  }, [addTabToGroup, createTab, manager, syncTabs, tabGroups])
 
   const addTab = React.useCallback(async (rawValue?: string): Promise<number | null> => {
     return createTab(rawValue, true)
@@ -4020,29 +4067,15 @@ export function useContentViewRuntime(options: {
   }, [manager, syncTabs, tabGroups])
 
   const addTabToRight = React.useCallback(async (tabId: number): Promise<number | null> => {
-    const sourceGroup = tabGroups.find((group) => group.tabIds.includes(tabId))
-    const sourceGroupTabIndex = sourceGroup?.tabIds.indexOf(tabId) ?? -1
     const source = manager.list().find((candidate) => candidate.id === tabId)
     if (!source) return null
-    const nativeGroupId = sourceGroup ? resolveNativeTabGroupId(sourceGroup) : null
     const createdTabId = await createTab(undefined, true, {
-      placement: source ? { after: source } : undefined,
-      group: sourceGroup && nativeGroupId !== null
-        ? { groupId: nativeGroupId, placement: { after: source } }
-        : undefined,
+      placement: { after: source },
     })
     if (createdTabId === null) return createdTabId
-    if (sourceGroup && sourceGroupTabIndex >= 0) {
-      setTabGroups((prev) => addTabToGroupModel(
-        prev,
-        createdTabId,
-        sourceGroup.id,
-        sourceGroupTabIndex + 1,
-      ))
-    }
     syncTabs({}, createdTabId)
     return createdTabId
-  }, [createTab, manager, syncTabs, tabGroups])
+  }, [createTab, manager, syncTabs])
 
   const deleteTabGroup = React.useCallback(async (groupId: string) => {
     const group = tabGroups.find((candidate) => candidate.id === groupId)

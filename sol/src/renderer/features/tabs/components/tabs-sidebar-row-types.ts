@@ -47,7 +47,7 @@ export type TabsSidebarRowRefs = {
 }
 
 export type TabsSidebarRowActions = {
-  addTabToGroupRight: (groupId: string) => void | Promise<void>
+  addTabToGroupRight: (groupId: string) => Promise<number | null>
   cancelGroupEditing: () => void
   closeTab: (tabId: number, event: ReactMouseEvent<HTMLButtonElement>) => void
   deleteGroup: (group: TabGroup) => void
