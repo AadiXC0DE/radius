@@ -77,6 +77,67 @@ NSString* StringFromPayload(NSDictionary* payload, NSString* key,
   return [raw isKindOfClass:[NSString class]] ? (NSString*)raw : fallback;
 }
 
+NSString* NormalizeExternalOmniboxText(NSString* value) {
+  NSString* trimmed = [value stringByTrimmingCharactersInSet:
+      NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  if (trimmed.length == 0) return @"";
+  NSRegularExpression* lineBreaks =
+      [NSRegularExpression regularExpressionWithPattern:@"[\\r\\n\\t]+"
+                                                options:0
+                                                  error:nil];
+  return [lineBreaks stringByReplacingMatchesInString:trimmed
+                                              options:0
+                                                range:NSMakeRange(0, trimmed.length)
+                                         withTemplate:@" "];
+}
+
+NSString* ExternalOmniboxTextFromPasteboard(NSPasteboard* pasteboard) {
+  NSString* text = [pasteboard stringForType:NSPasteboardTypeString];
+  if (text.length == 0) {
+    text = [pasteboard stringForType:NSPasteboardTypeURL];
+  }
+  return NormalizeExternalOmniboxText(text ?: @"");
+}
+
+void AddUniqueOmniboxDisplayCandidate(NSMutableArray<NSString*>* candidates,
+                                      NSString* value) {
+  if (value.length == 0 || [candidates containsObject:value]) return;
+  [candidates addObject:value];
+}
+
+NSArray<NSString*>* OmniboxDisplayCandidatesForValue(NSString* value) {
+  NSMutableArray<NSString*>* candidates = [NSMutableArray array];
+  NSString* normalized = NormalizeExternalOmniboxText(value ?: @"");
+  AddUniqueOmniboxDisplayCandidate(candidates, normalized);
+
+  NSRange schemeRange = [normalized rangeOfString:@"://"];
+  NSString* withoutScheme = normalized;
+  if (schemeRange.location != NSNotFound) {
+    withoutScheme = [normalized substringFromIndex:NSMaxRange(schemeRange)];
+    AddUniqueOmniboxDisplayCandidate(candidates, withoutScheme);
+  }
+  if ([withoutScheme hasPrefix:@"www."] && withoutScheme.length > 4) {
+    AddUniqueOmniboxDisplayCandidate(candidates,
+                                     [withoutScheme substringFromIndex:4]);
+  }
+  return candidates;
+}
+
+NSString* InlineAutocompletionSuffixForFullValue(NSString* fullValue,
+                                                 NSString* typed) {
+  if (typed.length == 0) return @"";
+  for (NSString* candidate in OmniboxDisplayCandidatesForValue(fullValue)) {
+    if (candidate.length <= typed.length) continue;
+    NSRange prefixRange = NSMakeRange(0, typed.length);
+    if ([candidate compare:typed
+                   options:NSCaseInsensitiveSearch
+                     range:prefixRange] == NSOrderedSame) {
+      return [candidate substringFromIndex:typed.length];
+    }
+  }
+  return @"";
+}
+
 BOOL BoolFromPayload(NSDictionary* payload, NSString* key, BOOL fallback) {
   id raw = payload[key];
   return [raw respondsToSelector:@selector(boolValue)] ? [raw boolValue]
@@ -685,6 +746,57 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
 }
 @end
 
+@interface BSOmnibarTextField : NSTextField
+@property(nonatomic, copy) void (^onExternalTextCommit)(NSString* value);
+- (BOOL)commitExternalTextFromPasteboard:(NSPasteboard*)pasteboard;
+@end
+
+@implementation BSOmnibarTextField
+- (instancetype)initWithFrame:(NSRect)frame {
+  self = [super initWithFrame:frame];
+  if (!self) return nil;
+  [self registerForDraggedTypes:@[ NSPasteboardTypeString, NSPasteboardTypeURL ]];
+  return self;
+}
+
+- (void)commitExternalText:(NSString*)value {
+  NSString* normalized = NormalizeExternalOmniboxText(value ?: @"");
+  if (normalized.length == 0) return;
+  self.stringValue = normalized;
+  NSText* editor = self.currentEditor;
+  if (editor) {
+    [editor setString:normalized];
+    [editor setSelectedRange:NSMakeRange(normalized.length, 0)];
+  }
+  if (self.onExternalTextCommit) self.onExternalTextCommit(normalized);
+}
+
+- (BOOL)commitExternalTextFromPasteboard:(NSPasteboard*)pasteboard {
+  NSString* text = ExternalOmniboxTextFromPasteboard(pasteboard);
+  if (text.length == 0) return NO;
+  [self commitExternalText:text];
+  return YES;
+}
+
+- (void)paste:(id)sender {
+  [self commitExternalTextFromPasteboard:NSPasteboard.generalPasteboard];
+}
+
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+  return ExternalOmniboxTextFromPasteboard(sender.draggingPasteboard).length > 0
+      ? NSDragOperationCopy
+      : NSDragOperationNone;
+}
+
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
+  return [self draggingEntered:sender];
+}
+
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+  return [self commitExternalTextFromPasteboard:sender.draggingPasteboard];
+}
+@end
+
 @interface BSOmnibarResultRow : NSControl
 @property(nonatomic, copy) void (^onClick)(void);
 @property(nonatomic, copy) void (^onHover)(void);
@@ -1107,7 +1219,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 @property(nonatomic, strong) BSOmnibarPanel* panel;
 @property(nonatomic, strong) BSOmnibarShadowCanvas* shadowCanvas;
 @property(nonatomic, strong) NSView* cardView;
-@property(nonatomic, strong) NSTextField* textField;
+@property(nonatomic, strong) BSOmnibarTextField* textField;
 @property(nonatomic, strong) NSTextField* scopeLabel;
 @property(nonatomic, strong) NSView* scopeSeparator;
 @property(nonatomic, strong) BSOmnibarGoogleButton* googleButton;
@@ -1179,6 +1291,9 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 - (BOOL)applyInlineAutocompletionDisplay:(NSString*)display
                             typedDisplay:(NSString*)typedDisplay
                                   editor:(NSText*)editor;
+- (NSString*)normalizedInlineAutocompletionForSuggestion:(NSDictionary*)suggestion
+                                            typedDisplay:(NSString*)typedDisplay
+                                                fallback:(NSString*)fallback;
 - (BOOL)restoreInlineAutocompletionFromPreviousDisplay:(NSString*)previousDisplay
                                               rawValue:(NSString*)rawValue
                        preventInlineAutocomplete:(BOOL)preventInlineAutocomplete;
@@ -1392,7 +1507,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.scopeSeparator.layer.cornerRadius = 0.5;
   [content addSubview:self.scopeSeparator];
 
-  self.textField = [[NSTextField alloc] initWithFrame:NSMakeRect(cardX + 46, 20, cardWidth - 60, 26)];
+  self.textField = [[BSOmnibarTextField alloc] initWithFrame:NSMakeRect(cardX + 46, 20, cardWidth - 60, 26)];
   self.textField.autoresizingMask = NSViewWidthSizable;
   self.textField.stringValue = initialValue;
   self.textField.placeholderString = placeholder;
@@ -1408,6 +1523,27 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.textField.lineBreakMode = NSLineBreakByClipping;
   self.textField.cell.wraps = NO;
   self.textField.cell.scrollable = YES;
+  self.textField.onExternalTextCommit = ^(NSString* value) {
+    BSOmnibarOverlay* strongSelf = weakSelf;
+    if (!strongSelf) return;
+    NSString* rawValue = [strongSelf rawValueForDisplayValue:value ?: @""];
+    [strongSelf clearInlineAutocompletionState];
+    strongSelf.previewingSelectionValue = NO;
+    strongSelf.userTypedRawValue = rawValue;
+    strongSelf.hasUserEditedInput = YES;
+    strongSelf.selectedSuggestionIndex = -1;
+    strongSelf.selectionHighlightVisible = NO;
+    [strongSelf.suggestionShrinkDebounceTimer invalidate];
+    strongSelf.suggestionShrinkDebounceTimer = nil;
+    [strongSelf syncSelectedRow];
+    [strongSelf updateSuggestions:@[]];
+    [strongSelf syncActionButtonsForValue:rawValue];
+    [strongSelf dispatchInputChanged:rawValue
+                  keywordHintActivated:NO
+             preventInlineAutocomplete:YES
+                    selectedSuggestion:nil
+                                 index:-1];
+  };
   [content addSubview:self.textField];
   [self updateScopeFromPayload:payload[@"scope"]];
 
@@ -1873,6 +2009,33 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   return YES;
 }
 
+- (NSString*)normalizedInlineAutocompletionForSuggestion:(NSDictionary*)suggestion
+                                            typedDisplay:(NSString*)typedDisplay
+                                                fallback:(NSString*)fallback {
+  NSString* fallbackInlineAutocompletion = fallback ?: @"";
+  if (![suggestion isKindOfClass:[NSDictionary class]]) {
+    return fallbackInlineAutocompletion;
+  }
+
+  NSString* typed = typedDisplay ?: @"";
+  if (typed.length == 0) return @"";
+
+  NSString* fill = [suggestion[@"fillIntoEdit"] isKindOfClass:[NSString class]]
+      ? suggestion[@"fillIntoEdit"]
+      : @"";
+  NSString* url = [suggestion[@"url"] isKindOfClass:[NSString class]]
+      ? suggestion[@"url"]
+      : @"";
+  if (fill.length == 0 && url.length == 0) {
+    return fallbackInlineAutocompletion;
+  }
+  NSString* fillSuffix = InlineAutocompletionSuffixForFullValue(fill, typed);
+  if (fillSuffix.length > 0) return fillSuffix;
+  NSString* urlSuffix = InlineAutocompletionSuffixForFullValue(url, typed);
+  if (urlSuffix.length > 0) return urlSuffix;
+  return @"";
+}
+
 - (BOOL)applyInlineAutocompletionIfAvailable {
   if (self.previewingSelectionValue || [self hasActiveScope]) {
     [self clearInlineAutocompletionFromEditorIfNeeded];
@@ -1916,6 +2079,9 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
       [suggestion[@"inlineAutocompletion"] isKindOfClass:[NSString class]]
           ? suggestion[@"inlineAutocompletion"]
           : @"";
+  inlineAutocompletion = [self normalizedInlineAutocompletionForSuggestion:suggestion
+                                                              typedDisplay:typedDisplay
+                                                                  fallback:inlineAutocompletion];
   if (inlineAutocompletion.length == 0) {
     [self clearInlineAutocompletionFromEditorIfNeeded];
     return NO;
