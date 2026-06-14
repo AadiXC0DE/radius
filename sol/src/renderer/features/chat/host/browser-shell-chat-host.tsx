@@ -126,7 +126,11 @@ function tabExtrasSyncFieldsEqual(
   return (left?.profileId ?? undefined) === (right?.profileId ?? undefined) &&
     (left?.projectPath ?? undefined) === (right?.projectPath ?? undefined) &&
     (left?.projectLabel ?? undefined) === (right?.projectLabel ?? undefined) &&
-    (left?.browsingSessionId ?? undefined) === (right?.browsingSessionId ?? undefined)
+    (left?.workspaceKind ?? undefined) === (right?.workspaceKind ?? undefined) &&
+    (left?.workspaceId ?? undefined) === (right?.workspaceId ?? undefined) &&
+    (left?.sourceProjectPath ?? undefined) === (right?.sourceProjectPath ?? undefined) &&
+    (left?.browsingSessionId ?? undefined) === (right?.browsingSessionId ?? undefined) &&
+    (left?.persistenceRootPath ?? undefined) === (right?.persistenceRootPath ?? undefined)
 }
 
 type RuntimeSelectionByConversationId = Record<string, Partial<BrowserShellRuntimeSelection>>
@@ -847,39 +851,63 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
 
   const setActiveBrowserTabContext = React.useCallback((request: EnsureConversationRequest) => {
     const now = Date.now()
-    const project = request.projectPath?.trim()
+    const currentState = stateRef.current
+    const storeExtras = browserShellTabExtrasStore.getExtras(request.browserTabId)
+    const existingExtras =
+      storeExtras ?? currentState.tabExtrasById[request.browserTabId]
+    const rawProject = request.projectPath?.trim()
       ? createProjectRecord(request.projectPath, request.projectLabel, now)
       : null
-    const existingExtras = browserShellTabExtrasStore.getExtras(request.browserTabId)
+    const project = rawProject
+      ? createProjectRecord(
+          rawProject.rootPath,
+          request.projectLabel ?? currentState.projectsById[rawProject.id]?.label,
+          now,
+          currentState.projectsById[rawProject.id],
+        )
+      : null
+    const projectExtrasPatch: Partial<BrowserShellChatTabExtras> =
+      request.projectPath === undefined
+        ? {
+            projectPath: existingExtras?.projectPath,
+            projectLabel: request.projectLabel ?? existingExtras?.projectLabel,
+            workspaceKind: existingExtras?.workspaceKind,
+            workspaceId: existingExtras?.workspaceId,
+            sourceProjectPath: existingExtras?.sourceProjectPath,
+          }
+        : projectWorkspaceTabExtras(project)
     const extrasPatch: Partial<BrowserShellChatTabExtras> = {
       profileId: request.profileId ?? existingExtras?.profileId,
-      projectPath: request.projectPath ?? existingExtras?.projectPath,
-      projectLabel: request.projectLabel ?? existingExtras?.projectLabel,
+      ...projectExtrasPatch,
       browsingSessionId:
         request.browsingSessionId ?? existingExtras?.browsingSessionId,
       persistenceRootPath:
         request.persistenceRootPath ?? existingExtras?.persistenceRootPath,
     }
-    const nextStoreExtras = { ...existingExtras, ...extrasPatch }
-    if (!tabExtrasSyncFieldsEqual(existingExtras, nextStoreExtras)) {
+    const nextStoreExtras = { ...storeExtras, ...extrasPatch }
+    if (!tabExtrasSyncFieldsEqual(storeExtras, nextStoreExtras)) {
       browserShellTabExtrasStore.updateExtras(request.browserTabId, extrasPatch)
     }
     setState((prev) => {
       const currentExtras = prev.tabExtrasById[request.browserTabId]
       const nextExtras: BrowserShellChatTabExtras = {
         ...currentExtras,
-        profileId: extrasPatch.profileId ?? currentExtras?.profileId,
-        projectPath: extrasPatch.projectPath ?? currentExtras?.projectPath,
-        projectLabel: extrasPatch.projectLabel ?? currentExtras?.projectLabel,
-        browsingSessionId:
-          extrasPatch.browsingSessionId ?? currentExtras?.browsingSessionId,
-        persistenceRootPath:
-          extrasPatch.persistenceRootPath ?? currentExtras?.persistenceRootPath,
+        ...extrasPatch,
       }
       const projectsById = project
         ? {
             ...prev.projectsById,
-            [project.id]: createProjectRecord(project.rootPath, project.label, now, prev.projectsById[project.id]),
+            [project.id]: createProjectRecord(
+              project.rootPath,
+              project.label,
+              now,
+              prev.projectsById[project.id],
+              {
+                kind: project.kind,
+                workspaceId: project.workspaceId,
+                sourceProjectPath: project.sourceProjectPath,
+              },
+            ),
           }
         : prev.projectsById
       const projectsChanged = projectsById !== prev.projectsById
