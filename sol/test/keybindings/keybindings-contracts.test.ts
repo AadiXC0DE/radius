@@ -175,3 +175,17 @@ test('conflict detection distinguishes remappable, native, and reserved owners',
     ],
   )
 })
+
+test('terminal toggle keeps command-j as a small macOS alias', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { resolve } = await import('node:path')
+  const repoRoot = resolve(import.meta.dirname, '../..')
+  const shortcutSource = readFileSync(
+    resolve(repoRoot, 'src/main/lib/browser-shortcuts.ts'),
+    'utf8',
+  )
+
+  assert.match(shortcutSource, /TERMINAL_TOGGLE_MAC_ALIAS_ACCELERATOR = 'Command\+J'/)
+  assert.match(shortcutSource, /process\.platform === 'darwin'/)
+  assert.match(shortcutSource, /dispatchShortcut\('terminal\.toggle'\)/)
+})
