@@ -5,16 +5,17 @@
 
 import path from 'node:path'
 
-import { BROWSER_HARNESS_TOOL_DEFINITIONS } from './tools/browser-tools.ts'
+import { BROWSER_HARNESS_TOOL_DEFINITIONS, FIGMA_BROWSER_TOOL_DEFINITIONS } from './tools/browser-tools.ts'
 import { HOSTED_WEB_SEARCH_TOOL_DEFINITION } from './tools/web-search-tool.ts'
 import {
   BROWSER_HARNESS_TOOL_NAMES,
+  FIGMA_BROWSER_TOOL_NAMES,
   HOSTED_WEB_SEARCH_TOOL_NAMES,
   NORMAL_MODE_TOOLS,
   PLAN_MODE_TOOLS,
   isBrowserHarnessToolName,
 } from './tools/tool-names.ts'
-import { runtimeChatMode } from './runtime-options.ts'
+import { readBrowserHarnessContext, runtimeChatMode } from './runtime-options.ts'
 import { isSafePlanCommand } from './policies/destructive-bash.ts'
 import {
   BROWSER_HARNESS_CONTEXT_CUSTOM_TYPE,
@@ -43,7 +44,41 @@ function registerBrowserHarnessTools(pi: PiHost): void {
       if (!(BROWSER_HARNESS_TOOL_NAMES as readonly string[]).includes(definition.name)) continue
       pi.registerTool(definition)
     }
+    // Site-specific tools are registered here but only *activated* on a matching
+    // tab; see `activeBrowserHarnessToolNames`.
+    for (const definition of FIGMA_BROWSER_TOOL_DEFINITIONS) {
+      pi.registerTool(definition)
+    }
   }
+}
+
+// Whether the current browser context is a figma.com tab. Site-specific tools
+// (figma_copy_svg) are only announced to the model when this is true so they
+// stay hidden everywhere else.
+function isFigmaBrowserContext(): boolean {
+  const context = readBrowserHarnessContext()
+  if (!context) return false
+  const urls: string[] = []
+  const pushUrl = (value: unknown): void => {
+    if (typeof value === 'string' && value) urls.push(value)
+  }
+  pushUrl(context.browserUrl)
+  const currentTab = context.currentBrowserTab
+  if (currentTab && typeof currentTab === 'object') pushUrl((currentTab as Record<string, unknown>).url)
+  const openTabs = context.openBrowserTabs
+  if (Array.isArray(openTabs)) {
+    for (const tab of openTabs) {
+      if (tab && typeof tab === 'object') pushUrl((tab as Record<string, unknown>).url)
+    }
+  }
+  return urls.some((url) => /^https?:\/\/([a-z0-9-]+\.)?figma\.com\//i.test(url))
+}
+
+// Base harness tools plus any site-specific tools whose gate currently matches.
+function activeBrowserHarnessToolNames(): string[] {
+  const names: string[] = [...BROWSER_HARNESS_TOOL_NAMES, ...HOSTED_WEB_SEARCH_TOOL_NAMES]
+  if (isFigmaBrowserContext()) names.push(...FIGMA_BROWSER_TOOL_NAMES)
+  return names
 }
 
 function runtimePurpose(): 'chat' | 'memory-consolidation' | 'title-generation' {
@@ -224,7 +259,7 @@ function inspectorRuntimeSettings(pi: PiHost): void {
     pi.setActiveTools(
       planModeEnabled
         ? PLAN_MODE_TOOLS
-        : NORMAL_MODE_TOOLS.concat(BROWSER_HARNESS_TOOL_NAMES, HOSTED_WEB_SEARCH_TOOL_NAMES),
+        : NORMAL_MODE_TOOLS.concat(activeBrowserHarnessToolNames()),
     )
     if (!planModeEnabled) {
       return {

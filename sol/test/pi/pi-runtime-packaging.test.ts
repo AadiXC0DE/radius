@@ -346,7 +346,10 @@ test('Sol packages Pi runtime with browser harness tools and RPC bridge', async 
   assert.doesNotMatch(runtimeExtension, /return \{[\s\S]{0,120}result: await handler/)
   assert.match(runtimeExtension, /INSPECTOR_BROWSER_HARNESS_RPC_URL/)
   assert.match(runtimeExtension, /INSPECTOR_BROWSER_HARNESS_RPC_TOKEN/)
-  assert.match(runtimeExtension, /NORMAL_MODE_TOOLS\.concat\(BROWSER_HARNESS_TOOL_NAMES, HOSTED_WEB_SEARCH_TOOL_NAMES\)/)
+  assert.match(runtimeExtension, /NORMAL_MODE_TOOLS\.concat\(activeBrowserHarnessToolNames\(\)\)/)
+  // Site-specific tools (figma_copy_svg) are only announced on a figma.com tab.
+  assert.match(runtimeExtension, /figma_copy_svg/)
+  assert.match(runtimeExtension, /isFigmaBrowserContext/)
   assert.match(runtimeExtension, /normalizeFilesystemPathKey/)
   assert.match(runtimeExtension, /key\.endsWith\('path'\)/)
   assert.match(runtimeExtension, /'source'/)

@@ -10,6 +10,7 @@ import {
   domDoubleClick,
   domScroll,
 } from './dom-input.ts'
+import { figmaCopySvg } from './figma-copy-svg.ts'
 import {
   click,
   copy,
@@ -63,6 +64,7 @@ export const browserHarnessOperations = {
   wait,
   runCode,
   saveSkill,
+  figmaCopySvg,
   buildPromptHint,
 } as const
 
