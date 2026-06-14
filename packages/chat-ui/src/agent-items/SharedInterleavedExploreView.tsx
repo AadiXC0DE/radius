@@ -482,6 +482,7 @@ function hasOnlyRedundantSingleDetail(model: WorkModel, title: string, active: b
   const detail = model.details[0]
   if (!detail || detail.verb === 'ran' || detail.fileName) return false
   if (isBrowserHarnessDetail(detail)) return false
+  if (shouldRenderCommandShellDisclosure(detail)) return false
   if (typeof detail.plus === 'number' || typeof detail.minus === 'number') return false
 
   return normalizeDisplayText(detailTitle(detail, active)) === normalizeDisplayText(title)
@@ -545,7 +546,7 @@ function WorkDetailRow({
     )
   }
 
-  if (detail.verb === 'ran' && detail.tool) {
+  if (shouldRenderCommandShellDisclosure(detail)) {
     return (
       <CommandShellDisclosure
         detail={detail}
@@ -562,6 +563,21 @@ function WorkDetailRow({
       <WorkDetailContent detail={detail} active={active} />
     </div>
   )
+}
+
+function shouldRenderCommandShellDisclosure(detail: WorkDetail): boolean {
+  if (!detail.tool || detail.isMemoryRead) return false
+  if (detail.verb === 'ran') return true
+  if (detail.verb === 'explored' || detail.verb === 'listed' || detail.verb === 'searched') {
+    return Boolean(commandFromTool(detail.tool))
+  }
+  return false
+}
+
+function getDirectCommandShellDetail(model: WorkModel): WorkDetail | null {
+  if (model.details.length !== 1) return null
+  const detail = model.details[0]
+  return detail && shouldRenderCommandShellDisclosure(detail) ? detail : null
 }
 
 function FileChangeDisclosure({
@@ -774,14 +790,62 @@ function commandOutputFromTool(item: ToolItem): {
 
 function CommandShellDisclosure({ detail, active }: { detail: WorkDetail; active: boolean }) {
   const [open, setOpen] = React.useState(false)
-  const [copied, setCopied] = React.useState(false)
   const tool = detail.tool
   const commandInfo = React.useMemo(
     () => tool ? commandOutputFromTool(tool) : { command: detail.label, output: '', exitCode: undefined, hasError: false },
     [detail.label, tool],
   )
   const verb = detailPrefix(detail.verb, active)
-  const title = `${verb} ${commandInfo.command || detail.label}`.trim()
+  const title = detail.verb === 'ran'
+    ? `${verb} ${commandInfo.command || detail.label}`.trim()
+    : detailTitle(detail, active)
+
+  return (
+    <div data-streaming-style-part="interleaved-command-row" className="min-w-0">
+      <button
+        type="button"
+        data-streaming-style-part="interleaved-command-title"
+        aria-expanded={open}
+        className="group/command-row flex w-full min-w-0 cursor-pointer cursor-interaction items-center gap-1 overflow-hidden text-left text-sm leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none"
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <span
+          className="min-w-0 truncate"
+          style={active ? shimmerTextStyles : undefined}
+          title={title}
+        >
+          {title}
+        </span>
+        <ChevronRight
+          className={`size-3.5 shrink-0 text-current opacity-70 transition-transform ${open ? 'rotate-90' : ''}`}
+          strokeWidth={1.8}
+        />
+      </button>
+
+      {open && (
+        <CommandShellPanel detail={detail} active={active} commandInfo={commandInfo} />
+      )}
+    </div>
+  )
+}
+
+function CommandShellPanel({
+  detail,
+  active,
+  commandInfo: providedCommandInfo,
+  flush = false,
+}: {
+  detail: WorkDetail
+  active: boolean
+  commandInfo?: ReturnType<typeof commandOutputFromTool>
+  flush?: boolean
+}) {
+  const [copied, setCopied] = React.useState(false)
+  const tool = detail.tool
+  const commandInfo = React.useMemo(
+    () => providedCommandInfo ?? (tool ? commandOutputFromTool(tool) : { command: detail.label, output: '', exitCode: undefined, hasError: false }),
+    [detail.label, providedCommandInfo, tool],
+  )
   const shellOutput = commandInfo.output.trim() ? commandInfo.output : 'No output'
   const shellText = `$ ${commandInfo.command || detail.label}\n\n${shellOutput}`
   const copyText = [`$ ${commandInfo.command || detail.label}`, commandInfo.output].filter(Boolean).join('\n')
@@ -800,51 +864,31 @@ function CommandShellDisclosure({ detail, active }: { detail: WorkDetail; active
   }, [copyText])
 
   return (
-    <div data-streaming-style-part="interleaved-command-row" className="min-w-0">
-      <button
-        type="button"
-        data-streaming-style-part="interleaved-command-title"
-        className="group/command-row flex w-full min-w-0 cursor-pointer cursor-interaction items-center gap-1 overflow-hidden text-left text-sm leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none"
-        onClick={() => setOpen((prev) => !prev)}
-      >
-        <span
-          className="min-w-0 truncate"
-          style={active ? shimmerTextStyles : undefined}
-          title={title}
-        >
-          {title}
-        </span>
-        <ChevronRight
-          className={`size-3.5 shrink-0 text-current opacity-70 transition-transform ${open ? 'rotate-90' : ''}`}
-          strokeWidth={1.8}
-        />
-      </button>
-
-      {open && (
-        <div
-          data-streaming-style-part="interleaved-command-shell"
-          className="relative mt-1 overflow-hidden rounded-lg bg-neutral-100 px-3 pb-8 pt-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300"
-        >
-          <div className="mb-3 flex items-center justify-between gap-2 text-sm leading-5">
-            <span>Shell</span>
-            <button
-              type="button"
-              aria-label="Copy command output"
-              className="inline-flex size-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/5 hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-neutral-100"
-              onClick={copyCommandOutput}
-            >
-              {copied ? <Check className="size-3.5" strokeWidth={1.8} /> : <Copy className="size-3.5" strokeWidth={1.8} />}
-            </button>
-          </div>
-          <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[13px] leading-5 text-neutral-900 dark:text-neutral-100">{shellText}</pre>
-          <div
-            data-streaming-style-part="interleaved-command-status"
-            className="absolute bottom-2 right-3 text-sm leading-5 text-neutral-500 dark:text-neutral-400"
-          >
-            {statusText}
-          </div>
-        </div>
+    <div
+      data-streaming-style-part="interleaved-command-shell"
+      className={clsx(
+        'relative overflow-hidden rounded-lg bg-neutral-100 px-3 pb-8 pt-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300',
+        !flush && 'mt-1',
       )}
+    >
+      <div className="mb-3 flex items-center justify-between gap-2 text-sm leading-5">
+        <span>Shell</span>
+        <button
+          type="button"
+          aria-label="Copy command output"
+          className="inline-flex size-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/5 hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-neutral-100"
+          onClick={copyCommandOutput}
+        >
+          {copied ? <Check className="size-3.5" strokeWidth={1.8} /> : <Copy className="size-3.5" strokeWidth={1.8} />}
+        </button>
+      </div>
+      <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[13px] leading-5 text-neutral-900 dark:text-neutral-100">{shellText}</pre>
+      <div
+        data-streaming-style-part="interleaved-command-status"
+        className="absolute bottom-2 right-3 text-sm leading-5 text-neutral-500 dark:text-neutral-400"
+      >
+        {statusText}
+      </div>
     </div>
   )
 }
@@ -952,6 +996,7 @@ export function SharedInterleavedExploreView({
         ? ListTree
         : SquareTerminal
   const hasDetailRows = workModel.details.length > 0
+  const directCommandShellDetail = getDirectCommandShellDetail(workModel)
   const isExpandable = hasDetailRows && !hasOnlyRedundantSingleDetail(workModel, titlePrefix, isActive)
   const showContent = isExpandable && ((!compactActiveFileChange && isActive) || userToggled)
   const summaryClassName = clsx(
@@ -1024,7 +1069,13 @@ export function SharedInterleavedExploreView({
       {showContent && (
         <div data-streaming-style-part="interleaved-body-wrapper" className="mt-1">
           <div className="space-y-1">
-            {hasDetailRows ? workModel.details.map((detail) => (
+            {directCommandShellDetail ? (
+              <CommandShellPanel
+                detail={directCommandShellDetail}
+                active={directCommandShellDetail.isRunning === true}
+                flush
+              />
+            ) : hasDetailRows ? workModel.details.map((detail) => (
               <WorkDetailRow
                 key={detail.key}
                 detail={detail}
@@ -1046,6 +1097,9 @@ export type SharedStreamingRenderableAgentItem = Extract<
 export const __sharedInterleavedExploreViewTest = {
   buildWorkModel,
   browserHarnessPayloadView,
+  commandOutputFromTool,
   generateWorkSummary,
+  getDirectCommandShellDetail,
   hasOnlyRedundantSingleDetail,
+  shouldRenderCommandShellDisclosure,
 }
