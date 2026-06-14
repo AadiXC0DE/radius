@@ -4,6 +4,7 @@ import type { BrowserTabDisplayTitleSource } from './browser-tab-display-metadat
 export const DEFAULT_TAB_CHROME_TITLE = 'New Tab'
 export const DEFAULT_CHAT_CHROME_TITLE = 'New Chat'
 export const CHAT_NOT_FOUND_CHROME_TITLE = 'Chat not found'
+export const DEFAULT_BROWSER_SHELL_WINDOW_TITLE = 'Sol'
 
 export type BrowserTabChromeTitleLike = {
   displayTitle?: string | null
@@ -26,6 +27,13 @@ export function getBrowserTabChromeTitle(
   if (displayTitle) return displayTitle
   const title = tab?.title?.trim()
   return title || fallback
+}
+
+export function getBrowserShellWindowTitle(
+  activeTab: BrowserTabChromeTitleLike | null | undefined,
+): string {
+  if (!activeTab) return DEFAULT_BROWSER_SHELL_WINDOW_TITLE
+  return getBrowserTabChromeTitle(activeTab)
 }
 
 export function shouldAnimateBrowserTabChromeTitle(tab: BrowserTabChromeTitleLike | null | undefined): boolean {

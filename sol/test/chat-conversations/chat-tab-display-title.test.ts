@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  DEFAULT_BROWSER_SHELL_WINDOW_TITLE,
   CHAT_NOT_FOUND_CHROME_TITLE,
   DEFAULT_CHAT_CHROME_TITLE,
+  getBrowserShellWindowTitle,
   getBrowserTabChromeTitle,
   normalizeChatChromeTitle,
 } from '../../src/renderer/features/tabs/lib/browser-tab-title.ts'
@@ -290,4 +292,31 @@ test('generic chat labels normalize to New Chat and display title wins over raw 
     }),
     DEFAULT_CHAT_CHROME_TITLE,
   )
+})
+
+test('browser shell window title follows the active tab chrome title', () => {
+  assert.equal(
+    getBrowserShellWindowTitle({
+      displayTitle: 'Refactor PR Review',
+      displayTitleSource: 'chat',
+      title: 'Chat',
+    }),
+    'Refactor PR Review',
+  )
+  assert.equal(
+    getBrowserShellWindowTitle({
+      title: 'Example Domain',
+    }),
+    'Example Domain',
+  )
+})
+
+test('browser shell window title has user-facing fallbacks', () => {
+  assert.equal(
+    getBrowserShellWindowTitle({
+      title: '   ',
+    }),
+    'New Tab',
+  )
+  assert.equal(getBrowserShellWindowTitle(null), DEFAULT_BROWSER_SHELL_WINDOW_TITLE)
 })
