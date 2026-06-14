@@ -18,6 +18,11 @@ export type ProjectChatTabGroupInput = {
   workspaceKind?: BrowserShellWorkspaceKind
 }
 
+export type ProjectWorkspaceTabExtras = Pick<
+  BrowserShellTabExtras,
+  'projectPath' | 'projectLabel' | 'workspaceKind' | 'workspaceId' | 'sourceProjectPath'
+>
+
 type ChatTabLike = {
   active?: boolean
   tabId: number
@@ -110,6 +115,18 @@ export function projectWorkspaceForProject(project: ProjectRecord): Extract<Conv
     kind: 'project',
     cwdPath: project.rootPath,
     projectId: project.id,
+  }
+}
+
+export function projectWorkspaceTabExtras(
+  project: ProjectRecord | null | undefined,
+): ProjectWorkspaceTabExtras {
+  return {
+    projectPath: project?.rootPath,
+    projectLabel: project?.label,
+    workspaceKind: project?.kind,
+    workspaceId: project?.workspaceId,
+    sourceProjectPath: project?.sourceProjectPath,
   }
 }
 
@@ -234,11 +251,10 @@ export function migrateChatProjectsState(
 /**
  * Build the input list for `reconcileProjectChatTabGroups`.
  *
- * For every open chat tab whose conversation is bound to a project, emit a
- * group entry keyed by `projectId`. The reconcile pass uses these entries
- * to mint or update the managed pinned tab group. Tabs whose conversations
- * have no project (scratch chats) are intentionally excluded — they remain
- * ungrouped tabs.
+ * Concrete chat URLs are grouped from their conversation's project record; tab
+ * extras are only the compatibility fallback for blank, attached chat tabs.
+ * Tabs whose conversations have no project (scratch chats) are intentionally
+ * excluded — they remain ungrouped tabs.
  */
 export function deriveProjectChatTabGroupInputs(
   tabs: readonly ChatTabLike[],
@@ -260,7 +276,23 @@ export function deriveProjectChatTabGroupInputs(
   const workspaceKindByProjectId = new Map<string, BrowserShellWorkspaceKind>()
   const projectLabelByProjectId = new Map<string, string>()
 
+  const addProjectTab = (project: ProjectRecord, tabId: number) => {
+    const tabIds = tabIdsByProjectId.get(project.id) ?? []
+    tabIds.push(tabId)
+    tabIdsByProjectId.set(project.id, tabIds)
+    projectLabelByProjectId.set(project.id, project.label)
+    if (project.kind) workspaceKindByProjectId.set(project.id, project.kind)
+  }
+
   for (const tab of tabs) {
+    const conversationId = parseChatPageUrl(tab.url)
+    if (conversationId) {
+      const conversation = conversationsById.get(conversationId)
+      const project = getProjectForConversation(conversation, state.projectsById)
+      if (project) addProjectTab(project, tab.tabId)
+      continue
+    }
+
     const extras = state.tabExtrasById?.[tab.tabId]
     if (extras?.projectPath) {
       const project = createProjectRecord(
@@ -274,23 +306,8 @@ export function deriveProjectChatTabGroupInputs(
           sourceProjectPath: extras.sourceProjectPath,
         },
       )
-      const tabIds = tabIdsByProjectId.get(project.id) ?? []
-      tabIds.push(tab.tabId)
-      tabIdsByProjectId.set(project.id, tabIds)
-      projectLabelByProjectId.set(project.id, project.label)
-      if (extras.workspaceKind) workspaceKindByProjectId.set(project.id, extras.workspaceKind)
-      continue
+      addProjectTab(project, tab.tabId)
     }
-
-    const conversationId = parseChatPageUrl(tab.url)
-    const conversation = conversationId ? conversationsById.get(conversationId) : null
-    const project = getProjectForConversation(conversation, state.projectsById)
-    if (!project) continue
-    const tabIds = tabIdsByProjectId.get(project.id) ?? []
-    tabIds.push(tab.tabId)
-    tabIdsByProjectId.set(project.id, tabIds)
-    projectLabelByProjectId.set(project.id, project.label)
-    if (project.kind) workspaceKindByProjectId.set(project.id, project.kind)
   }
 
   return Array.from(tabIdsByProjectId.entries())
