@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { Maximize2, X } from 'lucide-react'
+import { Maximize2, SquarePen, X } from 'lucide-react'
 
 import { useChatConversations } from '@renderer/features/chat/context/chat-conversations-context'
 import { useChatPanel } from '@renderer/features/chat/context/chat-panel-context'
@@ -37,6 +37,7 @@ export function ChatSidePanel() {
   const { mode, activeConversation, expandToFullscreen, close } = useChatPanel()
   const { projectsById, tabExtrasById } = useChatConversations()
   useBrowserShortcut('chat.close-side-panel', close)
+  const handleNewChatClick = React.useCallback(() => undefined, [])
 
   React.useEffect(() => {
     if (mode === 'closed') return
@@ -114,6 +115,11 @@ export function ChatSidePanel() {
           }}
         >
           <div className="flex h-[37px] items-center gap-1 pl-2 pr-1">
+            <HeaderActionButton
+              title="New chat"
+              icon={<SquarePen className="size-[18px]" />}
+              onClick={handleNewChatClick}
+            />
             <div className="flex-1" />
             <HeaderActionButton
               title="Expand chat"

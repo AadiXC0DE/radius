@@ -330,6 +330,9 @@ test('docked chat panel header controls match desktop side-chat top row', () => 
   const actionButtonSource = readBrowserShellSource('src/renderer/features/chat/components/header-action-button.tsx')
 
   assert.match(panelSource, /expandToFullscreen/)
+  assert.match(panelSource, /SquarePen/)
+  assert.match(panelSource, /title="New chat"/)
+  assert.match(panelSource, /onClick=\{handleNewChatClick\}/)
   assert.match(panelSource, /onClick=\{expandToFullscreen\}/)
   assert.doesNotMatch(panelSource, /openChatInNewTab/)
   assert.doesNotMatch(panelSource, /openFullscreenChatTab/)
