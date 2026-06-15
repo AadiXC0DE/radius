@@ -7033,19 +7033,35 @@ html, body, #app {
 }
 
 .browser-shell-skill-menu-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: 0 0 13px;
   width: 13px;
   height: 13px;
   color: #525252;
 }
 
+.browser-shell-skill-menu-icon > svg,
+.browser-shell-skill-menu-icon > img {
+  display: block;
+  width: 13px;
+  height: 13px;
+}
+
+.browser-shell-skill-menu-icon > img {
+  object-fit: cover;
+}
+
 .browser-shell-skill-menu-title {
-  flex: 0 0 auto;
-  overflow: visible;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   color: #525252;
   font-size: 13px;
   font-weight: 500;
   line-height: 16px;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

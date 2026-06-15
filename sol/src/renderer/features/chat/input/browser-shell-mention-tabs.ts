@@ -12,6 +12,8 @@ export type BrowserShellSyntheticMention =
   | { kind: 'all-tabs'; label: string; tabIds: number[]; tabs?: BrowserShellMentionTab[] }
   | { kind: 'tab-group'; label: string; groupId: string; tabIds: number[]; tabs?: BrowserShellMentionTab[] }
 
+export type BrowserShellVisibleSyntheticMention = Extract<BrowserShellSyntheticMention, { kind: 'tab-group' }>
+
 interface MentionContentNode {
   type: 'mention'
   attrs: Record<string, string>
@@ -105,16 +107,8 @@ export function buildTabGroupMentionContent(
 export function syntheticMentionsForTabs(
   tabs: readonly BrowserShellMentionTab[],
   splitTabIds?: readonly number[],
-): BrowserShellSyntheticMention[] {
-  const out: BrowserShellSyntheticMention[] = []
-  if (tabs.length > 1) {
-    out.push({
-      kind: 'all-tabs',
-      label: `All open tabs (${tabs.length})`,
-      tabIds: tabs.map((t) => t.tabId),
-      tabs: [...tabs],
-    })
-  }
+): BrowserShellVisibleSyntheticMention[] {
+  const out: BrowserShellVisibleSyntheticMention[] = []
   if (splitTabIds && splitTabIds.length > 1) {
     const splitIdSet = new Set(splitTabIds)
     out.push({
