@@ -17,44 +17,41 @@
   blockingLabel.frame = NSMakeRect(labelX, y + 2.0, labelWidth, 18.0);
   [self.paneContainer addSubview:blockingLabel];
 
+  NSButton* (^addBlockingCheckbox)(NSDictionary*, NSString*, CGFloat, BOOL, CGFloat) =
+    ^NSButton*(NSDictionary* row, NSString* fallbackTitle, CGFloat rowY, BOOL enabled, CGFloat indent) {
+      NSButton* checkbox = [NSButton checkboxWithTitle:NativeString(DictionaryValue(row, @"label"), fallbackTitle)
+                                                target:self
+                                                action:@selector(performNativeCheckboxAction:)];
+      checkbox.font = [NSFont systemFontOfSize:13];
+      checkbox.state = [DictionaryValue(row, @"checkboxValue") boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
+      checkbox.enabled = enabled && ActionPayloadForRow(row) != nil;
+      objc_setAssociatedObject(checkbox, kActionPayloadKey, ActionPayloadForRow(row), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      checkbox.frame = NSMakeRect(controlX + indent, rowY, controlWidth - indent, 20.0);
+      [self.paneContainer addSubview:checkbox];
+      return checkbox;
+    };
+
+  NSDictionary* contentBlockingRow = RowWithId(rows, @"enable-content-blocking");
+  BOOL contentBlockingEnabled = [DictionaryValue(contentBlockingRow, @"checkboxValue") boolValue];
+  addBlockingCheckbox(contentBlockingRow, @"Content blocking", y, YES, 0.0);
+
   NSDictionary* blockAdsRow = RowWithId(rows, @"block-ads");
-  NSButton* blockAds = [NSButton checkboxWithTitle:NativeString(DictionaryValue(blockAdsRow, @"label"), @"Block ads")
-                                            target:self
-                                            action:@selector(performNativeCheckboxAction:)];
-  blockAds.font = [NSFont systemFontOfSize:13];
-  blockAds.state = [DictionaryValue(blockAdsRow, @"checkboxValue") boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
-  objc_setAssociatedObject(blockAds, kActionPayloadKey, ActionPayloadForRow(blockAdsRow), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  blockAds.frame = NSMakeRect(controlX, y, controlWidth, 20.0);
-  [self.paneContainer addSubview:blockAds];
+  addBlockingCheckbox(blockAdsRow, @"Block ads", y + rowGap, contentBlockingEnabled, 20.0);
 
   NSDictionary* blockTrackersRow = RowWithId(rows, @"block-trackers");
-  NSButton* blockTrackers = [NSButton checkboxWithTitle:NativeString(DictionaryValue(blockTrackersRow, @"label"), @"Block trackers")
-                                                 target:self
-                                                 action:@selector(performNativeCheckboxAction:)];
-  blockTrackers.font = [NSFont systemFontOfSize:13];
-  blockTrackers.state = [DictionaryValue(blockTrackersRow, @"checkboxValue") boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
-  objc_setAssociatedObject(blockTrackers, kActionPayloadKey, ActionPayloadForRow(blockTrackersRow), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  blockTrackers.frame = NSMakeRect(controlX, y + rowGap, controlWidth, 20.0);
-  [self.paneContainer addSubview:blockTrackers];
+  addBlockingCheckbox(blockTrackersRow, @"Block trackers", y + rowGap * 2.0, contentBlockingEnabled, 20.0);
 
   NSDictionary* cookieRow = RowWithId(rows, @"block-cookie-banners");
-  NSButton* cookieBanners = [NSButton checkboxWithTitle:NativeString(DictionaryValue(cookieRow, @"label"), @"Block cookie banners")
-                                                 target:self
-                                                 action:@selector(performNativeCheckboxAction:)];
-  cookieBanners.font = [NSFont systemFontOfSize:13];
-  cookieBanners.state = [DictionaryValue(cookieRow, @"checkboxValue") boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
-  objc_setAssociatedObject(cookieBanners, kActionPayloadKey, ActionPayloadForRow(cookieRow), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  cookieBanners.frame = NSMakeRect(controlX, y + rowGap * 2.0, controlWidth, 20.0);
-  [self.paneContainer addSubview:cookieBanners];
+  addBlockingCheckbox(cookieRow, @"Block cookie banners", y + rowGap * 3.0, contentBlockingEnabled, 20.0);
 
   NSDictionary* advancedRow = RowWithId(rows, @"advanced-privacy-settings");
   NSButton* advanced = [self makeButton:NativeString(DictionaryValue(advancedRow, @"buttonLabel"), @"Advanced Settings")
                                  action:@selector(performNativeRowAction:)];
   objc_setAssociatedObject(advanced, kActionPayloadKey, ActionPayloadForRow(advancedRow), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  advanced.frame = NSMakeRect(controlX, y + rowGap * 3.0 - 3.0, 136.0, 24.0);
+  advanced.frame = NSMakeRect(controlX, y + rowGap * 4.0 - 3.0, 136.0, 24.0);
   [self.paneContainer addSubview:advanced];
 
-  CGFloat dataY = y + rowGap * 5.0;
+  CGFloat dataY = y + rowGap * 6.0;
   NSTextField* dataLabel = [NSTextField labelWithString:@"Data:"];
   dataLabel.font = [NSFont systemFontOfSize:13];
   dataLabel.textColor = NSColor.labelColor;
