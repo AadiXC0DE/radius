@@ -3960,11 +3960,11 @@ html, body, #app {
   background: transparent;
   color: var(--theme-fg-secondary);
   -webkit-app-region: no-drag;
-  cursor: grab;
+  cursor: default;
 }
 
 .tabs-sidebar__group-header:active {
-  cursor: grabbing;
+  cursor: default;
 }
 
 .tabs-sidebar__group-header[data-collapsed='true'] {
@@ -4038,6 +4038,10 @@ html, body, #app {
   font-size: 11.5px;
   font-weight: 600;
   text-align: left;
+}
+
+.tabs-sidebar__group-toggle {
+  cursor: default;
 }
 
 .tabs-sidebar__group-menu {
@@ -4252,7 +4256,7 @@ html, body, #app {
   flex: 1;
   align-items: center;
   gap: 6px;
-  cursor: pointer;
+  cursor: default;
 }
 
 .tabs-sidebar__group-count {
@@ -4909,6 +4913,10 @@ html, body, #app {
   opacity: 0.75;
 }
 
+.tab-group-chip__toggle {
+  cursor: default;
+}
+
 .tab-group-chip__menu {
   opacity: 0;
 }
@@ -4930,7 +4938,7 @@ html, body, #app {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: pointer;
+  cursor: default;
   font-size: 12px;
   font-weight: 600;
   user-select: none;
@@ -4974,7 +4982,7 @@ html, body, #app {
   min-width: 0;
   align-items: center;
   gap: 4px;
-  cursor: pointer;
+  cursor: default;
 }
 
 .tab-group-chip__count {
@@ -5048,7 +5056,7 @@ html, body, #app {
   font-size: 12px;
   font-weight: 600;
   -webkit-app-region: no-drag;
-  cursor: pointer;
+  cursor: default;
   overflow: hidden;
   user-select: none;
   transition:
