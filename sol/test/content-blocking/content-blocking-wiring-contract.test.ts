@@ -111,6 +111,9 @@ test('Sol settings read and write Electron content-blocking prefs', () => {
   const settingsStoreSource = readSource('src/main/features/settings/settings-preferences-store.ts')
   const settingsRouterSource = readSource('src/main/features/settings/settings-router.ts')
   const settingsSnapshotSource = readSource('src/main/features/settings/settings-snapshot-builder.ts')
+  const nativePrivacyRendererSource = readSource(
+    'native/macos-settings/src/controllers/render_rows.inc.mm',
+  )
 
   assert.doesNotMatch(settingsStoreSource, /blockAds/)
   assert.doesNotMatch(settingsStoreSource, /blockTrackers/)
@@ -123,6 +126,20 @@ test('Sol settings read and write Electron content-blocking prefs', () => {
   assert.match(settingsSnapshotSource, /key: 'blockCookieBanners'/)
   assert.match(settingsRouterSource, /setContentBlockingPrefs/)
   assert.match(settingsRouterSource, /reloadActiveTabsForContentBlockingProfile/)
+  assert.match(nativePrivacyRendererSource, /RowWithId\(rows, @"enable-content-blocking"\)/)
+  assert.match(nativePrivacyRendererSource, /contentBlockingEnabled/)
+  assert.match(
+    nativePrivacyRendererSource,
+    /addBlockingCheckbox\(blockAdsRow,\s*@"Block ads"[\s\S]*contentBlockingEnabled/,
+  )
+  assert.match(
+    nativePrivacyRendererSource,
+    /addBlockingCheckbox\(blockTrackersRow,\s*@"Block trackers"[\s\S]*contentBlockingEnabled/,
+  )
+  assert.match(
+    nativePrivacyRendererSource,
+    /addBlockingCheckbox\(cookieRow,\s*@"Block cookie banners"[\s\S]*contentBlockingEnabled/,
+  )
   assert.match(
     settingsRouterSource,
     /case 'update-content-blocking-preference':[\s\S]*setContentBlockingPreference\(action\.key, action\.value\)[\s\S]*reloadActiveTabsForContentBlockingProfile\(\)[\s\S]*scheduleMacPresenterRefresh\(\)/,
