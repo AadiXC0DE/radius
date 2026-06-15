@@ -5,10 +5,12 @@ import { join } from 'node:path'
 
 import {
   buildStartChatCommandUrl,
+  parseNewtabAttachProjectCommandUrl,
   parseNewtabStartChatHtmlContentFromHashUrl,
   parseNewtabStartChatHashCommandUrl,
   parseNewtabStartChatCommandUrl,
   parseNewtabStartChatRuntimeFromHashUrl,
+  sendNewtabAttachProject,
   sendNewtabDefaultBrowserStatusRequest,
   sendNewtabSetDefaultBrowser,
   sendNewtabStartChat,
@@ -107,6 +109,54 @@ test('newtab start-chat hash parser extracts the prompt from same-page fallback 
   assert.equal(parseNewtabStartChatHashCommandUrl('browser-shell://newtab/#start-chat-123?prompt=old'), 'old')
   assert.equal(parseNewtabStartChatHashCommandUrl('sol://newtab/#attach-project-123'), null)
   assert.equal(parseNewtabStartChatHashCommandUrl('https://example.com/#start-chat-123?prompt=x'), null)
+})
+
+test('newtab attach-project carries one request id through bridge and fallback', () => {
+  const posted: Array<{ channel: string; payload: unknown }> = []
+  const previousWindow = (globalThis as typeof globalThis & { window?: unknown }).window
+  let hash = ''
+
+  ;(globalThis as typeof globalThis & { window?: unknown }).window = {
+    location: {
+      set hash(next: string) {
+        hash = next
+      },
+      get hash() {
+        return hash
+      },
+    },
+  }
+
+  try {
+    sendNewtabAttachProject((channel, payload) => posted.push({ channel, payload }))
+  } finally {
+    if (previousWindow === undefined) {
+      delete (globalThis as typeof globalThis & { window?: unknown }).window
+    } else {
+      ;(globalThis as typeof globalThis & { window?: unknown }).window = previousWindow
+    }
+  }
+
+  assert.equal(posted.length, 1)
+  assert.equal(posted[0].channel, 'newtab:attach-project')
+  const payload = posted[0].payload as { requestId?: string }
+  assert.match(payload.requestId ?? '', /^\d+-[a-z0-9]+$/)
+  assert.match(hash, /^attach-project-\d+\?requestId=\d+-[a-z0-9]+$/)
+  assert.deepEqual(
+    parseNewtabAttachProjectCommandUrl(`sol://chat/#${hash}`),
+    { requestId: payload.requestId },
+  )
+  assert.deepEqual(parseNewtabAttachProjectCommandUrl('sol://chat/#attach-project-123'), {})
+})
+
+test('newtab attach-project fallback shares duplicate suppression with the typed bridge', async () => {
+  const commandHandlerSource = await readFile(commandHandlersPath, 'utf8')
+
+  assert.match(commandHandlerSource, /parseNewtabAttachProjectCommandUrl\(rawUrl\)/)
+  assert.match(
+    commandHandlerSource,
+    /shouldSkipDuplicateMessage\('newtab:attach-project', attachProject\)/,
+  )
 })
 
 test('newtab start-chat hash parser carries runtime settings', () => {

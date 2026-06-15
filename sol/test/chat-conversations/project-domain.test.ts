@@ -172,7 +172,7 @@ test('project tab inputs derive concrete chat tabs from the conversation before 
   )
 })
 
-test('project tab inputs still use tab extras for blank attached chat tabs', () => {
+test('project tab inputs ignore stale tab extras for blank chat tabs', () => {
   const worktree = createProjectRecord(
     '/Users/me/.sol/worktrees/abcd/inspector',
     'Worktree 2',
@@ -194,6 +194,34 @@ test('project tab inputs still use tab extras for blank attached chat tabs', () 
   assert.deepEqual(
     deriveProjectChatTabGroupInputs(
       [{ tabId: 1, url: 'sol://chat/' }],
+      state,
+    ),
+    [],
+  )
+})
+
+test('project tab inputs use tab extras for explicitly attached newtab project tabs', () => {
+  const worktree = createProjectRecord(
+    '/Users/me/.sol/worktrees/abcd/inspector',
+    'Worktree 2',
+    10,
+    undefined,
+    { kind: 'worktree', workspaceId: 'worktree:abcd' },
+  )
+  const state = emptyState()
+  state.projectsById = { [worktree.id]: worktree }
+  state.tabExtrasById = {
+    1: {
+      projectPath: worktree.rootPath,
+      projectLabel: worktree.label,
+      workspaceKind: 'worktree',
+      workspaceId: worktree.workspaceId,
+    },
+  }
+
+  assert.deepEqual(
+    deriveProjectChatTabGroupInputs(
+      [{ tabId: 1, url: 'sol://chat/?projectAttached=1&projectLabel=Worktree+2' }],
       state,
     ),
     [{ name: 'Worktree 2', projectId: worktree.id, tabIds: [1], workspaceKind: 'worktree' }],

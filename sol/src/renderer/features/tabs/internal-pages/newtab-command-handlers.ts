@@ -1,8 +1,8 @@
 import {
   isNewtabAttachFilesCommandUrl,
-  isNewtabAttachProjectCommandUrl,
   isNewtabRemoveProjectCommandUrl,
   parseNewtabOpenUrlHashCommandUrl,
+  parseNewtabAttachProjectCommandUrl,
   parseNewtabSelectRecentProjectCommandUrl,
   parseNewtabStartChatHtmlContentFromHashUrl,
   parseNewtabStartChatHashCommandUrl,
@@ -140,7 +140,8 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     channel: PageMessageChannel,
     dispatch: (request: { browserTabId: number }) => void,
   ) => (payload: unknown) => {
-    if (shouldSkipDuplicateMessage(channel, payload)) return
+    const duplicate = shouldSkipDuplicateMessage(channel, payload)
+    if (duplicate) return
     dispatch({ browserTabId: activeWebContents.id })
   }
 
@@ -220,10 +221,6 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     run: () => void
   }> = [
     {
-      isMatch: isNewtabAttachProjectCommandUrl,
-      run: () => onAttachProject({ browserTabId: activeWebContents.id }),
-    },
-    {
       isMatch: isNewtabAttachFilesCommandUrl,
       run: () => onAttachFiles({ browserTabId: activeWebContents.id }),
     },
@@ -235,6 +232,21 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
 
   const tryHandleSimpleHashCommand = (rawUrl: string | undefined): boolean => {
     if (!rawUrl) return false
+    const attachProject = parseNewtabAttachProjectCommandUrl(rawUrl)
+    if (attachProject) {
+      const alreadyHandled = markUrlHandledOnce(state, rawUrl)
+      if (alreadyHandled) {
+        return true
+      }
+      const duplicate = shouldSkipDuplicateMessage('newtab:attach-project', attachProject)
+      if (duplicate) {
+        clearWebContentsHash(typed)
+        return true
+      }
+      onAttachProject({ browserTabId: activeWebContents.id })
+      clearWebContentsHash(typed)
+      return true
+    }
     for (const command of SIMPLE_HASH_COMMANDS) {
       if (!command.isMatch(rawUrl)) continue
       if (markUrlHandledOnce(state, rawUrl)) return true

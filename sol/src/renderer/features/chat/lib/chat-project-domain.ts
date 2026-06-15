@@ -1,4 +1,5 @@
 import { parseChatPageUrl } from '../../../../shared/chat/chat-url.ts'
+import { isNewtabUrl } from '../../../../shared/internal-pages/urls.ts'
 
 import type {
   BrowserShellChatConversation,
@@ -248,13 +249,22 @@ export function migrateChatProjectsState(
   }
 }
 
+function isProjectAttachedNewtabUrl(rawUrl: string | undefined | null): boolean {
+  if (!isNewtabUrl(rawUrl)) return false
+  try {
+    return new URL(rawUrl).searchParams.get('projectAttached') === '1'
+  } catch {
+    return false
+  }
+}
+
 /**
  * Build the input list for `reconcileProjectChatTabGroups`.
  *
- * Concrete chat URLs are grouped from their conversation's project record; tab
- * extras are only the compatibility fallback for blank, attached chat tabs.
- * Tabs whose conversations have no project (scratch chats) are intentionally
- * excluded — they remain ungrouped tabs.
+ * Concrete chat URLs are grouped from their conversation's project record. A
+ * blank newtab can join a project group only after the page URL records an
+ * explicit project attachment, so ordinary Ctrl+T tabs stay ungrouped even if
+ * stale renderer extras still exist for their numeric tab id.
  */
 export function deriveProjectChatTabGroupInputs(
   tabs: readonly ChatTabLike[],
@@ -286,28 +296,27 @@ export function deriveProjectChatTabGroupInputs(
 
   for (const tab of tabs) {
     const conversationId = parseChatPageUrl(tab.url)
+    let project: ProjectRecord | null = null
     if (conversationId) {
       const conversation = conversationsById.get(conversationId)
-      const project = getProjectForConversation(conversation, state.projectsById)
-      if (project) addProjectTab(project, tab.tabId)
-      continue
+      project = getProjectForConversation(conversation, state.projectsById)
+    } else if (isProjectAttachedNewtabUrl(tab.url)) {
+      const extras = state.tabExtrasById?.[tab.tabId]
+      if (extras?.projectPath) {
+        project = createProjectRecord(
+          extras.projectPath,
+          extras.projectLabel,
+          Date.now(),
+          state.projectsById[projectIdForRootPath(extras.projectPath)],
+          {
+            kind: extras.workspaceKind,
+            workspaceId: extras.workspaceId,
+            sourceProjectPath: extras.sourceProjectPath,
+          },
+        )
+      }
     }
-
-    const extras = state.tabExtrasById?.[tab.tabId]
-    if (extras?.projectPath) {
-      const project = createProjectRecord(
-        extras.projectPath,
-        extras.projectLabel,
-        Date.now(),
-        state.projectsById[projectIdForRootPath(extras.projectPath)],
-        {
-          kind: extras.workspaceKind,
-          workspaceId: extras.workspaceId,
-          sourceProjectPath: extras.sourceProjectPath,
-        },
-      )
-      addProjectTab(project, tab.tabId)
-    }
+    if (project) addProjectTab(project, tab.tabId)
   }
 
   return Array.from(tabIdsByProjectId.entries())

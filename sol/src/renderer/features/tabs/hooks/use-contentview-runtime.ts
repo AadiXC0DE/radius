@@ -76,7 +76,6 @@ import {
   nativeIdFromTabGroupId,
   parseTabGroupsSnapshot,
   pruneTabGroups,
-  reconcileProjectChatTabGroups,
   renameTabGroup as renameTabGroupModel,
   restorePinnedTabIdsFromSnapshot,
   restoreTabGroupsFromSnapshot,
@@ -98,7 +97,6 @@ import {
   type TabGroupMembershipTarget,
   type TabGroup,
 } from '@renderer/features/tabs/groups/tab-groups'
-import type { ProjectChatTabGroupInput } from '@renderer/features/chat/lib/chat-project-domain'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import {
   getBrowserTabFaviconsForUrl,
@@ -352,7 +350,7 @@ function createNativeTabGroupForExistingGroup(group: TabGroup): number | null {
 
 function restoreNativeTabGroupModels(restoredGroups: readonly TabGroup[]): TabGroup[] {
   return restoredGroups.map((group) => {
-    if (group.managed || group.kind === 'project-chat') {
+    if (group.managed === true) {
       return group
     }
     try {
@@ -3661,6 +3659,8 @@ export function useContentViewRuntime(options: {
     managed?: boolean
     collapsed?: boolean
     pinned?: boolean
+    projectId?: string
+    workspaceKind?: TabGroup['workspaceKind']
   }) => {
     let createdGroupId = createTabGroupId()
     let nativeGroupId: number | undefined
@@ -3683,6 +3683,8 @@ export function useContentViewRuntime(options: {
         managed: options?.managed,
         collapsed: options?.collapsed,
         pinned: options?.pinned,
+        projectId: options?.projectId,
+        workspaceKind: options?.workspaceKind,
       })
       return nativeGroupId
         ? next.map((group) => group.id === createdGroupId
@@ -3690,8 +3692,9 @@ export function useContentViewRuntime(options: {
           : group)
         : next
     })
+    syncTabs()
     return createdGroupId
-  }, [tabGroups])
+  }, [syncTabs, tabGroups])
 
   const renameTabGroup = React.useCallback((groupId: string, name: string) => {
     const group = tabGroups.find((candidate) => candidate.id === groupId)
@@ -3777,11 +3780,6 @@ export function useContentViewRuntime(options: {
   const addTab = React.useCallback(async (rawValue?: string): Promise<number | null> => {
     return createTab(rawValue, true)
   }, [createTab])
-
-  const reconcileManagedProjectTabGroups = React.useCallback((projectGroups: readonly ProjectChatTabGroupInput[]) => {
-    const orderedTabIds = manager.list().map((handle) => handle.id)
-    setTabGroups((prev) => reconcileProjectChatTabGroups(prev, orderedTabIds, projectGroups))
-  }, [manager])
 
   const toggleTabGroupCollapsed = React.useCallback((groupId: string) => {
     const nextActiveTabId = tabToActivateAfterSingleTabGroupCollapse(
@@ -4642,7 +4640,6 @@ export function useContentViewRuntime(options: {
     addTabToGroup,
     addTabToGroupRight,
     restoreTabGroupMembership,
-    reconcileManagedProjectTabGroups,
     renameTabGroup,
     toggleTabGroupCollapsed,
     setTabGroupPinned,
@@ -4725,7 +4722,6 @@ export function useContentViewRuntime(options: {
     openAdvancedSettings,
     openPrintPreview,
     primeTabTearOutPreview,
-    reconcileManagedProjectTabGroups,
     reload,
     renameTabGroup,
     reorderTab,
