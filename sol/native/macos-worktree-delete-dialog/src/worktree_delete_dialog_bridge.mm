@@ -1,0 +1,1058 @@
+// Browser-shell native module: macOS worktree create/delete dialogs.
+//
+// Presents a full-content AppKit overlay view with a native-drawn translucent
+// scrim and Sol-styled dialog card. The overlay is inserted as the top
+// AppKit sibling in the host window's content view so it can sit above Electron
+// ContentsView/WebContentsView surfaces that renderer DOM cannot cover.
+
+#import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
+
+#include <node_api.h>
+#include <memory>
+#include <string>
+
+namespace {
+
+NSString* GetStringArgument(napi_env env, napi_value value) {
+  size_t length = 0;
+  if (napi_get_value_string_utf8(env, value, nullptr, 0, &length) != napi_ok) {
+    return nil;
+  }
+  std::string buffer(length + 1, '\0');
+  if (napi_get_value_string_utf8(env, value, buffer.data(), buffer.size(),
+        &length) != napi_ok) {
+    return nil;
+  }
+  return [[NSString alloc] initWithUTF8String:buffer.c_str()];
+}
+
+NSView* SourceViewFromHandleBuffer(napi_env env, napi_value value) {
+  void* data = nullptr;
+  size_t length = 0;
+  if (napi_get_buffer_info(env, value, &data, &length) != napi_ok ||
+      length < sizeof(NSView*)) {
+    return nil;
+  }
+  void* raw = nullptr;
+  memcpy(&raw, data, sizeof(raw));
+  return (__bridge NSView*)raw;
+}
+
+NSDictionary* ParseJsonPayload(NSString* json) {
+  if (json.length == 0) return nil;
+  NSData* data = [json dataUsingEncoding:NSUTF8StringEncoding];
+  if (!data) return nil;
+  id object = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+  return [object isKindOfClass:[NSDictionary class]] ? (NSDictionary*)object
+                                                     : nil;
+}
+
+napi_value CreateBoolean(napi_env env, bool value) {
+  napi_value result;
+  napi_get_boolean(env, value, &result);
+  return result;
+}
+
+NSString* StringFromPayload(NSDictionary* payload,
+  NSString* key,
+  NSString* fallback) {
+  id raw = payload[key];
+  return [raw isKindOfClass:[NSString class]] ? (NSString*)raw : fallback;
+}
+
+BOOL IsDarkPayload(NSDictionary* payload) {
+  return [StringFromPayload(payload, @"appearance", @"light")
+    isEqualToString:@"dark"];
+}
+
+BOOL IsDangerPayload(NSDictionary* payload) {
+  return [StringFromPayload(payload, @"primaryKind", @"primary")
+    isEqualToString:@"danger"];
+}
+
+NSColor* ColorRGB(int red, int green, int blue, CGFloat alpha = 1.0) {
+  return [NSColor colorWithSRGBRed:red / 255.0
+                             green:green / 255.0
+                              blue:blue / 255.0
+                             alpha:alpha];
+}
+
+NSColor* CardBackground(BOOL dark) {
+  return dark ? ColorRGB(35, 36, 40, 0.94) : ColorRGB(252, 252, 253, 0.96);
+}
+
+NSColor* TitleColor(BOOL dark) {
+  return dark ? ColorRGB(241, 243, 245) : ColorRGB(31, 35, 40);
+}
+
+NSColor* DetailColor(BOOL dark) {
+  return dark ? ColorRGB(241, 243, 245, 0.72) : ColorRGB(31, 35, 40, 0.72);
+}
+
+NSColor* BorderColor(BOOL dark) {
+  return dark ? [NSColor.whiteColor colorWithAlphaComponent:0.12]
+              : ColorRGB(31, 35, 40, 0.12);
+}
+
+NSColor* SecondaryButtonBackground(BOOL dark) {
+  return dark ? [NSColor.whiteColor colorWithAlphaComponent:0.08]
+              : [NSColor.whiteColor colorWithAlphaComponent:0.88];
+}
+
+NSColor* SecondaryButtonText(BOOL dark) {
+  return dark ? ColorRGB(241, 243, 245) : ColorRGB(31, 35, 40);
+}
+
+NSColor* PrimaryButtonBackground(BOOL dark) {
+  return dark ? ColorRGB(241, 243, 245) : ColorRGB(29, 29, 32);
+}
+
+NSColor* PrimaryButtonText(BOOL dark) {
+  return dark ? ColorRGB(29, 29, 32) : NSColor.whiteColor;
+}
+
+NSColor* DangerButtonBackground() {
+  return ColorRGB(192, 54, 44);
+}
+
+NSAttributedString* ButtonTitle(NSString* title,
+  NSColor* color,
+  NSFontWeight weight = NSFontWeightRegular) {
+  return [[NSAttributedString alloc]
+    initWithString:title ?: @""
+        attributes:@{
+          NSForegroundColorAttributeName : color,
+          NSFontAttributeName : [NSFont systemFontOfSize:14 weight:weight],
+        }];
+}
+
+NSAttributedString* ButtonTitleWithSize(NSString* title,
+  NSColor* color,
+  CGFloat size,
+  NSFontWeight weight = NSFontWeightRegular) {
+  return [[NSAttributedString alloc]
+    initWithString:title ?: @""
+        attributes:@{
+          NSForegroundColorAttributeName : color,
+          NSFontAttributeName : [NSFont systemFontOfSize:size weight:weight],
+        }];
+}
+
+CGFloat TextHeight(NSString* text, NSFont* font, CGFloat width) {
+  if (text.length == 0) return 0.0;
+  NSRect rect =
+    [text boundingRectWithSize:NSMakeSize(width, CGFLOAT_MAX)
+                       options:NSStringDrawingUsesLineFragmentOrigin |
+                               NSStringDrawingUsesFontLeading
+                    attributes:@{NSFontAttributeName : font}];
+  return ceil(rect.size.height);
+}
+
+NSString* TrimmedString(NSString* value);
+NSString* DialogCallbackPayload(NSString* decision,
+  NSString* value,
+  BOOL returnsJson);
+NSRect OverlayRectInContainer(NSView* sourceView, NSView* containerView);
+
+} // namespace
+
+@class BSWorktreeDeleteDialogSession;
+NSMutableDictionary<NSString*, BSWorktreeDeleteDialogSession*>*
+WorktreeDialogSessions();
+
+@interface BSWorktreeDeleteFlippedView : NSView
+@end
+
+@implementation BSWorktreeDeleteFlippedView
+- (BOOL)isFlipped {
+  return YES;
+}
+@end
+
+@interface BSWorktreeDialogInputCell : NSTextFieldCell
+@end
+
+@implementation BSWorktreeDialogInputCell
+
+- (NSRect)textRectForBounds:(NSRect)rect {
+  rect.origin.x += 12.0;
+  rect.size.width -= 24.0;
+  rect.origin.y += floor((rect.size.height - 18.0) / 2.0);
+  rect.size.height = 18.0;
+  return rect;
+}
+
+- (NSRect)drawingRectForBounds:(NSRect)rect {
+  return [self textRectForBounds:rect];
+}
+
+- (NSRect)editingRectForBounds:(NSRect)rect {
+  return [self textRectForBounds:rect];
+}
+
+- (void)selectWithFrame:(NSRect)rect
+                 inView:(NSView*)controlView
+                 editor:(NSText*)textObj
+               delegate:(id)delegate
+                  start:(NSInteger)selStart
+                 length:(NSInteger)selLength {
+  [super selectWithFrame:[self textRectForBounds:rect]
+                  inView:controlView
+                  editor:textObj
+                delegate:delegate
+                   start:selStart
+                  length:selLength];
+}
+
+- (void)editWithFrame:(NSRect)rect
+               inView:(NSView*)controlView
+               editor:(NSText*)textObj
+             delegate:(id)delegate
+                event:(NSEvent*)event {
+  [super editWithFrame:[self textRectForBounds:rect]
+                inView:controlView
+                editor:textObj
+              delegate:delegate
+                 event:event];
+}
+
+@end
+
+@interface BSWorktreeCloseButton : NSButton
+@property(nonatomic, assign) BOOL dark;
+@property(nonatomic, assign) BOOL hovering;
+@property(nonatomic, strong) NSTrackingArea* hoverTrackingArea;
+@end
+
+@implementation BSWorktreeCloseButton
+
+- (instancetype)initWithFrame:(NSRect)frame {
+  self = [super initWithFrame:frame];
+  if (self) {
+    self.bordered = NO;
+    self.wantsLayer = YES;
+    self.buttonType = NSButtonTypeMomentaryChange;
+    self.layer.cornerRadius = 14.0;
+    self.layer.masksToBounds = YES;
+    [self updateAppearance];
+  }
+  return self;
+}
+
+- (void)setDark:(BOOL)dark {
+  _dark = dark;
+  [self updateAppearance];
+}
+
+- (void)setHovering:(BOOL)hovering {
+  _hovering = hovering;
+  [self updateAppearance];
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (self.hoverTrackingArea) {
+    [self removeTrackingArea:self.hoverTrackingArea];
+  }
+  self.hoverTrackingArea =
+    [[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                 options:NSTrackingMouseEnteredAndExited |
+                                         NSTrackingActiveInKeyWindow |
+                                         NSTrackingInVisibleRect
+                                   owner:self
+                                userInfo:nil];
+  [self addTrackingArea:self.hoverTrackingArea];
+}
+
+- (void)mouseEntered:(NSEvent*)event {
+  (void)event;
+  self.hovering = YES;
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  (void)event;
+  self.hovering = NO;
+}
+
+- (void)updateAppearance {
+  if (!self.layer) return;
+  NSColor* background =
+    self.hovering ? (self.dark ? [NSColor.whiteColor colorWithAlphaComponent:0.10]
+                               : ColorRGB(31, 35, 40, 0.08))
+                  : NSColor.clearColor;
+  self.layer.backgroundColor = background.CGColor;
+  NSColor* color =
+    self.dark
+      ? [NSColor.whiteColor colorWithAlphaComponent:self.hovering ? 0.88 : 0.62]
+      : ColorRGB(31, 35, 40, self.hovering ? 0.82 : 0.58);
+  self.attributedTitle =
+    ButtonTitleWithSize(@"×", color, 17.0, NSFontWeightRegular);
+}
+
+@end
+
+@interface BSWorktreeDeleteDialogRootView : BSWorktreeDeleteFlippedView
+@property(nonatomic, weak) BSWorktreeDeleteDialogSession* session;
+@property(nonatomic, strong) NSView* cardView;
+@property(nonatomic, assign) BOOL dark;
+@end
+
+@interface BSWorktreeDialogCardView : BSWorktreeDeleteFlippedView
+@property(nonatomic, weak) BSWorktreeDeleteDialogSession* session;
+@end
+
+@interface BSWorktreeDeleteDialogSession : NSObject <NSTextFieldDelegate>
+@property(nonatomic, copy) NSString* promptId;
+@property(nonatomic, weak) NSWindow* parentWindow;
+@property(nonatomic, weak) NSView* sourceView;
+@property(nonatomic, weak) NSView* containerView;
+@property(nonatomic, strong) BSWorktreeDeleteDialogRootView* overlayView;
+@property(nonatomic, weak) NSTextField* inputField;
+@property(nonatomic, weak) NSTextField* validationLabel;
+@property(nonatomic, weak) NSButton* primaryButton;
+@property(nonatomic, assign) BOOL resolved;
+@property(nonatomic, assign) BOOL hasCancel;
+@property(nonatomic, assign) BOOL requiresInput;
+@property(nonatomic, assign) BOOL returnsJson;
+@property(nonatomic, assign) napi_threadsafe_function tsfn;
+@property(nonatomic, copy) NSString* validationMessage;
+@property(nonatomic, strong) id keyMonitor;
+@property(nonatomic, strong) id parentCloseObserver;
+@property(nonatomic, strong) id parentMoveObserver;
+@property(nonatomic, strong) id parentResizeObserver;
+- (void)resolveWithDecision:(NSString*)decision;
+- (void)resolveWithDecision:(NSString*)decision value:(NSString*)value;
+- (void)closeWithoutCallback;
+- (void)updateInputAppearanceFocused:(BOOL)focused;
+- (void)primaryClicked:(id)sender;
+- (void)cancelClicked:(id)sender;
+- (void)closeClicked:(id)sender;
+- (void)parentFrameChanged;
+@end
+
+@implementation BSWorktreeDeleteDialogRootView
+
+- (BOOL)acceptsFirstResponder {
+  return YES;
+}
+
+- (void)centerCard {
+  if (!self.cardView) return;
+  NSRect frame = self.cardView.frame;
+  frame.origin.x = floor((self.bounds.size.width - frame.size.width) / 2.0);
+  frame.origin.y = floor((self.bounds.size.height - frame.size.height) / 2.0);
+  self.cardView.frame = frame;
+}
+
+- (void)layout {
+  [super layout];
+  [self centerCard];
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+  (void)dirtyRect;
+  NSColor* fill = self.dark ? ColorRGB(2, 6, 23, 0.28)
+                            : ColorRGB(15, 23, 42, 0.16);
+  [fill setFill];
+  NSRectFill(self.bounds);
+}
+
+- (void)mouseDown:(NSEvent*)event {
+  NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+  if (self.cardView && NSPointInRect(point, self.cardView.frame)) {
+    return;
+  }
+  [self.session resolveWithDecision:self.session.hasCancel ? @"cancel"
+                                                           : @"dismiss"];
+}
+
+@end
+
+@implementation BSWorktreeDialogCardView
+
+- (BOOL)acceptsFirstResponder {
+  return YES;
+}
+
+- (BOOL)view:(NSView*)view isDescendantOf:(NSView*)ancestor {
+  for (NSView* current = view; current; current = current.superview) {
+    if (current == ancestor) return YES;
+  }
+  return NO;
+}
+
+- (void)mouseDown:(NSEvent*)event {
+  NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+  NSView* hitView = [self hitTest:point];
+  BOOL clickedInput =
+    self.session.inputField &&
+    [self view:hitView
+      isDescendantOf:self.session.inputField];
+  BOOL clickedButton = [hitView isKindOfClass:[NSButton class]];
+  if (clickedInput || clickedButton) return;
+  [self.session.parentWindow makeFirstResponder:self];
+}
+
+@end
+
+@implementation BSWorktreeDeleteDialogSession
+
+- (void)dealloc {
+  [self removeObservers];
+}
+
+- (void)removeObservers {
+  NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+  if (self.parentCloseObserver) {
+    [center removeObserver:self.parentCloseObserver];
+    self.parentCloseObserver = nil;
+  }
+  if (self.parentMoveObserver) {
+    [center removeObserver:self.parentMoveObserver];
+    self.parentMoveObserver = nil;
+  }
+  if (self.parentResizeObserver) {
+    [center removeObserver:self.parentResizeObserver];
+    self.parentResizeObserver = nil;
+  }
+  if (self.keyMonitor) {
+    [NSEvent removeMonitor:self.keyMonitor];
+    self.keyMonitor = nil;
+  }
+}
+
+- (void)resolveWithDecision:(NSString*)decision {
+  [self resolveWithDecision:decision value:nil];
+}
+
+- (void)resolveWithDecision:(NSString*)decision value:(NSString*)value {
+  if (self.resolved) return;
+  self.resolved = YES;
+
+  if (self.tsfn) {
+    NSString* callbackPayload =
+      DialogCallbackPayload(decision ?: @"dismiss", value, self.returnsJson);
+    auto* payload = new std::string([callbackPayload UTF8String]);
+    napi_acquire_threadsafe_function(self.tsfn);
+    napi_call_threadsafe_function(self.tsfn, payload, napi_tsfn_blocking);
+    napi_release_threadsafe_function(self.tsfn, napi_tsfn_release);
+    self.tsfn = nullptr;
+  }
+
+  [self closeWithoutCallback];
+}
+
+- (void)closeWithoutCallback {
+  [self removeObservers];
+  [self.overlayView removeFromSuperview];
+  self.overlayView = nil;
+  self.parentWindow = nil;
+  self.sourceView = nil;
+  self.containerView = nil;
+  [WorktreeDialogSessions() removeObjectForKey:self.promptId];
+}
+
+- (void)updateInputAppearanceFocused:(BOOL)focused {
+  if (!self.inputField.layer) return;
+  BOOL dark = self.overlayView.dark;
+  self.inputField.layer.borderColor =
+    (focused ? (dark ? [NSColor.whiteColor colorWithAlphaComponent:0.24]
+                     : ColorRGB(31, 35, 40, 0.28))
+             : BorderColor(dark))
+      .CGColor;
+  self.inputField.layer.borderWidth = 1.0;
+}
+
+- (void)primaryClicked:(id)sender {
+  if (self.requiresInput) {
+    NSString* value = TrimmedString(self.inputField.stringValue ?: @"");
+    if (value.length == 0) {
+      self.validationLabel.stringValue =
+        self.validationMessage ?: @"Worktree name is required.";
+      self.validationLabel.hidden = NO;
+      [self.parentWindow makeFirstResponder:self.inputField];
+      return;
+    }
+    [self resolveWithDecision:@"accept" value:value];
+    return;
+  }
+  [self resolveWithDecision:@"accept" value:nil];
+}
+
+- (void)cancelClicked:(id)sender {
+  [self resolveWithDecision:self.hasCancel ? @"cancel" : @"dismiss"];
+}
+
+- (void)closeClicked:(id)sender {
+  [self resolveWithDecision:self.hasCancel ? @"cancel" : @"dismiss"];
+}
+
+- (void)parentFrameChanged {
+  if (!self.overlayView || !self.sourceView || !self.containerView ||
+      !self.sourceView.window) {
+    return;
+  }
+  NSRect rect = OverlayRectInContainer(self.sourceView, self.containerView);
+  if (NSIsEmptyRect(rect)) return;
+  self.overlayView.frame = rect;
+  [self.containerView addSubview:self.overlayView
+                      positioned:NSWindowAbove
+                      relativeTo:nil];
+}
+
+- (void)controlTextDidChange:(NSNotification*)notification {
+  (void)notification;
+  BOOL hasValue = TrimmedString(self.inputField.stringValue ?: @"").length > 0;
+  self.primaryButton.enabled = hasValue;
+  if (hasValue) {
+    self.validationLabel.hidden = YES;
+  }
+}
+
+- (void)controlTextDidBeginEditing:(NSNotification*)notification {
+  (void)notification;
+  [self updateInputAppearanceFocused:YES];
+}
+
+- (void)controlTextDidEndEditing:(NSNotification*)notification {
+  (void)notification;
+  [self updateInputAppearanceFocused:NO];
+}
+
+@end
+
+NSMutableDictionary<NSString*, BSWorktreeDeleteDialogSession*>*
+WorktreeDialogSessions() {
+  static NSMutableDictionary<NSString*, BSWorktreeDeleteDialogSession*>*
+    sessions;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    sessions = [[NSMutableDictionary alloc] init];
+  });
+  return sessions;
+}
+
+namespace {
+
+void TsfnInvokeJsCallback(napi_env env,
+  napi_value js_callback,
+  void* /*ctx*/,
+  void* data) {
+  std::unique_ptr<std::string> decision(static_cast<std::string*>(data));
+  if (!env || !js_callback) return;
+  napi_value undefined;
+  napi_get_undefined(env, &undefined);
+  napi_value arg;
+  if (napi_create_string_utf8(env, decision->c_str(), decision->size(), &arg) !=
+      napi_ok) {
+    return;
+  }
+  napi_call_function(env, undefined, js_callback, 1, &arg, nullptr);
+}
+
+NSString* TrimmedString(NSString* value) {
+  return [value ?: @"" stringByTrimmingCharactersInSet:
+      NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+
+NSString* DialogCallbackPayload(NSString* decision,
+  NSString* value,
+  BOOL returnsJson) {
+  if (!returnsJson) return decision ?: @"dismiss";
+
+  NSMutableDictionary* result = [@{
+    @"decision" : decision ?: @"dismiss",
+  } mutableCopy];
+  if (value) {
+    result[@"value"] = value;
+  }
+  NSData* data = [NSJSONSerialization dataWithJSONObject:result
+                                                 options:0
+                                                   error:nil];
+  if (!data) return @"{\"decision\":\"dismiss\"}";
+  NSString* json = [[NSString alloc] initWithData:data
+                                         encoding:NSUTF8StringEncoding];
+  return json ?: @"{\"decision\":\"dismiss\"}";
+}
+
+NSTextField* Label(NSString* text,
+  NSFont* font,
+  NSColor* color,
+  BOOL wraps) {
+  NSTextField* label = [[NSTextField alloc] initWithFrame:NSZeroRect];
+  label.editable = NO;
+  label.bezeled = NO;
+  label.drawsBackground = NO;
+  label.selectable = NO;
+  label.font = font;
+  label.textColor = color;
+  label.stringValue = text ?: @"";
+  if (wraps) {
+    label.lineBreakMode = NSLineBreakByWordWrapping;
+    label.cell.wraps = YES;
+    label.cell.usesSingleLineMode = NO;
+  } else {
+    label.lineBreakMode = NSLineBreakByTruncatingTail;
+    label.cell.usesSingleLineMode = YES;
+  }
+  return label;
+}
+
+NSButton* StyledButton(NSString* title,
+  id target,
+  SEL action,
+  NSRect frame,
+  NSColor* fill,
+  NSColor* textColor,
+  NSColor* border,
+  NSFontWeight weight = NSFontWeightRegular) {
+  NSButton* button = [NSButton buttonWithTitle:title ?: @""
+                                        target:target
+                                        action:action];
+  button.bordered = NO;
+  button.wantsLayer = YES;
+  button.layer.backgroundColor = fill.CGColor;
+  button.layer.cornerRadius = 10.0;
+  button.layer.masksToBounds = YES;
+  button.attributedTitle = ButtonTitle(title, textColor, weight);
+  button.frame = frame;
+  if (border) {
+    button.layer.borderColor = border.CGColor;
+    button.layer.borderWidth = 1.0;
+  }
+  return button;
+}
+
+NSButton* CloseButton(BSWorktreeDeleteDialogSession* session,
+  BOOL dark,
+  NSRect frame) {
+  BSWorktreeCloseButton* button =
+    [[BSWorktreeCloseButton alloc] initWithFrame:frame];
+  button.dark = dark;
+  button.target = session;
+  button.action = @selector(closeClicked:);
+  return button;
+}
+
+NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
+  NSDictionary* payload) {
+  const BOOL dark = IsDarkPayload(payload);
+  const BOOL danger = IsDangerPayload(payload);
+  NSString* title = StringFromPayload(payload, @"title", @"Delete worktree?");
+  NSString* detail = StringFromPayload(payload, @"detail", @"");
+  NSString* primaryLabel =
+    StringFromPayload(payload, @"primaryLabel", @"Delete");
+  NSString* cancelLabel = StringFromPayload(payload, @"cancelLabel", @"");
+  NSString* defaultValue = StringFromPayload(payload, @"defaultValue", @"");
+  BOOL requiresInput =
+    [StringFromPayload(payload, @"dialogKind", @"confirmation")
+      isEqualToString:@"input"];
+  session.hasCancel = cancelLabel.length > 0;
+  session.requiresInput = requiresInput;
+  session.validationMessage =
+    StringFromPayload(payload, @"validationMessage",
+      @"Worktree name is required.");
+
+  const CGFloat cardWidth = 420.0;
+  const CGFloat padding = 20.0;
+  const CGFloat closeSize = 28.0;
+  const CGFloat inputHeight = 40.0;
+  const CGFloat contentWidth = cardWidth - (padding * 2.0);
+  NSFont* titleFont = [NSFont systemFontOfSize:19 weight:NSFontWeightSemibold];
+  NSFont* detailFont = [NSFont systemFontOfSize:13 weight:NSFontWeightRegular];
+  NSFont* inputFont = [NSFont systemFontOfSize:14 weight:NSFontWeightRegular];
+  CGFloat detailHeight =
+    MAX(36.0, MIN(74.0, TextHeight(detail, detailFont, contentWidth)));
+  CGFloat contentBottom = padding + 31.0 + detailHeight;
+  CGFloat inputY = contentBottom + 14.0;
+  CGFloat validationY = inputY + inputHeight + 2.0;
+  CGFloat buttonY = requiresInput ? inputY + inputHeight + 14.0
+                                  : contentBottom + 16.0;
+  CGFloat cardHeight = buttonY + 32.0 + padding;
+
+  BSWorktreeDialogCardView* card =
+    [[BSWorktreeDialogCardView alloc]
+      initWithFrame:NSMakeRect(0, 0, cardWidth, cardHeight)];
+  card.session = session;
+  card.wantsLayer = YES;
+  card.layer.backgroundColor = CardBackground(dark).CGColor;
+  card.layer.cornerRadius = 16.0;
+  if (@available(macOS 10.15, *)) {
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+  }
+  card.layer.borderColor = BorderColor(dark).CGColor;
+  card.layer.borderWidth = 1.0;
+  card.layer.shadowColor = NSColor.blackColor.CGColor;
+  card.layer.shadowOpacity = dark ? 0.38 : 0.24;
+  card.layer.shadowRadius = 28.0;
+  card.layer.shadowOffset = NSMakeSize(0, -14);
+
+  NSTextField* titleLabel = Label(title, titleFont, TitleColor(dark), NO);
+  titleLabel.frame =
+    NSMakeRect(padding, padding, contentWidth - closeSize - 12.0, 24.0);
+  [card addSubview:titleLabel];
+
+  NSTextField* detailLabel = Label(detail, detailFont, DetailColor(dark), YES);
+  detailLabel.frame =
+    NSMakeRect(padding, padding + 31.0, contentWidth, detailHeight);
+  [card addSubview:detailLabel];
+
+  if (requiresInput) {
+    NSTextField* input =
+      [[NSTextField alloc] initWithFrame:NSMakeRect(padding, inputY,
+                                           contentWidth, inputHeight)];
+    BSWorktreeDialogInputCell* inputCell =
+      [[BSWorktreeDialogInputCell alloc] initTextCell:@""];
+    inputCell.enabled = YES;
+    inputCell.editable = YES;
+    inputCell.selectable = YES;
+    inputCell.scrollable = YES;
+    inputCell.wraps = NO;
+    inputCell.usesSingleLineMode = YES;
+    input.cell = inputCell;
+    input.stringValue = defaultValue ?: @"";
+    input.font = inputFont;
+    input.textColor = TitleColor(dark);
+    input.placeholderString = @"Worktree name";
+    input.enabled = YES;
+    input.editable = YES;
+    input.selectable = YES;
+    input.refusesFirstResponder = NO;
+    input.bezeled = NO;
+    input.drawsBackground = NO;
+    input.focusRingType = NSFocusRingTypeNone;
+    input.wantsLayer = YES;
+    input.layer.backgroundColor =
+      (dark ? [NSColor.whiteColor colorWithAlphaComponent:0.04]
+            : ColorRGB(255, 255, 255, 0.88))
+        .CGColor;
+    input.layer.borderColor = BorderColor(dark).CGColor;
+    input.layer.borderWidth = 1.0;
+    input.layer.cornerRadius = 10.0;
+    input.layer.masksToBounds = YES;
+    input.target = session;
+    input.action = @selector(primaryClicked:);
+    input.delegate = session;
+    [card addSubview:input];
+    session.inputField = input;
+
+    NSTextField* validation =
+      Label(@"", [NSFont systemFontOfSize:11 weight:NSFontWeightRegular],
+        ColorRGB(192, 54, 44), NO);
+    validation.frame =
+      NSMakeRect(padding, validationY, contentWidth, 12.0);
+    validation.hidden = YES;
+    [card addSubview:validation];
+    session.validationLabel = validation;
+  }
+
+  [card addSubview:CloseButton(
+                     session, dark,
+                     NSMakeRect(cardWidth - padding - closeSize, 16.0,
+                       closeSize, closeSize))];
+
+  CGFloat primaryWidth = MAX(76.0, ceil([primaryLabel sizeWithAttributes:@{
+    NSFontAttributeName :
+      [NSFont systemFontOfSize:13]
+  }]
+                                       .width) +
+                                     32.0);
+  CGFloat cancelWidth = session.hasCancel
+                          ? MAX(76.0, ceil([cancelLabel sizeWithAttributes:@{
+                              NSFontAttributeName :
+                                [NSFont systemFontOfSize:13]
+                            }]
+                                          .width) +
+                                        32.0)
+                          : 0.0;
+  const CGFloat gap = session.hasCancel ? 12.0 : 0.0;
+  CGFloat primaryX = cardWidth - padding - primaryWidth;
+  if (session.hasCancel) primaryX -= cancelWidth + gap;
+
+  if (session.hasCancel) {
+    [card addSubview:StyledButton(
+                       cancelLabel, session, @selector(cancelClicked:),
+                       NSMakeRect(primaryX, buttonY, cancelWidth, 32.0),
+                       SecondaryButtonBackground(dark),
+                       SecondaryButtonText(dark), BorderColor(dark))];
+  }
+
+  NSButton* primaryButton =
+    StyledButton(primaryLabel, session, @selector(primaryClicked:),
+      NSMakeRect(cardWidth - padding - primaryWidth, buttonY,
+        primaryWidth, 32.0),
+      danger ? DangerButtonBackground() : PrimaryButtonBackground(dark),
+      danger ? NSColor.whiteColor : PrimaryButtonText(dark), nil,
+      danger ? NSFontWeightSemibold : NSFontWeightRegular);
+  if (requiresInput) {
+    primaryButton.enabled = TrimmedString(defaultValue ?: @"").length > 0;
+  }
+  session.primaryButton = primaryButton;
+  [card addSubview:primaryButton];
+
+  return card;
+}
+
+NSView* OverlayContainerForSourceView(NSView* sourceView) {
+  NSWindow* window = sourceView.window;
+  return window.contentView ?: sourceView.superview;
+}
+
+NSRect OverlayRectInContainer(NSView* sourceView, NSView* containerView) {
+  if (!sourceView || !containerView || sourceView.window != containerView.window) {
+    return NSZeroRect;
+  }
+  NSRect overlay = sourceView.bounds;
+  if (NSIsEmptyRect(overlay)) return NSZeroRect;
+  return [sourceView convertRect:overlay toView:containerView];
+}
+
+void InstallKeyMonitor(BSWorktreeDeleteDialogSession* session) {
+  __weak BSWorktreeDeleteDialogSession* weakSession = session;
+  session.keyMonitor = [NSEvent
+    addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
+                                 handler:^NSEvent* _Nullable(NSEvent* event) {
+                                   BSWorktreeDeleteDialogSession* strongSession = weakSession;
+                                   if (!strongSession || strongSession.resolved) return event;
+                                   NSString* chars = event.charactersIgnoringModifiers ?: @"";
+                                   if (event.keyCode == 53 || [chars isEqualToString:@"\e"]) {
+                                     [strongSession resolveWithDecision:strongSession.hasCancel ? @"cancel"
+                                                                                                : @"dismiss"];
+                                     return nil;
+                                   }
+                                   return event;
+                                 }];
+}
+
+void InstallParentObservers(BSWorktreeDeleteDialogSession* session) {
+  NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+  __weak BSWorktreeDeleteDialogSession* weakSession = session;
+  NSWindow* parentWindow = session.parentWindow;
+  session.sourceView.postsFrameChangedNotifications = YES;
+  session.containerView.postsFrameChangedNotifications = YES;
+  session.parentCloseObserver = [center
+    addObserverForName:NSWindowWillCloseNotification
+                object:parentWindow
+                 queue:nil
+            usingBlock:^(__unused NSNotification* note) {
+              [weakSession resolveWithDecision:@"dismiss"];
+            }];
+  void (^frameChanged)(NSNotification*) = ^(NSNotification* note) {
+    (void)note;
+    [weakSession parentFrameChanged];
+  };
+  session.parentMoveObserver =
+    [center addObserverForName:NSViewFrameDidChangeNotification
+                        object:session.sourceView
+                         queue:nil
+                    usingBlock:frameChanged];
+  session.parentResizeObserver =
+    [center addObserverForName:NSViewFrameDidChangeNotification
+                        object:session.containerView
+                         queue:nil
+                    usingBlock:frameChanged];
+}
+
+bool ShowDialogImpl(NSString* promptId,
+  NSView* sourceView,
+  NSDictionary* payload,
+  napi_threadsafe_function tsfn) {
+  if (!promptId || !sourceView || !payload) return false;
+  NSWindow* parentWindow = sourceView.window;
+  if (!parentWindow) return false;
+  NSView* containerView = OverlayContainerForSourceView(sourceView);
+  if (!containerView) return false;
+
+  BSWorktreeDeleteDialogSession* existing = WorktreeDialogSessions()[promptId];
+  if (existing) {
+    [existing resolveWithDecision:@"dismiss"];
+  }
+
+  NSRect overlayRect = OverlayRectInContainer(sourceView, containerView);
+  if (NSIsEmptyRect(overlayRect)) return false;
+
+  BSWorktreeDeleteDialogSession* session =
+    [[BSWorktreeDeleteDialogSession alloc] init];
+  session.promptId = promptId;
+  session.parentWindow = parentWindow;
+  session.sourceView = sourceView;
+  session.containerView = containerView;
+  session.tsfn = tsfn;
+  session.returnsJson =
+    [StringFromPayload(payload, @"resultFormat", @"decision")
+      isEqualToString:@"json"];
+
+  BSWorktreeDeleteDialogRootView* root =
+    [[BSWorktreeDeleteDialogRootView alloc]
+      initWithFrame:overlayRect];
+  root.session = session;
+  root.dark = IsDarkPayload(payload);
+  root.wantsLayer = YES;
+  root.layer.backgroundColor = NSColor.clearColor.CGColor;
+  root.layer.opaque = NO;
+  root.layer.zPosition = 1000000.0;
+
+  NSView* card = BuildCard(session, payload);
+  NSRect cardFrame = card.frame;
+  cardFrame.origin.x =
+    floor((root.bounds.size.width - cardFrame.size.width) / 2.0);
+  cardFrame.origin.y =
+    floor((root.bounds.size.height - cardFrame.size.height) / 2.0);
+  card.frame = cardFrame;
+  root.cardView = card;
+  [root addSubview:card];
+
+  session.overlayView = root;
+  WorktreeDialogSessions()[promptId] = session;
+
+  InstallKeyMonitor(session);
+  InstallParentObservers(session);
+  [containerView addSubview:root positioned:NSWindowAbove relativeTo:nil];
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (!session.resolved && session.overlayView && session.containerView) {
+      [session.containerView addSubview:session.overlayView
+                             positioned:NSWindowAbove
+                             relativeTo:nil];
+    }
+  });
+  if (session.inputField) {
+    [parentWindow makeFirstResponder:session.inputField];
+    [session.inputField selectText:nil];
+  } else {
+    [parentWindow makeFirstResponder:root];
+  }
+  return true;
+}
+
+bool HideDialogImpl(NSString* promptId) {
+  BSWorktreeDeleteDialogSession* session = WorktreeDialogSessions()[promptId];
+  if (!session) return false;
+  [session resolveWithDecision:@"dismiss"];
+  return true;
+}
+
+napi_value ShowWorktreeDeleteDialog(napi_env env, napi_callback_info info) {
+  size_t argc = 4;
+  napi_value args[4];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc < 4) return CreateBoolean(env, false);
+
+  NSString* promptId = GetStringArgument(env, args[0]);
+  NSView* sourceView = SourceViewFromHandleBuffer(env, args[1]);
+  NSString* payloadJson = GetStringArgument(env, args[2]);
+  NSDictionary* payload = ParseJsonPayload(payloadJson);
+
+  napi_value resourceName;
+  napi_create_string_utf8(env, "WorktreeDeleteDialogDecision",
+    NAPI_AUTO_LENGTH, &resourceName);
+  napi_threadsafe_function tsfn = nullptr;
+  if (napi_create_threadsafe_function(env, args[3], nullptr, resourceName, 0, 1,
+        nullptr, nullptr, nullptr,
+        &TsfnInvokeJsCallback, &tsfn) != napi_ok) {
+    return CreateBoolean(env, false);
+  }
+  napi_unref_threadsafe_function(env, tsfn);
+
+  __block bool result = false;
+  if ([NSThread isMainThread]) {
+    @autoreleasepool {
+      result = ShowDialogImpl(promptId, sourceView, payload, tsfn);
+    }
+  } else {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      @autoreleasepool {
+        result = ShowDialogImpl(promptId, sourceView, payload, tsfn);
+      }
+    });
+  }
+  return CreateBoolean(env, result);
+}
+
+napi_value ShowWorktreeCreateDialog(napi_env env, napi_callback_info info) {
+  size_t argc = 4;
+  napi_value args[4];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc < 4) return CreateBoolean(env, false);
+
+  NSString* promptId = GetStringArgument(env, args[0]);
+  NSView* sourceView = SourceViewFromHandleBuffer(env, args[1]);
+  NSString* payloadJson = GetStringArgument(env, args[2]);
+  NSDictionary* parsedPayload = ParseJsonPayload(payloadJson);
+  NSMutableDictionary* payload =
+    parsedPayload ? [parsedPayload mutableCopy] : nil;
+  payload[@"dialogKind"] = @"input";
+  payload[@"resultFormat"] = @"json";
+
+  napi_value resourceName;
+  napi_create_string_utf8(env, "WorktreeCreateDialogDecision",
+    NAPI_AUTO_LENGTH, &resourceName);
+  napi_threadsafe_function tsfn = nullptr;
+  if (napi_create_threadsafe_function(env, args[3], nullptr, resourceName, 0, 1,
+        nullptr, nullptr, nullptr,
+        &TsfnInvokeJsCallback, &tsfn) != napi_ok) {
+    return CreateBoolean(env, false);
+  }
+  napi_unref_threadsafe_function(env, tsfn);
+
+  __block bool result = false;
+  if ([NSThread isMainThread]) {
+    @autoreleasepool {
+      result = ShowDialogImpl(promptId, sourceView, payload, tsfn);
+    }
+  } else {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      @autoreleasepool {
+        result = ShowDialogImpl(promptId, sourceView, payload, tsfn);
+      }
+    });
+  }
+  return CreateBoolean(env, result);
+}
+
+napi_value HideWorktreeDeleteDialog(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value args[1];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc < 1) return CreateBoolean(env, false);
+
+  NSString* promptId = GetStringArgument(env, args[0]);
+  __block bool result = false;
+  if ([NSThread isMainThread]) {
+    @autoreleasepool {
+      result = HideDialogImpl(promptId);
+    }
+  } else {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      @autoreleasepool {
+        result = HideDialogImpl(promptId);
+      }
+    });
+  }
+  return CreateBoolean(env, result);
+}
+
+napi_value HideWorktreeCreateDialog(napi_env env, napi_callback_info info) {
+  return HideWorktreeDeleteDialog(env, info);
+}
+
+napi_value Init(napi_env env, napi_value exports) {
+  napi_property_descriptor properties[] = {
+    {"showWorktreeDeleteDialog", nullptr, ShowWorktreeDeleteDialog, nullptr,
+      nullptr, nullptr, napi_default, nullptr},
+    {"hideWorktreeDeleteDialog", nullptr, HideWorktreeDeleteDialog, nullptr,
+      nullptr, nullptr, napi_default, nullptr},
+    {"showWorktreeCreateDialog", nullptr, ShowWorktreeCreateDialog, nullptr,
+      nullptr, nullptr, napi_default, nullptr},
+    {"hideWorktreeCreateDialog", nullptr, HideWorktreeCreateDialog, nullptr,
+      nullptr, nullptr, napi_default, nullptr},
+  };
+  napi_define_properties(env, exports,
+    sizeof(properties) / sizeof(properties[0]),
+    properties);
+  return exports;
+}
+
+} // namespace
+
+NAPI_MODULE(NODE_GYP_MODULE_NAME, Init)

@@ -378,12 +378,18 @@ import {
 } from '@shared/project-git/contracts'
 import {
   WORKTREE_CREATE_CHANNEL,
+  WORKTREE_CREATE_WITH_DIALOG_CHANNEL,
   WORKTREE_DELETE_CHANNEL,
+  WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL,
   WORKTREE_LIST_CHANNEL,
   type BrowserShellCreateWorktreeRequest,
   type BrowserShellCreateWorktreeResponse,
+  type BrowserShellCreateWorktreeWithDialogRequest,
+  type BrowserShellCreateWorktreeWithDialogResponse,
   type BrowserShellDeleteWorktreeRequest,
   type BrowserShellDeleteWorktreeResponse,
+  type BrowserShellDeleteWorktreeWithConfirmationRequest,
+  type BrowserShellDeleteWorktreeWithConfirmationResponse,
   type BrowserShellListWorktreesResponse,
 } from '@shared/worktrees/contracts'
 import {
@@ -1831,11 +1837,23 @@ export const browserShell = {
     create: (request: BrowserShellCreateWorktreeRequest) => {
       return ipcRenderer.invoke(WORKTREE_CREATE_CHANNEL, request) as Promise<BrowserShellCreateWorktreeResponse>
     },
+    createWithDialog: (request: BrowserShellCreateWorktreeWithDialogRequest) => {
+      return ipcRenderer.invoke(
+        WORKTREE_CREATE_WITH_DIALOG_CHANNEL,
+        request,
+      ) as Promise<BrowserShellCreateWorktreeWithDialogResponse>
+    },
     list: () => {
       return ipcRenderer.invoke(WORKTREE_LIST_CHANNEL) as Promise<BrowserShellListWorktreesResponse>
     },
     delete: (request: BrowserShellDeleteWorktreeRequest) => {
       return ipcRenderer.invoke(WORKTREE_DELETE_CHANNEL, request) as Promise<BrowserShellDeleteWorktreeResponse>
+    },
+    deleteWithConfirmation: (request: BrowserShellDeleteWorktreeWithConfirmationRequest) => {
+      return ipcRenderer.invoke(
+        WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL,
+        request,
+      ) as Promise<BrowserShellDeleteWorktreeWithConfirmationResponse>
     },
   },
   recentWorkspaces: {
