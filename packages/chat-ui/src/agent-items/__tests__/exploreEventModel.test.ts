@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Globe, Layers, LayoutGrid, Pencil, Search, SquareTerminal } from 'lucide-react'
+import { BookOpenText, Globe, Layers, LayoutGrid, Pencil, Search, SquareTerminal } from 'lucide-react'
 import type { ToolItem } from '@inspector/chat-core'
 
 import {
@@ -552,6 +552,8 @@ describe('explore event model', () => {
       },
     ])
     expect(__sharedInterleavedExploreViewTest.shouldRenderCommandShellDisclosure(model.details[0])).toBe(false)
+    expect(__sharedInterleavedExploreViewTest.activityIconForDetail(model.details[0])).toBe(BookOpenText)
+    expect(__sharedInterleavedExploreViewTest.activityIconForWorkModel(model, model.details[0], false)).toBe(BookOpenText)
     expect(__sharedInterleavedExploreViewTest.generateWorkSummary(model)).toBe('Read memory')
   })
 
@@ -585,6 +587,8 @@ describe('explore event model', () => {
       },
     ])
     expect(__sharedInterleavedExploreViewTest.shouldRenderCommandShellDisclosure(model.details[0])).toBe(false)
+    expect(__sharedInterleavedExploreViewTest.activityIconForDetail(model.details[0])).toBe(BookOpenText)
+    expect(__sharedInterleavedExploreViewTest.activityIconForWorkModel(model, model.details[0], true)).toBe(BookOpenText)
     expect(__sharedInterleavedExploreViewTest.generateWorkSummary(model)).toBe('Read memory')
   })
 
