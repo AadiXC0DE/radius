@@ -185,7 +185,7 @@ export const VirtualList = React.forwardRef(function VirtualList(
       rowKeys,
       scrollTop: container?.scrollTop ?? 0,
     }
-  })
+  }, [offsets, rowKeys, rows.length])
 
   const estimatesByKeyRef = React.useRef(new Map<string, number>())
   estimatesByKeyRef.current = new Map(rows.map((row) => [row.key, row.estimatedHeight]))

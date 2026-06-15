@@ -500,7 +500,7 @@ export function useProjectGitDiffData({
       window.cancelAnimationFrame(frameOne)
       window.cancelAnimationFrame(frameTwo)
     }
-  }, [hasStartedLoad, onInitialContentReady, state.error, state.files, state.loading])
+  }, [hasStartedLoad, onInitialContentReady, projectPath, state.error, state.files, state.loading])
 
   const refreshDiffPanel = React.useCallback(() => {
     void loadDiff()
@@ -655,9 +655,7 @@ export function useProjectGitDiffData({
     drainAutoLoadQueue,
     requestedTarget,
     startFileLoad,
-    state.files,
-    state.loadedTarget,
-    state.loading,
+    state,
   ])
 
   const requestedTargetKey = makeTargetKey(requestedTarget)

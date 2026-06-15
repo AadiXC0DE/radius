@@ -21,7 +21,7 @@ export async function executeHostedWebSearch(
   if (typeof fetch !== 'function') throw new Error('web_search requires a runtime with fetch support.')
   const transport = resolveHostedSearchTransport(ctx)
   const body = createHostedSearchRequest(query, maxResults, transport.modelId)
-  onUpdate && onUpdate({ query, results: [] })
+  if (onUpdate) onUpdate({ query, results: [] })
   const response = await fetch(transport.url, {
     method: 'POST',
     headers: transport.headers,
@@ -41,6 +41,6 @@ export async function executeHostedWebSearch(
     actions: collected.actions,
     sources: collected.sources,
   }
-  onUpdate && onUpdate(value)
+  if (onUpdate) onUpdate(value)
   return webSearchToolResult(value)
 }

@@ -99,7 +99,9 @@ test('Pi browser harness RPC client sets timeout and propagates JSON-RPC errors'
     'utf8',
   )
 
-  assert.match(source, /timeout: 35_000/)
+  assert.match(source, /const DEFAULT_RPC_TIMEOUT_MS = 35_000/)
+  assert.match(source, /timeout: timeoutMs/)
+  assert.match(source, /SLOW_RPC_METHOD_TIMEOUTS\[method\] \?\? DEFAULT_RPC_TIMEOUT_MS/)
   assert.match(source, /request\.destroy\(new Error\('Browser harness RPC request timed out\.'\)\)/)
   assert.match(source, /statusCode < 200 \|\| statusCode >= 300/)
   assert.match(source, /if \(parsed && parsed\.error\)/)

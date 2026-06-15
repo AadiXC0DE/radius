@@ -30,6 +30,7 @@ test('every Sol-owned renderer entrypoint initializes Sentry before rendering Re
     [
       'internal-pages/chat/main.tsx',
       'internal-pages/downloads/main.tsx',
+      'internal-pages/editing-events/main.tsx',
       'internal-pages/tab-tearout-debug/main.tsx',
       'main.tsx',
     ],

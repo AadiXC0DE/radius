@@ -149,7 +149,7 @@ test('renderer agent tabs service resolves before committing borrowed tabs', asy
   // Release must mirror membership restoration into the NATIVE strip — the
   // claim moved the tab natively, and native membership wins reconciliation.
   assert.match(runtime, /failed to restore native tab group membership/)
-  assert.match(runtime, /const restoreTabGroupMembership = React\.useCallback[\s\S]{0,900}?ungroupTabs\?\.\(\[tabId\]\)/)
+  assert.match(runtime, /const restoreTabGroupMembership = React\.useCallback[\s\S]*?getWebContentsNamespace\(\)\.ungroupTabs\(\[tabId\]\)/)
   assert.match(runtime, /subscribePopupOpened/)
   assert.match(groups, /kind\?: 'user' \| 'project-chat' \| 'agent'/)
 })

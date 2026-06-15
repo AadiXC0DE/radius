@@ -191,7 +191,6 @@ export function resolveSidebarTabDragProjection(input: {
     }
   }
 
-  const placementSlot = input.forceOutsideTopSlot ? null : decision.placementSlot
   const placement = input.forceOutsideTopSlot
     ? sidebarDragPlacementFromDropTarget({ dropTarget, isPinnedGroupId: input.isPinnedGroupId })
     : decision.placement
@@ -250,9 +249,6 @@ export function resolveSidebarTabDragProjection(input: {
     (input.pendingMembership?.sourceGroupPlaceholderSide ?? null) !== sourceGroupPlaceholderSide
   const orderChanged = dropTarget.orderIndex !== input.currentInsertIndex
 
-  const targetBoundary = targetGroupId
-    ? input.geometry.groupBoundaries.get(targetGroupId) ?? null
-    : null
   const edgeBand: SidebarGroupEdgeBand = sidebarDragPlacementSlotBandFromRegion(decision.region)
 
   const boundaryCacheWrites: SidebarDragProjectionBoundaryCacheWrite[] = []

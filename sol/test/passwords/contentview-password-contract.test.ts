@@ -43,8 +43,8 @@ test('tab runtime creates real native contentview tabs and activates them throug
   const source = readBrowserShellSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
   const managerSource = readBrowserShellSource('src/renderer/features/tabs/runtime/tab-manager.ts')
 
-  assert.match(source, /const wc = manager\.open\((?:target|loadTarget)\)/)
-  assert.match(managerSource, /getWebContentsNamespace\(\)\.create\(\{/)
+  assert.match(source, /const wc = manager\.open\(\s*(?:target|loadTarget)(?:,\s*\{)?/)
+  assert.match(managerSource, /getWebContentsNamespace\(\)\.createTab\(\{/)
   assert.match(source, /syncTabs\(\)/)
 })
 
