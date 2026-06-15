@@ -64,7 +64,10 @@ function aggregateTurnFileChanges(records: ChatTurnFileChangeRecord[]): Aggregat
 
   return Array.from(byPath.entries()).map(([path, pathRecords]) => {
     const sorted = pathRecords.slice().sort((left, right) => left.seq - right.seq)
-    const latest = sorted[sorted.length - 1]!
+    const latest = sorted[sorted.length - 1]
+    if (!latest) {
+      throw new Error(`Expected turn file change records for ${path}`)
+    }
     const patchSections = sorted
       .map((record) => record.patch)
       .filter((patch): patch is string => typeof patch === 'string' && patch.length > 0)

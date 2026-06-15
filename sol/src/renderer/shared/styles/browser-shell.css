@@ -70,6 +70,13 @@
   --glass-outer-shadow: 0 3px 5px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.025);
   --window-titlebar-glass-highlight: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.032));
   --window-profile-glass-tint: var(--glass-tint-subtle);
+  --window-glass-bottom-wash: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.18) 34%,
+    rgba(255, 255, 255, 0.66) 76%,
+    rgba(255, 255, 255, 0.86) 100%
+  );
 
   /* Liquid gradient animation colors */
   --liquid-color-1: rgba(118, 194, 255, 0.2);
@@ -623,6 +630,12 @@
   --glass-outer-shadow: 0 10px 32px rgba(0, 0, 0, 0.22), 0 1px 2px rgba(0, 0, 0, 0.16);
   --window-titlebar-glass-highlight: linear-gradient(180deg, rgba(255, 255, 255, 0.065), rgba(255, 255, 255, 0.018));
   --window-profile-glass-tint: var(--glass-tint-subtle);
+  --window-glass-bottom-wash: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.012) 52%,
+    rgba(255, 255, 255, 0.03) 100%
+  );
 
   --liquid-color-1: rgba(80, 140, 255, 0.12);
   --liquid-color-2: rgba(108, 132, 255, 0.09);
@@ -796,6 +809,12 @@
   --window-c-titlebar-background:
     linear-gradient(180deg, rgba(213, 204, 255, 0.075), rgba(213, 204, 255, 0.024)),
     var(--glass-tint);
+  --window-glass-bottom-wash: linear-gradient(
+    180deg,
+    rgba(213, 204, 255, 0) 0%,
+    rgba(213, 204, 255, 0.018) 52%,
+    rgba(213, 204, 255, 0.038) 100%
+  );
   --window-c-titlebar-border: var(--private-border);
   --window-c-text: rgba(248, 247, 255, 0.92);
   --window-c-hover: var(--private-hover);
@@ -1029,6 +1048,9 @@ html, body, #app {
 
 .window-frame[data-tab-layout='sidebar'] {
   flex-direction: row;
+  --window-sidebar-glass-background:
+    var(--window-glass-bottom-wash),
+    var(--window-c-titlebar-background);
 }
 
 .window-content--sidebar {
@@ -1038,6 +1060,10 @@ html, body, #app {
      the right pane's `BrowserTopBar` sits flush with the top window
      edge. Keep the right + bottom inset for the rounded card look. */
   padding: 6px 6px 6px 0;
+  background: var(
+    --window-sidebar-glass-background,
+    var(--window-c-titlebar-background)
+  );
   transition: padding-left 180ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
@@ -3011,9 +3037,12 @@ html, body, #app {
    * so the footer can extend its hover surface edge-to-edge across the
    * full sidebar width. */
   padding: 0;
-  /* Inherit the same neutral chrome wash the right pane uses so the sidebar
-   * reads as one continuous glass surface. */
-  --tabs-sidebar-surface-background: var(--window-c-titlebar-background);
+  /* Inherit the same glass wash the right pane uses so the sidebar reads as
+   * one continuous surface, including the layout's bottom wash. */
+  --tabs-sidebar-surface-background: var(
+    --window-sidebar-glass-background,
+    var(--window-c-titlebar-background)
+  );
   --tabs-sidebar-pinned-tile-background:
     color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 12%, rgba(255, 255, 255, 0.42));
   background: var(--tabs-sidebar-surface-background);
