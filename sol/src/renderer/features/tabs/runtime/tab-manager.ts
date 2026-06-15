@@ -1,4 +1,8 @@
 import type { BrowserShellBrowserSurface } from '../../../../shared/browser-surfaces/contracts.ts'
+import type {
+  BrowserShellFileDialogRequest,
+  BrowserShellFileDialogResponse,
+} from '../../../../shared/files/contracts.ts'
 import {
   resolveInternalPageAlias,
   resolveNewtabLoadTarget,
@@ -141,6 +145,7 @@ type PopupOpenHandler = (event: {
 type PromptRequestEvent = Event & {
   id?: string
   kind?: string
+  origin?: string
   payload?: unknown
   respond?: (response: unknown) => Promise<void> | void
 }
@@ -483,6 +488,114 @@ function browserSurfaceFromPayload(
   return value && typeof value === 'object'
     ? value as BrowserShellBrowserSurface
     : undefined
+}
+
+function promptOrigin(prompt: PromptRequestEvent): string {
+  return typeof prompt.origin === 'string' && prompt.origin ? prompt.origin : ''
+}
+
+function respondToFileDialogPrompt(
+  prompt: PromptRequestEvent,
+  payload: Record<string, unknown>,
+): boolean {
+  if (
+    prompt.kind !== 'files-open' &&
+    prompt.kind !== 'files-directory' &&
+    prompt.kind !== 'files-save' &&
+    prompt.kind !== 'files-fsa-write-permission'
+  ) {
+    return false
+  }
+
+  const showFileDialog = window.browserShell?.showFileDialog
+  if (typeof showFileDialog !== 'function') {
+    if (prompt.kind === 'files-fsa-write-permission') {
+      void prompt.respond?.({ decision: 'deny' })
+    } else if (prompt.kind === 'files-open') {
+      void prompt.respond?.({ cancelled: true })
+    } else {
+      void prompt.respond?.({ path: null })
+    }
+    return true
+  }
+
+  const browserSurface = browserSurfaceFromPayload(payload)
+  let request: BrowserShellFileDialogRequest
+  if (prompt.kind === 'files-directory') {
+    request = {
+      kind: 'directory',
+      origin: promptOrigin(prompt),
+      browserSurface,
+      mode: stringFromPayload(payload, 'mode'),
+      startIn: stringFromPayload(payload, 'startIn'),
+      title: stringFromPayload(payload, 'title'),
+    }
+  } else if (prompt.kind === 'files-save') {
+    request = {
+      kind: 'save',
+      origin: promptOrigin(prompt),
+      browserSurface,
+      suggestedName: stringFromPayload(payload, 'suggestedName'),
+      defaultFileName: stringFromPayload(payload, 'defaultFileName'),
+      title: stringFromPayload(payload, 'title'),
+      types: Array.isArray(payload.types) ? payload.types : undefined,
+    }
+  } else if (prompt.kind === 'files-fsa-write-permission') {
+    request = {
+      kind: 'fsa-write-permission',
+      origin: promptOrigin(prompt),
+      browserSurface,
+      handlePath: stringFromPayload(payload, 'handlePath'),
+      mode: stringFromPayload(payload, 'mode'),
+    }
+  } else {
+    request = {
+      kind: 'open',
+      origin: promptOrigin(prompt),
+      browserSurface,
+      accept: stringArrayFromPayload(payload, 'accept'),
+      defaultFileName: stringFromPayload(payload, 'defaultFileName'),
+      mode: stringFromPayload(payload, 'mode'),
+      multiple: Boolean(payload.multiple),
+      title: stringFromPayload(payload, 'title'),
+    }
+  }
+
+  const respond = (response: BrowserShellFileDialogResponse) => {
+    if (prompt.kind === 'files-open') {
+      if (response.action === 'select-paths') {
+        return prompt.respond?.({ paths: response.paths })
+      }
+      if (response.action === 'select-path') {
+        return prompt.respond?.({ paths: [response.path] })
+      }
+      return prompt.respond?.({ cancelled: true })
+    }
+
+    if (prompt.kind === 'files-fsa-write-permission') {
+      return prompt.respond?.({
+        decision: response.action === 'decision' ? response.decision : 'deny',
+      })
+    }
+
+    return prompt.respond?.({
+      path: response.action === 'select-path' ? response.path : null,
+    })
+  }
+
+  void showFileDialog(request)
+    .then((response) => respond(response))
+    .catch((error) => {
+      console.warn('[tab-manager] failed to handle file dialog prompt', error)
+      if (prompt.kind === 'files-fsa-write-permission') {
+        void prompt.respond?.({ decision: 'deny' })
+      } else if (prompt.kind === 'files-open') {
+        void prompt.respond?.({ cancelled: true })
+      } else {
+        void prompt.respond?.({ path: null })
+      }
+    })
+  return true
 }
 
 function normalizeFavicons(
@@ -1137,6 +1250,9 @@ export class TabManager {
       const payload = (prompt.payload && typeof prompt.payload === 'object')
         ? prompt.payload as Record<string, unknown>
         : {}
+      if (respondToFileDialogPrompt(prompt, payload)) {
+        return
+      }
       if (prompt.kind === 'pwa-install') {
         const manifest = (payload.manifest && typeof payload.manifest === 'object')
           ? payload.manifest as Record<string, unknown>
