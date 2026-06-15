@@ -431,13 +431,21 @@ WorktreeDialogSessions();
   self.resolved = YES;
 
   if (self.tsfn) {
+    napi_threadsafe_function tsfn = self.tsfn;
+    self.tsfn = nullptr;
     NSString* callbackPayload =
       DialogCallbackPayload(decision ?: @"dismiss", value, self.returnsJson);
-    auto* payload = new std::string([callbackPayload UTF8String]);
-    napi_acquire_threadsafe_function(self.tsfn);
-    napi_call_threadsafe_function(self.tsfn, payload, napi_tsfn_blocking);
-    napi_release_threadsafe_function(self.tsfn, napi_tsfn_release);
-    self.tsfn = nullptr;
+    auto payload =
+      std::make_unique<std::string>([callbackPayload UTF8String]);
+    if (napi_acquire_threadsafe_function(tsfn) == napi_ok) {
+      napi_status callStatus =
+        napi_call_threadsafe_function(tsfn, payload.get(), napi_tsfn_blocking);
+      napi_release_threadsafe_function(tsfn, napi_tsfn_release);
+      if (callStatus == napi_ok) {
+        payload.release();
+      }
+    }
+    napi_release_threadsafe_function(tsfn, napi_tsfn_release);
   }
 
   [self closeWithoutCallback];
@@ -666,8 +674,10 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
     MAX(36.0, MIN(74.0, TextHeight(detail, detailFont, contentWidth)));
   CGFloat contentBottom = padding + 31.0 + detailHeight;
   CGFloat inputY = contentBottom + 14.0;
+  const CGFloat validationHeight = 12.0;
+  const CGFloat validationGap = 6.0;
   CGFloat validationY = inputY + inputHeight + 2.0;
-  CGFloat buttonY = requiresInput ? inputY + inputHeight + 14.0
+  CGFloat buttonY = requiresInput ? validationY + validationHeight + validationGap
                                   : contentBottom + 16.0;
   CGFloat cardHeight = buttonY + 32.0 + padding;
 
@@ -741,7 +751,7 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
       Label(@"", [NSFont systemFontOfSize:11 weight:NSFontWeightRegular],
         ColorRGB(192, 54, 44), NO);
     validation.frame =
-      NSMakeRect(padding, validationY, contentWidth, 12.0);
+      NSMakeRect(padding, validationY, contentWidth, validationHeight);
     validation.hidden = YES;
     [card addSubview:validation];
     session.validationLabel = validation;
@@ -966,6 +976,9 @@ napi_value ShowWorktreeDeleteDialog(napi_env env, napi_callback_info info) {
       }
     });
   }
+  if (!result) {
+    napi_release_threadsafe_function(tsfn, napi_tsfn_release);
+  }
   return CreateBoolean(env, result);
 }
 
@@ -1006,6 +1019,9 @@ napi_value ShowWorktreeCreateDialog(napi_env env, napi_callback_info info) {
         result = ShowDialogImpl(promptId, sourceView, payload, tsfn);
       }
     });
+  }
+  if (!result) {
+    napi_release_threadsafe_function(tsfn, napi_tsfn_release);
   }
   return CreateBoolean(env, result);
 }

@@ -50,6 +50,8 @@ export function useWorktreeDialogs({
   tabExtrasById,
   runtime,
 }: UseWorktreeDialogsOptions): UseWorktreeDialogsResult {
+  const worktreeDialogPendingRef = React.useRef(false)
+
   const attachWorkspaceToTab = React.useCallback((
     browserTabId: number,
     workspace: BrowserShellWorkspaceRecord,
@@ -69,76 +71,89 @@ export function useWorktreeDialogs({
   const createWorktreeFromProjectGroup = React.useCallback((group: TabGroup) => {
     const project = group.projectId ? projectsById[group.projectId] : null
     if (!project?.rootPath) return
+    if (worktreeDialogPendingRef.current) return
+    worktreeDialogPendingRef.current = true
+
     const sourceProjectPath = project.rootPath
     const baseLabel = project.label || group.name
     void (async () => {
-      let takenLabels = new Set<string>()
       try {
-        const response = await window.browserShell.worktrees.list()
-        if (response.success) {
-          takenLabels = new Set(response.worktrees.map((worktree) => worktreeNameKey(worktree.label)))
+        let takenLabels = new Set<string>()
+        try {
+          const response = await window.browserShell.worktrees.list()
+          if (response.success) {
+            takenLabels = new Set(response.worktrees.map((worktree) => worktreeNameKey(worktree.label)))
+          }
+        } catch {
+          // Best-effort: fall back to the base suffix if listing fails. The main
+          // process still rejects a duplicate nickname on create.
         }
-      } catch {
-        // Best-effort: fall back to the base suffix if listing fails. The main
-        // process still rejects a duplicate nickname on create.
-      }
 
-      const protectedRootPaths = Array.from(new Set([
-        sourceProjectPath,
-        ...Object.values(tabExtrasById)
-          .map((extras) => extras?.projectPath)
-          .filter((projectPath): projectPath is string => Boolean(projectPath)),
-      ]))
+        const protectedRootPaths = Array.from(new Set([
+          sourceProjectPath,
+          ...Object.values(tabExtrasById)
+            .map((extras) => extras?.projectPath)
+            .filter((projectPath): projectPath is string => Boolean(projectPath)),
+        ]))
 
-      const response = await window.browserShell.worktrees.createWithDialog({
-        sourceProjectPath,
-        defaultLabel: defaultWorktreeName(baseLabel, takenLabels),
-        startingState: 'head',
-        protectedRootPaths,
-      })
-      if (!response.success) {
-        if (response.errorType !== 'cancelled') {
-          console.warn('[worktrees] failed to create worktree:', response.error)
+        const response = await window.browserShell.worktrees.createWithDialog({
+          sourceProjectPath,
+          defaultLabel: defaultWorktreeName(baseLabel, takenLabels),
+          startingState: 'head',
+          protectedRootPaths,
+        })
+        if (!response.success) {
+          if (response.errorType !== 'cancelled') {
+            console.warn('[worktrees] failed to create worktree:', response.error)
+          }
+          return
         }
-        return
-      }
 
-      const tabId = await runtime.createTab()
-      if (tabId === null) {
-        console.warn('[worktrees] worktree was created, but Sol could not open a tab for it.')
-        return
+        const tabId = await runtime.createTab()
+        if (tabId === null) {
+          console.warn('[worktrees] worktree was created, but Sol could not open a tab for it.')
+          return
+        }
+        attachWorkspaceToTab(tabId, response.workspace)
+      } catch (error: unknown) {
+        console.warn('[worktrees] failed to create worktree:', error)
+      } finally {
+        worktreeDialogPendingRef.current = false
       }
-      attachWorkspaceToTab(tabId, response.workspace)
-    })().catch((error: unknown) => {
-      console.warn('[worktrees] failed to create worktree:', error)
-    })
+    })()
   }, [attachWorkspaceToTab, projectsById, runtime, tabExtrasById])
 
   const deleteWorktreeFromProjectGroup = React.useCallback((group: TabGroup) => {
     const project = group.projectId ? projectsById[group.projectId] : null
     if (!project?.rootPath || project.kind !== 'worktree') return
+    if (worktreeDialogPendingRef.current) return
+    worktreeDialogPendingRef.current = true
 
     const groupId = group.id
     const rootPath = project.rootPath
     void (async () => {
-      const response = await window.browserShell.worktrees.deleteWithConfirmation({
-        workspaceId: project.workspaceId,
-        rootPath,
-        label: project.label || group.name,
-      })
-      if (!response.success) {
-        if (response.errorType !== 'cancelled') {
-          console.warn('[worktrees] failed to delete worktree:', response.error)
+      try {
+        const response = await window.browserShell.worktrees.deleteWithConfirmation({
+          workspaceId: project.workspaceId,
+          rootPath,
+          label: project.label || group.name,
+        })
+        if (!response.success) {
+          if (response.errorType !== 'cancelled') {
+            console.warn('[worktrees] failed to delete worktree:', response.error)
+          }
+          return
         }
-        return
+        // The folder is gone — close the projected group (and its tabs) and drop
+        // the workspace from the recent list so it can't be reopened.
+        runtime.deleteTabGroup(groupId)
+        recentProjectsStore.remove(rootPath)
+      } catch (error: unknown) {
+        console.warn('[worktrees] failed to delete worktree:', error)
+      } finally {
+        worktreeDialogPendingRef.current = false
       }
-      // The folder is gone — close the projected group (and its tabs) and drop
-      // the workspace from the recent list so it can't be reopened.
-      runtime.deleteTabGroup(groupId)
-      recentProjectsStore.remove(rootPath)
-    })().catch((error: unknown) => {
-      console.warn('[worktrees] failed to delete worktree:', error)
-    })
+    })()
   }, [projectsById, runtime])
 
   const worktreeDialogs = null
