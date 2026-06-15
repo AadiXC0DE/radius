@@ -99,6 +99,19 @@ function cancelActiveBrowserShellSolTurn(scopeId: string, sessionId: string): vo
   })
 }
 
+export function stopBrowserShellChatSession(
+  scopeId: string,
+  sessionId: string,
+  cwdPath?: string,
+  options: { showStoppedNotice?: boolean } = {},
+): void {
+  cancelActiveBrowserShellSolTurn(scopeId, sessionId)
+  if (options.showStoppedNotice !== false) {
+    browserShellSolTurnStore.markActiveTurnStopped(scopeId, sessionId)
+  }
+  BrowserShellStreamingSessionService.stop(scopeId, sessionId, cwdPath)
+}
+
 /**
  * Bind a chat session to a specific browser-shell conversation identity.
  *
@@ -173,7 +186,6 @@ function useBoundChatSession(
     workspacePath: chatContext.identity.cwdPath,
     persistenceContext,
   })
-  const stopBaseSession = baseSession.stop
   const solTurnSnapshot = useBrowserShellSolTurnSnapshot(scopeId, sessionId)
   const effectiveIsStreaming = baseSession.isStreaming || solTurnSnapshot.isStreaming
   const hydratedConversationRef = React.useRef<string | null>(null)
@@ -292,10 +304,8 @@ function useBoundChatSession(
   )
 
   const stop = React.useCallback(() => {
-    cancelActiveBrowserShellSolTurn(scopeId, sessionId)
-    browserShellSolTurnStore.markActiveTurnStopped(scopeId, sessionId)
-    stopBaseSession()
-  }, [scopeId, sessionId, stopBaseSession])
+    stopBrowserShellChatSession(scopeId, sessionId, chatContext.identity.cwdPath)
+  }, [chatContext.identity.cwdPath, scopeId, sessionId])
 
   const steerMessage = React.useCallback(
     async (input: MessageInput, options?: SendMessageOptions) => {
