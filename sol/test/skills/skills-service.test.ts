@@ -10,30 +10,50 @@ import {
   invalidateSkillsCache,
   loadEnabledSkillPaths,
   loadEnabledSkills,
+  stripSkillFrontmatter,
 } from '../../src/main/lib/skills/skills-service.ts'
+import { parseSkillFrontmatter } from '../../src/main/lib/skills/skill-frontmatter.ts'
 
 async function withTempSkills(fn: (paths: {
   root: string
-  inspectorDir: string
+  solBrowserHome: string
+  solSkillsDir: string
+  skillsStatePath: string
   codexSkillsDir: string
 }) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), 'browser-shell-skills-'))
-  const inspectorDir = join(root, '.inspector')
+  const solBrowserHome = join(root, '.sol-browser')
+  const solSkillsDir = join(solBrowserHome, 'skills')
+  const skillsStatePath = join(solBrowserHome, 'state', 'skills-state.json')
   const codexSkillsDir = join(root, '.codex', 'skills')
-  const prevInspector = process.env.BROWSER_SHELL_INSPECTOR_DIR
+  const prevSolBrowserHome = process.env.SOL_BROWSER_HOME
+  const prevSolSkills = process.env.BROWSER_SHELL_SOL_SKILLS_DIR
   const prevCodexSkills = process.env.BROWSER_SHELL_CODEX_SKILLS_DIR
-  process.env.BROWSER_SHELL_INSPECTOR_DIR = inspectorDir
+  process.env.SOL_BROWSER_HOME = solBrowserHome
+  delete process.env.BROWSER_SHELL_SOL_SKILLS_DIR
   process.env.BROWSER_SHELL_CODEX_SKILLS_DIR = codexSkillsDir
   try {
-    await fn({ root, inspectorDir, codexSkillsDir })
+    await fn({ root, solBrowserHome, solSkillsDir, skillsStatePath, codexSkillsDir })
   } finally {
-    if (prevInspector === undefined) delete process.env.BROWSER_SHELL_INSPECTOR_DIR
-    else process.env.BROWSER_SHELL_INSPECTOR_DIR = prevInspector
+    if (prevSolBrowserHome === undefined) delete process.env.SOL_BROWSER_HOME
+    else process.env.SOL_BROWSER_HOME = prevSolBrowserHome
+    if (prevSolSkills === undefined) delete process.env.BROWSER_SHELL_SOL_SKILLS_DIR
+    else process.env.BROWSER_SHELL_SOL_SKILLS_DIR = prevSolSkills
     if (prevCodexSkills === undefined) delete process.env.BROWSER_SHELL_CODEX_SKILLS_DIR
     else process.env.BROWSER_SHELL_CODEX_SKILLS_DIR = prevCodexSkills
     invalidateSkillsCache()
     await rm(root, { recursive: true, force: true })
   }
+}
+
+const DEFAULT_VISIBLE_SKILL_IDS = new Set(['captcha-solver', 'figma', 'github'])
+
+function nonDefaultSkillIds(
+  skills: ReadonlyArray<{ id: string }> | undefined,
+): string[] {
+  return (skills ?? [])
+    .map((skill) => skill.id)
+    .filter((id) => !DEFAULT_VISIBLE_SKILL_IDS.has(id))
 }
 
 async function writeSkillInSkillsDir(
@@ -55,15 +75,6 @@ async function writeSkillInSkillsDir(
   ].join('\n'), 'utf8')
 }
 
-async function writeSkill(
-  inspectorDir: string,
-  id: string,
-  body = 'Use this skill.',
-  description?: string,
-): Promise<void> {
-  await writeSkillInSkillsDir(join(inspectorDir, 'skills'), id, body, description)
-}
-
 test('browser-shell skills service loads enabled skill metadata', async () => {
   await withTempSkills(async ({ codexSkillsDir }) => {
     await writeSkillInSkillsDir(codexSkillsDir, 'web-design')
@@ -71,33 +82,46 @@ test('browser-shell skills service loads enabled skill metadata', async () => {
     const result = await loadEnabledSkills()
 
     assert.equal(result.success, true)
-    assert.equal(result.skills?.length, 1)
-    assert.equal(result.skills?.[0]?.id, 'web-design')
-    assert.equal(result.skills?.[0]?.description, 'web-design description')
+    assert.deepEqual(nonDefaultSkillIds(result.skills), ['web-design'])
+    assert.equal(
+      result.skills?.find((skill: { id: string }) => skill.id === 'web-design')?.description,
+      'web-design description',
+    )
   })
 })
 
-test('browser-shell skills service falls back to Inspector skills and prefers Codex duplicates', async () => {
-  await withTempSkills(async ({ codexSkillsDir, inspectorDir }) => {
+test('browser-shell skills service loads Sol and Codex skills and prefers Sol duplicates', async () => {
+  await withTempSkills(async ({ solSkillsDir, codexSkillsDir }) => {
+    await writeSkillInSkillsDir(solSkillsDir, 'sol-skill')
     await writeSkillInSkillsDir(codexSkillsDir, 'codex-skill')
-    await writeSkill(inspectorDir, 'inspector-skill')
-    await writeSkill(inspectorDir, 'shared-skill', 'Inspector duplicate.', 'inspector duplicate description')
     await writeSkillInSkillsDir(codexSkillsDir, 'shared-skill', 'Codex duplicate.', 'codex duplicate description')
+    await writeSkillInSkillsDir(solSkillsDir, 'shared-skill', 'Sol duplicate.', 'sol duplicate description')
 
     const result = await loadEnabledSkills()
 
     assert.equal(result.success, true)
     assert.deepEqual(
-      result.skills?.map((skill: { id: string }) => skill.id),
-      ['codex-skill', 'inspector-skill', 'shared-skill'],
+      nonDefaultSkillIds(result.skills),
+      ['codex-skill', 'shared-skill', 'sol-skill'],
     )
     assert.equal(
       result.skills?.find((skill: { id: string }) => skill.id === 'shared-skill')?.description,
-      'codex duplicate description',
+      'sol duplicate description',
     )
     const full = await getSkill('shared-skill')
     assert.equal(full.success, true)
-    assert.match(full.content ?? '', /Codex duplicate\./)
+    assert.match(full.content ?? '', /Sol duplicate\./)
+  })
+})
+
+test('browser-shell skills service ignores legacy Inspector skills', async () => {
+  await withTempSkills(async ({ root }) => {
+    await writeSkillInSkillsDir(join(root, '.inspector', 'skills'), 'legacy-inspector-skill')
+
+    const result = await loadEnabledSkills()
+
+    assert.equal(result.success, true)
+    assert.equal(result.skills?.some((skill: { id: string }) => skill.id === 'legacy-inspector-skill'), false)
   })
 })
 
@@ -106,59 +130,97 @@ test('browser-shell skills service caches the resolved registry until invalidate
     await writeSkillInSkillsDir(codexSkillsDir, 'first-skill')
 
     const initial = await loadEnabledSkills()
-    assert.deepEqual(initial.skills?.map((skill: { id: string }) => skill.id), ['first-skill'])
+    assert.deepEqual(nonDefaultSkillIds(initial.skills), ['first-skill'])
 
     await writeSkillInSkillsDir(codexSkillsDir, 'second-skill')
     const cached = await loadEnabledSkills()
-    assert.deepEqual(cached.skills?.map((skill: { id: string }) => skill.id), ['first-skill'])
+    assert.deepEqual(nonDefaultSkillIds(cached.skills), ['first-skill'])
 
     invalidateSkillsCache()
     const refreshed = await loadEnabledSkills()
     assert.deepEqual(
-      refreshed.skills?.map((skill: { id: string }) => skill.id),
+      nonDefaultSkillIds(refreshed.skills),
       ['first-skill', 'second-skill'],
     )
   })
 })
 
 test('browser-shell skills service hides disabled skills', async () => {
-  await withTempSkills(async ({ inspectorDir }) => {
-    await writeSkill(inspectorDir, 'enabled-skill')
-    await writeSkill(inspectorDir, 'disabled-skill')
-    await mkdir(inspectorDir, { recursive: true })
-    await writeFile(join(inspectorDir, 'skills-state.json'), JSON.stringify({
-      enabled: { 'disabled-skill': false },
+  await withTempSkills(async ({ codexSkillsDir, skillsStatePath }) => {
+    await writeSkillInSkillsDir(codexSkillsDir, 'enabled-skill')
+    await writeSkillInSkillsDir(codexSkillsDir, 'disabled-skill')
+    await mkdir(dirname(skillsStatePath), { recursive: true })
+    await writeFile(skillsStatePath, JSON.stringify({
+      enabled: { 'disabled-skill': false, github: false },
     }), 'utf8')
 
     const result = await loadEnabledSkills()
 
     assert.equal(result.success, true)
-    assert.deepEqual(result.skills?.map((skill: { id: string }) => skill.id), ['enabled-skill'])
+    assert.deepEqual(nonDefaultSkillIds(result.skills), ['enabled-skill'])
+    assert.equal(result.skills?.some((skill: { id: string }) => skill.id === 'github'), false)
   })
 })
 
+test('browser-shell skills service keeps system skills loadable when disabled in state', async () => {
+  await withTempSkills(async ({ skillsStatePath }) => {
+    await mkdir(dirname(skillsStatePath), { recursive: true })
+    await writeFile(skillsStatePath, JSON.stringify({
+      enabled: { 'sol-browser-harness': false },
+    }), 'utf8')
+
+    const harness = await getSkill('sol-browser-harness')
+    const result = await loadEnabledSkills()
+
+    assert.equal(harness.success, true)
+    assert.equal(harness.skill?.enabled, true)
+    assert.equal(harness.skill?.system, true)
+    assert.equal(result.skills?.some((skill: { id: string }) => skill.id === 'sol-browser-harness'), false)
+  })
+})
+
+test('browser-shell skill frontmatter closes block lists before skillport metadata', () => {
+  const parsed = parseSkillFrontmatter([
+    '---',
+    'name: demo',
+    'description: demo skill',
+    'toolsets:',
+    '  - browser-harness',
+    '  skillport:',
+    '    hidden: true',
+    '    tools:',
+    '      - should-not-be-toolset',
+    '---',
+    'Body.',
+  ].join('\n'))
+
+  assert.deepEqual(parsed?.toolsets, ['browser-harness'])
+  assert.equal(parsed?.hidden, true)
+})
+
 test('browser-shell skills service exposes enabled SKILL.md paths for Pi', async () => {
-  await withTempSkills(async ({ codexSkillsDir, inspectorDir }) => {
+  await withTempSkills(async ({ solSkillsDir, codexSkillsDir, skillsStatePath }) => {
     await writeSkillInSkillsDir(codexSkillsDir, 'codex-skill')
-    await writeSkill(inspectorDir, 'disabled-skill')
-    await mkdir(inspectorDir, { recursive: true })
-    await writeFile(join(inspectorDir, 'skills-state.json'), JSON.stringify({
+    await writeSkillInSkillsDir(codexSkillsDir, 'disabled-skill')
+    await mkdir(dirname(skillsStatePath), { recursive: true })
+    await writeFile(skillsStatePath, JSON.stringify({
       enabled: { 'disabled-skill': false },
     }), 'utf8')
 
     const paths = await loadEnabledSkillPaths()
     const captchaSkillPath = paths.find((path) =>
-      path.endsWith(join('assets', 'default-skills', 'captcha-solver', 'SKILL.md'))
+      path === join(solSkillsDir, 'captcha-solver', 'SKILL.md')
     )
     const githubSkillPath = paths.find((path) =>
-      path.endsWith(join('assets', 'default-skills', 'github', 'SKILL.md'))
+      path === join(solSkillsDir, 'github', 'SKILL.md')
     )
 
-    assert.equal(paths[0], join(codexSkillsDir, 'codex-skill', 'SKILL.md'))
+    assert.ok(paths.includes(join(codexSkillsDir, 'codex-skill', 'SKILL.md')))
     assert.ok(captchaSkillPath)
     assert.equal(paths.filter((path) => path === captchaSkillPath).length, 1)
     assert.ok(githubSkillPath)
     assert.equal(paths.filter((path) => path === githubSkillPath).length, 1)
+    assert.equal(paths.some((path) => path.includes('sol-browser-harness')), false)
   })
 })
 
@@ -233,9 +295,51 @@ test('browser-shell skills service exposes the bundled github skill for Pi', asy
   })
 })
 
+test('browser-shell skills service seeds bundled Sol skills into the central Sol registry', async () => {
+  await withTempSkills(async ({ solSkillsDir }) => {
+    const result = await loadEnabledSkills()
+
+    assert.equal(result.success, true)
+    assert.deepEqual(
+      result.skills?.map((skill: { id: string }) => skill.id),
+      ['captcha-solver', 'figma', 'github'],
+    )
+    assert.equal(
+      result.skills?.find((skill: { id: string }) => skill.id === 'figma')?.source,
+      'sol-user',
+    )
+
+    const seededFigmaSkill = await readFile(join(solSkillsDir, 'figma', 'SKILL.md'), 'utf8')
+    const seededFigmaReference = await readFile(
+      join(solSkillsDir, 'figma', 'references', 'design-to-code.md'),
+      'utf8',
+    )
+    assert.match(seededFigmaSkill, /name: figma/)
+    assert.match(seededFigmaReference, /Design-to-code/)
+
+    const harness = await getSkill('sol-browser-harness')
+    assert.equal(harness.success, true)
+    assert.equal(harness.skill?.hidden, true)
+    assert.equal(harness.skill?.system, true)
+    assert.deepEqual(harness.skill?.toolsets, ['browser-harness'])
+    assert.deepEqual(harness.skill?.tools, [
+      'browser_observe',
+      'browser_navigate',
+      'browser_tabs',
+      'browser_claim_tab',
+      'browser_run',
+      'browser_save_skill',
+      'done',
+      'figma_copy_svg',
+    ])
+    assert.match(stripSkillFrontmatter(harness.content ?? ''), /^## Browser Harness/)
+    assert.equal(result.skills?.some((skill: { id: string }) => skill.id === 'sol-browser-harness'), false)
+  })
+})
+
 test('browser-shell skills service returns full content for a skill', async () => {
-  await withTempSkills(async ({ inspectorDir }) => {
-    await writeSkill(inspectorDir, 'full-skill', 'Full skill instructions.')
+  await withTempSkills(async ({ codexSkillsDir }) => {
+    await writeSkillInSkillsDir(codexSkillsDir, 'full-skill', 'Full skill instructions.')
 
     const result = await getSkill('full-skill')
 
