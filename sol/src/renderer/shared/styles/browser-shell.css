@@ -3602,14 +3602,10 @@ html, body, #app {
   padding: 0 8px 8px;
   list-style: none;
   overflow: hidden;
-  /* Must match the FLIP/WAAPI row motion (200ms, same ease) exactly: rows
-     animate container-relative deltas while this flow transition carries the
-     container, so mismatched timing makes their composition wobble. */
-  transition:
-    height var(--sidebar-motion-row-duration) var(--sidebar-motion-ease),
-    margin var(--sidebar-motion-row-duration) var(--sidebar-motion-ease),
-    padding var(--sidebar-motion-row-duration) var(--sidebar-motion-ease),
-    opacity 120ms ease;
+  /* Keep layout flow immediate. Row/boundary motion owns the visual easing;
+     delaying section height leaves the normal tab list at stale positions for
+     a paint, then makes it animate back after pinned group collapse/expand. */
+  transition: opacity 120ms ease;
 }
 
 .tabs-sidebar__pinned-groups-section[data-empty='true'] {

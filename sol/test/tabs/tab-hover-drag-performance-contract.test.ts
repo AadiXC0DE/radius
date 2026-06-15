@@ -475,10 +475,16 @@ test('sidebar pinned group preview keeps section layout neutral while the divide
     /\.tabs-sidebar\[data-tab-dragging='true'\]\[data-group-(?:un)?pin-preview='true'\] \.tabs-sidebar__pinned-groups-section/,
     'pinned group previews should not key flow behavior off the broad tab-dragging flag',
   )
+  const pinnedGroupsSectionRule = css.match(/\.tabs-sidebar__pinned-groups-section\s*\{[\s\S]*?\n\}/)?.[0] ?? ''
   assert.match(
-    css,
-    /\.tabs-sidebar__pinned-groups-section\s*\{[\s\S]*?transition:\s*\n\s*height var\(--sidebar-motion-row-duration\) var\(--sidebar-motion-ease\),/,
-    'idle pinned group section changes can still use the standard row-motion timing',
+    pinnedGroupsSectionRule,
+    /transition:\s*opacity 120ms ease;/,
+    'pinned group section flow should update immediately while row/boundary motion owns visual easing',
+  )
+  assert.doesNotMatch(
+    pinnedGroupsSectionRule,
+    /transition:[\s\S]*height var\(--sidebar-motion-row-duration\)/,
+    'pinned group collapse/expand must not delay layout flow through a height transition',
   )
   assert.match(
     css,
