@@ -82,12 +82,20 @@ function makeSuccessResponse(
 test('diff targets normalize branch state and create stable keys', () => {
   const branchTarget = createDiffTarget('/repo', 'branch', ' main ')
   const stagedTarget = createDiffTarget('/repo', 'staged', 'main')
+  const turnTarget = createDiffTarget('/repo', 'unstaged', 'main', ' turn-1 ')
 
+  assert.equal(branchTarget.kind, 'project')
   assert.equal(branchTarget.baseBranch, 'main')
   assert.equal(stagedTarget.baseBranch, null)
+  assert.equal(turnTarget.kind, 'turn')
+  assert.equal(turnTarget.mode, 'branch')
+  assert.equal(turnTarget.baseBranch, null)
+  assert.equal(turnTarget.turnId, 'turn-1')
   assert.equal(diffTargetsEqual(branchTarget, createDiffTarget('/repo', 'branch', 'main')), true)
   assert.equal(diffTargetsEqual(branchTarget, stagedTarget), false)
-  assert.equal(makeTargetKey(branchTarget), JSON.stringify(['/repo', 'branch', 'main']))
+  assert.equal(diffTargetsEqual(turnTarget, createDiffTarget('/repo', 'branch', null, 'turn-1')), true)
+  assert.equal(makeTargetKey(branchTarget), JSON.stringify(['project', '/repo', 'branch', 'main', '']))
+  assert.equal(makeTargetKey(turnTarget), JSON.stringify(['turn', '/repo', 'branch', '', 'turn-1']))
 })
 
 test('summary success materializes selected files and totals', () => {

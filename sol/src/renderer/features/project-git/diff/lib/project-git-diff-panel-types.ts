@@ -10,8 +10,19 @@ export type ProjectGitDiffPanelProps = {
   projectPath: string
   initialFilePath?: string | null
   projectLabel?: string | null
+  turnId?: string | null
+  turnFiles?: ProjectGitDiffTurnFile[]
   onClose: () => void
   onInitialContentReady?: () => void
+}
+
+export type ProjectGitDiffTurnFile = {
+  path: string
+  additions: number
+  deletions: number
+  displayDiffContent?: string | null
+  diffContent?: string | null
+  firstChangedLine?: number | null
 }
 
 export type FileDeferredLoadReason =
@@ -54,9 +65,11 @@ export type FileEntry = ProjectGitBranchDiffEnumerateFile & {
 }
 
 export type DiffTarget = {
+  kind: 'project' | 'turn'
   projectPath: string
   mode: ProjectGitDiffMode
   baseBranch: string | null
+  turnId: string | null
 }
 
 export type DiffSummarySnapshot = {

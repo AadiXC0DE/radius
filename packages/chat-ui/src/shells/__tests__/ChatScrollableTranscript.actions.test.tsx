@@ -91,9 +91,18 @@ function assistantRunWithPiEditDetails(key: string, turnIndex: number): AgentRun
                   }],
                   details: {
                     diff: [
+                      '-20   const oldClass = "bg-violet-500"',
+                      '+20   const newClass = "bg-blue-500"',
+                    ].join('\n'),
+                    patch: [
+                      'diff --git a/src/renderer/features/agents/components/agent-send-button.tsx b/src/renderer/features/agents/components/agent-send-button.tsx',
+                      '--- a/src/renderer/features/agents/components/agent-send-button.tsx',
+                      '+++ b/src/renderer/features/agents/components/agent-send-button.tsx',
+                      '@@ -20,1 +20,1 @@',
                       '-  const oldClass = "bg-violet-500"',
                       '+  const newClass = "bg-blue-500"',
                     ].join('\n'),
+                    firstChangedLine: 20,
                     linesAdded: 8,
                     linesRemoved: 3,
                   },
@@ -305,5 +314,58 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(summary?.textContent).toContain('-3')
     expect(summary?.textContent).not.toContain('+0')
     expect(summary?.textContent).not.toContain('-0')
+  })
+
+  it('passes Pi edit summary files to review actions', async () => {
+    const onReviewFileChanges = vi.fn()
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 25)),
+          ]}
+          agentRunEntries={[
+            {
+              ...assistantRunWithPiEditDetails('run-1', 0),
+              turnId: 'turn-1',
+            },
+          ]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderAgentItem}
+          visualStyle="inline-start"
+          suppressEmptyState
+          onReviewFileChanges={onReviewFileChanges}
+        />,
+      )
+    })
+
+    const reviewButton = container.querySelector<HTMLButtonElement>('[data-streaming-style-part="files-changed-review"]')
+    expect(reviewButton).not.toBeNull()
+    await act(async () => {
+      reviewButton?.click()
+    })
+
+    expect(onReviewFileChanges).toHaveBeenCalledTimes(1)
+    expect(onReviewFileChanges.mock.calls[0][0]).toMatchObject({
+      turnId: 'turn-1',
+      files: [{
+        path: 'src/renderer/features/agents/components/agent-send-button.tsx',
+        additions: 8,
+        deletions: 3,
+        diffContent: [
+          'diff --git a/src/renderer/features/agents/components/agent-send-button.tsx b/src/renderer/features/agents/components/agent-send-button.tsx',
+          '--- a/src/renderer/features/agents/components/agent-send-button.tsx',
+          '+++ b/src/renderer/features/agents/components/agent-send-button.tsx',
+          '@@ -20,1 +20,1 @@',
+          '-  const oldClass = "bg-violet-500"',
+          '+  const newClass = "bg-blue-500"',
+        ].join('\n'),
+        displayDiffContent: [
+          '-20   const oldClass = "bg-violet-500"',
+          '+20   const newClass = "bg-blue-500"',
+        ].join('\n'),
+        firstChangedLine: 20,
+      }],
+    })
   })
 })

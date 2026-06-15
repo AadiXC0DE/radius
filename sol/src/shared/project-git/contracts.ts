@@ -7,6 +7,8 @@ export const PROJECT_GIT_BRANCH_DIFF_ENUMERATE_CHANNEL = 'browser-shell:project-
 export const PROJECT_GIT_BRANCH_DIFF_PATH_SUMMARY_CHANNEL = 'browser-shell:project-git:branch-diff-path-summary'
 export const PROJECT_GIT_BRANCH_DIFF_FILE_CHANNEL = 'browser-shell:project-git:branch-diff-file'
 export const PROJECT_GIT_BRANCH_DIFF_FILES_CHANNEL = 'browser-shell:project-git:branch-diff-files'
+export const PROJECT_GIT_TURN_DIFF_ENUMERATE_CHANNEL = 'browser-shell:project-git:turn-diff-enumerate'
+export const PROJECT_GIT_TURN_DIFF_FILES_CHANNEL = 'browser-shell:project-git:turn-diff-files'
 export const PROJECT_GIT_OPEN_FILE_CHANNEL = 'browser-shell:project-git:open-file'
 export const PROJECT_GIT_WATCH_CHANGES_CHANNEL = 'browser-shell:project-git:watch-changes'
 export const PROJECT_GIT_UNWATCH_CHANGES_CHANNEL = 'browser-shell:project-git:unwatch-changes'
@@ -208,6 +210,8 @@ export interface ProjectGitBranchDiffEnumerateFile {
   renderBlockReason?: 'directory' | 'hard-file-limit'
   /** Exact unified=3 patch shape from enumerate-time hunk headers, when available. */
   patchHunkStats?: ProjectGitPatchHunkStats | null
+  /** First changed line in the post-edit file, when the agent reported it. */
+  firstChangedLine?: number | null
 }
 
 /** Measured from `@@` hunk headers during enumerate; lets the renderer reserve exact diff body space before the patch loads. */
@@ -302,6 +306,37 @@ export interface ProjectGitBranchDiffFilesRequest {
   baseCommitOid?: string | null
 }
 
+export interface ProjectGitTurnDiffEnumerateRequest {
+  projectPath: string
+  turnId: string
+}
+
+export type ProjectGitTurnDiffEnumerateResponse =
+  | {
+      success: true
+      projectPath: string
+      turnId: string
+      isGitRepository: true
+      files: ProjectGitBranchDiffEnumerateFile[]
+    }
+  | {
+      success: false
+      projectPath: string
+      turnId: string
+      isGitRepository: boolean
+      files: []
+      error: string
+      errorType: ProjectGitErrorType
+    }
+
+export interface ProjectGitTurnDiffFilesRequest {
+  projectPath: string
+  turnId: string
+  files: ProjectGitBranchDiffFilesItemRequest[]
+}
+
+export type ProjectGitTurnDiffFilesResponse = ProjectGitBranchDiffFilesResponse
+
 export type ProjectGitBranchDiffFileResponse =
   | {
       success: true
@@ -320,6 +355,10 @@ export type ProjectGitBranchDiffFileResponse =
       /** UTF-8 contents on the right side, `null` for deleted files or binaries. */
       currentContent: string | null
       isBinary: boolean
+      /** Agent display-oriented diff, preserved for turn-scoped agent edits. */
+      displayDiff?: string | null
+      /** First changed line in the post-edit file, when the agent reported it. */
+      firstChangedLine?: number | null
     }
   | {
       success: false

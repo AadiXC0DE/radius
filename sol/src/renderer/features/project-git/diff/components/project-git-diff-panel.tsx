@@ -61,6 +61,8 @@ const EMPTY_COLLAPSED_FILE_KEYS = new Set<string>()
 export function ProjectGitDiffPanel({
   initialFilePath,
   projectPath,
+  turnId,
+  turnFiles,
   onClose,
   onInitialContentReady,
 }: ProjectGitDiffPanelProps) {
@@ -81,8 +83,11 @@ export function ProjectGitDiffPanel({
     selectedBaseBranch,
     selectedDiffMode,
     state,
-  } = useProjectGitDiffData({ projectPath, onInitialContentReady })
+    turnDiffActive,
+    turnDiffAvailable,
+  } = useProjectGitDiffData({ projectPath, turnId, turnFiles, onInitialContentReady })
   const preferredEditor = useProjectGitPreferredEditor()
+  const isTurnDiff = turnDiffActive
   const listRef = React.useRef<VirtualListHandle | null>(null)
   const [collapsedFileKeysByTargetKey, setCollapsedFileKeysByTargetKey] = React.useState<Record<string, ReadonlySet<string>>>({})
   const selectedTargetFiles = React.useMemo(
@@ -105,7 +110,7 @@ export function ProjectGitDiffPanel({
       : -1,
     [normalizedInitialFilePath, selectedTargetFiles],
   )
-  const scrollTargetIdentity = `${state.loadedTarget?.projectPath ?? projectPath}|${state.loadedTarget?.mode ?? ''}|${state.loadedTarget?.baseBranch ?? ''}|${state.baseCommitOid ?? ''}`
+  const scrollTargetIdentity = `${state.loadedTarget?.kind ?? 'project'}|${state.loadedTarget?.projectPath ?? projectPath}|${state.loadedTarget?.mode ?? ''}|${state.loadedTarget?.baseBranch ?? ''}|${state.loadedTarget?.turnId ?? ''}|${state.baseCommitOid ?? ''}`
   const previousScrollTargetIdentityRef = React.useRef<string | null>(null)
   const toggleFileCollapsed = React.useCallback((fileKey: string) => {
     if (!collapseTargetKey) return
@@ -240,6 +245,8 @@ export function ProjectGitDiffPanel({
             <DiffScopeSelector
               mode={selectedDiffMode}
               onSelectMode={selectDiffMode}
+              turnActive={isTurnDiff}
+              turnAvailable={turnDiffAvailable}
             />
             {hasTotals ? (
               <div
@@ -276,7 +283,7 @@ export function ProjectGitDiffPanel({
             </button>
           </div>
         </div>
-        {selectedDiffMode === 'branch' ? (
+        {!isTurnDiff && selectedDiffMode === 'branch' ? (
           <div className="flex h-8 shrink-0 items-center pb-1 pl-3.5 pr-2">
             <BranchCompareSelector
               branches={branchOptionsState.branches}
@@ -305,7 +312,7 @@ export function ProjectGitDiffPanel({
             subtitle="Checking changes..."
           />
         ) : selectedTargetFiles.length === 0 ? (
-          <EmptyDiffState mode={selectedDiffMode} />
+          <EmptyDiffState mode={selectedDiffMode} turnActive={isTurnDiff} />
         ) : (
           <WorkerPoolContextProvider
             poolOptions={DIFF_WORKER_POOL_OPTIONS}
@@ -332,8 +339,8 @@ function normalizeDiffTargetFilePath(path?: string | null): string | null {
   return normalized ? normalized : null
 }
 
-function EmptyDiffState({ mode }: { mode: ProjectGitDiffMode }) {
-  const copy = getEmptyDiffCopy(mode)
+function EmptyDiffState({ mode, turnActive }: { mode: ProjectGitDiffMode; turnActive?: boolean }) {
+  const copy = getEmptyDiffCopy(mode, turnActive)
   return (
     <DiffPanelStatusMessage
       title={copy.title}
@@ -361,7 +368,13 @@ function DiffPanelStatusMessage({
   )
 }
 
-function getEmptyDiffCopy(mode: ProjectGitDiffMode): { title: string; subtitle: string } {
+function getEmptyDiffCopy(mode: ProjectGitDiffMode, turnActive?: boolean): { title: string; subtitle: string } {
+  if (turnActive) {
+    return {
+      title: 'No edits in this turn',
+      subtitle: 'Pi did not report file edits',
+    }
+  }
   if (mode === 'staged') {
     return {
       title: 'No staged changes',

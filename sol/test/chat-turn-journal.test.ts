@@ -214,6 +214,65 @@ test('chat turn journal persists bounded events without raw Pi payload duplicati
   })
 })
 
+test('chat turn journal indexes turn file changes from canonical patch events', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai-codex/gpt-5.5',
+      createdAt: 1,
+    })
+
+    const patch = [
+      'diff --git a/src/app.ts b/src/app.ts',
+      '--- a/src/app.ts',
+      '+++ b/src/app.ts',
+      '@@ -1 +1 @@',
+      '-old',
+      '+new',
+    ].join('\n')
+
+    journal.appendEvents([
+      event(1, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'tool-1',
+        file: {
+          path: 'src/app.ts',
+          kind: 'modified',
+          additions: 1,
+          deletions: 1,
+          patch,
+          displayDiff: '-1 old\n+1 new',
+          firstChangedLine: 1,
+        },
+      }),
+    ])
+
+    assert.deepEqual(journal.getFileChangesForTurn('turn-1', '/tmp/other'), [])
+    assert.deepEqual(journal.getFileChangesForTurn('turn-1', '/tmp/work'), [
+      {
+        turnId: 'turn-1',
+        seq: 1,
+        eventId: 'turn-1:1',
+        runId: 'run-1',
+        projectPath: '/tmp/work',
+        toolId: 'tool-1',
+        path: 'src/app.ts',
+        status: 'modified',
+        additions: 1,
+        deletions: 1,
+        patch,
+        displayDiff: '-1 old\n+1 new',
+        firstChangedLine: 1,
+        isBinary: false,
+        createdAt: 1,
+      },
+    ])
+  })
+})
+
 test('chat turn journal serializes circular and non-json payload values before sqlite binding', async () => {
   await withJournal((journal) => {
     journal.createTurn({
