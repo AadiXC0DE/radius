@@ -277,8 +277,12 @@ import type {
 import type {
   BrowserShellCreateWorktreeRequest,
   BrowserShellCreateWorktreeResponse,
+  BrowserShellCreateWorktreeWithDialogRequest,
+  BrowserShellCreateWorktreeWithDialogResponse,
   BrowserShellDeleteWorktreeRequest,
   BrowserShellDeleteWorktreeResponse,
+  BrowserShellDeleteWorktreeWithConfirmationRequest,
+  BrowserShellDeleteWorktreeWithConfirmationResponse,
   BrowserShellListWorktreesResponse,
 } from '@shared/worktrees/contracts'
 import type {
@@ -1489,8 +1493,14 @@ declare global {
       }
       worktrees: {
         create: (request: BrowserShellCreateWorktreeRequest) => Promise<BrowserShellCreateWorktreeResponse>
+        createWithDialog: (
+          request: BrowserShellCreateWorktreeWithDialogRequest,
+        ) => Promise<BrowserShellCreateWorktreeWithDialogResponse>
         list: () => Promise<BrowserShellListWorktreesResponse>
         delete: (request: BrowserShellDeleteWorktreeRequest) => Promise<BrowserShellDeleteWorktreeResponse>
+        deleteWithConfirmation: (
+          request: BrowserShellDeleteWorktreeWithConfirmationRequest,
+        ) => Promise<BrowserShellDeleteWorktreeWithConfirmationResponse>
       }
       recentWorkspaces: {
         list: () => Promise<BrowserShellRecentWorkspacesResponse>

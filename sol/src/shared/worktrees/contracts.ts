@@ -1,6 +1,8 @@
 export const WORKTREE_CREATE_CHANNEL = 'browser-shell:worktrees:create'
+export const WORKTREE_CREATE_WITH_DIALOG_CHANNEL = 'browser-shell:worktrees:create-with-dialog'
 export const WORKTREE_LIST_CHANNEL = 'browser-shell:worktrees:list'
 export const WORKTREE_DELETE_CHANNEL = 'browser-shell:worktrees:delete'
+export const WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL = 'browser-shell:worktrees:delete-with-confirmation'
 
 export type BrowserShellWorkspaceKind = 'project' | 'worktree'
 
@@ -54,6 +56,11 @@ export interface BrowserShellCreateWorktreeRequest {
   protectedRootPaths?: string[]
 }
 
+export interface BrowserShellCreateWorktreeWithDialogRequest
+  extends Omit<BrowserShellCreateWorktreeRequest, 'label'> {
+  defaultLabel: string
+}
+
 export type BrowserShellCreateWorktreeResponse =
   | {
       success: true
@@ -72,10 +79,22 @@ export type BrowserShellCreateWorktreeResponse =
         | 'git-command-failed'
     }
 
+export type BrowserShellCreateWorktreeWithDialogResponse =
+  | BrowserShellCreateWorktreeResponse
+  | {
+      success: false
+      error: string
+      errorType: 'cancelled'
+    }
+
 export interface BrowserShellDeleteWorktreeRequest {
   workspaceId?: string | null
   rootPath?: string | null
   worktreePath?: string | null
+}
+
+export interface BrowserShellDeleteWorktreeWithConfirmationRequest extends BrowserShellDeleteWorktreeRequest {
+  label?: string | null
 }
 
 export type BrowserShellDeleteWorktreeResponse =
@@ -87,6 +106,14 @@ export type BrowserShellDeleteWorktreeResponse =
       success: false
       error: string
       errorType: 'not-found' | 'not-managed' | 'git-command-failed'
+    }
+
+export type BrowserShellDeleteWorktreeWithConfirmationResponse =
+  | BrowserShellDeleteWorktreeResponse
+  | {
+      success: false
+      error: string
+      errorType: 'cancelled'
     }
 
 export type BrowserShellListWorktreesResponse = {
