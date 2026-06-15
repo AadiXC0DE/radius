@@ -734,6 +734,7 @@ export interface ChatComposerController {
   editor: ChatInputProps['editor']
   shortcuts: ChatInputProps['shortcuts']
   showBranchDropdown: boolean
+  branchCopyToastContextKey?: string | number | null
   branchProjectPath?: string | null
 }
 
@@ -1273,9 +1274,11 @@ function ShellChatComposerControllerHost({
       editor: editorFeature,
       shortcuts: shortcutsFeature,
       showBranchDropdown,
+      branchCopyToastContextKey: activeConversation.browserTabId,
       branchProjectPath: chatContext.identity.projectPath,
     }),
     [
+      activeConversation.browserTabId,
       attachmentFeature,
       chatContext.identity.projectPath,
       editorFeature,
@@ -1331,7 +1334,12 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
         editor={controller.editor}
         shortcuts={controller.shortcuts}
       />
-      {controller.showBranchDropdown ? <ChatBranchDropdown projectPath={controller.branchProjectPath} /> : null}
+      {controller.showBranchDropdown ? (
+        <ChatBranchDropdown
+          copyToastContextKey={controller.branchCopyToastContextKey}
+          projectPath={controller.branchProjectPath}
+        />
+      ) : null}
     </div>
   )
 })

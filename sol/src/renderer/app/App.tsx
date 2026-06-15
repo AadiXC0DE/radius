@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { Toaster } from 'sonner'
 import { ProfilesProvider } from '@renderer/features/profiles/context/profiles-context'
 import { useProfiles } from '@renderer/features/profiles/hooks/use-profiles'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
@@ -989,6 +990,17 @@ function AppShortcuts({ children }: { children: React.ReactNode }) {
   return (
     <BrowserShortcutsProvider handlers={handlers}>
       {children}
+      <Toaster
+        className="browser-shell-toast-host"
+        position="bottom-right"
+        closeButton={false}
+        duration={4500}
+        expand={false}
+        gap={10}
+        offset={24}
+        mobileOffset={16}
+        containerAriaLabel="Notifications"
+      />
     </BrowserShortcutsProvider>
   )
 }

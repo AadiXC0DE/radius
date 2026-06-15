@@ -738,7 +738,12 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
                 onDismiss={closeProjectDropdown}
               />
             </div>
-            {attachedProjectPath ? <ChatBranchDropdown projectPath={attachedProjectPath} /> : null}
+            {attachedProjectPath ? (
+              <ChatBranchDropdown
+                copyToastContextKey={browserTabId}
+                projectPath={attachedProjectPath}
+              />
+            ) : null}
           </div>
         </div>
         <ProjectTerminalDock
