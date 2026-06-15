@@ -126,7 +126,7 @@ function SharedToolItemView({ item, nestedInSharedHeading, }) {
     if (isBrowserHarnessToolName(toolName)) {
         const displayArgs = redactBrowserHarnessArgs(toolName, args);
         const displayResult = payload.result ? redactBrowserHarnessValue(payload.result) : undefined;
-        const transcriptTitle = getBrowserHarnessTranscriptTitle(toolName, item.status);
+        const transcriptTitle = getBrowserHarnessTranscriptTitle(toolName, item.status, item.payload);
         return (<GenericToolPresentation label={transcriptTitle} status={active ? 'active' : wasCancelled ? 'cancelled' : 'idle'} activeLabel={transcriptTitle} summary={{
                 label: hasError || wasCancelled ? 'Failed' : 'Completed',
                 detail: Object.keys(args).length > 0 ? Object.keys(args).join(', ') : undefined,

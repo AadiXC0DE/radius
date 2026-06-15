@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { BookOpenText, Globe, Layers, LayoutGrid, Pencil, Search, SquareTerminal } from 'lucide-react'
 import type { ToolItem } from '@inspector/chat-core'
+import { getBrowserHarnessTranscriptTitle } from '@inspector/chat-core/agent/browser-harness'
 
 import {
   generateExploreSummary,
@@ -225,6 +226,42 @@ describe('explore event model', () => {
       'Used the browser',
       false,
     )).toBe(false)
+  })
+
+  it('summarizes browser harness work by resolved target', () => {
+    const item = tool({
+      callId: 'browser-run',
+      toolName: 'browser_run',
+      label: 'Using the browser',
+      status: 'completed',
+      payload: {
+        args: {
+          code: "return document.body?.innerText || ''",
+        },
+        result: {
+          success: {
+            content: [{ type: 'text', text: 'visible text' }],
+            details: {
+              tab: {
+                id: 7,
+                webContentsId: 7,
+                targetId: 'wc:7',
+                browserTabId: '12',
+                url: 'https://x.com/home',
+                title: 'X',
+              },
+            },
+          },
+        },
+      },
+    })
+    const model = __sharedInterleavedExploreViewTest.buildWorkModel([item])
+
+    expect(__sharedInterleavedExploreViewTest.generateWorkSummary(model)).toBe('Interacted with x.com')
+    expect(getBrowserHarnessTranscriptTitle(item.toolName, item.status, item.payload)).toBe('Interacted with x.com')
+    expect(getBrowserHarnessTranscriptTitle('browser_navigate', 'started', {
+      args: { url: 'https://www.x.com/explore' },
+    })).toBe('Navigating to x.com')
   })
 
   it('opens a single rich file edit directly into its diff panel', () => {

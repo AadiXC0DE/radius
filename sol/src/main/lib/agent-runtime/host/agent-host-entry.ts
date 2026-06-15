@@ -773,7 +773,7 @@ async function createPiSession(
   await mkdir(sessionDir, { recursive: true })
   const runtimeOptionsPath = path.join(sessionDir, 'inspector-runtime-options.json')
   const guardPath = await ensurePiFatalSignalGuard(pi.sessionsRoot)
-  const child = spawn(process.execPath, getPiCliArgs(pi, sessionDir, sessionMode, guardPath), {
+  const child = spawn(pi.nodeRuntimeCommand, getPiCliArgs(pi, sessionDir, sessionMode, guardPath), {
     cwd,
     env: {
       ...pi.env,

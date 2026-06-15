@@ -2,7 +2,7 @@ import * as React from 'react';
 import clsx from 'clsx';
 import { BookOpenText, Check, ChevronRight, Copy, Globe, ListTree, PencilLine, Search, SquareTerminal } from 'lucide-react';
 import { fileFromShellReadCommand, isShellSedCommand, isMcpTool, meaningfulToolLabel, searchQueryFromShellCommand, shellArgCommand, shellArgPath, shellCommandKind, stripToolLabelPrefix, } from '@inspector/chat-core';
-import { buildBrowserHarnessPayloadView as browserHarnessPayloadView, getBrowserHarnessDetailLabel, getBrowserHarnessTranscriptTitle, isBrowserHarnessToolName, stringifyBrowserHarnessJson, } from '@inspector/chat-core/agent/browser-harness';
+import { buildBrowserHarnessPayloadView as browserHarnessPayloadView, getBrowserHarnessDetailLabel, getBrowserHarnessTargetLabel, getBrowserHarnessTranscriptTitle, isBrowserHarnessToolName, stringifyBrowserHarnessJson, } from '@inspector/chat-core/agent/browser-harness';
 import { SharedStreamingThinkingSegment } from './SharedStreamingThinkingSegment';
 import { getSearchDetailLabel } from './exploreEventModel';
 import { shimmerTextStyles } from '../styles/shimmerStyles';
@@ -288,11 +288,30 @@ function pushSummaryPart(parts, verb, count, noun, pluralValue, active = false) 
     const prefix = parts.length === 0 ? sentenceVerb(verb, active) : lowerVerb(verb, active);
     parts.push(`${prefix} ${plural(count, noun, pluralValue)}`);
 }
-function pushBrowserSummaryPart(parts, count, active = false) {
+function pushBrowserSummaryPart(parts, details, active = false) {
+    const count = details.length;
     if (count <= 0)
         return;
+    const targets = uniqueNonEmpty(details.map((detail) => (detail.tool ? getBrowserHarnessTargetLabel(detail.tool.toolName, detail.tool.payload) : '')));
+    if (targets.length === 1) {
+        const prefix = parts.length === 0
+            ? active ? 'Interacting' : 'Interacted'
+            : active ? 'interacting' : 'interacted';
+        parts.push(`${prefix} with ${targets[0]}`);
+        return;
+    }
+    if (targets.length > 1) {
+        const prefix = parts.length === 0
+            ? active ? 'Interacting' : 'Interacted'
+            : active ? 'interacting' : 'interacted';
+        parts.push(`${prefix} with ${plural(targets.length, 'site')}`);
+        return;
+    }
     const prefix = parts.length === 0 ? sentenceVerb('used', active) : lowerVerb('used', active);
     parts.push(`${prefix} the browser`);
+}
+function uniqueNonEmpty(values) {
+    return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
 function generateWorkSummary(model) {
     const { counts } = model;
@@ -344,8 +363,9 @@ function generateWorkSummary(model) {
     pushSummaryPart(parts, 'ran', counts.runningCommands, 'command', undefined, true);
     pushSummaryPart(parts, 'fetched', counts.fetched, 'page');
     pushSummaryPart(parts, 'fetched', counts.runningFetched, 'page', undefined, true);
-    pushBrowserSummaryPart(parts, counts.browser);
-    pushBrowserSummaryPart(parts, counts.runningBrowser, true);
+    const browserDetails = model.details.filter(isBrowserHarnessDetail);
+    pushBrowserSummaryPart(parts, browserDetails.filter((detail) => !detail.isRunning));
+    pushBrowserSummaryPart(parts, browserDetails.filter((detail) => detail.isRunning), true);
     pushSummaryPart(parts, 'called', counts.mcp, 'tool');
     pushSummaryPart(parts, 'called', counts.runningMcp, 'tool', undefined, true);
     pushSummaryPart(parts, 'used', counts.skills, 'skill');
@@ -361,7 +381,7 @@ function detailPrefix(verb, active) {
 }
 function detailTitle(detail, active) {
     if (detail.tool && isBrowserHarnessToolName((detail.tool.toolName || '').toLowerCase())) {
-        return getBrowserHarnessTranscriptTitle(detail.tool.toolName, active ? 'started' : detail.tool.status);
+        return getBrowserHarnessTranscriptTitle(detail.tool.toolName, active ? 'started' : detail.tool.status, detail.tool.payload);
     }
     const label = detail.fileName ?? detail.label;
     const deltas = [
@@ -571,7 +591,7 @@ function BrowserHarnessDisclosure({ detail, active }) {
         hasError: false,
         summary: [],
     }, [detail.label, tool]);
-    const title = tool ? getBrowserHarnessTranscriptTitle(tool.toolName, tool.status) : detailTitle(detail, active);
+    const title = tool ? getBrowserHarnessTranscriptTitle(tool.toolName, tool.status, tool.payload) : detailTitle(detail, active);
     const statusText = active
         ? 'Running'
         : payload.hasError

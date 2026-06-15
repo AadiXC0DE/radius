@@ -477,7 +477,9 @@ test('Sol starts Pi RPC with a background Node runtime instead of the main app e
   assert.match(cli, /ELECTRON_RUN_AS_NODE/)
   assert.match(manager, /const runtime = getPiNodeRuntimeCommand\(\)/)
   assert.match(manager, /spawn\(runtime\.command, \[this\.getHostEntryPath\(\)\]/)
-  assert.match(host, /spawn\(process\.execPath, getPiCliArgs\(pi, sessionDir, sessionMode, guardPath\)/)
+  assert.match(manager, /nodeRuntimeCommand: runtime\.command/)
+  assert.match(host, /spawn\(pi\.nodeRuntimeCommand, getPiCliArgs\(pi, sessionDir, sessionMode, guardPath\)/)
+  assert.doesNotMatch(host, /spawn\(process\.execPath, getPiCliArgs\(pi, sessionDir, sessionMode, guardPath\)/)
   assert.match(host, /function getPiCliArgs\(\n  pi: SolAgentHostPiConfig,\n  sessionDir: string,\n  sessionMode: PiSessionMode,\n  guardPath: string \| null,\n\): string\[\]/)
   // The Pi child must boot with the fatal-signal guard so a native trap
   // crashes (and reports) instead of livelocking on a signal-exit listener.

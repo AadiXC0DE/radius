@@ -1,4 +1,5 @@
 import type { ToolItem } from './output-types'
+import type { BrowserToolInfo, BrowserToolTargetInfo } from './types'
 
 export const BROWSER_HARNESS_ACTIVE_TOOL_NAMES = [
   'browser_observe',
@@ -212,12 +213,201 @@ export function getBrowserHarnessDetailLabel(toolName: string | undefined, fallb
   return getBrowserHarnessToolMetadata(toolName)?.noun || fallbackLabel
 }
 
-export function getBrowserHarnessTranscriptTitle(toolName: string | undefined, status: ToolItem['status'] | undefined): string {
+export function getBrowserHarnessTranscriptTitle(
+  toolName: string | undefined,
+  status: ToolItem['status'] | undefined,
+  payload?: unknown,
+): string {
   const metadata = getBrowserHarnessToolMetadata(toolName)
   if (!metadata) return toolName || 'Browser harness'
-  if (status === 'started' || status === 'streaming') return metadata.runningTitle
+  const targetLabel = getBrowserHarnessTargetLabel(toolName, payload)
+  const normalized = normalizeBrowserHarnessToolName(toolName)
+  const active = status === 'started' || status === 'streaming'
+
+  if (targetLabel && normalized === 'browser_run') {
+    if (active) return `Interacting with ${targetLabel}`
+    if (status === 'cancelled') return `Browser action failed on ${targetLabel}`
+    return `Interacted with ${targetLabel}`
+  }
+
+  if (targetLabel && normalized === 'browser_navigate') {
+    if (active) return `Navigating to ${targetLabel}`
+    if (status === 'cancelled') return `Browser navigation failed to ${targetLabel}`
+    return `Navigated to ${targetLabel}`
+  }
+
+  if (targetLabel && normalized === 'browser_observe') {
+    if (active) return `Observing ${targetLabel}`
+    if (status === 'cancelled') return `Browser observation failed on ${targetLabel}`
+    return `Observed ${targetLabel}`
+  }
+
+  if (targetLabel && normalized === 'browser_claim_tab') {
+    if (active) return `Claiming ${targetLabel}`
+    if (status === 'cancelled') return `Browser tab claim failed for ${targetLabel}`
+    return `Claimed ${targetLabel}`
+  }
+
+  if (active) return metadata.runningTitle
   if (status === 'cancelled') return metadata.failedTitle
   return metadata.completedTitle
+}
+
+export function getBrowserHarnessToolInfo(
+  toolName: string | undefined,
+  args?: Record<string, unknown>,
+  result?: unknown,
+): BrowserToolInfo | undefined {
+  if (!isBrowserHarnessToolName(toolName)) return undefined
+  const action = browserHarnessAction(toolName)
+  const target = getBrowserHarnessTarget(toolName, args, result)
+  if (!action && !target) return undefined
+  return {
+    ...(action ? { action } : {}),
+    ...(target ? { target } : {}),
+  }
+}
+
+export function getBrowserHarnessTarget(
+  toolName: string | undefined,
+  args?: Record<string, unknown>,
+  result?: unknown,
+): BrowserToolTargetInfo | undefined {
+  return targetFromResult(result) ?? targetFromArgs(toolName, args)
+}
+
+export function getBrowserHarnessTargetFromPayload(
+  toolName: string | undefined,
+  payload?: unknown,
+): BrowserToolTargetInfo | undefined {
+  const record = pickRecord(payload)
+  const args = pickRecord(record?.args) ?? undefined
+  return getBrowserHarnessTarget(toolName, args, record?.result)
+}
+
+export function getBrowserHarnessTargetLabel(
+  toolName: string | undefined,
+  payload?: unknown,
+): string {
+  const target = getBrowserHarnessTargetFromPayload(toolName, payload)
+  return target?.label || target?.host || target?.title || ''
+}
+
+function browserHarnessAction(toolName: string | undefined): string | undefined {
+  switch (normalizeBrowserHarnessToolName(toolName)) {
+    case 'browser_run':
+      return 'interact'
+    case 'browser_navigate':
+      return 'navigate'
+    case 'browser_observe':
+    case 'browser_screenshot':
+    case 'browser_visible_dom':
+      return 'observe'
+    case 'browser_tabs':
+      return 'list_tabs'
+    case 'browser_claim_tab':
+      return 'claim_tab'
+    case 'browser_save_skill':
+      return 'save_skill'
+    case 'done':
+      return 'complete_task'
+    default:
+      return undefined
+  }
+}
+
+function targetFromArgs(
+  toolName: string | undefined,
+  args?: Record<string, unknown>,
+): BrowserToolTargetInfo | undefined {
+  if (!args) return undefined
+  const explicitTarget = targetFromRecord(pickRecord(args.browserTarget) ?? pickRecord(args.target))
+  if (explicitTarget) return explicitTarget
+
+  const normalized = normalizeBrowserHarnessToolName(toolName)
+  const url = typeof args.url === 'string' ? args.url : undefined
+  if ((normalized === 'browser_navigate' || normalized === 'browser_claim_tab') && url) {
+    return targetFromUrl(url)
+  }
+  return undefined
+}
+
+function targetFromResult(result: unknown): BrowserToolTargetInfo | undefined {
+  const details = extractBrowserHarnessDetails(result)
+  if (!details) return undefined
+
+  const directTarget = targetFromRecord(
+    pickRecord(details.tab) ??
+    pickRecord(details.target) ??
+    pickRecord(details.claimed),
+  )
+  if (directTarget) return directTarget
+
+  const observation = pickRecord(details.observation)
+  const observationTarget = targetFromRecord(pickRecord(observation?.tab)) ??
+    targetFromRecord(observation) ??
+    targetFromRecord(pickRecord(observation?.dom)) ??
+    targetFromRecord(pickRecord(details.dom))
+  if (observationTarget) return observationTarget
+
+  const opened = Array.isArray(details.opened) ? details.opened : undefined
+  const firstOpened = targetFromRecord(pickRecord(opened?.[0]))
+  if (firstOpened) return firstOpened
+
+  const targetDelta = pickRecord(details.targetDelta)
+  const changed = Array.isArray(targetDelta?.changed) ? targetDelta.changed : undefined
+  const firstChanged = targetFromRecord(pickRecord(changed?.[0]))
+  if (firstChanged) return firstChanged
+  return undefined
+}
+
+function targetFromRecord(record: Record<string, unknown> | null): BrowserToolTargetInfo | undefined {
+  if (!record) return undefined
+  const url = stringValue(record.url)
+  const title = stringValue(record.title)
+  const host = stringValue(record.host) || hostFromUrl(url)
+  const label = stringValue(record.label) || host || title
+  if (!url && !title && !host && !label) return undefined
+
+  const id = numberValue(record.id)
+  const webContentsId = numberValue(record.webContentsId)
+  const targetId = stringValue(record.targetId)
+  const browserTabId = browserTabIdValue(record.browserTabId)
+  return {
+    ...(id !== undefined ? { id } : {}),
+    ...(webContentsId !== undefined ? { webContentsId } : {}),
+    ...(targetId ? { targetId } : {}),
+    ...(browserTabId !== undefined ? { browserTabId } : {}),
+    ...(url ? { url } : {}),
+    ...(title ? { title } : {}),
+    ...(host ? { host } : {}),
+    ...(label ? { label } : {}),
+  }
+}
+
+function targetFromUrl(url: string): BrowserToolTargetInfo | undefined {
+  const host = hostFromUrl(url)
+  const label = host || url
+  return {
+    url,
+    ...(host ? { host } : {}),
+    label,
+  }
+}
+
+function hostFromUrl(rawUrl: string): string {
+  if (!rawUrl) return ''
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.hostname.replace(/^www\./i, '')
+    }
+    if (parsed.hostname) return parsed.hostname
+    if (parsed.protocol === 'about:') return rawUrl
+  } catch {
+    return ''
+  }
+  return ''
 }
 
 export function redactBrowserHarnessValue(value: unknown): unknown {
@@ -422,6 +612,12 @@ function stringValue(value: unknown): string {
 
 function numberValue(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+function browserTabIdValue(value: unknown): string | null | undefined {
+  if (value === null) return null
+  const id = stringValue(value)
+  return id || undefined
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

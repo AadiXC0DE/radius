@@ -95,7 +95,7 @@ function formatToolCall(item, seenToolIds) {
     const result = isRecord(payload.result) ? payload.result : undefined;
     const streamingOutput = typeof payload.streamingOutput === 'string' ? payload.streamingOutput : undefined;
     const displayLabel = isBrowserHarnessToolName(toolName)
-        ? getBrowserHarnessTranscriptTitle(toolName, item.status)
+        ? getBrowserHarnessTranscriptTitle(toolName, item.status, item.payload)
         : item.label;
     const label = displayLabel && displayLabel !== toolName ? ` - ${displayLabel}` : '';
     const lines = [`[Tool: ${toolName}${label}]`, `Status: ${item.status}`];

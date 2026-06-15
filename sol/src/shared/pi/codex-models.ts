@@ -12,7 +12,7 @@ import {
   PI_OPENAI_CODEX_PROVIDER_ID,
   parsePiInferenceProviderId,
   type PiInferenceProviderId,
-} from './inference-providers'
+} from './inference-providers.ts'
 import {
   isPiCodexIntelligenceLevel,
   PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
@@ -23,7 +23,7 @@ import {
   type PiCodexIntelligenceLevel,
   type PiCodexSpeed,
   type PiCodexSpeedOption,
-} from './codex-runtime-settings'
+} from './codex-runtime-settings.ts'
 
 export { PI_AZURE_OPENAI_PROVIDER_ID, PI_OPENAI_API_PROVIDER_ID, PI_OPENAI_CODEX_PROVIDER_ID }
 
@@ -375,6 +375,13 @@ export function runtimeModelForDefaultPiInferenceProvider(
 
   const parsed = parsePiRuntimeModel(model)
   return parsed.provider === providerId ? model : fallbackModel
+}
+
+export function parsePiRuntimeModelForDefaultProvider(
+  model: string | null | undefined,
+  providerId: PiInferenceProviderId,
+): ParsedPiRuntimeModel {
+  return parsePiRuntimeModel(runtimeModelForDefaultPiInferenceProvider(model, providerId))
 }
 
 const PI_CODEX_RUNTIME_MODEL_IDS = new Set(PI_CODEX_MODELS.map((model) => model.runtimeModelId))

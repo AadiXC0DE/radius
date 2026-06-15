@@ -196,9 +196,11 @@ class SolAgentHostManager {
       console.warn('[sol-agent-host] failed to load Pi skill paths:', error)
       return [] as string[]
     })
+    const runtime = getPiNodeRuntimeCommand()
 
     return {
       cliPath,
+      nodeRuntimeCommand: runtime.command,
       extensionPath: await ensurePiInspectorRuntimeExtension(),
       sessionsRoot: getPiSessionsRoot(),
       skillPaths,
