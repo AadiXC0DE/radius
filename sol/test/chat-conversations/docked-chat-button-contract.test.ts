@@ -351,10 +351,15 @@ test('docked chat panel header controls match desktop side-chat top row', () => 
 })
 
 test('docked new chat fade keeps the chat background mounted while content fades', () => {
+  const panelSource = readBrowserShellSource('src/renderer/features/chat/components/chat-side-panel.tsx')
+  const panelHelperSource = readBrowserShellSource('src/renderer/features/chat/components/chat-side-panel.helpers.ts')
   const surfaceSource = readBrowserShellSource('src/renderer/features/chat/components/chat-surface.tsx')
   const layoutSource = readBrowserShellSource('src/renderer/features/chat/components/chat-surface-layout.tsx')
   const sessionHookSource = readBrowserShellSource('src/renderer/features/chat/host/hooks/use-browser-shell-chat-session.ts')
 
+  assert.match(panelSource, /resolveChatSidePanelTargetContext/)
+  assert.match(panelHelperSource, /project\?\.rootPath \?\? workspaceProject\?\.cwdPath \?\? targetTabExtras\?\.projectPath/)
+  assert.match(panelHelperSource, /diffProjectPath: projectPath \?\? null/)
   assert.match(surfaceSource, /fadeOutContent\?: boolean/)
   assert.match(surfaceSource, /fadeOutContent=\{controller\.fadeOutContent\}/)
   assert.match(surfaceSource, /suppressAgentRunCopyButton=\{Boolean\(activePlanReply\) \|\| fadeOutContent\}/)

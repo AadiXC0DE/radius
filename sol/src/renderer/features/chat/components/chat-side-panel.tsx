@@ -17,6 +17,7 @@ import {
   type WebsiteKeybindingEventDetail,
 } from '@renderer/lib/shortcuts/keybindings-state'
 
+import { resolveChatSidePanelTargetContext } from './chat-side-panel.helpers'
 import { HeaderActionButton } from './header-action-button'
 
 /**
@@ -48,6 +49,15 @@ export function ChatSidePanel() {
   const [isNewChatFading, setIsNewChatFading] = React.useState(false)
   const newChatTimerRef = React.useRef<number | null>(null)
   const newChatTransitionRef = React.useRef(false)
+  const targetContext = React.useMemo(
+    () => resolveChatSidePanelTargetContext({
+      activeBrowserTabId,
+      activeConversation,
+      projectsById,
+      tabExtrasById,
+    }),
+    [activeBrowserTabId, activeConversation, projectsById, tabExtrasById],
+  )
 
   const clearNewChatTimer = React.useCallback(() => {
     if (newChatTimerRef.current !== null) {
@@ -71,16 +81,14 @@ export function ChatSidePanel() {
   const handleNewChatClick = React.useCallback(() => {
     if (newChatTransitionRef.current) return
 
-    const targetBrowserTabId = activeConversation?.browserTabId ?? activeBrowserTabId
+    const {
+      persistenceRootPath,
+      projectLabel,
+      projectPath,
+      targetBrowserTabId,
+      targetTabExtras,
+    } = targetContext
     if (targetBrowserTabId === null) return
-
-    const targetTabExtras = tabExtrasById[targetBrowserTabId]
-    const conversationWorkspace = activeConversation?.conversation.workspace
-    const workspaceProject = conversationWorkspace?.kind === 'project' ? conversationWorkspace : null
-    const projectId = activeConversation?.conversation.projectId ?? workspaceProject?.projectId
-    const project = projectId ? projectsById[projectId] : null
-    const projectPath = project?.rootPath ?? workspaceProject?.cwdPath ?? targetTabExtras?.projectPath
-    const projectLabel = project?.label ?? targetTabExtras?.projectLabel
 
     if (activeConversation) {
       stopBrowserShellChatSession(
@@ -103,7 +111,7 @@ export function ChatSidePanel() {
         projectPath,
         projectLabel,
         browsingSessionId: targetTabExtras?.browsingSessionId,
-        persistenceRootPath: project?.rootPath ?? targetTabExtras?.persistenceRootPath,
+        persistenceRootPath,
         label: DEFAULT_CHAT_CHROME_TITLE,
       })
 
@@ -114,12 +122,10 @@ export function ChatSidePanel() {
       window.requestAnimationFrame(finishTransition)
     }, CHAT_SURFACE_CONTENT_FADE_DURATION_MS)
   }, [
-    activeBrowserTabId,
     activeConversation,
     clearPendingSeedForBrowserTab,
     createConversation,
-    projectsById,
-    tabExtrasById,
+    targetContext,
   ])
 
   React.useEffect(() => {
@@ -167,15 +173,6 @@ export function ChatSidePanel() {
   }
 
   const isDocked = mode === 'docked'
-  const activeTabExtras = activeConversation
-    ? tabExtrasById[activeConversation.browserTabId]
-    : undefined
-  const conversationWorkspace = activeConversation?.conversation.workspace
-  const workspaceProject = conversationWorkspace?.kind === 'project' ? conversationWorkspace : null
-  const projectId = activeConversation?.conversation.projectId ?? workspaceProject?.projectId
-  const project = projectId ? projectsById[projectId] : null
-  const diffProjectPath = project?.rootPath ?? workspaceProject?.cwdPath ?? activeTabExtras?.projectPath ?? null
-  const diffProjectLabel = project?.label ?? activeTabExtras?.projectLabel ?? null
   const chatSurface = <ChatSurface presentation="fullscreen" fadeOutContent={isNewChatFading} />
 
   return (
@@ -231,9 +228,9 @@ export function ChatSidePanel() {
         {!isDocked && activeConversation ? (
           <ProjectGitDiffDockProvider
             browserTabId={activeConversation.browserTabId}
-            enabled={Boolean(diffProjectPath)}
-            projectPath={diffProjectPath}
-            projectLabel={diffProjectLabel}
+            enabled={Boolean(targetContext.diffProjectPath)}
+            projectPath={targetContext.diffProjectPath}
+            projectLabel={targetContext.diffProjectLabel}
             surface="side-panel"
           >
             <ProjectGitDiffDockLayout>
