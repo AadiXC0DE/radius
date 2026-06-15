@@ -103,6 +103,7 @@ export type BrowserShortcutId =
   | 'chat.toggle-side-panel'
   | 'chat.close-side-panel'
   | 'chat.attach-project'
+  | 'chat.copy-branch'
   // Bookmarks
   | 'bookmark.toggle'
   // DevTools
@@ -319,6 +320,13 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     description: 'Open or close the side chat for the active tab.',
     category: 'view',
     menu: { menuId: 'view', order: 37 },
+  },
+  {
+    id: 'chat.copy-branch',
+    accelerator: 'CommandOrControl+Shift+.',
+    label: 'Copy Branch Name',
+    description: 'Copy the active chat project branch name.',
+    category: 'edit',
   },
   {
     id: 'nav.back',

@@ -7,6 +7,10 @@ const layoutPath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/components/chat-surface-layout.tsx',
 )
+const appPath = join(
+  import.meta.dirname,
+  '../../src/renderer/app/App.tsx',
+)
 const browserShellCssPath = join(
   import.meta.dirname,
   '../../src/renderer/shared/styles/browser-shell.css',
@@ -14,6 +18,10 @@ const browserShellCssPath = join(
 const chatSurfacePath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/components/chat-surface.tsx',
+)
+const chatBranchDropdownPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/chat/components/chat-branch-dropdown.tsx',
 )
 const chatSurfaceHelpersPath = join(
   import.meta.dirname,
@@ -366,6 +374,86 @@ test('fullscreen chat keeps branch row compact below the composer', async () => 
     /\[data-browser-shell-chat-presentation='fullscreen'\]\s+\.browser-shell-chat-branch\s*\{[^}]*min-height:\s*28px;[^}]*padding-bottom:\s*0;[^}]*padding-top:\s*1px;/s,
     'fullscreen branch row should not push the chat input border too far up the transcript',
   )
+})
+
+test('fullscreen chat branch shortcut copies the branch and bumps the toast', async () => {
+  const [appSource, branchSource, chatSurfaceSource, startChatSplitSurfaceSource, css] = await Promise.all([
+    readFile(appPath, 'utf8'),
+    readFile(chatBranchDropdownPath, 'utf8'),
+    readFile(chatSurfacePath, 'utf8'),
+    readFile(startChatSplitSurfacePath, 'utf8'),
+    readFile(browserShellCssPath, 'utf8'),
+  ])
+
+  assert.match(appSource, /import \{ Toaster \} from 'sonner'/)
+  assert.match(
+    appSource,
+    /<Toaster[\s\S]*?className="browser-shell-toast-host"[\s\S]*?position="bottom-right"[\s\S]*?offset=\{24\}/,
+    'Sol should mount a Sonner toaster at the page bottom-right',
+  )
+  assert.match(
+    branchSource,
+    /useBrowserShortcut\('chat\.copy-branch', handleCopyCurrentBranch\)/,
+    'branch dropdown should own the chat-page copy-branch shortcut',
+  )
+  assert.match(
+    branchSource,
+    /window\.browserShell\.projectGit\.status\(\{ projectPath \}\)/,
+    'copy branch should refresh status when the current branch has not loaded yet',
+  )
+  assert.match(
+    branchSource,
+    /window\.browserShell\.writeClipboardText\(branchName\)/,
+    'copy branch should use the host clipboard bridge',
+  )
+  assert.match(branchSource, /import \{ toast \} from 'sonner'/)
+  assert.match(branchSource, /const BRANCH_COPY_TOAST_ID = 'browser-shell-chat-copy-branch'/)
+  assert.match(branchSource, /toast\.custom\(/)
+  assert.match(branchSource, /id: BRANCH_COPY_TOAST_ID/)
+  assert.match(branchSource, /position: 'bottom-right'/)
+  assert.match(branchSource, /unstyled: true/)
+  assert.match(branchSource, /let branchCopyToastOwnerKey: string \| number \| null = null/)
+  assert.match(branchSource, /function dismissBranchCopiedToast\(ownerKey: string \| number\): void/)
+  assert.match(branchSource, /if \(branchCopyToastOwnerKey !== ownerKey\) return/)
+  assert.match(branchSource, /toast\.dismiss\(BRANCH_COPY_TOAST_ID\)/)
+  assert.match(branchSource, /const copyToastOwnerKeyRef = React\.useRef<string \| number \| null>\(copyToastOwnerKey\)/)
+  assert.match(branchSource, /copyToastOwnerKeyRef\.current = copyToastOwnerKey/)
+  assert.match(
+    branchSource,
+    /React\.useEffect\(\(\) => \{[\s\S]*copyToastOwnerKeyRef\.current = copyToastOwnerKey[\s\S]*return \(\) => \{[\s\S]*copyToastOwnerKeyRef\.current = null[\s\S]*dismissBranchCopiedToast\(copyToastOwnerKey\)/,
+  )
+  assert.match(
+    branchSource,
+    /const shouldCopyBranch = Boolean\(branchName\) && copyToastOwnerKeyRef\.current === copyToastOwnerKey[\s\S]*const didCopy = await window\.browserShell\.writeClipboardText\(branchName\)[\s\S]*const shouldShowToast = didCopy && copyToastOwnerKeyRef\.current === copyToastOwnerKey/,
+    'in-flight branch copy work should not show a toast after its tab context changes',
+  )
+  assert.match(branchSource, /showBranchCopiedToast\(branchName, copyToastOwnerKey\)/)
+  assert.match(
+    branchSource,
+    /const emphasis = branchCopyToastVisible \? branchCopyToastEmphasis \+ 1 : 0/,
+    'visible toasts should update and emphasize the existing toast instead of stacking',
+  )
+  assert.match(branchSource, /<output className=\{copyToastClassName\} data-toast=""/)
+  assert.match(branchSource, /browser-shell-chat-branch-copy-toast--bump-even/)
+  assert.match(branchSource, /browser-shell-chat-branch-copy-toast--bump-odd/)
+  assert.match(chatSurfaceSource, /branchCopyToastContextKey\?: string \| number \| null/)
+  assert.match(chatSurfaceSource, /branchCopyToastContextKey: activeConversation\.browserTabId/)
+  assert.match(chatSurfaceSource, /copyToastContextKey=\{controller\.branchCopyToastContextKey\}/)
+  assert.match(startChatSplitSurfaceSource, /copyToastContextKey=\{browserTabId\}/)
+
+  assert.doesNotMatch(css, /\.browser-shell-chat-branch-copy-toast-region/)
+  assert.match(css, /\.browser-shell-toast-host\s*\{[^}]*z-index:\s*120;/s)
+  assert.match(css, /\.browser-shell-chat-branch-copy-toast-wrapper\s*\{[^}]*width:\s*min\(420px, calc\(100vw - 32px\)\);/s)
+  assert.match(css, /\.browser-shell-chat-branch-copy-toast-branch\s*\{[^}]*font-size:\s*13px;[^}]*line-height:\s*18px;/s)
+  assert.match(css, /\.browser-shell-chat-branch-copy-toast-message\s*\{[^}]*font-size:\s*13px;[^}]*line-height:\s*18px;/s)
+  assert.match(css, /\.browser-shell-chat-branch-copy-toast\s*\{[^}]*transform-origin:\s*center center;/s)
+  assert.match(css, /\.browser-shell-chat-branch-copy-toast\s*\{[^}]*browserShellChatBranchCopyToastIn 110ms cubic-bezier\(0\.22, 1, 0\.36, 1\)/s)
+  assert.match(css, /\.browser-shell-chat-branch-copy-toast--bump-even\s*\{[^}]*browserShellChatBranchCopyToastBumpEven 290ms cubic-bezier\(0\.18, 0\.9, 0\.22, 1\)/s)
+  assert.match(css, /\.browser-shell-chat-branch-copy-toast--bump-odd\s*\{[^}]*browserShellChatBranchCopyToastBumpOdd 290ms cubic-bezier\(0\.18, 0\.9, 0\.22, 1\)/s)
+  assert.doesNotMatch(css, /\.browser-shell-chat-branch-copy-toast--bump-even::before/)
+  assert.doesNotMatch(css, /\.browser-shell-chat-branch-copy-toast--bump-odd::before/)
+  assert.match(css, /@keyframes browserShellChatBranchCopyToastBumpEven[\s\S]*40%\s*\{[\s\S]*transform:\s*scale3d\(1\.018, 1\.018, 1\);[\s\S]*74%\s*\{[\s\S]*transform:\s*scale3d\(1\.006, 1\.006, 1\);/s)
+  assert.match(css, /@keyframes browserShellChatBranchCopyToastBumpOdd[\s\S]*40%\s*\{[\s\S]*transform:\s*scale3d\(1\.018, 1\.018, 1\);[\s\S]*74%\s*\{[\s\S]*transform:\s*scale3d\(1\.006, 1\.006, 1\);/s)
 })
 
 test('fullscreen chat input drop animation releases its composited transform after landing', async () => {
