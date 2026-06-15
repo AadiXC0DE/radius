@@ -1096,8 +1096,8 @@ async function walkTreePair({
       await walkTreePair({
         dir,
         filepath: childPath,
-        leftTreeOid: hasLeftTree ? leftEntry!.oid : null,
-        rightTreeOid: hasRightTree ? rightEntry!.oid : null,
+        leftTreeOid: hasLeftTree && leftEntry ? leftEntry.oid : null,
+        rightTreeOid: hasRightTree && rightEntry ? rightEntry.oid : null,
         scopePrefix,
         pathFilter,
         entries,

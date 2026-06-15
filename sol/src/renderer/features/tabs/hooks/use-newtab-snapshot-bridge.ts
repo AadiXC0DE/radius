@@ -283,7 +283,6 @@ function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
       defaultChatAgent,
       defaultInferenceProviderState.piRuntimeModelOverrides,
       defaultInferenceProviderState.provider,
-      defaultInferenceProviderState.revision,
       recentProjects,
       skillsState.skills,
     ],

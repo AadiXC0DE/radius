@@ -2,8 +2,11 @@ import { basename } from 'node:path'
 
 const MAX_CWD_OSC_BUFFER_CHARS = 4_096
 const CWD_INTEGRATION_READY_PRINTF = "printf '\\033]777;sol-cwd-ready\\007'"
-const CWD_INTEGRATION_READY_PATTERN = /\x1b\]777;sol-cwd-ready(?:\x07|\x1b\\)/
-const CWD_OSC_PATTERN = /\x1b\]7;([^\x07\x1b]*)(?:\x07|\x1b\\)/g
+const OSC_ESCAPE = '\\x1b'
+const OSC_BEL = '\\x07'
+const OSC_TERMINATOR_PATTERN = new RegExp(`(?:${OSC_BEL}|${OSC_ESCAPE}\\\\)`)
+const CWD_INTEGRATION_READY_PATTERN = new RegExp(`${OSC_ESCAPE}\\]777;sol-cwd-ready${OSC_TERMINATOR_PATTERN.source}`)
+const CWD_OSC_PATTERN = new RegExp(`${OSC_ESCAPE}\\]7;([^${OSC_BEL}${OSC_ESCAPE}]*)(?:${OSC_BEL}|${OSC_ESCAPE}\\\\)`, 'g')
 
 function shellCommand(lines: string[]): string {
   return `${lines.join('; ')}\r`
@@ -74,7 +77,7 @@ export class TerminalCwdOscTracker {
     }
 
     const lastStart = input.lastIndexOf('\x1b]7;')
-    if (lastStart >= lastMatchEnd && !/(?:\x07|\x1b\\)/.test(input.slice(lastStart))) {
+    if (lastStart >= lastMatchEnd && !OSC_TERMINATOR_PATTERN.test(input.slice(lastStart))) {
       this.buffer = input.slice(lastStart, lastStart + MAX_CWD_OSC_BUFFER_CHARS)
     } else {
       this.buffer = ''

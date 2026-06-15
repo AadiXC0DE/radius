@@ -99,7 +99,7 @@ async function syncIcon(getLobeIconCDN, icon) {
     format: icon.format,
     type: icon.type,
   })
-  const response = await fetch(url)
+  const response = await globalThis.fetch(url)
   if (!response.ok) {
     throw new Error(`Failed to fetch ${url}: ${response.status} ${response.statusText}`)
   }

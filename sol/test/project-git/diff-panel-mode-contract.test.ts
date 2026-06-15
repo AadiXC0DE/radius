@@ -504,8 +504,8 @@ test('diff panel placeholder headers keep Pierre chrome with one line-stat sourc
   assert.match(PANEL_FILE_SECTION_SOURCE, /case 'manual-load':\s*return 'Diff body paused\.'/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /case 'content-size':\s*return 'Diff content is larger than the automatic preview limit\.'/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /entry\.load\.title \?\? 'Diff too large'/)
-  assert.match(PANEL_FILE_HEADER_SOURCE, /const DIFF_HEADER_PATH_MAX_CHARS = 52/)
-  assert.match(PANEL_FILE_HEADER_SOURCE, /function abbreviatePathFromLeft/)
+  assert.match(PANEL_FILE_HEADER_SOURCE, /className="min-w-0 shrink truncate text-left text-sm leading-5 text-neutral-900 \[direction:rtl\] dark:text-neutral-100"/)
+  assert.match(PANEL_FILE_HEADER_SOURCE, /title=\{filePath\}[\s\S]*\{filePath\}/)
   assert.match(PANEL_FILE_HEADER_SOURCE, /\+\{additions\}/)
   assert.match(PANEL_FILE_HEADER_SOURCE, /-\{deletions\}/)
   // The header renders outside Pierre (it must paint with the placeholder,

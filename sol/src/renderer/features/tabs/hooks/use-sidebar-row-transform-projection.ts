@@ -160,8 +160,9 @@ export function useSidebarRowTransformProjection({
   }, [projection, rowElementsRef])
 
   useLayoutEffect(() => {
+    const rowElements = rowElementsRef.current
     return () => {
-      clearSidebarRowTransformProjectionFrame(rowElementsRef.current, projectedRowKeysRef.current)
+      clearSidebarRowTransformProjectionFrame(rowElements, projectedRowKeysRef.current)
     }
   }, [rowElementsRef])
 }

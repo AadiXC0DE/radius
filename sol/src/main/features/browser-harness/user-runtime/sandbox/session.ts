@@ -58,7 +58,7 @@ export function createBrowserRunTimers(maxDelayMs: number): {
     Math.max(0, Math.min(Number(delayMs) || 0, maxDelayMs))
   )
 
-  const safeSetTimeout: typeof globalThis.setTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+  const safeSetTimeout: typeof globalThis.setTimeout = (handler: TimerHandler, delay?: number, ...args: unknown[]) => {
     const timeout = setTimeout(() => {
       activeTimers.delete(timeout)
       if (typeof handler === 'function') {
@@ -66,8 +66,8 @@ export function createBrowserRunTimers(maxDelayMs: number): {
       }
     }, clampDelay(delay))
     activeTimers.add(timeout)
-    return timeout
-  }) as unknown as typeof globalThis.setTimeout
+    return timeout as ReturnType<typeof globalThis.setTimeout>
+  }
 
   const safeClearTimeout: typeof globalThis.clearTimeout = ((timeout?: ReturnType<typeof setTimeout>) => {
     if (timeout) activeTimers.delete(timeout)
