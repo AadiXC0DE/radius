@@ -1,5 +1,6 @@
 import * as React from 'react'
-import { ChevronDown, GitBranch } from 'lucide-react'
+import { ChevronDown, GitBranch, Info, X } from 'lucide-react'
+import { toast } from 'sonner'
 
 import type { ProjectGitStatusResponse } from '@shared/project-git/contracts'
 import { ProjectGitBlockedCheckoutModal } from '@renderer/features/project-git/components/project-git-blocked-checkout-modal'
@@ -8,12 +9,106 @@ import { ProjectGitCommitCheckoutModal } from '@renderer/features/project-git/co
 import { ProjectGitCreateBranchModal } from '@renderer/features/project-git/components/project-git-create-branch-modal'
 import { createProjectGitBlockedCheckout } from '@renderer/features/project-git/lib/blocked-checkout'
 import type { ProjectGitBlockedCheckout, ProjectGitFailure } from '@renderer/features/project-git/types'
+import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 
 interface ChatBranchDropdownProps {
+  copyToastContextKey?: string | number | null
   projectPath?: string | null
 }
 
-export function ChatBranchDropdown({ projectPath }: ChatBranchDropdownProps) {
+const BRANCH_COPY_TOAST_ID = 'browser-shell-chat-copy-branch'
+const BRANCH_COPY_TOAST_TIMEOUT_MS = 4200
+let branchCopyToastOwnerKey: string | number | null = null
+let branchCopyToastVisible = false
+let branchCopyToastEmphasis = 0
+
+function markBranchCopyToastHidden(): void {
+  branchCopyToastOwnerKey = null
+  branchCopyToastVisible = false
+}
+
+function dismissBranchCopiedToast(ownerKey: string | number): void {
+  if (branchCopyToastOwnerKey !== ownerKey) return
+  markBranchCopyToastHidden()
+  toast.dismiss(BRANCH_COPY_TOAST_ID)
+}
+
+interface BranchCopyToastProps {
+  branchName: string
+  emphasis: number
+  toastId: string | number
+}
+
+function BranchCopyToast({
+  branchName,
+  emphasis,
+  toastId,
+}: BranchCopyToastProps) {
+  const copyToastClassName = [
+    'browser-shell-chat-branch-copy-toast',
+    emphasis > 0
+      ? emphasis % 2 === 0
+        ? 'browser-shell-chat-branch-copy-toast--bump-even'
+        : 'browser-shell-chat-branch-copy-toast--bump-odd'
+      : '',
+  ].filter(Boolean).join(' ')
+
+  return (
+    <output className={copyToastClassName} data-toast="">
+      <Info size={16} strokeWidth={2.1} />
+      <div className="browser-shell-chat-branch-copy-toast-content">
+        <div className="browser-shell-chat-branch-copy-toast-branch">
+          {branchName}
+        </div>
+        <div className="browser-shell-chat-branch-copy-toast-message">
+          Branch name copied to clipboard. Paste it into your favorite git client.
+        </div>
+      </div>
+      <button
+        type="button"
+        className="browser-shell-chat-branch-copy-toast-close"
+        aria-label="Dismiss branch copy notification"
+        onClick={() => {
+          markBranchCopyToastHidden()
+          toast.dismiss(toastId)
+        }}
+      >
+        <X size={16} strokeWidth={2} />
+      </button>
+    </output>
+  )
+}
+
+function showBranchCopiedToast(branchName: string, ownerKey: string | number): void {
+  const emphasis = branchCopyToastVisible ? branchCopyToastEmphasis + 1 : 0
+  branchCopyToastOwnerKey = ownerKey
+  branchCopyToastVisible = true
+  branchCopyToastEmphasis = emphasis
+
+  toast.custom(
+    (toastId) => (
+      <BranchCopyToast
+        branchName={branchName}
+        emphasis={emphasis}
+        toastId={toastId}
+      />
+    ),
+    {
+      id: BRANCH_COPY_TOAST_ID,
+      duration: BRANCH_COPY_TOAST_TIMEOUT_MS,
+      position: 'bottom-right',
+      unstyled: true,
+      className: 'browser-shell-chat-branch-copy-toast-wrapper',
+      onAutoClose: markBranchCopyToastHidden,
+      onDismiss: markBranchCopyToastHidden,
+    },
+  )
+}
+
+export function ChatBranchDropdown({
+  copyToastContextKey,
+  projectPath,
+}: ChatBranchDropdownProps) {
   const [status, setStatus] = React.useState<ProjectGitStatusResponse | null>(null)
   const [isOpen, setIsOpen] = React.useState(false)
   const [pendingBranchName, setPendingBranchName] = React.useState<string | null>(null)
@@ -29,6 +124,16 @@ export function ChatBranchDropdown({ projectPath }: ChatBranchDropdownProps) {
   const requestSeqRef = React.useRef(0)
   const latestStatusRequestIdRef = React.useRef(0)
   const activeOperationRequestIdRef = React.useRef(0)
+  const copyToastOwnerKey = copyToastContextKey ?? projectPath ?? 'chat-branch-dropdown'
+  const copyToastOwnerKeyRef = React.useRef<string | number | null>(copyToastOwnerKey)
+
+  React.useEffect(() => {
+    copyToastOwnerKeyRef.current = copyToastOwnerKey
+    return () => {
+      copyToastOwnerKeyRef.current = null
+      dismissBranchCopiedToast(copyToastOwnerKey)
+    }
+  }, [copyToastOwnerKey])
 
   const nextRequestId = React.useCallback(() => {
     requestSeqRef.current += 1
@@ -117,6 +222,52 @@ export function ChatBranchDropdown({ projectPath }: ChatBranchDropdownProps) {
   const currentBranch = projectBranchStatus?.currentBranch ?? null
   const branches = projectBranchStatus?.branches ?? []
   const branchNames = branches.map((branch) => branch.name)
+
+  const resolveBranchForCopy = React.useCallback(async (): Promise<string | null> => {
+    const cachedBranch = currentBranch?.trim()
+    if (cachedBranch) return cachedBranch
+    if (!projectPath) return null
+
+    const requestId = nextRequestId()
+    latestStatusRequestIdRef.current = requestId
+    if (activeOperationRequestIdRef.current !== 0) return null
+    const nextStatus = await window.browserShell.projectGit.status({ projectPath })
+    const shouldIgnoreStatus = latestStatusRequestIdRef.current !== requestId || activeOperationRequestIdRef.current !== 0
+    if (!nextStatus.success || shouldIgnoreStatus) {
+      if (!shouldIgnoreStatus) {
+        setStatus(nextStatus)
+        setBranchError(nextStatus.error)
+      }
+      return null
+    }
+    setStatus(nextStatus)
+    setBranchError(null)
+    return nextStatus.currentBranch?.trim() || null
+  }, [currentBranch, nextRequestId, projectPath])
+
+  const handleCopyCurrentBranch = React.useCallback(() => {
+    void (async () => {
+      try {
+        if (copyToastOwnerKeyRef.current !== copyToastOwnerKey) return
+        const branchName = await resolveBranchForCopy()
+        const shouldCopyBranch = Boolean(branchName) && copyToastOwnerKeyRef.current === copyToastOwnerKey
+        if (!shouldCopyBranch || !branchName) return
+        const didCopy = await window.browserShell.writeClipboardText(branchName)
+        const shouldShowToast = didCopy && copyToastOwnerKeyRef.current === copyToastOwnerKey
+        if (!shouldShowToast && copyToastOwnerKeyRef.current === copyToastOwnerKey) {
+          setBranchError('Unable to copy branch name.')
+          return
+        }
+        if (!shouldShowToast) return
+        showBranchCopiedToast(branchName, copyToastOwnerKey)
+      } catch (error) {
+        if (copyToastOwnerKeyRef.current !== copyToastOwnerKey) return
+        setBranchError(error instanceof Error ? error.message : 'Unable to copy branch name.')
+      }
+    })()
+  }, [copyToastOwnerKey, resolveBranchForCopy])
+
+  useBrowserShortcut('chat.copy-branch', handleCopyCurrentBranch)
 
   const handleToggle = React.useCallback(() => {
     setIsOpen((wasOpen) => !wasOpen)

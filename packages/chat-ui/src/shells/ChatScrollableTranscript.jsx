@@ -391,9 +391,9 @@ function contentLines(content) {
     return (content.endsWith('\n') ? content.slice(0, -1) : content).split('\n');
 }
 function getFileChangeDiff(success, args, streamingOutput) {
-    const explicitDiff = toolContentToString(success.diffString) ||
-        toolContentToString(success.diff) ||
-        toolContentToString(success.patch);
+    const explicitDiff = toolContentToString(success.patch) ||
+        toolContentToString(success.diffString) ||
+        toolContentToString(success.diff);
     if (explicitDiff)
         return explicitDiff;
     const beforeContent = toolContentToString(success.beforeFullFileContent);
@@ -405,6 +405,11 @@ function getFileChangeDiff(success, args, streamingOutput) {
     if (!beforeContent && afterContent)
         return contentLines(afterContent).map((line) => `+${line}`).join('\n');
     return streamingOutput;
+}
+function getFileChangeDisplayDiff(success) {
+    return toolContentToString(success.diff) ||
+        toolContentToString(success.diffString) ||
+        undefined;
 }
 function getFileChangeLines(success, diff) {
     return {
@@ -461,7 +466,9 @@ function collectFileChanges(items) {
             path: current.path,
             additions: current.additions + file.additions,
             deletions: current.deletions + file.deletions,
+            displayDiffContent: [current.displayDiffContent, file.displayDiffContent].filter(Boolean).join('\n'),
             diffContent: [current.diffContent, file.diffContent].filter(Boolean).join('\n'),
+            firstChangedLine: current.firstChangedLine ?? file.firstChangedLine,
         });
     };
     collectFileChangeTools(items).forEach((tool, toolIndex) => {
@@ -473,15 +480,19 @@ function collectFileChanges(items) {
             files.forEach((fileSuccess, fileIndex) => {
                 const path = getFileChangePath(args, fileSuccess, fileIndex);
                 const diffContent = getFileChangeDiff(fileSuccess, args, streamingOutput);
+                const displayDiffContent = getFileChangeDisplayDiff(fileSuccess);
                 const { additions, deletions } = getFileChangeLines(fileSuccess, diffContent);
-                addFile({ path, additions, deletions, diffContent });
+                const firstChangedLine = typeof fileSuccess.firstChangedLine === 'number' ? fileSuccess.firstChangedLine : undefined;
+                addFile({ path, additions, deletions, displayDiffContent, diffContent, firstChangedLine });
             });
             return;
         }
         const path = getFileChangePath(args, success, toolIndex);
         const diffContent = getFileChangeDiff(success, args, streamingOutput);
+        const displayDiffContent = getFileChangeDisplayDiff(success);
         const { additions, deletions } = getFileChangeLines(success, diffContent);
-        addFile({ path, additions, deletions, diffContent });
+        const firstChangedLine = typeof success.firstChangedLine === 'number' ? success.firstChangedLine : undefined;
+        addFile({ path, additions, deletions, displayDiffContent, diffContent, firstChangedLine });
     });
     return Array.from(byPath.values()).filter((file) => file.path.trim().length > 0);
 }
@@ -495,7 +506,7 @@ const FileDeltaText = ({ additions = 0, deletions = 0 }) => (<span className="in
 const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabled = false }) => {
     const additions = React.useMemo(() => files.reduce((total, file) => total + file.additions, 0), [files]);
     const deletions = React.useMemo(() => files.reduce((total, file) => total + file.deletions, 0), [files]);
-    const actionContext = React.useMemo(() => ({ run, files, additions, deletions }), [additions, deletions, files, run]);
+    const actionContext = React.useMemo(() => ({ run, turnId: run.turnId, files, additions, deletions }), [additions, deletions, files, run]);
     const handleReview = React.useCallback(() => {
         void onReviewFileChanges?.(actionContext);
     }, [actionContext, onReviewFileChanges]);

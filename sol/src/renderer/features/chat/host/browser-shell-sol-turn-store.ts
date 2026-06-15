@@ -145,14 +145,20 @@ function createSnapshot(
 ): BrowserShellSolTurnSnapshot {
   const state = session.reducer.getState()
   const runTurnIndex = new Map<string, number>()
+  const runTurnId = new Map<string, string>()
   for (const event of state.events) {
     const turnIndex = session.turnIndexByTurnId.get(event.turnId)
-    if (turnIndex === undefined || runTurnIndex.has(event.runId)) continue
-    runTurnIndex.set(event.runId, turnIndex)
+    if (turnIndex !== undefined && !runTurnIndex.has(event.runId)) {
+      runTurnIndex.set(event.runId, turnIndex)
+    }
+    if (!runTurnId.has(event.runId)) {
+      runTurnId.set(event.runId, event.turnId)
+    }
   }
   const agentRuns = state.agentRuns.map((run) => ({
     ...run,
     turnIndex: runTurnIndex.get(run.runId) ?? run.turnIndex,
+    turnId: runTurnId.get(run.runId) ?? run.turnId,
     items: run.items.slice(),
   }))
 

@@ -77,27 +77,35 @@ export function createDiffTarget(
   projectPath: string,
   mode: ProjectGitDiffMode,
   baseBranch: string | null,
+  turnId?: string | null,
 ): DiffTarget {
+  const normalizedTurnId = turnId?.trim() ?? ''
   return {
+    kind: normalizedTurnId ? 'turn' : 'project',
     projectPath,
-    mode,
-    baseBranch: normalizeTargetBaseBranch(mode, baseBranch),
+    mode: normalizedTurnId ? 'branch' : mode,
+    baseBranch: normalizedTurnId ? null : normalizeTargetBaseBranch(mode, baseBranch),
+    turnId: normalizedTurnId || null,
   }
 }
 
 export function diffTargetsEqual(left: DiffTarget | null, right: DiffTarget | null): boolean {
   if (left === right) return true
   if (!left || !right) return false
-  return left.projectPath === right.projectPath
+  return left.kind === right.kind
+    && left.projectPath === right.projectPath
     && left.mode === right.mode
     && left.baseBranch === right.baseBranch
+    && left.turnId === right.turnId
 }
 
 export function makeTargetKey(target: DiffTarget): string {
   return JSON.stringify([
+    target.kind,
     target.projectPath,
     target.mode,
     target.baseBranch ?? '',
+    target.turnId ?? '',
   ])
 }
 

@@ -69,6 +69,198 @@ function normalizeToolResult(result, status) {
         return { error: result };
     return { success: result };
 }
+function isFileEditTool(event) {
+    const kind = event.tool?.kind;
+    if (kind === 'edit' || kind === 'write')
+        return true;
+    const haystack = `${event.toolName} ${event.toolLabel}`.toLowerCase();
+    return haystack.includes('applypatch')
+        || haystack.includes('apply_patch')
+        || /\b(edit|write|patch)\b/.test(haystack);
+}
+function toolSuccessPayload(result) {
+    const resultRecord = recordPayload(result);
+    if (!resultRecord)
+        return undefined;
+    const success = recordPayload(resultRecord.success);
+    return success ?? resultRecord;
+}
+function mergeToolDetails(payload) {
+    const details = recordPayload(payload.details);
+    return details ? { ...payload, ...details } : payload;
+}
+function normalizePatchPath(value) {
+    if (typeof value !== 'string')
+        return '';
+    const normalized = value.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../'))
+        return '';
+    return normalized;
+}
+function normalizePatchKind(value, payload) {
+    if (value === 'add' || value === 'added' || value === 'new')
+        return 'add';
+    if (value === 'delete' || value === 'deleted' || value === 'remove' || value === 'removed')
+        return 'delete';
+    if (payload.newFile === true)
+        return 'add';
+    if (payload.beforeFullFileContent === '' && typeof payload.afterFullFileContent === 'string')
+        return 'add';
+    if (typeof payload.beforeFullFileContent === 'string' && typeof payload.afterFullFileContent !== 'string')
+        return 'delete';
+    if (typeof payload.afterFullFileContent === 'string' && typeof payload.beforeFullFileContent !== 'string')
+        return 'add';
+    return 'modify';
+}
+function splitPatchContentLines(content) {
+    if (!content)
+        return [];
+    const withoutFinalNewline = content.endsWith('\n') ? content.slice(0, -1) : content;
+    return withoutFinalNewline.split('\n');
+}
+function patchPathLabel(path, prefix) {
+    return `${prefix}/${path.replace(/\t/g, ' ')}`;
+}
+function createFullFilePatch(path, kind, content) {
+    const lines = splitPatchContentLines(content);
+    const oldPath = kind === 'add' ? '/dev/null' : patchPathLabel(path, 'a');
+    const newPath = kind === 'delete' ? '/dev/null' : patchPathLabel(path, 'b');
+    const oldRange = kind === 'add' ? '0,0' : `1,${lines.length}`;
+    const newRange = kind === 'delete' ? '0,0' : `1,${lines.length}`;
+    const bodyPrefix = kind === 'add' ? '+' : '-';
+    const header = [
+        `diff --git ${patchPathLabel(path, 'a')} ${patchPathLabel(path, 'b')}`,
+        kind === 'add' ? 'new file mode 100644' : 'deleted file mode 100644',
+        `--- ${oldPath}`,
+        `+++ ${newPath}`,
+    ];
+    const hunk = lines.length > 0
+        ? [
+            `@@ -${oldRange} +${newRange} @@`,
+            ...lines.map((line) => `${bodyPrefix}${line}`),
+        ]
+        : [];
+    return [...header, ...hunk, ''].join('\n');
+}
+function normalizeFirstChangedLine(value) {
+    return typeof value === 'number' && Number.isFinite(value) ? Math.max(1, Math.floor(value)) : 1;
+}
+function lineNumberedDisplayDiffBody(displayDiff) {
+    const lines = [];
+    let firstOldLine;
+    let firstNewLine;
+    for (const line of splitPatchContentLines(displayDiff)) {
+        const match = /^([+-])\s*(\d+)(?:\s(.*))?$/.exec(line);
+        if (!match)
+            continue;
+        const marker = match[1];
+        const lineNumber = Number.parseInt(match[2] ?? '', 10);
+        if (!Number.isFinite(lineNumber))
+            continue;
+        const content = match[3] ?? '';
+        if (marker === '-')
+            firstOldLine ??= lineNumber;
+        if (marker === '+')
+            firstNewLine ??= lineNumber;
+        lines.push(`${marker}${content}`);
+    }
+    return lines.length > 0 ? { lines, firstOldLine, firstNewLine } : null;
+}
+function createPatchFromDisplayDiff(path, kind, displayDiff, firstChangedLine) {
+    if (!displayDiff || isUnifiedPatch(displayDiff))
+        return undefined;
+    const body = lineNumberedDisplayDiffBody(displayDiff);
+    if (!body)
+        return undefined;
+    const additions = body.lines.filter((line) => line.startsWith('+')).length;
+    const deletions = body.lines.filter((line) => line.startsWith('-')).length;
+    const fallbackLine = normalizeFirstChangedLine(firstChangedLine);
+    const oldStart = body.firstOldLine ?? (additions > 0 && deletions === 0 ? Math.max(0, fallbackLine - 1) : fallbackLine);
+    const newStart = body.firstNewLine ?? fallbackLine;
+    const oldRange = deletions > 0 ? `${oldStart},${deletions}` : `${oldStart},0`;
+    const newRange = additions > 0 ? `${newStart},${additions}` : `${newStart},0`;
+    const oldPath = kind === 'add' ? '/dev/null' : patchPathLabel(path, 'a');
+    const newPath = kind === 'delete' ? '/dev/null' : patchPathLabel(path, 'b');
+    const header = [
+        `diff --git ${patchPathLabel(path, 'a')} ${patchPathLabel(path, 'b')}`,
+        ...(kind === 'add' ? ['new file mode 100644'] : []),
+        ...(kind === 'delete' ? ['deleted file mode 100644'] : []),
+        `--- ${oldPath}`,
+        `+++ ${newPath}`,
+        `@@ -${oldRange} +${newRange} @@`,
+    ];
+    return [...header, ...body.lines, ''].join('\n');
+}
+function countPatchLines(patch, prefix) {
+    if (!patch)
+        return undefined;
+    let count = 0;
+    for (const line of patch.split('\n')) {
+        if (!line || line.startsWith('+++') || line.startsWith('---') || line.startsWith('@@'))
+            continue;
+        if (line.startsWith(prefix))
+            count += 1;
+    }
+    return count;
+}
+function isUnifiedPatch(value) {
+    return Boolean(value?.trim() && /(^diff --git )|(^--- )|(^@@ )/m.test(value));
+}
+function filePatchFromPayload(payload) {
+    const mergedPayload = mergeToolDetails(payload);
+    const path = normalizePatchPath(mergedPayload.path ?? mergedPayload.file_path ?? mergedPayload.filePath);
+    if (!path)
+        return null;
+    const kind = normalizePatchKind(mergedPayload.kind ?? mergedPayload.status, mergedPayload);
+    const explicitPatch = stringPayload(mergedPayload.patch)
+        || (isUnifiedPatch(stringPayload(mergedPayload.diffString)) ? stringPayload(mergedPayload.diffString) : '')
+        || (isUnifiedPatch(stringPayload(mergedPayload.diff)) ? stringPayload(mergedPayload.diff) : '');
+    const displayDiff = stringPayload(mergedPayload.diff)
+        || stringPayload(mergedPayload.diffString);
+    const firstChangedLine = numberPayload(mergedPayload.firstChangedLine);
+    const beforeContent = typeof mergedPayload.beforeFullFileContent === 'string' ? mergedPayload.beforeFullFileContent : undefined;
+    const afterContent = typeof mergedPayload.afterFullFileContent === 'string'
+        ? mergedPayload.afterFullFileContent
+        : typeof mergedPayload.content === 'string' && kind === 'add'
+            ? mergedPayload.content
+            : undefined;
+    const patch = explicitPatch
+        || createPatchFromDisplayDiff(path, kind, displayDiff, firstChangedLine)
+        || (afterContent !== undefined && kind === 'add' ? createFullFilePatch(path, 'add', afterContent) : '')
+        || (beforeContent !== undefined && kind === 'delete' ? createFullFilePatch(path, 'delete', beforeContent) : '')
+        || undefined;
+    const linesAdded = numberPayload(mergedPayload.linesAdded)
+        ?? numberPayload(mergedPayload.additions)
+        ?? countPatchLines(patch, '+')
+        ?? (kind === 'add' && afterContent !== undefined ? splitPatchContentLines(afterContent).length : undefined);
+    const linesRemoved = numberPayload(mergedPayload.linesRemoved)
+        ?? numberPayload(mergedPayload.deletions)
+        ?? countPatchLines(patch, '-')
+        ?? (kind === 'delete' && beforeContent !== undefined ? splitPatchContentLines(beforeContent).length : undefined);
+    return {
+        path,
+        kind,
+        ...(patch ? { patch } : {}),
+        ...(displayDiff && displayDiff !== patch ? { displayDiff } : {}),
+        ...(firstChangedLine !== undefined ? { firstChangedLine } : {}),
+        ...(linesAdded !== undefined ? { linesAdded } : {}),
+        ...(linesRemoved !== undefined ? { linesRemoved } : {}),
+    };
+}
+function filePatchesFromToolEvent(event) {
+    if (event.subtype !== 'completed' || !isFileEditTool(event))
+        return [];
+    const success = toolSuccessPayload(event.result);
+    if (!success)
+        return [];
+    const args = recordPayload(event.args) ?? {};
+    const files = Array.isArray(success.files)
+        ? success.files.map(recordPayload).filter((file) => Boolean(file))
+        : [{ ...args, ...success }];
+    return files
+        .map(filePatchFromPayload)
+        .filter((file) => file !== null);
+}
 export function projectCanonicalSolEventToAgentEvents(event) {
     const base = {
         runId: event.runId,
@@ -295,7 +487,15 @@ export function agentEventToCanonicalSolEvents(event, context) {
             if (event.subtype === 'streaming')
                 return [mk('tool.output.delta', payload, 'running', event.callId)];
             if (event.subtype === 'completed' || event.subtype === 'cancelled' || event.subtype === 'skipped') {
-                return [mk('tool.completed', payload, event.subtype === 'cancelled' || event.subtype === 'skipped' ? 'cancelled' : 'completed', event.callId)];
+                const completed = mk('tool.completed', payload, event.subtype === 'cancelled' || event.subtype === 'skipped' ? 'cancelled' : 'completed', event.callId);
+                if (event.subtype !== 'completed')
+                    return [completed];
+                const filePatchEvents = filePatchesFromToolEvent(event).map((file) => mk('file.patch.updated', {
+                    toolId: event.callId,
+                    toolName: event.toolName,
+                    file,
+                }, 'completed', event.callId));
+                return [completed, ...filePatchEvents];
             }
             return [mk('tool.started', payload, event.subtype === 'pending' ? 'blocked' : 'running', event.callId)];
         }

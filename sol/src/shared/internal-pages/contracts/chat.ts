@@ -143,7 +143,7 @@ export const CHAT_PAGE = defineInternalPage({
       imageAttachments?: ChatAttachment[]
     }>(),
     'newtab:attach-files': channel<Record<string, never>>(),
-    'newtab:attach-project': channel<Record<string, never>>(),
+    'newtab:attach-project': channel<{ requestId: string }>(),
     'newtab:remove-project': channel<Record<string, never>>(),
     'newtab:default-browser-status-request': channel<Record<string, never>>(),
     'newtab:set-default-browser': channel<Record<string, never>>(),

@@ -72,11 +72,14 @@ export interface ChatFileChangeSummaryFile {
   path: string
   additions: number
   deletions: number
+  displayDiffContent?: string
   diffContent?: string
+  firstChangedLine?: number
 }
 
 export interface ChatFileChangeSummaryActionContext {
   run: AgentRunEntry
+  turnId?: string
   files: ChatFileChangeSummaryFile[]
   additions: number
   deletions: number
@@ -689,9 +692,9 @@ function getFileChangeDiff(
   streamingOutput?: string,
 ): string | undefined {
   const explicitDiff =
+    toolContentToString(success.patch) ||
     toolContentToString(success.diffString) ||
-    toolContentToString(success.diff) ||
-    toolContentToString(success.patch)
+    toolContentToString(success.diff)
   if (explicitDiff) return explicitDiff
 
   const beforeContent = toolContentToString(success.beforeFullFileContent)
@@ -703,6 +706,12 @@ function getFileChangeDiff(
   if (beforeContent && !afterContent) return contentLines(beforeContent).map((line) => `-${line}`).join('\n')
   if (!beforeContent && afterContent) return contentLines(afterContent).map((line) => `+${line}`).join('\n')
   return streamingOutput
+}
+
+function getFileChangeDisplayDiff(success: Record<string, unknown>): string | undefined {
+  return toolContentToString(success.diff) ||
+    toolContentToString(success.diffString) ||
+    undefined
 }
 
 function getFileChangeLines(
@@ -767,7 +776,9 @@ function collectFileChanges(items: AgentEventItem[]): ChatFileChangeSummaryFile[
       path: current.path,
       additions: current.additions + file.additions,
       deletions: current.deletions + file.deletions,
+      displayDiffContent: [current.displayDiffContent, file.displayDiffContent].filter(Boolean).join('\n'),
       diffContent: [current.diffContent, file.diffContent].filter(Boolean).join('\n'),
+      firstChangedLine: current.firstChangedLine ?? file.firstChangedLine,
     })
   }
 
@@ -781,16 +792,20 @@ function collectFileChanges(items: AgentEventItem[]): ChatFileChangeSummaryFile[
       files.forEach((fileSuccess, fileIndex) => {
         const path = getFileChangePath(args, fileSuccess, fileIndex)
         const diffContent = getFileChangeDiff(fileSuccess, args, streamingOutput)
+        const displayDiffContent = getFileChangeDisplayDiff(fileSuccess)
         const { additions, deletions } = getFileChangeLines(fileSuccess, diffContent)
-        addFile({ path, additions, deletions, diffContent })
+        const firstChangedLine = typeof fileSuccess.firstChangedLine === 'number' ? fileSuccess.firstChangedLine : undefined
+        addFile({ path, additions, deletions, displayDiffContent, diffContent, firstChangedLine })
       })
       return
     }
 
     const path = getFileChangePath(args, success, toolIndex)
     const diffContent = getFileChangeDiff(success, args, streamingOutput)
+    const displayDiffContent = getFileChangeDisplayDiff(success)
     const { additions, deletions } = getFileChangeLines(success, diffContent)
-    addFile({ path, additions, deletions, diffContent })
+    const firstChangedLine = typeof success.firstChangedLine === 'number' ? success.firstChangedLine : undefined
+    addFile({ path, additions, deletions, displayDiffContent, diffContent, firstChangedLine })
   })
 
   return Array.from(byPath.values()).filter((file) => file.path.trim().length > 0)
@@ -817,7 +832,7 @@ const FileChangesSummaryCard: React.FC<{
   const additions = React.useMemo(() => files.reduce((total, file) => total + file.additions, 0), [files])
   const deletions = React.useMemo(() => files.reduce((total, file) => total + file.deletions, 0), [files])
   const actionContext = React.useMemo<ChatFileChangeSummaryActionContext>(
-    () => ({ run, files, additions, deletions }),
+    () => ({ run, turnId: run.turnId, files, additions, deletions }),
     [additions, deletions, files, run],
   )
 

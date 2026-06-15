@@ -67,7 +67,7 @@ type NewtabStartChatPost = (
   },
 ) => void
 type NewtabAttachFilesPost = (channel: 'newtab:attach-files', payload: Record<string, never>) => void
-type NewtabAttachProjectPost = (channel: 'newtab:attach-project', payload: Record<string, never>) => void
+type NewtabAttachProjectPost = (channel: 'newtab:attach-project', payload: { requestId: string }) => void
 type NewtabRemoveProjectPost = (channel: 'newtab:remove-project', payload: Record<string, never>) => void
 type NewtabDefaultBrowserStatusPost = (
   channel: 'newtab:default-browser-status-request',
@@ -250,6 +250,25 @@ export function isNewtabAttachProjectCommandUrl(rawUrl: string | undefined): boo
   return newtabHashSignal(rawUrl, NEWTAB_ATTACH_PROJECT_HASH_PREFIX)
 }
 
+export function parseNewtabAttachProjectCommandUrl(
+  rawUrl: string | undefined,
+): { requestId?: string } | null {
+  try {
+    if (!rawUrl) return null
+    const url = new URL(rawUrl)
+    if (!isNewtabCommandUrl(url)) return null
+    const hash = url.hash.startsWith('#') ? url.hash.slice(1) : url.hash
+    if (!hash.startsWith(NEWTAB_ATTACH_PROJECT_HASH_PREFIX)) return null
+    const queryIndex = hash.indexOf('?')
+    if (queryIndex < 0) return {}
+    const params = new URLSearchParams(hash.slice(queryIndex + 1))
+    const requestId = params.get('requestId')?.trim()
+    return requestId ? { requestId } : {}
+  } catch {
+    return null
+  }
+}
+
 export function isNewtabAttachFilesCommandUrl(rawUrl: string | undefined): boolean {
   return newtabHashSignal(rawUrl, NEWTAB_ATTACH_FILES_HASH_PREFIX)
 }
@@ -346,8 +365,10 @@ function emitNewtabHashSignal(prefix: string, params?: URLSearchParams): void {
 }
 
 export function sendNewtabAttachProject(post: NewtabAttachProjectPost): void {
-  post('newtab:attach-project', {})
-  emitNewtabHashSignal(NEWTAB_ATTACH_PROJECT_HASH_PREFIX)
+  const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  const payload = { requestId }
+  post('newtab:attach-project', payload)
+  emitNewtabHashSignal(NEWTAB_ATTACH_PROJECT_HASH_PREFIX, new URLSearchParams(payload))
 }
 
 export function sendNewtabRemoveProject(post: NewtabRemoveProjectPost): void {

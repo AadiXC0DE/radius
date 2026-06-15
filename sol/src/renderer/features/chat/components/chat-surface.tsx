@@ -157,18 +157,21 @@ export const BROWSER_SHELL_CHAT_PERMISSION_OPTIONS: ReadonlyArray<ChatInputPermi
 interface ChatSurfaceProps {
   className?: string
   conversationIdentity?: ActiveConversationIdentity | null
+  fadeOutContent?: boolean
   presentation?: 'default' | 'fullscreen'
 }
 
 export function ChatSurface({
   className,
   conversationIdentity,
+  fadeOutContent = false,
   presentation = 'default',
 }: ChatSurfaceProps) {
   return (
     <ShellChatSurfaceAdapter
       className={className}
       conversationIdentity={conversationIdentity}
+      fadeOutContent={fadeOutContent}
       presentation={presentation}
     />
   )
@@ -177,6 +180,7 @@ export function ChatSurface({
 export function ShellChatSurfaceAdapter({
   className,
   conversationIdentity,
+  fadeOutContent = false,
   presentation = 'default',
 }: ChatSurfaceProps) {
   const { activeConversation } = useChatConversations()
@@ -191,6 +195,7 @@ export function ShellChatSurfaceAdapter({
       controller={{
         activeConversation: resolvedConversation,
         className,
+        fadeOutContent,
         presentation,
       }}
     />
@@ -200,6 +205,7 @@ export function ShellChatSurfaceAdapter({
 interface ShellChatSurfaceController {
   activeConversation: ActiveConversationIdentity
   className?: string
+  fadeOutContent: boolean
   presentation: 'default' | 'fullscreen'
 }
 
@@ -231,6 +237,7 @@ export function ChatSurfaceCore({
         isDragOver={controller.isDragOver}
         dragHandlers={controller.dragHandlers}
         fileInput={controller.fileInput}
+        fadeOutContent={controller.fadeOutContent}
         inputContent={controller.inputContent}
       />
     </BrowserShellToolHostProvider>
@@ -260,6 +267,7 @@ export interface ChatSurfaceController {
   isDragOver: boolean
   dragHandlers?: ChatSurfaceDragHandlers
   fileInput: React.ReactNode
+  fadeOutContent: boolean
   inputContent: React.ReactNode
   toolHost: {
     isStreaming: boolean
@@ -277,6 +285,7 @@ function ShellChatSurfaceControllerHost({
   const {
     activeConversation,
     className,
+    fadeOutContent,
     presentation,
   } = controller
   const host = useBrowserShellChatHost()
@@ -502,7 +511,11 @@ function ShellChatSurfaceControllerHost({
   const canOpenReviewDiffDrawer = isFullscreen && Boolean(diffDock?.canOpen)
   const handleReviewFileChanges = React.useCallback((context: ChatFileChangeSummaryActionContext) => {
     if (!canOpenReviewDiffDrawer || !diffDock) return
-    diffDock.open({ initialFilePath: context.selectedFilePath })
+    diffDock.open({
+      initialFilePath: context.selectedFilePath,
+      turnId: context.turnId ?? context.run.turnId,
+      turnFiles: context.files,
+    })
   }, [
     canOpenReviewDiffDrawer,
     diffDock,
@@ -557,7 +570,7 @@ function ShellChatSurfaceControllerHost({
         visualStyle={visualStyle}
         stickyUserMessage={false}
         onReviewFileChanges={canOpenReviewDiffDrawer ? handleReviewFileChanges : undefined}
-        suppressAgentRunCopyButton={Boolean(activePlanReply)}
+        suppressAgentRunCopyButton={Boolean(activePlanReply) || fadeOutContent}
         suppressEmptyState
         scrollToBottomOnMount
       />
@@ -642,6 +655,7 @@ function ShellChatSurfaceControllerHost({
             }
           : undefined,
         fileInput,
+        fadeOutContent,
         inputContent: activePlanReply
           ? (
               <PlanReplyCard
@@ -730,6 +744,7 @@ export interface ChatComposerController {
   editor: ChatInputProps['editor']
   shortcuts: ChatInputProps['shortcuts']
   showBranchDropdown: boolean
+  branchCopyToastContextKey?: string | number | null
   branchProjectPath?: string | null
 }
 
@@ -1269,9 +1284,11 @@ function ShellChatComposerControllerHost({
       editor: editorFeature,
       shortcuts: shortcutsFeature,
       showBranchDropdown,
+      branchCopyToastContextKey: activeConversation.browserTabId,
       branchProjectPath: chatContext.identity.projectPath,
     }),
     [
+      activeConversation.browserTabId,
       attachmentFeature,
       chatContext.identity.projectPath,
       editorFeature,
@@ -1327,7 +1344,12 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
         editor={controller.editor}
         shortcuts={controller.shortcuts}
       />
-      {controller.showBranchDropdown ? <ChatBranchDropdown projectPath={controller.branchProjectPath} /> : null}
+      {controller.showBranchDropdown ? (
+        <ChatBranchDropdown
+          copyToastContextKey={controller.branchCopyToastContextKey}
+          projectPath={controller.branchProjectPath}
+        />
+      ) : null}
     </div>
   )
 })

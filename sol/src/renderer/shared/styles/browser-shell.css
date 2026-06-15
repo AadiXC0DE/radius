@@ -70,6 +70,15 @@
   --glass-outer-shadow: 0 3px 5px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.025);
   --window-titlebar-glass-highlight: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.032));
   --window-profile-glass-tint: var(--glass-tint-subtle);
+  --window-glass-bottom-surface: var(--pane-bg-solid);
+  --window-glass-bottom-wash: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.18) 34%,
+    rgba(255, 255, 255, 0.66) 76%,
+    color-mix(in srgb, var(--window-glass-bottom-surface) 88%, transparent) 96%,
+    var(--window-glass-bottom-surface) 100%
+  );
 
   /* Liquid gradient animation colors */
   --liquid-color-1: rgba(118, 194, 255, 0.2);
@@ -623,6 +632,15 @@
   --glass-outer-shadow: 0 10px 32px rgba(0, 0, 0, 0.22), 0 1px 2px rgba(0, 0, 0, 0.16);
   --window-titlebar-glass-highlight: linear-gradient(180deg, rgba(255, 255, 255, 0.065), rgba(255, 255, 255, 0.018));
   --window-profile-glass-tint: var(--glass-tint-subtle);
+  --window-glass-bottom-surface: var(--pane-bg-solid);
+  --window-glass-bottom-wash: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.012) 52%,
+    rgba(255, 255, 255, 0.03) 82%,
+    color-mix(in srgb, var(--window-glass-bottom-surface) 78%, transparent) 98%,
+    var(--window-glass-bottom-surface) 100%
+  );
 
   --liquid-color-1: rgba(80, 140, 255, 0.12);
   --liquid-color-2: rgba(108, 132, 255, 0.09);
@@ -796,6 +814,14 @@
   --window-c-titlebar-background:
     linear-gradient(180deg, rgba(213, 204, 255, 0.075), rgba(213, 204, 255, 0.024)),
     var(--glass-tint);
+  --window-glass-bottom-wash: linear-gradient(
+    180deg,
+    rgba(213, 204, 255, 0) 0%,
+    rgba(213, 204, 255, 0.018) 52%,
+    rgba(213, 204, 255, 0.038) 82%,
+    color-mix(in srgb, var(--pane-bg-solid) 78%, transparent) 98%,
+    var(--pane-bg-solid) 100%
+  );
   --window-c-titlebar-border: var(--private-border);
   --window-c-text: rgba(248, 247, 255, 0.92);
   --window-c-hover: var(--private-hover);
@@ -1029,6 +1055,9 @@ html, body, #app {
 
 .window-frame[data-tab-layout='sidebar'] {
   flex-direction: row;
+  --window-sidebar-glass-background:
+    var(--window-glass-bottom-wash),
+    var(--window-c-titlebar-background);
 }
 
 .window-content--sidebar {
@@ -1037,7 +1066,11 @@ html, body, #app {
   /* Drop the top inset that's normally provided by `.window-titlebar` so
      the right pane's `BrowserTopBar` sits flush with the top window
      edge. Keep the right + bottom inset for the rounded card look. */
-  padding: 6px 6px 6px 0;
+  padding: 6px;
+  background: var(
+    --window-sidebar-glass-background,
+    var(--window-c-titlebar-background)
+  );
   transition: padding-left 180ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
@@ -2440,6 +2473,186 @@ html, body, #app {
   white-space: pre-wrap;
 }
 
+.browser-shell-toast-host {
+  z-index: 120;
+}
+
+.browser-shell-chat-branch-copy-toast {
+  position: relative;
+  isolation: isolate;
+  backface-visibility: hidden;
+  display: grid;
+  width: min(420px, calc(100vw - 32px));
+  grid-template-columns: 18px minmax(0, 1fr) 26px;
+  align-items: start;
+  gap: 10px;
+  border-radius: 14px;
+  color: var(--theme-fg-primary);
+  padding: 13px 12px 13px 14px;
+  pointer-events: auto;
+  transform-origin: center center;
+  animation: browserShellChatBranchCopyToastIn 110ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform;
+}
+
+.browser-shell-chat-branch-copy-toast::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border: 1px solid color-mix(in srgb, var(--chat-surface-border) 78%, rgba(0, 0, 0, 0.14));
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--chat-surface-elevated) 92%, white);
+  box-shadow:
+    0 18px 42px rgba(15, 23, 42, 0.14),
+    0 1px 0 rgba(255, 255, 255, 0.78) inset;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.browser-shell-chat-branch-copy-toast-wrapper {
+  width: min(420px, calc(100vw - 32px));
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+  padding: 0;
+}
+
+:root.dark .browser-shell-chat-branch-copy-toast::before {
+  background: color-mix(in srgb, var(--chat-surface-elevated) 94%, rgba(255, 255, 255, 0.08));
+  box-shadow:
+    0 18px 42px rgba(0, 0, 0, 0.38),
+    0 1px 0 rgba(255, 255, 255, 0.08) inset;
+}
+
+.browser-shell-chat-branch-copy-toast--bump-even {
+  animation: browserShellChatBranchCopyToastBumpEven 290ms cubic-bezier(0.18, 0.9, 0.22, 1) both;
+}
+
+.browser-shell-chat-branch-copy-toast--bump-odd {
+  animation: browserShellChatBranchCopyToastBumpOdd 290ms cubic-bezier(0.18, 0.9, 0.22, 1) both;
+}
+
+.browser-shell-chat-branch-copy-toast > svg {
+  position: relative;
+  z-index: 1;
+  margin-top: 1px;
+  color: var(--theme-fg-muted);
+}
+
+.browser-shell-chat-branch-copy-toast-content {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.browser-shell-chat-branch-copy-toast-branch {
+  min-width: 0;
+  color: var(--theme-fg-primary);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.browser-shell-chat-branch-copy-toast-message {
+  color: var(--theme-fg-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.browser-shell-chat-branch-copy-toast-close {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  appearance: none;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--theme-fg-muted);
+  cursor: pointer;
+}
+
+.browser-shell-chat-branch-copy-toast-close:hover {
+  background: var(--browser-chrome-hover-bg);
+  color: var(--theme-fg-primary);
+}
+
+@keyframes browserShellChatBranchCopyToastIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes browserShellChatBranchCopyToastBumpEven {
+  0% {
+    transform: none;
+  }
+
+  40% {
+    transform: scale3d(1.018, 1.018, 1);
+  }
+
+  74% {
+    transform: scale3d(1.006, 1.006, 1);
+  }
+
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes browserShellChatBranchCopyToastBumpOdd {
+  0% {
+    transform: none;
+  }
+
+  40% {
+    transform: scale3d(1.018, 1.018, 1);
+  }
+
+  74% {
+    transform: scale3d(1.006, 1.006, 1);
+  }
+
+  100% {
+    transform: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .browser-shell-chat-branch-copy-toast {
+    width: calc(100vw - 32px);
+    grid-template-columns: 18px minmax(0, 1fr) 26px;
+    padding: 13px 12px;
+  }
+
+  .browser-shell-chat-branch-copy-toast-wrapper {
+    width: calc(100vw - 32px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .browser-shell-chat-branch-copy-toast,
+  .browser-shell-chat-branch-copy-toast::before,
+  .browser-shell-chat-branch-copy-toast--bump-even,
+  .browser-shell-chat-branch-copy-toast--bump-odd {
+    animation: none;
+  }
+}
+
 .browser-shell-diff-branch-menu {
   left: 0;
   right: auto;
@@ -2831,11 +3044,18 @@ html, body, #app {
    * so the footer can extend its hover surface edge-to-edge across the
    * full sidebar width. */
   padding: 0;
-  /* Inherit the same neutral chrome wash the right pane uses so the sidebar
-   * reads as one continuous glass surface. */
-  --tabs-sidebar-surface-background: var(--window-c-titlebar-background);
+  /* Inherit the same glass wash the right pane uses so the sidebar reads as
+   * one continuous surface, including the layout's bottom wash. */
+  --tabs-sidebar-surface-background: var(
+    --window-sidebar-glass-background,
+    var(--window-c-titlebar-background)
+  );
   --tabs-sidebar-pinned-tile-background:
     color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 12%, rgba(255, 255, 255, 0.42));
+  --tabs-sidebar-row-left-inset: 8px;
+  --tabs-sidebar-row-right-inset: 2px;
+  --tabs-sidebar-group-header-right-inset: 8px;
+  --tabs-sidebar-group-tab-right-inset: 6px;
   background: var(--tabs-sidebar-surface-background);
   color: var(--theme-fg-primary);
   user-select: none;
@@ -3174,7 +3394,7 @@ html, body, #app {
    * tab's drop shadow inside the unified sidebar scroll surface.
    * Pair this with `margin-top: 0` on `.tabs-sidebar__footer` so
    * the two values don't double up. */
-  padding: 8px 8px 4px 8px;
+  padding: 8px var(--tabs-sidebar-row-right-inset) 4px var(--tabs-sidebar-row-left-inset);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -3196,7 +3416,7 @@ html, body, #app {
 .tabs-sidebar__pinned-section {
   flex-shrink: 0;
   margin-bottom: 0;
-  padding: 8px 8px 8px;
+  padding: 8px var(--tabs-sidebar-row-right-inset) 8px var(--tabs-sidebar-row-left-inset);
   border-bottom: 1px solid transparent;
   position: relative;
   z-index: 3;
@@ -3419,17 +3639,13 @@ html, body, #app {
   gap: 4px;
   min-height: 0;
   margin: 8px 0 0;
-  padding: 0 8px 8px;
+  padding: 0 var(--tabs-sidebar-row-right-inset) 8px var(--tabs-sidebar-row-left-inset);
   list-style: none;
   overflow: hidden;
-  /* Must match the FLIP/WAAPI row motion (200ms, same ease) exactly: rows
-     animate container-relative deltas while this flow transition carries the
-     container, so mismatched timing makes their composition wobble. */
-  transition:
-    height var(--sidebar-motion-row-duration) var(--sidebar-motion-ease),
-    margin var(--sidebar-motion-row-duration) var(--sidebar-motion-ease),
-    padding var(--sidebar-motion-row-duration) var(--sidebar-motion-ease),
-    opacity 120ms ease;
+  /* Keep layout flow immediate. Row/boundary motion owns the visual easing;
+     delaying section height leaves the normal tab list at stale positions for
+     a paint, then makes it animate back after pinned group collapse/expand. */
+  transition: opacity 120ms ease;
 }
 
 .tabs-sidebar__pinned-groups-section[data-empty='true'] {
@@ -3471,9 +3687,9 @@ html, body, #app {
 .tabs-sidebar__section-boundary::before {
   content: '';
   position: absolute;
-  right: 8px;
+  right: var(--tabs-sidebar-row-right-inset);
   top: 0;
-  left: 8px;
+  left: var(--tabs-sidebar-row-left-inset);
   z-index: 0;
   height: 1px;
   background: var(--tabs-sidebar-section-boundary-color);
@@ -3493,7 +3709,7 @@ html, body, #app {
 }
 
 .tabs-sidebar__pinned-groups-section .tabs-sidebar__group-row--header {
-  padding: 0 8px;
+  padding: 0 var(--tabs-sidebar-group-header-right-inset) 0 var(--tabs-sidebar-row-left-inset);
 }
 
 :root.dark .tabs-sidebar__section-boundary {
@@ -3891,12 +4107,12 @@ html, body, #app {
 }
 
 .tabs-sidebar__group-row--header {
-  padding: 0 8px;
+  padding: 0 var(--tabs-sidebar-group-header-right-inset) 0 var(--tabs-sidebar-row-left-inset);
 }
 
 .tabs-sidebar__group-row--tab {
   padding-left: 32px;
-  padding-right: 8px;
+  padding-right: var(--tabs-sidebar-group-tab-right-inset);
 }
 
 .tabs-sidebar__group-spacer {
@@ -3960,11 +4176,11 @@ html, body, #app {
   background: transparent;
   color: var(--theme-fg-secondary);
   -webkit-app-region: no-drag;
-  cursor: grab;
+  cursor: default;
 }
 
 .tabs-sidebar__group-header:active {
-  cursor: grabbing;
+  cursor: default;
 }
 
 .tabs-sidebar__group-header[data-collapsed='true'] {
@@ -3984,6 +4200,7 @@ html, body, #app {
 
 .tabs-sidebar__group-toggle,
 .tabs-sidebar__group-name,
+.tabs-sidebar__group-disclosure,
 .tabs-sidebar__group-menu,
 .tabs-sidebar__group-summary {
   border: 0;
@@ -3995,6 +4212,7 @@ html, body, #app {
 }
 
 .tabs-sidebar__group-toggle,
+.tabs-sidebar__group-disclosure,
 .tabs-sidebar__group-menu {
   display: inline-flex;
   width: 26px;
@@ -4015,6 +4233,26 @@ html, body, #app {
     opacity var(--sidebar-motion-fast-duration) ease;
 }
 
+.tabs-sidebar__group-disclosure {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    background-color var(--sidebar-motion-fast-duration) ease,
+    opacity var(--sidebar-motion-fast-duration) ease;
+}
+
+.tabs-sidebar__group-disclosure-icon {
+  transition: transform var(--sidebar-motion-fast-duration) ease;
+}
+
+.tabs-sidebar__group-disclosure-icon[data-collapsed='true'] {
+  transform: rotate(-90deg);
+}
+
 .tabs-sidebar__group-row--header[data-hovered='true'] .tabs-sidebar__group-menu,
 .tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__group-header:hover .tabs-sidebar__group-menu,
 .tabs-sidebar__group-header:focus-within .tabs-sidebar__group-menu {
@@ -4022,7 +4260,14 @@ html, body, #app {
   pointer-events: auto;
 }
 
+.tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__group-header:hover .tabs-sidebar__group-disclosure,
+.tabs-sidebar__group-header:focus-within .tabs-sidebar__group-disclosure {
+  opacity: 0.75;
+  pointer-events: auto;
+}
+
 .tabs-sidebar__group-toggle:hover,
+.tabs-sidebar__group-disclosure:hover,
 .tabs-sidebar__group-menu:hover {
   background: var(--window-c-control-hover);
   opacity: 1;
@@ -4038,6 +4283,14 @@ html, body, #app {
   font-size: 11.5px;
   font-weight: 600;
   text-align: left;
+}
+
+.tabs-sidebar__group-header[data-project-group='true'] .tabs-sidebar__group-name {
+  flex: 0 1 auto;
+}
+
+.tabs-sidebar__group-toggle {
+  cursor: default;
 }
 
 .tabs-sidebar__group-menu {
@@ -4252,7 +4505,7 @@ html, body, #app {
   flex: 1;
   align-items: center;
   gap: 6px;
-  cursor: pointer;
+  cursor: default;
 }
 
 .tabs-sidebar__group-count {
@@ -4375,7 +4628,7 @@ html, body, #app {
    * with the tab rows above it. The component renders this row inline
    * while the list bottom is visible, then as a bottom section once
    * overflowing tabs hide that natural inline position. */
-  padding: 0 8px 8px 8px;
+  padding: 0 var(--tabs-sidebar-row-right-inset) 8px var(--tabs-sidebar-row-left-inset);
   margin-top: 0;
   margin-bottom: 0;
   background: transparent;
@@ -4479,19 +4732,18 @@ html, body, #app {
   color: color-mix(in srgb, var(--theme-fg-primary) 70%, transparent);
 }
 
-/* Vertical drag handle pinned to the right edge of the sidebar. The hit
- * target straddles the border (4px on each side) so the user can grab
- * it without pixel-precision; the visible affordance sits inside the
- * sidebar so it does not get clipped by the edge overflow. */
+/* Vertical drag handle for the tabs sidebar. Keep the sidebar itself clipped
+ * for row/drag/collapse behavior, but pin the handle to the window viewport so
+ * it can sit in the content gutter next to the raised browser pane. */
 .tabs-sidebar__resize-handle {
-  position: absolute;
+  position: fixed;
   top: 0;
-  right: -4px;
-  width: 8px;
-  height: 100%;
+  left: var(--tabs-sidebar-width, 220px);
+  width: 6px;
+  height: 100vh;
   cursor: col-resize;
   background: transparent;
-  z-index: 5;
+  z-index: 60;
   -webkit-app-region: no-drag;
   transition: background-color 120ms ease, opacity 120ms ease;
 }
@@ -4501,12 +4753,11 @@ html, body, #app {
   position: absolute;
   top: 8px;
   bottom: 8px;
-  left: 0;
+  right: 0;
   width: 4px;
   border-radius: 999px;
   background: rgba(115, 115, 115, 0.42);
   opacity: 0;
-  transform: translateX(-2px);
   transition: opacity 120ms ease, background-color 120ms ease;
 }
 
@@ -4909,6 +5160,10 @@ html, body, #app {
   opacity: 0.75;
 }
 
+.tab-group-chip__toggle {
+  cursor: default;
+}
+
 .tab-group-chip__menu {
   opacity: 0;
 }
@@ -4930,7 +5185,7 @@ html, body, #app {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: pointer;
+  cursor: default;
   font-size: 12px;
   font-weight: 600;
   user-select: none;
@@ -4974,7 +5229,7 @@ html, body, #app {
   min-width: 0;
   align-items: center;
   gap: 4px;
-  cursor: pointer;
+  cursor: default;
 }
 
 .tab-group-chip__count {
@@ -5048,7 +5303,7 @@ html, body, #app {
   font-size: 12px;
   font-weight: 600;
   -webkit-app-region: no-drag;
-  cursor: pointer;
+  cursor: default;
   overflow: hidden;
   user-select: none;
   transition:
@@ -7033,19 +7288,35 @@ html, body, #app {
 }
 
 .browser-shell-skill-menu-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: 0 0 13px;
   width: 13px;
   height: 13px;
   color: #525252;
 }
 
+.browser-shell-skill-menu-icon > svg,
+.browser-shell-skill-menu-icon > img {
+  display: block;
+  width: 13px;
+  height: 13px;
+}
+
+.browser-shell-skill-menu-icon > img {
+  object-fit: cover;
+}
+
 .browser-shell-skill-menu-title {
-  flex: 0 0 auto;
-  overflow: visible;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   color: #525252;
   font-size: 13px;
   font-weight: 500;
   line-height: 16px;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

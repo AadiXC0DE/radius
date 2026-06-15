@@ -227,6 +227,7 @@ export type AgentRunEntry = {
   key: string
   turnIndex: number
   runId: string
+  turnId?: string
   items: AgentEventItem[]
 }
 

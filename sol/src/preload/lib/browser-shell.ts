@@ -351,6 +351,8 @@ import {
   PROJECT_GIT_BRANCH_DIFF_PATH_SUMMARY_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_FILE_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_FILES_CHANNEL,
+  PROJECT_GIT_TURN_DIFF_ENUMERATE_CHANNEL,
+  PROJECT_GIT_TURN_DIFF_FILES_CHANNEL,
   PROJECT_GIT_CHANGED_EVENT,
   PROJECT_GIT_COMMIT_AND_CHECKOUT_BRANCH_CHANNEL,
   PROJECT_GIT_CREATE_AND_CHECKOUT_BRANCH_CHANNEL,
@@ -368,6 +370,10 @@ import {
   type ProjectGitBranchDiffFileResponse,
   type ProjectGitBranchDiffFilesRequest,
   type ProjectGitBranchDiffFilesResponse,
+  type ProjectGitTurnDiffEnumerateRequest,
+  type ProjectGitTurnDiffEnumerateResponse,
+  type ProjectGitTurnDiffFilesRequest,
+  type ProjectGitTurnDiffFilesResponse,
   type ProjectGitBranchDiffRequest,
   type ProjectGitBranchDiffResponse,
   type ProjectGitCheckoutBranchRequest,
@@ -383,12 +389,18 @@ import {
 } from '@shared/project-git/contracts'
 import {
   WORKTREE_CREATE_CHANNEL,
+  WORKTREE_CREATE_WITH_DIALOG_CHANNEL,
   WORKTREE_DELETE_CHANNEL,
+  WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL,
   WORKTREE_LIST_CHANNEL,
   type BrowserShellCreateWorktreeRequest,
   type BrowserShellCreateWorktreeResponse,
+  type BrowserShellCreateWorktreeWithDialogRequest,
+  type BrowserShellCreateWorktreeWithDialogResponse,
   type BrowserShellDeleteWorktreeRequest,
   type BrowserShellDeleteWorktreeResponse,
+  type BrowserShellDeleteWorktreeWithConfirmationRequest,
+  type BrowserShellDeleteWorktreeWithConfirmationResponse,
   type BrowserShellListWorktreesResponse,
 } from '@shared/worktrees/contracts'
 import {
@@ -1801,6 +1813,18 @@ export const browserShell = {
         request,
       ) as Promise<ProjectGitBranchDiffFilesResponse>
     },
+    turnDiffEnumerate: (request: ProjectGitTurnDiffEnumerateRequest) => {
+      return ipcRenderer.invoke(
+        PROJECT_GIT_TURN_DIFF_ENUMERATE_CHANNEL,
+        request,
+      ) as Promise<ProjectGitTurnDiffEnumerateResponse>
+    },
+    turnDiffFiles: (request: ProjectGitTurnDiffFilesRequest) => {
+      return ipcRenderer.invoke(
+        PROJECT_GIT_TURN_DIFF_FILES_CHANNEL,
+        request,
+      ) as Promise<ProjectGitTurnDiffFilesResponse>
+    },
     openFile: (request: ProjectGitOpenFileRequest) => {
       return ipcRenderer.invoke(PROJECT_GIT_OPEN_FILE_CHANNEL, request) as Promise<ProjectGitOpenFileResponse>
     },
@@ -1842,11 +1866,23 @@ export const browserShell = {
     create: (request: BrowserShellCreateWorktreeRequest) => {
       return ipcRenderer.invoke(WORKTREE_CREATE_CHANNEL, request) as Promise<BrowserShellCreateWorktreeResponse>
     },
+    createWithDialog: (request: BrowserShellCreateWorktreeWithDialogRequest) => {
+      return ipcRenderer.invoke(
+        WORKTREE_CREATE_WITH_DIALOG_CHANNEL,
+        request,
+      ) as Promise<BrowserShellCreateWorktreeWithDialogResponse>
+    },
     list: () => {
       return ipcRenderer.invoke(WORKTREE_LIST_CHANNEL) as Promise<BrowserShellListWorktreesResponse>
     },
     delete: (request: BrowserShellDeleteWorktreeRequest) => {
       return ipcRenderer.invoke(WORKTREE_DELETE_CHANNEL, request) as Promise<BrowserShellDeleteWorktreeResponse>
+    },
+    deleteWithConfirmation: (request: BrowserShellDeleteWorktreeWithConfirmationRequest) => {
+      return ipcRenderer.invoke(
+        WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL,
+        request,
+      ) as Promise<BrowserShellDeleteWorktreeWithConfirmationResponse>
     },
   },
   recentWorkspaces: {

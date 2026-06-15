@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
 import { useChatHostActions } from '@renderer/features/chat/host/browser-shell-chat-host'
+import { registerTabDestroyedCleanup } from '@renderer/features/tabs/state/tab-destroyed-cleanup'
 import {
   DEFAULT_CHAT_CHROME_TITLE,
   getBrowserShellWindowTitle,
@@ -10,7 +11,7 @@ import type { BrowserTab } from './use-contentview-runtime'
 
 export function useActiveTabHostSync(tabs: BrowserTab[], activeTab: BrowserTab | null) {
   const currentProfile = useCurrentProfile()
-  const { setActiveBrowserTabContext, syncBrowserTabs } = useChatHostActions()
+  const { removeBrowserTab, setActiveBrowserTabContext, syncBrowserTabs } = useChatHostActions()
   const activeTabId = activeTab?.tabId ?? null
   const activeTabDisplayTitle = activeTab?.displayTitle ?? null
   const activeTabTitle = activeTab?.title ?? null
@@ -51,6 +52,16 @@ export function useActiveTabHostSync(tabs: BrowserTab[], activeTab: BrowserTab |
   React.useEffect(() => {
     syncBrowserTabs(hostTabs)
   }, [hostTabs, syncBrowserTabs])
+
+  React.useEffect(() => {
+    for (const tab of tabs) {
+      registerTabDestroyedCleanup(
+        tab.tabId,
+        'chat-host:remove-browser-tab',
+        () => removeBrowserTab(tab.tabId),
+      )
+    }
+  }, [removeBrowserTab, tabs])
 
   React.useEffect(() => {
     if (typeof document === 'undefined') return

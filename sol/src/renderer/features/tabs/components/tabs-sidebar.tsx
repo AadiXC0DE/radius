@@ -670,9 +670,9 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     setPopoverPreviewTabId,
   } = useTabs()
   const tabHoverCard = useTabHoverCard()
-  // Managed project groups are auto-pinned by `reconcileProjectChatTabGroups`
-  // and rendered through the same pinned-groups section as user-pinned
-  // groups. Drag/rename/unpin are gated on `!group.managed` at the action
+  // Project groups can be created pinned by explicit project attach actions
+  // and render through the same pinned-groups section as user-pinned groups.
+  // Managed group affordances are still gated on `group.managed` at action
   // sites (see `useSidebarRowActions`, `pinnedGroupRowDragHandlers`).
   const sidebarTabGroups = tabGroups
 

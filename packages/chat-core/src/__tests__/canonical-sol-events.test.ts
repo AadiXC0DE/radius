@@ -8,6 +8,7 @@ import {
   solAgentEventObserverRegistry,
   type CanonicalSolAgentEvent,
 } from '../index'
+import type { AgentToolCallEvent } from '../agent/types'
 import type { InterleavedExploreItem } from '../agent/output-types'
 
 function event(
@@ -261,6 +262,192 @@ describe('canonical Sol agent events', () => {
         text: 'stdout',
       },
     })
+  })
+
+  it('emits first-class file patch events from completed Pi edit tools', () => {
+    let seq = 0
+    const canonical = agentEventToCanonicalSolEvents({
+      type: 'tool_call',
+      subtype: 'completed',
+      runId: 'run-1',
+      callId: 'tool-1',
+      toolName: 'CodexApplyPatch',
+      toolLabel: 'Applying patch',
+      result: {
+        success: {
+          files: [
+            {
+              path: 'src/app.ts',
+              kind: 'modified',
+              additions: 1,
+              deletions: 1,
+              patch: [
+                'diff --git a/src/app.ts b/src/app.ts',
+                '--- a/src/app.ts',
+                '+++ b/src/app.ts',
+                '@@ -1 +1 @@',
+                '-old',
+                '+new',
+              ].join('\n'),
+            },
+            {
+              path: '/src/removed.ts',
+              beforeFullFileContent: 'gone\n',
+            },
+            {
+              path: 'src/new.ts',
+              beforeFullFileContent: '',
+              afterFullFileContent: 'created\n',
+            },
+          ],
+        },
+      },
+    } as AgentToolCallEvent, {
+      conversationId: 'conversation-1',
+      turnId: 'turn-1',
+      nextSeq: () => ++seq,
+    })
+
+    expect(canonical.map((event) => event.kind)).toEqual([
+      'tool.completed',
+      'file.patch.updated',
+      'file.patch.updated',
+      'file.patch.updated',
+    ])
+    expect(canonical[1]).toMatchObject({
+      seq: 2,
+      parentId: 'tool-1',
+      payload: {
+        toolId: 'tool-1',
+        toolName: 'CodexApplyPatch',
+        file: {
+          path: 'src/app.ts',
+          kind: 'modify',
+          linesAdded: 1,
+          linesRemoved: 1,
+        },
+      },
+    })
+    expect(canonical[2]?.payload.file).toMatchObject({
+      path: 'src/removed.ts',
+      kind: 'delete',
+      linesRemoved: 1,
+      patch: expect.stringContaining('deleted file mode 100644'),
+    })
+    expect(canonical[3]?.payload.file).toMatchObject({
+      path: 'src/new.ts',
+      kind: 'add',
+      linesAdded: 1,
+      patch: expect.stringContaining('new file mode 100644'),
+    })
+  })
+
+  it('preserves Pi edit patch metadata from result details and args', () => {
+    let seq = 0
+    const displayDiff = [
+      '  19 const color = "purple"',
+      '- 20 const className = "purple"',
+      '+ 20 const className = "orange"',
+    ].join('\n')
+    const patch = [
+      'diff --git a/src/button.tsx b/src/button.tsx',
+      '--- a/src/button.tsx',
+      '+++ b/src/button.tsx',
+      '@@ -19,3 +19,3 @@',
+      ' const color = "purple"',
+      '-const className = "purple"',
+      '+const className = "orange"',
+    ].join('\n')
+    const canonical = agentEventToCanonicalSolEvents({
+      type: 'tool_call',
+      subtype: 'completed',
+      runId: 'run-1',
+      callId: 'tool-1',
+      toolName: 'edit',
+      toolLabel: 'Editing src/button.tsx',
+      args: {
+        path: 'src/button.tsx',
+        edits: [{ oldText: 'purple', newText: 'orange' }],
+      },
+      result: {
+        success: {
+          content: [{ type: 'text', text: 'Successfully replaced 1 block(s) in src/button.tsx.' }],
+          details: {
+            diff: displayDiff,
+            patch,
+            firstChangedLine: 20,
+          },
+        },
+      },
+      tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+    } as AgentToolCallEvent, {
+      conversationId: 'conversation-1',
+      turnId: 'turn-1',
+      nextSeq: () => ++seq,
+    })
+
+    expect(canonical.map((event) => event.kind)).toEqual(['tool.completed', 'file.patch.updated'])
+    expect(canonical[1]?.payload.file).toMatchObject({
+      path: 'src/button.tsx',
+      kind: 'modify',
+      patch,
+      displayDiff,
+      firstChangedLine: 20,
+      linesAdded: 1,
+      linesRemoved: 1,
+    })
+  })
+
+  it('converts Pi line-numbered display diffs to unified patches when patch metadata is absent', () => {
+    let seq = 0
+    const displayDiff = [
+      '-20   const className = "purple"',
+      '+20   const className = "orange"',
+    ].join('\n')
+    const canonical = agentEventToCanonicalSolEvents({
+      type: 'tool_call',
+      subtype: 'completed',
+      runId: 'run-1',
+      callId: 'tool-1',
+      toolName: 'edit',
+      toolLabel: 'Editing src/button.tsx',
+      args: {
+        path: 'src/button.tsx',
+      },
+      result: {
+        success: {
+          content: [{ type: 'text', text: 'Successfully replaced 1 block(s) in src/button.tsx.' }],
+          details: {
+            diff: displayDiff,
+            firstChangedLine: 20,
+          },
+        },
+      },
+      tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+    } as AgentToolCallEvent, {
+      conversationId: 'conversation-1',
+      turnId: 'turn-1',
+      nextSeq: () => ++seq,
+    })
+
+    expect(canonical.map((event) => event.kind)).toEqual(['tool.completed', 'file.patch.updated'])
+    expect(canonical[1]?.payload.file).toMatchObject({
+      path: 'src/button.tsx',
+      kind: 'modify',
+      displayDiff,
+      firstChangedLine: 20,
+      linesAdded: 1,
+      linesRemoved: 1,
+    })
+    const patch = canonical[1]?.payload.file && typeof canonical[1].payload.file === 'object'
+      ? (canonical[1].payload.file as { patch?: unknown }).patch
+      : null
+    const patchText = typeof patch === 'string' ? patch : ''
+    expect(patchText).toContain('@@ -20,1 +20,1 @@')
+    expect(patchText).toContain('-  const className = "purple"')
+    expect(patchText).toContain('+  const className = "orange"')
+    expect(patchText).not.toContain('-20   const className')
+    expect(patchText).not.toContain('+20   const className')
   })
 
   it('reduces out-of-order and duplicate events deterministically', () => {

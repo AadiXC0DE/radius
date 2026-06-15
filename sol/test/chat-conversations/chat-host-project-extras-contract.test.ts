@@ -39,3 +39,51 @@ test('active tab context writes project workspace extras atomically', () => {
   assert.match(setActiveTabContextSource, /projectWorkspaceTabExtras\(project\)/)
   assert.match(setActiveTabContextSource, /\.\.\.extrasPatch/)
 })
+
+test('project tab grouping is attach-time, not a continuous extras reconciliation loop', () => {
+  const tabsContextSource = readSolSource('src/renderer/features/tabs/context/tabs-context.tsx')
+  const runtimeSource = readSolSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const startChatSurfaceSource = readSolSource('src/renderer/features/shell/components/start-chat-split-surface.tsx')
+  const createGroupWithTabSource = sourceBetween(
+    runtimeSource,
+    'const createGroupWithTab = React.useCallback',
+    'const renameTabGroup = React.useCallback',
+  )
+
+  assert.doesNotMatch(tabsContextSource, /deriveProjectChatTabGroupInputs/)
+  assert.doesNotMatch(tabsContextSource, /reconcileManagedProjectTabGroups/)
+  assert.match(tabsContextSource, /attachProjectToBrowserTabAndGroup/)
+  assert.match(tabsContextSource, /organizeTabIntoProjectGroup/)
+  assert.match(tabsContextSource, /managed:\s*false/)
+  assert.match(createGroupWithTabSource, /getWebContentsNamespace\(\)\.groupTabs\(\[tabId\]\)/)
+  assert.match(createGroupWithTabSource, /syncTabs\(\)/)
+  assert.match(startChatSurfaceSource, /attachProjectToBrowserTabAndGroup/)
+  assert.match(startChatSurfaceSource, /detachProjectFromBrowserTabAndGroup/)
+  assert.doesNotMatch(startChatSurfaceSource, /attachProjectToBrowserTab\(/)
+  assert.doesNotMatch(startChatSurfaceSource, /detachProjectFromBrowserTab\(/)
+})
+
+test('ordinary new tabs clear stale chat host project extras', () => {
+  const tabsContextSource = readSolSource('src/renderer/features/tabs/context/tabs-context.tsx')
+  const activeTabHostSyncSource = readSolSource('src/renderer/features/tabs/hooks/use-active-tab-host-sync.ts')
+  const addTabSource = sourceBetween(
+    tabsContextSource,
+    'const addTab = React.useCallback',
+    'const addTabToGroupRight = React.useCallback',
+  )
+  const contextValueSource = sourceBetween(
+    tabsContextSource,
+    'const tabsContextValue = useMemo<TabsContextProps>',
+    'const tabsFrameActionRef = React.useRef',
+  )
+
+  assert.match(addTabSource, /await runtime\.addTab\(url\)/)
+  assert.match(addTabSource, /removeBrowserTab\(tabId\)/)
+  assert.match(addTabSource, /await runtime\.addTabToRight\(tabId\)/)
+  assert.match(addTabSource, /removeBrowserTab\(createdTabId\)/)
+  assert.match(contextValueSource, /addTab,\s*\n\s*addTabToRight,/)
+  assert.doesNotMatch(contextValueSource, /addTab:\s*runtime\.addTab/)
+  assert.doesNotMatch(contextValueSource, /addTabToRight:\s*runtime\.addTabToRight/)
+  assert.match(activeTabHostSyncSource, /registerTabDestroyedCleanup/)
+  assert.match(activeTabHostSyncSource, /chat-host:remove-browser-tab/)
+})

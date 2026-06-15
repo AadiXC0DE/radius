@@ -165,11 +165,13 @@ function SolLogoMark({ className }: { className?: string }) {
 
 export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfaceProps) {
   const {
-    attachProjectToBrowserTab,
-    detachProjectFromBrowserTab,
     getBrowserTabExtras,
   } = useChatConversations()
-  const { addTab } = useTabs()
+  const {
+    addTab,
+    attachProjectToBrowserTabAndGroup,
+    detachProjectFromBrowserTabAndGroup,
+  } = useTabs()
   const [input, setInput] = React.useState('')
   const [permissionMode, setPermissionMode] = React.useState<BrowserShellPermissionMode>('default')
   const [chatMode, setChatMode] = React.useState<BrowserShellChatMode>('agent')
@@ -381,13 +383,13 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
     void window.browserShell.pickAgentProjectDirectory().then((result) => {
       if (!result.success || !result.path) return
       const label = getProjectLabel(result.path)
-      attachProjectToBrowserTab(browserTabId, result.path, label)
+      attachProjectToBrowserTabAndGroup(browserTabId, result.path, label)
       recentProjectsStore.recordProjectOpen(result.path, label)
     })
-  }, [attachProjectToBrowserTab, browserTabId])
+  }, [attachProjectToBrowserTabAndGroup, browserTabId])
 
   const handleSelectRecentProject = React.useCallback((project: NewtabRecentProject) => {
-    attachProjectToBrowserTab(
+    attachProjectToBrowserTabAndGroup(
       browserTabId,
       project.path,
       project.name,
@@ -399,12 +401,12 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
       toRecentProjectWorkspaceOptions(project),
     )
     setProjectDropdownOpen(false)
-  }, [attachProjectToBrowserTab, browserTabId])
+  }, [attachProjectToBrowserTabAndGroup, browserTabId])
 
   const handleClearProject = React.useCallback(() => {
-    detachProjectFromBrowserTab(browserTabId)
+    detachProjectFromBrowserTabAndGroup(browserTabId)
     setProjectDropdownOpen(false)
-  }, [browserTabId, detachProjectFromBrowserTab])
+  }, [browserTabId, detachProjectFromBrowserTabAndGroup])
 
   const closeProjectDropdown = React.useCallback(() => {
     setProjectDropdownOpen(false)
@@ -738,7 +740,12 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
                 onDismiss={closeProjectDropdown}
               />
             </div>
-            {attachedProjectPath ? <ChatBranchDropdown projectPath={attachedProjectPath} /> : null}
+            {attachedProjectPath ? (
+              <ChatBranchDropdown
+                copyToastContextKey={browserTabId}
+                projectPath={attachedProjectPath}
+              />
+            ) : null}
           </div>
         </div>
         <ProjectTerminalDock

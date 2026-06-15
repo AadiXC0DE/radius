@@ -1,35 +1,36 @@
 import * as React from 'react'
-import { Layers, LayoutGrid } from 'lucide-react'
+import { Layers } from 'lucide-react'
 import { ReactRenderer } from '@tiptap/react'
 import type { Editor } from '@tiptap/react'
 import { PluginKey } from '@tiptap/pm/state'
 
-import {
-  MentionSuggestionList,
-  type MentionSuggestionListItem,
-  type MentionSuggestionListRef,
-} from '@inspector/chat-ui/composer'
-
 import { BrowserShellTabFavicon } from './browser-shell-tab-favicon'
 import {
-  buildAllTabsMentionContent,
   buildBrowserTabMentionContent,
   buildTabGroupMentionContent,
   filterBrowserShellMentionTabs,
   syntheticMentionsForTabs,
   type BrowserShellMentionTab,
-  type BrowserShellSyntheticMention,
+  type BrowserShellVisibleSyntheticMention,
 } from './browser-shell-mention-tabs'
+import type { SuggestionProps } from './browser-shell-suggestion-utils'
 import {
-  positionAbovePopover,
-  type SuggestionProps,
-} from './browser-shell-suggestion-utils'
+  BrowserShellSuggestionMenu,
+  type BrowserShellSuggestionMenuRef,
+  type BrowserShellSuggestionMenuRow,
+  scheduleBrowserShellSuggestionMenuPosition,
+} from './browser-shell-suggestion-menu'
 import { hostOrUrl } from './browser-shell-url-labels'
 
-type BrowserTabMentionItem = MentionSuggestionListItem &
+type BrowserTabMentionItem = {
+  id: string
+  label: string
+  meta?: string
+  icon?: React.ReactNode
+} &
   (
     | { kind: 'tab'; tab: BrowserShellMentionTab }
-    | { kind: 'synthetic'; synthetic: BrowserShellSyntheticMention }
+    | { kind: 'synthetic'; synthetic: BrowserShellVisibleSyntheticMention }
   )
 
 type GetMentionTabs = () => readonly BrowserShellMentionTab[]
@@ -37,16 +38,27 @@ type GetSplitTabIds = () => readonly number[]
 
 export const browserTabMentionPluginKey = new PluginKey('browserShellTabMention')
 
+function tabMentionMenuRow(item: BrowserTabMentionItem): BrowserShellSuggestionMenuRow {
+  return {
+    id: item.id,
+    title: item.label,
+    description: item.meta,
+    icon: item.icon,
+  }
+}
+
 const BrowserTabMentionList = React.forwardRef<
-  MentionSuggestionListRef,
+  BrowserShellSuggestionMenuRef,
   Pick<SuggestionProps<BrowserTabMentionItem>, 'items' | 'command'>
 >(function BrowserTabMentionList(props, ref) {
   return (
-    <MentionSuggestionList
+    <BrowserShellSuggestionMenu
       ref={ref}
       items={props.items}
-      onSelect={props.command}
+      command={props.command}
+      heading="Tabs"
       emptyLabel="No open tabs match"
+      getRow={tabMentionMenuRow}
     />
   )
 })
@@ -72,9 +84,7 @@ export function createBrowserTabMentionSuggestion(
       const node =
         props.kind === 'tab'
           ? buildBrowserTabMentionContent(props.tab)
-          : props.synthetic.kind === 'all-tabs'
-            ? buildAllTabsMentionContent(props.synthetic)
-            : buildTabGroupMentionContent(props.synthetic)
+          : buildTabGroupMentionContent(props.synthetic)
       editor.chain()
         .focus()
         .insertContentAt(range, [
@@ -95,21 +105,18 @@ export function createBrowserTabMentionSuggestion(
       const tabs = filterBrowserShellMentionTabs(getMentionTabs(), query ?? '')
       const synthetic = syntheticMentionsForTabs(getMentionTabs(), getSplitTabIds())
       const trimmed = (query ?? '').trim().toLowerCase()
-      const syntheticItems: BrowserTabMentionItem[] = synthetic
-        .filter((s) => !trimmed || s.label.toLowerCase().includes(trimmed))
-        .map((s) => ({
-          id: s.kind === 'all-tabs' ? 'all-tabs' : s.groupId,
+      const syntheticItems: BrowserTabMentionItem[] = []
+      for (const s of synthetic) {
+        if (trimmed && !s.label.toLowerCase().includes(trimmed)) continue
+        syntheticItems.push({
+          id: s.groupId,
           label: s.label,
           meta: `${s.tabIds.length} tabs`,
-          icon:
-            s.kind === 'all-tabs' ? (
-              <LayoutGrid className="h-3.5 w-3.5" />
-            ) : (
-              <Layers className="h-3.5 w-3.5" />
-            ),
+          icon: <Layers className="h-3.5 w-3.5" />,
           kind: 'synthetic',
           synthetic: s,
-        }))
+        })
+      }
       const tabItems: BrowserTabMentionItem[] = tabs.map((tab) => {
         const label = tab.title?.trim() || tab.url || `Tab ${tab.tabId}`
         return {
@@ -131,9 +138,9 @@ export function createBrowserTabMentionSuggestion(
     },
     render: () => {
       let component: ReactRenderer | null = null
-      let listRef: MentionSuggestionListRef | null = null
+      let listRef: BrowserShellSuggestionMenuRef | null = null
 
-      const setListRef = (nextRef: MentionSuggestionListRef | null) => {
+      const setListRef = (nextRef: BrowserShellSuggestionMenuRef | null) => {
         listRef = nextRef
       }
 
@@ -147,7 +154,7 @@ export function createBrowserTabMentionSuggestion(
         } else {
           component.updateProps({ ...props, ref: setListRef })
         }
-        if (component.element) positionAbovePopover(props, component.element)
+        if (component.element) scheduleBrowserShellSuggestionMenuPosition(props, component.element)
       }
 
       const destroyComponent = () => {
@@ -172,7 +179,7 @@ export function createBrowserTabMentionSuggestion(
           }
           return (
             listRef?.onKeyDown(props) ??
-            (component?.ref as MentionSuggestionListRef | null | undefined)?.onKeyDown(props) ??
+            (component?.ref as BrowserShellSuggestionMenuRef | null | undefined)?.onKeyDown(props) ??
             false
           )
         },

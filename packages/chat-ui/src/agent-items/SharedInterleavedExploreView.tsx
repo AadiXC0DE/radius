@@ -1,6 +1,6 @@
 import * as React from 'react'
 import clsx from 'clsx'
-import { Check, ChevronRight, Copy, Globe, ListTree, PencilLine, Search, SquareTerminal } from 'lucide-react'
+import { BookOpenText, Check, ChevronRight, Copy, Globe, ListTree, PencilLine, Search, SquareTerminal } from 'lucide-react'
 import type {
   AgentEventItem,
   InterleavedExploreItem,
@@ -911,10 +911,35 @@ function BrowserHarnessDisclosure({ detail, active }: { detail: WorkDetail; acti
 }
 
 function activityIconForDetail(detail: WorkDetail) {
+  if (detail.isMemoryRead) return BookOpenText
   if (isBrowserHarnessDetail(detail)) return Globe
   if (detail.verb === 'created' || detail.verb === 'edited' || detail.verb === 'deleted') return PencilLine
   if (detail.verb === 'fetched') return Globe
   if (detail.verb === 'searched') return detail.tool?.tool?.protocol === 'web' ? Globe : Search
+  return SquareTerminal
+}
+
+function hasOnlyMemoryReads(model: WorkModel): boolean {
+  return model.details.length > 0 && model.details.every((detail) => detail.isMemoryRead)
+}
+
+function activityIconForWorkModel(model: WorkModel, latestDetail: WorkDetail | undefined, isActive: boolean) {
+  if (isActive && latestDetail) return activityIconForDetail(latestDetail)
+  if (hasOnlyMemoryReads(model)) return BookOpenText
+
+  const hasFileChanges = model.counts.created + model.counts.edited + model.counts.deleted > 0
+  const hasRunningFileChanges = model.counts.runningCreated + model.counts.runningEdited + model.counts.runningDeleted > 0
+  if (hasFileChanges || hasRunningFileChanges) return PencilLine
+
+  const hasSearches = model.counts.searches + model.counts.runningSearches > 0
+  if (hasSearches) {
+    const hasWebSearches = model.details.some((detail) => detail.verb === 'searched' && detail.tool?.tool?.protocol === 'web')
+    return hasWebSearches ? Globe : Search
+  }
+
+  const hasLists = model.counts.lists + model.counts.runningLists > 0
+  if (hasLists) return ListTree
+
   return SquareTerminal
 }
 
@@ -1161,21 +1186,8 @@ export function SharedInterleavedExploreView({
     )
   }
 
-  const hasFileChanges = workModel.counts.created + workModel.counts.edited + workModel.counts.deleted > 0
-  const hasRunningFileChanges = workModel.counts.runningCreated + workModel.counts.runningEdited + workModel.counts.runningDeleted > 0
-  const hasSearches = workModel.counts.searches + workModel.counts.runningSearches > 0
-  const hasLists = workModel.counts.lists + workModel.counts.runningLists > 0
-  const hasWebSearches = workModel.details.some((detail) => detail.verb === 'searched' && detail.tool?.tool?.protocol === 'web')
   const compactActiveFileChange = isActive && isFileChangeDetail(latestDetail)
-  const ActivityIcon = isActive && latestDetail
-    ? activityIconForDetail(latestDetail)
-    : hasFileChanges || hasRunningFileChanges
-    ? PencilLine
-    : hasSearches
-      ? (hasWebSearches ? Globe : Search)
-      : hasLists
-        ? ListTree
-        : SquareTerminal
+  const ActivityIcon = activityIconForWorkModel(workModel, latestDetail, isActive)
   const hasDetailRows = workModel.details.length > 0
   const directCommandShellDetail = getDirectCommandShellDetail(workModel)
   const directFileChangeDetail = getDirectFileChangeDetail(workModel)
@@ -1298,6 +1310,8 @@ export const __sharedInterleavedExploreViewTest = {
   browserHarnessPayloadView,
   commandOutputFromTool,
   fileLinkClassName: FILE_LINK_CLASS_NAME,
+  activityIconForDetail,
+  activityIconForWorkModel,
   generateWorkSummary,
   expandedFileChangeTitle,
   getDirectCommandShellDetail,

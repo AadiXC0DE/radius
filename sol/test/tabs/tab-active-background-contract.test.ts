@@ -123,6 +123,21 @@ test('horizontal tab group outer radius is owned by the stable surface', () => {
   assert.doesNotMatch(collapsedActiveLabelRule, /border-(?:top|bottom)-right-radius:/)
 })
 
+test('tab group surfaces keep the default cursor', () => {
+  const stylesSource = readBrowserShellSource('src/renderer/shared/styles/browser-shell.css')
+  const sidebarGroupHeaderRule = cssRule(stylesSource, '.tabs-sidebar__group-header')
+  const sidebarGroupHeaderActiveRule = cssRule(stylesSource, '.tabs-sidebar__group-header:active')
+  const sidebarGroupToggleRule = cssRule(stylesSource, '.tabs-sidebar__group-toggle')
+  const horizontalGroupLabelRule = cssRule(stylesSource, '.tab-group-run__label')
+
+  assert.match(sidebarGroupHeaderRule, /cursor:\s*default;/)
+  assert.match(sidebarGroupHeaderActiveRule, /cursor:\s*default;/)
+  assert.match(sidebarGroupToggleRule, /cursor:\s*default;/)
+  assert.match(horizontalGroupLabelRule, /cursor:\s*default;/)
+  assert.doesNotMatch(sidebarGroupHeaderRule, /cursor:\s*(?:grab|grabbing|pointer);/)
+  assert.doesNotMatch(horizontalGroupLabelRule, /cursor:\s*pointer;/)
+})
+
 test('sidebar pressed surfaces are suppressed while dragging through another row', () => {
   const stylesSource = readBrowserShellSource('src/renderer/shared/styles/browser-shell.css')
 

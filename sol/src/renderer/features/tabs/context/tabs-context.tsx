@@ -65,9 +65,10 @@ import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-ta
 import { resolvePinnedTabCloseShortcutTarget } from '@renderer/features/tabs/lib/pinned-tab-close-shortcut'
 import type { BrowserTabDisplayMetadata } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
 import {
-  deriveProjectChatTabGroupInputs,
-  type ProjectChatTabGroupInput,
+  createProjectRecord,
+  projectIdForRootPath,
 } from '@renderer/features/chat/lib/chat-project-domain'
+import type { ProjectRecord } from '@renderer/features/chat/context/chat-conversations-state'
 import { useChatTabRestore } from '@renderer/features/chat/tab-restore/use-chat-tab-restore'
 import {
   clearBenchmarkDiagnostics,
@@ -481,13 +482,25 @@ interface TabsContextProps {
     managed?: boolean
     collapsed?: boolean
     pinned?: boolean
+    projectId?: string
+    workspaceKind?: TabGroup['workspaceKind']
   }) => string | null
   addTabToGroup: (tabId: number, groupId: string, tabIndex?: number) => void
   addTabToGroupRight: (groupId: string) => Promise<number | null>
+  attachProjectToBrowserTabAndGroup: (
+    browserTabId: number,
+    projectPath: string,
+    projectLabel?: string,
+    options?: {
+      workspaceKind?: TabGroup['workspaceKind']
+      workspaceId?: string
+      sourceProjectPath?: string
+    },
+  ) => void
+  detachProjectFromBrowserTabAndGroup: (browserTabId: number) => void
   createWorktreeFromProjectGroup: (group: TabGroup) => void
   deleteWorktreeFromProjectGroup: (group: TabGroup) => void
   renameChatTab: (tabId: number) => void
-  reconcileManagedProjectTabGroups: (projectGroups: readonly ProjectChatTabGroupInput[]) => void
   renameTabGroup: (groupId: string, name: string) => void
   toggleTabGroupCollapsed: (groupId: string) => void
   setTabGroupPinned: (groupId: string, pinned: boolean) => void
@@ -747,6 +760,7 @@ export function TabsContextProvider({
     conversationHistoryByScopeId,
     detachProjectFromBrowserTab,
     projectsById,
+    removeBrowserTab,
     tabExtrasById,
     updateConversationLabel,
   } = chatHost
@@ -794,7 +808,6 @@ export function TabsContextProvider({
     activeTab?.url ?? runtime.browser.currentUrl,
     activeTab?.title ?? runtime.browser.title,
   )
-  const reconcileManagedProjectTabGroups = runtime.reconcileManagedProjectTabGroups
   const runtimeGetWebContentsById = runtime.getWebContentsById
   useChatTabDisplayMetadata(runtime)
 
@@ -841,6 +854,72 @@ export function TabsContextProvider({
     })
   }, [conversationHistoryByScopeId, conversationsByScopeId, openRenameChatDialog, runtime.browser.tabs])
 
+  const organizeTabIntoProjectGroup = React.useCallback((tabId: number, project: ProjectRecord) => {
+    const existingGroup = runtime.tabGroups.find((group) =>
+      group.kind === 'project-chat' &&
+      group.projectId === project.id
+    )
+    if (existingGroup?.tabIds.includes(tabId)) return
+    if (existingGroup) {
+      runtime.addTabToGroup(tabId, existingGroup.id, existingGroup.tabIds.length)
+      return
+    }
+    runtime.createGroupWithTab(tabId, {
+      name: project.label,
+      kind: 'project-chat',
+      managed: false,
+      pinned: true,
+      projectId: project.id,
+      workspaceKind: project.kind,
+    })
+  }, [runtime])
+
+  const attachProjectToBrowserTabAndGroup = React.useCallback((
+    browserTabId: number,
+    projectPath: string,
+    projectLabel?: string,
+    options?: Parameters<typeof attachProjectToBrowserTab>[3],
+  ) => {
+    attachProjectToBrowserTab(browserTabId, projectPath, projectLabel, options)
+    const project = createProjectRecord(
+      projectPath,
+      projectLabel,
+      Date.now(),
+      projectsById[projectIdForRootPath(projectPath)],
+      {
+        kind: options?.workspaceKind,
+        workspaceId: options?.workspaceId,
+        sourceProjectPath: options?.sourceProjectPath,
+      },
+    )
+    organizeTabIntoProjectGroup(browserTabId, project)
+  }, [attachProjectToBrowserTab, organizeTabIntoProjectGroup, projectsById])
+
+  const detachProjectFromBrowserTabAndGroup = React.useCallback((browserTabId: number) => {
+    const projectPath = tabExtrasById[browserTabId]?.projectPath
+    const projectId = projectPath ? projectIdForRootPath(projectPath) : null
+    const projectGroup = projectId
+      ? runtime.tabGroups.find((group) =>
+          group.projectId === projectId &&
+          group.tabIds.includes(browserTabId)
+        )
+      : null
+    detachProjectFromBrowserTab(browserTabId)
+    if (projectGroup) runtime.ungroupTab(browserTabId)
+  }, [detachProjectFromBrowserTab, runtime, tabExtrasById])
+
+  const addTab = React.useCallback(async (url?: string) => {
+    const tabId = await runtime.addTab(url)
+    if (tabId !== null) removeBrowserTab(tabId)
+    return tabId
+  }, [removeBrowserTab, runtime])
+
+  const addTabToRight = React.useCallback(async (tabId: number) => {
+    const createdTabId = await runtime.addTabToRight(tabId)
+    if (createdTabId !== null) removeBrowserTab(createdTabId)
+    return createdTabId
+  }, [removeBrowserTab, runtime])
+
   const addTabToGroupRight = React.useCallback(async (groupId: string) => {
     const group = runtime.tabGroups.find((candidate) => candidate.id === groupId)
     const tabId = await runtime.addTabToGroupRight(groupId)
@@ -860,21 +939,6 @@ export function TabsContextProvider({
     return tabId
   }, [attachProjectToBrowserTab, projectsById, runtime])
 
-  const projectChatTabGroups = useMemo(
-    () =>
-      deriveProjectChatTabGroupInputs(runtime.browser.tabs, {
-        conversationsByScopeId,
-        conversationHistoryByScopeId,
-        projectsById,
-        tabExtrasById,
-      }),
-    [conversationHistoryByScopeId, conversationsByScopeId, projectsById, runtime.browser.tabs, tabExtrasById],
-  )
-
-  React.useEffect(() => {
-    reconcileManagedProjectTabGroups(projectChatTabGroups)
-  }, [projectChatTabGroups, reconcileManagedProjectTabGroups])
-
   useActiveTabHostSync(runtime.browser.tabs, activeTab)
   useChatInternalPageBridge({
     activeTab,
@@ -884,8 +948,8 @@ export function TabsContextProvider({
   })
   useNewtabStartChatSubscription(openChatInCurrentTab)
   useNewtabAttachProjectSubscription(
-    attachProjectToBrowserTab,
-    detachProjectFromBrowserTab,
+    attachProjectToBrowserTabAndGroup,
+    detachProjectFromBrowserTabAndGroup,
     runtimeGetWebContentsById,
   )
   // Project-git keeps its own bidirectional bridge because the branch
@@ -950,7 +1014,7 @@ export function TabsContextProvider({
   // whenever an embedded <contentview> tab had focus, because compositor-
   // native tabs don't surface keys to the host renderer.
   useBrowserShortcut('tabs.new', () => {
-    void runtime.addTab()
+    void addTab()
   })
   useBrowserShortcut('tabs.close', () => {
     if (!activeTab) return
@@ -1103,8 +1167,8 @@ export function TabsContextProvider({
     subscribeContentViewChange: runtime.subscribeContentViewChange,
     updateWebContentsObservedState: runtime.updateWebContentsObservedState,
     setTabDisplayMetadata: runtime.setTabDisplayMetadata,
-    addTab: runtime.addTab,
-    addTabToRight: runtime.addTabToRight,
+    addTab,
+    addTabToRight,
     duplicateTab: runtime.duplicateTab,
     removeTab: runtime.closeTab,
     closeOtherTabs: runtime.closeOtherTabs,
@@ -1133,10 +1197,11 @@ export function TabsContextProvider({
     createGroupWithTab: runtime.createGroupWithTab,
     addTabToGroup: runtime.addTabToGroup,
     addTabToGroupRight,
+    attachProjectToBrowserTabAndGroup,
+    detachProjectFromBrowserTabAndGroup,
     createWorktreeFromProjectGroup,
     deleteWorktreeFromProjectGroup,
     renameChatTab,
-    reconcileManagedProjectTabGroups: runtime.reconcileManagedProjectTabGroups,
     renameTabGroup: runtime.renameTabGroup,
     toggleTabGroupCollapsed: runtime.toggleTabGroupCollapsed,
     setTabGroupPinned: runtime.setTabGroupPinned,
@@ -1177,6 +1242,8 @@ export function TabsContextProvider({
   }), [
     activeTab,
     activeTabId,
+    addTab,
+    addTabToRight,
     bookmark,
     openChatInCurrentTab,
     openChatInNewTab,
@@ -1187,12 +1254,12 @@ export function TabsContextProvider({
     runtime.activeCellId,
     runtime.activeWebContents,
     addTabToGroupRight,
+    attachProjectToBrowserTabAndGroup,
     createWorktreeFromProjectGroup,
     deleteWorktreeFromProjectGroup,
+    detachProjectFromBrowserTabAndGroup,
     renameChatTab,
-    runtime.addTab,
     runtime.addTabToGroup,
-    runtime.addTabToRight,
     runtime.beginTabGroupTearOutPreview,
     runtime.beginTabTearOutLift,
     runtime.beginTabTearOutPreview,
@@ -1229,7 +1296,6 @@ export function TabsContextProvider({
     runtime.openAdvancedSettings,
     runtime.openPrintPreview,
     runtime.primeTabTearOutPreview,
-    runtime.reconcileManagedProjectTabGroups,
     runtime.reload,
     runtime.renameTabGroup,
     runtime.reorderTab,
@@ -1352,8 +1418,8 @@ export function TabsContextProvider({
   const tabsBarActionRef = React.useRef<TabsBarContextActionProps | null>(null)
   tabsBarActionRef.current = {
     getWebContentsById: runtime.getWebContentsById,
-    addTab: runtime.createTab,
-    addTabToRight: runtime.addTabToRight,
+    addTab,
+    addTabToRight,
     addTabToGroupRight,
     beginTabGroupTearOutPreview: runtime.beginTabGroupTearOutPreview,
     beginTabTearOutLift: runtime.beginTabTearOutLift,

@@ -2,6 +2,7 @@ import * as React from 'react'
 import { AnimatePresence, motion, type Transition } from 'framer-motion'
 
 import { ProjectGitDiffPanel } from './project-git-diff-panel'
+import type { ProjectGitDiffTurnFile } from '../lib/project-git-diff-panel-types'
 
 const PROJECT_GIT_DIFF_DRAWER_TRANSITION: Transition = {
   duration: 0.18,
@@ -13,6 +14,8 @@ interface ProjectGitDiffDrawerProps {
   initialFilePath?: string | null
   projectPath: string | null
   projectLabel?: string | null
+  turnId?: string | null
+  turnFiles?: ProjectGitDiffTurnFile[]
   onClose: () => void
 }
 
@@ -21,6 +24,8 @@ export function ProjectGitDiffDrawer({
   initialFilePath,
   projectPath,
   projectLabel,
+  turnId,
+  turnFiles,
   onClose,
 }: ProjectGitDiffDrawerProps) {
   return (
@@ -43,6 +48,8 @@ export function ProjectGitDiffDrawer({
             initialFilePath={initialFilePath}
             projectPath={projectPath}
             projectLabel={projectLabel}
+            turnId={turnId}
+            turnFiles={turnFiles}
             onClose={onClose}
           />
         </motion.aside>

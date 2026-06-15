@@ -253,6 +253,10 @@ import type {
   ProjectGitBranchDiffFileResponse,
   ProjectGitBranchDiffFilesRequest,
   ProjectGitBranchDiffFilesResponse,
+  ProjectGitTurnDiffEnumerateRequest,
+  ProjectGitTurnDiffEnumerateResponse,
+  ProjectGitTurnDiffFilesRequest,
+  ProjectGitTurnDiffFilesResponse,
   ProjectGitBranchDiffRequest,
   ProjectGitBranchDiffResponse,
   ProjectGitChangedEvent,
@@ -273,8 +277,12 @@ import type {
 import type {
   BrowserShellCreateWorktreeRequest,
   BrowserShellCreateWorktreeResponse,
+  BrowserShellCreateWorktreeWithDialogRequest,
+  BrowserShellCreateWorktreeWithDialogResponse,
   BrowserShellDeleteWorktreeRequest,
   BrowserShellDeleteWorktreeResponse,
+  BrowserShellDeleteWorktreeWithConfirmationRequest,
+  BrowserShellDeleteWorktreeWithConfirmationResponse,
   BrowserShellListWorktreesResponse,
 } from '@shared/worktrees/contracts'
 import type {
@@ -1468,6 +1476,12 @@ declare global {
         branchDiffFiles: (
           request: ProjectGitBranchDiffFilesRequest,
         ) => Promise<ProjectGitBranchDiffFilesResponse>
+        turnDiffEnumerate: (
+          request: ProjectGitTurnDiffEnumerateRequest,
+        ) => Promise<ProjectGitTurnDiffEnumerateResponse>
+        turnDiffFiles: (
+          request: ProjectGitTurnDiffFilesRequest,
+        ) => Promise<ProjectGitTurnDiffFilesResponse>
         openFile: (request: ProjectGitOpenFileRequest) => Promise<ProjectGitOpenFileResponse>
         watchChanges: (request: ProjectGitWatchChangesRequest) => Promise<ProjectGitWatchChangesResponse>
         unwatchChanges: (request: ProjectGitUnwatchChangesRequest) => Promise<ProjectGitUnwatchChangesResponse>
@@ -1479,8 +1493,14 @@ declare global {
       }
       worktrees: {
         create: (request: BrowserShellCreateWorktreeRequest) => Promise<BrowserShellCreateWorktreeResponse>
+        createWithDialog: (
+          request: BrowserShellCreateWorktreeWithDialogRequest,
+        ) => Promise<BrowserShellCreateWorktreeWithDialogResponse>
         list: () => Promise<BrowserShellListWorktreesResponse>
         delete: (request: BrowserShellDeleteWorktreeRequest) => Promise<BrowserShellDeleteWorktreeResponse>
+        deleteWithConfirmation: (
+          request: BrowserShellDeleteWorktreeWithConfirmationRequest,
+        ) => Promise<BrowserShellDeleteWorktreeWithConfirmationResponse>
       }
       recentWorkspaces: {
         list: () => Promise<BrowserShellRecentWorkspacesResponse>

@@ -175,7 +175,10 @@ export function createGroupWithTab(
   tabId: number,
   name = defaultTabGroupName(groups),
   id = createTabGroupId(),
-  options: Partial<Pick<TabGroup, 'kind' | 'managed' | 'collapsed' | 'pinned'>> = {},
+  options: Partial<Pick<
+    TabGroup,
+    'kind' | 'managed' | 'collapsed' | 'pinned' | 'projectId' | 'workspaceKind'
+  >> = {},
 ): TabGroup[] {
   const withoutTab = groups
     .map((group) => ({
@@ -195,6 +198,8 @@ export function createGroupWithTab(
       ...(options.kind ? { kind: options.kind } : {}),
       ...(options.managed !== undefined ? { managed: options.managed } : {}),
       ...(options.pinned !== undefined ? { pinned: options.pinned } : {}),
+      ...(options.projectId ? { projectId: options.projectId } : {}),
+      ...(options.workspaceKind ? { workspaceKind: options.workspaceKind } : {}),
     },
   ]
 }
@@ -361,7 +366,7 @@ export function pruneTabGroups(
 }
 
 function isManagedProjectTabGroup(group: TabGroup): boolean {
-  return group.kind === 'project-chat' || (group.managed === true && typeof group.projectId === 'string')
+  return group.managed === true && typeof group.projectId === 'string'
 }
 
 function isNativeBackedTabGroup(group: TabGroup): boolean {
@@ -446,7 +451,7 @@ export function reconcileProjectChatTabGroups(
   const nextGroups: TabGroup[] = []
 
   for (const group of groups) {
-    if (group.kind === 'project-chat' || (group.managed && typeof group.projectId === 'string')) {
+    if (isManagedProjectTabGroup(group)) {
       continue
     }
     const tabIds = group.tabIds.filter((tabId) => liveTabIds.has(tabId) && !projectTabIds.has(tabId))
@@ -467,7 +472,7 @@ export function reconcileProjectChatTabGroups(
 
   for (const projectGroup of orderedProjectGroups) {
     const existing = groups.find((group) =>
-      group.kind === 'project-chat' &&
+      isManagedProjectTabGroup(group) &&
       group.projectId === projectGroup.projectId
     )
     nextGroups.push({

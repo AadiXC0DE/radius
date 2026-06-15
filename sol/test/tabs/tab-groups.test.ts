@@ -82,6 +82,49 @@ test('agent tab groups preserve managed pinned agent metadata', () => {
   }])
 })
 
+test('project groups created from explicit attach preserve project metadata without becoming managed', () => {
+  const next = createGroupWithTab([], 9, 'Worktree', 'native-12', {
+    kind: 'project-chat',
+    managed: false,
+    pinned: true,
+    projectId: 'project:%2FUsers%2Fme%2Fworktree',
+    workspaceKind: 'worktree',
+  })
+
+  assert.deepEqual(next, [{
+    id: 'native-12',
+    name: 'Worktree',
+    tabIds: [9],
+    collapsed: false,
+    createdAt: next[0].createdAt,
+    kind: 'project-chat',
+    managed: false,
+    pinned: true,
+    projectId: 'project:%2FUsers%2Fme%2Fworktree',
+    workspaceKind: 'worktree',
+  }])
+})
+
+test('project chat reconciliation leaves explicit project groups alone', () => {
+  const groups: TabGroup[] = [
+    {
+      id: 'native-12',
+      nativeGroupId: 12,
+      name: 'Worktree',
+      tabIds: [9],
+      collapsed: false,
+      createdAt: 1,
+      kind: 'project-chat',
+      managed: false,
+      pinned: true,
+      projectId: 'project:%2FUsers%2Fme%2Fworktree',
+      workspaceKind: 'worktree',
+    },
+  ]
+
+  assert.deepEqual(reconcileProjectChatTabGroups(groups, [9], []), groups)
+})
+
 test('project chat reconciliation preserves agent-managed groups', () => {
   const groups: TabGroup[] = [
     {
