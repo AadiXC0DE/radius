@@ -10,7 +10,7 @@ import {
   saveBrowserHarnessArtifact,
 } from '../../src/main/features/browser-harness/workspace/workspace.ts'
 import {
-  invalidateSkillsCache,
+  emitSkillsChanged,
 } from '../../src/main/lib/skills/skills-service.ts'
 import {
   normalizeBrowserRunInspectRoutesOptions,
@@ -91,7 +91,7 @@ async function withTempWorkspace(fn: (workspaceRoot: string) => Promise<void>): 
   } finally {
     if (prevSolBrowserHome === undefined) delete process.env.SOL_BROWSER_HOME
     else process.env.SOL_BROWSER_HOME = prevSolBrowserHome
-    invalidateSkillsCache()
+    emitSkillsChanged()
     await rm(root, { recursive: true, force: true })
   }
 }
@@ -255,6 +255,34 @@ test('browser harness skill hint loads only the matching domain and small workfl
     assert.match(hint, /tab\.playwright\.evaluate/)
     assert.match(hint, /do not call browser_tabs or browser_claim_tab just to confirm/)
     assert.match(hint, /try Playwright-shaped role\/text locators/)
+  })
+})
+
+test('browser harness skill hint refreshes the system prompt after skills changes', async () => {
+  await withTempWorkspace(async (workspaceRoot) => {
+    const initial = await buildBrowserHarnessSkillHint(workspaceRoot, undefined)
+    assert.match(initial, /persistent JavaScript workbench/)
+
+    const solBrowserHome = process.env.SOL_BROWSER_HOME
+    assert.ok(solBrowserHome)
+    const harnessSkillDir = join(solBrowserHome, 'skills', 'sol-browser-harness')
+    await mkdir(harnessSkillDir, { recursive: true })
+    await writeFile(join(harnessSkillDir, 'SKILL.md'), [
+      '---',
+      'name: sol-browser-harness',
+      'description: Updated hidden Sol system skill.',
+      'hidden: true',
+      'system: true',
+      '---',
+      '',
+      'Updated harness prompt.',
+      '',
+    ].join('\n'), 'utf8')
+    emitSkillsChanged()
+
+    const refreshed = await buildBrowserHarnessSkillHint(workspaceRoot, undefined)
+    assert.match(refreshed, /Updated harness prompt/)
+    assert.doesNotMatch(refreshed, /persistent JavaScript workbench/)
   })
 })
 

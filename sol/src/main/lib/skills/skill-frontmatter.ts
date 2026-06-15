@@ -82,6 +82,7 @@ export function parseSkillFrontmatter(content: string): SkillFrontmatter | null 
 
     if (/^\s+skillport:\s*$/.test(line)) {
       inSkillport = true
+      listKey = null
       continue
     }
 

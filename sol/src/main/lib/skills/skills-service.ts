@@ -178,7 +178,7 @@ async function readSkillFromDir(
   const frontmatter = parseSkillFrontmatter(content)
   if (!frontmatter?.name || !frontmatter.description) return null
 
-  const enabled = state?.enabled?.[skillId] !== false
+  const enabled = frontmatter.system === true || state?.enabled?.[skillId] !== false
   return {
     skill: {
       id: skillId,

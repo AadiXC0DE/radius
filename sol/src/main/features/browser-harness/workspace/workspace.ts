@@ -7,6 +7,7 @@ import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/ag
 import { writeUtf8File } from '../../../lib/encoding/safe-utf8.ts'
 import {
   getSkill,
+  onSkillsChanged,
   stripSkillFrontmatter,
 } from '../../../lib/skills/skills-service.ts'
 
@@ -15,6 +16,10 @@ import { BROWSER_HARNESS_EXTENSION_ID } from './browser-harness-ids.ts'
 const BROWSER_HARNESS_SYSTEM_SKILL_ID = 'sol-browser-harness'
 
 let browserHarnessAgentPromptCache: string | null = null
+
+onSkillsChanged(() => {
+  browserHarnessAgentPromptCache = null
+})
 
 export type BrowserHarnessArtifactKind = 'helper' | 'domain' | 'interaction' | 'workflow'
 

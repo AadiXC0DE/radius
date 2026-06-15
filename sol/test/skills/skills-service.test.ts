@@ -12,6 +12,7 @@ import {
   loadEnabledSkills,
   stripSkillFrontmatter,
 } from '../../src/main/lib/skills/skills-service.ts'
+import { parseSkillFrontmatter } from '../../src/main/lib/skills/skill-frontmatter.ts'
 
 async function withTempSkills(fn: (paths: {
   root: string
@@ -159,6 +160,42 @@ test('browser-shell skills service hides disabled skills', async () => {
     assert.deepEqual(nonDefaultSkillIds(result.skills), ['enabled-skill'])
     assert.equal(result.skills?.some((skill: { id: string }) => skill.id === 'github'), false)
   })
+})
+
+test('browser-shell skills service keeps system skills loadable when disabled in state', async () => {
+  await withTempSkills(async ({ skillsStatePath }) => {
+    await mkdir(dirname(skillsStatePath), { recursive: true })
+    await writeFile(skillsStatePath, JSON.stringify({
+      enabled: { 'sol-browser-harness': false },
+    }), 'utf8')
+
+    const harness = await getSkill('sol-browser-harness')
+    const result = await loadEnabledSkills()
+
+    assert.equal(harness.success, true)
+    assert.equal(harness.skill?.enabled, true)
+    assert.equal(harness.skill?.system, true)
+    assert.equal(result.skills?.some((skill: { id: string }) => skill.id === 'sol-browser-harness'), false)
+  })
+})
+
+test('browser-shell skill frontmatter closes block lists before skillport metadata', () => {
+  const parsed = parseSkillFrontmatter([
+    '---',
+    'name: demo',
+    'description: demo skill',
+    'toolsets:',
+    '  - browser-harness',
+    '  skillport:',
+    '    hidden: true',
+    '    tools:',
+    '      - should-not-be-toolset',
+    '---',
+    'Body.',
+  ].join('\n'))
+
+  assert.deepEqual(parsed?.toolsets, ['browser-harness'])
+  assert.equal(parsed?.hidden, true)
 })
 
 test('browser-shell skills service exposes enabled SKILL.md paths for Pi', async () => {
