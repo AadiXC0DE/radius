@@ -395,6 +395,10 @@ test('Sol feeds enabled skills into Pi built-in skill loading', async () => {
     join(repoRoot, 'sol/src/main/lib/skills/skills-service.ts'),
     'utf8',
   )
+  const defaultSkills = await readFile(
+    join(repoRoot, 'sol/src/main/lib/skills/default-skills.ts'),
+    'utf8',
+  )
   const piRuntimeBuildScript = await readFile(
     join(repoRoot, 'sol/scripts/build-pi-runtime-extension.cjs'),
     'utf8',
@@ -421,8 +425,8 @@ test('Sol feeds enabled skills into Pi built-in skill loading', async () => {
   assert.match(skillsService, /getDefaultSkillPaths/)
   assert.match(skillsService, /getSolSkillsDir/)
   assert.match(skillsService, /seedBundledDefaultSkills/)
-  assert.match(skillsService, /captcha-solver/)
-  assert.match(skillsService, /sol-browser-harness/)
+  assert.match(defaultSkills, /captcha-solver/)
+  assert.match(defaultSkills, /sol-browser-harness/)
   assert.match(captchaSolverSkill, /name: captcha-solver/)
   assert.match(captchaSolverSkill, /Use the `captcha` global in REPL/)
   assert.match(contracts, /skillPaths\?: string\[\]/)

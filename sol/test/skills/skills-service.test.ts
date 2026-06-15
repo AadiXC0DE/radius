@@ -18,32 +18,26 @@ async function withTempSkills(fn: (paths: {
   solBrowserHome: string
   solSkillsDir: string
   skillsStatePath: string
-  inspectorDir: string
   codexSkillsDir: string
 }) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), 'browser-shell-skills-'))
   const solBrowserHome = join(root, '.sol-browser')
   const solSkillsDir = join(solBrowserHome, 'skills')
   const skillsStatePath = join(solBrowserHome, 'state', 'skills-state.json')
-  const inspectorDir = join(root, '.inspector')
   const codexSkillsDir = join(root, '.codex', 'skills')
   const prevSolBrowserHome = process.env.SOL_BROWSER_HOME
   const prevSolSkills = process.env.BROWSER_SHELL_SOL_SKILLS_DIR
-  const prevInspector = process.env.BROWSER_SHELL_INSPECTOR_DIR
   const prevCodexSkills = process.env.BROWSER_SHELL_CODEX_SKILLS_DIR
   process.env.SOL_BROWSER_HOME = solBrowserHome
   delete process.env.BROWSER_SHELL_SOL_SKILLS_DIR
-  process.env.BROWSER_SHELL_INSPECTOR_DIR = inspectorDir
   process.env.BROWSER_SHELL_CODEX_SKILLS_DIR = codexSkillsDir
   try {
-    await fn({ root, solBrowserHome, solSkillsDir, skillsStatePath, inspectorDir, codexSkillsDir })
+    await fn({ root, solBrowserHome, solSkillsDir, skillsStatePath, codexSkillsDir })
   } finally {
     if (prevSolBrowserHome === undefined) delete process.env.SOL_BROWSER_HOME
     else process.env.SOL_BROWSER_HOME = prevSolBrowserHome
     if (prevSolSkills === undefined) delete process.env.BROWSER_SHELL_SOL_SKILLS_DIR
     else process.env.BROWSER_SHELL_SOL_SKILLS_DIR = prevSolSkills
-    if (prevInspector === undefined) delete process.env.BROWSER_SHELL_INSPECTOR_DIR
-    else process.env.BROWSER_SHELL_INSPECTOR_DIR = prevInspector
     if (prevCodexSkills === undefined) delete process.env.BROWSER_SHELL_CODEX_SKILLS_DIR
     else process.env.BROWSER_SHELL_CODEX_SKILLS_DIR = prevCodexSkills
     invalidateSkillsCache()
@@ -80,15 +74,6 @@ async function writeSkillInSkillsDir(
   ].join('\n'), 'utf8')
 }
 
-async function writeSkill(
-  inspectorDir: string,
-  id: string,
-  body = 'Use this skill.',
-  description?: string,
-): Promise<void> {
-  await writeSkillInSkillsDir(join(inspectorDir, 'skills'), id, body, description)
-}
-
 test('browser-shell skills service loads enabled skill metadata', async () => {
   await withTempSkills(async ({ codexSkillsDir }) => {
     await writeSkillInSkillsDir(codexSkillsDir, 'web-design')
@@ -104,12 +89,10 @@ test('browser-shell skills service loads enabled skill metadata', async () => {
   })
 })
 
-test('browser-shell skills service falls back to legacy imports and prefers Sol duplicates', async () => {
-  await withTempSkills(async ({ solSkillsDir, codexSkillsDir, inspectorDir }) => {
+test('browser-shell skills service loads Sol and Codex skills and prefers Sol duplicates', async () => {
+  await withTempSkills(async ({ solSkillsDir, codexSkillsDir }) => {
     await writeSkillInSkillsDir(solSkillsDir, 'sol-skill')
     await writeSkillInSkillsDir(codexSkillsDir, 'codex-skill')
-    await writeSkill(inspectorDir, 'inspector-skill')
-    await writeSkill(inspectorDir, 'shared-skill', 'Inspector duplicate.', 'inspector duplicate description')
     await writeSkillInSkillsDir(codexSkillsDir, 'shared-skill', 'Codex duplicate.', 'codex duplicate description')
     await writeSkillInSkillsDir(solSkillsDir, 'shared-skill', 'Sol duplicate.', 'sol duplicate description')
 
@@ -118,7 +101,7 @@ test('browser-shell skills service falls back to legacy imports and prefers Sol 
     assert.equal(result.success, true)
     assert.deepEqual(
       nonDefaultSkillIds(result.skills),
-      ['codex-skill', 'inspector-skill', 'shared-skill', 'sol-skill'],
+      ['codex-skill', 'shared-skill', 'sol-skill'],
     )
     assert.equal(
       result.skills?.find((skill: { id: string }) => skill.id === 'shared-skill')?.description,
@@ -127,6 +110,17 @@ test('browser-shell skills service falls back to legacy imports and prefers Sol 
     const full = await getSkill('shared-skill')
     assert.equal(full.success, true)
     assert.match(full.content ?? '', /Sol duplicate\./)
+  })
+})
+
+test('browser-shell skills service ignores legacy Inspector skills', async () => {
+  await withTempSkills(async ({ root }) => {
+    await writeSkillInSkillsDir(join(root, '.inspector', 'skills'), 'legacy-inspector-skill')
+
+    const result = await loadEnabledSkills()
+
+    assert.equal(result.success, true)
+    assert.equal(result.skills?.some((skill: { id: string }) => skill.id === 'legacy-inspector-skill'), false)
   })
 })
 
@@ -151,9 +145,9 @@ test('browser-shell skills service caches the resolved registry until invalidate
 })
 
 test('browser-shell skills service hides disabled skills', async () => {
-  await withTempSkills(async ({ inspectorDir, skillsStatePath }) => {
-    await writeSkill(inspectorDir, 'enabled-skill')
-    await writeSkill(inspectorDir, 'disabled-skill')
+  await withTempSkills(async ({ codexSkillsDir, skillsStatePath }) => {
+    await writeSkillInSkillsDir(codexSkillsDir, 'enabled-skill')
+    await writeSkillInSkillsDir(codexSkillsDir, 'disabled-skill')
     await mkdir(dirname(skillsStatePath), { recursive: true })
     await writeFile(skillsStatePath, JSON.stringify({
       enabled: { 'disabled-skill': false, github: false },
@@ -168,9 +162,9 @@ test('browser-shell skills service hides disabled skills', async () => {
 })
 
 test('browser-shell skills service exposes enabled SKILL.md paths for Pi', async () => {
-  await withTempSkills(async ({ solSkillsDir, codexSkillsDir, inspectorDir, skillsStatePath }) => {
+  await withTempSkills(async ({ solSkillsDir, codexSkillsDir, skillsStatePath }) => {
     await writeSkillInSkillsDir(codexSkillsDir, 'codex-skill')
-    await writeSkill(inspectorDir, 'disabled-skill')
+    await writeSkillInSkillsDir(codexSkillsDir, 'disabled-skill')
     await mkdir(dirname(skillsStatePath), { recursive: true })
     await writeFile(skillsStatePath, JSON.stringify({
       enabled: { 'disabled-skill': false },
@@ -307,8 +301,8 @@ test('browser-shell skills service seeds bundled Sol skills into the central Sol
 })
 
 test('browser-shell skills service returns full content for a skill', async () => {
-  await withTempSkills(async ({ inspectorDir }) => {
-    await writeSkill(inspectorDir, 'full-skill', 'Full skill instructions.')
+  await withTempSkills(async ({ codexSkillsDir }) => {
+    await writeSkillInSkillsDir(codexSkillsDir, 'full-skill', 'Full skill instructions.')
 
     const result = await getSkill('full-skill')
 

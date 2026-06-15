@@ -13,7 +13,6 @@ export type BrowserShellSkillSource =
   | 'sol-user'
   | 'sol-bundled'
   | 'codex'
-  | 'inspector'
 
 export interface BrowserShellSkillConfig {
   id: string
