@@ -11,15 +11,16 @@ const DIFF_BRANCH_MENU_WIDTH = 296
 const DIFF_BRANCH_MENU_MIN_WIDTH = 208
 const DIFF_BRANCH_MENU_PANEL_GUTTER = 8
 
+export type ProjectGitDiffScopeValue = ProjectGitDiffMode | 'last-turn'
+
 const DIFF_SCOPE_OPTIONS = [
-  { value: 'last-turn', label: 'Last turn', enabled: false },
-  { value: 'staged', label: 'Staged', enabled: true },
-  { value: 'unstaged', label: 'Unstaged', enabled: true },
-  { value: 'branch', label: 'Branch', enabled: true },
+  { value: 'last-turn', label: 'Last turn' },
+  { value: 'staged', label: 'Staged' },
+  { value: 'unstaged', label: 'Unstaged' },
+  { value: 'branch', label: 'Branch' },
 ] as const satisfies ReadonlyArray<{
-  value: ProjectGitDiffMode | 'last-turn'
+  value: ProjectGitDiffScopeValue
   label: string
-  enabled: boolean
 }>
 
 export function BranchCompareSelector({
@@ -162,14 +163,19 @@ export function BranchCompareSelector({
 
 export function DiffScopeSelector({
   mode,
+  turnActive = false,
+  turnAvailable = false,
   onSelectMode,
 }: {
   mode: ProjectGitDiffMode
-  onSelectMode: (mode: ProjectGitDiffMode) => void
+  turnActive?: boolean
+  turnAvailable?: boolean
+  onSelectMode: (mode: ProjectGitDiffScopeValue) => void
 }) {
   const [open, setOpen] = React.useState(false)
   const rootRef = React.useRef<HTMLDivElement | null>(null)
-  const activeOption = DIFF_SCOPE_OPTIONS.find(option => option.value === mode) ?? DIFF_SCOPE_OPTIONS[3]
+  const activeValue: ProjectGitDiffScopeValue = turnActive ? 'last-turn' : mode
+  const activeOption = DIFF_SCOPE_OPTIONS.find(option => option.value === activeValue) ?? DIFF_SCOPE_OPTIONS[3]
   const closeMenu = React.useCallback(() => setOpen(false), [])
 
   useDismissablePopover({
@@ -197,32 +203,56 @@ export function DiffScopeSelector({
           role="menu"
         >
           {DIFF_SCOPE_OPTIONS.map(option => (
-            <button
+            <DiffScopeOptionButton
               key={option.value}
-              type="button"
-              className={[
-                'flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left text-xs',
-                option.enabled
-                  ? 'text-neutral-900 hover:bg-neutral-100 dark:text-neutral-100 dark:hover:bg-neutral-800'
-                  : 'cursor-default text-neutral-400 dark:text-neutral-600',
-              ].join(' ')}
-              disabled={!option.enabled}
-              role="menuitemradio"
-              aria-checked={option.value === mode}
-              onClick={() => {
-                if (option.enabled && isProjectGitDiffMode(option.value)) {
-                  onSelectMode(option.value)
-                }
+              active={option.value === activeValue}
+              enabled={option.value !== 'last-turn' || turnAvailable}
+              label={option.label}
+              value={option.value}
+              onSelect={(value) => {
+                onSelectMode(value)
                 setOpen(false)
               }}
-            >
-              <span>{option.label}</span>
-              {option.value === mode ? <Check className="size-3.5 shrink-0" /> : <span className="size-3.5 shrink-0" />}
-            </button>
+            />
           ))}
         </div>
       ) : null}
     </div>
+  )
+}
+
+function DiffScopeOptionButton({
+  active,
+  enabled,
+  label,
+  value,
+  onSelect,
+}: {
+  active: boolean
+  enabled: boolean
+  label: string
+  value: ProjectGitDiffScopeValue
+  onSelect: (value: ProjectGitDiffScopeValue) => void
+}) {
+  return (
+    <button
+      type="button"
+      className={[
+        'flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left text-xs',
+        enabled
+          ? 'text-neutral-900 hover:bg-neutral-100 dark:text-neutral-100 dark:hover:bg-neutral-800'
+          : 'cursor-default text-neutral-400 dark:text-neutral-600',
+      ].join(' ')}
+      disabled={!enabled}
+      role="menuitemradio"
+      aria-checked={active}
+      onClick={() => {
+        if (enabled) onSelect(value)
+      }}
+    >
+      <span>{label}</span>
+      {active ? <Check className="size-3.5 shrink-0" /> : <span className="size-3.5 shrink-0" />}
+    </button>
   )
 }
 
@@ -259,10 +289,6 @@ function useDismissablePopover<T extends HTMLElement>({
       if (onResize) window.removeEventListener('resize', onResize)
     }
   }, [onClose, onResize, open, rootRef])
-}
-
-function isProjectGitDiffMode(value: ProjectGitDiffMode | 'last-turn'): value is ProjectGitDiffMode {
-  return value === 'branch' || value === 'staged' || value === 'unstaged'
 }
 
 function clampNumber(value: number, min: number, max: number): number {

@@ -253,6 +253,10 @@ import type {
   ProjectGitBranchDiffFileResponse,
   ProjectGitBranchDiffFilesRequest,
   ProjectGitBranchDiffFilesResponse,
+  ProjectGitTurnDiffEnumerateRequest,
+  ProjectGitTurnDiffEnumerateResponse,
+  ProjectGitTurnDiffFilesRequest,
+  ProjectGitTurnDiffFilesResponse,
   ProjectGitBranchDiffRequest,
   ProjectGitBranchDiffResponse,
   ProjectGitChangedEvent,
@@ -1468,6 +1472,12 @@ declare global {
         branchDiffFiles: (
           request: ProjectGitBranchDiffFilesRequest,
         ) => Promise<ProjectGitBranchDiffFilesResponse>
+        turnDiffEnumerate: (
+          request: ProjectGitTurnDiffEnumerateRequest,
+        ) => Promise<ProjectGitTurnDiffEnumerateResponse>
+        turnDiffFiles: (
+          request: ProjectGitTurnDiffFilesRequest,
+        ) => Promise<ProjectGitTurnDiffFilesResponse>
         openFile: (request: ProjectGitOpenFileRequest) => Promise<ProjectGitOpenFileResponse>
         watchChanges: (request: ProjectGitWatchChangesRequest) => Promise<ProjectGitWatchChangesResponse>
         unwatchChanges: (request: ProjectGitUnwatchChangesRequest) => Promise<ProjectGitUnwatchChangesResponse>

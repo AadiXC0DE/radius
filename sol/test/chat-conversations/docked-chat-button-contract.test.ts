@@ -179,7 +179,7 @@ test('project diff button lives in the Sol browser top bar', () => {
   assert.doesNotMatch(chatSurfaceSource, /ProjectGitDiffDrawer/)
   assert.doesNotMatch(chatSurfaceSource, /rightDockOpen:\s*diffDrawer\.open && Boolean\(diffDrawer\.projectPath\)/)
   assert.match(chatSurfaceSource, /useOptionalProjectGitDiffDock/)
-  assert.match(chatSurfaceSource, /diffDock\.open\(\{ initialFilePath: context\.selectedFilePath \}\)/)
+  assert.match(chatSurfaceSource, /diffDock\.open\(\{[\s\S]*initialFilePath: context\.selectedFilePath,[\s\S]*turnId: context\.turnId \?\? context\.run\.turnId,[\s\S]*turnFiles: context\.files,[\s\S]*\}\)/)
   assert.match(chatSidePanelSource, /ProjectGitDiffDockProvider/)
   assert.match(chatSidePanelSource, /ProjectGitDiffDockLayout/)
   assert.match(chatSidePanelSource, /activeConversation\.browserTabId/)

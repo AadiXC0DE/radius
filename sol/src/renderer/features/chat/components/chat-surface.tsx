@@ -502,7 +502,11 @@ function ShellChatSurfaceControllerHost({
   const canOpenReviewDiffDrawer = isFullscreen && Boolean(diffDock?.canOpen)
   const handleReviewFileChanges = React.useCallback((context: ChatFileChangeSummaryActionContext) => {
     if (!canOpenReviewDiffDrawer || !diffDock) return
-    diffDock.open({ initialFilePath: context.selectedFilePath })
+    diffDock.open({
+      initialFilePath: context.selectedFilePath,
+      turnId: context.turnId ?? context.run.turnId,
+      turnFiles: context.files,
+    })
   }, [
     canOpenReviewDiffDrawer,
     diffDock,

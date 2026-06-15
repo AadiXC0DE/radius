@@ -57,6 +57,7 @@ import {
   openChatTurnJournal,
   type ChatTurnJournal,
   type ChatTurnStatus,
+  type ChatTurnFileChangeRecord,
 } from './chat-turn-journal'
 import {
   persistChatTurnCompletedHistory,
@@ -307,6 +308,10 @@ export class ChatTurnService {
     }
   }
 
+  getFileChangesForTurn(turnId: string, projectPath?: string | null): ChatTurnFileChangeRecord[] {
+    return this.journal.getFileChangesForTurn(turnId, projectPath)
+  }
+
   cancelTurn(request: BrowserShellChatTurnCancelRequest): void {
     const active = request.turnId
       ? this.activeByTurnId.get(request.turnId)
@@ -419,13 +424,22 @@ export class ChatTurnService {
   }
 
   private appendAgentEvent(active: ActiveTurn, event: AgentEvent): CanonicalSolAgentEvent[] {
+    const projectPath = active.request.context.identity.projectPath ?? active.cwd
     const events = agentEventToCanonicalSolEvents(event, {
       conversationId: active.conversationId,
       turnId: active.turnId,
       runId: active.runId,
       source: 'pi',
       nextSeq: () => active.nextSeq++,
-    })
+    }).map((solEvent) => solEvent.kind === 'file.patch.updated'
+      ? {
+          ...solEvent,
+          payload: {
+            ...solEvent.payload,
+            projectPath,
+          },
+        }
+      : solEvent)
     for (const solEvent of events) {
       if (solEvent.kind === 'permission.requested') {
         const permissionId = typeof solEvent.payload.permissionId === 'string'

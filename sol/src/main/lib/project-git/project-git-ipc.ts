@@ -8,6 +8,8 @@ import {
   PROJECT_GIT_BRANCH_DIFF_PATH_SUMMARY_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_FILE_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_FILES_CHANNEL,
+  PROJECT_GIT_TURN_DIFF_ENUMERATE_CHANNEL,
+  PROJECT_GIT_TURN_DIFF_FILES_CHANNEL,
   PROJECT_GIT_CHANGED_EVENT,
   PROJECT_GIT_COMMIT_AND_CHECKOUT_BRANCH_CHANNEL,
   PROJECT_GIT_CREATE_AND_CHECKOUT_BRANCH_CHANNEL,
@@ -23,6 +25,10 @@ import {
   type ProjectGitBranchDiffFileResponse,
   type ProjectGitBranchDiffFilesRequest,
   type ProjectGitBranchDiffFilesResponse,
+  type ProjectGitTurnDiffEnumerateRequest,
+  type ProjectGitTurnDiffEnumerateResponse,
+  type ProjectGitTurnDiffFilesRequest,
+  type ProjectGitTurnDiffFilesResponse,
   type ProjectGitBranchDiffRequest,
   type ProjectGitBranchDiffResponse,
   type ProjectGitCheckoutBranchRequest,
@@ -45,6 +51,7 @@ import {
   openProjectGitFile,
 } from './project-git.ts'
 import { enumerateBranchDiff, readBranchDiffFile, readBranchDiffFiles, summarizeBranchDiffPaths } from './branch-diff.ts'
+import { enumerateTurnDiff, readTurnDiffFiles } from './turn-diff.ts'
 import {
   onProjectGitChanged,
   unwatchProjectGitChanges,
@@ -111,6 +118,20 @@ export function registerProjectGitHandlers(): void {
         request?.projectPath ?? '',
         Array.isArray(request?.files) ? request.files : [],
         request?.baseCommitOid ?? null,
+      ),
+  )
+  ipcMain.handle(
+    PROJECT_GIT_TURN_DIFF_ENUMERATE_CHANNEL,
+    (_event, request: ProjectGitTurnDiffEnumerateRequest): Promise<ProjectGitTurnDiffEnumerateResponse> =>
+      enumerateTurnDiff(request?.projectPath ?? '', request?.turnId ?? ''),
+  )
+  ipcMain.handle(
+    PROJECT_GIT_TURN_DIFF_FILES_CHANNEL,
+    (_event, request: ProjectGitTurnDiffFilesRequest): Promise<ProjectGitTurnDiffFilesResponse> =>
+      readTurnDiffFiles(
+        request?.projectPath ?? '',
+        request?.turnId ?? '',
+        Array.isArray(request?.files) ? request.files : [],
       ),
   )
   ipcMain.handle(

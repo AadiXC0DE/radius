@@ -110,9 +110,22 @@ const SETTINGS_SNAPSHOT_SOURCE = readFileSync(
 const NATIVE_SETTINGS_SOURCE = readSourceTree(join(process.cwd(), 'native/macos-settings/src'))
 
 test('diff panel enables staged and unstaged scope options', () => {
-  assert.match(PANEL_CONTROLS_SOURCE, /\{ value: 'staged', label: 'Staged', enabled: true \}/)
-  assert.match(PANEL_CONTROLS_SOURCE, /\{ value: 'unstaged', label: 'Unstaged', enabled: true \}/)
-  assert.match(PANEL_CONTROLS_SOURCE, /\{ value: 'last-turn', label: 'Last turn', enabled: false \}/)
+  assert.match(PANEL_CONTROLS_SOURCE, /\{ value: 'staged', label: 'Staged' \}/)
+  assert.match(PANEL_CONTROLS_SOURCE, /\{ value: 'unstaged', label: 'Unstaged' \}/)
+  assert.match(PANEL_CONTROLS_SOURCE, /\{ value: 'last-turn', label: 'Last turn' \}/)
+  assert.match(PANEL_CONTROLS_SOURCE, /enabled=\{option\.value !== 'last-turn' \|\| turnAvailable\}/)
+  assert.match(PANEL_CONTROLS_SOURCE, /const activeValue: ProjectGitDiffScopeValue = turnActive \? 'last-turn' : mode/)
+})
+
+test('last-turn diff panel can fall back to Pi summary files', () => {
+  assert.match(PANEL_TYPES_SOURCE, /turnFiles\?: ProjectGitDiffTurnFile\[\]/)
+  assert.match(PANEL_SOURCE, /useProjectGitDiffData\(\{ projectPath, turnId, turnFiles, onInitialContentReady \}\)/)
+  assert.match(PANEL_DATA_HOOK_SOURCE, /normalizeTurnFallbackFiles\(turnFiles\)/)
+  assert.match(PANEL_DATA_HOOK_SOURCE, /mergeTurnEnumerateWithFallback\(target, response, normalizedTurnFallbackFiles\)/)
+  assert.match(PANEL_DATA_HOOK_SOURCE, /fallbackFileResponse\(target\.projectPath, fallback, file\.mode \?\? target\.mode\)/)
+  assert.match(PANEL_DATA_HOOK_SOURCE, /window\.browserShell\.projectGit\.turnDiffFiles/)
+  assert.match(PANEL_DATA_HOOK_SOURCE, /file\.firstChangedLine/)
+  assert.match(PANEL_DATA_HOOK_SOURCE, /@@ -\$\{firstChangedLine\}/)
 })
 
 test('diff renderer cleanup keeps orchestration split from state, header, and placeholder helpers', () => {
@@ -302,7 +315,7 @@ test('diff panel keeps body rendering stable across automatic loads and cached t
 })
 
 test('diff panel positions scroll by exact arithmetic through the virtual list', () => {
-  assert.match(PANEL_SOURCE, /const scrollTargetIdentity = `\$\{state\.loadedTarget\?\.projectPath \?\? projectPath\}/)
+  assert.match(PANEL_SOURCE, /const scrollTargetIdentity = `\$\{state\.loadedTarget\?\.kind \?\? 'project'\}/)
   assert.match(PANEL_SOURCE, /previousScrollTargetIdentityRef/)
   assert.match(PANEL_SOURCE, /listRef\.current\?\.scrollToIndex\(initialFileIndex\)/)
   assert.match(PANEL_SOURCE, /listRef\.current\?\.scrollToTop\(\)/)

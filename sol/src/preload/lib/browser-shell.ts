@@ -351,6 +351,8 @@ import {
   PROJECT_GIT_BRANCH_DIFF_PATH_SUMMARY_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_FILE_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_FILES_CHANNEL,
+  PROJECT_GIT_TURN_DIFF_ENUMERATE_CHANNEL,
+  PROJECT_GIT_TURN_DIFF_FILES_CHANNEL,
   PROJECT_GIT_CHANGED_EVENT,
   PROJECT_GIT_COMMIT_AND_CHECKOUT_BRANCH_CHANNEL,
   PROJECT_GIT_CREATE_AND_CHECKOUT_BRANCH_CHANNEL,
@@ -368,6 +370,10 @@ import {
   type ProjectGitBranchDiffFileResponse,
   type ProjectGitBranchDiffFilesRequest,
   type ProjectGitBranchDiffFilesResponse,
+  type ProjectGitTurnDiffEnumerateRequest,
+  type ProjectGitTurnDiffEnumerateResponse,
+  type ProjectGitTurnDiffFilesRequest,
+  type ProjectGitTurnDiffFilesResponse,
   type ProjectGitBranchDiffRequest,
   type ProjectGitBranchDiffResponse,
   type ProjectGitCheckoutBranchRequest,
@@ -1800,6 +1806,18 @@ export const browserShell = {
         PROJECT_GIT_BRANCH_DIFF_FILES_CHANNEL,
         request,
       ) as Promise<ProjectGitBranchDiffFilesResponse>
+    },
+    turnDiffEnumerate: (request: ProjectGitTurnDiffEnumerateRequest) => {
+      return ipcRenderer.invoke(
+        PROJECT_GIT_TURN_DIFF_ENUMERATE_CHANNEL,
+        request,
+      ) as Promise<ProjectGitTurnDiffEnumerateResponse>
+    },
+    turnDiffFiles: (request: ProjectGitTurnDiffFilesRequest) => {
+      return ipcRenderer.invoke(
+        PROJECT_GIT_TURN_DIFF_FILES_CHANNEL,
+        request,
+      ) as Promise<ProjectGitTurnDiffFilesResponse>
     },
     openFile: (request: ProjectGitOpenFileRequest) => {
       return ipcRenderer.invoke(PROJECT_GIT_OPEN_FILE_CHANNEL, request) as Promise<ProjectGitOpenFileResponse>

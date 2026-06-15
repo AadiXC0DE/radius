@@ -1,0 +1,255 @@
+import { createHash } from 'node:crypto'
+
+import { chatTurnService } from '@main/lib/chat/chat-turn-service'
+import type { ChatTurnFileChangeRecord } from '@main/lib/chat/chat-turn-journal'
+import type {
+  ProjectGitBranchDiffEnumerateFile,
+  ProjectGitBranchDiffFilesItemRequest,
+  ProjectGitTurnDiffEnumerateResponse,
+  ProjectGitTurnDiffFilesResponse,
+} from '@shared/project-git/contracts'
+
+type AggregatedTurnFileChange = {
+  path: string
+  status: ProjectGitBranchDiffEnumerateFile['status']
+  additions: number
+  deletions: number
+  isBinary: boolean
+  patch: string | null
+  displayDiff: string | null
+  firstChangedLine: number | null
+  revision: string
+  changedBytes: number | null
+  seq: number
+}
+
+function normalizeProjectPath(projectPath: string): string {
+  return projectPath.trim()
+}
+
+function normalizeTurnId(turnId: string): string {
+  return turnId.trim()
+}
+
+function normalizeProjectRelativePath(rawPath: string): string | null {
+  const withoutLeadingSlash = rawPath.trim().replace(/\\/g, '/').replace(/^\/+/, '')
+  if (!withoutLeadingSlash) return null
+  const parts = withoutLeadingSlash.split('/').filter(Boolean)
+  if (parts.some((part) => part === '..')) return null
+  return parts.join('/')
+}
+
+function hashRevision(parts: string[]): string {
+  const hash = createHash('sha256')
+  for (const part of parts) {
+    hash.update(part)
+    hash.update('\0')
+  }
+  return hash.digest('hex')
+}
+
+function statusFromRecord(record: ChatTurnFileChangeRecord): ProjectGitBranchDiffEnumerateFile['status'] {
+  return record.status
+}
+
+function aggregateTurnFileChanges(records: ChatTurnFileChangeRecord[]): AggregatedTurnFileChange[] {
+  const byPath = new Map<string, ChatTurnFileChangeRecord[]>()
+  for (const record of records) {
+    const path = normalizeProjectRelativePath(record.path)
+    if (!path) continue
+    const bucket = byPath.get(path) ?? []
+    bucket.push({ ...record, path })
+    byPath.set(path, bucket)
+  }
+
+  return Array.from(byPath.entries()).map(([path, pathRecords]) => {
+    const sorted = pathRecords.slice().sort((left, right) => left.seq - right.seq)
+    const latest = sorted[sorted.length - 1]!
+    const patchSections = sorted
+      .map((record) => record.patch)
+      .filter((patch): patch is string => typeof patch === 'string' && patch.length > 0)
+    const patch = patchSections.length > 0 ? patchSections.join('\n') : null
+    const displayDiffSections = sorted
+      .map((record) => record.displayDiff)
+      .filter((displayDiff): displayDiff is string => typeof displayDiff === 'string' && displayDiff.length > 0)
+    const displayDiff = displayDiffSections.length > 0 ? displayDiffSections.join('\n') : null
+    const firstChangedLine = sorted.find((record) => record.firstChangedLine !== null)?.firstChangedLine ?? null
+    const additions = sorted.reduce((total, record) => total + record.additions, 0)
+    const deletions = sorted.reduce((total, record) => total + record.deletions, 0)
+    const revisionParts = sorted.flatMap((record) => [
+      record.eventId,
+      String(record.seq),
+      record.status,
+      record.patch ?? '',
+      record.displayDiff ?? '',
+      String(record.firstChangedLine ?? ''),
+    ])
+    return {
+      path,
+      status: statusFromRecord(latest),
+      additions,
+      deletions,
+      isBinary: sorted.some((record) => record.isBinary),
+      patch,
+      displayDiff,
+      firstChangedLine,
+      revision: hashRevision([path, ...revisionParts]),
+      changedBytes: patch === null ? null : Buffer.byteLength(patch, 'utf8'),
+      seq: latest.seq,
+    }
+  }).sort((left, right) => {
+    if (left.seq !== right.seq) return left.seq - right.seq
+    return left.path.localeCompare(right.path, undefined, { numeric: true, sensitivity: 'base' })
+  })
+}
+
+function toEnumerateFile(file: AggregatedTurnFileChange): ProjectGitBranchDiffEnumerateFile {
+  return {
+    path: file.path,
+    status: file.status,
+    additions: file.additions,
+    deletions: file.deletions,
+    hasLineStats: true,
+    baseBlobOid: null,
+    currentBlobOid: null,
+    isBinary: file.isBinary,
+    revision: file.revision,
+    changedBytes: file.changedBytes,
+    maxChangedLineBytes: null,
+    patchHunkStats: null,
+    firstChangedLine: file.firstChangedLine,
+  }
+}
+
+function loadAggregatedTurnFiles(projectPath: string, turnId: string): AggregatedTurnFileChange[] {
+  return aggregateTurnFileChanges(chatTurnService.getFileChangesForTurn(turnId, projectPath))
+}
+
+export async function enumerateTurnDiff(
+  rawProjectPath: string,
+  rawTurnId: string,
+): Promise<ProjectGitTurnDiffEnumerateResponse> {
+  const projectPath = normalizeProjectPath(rawProjectPath)
+  const turnId = normalizeTurnId(rawTurnId)
+
+  if (!projectPath || !turnId) {
+    return {
+      success: false,
+      projectPath,
+      turnId,
+      isGitRepository: false,
+      files: [],
+      error: !projectPath ? 'Project folder was not found.' : 'Missing chat turn.',
+      errorType: !projectPath ? 'not-git-repository' : 'git-command-failed',
+    }
+  }
+
+  return {
+    success: true,
+    projectPath,
+    turnId,
+    isGitRepository: true,
+    files: loadAggregatedTurnFiles(projectPath, turnId).map(toEnumerateFile),
+  }
+}
+
+export async function readTurnDiffFiles(
+  rawProjectPath: string,
+  rawTurnId: string,
+  requests: ProjectGitBranchDiffFilesItemRequest[],
+): Promise<ProjectGitTurnDiffFilesResponse> {
+  const projectPath = normalizeProjectPath(rawProjectPath)
+  const turnId = normalizeTurnId(rawTurnId)
+  const files = Array.isArray(requests) ? requests : []
+
+  if (!projectPath || !turnId) {
+    const error = !projectPath ? 'Project folder was not found.' : 'Missing chat turn.'
+    return {
+      success: false,
+      projectPath,
+      files: files.map((file) => ({
+        success: false,
+        projectPath,
+        path: file.path,
+        mode: file.mode ?? 'branch',
+        baseBlobOid: file.baseBlobOid ?? null,
+        patch: null,
+        baseContent: null,
+        currentContent: null,
+        isBinary: false,
+        error,
+        errorType: !projectPath ? 'not-git-repository' : 'git-command-failed',
+      })),
+      error,
+      errorType: !projectPath ? 'not-git-repository' : 'git-command-failed',
+    }
+  }
+
+  const byPath = new Map(loadAggregatedTurnFiles(projectPath, turnId).map((file) => [file.path, file]))
+  return {
+    success: true,
+    projectPath,
+    files: files.map((file) => {
+      const path = normalizeProjectRelativePath(file.path) ?? file.path
+      const change = byPath.get(path)
+      if (!change) {
+        return {
+          success: false,
+          projectPath,
+          path,
+          mode: file.mode ?? 'branch',
+          baseBlobOid: file.baseBlobOid ?? null,
+          patch: null,
+          baseContent: null,
+          currentContent: null,
+          isBinary: false,
+          error: 'No edit event was recorded for this file in the selected turn.',
+          errorType: 'git-command-failed',
+        }
+      }
+      if (change.isBinary) {
+        return {
+          success: true,
+          projectPath,
+          path,
+          mode: file.mode ?? 'branch',
+          baseBlobOid: null,
+          patch: null,
+        baseContent: null,
+        currentContent: null,
+        isBinary: true,
+        displayDiff: change.displayDiff,
+        firstChangedLine: change.firstChangedLine,
+      }
+      }
+      if (!change.patch) {
+        return {
+          success: false,
+          projectPath,
+          path,
+          mode: file.mode ?? 'branch',
+          baseBlobOid: null,
+          patch: null,
+          baseContent: null,
+          currentContent: null,
+          isBinary: false,
+          error: 'The edit event did not include a renderable patch for this file.',
+          errorType: 'git-command-failed',
+        }
+      }
+      return {
+        success: true,
+        projectPath,
+        path,
+        mode: file.mode ?? 'branch',
+        baseBlobOid: null,
+        patch: change.patch,
+        baseContent: null,
+        currentContent: null,
+        isBinary: false,
+        displayDiff: change.displayDiff,
+        firstChangedLine: change.firstChangedLine,
+      }
+    }),
+  }
+}
