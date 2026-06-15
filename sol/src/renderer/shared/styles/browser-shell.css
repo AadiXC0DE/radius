@@ -70,12 +70,14 @@
   --glass-outer-shadow: 0 3px 5px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.025);
   --window-titlebar-glass-highlight: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.032));
   --window-profile-glass-tint: var(--glass-tint-subtle);
+  --window-glass-bottom-surface: var(--pane-bg-solid);
   --window-glass-bottom-wash: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0) 0%,
     rgba(255, 255, 255, 0.18) 34%,
     rgba(255, 255, 255, 0.66) 76%,
-    rgba(255, 255, 255, 0.86) 100%
+    color-mix(in srgb, var(--window-glass-bottom-surface) 88%, transparent) 96%,
+    var(--window-glass-bottom-surface) 100%
   );
 
   /* Liquid gradient animation colors */
@@ -630,11 +632,14 @@
   --glass-outer-shadow: 0 10px 32px rgba(0, 0, 0, 0.22), 0 1px 2px rgba(0, 0, 0, 0.16);
   --window-titlebar-glass-highlight: linear-gradient(180deg, rgba(255, 255, 255, 0.065), rgba(255, 255, 255, 0.018));
   --window-profile-glass-tint: var(--glass-tint-subtle);
+  --window-glass-bottom-surface: var(--pane-bg-solid);
   --window-glass-bottom-wash: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0) 0%,
     rgba(255, 255, 255, 0.012) 52%,
-    rgba(255, 255, 255, 0.03) 100%
+    rgba(255, 255, 255, 0.03) 82%,
+    color-mix(in srgb, var(--window-glass-bottom-surface) 78%, transparent) 98%,
+    var(--window-glass-bottom-surface) 100%
   );
 
   --liquid-color-1: rgba(80, 140, 255, 0.12);
@@ -813,7 +818,9 @@
     180deg,
     rgba(213, 204, 255, 0) 0%,
     rgba(213, 204, 255, 0.018) 52%,
-    rgba(213, 204, 255, 0.038) 100%
+    rgba(213, 204, 255, 0.038) 82%,
+    color-mix(in srgb, var(--pane-bg-solid) 78%, transparent) 98%,
+    var(--pane-bg-solid) 100%
   );
   --window-c-titlebar-border: var(--private-border);
   --window-c-text: rgba(248, 247, 255, 0.92);
@@ -1059,7 +1066,7 @@ html, body, #app {
   /* Drop the top inset that's normally provided by `.window-titlebar` so
      the right pane's `BrowserTopBar` sits flush with the top window
      edge. Keep the right + bottom inset for the rounded card look. */
-  padding: 6px 6px 6px 0;
+  padding: 6px;
   background: var(
     --window-sidebar-glass-background,
     var(--window-c-titlebar-background)
@@ -3045,6 +3052,10 @@ html, body, #app {
   );
   --tabs-sidebar-pinned-tile-background:
     color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 12%, rgba(255, 255, 255, 0.42));
+  --tabs-sidebar-row-left-inset: 8px;
+  --tabs-sidebar-row-right-inset: 2px;
+  --tabs-sidebar-group-header-right-inset: 8px;
+  --tabs-sidebar-group-tab-right-inset: 6px;
   background: var(--tabs-sidebar-surface-background);
   color: var(--theme-fg-primary);
   user-select: none;
@@ -3383,7 +3394,7 @@ html, body, #app {
    * tab's drop shadow inside the unified sidebar scroll surface.
    * Pair this with `margin-top: 0` on `.tabs-sidebar__footer` so
    * the two values don't double up. */
-  padding: 8px 8px 4px 8px;
+  padding: 8px var(--tabs-sidebar-row-right-inset) 4px var(--tabs-sidebar-row-left-inset);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -3405,7 +3416,7 @@ html, body, #app {
 .tabs-sidebar__pinned-section {
   flex-shrink: 0;
   margin-bottom: 0;
-  padding: 8px 8px 8px;
+  padding: 8px var(--tabs-sidebar-row-right-inset) 8px var(--tabs-sidebar-row-left-inset);
   border-bottom: 1px solid transparent;
   position: relative;
   z-index: 3;
@@ -3628,7 +3639,7 @@ html, body, #app {
   gap: 4px;
   min-height: 0;
   margin: 8px 0 0;
-  padding: 0 8px 8px;
+  padding: 0 var(--tabs-sidebar-row-right-inset) 8px var(--tabs-sidebar-row-left-inset);
   list-style: none;
   overflow: hidden;
   /* Keep layout flow immediate. Row/boundary motion owns the visual easing;
@@ -3676,9 +3687,9 @@ html, body, #app {
 .tabs-sidebar__section-boundary::before {
   content: '';
   position: absolute;
-  right: 8px;
+  right: var(--tabs-sidebar-row-right-inset);
   top: 0;
-  left: 8px;
+  left: var(--tabs-sidebar-row-left-inset);
   z-index: 0;
   height: 1px;
   background: var(--tabs-sidebar-section-boundary-color);
@@ -3698,7 +3709,7 @@ html, body, #app {
 }
 
 .tabs-sidebar__pinned-groups-section .tabs-sidebar__group-row--header {
-  padding: 0 8px;
+  padding: 0 var(--tabs-sidebar-group-header-right-inset) 0 var(--tabs-sidebar-row-left-inset);
 }
 
 :root.dark .tabs-sidebar__section-boundary {
@@ -4096,12 +4107,12 @@ html, body, #app {
 }
 
 .tabs-sidebar__group-row--header {
-  padding: 0 8px;
+  padding: 0 var(--tabs-sidebar-group-header-right-inset) 0 var(--tabs-sidebar-row-left-inset);
 }
 
 .tabs-sidebar__group-row--tab {
   padding-left: 32px;
-  padding-right: 8px;
+  padding-right: var(--tabs-sidebar-group-tab-right-inset);
 }
 
 .tabs-sidebar__group-spacer {
@@ -4617,7 +4628,7 @@ html, body, #app {
    * with the tab rows above it. The component renders this row inline
    * while the list bottom is visible, then as a bottom section once
    * overflowing tabs hide that natural inline position. */
-  padding: 0 8px 8px 8px;
+  padding: 0 var(--tabs-sidebar-row-right-inset) 8px var(--tabs-sidebar-row-left-inset);
   margin-top: 0;
   margin-bottom: 0;
   background: transparent;
@@ -4721,19 +4732,18 @@ html, body, #app {
   color: color-mix(in srgb, var(--theme-fg-primary) 70%, transparent);
 }
 
-/* Vertical drag handle pinned to the right edge of the sidebar. The hit
- * target straddles the border (4px on each side) so the user can grab
- * it without pixel-precision; the visible affordance sits inside the
- * sidebar so it does not get clipped by the edge overflow. */
+/* Vertical drag handle for the tabs sidebar. Keep the sidebar itself clipped
+ * for row/drag/collapse behavior, but pin the handle to the window viewport so
+ * it can sit in the content gutter next to the raised browser pane. */
 .tabs-sidebar__resize-handle {
-  position: absolute;
+  position: fixed;
   top: 0;
-  right: -4px;
-  width: 8px;
-  height: 100%;
+  left: var(--tabs-sidebar-width, 220px);
+  width: 6px;
+  height: 100vh;
   cursor: col-resize;
   background: transparent;
-  z-index: 5;
+  z-index: 60;
   -webkit-app-region: no-drag;
   transition: background-color 120ms ease, opacity 120ms ease;
 }
@@ -4743,12 +4753,11 @@ html, body, #app {
   position: absolute;
   top: 8px;
   bottom: 8px;
-  left: 0;
+  right: 0;
   width: 4px;
   border-radius: 999px;
   background: rgba(115, 115, 115, 0.42);
   opacity: 0;
-  transform: translateX(-2px);
   transition: opacity 120ms ease, background-color 120ms ease;
 }
 
