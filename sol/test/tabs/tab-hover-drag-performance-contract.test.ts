@@ -702,8 +702,13 @@ test('sidebar drag performance tracing is opt-in and covers the remaining hot-pa
   )
   assert.match(
     css,
-    /\.tabs-sidebar \{[\s\S]*?--tabs-sidebar-surface-background: var\(--window-c-titlebar-background\);[\s\S]*?--tabs-sidebar-pinned-tile-background:[\s\S]*?background: var\(--tabs-sidebar-surface-background\);/,
-    'the sidebar should keep the glassy titlebar wash while sharing pinned tile material through a token',
+    /\.tabs-sidebar \{[\s\S]*?--tabs-sidebar-surface-background: var\(\s*--window-sidebar-glass-background,\s*var\(--window-c-titlebar-background\)\s*\);[\s\S]*?--tabs-sidebar-pinned-tile-background:[\s\S]*?background: var\(--tabs-sidebar-surface-background\);/,
+    'the sidebar should use the shared layout chrome surface while sharing pinned tile material through a token',
+  )
+  assert.match(
+    css,
+    /\.window-frame\[data-private-browsing='true'\]:not\(\[data-app-mode='pwa'\]\) \{[\s\S]*?--window-sidebar-glass-background: var\(--private-chrome-solid\);/,
+    'private browsing sidebars should not use the translucent bottom-wash gradient in dark mode',
   )
   assert.match(
     css,
@@ -1172,7 +1177,7 @@ test('bulk tab reorder does not move every native tab on each drag tick', async 
   )
   assert.match(
     reorderMethod,
-    /targetHandle\.moveToIndex\(targetIndex\)/,
+    /getWebContentsNamespace\(\)\.moveTabs\(\[targetHandle\], \{ placement: targetIndex \}\)/,
     'TabManager.reorder should still keep native tab order in sync',
   )
 })

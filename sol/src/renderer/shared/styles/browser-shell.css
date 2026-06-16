@@ -632,14 +632,14 @@
   --glass-outer-shadow: 0 10px 32px rgba(0, 0, 0, 0.22), 0 1px 2px rgba(0, 0, 0, 0.16);
   --window-titlebar-glass-highlight: linear-gradient(180deg, rgba(255, 255, 255, 0.065), rgba(255, 255, 255, 0.018));
   --window-profile-glass-tint: var(--glass-tint-subtle);
+  --profile-glass-tint-strength-dark: 8%;
   --window-glass-bottom-surface: var(--pane-bg-solid);
   --window-glass-bottom-wash: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0) 0%,
-    rgba(255, 255, 255, 0.012) 52%,
-    rgba(255, 255, 255, 0.03) 82%,
-    color-mix(in srgb, var(--window-glass-bottom-surface) 78%, transparent) 98%,
-    var(--window-glass-bottom-surface) 100%
+    rgba(0, 0, 0, 0) 0%,
+    rgba(0, 0, 0, 0) 68%,
+    rgba(0, 0, 0, 0.06) 86%,
+    rgba(0, 0, 0, 0.16) 100%
   );
 
   --liquid-color-1: rgba(80, 140, 255, 0.12);
@@ -814,6 +814,7 @@
   --window-c-titlebar-background:
     linear-gradient(180deg, rgba(213, 204, 255, 0.075), rgba(213, 204, 255, 0.024)),
     var(--glass-tint);
+  --window-sidebar-glass-background: var(--private-chrome-solid);
   --window-glass-bottom-wash: linear-gradient(
     180deg,
     rgba(213, 204, 255, 0) 0%,
@@ -962,9 +963,10 @@ html, body, #app {
 }
 
 .window-frame {
+  --window-profile-glass-tint-strength: var(--profile-glass-tint-strength, 30%);
   --window-profile-glass-tint: color-mix(
     in srgb,
-    var(--profile-glass-color, var(--profile-color, transparent)) var(--profile-glass-tint-strength, 30%),
+    var(--profile-glass-color, var(--profile-color, transparent)) var(--window-profile-glass-tint-strength),
     var(--glass-tint-subtle)
   );
   --window-c-titlebar-background: var(--window-titlebar-glass-highlight), var(--window-profile-glass-tint);
@@ -977,6 +979,10 @@ html, body, #app {
   transition: background var(--window-background-transition-duration) ease;
   border-radius: 10px;
   overflow: hidden;
+}
+
+:root.dark .window-frame {
+  --window-profile-glass-tint-strength: var(--profile-glass-tint-strength-dark, 8%);
 }
 
 .window-titlebar {
