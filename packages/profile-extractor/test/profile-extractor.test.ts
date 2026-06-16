@@ -481,6 +481,9 @@ test('extractBrowserProfiles extracts selected Chromium cookies, passwords, and 
       is_persistent INTEGER,
       samesite INTEGER,
       priority INTEGER,
+      top_frame_site_key TEXT,
+      partition_key TEXT,
+      has_cross_site_ancestor INTEGER,
       expires_utc INTEGER,
       creation_utc INTEGER,
       last_access_utc INTEGER
@@ -497,6 +500,9 @@ test('extractBrowserProfiles extracts selected Chromium cookies, passwords, and 
       1,
       0,
       1,
+      'https://frame.example',
+      '',
+      0,
       13344473600000000,
       13344473500000000,
       13344473550000000
@@ -573,6 +579,11 @@ test('extractBrowserProfiles extracts selected Chromium cookies, passwords, and 
     const profile = extraction.profiles[0]
     assert.equal(profile?.cookies?.entries[0]?.value, 'cookie-secret')
     assert.equal(profile?.cookies?.entries[0]?.host, '.example.com')
+    assert.equal(profile?.cookies?.entries[0]?.sameSite, 0)
+    assert.deepEqual(profile?.cookies?.entries[0]?.partitionKey, {
+      topLevelSite: 'https://frame.example',
+      hasCrossSiteAncestor: false,
+    })
     assert.equal(profile?.passwords?.entries[0]?.username, 'fixture-user')
     assert.equal(profile?.passwords?.entries[0]?.password, 'password-secret')
     assert.equal(profile?.creditCards?.entries[0]?.nameOnCard, 'Fixture User')

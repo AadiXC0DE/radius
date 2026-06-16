@@ -8,6 +8,7 @@ export type {
 } from './chromium-extensions.js'
 export {
   discoverBrowserProfiles,
+  extractChromiumCookiesFromProfile,
   extractBrowserProfiles,
   extractProfile,
   classifyProfileExtractorWarning,
