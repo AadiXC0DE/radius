@@ -65,6 +65,22 @@ function authDebug(event: string, detail: Record<string, unknown> = {}): void {
   console.info(AUTH_LOG_PREFIX, event, detail)
 }
 
+function authStartupDebug(event: string, detail: Record<string, unknown> = {}): void {
+  const payload = {
+    event: `workos-auth:${event}`,
+    source: 'main:workos-auth',
+    at: new Date().toISOString(),
+    uptimeMs: Math.round(process.uptime() * 1000),
+    pid: process.pid,
+    ...detail,
+  }
+  try {
+    console.info('[browser-shell:startup]', JSON.stringify(payload))
+  } catch {
+    console.info('[browser-shell:startup]', `workos-auth:${event}`, detail)
+  }
+}
+
 function redactedTextPreview(text: string): string {
   return text
     .slice(0, 700)
@@ -386,6 +402,11 @@ export async function handleCallbackUrl(rawUrl: string): Promise<WorkOSAuthCallb
 }
 
 async function refreshSession(session: StoredWorkOSAuthSession): Promise<BrowserShellWorkOSAuthSession> {
+  const startedAt = Date.now()
+  authStartupDebug('session-refresh:start', {
+    sessionId: session.sessionId,
+    expiresAt: session.expiresAt,
+  })
   authDebug('session:refresh:start', {
     sessionId: session.sessionId,
     expiresAt: session.expiresAt,
@@ -393,13 +414,25 @@ async function refreshSession(session: StoredWorkOSAuthSession): Promise<Browser
   const refreshed = await postAuthJson('refresh', {
     refreshToken: session.refreshToken,
   })
-  return persistTokenResponse(refreshed)
+  const publicSession = persistTokenResponse(refreshed)
+  authStartupDebug('session-refresh:resolved', {
+    elapsedMs: Date.now() - startedAt,
+    authenticated: publicSession.authenticated,
+    sessionId: publicSession.sessionId,
+    expiresAt: publicSession.expiresAt,
+  })
+  return publicSession
 }
 
 export async function getSession(): Promise<BrowserShellWorkOSAuthSession> {
+  const startedAt = Date.now()
+  authStartupDebug('session-get:start')
   const session = store.get('session')
   if (!session?.accessToken) {
     authDebug('session:get', { authenticated: false })
+    authStartupDebug('session-get:no-session', {
+      elapsedMs: Date.now() - startedAt,
+    })
     return toPublicSession(null)
   }
   assertStoredSession(session)
@@ -412,17 +445,48 @@ export async function getSession(): Promise<BrowserShellWorkOSAuthSession> {
     expiresAt,
     tokenExpired,
   })
-  if (!tokenExpired) return toPublicSession(session)
+  if (!tokenExpired) {
+    const publicSession = toPublicSession(session)
+    authStartupDebug('session-get:stored-session', {
+      elapsedMs: Date.now() - startedAt,
+      authenticated: publicSession.authenticated,
+      sessionId: publicSession.sessionId,
+      expiresAt: publicSession.expiresAt,
+      tokenExpired,
+    })
+    return publicSession
+  }
 
   try {
     if (!inflightRefresh) {
+      authStartupDebug('session-get:refresh-create', {
+        elapsedMs: Date.now() - startedAt,
+        sessionId: session.sessionId,
+        expiresAt: session.expiresAt,
+      })
       inflightRefresh = refreshSession(session).finally(() => {
         inflightRefresh = null
       })
+    } else {
+      authStartupDebug('session-get:refresh-reuse', {
+        elapsedMs: Date.now() - startedAt,
+        sessionId: session.sessionId,
+      })
     }
-    return await inflightRefresh
+    const publicSession = await inflightRefresh
+    authStartupDebug('session-get:refresh-resolved', {
+      elapsedMs: Date.now() - startedAt,
+      authenticated: publicSession.authenticated,
+      sessionId: publicSession.sessionId,
+      expiresAt: publicSession.expiresAt,
+    })
+    return publicSession
   } catch (error) {
     authDebug('session:refresh-failed', describeAuthError(error))
+    authStartupDebug('session-get:refresh-failed', {
+      elapsedMs: Date.now() - startedAt,
+      error: describeAuthError(error),
+    })
     clearSession()
     return toPublicSession(null)
   }
