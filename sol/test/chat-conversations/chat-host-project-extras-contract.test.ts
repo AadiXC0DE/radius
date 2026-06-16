@@ -63,6 +63,44 @@ test('project tab grouping is attach-time, not a continuous extras reconciliatio
   assert.doesNotMatch(startChatSurfaceSource, /detachProjectFromBrowserTab\(/)
 })
 
+test('worktree creation opens through the workspace-tab orchestration path', () => {
+  const tabsContextSource = readSolSource('src/renderer/features/tabs/context/tabs-context.tsx')
+  const worktreeDialogsSource = readSolSource('src/renderer/features/tabs/hooks/use-worktree-dialogs.tsx')
+  const newtabAttachProjectSource = readSolSource('src/renderer/features/tabs/hooks/use-newtab-attach-project-subscription.ts')
+  const startChatSurfaceSource = readSolSource('src/renderer/features/shell/components/start-chat-split-surface.tsx')
+  const workspaceDescriptorSource = readSolSource('src/renderer/features/tabs/lib/workspace-tab-descriptor.ts')
+  const openWorkspaceTabSource = sourceBetween(
+    tabsContextSource,
+    'const openWorkspaceTab = React.useCallback',
+    'const openCreatedWorktreeTab = React.useCallback',
+  )
+  const openCreatedWorktreeTabSource = sourceBetween(
+    tabsContextSource,
+    'const openCreatedWorktreeTab = React.useCallback',
+    'const handleWorktreeDeleted = React.useCallback',
+  )
+  const startChatProjectAttachSource = sourceBetween(
+    startChatSurfaceSource,
+    'const handlePickProject = React.useCallback',
+    'const handleClearProject = React.useCallback',
+  )
+
+  assert.match(openWorkspaceTabSource, /runtime\.createTab\(buildAttachedWorkspaceNewtabUrl\(workspace\), false\)/)
+  assert.match(openWorkspaceTabSource, /attachWorkspaceToBrowserTabAndGroup\(tabId, workspace\)/)
+  assert.match(openWorkspaceTabSource, /runtime\.switchTab\(tabId\)/)
+  assert.match(openCreatedWorktreeTabSource, /activate:\s*!shouldPreserveActiveStreamingChat/)
+  assert.match(tabsContextSource, /@renderer\/features\/tabs\/lib\/workspace-tab-descriptor/)
+  assert.doesNotMatch(tabsContextSource, /function workspaceLabelForTabDescriptor/)
+  assert.match(workspaceDescriptorSource, /projectAttached/)
+  assert.match(workspaceDescriptorSource, /projectToWorkspaceTabDescriptor/)
+
+  assert.match(worktreeDialogsSource, /openWorkspaceTab\(response\.workspace\)/)
+  assert.doesNotMatch(worktreeDialogsSource, /runtime\.createTab/)
+  assert.doesNotMatch(worktreeDialogsSource, /recentProjectsStore/)
+  assert.doesNotMatch(newtabAttachProjectSource, /recentProjectsStore/)
+  assert.doesNotMatch(startChatProjectAttachSource, /recentProjectsStore\.recordProjectOpen/)
+})
+
 test('ordinary new tabs clear stale chat host project extras', () => {
   const tabsContextSource = readSolSource('src/renderer/features/tabs/context/tabs-context.tsx')
   const activeTabHostSyncSource = readSolSource('src/renderer/features/tabs/hooks/use-active-tab-host-sync.ts')
