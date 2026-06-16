@@ -1,4 +1,5 @@
-// Browser-shell native module: macOS worktree create/delete dialogs.
+// Browser-shell native module: macOS worktree create/delete and extension
+// install dialogs.
 //
 // Presents a full-content AppKit overlay view with a native-drawn translucent
 // scrim and Sol-styled dialog card. The overlay is inserted as the top
@@ -315,6 +316,7 @@ WorktreeDialogSessions();
 @property(nonatomic, assign) BOOL hasCancel;
 @property(nonatomic, assign) BOOL requiresInput;
 @property(nonatomic, assign) BOOL returnsJson;
+@property(nonatomic, assign) BOOL acceptsReturnKey;
 @property(nonatomic, assign) napi_threadsafe_function tsfn;
 @property(nonatomic, copy) NSString* validationMessage;
 @property(nonatomic, strong) id keyMonitor;
@@ -647,38 +649,53 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   NSDictionary* payload) {
   const BOOL dark = IsDarkPayload(payload);
   const BOOL danger = IsDangerPayload(payload);
+  NSString* dialogKind =
+    StringFromPayload(payload, @"dialogKind", @"confirmation");
+  const BOOL extensionInstall = [dialogKind isEqualToString:@"extension-install"];
   NSString* title = StringFromPayload(payload, @"title", @"Delete worktree?");
   NSString* detail = StringFromPayload(payload, @"detail", @"");
   NSString* primaryLabel =
     StringFromPayload(payload, @"primaryLabel", @"Delete");
   NSString* cancelLabel = StringFromPayload(payload, @"cancelLabel", @"");
   NSString* defaultValue = StringFromPayload(payload, @"defaultValue", @"");
-  BOOL requiresInput =
-    [StringFromPayload(payload, @"dialogKind", @"confirmation")
-      isEqualToString:@"input"];
+  BOOL requiresInput = [dialogKind isEqualToString:@"input"];
   session.hasCancel = cancelLabel.length > 0;
   session.requiresInput = requiresInput;
+  session.acceptsReturnKey = extensionInstall;
   session.validationMessage =
     StringFromPayload(payload, @"validationMessage",
       @"Worktree name is required.");
 
-  const CGFloat cardWidth = 420.0;
-  const CGFloat padding = 20.0;
+  const CGFloat cardWidth = extensionInstall ? 424.0 : 420.0;
+  const CGFloat padding = extensionInstall ? 23.0 : 20.0;
   const CGFloat closeSize = 28.0;
   const CGFloat inputHeight = 40.0;
   const CGFloat contentWidth = cardWidth - (padding * 2.0);
-  NSFont* titleFont = [NSFont systemFontOfSize:19 weight:NSFontWeightSemibold];
+  NSFont* titleFont =
+    [NSFont systemFontOfSize:extensionInstall ? 18.0 : 19.0
+                      weight:NSFontWeightSemibold];
   NSFont* detailFont = [NSFont systemFontOfSize:13 weight:NSFontWeightRegular];
   NSFont* inputFont = [NSFont systemFontOfSize:14 weight:NSFontWeightRegular];
+  CGFloat titleWidth = contentWidth - closeSize - 12.0;
+  CGFloat titleHeight =
+    extensionInstall
+      ? MAX(22.0, MIN(58.0, TextHeight(title, titleFont, titleWidth)))
+      : 24.0;
+  CGFloat detailY = padding + titleHeight + (extensionInstall ? 12.0 : 7.0);
+  CGFloat measuredDetailHeight = TextHeight(detail, detailFont, contentWidth);
   CGFloat detailHeight =
-    MAX(36.0, MIN(74.0, TextHeight(detail, detailFont, contentWidth)));
-  CGFloat contentBottom = padding + 31.0 + detailHeight;
+    detail.length == 0
+      ? 0.0
+      : MAX(extensionInstall ? 18.0 : 36.0,
+          MIN(extensionInstall ? 140.0 : 74.0, measuredDetailHeight));
+  CGFloat contentBottom = detailY + detailHeight;
   CGFloat inputY = contentBottom + 14.0;
   const CGFloat validationHeight = 12.0;
   const CGFloat validationGap = 6.0;
   CGFloat validationY = inputY + inputHeight + 2.0;
   CGFloat buttonY = requiresInput ? validationY + validationHeight + validationGap
-                                  : contentBottom + 16.0;
+                                  : contentBottom +
+                                      (extensionInstall ? 22.0 : 16.0);
   CGFloat cardHeight = buttonY + 32.0 + padding;
 
   BSWorktreeDialogCardView* card =
@@ -700,13 +717,20 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
 
   NSTextField* titleLabel = Label(title, titleFont, TitleColor(dark), NO);
   titleLabel.frame =
-    NSMakeRect(padding, padding, contentWidth - closeSize - 12.0, 24.0);
+    NSMakeRect(padding, padding, titleWidth, titleHeight);
+  if (extensionInstall) {
+    titleLabel.lineBreakMode = NSLineBreakByWordWrapping;
+    titleLabel.cell.wraps = YES;
+    titleLabel.cell.usesSingleLineMode = NO;
+  }
   [card addSubview:titleLabel];
 
-  NSTextField* detailLabel = Label(detail, detailFont, DetailColor(dark), YES);
-  detailLabel.frame =
-    NSMakeRect(padding, padding + 31.0, contentWidth, detailHeight);
-  [card addSubview:detailLabel];
+  if (detailHeight > 0.0) {
+    NSTextField* detailLabel =
+      Label(detail, detailFont, DetailColor(dark), YES);
+    detailLabel.frame = NSMakeRect(padding, detailY, contentWidth, detailHeight);
+    [card addSubview:detailLabel];
+  }
 
   if (requiresInput) {
     NSTextField* input =
@@ -829,6 +853,11 @@ void InstallKeyMonitor(BSWorktreeDeleteDialogSession* session) {
                                    if (event.keyCode == 53 || [chars isEqualToString:@"\e"]) {
                                      [strongSession resolveWithDecision:strongSession.hasCancel ? @"cancel"
                                                                                                 : @"dismiss"];
+                                     return nil;
+                                   }
+                                   if (strongSession.acceptsReturnKey &&
+                                       (event.keyCode == 36 || event.keyCode == 76)) {
+                                     [strongSession primaryClicked:nil];
                                      return nil;
                                    }
                                    return event;
@@ -1026,6 +1055,49 @@ napi_value ShowWorktreeCreateDialog(napi_env env, napi_callback_info info) {
   return CreateBoolean(env, result);
 }
 
+napi_value ShowExtensionInstallDialog(napi_env env, napi_callback_info info) {
+  size_t argc = 4;
+  napi_value args[4];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc < 4) return CreateBoolean(env, false);
+
+  NSString* promptId = GetStringArgument(env, args[0]);
+  NSView* sourceView = SourceViewFromHandleBuffer(env, args[1]);
+  NSString* payloadJson = GetStringArgument(env, args[2]);
+  NSDictionary* parsedPayload = ParseJsonPayload(payloadJson);
+  NSMutableDictionary* payload =
+    parsedPayload ? [parsedPayload mutableCopy] : nil;
+  payload[@"dialogKind"] = @"extension-install";
+
+  napi_value resourceName;
+  napi_create_string_utf8(env, "ExtensionInstallDialogDecision",
+    NAPI_AUTO_LENGTH, &resourceName);
+  napi_threadsafe_function tsfn = nullptr;
+  if (napi_create_threadsafe_function(env, args[3], nullptr, resourceName, 0, 1,
+        nullptr, nullptr, nullptr,
+        &TsfnInvokeJsCallback, &tsfn) != napi_ok) {
+    return CreateBoolean(env, false);
+  }
+  napi_unref_threadsafe_function(env, tsfn);
+
+  __block bool result = false;
+  if ([NSThread isMainThread]) {
+    @autoreleasepool {
+      result = ShowDialogImpl(promptId, sourceView, payload, tsfn);
+    }
+  } else {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      @autoreleasepool {
+        result = ShowDialogImpl(promptId, sourceView, payload, tsfn);
+      }
+    });
+  }
+  if (!result) {
+    napi_release_threadsafe_function(tsfn, napi_tsfn_release);
+  }
+  return CreateBoolean(env, result);
+}
+
 napi_value HideWorktreeDeleteDialog(napi_env env, napi_callback_info info) {
   size_t argc = 1;
   napi_value args[1];
@@ -1052,6 +1124,10 @@ napi_value HideWorktreeCreateDialog(napi_env env, napi_callback_info info) {
   return HideWorktreeDeleteDialog(env, info);
 }
 
+napi_value HideExtensionInstallDialog(napi_env env, napi_callback_info info) {
+  return HideWorktreeDeleteDialog(env, info);
+}
+
 napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor properties[] = {
     {"showWorktreeDeleteDialog", nullptr, ShowWorktreeDeleteDialog, nullptr,
@@ -1061,6 +1137,10 @@ napi_value Init(napi_env env, napi_value exports) {
     {"showWorktreeCreateDialog", nullptr, ShowWorktreeCreateDialog, nullptr,
       nullptr, nullptr, napi_default, nullptr},
     {"hideWorktreeCreateDialog", nullptr, HideWorktreeCreateDialog, nullptr,
+      nullptr, nullptr, napi_default, nullptr},
+    {"showExtensionInstallDialog", nullptr, ShowExtensionInstallDialog, nullptr,
+      nullptr, nullptr, napi_default, nullptr},
+    {"hideExtensionInstallDialog", nullptr, HideExtensionInstallDialog, nullptr,
       nullptr, nullptr, napi_default, nullptr},
   };
   napi_define_properties(env, exports,
