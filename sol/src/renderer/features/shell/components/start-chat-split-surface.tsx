@@ -60,7 +60,6 @@ import { useTabs } from '@renderer/features/tabs/context/tabs-context'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import {
   toAttachProjectWorkspaceOptions,
-  toRecentProjectWorkspaceOptions,
   workspaceMetadataWithFallback,
 } from '@renderer/features/workspaces/lib/workspace-metadata'
 import { DEFAULT_PROFILE_COLOR_ID, resolveProfileColor } from '@shared/profiles/palette'
@@ -384,7 +383,6 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
       if (!result.success || !result.path) return
       const label = getProjectLabel(result.path)
       attachProjectToBrowserTabAndGroup(browserTabId, result.path, label)
-      recentProjectsStore.recordProjectOpen(result.path, label)
     })
   }, [attachProjectToBrowserTabAndGroup, browserTabId])
 
@@ -394,11 +392,6 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
       project.path,
       project.name,
       toAttachProjectWorkspaceOptions(project),
-    )
-    recentProjectsStore.recordProjectOpen(
-      project.path,
-      project.name,
-      toRecentProjectWorkspaceOptions(project),
     )
     setProjectDropdownOpen(false)
   }, [attachProjectToBrowserTabAndGroup, browserTabId])

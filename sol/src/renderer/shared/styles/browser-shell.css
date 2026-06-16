@@ -4295,13 +4295,28 @@ html, body, #app {
   flex: 0 1 auto;
 }
 
+.tabs-sidebar__group-worktree-indicator {
+  display: inline-flex;
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+  opacity: 0.75;
+  pointer-events: none;
+}
+
 .tabs-sidebar__group-toggle {
   cursor: default;
 }
 
 .tabs-sidebar__group-menu {
+  flex: 0 0 22px;
   width: 22px;
+  min-width: 22px;
   height: 22px;
+  min-height: 22px;
   border-radius: 7px;
 }
 
