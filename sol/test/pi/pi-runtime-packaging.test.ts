@@ -334,6 +334,7 @@ test('Sol packages Pi runtime with browser harness tools and RPC bridge', async 
   assert.match(runtimeExtension, /agent-system-prompt\.md/)
   assert.match(agentSystemPrompt, /browser-harness-context-message/)
   assert.match(agentSystemPrompt, /Use existing browser authentication when available/)
+  assert.match(agentSystemPrompt, /## Sharing progress updates/)
   assert.match(agentSystemPrompt, /plan-mode-context-message/)
   assert.match(browserHarnessPrompt, /name: sol-browser-harness/)
   assert.match(browserHarnessPrompt, /tools:\n  - browser_observe[\s\S]*  - figma_copy_svg/)
