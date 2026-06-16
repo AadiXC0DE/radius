@@ -37,6 +37,7 @@ export type NativeSettingsPreferences = {
   agentCompletionSound: boolean
   shareChatTelemetry: boolean
   hideReasoningEvents: boolean
+  disableExtensionNewtabOverrides: boolean
   arrowKeysMoveElement: boolean
   updateChannel: DesktopUpdateChannel
   shareContentData: boolean
@@ -93,6 +94,7 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   agentCompletionSound: false,
   shareChatTelemetry: true,
   hideReasoningEvents: true,
+  disableExtensionNewtabOverrides: true,
   arrowKeysMoveElement: true,
   updateChannel: 'stable',
   shareContentData: true,
@@ -135,6 +137,9 @@ function sanitizePreferences(input: Partial<NativeSettingsPreferences> | null | 
     agentCompletionSound: Boolean(next.agentCompletionSound),
     shareChatTelemetry: Boolean(next.shareChatTelemetry),
     hideReasoningEvents,
+    disableExtensionNewtabOverrides: typeof next.disableExtensionNewtabOverrides === 'boolean'
+      ? next.disableExtensionNewtabOverrides
+      : true,
     arrowKeysMoveElement: Boolean(next.arrowKeysMoveElement),
     updateChannel: parseUpdateChannel(next.updateChannel),
     shareContentData: Boolean(next.shareContentData),

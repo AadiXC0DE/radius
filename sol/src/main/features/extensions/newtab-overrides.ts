@@ -1,5 +1,6 @@
 import { session, type Session } from 'electron'
 
+import { getNativeSettingsPreferences } from '@main/features/settings/settings-preferences-store'
 import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
 import { profileAllowsExtensionAccess } from '@shared/profiles/extension-access'
 import {
@@ -30,6 +31,9 @@ export function resolveProfileNewtabOverride(
   profile: BrowserShellProfileRecord | null | undefined,
 ): BrowserShellExtensionNewtabOverrideState {
   if (!profile) return DEFAULT_NEWTAB_OVERRIDE_STATE
+  if (getNativeSettingsPreferences().disableExtensionNewtabOverrides) {
+    return DEFAULT_NEWTAB_OVERRIDE_STATE
+  }
   const extensions = extensionApiForProfile(profile)?.getAllExtensions?.() ?? []
   return selectActiveNewtabOverride(extensions)
 }

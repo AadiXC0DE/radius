@@ -525,6 +525,13 @@ function refreshNewtabOverrideSessionRefreshListeners(): void {
   })
 }
 
+function handleSettingsPreferenceSideEffects(updates: Partial<NativeSettingsPreferences>): void {
+  if ('disableExtensionNewtabOverrides' in updates) {
+    registerExtensionWindowCreateHandlers()
+    broadcastProfilesUpdated()
+  }
+}
+
 function broadcastKeybindingsUpdated(): void {
   const snapshot = getBrowserKeybindingsSnapshot()
   for (const window of BrowserWindow.getAllWindows()) {
@@ -1249,6 +1256,7 @@ async function applySettingsPreferenceUpdates(updates: unknown): Promise<NativeS
     if ('themePreference' in plainPreferences) {
       nativeTheme.themeSource = getNativeSettingsPreferences().themePreference
     }
+    handleSettingsPreferenceSideEffects(plainPreferences)
   }
   if (updateChannel) {
     await setBrowserShellUpdateChannel(updateChannel, { showNativePrompt: false })
@@ -1695,6 +1703,9 @@ app.whenReady().then(async () => {
     setDefaultProfile: setDefaultProfileFromSettings,
     setProfileColor: setProfileColorFromSettings,
     importChromeProfile: () => importFromAnotherBrowser({ mode: 'in-app' }),
+    onPreferencesChanged: (updates) => {
+      handleSettingsPreferenceSideEffects(updates as Partial<NativeSettingsPreferences>)
+    },
   })
   registerSettingsHandlers()
   registerBrowserShellDebugLogHandlers()
