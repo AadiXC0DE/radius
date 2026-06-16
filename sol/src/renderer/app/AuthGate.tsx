@@ -155,6 +155,8 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   }, [email])
 
   if (session.authenticated) return <>{children}</>
+  // Keep startup visually quiet while main resolves the persisted session.
+  if (checking) return null
 
   const busy = checking || pending !== null
   const isSignup = mode === 'signup'
