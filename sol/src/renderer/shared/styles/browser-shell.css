@@ -4225,8 +4225,11 @@ html, body, #app {
   align-items: center;
   justify-content: center;
   border-radius: 8px;
-  cursor: pointer;
   opacity: 0.75;
+}
+
+.tabs-sidebar__group-toggle {
+  cursor: pointer;
 }
 
 .tabs-sidebar__group-menu {
