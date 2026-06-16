@@ -10,6 +10,7 @@ import {
   resolveSidebarPendingGroupDropVisualGroupId,
 } from '@renderer/features/tabs/lib/sidebar-pending-group-drop'
 import { isTabGroupVisiblyActive } from '@renderer/features/tabs/lib/tab-slot-active-state'
+import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import type {
   SidebarStyle,
   TabsSidebarGroupHeaderRowItem,
@@ -59,6 +60,7 @@ export function TabsSidebarGroupHeaderRow({
   const groupHasPendingDrop = pendingDropVisualGroupId === item.group.id
   const groupBackgroundIsSuppressed = backgroundSuppressedGroupId === item.group.id
   const hasProjectMetadata = typeof item.group.projectId === 'string' && item.group.projectId.length > 0
+  const isWorktreeProjectGroup = hasProjectMetadata && item.group.workspaceKind === 'worktree'
   const isDraggingTabFromGroup =
     state.draggingTabId !== null && item.group.tabIds.includes(state.draggingTabId)
   const headerDataActive =
@@ -178,6 +180,19 @@ export function TabsSidebarGroupHeaderRow({
             {item.group.name}
           </button>
         )}
+        {isWorktreeProjectGroup ? (
+          <span
+            className="tabs-sidebar__group-worktree-indicator"
+            aria-hidden="true"
+            title="Sol-managed worktree"
+          >
+            <WorkspaceIcon
+              size={13}
+              strokeWidth={2}
+              workspace={{ workspaceKind: item.group.workspaceKind }}
+            />
+          </span>
+        ) : null}
         {hasProjectMetadata ? (
           <button
             type="button"
@@ -220,7 +235,7 @@ export function TabsSidebarGroupHeaderRow({
           aria-label={hasProjectMetadata ? 'New tab in project group' : 'Close tab group'}
         >
           {hasProjectMetadata ? (
-            <SquarePen size={15} strokeWidth={2.2} />
+            <SquarePen size={14} strokeWidth={2.1} />
           ) : (
             <X size={16} strokeWidth={2.4} />
           )}
