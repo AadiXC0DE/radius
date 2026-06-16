@@ -26,7 +26,11 @@ export type WorktreeCreateDialogResult =
       value?: string
     }
 
-export type ExtensionInstallDialogPayload = WorktreeDeleteDialogPayload
+export type ExtensionInstallDialogPayload = WorktreeDeleteDialogPayload & {
+  appIconDataUrl?: string
+  extensionIconDataUrl?: string
+  permissions?: string[]
+}
 
 type NativeWorktreeDeleteDialogModule = {
   showWorktreeDeleteDialog: (

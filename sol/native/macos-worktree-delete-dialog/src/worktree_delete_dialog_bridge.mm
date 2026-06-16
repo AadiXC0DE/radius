@@ -62,6 +62,21 @@ NSString* StringFromPayload(NSDictionary* payload,
   return [raw isKindOfClass:[NSString class]] ? (NSString*)raw : fallback;
 }
 
+NSArray<NSString*>* StringArrayFromPayload(NSDictionary* payload,
+  NSString* key) {
+  id raw = payload[key];
+  if (![raw isKindOfClass:[NSArray class]]) return @[];
+  NSMutableArray<NSString*>* values = [[NSMutableArray alloc] init];
+  for (id item in (NSArray*)raw) {
+    if (![item isKindOfClass:[NSString class]]) continue;
+    NSString* value =
+      [(NSString*)item stringByTrimmingCharactersInSet:
+          NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (value.length > 0) [values addObject:value];
+  }
+  return values;
+}
+
 BOOL IsDarkPayload(NSDictionary* payload) {
   return [StringFromPayload(payload, @"appearance", @"light")
     isEqualToString:@"dark"];
@@ -161,6 +176,29 @@ NSRect OverlayRectInContainer(NSView* sourceView, NSView* containerView);
 @class BSWorktreeDeleteDialogSession;
 NSMutableDictionary<NSString*, BSWorktreeDeleteDialogSession*>*
 WorktreeDialogSessions();
+
+NSImage* ImageFromDataUrl(NSString* dataUrl) {
+  if (![dataUrl hasPrefix:@"data:image/"]) return nil;
+  NSRange commaRange = [dataUrl rangeOfString:@","];
+  if (commaRange.location == NSNotFound) return nil;
+
+  NSString* metadata =
+    [[dataUrl substringToIndex:commaRange.location] lowercaseString];
+  NSString* payload = [dataUrl substringFromIndex:commaRange.location + 1];
+  NSData* data = nil;
+  if ([metadata containsString:@";base64"]) {
+    data = [[NSData alloc]
+      initWithBase64EncodedString:payload
+                          options:NSDataBase64DecodingIgnoreUnknownCharacters];
+  } else {
+    NSString* decoded = [payload stringByRemovingPercentEncoding];
+    data = [decoded dataUsingEncoding:NSUTF8StringEncoding];
+  }
+  if (data.length == 0) return nil;
+
+  NSImage* image = [[NSImage alloc] initWithData:data];
+  return image.isValid ? image : nil;
+}
 
 @interface BSWorktreeDeleteFlippedView : NSView
 @end
@@ -289,6 +327,121 @@ WorktreeDialogSessions();
       : ColorRGB(31, 35, 40, self.hovering ? 0.82 : 0.58);
   self.attributedTitle =
     ButtonTitleWithSize(@"×", color, 17.0, NSFontWeightRegular);
+}
+
+@end
+
+@interface BSExtensionInstallIconView : NSView
+@property(nonatomic, assign) BOOL appIcon;
+@property(nonatomic, strong) NSImage* image;
+@end
+
+@implementation BSExtensionInstallIconView
+
+- (void)drawRect:(NSRect)dirtyRect {
+  (void)dirtyRect;
+  NSRect bounds = NSInsetRect(self.bounds, 0.5, 0.5);
+  NSBezierPath* outer =
+    [NSBezierPath bezierPathWithRoundedRect:bounds
+                                    xRadius:8.0
+                                    yRadius:8.0];
+
+  if (self.image && self.image.isValid) {
+    if (self.appIcon) {
+      [ColorRGB(246, 244, 239) setFill];
+      [outer fill];
+    }
+    [NSGraphicsContext saveGraphicsState];
+    [outer addClip];
+    NSRect imageRect = self.appIcon ? NSInsetRect(bounds, 2.0, 2.0) : bounds;
+    [self.image drawInRect:imageRect
+                  fromRect:NSZeroRect
+                 operation:NSCompositingOperationSourceOver
+                  fraction:1.0
+            respectFlipped:YES
+                     hints:nil];
+    [NSGraphicsContext restoreGraphicsState];
+    if (self.appIcon) {
+      [ColorRGB(0, 0, 0, 0.12) setStroke];
+      outer.lineWidth = 1.0;
+      [outer stroke];
+    }
+    return;
+  }
+
+  if (self.appIcon) {
+    [ColorRGB(246, 244, 239) setFill];
+    [outer fill];
+    [ColorRGB(0, 0, 0, 0.12) setStroke];
+    outer.lineWidth = 1.0;
+    [outer stroke];
+
+    NSBezierPath* logo = [[NSBezierPath alloc] init];
+    [logo moveToPoint:NSMakePoint(7.4, 19.5)];
+    [logo lineToPoint:NSMakePoint(12.9, 7.0)];
+    [logo curveToPoint:NSMakePoint(15.4, 7.0)
+         controlPoint1:NSMakePoint(13.4, 5.9)
+         controlPoint2:NSMakePoint(14.9, 5.9)];
+    [logo lineToPoint:NSMakePoint(20.7, 19.5)];
+    [logo curveToPoint:NSMakePoint(18.9, 21.2)
+         controlPoint1:NSMakePoint(21.2, 20.7)
+         controlPoint2:NSMakePoint(20.0, 21.8)];
+    [logo lineToPoint:NSMakePoint(14.1, 18.4)];
+    [logo lineToPoint:NSMakePoint(9.2, 21.2)];
+    [logo curveToPoint:NSMakePoint(7.4, 19.5)
+         controlPoint1:NSMakePoint(8.1, 21.8)
+         controlPoint2:NSMakePoint(6.9, 20.7)];
+    [logo closePath];
+    [ColorRGB(17, 24, 39) setFill];
+    [logo fill];
+    return;
+  }
+
+  NSGradient* gradient =
+    [[NSGradient alloc] initWithColors:@[
+      ColorRGB(232, 238, 249),
+      ColorRGB(255, 255, 255),
+      ColorRGB(214, 231, 255),
+    ]];
+  [gradient drawInBezierPath:outer angle:315.0];
+  [ColorRGB(0, 0, 0, 0.15) setStroke];
+  outer.lineWidth = 1.0;
+  [outer stroke];
+
+  NSBezierPath* block =
+    [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bounds, 7.0, 7.0)
+                                    xRadius:4.0
+                                    yRadius:4.0];
+  [ColorRGB(56, 90, 124, 0.82) setFill];
+  [block fill];
+}
+
+@end
+
+@interface BSExtensionInstallArrowView : NSView
+@end
+
+@implementation BSExtensionInstallArrowView
+
+- (void)drawRect:(NSRect)dirtyRect {
+  (void)dirtyRect;
+  NSBezierPath* arrow = [[NSBezierPath alloc] init];
+  CGFloat centerY = NSMidY(self.bounds);
+  CGFloat leftX = NSMinX(self.bounds) + 2.0;
+  CGFloat rightX = NSMaxX(self.bounds) - 2.0;
+  CGFloat arm = 5.5;
+
+  [arrow moveToPoint:NSMakePoint(rightX, centerY)];
+  [arrow lineToPoint:NSMakePoint(leftX, centerY)];
+  [arrow lineToPoint:NSMakePoint(leftX + arm, centerY + arm)];
+  [arrow moveToPoint:NSMakePoint(leftX, centerY)];
+  [arrow lineToPoint:NSMakePoint(leftX + arm, centerY - arm)];
+
+  arrow.lineWidth = 2.6;
+  arrow.lineCapStyle = NSLineCapStyleRound;
+  arrow.lineJoinStyle = NSLineJoinStyleRound;
+  [ColorRGB(92, 92, 97) setStroke];
+  [arrow stroke];
 }
 
 @end
@@ -645,13 +798,199 @@ NSButton* CloseButton(BSWorktreeDeleteDialogSession* session,
   return button;
 }
 
+NSView* ExtensionInstallIcon(BOOL appIcon, NSString* dataUrl, NSRect frame) {
+  BSExtensionInstallIconView* icon =
+    [[BSExtensionInstallIconView alloc] initWithFrame:frame];
+  icon.appIcon = appIcon;
+  icon.image = ImageFromDataUrl(dataUrl ?: @"");
+  icon.wantsLayer = YES;
+  icon.layer.backgroundColor = NSColor.clearColor.CGColor;
+  return icon;
+}
+
+NSView* ExtensionInstallArrow(NSRect frame) {
+  BSExtensionInstallArrowView* arrow =
+    [[BSExtensionInstallArrowView alloc] initWithFrame:frame];
+  arrow.wantsLayer = YES;
+  arrow.layer.backgroundColor = NSColor.clearColor.CGColor;
+  return arrow;
+}
+
+NSAttributedString* ExtensionInstallButtonTitle(NSString* title,
+  NSColor* color) {
+  return [[NSAttributedString alloc]
+    initWithString:title ?: @""
+        attributes:@{
+          NSForegroundColorAttributeName : color,
+          NSFontAttributeName : [NSFont systemFontOfSize:13
+                                                  weight:NSFontWeightSemibold],
+        }];
+}
+
+NSButton* ExtensionInstallButton(NSString* title,
+  id target,
+  SEL action,
+  NSRect frame,
+  NSColor* fill,
+  NSColor* textColor) {
+  NSButton* button = [NSButton buttonWithTitle:title ?: @""
+                                        target:target
+                                        action:action];
+  button.bordered = NO;
+  button.wantsLayer = YES;
+  button.layer.backgroundColor = fill.CGColor;
+  button.layer.cornerRadius = 8.0;
+  button.layer.masksToBounds = YES;
+  button.attributedTitle = ExtensionInstallButtonTitle(title, textColor);
+  button.frame = frame;
+  return button;
+}
+
+NSView* BuildExtensionInstallCard(BSWorktreeDeleteDialogSession* session,
+  NSDictionary* payload) {
+  NSString* title = StringFromPayload(payload, @"title", @"Add extension?");
+  NSString* detail = StringFromPayload(payload, @"detail",
+    @"This extension did not request special permissions.");
+  NSString* primaryLabel =
+    StringFromPayload(payload, @"primaryLabel", @"Add to Sol");
+  NSString* appIconDataUrl = StringFromPayload(payload, @"appIconDataUrl", @"");
+  NSString* extensionIconDataUrl =
+    StringFromPayload(payload, @"extensionIconDataUrl", @"");
+  NSArray<NSString*>* permissions =
+    StringArrayFromPayload(payload, @"permissions");
+
+  session.hasCancel = YES;
+  session.requiresInput = NO;
+  session.acceptsReturnKey = YES;
+
+  const CGFloat cardWidth = 424.0;
+  const CGFloat padding = 23.0;
+  const CGFloat contentWidth = cardWidth - (padding * 2.0);
+  const CGFloat iconSize = 28.0;
+  const CGFloat iconRowHeight = 31.0;
+  const CGFloat iconGap = 8.0;
+  const CGFloat arrowWidth = 18.0;
+  const CGFloat buttonHeight = 34.0;
+  NSFont* titleFont = [NSFont systemFontOfSize:18 weight:NSFontWeightBold];
+  NSFont* bodyFont = [NSFont systemFontOfSize:13 weight:NSFontWeightRegular];
+
+  CGFloat titleY = padding + iconRowHeight + 16.0;
+  CGFloat titleHeight =
+    MAX(22.0, MIN(58.0, TextHeight(title, titleFont, 360.0)));
+  CGFloat permissionsY = titleY + titleHeight + 11.0;
+  NSMutableArray<NSNumber*>* permissionHeights = [[NSMutableArray alloc] init];
+  CGFloat permissionsHeight = 0.0;
+  if (permissions.count == 0) {
+    permissionsHeight = MAX(18.0, MIN(72.0,
+                                    TextHeight(detail, bodyFont, contentWidth)));
+  } else {
+    permissionsHeight = 18.0 + 2.0;
+    for (NSString* permission in permissions) {
+      CGFloat rowHeight =
+        MAX(18.0, MIN(54.0,
+                    TextHeight(permission, bodyFont, contentWidth - 16.0)));
+      [permissionHeights addObject:@(rowHeight)];
+      permissionsHeight += rowHeight;
+    }
+  }
+  CGFloat buttonY = permissionsY + permissionsHeight + 23.0;
+  CGFloat cardHeight = MAX(240.0, buttonY + buttonHeight + padding);
+
+  BSWorktreeDialogCardView* card =
+    [[BSWorktreeDialogCardView alloc]
+      initWithFrame:NSMakeRect(0, 0, cardWidth, cardHeight)];
+  card.session = session;
+  card.wantsLayer = YES;
+  card.layer.backgroundColor = ColorRGB(255, 255, 255, 0.98).CGColor;
+  card.layer.cornerRadius = 8.0;
+  card.layer.borderColor = ColorRGB(0, 0, 0, 0.20).CGColor;
+  card.layer.borderWidth = 1.0;
+  card.layer.shadowColor = NSColor.blackColor.CGColor;
+  card.layer.shadowOpacity = 0.20;
+  card.layer.shadowRadius = 24.0;
+  card.layer.shadowOffset = NSMakeSize(0, -18);
+
+  CGFloat iconX = padding;
+  CGFloat iconY = padding + floor((iconRowHeight - iconSize) / 2.0);
+  CGFloat arrowX = iconX + iconSize + iconGap;
+  CGFloat extensionIconX = arrowX + arrowWidth + iconGap;
+  [card addSubview:ExtensionInstallIcon(YES, appIconDataUrl,
+                     NSMakeRect(iconX, iconY, iconSize, iconSize))];
+
+  [card addSubview:ExtensionInstallArrow(
+                     NSMakeRect(arrowX, iconY, arrowWidth, iconSize))];
+
+  [card addSubview:ExtensionInstallIcon(
+                     NO, extensionIconDataUrl,
+                     NSMakeRect(extensionIconX, iconY, iconSize, iconSize))];
+
+  NSTextField* titleLabel =
+    Label(title, titleFont, ColorRGB(11, 11, 15), YES);
+  titleLabel.frame = NSMakeRect(padding, titleY, 360.0, titleHeight);
+  [card addSubview:titleLabel];
+
+  if (permissions.count == 0) {
+    NSTextField* copy = Label(detail, bodyFont, ColorRGB(17, 17, 20), YES);
+    copy.frame = NSMakeRect(padding, permissionsY, contentWidth,
+      permissionsHeight);
+    [card addSubview:copy];
+  } else {
+    NSTextField* heading =
+      Label(@"It can:", bodyFont, ColorRGB(17, 17, 20), NO);
+    heading.frame = NSMakeRect(padding, permissionsY, contentWidth, 18.0);
+    [card addSubview:heading];
+
+    CGFloat rowY = permissionsY + 20.0;
+    for (NSUInteger i = 0; i < permissions.count; i++) {
+      NSString* permission = permissions[i];
+      CGFloat rowHeight = permissionHeights[i].doubleValue;
+      NSTextField* row =
+        Label([NSString stringWithFormat:@"• %@", permission], bodyFont,
+          ColorRGB(17, 17, 20), YES);
+      row.frame =
+        NSMakeRect(padding + 16.0, rowY, contentWidth - 16.0, rowHeight);
+      [card addSubview:row];
+      rowY += rowHeight;
+    }
+  }
+
+  NSString* cancelTitle = @"Cancel   esc";
+  NSString* primaryTitle =
+    [NSString stringWithFormat:@"%@   ↩", primaryLabel];
+  CGFloat primaryWidth = MAX(104.0, ceil([primaryTitle sizeWithAttributes:@{
+    NSFontAttributeName :
+      [NSFont systemFontOfSize:13
+                        weight:NSFontWeightSemibold]
+  }]
+                                        .width) +
+                                      32.0);
+  CGFloat cancelWidth = 104.0;
+  CGFloat primaryX = cardWidth - padding - primaryWidth;
+  CGFloat cancelX = primaryX - 8.0 - cancelWidth;
+
+  [card addSubview:ExtensionInstallButton(cancelTitle, session,
+                     @selector(cancelClicked:),
+                     NSMakeRect(cancelX, buttonY, cancelWidth, buttonHeight),
+                     ColorRGB(242, 242, 244), ColorRGB(15, 16, 18))];
+  NSButton* primaryButton =
+    ExtensionInstallButton(primaryTitle, session, @selector(primaryClicked:),
+      NSMakeRect(primaryX, buttonY, primaryWidth, buttonHeight),
+      ColorRGB(36, 36, 38), NSColor.whiteColor);
+  session.primaryButton = primaryButton;
+  [card addSubview:primaryButton];
+
+  return card;
+}
+
 NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   NSDictionary* payload) {
   const BOOL dark = IsDarkPayload(payload);
   const BOOL danger = IsDangerPayload(payload);
   NSString* dialogKind =
     StringFromPayload(payload, @"dialogKind", @"confirmation");
-  const BOOL extensionInstall = [dialogKind isEqualToString:@"extension-install"];
+  if ([dialogKind isEqualToString:@"extension-install"]) {
+    return BuildExtensionInstallCard(session, payload);
+  }
   NSString* title = StringFromPayload(payload, @"title", @"Delete worktree?");
   NSString* detail = StringFromPayload(payload, @"detail", @"");
   NSString* primaryLabel =
@@ -661,41 +1000,37 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   BOOL requiresInput = [dialogKind isEqualToString:@"input"];
   session.hasCancel = cancelLabel.length > 0;
   session.requiresInput = requiresInput;
-  session.acceptsReturnKey = extensionInstall;
+  session.acceptsReturnKey = NO;
   session.validationMessage =
     StringFromPayload(payload, @"validationMessage",
       @"Worktree name is required.");
 
-  const CGFloat cardWidth = extensionInstall ? 424.0 : 420.0;
-  const CGFloat padding = extensionInstall ? 23.0 : 20.0;
+  const CGFloat cardWidth = 420.0;
+  const CGFloat padding = 20.0;
   const CGFloat closeSize = 28.0;
   const CGFloat inputHeight = 40.0;
   const CGFloat contentWidth = cardWidth - (padding * 2.0);
   NSFont* titleFont =
-    [NSFont systemFontOfSize:extensionInstall ? 18.0 : 19.0
+    [NSFont systemFontOfSize:19.0
                       weight:NSFontWeightSemibold];
   NSFont* detailFont = [NSFont systemFontOfSize:13 weight:NSFontWeightRegular];
   NSFont* inputFont = [NSFont systemFontOfSize:14 weight:NSFontWeightRegular];
   CGFloat titleWidth = contentWidth - closeSize - 12.0;
   CGFloat titleHeight =
-    extensionInstall
-      ? MAX(22.0, MIN(58.0, TextHeight(title, titleFont, titleWidth)))
-      : 24.0;
-  CGFloat detailY = padding + titleHeight + (extensionInstall ? 12.0 : 7.0);
+    24.0;
+  CGFloat detailY = padding + titleHeight + 7.0;
   CGFloat measuredDetailHeight = TextHeight(detail, detailFont, contentWidth);
   CGFloat detailHeight =
     detail.length == 0
       ? 0.0
-      : MAX(extensionInstall ? 18.0 : 36.0,
-          MIN(extensionInstall ? 140.0 : 74.0, measuredDetailHeight));
+      : MAX(36.0, MIN(74.0, measuredDetailHeight));
   CGFloat contentBottom = detailY + detailHeight;
   CGFloat inputY = contentBottom + 14.0;
   const CGFloat validationHeight = 12.0;
   const CGFloat validationGap = 6.0;
   CGFloat validationY = inputY + inputHeight + 2.0;
   CGFloat buttonY = requiresInput ? validationY + validationHeight + validationGap
-                                  : contentBottom +
-                                      (extensionInstall ? 22.0 : 16.0);
+                                  : contentBottom + 16.0;
   CGFloat cardHeight = buttonY + 32.0 + padding;
 
   BSWorktreeDialogCardView* card =
@@ -718,11 +1053,6 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   NSTextField* titleLabel = Label(title, titleFont, TitleColor(dark), NO);
   titleLabel.frame =
     NSMakeRect(padding, padding, titleWidth, titleHeight);
-  if (extensionInstall) {
-    titleLabel.lineBreakMode = NSLineBreakByWordWrapping;
-    titleLabel.cell.wraps = YES;
-    titleLabel.cell.usesSingleLineMode = NO;
-  }
   [card addSubview:titleLabel];
 
   if (detailHeight > 0.0) {
