@@ -11,11 +11,7 @@ import {
   subscribeToNewtabRemoveProject,
   subscribeToNewtabSelectRecentProject,
 } from '@renderer/features/tabs/internal-pages/newtab-events'
-import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projects-store'
-import {
-  toAttachProjectWorkspaceOptions,
-  toRecentProjectWorkspaceOptions,
-} from '@renderer/features/workspaces/lib/workspace-metadata'
+import { toAttachProjectWorkspaceOptions } from '@renderer/features/workspaces/lib/workspace-metadata'
 import type { WebContentsHandle } from '../runtime/tab-manager'
 
 function getProjectLabel(projectPath: string): string {
@@ -26,11 +22,10 @@ function getProjectLabel(projectPath: string): string {
 /**
  * Inbound subscriptions for the newtab's user actions: attach files,
  * attach project, remove project, select a recent project. Each handler
- * updates the appropriate renderer-side store (`tabExtrasStore` via
- * `attachProjectToBrowserTab`, `recentProjectsStore`); the consolidated
- * `useNewtabSnapshotBridge` then fans the new state out to every
- * mounted newtab page automatically — no explicit per-feature push is
- * needed here.
+ * delegates project attachment to the tabs provider, whose attach callback owns
+ * tab extras, project grouping, and recent-workspace persistence. The
+ * consolidated `useNewtabSnapshotBridge` then fans the new state out to every
+ * mounted newtab page automatically — no explicit per-feature push is needed here.
  *
  * Two exceptions remain:
  * - `file-attachment:updated` still flows directly to the page (no
@@ -88,7 +83,6 @@ export function useNewtabAttachProjectSubscription(
         if (!result.success || !result.path) return
         const projectLabel = getProjectLabel(result.path)
         attachRef.current(browserTabId, result.path, projectLabel)
-        recentProjectsStore.recordProjectOpen(result.path, projectLabel)
         const webContents = resolveWebContents(browserTabId)
         if (webContents) {
           const branchStatus = await window.browserShell.projectGit.status({ projectPath: result.path })
@@ -109,7 +103,6 @@ export function useNewtabAttachProjectSubscription(
           sourceProjectPath,
         }
         attachRef.current(browserTabId, path, label, toAttachProjectWorkspaceOptions(workspaceMetadata))
-        recentProjectsStore.recordProjectOpen(path, label, toRecentProjectWorkspaceOptions(workspaceMetadata))
       },
     )
 
