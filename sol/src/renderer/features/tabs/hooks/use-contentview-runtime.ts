@@ -1399,6 +1399,10 @@ export function useContentViewRuntime(options: {
   }
 
   const manager = managerRef.current
+  React.useLayoutEffect(() => {
+    manager.setDefaultUrl(initialUrl)
+  }, [initialUrl, manager])
+
   const managerSnapshot = useTabManagerSnapshot(manager)
 
   const getActiveWebContents = React.useCallback(() => {

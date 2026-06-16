@@ -1070,6 +1070,16 @@ export async function buildNativeSettingsSnapshot(
               value: getPreferredEditorLabel(preferences.preferredEditor),
               menuOptions: buildPreferredEditorMenuOptions(preferences.preferredEditor),
             }),
+            sectionHeader('advanced-extensions-header', 'Extensions'),
+            infoRow('disable-extension-newtab-overrides', 'Disable New Tab overrides', {
+              description: 'Ignore extension New Tab Page overrides and keep Sol as the New Tab page.',
+              checkboxValue: preferences.disableExtensionNewtabOverrides,
+              actionPayload: {
+                type: 'update-preference',
+                key: 'disableExtensionNewtabOverrides',
+                value: !preferences.disableExtensionNewtabOverrides,
+              },
+            }),
             sectionHeader('advanced-chat-header', 'Chat'),
             infoRow('share-chat-telemetry', 'Use my chats to improve Sol', {
               description: 'Share agent chat telemetry to help us improve Sol.',
