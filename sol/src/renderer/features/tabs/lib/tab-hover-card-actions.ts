@@ -57,6 +57,7 @@ export type HoverCardActionDispatcher<Event extends HoverCardActionEvent = Hover
   scheduleSplitMenu: (event: Event) => void
   setActiveTab: (tabId: number) => Promise<void> | void
   setTabPinned: (tabId: number, pinned: boolean) => void
+  splitSourceWithActiveTab: (sourceTabId: number) => Promise<void> | void
   splitSourceWithNewTab: (sourceTabId: number) => Promise<void> | void
 }
 
@@ -196,7 +197,7 @@ export async function dispatchTabHoverCardAction<Event extends HoverCardActionEv
     }
     dispatcher.clearSplitMenuTimer()
     dispatcher.hideOpenSplitMenu()
-    await dispatcher.splitSourceWithNewTab(event.tabId)
+    await dispatcher.splitSourceWithActiveTab(event.tabId)
     return
   }
 

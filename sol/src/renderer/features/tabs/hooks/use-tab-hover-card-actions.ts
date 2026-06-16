@@ -87,6 +87,13 @@ export function useTabHoverCardActions() {
     [],
   )
 
+  const splitSourceWithActiveTab = React.useCallback(
+    async (sourceTabId: number) => {
+      await latestActionsRef.current.splitTabWithTab(sourceTabId, 'right')
+    },
+    [],
+  )
+
   const splitSourceWithExistingTab = React.useCallback(
     async (sourceTabId: number, selectedTabId: number) => {
       if (sourceTabId === selectedTabId) return
@@ -178,6 +185,7 @@ export function useTabHoverCardActions() {
         scheduleSplitMenu,
         setActiveTab: latestActionsRef.current.setActiveTab,
         setTabPinned: latestActionsRef.current.setTabPinned,
+        splitSourceWithActiveTab,
         splitSourceWithNewTab,
       })
     },
@@ -185,6 +193,7 @@ export function useTabHoverCardActions() {
       clearSplitMenuTimer,
       hideOpenSplitMenu,
       scheduleSplitMenu,
+      splitSourceWithActiveTab,
       splitSourceWithNewTab,
     ],
   )

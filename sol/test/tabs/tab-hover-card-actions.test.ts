@@ -44,6 +44,9 @@ function createDispatcher(
       calls.push(['setActiveTab', tabId])
     },
     setTabPinned: (tabId, pinned) => calls.push(['setTabPinned', tabId, pinned]),
+    splitSourceWithActiveTab: async (sourceTabId) => {
+      calls.push(['splitSourceWithActiveTab', sourceTabId])
+    },
     splitSourceWithNewTab: async (sourceTabId) => {
       calls.push(['splitSourceWithNewTab', sourceTabId])
     },
@@ -150,14 +153,14 @@ test('bookmark action removes exact URL matches when already bookmarked', async 
   ])
 })
 
-test('split click routes canonical and legacy ids to the new-tab split action', async () => {
+test('split click routes canonical and legacy ids to the active-tab split action', async () => {
   for (const buttonId of [HOVER_CARD_SPLIT_BUTTON_ID, LEGACY_HOVER_CARD_SPLIT_BUTTON_ID]) {
     const { calls, dispatcher } = createDispatcher([{ tabId: 1, url: 'https://example.com/' }])
     await dispatchTabHoverCardAction({ action: 'click', buttonId, tabId: 1 }, dispatcher)
     assert.deepEqual(calls, [
       ['clearSplitMenuTimer'],
       ['hideOpenSplitMenu'],
-      ['splitSourceWithNewTab', 1],
+      ['splitSourceWithActiveTab', 1],
     ])
   }
 })
