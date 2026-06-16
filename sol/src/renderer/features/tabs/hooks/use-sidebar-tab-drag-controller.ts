@@ -32,6 +32,27 @@ function summarizeDomRect(rect: DOMRect) {
   }
 }
 
+function rectContainsPointer(rect: DOMRect, pointer: { x: number; y: number }) {
+  return (
+    pointer.x >= rect.left &&
+    pointer.x <= rect.right &&
+    pointer.y >= rect.top &&
+    pointer.y <= rect.bottom
+  )
+}
+
+function readPointerDownTabRect(
+  event: ReactPointerEvent<HTMLElement>,
+  tabElement: HTMLElement | null,
+) {
+  const pointer = { x: event.clientX, y: event.clientY }
+  const tabElementRect = tabElement?.getBoundingClientRect() ?? null
+  if (tabElementRect && rectContainsPointer(tabElementRect, pointer)) {
+    return tabElementRect
+  }
+  return event.currentTarget.getBoundingClientRect()
+}
+
 type UseSidebarTabDragControllerOptions = {
   createSidebarDragPreviewSnapshot: (
     tabId: number,
@@ -78,11 +99,9 @@ export function useSidebarTabDragController({
       if (event.button !== 0) return
       tabHoverCard.hide()
       const tab = entry.tab
-      selectTabSynchronously(tab.tabId)
       const tabElement = tabElementRefs.current.get(tab.tabId) ?? null
-      const tabRect =
-        tabElement?.getBoundingClientRect() ??
-        event.currentTarget.getBoundingClientRect()
+      const tabRect = readPointerDownTabRect(event, tabElement)
+      selectTabSynchronously(tab.tabId)
       const sourceGroupPlaceholder = buildSidebarDragSourceGroupPlaceholder({
         group,
         leaves: entry.leaves,
@@ -159,11 +178,9 @@ export function useSidebarTabDragController({
       if (event.button !== 0) return
       tabHoverCard.hide()
       const tab = entry.tab
-      selectTabSynchronously(tab.tabId)
       const tabElement = tabElementRefs.current.get(tab.tabId) ?? null
-      const tabRect =
-        tabElement?.getBoundingClientRect() ??
-        event.currentTarget.getBoundingClientRect()
+      const tabRect = readPointerDownTabRect(event, tabElement)
+      selectTabSynchronously(tab.tabId)
       onBeforeDragStart({
         activeDrag: {
           draggedTabIds: entry.leaves.map((leaf) => leaf.tabId),
@@ -214,11 +231,9 @@ export function useSidebarTabDragController({
       if (event.button !== 0) return
       tabHoverCard.hide()
       const tab = entry.tab
-      selectTabSynchronously(tab.tabId)
       const tabElement = tabElementRefs.current.get(tab.tabId) ?? null
-      const tabRect =
-        tabElement?.getBoundingClientRect() ??
-        event.currentTarget.getBoundingClientRect()
+      const tabRect = readPointerDownTabRect(event, tabElement)
+      selectTabSynchronously(tab.tabId)
       onBeforeDragStart({
         activeDrag: {
           draggedTabIds: entry.leaves.map((leaf) => leaf.tabId),
