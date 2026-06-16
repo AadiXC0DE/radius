@@ -66,6 +66,39 @@ type RendererLoadTarget =
   | { type: 'file'; value: string }
 
 const RENDERER_LOAD_RETRY_DELAYS_MS = [250, 1000] as const
+const STARTUP_TRACE_ARGUMENT_PREFIX = '--browser-shell-startup-trace-id='
+let startupTraceSequence = 0
+
+function createStartupTraceId(): string {
+  startupTraceSequence += 1
+  return `${Date.now().toString(36)}-${startupTraceSequence.toString(36)}`
+}
+
+function describeStartupError(error: unknown): Record<string, unknown> {
+  if (error instanceof Error) {
+    return {
+      name: error.name,
+      message: error.message,
+      stack: error.stack,
+    }
+  }
+  return { message: String(error) }
+}
+
+function startupDebug(event: string, detail: Record<string, unknown> = {}): void {
+  const payload = {
+    event,
+    at: new Date().toISOString(),
+    uptimeMs: Math.round(process.uptime() * 1000),
+    pid: process.pid,
+    ...detail,
+  }
+  try {
+    console.info('[browser-shell:startup]', JSON.stringify(payload))
+  } catch {
+    console.info('[browser-shell:startup]', event, detail)
+  }
+}
 
 export function buildWindowOptions(
   bounds?: Rectangle,
@@ -111,35 +144,104 @@ function resolveRendererLoadTarget(): RendererLoadTarget {
   return { type: 'file', value: join(__dirname, '../renderer/index.html') }
 }
 
-function requestRendererLoad(window: BrowserWindow, target: RendererLoadTarget): Promise<void> {
-  return target.type === 'url'
+function requestRendererLoad(
+  window: BrowserWindow,
+  target: RendererLoadTarget,
+  traceId: string,
+  attempt: 'initial' | 'retry',
+): Promise<void> {
+  const startedAt = Date.now()
+  startupDebug('renderer-load:start', {
+    traceId,
+    windowId: window.id,
+    attempt,
+    targetType: target.type,
+    target: target.value,
+    currentUrl: window.webContents.getURL(),
+    isVisible: window.isVisible(),
+  })
+
+  const loadPromise = target.type === 'url'
     ? window.loadURL(target.value)
     : window.loadFile(target.value)
+  void loadPromise
+    .then(() => {
+      startupDebug('renderer-load:resolved', {
+        traceId,
+        windowId: window.id,
+        attempt,
+        elapsedMs: Date.now() - startedAt,
+        currentUrl: window.webContents.getURL(),
+      })
+    })
+    .catch((error) => {
+      startupDebug('renderer-load:rejected', {
+        traceId,
+        windowId: window.id,
+        attempt,
+        elapsedMs: Date.now() - startedAt,
+        currentUrl: window.webContents.getURL(),
+        error: describeStartupError(error),
+      })
+    })
+  return loadPromise
 }
 
-function loadRenderer(window: BrowserWindow): void {
+function loadRenderer(window: BrowserWindow, traceId: string): void {
   const target = resolveRendererLoadTarget()
+  startupDebug('renderer-load:target-resolved', {
+    traceId,
+    windowId: window.id,
+    targetType: target.type,
+    target: target.value,
+    isVisible: window.isVisible(),
+  })
   let initialLoadError: unknown = null
-  void requestRendererLoad(window, target).catch((error) => {
+  void requestRendererLoad(window, target, traceId, 'initial').catch((error) => {
     initialLoadError = error
   })
 
   for (const delay of RENDERER_LOAD_RETRY_DELAYS_MS) {
     setTimeout(() => {
-      if (window.isDestroyed()) return
+      if (window.isDestroyed()) {
+        startupDebug('renderer-load:retry-skip-destroyed', {
+          traceId,
+          delayMs: delay,
+        })
+        return
+      }
       const currentURL = window.webContents.getURL()
-      if (currentURL && currentURL !== 'about:blank') return
+      if (window.webContents.isLoading()) {
+        startupDebug('renderer-load:retry-skip-still-loading', {
+          traceId,
+          windowId: window.id,
+          delayMs: delay,
+          currentUrl: currentURL,
+        })
+        return
+      }
+      if (currentURL && currentURL !== 'about:blank') {
+        startupDebug('renderer-load:retry-skip-url-present', {
+          traceId,
+          windowId: window.id,
+          delayMs: delay,
+          currentUrl: currentURL,
+        })
+        return
+      }
 
       const details: Record<string, unknown> = {
+        traceId,
+        windowId: window.id,
+        delayMs: delay,
         target: target.value,
       }
       if (initialLoadError) {
-        details.initialError = initialLoadError instanceof Error
-          ? initialLoadError.message
-          : String(initialLoadError)
+        details.initialError = describeStartupError(initialLoadError)
       }
       console.warn('[browser-shell] host renderer remained blank after startup load; retrying', details)
-      void requestRendererLoad(window, target).catch((error) => {
+      startupDebug('renderer-load:retrying-blank-window', details)
+      void requestRendererLoad(window, target, traceId, 'retry').catch((error) => {
         console.error('[browser-shell] failed to retry host renderer load', error)
       })
     }, delay)
@@ -214,6 +316,7 @@ function syncNativeBrowserTabRestore(
 }
 
 export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): BrowserWindow {
+  const traceId = createStartupTraceId()
   const {
     beforeLoad,
     bounds,
@@ -224,6 +327,16 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     show = true,
     tabSessionWindowId,
   } = options
+  const requestedShow = show
+  startupDebug('browser-window:create-request', {
+    traceId,
+    profileId,
+    hasBounds: Boolean(bounds),
+    show,
+    partition,
+    hasBrowserTabSessionWindow: Boolean(browserTabSessionWindow),
+    tabSessionWindowId: tabSessionWindowId ?? null,
+  })
   const persistedWindowState = browserTabSessionWindow?.window
     ?? readTabSessionWindowState(profileId ?? null, tabSessionWindowId)
   const initialWindowState = resolveInitialBrowserWindowState(
@@ -233,15 +346,76 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
   const initialTabSession = browserTabSessionWindow ?? (tabSessionWindowId
     ? readTabSessionSnapshot(profileId ?? null, tabSessionWindowId)
     : null)
-  const window = new BrowserWindow(buildWindowOptions(
+  const additionalArguments = [
+    ...initialTabSessionArguments(initialTabSession),
+    `${STARTUP_TRACE_ARGUMENT_PREFIX}${traceId}`,
+  ]
+  const windowOptions = buildWindowOptions(
     initialWindowState.bounds,
-    show,
-    initialTabSessionArguments(initialTabSession),
+    false,
+    additionalArguments,
     initialTabSession,
     partition,
-  ))
+  )
+  startupDebug('browser-window:options-resolved', {
+    traceId,
+    profileId,
+    requestedShow,
+    createShow: windowOptions.show,
+    paintWhenInitiallyHidden: windowOptions.paintWhenInitiallyHidden,
+    transparent: windowOptions.transparent,
+    backgroundColor: windowOptions.backgroundColor,
+    vibrancy: windowOptions.vibrancy,
+    visualEffectState: windowOptions.visualEffectState,
+    titleBarStyle: windowOptions.titleBarStyle,
+    hasPreload: Boolean(windowOptions.webPreferences?.preload),
+    partition: windowOptions.webPreferences?.partition ?? null,
+    argumentCount: additionalArguments.length,
+    initialTabCount: initialTabSession?.tabs.length ?? 0,
+    initialActiveTabIndex: initialTabSession?.activeTabIndex ?? null,
+    initialWindowState,
+  })
+  const window = new BrowserWindow(windowOptions)
   const windowId = window.id
   const { webContents } = window
+  let shownAfterReady = false
+  const showWindowAfterReady = (reason: string) => {
+    if (!requestedShow) return
+    if (window.isDestroyed()) return
+    if (shownAfterReady || window.isVisible()) {
+      startupDebug('browser-window:show-after-ready-skip', {
+        traceId,
+        windowId,
+        profileId,
+        reason,
+        requestedShow,
+        shownAfterReady,
+        isVisible: window.isVisible(),
+        currentUrl: webContents.getURL(),
+      })
+      return
+    }
+    shownAfterReady = true
+    startupDebug('browser-window:show-after-ready', {
+      traceId,
+      windowId,
+      profileId,
+      reason,
+      requestedShow,
+      currentUrl: webContents.getURL(),
+    })
+    window.show()
+  }
+  startupDebug('browser-window:constructed', {
+    traceId,
+    windowId,
+    profileId,
+    requestedShow,
+    isVisible: window.isVisible(),
+    isFocused: window.isFocused(),
+    currentUrl: webContents.getURL(),
+    bounds: window.getBounds(),
+  })
   keepTrafficLightsVisibleInFullscreen(window)
   syncNativeBrowserTabRestore(window, initialTabSession)
   if (tabSessionWindowId) {
@@ -253,14 +427,155 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     window.maximize()
   }
 
-  webContents.on('console-message', (_event, _level, message) => {
+  window.on('show', () => {
+    startupDebug('browser-window:show', {
+      traceId,
+      windowId,
+      profileId,
+      requestedShow,
+      currentUrl: webContents.getURL(),
+      bounds: window.getBounds(),
+    })
+  })
+  window.on('ready-to-show', () => {
+    startupDebug('browser-window:ready-to-show', {
+      traceId,
+      windowId,
+      profileId,
+      requestedShow,
+      currentUrl: webContents.getURL(),
+      isVisible: window.isVisible(),
+    })
+    showWindowAfterReady('ready-to-show')
+  })
+  window.on('focus', () => {
+    startupDebug('browser-window:focus', {
+      traceId,
+      windowId,
+      profileId,
+      currentUrl: webContents.getURL(),
+    })
+  })
+  window.on('unresponsive', () => {
+    startupDebug('browser-window:unresponsive', {
+      traceId,
+      windowId,
+      profileId,
+      currentUrl: webContents.getURL(),
+    })
+  })
+  window.on('responsive', () => {
+    startupDebug('browser-window:responsive', {
+      traceId,
+      windowId,
+      profileId,
+      currentUrl: webContents.getURL(),
+    })
+  })
+  webContents.on('did-start-navigation', (_event, url, isInPlace, isMainFrame, frameProcessId, frameRoutingId) => {
+    startupDebug('webcontents:did-start-navigation', {
+      traceId,
+      windowId,
+      profileId,
+      url,
+      isInPlace,
+      isMainFrame,
+      frameProcessId,
+      frameRoutingId,
+    })
+  })
+  webContents.on('did-start-loading', () => {
+    startupDebug('webcontents:did-start-loading', {
+      traceId,
+      windowId,
+      profileId,
+      currentUrl: webContents.getURL(),
+      isLoading: webContents.isLoading(),
+    })
+  })
+  webContents.on('dom-ready', () => {
+    startupDebug('webcontents:dom-ready', {
+      traceId,
+      windowId,
+      profileId,
+      currentUrl: webContents.getURL(),
+      isVisible: window.isVisible(),
+    })
+  })
+  webContents.on('did-frame-finish-load', (_event, isMainFrame, frameProcessId, frameRoutingId) => {
+    startupDebug('webcontents:did-frame-finish-load', {
+      traceId,
+      windowId,
+      profileId,
+      currentUrl: webContents.getURL(),
+      isMainFrame,
+      frameProcessId,
+      frameRoutingId,
+    })
+  })
+  webContents.on('did-finish-load', () => {
+    startupDebug('webcontents:did-finish-load', {
+      traceId,
+      windowId,
+      profileId,
+      currentUrl: webContents.getURL(),
+      title: webContents.getTitle(),
+      isVisible: window.isVisible(),
+    })
+  })
+  webContents.on('did-stop-loading', () => {
+    startupDebug('webcontents:did-stop-loading', {
+      traceId,
+      windowId,
+      profileId,
+      currentUrl: webContents.getURL(),
+      isLoading: webContents.isLoading(),
+    })
+  })
+  webContents.on('preload-error', (_event, preloadPath, error) => {
+    startupDebug('webcontents:preload-error', {
+      traceId,
+      windowId,
+      profileId,
+      preloadPath,
+      error: describeStartupError(error),
+    })
+  })
+  webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    if (message.includes('[browser-shell:startup]')) {
+      startupDebug('webcontents:startup-console-message', {
+        traceId,
+        windowId,
+        profileId,
+        level,
+        line,
+        sourceId,
+        message,
+        currentUrl: webContents.getURL(),
+      })
+    }
     console.log(message)
   })
   webContents.on('render-process-gone', (_event, details) => {
+    startupDebug('webcontents:render-process-gone', {
+      traceId,
+      windowId,
+      profileId,
+      details,
+    })
     console.error('[browser-shell] render-process-gone', JSON.stringify({ ...details, profileId }))
     captureHostWindowRenderProcessGone(webContents, details, { profileId, windowId })
   })
   webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
+    showWindowAfterReady('did-fail-load')
+    startupDebug('webcontents:did-fail-load', {
+      traceId,
+      windowId,
+      profileId,
+      errorCode,
+      errorDescription,
+      validatedURL,
+    })
     console.error(
       '[browser-shell] did-fail-load',
       JSON.stringify({
@@ -279,13 +594,29 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     })
   })
   window.on('closed', () => {
+    startupDebug('browser-window:closed', {
+      traceId,
+      windowId,
+      profileId,
+    })
     console.error('[browser-shell] window closed')
     addHostWindowClosedBreadcrumb(webContents, { profileId, windowId })
     const closedTabSessionWindowId = releaseTabSessionWindowId(windowId)
     onClosed?.(windowId, { tabSessionWindowId: closedTabSessionWindowId })
   })
 
+  startupDebug('browser-window:before-load-callback:start', {
+    traceId,
+    windowId,
+    profileId,
+    hasBeforeLoad: Boolean(beforeLoad),
+  })
   beforeLoad?.(window)
-  loadRenderer(window)
+  startupDebug('browser-window:before-load-callback:end', {
+    traceId,
+    windowId,
+    profileId,
+  })
+  loadRenderer(window, traceId)
   return window
 }
