@@ -82,15 +82,28 @@ export function registerNavigationHistoryMenuHandlers(): void {
 
       return new Promise<NavigationHistoryMenuShowResponse>((resolve) => {
         let didResolve = false
-        const resolveIndex = (index: number | null) => {
+        const resolveResult = (result: NavigationHistoryMenuShowResponse) => {
           if (didResolve) return
           didResolve = true
-          resolve({ index })
+          resolve(result)
+        }
+        const resolveIndex = (index: number | null) => {
+          resolveResult({ index })
         }
         const items: MenuItemConstructorOptions[] = entries.map((entry) => ({
           label: menuLabelForEntry(entry),
           click: () => resolveIndex(entry.index),
         }))
+
+        if (request?.direction === 'back') {
+          items.push(
+            { type: 'separator' },
+            {
+              label: 'Show full history',
+              click: () => resolveResult({ index: null, action: 'show-full-history' }),
+            },
+          )
+        }
 
         const menu = Menu.buildFromTemplate(items)
         menu.popup({

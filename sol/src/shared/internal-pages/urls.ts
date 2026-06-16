@@ -12,6 +12,7 @@ export const CHROME_NEWTAB_URL = 'chrome://newtab'
 export const CHROME_NEW_TAB_PAGE_URL = 'chrome://new-tab-page'
 export const DOWNLOADS_URL = 'sol://downloads'
 export const CHROME_DOWNLOADS_URL = 'chrome://downloads'
+export const CHROME_HISTORY_URL = 'chrome://history'
 export const CHROME_PRINT_URL = 'chrome://print'
 
 const SOL_INTERNAL_PAGE_HOSTS = new Set([
