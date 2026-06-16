@@ -4022,7 +4022,6 @@ html, body, #app {
   justify-content: center;
   border: none;
   background: transparent;
-  cursor: pointer;
   border-radius: 4px;
   color: inherit;
   opacity: 0;
@@ -4622,7 +4621,6 @@ html, body, #app {
   border-radius: 4px;
   background: transparent;
   color: inherit;
-  cursor: pointer;
   opacity: 0;
   padding: 0;
   -webkit-app-region: no-drag;
@@ -4709,7 +4707,6 @@ html, body, #app {
    * affordance against the bright tab titles above. Brightens to the
    * row's primary text colour on hover (see selector below). */
   color: var(--theme-fg-muted);
-  cursor: pointer;
   font-size: 12px;
   -webkit-app-region: no-drag;
   font-family: inherit;
