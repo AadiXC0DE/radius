@@ -18,6 +18,7 @@ import {
 } from '@renderer/features/navigation/lib/navigation-history-menu'
 import type { NavigationHistoryDirection } from '@shared/navigation/contracts'
 import { BrowserFrameBenchmarkProfiler } from '@renderer/features/shell/components/browser-frame-benchmark-profiler'
+import { CHROME_HISTORY_URL } from '@shared/internal-pages/urls'
 
 const iconButtonClass = (disabled: boolean) =>
   `flex size-7 items-center justify-center rounded-md transition-colors ${
@@ -219,10 +220,12 @@ export default function BrowserTopBar({
 
       if (typeof result?.index === 'number') {
         goToNavigationHistoryIndex(webContents, result.index)
+      } else if (result?.action === 'show-full-history') {
+        onSubmit(CHROME_HISTORY_URL)
       }
       return true
     },
-    [webContents],
+    [onSubmit, webContents],
   )
 
   return (
