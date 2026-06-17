@@ -258,6 +258,63 @@ test('browser harness skill hint loads only the matching domain and small workfl
   })
 })
 
+test('browser harness skill hint resolves bundled site skills from the current browser domain', async () => {
+  await withTempWorkspace(async (workspaceRoot) => {
+    const solBrowserHome = process.env.SOL_BROWSER_HOME
+    assert.ok(solBrowserHome)
+    const staleGithubSkillDir = join(solBrowserHome, 'skills', 'github')
+    await mkdir(staleGithubSkillDir, { recursive: true })
+    await writeFile(join(staleGithubSkillDir, 'SKILL.md'), [
+      '---',
+      'name: github',
+      'description: stale user copy',
+      '---',
+      '',
+      '# Stale user GitHub skill',
+      '',
+      'stale-user-github-marker',
+      '',
+    ].join('\n'), 'utf8')
+    emitSkillsChanged()
+
+    const githubHint = await buildBrowserHarnessSkillHint(
+      workspaceRoot,
+      makeContext('https://github.com/sandbox-technologies/inspector/pull/205'),
+    )
+
+    assert.match(githubHint, /## Browser Harness Site Skill: github\.com/)
+    assert.match(githubHint, /# GitHub/)
+    assert.match(githubHint, /Source skill path: .*sol\/assets\/default-skills\/github\/SKILL\.md/)
+    assert.match(githubHint, /Reference files available next to this skill:[\s\S]*sol\/assets\/default-skills\/github\/references\/pr-review\.md/)
+    assert.doesNotMatch(githubHint, /stale-user-github-marker/)
+    assert.doesNotMatch(githubHint, /# Figma/)
+
+    const staleCurrentTabContext = makeContext('about:blank')
+    staleCurrentTabContext.browserUrl = 'https://github.com/sandbox-technologies/inspector/pull/205'
+    const activeUrlHint = await buildBrowserHarnessSkillHint(workspaceRoot, staleCurrentTabContext)
+    assert.match(activeUrlHint, /## Browser Harness Site Skill: github\.com/)
+    assert.match(activeUrlHint, /# GitHub/)
+
+    const enterpriseGitHubHint = await buildBrowserHarnessSkillHint(
+      workspaceRoot,
+      makeContext('https://github.company.com/sandbox-technologies/inspector/pull/205'),
+    )
+    assert.match(enterpriseGitHubHint, /## Browser Harness Site Skill: github\.com/)
+    assert.match(enterpriseGitHubHint, /GH_HOST=<hostname>/)
+
+    const figmaHint = await buildBrowserHarnessSkillHint(
+      workspaceRoot,
+      makeContext('https://www.figma.com/design/abc/Brand?node-id=2-2747'),
+    )
+
+    assert.match(figmaHint, /## Browser Harness Site Skill: figma\.com/)
+    assert.match(figmaHint, /# Figma/)
+    assert.match(figmaHint, /Source skill path: .*sol\/assets\/default-skills\/figma\/SKILL\.md/)
+    assert.match(figmaHint, /Reference files available next to this skill:[\s\S]*sol\/assets\/default-skills\/figma\/references\/dev-mode-read\.md/)
+    assert.doesNotMatch(figmaHint, /# GitHub/)
+  })
+})
+
 test('browser harness skill hint refreshes the system prompt after skills changes', async () => {
   await withTempWorkspace(async (workspaceRoot) => {
     const initial = await buildBrowserHarnessSkillHint(workspaceRoot, undefined)
@@ -506,8 +563,13 @@ test('browser harness exposes the active native surface and keeps legacy RPC ren
   assert.match(workspaceSource, /BROWSER_HARNESS_SYSTEM_SKILL_ID = 'sol-browser-harness'/)
   assert.match(workspaceSource, /stripSkillFrontmatter/)
   assert.match(workspaceSource, /loadBrowserHarnessAgentPrompt/)
-  assert.match(browserHarnessPrompt, /Browser tools: browser_observe, browser_navigate, browser_tabs, browser_claim_tab, browser_run, browser_save_skill\./)
+  assert.match(browserHarnessPrompt, /Browser tools: browser_observe, browser_navigate, browser_tabs, browser_claim_tab, browser_run, browser_save_skill, done/)
+  assert.match(browserHarnessPrompt, /web_search is available for current and factual information/)
   assert.match(browserHarnessPrompt, /tools:\n  - browser_observe[\s\S]*  - figma_copy_svg/)
+  assert.match(browserHarnessPrompt, /## Sharing progress updates/)
+  assert.match(browserHarnessPrompt, /Use existing browser authentication when available/)
+  assert.match(agentSystemPrompt, /Follow the injected Browser Harness system skill/)
+  assert.doesNotMatch(agentSystemPrompt, /The efficient default path is browser_run/)
   assert.match(browserHarnessPrompt, /tab\.query\.searchPage/)
   assert.match(browserHarnessPrompt, /tab\.query\.findText/)
   assert.match(browserHarnessPrompt, /tab\.query\.findElements/)
@@ -563,7 +625,7 @@ test('browser harness exposes the active native surface and keeps legacy RPC ren
   assert.doesNotMatch(nativeSource, /allowDisallowedInitialTarget: true \}\)\n\s*const viewport/)
   assert.match(runtimeExtensionAggregate, /redactedBrowserHarnessValue/)
   assert.match(runtimeExtensionAggregate, /\[image data omitted\]/)
-  assert.match(agentSystemPrompt, /Use existing browser authentication when available/)
+  assert.match(browserHarnessPrompt, /Use existing browser authentication when available/)
 })
 
 test('browser harness run VM exposes persistent Playwright-shaped workbench primitives', async () => {
@@ -594,8 +656,8 @@ test('browser harness run VM exposes persistent Playwright-shaped workbench prim
     join(repoRoot, 'sol/src/main/features/browser-harness/user-runtime/facades/clipboard.ts'),
     'utf8',
   )
-  const agentSystemPrompt = await readFile(
-    join(runtimeExtensionDir, 'agent-system-prompt.md'),
+  const browserHarnessPrompt = await readFile(
+    join(repoRoot, 'sol/assets/default-skills/sol-browser-harness/SKILL.md'),
     'utf8',
   )
   const runtimeExtensionAggregate = await readRuntimeExtensionAggregate()
@@ -630,9 +692,9 @@ test('browser harness run VM exposes persistent Playwright-shaped workbench prim
   assert.match(runtimeSource, /targetId: `wc:\$\{wc\.id\}`/)
   assert.match(runtimeSource, /isRegExpLike/)
   assert.match(runtimeSource, /namePattern/)
-  assert.match(agentSystemPrompt, /do not call browser_tabs or browser_claim_tab just to confirm/)
-  assert.match(agentSystemPrompt, /try tab\.solwright\.selectOption or tab\.solwright role\/text locators/)
-  assert.match(agentSystemPrompt, /avoid spending a turn narrating DOM-topology guesses/)
+  assert.match(browserHarnessPrompt, /do not call browser_tabs or browser_claim_tab just to confirm/)
+  assert.match(browserHarnessPrompt, /Use tab\.solwright\.selectOption/)
+  assert.match(browserHarnessPrompt, /avoid spending a turn narrating DOM-topology guesses/)
   assert.match(runtimeSource, /parseBrowserRunLocatorSelector/)
   assert.match(runtimeSource, /function locatorActionSucceeded/)
   assert.match(runtimeSource, /\(result as Record<string, unknown>\)\.ok === false/)
@@ -683,15 +745,15 @@ test('browser harness run VM exposes persistent Playwright-shaped workbench prim
   assert.match(runtimeSource, /document\.readyState !== "loading" && !!document\.body/)
   // keypress accepts the bare-string form, consistent with scroll's positional form
   assert.match(runtimeInputSource, /if \(typeof input === 'string'\) \{/)
-  assert.match(agentSystemPrompt, /persistent JavaScript workbench/)
-  assert.match(agentSystemPrompt, /tab\.solwright\.selectOption/)
-  assert.match(agentSystemPrompt, /tab\.solwright\.expectPopup/)
-  assert.match(agentSystemPrompt, /tab\.playwright/)
-  assert.match(agentSystemPrompt, /frameLocator/)
-  assert.match(agentSystemPrompt, /auto-scroll/)
-  assert.match(agentSystemPrompt, /globalThis\.\*/)
-  assert.match(agentSystemPrompt, /fetch/)
+  assert.match(browserHarnessPrompt, /persistent JavaScript workbench/)
+  assert.match(browserHarnessPrompt, /tab\.solwright\.selectOption/)
+  assert.match(browserHarnessPrompt, /tab\.solwright\.expectPopup/)
+  assert.match(browserHarnessPrompt, /tab\.playwright/)
+  assert.match(browserHarnessPrompt, /frameLocator/)
+  assert.match(browserHarnessPrompt, /auto-scroll/)
+  assert.match(browserHarnessPrompt, /globalThis\.\*/)
+  assert.match(browserHarnessPrompt, /fetch/)
   assert.match(runtimeExtensionAggregate, /AbortController/)
-  assert.match(agentSystemPrompt, /sleep/)
-  assert.match(agentSystemPrompt, /Never read, request, type, return, or expose hidden input values/)
+  assert.match(browserHarnessPrompt, /sleep/)
+  assert.match(browserHarnessPrompt, /Never read or return hidden input values/)
 })

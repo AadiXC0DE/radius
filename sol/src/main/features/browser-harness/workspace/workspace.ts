@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 import { writeUtf8File } from '../../../lib/encoding/safe-utf8.ts'
 import {
+  getDefaultSkillPaths,
   getSkill,
   onSkillsChanged,
   stripSkillFrontmatter,
@@ -14,6 +15,18 @@ import {
 import { BROWSER_HARNESS_EXTENSION_ID } from './browser-harness-ids.ts'
 
 const BROWSER_HARNESS_SYSTEM_SKILL_ID = 'sol-browser-harness'
+const BROWSER_HARNESS_SITE_SKILLS = [
+  {
+    skillId: 'figma',
+    label: 'figma.com',
+    matches: (url: URL) => isFigmaHost(url.hostname),
+  },
+  {
+    skillId: 'github',
+    label: 'github.com',
+    matches: (url: URL) => isGitHubHost(url.hostname),
+  },
+] as const
 
 let browserHarnessAgentPromptCache: string | null = null
 
@@ -76,16 +89,107 @@ export function sanitizeHarnessPathSegment(raw: string, fallback: string): strin
   return safe || fallback
 }
 
-export function domainFromHarnessContext(
-  context: SolAgentHostBrowserHarnessContext | undefined,
-): string | null {
-  const rawUrl = context?.currentBrowserTab?.url ?? context?.browserUrl
-  if (!rawUrl) return null
+function parseHarnessUrl(rawUrl: string | undefined): URL | null {
+  const trimmed = rawUrl?.trim()
+  if (!trimmed) return null
   try {
-    return new URL(rawUrl).hostname
+    return new URL(trimmed)
   } catch {
     return null
   }
+}
+
+function urlsFromHarnessContext(
+  context: SolAgentHostBrowserHarnessContext | undefined,
+): URL[] {
+  const urls: URL[] = []
+  const seen = new Set<string>()
+  for (const rawUrl of [context?.browserUrl, context?.currentBrowserTab?.url]) {
+    const url = parseHarnessUrl(rawUrl)
+    if (!url || seen.has(url.href)) continue
+    seen.add(url.href)
+    urls.push(url)
+  }
+  return urls
+}
+
+export function domainFromHarnessContext(
+  context: SolAgentHostBrowserHarnessContext | undefined,
+): string | null {
+  return urlsFromHarnessContext(context)[0]?.hostname.toLowerCase() ?? null
+}
+
+function isFigmaHost(hostname: string): boolean {
+  const normalized = hostname.toLowerCase()
+  return normalized === 'figma.com' || normalized.endsWith('.figma.com')
+}
+
+function isGitHubHost(hostname: string): boolean {
+  const normalized = hostname.toLowerCase()
+  return /(^|[.-])github([.-]|$)/.test(normalized)
+}
+
+type BundledSiteSkill = {
+  content: string
+  path: string
+  referencePaths: string[]
+}
+
+async function readBundledSkillReferencePaths(skillDir: string): Promise<string[]> {
+  const referencesDir = path.join(skillDir, 'references')
+  try {
+    const entries = await readdir(referencesDir, { withFileTypes: true })
+    return entries
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+      .map((entry) => path.join(referencesDir, entry.name))
+      .sort()
+  } catch {
+    return []
+  }
+}
+
+async function readBundledSiteSkill(skillId: string): Promise<BundledSiteSkill | null> {
+  const skillPath = getDefaultSkillPaths().find((candidate) => path.basename(path.dirname(candidate)) === skillId)
+  if (!skillPath) return null
+
+  const content = await readIfExists(skillPath)
+  if (!content?.trim()) return null
+  return {
+    content,
+    path: skillPath,
+    referencePaths: await readBundledSkillReferencePaths(path.dirname(skillPath)),
+  }
+}
+
+function formatBundledSiteSkillPrompt(skill: BundledSiteSkill): string {
+  const parts = [
+    stripSkillFrontmatter(skill.content).trim(),
+    '',
+    `Source skill path: ${skill.path}`,
+  ]
+  if (skill.referencePaths.length > 0) {
+    parts.push(
+      'Reference files available next to this skill:',
+      ...skill.referencePaths.map((referencePath) => `- ${referencePath}`),
+    )
+  }
+  return parts.join('\n')
+}
+
+async function loadResolvedSiteSkillPrompts(
+  context: SolAgentHostBrowserHarnessContext | undefined,
+): Promise<string[]> {
+  const urls = urlsFromHarnessContext(context)
+  if (urls.length === 0) return []
+
+  const parts: string[] = []
+  for (const rule of BROWSER_HARNESS_SITE_SKILLS) {
+    if (!urls.some((url) => rule.matches(url))) continue
+    const skill = await readBundledSiteSkill(rule.skillId)
+    if (!skill) continue
+    parts.push('', `## Browser Harness Site Skill: ${rule.label}`, formatBundledSiteSkillPrompt(skill))
+  }
+  return parts
 }
 
 function ensureExtension(value: string, extension: string): string {
@@ -259,6 +363,8 @@ export async function buildBrowserHarnessSkillHint(
   context: SolAgentHostBrowserHarnessContext | undefined,
 ): Promise<string> {
   const parts = [await loadBrowserHarnessAgentPrompt()]
+
+  parts.push(...(await loadResolvedSiteSkillPrompts(context)))
 
   const domain = domainFromHarnessContext(context)
   if (domain) {

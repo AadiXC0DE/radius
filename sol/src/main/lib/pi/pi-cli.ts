@@ -34,7 +34,7 @@ const PI_INSPECTOR_RUNTIME_EXTENSION_FILENAME = 'pi-inspector-runtime-extension.
 // provider process exits during startup before `set_model` can respond.
 const MINIMUM_PI_NODE_RUNTIME_VERSION = '22.19.0'
 
-export const PI_CODING_AGENT_VERSION = '0.74.0'
+export const PI_CODING_AGENT_VERSION = '0.79.1'
 
 function unique<T>(items: T[]): T[] {
   return Array.from(new Set(items))

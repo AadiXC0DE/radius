@@ -329,6 +329,8 @@ test('browser-shell skills service seeds bundled Sol skills into the central Sol
       'browser_claim_tab',
       'browser_run',
       'browser_save_skill',
+      'web_search',
+      'done',
       'figma_copy_svg',
     ])
     assert.match(stripSkillFrontmatter(harness.content ?? ''), /^## Browser Harness/)
