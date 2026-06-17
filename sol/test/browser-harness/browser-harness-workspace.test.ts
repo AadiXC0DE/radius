@@ -565,6 +565,7 @@ test('browser harness exposes the active native surface and keeps legacy RPC ren
   assert.match(workspaceSource, /loadBrowserHarnessAgentPrompt/)
   assert.match(browserHarnessPrompt, /Browser tools: browser_observe, browser_navigate, browser_tabs, browser_claim_tab, browser_run, browser_save_skill, done/)
   assert.match(browserHarnessPrompt, /web_search is available for current and factual information/)
+  assert.match(browserHarnessPrompt, /Figma and GitHub browser site skills are intentionally not top-level agent skills/)
   assert.match(browserHarnessPrompt, /tools:\n  - browser_observe[\s\S]*  - figma_copy_svg/)
   assert.match(browserHarnessPrompt, /## Sharing progress updates/)
   assert.match(browserHarnessPrompt, /Use existing browser authentication when available/)

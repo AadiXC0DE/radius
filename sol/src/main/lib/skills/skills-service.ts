@@ -15,6 +15,7 @@ import {
 import {
   getDefaultSkillPaths,
   getDefaultSkillRoots,
+  isBrowserHarnessSiteSkillId,
   seedBundledDefaultSkills,
 } from './default-skills.ts'
 import {
@@ -220,6 +221,7 @@ async function loadSkillsRegistryUncached(): Promise<SkillsRegistry> {
       if (!entry.isDirectory() || byId.has(entry.name)) continue
       const read = await readSkillFromDir(entry.name, source, state)
       if (read?.skill.enabled) {
+        if (isBrowserHarnessSiteSkillId(read.skill.id)) continue
         byId.set(read.skill.id, read)
         if (!read.skill.hidden && !read.skill.system) {
           skills.push(read.skill)

@@ -3,8 +3,17 @@ import { cp, mkdir } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const DEFAULT_SOL_SKILL_IDS = ['sol-browser-harness', 'captcha-solver', 'github', 'figma'] as const
+const SEEDED_SOL_SKILL_IDS = ['sol-browser-harness', 'captcha-solver'] as const
+const BROWSER_HARNESS_SITE_SKILL_IDS = ['github', 'figma'] as const
+const DEFAULT_SOL_SKILL_IDS = [
+  ...SEEDED_SOL_SKILL_IDS,
+  ...BROWSER_HARNESS_SITE_SKILL_IDS,
+] as const
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url))
+
+export function isBrowserHarnessSiteSkillId(skillId: string): boolean {
+  return (BROWSER_HARNESS_SITE_SKILL_IDS as readonly string[]).includes(skillId)
+}
 
 function uniquePaths(paths: string[]): string[] {
   return Array.from(new Set(paths.map((item) => resolve(item))))
@@ -55,6 +64,7 @@ export async function seedBundledDefaultSkills(solSkillsDir: string): Promise<vo
     const sourceSkillDir = dirname(sourceSkillPath)
     const skillId = sourceSkillDir.split(/[\\/]/).pop()
     if (!skillId) continue
+    if (isBrowserHarnessSiteSkillId(skillId)) continue
 
     const destinationSkillDir = join(solSkillsDir, skillId)
     const destinationSkillPath = join(destinationSkillDir, 'SKILL.md')
