@@ -283,7 +283,7 @@ test('Sol packages Pi runtime with browser harness tools and RPC bridge', async 
   assert.match(runtimeExtension, /browser_claim_tab/)
   assert.match(runtimeExtension, /browser_run/)
   assert.match(runtimeExtension, /browser_save_skill/)
-  assert.match(runtimeExtension, /name: 'done'/)
+  assert.doesNotMatch(runtimeExtension, /name: 'done'/)
   assert.match(runtimeExtension, /pi\.registerTool/)
   assert.match(runtimeExtension, /parameters: BrowserObserveParams/)
   assert.match(runtimeExtension, /parameters: WebSearchParams/)
@@ -314,7 +314,6 @@ test('Sol packages Pi runtime with browser harness tools and RPC bridge', async 
       'browser_claim_tab',
       'browser_run',
       'browser_save_skill',
-      'done',
     ],
   )
   assert.match(runtimeExtension, /if \(!\(BROWSER_HARNESS_TOOL_NAMES as readonly string\[\]\)\.includes\(definition\.name\)\) continue/)

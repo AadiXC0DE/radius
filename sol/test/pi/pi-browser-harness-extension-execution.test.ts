@@ -329,7 +329,6 @@ test('Pi browser harness extension executes tools through RPC and preserves grou
     const browserClaimTab = registeredTools.get('browser_claim_tab')
     const browserRun = registeredTools.get('browser_run')
     const browserSaveSkill = registeredTools.get('browser_save_skill')
-    const done = registeredTools.get('done')
     assert.deepEqual([...registeredTools.keys()].sort(), [
       'browser_claim_tab',
       'browser_navigate',
@@ -337,7 +336,6 @@ test('Pi browser harness extension executes tools through RPC and preserves grou
       'browser_run',
       'browser_save_skill',
       'browser_tabs',
-      'done',
       'figma_copy_svg',
       'web_search',
     ])
@@ -346,7 +344,6 @@ test('Pi browser harness extension executes tools through RPC and preserves grou
     assert.equal(typeof browserClaimTab?.execute, 'function')
     assert.equal(typeof browserRun?.execute, 'function')
     assert.equal(typeof browserSaveSkill?.execute, 'function')
-    assert.equal(typeof done?.execute, 'function')
     assert.equal(browserRun.parameters.type, 'object')
 
     const observeResult = await browserObserve.execute('observe-call', { visibleDom: true }, undefined, undefined, {})
@@ -390,12 +387,6 @@ test('Pi browser harness extension executes tools through RPC and preserves grou
     }, undefined, undefined, {})
     assert.equal(saveResult.isError, undefined)
     assert.equal(existsSync(savedSkillPath), true)
-
-    const doneResult = await done.execute('done-call', {
-      message: 'HARNESS_SMOKE_OK Button clicked by harness true',
-    }, undefined, undefined, {})
-    assert.equal(doneResult.isError, undefined)
-    assert.equal(doneResult.details.done, true)
 
     const finalAnswer = `HARNESS_SMOKE_OK ${runResult.details.result.status} ${String(runResult.details.result.clicked)}`
     assert.equal(finalAnswer, 'HARNESS_SMOKE_OK Button clicked by harness true')

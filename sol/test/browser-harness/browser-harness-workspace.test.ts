@@ -460,7 +460,6 @@ test('browser harness exposes the active native surface and keeps legacy RPC ren
       'browser_claim_tab',
       'browser_run',
       'browser_save_skill',
-      'done',
     ],
   )
 
@@ -471,10 +470,10 @@ test('browser harness exposes the active native surface and keeps legacy RPC ren
     'browser_claim_tab',
     'browser_run',
     'browser_save_skill',
-    'done',
   ]) {
     assert.match(runtimeExtensionAggregate, new RegExp(`name: '${method}'`))
   }
+  assert.doesNotMatch(runtimeExtensionAggregate, /name: 'done'/)
 
   for (const method of [
     'browser_state',
@@ -507,7 +506,7 @@ test('browser harness exposes the active native surface and keeps legacy RPC ren
   assert.match(workspaceSource, /BROWSER_HARNESS_SYSTEM_SKILL_ID = 'sol-browser-harness'/)
   assert.match(workspaceSource, /stripSkillFrontmatter/)
   assert.match(workspaceSource, /loadBrowserHarnessAgentPrompt/)
-  assert.match(browserHarnessPrompt, /Browser tools: browser_observe, browser_navigate, browser_tabs, browser_claim_tab, browser_run, browser_save_skill, done/)
+  assert.match(browserHarnessPrompt, /Browser tools: browser_observe, browser_navigate, browser_tabs, browser_claim_tab, browser_run, browser_save_skill\./)
   assert.match(browserHarnessPrompt, /tools:\n  - browser_observe[\s\S]*  - figma_copy_svg/)
   assert.match(browserHarnessPrompt, /tab\.query\.searchPage/)
   assert.match(browserHarnessPrompt, /tab\.query\.findText/)

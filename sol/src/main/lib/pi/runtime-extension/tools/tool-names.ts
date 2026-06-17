@@ -16,7 +16,6 @@ export const BROWSER_HARNESS_TOOL_NAMES = [
   'browser_claim_tab',
   'browser_run',
   'browser_save_skill',
-  'done',
 ] as const
 
 export type BrowserHarnessToolName = (typeof BROWSER_HARNESS_TOOL_NAMES)[number]
