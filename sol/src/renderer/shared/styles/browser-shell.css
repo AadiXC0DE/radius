@@ -3998,6 +3998,7 @@ html, body, #app {
 }
 
 .tabs-sidebar__title-cluster {
+  --tab-audio-inline-gap: 5px;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -4018,21 +4019,32 @@ html, body, #app {
 }
 
 .tabs-sidebar__audio-indicator {
-  width: 14px;
+  --tab-audio-fade-delay: 3000ms;
+  --tab-audio-fade-duration: 180ms;
+  --tab-audio-collapse-delay: 3180ms;
+  width: 0;
   height: 14px;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: center;
   color: inherit;
-  opacity: 1;
+  margin-inline-start: calc(var(--tab-audio-inline-gap, 0px) * -1);
+  opacity: 0;
+  overflow: hidden;
   pointer-events: none;
   transform: translateY(0.5px);
-  transition: opacity 180ms ease;
+  transition:
+    opacity var(--tab-audio-fade-duration) ease var(--tab-audio-fade-delay),
+    width 0ms linear var(--tab-audio-collapse-delay),
+    margin-inline-start 0ms linear var(--tab-audio-collapse-delay);
 }
 
-.tabs-sidebar__audio-indicator[data-audio-activity='fading'] {
-  opacity: 0;
+.tabs-sidebar__audio-indicator[data-audible='true'] {
+  width: 14px;
+  margin-inline-start: 0;
+  opacity: 1;
+  transition-delay: 0ms, 0ms, 0ms;
 }
 
 [data-browser-chrome-title-typing='true'] {
@@ -4600,6 +4612,7 @@ html, body, #app {
 }
 
 .tabs-sidebar__split-focus {
+  --tab-audio-inline-gap: 4px;
   display: flex;
   min-width: 0;
   flex: 1;
@@ -6040,6 +6053,7 @@ html, body, #app {
 
 /* Tab title */
 .tab-title-cluster {
+  --tab-audio-inline-gap: 4px;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -6220,21 +6234,32 @@ html, body, #app {
 }
 
 .tab-audio-indicator {
-  width: 14px;
+  --tab-audio-fade-delay: 3000ms;
+  --tab-audio-fade-duration: 180ms;
+  --tab-audio-collapse-delay: 3180ms;
+  width: 0;
   height: 14px;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: center;
   color: var(--window-c-text);
-  opacity: 1;
+  margin-inline-start: calc(var(--tab-audio-inline-gap, 0px) * -1);
+  opacity: 0;
+  overflow: hidden;
   pointer-events: none;
   transform: translateY(0.5px);
-  transition: opacity 180ms ease;
+  transition:
+    opacity var(--tab-audio-fade-duration) ease var(--tab-audio-fade-delay),
+    width 0ms linear var(--tab-audio-collapse-delay),
+    margin-inline-start 0ms linear var(--tab-audio-collapse-delay);
 }
 
-.tab-audio-indicator[data-audio-activity='fading'] {
-  opacity: 0;
+.tab-audio-indicator[data-audible='true'] {
+  width: 14px;
+  margin-inline-start: 0;
+  opacity: 1;
+  transition-delay: 0ms, 0ms, 0ms;
 }
 
 .tab[data-width-mode='collapsed'] .tab-close {
@@ -6303,6 +6328,7 @@ html, body, #app {
 }
 
 .tab-split-focus {
+  --tab-audio-inline-gap: 4px;
   display: flex;
   min-width: 0;
   flex: 1;
