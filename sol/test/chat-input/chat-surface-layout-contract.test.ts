@@ -51,6 +51,10 @@ const chatPageShellPath = join(
   import.meta.dirname,
   '../../../packages/chat-ui/src/shells/ChatPageShell.tsx',
 )
+const permissionSelectorPath = join(
+  import.meta.dirname,
+  '../../../packages/chat-ui/src/composer/PermissionSelector.tsx',
+)
 
 test('chat surface input wrapper matches desktop docked and fullscreen geometry', async () => {
   const source = await readFile(layoutPath, 'utf8')
@@ -528,9 +532,10 @@ test('start-chat composer does not inherit the profile-tinted card glow', async 
 })
 
 test('start-chat permissions menu stacks above the project row without hiding branch controls', async () => {
-  const [css, startChatSplitSurfaceSource] = await Promise.all([
+  const [css, startChatSplitSurfaceSource, permissionSelectorSource] = await Promise.all([
     readFile(browserShellCssPath, 'utf8'),
     readFile(startChatSplitSurfacePath, 'utf8'),
+    readFile(permissionSelectorPath, 'utf8'),
   ])
 
   assert.doesNotMatch(
@@ -540,14 +545,19 @@ test('start-chat permissions menu stacks above the project row without hiding br
   )
   assert.match(
     css,
-    /\.start-chat-split-surface__composer\s*\{[^}]*z-index:\s*2;/s,
-    'the composer layer should sit above the project row so its downward menu covers only the overlapping area',
+    /\.start-chat-split-surface__composer\s*\{[^}]*z-index:\s*1;/s,
+    'the composer layer should not sit above visible project row controls',
   )
   assert.match(
     css,
-    /\.start-chat-split-surface__project-row\s*\{[^}]*z-index:\s*1;/s,
-    'the project row should stay visible below the composer layer, preserving the branch picker',
+    /\.start-chat-split-surface__project-row\s*\{[^}]*z-index:\s*2;/s,
+    'the project row should stay interactive above the composer layer',
   )
+  assert.match(permissionSelectorSource, /import \{ createPortal \} from 'react-dom'/)
+  assert.match(permissionSelectorSource, /createPortal\(/)
+  assert.match(permissionSelectorSource, /document\.body/)
+  assert.match(permissionSelectorSource, /data-chat-permission-menu/)
+  assert.match(permissionSelectorSource, /PERMISSION_SELECTOR_DROPDOWN_Z_INDEX = 50/)
   assert.doesNotMatch(
     css,
     /\.start-chat-split-surface__project-row\[data-permission-menu-open='true'\]/,

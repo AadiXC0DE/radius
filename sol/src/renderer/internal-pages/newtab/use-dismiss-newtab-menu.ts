@@ -5,12 +5,14 @@ import type { NewtabMenu } from './helpers/control-options'
 interface UseDismissNewtabMenuOptions {
   activeMenu: NewtabMenu
   cardRef: React.RefObject<HTMLDivElement | null>
+  portalOwnerId: string
   onDismiss: () => void
 }
 
 export function useDismissNewtabMenu({
   activeMenu,
   cardRef,
+  portalOwnerId,
   onDismiss,
 }: UseDismissNewtabMenuOptions): void {
   React.useEffect(() => {
@@ -28,12 +30,15 @@ export function useDismissNewtabMenu({
         ) {
           return
         }
-        // Some dropdown surfaces render through React portals so they can
-        // escape local stacking contexts. Clicks inside those portaled surfaces
-        // live outside the card, so allow-list them explicitly here.
+        // Portaled dropdown surfaces live outside the card. Scope those
+        // dismissal exceptions to this newtab instance and active menu so
+        // another mounted dropdown cannot keep the current menu open.
+        const ownedPortalMenu = target.closest<HTMLElement>(
+          '[data-newtab-menu-owner][data-newtab-menu]',
+        )
         if (
-          target.closest('.newtab-dropdown-menu')
-          || target.closest('.newtab-project-dropdown')
+          ownedPortalMenu?.dataset.newtabMenuOwner === portalOwnerId
+          && ownedPortalMenu.dataset.newtabMenu === activeMenu
         ) {
           return
         }
@@ -51,5 +56,5 @@ export function useDismissNewtabMenu({
       document.removeEventListener('pointerdown', handlePointerDown, true)
       document.removeEventListener('keydown', handleKeyDown, true)
     }
-  }, [activeMenu, cardRef, onDismiss])
+  }, [activeMenu, cardRef, onDismiss, portalOwnerId])
 }

@@ -393,7 +393,7 @@ export default function NewTab() {
   const branchTriggerRef = React.useRef<HTMLButtonElement | null>(null)
   const [branchMenuStyle, setBranchMenuStyle] = React.useState<React.CSSProperties | null>(null)
   const [modelMenuFocusRequest, setModelMenuFocusRequest] = React.useState(0)
-  const { activeMenu, cardRef, toggleMenu, closeMenu } = useNewtabMenuState()
+  const { activeMenu, cardRef, portalOwnerId, toggleMenu, closeMenu } = useNewtabMenuState()
   const {
     branchOptions,
     branchNames,
@@ -867,6 +867,8 @@ export default function NewTab() {
                         isOpen={activeMenu === 'permissions'}
                         options={PERMISSION_OPTIONS}
                         selectedValue={permissionLabel}
+                        menuId="permissions"
+                        portalOwnerId={portalOwnerId}
                         getOptionIcon={renderPermissionOptionIcon}
                         onSelect={selectPermission}
                       >
@@ -974,6 +976,8 @@ export default function NewTab() {
                   recentProjects={recentProjects}
                   attachedProjectPath={projectAttachment.projectPath}
                   attachedProjectLabel={projectAttachment.projectLabel}
+                  menuId="project"
+                  portalOwnerId={portalOwnerId}
                   onSelectRecentProject={handleSelectRecentProject}
                   onPickProject={handleAttachProject}
                   onClearAttachedProject={handleRemoveProject}
