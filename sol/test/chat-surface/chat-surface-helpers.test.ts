@@ -66,6 +66,40 @@ test('buildUserMessageEntries surfaces htmlContent metadata when present', () =>
   assert.equal(entries[0].text, '<p>hello</p>')
 })
 
+test('buildUserMessageEntries surfaces page reference metadata when present', () => {
+  const entries = buildUserMessageEntries([
+    {
+      id: 'u1',
+      role: 'user',
+      parts: [{ type: 'text', text: 'look here' } as never],
+      metadata: {
+        pageReferences: [
+          {
+            id: 'tab:4',
+            path: 'browser-tab',
+            kind: 'browser-tab',
+            tabId: 'tab:4',
+            label: 'X Home',
+            url: 'https://x.com/home',
+          },
+          { id: 123, path: 'browser-tab', label: 'bad' },
+        ],
+      },
+    } as never,
+  ])
+
+  assert.deepEqual(entries[0].pageReferences, [
+    {
+      id: 'tab:4',
+      path: 'browser-tab',
+      kind: 'browser-tab',
+      tabId: 'tab:4',
+      label: 'X Home',
+      url: 'https://x.com/home',
+    },
+  ])
+})
+
 test('buildUserMessageEntryRecords reuses unchanged entries when a follow-up is appended', () => {
   const firstUser = {
     id: 'u1',

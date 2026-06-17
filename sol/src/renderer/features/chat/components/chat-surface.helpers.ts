@@ -8,6 +8,7 @@
 import type * as React from 'react'
 
 import type { ChatAttachment, ChatMessage } from '@inspector/contracts'
+import type { PageReferenceLike } from '@inspector/chat-ui/UserMessage'
 import type {
   AgentEventItem,
   AgentRunEntry,
@@ -37,6 +38,7 @@ export interface UserMessageEntry {
   modelId?: string
   sentAt?: number
   imageAttachments: ChatAttachment[]
+  pageReferences?: PageReferenceLike[]
 }
 
 export interface UserMessageEntryRecord {
@@ -95,6 +97,36 @@ function extractTextFromParts(parts: ChatMessage['parts'] | undefined): string {
     .join('\n')
 }
 
+function pageReferencesFromMetadata(metadata: ChatMessage['metadata']): PageReferenceLike[] {
+  const raw = metadata?.pageReferences
+  if (!Array.isArray(raw)) return []
+
+  return raw.flatMap((entry): PageReferenceLike[] => {
+    if (!entry || typeof entry !== 'object') return []
+    const candidate = entry as Partial<PageReferenceLike>
+    if (
+      typeof candidate.id !== 'string' ||
+      typeof candidate.path !== 'string' ||
+      typeof candidate.label !== 'string'
+    ) {
+      return []
+    }
+    const kind = candidate.kind
+    return [{
+      id: candidate.id,
+      path: candidate.path,
+      label: candidate.label,
+      ...(kind === 'browser-tab' || kind === 'tab-group' || kind === 'all-tabs' || kind === 'web-url'
+        ? { kind }
+        : {}),
+      ...(typeof candidate.tabId === 'string' ? { tabId: candidate.tabId } : {}),
+      ...(typeof candidate.workspacePath === 'string' ? { workspacePath: candidate.workspacePath } : {}),
+      ...(typeof candidate.favicon === 'string' ? { favicon: candidate.favicon } : {}),
+      ...(typeof candidate.url === 'string' ? { url: candidate.url } : {}),
+    }]
+  })
+}
+
 function createUserMessageEntry(
   message: ChatMessage,
   messageIndex: number,
@@ -136,6 +168,7 @@ function createUserMessageEntry(
       : undefined,
     sentAt,
     imageAttachments: message.metadata?.imageAttachments ?? [],
+    pageReferences: pageReferencesFromMetadata(message.metadata),
   }
 }
 

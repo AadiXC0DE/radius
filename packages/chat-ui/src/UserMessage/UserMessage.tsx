@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Globe2,
   Maximize2,
   MousePointer2,
   Pencil,
@@ -35,7 +36,9 @@ const defaultResolveAttachmentUrl = (attachment: ExistingAttachmentEntry): strin
 
 type SentAttachmentPreviewItem = {
   id: string
-  src: string
+  kind: 'image' | 'page'
+  src?: string
+  icon?: React.ReactNode
   title: string
   subtitle: string
 }
@@ -45,6 +48,20 @@ const SENT_ATTACHMENT_STACK_LAYOUTS = [
   { right: -8, top: 19, rotate: 3, scale: 0.92, opacity: 1 },
   { right: -14, top: 0, rotate: 8, scale: 0.84, opacity: 1 },
 ]
+
+function renderPageReferenceIcon(reference: { favicon?: string; label: string }): React.ReactNode {
+  if (reference.favicon) {
+    return (
+      <img
+        src={reference.favicon}
+        alt=""
+        className="h-6 w-6 rounded-md"
+        draggable={false}
+      />
+    )
+  }
+  return <Globe2 className="h-5 w-5 text-blue-500" />
+}
 
 function getSentAttachmentTitle(title: string | undefined): string {
   const trimmed = title?.trim()
@@ -59,6 +76,52 @@ function SentAttachmentCard({
   className?: string
 }) {
   const [isModalOpen, setIsModalOpen] = React.useState(false)
+  const thumbnail = (
+    <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[7px] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.10)] dark:bg-neutral-900">
+      {item.kind === 'image' ? (
+        <span
+          className="h-full w-full bg-cover bg-center"
+          aria-hidden="true"
+          style={{ backgroundImage: `url("${item.src}")` }}
+        />
+      ) : (
+        item.icon ?? <Globe2 className="h-5 w-5 text-blue-500" />
+      )}
+    </span>
+  )
+  const content = (
+    <>
+      {thumbnail}
+      <span className="min-w-0 flex-1">
+        <span
+          className="block truncate text-[13px] font-medium leading-4 text-neutral-900 dark:text-neutral-100"
+          title={item.title}
+        >
+          {item.title}
+        </span>
+        <span
+          className="block truncate text-[13px] leading-4 text-neutral-500 dark:text-neutral-400"
+          title={item.subtitle}
+        >
+          {item.subtitle}
+        </span>
+      </span>
+    </>
+  )
+
+  if (item.kind === 'page') {
+    return (
+      <div
+        className={cn(
+          'flex h-[54px] min-w-0 items-center gap-2 overflow-hidden rounded-[9px] bg-neutral-100/95 px-2 py-1.5 text-left shadow-[0_2px_8px_rgba(15,23,42,0.13)] ring-1 ring-black/[0.03] backdrop-blur-sm dark:bg-neutral-800/95 dark:ring-white/[0.05]',
+          className,
+        )}
+        data-prevent-edit="true"
+      >
+        {content}
+      </div>
+    )
+  }
 
   return (
     <>
@@ -76,32 +139,12 @@ function SentAttachmentCard({
         }}
         aria-label={`Preview ${item.title}`}
       >
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[7px] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.10)] dark:bg-neutral-900">
-          <span
-            className="h-full w-full bg-cover bg-center"
-            aria-hidden="true"
-            style={{ backgroundImage: `url("${item.src}")` }}
-          />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span
-            className="block truncate text-[13px] font-medium leading-4 text-neutral-900 dark:text-neutral-100"
-            title={item.title}
-          >
-            {item.title}
-          </span>
-          <span
-            className="block truncate text-[13px] leading-4 text-neutral-500 dark:text-neutral-400"
-            title={item.subtitle}
-          >
-            {item.subtitle}
-          </span>
-        </span>
+        {content}
       </button>
 
       <ImagePreviewModal
         open={isModalOpen}
-        src={item.src}
+        src={item.src ?? ''}
         alt={item.title}
         onClose={() => setIsModalOpen(false)}
       />
@@ -332,23 +375,33 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
     'inline-flex size-6 items-center justify-center rounded-[9px] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 dark:text-neutral-500 dark:hover:bg-neutral-800 dark:hover:text-neutral-200'
   const inlineActionIconClassName = 'size-3.5 translate-y-[0.5px]'
   const shouldRenderRuntimeSelectors = shouldShowToolbar && !isEditing
-  const shouldRenderReadOnlyAttachmentPreview = isInlineReadOnly && hasAnyAttachments
+  const hasPageReferences = pageReferences.length > 0
+  const shouldRenderReadOnlyAttachmentPreview = isInlineReadOnly && (hasAnyAttachments || hasPageReferences)
   const sentAttachmentPreviewItems = React.useMemo<SentAttachmentPreviewItem[]>(
     () => [
+      ...pageReferences.map((reference) => ({
+        id: reference.id,
+        kind: 'page' as const,
+        icon: renderPageReferenceIcon(reference),
+        title: reference.label,
+        subtitle: reference.url ?? 'Website',
+      })),
       ...activeExistingAttachments.map((attachment) => ({
         id: attachment.id,
+        kind: 'image' as const,
         src: resolveAttachmentUrl(attachment),
         title: getSentAttachmentTitle(attachment.originalName),
         subtitle: 'Capture',
       })),
       ...newAttachments.map((attachment) => ({
         id: attachment.id,
+        kind: 'image' as const,
         src: attachment.previewUrl,
         title: getSentAttachmentTitle(attachment.originalName),
         subtitle: 'Capture',
       })),
     ],
-    [activeExistingAttachments, newAttachments, resolveAttachmentUrl],
+    [activeExistingAttachments, newAttachments, pageReferences, resolveAttachmentUrl],
   )
   const sentAttachmentPreviewKey =
     `${messageKey ?? ''}:${sentAttachmentPreviewItems.map((item) => item.id).join(',')}`
@@ -482,13 +535,14 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
               hasEndAdornment && 'pr-8',
             )}
           >
-            {pageReferences.length > 0 ? (
+            {pageReferences.length > 0 && !shouldRenderReadOnlyAttachmentPreview ? (
               <div className="-mx-1 flex flex-row gap-2 overflow-x-auto overflow-y-visible px-1 pt-1 scrollbar-hide">
                 {pageReferences.map((reference) => (
                   <PageReferenceCard
                     key={reference.id}
                     title={reference.label}
                     subtitle={reference.url}
+                    icon={renderPageReferenceIcon(reference)}
                   />
                 ))}
               </div>

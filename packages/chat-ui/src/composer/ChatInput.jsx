@@ -372,7 +372,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
             })}
               </div>) : null}
 
-            <TipTapEditor value={value} onChange={onChange} placeholder={placeholder} disabled={disabled} onKeyDown={handleEditorKeyDown} editorRef={editorRef} workspacePath={editor?.workspacePath} onEditorReady={(nextEditor) => {
+            <TipTapEditor value={value} onChange={onChange} onContentChange={editor?.onContentChange} placeholder={placeholder} disabled={disabled} onKeyDown={handleEditorKeyDown} editorRef={editorRef} workspacePath={editor?.workspacePath} onEditorReady={(nextEditor) => {
             editorRef.current = nextEditor;
             editor?.onEditorReady?.(editorRef);
         }} htmlValue={editor?.htmlValue} onFocus={() => {

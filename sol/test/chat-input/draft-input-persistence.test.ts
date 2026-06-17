@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
 import {
   createDraftInputPersistence,
   type DraftInputPersistenceIdentity,
+  type DraftInputPersistenceValue,
 } from '../../src/renderer/features/chat/host/hooks/draft-input-persistence.ts'
+import {
+  MAX_DRAFT_INPUT_HTML_VALUE_LENGTH,
+  normalizeDraftInputHtmlValue,
+} from '../../src/renderer/features/chat/host/hooks/use-draft-input.ts'
 
 function createTimerHarness() {
   let nextId = 1
@@ -33,9 +39,13 @@ function createTimerHarness() {
   }
 }
 
+function readRepoSource(relativePath: string): string {
+  return readFileSync(new URL(`../../${relativePath}`, import.meta.url), 'utf8')
+}
+
 test('draft input persistence debounces repeated keystroke updates', () => {
   const timers = createTimerHarness()
-  const persisted: Array<{ identity: DraftInputPersistenceIdentity; value: string }> = []
+  const persisted: Array<{ identity: DraftInputPersistenceIdentity; value: DraftInputPersistenceValue }> = []
   const firstConversation = { scopeId: 'scope-1', conversationId: 'conversation-1' }
   const persistence = createDraftInputPersistence({
     persist: (identity, value) => persisted.push({ identity, value }),
@@ -43,10 +53,10 @@ test('draft input persistence debounces repeated keystroke updates', () => {
     clearTimeoutFn: timers.clearTimeoutFn,
   })
 
-  persistence.setBaseline(firstConversation, '')
-  persistence.schedule(firstConversation, 'h')
-  persistence.schedule(firstConversation, 'he')
-  persistence.schedule(firstConversation, 'hel')
+  persistence.setBaseline(firstConversation, { inputValue: '' })
+  persistence.schedule(firstConversation, { inputValue: 'h' })
+  persistence.schedule(firstConversation, { inputValue: 'he' })
+  persistence.schedule(firstConversation, { inputValue: 'hel' })
 
   assert.equal(persisted.length, 0)
   assert.equal(timers.pendingCount(), 1)
@@ -54,13 +64,13 @@ test('draft input persistence debounces repeated keystroke updates', () => {
   timers.flushAll()
 
   assert.deepEqual(persisted, [
-    { identity: firstConversation, value: 'hel' },
+    { identity: firstConversation, value: { inputValue: 'hel' } },
   ])
 })
 
 test('draft input persistence flushes immediately on blur or send', () => {
   const timers = createTimerHarness()
-  const persisted: Array<{ identity: DraftInputPersistenceIdentity; value: string }> = []
+  const persisted: Array<{ identity: DraftInputPersistenceIdentity; value: DraftInputPersistenceValue }> = []
   const firstConversation = { scopeId: 'scope-1', conversationId: 'conversation-1' }
   const persistence = createDraftInputPersistence({
     persist: (identity, value) => persisted.push({ identity, value }),
@@ -68,22 +78,22 @@ test('draft input persistence flushes immediately on blur or send', () => {
     clearTimeoutFn: timers.clearTimeoutFn,
   })
 
-  persistence.setBaseline(firstConversation, '')
-  persistence.schedule(firstConversation, 'hello')
+  persistence.setBaseline(firstConversation, { inputValue: '' })
+  persistence.schedule(firstConversation, { inputValue: 'hello' })
   persistence.flush()
   persistence.flush()
-  persistence.commit(firstConversation, '')
+  persistence.commit(firstConversation, { inputValue: '' })
 
   assert.equal(timers.pendingCount(), 0)
   assert.deepEqual(persisted, [
-    { identity: firstConversation, value: 'hello' },
-    { identity: firstConversation, value: '' },
+    { identity: firstConversation, value: { inputValue: 'hello' } },
+    { identity: firstConversation, value: { inputValue: '' } },
   ])
 })
 
 test('draft input persistence flushes the previous conversation before switching baselines', () => {
   const timers = createTimerHarness()
-  const persisted: Array<{ identity: DraftInputPersistenceIdentity; value: string }> = []
+  const persisted: Array<{ identity: DraftInputPersistenceIdentity; value: DraftInputPersistenceValue }> = []
   const firstConversation = { scopeId: 'scope-1', conversationId: 'conversation-1' }
   const secondConversation = { scopeId: 'scope-1', conversationId: 'conversation-2' }
   const persistence = createDraftInputPersistence({
@@ -92,15 +102,65 @@ test('draft input persistence flushes the previous conversation before switching
     clearTimeoutFn: timers.clearTimeoutFn,
   })
 
-  persistence.setBaseline(firstConversation, '')
-  persistence.schedule(firstConversation, 'first draft')
+  persistence.setBaseline(firstConversation, { inputValue: '' })
+  persistence.schedule(firstConversation, { inputValue: 'first draft' })
   persistence.flush()
-  persistence.setBaseline(secondConversation, 'saved second draft')
-  persistence.schedule(secondConversation, 'updated second draft')
+  persistence.setBaseline(secondConversation, { inputValue: 'saved second draft' })
+  persistence.schedule(secondConversation, { inputValue: 'updated second draft' })
   timers.flushAll()
 
   assert.deepEqual(persisted, [
-    { identity: firstConversation, value: 'first draft' },
-    { identity: secondConversation, value: 'updated second draft' },
+    { identity: firstConversation, value: { inputValue: 'first draft' } },
+    { identity: secondConversation, value: { inputValue: 'updated second draft' } },
   ])
+})
+
+test('draft input persistence carries bounded rich editor html', () => {
+  const timers = createTimerHarness()
+  const persisted: Array<{ identity: DraftInputPersistenceIdentity; value: DraftInputPersistenceValue }> = []
+  const firstConversation = { scopeId: 'scope-1', conversationId: 'conversation-1' }
+  const persistence = createDraftInputPersistence({
+    persist: (identity, value) => persisted.push({ identity, value }),
+    setTimeoutFn: timers.setTimeoutFn,
+    clearTimeoutFn: timers.clearTimeoutFn,
+  })
+
+  const html = '<p><span data-type="mention" data-id="tab:4" data-path="browser-tab">X</span></p>'
+  persistence.setBaseline(firstConversation, { inputValue: '' })
+  persistence.schedule(firstConversation, {
+    inputValue: 'X',
+    inputHtmlValue: html,
+  })
+  timers.flushAll()
+
+  assert.deepEqual(persisted, [
+    {
+      identity: firstConversation,
+      value: {
+        inputValue: 'X',
+        inputHtmlValue: html,
+      },
+    },
+  ])
+})
+
+test('draft html normalization drops empty and oversized rich drafts', () => {
+  assert.equal(normalizeDraftInputHtmlValue('<p></p>', ''), undefined)
+  assert.equal(normalizeDraftInputHtmlValue('<p>hello</p>', 'hello'), '<p>hello</p>')
+  assert.equal(
+    normalizeDraftInputHtmlValue('x'.repeat(MAX_DRAFT_INPUT_HTML_VALUE_LENGTH + 1), 'hello'),
+    undefined,
+  )
+})
+
+test('Sol composer wires rich draft html back into TipTap on conversation restore', () => {
+  const chatSurfaceSource = readRepoSource('src/renderer/features/chat/components/chat-surface.tsx')
+  const chatInputSource = readRepoSource('../packages/chat-ui/src/composer/ChatInput.tsx')
+  const tipTapEditorSource = readRepoSource('../packages/chat-ui/src/composer/TipTapEditor.tsx')
+
+  assert.match(chatSurfaceSource, /inputHtmlValue/)
+  assert.match(chatSurfaceSource, /htmlValue: inputHtmlValue/)
+  assert.match(chatSurfaceSource, /onContentChange: setInputContent/)
+  assert.match(chatInputSource, /onContentChange=\{editor\?\.onContentChange\}/)
+  assert.match(tipTapEditorSource, /onContentChange\(\{ text, html: currentEditor\.getHTML\(\) \}\)/)
 })

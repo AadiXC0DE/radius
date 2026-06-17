@@ -126,10 +126,22 @@ test('browser-shell skill mentions use the same blue token as file links', () =>
 })
 
 test('browser-shell skill menu preserves the last hovered selection after mouse leave', () => {
-  const skillSuggestionSource = readSolSource(
-    'src/renderer/features/chat/input/browser-shell-skill-suggestion.tsx',
+  const suggestionMenuSource = readSolSource(
+    'src/renderer/features/chat/input/browser-shell-suggestion-menu.tsx',
   )
 
-  assert.match(skillSuggestionSource, /onMouseEnter=\{\(\) => setSelectedIndex\(index\)\}/)
-  assert.doesNotMatch(skillSuggestionSource, /onMouseLeave=\{\(\) => setSelectedIndex\(0\)\}/)
+  assert.match(suggestionMenuSource, /onMouseEnter=\{\(\) => setSelectedIndex\(index\)\}/)
+  assert.doesNotMatch(suggestionMenuSource, /onMouseLeave=\{\(\) => setSelectedIndex\(0\)\}/)
+})
+
+test('browser-shell suggestion menu captures Tab before browser focus traversal', () => {
+  const suggestionMenuSource = readSolSource(
+    'src/renderer/features/chat/input/browser-shell-suggestion-menu.tsx',
+  )
+
+  assert.match(suggestionMenuSource, /const handleMenuKeyDown = React\.useCallback/)
+  assert.match(suggestionMenuSource, /event\.key === 'Enter' \|\| event\.key === 'Tab'/)
+  assert.match(suggestionMenuSource, /document\.addEventListener\('keydown', handleDocumentKeyDown, true\)/)
+  assert.match(suggestionMenuSource, /document\.removeEventListener\('keydown', handleDocumentKeyDown, true\)/)
+  assert.match(suggestionMenuSource, /onKeyDown: \(\{ event \}: \{ event: KeyboardEvent \}\) => handleMenuKeyDown\(event\)/)
 })

@@ -1,6 +1,7 @@
 import * as React from 'react'
 
 import type { ChatInputAttachmentItem } from '@inspector/chat-ui'
+import type { BrowserTabContext } from '@inspector/contracts'
 
 import {
   useChatHostActions,
@@ -37,6 +38,7 @@ export interface UseBrowserShellPageAttachmentArgs {
 
 export interface UseBrowserShellPageAttachmentResult {
   pageItem: ChatInputAttachmentItem | null
+  browserTabContext: BrowserTabContext | null
   removeCurrentTabAttachment: () => void
 }
 
@@ -151,6 +153,17 @@ export function useBrowserShellPageAttachment({
     }
   }, [conversationId, displayedSource])
 
+  const browserTabContext = React.useMemo<BrowserTabContext | null>(() => {
+    if (!displayedSource || browserTabId == null) return null
+
+    const subtitle = hostnameOrUrl(displayedSource.url)
+    return {
+      tabId: String(browserTabId),
+      title: displayedSource.title?.trim() || subtitle || displayedSource.url,
+      url: displayedSource.url,
+    }
+  }, [browserTabId, displayedSource])
+
   const removeCurrentTabAttachment = React.useCallback(() => {
     if (!conversationId) return
     hostActions.dismissCurrentTabAttachment(conversationId)
@@ -172,5 +185,5 @@ export function useBrowserShellPageAttachment({
     }
   }, [conversationId, publishedUrl, publishedTitle, hostActions])
 
-  return { pageItem, removeCurrentTabAttachment }
+  return { pageItem, browserTabContext, removeCurrentTabAttachment }
 }

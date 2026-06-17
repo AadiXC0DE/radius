@@ -630,6 +630,10 @@ export const useUserMessageState = (props) => {
                         path: reference.path,
                         label: reference.label,
                         id: reference.id,
+                        ...(reference.kind ? { kind: reference.kind } : {}),
+                        ...(reference.tabId ? { tabId: reference.tabId } : {}),
+                        ...(reference.url ? { url: reference.url } : {}),
+                        ...(reference.favicon ? { favicon: reference.favicon } : {}),
                     })),
                 ]
                 : fileMentions;

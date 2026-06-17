@@ -30,7 +30,7 @@ function createDefaultExtensions(placeholder) {
         }),
     ];
 }
-export function TipTapEditor({ value, onChange, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, onKeyDown, className = 'app-selection-surface chat-input-scroll w-full bg-transparent px-1 py-2.5 text-[15px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500 disabled:opacity-50 disabled:cursor-not-allowed resize-none overflow-y-auto', editorRef, workspacePath, onEditorReady, htmlValue, onFocus, onBlur, readOnlyMaxHeight, readOnlyCollapsedMaxHeight, readOnlyExpanded = false, onReadOnlyOverflowChange, extensions, immediatelyRender = false, }) {
+export function TipTapEditor({ value, onChange, onContentChange, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, onKeyDown, className = 'app-selection-surface chat-input-scroll w-full bg-transparent px-1 py-2.5 text-[15px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500 disabled:opacity-50 disabled:cursor-not-allowed resize-none overflow-y-auto', editorRef, workspacePath, onEditorReady, htmlValue, onFocus, onBlur, readOnlyMaxHeight, readOnlyCollapsedMaxHeight, readOnlyExpanded = false, onReadOnlyOverflowChange, extensions, immediatelyRender = false, }) {
     const containerRef = React.useRef(null);
     const editor = useEditor({
         immediatelyRender,
@@ -40,7 +40,13 @@ export function TipTapEditor({ value, onChange, placeholder = 'Plan, @ for conte
         onFocus: () => onFocus?.(),
         onBlur: () => onBlur?.(),
         onUpdate: ({ editor: currentEditor }) => {
-            onChange(currentEditor.getText());
+            const text = currentEditor.getText();
+            if (onContentChange) {
+                onContentChange({ text, html: currentEditor.getHTML() });
+            }
+            else {
+                onChange(text);
+            }
         },
         editorProps: {
             attributes: {

@@ -164,6 +164,38 @@ describe('UserMessage copy button', () => {
     expect(bubble?.textContent).not.toContain('screenshot.png')
   })
 
+  it('renders sent website references outside the read-only bubble', async () => {
+    await act(async () => {
+      root.render(
+        <UserMessage
+          text="what is happening here?"
+          visualStyle="inline-start"
+          providerOptions={[]}
+          modelOptions={[]}
+          turnIndex={0}
+          pageReferences={[
+            {
+              id: 'tab:4',
+              path: 'browser-tab',
+              kind: 'browser-tab',
+              tabId: 'tab:4',
+              label: 'X Home',
+              url: 'https://x.com/home',
+            },
+          ]}
+        />,
+      )
+    })
+
+    const bubble = container.querySelector<HTMLElement>('[data-chat-user-message-bubble="true"]')
+
+    expect(container.textContent).toContain('X Home')
+    expect(container.textContent).toContain('https://x.com/home')
+    expect(bubble?.textContent).toContain('what is happening here?')
+    expect(bubble?.textContent).not.toContain('X Home')
+    expect(bubble?.textContent).not.toContain('https://x.com/home')
+  })
+
   it('expands stacked sent attachments with the see all button', async () => {
     await act(async () => {
       root.render(

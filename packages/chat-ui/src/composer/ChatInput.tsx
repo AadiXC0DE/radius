@@ -616,6 +616,7 @@ export function ChatInput({
             <TipTapEditor
               value={value}
               onChange={onChange}
+              onContentChange={editor?.onContentChange}
               placeholder={placeholder}
               disabled={disabled}
               onKeyDown={handleEditorKeyDown}

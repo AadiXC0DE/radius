@@ -149,6 +149,7 @@ function BrowserShellUserMessageImpl({
       historyIndex={entry.messageIndex}
       turnIndex={entry.turnIndex}
       attachments={entry.imageAttachments}
+      pageReferences={entry.pageReferences}
       sentAt={entry.sentAt}
       copyText={args.copyText}
       providerOptions={PROVIDER_OPTIONS}

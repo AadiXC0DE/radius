@@ -1,5 +1,41 @@
 import type { SendMessageOptions } from '@inspector/chat-core'
+import type {
+  BrowserTabAttachmentDescriptor,
+  MentionContextDescriptor,
+} from '@inspector/contracts'
 import type { ResubmitMessageRequest } from '@inspector/chat-ui/UserMessage'
+
+import {
+  descriptorToTabAttachment,
+  partitionMentionContexts,
+} from '../../input/browser-shell-mention-context'
+
+function resubmitMentionContext(
+  mention: MentionContextDescriptor,
+): MentionContextDescriptor {
+  return {
+    path: mention.path,
+    ...(mention.kind ? { kind: mention.kind } : {}),
+    ...(mention.id ? { id: mention.id } : {}),
+    ...(mention.tabId ? { tabId: mention.tabId } : {}),
+    ...(mention.label ? { label: mention.label } : {}),
+    ...(mention.startLine != null ? { startLine: mention.startLine } : {}),
+    ...(mention.endLine != null ? { endLine: mention.endLine } : {}),
+    ...(mention.url ? { url: mention.url } : {}),
+    ...(mention.favicon ? { favicon: mention.favicon } : {}),
+  }
+}
+
+function tabAttachmentsFromMentionContexts(
+  mentionContexts: readonly MentionContextDescriptor[],
+): BrowserTabAttachmentDescriptor[] {
+  return partitionMentionContexts(mentionContexts).tabMentions
+    .map((mention) => descriptorToTabAttachment(mention))
+    .filter(
+      (attachment): attachment is BrowserTabAttachmentDescriptor =>
+        attachment !== null && attachment.tabIds.length > 0,
+    )
+}
 
 /**
  * Rebuild the `SendMessageOptions` body for a re-submission flow from
@@ -7,22 +43,17 @@ import type { ResubmitMessageRequest } from '@inspector/chat-ui/UserMessage'
  * popover.
  *
  * Only forwards the bits the chat backend actually consumes:
- *   - `mentionContexts` shaped down to the path/label/line-range tuple,
+ *   - `mentionContexts` shaped down to the tab/file fields the prompt path consumes,
  *   - `imageAttachments` passed through verbatim.
  */
 export function buildResubmitSendOptions(body: ResubmitMessageRequest['body']): SendMessageOptions {
+  const mentionContexts = body.mentionContexts?.map(resubmitMentionContext) ?? []
+  const tabAttachments = tabAttachmentsFromMentionContexts(mentionContexts)
+
   return {
     body: {
-      ...(body.mentionContexts
-        ? {
-            mentionContexts: body.mentionContexts.map((mention) => ({
-              path: mention.path,
-              label: mention.label,
-              startLine: mention.startLine,
-              endLine: mention.endLine,
-            })),
-          }
-        : {}),
+      ...(mentionContexts.length > 0 ? { mentionContexts } : {}),
+      ...(tabAttachments.length > 0 ? { tabAttachments } : {}),
       ...(body.imageAttachments ? { imageAttachments: body.imageAttachments } : {}),
     },
   }
