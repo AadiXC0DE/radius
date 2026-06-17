@@ -223,6 +223,31 @@ function readBundledBrowserHarnessSiteSkillContent(skillId: string): Promise<str
   return pending
 }
 
+function looksLikeBundledBrowserHarnessSiteSkill(read: SkillRead): boolean {
+  if (read.skill.author || read.skill.version) return false
+  const body = stripSkillFrontmatter(read.content)
+
+  if (read.skill.id === 'github') {
+    return /^# GitHub\b/m.test(body)
+      && (
+        body.includes('GH_HOST=<hostname>')
+        || body.includes('Never run `gh auth token`')
+        || body.includes('Pick the right channel')
+      )
+  }
+
+  if (read.skill.id === 'figma') {
+    return /^# Figma\b/m.test(body)
+      && (
+        body.includes('figmaApi')
+        || body.includes('multiplayer WebSocket')
+        || body.includes('logged-in browser session')
+      )
+  }
+
+  return false
+}
+
 async function isBundledBrowserHarnessSiteSkillRegistryEntry(
   read: SkillRead,
   source: SkillSource,
@@ -232,7 +257,8 @@ async function isBundledBrowserHarnessSiteSkillRegistryEntry(
   if (source.kind !== 'sol-user') return false
 
   const bundledContent = await readBundledBrowserHarnessSiteSkillContent(read.skill.id)
-  return bundledContent !== null && read.content === bundledContent
+  return (bundledContent !== null && read.content === bundledContent)
+    || looksLikeBundledBrowserHarnessSiteSkill(read)
 }
 
 async function loadSkillsRegistryUncached(): Promise<SkillsRegistry> {

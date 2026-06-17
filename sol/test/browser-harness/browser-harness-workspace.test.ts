@@ -303,7 +303,7 @@ test('browser harness skill hint resolves bundled site skills from the current b
     assert.doesNotMatch(evilGitHubHint, /GH_HOST=<hostname>/)
 
     const previousEnterpriseHosts = process.env.BROWSER_HARNESS_GITHUB_ENTERPRISE_HOSTS
-    process.env.BROWSER_HARNESS_GITHUB_ENTERPRISE_HOSTS = 'github.company.com'
+    process.env.BROWSER_HARNESS_GITHUB_ENTERPRISE_HOSTS = 'https://github.company.com:8443'
     try {
       const enterpriseGitHubHint = await buildBrowserHarnessSkillHint(
         workspaceRoot,

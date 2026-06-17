@@ -134,11 +134,26 @@ function isFigmaHost(hostname: string): boolean {
   return normalized === 'figma.com' || normalized.endsWith('.figma.com')
 }
 
+function normalizeConfiguredHost(value: string): string | null {
+  const trimmed = value.trim()
+  if (!trimmed) return null
+
+  const candidate = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)
+    ? trimmed
+    : `https://${trimmed}`
+  try {
+    return normalizeHostname(new URL(candidate).hostname)
+  } catch {
+    const fallback = trimmed.split('/')[0]?.split(':')[0]
+    return fallback ? normalizeHostname(fallback) : null
+  }
+}
+
 function configuredGitHubEnterpriseHosts(): string[] {
   return (process.env.BROWSER_HARNESS_GITHUB_ENTERPRISE_HOSTS ?? '')
     .split(/[,\s]+/)
-    .map((host) => normalizeHostname(host.trim()))
-    .filter(Boolean)
+    .map((host) => normalizeConfiguredHost(host))
+    .filter((host): host is string => Boolean(host))
 }
 
 function getGitHubCliHostsPath(): string {
@@ -153,7 +168,8 @@ function parseGitHubCliHosts(content: string): string[] {
   const hosts: string[] = []
   for (const line of content.split(/\r?\n/)) {
     const match = /^([a-zA-Z0-9.-]+):\s*$/.exec(line)
-    if (match) hosts.push(normalizeHostname(match[1]))
+    const host = match ? normalizeConfiguredHost(match[1]) : null
+    if (host) hosts.push(host)
   }
   return hosts
 }
