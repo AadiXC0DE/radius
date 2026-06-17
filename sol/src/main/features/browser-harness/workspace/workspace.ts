@@ -14,6 +14,18 @@ import {
 import { BROWSER_HARNESS_EXTENSION_ID } from './browser-harness-ids.ts'
 
 const BROWSER_HARNESS_SYSTEM_SKILL_ID = 'sol-browser-harness'
+const BROWSER_HARNESS_SITE_SKILLS = [
+  {
+    skillId: 'figma',
+    label: 'figma.com',
+    matches: (hostname: string) => hostname === 'figma.com' || hostname.endsWith('.figma.com'),
+  },
+  {
+    skillId: 'github',
+    label: 'github.com',
+    matches: (hostname: string) => hostname === 'github.com' || hostname.endsWith('.github.com'),
+  },
+] as const
 
 let browserHarnessAgentPromptCache: string | null = null
 
@@ -86,6 +98,22 @@ export function domainFromHarnessContext(
   } catch {
     return null
   }
+}
+
+async function loadResolvedSiteSkillPrompts(
+  context: SolAgentHostBrowserHarnessContext | undefined,
+): Promise<string[]> {
+  const domain = domainFromHarnessContext(context)?.toLowerCase()
+  if (!domain) return []
+
+  const parts: string[] = []
+  for (const rule of BROWSER_HARNESS_SITE_SKILLS) {
+    if (!rule.matches(domain)) continue
+    const skill = await getSkill(rule.skillId)
+    if (!skill.success || !skill.content?.trim()) continue
+    parts.push('', `## Browser Harness Site Skill: ${rule.label}`, stripSkillFrontmatter(skill.content).trim())
+  }
+  return parts
 }
 
 function ensureExtension(value: string, extension: string): string {
@@ -259,6 +287,8 @@ export async function buildBrowserHarnessSkillHint(
   context: SolAgentHostBrowserHarnessContext | undefined,
 ): Promise<string> {
   const parts = [await loadBrowserHarnessAgentPrompt()]
+
+  parts.push(...(await loadResolvedSiteSkillPrompts(context)))
 
   const domain = domainFromHarnessContext(context)
   if (domain) {
