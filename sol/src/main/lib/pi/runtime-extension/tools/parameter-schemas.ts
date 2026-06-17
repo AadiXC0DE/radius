@@ -111,11 +111,3 @@ export const BrowserSaveSkillParams: JsonSchema = {
     content: { type: 'string' },
   },
 }
-
-export const DoneParams: JsonSchema = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    message: { type: 'string' },
-  },
-}

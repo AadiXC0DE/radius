@@ -9,10 +9,10 @@ export const BROWSER_HARNESS_ACTIVE_TOOL_NAMES = [
   'browser_run',
   'browser_save_skill',
   'figma_copy_svg',
-  'done',
 ] as const
 
 export const BROWSER_HARNESS_LEGACY_TOOL_NAMES = [
+  'done',
   'browser_state',
   'browser_screenshot',
   'browser_visible_dom',
@@ -133,7 +133,7 @@ const TOOL_METADATA: Record<BrowserHarnessToolName, BrowserHarnessToolMetadata> 
   done: {
     name: 'done',
     layer: 'task',
-    active: true,
+    active: false,
     noun: 'browser task',
     runningTitle: 'Completing browser task',
     completedTitle: 'Completed browser task',
