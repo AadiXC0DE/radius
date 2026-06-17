@@ -119,14 +119,18 @@ export function domainFromHarnessContext(
   return urlsFromHarnessContext(context)[0]?.hostname.toLowerCase() ?? null
 }
 
+function normalizeHostname(hostname: string): string {
+  return hostname.toLowerCase().replace(/\.+$/, '')
+}
+
 function isFigmaHost(hostname: string): boolean {
-  const normalized = hostname.toLowerCase()
+  const normalized = normalizeHostname(hostname)
   return normalized === 'figma.com' || normalized.endsWith('.figma.com')
 }
 
 function isGitHubHost(hostname: string): boolean {
-  const normalized = hostname.toLowerCase()
-  return /(^|[.-])github([.-]|$)/.test(normalized)
+  const normalized = normalizeHostname(hostname)
+  return normalized === 'github.com' || normalized.endsWith('.github.com')
 }
 
 type BundledSiteSkill = {

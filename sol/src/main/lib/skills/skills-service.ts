@@ -59,6 +59,7 @@ const DEFAULT_SKILLS_CACHE_TTL_MS = 10_000
 
 let skillsCache: SkillsCacheEntry | null = null
 let skillHintCache: { expiresAt: number; value?: string; promise?: Promise<string> } | null = null
+const bundledBrowserHarnessSiteSkillContentCache = new Map<string, Promise<string | null>>()
 
 type SkillsChangeListener = () => void
 
@@ -116,6 +117,7 @@ export function getSkillsStatePath(): string {
 export function invalidateSkillsCache(): void {
   skillsCache = null
   skillHintCache = null
+  bundledBrowserHarnessSiteSkillContentCache.clear()
 }
 
 function getSkillsCacheTtlMs(): number {
@@ -200,6 +202,39 @@ async function readSkillFromDir(
   }
 }
 
+function getBundledBrowserHarnessSiteSkillPath(skillId: string): string | undefined {
+  return getDefaultSkillPaths().find((candidate) => candidate.split(/[\\/]/).at(-2) === skillId)
+}
+
+function readBundledBrowserHarnessSiteSkillContent(skillId: string): Promise<string | null> {
+  const cached = bundledBrowserHarnessSiteSkillContentCache.get(skillId)
+  if (cached) return cached
+
+  const pending = (async () => {
+    const skillPath = getBundledBrowserHarnessSiteSkillPath(skillId)
+    if (!skillPath) return null
+    try {
+      return await readFile(skillPath, 'utf8')
+    } catch {
+      return null
+    }
+  })()
+  bundledBrowserHarnessSiteSkillContentCache.set(skillId, pending)
+  return pending
+}
+
+async function isBundledBrowserHarnessSiteSkillRegistryEntry(
+  read: SkillRead,
+  source: SkillSource,
+): Promise<boolean> {
+  if (!isBrowserHarnessSiteSkillId(read.skill.id)) return false
+  if (source.kind === 'sol-bundled') return true
+  if (source.kind !== 'sol-user') return false
+
+  const bundledContent = await readBundledBrowserHarnessSiteSkillContent(read.skill.id)
+  return bundledContent !== null && read.content === bundledContent
+}
+
 async function loadSkillsRegistryUncached(): Promise<SkillsRegistry> {
   const sources = getSkillSources()
   await seedBundledDefaultSkills(getSolSkillsDir())
@@ -221,7 +256,7 @@ async function loadSkillsRegistryUncached(): Promise<SkillsRegistry> {
       if (!entry.isDirectory() || byId.has(entry.name)) continue
       const read = await readSkillFromDir(entry.name, source, state)
       if (read?.skill.enabled) {
-        if (isBrowserHarnessSiteSkillId(read.skill.id)) continue
+        if (await isBundledBrowserHarnessSiteSkillRegistryEntry(read, source)) continue
         byId.set(read.skill.id, read)
         if (!read.skill.hidden && !read.skill.system) {
           skills.push(read.skill)

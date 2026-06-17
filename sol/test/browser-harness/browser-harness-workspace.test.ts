@@ -295,12 +295,12 @@ test('browser harness skill hint resolves bundled site skills from the current b
     assert.match(activeUrlHint, /## Browser Harness Site Skill: github\.com/)
     assert.match(activeUrlHint, /# GitHub/)
 
-    const enterpriseGitHubHint = await buildBrowserHarnessSkillHint(
+    const evilGitHubHint = await buildBrowserHarnessSkillHint(
       workspaceRoot,
-      makeContext('https://github.company.com/sandbox-technologies/inspector/pull/205'),
+      makeContext('https://github.evil.com/sandbox-technologies/inspector/pull/205'),
     )
-    assert.match(enterpriseGitHubHint, /## Browser Harness Site Skill: github\.com/)
-    assert.match(enterpriseGitHubHint, /GH_HOST=<hostname>/)
+    assert.doesNotMatch(evilGitHubHint, /## Browser Harness Site Skill: github\.com/)
+    assert.doesNotMatch(evilGitHubHint, /GH_HOST=<hostname>/)
 
     const figmaHint = await buildBrowserHarnessSkillHint(
       workspaceRoot,
