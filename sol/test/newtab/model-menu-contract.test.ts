@@ -246,3 +246,30 @@ test('newtab dropdown popups use one compact typography scale', async () => {
   assertAnyCssBlockMatches(cssSource, '.newtab-tiered-menu-description', /font-size:\s*12px;/)
   assertAnyCssBlockMatches(cssSource, '.newtab-branch-item-meta', /font-size:\s*12px;/)
 })
+
+test('newtab floating menus keep a solid background when page tokens are unavailable', async () => {
+  const cssSource = await readFile(cssPath, 'utf8')
+  const standaloneMenuSurfaceSelectors = [
+    '.newtab-dropdown-menu',
+    '.newtab-project-dropdown',
+  ]
+
+  for (const selector of standaloneMenuSurfaceSelectors) {
+    assertAnyCssBlockMatches(
+      cssSource,
+      selector,
+      selector === '.newtab-dropdown-menu'
+        ? /background-color:\s*var\(--newtab-dropdown-bg,\s*#ffffff\);/
+        : /background:\s*var\(--newtab-popover-bg,\s*var\(--chat-input-bg,\s*#ffffff\)\);/,
+    )
+    assertAnyCssBlockMatches(cssSource, selector, /background-clip:\s*padding-box;/)
+  }
+
+  assert.match(cssSource, /--newtab-dropdown-bg:\s*#ffffff;/)
+  assert.match(cssSource, /--newtab-dropdown-bg:\s*#19191d;/)
+
+  assert.match(
+    cssSource,
+    /\.newtab-tiered-menu,\s*\.newtab-tiered-submenu,\s*\.newtab-tiered-nested-submenu\s*\{[\s\S]*?background:\s*var\(--newtab-popover-bg,\s*var\(--chat-input-bg,\s*#ffffff\)\);[\s\S]*?background-clip:\s*padding-box;/,
+  )
+})

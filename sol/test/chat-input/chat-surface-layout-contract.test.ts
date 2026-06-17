@@ -51,6 +51,10 @@ const chatPageShellPath = join(
   import.meta.dirname,
   '../../../packages/chat-ui/src/shells/ChatPageShell.tsx',
 )
+const permissionSelectorPath = join(
+  import.meta.dirname,
+  '../../../packages/chat-ui/src/composer/PermissionSelector.tsx',
+)
 
 test('chat surface input wrapper matches desktop docked and fullscreen geometry', async () => {
   const source = await readFile(layoutPath, 'utf8')
@@ -524,6 +528,40 @@ test('start-chat composer does not inherit the profile-tinted card glow', async 
     startChatSplitSurfaceSource,
     /--chat-page-glow-primary-start-dark' as string\]: 'transparent'[\s\S]*--chat-page-glow-secondary-mid-dark' as string\]: 'transparent'/,
     'start-chat should suppress ChatPageShell ambient glow variables in dark mode',
+  )
+})
+
+test('start-chat permissions menu stacks above the project row without hiding branch controls', async () => {
+  const [css, startChatSplitSurfaceSource, permissionSelectorSource] = await Promise.all([
+    readFile(browserShellCssPath, 'utf8'),
+    readFile(startChatSplitSurfacePath, 'utf8'),
+    readFile(permissionSelectorPath, 'utf8'),
+  ])
+
+  assert.doesNotMatch(
+    startChatSplitSurfaceSource,
+    /permissionDropdownOpen|data-permission-menu-open/,
+    'start-chat should not hide the whole project row just because the permissions menu is open',
+  )
+  assert.match(
+    css,
+    /\.start-chat-split-surface__composer\s*\{[^}]*z-index:\s*1;/s,
+    'the composer layer should not sit above visible project row controls',
+  )
+  assert.match(
+    css,
+    /\.start-chat-split-surface__project-row\s*\{[^}]*z-index:\s*2;/s,
+    'the project row should stay interactive above the composer layer',
+  )
+  assert.match(permissionSelectorSource, /import \{ createPortal \} from 'react-dom'/)
+  assert.match(permissionSelectorSource, /createPortal\(/)
+  assert.match(permissionSelectorSource, /document\.body/)
+  assert.match(permissionSelectorSource, /data-chat-permission-menu/)
+  assert.match(permissionSelectorSource, /PERMISSION_SELECTOR_DROPDOWN_Z_INDEX = 50/)
+  assert.doesNotMatch(
+    css,
+    /\.start-chat-split-surface__project-row\[data-permission-menu-open='true'\]/,
+    'the project row should not disappear when the permissions menu opens',
   )
 })
 
