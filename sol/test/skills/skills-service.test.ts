@@ -75,35 +75,19 @@ async function writeSkillInSkillsDir(
   ].join('\n'), 'utf8')
 }
 
-async function writeOlderBundledSiteSkillCopyInSkillsDir(skillsDir: string, id: 'figma' | 'github'): Promise<void> {
-  const body = id === 'github'
-    ? [
-        '---',
-        'name: github',
-        'description: Older bundled GitHub browser site skill.',
-        '---',
-        '',
-        '# GitHub',
-        '',
-        'Pick the right channel for GitHub work.',
-        'For GitHub Enterprise tabs, prefix commands with GH_HOST=<hostname>.',
-        '',
-      ].join('\n')
-    : [
-        '---',
-        'name: figma',
-        'description: Older bundled Figma browser site skill.',
-        '---',
-        '',
-        '# Figma',
-        '',
-        'Operate the logged-in browser session and use figmaApi helpers when available.',
-        'Figma local variables stream over a multiplayer WebSocket.',
-        '',
-      ].join('\n')
+function findDefaultSkillPath(id: string): string {
+  const skillPath = getDefaultSkillPaths().find((path) =>
+    path.endsWith(join('assets', 'default-skills', id, 'SKILL.md'))
+  )
+  assert.ok(skillPath, `expected bundled ${id} skill`)
+  return skillPath
+}
+
+async function writeBundledSkillCopyInSkillsDir(skillsDir: string, id: string): Promise<void> {
+  const source = findDefaultSkillPath(id)
   const destinationDir = join(skillsDir, id)
   await mkdir(destinationDir, { recursive: true })
-  await writeFile(join(destinationDir, 'SKILL.md'), body, 'utf8')
+  await writeFile(join(destinationDir, 'SKILL.md'), await readFile(source, 'utf8'), 'utf8')
 }
 
 test('browser-shell skills service loads enabled skill metadata', async () => {
@@ -277,6 +261,34 @@ test('browser-shell skills service preserves custom skills named like browser si
   })
 })
 
+test('browser-shell skills service preserves no-author custom site skill ids', async () => {
+  await withTempSkills(async ({ solSkillsDir }) => {
+    const githubSkillDir = join(solSkillsDir, 'github')
+    await mkdir(githubSkillDir, { recursive: true })
+    await writeFile(join(githubSkillDir, 'SKILL.md'), [
+      '---',
+      'name: github',
+      'description: Custom no-author GitHub skill.',
+      '---',
+      '',
+      '# GitHub',
+      '',
+      'Pick the right channel for my custom workflow.',
+      'Use GH_HOST=<hostname> for my private deployment.',
+      '',
+    ].join('\n'), 'utf8')
+
+    const result = await loadEnabledSkills()
+    const github = await getSkill('github')
+
+    assert.equal(result.success, true)
+    assert.deepEqual(nonDefaultSkillIds(result.skills), ['github'])
+    assert.equal(github.success, true)
+    assert.equal(github.skill?.source, 'sol-user')
+    assert.match(github.content ?? '', /Custom no-author GitHub skill\./)
+  })
+})
+
 test('browser-shell skills service exposes the bundled captcha solver skill for Pi', async () => {
   await withTempSkills(async () => {
     const defaultPaths = getDefaultSkillPaths()
@@ -350,8 +362,8 @@ test('browser-shell skills service keeps bundled github site skill available for
 
 test('browser-shell skills service seeds bundled Sol skills into the central Sol registry', async () => {
   await withTempSkills(async ({ solSkillsDir, codexSkillsDir }) => {
-    await writeOlderBundledSiteSkillCopyInSkillsDir(solSkillsDir, 'figma')
-    await writeOlderBundledSiteSkillCopyInSkillsDir(solSkillsDir, 'github')
+    await writeBundledSkillCopyInSkillsDir(solSkillsDir, 'figma')
+    await writeBundledSkillCopyInSkillsDir(solSkillsDir, 'github')
     await writeSkillInSkillsDir(codexSkillsDir, 'github', 'Custom Codex GitHub skill.', 'custom Codex GitHub description')
 
     const result = await loadEnabledSkills()

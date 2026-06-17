@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -56,6 +57,24 @@ type SkillsCacheEntry = {
 }
 
 const DEFAULT_SKILLS_CACHE_TTL_MS = 10_000
+// Historical bundled site-skill hashes let us hide previously seeded copies
+// without suppressing unrelated custom skills that share the same id.
+const BUNDLED_BROWSER_HARNESS_SITE_SKILL_SHA256: Record<string, ReadonlySet<string>> = {
+  github: new Set([
+    '018a1638a9250cfe53d5bbff7a6786625ecf6430f79f0ea9d87dda4e61fac547',
+  ]),
+  figma: new Set([
+    '7f3880181e628adc33680e1a20fe96d95e493dd6ec5590eafbeb3d0b79356cad',
+    '54dbd50073d5c8d8ae11c03b8d9eec68541ec44df6cae8906eebf8f5d972157e',
+    'de9a55600844c32572d7290383bc7c032bef2ac0bc65c4b2f083a35eadbb4737',
+    '9783ea75aa2fd85cfd8d0699549237f7106b079b50a03334ad8f170a0313d5bf',
+    '78f942f3db20682294269958d37131b236a5f085eec28c05a63e2e380e85037e',
+    '2439b1c79c42fc448876407d45df9b1e8babb81a5dadf1c4cf164ece2c2b5d37',
+    'f02b892504dd430e6db2e8bafe65b7977eff728654faf3dac2203f2133a261e4',
+    'b2f43f69f9dabc27a24f6ee72f3fd36cbd5f87c352bc001542675cbaf8b1beb6',
+    '9cdfec697cadbdb13ae698f4cb1c5de4ae054023279255522652a1f508d5c3c3',
+  ]),
+}
 
 let skillsCache: SkillsCacheEntry | null = null
 let skillHintCache: { expiresAt: number; value?: string; promise?: Promise<string> } | null = null
@@ -223,29 +242,10 @@ function readBundledBrowserHarnessSiteSkillContent(skillId: string): Promise<str
   return pending
 }
 
-function looksLikeBundledBrowserHarnessSiteSkill(read: SkillRead): boolean {
-  if (read.skill.author || read.skill.version) return false
-  const body = stripSkillFrontmatter(read.content)
-
-  if (read.skill.id === 'github') {
-    return /^# GitHub\b/m.test(body)
-      && (
-        body.includes('GH_HOST=<hostname>')
-        || body.includes('Never run `gh auth token`')
-        || body.includes('Pick the right channel')
-      )
-  }
-
-  if (read.skill.id === 'figma') {
-    return /^# Figma\b/m.test(body)
-      && (
-        body.includes('figmaApi')
-        || body.includes('multiplayer WebSocket')
-        || body.includes('logged-in browser session')
-      )
-  }
-
-  return false
+function isKnownBundledBrowserHarnessSiteSkillContent(read: SkillRead): boolean {
+  const hashes = BUNDLED_BROWSER_HARNESS_SITE_SKILL_SHA256[read.skill.id]
+  if (!hashes) return false
+  return hashes.has(createHash('sha256').update(read.content).digest('hex'))
 }
 
 async function isBundledBrowserHarnessSiteSkillRegistryEntry(
@@ -258,7 +258,7 @@ async function isBundledBrowserHarnessSiteSkillRegistryEntry(
 
   const bundledContent = await readBundledBrowserHarnessSiteSkillContent(read.skill.id)
   return (bundledContent !== null && read.content === bundledContent)
-    || looksLikeBundledBrowserHarnessSiteSkill(read)
+    || isKnownBundledBrowserHarnessSiteSkillContent(read)
 }
 
 async function loadSkillsRegistryUncached(): Promise<SkillsRegistry> {
