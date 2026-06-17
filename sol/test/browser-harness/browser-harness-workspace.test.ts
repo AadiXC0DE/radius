@@ -260,6 +260,23 @@ test('browser harness skill hint loads only the matching domain and small workfl
 
 test('browser harness skill hint resolves bundled site skills from the current browser domain', async () => {
   await withTempWorkspace(async (workspaceRoot) => {
+    const solBrowserHome = process.env.SOL_BROWSER_HOME
+    assert.ok(solBrowserHome)
+    const staleGithubSkillDir = join(solBrowserHome, 'skills', 'github')
+    await mkdir(staleGithubSkillDir, { recursive: true })
+    await writeFile(join(staleGithubSkillDir, 'SKILL.md'), [
+      '---',
+      'name: github',
+      'description: stale user copy',
+      '---',
+      '',
+      '# Stale user GitHub skill',
+      '',
+      'stale-user-github-marker',
+      '',
+    ].join('\n'), 'utf8')
+    emitSkillsChanged()
+
     const githubHint = await buildBrowserHarnessSkillHint(
       workspaceRoot,
       makeContext('https://github.com/sandbox-technologies/inspector/pull/205'),
@@ -267,7 +284,23 @@ test('browser harness skill hint resolves bundled site skills from the current b
 
     assert.match(githubHint, /## Browser Harness Site Skill: github\.com/)
     assert.match(githubHint, /# GitHub/)
+    assert.match(githubHint, /Source skill path: .*sol\/assets\/default-skills\/github\/SKILL\.md/)
+    assert.match(githubHint, /Reference files available next to this skill:[\s\S]*sol\/assets\/default-skills\/github\/references\/pr-review\.md/)
+    assert.doesNotMatch(githubHint, /stale-user-github-marker/)
     assert.doesNotMatch(githubHint, /# Figma/)
+
+    const staleCurrentTabContext = makeContext('about:blank')
+    staleCurrentTabContext.browserUrl = 'https://github.com/sandbox-technologies/inspector/pull/205'
+    const activeUrlHint = await buildBrowserHarnessSkillHint(workspaceRoot, staleCurrentTabContext)
+    assert.match(activeUrlHint, /## Browser Harness Site Skill: github\.com/)
+    assert.match(activeUrlHint, /# GitHub/)
+
+    const enterpriseGitHubHint = await buildBrowserHarnessSkillHint(
+      workspaceRoot,
+      makeContext('https://github.company.com/sandbox-technologies/inspector/pull/205'),
+    )
+    assert.match(enterpriseGitHubHint, /## Browser Harness Site Skill: github\.com/)
+    assert.match(enterpriseGitHubHint, /GH_HOST=<hostname>/)
 
     const figmaHint = await buildBrowserHarnessSkillHint(
       workspaceRoot,
@@ -276,6 +309,8 @@ test('browser harness skill hint resolves bundled site skills from the current b
 
     assert.match(figmaHint, /## Browser Harness Site Skill: figma\.com/)
     assert.match(figmaHint, /# Figma/)
+    assert.match(figmaHint, /Source skill path: .*sol\/assets\/default-skills\/figma\/SKILL\.md/)
+    assert.match(figmaHint, /Reference files available next to this skill:[\s\S]*sol\/assets\/default-skills\/figma\/references\/dev-mode-read\.md/)
     assert.doesNotMatch(figmaHint, /# GitHub/)
   })
 })
