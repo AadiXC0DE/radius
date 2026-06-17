@@ -98,7 +98,7 @@ test('browser update button uses macOS blue pill and compact icon styles', () =>
   )
 })
 
-test('browser update progress renders in a popped-out status window', () => {
+test('browser update progress renders in a parented status window', () => {
   assert.doesNotMatch(
     UPDATE_BUTTON_SOURCE,
     /browser-update-button-popover/,
@@ -110,6 +110,30 @@ test('browser update progress renders in a popped-out status window', () => {
   assert.match(
     UPDATE_PROGRESS_WINDOW_SOURCE,
     /new BrowserWindow\(\{/,
+  )
+  assert.match(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /findHostBrowserShellWindow/,
+  )
+  assert.match(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /parent \? \{ parent, modal: false \} : \{\}/,
+  )
+  assert.match(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /setParentWindow\(parent\)/,
+  )
+  assert.match(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /focusable: false/,
+  )
+  assert.doesNotMatch(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /alwaysOnTop/,
+  )
+  assert.doesNotMatch(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /setAlwaysOnTop/,
   )
   assert.match(
     UPDATE_PROGRESS_WINDOW_SOURCE,

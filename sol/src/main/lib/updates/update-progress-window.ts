@@ -3,6 +3,7 @@ import { join } from 'path'
 
 import { app, BrowserWindow, nativeImage, nativeTheme, screen, type NativeImage } from 'electron'
 
+import { findHostBrowserShellWindow } from '@main/lib/browser-shell-windows'
 import type { BrowserShellUpdateState } from '@shared/updates/contracts'
 
 const UPDATE_PROGRESS_WINDOW_WIDTH = 420
@@ -16,14 +17,32 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max)
 }
 
-function getProgressWindowBounds(): { x: number; y: number; width: number; height: number } {
-  const focusedWindow = BrowserWindow.getFocusedWindow()
-  const parent = focusedWindow && focusedWindow !== progressWindow
-    ? focusedWindow
-    : BrowserWindow.getAllWindows().find((window) => {
-        return window !== progressWindow && !window.isDestroyed() && window.isVisible()
-      })
-  const parentBounds = parent?.getBounds()
+function isUsableProgressWindowParent(
+  candidateWindow: BrowserWindow | null | undefined,
+): candidateWindow is BrowserWindow {
+  return Boolean(
+    candidateWindow &&
+    candidateWindow !== progressWindow &&
+    !candidateWindow.isDestroyed() &&
+    candidateWindow.isVisible()
+  )
+}
+
+function getProgressWindowParent(): BrowserWindow | undefined {
+  const browserShellWindow = findHostBrowserShellWindow()
+  if (isUsableProgressWindowParent(browserShellWindow)) {
+    return browserShellWindow
+  }
+
+  return BrowserWindow.getAllWindows().find((candidate) => {
+    return isUsableProgressWindowParent(candidate)
+  })
+}
+
+function getProgressWindowBounds(
+  parent: BrowserWindow | undefined = getProgressWindowParent(),
+): { x: number; y: number; width: number; height: number } {
+  const parentBounds = isUsableProgressWindowParent(parent) ? parent.getBounds() : undefined
   const display = parentBounds
     ? screen.getDisplayMatching(parentBounds)
     : screen.getPrimaryDisplay()
@@ -115,8 +134,10 @@ function updateWindowState(state: BrowserShellUpdateState): void {
 
 function createProgressWindow(): BrowserWindow {
   const icon = getSolAppIconImage()
+  const parent = getProgressWindowParent()
   const window = new BrowserWindow({
-    ...getProgressWindowBounds(),
+    ...getProgressWindowBounds(parent),
+    ...(parent ? { parent, modal: false } : {}),
     show: false,
     frame: true,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#242428' : '#f5f5f7',
@@ -124,8 +145,8 @@ function createProgressWindow(): BrowserWindow {
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
+    focusable: false,
     skipTaskbar: true,
-    alwaysOnTop: true,
     title: 'Sol Updater',
     hasShadow: true,
     ...(icon ? { icon } : {}),
@@ -138,7 +159,6 @@ function createProgressWindow(): BrowserWindow {
 
   progressWindow = window
   progressWindowReady = false
-  window.setAlwaysOnTop(true, 'floating')
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.once('closed', () => {
     if (progressWindow === window) {
@@ -177,10 +197,15 @@ export function syncUpdateProgressWindow(state: BrowserShellUpdateState): void {
     return
   }
 
+  const parent = getProgressWindowParent()
   if (!progressWindow || progressWindow.isDestroyed()) {
     createProgressWindow()
   } else {
-    progressWindow.setBounds(getProgressWindowBounds())
+    const currentParent = progressWindow.getParentWindow()
+    if (parent && currentParent !== parent) {
+      progressWindow.setParentWindow(parent)
+    }
+    progressWindow.setBounds(getProgressWindowBounds(parent ?? currentParent ?? undefined))
     if (!progressWindow.isVisible()) progressWindow.showInactive()
   }
   updateWindowState(state)
