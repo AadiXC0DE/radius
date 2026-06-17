@@ -167,11 +167,11 @@ function turnStatusFromEnd(payload: BrowserShellChatEndPayload): ChatTurnStatus 
   return 'failed'
 }
 
-type ActiveTurnPhase = 'starting' | 'running' | 'canceling' | 'ended'
+type ActiveTurnPhase = 'starting' | 'launching' | 'running' | 'canceling' | 'ended'
 type ActiveTurnTerminalEventKind = Extract<SolAgentEventKind, 'turn.completed' | 'turn.error'>
 
 function isTurnSteerable(active: { phase: ActiveTurnPhase }): boolean {
-  return active.phase === 'starting' || active.phase === 'running'
+  return active.phase === 'running'
 }
 
 function isTerminalTurnEventKind(kind: SolAgentEventKind): kind is ActiveTurnTerminalEventKind {
@@ -264,10 +264,10 @@ export class ChatTurnService {
   continueTurn(request: BrowserShellChatTurnContinueRequest): BrowserShellChatTurnContinueResponse {
     const active = this.activeByTurnId.get(request.turnId)
     if (!active) return { ok: false, error: 'Unknown chat turn.' }
-    if (active.phase === 'running') return { ok: true }
+    if (active.phase === 'launching' || active.phase === 'running') return { ok: true }
     if (active.phase !== 'starting') return { ok: false, error: 'Chat turn is no longer accepting work.' }
     refreshBrowserHarnessControlLease(active.controlLease)
-    active.phase = 'running'
+    active.phase = 'launching'
 
     setImmediate(() => {
       if (active.phase === 'canceling') {
@@ -275,6 +275,7 @@ export class ChatTurnService {
         return
       }
       if (active.phase === 'ended') return
+      active.phase = 'running'
       void this.runPiTurn(active, active.request, active.cwd).catch((error) => {
         this.endTurn(active, {
           ok: false,
@@ -337,7 +338,7 @@ export class ChatTurnService {
         : undefined
     if (!active) return
     if (active.phase === 'canceling' || active.phase === 'ended') return
-    const shouldEndWithoutRuntime = active.phase === 'starting'
+    const shouldEndWithoutRuntime = active.phase === 'starting' || active.phase === 'launching'
     active.phase = 'canceling'
     this.cancelPendingPermissions(active)
     hideBrowserHarnessCursorForLease(active.controlLease)
