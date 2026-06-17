@@ -585,6 +585,7 @@ function splitChildTabSignature(
         getBrowserTabChromeTitle(tab),
         tab?.url ?? '',
         tab?.favicons[0] ?? '',
+        tab?.audible === true ? 'audible' : 'silent',
       ].join('\u0000')
     })
     .join('\u0001')
@@ -920,6 +921,10 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
                       animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}
                       className="tab-split-title"
                       title={childTitle}
+                    />
+                    <TabAudioIndicator
+                      audible={childTab?.audible === true}
+                      className="tab-audio-indicator"
                     />
                   </button>
                   <button
@@ -4243,6 +4248,10 @@ export const TabsBar = memo(function TabsBar() {
                         animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}
                         className="tab-split-title"
                         title={childTitle}
+                      />
+                      <TabAudioIndicator
+                        audible={childTab?.audible === true}
+                        className="tab-audio-indicator"
                       />
                     </div>
                   </div>

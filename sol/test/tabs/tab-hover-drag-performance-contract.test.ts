@@ -7,6 +7,7 @@ const solRoot = join(import.meta.dirname, '../..')
 const tabsBarPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-bar.tsx')
 const tabAudioIndicatorPath = join(solRoot, 'src/renderer/features/tabs/components/tab-audio-indicator.tsx')
 const sidebarPrimitivesPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-primitives.tsx')
+const sidebarSplitSegmentsPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-split-segments.tsx')
 const sidebarUngroupedTabRowPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-ungrouped-tab-row.tsx')
 const sidebarGroupTabRowPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-group-tab-row.tsx')
 const sidebarRowsPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-rows.tsx')
@@ -72,6 +73,7 @@ test('close buttons stay mounted and are revealed by CSS hover/focus selectors',
     tabsBar,
     tabAudioIndicator,
     sidebarPrimitives,
+    sidebarSplitSegments,
     sidebarUngroupedTabRow,
     sidebarGroupTabRow,
     css,
@@ -79,6 +81,7 @@ test('close buttons stay mounted and are revealed by CSS hover/focus selectors',
     readFile(tabsBarPath, 'utf8'),
     readFile(tabAudioIndicatorPath, 'utf8'),
     readFile(sidebarPrimitivesPath, 'utf8'),
+    readFile(sidebarSplitSegmentsPath, 'utf8'),
     readFile(sidebarUngroupedTabRowPath, 'utf8'),
     readFile(sidebarGroupTabRowPath, 'utf8'),
     readFile(browserShellCssPath, 'utf8'),
@@ -113,6 +116,21 @@ test('close buttons stay mounted and are revealed by CSS hover/focus selectors',
     tabAudioIndicator,
     /data-audio-activity=\{activityState\}[\s\S]*<Volume2 size=\{AUDIO_ICON_SIZE\} strokeWidth=\{AUDIO_ICON_STROKE_WIDTH\}/,
     'audio indicator should expose fade state while using the lighter tab-sized lucide volume icon',
+  )
+  assert.match(
+    tabAudioIndicator,
+    /aria-label="Playing audio"[\s\S]*title="Playing audio"/,
+    'audio indicator should keep a stable label while the grace period prevents visual flashing',
+  )
+  assert.match(
+    tabsBar,
+    /className="tab-split-title"[\s\S]*<TabAudioIndicator[\s\S]*audible=\{childTab\?\.audible === true\}[\s\S]*className="tab-audio-indicator"/,
+    'horizontal split tab children should show which split child is producing audio',
+  )
+  assert.match(
+    tabsBar,
+    /function splitChildTabSignature[\s\S]*tab\?\.audible === true \? 'audible' : 'silent'/,
+    'horizontal split tab children should rerender when a child audible state changes',
   )
   assert.match(
     css,
@@ -153,6 +171,11 @@ test('close buttons stay mounted and are revealed by CSS hover/focus selectors',
     sidebarPrimitives,
     /import \{ TabAudioIndicator \} from '@renderer\/features\/tabs\/components\/tab-audio-indicator'[\s\S]*export function SidebarAudioIndicator\(\{ audible \}: \{ audible: boolean \}\)[\s\S]*<TabAudioIndicator audible=\{audible\} className="tabs-sidebar__audio-indicator" \/>/,
     'sidebar tab audio affordance should reuse the shared delayed audio indicator',
+  )
+  assert.match(
+    sidebarSplitSegments,
+    /SidebarAudioIndicator[\s\S]*className="tabs-sidebar__split-title"[\s\S]*<SidebarAudioIndicator audible=\{childTab\?\.audible === true\} \/>/,
+    'sidebar split tab children should show which split child is producing audio',
   )
   assert.match(
     sidebarUngroupedTabRow,
