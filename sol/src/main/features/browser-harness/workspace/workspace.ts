@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -29,9 +30,14 @@ const BROWSER_HARNESS_SITE_SKILLS = [
 ] as const
 
 let browserHarnessAgentPromptCache: string | null = null
+let githubEnterpriseHostsCache: {
+  key: string
+  value: Promise<Set<string>>
+} | null = null
 
 onSkillsChanged(() => {
   browserHarnessAgentPromptCache = null
+  githubEnterpriseHostsCache = null
 })
 
 export type BrowserHarnessArtifactKind = 'helper' | 'domain' | 'interaction' | 'workflow'
@@ -128,9 +134,58 @@ function isFigmaHost(hostname: string): boolean {
   return normalized === 'figma.com' || normalized.endsWith('.figma.com')
 }
 
-function isGitHubHost(hostname: string): boolean {
+function configuredGitHubEnterpriseHosts(): string[] {
+  return (process.env.BROWSER_HARNESS_GITHUB_ENTERPRISE_HOSTS ?? '')
+    .split(/[,\s]+/)
+    .map((host) => normalizeHostname(host.trim()))
+    .filter(Boolean)
+}
+
+function getGitHubCliHostsPath(): string {
+  const override = process.env.BROWSER_HARNESS_GH_HOSTS_PATH?.trim()
+  if (override) return override
+
+  const configHome = process.env.XDG_CONFIG_HOME?.trim() || path.join(homedir(), '.config')
+  return path.join(configHome, 'gh', 'hosts.yml')
+}
+
+function parseGitHubCliHosts(content: string): string[] {
+  const hosts: string[] = []
+  for (const line of content.split(/\r?\n/)) {
+    const match = /^([a-zA-Z0-9.-]+):\s*$/.exec(line)
+    if (match) hosts.push(normalizeHostname(match[1]))
+  }
+  return hosts
+}
+
+async function loadKnownGitHubEnterpriseHosts(): Promise<Set<string>> {
+  const hostsPath = getGitHubCliHostsPath()
+  const envHosts = configuredGitHubEnterpriseHosts()
+  const key = JSON.stringify({ hostsPath, envHosts })
+  if (githubEnterpriseHostsCache?.key === key) return githubEnterpriseHostsCache.value
+
+  const value = (async () => {
+    const hosts = new Set(envHosts)
+    try {
+      for (const host of parseGitHubCliHosts(await readFile(hostsPath, 'utf8'))) {
+        hosts.add(host)
+      }
+    } catch {
+      // The GitHub CLI is optional; absence just means no Enterprise allowlist.
+    }
+    hosts.delete('github.com')
+    return hosts
+  })()
+  githubEnterpriseHostsCache = { key, value }
+  return value
+}
+
+async function isGitHubHost(hostname: string): Promise<boolean> {
   const normalized = normalizeHostname(hostname)
-  return normalized === 'github.com' || normalized.endsWith('.github.com')
+  if (normalized === 'github.com' || normalized.endsWith('.github.com')) return true
+
+  const enterpriseHosts = await loadKnownGitHubEnterpriseHosts()
+  return enterpriseHosts.has(normalized)
 }
 
 type BundledSiteSkill = {
@@ -188,7 +243,14 @@ async function loadResolvedSiteSkillPrompts(
 
   const parts: string[] = []
   for (const rule of BROWSER_HARNESS_SITE_SKILLS) {
-    if (!urls.some((url) => rule.matches(url))) continue
+    let matched = false
+    for (const url of urls) {
+      if (await rule.matches(url)) {
+        matched = true
+        break
+      }
+    }
+    if (!matched) continue
     const skill = await readBundledSiteSkill(rule.skillId)
     if (!skill) continue
     parts.push('', `## Browser Harness Site Skill: ${rule.label}`, formatBundledSiteSkillPrompt(skill))

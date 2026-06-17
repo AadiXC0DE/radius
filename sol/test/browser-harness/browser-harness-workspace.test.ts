@@ -302,6 +302,20 @@ test('browser harness skill hint resolves bundled site skills from the current b
     assert.doesNotMatch(evilGitHubHint, /## Browser Harness Site Skill: github\.com/)
     assert.doesNotMatch(evilGitHubHint, /GH_HOST=<hostname>/)
 
+    const previousEnterpriseHosts = process.env.BROWSER_HARNESS_GITHUB_ENTERPRISE_HOSTS
+    process.env.BROWSER_HARNESS_GITHUB_ENTERPRISE_HOSTS = 'github.company.com'
+    try {
+      const enterpriseGitHubHint = await buildBrowserHarnessSkillHint(
+        workspaceRoot,
+        makeContext('https://github.company.com/sandbox-technologies/inspector/pull/205'),
+      )
+      assert.match(enterpriseGitHubHint, /## Browser Harness Site Skill: github\.com/)
+      assert.match(enterpriseGitHubHint, /GH_HOST=<hostname>/)
+    } finally {
+      if (previousEnterpriseHosts === undefined) delete process.env.BROWSER_HARNESS_GITHUB_ENTERPRISE_HOSTS
+      else process.env.BROWSER_HARNESS_GITHUB_ENTERPRISE_HOSTS = previousEnterpriseHosts
+    }
+
     const figmaHint = await buildBrowserHarnessSkillHint(
       workspaceRoot,
       makeContext('https://www.figma.com/design/abc/Brand?node-id=2-2747'),
