@@ -298,9 +298,10 @@ export function useSidebarMotionController<TabEntry extends { slotId: string }>(
         ? previousContainerTop - nextContainerTop
         : 0
     previousContainerTopRef.current = nextContainerTop
+    const measuredContainerOffsetSuppressed = Boolean(input.context?.suppressMeasuredContainerOffsetY)
     const context =
       Math.abs(measuredContainerOffsetY) > 0.5 &&
-      !input.context?.suppressMeasuredContainerOffsetY
+      !measuredContainerOffsetSuppressed
         ? {
             ...input.context,
             containerOffsetY:
@@ -377,6 +378,7 @@ export function useSidebarMeasuredVerticalMotion(
     enabled?: boolean
     motionKey: string
     preserveRuntimeProjectionTransform?: boolean
+    resetBaselineWhenDisabled?: boolean
   },
 ) {
   const previousTopRef = useRef<number | null>(null)
@@ -392,7 +394,9 @@ export function useSidebarMeasuredVerticalMotion(
           preserveRuntimeProjectionTransform: input.preserveRuntimeProjectionTransform,
         })
       }
-      previousTopRef.current = element?.offsetTop ?? null
+      previousTopRef.current = input.resetBaselineWhenDisabled
+        ? null
+        : element?.offsetTop ?? null
       return
     }
 

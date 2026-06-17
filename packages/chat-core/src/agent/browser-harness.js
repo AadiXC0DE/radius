@@ -6,9 +6,9 @@ export const BROWSER_HARNESS_ACTIVE_TOOL_NAMES = [
     'browser_run',
     'browser_save_skill',
     'figma_copy_svg',
-    'done',
 ];
 export const BROWSER_HARNESS_LEGACY_TOOL_NAMES = [
+    'done',
     'browser_state',
     'browser_screenshot',
     'browser_visible_dom',
@@ -110,7 +110,7 @@ const TOOL_METADATA = {
     done: {
         name: 'done',
         layer: 'task',
-        active: true,
+        active: false,
         noun: 'browser task',
         runningTitle: 'Completing browser task',
         completedTitle: 'Completed browser task',
@@ -177,15 +177,183 @@ export function getBrowserHarnessDisplayName(toolName) {
 export function getBrowserHarnessDetailLabel(toolName, fallbackLabel = 'browser harness') {
     return getBrowserHarnessToolMetadata(toolName)?.noun || fallbackLabel;
 }
-export function getBrowserHarnessTranscriptTitle(toolName, status) {
+export function getBrowserHarnessTranscriptTitle(toolName, status, payload) {
     const metadata = getBrowserHarnessToolMetadata(toolName);
     if (!metadata)
         return toolName || 'Browser harness';
-    if (status === 'started' || status === 'streaming')
+    const targetLabel = getBrowserHarnessTargetLabel(toolName, payload);
+    const normalized = normalizeBrowserHarnessToolName(toolName);
+    const active = status === 'started' || status === 'streaming';
+    if (targetLabel && normalized === 'browser_run') {
+        if (active)
+            return `Interacting with ${targetLabel}`;
+        if (status === 'cancelled')
+            return `Browser action failed on ${targetLabel}`;
+        return `Interacted with ${targetLabel}`;
+    }
+    if (targetLabel && normalized === 'browser_navigate') {
+        if (active)
+            return `Navigating to ${targetLabel}`;
+        if (status === 'cancelled')
+            return `Browser navigation failed to ${targetLabel}`;
+        return `Navigated to ${targetLabel}`;
+    }
+    if (targetLabel && normalized === 'browser_observe') {
+        if (active)
+            return `Observing ${targetLabel}`;
+        if (status === 'cancelled')
+            return `Browser observation failed on ${targetLabel}`;
+        return `Observed ${targetLabel}`;
+    }
+    if (targetLabel && normalized === 'browser_claim_tab') {
+        if (active)
+            return `Claiming ${targetLabel}`;
+        if (status === 'cancelled')
+            return `Browser tab claim failed for ${targetLabel}`;
+        return `Claimed ${targetLabel}`;
+    }
+    if (active)
         return metadata.runningTitle;
     if (status === 'cancelled')
         return metadata.failedTitle;
     return metadata.completedTitle;
+}
+export function getBrowserHarnessToolInfo(toolName, args, result) {
+    if (!isBrowserHarnessToolName(toolName))
+        return undefined;
+    const action = browserHarnessAction(toolName);
+    const target = getBrowserHarnessTarget(toolName, args, result);
+    if (!action && !target)
+        return undefined;
+    return {
+        ...(action ? { action } : {}),
+        ...(target ? { target } : {}),
+    };
+}
+export function getBrowserHarnessTarget(toolName, args, result) {
+    return targetFromResult(result) ?? targetFromArgs(toolName, args);
+}
+export function getBrowserHarnessTargetFromPayload(toolName, payload) {
+    const record = pickRecord(payload);
+    const args = pickRecord(record?.args) ?? undefined;
+    return getBrowserHarnessTarget(toolName, args, record?.result);
+}
+export function getBrowserHarnessTargetLabel(toolName, payload) {
+    const target = getBrowserHarnessTargetFromPayload(toolName, payload);
+    return target?.label || target?.host || target?.title || '';
+}
+function browserHarnessAction(toolName) {
+    switch (normalizeBrowserHarnessToolName(toolName)) {
+        case 'browser_run':
+            return 'interact';
+        case 'browser_navigate':
+            return 'navigate';
+        case 'browser_observe':
+        case 'browser_screenshot':
+        case 'browser_visible_dom':
+            return 'observe';
+        case 'browser_tabs':
+            return 'list_tabs';
+        case 'browser_claim_tab':
+            return 'claim_tab';
+        case 'browser_save_skill':
+            return 'save_skill';
+        case 'done':
+            return 'complete_task';
+        default:
+            return undefined;
+    }
+}
+function targetFromArgs(toolName, args) {
+    if (!args)
+        return undefined;
+    const explicitTarget = targetFromRecord(pickRecord(args.browserTarget) ?? pickRecord(args.target));
+    if (explicitTarget)
+        return explicitTarget;
+    const normalized = normalizeBrowserHarnessToolName(toolName);
+    const url = typeof args.url === 'string' ? args.url : undefined;
+    if ((normalized === 'browser_navigate' || normalized === 'browser_claim_tab') && url) {
+        return targetFromUrl(url);
+    }
+    return undefined;
+}
+function targetFromResult(result) {
+    const details = extractBrowserHarnessDetails(result);
+    if (!details)
+        return undefined;
+    const directTarget = targetFromRecord(pickRecord(details.tab) ??
+        pickRecord(details.target) ??
+        pickRecord(details.claimed));
+    if (directTarget)
+        return directTarget;
+    const observation = pickRecord(details.observation);
+    const observationTarget = targetFromRecord(pickRecord(observation?.tab)) ??
+        targetFromRecord(observation) ??
+        targetFromRecord(pickRecord(observation?.dom)) ??
+        targetFromRecord(pickRecord(details.dom));
+    if (observationTarget)
+        return observationTarget;
+    const opened = Array.isArray(details.opened) ? details.opened : undefined;
+    const firstOpened = targetFromRecord(pickRecord(opened?.[0]));
+    if (firstOpened)
+        return firstOpened;
+    const targetDelta = pickRecord(details.targetDelta);
+    const changed = Array.isArray(targetDelta?.changed) ? targetDelta.changed : undefined;
+    const firstChanged = targetFromRecord(pickRecord(changed?.[0]));
+    if (firstChanged)
+        return firstChanged;
+    return undefined;
+}
+function targetFromRecord(record) {
+    if (!record)
+        return undefined;
+    const url = stringValue(record.url);
+    const title = stringValue(record.title);
+    const host = stringValue(record.host) || hostFromUrl(url);
+    const label = stringValue(record.label) || host || title;
+    if (!url && !title && !host && !label)
+        return undefined;
+    const id = numberValue(record.id);
+    const webContentsId = numberValue(record.webContentsId);
+    const targetId = stringValue(record.targetId);
+    const browserTabId = browserTabIdValue(record.browserTabId);
+    return {
+        ...(id !== undefined ? { id } : {}),
+        ...(webContentsId !== undefined ? { webContentsId } : {}),
+        ...(targetId ? { targetId } : {}),
+        ...(browserTabId !== undefined ? { browserTabId } : {}),
+        ...(url ? { url } : {}),
+        ...(title ? { title } : {}),
+        ...(host ? { host } : {}),
+        ...(label ? { label } : {}),
+    };
+}
+function targetFromUrl(url) {
+    const host = hostFromUrl(url);
+    const label = host || url;
+    return {
+        url,
+        ...(host ? { host } : {}),
+        label,
+    };
+}
+function hostFromUrl(rawUrl) {
+    if (!rawUrl)
+        return '';
+    try {
+        const parsed = new URL(rawUrl);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+            return parsed.hostname.replace(/^www\./i, '');
+        }
+        if (parsed.hostname)
+            return parsed.hostname;
+        if (parsed.protocol === 'about:')
+            return rawUrl;
+    }
+    catch {
+        return '';
+    }
+    return '';
 }
 export function redactBrowserHarnessValue(value) {
     if (!value || typeof value !== 'object')
@@ -378,6 +546,12 @@ function stringValue(value) {
 }
 function numberValue(value) {
     return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+function browserTabIdValue(value) {
+    if (value === null)
+        return null;
+    const id = stringValue(value);
+    return id || undefined;
 }
 function isRecord(value) {
     return Boolean(value && typeof value === 'object' && !Array.isArray(value));

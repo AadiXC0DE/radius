@@ -97,6 +97,9 @@ export interface BrowserShellChatIdentity {
   projectId?: string | null
   projectPath?: string | null
   projectLabel?: string | null
+  workspaceKind?: BrowserShellWorkspaceKind | null
+  workspaceId?: string | null
+  sourceProjectPath?: string | null
   browsingSessionId?: string | null
   workspaceRootPath?: string | null
   persistenceRootPath: string
@@ -1723,6 +1726,9 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
           projectId: project?.id ?? identity.conversation.projectId,
           projectPath,
           projectLabel: project?.label ?? extras?.projectLabel,
+          workspaceKind: project?.kind ?? extras?.workspaceKind,
+          workspaceId: project?.workspaceId ?? extras?.workspaceId,
+          sourceProjectPath: project?.sourceProjectPath ?? extras?.sourceProjectPath,
           browsingSessionId: extras?.browsingSessionId,
           workspaceRootPath: roots.workspaceRootPath,
           persistenceRootPath: roots.persistenceRootPath,

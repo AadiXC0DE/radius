@@ -7,7 +7,9 @@ import {
 } from '@renderer/features/contentview/lib/devtools-mode'
 import { isValidAddressBarUrl, normalizeAddressBarInput } from '@renderer/features/navigation/lib/url'
 import {
+  buildSolCoreTerminalPopoutPageUrl,
   isPrintPreviewUrl,
+  parseTerminalPopoutPageUrl,
   resolveInternalPageAlias,
   toUserFacingInternalPageUrl,
 } from '@shared/internal-pages/urls'
@@ -136,6 +138,7 @@ import {
   tabSessionSnapshotForRecentlyClosedTabGroup,
 } from '@shared/tabs/recently-closed'
 import type { BrowserShellPersistedNavigationHistory } from '@shared/tabs/tab-session'
+import { createTerminalInstanceId } from '@renderer/features/terminal/terminal-tabs-state'
 
 const PRINT_PREVIEW_SURFACE_WAIT_MS = 2500
 const PRINT_PREVIEW_SURFACE_POLL_MS = 50
@@ -147,14 +150,17 @@ const BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS = 250
 const ACTIVE_SWITCH_SYNC_QUIET_MS = 500
 const ACTIVE_SWITCH_NATIVE_HIGHLIGHT_QUIET_MS = 1500
 
-type InternalPageMessagePayload = Record<string, unknown>
-
-function toInternalPageMessagePayload(payload: unknown): InternalPageMessagePayload {
-  return payload !== null && typeof payload === 'object' ? payload as InternalPageMessagePayload : {}
-}
-
 function areTabGroupsEqual(left: readonly TabGroup[], right: readonly TabGroup[]): boolean {
   return JSON.stringify(left) === JSON.stringify(right)
+}
+
+function buildSplitTabUrl(rawValue: string): string {
+  const terminalPayload = parseTerminalPopoutPageUrl(rawValue)
+  if (!terminalPayload) return rawValue
+  return buildSolCoreTerminalPopoutPageUrl({
+    ...terminalPayload,
+    terminalInstanceId: createTerminalInstanceId(),
+  })
 }
 
 function wait(ms: number): Promise<void> {
@@ -1280,6 +1286,10 @@ export function useContentViewRuntime(options: {
     lastInternalPageMessage: null,
     handledCommandUrls: new Set(),
   })
+  const [terminalShortcutFocusTabId, setTerminalShortcutFocusTabId] = React.useState<number | null>(null)
+  const terminalShortcutFocusTabIdRef = React.useRef<number | null>(null)
+  terminalShortcutFocusTabIdRef.current = terminalShortcutFocusTabId
+  const openUrlInSplitRef = React.useRef<((url: string) => Promise<number | null>) | null>(null)
   const didAttemptRestoreRef = React.useRef(false)
   const restoreInFlightRef = React.useRef(false)
   const hostedPrintPreviewIdsRef = React.useRef<Set<number>>(new Set())
@@ -1320,6 +1330,10 @@ export function useContentViewRuntime(options: {
   }
 
   const manager = managerRef.current
+  React.useLayoutEffect(() => {
+    manager.setDefaultUrl(initialUrl)
+  }, [initialUrl, manager])
+
   const managerSnapshot = useTabManagerSnapshot(manager)
 
   const getActiveWebContents = React.useCallback(() => {
@@ -2235,6 +2249,34 @@ export function useContentViewRuntime(options: {
     return undefined
   }, [allowChromeHistory, allowChromeSettings, allowChromeWebUI, enabled, initialUrl, manager, offTheRecord, onRestoreSnapshotConsumed, onRestoredTabSnapshotEntries, restoreSnapshot, syncTabs, webContentsReady])
 
+  const promoteTabToFullscreenSlot = React.useCallback((tabId: number) => {
+    const orderedTabIds = manager.list().map((handle) => handle.id)
+    if (!orderedTabIds.includes(tabId)) return
+    setTabSlots((prev) =>
+      setActiveTabSlot(
+        tabSlotsFromTabIds(
+          orderedTabIds,
+          tabId,
+          removeTabFromSlots(prev, tabId, { closeEmptyWindow: false }).state,
+        ),
+        tabId,
+      ),
+    )
+    setActiveTabId(tabId)
+    syncTabs({}, tabId)
+  }, [manager, syncTabs])
+
+  const openUrlInActiveTab = React.useCallback((
+    activeWebContents: WebContentsHandle,
+    url: string,
+    options?: { fullscreen?: boolean },
+  ) => {
+    if (options?.fullscreen) {
+      promoteTabToFullscreenSlot(activeWebContents.id)
+    }
+    activeWebContents.loadURL(resolveInternalPageAlias(url))
+  }, [promoteTabToFullscreenSlot])
+
   // Build the newtab command handler bound to a contentview. The handler is
   // cheap to create and shares state via `newtabCommandStateRef`, so the two
   // effects below (one for `subscribe`, one for `observeState`) can each
@@ -2245,7 +2287,16 @@ export function useContentViewRuntime(options: {
       createNewtabCommandHandlers({
         activeWebContents,
         state: newtabCommandStateRef.current,
-        onOpenUrl: (url) => activeWebContents.loadURL(resolveInternalPageAlias(url)),
+        onOpenUrl: (url, options) => openUrlInActiveTab(activeWebContents, url, options),
+        onOpenUrlInSplit: (url) => {
+          void openUrlInSplitRef.current?.(url)
+        },
+        onTerminalFocusChanged: ({ browserTabId, focused }) => {
+          setTerminalShortcutFocusTabId((current) => {
+            if (focused) return browserTabId
+            return current === browserTabId ? null : current
+          })
+        },
         onStartChat: dispatchNewtabStartChat,
         onAttachFiles: dispatchNewtabAttachFiles,
         onAttachProject: dispatchNewtabAttachProject,
@@ -2255,7 +2306,7 @@ export function useContentViewRuntime(options: {
         onSetDefaultBrowser: () => window.browserShell.setDefaultBrowser(),
         onReady: dispatchNewtabReady,
       }),
-    [],
+    [openUrlInActiveTab],
   )
 
   const clearActiveContentViewCommandListeners = React.useCallback(() => {
@@ -2702,9 +2753,7 @@ export function useContentViewRuntime(options: {
   React.useEffect(() => {
     const activeWebContents = getActiveWebContents()
     if (!activeWebContents) return
-    const typed = activeWebContents as BrowserWebContentsHandle
     const newtabCommands = buildNewtabCommands(activeWebContents)
-    let disposed = false
 
     const unsubscribeState = activeWebContents.observeState((state) => {
       const currentActiveTabId = activeWebContents.id
@@ -2825,40 +2874,8 @@ export function useContentViewRuntime(options: {
       }
     })
 
-    const internalPageUnsubscribers: Array<() => void> = []
-    const installInternalPageHandlers = () => {
-      if (disposed) return
-      const onInternalPageMessage = typed.internalPages?.onMessage
-      if (!onInternalPageMessage) return
-      internalPageUnsubscribers.push(
-        onInternalPageMessage('newtab:open-url', (rawPayload: unknown) => {
-          const payload = toInternalPageMessagePayload(rawPayload)
-          const url = String(payload?.url || '')
-          if (url) activeWebContents.loadURL(resolveInternalPageAlias(url))
-        }),
-      )
-    }
-    const prepareInternalPageHandlers = async () => {
-      try {
-        await typed.internalPages?.refreshInfo?.()
-      } catch {
-        // Non-internal pages do not need bridge handlers.
-      }
-      try {
-        await typed.internalPages?.whenReady?.()
-      } catch {
-        // Fall through and attempt to install handlers for older builds.
-      }
-      installInternalPageHandlers()
-    }
-    void prepareInternalPageHandlers()
-
     return () => {
-      disposed = true
       unsubscribeState()
-      for (const unsubscribe of internalPageUnsubscribers) {
-        unsubscribe()
-      }
     }
   }, [activeContentViewRegistry, activeTabId, buildNewtabCommands, getActiveWebContents, syncTabs])
 
@@ -3485,7 +3502,7 @@ export function useContentViewRuntime(options: {
 
   const splitTabWithUrl = React.useCallback(
     async (rawValue: string, direction: SplitDirection = 'right') => {
-      const tabId = await createTab(rawValue, false)
+      const tabId = await createTab(buildSplitTabUrl(rawValue), false)
       if (tabId === null) return null
       setTabSlots((prev) => splitFocusedCellWithTab(prev, tabId, direction))
       setActiveTabId(tabId)
@@ -3494,6 +3511,7 @@ export function useContentViewRuntime(options: {
     },
     [createTab, syncTabs],
   )
+  openUrlInSplitRef.current = splitTabWithUrl
 
   const focusSplitCell = React.useCallback(
     async (cellId: string) => {
@@ -4500,6 +4518,25 @@ export function useContentViewRuntime(options: {
     void loadAddress(siteDetailsSettingsUrlFor(url), options)
   }, [browser.currentUrl, getTargetWebContents, loadAddress])
 
+  const runFocusedTerminalShortcut = React.useCallback((action: 'new-tab' | 'close-tab'): boolean => {
+    const wc = getActiveWebContents() as BrowserWebContentsHandle | null
+    if (!wc || terminalShortcutFocusTabIdRef.current !== wc.id) return false
+    const canSend =
+      typeof wc.sendToInternalPage === 'function'
+      || typeof wc.internalPages?.postMessage === 'function'
+      || typeof wc.internalPages?.send === 'function'
+    if (!canSend) {
+      setTerminalShortcutFocusTabId(null)
+      return false
+    }
+
+    const channel = action === 'new-tab' ? 'terminal:new-tab' : 'terminal:close-tab'
+    wc.sendToInternalPage?.(channel, {})
+    wc.internalPages?.postMessage?.(channel, {})
+    wc.internalPages?.send?.(channel, {})
+    return true
+  }, [getActiveWebContents])
+
   const activeWebContents = getActiveWebContents()
   const tabSlotViewList = React.useMemo(() => tabSlotViews(tabSlots), [tabSlots])
 
@@ -4583,6 +4620,7 @@ export function useContentViewRuntime(options: {
     getAutoPipEnabled,
     setAutoPipEnabled,
     openAdvancedSettings,
+    runFocusedTerminalShortcut,
   }), [
     activeTabId,
     activeWebContents,
@@ -4638,6 +4676,7 @@ export function useContentViewRuntime(options: {
     restoreLastRecentlyClosedEntry,
     restoreRecentlyClosedEntry,
     returnTabTearOutToDockedReplica,
+    runFocusedTerminalShortcut,
     setAdsBlocked,
     setAutoPipEnabled,
     setSplitSizes,

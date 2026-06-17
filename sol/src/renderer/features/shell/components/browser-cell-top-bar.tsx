@@ -15,6 +15,7 @@ import { buildSolCoreProjectGitDiffPageUrl, isNewtabUrl } from '@shared/internal
 import { isChatPageUrl } from '@shared/chat/chat-url'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
+import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
 import {
   getCachedPageTopBarTintColor,
   rememberPageTopBarTintColor,
@@ -28,6 +29,14 @@ import {
 
 const PROJECT_GIT_TRACE_ENABLED = import.meta.env.VITE_INSPECTOR_PROJECT_GIT_TRACE === '1'
 const MemoizedBrowserTopBar = React.memo(BrowserTopBar)
+
+type InternalPageMessageWebContents = WebContentsHandle & {
+  internalPages?: {
+    postMessage?: (channel: string, payload?: unknown) => void
+    send?: (channel: string, payload?: unknown) => void
+  }
+  sendToInternalPage?: (channel: string, payload?: unknown) => void
+}
 
 function traceProjectGit(event: string, details: Record<string, unknown> = {}) {
   if (!PROJECT_GIT_TRACE_ENABLED) return
@@ -57,6 +66,19 @@ function useStableTopBarTabs(tabs: BrowserTab[]): BrowserTab[] {
     stableRef.current = { signature, tabs }
   }
   return stableRef.current.tabs
+}
+
+function postTerminalToggleToWebContents(webContents: WebContentsHandle | null | undefined): boolean {
+  const wc = webContents as InternalPageMessageWebContents | null | undefined
+  const canSend =
+    typeof wc?.sendToInternalPage === 'function' ||
+    typeof wc?.internalPages?.postMessage === 'function' ||
+    typeof wc?.internalPages?.send === 'function'
+  if (!canSend) return false
+  wc?.internalPages?.postMessage?.('newtab:toggle-terminal', {})
+  wc?.internalPages?.send?.('newtab:toggle-terminal', {})
+  wc?.sendToInternalPage?.('newtab:toggle-terminal', {})
+  return true
 }
 
 function NewtabTerminalShortcut({
@@ -204,6 +226,8 @@ function BrowserCellTopBarBody({
   }, [cell.cellUrl, diffDock?.canOpen, diffProjectLabel, diffProjectPath, frame, tab?.tabId])
   const handleToggleTerminal = React.useCallback(() => {
     if (tab?.tabId === undefined) return
+    const targetWebContents = cell.webContents ?? frame.getWebContentsById(tab.tabId)
+    if (postTerminalToggleToWebContents(targetWebContents)) return
     if (newtab) {
       window.dispatchEvent(new CustomEvent('browser-shell:newtab-terminal-toggle', {
         detail: {
@@ -219,7 +243,7 @@ function BrowserCellTopBarBody({
         projectLabel: terminalProjectLabel,
       },
     }))
-  }, [newtab, tab?.tabId, terminalProjectLabel, terminalProjectPath])
+  }, [cell.webContents, frame, newtab, tab?.tabId, terminalProjectLabel, terminalProjectPath])
   const handleToggleChatPanel = React.useCallback(() => {
     cell.chatButton.onToggle?.()
   }, [cell.chatButton])

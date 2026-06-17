@@ -1,13 +1,9 @@
 import React from 'react'
 
-import type { useBrowserShellChatHost } from '@renderer/features/chat/host/browser-shell-chat-host'
-import type { useContentViewRuntime } from '@renderer/features/tabs/hooks/use-contentview-runtime'
+import type { ProjectRecord } from '@renderer/features/chat/context/chat-conversations-state'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
-import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projects-store'
+import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
 import type { BrowserShellWorkspaceRecord } from '@shared/worktrees/contracts'
-
-type ChatHost = ReturnType<typeof useBrowserShellChatHost>
-type ContentViewRuntime = ReturnType<typeof useContentViewRuntime>
 
 function worktreeNameKey(label: string): string {
   return label.trim().replace(/\s+/g, ' ').toLowerCase()
@@ -25,10 +21,10 @@ function defaultWorktreeName(projectLabel: string, takenLabels: ReadonlySet<stri
 }
 
 type UseWorktreeDialogsOptions = {
-  attachProjectToBrowserTab: ChatHost['attachProjectToBrowserTab']
-  projectsById: ChatHost['projectsById']
-  tabExtrasById: ChatHost['tabExtrasById']
-  runtime: ContentViewRuntime
+  openWorkspaceTab: (workspace: BrowserShellWorkspaceRecord) => Promise<number | null>
+  onWorktreeDeleted: (groupId: string, rootPath: string) => void
+  projectsById: Record<string, ProjectRecord>
+  tabExtrasById: Record<number, BrowserShellTabExtras | undefined>
 }
 
 type UseWorktreeDialogsResult = {
@@ -40,33 +36,18 @@ type UseWorktreeDialogsResult = {
 
 /**
  * Owns the "Create Worktree" and "Delete Worktree" native prompt flows for project
- * groups: the worktree IPC calls and recent-workspace + tab-group reconciliation.
- * Kept out of the tabs context so the provider stays focused on wiring rather
- * than this feature's orchestration.
+ * groups: the worktree IPC calls, naming defaults, and delete confirmation
+ * response handling. Workspace-tab opening/deletion is injected by the tabs
+ * provider so tab grouping, recent-workspace updates, and focus policy stay in
+ * one renderer orchestration path.
  */
 export function useWorktreeDialogs({
-  attachProjectToBrowserTab,
+  openWorkspaceTab,
+  onWorktreeDeleted,
   projectsById,
   tabExtrasById,
-  runtime,
 }: UseWorktreeDialogsOptions): UseWorktreeDialogsResult {
   const worktreeDialogPendingRef = React.useRef(false)
-
-  const attachWorkspaceToTab = React.useCallback((
-    browserTabId: number,
-    workspace: BrowserShellWorkspaceRecord,
-  ) => {
-    attachProjectToBrowserTab(browserTabId, workspace.rootPath, workspace.label, {
-      workspaceKind: workspace.kind,
-      workspaceId: workspace.id,
-      sourceProjectPath: workspace.sourceProjectPath,
-    })
-    recentProjectsStore.recordProjectOpen(workspace.rootPath, workspace.label, {
-      kind: workspace.kind,
-      workspaceId: workspace.id,
-      sourceProjectPath: workspace.sourceProjectPath,
-    })
-  }, [attachProjectToBrowserTab])
 
   const createWorktreeFromProjectGroup = React.useCallback((group: TabGroup) => {
     const project = group.projectId ? projectsById[group.projectId] : null
@@ -109,19 +90,17 @@ export function useWorktreeDialogs({
           return
         }
 
-        const tabId = await runtime.createTab()
+        const tabId = await openWorkspaceTab(response.workspace)
         if (tabId === null) {
           console.warn('[worktrees] worktree was created, but Sol could not open a tab for it.')
-          return
         }
-        attachWorkspaceToTab(tabId, response.workspace)
       } catch (error: unknown) {
         console.warn('[worktrees] failed to create worktree:', error)
       } finally {
         worktreeDialogPendingRef.current = false
       }
     })()
-  }, [attachWorkspaceToTab, projectsById, runtime, tabExtrasById])
+  }, [openWorkspaceTab, projectsById, tabExtrasById])
 
   const deleteWorktreeFromProjectGroup = React.useCallback((group: TabGroup) => {
     const project = group.projectId ? projectsById[group.projectId] : null
@@ -144,17 +123,14 @@ export function useWorktreeDialogs({
           }
           return
         }
-        // The folder is gone — close the projected group (and its tabs) and drop
-        // the workspace from the recent list so it can't be reopened.
-        runtime.deleteTabGroup(groupId)
-        recentProjectsStore.remove(rootPath)
+        onWorktreeDeleted(groupId, rootPath)
       } catch (error: unknown) {
         console.warn('[worktrees] failed to delete worktree:', error)
       } finally {
         worktreeDialogPendingRef.current = false
       }
     })()
-  }, [projectsById, runtime])
+  }, [onWorktreeDeleted, projectsById])
 
   const worktreeDialogs = null
 

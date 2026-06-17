@@ -53,6 +53,22 @@ configureLocalElectronBlinkWorkarounds()
 
 const SOL_WEBAUTHN_KEYCHAIN_ACCESS_GROUP = 'B4BHNQSDZ5.com.inspector.solbrowser.webauthn'
 
+function startupDebug(event: string, detail: Record<string, unknown> = {}): void {
+  const payload = {
+    event,
+    at: new Date().toISOString(),
+    uptimeMs: Math.round(process.uptime() * 1000),
+    pid: process.pid,
+    appReady: app.isReady(),
+    ...detail,
+  }
+  try {
+    console.info('[browser-shell:startup]', JSON.stringify(payload))
+  } catch {
+    console.info('[browser-shell:startup]', event, detail)
+  }
+}
+
 function isSolTouchIdWebAuthnEnabled(): boolean {
   return (
     import.meta.env.MAIN_VITE_ENABLE_TOUCH_ID_WEBAUTHN === '1' ||
@@ -85,6 +101,13 @@ function configureSolWebAuthn(): void {
 }
 
 configureSolWebAuthn()
+startupDebug('main:module-loaded', {
+  isPackaged: app.isPackaged,
+  platform: process.platform,
+  argvCount: process.argv.length,
+  hasRendererUrl: Boolean(process.env.ELECTRON_RENDERER_URL),
+  hasCustomUserDataDir: Boolean(browserShellUserDataDir),
+})
 
 import type { OpenProfileWindowResult } from '@shared/profiles/contracts'
 import { PROFILES_UPDATED_EVENT } from '@shared/profiles/channels'
@@ -554,6 +577,13 @@ function refreshNewtabOverrideSessionRefreshListeners(): void {
   })
 }
 
+function handleSettingsPreferenceSideEffects(updates: Partial<NativeSettingsPreferences>): void {
+  if ('disableExtensionNewtabOverrides' in updates) {
+    registerExtensionWindowCreateHandlers()
+    broadcastProfilesUpdated()
+  }
+}
+
 function broadcastKeybindingsUpdated(): void {
   const snapshot = getBrowserKeybindingsSnapshot()
   for (const window of BrowserWindow.getAllWindows()) {
@@ -610,6 +640,15 @@ function refreshApplicationMenu(): void {
 function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserWindow {
   const profileId = resolveProfileId(options.profileId)
   const profile = profileRegistry.getProfile(profileId)
+  startupDebug('main:create-managed-window:start', {
+    profileId,
+    requestedProfileId: options.profileId ?? null,
+    hasProfile: Boolean(profile),
+    show: options.show ?? true,
+    hasBounds: Boolean(options.bounds),
+    hasBrowserTabSessionWindow: Boolean(options.browserTabSessionWindow),
+    tabSessionWindowId: options.tabSessionWindowId ?? null,
+  })
   return createBrowserWindow({
     bounds: options.bounds,
     browserTabSessionWindow: options.browserTabSessionWindow,
@@ -637,6 +676,13 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
 function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}): BrowserWindow {
   const profileId = resolveProfileId(options.profileId)
   let registered = false
+  startupDebug('main:create-and-register-window:start', {
+    profileId,
+    requestedProfileId: options.profileId ?? null,
+    show: options.show ?? true,
+    hasBrowserTabSessionWindow: Boolean(options.browserTabSessionWindow),
+    tabSessionWindowId: options.tabSessionWindowId ?? null,
+  })
   const window = createManagedWindow({
     ...options,
     profileId,
@@ -645,13 +691,28 @@ function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}
       profileWindowManager.registerWindow(profileId, createdWindow)
       profileRegistry.markOpened(profileId)
       registered = true
+      startupDebug('main:create-and-register-window:registered-before-load', {
+        profileId,
+        windowId: createdWindow.id,
+      })
     },
   })
   if (!registered) {
     profileWindowManager.registerWindow(profileId, window)
     profileRegistry.markOpened(profileId)
+    startupDebug('main:create-and-register-window:registered-after-create', {
+      profileId,
+      windowId: window.id,
+    })
   }
   refreshApplicationMenu()
+  startupDebug('main:create-and-register-window:end', {
+    profileId,
+    windowId: window.id,
+    registered,
+    isVisible: window.isVisible(),
+    currentUrl: window.webContents.getURL(),
+  })
   return window
 }
 
@@ -923,8 +984,21 @@ async function restoreProfileBrowserWindows(
   profileId: string,
   restoredWindows: BrowserShellProfileWindowSession[],
 ): Promise<number> {
+  startupDebug('main:restore-profile-windows:start', {
+    profileId,
+    restoredWindowCount: restoredWindows.length,
+    restoredWindowIds: restoredWindows.map((window) => window.id),
+  })
   await waitForRestoredBrowserWindowExtensions(profileId, restoredWindows)
-  for (const restoredWindow of restoredWindows) {
+  for (const [index, restoredWindow] of restoredWindows.entries()) {
+    startupDebug('main:restore-profile-windows:create-window', {
+      profileId,
+      index,
+      restoredWindowId: restoredWindow.id,
+      tabCount: restoredWindow.tabs.length,
+      activeTabIndex: restoredWindow.activeTabIndex,
+      hasWindowState: Boolean(restoredWindow.window),
+    })
     createAndRegisterManagedWindow({
       browserTabSessionWindow: {
         version: 1,
@@ -937,15 +1011,27 @@ async function restoreProfileBrowserWindows(
       tabSessionWindowId: restoredWindow.id,
     })
   }
+  startupDebug('main:restore-profile-windows:end', {
+    profileId,
+    restoredWindowCount: restoredWindows.length,
+  })
   return restoredWindows.length
 }
 
 async function restoreUpdateRestartBrowserWindows(): Promise<boolean> {
+  startupDebug('main:restore-update-restart:start')
   const intent = consumeUpdateRestartRestoreIntent()
-  if (!intent) return false
+  if (!intent) {
+    startupDebug('main:restore-update-restart:no-intent')
+    return false
+  }
 
   let restoredCount = 0
   const windowsByProfileId = new Map<string, BrowserShellProfileWindowSession[]>()
+  startupDebug('main:restore-update-restart:intent', {
+    windowIntentCount: intent.windows.length,
+    createdAt: intent.createdAt,
+  })
   for (const windowIntent of intent.windows) {
     if (!profileIdShouldPersistBrowserState(windowIntent.profileId)) continue
     if (!profileRegistry.getProfile(windowIntent.profileId)) continue
@@ -966,20 +1052,43 @@ async function restoreUpdateRestartBrowserWindows(): Promise<boolean> {
   for (const [profileId, restoredWindows] of windowsByProfileId) {
     restoredCount += await restoreProfileBrowserWindows(profileId, restoredWindows)
   }
+  startupDebug('main:restore-update-restart:end', {
+    restoredCount,
+    profileCount: windowsByProfileId.size,
+  })
   return restoredCount > 0
 }
 
 async function restoreInitialBrowserWindows(): Promise<void> {
-  if (await restoreUpdateRestartBrowserWindows()) return
+  startupDebug('main:restore-initial-windows:start')
+  if (await restoreUpdateRestartBrowserWindows()) {
+    startupDebug('main:restore-initial-windows:used-update-restart')
+    return
+  }
 
   const profileId = resolveProfileId()
   const restoredWindows = readTabSessionWindows(profileId)
+  startupDebug('main:restore-initial-windows:profile-state', {
+    profileId,
+    restoredWindowCount: restoredWindows.length,
+    restoredWindowIds: restoredWindows.map((window) => window.id),
+  })
   if (restoredWindows.length === 0) {
+    startupDebug('main:restore-initial-windows:create-default-window', {
+      profileId,
+    })
     createAndRegisterManagedWindow({ profileId })
+    startupDebug('main:restore-initial-windows:end-default-window', {
+      profileId,
+    })
     return
   }
 
   await restoreProfileBrowserWindows(profileId, restoredWindows)
+  startupDebug('main:restore-initial-windows:end-restored-windows', {
+    profileId,
+    restoredWindowCount: restoredWindows.length,
+  })
 }
 
 async function flushTabSessionForWindow(window: BrowserWindow): Promise<boolean> {
@@ -1278,6 +1387,7 @@ async function applySettingsPreferenceUpdates(updates: unknown): Promise<NativeS
     if ('themePreference' in plainPreferences) {
       nativeTheme.themeSource = getNativeSettingsPreferences().themePreference
     }
+    handleSettingsPreferenceSideEffects(plainPreferences)
   }
   if (updateChannel) {
     await setBrowserShellUpdateChannel(updateChannel, { showNativePrompt: false })
@@ -1703,17 +1813,29 @@ function setDevelopmentDockIconFrame(iconPath: string): void {
 }
 
 app.whenReady().then(async () => {
+  startupDebug('main:when-ready:start', {
+    windowCount: BrowserWindow.getAllWindows().length,
+  })
   nativeTheme.themeSource = getNativeSettingsPreferences().themePreference
+  startupDebug('main:theme-configured', {
+    themeSource: nativeTheme.themeSource,
+  })
   setDevelopmentDockIcon()
   setTelemetrySink(createSentryContentFetchTelemetrySink())
   ensureDefaultProfile(profileRegistry)
   enableChromeInternalPagesForAllProfiles(profileRegistry)
+  startupDebug('main:profiles-and-internal-pages-prep', {
+    profileCount: profileRegistry.listProfiles().length,
+  })
   await registerDownloadsForAllProfiles(profileRegistry)
+  startupDebug('main:downloads-registered')
   await registerDisplayMediaForAllProfiles(profileRegistry)
+  startupDebug('main:display-media-registered')
   // Mount sol:// for any profile sessions that already existed
   // before this launch. New profiles created after startup get registered
   // through `enableChromeInternalPages` in create-or-import-profile.ts.
   await registerInternalPagesForAllProfiles(profileRegistry)
+  startupDebug('main:internal-pages-registered')
   await loadSolCoreExtensionForProfiles(profileRegistry.listProfiles())
   registerExtensionWindowCreateHandlers()
   registerExtensionPermissionRequestHandlers()
@@ -1732,7 +1854,9 @@ app.whenReady().then(async () => {
   })
   refreshNewtabOverrideSessionRefreshListeners()
   await loadPersistedExtensionsForAllProfiles()
+  startupDebug('main:persisted-extensions-loaded')
   await loadStartupExtensionsForProfiles(profileRegistry.listProfiles())
+  startupDebug('main:startup-extensions-loaded')
 
   syncSentryUser()
   emitAgentAuthChanged()
@@ -1755,6 +1879,9 @@ app.whenReady().then(async () => {
     setDefaultProfile: setDefaultProfileFromSettings,
     setProfileColor: setProfileColorFromSettings,
     importChromeProfile: () => importFromAnotherBrowser({ mode: 'in-app' }),
+    onPreferencesChanged: (updates) => {
+      handleSettingsPreferenceSideEffects(updates as Partial<NativeSettingsPreferences>)
+    },
   })
   registerSettingsHandlers()
   registerBrowserShellDebugLogHandlers()
@@ -1767,6 +1894,7 @@ app.whenReady().then(async () => {
       })
     },
   })
+  startupDebug('main:workos-auth-ipc-registered')
   workOSAuthRoutingReady = true
   for (const url of extractWorkOSAuthCallbackUrlsFromArgv(process.argv)) {
     openWorkOSAuthCallbackUrl(url)
@@ -1783,6 +1911,7 @@ app.whenReady().then(async () => {
       return profile ? session.fromPartition(profile.partition) : session.defaultSession
     },
   })
+  startupDebug('main:early-ipc-registered')
   registerPwaHandlers()
   registerExtensionInstallHandlers()
   registerDevToolsHandlers()
@@ -1862,6 +1991,7 @@ app.whenReady().then(async () => {
   registerRecentWorkspaceHandlers()
   registerTerminalHandlers()
   registerBrowserHarnessFeature()
+  startupDebug('main:feature-ipc-registered')
   installContentFetchIpcBridge()
   installPDFJSBackend()
   installTesseractOCRBackend()
@@ -2143,6 +2273,9 @@ app.whenReady().then(async () => {
       },
     },
   })
+  startupDebug('main:before-restore-initial-windows', {
+    windowCount: BrowserWindow.getAllWindows().length,
+  })
   try {
     await restoreInitialBrowserWindows()
   } finally {
@@ -2150,16 +2283,26 @@ app.whenReady().then(async () => {
     // default-browser URLs so the handoff never stalls silently for the whole session.
     defaultBrowserUrlRoutingReady = true
     flushPendingDefaultBrowserUrls()
+    startupDebug('main:after-restore-initial-windows', {
+      windowCount: BrowserWindow.getAllWindows().length,
+    })
   }
 
   app.on('activate', () => {
+    startupDebug('main:app-activate', {
+      windowCount: BrowserWindow.getAllWindows().length,
+    })
     if (BrowserWindow.getAllWindows().length === 0) {
       createAndRegisterManagedWindow()
     }
   })
+  startupDebug('main:when-ready:end', {
+    windowCount: BrowserWindow.getAllWindows().length,
+  })
 })
 
 app.on('window-all-closed', () => {
+  startupDebug('main:window-all-closed')
   app.quit()
 })
 

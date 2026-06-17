@@ -2,7 +2,14 @@ import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { session } from 'electron'
-import { extractBrowserProfiles } from '@inspector/profile-extractor'
+import {
+  extractBrowserProfiles,
+  extractChromiumCookiesFromProfile,
+  type ExtractableBrowser,
+  type ExtractedCookie,
+  type ExtractedCookiePartitionKey,
+  type ProfileExtractorWarning,
+} from '@inspector/profile-extractor'
 
 import type {
   BrowserImportSource,
@@ -13,7 +20,6 @@ import type {
 } from '@shared/profiles/contracts'
 
 import {
-  decryptChromiumCookieValue,
   decryptChromiumValue,
   deriveChromiumMacSecret,
 } from './chromium-secret-codec'
@@ -29,8 +35,13 @@ type ImportedCookie = {
   httpOnly: boolean
   hasExpire: boolean
   persistent: boolean
+  sameSite?: CookieSameSite
+  partitionKey?: CookiePartitionKey
   expiresUnixSeconds?: number
 }
+
+type CookieSameSite = 'unspecified' | 'no_restriction' | 'lax' | 'strict'
+type CookiePartitionKey = ExtractedCookiePartitionKey
 
 export type ImportedPasswordEntry = {
   origin: string
@@ -47,7 +58,8 @@ type CookieSetDetails = {
   secure?: boolean
   httpOnly?: boolean
   expirationDate?: number
-  sameSite?: 'unspecified' | 'no_restriction' | 'lax' | 'strict'
+  sameSite?: CookieSameSite
+  partitionKey?: CookiePartitionKey
 }
 
 type CookieImportSession = {
@@ -127,18 +139,29 @@ const CHROMIUM_PASSWORD_STORE_NAMES = ['Login Data For Account', 'Login Data'] a
 const GOOGLE_AUTH_COOKIE_NAMES = new Set(['SID', 'SSID', 'HSID', 'SIDCC', 'SAPISID', 'APISID', 'LSID', 'NID', 'OTZ'])
 const GOOGLE_BROWSER_BOUND_COOKIE_NAMES = new Set(['__Host-GAPS', '__Host-1PLSID', '__Host-3PLSID'])
 
-function chromeTimeToUnixSeconds(value: unknown): number | undefined {
-  const micros = Number(value)
-  if (!Number.isFinite(micros) || micros <= 0) return undefined
-  const unixMillis = micros / 1000 - 11644473600000
-  if (!Number.isFinite(unixMillis) || unixMillis <= Date.now()) return undefined
-  return Math.floor(unixMillis / 1000)
-}
-
 function firefoxExpiryToUnixSeconds(value: unknown): number | undefined {
   const seconds = Number(value)
   if (!Number.isFinite(seconds) || seconds <= Math.floor(Date.now() / 1000)) return undefined
   return Math.floor(seconds)
+}
+
+function chromiumSameSiteToElectron(value: number | undefined): CookieSameSite | undefined {
+  if (value === undefined) return undefined
+
+  if (value === -1) return 'unspecified'
+  if (value === 0) return 'no_restriction'
+  if (value === 1) return 'lax'
+  if (value === 2) return 'strict'
+  return undefined
+}
+
+function cookiePartitionKeyIdentity(partitionKey: CookiePartitionKey | undefined): string {
+  if (!partitionKey) return ''
+  if (typeof partitionKey === 'string') return partitionKey
+  return [
+    partitionKey.topLevelSite,
+    partitionKey.hasCrossSiteAncestor === undefined ? '' : String(partitionKey.hasCrossSiteAncestor),
+  ].join('\0')
 }
 
 function isChromiumSecretSource(source: BrowserImportSource): source is Extract<BrowserImportSource, 'arc' | 'dia' | 'chrome' | 'brave'> {
@@ -446,31 +469,46 @@ export async function prepareBrowserSecretImportAccess(requests: readonly {
   }
 }
 
-function readChromiumCookies(cookieDbPath: string, secret: Buffer): ImportedCookie[] {
-  const rows = querySqliteSnapshot(cookieDbPath, `
-    SELECT name, value, hex(encrypted_value) AS encrypted_value_hex, host_key, path, expires_utc, is_secure, is_httponly, has_expires, is_persistent
-    FROM cookies
-  `)
+function profileExtractorBrowser(source: BrowserImportSource): ExtractableBrowser | undefined {
+  if (source === 'arc' || source === 'dia' || source === 'chrome') return source
+  return undefined
+}
 
-  return rows
-    .map((row) => {
-      const host = String(row.host_key ?? '')
-      const plaintextValue = typeof row.value === 'string' && row.value.length > 0
-        ? row.value
-        : decryptChromiumCookieValue(row.encrypted_value_hex, secret, host)
-      return {
-        name: String(row.name ?? ''),
-        value: plaintextValue,
-        host,
-        path: String(row.path ?? '/'),
-        secure: Boolean(row.is_secure),
-        httpOnly: Boolean(row.is_httponly),
-        hasExpire: Boolean(row.has_expires),
-        persistent: Boolean(row.is_persistent),
-        expiresUnixSeconds: chromeTimeToUnixSeconds(row.expires_utc),
-      }
-    })
-    .filter((cookie) => cookie.name.length > 0 && cookie.host.length > 0)
+function importedCookieFromExtracted(cookie: ExtractedCookie): ImportedCookie {
+  const sameSite = chromiumSameSiteToElectron(cookie.sameSite)
+  return {
+    name: cookie.name,
+    value: cookie.value,
+    host: cookie.host,
+    path: cookie.path || '/',
+    secure: cookie.secure === true,
+    httpOnly: cookie.httpOnly === true,
+    hasExpire: cookie.hasExpire === true,
+    persistent: cookie.persistent === true,
+    ...(sameSite ? { sameSite } : {}),
+    ...(cookie.partitionKey ? { partitionKey: cookie.partitionKey } : {}),
+    expiresUnixSeconds: cookie.expiresAt ? Math.floor(cookie.expiresAt / 1000) : undefined,
+  }
+}
+
+function readChromiumCookies(
+  sourceBrowser: BrowserImportSource,
+  sourceProfilePath: string,
+  secret: Buffer,
+): ImportedCookie[] {
+  const warnings: ProfileExtractorWarning[] = []
+  const cookieSet = extractChromiumCookiesFromProfile({
+    profilePath: sourceProfilePath,
+    secret,
+    browser: profileExtractorBrowser(sourceBrowser),
+    warnings,
+  })
+
+  if (!cookieSet && warnings.length > 0) {
+    throw new Error(warnings.map((warning) => warning.message).join('\n'))
+  }
+
+  return (cookieSet?.entries ?? []).map(importedCookieFromExtracted)
 }
 
 function readFirefoxCookies(cookieDbPath: string): ImportedCookie[] {
@@ -572,6 +610,7 @@ function dedupeCookiesForElectron(cookies: ImportedCookie[]): ImportedCookie[] {
       cookie.name,
       cookie.host,
       normalizedCookiePath(cookie),
+      cookiePartitionKeyIdentity(cookie.partitionKey),
     ].join('\0')
     const existing = byKey.get(key)
     if (!existing || cookieImportRank(cookie) > cookieImportRank(existing)) {
@@ -587,10 +626,15 @@ function toElectronCookie(cookie: ImportedCookie): CookieSetDetails | null {
   const isSecurePrefix = cookie.name.startsWith('__Secure-')
   const isHttpPrefix = cookie.name.startsWith('__Http-')
   const isDomainCookie = cookie.host.startsWith('.')
-  const secure = isHostPrefix || isSecurePrefix || isHttpPrefix || isGoogleAuthCookie(cookie) || cookie.secure
+  const secure = isHostPrefix ||
+    isSecurePrefix ||
+    isHttpPrefix ||
+    isGoogleAuthCookie(cookie) ||
+    cookie.sameSite === 'no_restriction' ||
+    cookie.secure
   const domain = !isHostPrefix && isDomainCookie ? cookie.host.slice(1) : undefined
   const path = normalizedCookiePath(cookie)
-  const sameSite: CookieSetDetails['sameSite'] = secure ? 'no_restriction' : 'lax'
+  const sameSite: CookieSetDetails['sameSite'] = cookie.sameSite ?? (secure ? 'no_restriction' : 'lax')
 
   if (!cookie.name || !cookie.host) return null
 
@@ -604,6 +648,7 @@ function toElectronCookie(cookie: ImportedCookie): CookieSetDetails | null {
     httpOnly: cookie.httpOnly,
     ...(cookie.expiresUnixSeconds ? { expirationDate: cookie.expiresUnixSeconds } : {}),
     sameSite,
+    ...(cookie.partitionKey ? { partitionKey: cookie.partitionKey } : {}),
   }
 }
 
@@ -655,7 +700,10 @@ export async function importCookiesToProfile(options: {
 
     const password = await getChromiumSafeStoragePassword(options.sourceBrowser)
     const secret = deriveChromiumMacSecret(password)
-    return setCookiesOnProfile(options.profile, readChromiumCookies(options.cookieDbPath, secret))
+    return setCookiesOnProfile(
+      options.profile,
+      readChromiumCookies(options.sourceBrowser, options.sourceProfilePath, secret),
+    )
   } catch (error) {
     return {
       importedCount: 0,

@@ -88,4 +88,5 @@ export interface NavigationHistoryMenuShowRequest {
 
 export interface NavigationHistoryMenuShowResponse {
   index: number | null
+  action?: 'show-full-history'
 }

@@ -26,6 +26,7 @@ import type {
   ExtractedFaviconEntry,
   ExtractedFaviconSet,
   ExtractedCookieSet,
+  ExtractedCookiePartitionKey,
   ExtractedCreditCardEntry,
   ExtractedCreditCardSet,
   ExtractedHistoryEntry,
@@ -702,6 +703,31 @@ function valueAsBoolean(value: unknown): boolean | undefined {
   return number === undefined ? undefined : number !== 0
 }
 
+function partitionTopLevelSiteFromSerialized(value: string | undefined): string | undefined {
+  if (!value) return undefined
+  try {
+    const parsed = new URL(value)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined
+    return parsed.origin
+  } catch {
+    return undefined
+  }
+}
+
+function chromiumPartitionKeyFromCookieRow(row: Record<string, unknown>): ExtractedCookiePartitionKey | undefined {
+  const serializedPartitionKey = trimmedString(valueAsString(row.__partition_key) ?? undefined)
+  const topLevelSite = trimmedString(valueAsString(row.__top_frame_site_key) ?? undefined) ??
+    partitionTopLevelSiteFromSerialized(serializedPartitionKey)
+  if (topLevelSite) {
+    const hasCrossSiteAncestor = valueAsBoolean(row.__has_cross_site_ancestor)
+    return {
+      topLevelSite,
+      ...(hasCrossSiteAncestor !== undefined ? { hasCrossSiteAncestor } : {}),
+    }
+  }
+  return serializedPartitionKey
+}
+
 function trimmedString(value?: string): string | undefined {
   const trimmed = value?.trim()
   return trimmed ? trimmed : undefined
@@ -1329,7 +1355,7 @@ function chromiumAutofillSummary(profilePath: string, warnings?: ProfileExtracto
 
 function readChromiumCookies(
   profilePath: string,
-  browser: ExtractableBrowser,
+  browser: ExtractableBrowser | undefined,
   secret: Buffer | null,
   warnings: ProfileExtractorWarning[],
 ): ExtractedCookieSet | undefined {
@@ -1352,6 +1378,9 @@ function readChromiumCookies(
         ${sqliteSelectedColumn(columns, ['is_persistent'], '__is_persistent')},
         ${sqliteSelectedColumn(columns, ['samesite', 'same_site'], '__same_site')},
         ${sqliteSelectedColumn(columns, ['priority'], '__priority')},
+        ${sqliteSelectedColumn(columns, ['top_frame_site_key'], '__top_frame_site_key')},
+        ${sqliteSelectedColumn(columns, ['partition_key'], '__partition_key')},
+        ${sqliteSelectedColumn(columns, ['has_cross_site_ancestor'], '__has_cross_site_ancestor')},
         ${sqliteSelectedColumn(columns, ['expires_utc'], '__expires_utc')},
         ${sqliteSelectedColumn(columns, ['creation_utc'], '__creation_utc')},
         ${sqliteSelectedColumn(columns, ['last_access_utc'], '__last_access_utc')}
@@ -1362,6 +1391,7 @@ function readChromiumCookies(
       const host = valueAsString(row.__host)
       const name = valueAsString(row.__name)
       if (!host || !name) return []
+      const partitionKey = chromiumPartitionKeyFromCookieRow(row)
       const plaintextValue = typeof row.__value === 'string' && row.__value.length > 0
         ? row.__value
         : decryptChromiumCookieString(row.__encrypted_value_hex, secret, host)
@@ -1376,6 +1406,7 @@ function readChromiumCookies(
         ...(valueAsBoolean(row.__is_persistent) !== undefined ? { persistent: valueAsBoolean(row.__is_persistent) } : {}),
         ...(valueAsNumber(row.__same_site) !== undefined ? { sameSite: valueAsNumber(row.__same_site) } : {}),
         ...(valueAsNumber(row.__priority) !== undefined ? { priority: valueAsNumber(row.__priority) } : {}),
+        ...(partitionKey ? { partitionKey } : {}),
         ...(chromiumTimeUsecToUnixMs(row.__expires_utc) ? { expiresAt: chromiumTimeUsecToUnixMs(row.__expires_utc) } : {}),
         ...(chromiumTimeUsecToUnixMs(row.__creation_utc) ? { createdAt: chromiumTimeUsecToUnixMs(row.__creation_utc) } : {}),
         ...(chromiumTimeUsecToUnixMs(row.__last_access_utc) ? { lastAccessedAt: chromiumTimeUsecToUnixMs(row.__last_access_utc) } : {}),
@@ -1392,6 +1423,20 @@ function readChromiumCookies(
     }))
     return undefined
   }
+}
+
+export function extractChromiumCookiesFromProfile(options: {
+  profilePath: string
+  secret: Buffer
+  browser?: ExtractableBrowser
+  warnings?: ProfileExtractorWarning[]
+}): ExtractedCookieSet | undefined {
+  return readChromiumCookies(
+    options.profilePath,
+    options.browser,
+    options.secret,
+    options.warnings ?? [],
+  )
 }
 
 function readChromiumPasswordsFromStore(loginDataPath: string, secret: Buffer): ExtractedPasswordEntry[] {

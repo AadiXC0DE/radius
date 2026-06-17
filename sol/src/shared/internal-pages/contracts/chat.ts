@@ -100,6 +100,30 @@ export interface ChatPageComposerSnapshot {
   pendingSeed?: ChatPageSeedSnapshot
 }
 
+export interface ChatPageProjectSnapshot {
+  projectPath: string | null
+  projectLabel: string | null
+  workspaceKind?: BrowserShellWorkspaceKind | null
+  workspaceId?: string | null
+  sourceProjectPath?: string | null
+}
+
+export interface ChatPageGitSnapshot {
+  projectPath: string | null
+  currentBranch: string | null
+  defaultBranch: string | null
+  dirtyFileCount: number
+  branches: ProjectGitStatusResponse['branches']
+  status: 'idle' | 'loading' | 'ready' | 'error'
+  error?: string | null
+  updatedAt?: number
+}
+
+export interface ChatPageSurfaceSnapshot {
+  project: ChatPageProjectSnapshot
+  git: ChatPageGitSnapshot
+}
+
 export interface ChatPageSnapshot {
   route: ChatPageRouteSnapshot
   conversation?: ChatPageConversationSnapshot
@@ -107,6 +131,7 @@ export interface ChatPageSnapshot {
   runtime?: BrowserShellRuntimeSelection
   session?: ChatPageSessionSnapshot
   composer?: ChatPageComposerSnapshot
+  surface?: ChatPageSurfaceSnapshot
 }
 
 export type ChatPageCommand =
@@ -146,9 +171,23 @@ export const CHAT_PAGE = defineInternalPage({
   outputDir: 'chat',
   pageMessages: {
     'chat:command': channel<ChatPageCommand>(),
+    'chat:open-url': channel<{ url: string; fullscreen?: boolean }>(),
+    'chat:open-url-in-split': channel<{ url: string }>(),
+    'chat:terminal-focus-changed': channel<{ focused: boolean }>(),
+    'chat:attach-project': channel<{ requestId: string }>(),
+    'chat:remove-project': channel<Record<string, never>>(),
+    'chat:select-recent-project': channel<{
+      path: string
+      label: string
+      kind?: BrowserShellWorkspaceKind
+      workspaceId?: string
+      sourceProjectPath?: string
+    }>(),
     'newtab:ready': channel<{ url: string | null }>(),
     'newtab:clipboard-read-request': channel<{ requestId: string }>(),
-    'newtab:open-url': channel<{ url: string }>(),
+    'newtab:open-url': channel<{ url: string; fullscreen?: boolean }>(),
+    'newtab:open-url-in-split': channel<{ url: string }>(),
+    'terminal:focus-changed': channel<{ focused: boolean }>(),
     'newtab:start-chat': channel<{
       prompt: string
       runtime?: NewtabStartChatRuntime
@@ -161,6 +200,10 @@ export const CHAT_PAGE = defineInternalPage({
     'newtab:remove-project': channel<Record<string, never>>(),
     'newtab:default-browser-status-request': channel<Record<string, never>>(),
     'newtab:set-default-browser': channel<Record<string, never>>(),
+    'chat:project-branches-refresh': channel<{ projectPath: string | null } & NewtabProjectGitRequestMetadata>(),
+    'chat:project-branch-checkout': channel<{ projectPath: string | null; branchName: string } & NewtabProjectGitRequestMetadata>(),
+    'chat:project-branch-create-checkout': channel<{ projectPath: string | null; branchName: string } & NewtabProjectGitRequestMetadata>(),
+    'chat:project-branch-commit-checkout': channel<{ projectPath: string | null; branchName: string; message: string; includeUnstaged?: boolean } & NewtabProjectGitRequestMetadata>(),
     'newtab:project-branches-refresh': channel<{ projectPath: string | null } & NewtabProjectGitRequestMetadata>(),
     'newtab:project-branch-checkout': channel<{ projectPath: string | null; branchName: string } & NewtabProjectGitRequestMetadata>(),
     'newtab:project-branch-create-checkout': channel<{ projectPath: string | null; branchName: string } & NewtabProjectGitRequestMetadata>(),
@@ -193,8 +236,11 @@ export const CHAT_PAGE = defineInternalPage({
       isDefault: boolean
       canPrompt: boolean
     }>(),
+    'chat:toggle-terminal': channel<Record<string, never>>(),
     'newtab:focus-input': channel<Record<string, never>>(),
     'newtab:toggle-terminal': channel<Record<string, never>>(),
+    'terminal:new-tab': channel<Record<string, never>>(),
+    'terminal:close-tab': channel<Record<string, never>>(),
     'newtab:clipboard-read-response': channel<{
       requestId: string
       text: string

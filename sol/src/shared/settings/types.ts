@@ -263,6 +263,7 @@ export type NativeSettingsAction =
         | 'agentCompletionSound'
         | 'shareChatTelemetry'
         | 'hideReasoningEvents'
+        | 'disableExtensionNewtabOverrides'
         | 'arrowKeysMoveElement'
         | 'tabLayout'
         | 'shareContentData'

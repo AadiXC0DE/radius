@@ -28,6 +28,9 @@ export type PersistedTabChatRestoreMetadata = {
   profileId?: string
   projectPath?: string
   projectLabel?: string
+  workspaceKind?: BrowserShellWorkspaceKind
+  workspaceId?: string
+  sourceProjectPath?: string
   browsingSessionId?: string
   persistenceRootPath?: string
 }
@@ -876,6 +879,11 @@ function normalizePersistedTabChatRestoreMetadata(
   const profileId = readNonEmptyString(record.profileId)
   const projectPath = readNonEmptyString(record.projectPath)
   const projectLabel = readNonEmptyString(record.projectLabel)
+  const workspaceKind = record.workspaceKind === 'project' || record.workspaceKind === 'worktree'
+    ? record.workspaceKind
+    : undefined
+  const workspaceId = readNonEmptyString(record.workspaceId)
+  const sourceProjectPath = readNonEmptyString(record.sourceProjectPath)
   const browsingSessionId = readNonEmptyString(record.browsingSessionId)
   const persistenceRootPath = readNonEmptyString(record.persistenceRootPath)
 
@@ -885,6 +893,9 @@ function normalizePersistedTabChatRestoreMetadata(
     ...(profileId ? { profileId } : {}),
     ...(projectPath ? { projectPath } : {}),
     ...(projectLabel ? { projectLabel } : {}),
+    ...(workspaceKind ? { workspaceKind } : {}),
+    ...(workspaceId ? { workspaceId } : {}),
+    ...(sourceProjectPath ? { sourceProjectPath } : {}),
     ...(browsingSessionId ? { browsingSessionId } : {}),
     ...(persistenceRootPath ? { persistenceRootPath } : {}),
   }

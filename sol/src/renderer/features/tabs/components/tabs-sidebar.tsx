@@ -2457,6 +2457,9 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
         null
       : null,
     holdRowsForPinnedTabHandoff: holdNormalRowsForPinnedTabHandoff,
+    suppressMeasuredContainerOffsetY:
+      Boolean(sidebarMotionContext.suppressMeasuredContainerOffsetY) ||
+      !groupDragPreviewRecentlyActive,
     // The dragged group's rows leave this layout both when a pin preview
     // begins and when an unpin preview clears; in both cases they remount
     // into the pinned section under the same rowKeys (shared element map),
@@ -2621,6 +2624,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     enabled: !sidebarMotionSuppressed && !normalTabsScrolledUnderFooter,
     motionKey: SIDEBAR_FOOTER_RUNTIME_ROW_KEY,
     preserveRuntimeProjectionTransform: true,
+    resetBaselineWhenDisabled: true,
   })
   const {
     isTabDragInProgress,

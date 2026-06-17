@@ -12,9 +12,8 @@ import {
 import {
   clampPiCodexIntelligenceLevelForRuntimeModel,
   clampPiCodexSpeedForRuntimeModel,
-  parsePiRuntimeModel,
+  parsePiRuntimeModelForDefaultProvider,
   PI_AZURE_OPENAI_CONFIGURE_MODEL_ID,
-  PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
   type ParsedPiRuntimeModel,
 } from '@shared/pi/codex-models'
 import {
@@ -52,6 +51,13 @@ import {
 } from './pi-auth'
 import { isPiAuthError } from './pi-event-normalizer'
 import { buildPiPrompt } from './pi-prompt'
+
+function parseRuntimeModelForCurrentDefault(value?: string | null): ParsedPiRuntimeModel {
+  return parsePiRuntimeModelForDefaultProvider(
+    value,
+    getNativeSettingsPreferences().defaultInferenceProvider,
+  )
+}
 
 type PiRun = {
   requestId: string
@@ -191,8 +197,8 @@ async function resolveAttachmentContext(request: BrowserShellChatStartRequest): 
 
 export async function runPiChat(opts: RunOptions): Promise<void> {
   const { requestId, chatId, cwd, request } = opts
-  const selectedModel = parsePiRuntimeModel(
-    request.context.runtime.model?.trim() || request.request.model?.trim() || PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
+  const selectedModel = parseRuntimeModelForCurrentDefault(
+    request.context.runtime.model?.trim() || request.request.model?.trim(),
   )
   const runtimeSettings = clampPiRuntimeSettingsForModel(parsePiRuntimeSettings(request), selectedModel)
   const modelId = selectedModel.runtimeModelId
@@ -343,7 +349,7 @@ export async function generatePiChatTitle(options: GeneratePiChatTitleOptions): 
   }
 
   const runtime = options.context.runtime
-  const selectedModel = parsePiRuntimeModel(runtime.model?.trim() || PI_CODEX_DEFAULT_RUNTIME_MODEL_ID)
+  const selectedModel = parseRuntimeModelForCurrentDefault(runtime.model?.trim())
   if (!await hasPiProviderAuth(selectedModel.provider)) {
     const provider = getPiInferenceProviderDefinition(selectedModel.provider)
     throw new Error(`Connect ${provider.label} in Settings > Providers before generating chat titles.`)
@@ -384,9 +390,7 @@ export async function prewarmPi(request?: BrowserShellChatPrewarmRequest): Promi
   const cwd = request?.identity.projectPath?.trim() || request?.identity.cwdPath?.trim()
   const chatId = request?.sessionId?.trim()
   if (request && cwd && chatId) {
-    const selectedModel = parsePiRuntimeModel(
-      request.runtime.model?.trim() || PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
-    )
+    const selectedModel = parseRuntimeModelForCurrentDefault(request.runtime.model?.trim())
     if (selectedModel.provider === PI_AZURE_OPENAI_PROVIDER_ID) {
       await ensurePiProviderModelsConfig(PI_AZURE_OPENAI_PROVIDER_ID)
       solAgentHostManager.resetIdlePiSessions()

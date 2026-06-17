@@ -520,22 +520,35 @@ function ShellChatSurfaceControllerHost({
     canOpenReviewDiffDrawer,
     diffDock,
   ])
-  const { addTab } = useTabs()
-  const handlePopOutTerminal = React.useCallback((terminalInstanceId: string) => {
-    void addTab(buildSolCoreTerminalPopoutPageUrl({
+  const { addTab, splitTabWithUrl } = useTabs()
+  const buildTerminalPopoutUrl = React.useCallback((terminalInstanceId: string) => (
+    buildSolCoreTerminalPopoutPageUrl({
       scopeId: activeConversation.scopeId,
       conversationId: activeConversation.conversation.id,
       terminalInstanceId,
       projectPath: chatContext.identity.projectPath,
       projectLabel: chatContext.identity.projectLabel,
       allowHomeDirectory: true,
-    }))
-  }, [
+    })
+  ), [
     activeConversation.conversation.id,
     activeConversation.scopeId,
-    addTab,
     chatContext.identity.projectLabel,
     chatContext.identity.projectPath,
+  ])
+
+  const handlePopOutTerminal = React.useCallback((terminalInstanceId: string) => {
+    void addTab(buildTerminalPopoutUrl(terminalInstanceId))
+  }, [
+    addTab,
+    buildTerminalPopoutUrl,
+  ])
+
+  const handleOpenTerminalInSplit = React.useCallback((terminalInstanceId: string) => {
+    void splitTabWithUrl(buildTerminalPopoutUrl(terminalInstanceId), 'right')
+  }, [
+    buildTerminalPopoutUrl,
+    splitTabWithUrl,
   ])
 
   const syntheticMarkdownStream = useSyntheticMarkdownStreamDebug({
@@ -608,6 +621,7 @@ function ShellChatSurfaceControllerHost({
             isOpen={isTerminalOpen}
             onClose={closeTerminal}
             onHeightChange={setTerminalHeightPx}
+            onOpenTerminalInSplit={handleOpenTerminalInSplit}
             onPopOutTerminal={handlePopOutTerminal}
             projectLabel={chatContext.identity.projectLabel ?? (chatContext.identity.projectPath ? undefined : 'Home')}
             projectPath={chatContext.identity.projectPath}
@@ -745,6 +759,7 @@ export interface ChatComposerController {
   shortcuts: ChatInputProps['shortcuts']
   showBranchDropdown: boolean
   branchCopyToastContextKey?: string | number | null
+  branchFallbackName?: string | null
   branchProjectPath?: string | null
 }
 
@@ -1347,6 +1362,7 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
       {controller.showBranchDropdown ? (
         <ChatBranchDropdown
           copyToastContextKey={controller.branchCopyToastContextKey}
+          fallbackBranchName={controller.branchFallbackName}
           projectPath={controller.branchProjectPath}
         />
       ) : null}

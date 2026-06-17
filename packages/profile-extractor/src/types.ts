@@ -271,10 +271,16 @@ export type ExtractedCookie = {
   persistent?: boolean
   sameSite?: number
   priority?: number
+  partitionKey?: ExtractedCookiePartitionKey
   expiresAt?: number
   createdAt?: number
   lastAccessedAt?: number
 }
+
+export type ExtractedCookiePartitionKey = {
+  topLevelSite: string
+  hasCrossSiteAncestor?: boolean
+} | string
 
 export type ExtractedCookieSet = {
   count: number

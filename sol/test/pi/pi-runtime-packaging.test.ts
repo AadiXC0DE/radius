@@ -283,7 +283,7 @@ test('Sol packages Pi runtime with browser harness tools and RPC bridge', async 
   assert.match(runtimeExtension, /browser_claim_tab/)
   assert.match(runtimeExtension, /browser_run/)
   assert.match(runtimeExtension, /browser_save_skill/)
-  assert.match(runtimeExtension, /name: 'done'/)
+  assert.doesNotMatch(runtimeExtension, /name: 'done'/)
   assert.match(runtimeExtension, /pi\.registerTool/)
   assert.match(runtimeExtension, /parameters: BrowserObserveParams/)
   assert.match(runtimeExtension, /parameters: WebSearchParams/)
@@ -314,7 +314,6 @@ test('Sol packages Pi runtime with browser harness tools and RPC bridge', async 
       'browser_claim_tab',
       'browser_run',
       'browser_save_skill',
-      'done',
     ],
   )
   assert.match(runtimeExtension, /if \(!\(BROWSER_HARNESS_TOOL_NAMES as readonly string\[\]\)\.includes\(definition\.name\)\) continue/)
@@ -334,6 +333,7 @@ test('Sol packages Pi runtime with browser harness tools and RPC bridge', async 
   assert.match(runtimeExtension, /agent-system-prompt\.md/)
   assert.match(agentSystemPrompt, /browser-harness-context-message/)
   assert.match(agentSystemPrompt, /Use existing browser authentication when available/)
+  assert.match(agentSystemPrompt, /## Sharing progress updates/)
   assert.match(agentSystemPrompt, /plan-mode-context-message/)
   assert.match(browserHarnessPrompt, /name: sol-browser-harness/)
   assert.match(browserHarnessPrompt, /tools:\n  - browser_observe[\s\S]*  - figma_copy_svg/)
@@ -477,7 +477,9 @@ test('Sol starts Pi RPC with a background Node runtime instead of the main app e
   assert.match(cli, /ELECTRON_RUN_AS_NODE/)
   assert.match(manager, /const runtime = getPiNodeRuntimeCommand\(\)/)
   assert.match(manager, /spawn\(runtime\.command, \[this\.getHostEntryPath\(\)\]/)
-  assert.match(host, /spawn\(process\.execPath, getPiCliArgs\(pi, sessionDir, sessionMode, guardPath\)/)
+  assert.match(manager, /nodeRuntimeCommand: runtime\.command/)
+  assert.match(host, /spawn\(pi\.nodeRuntimeCommand, getPiCliArgs\(pi, sessionDir, sessionMode, guardPath\)/)
+  assert.doesNotMatch(host, /spawn\(process\.execPath, getPiCliArgs\(pi, sessionDir, sessionMode, guardPath\)/)
   assert.match(host, /function getPiCliArgs\(\n  pi: SolAgentHostPiConfig,\n  sessionDir: string,\n  sessionMode: PiSessionMode,\n  guardPath: string \| null,\n\): string\[\]/)
   // The Pi child must boot with the fatal-signal guard so a native trap
   // crashes (and reports) instead of livelocking on a signal-exit listener.

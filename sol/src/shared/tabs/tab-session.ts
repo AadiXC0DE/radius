@@ -41,6 +41,7 @@ export type BrowserShellPersistedTabEntry = {
   discarded?: boolean
   autoDiscardable?: boolean
   openerTabIndex?: number
+  chat?: BrowserShellPersistedTabChatRestoreMetadata
 }
 
 export type BrowserShellPersistedNavigationEntry = {
@@ -51,6 +52,19 @@ export type BrowserShellPersistedNavigationEntry = {
 export type BrowserShellPersistedNavigationHistory = {
   activeIndex: number
   entries: BrowserShellPersistedNavigationEntry[]
+}
+
+export type BrowserShellPersistedTabChatRestoreMetadata = {
+  conversationId: string
+  scopeId?: string
+  profileId?: string
+  projectPath?: string
+  projectLabel?: string
+  workspaceKind?: 'project' | 'worktree'
+  workspaceId?: string
+  sourceProjectPath?: string
+  browsingSessionId?: string
+  persistenceRootPath?: string
 }
 
 export type BrowserShellPersistedTabGroup = {
@@ -152,6 +166,7 @@ function normalizeTab(
   const discarded = record['discarded'] === true
   const autoDiscardable = record['autoDiscardable'] === false ? false : undefined
   const openerTabIndex = nonNegativeIntegerValue(record['openerTabIndex'])
+  const chat = normalizeTabChatRestoreMetadata(record['chat'])
   return {
     url,
     ...(title ? { title } : {}),
@@ -163,6 +178,40 @@ function normalizeTab(
     ...(discarded ? { discarded: true } : {}),
     ...(autoDiscardable === false ? { autoDiscardable: false } : {}),
     ...(typeof openerTabIndex === 'number' ? { openerTabIndex } : {}),
+    ...(chat ? { chat } : {}),
+  }
+}
+
+function normalizeTabChatRestoreMetadata(
+  value: unknown,
+): BrowserShellPersistedTabChatRestoreMetadata | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const record = value as Record<string, unknown>
+  const conversationId = stringValue(record['conversationId'])
+  if (!conversationId) return undefined
+  const scopeId = stringValue(record['scopeId'])
+  const profileId = stringValue(record['profileId'])
+  const projectPath = stringValue(record['projectPath'])
+  const projectLabel = stringValue(record['projectLabel'])
+  const workspaceKind =
+    record['workspaceKind'] === 'project' || record['workspaceKind'] === 'worktree'
+      ? record['workspaceKind']
+      : undefined
+  const workspaceId = stringValue(record['workspaceId'])
+  const sourceProjectPath = stringValue(record['sourceProjectPath'])
+  const browsingSessionId = stringValue(record['browsingSessionId'])
+  const persistenceRootPath = stringValue(record['persistenceRootPath'])
+  return {
+    conversationId,
+    ...(scopeId ? { scopeId } : {}),
+    ...(profileId ? { profileId } : {}),
+    ...(projectPath ? { projectPath } : {}),
+    ...(projectLabel ? { projectLabel } : {}),
+    ...(workspaceKind ? { workspaceKind } : {}),
+    ...(workspaceId ? { workspaceId } : {}),
+    ...(sourceProjectPath ? { sourceProjectPath } : {}),
+    ...(browsingSessionId ? { browsingSessionId } : {}),
+    ...(persistenceRootPath ? { persistenceRootPath } : {}),
   }
 }
 

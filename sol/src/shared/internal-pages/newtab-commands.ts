@@ -59,7 +59,8 @@ export interface NewtabStartChatRuntime {
   chatMode?: BrowserShellChatMode
 }
 
-type NewtabOpenUrlPost = (channel: 'newtab:open-url', payload: { url: string }) => void
+type NewtabOpenUrlPost = (channel: 'newtab:open-url', payload: { url: string; fullscreen?: boolean }) => void
+type NewtabOpenUrlInSplitPost = (channel: 'newtab:open-url-in-split', payload: { url: string }) => void
 type NewtabStartChatPost = (
   channel: 'newtab:start-chat',
   payload: {
@@ -92,6 +93,12 @@ type NewtabSelectRecentProjectPost = (
   },
 ) => void
 
+type ContentViewPageCommandBridge = {
+  readonly info?: {
+    readonly allowedPageChannels?: readonly string[]
+  }
+}
+
 export function buildStartChatCommandUrl(prompt: string): string {
   const params = new URLSearchParams({ startChat: '1', prompt })
   return `${NEWTAB_START_CHAT_COMMAND_ORIGIN}/?${params.toString()}`
@@ -103,6 +110,7 @@ export const NEWTAB_REMOVE_PROJECT_HASH_PREFIX = 'remove-project'
 export const NEWTAB_SELECT_RECENT_PROJECT_HASH_PREFIX = 'select-recent-project'
 export const NEWTAB_START_CHAT_HASH_PREFIX = 'start-chat'
 export const NEWTAB_OPEN_URL_HASH_PREFIX = 'open-url'
+export const NEWTAB_OPEN_URL_IN_SPLIT_HASH_PREFIX = 'open-url-in-split'
 
 export function parseNewtabStartChatCommandUrl(rawUrl: string | undefined): string | null {
   try {
@@ -240,6 +248,13 @@ export function parseNewtabOpenUrlHashCommandUrl(rawUrl: string | undefined): st
   })
 }
 
+export function parseNewtabOpenUrlInSplitHashCommandUrl(rawUrl: string | undefined): string | null {
+  return withNewtabHashUrl(rawUrl, NEWTAB_OPEN_URL_IN_SPLIT_HASH_PREFIX, (params) => {
+    const targetUrl = params.get('url')?.trim()
+    return targetUrl || null
+  })
+}
+
 function newtabHashSignal(rawUrl: string | undefined, prefix: string): boolean {
   try {
     if (!rawUrl) return false
@@ -310,8 +325,17 @@ export function parseNewtabSelectRecentProjectCommandUrl(
 }
 
 export function sendNewtabOpenUrl(post: NewtabOpenUrlPost, url: string): void {
-  post('newtab:open-url', { url })
-  emitNewtabHashSignal(NEWTAB_OPEN_URL_HASH_PREFIX, new URLSearchParams({ url }))
+  post('newtab:open-url', { url, fullscreen: true })
+  emitNewtabHashFallback('newtab:open-url', NEWTAB_OPEN_URL_HASH_PREFIX, new URLSearchParams({ url }))
+}
+
+export function sendNewtabOpenUrlInSplit(post: NewtabOpenUrlInSplitPost, url: string): void {
+  post('newtab:open-url-in-split', { url })
+  emitNewtabHashFallback(
+    'newtab:open-url-in-split',
+    NEWTAB_OPEN_URL_IN_SPLIT_HASH_PREFIX,
+    new URLSearchParams({ url }),
+  )
 }
 
 export function sendNewtabStartChat(
@@ -368,6 +392,18 @@ export function sendNewtabSetDefaultBrowser(post: NewtabSetDefaultBrowserPost): 
 function emitNewtabHashSignal(prefix: string, params?: URLSearchParams): void {
   const query = params ? `?${params.toString()}` : ''
   window.location.hash = `${prefix}-${Date.now()}${query}`
+}
+
+function contentViewPageHasChannel(channel: string): boolean {
+  if (typeof window === 'undefined') return false
+  const bridge = (window as Window & { contentViewPage?: ContentViewPageCommandBridge }).contentViewPage
+  const allowedPageChannels = bridge?.info?.allowedPageChannels
+  return Array.isArray(allowedPageChannels) && allowedPageChannels.includes(channel)
+}
+
+function emitNewtabHashFallback(channel: string, prefix: string, params?: URLSearchParams): void {
+  if (contentViewPageHasChannel(channel)) return
+  emitNewtabHashSignal(prefix, params)
 }
 
 export function sendNewtabAttachProject(post: NewtabAttachProjectPost): void {

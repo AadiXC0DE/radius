@@ -848,7 +848,7 @@ export class TabManager {
   readonly allowChromeWebUI: boolean
   readonly browserName: string
   readonly browserLogo: string
-  private readonly defaultUrl: string
+  private defaultUrl: string
   private tabs: WebContentsHandle[] = []
   private subs = new Map<WebContentsHandle, PerTabSubscription>()
   private observedStates = new Map<WebContentsHandle, WebContentsObservedState>()
@@ -875,6 +875,10 @@ export class TabManager {
     this.browserLogo = branding.browserLogo
     this.defaultUrl = resolveInternalPageAlias(options.defaultUrl ?? 'about:blank')
     this.onChangeOpt = options.onChange
+  }
+
+  setDefaultUrl(defaultUrl: string): void {
+    this.defaultUrl = resolveInternalPageAlias(defaultUrl)
   }
 
   private resolveLoadTarget(url: string): string {

@@ -32,9 +32,10 @@ import {
   buildStoppedChatStatusNoticePayload,
   getStoppedChatStatusEventId,
 } from '@shared/chat/stopped-turn'
-import { parsePiRuntimeModel, PI_CODEX_DEFAULT_RUNTIME_MODEL_ID } from '@shared/pi/codex-models'
+import { parsePiRuntimeModelForDefaultProvider } from '@shared/pi/codex-models'
 
 import { resolveCwdForChat } from '@main/lib/chat/chat-cwd'
+import { getNativeSettingsPreferences } from '@main/features/settings/settings-preferences-store'
 import { cancelPermissionsForRequest } from '@main/lib/agent-runtime/permission-router'
 import {
   createBrowserHarnessControlLease,
@@ -221,8 +222,9 @@ export class ChatTurnService {
       return await this.steerActiveTurnFromStartRequest(existingActive, request)
     }
 
-    const selectedModel = parsePiRuntimeModel(
-      request.context.runtime.model?.trim() || request.request.model?.trim() || PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
+    const selectedModel = parsePiRuntimeModelForDefaultProvider(
+      request.context.runtime.model?.trim() || request.request.model?.trim(),
+      getNativeSettingsPreferences().defaultInferenceProvider,
     )
     const modelId = selectedModel.runtimeModelId
     const turnId = `turn-${randomUUID()}`

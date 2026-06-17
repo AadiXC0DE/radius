@@ -31,6 +31,10 @@ const newtabPagePath = join(
   import.meta.dirname,
   '../../src/renderer/internal-pages/newtab/NewTab.tsx',
 )
+const chatInternalPagePath = join(
+  import.meta.dirname,
+  '../../src/renderer/internal-pages/chat/main.tsx',
+)
 const splitCellPath = join(
   import.meta.dirname,
   '../../src/renderer/features/shell/components/browser-split-cell.tsx',
@@ -50,6 +54,10 @@ const scrollableTranscriptPath = join(
 const chatPageShellPath = join(
   import.meta.dirname,
   '../../../packages/chat-ui/src/shells/ChatPageShell.tsx',
+)
+const permissionSelectorPath = join(
+  import.meta.dirname,
+  '../../../packages/chat-ui/src/composer/PermissionSelector.tsx',
 )
 
 test('chat surface input wrapper matches desktop docked and fullscreen geometry', async () => {
@@ -301,7 +309,7 @@ test('extension newtab project dropdown dismisses when focus moves outside it', 
 
   assert.match(
     source,
-    /const \{ activeMenu, cardRef, toggleMenu, closeMenu \} = useNewtabMenuState\(\)/,
+    /const \{ activeMenu, cardRef, portalOwnerId, toggleMenu, closeMenu \} = useNewtabMenuState\(\)/,
     'extension newtab should centralize menu dismissal state',
   )
   assert.match(
@@ -502,6 +510,45 @@ test('browser shell has no host start-chat composer surface', async () => {
   assert.doesNotMatch(cellContentSource, /StartChatSplitSurface/)
   assert.doesNotMatch(cellContentSource, /browser-chat-split-surface-layer/)
   assert.doesNotMatch(css, /\.browser-chat-split-surface-layer\[data-surface='start-chat'\]/)
+})
+
+test('internal start-chat permissions menu stacks above project controls without hiding branch controls', async () => {
+  const [css, chatPageSource, permissionSelectorSource] = await Promise.all([
+    readFile(browserShellCssPath, 'utf8'),
+    readFile(chatInternalPagePath, 'utf8'),
+    readFile(permissionSelectorPath, 'utf8'),
+  ])
+
+  assert.doesNotMatch(
+    chatPageSource,
+    /permissionDropdownOpen|data-permission-menu-open/,
+    'internal start-chat should not hide the project controls just because the permissions menu is open',
+  )
+  assert.match(
+    chatPageSource,
+    /const startComposerProjectControls = shouldRenderStartComposerControls \? \(/,
+    'the internal chat start surface should keep the project picker alongside the composer',
+  )
+  assert.match(
+    chatPageSource,
+    /className="newtab-controls"[\s\S]*<ProjectGitBranchMenu/,
+    'branch controls should stay mounted while the start composer controls are visible',
+  )
+  assert.match(
+    css,
+    /\.newtab-controls\s*\{[^}]*z-index:\s*0;/s,
+    'the project control row should not create a stacking layer above portalled menus',
+  )
+  assert.match(permissionSelectorSource, /import \{ createPortal \} from 'react-dom'/)
+  assert.match(permissionSelectorSource, /createPortal\(/)
+  assert.match(permissionSelectorSource, /document\.body/)
+  assert.match(permissionSelectorSource, /data-chat-permission-menu/)
+  assert.match(permissionSelectorSource, /PERMISSION_SELECTOR_DROPDOWN_Z_INDEX = 50/)
+  assert.doesNotMatch(
+    css,
+    /\.newtab-controls\[data-permission-menu-open='true'\]/,
+    'the project controls should not disappear when the permissions menu opens',
+  )
 })
 
 test('first fullscreen chat message gets a quick one-shot fade-in', async () => {

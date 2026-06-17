@@ -6,12 +6,15 @@ import { join } from 'node:path'
 import {
   buildStartChatCommandUrl,
   parseNewtabAttachProjectCommandUrl,
+  parseNewtabOpenUrlInSplitHashCommandUrl,
   parseNewtabStartChatHtmlContentFromHashUrl,
   parseNewtabStartChatHashCommandUrl,
   parseNewtabStartChatCommandUrl,
   parseNewtabStartChatRuntimeFromHashUrl,
   sendNewtabAttachProject,
   sendNewtabDefaultBrowserStatusRequest,
+  sendNewtabOpenUrl,
+  sendNewtabOpenUrlInSplit,
   sendNewtabSetDefaultBrowser,
   sendNewtabStartChat,
 } from '../../src/shared/internal-pages/newtab-commands.ts'
@@ -163,6 +166,93 @@ test('newtab attach-project fallback shares duplicate suppression with the typed
     commandHandlerSource,
     /shouldSkipDuplicateMessage\('newtab:attach-project', attachProject\)/,
   )
+})
+
+test('newtab open-url commands skip hash fallback when the typed bridge channel is allowed', () => {
+  const posted: Array<{ channel: string; payload: unknown }> = []
+  const previousWindow = (globalThis as typeof globalThis & { window?: unknown }).window
+  let hash = ''
+
+  ;(globalThis as typeof globalThis & { window?: unknown }).window = {
+    contentViewPage: {
+      info: {
+        allowedPageChannels: ['newtab:open-url', 'newtab:open-url-in-split'],
+      },
+    },
+    location: {
+      set hash(next: string) {
+        hash = next
+      },
+      get hash() {
+        return hash
+      },
+    },
+  }
+
+  try {
+    sendNewtabOpenUrl((channel, payload) => posted.push({ channel, payload }), 'sol://terminal/')
+    sendNewtabOpenUrlInSplit((channel, payload) => posted.push({ channel, payload }), 'sol://terminal/')
+  } finally {
+    if (previousWindow === undefined) {
+      delete (globalThis as typeof globalThis & { window?: unknown }).window
+    } else {
+      ;(globalThis as typeof globalThis & { window?: unknown }).window = previousWindow
+    }
+  }
+
+  assert.deepEqual(posted, [
+    {
+      channel: 'newtab:open-url',
+      payload: { url: 'sol://terminal/', fullscreen: true },
+    },
+    {
+      channel: 'newtab:open-url-in-split',
+      payload: { url: 'sol://terminal/' },
+    },
+  ])
+  assert.equal(hash, '')
+})
+
+test('newtab split open-url keeps hash fallback when the typed bridge channel is unavailable', () => {
+  const posted: Array<{ channel: string; payload: unknown }> = []
+  const previousWindow = (globalThis as typeof globalThis & { window?: unknown }).window
+  let hash = ''
+  const url = 'sol://terminal/?scopeId=scope-1&terminalInstanceId=term-1'
+
+  ;(globalThis as typeof globalThis & { window?: unknown }).window = {
+    contentViewPage: {
+      info: {
+        allowedPageChannels: [],
+      },
+    },
+    location: {
+      set hash(next: string) {
+        hash = next
+      },
+      get hash() {
+        return hash
+      },
+    },
+  }
+
+  try {
+    sendNewtabOpenUrlInSplit((channel, payload) => posted.push({ channel, payload }), url)
+  } finally {
+    if (previousWindow === undefined) {
+      delete (globalThis as typeof globalThis & { window?: unknown }).window
+    } else {
+      ;(globalThis as typeof globalThis & { window?: unknown }).window = previousWindow
+    }
+  }
+
+  assert.deepEqual(posted, [
+    {
+      channel: 'newtab:open-url-in-split',
+      payload: { url },
+    },
+  ])
+  assert.match(hash, /^open-url-in-split-\d+\?url=/)
+  assert.equal(parseNewtabOpenUrlInSplitHashCommandUrl(`sol://chat/#${hash}`), url)
 })
 
 test('newtab start-chat hash parser carries runtime settings', () => {
@@ -596,7 +686,7 @@ test('newtab open-url commands resolve sol chrome-webui aliases before navigatio
 
   assert.match(
     commandHandlerSource,
-    /onOpenUrl\(resolveInternalPageAlias\(url\)\)/,
+    /onOpenUrl\(resolveInternalPageAlias\(url\), \{\s*fullscreen: payload\?\.fullscreen === true,\s*\}\)/,
     'typed newtab open-url messages should resolve sol:// chrome-webui aliases before loading',
   )
   assert.match(
@@ -606,7 +696,7 @@ test('newtab open-url commands resolve sol chrome-webui aliases before navigatio
   )
   assert.match(
     runtimeSource,
-    /onOpenUrl: \(url\) => activeWebContents\.loadURL\(resolveInternalPageAlias\(url\)\)/,
+    /onOpenUrl: \(url, options\) => openUrlInActiveTab\(activeWebContents, url, options\)/,
     'runtime newtab open-url callback should not load user-facing sol:// chrome-webui aliases directly',
   )
   assert.match(

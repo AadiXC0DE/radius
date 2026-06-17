@@ -49,6 +49,9 @@ export function useChatTabRestore({
     const projectPath = context?.identity.projectPath ?? extras?.projectPath
     const projectLabel = context?.identity.projectLabel ?? extras?.projectLabel
     const profileId = context?.identity.profileId ?? extras?.profileId ?? currentProfileId ?? undefined
+    const workspaceKind = extras?.workspaceKind
+    const workspaceId = extras?.workspaceId
+    const sourceProjectPath = extras?.sourceProjectPath
     const browsingSessionId = context?.identity.browsingSessionId ?? extras?.browsingSessionId
     const persistenceRootPath =
       context?.identity.workspaceRootPath ??
@@ -63,6 +66,9 @@ export function useChatTabRestore({
       ...(profileId ? { profileId } : {}),
       ...(projectPath ? { projectPath } : {}),
       ...(projectLabel ? { projectLabel } : {}),
+      ...(workspaceKind ? { workspaceKind } : {}),
+      ...(workspaceId ? { workspaceId } : {}),
+      ...(sourceProjectPath ? { sourceProjectPath } : {}),
       ...(browsingSessionId ? { browsingSessionId } : {}),
       ...(persistenceRootPath ? { persistenceRootPath } : {}),
     }
@@ -76,6 +82,9 @@ export function useChatTabRestore({
         profileId: entry.chat.profileId ?? currentProfileId ?? undefined,
         projectPath: entry.chat.projectPath,
         projectLabel: entry.chat.projectLabel,
+        workspaceKind: entry.chat.workspaceKind,
+        workspaceId: entry.chat.workspaceId,
+        sourceProjectPath: entry.chat.sourceProjectPath,
         browsingSessionId: entry.chat.browsingSessionId,
         persistenceRootPath: entry.chat.persistenceRootPath,
       })

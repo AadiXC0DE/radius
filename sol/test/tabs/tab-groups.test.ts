@@ -28,6 +28,7 @@ import {
   type TabGroup,
   type SidebarTabGroupSlot,
 } from '../../src/renderer/features/tabs/groups/tab-groups.ts'
+import { normalizeBrowserShellTabSessionSnapshot } from '../../src/shared/tabs/tab-session.ts'
 
 test('creating a group removes the tab from older groups', () => {
   _resetTabGroupIdCounterForTests()
@@ -1274,6 +1275,11 @@ test('snapshot restore preserves chat restore metadata', () => {
           conversationId: 'chat:one',
           scopeId: 'no-project:default:10',
           profileId: 'default',
+          projectPath: '/tmp/worktree',
+          projectLabel: 'Worktree',
+          workspaceKind: 'worktree',
+          workspaceId: 'workspace-one',
+          sourceProjectPath: '/tmp/source',
           persistenceRootPath: 'browser-shell:scratch:default:conversation:chat:one',
         },
       },
@@ -1289,6 +1295,11 @@ test('snapshot restore preserves chat restore metadata', () => {
         conversationId: 'chat:one',
         scopeId: 'no-project:default:10',
         profileId: 'default',
+        projectPath: '/tmp/worktree',
+        projectLabel: 'Worktree',
+        workspaceKind: 'worktree',
+        workspaceId: 'workspace-one',
+        sourceProjectPath: '/tmp/source',
         persistenceRootPath: 'browser-shell:scratch:default:conversation:chat:one',
       },
     },
@@ -1296,6 +1307,7 @@ test('snapshot restore preserves chat restore metadata', () => {
 
   const parsed = parseTabGroupsSnapshot(JSON.stringify(snapshot))
   assert.deepEqual(parsed?.tabs[0]?.chat, snapshot.tabs[0].chat)
+  assert.deepEqual(normalizeBrowserShellTabSessionSnapshot(snapshot)?.tabs[0]?.chat, snapshot.tabs[0].chat)
 })
 
 test('snapshot restore preserves pinned groups', () => {

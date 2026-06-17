@@ -35,6 +35,7 @@ export type SolAgentHostBrowserHarnessRpcConfig = {
 
 export type SolAgentHostPiConfig = {
   cliPath: string
+  nodeRuntimeCommand: string
   extensionPath: string
   sessionsRoot: string
   skillPaths?: string[]

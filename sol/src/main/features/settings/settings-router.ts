@@ -84,6 +84,7 @@ let profileSettingsHandlers: {
   setDefaultProfile: (profileId: string) => Promise<string | null> | string | null
   setProfileColor: (profileId: string, color: string) => Promise<string | null> | string | null
   importChromeProfile: () => Promise<void> | void
+  onPreferencesChanged?: (updates: Record<string, unknown>) => void
 } | null = null
 
 const SETTINGS_UPDATE_MIN_LOADING_MS = 650
@@ -450,6 +451,7 @@ async function handleMacNativeAction(action: NativeSettingsAction): Promise<void
           applyTrafficLightPositionForLayout(window, next)
         }
       }
+      profileSettingsHandlers?.onPreferencesChanged?.({ [action.key]: action.value })
       broadcastSettingsPreferences()
       scheduleMacPresenterRefresh()
       return
@@ -766,6 +768,7 @@ export function configureProfileSettingsActions(handlers: {
   setDefaultProfile: (profileId: string) => Promise<string | null> | string | null
   setProfileColor: (profileId: string, color: string) => Promise<string | null> | string | null
   importChromeProfile: () => Promise<void> | void
+  onPreferencesChanged?: (updates: Record<string, unknown>) => void
 }): void {
   profileSettingsHandlers = handlers
 }

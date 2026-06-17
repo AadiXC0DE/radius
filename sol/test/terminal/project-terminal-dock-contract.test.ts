@@ -51,6 +51,10 @@ const chatProjectTerminalDockPath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/hooks/use-chat-project-terminal-dock.ts',
 )
+const contentViewRuntimePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/hooks/use-contentview-runtime.ts',
+)
 const viewRetentionPath = join(
   import.meta.dirname,
   '../../src/renderer/features/terminal/terminal-view-retention.ts',
@@ -165,6 +169,20 @@ test('project terminal follows the resolved dark appearance', async () => {
   assert.match(headerSource, /dark:bg-neutral-950/)
   assert.match(headerSource, /dark:bg-neutral-800 dark:text-neutral-100/)
   assert.match(extensionPageSource, /dark:bg-neutral-950/)
+  assert.match(
+    extensionPageSource,
+    /<TerminalTabsHeader[\s\S]*onNewTerminal=\{handleNewTerminal\}/,
+    'fullscreen terminal page should keep terminal tabs and the new-terminal button',
+  )
+  assert.match(extensionPageSource, /showFullscreenButton=\{false\}/)
+  assert.match(extensionPageSource, /showSplitButton=\{false\}/)
+  assert.match(extensionPageSource, /<TerminalViewport[\s\S]*tabs=\{tabs\}/)
+  assert.doesNotMatch(
+    extensionPageSource,
+    /postMessage\('newtab:open-url'|postMessage\('newtab:open-url-in-split'|Tooltip title="Fullscreen"|Tooltip title="Open in split tab"|SplitTabIcon|Maximize2/,
+    'fullscreen terminal page should not offer fullscreen or split actions inside itself',
+  )
+  assert.match(extensionPageSource, /postMessage\('terminal:focus-changed', \{ focused \}\)/)
   assert.match(viewportSource, /dark:bg-neutral-950/)
   assert.match(viewportSource, /dark:\[&_\.xterm-screen\]:!bg-neutral-950/)
   assert.match(viewportSource, /dark:\[&_\.xterm-viewport\]:!bg-neutral-950/)
@@ -223,6 +241,26 @@ test('project terminal tabs own isolated xterm views', async () => {
   )
 })
 
+test('project terminal split opens one fresh terminal session', async () => {
+  const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+
+  assert.match(
+    runtimeSource,
+    /function buildSplitTabUrl\(rawValue: string\): string \{[\s\S]*parseTerminalPopoutPageUrl\(rawValue\)[\s\S]*terminalInstanceId: createTerminalInstanceId\(\)/,
+    'splitting a terminal URL should create a fresh terminal instance id instead of attaching another view to the same PTY',
+  )
+  assert.match(
+    runtimeSource,
+    /createTab\(buildSplitTabUrl\(rawValue\), false\)/,
+    'all split-url entry points should pass through the fresh-terminal URL normalizer',
+  )
+  assert.doesNotMatch(
+    runtimeSource,
+    /onInternalPageMessage\('(?:chat|newtab):open-url-in-split'/,
+    'split-url internal-page messages should be consumed by the central deduped command handler only',
+  )
+})
+
 test('project terminal tabs keep compact chrome and drag behavior', async () => {
   const dockSource = await readFile(dockPath, 'utf8')
   const headerSource = await readFile(tabsHeaderPath, 'utf8')
@@ -249,9 +287,12 @@ test('project terminal tabs keep compact chrome and drag behavior', async () => 
   assert.match(headerSource, /group-hover:hidden/)
   assert.doesNotMatch(headerSource, /transition-opacity|group-hover:opacity-100|group-hover:opacity-0/)
   assert.match(headerSource, /aria-label="New terminal"[\s\S]*onNewTerminal/)
+  assert.match(headerSource, /Tooltip title="New terminal"/)
   assert.match(headerSource, /Maximize2/)
-  assert.match(headerSource, /aria-label="Pop out terminal"[\s\S]*onPopOutTerminal\(activeInstanceId\)/)
+  assert.match(headerSource, /Tooltip title="Fullscreen"[\s\S]*aria-label="Fullscreen"[\s\S]*onPopOutTerminal\(activeInstanceId\)/)
+  assert.match(headerSource, /Tooltip title="Open in split tab"[\s\S]*aria-label="Open in split tab"[\s\S]*SplitTabIcon/)
   assert.match(headerSource, /aria-label="Minimize terminal"[\s\S]*onClick=\{onMinimizeTerminal\}/)
+  assert.match(headerSource, /Tooltip title="Minimize terminal"/)
   assert.match(headerSource, /rounded-lg[\s\S]*aria-label="Minimize terminal"/)
   assert.match(dockSource, /onPopOutTerminal=\{onPopOutTerminal \?\? \(\(\) => \{\}\)\}/)
   assert.match(xtermSource, /terminalInstanceId: instanceId/)

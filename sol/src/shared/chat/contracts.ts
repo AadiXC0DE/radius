@@ -4,6 +4,7 @@ import type {
   PiCodexIntelligenceLevel,
   PiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
+import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 
 export const CHAT_PREWARM_CHANNEL = 'browser-shell:agent-chat:prewarm'
 export const CHAT_PICK_PROJECT_DIRECTORY_CHANNEL = 'browser-shell:agent-chat:pick-project-directory'
@@ -93,6 +94,9 @@ export interface BrowserShellChatIdentity {
   profileId?: string | null
   projectPath?: string | null
   projectLabel?: string | null
+  workspaceKind?: BrowserShellWorkspaceKind | null
+  workspaceId?: string | null
+  sourceProjectPath?: string | null
   browsingSessionId?: string | null
   workspaceRootPath?: string | null
   persistenceRootPath: string

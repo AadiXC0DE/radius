@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback } from 'react'
 import type {
   ProjectGitBranchWorkflowMetadata,
   ProjectGitCommitCheckoutRequest,
@@ -7,14 +7,42 @@ import { useProjectGitBranchWorkflow } from '../../features/project-git/hooks/us
 import type { NewtabProjectGitRequestMetadata } from '@shared/internal-pages/contracts/chat'
 import type { ProjectGitStatusResponse } from '@shared/project-git/contracts'
 
-interface NewtabProjectBranchWorkflowOptions {
+interface ProjectBranchWorkflowOptions {
   projectPath: string | null
-  post: NewtabProjectBranchWorkflowPost
+  post: ProjectBranchWorkflowPost
   isBranchMenuOpen: boolean
   closeMenu: () => void
+  surface?: 'newtab' | 'chat'
 }
 
-type NewtabProjectBranchWorkflowPost = {
+type ProjectBranchWorkflowPost = {
+  (
+    channel: 'chat:project-branches-refresh',
+    payload: { projectPath: string | null } & NewtabProjectGitRequestMetadata,
+  ): void
+  (
+    channel: 'chat:project-branch-checkout',
+    payload: {
+      projectPath: string | null
+      branchName: string
+    } & NewtabProjectGitRequestMetadata,
+  ): void
+  (
+    channel: 'chat:project-branch-create-checkout',
+    payload: {
+      projectPath: string | null
+      branchName: string
+    } & NewtabProjectGitRequestMetadata,
+  ): void
+  (
+    channel: 'chat:project-branch-commit-checkout',
+    payload: {
+      projectPath: string | null
+      branchName: string
+      message: string
+      includeUnstaged?: boolean
+    } & NewtabProjectGitRequestMetadata,
+  ): void
   (
     channel: 'newtab:project-branches-refresh',
     payload: { projectPath: string | null } & NewtabProjectGitRequestMetadata,
@@ -44,28 +72,23 @@ type NewtabProjectBranchWorkflowPost = {
   ): void
 }
 
-export function useNewtabProjectBranchWorkflow({
+export function useProjectBranchWorkflow({
   projectPath,
   post,
-  isBranchMenuOpen,
   closeMenu,
-}: NewtabProjectBranchWorkflowOptions) {
-  const isBranchMenuOpenRef = useRef(isBranchMenuOpen)
-  useEffect(() => {
-    isBranchMenuOpenRef.current = isBranchMenuOpen
-  }, [isBranchMenuOpen])
-
+  surface = 'newtab',
+}: ProjectBranchWorkflowOptions) {
   const refreshBranches = useCallback(
     (metadata: ProjectGitBranchWorkflowMetadata) => {
       if (!projectPath) {
         return
       }
-      post('newtab:project-branches-refresh', {
+      post(surface === 'chat' ? 'chat:project-branches-refresh' : 'newtab:project-branches-refresh', {
         projectPath,
         ...metadata,
       })
     },
-    [post, projectPath],
+    [post, projectPath, surface],
   )
 
   const checkoutBranch = useCallback(
@@ -73,13 +96,13 @@ export function useNewtabProjectBranchWorkflow({
       if (!projectPath) {
         return
       }
-      post('newtab:project-branch-checkout', {
+      post(surface === 'chat' ? 'chat:project-branch-checkout' : 'newtab:project-branch-checkout', {
         projectPath,
         branchName,
         ...metadata,
       })
     },
-    [post, projectPath],
+    [post, projectPath, surface],
   )
 
   const createAndCheckoutBranch = useCallback(
@@ -87,13 +110,13 @@ export function useNewtabProjectBranchWorkflow({
       if (!projectPath) {
         return
       }
-      post('newtab:project-branch-create-checkout', {
+      post(surface === 'chat' ? 'chat:project-branch-create-checkout' : 'newtab:project-branch-create-checkout', {
         projectPath,
         branchName,
         ...metadata,
       })
     },
-    [post, projectPath],
+    [post, projectPath, surface],
   )
 
   const commitAndCheckoutBranch = useCallback(
@@ -104,13 +127,13 @@ export function useNewtabProjectBranchWorkflow({
       if (!projectPath) {
         return
       }
-      post('newtab:project-branch-commit-checkout', {
+      post(surface === 'chat' ? 'chat:project-branch-commit-checkout' : 'newtab:project-branch-commit-checkout', {
         projectPath,
         ...request,
         ...metadata,
       })
     },
-    [post, projectPath],
+    [post, projectPath, surface],
   )
 
   const workflow = useProjectGitBranchWorkflow({
@@ -128,16 +151,9 @@ export function useNewtabProjectBranchWorkflow({
 
   const handleProjectBranchesUpdated = useCallback(
     (payload: ProjectGitStatusResponse) => {
-      const result = handleStatusResponse(payload)
-      if (
-        result.kind === 'handled' &&
-        result.currentBranchMissing &&
-        isBranchMenuOpenRef.current
-      ) {
-        closeMenu()
-      }
+      handleStatusResponse(payload)
     },
-    [closeMenu, handleStatusResponse],
+    [handleStatusResponse],
   )
 
   const selectBranch = useCallback(

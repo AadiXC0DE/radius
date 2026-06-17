@@ -68,6 +68,100 @@ test('project tab grouping is attach-time, not a continuous extras reconciliatio
   assert.doesNotMatch(newtabSource, /detachProjectFromBrowserTab\(/)
 })
 
+test('worktree creation opens through the workspace-tab orchestration path', () => {
+  const tabsContextSource = readSolSource('src/renderer/features/tabs/context/tabs-context.tsx')
+  const worktreeDialogsSource = readSolSource('src/renderer/features/tabs/hooks/use-worktree-dialogs.tsx')
+  const newtabAttachProjectSource = readSolSource('src/renderer/features/tabs/hooks/use-newtab-attach-project-subscription.ts')
+  const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
+  const workspaceDescriptorSource = readSolSource('src/renderer/features/tabs/lib/workspace-tab-descriptor.ts')
+  const openWorkspaceTabSource = sourceBetween(
+    tabsContextSource,
+    'const openWorkspaceTab = React.useCallback',
+    'const openCreatedWorktreeTab = React.useCallback',
+  )
+  const openCreatedWorktreeTabSource = sourceBetween(
+    tabsContextSource,
+    'const openCreatedWorktreeTab = React.useCallback',
+    'const handleWorktreeDeleted = React.useCallback',
+  )
+  const chatPageProjectAttachSource = sourceBetween(
+    chatPageSource,
+    'const handleAttachProject = React.useCallback',
+    'const toggleBranchMenu = React.useCallback',
+  )
+
+  assert.match(openWorkspaceTabSource, /runtime\.createTab\(buildAttachedWorkspaceNewtabUrl\(workspace\), false\)/)
+  assert.match(openWorkspaceTabSource, /attachWorkspaceToBrowserTabAndGroup\(tabId, workspace\)/)
+  assert.match(openWorkspaceTabSource, /runtime\.switchTab\(tabId\)/)
+  assert.match(openCreatedWorktreeTabSource, /activate:\s*!shouldPreserveActiveStreamingChat/)
+  assert.match(tabsContextSource, /@renderer\/features\/tabs\/lib\/workspace-tab-descriptor/)
+  assert.doesNotMatch(tabsContextSource, /function workspaceLabelForTabDescriptor/)
+  assert.match(workspaceDescriptorSource, /projectAttached/)
+  assert.match(workspaceDescriptorSource, /projectToWorkspaceTabDescriptor/)
+
+  assert.match(worktreeDialogsSource, /openWorkspaceTab\(response\.workspace\)/)
+  assert.doesNotMatch(worktreeDialogsSource, /runtime\.createTab/)
+  assert.doesNotMatch(worktreeDialogsSource, /recentProjectsStore/)
+  assert.doesNotMatch(newtabAttachProjectSource, /recentProjectsStore/)
+  assert.match(chatPageProjectAttachSource, /sendChatSurfaceAttachProject\(post\)/)
+  assert.match(chatPageProjectAttachSource, /sendChatSurfaceSelectRecentProject\(post/)
+  assert.match(chatPageProjectAttachSource, /sendChatSurfaceRemoveProject\(post\)/)
+  assert.doesNotMatch(chatPageProjectAttachSource, /recentProjectsStore\.recordProjectOpen/)
+})
+
+test('chat tab restore metadata carries workspace identity', () => {
+  const restoreSource = readSolSource('src/renderer/features/chat/tab-restore/use-chat-tab-restore.ts')
+  const tabGroupsSource = readSolSource('src/renderer/features/tabs/groups/tab-groups.ts')
+  const tabSessionSource = readSolSource('src/shared/tabs/tab-session.ts')
+
+  assert.match(tabGroupsSource, /workspaceKind\?: BrowserShellWorkspaceKind/)
+  assert.match(tabGroupsSource, /workspaceId\?: string/)
+  assert.match(tabGroupsSource, /sourceProjectPath\?: string/)
+  assert.match(tabSessionSource, /export type BrowserShellPersistedTabChatRestoreMetadata/)
+  assert.match(tabSessionSource, /chat\?: BrowserShellPersistedTabChatRestoreMetadata/)
+  assert.match(tabSessionSource, /function normalizeTabChatRestoreMetadata/)
+  assert.match(restoreSource, /const workspaceKind = extras\?\.workspaceKind/)
+  assert.match(restoreSource, /const workspaceId = extras\?\.workspaceId/)
+  assert.match(restoreSource, /const sourceProjectPath = extras\?\.sourceProjectPath/)
+  assert.match(restoreSource, /workspaceKind: entry\.chat\.workspaceKind/)
+  assert.match(restoreSource, /workspaceId: entry\.chat\.workspaceId/)
+  assert.match(restoreSource, /sourceProjectPath: entry\.chat\.sourceProjectPath/)
+})
+
+test('chat context identity carries workspace metadata for URL-only restores', () => {
+  const hostSource = readSolSource('src/renderer/features/chat/host/browser-shell-chat-host.tsx')
+  const sharedChatContractSource = readSolSource('src/shared/chat/contracts.ts')
+  const bridgeSource = readSolSource('src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts')
+  const hostIdentityTypeSource = sourceBetween(
+    hostSource,
+    'export interface BrowserShellChatIdentity',
+    'export interface BrowserShellChatContext',
+  )
+  const resolveContextSource = sourceBetween(
+    hostSource,
+    'const resolveChatContext = React.useCallback',
+    'const activeChatContext = React.useMemo',
+  )
+  const buildProjectSnapshotSource = sourceBetween(
+    bridgeSource,
+    'function buildProjectSnapshot',
+    'function emptyGitSnapshot',
+  )
+
+  assert.match(sharedChatContractSource, /workspaceKind\?: BrowserShellWorkspaceKind \| null/)
+  assert.match(sharedChatContractSource, /workspaceId\?: string \| null/)
+  assert.match(sharedChatContractSource, /sourceProjectPath\?: string \| null/)
+  assert.match(hostIdentityTypeSource, /workspaceKind\?: BrowserShellWorkspaceKind \| null/)
+  assert.match(hostIdentityTypeSource, /workspaceId\?: string \| null/)
+  assert.match(hostIdentityTypeSource, /sourceProjectPath\?: string \| null/)
+  assert.match(resolveContextSource, /workspaceKind: project\?\.kind \?\? extras\?\.workspaceKind/)
+  assert.match(resolveContextSource, /workspaceId: project\?\.workspaceId \?\? extras\?\.workspaceId/)
+  assert.match(resolveContextSource, /sourceProjectPath: project\?\.sourceProjectPath \?\? extras\?\.sourceProjectPath/)
+  assert.match(buildProjectSnapshotSource, /workspaceKind: identity\?\.workspaceKind \?\? extras\?\.workspaceKind \?\? null/)
+  assert.match(buildProjectSnapshotSource, /workspaceId: identity\?\.workspaceId \?\? extras\?\.workspaceId \?\? null/)
+  assert.match(buildProjectSnapshotSource, /sourceProjectPath: identity\?\.sourceProjectPath \?\? extras\?\.sourceProjectPath \?\? null/)
+})
+
 test('ordinary new tabs clear stale chat host project extras', () => {
   const tabsContextSource = readSolSource('src/renderer/features/tabs/context/tabs-context.tsx')
   const activeTabHostSyncSource = readSolSource('src/renderer/features/tabs/hooks/use-active-tab-host-sync.ts')

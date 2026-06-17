@@ -20,6 +20,7 @@ import {
   PI_AZURE_OPENAI_PROVIDER_ID,
   PI_OPENAI_API_PROVIDER_ID,
   PI_OPENAI_CODEX_PROVIDER_ID,
+  parsePiRuntimeModelForDefaultProvider,
   runtimeModelForDefaultPiInferenceProvider,
   shouldShowPiIntelligenceControl,
   speedOptionsForPiRuntimeModel,
@@ -202,6 +203,14 @@ test('default Pi inference provider normalizes stale conversation models', () =>
   assert.equal(
     runtimeModelForDefaultPiInferenceProvider(null, 'anthropic'),
     PI_ANTHROPIC_DEFAULT_RUNTIME_MODEL_ID,
+  )
+  assert.deepEqual(
+    parsePiRuntimeModelForDefaultProvider('openai-codex/gpt-5.5', PI_OPENAI_API_PROVIDER_ID),
+    parsePiRuntimeModel(defaultRuntimeModelForPiInferenceProvider(PI_OPENAI_API_PROVIDER_ID)),
+  )
+  assert.equal(
+    parsePiRuntimeModelForDefaultProvider(undefined, PI_OPENAI_API_PROVIDER_ID).provider,
+    PI_OPENAI_API_PROVIDER_ID,
   )
 })
 

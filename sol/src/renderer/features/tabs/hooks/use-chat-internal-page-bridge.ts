@@ -9,6 +9,8 @@ import type { StreamingSessionState } from '@inspector/chat-core'
 import type {
   ChatPageCommand,
   ChatPageConversationSnapshot,
+  ChatPageGitSnapshot,
+  ChatPageProjectSnapshot,
   ChatPageSeedSnapshot,
   ChatPageSnapshot,
 } from '@shared/internal-pages/contracts/chat'
@@ -36,6 +38,11 @@ import {
   CONTENT_VIEW_INTERNAL_PAGE_CHANNEL,
   toInternalPageMessageEnvelope,
 } from '@renderer/features/tabs/internal-pages/internal-page-message-envelope'
+import {
+  cacheProjectGitSurfaceStatus,
+  getCachedProjectGitSurfaceStatus,
+  subscribeProjectGitSurfaceStatus,
+} from '@renderer/features/tabs/internal-pages/project-git-surface-state'
 import type { BrowserTab } from './use-contentview-runtime'
 import type { WebContentsHandle } from '../runtime/tab-manager'
 
@@ -203,6 +210,73 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
 
 type ActiveChatIdentity = NonNullable<ReturnType<typeof useBrowserShellChatHost>['activeConversation']>
 
+function buildProjectSnapshot(
+  context?: {
+    identity: {
+      projectPath?: string | null
+      projectLabel?: string | null
+      workspaceKind?: ChatPageProjectSnapshot['workspaceKind']
+      workspaceId?: string | null
+      sourceProjectPath?: string | null
+    }
+  } | null,
+  extras?: {
+    projectPath?: string | null
+    projectLabel?: string | null
+    workspaceKind?: ChatPageProjectSnapshot['workspaceKind']
+    workspaceId?: string | null
+    sourceProjectPath?: string | null
+  },
+): ChatPageProjectSnapshot {
+  const identity = context?.identity
+  return {
+    projectPath: identity?.projectPath ?? extras?.projectPath ?? null,
+    projectLabel: identity?.projectLabel ?? extras?.projectLabel ?? null,
+    workspaceKind: identity?.workspaceKind ?? extras?.workspaceKind ?? null,
+    workspaceId: identity?.workspaceId ?? extras?.workspaceId ?? null,
+    sourceProjectPath: identity?.sourceProjectPath ?? extras?.sourceProjectPath ?? null,
+  }
+}
+
+function emptyGitSnapshot(projectPath: string | null): ChatPageGitSnapshot {
+  return {
+    projectPath,
+    currentBranch: null,
+    defaultBranch: null,
+    dirtyFileCount: 0,
+    branches: [],
+    status: projectPath ? 'loading' : 'idle',
+  }
+}
+
+function buildGitSnapshot(projectPath: string | null): ChatPageGitSnapshot {
+  if (!projectPath) return emptyGitSnapshot(null)
+  const cached = getCachedProjectGitSurfaceStatus(projectPath)
+  if (!cached) return emptyGitSnapshot(projectPath)
+  const { response, updatedAt } = cached
+  if (!response.success) {
+    return {
+      projectPath,
+      currentBranch: null,
+      defaultBranch: null,
+      dirtyFileCount: 0,
+      branches: [],
+      status: 'error',
+      error: response.error,
+      updatedAt,
+    }
+  }
+  return {
+    projectPath,
+    currentBranch: response.currentBranch,
+    defaultBranch: response.defaultBranch,
+    dirtyFileCount: response.dirtyFileCount,
+    branches: response.branches,
+    status: 'ready',
+    updatedAt,
+  }
+}
+
 function toConversationSnapshot(identity: ActiveChatIdentity): ChatPageConversationSnapshot {
   const { conversation } = identity
   return {
@@ -264,6 +338,7 @@ export function useChatInternalPageBridge({
     pendingSeedByBrowserTabId,
     pendingSeedHtmlContentByBrowserTabId,
     pendingSeedMentionContextsByBrowserTabId,
+    getBrowserTabExtras,
     resolveChatContext,
     selectConversationForTab,
     setRuntimeSelection,
@@ -328,6 +403,9 @@ export function useChatInternalPageBridge({
         solTurnSnapshot?.end && !solTurnSnapshot.end.ok
           ? solTurnSnapshot.end.message ?? null
           : null
+      const extras = getBrowserTabExtras(selected?.browserTabId ?? activeTab.tabId)
+      const project = buildProjectSnapshot(context, extras)
+      const git = buildGitSnapshot(project.projectPath)
       const payload: ChatPageSnapshot = {
         route: {
           chatId,
@@ -353,6 +431,10 @@ export function useChatInternalPageBridge({
               },
             }
           : {}),
+        surface: {
+          project,
+          git,
+        },
       }
       logChatSendDebug('chat-bridge:send-snapshot', {
         browserTabId: activeTab.tabId,
@@ -364,9 +446,45 @@ export function useChatInternalPageBridge({
         agentRunCount: solTurnSnapshot?.agentRuns.length ?? 0,
         hasError: Boolean(payload.session.errorMessage),
         hasSeed: Boolean(seed?.prompt),
+        projectPath: project.projectPath,
+        currentBranch: git.currentBranch,
+        gitStatus: git.status,
       })
       wc.internalPages?.postMessage?.('chat:snapshot', payload)
       wc.internalPages?.send?.('chat:snapshot', payload)
+    }
+
+    const refreshProjectGitSurfaceState = (
+      selected?: ReturnType<typeof selectConversationForTab>,
+      context?: ReturnType<typeof resolveChatContext>,
+      seed?: ChatPageSeedSnapshot,
+    ) => {
+      const projectPath = context?.identity.projectPath?.trim()
+      if (!projectPath) return
+      void window.browserShell.projectGit.status({ projectPath }).then((response) => {
+        cacheProjectGitSurfaceStatus(response)
+        if (
+          selectedSession?.identity.conversation.id &&
+          selected?.conversation.id &&
+          selectedSession.identity.conversation.id !== selected.conversation.id
+        ) {
+          return
+        }
+        sendChatSnapshot(
+          selected?.conversation.id ?? context.identity.conversationId,
+          true,
+          selected?.conversation.label,
+          selected,
+          context,
+          seed,
+        )
+      }).catch((error) => {
+        warnChatSendDebug('chat-bridge:project-git-refresh-failed', {
+          chatId: selected?.conversation.id ?? context.identity.conversationId,
+          projectPath,
+          message: error instanceof Error ? error.message : String(error),
+        })
+      })
     }
 
     const persistSessionSoon = (
@@ -403,6 +521,7 @@ export function useChatInternalPageBridge({
         model: context.runtime.model,
       })
       selectedSession = { identity: selected, context }
+      refreshProjectGitSurfaceState(selected, context, seed)
       setBrowserShellChatContext(context.identity.scopeId, context.identity.sessionId, context)
 
       unsubscribeSession?.()
@@ -541,6 +660,7 @@ export function useChatInternalPageBridge({
       })
       sendChatSnapshot(chatId, Boolean(selected), selected?.conversation.label, selected, context, seed)
       if (selected && context) {
+        refreshProjectGitSurfaceState(selected, context, seed)
         void bindLiveSession(selected, context, seed)
       }
     }
@@ -764,7 +884,22 @@ export function useChatInternalPageBridge({
     const commandCleanups: Array<() => void> = [
       wc.internalPages?.onMessage?.('chat:command', handleCommandPayload) ?? (() => {}),
     ]
+    commandCleanups.push(subscribeProjectGitSurfaceStatus((projectPath) => {
+      const selected = selectedSession?.identity
+      const context = selectedSession?.context
+      if (!selected || !context) return
+      if (context.identity.projectPath !== projectPath) return
+      sendChatSnapshot(
+        selected.conversation.id,
+        true,
+        selected.conversation.label,
+        selected,
+        context,
+      )
+    }))
     const postTerminalToggleToInternalPage = () => {
+      wc.internalPages?.postMessage?.('chat:toggle-terminal', {})
+      wc.internalPages?.send?.('chat:toggle-terminal', {})
       wc.internalPages?.postMessage?.('newtab:toggle-terminal', {})
       wc.internalPages?.send?.('newtab:toggle-terminal', {})
     }
@@ -819,6 +954,7 @@ export function useChatInternalPageBridge({
     clearPendingSeedForBrowserTab,
     currentProfile?.id,
     effectiveTheme,
+    getBrowserTabExtras,
     openChatInCurrentTab,
     openChatSplit,
     pendingSeedByBrowserTabId,

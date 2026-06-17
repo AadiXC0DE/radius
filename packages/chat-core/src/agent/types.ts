@@ -298,6 +298,22 @@ export interface McpToolInfo {
   toolName: string
 }
 
+export interface BrowserToolTargetInfo {
+  id?: number
+  webContentsId?: number
+  targetId?: string
+  browserTabId?: string | null
+  url?: string
+  title?: string
+  host?: string
+  label?: string
+}
+
+export interface BrowserToolInfo {
+  action?: string
+  target?: BrowserToolTargetInfo
+}
+
 /**
  * Structured tool metadata - canonical source of truth for tool classification
  * 
@@ -313,6 +329,8 @@ export interface ToolMetadata {
   isExploreLike: boolean
   /** MCP-specific metadata, present when protocol is 'mcp' */
   mcp?: McpToolInfo
+  /** Browser-specific metadata, present for browser harness tools when known. */
+  browser?: BrowserToolInfo
   /** The shell command, present for bash/terminal tools */
   command?: string
 }

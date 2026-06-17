@@ -9,7 +9,10 @@ type Listener = (event: unknown) => void
 
 function createFakeCommandHost() {
   const listeners = new Map<string, Set<Listener>>()
+  const openedUrls: unknown[] = []
   const started: unknown[] = []
+  const splitUrls: string[] = []
+  const terminalFocusEvents: unknown[] = []
   const activeWebContents = {
     id: 42,
     url: 'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html',
@@ -33,7 +36,15 @@ function createFakeCommandHost() {
       lastInternalPageMessage: null,
       handledCommandUrls: new Set(),
     },
-    onOpenUrl: () => {},
+    onOpenUrl: (url, options) => {
+      openedUrls.push({ url, options })
+    },
+    onOpenUrlInSplit: (url) => {
+      splitUrls.push(url)
+    },
+    onTerminalFocusChanged: (request) => {
+      terminalFocusEvents.push(request)
+    },
     onStartChat: (request) => {
       started.push(request)
     },
@@ -48,7 +59,10 @@ function createFakeCommandHost() {
 
   return {
     handlers,
+    openedUrls,
+    splitUrls,
     started,
+    terminalFocusEvents,
     dispatchRaw(payload: unknown) {
       for (const listener of listeners.get('ipc-message') ?? []) {
         listener({
@@ -87,6 +101,58 @@ test('newtab start-chat accepts Sol Core extension internal-page envelopes', () 
     mentionContexts: undefined,
     htmlContent: undefined,
     imageAttachments: undefined,
+  }])
+})
+
+test('newtab open-url can request fullscreen promotion from Sol Core extension envelopes', () => {
+  const { handlers, openedUrls } = createFakeCommandHost()
+
+  const handled = handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
+    kind: 'message',
+    channel: 'newtab:open-url',
+    args: {
+      fullscreen: true,
+      url: 'sol://terminal/?scopeId=scope-1&conversationId=chat-1&terminalInstanceId=term-1',
+    },
+  }])
+
+  assert.equal(handled, true)
+  assert.deepEqual(openedUrls, [{
+    url: 'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html?scopeId=scope-1&conversationId=chat-1&terminalInstanceId=term-1',
+    options: { fullscreen: true },
+  }])
+})
+
+test('newtab split-url accepts Sol Core extension internal-page envelopes', () => {
+  const { handlers, splitUrls } = createFakeCommandHost()
+
+  const handled = handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
+    kind: 'message',
+    channel: 'newtab:open-url-in-split',
+    args: {
+      url: 'sol://terminal/?scopeId=scope-1&conversationId=chat-1&terminalInstanceId=term-1',
+    },
+  }])
+
+  assert.equal(handled, true)
+  assert.deepEqual(splitUrls, [
+    'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html?scopeId=scope-1&conversationId=chat-1&terminalInstanceId=term-1',
+  ])
+})
+
+test('terminal focus accepts Sol Core extension internal-page envelopes', () => {
+  const { handlers, terminalFocusEvents } = createFakeCommandHost()
+
+  const handled = handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
+    kind: 'message',
+    channel: 'terminal:focus-changed',
+    args: { focused: true },
+  }])
+
+  assert.equal(handled, true)
+  assert.deepEqual(terminalFocusEvents, [{
+    browserTabId: 42,
+    focused: true,
   }])
 })
 

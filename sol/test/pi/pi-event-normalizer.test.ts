@@ -146,6 +146,14 @@ test('Pi browser harness tools keep native labels and structured results', () =>
       content: [{ type: 'text', text: '{ "ok": true }' }],
       details: {
         ok: true,
+        tab: {
+          id: 7,
+          webContentsId: 7,
+          targetId: 'wc:7',
+          browserTabId: '12',
+          url: 'https://x.com/home',
+          title: 'X',
+        },
         result: {
           status: 'Button clicked by harness',
           clicked: true,
@@ -160,15 +168,36 @@ test('Pi browser harness tools keep native labels and structured results', () =>
   assert.equal(event.toolName, 'browser_run')
   assert.equal(event.toolLabel, 'Using the browser')
   assert.deepEqual(event.tool, {
-    kind: 'unknown',
+    kind: 'browser',
     protocol: 'native',
     isExploreLike: false,
+    browser: {
+      action: 'interact',
+      target: {
+        id: 7,
+        webContentsId: 7,
+        targetId: 'wc:7',
+        browserTabId: '12',
+        url: 'https://x.com/home',
+        title: 'X',
+        host: 'x.com',
+        label: 'x.com',
+      },
+    },
   })
   assert.deepEqual(event.result, {
     success: {
       content: [{ type: 'text', text: '{ "ok": true }' }],
       details: {
         ok: true,
+        tab: {
+          id: 7,
+          webContentsId: 7,
+          targetId: 'wc:7',
+          browserTabId: '12',
+          url: 'https://x.com/home',
+          title: 'X',
+        },
         result: {
           status: 'Button clicked by harness',
           clicked: true,
@@ -258,9 +287,17 @@ test('Pi browser navigate tool gets the browser navigation label', () => {
   assert.equal(event.toolName, 'browser_navigate')
   assert.equal(event.toolLabel, 'Navigating browser')
   assert.deepEqual(event.tool, {
-    kind: 'unknown',
+    kind: 'browser',
     protocol: 'native',
     isExploreLike: false,
+    browser: {
+      action: 'navigate',
+      target: {
+        url: 'https://example.com/',
+        host: 'example.com',
+        label: 'example.com',
+      },
+    },
   })
 })
 

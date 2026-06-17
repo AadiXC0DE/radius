@@ -22,11 +22,16 @@ import { parseChatPageUrl } from '@shared/chat/chat-url'
 import {
   NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
   NEWTAB_TAB_SNAPSHOT_CHANNEL,
-  sendNewtabAttachProject,
-  sendNewtabRemoveProject,
-  sendNewtabSelectRecentProject,
   type NewtabRecentProject,
 } from '@shared/internal-pages/newtab-commands'
+import {
+  sendChatSurfaceAttachProject,
+  sendChatSurfaceOpenUrl,
+  sendChatSurfaceOpenUrlInSplit,
+  sendChatSurfaceRemoveProject,
+  sendChatSurfaceSelectRecentProject,
+  sendChatSurfaceTerminalFocusChanged,
+} from '@shared/internal-pages/chat-surface-commands'
 import type {
   BrowserShellPermissionMode,
   BrowserShellRuntimeSelection,
@@ -107,16 +112,19 @@ import { ProjectGitBlockedCheckoutModal } from '@renderer/features/project-git/c
 import { ProjectGitBranchMenu } from '@renderer/features/project-git/components/project-git-branch-menu'
 import { ProjectGitCommitCheckoutModal } from '@renderer/features/project-git/components/project-git-commit-checkout-modal'
 import { ProjectGitCreateBranchModal } from '@renderer/features/project-git/components/project-git-create-branch-modal'
-import { ProjectTerminalDock } from '@renderer/features/terminal/project-terminal-dock'
+import {
+  ProjectTerminalDock,
+  type ProjectTerminalDockHandle,
+} from '@renderer/features/terminal/project-terminal-dock'
 import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import {
   toRecentProjectWorkspaceOptions,
   workspaceMetadataWithFallback,
 } from '@renderer/features/workspaces/lib/workspace-metadata'
 import { ProjectDropdown } from '../newtab/components/project-dropdown'
-import { SolLogoMark } from '../newtab/components/SolLogoMark'
-import { useNewtabMenuState } from '../newtab/use-newtab-menu-state'
-import { useNewtabProjectBranchWorkflow } from '../newtab/use-newtab-project-branch-workflow'
+import { SolLogoMark } from '../shared/SolLogoMark'
+import { useInternalPageMenuState } from '../shared/use-internal-page-menu-state'
+import { useProjectBranchWorkflow } from '../shared/use-project-branch-workflow'
 import { useNewtabSnapshot } from '../newtab/use-newtab-snapshot'
 import { installSolCoreBrowserShellShim } from '../sol-core-api/browser-shell-shim'
 import '@renderer/shared/styles/browser-shell.css'
@@ -127,6 +135,7 @@ const INTERNAL_CHAT_TERMINAL_HEIGHT_PX = 240
 const EMPTY_CHAT_MESSAGES: readonly ChatMessage[] = []
 const EMPTY_AGENT_RUNS: readonly AgentRunEntry[] = []
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
+const BRANCH_TRIGGER_LABEL_FALLBACK = 'Choose a branch'
 const BRANCH_MENU_WIDTH = 296
 const BRANCH_MENU_HEIGHT = 286
 const MENU_VIEWPORT_PADDING = 8
@@ -172,6 +181,11 @@ function summarizeChatCommand(command: ChatPageCommand): Record<string, unknown>
   return { type: command.type }
 }
 
+function getProjectLabel(projectPath: string): string {
+  const normalized = projectPath.replace(/[\\/]+$/, '')
+  return normalized.split(/[\\/]/).pop() || projectPath
+}
+
 function hasProjectAttachment(attachment: ChatProjectAttachment | null | undefined): boolean {
   return Boolean(attachment?.projectPath || attachment?.projectLabel)
 }
@@ -211,7 +225,10 @@ type PendingUserMessage = {
 type QueuedComposerMessage = {
   id: string
   text: string
+  inputText: string
   html: string
+  mentionContexts: MentionContextDescriptor[]
+  imageAttachments: ChatAttachment[]
 }
 
 type SolCoreChatApi = {
@@ -226,6 +243,11 @@ type BrowserShellTabMentionEditorHandle = BrowserShellChatEditorHandle & {
 type BrowserShellRichEditorHandle = BrowserShellChatEditorHandle & {
   commands?: {
     setContent?: (content: string, options?: { emitUpdate?: boolean }) => boolean
+    focus?: (position?: 'start' | 'end' | number) => boolean
+  }
+  view?: {
+    dom?: HTMLElement
+    focus?: () => void
   }
 }
 
@@ -366,8 +388,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const [isStartTransitioning, setIsStartTransitioning] = React.useState(false)
   const dispatchedSeedRef = React.useRef<string | null>(null)
   const draftHydratedRef = React.useRef(false)
+  const didAutoFocusComposerRef = React.useRef(false)
   const startTransitionTimerRef = React.useRef<number | null>(null)
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
+  const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
   const inputShellRef = React.useRef<HTMLDivElement | null>(null)
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
   const projectTriggerRef = React.useRef<HTMLButtonElement | null>(null)
@@ -376,10 +400,40 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const projectBranchesUpdatedRef = React.useRef<((payload: ProjectGitStatusResponse) => void) | null>(null)
   const attachments = useBrowserShellImageAttachments()
   const [branchMenuStyle, setBranchMenuStyle] = React.useState<React.CSSProperties | null>(null)
+  const { activeMenu, cardRef, portalOwnerId, toggleMenu, closeMenu } = useInternalPageMenuState()
+
+  const focusChatInput = React.useCallback(() => {
+    const focusInput = () => {
+      const editor = editorRef.current as BrowserShellRichEditorHandle | null
+      editor?.commands?.focus?.('end')
+      editor?.view?.focus?.()
+      editor?.view?.dom?.focus?.()
+      inputShellRef.current?.querySelector<HTMLElement>('.ProseMirror')?.focus()
+    }
+    window.requestAnimationFrame(() => {
+      focusInput()
+      window.setTimeout(focusInput, 0)
+    })
+  }, [])
+
+  const closeTerminalAndFocusChatInput = React.useCallback(() => {
+    setIsTerminalOpen(false)
+    focusChatInput()
+  }, [focusChatInput])
 
   const toggleTerminal = React.useCallback(() => {
-    setIsTerminalOpen((current) => !current)
-  }, [])
+    closeMenu()
+    setIsTerminalOpen((current) => {
+      const next = !current
+      if (next) {
+        editorRef.current?.commands?.blur?.()
+        window.getSelection()?.removeAllRanges()
+      } else {
+        focusChatInput()
+      }
+      return next
+    })
+  }, [closeMenu, focusChatInput])
   const toggleTerminalRef = useLatestValue(toggleTerminal)
 
   const { info, post } = useContentViewPage(CHAT_PAGE, {
@@ -393,11 +447,23 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       }
       applyInternalPagePrivateState(offTheRecord === true)
     },
+    'chat:toggle-terminal': () => {
+      toggleTerminalRef.current()
+    },
     'newtab:toggle-terminal': () => {
       toggleTerminalRef.current()
     },
+    'terminal:new-tab': () => {
+      terminalDockRef.current?.newTerminal()
+    },
+    'terminal:close-tab': () => {
+      terminalDockRef.current?.closeActiveTerminalTab()
+    },
     'newtab:default-browser-status': ({ isDefault, canPrompt }) => {
       console.info('[internal-chat:default-browser] status', { isDefault, canPrompt })
+      if (isDefault || !canPrompt) {
+        setDefaultBrowserPromptState('dismissed')
+      }
     },
     [NEWTAB_GLOBAL_SNAPSHOT_CHANNEL]: (payload) => {
       newtabSnapshotHandlersRef.current?.applyGlobalSnapshot(payload)
@@ -409,6 +475,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       projectBranchesUpdatedRef.current?.(payload)
     },
   })
+
+  const handleTerminalFocusChange = React.useCallback((focused: boolean) => {
+    sendChatSurfaceTerminalFocusChanged(post, focused)
+  }, [post])
+
   const {
     global: newtabGlobalSnapshot,
     tab: newtabTabSnapshot,
@@ -417,7 +488,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     applyTabSnapshot,
   } = useNewtabSnapshot(info)
   newtabSnapshotHandlersRef.current = { applyGlobalSnapshot, applyTabSnapshot }
-  const { activeMenu, cardRef, toggleMenu, closeMenu } = useNewtabMenuState()
 
   const postChatCommand = React.useCallback((command: ChatPageCommand) => {
     const chatApi = getSolCoreChatApi()
@@ -490,12 +560,19 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     () => projectAttachmentFromChatContext(context),
     [context],
   )
+  const surfaceProjectAttachment = React.useMemo<ChatProjectAttachment | null>(() => {
+    const project = snapshot?.surface?.project
+    if (!project || !hasProjectAttachment(project)) return null
+    return project
+  }, [snapshot?.surface?.project])
   const projectAttachment = React.useMemo<ChatProjectAttachment>(
-    () => hasProjectAttachment(newtabTabSnapshot.projectAttachment)
+    () => surfaceProjectAttachment
+      ?? (hasProjectAttachment(newtabTabSnapshot.projectAttachment)
       ? newtabTabSnapshot.projectAttachment
-      : contextProjectAttachment ?? newtabTabSnapshot.projectAttachment,
-    [contextProjectAttachment, newtabTabSnapshot.projectAttachment],
+      : contextProjectAttachment ?? newtabTabSnapshot.projectAttachment),
+    [contextProjectAttachment, newtabTabSnapshot.projectAttachment, surfaceProjectAttachment],
   )
+  const surfaceGit = snapshot?.surface?.git
   const recentProjects = newtabGlobalSnapshot.recentProjects
   const {
     branchOptions,
@@ -521,11 +598,12 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     openCommitFlow,
     closeBlockedCheckout,
     commitAndSwitchBranch,
-  } = useNewtabProjectBranchWorkflow({
+  } = useProjectBranchWorkflow({
     projectPath: projectAttachment.projectPath,
     post,
     isBranchMenuOpen: activeMenu === 'branch',
     closeMenu,
+    surface: 'chat',
   })
   projectBranchesUpdatedRef.current = handleProjectBranchesUpdated
 
@@ -623,10 +701,16 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     [attachedRecentProject, projectAttachment],
   )
   const projectTriggerLabel = projectAttachment.projectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
-  const showBranchControl = hasAttachedProject && Boolean(currentBranch)
+  const composerProjectPath = projectAttachment.projectPath ?? context?.identity.projectPath ?? null
+  const composerProjectLabel = projectAttachment.projectLabel
+    ?? context?.identity.projectLabel
+    ?? (composerProjectPath ? getProjectLabel(composerProjectPath) : null)
+  const composerBranchName = currentBranch ?? surfaceGit?.currentBranch ?? null
+  const branchTriggerLabel = composerBranchName ?? BRANCH_TRIGGER_LABEL_FALLBACK
+  const showBranchControl = hasAttachedProject
 
   const handleAttachProject = React.useCallback(() => {
-    sendNewtabAttachProject(post)
+    sendChatSurfaceAttachProject(post)
     closeMenu()
   }, [closeMenu, post])
 
@@ -639,7 +723,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       sourceProjectPath: null,
     })
     resetProjectBranches({ closeCreateBranch: true })
-    sendNewtabRemoveProject(post)
+    sendChatSurfaceRemoveProject(post)
     closeMenu()
   }, [closeMenu, post, resetProjectBranches, setProjectAttachment])
 
@@ -653,7 +737,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         workspaceId: workspaceOptions.workspaceId ?? null,
         sourceProjectPath: workspaceOptions.sourceProjectPath ?? null,
       })
-      sendNewtabSelectRecentProject(post, {
+      sendChatSurfaceSelectRecentProject(post, {
         path: project.path,
         label: project.name,
         ...workspaceOptions,
@@ -669,6 +753,15 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [refreshBranches, toggleMenu])
 
   const updateBranchMenuPosition = React.useCallback(() => {
+    if (shouldRenderStartComposerControls) {
+      setBranchMenuStyle({
+        width: BRANCH_MENU_WIDTH,
+        maxHeight: Math.max(72, window.innerHeight - (MENU_VIEWPORT_PADDING * 2)),
+        overflowY: 'auto',
+      })
+      return
+    }
+
     const trigger = branchTriggerRef.current
     if (!trigger) {
       setBranchMenuStyle(null)
@@ -691,7 +784,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       maxHeight,
       overflowY: 'auto',
     })
-  }, [])
+  }, [shouldRenderStartComposerControls])
 
   React.useLayoutEffect(() => {
     if (activeMenu !== 'branch') {
@@ -882,6 +975,75 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     )
   }, [submitContent])
 
+  const queueContent = React.useCallback(async (content: { text: string; html: string }) => {
+    const inputText = content.text.trim()
+    if (!inputText) return
+
+    const mentionContexts = getMentionContexts()
+    let imageAttachments: ChatAttachment[]
+    try {
+      imageAttachments = await materializeImageAttachmentsForSend(attachments.attachments)
+    } catch (error) {
+      warnChatSend('internal-page:queue-materialize-attachments-failed', {
+        message: error instanceof Error ? error.message : String(error),
+      })
+      return
+    }
+
+    const imageAttachmentMetadata = stripTransientAttachmentData(imageAttachments)
+    const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
+    const displayText = inputText || attachmentNote || 'Attachment'
+    setQueuedMessages((current) => [
+      ...current,
+      {
+        id: `queued-${Date.now()}-${current.length + 1}`,
+        text: displayText,
+        inputText,
+        html: content.html,
+        mentionContexts,
+        imageAttachments,
+      },
+    ])
+    updateDraft('')
+    clearEditorContent(editorRef.current)
+    attachments.clearAttachments()
+  }, [attachments, getMentionContexts, updateDraft])
+
+  const steerContent = React.useCallback(async (content: { text: string; html: string }) => {
+    const trimmed = content.text.trim()
+    if (!trimmed || !resolvedChatId) return
+
+    let liveAttachments: ChatAttachment[]
+    try {
+      liveAttachments = await materializeImageAttachmentsForSend(attachments.attachments)
+    } catch (error) {
+      warnChatSend('internal-page:steer-materialize-attachments-failed', {
+        message: error instanceof Error ? error.message : String(error),
+      })
+      return
+    }
+    const imageAttachmentMetadata = stripTransientAttachmentData(liveAttachments)
+    const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
+    const combinedMessage = [trimmed, attachmentNote].filter(Boolean).join('\n\n')
+    if (!combinedMessage) return
+
+    const mentionContexts = getMentionContexts()
+    const tabAttachments = buildTabAttachments(mentionContexts)
+    postChatCommand({
+      type: 'steer',
+      chatId: resolvedChatId,
+      clientMessageId: createClientMessageId(),
+      text: combinedMessage,
+      ...(content.html.trim() ? { htmlContent: content.html } : {}),
+      ...(mentionContexts.length ? { mentionContexts } : {}),
+      ...(liveAttachments.length ? { imageAttachments: liveAttachments } : {}),
+      ...(tabAttachments.length ? { tabAttachments } : {}),
+    })
+    updateDraft('')
+    clearEditorContent(editorRef.current)
+    attachments.clearAttachments()
+  }, [attachments, getMentionContexts, postChatCommand, resolvedChatId, updateDraft])
+
   React.useEffect(() => {
     const seed = snapshot?.composer?.pendingSeed
     const key = seed && resolvedChatId ? `${resolvedChatId}:${seed.prompt}:${seed.htmlContent ?? ''}` : null
@@ -897,12 +1059,21 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     if (isStreaming || queuedMessages.length === 0) return
     const next = queuedMessages[0]
     setQueuedMessages((current) => current[0]?.id === next.id ? current.slice(1) : current)
-    void submitContent({ text: next.text, html: next.html })
+    void submitContent(
+      { text: next.inputText, html: next.html },
+      {
+        mentionContexts: next.mentionContexts,
+        imageAttachments: next.imageAttachments,
+      },
+    )
   }, [isStreaming, queuedMessages, submitContent])
 
   const handleEditorReady = React.useCallback((ref: React.MutableRefObject<unknown>) => {
     editorRef.current = ref.current as BrowserShellChatEditorHandle | null
-  }, [])
+    if (didAutoFocusComposerRef.current || isTerminalOpen) return
+    didAutoFocusComposerRef.current = true
+    focusChatInput()
+  }, [focusChatInput, isTerminalOpen])
 
   const handleModelChange = React.useCallback((nextModel: string) => {
     if (!resolvedChatId) return
@@ -1035,29 +1206,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         void submitContent(content)
       },
       onQueueWithContent: (content: { text: string; html: string }) => {
-        const text = content.text.trim()
-        if (!text) return
-        setQueuedMessages((current) => [
-          ...current,
-          { id: `queued-${Date.now()}-${current.length + 1}`, text, html: content.html },
-        ])
-        updateDraft('')
-        clearEditorContent(editorRef.current)
+        void queueContent(content)
       },
       onSteerWithContent: (content: { text: string; html: string }) => {
-        const text = content.text.trim()
-        if (!text) return
-        if (!resolvedChatId) return
-        postChatCommand({
-          type: 'steer',
-          chatId: resolvedChatId,
-          clientMessageId: createClientMessageId(),
-          text,
-          ...(content.html.trim() ? { htmlContent: content.html } : {}),
-          ...(getMentionContexts().length ? { mentionContexts: getMentionContexts() } : {}),
-        })
-        updateDraft('')
-        clearEditorContent(editorRef.current)
+        void steerContent(content)
       },
       isSendBlocked: (editor: BrowserShellTabMentionEditorHandle | null) => {
         if (!editor?.state) return false
@@ -1069,13 +1221,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     }),
     [
       context?.identity.cwdPath,
-      getMentionContexts,
       handleEditorReady,
       inputExtensions,
-      postChatCommand,
-      resolvedChatId,
+      queueContent,
+      steerContent,
       submitContent,
-      updateDraft,
     ],
   )
   const queueFeature = React.useMemo(
@@ -1089,11 +1239,49 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         const queued = queuedMessages.find((message) => message.id === id)
         if (!queued) return
         setQueuedMessages((current) => current.filter((message) => message.id !== id))
-        updateDraft(queued.text)
+        updateDraft(queued.inputText)
+        if (queued.imageAttachments.length > 0) {
+          void attachments.restoreAttachments(queued.imageAttachments)
+        }
+        window.requestAnimationFrame(() => {
+          const editor = editorRef.current as BrowserShellRichEditorHandle | null
+          editor?.commands?.setContent?.(queued.html || queued.inputText, { emitUpdate: true })
+          editor?.commands?.focus?.()
+        })
+      },
+      onSteer: (id: string) => {
+        const queued = queuedMessages.find((message) => message.id === id)
+        if (!queued) return
+        setQueuedMessages((current) => current.filter((message) => message.id !== id))
+        if (!isStreaming) {
+          void submitContent(
+            { text: queued.inputText, html: queued.html },
+            {
+              mentionContexts: queued.mentionContexts,
+              imageAttachments: queued.imageAttachments,
+            },
+          )
+          return
+        }
+        if (!resolvedChatId) return
+        const imageAttachmentMetadata = stripTransientAttachmentData(queued.imageAttachments)
+        const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
+        const combinedMessage = [queued.inputText, attachmentNote].filter(Boolean).join('\n\n')
+        const tabAttachments = buildTabAttachments(queued.mentionContexts)
+        postChatCommand({
+          type: 'steer',
+          chatId: resolvedChatId,
+          clientMessageId: createClientMessageId(),
+          text: combinedMessage,
+          ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
+          ...(queued.mentionContexts.length ? { mentionContexts: queued.mentionContexts } : {}),
+          ...(queued.imageAttachments.length ? { imageAttachments: queued.imageAttachments } : {}),
+          ...(tabAttachments.length ? { tabAttachments } : {}),
+        })
       },
       onTurnOffQueueing: () => setQueuedMessages([]),
     }),
-    [queuedMessages, updateDraft],
+    [attachments, isStreaming, postChatCommand, queuedMessages, resolvedChatId, submitContent, updateDraft],
   )
 
   const composerController = React.useMemo<ChatComposerController>(() => ({
@@ -1119,11 +1307,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     shortcuts: false,
     showBranchDropdown: true,
     branchCopyToastContextKey: snapshot?.conversation?.browserTabId ?? resolvedChatId ?? 'new-chat',
-    branchProjectPath: context?.identity.projectPath,
+    branchFallbackName: composerBranchName,
+    branchProjectPath: composerProjectPath,
   }), [
     attachmentFeature,
     attachments.hasPendingAttachments,
-    context?.identity.projectPath,
+    composerProjectPath,
+    composerBranchName,
     draft,
     editorFeature,
     intelligenceFeature,
@@ -1175,6 +1365,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             recentProjects={recentProjects}
             attachedProjectPath={projectAttachment.projectPath}
             attachedProjectLabel={projectAttachment.projectLabel}
+            menuId="project"
+            portalOwnerId={portalOwnerId}
             onSelectRecentProject={handleSelectRecentProject}
             onPickProject={handleAttachProject}
             onClearAttachedProject={handleRemoveProject}
@@ -1182,7 +1374,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           />
         </div>
 
-        {showBranchControl && currentBranch ? (
+        {showBranchControl ? (
           <div className="newtab-menu-anchor">
             <button
               ref={branchTriggerRef}
@@ -1193,14 +1385,14 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
               aria-haspopup="menu"
             >
               <GitBranch size={15} strokeWidth={1.8} />
-              <span>{currentBranch}</span>
+              <span>{branchTriggerLabel}</span>
               <ChevronDown size={14} strokeWidth={1.8} />
             </button>
             {activeMenu === 'branch' ? (
               <ProjectGitBranchMenu
                 branches={branchOptions}
                 classPrefix="newtab-branch"
-                currentBranch={currentBranch}
+                currentBranch={composerBranchName ?? ''}
                 pendingBranchName={pendingBranchName}
                 style={branchMenuStyle ?? undefined}
                 onSelect={selectBranch}
@@ -1408,8 +1600,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     () => buildChatSurfaceLayoutStyle(buildChatSurfaceAccentStyle(profileColorHex), { isDockedSideChat: false }),
     [profileColorHex],
   )
-  const projectPath = context?.identity.projectPath
-  const projectLabel = context?.identity.projectLabel ?? (projectPath ? undefined : 'Home')
+  const projectPath = composerProjectPath
+  const projectLabel = composerProjectLabel ?? (projectPath ? undefined : 'Home')
   const conversationId = snapshot?.conversation?.id ?? resolvedChatId
   const scopeId = snapshot?.conversation?.scopeId ?? context?.identity.scopeId ?? conversationId ?? 'new-chat'
   const browserTabId = snapshot?.conversation?.browserTabId ?? context?.identity.browserTabId
@@ -1431,20 +1623,22 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           : 'internal-chat-surface',
         style: chatLayoutStyle,
         presentation: 'fullscreen',
-        bottomDockHeight: canRenderTerminalDock && isTerminalOpen ? terminalHeightPx : 0,
+        bottomDockHeight: canRenderTerminalDock && isTerminalOpen && !isStartSurface ? terminalHeightPx : 0,
         bottomDockOpen: canRenderTerminalDock && isTerminalOpen,
         bottomDock: canRenderTerminalDock ? (
           <ProjectTerminalDock
+            ref={terminalDockRef}
             allowHomeDirectory
             browserTabId={browserTabId}
             conversationId={conversationId}
             height={terminalHeightPx}
             isOpen={isTerminalOpen}
-            onClose={() => setIsTerminalOpen(false)}
+            onClose={closeTerminalAndFocusChatInput}
             onHeightChange={setTerminalHeightPx}
-            onPopOutTerminal={(terminalInstanceId) => {
-              post('newtab:open-url', {
-                url: buildSolCoreTerminalPopoutPageUrl({
+            onOpenTerminalInSplit={(terminalInstanceId) => {
+              sendChatSurfaceOpenUrlInSplit(
+                post,
+                buildSolCoreTerminalPopoutPageUrl({
                   scopeId,
                   conversationId,
                   terminalInstanceId,
@@ -1452,8 +1646,22 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
                   projectLabel,
                   allowHomeDirectory: true,
                 }),
-              })
+              )
             }}
+            onPopOutTerminal={(terminalInstanceId) => {
+              sendChatSurfaceOpenUrl(
+                post,
+                buildSolCoreTerminalPopoutPageUrl({
+                  scopeId,
+                  conversationId,
+                  terminalInstanceId,
+                  projectPath,
+                  projectLabel,
+                  allowHomeDirectory: true,
+                }),
+              )
+            }}
+            onTerminalFocusChange={handleTerminalFocusChange}
             projectLabel={projectLabel}
             projectPath={projectPath}
             scopeId={scopeId}

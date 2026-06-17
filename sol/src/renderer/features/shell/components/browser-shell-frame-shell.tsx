@@ -41,9 +41,9 @@ export const BrowserShellFrameShell = React.memo(function BrowserShellFrameShell
           <PasswordSavePromptOverlay />
         </>
       ) : (
-        <div className="flex h-full items-center justify-center text-sm text-(--browser-chrome-icon-disabled)">
-          Loading profile...
-        </div>
+        <main className="sol-auth-splash" aria-label="Loading Sol Browser" aria-busy="true">
+          <div className="sol-auth-splash__logo" aria-hidden="true" />
+        </main>
       )}
     </div>
   )

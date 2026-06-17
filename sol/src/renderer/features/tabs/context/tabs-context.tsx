@@ -52,6 +52,7 @@ import {
   useBookmarkState,
 } from '@renderer/features/bookmarks/hooks/use-bookmark-state'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
+import { runFocusedTerminalShortcut as runFocusedLocalTerminalShortcut } from '@renderer/features/terminal/terminal-shortcut-scope'
 import { dispatchNewtabAttachProject } from '@renderer/features/tabs/internal-pages/newtab-events'
 import type {
   BeginTearOutPreviewResponse,
@@ -82,6 +83,13 @@ import {
   zoomFactorToPercent,
   zoomLevelToFactor,
 } from '@renderer/features/tabs/lib/page-zoom'
+import {
+  buildAttachedWorkspaceNewtabUrl,
+  projectToWorkspaceTabDescriptor,
+  type WorkspaceTabDescriptor,
+  workspaceIdForTabDescriptor,
+  workspaceLabelForTabDescriptor,
+} from '@renderer/features/tabs/lib/workspace-tab-descriptor'
 import { logShortcutDebug } from '@renderer/lib/shortcuts/shortcut-debug'
 
 export const DEFAULT_TAB_URL = NEWTAB_URL
@@ -580,6 +588,7 @@ interface TabsContextProps {
   getAutoPipEnabled: (options?: { tabId?: number | null }) => Promise<boolean>
   setAutoPipEnabled: (enabled: boolean, options?: { tabId?: number | null }) => Promise<void>
   openAdvancedSettings: (options?: { tabId?: number | null }) => void
+  runFocusedTerminalShortcut: (action: 'new-tab' | 'close-tab') => boolean
   /** Bookmark icon state + open-popover handler for the address-bar icon cluster. */
   bookmark: UseBookmarkStateResult
   popoverPreviewTabId: number | null
@@ -758,10 +767,13 @@ export function TabsContextProvider({
   const currentProfile = useCurrentProfile()
   const chatHost = useBrowserShellChatHost()
   const {
+    activeConversation,
     attachProjectToBrowserTab,
+    conversationFaviconStatusById,
     conversationsByScopeId,
     conversationHistoryByScopeId,
     detachProjectFromBrowserTab,
+    mode: chatPanelMode,
     projectsById,
     removeBrowserTab,
     tabExtrasById,
@@ -822,11 +834,6 @@ export function TabsContextProvider({
     openChatPanelForActiveTab,
   } = useChatTabRouting(runtime, activeTab)
   const activeTabExtras = activeTab ? tabExtrasById[activeTab.tabId] : null
-  const {
-    createWorktreeFromProjectGroup,
-    deleteWorktreeFromProjectGroup,
-    worktreeDialogs,
-  } = useWorktreeDialogs({ attachProjectToBrowserTab, projectsById, tabExtrasById, runtime })
   const { openRenameChatDialog, renameChatDialog } = useRenameChatDialog({ updateConversationLabel })
 
   // Resolve a chat tab to its backing conversation and open the rename dialog.
@@ -877,26 +884,107 @@ export function TabsContextProvider({
     })
   }, [runtime])
 
+  const attachWorkspaceToBrowserTab = React.useCallback((
+    browserTabId: number,
+    workspace: WorkspaceTabDescriptor,
+  ): ProjectRecord => {
+    const label = workspaceLabelForTabDescriptor(workspace)
+    const workspaceId = workspaceIdForTabDescriptor(workspace)
+    attachProjectToBrowserTab(browserTabId, workspace.rootPath, label, {
+      workspaceKind: workspace.kind,
+      workspaceId,
+      sourceProjectPath: workspace.sourceProjectPath,
+    })
+    recentProjectsStore.recordProjectOpen(workspace.rootPath, label, {
+      kind: workspace.kind,
+      workspaceId,
+      sourceProjectPath: workspace.sourceProjectPath,
+    })
+    return createProjectRecord(
+      workspace.rootPath,
+      label,
+      Date.now(),
+      projectsById[projectIdForRootPath(workspace.rootPath)],
+      {
+        kind: workspace.kind,
+        workspaceId,
+        sourceProjectPath: workspace.sourceProjectPath,
+      },
+    )
+  }, [attachProjectToBrowserTab, projectsById])
+
+  const attachWorkspaceToBrowserTabAndGroup = React.useCallback((
+    browserTabId: number,
+    workspace: WorkspaceTabDescriptor,
+  ) => {
+    const project = attachWorkspaceToBrowserTab(browserTabId, workspace)
+    organizeTabIntoProjectGroup(browserTabId, project)
+  }, [attachWorkspaceToBrowserTab, organizeTabIntoProjectGroup])
+
   const attachProjectToBrowserTabAndGroup = React.useCallback((
     browserTabId: number,
     projectPath: string,
     projectLabel?: string,
     options?: Parameters<typeof attachProjectToBrowserTab>[3],
   ) => {
-    attachProjectToBrowserTab(browserTabId, projectPath, projectLabel, options)
-    const project = createProjectRecord(
-      projectPath,
-      projectLabel,
-      Date.now(),
-      projectsById[projectIdForRootPath(projectPath)],
-      {
-        kind: options?.workspaceKind,
-        workspaceId: options?.workspaceId,
-        sourceProjectPath: options?.sourceProjectPath,
-      },
-    )
-    organizeTabIntoProjectGroup(browserTabId, project)
-  }, [attachProjectToBrowserTab, organizeTabIntoProjectGroup, projectsById])
+    attachWorkspaceToBrowserTabAndGroup(browserTabId, {
+      rootPath: projectPath,
+      label: projectLabel ?? '',
+      kind: options?.workspaceKind,
+      workspaceId: options?.workspaceId,
+      sourceProjectPath: options?.sourceProjectPath,
+    })
+  }, [attachWorkspaceToBrowserTabAndGroup])
+
+  const shouldPreserveActiveStreamingChat = useMemo(() => {
+    const conversationId = activeConversation?.conversation.id
+    if (!conversationId) return false
+    if (conversationFaviconStatusById[conversationId] !== 'streaming') return false
+    return chatPanelMode === 'fullscreen' || parseChatPageUrl(activeTabUrl) === conversationId
+  }, [
+    activeConversation?.conversation.id,
+    activeTabUrl,
+    chatPanelMode,
+    conversationFaviconStatusById,
+  ])
+
+  const openWorkspaceTab = React.useCallback(async (
+    workspace: WorkspaceTabDescriptor,
+    options: { activate?: boolean } = {},
+  ): Promise<number | null> => {
+    const tabId = await runtime.createTab(buildAttachedWorkspaceNewtabUrl(workspace), false)
+    if (tabId === null) return null
+    removeBrowserTab(tabId)
+    attachWorkspaceToBrowserTabAndGroup(tabId, workspace)
+    if (options.activate !== false) {
+      await runtime.switchTab(tabId)
+    }
+    return tabId
+  }, [attachWorkspaceToBrowserTabAndGroup, removeBrowserTab, runtime])
+
+  const openCreatedWorktreeTab = React.useCallback(
+    (workspace: WorkspaceTabDescriptor) =>
+      openWorkspaceTab(workspace, { activate: !shouldPreserveActiveStreamingChat }),
+    [openWorkspaceTab, shouldPreserveActiveStreamingChat],
+  )
+
+  const handleWorktreeDeleted = React.useCallback((groupId: string, rootPath: string) => {
+    // The folder is gone — close the projected group (and its tabs) and drop
+    // the workspace from the recent list so it can't be reopened.
+    runtime.deleteTabGroup(groupId)
+    recentProjectsStore.remove(rootPath)
+  }, [runtime])
+
+  const {
+    createWorktreeFromProjectGroup,
+    deleteWorktreeFromProjectGroup,
+    worktreeDialogs,
+  } = useWorktreeDialogs({
+    openWorkspaceTab: openCreatedWorktreeTab,
+    onWorktreeDeleted: handleWorktreeDeleted,
+    projectsById,
+    tabExtrasById,
+  })
 
   const detachProjectFromBrowserTabAndGroup = React.useCallback((browserTabId: number) => {
     const projectPath = tabExtrasById[browserTabId]?.projectPath
@@ -925,22 +1013,16 @@ export function TabsContextProvider({
 
   const addTabToGroupRight = React.useCallback(async (groupId: string) => {
     const group = runtime.tabGroups.find((candidate) => candidate.id === groupId)
+    if (group?.projectId) {
+      const project = projectsById[group.projectId]
+      if (project) {
+        return openWorkspaceTab(projectToWorkspaceTabDescriptor(project), { activate: true })
+      }
+    }
     const tabId = await runtime.addTabToGroupRight(groupId)
-    if (tabId === null || !group?.projectId) return tabId
-    const project = projectsById[group.projectId]
-    if (!project) return tabId
-    attachProjectToBrowserTab(tabId, project.rootPath, project.label, {
-      workspaceKind: project.kind,
-      workspaceId: project.workspaceId,
-      sourceProjectPath: project.sourceProjectPath,
-    })
-    recentProjectsStore.recordProjectOpen(project.rootPath, project.label, {
-      kind: project.kind,
-      workspaceId: project.workspaceId,
-      sourceProjectPath: project.sourceProjectPath,
-    })
+    if (tabId !== null) removeBrowserTab(tabId)
     return tabId
-  }, [attachProjectToBrowserTab, projectsById, runtime])
+  }, [openWorkspaceTab, projectsById, removeBrowserTab, runtime])
 
   useActiveTabHostSync(runtime.browser.tabs, activeTab)
   useChatInternalPageBridge({
@@ -1017,9 +1099,13 @@ export function TabsContextProvider({
   // whenever an embedded <contentview> tab had focus, because compositor-
   // native tabs don't surface keys to the host renderer.
   useBrowserShortcut('tabs.new', () => {
+    if (runFocusedLocalTerminalShortcut('new-tab')) return
+    if (runtime.runFocusedTerminalShortcut('new-tab')) return
     void addTab()
   })
   useBrowserShortcut('tabs.close', () => {
+    if (runFocusedLocalTerminalShortcut('close-tab')) return
+    if (runtime.runFocusedTerminalShortcut('close-tab')) return
     if (!activeTab) return
     const pinnedCloseShortcutTarget = resolvePinnedTabCloseShortcutTarget(
       activeTab,
@@ -1240,6 +1326,7 @@ export function TabsContextProvider({
     getAutoPipEnabled: runtime.getAutoPipEnabled,
     setAutoPipEnabled: runtime.setAutoPipEnabled,
     openAdvancedSettings: runtime.openAdvancedSettings,
+    runFocusedTerminalShortcut: runtime.runFocusedTerminalShortcut,
     bookmark,
     popoverPreviewTabId,
     setPopoverPreviewTabId,
@@ -1308,6 +1395,7 @@ export function TabsContextProvider({
     runtime.restoreLastRecentlyClosedEntry,
     runtime.restoreRecentlyClosedEntry,
     runtime.returnTabTearOutToDockedReplica,
+    runtime.runFocusedTerminalShortcut,
     runtime.setAdsBlocked,
     runtime.setAutoPipEnabled,
     runtime.setEditingTabGroupId,

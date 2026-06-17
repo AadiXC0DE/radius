@@ -29,6 +29,7 @@ function unwrapModuleNamespace<T extends object>(module: T): T {
 const browserHarness = unwrapModuleNamespace(browserHarnessModule) as BrowserHarnessModule
 const {
   getBrowserHarnessToolLabel,
+  getBrowserHarnessToolInfo,
   isBrowserHarnessToolName,
   redactBrowserHarnessArgs,
 } = browserHarness
@@ -265,12 +266,14 @@ function getToolLabel(toolName: string, args?: Record<string, unknown>): string 
   return toolName || 'Running tool'
 }
 
-function getToolMetadata(toolName: string, args?: Record<string, unknown>): ToolMetadata {
+function getToolMetadata(toolName: string, args?: Record<string, unknown>, result?: unknown): ToolMetadata {
   if (isBrowserHarnessToolName(toolName)) {
+    const browserInfo = getBrowserHarnessToolInfo(toolName, args, result)
     return {
-      kind: 'unknown',
+      kind: 'browser',
       protocol: 'native',
       isExploreLike: false,
+      ...(browserInfo ? { browser: browserInfo } : {}),
     }
   }
   const kind = getToolKind(toolName)
@@ -742,6 +745,7 @@ export function normalizePiEvent(raw: PiRawEvent, run: PiEventNormalizationRun):
       const toolName = eventRaw.toolName || 'tool'
       const callId = eventRaw.toolCallId || `${toolName}-${timestampMs}`
       const args = redactedBrowserToolArgs(toolName, eventRaw.args)
+      const result = normalizeToolResult(toolName, eventRaw.result, eventRaw.isError)
       return [{
         ...base,
         type: 'tool_call',
@@ -750,9 +754,9 @@ export function normalizePiEvent(raw: PiRawEvent, run: PiEventNormalizationRun):
         toolName,
         toolLabel: getToolLabel(toolName, args),
         args,
-        result: normalizeToolResult(toolName, eventRaw.result, eventRaw.isError),
+        result,
         streamingOutput: extractToolResultText(eventRaw.result),
-        tool: getToolMetadata(toolName, args),
+        tool: getToolMetadata(toolName, args, result),
       }]
     }
 

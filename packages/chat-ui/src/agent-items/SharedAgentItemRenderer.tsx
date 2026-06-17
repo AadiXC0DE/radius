@@ -226,7 +226,7 @@ function SharedToolItemView({
   if (isBrowserHarnessToolName(toolName)) {
     const displayArgs = redactBrowserHarnessArgs(toolName, args)
     const displayResult = payload.result ? redactBrowserHarnessValue(payload.result) : undefined
-    const transcriptTitle = getBrowserHarnessTranscriptTitle(toolName, item.status)
+    const transcriptTitle = getBrowserHarnessTranscriptTitle(toolName, item.status, item.payload)
     return (
       <GenericToolPresentation
         label={transcriptTitle}

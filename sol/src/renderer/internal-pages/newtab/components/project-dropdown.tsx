@@ -16,6 +16,8 @@ interface ProjectDropdownProps {
   recentProjects: ReadonlyArray<NewtabRecentProject>
   attachedProjectPath: string | null
   attachedProjectLabel: string | null
+  menuId?: string
+  portalOwnerId?: string
   onSelectRecentProject: (project: NewtabRecentProject) => void
   onPickProject: () => void
   onClearAttachedProject: () => void
@@ -47,6 +49,8 @@ export function ProjectDropdown({
   recentProjects,
   attachedProjectPath,
   attachedProjectLabel,
+  menuId,
+  portalOwnerId,
   onSelectRecentProject,
   onPickProject,
   onClearAttachedProject,
@@ -142,6 +146,8 @@ export function ProjectDropdown({
       ref={dropdownRef}
       className="newtab-project-dropdown"
       role="menu"
+      data-newtab-menu={menuId}
+      data-newtab-menu-owner={portalOwnerId}
       style={{
         position: 'fixed',
         top: position.top,

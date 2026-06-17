@@ -39,6 +39,7 @@ import {
   sendNewtabAttachProject,
   sendNewtabDefaultBrowserStatusRequest,
   sendNewtabOpenUrl,
+  sendNewtabOpenUrlInSplit,
   sendNewtabRemoveProject,
   sendNewtabSelectRecentProject,
   sendNewtabSetDefaultBrowser,
@@ -46,7 +47,10 @@ import {
   type NewtabRecentProject,
 } from '@shared/internal-pages/newtab-commands'
 import Tooltip from '@renderer/components/native-tooltip'
-import { ProjectTerminalDock } from '@renderer/features/terminal/project-terminal-dock'
+import {
+  ProjectTerminalDock,
+  type ProjectTerminalDockHandle,
+} from '@renderer/features/terminal/project-terminal-dock'
 import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import {
   toRecentProjectWorkspaceOptions,
@@ -91,7 +95,7 @@ import { withMenuClose } from './helpers/menu-callbacks'
 import { useNewtabMenuState } from './use-newtab-menu-state'
 import { handleNewtabAccentUpdate } from './use-newtab-accent-sync'
 import { useNewtabSnapshot } from './use-newtab-snapshot'
-import { useNewtabProjectBranchWorkflow } from './use-newtab-project-branch-workflow'
+import { useProjectBranchWorkflow } from '../shared/use-project-branch-workflow'
 
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
 const NEWTAB_INPUT_PLACEHOLDER = 'Ask anything. / for skills, @ for plugins or files'
@@ -275,6 +279,7 @@ function renderPermissionOptionIcon(option: PermissionOption): React.ReactNode {
 
 export default function NewTab() {
   const snapshotHandlersRef = React.useRef<NewtabSnapshotHandlers | null>(null)
+  const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
   const { info, post } = useContentViewPage(CHAT_PAGE, {
     'theme:changed': ({ theme }) => {
       applyInternalPageTheme(theme)
@@ -289,6 +294,12 @@ export default function NewTab() {
     },
     'newtab:toggle-terminal': () => {
       toggleTerminal()
+    },
+    'terminal:new-tab': () => {
+      terminalDockRef.current?.newTerminal()
+    },
+    'terminal:close-tab': () => {
+      terminalDockRef.current?.closeActiveTerminalTab()
     },
     'file-attachment:updated': ({ fileNames, imageAttachments }) => {
       replaceAttachedFiles(createAttachedFilesFromImageAttachments(imageAttachments ?? [], fileNames))
@@ -392,7 +403,7 @@ export default function NewTab() {
   const branchTriggerRef = React.useRef<HTMLButtonElement | null>(null)
   const [branchMenuStyle, setBranchMenuStyle] = React.useState<React.CSSProperties | null>(null)
   const [modelMenuFocusRequest, setModelMenuFocusRequest] = React.useState(0)
-  const { activeMenu, cardRef, toggleMenu, closeMenu } = useNewtabMenuState()
+  const { activeMenu, cardRef, portalOwnerId, toggleMenu, closeMenu } = useNewtabMenuState()
   const {
     branchOptions,
     branchNames,
@@ -417,7 +428,7 @@ export default function NewTab() {
     openCommitFlow,
     closeBlockedCheckout,
     commitAndSwitchBranch,
-  } = useNewtabProjectBranchWorkflow({
+  } = useProjectBranchWorkflow({
     projectPath: projectAttachment.projectPath,
     post,
     isBranchMenuOpen: activeMenu === 'branch',
@@ -649,21 +660,38 @@ export default function NewTab() {
     }
   }, [toggleTerminal])
 
-  const handlePopOutTerminal = React.useCallback((terminalInstanceId: string) => {
-    sendNewtabOpenUrl(post, buildSolCoreTerminalPopoutPageUrl({
+  const buildTerminalPopoutUrl = React.useCallback((terminalInstanceId: string) => (
+    buildSolCoreTerminalPopoutPageUrl({
       scopeId: newtabTerminalId,
       conversationId: newtabTerminalId,
       terminalInstanceId,
       projectPath: terminalProjectPath,
       projectLabel: terminalProjectLabel,
       allowHomeDirectory: true,
-    }))
-  }, [
+    })
+  ), [
     newtabTerminalId,
-    post,
     terminalProjectLabel,
     terminalProjectPath,
   ])
+
+  const handlePopOutTerminal = React.useCallback((terminalInstanceId: string) => {
+    sendNewtabOpenUrl(post, buildTerminalPopoutUrl(terminalInstanceId))
+  }, [
+    buildTerminalPopoutUrl,
+    post,
+  ])
+
+  const handleOpenTerminalInSplit = React.useCallback((terminalInstanceId: string) => {
+    sendNewtabOpenUrlInSplit(post, buildTerminalPopoutUrl(terminalInstanceId))
+  }, [
+    buildTerminalPopoutUrl,
+    post,
+  ])
+
+  const handleTerminalFocusChange = React.useCallback((focused: boolean) => {
+    post('terminal:focus-changed', { focused })
+  }, [post])
 
   const replaceAttachedFiles = React.useCallback((nextAttachments: NewtabAttachedFile[]) => {
     attachedFilesRef.current.forEach(revokeAttachedFilePreview)
@@ -894,6 +922,8 @@ export default function NewTab() {
                         isOpen={activeMenu === 'permissions'}
                         options={PERMISSION_OPTIONS}
                         selectedValue={permissionLabel}
+                        menuId="permissions"
+                        portalOwnerId={portalOwnerId}
                         getOptionIcon={renderPermissionOptionIcon}
                         onSelect={selectPermission}
                       >
@@ -1001,6 +1031,8 @@ export default function NewTab() {
                   recentProjects={recentProjects}
                   attachedProjectPath={projectAttachment.projectPath}
                   attachedProjectLabel={projectAttachment.projectLabel}
+                  menuId="project"
+                  portalOwnerId={portalOwnerId}
                   onSelectRecentProject={handleSelectRecentProject}
                   onPickProject={handleAttachProject}
                   onClearAttachedProject={handleRemoveProject}
@@ -1083,13 +1115,16 @@ export default function NewTab() {
         ) : null}
       </div>
       <ProjectTerminalDock
+        ref={terminalDockRef}
         allowHomeDirectory
         conversationId={newtabTerminalId}
         height={terminalHeightPx}
         isOpen={isTerminalOpen}
         onClose={closeTerminalAndFocusInput}
         onHeightChange={setTerminalHeightPx}
+        onOpenTerminalInSplit={handleOpenTerminalInSplit}
         onPopOutTerminal={handlePopOutTerminal}
+        onTerminalFocusChange={handleTerminalFocusChange}
         projectLabel={terminalProjectLabel}
         projectPath={terminalProjectPath}
         scopeId={newtabTerminalId}

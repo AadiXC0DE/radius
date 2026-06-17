@@ -7,6 +7,10 @@ const newtabPath = join(
   import.meta.dirname,
   '../../src/renderer/internal-pages/newtab/NewTab.tsx',
 )
+const solLogoMarkPath = join(
+  import.meta.dirname,
+  '../../src/renderer/internal-pages/shared/SolLogoMark.tsx',
+)
 const modelMenuPath = join(
   import.meta.dirname,
   '../../src/renderer/internal-pages/newtab/components/newtab-model-menu.tsx',
@@ -67,7 +71,7 @@ test('newtab model selector uses the Codex-style tiered runtime menu', async () 
   ])
 
   assert.match(newtabSource, /<NewtabModelMenu/)
-  assert.match(newtabSource, /function SolLogoMark/)
+  assert.match(newtabSource, /import \{ SolLogoMark \} from '\.\/components\/SolLogoMark'/)
   assert.match(newtabSource, /<SolLogoMark className="newtab-title-logo" \/>/)
   assert.doesNotMatch(newtabSource, /solLogoMask/)
   assert.doesNotMatch(newtabSource, /options=\{modelOptions\}/)
@@ -148,12 +152,14 @@ test('newtab first paint keeps the bundled agent identity internal', async () =>
 })
 
 test('newtab hero uses the profile-tinted Sol logo instead of prompt copy', async () => {
-  const [newtabSource, cssSource] = await Promise.all([
+  const [newtabSource, solLogoSource, cssSource] = await Promise.all([
     readFile(newtabPath, 'utf8'),
+    readFile(solLogoMarkPath, 'utf8'),
     readFile(cssPath, 'utf8'),
   ])
 
-  assert.match(newtabSource, /function SolLogoMark/)
+  assert.match(solLogoSource, /function SolLogoMark/)
+  assert.match(newtabSource, /import \{ SolLogoMark \} from '\.\/components\/SolLogoMark'/)
   assert.doesNotMatch(newtabSource, /favicon\.svg/)
   assert.match(newtabSource, /aria-label="Sol"/)
   assert.doesNotMatch(newtabSource, /useNewtabLogoReplayKey/)
@@ -256,4 +262,31 @@ test('newtab dropdown popups use one compact typography scale', async () => {
 
   assertAnyCssBlockMatches(cssSource, '.newtab-tiered-menu-description', /font-size:\s*12px;/)
   assertAnyCssBlockMatches(cssSource, '.newtab-branch-item-meta', /font-size:\s*12px;/)
+})
+
+test('newtab floating menus keep a solid background when page tokens are unavailable', async () => {
+  const cssSource = await readFile(cssPath, 'utf8')
+  const standaloneMenuSurfaceSelectors = [
+    '.newtab-dropdown-menu',
+    '.newtab-project-dropdown',
+  ]
+
+  for (const selector of standaloneMenuSurfaceSelectors) {
+    assertAnyCssBlockMatches(
+      cssSource,
+      selector,
+      selector === '.newtab-dropdown-menu'
+        ? /background-color:\s*var\(--newtab-dropdown-bg,\s*#ffffff\);/
+        : /background:\s*var\(--newtab-popover-bg,\s*var\(--chat-input-bg,\s*#ffffff\)\);/,
+    )
+    assertAnyCssBlockMatches(cssSource, selector, /background-clip:\s*padding-box;/)
+  }
+
+  assert.match(cssSource, /--newtab-dropdown-bg:\s*#ffffff;/)
+  assert.match(cssSource, /--newtab-dropdown-bg:\s*#19191d;/)
+
+  assert.match(
+    cssSource,
+    /\.newtab-tiered-menu,\s*\.newtab-tiered-submenu,\s*\.newtab-tiered-nested-submenu\s*\{[\s\S]*?background:\s*var\(--newtab-popover-bg,\s*var\(--chat-input-bg,\s*#ffffff\)\);[\s\S]*?background-clip:\s*padding-box;/,
+  )
 })

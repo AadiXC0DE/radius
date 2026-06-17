@@ -152,6 +152,13 @@ test('Sol core extension manifest declares stable identity and surface metadata'
   assert.match(buildScriptSource, /electron-contentview-page-config/)
   assert.match(buildScriptSource, /__electronContentViewPagePostMessage/)
   assert.match(buildScriptSource, /sol-api:request/)
+  assert.match(buildScriptSource, /'chat:open-url-in-split'/)
+  assert.match(buildScriptSource, /'newtab:open-url-in-split'/)
+  assert.match(buildScriptSource, /'terminal:focus-changed'/)
+  assert.match(buildScriptSource, /'chat:toggle-terminal'/)
+  assert.match(buildScriptSource, /'terminal:new-tab'/)
+  assert.match(buildScriptSource, /'terminal:close-tab'/)
+  assert.match(buildScriptSource, /const TERMINAL_PAGE_CHANNELS = \[/)
   assert.doesNotMatch(buildScriptSource, /name: 'downloads'/)
   assert.doesNotMatch(buildScriptSource, /sol\.downloads/)
   assert.equal(SOL_CORE_EXTENSION_ID, 'ipfpagldkkhnhogkiickbhfhealnoimd')
@@ -200,7 +207,7 @@ test('sol.json parser builds extension surface URLs with query and hash', () => 
       terminal: {
         path: 'pages/terminal/index.html',
         title: 'Terminal',
-        placements: ['tab', 'dock', 'popout'],
+        placements: ['tab', 'split', 'dock', 'popout'],
         restore: 'restorable',
         requiredPermissions: ['sol.terminal', 'sol.workspace'],
       },
@@ -211,7 +218,7 @@ test('sol.json parser builds extension surface URLs with query and hash', () => 
   assert.ok(manifest)
   assert.deepEqual(manifest.surfaces.chat.requiredPermissions, ['sol.chat', 'sol.terminal', 'sol.workspace'])
   assert.deepEqual(manifest.surfaces.chat.placements, ['tab', 'split'])
-  assert.deepEqual(manifest.surfaces.terminal.placements, ['tab', 'dock', 'popout'])
+  assert.deepEqual(manifest.surfaces.terminal.placements, ['tab', 'split', 'dock', 'popout'])
   assert.equal(
     buildSolExtensionSurfaceUrl(SOL_CORE_EXTENSION_ID, manifest, 'chat', {
       query: { id: 'chat:abc 123', ignored: null },
