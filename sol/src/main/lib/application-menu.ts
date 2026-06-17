@@ -27,6 +27,7 @@ type ApplicationMenuDeps = {
     showUpdateProgressWindowPreview?: () => void
     downloadsPreviewVisible?: boolean
     setDownloadsPreviewVisible?: (enabled: boolean) => void
+    replayNux?: () => void
   }
 }
 
@@ -226,6 +227,17 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
                 checked: deps.dev.downloadsPreviewVisible === true,
                 click: (menuItem) => {
                   deps.dev?.setDownloadsPreviewVisible?.(menuItem.checked)
+                },
+              },
+            ]
+          : []),
+        ...(deps.dev?.replayNux
+          ? [
+              { type: 'separator' as const },
+              {
+                label: 'Replay NUX',
+                click: () => {
+                  deps.dev?.replayNux?.()
                 },
               },
             ]

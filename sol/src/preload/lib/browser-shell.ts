@@ -85,6 +85,10 @@ import {
   type BrowserShortcutTriggerEvent,
 } from '@shared/shortcuts/contracts'
 import {
+  NUX_REPLAY_EVENT,
+  type BrowserShellNuxReplayEvent,
+} from '@shared/nux/contracts'
+import {
   WINDOW_CONTROLS_SET_CONTENTVIEW_HTML_FULLSCREEN_CHANNEL,
   WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
   type BrowserShellContentViewHtmlFullscreenRequest,
@@ -845,6 +849,15 @@ export const browserShell = {
     ipcRenderer.on(BROWSER_SHORTCUT_TRIGGER_CHANNEL, handler)
     return () => {
       ipcRenderer.removeListener(BROWSER_SHORTCUT_TRIGGER_CHANNEL, handler)
+    }
+  },
+  onReplayNux: (callback: (event: BrowserShellNuxReplayEvent) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: BrowserShellNuxReplayEvent) => {
+      callback(payload)
+    }
+    ipcRenderer.on(NUX_REPLAY_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(NUX_REPLAY_EVENT, handler)
     }
   },
   onRestoreRecentlyClosedEntry: (callback: (event: BrowserShellRecentlyClosedEntryRestoreEvent) => void) => {

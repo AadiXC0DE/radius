@@ -282,6 +282,18 @@
   text-transform: uppercase;
 }
 
+.sol-auth-gate__description {
+  max-width: 280px;
+  margin: -2px auto 2px;
+  color: rgb(0 0 0 / 0.58);
+  font-family: var(--sol-font-sans);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.32;
+  text-align: center;
+}
+
 .sol-auth-gate__card {
   display: grid;
   width: 100%;
@@ -415,6 +427,25 @@
 .sol-auth-gate__confirm-slot > .sol-auth-gate__field {
   min-height: 0;
   overflow: hidden;
+}
+
+.sol-auth-gate__terms {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: -1px 0 0;
+  color: rgb(0 0 0 / 0.5);
+  font-family: var(--sol-font-sans);
+  font-size: 0.6875rem;
+  line-height: 1.35;
+}
+
+.sol-auth-gate__terms input {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  margin: 1px 0 0;
+  accent-color: #5b58ff;
 }
 
 .sol-auth-gate__primary,
@@ -591,6 +622,329 @@
   background: url('../../../../../packages/brand/src/assets/logos/round-logo-on-white.png') center / contain no-repeat;
   pointer-events: none;
   transform: translate(-50%, -50%);
+}
+
+.nux-replay-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: #191915;
+  color: #ffffff;
+}
+
+.nux-replay-overlay__backdrop {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgb(25 25 21 / 0.12), rgb(25 25 21 / 0.04)),
+    url('../../../../../packages/brand/src/assets/imagery/ocean_waves_auth.png') center / cover no-repeat;
+}
+
+.nux-replay-overlay__backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgb(252 252 243 / 0.14), rgb(192 170 136 / 0.22)),
+    url('../../../../../packages/brand/src/assets/materials/cardboard_paper_texture.png') center / 520px auto repeat;
+  mix-blend-mode: overlay;
+  opacity: 0.72;
+}
+
+.nux-replay-overlay__stage {
+  position: relative;
+  z-index: 1;
+  grid-area: 1 / 1;
+  display: grid;
+  place-items: center;
+  transition:
+    opacity 420ms ease,
+    transform 520ms ease;
+}
+
+.nux-replay-overlay__stage--splash {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.nux-replay-overlay__stage--intro {
+  gap: 18px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(6px);
+}
+
+.nux-replay-overlay__stage--auth {
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(0);
+}
+
+.nux-replay-overlay--intro .nux-replay-overlay__stage--splash {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-6px);
+}
+
+.nux-replay-overlay--auth .nux-replay-overlay__stage--splash,
+.nux-replay-overlay--auth .nux-replay-overlay__stage--intro {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-10px);
+}
+
+.nux-replay-overlay--intro .nux-replay-overlay__stage--intro {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+.nux-replay-overlay--auth .nux-replay-overlay__stage--auth {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+.nux-replay-overlay__wordmark {
+  width: 360px;
+  max-width: calc(100vw - 72px);
+  aspect-ratio: 609 / 203;
+  background: url('../../../../../packages/brand/src/assets/logos/wordmark-darkmode.png') center / contain no-repeat;
+  filter: drop-shadow(0 8px 30px rgb(25 25 21 / 0.18));
+}
+
+.nux-replay-overlay__headline {
+  margin: 0;
+  color: #ffffff;
+  font-family: var(--sol-font-display);
+  font-size: 46px;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.05;
+  text-align: center;
+  text-shadow: 0 3px 18px rgb(25 25 21 / 0.22);
+}
+
+.nux-replay-overlay__next {
+  display: inline-grid;
+  width: 54px;
+  height: 34px;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #191915;
+  box-shadow: 0 5px 18px rgb(25 25 21 / 0.18);
+  transition:
+    background-color 120ms ease,
+    transform 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.nux-replay-overlay__next:hover {
+  background: rgb(255 255 255 / 0.92);
+  box-shadow: 0 7px 22px rgb(25 25 21 / 0.22);
+  transform: translateY(-1px);
+}
+
+.nux-replay-overlay__next:active {
+  transform: translateY(0);
+}
+
+.nux-replay-overlay__next:focus-visible {
+  outline: 2px solid rgb(255 255 255 / 0.82);
+  outline-offset: 4px;
+}
+
+.nux-replay-overlay__auth {
+  position: relative;
+  display: grid;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  grid-template-columns: minmax(360px, 1fr) minmax(360px, 1fr);
+  overflow: hidden;
+  background: transparent;
+  color: #202020;
+  font-family: var(--sol-font-sans);
+}
+
+.nux-replay-overlay__auth-form-pane {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  min-width: 0;
+  min-height: 100%;
+  place-items: center;
+  padding: 56px 28px 40px;
+  background: #fbfbfb;
+  opacity: 0;
+  transform: translate3d(-100vw, 0, 0);
+  will-change: transform, opacity;
+}
+
+.nux-replay-overlay__auth-form-stack {
+  display: grid;
+  width: min(100%, 440px);
+  gap: 0;
+  justify-items: center;
+}
+
+.nux-replay-overlay__auth-image-pane {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  min-height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+
+.nux-replay-overlay__auth-image-pane::after {
+  content: '';
+  display: none;
+}
+
+.nux-replay-overlay__letter {
+  position: absolute;
+  top: 50%;
+  right: -17%;
+  z-index: 1;
+  width: min(118%, 780px);
+  aspect-ratio: 2048 / 1526;
+  background: url('../../../../../packages/brand/src/assets/ornaments/vintage-letter.png') center / contain no-repeat;
+  filter: drop-shadow(0 20px 38px rgb(25 25 21 / 0.2));
+  opacity: 0;
+  transform: translate3d(54vw, -48%, 0) rotate(3deg) scale(0.985);
+  will-change: transform, opacity;
+}
+
+.nux-replay-overlay__wax-stamp {
+  position: absolute;
+  top: 53%;
+  left: 50%;
+  z-index: 2;
+  width: clamp(78px, 12vw, 136px);
+  aspect-ratio: 1;
+  background: url('../../../../../packages/brand/src/assets/ornaments/wax-stamp.png') center / contain no-repeat;
+  filter: drop-shadow(0 8px 16px rgb(25 25 21 / 0.18));
+  opacity: 0;
+  transform: translate3d(54vw, -2%, 0) rotate(0deg) scale(0.96);
+  will-change: transform, opacity;
+}
+
+.nux-replay-overlay--auth .nux-replay-overlay__auth-form-pane {
+  animation: nuxAuthFormEnter 760ms cubic-bezier(0.16, 1, 0.3, 1) 80ms both;
+}
+
+.nux-replay-overlay--auth .nux-replay-overlay__letter {
+  animation: nuxLetterEnter 880ms cubic-bezier(0.16, 1, 0.3, 1) 170ms both;
+}
+
+.nux-replay-overlay--auth .nux-replay-overlay__wax-stamp {
+  animation: nuxWaxStampEnter 880ms cubic-bezier(0.16, 1, 0.3, 1) 190ms both;
+}
+
+@keyframes nuxAuthFormEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(-100vw, 0, 0);
+  }
+
+  42% {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes nuxLetterEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(54vw, -48%, 0) rotate(3deg) scale(0.985);
+  }
+
+  44% {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 1;
+    transform: translate3d(0, -48%, 0) rotate(-1deg) scale(1);
+  }
+}
+
+@keyframes nuxWaxStampEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(54vw, -2%, 0) rotate(0deg) scale(0.96);
+  }
+
+  44% {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 1;
+    transform: translate3d(0, -2%, 0) rotate(-4deg) scale(1);
+  }
+}
+
+@media (max-width: 520px) {
+  .nux-replay-overlay__headline {
+    font-size: 32px;
+  }
+
+  .nux-replay-overlay__wordmark {
+    width: 292px;
+  }
+}
+
+@media (max-width: 820px) {
+  .nux-replay-overlay__auth {
+    grid-template-columns: 1fr;
+  }
+
+  .nux-replay-overlay__auth-image-pane {
+    display: none;
+  }
+
+  .nux-replay-overlay__auth-form-pane {
+    padding: 44px 22px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nux-replay-overlay__stage,
+  .nux-replay-overlay__next {
+    transition: none;
+  }
+
+  .nux-replay-overlay--auth .nux-replay-overlay__auth-form-pane,
+  .nux-replay-overlay--auth .nux-replay-overlay__letter,
+  .nux-replay-overlay--auth .nux-replay-overlay__wax-stamp {
+    animation: none;
+    opacity: 1;
+  }
+
+  .nux-replay-overlay--auth .nux-replay-overlay__auth-form-pane {
+    transform: translate3d(0, 0, 0);
+  }
+
+  .nux-replay-overlay--auth .nux-replay-overlay__letter {
+    transform: translate3d(0, -48%, 0) rotate(-1deg) scale(1);
+  }
+
+  .nux-replay-overlay--auth .nux-replay-overlay__wax-stamp {
+    transform: translate3d(0, -2%, 0) rotate(-4deg) scale(1);
+  }
 }
 
 @media (max-width: 920px) {

@@ -69,6 +69,7 @@ import type {
   BrowserShortcutId,
   BrowserShortcutTriggerEvent,
 } from '@shared/shortcuts/contracts'
+import type { BrowserShellNuxReplayEvent } from '@shared/nux/contracts'
 import type {
   BrowserShellContentViewHtmlFullscreenRequest,
 } from '@shared/window-controls/contracts'
@@ -1095,6 +1096,7 @@ declare global {
       onTabSwitcherInput: (callback: (event: TabSwitcherInputEvent) => void) => () => void
 
       onBrowserShortcut: (callback: (event: BrowserShortcutTriggerEvent) => void) => () => void
+      onReplayNux: (callback: (event: BrowserShellNuxReplayEvent) => void) => () => void
       onRestoreRecentlyClosedEntry: (
         callback: (event: BrowserShellRecentlyClosedEntryRestoreEvent) => void,
       ) => () => void

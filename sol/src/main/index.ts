@@ -127,8 +127,9 @@ import {
   type DefaultBrowserStatus,
   type SetDefaultBrowserResponse,
 } from '@shared/default-browser/contracts'
+import { NUX_REPLAY_EVENT } from '@shared/nux/contracts'
 import { installApplicationMenu } from '@main/lib/application-menu'
-import { setIsBrowserShellWindow } from '@main/lib/browser-shell-windows'
+import { findHostBrowserShellWindow, setIsBrowserShellWindow } from '@main/lib/browser-shell-windows'
 import {
   registerBrowserShortcuts,
   setChatPanelEscapeShortcutActive,
@@ -563,6 +564,33 @@ function broadcastKeybindingsUpdated(): void {
   }
 }
 
+function sendReplayNux(window: BrowserWindow): void {
+  if (window.isDestroyed()) return
+  window.webContents.send(NUX_REPLAY_EVENT, {
+    source: 'dev-menu',
+    replayedAt: Date.now(),
+  })
+}
+
+function replayNuxFromDevMenu(): void {
+  const hostWindow = findHostBrowserShellWindow() ?? createAndRegisterManagedWindow()
+  if (hostWindow.isDestroyed()) return
+
+  if (!hostWindow.isVisible()) {
+    hostWindow.show()
+  }
+  hostWindow.focus()
+
+  if (hostWindow.webContents.isLoadingMainFrame()) {
+    hostWindow.webContents.once('did-finish-load', () => {
+      setTimeout(() => sendReplayNux(hostWindow), 250)
+    })
+    return
+  }
+
+  sendReplayNux(hostWindow)
+}
+
 function refreshApplicationMenu(): void {
   installApplicationMenu({
     createWindow: (profileId) => createAndRegisterManagedWindow({ profileId }),
@@ -604,6 +632,7 @@ function refreshApplicationMenu(): void {
         }
         refreshApplicationMenu()
       },
+      replayNux: replayNuxFromDevMenu,
     },
   })
 }

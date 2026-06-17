@@ -32,6 +32,7 @@ import { resolveProfileColor } from '@shared/profiles/palette'
 import { buildProfileFrameStyle } from '@renderer/features/profiles/lib/profile-frame-style'
 import type { PwaWindowContext } from '@shared/pwa/contracts'
 import type { BrowserShortcutId } from '@shared/shortcuts/contracts'
+import { ReplayNuxOverlay } from '@renderer/features/nux/components/replay-nux-overlay'
 import { AuthGate } from './AuthGate'
 
 const SIDEBAR_OVERLAY_PROMPT_ID = 'sidebar-overlay:hover'
@@ -990,6 +991,7 @@ function AppShortcuts({ children }: { children: React.ReactNode }) {
   return (
     <BrowserShortcutsProvider handlers={handlers}>
       {children}
+      <ReplayNuxOverlay />
       <Toaster
         className="browser-shell-toast-host"
         position="bottom-right"
