@@ -6,7 +6,7 @@ import type {
   BrowserShellExtensionActionMetadata,
   BrowserShellExtensionActionInvocation,
   BrowserShellExtensionActionPopupClosedEvent,
-} from '@shared/extensions/action-contracts'
+} from '@shared/browser-extensions/action-contracts'
 
 import { ExtensionActionButton } from './extension-action-button'
 import {

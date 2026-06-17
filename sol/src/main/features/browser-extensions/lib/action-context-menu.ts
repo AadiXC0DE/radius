@@ -1,6 +1,5 @@
-import type {
-  BrowserWindow} from 'electron';
 import {
+  type BrowserWindow,
   Menu,
   type MenuItemConstructorOptions,
 } from 'electron'
@@ -9,7 +8,7 @@ import type {
   BrowserShellExtensionActionContextMenuAction,
   BrowserShellExtensionActionContextMenuShowRequest,
   BrowserShellExtensionActionContextMenuShowResponse,
-} from '@shared/extensions/action-contracts'
+} from '@shared/browser-extensions/action-contracts'
 
 import { finiteNumberOrDefault } from './action-normalization'
 

@@ -4,25 +4,30 @@ import { resolve } from 'node:path'
 import test from 'node:test'
 
 import {
+  SOL_CORE_EXTENSION_KIND,
   SOL_CORE_EXTENSION_ID,
+  SOL_CORE_EXTENSION_NAME,
+  SOL_CORE_EXTENSION_PUBLIC_KEY,
+  SOL_CORE_SURFACES,
   SOL_CORE_SURFACE_PATHS,
   buildSolCoreExtensionSurfaceUrl,
   buildSolExtensionSurfaceUrl,
+  createSolCoreSurfaceManifest,
   isSolCoreSurfaceName,
   parseSolCoreExtensionSurfaceUrl,
   parseSolExtensionSurfaceManifest,
-} from '../../src/shared/extensions/sol-core-surface-registry'
+} from '../../src/shared/sol-core-surfaces'
+import { installSolCoreSurfaceHostApiBridge } from '../../src/renderer/features/sol-core-surfaces/host-api-bridge'
 import {
-  isSolCoreApiPathAllowedForSurface,
-  installSolCoreExtensionApiBridge,
-} from '../../src/renderer/features/tabs/internal-pages/sol-core-extension-api-bridge'
+  isSolCoreHostApiPathAllowedForSurface,
+} from '../../src/renderer/features/sol-core-surfaces/host-api-capabilities'
 import {
   SOL_CORE_API_EVENT_CHANNEL,
   SOL_CORE_API_REQUEST_CHANNEL,
   SOL_CORE_API_RESPONSE_CHANNEL,
   SOL_CORE_API_SUBSCRIBE_CHANNEL,
   SOL_CORE_API_UNSUBSCRIBE_CHANNEL,
-} from '../../src/shared/extensions/sol-core-api-bridge'
+} from '../../src/shared/sol-core-surfaces/api-bridge'
 import {
   buildSolCoreProjectGitDiffPageUrl,
   buildSolCoreTerminalPopoutPageUrl,
@@ -47,8 +52,36 @@ const browserShellStylesSource = readFileSync(
   resolve(repoRoot, 'src/renderer/shared/styles/browser-shell.css'),
   'utf8',
 )
-const solCoreApiBridgeSource = readFileSync(
-  resolve(repoRoot, 'src/renderer/features/tabs/internal-pages/sol-core-extension-api-bridge.ts'),
+const solCoreHostApiBridgeSource = readFileSync(
+  resolve(repoRoot, 'src/renderer/features/sol-core-surfaces/host-api-bridge.ts'),
+  'utf8',
+)
+const solCoreHostApiCapabilitiesSource = readFileSync(
+  resolve(repoRoot, 'src/renderer/features/sol-core-surfaces/host-api-capabilities.ts'),
+  'utf8',
+)
+const solCoreHostApiDispatchSource = readFileSync(
+  resolve(repoRoot, 'src/renderer/features/sol-core-surfaces/host-api-dispatch.ts'),
+  'utf8',
+)
+const solCoreSurfaceCapabilitiesSource = readFileSync(
+  resolve(repoRoot, 'src/shared/sol-core-surfaces/capabilities.ts'),
+  'utf8',
+)
+const solCoreSurfaceCapabilitiesConfigSource = readFileSync(
+  resolve(repoRoot, 'src/shared/sol-core-surfaces/capabilities.json'),
+  'utf8',
+)
+const solCoreThemeBootstrapSource = readFileSync(
+  resolve(repoRoot, 'src/shared/sol-core-surfaces/bridge/theme-bootstrap.js'),
+  'utf8',
+)
+const solCoreContentViewBridgeSource = readFileSync(
+  resolve(repoRoot, 'src/shared/sol-core-surfaces/bridge/contentview-bridge.js'),
+  'utf8',
+)
+const solCoreContentViewPreloadSource = readFileSync(
+  resolve(repoRoot, 'src/shared/sol-core-surfaces/bridge/contentview-preload.js'),
   'utf8',
 )
 
@@ -59,7 +92,7 @@ type PostedMessage = {
   payload: unknown
 }
 
-type SolCoreBridgeWebContents = Parameters<typeof installSolCoreExtensionApiBridge>[0]
+type SolCoreSurfaceHostBridgeWebContents = Parameters<typeof installSolCoreSurfaceHostApiBridge>[0]
 
 function waitForMicrotasks(): Promise<void> {
   return new Promise((resolveMicrotasks) => {
@@ -133,36 +166,52 @@ function installFakeBrowserShell(value: unknown): () => void {
 }
 
 test('Sol core extension manifest declares stable identity and surface metadata', () => {
-  assert.match(buildScriptSource, /name: 'Sol Core'/)
+  const manifest = createSolCoreSurfaceManifest()
+
+  assert.equal(SOL_CORE_EXTENSION_ID, 'ipfpagldkkhnhogkiickbhfhealnoimd')
+  assert.equal(SOL_CORE_EXTENSION_NAME, 'Sol Core')
+  assert.equal(SOL_CORE_EXTENSION_KIND, 'first-party-sol-core')
+  assert.match(SOL_CORE_EXTENSION_PUBLIC_KEY, /^MIIBIjANBgkqh/)
+  assert.deepEqual(Object.keys(SOL_CORE_SURFACE_PATHS).sort(), ['chat', 'diffs', 'terminal'])
+  assert.deepEqual(SOL_CORE_SURFACES.map((surface) => surface.sourcePage), ['chat', 'terminal', 'diffs'])
+  assert.equal(manifest.schemaVersion, 1)
+  assert.deepEqual(manifest.permissions, ['sol.chat', 'sol.terminal', 'sol.diffs', 'sol.workspace'])
+  assert.deepEqual(manifest.surfaces.chat.requiredPermissions, ['sol.chat', 'sol.terminal', 'sol.workspace'])
+  assert.deepEqual(manifest.surfaces.terminal.requiredPermissions, ['sol.terminal', 'sol.workspace'])
+  assert.deepEqual(manifest.surfaces.diffs.requiredPermissions, ['sol.diffs', 'sol.workspace'])
+  assert.equal(manifest.surfaces.chat.path, 'pages/chat/index.html')
+  assert.equal(manifest.surfaces.terminal.path, 'pages/terminal/index.html')
+  assert.equal(manifest.surfaces.diffs.path, 'pages/diffs/index.html')
+
+  assert.match(buildScriptSource, /src',\s*'shared',\s*'sol-core-surfaces',\s*'surfaces\.json'/)
+  assert.match(buildScriptSource, /SOL_CORE_EXTENSION_NAME = solCoreSurfacesConfig\.extension\.name/)
+  assert.match(buildScriptSource, /capabilities\.json/)
+  assert.match(buildScriptSource, /resolveCapabilityGroups/)
   assert.match(buildScriptSource, /key: SOL_CORE_EXTENSION_PUBLIC_KEY/)
-  assert.match(buildScriptSource, /schemaVersion: 1/)
-  assert.match(buildScriptSource, /kind: 'first-party-sol-core'/)
-  assert.match(buildScriptSource, /name: 'chat'[\s\S]*requiredPermissions: \['sol\.chat', 'sol\.terminal', 'sol\.workspace'\]/)
-  assert.match(buildScriptSource, /name: 'terminal'[\s\S]*requiredPermissions: \['sol\.terminal', 'sol\.workspace'\]/)
-  assert.match(buildScriptSource, /name: 'diffs'[\s\S]*requiredPermissions: \['sol\.diffs', 'sol\.workspace'\]/)
-  assert.match(buildScriptSource, /sourcePage: 'terminal'/)
-  assert.match(buildScriptSource, /sourcePage: 'diffs'/)
+  assert.match(buildScriptSource, /solCoreBridgeSourceDir/)
   assert.match(buildScriptSource, /sol-core-contentview-bridge\.js/)
   assert.match(buildScriptSource, /sol-core-theme-bootstrap\.js/)
-  assert.match(buildScriptSource, /sol:internal-page:appearance:v1/)
-  assert.match(buildScriptSource, /__solPersistInternalPageAppearance/)
-  assert.match(buildScriptSource, /firstPaintBoundary = html\.search/)
-  assert.match(buildScriptSource, /channel === 'theme:changed'/)
-  assert.match(buildScriptSource, /channel === 'profiles:updated'/)
-  assert.match(buildScriptSource, /electron-contentview-page-config/)
-  assert.match(buildScriptSource, /__electronContentViewPagePostMessage/)
-  assert.match(buildScriptSource, /sol-api:request/)
-  assert.match(buildScriptSource, /'chat:open-url-in-split'/)
-  assert.match(buildScriptSource, /'newtab:open-url-in-split'/)
-  assert.match(buildScriptSource, /'terminal:focus-changed'/)
-  assert.match(buildScriptSource, /'chat:toggle-terminal'/)
-  assert.match(buildScriptSource, /'terminal:new-tab'/)
-  assert.match(buildScriptSource, /'terminal:close-tab'/)
-  assert.match(buildScriptSource, /const TERMINAL_PAGE_CHANNELS = \[/)
+  assert.match(buildScriptSource, /sol-core-contentview-preload\.js/)
   assert.doesNotMatch(buildScriptSource, /name: 'downloads'/)
   assert.doesNotMatch(buildScriptSource, /sol\.downloads/)
-  assert.equal(SOL_CORE_EXTENSION_ID, 'ipfpagldkkhnhogkiickbhfhealnoimd')
-  assert.deepEqual(Object.keys(SOL_CORE_SURFACE_PATHS).sort(), ['chat', 'diffs', 'terminal'])
+})
+
+test('Sol Core surface bridge scripts live beside the surface manifest', () => {
+  assert.match(solCoreThemeBootstrapSource, /sol:internal-page:appearance:v1/)
+  assert.match(solCoreThemeBootstrapSource, /__solPersistInternalPageAppearance/)
+  assert.match(solCoreContentViewBridgeSource, /electron-contentview-page-config/)
+  assert.match(solCoreContentViewBridgeSource, /__electronContentViewPagePostMessage/)
+  assert.match(solCoreContentViewBridgeSource, /channel === 'theme:changed'/)
+  assert.match(solCoreContentViewBridgeSource, /channel === 'profiles:updated'/)
+  assert.match(solCoreContentViewBridgeSource, /TO_HOST_ATTRIBUTE/)
+  assert.match(solCoreSurfaceCapabilitiesConfigSource, /"sol-api:request"/)
+  assert.match(solCoreSurfaceCapabilitiesConfigSource, /"chatPage"/)
+  assert.doesNotMatch(buildScriptSource, /const SOL_CORE_API_PAGE_CHANNELS = \[/)
+  assert.doesNotMatch(buildScriptSource, /const CHAT_PAGE_CHANNELS = \[/)
+  assert.match(solCoreContentViewPreloadSource, /SOL_CORE_EXTENSION_HOST = '__SOL_CORE_EXTENSION_ID__'/)
+  assert.match(solCoreContentViewPreloadSource, /window\.location\.hostname !== SOL_CORE_EXTENSION_HOST/)
+  assert.match(solCoreContentViewPreloadSource, /__electron_contentview_internal_page__/)
+  assert.match(solCoreContentViewPreloadSource, /ipcRendererRef\.sendToHost\(CHANNEL, payload\)/)
 })
 
 test('Sol core extension is built after internal pages and unpacked for packaged runtime', () => {
@@ -290,52 +339,64 @@ test('Sol core surface URLs round-trip chat, terminal, and diffs payloads', () =
 })
 
 test('Sol Core API paths are scoped to their first-party surface', () => {
-  assert.equal(isSolCoreApiPathAllowedForSurface('diffs', 'projectGit.status', 'request'), true)
-  assert.equal(isSolCoreApiPathAllowedForSurface('diffs', 'projectGit.reportHeightTrace', 'request'), true)
-  assert.equal(isSolCoreApiPathAllowedForSurface('diffs', 'projectGit.onChanged', 'subscription'), true)
-  assert.equal(isSolCoreApiPathAllowedForSurface('diffs', 'settings.getPreferences', 'request'), true)
-  assert.equal(isSolCoreApiPathAllowedForSurface('diffs', 'settings.onPreferencesUpdated', 'subscription'), true)
-  assert.equal(isSolCoreApiPathAllowedForSurface('diffs', 'terminal.start', 'request'), false)
-  assert.equal(isSolCoreApiPathAllowedForSurface('diffs', 'terminal.onData', 'subscription'), false)
+  assert.match(solCoreHostApiCapabilitiesSource, /@shared\/sol-core-surfaces\/capabilities/)
+  assert.match(solCoreSurfaceCapabilitiesSource, /capabilities\.json/)
+  assert.match(solCoreSurfaceCapabilitiesConfigSource, /"projectGitTelemetry"/)
+  assert.match(solCoreSurfaceCapabilitiesConfigSource, /"skills.onChanged"/)
 
-  assert.equal(isSolCoreApiPathAllowedForSurface('terminal', 'terminal.start', 'request'), true)
-  assert.equal(isSolCoreApiPathAllowedForSurface('terminal', 'terminal.onData', 'subscription'), true)
-  assert.equal(isSolCoreApiPathAllowedForSurface('terminal', 'terminal.onState', 'subscription'), true)
-  assert.equal(isSolCoreApiPathAllowedForSurface('terminal', 'projectGit.status', 'request'), false)
-  assert.equal(isSolCoreApiPathAllowedForSurface('terminal', 'projectGit.onChanged', 'subscription'), false)
-  assert.equal(isSolCoreApiPathAllowedForSurface('terminal', 'settings.getPreferences', 'request'), false)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'projectGit.status', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'projectGit.reportHeightTrace', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'projectGit.onChanged', 'subscription'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'settings.getPreferences', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'settings.onPreferencesUpdated', 'subscription'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'terminal.start', 'request'), false)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'terminal.onData', 'subscription'), false)
 
-  assert.equal(isSolCoreApiPathAllowedForSurface('chat', 'projectGit.status', 'request'), false)
-  assert.equal(isSolCoreApiPathAllowedForSurface('chat', 'terminal.start', 'request'), true)
-  assert.equal(isSolCoreApiPathAllowedForSurface('chat', 'settings.getPreferences', 'request'), false)
-  assert.equal(isSolCoreApiPathAllowedForSurface('chat', 'terminal.onData', 'subscription'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'terminal.start', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'terminal.onData', 'subscription'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'terminal.onState', 'subscription'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'projectGit.status', 'request'), false)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'projectGit.onChanged', 'subscription'), false)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'settings.getPreferences', 'request'), false)
+
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'projectGit.status', 'request'), false)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'terminal.start', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'skills.load', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'skills.get', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'settings.getPreferences', 'request'), false)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'terminal.onData', 'subscription'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'skills.onChanged', 'subscription'), true)
 })
 
-test('Sol Core API bridge waits for extension contentview readiness', () => {
-  assert.match(solCoreApiBridgeSource, /attachSolCoreExtensionApiBridgeHandlers/)
-  assert.match(solCoreApiBridgeSource, /BRIDGE_ATTACH_ATTEMPTS = 40/)
-  assert.match(solCoreApiBridgeSource, /waitForSolCoreExtensionApiBridge/)
-  assert.match(solCoreApiBridgeSource, /CONTENT_VIEW_INTERNAL_PAGE_CHANNEL/)
-  assert.match(solCoreApiBridgeSource, /addEventListener\('ipc-message'/)
-  assert.match(solCoreApiBridgeSource, /toInternalPageMessageEnvelope/)
-  assert.match(solCoreApiBridgeSource, /await wc\.internalPages\?\.refreshInfo\?\.\(\)/)
-  assert.match(solCoreApiBridgeSource, /await wc\.internalPages\?\.whenReady\?\.\(\)/)
-  assert.match(solCoreApiBridgeSource, /await delay\(BRIDGE_ATTACH_RETRY_MS\)/)
+test('Sol Core surface host API bridge waits for extension contentview readiness', () => {
+  assert.match(solCoreHostApiBridgeSource, /attachSolCoreSurfaceHostApiBridgeHandlers/)
+  assert.match(solCoreHostApiBridgeSource, /BRIDGE_ATTACH_ATTEMPTS = 40/)
+  assert.match(solCoreHostApiBridgeSource, /waitForSolCoreSurfaceHostApiBridge/)
+  assert.match(solCoreHostApiBridgeSource, /invokeSolCoreBrowserShellPath/)
+  assert.match(solCoreHostApiBridgeSource, /subscribeSolCoreBrowserShellPath/)
+  assert.match(solCoreHostApiBridgeSource, /CONTENT_VIEW_INTERNAL_PAGE_CHANNEL/)
+  assert.match(solCoreHostApiBridgeSource, /addEventListener\('ipc-message'/)
+  assert.match(solCoreHostApiBridgeSource, /toInternalPageMessageEnvelope/)
+  assert.match(solCoreHostApiBridgeSource, /await wc\.internalPages\?\.refreshInfo\?\.\(\)/)
+  assert.match(solCoreHostApiBridgeSource, /await wc\.internalPages\?\.whenReady\?\.\(\)/)
+  assert.match(solCoreHostApiBridgeSource, /await delay\(BRIDGE_ATTACH_RETRY_MS\)/)
+  assert.doesNotMatch(solCoreHostApiBridgeSource, /PROJECT_GIT_REQUEST_PATHS/)
+  assert.match(solCoreHostApiDispatchSource, /getSolCoreHostApiRequestGroupPaths/)
 })
 
-test('Sol Core API bridge refreshes internal-page info for an already-loaded Sol Core URL', () => {
+test('Sol Core surface host API bridge refreshes internal-page info for an already-loaded Sol Core URL', () => {
   const { wc, getRefreshCount } = createFakeSolCoreWebContents(
     buildSolCoreExtensionSurfaceUrl('diffs', {
       query: { projectPath: '/repo/app' },
     }) ?? '',
   )
-  const cleanup = installSolCoreExtensionApiBridge(wc as SolCoreBridgeWebContents)
+  const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
 
   assert.equal(getRefreshCount(), 1)
   cleanup()
 })
 
-test('Sol Core API bridge handles raw IPC requests for the active surface', async () => {
+test('Sol Core surface host API bridge handles raw IPC requests for the active surface', async () => {
   const restoreWindow = installFakeBrowserShell({
     browserShell: {
       projectGit: {
@@ -351,7 +412,7 @@ test('Sol Core API bridge handles raw IPC requests for the active surface', asyn
         query: { projectPath: '/repo/app' },
       }) ?? '',
     )
-    const cleanup = installSolCoreExtensionApiBridge(wc as SolCoreBridgeWebContents)
+    const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
 
     dispatchRaw(SOL_CORE_API_REQUEST_CHANNEL, {
       requestId: 'request-1',
@@ -391,7 +452,7 @@ test('Sol Core API bridge handles raw IPC requests for the active surface', asyn
   }
 })
 
-test('Sol Core API bridge rejects privileged paths from chat', async () => {
+test('Sol Core surface host API bridge rejects privileged paths from chat', async () => {
   const restoreWindow = installFakeBrowserShell({
     browserShell: {
       projectGit: {
@@ -407,7 +468,7 @@ test('Sol Core API bridge rejects privileged paths from chat', async () => {
         query: { id: 'chat:abc' },
       }) ?? '',
     )
-    const cleanup = installSolCoreExtensionApiBridge(wc as SolCoreBridgeWebContents)
+    const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
 
     dispatchRaw(SOL_CORE_API_REQUEST_CHANNEL, {
       requestId: 'request-1',
@@ -441,7 +502,92 @@ test('Sol Core API bridge rejects privileged paths from chat', async () => {
   }
 })
 
-test('Sol Core API bridge unsubscribes terminal events from raw IPC', async () => {
+test('Sol Core surface host API bridge forwards skill requests from chat', async () => {
+  const restoreWindow = installFakeBrowserShell({
+    browserShell: {
+      projectGit: {},
+      terminal: {},
+      skills: {
+        load: async () => ({ success: true, skills: [{ id: 'github', name: 'GitHub' }] }),
+        get: async (skillId: string) => ({ success: true, content: `# ${skillId}` }),
+      },
+      getSettingsPreferences: async () => ({}),
+    },
+  })
+  try {
+    const { wc, posted, dispatchRaw } = createFakeSolCoreWebContents(
+      buildSolCoreExtensionSurfaceUrl('chat', {
+        query: { id: 'chat:abc' },
+      }) ?? '',
+    )
+    const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
+
+    dispatchRaw(SOL_CORE_API_REQUEST_CHANNEL, {
+      requestId: 'request-1',
+      path: 'skills.load',
+      args: [],
+    })
+    dispatchRaw(SOL_CORE_API_REQUEST_CHANNEL, {
+      requestId: 'request-2',
+      path: 'skills.get',
+      args: ['github'],
+    })
+    await waitForMicrotasks()
+
+    assert.deepEqual(posted.filter((message) => message.channel === SOL_CORE_API_RESPONSE_CHANNEL), [
+      {
+        channel: SOL_CORE_API_RESPONSE_CHANNEL,
+        payload: {
+          requestId: 'request-1',
+          success: true,
+          result: {
+            success: true,
+            skills: [{ id: 'github', name: 'GitHub' }],
+          },
+        },
+      },
+      {
+        channel: SOL_CORE_API_RESPONSE_CHANNEL,
+        payload: {
+          requestId: 'request-1',
+          success: true,
+          result: {
+            success: true,
+            skills: [{ id: 'github', name: 'GitHub' }],
+          },
+        },
+      },
+      {
+        channel: SOL_CORE_API_RESPONSE_CHANNEL,
+        payload: {
+          requestId: 'request-2',
+          success: true,
+          result: {
+            success: true,
+            content: '# github',
+          },
+        },
+      },
+      {
+        channel: SOL_CORE_API_RESPONSE_CHANNEL,
+        payload: {
+          requestId: 'request-2',
+          success: true,
+          result: {
+            success: true,
+            content: '# github',
+          },
+        },
+      },
+    ])
+
+    cleanup()
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('Sol Core surface host API bridge unsubscribes terminal events from raw IPC', async () => {
   let terminalListener: ((payload: unknown) => void) | null = null
   let unsubscribeCount = 0
   const restoreWindow = installFakeBrowserShell({
@@ -470,7 +616,7 @@ test('Sol Core API bridge unsubscribes terminal events from raw IPC', async () =
         },
       }) ?? '',
     )
-    const cleanup = installSolCoreExtensionApiBridge(wc as SolCoreBridgeWebContents)
+    const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
 
     dispatchRaw(SOL_CORE_API_SUBSCRIBE_CHANNEL, {
       subscriptionId: 'subscription-1',

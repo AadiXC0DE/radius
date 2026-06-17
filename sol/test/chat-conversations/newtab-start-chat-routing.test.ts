@@ -300,7 +300,7 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(chatContractSource, /type: 'open-settings'/)
   assert.match(chatContractSource, /'chat:command': channel<ChatPageCommand>/)
   assert.match(chatContractSource, /'chat:snapshot': channel<ChatPageSnapshot>/)
-  assert.match(chatPageSource, /installSolCoreBrowserShellShim\(\)/)
+  assert.match(chatPageSource, /installSolCoreSurfaceBrowserShellShim\(\)/)
   assert.match(chatPageSource, /function getSolCoreChatApi/)
   assert.match(chatPageSource, /postChatCommand\(\{ type: 'ready', chatId \}\)/)
   assert.match(chatPageSource, /chatApi\.onSnapshot/)

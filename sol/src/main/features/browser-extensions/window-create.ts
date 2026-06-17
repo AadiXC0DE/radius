@@ -107,14 +107,19 @@ export function resolveExtensionWindowTabAdoption(
   for (const window of windows) {
     const tabs = readBrowserTabs(window)
     const tab = tabs.find((candidate) => candidate.id === tabId)
-    const webContentsId = Number.isInteger(tab?.webContentsHandleId)
+    const candidateWebContentsId = Number.isInteger(tab?.webContentsHandleId)
       ? tab?.webContentsHandleId
       : tab?.webContents?.id
-    if (tab && Number.isInteger(webContentsId) && webContentsId > 0) {
+    if (
+      tab &&
+      typeof candidateWebContentsId === 'number' &&
+      Number.isInteger(candidateWebContentsId) &&
+      candidateWebContentsId > 0
+    ) {
       return {
         browserTabId: tab.id,
         sourceWindowId: window.id,
-        webContentsId,
+        webContentsId: candidateWebContentsId,
       }
     }
   }

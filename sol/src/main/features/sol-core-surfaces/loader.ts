@@ -14,10 +14,8 @@ import {
   parseSolExtensionSurfaceManifest,
   type BuildSolExtensionSurfaceUrlOptions,
   type SolExtensionSurfaceManifest,
-} from '@shared/extensions/sol-core-surface-registry'
-import {
-  resolveSolCoreExtensionPathFromAppPath,
-} from '@shared/extensions/sol-core-extension-paths'
+} from '@shared/sol-core-surfaces'
+import { resolveSolCoreExtensionPathFromAppPath } from '@shared/sol-core-surfaces/paths'
 import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
 import { profileAllowsExtensionAccess } from '@shared/profiles/extension-access'
 
@@ -64,127 +62,8 @@ const SOL_CORE_EXTENSION_BRIDGE_PRELOAD_ID = 'sol-core-extension-contentview-bri
 const loadPromises = new WeakMap<SolCoreExtensionSession, Promise<SolCoreExtensionLoadResult>>()
 const bridgePreloadSessions = new WeakSet<SolCoreExtensionSession>()
 
-const SOL_CORE_EXTENSION_BRIDGE_PRELOAD_SOURCE = `(() => {
-  'use strict';
-  const SOL_CORE_EXTENSION_HOST = '${SOL_CORE_EXTENSION_ID}';
-  const CHANNEL = '__electron_contentview_internal_page__';
-  const META_NAME = 'electron-contentview-page-config';
-  const TO_HOST_EVENT = '__electron_contentview_internal_page_to_host__';
-  const TO_HOST_ATTRIBUTE = 'data-electron-contentview-page-message';
-  try {
-    if (
-      window.location.protocol !== 'chrome-extension:' ||
-      window.location.hostname !== SOL_CORE_EXTENSION_HOST
-    ) {
-      return;
-    }
-  } catch (_) {
-    return;
-  }
-  const hostBridgeRef = (typeof globalThis !== 'undefined' && globalThis.hostBridge)
-    ? globalThis.hostBridge
-    : (typeof hostBridge !== 'undefined' ? hostBridge : null);
-  function getIpcRenderer() {
-    try {
-      if (typeof require !== 'function') return null;
-      const electron = require('electron');
-      return electron && electron.ipcRenderer ? electron.ipcRenderer : null;
-    } catch (_) {
-      return null;
-    }
-  }
-  const ipcRendererRef = getIpcRenderer();
-  if (
-    (!hostBridgeRef || typeof hostBridgeRef.send !== 'function') &&
-    (!ipcRendererRef || typeof ipcRendererRef.sendToHost !== 'function')
-  ) {
-    return;
-  }
-  let cachedPageInfo = null;
-  let sentReady = false;
-  let lastPageMessageSequence = null;
-  function readPageInfo() {
-    const meta = document.querySelector('meta[name="' + META_NAME + '"]');
-    const raw = meta && meta.getAttribute('content');
-    if (!raw) return null;
-    try {
-      return JSON.parse(raw);
-    } catch (_) {
-      return null;
-    }
-  }
-  function getPageInfo() {
-    if (!cachedPageInfo) cachedPageInfo = readPageInfo();
-    return cachedPageInfo;
-  }
-  function emitToHost(payload) {
-    if (hostBridgeRef && typeof hostBridgeRef.send === 'function') {
-      hostBridgeRef.send(CHANNEL, payload);
-      return;
-    }
-    ipcRendererRef.sendToHost(CHANNEL, payload);
-  }
-  function maybeEmitReady() {
-    if (sentReady) return;
-    const page = getPageInfo();
-    if (!page) return;
-    sentReady = true;
-    emitToHost({ kind: 'ready', page });
-  }
-  function emitPageMessage(data) {
-    if (!data || data.__contentViewInternalPageEvent !== TO_HOST_EVENT) return;
-    if (data.sequence && data.sequence === lastPageMessageSequence) return;
-    if (data.sequence) lastPageMessageSequence = data.sequence;
-    const page = getPageInfo();
-    if (!page) return;
-    const channel = typeof data.channel === 'string' ? data.channel : '';
-    if (!channel || page.allowedPageChannels.indexOf(channel) === -1) return;
-    emitToHost({ kind: 'message', channel, args: data.payload, page });
-  }
-  function readAttributeMessage() {
-    const root = document.documentElement;
-    if (!root || !root.getAttribute) return;
-    const raw = root.getAttribute(TO_HOST_ATTRIBUTE);
-    if (!raw) return;
-    try {
-      emitPageMessage(JSON.parse(raw));
-    } catch (_) {}
-  }
-  window.addEventListener('message', (event) => {
-    if (event.source && event.source !== window) {
-      try {
-        if (event.origin !== window.location.origin) return;
-      } catch (_) {
-        return;
-      }
-    }
-    emitPageMessage(event.data);
-  });
-  window.addEventListener(TO_HOST_EVENT, (event) => {
-    emitPageMessage(event && event.detail);
-  });
-  if (typeof MutationObserver === 'function') {
-    const installObserver = () => {
-      if (!document.documentElement) return;
-      const observer = new MutationObserver(() => readAttributeMessage());
-      observer.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: [TO_HOST_ATTRIBUTE],
-      });
-      readAttributeMessage();
-    };
-    if (document.documentElement) {
-      installObserver();
-    } else {
-      document.addEventListener('DOMContentLoaded', installObserver, { once: true });
-    }
-  }
-  if (document.readyState === 'loading') {
-    window.addEventListener('DOMContentLoaded', maybeEmitReady, { once: true });
-  } else {
-    maybeEmitReady();
-  }
-})();`
+const SOL_CORE_EXTENSION_BRIDGE_PRELOAD_FILE = 'sol-core-contentview-preload.js'
+const SOL_CORE_EXTENSION_ID_PLACEHOLDER = '__SOL_CORE_EXTENSION_ID__'
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -216,11 +95,34 @@ export function resolveSolCoreExtensionSurfaceUrl(
   return buildSolExtensionSurfaceUrl(extensionId, manifest, surfaceName, options)
 }
 
+function readSolCoreExtensionBridgePreloadSource(extensionPath: string): string {
+  return readFileSync(
+    resolve(extensionPath, SOL_CORE_EXTENSION_BRIDGE_PRELOAD_FILE),
+    'utf8',
+  ).replaceAll(SOL_CORE_EXTENSION_ID_PLACEHOLDER, SOL_CORE_EXTENSION_ID)
+}
+
 function registerSolCoreExtensionContentViewBridge(
   browserSession: SolCoreExtensionSession,
-): void {
-  if (bridgePreloadSessions.has(browserSession)) return
-  if (typeof browserSession.registerPreloadScript !== 'function') return
+  extensionPath: string,
+): { success: true } | { success: false; error: string } {
+  if (bridgePreloadSessions.has(browserSession)) return { success: true }
+  if (typeof browserSession.registerPreloadScript !== 'function') {
+    return {
+      success: false,
+      error: 'session.registerPreloadScript is unavailable',
+    }
+  }
+
+  let preloadSource: string
+  try {
+    preloadSource = readSolCoreExtensionBridgePreloadSource(extensionPath)
+  } catch (error) {
+    return {
+      success: false,
+      error: `built-in Sol core extension bridge preload is missing: ${errorMessage(error)}`,
+    }
+  }
 
   const existing = browserSession.getPreloadScripts?.().some((script) =>
     script.id === SOL_CORE_EXTENSION_BRIDGE_PRELOAD_ID
@@ -229,11 +131,12 @@ function registerSolCoreExtensionContentViewBridge(
     browserSession.registerPreloadScript({
       id: SOL_CORE_EXTENSION_BRIDGE_PRELOAD_ID,
       type: 'frame',
-      code: SOL_CORE_EXTENSION_BRIDGE_PRELOAD_SOURCE,
+      code: preloadSource,
       allowedSchemes: ['chrome-extension'],
     })
   }
   bridgePreloadSessions.add(browserSession)
+  return { success: true }
 }
 
 function serializeResult(
@@ -294,7 +197,16 @@ async function loadSolCoreExtension(
     )
   }
 
-  registerSolCoreExtensionContentViewBridge(browserSession)
+  const bridgeResult = registerSolCoreExtensionContentViewBridge(browserSession, extensionPath)
+  if (!bridgeResult.success) {
+    return serializeResult(
+      profile.id,
+      extensionPath,
+      'failed',
+      undefined,
+      bridgeResult.error,
+    )
+  }
 
   const existing = findLoadedSolCoreExtension(extensions, extensionPath)
   if (existing) {

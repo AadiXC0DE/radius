@@ -9,7 +9,7 @@ import {
   type SolCoreApiResponse,
   type SolCoreApiSubscriptionRequest,
   type SolCoreApiUnsubscribeRequest,
-} from '@shared/extensions/sol-core-api-bridge'
+} from '@shared/sol-core-surfaces/api-bridge'
 
 type ContentViewPageLike = {
   postMessage(channel: string, payload?: unknown): void
@@ -130,7 +130,7 @@ function installSolApiClient() {
   return { request, subscribe }
 }
 
-export function installSolCoreBrowserShellShim(): void {
+export function installSolCoreSurfaceBrowserShellShim(): void {
   const client = installSolApiClient()
   const requestOne = <T>(path: string, request?: unknown) =>
     client.request(path, request) as Promise<T>
@@ -183,6 +183,13 @@ export function installSolCoreBrowserShellShim(): void {
       client.subscribe('terminal.onState', [terminalId], callback),
   }
 
+  const skills = {
+    load: () => client.request('skills.load'),
+    get: (skillId: string) => client.request('skills.get', skillId),
+    onChanged: (callback: () => void) =>
+      client.subscribe('skills.onChanged', [], () => callback()),
+  }
+
   const getSettingsPreferences = () =>
     client.request('settings.getPreferences') as Promise<Record<string, unknown>>
 
@@ -224,6 +231,7 @@ export function installSolCoreBrowserShellShim(): void {
     chatPermissionReply: existingBrowserShell.chatPermissionReply ?? ((payload: unknown) => {
       bridgeOrThrow().postMessage('chat:command', { type: 'permission-reply', payload })
     }),
+    skills: existingBrowserShell.skills ?? skills,
     projectGit: existingBrowserShell.projectGit ?? solApi.diffs,
     terminal: existingBrowserShell.terminal ?? solApi.terminal,
   }

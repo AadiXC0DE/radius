@@ -1,7 +1,7 @@
 import {
   buildSolCoreExtensionSurfaceUrl,
   parseSolCoreExtensionSurfaceUrl,
-} from '../extensions/sol-core-surface-registry'
+} from '../sol-core-surfaces'
 
 export const SOL_INTERNAL_PAGE_SCHEME = 'sol'
 export const LEGACY_BROWSER_SHELL_SCHEME = 'browser-shell'

@@ -16,7 +16,7 @@ import {
   resolveSolWebUiBranding,
   type SolWebUiBrandingOptions,
 } from '../../../shared/browser-branding.ts'
-import { installSolCoreExtensionApiBridge } from '../internal-pages/sol-core-extension-api-bridge'
+import { installSolCoreSurfaceHostApiBridge } from '../../sol-core-surfaces/host-api-bridge'
 
 export type WebContentsHandle = ElectronWebContents
 
@@ -1213,7 +1213,7 @@ export class TabManager {
       ))
     })
     if (unsubscribePasswordSaveRequest) cleanups.push(unsubscribePasswordSaveRequest)
-    cleanups.push(installSolCoreExtensionApiBridge(wc))
+    cleanups.push(installSolCoreSurfaceHostApiBridge(wc))
 
     const emit = () => this.emitSoon()
     const refreshChromeWebStoreBranding = () => {

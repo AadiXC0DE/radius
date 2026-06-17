@@ -148,7 +148,7 @@ import {
   type BrowserShellExtensionBrowserDisplayNameResponse,
   type BrowserShellExtensionInstallConfirmRequest,
   type BrowserShellExtensionInstallConfirmResponse,
-} from '@shared/extensions/install-contracts'
+} from '@shared/browser-extensions/install-contracts'
 import {
   DEFAULT_BROWSER_GET_STATUS_CHANNEL,
   DEFAULT_BROWSER_SET_CHANNEL,
@@ -259,23 +259,23 @@ import { chatTurnService } from '@main/lib/chat/chat-turn-service'
 import { prewarmPi } from '@main/lib/pi/pi-runner'
 import { registerDisplayMediaForAllProfiles } from '@main/features/profiles/session/display-media'
 import { registerDevToolsHandlers } from '@main/features/devtools/devtools'
-import { registerExtensionsHandlers, loadPersistedExtensionsForAllProfiles } from '@main/features/extensions/extensions'
+import { registerExtensionsHandlers, loadPersistedExtensionsForAllProfiles } from '@main/features/browser-extensions/extensions'
 import {
   registerExtensionActionHandlers,
   type RefreshExtensionActionSessionListeners,
-} from '@main/features/extensions/extension-actions'
-import { showExtensionInstallDialog } from '@main/features/extensions/install-dialog'
+} from '@main/features/browser-extensions/extension-actions'
+import { showExtensionInstallDialog } from '@main/features/browser-extensions/install-dialog'
 import {
   createWindowForExtensionRequest,
   type ExtensionWindowCreateApi,
-} from '@main/features/extensions/window-create'
-import { loadSolCoreExtensionForProfiles } from '@main/features/extensions/sol-core-extension'
-import { loadStartupExtensionsForProfiles } from '@main/features/extensions/startup-extension-loader'
+} from '@main/features/browser-extensions/window-create'
+import { loadSolCoreExtensionForProfiles } from '@main/features/sol-core-surfaces/loader'
+import { loadStartupExtensionsForProfiles } from '@main/features/browser-extensions/startup-extension-loader'
 import {
   registerNewtabOverrideProfileRefreshHandlers,
   withProfileNewtabOverride,
-} from '@main/features/extensions/newtab-overrides'
-import { waitForRestoredExtensionTabsReady } from '@main/features/extensions/restored-extension-tabs'
+} from '@main/features/browser-extensions/newtab-overrides'
+import { waitForRestoredExtensionTabsReady } from '@main/features/browser-extensions/restored-extension-tabs'
 import { registerFindInPageHandlers } from '@main/features/find-in-page/find-in-page'
 import { registerNativeBrowserTabsHandlers } from '@main/features/native-browser/native-browser-tabs'
 import { registerExternalProtocolDialogHandlers } from '@main/features/navigation/external-protocol-dialog'

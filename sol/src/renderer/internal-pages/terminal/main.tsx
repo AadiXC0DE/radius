@@ -9,7 +9,7 @@ import {
   applyInternalPageTheme,
   registerInternalPageThemeBootstrap,
 } from '@renderer/lib/internal-pages/theme'
-import { installSolCoreBrowserShellShim } from '../sol-core-api/browser-shell-shim'
+import { installSolCoreSurfaceBrowserShellShim } from '@renderer/features/sol-core-surfaces/browser-shell-shim'
 import { buildTerminalDockTabsKey } from '@renderer/features/terminal/terminal-session-keys'
 import { TerminalTabsHeader } from '@renderer/features/terminal/terminal-tabs-header'
 import { TerminalViewport } from '@renderer/features/terminal/terminal-viewport'
@@ -22,7 +22,7 @@ import '@renderer/shared/styles/browser-shell.css'
 
 initSentryRenderer()
 registerInternalPageThemeBootstrap()
-installSolCoreBrowserShellShim()
+installSolCoreSurfaceBrowserShellShim()
 
 function TerminalPage() {
   const payload = React.useMemo(() => parseTerminalPopoutPageUrl(window.location.href), [])

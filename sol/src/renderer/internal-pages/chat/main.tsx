@@ -126,7 +126,7 @@ import { SolLogoMark } from '../shared/SolLogoMark'
 import { useInternalPageMenuState } from '../shared/use-internal-page-menu-state'
 import { useProjectBranchWorkflow } from '../shared/use-project-branch-workflow'
 import { useNewtabSnapshot } from '../newtab/use-newtab-snapshot'
-import { installSolCoreBrowserShellShim } from '../sol-core-api/browser-shell-shim'
+import { installSolCoreSurfaceBrowserShellShim } from '@renderer/features/sol-core-surfaces/browser-shell-shim'
 import '@renderer/shared/styles/browser-shell.css'
 
 const CHAT_ROUTE_REPLACED_EVENT = 'browser-shell:chat-route-replaced'
@@ -208,7 +208,7 @@ function projectAttachmentFromChatContext(
 
 initSentryRenderer()
 registerInternalPageThemeBootstrap()
-installSolCoreBrowserShellShim()
+installSolCoreSurfaceBrowserShellShim()
 
 document.documentElement.dataset.page = 'chat'
 

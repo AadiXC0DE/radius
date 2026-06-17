@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { installSolCoreBrowserShellShim } from '../../src/renderer/internal-pages/sol-core-api/browser-shell-shim'
+import { installSolCoreSurfaceBrowserShellShim } from '../../src/renderer/features/sol-core-surfaces/browser-shell-shim'
 import {
   SOL_CORE_API_EVENT_CHANNEL,
   SOL_CORE_API_REQUEST_CHANNEL,
@@ -9,7 +9,7 @@ import {
   SOL_CORE_API_SUBSCRIBE_CHANNEL,
   SOL_CORE_API_UNSUBSCRIBE_CHANNEL,
   type SolCoreApiResponse,
-} from '../../src/shared/extensions/sol-core-api-bridge'
+} from '../../src/shared/sol-core-surfaces/api-bridge'
 
 type Listener = (payload: unknown) => void
 
@@ -87,7 +87,7 @@ test('Sol Core shim exposes chrome.sol.chat over the compatibility chat channels
   const page = createFakeContentViewPage()
   const restoreWindow = installFakeWindow(page)
   try {
-    installSolCoreBrowserShellShim()
+    installSolCoreSurfaceBrowserShellShim()
     const sol = installedChromeSol()
     const chat = sol.chat as {
       sendCommand: (command: unknown) => void
@@ -130,7 +130,7 @@ test('Sol Core shim exposes chrome.sol.diffs as the extension-facing project dif
   const page = createFakeContentViewPage()
   const restoreWindow = installFakeWindow(page)
   try {
-    installSolCoreBrowserShellShim()
+    installSolCoreSurfaceBrowserShellShim()
     const sol = installedChromeSol()
     const diffs = sol.diffs as { status: (request: unknown) => Promise<unknown> }
     const projectGit = sol.projectGit as { status: (request: unknown) => Promise<unknown> }
@@ -163,7 +163,7 @@ test('Sol Core shim exposes terminal subscriptions with explicit unsubscribe', (
   const page = createFakeContentViewPage()
   const restoreWindow = installFakeWindow(page)
   try {
-    installSolCoreBrowserShellShim()
+    installSolCoreSurfaceBrowserShellShim()
     const sol = installedChromeSol()
     const terminal = sol.terminal as {
       onData: (terminalId: string, callback: (payload: unknown) => void) => () => void
@@ -201,11 +201,75 @@ test('Sol Core shim exposes terminal subscriptions with explicit unsubscribe', (
   }
 })
 
+test('Sol Core shim exposes browserShell skills through the Sol Core surface host API bridge', async () => {
+  const page = createFakeContentViewPage()
+  const restoreWindow = installFakeWindow(page)
+  try {
+    installSolCoreSurfaceBrowserShellShim()
+    const shell = installedShimWindow().browserShell as {
+      skills: {
+        load: () => Promise<unknown>
+        get: (skillId: string) => Promise<unknown>
+        onChanged: (callback: () => void) => () => void
+      }
+    }
+    const changeEvents: string[] = []
+
+    assert.equal(typeof shell.skills.load, 'function')
+    assert.equal(typeof shell.skills.get, 'function')
+    assert.equal(typeof shell.skills.onChanged, 'function')
+
+    const loadPromise = shell.skills.load()
+    assert.equal(page.posted[0]?.channel, SOL_CORE_API_REQUEST_CHANNEL)
+    const loadRequest = page.posted[0]?.payload as { requestId: string; path: string; args: unknown[] }
+    assert.equal(loadRequest.path, 'skills.load')
+    assert.deepEqual(loadRequest.args, [])
+    page.dispatch(SOL_CORE_API_RESPONSE_CHANNEL, {
+      requestId: loadRequest.requestId,
+      success: true,
+      result: { success: true, skills: [{ id: 'github', name: 'GitHub' }] },
+    })
+    assert.deepEqual(await loadPromise, { success: true, skills: [{ id: 'github', name: 'GitHub' }] })
+
+    const getPromise = shell.skills.get('github')
+    assert.equal(page.posted[1]?.channel, SOL_CORE_API_REQUEST_CHANNEL)
+    const getRequest = page.posted[1]?.payload as { requestId: string; path: string; args: unknown[] }
+    assert.equal(getRequest.path, 'skills.get')
+    assert.deepEqual(getRequest.args, ['github'])
+    page.dispatch(SOL_CORE_API_RESPONSE_CHANNEL, {
+      requestId: getRequest.requestId,
+      success: true,
+      result: { success: true, content: '# GitHub' },
+    })
+    assert.deepEqual(await getPromise, { success: true, content: '# GitHub' })
+
+    const unsubscribe = shell.skills.onChanged(() => {
+      changeEvents.push('changed')
+    })
+    assert.equal(page.posted[2]?.channel, SOL_CORE_API_SUBSCRIBE_CHANNEL)
+    const subscribe = page.posted[2]?.payload as { subscriptionId: string; path: string; args: unknown[] }
+    assert.equal(subscribe.path, 'skills.onChanged')
+    assert.deepEqual(subscribe.args, [])
+
+    page.dispatch(SOL_CORE_API_EVENT_CHANNEL, {
+      subscriptionId: subscribe.subscriptionId,
+      payload: {},
+    })
+    assert.deepEqual(changeEvents, ['changed'])
+
+    unsubscribe()
+    assert.equal(page.posted[3]?.channel, SOL_CORE_API_UNSUBSCRIBE_CHANNEL)
+    assert.deepEqual(page.posted[3]?.payload, { subscriptionId: subscribe.subscriptionId })
+  } finally {
+    restoreWindow()
+  }
+})
+
 test('Sol Core shim exposes browserShell chat affordances through chat commands', async () => {
   const page = createFakeContentViewPage()
   const restoreWindow = installFakeWindow(page)
   try {
-    installSolCoreBrowserShellShim()
+    installSolCoreSurfaceBrowserShellShim()
     const shell = installedShimWindow().browserShell as {
       chatPermissionReply: (payload: unknown) => void
       openSettings: (options?: { section?: string }) => Promise<void>
@@ -250,7 +314,7 @@ test('Sol Core shim exposes browserShell chat affordances through chat commands'
 test('Sol Core shim fails closed when no contentview bridge is available', async () => {
   const restoreWindow = installFakeWindow()
   try {
-    installSolCoreBrowserShellShim()
+    installSolCoreSurfaceBrowserShellShim()
     const sol = installedChromeSol()
     const diffs = sol.diffs as { status: (request: unknown) => Promise<unknown> }
     const chat = sol.chat as { sendCommand: (command: unknown) => void }

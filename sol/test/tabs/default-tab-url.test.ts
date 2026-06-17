@@ -12,7 +12,7 @@ import {
   toUserFacingInternalPageUrl,
 } from '../../src/shared/internal-pages/urls.ts'
 import { buildSolCoreChatPageUrl } from '../../src/shared/chat/chat-url.ts'
-import { buildSolCoreExtensionSurfaceUrl } from '../../src/shared/extensions/sol-core-surface-registry.ts'
+import { buildSolCoreExtensionSurfaceUrl } from '../../src/shared/sol-core-surfaces'
 
 test('default browser tab URL opens the Inspector newtab page', () => {
   assert.equal(NEWTAB_URL, 'sol://chat/')

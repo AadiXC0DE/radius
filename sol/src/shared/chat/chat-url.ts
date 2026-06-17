@@ -1,7 +1,7 @@
 import {
   buildSolCoreExtensionSurfaceUrl,
   parseSolCoreExtensionSurfaceUrl,
-} from '../extensions/sol-core-surface-registry'
+} from '../sol-core-surfaces'
 
 const CHAT_URL_PREFIX = 'sol://chat/'
 

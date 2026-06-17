@@ -5,11 +5,11 @@ import test from 'node:test'
 
 import {
   resolveSolCoreExtensionPathFromAppPath,
-} from '../../src/shared/extensions/sol-core-extension-paths'
+} from '../../src/shared/sol-core-surfaces/paths'
 
 const repoRoot = resolve(import.meta.dirname, '..', '..')
 const loaderSource = readFileSync(
-  resolve(repoRoot, 'src/main/features/extensions/sol-core-extension.ts'),
+  resolve(repoRoot, 'src/main/features/sol-core-surfaces/loader.ts'),
   'utf8',
 )
 const profileCreateSource = readFileSync(
@@ -29,15 +29,17 @@ test('Sol core extension loader is profile-scoped and does not persist built-in 
   assert.match(loaderSource, /session\.fromPartition\(profile\.partition\)/)
   assert.match(loaderSource, /extension\.id === SOL_CORE_EXTENSION_ID/)
   assert.match(loaderSource, /resolveSolCoreExtensionSurfaceUrl/)
-  assert.match(loaderSource, /registerSolCoreExtensionContentViewBridge\(browserSession\)/)
+  assert.match(loaderSource, /registerSolCoreExtensionContentViewBridge\(browserSession, extensionPath\)/)
   assert.match(loaderSource, /registerPreloadScript/)
   assert.match(loaderSource, /allowedSchemes: \['chrome-extension'\]/)
-  assert.match(loaderSource, /SOL_CORE_EXTENSION_HOST = '\$\{SOL_CORE_EXTENSION_ID\}'/)
-  assert.match(loaderSource, /window\.location\.hostname !== SOL_CORE_EXTENSION_HOST/)
-  assert.match(loaderSource, /__electron_contentview_internal_page__/)
-  assert.match(loaderSource, /ipcRendererRef\.sendToHost\(CHANNEL, payload\)/)
+  assert.match(loaderSource, /SOL_CORE_EXTENSION_BRIDGE_PRELOAD_FILE = 'sol-core-contentview-preload\.js'/)
+  assert.match(loaderSource, /SOL_CORE_EXTENSION_ID_PLACEHOLDER = '__SOL_CORE_EXTENSION_ID__'/)
+  assert.match(loaderSource, /replaceAll\(SOL_CORE_EXTENSION_ID_PLACEHOLDER, SOL_CORE_EXTENSION_ID\)/)
+  assert.match(loaderSource, /session\.registerPreloadScript is unavailable/)
+  assert.match(loaderSource, /built-in Sol core extension bridge preload is missing/)
   assert.match(loaderSource, /allowTemporarySession: true/)
   assert.doesNotMatch(loaderSource, /persistExtensionPathForProfile/)
+  assert.doesNotMatch(loaderSource, /const SOL_CORE_EXTENSION_HOST = /)
 })
 
 test('newly created profiles also receive the Sol core extension substrate', () => {

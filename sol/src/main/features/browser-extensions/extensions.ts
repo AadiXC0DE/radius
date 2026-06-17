@@ -33,7 +33,7 @@ import {
   type BrowserShellExtensionRemoveRequest,
   type BrowserShellExtensionSetIncognitoAccessRequest,
   type BrowserShellExtensionTabScopedRequest,
-} from '@shared/extensions/contracts'
+} from '@shared/browser-extensions/contracts'
 import { profileAllowsExtensionAccess } from '@shared/profiles/extension-access'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'

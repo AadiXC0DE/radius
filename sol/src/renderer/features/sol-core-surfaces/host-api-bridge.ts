@@ -9,77 +9,40 @@ import {
   type SolCoreApiResponse,
   type SolCoreApiSubscriptionRequest,
   type SolCoreApiUnsubscribeRequest,
-} from '@shared/extensions/sol-core-api-bridge'
+} from '@shared/sol-core-surfaces/api-bridge'
 import {
   parseSolCoreExtensionSurfaceUrl,
   type SolCoreSurfaceName,
-} from '@shared/extensions/sol-core-surface-registry'
+} from '@shared/sol-core-surfaces'
 
+import { isSolCoreHostApiPathAllowedForSurface } from './host-api-capabilities'
+import {
+  invokeSolCoreBrowserShellPath,
+  subscribeSolCoreBrowserShellPath,
+} from './host-api-dispatch'
 import {
   fanOutInternalPageMessage,
   type NewtabHostWebContents,
-} from './newtab-host-bridge-helpers'
+} from '@renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'
 import {
   CONTENT_VIEW_INTERNAL_PAGE_CHANNEL,
   toInternalPageMessageEnvelope,
-} from './internal-page-message-envelope'
-
-const PROJECT_GIT_REQUEST_PATHS = new Set([
-  'projectGit.status',
-  'projectGit.branchDiff',
-  'projectGit.branchDiffEnumerate',
-  'projectGit.branchDiffPathSummary',
-  'projectGit.branchDiffFile',
-  'projectGit.branchDiffFiles',
-  'projectGit.turnDiffEnumerate',
-  'projectGit.turnDiffFiles',
-  'projectGit.openFile',
-  'projectGit.watchChanges',
-  'projectGit.unwatchChanges',
-  'projectGit.checkoutBranch',
-  'projectGit.createAndCheckoutBranch',
-  'projectGit.commitAndCheckoutBranch',
-])
-
-const TERMINAL_REQUEST_PATHS = new Set([
-  'terminal.start',
-  'terminal.write',
-  'terminal.resize',
-  'terminal.stop',
-  'terminal.stopSession',
-  'terminal.list',
-])
-
-const SETTINGS_REQUEST_PATHS = new Set([
-  'settings.getPreferences',
-])
-
-const PROJECT_GIT_SUBSCRIPTION_PATHS = new Set([
-  'projectGit.onChanged',
-])
-
-const TERMINAL_SUBSCRIPTION_PATHS = new Set([
-  'terminal.onData',
-  'terminal.onState',
-])
-
-const SETTINGS_SUBSCRIPTION_PATHS = new Set([
-  'settings.onPreferencesUpdated',
-])
+} from '@renderer/features/tabs/internal-pages/internal-page-message-envelope'
 
 const BRIDGE_ATTACH_ATTEMPTS = 40
 const BRIDGE_ATTACH_RETRY_MS = 50
 
-export type SolCoreApiPathKind = 'request' | 'subscription'
+export type { SolCoreHostApiPathKind } from './host-api-capabilities'
+export { isSolCoreHostApiPathAllowedForSurface } from './host-api-capabilities'
 
-type SolCoreApiWebContents = NewtabHostWebContents & {
+type SolCoreSurfaceHostApiWebContents = NewtabHostWebContents & {
   internalPages?: NonNullable<NewtabHostWebContents['internalPages']>
   observeState?: (listener: (state: { url?: string; ready?: boolean }) => void) => () => void
   addEventListener?: (type: string, listener: EventListener) => void
   removeEventListener?: (type: string, listener: EventListener) => void
 }
 
-interface ActiveSolCoreApiSubscription {
+interface ActiveSolCoreHostApiSubscription {
   surfaceName: SolCoreSurfaceName
   unsubscribe: () => void
 }
@@ -131,113 +94,32 @@ function toUnsubscribeRequest(payload: unknown): SolCoreApiUnsubscribeRequest | 
 }
 
 function postResponse(
-  wc: SolCoreApiWebContents,
+  wc: SolCoreSurfaceHostApiWebContents,
   response: SolCoreApiResponse,
 ): void {
   fanOutInternalPageMessage(wc, SOL_CORE_API_RESPONSE_CHANNEL, response)
 }
 
 function postSubscriptionEvent(
-  wc: SolCoreApiWebContents,
+  wc: SolCoreSurfaceHostApiWebContents,
   event: SolCoreApiEvent,
 ): void {
   fanOutInternalPageMessage(wc, SOL_CORE_API_EVENT_CHANNEL, event)
 }
 
-function getActiveSolCoreSurfaceName(wc: SolCoreApiWebContents): SolCoreSurfaceName | null {
+function getActiveSolCoreSurfaceName(wc: SolCoreSurfaceHostApiWebContents): SolCoreSurfaceName | null {
   return parseSolCoreExtensionSurfaceUrl(wc.url)?.surfaceName ?? null
 }
 
-export function isSolCoreApiPathAllowedForSurface(
-  surfaceName: SolCoreSurfaceName,
-  path: string,
-  kind: SolCoreApiPathKind,
-): boolean {
-  if (kind === 'request') {
-    if (surfaceName === 'chat' && TERMINAL_REQUEST_PATHS.has(path)) {
-      return true
-    }
-    if (surfaceName === 'diffs') {
-      return PROJECT_GIT_REQUEST_PATHS.has(path) ||
-        SETTINGS_REQUEST_PATHS.has(path) ||
-        path === 'projectGit.reportHeightTrace'
-    }
-    if (surfaceName === 'terminal') {
-      return TERMINAL_REQUEST_PATHS.has(path)
-    }
-    return false
-  }
-
-  if (surfaceName === 'diffs') {
-    return PROJECT_GIT_SUBSCRIPTION_PATHS.has(path) ||
-      SETTINGS_SUBSCRIPTION_PATHS.has(path)
-  }
-  if (surfaceName === 'terminal') {
-    return TERMINAL_SUBSCRIPTION_PATHS.has(path)
-  }
-  if (surfaceName === 'chat') {
-    return TERMINAL_SUBSCRIPTION_PATHS.has(path)
-  }
-  return false
-}
-
-async function invokeBrowserShellPath(path: string, args: unknown[]): Promise<unknown> {
-  const browserShell = window.browserShell
-  if (PROJECT_GIT_REQUEST_PATHS.has(path)) {
-    const method = path.slice('projectGit.'.length) as keyof typeof browserShell.projectGit
-    const handler = browserShell.projectGit[method]
-    if (typeof handler !== 'function') throw new Error(`projectGit method unavailable: ${method}`)
-    return await (handler as (...methodArgs: unknown[]) => unknown)(...args)
-  }
-  if (TERMINAL_REQUEST_PATHS.has(path)) {
-    const method = path.slice('terminal.'.length) as keyof typeof browserShell.terminal
-    const handler = browserShell.terminal[method]
-    if (typeof handler !== 'function') throw new Error(`terminal method unavailable: ${method}`)
-    return await (handler as (...methodArgs: unknown[]) => unknown)(...args)
-  }
-  if (path === 'settings.getPreferences') {
-    return await browserShell.getSettingsPreferences()
-  }
-  if (path === 'projectGit.reportHeightTrace') {
-    window.browserShell.projectGit.reportHeightTrace?.(toRecord(args[0]))
-    return null
-  }
-  throw new Error(`Sol Core API path is not allowed: ${path}`)
-}
-
-function subscribeBrowserShellPath(
-  path: string,
-  args: unknown[],
-  emit: (payload: unknown) => void,
-): (() => void) | null {
-  if (path === 'projectGit.onChanged') {
-    return window.browserShell.projectGit.onChanged((payload) => emit(payload))
-  }
-  if (path === 'terminal.onData') {
-    const terminalId = toStringValue(args[0])
-    if (!terminalId) throw new Error('terminal.onData requires a terminal id')
-    return window.browserShell.terminal.onData(terminalId, (payload) => emit(payload))
-  }
-  if (path === 'terminal.onState') {
-    const terminalId = toStringValue(args[0])
-    if (!terminalId) throw new Error('terminal.onState requires a terminal id')
-    return window.browserShell.terminal.onState(terminalId, (payload) => emit(payload))
-  }
-  if (path === 'settings.onPreferencesUpdated') {
-    return window.browserShell.onSettingsPreferencesUpdated((preferences) => emit(preferences))
-  }
-  throw new Error(`Sol Core API subscription is not allowed: ${path}`)
-}
-
-function attachSolCoreExtensionApiBridgeHandlers(
-  wc: SolCoreApiWebContents,
+function attachSolCoreSurfaceHostApiBridgeHandlers(
+  wc: SolCoreSurfaceHostApiWebContents,
 ): (() => void) | null {
   const onMessage = wc.internalPages?.onMessage
   const canObserveRawIpc = typeof wc.addEventListener === 'function' &&
     typeof wc.removeEventListener === 'function'
   if (!onMessage && !canObserveRawIpc) return null
 
-  const subscriptions = new Map<string, ActiveSolCoreApiSubscription>()
+  const subscriptions = new Map<string, ActiveSolCoreHostApiSubscription>()
   const cleanups: Array<() => void> = []
 
   const cleanupSubscription = (subscriptionId: string) => {
@@ -249,7 +131,7 @@ function attachSolCoreExtensionApiBridgeHandlers(
     const request = toRequest(payload)
     if (!request) return
     const surfaceName = getActiveSolCoreSurfaceName(wc)
-    if (!surfaceName || !isSolCoreApiPathAllowedForSurface(surfaceName, request.path, 'request')) {
+    if (!surfaceName || !isSolCoreHostApiPathAllowedForSurface(surfaceName, request.path, 'request')) {
       postResponse(wc, {
         requestId: request.requestId,
         success: false,
@@ -257,7 +139,7 @@ function attachSolCoreExtensionApiBridgeHandlers(
       })
       return
     }
-    void invokeBrowserShellPath(request.path, request.args ?? [])
+    void invokeSolCoreBrowserShellPath(request.path, request.args ?? [])
       .then((result) => {
         if (getActiveSolCoreSurfaceName(wc) !== surfaceName) return
         postResponse(wc, {
@@ -281,7 +163,7 @@ function attachSolCoreExtensionApiBridgeHandlers(
     if (!request) return
     cleanupSubscription(request.subscriptionId)
     const surfaceName = getActiveSolCoreSurfaceName(wc)
-    if (!surfaceName || !isSolCoreApiPathAllowedForSurface(surfaceName, request.path, 'subscription')) {
+    if (!surfaceName || !isSolCoreHostApiPathAllowedForSurface(surfaceName, request.path, 'subscription')) {
       postSubscriptionEvent(wc, {
         subscriptionId: request.subscriptionId,
         payload: {
@@ -292,7 +174,7 @@ function attachSolCoreExtensionApiBridgeHandlers(
       return
     }
     try {
-      const unsubscribe = subscribeBrowserShellPath(request.path, request.args ?? [], (eventPayload) => {
+      const unsubscribe = subscribeSolCoreBrowserShellPath(request.path, request.args ?? [], (eventPayload) => {
         if (getActiveSolCoreSurfaceName(wc) !== surfaceName) {
           cleanupSubscription(request.subscriptionId)
           return
@@ -362,8 +244,8 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-async function waitForSolCoreExtensionApiBridge(
-  wc: SolCoreApiWebContents,
+async function waitForSolCoreSurfaceHostApiBridge(
+  wc: SolCoreSurfaceHostApiWebContents,
   isDisposed: () => boolean,
 ): Promise<boolean> {
   for (let attempt = 0; attempt < BRIDGE_ATTACH_ATTEMPTS; attempt += 1) {
@@ -391,7 +273,7 @@ async function waitForSolCoreExtensionApiBridge(
 }
 
 function scheduleSolCoreInternalPageInfoRefresh(
-  wc: SolCoreApiWebContents,
+  wc: SolCoreSurfaceHostApiWebContents,
   rawUrl: string | undefined,
   isDisposed: () => boolean,
   timeoutIds: Set<ReturnType<typeof setTimeout>>,
@@ -413,12 +295,12 @@ function scheduleSolCoreInternalPageInfoRefresh(
   }
 }
 
-export function installSolCoreExtensionApiBridge(
-  wc: SolCoreApiWebContents,
+export function installSolCoreSurfaceHostApiBridge(
+  wc: SolCoreSurfaceHostApiWebContents,
 ): () => void {
   let disposed = false
   const timeoutIds = new Set<ReturnType<typeof setTimeout>>()
-  let activeCleanup: (() => void) | null = attachSolCoreExtensionApiBridgeHandlers(wc)
+  let activeCleanup: (() => void) | null = attachSolCoreSurfaceHostApiBridgeHandlers(wc)
   scheduleSolCoreInternalPageInfoRefresh(wc, wc.url, () => disposed, timeoutIds)
   const cleanupStateObserver = wc.observeState?.((state) => {
     scheduleSolCoreInternalPageInfoRefresh(wc, state.url ?? wc.url, () => disposed, timeoutIds)
@@ -426,9 +308,9 @@ export function installSolCoreExtensionApiBridge(
 
   if (!activeCleanup) {
     void (async () => {
-      await waitForSolCoreExtensionApiBridge(wc, () => disposed)
+      await waitForSolCoreSurfaceHostApiBridge(wc, () => disposed)
       if (disposed) return
-      activeCleanup = attachSolCoreExtensionApiBridgeHandlers(wc)
+      activeCleanup = attachSolCoreSurfaceHostApiBridgeHandlers(wc)
     })()
   }
 

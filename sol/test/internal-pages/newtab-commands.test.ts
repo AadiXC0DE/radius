@@ -18,7 +18,7 @@ import {
   sendNewtabSetDefaultBrowser,
   sendNewtabStartChat,
 } from '../../src/shared/internal-pages/newtab-commands.ts'
-import { buildSolCoreExtensionSurfaceUrl } from '../../src/shared/extensions/sol-core-surface-registry.ts'
+import { buildSolCoreExtensionSurfaceUrl } from '../../src/shared/sol-core-surfaces'
 
 const commandHandlersPath = join(
   import.meta.dirname,

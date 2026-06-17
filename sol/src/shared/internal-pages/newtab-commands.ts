@@ -1,6 +1,6 @@
 import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '../chat/contracts.ts'
-import { parseSolCoreExtensionSurfaceUrl } from '../extensions/sol-core-surface-registry.ts'
+import { parseSolCoreExtensionSurfaceUrl } from '../sol-core-surfaces'
 import type { BrowserShellWorkspaceKind } from '../worktrees/contracts'
 
 export const NEWTAB_START_CHAT_COMMAND_ORIGIN = 'sol://chat'

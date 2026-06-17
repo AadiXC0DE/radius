@@ -8,7 +8,7 @@ import {
 import type {
   BrowserShellExtensionInstallConfirmRequest,
   BrowserShellExtensionInstallConfirmResponse,
-} from '@shared/extensions/install-contracts'
+} from '@shared/browser-extensions/install-contracts'
 import {
   getNativeWorktreeDeleteDialogBridge,
   type ExtensionInstallDialogPayload,

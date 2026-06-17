@@ -453,7 +453,7 @@ import {
   type BrowserShellExtensionBrowserDisplayNameResponse,
   type BrowserShellExtensionInstallConfirmRequest,
   type BrowserShellExtensionInstallConfirmResponse,
-} from '@shared/extensions/install-contracts'
+} from '@shared/browser-extensions/install-contracts'
 import {
   DEVTOOLS_CLOSE_WINDOW_CHANNEL,
   DEVTOOLS_OPEN_WINDOW_CHANNEL,
@@ -480,7 +480,7 @@ import {
   type BrowserShellExtensionRemoveRequest,
   type BrowserShellExtensionSetIncognitoAccessRequest,
   type BrowserShellExtensionTabScopedRequest,
-} from '@shared/extensions/contracts'
+} from '@shared/browser-extensions/contracts'
 import {
   EXTENSION_ACTIONS_CHANGED_EVENT,
   EXTENSION_ACTIONS_EXECUTE_CHANNEL,
@@ -503,7 +503,7 @@ import {
   type BrowserShellExtensionActionsChangedEvent,
   type BrowserShellExtensionActionShowPopupRequest,
   type BrowserShellExtensionActionShowPopupResponse,
-} from '@shared/extensions/action-contracts'
+} from '@shared/browser-extensions/action-contracts'
 import {
   PRIVATE_BROWSING_CLOSE_WINDOWS_CHANNEL,
   PRIVATE_BROWSING_OPEN_WINDOW_CHANNEL,

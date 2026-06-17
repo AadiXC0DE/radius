@@ -16,7 +16,7 @@ import type {
   BrowserShellExtensionActionPopupClosedReason,
   BrowserShellExtensionActionPopupSurface,
   BrowserShellExtensionActionType,
-} from '@shared/extensions/action-contracts'
+} from '@shared/browser-extensions/action-contracts'
 
 export type RawExtensionAction = Record<string, unknown>
 
@@ -313,7 +313,8 @@ export function normalizePopupSurface(
   popupUrl: string,
 ): BrowserShellExtensionActionPopupSurface | undefined {
   const surface = normalizeBrowserSurface(rawSurface)
-  const surfaceWithDefaults = surface ?? {}
+  const surfaceWithDefaults: BrowserShellBrowserSurface =
+    surface ?? DEFAULT_EXTENSION_ACTION_POPUP_SURFACE
   const url = surfaceWithDefaults.url ?? popupUrl
   if (!isExtensionPopupUrl(url)) return undefined
   return {

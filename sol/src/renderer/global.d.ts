@@ -310,7 +310,7 @@ import type {
   BrowserShellExtensionRemoveRequest,
   BrowserShellExtensionSetIncognitoAccessRequest,
   BrowserShellExtensionTabScopedRequest,
-} from '@shared/extensions/contracts'
+} from '@shared/browser-extensions/contracts'
 import type {
   BrowserShellExtensionActionsChangedEvent,
   BrowserShellExtensionActionContextMenuShowRequest,
@@ -325,12 +325,12 @@ import type {
   BrowserShellExtensionActionPopupClosedEvent,
   BrowserShellExtensionActionShowPopupRequest,
   BrowserShellExtensionActionShowPopupResponse,
-} from '@shared/extensions/action-contracts'
+} from '@shared/browser-extensions/action-contracts'
 import type {
   BrowserShellExtensionBrowserDisplayNameResponse,
   BrowserShellExtensionInstallConfirmRequest,
   BrowserShellExtensionInstallConfirmResponse,
-} from '@shared/extensions/install-contracts'
+} from '@shared/browser-extensions/install-contracts'
 import type {
   BrowserShellClosePrivateWindowsResponse,
   BrowserShellOpenPrivateWindowRequest,

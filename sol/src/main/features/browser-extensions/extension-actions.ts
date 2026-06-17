@@ -58,7 +58,7 @@ import {
   type BrowserShellExtensionActionPopupClosedReason,
   type BrowserShellExtensionActionShowPopupRequest,
   type BrowserShellExtensionActionShowPopupResponse,
-} from '@shared/extensions/action-contracts'
+} from '@shared/browser-extensions/action-contracts'
 
 type ExtensionActionPopupMetadata = {
   extensionId: string

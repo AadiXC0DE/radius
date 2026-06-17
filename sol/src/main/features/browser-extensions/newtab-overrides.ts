@@ -8,7 +8,7 @@ import {
   selectActiveNewtabOverride,
   type BrowserShellExtensionNewtabOverrideState,
   type BrowserShellExtensionWithManifest,
-} from '@shared/extensions/newtab-overrides'
+} from '@shared/browser-extensions/newtab-overrides'
 
 type ExtensionNewtabOverrideApi = {
   getAllExtensions?: () => BrowserShellExtensionWithManifest[]

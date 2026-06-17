@@ -8,14 +8,14 @@ import {
   applyInternalPageTheme,
   registerInternalPageThemeBootstrap,
 } from '@renderer/lib/internal-pages/theme'
-import { installSolCoreBrowserShellShim } from '../sol-core-api/browser-shell-shim'
+import { installSolCoreSurfaceBrowserShellShim } from '@renderer/features/sol-core-surfaces/browser-shell-shim'
 import { ProjectGitDiffPanel } from '@renderer/features/project-git/diff/components/project-git-diff-panel'
 import { SentryErrorBoundary } from '@renderer/lib/observability/SentryErrorBoundary'
 import '@renderer/shared/styles/browser-shell.css'
 
 initSentryRenderer()
 registerInternalPageThemeBootstrap()
-installSolCoreBrowserShellShim()
+installSolCoreSurfaceBrowserShellShim()
 
 function useInternalPageAppearanceBridge() {
   React.useEffect(() => {

@@ -21,7 +21,7 @@ import { getProfileRegistry, type ProfileRegistry } from '@main/features/profile
 import { buildProfilePartition } from '@main/features/profiles/registry/partition'
 import { registerDownloadsForSession } from '@main/features/downloads/session'
 import { registerDisplayMediaForSession } from '@main/features/profiles/session/display-media'
-import { loadSolCoreExtensionForProfile } from '@main/features/extensions/sol-core-extension'
+import { loadSolCoreExtensionForProfile } from '@main/features/sol-core-surfaces/loader'
 import { registerInternalPagesForSession } from '@main/lib/internal-pages/register-internal-pages'
 
 type BrowserProfileMetadata = {

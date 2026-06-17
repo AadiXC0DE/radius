@@ -1,7 +1,7 @@
 import type {
   BrowserShellExtensionActionMetadata,
   BrowserShellExtensionActionPopupAnchorRect,
-} from '@shared/extensions/action-contracts'
+} from '@shared/browser-extensions/action-contracts'
 
 export function rgba(value: [number, number, number, number]): string {
   return `rgba(${value[0]}, ${value[1]}, ${value[2]}, ${Math.max(0, Math.min(1, value[3] / 255))})`

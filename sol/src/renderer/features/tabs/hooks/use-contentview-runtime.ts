@@ -13,7 +13,7 @@ import {
   resolveInternalPageAlias,
   toUserFacingInternalPageUrl,
 } from '@shared/internal-pages/urls'
-import { parseSolCoreExtensionSurfaceUrl } from '@shared/extensions/sol-core-surface-registry'
+import { parseSolCoreExtensionSurfaceUrl } from '@shared/sol-core-surfaces'
 import {
   captureActiveTabThumbnail,
   pruneTabThumbnails,

@@ -2,7 +2,7 @@ import * as React from 'react'
 import { Puzzle } from 'lucide-react'
 
 import Tooltip from '@renderer/components/native-tooltip'
-import type { BrowserShellExtensionActionMetadata } from '@shared/extensions/action-contracts'
+import type { BrowserShellExtensionActionMetadata } from '@shared/browser-extensions/action-contracts'
 
 import { extensionTooltipLabel, rgba } from '../lib/action-display'
 
