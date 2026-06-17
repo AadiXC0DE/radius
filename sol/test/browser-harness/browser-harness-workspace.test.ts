@@ -295,12 +295,56 @@ test('browser harness skill hint resolves bundled site skills from the current b
     assert.match(activeUrlHint, /## Browser Harness Site Skill: github\.com/)
     assert.match(activeUrlHint, /# GitHub/)
 
-    const enterpriseGitHubHint = await buildBrowserHarnessSkillHint(
+    const evilGitHubHint = await buildBrowserHarnessSkillHint(
       workspaceRoot,
-      makeContext('https://github.company.com/sandbox-technologies/inspector/pull/205'),
+      makeContext('https://github.evil.com/sandbox-technologies/inspector/pull/205'),
     )
-    assert.match(enterpriseGitHubHint, /## Browser Harness Site Skill: github\.com/)
-    assert.match(enterpriseGitHubHint, /GH_HOST=<hostname>/)
+    assert.doesNotMatch(evilGitHubHint, /## Browser Harness Site Skill: github\.com/)
+    assert.doesNotMatch(evilGitHubHint, /GH_HOST=<hostname>/)
+
+    const previousEnterpriseHosts = process.env.BROWSER_HARNESS_GITHUB_ENTERPRISE_HOSTS
+    process.env.BROWSER_HARNESS_GITHUB_ENTERPRISE_HOSTS = 'https://github.company.com:8443'
+    try {
+      const enterpriseGitHubHint = await buildBrowserHarnessSkillHint(
+        workspaceRoot,
+        makeContext('https://github.company.com/sandbox-technologies/inspector/pull/205'),
+      )
+      assert.match(enterpriseGitHubHint, /## Browser Harness Site Skill: github\.com/)
+      assert.match(enterpriseGitHubHint, /GH_HOST=<hostname>/)
+    } finally {
+      if (previousEnterpriseHosts === undefined) delete process.env.BROWSER_HARNESS_GITHUB_ENTERPRISE_HOSTS
+      else process.env.BROWSER_HARNESS_GITHUB_ENTERPRISE_HOSTS = previousEnterpriseHosts
+    }
+
+    const previousGhHostsPath = process.env.BROWSER_HARNESS_GH_HOSTS_PATH
+    const ghHostsPath = join(workspaceRoot, 'gh-hosts.yml')
+    process.env.BROWSER_HARNESS_GH_HOSTS_PATH = ghHostsPath
+    try {
+      const beforeGhHostsFile = await buildBrowserHarnessSkillHint(
+        workspaceRoot,
+        makeContext('https://github.internal.test/sandbox-technologies/inspector/pull/205'),
+      )
+      assert.doesNotMatch(beforeGhHostsFile, /## Browser Harness Site Skill: github\.com/)
+
+      await writeFile(ghHostsPath, [
+        'github.internal.test:',
+        '  git_protocol: https',
+        '  users:',
+        '    test-user:',
+        '  user: test-user',
+        '',
+      ].join('\n'), 'utf8')
+
+      const afterGhHostsFile = await buildBrowserHarnessSkillHint(
+        workspaceRoot,
+        makeContext('https://github.internal.test/sandbox-technologies/inspector/pull/205'),
+      )
+      assert.match(afterGhHostsFile, /## Browser Harness Site Skill: github\.com/)
+      assert.match(afterGhHostsFile, /GH_HOST=<hostname>/)
+    } finally {
+      if (previousGhHostsPath === undefined) delete process.env.BROWSER_HARNESS_GH_HOSTS_PATH
+      else process.env.BROWSER_HARNESS_GH_HOSTS_PATH = previousGhHostsPath
+    }
 
     const figmaHint = await buildBrowserHarnessSkillHint(
       workspaceRoot,
@@ -565,6 +609,7 @@ test('browser harness exposes the active native surface and keeps legacy RPC ren
   assert.match(workspaceSource, /loadBrowserHarnessAgentPrompt/)
   assert.match(browserHarnessPrompt, /Browser tools: browser_observe, browser_navigate, browser_tabs, browser_claim_tab, browser_run, browser_save_skill, done/)
   assert.match(browserHarnessPrompt, /web_search is available for current and factual information/)
+  assert.match(browserHarnessPrompt, /Figma and GitHub browser site skills are intentionally not top-level agent skills/)
   assert.match(browserHarnessPrompt, /tools:\n  - browser_observe[\s\S]*  - figma_copy_svg/)
   assert.match(browserHarnessPrompt, /## Sharing progress updates/)
   assert.match(browserHarnessPrompt, /Use existing browser authentication when available/)

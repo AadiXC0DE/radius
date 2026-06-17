@@ -46,7 +46,7 @@ async function withTempSkills(fn: (paths: {
   }
 }
 
-const DEFAULT_VISIBLE_SKILL_IDS = new Set(['captcha-solver', 'figma', 'github'])
+const DEFAULT_VISIBLE_SKILL_IDS = new Set(['captcha-solver'])
 
 function nonDefaultSkillIds(
   skills: ReadonlyArray<{ id: string }> | undefined,
@@ -73,6 +73,21 @@ async function writeSkillInSkillsDir(
     body,
     '',
   ].join('\n'), 'utf8')
+}
+
+function findDefaultSkillPath(id: string): string {
+  const skillPath = getDefaultSkillPaths().find((path) =>
+    path.endsWith(join('assets', 'default-skills', id, 'SKILL.md'))
+  )
+  assert.ok(skillPath, `expected bundled ${id} skill`)
+  return skillPath
+}
+
+async function writeBundledSkillCopyInSkillsDir(skillsDir: string, id: string): Promise<void> {
+  const source = findDefaultSkillPath(id)
+  const destinationDir = join(skillsDir, id)
+  await mkdir(destinationDir, { recursive: true })
+  await writeFile(join(destinationDir, 'SKILL.md'), await readFile(source, 'utf8'), 'utf8')
 }
 
 test('browser-shell skills service loads enabled skill metadata', async () => {
@@ -211,16 +226,66 @@ test('browser-shell skills service exposes enabled SKILL.md paths for Pi', async
     const captchaSkillPath = paths.find((path) =>
       path === join(solSkillsDir, 'captcha-solver', 'SKILL.md')
     )
-    const githubSkillPath = paths.find((path) =>
-      path === join(solSkillsDir, 'github', 'SKILL.md')
-    )
+    const githubSkillPath = join(solSkillsDir, 'github', 'SKILL.md')
+    const figmaSkillPath = join(solSkillsDir, 'figma', 'SKILL.md')
 
     assert.ok(paths.includes(join(codexSkillsDir, 'codex-skill', 'SKILL.md')))
     assert.ok(captchaSkillPath)
     assert.equal(paths.filter((path) => path === captchaSkillPath).length, 1)
-    assert.ok(githubSkillPath)
-    assert.equal(paths.filter((path) => path === githubSkillPath).length, 1)
+    assert.equal(paths.includes(githubSkillPath), false)
+    assert.equal(paths.includes(figmaSkillPath), false)
     assert.equal(paths.some((path) => path.includes('sol-browser-harness')), false)
+  })
+})
+
+test('browser-shell skills service preserves custom skills named like browser site skills', async () => {
+  await withTempSkills(async ({ solSkillsDir, codexSkillsDir }) => {
+    await writeSkillInSkillsDir(solSkillsDir, 'github', 'Custom Sol GitHub skill.', 'custom Sol GitHub description')
+    await writeSkillInSkillsDir(codexSkillsDir, 'figma', 'Custom Codex Figma skill.', 'custom Codex Figma description')
+
+    const result = await loadEnabledSkills()
+    const paths = await loadEnabledSkillPaths()
+    const github = await getSkill('github')
+    const figma = await getSkill('figma')
+
+    assert.equal(result.success, true)
+    assert.deepEqual(nonDefaultSkillIds(result.skills), ['figma', 'github'])
+    assert.equal(github.success, true)
+    assert.equal(github.skill?.source, 'sol-user')
+    assert.match(github.content ?? '', /Custom Sol GitHub skill\./)
+    assert.equal(figma.success, true)
+    assert.equal(figma.skill?.source, 'codex')
+    assert.match(figma.content ?? '', /Custom Codex Figma skill\./)
+    assert.ok(paths.includes(join(solSkillsDir, 'github', 'SKILL.md')))
+    assert.ok(paths.includes(join(codexSkillsDir, 'figma', 'SKILL.md')))
+  })
+})
+
+test('browser-shell skills service preserves no-author custom site skill ids', async () => {
+  await withTempSkills(async ({ solSkillsDir }) => {
+    const githubSkillDir = join(solSkillsDir, 'github')
+    await mkdir(githubSkillDir, { recursive: true })
+    await writeFile(join(githubSkillDir, 'SKILL.md'), [
+      '---',
+      'name: github',
+      'description: Custom no-author GitHub skill.',
+      '---',
+      '',
+      '# GitHub',
+      '',
+      'Pick the right channel for my custom workflow.',
+      'Use GH_HOST=<hostname> for my private deployment.',
+      '',
+    ].join('\n'), 'utf8')
+
+    const result = await loadEnabledSkills()
+    const github = await getSkill('github')
+
+    assert.equal(result.success, true)
+    assert.deepEqual(nonDefaultSkillIds(result.skills), ['github'])
+    assert.equal(github.success, true)
+    assert.equal(github.skill?.source, 'sol-user')
+    assert.match(github.content ?? '', /Custom no-author GitHub skill\./)
   })
 })
 
@@ -239,7 +304,7 @@ test('browser-shell skills service exposes the bundled captcha solver skill for 
   })
 })
 
-test('browser-shell skills service exposes the bundled figma cookie skill for Pi', async () => {
+test('browser-shell skills service keeps bundled figma site skill available for the browser resolver', async () => {
   await withTempSkills(async () => {
     const defaultPaths = getDefaultSkillPaths()
     const figmaSkillPath = defaultPaths.find((path) =>
@@ -261,7 +326,7 @@ test('browser-shell skills service exposes the bundled figma cookie skill for Pi
   })
 })
 
-test('browser-shell skills service exposes the bundled github skill for Pi', async () => {
+test('browser-shell skills service keeps bundled github site skill available for the browser resolver', async () => {
   await withTempSkills(async () => {
     const defaultPaths = getDefaultSkillPaths()
     const githubSkillPath = defaultPaths.find((path) =>
@@ -296,26 +361,30 @@ test('browser-shell skills service exposes the bundled github skill for Pi', asy
 })
 
 test('browser-shell skills service seeds bundled Sol skills into the central Sol registry', async () => {
-  await withTempSkills(async ({ solSkillsDir }) => {
+  await withTempSkills(async ({ solSkillsDir, codexSkillsDir }) => {
+    await writeBundledSkillCopyInSkillsDir(solSkillsDir, 'figma')
+    await writeBundledSkillCopyInSkillsDir(solSkillsDir, 'github')
+    await writeSkillInSkillsDir(codexSkillsDir, 'github', 'Custom Codex GitHub skill.', 'custom Codex GitHub description')
+
     const result = await loadEnabledSkills()
 
     assert.equal(result.success, true)
     assert.deepEqual(
       result.skills?.map((skill: { id: string }) => skill.id),
-      ['captcha-solver', 'figma', 'github'],
+      ['captcha-solver', 'github'],
     )
-    assert.equal(
-      result.skills?.find((skill: { id: string }) => skill.id === 'figma')?.source,
-      'sol-user',
-    )
+    assert.equal(result.skills?.some((skill: { id: string }) => skill.id === 'figma'), false)
+    assert.equal(result.skills?.some((skill: { id: string }) => skill.id === 'github'), true)
 
-    const seededFigmaSkill = await readFile(join(solSkillsDir, 'figma', 'SKILL.md'), 'utf8')
-    const seededFigmaReference = await readFile(
-      join(solSkillsDir, 'figma', 'references', 'design-to-code.md'),
-      'utf8',
-    )
-    assert.match(seededFigmaSkill, /name: figma/)
-    assert.match(seededFigmaReference, /Design-to-code/)
+    assert.match(await readFile(join(solSkillsDir, 'figma', 'SKILL.md'), 'utf8'), /name: figma/)
+    assert.match(await readFile(join(solSkillsDir, 'github', 'SKILL.md'), 'utf8'), /name: github/)
+
+    const figma = await getSkill('figma')
+    const github = await getSkill('github')
+    assert.equal(figma.success, false)
+    assert.equal(github.success, true)
+    assert.equal(github.skill?.source, 'codex')
+    assert.match(github.content ?? '', /Custom Codex GitHub skill\./)
 
     const harness = await getSkill('sol-browser-harness')
     assert.equal(harness.success, true)

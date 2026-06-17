@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -15,6 +16,7 @@ import {
 import {
   getDefaultSkillPaths,
   getDefaultSkillRoots,
+  isBrowserHarnessSiteSkillId,
   seedBundledDefaultSkills,
 } from './default-skills.ts'
 import {
@@ -55,9 +57,28 @@ type SkillsCacheEntry = {
 }
 
 const DEFAULT_SKILLS_CACHE_TTL_MS = 10_000
+// Historical bundled site-skill hashes let us hide previously seeded copies
+// without suppressing unrelated custom skills that share the same id.
+const BUNDLED_BROWSER_HARNESS_SITE_SKILL_SHA256: Record<string, ReadonlySet<string>> = {
+  github: new Set([
+    '018a1638a9250cfe53d5bbff7a6786625ecf6430f79f0ea9d87dda4e61fac547',
+  ]),
+  figma: new Set([
+    '7f3880181e628adc33680e1a20fe96d95e493dd6ec5590eafbeb3d0b79356cad',
+    '54dbd50073d5c8d8ae11c03b8d9eec68541ec44df6cae8906eebf8f5d972157e',
+    'de9a55600844c32572d7290383bc7c032bef2ac0bc65c4b2f083a35eadbb4737',
+    '9783ea75aa2fd85cfd8d0699549237f7106b079b50a03334ad8f170a0313d5bf',
+    '78f942f3db20682294269958d37131b236a5f085eec28c05a63e2e380e85037e',
+    '2439b1c79c42fc448876407d45df9b1e8babb81a5dadf1c4cf164ece2c2b5d37',
+    'f02b892504dd430e6db2e8bafe65b7977eff728654faf3dac2203f2133a261e4',
+    'b2f43f69f9dabc27a24f6ee72f3fd36cbd5f87c352bc001542675cbaf8b1beb6',
+    '9cdfec697cadbdb13ae698f4cb1c5de4ae054023279255522652a1f508d5c3c3',
+  ]),
+}
 
 let skillsCache: SkillsCacheEntry | null = null
 let skillHintCache: { expiresAt: number; value?: string; promise?: Promise<string> } | null = null
+const bundledBrowserHarnessSiteSkillContentCache = new Map<string, Promise<string | null>>()
 
 type SkillsChangeListener = () => void
 
@@ -115,6 +136,7 @@ export function getSkillsStatePath(): string {
 export function invalidateSkillsCache(): void {
   skillsCache = null
   skillHintCache = null
+  bundledBrowserHarnessSiteSkillContentCache.clear()
 }
 
 function getSkillsCacheTtlMs(): number {
@@ -199,6 +221,46 @@ async function readSkillFromDir(
   }
 }
 
+function getBundledBrowserHarnessSiteSkillPath(skillId: string): string | undefined {
+  return getDefaultSkillPaths().find((candidate) => candidate.split(/[\\/]/).at(-2) === skillId)
+}
+
+function readBundledBrowserHarnessSiteSkillContent(skillId: string): Promise<string | null> {
+  const cached = bundledBrowserHarnessSiteSkillContentCache.get(skillId)
+  if (cached) return cached
+
+  const pending = (async () => {
+    const skillPath = getBundledBrowserHarnessSiteSkillPath(skillId)
+    if (!skillPath) return null
+    try {
+      return await readFile(skillPath, 'utf8')
+    } catch {
+      return null
+    }
+  })()
+  bundledBrowserHarnessSiteSkillContentCache.set(skillId, pending)
+  return pending
+}
+
+function isKnownBundledBrowserHarnessSiteSkillContent(read: SkillRead): boolean {
+  const hashes = BUNDLED_BROWSER_HARNESS_SITE_SKILL_SHA256[read.skill.id]
+  if (!hashes) return false
+  return hashes.has(createHash('sha256').update(read.content).digest('hex'))
+}
+
+async function isBundledBrowserHarnessSiteSkillRegistryEntry(
+  read: SkillRead,
+  source: SkillSource,
+): Promise<boolean> {
+  if (!isBrowserHarnessSiteSkillId(read.skill.id)) return false
+  if (source.kind === 'sol-bundled') return true
+  if (source.kind !== 'sol-user') return false
+
+  const bundledContent = await readBundledBrowserHarnessSiteSkillContent(read.skill.id)
+  return (bundledContent !== null && read.content === bundledContent)
+    || isKnownBundledBrowserHarnessSiteSkillContent(read)
+}
+
 async function loadSkillsRegistryUncached(): Promise<SkillsRegistry> {
   const sources = getSkillSources()
   await seedBundledDefaultSkills(getSolSkillsDir())
@@ -220,6 +282,7 @@ async function loadSkillsRegistryUncached(): Promise<SkillsRegistry> {
       if (!entry.isDirectory() || byId.has(entry.name)) continue
       const read = await readSkillFromDir(entry.name, source, state)
       if (read?.skill.enabled) {
+        if (await isBundledBrowserHarnessSiteSkillRegistryEntry(read, source)) continue
         byId.set(read.skill.id, read)
         if (!read.skill.hidden && !read.skill.system) {
           skills.push(read.skill)
