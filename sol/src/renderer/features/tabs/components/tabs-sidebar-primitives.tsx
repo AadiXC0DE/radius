@@ -1,4 +1,5 @@
 import type { DragEvent as ReactDragEvent } from 'react'
+import { TabAudioIndicator } from '@renderer/features/tabs/components/tab-audio-indicator'
 import { getRenderableFaviconSrc } from '@renderer/shared/lib/favicon-cache'
 import { isSolInternalPageFavicon } from '@renderer/features/tabs/lib/chat-page-favicon'
 
@@ -55,6 +56,10 @@ export function SidebarCloseIcon() {
       <path d={CLOSE_ICON_PATH} />
     </svg>
   )
+}
+
+export function SidebarAudioIndicator({ audible }: { audible: boolean }) {
+  return <TabAudioIndicator audible={audible} className="tabs-sidebar__audio-indicator" />
 }
 
 export function SidebarGroupFaviconPreview({
