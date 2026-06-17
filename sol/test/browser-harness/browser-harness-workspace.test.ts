@@ -316,6 +316,36 @@ test('browser harness skill hint resolves bundled site skills from the current b
       else process.env.BROWSER_HARNESS_GITHUB_ENTERPRISE_HOSTS = previousEnterpriseHosts
     }
 
+    const previousGhHostsPath = process.env.BROWSER_HARNESS_GH_HOSTS_PATH
+    const ghHostsPath = join(workspaceRoot, 'gh-hosts.yml')
+    process.env.BROWSER_HARNESS_GH_HOSTS_PATH = ghHostsPath
+    try {
+      const beforeGhHostsFile = await buildBrowserHarnessSkillHint(
+        workspaceRoot,
+        makeContext('https://github.internal.test/sandbox-technologies/inspector/pull/205'),
+      )
+      assert.doesNotMatch(beforeGhHostsFile, /## Browser Harness Site Skill: github\.com/)
+
+      await writeFile(ghHostsPath, [
+        'github.internal.test:',
+        '  git_protocol: https',
+        '  users:',
+        '    test-user:',
+        '  user: test-user',
+        '',
+      ].join('\n'), 'utf8')
+
+      const afterGhHostsFile = await buildBrowserHarnessSkillHint(
+        workspaceRoot,
+        makeContext('https://github.internal.test/sandbox-technologies/inspector/pull/205'),
+      )
+      assert.match(afterGhHostsFile, /## Browser Harness Site Skill: github\.com/)
+      assert.match(afterGhHostsFile, /GH_HOST=<hostname>/)
+    } finally {
+      if (previousGhHostsPath === undefined) delete process.env.BROWSER_HARNESS_GH_HOSTS_PATH
+      else process.env.BROWSER_HARNESS_GH_HOSTS_PATH = previousGhHostsPath
+    }
+
     const figmaHint = await buildBrowserHarnessSkillHint(
       workspaceRoot,
       makeContext('https://www.figma.com/design/abc/Brand?node-id=2-2747'),

@@ -30,14 +30,9 @@ const BROWSER_HARNESS_SITE_SKILLS = [
 ] as const
 
 let browserHarnessAgentPromptCache: string | null = null
-let githubEnterpriseHostsCache: {
-  key: string
-  value: Promise<Set<string>>
-} | null = null
 
 onSkillsChanged(() => {
   browserHarnessAgentPromptCache = null
-  githubEnterpriseHostsCache = null
 })
 
 export type BrowserHarnessArtifactKind = 'helper' | 'domain' | 'interaction' | 'workflow'
@@ -176,24 +171,16 @@ function parseGitHubCliHosts(content: string): string[] {
 
 async function loadKnownGitHubEnterpriseHosts(): Promise<Set<string>> {
   const hostsPath = getGitHubCliHostsPath()
-  const envHosts = configuredGitHubEnterpriseHosts()
-  const key = JSON.stringify({ hostsPath, envHosts })
-  if (githubEnterpriseHostsCache?.key === key) return githubEnterpriseHostsCache.value
-
-  const value = (async () => {
-    const hosts = new Set(envHosts)
-    try {
-      for (const host of parseGitHubCliHosts(await readFile(hostsPath, 'utf8'))) {
-        hosts.add(host)
-      }
-    } catch {
-      // The GitHub CLI is optional; absence just means no Enterprise allowlist.
+  const hosts = new Set(configuredGitHubEnterpriseHosts())
+  try {
+    for (const host of parseGitHubCliHosts(await readFile(hostsPath, 'utf8'))) {
+      hosts.add(host)
     }
-    hosts.delete('github.com')
-    return hosts
-  })()
-  githubEnterpriseHostsCache = { key, value }
-  return value
+  } catch {
+    // The GitHub CLI is optional; absence just means no Enterprise allowlist.
+  }
+  hosts.delete('github.com')
+  return hosts
 }
 
 async function isGitHubHost(hostname: string): Promise<boolean> {
