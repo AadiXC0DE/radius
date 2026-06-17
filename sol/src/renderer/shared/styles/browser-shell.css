@@ -2053,7 +2053,7 @@ html, body, #app {
 
 .start-chat-split-surface__project-row {
   position: relative;
-  z-index: 3;
+  z-index: 1;
   display: flex;
   width: 100%;
   align-items: center;
@@ -6317,6 +6317,7 @@ html, body, #app {
   /* Card */
   --newtab-card-bg: rgba(255, 255, 255, 0.82);
   --newtab-popover-bg: #ffffff;
+  --newtab-dropdown-bg: #ffffff;
   --newtab-card-border: rgba(15, 23, 42, 0.08);
   --newtab-card-shadow: 0 10px 30px rgba(15, 23, 42, 0.08),
     0 1px 2px rgba(15, 23, 42, 0.04);
@@ -6364,6 +6365,7 @@ html, body, #app {
 
   --newtab-card-bg: rgba(255, 255, 255, 0.05);
   --newtab-popover-bg: #19191d;
+  --newtab-dropdown-bg: #19191d;
   --newtab-card-border: rgba(255, 255, 255, 0.14);
   --newtab-card-shadow: 0 12px 32px rgba(0, 0, 0, 0.22),
     0 1px 2px rgba(0, 0, 0, 0.2);
@@ -6938,6 +6940,7 @@ html, body, #app {
 
     --newtab-card-bg: rgba(255, 255, 255, 0.05);
     --newtab-popover-bg: #19191d;
+    --newtab-dropdown-bg: #19191d;
     --newtab-card-border: rgba(255, 255, 255, 0.14);
     --newtab-card-shadow: 0 12px 32px rgba(0, 0, 0, 0.22),
       0 1px 2px rgba(0, 0, 0, 0.2);
@@ -7442,6 +7445,7 @@ diffs-container {
   --newtab-title-fg: #161616;
   --newtab-card-bg: rgba(255, 255, 255, 0.98);
   --newtab-popover-bg: #ffffff;
+  --newtab-dropdown-bg: #ffffff;
   --newtab-card-border: #EAEBEC;
   --newtab-card-shadow: 0 3px 8.7px rgba(var(--newtab-halo-rgb), 0.63);
   --newtab-accent: rgba(var(--newtab-halo-rgb), 1);
@@ -7467,6 +7471,7 @@ diffs-container {
   --newtab-title-fg: #f5f5f5;
   --newtab-card-bg: rgba(25, 25, 29, 0.92);
   --newtab-popover-bg: #19191d;
+  --newtab-dropdown-bg: #19191d;
   --newtab-card-border: rgba(255, 255, 255, 0.12);
   --newtab-card-shadow: 0 3px 8.7px rgba(var(--newtab-halo-rgb), 0.42);
   --newtab-project-strip-bg: transparent;
@@ -7510,6 +7515,7 @@ diffs-container {
   --newtab-title-fg: #f7f4ff;
   --newtab-card-bg: rgba(31, 29, 42, 0.94);
   --newtab-popover-bg: #1d1b28;
+  --newtab-dropdown-bg: #1d1b28;
   --newtab-card-border: rgba(196, 181, 253, 0.18);
   --newtab-card-shadow: 0 18px 48px rgba(8, 7, 13, 0.38),
     0 0 0 1px rgba(196, 181, 253, 0.08);
@@ -7906,13 +7912,15 @@ diffs-container {
   position: absolute;
   left: 0;
   top: calc(100% + 6px);
-  z-index: 10;
+  z-index: 1000;
   min-width: 170px;
   padding: 6px;
-  border: 1px solid var(--newtab-card-border);
+  border: 1px solid var(--newtab-card-border, rgba(15, 23, 42, 0.08));
   border-radius: 12px;
-  background: var(--newtab-popover-bg);
+  background-color: var(--newtab-dropdown-bg, #ffffff);
+  background-clip: padding-box;
   box-shadow: 0 10px 24px rgba(15, 23, 42, 0.12);
+  isolation: isolate;
 }
 
 .newtab-dropdown-menu--with-icons.newtab-dropdown-menu--with-check {
@@ -7994,9 +8002,10 @@ diffs-container {
   z-index: 20;
   width: var(--newtab-tiered-menu-width);
   padding: 6px;
-  border: 1px solid var(--newtab-card-border);
+  border: 1px solid var(--newtab-card-border, rgba(15, 23, 42, 0.08));
   border-radius: 18px;
-  background: var(--newtab-popover-bg);
+  background: var(--newtab-popover-bg, var(--chat-input-bg, #ffffff));
+  background-clip: padding-box;
   box-shadow: 0 10px 24px rgba(15, 23, 42, 0.12);
   color: var(--newtab-fg);
 }
@@ -8776,9 +8785,10 @@ diffs-container {
 .newtab-project-dropdown {
   z-index: 100;
   padding: 6px;
-  border: 1px solid var(--newtab-card-border);
+  border: 1px solid var(--newtab-card-border, rgba(15, 23, 42, 0.08));
   border-radius: 12px;
-  background: var(--newtab-popover-bg);
+  background: var(--newtab-popover-bg, var(--chat-input-bg, #ffffff));
+  background-clip: padding-box;
   box-shadow: 0 10px 24px rgba(15, 23, 42, 0.12);
   display: flex;
   flex-direction: column;

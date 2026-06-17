@@ -19,8 +19,8 @@ export function useDismissNewtabMenu({
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target
       if (target instanceof Element) {
-        // In-card menus (permissions, model, branch, project trigger) are wrapped
-        // by `.newtab-menu-anchor`. Clicks on the trigger or any inline dropdown
+        // In-card menu triggers (permissions, model, branch, project) are wrapped
+        // by `.newtab-menu-anchor`. Clicks on those triggers or any inline menu
         // inside that wrapper should not dismiss.
         if (
           target.closest('.newtab-menu-anchor')
@@ -28,11 +28,13 @@ export function useDismissNewtabMenu({
         ) {
           return
         }
-        // The project dropdown is rendered through a React portal so it can
-        // escape the project strip's stacking context. Clicks inside the
-        // portaled surface live outside the card, so we allow-list it
-        // explicitly here.
-        if (target.closest('.newtab-project-dropdown')) {
+        // Some dropdown surfaces render through React portals so they can
+        // escape local stacking contexts. Clicks inside those portaled surfaces
+        // live outside the card, so allow-list them explicitly here.
+        if (
+          target.closest('.newtab-dropdown-menu')
+          || target.closest('.newtab-project-dropdown')
+        ) {
           return
         }
       }

@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { createPortal } from 'react-dom'
 
 import { NewtabDropdownMenu } from './newtab-dropdown-menu'
 
@@ -100,17 +101,20 @@ export function NewtabMenuAnchor<T extends string>({
   return (
     <div ref={anchorRef} className={className}>
       {children}
-      {isOpen ? (
-        <NewtabDropdownMenu
-          options={options}
-          selectedValue={selectedValue}
-          menuRef={menuRef}
-          style={menuStyle ?? undefined}
-          getOptionIcon={getOptionIcon}
-          isOptionDisabled={isOptionDisabled}
-          onSelect={onSelect}
-        />
-      ) : null}
+      {isOpen && typeof document !== 'undefined'
+        ? createPortal(
+          <NewtabDropdownMenu
+            options={options}
+            selectedValue={selectedValue}
+            menuRef={menuRef}
+            style={menuStyle ?? undefined}
+            getOptionIcon={getOptionIcon}
+            isOptionDisabled={isOptionDisabled}
+            onSelect={onSelect}
+          />,
+          document.body,
+        )
+        : null}
     </div>
   )
 }

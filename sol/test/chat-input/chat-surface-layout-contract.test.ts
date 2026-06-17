@@ -527,6 +527,34 @@ test('start-chat composer does not inherit the profile-tinted card glow', async 
   )
 })
 
+test('start-chat permissions menu stacks above the project row without hiding branch controls', async () => {
+  const [css, startChatSplitSurfaceSource] = await Promise.all([
+    readFile(browserShellCssPath, 'utf8'),
+    readFile(startChatSplitSurfacePath, 'utf8'),
+  ])
+
+  assert.doesNotMatch(
+    startChatSplitSurfaceSource,
+    /permissionDropdownOpen|data-permission-menu-open/,
+    'start-chat should not hide the whole project row just because the permissions menu is open',
+  )
+  assert.match(
+    css,
+    /\.start-chat-split-surface__composer\s*\{[^}]*z-index:\s*2;/s,
+    'the composer layer should sit above the project row so its downward menu covers only the overlapping area',
+  )
+  assert.match(
+    css,
+    /\.start-chat-split-surface__project-row\s*\{[^}]*z-index:\s*1;/s,
+    'the project row should stay visible below the composer layer, preserving the branch picker',
+  )
+  assert.doesNotMatch(
+    css,
+    /\.start-chat-split-surface__project-row\[data-permission-menu-open='true'\]/,
+    'the project row should not disappear when the permissions menu opens',
+  )
+})
+
 test('first fullscreen chat message gets a quick one-shot fade-in', async () => {
   const [css, transcriptSource] = await Promise.all([
     readFile(browserShellCssPath, 'utf8'),
