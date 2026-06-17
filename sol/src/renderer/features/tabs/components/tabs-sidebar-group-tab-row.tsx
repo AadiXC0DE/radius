@@ -1,4 +1,5 @@
 import {
+  SidebarAudioIndicator,
   SidebarCloseIcon,
   SidebarFavicon,
 } from '@renderer/features/tabs/components/tabs-sidebar-primitives'
@@ -132,31 +133,36 @@ export function TabsSidebarGroupTabRow({
           ) : (
             <>
               <SidebarFavicon src={groupFavicon} />
-              <BrowserChromeTitleText
-                animateFromNewChat={shouldAnimateBrowserTabChromeTitle(groupTab)}
-                animationIdentity={getBrowserTabChromeTitleAnimationIdentity(groupTab)}
-                className="tabs-sidebar__title"
-                title={groupTabTitle}
-              />
+              <span className="tabs-sidebar__title-cluster">
+                <BrowserChromeTitleText
+                  animateFromNewChat={shouldAnimateBrowserTabChromeTitle(groupTab)}
+                  animationIdentity={getBrowserTabChromeTitleAnimationIdentity(groupTab)}
+                  className="tabs-sidebar__title"
+                  title={groupTabTitle}
+                />
+                <SidebarAudioIndicator audible={groupTab.audible === true} />
+              </span>
             </>
           )}
           {!groupIsSplit && (
-            <button
-              type="button"
-              className="tabs-sidebar__close"
-              onPointerDown={(event) => {
-                event.stopPropagation()
-              }}
-              onClick={(event) => {
-                actions.closeTab(
-                  resolveSidebarCloseTabId(groupSlotLeaves, state.activeCellId, state.activeTabId, groupTab.tabId),
-                  event,
-                )
-              }}
-              aria-label="Close tab"
-            >
-              <SidebarCloseIcon />
-            </button>
+            <span className="tabs-sidebar__trailing-status">
+              <button
+                type="button"
+                className="tabs-sidebar__close"
+                onPointerDown={(event) => {
+                  event.stopPropagation()
+                }}
+                onClick={(event) => {
+                  actions.closeTab(
+                    resolveSidebarCloseTabId(groupSlotLeaves, state.activeCellId, state.activeTabId, groupTab.tabId),
+                    event,
+                  )
+                }}
+                aria-label="Close tab"
+              >
+                <SidebarCloseIcon />
+              </button>
+            </span>
           )}
         </div>
       )}
