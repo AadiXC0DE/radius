@@ -12,8 +12,6 @@ import {
   pageChannelsOf,
   type InternalPage,
 } from '@shared/internal-pages/define'
-import { CHAT_PAGE } from '@shared/internal-pages/contracts/chat'
-import { DOWNLOADS_PAGE } from '@shared/internal-pages/contracts/downloads'
 import { EDITING_EVENTS_PAGE } from '@shared/internal-pages/contracts/editing-events'
 import { TAB_TEAROUT_DEBUG_PAGE } from '@shared/internal-pages/contracts/tab-tearout-debug'
 
@@ -25,8 +23,6 @@ import { TAB_TEAROUT_DEBUG_PAGE } from '@shared/internal-pages/contracts/tab-tea
 export const INTERNAL_PAGES: readonly InternalPage[] = [
   TAB_TEAROUT_DEBUG_PAGE,
   EDITING_EVENTS_PAGE,
-  DOWNLOADS_PAGE,
-  CHAT_PAGE,
 ]
 
 // Resolve `out/internal-pages/<name>/` whether the app is running from a

@@ -1,7 +1,14 @@
 import { channel, defineInternalPage } from '@shared/internal-pages/define'
-import type { ChatAttachment, ChatMessage, MentionContextDescriptor } from '@inspector/contracts'
+import type {
+  BrowserTabAttachmentDescriptor,
+  ChatAttachment,
+  ChatMessage,
+  MentionContextDescriptor,
+} from '@inspector/contracts'
+import type { AgentRunEntry } from '@inspector/chat-core'
 import type {
   BrowserShellChatContextPayload,
+  BrowserShellPermissionReplyPayload,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
 import type {
@@ -40,6 +47,7 @@ export interface NewtabGlobalSnapshot {
 }
 
 export interface NewtabTabSnapshot {
+  browserTabId: number | null
   projectAttachment: {
     projectPath: string | null
     projectLabel: string | null
@@ -78,6 +86,7 @@ export interface ChatPageSessionSnapshot {
   errorMessage?: string | null
   messageCount?: number
   messages?: ChatMessage[]
+  agentRuns?: AgentRunEntry[]
 }
 
 export interface ChatPageSeedSnapshot {
@@ -110,6 +119,8 @@ export type ChatPageCommand =
       text: string
       htmlContent?: string
       mentionContexts?: MentionContextDescriptor[]
+      imageAttachments?: ChatAttachment[]
+      tabAttachments?: BrowserTabAttachmentDescriptor[]
     }
   | {
       type: 'steer'
@@ -118,12 +129,15 @@ export type ChatPageCommand =
       text: string
       htmlContent?: string
       mentionContexts?: MentionContextDescriptor[]
+      imageAttachments?: ChatAttachment[]
+      tabAttachments?: BrowserTabAttachmentDescriptor[]
     }
   | { type: 'cancel'; chatId: string }
   | { type: 'continue'; chatId: string }
   | { type: 'update-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
   | { type: 'set-draft'; chatId: string; value: string }
   | { type: 'pick-files'; chatId: string }
+  | { type: 'permission-reply'; payload: BrowserShellPermissionReplyPayload }
   | { type: 'open-settings'; section?: 'chat' | string }
 
 export const CHAT_PAGE = defineInternalPage({

@@ -83,6 +83,7 @@ export function useBrowserShellFrameSession({
     closeSplitCell,
     splitTabWithTab,
     splitTabWithNewTab,
+    splitTabWithUrl,
     setSplitSizes,
     bindContentView,
     openChatPanelForActiveTab,
@@ -133,6 +134,10 @@ export function useBrowserShellFrameSession({
   const splitWithNewTab = React.useCallback(async () => {
     await splitTabWithNewTab('right')
   }, [splitTabWithNewTab])
+  const openUrlInSplit = React.useCallback(
+    (url: string) => splitTabWithUrl(url, 'right'),
+    [splitTabWithUrl],
+  )
 
   const toggleChatPanel = React.useCallback(
     () => {
@@ -228,6 +233,7 @@ export function useBrowserShellFrameSession({
     setActiveTab,
     splitWithTab,
     splitWithNewTab,
+    openUrlInSplit,
     setSplitSizes,
     sidebar,
     chatPanelOpen,
@@ -254,6 +260,7 @@ export function useBrowserShellFrameSession({
       switchToTab: setActiveTab,
       splitWithTab,
       splitWithNewTab,
+      openUrlInSplit,
       setSplitSizes,
       sidebar,
       chatButtonAvailable: !chatPanelOpen && !chatButtonOpening,
@@ -279,6 +286,7 @@ export function useBrowserShellFrameSession({
       setActiveTab,
       setPopoverPreviewTabId,
       setSplitSizes,
+      openUrlInSplit,
       sidebar,
       splitWithNewTab,
       splitWithTab,

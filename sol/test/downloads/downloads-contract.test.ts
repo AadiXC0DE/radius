@@ -24,6 +24,7 @@ test('preload exposes the complete downloads API', () => {
     'getFileIcon',
     'showNativePopover',
     'closeNativePopover',
+    'showWarning',
     'isNativeAvailable',
     'getTestActionLog',
     'clearTestActionLog',
@@ -67,20 +68,20 @@ test('download recencies are scoped to the owning profile partition', () => {
   assert.match(nativePopoverSource, /downloadService\.clear\(this\.activeScopeId\)/)
 })
 
-test('browser downloads default to the user Downloads folder', () => {
+test('browser downloads leave file destination management to Chromium', () => {
   const source = readSource('src/main/features/downloads/download-service.ts')
 
-  assert.match(source, /function resolveDownloadsDirectory\(\)/)
-  assert.match(source, /process\.env\.BSHELL_DOWNLOADS_DIR/)
-  assert.match(source, /app\.getPath\('home'\), 'Downloads'/)
-  assert.match(source, /fs\.mkdirSync\(homeDownloads, \{ recursive: true \}\)/)
-  assert.doesNotMatch(source, /const downloadsDirectory = process\.env\.BSHELL_DOWNLOADS_DIR \|\| app\.getPath\('downloads'\)/)
+  assert.doesNotMatch(source, /function resolveDownloadsDirectory\(\)/)
+  assert.doesNotMatch(source, /function resolveUniqueDownloadPath\(/)
+  assert.doesNotMatch(source, /BSHELL_DOWNLOADS_DIR/)
+  assert.doesNotMatch(source, /setSavePath\(/)
 })
 
-test('downloads internal page is part of the registered page catalog', () => {
+test('downloads are not part of the registered Sol internal page catalog', () => {
   const source = readSource('src/main/lib/internal-pages/register-internal-pages.ts')
-  assert.match(source, /DOWNLOADS_PAGE/)
-  assert.match(source, /INTERNAL_PAGES[\s\S]*DOWNLOADS_PAGE/)
+  assert.doesNotMatch(source, /DOWNLOADS_PAGE/)
+  assert.doesNotMatch(source, /contracts\/downloads/)
+  assert.doesNotMatch(source, /INTERNAL_PAGES[\s\S]*DOWNLOADS_PAGE/)
 })
 
 test('download records expose authoritative snapshot state', () => {
@@ -88,7 +89,6 @@ test('download records expose authoritative snapshot state', () => {
   const serviceSource = readSource('src/main/features/downloads/download-service.ts')
   const hookSource = readSource('src/renderer/features/downloads/hooks/useDownloadsHistory.ts')
   const visibilitySource = readSource('src/shared/downloads/visibility.ts')
-  const downloadsPageSource = readSource('src/renderer/internal-pages/downloads/main.tsx')
 
   assert.match(typesSource, /DownloadSnapshotState = 'active' \| 'paused' \| 'completed' \| 'cancelled' \| 'interrupted' \| 'failed'/)
   assert.match(typesSource, /progress: DownloadProgress/)
@@ -106,7 +106,6 @@ test('download records expose authoritative snapshot state', () => {
   assert.match(visibilitySource, /DOWNLOADS_BUTTON_COMPLETED_AFFORDANCE_MS = 60 \* 60 \* 1000/)
   assert.match(hookSource, /activeDownload\.progress\.fraction/)
   assert.doesNotMatch(hookSource, /receivedBytes\s*<\s*item\.totalBytes/)
-  assert.match(downloadsPageSource, /switch \(item\.state\)/)
 })
 
 test('electron download snapshot observers unregister before self-removal', (t) => {
@@ -127,17 +126,33 @@ test('electron download snapshot observers unregister before self-removal', (t) 
   )
 })
 
-test('downloads route is canonical sol and chrome downloads aliases to it', () => {
+test('downloads route and view-all action use Chrome downloads instead of a Sol page', () => {
   const urlsSource = readSource('src/shared/internal-pages/urls.ts')
   const runtimeSource = readSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
   const triggerSource = readSource('src/renderer/features/downloads/components/DownloadsTrigger.tsx')
 
   assert.match(urlsSource, /CHROME_DOWNLOADS_URL = 'chrome:\/\/downloads'/)
-  assert.match(urlsSource, /DOWNLOADS_URL = 'sol:\/\/downloads'/)
+  assert.match(urlsSource, /DOWNLOADS_URL = CHROME_DOWNLOADS_URL/)
   assert.match(runtimeSource, /resolveInternalPageAlias\(target\)/)
   assert.match(runtimeSource, /toUserFacingInternalPageUrl\(observedUrl\)/)
-  assert.match(triggerSource, /addTab\(DOWNLOADS_URL\)/)
-  assert.match(urlsSource, /return `\$\{DOWNLOADS_URL\}/)
+  assert.match(triggerSource, /addTab\(CHROME_DOWNLOADS_URL\)/)
+  assert.doesNotMatch(triggerSource, /\bDOWNLOADS_URL\b/)
+  assert.doesNotMatch(runtimeSource, /downloads:list-request/)
+  assert.doesNotMatch(runtimeSource, /downloads:clear/)
+  assert.doesNotMatch(runtimeSource, /downloads:remove/)
+  assert.match(urlsSource, /return `\$\{CHROME_DOWNLOADS_URL\}/)
+})
+
+test('tab manager answers download warning prompts', () => {
+  const source = readSource('src/renderer/features/tabs/runtime/tab-manager.ts')
+
+  assert.match(source, /function downloadWarningKindFromPromptKind/)
+  assert.match(source, /kind === 'download-dangerous'/)
+  assert.match(source, /kind === 'download-insecure'/)
+  assert.match(source, /kind === 'download-mixed-content'/)
+  assert.match(source, /window\.browserShell\?\.downloads\?\.showWarning/)
+  assert.match(source, /prompt\.respond\?\.\(\{ keep: response\?\.action === 'keep' \}\)/)
+  assert.match(source, /respondToDownloadWarningPrompt\(prompt, payload\)/)
 })
 
 test('native downloads refresh file icons after downloads finish', () => {

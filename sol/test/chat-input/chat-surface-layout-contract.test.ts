@@ -27,9 +27,9 @@ const chatSurfaceHelpersPath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/components/chat-surface.helpers.ts',
 )
-const startChatSplitSurfacePath = join(
+const newtabPagePath = join(
   import.meta.dirname,
-  '../../src/renderer/features/shell/components/start-chat-split-surface.tsx',
+  '../../src/renderer/internal-pages/newtab/NewTab.tsx',
 )
 const splitCellPath = join(
   import.meta.dirname,
@@ -296,18 +296,18 @@ test('chat surface layout receives composer content as a slot', async () => {
   )
 })
 
-test('start-chat project dropdown dismisses when focus moves outside it', async () => {
-  const source = await readFile(startChatSplitSurfacePath, 'utf8')
+test('extension newtab project dropdown dismisses when focus moves outside it', async () => {
+  const source = await readFile(newtabPagePath, 'utf8')
 
   assert.match(
     source,
-    /const closeProjectDropdown = React\.useCallback\(\(\) => \{[\s\S]*setProjectDropdownOpen\(false\)/,
-    'start-chat should own an explicit project dropdown dismiss callback',
+    /const \{ activeMenu, cardRef, toggleMenu, closeMenu \} = useNewtabMenuState\(\)/,
+    'extension newtab should centralize menu dismissal state',
   )
   assert.match(
     source,
-    /<ProjectDropdown[\s\S]*onDismiss=\{closeProjectDropdown\}/,
-    'start-chat should pass the dismiss callback into the shared project dropdown',
+    /<ProjectDropdown[\s\S]*onDismiss=\{closeMenu\}/,
+    'extension newtab should pass the dismiss callback into the shared project dropdown',
   )
 })
 
@@ -326,7 +326,7 @@ test('docked chat panel focuses the composer after opening', async () => {
   )
   assert.match(
     source,
-    /window\.requestAnimationFrame\(\(\) => \{[\s\S]*timeoutId = window\.setTimeout\(focusInput, 0\)/,
+    /window\.requestAnimationFrame\(\(\) => \{[\s\S]*window\.setTimeout\(focusInput, 0\)/,
     'docked focus should wait for the panel paint and retry after editor creation',
   )
   assert.match(
@@ -377,11 +377,10 @@ test('fullscreen chat keeps branch row compact below the composer', async () => 
 })
 
 test('fullscreen chat branch shortcut copies the branch and bumps the toast', async () => {
-  const [appSource, branchSource, chatSurfaceSource, startChatSplitSurfaceSource, css] = await Promise.all([
+  const [appSource, branchSource, chatSurfaceSource, css] = await Promise.all([
     readFile(appPath, 'utf8'),
     readFile(chatBranchDropdownPath, 'utf8'),
     readFile(chatSurfacePath, 'utf8'),
-    readFile(startChatSplitSurfacePath, 'utf8'),
     readFile(browserShellCssPath, 'utf8'),
   ])
 
@@ -439,7 +438,6 @@ test('fullscreen chat branch shortcut copies the branch and bumps the toast', as
   assert.match(chatSurfaceSource, /branchCopyToastContextKey\?: string \| number \| null/)
   assert.match(chatSurfaceSource, /branchCopyToastContextKey: activeConversation\.browserTabId/)
   assert.match(chatSurfaceSource, /copyToastContextKey=\{controller\.branchCopyToastContextKey\}/)
-  assert.match(startChatSplitSurfaceSource, /copyToastContextKey=\{browserTabId\}/)
 
   assert.doesNotMatch(css, /\.browser-shell-chat-branch-copy-toast-region/)
   assert.match(css, /\.browser-shell-toast-host\s*\{[^}]*z-index:\s*120;/s)
@@ -457,20 +455,15 @@ test('fullscreen chat branch shortcut copies the branch and bumps the toast', as
 })
 
 test('fullscreen chat input drop animation releases its composited transform after landing', async () => {
-  const [css, startChatSplitSurfaceSource] = await Promise.all([
+  const [css, newtabSource] = await Promise.all([
     readFile(browserShellCssPath, 'utf8'),
-    readFile(startChatSplitSurfacePath, 'utf8'),
+    readFile(newtabPagePath, 'utf8'),
   ])
 
   assert.match(
     css,
     /:root\[data-chat-input-drop-animation='true'\]\s+\[data-browser-shell-chat-presentation='fullscreen'\]\s+\[data-chat-input-frame\]\s*\{\s*animation:\s*browserShellChatInputDropIn 520ms cubic-bezier\(0\.22, 1, 0\.36, 1\) backwards;\s*\}/,
     'drop-in animation should only run while the start-chat transition root flag is present',
-  )
-  assert.match(
-    startChatSplitSurfaceSource,
-    /document\.documentElement\.setAttribute\('data-chat-input-drop-animation', 'true'\)[\s\S]*document\.documentElement\.removeAttribute\('data-chat-input-drop-animation'\)/,
-    'start-chat should set the animation flag before dispatch and remove it after the transition window',
   )
   assert.doesNotMatch(
     css,
@@ -488,43 +481,27 @@ test('fullscreen chat input drop animation releases its composited transform aft
     'drop-in animation should not scale the composer because it makes the input look larger right after send',
   )
   assert.match(
-    css,
-    /\.start-chat-split-surface__logo-ghost--running\s*\{\s*animation:\s*startChatLogoExit 520ms cubic-bezier\(0\.22, 1, 0\.36, 1\) both;\s*\}/,
-    'logo exit should keep the same duration and easing as the input transition',
+    newtabSource,
+    /document\.documentElement\.setAttribute\('data-chat-input-drop-animation', 'true'\)/,
+    'extension-owned newtab should still arm the fullscreen chat composer drop animation before first submit',
   )
-  assert.doesNotMatch(
-    css,
-    /@keyframes startChatLogoExit\s*\{[^@]*transform:/s,
-    'logo exit should fade in place instead of moving through the composer',
+  assert.match(
+    newtabSource,
+    /--browser-shell-chat-input-drop-distance/,
+    'newtab should pass the measured start composer distance to the fullscreen chat composer',
   )
-  assert.doesNotMatch(
-    css,
-    /@keyframes startChatLogoExit\s*\{[^@]*(?:[1-9]\d?)%\s*\{/s,
-    'logo exit should use one continuous fade without a staged intermediate opacity stop',
-  )
+  assert.doesNotMatch(css, /startChatLogoExit/)
 })
 
-test('start-chat composer does not inherit the profile-tinted card glow', async () => {
-  const [css, startChatSplitSurfaceSource] = await Promise.all([
+test('browser shell has no host start-chat composer surface', async () => {
+  const [cellContentSource, css] = await Promise.all([
+    readFile(join(import.meta.dirname, '../../src/renderer/features/shell/components/browser-cell-content.tsx'), 'utf8'),
     readFile(browserShellCssPath, 'utf8'),
-    readFile(startChatSplitSurfacePath, 'utf8'),
   ])
 
-  assert.match(
-    css,
-    /\.start-chat-split-surface\s*\{[^}]*--chat-input-shadow:\s*none;/s,
-    'start-chat uses the shared chat input but should not show a profile-tinted shadow/glow',
-  )
-  assert.match(
-    startChatSplitSurfaceSource,
-    /background:\s*'var\(--newtab-bg\)'/,
-    'start-chat should override ChatPageShell dark background with the plain newtab background token',
-  )
-  assert.match(
-    startChatSplitSurfaceSource,
-    /--chat-page-glow-primary-start-dark' as string\]: 'transparent'[\s\S]*--chat-page-glow-secondary-mid-dark' as string\]: 'transparent'/,
-    'start-chat should suppress ChatPageShell ambient glow variables in dark mode',
-  )
+  assert.doesNotMatch(cellContentSource, /StartChatSplitSurface/)
+  assert.doesNotMatch(cellContentSource, /browser-chat-split-surface-layer/)
+  assert.doesNotMatch(css, /\.browser-chat-split-surface-layer\[data-surface='start-chat'\]/)
 })
 
 test('first fullscreen chat message gets a quick one-shot fade-in', async () => {

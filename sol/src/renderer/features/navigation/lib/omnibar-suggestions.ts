@@ -200,7 +200,7 @@ export function buildTypedSearchFallback(params: {
       fillIntoEdit: trimmed,
       inlineAutocompletion: '',
       type: 'search',
-      allowedToBeDefaultMatch: true,
+      allowedToBeDefaultMatch: false,
     },
   ]
 }

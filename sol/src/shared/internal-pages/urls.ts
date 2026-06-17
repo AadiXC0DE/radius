@@ -1,3 +1,8 @@
+import {
+  buildSolCoreExtensionSurfaceUrl,
+  parseSolCoreExtensionSurfaceUrl,
+} from '../extensions/sol-core-surface-registry'
+
 export const SOL_INTERNAL_PAGE_SCHEME = 'sol'
 export const LEGACY_BROWSER_SHELL_SCHEME = 'browser-shell'
 export const SOL_URL_PREFIX = `${SOL_INTERNAL_PAGE_SCHEME}://`
@@ -7,16 +12,17 @@ export const CHROME_URL_PREFIX = 'chrome://'
 export const NEWTAB_URL = 'sol://chat/'
 export const LEGACY_NEWTAB_URL = 'sol://newtab/'
 export const TERMINAL_URL = 'sol://terminal/'
+export const DIFFS_URL = 'sol://diffs/'
 export const EDITING_EVENTS_URL = 'sol://editing-events'
 export const CHROME_NEWTAB_URL = 'chrome://newtab'
 export const CHROME_NEW_TAB_PAGE_URL = 'chrome://new-tab-page'
-export const DOWNLOADS_URL = 'sol://downloads'
 export const CHROME_DOWNLOADS_URL = 'chrome://downloads'
+export const DOWNLOADS_URL = CHROME_DOWNLOADS_URL
 export const CHROME_PRINT_URL = 'chrome://print'
 
 const SOL_INTERNAL_PAGE_HOSTS = new Set([
   'chat',
-  'downloads',
+  'diffs',
   'editing-events',
   'newtab',
   'tab-tearout-debug',
@@ -30,6 +36,13 @@ export interface TerminalPopoutPageUrlPayload {
   projectPath?: string | null
   projectLabel?: string | null
   allowHomeDirectory?: boolean
+}
+
+export interface ProjectGitDiffPageUrlPayload {
+  projectPath: string
+  projectLabel?: string | null
+  initialFilePath?: string | null
+  turnId?: string | null
 }
 
 function isRootPath(url: URL): boolean {
@@ -57,6 +70,10 @@ function isChromeNewtabAliasRoute(url: URL): boolean {
     isRootPath(url)
 }
 
+function isChromeDownloadsRoute(url: URL): boolean {
+  return url.protocol === 'chrome:' && url.hostname === 'downloads' && isRootPath(url)
+}
+
 export function isNewtabUrl(rawUrl: string | undefined | null): boolean {
   if (!rawUrl) return false
 
@@ -74,12 +91,18 @@ export function isDownloadsUrl(rawUrl: string | undefined | null): boolean {
   try {
     const url = new URL(rawUrl)
     if (isSolInternalPageProtocol(url)) {
-      return isDownloadsInternalPageUrl(url)
+      return isLegacyDownloadsInternalPageUrl(url)
     }
-    if (url.protocol === 'chrome:') {
-      return url.hostname === 'downloads' && (url.pathname === '/' || url.pathname === '')
-    }
+    return isChromeDownloadsRoute(url)
+  } catch {
     return false
+  }
+}
+
+export function isLegacySolDownloadsUrl(rawUrl: string | undefined | null): boolean {
+  if (!rawUrl) return false
+  try {
+    return isLegacyDownloadsInternalPageUrl(new URL(rawUrl))
   } catch {
     return false
   }
@@ -111,14 +134,53 @@ export function buildTerminalPopoutPageUrl(payload: TerminalPopoutPageUrlPayload
   return url.toString()
 }
 
+export function buildSolCoreTerminalPopoutPageUrl(payload: TerminalPopoutPageUrlPayload): string {
+  const query: Record<string, string | boolean | null | undefined> = {
+    scopeId: payload.scopeId,
+    conversationId: payload.conversationId,
+    terminalInstanceId: payload.terminalInstanceId,
+    projectPath: payload.projectPath?.trim() || null,
+    projectLabel: payload.projectLabel?.trim() || null,
+    allowHomeDirectory: payload.allowHomeDirectory ? '1' : null,
+  }
+  return buildSolCoreExtensionSurfaceUrl('terminal', { query }) ?? buildTerminalPopoutPageUrl(payload)
+}
+
+export function buildProjectGitDiffPageUrl(payload: ProjectGitDiffPageUrlPayload): string {
+  const url = new URL(DIFFS_URL)
+  url.searchParams.set('projectPath', payload.projectPath)
+  const projectLabel = payload.projectLabel?.trim()
+  if (projectLabel) url.searchParams.set('projectLabel', projectLabel)
+  const initialFilePath = payload.initialFilePath?.trim()
+  if (initialFilePath) url.searchParams.set('initialFilePath', initialFilePath)
+  const turnId = payload.turnId?.trim()
+  if (turnId) url.searchParams.set('turnId', turnId)
+  return url.toString()
+}
+
+export function buildSolCoreProjectGitDiffPageUrl(payload: ProjectGitDiffPageUrlPayload): string {
+  const query: Record<string, string | null | undefined> = {
+    projectPath: payload.projectPath,
+    projectLabel: payload.projectLabel?.trim() || null,
+    initialFilePath: payload.initialFilePath?.trim() || null,
+    turnId: payload.turnId?.trim() || null,
+  }
+  return buildSolCoreExtensionSurfaceUrl('diffs', { query }) ?? buildProjectGitDiffPageUrl(payload)
+}
+
 export function parseTerminalPopoutPageUrl(
   rawUrl: string | undefined | null,
 ): TerminalPopoutPageUrlPayload | null {
   if (!rawUrl) return null
   try {
-    const url = new URL(rawUrl)
-    if (!isSolInternalPageProtocol(url) || url.hostname !== 'terminal') return null
-    if (!isRootPath(url)) return null
+    const solCoreSurface = parseSolCoreExtensionSurfaceUrl(rawUrl)
+    const url = solCoreSurface?.surfaceName === 'terminal'
+      ? solCoreSurface.url
+      : new URL(rawUrl)
+    if (solCoreSurface?.surfaceName !== 'terminal') {
+      if (!isSolInternalPageProtocol(url) || url.hostname !== 'terminal') return null
+      if (!isRootPath(url)) return null
+    }
 
     const scopeId = url.searchParams.get('scopeId')?.trim()
     const conversationId = url.searchParams.get('conversationId')?.trim()
@@ -138,6 +200,32 @@ export function parseTerminalPopoutPageUrl(
   }
 }
 
+export function parseProjectGitDiffPageUrl(
+  rawUrl: string | undefined | null,
+): ProjectGitDiffPageUrlPayload | null {
+  if (!rawUrl) return null
+  try {
+    const solCoreSurface = parseSolCoreExtensionSurfaceUrl(rawUrl)
+    const url = solCoreSurface?.surfaceName === 'diffs'
+      ? solCoreSurface.url
+      : new URL(rawUrl)
+    if (solCoreSurface?.surfaceName !== 'diffs') {
+      if (!isSolInternalPageProtocol(url) || url.hostname !== 'diffs') return null
+      if (!isRootPath(url)) return null
+    }
+    const projectPath = url.searchParams.get('projectPath')?.trim()
+    if (!projectPath) return null
+    return {
+      projectPath,
+      projectLabel: url.searchParams.get('projectLabel')?.trim() || null,
+      initialFilePath: url.searchParams.get('initialFilePath')?.trim() || null,
+      turnId: url.searchParams.get('turnId')?.trim() || null,
+    }
+  } catch {
+    return null
+  }
+}
+
 function urlSuffix(url: URL): string {
   return `${url.pathname}${url.search}${url.hash}`
 }
@@ -150,7 +238,37 @@ function chromeUrlFor(url: URL): string {
   return `${CHROME_URL_PREFIX}${url.host}${urlSuffix(url)}`
 }
 
-function isDownloadsInternalPageUrl(url: URL): boolean {
+function solAliasUrlForSolCoreSurface(surfaceName: string, url: URL): string | null {
+  if (surfaceName === 'chat') return `${NEWTAB_URL}${url.search}${url.hash}`
+  if (surfaceName === 'terminal') return `${TERMINAL_URL}${url.search}${url.hash}`
+  if (surfaceName === 'diffs') return `${DIFFS_URL}${url.search}${url.hash}`
+  return null
+}
+
+function buildSolCoreSurfaceUrlForSolAlias(url: URL): string | null {
+  if (!isSolInternalPageProtocol(url)) return null
+  if (url.hostname === 'chat') {
+    return buildSolCoreExtensionSurfaceUrl('chat', {
+      query: url.searchParams,
+      hash: url.hash,
+    })
+  }
+  if (url.hostname === 'terminal') {
+    return buildSolCoreExtensionSurfaceUrl('terminal', {
+      query: url.searchParams,
+      hash: url.hash,
+    })
+  }
+  if (url.hostname === 'diffs') {
+    return buildSolCoreExtensionSurfaceUrl('diffs', {
+      query: url.searchParams,
+      hash: url.hash,
+    })
+  }
+  return null
+}
+
+function isLegacyDownloadsInternalPageUrl(url: URL): boolean {
   return isSolInternalPageProtocol(url) &&
     url.hostname === 'downloads' &&
     (isRootPath(url) || url.pathname === '/index.html')
@@ -163,8 +281,8 @@ function canonicalSolInternalPageUrl(url: URL): string | null {
     return `${NEWTAB_URL}${url.search}${url.hash}`
   }
 
-  if (isDownloadsInternalPageUrl(url)) {
-    return `${DOWNLOADS_URL}${url.search}${url.hash}`
+  if (isLegacyDownloadsInternalPageUrl(url)) {
+    return `${CHROME_DOWNLOADS_URL}${url.search}${url.hash}`
   }
 
   if (!isSolInternalPageHost(url)) return null
@@ -178,11 +296,18 @@ export function resolveInternalPageAlias(rawUrl: string): string {
   try {
     const url = new URL(input)
     if (isChromeNewtabAliasRoute(url) || isSolNewtabRoute(url)) {
+      const solCoreChatUrl = buildSolCoreExtensionSurfaceUrl('chat', {
+        query: url.searchParams,
+        hash: url.hash,
+      })
+      if (solCoreChatUrl) return solCoreChatUrl
       return `${NEWTAB_URL}${url.search}${url.hash}`
     }
-    if (url.protocol === 'chrome:' && url.hostname === 'downloads' && isRootPath(url)) {
-      return `${DOWNLOADS_URL}${url.search}${url.hash}`
+    if (isChromeDownloadsRoute(url)) {
+      return `${CHROME_DOWNLOADS_URL}${url.search}${url.hash}`
     }
+    const solCoreSurfaceUrl = buildSolCoreSurfaceUrlForSolAlias(url)
+    if (solCoreSurfaceUrl) return solCoreSurfaceUrl
     if (url.protocol === `${LEGACY_BROWSER_SHELL_SCHEME}:`) {
       return canonicalSolInternalPageUrl(url) ?? solUrlFor(url)
     }
@@ -223,12 +348,16 @@ export function toUserFacingInternalPageUrl(rawUrl: string | undefined | null): 
 
   try {
     const url = new URL(input)
+    const solCoreSurface = parseSolCoreExtensionSurfaceUrl(input)
+    if (solCoreSurface) {
+      return solAliasUrlForSolCoreSurface(solCoreSurface.surfaceName, solCoreSurface.url) ?? input
+    }
     if (url.protocol === 'chrome:') {
       if (isChromeNewtabAliasRoute(url)) {
         return `${NEWTAB_URL}${url.search}${url.hash}`
       }
-      if (url.hostname === 'downloads' && isRootPath(url)) {
-        return `${DOWNLOADS_URL}${url.search}${url.hash}`
+      if (isChromeDownloadsRoute(url)) {
+        return `${CHROME_DOWNLOADS_URL}${url.search}${url.hash}`
       }
       return `${SOL_URL_PREFIX}${url.host}${urlSuffix(url)}`
     }

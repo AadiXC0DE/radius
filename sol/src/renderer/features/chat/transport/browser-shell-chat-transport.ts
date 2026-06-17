@@ -9,6 +9,7 @@ import type {
 
 import { getBrowserShellChatContext } from '../host/browser-shell-chat-context-registry'
 import { browserShellSolTurnStore } from '../host/browser-shell-sol-turn-store'
+import { debugChatSend, warnChatSend } from '../debug/chat-send-debug-log'
 import { resolveChatRequestActiveTurnIndex } from './chat-turn-index'
 
 interface AsyncChunkQueue<T> {
@@ -113,6 +114,34 @@ function nowMs(): number {
     : Date.now()
 }
 
+function elapsedSince(startedAt: number): number {
+  return Math.round(nowMs() - startedAt)
+}
+
+function summarizeRequestMessages(request: ChatRequest<ChatMessage>): Record<string, unknown> {
+  const messages = request.messages ?? []
+  const lastMessage = messages[messages.length - 1]
+  const textLength = (lastMessage?.parts ?? []).reduce((total, part) => {
+    if (!part || typeof part !== 'object') return total
+    const typed = part as { type?: unknown; text?: unknown }
+    return total + (typed.type === 'text' && typeof typed.text === 'string' ? typed.text.length : 0)
+  }, 0)
+  return {
+    messageCount: messages.length,
+    lastRole: lastMessage?.role ?? null,
+    lastTextLength: textLength,
+  }
+}
+
+function summarizeEventBatch(events: CanonicalSolAgentEvent[]): Record<string, unknown> {
+  return {
+    eventCount: events.length,
+    firstSeq: events[0]?.seq ?? null,
+    lastSeq: events[events.length - 1]?.seq ?? null,
+    kinds: [...new Set(events.map((event) => event.kind))].slice(0, 8),
+  }
+}
+
 type SolSteerImage = { type: 'image'; data: string; mimeType: string }
 
 type ActiveTurnControl = {
@@ -202,12 +231,28 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
 
   async sendEvents(request, options): Promise<AsyncIterable<UIMessageChunk<ChatMessage>>> {
     const sessionId = request.id
+    debugChatSend('chat-transport:send-events-enter', {
+      scopeId: request.scopeId,
+      sessionId: sessionId ?? null,
+      provider: request.provider ?? null,
+      model: request.model ?? null,
+      hasAbortSignal: Boolean(options?.signal),
+      ...summarizeRequestMessages(request),
+    })
     if (!sessionId) {
+      warnChatSend('chat-transport:missing-session-id', {
+        scopeId: request.scopeId,
+        ...summarizeRequestMessages(request),
+      })
       throw new Error('Missing chat session id')
     }
 
     const context = getBrowserShellChatContext(request.scopeId, sessionId)
     if (!context) {
+      warnChatSend('chat-transport:missing-host-context', {
+        scopeId: request.scopeId,
+        sessionId,
+      })
       throw new Error('Missing browser-shell chat host context')
     }
 
@@ -232,6 +277,23 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
     let flushScheduled = false
     const controlKey = activeTurnControlKey(context.identity.scopeId, sessionId)
     let abortListener: (() => void) | undefined
+
+    debugChatSend('chat-transport:context-resolved', {
+      requestId,
+      scopeId: context.identity.scopeId,
+      sessionId,
+      conversationId: context.identity.conversationId,
+      cwdPath: context.identity.cwdPath ?? null,
+      projectPath: context.identity.projectPath ?? null,
+      provider: context.runtime.provider,
+      model: context.runtime.model,
+      intelligenceLevel: context.runtime.intelligenceLevel,
+      speed: context.runtime.speed,
+      agentExecutionMode: context.runtime.agentExecutionMode,
+      openBrowserTabCount: context.openBrowserTabs?.length ?? 0,
+      hasCurrentBrowserTab: Boolean(context.currentBrowserTab),
+      hasBrowserUrl: Boolean(context.browserUrl),
+    })
 
     const pushAssistantTextCompatibilityChunk = (event: CanonicalSolAgentEvent) => {
       if (event.kind !== 'message.delta' && event.kind !== 'message.completed') return
@@ -267,7 +329,21 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
         if (aborted) return
         if (seenEventIds.has(event.eventId)) continue
         if (event.seq > lastSeq + 1 && turnId) {
+          debugChatSend('chat-transport:sequence-gap-resume-request', {
+            requestId: activeRequestId,
+            turnId,
+            lastSeq,
+            incomingSeq: event.seq,
+          })
           const replay = await window.browserShell.chatTurnResume({ turnId, afterSeq: lastSeq })
+          debugChatSend('chat-transport:sequence-gap-resume-response', {
+            requestId: activeRequestId,
+            turnId,
+            ok: replay.ok,
+            eventCount: replay.events.length,
+            hasEnd: Boolean(replay.end),
+            error: replay.error ?? null,
+          })
           if (replay.ok && replay.events.length > 0) {
             await processCanonicalEvents(replay.events)
           }
@@ -282,6 +358,12 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
         pushAssistantTextCompatibilityChunk(event)
       }
       if (acceptedEvents.length > 0 && turnId) {
+        debugChatSend('chat-transport:events-accepted', {
+          requestId: activeRequestId,
+          turnId,
+          lastSeq,
+          ...summarizeEventBatch(acceptedEvents),
+        })
         browserShellSolTurnStore.applyEvents({
           scopeId: context.identity.scopeId,
           sessionId,
@@ -323,6 +405,11 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
 
     const queueCanonicalEvents = (events: CanonicalSolAgentEvent[]) => {
       if (aborted || finished || events.length === 0) return
+      debugChatSend('chat-transport:events-queued', {
+        requestId: activeRequestId,
+        turnId,
+        ...summarizeEventBatch(events),
+      })
       pendingEvents.push(...events)
       schedulePendingFlush()
     }
@@ -350,15 +437,29 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       if (!turnId || finished || resumeInFlight) return
       resumeInFlight = true
       try {
+        debugChatSend('chat-transport:resume-poll-request', {
+          requestId: activeRequestId,
+          turnId,
+          lastSeq,
+        })
         const replay = await window.browserShell.chatTurnResume({ turnId, afterSeq: lastSeq })
+        debugChatSend('chat-transport:resume-poll-response', {
+          requestId: activeRequestId,
+          turnId,
+          ok: replay.ok,
+          eventCount: replay.events.length,
+          hasEnd: Boolean(replay.end),
+          error: replay.error ?? null,
+        })
         if (!replay.ok) return
         if (replay.events.length > 0) queueCanonicalEvents(replay.events)
         if (replay.end) finishFromPayload(replay.end)
       } catch (error) {
-        console.warn(
-          '[browser-shell-chat-transport] failed to resume chat turn',
-          error instanceof Error ? error.message : String(error),
-        )
+        warnChatSend('chat-transport:resume-poll-failed', {
+          requestId: activeRequestId,
+          turnId,
+          message: error instanceof Error ? error.message : String(error),
+        })
       } finally {
         resumeInFlight = false
       }
@@ -374,6 +475,15 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
     const finishFromPayload = (payload: BrowserShellChatEndPayload) => {
       if (finished) return
       finished = true
+      debugChatSend('chat-transport:finish-payload', {
+        requestId: activeRequestId,
+        turnId,
+        ok: payload.ok,
+        reason: payload.reason ?? null,
+        message: payload.message ?? null,
+        durationMs: payload.durationMs ?? null,
+        elapsedMs: elapsedSince(sendStartedAt),
+      })
       detachTurnListeners()
       flushPendingEvents(true)
       void processing.then(() => {
@@ -395,13 +505,35 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
     }
 
     const installTurnListeners = (id: string) => {
+      debugChatSend('chat-transport:install-turn-listeners', {
+        requestId: activeRequestId,
+        turnId: id,
+      })
       offEvents = window.browserShell.onChatTurnEvents(id, (payload) => {
+        debugChatSend('chat-transport:ipc-events-received', {
+          requestId: activeRequestId,
+          turnId: id,
+          ...summarizeEventBatch(payload.events),
+        })
         queueCanonicalEvents(payload.events)
       })
-      offEnd = window.browserShell.onChatTurnEnd(id, finishFromPayload)
+      offEnd = window.browserShell.onChatTurnEnd(id, (payload) => {
+        debugChatSend('chat-transport:ipc-end-received', {
+          requestId: activeRequestId,
+          turnId: id,
+          ok: payload.ok,
+          reason: payload.reason ?? null,
+          message: payload.message ?? null,
+        })
+        finishFromPayload(payload)
+      })
     }
 
     const cancelTurn = () => {
+      debugChatSend('chat-transport:cancel-turn', {
+        requestId: activeRequestId,
+        turnId,
+      })
       if (turnId) window.browserShell.chatTurnCancel({ turnId, requestId: activeRequestId })
       else window.browserShell.chatTurnCancel({ requestId: activeRequestId })
     }
@@ -417,6 +549,10 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
     }
 
     const abortTurn = () => {
+      warnChatSend('chat-transport:abort-turn', {
+        requestId: activeRequestId,
+        turnId,
+      })
       cancelTurn()
       if (finished) return
       aborted = true
@@ -436,6 +572,16 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       options.signal.addEventListener('abort', abortListener, { once: true })
     }
 
+    debugChatSend('chat-transport:turn-start-request', {
+      requestId,
+      conversationId: context.identity.conversationId,
+      sessionId,
+      scopeId: context.identity.scopeId,
+      provider: context.runtime.provider,
+      model: context.runtime.model,
+      chatTitleLength: extractChatTitle(request)?.length ?? 0,
+    })
+    const turnStartStartedAt = nowMs()
     const startResult = await window.browserShell.chatTurnStart({
       requestId,
       conversationId: context.identity.conversationId,
@@ -443,6 +589,15 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       chatTitle: extractChatTitle(request),
       context,
       request: withRuntimeRequestFields(request, context),
+    })
+    debugChatSend('chat-transport:turn-start-response', {
+      requestId,
+      ok: startResult.ok,
+      turnId: startResult.turnId ?? null,
+      responseRequestId: startResult.requestId ?? null,
+      eventCount: startResult.events?.length ?? 0,
+      error: startResult.error ?? null,
+      elapsedMs: elapsedSince(turnStartStartedAt),
     })
 
     if (!startResult.ok) {
@@ -467,12 +622,26 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       turnId: activeTurnId,
       requestId: activeRequestId,
       steer: async ({ text, message, images }) => {
+        debugChatSend('chat-transport:steer-request', {
+          requestId: activeRequestId,
+          turnId: activeTurnId,
+          textLength: text.length,
+          imageCount: images?.length ?? 0,
+        })
         queue.push({ type: 'append-message', message })
+        const steerStartedAt = nowMs()
         const response = await window.browserShell.chatTurnSteer({
           turnId: activeTurnId,
           requestId: activeRequestId,
           message: text,
           ...(images?.length ? { images } : {}),
+        })
+        debugChatSend('chat-transport:steer-response', {
+          requestId: activeRequestId,
+          turnId: activeTurnId,
+          ok: response.ok,
+          error: response.error ?? null,
+          elapsedMs: elapsedSince(steerStartedAt),
         })
         if (!response.ok) {
           throw new Error(response.error ?? 'Failed to steer chat turn')
@@ -497,7 +666,20 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       throw createAbortError()
     }
     queueCanonicalEvents(startResult.events ?? [])
+    debugChatSend('chat-transport:turn-continue-request', {
+      requestId: activeRequestId,
+      turnId,
+    })
+    const turnContinueStartedAt = nowMs()
     const continued = await window.browserShell.chatTurnContinue({ turnId })
+    debugChatSend('chat-transport:turn-continue-response', {
+      requestId: activeRequestId,
+      turnId,
+      ok: continued.ok,
+      error: continued.error ?? null,
+      elapsedMs: elapsedSince(turnContinueStartedAt),
+      totalElapsedMs: elapsedSince(sendStartedAt),
+    })
     if (finished || options?.signal?.aborted) {
       throw createAbortError()
     }

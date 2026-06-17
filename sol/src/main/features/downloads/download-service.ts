@@ -1,4 +1,3 @@
-import fs from 'node:fs'
 import path from 'node:path'
 
 import {
@@ -77,36 +76,6 @@ function deriveDisplayFilename(item: DownloadItem, fallback: string): string {
     return toFilesystemSafeFilename(path.basename(savePath))
   }
   return deriveFilename(item) || fallback
-}
-
-function resolveDownloadsDirectory(): string {
-  const override = process.env.BSHELL_DOWNLOADS_DIR?.trim()
-  if (override) return override
-
-  try {
-    const homeDownloads = path.join(app.getPath('home'), 'Downloads')
-    fs.mkdirSync(homeDownloads, { recursive: true })
-    return homeDownloads
-  } catch {
-    return app.getPath('downloads')
-  }
-}
-
-function resolveUniqueDownloadPath(item: DownloadItem): string {
-  const downloadsDirectory = resolveDownloadsDirectory()
-  const filename = deriveFilename(item)
-  const extension = path.extname(filename)
-  const baseName = path.basename(filename, extension)
-
-  let attempt = 0
-  while (true) {
-    const candidateName = attempt === 0 ? filename : `${baseName} (${attempt})${extension}`
-    const candidatePath = path.join(downloadsDirectory, candidateName)
-    if (!fs.existsSync(candidatePath)) {
-      return candidatePath
-    }
-    attempt += 1
-  }
 }
 
 function statusFromSnapshotState(state: DownloadSnapshotState): DownloadStatus {
@@ -313,14 +282,6 @@ export class DownloadService {
 
     ses.on('will-download', (_event, item) => {
       if (!isNewProgressingDownload(item)) return
-      try {
-        if (!item.getSavePath()) {
-          item.setSavePath(resolveUniqueDownloadPath(item))
-        }
-      } catch {
-        item.setSavePath(resolveUniqueDownloadPath(item))
-      }
-
       if (typeof snapshotSession.getDownloadSnapshots === 'function') return
 
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`

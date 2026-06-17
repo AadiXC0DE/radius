@@ -1,11 +1,15 @@
 import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '../chat/contracts.ts'
+import { parseSolCoreExtensionSurfaceUrl } from '../extensions/sol-core-surface-registry.ts'
 import type { BrowserShellWorkspaceKind } from '../worktrees/contracts'
 
 export const NEWTAB_START_CHAT_COMMAND_ORIGIN = 'sol://chat'
 export const LEGACY_NEWTAB_START_CHAT_COMMAND_ORIGIN = 'sol://newtab'
 
 function isNewtabCommandUrl(url: URL): boolean {
+  if (parseSolCoreExtensionSurfaceUrl(url.toString())?.surfaceName === 'chat') {
+    return true
+  }
   return (url.protocol === 'sol:' || url.protocol === 'browser-shell:') &&
     (url.hostname === 'chat' || url.hostname === 'newtab')
 }
@@ -105,9 +109,11 @@ export function parseNewtabStartChatCommandUrl(rawUrl: string | undefined): stri
     if (!rawUrl) return null
     const url = new URL(rawUrl)
     if (!isNewtabCommandUrl(url)) return null
-    const isLegacyPathCommand = url.pathname === '/start-chat'
+    const isSolCoreChatCommand = parseSolCoreExtensionSurfaceUrl(rawUrl)?.surfaceName === 'chat'
+    const isLegacyPathCommand = !isSolCoreChatCommand && url.pathname === '/start-chat'
     const isRoutedQueryCommand =
-      (url.pathname === '/' || url.pathname === '') && url.searchParams.get('startChat') === '1'
+      (isSolCoreChatCommand || url.pathname === '/' || url.pathname === '') &&
+      url.searchParams.get('startChat') === '1'
     if (!isLegacyPathCommand && !isRoutedQueryCommand) return null
     const prompt = url.searchParams.get('prompt')?.trim()
     return prompt || null

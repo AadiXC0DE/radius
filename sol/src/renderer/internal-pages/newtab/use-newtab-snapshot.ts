@@ -61,7 +61,10 @@ export function parseProjectAttachmentFromQuery(
 }
 
 function initialTabSnapshot(info: ProjectAttachmentSource): NewtabTabSnapshot {
-  return { projectAttachment: parseProjectAttachmentFromQuery(info) }
+  return {
+    browserTabId: null,
+    projectAttachment: parseProjectAttachmentFromQuery(info),
+  }
 }
 
 export function useNewtabSnapshot(info: ProjectAttachmentSource) {

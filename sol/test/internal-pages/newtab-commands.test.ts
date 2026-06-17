@@ -15,6 +15,7 @@ import {
   sendNewtabSetDefaultBrowser,
   sendNewtabStartChat,
 } from '../../src/shared/internal-pages/newtab-commands.ts'
+import { buildSolCoreExtensionSurfaceUrl } from '../../src/shared/extensions/sol-core-surface-registry.ts'
 
 const commandHandlersPath = join(
   import.meta.dirname,
@@ -35,10 +36,6 @@ const contentViewControlsPath = join(
 const newtabPagePath = join(
   import.meta.dirname,
   '../../src/renderer/internal-pages/newtab/NewTab.tsx',
-)
-const startChatSurfacePath = join(
-  import.meta.dirname,
-  '../../src/renderer/features/shell/components/start-chat-split-surface.tsx',
 )
 const newtabHostBridgePath = join(
   import.meta.dirname,
@@ -80,8 +77,12 @@ const browserShellStylesPath = join(
 test('newtab start-chat parser extracts the prompt from a chat-command URL', () => {
   const routedUrl = 'sol://chat/?startChat=1&prompt=hello%20browser%20shell'
   const legacyUrl = 'sol://newtab/start-chat?prompt=hello%20browser%20shell'
+  const extensionUrl = buildSolCoreExtensionSurfaceUrl('chat', {
+    query: { startChat: '1', prompt: 'hello browser shell' },
+  })
   assert.equal(parseNewtabStartChatCommandUrl(routedUrl), 'hello browser shell')
   assert.equal(parseNewtabStartChatCommandUrl(legacyUrl), 'hello browser shell')
+  assert.equal(parseNewtabStartChatCommandUrl(extensionUrl ?? undefined), 'hello browser shell')
   assert.equal(
     parseNewtabStartChatCommandUrl('browser-shell://chat/?startChat=1&prompt=old%20scheme'),
     'old scheme',
@@ -103,8 +104,13 @@ test('newtab start-chat parser ignores unrelated URLs', () => {
 
 test('newtab start-chat hash parser extracts the prompt from same-page fallback URLs', () => {
   const url = 'sol://chat/#start-chat-123?prompt=hello%20fallback&htmlContent=%3Cp%3Ehello%20fallback%3C%2Fp%3E'
+  const extensionUrl = buildSolCoreExtensionSurfaceUrl('chat', {
+    hash: 'start-chat-123?prompt=hello%20fallback&htmlContent=%3Cp%3Ehello%20fallback%3C%2Fp%3E',
+  })
   assert.equal(parseNewtabStartChatHashCommandUrl(url), 'hello fallback')
+  assert.equal(parseNewtabStartChatHashCommandUrl(extensionUrl ?? undefined), 'hello fallback')
   assert.equal(parseNewtabStartChatHtmlContentFromHashUrl(url), '<p>hello fallback</p>')
+  assert.equal(parseNewtabStartChatHtmlContentFromHashUrl(extensionUrl ?? undefined), '<p>hello fallback</p>')
   assert.equal(parseNewtabStartChatHashCommandUrl('sol://newtab/#start-chat-123?prompt=legacy'), 'legacy')
   assert.equal(parseNewtabStartChatHashCommandUrl('browser-shell://newtab/#start-chat-123?prompt=old'), 'old')
   assert.equal(parseNewtabStartChatHashCommandUrl('sol://newtab/#attach-project-123'), null)
@@ -337,7 +343,6 @@ test('newtab start-chat carries image attachments through the typed bridge only'
 
 test('newtab image attachments flow from picker and drop into the seeded chat send', async () => {
   const newtabPageSource = await readFile(newtabPagePath, 'utf8')
-  const startChatSurfaceSource = await readFile(startChatSurfacePath, 'utf8')
   const hostBridgeSource = await readFile(newtabHostBridgePath, 'utf8')
   const subscriptionSource = await readFile(newtabStartChatSubscriptionPath, 'utf8')
   const routingSource = await readFile(chatTabRoutingPath, 'utf8')
@@ -363,19 +368,9 @@ test('newtab image attachments flow from picker and drop into the seeded chat se
     'dropped images on internal newtab should become outbound data URLs',
   )
   assert.match(
-    startChatSurfaceSource,
-    /ACCEPTED_BROWSER_SHELL_IMAGE_TYPES/,
-    'inline start-chat surface should expose the same image file picker as chat',
-  )
-  assert.match(
-    startChatSurfaceSource,
-    /materializeImageAttachmentsForSend/,
-    'inline start-chat surface should materialize image blobs before dispatch',
-  )
-  assert.match(
-    startChatSurfaceSource,
-    /imageAttachments\.length \? \{ imageAttachments \}/,
-    'inline start-chat dispatch should carry selected or dropped images',
+    newtabPageSource,
+    /sendNewtabStartChat\(post,[\s\S]*imageAttachments\)/,
+    'extension newtab dispatch should carry selected or dropped images',
   )
   assert.match(
     hostBridgeSource,
@@ -511,10 +506,12 @@ test('newtab composer has the same file drop affordance as chat inputs', async (
 
   assert.match(styles, /\.newtab-composer-shell\s*\{[^}]*display: flex/)
   assert.match(styles, /\.newtab-composer-shell\s*\{[^}]*background: var\(--newtab-card-bg\)/)
+  assert.match(styles, /\.newtab-composer-shell\s*\{[^}]*box-shadow: none/)
   assert.match(styles, /\.newtab-composer-shell\s*\{[^}]*min-height: 106px/)
   assert.match(styles, /\.newtab-card--has-attachments \.newtab-composer-shell\s*\{[^}]*min-height: 178px/)
   const newtabDropStyle = styles.match(/\.newtab-composer-shell\[data-newtab-file-drop-active='true'\]\s*\{[^}]*\}/)?.[0] ?? ''
   assert.match(newtabDropStyle, /border-color: rgb\(96 165 250\)/)
+  assert.match(newtabDropStyle, /box-shadow: none/)
   assert.doesNotMatch(newtabDropStyle, /0 0 0 2px/, 'newtab drop stroke should match the normal input border width')
   const sharedDropStyle = styles.match(/\.browser-shell-chat-input-drop-outline\s*\{[^}]*\}/)?.[0] ?? ''
   assert.match(sharedDropStyle, /border-color: rgb\(96 165 250\)/)
@@ -624,18 +621,24 @@ test('newtab open-url commands resolve sol chrome-webui aliases before navigatio
   )
 })
 
-test('start-chat submissions replace the empty start page with the conversation URL', async () => {
+test('start-chat submissions activate the current chat extension page in place', async () => {
   const source = await readFile(commandHandlersPath, 'utf8')
+  const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
 
   assert.match(
     source,
     /handleStartChat[\s\S]*navigationMode: 'replace'/,
-    'typed Enter submit should replace the empty chat start URL',
+    'typed Enter submit should request replace semantics for the current chat tab',
   )
   assert.match(
     source,
     /parseNewtabStartChatHashCommandUrl\(rawUrl\)[\s\S]*navigationMode: 'replace'/,
     'same-page hash fallback should match typed Enter submit semantics',
+  )
+  assert.match(
+    runtimeSource,
+    /isSolCoreChatInPlaceRouteTransition\(wc\.url, loadTarget\)/,
+    'Sol Core chat transitions should stay inside the mounted extension page',
   )
 })
 

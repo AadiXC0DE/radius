@@ -7,11 +7,11 @@ import {
 } from '@renderer/features/contentview/lib/devtools-mode'
 import { isValidAddressBarUrl, normalizeAddressBarInput } from '@renderer/features/navigation/lib/url'
 import {
-  isDownloadsUrl,
   isPrintPreviewUrl,
   resolveInternalPageAlias,
   toUserFacingInternalPageUrl,
 } from '@shared/internal-pages/urls'
+import { parseSolCoreExtensionSurfaceUrl } from '@shared/extensions/sol-core-surface-registry'
 import {
   captureActiveTabThumbnail,
   pruneTabThumbnails,
@@ -837,6 +837,29 @@ async function resolveTargetUrl(
   return normalizeAddressBarInput(query, isValidAddressBarUrl)
 }
 
+function canReplaceHistoryInPlace(
+  currentRawUrl: string | undefined,
+  targetRawUrl: string,
+): boolean {
+  if (!currentRawUrl) return false
+  try {
+    const currentUrl = new URL(currentRawUrl)
+    const targetUrl = new URL(targetRawUrl)
+    return currentUrl.protocol === targetUrl.protocol && currentUrl.host === targetUrl.host
+  } catch {
+    return false
+  }
+}
+
+function isSolCoreChatInPlaceRouteTransition(
+  currentRawUrl: string | undefined,
+  targetRawUrl: string,
+): boolean {
+  const currentSurface = parseSolCoreExtensionSurfaceUrl(currentRawUrl)
+  const targetSurface = parseSolCoreExtensionSurfaceUrl(targetRawUrl)
+  return currentSurface?.surfaceName === 'chat' && targetSurface?.surfaceName === 'chat'
+}
+
 type LoadedPersistedSnapshot = {
   snapshot: PersistedTabGroupsSnapshot | null
   consumedExplicitRestoreSnapshot: boolean
@@ -1205,108 +1228,6 @@ function siteDetailsSettingsUrlFor(currentUrl: string | undefined): string {
     return `${SITE_DETAILS_SETTINGS_URL}${encodeURIComponent(site)}`
   } catch {
     return `${SITE_DETAILS_SETTINGS_URL}${encodeURIComponent(value)}`
-  }
-}
-
-function postToInternalPage(
-  webContents: WebContentsHandle,
-  channel: string,
-  payload: unknown,
-): void {
-  const typed = webContents as BrowserWebContentsHandle
-  const postMessage = typed.internalPages?.postMessage ?? typed.internalPages?.send
-  if (postMessage) {
-    postMessage.call(typed.internalPages, channel, payload)
-    return
-  }
-  typed.sendToInternalPage?.(channel, payload)
-}
-
-function isDownloadsInternalPageInfo(info: unknown): boolean {
-  const page = info as { path?: unknown; pattern?: unknown; url?: unknown } | null
-  return page?.path === '/downloads' ||
-    page?.pattern === '/downloads' ||
-    (typeof page?.url === 'string' && isDownloadsUrl(page.url))
-}
-
-function isLegacyDownloadsFallbackPage(webContents: WebContentsHandle): boolean {
-  const typed = webContents as BrowserWebContentsHandle
-  if (isDownloadsInternalPageInfo(typed.internalPages?.getInfo?.())) return true
-  return isDownloadsUrl(webContents.url || '')
-}
-
-function postDownloadsListToInternalPage(webContents: WebContentsHandle): void {
-  const requestId = `host-refresh-${Date.now()}-${Math.random().toString(36).slice(2)}`
-  void window.browserShell.downloads.list().then((downloads) => {
-    postToInternalPage(webContents, 'downloads:list-response', { requestId, downloads })
-  })
-}
-
-function installDownloadsActionFallback(webContents: WebContentsHandle): () => void {
-  const typed = webContents as BrowserWebContentsHandle
-  if (typeof typed.executeJavaScript !== 'function') return () => {}
-  const executeJavaScript = typed.executeJavaScript.bind(typed)
-
-  void executeJavaScript(`
-    (() => {
-      if (window.__browserShellDownloadsActionFallbackInstalled) return true;
-      window.__browserShellDownloadsActionFallbackInstalled = true;
-      window.__browserShellDownloadsActionQueue = [];
-      document.addEventListener('click', (event) => {
-        const target = event.target && event.target.closest
-          ? event.target.closest('[data-download-action]')
-          : null;
-        if (!target) return;
-        const action = target.getAttribute('data-download-action');
-        if (!action) return;
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        window.__browserShellDownloadsActionQueue.push({
-          action,
-          id: target.getAttribute('data-download-id') || '',
-        });
-      }, true);
-      return true;
-    })()
-  `).catch(() => {})
-
-  const drain = () => {
-    void executeJavaScript<Array<{ action: string; id: string }>>(`
-      (() => {
-        const queue = Array.isArray(window.__browserShellDownloadsActionQueue)
-          ? window.__browserShellDownloadsActionQueue
-          : [];
-        window.__browserShellDownloadsActionQueue = [];
-        return queue;
-      })()
-    `).then((actions) => {
-      for (const entry of actions ?? []) {
-        const id = String(entry?.id ?? '')
-        switch (entry?.action) {
-          case 'clear':
-            void window.browserShell.downloads.clear().then(() => {
-              postToInternalPage(webContents, 'downloads:cleared', {})
-            })
-            break
-          case 'remove':
-            void window.browserShell.downloads.remove(id).then(({ success }) => {
-              postToInternalPage(webContents, 'downloads:removed', { id, success })
-            })
-            break
-          case 'open':
-            void window.browserShell.downloads.open(id)
-            break
-          case 'show-in-folder':
-            void window.browserShell.downloads.showInFolder(id)
-            break
-        }
-      }
-    }).catch(() => {})
-  }
-
-  const intervalId = window.setInterval(drain, 100)
-  return () => {
-    window.clearInterval(intervalId)
   }
 }
 
@@ -2783,13 +2704,7 @@ export function useContentViewRuntime(options: {
     if (!activeWebContents) return
     const typed = activeWebContents as BrowserWebContentsHandle
     const newtabCommands = buildNewtabCommands(activeWebContents)
-    let downloadsActionFallbackCleanup: (() => void) | null = null
     let disposed = false
-    const installDownloadsFallbackForCurrentPage = () => {
-      if (!isLegacyDownloadsFallbackPage(activeWebContents)) return
-      downloadsActionFallbackCleanup?.()
-      downloadsActionFallbackCleanup = installDownloadsActionFallback(activeWebContents)
-    }
 
     const unsubscribeState = activeWebContents.observeState((state) => {
       const currentActiveTabId = activeWebContents.id
@@ -2908,9 +2823,6 @@ export function useContentViewRuntime(options: {
           }
         }, 250)
       }
-      if (loadFinished && isLegacyDownloadsFallbackPage(activeWebContents)) {
-        installDownloadsFallbackForCurrentPage()
-      }
     })
 
     const internalPageUnsubscribers: Array<() => void> = []
@@ -2923,35 +2835,6 @@ export function useContentViewRuntime(options: {
           const payload = toInternalPageMessagePayload(rawPayload)
           const url = String(payload?.url || '')
           if (url) activeWebContents.loadURL(resolveInternalPageAlias(url))
-        }),
-        onInternalPageMessage('downloads:list-request', (rawPayload: unknown) => {
-          const payload = toInternalPageMessagePayload(rawPayload)
-          const requestId = String(payload?.requestId ?? '')
-          void window.browserShell.downloads.list().then((downloads) => {
-            postToInternalPage(activeWebContents, 'downloads:list-response', { requestId, downloads })
-          })
-        }),
-        onInternalPageMessage('downloads:clear', () => {
-          void window.browserShell.downloads.clear().then(() => {
-            postToInternalPage(activeWebContents, 'downloads:cleared', {})
-          })
-        }),
-        onInternalPageMessage('downloads:remove', (rawPayload: unknown) => {
-          const payload = toInternalPageMessagePayload(rawPayload)
-          const id = String(payload?.id ?? '')
-          void window.browserShell.downloads.remove(id).then(({ success }) => {
-            postToInternalPage(activeWebContents, 'downloads:removed', { id, success })
-          })
-        }),
-        onInternalPageMessage('downloads:open', (rawPayload: unknown) => {
-          const payload = toInternalPageMessagePayload(rawPayload)
-          const id = String(payload?.id ?? '')
-          void window.browserShell.downloads.open(id)
-        }),
-        onInternalPageMessage('downloads:show-in-folder', (rawPayload: unknown) => {
-          const payload = toInternalPageMessagePayload(rawPayload)
-          const id = String(payload?.id ?? '')
-          void window.browserShell.downloads.showInFolder(id)
         }),
       )
     }
@@ -2967,19 +2850,11 @@ export function useContentViewRuntime(options: {
         // Fall through and attempt to install handlers for older builds.
       }
       installInternalPageHandlers()
-      if (isLegacyDownloadsFallbackPage(activeWebContents)) {
-        installDownloadsFallbackForCurrentPage()
-        postDownloadsListToInternalPage(activeWebContents)
-        window.setTimeout(() => {
-          if (!disposed) postDownloadsListToInternalPage(activeWebContents)
-        }, 250)
-      }
     }
     void prepareInternalPageHandlers()
 
     return () => {
       disposed = true
-      downloadsActionFallbackCleanup?.()
       unsubscribeState()
       for (const unsubscribe of internalPageUnsubscribers) {
         unsubscribe()
@@ -3029,13 +2904,28 @@ export function useContentViewRuntime(options: {
       const loadTarget = resolveInternalPageAlias(target)
       const displayTarget = toUserFacingInternalPageUrl(loadTarget)
       const typed = wc as BrowserWebContentsHandle
+      const isChatRouteTransition = isSolCoreChatInPlaceRouteTransition(wc.url, loadTarget)
+      if (!canReplaceHistoryInPlace(wc.url, loadTarget)) {
+        return loadAddress(rawValue, { ...options, navigationMode: 'replace' })
+      }
       if (typeof typed.executeJavaScript !== 'function') {
         return loadAddress(rawValue, { ...options, navigationMode: 'replace' })
       }
 
       try {
         await typed.executeJavaScript(
-          `(() => {
+          isChatRouteTransition
+            ? `(() => {
+            const targetUrl = ${JSON.stringify(loadTarget)};
+            window.dispatchEvent(new CustomEvent('browser-shell:chat-route-replaced', {
+              detail: {
+                url: targetUrl,
+                chatId: ${JSON.stringify(options?.chatId ?? null)}
+              }
+            }));
+            return true;
+          })()`
+            : `(() => {
             const targetUrl = ${JSON.stringify(loadTarget)};
             window.history.replaceState(null, '', targetUrl);
             window.dispatchEvent(new CustomEvent('browser-shell:chat-route-replaced', {
@@ -3053,10 +2943,14 @@ export function useContentViewRuntime(options: {
       }
 
       if (!options?.tabId || options.tabId === activeTabId) {
-        setBrowser((prev) => ({ ...prev, currentUrl: displayTarget, loading: false }))
+        setBrowser((prev) => ({
+          ...prev,
+          currentUrl: isChatRouteTransition ? toUserFacingInternalPageUrl(wc.url) : displayTarget,
+          loading: false,
+        }))
       }
       syncTabs({ loading: false }, wc.id)
-      return displayTarget
+      return isChatRouteTransition ? toUserFacingInternalPageUrl(wc.url) : displayTarget
     },
     [activeTabId, getTargetWebContents, initialUrl, loadAddress, syncTabs],
   )
@@ -3580,6 +3474,18 @@ export function useContentViewRuntime(options: {
   const splitTabWithNewTab = React.useCallback(
     async (direction: SplitDirection = 'right') => {
       const tabId = await createTab(undefined, false)
+      if (tabId === null) return null
+      setTabSlots((prev) => splitFocusedCellWithTab(prev, tabId, direction))
+      setActiveTabId(tabId)
+      syncTabs({}, tabId)
+      return tabId
+    },
+    [createTab, syncTabs],
+  )
+
+  const splitTabWithUrl = React.useCallback(
+    async (rawValue: string, direction: SplitDirection = 'right') => {
+      const tabId = await createTab(rawValue, false)
       if (tabId === null) return null
       setTabSlots((prev) => splitFocusedCellWithTab(prev, tabId, direction))
       setActiveTabId(tabId)
@@ -4633,6 +4539,7 @@ export function useContentViewRuntime(options: {
     getRecentlyClosedEntryType,
     splitTabWithTab,
     splitTabWithNewTab,
+    splitTabWithUrl,
     focusSplitCell,
     closeSplitCell,
     setSplitSizes,
@@ -4739,6 +4646,7 @@ export function useContentViewRuntime(options: {
     setTabMuted,
     setTabPinned,
     splitTabWithNewTab,
+    splitTabWithUrl,
     splitTabWithTab,
     stopTabMediaCapture,
     subscribePopupOpened,

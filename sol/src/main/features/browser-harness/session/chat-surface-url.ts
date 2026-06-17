@@ -1,22 +1,15 @@
-import { isNewtabUrl } from '../../../../shared/internal-pages/urls.ts'
+import { parseChatPageUrl } from '../../../../shared/chat/chat-url.ts'
 
 /**
- * True for the agent's own chat conversation UI (sol://chat?id=...).
- * Chat surfaces are never controllable browser targets: the session layer
- * excludes them from seeding and `browser_claim_tab` refuses them. The bare
- * newtab page is served at the chat URL without an id (sol://chat/),
- * and that IS a real, navigable browser tab the harness may drive.
+ * True for the agent's own chat conversation UI, including the Sol Core
+ * extension-backed chat page. Chat surfaces are never controllable browser
+ * targets: the session layer excludes them from seeding and `browser_claim_tab`
+ * refuses them. The bare newtab page is served at the chat URL without an id
+ * (sol://chat/), and that IS a real, navigable browser tab the harness may
+ * drive.
  */
 export function isChatSurfaceUrl(raw: string | undefined): boolean {
-  if (!raw) return false
-  try {
-    const url = new URL(raw)
-    return (url.protocol === 'sol:' || url.protocol === 'browser-shell:') &&
-      url.hostname === 'chat' &&
-      !isNewtabUrl(raw)
-  } catch {
-    return false
-  }
+  return parseChatPageUrl(raw) !== null
 }
 
 export const CHAT_SURFACE_TARGET_ERROR =

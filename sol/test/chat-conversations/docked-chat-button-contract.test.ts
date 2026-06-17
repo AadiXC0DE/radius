@@ -68,12 +68,14 @@ test('fullscreen chat terminal button lives in chrome beside the address bar', (
   const cellTopBarSource = readBrowserShellSource('src/renderer/features/shell/components/browser-cell-top-bar.tsx')
   const chatSurfaceSource = readBrowserShellSource('src/renderer/features/chat/components/chat-surface.tsx')
   const chatProjectTerminalDockSource = readBrowserShellSource('src/renderer/features/chat/hooks/use-chat-project-terminal-dock.ts')
+  const chatInternalPageBridgeSource = readBrowserShellSource('src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts')
   const shortcutProviderSource = readBrowserShellSource('src/renderer/lib/shortcuts/browser-shortcuts-provider.tsx')
-  const startChatSurfaceSource = readBrowserShellSource('src/renderer/features/shell/components/start-chat-split-surface.tsx')
+  const newtabSource = readBrowserShellSource('src/renderer/internal-pages/newtab/NewTab.tsx')
 
   assert.match(shortcutProviderSource, /export function useRunBrowserShortcut/)
   assert.match(topBarSource, /onToggleTerminal\?: \(\) => void/)
-  assert.match(cellTopBarSource, /showTerminalToggleButton=\{chatAddressBarDisplay !== null\}/)
+  assert.match(cellTopBarSource, /const showTerminalChromeButton = chatAddressBarDisplay !== null/)
+  assert.match(cellTopBarSource, /showTerminalToggleButton=\{showTerminalChromeButton\}/)
   assert.match(cellTopBarSource, /terminalToggleDisabled=\{!canToggleTerminal\}/)
   assert.match(cellTopBarSource, /const terminalProjectPath = chatAddressBarDisplay\?\.projectPath \?\? null/)
   assert.match(cellTopBarSource, /const canToggleTerminal = Boolean\(tab && chatAddressBarDisplay\)/)
@@ -93,46 +95,35 @@ test('fullscreen chat terminal button lives in chrome beside the address bar', (
   assert.match(chatSurfaceSource, /projectLabel=\{chatContext\.identity\.projectLabel \?\? \(chatContext\.identity\.projectPath \? undefined : 'Home'\)\}/)
   assert.match(chatProjectTerminalDockSource, /browser-shell:project-terminal-toggle/)
   assert.match(chatProjectTerminalDockSource, /detail\?\.browserTabId !== activeBrowserTabId/)
-  assert.match(startChatSurfaceSource, /browser-shell:newtab-terminal-toggle/)
-  assert.match(startChatSurfaceSource, /<ProjectTerminalDock[\s\S]*allowHomeDirectory/)
-  assert.match(startChatSurfaceSource, /const terminalProjectPath = attachedProjectPath \?\? null/)
-  assert.match(startChatSurfaceSource, /projectLabel=\{terminalProjectLabel\}/)
-  assert.match(startChatSurfaceSource, /projectPath=\{terminalProjectPath\}/)
-  assert.match(startChatSurfaceSource, /didAutoFocusComposerRef/)
-  assert.match(startChatSurfaceSource, /isTerminalOpenRef/)
-  assert.match(startChatSurfaceSource, /commands\?\.blur\?\.\(\)/)
-  assert.match(startChatSurfaceSource, /const closeTerminalAndFocusChatInput = React\.useCallback/)
-  assert.match(startChatSurfaceSource, /onClose=\{closeTerminalAndFocusChatInput\}/)
-  assert.match(startChatSurfaceSource, /commands\?\.focus\?\.\(\)/)
-  assert.match(startChatSurfaceSource, /removeAllRanges\(\)/)
+  assert.match(chatInternalPageBridgeSource, /browser-shell:newtab-terminal-toggle/)
+  assert.match(chatInternalPageBridgeSource, /postMessage\?\.\('newtab:toggle-terminal'/)
+  assert.match(newtabSource, /newtab:toggle-terminal/)
+  assert.match(newtabSource, /<ProjectTerminalDock[\s\S]*allowHomeDirectory/)
+  assert.match(newtabSource, /const terminalProjectPath = projectAttachment\.projectPath \?\? null/)
+  assert.match(newtabSource, /projectLabel=\{terminalProjectLabel\}/)
+  assert.match(newtabSource, /projectPath=\{terminalProjectPath\}/)
+  assert.match(newtabSource, /const closeTerminalAndFocusInput = React\.useCallback/)
+  assert.match(newtabSource, /onClose=\{closeTerminalAndFocusInput\}/)
+  assert.match(newtabSource, /commands\.focus\(\)/)
+  assert.doesNotMatch(newtabSource, /<SquareTerminal/)
   assert.doesNotMatch(
     chatSurfaceSource,
     /terminalFeature|\bSquareTerminal\b|Attach a project to open terminal/,
   )
 })
 
-test('terminal popout URLs render a terminal surface instead of a contentview', () => {
+test('terminal popout URLs render through the Sol Core extension contentview', () => {
   const cellContentSource = readBrowserShellSource('src/renderer/features/shell/components/browser-cell-content.tsx')
   const splitCellSource = readBrowserShellSource('src/renderer/features/shell/components/browser-split-cell.tsx')
-  const terminalPopoutSurfaceSource = readBrowserShellSource('src/renderer/features/terminal/terminal-popout-surface.tsx')
 
-  assert.match(cellContentSource, /isNewtabUrl, parseTerminalPopoutPageUrl/)
-  assert.match(cellContentSource, /const terminalPopout = parseTerminalPopoutPageUrl\(cell\.cellUrl\)/)
-  assert.match(cellContentSource, /webContents && !chatId && !isNewtab && !terminalPopout/)
-  assert.match(cellContentSource, /key=\{`\$\{terminalPopout\.scopeId\}:\$\{terminalPopout\.conversationId\}:/)
-  assert.match(cellContentSource, /<TerminalPopoutSurface[\s\S]*payload=\{terminalPopout\}/)
+  assert.doesNotMatch(cellContentSource, /TerminalPopoutSurface/)
+  assert.doesNotMatch(cellContentSource, /parseTerminalPopoutPageUrl/)
+  assert.match(cellContentSource, /\{webContents \? \(/)
+  assert.match(cellContentSource, /<ContentViewportPane/)
+  assert.doesNotMatch(cellContentSource, /import \{ ChatSplitSurface \}/)
+  assert.doesNotMatch(cellContentSource, /<ChatSplitSurface/)
   assert.match(splitCellSource, /const terminalPopout = parseTerminalPopoutPageUrl\(cellUrl\)/)
   assert.match(splitCellSource, /chatButtonAvailable && !chatId && !isNewtab && !terminalPopout/)
-  assert.doesNotMatch(
-    terminalPopoutSurfaceSource,
-    /resetTerminalViews/,
-    'terminal popout must not reset views after start because that clears the pending start token',
-  )
-  assert.doesNotMatch(
-    terminalPopoutSurfaceSource,
-    /<header|SquareTerminal/,
-    'fullscreen terminal popout should not render an inner terminal tab/header row',
-  )
 })
 
 test('project diff button lives in the Sol browser top bar', () => {
@@ -146,6 +137,8 @@ test('project diff button lives in the Sol browser top bar', () => {
   const drawerSource = readBrowserShellSource('src/renderer/features/project-git/diff/components/project-git-diff-drawer.tsx')
   const chatSurfaceSource = readBrowserShellSource('src/renderer/features/chat/components/chat-surface.tsx')
   const chatSidePanelSource = readBrowserShellSource('src/renderer/features/chat/components/chat-side-panel.tsx')
+  const runtimeSource = readBrowserShellSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const tabsContextSource = readBrowserShellSource('src/renderer/features/tabs/context/tabs-context.tsx')
   const appSource = readBrowserShellSource('src/renderer/app/App.tsx')
 
   assert.doesNotMatch(topBarSource, /import \{[\s\S]*Diff[\s\S]*\} from 'lucide-react'/)
@@ -162,7 +155,17 @@ test('project diff button lives in the Sol browser top bar', () => {
   assert.match(splitCellSource, /projectPath=\{attachedProjectPath\}/)
   assert.match(cellTopBarSource, /useOptionalProjectGitDiffDock/)
   assert.match(cellTopBarSource, /const diffProjectPath = diffDock\?\.projectPath \?\? null/)
-  assert.match(cellTopBarSource, /diffDock\.toggle\(\)/)
+  assert.match(cellTopBarSource, /frame\.openUrlInSplit\(buildSolCoreProjectGitDiffPageUrl/)
+  assert.doesNotMatch(cellTopBarSource, /addTab\(buildSolCoreProjectGitDiffPageUrl/)
+  assert.doesNotMatch(cellTopBarSource, /diffDock\.toggle\(\)/)
+  assert.match(frameContextSource, /openUrlInSplit: \(url: string\) => Promise<number \| null>/)
+  assert.match(runtimeSource, /const splitTabWithUrl = React\.useCallback/)
+  assert.match(runtimeSource, /createTab\(rawValue, false\)[\s\S]*splitFocusedCellWithTab\(prev, tabId, direction\)/)
+  assert.match(
+    tabsContextSource,
+    /tabsFrameActionRef\.current = \{[\s\S]*splitTabWithUrl: runtime\.splitTabWithUrl[\s\S]*\}/,
+    'frame action proxy must expose the backing splitTabWithUrl implementation, not just the proxy method',
+  )
   assert.match(cellTopBarSource, /onToggleDiffPanel=\{diffDock\?\.canOpen && tab \? handleToggleDiffPanel : undefined\}/)
   assert.doesNotMatch(cellTopBarSource, /browser-shell:project-git-diff-toggle/)
   assert.doesNotMatch(cellTopBarSource, /project-git-diff-close/)
@@ -174,7 +177,9 @@ test('project diff button lives in the Sol browser top bar', () => {
   assert.match(diffDockSource, /shouldAcceptProjectGitDiffToggle/)
   assert.match(diffDockStateSource, /detail\?\.browserTabId !== context\.browserTabId/)
   assert.match(diffDockStateSource, /requestedProjectPath === attachedProjectPath/)
-  assert.match(diffDockSource, /const \[widthPx, setWidthPx\] = React\.useState\(DEFAULT_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX\)/)
+  assert.match(diffDockSource, /\{ dockState, widthPx \} = useProjectGitDiffDockEntry\(storeKey, DEFAULT_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX\)/)
+  assert.match(diffDockSource, /updateProjectGitDiffDockEntry\(storeKey, DEFAULT_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX, updater\)/)
+  assert.match(diffDockSource, /const setWidthPx = React\.useCallback/)
   assert.match(diffDockSource, /aria-label="Resize diff viewer"/)
   assert.doesNotMatch(chatSurfaceSource, /ProjectGitDiffDrawer/)
   assert.doesNotMatch(chatSurfaceSource, /rightDockOpen:\s*diffDrawer\.open && Boolean\(diffDrawer\.projectPath\)/)
@@ -183,8 +188,8 @@ test('project diff button lives in the Sol browser top bar', () => {
   assert.match(chatSidePanelSource, /ProjectGitDiffDockProvider/)
   assert.match(chatSidePanelSource, /ProjectGitDiffDockLayout/)
   assert.match(chatSidePanelSource, /activeConversation\.browserTabId/)
-  assert.match(chatSidePanelSource, /projectPath=\{diffProjectPath\}/)
-  assert.match(chatSidePanelSource, /<ChatSurface presentation="fullscreen" \/>/)
+  assert.match(chatSidePanelSource, /projectPath=\{targetContext\.diffProjectPath\}/)
+  assert.match(chatSidePanelSource, /<ChatSurface presentation="fullscreen" fadeOutContent=\{isNewChatFading\} \/>/)
   assert.match(drawerSource, /ProjectGitDiffPanel/)
   assert.match(drawerSource, /className="flex h-full w-full/)
   assert.doesNotMatch(appSource, /ProjectGitDiffPanel/)

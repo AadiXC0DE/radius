@@ -11,7 +11,7 @@ import {
 } from '@renderer/features/tabs/lib/chat-tab-display-title'
 import { derivePageAddressBarDisplayMetadata } from '@renderer/features/tabs/lib/page-address-bar-display-title'
 import { useBookmarksBarItems } from '@renderer/features/bookmarks/hooks/use-bookmarks-bar-items'
-import { isNewtabUrl } from '@shared/internal-pages/urls'
+import { buildSolCoreProjectGitDiffPageUrl, isNewtabUrl } from '@shared/internal-pages/urls'
 import { isChatPageUrl } from '@shared/chat/chat-url'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
@@ -185,6 +185,7 @@ function BrowserCellTopBarBody({
   const terminalProjectPath = chatAddressBarDisplay?.projectPath ?? null
   const terminalProjectLabel = chatAddressBarDisplay?.displaySubtitle ?? null
   const canToggleTerminal = Boolean(tab && chatAddressBarDisplay)
+  const showTerminalChromeButton = chatAddressBarDisplay !== null
   const pageZoomTargetId = cell.webContents?.id ?? tab?.tabId ?? null
   const [pageZoomIndicator, setPageZoomIndicator] = React.useState<PageZoomIndicatorState | null>(null)
   const handleToggleDiffPanel = React.useCallback(() => {
@@ -195,8 +196,12 @@ function BrowserCellTopBarBody({
       projectLabel: diffProjectLabel,
       url: cell.cellUrl,
     })
-    diffDock.toggle()
-  }, [cell.cellUrl, diffDock, diffProjectLabel, diffProjectPath, tab?.tabId])
+    if (!diffProjectPath) return
+    void frame.openUrlInSplit(buildSolCoreProjectGitDiffPageUrl({
+      projectPath: diffProjectPath,
+      projectLabel: diffProjectLabel,
+    }))
+  }, [cell.cellUrl, diffDock?.canOpen, diffProjectLabel, diffProjectPath, frame, tab?.tabId])
   const handleToggleTerminal = React.useCallback(() => {
     if (tab?.tabId === undefined) return
     if (newtab) {
@@ -313,7 +318,7 @@ function BrowserCellTopBarBody({
         onToggleDiffPanel={diffDock?.canOpen && tab ? handleToggleDiffPanel : undefined}
         onToggleTerminal={canToggleTerminal ? handleToggleTerminal : undefined}
         reserveChatButtonSlot={cell.chatButton.reserveSlot}
-        showTerminalToggleButton={chatAddressBarDisplay !== null}
+        showTerminalToggleButton={showTerminalChromeButton}
         terminalToggleDisabled={!canToggleTerminal}
         showSidebarToggle={frame.sidebar.showToggle && cell.isFirstVisible}
         sidebarCollapsed={frame.sidebar.collapsed}

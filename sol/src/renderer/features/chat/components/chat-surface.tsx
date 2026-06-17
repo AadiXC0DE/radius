@@ -70,7 +70,7 @@ import {
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
 import { GRAPHITE_LOADER_FALLBACK } from '@renderer/features/profiles/lib/profile-frame-style'
 import { DEFAULT_PROFILE_COLOR_ID, resolveProfileColor } from '@shared/profiles/palette'
-import { buildTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
+import { buildSolCoreTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import {
   isPiCodexIntelligenceLevel,
   isPiCodexSpeed,
@@ -522,7 +522,7 @@ function ShellChatSurfaceControllerHost({
   ])
   const { addTab } = useTabs()
   const handlePopOutTerminal = React.useCallback((terminalInstanceId: string) => {
-    void addTab(buildTerminalPopoutPageUrl({
+    void addTab(buildSolCoreTerminalPopoutPageUrl({
       scopeId: activeConversation.scopeId,
       conversationId: activeConversation.conversation.id,
       terminalInstanceId,

@@ -39,6 +39,10 @@ const tabsContextPath = join(
   import.meta.dirname,
   '../../src/renderer/features/tabs/context/tabs-context.tsx',
 )
+const browserCellContentPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/shell/components/browser-cell-content.tsx',
+)
 
 function cssBlocks(source: string, selector: string): string[] {
   return Array.from(
@@ -63,11 +67,14 @@ test('newtab model selector uses the Codex-style tiered runtime menu', async () 
   ])
 
   assert.match(newtabSource, /<NewtabModelMenu/)
+  assert.match(newtabSource, /function SolLogoMark/)
+  assert.match(newtabSource, /<SolLogoMark className="newtab-title-logo" \/>/)
+  assert.doesNotMatch(newtabSource, /solLogoMask/)
   assert.doesNotMatch(newtabSource, /options=\{modelOptions\}/)
   assert.match(newtabSource, /primaryModelOptions=\{primaryModelOptions\}/)
   assert.match(newtabSource, /otherModelOptions=\{otherModelOptions\}/)
   assert.match(newtabSource, /fastModelOptions=\{fastModelOptions\}/)
-  assert.match(newtabSource, /effectiveSpeed === 'fast' && selectedModelSupportsFastMode/)
+  assert.match(newtabSource, /selectedModelSupportsFastMode \? \(/)
   assert.match(newtabSource, /modelIdForLabel\(defaultInferenceProvider, effectiveModelLabel\)/)
   assert.match(newtabSource, /intelligenceLevel=\{effectiveIntelligenceLevel\}/)
   assert.match(newtabSource, /speed=\{effectiveSpeed\}/)
@@ -94,6 +101,12 @@ test('newtab model selector uses the Codex-style tiered runtime menu', async () 
   assert.match(cssSource, /\.newtab-tiered-submenu\b/)
   assert.match(cssSource, /\.newtab-tiered-nested-submenu\b/)
   assert.match(cssSource, /border-radius:\s*18px;/)
+  assertAnyCssBlockMatches(cssSource, '.newtab-title-logo', /color: var\(--newtab-accent\)/)
+  assert.doesNotMatch(cssSource, /\.newtab-title-logo\s*\{[^}]*mask/s)
+  assert.match(
+    cssSource,
+    /--newtab-default-browser-accent: var\(--newtab-submit-bg-active, var\(--newtab-accent\)\);/,
+  )
 })
 
 test('newtab primary model menu includes the provider default model', async () => {
@@ -140,15 +153,18 @@ test('newtab hero uses the profile-tinted Sol logo instead of prompt copy', asyn
     readFile(cssPath, 'utf8'),
   ])
 
-  assert.match(newtabSource, /favicon\.svg/)
-  assert.doesNotMatch(newtabSource, /favicon\.svg\?inline/)
+  assert.match(newtabSource, /function SolLogoMark/)
+  assert.doesNotMatch(newtabSource, /favicon\.svg/)
   assert.match(newtabSource, /aria-label="Sol"/)
   assert.doesNotMatch(newtabSource, /useNewtabLogoReplayKey/)
   assert.doesNotMatch(newtabSource, /key=\{logoReplayKey\}/)
   assert.doesNotMatch(newtabSource, /What should we work on\?/)
-  assertAnyCssBlockMatches(cssSource, '.newtab-title-logo', /background:\s*var\(--newtab-accent\);/)
+  assertAnyCssBlockMatches(cssSource, '.newtab-title-logo', /color:\s*var\(--newtab-accent\);/)
+  assert.doesNotMatch(cssSource, /\.newtab-title-logo\s*\{[^}]*mask/s)
   assertAnyCssBlockMatches(cssSource, '.newtab-title--logo', /animation:\s*newtabLogoRise/)
+  assert.match(cssSource, /\.newtab-title-logo-ghost--running/)
   assert.match(cssSource, /@keyframes\s+newtabLogoRise/)
+  assert.match(cssSource, /@keyframes\s+newtabLogoExit/)
   assert.match(cssSource, /prefers-reduced-motion:\s*reduce/)
 })
 
@@ -165,24 +181,19 @@ test('newtab dark mode keeps the page background black without ambient halo wash
   )
   assert.match(
     cssSource,
-    /:root\[data-start-chat-surface='true'\]\.dark,[\s\S]*?--newtab-bg:\s*#000000;/,
+    /:root\[data-page='newtab'\]\.dark,[\s\S]*?--newtab-bg:\s*#000000;/,
   )
   assert.doesNotMatch(cssSource, /--newtab-bg:\s*#0f0f14;/)
 })
 
-test('embedded start chat surface does not paint behind window glass', async () => {
-  const cssSource = await readFile(cssPath, 'utf8')
-  const startChatRootBackgroundSelectors = Array.from(
-    cssSource.matchAll(/([^{}]*:root\[data-start-chat-surface='true'\][^{}]*)\{[^}]*background\s*:/g),
-    (match) => match[1].trim(),
-  )
+test('browser cells never embed the host start chat surface', async () => {
+  const cellContentSource = await readFile(browserCellContentPath, 'utf8')
 
-  assert.deepEqual(startChatRootBackgroundSelectors, [])
-  assertAnyCssBlockMatches(
-    cssSource,
-    ".browser-chat-split-surface-layer[data-surface='start-chat']",
-    /background:\s*var\(--newtab-bg,\s*var\(--pane-bg-solid\)\);/,
-  )
+  assert.match(cellContentSource, /\{webContents \? \(/)
+  assert.match(cellContentSource, /<ContentViewportPane/)
+  assert.doesNotMatch(cellContentSource, /StartChatSplitSurface/)
+  assert.doesNotMatch(cellContentSource, /browser-chat-split-surface-layer/)
+  assert.doesNotMatch(cellContentSource, /data-surface="start-chat"/)
 })
 
 test('newtab can toggle a home-directory terminal dock', async () => {
@@ -192,8 +203,8 @@ test('newtab can toggle a home-directory terminal dock', async () => {
     readFile(chatContractPath, 'utf8'),
   ])
 
-  assert.match(newtabSource, /SquareTerminal/)
-  assert.match(newtabSource, /aria-label="Toggle terminal"/)
+  assert.doesNotMatch(newtabSource, /SquareTerminal/)
+  assert.doesNotMatch(newtabSource, /aria-label="Toggle terminal"/)
   assert.match(newtabSource, /'newtab:toggle-terminal': \(\) => \{[\s\S]*toggleTerminal\(\)/)
   assert.match(newtabSource, /<ProjectTerminalDock[\s\S]*allowHomeDirectory/)
   assert.match(newtabSource, /const terminalProjectPath = projectAttachment\.projectPath \?\? null/)

@@ -62,7 +62,13 @@ function withSolUpdateState(next: ReleaseKitElectronUpdateState): BrowserShellUp
 function broadcastState(next: BrowserShellUpdateState): void {
   for (const window of BrowserWindow.getAllWindows()) {
     if (window.isDestroyed()) continue
-    window.webContents.send(UPDATE_STATE_EVENT, next)
+    const { webContents } = window
+    if (webContents.isDestroyed() || webContents.isCrashed()) continue
+    try {
+      webContents.send(UPDATE_STATE_EVENT, next)
+    } catch (error) {
+      console.warn('[updates] Failed to broadcast update state:', error)
+    }
   }
 }
 

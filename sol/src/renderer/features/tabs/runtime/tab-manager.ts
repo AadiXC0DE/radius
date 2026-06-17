@@ -3,6 +3,10 @@ import type {
   BrowserShellFileDialogRequest,
   BrowserShellFileDialogResponse,
 } from '../../../../shared/files/contracts.ts'
+import type {
+  DownloadsShowWarningRequest,
+  DownloadsWarningKind,
+} from '../../../../shared/downloads/contracts.ts'
 import {
   resolveInternalPageAlias,
   resolveNewtabLoadTarget,
@@ -12,6 +16,7 @@ import {
   resolveSolWebUiBranding,
   type SolWebUiBrandingOptions,
 } from '../../../shared/browser-branding.ts'
+import { installSolCoreExtensionApiBridge } from '../internal-pages/sol-core-extension-api-bridge'
 
 export type WebContentsHandle = ElectronWebContents
 
@@ -490,8 +495,55 @@ function browserSurfaceFromPayload(
     : undefined
 }
 
+function downloadWarningKindFromPromptKind(kind: string | undefined): DownloadsWarningKind | null {
+  if (kind === 'download-dangerous') return 'dangerous'
+  if (kind === 'download-insecure') return 'insecure'
+  if (kind === 'download-mixed-content') return 'mixed-content'
+  return null
+}
+
 function promptOrigin(prompt: PromptRequestEvent): string {
   return typeof prompt.origin === 'string' && prompt.origin ? prompt.origin : ''
+}
+
+function respondToDownloadWarningPrompt(
+  prompt: PromptRequestEvent,
+  payload: Record<string, unknown>,
+): boolean {
+  const kind = downloadWarningKindFromPromptKind(prompt.kind)
+  if (!kind) return false
+
+  const showWarning = window.browserShell?.downloads?.showWarning
+  if (typeof showWarning !== 'function') {
+    void prompt.respond?.({ keep: false })
+    return true
+  }
+
+  const status = payload.status === 'warn' || payload.status === 'block'
+    ? payload.status
+    : undefined
+  const request: DownloadsShowWarningRequest = {
+    kind,
+    origin: promptOrigin(prompt),
+    browserSurface: browserSurfaceFromPayload(payload) as DownloadsShowWarningRequest['browserSurface'],
+    url: stringFromPayload(payload, 'url') || '',
+    savePath: stringFromPayload(payload, 'savePath') || '',
+    suggestedFilename: stringFromPayload(payload, 'suggestedFilename'),
+    mimeType: stringFromPayload(payload, 'mimeType'),
+    dangerType: stringFromPayload(payload, 'dangerType'),
+    status,
+    initiatorOrigin: stringFromPayload(payload, 'initiatorOrigin'),
+  }
+
+  void showWarning(request)
+    .then((response) => {
+      return prompt.respond?.({ keep: response?.action === 'keep' })
+    })
+    .catch((error) => {
+      console.warn('[tab-manager] failed to handle download warning prompt', error)
+      void prompt.respond?.({ keep: false })
+    })
+  return true
 }
 
 function respondToFileDialogPrompt(
@@ -1157,6 +1209,7 @@ export class TabManager {
       ))
     })
     if (unsubscribePasswordSaveRequest) cleanups.push(unsubscribePasswordSaveRequest)
+    cleanups.push(installSolCoreExtensionApiBridge(wc))
 
     const emit = () => this.emitSoon()
     const refreshChromeWebStoreBranding = () => {
@@ -1251,6 +1304,9 @@ export class TabManager {
         ? prompt.payload as Record<string, unknown>
         : {}
       if (respondToFileDialogPrompt(prompt, payload)) {
+        return
+      }
+      if (respondToDownloadWarningPrompt(prompt, payload)) {
         return
       }
       if (prompt.kind === 'pwa-install') {

@@ -63,6 +63,9 @@ export default defineConfig({
   },
   define: rendererSentryDefines,
   plugins: [react(), tailwindcss(), createSentrySourceMapPlugin(packageVersion)].filter(Boolean),
+  worker: {
+    format: 'es',
+  },
   build: {
     outDir: resolve(__dirname, `out/internal-pages/${PAGE}`),
     emptyOutDir: true,

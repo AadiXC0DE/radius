@@ -2,22 +2,56 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  buildSolCoreProjectGitDiffPageUrl,
+  buildSolCoreTerminalPopoutPageUrl,
+  CHROME_DOWNLOADS_URL,
   DOWNLOADS_URL,
   EDITING_EVENTS_URL,
   NEWTAB_URL,
   resolveInternalPageAlias,
   toUserFacingInternalPageUrl,
 } from '../../src/shared/internal-pages/urls.ts'
+import { buildSolCoreChatPageUrl } from '../../src/shared/chat/chat-url.ts'
+import { buildSolCoreExtensionSurfaceUrl } from '../../src/shared/extensions/sol-core-surface-registry.ts'
 
 test('default browser tab URL opens the Inspector newtab page', () => {
   assert.equal(NEWTAB_URL, 'sol://chat/')
 })
 
-test('newtab aliases resolve to the empty chat page', () => {
-  assert.equal(resolveInternalPageAlias('chrome://newtab'), 'sol://chat/')
-  assert.equal(resolveInternalPageAlias('chrome://new-tab-page/'), 'sol://chat/')
-  assert.equal(resolveInternalPageAlias('sol://newtab/?projectAttached=1#ready'), 'sol://chat/?projectAttached=1#ready')
-  assert.equal(resolveInternalPageAlias('browser-shell://newtab/?projectAttached=1#ready'), 'sol://chat/?projectAttached=1#ready')
+test('newtab aliases execute as the Sol Core chat extension page', () => {
+  const solCoreNewtabUrl = buildSolCoreExtensionSurfaceUrl('chat')
+  assert.equal(resolveInternalPageAlias('chrome://newtab'), solCoreNewtabUrl)
+  assert.equal(resolveInternalPageAlias('chrome://new-tab-page/'), solCoreNewtabUrl)
+  assert.equal(
+    resolveInternalPageAlias('sol://newtab/?projectAttached=1#ready'),
+    buildSolCoreExtensionSurfaceUrl('chat', {
+      query: { projectAttached: '1' },
+      hash: 'ready',
+    }),
+  )
+  assert.equal(
+    resolveInternalPageAlias('browser-shell://newtab/?projectAttached=1#ready'),
+    buildSolCoreExtensionSurfaceUrl('chat', {
+      query: { projectAttached: '1' },
+      hash: 'ready',
+    }),
+  )
+  assert.equal(toUserFacingInternalPageUrl(solCoreNewtabUrl), 'sol://chat/')
+})
+
+test('newtab command URLs execute on the Sol Core chat extension page', () => {
+  assert.equal(
+    resolveInternalPageAlias('sol://chat/?startChat=1&prompt=hello'),
+    buildSolCoreExtensionSurfaceUrl('chat', {
+      query: { startChat: '1', prompt: 'hello' },
+    }),
+  )
+  assert.equal(
+    resolveInternalPageAlias('sol://chat/#start-chat-123?prompt=hello'),
+    buildSolCoreExtensionSurfaceUrl('chat', {
+      hash: 'start-chat-123?prompt=hello',
+    }),
+  )
 })
 
 test('chrome webui routes display as sol aliases while loading chrome internals', () => {
@@ -33,13 +67,54 @@ test('chrome webui routes display as sol aliases while loading chrome internals'
 })
 
 test('sol-owned internal pages are canonical sol routes', () => {
-  assert.equal(DOWNLOADS_URL, 'sol://downloads')
   assert.equal(EDITING_EVENTS_URL, 'sol://editing-events')
-  assert.equal(resolveInternalPageAlias('chrome://downloads'), 'sol://downloads')
-  assert.equal(resolveInternalPageAlias('browser-shell://downloads/index.html'), 'sol://downloads')
   assert.equal(resolveInternalPageAlias('sol://editing-events'), 'sol://editing-events')
   assert.equal(resolveInternalPageAlias('browser-shell://editing-events'), 'sol://editing-events')
   assert.equal(toUserFacingInternalPageUrl('browser-shell://chat/?id=abc'), 'sol://chat/?id=abc')
-  assert.equal(toUserFacingInternalPageUrl('browser-shell://downloads/index.html'), 'sol://downloads')
   assert.equal(toUserFacingInternalPageUrl('browser-shell://editing-events'), 'sol://editing-events')
+})
+
+test('Sol Core surface aliases execute as extension pages and display as sol routes', () => {
+  const chatUrl = buildSolCoreChatPageUrl('chat:abc')
+  const terminalUrl = buildSolCoreTerminalPopoutPageUrl({
+    scopeId: 'scope-1',
+    conversationId: 'chat:abc',
+    terminalInstanceId: 'terminal-1',
+  })
+  const diffsUrl = buildSolCoreProjectGitDiffPageUrl({
+    projectPath: '/repo/app',
+    projectLabel: 'App',
+  })
+
+  assert.equal(resolveInternalPageAlias('sol://chat/?id=chat%3Aabc'), chatUrl)
+  assert.equal(resolveInternalPageAlias('browser-shell://chat/?id=chat%3Aabc'), chatUrl)
+  assert.equal(toUserFacingInternalPageUrl(chatUrl), 'sol://chat/?id=chat%3Aabc')
+
+  assert.equal(
+    resolveInternalPageAlias('sol://terminal/?scopeId=scope-1&conversationId=chat%3Aabc&terminalInstanceId=terminal-1'),
+    terminalUrl,
+  )
+  assert.equal(
+    toUserFacingInternalPageUrl(terminalUrl),
+    'sol://terminal/?scopeId=scope-1&conversationId=chat%3Aabc&terminalInstanceId=terminal-1',
+  )
+
+  assert.equal(
+    resolveInternalPageAlias('sol://diffs/?projectPath=%2Frepo%2Fapp&projectLabel=App'),
+    diffsUrl,
+  )
+  assert.equal(
+    toUserFacingInternalPageUrl(diffsUrl),
+    'sol://diffs/?projectPath=%2Frepo%2Fapp&projectLabel=App',
+  )
+})
+
+test('downloads stay on the Chrome-owned route', () => {
+  assert.equal(CHROME_DOWNLOADS_URL, 'chrome://downloads')
+  assert.equal(DOWNLOADS_URL, CHROME_DOWNLOADS_URL)
+  assert.equal(resolveInternalPageAlias('chrome://downloads'), 'chrome://downloads')
+  assert.equal(resolveInternalPageAlias('browser-shell://downloads/index.html'), 'chrome://downloads')
+  assert.equal(resolveInternalPageAlias('sol://downloads'), 'chrome://downloads')
+  assert.equal(toUserFacingInternalPageUrl('chrome://downloads'), 'chrome://downloads')
+  assert.equal(toUserFacingInternalPageUrl('browser-shell://downloads/index.html'), 'chrome://downloads')
 })

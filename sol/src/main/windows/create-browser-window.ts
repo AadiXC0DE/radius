@@ -173,6 +173,14 @@ function readNativeBrowserTabRestoreDiagnostics(
   }
 }
 
+function readWebContentsDiagnostic<T>(read: () => T): T | null {
+  try {
+    return read()
+  } catch {
+    return null
+  }
+}
+
 function syncNativeBrowserTabRestore(
   window: BrowserWindow,
   snapshot: BrowserShellTabSessionSnapshot | null,
@@ -257,7 +265,15 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     console.log(message)
   })
   webContents.on('render-process-gone', (_event, details) => {
-    console.error('[browser-shell] render-process-gone', JSON.stringify({ ...details, profileId }))
+    console.error('[browser-shell] render-process-gone', JSON.stringify({
+      ...details,
+      profileId,
+      windowId,
+      webContentsId: webContents.id,
+      url: readWebContentsDiagnostic(() => webContents.getURL()),
+      title: readWebContentsDiagnostic(() => webContents.getTitle()),
+      isCrashed: readWebContentsDiagnostic(() => webContents.isCrashed()),
+    }))
     captureHostWindowRenderProcessGone(webContents, details, { profileId, windowId })
   })
   webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {

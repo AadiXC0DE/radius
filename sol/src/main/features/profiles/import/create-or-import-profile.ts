@@ -21,6 +21,7 @@ import { getProfileRegistry, type ProfileRegistry } from '@main/features/profile
 import { buildProfilePartition } from '@main/features/profiles/registry/partition'
 import { registerDownloadsForSession } from '@main/features/downloads/session'
 import { registerDisplayMediaForSession } from '@main/features/profiles/session/display-media'
+import { loadSolCoreExtensionForProfile } from '@main/features/extensions/sol-core-extension'
 import { registerInternalPagesForSession } from '@main/lib/internal-pages/register-internal-pages'
 
 type BrowserProfileMetadata = {
@@ -342,6 +343,7 @@ function createOrImportProfileInternal(
     searchProvider,
   })
   registerDownloadsForSession(browserSession, record)
+  void loadSolCoreExtensionForProfile(record)
 
   return registry.upsertProfile(record)
 }
@@ -362,6 +364,7 @@ export function enableChromeInternalPagesForProfile(
   const browserSession = session.fromPartition(profile.partition) as BrowserProfileSession
   const metadata = enableChromeInternalPages(browserSession, profile)
   registerDownloadsForSession(browserSession, profile)
+  void loadSolCoreExtensionForProfile(profile)
   return registry.upsertProfile({
     ...profile,
     allowChromeHistory: metadata.allowChromeHistory ?? true,

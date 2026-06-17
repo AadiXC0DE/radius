@@ -9,6 +9,7 @@
 import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '@shared/chat/contracts'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
+import { debugChatSend } from '@renderer/features/chat/debug/chat-send-debug-log'
 
 import { isChatAttachmentPayload } from './newtab-command-table'
 
@@ -162,7 +163,17 @@ const ready = createNewtabEventBridge<NewtabReadyRequest>(
   (detail): detail is NewtabReadyRequest => hasBrowserTabId(detail),
 )
 
-export const dispatchNewtabStartChat = startChat.dispatch
+export const dispatchNewtabStartChat = (detail: NewtabStartChatRequest): void => {
+  debugChatSend('newtab-event:dispatch-start-chat', {
+    browserTabId: detail.browserTabId,
+    promptLength: detail.prompt.length,
+    navigationMode: detail.navigationMode ?? null,
+    hasRuntime: Boolean(detail.runtime),
+    mentionContextCount: detail.mentionContexts?.length ?? 0,
+    imageAttachmentCount: detail.imageAttachments?.length ?? 0,
+  })
+  startChat.dispatch(detail)
+}
 export const subscribeToNewtabStartChat = startChat.subscribe
 
 export const dispatchNewtabAttachProject = attachProject.dispatch

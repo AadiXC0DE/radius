@@ -43,7 +43,8 @@ test('active tab context writes project workspace extras atomically', () => {
 test('project tab grouping is attach-time, not a continuous extras reconciliation loop', () => {
   const tabsContextSource = readSolSource('src/renderer/features/tabs/context/tabs-context.tsx')
   const runtimeSource = readSolSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
-  const startChatSurfaceSource = readSolSource('src/renderer/features/shell/components/start-chat-split-surface.tsx')
+  const newtabSource = readSolSource('src/renderer/internal-pages/newtab/NewTab.tsx')
+  const newtabCommandHandlersSource = readSolSource('src/renderer/features/tabs/internal-pages/newtab-command-handlers.ts')
   const createGroupWithTabSource = sourceBetween(
     runtimeSource,
     'const createGroupWithTab = React.useCallback',
@@ -57,10 +58,14 @@ test('project tab grouping is attach-time, not a continuous extras reconciliatio
   assert.match(tabsContextSource, /managed:\s*false/)
   assert.match(createGroupWithTabSource, /getWebContentsNamespace\(\)\.groupTabs\(\[tabId\]\)/)
   assert.match(createGroupWithTabSource, /syncTabs\(\)/)
-  assert.match(startChatSurfaceSource, /attachProjectToBrowserTabAndGroup/)
-  assert.match(startChatSurfaceSource, /detachProjectFromBrowserTabAndGroup/)
-  assert.doesNotMatch(startChatSurfaceSource, /attachProjectToBrowserTab\(/)
-  assert.doesNotMatch(startChatSurfaceSource, /detachProjectFromBrowserTab\(/)
+  assert.match(newtabSource, /sendNewtabAttachProject\(post\)/)
+  assert.match(newtabSource, /sendNewtabSelectRecentProject\(post/)
+  assert.match(newtabSource, /sendNewtabRemoveProject\(post\)/)
+  assert.match(newtabCommandHandlersSource, /onAttachProject/)
+  assert.match(newtabCommandHandlersSource, /onSelectRecentProject/)
+  assert.match(newtabCommandHandlersSource, /onRemoveProject/)
+  assert.doesNotMatch(newtabSource, /attachProjectToBrowserTab\(/)
+  assert.doesNotMatch(newtabSource, /detachProjectFromBrowserTab\(/)
 })
 
 test('ordinary new tabs clear stale chat host project extras', () => {

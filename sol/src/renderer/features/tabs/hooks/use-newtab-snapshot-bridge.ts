@@ -291,8 +291,10 @@ function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
 
 function useTabSnapshot(
   active: boolean,
+  activeWebContents: WebContentsHandle | null,
   activeTabExtras: BrowserShellTabExtras | null,
 ): NewtabTabSnapshot | null {
+  const browserTabId = activeWebContents?.id ?? null
   const projectPath = activeTabExtras?.projectPath ?? null
   const projectLabel = activeTabExtras?.projectLabel ?? null
   const workspaceKind = activeTabExtras?.workspaceKind ?? null
@@ -301,9 +303,18 @@ function useTabSnapshot(
 
   return React.useMemo<NewtabTabSnapshot | null>(
     () => active
-      ? { projectAttachment: { projectPath, projectLabel, workspaceKind, workspaceId, sourceProjectPath } }
+      ? {
+          browserTabId,
+          projectAttachment: {
+            projectPath,
+            projectLabel,
+            workspaceKind,
+            workspaceId,
+            sourceProjectPath,
+          },
+        }
       : null,
-    [active, projectLabel, projectPath, sourceProjectPath, workspaceId, workspaceKind],
+    [active, browserTabId, projectLabel, projectPath, sourceProjectPath, workspaceId, workspaceKind],
   )
 }
 
@@ -313,7 +324,7 @@ export function useNewtabSnapshotBridge(
 ): void {
   const active = activeWebContents !== null
   const globalSnapshot = useGlobalSnapshot(active)
-  const tabSnapshot = useTabSnapshot(active, activeTabExtras)
+  const tabSnapshot = useTabSnapshot(active, activeWebContents, activeTabExtras)
 
   usePushSnapshotOnChange(activeWebContents, globalSnapshot, postGlobalSnapshotToNewtabPage)
   usePushSnapshotOnChange(activeWebContents, tabSnapshot, postTabSnapshotToNewtabPage)

@@ -23,9 +23,9 @@ const viewportPath = join(
   import.meta.dirname,
   '../../src/renderer/features/terminal/terminal-viewport.tsx',
 )
-const popoutSurfacePath = join(
+const terminalExtensionPagePath = join(
   import.meta.dirname,
-  '../../src/renderer/features/terminal/terminal-popout-surface.tsx',
+  '../../src/renderer/internal-pages/terminal/main.tsx',
 )
 const reorderHookPath = join(
   import.meta.dirname,
@@ -131,7 +131,7 @@ test('project terminal renders xterm and pipes raw PTY data through it', async (
 test('project terminal follows the resolved dark appearance', async () => {
   const dockSource = await readFile(dockPath, 'utf8')
   const headerSource = await readFile(tabsHeaderPath, 'utf8')
-  const popoutSource = await readFile(popoutSurfacePath, 'utf8')
+  const extensionPageSource = await readFile(terminalExtensionPagePath, 'utf8')
   const viewportSource = await readFile(viewportPath, 'utf8')
   const xtermSource = await readFile(xtermViewsPath, 'utf8')
   const retentionSource = await readFile(viewRetentionPath, 'utf8')
@@ -164,7 +164,7 @@ test('project terminal follows the resolved dark appearance', async () => {
   assert.match(dockSource, /dark:border-neutral-800 dark:bg-neutral-950/)
   assert.match(headerSource, /dark:bg-neutral-950/)
   assert.match(headerSource, /dark:bg-neutral-800 dark:text-neutral-100/)
-  assert.match(popoutSource, /dark:bg-neutral-950/)
+  assert.match(extensionPageSource, /dark:bg-neutral-950/)
   assert.match(viewportSource, /dark:bg-neutral-950/)
   assert.match(viewportSource, /dark:\[&_\.xterm-screen\]:!bg-neutral-950/)
   assert.match(viewportSource, /dark:\[&_\.xterm-viewport\]:!bg-neutral-950/)

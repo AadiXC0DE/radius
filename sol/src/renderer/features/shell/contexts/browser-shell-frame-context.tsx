@@ -53,6 +53,8 @@ export interface BrowserShellFrameContextValue {
   splitWithTab: (tabId: number) => Promise<void>
   /** Split the active cell with a brand-new tab. */
   splitWithNewTab: () => Promise<void>
+  /** Open a URL in a brand-new split tab. */
+  openUrlInSplit: (url: string) => Promise<number | null>
   /** Persist drag-resize results onto the matching split node so they
    *  survive re-renders, HMR, and tear-out/recombine. */
   setSplitSizes: (splitId: string, sizes: readonly number[]) => void

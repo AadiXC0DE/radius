@@ -176,3 +176,18 @@ test('browser update progress renders in a popped-out status window', () => {
     /browser-update-button-popover/,
   )
 })
+
+test('update state broadcasts skip dead renderers', () => {
+  assert.match(
+    UPDATE_CONTROLLER_SOURCE,
+    /webContents\.isDestroyed\(\) \|\| webContents\.isCrashed\(\)/,
+  )
+  assert.match(
+    UPDATE_CONTROLLER_SOURCE,
+    /try \{[\s\S]*webContents\.send\(UPDATE_STATE_EVENT, next\)[\s\S]*\} catch \(error\) \{/,
+  )
+  assert.match(
+    UPDATE_CONTROLLER_SOURCE,
+    /\[updates\] Failed to broadcast update state:/,
+  )
+})

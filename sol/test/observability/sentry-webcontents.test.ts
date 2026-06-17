@@ -26,7 +26,6 @@ test('isSolOwnedWebContents rejects non-window host-owned surfaces', () => {
 
 test('isSolOwnedWebContents allows sol internal pages and excludes arbitrary guest content', () => {
   assert.equal(isSolOwnedWebContents(webContents({ url: 'sol://newtab/' })), true)
-  assert.equal(isSolOwnedWebContents(webContents({ url: 'sol://downloads/index.html' })), true)
   assert.equal(isSolOwnedWebContents(webContents({ url: 'browser-shell://newtab/' })), true)
   assert.equal(isSolOwnedWebContents(webContents({ url: 'https://example.com/' })), false)
   assert.equal(isSolOwnedWebContents(webContents({ url: 'http://localhost:3000/' })), false)

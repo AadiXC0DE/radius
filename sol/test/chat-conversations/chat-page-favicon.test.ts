@@ -11,7 +11,6 @@ import {
 test('sol internal page URLs use the Sol logomark favicon', () => {
   for (const url of [
     'sol://newtab/',
-    'sol://downloads/',
     'sol://chat/?id=chat-1',
     'browser-shell://chat/?id=legacy-chat-1',
   ]) {

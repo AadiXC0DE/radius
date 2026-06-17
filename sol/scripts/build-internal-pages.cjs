@@ -6,6 +6,7 @@ const {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } = require('node:fs')
@@ -169,6 +170,17 @@ function discoverPages() {
     .sort()
 }
 
+function cleanupStaleOutputs(pageNames) {
+  if (!existsSync(internalPagesOut)) return
+  const activePages = new Set(pageNames)
+  for (const entry of readdirSync(internalPagesOut, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    if (activePages.has(entry.name)) continue
+    rmSync(path.join(internalPagesOut, entry.name), { recursive: true, force: true })
+    console.log(`[internal-pages] removed stale output ${entry.name}`)
+  }
+}
+
 function runOne(pageName) {
   return new Promise((resolve) => {
     const start = Date.now()
@@ -213,6 +225,7 @@ function flushPageOutput(result) {
 
 async function main() {
   const pages = discoverPages()
+  cleanupStaleOutputs(pages)
   if (pages.length === 0) {
     console.log('[internal-pages] no internal pages found')
     return

@@ -11,7 +11,6 @@ import '@main/lib/internal-pages/register-browser-shell-scheme'
 import { createServer, type Server } from 'node:http'
 import { mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
 
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, session, type IpcMainEvent, type Rectangle, type SaveDialogOptions } from 'electron'
 import { writeUtf8File } from '@main/lib/encoding/safe-utf8'
@@ -22,6 +21,35 @@ if (browserShellUserDataDir) {
   mkdirSync(resolvedUserDataDir, { recursive: true })
   app.setPath('userData', resolvedUserDataDir)
 }
+
+const LOCAL_ELECTRON_DISABLED_BLINK_FEATURES = ['ExtendedShapeCache'] as const
+
+function appendUniqueCommaSeparatedSwitch(name: string, values: readonly string[]): void {
+  const current = app.commandLine.getSwitchValue(name)
+  const nextValues = new Set(
+    current
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean),
+  )
+  for (const value of values) nextValues.add(value)
+  app.commandLine.appendSwitch(name, [...nextValues].join(','))
+}
+
+function configureLocalElectronBlinkWorkarounds(): void {
+  if (app.isPackaged) return
+  if (!process.env.SOL_ELECTRON_EXEC_PATH?.trim()) return
+  if (process.env.SOL_DISABLE_LOCAL_ELECTRON_BLINK_WORKAROUNDS === '1') return
+
+  // Local debug Electron builds can enable expensive Blink DCHECKs; this avoids
+  // a renderer-fatal ExtendedShapeCache consistency assert in ng_shape_cache.h.
+  appendUniqueCommaSeparatedSwitch(
+    'disable-blink-features',
+    LOCAL_ELECTRON_DISABLED_BLINK_FEATURES,
+  )
+}
+
+configureLocalElectronBlinkWorkarounds()
 
 const SOL_WEBAUTHN_KEYCHAIN_ACCESS_GROUP = 'B4BHNQSDZ5.com.inspector.solbrowser.webauthn'
 
@@ -218,6 +246,7 @@ import {
   createWindowForExtensionRequest,
   type ExtensionWindowCreateApi,
 } from '@main/features/extensions/window-create'
+import { loadSolCoreExtensionForProfiles } from '@main/features/extensions/sol-core-extension'
 import { loadStartupExtensionsForProfiles } from '@main/features/extensions/startup-extension-loader'
 import {
   registerNewtabOverrideProfileRefreshHandlers,
@@ -1314,7 +1343,7 @@ function registerSettingsHandlers(): void {
   })
 
   ipcMain.on(BROWSER_KEYBINDINGS_GET_CONTENTVIEW_PRELOAD_PATH_CHANNEL, (event) => {
-    event.returnValue = pathToFileURL(join(__dirname, '../preload/contentview-keybindings.js')).toString()
+    event.returnValue = join(__dirname, '../preload/contentview-keybindings.js')
   })
 
   ipcMain.on(BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL, (_event, active) => {
@@ -1360,6 +1389,36 @@ function recordDefaultBrowserDebugEvent(event: string, detail: Record<string, un
   defaultBrowserDebugEvents.push(entry)
   if (defaultBrowserDebugEvents.length > 80) defaultBrowserDebugEvents.shift()
   console.info('[browser-shell:default-browser]', event, detail)
+}
+
+function recordChatSendDebugEvent(event: string, detail: Record<string, unknown> = {}): void {
+  console.info('[browser-shell:chat-send-debug]', event, detail)
+}
+
+function summarizeChatTurnStartRequest(request: BrowserShellChatTurnStartRequest): Record<string, unknown> {
+  const messages = request.request.messages ?? []
+  const lastMessage = messages[messages.length - 1]
+  const lastTextLength = (lastMessage?.parts ?? []).reduce((total, part) => {
+    if (!part || typeof part !== 'object') return total
+    const typed = part as { type?: unknown; text?: unknown }
+    return total + (typed.type === 'text' && typeof typed.text === 'string' ? typed.text.length : 0)
+  }, 0)
+  return {
+    requestId: request.requestId,
+    conversationId: request.conversationId,
+    sessionId: request.sessionId,
+    scopeId: request.context.identity.scopeId,
+    cwdPath: request.context.identity.cwdPath ?? null,
+    projectPath: request.context.identity.projectPath ?? null,
+    provider: request.context.runtime.provider,
+    model: request.context.runtime.model,
+    intelligenceLevel: request.context.runtime.intelligenceLevel,
+    speed: request.context.runtime.speed,
+    agentExecutionMode: request.context.runtime.agentExecutionMode,
+    messageCount: messages.length,
+    lastRole: lastMessage?.role ?? null,
+    lastTextLength,
+  }
 }
 
 function getDefaultBrowserStatus(): DefaultBrowserStatus {
@@ -1655,6 +1714,7 @@ app.whenReady().then(async () => {
   // before this launch. New profiles created after startup get registered
   // through `enableChromeInternalPages` in create-or-import-profile.ts.
   await registerInternalPagesForAllProfiles(profileRegistry)
+  await loadSolCoreExtensionForProfiles(profileRegistry.listProfiles())
   registerExtensionWindowCreateHandlers()
   registerExtensionPermissionRequestHandlers()
   refreshExtensionActionSessionListeners = registerExtensionActionHandlers({
@@ -1901,9 +1961,28 @@ app.whenReady().then(async () => {
   ipcMain.handle(
     CHAT_TURN_START_CHANNEL,
     async (event, request: BrowserShellChatTurnStartRequest): Promise<BrowserShellChatTurnStartResponse> => {
+      const startedAt = Date.now()
+      recordChatSendDebugEvent('main-ipc:chat-turn-start-received', {
+        senderId: event.sender.id,
+        ...summarizeChatTurnStartRequest(request),
+      })
       try {
-        return await chatTurnService.startTurn(request, event.sender)
+        const response = await chatTurnService.startTurn(request, event.sender)
+        recordChatSendDebugEvent('main-ipc:chat-turn-start-response', {
+          requestId: request.requestId,
+          ok: response.ok,
+          turnId: response.turnId ?? null,
+          eventCount: response.events?.length ?? 0,
+          error: response.error ?? null,
+          elapsedMs: Date.now() - startedAt,
+        })
+        return response
       } catch (err) {
+        recordChatSendDebugEvent('main-ipc:chat-turn-start-threw', {
+          requestId: request.requestId,
+          message: err instanceof Error ? err.message : String(err),
+          elapsedMs: Date.now() - startedAt,
+        })
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }
     },
@@ -1911,9 +1990,25 @@ app.whenReady().then(async () => {
   ipcMain.handle(
     CHAT_TURN_CONTINUE_CHANNEL,
     (_event, request: BrowserShellChatTurnContinueRequest): BrowserShellChatTurnContinueResponse => {
+      const startedAt = Date.now()
+      recordChatSendDebugEvent('main-ipc:chat-turn-continue-received', {
+        turnId: request.turnId,
+      })
       try {
-        return chatTurnService.continueTurn(request)
+        const response = chatTurnService.continueTurn(request)
+        recordChatSendDebugEvent('main-ipc:chat-turn-continue-response', {
+          turnId: request.turnId,
+          ok: response.ok,
+          error: response.error ?? null,
+          elapsedMs: Date.now() - startedAt,
+        })
+        return response
       } catch (err) {
+        recordChatSendDebugEvent('main-ipc:chat-turn-continue-threw', {
+          turnId: request.turnId,
+          message: err instanceof Error ? err.message : String(err),
+          elapsedMs: Date.now() - startedAt,
+        })
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }
     },
@@ -1922,8 +2017,24 @@ app.whenReady().then(async () => {
     CHAT_TURN_RESUME_CHANNEL,
     (_event, request: BrowserShellChatTurnResumeRequest): BrowserShellChatTurnResumeResponse => {
       try {
-        return chatTurnService.resumeTurn(request)
+        const response = chatTurnService.resumeTurn(request)
+        if (!response.ok || response.events.length > 0 || response.end) {
+          recordChatSendDebugEvent('main-ipc:chat-turn-resume-response', {
+            turnId: request.turnId,
+            afterSeq: request.afterSeq,
+            ok: response.ok,
+            eventCount: response.events.length,
+            hasEnd: Boolean(response.end),
+            error: response.error ?? null,
+          })
+        }
+        return response
       } catch (err) {
+        recordChatSendDebugEvent('main-ipc:chat-turn-resume-threw', {
+          turnId: request.turnId,
+          afterSeq: request.afterSeq,
+          message: err instanceof Error ? err.message : String(err),
+        })
         return {
           ok: false,
           events: [],
@@ -1947,14 +2058,39 @@ app.whenReady().then(async () => {
     },
   )
   ipcMain.on(CHAT_TURN_CANCEL_CHANNEL, (_event, request: BrowserShellChatTurnCancelRequest) => {
+    recordChatSendDebugEvent('main-ipc:chat-turn-cancel-received', {
+      turnId: request.turnId ?? null,
+      requestId: request.requestId ?? null,
+    })
     chatTurnService.cancelTurn(request)
   })
   ipcMain.handle(
     CHAT_TURN_STEER_CHANNEL,
     async (_event, request: BrowserShellChatTurnSteerRequest): Promise<BrowserShellChatTurnSteerResponse> => {
+      const startedAt = Date.now()
+      recordChatSendDebugEvent('main-ipc:chat-turn-steer-received', {
+        turnId: request.turnId,
+        requestId: request.requestId,
+        messageLength: request.message.length,
+        imageCount: request.images?.length ?? 0,
+      })
       try {
-        return await chatTurnService.steerTurn(request)
+        const response = await chatTurnService.steerTurn(request)
+        recordChatSendDebugEvent('main-ipc:chat-turn-steer-response', {
+          turnId: request.turnId,
+          requestId: request.requestId,
+          ok: response.ok,
+          error: response.error ?? null,
+          elapsedMs: Date.now() - startedAt,
+        })
+        return response
       } catch (err) {
+        recordChatSendDebugEvent('main-ipc:chat-turn-steer-threw', {
+          turnId: request.turnId,
+          requestId: request.requestId,
+          message: err instanceof Error ? err.message : String(err),
+          elapsedMs: Date.now() - startedAt,
+        })
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }
     },

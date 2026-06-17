@@ -43,6 +43,19 @@ function assertFile(filePath, label, minBytes = 1) {
   return stat
 }
 
+function assertDirectory(directoryPath, label) {
+  if (!existsSync(directoryPath)) {
+    fail(`${label} is missing at ${directoryPath}`)
+  }
+
+  const stat = statSync(directoryPath)
+  if (!stat.isDirectory()) {
+    fail(`${label} is not a directory at ${directoryPath}`)
+  }
+
+  return stat
+}
+
 function findAppBundles(root, depth = 2) {
   if (depth < 0 || !existsSync(root)) return []
 
@@ -205,6 +218,22 @@ function assertPackagedSharpRuntime(resourcesPath, arch) {
   )
 }
 
+function assertPackagedSolCoreExtension(resourcesPath) {
+  const extensionPath = path.join(resourcesPath, 'app.asar.unpacked', 'out', 'sol-core-extension')
+  assertDirectory(extensionPath, 'Sol Core extension')
+
+  for (const [relativePath, label] of [
+    ['manifest.json', 'Sol Core extension manifest'],
+    ['sol.json', 'Sol Core surface manifest'],
+    ['sol-core-contentview-bridge.js', 'Sol Core contentview bridge'],
+    [path.join('pages', 'chat', 'index.html'), 'Sol Core chat page'],
+    [path.join('pages', 'terminal', 'index.html'), 'Sol Core terminal page'],
+    [path.join('pages', 'diffs', 'index.html'), 'Sol Core diffs page'],
+  ]) {
+    assertFile(path.join(extensionPath, relativePath), label)
+  }
+}
+
 function runSharpRequireSmoke({ appPath, executablePath, arch, skipExecute }) {
   if (skipExecute) {
     console.log('Skipped packaged sharp require smoke (--skip-execute).')
@@ -258,6 +287,7 @@ function verifyPackagedRuntime({ appPathOrDirectory, arch: requestedArch, skipEx
   const resourcesPath = path.join(appPath, 'Contents', 'Resources')
 
   assertPackagedSharpRuntime(resourcesPath, arch)
+  assertPackagedSolCoreExtension(resourcesPath)
   runSharpRequireSmoke({ appPath, executablePath, arch, skipExecute })
   console.log(`Verified packaged Sol native runtime: ${path.relative(projectRoot, appPath)} (${arch})`)
 }
@@ -280,6 +310,19 @@ function makeFixture(root, arch) {
     const filePath = path.join(resourcesPath, 'app.asar.unpacked', relativePath)
     mkdirSync(path.dirname(filePath), { recursive: true })
     writeFileSync(filePath, 'fake native runtime'.repeat(200))
+  }
+
+  for (const relativePath of [
+    path.join('out', 'sol-core-extension', 'manifest.json'),
+    path.join('out', 'sol-core-extension', 'sol.json'),
+    path.join('out', 'sol-core-extension', 'sol-core-contentview-bridge.js'),
+    path.join('out', 'sol-core-extension', 'pages', 'chat', 'index.html'),
+    path.join('out', 'sol-core-extension', 'pages', 'terminal', 'index.html'),
+    path.join('out', 'sol-core-extension', 'pages', 'diffs', 'index.html'),
+  ]) {
+    const filePath = path.join(resourcesPath, 'app.asar.unpacked', relativePath)
+    mkdirSync(path.dirname(filePath), { recursive: true })
+    writeFileSync(filePath, 'fake Sol Core extension file')
   }
 
   console.log(appPath)

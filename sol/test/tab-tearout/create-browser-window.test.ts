@@ -3,6 +3,12 @@ import assert from 'node:assert/strict'
 import type { BrowserWindow } from 'electron'
 
 import {
+  buildSolCoreProjectGitDiffPageUrl,
+  buildSolCoreTerminalPopoutPageUrl,
+} from '../../src/shared/internal-pages/urls.ts'
+import { buildSolCoreChatPageUrl } from '../../src/shared/chat/chat-url.ts'
+import type { BrowserShellTabSessionSnapshot } from '../../src/shared/tabs/tab-session.ts'
+import {
   buildBrowserWindowOptions,
   keepTrafficLightsVisibleInFullscreen,
   setContentViewHtmlFullscreen,
@@ -33,6 +39,63 @@ test('buildWindowOptions still defaults to visible windows', () => {
   assert.equal(options.width, 1280)
   assert.equal(options.height, 840)
   assert.equal(options.webPreferences?.preload, '/tmp/preload.js')
+})
+
+test('buildWindowOptions resolves Sol Core aliases before native session restore', () => {
+  const snapshot: BrowserShellTabSessionSnapshot = {
+    version: 1,
+    tabs: [
+      {
+        url: 'sol://chat/?id=chat%3Aone',
+        navigationHistory: {
+          activeIndex: 1,
+          entries: [
+            { url: 'https://example.com', title: 'Example' },
+            { url: 'sol://diffs/?projectPath=%2Frepo%2Fapp&projectLabel=App' },
+          ],
+        },
+      },
+      {
+        url: 'sol://terminal/?scopeId=scope-1&conversationId=chat%3Aone&terminalInstanceId=terminal-1',
+      },
+    ],
+    groups: [],
+    activeTabIndex: 0,
+  }
+
+  const options = buildBrowserWindowOptions(
+    undefined,
+    '/tmp/preload.js',
+    true,
+    'top-of-window',
+    [],
+    snapshot,
+  ) as ReturnType<typeof buildBrowserWindowOptions> & {
+    browserTabSessionWindow?: BrowserShellTabSessionSnapshot
+    browserTabSessionOptions?: {
+      allowChromeHistory?: boolean
+      allowChromeWebUI?: boolean
+    }
+  }
+
+  assert.equal(options.browserTabSessionWindow?.tabs[0]?.url, buildSolCoreChatPageUrl('chat:one'))
+  assert.equal(
+    options.browserTabSessionWindow?.tabs[0]?.navigationHistory?.entries[1]?.url,
+    buildSolCoreProjectGitDiffPageUrl({
+      projectPath: '/repo/app',
+      projectLabel: 'App',
+    }),
+  )
+  assert.equal(
+    options.browserTabSessionWindow?.tabs[1]?.url,
+    buildSolCoreTerminalPopoutPageUrl({
+      scopeId: 'scope-1',
+      conversationId: 'chat:one',
+      terminalInstanceId: 'terminal-1',
+    }),
+  )
+  assert.equal(options.browserTabSessionOptions?.allowChromeHistory, true)
+  assert.equal(options.browserTabSessionOptions?.allowChromeWebUI, true)
 })
 
 test('traffic lights stay visible while fullscreen and restore requested state afterward', () => {

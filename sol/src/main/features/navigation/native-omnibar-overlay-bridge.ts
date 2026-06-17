@@ -6,6 +6,7 @@ import { app } from 'electron'
 import type {
   OmnibarOverlayInputEvent,
   OmnibarOverlayScope,
+  OmnibarOverlaySelection,
   OmnibarOverlaySelectedSuggestion,
   OmnibarOverlayShowRequest,
   OmnibarOverlayShowResponse,
@@ -33,7 +34,12 @@ export type NativeOmnibarOverlayBridge = {
   ) => Promise<OmnibarOverlayShowResponse>
   updateOmnibarOverlay: (
     promptId: string,
-    payload: { suggestions: unknown[]; scope?: OmnibarOverlayScope | null },
+    payload: {
+      suggestions: unknown[]
+      scope?: OmnibarOverlayScope | null
+      selection?: OmnibarOverlaySelection | null
+      defaultIndex?: number | null
+    },
   ) => boolean
   hideOmnibarOverlay: (promptId: string) => boolean
 }
