@@ -63,6 +63,37 @@ function safeIconUrl(value: string | undefined): string | null {
   return null
 }
 
+function isDataImageUrl(value: string): boolean {
+  return value.toLowerCase().startsWith('data:image/')
+}
+
+function normalizeDataImageUrl(value: string): string {
+  const commaIndex = value.indexOf(',')
+  if (commaIndex < 0) return value
+
+  return `data:${value.slice(5, commaIndex).toLowerCase()}${value.slice(commaIndex)}`
+}
+
+function dataImagePayloadByteLength(dataUrl: string): number | undefined {
+  const commaIndex = dataUrl.indexOf(',')
+  if (commaIndex < 0) return undefined
+
+  const metadata = dataUrl.slice(0, commaIndex).toLowerCase()
+  const payload = dataUrl.slice(commaIndex + 1)
+  if (!metadata.startsWith('data:image/')) return undefined
+  if (metadata.includes(';base64')) {
+    const base64 = payload.replace(/\s/g, '')
+    const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0
+    return Math.max(0, Math.floor((base64.length * 3) / 4) - padding)
+  }
+  return Buffer.byteLength(payload)
+}
+
+function isDataImageWithinLimit(dataUrl: string): boolean {
+  const byteLength = dataImagePayloadByteLength(dataUrl)
+  return Boolean(byteLength && byteLength <= MAX_ICON_BYTES)
+}
+
 function solIconDataUri(): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(SOL_LOGOMARK_SVG)}`
 }
@@ -101,7 +132,11 @@ async function resolveExtensionIconDataUrl(
 ): Promise<string | undefined> {
   const iconUrl = safeIconUrl(request.iconUrl)
   if (!iconUrl) return undefined
-  if (iconUrl.startsWith('data:image/')) return normalizeImageDataUrl(iconUrl) ?? iconUrl
+  if (isDataImageUrl(iconUrl)) {
+    const dataUrl = normalizeDataImageUrl(iconUrl)
+    if (!isDataImageWithinLimit(dataUrl)) return undefined
+    return normalizeImageDataUrl(dataUrl) ?? dataUrl
+  }
   return resolveFetchedIconDataUrl(parent, iconUrl)
 }
 
@@ -175,6 +210,10 @@ export async function showExtensionInstallDialog(
       await resolveExtensionIconDataUrl(parent, request),
     ),
   )
+
+  if (decision === 'show-failed') {
+    return showElectronFallbackDialog(parent, request, appName)
+  }
 
   return { install: decision === 'accept' }
 }

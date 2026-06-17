@@ -1,6 +1,9 @@
 import { loadNativeModule } from '@main/lib/native/load-native-module'
 
 export type WorktreeDeleteDialogDecision = 'accept' | 'cancel' | 'dismiss'
+export type ExtensionInstallDialogDecision =
+  | WorktreeDeleteDialogDecision
+  | 'show-failed'
 
 export type WorktreeDeleteDialogPayload = {
   title: string
@@ -75,7 +78,7 @@ export type NativeWorktreeDeleteDialogBridge = {
     promptId: string,
     sourceWindowHandle: Buffer,
     payload: ExtensionInstallDialogPayload,
-  ) => Promise<WorktreeDeleteDialogDecision>
+  ) => Promise<ExtensionInstallDialogDecision>
   hideExtensionInstallDialog: (promptId: string) => boolean
 }
 
@@ -164,11 +167,11 @@ export function getNativeWorktreeDeleteDialogBridge(): NativeWorktreeDeleteDialo
     hideWorktreeCreateDialog: (promptId) =>
       Boolean(module?.hideWorktreeCreateDialog(promptId)),
     showExtensionInstallDialog: async (promptId, sourceWindowHandle, payload) => {
-      if (!module?.showExtensionInstallDialog) return 'dismiss'
+      if (!module?.showExtensionInstallDialog) return 'show-failed'
 
-      return await new Promise<WorktreeDeleteDialogDecision>((resolve) => {
+      return await new Promise<ExtensionInstallDialogDecision>((resolve) => {
         let resolved = false
-        const settle = (decision: WorktreeDeleteDialogDecision) => {
+        const settle = (decision: ExtensionInstallDialogDecision) => {
           if (resolved) return
           resolved = true
           resolve(decision)
@@ -182,7 +185,7 @@ export function getNativeWorktreeDeleteDialogBridge(): NativeWorktreeDeleteDialo
             settle(normalizeDecision(decision))
           },
         )
-        if (!ok) settle('dismiss')
+        if (!ok) settle('show-failed')
       })
     },
     hideExtensionInstallDialog: (promptId) =>

@@ -94,6 +94,8 @@ NSColor* ColorRGB(int red, int green, int blue, CGFloat alpha = 1.0) {
                              alpha:alpha];
 }
 
+const NSUInteger kMaxIconDataBytes = 512 * 1024;
+
 NSColor* CardBackground(BOOL dark) {
   return dark ? ColorRGB(35, 36, 40, 0.94) : ColorRGB(252, 252, 253, 0.96);
 }
@@ -187,14 +189,20 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
   NSString* payload = [dataUrl substringFromIndex:commaRange.location + 1];
   NSData* data = nil;
   if ([metadata containsString:@";base64"]) {
+    NSUInteger estimatedBytes = (payload.length * 3) / 4;
+    if (estimatedBytes > kMaxIconDataBytes) return nil;
     data = [[NSData alloc]
       initWithBase64EncodedString:payload
                           options:NSDataBase64DecodingIgnoreUnknownCharacters];
   } else {
+    if ([payload lengthOfBytesUsingEncoding:NSUTF8StringEncoding] >
+        kMaxIconDataBytes) {
+      return nil;
+    }
     NSString* decoded = [payload stringByRemovingPercentEncoding];
     data = [decoded dataUsingEncoding:NSUTF8StringEncoding];
   }
-  if (data.length == 0) return nil;
+  if (data.length == 0 || data.length > kMaxIconDataBytes) return nil;
 
   NSImage* image = [[NSImage alloc] initWithData:data];
   return image.isValid ? image : nil;
@@ -351,6 +359,8 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
     self.buttonType = NSButtonTypeMomentaryChange;
     self.layer.cornerRadius = 8.0;
     self.layer.masksToBounds = YES;
+    self.cell.lineBreakMode = NSLineBreakByTruncatingTail;
+    self.cell.usesSingleLineMode = YES;
   }
   return self;
 }
@@ -569,6 +579,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 @property(nonatomic, assign) BOOL requiresInput;
 @property(nonatomic, assign) BOOL returnsJson;
 @property(nonatomic, assign) BOOL acceptsReturnKey;
+@property(nonatomic, assign) BOOL dismissesOnOutsideClick;
 @property(nonatomic, assign) napi_threadsafe_function tsfn;
 @property(nonatomic, copy) NSString* validationMessage;
 @property(nonatomic, strong) id keyMonitor;
@@ -615,6 +626,10 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 - (void)mouseDown:(NSEvent*)event {
   NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
   if (self.cardView && NSPointInRect(point, self.cardView.frame)) {
+    return;
+  }
+  if (!self.session.dismissesOnOutsideClick) {
+    [self.session.parentWindow makeFirstResponder:self];
     return;
   }
   [self.session resolveWithDecision:self.session.hasCancel ? @"cancel"
@@ -951,6 +966,7 @@ NSView* BuildExtensionInstallCard(BSWorktreeDeleteDialogSession* session,
   session.hasCancel = YES;
   session.requiresInput = NO;
   session.acceptsReturnKey = YES;
+  session.dismissesOnOutsideClick = NO;
 
   const CGFloat cardWidth = 424.0;
   const CGFloat padding = 23.0;
@@ -960,6 +976,7 @@ NSView* BuildExtensionInstallCard(BSWorktreeDeleteDialogSession* session,
   const CGFloat iconGap = 8.0;
   const CGFloat arrowWidth = 18.0;
   const CGFloat buttonHeight = 34.0;
+  const CGFloat maxPermissionRowsHeight = 112.0;
   NSFont* titleFont = [NSFont systemFontOfSize:18 weight:NSFontWeightBold];
   NSFont* bodyFont = [NSFont systemFontOfSize:13 weight:NSFontWeightRegular];
 
@@ -968,6 +985,8 @@ NSView* BuildExtensionInstallCard(BSWorktreeDeleteDialogSession* session,
     MAX(22.0, MIN(58.0, TextHeight(title, titleFont, 360.0)));
   CGFloat permissionsY = titleY + titleHeight + 11.0;
   NSMutableArray<NSNumber*>* permissionHeights = [[NSMutableArray alloc] init];
+  CGFloat permissionRowsContentHeight = 0.0;
+  CGFloat permissionRowsViewportHeight = 0.0;
   CGFloat permissionsHeight = 0.0;
   if (permissions.count == 0) {
     permissionsHeight = MAX(18.0, MIN(72.0,
@@ -979,8 +998,11 @@ NSView* BuildExtensionInstallCard(BSWorktreeDeleteDialogSession* session,
         MAX(18.0, MIN(54.0,
                     TextHeight(permission, bodyFont, contentWidth - 16.0)));
       [permissionHeights addObject:@(rowHeight)];
-      permissionsHeight += rowHeight;
+      permissionRowsContentHeight += rowHeight;
     }
+    permissionRowsViewportHeight =
+      MIN(permissionRowsContentHeight, maxPermissionRowsHeight);
+    permissionsHeight += permissionRowsViewportHeight;
   }
   CGFloat buttonY = permissionsY + permissionsHeight + 23.0;
   CGFloat cardHeight = MAX(240.0, buttonY + buttonHeight + padding);
@@ -1029,31 +1051,52 @@ NSView* BuildExtensionInstallCard(BSWorktreeDeleteDialogSession* session,
     heading.frame = NSMakeRect(padding, permissionsY, contentWidth, 18.0);
     [card addSubview:heading];
 
-    CGFloat rowY = permissionsY + 20.0;
+    const CGFloat rowsWidth = contentWidth - 16.0;
+    BSWorktreeDeleteFlippedView* rowsContainer =
+      [[BSWorktreeDeleteFlippedView alloc]
+        initWithFrame:NSMakeRect(0, 0, rowsWidth, permissionRowsContentHeight)];
+    CGFloat rowY = 0.0;
     for (NSUInteger i = 0; i < permissions.count; i++) {
       NSString* permission = permissions[i];
       CGFloat rowHeight = permissionHeights[i].doubleValue;
       NSTextField* row =
         Label([NSString stringWithFormat:@"• %@", permission], bodyFont,
           ColorRGB(17, 17, 20), YES);
-      row.frame =
-        NSMakeRect(padding + 16.0, rowY, contentWidth - 16.0, rowHeight);
-      [card addSubview:row];
+      row.frame = NSMakeRect(0, rowY, rowsWidth, rowHeight);
+      [rowsContainer addSubview:row];
       rowY += rowHeight;
+    }
+    NSRect rowsFrame =
+      NSMakeRect(padding + 16.0, permissionsY + 20.0, rowsWidth,
+        permissionRowsViewportHeight);
+    if (permissionRowsContentHeight > permissionRowsViewportHeight + 0.5) {
+      NSScrollView* scrollView = [[NSScrollView alloc] initWithFrame:rowsFrame];
+      scrollView.drawsBackground = NO;
+      scrollView.borderType = NSNoBorder;
+      scrollView.hasVerticalScroller = YES;
+      scrollView.autohidesScrollers = YES;
+      scrollView.documentView = rowsContainer;
+      [card addSubview:scrollView];
+      [scrollView.contentView scrollToPoint:NSMakePoint(0, 0)];
+      [scrollView reflectScrolledClipView:scrollView.contentView];
+    } else {
+      rowsContainer.frame = rowsFrame;
+      [card addSubview:rowsContainer];
     }
   }
 
   NSString* cancelTitle = @"Cancel   esc";
   NSString* primaryTitle =
     [NSString stringWithFormat:@"%@   ↩", primaryLabel];
-  CGFloat primaryWidth = MAX(104.0, ceil([primaryTitle sizeWithAttributes:@{
+  CGFloat cancelWidth = 104.0;
+  CGFloat maxPrimaryWidth = MAX(104.0, contentWidth - cancelWidth - 8.0);
+  CGFloat primaryWidth = MIN(maxPrimaryWidth, MAX(104.0, ceil([primaryTitle sizeWithAttributes:@{
     NSFontAttributeName :
       [NSFont systemFontOfSize:13
                         weight:NSFontWeightSemibold]
   }]
-                                        .width) +
-                                      32.0);
-  CGFloat cancelWidth = 104.0;
+                                                             .width) +
+                                                           32.0));
   CGFloat primaryX = cardWidth - padding - primaryWidth;
   CGFloat cancelX = primaryX - 8.0 - cancelWidth;
 
@@ -1092,6 +1135,7 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   session.hasCancel = cancelLabel.length > 0;
   session.requiresInput = requiresInput;
   session.acceptsReturnKey = NO;
+  session.dismissesOnOutsideClick = YES;
   session.validationMessage =
     StringFromPayload(payload, @"validationMessage",
       @"Worktree name is required.");
