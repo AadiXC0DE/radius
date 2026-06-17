@@ -331,6 +331,105 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 
 @end
 
+@interface BSExtensionInstallButton : NSButton
+@property(nonatomic, assign) BOOL hovering;
+@property(nonatomic, strong) NSTrackingArea* hoverTrackingArea;
+@property(nonatomic, copy) NSString* labelText;
+@property(nonatomic, strong) NSColor* normalFill;
+@property(nonatomic, strong) NSColor* hoverFill;
+@property(nonatomic, strong) NSColor* normalTextColor;
+@property(nonatomic, strong) NSColor* hoverTextColor;
+@end
+
+@implementation BSExtensionInstallButton
+
+- (instancetype)initWithFrame:(NSRect)frame {
+  self = [super initWithFrame:frame];
+  if (self) {
+    self.bordered = NO;
+    self.wantsLayer = YES;
+    self.buttonType = NSButtonTypeMomentaryChange;
+    self.layer.cornerRadius = 8.0;
+    self.layer.masksToBounds = YES;
+  }
+  return self;
+}
+
+- (void)setHovering:(BOOL)hovering {
+  _hovering = hovering;
+  [self updateAppearance];
+}
+
+- (void)setNormalFill:(NSColor*)normalFill {
+  _normalFill = normalFill;
+  [self updateAppearance];
+}
+
+- (void)setHoverFill:(NSColor*)hoverFill {
+  _hoverFill = hoverFill;
+  [self updateAppearance];
+}
+
+- (void)setLabelText:(NSString*)labelText {
+  _labelText = [labelText copy];
+  [self updateAppearance];
+}
+
+- (void)setNormalTextColor:(NSColor*)normalTextColor {
+  _normalTextColor = normalTextColor;
+  [self updateAppearance];
+}
+
+- (void)setHoverTextColor:(NSColor*)hoverTextColor {
+  _hoverTextColor = hoverTextColor;
+  [self updateAppearance];
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (self.hoverTrackingArea) {
+    [self removeTrackingArea:self.hoverTrackingArea];
+  }
+  self.hoverTrackingArea =
+    [[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                 options:NSTrackingMouseEnteredAndExited |
+                                         NSTrackingActiveInKeyWindow |
+                                         NSTrackingInVisibleRect
+                                   owner:self
+                                userInfo:nil];
+  [self addTrackingArea:self.hoverTrackingArea];
+}
+
+- (void)mouseEntered:(NSEvent*)event {
+  (void)event;
+  self.hovering = YES;
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  (void)event;
+  self.hovering = NO;
+}
+
+- (void)updateAppearance {
+  if (!self.layer) return;
+  NSColor* fill = self.hovering && self.hoverFill ? self.hoverFill
+                                                  : self.normalFill;
+  self.layer.backgroundColor = (fill ?: NSColor.clearColor).CGColor;
+  NSColor* textColor = self.hovering && self.hoverTextColor
+                         ? self.hoverTextColor
+                         : self.normalTextColor;
+  self.attributedTitle =
+    [[NSAttributedString alloc]
+      initWithString:self.labelText ?: @""
+          attributes:@{
+            NSForegroundColorAttributeName : textColor ?: NSColor.labelColor,
+            NSFontAttributeName : [NSFont systemFontOfSize:13
+                                                    weight:NSFontWeightSemibold],
+          }];
+}
+
+@end
+
 @interface BSExtensionInstallIconView : NSView
 @property(nonatomic, assign) BOOL appIcon;
 @property(nonatomic, strong) NSImage* image;
@@ -816,33 +915,23 @@ NSView* ExtensionInstallArrow(NSRect frame) {
   return arrow;
 }
 
-NSAttributedString* ExtensionInstallButtonTitle(NSString* title,
-  NSColor* color) {
-  return [[NSAttributedString alloc]
-    initWithString:title ?: @""
-        attributes:@{
-          NSForegroundColorAttributeName : color,
-          NSFontAttributeName : [NSFont systemFontOfSize:13
-                                                  weight:NSFontWeightSemibold],
-        }];
-}
-
 NSButton* ExtensionInstallButton(NSString* title,
   id target,
   SEL action,
   NSRect frame,
   NSColor* fill,
-  NSColor* textColor) {
-  NSButton* button = [NSButton buttonWithTitle:title ?: @""
-                                        target:target
-                                        action:action];
-  button.bordered = NO;
-  button.wantsLayer = YES;
-  button.layer.backgroundColor = fill.CGColor;
-  button.layer.cornerRadius = 8.0;
-  button.layer.masksToBounds = YES;
-  button.attributedTitle = ExtensionInstallButtonTitle(title, textColor);
-  button.frame = frame;
+  NSColor* hoverFill,
+  NSColor* textColor,
+  NSColor* hoverTextColor) {
+  BSExtensionInstallButton* button =
+    [[BSExtensionInstallButton alloc] initWithFrame:frame];
+  button.target = target;
+  button.action = action;
+  button.labelText = title ?: @"";
+  button.normalFill = fill;
+  button.hoverFill = hoverFill;
+  button.normalTextColor = textColor;
+  button.hoverTextColor = hoverTextColor;
   return button;
 }
 
@@ -971,11 +1060,13 @@ NSView* BuildExtensionInstallCard(BSWorktreeDeleteDialogSession* session,
   [card addSubview:ExtensionInstallButton(cancelTitle, session,
                      @selector(cancelClicked:),
                      NSMakeRect(cancelX, buttonY, cancelWidth, buttonHeight),
-                     ColorRGB(242, 242, 244), ColorRGB(15, 16, 18))];
+                     ColorRGB(242, 242, 244), ColorRGB(232, 232, 235),
+                     ColorRGB(15, 16, 18), ColorRGB(15, 16, 18))];
   NSButton* primaryButton =
     ExtensionInstallButton(primaryTitle, session, @selector(primaryClicked:),
       NSMakeRect(primaryX, buttonY, primaryWidth, buttonHeight),
-      ColorRGB(36, 36, 38), NSColor.whiteColor);
+      ColorRGB(36, 36, 38), ColorRGB(29, 29, 31), NSColor.whiteColor,
+      ColorRGB(222, 222, 226));
   session.primaryButton = primaryButton;
   [card addSubview:primaryButton];
 
