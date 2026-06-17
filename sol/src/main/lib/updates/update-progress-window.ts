@@ -132,12 +132,12 @@ function updateWindowState(state: BrowserShellUpdateState): void {
     })
 }
 
-function createProgressWindow(): BrowserWindow {
+function createProgressWindow(parent: BrowserWindow): BrowserWindow {
   const icon = getSolAppIconImage()
-  const parent = getProgressWindowParent()
   const window = new BrowserWindow({
     ...getProgressWindowBounds(parent),
-    ...(parent ? { parent, modal: false } : {}),
+    parent,
+    modal: false,
     show: false,
     frame: true,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#242428' : '#f5f5f7',
@@ -179,8 +179,10 @@ function createProgressWindow(): BrowserWindow {
   return window
 }
 
-function closeProgressWindow(): void {
-  pendingState = null
+function closeProgressWindow(options: { preservePendingState?: boolean } = {}): void {
+  if (!options.preservePendingState) {
+    pendingState = null
+  }
   progressWindowReady = false
   if (!progressWindow || progressWindow.isDestroyed()) {
     progressWindow = null
@@ -198,14 +200,20 @@ export function syncUpdateProgressWindow(state: BrowserShellUpdateState): void {
   }
 
   const parent = getProgressWindowParent()
+  if (!parent) {
+    pendingState = state
+    closeProgressWindow({ preservePendingState: true })
+    return
+  }
+
   if (!progressWindow || progressWindow.isDestroyed()) {
-    createProgressWindow()
+    createProgressWindow(parent)
   } else {
     const currentParent = progressWindow.getParentWindow()
-    if (parent && currentParent !== parent) {
+    if (currentParent !== parent) {
       progressWindow.setParentWindow(parent)
     }
-    progressWindow.setBounds(getProgressWindowBounds(parent ?? currentParent ?? undefined))
+    progressWindow.setBounds(getProgressWindowBounds(parent))
     if (!progressWindow.isVisible()) progressWindow.showInactive()
   }
   updateWindowState(state)

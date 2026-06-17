@@ -117,7 +117,15 @@ test('browser update progress renders in a parented status window', () => {
   )
   assert.match(
     UPDATE_PROGRESS_WINDOW_SOURCE,
-    /parent \? \{ parent, modal: false \} : \{\}/,
+    /createProgressWindow\(parent: BrowserWindow\)/,
+  )
+  assert.match(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /parent,\s*modal: false,/,
+  )
+  assert.match(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /if \(!parent\) \{[\s\S]*closeProgressWindow\(\{ preservePendingState: true \}\)[\s\S]*return[\s\S]*\}/,
   )
   assert.match(
     UPDATE_PROGRESS_WINDOW_SOURCE,
