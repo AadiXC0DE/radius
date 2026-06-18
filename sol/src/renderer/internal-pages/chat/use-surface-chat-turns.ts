@@ -100,6 +100,11 @@ export function useSurfaceChatTurns(
   const [agentRuns, setAgentRuns] = React.useState<AgentRunEntry[]>([])
   const [end, setEnd] = React.useState<BrowserShellChatEndPayload | null>(null)
   const [discoveredTurnId, setDiscoveredTurnId] = React.useState<string | null>(null)
+  // The last turn we observed end for. Used to (a) stop the resume poll once a
+  // turn ends and (b) avoid resurrecting an ended turn: after a stop the host
+  // nulls activeTurnId, so the hint falls back to a stale discoveredTurnId —
+  // guarding on endedTurnId keeps the turn from re-attaching/re-streaming.
+  const [endedTurnId, setEndedTurnId] = React.useState<string | null>(null)
 
   const reducerRef = React.useRef<SolAgentEventReducer | null>(null)
   if (reducerRef.current === null) reducerRef.current = new SolAgentEventReducer()
@@ -117,6 +122,7 @@ export function useSurfaceChatTurns(
     setAgentRuns([])
     setEnd(null)
     setDiscoveredTurnId(null)
+    setEndedTurnId(null)
     if (!chatId) return () => { disposed = true }
 
     const api = getSolCoreChatTurnApi()
@@ -156,7 +162,13 @@ export function useSurfaceChatTurns(
     return () => { disposed = true }
   }, [chatId])
 
-  const activeTurnId = activeTurnIdHint ?? discoveredTurnId ?? null
+  // Once a turn has ended, never re-attach to it: after a stop the host nulls
+  // its activeTurnId and the hint falls back to a stale discoveredTurnId, which
+  // would otherwise resurrect the ended turn (re-subscribe, clear `end`, and
+  // report streaming again). Treating the ended id as "no active turn" also
+  // tears down the resume poll via the subscribe effect's cleanup.
+  const candidateTurnId = activeTurnIdHint ?? discoveredTurnId ?? null
+  const activeTurnId = candidateTurnId && candidateTurnId !== endedTurnId ? candidateTurnId : null
 
   // Subscribe to the active turn's raw event stream + backfill via resume.
   React.useEffect(() => {
@@ -183,7 +195,10 @@ export function useSurfaceChatTurns(
           | undefined
         if (disposed || !response?.ok) return
         applyEvents(response.events)
-        if (response.end) setEnd(response.end)
+        if (response.end) {
+          setEnd(response.end)
+          setEndedTurnId(activeTurnId)
+        }
       } catch {
         // Live subscription remains the primary path.
       }
@@ -195,7 +210,10 @@ export function useSurfaceChatTurns(
     })
     const offEnd = api.onTurnEnd(activeTurnId, (payload) => {
       const parsed = asEndPayload(payload)
-      if (parsed) setEnd(parsed)
+      if (parsed) {
+        setEnd(parsed)
+        setEndedTurnId(activeTurnId)
+      }
     })
     void backfill()
     const poll = window.setInterval(() => { void backfill() }, RESUME_POLL_INTERVAL_MS)

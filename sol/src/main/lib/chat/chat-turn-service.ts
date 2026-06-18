@@ -179,8 +179,14 @@ interface ActiveTurn {
    * originator plus any host that later subscribes on behalf of a surface
    * (e.g. a popout window, or a reloaded surface). Events/end/auth fan out to
    * all of them; main remains the source of truth via the journal.
+   *
+   * Reference-counted by webContents: one host renderer can hold several
+   * logical subscriptions to the same turn (split view of one conversation, the
+   * originator host whose own surface also subscribes, a StrictMode re-mount).
+   * We must not drop a host from the fan-out until its LAST subscription is
+   * released, so we count subscriptions per webContents.
    */
-  subscribers: Set<WebContents>
+  subscribers: Map<WebContents, number>
   nextSeq: number
   completedEmitted: boolean
   errorEmitted: boolean
@@ -255,7 +261,7 @@ export class ChatTurnService {
       modelId,
       startedAt: now,
       webContents,
-      subscribers: new Set([webContents]),
+      subscribers: new Map([[webContents, 1]]),
       nextSeq: 1,
       completedEmitted: false,
       errorEmitted: false,
@@ -766,7 +772,7 @@ export class ChatTurnService {
    */
   private broadcastToSubscribers(active: ActiveTurn, channel: string, payload: unknown): number {
     let delivered = 0
-    for (const wc of active.subscribers) {
+    for (const wc of active.subscribers.keys()) {
       if (wc.isDestroyed()) {
         active.subscribers.delete(wc)
         continue
@@ -787,10 +793,11 @@ export class ChatTurnService {
       // resumeTurn and reads the end payload there. Nothing live to attach to.
       return { ok: true, active: false }
     }
-    active.subscribers.add(webContents)
+    active.subscribers.set(webContents, (active.subscribers.get(webContents) ?? 0) + 1)
     logChatSendDebug('chat-turn-service:subscribe-turn', {
       turnId: request.turnId,
       webContentsId: webContents.id,
+      refCount: active.subscribers.get(webContents) ?? 0,
       subscriberCount: active.subscribers.size,
     })
     return { ok: true, active: true }
@@ -802,10 +809,13 @@ export class ChatTurnService {
   ): void {
     const active = this.activeByTurnId.get(request.turnId)
     if (!active) return
-    active.subscribers.delete(webContents)
+    const next = (active.subscribers.get(webContents) ?? 0) - 1
+    if (next > 0) active.subscribers.set(webContents, next)
+    else active.subscribers.delete(webContents)
     logChatSendDebug('chat-turn-service:unsubscribe-turn', {
       turnId: request.turnId,
       webContentsId: webContents.id,
+      refCount: Math.max(next, 0),
       subscriberCount: active.subscribers.size,
     })
   }
