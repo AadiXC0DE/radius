@@ -417,6 +417,7 @@ export function useChatInternalPageBridge({
             onMessage?: (channel: string, handler: (payload: unknown) => void) => () => void
             postMessage?: (channel: string, payload?: unknown) => void
             send?: (channel: string, payload?: unknown) => void
+            refreshInfo?: () => Promise<unknown>
             whenReady?: () => Promise<unknown>
           }
         })
@@ -1080,10 +1081,43 @@ export function useChatInternalPageBridge({
         void window.browserShell.openSettings({ section: command.section ?? 'chat' })
       }
     }
-    const commandCleanups: Array<() => void> = [
-      wc.internalPages?.onMessage?.('chat:command', handleCommandPayload) ?? (() => {}),
-    ]
     let cancelled = false
+    // Attach the surface→host chat:command listener robustly. `internalPages` is
+    // a native-provided bridge whose `onMessage` is frequently NOT ready at
+    // effect time for restored/background chat tabs. The old code attached once
+    // synchronously and silently no-op'd (`?? (() => {})`) when it wasn't ready,
+    // so those surfaces' commands (ready/send/set-draft) were dropped and no turn
+    // ever started — the tab "just sat there". Mirror the sol-core host bridge:
+    // retry refreshInfo()/whenReady() until onMessage exists, then attach once.
+    let chatCommandListenerCleanup: (() => void) | null = null
+    const attachChatCommandListener = (): boolean => {
+      if (chatCommandListenerCleanup) return true
+      const onMessage = wc.internalPages?.onMessage
+      if (typeof onMessage !== 'function') return false
+      chatCommandListenerCleanup = onMessage('chat:command', handleCommandPayload)
+      logChatSendDebug('chat-bridge:command-listener-attached', {
+        browserTabId: activeTab.tabId,
+        webContentsId: wc.id,
+      })
+      return true
+    }
+    const commandCleanups: Array<() => void> = [
+      () => chatCommandListenerCleanup?.(),
+    ]
+    if (!attachChatCommandListener()) {
+      void (async () => {
+        for (let attempt = 0; attempt < 40; attempt += 1) {
+          if (cancelled || chatCommandListenerCleanup) return
+          try { await wc.internalPages?.refreshInfo?.() } catch { /* retry */ }
+          if (cancelled) return
+          if (attachChatCommandListener()) return
+          try { await wc.internalPages?.whenReady?.() } catch { /* retry */ }
+          if (cancelled) return
+          if (attachChatCommandListener()) return
+          await new Promise((resolve) => setTimeout(resolve, 50))
+        }
+      })()
+    }
     commandCleanups.push(subscribeProjectGitSurfaceStatus((projectPath) => {
       const selected = selectedSession?.identity
       const context = selectedSession?.context
