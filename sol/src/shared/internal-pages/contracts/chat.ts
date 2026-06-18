@@ -8,6 +8,7 @@ import type {
 import type { AgentRunEntry } from '@inspector/chat-core'
 import type {
   BrowserShellChatContextPayload,
+  BrowserShellChatEndPayload,
   BrowserShellPermissionReplyPayload,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
@@ -84,6 +85,7 @@ export interface ChatPageSessionSnapshot {
   isStreaming: boolean
   faviconStatus?: 'streaming' | 'done' | null
   errorMessage?: string | null
+  lastTurnEnd?: BrowserShellChatEndPayload | null
   messageCount?: number
   messages?: ChatMessage[]
   agentRuns?: AgentRunEntry[]

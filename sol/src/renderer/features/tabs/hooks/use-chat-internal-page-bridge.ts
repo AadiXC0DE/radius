@@ -15,7 +15,10 @@ import type {
   ChatPageSnapshot,
 } from '@shared/internal-pages/contracts/chat'
 import { isChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
-import type { BrowserShellPermissionReplyPayload } from '@shared/chat/contracts'
+import type {
+  BrowserShellPermissionReplyPayload,
+  BrowserShellRuntimeSelection,
+} from '@shared/chat/contracts'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
 import {
   useBrowserShellChatHost,
@@ -97,6 +100,21 @@ function summarizeChatPageCommand(command: ChatPageCommand | null): Record<strin
     parsed: true,
     type: command.type,
   }
+}
+
+function runtimeSelectionsEqual(
+  left: BrowserShellRuntimeSelection,
+  right: BrowserShellRuntimeSelection,
+): boolean {
+  return (
+    left.provider === right.provider &&
+    left.model === right.model &&
+    left.intelligenceLevel === right.intelligenceLevel &&
+    left.speed === right.speed &&
+    left.agentExecutionMode === right.agentExecutionMode &&
+    left.permissionMode === right.permissionMode &&
+    left.chatMode === right.chatMode
+  )
 }
 
 function postThemeToInternalPage(
@@ -351,7 +369,9 @@ export function useChatInternalPageBridge({
   activeTab: BrowserTab | null
   activeWebContents: WebContentsHandle | null
   browserTabs?: readonly BrowserShellHostBrowserTab[]
-  openChatInCurrentTab: (options?: { browserTabId?: number; navigationMode?: 'push' | 'replace' }) => Promise<number | null>
+  openChatInCurrentTab: (
+    options?: { browserTabId?: number; navigationMode?: 'push' | 'replace'; transitionInPlace?: boolean }
+  ) => Promise<number | null>
   openChatSplit: (options?: { chatId?: string }) => Promise<number | null>
 }) {
   const browserTabsRef = React.useRef(browserTabs)
@@ -468,6 +488,7 @@ export function useChatInternalPageBridge({
           isStreaming,
           faviconStatus,
           errorMessage: sessionState?.error?.message ?? endMessage,
+          lastTurnEnd: solTurnSnapshot?.end ?? null,
           messageCount: messages.length,
           messages,
           agentRuns: solTurnSnapshot?.agentRuns ?? [],
@@ -493,7 +514,7 @@ export function useChatInternalPageBridge({
         isStreaming,
         messageCount: messages.length,
         agentRunCount: solTurnSnapshot?.agentRuns.length ?? 0,
-        hasError: Boolean(payload.session.errorMessage),
+        hasError: Boolean(payload.session?.errorMessage),
         hasSeed: Boolean(seed?.prompt),
         projectPath: project.projectPath,
         currentBranch: git.currentBranch,
@@ -508,6 +529,7 @@ export function useChatInternalPageBridge({
       context?: ReturnType<typeof resolveChatContext>,
       seed?: ChatPageSeedSnapshot,
     ) => {
+      if (!context) return
       const projectPath = context?.identity.projectPath?.trim()
       if (!projectPath) return
       void window.browserShell.projectGit.status({ projectPath }).then((response) => {
@@ -616,6 +638,7 @@ export function useChatInternalPageBridge({
         cwdPath: context.identity.cwdPath ?? null,
         provider: context.runtime.provider,
         model: context.runtime.model,
+        chatMode: context.runtime.chatMode ?? 'agent',
       })
       selectedSession = { identity: selected, context }
       refreshProjectGitSurfaceState(selected, context, seed)
@@ -783,23 +806,27 @@ export function useChatInternalPageBridge({
     const ensureCommandSession = (chatId: string) => {
       const selected = selectConversationForTab({ ...getRequest(), conversationId: chatId })
       const context = selected ? resolveSelectedChatContext(selected) : null
+      const currentSelectedSession = selectedSession
       const selectedSessionStillCurrent =
         selected !== null &&
-        selectedSession?.identity.conversation.id === chatId &&
+        currentSelectedSession !== null &&
+        currentSelectedSession.identity.conversation.id === chatId &&
         context !== null &&
-        selectedSession.context.identity.scopeId === context.identity.scopeId &&
-        selectedSession.context.identity.sessionId === context.identity.sessionId &&
-        selectedSession.context.identity.cwdPath === context.identity.cwdPath &&
-        selectedSession.context.identity.projectPath === context.identity.projectPath
+        currentSelectedSession.context.identity.scopeId === context.identity.scopeId &&
+        currentSelectedSession.context.identity.sessionId === context.identity.sessionId &&
+        currentSelectedSession.context.identity.cwdPath === context.identity.cwdPath &&
+        currentSelectedSession.context.identity.projectPath === context.identity.projectPath &&
+        runtimeSelectionsEqual(currentSelectedSession.context.runtime, context.runtime)
 
-      if (selectedSessionStillCurrent) {
+      if (selectedSessionStillCurrent && currentSelectedSession) {
         logChatSendDebug('chat-bridge:ensure-session-hit-current', {
           browserTabId: activeTab.tabId,
           chatId,
-          scopeId: selectedSession.context.identity.scopeId,
-          sessionId: selectedSession.context.identity.sessionId,
-          projectPath: selectedSession.context.identity.projectPath ?? null,
-          cwdPath: selectedSession.context.identity.cwdPath ?? null,
+          scopeId: currentSelectedSession.context.identity.scopeId,
+          sessionId: currentSelectedSession.context.identity.sessionId,
+          projectPath: currentSelectedSession.context.identity.projectPath ?? null,
+          cwdPath: currentSelectedSession.context.identity.cwdPath ?? null,
+          chatMode: currentSelectedSession.context.runtime.chatMode ?? 'agent',
         })
         selectedSession = { identity: selected, context }
         setBrowserShellChatContext(context.identity.scopeId, context.identity.sessionId, context)

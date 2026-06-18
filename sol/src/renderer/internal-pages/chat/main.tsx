@@ -7,7 +7,7 @@ import type {
 } from '@inspector/contracts'
 import type { AgentEventItem, AgentRunEntry } from '@inspector/chat-core'
 import { ChatScrollableTranscript } from '@inspector/chat-ui'
-import { PermissionApprovalCard } from '@inspector/chat-ui/tools'
+import { PermissionApprovalCard, PlanReplyCard } from '@inspector/chat-ui/tools'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { ChevronDown, GitBranch, Plus, X } from 'lucide-react'
@@ -69,6 +69,7 @@ import {
   ChatSurfaceCore,
   type ChatComposerController,
 } from '@renderer/features/chat/components/chat-surface'
+import { usePlanReplyFlow } from '@renderer/features/chat/components/use-plan-reply-flow'
 import { AgentItemRenderer } from '@renderer/features/chat/components/agent-item-renderer'
 import { BrowserShellUserMessage } from '@renderer/features/chat/components/browser-shell-user-message'
 import { BrowserShellChatErrorBanner } from '@renderer/features/chat/components/chat-error-banner'
@@ -140,7 +141,7 @@ const CHAT_ROUTE_REPLACED_EVENT = 'browser-shell:chat-route-replaced'
 const DEFAULT_INTERNAL_CHAT_ACCENT = '#8ddfba'
 const INTERNAL_CHAT_TERMINAL_HEIGHT_PX = 240
 const EMPTY_CHAT_MESSAGES: readonly ChatMessage[] = []
-const EMPTY_AGENT_RUNS: readonly AgentRunEntry[] = []
+const EMPTY_AGENT_RUNS: AgentRunEntry[] = []
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
 const BRANCH_TRIGGER_LABEL_FALLBACK = 'Choose a branch'
 const BRANCH_MENU_WIDTH = 296
@@ -282,6 +283,7 @@ type BrowserShellRichEditorHandle = BrowserShellChatEditorHandle & {
   commands?: {
     setContent?: (content: string, options?: { emitUpdate?: boolean }) => boolean
     focus?: (position?: 'start' | 'end' | number) => boolean
+    blur?: () => boolean
   }
   view?: {
     dom?: HTMLElement
@@ -465,7 +467,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     setIsTerminalOpen((current) => {
       const next = !current
       if (next) {
-        editorRef.current?.commands?.blur?.()
+        const editor = editorRef.current as BrowserShellRichEditorHandle | null
+        editor?.commands?.blur?.()
         window.getSelection()?.removeAllRanges()
       } else {
         focusChatInput()
@@ -773,9 +776,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     () => buildFallbackAgentRuns(confirmedMessages, snapshot?.session?.isStreaming === true),
     [confirmedMessages, snapshot?.session?.isStreaming],
   )
+  const surfaceAgentRuns = liveAgentRuns.length > 0 ? liveAgentRuns : fallbackAgentRuns
   const pendingPermissionSurface = React.useMemo(
-    () => buildPendingPermissionSurface(liveAgentRuns.length > 0 ? liveAgentRuns : fallbackAgentRuns),
-    [fallbackAgentRuns, liveAgentRuns],
+    () => buildPendingPermissionSurface(surfaceAgentRuns),
+    [surfaceAgentRuns],
   )
   const transcriptAgentRuns = pendingPermissionSurface.transcriptAgentRuns
   const isStreaming = snapshot?.session?.isStreaming === true
@@ -808,6 +812,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const composerProjectLabel = projectAttachment.projectLabel
     ?? context?.identity.projectLabel
     ?? (composerProjectPath ? getProjectLabel(composerProjectPath) : null)
+  const projectPath = composerProjectPath
+  const projectLabel = composerProjectLabel ?? (projectPath ? undefined : 'Home')
+  const conversationId = snapshot?.conversation?.id ?? resolvedChatId
+  const scopeId = snapshot?.conversation?.scopeId ?? context?.identity.scopeId ?? conversationId ?? 'new-chat'
+  const browserTabId = snapshot?.conversation?.browserTabId ?? context?.identity.browserTabId
   const projectTriggerLabel = composerProjectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
   const composerBranchName = currentBranch ?? surfaceGit?.currentBranch ?? null
   const branchTriggerLabel = composerBranchName ?? BRANCH_TRIGGER_LABEL_FALLBACK
@@ -1104,6 +1113,55 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       options,
     )
   }, [submitContent])
+
+  const planReplyActiveConversation = React.useMemo(() => ({
+    browserTabId: typeof browserTabId === 'number' ? browserTabId : -1,
+    scopeId,
+    conversation: {
+      id: conversationId ?? 'new-chat',
+      label: snapshot?.conversation?.label ?? snapshot?.route.label ?? 'New Chat',
+      createdAt: snapshot?.conversation?.createdAt ?? 0,
+      lastUsedAt: snapshot?.conversation?.lastUsedAt ?? 0,
+      ...(snapshot?.conversation?.lastMessageAt
+        ? { lastMessageAt: snapshot.conversation.lastMessageAt }
+        : {}),
+    },
+  }), [
+    browserTabId,
+    conversationId,
+    scopeId,
+    snapshot?.conversation?.createdAt,
+    snapshot?.conversation?.label,
+    snapshot?.conversation?.lastMessageAt,
+    snapshot?.conversation?.lastUsedAt,
+    snapshot?.route.label,
+  ])
+  const planReplyHostActions = React.useMemo(() => ({
+    setRuntimeSelection: (
+      chatIdForRuntime: string,
+      runtimePatch: Partial<BrowserShellRuntimeSelection>,
+    ) => {
+      if (!chatIdForRuntime) return
+      postChatCommand({
+        type: 'update-runtime',
+        chatId: chatIdForRuntime,
+        runtime: runtimePatch,
+      })
+    },
+    setPendingSeedForBrowserTab: (_browserTabId: number, prompt: string | null | undefined) => {
+      if (!prompt) return
+      submitText(prompt)
+    },
+  }), [postChatCommand, submitText])
+  const { activePlanReply, handlePlanReply, handlePlanDismiss } = usePlanReplyFlow({
+    activeConversation: planReplyActiveConversation,
+    agentRuns: surfaceAgentRuns,
+    userMessageEntries,
+    isStreaming,
+    runtimeChatMode: runtime.chatMode,
+    lastTurnEnd: snapshot?.session?.lastTurnEnd ?? null,
+    hostActions: planReplyHostActions,
+  })
 
   const queueContent = React.useCallback(async (content: { text: string; html: string }) => {
     const inputText = content.text.trim()
@@ -1435,7 +1493,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     attachments: attachmentFeature,
     queue: queueFeature,
     editor: editorFeature,
-    shortcuts: false,
+    shortcuts: undefined,
     showBranchDropdown: true,
     branchCopyToastContextKey: snapshot?.conversation?.browserTabId ?? resolvedChatId ?? 'new-chat',
     branchFallbackName: composerBranchName,
@@ -1579,12 +1637,22 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     </>
   ) : null
 
-  const composerInputContent = (
-    <div ref={cardRef}>
-      <ChatComposerCore controller={visibleComposerController} />
-      {startComposerProjectControls}
-    </div>
-  )
+  const composerInputContent = activePlanReply
+    ? (
+        <PlanReplyCard
+          key={activePlanReply.item.key}
+          markdown={activePlanReply.markdown}
+          runId={activePlanReply.item.runId}
+          callId={activePlanReply.item.callId}
+          planKey={activePlanReply.item.key}
+        />
+      )
+    : (
+        <div ref={cardRef}>
+          <ChatComposerCore controller={visibleComposerController} />
+          {startComposerProjectControls}
+        </div>
+      )
 
   const userMessageAdapters = React.useMemo<UserMessageAdapters>(() => ({
     onProviderChange: (provider: string) => modelsForProvider(provider as never),
@@ -1719,6 +1787,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         } : undefined}
         visualStyle="inline-start"
         stickyUserMessage={false}
+        suppressAgentRunCopyButton={Boolean(activePlanReply)}
         suppressEmptyState
         scrollToBottomOnMount
       />
@@ -1749,11 +1818,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     () => buildChatSurfaceLayoutStyle(buildChatSurfaceAccentStyle(profileColorHex), { isDockedSideChat: false }),
     [profileColorHex],
   )
-  const projectPath = composerProjectPath
-  const projectLabel = composerProjectLabel ?? (projectPath ? undefined : 'Home')
-  const conversationId = snapshot?.conversation?.id ?? resolvedChatId
-  const scopeId = snapshot?.conversation?.scopeId ?? context?.identity.scopeId ?? conversationId ?? 'new-chat'
-  const browserTabId = snapshot?.conversation?.browserTabId ?? context?.identity.browserTabId
   const canRenderTerminalDock = conversationId !== null && typeof browserTabId === 'number'
 
   if (state?.exists === false && showMissingChat) {
@@ -1816,7 +1880,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             scopeId={scopeId}
           />
         ) : null,
-        compactInputGap: false,
+        compactInputGap: Boolean(activePlanReply),
         messagesContent: surfaceMessagesContent,
         permissionBanner: pendingPermissionSurface.pendingPermissionItem
           ? (
@@ -1854,6 +1918,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         toolHost: {
           isStreaming,
           workspacePath: projectPath ?? context?.identity.cwdPath,
+          onPlanReply: handlePlanReply,
+          onPlanDismiss: handlePlanDismiss,
         },
       }}
     />
