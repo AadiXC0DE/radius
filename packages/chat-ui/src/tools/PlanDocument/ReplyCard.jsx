@@ -29,6 +29,7 @@ export const PlanReplyCard = ({ markdown, runId, callId, planKey, }) => {
     const trimmedGuidance = guidance.trim();
     const disabled = pending || onPlanReply == null;
     const reviseDisabled = disabled || (selected === 'revise' && !trimmedGuidance);
+    const submitDisabled = selected === 'revise' ? reviseDisabled : disabled;
     const dismissPlan = React.useCallback(() => {
         onPlanDismiss?.({ runId, callId, planKey });
     }, [callId, onPlanDismiss, planKey, runId]);
@@ -72,19 +73,19 @@ export const PlanReplyCard = ({ markdown, runId, callId, planKey, }) => {
                 || shouldIgnoreGlobalEnterTarget(event.target)) {
                 return;
             }
-            if (selected === 'revise' ? reviseDisabled : disabled)
+            if (submitDisabled)
                 return;
             event.preventDefault();
             void submitPlanReply();
         };
         document.addEventListener('keydown', handleDocumentKeyDown);
         return () => document.removeEventListener('keydown', handleDocumentKeyDown);
-    }, [disabled, reviseDisabled, selected, submitPlanReply]);
+    }, [submitDisabled, submitPlanReply]);
     const actionButtons = (<div className="ml-auto flex shrink-0 items-center gap-3">
       <button type="button" onClick={dismissPlan} className="rounded-full px-2 py-1 text-sm text-neutral-500 transition-colors hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-60 dark:text-neutral-400 dark:hover:text-neutral-100">
         Dismiss
       </button>
-      <button type="button" onClick={() => void submitPlanReply()} disabled={selected === 'revise' ? reviseDisabled : disabled} className="inline-flex h-9 items-center gap-2 rounded-full bg-neutral-950 px-3.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-neutral-200">
+      <button type="button" onClick={() => void submitPlanReply()} disabled={submitDisabled} className="inline-flex h-9 items-center gap-2 rounded-full bg-neutral-950 px-3.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-neutral-200">
         <span>{pending ? 'Submitting...' : 'Submit'}</span>
         <CornerDownLeft className="size-3.5 opacity-70"/>
       </button>

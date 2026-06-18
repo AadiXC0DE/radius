@@ -51,6 +51,7 @@ export const PlanReplyCard: React.FC<PlanReplyCardProps> = ({
   const trimmedGuidance = guidance.trim()
   const disabled = pending || onPlanReply == null
   const reviseDisabled = disabled || (selected === 'revise' && !trimmedGuidance)
+  const submitDisabled = selected === 'revise' ? reviseDisabled : disabled
 
   const dismissPlan = React.useCallback(() => {
     onPlanDismiss?.({ runId, callId, planKey })
@@ -97,14 +98,14 @@ export const PlanReplyCard: React.FC<PlanReplyCardProps> = ({
         return
       }
 
-      if (selected === 'revise' ? reviseDisabled : disabled) return
+      if (submitDisabled) return
       event.preventDefault()
       void submitPlanReply()
     }
 
     document.addEventListener('keydown', handleDocumentKeyDown)
     return () => document.removeEventListener('keydown', handleDocumentKeyDown)
-  }, [disabled, reviseDisabled, selected, submitPlanReply])
+  }, [submitDisabled, submitPlanReply])
 
   const actionButtons = (
     <div className="ml-auto flex shrink-0 items-center gap-3">
@@ -118,7 +119,7 @@ export const PlanReplyCard: React.FC<PlanReplyCardProps> = ({
       <button
         type="button"
         onClick={() => void submitPlanReply()}
-        disabled={selected === 'revise' ? reviseDisabled : disabled}
+        disabled={submitDisabled}
         className="inline-flex h-9 items-center gap-2 rounded-full bg-neutral-950 px-3.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-neutral-200"
       >
         <span>{pending ? 'Submitting...' : 'Submit'}</span>
