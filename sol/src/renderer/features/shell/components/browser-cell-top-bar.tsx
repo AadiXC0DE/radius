@@ -1,19 +1,17 @@
 import * as React from 'react'
 
 import BrowserTopBar from '@renderer/features/shell/components/browser-top-bar'
-import { useChatHostState } from '@renderer/features/chat/host/browser-shell-chat-host'
-import { conversationHasMessageActivity } from '@renderer/features/chat/host/browser-shell-chat-host-selectors'
+import {
+  useChatChromeState,
+  type ChatChromeState,
+} from '@renderer/features/chat/host/hooks/use-chat-chrome-state'
 import { useBrowserCell } from '@renderer/features/shell/contexts/browser-cell-context'
 import { useBrowserShellFrame } from '@renderer/features/shell/contexts/browser-shell-frame-context'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
-import {
-  deriveChatAddressBarDisplayMetadata,
-  type ChatAddressBarDisplayMetadata,
-} from '@renderer/features/tabs/lib/chat-tab-display-title'
 import { derivePageAddressBarDisplayMetadata } from '@renderer/features/tabs/lib/page-address-bar-display-title'
 import { useBookmarksBarItems } from '@renderer/features/bookmarks/hooks/use-bookmarks-bar-items'
 import { buildSolCoreProjectGitDiffPageUrl, isNewtabUrl } from '@shared/internal-pages/urls'
-import { isChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
+import { isChatPageUrl } from '@shared/chat/chat-url'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
@@ -30,6 +28,10 @@ import {
 
 const PROJECT_GIT_TRACE_ENABLED = import.meta.env.VITE_INSPECTOR_PROJECT_GIT_TRACE === '1'
 const MemoizedBrowserTopBar = React.memo(BrowserTopBar)
+const EMPTY_CHAT_CHROME_STATE: ChatChromeState = {
+  addressBarDisplay: null,
+  hasMessageActivity: false,
+}
 
 type InternalPageMessageWebContents = WebContentsHandle & {
   internalPages?: {
@@ -131,60 +133,28 @@ export function BrowserCellTopBar() {
   const cell = useBrowserCell()
   return isChatPageUrl(cell.cellUrl)
     ? <BrowserCellTopBarWithChat />
-    : <BrowserCellTopBarBody chatAddressBarDisplay={null} hasActiveChatMessages={false} />
+    : <BrowserCellTopBarBody chatChromeState={EMPTY_CHAT_CHROME_STATE} />
 }
 
 function BrowserCellTopBarWithChat() {
   const cell = useBrowserCell()
-  const chatHostState = useChatHostState()
-  const { conversationsByScopeId, conversationHistoryByScopeId, projectsById, tabExtrasById } = chatHostState
-  const chatAddressBarDisplay = React.useMemo(
-    () =>
-      deriveChatAddressBarDisplayMetadata(
-        cell.cellUrl,
-        {
-          conversationsByScopeId,
-          conversationHistoryByScopeId,
-          projectsById,
-          tabExtrasById,
-        },
-        cell.tab?.tabId ?? null,
-      ),
-    [
-      cell.cellUrl,
-      cell.tab?.tabId,
-      conversationHistoryByScopeId,
-      conversationsByScopeId,
-      projectsById,
-      tabExtrasById,
-    ],
-  )
-  const routedChatId = React.useMemo(() => parseChatPageUrl(cell.cellUrl), [cell.cellUrl])
-  const activeChatId = routedChatId ?? (
-    cell.tab?.tabId !== undefined
-      ? tabExtrasById[cell.tab.tabId]?.activeConversationId ?? null
-      : null
-  )
-  const hasActiveChatMessages = conversationHasMessageActivity(chatHostState, activeChatId)
+  const chatChromeState = useChatChromeState({
+    browserTabId: cell.tab?.tabId ?? null,
+    cellUrl: cell.cellUrl,
+  })
 
-  return (
-    <BrowserCellTopBarBody
-      chatAddressBarDisplay={chatAddressBarDisplay}
-      hasActiveChatMessages={hasActiveChatMessages}
-    />
-  )
+  return <BrowserCellTopBarBody chatChromeState={chatChromeState} />
 }
 
 function BrowserCellTopBarBody({
-  chatAddressBarDisplay,
-  hasActiveChatMessages,
+  chatChromeState,
 }: {
-  chatAddressBarDisplay: ChatAddressBarDisplayMetadata | null
-  hasActiveChatMessages: boolean
+  chatChromeState: ChatChromeState
 }) {
   const cell = useBrowserCell()
   const frame = useBrowserShellFrame()
 
+  const chatAddressBarDisplay = chatChromeState.addressBarDisplay
   const tab = cell.tab
   const fallback = frame.browserFallback
   const topBarTabs = useStableTopBarTabs(frame.tabs)
@@ -192,7 +162,7 @@ function BrowserCellTopBarBody({
   topBarTabsRef.current = topBarTabs
   const getTopBarTabs = React.useCallback(() => topBarTabsRef.current, [])
   const newtab = isNewtabUrl(cell.cellUrl)
-  const showNewtabBookmarks = newtab && !hasActiveChatMessages
+  const showNewtabBookmarks = newtab && !chatChromeState.hasMessageActivity
   const newtabBookmarks = useBookmarksBarItems(showNewtabBookmarks ? cell.webContents : null)
   const newtabBookmarkItems = showNewtabBookmarks ? newtabBookmarks.items : undefined
   const webContentsTopEdgeColor =
@@ -299,6 +269,7 @@ function BrowserCellTopBarBody({
     sidebar: frame.sidebar,
     topBarTabs,
     chatAddressBarDisplay,
+    chatHasMessageActivity: chatChromeState.hasMessageActivity,
     newtabBookmarkItems,
     pageThemeColor,
     pageZoomTargetId,
