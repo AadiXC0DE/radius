@@ -226,16 +226,35 @@ export function useSurfaceChatTurns(
       }
     }
 
+    // Marking a turn ended trips the resurrection guard, which tears this
+    // effect (and its resume poll) down. So before ending, drain any journaled
+    // events we have not applied yet — a surface that attached after the final
+    // event batch was broadcast but before `end` would otherwise lose the last
+    // deltas and turn.completed, leaving an incomplete run. Main journals those
+    // and completes the turn before broadcasting end, so one resume here is
+    // enough; the live payload stays authoritative even if the resume fails.
+    const finalizeEnd = async (endPayload: BrowserShellChatEndPayload) => {
+      try {
+        const afterSeq = maxSeqForTurn(reducer.getState().events, activeTurnId)
+        const response = (await api.resumeTurn({ turnId: activeTurnId, afterSeq })) as
+          | BrowserShellChatTurnResumeResponse
+          | undefined
+        if (!disposed && response?.ok) applyEvents(response.events)
+      } catch {
+        // Fall through to the live end payload below.
+      }
+      if (disposed) return
+      setEnd(endPayload)
+      setEndedTurnId(activeTurnId)
+    }
+
     const offEvents = api.onTurnEvents(activeTurnId, (payload) => {
       const parsed = asEventsPayload(payload)
       if (parsed && parsed.events.length > 0) applyEvents(parsed.events)
     })
     const offEnd = api.onTurnEnd(activeTurnId, (payload) => {
       const parsed = asEndPayload(payload)
-      if (parsed) {
-        setEnd(parsed)
-        setEndedTurnId(activeTurnId)
-      }
+      if (parsed) void finalizeEnd(parsed)
     })
     void backfill()
     const poll = window.setInterval(() => { void backfill() }, RESUME_POLL_INTERVAL_MS)
