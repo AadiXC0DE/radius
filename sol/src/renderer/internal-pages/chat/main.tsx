@@ -803,8 +803,14 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     if (!errorMessage || dismissedErrorMessage === errorMessage) return null
     return new Error(errorMessage)
   }, [dismissedErrorMessage, snapshot?.session?.errorMessage])
+  // While an existing conversation is still resolving — we have a chat id (from
+  // the URL) but the host snapshot hasn't arrived yet — don't flash the new-chat
+  // hero; it would briefly replace the chat on every reload. A chat with no id
+  // yet is a genuine new chat and should show the start surface immediately.
+  const isResolvingExistingChat = snapshot === null && Boolean(resolvedChatId)
   const isStartSurface = (
-    state?.exists !== false
+    !isResolvingExistingChat
+    && state?.exists !== false
     && userMessageEntries.length === 0
     && transcriptAgentRuns.length === 0
     && !isStreaming
