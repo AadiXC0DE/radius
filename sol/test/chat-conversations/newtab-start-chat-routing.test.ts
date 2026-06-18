@@ -85,7 +85,8 @@ test('Sol Core chat page owns the former newtab UI and conversation chats', () =
   assert.doesNotMatch(chatPageSource, /'\.\.\/newtab\/components\/SolLogoMark'/)
   assert.match(chatPageSource, /projectPath: projectAttachment\.projectPath/)
   assert.match(chatPageSource, /ProjectGitBranchMenu/)
-  assert.match(chatPageSource, /const composerInputContent = \(/)
+  assert.match(chatPageSource, /const composerInputContent = activePlanReply/)
+  assert.match(chatPageSource, /<PlanReplyCard/)
   assert.match(chatPageSource, /showBranchDropdown: false/)
   assert.doesNotMatch(chatPageSource, /imagePicker:/)
   assert.match(chatPageSource, /<BrowserShellUserMessage/)
@@ -103,7 +104,7 @@ test('Sol Core chat page owns the former newtab UI and conversation chats', () =
   assert.match(chatPageSource, /didAutoFocusComposerRef/)
   assert.match(chatPageSource, /focusChatInput\(\)/)
   assert.match(chatPageSource, /querySelector<HTMLElement>\('\.ProseMirror'\)/)
-  assert.match(chatPageSource, /editorRef\.current\?\.commands\?\.blur\?\.\(\)/)
+  assert.match(chatPageSource, /const editor = editorRef\.current as BrowserShellRichEditorHandle \| null[\s\S]*editor\?\.commands\?\.blur\?\.\(\)/)
   assert.match(chatPageSource, /window\.getSelection\(\)\?\.removeAllRanges\(\)/)
   assert.match(chatPageSource, /onClose=\{closeTerminalAndFocusChatInput\}/)
   assert.match(chatPageSource, /closeMenu\(\)[\s\S]*setIsTerminalOpen/)
@@ -148,7 +149,7 @@ test('Sol Core chat page owns the former newtab UI and conversation chats', () =
   assert.match(chatPageSource, /surface: 'chat'/)
   assert.match(projectGitBridgeSource, /'chat:project-branch-checkout'/)
   assert.match(chatContractSource, /'chat:project-branches-refresh': channel/)
-  assert.match(chatPageSource, /if \(isDefault \|\| !canPrompt\) \{[\s\S]*setDefaultBrowserPromptState\('dismissed'\)/)
+  assert.match(chatPageSource, /setDefaultBrowserPromptState\(\(current\) => \{[\s\S]*if \(isDefault \|\| !canPrompt\) return 'dismissed'/)
   assert.match(chatPageSource, /data-internal-chat-start-transition/)
   assert.match(chatPageSource, /sessionLifecycle=\{isStartTransitioning \? \{/)
   assert.match(
@@ -286,7 +287,7 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(bridgeSource, /chat-bridge:send-message-rejected[\s\S]*sendChatSnapshot/)
   assert.match(
     bridgeSource,
-    /selectedSessionStillCurrent[\s\S]*selectedSession\.context\.identity\.scopeId === context\.identity\.scopeId[\s\S]*selectedSession\.context\.identity\.projectPath === context\.identity\.projectPath/,
+    /selectedSessionStillCurrent[\s\S]*currentSelectedSession\.context\.identity\.scopeId === context\.identity\.scopeId[\s\S]*currentSelectedSession\.context\.identity\.projectPath === context\.identity\.projectPath/,
     'send commands must refresh the cached live session after a project attachment migrates the same conversation into project scope',
   )
   assert.match(bridgeSource, /browserShellChatPersistence\.load/)

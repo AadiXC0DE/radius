@@ -42,6 +42,15 @@ test('Sol plan actions replace the composer input and queue the correct mode', (
   const chatSurfaceSource = readSource(
     resolve(solRoot, 'src/renderer/features/chat/components/chat-surface.tsx'),
   )
+  const internalChatPageSource = readSource(
+    resolve(solRoot, 'src/renderer/internal-pages/chat/main.tsx'),
+  )
+  const internalChatBridgeSource = readSource(
+    resolve(solRoot, 'src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts'),
+  )
+  const internalChatContractSource = readSource(
+    resolve(solRoot, 'src/shared/internal-pages/contracts/chat.ts'),
+  )
   const planReplyFlowSource = readSource(
     resolve(solRoot, 'src/renderer/features/chat/components/use-plan-reply-flow.ts'),
   )
@@ -66,8 +75,19 @@ test('Sol plan actions replace the composer input and queue the correct mode', (
   assert.match(planReplyFlowSource, /setPendingSeedForBrowserTab\(\s*pendingPlanFollowup\.browserTabId/s)
   assert.match(chatSurfaceSource, /inputContent: activePlanReply/s)
   assert.match(chatSurfaceSource, /planKey=\{activePlanReply\.item\.key\}/)
-  assert.match(chatSurfaceSource, /suppressAgentRunCopyButton=\{Boolean\(activePlanReply\)\}/)
+  assert.match(chatSurfaceSource, /suppressAgentRunCopyButton=\{Boolean\(activePlanReply\) \|\| fadeOutContent\}/)
   assert.match(chatSurfaceSource, /compactInputGap: Boolean\(activePlanReply\)/)
+  assert.match(internalChatPageSource, /usePlanReplyFlow/)
+  assert.match(internalChatPageSource, /PlanReplyCard/)
+  assert.match(internalChatPageSource, /inputContent: composerInputContent/)
+  assert.match(internalChatPageSource, /compactInputGap: Boolean\(activePlanReply\)/)
+  assert.match(internalChatPageSource, /suppressAgentRunCopyButton=\{Boolean\(activePlanReply\)\}/)
+  assert.match(internalChatPageSource, /onPlanReply: handlePlanReply/)
+  assert.match(internalChatPageSource, /onPlanDismiss: handlePlanDismiss/)
+  assert.match(internalChatBridgeSource, /runtimeSelectionsEqual/)
+  assert.match(internalChatBridgeSource, /runtimeSelectionsEqual\(currentSelectedSession\.context\.runtime, context\.runtime\)/)
+  assert.match(internalChatBridgeSource, /lastTurnEnd: solTurnSnapshot\?\.end \?\? null/)
+  assert.match(internalChatContractSource, /lastTurnEnd\?: BrowserShellChatEndPayload \| null/)
 })
 
 test('Sol derives the latest completed Codex plan from agent runs', () => {
