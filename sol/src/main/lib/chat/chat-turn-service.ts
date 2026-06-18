@@ -889,6 +889,17 @@ export class ChatTurnService {
   ): void {
     const active = this.activeByTurnId.get(request.turnId)
     if (!active) return
+    if (request.conversationId && active.conversationId !== request.conversationId) {
+      // Symmetric with subscribeTurn: an unsubscribe carrying a different
+      // conversation must not decrement this turn's refcount, or it could drop
+      // a legitimate subscriber the host holds for its own conversation.
+      warnChatSendDebug('chat-turn-service:unsubscribe-turn-forbidden', {
+        turnId: request.turnId,
+        conversationId: request.conversationId,
+        webContentsId: webContents.id,
+      })
+      return
+    }
     const next = (active.subscribers.get(webContents) ?? 0) - 1
     if (next > 0) active.subscribers.set(webContents, next)
     else active.subscribers.delete(webContents)

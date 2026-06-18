@@ -74,8 +74,15 @@ export function scopeChatRequestArgs(
  * first. The subscribe ack is awaited rather than fire-and-forgotten: a failed
  * or already-ended subscribe must not leave a silent listener — the surface
  * backfills from the journal via resume, and we never orphan the rejection.
+ *
+ * We release exactly the lease main granted. A denied/failed subscribe never
+ * incremented main's per-webContents refcount, so unsubscribing anyway would
+ * decrement a *different* legitimate subscription this host holds for the turn
+ * (e.g. the originator's, which starts at refcount 1) and silently drop it from
+ * the fan-out. So unsubscribe runs only after a successful subscribe, and the
+ * unmount-before-ack race releases as soon as the lease lands.
  */
-function subscribeChatTurnStream(
+export function subscribeChatTurnStream(
   kind: 'events' | 'end',
   turnId: string,
   conversationId: string,
@@ -85,14 +92,27 @@ function subscribeChatTurnStream(
   const off = kind === 'events'
     ? shell.onChatTurnEvents(turnId, (payload) => emit(payload))
     : shell.onChatTurnEnd(turnId, (payload) => emit(payload))
-  void shell.chatTurnSubscribe({ turnId, conversationId }).catch(() => {
-    // The live attach didn't take (IPC error, or the turn already ended). The
-    // listener above stays installed and the surface converges via its resume
-    // backfill — we only need to avoid an unhandled rejection here.
-  })
+  let leased = false
+  let disposed = false
+  void shell.chatTurnSubscribe({ turnId, conversationId })
+    .then((response) => {
+      if (!response?.ok || response.active === false) return
+      // Subscribe established a lease. If we were already torn down while the
+      // ack was in flight, release it now so the refcount stays balanced.
+      if (disposed) shell.chatTurnUnsubscribe({ turnId, conversationId })
+      else leased = true
+    })
+    .catch(() => {
+      // No lease was established (IPC error). Nothing to release; the surface
+      // still converges via its resume backfill.
+    })
   return () => {
+    disposed = true
     off()
-    shell.chatTurnUnsubscribe({ turnId, conversationId })
+    if (leased) {
+      leased = false
+      shell.chatTurnUnsubscribe({ turnId, conversationId })
+    }
   }
 }
 
