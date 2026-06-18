@@ -15,10 +15,13 @@ import {
   type SolCoreSurfaceName,
 } from '@shared/sol-core-surfaces'
 
+import { parseChatPageUrl } from '@shared/chat/chat-url'
+
 import { isSolCoreHostApiPathAllowedForSurface } from './host-api-capabilities'
 import {
   invokeSolCoreBrowserShellPath,
   subscribeSolCoreBrowserShellPath,
+  type SolCoreSurfaceScope,
 } from './host-api-dispatch'
 import {
   fanOutInternalPageMessage,
@@ -45,6 +48,20 @@ type SolCoreSurfaceHostApiWebContents = NewtabHostWebContents & {
 interface ActiveSolCoreHostApiSubscription {
   surfaceName: SolCoreSurfaceName
   unsubscribe: () => void
+}
+
+const surfaceScopeOverrides = new WeakMap<object, SolCoreSurfaceScope>()
+
+export function setSolCoreSurfaceChatConversationScope(
+  wc: object,
+  chatConversationId: string | null | undefined,
+): void {
+  const id = chatConversationId?.trim() || null
+  const existing = surfaceScopeOverrides.get(wc)
+  surfaceScopeOverrides.set(wc, {
+    ...existing,
+    chatConversationId: id,
+  })
 }
 
 function errorMessage(error: unknown): string {
@@ -111,6 +128,17 @@ function getActiveSolCoreSurfaceName(wc: SolCoreSurfaceHostApiWebContents): SolC
   return parseSolCoreExtensionSurfaceUrl(wc.url)?.surfaceName ?? null
 }
 
+/**
+ * The host-authoritative scope for a surface, read from its live URL. This is
+ * what binds chat requests to the conversation the surface is actually
+ * rendering — main trusts this, not the surface's request payload.
+ */
+function getSolCoreSurfaceScope(wc: SolCoreSurfaceHostApiWebContents): SolCoreSurfaceScope {
+  return {
+    chatConversationId: parseChatPageUrl(wc.url) ?? surfaceScopeOverrides.get(wc)?.chatConversationId ?? null,
+  }
+}
+
 function attachSolCoreSurfaceHostApiBridgeHandlers(
   wc: SolCoreSurfaceHostApiWebContents,
 ): (() => void) | null {
@@ -139,7 +167,7 @@ function attachSolCoreSurfaceHostApiBridgeHandlers(
       })
       return
     }
-    void invokeSolCoreBrowserShellPath(request.path, request.args ?? [])
+    void invokeSolCoreBrowserShellPath(request.path, request.args ?? [], getSolCoreSurfaceScope(wc))
       .then((result) => {
         if (getActiveSolCoreSurfaceName(wc) !== surfaceName) return
         postResponse(wc, {
@@ -174,16 +202,21 @@ function attachSolCoreSurfaceHostApiBridgeHandlers(
       return
     }
     try {
-      const unsubscribe = subscribeSolCoreBrowserShellPath(request.path, request.args ?? [], (eventPayload) => {
-        if (getActiveSolCoreSurfaceName(wc) !== surfaceName) {
-          cleanupSubscription(request.subscriptionId)
-          return
-        }
-        postSubscriptionEvent(wc, {
-          subscriptionId: request.subscriptionId,
-          payload: eventPayload,
-        })
-      })
+      const unsubscribe = subscribeSolCoreBrowserShellPath(
+        request.path,
+        request.args ?? [],
+        (eventPayload) => {
+          if (getActiveSolCoreSurfaceName(wc) !== surfaceName) {
+            cleanupSubscription(request.subscriptionId)
+            return
+          }
+          postSubscriptionEvent(wc, {
+            subscriptionId: request.subscriptionId,
+            payload: eventPayload,
+          })
+        },
+        getSolCoreSurfaceScope(wc),
+      )
       if (unsubscribe) subscriptions.set(request.subscriptionId, { surfaceName, unsubscribe })
     } catch (error) {
       postSubscriptionEvent(wc, {
@@ -316,6 +349,7 @@ export function installSolCoreSurfaceHostApiBridge(
 
   return () => {
     disposed = true
+    surfaceScopeOverrides.delete(wc)
     cleanupStateObserver?.()
     for (const timeoutId of timeoutIds) {
       clearTimeout(timeoutId)

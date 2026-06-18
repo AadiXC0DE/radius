@@ -236,8 +236,13 @@ import {
   CHAT_TURN_CONTINUE_CHANNEL,
   CHAT_TURN_HYDRATE_CHANNEL,
   CHAT_TURN_RESUME_CHANNEL,
+  CHAT_TURN_SUBSCRIBE_CHANNEL,
+  CHAT_TURN_UNSUBSCRIBE_CHANNEL,
+  CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_START_CHANNEL,
   CHAT_TURN_STEER_CHANNEL,
+  type BrowserShellChatTurnSubscribeRequest,
+  type BrowserShellChatTurnActiveForConversationRequest,
   type BrowserShellPermissionReplyPayload,
   type BrowserShellSaveTextFileRequest,
   type BrowserShellSaveTextFileResponse,
@@ -2023,6 +2028,32 @@ app.whenReady().then(async () => {
           events: [],
           error: err instanceof Error ? err.message : String(err),
         }
+      }
+    },
+  )
+  ipcMain.handle(
+    CHAT_TURN_SUBSCRIBE_CHANNEL,
+    (event, request: BrowserShellChatTurnSubscribeRequest) => {
+      try {
+        return chatTurnService.subscribeTurn(request, event.sender)
+      } catch (err) {
+        return { ok: false, active: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  )
+  ipcMain.on(
+    CHAT_TURN_UNSUBSCRIBE_CHANNEL,
+    (event, request: BrowserShellChatTurnSubscribeRequest) => {
+      chatTurnService.unsubscribeTurn(request, event.sender)
+    },
+  )
+  ipcMain.handle(
+    CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
+    (_event, request: BrowserShellChatTurnActiveForConversationRequest) => {
+      try {
+        return chatTurnService.activeTurnForConversation(request)
+      } catch (err) {
+        return { ok: false, turnId: null, error: err instanceof Error ? err.message : String(err) }
       }
     },
   )

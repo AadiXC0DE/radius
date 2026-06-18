@@ -88,6 +88,17 @@ export interface ChatPageSessionSnapshot {
   lastTurnEnd?: BrowserShellChatEndPayload | null
   messageCount?: number
   messages?: ChatMessage[]
+  /**
+   * The active turn id, if any. The surface owns its own reducer and subscribes
+   * to this turn's raw event stream directly; the host only needs to surface
+   * the id so a freshly-mounted surface can attach without polling.
+   */
+  activeTurnId?: string | null
+  /**
+   * @deprecated The surface now reduces agent runs locally from the raw turn
+   * event stream (chrome.sol.chat.onTurnEvents). The host no longer pushes live
+   * runs here; retained only for back-compat with older surface bundles.
+   */
   agentRuns?: AgentRunEntry[]
 }
 
