@@ -98,6 +98,8 @@ test('Sol Core chat page owns the former newtab UI and conversation chats', () =
   assert.match(chatPageSource, /attachments\.restoreAttachments\(queued\.imageAttachments\)/)
   assert.match(chatPageSource, /onSteer: \(id: string\) =>/)
   assert.match(chatPageSource, /type: 'steer'[\s\S]*imageAttachments: queued\.imageAttachments/)
+  assert.match(chatPageSource, /generateTitle/)
+  assert.match(chatPageSource, /type: 'update-label'/)
   assert.match(chatPageSource, /didAutoFocusComposerRef/)
   assert.match(chatPageSource, /focusChatInput\(\)/)
   assert.match(chatPageSource, /querySelector<HTMLElement>\('\.ProseMirror'\)/)
@@ -188,7 +190,8 @@ test('Sol Core chat page owns the former newtab UI and conversation chats', () =
   assert.match(inputFrameHeightSource, /--chat-input-frame-half-height/)
   assert.match(inputFrameHeightSource, /--internal-chat-start-input-translate-y/)
   assert.match(inputFrameHeightSource, /startBottomRef/)
-  assert.match(inputFrameHeightSource, /Math\.round\(startCenterY - inputFrameHeight \/ 2\)/)
+  assert.match(inputFrameHeightSource, /const groupHeight = logoHeight \+ START_LOGO_GAP_PX \+ inputFrameHeight/)
+  assert.match(inputFrameHeightSource, /const groupTop = \(surfaceHeight - groupHeight\) \/ 2 \+ START_GROUP_VERTICAL_OFFSET_PX/)
   assert.match(inputFrameHeightSource, /restingInputBottom/)
   assert.match(stylesSource, /--internal-chat-start-motion-duration:\s*325ms/)
   assert.match(urlSource, /buildSolCoreExtensionSurfaceUrl\('chat'/)
@@ -259,6 +262,7 @@ test('rich chat composer is promoted to a reusable core implementation', () => {
 
 test('chat internal-page bridge exposes one snapshot stream and one command lane', () => {
   const bridgeSource = readSolSource('src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts')
+  const turnHydrationSource = readSolSource('src/renderer/features/chat/host/browser-shell-chat-turn-hydration.ts')
   const chatContractSource = readSolSource('src/shared/internal-pages/contracts/chat.ts')
   const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
 
@@ -268,8 +272,16 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(bridgeSource, /runtime: context\.runtime/)
   assert.match(bridgeSource, /sessionState\?\.isStreaming \?\? solTurnSnapshot\?\.isStreaming \?\? faviconStatus === 'streaming'/)
   assert.match(bridgeSource, /browserShellSolTurnStore\.subscribe/)
+  assert.match(bridgeSource, /hydrateBrowserShellChatTurnJournal/)
+  assert.match(bridgeSource, /subscribeHydratedBrowserShellActiveTurn/)
+  assert.match(turnHydrationSource, /window\.browserShell\.chatTurnHydrate/)
+  assert.match(turnHydrationSource, /browserShellSolTurnStore\.hydrateSession/)
+  assert.match(turnHydrationSource, /window\.browserShell\.chatTurnResume/)
+  assert.match(turnHydrationSource, /window\.browserShell\.onChatTurnEvents/)
   assert.match(bridgeSource, /BrowserShellStreamingSessionService\.subscribe/)
   assert.match(bridgeSource, /BrowserShellStreamingSessionService\.sendMessage/)
+  assert.match(bridgeSource, /type === 'update-label'/)
+  assert.match(bridgeSource, /updateConversationLabel\(/)
   assert.match(bridgeSource, /chat-bridge:send-message-resolved[\s\S]*sendChatSnapshot/)
   assert.match(bridgeSource, /chat-bridge:send-message-rejected[\s\S]*sendChatSnapshot/)
   assert.match(
@@ -280,6 +292,8 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(bridgeSource, /browserShellChatPersistence\.load/)
   assert.match(bridgeSource, /browserShellChatPersistence\.save/)
   assert.match(bridgeSource, /getPendingSeedForBrowserTab\(activeTab\.tabId\)/)
+  assert.match(bridgeSource, /pendingSeedImageAttachmentsByBrowserTabId/)
+  assert.match(bridgeSource, /imageAttachments\.length \? \{ imageAttachments \}/)
   assert.match(bridgeSource, /clearPendingSeedForBrowserTab\(session\.identity\.browserTabId\)/)
   assert.match(bridgeSource, /type === 'send' \|\| type === 'steer'/)
   assert.match(bridgeSource, /type === 'update-runtime'/)
@@ -290,6 +304,7 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(chatContractSource, /messages\?: ChatMessage\[\]/)
   assert.match(chatContractSource, /agentRuns\?: AgentRunEntry\[\]/)
   assert.match(chatContractSource, /export interface ChatPageComposerSnapshot/)
+  assert.match(chatContractSource, /imageAttachments\?: ChatAttachment\[\]/)
   assert.match(chatContractSource, /export type ChatPageCommand/)
   assert.match(chatContractSource, /clientMessageId\?: string/)
   assert.match(chatContractSource, /type: 'send'/)
@@ -312,6 +327,9 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(chatPageSource, /buildPendingPermissionSurface/)
   assert.match(chatPageSource, /clientMessageId/)
   assert.match(chatPageSource, /pendingSeed/)
+  assert.match(chatPageSource, /imageAttachments: seed\.imageAttachments/)
+  assert.match(chatPageSource, /loadChatPageState/)
+  assert.match(chatPageSource, /saveChatPageState/)
   assert.match(
     bridgeSource,
     /ready-newtab-open-chat-current-tab[\s\S]*openChatInCurrentTab\(\{[\s\S]*transitionInPlace:\s*true/,

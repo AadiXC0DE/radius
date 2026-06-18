@@ -105,6 +105,9 @@
       "skills": [
         "skills.load",
         "skills.get"
+      ],
+      "chat": [
+        "chat.generateTitle"
       ]
     },
     "subscription": {
@@ -134,6 +137,7 @@
         "solCoreApiHost"
       ],
       "requestGroups": [
+        "chat",
         "terminal",
         "skills"
       ],

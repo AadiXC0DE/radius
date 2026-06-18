@@ -2078,7 +2078,9 @@ html, body, #app {
 }
 
 .internal-chat-surface {
-  --internal-chat-start-input-top: clamp(290px, 45vh, 390px);
+  --internal-chat-start-input-top: calc(50vh + 34px);
+  --internal-chat-start-logo-gap: 32px;
+  --internal-chat-start-logo-height: clamp(52px, calc(7vw * 292 / 313), 73px);
   --internal-chat-start-motion-duration: 325ms;
   --internal-chat-start-motion-easing: cubic-bezier(0.33, 0, 0.2, 1);
   --internal-chat-start-input-translate-y: calc(
@@ -2188,7 +2190,12 @@ html, body, #app {
 .internal-chat-start-logo {
   position: absolute;
   left: 50%;
-  top: calc(var(--internal-chat-start-input-top) - 176px);
+  top: calc(
+    var(--internal-chat-start-input-top)
+    - var(--chat-input-frame-half-height, 58px)
+    - var(--internal-chat-start-logo-height)
+    - var(--internal-chat-start-logo-gap)
+  );
   display: block;
   width: clamp(56px, 7vw, 78px);
   height: auto;

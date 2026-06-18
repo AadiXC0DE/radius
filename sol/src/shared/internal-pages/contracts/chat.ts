@@ -93,6 +93,7 @@ export interface ChatPageSeedSnapshot {
   prompt: string
   mentionContexts?: MentionContextDescriptor[]
   htmlContent?: string
+  imageAttachments?: ChatAttachment[]
 }
 
 export interface ChatPageComposerSnapshot {
@@ -160,6 +161,7 @@ export type ChatPageCommand =
   | { type: 'cancel'; chatId: string }
   | { type: 'continue'; chatId: string }
   | { type: 'update-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
+  | { type: 'update-label'; chatId: string; label: string }
   | { type: 'set-draft'; chatId: string; value: string }
   | { type: 'pick-files'; chatId: string }
   | { type: 'permission-reply'; payload: BrowserShellPermissionReplyPayload }

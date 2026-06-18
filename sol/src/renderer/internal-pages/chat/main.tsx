@@ -36,6 +36,10 @@ import type {
   BrowserShellPermissionMode,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
+import type {
+  GenerateChatTitleRequest,
+  GenerateChatTitleResponse,
+} from '@shared/chat/title-contracts'
 import type { ProjectGitStatusResponse } from '@shared/project-git/contracts'
 import { buildSolCoreTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import {
@@ -126,6 +130,11 @@ import { SolLogoMark } from '../shared/SolLogoMark'
 import { useInternalPageMenuState } from '../shared/use-internal-page-menu-state'
 import { useProjectBranchWorkflow } from '../shared/use-project-branch-workflow'
 import { useNewtabSnapshot } from '../newtab/use-newtab-snapshot'
+import {
+  loadChatPageState,
+  saveChatPageState,
+  type PersistedQueuedComposerMessage,
+} from './chat-page-state'
 import { installSolCoreSurfaceBrowserShellShim } from '@renderer/features/sol-core-surfaces/browser-shell-shim'
 import '@renderer/shared/styles/browser-shell.css'
 
@@ -231,8 +240,22 @@ type QueuedComposerMessage = {
   imageAttachments: ChatAttachment[]
 }
 
+function queuedMessagesFromPersisted(
+  messages: readonly PersistedQueuedComposerMessage[],
+): QueuedComposerMessage[] {
+  return messages.map((message) => ({
+    id: message.id,
+    text: message.text,
+    inputText: message.inputText,
+    html: message.html,
+    mentionContexts: message.mentionContexts,
+    imageAttachments: message.imageAttachments,
+  }))
+}
+
 type SolCoreChatApi = {
   sendCommand(command: ChatPageCommand): void
+  generateTitle?: (request: GenerateChatTitleRequest) => Promise<GenerateChatTitleResponse>
   onSnapshot(listener: (snapshot: ChatPageSnapshot) => void): () => void
 }
 
@@ -274,6 +297,19 @@ function createClientMessageId(): string {
     return crypto.randomUUID()
   }
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+
+function isGenericChatLabel(label: string | null | undefined, userMessage: string, pendingSeed?: string | null): boolean {
+  const trimmed = label?.trim()
+  if (!trimmed) return true
+  const genericLabels = new Set([
+    'New Chat',
+    'New chat',
+    'Chat',
+    userMessage.trim(),
+    pendingSeed?.trim(),
+  ].filter(Boolean))
+  return genericLabels.has(trimmed)
 }
 
 function clampMenuPosition(value: number, min: number, max: number): number {
@@ -390,6 +426,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const draftHydratedRef = React.useRef(false)
   const didAutoFocusComposerRef = React.useRef(false)
   const startTransitionTimerRef = React.useRef<number | null>(null)
+  const skipNextPageStatePersistRef = React.useRef(false)
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
   const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
   const inputShellRef = React.useRef<HTMLDivElement | null>(null)
@@ -398,6 +435,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const branchTriggerRef = React.useRef<HTMLButtonElement | null>(null)
   const newtabSnapshotHandlersRef = React.useRef<ChatPageNewtabSnapshotHandlers | null>(null)
   const projectBranchesUpdatedRef = React.useRef<((payload: ProjectGitStatusResponse) => void) | null>(null)
+  const generatedTitleChatIdsRef = React.useRef<Set<string>>(new Set())
+  const pendingTitleChatIdsRef = React.useRef<Set<string>>(new Set())
   const attachments = useBrowserShellImageAttachments()
   const [branchMenuStyle, setBranchMenuStyle] = React.useState<React.CSSProperties | null>(null)
   const { activeMenu, cardRef, portalOwnerId, toggleMenu, closeMenu } = useInternalPageMenuState()
@@ -503,7 +542,87 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     post('chat:command', command)
   }, [post])
 
-  const previousChatIdRef = React.useRef<string | null>(chatId)
+  const maybeGenerateChatTitle = React.useCallback((userMessage: string) => {
+    const currentSnapshot = snapshot
+    const activeChatId = currentSnapshot?.route.chatId ?? chatId
+    const context = currentSnapshot?.context
+    if (!activeChatId || !context) return
+    if (generatedTitleChatIdsRef.current.has(activeChatId)) return
+    if (pendingTitleChatIdsRef.current.has(activeChatId)) return
+    if ((currentSnapshot.session?.messageCount ?? currentSnapshot.session?.messages?.length ?? 0) > 0) return
+
+    const currentLabel = currentSnapshot.conversation?.label ?? currentSnapshot.route.label
+    const pendingSeed = currentSnapshot.composer?.pendingSeed?.prompt ?? null
+    if (!isGenericChatLabel(currentLabel, userMessage, pendingSeed)) return
+
+    const chatApi = getSolCoreChatApi()
+    if (typeof chatApi?.generateTitle !== 'function') {
+      warnChatSend('internal-page:title-generation-unavailable', { chatId: activeChatId })
+      return
+    }
+
+    pendingTitleChatIdsRef.current.add(activeChatId)
+    void chatApi.generateTitle({
+      userMessage,
+      context,
+    }).then((result) => {
+      const title = result.title?.trim()
+      if (!title) {
+        if (result.error) {
+          warnChatSend('internal-page:title-generation-failed', {
+            chatId: activeChatId,
+            error: result.error,
+          })
+        }
+        return
+      }
+      generatedTitleChatIdsRef.current.add(activeChatId)
+      postChatCommand({
+        type: 'update-label',
+        chatId: activeChatId,
+        label: title,
+      })
+    }).catch((error) => {
+      warnChatSend('internal-page:title-generation-rejected', {
+        chatId: activeChatId,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }).finally(() => {
+      pendingTitleChatIdsRef.current.delete(activeChatId)
+    })
+  }, [chatId, postChatCommand, snapshot])
+
+  const restoreStoredPageState = React.useCallback((nextChatId: string | null) => {
+    skipNextPageStatePersistRef.current = true
+    if (!nextChatId) {
+      attachments.clearAttachments()
+      setQueuedMessages([])
+      setDraft('')
+      setIsTerminalOpen(false)
+      setTerminalHeightPx(INTERNAL_CHAT_TERMINAL_HEIGHT_PX)
+      setDismissedErrorMessage(null)
+      draftHydratedRef.current = false
+      return
+    }
+
+    const stored = loadChatPageState(nextChatId)
+    const storedDraft = stored?.composer.draft ?? ''
+    setQueuedMessages(queuedMessagesFromPersisted(stored?.composer.queuedMessages ?? []))
+    setDraft(storedDraft)
+    setIsTerminalOpen(stored?.ui.terminalOpen ?? false)
+    setTerminalHeightPx(stored?.ui.terminalHeightPx ?? INTERNAL_CHAT_TERMINAL_HEIGHT_PX)
+    setDismissedErrorMessage(stored?.ui.dismissedErrorMessage ?? null)
+    draftHydratedRef.current = Boolean(storedDraft)
+    attachments.clearAttachments()
+    if (stored?.composer.imageAttachments.length) {
+      void attachments.restoreAttachments(stored.composer.imageAttachments)
+    }
+    if (storedDraft) {
+      postChatCommand({ type: 'set-draft', chatId: nextChatId, value: storedDraft })
+    }
+  }, [attachments, postChatCommand])
+
+  const previousChatIdRef = React.useRef<string | null>(null)
   React.useEffect(() => {
     const previousChatId = previousChatIdRef.current
     previousChatIdRef.current = chatId
@@ -511,18 +630,16 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     if (isInitialResolvedChat) {
       setShowMissingChat(false)
       setDismissedErrorMessage(null)
+      restoreStoredPageState(chatId)
       return
     }
     if (previousChatId === chatId) return
 
     setSnapshot(null)
     setShowMissingChat(false)
-    setQueuedMessages([])
     setPendingUserMessages([])
-    setDismissedErrorMessage(null)
-    draftHydratedRef.current = false
-    setDraft('')
-  }, [chatId])
+    restoreStoredPageState(chatId)
+  }, [chatId, restoreStoredPageState])
 
   React.useEffect(() => {
     const chatApi = getSolCoreChatApi()
@@ -620,6 +737,39 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const runtime = snapshot?.runtime ?? DEFAULT_RUNTIME
   const capabilities = context?.capabilities ?? {}
   const confirmedMessages = snapshot?.session?.messages ?? EMPTY_CHAT_MESSAGES
+  const persistedComposerImageAttachments = React.useMemo(
+    () => stripTransientAttachmentData(attachments.attachments.map((attachment) => attachment.metadata)),
+    [attachments.attachments],
+  )
+
+  React.useEffect(() => {
+    if (!resolvedChatId) return
+    if (skipNextPageStatePersistRef.current) {
+      skipNextPageStatePersistRef.current = false
+      return
+    }
+    saveChatPageState(resolvedChatId, {
+      composer: {
+        draft,
+        queuedMessages,
+        imageAttachments: persistedComposerImageAttachments,
+      },
+      ui: {
+        terminalOpen: isTerminalOpen,
+        terminalHeightPx,
+        dismissedErrorMessage,
+      },
+    })
+  }, [
+    dismissedErrorMessage,
+    draft,
+    isTerminalOpen,
+    persistedComposerImageAttachments,
+    queuedMessages,
+    resolvedChatId,
+    terminalHeightPx,
+  ])
+
   const confirmedUserTexts = React.useMemo(() => {
     const texts = new Set<string>()
     for (const message of confirmedMessages) {
@@ -938,6 +1088,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     updateDraft('')
     clearEditorContent(editorRef.current)
     attachments.clearAttachments()
+    maybeGenerateChatTitle(combinedMessage)
     postChatCommand({
       type: 'send',
       chatId: resolvedChatId,
@@ -954,6 +1105,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     beginStartTransition,
     isStreaming,
     isStartSurface,
+    maybeGenerateChatTitle,
     postChatCommand,
     resolvedChatId,
     runtime.model,
@@ -1052,6 +1204,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     submitText(seed.prompt, {
       htmlContent: seed.htmlContent,
       mentionContexts: seed.mentionContexts,
+      imageAttachments: seed.imageAttachments,
     })
   }, [resolvedChatId, snapshot?.composer?.pendingSeed, submitText])
 

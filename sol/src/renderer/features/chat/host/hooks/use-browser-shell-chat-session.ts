@@ -20,6 +20,10 @@ import {
 } from '../browser-shell-chat-context-registry'
 import { browserShellSolTurnStore } from '../browser-shell-sol-turn-store'
 import { useBrowserShellChatHost } from '../browser-shell-chat-host'
+import {
+  hydrateBrowserShellChatTurnJournal,
+  subscribeHydratedBrowserShellActiveTurn,
+} from '../browser-shell-chat-turn-hydration'
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-state'
 import {
   buildResubmitSendOptions,
@@ -195,21 +199,11 @@ function useBoundChatSession(
     if (hydratedConversationRef.current === chatContext.identity.conversationId) return
     hydratedConversationRef.current = chatContext.identity.conversationId
     let cancelled = false
-    void window.browserShell.chatTurnHydrate({
+    void hydrateBrowserShellChatTurnJournal({
       conversationId: chatContext.identity.conversationId,
-    }).then((response) => {
-      if (cancelled || !response.ok || response.turns.length === 0) return
-      browserShellSolTurnStore.hydrateSession({
-        scopeId,
-        sessionId,
-        turns: response.turns.map((turn) => ({
-          turnId: turn.turnId,
-          requestId: turn.requestId,
-          status: turn.status,
-          events: turn.events,
-          end: turn.end,
-        })),
-      })
+      shouldHydrate: () => !cancelled,
+      scopeId,
+      sessionId,
     }).catch(() => {
       // Hydration is an optimization path; persisted chat messages still render.
     })
@@ -225,65 +219,7 @@ function useBoundChatSession(
   ])
 
   React.useEffect(() => {
-    const activeTurnId = solTurnSnapshot.activeTurnId
-    if (!solTurnSnapshot.activeTurnHydrated || !solTurnSnapshot.isStreaming || !activeTurnId) return
-
-    let disposed = false
-    const latestSeq = () => {
-      const snapshot = browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
-      return snapshot.state.events.reduce((max, event) => (
-        event.turnId === activeTurnId ? Math.max(max, event.seq) : max
-      ), 0)
-    }
-    const applyEvents = (events: Parameters<typeof browserShellSolTurnStore.applyEvents>[0]['events']) => {
-      if (disposed || events.length === 0) return
-      browserShellSolTurnStore.applyEvents({
-        scopeId,
-        sessionId,
-        turnId: activeTurnId,
-        events,
-        isStreaming: true,
-      })
-    }
-    const endTurn = (end: Parameters<typeof browserShellSolTurnStore.endTurn>[0]['end']) => {
-      if (disposed) return
-      browserShellSolTurnStore.endTurn({
-        scopeId,
-        sessionId,
-        turnId: activeTurnId,
-        end,
-      })
-    }
-    const resume = async () => {
-      try {
-        const response = await window.browserShell.chatTurnResume({
-          turnId: activeTurnId,
-          afterSeq: latestSeq(),
-        })
-        if (!response.ok || disposed) return
-        applyEvents(response.events)
-        if (response.end) endTurn(response.end)
-      } catch {
-        // The regular transport path owns user-facing errors; hydration resume
-        // only keeps recovered active turns live after a renderer refresh.
-      }
-    }
-
-    const offEvents = window.browserShell.onChatTurnEvents(activeTurnId, (payload) => {
-      applyEvents(payload.events)
-    })
-    const offEnd = window.browserShell.onChatTurnEnd(activeTurnId, endTurn)
-    const poll = window.setInterval(() => {
-      void resume()
-    }, 2_000)
-    void resume()
-
-    return () => {
-      disposed = true
-      offEvents()
-      offEnd()
-      window.clearInterval(poll)
-    }
+    return subscribeHydratedBrowserShellActiveTurn({ scopeId, sessionId }) ?? undefined
   }, [
     scopeId,
     sessionId,

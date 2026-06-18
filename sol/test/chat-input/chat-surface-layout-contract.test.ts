@@ -27,6 +27,10 @@ const chatSurfaceHelpersPath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/components/chat-surface.helpers.ts',
 )
+const inputFrameHeightVarHookPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/chat/host/hooks/use-input-frame-height-var.ts',
+)
 const newtabPagePath = join(
   import.meta.dirname,
   '../../src/renderer/internal-pages/newtab/NewTab.tsx',
@@ -61,7 +65,11 @@ const permissionSelectorPath = join(
 )
 
 test('chat surface input wrapper matches desktop docked and fullscreen geometry', async () => {
-  const source = await readFile(layoutPath, 'utf8')
+  const [source, inputFrameHeightVarSource, cssSource] = await Promise.all([
+    readFile(layoutPath, 'utf8'),
+    readFile(inputFrameHeightVarHookPath, 'utf8'),
+    readFile(browserShellCssPath, 'utf8'),
+  ])
 
   assert.match(
     source,
@@ -92,6 +100,31 @@ test('chat surface input wrapper matches desktop docked and fullscreen geometry'
     source,
     /className=\{constrainWidth \? 'pointer-events-auto relative mx-auto w-full max-w-3xl' : 'relative w-full'\}/,
     'shared composer frame should preserve docked full-width and fullscreen centered geometry',
+  )
+  assert.match(
+    cssSource,
+    /--internal-chat-start-input-top: calc\(50vh \+ 34px\);/,
+    'internal chat start surface should default near exact centered group geometry before measurement',
+  )
+  assert.match(
+    cssSource,
+    /\.internal-chat-start-logo \{[\s\S]*top: calc\([\s\S]*var\(--internal-chat-start-input-top\)[\s\S]*- var\(--chat-input-frame-half-height, 58px\)[\s\S]*- var\(--internal-chat-start-logo-height\)[\s\S]*- var\(--internal-chat-start-logo-gap\)[\s\S]*\);/,
+    'internal chat start logo should anchor above the measured composer top edge instead of using a fixed center offset',
+  )
+  assert.match(
+    inputFrameHeightVarSource,
+    /const groupHeight = logoHeight \+ START_LOGO_GAP_PX \+ inputFrameHeight[\s\S]*const groupTop = \(surfaceHeight - groupHeight\) \/ 2 \+ START_GROUP_VERTICAL_OFFSET_PX[\s\S]*const inputTop = groupTop \+ logoHeight \+ START_LOGO_GAP_PX/,
+    'measured fullscreen composer geometry should exactly center the logo-gap-composer group',
+  )
+  assert.match(
+    inputFrameHeightVarSource,
+    /surface\.style\.setProperty\(\s*'--internal-chat-start-input-top',\s*`\$\{startGeometry\.inputCenterY\}px`,\s*\)/,
+    'measured fullscreen composer geometry should publish the resolved start anchor for the logo',
+  )
+  assert.match(
+    inputFrameHeightVarSource,
+    /resizeObserver\.observe\(inputFrame\)[\s\S]*resizeObserver\.observe\(surface\)/,
+    'centered start geometry should resync when the page surface itself resizes',
   )
   assert.doesNotMatch(
     source,

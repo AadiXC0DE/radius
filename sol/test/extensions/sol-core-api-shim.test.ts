@@ -83,7 +83,7 @@ function installedShimWindow(): ShimWindow {
   return (globalThis as typeof globalThis & { window: ShimWindow }).window
 }
 
-test('Sol Core shim exposes chrome.sol.chat over the compatibility chat channels', () => {
+test('Sol Core shim exposes chrome.sol.chat over the compatibility chat channels', async () => {
   const page = createFakeContentViewPage()
   const restoreWindow = installFakeWindow(page)
   try {
@@ -91,6 +91,7 @@ test('Sol Core shim exposes chrome.sol.chat over the compatibility chat channels
     const sol = installedChromeSol()
     const chat = sol.chat as {
       sendCommand: (command: unknown) => void
+      generateTitle: (request: unknown) => Promise<unknown>
       onSnapshot: (callback: (snapshot: unknown) => void) => () => void
     }
     const snapshots: unknown[] = []
@@ -99,10 +100,21 @@ test('Sol Core shim exposes chrome.sol.chat over the compatibility chat channels
       snapshots.push(snapshot)
     })
     chat.sendCommand({ type: 'ready', chatId: 'chat:abc' })
+    const titlePromise = chat.generateTitle({ userMessage: 'explain url title bug' })
 
-    assert.equal(page.posted.length, 1)
+    assert.equal(page.posted.length, 2)
     assert.equal(page.posted[0]?.channel, 'chat:command')
     assert.deepEqual(page.posted[0]?.payload, { type: 'ready', chatId: 'chat:abc' })
+    assert.equal(page.posted[1]?.channel, SOL_CORE_API_REQUEST_CHANNEL)
+    const titleRequest = page.posted[1]?.payload as { requestId: string; path: string; args: unknown[] }
+    assert.equal(titleRequest.path, 'chat.generateTitle')
+    assert.deepEqual(titleRequest.args, [{ userMessage: 'explain url title bug' }])
+    page.dispatch(SOL_CORE_API_RESPONSE_CHANNEL, {
+      requestId: titleRequest.requestId,
+      success: true,
+      result: { title: 'URL Title Bug' },
+    })
+    assert.deepEqual(await titlePromise, { title: 'URL Title Bug' })
 
     page.dispatch('chat:snapshot', {
       route: { chatId: 'chat:abc', exists: true },
