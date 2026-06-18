@@ -19,7 +19,7 @@ export function browserHostTabFromBrowserTab(tab: BrowserTab): BrowserShellHostB
     tabId: tab.tabId,
     title: getBrowserTabChromeTitle(tab),
     url: tab.url,
-    favicon: rawFavicon ? getCachedFaviconDataUri(rawFavicon) ?? rawFavicon : undefined,
+    favicon: rawFavicon ? getCachedFaviconDataUri(rawFavicon) : undefined,
     active: tab.active,
   }
 }

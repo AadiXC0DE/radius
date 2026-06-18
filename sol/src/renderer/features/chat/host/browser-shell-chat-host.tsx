@@ -1751,7 +1751,12 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       const currentBrowserTab = dismissed
         ? undefined
         : overrideTab
-          ? { tabId: String(identity.browserTabId), title: overrideTab.title, url: overrideTab.url }
+          ? {
+              tabId: String(identity.browserTabId),
+              title: overrideTab.title,
+              url: overrideTab.url,
+              ...(matchedTab?.favicon ? { favicon: matchedTab.favicon } : {}),
+            }
           : matchedTab
       const runtime = getRuntimeSelection(identity.conversation.id)
       const agentExecutionMode = project ? 'project' : runtime.agentExecutionMode
