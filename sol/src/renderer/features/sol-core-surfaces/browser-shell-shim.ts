@@ -140,7 +140,6 @@ export function installSolCoreSurfaceBrowserShellShim(): void {
       logChatSendDebug('sol-core-shim:send-command', summarizeChatCommand(command))
       bridgeOrThrow().postMessage('chat:command', command)
     },
-    generateTitle: (request: unknown) => requestOne('chat.generateTitle', request),
     onSnapshot: (callback: (snapshot: unknown) => void) => {
       const bridge = getBridge()
       if (!bridge) return () => {}

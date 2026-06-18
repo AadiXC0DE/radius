@@ -698,14 +698,17 @@ class StreamingSessionServiceImpl {
                 ? ConversationSummarizer.createSummaryMessage(session.conversationSummary)
                 : null;
             const apiMessages = summaryMessage ? [summaryMessage, ...preparedMessages] : preparedMessages;
+            const historyMessages = messagesWithUser;
             const request = {
                 id: sessionId,
                 scopeId,
                 cwdPath: resolvedCwdPath,
                 messages: apiMessages,
+                historyMessages,
                 model: options?.body?.model,
                 provider: options?.body?.provider,
                 activeTurnIndex: activeTurnIndex ?? undefined,
+                ...(lifecycleKind === 'resubmit' ? { restartPolicy: 'replace-active' } : {}),
                 mentionContexts: options?.body?.mentionContexts,
                 imageAttachments: options?.body?.imageAttachments,
                 browserUrl: options?.body?.browserUrl,

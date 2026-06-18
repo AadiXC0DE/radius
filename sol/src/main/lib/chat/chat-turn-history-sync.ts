@@ -95,7 +95,7 @@ function sanitizeMessageForHistory(message: ChatMessage): ChatMessage | null {
 }
 
 function historyMessagesFromRequest(request: BrowserShellChatTurnStartRequest): ChatMessage[] {
-  return (request.request.messages ?? [])
+  return (request.request.historyMessages ?? request.request.messages ?? [])
     .map((message) => sanitizeMessageForHistory(message))
     .filter((message): message is ChatMessage => message !== null)
 }

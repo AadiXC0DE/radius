@@ -19,6 +19,7 @@ import {
 } from './ConfirmResubmitDialog'
 import { MAX_CONSOLE_LOG_SNAPSHOTS, EMPTY_ATTACHMENTS } from './constants'
 import { getAutomaticResubmitAction } from './resubmitState'
+import { readResubmitDraft } from './resubmitDraft'
 import { mapExistingAttachments } from './utils'
 import type {
   AttachedImageLike,
@@ -727,18 +728,23 @@ export const useUserMessageState = (props: UserMessageProps): UserMessageState =
     const editor = editorRef.current
     let mentionContexts: MentionContextDescriptor[] = []
     let messageHTML = draftHTML
+    let messageText = draftText
 
     if (editor) {
+      const currentDraft = readResubmitDraft(editor, { text: draftText, html: draftHTML })
+      messageText = currentDraft.text
+      messageHTML = currentDraft.html
+      setDraftTextState(messageText)
+      setDraftHTMLState(messageHTML)
+
       try {
         const doc = editor.getJSON()
         mentionContexts = extractMentionContexts(doc)
-        messageHTML = editor.getHTML()
-        setDraftHTMLState(messageHTML)
-        setDraftTextState(editor.getText())
       } catch (error) {
         log.error('[UserMessage] Failed to extract mention contexts for resubmit', error)
       }
     }
+    const trimmedMessageText = messageText.trim()
 
     const consoleLogMentions: MentionContextDescriptor[] = []
     const fileMentions: MentionContextDescriptor[] = []
@@ -806,7 +812,7 @@ export const useUserMessageState = (props: UserMessageProps): UserMessageState =
         : ''
 
       const segments: string[] = []
-      if (trimmedDraft.length > 0) segments.push(trimmedDraft)
+      if (trimmedMessageText.length > 0) segments.push(trimmedMessageText)
       if (consoleLogSections.length > 0) segments.push(...consoleLogSections)
       if (attachmentNote) segments.push(attachmentNote)
 
@@ -870,6 +876,7 @@ export const useUserMessageState = (props: UserMessageProps): UserMessageState =
     historyIndex,
     canSubmitContent,
     draftHTML,
+    draftText,
     trimmedDraft,
     hasAlreadyReverted,
     resubmitSkipConfirmation,

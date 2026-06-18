@@ -27,7 +27,6 @@ import {
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-state'
 import {
   buildResubmitSendOptions,
-  truncateMessagesAt,
 } from './use-browser-shell-chat-session.helpers'
 import { useBrowserShellSolTurnSnapshot } from './use-browser-shell-sol-turn-snapshot'
 
@@ -324,15 +323,15 @@ function useBoundChatSession(
       const target = snapshot[messageIndex]
       if (!target || target.role !== 'user') return
 
-      // 2. Truncate everything after (and including) the failed turn.
-      truncateMessagesAt(baseSession.setMessages, snapshot, messageIndex)
+      // 2. Build the transcript prefix that the replacement run should use.
+      const baseMessages = snapshot.slice(0, messageIndex)
 
       // 3. Build the body the backend expects, then merge in the host
       //    runtime/context bits.
       const merged = mergeOptionsWithHostBody(buildResubmitSendOptions(body), chatContext)
 
       // 4. Send.
-      await baseSession.sendMessage(
+      await baseSession.sendMessageWithPreflight(
         {
           text: combinedMessage,
           ...(metadata
@@ -346,7 +345,12 @@ function useBoundChatSession(
               }
             : {}),
         },
-        merged,
+        {
+          ...merged,
+          baseMessages,
+          kind: 'resubmit',
+          rollbackMessagesOnError: snapshot,
+        },
       )
     },
     [baseSession, chatContext],

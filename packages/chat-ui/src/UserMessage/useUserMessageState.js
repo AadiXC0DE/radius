@@ -4,6 +4,7 @@ import { UserMessageEditingStateContext } from '../contexts/UserMessageEditingSt
 import { getResubmitDefaultAction, getResubmitSkipPreference, setResubmitDefaultAction, setResubmitSkipPreference, } from './ConfirmResubmitDialog';
 import { MAX_CONSOLE_LOG_SNAPSHOTS, EMPTY_ATTACHMENTS } from './constants';
 import { getAutomaticResubmitAction } from './resubmitState';
+import { readResubmitDraft } from './resubmitDraft';
 import { mapExistingAttachments } from './utils';
 const log = {
     warn: (...args) => console.warn(...args),
@@ -538,18 +539,22 @@ export const useUserMessageState = (props) => {
         const editor = editorRef.current;
         let mentionContexts = [];
         let messageHTML = draftHTML;
+        let messageText = draftText;
         if (editor) {
+            const currentDraft = readResubmitDraft(editor, { text: draftText, html: draftHTML });
+            messageText = currentDraft.text;
+            messageHTML = currentDraft.html;
+            setDraftTextState(messageText);
+            setDraftHTMLState(messageHTML);
             try {
                 const doc = editor.getJSON();
                 mentionContexts = extractMentionContexts(doc);
-                messageHTML = editor.getHTML();
-                setDraftHTMLState(messageHTML);
-                setDraftTextState(editor.getText());
             }
             catch (error) {
                 log.error('[UserMessage] Failed to extract mention contexts for resubmit', error);
             }
         }
+        const trimmedMessageText = messageText.trim();
         const consoleLogMentions = [];
         const fileMentions = [];
         for (const mention of mentionContexts) {
@@ -600,8 +605,8 @@ export const useUserMessageState = (props) => {
                 ].join('\n')
                 : '';
             const segments = [];
-            if (trimmedDraft.length > 0)
-                segments.push(trimmedDraft);
+            if (trimmedMessageText.length > 0)
+                segments.push(trimmedMessageText);
             if (consoleLogSections.length > 0)
                 segments.push(...consoleLogSections);
             if (attachmentNote)
@@ -664,6 +669,7 @@ export const useUserMessageState = (props) => {
         historyIndex,
         canSubmitContent,
         draftHTML,
+        draftText,
         trimmedDraft,
         hasAlreadyReverted,
         resubmitSkipConfirmation,
