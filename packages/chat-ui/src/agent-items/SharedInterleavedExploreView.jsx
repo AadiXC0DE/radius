@@ -201,7 +201,13 @@ function classifyTool(item) {
         };
     }
     if ((path && isMemoryFilePath(path)) || (command && isMemoryReadShellCommand(command))) {
-        return { key: item.key, verb: 'explored', label: 'memory', isMemoryRead: true, tool: item };
+        return {
+            key: item.key,
+            verb: 'explored',
+            label: 'memory',
+            isMemoryRead: true,
+            tool: item,
+        };
     }
     if (command && isShellSedCommand(command)) {
         return { key: item.key, verb: 'ran', label: command, tool: item };
@@ -214,7 +220,13 @@ function classifyTool(item) {
     if (kind === 'read') {
         const file = path || fileFromShellReadCommand(command) || stripToolLabelPrefix(label, /^read(?:ing)?\s+/i);
         if (isMemoryFilePath(file)) {
-            return { key: item.key, verb: 'explored', label: 'memory', isMemoryRead: true, tool: item };
+            return {
+                key: item.key,
+                verb: 'explored',
+                label: 'memory',
+                isMemoryRead: true,
+                tool: item,
+            };
         }
         if (file)
             return { key: item.key, verb: 'explored', label: getFileName(file) || file, tool: item };
@@ -490,11 +502,14 @@ function WorkDetailContent({ detail, active, fileNameMode = 'button', }) {
     }
     return (<>
       <span className="shrink-0 text-(--browser-chrome-icon)">{prefix}</span>
-      <span className="min-w-0 truncate text-(--browser-chrome-icon)">{detail.label}</span>
+      <span className="min-w-0 truncate text-(--browser-chrome-icon)" title={detail.label}>{detail.label}</span>
     </>);
 }
 function WorkDetailRow({ detail, renderTool, }) {
     const active = detail.isRunning === true;
+    if (detail.isMemoryRead && detail.tool) {
+        return (<MemoryReadDisclosure detail={detail} active={active}/>);
+    }
     if (detail.fileName && detail.tool && renderTool && shouldRenderFileChangeDisclosure(detail)) {
         return (<FileChangeDisclosure detail={detail} active={active} renderTool={renderTool}/>);
     }
@@ -507,6 +522,17 @@ function WorkDetailRow({ detail, renderTool, }) {
     return (<div data-streaming-style-part="interleaved-detail-row" className="flex min-w-0 items-center gap-1.5 overflow-hidden text-sm leading-6 text-(--browser-chrome-icon)">
       <WorkDetailContent detail={detail} active={active}/>
     </div>);
+}
+function memoryReadContentFromTool(item) {
+    const { success, error, streamingOutput } = extractPayload(item);
+    const stdout = String(success.stdout ?? error.stdout ?? '');
+    const stderr = String(success.stderr ?? error.stderr ?? '');
+    return (streamingOutput ||
+        fileContentFromToolContent(success.content) ||
+        toolContentToString(success.output) ||
+        toolContentToString(success.text) ||
+        stdout ||
+        stderr);
 }
 function shouldRenderCommandShellDisclosure(detail) {
     if (!detail.tool || detail.isMemoryRead)
@@ -641,6 +667,22 @@ function BrowserHarnessDisclosure({ detail, active }) {
           <div data-streaming-style-part="interleaved-browser-harness-status" className="absolute bottom-2 right-3 text-sm leading-5 text-neutral-500 dark:text-neutral-400">
             {statusText}
           </div>
+        </div>)}
+    </div>);
+}
+function MemoryReadDisclosure({ detail, active }) {
+    const [open, setOpen] = React.useState(false);
+    const content = React.useMemo(() => detail.tool ? memoryReadContentFromTool(detail.tool) : '', [detail.tool]);
+    return (<div data-streaming-style-part="interleaved-memory-row" className="min-w-0">
+      <button type="button" data-streaming-style-part="interleaved-memory-title" aria-expanded={open} className="group/memory-row flex w-full min-w-0 cursor-pointer cursor-interaction items-center gap-1 overflow-hidden text-left text-sm leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none" onClick={() => setOpen((prev) => !prev)}>
+        <span className="min-w-0 truncate" style={active ? shimmerTextStyles : undefined} title="Read memory">
+          Read memory
+        </span>
+        <ChevronRight className={`size-3.5 shrink-0 text-current opacity-70 transition-transform ${open ? 'rotate-90' : ''}`} strokeWidth={1.8}/>
+      </button>
+
+      {open && (<div data-streaming-style-part="interleaved-memory-content" className="mt-1 overflow-hidden rounded-lg bg-neutral-100 px-3 py-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300">
+          <pre className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-[13px] leading-5 text-neutral-900 dark:text-neutral-100">{content || 'No content'}</pre>
         </div>)}
     </div>);
 }
@@ -905,6 +947,7 @@ export const __sharedInterleavedExploreViewTest = {
     getDirectCommandShellDetail,
     getDirectFileChangeDetail,
     hasOnlyRedundantSingleDetail,
+    memoryReadContentFromTool,
     shouldRenderFileChangeDisclosure,
     shouldRenderCommandShellDisclosure,
     shouldAutoShowInterleavedContent,

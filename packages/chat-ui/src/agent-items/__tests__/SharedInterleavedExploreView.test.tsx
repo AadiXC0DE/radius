@@ -45,6 +45,16 @@ function activeExploreItem(tool: ToolItem): InterleavedExploreItem {
   }
 }
 
+function completedExploreItem(tools: ToolItem[]): InterleavedExploreItem {
+  return {
+    kind: 'interleaved-explore',
+    key: 'work-1',
+    runId: 'run-1',
+    isActive: false,
+    items: tools,
+  }
+}
+
 describe('SharedInterleavedExploreView', () => {
   let container: HTMLDivElement
   let root: Root
@@ -126,5 +136,98 @@ describe('SharedInterleavedExploreView', () => {
 
     expect(button?.getAttribute('aria-expanded')).toBe('false')
     expect(container.querySelector('[data-streaming-style-part="interleaved-command-shell"]')).toBeNull()
+  })
+
+  it('keeps memory read subactions generic and lets each one expand to its content', async () => {
+    await act(async () => {
+      root.render(
+        <SharedInterleavedExploreView
+          item={completedExploreItem([
+            {
+              ...commandTool({
+                key: 'memory-registry',
+                callId: 'memory-registry-call',
+                label: 'Reading MEMORY.md:1-120',
+                status: 'completed',
+                toolName: 'Bash',
+                payload: {
+                  args: {
+                    command: "sed -n '1,120p' /Users/test/.codex/memories/MEMORY.md",
+                  },
+                  result: {
+                    success: {
+                      stdout: 'memory registry content',
+                      stderr: '',
+                      exitCode: 0,
+                    },
+                  },
+                },
+              }),
+            },
+            {
+              ...commandTool({
+                key: 'memory-rollout',
+                callId: 'memory-rollout-call',
+                label: 'Read rollout',
+                status: 'completed',
+                toolName: 'Read',
+                tool: {
+                  kind: 'read',
+                  protocol: 'native',
+                  isExploreLike: true,
+                },
+                payload: {
+                  args: {
+                    path: '/Users/test/.codex/memories/rollout_summaries/2026-06-04T06-30-41-000Z-chat-ui-edit-rows.md',
+                  },
+                  result: {
+                    success: {
+                      content: [{ type: 'text', text: 'rollout memory content' }],
+                    },
+                  },
+                },
+              }),
+            },
+          ])}
+          isStreaming={false}
+        />,
+      )
+    })
+
+    const button = container.querySelector<HTMLButtonElement>(
+      '[data-streaming-style-part="interleaved-button"]',
+    )
+
+    expect(button?.getAttribute('aria-expanded')).toBe('false')
+    expect(button?.textContent).toContain('Read memory')
+    expect(container.textContent).not.toContain('memory registry content')
+    expect(container.textContent).not.toContain('rollout memory content')
+
+    await act(async () => {
+      button?.click()
+    })
+
+    expect(button?.getAttribute('aria-expanded')).toBe('true')
+    const memoryRows = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[data-streaming-style-part="interleaved-memory-title"]'),
+    )
+    expect(memoryRows.map((row) => row.textContent)).toEqual(['Read memory', 'Read memory'])
+    expect(container.textContent).not.toContain('MEMORY.md')
+    expect(container.textContent).not.toContain('rollout_summaries')
+
+    await act(async () => {
+      memoryRows[0]?.click()
+    })
+
+    expect(memoryRows[0]?.getAttribute('aria-expanded')).toBe('true')
+    expect(container.textContent).toContain('memory registry content')
+    expect(container.textContent).not.toContain('rollout memory content')
+
+    await act(async () => {
+      memoryRows[1]?.click()
+    })
+
+    expect(memoryRows[1]?.getAttribute('aria-expanded')).toBe('true')
+    expect(container.textContent).toContain('rollout memory content')
   })
 })
