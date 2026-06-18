@@ -43,6 +43,7 @@ test('chat turn journal appends, dedupes, and replays after seq', async () => {
       requestId: 'request-1',
       status: 'running',
       model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
       createdAt: 1,
     })
 
@@ -63,6 +64,7 @@ test('chat turn journal exposes terminal end payloads', async () => {
       requestId: 'request-1',
       status: 'running',
       model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
       createdAt: 1,
     })
 
@@ -84,6 +86,7 @@ test('chat turn journal includes cancelled turn duration in terminal end payload
       requestId: 'request-1',
       status: 'running',
       model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
       createdAt: 1_000,
     })
 
@@ -106,6 +109,7 @@ test('chat turn journal hydrates conversation turns with canonical events', asyn
       requestId: 'request-1',
       status: 'running',
       model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
       createdAt: 1,
     })
     journal.createTurn({
@@ -114,6 +118,7 @@ test('chat turn journal hydrates conversation turns with canonical events', asyn
       requestId: 'request-2',
       status: 'running',
       model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 1,
       createdAt: 2,
     })
 
@@ -151,6 +156,7 @@ test('chat turn journal persists bounded events without raw Pi payload duplicati
       requestId: 'request-1',
       status: 'running',
       model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
       createdAt: 1,
     })
 
@@ -222,6 +228,7 @@ test('chat turn journal indexes turn file changes from canonical patch events', 
       requestId: 'request-1',
       status: 'running',
       model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
       createdAt: 1,
     })
 
@@ -281,6 +288,7 @@ test('chat turn journal serializes circular and non-json payload values before s
       requestId: 'request-1',
       status: 'running',
       model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
       createdAt: 1,
     })
 

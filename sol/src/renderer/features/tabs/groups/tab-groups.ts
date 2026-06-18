@@ -47,11 +47,18 @@ export type PersistedTabEntry = {
   discarded?: boolean
   autoDiscardable?: boolean
   openerTabIndex?: number
-  chat?: PersistedTabChatRestoreMetadata
+  metadata?: unknown
 }
 
-export type PersistedTabGroup = Omit<TabGroup, 'tabIds'> & {
+export type PersistedTabGroup = {
+  id: string
+  nativeGroupId?: number
+  name: string
+  collapsed: boolean
+  color?: string
+  createdAt: number
   tabIndexes: number[]
+  metadata?: unknown
 }
 
 export type PersistedTabGroupsSnapshot = {
@@ -116,6 +123,99 @@ export type NativeTabGroupSnapshot = {
   title?: string
   collapsed?: boolean
   color?: string
+  metadata?: unknown
+}
+
+type SolNativeGroupMetadata = {
+  sol?: {
+    group?: Partial<Pick<
+      TabGroup,
+      'id' | 'name' | 'pinned' | 'kind' | 'managed' | 'projectId' | 'workspaceKind' | 'createdAt'
+    >>
+  }
+}
+
+type SolNativeGroupRestoreMetadata = NonNullable<NonNullable<SolNativeGroupMetadata['sol']>['group']>
+
+function cloneJsonValue<T>(value: T): T | undefined {
+  if (value === undefined) return undefined
+  try {
+    return JSON.parse(JSON.stringify(value)) as T
+  } catch {
+    return undefined
+  }
+}
+
+function recordValue(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null
+}
+
+export function chatRestoreMetadataFromNativeMetadata(
+  metadata: unknown,
+): PersistedTabChatRestoreMetadata | undefined {
+  const sol = recordValue(recordValue(metadata)?.sol)
+  return normalizePersistedTabChatRestoreMetadata(sol?.chat)
+}
+
+function groupMetadataFromNativeMetadata(metadata: unknown): SolNativeGroupRestoreMetadata | undefined {
+  const group = recordValue(recordValue(metadata)?.sol)?.group
+  if (!group || typeof group !== 'object' || Array.isArray(group)) return undefined
+  const record = group as Record<string, unknown>
+  return {
+    ...(typeof record.id === 'string' && record.id.length > 0 ? { id: record.id } : {}),
+    ...(typeof record.name === 'string' && record.name.length > 0 ? { name: record.name } : {}),
+    ...(record.pinned === true ? { pinned: true } : {}),
+    ...(record.kind === 'user' || record.kind === 'project-chat' || record.kind === 'agent'
+      ? { kind: record.kind }
+      : {}),
+    ...(record.managed === true ? { managed: true } : {}),
+    ...(typeof record.projectId === 'string' && record.projectId.length > 0 ? { projectId: record.projectId } : {}),
+    ...(record.workspaceKind === 'project' || record.workspaceKind === 'worktree'
+      ? { workspaceKind: record.workspaceKind }
+      : {}),
+    ...(typeof record.createdAt === 'number' && Number.isFinite(record.createdAt)
+      ? { createdAt: record.createdAt }
+      : {}),
+  }
+}
+
+export function tabMetadataWithChatRestore(
+  metadata: unknown,
+  chat: PersistedTabChatRestoreMetadata | null | undefined,
+): unknown | undefined {
+  const cloned = cloneJsonValue(metadata)
+  const clonedRecord = recordValue(cloned)
+  const base = clonedRecord ? { ...clonedRecord } : {}
+  const existingSol = recordValue(base.sol)
+  const sol = existingSol ? { ...existingSol } : {}
+  const normalized = normalizePersistedTabChatRestoreMetadata(chat)
+  if (normalized) {
+    sol.chat = normalized
+  } else {
+    delete sol.chat
+  }
+  if (Object.keys(sol).length > 0) {
+    base.sol = sol
+  } else {
+    delete base.sol
+  }
+  return Object.keys(base).length > 0 ? base : undefined
+}
+
+function nativeMetadataForGroup(group: TabGroup): SolNativeGroupMetadata | undefined {
+  const metadata = {
+    id: group.id,
+    name: group.name,
+    ...(group.pinned ? { pinned: true } : {}),
+    ...(group.kind ? { kind: group.kind } : {}),
+    ...(group.managed ? { managed: true } : {}),
+    ...(group.projectId ? { projectId: group.projectId } : {}),
+    ...(group.workspaceKind ? { workspaceKind: group.workspaceKind } : {}),
+    createdAt: group.createdAt,
+  }
+  return { sol: { group: metadata } }
 }
 
 export function buildTabGroupsFromNativeSnapshots(
@@ -147,24 +247,25 @@ export function buildTabGroupsFromNativeSnapshots(
 
   return Array.from(orderedGroupTabIds.entries()).map(([nativeGroupId, tabIds], index) => {
     const nativeGroup = nativeById.get(nativeGroupId)
+    const nativeMetadata = groupMetadataFromNativeMetadata(nativeGroup?.metadata)
     const previous = previousByNativeId.get(nativeGroupId)
-    const id = tabGroupIdFromNativeId(nativeGroupId)
+    const id = nativeMetadata?.id || tabGroupIdFromNativeId(nativeGroupId)
     const collapsed = previous?.pinned
       ? previous.collapsed
       : Boolean(nativeGroup?.collapsed ?? previous?.collapsed)
     return {
       id,
       nativeGroupId,
-      name: nativeGroup?.title || previous?.name || `Group ${index + 1}`,
+      name: nativeMetadata?.name || nativeGroup?.title || previous?.name || `Group ${index + 1}`,
       tabIds,
       collapsed,
       color: nativeGroup?.color || previous?.color,
-      createdAt: previous?.createdAt ?? Date.now(),
-      ...(previous?.pinned ? { pinned: true } : {}),
-      ...(previous?.kind ? { kind: previous.kind } : {}),
-      ...(previous?.managed ? { managed: true } : {}),
-      ...(previous?.projectId ? { projectId: previous.projectId } : {}),
-      ...(previous?.workspaceKind ? { workspaceKind: previous.workspaceKind } : {}),
+      createdAt: nativeMetadata?.createdAt ?? previous?.createdAt ?? Date.now(),
+      ...(nativeMetadata?.pinned ? { pinned: true } : {}),
+      ...(nativeMetadata?.kind ? { kind: nativeMetadata.kind } : {}),
+      ...(nativeMetadata?.managed ? { managed: true } : {}),
+      ...(nativeMetadata?.projectId ? { projectId: nativeMetadata.projectId } : {}),
+      ...(nativeMetadata?.workspaceKind ? { workspaceKind: nativeMetadata.workspaceKind } : {}),
     }
   })
 }
@@ -914,7 +1015,7 @@ export function serializeTabGroupsSnapshot(
     discarded?: boolean
     autoDiscardable?: boolean
     openerTabId?: number
-    chat?: PersistedTabChatRestoreMetadata | null
+    metadata?: unknown
   }[],
   groups: readonly TabGroup[],
   activeTabId: number | null,
@@ -942,7 +1043,7 @@ export function serializeTabGroupsSnapshot(
       const groupId = rawGroupId && agentGroupIds.has(rawGroupId) ? null : rawGroupId
       const openerTabIndex =
         typeof tab.openerTabId === 'number' ? tabIndexById.get(tab.openerTabId) : undefined
-      const chat = normalizePersistedTabChatRestoreMetadata(tab.chat)
+      const metadata = cloneJsonValue(tab.metadata)
       return {
         url: tab.url,
         ...(tab.title ? { title: tab.title } : {}),
@@ -957,28 +1058,27 @@ export function serializeTabGroupsSnapshot(
         ...(typeof openerTabIndex === 'number' && openerTabIndex !== index
           ? { openerTabIndex }
           : {}),
-        ...(chat ? { chat } : {}),
+        ...(metadata !== undefined ? { metadata } : {}),
       }
     }),
     groups: groups
       .filter((group) => !agentGroupIds.has(group.id))
-      .map((group) => ({
-        id: group.id,
-        ...(typeof group.nativeGroupId === 'number' ? { nativeGroupId: group.nativeGroupId } : {}),
-        name: group.name,
-        collapsed: group.collapsed,
-        ...(group.color ? { color: group.color } : {}),
-        createdAt: group.createdAt,
-        ...(group.pinned ? { pinned: true } : {}),
-        ...(group.kind ? { kind: group.kind } : {}),
-        ...(group.managed ? { managed: true } : {}),
-        ...(group.projectId ? { projectId: group.projectId } : {}),
-        ...(group.workspaceKind ? { workspaceKind: group.workspaceKind } : {}),
-        tabIndexes: group.tabIds
-          .filter((tabId) => !pinnedTabIds.has(tabId))
-          .map((tabId) => tabIndexById.get(tabId))
-          .filter((index): index is number => typeof index === 'number'),
-      }))
+      .map((group) => {
+        const metadata = cloneJsonValue(nativeMetadataForGroup(group))
+        return {
+          id: group.id,
+          ...(typeof group.nativeGroupId === 'number' ? { nativeGroupId: group.nativeGroupId } : {}),
+          name: group.name,
+          collapsed: group.collapsed,
+          ...(group.color ? { color: group.color } : {}),
+          createdAt: group.createdAt,
+          ...(metadata !== undefined ? { metadata } : {}),
+          tabIndexes: group.tabIds
+            .filter((tabId) => !pinnedTabIds.has(tabId))
+            .map((tabId) => tabIndexById.get(tabId))
+            .filter((index): index is number => typeof index === 'number'),
+        }
+      })
       .filter((group) => group.tabIndexes.length > 0),
     activeTabIndex: activeTabId === null ? null : tabIndexById.get(activeTabId) ?? null,
   }
@@ -999,7 +1099,7 @@ export function parseTabGroupsSnapshot(raw: string | null): PersistedTabGroupsSn
           const navigationHistory = toUserFacingPersistedNavigationHistory(
             normalizeBrowserShellNavigationHistory(tab.navigationHistory),
           )
-          const chat = normalizePersistedTabChatRestoreMetadata(tab.chat)
+          const metadata = cloneJsonValue(tab.metadata)
           const openerTabIndex = typeof tab.openerTabIndex === 'number' && Number.isInteger(tab.openerTabIndex)
             ? tab.openerTabIndex
             : null
@@ -1022,7 +1122,7 @@ export function parseTabGroupsSnapshot(raw: string | null): PersistedTabGroupsSn
             ...(openerTabIndex !== null && openerTabIndex >= 0
               ? { openerTabIndex }
               : {}),
-            ...(chat ? { chat } : {}),
+            ...(metadata !== undefined ? { metadata } : {}),
           }
         }),
       groups: parsed.groups
@@ -1031,20 +1131,19 @@ export function parseTabGroupsSnapshot(raw: string | null): PersistedTabGroupsSn
           typeof group.name === 'string' &&
           Array.isArray(group.tabIndexes),
         )
-        .map((group) => ({
-          id: group.id,
-          ...(typeof group.nativeGroupId === 'number' ? { nativeGroupId: group.nativeGroupId } : {}),
-          name: group.name,
-          collapsed: Boolean(group.collapsed),
-          ...(typeof group.color === 'string' ? { color: group.color } : {}),
-          createdAt: typeof group.createdAt === 'number' ? group.createdAt : Date.now(),
-          ...(group.pinned === true ? { pinned: true } : {}),
-          ...(group.kind === 'project-chat' || group.kind === 'user' || group.kind === 'agent' ? { kind: group.kind } : {}),
-          ...(group.managed === true ? { managed: true } : {}),
-          ...(typeof group.projectId === 'string' ? { projectId: group.projectId } : {}),
-          ...(group.workspaceKind === 'worktree' || group.workspaceKind === 'project' ? { workspaceKind: group.workspaceKind } : {}),
-          tabIndexes: group.tabIndexes.filter((index) => Number.isInteger(index) && index >= 0),
-        })),
+        .map((group) => {
+          const metadata = cloneJsonValue(group.metadata)
+          return {
+            id: group.id,
+            ...(typeof group.nativeGroupId === 'number' ? { nativeGroupId: group.nativeGroupId } : {}),
+            name: group.name,
+            collapsed: Boolean(group.collapsed),
+            ...(typeof group.color === 'string' ? { color: group.color } : {}),
+            createdAt: typeof group.createdAt === 'number' ? group.createdAt : Date.now(),
+            ...(metadata !== undefined ? { metadata } : {}),
+            tabIndexes: group.tabIndexes.filter((index) => Number.isInteger(index) && index >= 0),
+          }
+        }),
       activeTabIndex:
         typeof parsed.activeTabIndex === 'number' && parsed.activeTabIndex >= 0
           ? parsed.activeTabIndex
@@ -1060,22 +1159,25 @@ export function restoreTabGroupsFromSnapshot(
   tabIdsByIndex: readonly number[],
 ): TabGroup[] {
   return snapshot.groups
-    .map((group) => ({
-      id: group.id,
-      ...(typeof group.nativeGroupId === 'number' ? { nativeGroupId: group.nativeGroupId } : {}),
-      name: group.name,
-      collapsed: group.collapsed,
-      ...(group.color ? { color: group.color } : {}),
-      createdAt: group.createdAt,
-      ...(group.pinned ? { pinned: true } : {}),
-      ...(group.kind ? { kind: group.kind } : {}),
-      ...(group.managed ? { managed: true } : {}),
-      ...(group.projectId ? { projectId: group.projectId } : {}),
-      ...(group.workspaceKind ? { workspaceKind: group.workspaceKind } : {}),
-      tabIds: group.tabIndexes
-        .map((index) => tabIdsByIndex[index])
-        .filter((tabId): tabId is number => typeof tabId === 'number'),
-    }))
+    .map((group) => {
+      const metadata = groupMetadataFromNativeMetadata(group.metadata)
+      return {
+        id: metadata?.id ?? group.id,
+        ...(typeof group.nativeGroupId === 'number' ? { nativeGroupId: group.nativeGroupId } : {}),
+        name: metadata?.name ?? group.name,
+        collapsed: group.collapsed,
+        ...(group.color ? { color: group.color } : {}),
+        createdAt: metadata?.createdAt ?? group.createdAt,
+        ...(metadata?.pinned ? { pinned: true } : {}),
+        ...(metadata?.kind ? { kind: metadata.kind } : {}),
+        ...(metadata?.managed ? { managed: true } : {}),
+        ...(metadata?.projectId ? { projectId: metadata.projectId } : {}),
+        ...(metadata?.workspaceKind ? { workspaceKind: metadata.workspaceKind } : {}),
+        tabIds: group.tabIndexes
+          .map((index) => tabIdsByIndex[index])
+          .filter((tabId): tabId is number => typeof tabId === 'number'),
+      }
+    })
     .filter((group) => group.tabIds.length > 0)
 }
 

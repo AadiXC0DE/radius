@@ -579,6 +579,7 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       scopeId: context.identity.scopeId,
       provider: context.runtime.provider,
       model: context.runtime.model,
+      restartPolicy: request.restartPolicy ?? null,
       chatTitleLength: extractChatTitle(request)?.length ?? 0,
     })
     const turnStartStartedAt = nowMs()

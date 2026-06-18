@@ -6,7 +6,6 @@ import {
 const projectGitMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('projectGit'))
 const terminalMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('terminal'))
 const skillsMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('skills'))
-const chatMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('chat'))
 const projectGitSubscriptionPaths = new Set(getSolCoreHostApiSubscriptionGroupPaths('projectGit'))
 const terminalSubscriptionPaths = new Set(getSolCoreHostApiSubscriptionGroupPaths('terminal'))
 const settingsSubscriptionPaths = new Set(getSolCoreHostApiSubscriptionGroupPaths('settings'))
@@ -49,13 +48,6 @@ export async function invokeSolCoreBrowserShellPath(
     const handler = browserShell.skills?.[method]
     if (typeof handler !== 'function') throw new Error(`skills method unavailable: ${method}`)
     return await (handler as (...methodArgs: unknown[]) => unknown)(...args)
-  }
-  if (chatMethodPaths.has(path)) {
-    if (path === 'chat.generateTitle') {
-      return await browserShell.generateChatTitle(
-        args[0] as Parameters<typeof browserShell.generateChatTitle>[0],
-      )
-    }
   }
   throw new Error(`Sol Core API path is not allowed: ${path}`)
 }

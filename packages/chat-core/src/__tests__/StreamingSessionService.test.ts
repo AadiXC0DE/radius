@@ -151,4 +151,72 @@ describe('StreamingSessionServiceImpl', () => {
       'Second answer',
     ])
   })
+
+  it('marks resubmits as active-turn replacements over the truncated transcript', async () => {
+    const requests: ChatRequest<ChatMessage, ChatMessageMetadata>[] = []
+    const transport: ChatTransport<ChatRequest<ChatMessage>, ChatMessage, ChatMessageMetadata> = {
+      async send() {
+        throw new Error('send should not be used when sendEvents is available')
+      },
+      async sendEvents(request) {
+        requests.push(request)
+        return (async function* () {
+          yield { type: 'finish' } satisfies UIMessageChunk<ChatMessage>
+        })()
+      },
+    }
+    const service = new StreamingSessionServiceImpl<ChatMessage, ChatMessageMetadata>({
+      transport,
+      hostCapabilities: {},
+      messageBuilder: createMessageBuilder(),
+    })
+    const first = {
+      id: 'user-original',
+      role: 'user',
+      parts: [{ type: 'text', text: 'original' }],
+    } satisfies ChatMessage
+    const firstReply = {
+      id: 'assistant-original',
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'reply' }],
+    } satisfies ChatMessage
+    const staleFollowUp = {
+      id: 'user-stale',
+      role: 'user',
+      parts: [{ type: 'text', text: 'stale follow-up' }],
+    } satisfies ChatMessage
+    const staleReply = {
+      id: 'assistant-stale',
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'stale reply' }],
+    } satisfies ChatMessage
+    const snapshot = [first, firstReply, staleFollowUp, staleReply]
+
+    service.getOrCreateSession('scope', 'session')
+    service.setMessages('scope', 'session', snapshot)
+
+    await service.sendMessageWithPreflight('scope', 'session', { text: 'edited follow-up' }, {
+      baseMessages: snapshot.slice(0, 2),
+      kind: 'resubmit',
+    })
+
+    expect(requests).toHaveLength(1)
+    expect(requests[0].restartPolicy).toBe('replace-active')
+    expect(requests[0].activeTurnIndex).toBe(1)
+    expect(requests[0].messages.map(getText)).toEqual([
+      'original',
+      'reply',
+      'edited follow-up',
+    ])
+    expect(requests[0].historyMessages?.map(getText)).toEqual([
+      'original',
+      'reply',
+      'edited follow-up',
+    ])
+    expect(service.getMessages('scope', 'session').map(getText)).toEqual([
+      'original',
+      'reply',
+      'edited follow-up',
+    ])
+  })
 })

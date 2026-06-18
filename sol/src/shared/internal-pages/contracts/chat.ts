@@ -147,6 +147,9 @@ export type ChatPageCommand =
       mentionContexts?: MentionContextDescriptor[]
       imageAttachments?: ChatAttachment[]
       tabAttachments?: BrowserTabAttachmentDescriptor[]
+      resubmit?: {
+        messageIndex: number
+      }
     }
   | {
       type: 'steer'
@@ -161,7 +164,7 @@ export type ChatPageCommand =
   | { type: 'cancel'; chatId: string }
   | { type: 'continue'; chatId: string }
   | { type: 'update-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
-  | { type: 'update-label'; chatId: string; label: string }
+  | { type: 'generate-title'; chatId: string; userMessage: string }
   | { type: 'set-draft'; chatId: string; value: string }
   | { type: 'pick-files'; chatId: string }
   | { type: 'permission-reply'; payload: BrowserShellPermissionReplyPayload }

@@ -70,6 +70,7 @@ import {
 import {
   addTabToGroup as addTabToGroupModel,
   buildTabGroupsFromNativeSnapshots,
+  chatRestoreMetadataFromNativeMetadata,
   createGroupWithTab as createGroupWithTabModel,
   createTabGroupId,
   defaultTabGroupName,
@@ -84,6 +85,7 @@ import {
   serializeTabGroupsSnapshot,
   setTabGroupPinned as setTabGroupPinnedModel,
   TAB_GROUPS_STORAGE_KEY,
+  tabMetadataWithChatRestore,
   type PersistedTabChatRestoreMetadata,
   type PersistedTabEntry,
   type PersistedTabGroupsSnapshot,
@@ -474,6 +476,7 @@ type BrowserWebContentsHandle = WebContentsHandle & {
   readonly audible?: boolean
   readonly mediaCapture?: BrowserTabMediaCaptureState
   readonly topEdgeColor?: string | null
+  readonly metadata?: unknown
   setHighlighted?: (highlighted: boolean) => boolean
   setAudioMuted?: (muted: boolean) => void
   printOpenPreview?: (options?: { saveAsPdfPath?: string; selectionOnly?: boolean }) => Promise<boolean>
@@ -617,6 +620,7 @@ export type BrowserTab = {
   devToolsOpened: boolean
   favicons: string[]
   topEdgeColor?: string | null
+  metadata?: unknown
 }
 
 type SyncTabsOptions = {
@@ -781,6 +785,7 @@ function restoredObservedStateForTab(
     audible: false,
     muted: tab.muted === true,
     mediaCapture: EMPTY_BROWSER_TAB_MEDIA_CAPTURE_STATE,
+    metadata: tab.metadata,
   }
 }
 
@@ -1124,6 +1129,7 @@ function tabFromWebContents(
     observedState?.topEdgeColor !== undefined
       ? observedState.topEdgeColor
       : readNativeString(allowNativeRead, () => typed.topEdgeColor, '') || null
+  const metadata = observedState?.metadata ?? readNativeValue(allowNativeRead, () => typed.metadata)
   const url = observedState?.url ?? readNativeString(allowNativeRead, () => webContents.url)
   const title = observedState?.title ?? readNativeString(allowNativeRead, () => webContents.title)
   const loading = observedState?.loading ?? readNativeBoolean(allowNativeRead, () => webContents.loading, false)
@@ -1177,6 +1183,7 @@ function tabFromWebContents(
     devToolsOpened: Boolean(observedState?.devToolsOpened ?? readNativeBoolean(allowNativeRead, () => typed.devToolsOpened, false)),
     favicons,
     topEdgeColor,
+    metadata,
   }
 }
 
@@ -2074,12 +2081,16 @@ export function useContentViewRuntime(options: {
         manager.reorderLocal(nativeWindowHandles)
       })
       const restoredIds = nativeWindowHandles.map((handle) => handle.id)
-      if (explicitSnapshot?.tabs.length) {
-        onRestoredTabSnapshotEntries?.(restoredIds.map((tabId, index) => {
-          const chat = explicitSnapshot.tabs[index]?.chat
-          return chat ? { tabId, chat } : { tabId }
-        }))
-      }
+      onRestoredTabSnapshotEntries?.(restoredIds.map((tabId, index) => {
+        const handle = nativeWindowHandles[index]
+        const observedState = handle ? manager.observedState(handle) : undefined
+        const chat = chatRestoreMetadataFromNativeMetadata(
+          explicitSnapshot?.tabs[index]?.metadata ??
+          observedState?.metadata ??
+          (handle as BrowserWebContentsHandle | undefined)?.metadata,
+        )
+        return chat ? { tabId, chat } : { tabId }
+      }))
       const nativeHighlightedActiveId =
         nativeWindowHandles.find((handle) => (handle as BrowserWebContentsHandle).highlighted)?.id ??
         nativeWindowHandles[0].id
@@ -2096,7 +2107,11 @@ export function useContentViewRuntime(options: {
       )
       const restoredPinnedTabIds = explicitSnapshot?.tabs.length
         ? restorePinnedTabIdsFromSnapshot(explicitSnapshot, restoredIds)
-        : []
+        : nativeWindowHandles
+          .filter((handle) =>
+            manager.observedState(handle)?.pinned === true ||
+            (handle as BrowserWebContentsHandle).pinned === true)
+          .map((handle) => handle.id)
       syncRestoredPinnedStateToHandles(nativeWindowHandles, restoredPinnedTabIds, manager)
       pinnedTabIdSetRef.current = new Set(restoredPinnedTabIds)
       setPinnedTabIds(restoredPinnedTabIds)
@@ -2194,7 +2209,7 @@ export function useContentViewRuntime(options: {
         }
         const restoredIds = restored.handles.map((handle) => handle.id)
         onRestoredTabSnapshotEntries?.(restoredIds.map((tabId, index) => {
-          const chat = snapshot.tabs[index]?.chat
+          const chat = chatRestoreMetadataFromNativeMetadata(snapshot.tabs[index]?.metadata)
           return chat ? { tabId, chat } : { tabId }
         }))
         const restoredActiveId =
@@ -2718,7 +2733,10 @@ export function useContentViewRuntime(options: {
     return savePersistedTabGroupsSnapshot(serializeTabGroupsSnapshot(
       browser.tabs.map((tab) => ({
         ...tab,
-        chat: getTabChatRestoreMetadata?.(tab) ?? undefined,
+        metadata: tabMetadataWithChatRestore(
+          tab.metadata,
+          getTabChatRestoreMetadata?.(tab) ?? undefined,
+        ),
       })),
       tabGroups,
       activeTabId,

@@ -2,6 +2,31 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { loadInitialChatConversationsState } from '../../src/renderer/features/chat/context/chat-conversations-state.ts'
+import { resolveTabChatRestoreConversationId } from '../../src/renderer/features/chat/tab-restore/use-chat-tab-restore.ts'
+
+test('chat restore can identify in-place Sol Core chat routes from tab extras', () => {
+  assert.equal(
+    resolveTabChatRestoreConversationId(
+      { url: 'sol://chat/' },
+      { activeConversationId: 'chat:project' },
+    ),
+    'chat:project',
+  )
+  assert.equal(
+    resolveTabChatRestoreConversationId(
+      { url: 'sol://chat/?id=chat%3Aurl' },
+      { activeConversationId: 'chat:extras' },
+    ),
+    'chat:url',
+  )
+  assert.equal(
+    resolveTabChatRestoreConversationId(
+      { url: 'https://example.com/' },
+      { activeConversationId: 'chat:nope' },
+    ),
+    null,
+  )
+})
 
 test('tab selected chat ids are session-scoped when loading persisted chat state', () => {
   const storage = new Map<string, string>()

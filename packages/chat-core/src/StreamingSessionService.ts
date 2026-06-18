@@ -1017,15 +1017,18 @@ class StreamingSessionServiceImpl<
         ? (ConversationSummarizer.createSummaryMessage(session.conversationSummary) as TMessage)
         : null
       const apiMessages = summaryMessage ? [summaryMessage, ...preparedMessages] : preparedMessages
+      const historyMessages = messagesWithUser
 
       const request: ChatRequest<TMessage, TMetadata> = {
         id: sessionId,
         scopeId,
         cwdPath: resolvedCwdPath,
         messages: apiMessages,
+        historyMessages,
         model: options?.body?.model,
         provider: options?.body?.provider,
         activeTurnIndex: activeTurnIndex ?? undefined,
+        ...(lifecycleKind === 'resubmit' ? { restartPolicy: 'replace-active' as const } : {}),
         mentionContexts: options?.body?.mentionContexts,
         imageAttachments: options?.body?.imageAttachments,
         browserUrl: options?.body?.browserUrl,
