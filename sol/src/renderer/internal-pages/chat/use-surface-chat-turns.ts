@@ -149,34 +149,35 @@ export function useSurfaceChatTurns(
           | BrowserShellChatTurnHydrateResponse
           | undefined
         if (disposed || !response?.ok) return
-        let runningTurnId: string | null = null
+        // Hydration backfills history (events) and the last end state. It is
+        // scoped only by conversationId — the journal rows carry no sessionId —
+        // so we must NOT adopt its `running` turn as the live one: a turn that
+        // is live in another session sharing this conversation would surface
+        // here. (A hydrated `running` turn is already known-live in main, since
+        // hydrateConversation downgrades stale ones; it just isn't session-
+        // scoped.) The live turn is resolved below from session-scoped sources.
         let latestEnd: BrowserShellChatEndPayload | null = null
         for (const turn of response.turns) {
           if (turn.events.length > 0) reducer.apply(turn.events, { isStreaming: false })
-          if (turn.status === 'running' && !turn.end) runningTurnId = turn.turnId
           if (turn.end) latestEnd = turn.end
         }
         setAgentRuns(reducer.getState().agentRuns)
-        if (runningTurnId) {
-          setDiscoveredTurnId(runningTurnId)
-        } else {
-          // No live turn in the journal — confirm with main in case one started
-          // between persistence and now. Scope the lookup to this surface's own
-          // session so we never adopt another window's run for the same
-          // conversation; without a session, rely on the host-pushed
-          // activeTurnId hint rather than an unscoped query.
-          const scopedSessionId = sessionIdRef.current
-          if (scopedSessionId) {
-            const active = (await api.activeTurnForConversation({
-              conversationId: chatId,
-              sessionId: scopedSessionId,
-            })) as BrowserShellChatTurnActiveForConversationResponse | undefined
-            if (disposed) return
-            if (active?.ok && active.turnId) setDiscoveredTurnId(active.turnId)
-            else if (latestEnd) setEnd(latestEnd)
-          } else if (latestEnd) {
-            setEnd(latestEnd)
-          }
+
+        // Discover the live turn to attach to from this surface's own session,
+        // so we never render another session's run for the same conversation.
+        // Without a session, rely on the host-pushed activeTurnId hint instead
+        // of an unscoped query.
+        const scopedSessionId = sessionIdRef.current
+        if (scopedSessionId) {
+          const active = (await api.activeTurnForConversation({
+            conversationId: chatId,
+            sessionId: scopedSessionId,
+          })) as BrowserShellChatTurnActiveForConversationResponse | undefined
+          if (disposed) return
+          if (active?.ok && active.turnId) setDiscoveredTurnId(active.turnId)
+          else if (latestEnd) setEnd(latestEnd)
+        } else if (latestEnd) {
+          setEnd(latestEnd)
         }
       } catch {
         // Hydration is best-effort; live subscription still recovers state.
