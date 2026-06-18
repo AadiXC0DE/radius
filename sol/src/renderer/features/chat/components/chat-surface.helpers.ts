@@ -132,8 +132,12 @@ function getMessageModelId(message: ChatMessage): string | undefined {
     : undefined
 }
 
+function snapshotAttachment(attachment: ChatAttachment): ChatAttachment {
+  return { ...attachment }
+}
+
 function getMessageImageAttachments(message: ChatMessage): ChatAttachment[] {
-  return message.metadata?.imageAttachments ?? []
+  return message.metadata?.imageAttachments?.map(snapshotAttachment) ?? []
 }
 
 function areImageAttachmentsEqual(
@@ -171,7 +175,8 @@ function shouldReuseUserMessageEntry(
   const imageAttachments = getMessageImageAttachments(message)
 
   if (
-    previousEntry.turnIndex !== turnIndex
+    previousEntry.key !== message.id
+    || previousEntry.turnIndex !== turnIndex
     || previousEntry.messageIndex !== messageIndex
     || previousEntry.htmlContent !== htmlContent
     || previousEntry.contentAsHTML !== Boolean(htmlContent)

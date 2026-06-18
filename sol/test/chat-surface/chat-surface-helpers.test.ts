@@ -137,6 +137,50 @@ test('buildUserMessageEntryRecords refreshes cached entries when runtime metadat
   )
 })
 
+test('buildUserMessageEntryRecords refreshes cached entries when message ids change', () => {
+  const user: ChatMessage = {
+    id: 'original-user-id',
+    role: 'user',
+    parts: [{ type: 'text', text: 'hello' }],
+    metadata: { provider: 'pi', model: 'openai-codex/gpt-5.5' },
+  }
+
+  const initialRecords = buildUserMessageEntryRecords([user])
+  user.id = 'reconciled-user-id'
+  const refreshedRecords = buildUserMessageEntryRecords([user], initialRecords)
+
+  assert.notEqual(refreshedRecords[0].entry, initialRecords[0].entry)
+  assert.equal(refreshedRecords[0].entry.key, 'reconciled-user-id')
+})
+
+test('buildUserMessageEntryRecords refreshes cached entries when attachment metadata mutates in place', () => {
+  const attachment = {
+    id: 'attachment-1',
+    originalName: 'before.png',
+    absolutePath: '/tmp/before.png',
+    mimeType: 'image/png',
+  }
+  const attachments = [attachment]
+  const user: ChatMessage = {
+    id: 'u1',
+    role: 'user',
+    parts: [{ type: 'text', text: 'image' }],
+    metadata: { imageAttachments: attachments },
+  }
+
+  const initialRecords = buildUserMessageEntryRecords([user])
+  attachment.originalName = 'after.png'
+  attachment.absolutePath = '/tmp/after.png'
+  const refreshedRecords = buildUserMessageEntryRecords([user], initialRecords)
+
+  assert.notEqual(refreshedRecords[0].entry, initialRecords[0].entry)
+  assert.notEqual(initialRecords[0].entry.imageAttachments, attachments)
+  assert.notEqual(initialRecords[0].entry.imageAttachments[0], attachment)
+  assert.equal(initialRecords[0].entry.imageAttachments[0].originalName, 'before.png')
+  assert.equal(refreshedRecords[0].entry.imageAttachments[0].originalName, 'after.png')
+  assert.equal(refreshedRecords[0].entry.imageAttachments[0].absolutePath, '/tmp/after.png')
+})
+
 test('buildModelChangeEvents marks top-level user messages that switch models', () => {
   const events = buildModelChangeEvents([
     {
