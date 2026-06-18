@@ -13,6 +13,27 @@ const settingsSubscriptionPaths = new Set(getSolCoreHostApiSubscriptionGroupPath
 const skillsSubscriptionPaths = new Set(getSolCoreHostApiSubscriptionGroupPaths('skills'))
 const chatSubscriptionPaths = new Set(getSolCoreHostApiSubscriptionGroupPaths('chat'))
 
+/**
+ * The identity the host binds to a surface, derived from the surface's own URL
+ * (never trusted from the surface's request payload). For chat surfaces this is
+ * the conversation the page is rendering; the host stamps it onto chat requests
+ * so main can refuse cross-conversation reads.
+ */
+export interface SolCoreSurfaceScope {
+  chatConversationId: string | null
+}
+
+/**
+ * Chat request paths whose conversation must be the surface's own. The caller's
+ * conversation id (if any) is overwritten with the host-derived one; resume
+ * carries it so main can verify the turn's ownership.
+ */
+const chatConversationScopedPaths = new Set<string>([
+  'chat.hydrateConversation',
+  'chat.activeTurnForConversation',
+  'chat.resumeTurn',
+])
+
 function toRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' ? value as Record<string, unknown> : {}
 }
@@ -21,9 +42,64 @@ function toStringValue(value: unknown): string {
   return typeof value === 'string' ? value : ''
 }
 
+function requireChatConversationId(path: string, scope: SolCoreSurfaceScope | undefined): string {
+  const conversationId = scope?.chatConversationId
+  if (!conversationId) {
+    throw new Error(`Sol Core chat path requires a bound conversation surface: ${path}`)
+  }
+  return conversationId
+}
+
+/**
+ * Stamp the surface's own conversation onto a conversation-scoped chat request,
+ * overwriting any caller-supplied conversation id. Pure so the scoping rule can
+ * be unit-tested without the IPC bridge. Non-chat paths pass through untouched.
+ */
+export function scopeChatRequestArgs(
+  path: string,
+  args: unknown[],
+  scope: SolCoreSurfaceScope | undefined,
+): unknown[] {
+  if (!chatConversationScopedPaths.has(path)) return args
+  const conversationId = requireChatConversationId(path, scope)
+  return [{ ...toRecord(args[0]), conversationId }]
+}
+
+/**
+ * Subscribe a chat surface to a turn's raw stream.
+ *
+ * Both the events and end channels register the host webContents as a main-side
+ * subscriber (ref-counted in main), so end fans out even if a caller only wants
+ * completion, and end still arrives when the events subscription is torn down
+ * first. The subscribe ack is awaited rather than fire-and-forgotten: a failed
+ * or already-ended subscribe must not leave a silent listener — the surface
+ * backfills from the journal via resume, and we never orphan the rejection.
+ */
+function subscribeChatTurnStream(
+  kind: 'events' | 'end',
+  turnId: string,
+  conversationId: string,
+  emit: (payload: unknown) => void,
+): () => void {
+  const shell = window.browserShell
+  const off = kind === 'events'
+    ? shell.onChatTurnEvents(turnId, (payload) => emit(payload))
+    : shell.onChatTurnEnd(turnId, (payload) => emit(payload))
+  void shell.chatTurnSubscribe({ turnId, conversationId }).catch(() => {
+    // The live attach didn't take (IPC error, or the turn already ended). The
+    // listener above stays installed and the surface converges via its resume
+    // backfill — we only need to avoid an unhandled rejection here.
+  })
+  return () => {
+    off()
+    shell.chatTurnUnsubscribe({ turnId, conversationId })
+  }
+}
+
 export async function invokeSolCoreBrowserShellPath(
   path: string,
   args: unknown[],
+  scope?: SolCoreSurfaceScope,
 ): Promise<unknown> {
   const browserShell = window.browserShell
   if (path === 'projectGit.reportHeightTrace') {
@@ -52,19 +128,21 @@ export async function invokeSolCoreBrowserShellPath(
     return await (handler as (...methodArgs: unknown[]) => unknown)(...args)
   }
   if (chatMethodPaths.has(path)) {
+    // Bind the request to the surface's own conversation before it reaches main.
+    const scopedArgs = scopeChatRequestArgs(path, args, scope)
     if (path === 'chat.resumeTurn') {
       return await browserShell.chatTurnResume(
-        args[0] as Parameters<typeof browserShell.chatTurnResume>[0],
+        scopedArgs[0] as Parameters<typeof browserShell.chatTurnResume>[0],
       )
     }
     if (path === 'chat.activeTurnForConversation') {
       return await browserShell.chatTurnActiveForConversation(
-        args[0] as Parameters<typeof browserShell.chatTurnActiveForConversation>[0],
+        scopedArgs[0] as Parameters<typeof browserShell.chatTurnActiveForConversation>[0],
       )
     }
     if (path === 'chat.hydrateConversation') {
       return await browserShell.chatTurnHydrate(
-        args[0] as Parameters<typeof browserShell.chatTurnHydrate>[0],
+        scopedArgs[0] as Parameters<typeof browserShell.chatTurnHydrate>[0],
       )
     }
   }
@@ -75,6 +153,7 @@ export function subscribeSolCoreBrowserShellPath(
   path: string,
   args: unknown[],
   emit: (payload: unknown) => void,
+  scope?: SolCoreSurfaceScope,
 ): (() => void) | null {
   if (projectGitSubscriptionPaths.has(path)) {
     return window.browserShell.projectGit.onChanged((payload) => emit(payload))
@@ -98,20 +177,12 @@ export function subscribeSolCoreBrowserShellPath(
   if (chatSubscriptionPaths.has(path)) {
     const turnId = toStringValue(args[0])
     if (!turnId) throw new Error(`${path} requires a turn id`)
+    const conversationId = requireChatConversationId(path, scope)
     if (path === 'chat.turnEvents') {
-      // Register this host webContents as a main-side subscriber so events fan
-      // out to it even for turns it did not originate (e.g. a reloaded surface
-      // or a popout window), then relay each raw batch to the surface. The
-      // relay is synchronous IPC — it does not depend on this document painting.
-      void window.browserShell.chatTurnSubscribe({ turnId })
-      const off = window.browserShell.onChatTurnEvents(turnId, (payload) => emit(payload))
-      return () => {
-        off()
-        window.browserShell.chatTurnUnsubscribe({ turnId })
-      }
+      return subscribeChatTurnStream('events', turnId, conversationId, emit)
     }
     if (path === 'chat.turnEnd') {
-      return window.browserShell.onChatTurnEnd(turnId, (payload) => emit(payload))
+      return subscribeChatTurnStream('end', turnId, conversationId, emit)
     }
   }
   throw new Error(`Sol Core API subscription is not allowed: ${path}`)

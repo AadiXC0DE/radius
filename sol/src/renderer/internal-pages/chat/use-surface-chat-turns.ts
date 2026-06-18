@@ -92,10 +92,15 @@ function asEndPayload(payload: unknown): BrowserShellChatEndPayload | null {
  * @param activeTurnIdHint The active turn id the host surfaced via snapshot, if
  *                         any. Lets a turn that starts after mount attach
  *                         immediately without polling.
+ * @param sessionId       The runtime session the host bound this surface to.
+ *                         Scopes active-turn discovery so the surface never
+ *                         attaches to another window's run for the same
+ *                         conversation.
  */
 export function useSurfaceChatTurns(
   chatId: string | null,
   activeTurnIdHint: string | null | undefined,
+  sessionId: string | null | undefined,
 ): SurfaceChatTurns {
   const [agentRuns, setAgentRuns] = React.useState<AgentRunEntry[]>([])
   const [end, setEnd] = React.useState<BrowserShellChatEndPayload | null>(null)
@@ -108,6 +113,12 @@ export function useSurfaceChatTurns(
 
   const reducerRef = React.useRef<SolAgentEventReducer | null>(null)
   if (reducerRef.current === null) reducerRef.current = new SolAgentEventReducer()
+
+  // Latest host-provided session id, captured for the async hydrate effect
+  // without being one of its dependencies — adding it would reset the reducer
+  // mid-stream when the session id arrives a frame after the conversation id.
+  const sessionIdRef = React.useRef<string | null>(sessionId ?? null)
+  sessionIdRef.current = sessionId ?? null
 
   const publish = React.useCallback(() => {
     const reducer = reducerRef.current
@@ -146,13 +157,22 @@ export function useSurfaceChatTurns(
           setDiscoveredTurnId(runningTurnId)
         } else {
           // No live turn in the journal — confirm with main in case one started
-          // between persistence and now.
-          const active = (await api.activeTurnForConversation({ conversationId: chatId })) as
-            | BrowserShellChatTurnActiveForConversationResponse
-            | undefined
-          if (disposed) return
-          if (active?.ok && active.turnId) setDiscoveredTurnId(active.turnId)
-          else if (latestEnd) setEnd(latestEnd)
+          // between persistence and now. Scope the lookup to this surface's own
+          // session so we never adopt another window's run for the same
+          // conversation; without a session, rely on the host-pushed
+          // activeTurnId hint rather than an unscoped query.
+          const scopedSessionId = sessionIdRef.current
+          if (scopedSessionId) {
+            const active = (await api.activeTurnForConversation({
+              conversationId: chatId,
+              sessionId: scopedSessionId,
+            })) as BrowserShellChatTurnActiveForConversationResponse | undefined
+            if (disposed) return
+            if (active?.ok && active.turnId) setDiscoveredTurnId(active.turnId)
+            else if (latestEnd) setEnd(latestEnd)
+          } else if (latestEnd) {
+            setEnd(latestEnd)
+          }
         }
       } catch {
         // Hydration is best-effort; live subscription still recovers state.

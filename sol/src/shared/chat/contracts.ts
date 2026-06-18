@@ -147,6 +147,13 @@ export interface BrowserShellChatTurnEventsPayload {
 export interface BrowserShellChatTurnResumeRequest {
   turnId: string
   afterSeq: number
+  /**
+   * The conversation the requesting surface is bound to. Stamped by the host
+   * bridge from the surface's own URL (never trusted from the surface itself).
+   * When present, main refuses to return events for a turn that belongs to a
+   * different conversation, so one surface cannot read another's raw stream.
+   */
+  conversationId?: string
 }
 
 export interface BrowserShellChatTurnResumeResponse {
@@ -158,6 +165,12 @@ export interface BrowserShellChatTurnResumeResponse {
 
 export interface BrowserShellChatTurnSubscribeRequest {
   turnId: string
+  /**
+   * The conversation the requesting surface is bound to (host-stamped, see
+   * {@link BrowserShellChatTurnResumeRequest}). When present, main only attaches
+   * the subscriber if the turn belongs to that conversation.
+   */
+  conversationId?: string
 }
 
 export interface BrowserShellChatTurnSubscribeResponse {
