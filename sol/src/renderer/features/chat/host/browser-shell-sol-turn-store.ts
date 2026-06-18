@@ -266,6 +266,8 @@ class BrowserShellSolTurnStore {
   endTurn(input: EndBrowserShellSolTurnInput): void {
     const session = this.getOrCreateSession(input.scopeId, input.sessionId)
     if (session.activeTurnId === input.turnId) {
+      session.activeTurnId = null
+      session.activeRequestId = null
       session.isStreaming = false
       session.activeTurnHydrated = false
       session.end = input.end
@@ -298,6 +300,8 @@ class BrowserShellSolTurnStore {
         payload: buildStoppedChatStatusNoticePayload(durationMs),
       }),
     ], { isStreaming: false })
+    session.activeTurnId = null
+    session.activeRequestId = null
     session.isStreaming = false
     session.activeTurnHydrated = false
     session.end = {

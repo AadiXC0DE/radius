@@ -47,6 +47,9 @@ import {
   toInternalPageMessageEnvelope,
 } from '@renderer/features/tabs/internal-pages/internal-page-message-envelope'
 import {
+  setSolCoreSurfaceChatConversationScope,
+} from '@renderer/features/sol-core-surfaces/host-api-bridge'
+import {
   cacheProjectGitSurfaceStatus,
   getCachedProjectGitSurfaceStatus,
   subscribeProjectGitSurfaceStatus,
@@ -504,6 +507,7 @@ export function useChatInternalPageBridge({
         currentBranch: git.currentBranch,
         gitStatus: git.status,
       })
+      setSolCoreSurfaceChatConversationScope(wc, chatId)
       wc.internalPages?.postMessage?.('chat:snapshot', payload)
       wc.internalPages?.send?.('chat:snapshot', payload)
     }

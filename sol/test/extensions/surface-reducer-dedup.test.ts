@@ -5,8 +5,17 @@ import type { CanonicalSolAgentEvent } from '@inspector/chat-core'
 // Import the runtime values from their source modules: tsx's ESM loader does
 // not surface `export *`-re-exported values through the chat-core barrel
 // (types resolve fine), so the barrel import works only for the type above.
-import { SolAgentEventReducer } from '../../../packages/chat-core/src/agent/sol-event-reducer.ts'
-import { createCanonicalSolAgentEvent } from '../../../packages/chat-core/src/agent/canonical-sol-events.ts'
+import * as solEventReducerModule from '../../../packages/chat-core/src/agent/sol-event-reducer.ts'
+import * as canonicalSolEventsModule from '../../../packages/chat-core/src/agent/canonical-sol-events.ts'
+
+const solEventReducer = (
+  solEventReducerModule as typeof solEventReducerModule & { default?: typeof solEventReducerModule }
+).default ?? solEventReducerModule
+const canonicalSolEvents = (
+  canonicalSolEventsModule as typeof canonicalSolEventsModule & { default?: typeof canonicalSolEventsModule }
+).default ?? canonicalSolEventsModule
+const { SolAgentEventReducer } = solEventReducer
+const { createCanonicalSolAgentEvent } = canonicalSolEvents
 
 // The surface-owned streaming runtime relies on SolAgentEventReducer being
 // idempotent (dedup by eventId) and order-independent: a surface receives the

@@ -50,6 +50,20 @@ interface ActiveSolCoreHostApiSubscription {
   unsubscribe: () => void
 }
 
+const surfaceScopeOverrides = new WeakMap<object, SolCoreSurfaceScope>()
+
+export function setSolCoreSurfaceChatConversationScope(
+  wc: object,
+  chatConversationId: string | null | undefined,
+): void {
+  const id = chatConversationId?.trim() || null
+  const existing = surfaceScopeOverrides.get(wc)
+  surfaceScopeOverrides.set(wc, {
+    ...existing,
+    chatConversationId: id,
+  })
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -120,7 +134,9 @@ function getActiveSolCoreSurfaceName(wc: SolCoreSurfaceHostApiWebContents): SolC
  * rendering — main trusts this, not the surface's request payload.
  */
 function getSolCoreSurfaceScope(wc: SolCoreSurfaceHostApiWebContents): SolCoreSurfaceScope {
-  return { chatConversationId: parseChatPageUrl(wc.url) }
+  return {
+    chatConversationId: parseChatPageUrl(wc.url) ?? surfaceScopeOverrides.get(wc)?.chatConversationId ?? null,
+  }
 }
 
 function attachSolCoreSurfaceHostApiBridgeHandlers(
@@ -333,6 +349,7 @@ export function installSolCoreSurfaceHostApiBridge(
 
   return () => {
     disposed = true
+    surfaceScopeOverrides.delete(wc)
     cleanupStateObserver?.()
     for (const timeoutId of timeoutIds) {
       clearTimeout(timeoutId)
