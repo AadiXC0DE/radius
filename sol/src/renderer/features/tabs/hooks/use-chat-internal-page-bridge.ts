@@ -31,6 +31,7 @@ import {
   subscribeHydratedBrowserShellActiveTurn,
 } from '@renderer/features/chat/host/browser-shell-chat-turn-hydration'
 import { browserShellChatPersistence } from '@renderer/features/chat/transport/browser-shell-chat-persistence'
+import { webMessageBuilder } from '@renderer/features/chat/transport/web-message-builder'
 import { maybeGenerateConversationTitle } from '@renderer/features/chat/services/chat-title-service'
 import { debugChatSend as logChatSendDebug, warnChatSend as warnChatSendDebug } from '@renderer/features/chat/debug/chat-send-debug-log'
 import { stripTransientAttachmentData } from '@renderer/features/chat/input/browser-shell-image-attachments'
@@ -877,11 +878,30 @@ export function useChatInternalPageBridge({
       const images = (command.imageAttachments ?? [])
         .map(toSteerImage)
         .filter((image): image is { type: 'image'; data: string; mimeType: string } => Boolean(image))
+      // Build the user's steer message up front so we can append it to the
+      // session on success — matching main's steerMessage, which calls
+      // setMessages so the steer shows as a confirmed bubble. Without this the
+      // bridge steered the agent but the message never entered session.messages,
+      // so on the surface it looked like the message vanished.
+      const imageAttachmentMetadata = stripTransientAttachmentData(command.imageAttachments ?? [])
+      const userMessage = webMessageBuilder.createUserMessage({
+        text: trimmed,
+        metadata: {
+          provider: session.context.runtime.provider,
+          model: session.context.runtime.model,
+          ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),
+          ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
+        },
+      })
       void window.browserShell.chatTurnSteer({
         turnId: activeTurnId,
         requestId: activeRequestId,
         message: trimmed,
         ...(images.length ? { images } : {}),
+      }).then((response) => {
+        if (!response?.ok) return
+        const current = BrowserShellStreamingSessionService.getMessages(scopeId, sessionId)
+        BrowserShellStreamingSessionService.setMessages(scopeId, sessionId, [...current, userMessage])
       })
       return { handled: true }
     }
