@@ -41,7 +41,7 @@ export type BrowserShellPersistedTabEntry = {
   discarded?: boolean
   autoDiscardable?: boolean
   openerTabIndex?: number
-  chat?: BrowserShellPersistedTabChatRestoreMetadata
+  metadata?: unknown
 }
 
 export type BrowserShellPersistedNavigationEntry = {
@@ -54,19 +54,6 @@ export type BrowserShellPersistedNavigationHistory = {
   entries: BrowserShellPersistedNavigationEntry[]
 }
 
-export type BrowserShellPersistedTabChatRestoreMetadata = {
-  conversationId: string
-  scopeId?: string
-  profileId?: string
-  projectPath?: string
-  projectLabel?: string
-  workspaceKind?: 'project' | 'worktree'
-  workspaceId?: string
-  sourceProjectPath?: string
-  browsingSessionId?: string
-  persistenceRootPath?: string
-}
-
 export type BrowserShellPersistedTabGroup = {
   id: string
   nativeGroupId?: number
@@ -75,6 +62,7 @@ export type BrowserShellPersistedTabGroup = {
   color?: string
   createdAt: number
   tabIndexes: number[]
+  metadata?: unknown
 }
 
 export type BrowserShellTabSessionSnapshot = {
@@ -110,6 +98,15 @@ function nonNegativeIntegerValue(value: unknown): number | undefined {
 
 function positiveNumberValue(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
+}
+
+function cloneJsonValue(value: unknown): unknown | undefined {
+  if (value === undefined) return undefined
+  try {
+    return JSON.parse(JSON.stringify(value))
+  } catch {
+    return undefined
+  }
 }
 
 export function normalizeBrowserShellNavigationHistory(
@@ -166,7 +163,7 @@ function normalizeTab(
   const discarded = record['discarded'] === true
   const autoDiscardable = record['autoDiscardable'] === false ? false : undefined
   const openerTabIndex = nonNegativeIntegerValue(record['openerTabIndex'])
-  const chat = normalizeTabChatRestoreMetadata(record['chat'])
+  const metadata = cloneJsonValue(record['metadata'])
   return {
     url,
     ...(title ? { title } : {}),
@@ -178,40 +175,7 @@ function normalizeTab(
     ...(discarded ? { discarded: true } : {}),
     ...(autoDiscardable === false ? { autoDiscardable: false } : {}),
     ...(typeof openerTabIndex === 'number' ? { openerTabIndex } : {}),
-    ...(chat ? { chat } : {}),
-  }
-}
-
-function normalizeTabChatRestoreMetadata(
-  value: unknown,
-): BrowserShellPersistedTabChatRestoreMetadata | undefined {
-  if (!value || typeof value !== 'object') return undefined
-  const record = value as Record<string, unknown>
-  const conversationId = stringValue(record['conversationId'])
-  if (!conversationId) return undefined
-  const scopeId = stringValue(record['scopeId'])
-  const profileId = stringValue(record['profileId'])
-  const projectPath = stringValue(record['projectPath'])
-  const projectLabel = stringValue(record['projectLabel'])
-  const workspaceKind =
-    record['workspaceKind'] === 'project' || record['workspaceKind'] === 'worktree'
-      ? record['workspaceKind']
-      : undefined
-  const workspaceId = stringValue(record['workspaceId'])
-  const sourceProjectPath = stringValue(record['sourceProjectPath'])
-  const browsingSessionId = stringValue(record['browsingSessionId'])
-  const persistenceRootPath = stringValue(record['persistenceRootPath'])
-  return {
-    conversationId,
-    ...(scopeId ? { scopeId } : {}),
-    ...(profileId ? { profileId } : {}),
-    ...(projectPath ? { projectPath } : {}),
-    ...(projectLabel ? { projectLabel } : {}),
-    ...(workspaceKind ? { workspaceKind } : {}),
-    ...(workspaceId ? { workspaceId } : {}),
-    ...(sourceProjectPath ? { sourceProjectPath } : {}),
-    ...(browsingSessionId ? { browsingSessionId } : {}),
-    ...(persistenceRootPath ? { persistenceRootPath } : {}),
+    ...(metadata !== undefined ? { metadata } : {}),
   }
 }
 
@@ -231,6 +195,7 @@ function normalizeGroup(value: unknown, maxTabs: number): BrowserShellPersistedT
   if (tabIndexes.length === 0) return null
   const nativeGroupId = numberValue(record['nativeGroupId'])
   const color = stringValue(record['color'])
+  const metadata = cloneJsonValue(record['metadata'])
   return {
     id,
     ...(nativeGroupId && nativeGroupId > 0 ? { nativeGroupId } : {}),
@@ -239,6 +204,7 @@ function normalizeGroup(value: unknown, maxTabs: number): BrowserShellPersistedT
     ...(color ? { color } : {}),
     createdAt: numberValue(record['createdAt']) ?? Date.now(),
     tabIndexes,
+    ...(metadata !== undefined ? { metadata } : {}),
   }
 }
 

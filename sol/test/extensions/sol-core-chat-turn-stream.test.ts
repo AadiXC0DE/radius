@@ -22,8 +22,10 @@ test('chat surface may resume a turn and discover its active turn', () => {
     isSolCoreHostApiPathAllowedForSurface('chat', 'chat.activeTurnForConversation', 'request'),
     true,
   )
-  // Existing chat request path is preserved.
-  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'chat.generateTitle', 'request'), true)
+  assert.equal(
+    isSolCoreHostApiPathAllowedForSurface('chat', 'chat.hydrateConversation', 'request'),
+    true,
+  )
 })
 
 test('turn-event stream is scoped to the chat surface only', () => {

@@ -108,6 +108,7 @@ export interface HydrateBrowserShellSolTurnInput {
     status: 'running' | 'completed' | 'failed' | 'cancelled'
     events: CanonicalSolAgentEvent[]
     end?: BrowserShellChatEndPayload
+    activeTurnIndex: number
   }>
 }
 
@@ -336,8 +337,9 @@ class BrowserShellSolTurnStore {
 
     const events: CanonicalSolAgentEvent[] = []
     let runningTurn: { turnId: string; requestId: string } | null = null
-    for (const [index, turn] of input.turns.entries()) {
-      session.turnIndexByTurnId.set(turn.turnId, index)
+    for (const turn of input.turns) {
+      const activeTurnIndex = Math.max(0, Math.floor(turn.activeTurnIndex))
+      session.turnIndexByTurnId.set(turn.turnId, activeTurnIndex)
       events.push(...turn.events)
       if (turn.status === 'running' && !turn.end) {
         runningTurn = { turnId: turn.turnId, requestId: turn.requestId }

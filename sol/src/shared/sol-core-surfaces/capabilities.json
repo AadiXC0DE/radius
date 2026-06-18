@@ -107,7 +107,6 @@
         "skills.get"
       ],
       "chat": [
-        "chat.generateTitle",
         "chat.resumeTurn",
         "chat.activeTurnForConversation",
         "chat.hydrateConversation"

@@ -159,10 +159,18 @@ function summarizeStartRequest(request: BrowserShellChatTurnStartRequest): Recor
     intelligenceLevel: request.context.runtime.intelligenceLevel,
     speed: request.context.runtime.speed,
     agentExecutionMode: request.context.runtime.agentExecutionMode,
+    restartPolicy: request.request.restartPolicy ?? null,
     hasUserInput: requestHasUserInput(request),
     latestUserTextLength: latestUserTextFromRequest(request).length,
     imageAttachmentCount: steerImagesFromRequest(request)?.length ?? 0,
   }
+}
+
+function activeTurnIndexForRequest(request: BrowserShellChatTurnStartRequest): number | undefined {
+  const activeTurnIndex = request.request.activeTurnIndex
+  return typeof activeTurnIndex === 'number' && Number.isFinite(activeTurnIndex)
+    ? Math.max(0, Math.floor(activeTurnIndex))
+    : undefined
 }
 
 interface ActiveTurn {
@@ -230,14 +238,18 @@ export class ChatTurnService {
     const cwd = resolveRuntimeCwd(request)
     const existingActive = this.findActiveTurnForRequest(request, cwd)
     if (existingActive) {
-      logChatSendDebug('chat-turn-service:start-turn-existing-active', {
-        requestId: request.requestId,
-        existingRequestId: existingActive.requestId,
-        turnId: existingActive.turnId,
-        runStarted: existingActive.runStarted,
-        cwd,
-      })
-      return await this.steerActiveTurnFromStartRequest(existingActive, request)
+      if (request.request.restartPolicy === 'replace-active') {
+        this.cancelActiveTurnForReplacement(existingActive, request.requestId)
+      } else {
+        logChatSendDebug('chat-turn-service:start-turn-existing-active', {
+          requestId: request.requestId,
+          existingRequestId: existingActive.requestId,
+          turnId: existingActive.turnId,
+          runStarted: existingActive.runStarted,
+          cwd,
+        })
+        return await this.steerActiveTurnFromStartRequest(existingActive, request)
+      }
     }
 
     const selectedModel = parsePiRuntimeModelForDefaultProvider(
@@ -276,12 +288,17 @@ export class ChatTurnService {
     }
     active.heartbeat.unref()
 
+    const activeTurnIndex = activeTurnIndexForRequest(request) ?? 0
     this.journal.createTurn({
       id: turnId,
       conversationId: request.conversationId,
       requestId: request.requestId,
       status: 'running',
       model: modelId,
+      activeTurnIndex,
+      ...(request.request.restartPolicy === 'replace-active'
+        ? { replaceFromTurnIndex: activeTurnIndex }
+        : {}),
       createdAt: now,
     })
     void persistChatTurnStartedHistory(request).catch((error) => {
@@ -388,14 +405,15 @@ export class ChatTurnService {
     if (!conversationId) return { ok: false, turns: [], error: 'Missing conversation id.' }
     return {
       ok: true,
-      turns: this.journal.getConversationTurns(conversationId).map((turn) => {
+      turns: this.journal.getConversationTurns(conversationId).flatMap((turn) => {
+        if (typeof turn.activeTurnIndex !== 'number') return []
         const isLiveRunningTurn = turn.status === 'running' && this.activeByTurnId.has(turn.id)
         const status = turn.status === 'running' && !isLiveRunningTurn ? 'failed' : turn.status
         const staleError = 'Chat turn ended before Sol recorded completion.'
         const error = status === 'failed' && turn.status === 'running'
           ? turn.error ?? staleError
           : turn.error
-        return {
+        const hydratedTurn = {
           turnId: turn.id,
           requestId: turn.requestId,
           status,
@@ -408,6 +426,7 @@ export class ChatTurnService {
             ? { ok: false, reason: 'error', message: error }
             : undefined),
         }
+        return { ...hydratedTurn, activeTurnIndex: turn.activeTurnIndex }
       }),
     }
   }
@@ -619,7 +638,53 @@ export class ChatTurnService {
     }
   }
 
+  private cancelActiveTurnForReplacement(active: ActiveTurn, replacementRequestId: string): void {
+    if (!this.activeByTurnId.has(active.turnId)) return
+
+    const completedAt = Date.now()
+    const durationMs = Math.max(0, completedAt - active.startedAt)
+    const endPayload: BrowserShellChatEndPayload = {
+      ok: false,
+      reason: 'aborted',
+      durationMs,
+    }
+    logChatSendDebug('chat-turn-service:replace-active-turn', {
+      requestId: active.requestId,
+      replacementRequestId,
+      turnId: active.turnId,
+      runId: active.runId,
+      durationMs,
+    })
+
+    this.cancelPendingPermissions(active)
+    hideBrowserHarnessCursorForLease(active.controlLease)
+    cancelPermissionsForRequest(active.requestId)
+    abortPiRun(active.requestId)
+    this.appendServiceEvent(
+      active,
+      'system.notice',
+      buildStoppedChatStatusNoticePayload(durationMs),
+      'cancelled',
+      getStoppedChatStatusEventId(active.turnId),
+    )
+    this.appendServiceEvent(active, 'turn.completed', {
+      exitCode: 130,
+      reason: 'aborted',
+    }, 'cancelled')
+    this.journal.completeTurn(active.turnId, 'cancelled', undefined, completedAt)
+    this.sendEnd(active, endPayload)
+    this.disposeActiveTurn(active)
+  }
+
   private appendAgentEvent(active: ActiveTurn, event: AgentEvent): CanonicalSolAgentEvent[] {
+    if (!this.activeByTurnId.has(active.turnId)) {
+      warnChatSendDebug('chat-turn-service:append-agent-event-disposed', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        sourceEventType: event.type,
+      })
+      return []
+    }
     const projectPath = active.request.context.identity.projectPath ?? active.cwd
     const events = agentEventToCanonicalSolEvents(event, {
       conversationId: active.conversationId,

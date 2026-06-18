@@ -780,6 +780,7 @@ declare global {
     discard?(): boolean
     setNeedsAttention?(needsAttention: boolean): boolean
     setAutoDiscardable?(autoDiscardable: boolean): boolean
+    setMetadata?(metadata: unknown): boolean
     setOpener?(opener: ElectronWebContents | number | null): boolean
     setAudioMuted?(muted: boolean): void
     destroy(): void
@@ -792,6 +793,7 @@ declare global {
     readonly ready?: boolean
     whenReady?: () => Promise<void>
     favicons?: ReadonlyArray<string>
+    readonly metadata?: unknown
   }
 
   type BrowserShellElectronWebContentsRef = number | ElectronWebContents
@@ -811,6 +813,7 @@ declare global {
     title?: string
     color?: string
     collapsed?: boolean
+    metadata?: unknown
   }
 
   type BrowserShellElectronWebContentsCreateTabGroup =
@@ -839,6 +842,7 @@ declare global {
     pinned?: boolean
     initialObservedState?: Partial<ElectronWebContentsObservedState>
     initialHydration?: 'full' | 'identity' | 'none'
+    metadata?: unknown
   }
 
   interface BrowserShellElectronWebContentsMoveTabsResult {
@@ -918,6 +922,7 @@ declare global {
         color: string
         title?: string
         shared: boolean
+        metadata?: unknown
       }>
       groupIdMap: Record<string, number>
       errors: string[]
@@ -946,10 +951,11 @@ declare global {
       color: string
       title?: string
       shared: boolean
+      metadata?: unknown
     }>
     updateTabGroup(
       groupId: number,
-      properties: { collapsed?: boolean; color?: string; title?: string },
+      properties: { collapsed?: boolean; color?: string; title?: string; metadata?: unknown },
       anchor?: BrowserShellElectronWebContentsRef,
     ): {
       id: number
@@ -959,6 +965,7 @@ declare global {
       color: string
       title?: string
       shared: boolean
+      metadata?: unknown
     }
     moveTabGroup(
       groupId: number,
@@ -1591,5 +1598,6 @@ declare global {
     muted?: boolean
     mediaCapture?: unknown
     topEdgeColor?: string | null
+    metadata?: unknown
   }
 }

@@ -112,6 +112,7 @@ export interface BrowserTabContext {
   tabId: string
   title: string
   url: string
+  favicon?: string
 }
 
 export type MentionContextKind =
@@ -261,6 +262,13 @@ export interface ChatRequest<TMessage = ChatMessage, TMetadata = ChatMessageMeta
   scopeId: string
   cwdPath?: string
   messages: TMessage[]
+  /**
+   * Full local transcript that should be persisted/restored for the chat UI.
+   *
+   * `messages` may be provider-optimized with summaries or truncation. Hosts
+   * that persist conversation history should prefer this field when present.
+   */
+  historyMessages?: TMessage[]
   model?: string
   provider?: string
   /**
@@ -271,6 +279,12 @@ export interface ChatRequest<TMessage = ChatMessage, TMetadata = ChatMessageMeta
    * should prefer this value over recounting `messages`.
    */
   activeTurnIndex?: number
+  /**
+   * How a host with an already-active turn for this conversation should treat
+   * this request. Normal sends may be steered into the active turn; resubmits
+   * must replace it with a fresh run over the edited transcript.
+   */
+  restartPolicy?: 'replace-active'
   mentionContexts?: MentionContextDescriptor[]
   /** Tab attachment descriptors (unresolved); main runs the content-fetch pipeline. */
   tabAttachments?: BrowserTabAttachmentDescriptor[]

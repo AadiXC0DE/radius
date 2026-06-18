@@ -2235,3 +2235,16 @@ app.on('before-quit', (event) => {
       app.exit(0)
     })
 })
+
+function requestQuitFromSignal(signal: NodeJS.Signals): void {
+  startupDebug('main:signal-quit', { signal })
+  appQuitRequested = true
+  if (app.isReady()) {
+    app.quit()
+  } else {
+    app.exit(0)
+  }
+}
+
+process.once('SIGINT', () => requestQuitFromSignal('SIGINT'))
+process.once('SIGTERM', () => requestQuitFromSignal('SIGTERM'))

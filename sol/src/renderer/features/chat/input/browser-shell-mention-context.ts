@@ -64,6 +64,7 @@ function normalizeTabContexts(value: unknown): BrowserTabContext[] | undefined {
         tabId: candidate.tabId,
         title: candidate.title,
         url: candidate.url,
+        ...(typeof candidate.favicon === 'string' && candidate.favicon ? { favicon: candidate.favicon } : {}),
       }]
     })
     return contexts.length ? contexts : undefined

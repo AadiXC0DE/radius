@@ -6,7 +6,7 @@ import type {
   RestoredTabSnapshotEntry,
 } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { PersistedTabChatRestoreMetadata } from '@renderer/features/tabs/groups/tab-groups'
-import { parseChatPageUrl } from '@shared/chat/chat-url'
+import { isChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
 import type {
   ActiveConversationIdentity,
   BrowserShellChatTabExtras,
@@ -23,6 +23,18 @@ type ChatHostForTabRestore = {
   updateBrowserTabExtras: (browserTabId: number, extras: Partial<BrowserShellChatTabExtras>) => void
 }
 
+export function resolveTabChatRestoreConversationId(
+  tab: Pick<BrowserTab, 'url'>,
+  extras?: Pick<BrowserShellChatTabExtras, 'activeConversationId'>,
+): string | null {
+  const urlConversationId = parseChatPageUrl(tab.url)
+  if (urlConversationId) return urlConversationId
+
+  const extrasConversationId = extras?.activeConversationId?.trim()
+  if (!extrasConversationId || !isChatPageUrl(tab.url)) return null
+  return extrasConversationId
+}
+
 export function useChatTabRestore({
   chatHost,
   currentProfileId,
@@ -31,10 +43,10 @@ export function useChatTabRestore({
   currentProfileId?: string | null
 }) {
   const getTabChatRestoreMetadata = React.useCallback((tab: BrowserTab): PersistedTabChatRestoreMetadata | null => {
-    const conversationId = parseChatPageUrl(tab.url)
+    const extras = chatHost.getBrowserTabExtras(tab.tabId)
+    const conversationId = resolveTabChatRestoreConversationId(tab, extras)
     if (!conversationId) return null
 
-    const extras = chatHost.getBrowserTabExtras(tab.tabId)
     const identity = chatHost.findConversationForTab({
       browserTabId: tab.tabId,
       conversationId,

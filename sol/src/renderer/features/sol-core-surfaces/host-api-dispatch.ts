@@ -52,11 +52,6 @@ export async function invokeSolCoreBrowserShellPath(
     return await (handler as (...methodArgs: unknown[]) => unknown)(...args)
   }
   if (chatMethodPaths.has(path)) {
-    if (path === 'chat.generateTitle') {
-      return await browserShell.generateChatTitle(
-        args[0] as Parameters<typeof browserShell.generateChatTitle>[0],
-      )
-    }
     if (path === 'chat.resumeTurn') {
       return await browserShell.chatTurnResume(
         args[0] as Parameters<typeof browserShell.chatTurnResume>[0],
