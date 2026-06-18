@@ -112,7 +112,14 @@ test('Pi plan mode is passed to the hosted runtime and enforced by the extension
   assert.match(indexSource, /runtimeChatMode\(\) === 'plan'/)
   assert.match(
     indexSource,
-    /pi\.setActiveTools\(\s*planModeEnabled\s*\?\s*PLAN_MODE_TOOLS\s*:\s*NORMAL_MODE_TOOLS\.concat\(BROWSER_HARNESS_TOOL_NAMES, HOSTED_WEB_SEARCH_TOOL_NAMES\)/,
+    /pi\.setActiveTools\(\s*planModeEnabled\s*\?\s*PLAN_MODE_TOOLS\s*:\s*NORMAL_MODE_TOOLS\.concat\(activeBrowserHarnessToolNames\(\)\)/,
+  )
+  // Non-plan mode activates the browser-harness + hosted web-search tools; the
+  // set is composed by activeBrowserHarnessToolNames() (which also adds the
+  // Figma tools on figma.com tabs).
+  assert.match(
+    indexSource,
+    /function activeBrowserHarnessToolNames\(\)[\s\S]*?BROWSER_HARNESS_TOOL_NAMES[\s\S]*?HOSTED_WEB_SEARCH_TOOL_NAMES/,
   )
   assert.match(planModeSource, /\[PLAN MODE ACTIVE\]/)
   assert.match(indexSource, /Plan mode: command blocked because it is not read-only/)
