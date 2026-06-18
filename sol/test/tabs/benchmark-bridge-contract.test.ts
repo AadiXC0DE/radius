@@ -308,6 +308,27 @@ test('active tab switching batches renderer-shell state updates', () => {
   assert.match(benchmarkSource, /diagnostics = await runInPageSwitchLoop\(hostClient, sequence, args\)/)
 })
 
+test('collapsing an active tab group writes the new focus to native layout first', () => {
+  const match = contentviewRuntimeSource.match(
+    /const toggleTabGroupCollapsed = React\.useCallback\(\(groupId: string\) => \{[\s\S]*?\n  const setTabGroupPinned/,
+  )
+  assert.ok(match)
+  const collapseSource = match[0]
+
+  assert.match(collapseSource, /tabToActivateAfterTabGroupCollapse/)
+  assert.match(collapseSource, /const collapsingTabIds = group && !group\.collapsed \? group\.tabIds : \[\]/)
+  assert.match(collapseSource, /detachTabsPreservingSplitSlots\(tabSlots, collapsingTabIds, orderedTabIds, targetActiveTabId\)/)
+  assert.match(collapseSource, /const nextLayout = targetActiveTabId !== null/)
+  assert.match(collapseSource, /setNativeTabLayout\(nextLayout, targetActiveTabId\)/)
+  assert.match(collapseSource, /reason: 'collapse-tab-group-layout-prune'/)
+  assert.match(collapseSource, /syncNativeHighlight: true/)
+  assert.match(collapseSource, /getWebContentsNamespace\(\)\.updateTabGroup/)
+  assert.ok(
+    collapseSource.indexOf('setNativeTabLayout(nextLayout, targetActiveTabId)') <
+      collapseSource.indexOf('getWebContentsNamespace().updateTabGroup'),
+  )
+})
+
 test('tab strip switch renders preserve unchanged slot entries', () => {
   assert.match(horizontalTabSlotEntriesSource, /previousEntries/)
   assert.match(horizontalTabSlotEntriesSource, /maybeReuseHorizontalTabSlotEntry/)

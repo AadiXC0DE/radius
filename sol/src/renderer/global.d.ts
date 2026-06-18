@@ -797,6 +797,37 @@ declare global {
   }
 
   type BrowserShellElectronWebContentsRef = number | ElectronWebContents
+  type BrowserShellElectronWebContentsTabLayoutAxis = 'horizontal' | 'vertical'
+  type BrowserShellElectronWebContentsTabSplitDirection = 'left' | 'right' | 'up' | 'down'
+
+  interface BrowserShellElectronWebContentsTabLayoutLeaf {
+    kind: 'leaf'
+    id: string
+    tabId: number
+  }
+
+  interface BrowserShellElectronWebContentsTabLayoutSplit {
+    kind: 'split'
+    id: string
+    axis: BrowserShellElectronWebContentsTabLayoutAxis
+    children: BrowserShellElectronWebContentsTabLayoutNode[]
+    sizes?: number[]
+  }
+
+  type BrowserShellElectronWebContentsTabLayoutNode =
+    | BrowserShellElectronWebContentsTabLayoutLeaf
+    | BrowserShellElectronWebContentsTabLayoutSplit
+
+  interface BrowserShellElectronWebContentsTabLayoutSlot {
+    id: string
+    root: BrowserShellElectronWebContentsTabLayoutNode
+  }
+
+  interface BrowserShellElectronWebContentsTabLayoutState {
+    slots: BrowserShellElectronWebContentsTabLayoutSlot[]
+    activeSlotId: string | null
+    focusedCellId: string | null
+  }
 
   type BrowserShellElectronWebContentsPlacement =
     | number
@@ -925,9 +956,32 @@ declare global {
         metadata?: unknown
       }>
       groupIdMap: Record<string, number>
+      layout: BrowserShellElectronWebContentsTabLayoutState
       errors: string[]
     }
     onCurrentWindowChanged(callback: (webContentsIds: number[]) => void): () => void
+    getTabLayout(anchor?: BrowserShellElectronWebContentsRef): BrowserShellElectronWebContentsTabLayoutState
+    setTabLayout(
+      layout: BrowserShellElectronWebContentsTabLayoutState,
+      anchor?: BrowserShellElectronWebContentsRef,
+    ): BrowserShellElectronWebContentsTabLayoutState
+    onCurrentWindowLayoutChanged(
+      callback: (layout: BrowserShellElectronWebContentsTabLayoutState) => void,
+    ): () => void
+    splitTabs(
+      anchorTab: BrowserShellElectronWebContentsRef,
+      targetTab: BrowserShellElectronWebContentsRef,
+      options?: { direction?: BrowserShellElectronWebContentsTabSplitDirection },
+    ): BrowserShellElectronWebContentsTabLayoutState
+    unsplitTab(
+      tab: BrowserShellElectronWebContentsRef,
+      options?: { closeEmptyWindow?: boolean },
+    ): BrowserShellElectronWebContentsTabLayoutState
+    setSplitSizes(
+      splitId: string,
+      sizes: readonly number[],
+      anchor?: BrowserShellElectronWebContentsRef,
+    ): BrowserShellElectronWebContentsTabLayoutState
     groupTabs(
       tabs: ReadonlyArray<BrowserShellElectronWebContentsRef>,
       options?: BrowserShellElectronWebContentsTabGroupOptions,

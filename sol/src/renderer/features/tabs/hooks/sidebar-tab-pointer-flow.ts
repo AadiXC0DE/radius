@@ -2234,6 +2234,51 @@ export async function handleSidebarTabPointerEnd(
     stageAtRelease,
     tabId: current.tabId,
   })
+  // Split-drop release must win before the sidebar placement commit below.
+  // Otherwise a stale pending group/drop projection can briefly move the tab
+  // as a normal row before the split layout replaces it.
+  if (current.previewSessionId) {
+    const stripRect = readSidebarListClientRect()
+    const releasedOutsideStripBand = stripRect
+      ? event.clientX < stripRect.left - TAB_TEAR_OUT_DISTANCE_PX ||
+        event.clientX > stripRect.right + TAB_TEAR_OUT_DISTANCE_PX
+      : false
+    const crossWindowHoverActive = sourceHoverActiveRef.current
+    const shouldCommit = crossWindowHoverActive || releasedOutsideStripBand
+    const previewSessionId = current.previewSessionId
+    if (stageAtRelease === 'lifting' && shouldCommit && !crossWindowHoverActive) {
+      const splitDropDirection = await (window.browserShell as typeof window.browserShell & {
+        getTabTearOutSplitIntent: (request: { previewSessionId: string }) => Promise<'left' | 'right' | null>
+      }).getTabTearOutSplitIntent({ previewSessionId })
+      if (splitDropDirection) {
+        dragSessionRef.current = null
+        sourceHoverActiveRef.current = false
+        updatePendingGroupDrop(null)
+        setDraggingTabId(null)
+        setDragSourceGroupPlaceholder(null)
+        setPinnedDropPreviewIndex(null)
+        setPinnedDropTargetActive(false)
+        clearLocalHoverInsertionState()
+        setReorderingTabId(null)
+        setRendererDragGhost(null)
+        settleSidebarRuntimeReorderPreviewAfterCommit()
+        clearSidebarDragScene()
+        void (async () => {
+          try {
+            await cancelTabTearOutPreview(previewSessionId, { mode: 'discard' })
+            await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
+            await splitTabWithTab(current.tabId, splitDropDirection)
+          } finally {
+            setTornOutTabId(null)
+          }
+        })().catch((error) => {
+          console.error('[browser-shell] failed to split tab from tear-out drop', error)
+        })
+        return
+      }
+    }
+  }
+
   if (releasePlan.kind === 'pinned-group') {
     dragSessionRef.current = null
     flushSync(() => {
@@ -2343,19 +2388,23 @@ export async function handleSidebarTabPointerEnd(
       : await (window.browserShell as typeof window.browserShell & {
           getTabTearOutSplitIntent: (request: { previewSessionId: string }) => Promise<'left' | 'right' | null>
         }).getTabTearOutSplitIntent({ previewSessionId })
-    setTornOutTabId(null)
     setReorderingTabId(null)
     setRendererDragGhost(null)
     if (splitDropDirection) {
       void (async () => {
-        await cancelTabTearOutPreview(previewSessionId, { mode: 'discard' })
-        await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
-        await splitTabWithTab(current.tabId, splitDropDirection)
+        try {
+          await cancelTabTearOutPreview(previewSessionId, { mode: 'discard' })
+          await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
+          await splitTabWithTab(current.tabId, splitDropDirection)
+        } finally {
+          setTornOutTabId(null)
+        }
       })().catch((error) => {
         console.error('[browser-shell] failed to split tab from tear-out drop', error)
       })
       return
     }
+    setTornOutTabId(null)
     void commitTabTearOut(previewSessionId, current.tabId).catch((error) => {
       console.error('[browser-shell] failed to commit tab tear-out', error)
       void cancelTabTearOutPreview(previewSessionId)

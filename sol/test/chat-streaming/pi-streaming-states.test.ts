@@ -3,10 +3,16 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { isInterleavedAdapter } from '../../../packages/chat-core/src/agent/tool-detection.ts'
-import { groupInterleavedBatches } from '../../../packages/chat-core/src/agent/group-interleaved.ts'
+import * as toolDetectionModule from '../../../packages/chat-core/src/agent/tool-detection.ts'
+import * as groupInterleavedModule from '../../../packages/chat-core/src/agent/group-interleaved.ts'
 
 const repoRoot = join(import.meta.dirname, '../../..')
+const { isInterleavedAdapter } = (
+  toolDetectionModule as typeof toolDetectionModule & { default?: typeof toolDetectionModule }
+).default ?? toolDetectionModule
+const { groupInterleavedBatches } = (
+  groupInterleavedModule as typeof groupInterleavedModule & { default?: typeof groupInterleavedModule }
+).default ?? groupInterleavedModule
 
 function readTool(status: 'started' | 'completed' = 'started') {
   return {

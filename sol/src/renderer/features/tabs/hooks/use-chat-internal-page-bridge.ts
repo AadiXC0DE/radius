@@ -16,7 +16,10 @@ import type {
 } from '@shared/internal-pages/contracts/chat'
 import type { CommandOutcome } from '@shared/internal-pages/chat-command-handling'
 import { isChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
-import type { BrowserShellPermissionReplyPayload } from '@shared/chat/contracts'
+import type {
+  BrowserShellPermissionReplyPayload,
+  BrowserShellRuntimeSelection,
+} from '@shared/chat/contracts'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
 import {
   useBrowserShellChatHost,
@@ -48,6 +51,9 @@ import {
   CONTENT_VIEW_INTERNAL_PAGE_CHANNEL,
   toInternalPageMessageEnvelope,
 } from '@renderer/features/tabs/internal-pages/internal-page-message-envelope'
+import {
+  setSolCoreSurfaceChatConversationScope,
+} from '@renderer/features/sol-core-surfaces/host-api-bridge'
 import {
   cacheProjectGitSurfaceStatus,
   getCachedProjectGitSurfaceStatus,
@@ -99,6 +105,21 @@ function summarizeChatPageCommand(command: ChatPageCommand | null): Record<strin
     parsed: true,
     type: command.type,
   }
+}
+
+function runtimeSelectionsEqual(
+  left: BrowserShellRuntimeSelection,
+  right: BrowserShellRuntimeSelection,
+): boolean {
+  return (
+    left.provider === right.provider &&
+    left.model === right.model &&
+    left.intelligenceLevel === right.intelligenceLevel &&
+    left.speed === right.speed &&
+    left.agentExecutionMode === right.agentExecutionMode &&
+    left.permissionMode === right.permissionMode &&
+    left.chatMode === right.chatMode
+  )
 }
 
 function postThemeToInternalPage(
@@ -363,7 +384,9 @@ export function useChatInternalPageBridge({
   activeTab: BrowserTab | null
   activeWebContents: WebContentsHandle | null
   browserTabs?: readonly BrowserShellHostBrowserTab[]
-  openChatInCurrentTab: (options?: { browserTabId?: number; navigationMode?: 'push' | 'replace' }) => Promise<number | null>
+  openChatInCurrentTab: (
+    options?: { browserTabId?: number; navigationMode?: 'push' | 'replace'; transitionInPlace?: boolean }
+  ) => Promise<number | null>
   openChatSplit: (options?: { chatId?: string }) => Promise<number | null>
 }) {
   const browserTabsRef = React.useRef(browserTabs)
@@ -426,6 +449,7 @@ export function useChatInternalPageBridge({
             onMessage?: (channel: string, handler: (payload: unknown) => void) => () => void
             postMessage?: (channel: string, payload?: unknown) => void
             send?: (channel: string, payload?: unknown) => void
+            refreshInfo?: () => Promise<unknown>
             whenReady?: () => Promise<unknown>
           }
         })
@@ -480,6 +504,7 @@ export function useChatInternalPageBridge({
           isStreaming,
           faviconStatus,
           errorMessage: sessionState?.error?.message ?? endMessage,
+          lastTurnEnd: solTurnSnapshot?.end ?? null,
           messageCount: messages.length,
           messages,
           // The active turn id lets the surface attach its local reducer to the
@@ -510,12 +535,13 @@ export function useChatInternalPageBridge({
         isStreaming,
         messageCount: messages.length,
         agentRunCount: solTurnSnapshot?.agentRuns.length ?? 0,
-        hasError: Boolean(payload.session.errorMessage),
+        hasError: Boolean(payload.session?.errorMessage),
         hasSeed: Boolean(seed?.prompt),
         projectPath: project.projectPath,
         currentBranch: git.currentBranch,
         gitStatus: git.status,
       })
+      setSolCoreSurfaceChatConversationScope(wc, chatId)
       wc.internalPages?.postMessage?.('chat:snapshot', payload)
       wc.internalPages?.send?.('chat:snapshot', payload)
     }
@@ -525,6 +551,7 @@ export function useChatInternalPageBridge({
       context?: ReturnType<typeof resolveChatContext>,
       seed?: ChatPageSeedSnapshot,
     ) => {
+      if (!context) return
       const projectPath = context?.identity.projectPath?.trim()
       if (!projectPath) return
       void window.browserShell.projectGit.status({ projectPath }).then((response) => {
@@ -633,6 +660,7 @@ export function useChatInternalPageBridge({
         cwdPath: context.identity.cwdPath ?? null,
         provider: context.runtime.provider,
         model: context.runtime.model,
+        chatMode: context.runtime.chatMode ?? 'agent',
       })
       selectedSession = { identity: selected, context }
       refreshProjectGitSurfaceState(selected, context, seed)
@@ -814,23 +842,27 @@ export function useChatInternalPageBridge({
     const ensureCommandSession = (chatId: string) => {
       const selected = selectConversationForTab({ ...getRequest(), conversationId: chatId })
       const context = selected ? resolveSelectedChatContext(selected) : null
+      const currentSelectedSession = selectedSession
       const selectedSessionStillCurrent =
         selected !== null &&
-        selectedSession?.identity.conversation.id === chatId &&
+        currentSelectedSession !== null &&
+        currentSelectedSession.identity.conversation.id === chatId &&
         context !== null &&
-        selectedSession.context.identity.scopeId === context.identity.scopeId &&
-        selectedSession.context.identity.sessionId === context.identity.sessionId &&
-        selectedSession.context.identity.cwdPath === context.identity.cwdPath &&
-        selectedSession.context.identity.projectPath === context.identity.projectPath
+        currentSelectedSession.context.identity.scopeId === context.identity.scopeId &&
+        currentSelectedSession.context.identity.sessionId === context.identity.sessionId &&
+        currentSelectedSession.context.identity.cwdPath === context.identity.cwdPath &&
+        currentSelectedSession.context.identity.projectPath === context.identity.projectPath &&
+        runtimeSelectionsEqual(currentSelectedSession.context.runtime, context.runtime)
 
-      if (selectedSessionStillCurrent) {
+      if (selectedSessionStillCurrent && currentSelectedSession) {
         logChatSendDebug('chat-bridge:ensure-session-hit-current', {
           browserTabId: activeTab.tabId,
           chatId,
-          scopeId: selectedSession.context.identity.scopeId,
-          sessionId: selectedSession.context.identity.sessionId,
-          projectPath: selectedSession.context.identity.projectPath ?? null,
-          cwdPath: selectedSession.context.identity.cwdPath ?? null,
+          scopeId: currentSelectedSession.context.identity.scopeId,
+          sessionId: currentSelectedSession.context.identity.sessionId,
+          projectPath: currentSelectedSession.context.identity.projectPath ?? null,
+          cwdPath: currentSelectedSession.context.identity.cwdPath ?? null,
+          chatMode: currentSelectedSession.context.runtime.chatMode ?? 'agent',
         })
         selectedSession = { identity: selected, context }
         setBrowserShellChatContext(context.identity.scopeId, context.identity.sessionId, context)
@@ -1178,10 +1210,43 @@ export function useChatInternalPageBridge({
         warnChatSendDebug('chat-bridge:command-unhandled', { type: command.type, reason: outcome.reason })
       }
     }
-    const commandCleanups: Array<() => void> = [
-      wc.internalPages?.onMessage?.('chat:command', handleCommandPayload) ?? (() => {}),
-    ]
     let cancelled = false
+    // Attach the surface→host chat:command listener robustly. `internalPages` is
+    // a native-provided bridge whose `onMessage` is frequently NOT ready at
+    // effect time for restored/background chat tabs. The old code attached once
+    // synchronously and silently no-op'd (`?? (() => {})`) when it wasn't ready,
+    // so those surfaces' commands (ready/send/set-draft) were dropped and no turn
+    // ever started — the tab "just sat there". Mirror the sol-core host bridge:
+    // retry refreshInfo()/whenReady() until onMessage exists, then attach once.
+    let chatCommandListenerCleanup: (() => void) | null = null
+    const attachChatCommandListener = (): boolean => {
+      if (chatCommandListenerCleanup) return true
+      const onMessage = wc.internalPages?.onMessage
+      if (typeof onMessage !== 'function') return false
+      chatCommandListenerCleanup = onMessage('chat:command', handleCommandPayload)
+      logChatSendDebug('chat-bridge:command-listener-attached', {
+        browserTabId: activeTab.tabId,
+        webContentsId: wc.id,
+      })
+      return true
+    }
+    const commandCleanups: Array<() => void> = [
+      () => chatCommandListenerCleanup?.(),
+    ]
+    if (!attachChatCommandListener()) {
+      void (async () => {
+        for (let attempt = 0; attempt < 40; attempt += 1) {
+          if (cancelled || chatCommandListenerCleanup) return
+          try { await wc.internalPages?.refreshInfo?.() } catch { /* retry */ }
+          if (cancelled) return
+          if (attachChatCommandListener()) return
+          try { await wc.internalPages?.whenReady?.() } catch { /* retry */ }
+          if (cancelled) return
+          if (attachChatCommandListener()) return
+          await new Promise((resolve) => setTimeout(resolve, 50))
+        }
+      })()
+    }
     commandCleanups.push(subscribeProjectGitSurfaceStatus((projectPath) => {
       const selected = selectedSession?.identity
       const context = selectedSession?.context

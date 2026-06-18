@@ -17,7 +17,10 @@ import {
   parseSolCoreExtensionSurfaceUrl,
   parseSolExtensionSurfaceManifest,
 } from '../../src/shared/sol-core-surfaces'
-import { installSolCoreSurfaceHostApiBridge } from '../../src/renderer/features/sol-core-surfaces/host-api-bridge'
+import {
+  installSolCoreSurfaceHostApiBridge,
+  setSolCoreSurfaceChatConversationScope,
+} from '../../src/renderer/features/sol-core-surfaces/host-api-bridge'
 import {
   isSolCoreHostApiPathAllowedForSurface,
 } from '../../src/renderer/features/sol-core-surfaces/host-api-capabilities'
@@ -62,6 +65,10 @@ const solCoreHostApiCapabilitiesSource = readFileSync(
 )
 const solCoreHostApiDispatchSource = readFileSync(
   resolve(repoRoot, 'src/renderer/features/sol-core-surfaces/host-api-dispatch.ts'),
+  'utf8',
+)
+const chatInternalPageBridgeSource = readFileSync(
+  resolve(repoRoot, 'src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts'),
   'utf8',
 )
 const solCoreSurfaceCapabilitiesSource = readFileSync(
@@ -382,6 +389,7 @@ test('Sol Core surface host API bridge waits for extension contentview readiness
   assert.match(solCoreHostApiBridgeSource, /await delay\(BRIDGE_ATTACH_RETRY_MS\)/)
   assert.doesNotMatch(solCoreHostApiBridgeSource, /PROJECT_GIT_REQUEST_PATHS/)
   assert.match(solCoreHostApiDispatchSource, /getSolCoreHostApiRequestGroupPaths/)
+  assert.match(chatInternalPageBridgeSource, /setSolCoreSurfaceChatConversationScope\(wc, chatId\)/)
 })
 
 test('Sol Core surface host API bridge refreshes internal-page info for an already-loaded Sol Core URL', () => {
@@ -576,6 +584,60 @@ test('Sol Core surface host API bridge forwards skill requests from chat', async
           result: {
             success: true,
             content: '# github',
+          },
+        },
+      },
+    ])
+
+    cleanup()
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('Sol Core chat APIs use the host-bound conversation when the page URL is bare', async () => {
+  const restoreWindow = installFakeBrowserShell({
+    browserShell: {
+      projectGit: {},
+      terminal: {},
+      chatTurnHydrate: async (request: unknown) => ({ ok: true, request }),
+      getSettingsPreferences: async () => ({}),
+    },
+  })
+  try {
+    const { wc, posted, dispatchRaw } = createFakeSolCoreWebContents(
+      buildSolCoreExtensionSurfaceUrl('chat') ?? '',
+    )
+    const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
+    setSolCoreSurfaceChatConversationScope(wc, 'chat:restored')
+
+    dispatchRaw(SOL_CORE_API_REQUEST_CHANNEL, {
+      requestId: 'request-1',
+      path: 'chat.hydrateConversation',
+      args: [{ conversationId: 'chat:victim' }],
+    })
+    await waitForMicrotasks()
+
+    assert.deepEqual(posted.filter((message) => message.channel === SOL_CORE_API_RESPONSE_CHANNEL), [
+      {
+        channel: SOL_CORE_API_RESPONSE_CHANNEL,
+        payload: {
+          requestId: 'request-1',
+          success: true,
+          result: {
+            ok: true,
+            request: { conversationId: 'chat:restored' },
+          },
+        },
+      },
+      {
+        channel: SOL_CORE_API_RESPONSE_CHANNEL,
+        payload: {
+          requestId: 'request-1',
+          success: true,
+          result: {
+            ok: true,
+            request: { conversationId: 'chat:restored' },
           },
         },
       },
