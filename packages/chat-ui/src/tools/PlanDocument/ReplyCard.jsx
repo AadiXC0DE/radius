@@ -12,6 +12,15 @@ function optionInteractionClass(disabled, enabledCursorClass) {
 function optionNumberClass(isSelected) {
     return isSelected ? 'text-neutral-400 dark:text-neutral-500' : 'text-neutral-300 dark:text-neutral-600';
 }
+function shouldIgnoreGlobalEnterTarget(target) {
+    if (!(target instanceof Element))
+        return false;
+    const tagName = target.tagName.toLowerCase();
+    if (tagName === 'textarea' || tagName === 'input' || tagName === 'select' || tagName === 'button') {
+        return true;
+    }
+    return target.closest('[contenteditable="true"], [contenteditable="plaintext-only"]') !== null;
+}
 export const PlanReplyCard = ({ markdown, runId, callId, planKey, }) => {
     const { onPlanDismiss, onPlanReply } = useToolHostContext();
     const [selected, setSelected] = React.useState('execute');
@@ -50,6 +59,27 @@ export const PlanReplyCard = ({ markdown, runId, callId, planKey, }) => {
         event.preventDefault();
         void submitPlanReply('revise');
     }, [submitPlanReply]);
+    React.useEffect(() => {
+        if (typeof document === 'undefined')
+            return undefined;
+        const handleDocumentKeyDown = (event) => {
+            if (event.key !== 'Enter'
+                || event.shiftKey
+                || event.metaKey
+                || event.ctrlKey
+                || event.altKey
+                || event.repeat
+                || shouldIgnoreGlobalEnterTarget(event.target)) {
+                return;
+            }
+            if (selected === 'revise' ? reviseDisabled : disabled)
+                return;
+            event.preventDefault();
+            void submitPlanReply();
+        };
+        document.addEventListener('keydown', handleDocumentKeyDown);
+        return () => document.removeEventListener('keydown', handleDocumentKeyDown);
+    }, [disabled, reviseDisabled, selected, submitPlanReply]);
     const actionButtons = (<div className="ml-auto flex shrink-0 items-center gap-3">
       <button type="button" onClick={dismissPlan} className="rounded-full px-2 py-1 text-sm text-neutral-500 transition-colors hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-60 dark:text-neutral-400 dark:hover:text-neutral-100">
         Dismiss

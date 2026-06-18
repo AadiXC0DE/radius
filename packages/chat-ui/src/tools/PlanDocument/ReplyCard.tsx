@@ -26,6 +26,17 @@ function optionNumberClass(isSelected: boolean): string {
   return isSelected ? 'text-neutral-400 dark:text-neutral-500' : 'text-neutral-300 dark:text-neutral-600'
 }
 
+function shouldIgnoreGlobalEnterTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+
+  const tagName = target.tagName.toLowerCase()
+  if (tagName === 'textarea' || tagName === 'input' || tagName === 'select' || tagName === 'button') {
+    return true
+  }
+
+  return target.closest('[contenteditable="true"], [contenteditable="plaintext-only"]') !== null
+}
+
 export const PlanReplyCard: React.FC<PlanReplyCardProps> = ({
   markdown,
   runId,
@@ -69,6 +80,31 @@ export const PlanReplyCard: React.FC<PlanReplyCardProps> = ({
     event.preventDefault()
     void submitPlanReply('revise')
   }, [submitPlanReply])
+
+  React.useEffect(() => {
+    if (typeof document === 'undefined') return undefined
+
+    const handleDocumentKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'Enter'
+        || event.shiftKey
+        || event.metaKey
+        || event.ctrlKey
+        || event.altKey
+        || event.repeat
+        || shouldIgnoreGlobalEnterTarget(event.target)
+      ) {
+        return
+      }
+
+      if (selected === 'revise' ? reviseDisabled : disabled) return
+      event.preventDefault()
+      void submitPlanReply()
+    }
+
+    document.addEventListener('keydown', handleDocumentKeyDown)
+    return () => document.removeEventListener('keydown', handleDocumentKeyDown)
+  }, [disabled, reviseDisabled, selected, submitPlanReply])
 
   const actionButtons = (
     <div className="ml-auto flex shrink-0 items-center gap-3">
