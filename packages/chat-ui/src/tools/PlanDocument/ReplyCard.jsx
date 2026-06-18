@@ -21,34 +21,33 @@ function shouldIgnoreGlobalEnterTarget(target) {
     }
     return target.closest('[contenteditable="true"], [contenteditable="plaintext-only"]') !== null;
 }
+function buildPlanReplyIdentity({ markdown, runId, callId, planKey, }) {
+    return JSON.stringify([planKey ?? null, callId ?? null, runId ?? null, markdown]);
+}
 export const PlanReplyCard = ({ markdown, runId, callId, planKey, }) => {
     const { onPlanDismiss, onPlanReply } = useToolHostContext();
     const [selected, setSelected] = React.useState('execute');
     const [guidance, setGuidance] = React.useState('');
-    const [pending, setPending] = React.useState(false);
-    const [submitted, setSubmitted] = React.useState(false);
-    const cardRef = React.useRef(null);
-    const submittedRef = React.useRef(false);
+    const [submission, setSubmission] = React.useState(null);
+    const submittedPlanIdentityRef = React.useRef(null);
+    const planIdentity = buildPlanReplyIdentity({ markdown, runId, callId, planKey });
+    const currentSubmission = submission?.planIdentity === planIdentity ? submission : null;
+    const pending = currentSubmission?.phase === 'pending';
+    const submitted = currentSubmission !== null;
     const trimmedGuidance = guidance.trim();
     const disabled = pending || submitted || onPlanReply == null;
     const reviseDisabled = disabled || (selected === 'revise' && !trimmedGuidance);
     const submitDisabled = selected === 'revise' ? reviseDisabled : disabled;
-    React.useEffect(() => {
-        submittedRef.current = false;
-        setSubmitted(false);
-        setPending(false);
-    }, [callId, markdown, planKey, runId]);
     const dismissPlan = React.useCallback(() => {
         onPlanDismiss?.({ runId, callId, planKey });
     }, [callId, onPlanDismiss, planKey, runId]);
     const submitPlanReply = React.useCallback(async (action = selected) => {
-        if (!onPlanReply || submittedRef.current)
+        if (!onPlanReply || submittedPlanIdentityRef.current === planIdentity)
             return;
         if (action === 'revise' && !trimmedGuidance)
             return;
-        submittedRef.current = true;
-        setSubmitted(true);
-        setPending(true);
+        submittedPlanIdentityRef.current = planIdentity;
+        setSubmission({ planIdentity, phase: 'pending' });
         try {
             await onPlanReply({
                 action,
@@ -58,16 +57,28 @@ export const PlanReplyCard = ({ markdown, runId, callId, planKey, }) => {
                 planKey,
                 ...(action === 'revise' ? { guidance: trimmedGuidance } : {}),
             });
+            if (submittedPlanIdentityRef.current === planIdentity) {
+                setSubmission({ planIdentity, phase: 'submitted' });
+            }
         }
         catch (error) {
-            submittedRef.current = false;
-            setSubmitted(false);
+            if (submittedPlanIdentityRef.current === planIdentity) {
+                submittedPlanIdentityRef.current = null;
+                setSubmission(null);
+            }
             throw error;
         }
-        finally {
-            setPending(false);
+    }, [callId, markdown, onPlanReply, planIdentity, planKey, runId, selected, trimmedGuidance]);
+    const captureCardElement = React.useCallback((node) => {
+        if (!node)
+            return;
+        const activeElement = document.activeElement;
+        if (activeElement === null
+            || activeElement === document.body
+            || activeElement === document.documentElement) {
+            node.focus();
         }
-    }, [callId, markdown, onPlanReply, planKey, runId, selected, trimmedGuidance]);
+    }, []);
     const handleGuidanceKeyDown = React.useCallback((event) => {
         event.stopPropagation();
         if (event.key !== 'Enter' || event.shiftKey)
@@ -90,14 +101,6 @@ export const PlanReplyCard = ({ markdown, runId, callId, planKey, }) => {
         event.preventDefault();
         void submitPlanReply();
     }, [submitDisabled, submitPlanReply]);
-    React.useEffect(() => {
-        const activeElement = document.activeElement;
-        if (activeElement === null
-            || activeElement === document.body
-            || activeElement === document.documentElement) {
-            cardRef.current?.focus();
-        }
-    }, []);
     const actionButtons = (<div className="ml-auto flex shrink-0 items-center gap-3">
       <button type="button" onClick={dismissPlan} className="rounded-full px-2 py-1 text-sm text-neutral-500 transition-colors hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-60 dark:text-neutral-400 dark:hover:text-neutral-100">
         Dismiss
@@ -107,7 +110,7 @@ export const PlanReplyCard = ({ markdown, runId, callId, planKey, }) => {
         <CornerDownLeft className="size-3.5 opacity-70"/>
       </button>
     </div>);
-    return (<div ref={cardRef} className="w-full overflow-hidden rounded-[1.35rem] border border-neutral-200 bg-white px-3.5 pb-3.5 pt-3 text-sm shadow-[0_1px_10px_rgba(15,23,42,0.08)] dark:border-neutral-800 dark:bg-neutral-950" data-plan-reply-card="" tabIndex={-1} onKeyDown={handleCardKeyDown}>
+    return (<div ref={captureCardElement} className="w-full overflow-hidden rounded-[1.35rem] border border-neutral-200 bg-white px-3.5 pb-3.5 pt-3 text-sm shadow-[0_1px_10px_rgba(15,23,42,0.08)] dark:border-neutral-800 dark:bg-neutral-950" data-plan-reply-card="" tabIndex={-1} onKeyDown={handleCardKeyDown}>
       <div className="px-2 pb-2">
         <div className="text-[15px] font-medium leading-6 text-neutral-950 dark:text-neutral-50">
           Implement this plan?

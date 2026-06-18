@@ -11,6 +11,10 @@ export interface PlanReplyCardProps {
 }
 
 type PlanDecision = 'execute' | 'revise'
+type SubmissionState = {
+  planIdentity: string
+  phase: 'pending' | 'submitted'
+}
 
 function optionToneClass(isSelected: boolean): string {
   return isSelected
@@ -37,6 +41,15 @@ function shouldIgnoreGlobalEnterTarget(target: EventTarget | null): boolean {
   return target.closest('[contenteditable="true"], [contenteditable="plaintext-only"]') !== null
 }
 
+function buildPlanReplyIdentity({
+  markdown,
+  runId,
+  callId,
+  planKey,
+}: PlanReplyCardProps): string {
+  return JSON.stringify([planKey ?? null, callId ?? null, runId ?? null, markdown])
+}
+
 export const PlanReplyCard: React.FC<PlanReplyCardProps> = ({
   markdown,
   runId,
@@ -46,32 +59,27 @@ export const PlanReplyCard: React.FC<PlanReplyCardProps> = ({
   const { onPlanDismiss, onPlanReply } = useToolHostContext()
   const [selected, setSelected] = React.useState<PlanDecision>('execute')
   const [guidance, setGuidance] = React.useState('')
-  const [pending, setPending] = React.useState(false)
-  const [submitted, setSubmitted] = React.useState(false)
-  const cardRef = React.useRef<HTMLDivElement | null>(null)
-  const submittedRef = React.useRef(false)
+  const [submission, setSubmission] = React.useState<SubmissionState | null>(null)
+  const submittedPlanIdentityRef = React.useRef<string | null>(null)
 
+  const planIdentity = buildPlanReplyIdentity({ markdown, runId, callId, planKey })
+  const currentSubmission = submission?.planIdentity === planIdentity ? submission : null
+  const pending = currentSubmission?.phase === 'pending'
+  const submitted = currentSubmission !== null
   const trimmedGuidance = guidance.trim()
   const disabled = pending || submitted || onPlanReply == null
   const reviseDisabled = disabled || (selected === 'revise' && !trimmedGuidance)
   const submitDisabled = selected === 'revise' ? reviseDisabled : disabled
-
-  React.useEffect(() => {
-    submittedRef.current = false
-    setSubmitted(false)
-    setPending(false)
-  }, [callId, markdown, planKey, runId])
 
   const dismissPlan = React.useCallback(() => {
     onPlanDismiss?.({ runId, callId, planKey })
   }, [callId, onPlanDismiss, planKey, runId])
 
   const submitPlanReply = React.useCallback(async (action: PlanDecision = selected) => {
-    if (!onPlanReply || submittedRef.current) return
+    if (!onPlanReply || submittedPlanIdentityRef.current === planIdentity) return
     if (action === 'revise' && !trimmedGuidance) return
-    submittedRef.current = true
-    setSubmitted(true)
-    setPending(true)
+    submittedPlanIdentityRef.current = planIdentity
+    setSubmission({ planIdentity, phase: 'pending' })
     try {
       await onPlanReply({
         action,
@@ -81,14 +89,29 @@ export const PlanReplyCard: React.FC<PlanReplyCardProps> = ({
         planKey,
         ...(action === 'revise' ? { guidance: trimmedGuidance } : {}),
       })
+      if (submittedPlanIdentityRef.current === planIdentity) {
+        setSubmission({ planIdentity, phase: 'submitted' })
+      }
     } catch (error) {
-      submittedRef.current = false
-      setSubmitted(false)
+      if (submittedPlanIdentityRef.current === planIdentity) {
+        submittedPlanIdentityRef.current = null
+        setSubmission(null)
+      }
       throw error
-    } finally {
-      setPending(false)
     }
-  }, [callId, markdown, onPlanReply, planKey, runId, selected, trimmedGuidance])
+  }, [callId, markdown, onPlanReply, planIdentity, planKey, runId, selected, trimmedGuidance])
+
+  const captureCardElement = React.useCallback((node: HTMLDivElement | null) => {
+    if (!node) return
+    const activeElement = document.activeElement
+    if (
+      activeElement === null
+      || activeElement === document.body
+      || activeElement === document.documentElement
+    ) {
+      node.focus()
+    }
+  }, [])
 
   const handleGuidanceKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     event.stopPropagation()
@@ -115,17 +138,6 @@ export const PlanReplyCard: React.FC<PlanReplyCardProps> = ({
     void submitPlanReply()
   }, [submitDisabled, submitPlanReply])
 
-  React.useEffect(() => {
-    const activeElement = document.activeElement
-    if (
-      activeElement === null
-      || activeElement === document.body
-      || activeElement === document.documentElement
-    ) {
-      cardRef.current?.focus()
-    }
-  }, [])
-
   const actionButtons = (
     <div className="ml-auto flex shrink-0 items-center gap-3">
       <button
@@ -149,7 +161,7 @@ export const PlanReplyCard: React.FC<PlanReplyCardProps> = ({
 
   return (
     <div
-      ref={cardRef}
+      ref={captureCardElement}
       className="w-full overflow-hidden rounded-[1.35rem] border border-neutral-200 bg-white px-3.5 pb-3.5 pt-3 text-sm shadow-[0_1px_10px_rgba(15,23,42,0.08)] dark:border-neutral-800 dark:bg-neutral-950"
       data-plan-reply-card=""
       tabIndex={-1}

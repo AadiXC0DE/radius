@@ -100,6 +100,47 @@ describe('PlanReplyCard', () => {
     expect(onPlanReply).toHaveBeenCalledTimes(1)
   })
 
+  it('allows a new plan identity to submit after the prior plan was handled', async () => {
+    await renderCard(
+      <PlanReplyCard markdown="# Plan 1" runId="run-1" callId="call-1" planKey="plan-1" />,
+    )
+    const firstCard = container.querySelector<HTMLElement>('[data-plan-reply-card]')
+    expect(firstCard).not.toBeNull()
+
+    await act(async () => {
+      firstCard?.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+      }))
+      await Promise.resolve()
+    })
+
+    await renderCard(
+      <PlanReplyCard markdown="# Plan 2" runId="run-2" callId="call-2" planKey="plan-2" />,
+    )
+    const secondCard = container.querySelector<HTMLElement>('[data-plan-reply-card]')
+    expect(secondCard).not.toBeNull()
+
+    await act(async () => {
+      secondCard?.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+      }))
+      await Promise.resolve()
+    })
+
+    expect(onPlanReply).toHaveBeenCalledTimes(2)
+    expect(onPlanReply).toHaveBeenLastCalledWith({
+      action: 'execute',
+      markdown: '# Plan 2',
+      runId: 'run-2',
+      callId: 'call-2',
+      planKey: 'plan-2',
+    })
+  })
+
   it('only submits the card that receives Enter', async () => {
     await renderCard(
       <>
