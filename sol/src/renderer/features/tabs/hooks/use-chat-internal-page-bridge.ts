@@ -923,18 +923,27 @@ export function useChatInternalPageBridge({
       const images = (command.imageAttachments ?? [])
         .map(toSteerImage)
         .filter((image): image is { type: 'image'; data: string; mimeType: string } => Boolean(image))
-      // Steer the active turn. We intentionally do NOT append the steer text to
-      // session.messages: user messages aren't journal events, and the streaming
-      // service rebuilds session.messages over manual appends, so a bubble would
-      // flash then vanish (observed). The agent is redirected and main emits a
-      // persisted "Steered conversation" notice (rendered via the reducer) as the
-      // user's confirmation. Showing the exact steer text durably would require
-      // the surface message model to persist steer messages — tracked as follow-up.
+      const imageAttachmentMetadata = stripTransientAttachmentData(command.imageAttachments ?? [])
       void window.browserShell.chatTurnSteer({
         turnId: activeTurnId,
         requestId: activeRequestId,
         message: trimmed,
         ...(images.length ? { images } : {}),
+      }).then((response) => {
+        if (!response?.ok) return
+        // Durable, service-owned steer message: injectUserMessage adds it to the
+        // conversation in a way the streaming rebuild preserves and that persists
+        // on stream end — unlike a bridge-level setMessages append, which the
+        // service clobbered (the message flashed then vanished).
+        BrowserShellStreamingSessionService.injectUserMessage(scopeId, sessionId, {
+          text: trimmed,
+          metadata: {
+            provider: session.context.runtime.provider,
+            model: session.context.runtime.model,
+            ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),
+            ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
+          },
+        })
       })
       return { handled: true }
     }
@@ -1291,6 +1300,13 @@ export function useChatInternalPageBridge({
           if (rawEvent.channel !== CONTENT_VIEW_INTERNAL_PAGE_CHANNEL) return
           const envelope = toInternalPageMessageEnvelope(rawEvent.args)
           if (envelope?.channel !== 'chat:command') return
+          // Electron relays each contentViewPage.postMessage to BOTH the
+          // internalPages.onMessage bridge and this raw ipc-message event. The
+          // onMessage listener is canonical (and hardened with retry); this
+          // raw-IPC path is only a fallback for runtimes/timings where onMessage
+          // hasn't attached yet. Once it has, ignore the duplicate here so each
+          // command is delivered exactly once (dedup stays only as a backstop).
+          if (chatCommandListenerCleanup) return
           logChatSendDebug('chat-bridge:raw-ipc-command', {
             webContentsId: wc.id,
             browserTabId: activeTab.tabId,
