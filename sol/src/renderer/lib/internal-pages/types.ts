@@ -12,10 +12,8 @@ export interface ContentViewInternalPageInfo {
   allowedPageChannels: string[]
 }
 
-// Shape of `window.contentViewPage`, the bridge that
-// `session.contentViewPages.registerPage(...)` injects into every internal page
-// before user scripts run. See `lib/browser/api/content-view-pages.ts` in the
-// Electron fork for the source of truth.
+// Shape of `window.contentViewPage`, the bridge injected into Sol Core
+// extension surfaces before user scripts run.
 export interface ContentViewPageBridge {
   readonly info: ContentViewInternalPageInfo
   postMessage(channel: string, payload?: unknown): void

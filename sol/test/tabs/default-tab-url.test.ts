@@ -6,7 +6,6 @@ import {
   buildSolCoreTerminalPopoutPageUrl,
   CHROME_DOWNLOADS_URL,
   DOWNLOADS_URL,
-  EDITING_EVENTS_URL,
   NEWTAB_URL,
   resolveInternalPageAlias,
   toUserFacingInternalPageUrl,
@@ -60,18 +59,22 @@ test('chrome webui routes display as sol aliases while loading chrome internals'
   assert.equal(resolveInternalPageAlias('sol://password-manager'), 'chrome://password-manager')
   assert.equal(resolveInternalPageAlias('sol://password-manager/'), 'chrome://password-manager/')
   assert.equal(resolveInternalPageAlias('sol://password-manager/passwords'), 'chrome://password-manager/passwords')
+  assert.equal(resolveInternalPageAlias('sol://discards'), 'chrome://discards')
+  assert.equal(resolveInternalPageAlias('sol://extensions/?id=abc'), 'chrome://extensions/?id=abc')
   assert.equal(toUserFacingInternalPageUrl('chrome://settings/security'), 'sol://settings/security')
   assert.equal(toUserFacingInternalPageUrl('chrome://password-manager'), 'sol://password-manager')
   assert.equal(toUserFacingInternalPageUrl('chrome://password-manager/passwords'), 'sol://password-manager/passwords')
+  assert.equal(toUserFacingInternalPageUrl('chrome://discards'), 'sol://discards')
+  assert.equal(toUserFacingInternalPageUrl('chrome://extensions/?id=abc'), 'sol://extensions/?id=abc')
   assert.equal(toUserFacingInternalPageUrl('chrome://history/'), 'sol://history/')
 })
 
-test('sol-owned internal pages are canonical sol routes', () => {
-  assert.equal(EDITING_EVENTS_URL, 'sol://editing-events')
-  assert.equal(resolveInternalPageAlias('sol://editing-events'), 'sol://editing-events')
-  assert.equal(resolveInternalPageAlias('browser-shell://editing-events'), 'sol://editing-events')
+test('removed direct Sol pages fall back to Chrome-owned routes', () => {
+  assert.equal(resolveInternalPageAlias('sol://editing-events'), 'chrome://editing-events')
+  assert.equal(resolveInternalPageAlias('browser-shell://editing-events'), 'chrome://editing-events')
+  assert.equal(resolveInternalPageAlias('sol://tab-tearout-debug'), 'chrome://tab-tearout-debug')
+  assert.equal(resolveInternalPageAlias('browser-shell://tab-tearout-debug'), 'chrome://tab-tearout-debug')
   assert.equal(toUserFacingInternalPageUrl('browser-shell://chat/?id=abc'), 'sol://chat/?id=abc')
-  assert.equal(toUserFacingInternalPageUrl('browser-shell://editing-events'), 'sol://editing-events')
 })
 
 test('Sol Core surface aliases execute as extension pages and display as sol routes', () => {

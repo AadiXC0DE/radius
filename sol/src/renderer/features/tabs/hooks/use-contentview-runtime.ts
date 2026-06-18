@@ -1286,6 +1286,7 @@ export function useContentViewRuntime(options: {
     lastInternalPageMessage: null,
     handledCommandUrls: new Set(),
   })
+  const closeBrowserTabFromInternalPageRef = React.useRef<((tabId: number) => void) | null>(null)
   const [terminalShortcutFocusTabId, setTerminalShortcutFocusTabId] = React.useState<number | null>(null)
   const terminalShortcutFocusTabIdRef = React.useRef<number | null>(null)
   terminalShortcutFocusTabIdRef.current = terminalShortcutFocusTabId
@@ -2290,6 +2291,9 @@ export function useContentViewRuntime(options: {
         onOpenUrl: (url, options) => openUrlInActiveTab(activeWebContents, url, options),
         onOpenUrlInSplit: (url) => {
           void openUrlInSplitRef.current?.(url)
+        },
+        onCloseBrowserTab: ({ browserTabId }) => {
+          closeBrowserTabFromInternalPageRef.current?.(browserTabId)
         },
         onTerminalFocusChanged: ({ browserTabId, focused }) => {
           setTerminalShortcutFocusTabId((current) => {
@@ -3368,6 +3372,9 @@ export function useContentViewRuntime(options: {
     },
     [activeTabId, createTab, manager, recordRecentlyClosedTab, syncTabs, tabGroups, tabSlots],
   )
+  closeBrowserTabFromInternalPageRef.current = (tabId) => {
+    void closeTab(tabId)
+  }
 
   React.useEffect(() => {
     const cleanups: Array<() => void> = []
@@ -4520,7 +4527,9 @@ export function useContentViewRuntime(options: {
 
   const runFocusedTerminalShortcut = React.useCallback((action: 'new-tab' | 'close-tab'): boolean => {
     const wc = getActiveWebContents() as BrowserWebContentsHandle | null
-    if (!wc || terminalShortcutFocusTabIdRef.current !== wc.id) return false
+    if (!wc) return false
+    const activeIsTerminalPage = parseTerminalPopoutPageUrl(wc.url) !== null
+    if (terminalShortcutFocusTabIdRef.current !== wc.id && !activeIsTerminalPage) return false
     const canSend =
       typeof wc.sendToInternalPage === 'function'
       || typeof wc.internalPages?.postMessage === 'function'

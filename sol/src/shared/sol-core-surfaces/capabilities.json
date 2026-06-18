@@ -62,7 +62,12 @@
     "terminalPage": [
       "newtab:open-url",
       "newtab:open-url-in-split",
-      "terminal:focus-changed"
+      "terminal:focus-changed",
+      "terminal:close-browser-tab"
+    ],
+    "terminalHost": [
+      "terminal:new-tab",
+      "terminal:close-tab"
     ]
   },
   "apiPathGroups": {
@@ -100,6 +105,9 @@
       "skills": [
         "skills.load",
         "skills.get"
+      ],
+      "chat": [
+        "chat.generateTitle"
       ]
     },
     "subscription": {
@@ -129,6 +137,7 @@
         "solCoreApiHost"
       ],
       "requestGroups": [
+        "chat",
         "terminal",
         "skills"
       ],
@@ -144,6 +153,7 @@
       ],
       "hostChannelGroups": [
         "baseHost",
+        "terminalHost",
         "solCoreApiHost"
       ],
       "requestGroups": [

@@ -3,6 +3,7 @@ import React from 'react'
 import { createRoot } from 'react-dom/client'
 import '@xterm/xterm/css/xterm.css'
 
+import { CHAT_PAGE } from '@shared/internal-pages/contracts/chat'
 import { parseTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import {
   applyInternalPagePrivateState,
@@ -17,6 +18,7 @@ import type { TerminalTab } from '@renderer/features/terminal/terminal-types'
 import { useTerminalTabReorder } from '@renderer/features/terminal/use-terminal-tab-reorder'
 import { useTerminalTabs } from '@renderer/features/terminal/use-terminal-tabs'
 import { useTerminalXtermViews } from '@renderer/features/terminal/use-terminal-xterm-views'
+import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
 import { SentryErrorBoundary } from '@renderer/lib/observability/SentryErrorBoundary'
 import '@renderer/shared/styles/browser-shell.css'
 
@@ -26,24 +28,7 @@ installSolCoreSurfaceBrowserShellShim()
 
 function TerminalPage() {
   const payload = React.useMemo(() => parseTerminalPopoutPageUrl(window.location.href), [])
-  React.useEffect(() => {
-    const bridge = window.contentViewPage
-    if (!bridge) return undefined
-    const offTheme = bridge.onMessage('theme:changed', (rawPayload) => {
-      const payload = rawPayload as { theme?: unknown }
-      if (payload.theme === 'light' || payload.theme === 'dark') {
-        applyInternalPageTheme(payload.theme)
-      }
-    })
-    const offProfiles = bridge.onMessage('profiles:updated', (rawPayload) => {
-      const payload = rawPayload as { offTheRecord?: unknown }
-      applyInternalPagePrivateState(payload.offTheRecord === true)
-    })
-    return () => {
-      offTheme()
-      offProfiles()
-    }
-  }, [])
+  const closeBrowserTabRef = React.useRef<() => void>(() => {})
 
   const initialInstanceId = payload?.terminalInstanceId ?? ''
   const tabsKey = React.useMemo(() => {
@@ -68,7 +53,7 @@ function TerminalPage() {
   } = useTerminalTabs({
     initialInstanceId,
     tabsKey,
-    onClose: () => {},
+    onClose: () => closeBrowserTabRef.current(),
   })
   const {
     focusTerminalInstance,
@@ -107,6 +92,29 @@ function TerminalPage() {
   const handleCloseTerminalTab = React.useCallback((tab: TerminalTab) => {
     closeTerminalTab(tab, stopTerminalInstance)
   }, [closeTerminalTab, stopTerminalInstance])
+  const closeActiveTerminalTab = React.useCallback(() => {
+    const activeTab = tabs.find((tab) => tab.instanceId === activeInstanceId)
+    if (!activeTab) return
+    handleCloseTerminalTab(activeTab)
+  }, [activeInstanceId, handleCloseTerminalTab, tabs])
+
+  const { post } = useContentViewPage(CHAT_PAGE, {
+    'theme:changed': ({ theme }) => {
+      applyInternalPageTheme(theme)
+    },
+    'profiles:updated': ({ offTheRecord }) => {
+      applyInternalPagePrivateState(offTheRecord === true)
+    },
+    'terminal:new-tab': () => {
+      handleNewTerminal()
+    },
+    'terminal:close-tab': () => {
+      closeActiveTerminalTab()
+    },
+  })
+  closeBrowserTabRef.current = () => {
+    post('terminal:close-browser-tab', {})
+  }
 
   if (!payload) {
     return (

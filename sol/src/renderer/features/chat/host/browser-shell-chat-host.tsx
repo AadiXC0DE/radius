@@ -395,8 +395,9 @@ const ChatHostPanelStateContext = React.createContext<ChatHostPanelStateSnapshot
 const ChatHostActionsContext = React.createContext<ChatHostActions | null>(null)
 
 function createInitialHostState(): BrowserShellChatHostState {
+  const persisted = loadInitialChatConversationsState()
   return {
-    ...loadInitialChatConversationsState(),
+    ...persisted,
     activeBrowserTabId: null,
     modeByBrowserTabId: {},
     pendingSeedByBrowserTabId: {},
@@ -404,9 +405,9 @@ function createInitialHostState(): BrowserShellChatHostState {
     pendingSeedHtmlContentByBrowserTabId: {},
     pendingSeedImageAttachmentsByBrowserTabId: {},
     browserTabs: [],
-    runtimeByConversationId: {},
-    dismissedCurrentTabByConversationId: {},
-    displayedCurrentTabByConversationId: {},
+    runtimeByConversationId: persisted.runtimeByConversationId ?? {},
+    dismissedCurrentTabByConversationId: persisted.dismissedCurrentTabByConversationId ?? {},
+    displayedCurrentTabByConversationId: persisted.displayedCurrentTabByConversationId ?? {},
     conversationFaviconStatusById: {},
   }
 }
@@ -520,12 +521,18 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       conversationHistoryByScopeId: state.conversationHistoryByScopeId,
       activeConversationIdByBrowserTabId: state.activeConversationIdByBrowserTabId,
       tabExtrasById: tabExtrasSnapshot,
+      runtimeByConversationId: state.runtimeByConversationId,
+      dismissedCurrentTabByConversationId: state.dismissedCurrentTabByConversationId,
+      displayedCurrentTabByConversationId: state.displayedCurrentTabByConversationId,
     })
   }, [
     state.activeConversationIdByBrowserTabId,
     state.conversationHistoryByScopeId,
     state.conversationsByScopeId,
+    state.dismissedCurrentTabByConversationId,
+    state.displayedCurrentTabByConversationId,
     state.projectsById,
+    state.runtimeByConversationId,
     tabExtrasSnapshot,
   ])
 

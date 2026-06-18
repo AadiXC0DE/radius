@@ -1,7 +1,7 @@
 {
   "name": "solbrowser",
   "productName": "Sol",
-  "version": "0.1.49",
+  "version": "0.1.50",
   "private": true,
   "packageManager": "pnpm@10.24.0",
   "type": "module",
@@ -10,7 +10,7 @@
     "predev": "pnpm build:release-kit-sdk && pnpm build:native:addons && pnpm build:internal-pages && pnpm build:sol-core-extension && pnpm build:pi-runtime-extension",
     "dev": "sh -c 'unset USE_LOCAL_LINK_ELECTRON ELECTRON_OVERRIDE_DIST_PATH; export NODE_PATH=\"$PWD/node_modules${NODE_PATH:+:$NODE_PATH}\"; export ELECTRON_EXEC_PATH=\"$(node ./scripts/resolve-electron-exec-path.cjs)\"; exec electron-vite dev'",
     "dev:pi-oauth-page": "tsx scripts/preview-pi-oauth-page.ts",
-    "dev:internal-pages": "INTERNAL_PAGE=${INTERNAL_PAGE:-newtab} vite build --watch --config internal-pages.vite.config.ts",
+    "dev:internal-pages": "INTERNAL_PAGE=${INTERNAL_PAGE:-chat} vite build --watch --config internal-pages.vite.config.ts",
     "build": "pnpm build:release-kit-sdk && pnpm build:native:addons && electron-vite build && pnpm build:internal-pages && pnpm build:sol-core-extension && pnpm build:pi-runtime-extension && pnpm lint:release-packaging",
     "build:mac": "./scripts/build-mac.sh",
     "build:mac:no-notarize": "./scripts/build-mac.sh --no-notarize",
@@ -47,7 +47,7 @@
     "test:worktrees": "tsx --tsconfig tsconfig.test.json --test test/worktrees/*.test.ts",
     "test:memory": "tsx --test test/memory/*.test.ts",
     "test:release-packaging": "node --test test/packaging/*.test.mjs",
-    "start": "sh -c 'unset USE_LOCAL_LINK_ELECTRON ELECTRON_EXEC_PATH ELECTRON_OVERRIDE_DIST_PATH; INTERNAL_PAGE_SCHEME_ARGS=\"--standard-schemes=sol --secure-schemes=sol --cors-schemes=sol --fetch-schemes=sol\"; exec electron . $INTERNAL_PAGE_SCHEME_ARGS'",
+    "start": "sh -c 'unset USE_LOCAL_LINK_ELECTRON ELECTRON_EXEC_PATH ELECTRON_OVERRIDE_DIST_PATH; exec electron .'",
     "start:fresh": "pnpm build && pnpm start",
     "release:dry-run": "pnpm build:mac:unsigned"
   },

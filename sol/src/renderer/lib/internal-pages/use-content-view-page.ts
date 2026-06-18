@@ -16,8 +16,8 @@ import type {
 
 interface UseContentViewPageResult<P extends InternalPage> {
   // Bridge metadata for the active internal page. `null` if the bridge has
-  // not been injected (should never happen for pages served through the
-  // `contentViewPages` registration; only relevant for SSR-style mounts).
+  // not been injected (should never happen for Sol Core extension surfaces;
+  // only relevant for SSR-style mounts).
   info: ContentViewInternalPageInfo | null
   // Send a message to the embedder. Channel must be declared in the
   // contract's `pageMessages`; payload is type-checked against the

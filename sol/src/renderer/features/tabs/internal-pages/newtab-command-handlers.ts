@@ -46,6 +46,7 @@ interface NewtabCommandCallbacks {
   state: NewtabCommandHandlerState
   onOpenUrl: (url: string, options?: { fullscreen?: boolean }) => void
   onOpenUrlInSplit: (url: string) => void
+  onCloseBrowserTab: (request: { browserTabId: number }) => void
   onTerminalFocusChanged: (request: { browserTabId: number; focused: boolean }) => void
   onStartChat: (request: NewtabStartChatRequest) => void
   onAttachFiles: (request: { browserTabId: number }) => void
@@ -82,6 +83,7 @@ const PAGE_MESSAGE_CHANNELS = [
   'chat:select-recent-project',
   'newtab:open-url',
   'newtab:open-url-in-split',
+  'terminal:close-browser-tab',
   'terminal:focus-changed',
   'newtab:start-chat',
   'newtab:attach-files',
@@ -106,6 +108,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     state,
     onOpenUrl,
     onOpenUrlInSplit,
+    onCloseBrowserTab,
     onTerminalFocusChanged,
     onStartChat,
     onAttachFiles,
@@ -137,6 +140,12 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     const url = String(payload?.url || '')
     if (duplicate) return
     if (url) onOpenUrlInSplit(resolveInternalPageAlias(url))
+  }
+
+  const handleCloseBrowserTab = (rawPayload: unknown) => {
+    const duplicate = shouldSkipDuplicateMessage('terminal:close-browser-tab', rawPayload)
+    if (duplicate) return
+    onCloseBrowserTab({ browserTabId: activeWebContents.id })
   }
 
   const handleTerminalFocusChanged = (rawPayload: unknown) => {
@@ -273,6 +282,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     'chat:select-recent-project': handleSelectRecentProject,
     'newtab:open-url': handleOpenUrl,
     'newtab:open-url-in-split': handleOpenUrlInSplit,
+    'terminal:close-browser-tab': handleCloseBrowserTab,
     'terminal:focus-changed': handleTerminalFocusChanged,
     'newtab:start-chat': handleStartChat,
     'newtab:attach-files': handleAttachFiles,

@@ -40,6 +40,22 @@ test('tab selected chat ids are session-scoped when loading persisted chat state
           persistenceRootPath: '/tmp/project',
         },
       },
+      runtimeByConversationId: {
+        'chat:persisted': {
+          provider: 'pi',
+          model: 'openai-codex/gpt-5.5',
+          permissionMode: 'ask',
+        },
+      },
+      dismissedCurrentTabByConversationId: {
+        'chat:persisted': true,
+      },
+      displayedCurrentTabByConversationId: {
+        'chat:persisted': {
+          url: 'https://example.com/',
+          title: 'Example',
+        },
+      },
     }),
   )
 
@@ -51,6 +67,13 @@ test('tab selected chat ids are session-scoped when loading persisted chat state
     assert.equal(state.tabExtrasById[1]?.projectPath, '/tmp/project')
     assert.equal(state.tabExtrasById[1]?.persistenceRootPath, '/tmp/project')
     assert.equal(state.tabExtrasById[1]?.activeConversationId, undefined)
+    assert.equal(state.runtimeByConversationId['chat:persisted']?.model, 'openai-codex/gpt-5.5')
+    assert.equal(state.runtimeByConversationId['chat:persisted']?.permissionMode, 'ask')
+    assert.equal(state.dismissedCurrentTabByConversationId['chat:persisted'], true)
+    assert.deepEqual(state.displayedCurrentTabByConversationId['chat:persisted'], {
+      url: 'https://example.com/',
+      title: 'Example',
+    })
   } finally {
     if (previousWindow === undefined) {
       delete (globalThis as { window?: unknown }).window

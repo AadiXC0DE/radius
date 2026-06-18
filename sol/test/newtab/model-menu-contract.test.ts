@@ -235,10 +235,11 @@ test('newtab command-o opens the project folder picker', async () => {
   assert.match(newtabSource, /sendNewtabAttachProject\(post\)/)
 })
 
-test('internal-page cache tracks sibling newtab source imported by chat', async () => {
+test('internal-page cache tracks Sol Core source pages and sibling newtab source imported by chat', async () => {
   const buildScriptSource = await readFile(buildInternalPagesScriptPath, 'utf8')
 
-  assert.match(buildScriptSource, /STAMP_VERSION = 2/)
+  assert.match(buildScriptSource, /STAMP_VERSION = 3/)
+  assert.match(buildScriptSource, /sol-core-surfaces/)
   assert.match(buildScriptSource, /'src\/renderer\/internal-pages'/)
 })
 

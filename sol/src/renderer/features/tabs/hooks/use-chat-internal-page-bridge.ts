@@ -22,6 +22,10 @@ import type { ActiveConversationIdentity } from '@renderer/features/chat/context
 import { setBrowserShellChatContext } from '@renderer/features/chat/host/browser-shell-chat-context-registry'
 import { BrowserShellStreamingSessionService } from '@renderer/features/chat/host/browser-shell-streaming-session'
 import { browserShellSolTurnStore } from '@renderer/features/chat/host/browser-shell-sol-turn-store'
+import {
+  hydrateBrowserShellChatTurnJournal,
+  subscribeHydratedBrowserShellActiveTurn,
+} from '@renderer/features/chat/host/browser-shell-chat-turn-hydration'
 import { browserShellChatPersistence } from '@renderer/features/chat/transport/browser-shell-chat-persistence'
 import { debugChatSend as logChatSendDebug, warnChatSend as warnChatSendDebug } from '@renderer/features/chat/debug/chat-send-debug-log'
 import { stripTransientAttachmentData } from '@renderer/features/chat/input/browser-shell-image-attachments'
@@ -169,7 +173,14 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
     }
   }
   if (
-    (type === 'cancel' || type === 'continue' || type === 'pick-files' || type === 'set-draft' || type === 'update-runtime') &&
+    (
+      type === 'cancel' ||
+      type === 'continue' ||
+      type === 'pick-files' ||
+      type === 'set-draft' ||
+      type === 'update-runtime' ||
+      type === 'update-label'
+    ) &&
     typeof message.chatId === 'string'
   ) {
     if (type === 'set-draft') {
@@ -178,6 +189,11 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
     if (type === 'update-runtime') {
       const runtime = toMessagePayload(message.runtime)
       return { type, chatId: message.chatId, runtime }
+    }
+    if (type === 'update-label') {
+      const label = typeof message.label === 'string' ? message.label.trim() : ''
+      if (!label) return null
+      return { type, chatId: message.chatId, label }
     }
     return { type, chatId: message.chatId }
   }
@@ -337,12 +353,14 @@ export function useChatInternalPageBridge({
     conversationFaviconStatusById,
     pendingSeedByBrowserTabId,
     pendingSeedHtmlContentByBrowserTabId,
+    pendingSeedImageAttachmentsByBrowserTabId,
     pendingSeedMentionContextsByBrowserTabId,
     getBrowserTabExtras,
     resolveChatContext,
     selectConversationForTab,
     setRuntimeSelection,
     markConversationMessageActivity,
+    updateConversationLabel,
     updateConversationInputState,
   } = useBrowserShellChatHost()
 
@@ -374,6 +392,7 @@ export function useChatInternalPageBridge({
     if (!wc || !activeTab) return
     let unsubscribeSession: (() => void) | null = null
     let unsubscribeSolTurn: (() => void) | null = null
+    let unsubscribeHydratedActiveTurn: (() => void) | null = null
     let saveTimer: ReturnType<typeof setTimeout> | null = null
     let selectedSession:
       | {
@@ -506,6 +525,54 @@ export function useChatInternalPageBridge({
       }, 250)
     }
 
+    const bindHydratedActiveTurn = (
+      context: NonNullable<ReturnType<typeof resolveChatContext>>,
+    ) => {
+      unsubscribeHydratedActiveTurn?.()
+      unsubscribeHydratedActiveTurn = subscribeHydratedBrowserShellActiveTurn({
+        scopeId: context.identity.scopeId,
+        sessionId: context.identity.sessionId,
+      })
+    }
+
+    const hydrateTurnJournal = async (
+      selected: ActiveConversationIdentity,
+      context: NonNullable<ReturnType<typeof resolveChatContext>>,
+      seed?: ChatPageSeedSnapshot,
+    ) => {
+      const existingTurnSnapshot = browserShellSolTurnStore.getSnapshot(
+        context.identity.scopeId,
+        context.identity.sessionId,
+      )
+      if (existingTurnSnapshot.activeTurnHydrated && existingTurnSnapshot.isStreaming) {
+        bindHydratedActiveTurn(context)
+      }
+      if (existingTurnSnapshot.isStreaming || existingTurnSnapshot.state.events.length > 0) return
+
+      try {
+        const hydrated = await hydrateBrowserShellChatTurnJournal({
+          conversationId: selected.conversation.id,
+          scopeId: context.identity.scopeId,
+          sessionId: context.identity.sessionId,
+        })
+        if (!hydrated) return
+        bindHydratedActiveTurn(context)
+        sendChatSnapshot(
+          selected.conversation.id,
+          true,
+          selected.conversation.label,
+          selected,
+          context,
+          seed,
+        )
+      } catch (error) {
+        warnChatSendDebug('chat-bridge:hydrate-turn-journal-failed', {
+          chatId: selected.conversation.id,
+          message: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
+
     const bindLiveSession = async (
       selected: ActiveConversationIdentity,
       context: NonNullable<ReturnType<typeof resolveChatContext>>,
@@ -570,6 +637,7 @@ export function useChatInternalPageBridge({
           )
         },
       )
+      void hydrateTurnJournal(selected, context, seed)
 
       const existingMessages = BrowserShellStreamingSessionService.getMessages(
         context.identity.scopeId,
@@ -621,10 +689,12 @@ export function useChatInternalPageBridge({
       if (!prompt) return undefined
       const mentionContexts = pendingSeedMentionContextsByBrowserTabId[browserTabId] ?? []
       const htmlContent = pendingSeedHtmlContentByBrowserTabId[browserTabId]?.trim()
+      const imageAttachments = pendingSeedImageAttachmentsByBrowserTabId[browserTabId] ?? []
       return {
         prompt,
         ...(mentionContexts.length ? { mentionContexts } : {}),
         ...(htmlContent ? { htmlContent } : {}),
+        ...(imageAttachments.length ? { imageAttachments } : {}),
       }
     }
 
@@ -875,6 +945,12 @@ export function useChatInternalPageBridge({
         }
       } else if (command.type === 'update-runtime') {
         setRuntimeSelection(command.chatId, command.runtime)
+      } else if (command.type === 'update-label') {
+        const label = command.label.trim()
+        if (!label) return
+        const selected = selectConversationForTab({ ...getRequest(), conversationId: command.chatId })
+        if (!selected) return
+        updateConversationLabel(selected.scopeId, selected.conversation.id, label)
       } else if (command.type === 'cancel') {
         const session = ensureCommandSession(command.chatId)
         if (session) {
@@ -952,6 +1028,7 @@ export function useChatInternalPageBridge({
     return () => {
       unsubscribeSession?.()
       unsubscribeSolTurn?.()
+      unsubscribeHydratedActiveTurn?.()
       if (saveTimer) clearTimeout(saveTimer)
       for (const cleanup of commandCleanups) cleanup()
     }
@@ -967,12 +1044,14 @@ export function useChatInternalPageBridge({
     openChatSplit,
     pendingSeedByBrowserTabId,
     pendingSeedHtmlContentByBrowserTabId,
+    pendingSeedImageAttachmentsByBrowserTabId,
     pendingSeedMentionContextsByBrowserTabId,
     profilePayload,
     conversationFaviconStatusById,
     resolveChatContext,
     selectConversationForTab,
     setRuntimeSelection,
+    updateConversationLabel,
     updateConversationInputState,
   ])
 }

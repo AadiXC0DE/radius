@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto'
 
 import { registerDownloadsForSession } from '@main/features/downloads/session'
 import { registerDisplayMediaForSession } from '@main/features/profiles/session/display-media'
-import { registerInternalPagesForSession } from '@main/lib/internal-pages/register-internal-pages'
 import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
 import { PRIVATE_EXTENSION_ACCESS_POLICY } from '@shared/profiles/extension-access'
 import {
@@ -71,7 +70,6 @@ function enablePrivateBrowsingSession(profile: BrowserShellProfileRecord): void 
   privateSession.setChromeWebUIEnabled?.(true)
   registerDisplayMediaForSession(privateSession)
   registerDownloadsForSession(privateSession, profile.partition)
-  void registerInternalPagesForSession(privateSession)
 }
 
 export function createPrivateBrowsingProfile(

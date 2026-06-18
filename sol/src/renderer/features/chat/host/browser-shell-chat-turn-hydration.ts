@@ -1,0 +1,110 @@
+import { browserShellSolTurnStore } from './browser-shell-sol-turn-store'
+
+export interface BrowserShellChatTurnSessionRef {
+  scopeId: string
+  sessionId: string
+}
+
+export interface BrowserShellChatTurnHydrationRef extends BrowserShellChatTurnSessionRef {
+  conversationId: string
+  shouldHydrate?: () => boolean
+}
+
+export function subscribeHydratedBrowserShellActiveTurn({
+  scopeId,
+  sessionId,
+}: BrowserShellChatTurnSessionRef): (() => void) | null {
+  const snapshot = browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
+  const activeTurnId = snapshot.activeTurnId
+  if (!snapshot.activeTurnHydrated || !snapshot.isStreaming || !activeTurnId) return null
+
+  let disposed = false
+  const latestSeq = () => {
+    const current = browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
+    return current.state.events.reduce((max, event) => (
+      event.turnId === activeTurnId ? Math.max(max, event.seq) : max
+    ), 0)
+  }
+  const applyEvents = (
+    events: Parameters<typeof browserShellSolTurnStore.applyEvents>[0]['events'],
+  ) => {
+    if (disposed || events.length === 0) return
+    browserShellSolTurnStore.applyEvents({
+      scopeId,
+      sessionId,
+      turnId: activeTurnId,
+      events,
+      isStreaming: true,
+    })
+  }
+  const endTurn = (
+    end: Parameters<typeof browserShellSolTurnStore.endTurn>[0]['end'],
+  ) => {
+    if (disposed) return
+    browserShellSolTurnStore.endTurn({
+      scopeId,
+      sessionId,
+      turnId: activeTurnId,
+      end,
+    })
+  }
+  const resume = async () => {
+    try {
+      const response = await window.browserShell.chatTurnResume({
+        turnId: activeTurnId,
+        afterSeq: latestSeq(),
+      })
+      if (!response.ok || disposed) return
+      applyEvents(response.events)
+      if (response.end) endTurn(response.end)
+    } catch {
+      // The normal transport path owns user-facing errors. Resume only keeps
+      // recovered active turns live after a renderer or internal-page refresh.
+    }
+  }
+
+  const offEvents = window.browserShell.onChatTurnEvents(activeTurnId, (payload) => {
+    applyEvents(payload.events)
+  })
+  const offEnd = window.browserShell.onChatTurnEnd(activeTurnId, endTurn)
+  const poll = window.setInterval(() => {
+    void resume()
+  }, 2_000)
+  void resume()
+
+  return () => {
+    disposed = true
+    offEvents()
+    offEnd()
+    window.clearInterval(poll)
+  }
+}
+
+export async function hydrateBrowserShellChatTurnJournal({
+  conversationId,
+  shouldHydrate,
+  scopeId,
+  sessionId,
+}: BrowserShellChatTurnHydrationRef): Promise<boolean> {
+  const existingTurnSnapshot = browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
+  if (existingTurnSnapshot.isStreaming || existingTurnSnapshot.state.events.length > 0) {
+    return false
+  }
+
+  const response = await window.browserShell.chatTurnHydrate({ conversationId })
+  if (!response.ok || response.turns.length === 0) return false
+  if (shouldHydrate && !shouldHydrate()) return false
+
+  browserShellSolTurnStore.hydrateSession({
+    scopeId,
+    sessionId,
+    turns: response.turns.map((turn) => ({
+      turnId: turn.turnId,
+      requestId: turn.requestId,
+      status: turn.status,
+      events: turn.events,
+      end: turn.end,
+    })),
+  })
+  return true
+}
