@@ -153,9 +153,13 @@ import {
 import {
   BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL,
   BOOKMARKS_HIDE_POPOVER_CHANNEL,
+  BOOKMARKS_OVERFLOW_MENU_HIDE_CHANNEL,
+  BOOKMARKS_OVERFLOW_MENU_SHOW_CHANNEL,
   BOOKMARKS_SHOW_POPOVER_CHANNEL,
   type BookmarkContextMenuShowRequest,
   type BookmarkContextMenuShowResponse,
+  type BookmarkOverflowMenuShowRequest,
+  type BookmarkOverflowMenuShowResponse,
   type BookmarkPopoverHideRequest,
   type BookmarkPopoverShowRequest,
   type BookmarkPopoverShowResponse,
@@ -1335,6 +1339,15 @@ export const browserShell = {
       BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL,
       request,
     ) as Promise<BookmarkContextMenuShowResponse>
+  },
+  showBookmarkOverflowMenu: (request: BookmarkOverflowMenuShowRequest) => {
+    return ipcRenderer.invoke(
+      BOOKMARKS_OVERFLOW_MENU_SHOW_CHANNEL,
+      request,
+    ) as Promise<BookmarkOverflowMenuShowResponse>
+  },
+  hideBookmarkOverflowMenu: () => {
+    return ipcRenderer.invoke(BOOKMARKS_OVERFLOW_MENU_HIDE_CHANNEL) as Promise<boolean>
   },
 
   showSiteMenu: (request: SiteMenuShowRequest) => {

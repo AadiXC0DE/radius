@@ -119,6 +119,8 @@ import type {
 import type {
   BookmarkContextMenuShowRequest,
   BookmarkContextMenuShowResponse,
+  BookmarkOverflowMenuShowRequest,
+  BookmarkOverflowMenuShowResponse,
   BookmarkPopoverHideRequest,
   BookmarkPopoverShowRequest,
   BookmarkPopoverShowResponse,
@@ -1276,6 +1278,10 @@ declare global {
       showBookmarkContextMenu: (
         request: BookmarkContextMenuShowRequest,
       ) => Promise<BookmarkContextMenuShowResponse>
+      showBookmarkOverflowMenu: (
+        request: BookmarkOverflowMenuShowRequest,
+      ) => Promise<BookmarkOverflowMenuShowResponse>
+      hideBookmarkOverflowMenu: () => Promise<boolean>
 
       showSiteMenu: (request: SiteMenuShowRequest) => Promise<SiteMenuShowResponse>
       showSiteCertificatePanel: (
