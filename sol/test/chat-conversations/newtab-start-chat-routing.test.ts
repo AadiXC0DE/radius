@@ -148,7 +148,7 @@ test('Sol Core chat page owns the former newtab UI and conversation chats', () =
   assert.match(chatPageSource, /surface: 'chat'/)
   assert.match(projectGitBridgeSource, /'chat:project-branch-checkout'/)
   assert.match(chatContractSource, /'chat:project-branches-refresh': channel/)
-  assert.match(chatPageSource, /if \(isDefault \|\| !canPrompt\) \{[\s\S]*setDefaultBrowserPromptState\('dismissed'\)/)
+  assert.match(chatPageSource, /setDefaultBrowserPromptState\(\(current\) => \{[\s\S]*if \(isDefault \|\| !canPrompt\) return 'dismissed'/)
   assert.match(chatPageSource, /data-internal-chat-start-transition/)
   assert.match(chatPageSource, /sessionLifecycle=\{isStartTransitioning \? \{/)
   assert.match(
@@ -265,6 +265,8 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   const turnHydrationSource = readSolSource('src/renderer/features/chat/host/browser-shell-chat-turn-hydration.ts')
   const chatContractSource = readSolSource('src/shared/internal-pages/contracts/chat.ts')
   const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
+  const hostSyncSource = readSolSource('src/renderer/features/tabs/hooks/use-active-tab-host-sync.ts')
+  const chatHostSelectorsSource = readSolSource('src/renderer/features/chat/host/browser-shell-chat-host-selectors.ts')
 
   assert.match(bridgeSource, /chat:snapshot/)
   assert.match(bridgeSource, /chat:command/)
@@ -284,6 +286,9 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(bridgeSource, /updateConversationLabel\(/)
   assert.match(bridgeSource, /chat-bridge:send-message-resolved[\s\S]*sendChatSnapshot/)
   assert.match(bridgeSource, /chat-bridge:send-message-rejected[\s\S]*sendChatSnapshot/)
+  assert.match(bridgeSource, /browserTabsRef\.current = browserTabs/)
+  assert.match(bridgeSource, /resolveChatContext\(selected, \{ browserTabs: browserTabsRef\.current \}\)/)
+  assert.doesNotMatch(bridgeSource, /refreshSelectedChatSnapshotRef/)
   assert.match(
     bridgeSource,
     /selectedSessionStillCurrent[\s\S]*selectedSession\.context\.identity\.scopeId === context\.identity\.scopeId[\s\S]*selectedSession\.context\.identity\.projectPath === context\.identity\.projectPath/,
@@ -328,6 +333,12 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(chatPageSource, /clientMessageId/)
   assert.match(chatPageSource, /pendingSeed/)
   assert.match(chatPageSource, /imageAttachments: seed\.imageAttachments/)
+  assert.match(chatPageSource, /favicon: tab\.favicon/)
+  assert.doesNotMatch(hostSyncSource, /ensureFaviconDataUri/)
+  assert.doesNotMatch(hostSyncSource, /resolvedFaviconByRaw/)
+  assert.match(hostSyncSource, /favicon: rawFavicon \? getCachedFaviconDataUri\(rawFavicon\) : undefined/)
+  assert.doesNotMatch(hostSyncSource, /getCachedFaviconDataUri\(rawFavicon\) \?\? rawFavicon/)
+  assert.match(chatHostSelectorsSource, /favicon: tab\.favicon/)
   assert.match(chatPageSource, /loadChatPageState/)
   assert.match(chatPageSource, /saveChatPageState/)
   assert.match(

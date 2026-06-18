@@ -157,7 +157,7 @@ test('buildAllTabsMentionContent produces a TipTap node with comma-encoded tabId
     label: 'All',
     tabIds: [1, 2, 3],
     tabs: [
-      { tabId: 1, title: 'A', url: 'https://a', favicon: undefined, active: true },
+      { tabId: 1, title: 'A', url: 'https://a', favicon: 'data:image/png;base64,a', active: true },
       { tabId: 2, title: 'B', url: 'https://b', favicon: undefined, active: false },
       { tabId: 3, title: 'C', url: 'https://c', favicon: undefined, active: false },
     ],
@@ -167,6 +167,7 @@ test('buildAllTabsMentionContent produces a TipTap node with comma-encoded tabId
   assert.equal(node.attrs.kind, 'all-tabs')
   assert.equal(node.attrs.tabIds, 'tab:1,tab:2,tab:3')
   assert.match(node.attrs.tabContexts, /"url":"https:\/\/a"/)
+  assert.match(node.attrs.tabContexts, /"favicon":"data:image\/png;base64,a"/)
 })
 
 test('buildTabGroupMentionContent stamps the group id + tabIds', () => {
@@ -176,7 +177,7 @@ test('buildTabGroupMentionContent stamps the group id + tabIds', () => {
     label: 'Foo',
     tabIds: [9, 11],
     tabs: [
-      { tabId: 9, title: 'Nine', url: 'https://nine.test', favicon: undefined, active: false },
+      { tabId: 9, title: 'Nine', url: 'https://nine.test', favicon: 'data:image/png;base64,nine', active: false },
       {
         tabId: 11,
         title: 'Eleven',
@@ -190,6 +191,7 @@ test('buildTabGroupMentionContent stamps the group id + tabIds', () => {
   assert.equal(node.attrs.kind, 'tab-group')
   assert.equal(node.attrs.tabIds, 'tab:9,tab:11')
   assert.match(node.attrs.tabContexts, /"tabId":"tab:11"/)
+  assert.match(node.attrs.tabContexts, /"favicon":"data:image\/png;base64,nine"/)
 })
 
 test('extract → partition → descriptorToTabAttachment for an all-tabs chip', () => {

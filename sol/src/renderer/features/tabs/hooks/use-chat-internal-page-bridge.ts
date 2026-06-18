@@ -17,7 +17,10 @@ import type {
 import { parseChatPageUrl } from '@shared/chat/chat-url'
 import type { BrowserShellPermissionReplyPayload } from '@shared/chat/contracts'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
-import { useBrowserShellChatHost } from '@renderer/features/chat/host/browser-shell-chat-host'
+import {
+  useBrowserShellChatHost,
+  type BrowserShellHostBrowserTab,
+} from '@renderer/features/chat/host/browser-shell-chat-host'
 import type { ActiveConversationIdentity } from '@renderer/features/chat/context/chat-conversations-state'
 import { setBrowserShellChatContext } from '@renderer/features/chat/host/browser-shell-chat-context-registry'
 import { BrowserShellStreamingSessionService } from '@renderer/features/chat/host/browser-shell-streaming-session'
@@ -320,14 +323,18 @@ function toConversationSnapshot(identity: ActiveChatIdentity): ChatPageConversat
 export function useChatInternalPageBridge({
   activeTab,
   activeWebContents,
+  browserTabs = [],
   openChatInCurrentTab,
   openChatSplit,
 }: {
   activeTab: BrowserTab | null
   activeWebContents: WebContentsHandle | null
+  browserTabs?: readonly BrowserShellHostBrowserTab[]
   openChatInCurrentTab: (options?: { browserTabId?: number; navigationMode?: 'push' | 'replace' }) => Promise<number | null>
   openChatSplit: (options?: { chatId?: string }) => Promise<number | null>
 }) {
+  const browserTabsRef = React.useRef(browserTabs)
+  browserTabsRef.current = browserTabs
   const currentProfile = useCurrentProfile()
   const privateBrowsing = currentProfile?.offTheRecord === true
   const { effectiveTheme } = useAppearance({
@@ -697,6 +704,8 @@ export function useChatInternalPageBridge({
         ...(imageAttachments.length ? { imageAttachments } : {}),
       }
     }
+    const resolveSelectedChatContext = (selected: ActiveConversationIdentity | null | undefined) =>
+      resolveChatContext(selected, { browserTabs: browserTabsRef.current })
 
     const handleReady = (chatId: string | null) => {
       logChatSendDebug('chat-bridge:ready', {
@@ -722,7 +731,7 @@ export function useChatInternalPageBridge({
         return
       }
       const selected = selectConversationForTab({ ...getRequest(), conversationId: chatId })
-      const context = resolveChatContext(selected)
+      const context = resolveSelectedChatContext(selected)
       const seed = getPendingSeedForBrowserTab(activeTab.tabId)
       logChatSendDebug('chat-bridge:ready-chat-selected', {
         browserTabId: activeTab.tabId,
@@ -749,8 +758,9 @@ export function useChatInternalPageBridge({
 
     const ensureCommandSession = (chatId: string) => {
       const selected = selectConversationForTab({ ...getRequest(), conversationId: chatId })
-      const context = selected ? resolveChatContext(selected) : null
+      const context = selected ? resolveSelectedChatContext(selected) : null
       const selectedSessionStillCurrent =
+        selected !== null &&
         selectedSession?.identity.conversation.id === chatId &&
         context !== null &&
         selectedSession.context.identity.scopeId === context.identity.scopeId &&
@@ -767,6 +777,8 @@ export function useChatInternalPageBridge({
           projectPath: selectedSession.context.identity.projectPath ?? null,
           cwdPath: selectedSession.context.identity.cwdPath ?? null,
         })
+        selectedSession = { identity: selected, context }
+        setBrowserShellChatContext(context.identity.scopeId, context.identity.sessionId, context)
         return selectedSession
       }
       logChatSendDebug('chat-bridge:ensure-session-refresh', {

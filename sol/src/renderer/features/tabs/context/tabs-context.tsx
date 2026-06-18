@@ -17,7 +17,10 @@ import type {
 import { flattenLeaves } from '@renderer/features/tabs/lib/tab-slots'
 import { useTabSwitcher } from '@renderer/features/tabs/hooks/use-tab-switcher'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
-import { useActiveTabHostSync } from '@renderer/features/tabs/hooks/use-active-tab-host-sync'
+import {
+  browserHostTabFromBrowserTab,
+  useActiveTabHostSync,
+} from '@renderer/features/tabs/hooks/use-active-tab-host-sync'
 import { useChatTabDisplayMetadata } from '@renderer/features/tabs/hooks/use-chat-tab-display-metadata'
 import { useChatInternalPageBridge } from '@renderer/features/tabs/hooks/use-chat-internal-page-bridge'
 import {
@@ -1024,10 +1027,15 @@ export function TabsContextProvider({
     return tabId
   }, [openWorkspaceTab, projectsById, removeBrowserTab, runtime])
 
+  const hostBrowserTabs = useMemo(
+    () => runtime.browser.tabs.map(browserHostTabFromBrowserTab),
+    [runtime.browser.tabs],
+  )
   useActiveTabHostSync(runtime.browser.tabs, activeTab)
   useChatInternalPageBridge({
     activeTab,
     activeWebContents: runtime.activeWebContents,
+    browserTabs: hostBrowserTabs,
     openChatSplit,
     openChatInCurrentTab,
   })
