@@ -5,7 +5,7 @@ import {
   DEFAULT_BROWSER_SCHEMES,
   createDefaultBrowserStatus,
   selectDefaultBrowserRegistrationSchemes,
-} from '../../src/main/lib/default-browser'
+} from '../../src/main/features/default-browser/default-browser-selection'
 
 test('macOS default-browser registration selects one scheme per user prompt', () => {
   assert.deepEqual(

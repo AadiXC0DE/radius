@@ -149,20 +149,17 @@ import {
   type BrowserShellExtensionInstallConfirmRequest,
   type BrowserShellExtensionInstallConfirmResponse,
 } from '@shared/browser-extensions/install-contracts'
-import {
-  DEFAULT_BROWSER_GET_STATUS_CHANNEL,
-  DEFAULT_BROWSER_SET_CHANNEL,
-  type DefaultBrowserStatus,
-  type SetDefaultBrowserResponse,
-} from '@shared/default-browser/contracts'
 import { installApplicationMenu } from '@main/lib/application-menu'
 import {
-  DEFAULT_BROWSER_SCHEMES,
-  createDefaultBrowserStatus,
-  selectDefaultBrowserRegistrationSchemes,
-  type DefaultBrowserScheme,
-  type DefaultBrowserProtocolStatus,
-} from '@main/lib/default-browser'
+  extractDefaultBrowserUrlsFromArgv,
+  getDefaultBrowserStatus,
+  handleDefaultBrowserOpenUrl,
+  markDefaultBrowserUrlRoutingReady,
+  openDefaultBrowserUrl,
+  registerDefaultBrowserHandlers,
+  setDefaultBrowser,
+  startDefaultBrowserDebugServer,
+} from '@main/features/default-browser/default-browser'
 import { setIsBrowserShellWindow } from '@main/lib/browser-shell-windows'
 import {
   registerBrowserShortcuts,
@@ -1476,48 +1473,15 @@ function registerSettingsHandlers(): void {
   })
 }
 
-const DEFAULT_BROWSER_DEBUG_PORT = Number(process.env.SOL_DEFAULT_BROWSER_DEBUG_PORT || 0)
 const BROWSER_SHELL_DEBUG_LOG_PORT = Number(process.env.SOL_DEBUG_LOG_PORT || 0)
 
-let defaultBrowserDebugServer: Server | null = null
-const pendingDefaultBrowserUrls: string[] = []
-const MAX_PENDING_DEFAULT_BROWSER_URLS = 32
-let defaultBrowserSetRequestId = 0
-let defaultBrowserUrlRoutingReady = false
 let workOSAuthRoutingReady = false
 const pendingWorkOSAuthCallbackUrls: string[] = []
 let browserShellDebugLogServer: Server | null = null
-const defaultBrowserDebugEvents: Array<{
-  timestamp: string
-  event: string
-  detail: Record<string, unknown>
-}> = []
 const browserShellDebugLogEvents: Array<{
   timestamp: string
   payload: BrowserShellDebugLogPayload
 }> = []
-
-function recordDefaultBrowserDebugEvent(event: string, detail: Record<string, unknown>): void {
-  const entry = {
-    timestamp: new Date().toISOString(),
-    event,
-    detail,
-  }
-  defaultBrowserDebugEvents.push(entry)
-  if (defaultBrowserDebugEvents.length > 80) defaultBrowserDebugEvents.shift()
-  console.info('[browser-shell:default-browser]', event, detail)
-}
-
-function describeDefaultBrowserRuntime(): Record<string, unknown> {
-  return {
-    platform: process.platform,
-    isPackaged: app.isPackaged,
-    appName: app.getName(),
-    appPath: app.getAppPath(),
-    exePath: app.getPath('exe'),
-    processExecPath: process.execPath,
-  }
-}
 
 function recordChatSendDebugEvent(event: string, detail: Record<string, unknown> = {}): void {
   console.info('[browser-shell:chat-send-debug]', event, detail)
@@ -1549,157 +1513,13 @@ function summarizeChatTurnStartRequest(request: BrowserShellChatTurnStartRequest
   }
 }
 
-function readDefaultBrowserProtocolStatus(): DefaultBrowserProtocolStatus {
-  return Object.fromEntries(
-    DEFAULT_BROWSER_SCHEMES.map((scheme) => [scheme, app.isDefaultProtocolClient(scheme)]),
-  ) as DefaultBrowserProtocolStatus
-}
-
-function getDefaultBrowserStatus(): DefaultBrowserStatus {
-  const protocols = readDefaultBrowserProtocolStatus()
-  const status = createDefaultBrowserStatus(protocols)
-  recordDefaultBrowserDebugEvent('status', {
-    ...status,
-    protocols,
-    appName: app.getName(),
-  })
-  return status
-}
-
-function isDefaultBrowserNavigationUrl(value: string): boolean {
-  try {
-    const url = new URL(value)
-    return DEFAULT_BROWSER_SCHEMES.includes(url.protocol.replace(':', '') as (typeof DEFAULT_BROWSER_SCHEMES)[number])
-  } catch {
-    return false
-  }
-}
-
-function describeDefaultBrowserNavigationUrl(value: string): Record<string, unknown> {
-  try {
-    const url = new URL(value)
-    return {
-      origin: url.origin,
-      pathname: url.pathname,
-      queryKeys: Array.from(new Set(url.searchParams.keys())).sort(),
-      urlLength: value.length,
-    }
-  } catch {
-    return {
-      invalidUrl: true,
-      urlLength: value.length,
-    }
-  }
-}
-
-function openDefaultBrowserUrl(url: string): void {
-  if (!isDefaultBrowserNavigationUrl(url)) {
-    recordDefaultBrowserDebugEvent('incoming-url-ignored', describeDefaultBrowserNavigationUrl(url))
-    return
-  }
-
-  if (!app.isReady() || !defaultBrowserUrlRoutingReady) {
-    // Bound the queue and drop duplicates so a slow or failed startup can't grow it
-    // without limit; if the cap is exceeded, keep the most recent URLs.
-    if (!pendingDefaultBrowserUrls.includes(url)) {
-      pendingDefaultBrowserUrls.push(url)
-      if (pendingDefaultBrowserUrls.length > MAX_PENDING_DEFAULT_BROWSER_URLS) {
-        pendingDefaultBrowserUrls.shift()
-      }
-    }
-    recordDefaultBrowserDebugEvent('incoming-url-queued', describeDefaultBrowserNavigationUrl(url))
-    return
-  }
-
-  const profileId = resolveProfileId()
-  recordDefaultBrowserDebugEvent('incoming-url-opened', {
-    ...describeDefaultBrowserNavigationUrl(url),
-    profileId,
-  })
-  openUrlInProfile(profileId, url)
-}
-
-function flushPendingDefaultBrowserUrls(): void {
-  if (pendingDefaultBrowserUrls.length === 0) return
-  const urls = pendingDefaultBrowserUrls.splice(0)
-  for (const url of urls) {
-    openDefaultBrowserUrl(url)
-  }
-}
-
-function extractDefaultBrowserUrlsFromArgv(argv: readonly string[]): string[] {
-  return argv.filter(isDefaultBrowserNavigationUrl)
-}
-
-function registerDefaultBrowserHandlers(): void {
-  ipcMain.handle(DEFAULT_BROWSER_GET_STATUS_CHANNEL, () => getDefaultBrowserStatus())
-  ipcMain.handle(DEFAULT_BROWSER_SET_CHANNEL, (): SetDefaultBrowserResponse => {
-    recordDefaultBrowserDebugEvent('set-ipc-received', describeDefaultBrowserRuntime())
-    return setDefaultBrowser()
-  })
-}
-
-function setDefaultBrowser(): SetDefaultBrowserResponse {
-  const requestId = ++defaultBrowserSetRequestId
-  const protocols = readDefaultBrowserProtocolStatus()
-  const requestedSchemes = selectDefaultBrowserRegistrationSchemes(protocols)
-  recordDefaultBrowserDebugEvent('set-request-start', {
-    requestId,
-    protocolsBefore: protocols,
-    requestedSchemes,
-    ...describeDefaultBrowserRuntime(),
-  })
-
-  const requested: Partial<Record<DefaultBrowserScheme, boolean>> = {}
-  for (const scheme of requestedSchemes) {
-    recordDefaultBrowserDebugEvent('set-protocol-attempt', {
-      requestId,
-      scheme,
-      wasDefaultBefore: protocols[scheme],
-    })
-    try {
-      const result = app.setAsDefaultProtocolClient(scheme)
-      requested[scheme] = result
-      recordDefaultBrowserDebugEvent('set-protocol-result', {
-        requestId,
-        scheme,
-        result,
-        isDefaultAfterCall: app.isDefaultProtocolClient(scheme),
-      })
-    } catch (error: unknown) {
-      requested[scheme] = false
-      recordDefaultBrowserDebugEvent('set-protocol-error', {
-        requestId,
-        scheme,
-        message: error instanceof Error ? error.message : String(error),
-      })
-    }
-  }
-
-  const status = getDefaultBrowserStatus()
-  const response = {
-    ...status,
-    success: status.isDefault || Object.values(requested).some(Boolean),
-  }
-  recordDefaultBrowserDebugEvent('set-request', {
-    requestId,
-    requested,
-    requestedSchemes,
-    protocolsBefore: protocols,
-    protocolsAfter: readDefaultBrowserProtocolStatus(),
-    ...response,
-  })
-  return response
-}
-
 app.on('open-url', (event, url) => {
   event.preventDefault()
   if (isWorkOSAuthCallbackUrl(url)) {
     openWorkOSAuthCallbackUrl(url)
     return
   }
-  recordDefaultBrowserDebugEvent('open-url', describeDefaultBrowserNavigationUrl(url))
-  openDefaultBrowserUrl(url)
+  handleDefaultBrowserOpenUrl(url, { openUrlInProfile, resolveProfileId })
 })
 
 function openWorkOSAuthCallbackUrl(url: string): void {
@@ -1783,30 +1603,6 @@ function startBrowserShellDebugLogServer(): void {
   })
   browserShellDebugLogServer.on('error', (error) => {
     console.warn('[browser-shell:debug-log] debug server failed', error)
-  })
-}
-
-function startDefaultBrowserDebugServer(): void {
-  if (!DEFAULT_BROWSER_DEBUG_PORT || defaultBrowserDebugServer) return
-  defaultBrowserDebugServer = createServer((_request, response) => {
-    const status = getDefaultBrowserStatus()
-    const payload = JSON.stringify({
-      status,
-      events: defaultBrowserDebugEvents,
-    }, null, 2)
-    response.writeHead(200, {
-      'content-type': 'application/json; charset=utf-8',
-      'cache-control': 'no-store',
-    })
-    response.end(payload)
-  })
-  defaultBrowserDebugServer.listen(DEFAULT_BROWSER_DEBUG_PORT, '127.0.0.1', () => {
-    recordDefaultBrowserDebugEvent('debug-server-listening', {
-      url: `http://127.0.0.1:${DEFAULT_BROWSER_DEBUG_PORT}`,
-    })
-  })
-  defaultBrowserDebugServer.on('error', (error) => {
-    console.warn('[browser-shell:default-browser] debug server failed', error)
   })
 }
 
@@ -1963,7 +1759,7 @@ app.whenReady().then(async () => {
   }
   flushPendingWorkOSAuthCallbackUrls()
   for (const url of extractDefaultBrowserUrlsFromArgv(process.argv)) {
-    openDefaultBrowserUrl(url)
+    openDefaultBrowserUrl(url, { openUrlInProfile, resolveProfileId })
   }
   startDefaultBrowserDebugServer()
   registerContentBlockingHandlers({
@@ -2343,8 +2139,7 @@ app.whenReady().then(async () => {
   } finally {
     // Even if restoring prior windows fails, mark routing ready and drain any queued
     // default-browser URLs so the handoff never stalls silently for the whole session.
-    defaultBrowserUrlRoutingReady = true
-    flushPendingDefaultBrowserUrls()
+    markDefaultBrowserUrlRoutingReady({ openUrlInProfile, resolveProfileId })
     startupDebug('main:after-restore-initial-windows', {
       windowCount: BrowserWindow.getAllWindows().length,
     })
