@@ -57,7 +57,7 @@ function createFakeCommandHost() {
     onDefaultBrowserStatusRequest: () => ({ isDefault: false, canPrompt: true }),
     onSetDefaultBrowser: () => {
       defaultBrowserSetRequests.push({})
-      return { isDefault: false, canPrompt: true, success: true }
+      return { isDefault: false, canPrompt: true, success: false }
     },
     onReady: () => {},
   })

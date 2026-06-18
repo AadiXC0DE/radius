@@ -123,7 +123,7 @@ type NewtabEditorHandle = {
   state: unknown
 }
 
-type DefaultBrowserPromptState = 'visible' | 'dismissed'
+type DefaultBrowserPromptState = 'visible' | 'pending' | 'dismissed'
 
 type NewtabSnapshotHandlers = {
   applyGlobalSnapshot: (snapshot: NewtabGlobalSnapshot | null | undefined) => void
@@ -309,6 +309,11 @@ export default function NewTab() {
     },
     'newtab:default-browser-status': ({ isDefault, canPrompt }) => {
       console.info('[newtab:default-browser] status', { isDefault, canPrompt })
+      setDefaultBrowserPromptState((current) => {
+        if (isDefault || !canPrompt) return 'dismissed'
+        if (current === 'pending') return 'visible'
+        return current
+      })
     },
     [NEWTAB_GLOBAL_SNAPSHOT_CHANNEL]: (payload) => {
       snapshotHandlersRef.current?.applyGlobalSnapshot(payload)
@@ -630,7 +635,7 @@ export default function NewTab() {
       internalPageUrl: info?.url ?? null,
       promptState: defaultBrowserPromptState,
     })
-    setDefaultBrowserPromptState('dismissed')
+    setDefaultBrowserPromptState('pending')
     sendNewtabSetDefaultBrowser(post)
   }, [defaultBrowserPromptState, info, post])
 
@@ -1133,7 +1138,7 @@ export default function NewTab() {
         projectPath={terminalProjectPath}
         scopeId={newtabTerminalId}
       />
-      {defaultBrowserPromptState === 'visible' ? (
+      {defaultBrowserPromptState !== 'dismissed' ? (
         <section className="newtab-default-browser-prompt" aria-label="Default browser suggestion">
           <div className="newtab-default-browser-copy">
             <span>Sol works best as your default browser</span>
@@ -1143,6 +1148,7 @@ export default function NewTab() {
               type="button"
               className="newtab-default-browser-secondary"
               onClick={handleSetDefaultBrowserClick}
+              disabled={defaultBrowserPromptState === 'pending'}
             >
               Try for 7 days
             </button>
@@ -1150,6 +1156,7 @@ export default function NewTab() {
               type="button"
               className="newtab-default-browser-primary"
               onClick={handleSetDefaultBrowserClick}
+              disabled={defaultBrowserPromptState === 'pending'}
             >
               Set default
             </button>

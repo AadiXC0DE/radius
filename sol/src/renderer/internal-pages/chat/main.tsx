@@ -142,7 +142,7 @@ const BRANCH_MENU_HEIGHT = 286
 const MENU_VIEWPORT_PADDING = 8
 const MENU_VERTICAL_GAP = 6
 
-type DefaultBrowserPromptState = 'visible' | 'dismissed'
+type DefaultBrowserPromptState = 'visible' | 'pending' | 'dismissed'
 type ChatProjectAttachment = NewtabTabSnapshot['projectAttachment']
 
 type ChatPageNewtabSnapshotHandlers = {
@@ -462,9 +462,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     },
     'newtab:default-browser-status': ({ isDefault, canPrompt }) => {
       console.info('[internal-chat:default-browser] status', { isDefault, canPrompt })
-      if (isDefault || !canPrompt) {
-        setDefaultBrowserPromptState('dismissed')
-      }
+      setDefaultBrowserPromptState((current) => {
+        if (isDefault || !canPrompt) return 'dismissed'
+        if (current === 'pending') return 'visible'
+        return current
+      })
     },
     [NEWTAB_GLOBAL_SNAPSHOT_CHANNEL]: (payload) => {
       newtabSnapshotHandlersRef.current?.applyGlobalSnapshot(payload)
@@ -1506,7 +1508,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       internalPageUrl: info?.url ?? null,
       promptState: defaultBrowserPromptState,
     })
-    setDefaultBrowserPromptState('dismissed')
+    setDefaultBrowserPromptState('pending')
     sendNewtabSetDefaultBrowser(post)
   }, [defaultBrowserPromptState, info, post])
 
@@ -1520,7 +1522,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       }
     >
       <SolLogoMark className="internal-chat-start-logo" />
-      {defaultBrowserPromptState === 'visible' && !isTerminalOpen && !isStartTransitioning ? (
+      {defaultBrowserPromptState !== 'dismissed' && !isTerminalOpen && !isStartTransitioning ? (
         <section className="newtab-default-browser-prompt" aria-label="Default browser suggestion">
           <div className="newtab-default-browser-copy">
             <span>Sol works best as your default browser</span>
@@ -1530,6 +1532,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
               type="button"
               className="newtab-default-browser-secondary"
               onClick={handleSetDefaultBrowserClick}
+              disabled={defaultBrowserPromptState === 'pending'}
             >
               Try for 7 days
             </button>
@@ -1537,6 +1540,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
               type="button"
               className="newtab-default-browser-primary"
               onClick={handleSetDefaultBrowserClick}
+              disabled={defaultBrowserPromptState === 'pending'}
             >
               Set default
             </button>

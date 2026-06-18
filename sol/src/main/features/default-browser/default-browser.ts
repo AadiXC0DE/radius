@@ -11,6 +11,7 @@ import {
 import {
   DEFAULT_BROWSER_SCHEMES,
   createDefaultBrowserStatus,
+  createSetDefaultBrowserResponse,
   selectDefaultBrowserRegistrationSchemes,
   type DefaultBrowserProtocolStatus,
   type DefaultBrowserScheme,
@@ -19,6 +20,7 @@ import {
 export {
   DEFAULT_BROWSER_SCHEMES,
   createDefaultBrowserStatus,
+  createSetDefaultBrowserResponse,
   selectDefaultBrowserRegistrationSchemes,
   type DefaultBrowserProtocolStatus,
   type DefaultBrowserScheme,
@@ -210,10 +212,7 @@ export function setDefaultBrowser(): SetDefaultBrowserResponse {
   }
 
   const status = getDefaultBrowserStatus()
-  const response = {
-    ...status,
-    success: status.isDefault || Object.values(requested).some(Boolean),
-  }
+  const response = createSetDefaultBrowserResponse(status)
   recordDefaultBrowserDebugEvent('set-request', {
     requestId,
     requested,

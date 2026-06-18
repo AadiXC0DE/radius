@@ -4,6 +4,7 @@ import test from 'node:test'
 import {
   DEFAULT_BROWSER_SCHEMES,
   createDefaultBrowserStatus,
+  createSetDefaultBrowserResponse,
   selectDefaultBrowserRegistrationSchemes,
 } from '../../src/main/features/default-browser/default-browser-selection'
 
@@ -32,4 +33,15 @@ test('non-macOS default-browser registration keeps both web schemes', () => {
 test('default-browser status still requires both web schemes', () => {
   assert.equal(createDefaultBrowserStatus({ http: true, https: true }).isDefault, true)
   assert.equal(createDefaultBrowserStatus({ http: true, https: false }).isDefault, false)
+})
+
+test('default-browser set response succeeds only when registration is complete', () => {
+  assert.equal(
+    createSetDefaultBrowserResponse({ isDefault: false, canPrompt: true }).success,
+    false,
+  )
+  assert.equal(
+    createSetDefaultBrowserResponse({ isDefault: true, canPrompt: true }).success,
+    true,
+  )
 })

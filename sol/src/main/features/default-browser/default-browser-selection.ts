@@ -1,4 +1,7 @@
-import type { DefaultBrowserStatus } from '@shared/default-browser/contracts'
+import type {
+  DefaultBrowserStatus,
+  SetDefaultBrowserResponse,
+} from '@shared/default-browser/contracts'
 
 export const DEFAULT_BROWSER_SCHEMES = ['http', 'https'] as const
 
@@ -11,6 +14,15 @@ export function createDefaultBrowserStatus(
   return {
     isDefault: DEFAULT_BROWSER_SCHEMES.every((scheme) => protocols[scheme]),
     canPrompt: true,
+  }
+}
+
+export function createSetDefaultBrowserResponse(
+  status: DefaultBrowserStatus,
+): SetDefaultBrowserResponse {
+  return {
+    ...status,
+    success: status.isDefault,
   }
 }
 
