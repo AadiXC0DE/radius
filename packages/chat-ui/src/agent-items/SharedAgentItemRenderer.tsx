@@ -114,8 +114,13 @@ export function SharedAgentItemRenderer({
           ))}
         </div>
       )
-    default:
+    default: {
+      // Exhaustive over AgentEventItem: a new item kind is a compile error here
+      // (so it can't silently render nothing) while staying runtime-safe.
+      const _exhaustive: never = item
+      void _exhaustive
       return null
+    }
     }
   }
 

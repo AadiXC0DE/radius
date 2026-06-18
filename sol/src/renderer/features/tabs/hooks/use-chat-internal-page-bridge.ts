@@ -14,6 +14,7 @@ import type {
   ChatPageSeedSnapshot,
   ChatPageSnapshot,
 } from '@shared/internal-pages/contracts/chat'
+import { chatCommandGap, type CommandOutcome } from '@shared/internal-pages/chat-command-handling'
 import { isChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
 import type { BrowserShellPermissionReplyPayload } from '@shared/chat/contracts'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
@@ -1026,28 +1027,45 @@ export function useChatInternalPageBridge({
       })
     }
 
-    const handleCommandPayload = (rawPayload: unknown) => {
-      const command = toChatPageCommand(rawPayload)
-      logChatSendDebug('chat-bridge:command-payload', summarizeChatPageCommand(command))
-      if (!command) return
-      if (command.type === 'ready') {
+    // Exhaustive handler map: the mapped type forces one entry per
+    // ChatPageCommand variant, so a new command cannot compile until it is
+    // either handled here or declared a gap in CHAT_COMMAND_HANDLING.
+    const commandHandlers: {
+      [K in ChatPageCommand['type']]: (command: Extract<ChatPageCommand, { type: K }>) => CommandOutcome
+    } = {
+      ready: (command) => {
         handleReady(command.chatId)
-      } else if (command.type === 'open-side-panel') {
+        return { handled: true }
+      },
+      'open-side-panel': (command) => {
         handleOpenSidePanel(command.chatId)
-      } else if (command.type === 'send' || command.type === 'steer') {
+        return { handled: true }
+      },
+      send: (command) => {
         handleSendCommand(command)
-      } else if (command.type === 'set-draft') {
+        return { handled: true }
+      },
+      steer: (command) => {
+        // Preserve current behavior (handleSendCommand no-ops for steer after
+        // dedup/session setup) but report the gap instead of swallowing it.
+        handleSendCommand(command)
+        return chatCommandGap('steer')
+      },
+      'set-draft': (command) => {
         const session = ensureCommandSession(command.chatId)
-        if (session) {
-          updateConversationInputState(session.identity.scopeId, session.identity.conversation.id, {
-            inputValue: command.value,
-          })
-        }
-      } else if (command.type === 'update-runtime') {
+        if (!session) return { handled: false, reason: 'set-draft: no session for chat' }
+        updateConversationInputState(session.identity.scopeId, session.identity.conversation.id, {
+          inputValue: command.value,
+        })
+        return { handled: true }
+      },
+      'update-runtime': (command) => {
         setRuntimeSelection(command.chatId, command.runtime)
-      } else if (command.type === 'generate-title') {
+        return { handled: true }
+      },
+      'generate-title': (command) => {
         const session = ensureCommandSession(command.chatId)
-        if (!session) return
+        if (!session) return { handled: false, reason: 'generate-title: no session for chat' }
         const pendingSeed = getPendingSeedForBrowserTab(session.identity.browserTabId)?.prompt ?? null
         void maybeGenerateConversationTitle({
           conversationId: session.identity.conversation.id,
@@ -1063,17 +1081,36 @@ export function useChatInternalPageBridge({
             )
           },
         })
-      } else if (command.type === 'cancel') {
+        return { handled: true }
+      },
+      cancel: (command) => {
         const session = ensureCommandSession(command.chatId)
-        if (session) {
-          const { scopeId, sessionId } = session.context.identity
-          browserShellSolTurnStore.markActiveTurnStopped(scopeId, sessionId)
-          BrowserShellStreamingSessionService.stop(scopeId, sessionId)
-        }
-      } else if (command.type === 'permission-reply') {
+        if (!session) return { handled: false, reason: 'cancel: no session for chat' }
+        const { scopeId, sessionId } = session.context.identity
+        browserShellSolTurnStore.markActiveTurnStopped(scopeId, sessionId)
+        BrowserShellStreamingSessionService.stop(scopeId, sessionId)
+        return { handled: true }
+      },
+      continue: () => chatCommandGap('continue'),
+      'pick-files': () => chatCommandGap('pick-files'),
+      'permission-reply': (command) => {
         window.browserShell.chatPermissionReply(command.payload)
-      } else if (command.type === 'open-settings') {
+        return { handled: true }
+      },
+      'open-settings': (command) => {
         void window.browserShell.openSettings({ section: command.section ?? 'chat' })
+        return { handled: true }
+      },
+    }
+
+    const handleCommandPayload = (rawPayload: unknown) => {
+      const command = toChatPageCommand(rawPayload)
+      logChatSendDebug('chat-bridge:command-payload', summarizeChatPageCommand(command))
+      if (!command) return
+      const handler = commandHandlers[command.type] as (command: ChatPageCommand) => CommandOutcome
+      const outcome = handler(command)
+      if (!outcome.handled) {
+        warnChatSendDebug('chat-bridge:command-unhandled', { type: command.type, reason: outcome.reason })
       }
     }
     const commandCleanups: Array<() => void> = [
