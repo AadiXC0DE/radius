@@ -102,6 +102,7 @@ export function toBrowserTabContext(tab: BrowserShellHostBrowserTab): BrowserTab
     tabId: String(tab.tabId),
     title: tab.title || 'Untitled',
     url: tab.url || '',
+    ...(tab.favicon ? { favicon: tab.favicon } : {}),
   }
 }
 

@@ -960,6 +960,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       tabId: tabIdToMentionNumber(tab.tabId, index + 1),
       title: tab.title?.trim() || tab.url || `Tab ${index + 1}`,
       url: tab.url || '',
+      favicon: tab.favicon,
       active: tab.tabId === activeTabId,
     }))
   }, [context?.currentBrowserTab?.tabId, context?.openBrowserTabs])

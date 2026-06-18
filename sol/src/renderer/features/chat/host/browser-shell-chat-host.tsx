@@ -119,6 +119,7 @@ export interface BrowserShellHostBrowserTab {
   tabId: number
   title: string
   url: string
+  favicon?: string
   active: boolean
 }
 
@@ -149,6 +150,7 @@ function browserTabsEqual(
         tab.tabId === other.tabId &&
         tab.title === other.title &&
         tab.url === other.url &&
+        tab.favicon === other.favicon &&
         tab.active === other.active
       )
     })
@@ -289,7 +291,10 @@ export interface ChatHostActions {
     conversationId: string,
     status: BrowserTabFaviconStatus | null | undefined,
   ) => void
-  resolveChatContext: (identity?: ActiveConversationIdentity | null) => BrowserShellChatContext | null
+  resolveChatContext: (
+    identity?: ActiveConversationIdentity | null,
+    options?: { browserTabs?: readonly BrowserShellHostBrowserTab[] },
+  ) => BrowserShellChatContext | null
   dismissCurrentTabAttachment: (conversationId: string) => void
   restoreCurrentTabAttachment: (conversationId: string) => void
   setDisplayedCurrentTab: (
@@ -1710,7 +1715,10 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
   ])
 
   const resolveChatContext = React.useCallback(
-    (identity: ActiveConversationIdentity | null | undefined): BrowserShellChatContext | null => {
+    (
+      identity: ActiveConversationIdentity | null | undefined,
+      options?: { browserTabs?: readonly BrowserShellHostBrowserTab[] },
+    ): BrowserShellChatContext | null => {
       if (!identity) return null
       const extras = browserShellTabExtrasStore.getExtras(identity.browserTabId) ?? stateRef.current.tabExtrasById[identity.browserTabId]
       const project = getProjectForConversation(identity.conversation, stateRef.current.projectsById)
@@ -1728,7 +1736,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         persistenceRootPath: extras?.persistenceRootPath,
         workspace: identity.conversation.workspace,
       })
-      const openBrowserTabs = stateRef.current.browserTabs.map(toBrowserTabContext)
+      const openBrowserTabs = (options?.browserTabs ?? stateRef.current.browserTabs).map(toBrowserTabContext)
       const matchedTab = openBrowserTabs.find((tab) => tab.tabId === String(identity.browserTabId))
       // The implicit current-tab attachment can be dismissed via the
       // PageReferenceCard X above the composer. While dismissed we drop the

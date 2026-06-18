@@ -112,6 +112,7 @@ export interface BrowserTabContext {
   tabId: string
   title: string
   url: string
+  favicon?: string
 }
 
 export type MentionContextKind =
