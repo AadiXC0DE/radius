@@ -774,7 +774,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   // rendering from the host pushing a reduced snapshot — the dependency that
   // froze streaming whenever the host stopped painting. The host snapshot's
   // agentRuns is only a back-compat fallback for older host bundles.
-  const surfaceTurns = useSurfaceChatTurns(resolvedChatId, snapshot?.session?.activeTurnId ?? null)
+  const surfaceTurns = useSurfaceChatTurns(
+    resolvedChatId,
+    snapshot?.session?.activeTurnId ?? null,
+    snapshot?.context?.identity.sessionId ?? null,
+  )
   const liveAgentRuns = surfaceTurns.agentRuns.length > 0
     ? surfaceTurns.agentRuns
     : (snapshot?.session?.agentRuns ?? EMPTY_AGENT_RUNS)

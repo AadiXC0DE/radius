@@ -381,6 +381,13 @@ export class ChatTurnService {
   }
 
   resumeTurn(request: BrowserShellChatTurnResumeRequest): BrowserShellChatTurnResumeResponse {
+    if (request.conversationId && !this.turnBelongsToConversation(request.turnId, request.conversationId)) {
+      warnChatSendDebug('chat-turn-service:resume-turn-forbidden', {
+        turnId: request.turnId,
+        conversationId: request.conversationId,
+      })
+      return { ok: false, events: [], error: 'Turn does not belong to this conversation.' }
+    }
     const active = this.activeByTurnId.get(request.turnId)
     if (active) refreshBrowserHarnessControlLease(active.controlLease)
     const response: BrowserShellChatTurnResumeResponse = {
@@ -852,6 +859,14 @@ export class ChatTurnService {
     request: BrowserShellChatTurnSubscribeRequest,
     webContents: WebContents,
   ): BrowserShellChatTurnSubscribeResponse {
+    if (request.conversationId && !this.turnBelongsToConversation(request.turnId, request.conversationId)) {
+      warnChatSendDebug('chat-turn-service:subscribe-turn-forbidden', {
+        turnId: request.turnId,
+        conversationId: request.conversationId,
+        webContentsId: webContents.id,
+      })
+      return { ok: false, active: false, error: 'Turn does not belong to this conversation.' }
+    }
     const active = this.activeByTurnId.get(request.turnId)
     if (!active) {
       // The turn already ended; the subscriber backfills from the journal via
@@ -874,6 +889,17 @@ export class ChatTurnService {
   ): void {
     const active = this.activeByTurnId.get(request.turnId)
     if (!active) return
+    if (request.conversationId && active.conversationId !== request.conversationId) {
+      // Symmetric with subscribeTurn: an unsubscribe carrying a different
+      // conversation must not decrement this turn's refcount, or it could drop
+      // a legitimate subscriber the host holds for its own conversation.
+      warnChatSendDebug('chat-turn-service:unsubscribe-turn-forbidden', {
+        turnId: request.turnId,
+        conversationId: request.conversationId,
+        webContentsId: webContents.id,
+      })
+      return
+    }
     const next = (active.subscribers.get(webContents) ?? 0) - 1
     if (next > 0) active.subscribers.set(webContents, next)
     else active.subscribers.delete(webContents)
@@ -883,6 +909,24 @@ export class ChatTurnService {
       refCount: Math.max(next, 0),
       subscriberCount: active.subscribers.size,
     })
+  }
+
+  /**
+   * Whether a turn is owned by a given conversation. The host stamps the
+   * requesting surface's own conversation id onto resume/subscribe calls, so
+   * this is the gate that stops one chat surface from reading or attaching to
+   * another conversation's raw turn stream.
+   *
+   * A live turn is checked against its in-memory owner; an ended turn against
+   * the journal. An *unknown* turn (no active entry, no journal row) is allowed
+   * through — resume returns nothing and subscribe reports `active: false`, so
+   * there is no data to leak, and we avoid rejecting a turn that is mid-create.
+   */
+  private turnBelongsToConversation(turnId: string, conversationId: string): boolean {
+    const active = this.activeByTurnId.get(turnId)
+    if (active) return active.conversationId === conversationId
+    const journalConversationId = this.journal.getTurnConversationId(turnId)
+    return journalConversationId === null || journalConversationId === conversationId
   }
 
   activeTurnForConversation(
