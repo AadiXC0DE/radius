@@ -10,6 +10,7 @@ import {
   mergeNativeAndProductTabGroups,
   moveTabGroupMembership,
   moveTabGroupMembershipBlock,
+  nativeMetadataForGroup,
   orderTabIdsForGroupTabIndex,
   orderTabIdsWithPinnedGroups,
   parseTabGroupsSnapshot,
@@ -24,7 +25,7 @@ import {
   shouldCommitPinnedTabReorderOnRelease,
   tabMetadataWithChatRestore,
   tabToActivateAfterClosingTabGroup,
-  tabToActivateAfterSingleTabGroupCollapse,
+  tabToActivateAfterTabGroupCollapse,
   toggleTabGroupCollapsed,
   type TabGroup,
   type SidebarTabGroupSlot,
@@ -171,6 +172,37 @@ test('pinning a group preserves membership and can be reversed', () => {
   assert.deepEqual(unpinned, groups)
 })
 
+test('native group metadata reflects group pin changes for native reconciliation', () => {
+  const group: TabGroup = {
+    id: 'native-7',
+    nativeGroupId: 7,
+    name: 'Group 1',
+    tabIds: [1, 2],
+    collapsed: false,
+    createdAt: 1,
+  }
+
+  assert.deepEqual(nativeMetadataForGroup(setTabGroupPinned([group], 'native-7', true)[0]), {
+    sol: {
+      group: {
+        id: 'native-7',
+        name: 'Group 1',
+        pinned: true,
+        createdAt: 1,
+      },
+    },
+  })
+  assert.deepEqual(nativeMetadataForGroup(setTabGroupPinned([{ ...group, pinned: true }], 'native-7', false)[0]), {
+    sol: {
+      group: {
+        id: 'native-7',
+        name: 'Group 1',
+        createdAt: 1,
+      },
+    },
+  })
+})
+
 test('pinned group tab order is restored after normal group tabs are removed', () => {
   const groups: TabGroup[] = [
     { id: 'pinned', name: 'Pinned', tabIds: [4, 5], collapsed: false, createdAt: 1, pinned: true },
@@ -276,32 +308,40 @@ test('pinned tab reorder commits from pinned drop-zone release', () => {
   )
 })
 
-test('single-tab group collapse selects the next tab when its tab is active', () => {
+test('tab group collapse selects the next tab when its active tab is in the group', () => {
   const groups: TabGroup[] = [
     { id: 'group', name: 'Group 1', tabIds: [2], collapsed: false, createdAt: 1 },
   ]
 
-  assert.equal(tabToActivateAfterSingleTabGroupCollapse(groups, [1, 2, 3], 2, 'group'), 3)
+  assert.equal(tabToActivateAfterTabGroupCollapse(groups, [1, 2, 3], 2, 'group'), 3)
 })
 
-test('single-tab group collapse falls back to previous tab at the end of the strip', () => {
+test('tab group collapse falls back to previous tab at the end of the strip', () => {
   const groups: TabGroup[] = [
-    { id: 'group', name: 'Group 1', tabIds: [3], collapsed: false, createdAt: 1 },
+    { id: 'group', name: 'Group 1', tabIds: [3, 4], collapsed: false, createdAt: 1 },
   ]
 
-  assert.equal(tabToActivateAfterSingleTabGroupCollapse(groups, [1, 2, 3], 3, 'group'), 2)
+  assert.equal(tabToActivateAfterTabGroupCollapse(groups, [1, 2, 3, 4], 3, 'group'), 2)
 })
 
-test('single-tab group collapse leaves selection alone when collapse should not steal focus', () => {
+test('tab group collapse selects outside the group for active multi-tab groups', () => {
+  const groups: TabGroup[] = [
+    { id: 'group', name: 'Group 1', tabIds: [2, 3], collapsed: false, createdAt: 1 },
+  ]
+
+  assert.equal(tabToActivateAfterTabGroupCollapse(groups, [1, 2, 3, 4], 2, 'group'), 4)
+})
+
+test('tab group collapse leaves selection alone when collapse should not steal focus', () => {
   const groups: TabGroup[] = [
     { id: 'single', name: 'Single', tabIds: [2], collapsed: false, createdAt: 1 },
     { id: 'multi', name: 'Multi', tabIds: [3, 4], collapsed: false, createdAt: 2 },
     { id: 'collapsed', name: 'Collapsed', tabIds: [5], collapsed: true, createdAt: 3 },
   ]
 
-  assert.equal(tabToActivateAfterSingleTabGroupCollapse(groups, [1, 2, 3, 4, 5], 1, 'single'), null)
-  assert.equal(tabToActivateAfterSingleTabGroupCollapse(groups, [1, 2, 3, 4, 5], 3, 'multi'), null)
-  assert.equal(tabToActivateAfterSingleTabGroupCollapse(groups, [1, 2, 3, 4, 5], 5, 'collapsed'), null)
+  assert.equal(tabToActivateAfterTabGroupCollapse(groups, [1, 2, 3, 4, 5], 1, 'single'), null)
+  assert.equal(tabToActivateAfterTabGroupCollapse(groups, [3, 4], 3, 'multi'), null)
+  assert.equal(tabToActivateAfterTabGroupCollapse(groups, [1, 2, 3, 4, 5], 5, 'collapsed'), null)
 })
 
 test('closing active tab group selects the next tab outside the group', () => {
@@ -1181,7 +1221,7 @@ test('moving tab membership out of a group prunes empty groups', () => {
   ])
 })
 
-test('snapshot restore remaps persisted tab indexes to live tab ids', () => {
+test('snapshot restore remaps persisted tab ids to live tab ids', () => {
   const groups: TabGroup[] = [
     { id: 'group', name: 'Group', tabIds: [20, 30], collapsed: true, createdAt: 1 },
   ]
@@ -1197,10 +1237,126 @@ test('snapshot restore remaps persisted tab indexes to live tab ids', () => {
 
   const parsed = parseTabGroupsSnapshot(JSON.stringify(snapshot))
   assert.ok(parsed)
-  assert.equal(parsed.activeTabIndex, 2)
+  assert.equal(parsed.activeTabId, 'tab-2')
   assert.deepEqual(restoreTabGroupsFromSnapshot(parsed, [101, 102, 103]), [
     { ...groups[0], tabIds: [102, 103] },
   ])
+})
+
+test('snapshot restore rejects legacy v1 snapshots', () => {
+  assert.equal(parseTabGroupsSnapshot(JSON.stringify({
+    version: 1,
+    tabs: [{ url: 'https://legacy.test' }],
+    groups: [],
+    activeTabIndex: 0,
+  })), null)
+  assert.equal(normalizeBrowserShellTabSessionSnapshot({
+    version: 1,
+    tabs: [{ url: 'https://legacy.test' }],
+    groups: [],
+    activeTabIndex: 0,
+  }), null)
+})
+
+test('snapshot serialization persists split layout by tab ids', () => {
+  const snapshot = serializeTabGroupsSnapshot(
+    [
+      { tabId: 10, url: 'https://a.test' },
+      { tabId: 20, url: 'https://b.test' },
+      { tabId: 30, url: 'https://c.test' },
+    ],
+    [],
+    20,
+    {
+      layout: {
+        slots: [
+          {
+            id: 'slot-split',
+            root: {
+              kind: 'split',
+              id: 'split-main',
+              axis: 'horizontal',
+              sizes: [40, 60],
+              children: [
+                { kind: 'leaf', id: 'cell-a', tabId: 10 },
+                { kind: 'leaf', id: 'cell-b', tabId: 20 },
+              ],
+            },
+          },
+        ],
+        activeSlotId: 'slot-split',
+        focusedCellId: 'cell-b',
+      },
+    },
+  )
+
+  assert.deepEqual(snapshot.layout, {
+    slots: [
+      {
+        id: 'slot-split',
+        root: {
+          kind: 'split',
+          id: 'split-main',
+          axis: 'horizontal',
+          sizes: [40, 60],
+          children: [
+            { kind: 'leaf', id: 'cell-a', tabId: 'tab-0' },
+            { kind: 'leaf', id: 'cell-b', tabId: 'tab-1' },
+          ],
+        },
+      },
+      {
+        id: 'slot-tab-2',
+        root: { kind: 'leaf', id: 'cell-tab-2', tabId: 'tab-2' },
+      },
+    ],
+    activeSlotId: 'slot-split',
+    focusedCellId: 'cell-b',
+  })
+})
+
+test('snapshot normalization prunes invalid split layout leaves', () => {
+  const parsed = parseTabGroupsSnapshot(JSON.stringify({
+    version: 2,
+    tabs: [
+      { id: 'tab-0', url: 'https://a.test' },
+      { id: 'tab-1', url: 'https://b.test' },
+    ],
+    groups: [],
+    activeTabId: 'tab-1',
+    layout: {
+      slots: [
+        {
+          id: 'slot-split',
+          root: {
+            kind: 'split',
+            id: 'split-main',
+            axis: 'horizontal',
+            children: [
+              { kind: 'leaf', id: 'cell-a', tabId: 'tab-0' },
+              { kind: 'leaf', id: 'cell-missing', tabId: 'missing-tab' },
+            ],
+          },
+        },
+      ],
+      activeSlotId: 'slot-missing',
+      focusedCellId: 'cell-missing',
+    },
+  }))
+
+  assert.ok(parsed)
+  assert.deepEqual(parsed.layout?.slots, [
+    {
+      id: 'slot-split',
+      root: { kind: 'leaf', id: 'cell-a', tabId: 'tab-0' },
+    },
+    {
+      id: 'slot-tab-1',
+      root: { kind: 'leaf', id: 'cell-tab-1', tabId: 'tab-1' },
+    },
+  ])
+  assert.equal(parsed.layout?.activeSlotId, 'slot-split')
+  assert.equal(parsed.layout?.focusedCellId, 'cell-a')
 })
 
 test('snapshot restore preserves pinned tabs outside groups', () => {
@@ -1218,11 +1374,11 @@ test('snapshot restore preserves pinned tabs outside groups', () => {
   )
 
   assert.deepEqual(snapshot.tabs, [
-    { url: 'https://a.test', pinned: true },
-    { url: 'https://b.test', groupId: 'group' },
-    { url: 'https://c.test', pinned: true },
+    { id: 'tab-0', url: 'https://a.test', pinned: true },
+    { id: 'tab-1', url: 'https://b.test', groupId: 'group' },
+    { id: 'tab-2', url: 'https://c.test', pinned: true },
   ])
-  assert.deepEqual(snapshot.groups[0].tabIndexes, [1])
+  assert.deepEqual(snapshot.groups[0].tabIds, ['tab-1'])
 
   const parsed = parseTabGroupsSnapshot(JSON.stringify(snapshot))
   assert.ok(parsed)
@@ -1254,11 +1410,13 @@ test('snapshot restore preserves tab favicons for first paint', () => {
 
   assert.deepEqual(snapshot.tabs, [
     {
+      id: 'tab-0',
       url: 'https://a.test',
       title: 'A',
       favicons: ['data:image/png;base64,a'],
     },
     {
+      id: 'tab-1',
       url: 'https://b.test',
       title: 'B',
     },
@@ -1268,7 +1426,7 @@ test('snapshot restore preserves tab favicons for first paint', () => {
     ...snapshot,
     tabs: [
       ...snapshot.tabs,
-      { url: 'https://empty-favicon.test', favicons: ['', null] },
+      { id: 'tab-2', url: 'https://empty-favicon.test', favicons: ['', null] },
     ],
   }))
 
@@ -1305,6 +1463,7 @@ test('snapshot restore preserves chat restore metadata', () => {
 
   assert.deepEqual(snapshot.tabs, [
     {
+      id: 'tab-0',
       url: 'sol://chat/?id=chat%3Aone',
       metadata: {
         sol: {
@@ -1437,12 +1596,12 @@ test('snapshot serialization excludes agent-owned tabs and the agent group', () 
   )
 
   assert.deepEqual(snapshot.tabs, [
-    { url: 'https://a.test' },
-    { url: 'https://b.test', groupId: 'user-group' },
-    { url: 'https://claimed.test' },
+    { id: 'tab-0', url: 'https://a.test' },
+    { id: 'tab-1', url: 'https://b.test', groupId: 'user-group' },
+    { id: 'tab-2', url: 'https://claimed.test' },
   ])
   assert.deepEqual(snapshot.groups.map((group) => group.id), ['user-group'])
-  assert.equal(snapshot.activeTabIndex, 2)
+  assert.equal(snapshot.activeTabId, 'tab-2')
 
   const parsed = parseTabGroupsSnapshot(JSON.stringify(snapshot))
   assert.ok(parsed)

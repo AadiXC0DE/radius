@@ -998,15 +998,16 @@ async function restoreProfileBrowserWindows(
       index,
       restoredWindowId: restoredWindow.id,
       tabCount: restoredWindow.tabs.length,
-      activeTabIndex: restoredWindow.activeTabIndex,
+      activeTabId: restoredWindow.activeTabId,
       hasWindowState: Boolean(restoredWindow.window),
     })
     createAndRegisterManagedWindow({
       browserTabSessionWindow: {
-        version: 1,
+        version: 2,
         tabs: restoredWindow.tabs,
         groups: restoredWindow.groups,
-        activeTabIndex: restoredWindow.activeTabIndex,
+        activeTabId: restoredWindow.activeTabId,
+        ...(restoredWindow.layout ? { layout: restoredWindow.layout } : {}),
         ...(restoredWindow.window ? { window: restoredWindow.window } : {}),
       },
       profileId,
@@ -1042,7 +1043,8 @@ async function restoreUpdateRestartBrowserWindows(): Promise<boolean> {
       updatedAt: intent.createdAt,
       tabs: windowIntent.snapshot.tabs,
       groups: windowIntent.snapshot.groups,
-      activeTabIndex: windowIntent.snapshot.activeTabIndex,
+      activeTabId: windowIntent.snapshot.activeTabId,
+      ...(windowIntent.snapshot.layout ? { layout: windowIntent.snapshot.layout } : {}),
       ...(windowIntent.snapshot.window ? { window: windowIntent.snapshot.window } : {}),
     }
     windowsByProfileId.set(windowIntent.profileId, [
@@ -1166,7 +1168,7 @@ function restoreRecentlyClosedWindowEntry(
   entry: BrowserShellRecentlyClosedWindowEntry,
 ): { windowId: number } | null {
   const snapshot = tabSessionSnapshotForProfileWindow({
-    version: 1,
+    version: 2,
     windows: [entry.window],
     lastActiveWindowId: entry.window.id,
   }, entry.window.id)

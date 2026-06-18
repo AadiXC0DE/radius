@@ -3527,26 +3527,28 @@ export const TabsBar = memo(function TabsBar() {
         const splitDropDirection = crossWindowHoverActive
           ? null
           : await window.browserShell.getTabTearOutSplitIntent({ previewSessionId })
-        // Clear the renderer's torn/reordering markers synchronously so a
-        // post-commit render with a stale `tornOutTabId` cannot collapse
-        // the inner tabs container width to 0 (which previously hid the
-        // `+` button behind the profile switcher). The native preview
-        // panel handles its own commit fade in `endPreview`, so the
-        // dragged tab does not need to keep its slot open here.
-        setTornOutTabId(null)
         setReorderingTabId(null)
-      clearHorizontalDragGhost()
-      clearHorizontalPinnedDragGhost()
-      if (splitDropDirection) {
+        clearHorizontalDragGhost()
+        clearHorizontalPinnedDragGhost()
+        if (splitDropDirection) {
           void (async () => {
-            await cancelTabTearOutPreview(previewSessionId, { mode: 'discard' })
-            await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
-            await splitTabWithTab(current.tabId, splitDropDirection)
+            try {
+              await cancelTabTearOutPreview(previewSessionId, { mode: 'discard' })
+              await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
+              await splitTabWithTab(current.tabId, splitDropDirection)
+            } finally {
+              setTornOutTabId(null)
+            }
           })().catch((error) => {
             console.error('[browser-shell] failed to split tab from tear-out drop', error)
           })
           return
         }
+        // Clear the renderer's torn marker synchronously for real tear-outs so
+        // a post-commit render cannot collapse the inner tabs container width.
+        // Split drops keep it until the split layout lands, avoiding a one-frame
+        // singleton tab reappear.
+        setTornOutTabId(null)
         void commitTabTearOut(previewSessionId, current.tabId).catch((error) => {
           console.error('[browser-shell] failed to commit tab tear-out', error)
           void cancelTabTearOutPreview(previewSessionId)

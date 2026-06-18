@@ -30,20 +30,6 @@ export type BrowserShellPersistedWindowState = {
   fullscreen?: boolean
 }
 
-export type BrowserShellPersistedTabEntry = {
-  url: string
-  title?: string
-  navigationHistory?: BrowserShellPersistedNavigationHistory
-  groupId?: string
-  pinned?: boolean
-  muted?: boolean
-  frozen?: boolean
-  discarded?: boolean
-  autoDiscardable?: boolean
-  openerTabIndex?: number
-  metadata?: unknown
-}
-
 export type BrowserShellPersistedNavigationEntry = {
   url: string
   title?: string
@@ -54,6 +40,22 @@ export type BrowserShellPersistedNavigationHistory = {
   entries: BrowserShellPersistedNavigationEntry[]
 }
 
+export type BrowserShellPersistedTabEntry = {
+  id: string
+  url: string
+  title?: string
+  favicons?: string[]
+  navigationHistory?: BrowserShellPersistedNavigationHistory
+  groupId?: string
+  pinned?: boolean
+  muted?: boolean
+  frozen?: boolean
+  discarded?: boolean
+  autoDiscardable?: boolean
+  openerTabId?: string
+  metadata?: unknown
+}
+
 export type BrowserShellPersistedTabGroup = {
   id: string
   nativeGroupId?: number
@@ -61,15 +63,47 @@ export type BrowserShellPersistedTabGroup = {
   collapsed: boolean
   color?: string
   createdAt: number
-  tabIndexes: number[]
+  tabIds: string[]
   metadata?: unknown
 }
 
+export type BrowserShellPersistedTabLayoutAxis = 'horizontal' | 'vertical'
+
+export type BrowserShellPersistedTabLayoutLeaf = {
+  kind: 'leaf'
+  id: string
+  tabId: string
+}
+
+export type BrowserShellPersistedTabLayoutSplit = {
+  kind: 'split'
+  id: string
+  axis: BrowserShellPersistedTabLayoutAxis
+  children: BrowserShellPersistedTabLayoutNode[]
+  sizes?: number[]
+}
+
+export type BrowserShellPersistedTabLayoutNode =
+  | BrowserShellPersistedTabLayoutLeaf
+  | BrowserShellPersistedTabLayoutSplit
+
+export type BrowserShellPersistedTabLayoutSlot = {
+  id: string
+  root: BrowserShellPersistedTabLayoutNode
+}
+
+export type BrowserShellPersistedTabLayoutState = {
+  slots: BrowserShellPersistedTabLayoutSlot[]
+  activeSlotId: string | null
+  focusedCellId: string | null
+}
+
 export type BrowserShellTabSessionSnapshot = {
-  version: 1
+  version: 2
   tabs: BrowserShellPersistedTabEntry[]
   groups: BrowserShellPersistedTabGroup[]
-  activeTabIndex: number | null
+  activeTabId: string | null
+  layout?: BrowserShellPersistedTabLayoutState
   window?: BrowserShellPersistedWindowState
 }
 
@@ -79,7 +113,7 @@ export type BrowserShellProfileWindowSession = Omit<BrowserShellTabSessionSnapsh
 }
 
 export type BrowserShellProfileTabSessionSnapshot = {
-  version: 1
+  version: 2
   windows: BrowserShellProfileWindowSession[]
   lastActiveWindowId: string | null
 }
@@ -145,54 +179,56 @@ export function normalizeBrowserShellNavigationHistory(
 
 function normalizeTab(
   value: unknown,
+  seenTabIds: Set<string>,
   maxNavigationEntries = DEFAULT_MAX_NAVIGATION_ENTRIES,
 ): BrowserShellPersistedTabEntry | null {
   if (!value || typeof value !== 'object') return null
   const record = value as Record<string, unknown>
+  const id = stringValue(record['id'])
   const url = stringValue(record['url'])
-  if (!url) return null
+  if (!id || seenTabIds.has(id) || !url) return null
+  seenTabIds.add(id)
   const title = stringValue(record['title'])
+  const favicons = (Array.isArray(record['favicons']) ? record['favicons'] : [])
+    .filter((favicon): favicon is string => typeof favicon === 'string' && favicon.length > 0)
   const navigationHistory = normalizeBrowserShellNavigationHistory(
     record['navigationHistory'],
     maxNavigationEntries,
   )
   const groupId = stringValue(record['groupId'])
-  const pinned = record['pinned'] === true
-  const muted = record['muted'] === true
-  const frozen = record['frozen'] === true
-  const discarded = record['discarded'] === true
-  const autoDiscardable = record['autoDiscardable'] === false ? false : undefined
-  const openerTabIndex = nonNegativeIntegerValue(record['openerTabIndex'])
+  const openerTabId = stringValue(record['openerTabId'])
   const metadata = cloneJsonValue(record['metadata'])
   return {
+    id,
     url,
     ...(title ? { title } : {}),
+    ...(favicons.length > 0 ? { favicons } : {}),
     ...(navigationHistory ? { navigationHistory } : {}),
     ...(groupId ? { groupId } : {}),
-    ...(pinned ? { pinned: true } : {}),
-    ...(muted ? { muted: true } : {}),
-    ...(frozen ? { frozen: true } : {}),
-    ...(discarded ? { discarded: true } : {}),
-    ...(autoDiscardable === false ? { autoDiscardable: false } : {}),
-    ...(typeof openerTabIndex === 'number' ? { openerTabIndex } : {}),
+    ...(record['pinned'] === true ? { pinned: true } : {}),
+    ...(record['muted'] === true ? { muted: true } : {}),
+    ...(record['frozen'] === true ? { frozen: true } : {}),
+    ...(record['discarded'] === true ? { discarded: true } : {}),
+    ...(record['autoDiscardable'] === false ? { autoDiscardable: false } : {}),
+    ...(openerTabId ? { openerTabId } : {}),
     ...(metadata !== undefined ? { metadata } : {}),
   }
 }
 
-function normalizeGroup(value: unknown, maxTabs: number): BrowserShellPersistedTabGroup | null {
+function normalizeGroup(
+  value: unknown,
+  liveTabIds: ReadonlySet<string>,
+  maxTabs: number,
+): BrowserShellPersistedTabGroup | null {
   if (!value || typeof value !== 'object') return null
   const record = value as Record<string, unknown>
   const id = stringValue(record['id'])
   const name = stringValue(record['name'])
   if (!id || !name) return null
-  const rawTabIndexes = Array.isArray(record['tabIndexes'])
-    ? record['tabIndexes']
-    : []
-  const tabIndexes = rawTabIndexes
-    .filter((index): index is number =>
-      typeof index === 'number' && Number.isInteger(index) && index >= 0)
+  const tabIds = (Array.isArray(record['tabIds']) ? record['tabIds'] : [])
+    .filter((tabId): tabId is string => typeof tabId === 'string' && liveTabIds.has(tabId))
     .slice(0, maxTabs)
-  if (tabIndexes.length === 0) return null
+  if (tabIds.length === 0) return null
   const nativeGroupId = numberValue(record['nativeGroupId'])
   const color = stringValue(record['color'])
   const metadata = cloneJsonValue(record['metadata'])
@@ -203,9 +239,104 @@ function normalizeGroup(value: unknown, maxTabs: number): BrowserShellPersistedT
     collapsed: Boolean(record['collapsed']),
     ...(color ? { color } : {}),
     createdAt: numberValue(record['createdAt']) ?? Date.now(),
-    tabIndexes,
+    tabIds,
     ...(metadata !== undefined ? { metadata } : {}),
   }
+}
+
+function normalizeLayoutNode(
+  value: unknown,
+  liveTabIds: ReadonlySet<string>,
+  emittedTabIds: Set<string>,
+): BrowserShellPersistedTabLayoutNode | null {
+  if (!value || typeof value !== 'object') return null
+  const record = value as Record<string, unknown>
+  if (record['kind'] === 'leaf') {
+    const tabId = stringValue(record['tabId'])
+    if (!tabId || !liveTabIds.has(tabId) || emittedTabIds.has(tabId)) return null
+    emittedTabIds.add(tabId)
+    return {
+      kind: 'leaf',
+      id: stringValue(record['id']) ?? `cell-${tabId}`,
+      tabId,
+    }
+  }
+  if (record['kind'] !== 'split') return null
+  const children = (Array.isArray(record['children']) ? record['children'] : [])
+    .map((child) => normalizeLayoutNode(child, liveTabIds, emittedTabIds))
+    .filter((child): child is BrowserShellPersistedTabLayoutNode => Boolean(child))
+  if (children.length === 0) return null
+  if (children.length === 1) return children[0]
+  const sizes = Array.isArray(record['sizes']) && record['sizes'].length === children.length
+    ? record['sizes'].filter((size): size is number =>
+        typeof size === 'number' && Number.isFinite(size) && size > 0)
+    : []
+  return {
+    kind: 'split',
+    id: stringValue(record['id']) ?? `split-${children.map(firstTabIdInLayoutNode).join('-')}`,
+    axis: record['axis'] === 'vertical' ? 'vertical' : 'horizontal',
+    children,
+    ...(sizes.length === children.length ? { sizes } : {}),
+  }
+}
+
+function flattenLayoutLeaves(
+  node: BrowserShellPersistedTabLayoutNode,
+): BrowserShellPersistedTabLayoutLeaf[] {
+  return node.kind === 'leaf' ? [node] : node.children.flatMap(flattenLayoutLeaves)
+}
+
+function firstTabIdInLayoutNode(node: BrowserShellPersistedTabLayoutNode): string {
+  return flattenLayoutLeaves(node)[0]?.tabId ?? 'empty'
+}
+
+function normalizeLayoutState(
+  value: unknown,
+  orderedTabIds: readonly string[],
+): BrowserShellPersistedTabLayoutState | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const record = value as Record<string, unknown>
+  const liveTabIds = new Set(orderedTabIds)
+  const emittedTabIds = new Set<string>()
+  const slots = (Array.isArray(record['slots']) ? record['slots'] : [])
+    .map((slot): BrowserShellPersistedTabLayoutSlot | null => {
+      if (!slot || typeof slot !== 'object') return null
+      const slotRecord = slot as Record<string, unknown>
+      const root = normalizeLayoutNode(slotRecord['root'], liveTabIds, emittedTabIds)
+      if (!root) return null
+      return {
+        id: stringValue(slotRecord['id']) ?? `slot-${firstTabIdInLayoutNode(root)}`,
+        root,
+      }
+    })
+    .filter((slot): slot is BrowserShellPersistedTabLayoutSlot => Boolean(slot))
+
+  for (const tabId of orderedTabIds) {
+    if (!emittedTabIds.has(tabId)) {
+      slots.push({
+        id: `slot-${tabId}`,
+        root: { kind: 'leaf', id: `cell-${tabId}`, tabId },
+      })
+    }
+  }
+  if (slots.length === 0) return undefined
+
+  const order = new Map(orderedTabIds.map((tabId, index) => [tabId, index]))
+  slots.sort((left, right) => {
+    const leftIndex = order.get(firstTabIdInLayoutNode(left.root)) ?? Number.MAX_SAFE_INTEGER
+    const rightIndex = order.get(firstTabIdInLayoutNode(right.root)) ?? Number.MAX_SAFE_INTEGER
+    return leftIndex - rightIndex
+  })
+
+  const slotIds = new Set(slots.map((slot) => slot.id))
+  const leafIds = new Set(slots.flatMap((slot) => flattenLayoutLeaves(slot.root).map((leaf) => leaf.id)))
+  const focusedCellId = typeof record['focusedCellId'] === 'string' && leafIds.has(record['focusedCellId'])
+    ? record['focusedCellId']
+    : flattenLayoutLeaves(slots[0].root)[0]?.id ?? null
+  const activeSlotId = typeof record['activeSlotId'] === 'string' && slotIds.has(record['activeSlotId'])
+    ? record['activeSlotId']
+    : slots[0]?.id ?? null
+  return { slots, activeSlotId, focusedCellId }
 }
 
 function normalizeWindowBounds(value: unknown): BrowserShellPersistedWindowBounds | null {
@@ -244,32 +375,33 @@ export function normalizeBrowserShellTabSessionSnapshot(
 ): BrowserShellTabSessionSnapshot | null {
   if (!value || typeof value !== 'object') return null
   const record = value as Record<string, unknown>
-  if (record['version'] !== 1) return null
+  if (record['version'] !== 2) return null
   const maxTabs = limits.maxTabs ?? DEFAULT_MAX_TABS
   const maxGroups = limits.maxGroups ?? DEFAULT_MAX_GROUPS
   const maxNavigationEntries = limits.maxNavigationEntries ?? DEFAULT_MAX_NAVIGATION_ENTRIES
+  const seenTabIds = new Set<string>()
   const tabs = (Array.isArray(record['tabs']) ? record['tabs'] : [])
-    .map((tab) => normalizeTab(tab, maxNavigationEntries))
+    .map((tab) => normalizeTab(tab, seenTabIds, maxNavigationEntries))
     .filter((tab): tab is BrowserShellPersistedTabEntry => Boolean(tab))
     .slice(0, maxTabs)
   if (tabs.length === 0) return null
+  const liveTabIds = new Set(tabs.map((tab) => tab.id))
   const groups = (Array.isArray(record['groups']) ? record['groups'] : [])
-    .map((group) => normalizeGroup(group, maxTabs))
+    .map((group) => normalizeGroup(group, liveTabIds, maxTabs))
     .filter((group): group is BrowserShellPersistedTabGroup => Boolean(group))
     .slice(0, maxGroups)
-  const activeTabIndex =
-    typeof record['activeTabIndex'] === 'number' &&
-    Number.isInteger(record['activeTabIndex']) &&
-    record['activeTabIndex'] >= 0 &&
-    record['activeTabIndex'] < tabs.length
-      ? record['activeTabIndex']
-      : null
+  const requestedActiveTabId = stringValue(record['activeTabId'])
+  const activeTabId = requestedActiveTabId && liveTabIds.has(requestedActiveTabId)
+    ? requestedActiveTabId
+    : tabs[0].id
+  const layout = normalizeLayoutState(record['layout'], tabs.map((tab) => tab.id))
   const window = normalizeWindowState(record['window'])
   return {
-    version: 1,
+    version: 2,
     tabs,
     groups,
-    activeTabIndex,
+    activeTabId,
+    ...(layout ? { layout } : {}),
     ...(window ? { window } : {}),
   }
 }
@@ -283,10 +415,11 @@ function normalizeProfileWindowSession(
   const id = stringValue(record['id'])
   if (!id) return null
   const snapshot = normalizeBrowserShellTabSessionSnapshot({
-    version: 1,
+    version: 2,
     tabs: record['tabs'],
     groups: record['groups'],
-    activeTabIndex: record['activeTabIndex'],
+    activeTabId: record['activeTabId'],
+    layout: record['layout'],
     window: record['window'],
   }, limits)
   if (!snapshot) return null
@@ -295,7 +428,8 @@ function normalizeProfileWindowSession(
     updatedAt: numberValue(record['updatedAt']) ?? Date.now(),
     tabs: snapshot.tabs,
     groups: snapshot.groups,
-    activeTabIndex: snapshot.activeTabIndex,
+    activeTabId: snapshot.activeTabId,
+    ...(snapshot.layout ? { layout: snapshot.layout } : {}),
     ...(snapshot.window ? { window: snapshot.window } : {}),
   }
 }
@@ -304,26 +438,9 @@ export function normalizeBrowserShellProfileTabSessionSnapshot(
   value: unknown,
   limits: NormalizeLimits = {},
 ): BrowserShellProfileTabSessionSnapshot | null {
-  const legacyWindow = normalizeBrowserShellTabSessionSnapshot(value, limits)
-  if (legacyWindow) {
-    const id = stringValue((value as Record<string, unknown>)?.['id']) ?? 'window-1'
-    return {
-      version: 1,
-      windows: [{
-        id,
-        updatedAt: numberValue((value as Record<string, unknown>)?.['updatedAt']) ?? 0,
-        tabs: legacyWindow.tabs,
-        groups: legacyWindow.groups,
-        activeTabIndex: legacyWindow.activeTabIndex,
-        ...(legacyWindow.window ? { window: legacyWindow.window } : {}),
-      }],
-      lastActiveWindowId: id,
-    }
-  }
-
   if (!value || typeof value !== 'object') return null
   const record = value as Record<string, unknown>
-  if (record['version'] !== 1 || !Array.isArray(record['windows'])) return null
+  if (record['version'] !== 2 || !Array.isArray(record['windows'])) return null
   const maxWindows = limits.maxWindows ?? DEFAULT_MAX_WINDOWS
   const seenWindowIds = new Set<string>()
   const windows = record['windows']
@@ -341,7 +458,7 @@ export function normalizeBrowserShellProfileTabSessionSnapshot(
       ? requestedLastActiveWindowId
       : windows[0].id
   return {
-    version: 1,
+    version: 2,
     windows,
     lastActiveWindowId,
   }
@@ -361,10 +478,11 @@ export function tabSessionSnapshotForProfileWindow(
     null
   if (!selected) return null
   return {
-    version: 1,
+    version: 2,
     tabs: selected.tabs,
     groups: selected.groups,
-    activeTabIndex: selected.activeTabIndex,
+    activeTabId: selected.activeTabId,
+    ...(selected.layout ? { layout: selected.layout } : {}),
     ...(selected.window ? { window: selected.window } : {}),
   }
 }
@@ -398,7 +516,8 @@ export function upsertProfileWindowSession(
     updatedAt,
     tabs: windowSnapshot.tabs,
     groups: windowSnapshot.groups,
-    activeTabIndex: windowSnapshot.activeTabIndex,
+    activeTabId: windowSnapshot.activeTabId,
+    ...(windowSnapshot.layout ? { layout: windowSnapshot.layout } : {}),
     ...(windowSnapshot.window ? { window: windowSnapshot.window } : {}),
   }
   const previousWindows = profileSnapshot?.windows ?? []
@@ -415,7 +534,7 @@ export function upsertProfileWindowSession(
       ? previousLastActiveWindowId
       : windowId
   return {
-    version: 1,
+    version: 2,
     windows,
     lastActiveWindowId,
   }
