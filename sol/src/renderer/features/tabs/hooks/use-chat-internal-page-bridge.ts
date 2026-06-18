@@ -1198,14 +1198,35 @@ export function useChatInternalPageBridge({
       commandCleanups.push(() => rawWebContents.removeEventListener?.('ipc-message', onRawIpcMessage))
     }
 
-    void wc.internalPages?.whenReady?.().then(() => {
+    const runChatReadyForUrl = (url: string | undefined) => {
       if (cancelled) return
-      const chatId = parseChatPageUrl(activeTab.url)
-      const restoredChatId = resolveReadyChatIdForActiveTab(activeTab, getBrowserTabExtras)
-      if (chatId || restoredChatId) {
-        handleReady(chatId)
-      }
-    }).catch(() => {})
+      const resolvedUrl = url ?? activeTab.url
+      if (!isChatPageUrl(resolvedUrl)) return
+      const urlChatId = parseChatPageUrl(resolvedUrl)
+      const restoredChatId = resolveReadyChatIdForActiveTab(
+        { ...activeTab, url: resolvedUrl },
+        getBrowserTabExtras,
+      )
+      // Only (re)run ready when a conversation is recoverable; handleReady(null)
+      // would open a brand-new chat over the restored one.
+      if (urlChatId || restoredChatId) handleReady(urlChatId)
+    }
+
+    void wc.internalPages?.whenReady?.().then(() => runChatReadyForUrl(activeTab.url)).catch(() => {})
+
+    // Re-run ready handling when the contentview reloads/navigates in place. The
+    // effect binds once per active tab and whenReady() resolves only once, so a
+    // Cmd-R on a restored chat tab never re-fires recovery — the surface stays on
+    // the empty new-chat state until the tab is toggled. observeState gives us
+    // the reload signal (ready transitioning false -> true).
+    let lastObservedReady = false
+    const cleanupChatStateObserver = wc.observeState?.((state) => {
+      const ready = state.ready === true
+      const becameReady = ready && !lastObservedReady
+      lastObservedReady = ready
+      if (becameReady) runChatReadyForUrl(state.url)
+    }) ?? null
+    if (cleanupChatStateObserver) commandCleanups.push(cleanupChatStateObserver)
 
     return () => {
       cancelled = true
