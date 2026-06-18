@@ -146,6 +146,17 @@ export function installSolCoreSurfaceBrowserShellShim(): void {
       if (!bridge) return () => {}
       return bridge.onMessage('chat:snapshot', callback)
     },
+    // Raw turn-event stream: the surface owns its own reducer and subscribes
+    // directly (relayed synchronously by the host, fanned out by main). This is
+    // what lets agent events render live without depending on a host snapshot.
+    resumeTurn: (request: unknown) => requestOne('chat.resumeTurn', request),
+    activeTurnForConversation: (request: unknown) =>
+      requestOne('chat.activeTurnForConversation', request),
+    hydrateConversation: (request: unknown) => requestOne('chat.hydrateConversation', request),
+    onTurnEvents: (turnId: string, callback: (payload: unknown) => void) =>
+      client.subscribe('chat.turnEvents', [turnId], callback),
+    onTurnEnd: (turnId: string, callback: (payload: unknown) => void) =>
+      client.subscribe('chat.turnEnd', [turnId], callback),
   }
 
   const diffs = {

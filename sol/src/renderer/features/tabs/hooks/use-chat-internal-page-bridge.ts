@@ -441,6 +441,11 @@ export function useChatInternalPageBridge({
           errorMessage: sessionState?.error?.message ?? endMessage,
           messageCount: messages.length,
           messages,
+          // The active turn id lets the surface attach its local reducer to the
+          // raw event stream. agentRuns is retained only as a back-compat
+          // fallback for older surface bundles — the surface reduces live runs
+          // itself now.
+          activeTurnId: solTurnSnapshot?.activeTurnId ?? null,
           agentRuns: solTurnSnapshot?.agentRuns ?? [],
         },
         ...(selected || seed?.prompt
@@ -623,10 +628,24 @@ export function useChatInternalPageBridge({
         },
         context.identity.cwdPath,
       )
+      // The surface now reduces agent runs locally from the raw turn event
+      // stream, so the host no longer pushes a snapshot on every reduced event
+      // (the high-frequency, paint-coupled push that froze streaming). We only
+      // notify the surface when the turn LIFECYCLE changes — a turn starts
+      // (activeTurnId appears, so the surface can subscribe) or ends — which is
+      // low-frequency and safe.
+      let lastTurnLifecycleKey: string | null = null
       unsubscribeSolTurn = browserShellSolTurnStore.subscribe(
         context.identity.scopeId,
         context.identity.sessionId,
         () => {
+          const turnSnapshot = browserShellSolTurnStore.getSnapshot(
+            context.identity.scopeId,
+            context.identity.sessionId,
+          )
+          const lifecycleKey = `${turnSnapshot.activeTurnId ?? ''}|${turnSnapshot.isStreaming}|${turnSnapshot.end ? 'ended' : 'live'}`
+          if (lifecycleKey === lastTurnLifecycleKey) return
+          lastTurnLifecycleKey = lifecycleKey
           sendChatSnapshot(
             selected.conversation.id,
             true,

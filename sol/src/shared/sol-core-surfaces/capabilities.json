@@ -107,7 +107,10 @@
         "skills.get"
       ],
       "chat": [
-        "chat.generateTitle"
+        "chat.generateTitle",
+        "chat.resumeTurn",
+        "chat.activeTurnForConversation",
+        "chat.hydrateConversation"
       ]
     },
     "subscription": {
@@ -123,6 +126,10 @@
       ],
       "skills": [
         "skills.onChanged"
+      ],
+      "chat": [
+        "chat.turnEvents",
+        "chat.turnEnd"
       ]
     }
   },
@@ -142,6 +149,7 @@
         "skills"
       ],
       "subscriptionGroups": [
+        "chat",
         "terminal",
         "skills"
       ]

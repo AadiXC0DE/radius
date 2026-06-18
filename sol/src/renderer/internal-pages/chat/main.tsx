@@ -58,6 +58,7 @@ import {
   isPiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
+import { useSurfaceChatTurns } from './use-surface-chat-turns'
 import {
   applyInternalPagePrivateState,
   applyInternalPageTheme,
@@ -143,7 +144,7 @@ const CHAT_ROUTE_REPLACED_EVENT = 'browser-shell:chat-route-replaced'
 const DEFAULT_INTERNAL_CHAT_ACCENT = '#8ddfba'
 const INTERNAL_CHAT_TERMINAL_HEIGHT_PX = 240
 const EMPTY_CHAT_MESSAGES: readonly ChatMessage[] = []
-const EMPTY_AGENT_RUNS: readonly AgentRunEntry[] = []
+const EMPTY_AGENT_RUNS: AgentRunEntry[] = []
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
 const BRANCH_TRIGGER_LABEL_FALLBACK = 'Choose a branch'
 const BRANCH_MENU_WIDTH = 296
@@ -817,17 +818,25 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     [userMessageEntries],
   )
 
-  const liveAgentRuns = snapshot?.session?.agentRuns ?? EMPTY_AGENT_RUNS
+  // The surface owns its own reducer and subscribes directly to the raw turn
+  // event stream (relayed by the host, fanned out by main). This decouples live
+  // rendering from the host pushing a reduced snapshot — the dependency that
+  // froze streaming whenever the host stopped painting. The host snapshot's
+  // agentRuns is only a back-compat fallback for older host bundles.
+  const surfaceTurns = useSurfaceChatTurns(resolvedChatId, snapshot?.session?.activeTurnId ?? null)
+  const liveAgentRuns = surfaceTurns.agentRuns.length > 0
+    ? surfaceTurns.agentRuns
+    : (snapshot?.session?.agentRuns ?? EMPTY_AGENT_RUNS)
+  const isStreaming = surfaceTurns.isStreaming || snapshot?.session?.isStreaming === true
   const fallbackAgentRuns = React.useMemo(
-    () => buildFallbackAgentRuns(confirmedMessages, snapshot?.session?.isStreaming === true),
-    [confirmedMessages, snapshot?.session?.isStreaming],
+    () => buildFallbackAgentRuns(confirmedMessages, isStreaming),
+    [confirmedMessages, isStreaming],
   )
   const pendingPermissionSurface = React.useMemo(
     () => buildPendingPermissionSurface(liveAgentRuns.length > 0 ? liveAgentRuns : fallbackAgentRuns),
     [fallbackAgentRuns, liveAgentRuns],
   )
   const transcriptAgentRuns = pendingPermissionSurface.transcriptAgentRuns
-  const isStreaming = snapshot?.session?.isStreaming === true
   const citationSources = useConversationSources(snapshot?.conversation?.id ?? resolvedChatId)
   const providerConnectionStatus = React.useMemo(() => buildProviderConnectionStatus(null), [])
   const visibleError = React.useMemo(() => {

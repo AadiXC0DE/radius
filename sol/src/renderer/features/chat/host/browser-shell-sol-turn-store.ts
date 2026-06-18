@@ -7,6 +7,7 @@ import {
   type SolAgentEventReducerState,
 } from '@inspector/chat-core'
 import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
+import { scheduleCoalesced, type CoalescedSchedule } from '../lib/coalesced-schedule'
 import {
   buildStoppedChatStatusNoticePayload,
   getStoppedChatStatusEventId,
@@ -61,7 +62,7 @@ interface SessionStore {
   sessionId: string
   reducer: SolAgentEventReducer
   listeners: Set<Listener>
-  publishTimer: number | ReturnType<typeof setTimeout> | null
+  publishTimer: CoalescedSchedule | null
   publishPending: boolean
   turnIndexByTurnId: Map<string, number>
   version: number
@@ -417,27 +418,21 @@ class BrowserShellSolTurnStore {
     }
     if (session.publishPending) return
     session.publishPending = true
-    const run = () => {
+    // Paint-independent scheduling: a streamed turn must keep publishing to
+    // subscribers even when this document is not painting (hidden/occluded, or
+    // a host shell whose visible content lives in a separate contentview).
+    // rAF alone would starve in those cases; scheduleCoalesced guarantees a
+    // timer-backed flush while still coalescing per-frame when visible.
+    session.publishTimer = scheduleCoalesced(() => {
       session.publishTimer = null
       session.publishPending = false
       this.flushPublish(session)
-    }
-    if (typeof requestAnimationFrame === 'function') {
-      session.publishTimer = requestAnimationFrame(run)
-    } else {
-      session.publishTimer = setTimeout(run, 16)
-    }
+    })
   }
 
   private cancelScheduledPublish(session: SessionStore): void {
     if (!session.publishPending) return
-    if (session.publishTimer !== null) {
-      if (typeof cancelAnimationFrame === 'function' && typeof session.publishTimer === 'number') {
-        cancelAnimationFrame(session.publishTimer)
-      } else {
-        clearTimeout(session.publishTimer as ReturnType<typeof setTimeout>)
-      }
-    }
+    session.publishTimer?.cancel()
     session.publishTimer = null
     session.publishPending = false
   }

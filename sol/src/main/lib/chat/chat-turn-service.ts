@@ -22,6 +22,10 @@ import {
   type BrowserShellChatTurnHydrateResponse,
   type BrowserShellChatTurnResumeRequest,
   type BrowserShellChatTurnResumeResponse,
+  type BrowserShellChatTurnSubscribeRequest,
+  type BrowserShellChatTurnSubscribeResponse,
+  type BrowserShellChatTurnActiveForConversationRequest,
+  type BrowserShellChatTurnActiveForConversationResponse,
   type BrowserShellChatTurnStartRequest,
   type BrowserShellChatTurnStartResponse,
   type BrowserShellChatTurnSteerRequest,
@@ -168,7 +172,15 @@ interface ActiveTurn {
   runId: string
   modelId: string
   startedAt: number
+  /** The webContents that originated the turn (drives the browser-harness cursor lease). */
   webContents: WebContents
+  /**
+   * Every webContents currently observing this turn's event stream — the
+   * originator plus any host that later subscribes on behalf of a surface
+   * (e.g. a popout window, or a reloaded surface). Events/end/auth fan out to
+   * all of them; main remains the source of truth via the journal.
+   */
+  subscribers: Set<WebContents>
   nextSeq: number
   completedEmitted: boolean
   errorEmitted: boolean
@@ -243,6 +255,7 @@ export class ChatTurnService {
       modelId,
       startedAt: now,
       webContents,
+      subscribers: new Set([webContents]),
       nextSeq: 1,
       completedEmitted: false,
       errorEmitted: false,
@@ -747,9 +760,77 @@ export class ChatTurnService {
     active.pendingPermissions.clear()
   }
 
+  /**
+   * Fan a payload out to every live subscriber of a turn, pruning any
+   * destroyed webContents as we go. Returns the count of live recipients.
+   */
+  private broadcastToSubscribers(active: ActiveTurn, channel: string, payload: unknown): number {
+    let delivered = 0
+    for (const wc of active.subscribers) {
+      if (wc.isDestroyed()) {
+        active.subscribers.delete(wc)
+        continue
+      }
+      wc.send(channel, payload)
+      delivered += 1
+    }
+    return delivered
+  }
+
+  subscribeTurn(
+    request: BrowserShellChatTurnSubscribeRequest,
+    webContents: WebContents,
+  ): BrowserShellChatTurnSubscribeResponse {
+    const active = this.activeByTurnId.get(request.turnId)
+    if (!active) {
+      // The turn already ended; the subscriber backfills from the journal via
+      // resumeTurn and reads the end payload there. Nothing live to attach to.
+      return { ok: true, active: false }
+    }
+    active.subscribers.add(webContents)
+    logChatSendDebug('chat-turn-service:subscribe-turn', {
+      turnId: request.turnId,
+      webContentsId: webContents.id,
+      subscriberCount: active.subscribers.size,
+    })
+    return { ok: true, active: true }
+  }
+
+  unsubscribeTurn(
+    request: BrowserShellChatTurnSubscribeRequest,
+    webContents: WebContents,
+  ): void {
+    const active = this.activeByTurnId.get(request.turnId)
+    if (!active) return
+    active.subscribers.delete(webContents)
+    logChatSendDebug('chat-turn-service:unsubscribe-turn', {
+      turnId: request.turnId,
+      webContentsId: webContents.id,
+      subscriberCount: active.subscribers.size,
+    })
+  }
+
+  activeTurnForConversation(
+    request: BrowserShellChatTurnActiveForConversationRequest,
+  ): BrowserShellChatTurnActiveForConversationResponse {
+    const conversationId = request.conversationId.trim()
+    if (!conversationId) return { ok: false, turnId: null, error: 'Missing conversation id.' }
+    for (const active of this.activeByTurnId.values()) {
+      if (active.conversationId !== conversationId) continue
+      if (request.sessionId && active.request.context.identity.sessionId !== request.sessionId) continue
+      return { ok: true, turnId: active.turnId, requestId: active.requestId }
+    }
+    return { ok: true, turnId: null }
+  }
+
   private persistAndBroadcast(active: ActiveTurn, events: CanonicalSolAgentEvent[]): void {
     if (events.length === 0) return
     this.journal.appendEvents(events)
+    const payload: BrowserShellChatTurnEventsPayload = {
+      turnId: active.turnId,
+      events,
+    }
+    const delivered = this.broadcastToSubscribers(active, chatTurnEventsChannel(active.turnId), payload)
     logChatSendDebug('chat-turn-service:broadcast-events', {
       requestId: active.requestId,
       turnId: active.turnId,
@@ -757,17 +838,13 @@ export class ChatTurnService {
       eventCount: events.length,
       firstSeq: events[0]?.seq ?? null,
       lastSeq: events[events.length - 1]?.seq ?? null,
-      webContentsDestroyed: active.webContents.isDestroyed(),
+      subscriberCount: active.subscribers.size,
+      delivered,
     })
-    if (active.webContents.isDestroyed()) return
-    const payload: BrowserShellChatTurnEventsPayload = {
-      turnId: active.turnId,
-      events,
-    }
-    active.webContents.send(chatTurnEventsChannel(active.turnId), payload)
   }
 
   private sendEnd(active: ActiveTurn, payload: BrowserShellChatEndPayload): void {
+    const delivered = this.broadcastToSubscribers(active, chatTurnEndChannel(active.turnId), payload)
     logChatSendDebug('chat-turn-service:send-end', {
       requestId: active.requestId,
       turnId: active.turnId,
@@ -775,27 +852,26 @@ export class ChatTurnService {
       ok: payload.ok,
       reason: payload.reason ?? null,
       message: payload.message ?? null,
-      webContentsDestroyed: active.webContents.isDestroyed(),
+      subscriberCount: active.subscribers.size,
+      delivered,
     })
-    if (active.webContents.isDestroyed()) return
-    active.webContents.send(chatTurnEndChannel(active.turnId), payload)
   }
 
   private sendAuthFallback(active: ActiveTurn, message: string): void {
-    warnChatSendDebug('chat-turn-service:send-auth-fallback', {
-      requestId: active.requestId,
-      turnId: active.turnId,
-      runId: active.runId,
-      message,
-      webContentsDestroyed: active.webContents.isDestroyed(),
-    })
-    if (active.webContents.isDestroyed()) return
     const payload: BrowserShellChatAuthFallbackPayload = {
       sourceChatId: active.conversationId,
       reason: 'no-stored-tokens',
       message,
     }
-    active.webContents.send(CHAT_AUTH_FALLBACK_EVENT, payload)
+    const delivered = this.broadcastToSubscribers(active, CHAT_AUTH_FALLBACK_EVENT, payload)
+    warnChatSendDebug('chat-turn-service:send-auth-fallback', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      runId: active.runId,
+      message,
+      subscriberCount: active.subscribers.size,
+      delivered,
+    })
   }
 
   private disposeActiveTurn(active: ActiveTurn): void {
@@ -808,6 +884,7 @@ export class ChatTurnService {
     clearInterval(active.heartbeat)
     unregisterBrowserHarnessCursorTurn(active.controlLease)
     releaseBrowserHarnessControlLease(active.controlLease)
+    active.subscribers.clear()
     this.activeByRequestId.delete(active.requestId)
     this.activeByTurnId.delete(active.turnId)
   }

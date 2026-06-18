@@ -9,6 +9,7 @@ import type {
 
 import { getBrowserShellChatContext } from '../host/browser-shell-chat-context-registry'
 import { browserShellSolTurnStore } from '../host/browser-shell-sol-turn-store'
+import { scheduleCoalesced } from '../lib/coalesced-schedule'
 import { debugChatSend, warnChatSend } from '../debug/chat-send-debug-log'
 import { resolveChatRequestActiveTurnIndex } from './chat-turn-index'
 
@@ -396,11 +397,10 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
         return
       }
       flushScheduled = true
-      if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => flushPendingEvents())
-      } else {
-        setTimeout(() => flushPendingEvents(), 16)
-      }
+      // Paint-independent: streamed events must drain to the store even when
+      // this document is not painting (rAF would otherwise starve). See
+      // scheduleCoalesced for the rationale.
+      scheduleCoalesced(() => flushPendingEvents())
     }
 
     const queueCanonicalEvents = (events: CanonicalSolAgentEvent[]) => {
