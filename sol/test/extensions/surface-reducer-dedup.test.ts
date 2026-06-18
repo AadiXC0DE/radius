@@ -1,0 +1,89 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import type { CanonicalSolAgentEvent } from '@inspector/chat-core'
+// Import the runtime values from their source modules: tsx's ESM loader does
+// not surface `export *`-re-exported values through the chat-core barrel
+// (types resolve fine), so the barrel import works only for the type above.
+import { SolAgentEventReducer } from '../../../packages/chat-core/src/agent/sol-event-reducer.ts'
+import { createCanonicalSolAgentEvent } from '../../../packages/chat-core/src/agent/canonical-sol-events.ts'
+
+// The surface-owned streaming runtime relies on SolAgentEventReducer being
+// idempotent (dedup by eventId) and order-independent: a surface receives the
+// same logical event both live and again via resume backfill, and the two
+// sources interleave arbitrarily. chat-core has its own coverage, but that
+// suite has no runner wired up here, so we pin the load-bearing invariant in
+// the suite that actually runs for the streaming surface.
+
+function event(
+  seq: number,
+  kind: CanonicalSolAgentEvent['kind'],
+  payload: Record<string, unknown> = {},
+  createdAt = seq,
+): CanonicalSolAgentEvent {
+  return createCanonicalSolAgentEvent({
+    conversationId: 'conversation-1',
+    turnId: 'turn-1',
+    seq,
+    kind,
+    source: 'pi',
+    runId: 'run-1',
+    payload,
+    createdAt,
+  })
+}
+
+const turnEvents: CanonicalSolAgentEvent[] = [
+  event(1, 'turn.started'),
+  event(2, 'message.delta', { itemId: 'assistant-1', text: 'Hello' }),
+  event(3, 'message.delta', { itemId: 'assistant-1', text: ' world' }),
+  event(4, 'turn.completed', { exitCode: 0 }),
+]
+
+test('the same event delivered live and again via resume does not duplicate output', () => {
+  const reducer = new SolAgentEventReducer()
+  // Live: subscribe caught events 1-2.
+  reducer.apply(turnEvents.slice(0, 2), { isStreaming: true })
+  // Resume backfill overlaps (re-delivers 2) and adds 3-4.
+  const state = reducer.apply(turnEvents.slice(1), { isStreaming: false })
+
+  assert.equal(state.assistantText, 'Hello world')
+  assert.equal(state.agentRuns.length, 1)
+  assert.deepEqual(state.events.map((item) => item.seq), [1, 2, 3, 4])
+  assert.equal(state.terminalStatus, 'completed')
+})
+
+test('re-applying the full turn is a no-op (idempotent)', () => {
+  const reducer = new SolAgentEventReducer()
+  const first = reducer.apply(turnEvents, { isStreaming: false })
+  const second = reducer.apply(turnEvents, { isStreaming: false })
+
+  assert.deepEqual(second.events.map((item) => item.seq), first.events.map((item) => item.seq))
+  assert.equal(second.assistantText, first.assistantText)
+  assert.equal(second.agentRuns.length, first.agentRuns.length)
+})
+
+test('out-of-order, overlapping live/resume batches converge to the in-order state', () => {
+  const reference = new SolAgentEventReducer().apply(turnEvents, { isStreaming: false })
+
+  const scrambled = new SolAgentEventReducer()
+  scrambled.apply([turnEvents[2], turnEvents[0]], { isStreaming: true }) // 3, 1
+  scrambled.apply([turnEvents[3], turnEvents[1], turnEvents[2]], { isStreaming: false }) // 4, 2, dup 3
+  const state = scrambled.apply(turnEvents.slice(0, 2), { isStreaming: false }) // dup 1, 2
+
+  assert.deepEqual(state.events.map((item) => item.seq), reference.events.map((item) => item.seq))
+  assert.equal(state.assistantText, reference.assistantText)
+  assert.equal(state.agentRuns.length, reference.agentRuns.length)
+  assert.equal(state.terminalStatus, reference.terminalStatus)
+})
+
+test('an end (turn.completed) seen before earlier deltas still resolves correctly', () => {
+  const reducer = new SolAgentEventReducer()
+  // End races ahead of the resume that carries the missing deltas.
+  reducer.apply([event(4, 'turn.completed', { exitCode: 0 })], { isStreaming: false })
+  const state = reducer.apply(turnEvents.slice(0, 3), { isStreaming: false })
+
+  assert.deepEqual(state.events.map((item) => item.seq), [1, 2, 3, 4])
+  assert.equal(state.assistantText, 'Hello world')
+  assert.equal(state.terminalStatus, 'completed')
+})

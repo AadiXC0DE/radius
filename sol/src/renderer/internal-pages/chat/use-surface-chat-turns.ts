@@ -12,6 +12,10 @@ import type {
   BrowserShellChatTurnHydrateResponse,
   BrowserShellChatTurnResumeResponse,
 } from '@shared/chat/contracts'
+import {
+  isSurfaceStreaming,
+  resolveSurfaceActiveTurnId,
+} from './surface-chat-turn-lifecycle'
 
 /**
  * Surface-owned chat turn runtime.
@@ -182,13 +186,10 @@ export function useSurfaceChatTurns(
     return () => { disposed = true }
   }, [chatId])
 
-  // Once a turn has ended, never re-attach to it: after a stop the host nulls
-  // its activeTurnId and the hint falls back to a stale discoveredTurnId, which
-  // would otherwise resurrect the ended turn (re-subscribe, clear `end`, and
-  // report streaming again). Treating the ended id as "no active turn" also
-  // tears down the resume poll via the subscribe effect's cleanup.
-  const candidateTurnId = activeTurnIdHint ?? discoveredTurnId ?? null
-  const activeTurnId = candidateTurnId && candidateTurnId !== endedTurnId ? candidateTurnId : null
+  // Resolve the turn to attach to, guarding against resurrecting an ended turn
+  // (see resolveSurfaceActiveTurnId). Treating an ended id as "no active turn"
+  // also tears down the resume poll via the subscribe effect's cleanup.
+  const activeTurnId = resolveSurfaceActiveTurnId(activeTurnIdHint, discoveredTurnId, endedTurnId)
 
   // Subscribe to the active turn's raw event stream + backfill via resume.
   React.useEffect(() => {
@@ -246,7 +247,7 @@ export function useSurfaceChatTurns(
     }
   }, [chatId, activeTurnId, publish])
 
-  const isStreaming = activeTurnId !== null && end === null
+  const isStreaming = isSurfaceStreaming(activeTurnId, end)
 
   return { agentRuns, isStreaming, end }
 }
