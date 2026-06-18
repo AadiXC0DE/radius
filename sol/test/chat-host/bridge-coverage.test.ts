@@ -19,7 +19,9 @@ import {
 
 // ---- Bridge 1: chat:command coverage -------------------------------------
 
-const KNOWN_COMMAND_GAPS = ['steer', 'continue', 'pick-files'] as const
+// All chat:command variants are now wired. If a future command is left
+// unhandled, add it here so the lock test documents the intentional gap.
+const KNOWN_COMMAND_GAPS: readonly string[] = []
 
 test('chat:command — every variant is classified handled or an explicit gap', () => {
   const gaps = Object.entries(CHAT_COMMAND_HANDLING)
