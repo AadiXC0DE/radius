@@ -380,7 +380,7 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     partition: windowOptions.webPreferences?.partition ?? null,
     argumentCount: additionalArguments.length,
     initialTabCount: initialTabSession?.tabs.length ?? 0,
-    initialActiveTabIndex: initialTabSession?.activeTabIndex ?? null,
+    initialActiveTabId: initialTabSession?.activeTabId ?? null,
     initialWindowState,
   })
   const window = new BrowserWindow(windowOptions)

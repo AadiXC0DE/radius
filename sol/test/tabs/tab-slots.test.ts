@@ -3,6 +3,8 @@ import test from 'node:test'
 
 import {
   _resetSlotIdCounterForTests,
+  detachTabsPreservingSplitSlots,
+  expandTabIdsToContainingSplitSlots,
   flattenLeaves,
   moveTabIdBlock,
   removeTabFromSlots,
@@ -103,6 +105,47 @@ test('tab id reconciliation moves focus away from surviving split cells after ac
 
   assert.equal(focusedLeaf?.tabId, 3)
   assert.equal(next.activeSlotId, next.slots.find((slot) => flattenLeaves(slot.root).some((leaf) => leaf.tabId === 3))?.id)
+})
+
+test('detaching tabs from mixed splits keeps collapsed group members out of the active slot', () => {
+  _resetSlotIdCounterForTests()
+
+  let state = tabSlotsFromTabIds([1, 2, 3], 1)
+  state = splitFocusedCellWithTab(state, 2, 'right')
+
+  const next = detachTabsPreservingSplitSlots(state, [1], [1, 2, 3], 2)
+  const activeSlot = next.slots.find((slot) => slot.id === next.activeSlotId)
+
+  assert.ok(activeSlot)
+  assert.deepEqual(visibleTabIds(activeSlot.root), [2])
+  assert.deepEqual(next.slots.flatMap((slot) => visibleTabIds(slot.root)), [1, 2, 3])
+})
+
+test('detaching a grouped split preserves the split for later group expansion', () => {
+  _resetSlotIdCounterForTests()
+
+  let state = tabSlotsFromTabIds([1, 2, 3], 1)
+  state = splitFocusedCellWithTab(state, 2, 'right')
+
+  const next = detachTabsPreservingSplitSlots(state, [1, 2], [1, 2, 3], 3)
+  const groupedSlot = next.slots.find((slot) => visibleTabIds(slot.root).join(',') === '1,2')
+  const activeSlot = next.slots.find((slot) => slot.id === next.activeSlotId)
+
+  assert.ok(groupedSlot)
+  assert.equal(groupedSlot.root.kind, 'split')
+  assert.deepEqual(visibleTabIds(groupedSlot.root), [1, 2])
+  assert.ok(activeSlot)
+  assert.deepEqual(visibleTabIds(activeSlot.root), [3])
+})
+
+test('expanding group members to split slots prevents partial split group collapse', () => {
+  _resetSlotIdCounterForTests()
+
+  let state = tabSlotsFromTabIds([1, 2, 3], 1)
+  state = splitFocusedCellWithTab(state, 2, 'right')
+
+  assert.deepEqual(expandTabIdsToContainingSplitSlots(state, [1], [1, 2, 3]), [1, 2])
+  assert.deepEqual(expandTabIdsToContainingSplitSlots(state, [3], [1, 2, 3]), [3])
 })
 
 test('closing an active split tab selects the next split leaf before the next global tab', () => {

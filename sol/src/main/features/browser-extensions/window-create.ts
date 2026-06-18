@@ -146,10 +146,10 @@ export function createWindowForExtensionRequest(
     ? ['about:blank']
     : extensionWindowCreateUrls(request, dependencies.defaultUrl)
   const browserTabSessionWindow: BrowserShellTabSessionSnapshot = {
-    version: 1,
-    tabs: urls.map((url) => ({ url })),
+    version: 2,
+    tabs: urls.map((url, index) => ({ id: `tab-${index}`, url })),
     groups: [],
-    activeTabIndex: 0,
+    activeTabId: 'tab-0',
   }
   const window = dependencies.createWindow({
     profileId,

@@ -93,6 +93,26 @@ export function visibleTabIds(node: TabSlotNode): number[] {
   return flattenLeaves(node).map((leaf) => leaf.tabId)
 }
 
+export function expandTabIdsToContainingSplitSlots(
+  state: TabSlotsState,
+  tabIds: readonly number[],
+  orderedTabIds?: readonly number[],
+): number[] {
+  const expanded = new Set<number>()
+  for (const tabId of tabIds) {
+    const slot = findSlotContainingTab(state, tabId)
+    const slotTabIds = slot ? visibleTabIds(slot.root) : [tabId]
+    for (const slotTabId of slotTabIds) {
+      expanded.add(slotTabId)
+    }
+  }
+
+  const preferredOrder = orderedTabIds ?? state.slots.flatMap((slot) => visibleTabIds(slot.root))
+  const ordered = preferredOrder.filter((tabId) => expanded.has(tabId))
+  const missing = Array.from(expanded).filter((tabId) => !ordered.includes(tabId))
+  return [...ordered, ...missing]
+}
+
 export function isSplitSlot(slot: TabSlot): boolean {
   return flattenLeaves(slot.root).length > 1
 }
@@ -319,6 +339,45 @@ export function removeTabFromSlots(
     removedCellId: removedLeaf?.id ?? null,
     removedSlotId,
   }
+}
+
+export function detachTabsPreservingSplitSlots(
+  state: TabSlotsState,
+  tabIds: readonly number[],
+  orderedTabIds: readonly number[],
+  activeTabId: number | null,
+): TabSlotsState {
+  const detachedTabIds = new Set(tabIds)
+  if (detachedTabIds.size === 0) return tabSlotsFromTabIds(orderedTabIds, activeTabId, state)
+
+  const slots: TabSlot[] = []
+  for (const slot of state.slots) {
+    const leaves = flattenLeaves(slot.root)
+    const hasDetachedTab = leaves.some((leaf) => detachedTabIds.has(leaf.tabId))
+    if (!hasDetachedTab) {
+      slots.push(slot)
+      continue
+    }
+
+    const slotTabIds = new Set(leaves.map((leaf) => leaf.tabId))
+    const keptTabIds = new Set(Array.from(slotTabIds).filter((tabId) => !detachedTabIds.has(tabId)))
+    const detachedRoot = pruneNodeToTabIds(slot.root, detachedTabIds)
+    const keptRoot = pruneNodeToTabIds(slot.root, keptTabIds)
+
+    if (detachedRoot && !keptRoot) {
+      slots.push(detachedRoot === slot.root ? slot : { ...slot, root: detachedRoot })
+      continue
+    }
+
+    if (detachedRoot) {
+      slots.push({ id: makeSlotId(), root: detachedRoot })
+    }
+    if (keptRoot) {
+      slots.push({ ...slot, root: keptRoot })
+    }
+  }
+
+  return tabSlotsFromTabIds(orderedTabIds, activeTabId, { ...state, slots })
 }
 
 export function tabToActivateAfterClosingTabSlot(
