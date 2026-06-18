@@ -2,6 +2,7 @@ import * as React from 'react'
 
 import BrowserTopBar from '@renderer/features/shell/components/browser-top-bar'
 import { useChatHostState } from '@renderer/features/chat/host/browser-shell-chat-host'
+import { conversationHasMessageActivity } from '@renderer/features/chat/host/browser-shell-chat-host-selectors'
 import { useBrowserCell } from '@renderer/features/shell/contexts/browser-cell-context'
 import { useBrowserShellFrame } from '@renderer/features/shell/contexts/browser-shell-frame-context'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
@@ -12,7 +13,7 @@ import {
 import { derivePageAddressBarDisplayMetadata } from '@renderer/features/tabs/lib/page-address-bar-display-title'
 import { useBookmarksBarItems } from '@renderer/features/bookmarks/hooks/use-bookmarks-bar-items'
 import { buildSolCoreProjectGitDiffPageUrl, isNewtabUrl } from '@shared/internal-pages/urls'
-import { isChatPageUrl } from '@shared/chat/chat-url'
+import { isChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
@@ -130,17 +131,13 @@ export function BrowserCellTopBar() {
   const cell = useBrowserCell()
   return isChatPageUrl(cell.cellUrl)
     ? <BrowserCellTopBarWithChat />
-    : <BrowserCellTopBarBody chatAddressBarDisplay={null} />
+    : <BrowserCellTopBarBody chatAddressBarDisplay={null} hasActiveChatMessages={false} />
 }
 
 function BrowserCellTopBarWithChat() {
   const cell = useBrowserCell()
-  const {
-    conversationsByScopeId,
-    conversationHistoryByScopeId,
-    projectsById,
-    tabExtrasById,
-  } = useChatHostState()
+  const chatHostState = useChatHostState()
+  const { conversationsByScopeId, conversationHistoryByScopeId, projectsById, tabExtrasById } = chatHostState
   const chatAddressBarDisplay = React.useMemo(
     () =>
       deriveChatAddressBarDisplayMetadata(
@@ -162,14 +159,28 @@ function BrowserCellTopBarWithChat() {
       tabExtrasById,
     ],
   )
+  const routedChatId = React.useMemo(() => parseChatPageUrl(cell.cellUrl), [cell.cellUrl])
+  const activeChatId = routedChatId ?? (
+    cell.tab?.tabId !== undefined
+      ? tabExtrasById[cell.tab.tabId]?.activeConversationId ?? null
+      : null
+  )
+  const hasActiveChatMessages = conversationHasMessageActivity(chatHostState, activeChatId)
 
-  return <BrowserCellTopBarBody chatAddressBarDisplay={chatAddressBarDisplay} />
+  return (
+    <BrowserCellTopBarBody
+      chatAddressBarDisplay={chatAddressBarDisplay}
+      hasActiveChatMessages={hasActiveChatMessages}
+    />
+  )
 }
 
 function BrowserCellTopBarBody({
   chatAddressBarDisplay,
+  hasActiveChatMessages,
 }: {
   chatAddressBarDisplay: ChatAddressBarDisplayMetadata | null
+  hasActiveChatMessages: boolean
 }) {
   const cell = useBrowserCell()
   const frame = useBrowserShellFrame()
@@ -181,8 +192,9 @@ function BrowserCellTopBarBody({
   topBarTabsRef.current = topBarTabs
   const getTopBarTabs = React.useCallback(() => topBarTabsRef.current, [])
   const newtab = isNewtabUrl(cell.cellUrl)
-  const newtabBookmarks = useBookmarksBarItems(newtab ? cell.webContents : null)
-  const newtabBookmarkItems = newtab ? newtabBookmarks.items : undefined
+  const showNewtabBookmarks = newtab && !hasActiveChatMessages
+  const newtabBookmarks = useBookmarksBarItems(showNewtabBookmarks ? cell.webContents : null)
+  const newtabBookmarkItems = showNewtabBookmarks ? newtabBookmarks.items : undefined
   const webContentsTopEdgeColor =
     typeof cell.webContents?.topEdgeColor === 'string'
       ? cell.webContents.topEdgeColor

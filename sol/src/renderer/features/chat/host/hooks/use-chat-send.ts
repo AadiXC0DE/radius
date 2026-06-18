@@ -43,6 +43,7 @@ interface UseChatSendOptions {
   clearAttachments: () => void
   persistInput: (value: string) => void
   updateConversationLabel: (scopeId: string, conversationId: string, label: string) => void
+  markConversationMessageActivity: (scopeId: string, conversationId: string) => void
   editorRef: React.RefObject<BrowserShellChatEditorHandle | null>
   prepareSend?: (request: PrepareSendRequest) => Promise<BrowserShellPreflightBodyPatch | void>
 }
@@ -211,6 +212,7 @@ export function useChatSend(options: UseChatSendOptions): {
         pendingSeed,
         prepareSend,
         updateConversationLabel,
+        markConversationMessageActivity,
       } = opts
       if (isStreaming) return false
 
@@ -236,6 +238,7 @@ export function useChatSend(options: UseChatSendOptions): {
           ...preparedRuntimeMetadata(chatContext),
         },
       }
+      markConversationMessageActivity(activeConversation.scopeId, activeConversation.conversation.id)
       if (prepareSend) {
         await sendMessageWithPreflight(input, {
           body: prepared.body,

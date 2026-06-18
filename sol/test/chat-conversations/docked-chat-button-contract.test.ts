@@ -116,6 +116,37 @@ test('fullscreen chat terminal button lives in chrome beside the address bar', (
   )
 })
 
+test('fullscreen chat does not inherit the newtab bookmarks bar', () => {
+  const cellTopBarSource = readBrowserShellSource('src/renderer/features/shell/components/browser-cell-top-bar.tsx')
+  const chatHostSource = readBrowserShellSource('src/renderer/features/chat/host/browser-shell-chat-host.tsx')
+  const chatContextSource = readBrowserShellSource('src/renderer/features/chat/context/chat-conversations-context.tsx')
+  const chatSelectorsSource = readBrowserShellSource('src/renderer/features/chat/host/browser-shell-chat-host-selectors.ts')
+  const chatBridgeSource = readBrowserShellSource('src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts')
+
+  assert.match(cellTopBarSource, /import \{ isChatPageUrl, parseChatPageUrl \} from '@shared\/chat\/chat-url'/)
+  assert.match(cellTopBarSource, /conversationHasMessageActivity/)
+  assert.match(cellTopBarSource, /const routedChatId = React\.useMemo\(\(\) => parseChatPageUrl\(cell\.cellUrl\), \[cell\.cellUrl\]\)/)
+  assert.match(cellTopBarSource, /tabExtrasById\[cell\.tab\.tabId\]\?\.activeConversationId/)
+  assert.match(cellTopBarSource, /conversationHasMessageActivity\(chatHostState, activeChatId\)/)
+  assert.match(cellTopBarSource, /const newtab = isNewtabUrl\(cell\.cellUrl\)/)
+  assert.match(cellTopBarSource, /const showNewtabBookmarks = newtab && !hasActiveChatMessages/)
+  assert.match(cellTopBarSource, /useBookmarksBarItems\(showNewtabBookmarks \? cell\.webContents : null\)/)
+  assert.match(
+    cellTopBarSource,
+    /const newtabBookmarkItems = showNewtabBookmarks \? newtabBookmarks\.items : undefined/,
+  )
+  assert.match(chatHostSource, /markConversationMessageActivity: \(scopeId: string, conversationId: string, timestamp\?: number\) => void/)
+  assert.match(chatHostSource, /const markConversationMessageActivity = React\.useCallback/)
+  assert.match(chatContextSource, /markConversationMessageActivity: host\.markConversationMessageActivity/)
+  assert.match(chatSelectorsSource, /export function conversationHasMessageActivity/)
+  assert.match(chatSelectorsSource, /return typeof found\?\.conversation\.lastMessageAt === 'number'/)
+  assert.match(chatBridgeSource, /existingMessages\.length > 0\) \{[\s\S]*markConversationMessageActivity\(context\.identity\.scopeId, selected\.conversation\.id\)/)
+  assert.match(chatBridgeSource, /markConversationMessageActivity\([\s\S]*session\.context\.identity\.scopeId,[\s\S]*session\.identity\.conversation\.id,[\s\S]*\)[\s\S]*BrowserShellStreamingSessionService\.sendMessage/)
+  assert.doesNotMatch(cellTopBarSource, /useBookmarksBarItems\(newtab \? cell\.webContents : null\)/)
+  assert.doesNotMatch(cellTopBarSource, /const showNewtabBookmarks = newtab && chatAddressBarDisplay === null/)
+  assert.equal(isNewtabUrl('sol://chat/'), true)
+})
+
 test('terminal popout URLs render through the Sol Core extension contentview', () => {
   const cellContentSource = readBrowserShellSource('src/renderer/features/shell/components/browser-cell-content.tsx')
   const splitCellSource = readBrowserShellSource('src/renderer/features/shell/components/browser-split-cell.tsx')
