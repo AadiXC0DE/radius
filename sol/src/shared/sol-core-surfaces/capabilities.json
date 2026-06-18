@@ -62,7 +62,12 @@
     "terminalPage": [
       "newtab:open-url",
       "newtab:open-url-in-split",
-      "terminal:focus-changed"
+      "terminal:focus-changed",
+      "terminal:close-browser-tab"
+    ],
+    "terminalHost": [
+      "terminal:new-tab",
+      "terminal:close-tab"
     ]
   },
   "apiPathGroups": {
@@ -144,6 +149,7 @@
       ],
       "hostChannelGroups": [
         "baseHost",
+        "terminalHost",
         "solCoreApiHost"
       ],
       "requestGroups": [

@@ -6,7 +6,6 @@ import '@main/lib/swallow-stdio-epipe'
 // co.) that would turn native traps into event-loop livelocks instead of
 // crashes — install before any dependency can register one.
 import '@main/lib/observability/fatal-signal-guard-install'
-import '@main/lib/internal-pages/register-browser-shell-scheme'
 
 import { createServer, type Server } from 'node:http'
 import { mkdirSync } from 'node:fs'
@@ -382,7 +381,6 @@ import { closeBrowserImportSourceWindow } from '@main/features/profiles/import/b
 import { registerProfileIpc } from '@main/features/profiles/ipc/register-profile-ipc'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
-import { registerInternalPagesForAllProfiles } from '@main/lib/internal-pages/register-internal-pages'
 import {
   getBrowserShellDevUpdateButtonOverride,
   setBrowserShellUpdateChannel,
@@ -1831,11 +1829,6 @@ app.whenReady().then(async () => {
   startupDebug('main:downloads-registered')
   await registerDisplayMediaForAllProfiles(profileRegistry)
   startupDebug('main:display-media-registered')
-  // Mount sol:// for any profile sessions that already existed
-  // before this launch. New profiles created after startup get registered
-  // through `enableChromeInternalPages` in create-or-import-profile.ts.
-  await registerInternalPagesForAllProfiles(profileRegistry)
-  startupDebug('main:internal-pages-registered')
   await loadSolCoreExtensionForProfiles(profileRegistry.listProfiles())
   registerExtensionWindowCreateHandlers()
   registerExtensionPermissionRequestHandlers()

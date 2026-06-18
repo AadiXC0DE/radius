@@ -176,6 +176,20 @@ test('Sol Core surface capabilities stay aligned with declared surfaces', () => 
   const usedChannelGroups = new Set<string>()
   const usedRequestGroups = new Set<string>()
   const usedSubscriptionGroups = new Set<string>()
+  const terminalSurfaceCapabilities = requireRecord(
+    surfaceCapabilities.terminal,
+    'capabilities.surfaces.terminal',
+  )
+  assert.deepEqual(
+    requireStringArray(terminalSurfaceCapabilities.pageChannelGroups, 'capabilities.surfaces.terminal.pageChannelGroups'),
+    ['terminalPage', 'solCoreApiPage'],
+    'terminal surface must allow terminal page-to-host shortcut messages',
+  )
+  assert.deepEqual(
+    requireStringArray(terminalSurfaceCapabilities.hostChannelGroups, 'capabilities.surfaces.terminal.hostChannelGroups'),
+    ['baseHost', 'terminalHost', 'solCoreApiHost'],
+    'terminal surface must allow host-to-page shortcut messages',
+  )
 
   for (const [groupName, rawChannels] of Object.entries(channelGroups)) {
     const channels = requireStringArray(rawChannels, `channelGroups.${groupName}`)

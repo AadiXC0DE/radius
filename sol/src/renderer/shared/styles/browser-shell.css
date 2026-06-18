@@ -206,6 +206,7 @@
   --chat-browser-status-info-ring: rgba(37, 99, 235, 0.32);
   --chat-surface-elevated: var(--theme-surface-panel);
   --chat-surface-muted: var(--theme-surface-hover);
+  --chat-menu-hover-bg: var(--chat-surface-muted);
   --chat-surface-border: var(--theme-border-subtle);
   --chat-surface-shadow: 0 8px 30px rgba(15, 23, 42, 0.12);
   --chat-input-bg: color-mix(in srgb, var(--address-bar-bg) 96%, white);
@@ -756,6 +757,7 @@
   --chat-browser-status-info-ring: rgba(96, 165, 250, 0.36);
   --chat-surface-elevated: var(--theme-surface-panel);
   --chat-surface-muted: var(--theme-surface-hover);
+  --chat-menu-hover-bg: var(--chat-surface-muted);
   --chat-surface-border: var(--theme-border-subtle);
   --chat-surface-shadow: 0 8px 30px rgba(0, 0, 0, 0.38);
   --chat-input-bg: color-mix(in srgb, var(--address-bar-bg) 96%, rgba(255, 255, 255, 0.04));
@@ -904,6 +906,7 @@
   --chat-user-bubble-text: var(--theme-fg-primary);
   --chat-surface-elevated: var(--private-panel);
   --chat-surface-muted: rgba(213, 204, 255, 0.08);
+  --chat-menu-hover-bg: var(--chat-surface-muted);
   --chat-surface-border: var(--private-border);
   --chat-surface-shadow: 0 10px 34px rgba(0, 0, 0, 0.42);
   --chat-input-bg: color-mix(in srgb, var(--private-input) 92%, rgba(213, 204, 255, 0.06));
@@ -2109,46 +2112,52 @@ html, body, #app {
   --newtab-card-border: var(--chat-input-border);
   --newtab-popover-bg: var(--chat-input-bg);
   --newtab-dropdown-bg: var(--chat-input-bg);
-  --newtab-control-hover-bg: color-mix(in srgb, var(--newtab-accent) 6%, #ECEDEF);
-  --newtab-control-active-bg: color-mix(in srgb, var(--newtab-accent) 8%, #E2E4E7);
+  --newtab-control-hover-bg: var(--browser-chrome-hover-bg);
+  --newtab-control-active-bg: var(--browser-chrome-active-bg);
   --newtab-submit-bg-active: var(--chat-input-send-bg);
   --chat-surface-muted: var(--newtab-control-hover-bg);
+  --chat-menu-hover-bg: var(--newtab-control-hover-bg);
 }
 
 :root[data-page='chat'].dark,
 :root[data-page='chat'][data-theme='dark'] {
-  --newtab-control-hover-bg: color-mix(in srgb, var(--newtab-accent) 8%, rgba(255, 255, 255, 0.075));
-  --newtab-control-active-bg: color-mix(in srgb, var(--newtab-accent) 10%, rgba(255, 255, 255, 0.1));
+  --newtab-control-hover-bg: var(--browser-chrome-hover-bg);
+  --newtab-control-active-bg: var(--browser-chrome-active-bg);
   --chat-surface-muted: var(--newtab-control-hover-bg);
+  --chat-menu-hover-bg: var(--newtab-control-hover-bg);
 }
 
 :root[data-page='chat'][data-private-browsing='true'] {
-  --newtab-control-hover-bg: rgba(185, 167, 255, 0.12);
-  --newtab-control-active-bg: rgba(185, 167, 255, 0.18);
+  --newtab-control-hover-bg: var(--browser-chrome-hover-bg);
+  --newtab-control-active-bg: var(--browser-chrome-active-bg);
   --chat-surface-muted: var(--newtab-control-hover-bg);
+  --chat-menu-hover-bg: var(--newtab-control-hover-bg);
 }
 
 .internal-chat-surface--start {
   --newtab-fg: var(--theme-fg-primary);
   --newtab-fg-muted: var(--theme-fg-muted);
   --newtab-accent: var(--chat-input-send-bg);
-  --newtab-control-hover-bg: color-mix(in srgb, var(--newtab-accent) 6%, #ECEDEF);
-  --newtab-control-active-bg: color-mix(in srgb, var(--newtab-accent) 8%, #E2E4E7);
+  --newtab-control-hover-bg: var(--browser-chrome-hover-bg);
+  --newtab-control-active-bg: var(--browser-chrome-active-bg);
   --newtab-submit-bg-active: var(--chat-input-send-bg);
   --chat-surface-muted: var(--newtab-control-hover-bg);
+  --chat-menu-hover-bg: var(--newtab-control-hover-bg);
 }
 
 :root.dark .internal-chat-surface--start,
 :root[data-theme='dark'] .internal-chat-surface--start {
-  --newtab-control-hover-bg: color-mix(in srgb, var(--newtab-accent) 8%, rgba(255, 255, 255, 0.075));
-  --newtab-control-active-bg: color-mix(in srgb, var(--newtab-accent) 10%, rgba(255, 255, 255, 0.1));
+  --newtab-control-hover-bg: var(--browser-chrome-hover-bg);
+  --newtab-control-active-bg: var(--browser-chrome-active-bg);
   --chat-surface-muted: var(--newtab-control-hover-bg);
+  --chat-menu-hover-bg: var(--newtab-control-hover-bg);
 }
 
 :root[data-private-browsing='true'] .internal-chat-surface--start {
-  --newtab-control-hover-bg: rgba(185, 167, 255, 0.12);
-  --newtab-control-active-bg: rgba(185, 167, 255, 0.18);
+  --newtab-control-hover-bg: var(--browser-chrome-hover-bg);
+  --newtab-control-active-bg: var(--browser-chrome-active-bg);
   --chat-surface-muted: var(--newtab-control-hover-bg);
+  --chat-menu-hover-bg: var(--newtab-control-hover-bg);
 }
 
 .internal-chat-surface--start[data-browser-shell-chat-presentation='fullscreen'] [data-chat-input-frame] {

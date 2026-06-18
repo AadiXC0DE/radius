@@ -177,6 +177,16 @@ test('project terminal follows the resolved dark appearance', async () => {
   assert.match(extensionPageSource, /showFullscreenButton=\{false\}/)
   assert.match(extensionPageSource, /showSplitButton=\{false\}/)
   assert.match(extensionPageSource, /<TerminalViewport[\s\S]*tabs=\{tabs\}/)
+  assert.match(
+    extensionPageSource,
+    /useContentViewPage\(CHAT_PAGE,[\s\S]*'terminal:new-tab': \(\) => \{[\s\S]*handleNewTerminal\(\)[\s\S]*'terminal:close-tab': \(\) => \{[\s\S]*closeActiveTerminalTab\(\)/,
+    'fullscreen terminal page should handle terminal shortcut messages sent by the browser shell',
+  )
+  assert.match(
+    extensionPageSource,
+    /onClose: \(\) => closeBrowserTabRef\.current\(\)[\s\S]*post\('terminal:close-browser-tab', \{\}\)/,
+    'closing the last fullscreen terminal tab should ask the browser shell to close the owning tab',
+  )
   assert.doesNotMatch(
     extensionPageSource,
     /postMessage\('newtab:open-url'|postMessage\('newtab:open-url-in-split'|Tooltip title="Fullscreen"|Tooltip title="Open in split tab"|SplitTabIcon|Maximize2/,
@@ -186,6 +196,39 @@ test('project terminal follows the resolved dark appearance', async () => {
   assert.match(viewportSource, /dark:bg-neutral-950/)
   assert.match(viewportSource, /dark:\[&_\.xterm-screen\]:!bg-neutral-950/)
   assert.match(viewportSource, /dark:\[&_\.xterm-viewport\]:!bg-neutral-950/)
+})
+
+test('fullscreen terminal shortcuts route through the active terminal tab', async () => {
+  const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+  const commandHandlersSource = await readFile(
+    join(import.meta.dirname, '../../src/renderer/features/tabs/internal-pages/newtab-command-handlers.ts'),
+    'utf8',
+  )
+  const contractSource = await readFile(
+    join(import.meta.dirname, '../../src/shared/internal-pages/contracts/chat.ts'),
+    'utf8',
+  )
+
+  assert.match(
+    contractSource,
+    /'terminal:close-browser-tab': channel<Record<string, never>>\(\)/,
+    'terminal pages need an allowlisted page-to-host close request channel',
+  )
+  assert.match(
+    commandHandlersSource,
+    /'terminal:close-browser-tab'[\s\S]*handleCloseBrowserTab[\s\S]*onCloseBrowserTab\(\{ browserTabId: activeWebContents\.id \}\)/,
+    'internal-page command handlers should route terminal close-browser-tab requests to the active contentview id',
+  )
+  assert.match(
+    runtimeSource,
+    /closeBrowserTabFromInternalPageRef[\s\S]*onCloseBrowserTab: \(\{ browserTabId \}\) => \{[\s\S]*closeBrowserTabFromInternalPageRef\.current\?\.\(browserTabId\)[\s\S]*closeBrowserTabFromInternalPageRef\.current = \(tabId\) => \{[\s\S]*void closeTab\(tabId\)/,
+    'runtime should close the owning browser tab from the terminal page request without capturing a stale closeTab callback',
+  )
+  assert.match(
+    runtimeSource,
+    /const activeIsTerminalPage = parseTerminalPopoutPageUrl\(wc\.url\) !== null[\s\S]*terminalShortcutFocusTabIdRef\.current !== wc\.id && !activeIsTerminalPage/,
+    'terminal tab shortcuts should route for an active fullscreen terminal URL even if the xterm focus bridge has not reported focus yet',
+  )
 })
 
 test('project terminal restarts attached-project sessions without a component reset race', async () => {

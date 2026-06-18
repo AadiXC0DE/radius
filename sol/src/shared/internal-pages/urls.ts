@@ -13,7 +13,6 @@ export const NEWTAB_URL = 'sol://chat/'
 export const LEGACY_NEWTAB_URL = 'sol://newtab/'
 export const TERMINAL_URL = 'sol://terminal/'
 export const DIFFS_URL = 'sol://diffs/'
-export const EDITING_EVENTS_URL = 'sol://editing-events'
 export const CHROME_NEWTAB_URL = 'chrome://newtab'
 export const CHROME_NEW_TAB_PAGE_URL = 'chrome://new-tab-page'
 export const CHROME_DOWNLOADS_URL = 'chrome://downloads'
@@ -21,12 +20,10 @@ export const DOWNLOADS_URL = CHROME_DOWNLOADS_URL
 export const CHROME_HISTORY_URL = 'chrome://history'
 export const CHROME_PRINT_URL = 'chrome://print'
 
-const SOL_INTERNAL_PAGE_HOSTS = new Set([
+const SOL_CORE_ALIAS_HOSTS = new Set([
   'chat',
   'diffs',
-  'editing-events',
   'newtab',
-  'tab-tearout-debug',
   'terminal',
 ])
 
@@ -55,8 +52,8 @@ function isSolInternalPageProtocol(url: URL): boolean {
     url.protocol === `${LEGACY_BROWSER_SHELL_SCHEME}:`
 }
 
-function isSolInternalPageHost(url: URL): boolean {
-  return SOL_INTERNAL_PAGE_HOSTS.has(url.hostname)
+function isSolCoreAliasHost(url: URL): boolean {
+  return SOL_CORE_ALIAS_HOSTS.has(url.hostname)
 }
 
 function isSolNewtabRoute(url: URL): boolean {
@@ -286,7 +283,7 @@ function canonicalSolInternalPageUrl(url: URL): string | null {
     return `${CHROME_DOWNLOADS_URL}${url.search}${url.hash}`
   }
 
-  if (!isSolInternalPageHost(url)) return null
+  if (!isSolCoreAliasHost(url)) return null
   return solUrlFor(url)
 }
 
@@ -310,7 +307,7 @@ export function resolveInternalPageAlias(rawUrl: string): string {
     const solCoreSurfaceUrl = buildSolCoreSurfaceUrlForSolAlias(url)
     if (solCoreSurfaceUrl) return solCoreSurfaceUrl
     if (url.protocol === `${LEGACY_BROWSER_SHELL_SCHEME}:`) {
-      return canonicalSolInternalPageUrl(url) ?? solUrlFor(url)
+      return canonicalSolInternalPageUrl(url) ?? chromeUrlFor(url)
     }
     if (url.protocol === `${SOL_INTERNAL_PAGE_SCHEME}:`) {
       return canonicalSolInternalPageUrl(url) ?? chromeUrlFor(url)
@@ -360,7 +357,7 @@ export function toUserFacingInternalPageUrl(rawUrl: string | undefined | null): 
       if (isChromeDownloadsRoute(url)) {
         return `${CHROME_DOWNLOADS_URL}${url.search}${url.hash}`
       }
-      return `${SOL_URL_PREFIX}${url.host}${urlSuffix(url)}`
+      return solUrlFor(url)
     }
     if (isSolInternalPageProtocol(url)) {
       return canonicalSolInternalPageUrl(url) ?? solUrlFor(url)

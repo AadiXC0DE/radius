@@ -15,7 +15,7 @@ const path = require('node:path')
 
 // Bump when the build args/inputs or stamp shape change so all callers
 // invalidate their caches on next run.
-const STAMP_VERSION = 2
+const STAMP_VERSION = 3
 const STAMP_FILENAME = '.sol-stamp.json'
 
 const appRoot = path.join(__dirname, '..')
@@ -23,6 +23,13 @@ const internalPagesSrc = path.join(appRoot, 'src', 'renderer', 'internal-pages')
 const internalPagesOut = path.join(appRoot, 'out', 'internal-pages')
 const viteBin = path.join(appRoot, 'node_modules', '.bin', 'vite')
 const viteConfig = path.join(appRoot, 'internal-pages.vite.config.ts')
+const solCoreSurfacesConfigPath = path.join(
+  appRoot,
+  'src',
+  'shared',
+  'sol-core-surfaces',
+  'surfaces.json',
+)
 
 if (!existsSync(viteBin)) {
   console.error('[internal-pages] vite is not installed in sol/node_modules. Run `cd sol && pnpm install` first.')
@@ -36,6 +43,11 @@ if (!existsSync(viteConfig)) {
 
 if (!existsSync(internalPagesSrc)) {
   console.error(`[internal-pages] missing source root at ${internalPagesSrc}`)
+  process.exit(1)
+}
+
+if (!existsSync(solCoreSurfacesConfigPath)) {
+  console.error(`[internal-pages] missing Sol Core surfaces config at ${solCoreSurfacesConfigPath}`)
   process.exit(1)
 }
 
@@ -57,6 +69,7 @@ const SHARED_INPUT_DIRS = [
 const SHARED_INPUT_FILES = [
   'internal-pages.vite.config.ts',
   'package.json',
+  'src/shared/sol-core-surfaces/surfaces.json',
   '../pnpm-lock.yaml',
 ]
 
@@ -162,12 +175,28 @@ function isFresh(pageName, fingerprint) {
   return existsSync(indexHtml)
 }
 
+function readSolCoreSourcePages() {
+  const config = JSON.parse(readFileSync(solCoreSurfacesConfigPath, 'utf8'))
+  const surfaces = Array.isArray(config.surfaces) ? config.surfaces : []
+  const pages = new Set()
+
+  for (const surface of surfaces) {
+    const sourcePage = String(surface?.sourcePage ?? '').trim()
+    if (!sourcePage) continue
+    const indexHtml = path.join(internalPagesSrc, sourcePage, 'index.html')
+    if (!existsSync(indexHtml)) {
+      throw new Error(
+        `Sol Core surface "${surface?.name ?? sourcePage}" references missing internal page source "${sourcePage}" at ${indexHtml}`,
+      )
+    }
+    pages.add(sourcePage)
+  }
+
+  return [...pages].sort()
+}
+
 function discoverPages() {
-  return readdirSync(internalPagesSrc, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .filter((name) => existsSync(path.join(internalPagesSrc, name, 'index.html')))
-    .sort()
+  return readSolCoreSourcePages()
 }
 
 function cleanupStaleOutputs(pageNames) {

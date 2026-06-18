@@ -78,10 +78,14 @@ test('browser downloads leave file destination management to Chromium', () => {
 })
 
 test('downloads are not part of the registered Sol internal page catalog', () => {
-  const source = readSource('src/main/lib/internal-pages/register-internal-pages.ts')
-  assert.doesNotMatch(source, /DOWNLOADS_PAGE/)
-  assert.doesNotMatch(source, /contracts\/downloads/)
-  assert.doesNotMatch(source, /INTERNAL_PAGES[\s\S]*DOWNLOADS_PAGE/)
+  const directCatalogPath = resolve(repoRoot, 'src/main/lib/internal-pages/register-internal-pages.ts')
+  const buildScriptSource = readSource('scripts/build-internal-pages.cjs')
+  const solCoreSurfacesSource = readSource('src/shared/sol-core-surfaces/surfaces.json')
+
+  assert.equal(existsSync(directCatalogPath), false)
+  assert.match(buildScriptSource, /sol-core-surfaces/)
+  assert.doesNotMatch(buildScriptSource, /DOWNLOADS_PAGE|contracts\/downloads|(?:export\s+)?const\s+INTERNAL_PAGES\s*=/)
+  assert.doesNotMatch(solCoreSurfacesSource, /downloads/)
 })
 
 test('download records expose authoritative snapshot state', () => {
