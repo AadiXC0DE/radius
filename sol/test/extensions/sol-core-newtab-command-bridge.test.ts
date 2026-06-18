@@ -13,6 +13,7 @@ function createFakeCommandHost() {
   const started: unknown[] = []
   const splitUrls: string[] = []
   const terminalFocusEvents: unknown[] = []
+  const defaultBrowserSetRequests: unknown[] = []
   const activeWebContents = {
     id: 42,
     url: 'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html',
@@ -35,6 +36,7 @@ function createFakeCommandHost() {
     state: {
       lastInternalPageMessage: null,
       handledCommandUrls: new Set(),
+      handledDefaultBrowserRequestIds: new Set(),
     },
     onOpenUrl: (url, options) => {
       openedUrls.push({ url, options })
@@ -53,7 +55,10 @@ function createFakeCommandHost() {
     onRemoveProject: () => {},
     onSelectRecentProject: () => {},
     onDefaultBrowserStatusRequest: () => ({ isDefault: false, canPrompt: true }),
-    onSetDefaultBrowser: () => ({ ok: true }) as never,
+    onSetDefaultBrowser: () => {
+      defaultBrowserSetRequests.push({})
+      return { isDefault: false, canPrompt: true, success: false }
+    },
     onReady: () => {},
   })
 
@@ -63,6 +68,7 @@ function createFakeCommandHost() {
     splitUrls,
     started,
     terminalFocusEvents,
+    defaultBrowserSetRequests,
     dispatchRaw(payload: unknown) {
       for (const listener of listeners.get('ipc-message') ?? []) {
         listener({
@@ -73,6 +79,34 @@ function createFakeCommandHost() {
     },
   }
 }
+
+test('newtab default-browser command dedupes bridge replays', () => {
+  const { handlers, defaultBrowserSetRequests } = createFakeCommandHost()
+  const message = [{
+    kind: 'message',
+    channel: 'newtab:set-default-browser',
+    args: { requestId: 'default-browser-test' },
+  }]
+
+  assert.equal(handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, message), true)
+  assert.equal(handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, message), true)
+  assert.equal(defaultBrowserSetRequests.length, 1)
+})
+
+test('newtab default-browser hash fallback survives missing typed bridge', () => {
+  const { handlers, defaultBrowserSetRequests } = createFakeCommandHost()
+  const requestId = 'default-browser-fallback'
+  const fallbackUrl = `sol://chat/#set-default-browser-123?requestId=${requestId}`
+
+  assert.equal(handlers.observeStateUrl(fallbackUrl), true)
+  assert.equal(defaultBrowserSetRequests.length, 1)
+  assert.equal(handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
+    kind: 'message',
+    channel: 'newtab:set-default-browser',
+    args: { requestId },
+  }]), true)
+  assert.equal(defaultBrowserSetRequests.length, 1)
+})
 
 test('newtab start-chat accepts Sol Core extension internal-page envelopes', () => {
   const { handlers, started } = createFakeCommandHost()

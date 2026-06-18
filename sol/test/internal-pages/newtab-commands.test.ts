@@ -7,6 +7,7 @@ import {
   buildStartChatCommandUrl,
   parseNewtabAttachProjectCommandUrl,
   parseNewtabOpenUrlInSplitHashCommandUrl,
+  parseNewtabSetDefaultBrowserCommandUrl,
   parseNewtabStartChatHtmlContentFromHashUrl,
   parseNewtabStartChatHashCommandUrl,
   parseNewtabStartChatCommandUrl,
@@ -39,6 +40,10 @@ const contentViewControlsPath = join(
 const newtabPagePath = join(
   import.meta.dirname,
   '../../src/renderer/internal-pages/newtab/NewTab.tsx',
+)
+const internalChatPagePath = join(
+  import.meta.dirname,
+  '../../src/renderer/internal-pages/chat/main.tsx',
 )
 const newtabHostBridgePath = join(
   import.meta.dirname,
@@ -517,22 +522,61 @@ test('newtab image attachments flow from picker and drop into the seeded chat se
 test('newtab default-browser prompt uses typed bridge commands', async () => {
   const posted: Array<{ channel: string; payload: unknown }> = []
   const pageSource = await readFile(newtabPagePath, 'utf8')
+  const internalChatSource = await readFile(internalChatPagePath, 'utf8')
   const commandHandlerSource = await readFile(commandHandlersPath, 'utf8')
   const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+  const previousWindow = (globalThis as typeof globalThis & { window?: unknown }).window
+  let hash = ''
 
-  sendNewtabDefaultBrowserStatusRequest((channel, payload) => posted.push({ channel, payload }))
-  sendNewtabSetDefaultBrowser((channel, payload) => posted.push({ channel, payload }))
+  ;(globalThis as typeof globalThis & { window?: unknown }).window = {
+    location: {
+      set hash(next: string) {
+        hash = next
+      },
+      get hash() {
+        return hash
+      },
+    },
+  }
 
-  assert.deepEqual(posted, [
-    { channel: 'newtab:default-browser-status-request', payload: {} },
-    { channel: 'newtab:set-default-browser', payload: {} },
-  ])
+  try {
+    sendNewtabDefaultBrowserStatusRequest((channel, payload) => posted.push({ channel, payload }))
+    sendNewtabSetDefaultBrowser((channel, payload) => posted.push({ channel, payload }))
+  } finally {
+    if (previousWindow === undefined) {
+      delete (globalThis as typeof globalThis & { window?: unknown }).window
+    } else {
+      ;(globalThis as typeof globalThis & { window?: unknown }).window = previousWindow
+    }
+  }
+
+  assert.deepEqual(posted[0], { channel: 'newtab:default-browser-status-request', payload: {} })
+  assert.equal(posted[1]?.channel, 'newtab:set-default-browser')
+  const requestId = (posted[1]?.payload as { requestId?: string } | undefined)?.requestId
+  assert.equal(typeof requestId, 'string')
+  assert.ok(requestId?.length)
+  assert.match(hash, /^set-default-browser-\d+\?requestId=\d+-[a-z0-9]+$/)
   assert.match(pageSource, /newtab-default-browser-prompt/, 'newtab should render the bottom default-browser prompt')
   assert.match(pageSource, /Sol works best as your default browser/, 'prompt should clearly describe the default-browser action')
   assert.match(
     pageSource,
     /useState<DefaultBrowserPromptState>\('visible'\)/,
     'prompt should render by default instead of waiting forever on a bridge response',
+  )
+  assert.match(
+    pageSource,
+    /if \(isDefault \|\| !canPrompt\) return 'dismissed'[\s\S]*?if \(current === 'pending'\) return 'visible'/,
+    'newtab should dismiss completed or unavailable prompts and restore partial-registration prompts',
+  )
+  assert.match(
+    internalChatSource,
+    /if \(isDefault \|\| !canPrompt\) return 'dismissed'[\s\S]*?if \(current === 'pending'\) return 'visible'/,
+    'internal chat should keep partial-registration prompts available too',
+  )
+  assert.match(
+    pageSource,
+    /setDefaultBrowserPromptState\('pending'\)[\s\S]*?sendNewtabSetDefaultBrowser\(post\)/,
+    'prompt action should wait for completion status before dismissing',
   )
   assert.match(pageSource, /sendNewtabSetDefaultBrowser\(post\)/, 'prompt action should request the host action')
   assert.match(
@@ -544,6 +588,15 @@ test('newtab default-browser prompt uses typed bridge commands', async () => {
     runtimeSource,
     /onSetDefaultBrowser: \(\) => window\.browserShell\.setDefaultBrowser\(\)/,
     'newtab command handler should call the main-process default-browser API',
+  )
+  assert.match(
+    commandHandlerSource,
+    /parseNewtabSetDefaultBrowserCommandUrl/,
+    'host should consume the hash fallback when the typed bridge is unavailable',
+  )
+  assert.equal(
+    parseNewtabSetDefaultBrowserCommandUrl(`sol://chat/#set-default-browser-1?requestId=${requestId}`)?.requestId,
+    requestId,
   )
 })
 

@@ -202,7 +202,7 @@ export const CHAT_PAGE = defineInternalPage({
     'newtab:attach-project': channel<{ requestId: string }>(),
     'newtab:remove-project': channel<Record<string, never>>(),
     'newtab:default-browser-status-request': channel<Record<string, never>>(),
-    'newtab:set-default-browser': channel<Record<string, never>>(),
+    'newtab:set-default-browser': channel<{ requestId: string }>(),
     'chat:project-branches-refresh': channel<{ projectPath: string | null } & NewtabProjectGitRequestMetadata>(),
     'chat:project-branch-checkout': channel<{ projectPath: string | null; branchName: string } & NewtabProjectGitRequestMetadata>(),
     'chat:project-branch-create-checkout': channel<{ projectPath: string | null; branchName: string } & NewtabProjectGitRequestMetadata>(),

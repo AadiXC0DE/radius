@@ -27,6 +27,7 @@ test('browser cell top bar forwards all site-menu actions required by the addres
 test('application menu exposes the default-browser action', () => {
   const applicationMenuSource = source('src/main/lib/application-menu.ts')
   const mainSource = source('src/main/index.ts')
+  const defaultBrowserSource = source('src/main/features/default-browser/default-browser.ts')
 
   assert.match(applicationMenuSource, /setDefaultBrowser: \(\) => void/)
   assert.match(applicationMenuSource, /isDefaultBrowser: \(\) => boolean/)
@@ -38,9 +39,7 @@ test('application menu exposes the default-browser action', () => {
     /setDefaultBrowser: \(\) => \{\s*setDefaultBrowser\(\)\s*refreshApplicationMenu\(\)\s*\}/,
   )
   assert.match(mainSource, /isDefaultBrowser: \(\) => getDefaultBrowserStatus\(\)\.isDefault/)
-  assert.match(mainSource, /function setDefaultBrowser\(\): SetDefaultBrowserResponse/)
-  assert.match(
-    mainSource,
-    /ipcMain\.handle\(DEFAULT_BROWSER_SET_CHANNEL, \(\): SetDefaultBrowserResponse => setDefaultBrowser\(\)\)/,
-  )
+  assert.match(defaultBrowserSource, /export function setDefaultBrowser\(\): SetDefaultBrowserResponse/)
+  assert.match(defaultBrowserSource, /ipcMain\.handle\(DEFAULT_BROWSER_SET_CHANNEL/)
+  assert.match(defaultBrowserSource, /return setDefaultBrowser\(\)/)
 })
