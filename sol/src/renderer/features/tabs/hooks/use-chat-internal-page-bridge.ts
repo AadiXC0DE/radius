@@ -359,6 +359,7 @@ export function useChatInternalPageBridge({
     resolveChatContext,
     selectConversationForTab,
     setRuntimeSelection,
+    markConversationMessageActivity,
     updateConversationLabel,
     updateConversationInputState,
   } = useBrowserShellChatHost()
@@ -643,6 +644,7 @@ export function useChatInternalPageBridge({
         context.identity.sessionId,
       )
       if (existingMessages.length > 0) {
+        markConversationMessageActivity(context.identity.scopeId, selected.conversation.id)
         logChatSendDebug('chat-bridge:session-has-existing-messages', {
           chatId: selected.conversation.id,
           messageCount: existingMessages.length,
@@ -657,6 +659,7 @@ export function useChatInternalPageBridge({
           { persistenceRootPath: context.identity.persistenceRootPath },
         )
         if (persisted.messages?.length) {
+          markConversationMessageActivity(context.identity.scopeId, selected.conversation.id)
           logChatSendDebug('chat-bridge:hydrated-persisted-session', {
             chatId: selected.conversation.id,
             messageCount: persisted.messages.length,
@@ -831,6 +834,10 @@ export function useChatInternalPageBridge({
       }
 
       const imageAttachmentMetadata = stripTransientAttachmentData(command.imageAttachments ?? [])
+      markConversationMessageActivity(
+        session.context.identity.scopeId,
+        session.identity.conversation.id,
+      )
       logChatSendDebug('chat-bridge:send-message-start', {
         chatId: command.chatId,
         clientMessageId: command.clientMessageId ?? null,
@@ -1032,6 +1039,7 @@ export function useChatInternalPageBridge({
     currentProfile?.id,
     effectiveTheme,
     getBrowserTabExtras,
+    markConversationMessageActivity,
     openChatInCurrentTab,
     openChatSplit,
     pendingSeedByBrowserTabId,

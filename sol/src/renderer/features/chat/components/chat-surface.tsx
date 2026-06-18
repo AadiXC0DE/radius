@@ -796,6 +796,7 @@ function ShellChatComposerControllerHost({
     removeConversation,
     updateConversationInputState,
     updateConversationLabel,
+    markConversationMessageActivity,
   } = useChatConversations()
   const {
     input,
@@ -957,6 +958,7 @@ function ShellChatComposerControllerHost({
     clearAttachments,
     persistInput: commitInput,
     updateConversationLabel,
+    markConversationMessageActivity,
     editorRef,
   })
 

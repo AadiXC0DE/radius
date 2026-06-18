@@ -245,6 +245,7 @@ export interface ChatHostActions {
   openConversationFromHistory: (scopeId: string, browserTabId: number, conversationId: string) => void
   removeConversationFromHistory: (scopeId: string, conversationId: string) => void
   updateConversationLabel: (scopeId: string, conversationId: string, label: string) => void
+  markConversationMessageActivity: (scopeId: string, conversationId: string, timestamp?: number) => void
   updateConversationInputState: (
     scopeId: string,
     conversationId: string,
@@ -1385,6 +1386,29 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     }))
   }, [])
 
+  const markConversationMessageActivity = React.useCallback((
+    scopeId: string,
+    conversationId: string,
+    timestamp = Date.now(),
+  ) => {
+    const mark = (conversation: BrowserShellChatConversation) =>
+      conversation.id === conversationId
+        ? { ...conversation, lastMessageAt: timestamp, lastUsedAt: Math.max(conversation.lastUsedAt, timestamp) }
+        : conversation
+
+    setState((prev) => ({
+      ...prev,
+      conversationsByScopeId: {
+        ...prev.conversationsByScopeId,
+        [scopeId]: (prev.conversationsByScopeId[scopeId] ?? []).map(mark),
+      },
+      conversationHistoryByScopeId: {
+        ...prev.conversationHistoryByScopeId,
+        [scopeId]: (prev.conversationHistoryByScopeId[scopeId] ?? []).map(mark),
+      },
+    }))
+  }, [])
+
   const updateConversationInputState = React.useCallback(
     (scopeId: string, conversationId: string, inputState: Partial<NonNullable<BrowserShellChatConversation['inputState']>>) => {
       const nextInputState = typeof inputState.inputValue === 'string' ? { inputValue: inputState.inputValue } : undefined
@@ -1872,6 +1896,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       openConversationFromHistory,
       removeConversationFromHistory,
       updateConversationLabel,
+      markConversationMessageActivity,
       updateConversationInputState,
       getConversationInputState: (scopeId, conversationId) =>
         stateRef.current.conversationsByScopeId[scopeId]?.find((conversation) => conversation.id === conversationId)?.inputState,
@@ -1920,6 +1945,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       ensureConversationForTab,
       findConversationForTab,
       getSelectedConversationForTab,
+      markConversationMessageActivity,
       getBrowserTabChatTransfer,
       getRuntimeSelection,
       migrateActiveConversationToScope,

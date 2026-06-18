@@ -32,6 +32,15 @@ export function findConversationById(
   return null
 }
 
+export function conversationHasMessageActivity(
+  state: BrowserShellChatHostState,
+  conversationId: string | null | undefined,
+  preferredScopeId?: string,
+): boolean {
+  const found = findConversationById(state, conversationId, preferredScopeId)
+  return typeof found?.conversation.lastMessageAt === 'number'
+}
+
 export function scopeRootForConversation(args: {
   conversationId: string
   browserTabId: number

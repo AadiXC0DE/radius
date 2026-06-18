@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 import { isNewtabUrl } from '../../src/shared/internal-pages/urls.ts'
 
-const repoRoot = resolve(import.meta.dirname, '../..')
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const rendererRoot = resolve(repoRoot, 'src/renderer')
 
 function readBrowserShellSource(path: string): string {
@@ -114,6 +115,44 @@ test('fullscreen chat terminal button lives in chrome beside the address bar', (
     chatSurfaceSource,
     /terminalFeature|\bSquareTerminal\b|Attach a project to open terminal/,
   )
+})
+
+test('fullscreen chat does not inherit the newtab bookmarks bar', () => {
+  const cellTopBarSource = readBrowserShellSource('src/renderer/features/shell/components/browser-cell-top-bar.tsx')
+  const chatHostSource = readBrowserShellSource('src/renderer/features/chat/host/browser-shell-chat-host.tsx')
+  const chatContextSource = readBrowserShellSource('src/renderer/features/chat/context/chat-conversations-context.tsx')
+  const chatSelectorsSource = readBrowserShellSource('src/renderer/features/chat/host/browser-shell-chat-host-selectors.ts')
+  const chatChromeStateSource = readBrowserShellSource('src/renderer/features/chat/host/hooks/use-chat-chrome-state.ts')
+  const chatBridgeSource = readBrowserShellSource('src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts')
+
+  assert.match(cellTopBarSource, /useChatChromeState/)
+  assert.match(cellTopBarSource, /chatChromeState=\{chatChromeState\}/)
+  assert.match(cellTopBarSource, /const chatAddressBarDisplay = chatChromeState\.addressBarDisplay/)
+  assert.match(cellTopBarSource, /const newtab = isNewtabUrl\(cell\.cellUrl\)/)
+  assert.match(cellTopBarSource, /const showNewtabBookmarks = newtab && !chatChromeState\.hasMessageActivity/)
+  assert.match(cellTopBarSource, /useBookmarksBarItems\(showNewtabBookmarks \? cell\.webContents : null\)/)
+  assert.match(
+    cellTopBarSource,
+    /const newtabBookmarkItems = showNewtabBookmarks \? newtabBookmarks\.items : undefined/,
+  )
+  assert.doesNotMatch(cellTopBarSource, /parseChatPageUrl/)
+  assert.doesNotMatch(cellTopBarSource, /conversationHasMessageActivity/)
+  assert.match(chatChromeStateSource, /function getSurfaceConversationId/)
+  assert.match(chatChromeStateSource, /const routedConversationId = parseChatPageUrl\(rawUrl\)/)
+  assert.match(chatChromeStateSource, /activeConversationIdByBrowserTabId\[browserTabId\] \?\? null/)
+  assert.match(chatChromeStateSource, /deriveChatAddressBarDisplayMetadata/)
+  assert.match(chatChromeStateSource, /conversationHasMessageActivity\(chatHostState, surfaceConversationId\)/)
+  assert.doesNotMatch(chatChromeStateSource, /tabExtrasById\[browserTabId\]\?\.activeConversationId/)
+  assert.match(chatHostSource, /markConversationMessageActivity: \(scopeId: string, conversationId: string, timestamp\?: number\) => void/)
+  assert.match(chatHostSource, /const markConversationMessageActivity = React\.useCallback/)
+  assert.match(chatContextSource, /markConversationMessageActivity: host\.markConversationMessageActivity/)
+  assert.match(chatSelectorsSource, /export function conversationHasMessageActivity/)
+  assert.match(chatSelectorsSource, /return typeof found\?\.conversation\.lastMessageAt === 'number'/)
+  assert.match(chatBridgeSource, /existingMessages\.length > 0\) \{[\s\S]*markConversationMessageActivity\(context\.identity\.scopeId, selected\.conversation\.id\)/)
+  assert.match(chatBridgeSource, /markConversationMessageActivity\([\s\S]*session\.context\.identity\.scopeId,[\s\S]*session\.identity\.conversation\.id,[\s\S]*\)[\s\S]*BrowserShellStreamingSessionService\.sendMessage/)
+  assert.doesNotMatch(cellTopBarSource, /useBookmarksBarItems\(newtab \? cell\.webContents : null\)/)
+  assert.doesNotMatch(cellTopBarSource, /const showNewtabBookmarks = newtab && chatAddressBarDisplay === null/)
+  assert.equal(isNewtabUrl('sol://chat/'), true)
 })
 
 test('terminal popout URLs render through the Sol Core extension contentview', () => {
