@@ -48,9 +48,13 @@ test('Sol packages runtime dependencies used by production main-process agents',
   ) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> }
   const builder = await readFile(join(repoRoot, 'sol/electron-builder.yml'), 'utf8')
   const lockfile = await readFile(join(repoRoot, 'pnpm-lock.yaml'), 'utf8')
+  const piCli = await readFile(join(repoRoot, 'sol/src/main/lib/pi/pi-cli.ts'), 'utf8')
   const solImporter = lockfile.match(/^ {2}sol:\n([\s\S]*?)(?=^ {2}\S|\npackages:)/m)?.[1] ?? ''
+  const piCodingAgentVersion = packageJson.dependencies?.['@earendil-works/pi-coding-agent']
+  const piCodingAgentConstant = piCli.match(/export const PI_CODING_AGENT_VERSION = '([^']+)'/)?.[1]
 
-  assert.equal(packageJson.dependencies?.['@earendil-works/pi-coding-agent'], '0.79.1')
+  assert.equal(piCodingAgentVersion, '0.79.1')
+  assert.equal(piCodingAgentConstant, piCodingAgentVersion)
   assert.equal(packageJson.dependencies?.['@earendil-works/pi-ai'], '0.79.1')
   assert.equal(packageJson.dependencies?.['better-sqlite3'], undefined)
   assert.equal(packageJson.dependencies?.['rope-sequence'], undefined)
@@ -332,14 +336,17 @@ test('Sol packages Pi runtime with browser harness tools and RPC bridge', async 
   assert.match(runtimeExtension, /browser_observe: observe the active Sol browser tab/)
   assert.match(runtimeExtension, /agent-system-prompt\.md/)
   assert.match(agentSystemPrompt, /browser-harness-context-message/)
-  assert.match(agentSystemPrompt, /Use existing browser authentication when available/)
-  assert.match(agentSystemPrompt, /## Sharing progress updates/)
+  assert.match(agentSystemPrompt, /Follow the injected Browser Harness system skill/)
+  assert.doesNotMatch(agentSystemPrompt, /The efficient default path is browser_run/)
   assert.match(agentSystemPrompt, /plan-mode-context-message/)
   assert.match(browserHarnessPrompt, /name: sol-browser-harness/)
-  assert.match(browserHarnessPrompt, /tools:\n  - browser_observe[\s\S]*  - figma_copy_svg/)
+  assert.match(browserHarnessPrompt, /tools:\n  - browser_observe[\s\S]*  - web_search[\s\S]*  - figma_copy_svg/)
   assert.match(browserHarnessPrompt, /## Browser Harness/)
+  assert.match(browserHarnessPrompt, /## Sharing progress updates/)
   assert.match(browserHarnessPrompt, /Prefer browser_run as the efficient Sol path/)
+  assert.match(browserHarnessPrompt, /Use existing browser authentication when available/)
   assert.match(browserHarnessWorkspace, /loadBrowserHarnessAgentPrompt/)
+  assert.match(browserHarnessWorkspace, /loadResolvedSiteSkillPrompts/)
   assert.match(browserHarnessWorkspace, /BROWSER_HARNESS_SYSTEM_SKILL_ID = 'sol-browser-harness'/)
   assert.doesNotMatch(browserHarnessWorkspace, /'## Browser Harness'/)
   assert.match(piRuntimeBuildScript, /agent-system-prompt\.md/)

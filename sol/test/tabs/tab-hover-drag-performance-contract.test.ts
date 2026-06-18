@@ -5,6 +5,11 @@ import test from 'node:test'
 
 const solRoot = join(import.meta.dirname, '../..')
 const tabsBarPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-bar.tsx')
+const tabAudioIndicatorPath = join(solRoot, 'src/renderer/features/tabs/components/tab-audio-indicator.tsx')
+const sidebarPrimitivesPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-primitives.tsx')
+const sidebarSplitSegmentsPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-split-segments.tsx')
+const sidebarUngroupedTabRowPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-ungrouped-tab-row.tsx')
+const sidebarGroupTabRowPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-group-tab-row.tsx')
 const sidebarRowsPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-rows.tsx')
 const sidebarRowActionsPath = join(solRoot, 'src/renderer/features/tabs/hooks/use-sidebar-row-actions.ts')
 const sidebarRowTypesPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-row-types.ts')
@@ -66,9 +71,19 @@ test('tab hover visuals do not use global React hover state', async () => {
 test('close buttons stay mounted and are revealed by CSS hover/focus selectors', async () => {
   const [
     tabsBar,
+    tabAudioIndicator,
+    sidebarPrimitives,
+    sidebarSplitSegments,
+    sidebarUngroupedTabRow,
+    sidebarGroupTabRow,
     css,
   ] = await Promise.all([
     readFile(tabsBarPath, 'utf8'),
+    readFile(tabAudioIndicatorPath, 'utf8'),
+    readFile(sidebarPrimitivesPath, 'utf8'),
+    readFile(sidebarSplitSegmentsPath, 'utf8'),
+    readFile(sidebarUngroupedTabRowPath, 'utf8'),
+    readFile(sidebarGroupTabRowPath, 'utf8'),
     readFile(browserShellCssPath, 'utf8'),
   ])
 
@@ -78,19 +93,139 @@ test('close buttons stay mounted and are revealed by CSS hover/focus selectors',
     'horizontal close buttons should stay mounted so hover does not require React work',
   )
   assert.match(
+    tabsBar,
+    /import \{ TabAudioIndicator \} from '@renderer\/features\/tabs\/components\/tab-audio-indicator'/,
+    'horizontal tabs should use the shared delayed audio indicator',
+  )
+  assert.match(
+    tabsBar,
+    /className="tab-title-cluster"[\s\S]*className="tab-title"[\s\S]*<TabAudioIndicator audible=\{tab\.audible === true\} className="tab-audio-indicator" \/>/,
+    'horizontal tabs should append the audio indicator to the tab title while audio is playing',
+  )
+  assert.match(
+    tabAudioIndicator,
+    /const AUDIO_SILENCE_GRACE_MS = 3000[\s\S]*const AUDIO_FADE_MS = 180[\s\S]*const AUDIO_ICON_SIZE = 13[\s\S]*const AUDIO_ICON_STROKE_WIDTH = 1\.8/,
+    'audio indicator should wait three seconds of silence before starting the fade',
+  )
+  assert.match(
+    tabAudioIndicator,
+    /setActivityState\('holding'\)[\s\S]*window\.setTimeout\(\(\) => \{[\s\S]*setActivityState\('fading'\)[\s\S]*AUDIO_SILENCE_GRACE_MS/,
+    'audio indicator should hold visible during the silence grace period before fading',
+  )
+  assert.match(
+    tabAudioIndicator,
+    /data-audio-activity=\{activityState\}[\s\S]*<Volume2 size=\{AUDIO_ICON_SIZE\} strokeWidth=\{AUDIO_ICON_STROKE_WIDTH\}/,
+    'audio indicator should expose fade state while using the lighter tab-sized lucide volume icon',
+  )
+  assert.match(
+    tabAudioIndicator,
+    /aria-label="Playing audio"[\s\S]*title="Playing audio"/,
+    'audio indicator should keep a stable label while the grace period prevents visual flashing',
+  )
+  assert.match(
+    tabsBar,
+    /className="tab-split-title"[\s\S]*<TabAudioIndicator[\s\S]*audible=\{childTab\?\.audible === true\}[\s\S]*className="tab-audio-indicator"/,
+    'horizontal split tab children should show which split child is producing audio',
+  )
+  assert.match(
+    tabsBar,
+    /function splitChildTabSignature[\s\S]*tab\?\.audible === true \? 'audible' : 'silent'/,
+    'horizontal split tab children should rerender when a child audible state changes',
+  )
+  assert.match(
     css,
     /\.tab-close \{[\s\S]*?opacity: 0;[\s\S]*?visibility: hidden;[\s\S]*?pointer-events: none;/,
     'hidden mounted close buttons should not intercept pointer input',
   )
   assert.match(
     css,
+    /\.tab-title-cluster \{[\s\S]*?display: flex;[\s\S]*?gap: 4px;[\s\S]*?padding-right: 24px;/,
+    'horizontal tab title cluster should reserve close-button room while keeping the audio icon next to the title',
+  )
+  assert.match(
+    css,
+    /\.tab-title-cluster \.tab-title \{[\s\S]*?flex: 0 1 auto;[\s\S]*?padding-right: 0;/,
+    'horizontal tab title text should shrink before the appended audio icon',
+  )
+  assert.match(
+    css,
+    /\.tab-audio-indicator \{[\s\S]*?width: 14px;[\s\S]*?height: 14px;[\s\S]*?flex: 0 0 auto;[\s\S]*?opacity: 1;[\s\S]*?pointer-events: none;[\s\S]*?transform: translateY\(0\.5px\);[\s\S]*?transition: opacity 180ms ease;/,
+    'horizontal audio indicator should be inline with the title, optically aligned, and fade instead of disappearing abruptly',
+  )
+  assert.match(
+    css,
+    /\.tab-audio-indicator\[data-audio-activity='fading'\] \{[\s\S]*?opacity: 0;/,
+    'horizontal audio indicator should fade out after the silence grace period',
+  )
+  assert.match(
+    css,
     /\.window-tabs-list:not\(\[data-tab-dragging='true'\]\) \.tab:hover \.tab-close,[\s\S]*?\.tab:focus-within \.tab-close \{[\s\S]*?visibility: visible;[\s\S]*?pointer-events: auto;/,
     'horizontal close buttons should be CSS-revealed on hover/focus',
+  )
+  assert.doesNotMatch(
+    css,
+    /\.window-tabs-list:not\(\[data-tab-dragging='true'\]\) \.tab:hover \.tab-audio-indicator/,
+    'hover/focus should not hide an audio icon appended to the tab title',
+  )
+  assert.match(
+    sidebarPrimitives,
+    /import \{ TabAudioIndicator \} from '@renderer\/features\/tabs\/components\/tab-audio-indicator'[\s\S]*export function SidebarAudioIndicator\(\{ audible \}: \{ audible: boolean \}\)[\s\S]*<TabAudioIndicator audible=\{audible\} className="tabs-sidebar__audio-indicator" \/>/,
+    'sidebar tab audio affordance should reuse the shared delayed audio indicator',
+  )
+  assert.match(
+    sidebarSplitSegments,
+    /SidebarAudioIndicator[\s\S]*className="tabs-sidebar__split-title"[\s\S]*<SidebarAudioIndicator audible=\{childTab\?\.audible === true\} \/>/,
+    'sidebar split tab children should show which split child is producing audio',
+  )
+  assert.match(
+    sidebarUngroupedTabRow,
+    /className="tabs-sidebar__title-cluster"[\s\S]*className="tabs-sidebar__title"[\s\S]*<SidebarAudioIndicator audible=\{tab\.audible === true\} \/>/,
+    'ungrouped sidebar tabs should append the audio indicator to the tab title when a tab is audible',
+  )
+  assert.match(
+    sidebarGroupTabRow,
+    /className="tabs-sidebar__title-cluster"[\s\S]*className="tabs-sidebar__title"[\s\S]*<SidebarAudioIndicator audible=\{groupTab\.audible === true\} \/>/,
+    'grouped sidebar tabs should append the audio indicator to the tab title when a tab is audible',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar__trailing-status \{[\s\S]*?width: 22px;[\s\S]*?height: 22px;[\s\S]*?flex: 0 0 22px;/,
+    'sidebar close affordance should keep its trailing slot',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar__title-cluster \{[\s\S]*?display: flex;[\s\S]*?gap: 5px;[\s\S]*?flex: 1;/,
+    'sidebar title cluster should keep the audio icon appended after the title',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar__title-cluster \.tabs-sidebar__title \{[\s\S]*?flex: 0 1 auto;/,
+    'sidebar tab title text should shrink before the appended audio icon',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar__audio-indicator \{[\s\S]*?width: 14px;[\s\S]*?height: 14px;[\s\S]*?flex: 0 0 auto;[\s\S]*?opacity: 1;[\s\S]*?pointer-events: none;[\s\S]*?transform: translateY\(0\.5px\);[\s\S]*?transition: opacity 180ms ease;/,
+    'sidebar audio indicator should be inline with the title, optically aligned, and fade instead of disappearing abruptly',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar__audio-indicator\[data-audio-activity='fading'\] \{[\s\S]*?opacity: 0;/,
+    'sidebar audio indicator should fade out after the silence grace period',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar__trailing-status \.tabs-sidebar__close \{[\s\S]*?position: absolute;[\s\S]*?inset: 0;[\s\S]*?z-index: 2;/,
+    'sidebar close button should keep covering its own fixed trailing hit target',
   )
   assert.match(
     css,
     /\.tabs-sidebar:not\(\[data-tab-dragging='true'\]\) \.tabs-sidebar__tab:hover \.tabs-sidebar__close,[\s\S]*?\.tabs-sidebar__tab:focus-within \.tabs-sidebar__close \{[\s\S]*?visibility: visible;[\s\S]*?pointer-events: auto;/,
     'sidebar close buttons should be CSS-revealed on hover/focus',
+  )
+  assert.doesNotMatch(
+    css,
+    /\.tabs-sidebar:not\(\[data-tab-dragging='true'\]\) \.tabs-sidebar__tab:hover \.tabs-sidebar__audio-indicator/,
+    'sidebar hover/focus should not hide an audio icon appended to the tab title',
   )
 })
 

@@ -130,6 +130,16 @@ NSColor* PrimaryButtonText(BOOL dark) {
   return dark ? ColorRGB(29, 29, 32) : NSColor.whiteColor;
 }
 
+NSColor* DisabledPrimaryButtonBackground(BOOL dark) {
+  return dark ? [NSColor.whiteColor colorWithAlphaComponent:0.16]
+              : ColorRGB(31, 35, 40, 0.10);
+}
+
+NSColor* DisabledPrimaryButtonText(BOOL dark) {
+  return dark ? [NSColor.whiteColor colorWithAlphaComponent:0.52]
+              : ColorRGB(31, 35, 40, 0.52);
+}
+
 NSColor* DangerButtonBackground() {
   return ColorRGB(192, 54, 44);
 }
@@ -575,6 +585,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 @property(nonatomic, weak) NSTextField* validationLabel;
 @property(nonatomic, weak) NSButton* primaryButton;
 @property(nonatomic, assign) BOOL resolved;
+@property(nonatomic, assign) BOOL dark;
 @property(nonatomic, assign) BOOL hasCancel;
 @property(nonatomic, assign) BOOL requiresInput;
 @property(nonatomic, assign) BOOL returnsJson;
@@ -590,6 +601,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 - (void)resolveWithDecision:(NSString*)decision value:(NSString*)value;
 - (void)closeWithoutCallback;
 - (void)updateInputAppearanceFocused:(BOOL)focused;
+- (void)setPrimaryButtonEnabledForInput:(BOOL)enabled;
 - (void)primaryClicked:(id)sender;
 - (void)cancelClicked:(id)sender;
 - (void)closeClicked:(id)sender;
@@ -732,13 +744,27 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 
 - (void)updateInputAppearanceFocused:(BOOL)focused {
   if (!self.inputField.layer) return;
-  BOOL dark = self.overlayView.dark;
+  BOOL dark = self.dark;
   self.inputField.layer.borderColor =
     (focused ? (dark ? [NSColor.whiteColor colorWithAlphaComponent:0.24]
                      : ColorRGB(31, 35, 40, 0.28))
              : BorderColor(dark))
       .CGColor;
   self.inputField.layer.borderWidth = 1.0;
+}
+
+- (void)setPrimaryButtonEnabledForInput:(BOOL)enabled {
+  if (!self.primaryButton) return;
+  self.primaryButton.enabled = enabled;
+  if (!self.primaryButton.layer) return;
+  self.primaryButton.layer.backgroundColor =
+    (enabled ? PrimaryButtonBackground(self.dark)
+             : DisabledPrimaryButtonBackground(self.dark))
+      .CGColor;
+  self.primaryButton.attributedTitle =
+    ButtonTitle(self.primaryButton.title ?: @"",
+      enabled ? PrimaryButtonText(self.dark)
+              : DisabledPrimaryButtonText(self.dark));
 }
 
 - (void)primaryClicked:(id)sender {
@@ -781,7 +807,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 - (void)controlTextDidChange:(NSNotification*)notification {
   (void)notification;
   BOOL hasValue = TrimmedString(self.inputField.stringValue ?: @"").length > 0;
-  self.primaryButton.enabled = hasValue;
+  [self setPrimaryButtonEnabledForInput:hasValue];
   if (hasValue) {
     self.validationLabel.hidden = YES;
   }
@@ -1119,6 +1145,7 @@ NSView* BuildExtensionInstallCard(BSWorktreeDeleteDialogSession* session,
 NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   NSDictionary* payload) {
   const BOOL dark = IsDarkPayload(payload);
+  session.dark = dark;
   const BOOL danger = IsDangerPayload(payload);
   NSString* dialogKind =
     StringFromPayload(payload, @"dialogKind", @"confirmation");
@@ -1284,10 +1311,11 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
       danger ? DangerButtonBackground() : PrimaryButtonBackground(dark),
       danger ? NSColor.whiteColor : PrimaryButtonText(dark), nil,
       danger ? NSFontWeightSemibold : NSFontWeightRegular);
-  if (requiresInput) {
-    primaryButton.enabled = TrimmedString(defaultValue ?: @"").length > 0;
-  }
   session.primaryButton = primaryButton;
+  if (requiresInput) {
+    [session setPrimaryButtonEnabledForInput:
+        TrimmedString(defaultValue ?: @"").length > 0];
+  }
   [card addSubview:primaryButton];
 
   return card;

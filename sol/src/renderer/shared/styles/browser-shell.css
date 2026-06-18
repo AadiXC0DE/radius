@@ -4081,6 +4081,56 @@ html, body, #app {
   text-align: left;
 }
 
+.tabs-sidebar__title-cluster {
+  --tab-audio-inline-gap: 5px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+}
+
+.tabs-sidebar__title-cluster .tabs-sidebar__title {
+  flex: 0 1 auto;
+}
+
+.tabs-sidebar__trailing-status {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  margin-left: auto;
+}
+
+.tabs-sidebar__audio-indicator {
+  --tab-audio-fade-delay: 3000ms;
+  --tab-audio-fade-duration: 180ms;
+  --tab-audio-collapse-delay: 3180ms;
+  width: 0;
+  height: 14px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+  margin-inline-start: calc(var(--tab-audio-inline-gap, 0px) * -1);
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+  transform: translateY(0.5px);
+  transition:
+    opacity var(--tab-audio-fade-duration) ease var(--tab-audio-fade-delay),
+    width 0ms linear var(--tab-audio-collapse-delay),
+    margin-inline-start 0ms linear var(--tab-audio-collapse-delay);
+}
+
+.tabs-sidebar__audio-indicator[data-audible='true'] {
+  width: 14px;
+  margin-inline-start: 0;
+  opacity: 1;
+  transition-delay: 0ms, 0ms, 0ms;
+}
+
 [data-browser-chrome-title-typing='true'] {
   position: relative;
 }
@@ -4115,6 +4165,12 @@ html, body, #app {
   padding: 0;
   -webkit-app-region: no-drag;
   transition: opacity 100ms ease, background-color 100ms ease, visibility 100ms linear;
+}
+
+.tabs-sidebar__trailing-status .tabs-sidebar__close {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
 }
 
 .tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__tab:hover .tabs-sidebar__close,
@@ -4640,6 +4696,7 @@ html, body, #app {
 }
 
 .tabs-sidebar__split-focus {
+  --tab-audio-inline-gap: 4px;
   display: flex;
   min-width: 0;
   flex: 1;
@@ -6079,6 +6136,19 @@ html, body, #app {
 .tab[data-active='true'] .tab-favicon[data-has-image='true'] { background: transparent; }
 
 /* Tab title */
+.tab-title-cluster {
+  --tab-audio-inline-gap: 4px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  padding-right: 24px;
+  position: relative;
+  left: -3px;
+  top: 1px;
+}
+
 .tab-title {
   flex: 1;
   text-align: left;
@@ -6093,10 +6163,19 @@ html, body, #app {
   top: 1px;
 }
 
+.tab-title-cluster .tab-title {
+  flex: 0 1 auto;
+  padding-right: 0;
+  left: 0;
+  top: 0;
+}
+
 .tab[data-width-mode='icon-only'] {
   padding-inline: 4px;
 }
 
+.tab[data-width-mode='icon-only'] .tab-title-cluster,
+.tab[data-width-mode='collapsed'] .tab-title-cluster,
 .tab[data-width-mode='icon-only'] .tab-title,
 .tab[data-width-mode='collapsed'] .tab-title {
   display: none;
@@ -6119,6 +6198,7 @@ html, body, #app {
 }
 
 @container (max-width: 72px) {
+  .tab-title-cluster,
   .tab-title {
     display: none;
   }
@@ -6237,6 +6317,35 @@ html, body, #app {
   transition: opacity 0.1s ease, background-color 0.1s ease, visibility 0.1s linear;
 }
 
+.tab-audio-indicator {
+  --tab-audio-fade-delay: 3000ms;
+  --tab-audio-fade-duration: 180ms;
+  --tab-audio-collapse-delay: 3180ms;
+  width: 0;
+  height: 14px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--window-c-text);
+  margin-inline-start: calc(var(--tab-audio-inline-gap, 0px) * -1);
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+  transform: translateY(0.5px);
+  transition:
+    opacity var(--tab-audio-fade-duration) ease var(--tab-audio-fade-delay),
+    width 0ms linear var(--tab-audio-collapse-delay),
+    margin-inline-start 0ms linear var(--tab-audio-collapse-delay);
+}
+
+.tab-audio-indicator[data-audible='true'] {
+  width: 14px;
+  margin-inline-start: 0;
+  opacity: 1;
+  transition-delay: 0ms, 0ms, 0ms;
+}
+
 .tab[data-width-mode='collapsed'] .tab-close {
   left: 50%;
   right: auto;
@@ -6273,6 +6382,10 @@ html, body, #app {
   color: var(--window-c-tab-active-text);
 }
 
+.tab[data-active='true'] .tab-audio-indicator {
+  color: var(--window-c-tab-active-text);
+}
+
 .tab[data-active='true'] .tab-close:hover {
   background: var(--window-c-tab-active-favicon-bg);
 }
@@ -6299,6 +6412,7 @@ html, body, #app {
 }
 
 .tab-split-focus {
+  --tab-audio-inline-gap: 4px;
   display: flex;
   min-width: 0;
   flex: 1;
