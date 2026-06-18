@@ -34,7 +34,6 @@ import {
   subscribeHydratedBrowserShellActiveTurn,
 } from '@renderer/features/chat/host/browser-shell-chat-turn-hydration'
 import { browserShellChatPersistence } from '@renderer/features/chat/transport/browser-shell-chat-persistence'
-import { webMessageBuilder } from '@renderer/features/chat/transport/web-message-builder'
 import { maybeGenerateConversationTitle } from '@renderer/features/chat/services/chat-title-service'
 import { debugChatSend as logChatSendDebug, warnChatSend as warnChatSendDebug } from '@renderer/features/chat/debug/chat-send-debug-log'
 import { stripTransientAttachmentData } from '@renderer/features/chat/input/browser-shell-image-attachments'
@@ -897,6 +896,20 @@ export function useChatInternalPageBridge({
     const handleSteerCommand = (
       command: Extract<ChatPageCommand, { type: 'steer' }>,
     ): CommandOutcome => {
+      // The bridge receives each chat:command twice (internalPages.onMessage +
+      // the raw-IPC listener). handleSendCommand dedupes by clientMessageId;
+      // steer must too, or one steer becomes two chatTurnSteer calls (two
+      // "Steered conversation" notices + two duplicated bubbles).
+      if (command.clientMessageId) {
+        if (handledClientMessageIds.has(command.clientMessageId)) {
+          logChatSendDebug('chat-bridge:steer-command-deduped', {
+            chatId: command.chatId,
+            clientMessageId: command.clientMessageId,
+          })
+          return { handled: true }
+        }
+        handledClientMessageIds.add(command.clientMessageId)
+      }
       const session = ensureCommandSession(command.chatId)
       if (!session) return { handled: false, reason: 'steer: no session for chat' }
       const trimmed = command.text.trim()
@@ -910,30 +923,18 @@ export function useChatInternalPageBridge({
       const images = (command.imageAttachments ?? [])
         .map(toSteerImage)
         .filter((image): image is { type: 'image'; data: string; mimeType: string } => Boolean(image))
-      // Build the user's steer message up front so we can append it to the
-      // session on success — matching main's steerMessage, which calls
-      // setMessages so the steer shows as a confirmed bubble. Without this the
-      // bridge steered the agent but the message never entered session.messages,
-      // so on the surface it looked like the message vanished.
-      const imageAttachmentMetadata = stripTransientAttachmentData(command.imageAttachments ?? [])
-      const userMessage = webMessageBuilder.createUserMessage({
-        text: trimmed,
-        metadata: {
-          provider: session.context.runtime.provider,
-          model: session.context.runtime.model,
-          ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),
-          ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
-        },
-      })
+      // Steer the active turn. We intentionally do NOT append the steer text to
+      // session.messages: user messages aren't journal events, and the streaming
+      // service rebuilds session.messages over manual appends, so a bubble would
+      // flash then vanish (observed). The agent is redirected and main emits a
+      // persisted "Steered conversation" notice (rendered via the reducer) as the
+      // user's confirmation. Showing the exact steer text durably would require
+      // the surface message model to persist steer messages — tracked as follow-up.
       void window.browserShell.chatTurnSteer({
         turnId: activeTurnId,
         requestId: activeRequestId,
         message: trimmed,
         ...(images.length ? { images } : {}),
-      }).then((response) => {
-        if (!response?.ok) return
-        const current = BrowserShellStreamingSessionService.getMessages(scopeId, sessionId)
-        BrowserShellStreamingSessionService.setMessages(scopeId, sessionId, [...current, userMessage])
       })
       return { handled: true }
     }
