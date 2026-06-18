@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 import { isNewtabUrl } from '../../src/shared/internal-pages/urls.ts'
 
-const repoRoot = resolve(import.meta.dirname, '../..')
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const rendererRoot = resolve(repoRoot, 'src/renderer')
 
 function readBrowserShellSource(path: string): string {
@@ -136,10 +137,10 @@ test('fullscreen chat does not inherit the newtab bookmarks bar', () => {
   )
   assert.doesNotMatch(cellTopBarSource, /parseChatPageUrl/)
   assert.doesNotMatch(cellTopBarSource, /conversationHasMessageActivity/)
-  assert.match(chatChromeStateSource, /parseChatPageUrl\(rawUrl\)/)
-  assert.match(chatChromeStateSource, /tabExtrasById\[browserTabId\]\?\.activeConversationId/)
+  assert.match(chatChromeStateSource, /const routedConversationId = React\.useMemo\(\(\) => parseChatPageUrl\(cellUrl\), \[cellUrl\]\)/)
   assert.match(chatChromeStateSource, /deriveChatAddressBarDisplayMetadata/)
-  assert.match(chatChromeStateSource, /conversationHasMessageActivity\(chatHostState, activeConversationId\)/)
+  assert.match(chatChromeStateSource, /conversationHasMessageActivity\(chatHostState, routedConversationId\)/)
+  assert.doesNotMatch(chatChromeStateSource, /tabExtrasById\[browserTabId\]\?\.activeConversationId/)
   assert.match(chatHostSource, /markConversationMessageActivity: \(scopeId: string, conversationId: string, timestamp\?: number\) => void/)
   assert.match(chatHostSource, /const markConversationMessageActivity = React\.useCallback/)
   assert.match(chatContextSource, /markConversationMessageActivity: host\.markConversationMessageActivity/)
