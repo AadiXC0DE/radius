@@ -162,6 +162,7 @@ export interface BrowserShellChatTurnHydratedTurn {
   requestId: string
   status: 'running' | 'completed' | 'failed' | 'cancelled'
   model: string
+  activeTurnIndex: number
   createdAt: number
   completedAt?: number
   error?: string

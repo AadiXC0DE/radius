@@ -102,6 +102,7 @@ export async function hydrateBrowserShellChatTurnJournal({
       turnId: turn.turnId,
       requestId: turn.requestId,
       status: turn.status,
+      activeTurnIndex: turn.activeTurnIndex,
       events: turn.events,
       end: turn.end,
     })),

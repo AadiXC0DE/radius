@@ -22,6 +22,7 @@ import {
   serializeTabGroupsSnapshot,
   setTabGroupPinned,
   shouldCommitPinnedTabReorderOnRelease,
+  tabMetadataWithChatRestore,
   tabToActivateAfterClosingTabGroup,
   tabToActivateAfterSingleTabGroupCollapse,
   toggleTabGroupCollapsed,
@@ -213,7 +214,21 @@ test('native snapshot reconciliation keeps renderer-pinned group collapse state 
       { tabId: 2, groupId: 42 },
       { tabId: 3, groupId: 42 },
     ],
-    [{ id: 42, title: 'Pinned Native', collapsed: true }],
+    [{
+      id: 42,
+      title: 'Pinned Native',
+      collapsed: true,
+      metadata: {
+        sol: {
+          group: {
+            id: 'native-42',
+            name: 'Pinned Native',
+            pinned: true,
+            createdAt: 1,
+          },
+        },
+      },
+    }],
     groups,
   )
 
@@ -1271,7 +1286,7 @@ test('snapshot restore preserves chat restore metadata', () => {
       {
         tabId: 10,
         url: 'sol://chat/?id=chat%3Aone',
-        chat: {
+        metadata: tabMetadataWithChatRestore(undefined, {
           conversationId: 'chat:one',
           scopeId: 'no-project:default:10',
           profileId: 'default',
@@ -1281,7 +1296,7 @@ test('snapshot restore preserves chat restore metadata', () => {
           workspaceId: 'workspace-one',
           sourceProjectPath: '/tmp/source',
           persistenceRootPath: 'browser-shell:scratch:default:conversation:chat:one',
-        },
+        }),
       },
     ],
     [],
@@ -1291,23 +1306,27 @@ test('snapshot restore preserves chat restore metadata', () => {
   assert.deepEqual(snapshot.tabs, [
     {
       url: 'sol://chat/?id=chat%3Aone',
-      chat: {
-        conversationId: 'chat:one',
-        scopeId: 'no-project:default:10',
-        profileId: 'default',
-        projectPath: '/tmp/worktree',
-        projectLabel: 'Worktree',
-        workspaceKind: 'worktree',
-        workspaceId: 'workspace-one',
-        sourceProjectPath: '/tmp/source',
-        persistenceRootPath: 'browser-shell:scratch:default:conversation:chat:one',
+      metadata: {
+        sol: {
+          chat: {
+            conversationId: 'chat:one',
+            scopeId: 'no-project:default:10',
+            profileId: 'default',
+            projectPath: '/tmp/worktree',
+            projectLabel: 'Worktree',
+            workspaceKind: 'worktree',
+            workspaceId: 'workspace-one',
+            sourceProjectPath: '/tmp/source',
+            persistenceRootPath: 'browser-shell:scratch:default:conversation:chat:one',
+          },
+        },
       },
     },
   ])
 
   const parsed = parseTabGroupsSnapshot(JSON.stringify(snapshot))
-  assert.deepEqual(parsed?.tabs[0]?.chat, snapshot.tabs[0].chat)
-  assert.deepEqual(normalizeBrowserShellTabSessionSnapshot(snapshot)?.tabs[0]?.chat, snapshot.tabs[0].chat)
+  assert.deepEqual(parsed?.tabs[0]?.metadata, snapshot.tabs[0].metadata)
+  assert.deepEqual(normalizeBrowserShellTabSessionSnapshot(snapshot)?.tabs[0]?.metadata, snapshot.tabs[0].metadata)
 })
 
 test('snapshot restore preserves pinned groups', () => {
@@ -1323,7 +1342,16 @@ test('snapshot restore preserves pinned groups', () => {
     10,
   )
 
-  assert.equal(snapshot.groups[0].pinned, true)
+  assert.deepEqual(snapshot.groups[0].metadata, {
+    sol: {
+      group: {
+        id: 'group',
+        name: 'Group',
+        pinned: true,
+        createdAt: 1,
+      },
+    },
+  })
   const parsed = parseTabGroupsSnapshot(JSON.stringify(snapshot))
   assert.ok(parsed)
   assert.deepEqual(restoreTabGroupsFromSnapshot(parsed, [101, 102]), [
@@ -1354,9 +1382,29 @@ test('snapshot restore preserves managed worktree group metadata', () => {
 
   const parsed = parseTabGroupsSnapshot(JSON.stringify(snapshot))
   assert.ok(parsed)
+  const parsedGroupRecord = parsed.groups[0] as Record<string, unknown> | undefined
+  assert.equal(parsedGroupRecord?.pinned, undefined)
+  assert.equal(parsedGroupRecord?.kind, undefined)
+  assert.equal(parsedGroupRecord?.managed, undefined)
+  assert.equal(parsedGroupRecord?.projectId, undefined)
+  assert.equal(parsedGroupRecord?.workspaceKind, undefined)
   assert.deepEqual(restoreTabGroupsFromSnapshot(parsed, [101]), [
     { ...groups[0], tabIds: [101] },
   ])
+  assert.deepEqual(parsed.groups[0]?.metadata, {
+    sol: {
+      group: {
+        id: 'project-chat:project:%2Ftmp%2Fworktree',
+        name: 'Worktree',
+        pinned: true,
+        kind: 'project-chat',
+        managed: true,
+        projectId: 'project:%2Ftmp%2Fworktree',
+        workspaceKind: 'worktree',
+        createdAt: 1,
+      },
+    },
+  })
 })
 
 test('snapshot serialization excludes agent-owned tabs and the agent group', () => {

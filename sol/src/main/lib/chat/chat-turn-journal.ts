@@ -15,6 +15,8 @@ export interface ChatTurnRecord {
   requestId: string
   status: ChatTurnStatus
   model: string
+  activeTurnIndex: number
+  replaceFromTurnIndex?: number
   createdAt: number
   completedAt?: number
   error?: string
@@ -267,6 +269,9 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   private readonly selectTurnsByConversation: StatementLike
   private readonly selectEventsForTurn: StatementLike
   private readonly selectTurn: StatementLike
+  private readonly deleteEventsForTurn: StatementLike
+  private readonly deleteFileChangesForTurn: StatementLike
+  private readonly deleteTurn: StatementLike
   private readonly selectFileChangesForTurn: StatementLike
   private readonly selectFileChangesForTurnAndProject: StatementLike
   private readonly appendTransaction: (events: CanonicalSolAgentEvent[]) => void
@@ -278,8 +283,8 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     ensureAgentChatSchema(this.db)
 
     this.insertTurn = this.db.prepare(`
-      INSERT INTO turns (id, conversation_id, request_id, status, model, created_at, completed_at, error)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO turns (id, conversation_id, request_id, status, model, active_turn_index, created_at, completed_at, error)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO NOTHING
     `)
     this.completeTurnStmt = this.db.prepare(`
@@ -317,7 +322,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
       ORDER BY seq ASC
     `)
     this.selectTurnsByConversation = this.db.prepare(`
-      SELECT id, conversation_id, request_id, status, model, created_at, completed_at, error
+      SELECT id, conversation_id, request_id, status, model, active_turn_index, created_at, completed_at, error
       FROM turns
       WHERE conversation_id = ?
       ORDER BY created_at ASC, id ASC
@@ -330,6 +335,9 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     this.selectTurn = this.db.prepare(`
       SELECT status, error, created_at, completed_at FROM turns WHERE id = ?
     `)
+    this.deleteEventsForTurn = this.db.prepare('DELETE FROM events WHERE turn_id = ?')
+    this.deleteFileChangesForTurn = this.db.prepare('DELETE FROM turn_file_changes WHERE turn_id = ?')
+    this.deleteTurn = this.db.prepare('DELETE FROM turns WHERE id = ?')
     this.selectFileChangesForTurn = this.db.prepare(`
       SELECT turn_id, seq, event_id, run_id, project_path, tool_id, path, status, additions, deletions, patch, display_diff, first_changed_line, is_binary, created_at
       FROM turn_file_changes
@@ -351,12 +359,16 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   }
 
   createTurn(record: ChatTurnRecord): void {
+    if (typeof record.replaceFromTurnIndex === 'number' && Number.isFinite(record.replaceFromTurnIndex)) {
+      this.pruneConversationFromTurnIndex(record.conversationId, Math.max(0, Math.floor(record.replaceFromTurnIndex)))
+    }
     this.insertTurn.run(
       record.id,
       record.conversationId,
       record.requestId,
       record.status,
       record.model,
+      Math.max(0, Math.floor(record.activeTurnIndex)),
       record.createdAt,
       record.completedAt ?? null,
       record.error ?? null,
@@ -425,6 +437,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
           request_id: string
           status: ChatTurnStatus
           model: string
+          active_turn_index?: number | null
           created_at: number
           completed_at?: number | null
           error?: string | null
@@ -444,6 +457,9 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
           completedAt: record.completed_at ?? undefined,
           error: record.error ?? undefined,
           events,
+        }
+        if (typeof record.active_turn_index === 'number') {
+          base.activeTurnIndex = record.active_turn_index
         }
         const end = this.getEndPayload(record.id)
         return end ? { ...base, end } : base
@@ -591,6 +607,27 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   private writeBatch(events: CanonicalSolAgentEvent[]): void {
     if (events.length === 0) return
     this.appendTransaction(events)
+  }
+
+  private pruneConversationFromTurnIndex(conversationId: string, replaceFromTurnIndex: number): void {
+    this.flushAll()
+    const rows = this.selectTurnsByConversation.all(conversationId) as Array<{
+      id: string
+      active_turn_index?: number | null
+    }>
+    for (const row of rows) {
+      if (typeof row.active_turn_index !== 'number' || !Number.isFinite(row.active_turn_index)) {
+        this.deleteEventsForTurn.run(row.id)
+        this.deleteFileChangesForTurn.run(row.id)
+        this.deleteTurn.run(row.id)
+        continue
+      }
+      const turnIndex = row.active_turn_index
+      if (turnIndex < replaceFromTurnIndex) continue
+      this.deleteEventsForTurn.run(row.id)
+      this.deleteFileChangesForTurn.run(row.id)
+      this.deleteTurn.run(row.id)
+    }
   }
 }
 

@@ -263,6 +263,7 @@ function readInitialObservedState(wc: WebContentsHandle): WebContentsObservedSta
     readonly muted?: boolean
     readonly mediaCapture?: unknown
     readonly topEdgeColor?: string | null
+    readonly metadata?: unknown
     getBrowserIdentity?: () => { browserTabId?: number; browserWindowId?: number }
   }
   const state: Mutable<Partial<WebContentsObservedState>> = {}
@@ -368,6 +369,11 @@ function readInitialObservedState(wc: WebContentsHandle): WebContentsObservedSta
   }
   try {
     if (typed.mediaCapture !== undefined) state.mediaCapture = typed.mediaCapture
+  } catch {
+    // Best-effort cache seed.
+  }
+  try {
+    if (typed.metadata !== undefined) state.metadata = typed.metadata
   } catch {
     // Best-effort cache seed.
   }

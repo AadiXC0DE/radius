@@ -37,10 +37,6 @@ import type {
   BrowserShellPermissionMode,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
-import type {
-  GenerateChatTitleRequest,
-  GenerateChatTitleResponse,
-} from '@shared/chat/title-contracts'
 import type { ProjectGitStatusResponse } from '@shared/project-git/contracts'
 import { buildSolCoreTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import {
@@ -131,6 +127,7 @@ import { SolLogoMark } from '../shared/SolLogoMark'
 import { useInternalPageMenuState } from '../shared/use-internal-page-menu-state'
 import { useProjectBranchWorkflow } from '../shared/use-project-branch-workflow'
 import { useNewtabSnapshot } from '../newtab/use-newtab-snapshot'
+import { useChatTitleRequest } from './use-chat-title-request'
 import {
   loadChatPageState,
   saveChatPageState,
@@ -169,6 +166,22 @@ const DEFAULT_RUNTIME: BrowserShellRuntimeSelection = {
   permissionMode: 'default',
 }
 
+function startComposerDropdownController(controller: ChatComposerController): ChatComposerController {
+  return {
+    ...controller,
+    showBranchDropdown: false,
+    permissions: controller.permissions
+      ? { ...controller.permissions, openDirection: 'down' as const }
+      : controller.permissions,
+    providers: controller.providers
+      ? { ...controller.providers, openDirection: 'down' as const }
+      : controller.providers,
+    models: controller.models
+      ? { ...controller.models, openDirection: 'down' as const }
+      : controller.models,
+  }
+}
+
 function summarizeChatCommand(command: ChatPageCommand): Record<string, unknown> {
   if (command.type === 'send' || command.type === 'steer') {
     return {
@@ -180,6 +193,8 @@ function summarizeChatCommand(command: ChatPageCommand): Record<string, unknown>
       mentionContextCount: command.mentionContexts?.length ?? 0,
       imageAttachmentCount: command.imageAttachments?.length ?? 0,
       tabAttachmentCount: command.tabAttachments?.length ?? 0,
+      isResubmit: Boolean(command.resubmit),
+      resubmitMessageIndex: command.resubmit?.messageIndex ?? null,
     }
   }
   if ('chatId' in command) {
@@ -256,7 +271,6 @@ function queuedMessagesFromPersisted(
 
 type SolCoreChatApi = {
   sendCommand(command: ChatPageCommand): void
-  generateTitle?: (request: GenerateChatTitleRequest) => Promise<GenerateChatTitleResponse>
   onSnapshot(listener: (snapshot: ChatPageSnapshot) => void): () => void
 }
 
@@ -298,19 +312,6 @@ function createClientMessageId(): string {
     return crypto.randomUUID()
   }
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`
-}
-
-function isGenericChatLabel(label: string | null | undefined, userMessage: string, pendingSeed?: string | null): boolean {
-  const trimmed = label?.trim()
-  if (!trimmed) return true
-  const genericLabels = new Set([
-    'New Chat',
-    'New chat',
-    'Chat',
-    userMessage.trim(),
-    pendingSeed?.trim(),
-  ].filter(Boolean))
-  return genericLabels.has(trimmed)
 }
 
 function clampMenuPosition(value: number, min: number, max: number): number {
@@ -436,8 +437,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const branchTriggerRef = React.useRef<HTMLButtonElement | null>(null)
   const newtabSnapshotHandlersRef = React.useRef<ChatPageNewtabSnapshotHandlers | null>(null)
   const projectBranchesUpdatedRef = React.useRef<((payload: ProjectGitStatusResponse) => void) | null>(null)
-  const generatedTitleChatIdsRef = React.useRef<Set<string>>(new Set())
-  const pendingTitleChatIdsRef = React.useRef<Set<string>>(new Set())
   const attachments = useBrowserShellImageAttachments()
   const [branchMenuStyle, setBranchMenuStyle] = React.useState<React.CSSProperties | null>(null)
   const { activeMenu, cardRef, portalOwnerId, toggleMenu, closeMenu } = useInternalPageMenuState()
@@ -545,55 +544,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     post('chat:command', command)
   }, [post])
 
-  const maybeGenerateChatTitle = React.useCallback((userMessage: string) => {
-    const currentSnapshot = snapshot
-    const activeChatId = currentSnapshot?.route.chatId ?? chatId
-    const context = currentSnapshot?.context
-    if (!activeChatId || !context) return
-    if (generatedTitleChatIdsRef.current.has(activeChatId)) return
-    if (pendingTitleChatIdsRef.current.has(activeChatId)) return
-    if ((currentSnapshot.session?.messageCount ?? currentSnapshot.session?.messages?.length ?? 0) > 0) return
-
-    const currentLabel = currentSnapshot.conversation?.label ?? currentSnapshot.route.label
-    const pendingSeed = currentSnapshot.composer?.pendingSeed?.prompt ?? null
-    if (!isGenericChatLabel(currentLabel, userMessage, pendingSeed)) return
-
-    const chatApi = getSolCoreChatApi()
-    if (typeof chatApi?.generateTitle !== 'function') {
-      warnChatSend('internal-page:title-generation-unavailable', { chatId: activeChatId })
-      return
-    }
-
-    pendingTitleChatIdsRef.current.add(activeChatId)
-    void chatApi.generateTitle({
-      userMessage,
-      context,
-    }).then((result) => {
-      const title = result.title?.trim()
-      if (!title) {
-        if (result.error) {
-          warnChatSend('internal-page:title-generation-failed', {
-            chatId: activeChatId,
-            error: result.error,
-          })
-        }
-        return
-      }
-      generatedTitleChatIdsRef.current.add(activeChatId)
-      postChatCommand({
-        type: 'update-label',
-        chatId: activeChatId,
-        label: title,
-      })
-    }).catch((error) => {
-      warnChatSend('internal-page:title-generation-rejected', {
-        chatId: activeChatId,
-        message: error instanceof Error ? error.message : String(error),
-      })
-    }).finally(() => {
-      pendingTitleChatIdsRef.current.delete(activeChatId)
-    })
-  }, [chatId, postChatCommand, snapshot])
+  const requestChatTitle = useChatTitleRequest({ chatId, snapshot, postChatCommand })
 
   const restoreStoredPageState = React.useCallback((nextChatId: string | null) => {
     skipNextPageStatePersistRef.current = true
@@ -853,11 +804,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     () => workspaceMetadataWithFallback(projectAttachment, attachedRecentProject),
     [attachedRecentProject, projectAttachment],
   )
-  const projectTriggerLabel = projectAttachment.projectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
   const composerProjectPath = projectAttachment.projectPath ?? context?.identity.projectPath ?? null
   const composerProjectLabel = projectAttachment.projectLabel
     ?? context?.identity.projectLabel
     ?? (composerProjectPath ? getProjectLabel(composerProjectPath) : null)
+  const projectTriggerLabel = composerProjectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
   const composerBranchName = currentBranch ?? surfaceGit?.currentBranch ?? null
   const branchTriggerLabel = composerBranchName ?? BRANCH_TRIGGER_LABEL_FALLBACK
   const showBranchControl = hasAttachedProject
@@ -1014,6 +965,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       mentionContexts?: MentionContextDescriptor[]
       imageAttachments?: ChatAttachment[]
       htmlContent?: string
+      resubmit?: {
+        messageIndex: number
+      }
     } = {},
   ) => {
     debugChatSend('internal-page:submit-content', {
@@ -1021,6 +975,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       isStreaming,
       textLength: content.text.length,
       htmlLength: content.html.length,
+      isResubmit: Boolean(options.resubmit),
+      resubmitMessageIndex: options.resubmit?.messageIndex ?? null,
       seededImageAttachmentCount: options.imageAttachments?.length ?? 0,
       liveImageAttachmentCount: attachments.attachments.length,
     })
@@ -1072,27 +1028,40 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       tabAttachmentCount: tabAttachments.length,
       provider: runtime.provider,
       model: runtime.model,
+      isResubmit: Boolean(options.resubmit),
+      resubmitMessageIndex: options.resubmit?.messageIndex ?? null,
     })
 
     if (isStartSurface) {
       beginStartTransition()
     }
-    setPendingUserMessages((current) => [
-      ...current,
-      {
-        id: clientMessageId,
-        text: displayText,
-        htmlContent,
-        createdAt: Date.now(),
-        imageAttachments: imageAttachmentMetadata,
-        providerId: runtime.provider,
-        modelId: runtime.model,
-      },
-    ])
+    if (options.resubmit) {
+      debugChatSend('internal-page:resubmit-prepared', {
+        chatId: resolvedChatId,
+        clientMessageId,
+        messageIndex: options.resubmit.messageIndex,
+        confirmedMessageCount: confirmedMessages.length,
+        confirmedUserCount: confirmedMessages.filter((message) => message.role === 'user').length,
+      })
+      setPendingUserMessages([])
+    } else {
+      setPendingUserMessages((current) => [
+        ...current,
+        {
+          id: clientMessageId,
+          text: displayText,
+          htmlContent,
+          createdAt: Date.now(),
+          imageAttachments: imageAttachmentMetadata,
+          providerId: runtime.provider,
+          modelId: runtime.model,
+        },
+      ])
+    }
     updateDraft('')
     clearEditorContent(editorRef.current)
     attachments.clearAttachments()
-    maybeGenerateChatTitle(combinedMessage)
+    requestChatTitle(combinedMessage)
     postChatCommand({
       type: 'send',
       chatId: resolvedChatId,
@@ -1102,15 +1071,17 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       ...(mentionContexts.length ? { mentionContexts } : {}),
       ...(imageAttachments.length ? { imageAttachments } : {}),
       ...(tabAttachments.length ? { tabAttachments } : {}),
+      ...(options.resubmit ? { resubmit: options.resubmit } : {}),
     })
   }, [
     attachments,
+    confirmedMessages,
     getMentionContexts,
     beginStartTransition,
     isStreaming,
     isStartSurface,
-    maybeGenerateChatTitle,
     postChatCommand,
+    requestChatTitle,
     resolvedChatId,
     runtime.model,
     runtime.provider,
@@ -1123,6 +1094,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       htmlContent?: string
       mentionContexts?: MentionContextDescriptor[]
       imageAttachments?: ChatAttachment[]
+      resubmit?: {
+        messageIndex: number
+      }
     },
   ) => {
     void submitContent(
@@ -1489,7 +1463,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   ])
   const visibleComposerController = React.useMemo<ChatComposerController>(
     () => shouldRenderStartComposerControls
-      ? { ...composerController, showBranchDropdown: false }
+      ? startComposerDropdownController(composerController)
       : composerController,
     [composerController, shouldRenderStartComposerControls],
   )
@@ -1520,8 +1494,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             isOpen={activeMenu === 'project'}
             triggerRef={projectTriggerRef}
             recentProjects={recentProjects}
-            attachedProjectPath={projectAttachment.projectPath}
-            attachedProjectLabel={projectAttachment.projectLabel}
+            attachedProjectPath={composerProjectPath}
+            attachedProjectLabel={composerProjectLabel}
             menuId="project"
             portalOwnerId={portalOwnerId}
             onSelectRecentProject={handleSelectRecentProject}
@@ -1615,14 +1589,25 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const userMessageAdapters = React.useMemo<UserMessageAdapters>(() => ({
     onProviderChange: (provider: string) => modelsForProvider(provider as never),
     onResubmitMessage: async (payload) => {
+      debugChatSend('internal-page:resubmit-requested', {
+        chatId: resolvedChatId,
+        messageIndex: payload.messageIndex,
+        action: payload.action,
+        combinedTextLength: payload.combinedMessage.length,
+        mentionContextCount: payload.body.mentionContexts?.length ?? 0,
+        imageAttachmentCount: payload.body.imageAttachments?.length ?? payload.metadata?.imageAttachments?.length ?? 0,
+      })
       submitText(payload.combinedMessage, {
         htmlContent: payload.metadata?.htmlContent,
         imageAttachments: payload.body.imageAttachments ?? payload.metadata?.imageAttachments,
         mentionContexts: payload.body.mentionContexts as MentionContextDescriptor[] | undefined,
+        resubmit: {
+          messageIndex: payload.messageIndex,
+        },
       })
     },
     resolveAttachmentUrl: (attachment) => attachment.absolutePath ?? TRANSPARENT_IMAGE_PLACEHOLDER,
-  }), [submitText])
+  }), [resolvedChatId, submitText])
 
   const renderUserMessage = React.useCallback(
     (

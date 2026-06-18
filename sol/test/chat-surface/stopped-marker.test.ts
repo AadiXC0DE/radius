@@ -121,3 +121,18 @@ test('chat turn service persists stopped status before completed history is coll
   assert.ok(eventIdIndex > stoppedPayloadIndex)
   assert.ok(completedHistoryEventsIndex > eventIdIndex)
 })
+
+test('chat turn service replaces active turns for edit resubmits instead of steering them', async () => {
+  const source = await readFile(join(solRoot, 'src/main/lib/chat/chat-turn-service.ts'), 'utf8')
+  const activeTurnBranchIndex = source.indexOf('if (existingActive) {')
+  const replacementPolicyIndex = source.indexOf("request.request.restartPolicy === 'replace-active'", activeTurnBranchIndex)
+  const replacementCancelIndex = source.indexOf('this.cancelActiveTurnForReplacement(existingActive, request.requestId)', replacementPolicyIndex)
+  const steerIndex = source.indexOf('return await this.steerActiveTurnFromStartRequest(existingActive, request)', replacementPolicyIndex)
+  const staleEventGuardIndex = source.indexOf("warnChatSendDebug('chat-turn-service:append-agent-event-disposed'")
+
+  assert.ok(activeTurnBranchIndex > 0)
+  assert.ok(replacementPolicyIndex > activeTurnBranchIndex)
+  assert.ok(replacementCancelIndex > replacementPolicyIndex)
+  assert.ok(steerIndex > replacementCancelIndex)
+  assert.ok(staleEventGuardIndex > 0)
+})
