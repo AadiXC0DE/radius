@@ -95,15 +95,13 @@ function extractTextFromParts(parts: ChatMessage['parts'] | undefined): string {
     .join('\n')
 }
 
-function createUserMessageEntry(
-  message: ChatMessage,
-  messageIndex: number,
-  turnIndex: number,
-): UserMessageEntry {
-  const text = extractTextFromParts(message.parts)
-  const htmlContent = typeof message.metadata?.htmlContent === 'string'
+function getMessageHtmlContent(message: ChatMessage): string | undefined {
+  return typeof message.metadata?.htmlContent === 'string'
     ? message.metadata.htmlContent
     : undefined
+}
+
+function getMessageSentAt(message: ChatMessage): number | undefined {
   const metadataCreatedAt = typeof message.metadata?.createdAt === 'number'
     ? message.metadata.createdAt
     : undefined
@@ -119,6 +117,83 @@ function createUserMessageEntry(
       ? messageCreatedAt
       : undefined
   )
+  return sentAt
+}
+
+function getMessageProviderId(message: ChatMessage): string | undefined {
+  return typeof message.metadata?.provider === 'string'
+    ? message.metadata.provider
+    : undefined
+}
+
+function getMessageModelId(message: ChatMessage): string | undefined {
+  return typeof message.metadata?.model === 'string'
+    ? message.metadata.model
+    : undefined
+}
+
+function getMessageImageAttachments(message: ChatMessage): ChatAttachment[] {
+  return message.metadata?.imageAttachments ?? []
+}
+
+function areImageAttachmentsEqual(
+  left: readonly ChatAttachment[],
+  right: readonly ChatAttachment[],
+): boolean {
+  if (left === right) return true
+  if (left.length !== right.length) return false
+  return left.every((attachment, index) => {
+    const other = right[index]
+    return (
+      attachment.id === other.id
+      && attachment.absolutePath === other.absolutePath
+      && attachment.relativePath === other.relativePath
+      && attachment.originalName === other.originalName
+      && attachment.mimeType === other.mimeType
+      && attachment.size === other.size
+      && attachment.createdAt === other.createdAt
+      && attachment.dataUrl === other.dataUrl
+    )
+  })
+}
+
+function shouldReuseUserMessageEntry(
+  message: ChatMessage,
+  previousEntry: UserMessageEntry,
+  messageIndex: number,
+  turnIndex: number,
+): boolean {
+  const htmlContent = getMessageHtmlContent(message)
+  const delivery = isSteeringUserMessage(message) ? 'steer' : undefined
+  const providerId = getMessageProviderId(message)
+  const modelId = getMessageModelId(message)
+  const sentAt = getMessageSentAt(message)
+  const imageAttachments = getMessageImageAttachments(message)
+
+  if (
+    previousEntry.turnIndex !== turnIndex
+    || previousEntry.messageIndex !== messageIndex
+    || previousEntry.htmlContent !== htmlContent
+    || previousEntry.contentAsHTML !== Boolean(htmlContent)
+    || previousEntry.delivery !== delivery
+    || previousEntry.providerId !== providerId
+    || previousEntry.modelId !== modelId
+    || previousEntry.sentAt !== sentAt
+    || !areImageAttachmentsEqual(previousEntry.imageAttachments, imageAttachments)
+  ) {
+    return false
+  }
+
+  return previousEntry.text === (htmlContent ?? extractTextFromParts(message.parts))
+}
+
+function createUserMessageEntry(
+  message: ChatMessage,
+  messageIndex: number,
+  turnIndex: number,
+): UserMessageEntry {
+  const text = extractTextFromParts(message.parts)
+  const htmlContent = getMessageHtmlContent(message)
 
   return {
     key: message.id,
@@ -128,14 +203,10 @@ function createUserMessageEntry(
     htmlContent,
     contentAsHTML: Boolean(htmlContent),
     delivery: isSteeringUserMessage(message) ? 'steer' : undefined,
-    providerId: typeof message.metadata?.provider === 'string'
-      ? message.metadata.provider
-      : undefined,
-    modelId: typeof message.metadata?.model === 'string'
-      ? message.metadata.model
-      : undefined,
-    sentAt,
-    imageAttachments: message.metadata?.imageAttachments ?? [],
+    providerId: getMessageProviderId(message),
+    modelId: getMessageModelId(message),
+    sentAt: getMessageSentAt(message),
+    imageAttachments: getMessageImageAttachments(message),
   }
 }
 
@@ -179,8 +250,7 @@ export function buildUserMessageEntryRecords(
     const previousEntry = previousByMessage.get(message)
     const entry =
       previousEntry &&
-      previousEntry.turnIndex === entryTurnIndex &&
-      previousEntry.messageIndex === messageIndex
+      shouldReuseUserMessageEntry(message, previousEntry, messageIndex, entryTurnIndex)
         ? previousEntry
         : createUserMessageEntry(message, messageIndex, entryTurnIndex)
     records.push({ message, entry })

@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
+import type { ChatMessage } from '@inspector/contracts'
+
 import {
   buildAttachmentNote,
   buildModelChangeEvents,
@@ -92,6 +94,47 @@ test('buildUserMessageEntryRecords reuses unchanged entries when a follow-up is 
   assert.equal(followUpRecords.length, 2)
   assert.equal(followUpRecords[0].entry, initialRecords[0].entry)
   assert.equal(followUpRecords[1].entry.text, 'follow up')
+})
+
+test('buildUserMessageEntryRecords refreshes cached entries when runtime metadata changes', () => {
+  const firstUser: ChatMessage = {
+    id: 'u1',
+    role: 'user',
+    parts: [{ type: 'text', text: 'first' }],
+    metadata: { provider: 'pi', model: 'openai-codex/gpt-5.5' },
+  }
+  const secondUser: ChatMessage = {
+    id: 'u2',
+    role: 'user',
+    parts: [{ type: 'text', text: 'second' }],
+    metadata: { provider: 'pi', model: 'openai-codex/gpt-5.5' },
+  }
+
+  const initialRecords = buildUserMessageEntryRecords([firstUser, secondUser])
+  secondUser.metadata = {
+    ...secondUser.metadata,
+    model: 'openai-codex/gpt-5.4',
+  }
+  const refreshedRecords = buildUserMessageEntryRecords([firstUser, secondUser], initialRecords)
+  const events = buildModelChangeEvents(refreshedRecords.map((record) => record.entry))
+
+  assert.equal(refreshedRecords[0].entry, initialRecords[0].entry)
+  assert.notEqual(refreshedRecords[1].entry, initialRecords[1].entry)
+  assert.equal(refreshedRecords[1].entry.modelId, 'openai-codex/gpt-5.4')
+  assert.deepEqual(
+    events.map((event) => ({
+      beforeUserMessageKey: event.beforeUserMessageKey,
+      fromModelId: event.fromModelId,
+      toModelId: event.toModelId,
+    })),
+    [
+      {
+        beforeUserMessageKey: 'u2',
+        fromModelId: 'openai-codex/gpt-5.5',
+        toModelId: 'openai-codex/gpt-5.4',
+      },
+    ],
+  )
 })
 
 test('buildModelChangeEvents marks top-level user messages that switch models', () => {
