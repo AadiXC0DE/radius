@@ -922,7 +922,16 @@ export const browserShell = {
     return ipcRenderer.invoke(DEFAULT_BROWSER_GET_STATUS_CHANNEL) as Promise<DefaultBrowserStatus>
   },
   setDefaultBrowser: () => {
-    return ipcRenderer.invoke(DEFAULT_BROWSER_SET_CHANNEL) as Promise<SetDefaultBrowserResponse>
+    console.info('[browser-shell:default-browser] preload set invoke')
+    return (ipcRenderer.invoke(DEFAULT_BROWSER_SET_CHANNEL) as Promise<SetDefaultBrowserResponse>)
+      .then((response) => {
+        console.info('[browser-shell:default-browser] preload set response', response)
+        return response
+      })
+      .catch((error: unknown) => {
+        console.warn('[browser-shell:default-browser] preload set failed', error)
+        throw error
+      })
   },
   openPwaAppWindow: (request: PwaOpenAppWindowRequest) => {
     return ipcRenderer.invoke(PWA_OPEN_APP_WINDOW_CHANNEL, request) as Promise<PwaOpenAppWindowResponse>

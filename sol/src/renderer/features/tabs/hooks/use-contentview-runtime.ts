@@ -1285,6 +1285,7 @@ export function useContentViewRuntime(options: {
   const newtabCommandStateRef = React.useRef<NewtabCommandHandlerState>({
     lastInternalPageMessage: null,
     handledCommandUrls: new Set(),
+    handledDefaultBrowserRequestIds: new Set(),
   })
   const [terminalShortcutFocusTabId, setTerminalShortcutFocusTabId] = React.useState<number | null>(null)
   const terminalShortcutFocusTabIdRef = React.useRef<number | null>(null)

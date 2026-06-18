@@ -80,7 +80,7 @@ type NewtabDefaultBrowserStatusPost = (
 ) => void
 type NewtabSetDefaultBrowserPost = (
   channel: 'newtab:set-default-browser',
-  payload: Record<string, never>
+  payload: { requestId: string }
 ) => void
 type NewtabSelectRecentProjectPost = (
   channel: 'newtab:select-recent-project',
@@ -111,6 +111,7 @@ export const NEWTAB_SELECT_RECENT_PROJECT_HASH_PREFIX = 'select-recent-project'
 export const NEWTAB_START_CHAT_HASH_PREFIX = 'start-chat'
 export const NEWTAB_OPEN_URL_HASH_PREFIX = 'open-url'
 export const NEWTAB_OPEN_URL_IN_SPLIT_HASH_PREFIX = 'open-url-in-split'
+export const NEWTAB_SET_DEFAULT_BROWSER_HASH_PREFIX = 'set-default-browser'
 
 export function parseNewtabStartChatCommandUrl(rawUrl: string | undefined): string | null {
   try {
@@ -324,6 +325,15 @@ export function parseNewtabSelectRecentProjectCommandUrl(
   })
 }
 
+export function parseNewtabSetDefaultBrowserCommandUrl(
+  rawUrl: string | undefined,
+): { requestId: string } | null {
+  return withNewtabHashUrl(rawUrl, NEWTAB_SET_DEFAULT_BROWSER_HASH_PREFIX, (params) => {
+    const requestId = params.get('requestId')?.trim()
+    return requestId ? { requestId } : null
+  })
+}
+
 export function sendNewtabOpenUrl(post: NewtabOpenUrlPost, url: string): void {
   post('newtab:open-url', { url, fullscreen: true })
   emitNewtabHashFallback('newtab:open-url', NEWTAB_OPEN_URL_HASH_PREFIX, new URLSearchParams({ url }))
@@ -382,7 +392,13 @@ export function sendNewtabDefaultBrowserStatusRequest(post: NewtabDefaultBrowser
 }
 
 export function sendNewtabSetDefaultBrowser(post: NewtabSetDefaultBrowserPost): void {
-  post('newtab:set-default-browser', {})
+  const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  const payload = { requestId }
+  post('newtab:set-default-browser', payload)
+  emitNewtabHashSignal(
+    NEWTAB_SET_DEFAULT_BROWSER_HASH_PREFIX,
+    new URLSearchParams(payload),
+  )
 }
 
 // Hash-only changes are same-document: they update the URL the host

@@ -22,6 +22,7 @@ import { parseChatPageUrl } from '@shared/chat/chat-url'
 import {
   NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
   NEWTAB_TAB_SNAPSHOT_CHANNEL,
+  sendNewtabSetDefaultBrowser,
   type NewtabRecentProject,
 } from '@shared/internal-pages/newtab-commands'
 import {
@@ -1500,9 +1501,14 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   )
 
   const handleSetDefaultBrowserClick = React.useCallback(() => {
+    console.info('[internal-chat:default-browser] set-default-click', {
+      bridgeReady: Boolean(info),
+      internalPageUrl: info?.url ?? null,
+      promptState: defaultBrowserPromptState,
+    })
     setDefaultBrowserPromptState('dismissed')
-    post('newtab:set-default-browser', {})
-  }, [post])
+    sendNewtabSetDefaultBrowser(post)
+  }, [defaultBrowserPromptState, info, post])
 
   const shouldRenderStartOverlay = isStartSurface || isStartTransitioning
   const startScreenContent = shouldRenderStartOverlay ? (

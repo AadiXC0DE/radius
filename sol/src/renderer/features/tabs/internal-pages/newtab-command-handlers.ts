@@ -5,6 +5,7 @@ import {
   parseNewtabOpenUrlInSplitHashCommandUrl,
   parseNewtabAttachProjectCommandUrl,
   parseNewtabSelectRecentProjectCommandUrl,
+  parseNewtabSetDefaultBrowserCommandUrl,
   parseNewtabStartChatHtmlContentFromHashUrl,
   parseNewtabStartChatHashCommandUrl,
   parseNewtabStartChatRuntimeFromHashUrl,
@@ -39,7 +40,9 @@ import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 
 export interface NewtabCommandHandlerState
   extends DedupeWindowState,
-    HandledUrlsState {}
+    HandledUrlsState {
+  handledDefaultBrowserRequestIds?: Set<string>
+}
 
 interface NewtabCommandCallbacks {
   activeWebContents: WebContentsHandle
@@ -255,13 +258,55 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
       })
   }
 
-  const handleSetDefaultBrowser = () => {
-    console.info('[browser-shell:newtab-command] default-browser set request')
+  const dispatchSetDefaultBrowser = (
+    rawPayload: unknown,
+    source: 'hash' | 'typed',
+  ) => {
+    const payload = toPageMessagePayload(rawPayload)
+    const requestId = typeof payload.requestId === 'string' ? payload.requestId.trim() : ''
+    if (requestId) {
+      const handledRequestIds = state.handledDefaultBrowserRequestIds ?? new Set<string>()
+      state.handledDefaultBrowserRequestIds = handledRequestIds
+      if (handledRequestIds.has(requestId)) {
+        console.info('[browser-shell:newtab-command] default-browser set request deduped', {
+          browserTabId: activeWebContents.id,
+          url: activeWebContents.url,
+          requestId,
+          source,
+        })
+        return
+      }
+      handledRequestIds.add(requestId)
+    }
+
+    const duplicate = shouldSkipDuplicateMessage(
+      'newtab:set-default-browser',
+      requestId ? { requestId } : {},
+    )
+    if (duplicate) {
+      console.info('[browser-shell:newtab-command] default-browser set request deduped', {
+        browserTabId: activeWebContents.id,
+        url: activeWebContents.url,
+        requestId: requestId || null,
+        source,
+      })
+      return
+    }
+    console.info('[browser-shell:newtab-command] default-browser set request', {
+      browserTabId: activeWebContents.id,
+      url: activeWebContents.url,
+      requestId: requestId || null,
+      source,
+    })
     void Promise.resolve(onSetDefaultBrowser())
       .then(postDefaultBrowserStatus)
       .catch((error: unknown) => {
         console.warn('[browser-shell] failed to request default browser status', error)
       })
+  }
+
+  const handleSetDefaultBrowser = (rawPayload: unknown) => {
+    dispatchSetDefaultBrowser(rawPayload, 'typed')
   }
 
   const messageHandlersByChannel: Record<PageMessageChannel, (payload: unknown) => void> = {
@@ -378,8 +423,16 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     observeStateUrl(rawUrl: string | undefined, options?: { source?: 'navigation' | 'state' }): boolean {
       const openUrlInSplit = parseNewtabOpenUrlInSplitHashCommandUrl(rawUrl)
       const openUrl = parseNewtabOpenUrlHashCommandUrl(rawUrl)
+      const setDefaultBrowser = parseNewtabSetDefaultBrowserCommandUrl(rawUrl)
       const hashPrompt = parseNewtabStartChatHashCommandUrl(rawUrl)
       const prompt = parseNewtabStartChatCommandUrl(rawUrl)
+      if (setDefaultBrowser && rawUrl) {
+        if (markUrlHandledOnce(state, rawUrl)) return true
+        clearWebContentsHash(typed)
+        dispatchSetDefaultBrowser(setDefaultBrowser, 'hash')
+        return true
+      }
+
       if (openUrlInSplit && rawUrl) {
         if (state.handledCommandUrls.has(rawUrl)) return true
         state.handledCommandUrls.add(rawUrl)

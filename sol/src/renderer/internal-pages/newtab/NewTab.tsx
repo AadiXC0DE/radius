@@ -625,10 +625,14 @@ export default function NewTab() {
   }, [post])
 
   const handleSetDefaultBrowserClick = React.useCallback(() => {
-    console.info('[newtab:default-browser] set-default-click')
+    console.info('[newtab:default-browser] set-default-click', {
+      bridgeReady: Boolean(info),
+      internalPageUrl: info?.url ?? null,
+      promptState: defaultBrowserPromptState,
+    })
     setDefaultBrowserPromptState('dismissed')
     sendNewtabSetDefaultBrowser(post)
-  }, [post])
+  }, [defaultBrowserPromptState, info, post])
 
   const focusInput = React.useCallback(() => {
     window.requestAnimationFrame(() => {

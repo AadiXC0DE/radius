@@ -156,6 +156,13 @@ import {
   type SetDefaultBrowserResponse,
 } from '@shared/default-browser/contracts'
 import { installApplicationMenu } from '@main/lib/application-menu'
+import {
+  DEFAULT_BROWSER_SCHEMES,
+  createDefaultBrowserStatus,
+  selectDefaultBrowserRegistrationSchemes,
+  type DefaultBrowserScheme,
+  type DefaultBrowserProtocolStatus,
+} from '@main/lib/default-browser'
 import { setIsBrowserShellWindow } from '@main/lib/browser-shell-windows'
 import {
   registerBrowserShortcuts,
@@ -1469,13 +1476,13 @@ function registerSettingsHandlers(): void {
   })
 }
 
-const DEFAULT_BROWSER_SCHEMES = ['http', 'https'] as const
 const DEFAULT_BROWSER_DEBUG_PORT = Number(process.env.SOL_DEFAULT_BROWSER_DEBUG_PORT || 0)
 const BROWSER_SHELL_DEBUG_LOG_PORT = Number(process.env.SOL_DEBUG_LOG_PORT || 0)
 
 let defaultBrowserDebugServer: Server | null = null
 const pendingDefaultBrowserUrls: string[] = []
 const MAX_PENDING_DEFAULT_BROWSER_URLS = 32
+let defaultBrowserSetRequestId = 0
 let defaultBrowserUrlRoutingReady = false
 let workOSAuthRoutingReady = false
 const pendingWorkOSAuthCallbackUrls: string[] = []
@@ -1499,6 +1506,17 @@ function recordDefaultBrowserDebugEvent(event: string, detail: Record<string, un
   defaultBrowserDebugEvents.push(entry)
   if (defaultBrowserDebugEvents.length > 80) defaultBrowserDebugEvents.shift()
   console.info('[browser-shell:default-browser]', event, detail)
+}
+
+function describeDefaultBrowserRuntime(): Record<string, unknown> {
+  return {
+    platform: process.platform,
+    isPackaged: app.isPackaged,
+    appName: app.getName(),
+    appPath: app.getAppPath(),
+    exePath: app.getPath('exe'),
+    processExecPath: process.execPath,
+  }
 }
 
 function recordChatSendDebugEvent(event: string, detail: Record<string, unknown> = {}): void {
@@ -1531,16 +1549,18 @@ function summarizeChatTurnStartRequest(request: BrowserShellChatTurnStartRequest
   }
 }
 
+function readDefaultBrowserProtocolStatus(): DefaultBrowserProtocolStatus {
+  return Object.fromEntries(
+    DEFAULT_BROWSER_SCHEMES.map((scheme) => [scheme, app.isDefaultProtocolClient(scheme)]),
+  ) as DefaultBrowserProtocolStatus
+}
+
 function getDefaultBrowserStatus(): DefaultBrowserStatus {
-  const status = {
-    isDefault: DEFAULT_BROWSER_SCHEMES.every((scheme) => app.isDefaultProtocolClient(scheme)),
-    canPrompt: true,
-  }
+  const protocols = readDefaultBrowserProtocolStatus()
+  const status = createDefaultBrowserStatus(protocols)
   recordDefaultBrowserDebugEvent('status', {
     ...status,
-    protocols: Object.fromEntries(
-      DEFAULT_BROWSER_SCHEMES.map((scheme) => [scheme, app.isDefaultProtocolClient(scheme)]),
-    ),
+    protocols,
     appName: app.getName(),
   })
   return status
@@ -1613,18 +1633,60 @@ function extractDefaultBrowserUrlsFromArgv(argv: readonly string[]): string[] {
 
 function registerDefaultBrowserHandlers(): void {
   ipcMain.handle(DEFAULT_BROWSER_GET_STATUS_CHANNEL, () => getDefaultBrowserStatus())
-  ipcMain.handle(DEFAULT_BROWSER_SET_CHANNEL, (): SetDefaultBrowserResponse => setDefaultBrowser())
+  ipcMain.handle(DEFAULT_BROWSER_SET_CHANNEL, (): SetDefaultBrowserResponse => {
+    recordDefaultBrowserDebugEvent('set-ipc-received', describeDefaultBrowserRuntime())
+    return setDefaultBrowser()
+  })
 }
 
 function setDefaultBrowser(): SetDefaultBrowserResponse {
-  const requested = DEFAULT_BROWSER_SCHEMES.map((scheme) => app.setAsDefaultProtocolClient(scheme))
+  const requestId = ++defaultBrowserSetRequestId
+  const protocols = readDefaultBrowserProtocolStatus()
+  const requestedSchemes = selectDefaultBrowserRegistrationSchemes(protocols)
+  recordDefaultBrowserDebugEvent('set-request-start', {
+    requestId,
+    protocolsBefore: protocols,
+    requestedSchemes,
+    ...describeDefaultBrowserRuntime(),
+  })
+
+  const requested: Partial<Record<DefaultBrowserScheme, boolean>> = {}
+  for (const scheme of requestedSchemes) {
+    recordDefaultBrowserDebugEvent('set-protocol-attempt', {
+      requestId,
+      scheme,
+      wasDefaultBefore: protocols[scheme],
+    })
+    try {
+      const result = app.setAsDefaultProtocolClient(scheme)
+      requested[scheme] = result
+      recordDefaultBrowserDebugEvent('set-protocol-result', {
+        requestId,
+        scheme,
+        result,
+        isDefaultAfterCall: app.isDefaultProtocolClient(scheme),
+      })
+    } catch (error: unknown) {
+      requested[scheme] = false
+      recordDefaultBrowserDebugEvent('set-protocol-error', {
+        requestId,
+        scheme,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
   const status = getDefaultBrowserStatus()
   const response = {
     ...status,
-    success: status.isDefault || requested.some(Boolean),
+    success: status.isDefault || Object.values(requested).some(Boolean),
   }
   recordDefaultBrowserDebugEvent('set-request', {
+    requestId,
     requested,
+    requestedSchemes,
+    protocolsBefore: protocols,
+    protocolsAfter: readDefaultBrowserProtocolStatus(),
     ...response,
   })
   return response
