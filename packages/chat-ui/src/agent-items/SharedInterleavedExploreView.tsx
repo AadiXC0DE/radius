@@ -563,6 +563,7 @@ function hasOnlyRedundantSingleDetail(model: WorkModel, title: string, active: b
 
   const detail = model.details[0]
   if (!detail || detail.verb === 'ran') return false
+  if (detail.isMemoryRead) return false
   if (isFileChangeDetail(detail)) {
     return !shouldRenderFileChangeDisclosure(detail) &&
       normalizeDisplayText(detailTitle(detail, active)) === normalizeDisplayText(title)
@@ -730,14 +731,20 @@ function memoryReadContentFromTool(item: ToolItem): string {
   const { success, error, streamingOutput } = extractPayload(item)
   const stdout = String(success.stdout ?? error.stdout ?? '')
   const stderr = String(success.stderr ?? error.stderr ?? '')
-  return (
+  const candidates = [
     streamingOutput ||
     fileContentFromToolContent(success.content) ||
     toolContentToString(success.output) ||
     toolContentToString(success.text) ||
-    stdout ||
-    stderr
-  )
+    toolContentToString(success.message),
+    fileContentFromToolContent(error.content),
+    toolContentToString(error.output),
+    toolContentToString(error.text),
+    toolContentToString(error.message),
+    stdout,
+    stderr,
+  ]
+  return candidates.find((candidate) => candidate.trim().length > 0) ?? ''
 }
 
 function shouldRenderCommandShellDisclosure(detail: WorkDetail): boolean {

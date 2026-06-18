@@ -230,4 +230,64 @@ describe('SharedInterleavedExploreView', () => {
     expect(memoryRows[1]?.getAttribute('aria-expanded')).toBe('true')
     expect(container.textContent).toContain('rollout memory content')
   })
+
+  it('keeps a single memory read expandable and shows failed read content', async () => {
+    await act(async () => {
+      root.render(
+        <SharedInterleavedExploreView
+          item={completedExploreItem([
+            {
+              ...commandTool({
+                key: 'failed-memory-read',
+                callId: 'failed-memory-read-call',
+                label: 'Read memory',
+                status: 'completed',
+                toolName: 'Read',
+                tool: {
+                  kind: 'read',
+                  protocol: 'native',
+                  isExploreLike: true,
+                },
+                payload: {
+                  args: {
+                    path: '/Users/test/.codex/memories/MEMORY.md',
+                  },
+                  result: {
+                    error: {
+                      content: [{ type: 'text', text: 'memory read failed' }],
+                    },
+                  },
+                },
+              }),
+            },
+          ])}
+          isStreaming={false}
+        />,
+      )
+    })
+
+    const button = container.querySelector<HTMLButtonElement>(
+      '[data-streaming-style-part="interleaved-button"]',
+    )
+
+    expect(button?.getAttribute('aria-expanded')).toBe('false')
+    expect(button?.textContent).toContain('Read memory')
+
+    await act(async () => {
+      button?.click()
+    })
+
+    const memoryRow = container.querySelector<HTMLButtonElement>(
+      '[data-streaming-style-part="interleaved-memory-title"]',
+    )
+    expect(button?.getAttribute('aria-expanded')).toBe('true')
+    expect(memoryRow?.textContent).toBe('Read memory')
+
+    await act(async () => {
+      memoryRow?.click()
+    })
+
+    expect(memoryRow?.getAttribute('aria-expanded')).toBe('true')
+    expect(container.textContent).toContain('memory read failed')
+  })
 })

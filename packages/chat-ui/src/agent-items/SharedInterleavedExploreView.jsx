@@ -446,6 +446,8 @@ function hasOnlyRedundantSingleDetail(model, title, active) {
     const detail = model.details[0];
     if (!detail || detail.verb === 'ran')
         return false;
+    if (detail.isMemoryRead)
+        return false;
     if (isFileChangeDetail(detail)) {
         return !shouldRenderFileChangeDisclosure(detail) &&
             normalizeDisplayText(detailTitle(detail, active)) === normalizeDisplayText(title);
@@ -527,12 +529,20 @@ function memoryReadContentFromTool(item) {
     const { success, error, streamingOutput } = extractPayload(item);
     const stdout = String(success.stdout ?? error.stdout ?? '');
     const stderr = String(success.stderr ?? error.stderr ?? '');
-    return (streamingOutput ||
-        fileContentFromToolContent(success.content) ||
-        toolContentToString(success.output) ||
-        toolContentToString(success.text) ||
-        stdout ||
-        stderr);
+    const candidates = [
+        streamingOutput ||
+            fileContentFromToolContent(success.content) ||
+            toolContentToString(success.output) ||
+            toolContentToString(success.text) ||
+            toolContentToString(success.message),
+        fileContentFromToolContent(error.content),
+        toolContentToString(error.output),
+        toolContentToString(error.text),
+        toolContentToString(error.message),
+        stdout,
+        stderr,
+    ];
+    return candidates.find((candidate) => candidate.trim().length > 0) ?? '';
 }
 function shouldRenderCommandShellDisclosure(detail) {
     if (!detail.tool || detail.isMemoryRead)
