@@ -47,19 +47,30 @@ export const PlanReplyCard: React.FC<PlanReplyCardProps> = ({
   const [selected, setSelected] = React.useState<PlanDecision>('execute')
   const [guidance, setGuidance] = React.useState('')
   const [pending, setPending] = React.useState(false)
+  const [submitted, setSubmitted] = React.useState(false)
+  const cardRef = React.useRef<HTMLDivElement | null>(null)
+  const submittedRef = React.useRef(false)
 
   const trimmedGuidance = guidance.trim()
-  const disabled = pending || onPlanReply == null
+  const disabled = pending || submitted || onPlanReply == null
   const reviseDisabled = disabled || (selected === 'revise' && !trimmedGuidance)
   const submitDisabled = selected === 'revise' ? reviseDisabled : disabled
+
+  React.useEffect(() => {
+    submittedRef.current = false
+    setSubmitted(false)
+    setPending(false)
+  }, [callId, markdown, planKey, runId])
 
   const dismissPlan = React.useCallback(() => {
     onPlanDismiss?.({ runId, callId, planKey })
   }, [callId, onPlanDismiss, planKey, runId])
 
   const submitPlanReply = React.useCallback(async (action: PlanDecision = selected) => {
-    if (!onPlanReply || pending) return
+    if (!onPlanReply || submittedRef.current) return
     if (action === 'revise' && !trimmedGuidance) return
+    submittedRef.current = true
+    setSubmitted(true)
     setPending(true)
     try {
       await onPlanReply({
@@ -70,10 +81,14 @@ export const PlanReplyCard: React.FC<PlanReplyCardProps> = ({
         planKey,
         ...(action === 'revise' ? { guidance: trimmedGuidance } : {}),
       })
+    } catch (error) {
+      submittedRef.current = false
+      setSubmitted(false)
+      throw error
     } finally {
       setPending(false)
     }
-  }, [callId, markdown, onPlanReply, pending, planKey, runId, selected, trimmedGuidance])
+  }, [callId, markdown, onPlanReply, planKey, runId, selected, trimmedGuidance])
 
   const handleGuidanceKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     event.stopPropagation()
@@ -82,30 +97,34 @@ export const PlanReplyCard: React.FC<PlanReplyCardProps> = ({
     void submitPlanReply('revise')
   }, [submitPlanReply])
 
-  React.useEffect(() => {
-    if (typeof document === 'undefined') return undefined
-
-    const handleDocumentKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.key !== 'Enter'
-        || event.shiftKey
-        || event.metaKey
-        || event.ctrlKey
-        || event.altKey
-        || event.repeat
-        || shouldIgnoreGlobalEnterTarget(event.target)
-      ) {
-        return
-      }
-
-      if (submitDisabled) return
-      event.preventDefault()
-      void submitPlanReply()
+  const handleCardKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (
+      event.key !== 'Enter'
+      || event.shiftKey
+      || event.metaKey
+      || event.ctrlKey
+      || event.altKey
+      || event.repeat
+      || shouldIgnoreGlobalEnterTarget(event.target)
+    ) {
+      return
     }
 
-    document.addEventListener('keydown', handleDocumentKeyDown)
-    return () => document.removeEventListener('keydown', handleDocumentKeyDown)
+    if (submitDisabled) return
+    event.preventDefault()
+    void submitPlanReply()
   }, [submitDisabled, submitPlanReply])
+
+  React.useEffect(() => {
+    const activeElement = document.activeElement
+    if (
+      activeElement === null
+      || activeElement === document.body
+      || activeElement === document.documentElement
+    ) {
+      cardRef.current?.focus()
+    }
+  }, [])
 
   const actionButtons = (
     <div className="ml-auto flex shrink-0 items-center gap-3">
@@ -130,8 +149,11 @@ export const PlanReplyCard: React.FC<PlanReplyCardProps> = ({
 
   return (
     <div
+      ref={cardRef}
       className="w-full overflow-hidden rounded-[1.35rem] border border-neutral-200 bg-white px-3.5 pb-3.5 pt-3 text-sm shadow-[0_1px_10px_rgba(15,23,42,0.08)] dark:border-neutral-800 dark:bg-neutral-950"
       data-plan-reply-card=""
+      tabIndex={-1}
+      onKeyDown={handleCardKeyDown}
     >
       <div className="px-2 pb-2">
         <div className="text-[15px] font-medium leading-6 text-neutral-950 dark:text-neutral-50">

@@ -31,7 +31,7 @@ describe('PlanReplyCard', () => {
     onPlanReply.mockReset()
   })
 
-  async function renderCard() {
+  async function renderCard(children?: React.ReactNode) {
     await act(async () => {
       root.render(
         <ToolHostProvider
@@ -42,7 +42,9 @@ describe('PlanReplyCard', () => {
             onPlanReply,
           }}
         >
-          <PlanReplyCard markdown="# Plan" runId="run-1" callId="call-1" planKey="plan-1" />
+          {children ?? (
+            <PlanReplyCard markdown="# Plan" runId="run-1" callId="call-1" planKey="plan-1" />
+          )}
         </ToolHostProvider>,
       )
     })
@@ -50,6 +52,8 @@ describe('PlanReplyCard', () => {
 
   it('submits the selected plan action on plain Enter outside interactive controls', async () => {
     await renderCard()
+    const card = container.querySelector<HTMLElement>('[data-plan-reply-card]')
+    expect(card).not.toBeNull()
 
     const event = new KeyboardEvent('keydown', {
       key: 'Enter',
@@ -58,7 +62,7 @@ describe('PlanReplyCard', () => {
     })
 
     await act(async () => {
-      document.dispatchEvent(event)
+      card?.dispatchEvent(event)
       await Promise.resolve()
     })
 
@@ -70,6 +74,58 @@ describe('PlanReplyCard', () => {
       runId: 'run-1',
       callId: 'call-1',
       planKey: 'plan-1',
+    })
+  })
+
+  it('does not duplicate a rapid Enter and click submission', async () => {
+    await renderCard()
+    const card = container.querySelector<HTMLElement>('[data-plan-reply-card]')
+    const submitButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent?.includes('Submit'))
+    expect(card).not.toBeNull()
+    expect(submitButton).not.toBeNull()
+
+    const event = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      bubbles: true,
+      cancelable: true,
+    })
+
+    await act(async () => {
+      card?.dispatchEvent(event)
+      submitButton?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      await Promise.resolve()
+    })
+
+    expect(onPlanReply).toHaveBeenCalledTimes(1)
+  })
+
+  it('only submits the card that receives Enter', async () => {
+    await renderCard(
+      <>
+        <PlanReplyCard markdown="# Plan 1" runId="run-1" callId="call-1" planKey="plan-1" />
+        <PlanReplyCard markdown="# Plan 2" runId="run-2" callId="call-2" planKey="plan-2" />
+      </>,
+    )
+    const cards = container.querySelectorAll<HTMLElement>('[data-plan-reply-card]')
+    expect(cards.length).toBe(2)
+
+    await act(async () => {
+      cards[1]?.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+      }))
+      await Promise.resolve()
+    })
+
+    expect(onPlanReply).toHaveBeenCalledTimes(1)
+    expect(onPlanReply).toHaveBeenCalledWith({
+      action: 'execute',
+      markdown: '# Plan 2',
+      runId: 'run-2',
+      callId: 'call-2',
+      planKey: 'plan-2',
     })
   })
 
