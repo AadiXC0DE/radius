@@ -726,6 +726,18 @@ function getDirectFileChangeDetail(model: WorkModel): (WorkDetail & { fileName: 
   return detail && shouldRenderFileChangeDisclosure(detail) ? detail : null
 }
 
+function shouldAutoShowInterleavedContent({
+  isActive,
+  compactActiveFileChange,
+  hasDirectCommandShellDetail,
+}: {
+  isActive: boolean
+  compactActiveFileChange: boolean
+  hasDirectCommandShellDetail: boolean
+}): boolean {
+  return isActive && !compactActiveFileChange && !hasDirectCommandShellDetail
+}
+
 function FileChangePanel({
   detail,
   active,
@@ -1108,12 +1120,12 @@ export function SharedInterleavedExploreView({
 }: SharedInterleavedExploreViewProps) {
   const { items, isActive: itemIsActive, startedAtMs, completedAtMs } = item
   const isActive = itemIsActive && isStreaming
-  const [userToggled, setUserToggled] = React.useState(false)
+  const [userOpenOverride, setUserOpenOverride] = React.useState<boolean | null>(null)
   const { openInEditor, workspacePath } = useToolHostContext()
 
   const prevActiveRef = React.useRef(false)
   React.useEffect(() => {
-    if (isActive && !prevActiveRef.current) setUserToggled(false)
+    if (isActive && !prevActiveRef.current) setUserOpenOverride(null)
     prevActiveRef.current = isActive
   }, [isActive])
 
@@ -1160,25 +1172,6 @@ export function SharedInterleavedExploreView({
     if (startedAtMs && completedAtMs) return getThoughtTitle(completedAtMs - startedAtMs, summary)
     return 'Thought'
   }, [hasTools, singleFileChangeDetail, isActive, latestDetail, startedAtMs, completedAtMs, summary])
-  const toggleSummary = React.useCallback(() => {
-    if (!isActive) setUserToggled((prev) => !prev)
-  }, [isActive])
-  const handleSummaryClick = React.useCallback((event: React.MouseEvent) => {
-    const filePath = filePathFromEventTarget(event.target)
-    if (filePath && openInEditor) {
-      event.preventDefault()
-      event.stopPropagation()
-      void openInEditor(filePath, { workspacePath })
-      return
-    }
-
-    toggleSummary()
-  }, [openInEditor, toggleSummary, workspacePath])
-  const handleSummaryKeyDown = React.useCallback((event: React.KeyboardEvent) => {
-    if (!isDisclosureKey(event)) return
-    event.preventDefault()
-    toggleSummary()
-  }, [toggleSummary])
 
   const renderInterleavedItem = (interleavedItem: InterleavedItem) => {
     if (interleavedItem.kind === 'thinking-segment') {
@@ -1200,6 +1193,39 @@ export function SharedInterleavedExploreView({
     return null
   }
 
+  const compactActiveFileChange = isActive && isFileChangeDetail(latestDetail)
+  const ActivityIcon = activityIconForWorkModel(workModel, latestDetail, isActive)
+  const hasDetailRows = workModel.details.length > 0
+  const directCommandShellDetail = getDirectCommandShellDetail(workModel)
+  const directFileChangeDetail = getDirectFileChangeDetail(workModel)
+  const isExpandable = hasDetailRows && !hasOnlyRedundantSingleDetail(workModel, titlePrefix, isActive)
+  const defaultShowContent = shouldAutoShowInterleavedContent({
+    isActive,
+    compactActiveFileChange,
+    hasDirectCommandShellDetail: Boolean(directCommandShellDetail),
+  })
+  const showContent = isExpandable && (userOpenOverride ?? defaultShowContent)
+  const toggleSummary = React.useCallback(() => {
+    if (!isExpandable) return
+    setUserOpenOverride((currentOverride) => !(currentOverride ?? defaultShowContent))
+  }, [defaultShowContent, isExpandable])
+  const handleSummaryClick = React.useCallback((event: React.MouseEvent) => {
+    const filePath = filePathFromEventTarget(event.target)
+    if (filePath && openInEditor) {
+      event.preventDefault()
+      event.stopPropagation()
+      void openInEditor(filePath, { workspacePath })
+      return
+    }
+
+    toggleSummary()
+  }, [openInEditor, toggleSummary, workspacePath])
+  const handleSummaryKeyDown = React.useCallback((event: React.KeyboardEvent) => {
+    if (!isDisclosureKey(event)) return
+    event.preventDefault()
+    toggleSummary()
+  }, [toggleSummary])
+
   if (!items.length || (!hasTools && !hasNonEmptyThinking)) return null
 
   if (!hasTools && hasNonEmptyThinking) {
@@ -1210,13 +1236,6 @@ export function SharedInterleavedExploreView({
     )
   }
 
-  const compactActiveFileChange = isActive && isFileChangeDetail(latestDetail)
-  const ActivityIcon = activityIconForWorkModel(workModel, latestDetail, isActive)
-  const hasDetailRows = workModel.details.length > 0
-  const directCommandShellDetail = getDirectCommandShellDetail(workModel)
-  const directFileChangeDetail = getDirectFileChangeDetail(workModel)
-  const isExpandable = hasDetailRows && !hasOnlyRedundantSingleDetail(workModel, titlePrefix, isActive)
-  const showContent = isExpandable && ((!compactActiveFileChange && isActive) || userToggled)
   const summaryClassName = clsx(
     'group/collapsed-tool-activity group/summary inline-flex w-fit max-w-full items-center gap-1 self-start text-left leading-5 text-neutral-400 transition-colors focus-visible:outline-none dark:text-neutral-500',
     isExpandable
@@ -1267,7 +1286,7 @@ export function SharedInterleavedExploreView({
         {durationText && <span data-streaming-style-part="interleaved-duration" className="ml-1.5 font-normal text-current">{durationText}</span>}
       </span>
       {isExpandable ? (
-        <ChevronRight data-streaming-style-part="interleaved-chevron" className={`size-3.5 shrink-0 text-current opacity-0 transition group-hover/summary:opacity-100 ${showContent || (isActive && !compactActiveFileChange) ? 'rotate-90 opacity-60' : ''}`} strokeWidth={1.8} />
+        <ChevronRight data-streaming-style-part="interleaved-chevron" className={`size-3.5 shrink-0 text-current opacity-0 transition group-hover/summary:opacity-100 ${showContent ? 'rotate-90 opacity-60' : ''}`} strokeWidth={1.8} />
       ) : null}
     </>
   )
@@ -1343,4 +1362,5 @@ export const __sharedInterleavedExploreViewTest = {
   hasOnlyRedundantSingleDetail,
   shouldRenderFileChangeDisclosure,
   shouldRenderCommandShellDisclosure,
+  shouldAutoShowInterleavedContent,
 }
