@@ -1,0 +1,407 @@
+import {
+  SolAgentEventReducer,
+  type AgentRunEntry,
+  type CanonicalSolAgentEvent,
+} from '@inspector/chat-core'
+import type {
+  BrowserShellChatEndPayload,
+  BrowserShellChatTurnActiveForConversationResponse,
+  BrowserShellChatTurnEventsPayload,
+  BrowserShellChatTurnHydrateResponse,
+  BrowserShellChatTurnResumeResponse,
+} from '@shared/chat/contracts'
+import { createExternalStore, type ExternalStore } from '@renderer/shared/state/create-external-store'
+
+import {
+  isSurfaceStreaming,
+  resolveSurfaceActiveTurnId,
+} from './surface-chat-turn-lifecycle'
+
+/**
+ * Surface-owned chat turn runtime.
+ *
+ * The internal-page chat surface reduces agent runs locally from the RAW turn
+ * event stream that main fans out and the host relays synchronously
+ * (chrome.sol.chat.onTurnEvents). This is what lets agent events render live
+ * without depending on the host renderer pushing a reduced snapshot — the
+ * dependency that froze streaming whenever the host stopped painting.
+ *
+ * Ownership split:
+ *  - main      : source of truth (journal) + raw-event fan-out + resume.
+ *  - host      : starts/aborts turns, relays raw events, owns durable message
+ *                history + tab chrome (favicon/title/project/git).
+ *  - surface   : reduces raw events into agent runs and renders them (here).
+ *
+ * This module is the lifecycle "engine": a plain TS external store that owns the
+ * long-lived stream lifecycle (hydrate + discovery + subscribe + resume + poll +
+ * end + ended-guard) entirely outside React, exposing only a
+ * `useSyncExternalStore`-shaped {@link subscribe}/{@link getSnapshot} pair. Keeping
+ * this lifecycle out of the component is what makes every race we have to get
+ * right — late-attach, end-before-resume, not resurrecting a stopped turn —
+ * deterministically testable without a React renderer (see
+ * surface-chat-turn-runtime.test.ts). The React binding is the thin hook in
+ * use-surface-chat-turns.ts.
+ */
+
+const RESUME_POLL_INTERVAL_MS = 2_000
+
+export interface SurfaceChatTurns {
+  agentRuns: AgentRunEntry[]
+  isStreaming: boolean
+  end: BrowserShellChatEndPayload | null
+}
+
+export interface SolCoreChatTurnApi {
+  onTurnEvents(turnId: string, callback: (payload: unknown) => void): () => void
+  onTurnEnd(turnId: string, callback: (payload: unknown) => void): () => void
+  resumeTurn(request: { turnId: string; afterSeq: number }): Promise<unknown>
+  activeTurnForConversation(request: {
+    conversationId: string
+    sessionId?: string
+  }): Promise<unknown>
+  hydrateConversation(request: { conversationId: string }): Promise<unknown>
+}
+
+export function getSolCoreChatTurnApi(): SolCoreChatTurnApi | null {
+  const chat = (window as Window & {
+    chrome?: { sol?: { chat?: Partial<SolCoreChatTurnApi> } }
+  }).chrome?.sol?.chat
+  if (
+    !chat ||
+    typeof chat.onTurnEvents !== 'function' ||
+    typeof chat.onTurnEnd !== 'function' ||
+    typeof chat.resumeTurn !== 'function' ||
+    typeof chat.activeTurnForConversation !== 'function' ||
+    typeof chat.hydrateConversation !== 'function'
+  ) {
+    return null
+  }
+  return chat as SolCoreChatTurnApi
+}
+
+function maxSeqForTurn(events: readonly CanonicalSolAgentEvent[], turnId: string): number {
+  let max = 0
+  for (const event of events) {
+    if (event.turnId === turnId && event.seq > max) max = event.seq
+  }
+  return max
+}
+
+function asEventsPayload(payload: unknown): BrowserShellChatTurnEventsPayload | null {
+  if (!payload || typeof payload !== 'object') return null
+  const candidate = payload as Partial<BrowserShellChatTurnEventsPayload>
+  if (!Array.isArray(candidate.events)) return null
+  return { turnId: String(candidate.turnId ?? ''), events: candidate.events }
+}
+
+function asEndPayload(payload: unknown): BrowserShellChatEndPayload | null {
+  if (!payload || typeof payload !== 'object') return null
+  const candidate = payload as Partial<BrowserShellChatEndPayload>
+  if (typeof candidate.ok !== 'boolean') return null
+  return candidate as BrowserShellChatEndPayload
+}
+
+const EMPTY_AGENT_RUNS: AgentRunEntry[] = []
+const EMPTY_SNAPSHOT: SurfaceChatTurns = {
+  agentRuns: EMPTY_AGENT_RUNS,
+  isStreaming: false,
+  end: null,
+}
+
+/**
+ * The lifecycle engine behind {@link useSurfaceChatTurns}. One instance backs one
+ * mounted surface; the React hook drives it imperatively:
+ *
+ *  - {@link beginConversation}/{@link endConversation} bracket a conversation's
+ *    lifetime (the imperative equivalent of remounting under a `key`): dispose
+ *    the old reducer + subscription, build a fresh one, hydrate history and
+ *    discover the live turn.
+ *  - {@link setVolatileInputs} forwards the host-pushed active-turn hint and the
+ *    session id, neither of which may reset the reducer mid-stream.
+ *
+ * All state transitions are synchronous and observable via {@link getSnapshot},
+ * which is why the class can be exercised end-to-end with a fake IPC api and no
+ * React.
+ */
+export class SurfaceChatTurnRuntime {
+  private readonly store: ExternalStore<SurfaceChatTurns> =
+    createExternalStore<SurfaceChatTurns>({ initial: EMPTY_SNAPSHOT })
+
+  // `useSyncExternalStore` bindings. Stable for the instance's lifetime so the
+  // hook never re-subscribes on re-render.
+  readonly subscribe = this.store.subscribe
+  readonly getSnapshot = this.store.getSnapshot
+
+  // Inputs, forwarded from React.
+  private chatId: string | null = null
+  private activeTurnIdHint: string | null = null
+  // Scopes active-turn discovery so the surface never attaches to another
+  // window's run for the same conversation. Read live inside the async hydrate
+  // rather than captured, because it can arrive a frame after the conversation
+  // id — capturing it would race the reset.
+  private sessionId: string | null = null
+
+  // Local reduction of the current conversation.
+  private reducer = new SolAgentEventReducer()
+  private agentRuns: AgentRunEntry[] = EMPTY_AGENT_RUNS
+  private discoveredTurnId: string | null = null
+  // The last turn we observed end for. Used to (a) stop the resume poll once a
+  // turn ends and (b) avoid resurrecting an ended turn: after a stop the host
+  // nulls activeTurnId, so the hint falls back to a stale discoveredTurnId —
+  // guarding on endedTurnId keeps the turn from re-attaching/re-streaming.
+  private endedTurnId: string | null = null
+  private end: BrowserShellChatEndPayload | null = null
+
+  // The turn we are currently resolved to (host hint ?? discovered, minus the
+  // ended guard), or null. Drives both the live subscription and isStreaming.
+  private activeTurnId: string | null = null
+  private offEvents: (() => void) | null = null
+  private offEnd: (() => void) | null = null
+  private poll: ReturnType<typeof setInterval> | null = null
+
+  // Bumped on every conversation reset and teardown so a late hydrate for a
+  // previous conversation drops its result — the generalization of the
+  // `disposed` flag the two effects used to carry.
+  private hydrateToken = 0
+  // Bumped whenever the live subscription is torn down, so an in-flight resume
+  // from a detached attachment can't apply events to the wrong turn.
+  private attachEpoch = 0
+
+  constructor(private readonly resolveApi: () => SolCoreChatTurnApi | null = getSolCoreChatTurnApi) {}
+
+  /**
+   * Enter (or re-enter) a conversation. Disposes the previous conversation's
+   * reducer + subscription and builds a fresh one, then hydrates history and
+   * discovers the live turn. Safe to call again for the same id (a remount):
+   * it simply rebuilds from scratch, exactly as the old reset-effect did.
+   */
+  beginConversation(chatId: string | null): void {
+    this.chatId = chatId
+    this.teardownSubscription()
+    this.hydrateToken++
+    this.reducer = new SolAgentEventReducer()
+    this.discoveredTurnId = null
+    this.endedTurnId = null
+    this.end = null
+    this.agentRuns = EMPTY_AGENT_RUNS
+    this.commit()
+
+    if (!chatId) {
+      this.reconcileSubscription()
+      return
+    }
+    void this.hydrate(chatId, this.hydrateToken)
+    // Attach immediately if the host already handed us a live-turn hint, so a
+    // turn that started before mount streams without waiting on hydrate.
+    this.reconcileSubscription()
+  }
+
+  /** Tear down the live subscription and cancel any in-flight hydrate. */
+  endConversation(): void {
+    this.hydrateToken++
+    this.teardownSubscription()
+  }
+
+  /**
+   * Forward the volatile inputs. The hint can name a turn that started after
+   * mount; the session id can arrive a frame after the conversation id. Neither
+   * resets the reducer — updating the session id mid-stream would otherwise wipe
+   * live agent runs.
+   */
+  setVolatileInputs(activeTurnIdHint: string | null, sessionId: string | null): void {
+    this.sessionId = sessionId
+    if (activeTurnIdHint === this.activeTurnIdHint) return
+    this.activeTurnIdHint = activeTurnIdHint
+    this.reconcileSubscription()
+  }
+
+  private isStale(token: number): boolean {
+    return token !== this.hydrateToken
+  }
+
+  private async hydrate(chatId: string, token: number): Promise<void> {
+    const api = this.resolveApi()
+    if (!api) return
+    try {
+      const response = (await api.hydrateConversation({ conversationId: chatId })) as
+        | BrowserShellChatTurnHydrateResponse
+        | undefined
+      if (this.isStale(token) || !response?.ok) return
+      // Hydration backfills history (events) and the last end state. It is
+      // scoped only by conversationId — the journal rows carry no sessionId —
+      // so we must NOT adopt its `running` turn as the live one: a turn that
+      // is live in another session sharing this conversation would surface
+      // here. (A hydrated `running` turn is already known-live in main, since
+      // hydrateConversation downgrades stale ones; it just isn't session-
+      // scoped.) The live turn is resolved below from session-scoped sources.
+      let latestEnd: BrowserShellChatEndPayload | null = null
+      for (const turn of response.turns) {
+        if (turn.events.length > 0) this.reducer.apply(turn.events, { isStreaming: false })
+        if (turn.end) latestEnd = turn.end
+      }
+      this.agentRuns = this.reducer.getState().agentRuns
+      this.commit()
+
+      // Discover the live turn to attach to from this surface's own session,
+      // so we never render another session's run for the same conversation.
+      // Without a session, rely on the host-pushed activeTurnId hint instead
+      // of an unscoped query.
+      const scopedSessionId = this.sessionId
+      if (scopedSessionId) {
+        const active = (await api.activeTurnForConversation({
+          conversationId: chatId,
+          sessionId: scopedSessionId,
+        })) as BrowserShellChatTurnActiveForConversationResponse | undefined
+        if (this.isStale(token)) return
+        if (active?.ok && active.turnId) {
+          this.discoveredTurnId = active.turnId
+          this.reconcileSubscription()
+        } else if (latestEnd) {
+          this.setEnd(latestEnd)
+        }
+      } else if (latestEnd) {
+        this.setEnd(latestEnd)
+      }
+    } catch {
+      // Hydration is best-effort; live subscription still recovers state.
+    }
+  }
+
+  /**
+   * Resolve the turn to attach to (guarding against resurrecting an ended turn)
+   * and reconcile the live subscription to match: detach when the target is null
+   * or changed, attach when it names a new live turn.
+   */
+  private reconcileSubscription(): void {
+    const target = resolveSurfaceActiveTurnId(
+      this.activeTurnIdHint,
+      this.discoveredTurnId,
+      this.endedTurnId,
+    )
+    if (target === this.activeTurnId) return
+    this.teardownSubscription()
+    this.activeTurnId = target
+    if (this.chatId && target) {
+      this.attachTurn(target)
+    } else {
+      // Detaching can flip isStreaming to false (e.g. the ended guard tripped).
+      this.commit()
+    }
+  }
+
+  private teardownSubscription(): void {
+    this.attachEpoch++
+    this.activeTurnId = null
+    this.offEvents?.()
+    this.offEvents = null
+    this.offEnd?.()
+    this.offEnd = null
+    if (this.poll !== null) {
+      clearInterval(this.poll)
+      this.poll = null
+    }
+  }
+
+  private attachTurn(turnId: string): void {
+    const api = this.resolveApi()
+    if (!api) return
+    const reducer = this.reducer
+    const epoch = this.attachEpoch
+    const live = (): boolean => this.attachEpoch === epoch
+    // Re-subscribing re-initializes the end state for this attachment.
+    this.end = null
+    this.commit()
+
+    const applyEvents = (events: CanonicalSolAgentEvent[]): void => {
+      if (!live() || events.length === 0) return
+      reducer.apply(events, { isStreaming: true })
+      this.agentRuns = reducer.getState().agentRuns
+      this.commit()
+    }
+
+    const backfill = async (): Promise<void> => {
+      try {
+        const afterSeq = maxSeqForTurn(reducer.getState().events, turnId)
+        const response = (await api.resumeTurn({ turnId, afterSeq })) as
+          | BrowserShellChatTurnResumeResponse
+          | undefined
+        if (!live() || !response?.ok) return
+        applyEvents(response.events)
+        if (response.end) this.markEnded(turnId, response.end)
+      } catch {
+        // Live subscription remains the primary path.
+      }
+    }
+
+    // Marking a turn ended trips the resurrection guard, which tears this
+    // attachment (and its resume poll) down. So before ending, drain any
+    // journaled events we have not applied yet — a surface that attached after
+    // the final event batch was broadcast but before `end` would otherwise lose
+    // the last deltas and turn.completed, leaving an incomplete run. Main
+    // journals those and completes the turn before broadcasting end, so one
+    // resume here is enough; the live payload stays authoritative even if the
+    // resume fails.
+    const finalizeEnd = async (endPayload: BrowserShellChatEndPayload): Promise<void> => {
+      try {
+        const afterSeq = maxSeqForTurn(reducer.getState().events, turnId)
+        const response = (await api.resumeTurn({ turnId, afterSeq })) as
+          | BrowserShellChatTurnResumeResponse
+          | undefined
+        if (live() && response?.ok) applyEvents(response.events)
+      } catch {
+        // Fall through to the live end payload below.
+      }
+      if (!live()) return
+      this.markEnded(turnId, endPayload)
+    }
+
+    this.offEvents = api.onTurnEvents(turnId, (payload) => {
+      const parsed = asEventsPayload(payload)
+      if (parsed && parsed.events.length > 0) applyEvents(parsed.events)
+    })
+    this.offEnd = api.onTurnEnd(turnId, (payload) => {
+      const parsed = asEndPayload(payload)
+      if (parsed) void finalizeEnd(parsed)
+    })
+    void backfill()
+    this.poll = setInterval(() => { void backfill() }, RESUME_POLL_INTERVAL_MS)
+  }
+
+  /**
+   * Record a turn's end. Marking it ended flips {@link resolveSurfaceActiveTurnId}
+   * to null, so reconciling tears the subscription + poll down and prevents the
+   * stopped turn from re-attaching.
+   */
+  private markEnded(turnId: string, endPayload: BrowserShellChatEndPayload): void {
+    this.endedTurnId = turnId
+    this.end = endPayload
+    this.reconcileSubscription()
+    // reconcile only commits when it changes the attachment; ensure the end
+    // payload is published even if the resolved target was unchanged.
+    this.commit()
+  }
+
+  private setEnd(end: BrowserShellChatEndPayload): void {
+    this.end = end
+    this.commit()
+  }
+
+  /**
+   * Publish a fresh snapshot when one of its fields actually changed. The
+   * referential checks keep `useSyncExternalStore` from looping: `agentRuns`
+   * only changes identity when the reducer produced a new array, and
+   * isStreaming/end are primitives/stable refs.
+   */
+  private commit(): void {
+    const isStreaming = isSurfaceStreaming(this.activeTurnId, this.end)
+    const prev = this.store.getSnapshot()
+    if (
+      prev.agentRuns === this.agentRuns &&
+      prev.isStreaming === isStreaming &&
+      prev.end === this.end
+    ) {
+      return
+    }
+    this.store.setState({ agentRuns: this.agentRuns, isStreaming, end: this.end })
+  }
+}

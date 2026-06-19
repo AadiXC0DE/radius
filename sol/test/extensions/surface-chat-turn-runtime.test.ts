@@ -1,0 +1,272 @@
+import test, { mock } from 'node:test'
+import assert from 'node:assert/strict'
+
+import type { CanonicalSolAgentEvent } from '@inspector/chat-core'
+import type {
+  BrowserShellChatEndPayload,
+  BrowserShellChatTurnActiveForConversationResponse,
+  BrowserShellChatTurnHydrateResponse,
+  BrowserShellChatTurnResumeResponse,
+} from '../../src/shared/chat/contracts.ts'
+
+import {
+  SurfaceChatTurnRuntime,
+  type SolCoreChatTurnApi,
+} from '../../src/renderer/internal-pages/chat/surface-chat-turn-runtime.ts'
+// Import the chat-core runtime value from its source module: tsx's ESM loader
+// does not surface `export *`-re-exported values through the barrel (see
+// surface-reducer-dedup.test.ts), so we go to the module directly.
+import * as canonicalSolEventsModule from '../../../packages/chat-core/src/agent/canonical-sol-events.ts'
+
+const canonicalSolEvents = (
+  canonicalSolEventsModule as typeof canonicalSolEventsModule & {
+    default?: typeof canonicalSolEventsModule
+  }
+).default ?? canonicalSolEventsModule
+const { createCanonicalSolAgentEvent } = canonicalSolEvents
+
+// The surface streaming runtime is where the nasty turn-lifecycle races land:
+// attaching to a turn that started before mount, draining the last events before
+// an end, and never resurrecting a stopped turn. Extracting it from React is
+// precisely what lets us pin those races deterministically here, with a fake
+// IPC api and no renderer.
+
+function event(
+  turnId: string,
+  seq: number,
+  kind: CanonicalSolAgentEvent['kind'],
+  payload: Record<string, unknown> = {},
+): CanonicalSolAgentEvent {
+  return createCanonicalSolAgentEvent({
+    conversationId: 'conversation-1',
+    turnId,
+    seq,
+    kind,
+    source: 'pi',
+    runId: `run-${turnId}`,
+    payload,
+    createdAt: seq,
+  })
+}
+
+const COMPLETED_END: BrowserShellChatEndPayload = { ok: true, reason: 'completed' }
+
+/** Flush chained microtasks so the runtime's async hydrate/resume settle. */
+async function flush(): Promise<void> {
+  for (let i = 0; i < 8; i += 1) await Promise.resolve()
+}
+
+class FakeChatTurnApi implements SolCoreChatTurnApi {
+  hydrateResponse: BrowserShellChatTurnHydrateResponse = { ok: true, turns: [] }
+  activeResponse: BrowserShellChatTurnActiveForConversationResponse = { ok: true, turnId: null }
+  readonly resumeByTurn = new Map<string, BrowserShellChatTurnResumeResponse>()
+  readonly resumeCalls: Array<{ turnId: string; afterSeq: number }> = []
+
+  private readonly eventListeners = new Map<string, (payload: unknown) => void>()
+  private readonly endListeners = new Map<string, (payload: unknown) => void>()
+
+  onTurnEvents(turnId: string, callback: (payload: unknown) => void): () => void {
+    this.eventListeners.set(turnId, callback)
+    return () => {
+      if (this.eventListeners.get(turnId) === callback) this.eventListeners.delete(turnId)
+    }
+  }
+
+  onTurnEnd(turnId: string, callback: (payload: unknown) => void): () => void {
+    this.endListeners.set(turnId, callback)
+    return () => {
+      if (this.endListeners.get(turnId) === callback) this.endListeners.delete(turnId)
+    }
+  }
+
+  async resumeTurn(request: { turnId: string; afterSeq: number }): Promise<unknown> {
+    this.resumeCalls.push(request)
+    return this.resumeByTurn.get(request.turnId) ?? { ok: true, events: [] }
+  }
+
+  async activeTurnForConversation(): Promise<unknown> {
+    return this.activeResponse
+  }
+
+  async hydrateConversation(): Promise<unknown> {
+    return this.hydrateResponse
+  }
+
+  emitEvents(turnId: string, events: CanonicalSolAgentEvent[]): void {
+    this.eventListeners.get(turnId)?.({ turnId, events })
+  }
+
+  emitEnd(turnId: string, end: BrowserShellChatEndPayload): void {
+    this.endListeners.get(turnId)?.(end)
+  }
+
+  isSubscribed(turnId: string): boolean {
+    return this.eventListeners.has(turnId)
+  }
+}
+
+test('discovers the live turn from the session, streams it, then ends cleanly', async () => {
+  const api = new FakeChatTurnApi()
+  api.activeResponse = { ok: true, turnId: 'turn-1' }
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs(null, 'session-1')
+  await flush()
+
+  // Session-scoped discovery attached us to the live turn even with no hint.
+  assert.equal(runtime.getSnapshot().isStreaming, true)
+  assert.ok(api.isSubscribed('turn-1'))
+
+  api.emitEvents('turn-1', [
+    event('turn-1', 1, 'turn.started'),
+    event('turn-1', 2, 'message.delta', { itemId: 'assistant-1', text: 'Hello' }),
+  ])
+  assert.equal(runtime.getSnapshot().agentRuns.length, 1)
+
+  api.emitEnd('turn-1', COMPLETED_END)
+  await flush()
+
+  const snapshot = runtime.getSnapshot()
+  assert.equal(snapshot.isStreaming, false)
+  assert.deepEqual(snapshot.end, COMPLETED_END)
+  // Ending tears the live subscription (and its poll) down.
+  assert.equal(api.isSubscribed('turn-1'), false)
+})
+
+test('does not resurrect a stopped turn when a stale hint points back to it', async () => {
+  const api = new FakeChatTurnApi()
+  api.activeResponse = { ok: true, turnId: 'turn-1' }
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs(null, 'session-1')
+  await flush()
+  api.emitEnd('turn-1', COMPLETED_END)
+  await flush()
+  assert.equal(runtime.getSnapshot().isStreaming, false)
+
+  // After a stop the host nulls activeTurnId; later it can re-surface the same,
+  // now-ended id as a hint. It must stay detached.
+  runtime.setVolatileInputs('turn-1', 'session-1')
+  assert.equal(runtime.getSnapshot().isStreaming, false)
+  assert.equal(api.isSubscribed('turn-1'), false)
+})
+
+test('drains journaled events via resume before honoring an end', async () => {
+  const api = new FakeChatTurnApi()
+  api.activeResponse = { ok: true, turnId: 'turn-9' }
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs(null, 'session-1')
+  await flush()
+
+  // Surface saw the start + partial message live but missed turn.completed (it
+  // lands in the journal); resume must backfill it when the end arrives.
+  api.emitEvents('turn-9', [
+    event('turn-9', 1, 'turn.started'),
+    event('turn-9', 2, 'message.delta', { itemId: 'assistant-1', text: 'partial' }),
+  ])
+  api.resumeByTurn.set('turn-9', {
+    ok: true,
+    events: [event('turn-9', 3, 'turn.completed', { exitCode: 0 })],
+  })
+  const resumeCallsBeforeEnd = api.resumeCalls.length
+
+  api.emitEnd('turn-9', COMPLETED_END)
+  await flush()
+
+  // finalizeEnd issued at least one resume to drain before ending.
+  assert.ok(api.resumeCalls.filter((call) => call.turnId === 'turn-9').length > resumeCallsBeforeEnd)
+  assert.equal(runtime.getSnapshot().isStreaming, false)
+  assert.equal(runtime.getSnapshot().agentRuns.length, 1)
+})
+
+test('reset on conversation change disposes the old reduction', async () => {
+  const api = new FakeChatTurnApi()
+  api.activeResponse = { ok: true, turnId: 'turn-1' }
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs(null, 'session-1')
+  await flush()
+  api.emitEvents('turn-1', [
+    event('turn-1', 1, 'turn.started'),
+    event('turn-1', 2, 'message.delta', { itemId: 'assistant-1', text: 'Hi' }),
+  ])
+  assert.equal(runtime.getSnapshot().agentRuns.length, 1)
+
+  // Switching conversations rebuilds a fresh reducer and detaches.
+  api.activeResponse = { ok: true, turnId: null }
+  runtime.beginConversation('conversation-2')
+  await flush()
+
+  const snapshot = runtime.getSnapshot()
+  assert.equal(snapshot.agentRuns.length, 0)
+  assert.equal(snapshot.end, null)
+  assert.equal(snapshot.isStreaming, false)
+  assert.equal(api.isSubscribed('turn-1'), false)
+})
+
+test('polls resume on an interval while a turn is attached', async () => {
+  mock.timers.enable({ apis: ['setInterval'] })
+  try {
+    const api = new FakeChatTurnApi()
+    api.activeResponse = { ok: true, turnId: 'turn-1' }
+    const runtime = new SurfaceChatTurnRuntime(() => api)
+
+    runtime.beginConversation('conversation-1')
+    runtime.setVolatileInputs(null, 'session-1')
+    await flush()
+    const callsAfterAttach = api.resumeCalls.length
+
+    mock.timers.tick(2_000)
+    await flush()
+    assert.ok(api.resumeCalls.length > callsAfterAttach, 'poll issued another resume')
+
+    // Ending stops the poll: further ticks produce no new resume calls.
+    api.emitEnd('turn-1', COMPLETED_END)
+    await flush()
+    const callsAfterEnd = api.resumeCalls.length
+    mock.timers.tick(2_000)
+    await flush()
+    assert.equal(api.resumeCalls.length, callsAfterEnd)
+  } finally {
+    mock.timers.reset()
+  }
+})
+
+test('falls back to the hydrated end when there is no live turn', async () => {
+  const api = new FakeChatTurnApi()
+  api.hydrateResponse = {
+    ok: true,
+    turns: [
+      {
+        turnId: 'turn-old',
+        requestId: 'req-1',
+        status: 'completed',
+        model: 'pi',
+        activeTurnIndex: 0,
+        createdAt: 1,
+        events: [
+          event('turn-old', 1, 'turn.started'),
+          event('turn-old', 2, 'message.delta', { itemId: 'assistant-1', text: 'done' }),
+          event('turn-old', 3, 'turn.completed', { exitCode: 0 }),
+        ],
+        end: COMPLETED_END,
+      },
+    ],
+  }
+  api.activeResponse = { ok: true, turnId: null }
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs(null, 'session-1')
+  await flush()
+
+  const snapshot = runtime.getSnapshot()
+  assert.equal(snapshot.isStreaming, false)
+  assert.deepEqual(snapshot.end, COMPLETED_END)
+  assert.equal(snapshot.agentRuns.length, 1)
+})
