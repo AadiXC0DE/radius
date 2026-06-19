@@ -930,7 +930,17 @@ export function useChatInternalPageBridge({
         message: trimmed,
         ...(images.length ? { images } : {}),
       }).then((response) => {
-        if (!response?.ok) return
+        if (!response?.ok) {
+          // Backend rejected the steer (e.g. the turn ended between our check and
+          // the IPC). Surface it for debugging instead of silently dropping the
+          // user's message + redirect.
+          warnChatSendDebug('chat-bridge:steer-rejected', {
+            chatId: command.chatId,
+            clientMessageId: command.clientMessageId ?? null,
+            error: response?.error ?? null,
+          })
+          return
+        }
         // Durable, service-owned steer message: injectUserMessage adds it to the
         // conversation in a way the streaming rebuild preserves and that persists
         // on stream end — unlike a bridge-level setMessages append, which the
@@ -950,6 +960,13 @@ export function useChatInternalPageBridge({
             ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),
             ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
           },
+        })
+      }).catch((error) => {
+        // Never leak an IPC rejection as an unhandled promise rejection.
+        warnChatSendDebug('chat-bridge:steer-failed', {
+          chatId: command.chatId,
+          clientMessageId: command.clientMessageId ?? null,
+          message: error instanceof Error ? error.message : String(error),
         })
       })
       return { handled: true }

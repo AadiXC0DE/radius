@@ -555,8 +555,19 @@ class StreamingSessionServiceImpl<
   private withInjectedMessages(session: StreamingSession<TMessage>, messages: TMessage[]): TMessage[] {
     const injected = session.injectedUserMessages
     if (!injected || injected.length === 0) return messages
-    const present = new Set(messages.map((message) => (message as { id?: string }).id))
-    const missing = injected.filter((message) => !present.has((message as { id?: string }).id))
+    // Dedup by id, but only consider defined ids — otherwise an undefined id in
+    // `messages` would land in the Set and cause any injected message that also
+    // lacks an id to be dropped as a false "already present". An injected message
+    // without an id is always kept.
+    const present = new Set(
+      messages
+        .map((message) => (message as { id?: string }).id)
+        .filter((id): id is string => id !== undefined),
+    )
+    const missing = injected.filter((message) => {
+      const id = (message as { id?: string }).id
+      return id === undefined || !present.has(id)
+    })
     return missing.length === 0 ? messages : [...messages, ...missing]
   }
 
