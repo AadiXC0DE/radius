@@ -14,6 +14,7 @@ import type {
   ChatPageSeedSnapshot,
   ChatPageSnapshot,
 } from '@shared/internal-pages/contracts/chat'
+import type { CommandOutcome } from '@shared/internal-pages/chat-command-handling'
 import { isChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
 import type {
   BrowserShellPermissionReplyPayload,
@@ -164,6 +165,17 @@ function toTabAttachments(value: unknown): BrowserTabAttachmentDescriptor[] | un
   return attachments.length > 0 ? attachments : undefined
 }
 
+/** Convert a chat image attachment's data URL into the steer image wire shape. */
+function toSteerImage(
+  attachment: { dataUrl?: string; mimeType?: string },
+): { type: 'image'; data: string; mimeType: string } | null {
+  const dataUrl = attachment.dataUrl
+  if (!dataUrl) return null
+  const match = /^data:([^;,]+);base64,(.*)$/s.exec(dataUrl)
+  if (!match) return null
+  return { type: 'image', mimeType: attachment.mimeType || match[1], data: match[2] }
+}
+
 function toChatPageCommand(payload: unknown): ChatPageCommand | null {
   const message = toMessagePayload(payload)
   const type = typeof message.type === 'string' ? message.type : ''
@@ -210,7 +222,6 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
     (
       type === 'cancel' ||
       type === 'continue' ||
-      type === 'pick-files' ||
       type === 'set-draft' ||
       type === 'update-runtime' ||
       type === 'generate-title'
@@ -882,7 +893,86 @@ export function useChatInternalPageBridge({
       return { identity: selected, context }
     }
 
-    const handleSendCommand = (command: Extract<ChatPageCommand, { type: 'send' | 'steer' }>) => {
+    const handleSteerCommand = (
+      command: Extract<ChatPageCommand, { type: 'steer' }>,
+    ): CommandOutcome => {
+      // The bridge receives each chat:command twice (internalPages.onMessage +
+      // the raw-IPC listener). handleSendCommand dedupes by clientMessageId;
+      // steer must too, or one steer becomes two chatTurnSteer calls (two
+      // "Steered conversation" notices + two duplicated bubbles).
+      if (command.clientMessageId) {
+        if (handledClientMessageIds.has(command.clientMessageId)) {
+          logChatSendDebug('chat-bridge:steer-command-deduped', {
+            chatId: command.chatId,
+            clientMessageId: command.clientMessageId,
+          })
+          return { handled: true }
+        }
+        handledClientMessageIds.add(command.clientMessageId)
+      }
+      const session = ensureCommandSession(command.chatId)
+      if (!session) return { handled: false, reason: 'steer: no session for chat' }
+      const trimmed = command.text.trim()
+      if (!trimmed) return { handled: false, reason: 'steer: empty text' }
+      const { scopeId, sessionId } = session.context.identity
+      const { activeTurnId, activeRequestId, isStreaming } =
+        browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
+      if (!isStreaming || !activeTurnId || !activeRequestId) {
+        return { handled: false, reason: 'steer: no active turn to steer' }
+      }
+      const images = (command.imageAttachments ?? [])
+        .map(toSteerImage)
+        .filter((image): image is { type: 'image'; data: string; mimeType: string } => Boolean(image))
+      const imageAttachmentMetadata = stripTransientAttachmentData(command.imageAttachments ?? [])
+      void window.browserShell.chatTurnSteer({
+        turnId: activeTurnId,
+        requestId: activeRequestId,
+        message: trimmed,
+        ...(images.length ? { images } : {}),
+      }).then((response) => {
+        if (!response?.ok) {
+          // Backend rejected the steer (e.g. the turn ended between our check and
+          // the IPC). Surface it for debugging instead of silently dropping the
+          // user's message + redirect.
+          warnChatSendDebug('chat-bridge:steer-rejected', {
+            chatId: command.chatId,
+            clientMessageId: command.clientMessageId ?? null,
+            error: response?.error ?? null,
+          })
+          return
+        }
+        // Durable, service-owned steer message: injectUserMessage adds it to the
+        // conversation in a way the streaming rebuild preserves and that persists
+        // on stream end — unlike a bridge-level setMessages append, which the
+        // service clobbered (the message flashed then vanished).
+        BrowserShellStreamingSessionService.injectUserMessage(scopeId, sessionId, {
+          text: trimmed,
+          metadata: {
+            provider: session.context.runtime.provider,
+            model: session.context.runtime.model,
+            // Mark as a steer (matches use-chat-send.ts) so the transcript treats
+            // it as an intra-turn user entry: rendered INLINE within the active
+            // turn's agent content at the right position, and — crucially —
+            // buildUserMessageEntryRecords does NOT increment turnIndex for it,
+            // so it doesn't spawn a phantom new turn that desyncs the active
+            // turn's agent runs (the post-steer "taking longer than usual").
+            delivery: 'steer',
+            ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),
+            ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
+          },
+        })
+      }).catch((error) => {
+        // Never leak an IPC rejection as an unhandled promise rejection.
+        warnChatSendDebug('chat-bridge:steer-failed', {
+          chatId: command.chatId,
+          clientMessageId: command.clientMessageId ?? null,
+          message: error instanceof Error ? error.message : String(error),
+        })
+      })
+      return { handled: true }
+    }
+
+    const handleSendCommand = (command: Extract<ChatPageCommand, { type: 'send' }>) => {
       logChatSendDebug('chat-bridge:send-command-received', {
         browserTabId: activeTab.tabId,
         ...summarizeChatPageCommand(command),
@@ -911,12 +1001,6 @@ export function useChatInternalPageBridge({
           chatId: command.chatId,
           clientMessageId: command.clientMessageId ?? null,
         })
-        return
-      }
-
-      if (command.type === 'steer') {
-        // Internal-page steering uses the same command envelope, but the
-        // active-turn control currently lives inside the shell surface hook.
         return
       }
 
@@ -1058,28 +1142,54 @@ export function useChatInternalPageBridge({
       })
     }
 
-    const handleCommandPayload = (rawPayload: unknown) => {
-      const command = toChatPageCommand(rawPayload)
-      logChatSendDebug('chat-bridge:command-payload', summarizeChatPageCommand(command))
-      if (!command) return
-      if (command.type === 'ready') {
+    // Exhaustive handler map: the mapped type forces one entry per
+    // ChatPageCommand variant, so a new command cannot compile until it is
+    // either handled here or declared a gap in CHAT_COMMAND_HANDLING.
+    const commandHandlers: {
+      [K in ChatPageCommand['type']]: (command: Extract<ChatPageCommand, { type: K }>) => CommandOutcome
+    } = {
+      ready: (command) => {
         handleReady(command.chatId)
-      } else if (command.type === 'open-side-panel') {
+        return { handled: true }
+      },
+      'open-side-panel': (command) => {
         handleOpenSidePanel(command.chatId)
-      } else if (command.type === 'send' || command.type === 'steer') {
+        return { handled: true }
+      },
+      send: (command) => {
         handleSendCommand(command)
-      } else if (command.type === 'set-draft') {
+        return { handled: true }
+      },
+      steer: (command) => handleSteerCommand(command),
+      'set-draft': (command) => {
         const session = ensureCommandSession(command.chatId)
-        if (session) {
-          updateConversationInputState(session.identity.scopeId, session.identity.conversation.id, {
-            inputValue: command.value,
-          })
-        }
-      } else if (command.type === 'update-runtime') {
+        if (!session) return { handled: false, reason: 'set-draft: no session for chat' }
+        updateConversationInputState(session.identity.scopeId, session.identity.conversation.id, {
+          inputValue: command.value,
+        })
+        return { handled: true }
+      },
+      'update-runtime': (command) => {
         setRuntimeSelection(command.chatId, command.runtime)
-      } else if (command.type === 'generate-title') {
+        // Reflect the change on the surface immediately. setRuntimeSelection
+        // dispatches to host React state, which only commits (and updates
+        // stateRef) on the next render — so re-reading host runtime here would
+        // be stale. Instead merge the patch we were just given onto the current
+        // context and push that optimistic snapshot.
         const session = ensureCommandSession(command.chatId)
-        if (!session) return
+        if (!session) return { handled: false, reason: 'update-runtime: no session for chat' }
+        sendChatSnapshot(
+          session.identity.conversation.id,
+          true,
+          session.identity.conversation.label,
+          session.identity,
+          { ...session.context, runtime: { ...session.context.runtime, ...command.runtime } },
+        )
+        return { handled: true }
+      },
+      'generate-title': (command) => {
+        const session = ensureCommandSession(command.chatId)
+        if (!session) return { handled: false, reason: 'generate-title: no session for chat' }
         const pendingSeed = getPendingSeedForBrowserTab(session.identity.browserTabId)?.prompt ?? null
         void maybeGenerateConversationTitle({
           conversationId: session.identity.conversation.id,
@@ -1095,17 +1205,43 @@ export function useChatInternalPageBridge({
             )
           },
         })
-      } else if (command.type === 'cancel') {
+        return { handled: true }
+      },
+      cancel: (command) => {
         const session = ensureCommandSession(command.chatId)
-        if (session) {
-          const { scopeId, sessionId } = session.context.identity
-          browserShellSolTurnStore.markActiveTurnStopped(scopeId, sessionId)
-          BrowserShellStreamingSessionService.stop(scopeId, sessionId)
-        }
-      } else if (command.type === 'permission-reply') {
+        if (!session) return { handled: false, reason: 'cancel: no session for chat' }
+        const { scopeId, sessionId } = session.context.identity
+        browserShellSolTurnStore.markActiveTurnStopped(scopeId, sessionId)
+        BrowserShellStreamingSessionService.stop(scopeId, sessionId)
+        return { handled: true }
+      },
+      continue: (command) => {
+        const session = ensureCommandSession(command.chatId)
+        if (!session) return { handled: false, reason: 'continue: no session for chat' }
+        const { scopeId, sessionId } = session.context.identity
+        const { activeTurnId } = browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
+        if (!activeTurnId) return { handled: false, reason: 'continue: no active turn' }
+        void window.browserShell.chatTurnContinue({ turnId: activeTurnId })
+        return { handled: true }
+      },
+      'permission-reply': (command) => {
         window.browserShell.chatPermissionReply(command.payload)
-      } else if (command.type === 'open-settings') {
+        return { handled: true }
+      },
+      'open-settings': (command) => {
         void window.browserShell.openSettings({ section: command.section ?? 'chat' })
+        return { handled: true }
+      },
+    }
+
+    const handleCommandPayload = (rawPayload: unknown) => {
+      const command = toChatPageCommand(rawPayload)
+      logChatSendDebug('chat-bridge:command-payload', summarizeChatPageCommand(command))
+      if (!command) return
+      const handler = commandHandlers[command.type] as (command: ChatPageCommand) => CommandOutcome
+      const outcome = handler(command)
+      if (!outcome.handled) {
+        warnChatSendDebug('chat-bridge:command-unhandled', { type: command.type, reason: outcome.reason })
       }
     }
     let cancelled = false
@@ -1188,6 +1324,13 @@ export function useChatInternalPageBridge({
           if (rawEvent.channel !== CONTENT_VIEW_INTERNAL_PAGE_CHANNEL) return
           const envelope = toInternalPageMessageEnvelope(rawEvent.args)
           if (envelope?.channel !== 'chat:command') return
+          // Electron relays each contentViewPage.postMessage to BOTH the
+          // internalPages.onMessage bridge and this raw ipc-message event. The
+          // onMessage listener is canonical (and hardened with retry); this
+          // raw-IPC path is only a fallback for runtimes/timings where onMessage
+          // hasn't attached yet. Once it has, ignore the duplicate here so each
+          // command is delivered exactly once (dedup stays only as a backstop).
+          if (chatCommandListenerCleanup) return
           logChatSendDebug('chat-bridge:raw-ipc-command', {
             webContentsId: wc.id,
             browserTabId: activeTab.tabId,

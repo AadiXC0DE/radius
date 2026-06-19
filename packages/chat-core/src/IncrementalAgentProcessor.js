@@ -273,6 +273,16 @@ export class IncrementalAgentProcessor {
             case 'log':
                 this.applyLogEvent(evt, runId);
                 break;
+            // Not projected into agent items today (kept explicit so a new
+            // AgentEventType cannot be silently dropped — it must be classified here).
+            case 'context':
+            case 'unknown':
+                break;
+            default: {
+                const _exhaustive = evt;
+                void _exhaustive;
+                break;
+            }
         }
         this.isDirty = true;
     }
