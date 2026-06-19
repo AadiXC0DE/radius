@@ -75,6 +75,12 @@ const chatInternalPageBridgeSource = readFileSync(
   resolve(repoRoot, 'src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts'),
   'utf8',
 )
+// Command-dispatch logic (incl. the chat conversation-scope push) now lives in
+// the chat-command bridge module the hook installs.
+const chatCommandBridgeSource = readFileSync(
+  resolve(repoRoot, 'src/renderer/features/tabs/hooks/chat-command-bridge.ts'),
+  'utf8',
+)
 const solCoreSurfaceCapabilitiesSource = readFileSync(
   resolve(repoRoot, 'src/shared/sol-core-surfaces/capabilities.ts'),
   'utf8',
@@ -445,7 +451,8 @@ test('Sol Core surface host API bridge waits for extension contentview readiness
   assert.match(solCoreHostApiBridgeSource, /await delay\(BRIDGE_ATTACH_RETRY_MS\)/)
   assert.doesNotMatch(solCoreHostApiBridgeSource, /PROJECT_GIT_REQUEST_PATHS/)
   assert.match(solCoreHostApiDispatchSource, /getSolCoreHostApiRequestGroupPaths/)
-  assert.match(chatInternalPageBridgeSource, /setSolCoreSurfaceChatConversationScope\(wc, chatId\)/)
+  assert.match(chatInternalPageBridgeSource, /installChatCommandBridge/)
+  assert.match(chatCommandBridgeSource, /setSolCoreSurfaceChatConversationScope\(wc, chatId\)/)
 })
 
 test('Sol Core surface host API bridge refreshes internal-page info for an already-loaded Sol Core URL', () => {
