@@ -186,6 +186,11 @@ export { ChatSyncBus, ChatSyncBusImpl, type ChatSyncPayload, type ChatSyncListen
 // ============================================================================
 
 export * from './agent'
+// Explicit value re-export (alongside the `export *` above): the node:test
+// runner's ESM loader only surfaces `export *`-chained *types*, not runtime
+// values, so modules that import the reducer value from this barrel (e.g. the
+// surface chat turn runtime) fail to load under the test runner without it.
+export { SolAgentEventReducer } from './agent/sol-event-reducer'
 export { collectAgentEvents } from './agent/collect-events'
 export { reconcileText } from './agent/reconcile-text'
 export {
