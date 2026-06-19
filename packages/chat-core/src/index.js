@@ -118,6 +118,11 @@ export { ChatSyncBus, ChatSyncBusImpl } from './ChatSyncBus';
 // Agent framework
 // ============================================================================
 export * from './agent';
+// Explicit value re-export (alongside the `export *` above): the node:test
+// runner's ESM loader only surfaces `export *`-chained *types*, not runtime
+// values, so modules that import the reducer value from this barrel (e.g. the
+// surface chat turn runtime) fail to load under the test runner without it.
+export { SolAgentEventReducer } from './agent/sol-event-reducer';
 export { collectAgentEvents } from './agent/collect-events';
 export { reconcileText } from './agent/reconcile-text';
 export { TOOL_TYPE_PATTERNS, BASH_EXPLORE_PATTERNS, INTERLEAVED_ADAPTER_IDS, isInterleavedAdapter, detectToolType, isBashExploreCommand, isExploreTask, isImageProcessingEdit, isInspectorNativeTool, isMcpTool, isExploreLikeTool, getToolMetadata, isToolMcp, isToolExploreLike, } from './agent/tool-detection';
