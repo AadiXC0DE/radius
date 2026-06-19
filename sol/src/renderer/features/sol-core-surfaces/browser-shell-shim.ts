@@ -1,6 +1,8 @@
 import {
   SOL_CORE_API_EVENT_CHANNEL,
   SOL_CORE_API_REQUEST_CHANNEL,
+  SOL_CORE_API_READY_CHANNEL,
+  SOL_CORE_API_READY_REQUEST_CHANNEL,
   SOL_CORE_API_RESPONSE_CHANNEL,
   SOL_CORE_API_SUBSCRIBE_CHANNEL,
   SOL_CORE_API_UNSUBSCRIBE_CHANNEL,
@@ -17,12 +19,25 @@ type ContentViewPageLike = {
 }
 
 type PendingRequest = {
+  path: string
+  timeoutId: number
+  retryTimeoutIds: number[]
   resolve: (value: unknown) => void
   reject: (error: Error) => void
 }
 
+type BrowserShellDebugLogPayload = {
+  runId: string
+  hypothesisId: string
+  location: string
+  message: string
+  data: Record<string, unknown>
+}
+
 type SolCoreExtensionWindow = Window & {
-  browserShell?: Record<string, unknown>
+  browserShell?: Record<string, unknown> & {
+    debugLog?: (payload: BrowserShellDebugLogPayload) => Promise<boolean>
+  }
   chrome?: Record<string, unknown>
 }
 
@@ -49,8 +64,47 @@ function toRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' ? value as Record<string, unknown> : {}
 }
 
+function unwrapBridgePayload(value: unknown): unknown {
+  return Array.isArray(value) && value.length === 1 ? value[0] : value
+}
+
 function logChatSendDebug(stage: string, detail: Record<string, unknown> = {}): void {
   console.info('[browser-shell:chat-send-debug]', stage, detail)
+}
+
+function isProjectGitPath(path: string): boolean {
+  return path.startsWith('projectGit.')
+}
+
+function summarizeSolCoreApiValue(value: unknown): Record<string, unknown> {
+  const record = toRecord(value)
+  if (typeof record.projectPath === 'string') {
+    return {
+      projectPath: record.projectPath,
+      mode: typeof record.mode === 'string' ? record.mode : null,
+      baseBranch: typeof record.baseBranch === 'string' ? record.baseBranch : null,
+      turnId: typeof record.turnId === 'string' ? record.turnId : null,
+      path: typeof record.path === 'string' ? record.path : null,
+      success: typeof record.success === 'boolean' ? record.success : null,
+      isGitRepository: typeof record.isGitRepository === 'boolean' ? record.isGitRepository : null,
+      currentBranch: typeof record.currentBranch === 'string' ? record.currentBranch : null,
+      fileCount: Array.isArray(record.files) ? record.files.length : null,
+      error: typeof record.error === 'string' ? record.error : null,
+    }
+  }
+  return {
+    kind: value === null ? 'null' : typeof value,
+    keys: Object.keys(record).slice(0, 12),
+  }
+}
+
+function logSolCoreDiffDebug(event: string, detail: Record<string, unknown> = {}): void {
+  const data = {
+    href: window.location.href,
+    hasContentViewPage: Boolean(window.contentViewPage),
+    ...detail,
+  }
+  console.info('[project-git:diff-debug]', event, data)
 }
 
 function summarizeChatCommand(command: unknown): Record<string, unknown> {
@@ -77,6 +131,7 @@ function summarizeChatCommand(command: unknown): Record<string, unknown> {
 function installSolApiClient() {
   const bridge = getBridge()
   if (!bridge) {
+    logSolCoreDiffDebug('shim:no-content-view-bridge')
     return {
       request: async () => {
         throw new Error('Sol Core bridge is unavailable')
@@ -87,22 +142,75 @@ function installSolApiClient() {
 
   const pendingRequests = new Map<string, PendingRequest>()
   const subscriptions = new Map<string, (payload: unknown) => void>()
+  let hostReady = false
+  let readyIntervalId: number | null = null
+  let readyTimeoutId: number | null = null
+
+  const clearReadyTimers = () => {
+    if (readyIntervalId !== null) {
+      window.clearInterval(readyIntervalId)
+      readyIntervalId = null
+    }
+    if (readyTimeoutId !== null) {
+      window.clearTimeout(readyTimeoutId)
+      readyTimeoutId = null
+    }
+  }
+
+  const markHostReady = () => {
+    if (hostReady) return
+    hostReady = true
+    clearReadyTimers()
+    logSolCoreDiffDebug('shim:host-ready', { pendingRequestCount: pendingRequests.size })
+  }
+
+  const clearPendingRequestTimers = (pending: PendingRequest) => {
+    window.clearTimeout(pending.timeoutId)
+    for (const retryTimeoutId of pending.retryTimeoutIds) {
+      window.clearTimeout(retryTimeoutId)
+    }
+  }
+
+  const requestHostReady = () => {
+    bridge.postMessage(SOL_CORE_API_READY_REQUEST_CHANNEL, { href: window.location.href })
+  }
+
+  bridge.onMessage(SOL_CORE_API_READY_CHANNEL, markHostReady)
+  readyIntervalId = window.setInterval(requestHostReady, 50)
+  readyTimeoutId = window.setTimeout(() => {
+    if (hostReady) return
+    clearReadyTimers()
+    logSolCoreDiffDebug('shim:host-ready-timeout', { pendingRequestCount: pendingRequests.size })
+  }, 10000)
+  requestHostReady()
 
   bridge.onMessage(SOL_CORE_API_RESPONSE_CHANNEL, (payload: unknown) => {
-    const response = toRecord(payload) as Partial<SolCoreApiResponse>
+    const response = toRecord(unwrapBridgePayload(payload)) as Partial<SolCoreApiResponse>
     const requestId = typeof response.requestId === 'string' ? response.requestId : ''
     const pending = requestId ? pendingRequests.get(requestId) : null
     if (!pending) return
     pendingRequests.delete(requestId)
+    clearPendingRequestTimers(pending)
+    if (response.success === true && isProjectGitPath(pending.path)) {
+      logSolCoreDiffDebug('shim:response:success', {
+        requestId,
+        path: pending.path,
+        result: summarizeSolCoreApiValue(response.result),
+      })
+    }
     if (response.success === true) {
       pending.resolve(response.result)
       return
     }
-    pending.reject(new Error(typeof response.error === 'string' ? response.error : 'Sol Core API request failed'))
+    const error = typeof response.error === 'string' ? response.error : 'Sol Core API request failed'
+    if (isProjectGitPath(pending.path)) {
+      logSolCoreDiffDebug('shim:response:error', { requestId, path: pending.path, error })
+    }
+    pending.reject(new Error(error))
   })
 
   bridge.onMessage(SOL_CORE_API_EVENT_CHANNEL, (payload: unknown) => {
-    const event = toRecord(payload) as Partial<SolCoreApiEvent>
+    const event = toRecord(unwrapBridgePayload(payload)) as Partial<SolCoreApiEvent>
     const subscriptionId = typeof event.subscriptionId === 'string' ? event.subscriptionId : ''
     const callback = subscriptionId ? subscriptions.get(subscriptionId) : null
     callback?.(event.payload)
@@ -110,9 +218,32 @@ function installSolApiClient() {
 
   const request = (path: string, ...args: unknown[]) => new Promise<unknown>((resolve, reject) => {
     const requestId = createId('sol-api')
-    pendingRequests.set(requestId, { resolve, reject })
+    const timeoutId = window.setTimeout(() => {
+      const pending = pendingRequests.get(requestId)
+      if (pending) clearPendingRequestTimers(pending)
+      pendingRequests.delete(requestId)
+      reject(new Error(`Sol Core API request timed out: ${path}`))
+    }, 15000)
+    const retryTimeoutIds: number[] = []
+    pendingRequests.set(requestId, { path, timeoutId, retryTimeoutIds, resolve, reject })
     const payload: SolCoreApiRequest = { requestId, path, args }
-    bridge.postMessage(SOL_CORE_API_REQUEST_CHANNEL, payload)
+    const postPayload = () => bridge.postMessage(SOL_CORE_API_REQUEST_CHANNEL, payload)
+    if (isProjectGitPath(path)) {
+      logSolCoreDiffDebug('shim:request', {
+        requestId,
+        path,
+        arg: summarizeSolCoreApiValue(args[0]),
+        hostReady,
+      })
+    }
+    postPayload()
+    for (const retryDelayMs of [50, 150, 500, 1000, 2500, 5000, 10000]) {
+      const retryTimeoutId = window.setTimeout(() => {
+        if (!pendingRequests.has(requestId)) return
+        postPayload()
+      }, retryDelayMs)
+      retryTimeoutIds.push(retryTimeoutId)
+    }
   })
 
   const subscribe = (path: string, args: unknown[], callback: (payload: unknown) => void) => {
@@ -169,6 +300,8 @@ export function installSolCoreSurfaceBrowserShellShim(): void {
       client.subscribe('projectGit.onChanged', [], callback),
   }
   const projectGit = diffs
+  const debugLog = (payload: BrowserShellDebugLogPayload) =>
+    client.request('debugLog.record', payload) as Promise<boolean>
 
   const terminal = {
     start: (request: unknown) => requestOne('terminal.start', request),
@@ -203,6 +336,7 @@ export function installSolCoreSurfaceBrowserShellShim(): void {
   const solApi = {
     ...(toRecord(root.chrome.sol)),
     chat,
+    debugLog,
     request: client.request,
     settings: {
       getPreferences: getSettingsPreferences,
@@ -231,6 +365,7 @@ export function installSolCoreSurfaceBrowserShellShim(): void {
     chatPermissionReply: existingBrowserShell.chatPermissionReply ?? ((payload: unknown) => {
       bridgeOrThrow().postMessage('chat:command', { type: 'permission-reply', payload })
     }),
+    debugLog: existingBrowserShell.debugLog ?? debugLog,
     skills: existingBrowserShell.skills ?? skills,
     projectGit: existingBrowserShell.projectGit ?? solApi.diffs,
     terminal: existingBrowserShell.terminal ?? solApi.terminal,

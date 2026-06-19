@@ -4,11 +4,13 @@
     "solCoreApiPage": [
       "sol-api:request",
       "sol-api:subscribe",
-      "sol-api:unsubscribe"
+      "sol-api:unsubscribe",
+      "sol-api:ready-request"
     ],
     "solCoreApiHost": [
       "sol-api:response",
-      "sol-api:event"
+      "sol-api:event",
+      "sol-api:ready"
     ],
     "baseHost": [
       "theme:changed",
@@ -91,6 +93,9 @@
       "projectGitTelemetry": [
         "projectGit.reportHeightTrace"
       ],
+      "debugLog": [
+        "debugLog.record"
+      ],
       "terminal": [
         "terminal.start",
         "terminal.write",
@@ -170,6 +175,7 @@
       "requestGroups": [
         "projectGit",
         "projectGitTelemetry",
+        "debugLog",
         "settings"
       ],
       "subscriptionGroups": [

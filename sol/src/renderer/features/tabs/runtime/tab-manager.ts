@@ -17,6 +17,7 @@ import {
   type SolWebUiBrandingOptions,
 } from '../../../shared/browser-branding.ts'
 import { installSolCoreSurfaceHostApiBridge } from '../../sol-core-surfaces/host-api-bridge'
+import { metadataWithSolCoreSurfaceInstance } from '../../../../shared/sol-core-surfaces/surface-metadata.ts'
 
 export type WebContentsHandle = ElectronWebContents
 
@@ -184,6 +185,7 @@ type TabAttachOptions = {
   group?: BrowserShellElectronWebContentsCreateTabGroup
   pinned?: boolean
   muted?: boolean
+  metadata?: unknown
 }
 
 type ContiguousTabBlockMove = {
@@ -893,6 +895,16 @@ export class TabManager {
 
   open(url?: string, options: TabAttachOptions = {}): WebContentsHandle {
     const targetUrl = this.resolveLoadTarget(url ?? this.defaultUrl)
+    const nativeMetadata = metadataWithSolCoreSurfaceInstance(
+      options.metadata ?? options.initialObservedState?.metadata,
+      targetUrl,
+    )
+    const initialObservedState = nativeMetadata === options.initialObservedState?.metadata
+      ? options.initialObservedState
+      : {
+          ...options.initialObservedState,
+          ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
+        }
     const placement = options.placement ??
       (typeof options.index === 'number' ? { index: options.index } : undefined)
     const handle = getWebContentsNamespace().createTab({
@@ -911,9 +923,14 @@ export class TabManager {
       group: options.group,
       pinned: options.pinned,
       muted: options.muted,
-      initialObservedState: options.initialObservedState,
+      initialObservedState,
+      ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
     })
-    this.attach(handle, options)
+    this.attach(handle, {
+      ...options,
+      initialObservedState,
+      ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
+    })
     if (placement !== undefined || options.group !== undefined || options.pinned !== undefined) {
       this.syncLocalOrderFromNative()
     }
@@ -1114,6 +1131,7 @@ export class TabManager {
     if (state.audible !== undefined) next.audible = state.audible
     if (state.muted !== undefined) next.muted = state.muted
     if (state.mediaCapture !== undefined) next.mediaCapture = state.mediaCapture
+    if (state.metadata !== undefined) next.metadata = state.metadata
     if (state.topEdgeColor !== undefined) {
       next.topEdgeColor = typeof state.topEdgeColor === 'string' ? state.topEdgeColor : null
     }

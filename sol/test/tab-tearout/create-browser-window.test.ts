@@ -7,6 +7,7 @@ import {
   buildSolCoreTerminalPopoutPageUrl,
 } from '../../src/shared/internal-pages/urls.ts'
 import { buildSolCoreChatPageUrl } from '../../src/shared/chat/chat-url.ts'
+import { readSolCoreSurfaceInstanceFromMetadata } from '../../src/shared/sol-core-surfaces'
 import type { BrowserShellTabSessionSnapshot } from '../../src/shared/tabs/tab-session.ts'
 import {
   buildBrowserWindowOptions,
@@ -80,6 +81,10 @@ test('buildWindowOptions resolves Sol Core aliases before native session restore
 
   assert.equal(options.browserTabSessionWindow?.tabs[0]?.url, buildSolCoreChatPageUrl('chat:one'))
   assert.equal(
+    readSolCoreSurfaceInstanceFromMetadata(options.browserTabSessionWindow?.tabs[0]?.metadata)?.surfaceName,
+    'chat',
+  )
+  assert.equal(
     options.browserTabSessionWindow?.tabs[0]?.navigationHistory?.entries[1]?.url,
     buildSolCoreProjectGitDiffPageUrl({
       projectPath: '/repo/app',
@@ -93,6 +98,10 @@ test('buildWindowOptions resolves Sol Core aliases before native session restore
       conversationId: 'chat:one',
       terminalInstanceId: 'terminal-1',
     }),
+  )
+  assert.equal(
+    readSolCoreSurfaceInstanceFromMetadata(options.browserTabSessionWindow?.tabs[1]?.metadata)?.surfaceName,
+    'terminal',
   )
   assert.equal(options.browserTabSessionOptions?.allowChromeHistory, true)
   assert.equal(options.browserTabSessionOptions?.allowChromeWebUI, true)

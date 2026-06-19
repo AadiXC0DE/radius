@@ -9,11 +9,14 @@ import { isValidAddressBarUrl, normalizeAddressBarInput } from '@renderer/featur
 import {
   buildSolCoreTerminalPopoutPageUrl,
   isPrintPreviewUrl,
+  metadataWithSolCoreSurfaceInstanceForInternalPageUrl,
   parseTerminalPopoutPageUrl,
   resolveInternalPageAlias,
   toUserFacingInternalPageUrl,
 } from '@shared/internal-pages/urls'
-import { parseSolCoreExtensionSurfaceUrl } from '@shared/sol-core-surfaces'
+import {
+  parseSolCoreExtensionSurfaceUrl,
+} from '@shared/sol-core-surfaces'
 import {
   captureActiveTabThumbnail,
   pruneTabThumbnails,
@@ -55,7 +58,9 @@ import {
   detachTabsPreservingSplitSlots,
   expandTabIdsToContainingSplitSlots,
   focusedLeaf as getFocusedLeaf,
+  findLeaf,
   findSlotContainingTab,
+  findSlotContainingCell,
   moveSlotContainingTab,
   removeTabFromSlots,
   setActiveCell,
@@ -481,6 +486,7 @@ type BrowserWebContentsHandle = WebContentsHandle & {
   readonly mediaCapture?: BrowserTabMediaCaptureState
   readonly topEdgeColor?: string | null
   readonly metadata?: unknown
+  setMetadata?: (metadata: unknown) => boolean
   setHighlighted?: (highlighted: boolean) => boolean
   setAudioMuted?: (muted: boolean) => void
   printOpenPreview?: (options?: { saveAsPdfPath?: string; selectionOnly?: boolean }) => Promise<boolean>
@@ -733,6 +739,10 @@ export type BrowserTabNavigationMode = 'push' | 'replace'
 export type BrowserTabActionOptions = {
   tabId?: number | null
   navigationMode?: BrowserTabNavigationMode
+}
+
+export type BrowserTabSelectionOptions = {
+  focusedCellId?: string | null
 }
 
 const SITE_DETAILS_SETTINGS_URL = 'sol://settings/content/siteDetails?site='
@@ -990,14 +1000,23 @@ function resolvePersistedSnapshotLoadUrls(
   const tabs = snapshot.tabs.map((tab) => {
     const url = resolveInternalPageAlias(tab.url)
     const navigationHistory = resolveNavigationHistoryLoadUrls(tab.navigationHistory)
-    const tabChanged = url !== tab.url || navigationHistory !== tab.navigationHistory
+    const metadata = metadataWithSolCoreSurfaceInstanceForInternalPageUrl(tab.metadata, url)
+    const tabChanged = url !== tab.url ||
+      navigationHistory !== tab.navigationHistory ||
+      metadata !== tab.metadata
     if (!tabChanged) return tab
     changed = true
-    return {
+    const nextTab: PersistedTabEntry = {
       ...tab,
       url,
       ...(navigationHistory ? { navigationHistory } : {}),
     }
+    if (metadata !== undefined) {
+      nextTab.metadata = metadata
+    } else {
+      delete nextTab.metadata
+    }
+    return nextTab
   })
   return changed ? { ...snapshot, tabs } : snapshot
 }
@@ -1423,6 +1442,8 @@ export function useContentViewRuntime(options: {
   const activeTabIdRef = React.useRef<number | null>(null)
   activeTabIdRef.current = activeTabId
   const [tabSlots, setTabSlots] = React.useState<TabSlotsState>(EMPTY_TAB_SLOTS)
+  const tabSlotsRef = React.useRef<TabSlotsState>(EMPTY_TAB_SLOTS)
+  tabSlotsRef.current = tabSlots
   const [tabGroups, setTabGroups] = React.useState<TabGroup[]>([])
   const [pinnedTabIds, setPinnedTabIds] = React.useState<number[]>([])
   const pinnedTabIdSetRef = React.useRef<ReadonlySet<number>>(new Set())
@@ -2170,7 +2191,10 @@ export function useContentViewRuntime(options: {
     if (nativeWindowHandles && nativeWindowHandles.length > 0) {
       didAttemptRestoreRef.current = true
       const initialSnapshot = consumeInitialTabSessionSnapshot()
-      const explicitSnapshot = initialSnapshot ?? parsePersistedSnapshotValue(restoreSnapshot)
+      const rawExplicitSnapshot = initialSnapshot ?? parsePersistedSnapshotValue(restoreSnapshot)
+      const explicitSnapshot = rawExplicitSnapshot
+        ? resolvePersistedSnapshotLoadUrls(rawExplicitSnapshot)
+        : null
       const explicitActiveIndex = explicitSnapshot?.tabs.findIndex((tab) => tab.id === explicitSnapshot.activeTabId) ?? 0
       const normalizedExplicitActiveIndex = explicitActiveIndex >= 0 ? explicitActiveIndex : 0
       logSidebarDragDebug('restore:adopt-native-handles:start', {
@@ -2191,6 +2215,14 @@ export function useContentViewRuntime(options: {
       manager.batch(() => {
         for (const [index, handle] of nativeWindowHandles.entries()) {
           const tab = explicitSnapshot?.tabs[index]
+          if (tab?.metadata !== undefined) {
+            try {
+              const browserHandle = handle as BrowserWebContentsHandle
+              browserHandle.setMetadata?.(tab.metadata)
+            } catch {
+              // Best-effort native metadata backfill for precreated restored tabs.
+            }
+          }
           manager.adopt(handle, {
             initialObservedState: tab
               ? restoredObservedStateForTab(tab, handle.id, index === normalizedExplicitActiveIndex)
@@ -2746,7 +2778,8 @@ export function useContentViewRuntime(options: {
     if (activeTabId !== null && nativeIds.has(activeTabId)) {
       nextActiveId = activeTabId
     }
-    if (highlightedId !== null && nativeIds.has(highlightedId)) {
+    const insideActiveSwitchQuietWindow = window.performance.now() < activeSwitchSyncQuietUntilMsRef.current
+    if (highlightedId !== null && nativeIds.has(highlightedId) && !insideActiveSwitchQuietWindow) {
       nextActiveId = highlightedId
     }
 
@@ -2865,13 +2898,16 @@ export function useContentViewRuntime(options: {
     if (!browser.ready || offTheRecord || typeof window === 'undefined') return false
     const nativeLayout = getNativeTabLayout(getActiveWebContents())
     return savePersistedTabGroupsSnapshot(serializeTabGroupsSnapshot(
-      browser.tabs.map((tab) => ({
-        ...tab,
-        metadata: tabMetadataWithChatRestore(
+      browser.tabs.map((tab) => {
+        const metadata = tabMetadataWithChatRestore(
           tab.metadata,
           getTabChatRestoreMetadata?.(tab) ?? undefined,
-        ),
-      })),
+        )
+        return {
+          ...tab,
+          metadata: metadataWithSolCoreSurfaceInstanceForInternalPageUrl(metadata, tab.url),
+        }
+      }),
       tabGroups,
       activeTabId,
       // Agent-owned pages belong to their conversation, not the window:
@@ -3196,16 +3232,25 @@ export function useContentViewRuntime(options: {
   )
 
   const switchTab = React.useCallback(
-    async (tabId: number) => {
+    async (tabId: number, options: BrowserTabSelectionOptions = {}) => {
       const switchStartedAtMs = window.performance.now()
       const handles = manager.list()
-      recordBenchmarkEvent('switchTab.start', { tabId, tabCount: handles.length })
+      const requestedFocusedCellId = options.focusedCellId ?? null
+      recordBenchmarkEvent('switchTab.start', {
+        focusedCellId: requestedFocusedCellId,
+        tabId,
+        tabCount: handles.length,
+      })
       if (!handles.some((wc) => wc.id === tabId)) {
         recordBenchmarkDuration('switchTab.missing', switchStartedAtMs, { tabId, tabCount: handles.length })
         return
       }
-      if (activeTabIdRef.current === tabId) {
+      if (
+        activeTabIdRef.current === tabId &&
+        (requestedFocusedCellId === null || tabSlotsRef.current.focusedCellId === requestedFocusedCellId)
+      ) {
         recordBenchmarkDuration('switchTab.noopActive', switchStartedAtMs, {
+          focusedCellId: requestedFocusedCellId,
           tabId,
           tabCount: handles.length,
         })
@@ -3215,10 +3260,23 @@ export function useContentViewRuntime(options: {
         activeSwitchSyncQuietUntilMsRef.current,
         switchStartedAtMs + ACTIVE_SWITCH_SYNC_QUIET_MS,
       )
-      const nextLayout = benchmarkTime('switchTab.setTabSlots.reducer', () => setActiveTabSlot(tabSlots, tabId), {
+      const currentLayout = tabSlotsRef.current
+      const nextLayout = benchmarkTime('switchTab.setTabSlots.reducer', () => {
+        if (requestedFocusedCellId !== null) {
+          const targetSlot = findSlotContainingCell(currentLayout, requestedFocusedCellId)
+          const targetLeaf = targetSlot ? findLeaf(targetSlot.root, requestedFocusedCellId) : null
+          if (targetLeaf?.tabId === tabId) {
+            return setActiveCell(currentLayout, requestedFocusedCellId)
+          }
+        }
+        return setActiveTabSlot(currentLayout, tabId)
+      }, {
+        focusedCellId: requestedFocusedCellId,
         tabId,
         tabCount: handles.length,
       })
+      activeTabIdRef.current = tabId
+      tabSlotsRef.current = nextLayout
       unstable_batchedUpdates(() => {
         benchmarkTime('switchTab.setActiveTabId', () => {
           setActiveTabId(tabId)
@@ -3231,9 +3289,13 @@ export function useContentViewRuntime(options: {
         syncNativeHighlight: false,
       })
       schedulePostInteractionNativeHighlightSync('switch-tab-native-highlight-idle')
-      recordBenchmarkDuration('switchTab.total', switchStartedAtMs, { tabId, tabCount: handles.length })
+      recordBenchmarkDuration('switchTab.total', switchStartedAtMs, {
+        focusedCellId: requestedFocusedCellId,
+        tabId,
+        tabCount: handles.length,
+      })
     },
-    [manager, scheduleDeferredSyncTabs, schedulePostInteractionNativeHighlightSync, tabSlots],
+    [manager, scheduleDeferredSyncTabs, schedulePostInteractionNativeHighlightSync],
   )
 
   const recentlyClosedTabRequestForHandle = React.useCallback(
@@ -3679,22 +3741,40 @@ export function useContentViewRuntime(options: {
     async (cellId: string) => {
       const focusStartedAtMs = window.performance.now()
       const handles = manager.list()
+      const currentLayout = tabSlotsRef.current
+      const targetSlot = findSlotContainingCell(currentLayout, cellId)
+      if (!targetSlot) {
+        recordBenchmarkDuration('focusSplitCell.staleCell', focusStartedAtMs, {
+          cellId,
+          tabCount: handles.length,
+        })
+        return
+      }
       let targetTabId: number | null = null
       activeSwitchSyncQuietUntilMsRef.current = Math.max(
         activeSwitchSyncQuietUntilMsRef.current,
         focusStartedAtMs + ACTIVE_SWITCH_SYNC_QUIET_MS,
       )
       const nextLayout = benchmarkTime('focusSplitCell.setTabSlots.reducer', () => {
-        const next = setActiveCell(tabSlots, cellId)
+        const next = setActiveCell(currentLayout, cellId)
         targetTabId = getFocusedLeaf(next)?.tabId ?? null
         return next
       }, {
         cellId,
         tabCount: handles.length,
       })
+      if (targetTabId === null) {
+        recordBenchmarkDuration('focusSplitCell.missingTargetTab', focusStartedAtMs, {
+          cellId,
+          tabCount: handles.length,
+        })
+        return
+      }
+      tabSlotsRef.current = nextLayout
       unstable_batchedUpdates(() => {
         setTabSlots(nextLayout)
-        if (targetTabId !== null && activeTabIdRef.current !== targetTabId) {
+        if (activeTabIdRef.current !== targetTabId) {
+          activeTabIdRef.current = targetTabId
           benchmarkTime('focusSplitCell.setActiveTabId', () => {
             setActiveTabId(targetTabId)
           }, {
@@ -3705,20 +3785,18 @@ export function useContentViewRuntime(options: {
         }
       })
       setNativeTabLayout(nextLayout, targetTabId ?? undefined)
-      if (targetTabId !== null) {
-        scheduleDeferredSyncTabs(ACTIVE_SWITCH_SYNC_QUIET_MS, {
-          reason: 'focus-split-cell-quiet-window',
-          syncNativeHighlight: false,
-        })
-        schedulePostInteractionNativeHighlightSync('focus-split-cell-native-highlight-idle')
-      }
+      scheduleDeferredSyncTabs(ACTIVE_SWITCH_SYNC_QUIET_MS, {
+        reason: 'focus-split-cell-quiet-window',
+        syncNativeHighlight: false,
+      })
+      schedulePostInteractionNativeHighlightSync('focus-split-cell-native-highlight-idle')
       recordBenchmarkDuration('focusSplitCell.total', focusStartedAtMs, {
         cellId,
         tabCount: handles.length,
         tabId: targetTabId,
       })
     },
-    [manager, scheduleDeferredSyncTabs, schedulePostInteractionNativeHighlightSync, tabSlots],
+    [manager, scheduleDeferredSyncTabs, schedulePostInteractionNativeHighlightSync],
   )
 
   const closeSplitCell = React.useCallback(

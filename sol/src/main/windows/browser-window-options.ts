@@ -13,7 +13,10 @@ import type {
   BrowserShellPersistedNavigationHistory,
   BrowserShellTabSessionSnapshot,
 } from '../../shared/tabs/tab-session.ts'
-import { resolveInternalPageAlias } from '../../shared/internal-pages/urls.ts'
+import {
+  metadataWithSolCoreSurfaceInstanceForInternalPageUrl,
+  resolveInternalPageAlias,
+} from '../../shared/internal-pages/urls.ts'
 
 /**
  * Per-layout macOS traffic-light positions. The lights live in the
@@ -87,13 +90,20 @@ function resolveBrowserTabSessionWindowUrls(
   const tabs = snapshot.tabs.map((tab) => {
     const url = resolveInternalPageAlias(tab.url)
     const navigationHistory = resolveNavigationHistoryLoadUrls(tab.navigationHistory)
-    if (url === tab.url && navigationHistory === tab.navigationHistory) return tab
+    const metadata = metadataWithSolCoreSurfaceInstanceForInternalPageUrl(tab.metadata, url)
+    if (url === tab.url && navigationHistory === tab.navigationHistory && metadata === tab.metadata) return tab
     changed = true
-    return {
+    const nextTab: BrowserShellTabSessionSnapshot['tabs'][number] = {
       ...tab,
       url,
       ...(navigationHistory ? { navigationHistory } : {}),
     }
+    if (metadata !== undefined) {
+      nextTab.metadata = metadata
+    } else {
+      delete nextTab.metadata
+    }
+    return nextTab
   })
 
   return changed ? { ...snapshot, tabs } : snapshot

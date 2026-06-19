@@ -1,7 +1,9 @@
 import {
   buildSolCoreExtensionSurfaceUrl,
+  metadataWithSolCoreSurfaceInstance,
   parseSolCoreExtensionSurfaceUrl,
 } from '../sol-core-surfaces'
+import type { ProjectGitDiffMode } from '../project-git/contracts'
 
 export const SOL_INTERNAL_PAGE_SCHEME = 'sol'
 export const LEGACY_BROWSER_SHELL_SCHEME = 'browser-shell'
@@ -41,6 +43,8 @@ export interface ProjectGitDiffPageUrlPayload {
   projectLabel?: string | null
   initialFilePath?: string | null
   turnId?: string | null
+  mode?: ProjectGitDiffMode | null
+  baseBranch?: string | null
 }
 
 function isRootPath(url: URL): boolean {
@@ -153,6 +157,10 @@ export function buildProjectGitDiffPageUrl(payload: ProjectGitDiffPageUrlPayload
   if (initialFilePath) url.searchParams.set('initialFilePath', initialFilePath)
   const turnId = payload.turnId?.trim()
   if (turnId) url.searchParams.set('turnId', turnId)
+  const mode = normalizeProjectGitDiffMode(payload.mode)
+  if (mode) url.searchParams.set('mode', mode)
+  const baseBranch = payload.baseBranch?.trim()
+  if (baseBranch) url.searchParams.set('baseBranch', baseBranch)
   return url.toString()
 }
 
@@ -162,8 +170,21 @@ export function buildSolCoreProjectGitDiffPageUrl(payload: ProjectGitDiffPageUrl
     projectLabel: payload.projectLabel?.trim() || null,
     initialFilePath: payload.initialFilePath?.trim() || null,
     turnId: payload.turnId?.trim() || null,
+    mode: normalizeProjectGitDiffMode(payload.mode),
+    baseBranch: payload.baseBranch?.trim() || null,
   }
   return buildSolCoreExtensionSurfaceUrl('diffs', { query }) ?? buildProjectGitDiffPageUrl(payload)
+}
+
+export function metadataWithSolCoreSurfaceInstanceForInternalPageUrl(
+  metadata: unknown,
+  rawUrl: string | undefined | null,
+): unknown | undefined {
+  return metadataWithSolCoreSurfaceInstance(metadata, resolveInternalPageAlias(rawUrl ?? ''))
+}
+
+function normalizeProjectGitDiffMode(value: ProjectGitDiffMode | string | null | undefined): ProjectGitDiffMode | null {
+  return value === 'branch' || value === 'staged' || value === 'unstaged' ? value : null
 }
 
 export function parseTerminalPopoutPageUrl(
@@ -218,6 +239,8 @@ export function parseProjectGitDiffPageUrl(
       projectLabel: url.searchParams.get('projectLabel')?.trim() || null,
       initialFilePath: url.searchParams.get('initialFilePath')?.trim() || null,
       turnId: url.searchParams.get('turnId')?.trim() || null,
+      mode: normalizeProjectGitDiffMode(url.searchParams.get('mode')),
+      baseBranch: url.searchParams.get('baseBranch')?.trim() || null,
     }
   } catch {
     return null

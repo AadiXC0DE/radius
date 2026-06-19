@@ -232,6 +232,59 @@ test('TabManager caches internal page URLs in user-facing form', () => {
   }
 })
 
+test('TabManager preserves observed metadata for restored tabs', () => {
+  const { restoreWindow } = installWebContentsCreate()
+  try {
+    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const tab = manager.open()
+    const metadata = {
+      sol: {
+        coreSurface: {
+          schemaVersion: 1,
+          extensionId: 'sol-core',
+          surfaceName: 'diffs',
+          url: 'chrome-extension://abcdefghijklmnopqrstuvwxyzabcdef/diffs/index.html',
+        },
+      },
+    }
+
+    manager.updateObservedState(tab, { metadata })
+
+    assert.deepEqual(manager.observedState(tab)?.metadata, metadata)
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('deriveBrowserState exposes cached tab metadata without native fallback', () => {
+  const tab = createThrowingWebContents(1)
+  const metadata = {
+    sol: {
+      coreSurface: {
+        schemaVersion: 1,
+        extensionId: 'sol-core',
+        surfaceName: 'diffs',
+        url: 'chrome-extension://abcdefghijklmnopqrstuvwxyzabcdef/diffs/index.html',
+      },
+    },
+  }
+
+  const browser = deriveBrowserState(
+    {
+      tabs: [tab],
+      observedStates: new Map([[tab, {
+        url: 'sol://diffs/',
+        title: 'Diffs',
+        metadata,
+      }]]),
+    },
+    null,
+    { currentUrl: '', title: '' },
+  )
+
+  assert.deepEqual(browser.tabs[0]?.metadata, metadata)
+})
+
 test('TabManager coalesces observed-state callback emits', async () => {
   const { created, restoreWindow } = installWebContentsCreate()
   try {

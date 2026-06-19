@@ -2,7 +2,7 @@ import { initSentryRenderer } from '@renderer/lib/observability/sentry-runtime'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 
-import { parseProjectGitDiffPageUrl } from '@shared/internal-pages/urls'
+import { buildSolCoreProjectGitDiffPageUrl, parseProjectGitDiffPageUrl } from '@shared/internal-pages/urls'
 import {
   applyInternalPagePrivateState,
   applyInternalPageTheme,
@@ -16,6 +16,16 @@ import '@renderer/shared/styles/browser-shell.css'
 initSentryRenderer()
 registerInternalPageThemeBootstrap()
 installSolCoreSurfaceBrowserShellShim()
+
+const EMPTY_TURN_FILES = []
+
+function logDiffsPageDebug(event: string, details: Record<string, unknown> = {}) {
+  console.info('[project-git:diff-debug]', event, {
+    href: window.location.href,
+    hasContentViewPage: Boolean(window.contentViewPage),
+    ...details,
+  })
+}
 
 function useInternalPageAppearanceBridge() {
   React.useEffect(() => {
@@ -41,6 +51,27 @@ function useInternalPageAppearanceBridge() {
 function DiffsPage() {
   useInternalPageAppearanceBridge()
   const payload = React.useMemo(() => parseProjectGitDiffPageUrl(window.location.href), [])
+  React.useEffect(() => {
+    logDiffsPageDebug('page:mounted', {
+      parsed: Boolean(payload),
+      projectPath: payload?.projectPath ?? null,
+      projectLabel: payload?.projectLabel ?? null,
+      mode: payload?.mode ?? null,
+      baseBranch: payload?.baseBranch ?? null,
+      turnId: payload?.turnId ?? null,
+    })
+  }, [payload])
+  const handleSelectionChange = React.useCallback((selection: { mode: 'branch' | 'staged' | 'unstaged'; baseBranch: string | null }) => {
+    if (!payload || payload.turnId) return
+    const nextUrl = buildSolCoreProjectGitDiffPageUrl({
+      ...payload,
+      mode: selection.mode,
+      baseBranch: selection.baseBranch,
+    })
+    if (nextUrl && nextUrl !== window.location.href) {
+      window.history.replaceState(null, '', nextUrl)
+    }
+  }, [payload])
   if (!payload) {
     return (
       <section className="flex h-full items-center justify-center bg-white text-sm text-neutral-500 dark:bg-neutral-950 dark:text-neutral-400">
@@ -55,9 +86,12 @@ function DiffsPage() {
         projectPath={payload.projectPath}
         projectLabel={payload.projectLabel}
         initialFilePath={payload.initialFilePath}
+        initialDiffMode={payload.mode}
+        initialBaseBranch={payload.baseBranch}
         turnId={payload.turnId}
-        turnFiles={[]}
+        turnFiles={EMPTY_TURN_FILES}
         onClose={() => {}}
+        onSelectionChange={handleSelectionChange}
       />
     </section>
   )

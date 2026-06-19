@@ -64,6 +64,35 @@ export function dispatchDomEventInWebContents(
   )
 }
 
+function toInlineScriptValue(value: unknown): string {
+  return JSON.stringify(value) ?? 'undefined'
+}
+
+/**
+ * Deliver a contentview page message by executing the bridge's injected
+ * dispatcher inside the page. This mirrors the native host-to-page path, but
+ * avoids losing responses when a restored internal page is ready in DOM land
+ * before every native contentview message sink is fully reattached.
+ */
+function dispatchContentViewPageMessageInWebContents(
+  wc: NewtabHostWebContents,
+  channel: string,
+  payload: unknown,
+): void {
+  const channelJson = toInlineScriptValue(channel)
+  const payloadJson = toInlineScriptValue(payload)
+  void runInWebContents(
+    wc,
+    `
+      (() => {
+        const dispatch = window.__dispatchContentViewPageMessage;
+        if (typeof dispatch !== 'function') return false;
+        return Boolean(dispatch(${channelJson}, ${payloadJson}));
+      })()
+    `,
+  )
+}
+
 /**
  * Send a payload across every plumbing path the contentview wrapper might
  * expose. Different runtime variants expose different subsets, so we fan out
@@ -78,4 +107,5 @@ export function fanOutInternalPageMessage(
   wc.internalPages?.postMessage?.(channel, payload)
   wc.internalPages?.send?.(channel, payload)
   wc.sendToInternalPage?.(channel, payload)
+  dispatchContentViewPageMessageInWebContents(wc, channel, payload)
 }

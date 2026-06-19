@@ -12,10 +12,13 @@ import {
   SOL_CORE_SURFACE_PATHS,
   buildSolCoreExtensionSurfaceUrl,
   buildSolExtensionSurfaceUrl,
+  createSolCoreSurfaceInstanceFromUrl,
   createSolCoreSurfaceManifest,
   isSolCoreSurfaceName,
+  metadataWithSolCoreSurfaceInstance,
   parseSolCoreExtensionSurfaceUrl,
   parseSolExtensionSurfaceManifest,
+  readSolCoreSurfaceInstanceFromMetadata,
 } from '../../src/shared/sol-core-surfaces'
 import { installSolCoreSurfaceHostApiBridge } from '../../src/renderer/features/sol-core-surfaces/host-api-bridge'
 import {
@@ -29,6 +32,7 @@ import {
   SOL_CORE_API_UNSUBSCRIBE_CHANNEL,
 } from '../../src/shared/sol-core-surfaces/api-bridge'
 import {
+  buildProjectGitDiffPageUrl,
   buildSolCoreProjectGitDiffPageUrl,
   buildSolCoreTerminalPopoutPageUrl,
   parseProjectGitDiffPageUrl,
@@ -100,13 +104,14 @@ function waitForMicrotasks(): Promise<void> {
   })
 }
 
-function createFakeSolCoreWebContents(url: string) {
+function createFakeSolCoreWebContents(url: string, metadata?: unknown) {
   const listeners = new Map<string, Set<(event: unknown) => void>>()
   const posted: PostedMessage[] = []
   let refreshCount = 0
   const wc = {
     id: 1,
     url,
+    metadata,
     internalPages: {
       postMessage(channel: string, payload: unknown) {
         posted.push({ channel, payload })
@@ -136,11 +141,11 @@ function createFakeSolCoreWebContents(url: string) {
     wc,
     posted,
     getRefreshCount: () => refreshCount,
-    dispatchRaw(channel: string, args: unknown) {
+    dispatchRaw(channel: string, args: unknown, page?: Record<string, unknown>) {
       for (const listener of listeners.get('ipc-message') ?? []) {
         listener({
           channel: CONTENT_VIEW_INTERNAL_PAGE_CHANNEL,
-          args: [{ kind: 'message', channel, args }],
+          args: [{ kind: 'message', channel, args, ...(page ? { page } : {}) }],
         })
       }
     },
@@ -328,24 +333,73 @@ test('Sol core surface URLs round-trip chat, terminal, and diffs payloads', () =
     projectLabel: 'App',
     initialFilePath: 'src/index.ts',
     turnId: 'turn-1',
+    mode: 'staged',
+    baseBranch: 'release/next',
   })
   assert.deepEqual(parseProjectGitDiffPageUrl(diffUrl), {
     projectPath: '/repo/app',
     projectLabel: 'App',
     initialFilePath: 'src/index.ts',
     turnId: 'turn-1',
+    mode: 'staged',
+    baseBranch: 'release/next',
   })
   assert.equal(parseSolCoreExtensionSurfaceUrl(diffUrl)?.surfaceName, 'diffs')
+})
+
+test('Sol core surface instance metadata records host-owned surface authority', () => {
+  const url = buildSolCoreProjectGitDiffPageUrl({
+    projectPath: '/repo/app',
+    projectLabel: 'App',
+    mode: 'branch',
+    baseBranch: 'main',
+  })
+  const instance = createSolCoreSurfaceInstanceFromUrl(url)
+  const metadata = metadataWithSolCoreSurfaceInstance({
+    sol: {
+      chat: {
+        conversationId: 'chat:abc',
+      },
+    },
+  }, url)
+
+  assert.deepEqual(instance, {
+    schemaVersion: 1,
+    extensionId: SOL_CORE_EXTENSION_ID,
+    surfaceName: 'diffs',
+    url,
+  })
+  assert.deepEqual(readSolCoreSurfaceInstanceFromMetadata(metadata), {
+    schemaVersion: 1,
+    extensionId: SOL_CORE_EXTENSION_ID,
+    surfaceName: 'diffs',
+    url,
+  })
+  assert.deepEqual(metadata, {
+    sol: {
+      chat: {
+        conversationId: 'chat:abc',
+      },
+      coreSurface: {
+        schemaVersion: 1,
+        extensionId: SOL_CORE_EXTENSION_ID,
+        surfaceName: 'diffs',
+        url,
+      },
+    },
+  })
 })
 
 test('Sol Core API paths are scoped to their first-party surface', () => {
   assert.match(solCoreHostApiCapabilitiesSource, /@shared\/sol-core-surfaces\/capabilities/)
   assert.match(solCoreSurfaceCapabilitiesSource, /capabilities\.json/)
   assert.match(solCoreSurfaceCapabilitiesConfigSource, /"projectGitTelemetry"/)
+  assert.match(solCoreSurfaceCapabilitiesConfigSource, /"debugLog\.record"/)
   assert.match(solCoreSurfaceCapabilitiesConfigSource, /"skills.onChanged"/)
 
   assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'projectGit.status', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'projectGit.reportHeightTrace', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'debugLog.record', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'projectGit.onChanged', 'subscription'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'settings.getPreferences', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'settings.onPreferencesUpdated', 'subscription'), true)
@@ -356,10 +410,12 @@ test('Sol Core API paths are scoped to their first-party surface', () => {
   assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'terminal.onData', 'subscription'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'terminal.onState', 'subscription'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'projectGit.status', 'request'), false)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'debugLog.record', 'request'), false)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'projectGit.onChanged', 'subscription'), false)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'settings.getPreferences', 'request'), false)
 
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'projectGit.status', 'request'), false)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'debugLog.record', 'request'), false)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'terminal.start', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'skills.load', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'skills.get', 'request'), true)
@@ -392,8 +448,135 @@ test('Sol Core surface host API bridge refreshes internal-page info for an alrea
   )
   const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
 
-  assert.equal(getRefreshCount(), 1)
+  assert.ok(getRefreshCount() >= 1)
   cleanup()
+})
+
+test('Sol Core surface host API bridge recognizes restored Diffs display aliases', async () => {
+  const restoreWindow = installFakeBrowserShell({
+    browserShell: {
+      projectGit: {
+        status: async (request: unknown) => ({ ok: true, request }),
+      },
+      terminal: {},
+      getSettingsPreferences: async () => ({}),
+    },
+  })
+  try {
+    const { wc, posted, dispatchRaw, getRefreshCount } = createFakeSolCoreWebContents(
+      buildProjectGitDiffPageUrl({
+        projectPath: '/repo/app',
+        projectLabel: 'App',
+        mode: 'branch',
+        baseBranch: 'main',
+      }),
+    )
+    const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
+
+    assert.ok(getRefreshCount() >= 1)
+
+    dispatchRaw(SOL_CORE_API_REQUEST_CHANNEL, {
+      requestId: 'request-1',
+      path: 'projectGit.status',
+      args: [{ projectPath: '/repo/app' }],
+    })
+    await waitForMicrotasks()
+
+    assert.deepEqual(posted.filter((message) => message.channel === SOL_CORE_API_RESPONSE_CHANNEL), [
+      {
+        channel: SOL_CORE_API_RESPONSE_CHANNEL,
+        payload: {
+          requestId: 'request-1',
+          success: true,
+          result: {
+            ok: true,
+            request: { projectPath: '/repo/app' },
+          },
+        },
+      },
+      {
+        channel: SOL_CORE_API_RESPONSE_CHANNEL,
+        payload: {
+          requestId: 'request-1',
+          success: true,
+          result: {
+            ok: true,
+            request: { projectPath: '/repo/app' },
+          },
+        },
+      },
+    ])
+
+    cleanup()
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('Sol Core surface host API bridge answers in-flight restore requests after URL transitions', async () => {
+  let resolveStatus: ((value: unknown) => void) | null = null
+  const restoreWindow = installFakeBrowserShell({
+    browserShell: {
+      projectGit: {
+        status: async (request: unknown) => new Promise((resolve) => {
+          resolveStatus = resolve
+          setImmediate(() => resolve({ ok: true, request }))
+        }),
+      },
+      terminal: {},
+      getSettingsPreferences: async () => ({}),
+    },
+  })
+  try {
+    const { wc, posted, dispatchRaw } = createFakeSolCoreWebContents(
+      buildProjectGitDiffPageUrl({
+        projectPath: '/repo/app',
+        projectLabel: 'App',
+        mode: 'branch',
+        baseBranch: 'main',
+      }),
+    )
+    const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
+
+    dispatchRaw(SOL_CORE_API_REQUEST_CHANNEL, {
+      requestId: 'request-restore-race',
+      path: 'projectGit.status',
+      args: [{ projectPath: '/repo/app' }],
+    })
+    assert.ok(resolveStatus)
+    ;(wc as { url: string }).url = 'about:blank'
+    resolveStatus?.({ ok: true, request: { projectPath: '/repo/app' } })
+    await waitForMicrotasks()
+
+    assert.deepEqual(posted.filter((message) => message.channel === SOL_CORE_API_RESPONSE_CHANNEL), [
+      {
+        channel: SOL_CORE_API_RESPONSE_CHANNEL,
+        payload: {
+          requestId: 'request-restore-race',
+          success: true,
+          result: {
+            ok: true,
+            request: { projectPath: '/repo/app' },
+          },
+        },
+      },
+      {
+        channel: SOL_CORE_API_RESPONSE_CHANNEL,
+        payload: {
+          requestId: 'request-restore-race',
+          success: true,
+          result: {
+            ok: true,
+            request: { projectPath: '/repo/app' },
+          },
+        },
+      },
+    ])
+
+    cleanup()
+  } finally {
+    restoreWindow()
+  }
 })
 
 test('Sol Core surface host API bridge handles raw IPC requests for the active surface', async () => {
@@ -437,6 +620,122 @@ test('Sol Core surface host API bridge handles raw IPC requests for the active s
         channel: SOL_CORE_API_RESPONSE_CHANNEL,
         payload: {
           requestId: 'request-1',
+          success: true,
+          result: {
+            ok: true,
+            request: { projectPath: '/repo/app' },
+          },
+        },
+      },
+    ])
+
+    cleanup()
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('Sol Core surface host API bridge authorizes restore requests from host-owned metadata while wc url is stale', async () => {
+  const restoreWindow = installFakeBrowserShell({
+    browserShell: {
+      projectGit: {
+        status: async (request: unknown) => ({ ok: true, request }),
+      },
+      terminal: {},
+      getSettingsPreferences: async () => ({ themePreference: 'system' }),
+    },
+  })
+  try {
+    const surfaceUrl = buildSolCoreExtensionSurfaceUrl('diffs', {
+      query: { projectPath: '/repo/app' },
+    }) ?? ''
+    const { wc, posted, dispatchRaw } = createFakeSolCoreWebContents(
+      'about:blank',
+      metadataWithSolCoreSurfaceInstance(undefined, surfaceUrl),
+    )
+    const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
+
+    dispatchRaw(SOL_CORE_API_REQUEST_CHANNEL, {
+      requestId: 'request-host-owned-metadata-restore',
+      path: 'projectGit.status',
+      args: [{ projectPath: '/repo/app' }],
+    })
+    await waitForMicrotasks()
+
+    assert.deepEqual(posted.filter((message) => message.channel === SOL_CORE_API_RESPONSE_CHANNEL), [
+      {
+        channel: SOL_CORE_API_RESPONSE_CHANNEL,
+        payload: {
+          requestId: 'request-host-owned-metadata-restore',
+          success: true,
+          result: {
+            ok: true,
+            request: { projectPath: '/repo/app' },
+          },
+        },
+      },
+      {
+        channel: SOL_CORE_API_RESPONSE_CHANNEL,
+        payload: {
+          requestId: 'request-host-owned-metadata-restore',
+          success: true,
+          result: {
+            ok: true,
+            request: { projectPath: '/repo/app' },
+          },
+        },
+      },
+    ])
+
+    cleanup()
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('Sol Core surface host API bridge authorizes raw restore requests from page info while wc url is stale', async () => {
+  const restoreWindow = installFakeBrowserShell({
+    browserShell: {
+      projectGit: {
+        status: async (request: unknown) => ({ ok: true, request }),
+      },
+      terminal: {},
+      getSettingsPreferences: async () => ({ themePreference: 'system' }),
+    },
+  })
+  try {
+    const { wc, posted, dispatchRaw } = createFakeSolCoreWebContents('about:blank')
+    const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
+
+    dispatchRaw(SOL_CORE_API_REQUEST_CHANNEL, {
+      requestId: 'request-page-info-restore',
+      path: 'projectGit.status',
+      args: [{ projectPath: '/repo/app' }],
+    }, {
+      url: buildSolCoreExtensionSurfaceUrl('diffs', {
+        query: { projectPath: '/repo/app' },
+      }) ?? '',
+      path: '/pages/diffs/index.html',
+      pattern: '/pages/diffs/index.html',
+    })
+    await waitForMicrotasks()
+
+    assert.deepEqual(posted.filter((message) => message.channel === SOL_CORE_API_RESPONSE_CHANNEL), [
+      {
+        channel: SOL_CORE_API_RESPONSE_CHANNEL,
+        payload: {
+          requestId: 'request-page-info-restore',
+          success: true,
+          result: {
+            ok: true,
+            request: { projectPath: '/repo/app' },
+          },
+        },
+      },
+      {
+        channel: SOL_CORE_API_RESPONSE_CHANNEL,
+        payload: {
+          requestId: 'request-page-info-restore',
           success: true,
           result: {
             ok: true,

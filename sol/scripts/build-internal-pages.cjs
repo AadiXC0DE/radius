@@ -56,10 +56,11 @@ const forceRebuild = process.env.SOL_FORCE_REBUILD_INTERNAL_PAGES === '1'
 // Paths resolved relative to `appRoot` (the sol dir). `../` escapes to the
 // monorepo root for shared monorepo packages and the pnpm lockfile.
 const SHARED_INPUT_DIRS = [
-  // Some pages intentionally share sibling source folders. In particular,
-  // `chat/main.tsx` renders the `newtab` UI when there is no chat id.
-  'src/renderer/internal-pages',
-  'src/renderer/shared',
+  // Internal pages import broadly from renderer code: chat surface, terminal,
+  // project diff UI, Sol Core shims, shared hooks, native tooltip wrappers, etc.
+  // Fingerprint the whole renderer tree so extension-owned page bundles are not
+  // incorrectly treated as fresh after those dependencies change.
+  'src/renderer',
   'src/shared',
   '../packages/chat-core/src',
   '../packages/chat-ui/src',

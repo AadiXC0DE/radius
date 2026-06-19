@@ -4,6 +4,7 @@ import {
 } from '@shared/sol-core-surfaces/capabilities'
 
 const projectGitMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('projectGit'))
+const debugLogMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('debugLog'))
 const terminalMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('terminal'))
 const skillsMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('skills'))
 const projectGitSubscriptionPaths = new Set(getSolCoreHostApiSubscriptionGroupPaths('projectGit'))
@@ -27,6 +28,9 @@ export async function invokeSolCoreBrowserShellPath(
   if (path === 'projectGit.reportHeightTrace') {
     browserShell.projectGit.reportHeightTrace?.(toRecord(args[0]))
     return null
+  }
+  if (debugLogMethodPaths.has(path)) {
+    return await browserShell.debugLog(toRecord(args[0]))
   }
   if (projectGitMethodPaths.has(path)) {
     const method = path.slice('projectGit.'.length) as keyof typeof browserShell.projectGit

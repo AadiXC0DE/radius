@@ -4,6 +4,7 @@ export interface InternalPageMessageEnvelope {
   kind: 'message'
   channel: string
   args?: unknown
+  page?: Record<string, unknown>
 }
 
 function toRecord(value: unknown): Record<string, unknown> {
@@ -20,7 +21,13 @@ export function toInternalPageMessageEnvelope(payload: unknown): InternalPageMes
   const kind = toStringValue(record.kind)
   if (kind !== 'message') return null
   const channel = toStringValue(record.channel)
-  return channel ? { kind, channel, args: record.args } : null
+  const page = toRecord(record.page)
+  return channel ? {
+    kind,
+    channel,
+    args: record.args,
+    ...(Object.keys(page).length > 0 ? { page } : {}),
+  } : null
 }
 
 export function normalizeInternalPageMessage(

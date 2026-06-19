@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import path from 'node:path'
 
 import {
@@ -181,6 +182,16 @@ function defaultCapabilitiesForState(
     canCancel: state === 'active' || state === 'paused',
     canOpen: completedWithPath,
     canShowInFolder: completedWithPath,
+  }
+}
+
+function getRevealableSavePath(record: DownloadRecord): string | null {
+  const target = record.savePath.trim()
+  if (!target || !path.isAbsolute(target)) return null
+  try {
+    return fs.existsSync(target) ? target : null
+  } catch {
+    return null
   }
 }
 
@@ -482,20 +493,28 @@ export class DownloadService {
     const record = this.records.get(id)
     if (!record?.capabilities.canShowInFolder) return false
 
-    const target = record.savePath || record.filename
-    if (!target) return false
-    if (process.env.BSHELL_DOWNLOAD_ACTIONS_FAKE === '1') {
+    const target = getRevealableSavePath(record)
+    if (process.env.BSHELL_DOWNLOAD_ACTIONS_FAKE === '1' && target) {
       this.testActionLog.push({ action: 'show-in-folder', id, target })
       return true
     }
 
     const session = this.recordSessions.get(id)
     if (typeof session?.showDownloadInFolder === 'function') {
-      return session.showDownloadInFolder(id)
+      try {
+        if (session.showDownloadInFolder(id)) return true
+      } catch {
+        // Fall back to Sol's validated savePath below.
+      }
     }
 
-    shell.showItemInFolder(target)
-    return true
+    if (!target) return false
+    try {
+      shell.showItemInFolder(target)
+      return true
+    } catch {
+      return false
+    }
   }
 
   open(id: string): boolean {
@@ -521,7 +540,7 @@ export class DownloadService {
   async getFileIconDataUrl(id: string): Promise<string | null> {
     const record = this.records.get(id)
     if (!record) return null
-    const target = record.savePath || record.filename
+    const target = getRevealableSavePath(record)
     if (!target) return null
 
     try {

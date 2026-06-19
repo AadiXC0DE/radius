@@ -2,6 +2,7 @@ import React, { createContext, useContext, useMemo, useState } from 'react'
 import {
   type BrowserState,
   type BrowserTab,
+  type BrowserTabSelectionOptions,
   useContentViewRuntime,
 } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
@@ -474,7 +475,7 @@ interface TabsContextProps {
     newIndex: number,
     targetGroup: TabGroupMembershipTarget,
   ) => void
-  setActiveTab: (tabId: number) => Promise<void>
+  setActiveTab: (tabId: number, options?: BrowserTabSelectionOptions) => Promise<void>
   splitTabWithTab: (tabId: number, direction?: SplitDirection) => Promise<void>
   splitTabWithNewTab: (direction?: SplitDirection) => Promise<number | null>
   splitTabWithUrl: (url: string, direction?: SplitDirection) => Promise<number | null>

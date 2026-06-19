@@ -6,12 +6,16 @@ import {
   buildSolCoreTerminalPopoutPageUrl,
   CHROME_DOWNLOADS_URL,
   DOWNLOADS_URL,
+  metadataWithSolCoreSurfaceInstanceForInternalPageUrl,
   NEWTAB_URL,
   resolveInternalPageAlias,
   toUserFacingInternalPageUrl,
 } from '../../src/shared/internal-pages/urls.ts'
 import { buildSolCoreChatPageUrl } from '../../src/shared/chat/chat-url.ts'
-import { buildSolCoreExtensionSurfaceUrl } from '../../src/shared/sol-core-surfaces'
+import {
+  buildSolCoreExtensionSurfaceUrl,
+  readSolCoreSurfaceInstanceFromMetadata,
+} from '../../src/shared/sol-core-surfaces'
 
 test('default browser tab URL opens the Inspector newtab page', () => {
   assert.equal(NEWTAB_URL, 'sol://chat/')
@@ -87,6 +91,8 @@ test('Sol Core surface aliases execute as extension pages and display as sol rou
   const diffsUrl = buildSolCoreProjectGitDiffPageUrl({
     projectPath: '/repo/app',
     projectLabel: 'App',
+    mode: 'branch',
+    baseBranch: 'release/next',
   })
 
   assert.equal(resolveInternalPageAlias('sol://chat/?id=chat%3Aabc'), chatUrl)
@@ -104,12 +110,30 @@ test('Sol Core surface aliases execute as extension pages and display as sol rou
 
   assert.equal(
     resolveInternalPageAlias('sol://diffs/?projectPath=%2Frepo%2Fapp&projectLabel=App'),
-    diffsUrl,
+    buildSolCoreProjectGitDiffPageUrl({
+      projectPath: '/repo/app',
+      projectLabel: 'App',
+    }),
   )
   assert.equal(
     toUserFacingInternalPageUrl(diffsUrl),
-    'sol://diffs/?projectPath=%2Frepo%2Fapp&projectLabel=App',
+    'sol://diffs/?projectPath=%2Frepo%2Fapp&projectLabel=App&mode=branch&baseBranch=release%2Fnext',
   )
+})
+
+test('Sol Core internal page metadata is stamped from user-facing aliases', () => {
+  const metadata = metadataWithSolCoreSurfaceInstanceForInternalPageUrl(
+    undefined,
+    'sol://diffs/?projectPath=%2Frepo%2Fapp&projectLabel=App&mode=branch',
+  )
+  const instance = readSolCoreSurfaceInstanceFromMetadata(metadata)
+
+  assert.equal(instance?.surfaceName, 'diffs')
+  assert.equal(instance?.url, buildSolCoreProjectGitDiffPageUrl({
+    projectPath: '/repo/app',
+    projectLabel: 'App',
+    mode: 'branch',
+  }))
 })
 
 test('downloads stay on the Chrome-owned route', () => {
