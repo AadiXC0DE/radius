@@ -43,8 +43,10 @@ export function useSurfaceChatTurns(
   }, [runtime, chatId])
 
   // The host-pushed hint and the session id change within a conversation's life
-  // and must not reset the reducer. This effect runs after beginConversation on
-  // mount, so the session id is in place before the async hydrate resolves.
+  // and must not reset the reducer. This effect runs right after
+  // beginConversation in the same commit, so it supplies the current hint
+  // (beginConversation deliberately clears the previous conversation's) and has
+  // the session id in place before the async hydrate resolves.
   React.useEffect(() => {
     runtime.setVolatileInputs(activeTurnIdHint ?? null, sessionId ?? null)
   }, [runtime, activeTurnIdHint, sessionId])

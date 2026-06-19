@@ -184,6 +184,14 @@ export class SurfaceChatTurnRuntime {
     this.endedTurnId = null
     this.end = null
     this.agentRuns = EMPTY_AGENT_RUNS
+    // Drop the previous conversation's hint. The hook forwards the new hint via
+    // setVolatileInputs in a later effect of the same commit, so reconciling
+    // here against the stale value would briefly attach to the old
+    // conversation's turn — a wasted resumeTurn the epoch guard discards, but
+    // avoidable. With the hint cleared, the live turn is attached either by
+    // that setVolatileInputs call (host hint) or by hydrate (session
+    // discovery), both of which still land within the same tick.
+    this.activeTurnIdHint = null
     this.commit()
 
     if (!chatId) {
@@ -191,8 +199,6 @@ export class SurfaceChatTurnRuntime {
       return
     }
     void this.hydrate(chatId, this.hydrateToken)
-    // Attach immediately if the host already handed us a live-turn hint, so a
-    // turn that started before mount streams without waiting on hydrate.
     this.reconcileSubscription()
   }
 

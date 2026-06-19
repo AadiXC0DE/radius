@@ -51,9 +51,15 @@ function event(
 
 const COMPLETED_END: BrowserShellChatEndPayload = { ok: true, reason: 'completed' }
 
-/** Flush chained microtasks so the runtime's async hydrate/resume settle. */
+/**
+ * Let the runtime's async hydrate/resume settle. Each pass crosses a macrotask
+ * boundary (setImmediate fires only once the microtask queue is empty), which
+ * drains an entire chain of awaited resolved promises regardless of its depth —
+ * so adding an `await` to the hydrate/backfill paths can't silently make
+ * assertions race the runtime, the way a fixed microtask-tick count would.
+ */
 async function flush(): Promise<void> {
-  for (let i = 0; i < 8; i += 1) await Promise.resolve()
+  for (let i = 0; i < 3; i += 1) await new Promise<void>((resolve) => setImmediate(resolve))
 }
 
 class FakeChatTurnApi implements SolCoreChatTurnApi {
@@ -151,6 +157,40 @@ test('does not resurrect a stopped turn when a stale hint points back to it', as
   runtime.setVolatileInputs('turn-1', 'session-1')
   assert.equal(runtime.getSnapshot().isStreaming, false)
   assert.equal(api.isSubscribed('turn-1'), false)
+})
+
+test('switching conversations does not re-attach the previous turn via a stale hint', async () => {
+  const api = new FakeChatTurnApi()
+  api.activeResponse = { ok: true, turnId: null } // no discovery — attach via the host hint
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+
+  // Conversation A, attached to turn-a via the host-pushed hint.
+  runtime.beginConversation('conversation-a')
+  runtime.setVolatileInputs('turn-a', 'session-1')
+  await flush()
+  assert.ok(api.isSubscribed('turn-a'))
+  const resumesForABeforeSwitch = api.resumeCalls.filter((call) => call.turnId === 'turn-a').length
+
+  // Switch to conversation B, replaying the hook's effect order within one
+  // commit: beginConversation (effect 1) then setVolatileInputs (effect 2).
+  // beginConversation must not reconcile against conversation A's stale hint.
+  runtime.beginConversation('conversation-b')
+  runtime.setVolatileInputs('turn-b', 'session-1')
+  await flush()
+
+  // No extra resume fired for the old turn (no spurious attach); the new turn
+  // is the one now attached.
+  assert.equal(
+    api.resumeCalls.filter((call) => call.turnId === 'turn-a').length,
+    resumesForABeforeSwitch,
+  )
+  assert.equal(api.isSubscribed('turn-a'), false)
+  assert.ok(api.isSubscribed('turn-b'))
+
+  // turn-b is still attached — clear its live resume poll so the test runner's
+  // event loop can drain and the process exits (other tests end/detach their
+  // turn, which tears the poll down for them).
+  runtime.endConversation()
 })
 
 test('drains journaled events via resume before honoring an end', async () => {
