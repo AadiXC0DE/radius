@@ -211,7 +211,7 @@ test('native overlays receive explicit appearance payloads', () => {
   assert.match(omnibarNative, /OmnibarAdaptiveColor/)
   assert.match(omnibarNative, /NSAppearanceNameDarkAqua/)
   assert.match(omnibarNative, /self\.panel\.appearance = overlayAppearance/)
-  assert.match(omnibarNative, /kOmnibarInputFontSize = 15\.0/)
+  assert.match(omnibarNative, /kOmnibarInputFontSize = 13\.0/)
   assert.match(omnibarNative, /NSFontAttributeName: self\.textField\.font/)
   assert.match(tabSearchNative, /AppearanceForPayload/)
   assert.match(tabSearchNative, /\[menu respondsToSelector:@selector\(setAppearance:\)\]/)

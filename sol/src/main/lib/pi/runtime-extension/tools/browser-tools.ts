@@ -1,5 +1,4 @@
 import { getBrowserHarnessDisplayName } from '@inspector/chat-core/agent/browser-harness'
-import { browserHarnessToolResult } from '../browser-harness/redaction.ts'
 import { executeBrowserHarnessRpcTool } from '../browser-harness/rpc-client.ts'
 import {
   BrowserClaimTabParams,
@@ -8,7 +7,6 @@ import {
   BrowserRunParams,
   BrowserSaveSkillParams,
   BrowserTabsParams,
-  DoneParams,
   FigmaCopySvgParams,
 } from './parameter-schemas.ts'
 import {
@@ -18,7 +16,6 @@ import {
   prepareBrowserRunArguments,
   prepareBrowserSaveSkillArguments,
   prepareFigmaCopySvgArguments,
-  sanitizeObjectInput,
 } from './prepare-arguments.ts'
 import type { ToolDefinition } from '../types.ts'
 
@@ -119,19 +116,6 @@ const BROWSER_HARNESS_TOOL_DEFINITIONS_RAW: Omit<ToolDefinition, 'label'>[] = [
     parameters: BrowserSaveSkillParams,
     prepareArguments: prepareBrowserSaveSkillArguments,
     execute: async (_toolCallId, params) => executeBrowserHarnessRpcTool('browser_save_skill', params),
-  },
-  {
-    name: 'done',
-    description: 'Signal that browser-harness work is complete.',
-    promptSnippet: 'done: signal that the browser harness task is complete.',
-    parameters: DoneParams,
-    prepareArguments: sanitizeObjectInput,
-    execute: async (_toolCallId, params) =>
-      browserHarnessToolResult({
-        ok: true,
-        done: true,
-        message: params && typeof params.message === 'string' ? params.message : 'Done.',
-      }),
   },
 ]
 

@@ -44,6 +44,8 @@ Thumbs.db
 !.agents/skills/electron-fork-release/**
 !.agents/skills/sol-native-tabs/
 !.agents/skills/sol-native-tabs/**
+!.agents/skills/sol-contentview-overlays/
+!.agents/skills/sol-contentview-overlays/**
 .claude/
 .codex/
 .gemini/

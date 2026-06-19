@@ -5,6 +5,8 @@ interface NewtabDropdownMenuProps<T extends string> {
   options: readonly T[]
   selectedValue?: T
   menuRef?: React.Ref<HTMLDivElement>
+  menuId?: string
+  portalOwnerId?: string
   style?: React.CSSProperties
   getOptionIcon?: (value: T) => React.ReactNode
   isOptionDisabled?: (value: T) => boolean
@@ -15,6 +17,8 @@ export function NewtabDropdownMenu<T extends string>({
   options,
   selectedValue,
   menuRef,
+  menuId,
+  portalOwnerId,
   style,
   getOptionIcon,
   isOptionDisabled,
@@ -29,7 +33,14 @@ export function NewtabDropdownMenu<T extends string>({
   ].filter(Boolean).join(' ')
 
   return (
-    <div ref={menuRef} className={className} role="menu" style={style}>
+    <div
+      ref={menuRef}
+      className={className}
+      role="menu"
+      data-newtab-menu={menuId}
+      data-newtab-menu-owner={portalOwnerId}
+      style={style}
+    >
       {options.map((option) => {
         const isSelected = option === selectedValue
         const disabled = Boolean(isOptionDisabled?.(option))

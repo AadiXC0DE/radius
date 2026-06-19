@@ -1,18 +1,54 @@
 'use client';
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
 import { Tooltip } from '@inspector/ui';
 function getVisibleOptions(options) {
     return options.filter((option) => !option.hidden);
 }
+const PERMISSION_SELECTOR_DROPDOWN_Z_INDEX = 50;
+const PERMISSION_SELECTOR_DROPDOWN_WIDTH = 178;
+const PERMISSION_SELECTOR_DROPDOWN_GAP = 4;
+const PERMISSION_SELECTOR_VIEWPORT_PADDING = 8;
+const PERMISSION_SELECTOR_ROW_HEIGHT = 28;
+const PERMISSION_SELECTOR_MENU_CHROME_HEIGHT = 12;
+function clamp(value, min, max) {
+    return Math.min(Math.max(value, min), Math.max(min, max));
+}
 export function PermissionSelector({ value, options, disabled, hideText = false, hideChevron = false, shortText = false, openDirection = 'up', isActive = false, onActivate, onChange, }) {
     const [open, setOpen] = React.useState(false);
+    const [dropdownPos, setDropdownPos] = React.useState(null);
     const ref = React.useRef(null);
+    const dropdownRef = React.useRef(null);
     const visibleOptions = React.useMemo(() => getVisibleOptions(options), [options]);
     const selectedOption = React.useMemo(() => visibleOptions.find((option) => option.id === value) ?? visibleOptions[0], [value, visibleOptions]);
+    const estimatedDropdownHeight = React.useMemo(() => Math.max(PERMISSION_SELECTOR_ROW_HEIGHT, (visibleOptions.length * PERMISSION_SELECTOR_ROW_HEIGHT) + PERMISSION_SELECTOR_MENU_CHROME_HEIGHT), [visibleOptions.length]);
+    const updateDropdownPosition = React.useCallback(() => {
+        const anchor = ref.current;
+        if (!anchor) {
+            setDropdownPos(null);
+            return;
+        }
+        const rect = anchor.getBoundingClientRect();
+        const dropdownWidth = dropdownRef.current?.offsetWidth ?? PERMISSION_SELECTOR_DROPDOWN_WIDTH;
+        const dropdownHeight = dropdownRef.current?.offsetHeight ?? estimatedDropdownHeight;
+        const preferredTop = openDirection === 'up'
+            ? rect.top - dropdownHeight - PERMISSION_SELECTOR_DROPDOWN_GAP
+            : rect.bottom + PERMISSION_SELECTOR_DROPDOWN_GAP;
+        const nextPosition = {
+            left: clamp(rect.left, PERMISSION_SELECTOR_VIEWPORT_PADDING, window.innerWidth - dropdownWidth - PERMISSION_SELECTOR_VIEWPORT_PADDING),
+            top: clamp(preferredTop, PERMISSION_SELECTOR_VIEWPORT_PADDING, window.innerHeight - dropdownHeight - PERMISSION_SELECTOR_VIEWPORT_PADDING),
+        };
+        setDropdownPos((current) => (current?.left === nextPosition.left && current.top === nextPosition.top
+            ? current
+            : nextPosition));
+    }, [estimatedDropdownHeight, openDirection]);
     React.useEffect(() => {
         const onDocClick = (event) => {
-            if (ref.current && !ref.current.contains(event.target)) {
+            const target = event.target;
+            if (ref.current
+                && !ref.current.contains(target)
+                && !dropdownRef.current?.contains(target)) {
                 setOpen(false);
             }
         };
@@ -27,6 +63,26 @@ export function PermissionSelector({ value, options, disabled, hideText = false,
             document.removeEventListener('keydown', onEsc);
         };
     }, []);
+    React.useLayoutEffect(() => {
+        if (!open) {
+            setDropdownPos(null);
+            return undefined;
+        }
+        updateDropdownPosition();
+        window.addEventListener('resize', updateDropdownPosition);
+        window.addEventListener('scroll', updateDropdownPosition, true);
+        return () => {
+            window.removeEventListener('resize', updateDropdownPosition);
+            window.removeEventListener('scroll', updateDropdownPosition, true);
+        };
+    }, [open, updateDropdownPosition]);
+    React.useLayoutEffect(() => {
+        if (!open || !dropdownRef.current)
+            return undefined;
+        updateDropdownPosition();
+        const animationFrame = window.requestAnimationFrame(updateDropdownPosition);
+        return () => window.cancelAnimationFrame(animationFrame);
+    }, [open, dropdownPos, updateDropdownPosition]);
     if (!selectedOption) {
         return null;
     }
@@ -43,7 +99,11 @@ export function PermissionSelector({ value, options, disabled, hideText = false,
         </button>
       </Tooltip>
 
-      {open ? (<div role="menu" className={`absolute left-0 z-50 min-w-[178px] rounded-[18px] border border-neutral-200/80 bg-white p-1.5 shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900 ${openDirection === 'up' ? 'bottom-full mb-1' : 'top-full mt-1'}`}>
+      {open && dropdownPos && typeof document !== 'undefined' ? createPortal(<div ref={dropdownRef} role="menu" data-chat-permission-menu="" className="fixed min-w-[178px] rounded-[18px] border border-neutral-200/80 bg-white p-1.5 shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900" style={{
+                left: dropdownPos.left,
+                top: dropdownPos.top,
+                zIndex: PERMISSION_SELECTOR_DROPDOWN_Z_INDEX,
+            }}>
           <div className="space-y-0.5">
             {visibleOptions.map((option) => {
                 const isSelected = option.id === selectedOption.id;
@@ -65,6 +125,6 @@ export function PermissionSelector({ value, options, disabled, hideText = false,
                 </button>);
             })}
           </div>
-        </div>) : null}
+        </div>, document.body) : null}
     </div>);
 }

@@ -23,9 +23,11 @@ test('browser-shell chat session keeps persistence context stable across renders
 })
 
 test('chat history IPC delegates persistence to the SQLite store', () => {
-  assert.match(CHAT_HISTORY_SOURCE, /new SqliteChatHistoryStore\(\)/)
-  assert.match(CHAT_HISTORY_SOURCE, /return await store\.load\(request\)/)
-  assert.match(CHAT_HISTORY_SOURCE, /await store\.save\(request\)/)
+  assert.match(CHAT_HISTORY_SOURCE, /const chatDatabase = store \? null : openAgentChatDatabase\(\)/)
+  assert.match(CHAT_HISTORY_SOURCE, /new SqliteChatConversationIndexStore\(chatDatabase\)/)
+  assert.match(CHAT_HISTORY_SOURCE, /new SqliteChatHistoryStore\(chatDatabase \?\? undefined,\s*conversationIndex\)/)
+  assert.match(CHAT_HISTORY_SOURCE, /return await historyStore\.load\(request\)/)
+  assert.match(CHAT_HISTORY_SOURCE, /await historyStore\.save\(request\)/)
   assert.match(CHAT_HISTORY_SOURCE, /export \{ SqliteChatHistoryStore \}/)
 })
 
@@ -35,7 +37,7 @@ test('chat history saves through a serialized SQLite transaction', () => {
   assert.match(CHAT_HISTORY_STORE_SOURCE, /this\.upsertSession\.run/)
   assert.match(CHAT_HISTORY_STORE_SOURCE, /this\.deleteMessages\.run/)
   assert.match(CHAT_HISTORY_STORE_SOURCE, /this\.insertMessage\.run/)
-  assert.match(CHAT_HISTORY_STORE_SOURCE, /JSON\.stringify\(message\)/)
+  assert.match(CHAT_HISTORY_STORE_SOURCE, /stringifyHistoryMessage\(message\)/)
 })
 
 test('chat history keys prefer durable persistence roots over volatile scope ids', () => {

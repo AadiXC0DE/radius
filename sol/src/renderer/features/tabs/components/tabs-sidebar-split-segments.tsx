@@ -4,6 +4,7 @@ import type {
 } from 'react'
 
 import {
+  SidebarAudioIndicator,
   SidebarCloseIcon,
   SidebarFavicon,
 } from '@renderer/features/tabs/components/tabs-sidebar-primitives'
@@ -69,6 +70,7 @@ export function TabsSidebarSplitSegments({
                     className="tabs-sidebar__split-title"
                     title={childTitle}
                   />
+                  <SidebarAudioIndicator audible={childTab?.audible === true} />
                 </button>
                 <button
                   type="button"
@@ -93,6 +95,7 @@ export function TabsSidebarSplitSegments({
                     className="tabs-sidebar__split-title"
                     title={childTitle}
                   />
+                  <SidebarAudioIndicator audible={childTab?.audible === true} />
                 </span>
                 <span className="tabs-sidebar__split-close">
                   <SidebarCloseIcon />

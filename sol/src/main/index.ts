@@ -128,7 +128,7 @@ import {
   type SetDefaultBrowserResponse,
 } from '@shared/default-browser/contracts'
 import { installApplicationMenu } from '@main/lib/application-menu'
-import { setIsBrowserShellWindow } from '@main/lib/browser-shell-windows'
+import { findHostBrowserShellWindow, setIsBrowserShellWindow } from '@main/lib/browser-shell-windows'
 import {
   registerBrowserShortcuts,
   setChatPanelEscapeShortcutActive,
@@ -154,7 +154,12 @@ import {
 } from '@main/features/content-blocking/content-blocking'
 import { registerAuthDialogHandlers } from '@main/features/auth/auth-dialogs'
 import { registerJavaScriptDialogHandlers } from '@main/features/dialogs/javascript-dialogs'
-import { registerChatHistoryHandlers } from '@main/lib/chat/chat-history'
+import {
+  registerChatHistoryHandlers,
+  SqliteChatConversationIndexStore,
+  SqliteChatHistoryStore,
+} from '@main/lib/chat/chat-history'
+import { openAgentChatDatabase } from '@main/lib/chat/chat-sqlite'
 import { createChatImageAttachmentsFromPaths } from '@main/lib/chat/image-attachments'
 import { registerChatTitleHandlers } from '@main/lib/chat/chat-title'
 import { registerProjectGitHandlers } from '@main/lib/project-git/project-git-ipc'
@@ -226,6 +231,10 @@ import {
   type BrowserShellChatTurnSteerRequest,
   type BrowserShellChatTurnSteerResponse,
 } from '@shared/chat/contracts'
+import {
+  CHAT_CONVERSATION_OPEN_FROM_HISTORY_EVENT,
+  type ChatConversationOpenFromHistoryRequest,
+} from '@shared/chat/history-contracts'
 import { resolvePermissionReply } from '@main/lib/agent-runtime/permission-router'
 import { chatTurnService } from '@main/lib/chat/chat-turn-service'
 import { prewarmPi } from '@main/lib/pi/pi-runner'
@@ -412,6 +421,7 @@ type IncognitoOptInExtensionApi = {
 const profileRegistry = getProfileRegistry()
 const profileWindowManager = getProfileWindowManager()
 const pwaWindowContexts = new Map<number, Extract<PwaWindowContext, { mode: 'pwa' }>>()
+let applicationMenuChatConversationIndex: SqliteChatConversationIndexStore | null = null
 let refreshExtensionActionSessionListeners: RefreshExtensionActionSessionListeners = () => {}
 let refreshNewtabOverrideSessionListeners: () => void = () => {}
 let appQuitRequested = false
@@ -585,6 +595,18 @@ function refreshApplicationMenu(): void {
     isDefaultBrowser: () => getDefaultBrowserStatus().isDefault,
     listProfiles: () => profileRegistry.listProfiles(),
     getFocusedProfileId: () => profileWindowManager.getFocusedWindowProfileId(),
+    listRecentChats: () => {
+      if (!applicationMenuChatConversationIndex) return []
+      try {
+        return applicationMenuChatConversationIndex.listRecent(45)
+      } catch (error) {
+        console.warn('[browser-shell:chat-history] failed to read recent chats for app menu', {
+          error: error instanceof Error ? error.message : String(error),
+        })
+        return []
+      }
+    },
+    openRecentChat: openRecentChatFromApplicationMenu,
     dev: {
       showDevMenu: !app.isPackaged,
       forceUpdateButtonVisible: getBrowserShellDevUpdateButtonOverride(),
@@ -822,6 +844,34 @@ function sendOpenUrlInTab(window: BrowserWindow, request: OpenUrlInTabRequest): 
     return
   }
   window.webContents.send(OPEN_URL_IN_TAB_EVENT, request)
+}
+
+function sendOpenChatFromHistory(
+  window: BrowserWindow,
+  request: ChatConversationOpenFromHistoryRequest,
+): void {
+  if (window.isDestroyed()) return
+  if (window.webContents.isLoading()) {
+    window.webContents.once('did-finish-load', () => {
+      if (window.isDestroyed()) return
+      window.webContents.send(CHAT_CONVERSATION_OPEN_FROM_HISTORY_EVENT, request)
+    })
+    return
+  }
+  window.webContents.send(CHAT_CONVERSATION_OPEN_FROM_HISTORY_EVENT, request)
+}
+
+function openRecentChatFromApplicationMenu(entry: ChatConversationOpenFromHistoryRequest): void {
+  const profileId = entry.profileId && profileRegistry.getProfile(entry.profileId)
+    ? entry.profileId
+    : undefined
+  const window = (profileId ? profileWindowManager.getWindowForProfile(profileId) : findHostBrowserShellWindow())
+    ?? createAndRegisterManagedWindow({ profileId })
+
+  if (window.isMinimized()) window.restore()
+  window.show()
+  window.focus()
+  sendOpenChatFromHistory(window, entry)
 }
 
 function openUrlInProfile(profileId: string, url: string): void {
@@ -1922,7 +1972,28 @@ app.whenReady().then(async () => {
   registerSiteMenuHandlers()
   registerSidebarOverlayHandlers()
   registerBookmarkHandlers()
-  registerChatHistoryHandlers()
+  const chatDatabase = openAgentChatDatabase()
+  const chatConversationIndex = new SqliteChatConversationIndexStore(chatDatabase)
+  applicationMenuChatConversationIndex = chatConversationIndex
+  // Chat history saves fire frequently during an active turn, and each one
+  // would otherwise rebuild the entire native menu via Menu.setApplicationMenu.
+  // The menu's visible content doesn't change between saves within a turn, so
+  // coalesce the rebuilds onto a trailing debounce to avoid the churn.
+  let conversationMenuRefreshTimer: ReturnType<typeof setTimeout> | null = null
+  const refreshApplicationMenuDebounced = (): void => {
+    if (conversationMenuRefreshTimer) clearTimeout(conversationMenuRefreshTimer)
+    conversationMenuRefreshTimer = setTimeout(() => {
+      conversationMenuRefreshTimer = null
+      refreshApplicationMenu()
+    }, 300)
+  }
+  registerChatHistoryHandlers(
+    new SqliteChatHistoryStore(chatDatabase, chatConversationIndex),
+    {
+      conversationIndex: chatConversationIndex,
+      onConversationIndexChanged: refreshApplicationMenuDebounced,
+    },
+  )
   registerChatTitleHandlers()
   registerSkillsHandlers()
   registerAgentAuthIpcHandlers()

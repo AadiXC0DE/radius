@@ -25,6 +25,7 @@ import {
   type OpenChatPanelForActiveTabOptions,
   type OpenChatInCurrentTabOptions,
   type OpenChatInNewTabOptions,
+  type OpenOrFocusChatTabOptions,
   type OpenChatSplitOptions,
 } from '@renderer/features/tabs/hooks/use-chat-tab-routing'
 import {
@@ -476,7 +477,7 @@ interface TabsContextProps {
   openChatSplit: (options?: OpenChatSplitOptions) => Promise<number | null>
   openChatInCurrentTab: (options?: OpenChatInCurrentTabOptions) => Promise<number | null>
   openChatInNewTab: (options?: OpenChatInNewTabOptions) => Promise<number | null>
-  openOrFocusChatTab: (options: { chatId: string; browserTabId?: number; seedPrompt?: string }) => Promise<number | null>
+  openOrFocusChatTab: (options: OpenOrFocusChatTabOptions) => Promise<number | null>
   openChatPanelForActiveTab: (options?: OpenChatPanelForActiveTabOptions) => Promise<number | null>
   focusSplitCell: (cellId: string) => Promise<void>
   closeSplitCell: (cellId: string) => Promise<void>
@@ -828,6 +829,14 @@ export function TabsContextProvider({
     openOrFocusChatTab,
     openChatPanelForActiveTab,
   } = useChatTabRouting(runtime, activeTab)
+  React.useEffect(() => {
+    return window.browserShell.onOpenChatFromHistory((historyItem) => {
+      void openOrFocusChatTab({
+        chatId: historyItem.conversationId,
+        historyItem,
+      })
+    })
+  }, [openOrFocusChatTab])
   const activeTabExtras = activeTab ? tabExtrasById[activeTab.tabId] : null
   const { openRenameChatDialog, renameChatDialog } = useRenameChatDialog({ updateConversationLabel })
 

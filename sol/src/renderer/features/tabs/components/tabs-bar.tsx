@@ -20,6 +20,7 @@ import { SquarePen, X } from 'lucide-react'
 import ProfileSwitcherButton from '@renderer/features/profiles/components/profile-switcher-button'
 import { DownloadsTrigger } from '@renderer/features/downloads/components/DownloadsTrigger'
 import { BrowserChromeTitleText } from '@renderer/features/tabs/components/browser-chrome-title-text'
+import { TabAudioIndicator } from '@renderer/features/tabs/components/tab-audio-indicator'
 import TabSearchButton from '@renderer/features/tabs/components/tab-search-button'
 import { SplitTabIcon } from '@renderer/features/tabs/components/tabs-split-icon'
 import { BrowserUpdateButton } from '@renderer/features/updates/components/BrowserUpdateButton'
@@ -584,6 +585,7 @@ function splitChildTabSignature(
         getBrowserTabChromeTitle(tab),
         tab?.url ?? '',
         tab?.favicons[0] ?? '',
+        tab?.audible === true ? 'audible' : 'silent',
       ].join('\u0000')
     })
     .join('\u0001')
@@ -920,6 +922,10 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
                       className="tab-split-title"
                       title={childTitle}
                     />
+                    <TabAudioIndicator
+                      audible={childTab?.audible === true}
+                      className="tab-audio-indicator"
+                    />
                   </button>
                   <button
                     type="button"
@@ -958,12 +964,15 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
                 </svg>
               )}
             </div>
-            <BrowserChromeTitleText
-              animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
-              animationIdentity={getBrowserTabChromeTitleAnimationIdentity(tab)}
-              className="tab-title"
-              title={tabTitle}
-            />
+            <span className="tab-title-cluster">
+              <BrowserChromeTitleText
+                animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
+                animationIdentity={getBrowserTabChromeTitleAnimationIdentity(tab)}
+                className="tab-title"
+                title={tabTitle}
+              />
+              <TabAudioIndicator audible={tab.audible === true} className="tab-audio-indicator" />
+            </span>
           </div>
         )}
         {!isSplitGroup && (
@@ -4239,6 +4248,10 @@ export const TabsBar = memo(function TabsBar() {
                         animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}
                         className="tab-split-title"
                         title={childTitle}
+                      />
+                      <TabAudioIndicator
+                        audible={childTab?.audible === true}
+                        className="tab-audio-indicator"
                       />
                     </div>
                   </div>
