@@ -143,11 +143,10 @@ interface ActiveTurn {
   startedAt: number
   webContents: WebContents
   nextSeq: number
-  completedEmitted: boolean
-  errorEmitted: boolean
+  emittedTerminalEventKinds: Set<ActiveTurnTerminalEventKind>
   cwd: string
   request: BrowserShellChatTurnStartRequest
-  runStarted: boolean
+  phase: ActiveTurnPhase
   controlLease: SolAgentHostBrowserHarnessControlLease
   pendingPermissions: Map<string, { toolId?: string; request?: unknown }>
   heartbeat: NodeJS.Timeout
@@ -166,6 +165,17 @@ function turnStatusFromEnd(payload: BrowserShellChatEndPayload): ChatTurnStatus 
   if (payload.ok) return 'completed'
   if (payload.reason === 'aborted') return 'cancelled'
   return 'failed'
+}
+
+type ActiveTurnPhase = 'starting' | 'launching' | 'running' | 'canceling' | 'ended'
+type ActiveTurnTerminalEventKind = Extract<SolAgentEventKind, 'turn.completed' | 'turn.error'>
+
+function isTurnSteerable(active: { phase: ActiveTurnPhase }): boolean {
+  return active.phase === 'running'
+}
+
+function isTerminalTurnEventKind(kind: SolAgentEventKind): kind is ActiveTurnTerminalEventKind {
+  return kind === 'turn.completed' || kind === 'turn.error'
 }
 
 export class ChatTurnService {
@@ -207,11 +217,10 @@ export class ChatTurnService {
       startedAt: now,
       webContents,
       nextSeq: 1,
-      completedEmitted: false,
-      errorEmitted: false,
+      emittedTerminalEventKinds: new Set(),
       cwd,
       request,
-      runStarted: false,
+      phase: 'starting',
       controlLease,
       pendingPermissions: new Map(),
       heartbeat: setInterval(() => {
@@ -255,11 +264,18 @@ export class ChatTurnService {
   continueTurn(request: BrowserShellChatTurnContinueRequest): BrowserShellChatTurnContinueResponse {
     const active = this.activeByTurnId.get(request.turnId)
     if (!active) return { ok: false, error: 'Unknown chat turn.' }
-    if (active.runStarted) return { ok: true }
+    if (active.phase === 'launching' || active.phase === 'running') return { ok: true }
+    if (active.phase !== 'starting') return { ok: false, error: 'Chat turn is no longer accepting work.' }
     refreshBrowserHarnessControlLease(active.controlLease)
-    active.runStarted = true
+    active.phase = 'launching'
 
     setImmediate(() => {
+      if (active.phase === 'canceling') {
+        this.endTurn(active, { ok: false, reason: 'aborted' })
+        return
+      }
+      if (active.phase === 'ended') return
+      active.phase = 'running'
       void this.runPiTurn(active, active.request, active.cwd).catch((error) => {
         this.endTurn(active, {
           ok: false,
@@ -321,15 +337,21 @@ export class ChatTurnService {
         ? this.activeByRequestId.get(request.requestId)
         : undefined
     if (!active) return
+    if (active.phase === 'canceling' || active.phase === 'ended') return
+    const shouldEndWithoutRuntime = active.phase === 'starting' || active.phase === 'launching'
+    active.phase = 'canceling'
     this.cancelPendingPermissions(active)
     hideBrowserHarnessCursorForLease(active.controlLease)
     cancelPermissionsForRequest(active.requestId)
     abortPiRun(active.requestId)
+    if (shouldEndWithoutRuntime) {
+      this.endTurn(active, { ok: false, reason: 'aborted' })
+    }
   }
 
   async steerTurn(request: BrowserShellChatTurnSteerRequest): Promise<BrowserShellChatTurnSteerResponse> {
     const active = this.activeByTurnId.get(request.turnId)
-    if (!active || active.requestId !== request.requestId) {
+    if (!active || active.requestId !== request.requestId || !isTurnSteerable(active)) {
       return { ok: false, error: 'Unknown active chat turn.' }
     }
 
@@ -393,6 +415,7 @@ export class ChatTurnService {
 
   private findActiveTurnForRequest(request: BrowserShellChatTurnStartRequest, cwd: string): ActiveTurn | null {
     for (const active of this.activeByTurnId.values()) {
+      if (!isTurnSteerable(active)) continue
       if (active.conversationId !== request.conversationId) continue
       if (active.cwd !== cwd) continue
       if (active.request.context.identity.sessionId !== request.context.identity.sessionId) continue
@@ -452,8 +475,9 @@ export class ChatTurnService {
           request: solEvent.payload.request,
         })
       }
-      if (solEvent.kind === 'turn.completed') active.completedEmitted = true
-      if (solEvent.kind === 'turn.error') active.errorEmitted = true
+      if (isTerminalTurnEventKind(solEvent.kind)) {
+        active.emittedTerminalEventKinds.add(solEvent.kind)
+      }
     }
     recordMemoryUsageFromCanonicalEvents(events)
     this.persistAndBroadcast(active, events)
@@ -467,8 +491,7 @@ export class ChatTurnService {
     status?: CanonicalSolAgentEvent['status'],
     eventId?: string,
   ): CanonicalSolAgentEvent[] {
-    if (kind === 'turn.completed' && active.completedEmitted) return []
-    if (kind === 'turn.error' && active.errorEmitted) return []
+    if (isTerminalTurnEventKind(kind) && active.emittedTerminalEventKinds.has(kind)) return []
     const event = createCanonicalSolAgentEvent({
       conversationId: active.conversationId,
       turnId: active.turnId,
@@ -480,14 +503,16 @@ export class ChatTurnService {
       runId: active.runId,
       payload,
     })
-    if (kind === 'turn.completed') active.completedEmitted = true
-    if (kind === 'turn.error') active.errorEmitted = true
+    if (isTerminalTurnEventKind(kind)) {
+      active.emittedTerminalEventKinds.add(kind)
+    }
     this.persistAndBroadcast(active, [event])
     return [event]
   }
 
   private endTurn(active: ActiveTurn, payload: BrowserShellChatEndPayload): void {
     if (!this.activeByTurnId.has(active.turnId)) return
+    active.phase = 'ended'
     const status = turnStatusFromEnd(payload)
     const completedAt = Date.now()
     const endPayload: BrowserShellChatEndPayload = status === 'cancelled'
