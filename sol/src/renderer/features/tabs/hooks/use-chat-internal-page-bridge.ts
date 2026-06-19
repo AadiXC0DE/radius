@@ -940,6 +940,13 @@ export function useChatInternalPageBridge({
           metadata: {
             provider: session.context.runtime.provider,
             model: session.context.runtime.model,
+            // Mark as a steer (matches use-chat-send.ts) so the transcript treats
+            // it as an intra-turn user entry: rendered INLINE within the active
+            // turn's agent content at the right position, and — crucially —
+            // buildUserMessageEntryRecords does NOT increment turnIndex for it,
+            // so it doesn't spawn a phantom new turn that desyncs the active
+            // turn's agent runs (the post-steer "taking longer than usual").
+            delivery: 'steer',
             ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),
             ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
           },
