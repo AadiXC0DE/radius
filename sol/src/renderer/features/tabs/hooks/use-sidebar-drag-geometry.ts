@@ -48,6 +48,7 @@ import {
   type TabGroupMembershipTarget,
 } from '@renderer/features/tabs/groups/tab-groups'
 import type { TabSlotView } from '@renderer/features/tabs/lib/tab-slots'
+import { isSidebarDragDebugEnabled, logSidebarDragDebug } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
 
 type SidebarDragGeometryCache = {
   groupRects: Map<string, SidebarScreenRect & { tabsY: number }>
@@ -144,6 +145,79 @@ function preparedClientRectToScreenRect(rect: PreparedSidebarRect): SidebarScree
     width: Math.round(rect.width),
     x: Math.round(window.screenX + rect.left),
     y: Math.round(window.screenY + rect.top),
+  }
+}
+
+function summarizePreparedRect(rect: PreparedSidebarRect | DOMRect | null | undefined) {
+  return rect
+    ? {
+        bottom: Math.round(rect.bottom),
+        height: Math.round(rect.height),
+        left: Math.round(rect.left),
+        right: Math.round(rect.right),
+        top: Math.round(rect.top),
+        width: Math.round(rect.width),
+      }
+    : null
+}
+
+function summarizePreparedBlockItems(
+  items: readonly PreparedSidebarBlockItem[],
+  draggedItemId?: string,
+) {
+  return items.slice(0, 40).map((item, index) => ({
+    id: item.id,
+    index,
+    isDragged: item.id === draggedItemId,
+    kind: item.kind,
+    midpoint: Math.round(item.rect.top + item.rect.height / 2),
+    rect: summarizePreparedRect(item.rect),
+    tabIds: item.tabIds,
+  }))
+}
+
+function summarizeCrossedBlockItems(input: {
+  blockItems: readonly PreparedSidebarBlockItem[]
+  direction: 'down' | 'up'
+  draggedBounds: { bottom: number; top: number }
+  draggedItemId: string
+}) {
+  return input.blockItems
+    .filter((item) => item.id !== input.draggedItemId)
+    .map((item, index) => {
+      const midpoint = item.rect.top + item.rect.height / 2
+      const crossed = input.direction === 'up'
+        ? input.draggedBounds.top < midpoint
+        : input.draggedBounds.bottom > midpoint
+      return {
+        crossed,
+        id: item.id,
+        index,
+        kind: item.kind,
+        midpoint: Math.round(midpoint),
+        tabIds: item.tabIds,
+      }
+    })
+    .filter((item) => item.crossed)
+    .slice(0, 40)
+}
+
+function summarizeSidebarSlot(slot: SidebarTabGroupSlot<TabSlotEntry>) {
+  return {
+    key: getSidebarSlotKey(slot),
+    kind: slot.kind,
+    tabIds: getSidebarSlotTabIds(slot, (entry) => entry.leaves.map((leaf) => leaf.tabId)),
+    groupId: slot.kind === 'group-title-slot' || slot.kind === 'group-tab-slot'
+      ? slot.group.id
+      : null,
+  }
+}
+
+function summarizeIds(ids: readonly number[], limit = 8) {
+  return {
+    count: ids.length,
+    first: ids.slice(0, limit),
+    last: ids.length > limit ? ids.slice(-limit) : [],
   }
 }
 
@@ -251,6 +325,8 @@ export function useSidebarDragGeometry({
     rafId: null,
     tabRects: new Map(),
   })
+  const lastGeometryDebugSignatureRef = useRef<string | null>(null)
+  const lastPublishedLayoutDebugSignatureRef = useRef<string | null>(null)
   const publishTabsRef = useRef(tabs)
 
   sidebarSlotsRef.current = [...sidebarSlots]
@@ -375,12 +451,24 @@ export function useSidebarDragGeometry({
     recordSidebarDragPerformanceCounter('domRectReads')
     const listClientRect = stripRef.current?.getBoundingClientRect() ?? null
     const listPreparedRect = listClientRect ? toPreparedSidebarRect(listClientRect) : null
+    const expectedNormalSlotSummaries = isSidebarDragDebugEnabled()
+      ? sidebarSlotsRef.current.map(summarizeSidebarSlot)
+      : []
+    const expectedPinnedGroupSlotSummaries = isSidebarDragDebugEnabled()
+      ? pinnedGroupSidebarSlotsRef.current.map(summarizeSidebarSlot)
+      : []
+    const missingNormalSlotKeys: string[] = []
+    const missingPinnedGroupSlotKeys: string[] = []
     const prepareSlot = (
+      missingKeys: string[],
       slot: SidebarTabGroupSlot<TabSlotEntry>,
     ): PreparedSidebarSlot<TabSlotEntry> | null => {
       const key = getSidebarSlotKey(slot)
       const element = sidebarSlotElementRefs.current.get(key)
-      if (!element) return null
+      if (!element) {
+        missingKeys.push(key)
+        return null
+      }
       return {
         ...slot,
         key,
@@ -392,13 +480,14 @@ export function useSidebarDragGeometry({
       }
     }
     const normalSlots = sidebarSlotsRef.current
-      .map(prepareSlot)
+      .map((slot) => prepareSlot(missingNormalSlotKeys, slot))
       .filter((slot): slot is PreparedSidebarSlot<TabSlotEntry> => Boolean(slot))
     const pinnedGroupSlots = pinnedGroupSidebarSlotsRef.current
-      .map(prepareSlot)
+      .map((slot) => prepareSlot(missingPinnedGroupSlotKeys, slot))
       .filter((slot): slot is PreparedSidebarSlot<TabSlotEntry> => Boolean(slot))
     const preparedGroupRects = buildPreparedGroupRects([...pinnedGroupSlots, ...normalSlots])
     const blockItems: PreparedSidebarBlockItem[] = []
+    const missingBlockItemIds: string[] = []
     for (const item of buildSidebarDragItems()) {
       const rect = item.kind === 'group'
         ? preparedGroupRects.get(item.id.slice('group:'.length)) ?? null
@@ -406,7 +495,10 @@ export function useSidebarDragGeometry({
             const element = sidebarItemElementRefs.current.get(item.id)
             return element ? toPreparedSidebarRect(readStableElementClientRect(element)) : null
           })()
-      if (!rect) continue
+      if (!rect) {
+        missingBlockItemIds.push(item.id)
+        continue
+      }
       blockItems.push({
         id: item.id,
         kind: item.kind,
@@ -439,7 +531,56 @@ export function useSidebarDragGeometry({
         ? preparedClientRectToScreenRect(preparedGeometry.listRect)
         : null,
     }
-  }, [buildSidebarDragItems])
+
+    if (isSidebarDragDebugEnabled()) {
+      const visibleTabIds = tabs.map((tab) => tab.tabId)
+      const measuredNormalKeys = normalSlots.map((slot) => slot.key)
+      const measuredPinnedKeys = pinnedGroupSlots.map((slot) => slot.key)
+      const signature = JSON.stringify({
+        version: preparedSidebarDragGeometryVersionRef.current,
+        visibleTabIds,
+        normalKeys: measuredNormalKeys,
+        pinnedKeys: measuredPinnedKeys,
+        missingNormalSlotKeys,
+        missingPinnedGroupSlotKeys,
+        missingBlockItemIds,
+        width: listPreparedRect ? Math.round(listPreparedRect.width) : null,
+      })
+      const shouldLog =
+        signature !== lastGeometryDebugSignatureRef.current ||
+        missingNormalSlotKeys.length > 0 ||
+        missingPinnedGroupSlotKeys.length > 0 ||
+        missingBlockItemIds.length > 0
+      if (shouldLog) {
+        lastGeometryDebugSignatureRef.current = signature
+        logSidebarDragDebug('geometry:refresh', {
+          blockItemCount: blockItems.length,
+          expectedNormalSlotCount: sidebarSlotsRef.current.length,
+          expectedNormalSlots: expectedNormalSlotSummaries.slice(0, 16),
+          expectedPinnedGroupSlotCount: pinnedGroupSidebarSlotsRef.current.length,
+          expectedPinnedGroupSlots: expectedPinnedGroupSlotSummaries.slice(0, 16),
+          groupRectCount: preparedGeometry.groupRects.size,
+          listRect: summarizePreparedRect(preparedGeometry.listRect),
+          measuredNormalSlotCount: normalSlots.length,
+          measuredNormalSlots: normalSlots.slice(0, 16).map((slot) => ({
+            groupId: slot.kind === 'group-title-slot' || slot.kind === 'group-tab-slot'
+              ? slot.group.id
+              : null,
+            key: slot.key,
+            kind: slot.kind,
+            rect: summarizePreparedRect(slot.rect),
+            tabIds: slot.tabIds,
+          })),
+          measuredPinnedGroupSlotCount: pinnedGroupSlots.length,
+          missingBlockItemIds: missingBlockItemIds.slice(0, 16),
+          missingNormalSlotKeys: missingNormalSlotKeys.slice(0, 16),
+          missingPinnedGroupSlotKeys: missingPinnedGroupSlotKeys.slice(0, 16),
+          tabIds: summarizeIds(visibleTabIds),
+          version: preparedSidebarDragGeometryVersionRef.current,
+        })
+      }
+    }
+  }, [buildSidebarDragItems, tabs])
 
   const publishLayoutNow = useCallback(() => {
     const strip = stripRef.current
@@ -461,6 +602,28 @@ export function useSidebarDragGeometry({
       slots,
       orientation: 'vertical',
     })
+    if (isSidebarDragDebugEnabled()) {
+      const publishedTabIds = slots.map((slot) => slot.tabId)
+      const missingTabIds = publishTabsRef.current
+        .map((tab) => tab.tabId)
+        .filter((tabId) => !publishedTabIds.includes(tabId))
+      const signature = JSON.stringify({
+        missingTabIds,
+        publishedTabIds,
+        tabBarRect,
+      })
+      if (signature !== lastPublishedLayoutDebugSignatureRef.current || missingTabIds.length > 0) {
+        lastPublishedLayoutDebugSignatureRef.current = signature
+        logSidebarDragDebug('geometry:publish-target-layout', {
+          missingTabIds: summarizeIds(missingTabIds),
+          orientation: 'vertical',
+          publishedSlots: slots.slice(0, 16),
+          publishedTabIds: summarizeIds(publishedTabIds),
+          tabBarRect,
+          totalTabs: publishTabsRef.current.length,
+        })
+      }
+    }
   }, [])
 
   useEffect(() => {
@@ -476,6 +639,18 @@ export function useSidebarDragGeometry({
     ro.observe(strip)
     const scrollParent = strip.parentElement
     scrollParent?.addEventListener('scroll', updateLayoutCaches, { passive: true })
+    // The pinned groups section CSS-transitions its flow size (height/margin)
+    // during group pin/unpin previews, which moves the whole strip below it.
+    // Slot-change refreshes fire one frame into that transition and bake
+    // mid-flight positions into the prepared rects, so refresh again once the
+    // section settles. Transition events bubble to the scroll parent.
+    const handleSectionFlowTransitionSettled = (event: TransitionEvent) => {
+      const target = event.target as HTMLElement | null
+      if (!target?.classList?.contains('tabs-sidebar__pinned-groups-section')) return
+      updateLayoutCaches()
+    }
+    scrollParent?.addEventListener('transitionend', handleSectionFlowTransitionSettled)
+    scrollParent?.addEventListener('transitioncancel', handleSectionFlowTransitionSettled)
     window.addEventListener('resize', updateLayoutCaches)
     let lastScreenX = window.screenX
     let lastScreenY = window.screenY
@@ -489,6 +664,8 @@ export function useSidebarDragGeometry({
     return () => {
       ro.disconnect()
       scrollParent?.removeEventListener('scroll', updateLayoutCaches)
+      scrollParent?.removeEventListener('transitionend', handleSectionFlowTransitionSettled)
+      scrollParent?.removeEventListener('transitioncancel', handleSectionFlowTransitionSettled)
       window.removeEventListener('resize', updateLayoutCaches)
       window.clearInterval(pollIntervalId)
       if (frameCache.rafId !== null) {
@@ -881,12 +1058,31 @@ export function useSidebarDragGeometry({
       draggedItemId: string,
       direction: 'down' | 'up',
     ): number => {
-      return resolvePreparedSidebarBlockTargetIndex({
-        blockItems: preparedSidebarDragGeometryRef.current.blockItems,
+      const blockItems = preparedSidebarDragGeometryRef.current.blockItems
+      const targetIndex = resolvePreparedSidebarBlockTargetIndex({
+        blockItems,
         direction,
         draggedBounds,
         draggedItemId,
       })
+      if (isSidebarDragDebugEnabled()) {
+        logSidebarDragDebug('group-drag:block-target-resolve', {
+          blockItemCount: blockItems.length,
+          blockItems: summarizePreparedBlockItems(blockItems, draggedItemId),
+          crossedItems: summarizeCrossedBlockItems({
+            blockItems,
+            direction,
+            draggedBounds,
+            draggedItemId,
+          }),
+          direction,
+          draggedBounds,
+          draggedItemId,
+          targetIndex,
+          version: preparedSidebarDragGeometryVersionRef.current,
+        })
+      }
+      return targetIndex
     },
     [],
   )

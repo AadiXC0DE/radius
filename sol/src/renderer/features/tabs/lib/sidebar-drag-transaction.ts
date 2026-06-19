@@ -42,6 +42,8 @@ export type SidebarRuntimeTransformCommand = {
   transforms: ReadonlyMap<string, string>
 }
 
+export const SIDEBAR_FOOTER_RUNTIME_ROW_KEY = 'sidebar-footer:new-tab'
+
 export type PreparedSidebarDragTargetCommand = {
   runtimeCommand: SidebarRuntimeTransformCommand
   signature: SidebarDragTargetSignature
@@ -141,10 +143,14 @@ export function createSidebarRuntimeTransformCommand(
   projection: SidebarRowTransformProjection,
   targetLayout: SidebarRuntimeTransformTargetLayout | null = null,
   groupBackgroundHeights: ReadonlyMap<string, string> = new Map(),
+  footerTransformY: number | null = null,
 ): SidebarRuntimeTransformCommand {
   const transforms = new Map<string, string>()
   for (const [rowKey, transform] of projection.transforms) {
     transforms.set(rowKey, runtimeTransformTranslateY(transform.y))
+  }
+  if (footerTransformY !== null && Math.abs(footerTransformY) >= 0.5) {
+    transforms.set(SIDEBAR_FOOTER_RUNTIME_ROW_KEY, runtimeTransformTranslateY(footerTransformY))
   }
   return {
     groupBackgroundHeights: new Map(groupBackgroundHeights),
@@ -259,6 +265,7 @@ function buildSkippedMotionKeys(input: {
 }
 
 type SidebarDragTransactionProjectionResult = {
+  footerTransformY: number | null
   groupBackgroundHeights: ReadonlyMap<string, string>
   projection: SidebarRowTransformProjection
   targetLayout: SidebarRuntimeTransformTargetLayout | null
@@ -355,7 +362,9 @@ function computeSidebarDragTransactionProjectionResult<TabEntry extends { slotId
     pendingGroupDrop,
     slots: projectedSlots,
   })
+  const footerTransformY = projectedLayout.totalHeight - transaction.baseLayout.totalHeight
   return {
+    footerTransformY,
     groupBackgroundHeights: resolveRuntimeGroupBackgroundHeights(
       transaction.baseLayout,
       projectedLayout,
@@ -451,6 +460,7 @@ function addPreparedTargetCommand<TabEntry extends { slotId: string }>(
       result.projection,
       result.targetLayout,
       result.groupBackgroundHeights,
+      result.footerTransformY,
     ),
     signature,
   })

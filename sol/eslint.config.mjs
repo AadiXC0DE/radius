@@ -55,12 +55,16 @@ const nodeGlobals = {
   URL: 'readonly',
   __dirname: 'readonly',
   console: 'readonly',
+  clearInterval: 'readonly',
+  clearTimeout: 'readonly',
   exports: 'readonly',
   global: 'readonly',
   module: 'readonly',
   process: 'readonly',
   require: 'readonly',
   setImmediate: 'readonly',
+  setInterval: 'readonly',
+  setTimeout: 'readonly',
 }
 
 export default tseslint.config(

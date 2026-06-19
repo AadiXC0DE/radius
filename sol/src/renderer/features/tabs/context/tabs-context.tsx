@@ -25,6 +25,7 @@ import {
   type OpenChatPanelForActiveTabOptions,
   type OpenChatInCurrentTabOptions,
   type OpenChatInNewTabOptions,
+  type OpenOrFocusChatTabOptions,
   type OpenChatSplitOptions,
 } from '@renderer/features/tabs/hooks/use-chat-tab-routing'
 import {
@@ -37,7 +38,12 @@ import { useNewtabStartChatSubscription } from '@renderer/features/tabs/hooks/us
 import { usePendingOpenUrlQueue } from '@renderer/features/tabs/hooks/use-pending-open-url-queue'
 import { useProfileColorBridge } from '@renderer/features/tabs/hooks/use-profile-color-bridge'
 import { useAgentTabsBridge } from '@renderer/features/tabs/agent-tabs/use-agent-tabs-bridge'
+import { useWorktreeDialogs } from '@renderer/features/tabs/hooks/use-worktree-dialogs'
+import { useRenameChatDialog } from '@renderer/features/tabs/hooks/use-rename-chat-dialog'
+import { findChatTabConversationMatch } from '@renderer/features/tabs/lib/chat-tab-conversation-match'
+import { parseChatPageUrl } from '@shared/chat/chat-url'
 import { consumePendingImportedTabs } from '@renderer/features/profiles/lib/profile-window-actions'
+import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projects-store'
 import {
   useContentFetchWiring,
   type ContentFetchWebContentsLike,
@@ -57,16 +63,34 @@ import type {
 import type { BrowserShellRecentlyClosedEntryType } from '@shared/tabs/recently-closed'
 import { isNewtabUrl, NEWTAB_URL } from '@shared/internal-pages/urls'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import { resolvePinnedTabCloseShortcutTarget } from '@renderer/features/tabs/lib/pinned-tab-close-shortcut'
 import type { BrowserTabDisplayMetadata } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
 import {
-  deriveProjectChatTabGroupInputs,
-  type ProjectChatTabGroupInput,
+  createProjectRecord,
+  projectIdForRootPath,
 } from '@renderer/features/chat/lib/chat-project-domain'
+import type { ProjectRecord } from '@renderer/features/chat/context/chat-conversations-state'
 import { useChatTabRestore } from '@renderer/features/chat/tab-restore/use-chat-tab-restore'
 import {
   clearBenchmarkDiagnostics,
   getBenchmarkDiagnostics,
 } from '@renderer/features/tabs/lib/benchmark-diagnostics'
+import {
+  applyPageZoom,
+  PAGE_ZOOM_INDICATOR_EVENT,
+  type PageZoomCommand,
+  type PageZoomTarget,
+  zoomFactorToPercent,
+  zoomLevelToFactor,
+} from '@renderer/features/tabs/lib/page-zoom'
+import {
+  buildAttachedWorkspaceNewtabUrl,
+  projectToWorkspaceTabDescriptor,
+  type WorkspaceTabDescriptor,
+  workspaceIdForTabDescriptor,
+  workspaceLabelForTabDescriptor,
+} from '@renderer/features/tabs/lib/workspace-tab-descriptor'
+import { logShortcutDebug } from '@renderer/lib/shortcuts/shortcut-debug'
 
 export const DEFAULT_TAB_URL = NEWTAB_URL
 const OPEN_ACTIVE_SPLIT_MENU_EVENT = 'browser-shell:open-active-split-menu'
@@ -453,7 +477,7 @@ interface TabsContextProps {
   openChatSplit: (options?: OpenChatSplitOptions) => Promise<number | null>
   openChatInCurrentTab: (options?: OpenChatInCurrentTabOptions) => Promise<number | null>
   openChatInNewTab: (options?: OpenChatInNewTabOptions) => Promise<number | null>
-  openOrFocusChatTab: (options: { chatId: string; browserTabId?: number; seedPrompt?: string }) => Promise<number | null>
+  openOrFocusChatTab: (options: OpenOrFocusChatTabOptions) => Promise<number | null>
   openChatPanelForActiveTab: (options?: OpenChatPanelForActiveTabOptions) => Promise<number | null>
   focusSplitCell: (cellId: string) => Promise<void>
   closeSplitCell: (cellId: string) => Promise<void>
@@ -466,10 +490,25 @@ interface TabsContextProps {
     managed?: boolean
     collapsed?: boolean
     pinned?: boolean
+    projectId?: string
+    workspaceKind?: TabGroup['workspaceKind']
   }) => string | null
   addTabToGroup: (tabId: number, groupId: string, tabIndex?: number) => void
   addTabToGroupRight: (groupId: string) => Promise<number | null>
-  reconcileManagedProjectTabGroups: (projectGroups: readonly ProjectChatTabGroupInput[]) => void
+  attachProjectToBrowserTabAndGroup: (
+    browserTabId: number,
+    projectPath: string,
+    projectLabel?: string,
+    options?: {
+      workspaceKind?: TabGroup['workspaceKind']
+      workspaceId?: string
+      sourceProjectPath?: string
+    },
+  ) => void
+  detachProjectFromBrowserTabAndGroup: (browserTabId: number) => void
+  createWorktreeFromProjectGroup: (group: TabGroup) => void
+  deleteWorktreeFromProjectGroup: (group: TabGroup) => void
+  renameChatTab: (tabId: number) => void
   renameTabGroup: (groupId: string, name: string) => void
   toggleTabGroupCollapsed: (groupId: string) => void
   setTabGroupPinned: (groupId: string, pinned: boolean) => void
@@ -478,7 +517,7 @@ interface TabsContextProps {
   setTabPinned: (
     tabId: number,
     pinned: boolean,
-    options?: { index?: number | null; order?: readonly number[] },
+    options?: { index?: number | null; order?: readonly number[]; preserveOrder?: boolean },
   ) => void
   setTabMuted: (tabId: number, muted: boolean) => boolean
   deleteTabGroup: (groupId: string) => void
@@ -581,6 +620,7 @@ type TabsBarContextProps = Pick<
   | 'setActiveTab'
   | 'setTabPinned'
   | 'splitTabWithTab'
+  | 'splitTabWithNewTab'
   | 'focusSplitCell'
   | 'removeTab'
   | 'commitTabGroupTearOut'
@@ -591,6 +631,9 @@ type TabsBarContextProps = Pick<
   | 'createGroupWithTab'
   | 'addTabToGroup'
   | 'duplicateTab'
+  | 'createWorktreeFromProjectGroup'
+  | 'deleteWorktreeFromProjectGroup'
+  | 'renameChatTab'
   | 'renameTabGroup'
   | 'reload'
   | 'restoreLastRecentlyClosedEntry'
@@ -697,6 +740,19 @@ function useStableTabsBarTabSlots(tabSlots: TabSlotView[]): TabSlotView[] {
   return stableTabSlotsRef.current
 }
 
+function readPageZoomValue(
+  target: PageZoomTarget | null,
+  method: 'getZoomFactor' | 'getZoomLevel',
+): number | string | null {
+  const read = target?.[method]
+  if (typeof read !== 'function') return null
+  try {
+    return read.call(target)
+  } catch (error) {
+    return `<threw: ${error instanceof Error ? error.message : String(error)}>`
+  }
+}
+
 export function TabsContextProvider({
   children,
   initialUrl = DEFAULT_TAB_URL,
@@ -707,12 +763,17 @@ export function TabsContextProvider({
   const currentProfile = useCurrentProfile()
   const chatHost = useBrowserShellChatHost()
   const {
+    activeConversation,
     attachProjectToBrowserTab,
+    conversationFaviconStatusById,
     conversationsByScopeId,
     conversationHistoryByScopeId,
     detachProjectFromBrowserTab,
+    mode: chatPanelMode,
     projectsById,
+    removeBrowserTab,
     tabExtrasById,
+    updateConversationLabel,
   } = chatHost
   const handleImportedTabsConsumed = React.useCallback(() => {
     if (!currentProfile?.id) return
@@ -758,7 +819,6 @@ export function TabsContextProvider({
     activeTab?.url ?? runtime.browser.currentUrl,
     activeTab?.title ?? runtime.browser.title,
   )
-  const reconcileManagedProjectTabGroups = runtime.reconcileManagedProjectTabGroups
   const runtimeGetWebContentsById = runtime.getWebContentsById
   useChatTabDisplayMetadata(runtime)
 
@@ -769,20 +829,204 @@ export function TabsContextProvider({
     openOrFocusChatTab,
     openChatPanelForActiveTab,
   } = useChatTabRouting(runtime, activeTab)
+  React.useEffect(() => {
+    return window.browserShell.onOpenChatFromHistory((historyItem) => {
+      void openOrFocusChatTab({
+        chatId: historyItem.conversationId,
+        historyItem,
+      })
+    })
+  }, [openOrFocusChatTab])
   const activeTabExtras = activeTab ? tabExtrasById[activeTab.tabId] : null
-  const projectChatTabGroups = useMemo(
-    () =>
-      deriveProjectChatTabGroupInputs(runtime.browser.tabs, {
-        conversationsByScopeId,
-        conversationHistoryByScopeId,
-        projectsById,
-      }),
-    [conversationHistoryByScopeId, conversationsByScopeId, projectsById, runtime.browser.tabs],
+  const { openRenameChatDialog, renameChatDialog } = useRenameChatDialog({ updateConversationLabel })
+
+  // Resolve a chat tab to its backing conversation and open the rename dialog.
+  // The tab's title is derived from `conversation.label`, so we locate the
+  // conversation (open or history) by the id encoded in the tab URL and let the
+  // dialog commit through `updateConversationLabel`. Non-chat tabs and fresh
+  // "New Chat" tabs (no id) are ignored. A missing conversation row means the
+  // menu request and renderer state diverged, so keep that edge observable.
+  const renameChatTab = React.useCallback((tabId: number) => {
+    const tab = runtime.browser.tabs.find((candidate) => candidate.tabId === tabId)
+    const chatId = parseChatPageUrl(tab?.url)
+    if (!chatId) return
+    const match = findChatTabConversationMatch(chatId, {
+      conversationsByScopeId,
+      conversationHistoryByScopeId,
+    })
+    if (!match) {
+      console.warn(
+        '[tabs] cannot rename chat tab; conversation not found in renderer state',
+        { tabId, chatId },
+      )
+      return
+    }
+    openRenameChatDialog({
+      scopeId: match.scopeId,
+      conversationId: chatId,
+      currentLabel: match.conversation.label,
+    })
+  }, [conversationHistoryByScopeId, conversationsByScopeId, openRenameChatDialog, runtime.browser.tabs])
+
+  const organizeTabIntoProjectGroup = React.useCallback((tabId: number, project: ProjectRecord) => {
+    const existingGroup = runtime.tabGroups.find((group) =>
+      group.kind === 'project-chat' &&
+      group.projectId === project.id
+    )
+    if (existingGroup?.tabIds.includes(tabId)) return
+    if (existingGroup) {
+      runtime.addTabToGroup(tabId, existingGroup.id, existingGroup.tabIds.length)
+      return
+    }
+    runtime.createGroupWithTab(tabId, {
+      name: project.label,
+      kind: 'project-chat',
+      managed: false,
+      pinned: true,
+      projectId: project.id,
+      workspaceKind: project.kind,
+    })
+  }, [runtime])
+
+  const attachWorkspaceToBrowserTab = React.useCallback((
+    browserTabId: number,
+    workspace: WorkspaceTabDescriptor,
+  ): ProjectRecord => {
+    const label = workspaceLabelForTabDescriptor(workspace)
+    const workspaceId = workspaceIdForTabDescriptor(workspace)
+    attachProjectToBrowserTab(browserTabId, workspace.rootPath, label, {
+      workspaceKind: workspace.kind,
+      workspaceId,
+      sourceProjectPath: workspace.sourceProjectPath,
+    })
+    recentProjectsStore.recordProjectOpen(workspace.rootPath, label, {
+      kind: workspace.kind,
+      workspaceId,
+      sourceProjectPath: workspace.sourceProjectPath,
+    })
+    return createProjectRecord(
+      workspace.rootPath,
+      label,
+      Date.now(),
+      projectsById[projectIdForRootPath(workspace.rootPath)],
+      {
+        kind: workspace.kind,
+        workspaceId,
+        sourceProjectPath: workspace.sourceProjectPath,
+      },
+    )
+  }, [attachProjectToBrowserTab, projectsById])
+
+  const attachWorkspaceToBrowserTabAndGroup = React.useCallback((
+    browserTabId: number,
+    workspace: WorkspaceTabDescriptor,
+  ) => {
+    const project = attachWorkspaceToBrowserTab(browserTabId, workspace)
+    organizeTabIntoProjectGroup(browserTabId, project)
+  }, [attachWorkspaceToBrowserTab, organizeTabIntoProjectGroup])
+
+  const attachProjectToBrowserTabAndGroup = React.useCallback((
+    browserTabId: number,
+    projectPath: string,
+    projectLabel?: string,
+    options?: Parameters<typeof attachProjectToBrowserTab>[3],
+  ) => {
+    attachWorkspaceToBrowserTabAndGroup(browserTabId, {
+      rootPath: projectPath,
+      label: projectLabel ?? '',
+      kind: options?.workspaceKind,
+      workspaceId: options?.workspaceId,
+      sourceProjectPath: options?.sourceProjectPath,
+    })
+  }, [attachWorkspaceToBrowserTabAndGroup])
+
+  const shouldPreserveActiveStreamingChat = useMemo(() => {
+    const conversationId = activeConversation?.conversation.id
+    if (!conversationId) return false
+    if (conversationFaviconStatusById[conversationId] !== 'streaming') return false
+    return chatPanelMode === 'fullscreen' || parseChatPageUrl(activeTabUrl) === conversationId
+  }, [
+    activeConversation?.conversation.id,
+    activeTabUrl,
+    chatPanelMode,
+    conversationFaviconStatusById,
+  ])
+
+  const openWorkspaceTab = React.useCallback(async (
+    workspace: WorkspaceTabDescriptor,
+    options: { activate?: boolean } = {},
+  ): Promise<number | null> => {
+    const tabId = await runtime.createTab(buildAttachedWorkspaceNewtabUrl(workspace), false)
+    if (tabId === null) return null
+    removeBrowserTab(tabId)
+    attachWorkspaceToBrowserTabAndGroup(tabId, workspace)
+    if (options.activate !== false) {
+      await runtime.switchTab(tabId)
+    }
+    return tabId
+  }, [attachWorkspaceToBrowserTabAndGroup, removeBrowserTab, runtime])
+
+  const openCreatedWorktreeTab = React.useCallback(
+    (workspace: WorkspaceTabDescriptor) =>
+      openWorkspaceTab(workspace, { activate: !shouldPreserveActiveStreamingChat }),
+    [openWorkspaceTab, shouldPreserveActiveStreamingChat],
   )
 
-  React.useEffect(() => {
-    reconcileManagedProjectTabGroups(projectChatTabGroups)
-  }, [projectChatTabGroups, reconcileManagedProjectTabGroups])
+  const handleWorktreeDeleted = React.useCallback((groupId: string, rootPath: string) => {
+    // The folder is gone — close the projected group (and its tabs) and drop
+    // the workspace from the recent list so it can't be reopened.
+    runtime.deleteTabGroup(groupId)
+    recentProjectsStore.remove(rootPath)
+  }, [runtime])
+
+  const {
+    createWorktreeFromProjectGroup,
+    deleteWorktreeFromProjectGroup,
+    worktreeDialogs,
+  } = useWorktreeDialogs({
+    openWorkspaceTab: openCreatedWorktreeTab,
+    onWorktreeDeleted: handleWorktreeDeleted,
+    projectsById,
+    tabExtrasById,
+  })
+
+  const detachProjectFromBrowserTabAndGroup = React.useCallback((browserTabId: number) => {
+    const projectPath = tabExtrasById[browserTabId]?.projectPath
+    const projectId = projectPath ? projectIdForRootPath(projectPath) : null
+    const projectGroup = projectId
+      ? runtime.tabGroups.find((group) =>
+          group.projectId === projectId &&
+          group.tabIds.includes(browserTabId)
+        )
+      : null
+    detachProjectFromBrowserTab(browserTabId)
+    if (projectGroup) runtime.ungroupTab(browserTabId)
+  }, [detachProjectFromBrowserTab, runtime, tabExtrasById])
+
+  const addTab = React.useCallback(async (url?: string) => {
+    const tabId = await runtime.addTab(url)
+    if (tabId !== null) removeBrowserTab(tabId)
+    return tabId
+  }, [removeBrowserTab, runtime])
+
+  const addTabToRight = React.useCallback(async (tabId: number) => {
+    const createdTabId = await runtime.addTabToRight(tabId)
+    if (createdTabId !== null) removeBrowserTab(createdTabId)
+    return createdTabId
+  }, [removeBrowserTab, runtime])
+
+  const addTabToGroupRight = React.useCallback(async (groupId: string) => {
+    const group = runtime.tabGroups.find((candidate) => candidate.id === groupId)
+    if (group?.projectId) {
+      const project = projectsById[group.projectId]
+      if (project) {
+        return openWorkspaceTab(projectToWorkspaceTabDescriptor(project), { activate: true })
+      }
+    }
+    const tabId = await runtime.addTabToGroupRight(groupId)
+    if (tabId !== null) removeBrowserTab(tabId)
+    return tabId
+  }, [openWorkspaceTab, projectsById, removeBrowserTab, runtime])
 
   useActiveTabHostSync(runtime.browser.tabs, activeTab)
   useChatInternalPageBridge({
@@ -793,8 +1037,8 @@ export function TabsContextProvider({
   })
   useNewtabStartChatSubscription(openChatInCurrentTab)
   useNewtabAttachProjectSubscription(
-    attachProjectToBrowserTab,
-    detachProjectFromBrowserTab,
+    attachProjectToBrowserTabAndGroup,
+    detachProjectFromBrowserTabAndGroup,
     runtimeGetWebContentsById,
   )
   // Project-git keeps its own bidirectional bridge because the branch
@@ -859,10 +1103,21 @@ export function TabsContextProvider({
   // whenever an embedded <contentview> tab had focus, because compositor-
   // native tabs don't surface keys to the host renderer.
   useBrowserShortcut('tabs.new', () => {
-    void runtime.addTab()
+    void addTab()
   })
   useBrowserShortcut('tabs.close', () => {
     if (!activeTab) return
+    const pinnedCloseShortcutTarget = resolvePinnedTabCloseShortcutTarget(
+      activeTab,
+      runtime.browser.tabs,
+      runtime.splitLayout,
+    )
+    if (pinnedCloseShortcutTarget !== undefined) {
+      if (pinnedCloseShortcutTarget !== null) {
+        void runtime.switchTab(pinnedCloseShortcutTarget)
+      }
+      return
+    }
     void runtime.closeTab(activeTab.tabId)
   })
   useBrowserShortcut('tabs.reopen-closed', () => {
@@ -877,6 +1132,75 @@ export function TabsContextProvider({
   })
   useBrowserShortcut('tabs.reload-bypass-cache', () => {
     runtime.reload({ bypassCache: true })
+  })
+
+  const pageZoomIndicatorSequenceRef = React.useRef(0)
+  const runPageZoom = React.useCallback((command: PageZoomCommand) => {
+    const activeWebContents = runtime.activeWebContents
+    if (!activeWebContents) {
+      logShortcutDebug('tabs.pageZoom', {
+        command,
+        targetKind: 'none',
+        activeWebContentsId: null,
+        url: null,
+        applied: false,
+        error: 'missing-active-web-contents',
+      })
+      return
+    }
+
+    const target = activeWebContents as PageZoomTarget & {
+      id?: number
+      url?: string
+    }
+    const beforeFactor = readPageZoomValue(target, 'getZoomFactor')
+    const beforeLevel = readPageZoomValue(target, 'getZoomLevel')
+    const applied = applyPageZoom(target, command)
+    const afterFactor = readPageZoomValue(target, 'getZoomFactor')
+    const afterLevel = readPageZoomValue(target, 'getZoomLevel')
+    const afterFactorNumber = typeof afterFactor === 'number' ? afterFactor : null
+    const afterLevelNumber = typeof afterLevel === 'number' ? afterLevel : null
+    const zoomPercent = afterFactorNumber !== null
+      ? zoomFactorToPercent(afterFactorNumber)
+      : afterLevelNumber !== null
+        ? zoomFactorToPercent(zoomLevelToFactor(afterLevelNumber))
+        : null
+    logShortcutDebug('tabs.pageZoom', {
+      command,
+      targetKind: 'webContents-handle',
+      activeWebContentsId: activeWebContents.id,
+      url: activeWebContents.url ?? null,
+      hasGetZoomFactor: typeof target?.getZoomFactor === 'function',
+      hasSetZoomFactor: typeof target?.setZoomFactor === 'function',
+      hasGetZoomLevel: typeof target?.getZoomLevel === 'function',
+      hasSetZoomLevel: typeof target?.setZoomLevel === 'function',
+      beforeFactor,
+      afterFactor,
+      beforeLevel,
+      afterLevel,
+      applied,
+    })
+    if (applied && zoomPercent !== null) {
+      pageZoomIndicatorSequenceRef.current += 1
+      window.dispatchEvent(new CustomEvent(PAGE_ZOOM_INDICATOR_EVENT, {
+        detail: {
+          sequence: pageZoomIndicatorSequenceRef.current,
+          tabId: activeWebContents.id,
+          command,
+          zoomPercent,
+        },
+      }))
+    }
+  }, [runtime])
+
+  useBrowserShortcut('page.zoom-reset', () => {
+    runPageZoom('reset')
+  })
+  useBrowserShortcut('page.zoom-in', () => {
+    runPageZoom('in')
+  })
+  useBrowserShortcut('page.zoom-out', () => {
+    runPageZoom('out')
   })
   useBrowserShortcut('tabs.split', () => {
     window.dispatchEvent(new CustomEvent(OPEN_ACTIVE_SPLIT_MENU_EVENT))
@@ -932,8 +1256,8 @@ export function TabsContextProvider({
     subscribeContentViewChange: runtime.subscribeContentViewChange,
     updateWebContentsObservedState: runtime.updateWebContentsObservedState,
     setTabDisplayMetadata: runtime.setTabDisplayMetadata,
-    addTab: runtime.addTab,
-    addTabToRight: runtime.addTabToRight,
+    addTab,
+    addTabToRight,
     duplicateTab: runtime.duplicateTab,
     removeTab: runtime.closeTab,
     closeOtherTabs: runtime.closeOtherTabs,
@@ -961,8 +1285,12 @@ export function TabsContextProvider({
     setSplitSizes: runtime.setSplitSizes,
     createGroupWithTab: runtime.createGroupWithTab,
     addTabToGroup: runtime.addTabToGroup,
-    addTabToGroupRight: runtime.addTabToGroupRight,
-    reconcileManagedProjectTabGroups: runtime.reconcileManagedProjectTabGroups,
+    addTabToGroupRight,
+    attachProjectToBrowserTabAndGroup,
+    detachProjectFromBrowserTabAndGroup,
+    createWorktreeFromProjectGroup,
+    deleteWorktreeFromProjectGroup,
+    renameChatTab,
     renameTabGroup: runtime.renameTabGroup,
     toggleTabGroupCollapsed: runtime.toggleTabGroupCollapsed,
     setTabGroupPinned: runtime.setTabGroupPinned,
@@ -1003,6 +1331,8 @@ export function TabsContextProvider({
   }), [
     activeTab,
     activeTabId,
+    addTab,
+    addTabToRight,
     bookmark,
     openChatInCurrentTab,
     openChatInNewTab,
@@ -1012,9 +1342,13 @@ export function TabsContextProvider({
     popoverPreviewTabId,
     runtime.activeCellId,
     runtime.activeWebContents,
+    addTabToGroupRight,
+    attachProjectToBrowserTabAndGroup,
+    createWorktreeFromProjectGroup,
+    deleteWorktreeFromProjectGroup,
+    detachProjectFromBrowserTabAndGroup,
+    renameChatTab,
     runtime.addTabToGroup,
-    runtime.addTabToGroupRight,
-    runtime.addTabToRight,
     runtime.beginTabGroupTearOutPreview,
     runtime.beginTabTearOutLift,
     runtime.beginTabTearOutPreview,
@@ -1033,7 +1367,6 @@ export function TabsContextProvider({
     runtime.commitTabTearOut,
     runtime.copyCurrentUrl,
     runtime.createGroupWithTab,
-    runtime.createTab,
     runtime.deleteTabGroup,
     runtime.discardTabTearOutPrime,
     runtime.duplicateTab,
@@ -1052,7 +1385,6 @@ export function TabsContextProvider({
     runtime.openAdvancedSettings,
     runtime.openPrintPreview,
     runtime.primeTabTearOutPreview,
-    runtime.reconcileManagedProjectTabGroups,
     runtime.reload,
     runtime.renameTabGroup,
     runtime.reorderTab,
@@ -1175,9 +1507,9 @@ export function TabsContextProvider({
   const tabsBarActionRef = React.useRef<TabsBarContextActionProps | null>(null)
   tabsBarActionRef.current = {
     getWebContentsById: runtime.getWebContentsById,
-    addTab: runtime.createTab,
-    addTabToRight: runtime.addTabToRight,
-    addTabToGroupRight: runtime.addTabToGroupRight,
+    addTab,
+    addTabToRight,
+    addTabToGroupRight,
     beginTabGroupTearOutPreview: runtime.beginTabGroupTearOutPreview,
     beginTabTearOutLift: runtime.beginTabTearOutLift,
     beginTabTearOutPreview: runtime.beginTabTearOutPreview,
@@ -1191,6 +1523,7 @@ export function TabsContextProvider({
     setActiveTab: runtime.switchTab,
     setTabPinned: runtime.setTabPinned,
     splitTabWithTab: runtime.splitTabWithTab,
+    splitTabWithNewTab: runtime.splitTabWithNewTab,
     focusSplitCell: runtime.focusSplitCell,
     removeTab: runtime.closeTab,
     commitTabGroupTearOut: runtime.commitTabGroupTearOut,
@@ -1200,6 +1533,9 @@ export function TabsContextProvider({
     closeTabsToRightOfGroup: runtime.closeTabsToRightOfGroup,
     createGroupWithTab: runtime.createGroupWithTab,
     addTabToGroup: runtime.addTabToGroup,
+    createWorktreeFromProjectGroup,
+    deleteWorktreeFromProjectGroup,
+    renameChatTab,
     duplicateTab: runtime.duplicateTab,
     renameTabGroup: runtime.renameTabGroup,
     reload: runtime.reload,
@@ -1242,6 +1578,7 @@ export function TabsContextProvider({
       setActiveTab: (...args) => currentActions().setActiveTab(...args),
       setTabPinned: (...args) => currentActions().setTabPinned(...args),
       splitTabWithTab: (...args) => currentActions().splitTabWithTab(...args),
+      splitTabWithNewTab: (...args) => currentActions().splitTabWithNewTab(...args),
       focusSplitCell: (...args) => currentActions().focusSplitCell(...args),
       removeTab: (...args) => currentActions().removeTab(...args),
       commitTabGroupTearOut: (...args) => currentActions().commitTabGroupTearOut(...args),
@@ -1252,6 +1589,9 @@ export function TabsContextProvider({
       createGroupWithTab: (...args) => currentActions().createGroupWithTab(...args),
       addTabToGroup: (...args) => currentActions().addTabToGroup(...args),
       duplicateTab: (...args) => currentActions().duplicateTab(...args),
+      createWorktreeFromProjectGroup: (...args) => currentActions().createWorktreeFromProjectGroup(...args),
+      deleteWorktreeFromProjectGroup: (...args) => currentActions().deleteWorktreeFromProjectGroup(...args),
+      renameChatTab: (...args) => currentActions().renameChatTab(...args),
       renameTabGroup: (...args) => currentActions().renameTabGroup(...args),
       reload: (...args) => currentActions().reload(...args),
       restoreLastRecentlyClosedEntry: (...args) => currentActions().restoreLastRecentlyClosedEntry(...args),
@@ -1294,6 +1634,8 @@ export function TabsContextProvider({
         <TabsFrameContext.Provider value={tabsFrameContextValue}>
           <TabsBarContext.Provider value={tabsBarContextValue}>
             {children}
+            {worktreeDialogs}
+            {renameChatDialog}
           </TabsBarContext.Provider>
         </TabsFrameContext.Provider>
       </TabsFrameActionContext.Provider>

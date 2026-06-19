@@ -4,6 +4,7 @@ import type {
 } from 'react'
 
 import {
+  SidebarAudioIndicator,
   SidebarCloseIcon,
   SidebarFavicon,
 } from '@renderer/features/tabs/components/tabs-sidebar-primitives'
@@ -11,6 +12,7 @@ import { BrowserChromeTitleText } from '@renderer/features/tabs/components/brows
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import {
   getBrowserTabChromeTitle,
+  getBrowserTabChromeTitleAnimationIdentity,
   shouldAnimateBrowserTabChromeTitle,
 } from '@renderer/features/tabs/lib/browser-tab-title'
 import { isTabSlotLeafActive } from '@renderer/features/tabs/lib/tab-slot-active-state'
@@ -64,9 +66,11 @@ export function TabsSidebarSplitSegments({
                   <SidebarFavicon src={childFavicon} variant="split" />
                   <BrowserChromeTitleText
                     animateFromNewChat={shouldAnimateBrowserTabChromeTitle(childTab)}
+                    animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}
                     className="tabs-sidebar__split-title"
                     title={childTitle}
                   />
+                  <SidebarAudioIndicator audible={childTab?.audible === true} />
                 </button>
                 <button
                   type="button"
@@ -87,9 +91,11 @@ export function TabsSidebarSplitSegments({
                   <SidebarFavicon src={childFavicon} variant="split" />
                   <BrowserChromeTitleText
                     animateFromNewChat={shouldAnimateBrowserTabChromeTitle(childTab)}
+                    animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}
                     className="tabs-sidebar__split-title"
                     title={childTitle}
                   />
+                  <SidebarAudioIndicator audible={childTab?.audible === true} />
                 </span>
                 <span className="tabs-sidebar__split-close">
                   <SidebarCloseIcon />

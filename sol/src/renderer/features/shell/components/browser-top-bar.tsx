@@ -9,15 +9,16 @@ import type { UseBookmarkStateResult } from '@renderer/features/bookmarks/hooks/
 import Tooltip from '@renderer/components/native-tooltip'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import { useDragOrClick } from '@renderer/shared/hooks/use-drag-or-click'
-import { resolvePageTopBarTint } from '@renderer/features/shell/lib/page-topbar-tint'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/lib/tab-manager'
+import type { PageZoomIndicatorState } from '@shared/page-zoom'
 import {
   buildNavigationHistoryMenuEntries,
   goToNavigationHistoryIndex,
 } from '@renderer/features/navigation/lib/navigation-history-menu'
 import type { NavigationHistoryDirection } from '@shared/navigation/contracts'
 import { BrowserFrameBenchmarkProfiler } from '@renderer/features/shell/components/browser-frame-benchmark-profiler'
+import { CHROME_HISTORY_URL } from '@shared/internal-pages/urls'
 
 const iconButtonClass = (disabled: boolean) =>
   `flex size-7 items-center justify-center rounded-md transition-colors ${
@@ -57,6 +58,7 @@ interface BrowserTopBarProps {
   pageThemeColor?: string | null
   isLoading: boolean
   loadProgress?: number
+  pageZoomIndicator?: PageZoomIndicatorState | null
   canGoBack: boolean
   canGoForward: boolean
   onSubmit: (value: string) => void
@@ -81,6 +83,8 @@ interface BrowserTopBarProps {
   tabs?: BrowserTab[]
   getTabs?: () => readonly BrowserTab[]
   activeTabId?: number | null
+  splitMenuSourceTabId?: number | null
+  splitMenuExcludedTabIds?: readonly number[]
   extensionActionTab?: BrowserTab | null
   onPopoverPreviewTab?: (tabId: number | null) => void
   onSwitchToTab?: (tabId: number) => Promise<void> | void
@@ -121,9 +125,9 @@ export default function BrowserTopBar({
   displayPathLabel = null,
   displayPathLabelTrailingSlash = false,
   url,
-  pageThemeColor = null,
   isLoading,
   loadProgress,
+  pageZoomIndicator = null,
   canGoBack,
   canGoForward,
   onSubmit,
@@ -148,6 +152,8 @@ export default function BrowserTopBar({
   tabs,
   getTabs,
   activeTabId,
+  splitMenuSourceTabId,
+  splitMenuExcludedTabIds,
   extensionActionTab,
   onPopoverPreviewTab,
   onSwitchToTab,
@@ -169,10 +175,6 @@ export default function BrowserTopBar({
 }: BrowserTopBarProps) {
   const newtabBookmarks = newtabBookmarkItems ?? []
   const showNewtabBookmarksBar = typeof newtabBookmarkItems !== 'undefined'
-  const pageTint = React.useMemo(
-    () => resolvePageTopBarTint(pageThemeColor, url),
-    [pageThemeColor, url],
-  )
   const reloadAddressBar = React.useCallback(() => {
     onReload()
   }, [onReload])
@@ -218,37 +220,23 @@ export default function BrowserTopBar({
 
       if (typeof result?.index === 'number') {
         goToNavigationHistoryIndex(webContents, result.index)
+      } else if (result?.action === 'show-full-history') {
+        onSubmit(CHROME_HISTORY_URL)
       }
       return true
     },
-    [webContents],
+    [onSubmit, webContents],
   )
 
   return (
     <>
       <div
         className={`browser-top-bar relative z-10 w-full overflow-visible rounded-t-md py-[3px] transition-all duration-200 ease-in-out ${
-          showNewtabBookmarksBar || pageTint ? '' : 'border-b'
+          showNewtabBookmarksBar ? '' : 'border-b'
         }`}
         style={{
-          borderColor: pageTint?.borderColor ?? 'var(--theme-border-subtle)',
-          background: pageTint?.background ?? 'var(--theme-surface-chrome)',
-          ...(pageTint
-            ? {
-                ['--browser-page-theme-color' as string]: pageTint.color,
-                ['--browser-bookmarks-bar-bg' as string]: pageTint.bookmarksBackground,
-                ['--browser-bookmarks-bar-border' as string]: pageTint.bookmarksBorderColor,
-                ['--browser-chrome-icon' as string]: pageTint.mutedForegroundColor,
-                ['--browser-chrome-icon-hover' as string]: pageTint.foregroundColor,
-                ['--browser-chrome-icon-disabled' as string]: pageTint.disabledForegroundColor,
-                ['--browser-chrome-hover-bg' as string]: pageTint.hoverBackground,
-                ['--theme-fg-primary' as string]: pageTint.foregroundColor,
-                ['--theme-fg-muted' as string]: pageTint.mutedForegroundColor,
-                ['--theme-fg-disabled' as string]: pageTint.disabledForegroundColor,
-                ['--theme-surface-input' as string]: pageTint.surfaceInput,
-                ['--theme-surface-input-hover' as string]: pageTint.surfaceInputHover,
-              }
-            : {}),
+          borderColor: 'var(--theme-border-subtle)',
+          background: 'var(--theme-surface-chrome)',
         }}
         onPointerDown={handleTopBarPointerDown}
       >
@@ -307,6 +295,7 @@ export default function BrowserTopBar({
               url={url}
               isLoading={isLoading}
               loadProgress={loadProgress}
+              pageZoomIndicator={pageZoomIndicator}
               onSubmit={onSubmit}
               webContents={webContents}
               onReload={reloadAddressBar}
@@ -326,6 +315,8 @@ export default function BrowserTopBar({
               tabs={tabs}
               getTabs={getTabs}
               activeTabId={activeTabId}
+              splitMenuSourceTabId={splitMenuSourceTabId}
+              splitMenuExcludedTabIds={splitMenuExcludedTabIds}
               onPopoverPreviewTab={onPopoverPreviewTab}
               onSwitchToTab={onSwitchToTab}
               onSplitWithTab={onSplitWithTab}
@@ -410,6 +401,7 @@ export default function BrowserTopBar({
           <BookmarksBar
             items={newtabBookmarks}
             onOpenUrl={onSubmit}
+            host={webContents}
             faviconSource={webContents}
           />
         </BrowserFrameBenchmarkProfiler>

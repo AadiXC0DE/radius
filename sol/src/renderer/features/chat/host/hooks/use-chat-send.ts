@@ -1,12 +1,17 @@
 import * as React from 'react'
 
-import type { BrowserTabAttachmentDescriptor, ChatMessageMetadata, MentionContextDescriptor } from '@inspector/contracts'
+import type {
+  BrowserTabAttachmentDescriptor,
+  ChatAttachment,
+  ChatMessageMetadata,
+  MentionContextDescriptor,
+} from '@inspector/contracts'
 import type { SendMessageOptions } from '@inspector/chat-core'
 import type { BrowserShellChatContextPayload } from '@shared/chat/contracts'
 
 import { maybeGenerateConversationTitle } from '@renderer/features/chat/services/chat-title-service'
 import {
-  getStoredImageAttachmentDataUrl,
+  materializeImageAttachmentsForSend,
   stripTransientAttachmentData,
   type BrowserShellImageAttachment,
 } from '@renderer/features/chat/input/browser-shell-image-attachments'
@@ -34,9 +39,7 @@ interface UseChatSendOptions {
   activeConversation: ActiveConversationIdentity
   chatContext: BrowserShellChatContextPayload
   pendingSeed: string | null
-  readyAttachments: BrowserShellImageAttachment[]
-  hasPendingAttachments: boolean
-  hasErroredAttachments: boolean
+  imageAttachments: BrowserShellImageAttachment[]
   clearAttachments: () => void
   persistInput: (value: string) => void
   updateConversationLabel: (scopeId: string, conversationId: string, label: string) => void
@@ -72,6 +75,7 @@ interface SendTextOptions {
    * to its label.
    */
   htmlContent?: string
+  imageAttachments?: ChatAttachment[]
 }
 
 export interface PreparedChatSend {
@@ -83,6 +87,15 @@ export interface PreparedChatSend {
 
 interface PrepareSendRequest {
   text: string
+}
+
+function preparedRuntimeMetadata(
+  chatContext: BrowserShellChatContextPayload,
+): Pick<ChatMessageMetadata, 'provider' | 'model'> {
+  return {
+    provider: chatContext.runtime.provider,
+    model: chatContext.runtime.model,
+  }
 }
 
 export function useChatSend(options: UseChatSendOptions): {
@@ -102,7 +115,12 @@ export function useChatSend(options: UseChatSendOptions): {
   handleSend: (input: string) => Promise<void>
   handleSendWithContent: (content: { text: string; html: string }) => Promise<void>
   handleSteerWithContent: (content: { text: string; html: string }) => Promise<boolean>
-  handleSendSeed: (seed: string, mentionContexts?: MentionContextDescriptor[], htmlContent?: string) => void
+  handleSendSeed: (
+    seed: string,
+    mentionContexts?: MentionContextDescriptor[],
+    htmlContent?: string,
+    imageAttachments?: ChatAttachment[],
+  ) => void
 } {
   const optionsRef = useLatestRef(options)
 
@@ -114,24 +132,18 @@ export function useChatSend(options: UseChatSendOptions): {
     ): Promise<PreparedChatSend | null> => {
       const opts = optionsRef.current
       const {
-        readyAttachments,
-        hasPendingAttachments,
-        hasErroredAttachments,
+        imageAttachments,
       } = opts
 
       const trimmed = text.trim()
-      if (hasPendingAttachments || hasErroredAttachments) return null
-      if (!trimmed && readyAttachments.length === 0) return null
+      const seededAttachmentsWithData = (sendOptions.imageAttachments ?? []).filter(
+        (attachment): attachment is ChatAttachment & { dataUrl: string } =>
+          typeof attachment.dataUrl === 'string' && attachment.dataUrl.length > 0,
+      )
+      if (!trimmed && imageAttachments.length === 0 && seededAttachmentsWithData.length === 0) return null
 
-      const attachmentsWithData = (
-        await Promise.all(
-          readyAttachments.map(async (attachment) => {
-            const dataUrl = await getStoredImageAttachmentDataUrl(attachment.id)
-            if (!dataUrl) return null
-            return { ...attachment.metadata, dataUrl }
-          }),
-        )
-      ).filter((attachment): attachment is NonNullable<typeof attachment> => Boolean(attachment))
+      const storedAttachmentsWithData = await materializeImageAttachmentsForSend(imageAttachments)
+      const attachmentsWithData = [...storedAttachmentsWithData, ...seededAttachmentsWithData]
 
       const attachmentMetadata = stripTransientAttachmentData(attachmentsWithData)
       const attachmentNote = buildAttachmentNote(attachmentMetadata)
@@ -219,7 +231,10 @@ export function useChatSend(options: UseChatSendOptions): {
 
       const input = {
         text: prepared.text,
-        metadata: prepared.metadata,
+        metadata: {
+          ...prepared.metadata,
+          ...preparedRuntimeMetadata(chatContext),
+        },
       }
       if (prepareSend) {
         await sendMessageWithPreflight(input, {
@@ -245,6 +260,7 @@ export function useChatSend(options: UseChatSendOptions): {
           text: prepared.text,
           metadata: {
             ...prepared.metadata,
+            ...preparedRuntimeMetadata(optionsRef.current.chatContext),
             delivery: 'steer',
           },
         },
@@ -311,8 +327,13 @@ export function useChatSend(options: UseChatSendOptions): {
   )
 
   const handleSendSeed = React.useCallback(
-    (seed: string, mentionContexts: MentionContextDescriptor[] = [], htmlContent?: string) => {
-      void handleSendText(seed, mentionContexts, { htmlContent })
+    (
+      seed: string,
+      mentionContexts: MentionContextDescriptor[] = [],
+      htmlContent?: string,
+      imageAttachments?: ChatAttachment[],
+    ) => {
+      void handleSendText(seed, mentionContexts, { htmlContent, imageAttachments })
     },
     [handleSendText],
   )

@@ -1,4 +1,4 @@
-import { ChevronDown, Folder, X } from 'lucide-react'
+import { ChevronDown, FolderClosed, FolderOpen, SquarePen, X } from 'lucide-react'
 
 import { SidebarGroupFaviconPreview } from '@renderer/features/tabs/components/tabs-sidebar-primitives'
 import {
@@ -10,6 +10,7 @@ import {
   resolveSidebarPendingGroupDropVisualGroupId,
 } from '@renderer/features/tabs/lib/sidebar-pending-group-drop'
 import { isTabGroupVisiblyActive } from '@renderer/features/tabs/lib/tab-slot-active-state'
+import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import type {
   SidebarStyle,
   TabsSidebarGroupHeaderRowItem,
@@ -40,6 +41,7 @@ export function TabsSidebarGroupHeaderRow({
   const groupPreviewVariant = 'grid'
   const isEditing = state.editingTabGroupId === item.group.id && !item.group.managed
   const isDraggingGroup = state.draggingGroupVisual?.groupId === item.group.id
+  const isNormalGroupDragPreview = state.normalGroupDragPreviewGroupId === item.group.id
   const isTornOutGroup = state.tornOutGroupId === item.group.id
   const groupDragVisualOffsetY =
     isDraggingGroup ? state.draggingGroupVisual?.offsetY ?? 0 : 0
@@ -57,10 +59,14 @@ export function TabsSidebarGroupHeaderRow({
   const backgroundSuppressedGroupId = resolveSidebarPendingGroupDropSuppressedGroupId(state.pendingGroupDrop)
   const groupHasPendingDrop = pendingDropVisualGroupId === item.group.id
   const groupBackgroundIsSuppressed = backgroundSuppressedGroupId === item.group.id
-  const isProjectGroup = item.group.kind === 'project-chat'
+  const hasProjectMetadata = typeof item.group.projectId === 'string' && item.group.projectId.length > 0
+  const isWorktreeProjectGroup = hasProjectMetadata && item.group.workspaceKind === 'worktree'
   const isDraggingTabFromGroup =
     state.draggingTabId !== null && item.group.tabIds.includes(state.draggingTabId)
-  const headerDataActive = !groupBackgroundIsSuppressed && !isDraggingGroup && !isTornOutGroup && groupIsActive ? 'true' : 'false'
+  const headerDataActive =
+    !groupBackgroundIsSuppressed && !isTornOutGroup && (groupIsActive || isDraggingGroup)
+      ? 'true'
+      : 'false'
   const headerDataHovered =
     !groupBackgroundIsSuppressed &&
     (!state.isTabDragInProgress || isDraggingTabFromGroup) &&
@@ -85,6 +91,7 @@ export function TabsSidebarGroupHeaderRow({
       data-drag-state={isDraggingGroup ? 'dragging' : undefined}
       data-group-id={item.group.id}
       data-hovered={headerDataHovered}
+      data-normal-group-preview={isNormalGroupDragPreview ? 'true' : undefined}
       data-pending-drop={groupHasPendingDrop ? 'true' : 'false'}
       data-row-kind="group-header"
       data-torn-out={isTornOutGroup ? 'true' : 'false'}
@@ -99,19 +106,25 @@ export function TabsSidebarGroupHeaderRow({
       <div
         className="tabs-sidebar__group-header"
         data-collapsed={item.group.collapsed ? 'true' : 'false'}
+        data-project-group={hasProjectMetadata ? 'true' : 'false'}
         data-slot-kind="group-title"
         role="button"
         tabIndex={0}
         onContextMenu={(event) => actions.showGroupContextMenu(event, item.group)}
         onClick={(event) => {
           const target = event.target as HTMLElement
-          if (target.closest('input, .tabs-sidebar__group-toggle, .tabs-sidebar__group-menu')) return
+          if (target.closest('input, .tabs-sidebar__group-toggle, .tabs-sidebar__group-disclosure, .tabs-sidebar__group-menu')) return
+          if (actions.consumeGroupHeaderClickSuppression(item.group.id)) {
+            event.preventDefault()
+            event.stopPropagation()
+            return
+          }
           actions.toggleGroupCollapsed(item.group.id)
         }}
         onKeyDown={(event) => {
           if (event.key !== 'Enter' && event.key !== ' ') return
           const target = event.target as HTMLElement
-          if (target.closest('input, .tabs-sidebar__group-toggle, .tabs-sidebar__group-menu')) return
+          if (target.closest('input, .tabs-sidebar__group-toggle, .tabs-sidebar__group-disclosure, .tabs-sidebar__group-menu')) return
           event.preventDefault()
           actions.toggleGroupCollapsed(item.group.id)
         }}
@@ -126,16 +139,18 @@ export function TabsSidebarGroupHeaderRow({
           }}
           aria-label={item.group.collapsed ? 'Expand tab group' : 'Collapse tab group'}
         >
-          {item.group.collapsed ? (
-            isProjectGroup ? (
-              <Folder size={16} strokeWidth={1.9} />
+          {hasProjectMetadata ? (
+            item.group.collapsed ? (
+              <FolderClosed size={16} strokeWidth={1.9} />
             ) : (
-              <SidebarGroupFaviconPreview
-                overflowCount={groupOverflowCount}
-                tabs={groupPreviewTabs}
-                variant={groupPreviewVariant}
-              />
+              <FolderOpen size={16} strokeWidth={1.9} />
             )
+          ) : item.group.collapsed ? (
+            <SidebarGroupFaviconPreview
+              overflowCount={groupOverflowCount}
+              tabs={groupPreviewTabs}
+              variant={groupPreviewVariant}
+            />
           ) : (
             <ChevronDown size={17} strokeWidth={2.4} />
           )}
@@ -165,6 +180,40 @@ export function TabsSidebarGroupHeaderRow({
             {item.group.name}
           </button>
         )}
+        {isWorktreeProjectGroup ? (
+          <span
+            className="tabs-sidebar__group-worktree-indicator"
+            aria-hidden="true"
+            title="Sol-managed worktree"
+          >
+            <WorkspaceIcon
+              size={13}
+              strokeWidth={2}
+              workspace={{ workspaceKind: item.group.workspaceKind }}
+            />
+          </span>
+        ) : null}
+        {hasProjectMetadata ? (
+          <button
+            type="button"
+            className="tabs-sidebar__group-disclosure"
+            onPointerDown={(event) => {
+              event.stopPropagation()
+            }}
+            onClick={(event) => {
+              event.stopPropagation()
+              actions.toggleGroupCollapsed(item.group.id)
+            }}
+            aria-label={item.group.collapsed ? 'Expand tab group' : 'Collapse tab group'}
+          >
+            <ChevronDown
+              className="tabs-sidebar__group-disclosure-icon"
+              data-collapsed={item.group.collapsed ? 'true' : 'false'}
+              size={15}
+              strokeWidth={2.3}
+            />
+          </button>
+        ) : null}
         <button
           type="button"
           className="tabs-sidebar__group-menu"
@@ -173,15 +222,23 @@ export function TabsSidebarGroupHeaderRow({
           }}
           onClick={(event) => {
             event.stopPropagation()
-            actions.deleteGroup(item.group)
+            if (hasProjectMetadata) {
+              void actions.addTabToGroupRight(item.group.id)
+            } else {
+              actions.deleteGroup(item.group)
+            }
           }}
           onContextMenu={(event) => {
             event.preventDefault()
             event.stopPropagation()
           }}
-          aria-label="Close tab group"
+          aria-label={hasProjectMetadata ? 'New tab in project group' : 'Close tab group'}
         >
-          <X size={16} strokeWidth={2.4} />
+          {hasProjectMetadata ? (
+            <SquarePen size={14} strokeWidth={2.1} />
+          ) : (
+            <X size={16} strokeWidth={2.4} />
+          )}
         </button>
       </div>
     </li>

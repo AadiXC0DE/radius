@@ -10,11 +10,13 @@ export type BrowserImportSurface =
   | 'history'
   | 'cookies'
   | 'passwords'
+  | 'creditCards'
   | 'autofill'
   | 'preferences'
   | 'siteStorage'
   | 'favicons'
   | 'downloadHistory'
+  | 'extensions'
 
 export type BrowserShellProfileImportStores = {
   tabs?: boolean
@@ -22,12 +24,14 @@ export type BrowserShellProfileImportStores = {
   history?: boolean
   cookies?: boolean
   passwords?: boolean
+  creditCards?: boolean
   autofill?: boolean
   bookmarks?: boolean
   preferences?: boolean
   siteStorage?: boolean
   favicons?: boolean
   downloadHistory?: boolean
+  extensions?: boolean
 }
 
 export type BrowserImportWarningDetail = {
@@ -45,6 +49,7 @@ export type BrowserShellImportedTabEntry = {
   sourceId?: string
   groupId?: string
   pinned?: boolean
+  favicons?: string[]
 }
 
 export type BrowserShellImportedTabGroup = {
@@ -56,10 +61,19 @@ export type BrowserShellImportedTabGroup = {
   tabIndexes: number[]
 }
 
+export type BrowserShellImportedTabSplit = {
+  id: string
+  axis: 'horizontal' | 'vertical'
+  tabIndexes: number[]
+  sizes?: number[]
+  activeTabIndex?: number | null
+}
+
 export type BrowserShellImportedTabsSnapshot = {
   version: 1
   tabs: BrowserShellImportedTabEntry[]
   groups: BrowserShellImportedTabGroup[]
+  splits?: BrowserShellImportedTabSplit[]
   activeTabIndex: number | null
 }
 

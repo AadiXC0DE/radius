@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { ChevronDown, Folder, FolderPlus, Plus, X } from 'lucide-react'
+import { ChevronDown, Plus, X } from 'lucide-react'
 
 import { buildTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '@shared/chat/contracts'
@@ -7,28 +7,50 @@ import type { NewtabRecentProject } from '@shared/internal-pages/newtab-commands
 import {
   PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
   PI_CODEX_DEFAULT_SPEED,
-  PI_CODEX_INTELLIGENCE_OPTIONS,
-  PI_CODEX_SPEED_OPTIONS,
 } from '@shared/pi/codex-runtime-settings'
+import {
+  clampPiCodexIntelligenceLevelForRuntimeModel,
+  clampPiCodexSpeedForRuntimeModel,
+  intelligenceOptionsForPiRuntimeModel,
+  shouldShowPiIntelligenceControl,
+  speedOptionsForPiRuntimeModel,
+} from '@shared/pi/codex-models'
 import { ChatPageShell } from '@inspector/chat-ui'
 import {
   ChatComposerCore,
   BROWSER_SHELL_CHAT_PERMISSION_OPTIONS,
   type ChatComposerController,
 } from '@renderer/features/chat/components/chat-surface'
+import { ChatBranchDropdown } from '@renderer/features/chat/components/chat-branch-dropdown'
 import { BrowserShellChatComposerFrame } from '@renderer/features/chat/components/chat-surface-layout'
 import { buildChatSurfaceAccentStyle } from '@renderer/features/chat/components/chat-surface.helpers'
 import { useChatConversations } from '@renderer/features/chat/context/chat-conversations-context'
 import { createBrowserShellChatInputExtensions } from '@renderer/features/chat/input/browser-shell-chat-input-extensions'
+import {
+  ACCEPTED_BROWSER_SHELL_IMAGE_TYPES,
+  buildChatInputAttachmentFeature,
+  materializeImageAttachmentsForSend,
+  useBrowserShellImageAttachments,
+} from '@renderer/features/chat/input/browser-shell-image-attachments'
 import { extractMentionContextsFromJSON } from '@renderer/features/chat/input/browser-shell-mention-context'
 import { type BrowserShellMentionTab } from '@renderer/features/chat/input/browser-shell-mention-tabs'
 import {
+  applyRuntimeProviderModelsFromSettingsPreferences,
   chatModeOptionsForProvider,
-  defaultModelForProvider,
-  modelsForProvider,
+  defaultModelForPiInferenceProvider,
+  modelsForPiInferenceProvider,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import { ProjectDropdown } from '@renderer/internal-pages/newtab/components/project-dropdown'
+import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import { ProjectTerminalDock } from '@renderer/features/terminal/project-terminal-dock'
+import {
+  evictTerminalDockState,
+  getTerminalDockUi,
+  updateTerminalDockUi,
+  useTerminalDockUi,
+} from '@renderer/features/terminal/terminal-dock-store'
+import { buildTerminalDockUiKey } from '@renderer/features/terminal/terminal-session-keys'
+import { registerTabDestroyedCleanup } from '@renderer/features/tabs/state/tab-destroyed-cleanup'
 import { hexToRgbTriplet } from '@renderer/internal-pages/newtab/helpers/halo-color'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
 import { GRAPHITE_LOADER_FALLBACK } from '@renderer/features/profiles/lib/profile-frame-style'
@@ -36,10 +58,26 @@ import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projec
 import { dispatchNewtabStartChat } from '@renderer/features/tabs/internal-pages/newtab-events'
 import { useTabs } from '@renderer/features/tabs/context/tabs-context'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import {
+  toAttachProjectWorkspaceOptions,
+  workspaceMetadataWithFallback,
+} from '@renderer/features/workspaces/lib/workspace-metadata'
 import { DEFAULT_PROFILE_COLOR_ID, resolveProfileColor } from '@shared/profiles/palette'
+import {
+  parsePiInferenceProviderId,
+  PI_DEFAULT_INFERENCE_PROVIDER_ID,
+  type PiInferenceProviderId,
+} from '@shared/pi/inference-providers'
 
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
 const DEFAULT_START_CHAT_TERMINAL_HEIGHT_PX = 280
+const START_CHAT_PAGE_BACKGROUND_OVERRIDES = {
+  background: 'var(--newtab-bg)',
+  ['--chat-page-glow-primary-start-dark' as string]: 'transparent',
+  ['--chat-page-glow-primary-mid-dark' as string]: 'transparent',
+  ['--chat-page-glow-secondary-start-dark' as string]: 'transparent',
+  ['--chat-page-glow-secondary-mid-dark' as string]: 'transparent',
+} satisfies React.CSSProperties
 
 interface StartChatSplitSurfaceProps {
   browserTabId: number
@@ -56,6 +94,53 @@ type StartChatEditorHandle = {
 function getProjectLabel(projectPath: string): string {
   const normalized = projectPath.replace(/[\\/]+$/, '')
   return normalized.split(/[\\/]/).pop() || projectPath
+}
+
+function useDefaultInferenceProvider(): { provider: PiInferenceProviderId; revision: number } {
+  const [state, setState] = React.useState<{ provider: PiInferenceProviderId; revision: number }>({
+    provider: PI_DEFAULT_INFERENCE_PROVIDER_ID,
+    revision: 0,
+  })
+
+  React.useEffect(() => {
+    let cancelled = false
+    const applyPreferences = (preferences: Record<string, unknown> | null | undefined): void => {
+      applyRuntimeProviderModelsFromSettingsPreferences(preferences)
+      const provider = parsePiInferenceProviderId(preferences?.defaultInferenceProvider)
+      setState((prev) => ({ provider, revision: prev.revision + 1 }))
+    }
+    void window.browserShell
+      .getSettingsPreferences()
+      .then((preferences) => {
+        if (cancelled) return
+        applyPreferences(preferences)
+      })
+      .catch(() => {
+        if (cancelled) return
+        setState((prev) => ({ provider: PI_DEFAULT_INFERENCE_PROVIDER_ID, revision: prev.revision + 1 }))
+      })
+
+    const unsubscribe = window.browserShell.onSettingsPreferencesUpdated((preferences) => {
+      applyPreferences(preferences)
+    })
+
+    return () => {
+      cancelled = true
+      unsubscribe()
+    }
+  }, [])
+
+  return state
+}
+
+function readProviderModelCatalog(
+  provider: PiInferenceProviderId,
+  _catalogRevision: number,
+) {
+  return {
+    defaultProviderModel: defaultModelForPiInferenceProvider(provider),
+    providerModels: modelsForPiInferenceProvider(provider),
+  }
 }
 
 function SolLogoMark({ className }: { className?: string }) {
@@ -79,24 +164,91 @@ function SolLogoMark({ className }: { className?: string }) {
 
 export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfaceProps) {
   const {
-    attachProjectToBrowserTab,
-    detachProjectFromBrowserTab,
     getBrowserTabExtras,
   } = useChatConversations()
-  const { addTab } = useTabs()
+  const {
+    addTab,
+    attachProjectToBrowserTabAndGroup,
+    detachProjectFromBrowserTabAndGroup,
+  } = useTabs()
   const [input, setInput] = React.useState('')
   const [permissionMode, setPermissionMode] = React.useState<BrowserShellPermissionMode>('default')
   const [chatMode, setChatMode] = React.useState<BrowserShellChatMode>('agent')
-  const [model, setModel] = React.useState(() => defaultModelForProvider('pi'))
+  const { provider: defaultInferenceProvider, revision: providerCatalogRevision } =
+    useDefaultInferenceProvider()
+  // Memoize the provider model list so it keeps a stable identity across
+  // renders (the controller memo and the derived effectiveModel depend on it).
+  // The catalog is mutated in place when settings override the provider's
+  // models, so key on the revision the hook bumps on every preferences update.
+  const { defaultProviderModel, providerModels } = React.useMemo(
+    () => readProviderModelCatalog(defaultInferenceProvider, providerCatalogRevision),
+    [defaultInferenceProvider, providerCatalogRevision],
+  )
+  const [model, setModel] = React.useState(() =>
+    defaultModelForPiInferenceProvider(PI_DEFAULT_INFERENCE_PROVIDER_ID),
+  )
   const [intelligenceLevel, setIntelligenceLevel] = React.useState(PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL)
   const [speed, setSpeed] = React.useState(PI_CODEX_DEFAULT_SPEED)
+  // Derive the effective selection during render instead of correcting state in
+  // effects: when the provider changes the stored model may no longer be valid,
+  // and intelligence/speed must stay clamped to the active model. The select
+  // handlers and startChat clamp on write too, so stored state stays clean.
+  const effectiveModel = providerModels.some((option) => option.id === model)
+    ? model
+    : defaultProviderModel
+  const effectiveIntelligenceLevel = clampPiCodexIntelligenceLevelForRuntimeModel(
+    effectiveModel,
+    intelligenceLevel,
+  )
+  const effectiveSpeed = clampPiCodexSpeedForRuntimeModel(effectiveModel, speed)
+  const intelligenceOptions = React.useMemo(
+    () => intelligenceOptionsForPiRuntimeModel(effectiveModel),
+    [effectiveModel],
+  )
+  const showIntelligence = shouldShowPiIntelligenceControl(effectiveModel)
+  const speedOptions = React.useMemo(
+    () => speedOptionsForPiRuntimeModel(effectiveModel),
+    [effectiveModel],
+  )
+  const showSpeed = speedOptions.some((option) => option.id === 'fast')
   const [projectDropdownOpen, setProjectDropdownOpen] = React.useState(false)
-  const [isTerminalOpen, setIsTerminalOpen] = React.useState(false)
-  const [terminalHeightPx, setTerminalHeightPx] = React.useState(DEFAULT_START_CHAT_TERMINAL_HEIGHT_PX)
-  const [terminalScopeId] = React.useState(() => `newtab-terminal-${crypto.randomUUID()}`)
+  // Keyed by browser tab (not a per-mount UUID): the surface unmounts on
+  // every tab switch, and a stable scope lets the dock reattach to the
+  // same pty sessions instead of orphaning them and spawning fresh ones.
+  const terminalScopeId = `newtab-terminal-tab-${browserTabId}`
+  const terminalDockUiKey = buildTerminalDockUiKey({
+    scopeId: terminalScopeId,
+    conversationId: terminalScopeId,
+  })
+  const { isOpen: isTerminalOpen, heightPx: terminalHeightPx } = useTerminalDockUi(
+    terminalDockUiKey,
+    DEFAULT_START_CHAT_TERMINAL_HEIGHT_PX,
+  )
+  const setIsTerminalOpen = React.useCallback((next: boolean) => {
+    updateTerminalDockUi(
+      terminalDockUiKey,
+      (current) => ({ ...current, isOpen: next }),
+      DEFAULT_START_CHAT_TERMINAL_HEIGHT_PX,
+    )
+  }, [terminalDockUiKey])
+  const setTerminalHeightPx = React.useCallback((next: number) => {
+    updateTerminalDockUi(
+      terminalDockUiKey,
+      (current) => ({ ...current, heightPx: next }),
+      DEFAULT_START_CHAT_TERMINAL_HEIGHT_PX,
+    )
+  }, [terminalDockUiKey])
+  React.useEffect(() => {
+    registerTabDestroyedCleanup(
+      browserTabId,
+      `terminal-dock:${terminalDockUiKey}`,
+      () => evictTerminalDockState(terminalDockUiKey),
+    )
+  }, [browserTabId, terminalDockUiKey])
   const [isSubmitting, setIsSubmitting] = React.useState(false)
   const [defaultBrowserPromptVisible, setDefaultBrowserPromptVisible] = React.useState(true)
   const editorRef = React.useRef<StartChatEditorHandle | null>(null)
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null)
   const didAutoFocusComposerRef = React.useRef(false)
   const isTerminalOpenRef = React.useRef(false)
   const logoRef = React.useRef<HTMLHeadingElement | null>(null)
@@ -111,11 +263,30 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   const attachedProjectPath = tabExtras?.projectPath ?? null
   const attachedProjectLabel = tabExtras?.projectLabel ?? null
   const hasAttachedProject = Boolean(attachedProjectPath || attachedProjectLabel)
+  const attachedRecentProject = React.useMemo(
+    () => recentProjects.find((project) => project.path === attachedProjectPath) ?? null,
+    [attachedProjectPath, recentProjects],
+  )
+  const attachedWorkspaceMetadata = React.useMemo(
+    () => workspaceMetadataWithFallback(tabExtras, attachedRecentProject),
+    [attachedRecentProject, tabExtras],
+  )
   const projectTriggerLabel = attachedProjectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
   const terminalProjectPath = attachedProjectPath ?? null
   const terminalProjectLabel = attachedProjectLabel
     ?? (attachedProjectPath ? getProjectLabel(attachedProjectPath) : 'Home')
   const trimmedInput = input.trim()
+  const attachments = useBrowserShellImageAttachments()
+  const {
+    addFiles,
+    attachments: imageAttachments,
+    clearAttachments,
+    handleDragEnter,
+    handleDragOver,
+    handleDragLeave,
+    handleDrop,
+    isDragOver,
+  } = attachments
   const currentProfile = useCurrentProfile()
   const profileColor = React.useMemo(
     () => resolveProfileColor(currentProfile),
@@ -124,7 +295,10 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   const chatSubmitAccent =
     profileColor.id === DEFAULT_PROFILE_COLOR_ID ? GRAPHITE_LOADER_FALLBACK : profileColor.hex
   const chatSurfaceStyle = React.useMemo(
-    () => buildChatSurfaceAccentStyle(chatSubmitAccent),
+    () => ({
+      ...buildChatSurfaceAccentStyle(chatSubmitAccent),
+      ...START_CHAT_PAGE_BACKGROUND_OVERRIDES,
+    }),
     [chatSubmitAccent],
   )
   const {
@@ -200,7 +374,7 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   )
 
   const handlePickFiles = React.useCallback(() => {
-    void window.browserShell.pickAgentFiles()
+    fileInputRef.current?.click()
   }, [])
 
   const handlePickProject = React.useCallback(() => {
@@ -208,21 +382,28 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
     void window.browserShell.pickAgentProjectDirectory().then((result) => {
       if (!result.success || !result.path) return
       const label = getProjectLabel(result.path)
-      attachProjectToBrowserTab(browserTabId, result.path, label)
-      recentProjectsStore.recordProjectOpen(result.path, label)
+      attachProjectToBrowserTabAndGroup(browserTabId, result.path, label)
     })
-  }, [attachProjectToBrowserTab, browserTabId])
+  }, [attachProjectToBrowserTabAndGroup, browserTabId])
 
   const handleSelectRecentProject = React.useCallback((project: NewtabRecentProject) => {
-    attachProjectToBrowserTab(browserTabId, project.path, project.name)
-    recentProjectsStore.recordProjectOpen(project.path, project.name)
+    attachProjectToBrowserTabAndGroup(
+      browserTabId,
+      project.path,
+      project.name,
+      toAttachProjectWorkspaceOptions(project),
+    )
     setProjectDropdownOpen(false)
-  }, [attachProjectToBrowserTab, browserTabId])
+  }, [attachProjectToBrowserTabAndGroup, browserTabId])
 
   const handleClearProject = React.useCallback(() => {
-    detachProjectFromBrowserTab(browserTabId)
+    detachProjectFromBrowserTabAndGroup(browserTabId)
     setProjectDropdownOpen(false)
-  }, [browserTabId, detachProjectFromBrowserTab])
+  }, [browserTabId, detachProjectFromBrowserTabAndGroup])
+
+  const closeProjectDropdown = React.useCallback(() => {
+    setProjectDropdownOpen(false)
+  }, [])
 
   const focusChatInput = React.useCallback(() => {
     window.requestAnimationFrame(() => {
@@ -234,7 +415,7 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
     isTerminalOpenRef.current = false
     setIsTerminalOpen(false)
     focusChatInput()
-  }, [focusChatInput])
+  }, [focusChatInput, setIsTerminalOpen])
 
   const handleSetDefaultBrowser = React.useCallback(() => {
     console.info('[start-chat:default-browser] set-default-click')
@@ -249,18 +430,16 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
   }, [])
 
   const toggleTerminal = React.useCallback(() => {
-    setIsTerminalOpen((current) => {
-      const next = !current
-      isTerminalOpenRef.current = next
-      if (next) {
-        editorRef.current?.commands?.blur?.()
-        window.getSelection()?.removeAllRanges()
-      } else {
-        focusChatInput()
-      }
-      return next
-    })
-  }, [focusChatInput])
+    const next = !getTerminalDockUi(terminalDockUiKey, DEFAULT_START_CHAT_TERMINAL_HEIGHT_PX).isOpen
+    isTerminalOpenRef.current = next
+    setIsTerminalOpen(next)
+    if (next) {
+      editorRef.current?.commands?.blur?.()
+      window.getSelection()?.removeAllRanges()
+    } else {
+      focusChatInput()
+    }
+  }, [focusChatInput, setIsTerminalOpen, terminalDockUiKey])
   const handleNewtabTerminalToggle = React.useEffectEvent(() => {
     toggleTerminal()
   })
@@ -342,33 +521,66 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
     const mentionContexts = extractMentionContextsFromJSON(editorRef.current?.getJSON?.())
     const startLogoExitAnimation = prepareLogoExitAnimation()
     setIsSubmitting(true)
-    dispatchNewtabStartChat({
-      browserTabId,
-      prompt: text,
-      navigationMode: 'replace',
-      runtime: {
-        provider: 'pi',
-        model,
-        intelligenceLevel,
-        speed,
-        permissionMode,
-        chatMode,
-      },
-      ...(mentionContexts.length ? { mentionContexts } : {}),
-      ...(content?.html ? { htmlContent: content.html } : {}),
-    })
-    window.requestAnimationFrame(startLogoExitAnimation)
+    void materializeImageAttachmentsForSend(imageAttachments)
+      .then((imageAttachments) => {
+        dispatchNewtabStartChat({
+          browserTabId,
+          prompt: text,
+          navigationMode: 'replace',
+          runtime: {
+            provider: 'pi',
+            model: effectiveModel,
+            intelligenceLevel: effectiveIntelligenceLevel,
+            speed: effectiveSpeed,
+            permissionMode,
+            chatMode,
+          },
+          ...(mentionContexts.length ? { mentionContexts } : {}),
+          ...(content?.html ? { htmlContent: content.html } : {}),
+          ...(imageAttachments.length ? { imageAttachments } : {}),
+        })
+        clearAttachments()
+        window.requestAnimationFrame(startLogoExitAnimation)
+      })
+      .catch((error: unknown) => {
+        console.warn('[start-chat] failed to prepare image attachments', error)
+        setIsSubmitting(false)
+      })
   }, [
     browserTabId,
     chatMode,
+    clearAttachments,
+    effectiveIntelligenceLevel,
+    effectiveModel,
+    effectiveSpeed,
+    imageAttachments,
     input,
-    intelligenceLevel,
     isSubmitting,
-    model,
     permissionMode,
     prepareLogoExitAnimation,
-    speed,
   ])
+
+  const attachmentFeature = React.useMemo(
+    () => {
+      const feature = buildChatInputAttachmentFeature(attachments, { enabled: true })
+      return feature ? { ...feature, isDragOver: false } : feature
+    },
+    [attachments],
+  )
+
+  const fileInput = (
+    <input
+      ref={fileInputRef}
+      type="file"
+      accept={ACCEPTED_BROWSER_SHELL_IMAGE_TYPES}
+      multiple
+      className="hidden"
+      onChange={(event) => {
+        addFiles(event.currentTarget.files ?? [])
+        event.currentTarget.value = ''
+      }}
+    />
+  )
 
   const controller = React.useMemo<ChatComposerController>(() => ({
     input,
@@ -401,25 +613,30 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
       openDirection: 'down',
     },
     models: {
-      value: model,
-      options: modelsForProvider('pi'),
-      onChange: setModel,
+      value: effectiveModel,
+      options: providerModels,
+      onChange: (next) => {
+        setModel(next)
+        setIntelligenceLevel((current) => clampPiCodexIntelligenceLevelForRuntimeModel(next, current))
+        setSpeed((current) => clampPiCodexSpeedForRuntimeModel(next, current))
+      },
       openDirection: 'down',
       enableShortcut: true,
     },
-    intelligence: {
-      value: intelligenceLevel,
-      options: PI_CODEX_INTELLIGENCE_OPTIONS,
-      onChange: (next) => setIntelligenceLevel(next as typeof intelligenceLevel),
-    },
-    speed: {
-      value: speed,
-      options: PI_CODEX_SPEED_OPTIONS,
-      onChange: (next) => setSpeed(next as typeof speed),
-    },
+    intelligence: showIntelligence ? {
+      value: effectiveIntelligenceLevel,
+      options: intelligenceOptions,
+      onChange: (next) => setIntelligenceLevel(clampPiCodexIntelligenceLevelForRuntimeModel(effectiveModel, next)),
+    } : false,
+    speed: showSpeed ? {
+      value: effectiveSpeed,
+      options: speedOptions,
+      onChange: (next) => setSpeed(clampPiCodexSpeedForRuntimeModel(effectiveModel, next)),
+    } : false,
     contextUsage: false,
-    attachments: false,
+    attachments: attachmentFeature,
     queue: false,
+    shellClassName: isDragOver ? 'browser-shell-chat-input-drop-outline' : undefined,
     editor: {
       extensions: inputExtensions,
       onEditorReady: (nextEditorRef) => {
@@ -433,19 +650,26 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
       },
       onSendWithContent: startChat,
     },
-    shortcuts: false,
+    shortcuts: undefined,
     showBranchDropdown: false,
     branchProjectPath: null,
   }), [
+    attachmentFeature,
     chatMode,
+    effectiveIntelligenceLevel,
+    effectiveModel,
+    effectiveSpeed,
     handlePickFiles,
     input,
     inputExtensions,
-    intelligenceLevel,
+    intelligenceOptions,
+    isDragOver,
     isSubmitting,
-    model,
     permissionMode,
-    speed,
+    providerModels,
+    showIntelligence,
+    showSpeed,
+    speedOptions,
     startChat,
     trimmedInput.length,
   ])
@@ -467,6 +691,13 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
           </h1>
           <div ref={composerRef} className="start-chat-split-surface__composer">
             <BrowserShellChatComposerFrame
+              dragHandlers={{
+                onDragEnterCapture: handleDragEnter,
+                onDragOverCapture: handleDragOver,
+                onDragLeaveCapture: handleDragLeave,
+                onDropCapture: handleDrop,
+              }}
+              fileInput={fileInput}
               inputContent={<ChatComposerCore controller={controller} />}
             />
           </div>
@@ -481,11 +712,12 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
                 aria-haspopup="menu"
                 title={projectTriggerLabel}
               >
-                {hasAttachedProject ? (
-                  <Folder size={15} strokeWidth={1.8} />
-                ) : (
-                  <FolderPlus size={15} strokeWidth={1.8} />
-                )}
+                <WorkspaceIcon
+                  fallback={hasAttachedProject ? 'folder' : 'folder-plus'}
+                  size={14}
+                  strokeWidth={1.8}
+                  workspace={attachedWorkspaceMetadata}
+                />
                 <span className="newtab-control-label">{projectTriggerLabel}</span>
                 <ChevronDown size={14} strokeWidth={1.8} />
               </button>
@@ -498,12 +730,20 @@ export function StartChatSplitSurface({ browserTabId }: StartChatSplitSurfacePro
                 onSelectRecentProject={handleSelectRecentProject}
                 onPickProject={handlePickProject}
                 onClearAttachedProject={handleClearProject}
+                onDismiss={closeProjectDropdown}
               />
             </div>
+            {attachedProjectPath ? (
+              <ChatBranchDropdown
+                copyToastContextKey={browserTabId}
+                projectPath={attachedProjectPath}
+              />
+            ) : null}
           </div>
         </div>
         <ProjectTerminalDock
           allowHomeDirectory
+          browserTabId={browserTabId}
           conversationId={terminalScopeId}
           height={terminalHeightPx}
           isOpen={isTerminalOpen}

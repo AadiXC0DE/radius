@@ -1,7 +1,12 @@
 import type { BrowserShellBrowserSurface } from '../../../../shared/browser-surfaces/contracts.ts'
+import type {
+  BrowserShellFileDialogRequest,
+  BrowserShellFileDialogResponse,
+} from '../../../../shared/files/contracts.ts'
 import {
   resolveInternalPageAlias,
   resolveNewtabLoadTarget,
+  toUserFacingInternalPageUrl,
 } from '../../../../shared/internal-pages/urls.ts'
 import {
   resolveSolWebUiBranding,
@@ -45,8 +50,32 @@ export interface TabManagerSnapshot {
 type PasswordPromptCapableWebContents = WebContentsHandle & {
   passwords?: {
     setSavePromptEnabled?: (enabled: boolean) => Promise<void>
+    onSaveRequest?: (handler: (event: PasswordSaveRequestEvent) => void) => () => void
   }
 }
+
+export type PasswordSaveDecision = 'save' | 'decline' | 'never'
+
+export interface PasswordSaveRequestEvent {
+  origin: string
+  username: string
+  isUpdate: boolean
+  existingId?: string
+  preventDefault?: () => void
+  resolve?: (decision: boolean | PasswordSaveDecision) => void
+}
+
+export interface BrowserPasswordSavePromptRequest {
+  id: string
+  webContents: WebContentsHandle
+  origin: string
+  username: string
+  isUpdate: boolean
+  existingId?: string
+  resolve: (decision: PasswordSaveDecision) => void
+}
+
+export const BROWSER_PASSWORD_SAVE_REQUEST_EVENT = 'browser-shell:password-save-request'
 
 type InstalledWebAppRecord = {
   appId: string
@@ -74,9 +103,20 @@ let browserDisplayNamePromise: Promise<string> | null = null
 const extensionPageFaviconCache = new Map<string, string | null>()
 
 function getWebContentsNamespace(): ElectronWebContentsNamespace {
-  if (typeof window === 'undefined' || !window.webContents) {
+  if (
+    typeof window === 'undefined' ||
+    !window.webContents ||
+    typeof window.webContents.createTab !== 'function' ||
+    typeof window.webContents.moveTabs !== 'function' ||
+    typeof window.webContents.duplicateTab !== 'function' ||
+    typeof window.webContents.setTabPinned !== 'function' ||
+    typeof window.webContents.groupTabs !== 'function' ||
+    typeof window.webContents.ungroupTabs !== 'function' ||
+    typeof window.webContents.getAll !== 'function' ||
+    typeof window.webContents.fromId !== 'function'
+  ) {
     throw new Error(
-      '[tab-manager] window.webContents is not available; Electron renderer init must run first.',
+      '[tab-manager] required fork tab APIs are not available; Electron renderer init must run first.',
     )
   }
   return window.webContents
@@ -105,12 +145,20 @@ type PopupOpenHandler = (event: {
 type PromptRequestEvent = Event & {
   id?: string
   kind?: string
+  origin?: string
   payload?: unknown
   respond?: (response: unknown) => Promise<void> | void
 }
 
 interface PerTabSubscription {
   cleanups: Array<() => void>
+}
+
+function randomRequestId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}:${crypto.randomUUID()}`
+  }
+  return `${prefix}:${Date.now()}:${Math.random().toString(36).slice(2)}`
 }
 
 function scheduleManagerSnapshotEmit(callback: () => void): void {
@@ -124,6 +172,13 @@ function scheduleManagerSnapshotEmit(callback: () => void): void {
 type TabAttachOptions = {
   initialObservedState?: WebContentsObservedState
   seedFromNative?: boolean
+  index?: number
+  active?: boolean
+  opener?: BrowserShellElectronWebContentsRef | null
+  placement?: BrowserShellElectronWebContentsPlacement
+  group?: BrowserShellElectronWebContentsCreateTabGroup
+  pinned?: boolean
+  muted?: boolean
 }
 
 type ContiguousTabBlockMove = {
@@ -157,6 +212,34 @@ function valuesEqual(left: unknown, right: unknown): boolean {
   return false
 }
 
+function webContentsRefId(ref: BrowserShellElectronWebContentsRef): number {
+  return typeof ref === 'number' ? ref : ref.id
+}
+
+function localPlacementIndex(
+  placement: BrowserShellElectronWebContentsPlacement | undefined,
+  handles: readonly WebContentsHandle[],
+  fallback: number,
+): number {
+  if (placement === undefined || placement === 'end') return fallback
+  if (placement === 'start') return 0
+  if (typeof placement === 'number') {
+    return Math.max(0, Math.min(handles.length, Math.floor(placement)))
+  }
+  if ('index' in placement) {
+    return Math.max(0, Math.min(handles.length, Math.floor(placement.index)))
+  }
+
+  const refId = webContentsRefId('before' in placement ? placement.before : placement.after)
+  const refIndex = handles.findIndex((handle) => handle.id === refId)
+  if (refIndex < 0) return fallback
+  return 'before' in placement ? refIndex : refIndex + 1
+}
+
+type Mutable<T> = {
+  -readonly [Key in keyof T]: T[Key]
+}
+
 function readInitialObservedState(wc: WebContentsHandle): WebContentsObservedState {
   const typed = wc as WebContentsHandle & {
     readonly loadProgress?: number
@@ -177,9 +260,9 @@ function readInitialObservedState(wc: WebContentsHandle): WebContentsObservedSta
     readonly topEdgeColor?: string | null
     getBrowserIdentity?: () => { browserTabId?: number; browserWindowId?: number }
   }
-  const state: Partial<WebContentsObservedState> = {}
+  const state: Mutable<Partial<WebContentsObservedState>> = {}
   try {
-    if (typeof wc.url === 'string') state.url = wc.url
+    if (typeof wc.url === 'string') state.url = toUserFacingInternalPageUrl(wc.url)
   } catch {
     // Some bridged getters may synchronously cross process boundaries.
   }
@@ -407,6 +490,114 @@ function browserSurfaceFromPayload(
     : undefined
 }
 
+function promptOrigin(prompt: PromptRequestEvent): string {
+  return typeof prompt.origin === 'string' && prompt.origin ? prompt.origin : ''
+}
+
+function respondToFileDialogPrompt(
+  prompt: PromptRequestEvent,
+  payload: Record<string, unknown>,
+): boolean {
+  if (
+    prompt.kind !== 'files-open' &&
+    prompt.kind !== 'files-directory' &&
+    prompt.kind !== 'files-save' &&
+    prompt.kind !== 'files-fsa-write-permission'
+  ) {
+    return false
+  }
+
+  const showFileDialog = window.browserShell?.showFileDialog
+  if (typeof showFileDialog !== 'function') {
+    if (prompt.kind === 'files-fsa-write-permission') {
+      void prompt.respond?.({ decision: 'deny' })
+    } else if (prompt.kind === 'files-open') {
+      void prompt.respond?.({ cancelled: true })
+    } else {
+      void prompt.respond?.({ path: null })
+    }
+    return true
+  }
+
+  const browserSurface = browserSurfaceFromPayload(payload)
+  let request: BrowserShellFileDialogRequest
+  if (prompt.kind === 'files-directory') {
+    request = {
+      kind: 'directory',
+      origin: promptOrigin(prompt),
+      browserSurface,
+      mode: stringFromPayload(payload, 'mode'),
+      startIn: stringFromPayload(payload, 'startIn'),
+      title: stringFromPayload(payload, 'title'),
+    }
+  } else if (prompt.kind === 'files-save') {
+    request = {
+      kind: 'save',
+      origin: promptOrigin(prompt),
+      browserSurface,
+      suggestedName: stringFromPayload(payload, 'suggestedName'),
+      defaultFileName: stringFromPayload(payload, 'defaultFileName'),
+      title: stringFromPayload(payload, 'title'),
+      types: Array.isArray(payload.types) ? payload.types : undefined,
+    }
+  } else if (prompt.kind === 'files-fsa-write-permission') {
+    request = {
+      kind: 'fsa-write-permission',
+      origin: promptOrigin(prompt),
+      browserSurface,
+      handlePath: stringFromPayload(payload, 'handlePath'),
+      mode: stringFromPayload(payload, 'mode'),
+    }
+  } else {
+    request = {
+      kind: 'open',
+      origin: promptOrigin(prompt),
+      browserSurface,
+      accept: stringArrayFromPayload(payload, 'accept'),
+      defaultFileName: stringFromPayload(payload, 'defaultFileName'),
+      mode: stringFromPayload(payload, 'mode'),
+      multiple: Boolean(payload.multiple),
+      title: stringFromPayload(payload, 'title'),
+    }
+  }
+
+  const respond = (response: BrowserShellFileDialogResponse) => {
+    if (prompt.kind === 'files-open') {
+      if (response.action === 'select-paths') {
+        return prompt.respond?.({ paths: response.paths })
+      }
+      if (response.action === 'select-path') {
+        return prompt.respond?.({ paths: [response.path] })
+      }
+      return prompt.respond?.({ cancelled: true })
+    }
+
+    if (prompt.kind === 'files-fsa-write-permission') {
+      return prompt.respond?.({
+        decision: response.action === 'decision' ? response.decision : 'deny',
+      })
+    }
+
+    return prompt.respond?.({
+      path: response.action === 'select-path' ? response.path : null,
+    })
+  }
+
+  void showFileDialog(request)
+    .then((response) => respond(response))
+    .catch((error) => {
+      console.warn('[tab-manager] failed to handle file dialog prompt', error)
+      if (prompt.kind === 'files-fsa-write-permission') {
+        void prompt.respond?.({ decision: 'deny' })
+      } else if (prompt.kind === 'files-open') {
+        void prompt.respond?.({ cancelled: true })
+      } else {
+        void prompt.respond?.({ path: null })
+      }
+    })
+  return true
+}
+
 function normalizeFavicons(
   favicons: readonly unknown[] | undefined,
   fallback: unknown,
@@ -605,7 +796,7 @@ export class TabManager {
   readonly allowChromeWebUI: boolean
   readonly browserName: string
   readonly browserLogo: string
-  private readonly defaultUrl: string
+  private defaultUrl: string
   private tabs: WebContentsHandle[] = []
   private subs = new Map<WebContentsHandle, PerTabSubscription>()
   private observedStates = new Map<WebContentsHandle, WebContentsObservedState>()
@@ -634,13 +825,19 @@ export class TabManager {
     this.onChangeOpt = options.onChange
   }
 
+  setDefaultUrl(defaultUrl: string): void {
+    this.defaultUrl = resolveInternalPageAlias(defaultUrl)
+  }
+
   private resolveLoadTarget(url: string): string {
     return resolveNewtabLoadTarget(url, this.defaultUrl)
   }
 
   open(url?: string, options: TabAttachOptions = {}): WebContentsHandle {
     const targetUrl = this.resolveLoadTarget(url ?? this.defaultUrl)
-    const handle = getWebContentsNamespace().create({
+    const placement = options.placement ??
+      (typeof options.index === 'number' ? { index: options.index } : undefined)
+    const handle = getWebContentsNamespace().createTab({
       url: targetUrl,
       partition: this.partition,
       allowPopups: true,
@@ -649,9 +846,43 @@ export class TabManager {
       allowChromeWebUI: this.allowChromeWebUI,
       browserName: this.browserName,
       browserLogo: this.browserLogo,
-      preload: window.browserShell.getContentViewKeybindingsPreloadPath?.(),
+      preloadPath: window.browserShell.getContentViewKeybindingsPreloadPath?.(),
+      active: options.active,
+      opener: options.opener,
+      placement,
+      group: options.group,
+      pinned: options.pinned,
+      muted: options.muted,
+      initialObservedState: options.initialObservedState,
     })
     this.attach(handle, options)
+    if (placement !== undefined || options.group !== undefined || options.pinned !== undefined) {
+      this.syncLocalOrderFromNative()
+    }
+    return handle
+  }
+
+  duplicate(
+    source: WebContentsHandle,
+    options: BrowserShellElectronWebContentsDuplicateTabOptions = {},
+  ): WebContentsHandle {
+    const handle = getWebContentsNamespace().duplicateTab(source, options)
+    this.attach(handle, {
+      active: options.active,
+      placement: options.placement === 'after-source' ? { after: source } : options.placement,
+      group: options.group === 'same'
+        ? ((source as WebContentsHandle & { groupId?: number }).groupId ?? -1) > 0
+          ? { groupId: (source as WebContentsHandle & { groupId: number }).groupId }
+          : null
+        : options.group,
+      pinned: options.pinned === 'same'
+        ? (source as WebContentsHandle & { pinned?: boolean }).pinned
+        : options.pinned,
+      muted: options.muted === 'same'
+        ? (source as WebContentsHandle & { muted?: boolean }).muted
+        : options.muted,
+    })
+    this.syncLocalOrderFromNative()
     return handle
   }
 
@@ -690,12 +921,8 @@ export class TabManager {
     if (from < 0) return
     const target = Math.max(0, Math.min(this.tabs.length - 1, Math.floor(to)))
     if (target === from) return
-    if (typeof wc.moveToIndex === 'function' && !wc.moveToIndex(target)) {
-      return
-    }
-    this.tabs.splice(from, 1)
-    this.tabs.splice(target, 0, wc)
-    this.emit()
+    getWebContentsNamespace().moveTabs([wc], { placement: target })
+    this.syncLocalOrderFromNative()
   }
 
   reorder(orderedHandles: readonly WebContentsHandle[]): void {
@@ -716,73 +943,44 @@ export class TabManager {
     }
 
     const current = [...this.tabs]
-    let moved = false
     for (let targetIndex = 0; targetIndex < next.length; targetIndex += 1) {
       const targetHandle = next[targetIndex]
       if (current[targetIndex] === targetHandle) continue
       const sourceIndex = current.indexOf(targetHandle, targetIndex + 1)
       if (sourceIndex < 0) continue
-      if (
-        typeof targetHandle.moveToIndex === 'function' &&
-        !targetHandle.moveToIndex(targetIndex)
-      ) {
-        if (moved) {
-          this.tabs = current
-          this.emit()
-        }
-        return
-      }
+      getWebContentsNamespace().moveTabs([targetHandle], { placement: targetIndex })
       current.splice(sourceIndex, 1)
       current.splice(targetIndex, 0, targetHandle)
-      moved = true
     }
 
-    this.tabs = next
-    this.emit()
+    this.syncLocalOrderFromNative()
   }
 
   private applyContiguousBlockReorder(next: readonly WebContentsHandle[]): boolean {
     const move = findContiguousTabBlockMove(this.tabs, next)
     if (!move) return false
 
-    const staged = [...this.tabs]
-    let moved = false
-    const moveHandle = (handle: WebContentsHandle, targetIndex: number): boolean => {
-      const sourceIndex = staged.indexOf(handle)
-      if (sourceIndex < 0 || sourceIndex === targetIndex) return true
-      if (typeof handle.moveToIndex === 'function' && !handle.moveToIndex(targetIndex)) {
-        if (moved) {
-          this.tabs = staged
-          this.emit()
-        }
-        return false
-      }
-      staged.splice(sourceIndex, 1)
-      staged.splice(targetIndex, 0, handle)
-      moved = true
-      return true
-    }
+    const targetIndex = next.indexOf(move.handles[0])
+    getWebContentsNamespace().moveTabs(move.handles, { placement: targetIndex })
+    this.syncLocalOrderFromNative()
+    return true
+  }
 
-    if (move.direction === 'right') {
-      for (const handle of move.handles) {
-        if (!moveHandle(handle, move.targetIndex)) return true
-      }
-    } else {
-      for (let offset = 0; offset < move.handles.length; offset += 1) {
-        const handle = move.handles[offset]
-        if (!moveHandle(handle, move.targetIndex + offset)) return true
-      }
+  syncLocalOrderFromNative(): void {
+    const nativeHandles = getWebContentsNamespace().getAll({ adopt: true })
+    const nativeSet = new Set(nativeHandles)
+    const next = [
+      ...nativeHandles.filter((handle) => this.subs.has(handle)),
+      ...this.tabs.filter((handle) => !nativeSet.has(handle)),
+    ]
+    if (
+      next.length === this.tabs.length &&
+      next.every((handle, index) => handle === this.tabs[index])
+    ) {
+      return
     }
-
-    if (staged.some((handle, index) => handle !== next[index])) {
-      this.tabs = staged
-      this.emit()
-      return true
-    }
-
     this.tabs = next
     this.emit()
-    return true
   }
 
   reorderLocal(orderedHandles: readonly WebContentsHandle[]): void {
@@ -835,7 +1033,7 @@ export class TabManager {
   private updateObservedStateInternal(wc: WebContentsHandle, state: WebContentsObservedState): boolean {
     const current = this.observedStates.get(wc)
     const next = { ...current }
-    if (state.url !== undefined) next.url = state.url
+    if (state.url !== undefined) next.url = toUserFacingInternalPageUrl(state.url)
     if (state.title !== undefined) next.title = state.title
     if (state.loading !== undefined) next.loading = state.loading
     if (state.loadProgress !== undefined) next.loadProgress = state.loadProgress
@@ -927,19 +1125,43 @@ export class TabManager {
 
   private attach(wc: WebContentsHandle, options: TabAttachOptions = {}): void {
     if (this.subs.has(wc)) return
-    this.tabs.push(wc)
+    const indexedInsert = typeof options.index === 'number' && Number.isFinite(options.index)
+      ? Math.max(0, Math.min(this.tabs.length, Math.floor(options.index)))
+      : this.tabs.length
+    const insertIndex = localPlacementIndex(options.placement, this.tabs, indexedInsert)
+    this.tabs.splice(insertIndex, 0, wc)
     const initialObservedState = options.initialObservedState ??
       (options.seedFromNative === false ? undefined : readInitialObservedState(wc))
     if (initialObservedState) {
       this.updateObservedStateInternal(wc, initialObservedState)
     }
 
-    const passwordCapable = wc as PasswordPromptCapableWebContents
-    void passwordCapable.passwords?.setSavePromptEnabled?.(true).catch((error) => {
-      console.warn('[tab-manager] failed to enable password save prompt', error)
-    })
-
     const cleanups: Array<() => void> = []
+    const passwordCapable = wc as PasswordPromptCapableWebContents
+    void passwordCapable.passwords?.setSavePromptEnabled?.(false).catch((error) => {
+      console.warn('[tab-manager] failed to disable built-in password save prompt', error)
+    })
+    const unsubscribePasswordSaveRequest = passwordCapable.passwords?.onSaveRequest?.((event) => {
+      event.preventDefault?.()
+      window.dispatchEvent(new CustomEvent<BrowserPasswordSavePromptRequest>(
+        BROWSER_PASSWORD_SAVE_REQUEST_EVENT,
+        {
+          detail: {
+            id: randomRequestId(`password-save:${wc.id}`),
+            webContents: wc,
+            origin: event.origin,
+            username: event.username,
+            isUpdate: event.isUpdate,
+            existingId: event.existingId,
+            resolve: (decision) => {
+              event.resolve?.(decision)
+            },
+          },
+        },
+      ))
+    })
+    if (unsubscribePasswordSaveRequest) cleanups.push(unsubscribePasswordSaveRequest)
+
     const emit = () => this.emitSoon()
     const refreshChromeWebStoreBranding = () => {
       void applyChromeWebStoreBranding(wc).catch((error) => {
@@ -963,8 +1185,35 @@ export class TabManager {
       if (changed) this.emitSoon()
       if (!favicons) refreshExtensionPageFavicon()
     }
+    const requestContentViewHtmlFullscreen = (fullscreen: boolean) => {
+      void window.browserShell
+        .setContentViewHtmlFullscreen({ webContentsId: wc.id, fullscreen })
+        .catch((error) => {
+          console.warn('[tab-manager] failed to sync contentview HTML fullscreen', error)
+        })
+    }
     const onDestroyed = () => {
+      requestContentViewHtmlFullscreen(false)
       this.detach(wc)
+    }
+    const onEnterHtmlFullScreen = () => {
+      requestContentViewHtmlFullscreen(true)
+    }
+    const onLeaveHtmlFullScreen = () => {
+      requestContentViewHtmlFullscreen(false)
+    }
+    const onWillNavigate = (event: Event) => {
+      const typedEvent = event as Event & {
+        url?: string
+        detail?: { url?: string }
+        preventDefault?: () => void
+      }
+      const rawUrl = typedEvent.url ?? typedEvent.detail?.url ?? ''
+      if (!rawUrl) return
+      const targetUrl = resolveInternalPageAlias(rawUrl)
+      if (targetUrl === rawUrl) return
+      typedEvent.preventDefault?.()
+      wc.loadURL(targetUrl)
     }
     const onNewWindow = (event: Event) => {
       const popupEvent = event as Event & {
@@ -975,11 +1224,13 @@ export class TabManager {
       const url = typeof popupEvent.url === 'string' ? popupEvent.url : ''
       const targetUrl = url ? this.resolveLoadTarget(url) : ''
       const targetWebContentsId = Number(popupEvent.targetWebContentsId)
+      const sourceIndex = this.tabs.indexOf(wc)
+      const popupIndex = sourceIndex >= 0 ? sourceIndex + 1 : this.tabs.length
       const opened = Number.isInteger(targetWebContentsId) && targetWebContentsId > 0
-        ? window.webContents?.fromId?.(targetWebContentsId, {
+        ? getWebContentsNamespace().fromId(targetWebContentsId, {
           adopt: true,
-          index: this.tabs.length,
-        }) ?? null
+          index: popupIndex,
+        })
         : null
       if (opened && targetUrl && targetUrl !== url) {
         opened.loadURL?.(targetUrl)
@@ -987,7 +1238,7 @@ export class TabManager {
       const webContents = opened ?? (targetUrl ? this.open(targetUrl) : null)
       if (!webContents) return
       if (opened) {
-        this.adopt(opened)
+        this.adopt(opened, { index: popupIndex })
       }
       this.popupOpenHandler?.({
         source: wc,
@@ -1003,6 +1254,9 @@ export class TabManager {
       const payload = (prompt.payload && typeof prompt.payload === 'object')
         ? prompt.payload as Record<string, unknown>
         : {}
+      if (respondToFileDialogPrompt(prompt, payload)) {
+        return
+      }
       if (prompt.kind === 'pwa-install') {
         const manifest = (payload.manifest && typeof payload.manifest === 'object')
           ? payload.manifest as Record<string, unknown>
@@ -1096,6 +1350,7 @@ export class TabManager {
     wc.addEventListener('page-title-updated', emit)
     wc.addEventListener('page-title-updated', refreshExtensionPageFavicon)
     wc.addEventListener('page-favicon-updated', onFaviconUpdated)
+    wc.addEventListener('will-navigate', onWillNavigate)
     wc.addEventListener('did-navigate', emit)
     wc.addEventListener('did-navigate', refreshChromeWebStoreBranding)
     wc.addEventListener('did-navigate', refreshExtensionPageFavicon)
@@ -1106,6 +1361,8 @@ export class TabManager {
     wc.addEventListener('loading-state-changed', refreshExtensionPageFavicon)
     wc.addEventListener('new-window', onNewWindow)
     wc.addEventListener('prompt-request', onPromptRequest)
+    wc.addEventListener('enter-html-full-screen', onEnterHtmlFullScreen)
+    wc.addEventListener('leave-html-full-screen', onLeaveHtmlFullScreen)
     wc.addEventListener('destroyed', onDestroyed)
     refreshChromeWebStoreBranding()
     refreshExtensionPageFavicon()
@@ -1113,6 +1370,7 @@ export class TabManager {
       () => wc.removeEventListener('page-title-updated', emit),
       () => wc.removeEventListener('page-title-updated', refreshExtensionPageFavicon),
       () => wc.removeEventListener('page-favicon-updated', onFaviconUpdated),
+      () => wc.removeEventListener('will-navigate', onWillNavigate),
       () => wc.removeEventListener('did-navigate', emit),
       () => wc.removeEventListener('did-navigate', refreshChromeWebStoreBranding),
       () => wc.removeEventListener('did-navigate', refreshExtensionPageFavicon),
@@ -1123,6 +1381,8 @@ export class TabManager {
       () => wc.removeEventListener('loading-state-changed', refreshExtensionPageFavicon),
       () => wc.removeEventListener('new-window', onNewWindow),
       () => wc.removeEventListener('prompt-request', onPromptRequest),
+      () => wc.removeEventListener('enter-html-full-screen', onEnterHtmlFullScreen),
+      () => wc.removeEventListener('leave-html-full-screen', onLeaveHtmlFullScreen),
       () => wc.removeEventListener('destroyed', onDestroyed),
     )
 

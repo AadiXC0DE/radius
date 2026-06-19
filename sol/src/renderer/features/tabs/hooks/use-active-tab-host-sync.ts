@@ -1,12 +1,17 @@
 import * as React from 'react'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
 import { useChatHostActions } from '@renderer/features/chat/host/browser-shell-chat-host'
-import { DEFAULT_CHAT_CHROME_TITLE, getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import { registerTabDestroyedCleanup } from '@renderer/features/tabs/state/tab-destroyed-cleanup'
+import {
+  DEFAULT_CHAT_CHROME_TITLE,
+  getBrowserShellWindowTitle,
+  getBrowserTabChromeTitle,
+} from '@renderer/features/tabs/lib/browser-tab-title'
 import type { BrowserTab } from './use-contentview-runtime'
 
 export function useActiveTabHostSync(tabs: BrowserTab[], activeTab: BrowserTab | null) {
   const currentProfile = useCurrentProfile()
-  const { setActiveBrowserTabContext, syncBrowserTabs } = useChatHostActions()
+  const { removeBrowserTab, setActiveBrowserTabContext, syncBrowserTabs } = useChatHostActions()
   const activeTabId = activeTab?.tabId ?? null
   const activeTabDisplayTitle = activeTab?.displayTitle ?? null
   const activeTabTitle = activeTab?.title ?? null
@@ -17,6 +22,10 @@ export function useActiveTabHostSync(tabs: BrowserTab[], activeTab: BrowserTab |
       return activeTabTitle?.trim() || DEFAULT_CHAT_CHROME_TITLE
     },
     [activeTabDisplayTitle, activeTabTitle],
+  )
+  const activeWindowTitle = React.useMemo(
+    () => getBrowserShellWindowTitle(activeTab),
+    [activeTab],
   )
   const hostTabs = React.useMemo(
     () => tabs.map((tab) => ({
@@ -43,6 +52,21 @@ export function useActiveTabHostSync(tabs: BrowserTab[], activeTab: BrowserTab |
   React.useEffect(() => {
     syncBrowserTabs(hostTabs)
   }, [hostTabs, syncBrowserTabs])
+
+  React.useEffect(() => {
+    for (const tab of tabs) {
+      registerTabDestroyedCleanup(
+        tab.tabId,
+        'chat-host:remove-browser-tab',
+        () => removeBrowserTab(tab.tabId),
+      )
+    }
+  }, [removeBrowserTab, tabs])
+
+  React.useEffect(() => {
+    if (typeof document === 'undefined') return
+    document.title = activeWindowTitle
+  }, [activeWindowTitle])
 
   React.useEffect(() => {
     if (!activeTabContext) return

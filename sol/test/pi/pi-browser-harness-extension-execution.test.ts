@@ -329,7 +329,6 @@ test('Pi browser harness extension executes tools through RPC and preserves grou
     const browserClaimTab = registeredTools.get('browser_claim_tab')
     const browserRun = registeredTools.get('browser_run')
     const browserSaveSkill = registeredTools.get('browser_save_skill')
-    const done = registeredTools.get('done')
     assert.deepEqual([...registeredTools.keys()].sort(), [
       'browser_claim_tab',
       'browser_navigate',
@@ -337,7 +336,7 @@ test('Pi browser harness extension executes tools through RPC and preserves grou
       'browser_run',
       'browser_save_skill',
       'browser_tabs',
-      'done',
+      'figma_copy_svg',
       'web_search',
     ])
     assert.equal(typeof browserObserve?.execute, 'function')
@@ -345,7 +344,6 @@ test('Pi browser harness extension executes tools through RPC and preserves grou
     assert.equal(typeof browserClaimTab?.execute, 'function')
     assert.equal(typeof browserRun?.execute, 'function')
     assert.equal(typeof browserSaveSkill?.execute, 'function')
-    assert.equal(typeof done?.execute, 'function')
     assert.equal(browserRun.parameters.type, 'object')
 
     const observeResult = await browserObserve.execute('observe-call', { visibleDom: true }, undefined, undefined, {})
@@ -389,12 +387,6 @@ test('Pi browser harness extension executes tools through RPC and preserves grou
     }, undefined, undefined, {})
     assert.equal(saveResult.isError, undefined)
     assert.equal(existsSync(savedSkillPath), true)
-
-    const doneResult = await done.execute('done-call', {
-      message: 'HARNESS_SMOKE_OK Button clicked by harness true',
-    }, undefined, undefined, {})
-    assert.equal(doneResult.isError, undefined)
-    assert.equal(doneResult.details.done, true)
 
     const finalAnswer = `HARNESS_SMOKE_OK ${runResult.details.result.status} ${String(runResult.details.result.clicked)}`
     assert.equal(finalAnswer, 'HARNESS_SMOKE_OK Button clicked by harness true')
@@ -606,6 +598,72 @@ test('Pi web_search tool calls OpenAI hosted Responses web_search and returns re
   } finally {
     restoreEnv('OPENAI_API_KEY', previousApiKey)
     globalThis.fetch = previousFetch
+    await rm(tempDir, { recursive: true, force: true })
+  }
+})
+
+test('figma_copy_svg is announced only when the active tab is figma.com', async () => {
+  const tempDir = await mkdtemp(join(repoRoot, 'sol/.tmp-figma-gate-'))
+  const previousOptionsFile = process.env.INSPECTOR_PI_RUNTIME_OPTIONS_FILE
+  try {
+    const extensionPath = await ensureBuiltExtension()
+    const optionsPath = join(tempDir, 'runtime-options.json')
+    process.env.INSPECTOR_PI_RUNTIME_OPTIONS_FILE = optionsPath
+
+    // Load the extension once and capture the before_agent_start handler. The
+    // handler reads the runtime-options file fresh on every invocation, so we can
+    // flip the active tab between calls without re-loading the extension.
+    const require = createRequire(extensionPath)
+    const factory = require(extensionPath) as (pi: any) => void
+    const registeredTools = new Map<string, any>()
+    let beforeAgentStart: ((event: unknown) => unknown) | null = null
+    let activeTools: string[] = []
+    factory({
+      registerTool(tool: any) {
+        registeredTools.set(tool.name, tool)
+      },
+      setActiveTools(tools: string[]) {
+        activeTools = tools
+      },
+      on(eventName: string, handler: (event: unknown) => unknown) {
+        if (eventName === 'before_agent_start') beforeAgentStart = handler
+      },
+    })
+
+    // figma_copy_svg is always registered (so it can be activated), and its
+    // execute is wired through the RPC bridge.
+    assert.equal(typeof registeredTools.get('figma_copy_svg')?.execute, 'function')
+    assert.ok(beforeAgentStart, 'expected a before_agent_start handler to be registered')
+
+    const runWith = async (browserHarness: unknown): Promise<string[]> => {
+      await writeFile(optionsPath, JSON.stringify({ chatMode: 'agent', browserHarness }), 'utf8')
+      activeTools = []
+      await beforeAgentStart!({ systemPrompt: 'system' })
+      return activeTools
+    }
+
+    // On a figma.com tab, the tool is announced.
+    const figmaTools = await runWith({
+      currentBrowserTab: { url: 'https://www.figma.com/design/abc/Brand?node-id=2-2747', title: 'Brand' },
+    })
+    assert.ok(figmaTools.includes('figma_copy_svg'), `expected figma_copy_svg active on figma.com, got ${figmaTools.join(',')}`)
+    assert.ok(figmaTools.includes('browser_run'), 'base harness tools should still be active on figma.com')
+
+    // On a non-figma tab, the tool is hidden, but base harness tools remain.
+    const otherTools = await runWith({
+      currentBrowserTab: { url: 'https://example.com/', title: 'Example' },
+    })
+    assert.ok(!otherTools.includes('figma_copy_svg'), 'figma_copy_svg must be hidden off figma.com')
+    assert.ok(otherTools.includes('browser_run'), 'base harness tools should remain active off figma.com')
+
+    // An open figma agent tab also counts, even if the current tab is elsewhere.
+    const openTabTools = await runWith({
+      currentBrowserTab: { url: 'browser-shell://newtab/', title: 'New Tab' },
+      openBrowserTabs: [{ url: 'https://figma.com/design/xyz/File', title: 'File' }],
+    })
+    assert.ok(openTabTools.includes('figma_copy_svg'), 'figma_copy_svg should activate when a figma tab is open in context')
+  } finally {
+    restoreEnv('INSPECTOR_PI_RUNTIME_OPTIONS_FILE', previousOptionsFile)
     await rm(tempDir, { recursive: true, force: true })
   }
 })

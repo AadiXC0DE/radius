@@ -2,6 +2,7 @@ import * as React from 'react'
 
 import {
   dropdownPositionFromTrigger,
+  isProjectDropdownInternalTarget,
   type DropdownPosition,
 } from './project-dropdown.helpers'
 
@@ -13,11 +14,13 @@ export {
 interface UseDropdownLifecycleOptions {
   isOpen: boolean
   triggerRef: React.RefObject<HTMLButtonElement | null>
+  dropdownRef: React.RefObject<HTMLElement | null>
   inputRef: React.RefObject<HTMLInputElement | null>
   width: number
   height?: number
   verticalGap: number
   viewportPadding: number
+  onDismiss: () => void
 }
 
 interface UseDropdownLifecycleResult {
@@ -32,6 +35,7 @@ interface UseDropdownLifecycleResult {
  * Owns the open/close-time concerns for the project dropdown:
  * - tracks the floating panel's anchor position via the trigger's bounding rect,
  * - keeps the position synced through scroll/resize while open,
+ * - dismisses on outside pointerdown or Escape,
  * - resets the search query and keyboard highlight on each open,
  * - focuses the search input when the dropdown opens.
  *
@@ -41,11 +45,13 @@ interface UseDropdownLifecycleResult {
 export function useDropdownLifecycle({
   isOpen,
   triggerRef,
+  dropdownRef,
   inputRef,
   width,
   height,
   verticalGap,
   viewportPadding,
+  onDismiss,
 }: UseDropdownLifecycleOptions): UseDropdownLifecycleResult {
   const [position, setPosition] = React.useState<DropdownPosition | null>(null)
   const [query, setQuery] = React.useState('')
@@ -92,6 +98,34 @@ export function useDropdownLifecycle({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen])
+
+  React.useEffect(() => {
+    if (!isOpen) return
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        isProjectDropdownInternalTarget(
+          event.target,
+          triggerRef.current,
+          dropdownRef.current,
+        )
+      ) {
+        return
+      }
+      onDismiss()
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onDismiss()
+    }
+
+    document.addEventListener('pointerdown', handlePointerDown, true)
+    document.addEventListener('keydown', handleKeyDown, true)
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown, true)
+      document.removeEventListener('keydown', handleKeyDown, true)
+    }
+  }, [dropdownRef, isOpen, onDismiss, triggerRef])
 
   React.useEffect(() => {
     if (!isOpen) {

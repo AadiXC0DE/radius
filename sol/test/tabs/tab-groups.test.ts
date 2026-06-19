@@ -7,6 +7,7 @@ import {
   buildSidebarTabGroupSlots,
   buildTabGroupsFromNativeSnapshots,
   createGroupWithTab,
+  mergeNativeAndProductTabGroups,
   moveTabGroupMembership,
   moveTabGroupMembershipBlock,
   orderTabIdsForGroupTabIndex,
@@ -79,6 +80,49 @@ test('agent tab groups preserve managed pinned agent metadata', () => {
     managed: true,
     pinned: true,
   }])
+})
+
+test('project groups created from explicit attach preserve project metadata without becoming managed', () => {
+  const next = createGroupWithTab([], 9, 'Worktree', 'native-12', {
+    kind: 'project-chat',
+    managed: false,
+    pinned: true,
+    projectId: 'project:%2FUsers%2Fme%2Fworktree',
+    workspaceKind: 'worktree',
+  })
+
+  assert.deepEqual(next, [{
+    id: 'native-12',
+    name: 'Worktree',
+    tabIds: [9],
+    collapsed: false,
+    createdAt: next[0].createdAt,
+    kind: 'project-chat',
+    managed: false,
+    pinned: true,
+    projectId: 'project:%2FUsers%2Fme%2Fworktree',
+    workspaceKind: 'worktree',
+  }])
+})
+
+test('project chat reconciliation leaves explicit project groups alone', () => {
+  const groups: TabGroup[] = [
+    {
+      id: 'native-12',
+      nativeGroupId: 12,
+      name: 'Worktree',
+      tabIds: [9],
+      collapsed: false,
+      createdAt: 1,
+      kind: 'project-chat',
+      managed: false,
+      pinned: true,
+      projectId: 'project:%2FUsers%2Fme%2Fworktree',
+      workspaceKind: 'worktree',
+    },
+  ]
+
+  assert.deepEqual(reconcileProjectChatTabGroups(groups, [9], []), groups)
 })
 
 test('project chat reconciliation preserves agent-managed groups', () => {
@@ -328,6 +372,46 @@ test('reconciling an existing managed group keeps it pinned and stable', () => {
   assert.equal(next[0].pinned, true)
 })
 
+test('project chat reconciliation follows reordered tab order for managed pinned groups', () => {
+  const groups: TabGroup[] = [
+    {
+      id: 'project-chat:a',
+      name: 'A',
+      tabIds: [1],
+      collapsed: false,
+      createdAt: 1,
+      pinned: true,
+      kind: 'project-chat',
+      managed: true,
+      projectId: 'a',
+    },
+    {
+      id: 'project-chat:b',
+      name: 'B',
+      tabIds: [2],
+      collapsed: false,
+      createdAt: 2,
+      pinned: true,
+      kind: 'project-chat',
+      managed: true,
+      projectId: 'b',
+    },
+  ]
+
+  assert.deepEqual(
+    reconcileProjectChatTabGroups(
+      groups,
+      [2, 1],
+      [
+        { name: 'A', projectId: 'a', tabIds: [1] },
+        { name: 'B', projectId: 'b', tabIds: [2] },
+      ],
+      99,
+    ).map((group) => group.id),
+    ['project-chat:b', 'project-chat:a'],
+  )
+})
+
 test('project chat reconciliation drops stale managed groups', () => {
   const groups: TabGroup[] = [
     {
@@ -346,6 +430,84 @@ test('project chat reconciliation drops stale managed groups', () => {
   assert.deepEqual(reconcileProjectChatTabGroups(groups, [1, 2], [], 99), [
     { id: 'user', name: 'User', tabIds: [1], collapsed: false, createdAt: 2 },
   ])
+})
+
+test('native tab group merge lets managed project groups keep their pinned projection', () => {
+  const projectGroup: TabGroup = {
+    id: 'project-chat:project:%2Ftmp%2Fworktree',
+    name: 'Worktree',
+    tabIds: [2],
+    collapsed: false,
+    createdAt: 1,
+    pinned: true,
+    kind: 'project-chat',
+    managed: true,
+    projectId: 'project:%2Ftmp%2Fworktree',
+    workspaceKind: 'worktree',
+  }
+  const nativeGroups: TabGroup[] = [
+    {
+      id: 'native-7',
+      nativeGroupId: 7,
+      name: 'Worktree',
+      tabIds: [2],
+      collapsed: false,
+      createdAt: 2,
+    },
+  ]
+
+  assert.deepEqual(
+    mergeNativeAndProductTabGroups([projectGroup], nativeGroups, [1, 2]),
+    [projectGroup],
+  )
+})
+
+test('native tab group merge removes managed project tabs from ordinary native groups', () => {
+  const projectGroup: TabGroup = {
+    id: 'project-chat:project:%2Ftmp%2Fworktree',
+    name: 'Worktree',
+    tabIds: [2],
+    collapsed: false,
+    createdAt: 1,
+    pinned: true,
+    kind: 'project-chat',
+    managed: true,
+    projectId: 'project:%2Ftmp%2Fworktree',
+    workspaceKind: 'worktree',
+  }
+  const nativeGroup: TabGroup = {
+    id: 'native-7',
+    nativeGroupId: 7,
+    name: 'Native',
+    tabIds: [2, 3],
+    collapsed: false,
+    createdAt: 2,
+  }
+
+  assert.deepEqual(
+    mergeNativeAndProductTabGroups([projectGroup], [nativeGroup], [1, 2, 3]),
+    [
+      { ...nativeGroup, tabIds: [3] },
+      projectGroup,
+    ],
+  )
+})
+
+test('native tab group merge does not duplicate native-backed pinned groups', () => {
+  const pinnedGroup: TabGroup = {
+    id: 'native-7',
+    nativeGroupId: 7,
+    name: 'Pinned',
+    tabIds: [2, 3],
+    collapsed: false,
+    createdAt: 1,
+    pinned: true,
+  }
+
+  assert.deepEqual(
+    mergeNativeAndProductTabGroups([pinnedGroup], [pinnedGroup], [1, 2, 3]),
+    [pinnedGroup],
+  )
 })
 
 test('render items place a group header before visible member tabs', () => {
@@ -1054,12 +1216,60 @@ test('snapshot restore preserves pinned tabs outside groups', () => {
   ])
 })
 
+test('snapshot restore preserves tab favicons for first paint', () => {
+  const snapshot = serializeTabGroupsSnapshot(
+    [
+      {
+        tabId: 10,
+        url: 'https://a.test',
+        title: 'A',
+        favicons: ['data:image/png;base64,a'],
+      },
+      {
+        tabId: 20,
+        url: 'https://b.test',
+        title: 'B',
+        favicons: [],
+      },
+    ],
+    [],
+    10,
+  )
+
+  assert.deepEqual(snapshot.tabs, [
+    {
+      url: 'https://a.test',
+      title: 'A',
+      favicons: ['data:image/png;base64,a'],
+    },
+    {
+      url: 'https://b.test',
+      title: 'B',
+    },
+  ])
+
+  const parsed = parseTabGroupsSnapshot(JSON.stringify({
+    ...snapshot,
+    tabs: [
+      ...snapshot.tabs,
+      { url: 'https://empty-favicon.test', favicons: ['', null] },
+    ],
+  }))
+
+  assert.ok(parsed)
+  assert.deepEqual(parsed.tabs.map((tab) => tab.favicons), [
+    ['data:image/png;base64,a'],
+    undefined,
+    undefined,
+  ])
+})
+
 test('snapshot restore preserves chat restore metadata', () => {
   const snapshot = serializeTabGroupsSnapshot(
     [
       {
         tabId: 10,
-        url: 'browser-shell://chat/?id=chat%3Aone',
+        url: 'sol://chat/?id=chat%3Aone',
         chat: {
           conversationId: 'chat:one',
           scopeId: 'no-project:default:10',
@@ -1074,7 +1284,7 @@ test('snapshot restore preserves chat restore metadata', () => {
 
   assert.deepEqual(snapshot.tabs, [
     {
-      url: 'browser-shell://chat/?id=chat%3Aone',
+      url: 'sol://chat/?id=chat%3Aone',
       chat: {
         conversationId: 'chat:one',
         scopeId: 'no-project:default:10',
@@ -1106,5 +1316,77 @@ test('snapshot restore preserves pinned groups', () => {
   assert.ok(parsed)
   assert.deepEqual(restoreTabGroupsFromSnapshot(parsed, [101, 102]), [
     { ...groups[0], tabIds: [101, 102] },
+  ])
+})
+
+test('snapshot restore preserves managed worktree group metadata', () => {
+  const groups: TabGroup[] = [
+    {
+      id: 'project-chat:project:%2Ftmp%2Fworktree',
+      name: 'Worktree',
+      tabIds: [10],
+      collapsed: false,
+      createdAt: 1,
+      pinned: true,
+      kind: 'project-chat',
+      managed: true,
+      projectId: 'project:%2Ftmp%2Fworktree',
+      workspaceKind: 'worktree',
+    },
+  ]
+  const snapshot = serializeTabGroupsSnapshot(
+    [{ tabId: 10, url: 'sol://chat/?id=chat%3Aone' }],
+    groups,
+    10,
+  )
+
+  const parsed = parseTabGroupsSnapshot(JSON.stringify(snapshot))
+  assert.ok(parsed)
+  assert.deepEqual(restoreTabGroupsFromSnapshot(parsed, [101]), [
+    { ...groups[0], tabIds: [101] },
+  ])
+})
+
+test('snapshot serialization excludes agent-owned tabs and the agent group', () => {
+  const groups: TabGroup[] = [
+    { id: 'user-group', name: 'Research', tabIds: [20], collapsed: false, createdAt: 1 },
+    {
+      id: 'agent-group',
+      name: 'Agent Tabs',
+      tabIds: [30, 40],
+      collapsed: true,
+      createdAt: 2,
+      kind: 'agent',
+      managed: true,
+      pinned: true,
+    },
+  ]
+  const snapshot = serializeTabGroupsSnapshot(
+    [
+      { tabId: 10, url: 'https://a.test' },
+      { tabId: 20, url: 'https://b.test' },
+      // Agent-OWNED page: conversation-scoped, never persisted.
+      { tabId: 30, url: 'https://agent-owned.test' },
+      // Claimed (borrowed) user tab: persists as a normal tab, but its
+      // membership in the transient agent group does not.
+      { tabId: 40, url: 'https://claimed.test' },
+    ],
+    groups,
+    40,
+    { excludeTabIds: new Set([30]) },
+  )
+
+  assert.deepEqual(snapshot.tabs, [
+    { url: 'https://a.test' },
+    { url: 'https://b.test', groupId: 'user-group' },
+    { url: 'https://claimed.test' },
+  ])
+  assert.deepEqual(snapshot.groups.map((group) => group.id), ['user-group'])
+  assert.equal(snapshot.activeTabIndex, 2)
+
+  const parsed = parseTabGroupsSnapshot(JSON.stringify(snapshot))
+  assert.ok(parsed)
+  assert.deepEqual(restoreTabGroupsFromSnapshot(parsed, [101, 102, 103]), [
+    { id: 'user-group', name: 'Research', tabIds: [102], collapsed: false, createdAt: 1 },
   ])
 })

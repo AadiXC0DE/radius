@@ -1,8 +1,9 @@
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import process from 'node:process'
 
 import type { PiProviderRateLimitError } from '@main/lib/pi/pi-provider-errors'
+import { appendUtf8FileSync } from '@main/lib/encoding/safe-utf8'
 
 export type PiProviderRetryState = {
   attempts: number
@@ -144,10 +145,9 @@ export class PiProviderRetryCoordinator {
     if (!this.sharedCooldownFilePath) return
     try {
       mkdirSync(dirname(this.sharedCooldownFilePath), { recursive: true })
-      appendFileSync(
+      appendUtf8FileSync(
         this.sharedCooldownFilePath,
         `${JSON.stringify({ key, cooldownUntil, writtenAt: this.now() })}\n`,
-        'utf8',
       )
     } catch {
       // Cross-process coordination is best-effort; the local cooldown still applies.
@@ -162,12 +162,17 @@ export function formatProviderRetryNotice(options: {
   delayMs: number
   pausedMs: number
 }): string {
-  return [
-    `[provider-rate-limit-backoff delayMs=${options.delayMs} attempt=${options.attempt} maxRetries=${options.maxRetries} pausedMs=${options.pausedMs}]`,
-    `Provider rate-limited ${options.key}; retrying in ${options.delayMs}ms.`,
-  ].join(' ')
+  return `Waiting for model capacity; retrying in ${formatRetryDelay(options.delayMs)} (attempt ${options.attempt}/${options.maxRetries}).`
 }
 
 export function providerRetryKey(provider: string, modelId: string): string {
   return `${provider}/${modelId}`
+}
+
+function formatRetryDelay(delayMs: number): string {
+  if (!Number.isFinite(delayMs) || delayMs <= 0) return '0ms'
+  if (delayMs < 1000) return `${Math.round(delayMs)}ms`
+  const seconds = delayMs / 1000
+  const rounded = Math.round(seconds * 10) / 10
+  return Number.isInteger(rounded) ? `${rounded}s` : `${rounded.toFixed(1)}s`
 }

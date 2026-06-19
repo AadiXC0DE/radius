@@ -1,4 +1,5 @@
 import { parseChatPageUrl } from '../../../../shared/chat/chat-url.ts'
+import { isNewtabUrl } from '../../../../shared/internal-pages/urls.ts'
 
 import type {
   BrowserShellChatConversation,
@@ -6,6 +7,8 @@ import type {
   ConversationWorkspace,
   ProjectRecord,
 } from '../context/chat-conversations-state'
+import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
+import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 
 export const PROJECT_SCOPE_PREFIX = 'scope:project:'
 
@@ -13,7 +16,13 @@ export type ProjectChatTabGroupInput = {
   name: string
   projectId: string
   tabIds: number[]
+  workspaceKind?: BrowserShellWorkspaceKind
 }
+
+export type ProjectWorkspaceTabExtras = Pick<
+  BrowserShellTabExtras,
+  'projectPath' | 'projectLabel' | 'workspaceKind' | 'workspaceId' | 'sourceProjectPath'
+>
 
 type ChatTabLike = {
   active?: boolean
@@ -24,7 +33,9 @@ type ChatTabLike = {
 type ConversationBuckets = Pick<
   ChatConversationsState,
   'conversationHistoryByScopeId' | 'conversationsByScopeId' | 'projectsById'
->
+> & {
+  tabExtrasById?: Record<number, BrowserShellTabExtras>
+}
 
 type ScratchWorkspaceOptions = {
   cwdPath?: string | null
@@ -68,12 +79,23 @@ export function createProjectRecord(
   label: string | null | undefined,
   now: number,
   existing?: ProjectRecord,
+  options: {
+    kind?: BrowserShellWorkspaceKind
+    workspaceId?: string
+    sourceProjectPath?: string
+  } = {},
 ): ProjectRecord {
   const normalizedRootPath = normalizeProjectRootPath(rootPath)
+  const kind = options.kind ?? existing?.kind
+  const workspaceId = options.workspaceId ?? existing?.workspaceId
+  const sourceProjectPath = options.sourceProjectPath ?? existing?.sourceProjectPath
   return {
     id: projectIdForRootPath(normalizedRootPath),
     rootPath: normalizedRootPath,
     label: label?.trim() || existing?.label || projectLabelForRootPath(normalizedRootPath),
+    ...(kind ? { kind } : {}),
+    ...(workspaceId ? { workspaceId } : {}),
+    ...(sourceProjectPath ? { sourceProjectPath } : {}),
     createdAt: existing?.createdAt ?? now,
     lastUsedAt: Math.max(existing?.lastUsedAt ?? now, now),
   }
@@ -94,6 +116,18 @@ export function projectWorkspaceForProject(project: ProjectRecord): Extract<Conv
     kind: 'project',
     cwdPath: project.rootPath,
     projectId: project.id,
+  }
+}
+
+export function projectWorkspaceTabExtras(
+  project: ProjectRecord | null | undefined,
+): ProjectWorkspaceTabExtras {
+  return {
+    projectPath: project?.rootPath,
+    projectLabel: project?.label,
+    workspaceKind: project?.kind,
+    workspaceId: project?.workspaceId,
+    sourceProjectPath: project?.sourceProjectPath,
   }
 }
 
@@ -215,14 +249,22 @@ export function migrateChatProjectsState(
   }
 }
 
+function isProjectAttachedNewtabUrl(rawUrl: string | undefined | null): boolean {
+  if (!isNewtabUrl(rawUrl)) return false
+  try {
+    return new URL(rawUrl).searchParams.get('projectAttached') === '1'
+  } catch {
+    return false
+  }
+}
+
 /**
  * Build the input list for `reconcileProjectChatTabGroups`.
  *
- * For every open chat tab whose conversation is bound to a project, emit a
- * group entry keyed by `projectId`. The reconcile pass uses these entries
- * to mint or update the managed pinned tab group. Tabs whose conversations
- * have no project (scratch chats) are intentionally excluded — they remain
- * ungrouped tabs.
+ * Concrete chat URLs are grouped from their conversation's project record. A
+ * blank newtab can join a project group only after the page URL records an
+ * explicit project attachment, so ordinary Ctrl+T tabs stay ungrouped even if
+ * stale renderer extras still exist for their numeric tab id.
  */
 export function deriveProjectChatTabGroupInputs(
   tabs: readonly ChatTabLike[],
@@ -241,25 +283,57 @@ export function deriveProjectChatTabGroupInputs(
   }
 
   const tabIdsByProjectId = new Map<string, number[]>()
+  const workspaceKindByProjectId = new Map<string, BrowserShellWorkspaceKind>()
+  const projectLabelByProjectId = new Map<string, string>()
+
+  const addProjectTab = (project: ProjectRecord, tabId: number) => {
+    const tabIds = tabIdsByProjectId.get(project.id) ?? []
+    tabIds.push(tabId)
+    tabIdsByProjectId.set(project.id, tabIds)
+    projectLabelByProjectId.set(project.id, project.label)
+    if (project.kind) workspaceKindByProjectId.set(project.id, project.kind)
+  }
+
   for (const tab of tabs) {
     const conversationId = parseChatPageUrl(tab.url)
-    const conversation = conversationId ? conversationsById.get(conversationId) : null
-    const project = getProjectForConversation(conversation, state.projectsById)
-    if (!project) continue
-    const tabIds = tabIdsByProjectId.get(project.id) ?? []
-    tabIds.push(tab.tabId)
-    tabIdsByProjectId.set(project.id, tabIds)
+    let project: ProjectRecord | null = null
+    if (conversationId) {
+      const conversation = conversationsById.get(conversationId)
+      project = getProjectForConversation(conversation, state.projectsById)
+    } else if (isProjectAttachedNewtabUrl(tab.url)) {
+      const extras = state.tabExtrasById?.[tab.tabId]
+      if (extras?.projectPath) {
+        project = createProjectRecord(
+          extras.projectPath,
+          extras.projectLabel,
+          Date.now(),
+          state.projectsById[projectIdForRootPath(extras.projectPath)],
+          {
+            kind: extras.workspaceKind,
+            workspaceId: extras.workspaceId,
+            sourceProjectPath: extras.sourceProjectPath,
+          },
+        )
+      }
+    }
+    if (project) addProjectTab(project, tab.tabId)
   }
 
   return Array.from(tabIdsByProjectId.entries())
-    .map(([projectId, tabIds]) => {
+    .map(([
+      projectId,
+      tabIds,
+    ]): ProjectChatTabGroupInput | null => {
       const project = state.projectsById[projectId]
-      if (!project) return null
+      const fallbackName = projectLabelByProjectId.get(projectId)
+      if (!project && !fallbackName) return null
+      const workspaceKind = workspaceKindByProjectId.get(projectId)
       return {
-        name: project.label,
+        name: project?.label ?? fallbackName ?? 'Project',
         projectId,
         tabIds,
+        ...(workspaceKind ? { workspaceKind } : {}),
       }
     })
-    .filter((group): group is ProjectChatTabGroupInput => Boolean(group))
+    .filter((group): group is ProjectChatTabGroupInput => group !== null)
 }

@@ -9,6 +9,7 @@ export {
   type ChatFileChangeSummaryFile,
   type ChatScrollableTranscriptProps,
   type ChatScrollableTranscriptUserMessageRenderArgs,
+  type ChatTranscriptModelChangeEvent,
 } from './ChatScrollableTranscript'
 export { ChatPageShell } from './ChatPageShell'
 export { ChatEmptyState } from './ChatEmptyState'

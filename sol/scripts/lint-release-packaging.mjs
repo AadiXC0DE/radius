@@ -29,6 +29,13 @@ const requiredAsarUnpackPackages = new Map([
   ['node-pty', 'loads a native .node binding at runtime'],
 ])
 
+const sharpDarwinRuntimePackages = new Map([
+  ['@img/sharp-darwin-arm64', 'provides the sharp native binding for Apple Silicon macOS builds'],
+  ['@img/sharp-darwin-x64', 'provides the sharp native binding for Intel macOS builds'],
+  ['@img/sharp-libvips-darwin-arm64', 'provides sharp libvips runtime libraries for Apple Silicon macOS builds'],
+  ['@img/sharp-libvips-darwin-x64', 'provides sharp libvips runtime libraries for Intel macOS builds'],
+])
+
 export function validateReleasePackaging(projectRoot = defaultProjectRoot) {
   const errors = []
   const warnings = []
@@ -39,6 +46,7 @@ export function validateReleasePackaging(projectRoot = defaultProjectRoot) {
   const packageJson = readJson(packageJsonPath)
   const builderConfig = readText(builderConfigPath)
   const dependencies = packageJson.dependencies ?? {}
+  const optionalDependencies = packageJson.optionalDependencies ?? {}
   const devDependencies = packageJson.devDependencies ?? {}
 
   const files = readTopLevelList(builderConfig, 'files')
@@ -53,6 +61,7 @@ export function validateReleasePackaging(projectRoot = defaultProjectRoot) {
   validateRuntimeDependencies({ runtimePackages: runtimeScan.packages, dependencies, devDependencies, errors })
   validateRuntimeExcludes({ runtimePackages: runtimeScan.packages, files, errors })
   validateAsarUnpack({ projectRoot, runtimePackages: runtimeScan.packages, dependencies, asarUnpack, errors })
+  validateSharpRuntimePackaging({ dependencies, optionalDependencies, asarUnpack, errors })
 
   return {
     errors,
@@ -124,6 +133,22 @@ function validateAsarUnpack({ projectRoot, runtimePackages, dependencies, asarUn
   for (const [packageName, reason] of requiredAsarUnpackPackages.entries()) {
     if (!shouldRequireAsarUnpack(projectRoot, packageName, runtimePackages, dependencies)) {
       continue
+    }
+
+    if (!hasPackagePattern(asarUnpack, packageName)) {
+      errors.push(`electron-builder asarUnpack must include node_modules/${packageName}/** because it ${reason}.`)
+    }
+  }
+}
+
+function validateSharpRuntimePackaging({ dependencies, optionalDependencies, asarUnpack, errors }) {
+  if (!dependencies.sharp && !optionalDependencies.sharp) {
+    return
+  }
+
+  for (const [packageName, reason] of sharpDarwinRuntimePackages.entries()) {
+    if (!dependencies[packageName] && !optionalDependencies[packageName]) {
+      errors.push(`sharp runtime support must declare optionalDependency ${packageName} because it ${reason}.`)
     }
 
     if (!hasPackagePattern(asarUnpack, packageName)) {

@@ -42,7 +42,10 @@
     }
     [self applyAppearanceFromSnapshot];
     [self rebuildToolbar];
-    [self rebuildPaneContent];
+    NSDictionary* pane = SnapshotPane(self.snapshot, self.selectedPaneId ?: @"account");
+    if (![self applyChatPaneSnapshotIfPossible:pane]) {
+      [self rebuildPaneContent];
+    }
     return YES;
   } @catch (NSException* exception) {
     NSLog(@"[macos-settings] updateWithSnapshotJson exception: %@ %@", exception.name, exception.reason);

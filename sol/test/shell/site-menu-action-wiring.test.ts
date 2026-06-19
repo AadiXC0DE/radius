@@ -23,3 +23,24 @@ test('browser cell top bar forwards all site-menu actions required by the addres
   assert.match(cellTopBarSource, /getAutoPipEnabled=\{cell\.actions\.getAutoPipEnabled\}/)
   assert.match(cellTopBarSource, /setAutoPipEnabled=\{cell\.actions\.setAutoPipEnabled\}/)
 })
+
+test('application menu exposes the default-browser action', () => {
+  const applicationMenuSource = source('src/main/lib/application-menu.ts')
+  const mainSource = source('src/main/index.ts')
+
+  assert.match(applicationMenuSource, /setDefaultBrowser: \(\) => void/)
+  assert.match(applicationMenuSource, /isDefaultBrowser: \(\) => boolean/)
+  assert.match(applicationMenuSource, /label: 'Set as Default Browser'/)
+  assert.match(applicationMenuSource, /enabled: !isDefaultBrowser/)
+  assert.match(applicationMenuSource, /click: \(\) => deps\.setDefaultBrowser\(\)/)
+  assert.match(
+    mainSource,
+    /setDefaultBrowser: \(\) => \{\s*setDefaultBrowser\(\)\s*refreshApplicationMenu\(\)\s*\}/,
+  )
+  assert.match(mainSource, /isDefaultBrowser: \(\) => getDefaultBrowserStatus\(\)\.isDefault/)
+  assert.match(mainSource, /function setDefaultBrowser\(\): SetDefaultBrowserResponse/)
+  assert.match(
+    mainSource,
+    /ipcMain\.handle\(DEFAULT_BROWSER_SET_CHANNEL, \(\): SetDefaultBrowserResponse => setDefaultBrowser\(\)\)/,
+  )
+})

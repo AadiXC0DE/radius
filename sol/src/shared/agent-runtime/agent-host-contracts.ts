@@ -35,6 +35,7 @@ export type SolAgentHostBrowserHarnessRpcConfig = {
 
 export type SolAgentHostPiConfig = {
   cliPath: string
+  nodeRuntimeCommand: string
   extensionPath: string
   sessionsRoot: string
   skillPaths?: string[]
@@ -48,6 +49,14 @@ export type SolAgentHostRuntimeSettings = {
   chatMode: BrowserShellChatMode
   purpose?: 'chat' | 'memory-consolidation' | 'title-generation'
   memoryRoot?: string
+}
+
+export type SolAgentHostTelemetryUser = {
+  userId?: string
+  userName?: string
+  userEmail?: string
+  orgId?: string
+  orgName?: string
 }
 
 export type SolAgentHostClientMessage =
@@ -65,6 +74,7 @@ export type SolAgentHostClientMessage =
       prompt: string
       images: SolAgentHostImage[]
       telemetryEnabled: boolean
+      telemetryUser?: SolAgentHostTelemetryUser
       pi: SolAgentHostPiConfig
     }
   | {
@@ -138,4 +148,11 @@ export type SolAgentHostServerMessage =
       type: 'error'
       requestId?: string
       message: string
+    }
+  | {
+      type: 'host_diagnostic'
+      kind: 'fatal-signal-listener-blocked' | 'pi-exited-abnormally'
+      processName: 'agent-host' | 'pi'
+      message: string
+      extra?: Record<string, string | number | boolean | null>
     }

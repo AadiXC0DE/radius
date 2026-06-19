@@ -53,9 +53,23 @@ export function unquoteShellToken(value: string | undefined): string {
   return (value ?? '').trim().replace(/^['"]|['"]$/g, '').replace(/[;|]+$/g, '')
 }
 
+function containsShellSedCommand(inner: string): boolean {
+  return /(?:^|\|\s*|&&\s*|;\s*)sed\b/.test(inner)
+}
+
+export function isShellSedCommand(command: string): boolean {
+  return containsShellSedCommand(stripShellWrapper(command))
+}
+
+function summarizeRunningCommand(inner: string): string {
+  const truncated = inner.length > 72 ? `${inner.slice(0, 69)}...` : inner
+  return `Running ${truncated || 'command'}`
+}
+
 export function shellCommandKind(command: string): ShellCommandKind {
   const inner = stripShellWrapper(command)
-  if (/^\s*(cat|head|tail|less|more|nl)\b/.test(inner) || /\bsed\s+-n\b/.test(inner)) return 'read'
+  if (containsShellSedCommand(inner)) return 'command'
+  if (/^\s*(cat|head|tail|less|more|nl)\b/.test(inner)) return 'read'
   if (/^\s*(ls|tree|pwd)\b/.test(inner)) return 'ls'
   if (/^\s*(rg|grep|ag|ack|find)\b/.test(inner)) return 'search'
   return 'command'
@@ -63,12 +77,9 @@ export function shellCommandKind(command: string): ShellCommandKind {
 
 export function fileFromShellReadCommand(command: string): string {
   const inner = stripShellWrapper(command)
-  const nlSedMatch = inner.match(/\bnl\s+(?:-[^\s]+\s+)*(?:"([^"]+)"|'([^']+)'|([^\s|<>]+))\s*\|\s*sed\s+-n\b/)
-  if (nlSedMatch) return unquoteShellToken(nlSedMatch[1] ?? nlSedMatch[2] ?? nlSedMatch[3])
+  if (containsShellSedCommand(inner)) return ''
   const nlMatch = inner.match(/\bnl\s+(?:-[^\s]+\s+)*(?:"([^"]+)"|'([^']+)'|([^\s|<>]+))/)
   if (nlMatch) return unquoteShellToken(nlMatch[1] ?? nlMatch[2] ?? nlMatch[3])
-  const sedMatch = inner.match(/\bsed\s+-n\s+['"][^'"]+['"]\s+(.+)$/)
-  if (sedMatch) return unquoteShellToken(sedMatch[1]?.split(/\s+/)[0])
   const readMatch = inner.match(/\b(?:cat|head|tail|less|more)\s+(?:-[a-zA-Z0-9]+\s+)*(.+)$/)
   if (!readMatch) return ''
   const args = readMatch[1].trim().split(/\s+/)
@@ -85,19 +96,10 @@ export function searchQueryFromShellCommand(command: string): string {
 
 export function summarizeShellCommand(command: string): string {
   const inner = stripShellWrapper(command)
-  const nlSedMatch = inner.match(/\bnl\s+(?:-[^\s]+\s+)*(?:"([^"]+)"|'([^']+)'|([^\s|<>]+))\s*\|\s*sed\s+-n\s+['"]?(\d+),(\d+)p['"]?/)
-  if (nlSedMatch) {
-    const file = basenameFromPath(nlSedMatch[1] ?? nlSedMatch[2] ?? nlSedMatch[3] ?? '')
-    const start = nlSedMatch[4]
-    const end = nlSedMatch[5]
-    return `Reading ${file}${start && end ? `:${start}-${end}` : ''}`
-  }
+  if (containsShellSedCommand(inner)) return summarizeRunningCommand(inner)
 
   const nlMatch = inner.match(/\bnl\s+(?:-[^\s]+\s+)*(?:"([^"]+)"|'([^']+)'|([^\s|<>]+))/)
   if (nlMatch) return `Reading ${basenameFromPath(nlMatch[1] ?? nlMatch[2] ?? nlMatch[3] ?? '')}`
-
-  const sedMatch = inner.match(/\bsed\s+-n\s+['"]?(\d+),(\d+)p['"]?\s+["']?([^"'\s|>]+)["']?/)
-  if (sedMatch) return `Reading ${basenameFromPath(sedMatch[3])}:${sedMatch[1]}-${sedMatch[2]}`
 
   const readMatch = inner.match(/\b(?:cat|head|tail|less|more)\s+(?:-[a-zA-Z0-9]+\s+)*["']?([^"'\s|>]+)["']?/)
   if (readMatch && !readMatch[1].startsWith('<<')) return `Reading ${basenameFromPath(readMatch[1])}`
@@ -111,6 +113,5 @@ export function summarizeShellCommand(command: string): string {
   }
   if (/^\s*(rg|grep|ag|ack|find)\b/.test(inner)) return 'Searching files'
 
-  const truncated = inner.length > 72 ? `${inner.slice(0, 69)}...` : inner
-  return `Running ${truncated || 'command'}`
+  return summarizeRunningCommand(inner)
 }

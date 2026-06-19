@@ -1,13 +1,16 @@
+import { parseChatPageUrl } from '../../../../shared/chat/chat-url.ts'
 import type { BrowserTabDisplayTitleSource } from './browser-tab-display-metadata'
 
 export const DEFAULT_TAB_CHROME_TITLE = 'New Tab'
 export const DEFAULT_CHAT_CHROME_TITLE = 'New Chat'
 export const CHAT_NOT_FOUND_CHROME_TITLE = 'Chat not found'
+export const DEFAULT_BROWSER_SHELL_WINDOW_TITLE = 'Sol'
 
 export type BrowserTabChromeTitleLike = {
   displayTitle?: string | null
   displayTitleSource?: BrowserTabDisplayTitleSource | null
   title?: string | null
+  url?: string | null
 }
 
 export function normalizeChatChromeTitle(label: string | null | undefined): string {
@@ -26,6 +29,21 @@ export function getBrowserTabChromeTitle(
   return title || fallback
 }
 
+export function getBrowserShellWindowTitle(
+  activeTab: BrowserTabChromeTitleLike | null | undefined,
+): string {
+  if (!activeTab) return DEFAULT_BROWSER_SHELL_WINDOW_TITLE
+  return getBrowserTabChromeTitle(activeTab)
+}
+
 export function shouldAnimateBrowserTabChromeTitle(tab: BrowserTabChromeTitleLike | null | undefined): boolean {
   return tab?.displayTitleSource === 'chat'
+}
+
+export function getBrowserTabChromeTitleAnimationIdentity(
+  tab: BrowserTabChromeTitleLike | null | undefined,
+): string | null {
+  if (tab?.displayTitleSource !== 'chat') return null
+  const chatId = parseChatPageUrl(tab.url)
+  return chatId
 }

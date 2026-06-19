@@ -31,10 +31,25 @@ extraResources:
     to: assets
     filter:
       - '**/*'
+  - from: ../packages/brand/src/assets/logos
+    to: assets/auth/logos
+    filter:
+      - logomark.png
+      - round-logo-on-white.png
+  - from: ../packages/brand/src/fonts/dm-sans
+    to: assets/auth/fonts/dm-sans
+    filter:
+      - dm-sans-400.ttf
+      - dm-sans-700.ttf
   - from: native
     to: native
     filter:
       - '*/build/Release/*.node'
+  - from: ../memories
+    to: memories
+    filter:
+      - 'read/templates/**'
+      - 'write/templates/**'
 asarUnpack:
   - 'node_modules/@earendil-works/pi-coding-agent/**'
   - 'node_modules/@earendil-works/pi-agent-core/**'
@@ -42,6 +57,10 @@ asarUnpack:
   - 'node_modules/@earendil-works/pi-tui/**'
   - 'node_modules/@silvia-odwyer/photon-node/**'
   - 'node_modules/@mariozechner/clipboard/**'
+  - 'node_modules/@img/sharp-darwin-arm64/**'
+  - 'node_modules/@img/sharp-darwin-x64/**'
+  - 'node_modules/@img/sharp-libvips-darwin-arm64/**'
+  - 'node_modules/@img/sharp-libvips-darwin-x64/**'
   - 'node_modules/koffi/**'
   - 'node_modules/node-pty/**'
   # Pi loads the runtime extension via `createRequire(...).require()` from a child Node
@@ -56,6 +75,12 @@ mac:
     - zip
   entitlements: resources/build/entitlements.mac.plist
   entitlementsInherit: resources/build/entitlements.mac.plist
+  helperBundleId: com.inspector.solbrowser.helper
+  helperRendererBundleId: com.inspector.solbrowser.helper.Renderer
+  helperPluginBundleId: com.inspector.solbrowser.helper.Plugin
+  helperGPUBundleId: com.inspector.solbrowser.helper.GPU
+  helperEHBundleId: com.inspector.solbrowser.helper.EH
+  helperNPBundleId: com.inspector.solbrowser.helper.NP
   hardenedRuntime: true
   gatekeeperAssess: false
   notarize: true
@@ -65,23 +90,37 @@ mac:
     NSMicrophoneUsageDescription: "Sol requests access to the device's microphone."
     NSDownloadsFolderUsageDescription: "Sol requests access to the user's Downloads folder."
     LSEnvironment:
+      ELECTRON_OS_CRYPT_APP_NAME: "Sol"
       NODE_OPTIONS: "--max-old-space-size=4096"
 dmg:
   icon: resources/build/icons/sol-prod.icns
+  background: resources/build/dmg-background.png
   sign: true
   writeUpdateInfo: false
   artifactName: ${productName}-${version}-${arch}.${ext}
+  iconSize: 128
+  iconTextSize: 13
   contents:
-    - x: 153
-      y: 219
+    - x: 190
+      y: 210
       type: file
-    - x: 388
-      y: 219
+    - x: 465
+      y: 210
       type: link
       path: /Applications
+    - x: 320
+      y: 220
+      type: file
+      path: resources/build/dmg-background.png
+      name: .background.png
+    - x: 320
+      y: 92
+      type: file
+      path: resources/build/icons/sol-prod.icns
+      name: .VolumeIcon.icns
   window:
-    width: 540
-    height: 380
+    width: 640
+    height: 440
 publish:
   - provider: generic
     url: https://storage.googleapis.com/example-delivery-bucket/stable

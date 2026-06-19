@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 
@@ -28,6 +28,7 @@ import {
   stageOneOutputSchema,
 } from './memory-prompts.ts'
 import type { MemoryThreadRecord, SolMemoryStore, Stage1JobClaim } from './memory-sqlite.ts'
+import { writeUtf8FileSync } from '../encoding/safe-utf8.ts'
 
 const OPENAI_CODEX_BASE_URL = 'https://chatgpt.com/backend-api'
 
@@ -247,7 +248,7 @@ function exportRolloutSnapshot(thread: MemoryThreadRecord, serialized: string): 
       updated_at: new Date(thread.updatedAtMs).toISOString(),
       response_items: JSON.parse(serialized),
     })
-    writeFileSync(filePath, line + '\n', 'utf8')
+    writeUtf8FileSync(filePath, line + '\n')
   }
   return filePath
 }

@@ -1,6 +1,7 @@
 export const TERMINAL_START_CHANNEL = 'browser-shell:terminal:start'
 export const TERMINAL_WRITE_CHANNEL = 'browser-shell:terminal:write'
 export const TERMINAL_STOP_CHANNEL = 'browser-shell:terminal:stop'
+export const TERMINAL_STOP_SESSION_CHANNEL = 'browser-shell:terminal:stop-session'
 export const TERMINAL_RESIZE_CHANNEL = 'browser-shell:terminal:resize'
 export const TERMINAL_LIST_CHANNEL = 'browser-shell:terminal:list'
 
@@ -65,6 +66,13 @@ export interface BrowserShellTerminalStopRequest {
   terminalId: string
 }
 
+export interface BrowserShellTerminalStopSessionRequest {
+  conversationId: string
+  scopeId: string
+  projectPath?: string | null
+  terminalInstanceId?: string
+}
+
 export interface BrowserShellTerminalResizeRequest {
   terminalId: string
   cols: number
@@ -87,6 +95,7 @@ export interface BrowserShellTerminalApi {
   write: (request: BrowserShellTerminalWriteRequest) => Promise<BrowserShellTerminalActionResponse>
   resize: (request: BrowserShellTerminalResizeRequest) => Promise<BrowserShellTerminalActionResponse>
   stop: (request: BrowserShellTerminalStopRequest) => Promise<BrowserShellTerminalActionResponse>
+  stopSession: (request: BrowserShellTerminalStopSessionRequest) => Promise<BrowserShellTerminalActionResponse>
   list: (request?: BrowserShellTerminalListRequest) => Promise<BrowserShellTerminalSnapshot[]>
   onData: (
     terminalId: string,

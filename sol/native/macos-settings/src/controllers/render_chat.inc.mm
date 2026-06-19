@@ -1,54 +1,124 @@
 #pragma mark - Rendering: Chat
 
-- (void)ensureChatPaneView {
-  if (!self.chatPaneView) {
-    self.chatPaneView = [[FlippedView alloc] initWithFrame:NSMakeRect(0, 0, self.paneContainer.bounds.size.width, 240.0)];
-    self.chatPaneView.autoresizingMask = NSViewWidthSizable;
+static const void* kChatDefaultPayloadKey = &kChatDefaultPayloadKey;
+static const void* kChatIsDefaultProviderKey = &kChatIsDefaultProviderKey;
+static const void* kChatIsConnectedProviderKey = &kChatIsConnectedProviderKey;
+static const void* kChatDisconnectPayloadKey = &kChatDisconnectPayloadKey;
+static const void* kChatMenuActionLabelKey = &kChatMenuActionLabelKey;
+static const void* kChatSecondaryPayloadKey = &kChatSecondaryPayloadKey;
+static const void* kChatSecondaryActionLabelKey = &kChatSecondaryActionLabelKey;
+static const void* kChatExpandedModelsAgentIdKey = &kChatExpandedModelsAgentIdKey;
+static NSString* const kChatProviderTableColumnIdentifier = @"provider";
+static NSString* const kChatProviderCellIdentifier = @"ChatProviderCell";
+static const NSUInteger kChatProviderVisibleModelLimit = 3;
 
-    self.chatDefaultHeader = [NSTextField labelWithString:@"Inference Provider"];
-    self.chatDefaultHeader.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
-    self.chatDefaultHeader.textColor = HexColor(0x312D2D);
-    [self.chatPaneView addSubview:self.chatDefaultHeader];
+static NSString* ChatProviderStatus(NSDictionary* agent) {
+  return NativeString(DictionaryValue(agent, @"connectionStatus"), @"disconnected");
+}
 
-    self.chatDefaultPopup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-    self.chatDefaultPopup.target = self;
-    self.chatDefaultPopup.action = @selector(defaultChatAgentSelectionChanged:);
-    self.chatDefaultPopup.bezelStyle = NSBezelStyleRounded;
-    self.chatDefaultPopup.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
-    self.chatDefaultPopup.autoenablesItems = NO;
-    self.chatDefaultPopup.imagePosition = NSImageLeft;
-    self.chatDefaultPopup.imageScaling = NSImageScaleProportionallyDown;
-    if ([self.chatDefaultPopup.menu respondsToSelector:@selector(setShowsStateColumn:)]) {
-      [self.chatDefaultPopup.menu setShowsStateColumn:NO];
+static BOOL ChatProviderIsConnected(NSDictionary* agent) {
+  return [ChatProviderStatus(agent) isEqualToString:@"connected"];
+}
+
+static BOOL ChatProviderIsConnecting(NSDictionary* agent) {
+  return [ChatProviderStatus(agent) isEqualToString:@"connecting"];
+}
+
+static NSString* ChatProviderStatusLabel(NSDictionary* agent) {
+  if (ChatProviderIsConnected(agent)) return @"Connected";
+  if (ChatProviderIsConnecting(agent)) return @"Connecting";
+  return @"Not Connected";
+}
+
+static NSColor* ChatProviderStatusColor(NSDictionary* agent) {
+  if (ChatProviderIsConnected(agent)) return [NSColor systemGreenColor];
+  if (ChatProviderIsConnecting(agent)) return [NSColor systemYellowColor];
+  return [NSColor systemGrayColor];
+}
+
+static NSString* ChatProviderPreferenceValue(NSDictionary* agent) {
+  NSString* fallback = NativeString(DictionaryValue(agent, @"id"), @"");
+  return NativeString(DictionaryValue(agent, @"preferenceValue"), fallback);
+}
+
+static BOOL ChatProviderIsDefaultRow(NSDictionary* agent, NSString* defaultId) {
+  id explicitDefault = DictionaryValue(agent, @"defaultProvider");
+  if ([explicitDefault respondsToSelector:@selector(boolValue)]) {
+    return [explicitDefault boolValue];
+  }
+  NSString* preferenceValue = ChatProviderPreferenceValue(agent) ?: @"";
+  return [preferenceValue isEqualToString:defaultId ?: @""];
+}
+
+- (NSArray<NSDictionary*>*)chatAgentRowsForPane:(NSDictionary*)pane {
+  NSDictionary* chat = NativeDictionary(DictionaryValue(pane, @"chat")) ?: @{};
+  return NativeArray(DictionaryValue(chat, @"agentRows")) ?: @[];
+}
+
+- (NSArray<NSDictionary*>*)chatDefaultOptionsForPane:(NSDictionary*)pane {
+  NSDictionary* chat = NativeDictionary(DictionaryValue(pane, @"chat")) ?: @{};
+  return NativeArray(DictionaryValue(chat, @"defaultAgentOptions")) ?: @[];
+}
+
+- (NSString*)defaultChatAgentIdForPane:(NSDictionary*)pane {
+  for (NSDictionary* option in [self chatDefaultOptionsForPane:pane]) {
+    id selected = DictionaryValue(option, @"selected");
+    if ([selected respondsToSelector:@selector(boolValue)] && [selected boolValue]) {
+      return NativeString(DictionaryValue(option, @"id"), @"");
     }
-    [self.chatPaneView addSubview:self.chatDefaultPopup];
+  }
+  return @"";
+}
 
-    self.chatConnectHeader = [NSTextField labelWithString:@"Inference Providers"];
-    self.chatConnectHeader.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
-    self.chatConnectHeader.textColor = HexColor(0x312D2D);
-    [self.chatPaneView addSubview:self.chatConnectHeader];
+- (NSDictionary*)selectedChatAgentForPane:(NSDictionary*)pane {
+  NSArray<NSDictionary*>* agents = [self chatAgentRowsForPane:pane];
+  NSString* defaultId = [self defaultChatAgentIdForPane:pane];
+  NSString* selectedId = self.selectedChatAgentId.length > 0 ? self.selectedChatAgentId : defaultId;
 
-    self.chatAgentsGroup = [[FlippedView alloc] initWithFrame:NSZeroRect];
-    self.chatAgentsGroup.wantsLayer = YES;
-    self.chatAgentsGroup.layer.backgroundColor = HexColor(0xE9E8EF).CGColor;
-    self.chatAgentsGroup.layer.cornerRadius = 10.0;
-    self.chatAgentsGroup.layer.borderColor = HexColor(0xDCDBE2).CGColor;
-    self.chatAgentsGroup.layer.borderWidth = 1.0;
-    [self.chatPaneView addSubview:self.chatAgentsGroup];
-
-    for (NSString* agentId in self.chatAgentOrder) {
-      ChatAgentRowView* rowView = [[ChatAgentRowView alloc] initWithFrame:NSZeroRect];
-      rowView.autoresizingMask = NSViewWidthSizable;
-      rowView.actionButton.target = self;
-      rowView.actionButton.action = @selector(performNativeRowAction:);
-      [self.chatAgentsGroup addSubview:rowView];
-      self.chatAgentRowViews[agentId] = rowView;
+  if (selectedId.length > 0) {
+    for (NSDictionary* agent in agents) {
+      if ([NativeString(DictionaryValue(agent, @"id"), @"") isEqualToString:selectedId]) {
+        return agent;
+      }
     }
   }
 
-  if (self.chatPaneView.superview != self.paneContainer) {
-    [self.paneContainer addSubview:self.chatPaneView];
+  return agents.firstObject;
+}
+
+- (NSDictionary*)chatAgentWithId:(NSString*)agentId inPane:(NSDictionary*)pane {
+  if (agentId.length == 0) return nil;
+  for (NSDictionary* agent in [self chatAgentRowsForPane:pane]) {
+    if ([NativeString(DictionaryValue(agent, @"id"), @"") isEqualToString:agentId]) {
+      return agent;
+    }
   }
+  return nil;
+}
+
+- (NSDictionary*)defaultSelectionPayloadForAgentId:(NSString*)agentId inPane:(NSDictionary*)pane {
+  for (NSDictionary* option in [self chatDefaultOptionsForPane:pane]) {
+    if ([NativeString(DictionaryValue(option, @"id"), @"") isEqualToString:agentId]) {
+      return ActionPayloadForRow(option);
+    }
+  }
+  return nil;
+}
+
+- (NSDictionary*)disconnectPayloadForAgent:(NSDictionary*)agent {
+  id payload = DictionaryValue(agent, @"disconnectActionPayload");
+  return [payload isKindOfClass:[NSDictionary class]] ? (NSDictionary*)payload : nil;
+}
+
+- (void)expandChatProviderModels:(id)sender {
+  id associated = objc_getAssociatedObject(sender, kChatExpandedModelsAgentIdKey);
+  NSString* agentId = [associated isKindOfClass:[NSString class]] ? (NSString*)associated : @"";
+  if (agentId.length > 0) {
+    [self.expandedChatProviderModelAgentIds addObject:agentId];
+  }
+
+  NSDictionary* pane = SnapshotPane(self.snapshot, self.selectedPaneId ?: @"chat");
+  [self refreshChatDetailForAgent:[self selectedChatAgentForPane:pane]];
 }
 
 - (void)applyChatButtonStyle:(NSString*)style title:(NSString*)title enabled:(BOOL)enabled toButton:(NSButton*)button {
@@ -88,158 +158,488 @@
   }
 }
 
-- (void)layoutChatPaneForRowCount:(NSUInteger)rowCount {
-  CGFloat width = self.paneContainer.bounds.size.width;
-  CGFloat originX = 16.0;
-  CGFloat contentWidth = MAX(width - (originX * 2.0), 320.0);
-  CGFloat y = 18.0;
-  CGFloat rowHeight = 52.0;
-  CGFloat buttonWidth = 104.0;
-  CGFloat buttonHeight = 30.0;
-  CGFloat menuButtonWidth = 28.0;
-  CGFloat groupHeight = MAX(rowHeight, rowHeight * rowCount);
+- (NSTextField*)makeChatLabel:(NSString*)text
+                         font:(NSFont*)font
+                        color:(NSColor*)color
+                        frame:(NSRect)frame {
+  NSTextField* label = [NSTextField labelWithString:text ?: @""];
+  label.font = font;
+  label.textColor = color;
+  label.lineBreakMode = NSLineBreakByTruncatingTail;
+  label.frame = frame;
+  return label;
+}
 
-  self.chatDefaultHeader.frame = NSMakeRect(originX, y, contentWidth, 18.0);
-  y += 24.0;
-  self.chatDefaultPopup.frame = NSMakeRect(originX, y, contentWidth, 30.0);
-  y += 48.0;
-  self.chatConnectHeader.frame = NSMakeRect(originX, y, contentWidth, 18.0);
-  y += 24.0;
-  self.chatAgentsGroup.frame = NSMakeRect(originX, y, contentWidth, groupHeight);
-  y += groupHeight + 8.0;
-  self.chatPaneView.frame = NSMakeRect(0, 0, width, y);
+- (NSDictionary*)chatProviderTableAgentAtRow:(NSInteger)row {
+  if (row < 0 || row >= (NSInteger)self.chatProviderTableAgents.count) return nil;
+  id agent = self.chatProviderTableAgents[(NSUInteger)row];
+  return [agent isKindOfClass:[NSDictionary class]] ? (NSDictionary*)agent : nil;
+}
 
-  NSUInteger visibleIndex = 0;
-  for (NSString* agentId in self.chatAgentOrder) {
-    ChatAgentRowView* rowView = self.chatAgentRowViews[agentId];
-    if (!rowView || rowView.hidden) continue;
+- (NSInteger)chatProviderTableRowForAgentId:(NSString*)agentId {
+  if (agentId.length == 0) return -1;
+  for (NSUInteger i = 0; i < self.chatProviderTableAgents.count; i++) {
+    NSDictionary* agent = self.chatProviderTableAgents[i];
+    if ([NativeString(DictionaryValue(agent, @"id"), @"") isEqualToString:agentId]) {
+      return (NSInteger)i;
+    }
+  }
+  return -1;
+}
 
-    BOOL isMenuButton = !rowView.actionButton.bordered;
-    CGFloat btnW = isMenuButton ? menuButtonWidth : buttonWidth;
-    CGFloat btnH = isMenuButton ? menuButtonWidth : buttonHeight;
-    CGFloat btnY = (rowHeight - btnH) / 2.0;
+- (CGFloat)chatProviderTableMaxScrollY {
+  NSScrollView* scrollView = self.chatProviderTableView.enclosingScrollView;
+  if (!scrollView || !scrollView.documentView) return 0.0;
+  return MAX(0.0, scrollView.documentView.frame.size.height - scrollView.contentView.bounds.size.height);
+}
 
-    CGFloat rowY = rowHeight * visibleIndex;
-    rowView.frame = NSMakeRect(0, rowY, contentWidth, rowHeight);
-    rowView.separator.frame = NSMakeRect(16.0, 0, contentWidth - 32.0, 1.0);
-    rowView.iconPlate.frame = NSMakeRect(14.0, 12.0, 28.0, 28.0);
-    rowView.labelField.frame = NSMakeRect(54.0, 17.0, MAX(120.0, contentWidth - buttonWidth - 80.0), 18.0);
-    rowView.actionButton.frame = NSMakeRect(contentWidth - (btnW + 16.0), btnY, btnW, btnH);
-    visibleIndex += 1;
+- (void)restoreChatProviderTableScrollY:(CGFloat)scrollY {
+  NSScrollView* scrollView = self.chatProviderTableView.enclosingScrollView;
+  if (!scrollView) return;
+  CGFloat clampedY = MIN(MAX(0.0, scrollY), [self chatProviderTableMaxScrollY]);
+  [scrollView.contentView scrollToPoint:NSMakePoint(0.0, clampedY)];
+  [scrollView reflectScrolledClipView:scrollView.contentView];
+}
+
+- (void)selectChatProviderTableAgent:(NSDictionary*)selectedAgent {
+  NSTableView* tableView = self.chatProviderTableView;
+  if (!tableView) return;
+
+  NSString* selectedId = NativeString(DictionaryValue(selectedAgent, @"id"), @"");
+  self.selectedChatAgentId = selectedId;
+  NSInteger selectedRow = [self chatProviderTableRowForAgentId:selectedId];
+  self.updatingChatProviderTableSelection = YES;
+  if (selectedRow >= 0) {
+    [tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)selectedRow] byExtendingSelection:NO];
+  } else {
+    [tableView deselectAll:nil];
+  }
+  self.updatingChatProviderTableSelection = NO;
+}
+
+- (void)reloadChatProviderTableForPane:(NSDictionary*)pane
+                         selectedAgent:(NSDictionary*)selectedAgent {
+  NSTableView* tableView = self.chatProviderTableView;
+  if (!tableView) return;
+
+  NSScrollView* scrollView = tableView.enclosingScrollView;
+  CGFloat previousScrollY = scrollView ? scrollView.contentView.bounds.origin.y : 0.0;
+
+  self.chatProviderTableAgents = [self chatAgentRowsForPane:pane];
+  if (self.selectedChatAgentId.length > 0 && ![self chatAgentWithId:self.selectedChatAgentId inPane:pane]) {
+    self.selectedChatAgentId = nil;
+  }
+
+  NSDictionary* effectiveSelection = selectedAgent ?: [self selectedChatAgentForPane:pane];
+
+  [tableView reloadData];
+  [self selectChatProviderTableAgent:effectiveSelection];
+  if (scrollView) {
+    [self restoreChatProviderTableScrollY:previousScrollY];
   }
 }
 
-- (void)updateChatPaneState:(NSDictionary*)pane {
-  NSDictionary* chat = NativeDictionary(DictionaryValue(pane, @"chat")) ?: @{};
-  NSArray* defaultAgentOptionsRaw = NativeArray(DictionaryValue(chat, @"defaultAgentOptions")) ?: @[];
-  NSArray* agentRowsRaw = NativeArray(DictionaryValue(chat, @"agentRows")) ?: @[];
-  NSString* placeholder = NativeString(DictionaryValue(chat, @"placeholder"), @"No connected agents");
-  self.chatDefaultHeader.stringValue = NativeString(DictionaryValue(chat, @"defaultHeaderLabel"), @"Inference Provider");
-  self.chatConnectHeader.stringValue = NativeString(DictionaryValue(chat, @"connectHeaderLabel"), @"Inference Providers");
-  id popupEnabledValue = DictionaryValue(chat, @"popupEnabled");
-  BOOL popupEnabled = [popupEnabledValue respondsToSelector:@selector(boolValue)] ? [popupEnabledValue boolValue] : NO;
+- (NSInteger)numberOfRowsInTableView:(NSTableView*)tableView {
+  if (tableView != self.chatProviderTableView) return 0;
+  return (NSInteger)self.chatProviderTableAgents.count;
+}
 
-  NSMutableArray<NSDictionary*>* defaultAgentOptions = [NSMutableArray array];
-  for (id optionValue in defaultAgentOptionsRaw) {
-    NSDictionary* option = NativeDictionary(optionValue);
-    if (option) [defaultAgentOptions addObject:option];
+- (NSView*)tableView:(NSTableView*)tableView
+  viewForTableColumn:(NSTableColumn*)tableColumn
+                 row:(NSInteger)row {
+  if (tableView != self.chatProviderTableView) return nil;
+  NSDictionary* agent = [self chatProviderTableAgentAtRow:row];
+  if (!agent) return nil;
+
+  ChatProviderTableCellView* cell =
+    (ChatProviderTableCellView*)[tableView makeViewWithIdentifier:kChatProviderCellIdentifier owner:self];
+  if (!cell) {
+    CGFloat width = tableColumn ? tableColumn.width : tableView.bounds.size.width;
+    cell = [[ChatProviderTableCellView alloc] initWithFrame:NSMakeRect(0, 0, width, 49.0)];
   }
 
-  NSMutableDictionary<NSString*, NSDictionary*>* agentRowsById = [NSMutableDictionary dictionary];
-  for (id agentValue in agentRowsRaw) {
-    NSDictionary* agent = NativeDictionary(agentValue);
-    NSString* agentId = NativeString(DictionaryValue(agent, @"id"), @"");
-    if (agent && agentId.length > 0) {
-      agentRowsById[agentId] = agent;
-    }
+  NSDictionary* pane = SnapshotPane(self.snapshot, self.selectedPaneId ?: @"chat");
+  NSDictionary* selectedAgent = [self selectedChatAgentForPane:pane];
+  NSString* selectedId = NativeString(DictionaryValue(selectedAgent, @"id"), @"");
+  NSString* defaultId = [self defaultChatAgentIdForPane:pane];
+  NSString* agentId = NativeString(DictionaryValue(agent, @"id"), @"");
+  BOOL isSelected = [agentId isEqualToString:selectedId];
+  BOOL isDefault = ChatProviderIsDefaultRow(agent, defaultId);
+  BOOL drawsSeparator = row < (NSInteger)self.chatProviderTableAgents.count - 1;
+
+  [cell configureWithAgent:agent
+                  selected:isSelected
+                 isDefault:isDefault
+            drawsSeparator:drawsSeparator
+               statusColor:ChatProviderStatusColor(agent)
+               statusLabel:ChatProviderStatusLabel(agent)];
+  return cell;
+}
+
+- (CGFloat)tableView:(NSTableView*)tableView heightOfRow:(NSInteger)row {
+  if (tableView != self.chatProviderTableView) return 48.0;
+  return row < (NSInteger)self.chatProviderTableAgents.count - 1 ? 49.0 : 48.0;
+}
+
+- (BOOL)tableView:(NSTableView*)tableView shouldSelectRow:(NSInteger)row {
+  return tableView == self.chatProviderTableView && [self chatProviderTableAgentAtRow:row] != nil;
+}
+
+- (void)tableViewSelectionDidChange:(NSNotification*)notification {
+  NSTableView* tableView = self.chatProviderTableView;
+  if (notification.object != tableView || self.updatingChatProviderTableSelection) return;
+
+  NSDictionary* agent = [self chatProviderTableAgentAtRow:tableView.selectedRow];
+  NSString* agentId = NativeString(DictionaryValue(agent, @"id"), @"");
+  if (agentId.length == 0 || [agentId isEqualToString:self.selectedChatAgentId ?: @""]) return;
+
+  NSString* previousId = self.selectedChatAgentId ?: @"";
+  NSInteger previousRow = [self chatProviderTableRowForAgentId:previousId];
+  NSInteger selectedRow = tableView.selectedRow;
+  self.selectedChatAgentId = agentId;
+
+  NSMutableIndexSet* rowsToReload = [NSMutableIndexSet indexSet];
+  if (previousRow >= 0) [rowsToReload addIndex:(NSUInteger)previousRow];
+  if (selectedRow >= 0) [rowsToReload addIndex:(NSUInteger)selectedRow];
+  if (rowsToReload.count > 0) {
+    [tableView reloadDataForRowIndexes:rowsToReload columnIndexes:[NSIndexSet indexSetWithIndex:0]];
   }
 
-  [self.chatDefaultPopup removeAllItems];
-  self.chatDefaultPopup.enabled = popupEnabled;
+  NSDictionary* pane = SnapshotPane(self.snapshot, self.selectedPaneId ?: @"chat");
+  NSDictionary* selectedAgent = [self selectedChatAgentForPane:pane];
+  [self refreshChatProviderBottomBarForPane:pane selectedAgent:selectedAgent];
+  [self refreshChatDetailForAgent:selectedAgent];
+}
 
-  if (!popupEnabled || defaultAgentOptions.count == 0) {
-    [self.chatDefaultPopup addItemWithTitle:placeholder];
-    NSMenuItem* placeholderItem = self.chatDefaultPopup.itemArray.firstObject;
-    placeholderItem.enabled = NO;
+- (void)refreshChatProviderBottomBarForPane:(NSDictionary*)pane
+                              selectedAgent:(NSDictionary*)selectedAgent {
+  FlippedView* listContainer = self.chatProviderListContainer;
+  if (!listContainer) return;
+
+  if (self.chatProviderBottomBar) {
+    [self.chatProviderBottomBar removeFromSuperview];
+    self.chatProviderBottomBar = nil;
+  }
+
+  NSArray<NSDictionary*>* agents = [self chatAgentRowsForPane:pane];
+  CGFloat innerWidth = listContainer.frame.size.width;
+  CGFloat bottomBarHeight = 34.0;
+  CGFloat containerHeight = listContainer.frame.size.height;
+  NSString* selectedPreferenceId = ChatProviderPreferenceValue(selectedAgent);
+  NSString* defaultId = [self defaultChatAgentIdForPane:pane];
+
+  FlippedView* bottomBar = [[FlippedView alloc] initWithFrame:NSMakeRect(0, containerHeight - bottomBarHeight, innerWidth, bottomBarHeight)];
+  bottomBar.wantsLayer = YES;
+  bottomBar.layer.backgroundColor = SettingsListFooterBackgroundColorForView(listContainer).CGColor;
+
+  [bottomBar addSubview:SettingsListFooterSeparator(innerWidth, listContainer)];
+
+  // Prefer the highlighted provider when it is unconnected, mirroring the
+  // selection-aware remove button; otherwise fall back to the first
+  // unconnected provider so "+" still works when nothing actionable is selected.
+  NSDictionary* connectTarget = nil;
+  if (selectedAgent && !ChatProviderIsConnected(selectedAgent) && ActionPayloadForRow(selectedAgent)) {
+    connectTarget = selectedAgent;
   } else {
-    BOOL selectedAny = NO;
-    for (NSDictionary* option in defaultAgentOptions) {
-      NSString* label = NativeString(DictionaryValue(option, @"label"), @"Agent");
-      NSString* logoId = NativeString(DictionaryValue(option, @"logo"), NativeString(DictionaryValue(option, @"id"), @""));
-      NSDictionary* actionPayload = ActionPayloadForRow(option);
-      [self.chatDefaultPopup addItemWithTitle:label];
-      NSMenuItem* item = self.chatDefaultPopup.lastItem;
-      NSImage* itemImage = [self settingsMenuIconImageForAgentLogo:logoId label:label];
-      if (itemImage) {
-        item.image = itemImage;
+    for (NSDictionary* agent in agents) {
+      if (!ChatProviderIsConnected(agent) && ActionPayloadForRow(agent)) {
+        connectTarget = agent;
+        break;
       }
-      objc_setAssociatedObject(item, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      id selectedValue = DictionaryValue(option, @"selected");
-      if ([selectedValue respondsToSelector:@selector(boolValue)] && [selectedValue boolValue]) {
-        [self.chatDefaultPopup selectItem:item];
-        selectedAny = YES;
-      }
-    }
-
-    if (!selectedAny && self.chatDefaultPopup.numberOfItems > 0) {
-      [self.chatDefaultPopup selectItemAtIndex:0];
     }
   }
 
-  NSUInteger visibleRowCount = 0;
-  for (NSString* agentId in self.chatAgentOrder) {
-    ChatAgentRowView* rowView = self.chatAgentRowViews[agentId];
-    NSDictionary* agent = agentRowsById[agentId];
-    if (!rowView) continue;
+  CGFloat btnW = 30.0;
+  CGFloat btnH = 26.0;
+  CGFloat btnY = floor((bottomBarHeight - btnH) / 2.0) + 1.0;
 
-    if (!agent) {
-      rowView.hidden = YES;
-      continue;
-    }
+  HoverableRowView* addWrap = [[HoverableRowView alloc] initWithFrame:NSMakeRect(2, btnY, btnW, btnH)];
+  addWrap.wantsLayer = YES;
+  addWrap.layer.cornerRadius = 4.0;
+  NSButton* addProviderButton = [NSButton buttonWithTitle:@"+" target:self action:@selector(performNativeRowAction:)];
+  addProviderButton.bordered = NO;
+  addProviderButton.font = [NSFont systemFontOfSize:17 weight:NSFontWeightRegular];
+  addProviderButton.contentTintColor = [NSColor secondaryLabelColor];
+  addProviderButton.enabled = connectTarget != nil;
+  addProviderButton.frame = NSMakeRect(0, 0, btnW, btnH);
+  if (connectTarget) {
+    objc_setAssociatedObject(addProviderButton, kActionPayloadKey, ActionPayloadForRow(connectTarget), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  [addWrap addSubview:addProviderButton];
+  [bottomBar addSubview:addWrap];
 
-    rowView.hidden = NO;
-    NSString* label = NativeString(DictionaryValue(agent, @"label"), @"Agent");
-    NSString* logoId = NativeString(DictionaryValue(agent, @"logo"), @"pi");
-    id buttonLabelValue = DictionaryValue(agent, @"buttonLabel");
-    NSString* buttonLabel = [buttonLabelValue isKindOfClass:[NSString class]] ? (NSString*)buttonLabelValue : @"Connect";
-    NSString* buttonStyle = NativeString(DictionaryValue(agent, @"buttonStyle"), @"primary");
-    id buttonEnabledValue = DictionaryValue(agent, @"buttonEnabled");
-    BOOL buttonEnabled = [buttonEnabledValue respondsToSelector:@selector(boolValue)] ? [buttonEnabledValue boolValue] : YES;
+  HoverableRowView* removeWrap = [[HoverableRowView alloc] initWithFrame:NSMakeRect(2 + btnW, btnY, btnW, btnH)];
+  removeWrap.wantsLayer = YES;
+  removeWrap.layer.cornerRadius = 4.0;
+  NSButton* removeButton = [NSButton buttonWithTitle:@"\u2013" target:self action:@selector(performNativeRowAction:)];
+  removeButton.bordered = NO;
+  removeButton.font = [NSFont systemFontOfSize:17 weight:NSFontWeightRegular];
+  removeButton.contentTintColor = [NSColor secondaryLabelColor];
+  NSDictionary* selectedDisconnectPayload = [self disconnectPayloadForAgent:selectedAgent];
+  NSDictionary* selectedSecondaryPayload = NativeDictionary(DictionaryValue(selectedAgent, @"secondaryActionPayload"));
+  removeButton.enabled = selectedDisconnectPayload != nil;
+  removeButton.frame = NSMakeRect(0, 0, btnW, btnH);
+  if (selectedDisconnectPayload) {
+    objc_setAssociatedObject(removeButton, kActionPayloadKey, selectedDisconnectPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  [removeWrap addSubview:removeButton];
+  [bottomBar addSubview:removeWrap];
 
-    rowView.separator.hidden = visibleRowCount == 0;
-    rowView.labelField.stringValue = label;
-    rowView.iconPlate.layer.backgroundColor = AgentLogoPlateColor(logoId).CGColor;
-    NSImage* agentImage = AgentLogoImage(logoId);
-    rowView.iconView.image = agentImage;
-    rowView.iconView.frame = AgentLogoFrame(logoId);
-    if (buttonLabel.length == 0) {
-      rowView.actionButton.hidden = YES;
-    } else {
-      rowView.actionButton.hidden = NO;
-      [self applyChatButtonStyle:buttonStyle title:buttonLabel enabled:buttonEnabled toButton:rowView.actionButton];
-      objc_setAssociatedObject(rowView.actionButton, kActionPayloadKey, ActionPayloadForRow(agent), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
+  HoverableRowView* moreWrap = [[HoverableRowView alloc] initWithFrame:NSMakeRect(innerWidth - btnW - 4, btnY, btnW, btnH)];
+  moreWrap.wantsLayer = YES;
+  moreWrap.layer.cornerRadius = 4.0;
+  NSButton* moreButton = [NSButton buttonWithTitle:@"\u2026" target:self action:@selector(showChatAgentMenu:)];
+  moreButton.bordered = NO;
+  moreButton.font = [NSFont systemFontOfSize:17 weight:NSFontWeightRegular];
+  moreButton.contentTintColor = [NSColor secondaryLabelColor];
+  moreButton.frame = NSMakeRect(0, 0, btnW, btnH);
+  moreButton.enabled = selectedAgent != nil;
+  objc_setAssociatedObject(moreButton, kActionPayloadKey, ActionPayloadForRow(selectedAgent), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  objc_setAssociatedObject(moreButton, kChatDisconnectPayloadKey, selectedDisconnectPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  objc_setAssociatedObject(moreButton, kChatMenuActionLabelKey, NativeString(DictionaryValue(selectedAgent, @"menuActionLabel"), @""), OBJC_ASSOCIATION_COPY_NONATOMIC);
+  objc_setAssociatedObject(moreButton, kChatSecondaryPayloadKey, selectedSecondaryPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  objc_setAssociatedObject(moreButton, kChatSecondaryActionLabelKey, NativeString(DictionaryValue(selectedAgent, @"secondaryActionLabel"), @""), OBJC_ASSOCIATION_COPY_NONATOMIC);
+  objc_setAssociatedObject(moreButton, kChatDefaultPayloadKey, [self defaultSelectionPayloadForAgentId:selectedPreferenceId inPane:pane], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  objc_setAssociatedObject(moreButton, kChatIsDefaultProviderKey, @(ChatProviderIsDefaultRow(selectedAgent, defaultId)), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  objc_setAssociatedObject(moreButton, kChatIsConnectedProviderKey, @(ChatProviderIsConnected(selectedAgent)), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  [moreWrap addSubview:moreButton];
+  [bottomBar addSubview:moreWrap];
 
-    visibleRowCount += 1;
+  [listContainer addSubview:bottomBar];
+  self.chatProviderBottomBar = bottomBar;
+}
+
+- (void)addChatProviderListToContainer:(FlippedView*)listContainer
+                                  pane:(NSDictionary*)pane
+                         selectedAgent:(NSDictionary*)selectedAgent {
+  CGFloat innerWidth = listContainer.frame.size.width;
+  CGFloat bottomBarHeight = 34.0;
+  CGFloat containerHeight = listContainer.frame.size.height;
+  CGFloat listViewportHeight = containerHeight - bottomBarHeight;
+
+  NSScrollView* scrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, innerWidth, listViewportHeight)];
+  scrollView.borderType = NSNoBorder;
+  scrollView.hasVerticalScroller = NO;
+  scrollView.hasHorizontalScroller = NO;
+  scrollView.autohidesScrollers = YES;
+  scrollView.drawsBackground = NO;
+  scrollView.verticalScrollElasticity = NSScrollElasticityAutomatic;
+  self.chatProviderListContainer = listContainer;
+  [listContainer addSubview:scrollView];
+
+  ChatProviderTableView* tableView = [[ChatProviderTableView alloc] initWithFrame:NSMakeRect(0, 0, innerWidth, listViewportHeight)];
+  tableView.headerView = nil;
+  tableView.delegate = self;
+  tableView.dataSource = self;
+  tableView.rowHeight = 49.0;
+  tableView.intercellSpacing = NSMakeSize(0, 0);
+  tableView.allowsMultipleSelection = NO;
+  tableView.allowsEmptySelection = NO;
+  tableView.selectionHighlightStyle = NSTableViewSelectionHighlightStyleNone;
+  tableView.focusRingType = NSFocusRingTypeNone;
+  tableView.usesAlternatingRowBackgroundColors = NO;
+  tableView.backgroundColor = NSColor.clearColor;
+  tableView.gridStyleMask = NSTableViewGridNone;
+  if (@available(macOS 11.0, *)) {
+    tableView.style = NSTableViewStylePlain;
   }
 
-  [self layoutChatPaneForRowCount:MAX((NSUInteger)1, visibleRowCount)];
+  NSTableColumn* column = [[NSTableColumn alloc] initWithIdentifier:kChatProviderTableColumnIdentifier];
+  column.width = innerWidth;
+  column.minWidth = innerWidth;
+  column.maxWidth = innerWidth;
+  column.resizingMask = NSTableColumnAutoresizingMask;
+  [tableView addTableColumn:column];
+  tableView.autoresizingMask = NSViewWidthSizable;
+  scrollView.documentView = tableView;
+  self.chatProviderTableView = tableView;
 
-  // Render additional rows (Preferences section) below the agents group
-  NSArray* extraRows = NativeArray(DictionaryValue(pane, @"rows")) ?: @[];
-  CGFloat extraY = self.chatPaneView.frame.size.height;
-  CGFloat extraPadding = 16.0;
+  [self reloadChatProviderTableForPane:pane selectedAgent:selectedAgent];
+  [self refreshChatProviderBottomBarForPane:pane selectedAgent:selectedAgent];
+}
+
+- (void)addChatDetailForAgent:(NSDictionary*)agent
+                      atFrame:(NSRect)frame
+                    container:(NSView*)container {
+  if (!agent) return;
+
+  NSString* agentId = NativeString(DictionaryValue(agent, @"id"), @"");
+  NSString* overview = NativeString(DictionaryValue(agent, @"overview"), @"Connect this provider to use it for chat inference.");
+  NSArray* models = NativeArray(DictionaryValue(agent, @"models")) ?: @[];
+
+  FlippedView* detail = [[FlippedView alloc] initWithFrame:frame];
+  detail.wantsLayer = YES;
+  detail.layer.backgroundColor = NSColor.clearColor.CGColor;
+  [container addSubview:detail];
+
+  CGFloat detailFooterHeight = 46.0;
+  CGFloat detailScrollHeight = MAX(0.0, frame.size.height - detailFooterHeight);
+  NSScrollView* detailScrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, frame.size.width, detailScrollHeight)];
+  detailScrollView.borderType = NSNoBorder;
+  detailScrollView.hasVerticalScroller = NO;
+  detailScrollView.hasHorizontalScroller = NO;
+  detailScrollView.autohidesScrollers = YES;
+  detailScrollView.drawsBackground = NO;
+  detailScrollView.verticalScrollElasticity = NSScrollElasticityAutomatic;
+
+  FlippedView* detailDocument = [[FlippedView alloc] initWithFrame:NSMakeRect(0, 0, frame.size.width, detailScrollHeight)];
+  detailDocument.wantsLayer = YES;
+  detailDocument.layer.backgroundColor = NSColor.clearColor.CGColor;
+  detailScrollView.documentView = detailDocument;
+  [detail addSubview:detailScrollView];
+
+  FlippedView* detailFooter = [[FlippedView alloc] initWithFrame:NSMakeRect(0, detailScrollHeight, frame.size.width, detailFooterHeight)];
+  detailFooter.wantsLayer = YES;
+  detailFooter.layer.backgroundColor = NSColor.clearColor.CGColor;
+  [detail addSubview:detailFooter];
+
+  NSString* buttonLabel = NativeString(DictionaryValue(agent, @"buttonLabel"), ChatProviderIsConnected(agent) ? @"" : @"Connect");
+  NSString* buttonAccessoryLabel = NativeString(DictionaryValue(agent, @"buttonAccessoryLabel"), @"");
+  NSDictionary* buttonAccessoryPayload = NativeDictionary(DictionaryValue(agent, @"buttonAccessoryActionPayload"));
+  if (ChatProviderIsConnecting(agent)) {
+    if (buttonAccessoryLabel.length == 0) {
+      buttonAccessoryLabel = @"Cancel";
+    }
+    if (!buttonAccessoryPayload) {
+      NSString* cancelAgentId = ChatProviderPreferenceValue(agent);
+      if (cancelAgentId.length > 0) {
+        buttonAccessoryPayload = @{
+          @"type" : @"cancel-agent",
+          @"agent" : cancelAgentId,
+        };
+      }
+    }
+  }
+  NSString* buttonStyle = NativeString(DictionaryValue(agent, @"buttonStyle"), ChatProviderIsConnected(agent) ? @"menu" : @"primary");
+  id buttonEnabledValue = DictionaryValue(agent, @"buttonEnabled");
+  BOOL buttonEnabled = [buttonEnabledValue respondsToSelector:@selector(boolValue)] ? [buttonEnabledValue boolValue] : YES;
+  NSButton* actionButton = [NSButton buttonWithTitle:@"" target:self action:nil];
+  CGFloat actionWidth = buttonLabel.length > 12 ? 136.0 : ([buttonLabel isEqualToString:@"Disconnect"] ? 112.0 : 96.0);
+  CGFloat actionX = frame.size.width - actionWidth - 8.0;
+  actionButton.frame = NSMakeRect(actionX, 8.0, actionWidth, 30);
+  [self applyChatButtonStyle:buttonStyle title:buttonLabel enabled:buttonEnabled toButton:actionButton];
+  objc_setAssociatedObject(actionButton, kActionPayloadKey, ActionPayloadForRow(agent), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  [detailFooter addSubview:actionButton];
+
+  if (buttonAccessoryLabel.length > 0 && buttonAccessoryPayload) {
+    CGFloat accessoryWidth = buttonAccessoryLabel.length > 10 ? 112.0 : 82.0;
+    CGFloat accessoryX = actionX - accessoryWidth - 8.0;
+    if (accessoryX >= 8.0) {
+      NSButton* accessoryButton = [NSButton buttonWithTitle:@"" target:self action:nil];
+      accessoryButton.frame = NSMakeRect(accessoryX, 8.0, accessoryWidth, 30.0);
+      [self applyChatButtonStyle:@"secondary" title:buttonAccessoryLabel enabled:YES toButton:accessoryButton];
+      objc_setAssociatedObject(accessoryButton, kActionPayloadKey, buttonAccessoryPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      [detailFooter addSubview:accessoryButton];
+    }
+  }
+
+  CGFloat y = 8.0;
+  [detailDocument addSubview:[self makeChatLabel:@"Overview"
+                                           font:[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold]
+                                          color:[NSColor labelColor]
+                                          frame:NSMakeRect(8, y, frame.size.width - 16, 18)]];
+  y += 26.0;
+  NSFont* overviewFont = [NSFont systemFontOfSize:12];
+  CGFloat overviewWidth = frame.size.width - 16;
+  NSRect overviewBounds = [overview boundingRectWithSize:NSMakeSize(overviewWidth, CGFLOAT_MAX)
+                                                 options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
+                                              attributes:@{ NSFontAttributeName : overviewFont }];
+  CGFloat overviewHeight = MAX(36.0, ceil(overviewBounds.size.height));
+  NSTextField* overviewLabel = [self makeChatLabel:overview
+                                             font:overviewFont
+                                            color:[NSColor secondaryLabelColor]
+                                            frame:NSMakeRect(8, y, overviewWidth, overviewHeight)];
+  overviewLabel.lineBreakMode = NSLineBreakByWordWrapping;
+  overviewLabel.maximumNumberOfLines = 0;
+  overviewLabel.usesSingleLineMode = NO;
+  overviewLabel.cell.wraps = YES;
+  [detailDocument addSubview:overviewLabel];
+  y += overviewHeight + 18.0;
+
+  [detailDocument addSubview:[self makeChatLabel:@"Models available"
+                                           font:[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold]
+                                          color:[NSColor labelColor]
+                                          frame:NSMakeRect(8, y, frame.size.width - 16, 18)]];
+  y += 28.0;
+
+  CGFloat modelRowHeight = 24.0;
+  CGFloat modelRowWidth = frame.size.width - 16.0;
+
+  NSMutableArray<NSString*>* modelLabels = [NSMutableArray array];
+  for (id modelValue in models) {
+    NSString* model = NativeString(modelValue, @"");
+    if (model.length == 0) continue;
+    [modelLabels addObject:model];
+  }
+
+  BOOL expandedModelList = agentId.length > 0 && [self.expandedChatProviderModelAgentIds containsObject:agentId];
+  NSUInteger visibleModelCount = expandedModelList ? modelLabels.count : MIN(modelLabels.count, kChatProviderVisibleModelLimit);
+  CGFloat modelY = y;
+
+  for (NSUInteger visibleModelIndex = 0; visibleModelIndex < visibleModelCount; visibleModelIndex++) {
+    NSString* model = modelLabels[visibleModelIndex];
+
+    if (visibleModelIndex > 0) {
+      NSView* separator = [[NSView alloc] initWithFrame:NSMakeRect(8, modelY, modelRowWidth, 1.0)];
+      separator.wantsLayer = YES;
+      separator.layer.backgroundColor = SettingsSeparatorColorForView(detailDocument, 0.18).CGColor;
+      [detailDocument addSubview:separator];
+    }
+
+    NSTextField* modelLabel = [self makeChatLabel:model
+                                             font:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium]
+                                            color:[NSColor secondaryLabelColor]
+                                            frame:NSMakeRect(8, modelY + 5.0, modelRowWidth, 16.0)];
+    [detailDocument addSubview:modelLabel];
+
+    modelY += modelRowHeight;
+  }
+
+  y = modelY;
+
+  if (!expandedModelList && modelLabels.count > kChatProviderVisibleModelLimit) {
+    NSView* separator = [[NSView alloc] initWithFrame:NSMakeRect(8, y, modelRowWidth, 1.0)];
+    separator.wantsLayer = YES;
+    separator.layer.backgroundColor = SettingsSeparatorColorForView(detailDocument, 0.18).CGColor;
+    [detailDocument addSubview:separator];
+
+    UnderlinedHoverButton* seeMoreButton = [[UnderlinedHoverButton alloc] initWithFrame:NSMakeRect(10.0, y + 2.0, modelRowWidth - 2.0, 20.0)];
+    seeMoreButton.displayTitle = @"See more";
+    seeMoreButton.displayColor = [NSColor secondaryLabelColor];
+    seeMoreButton.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+    seeMoreButton.target = self;
+    seeMoreButton.action = @selector(expandChatProviderModels:);
+    objc_setAssociatedObject(seeMoreButton, kChatExpandedModelsAgentIdKey, agentId, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    [detailDocument addSubview:seeMoreButton];
+
+    y += modelRowHeight;
+  }
+
+  [detailDocument setFrameSize:NSMakeSize(frame.size.width, MAX(detailScrollHeight, y + 8.0))];
+}
+
+- (void)refreshChatDetailForAgent:(NSDictionary*)agent {
+  FlippedView* detailContainer = self.chatDetailContainer;
+  if (!detailContainer) return;
+
+  for (NSView* subview in detailContainer.subviews.copy) {
+    [subview removeFromSuperview];
+  }
+
+  [self addChatDetailForAgent:agent
+                      atFrame:detailContainer.bounds
+                    container:detailContainer];
+}
+
+- (CGFloat)addChatExtraRows:(NSArray*)extraRows
+                    startY:(CGFloat)startY
+                      width:(CGFloat)paneWidth {
+  CGFloat extraY = startY;
+  CGFloat extraPadding = 28.0;
   CGFloat extraRowHeight = 36.0;
   CGFloat extraCardPadH = 16.0;
-  CGFloat extraWidth = self.paneContainer.bounds.size.width;
-  CGFloat extraContentWidth = extraWidth - (extraPadding * 2.0);
+  CGFloat extraContentWidth = paneWidth - (extraPadding * 2.0);
 
-  // Remove previously added extra views (identified by accessibilityIdentifier)
-  for (NSView* sub in self.paneContainer.subviews.copy) {
-    if ([sub.accessibilityIdentifier isEqualToString:@"chatExtraRow"]) [sub removeFromSuperview];
-  }
-
-  // Group extra rows by section headers
   NSMutableArray<NSDictionary*>* extraSections = [NSMutableArray array];
   NSMutableDictionary* currentExtraSection = nil;
   for (NSDictionary* row in extraRows) {
@@ -265,7 +665,6 @@
       header.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
       header.textColor = [NSColor secondaryLabelColor];
       header.frame = NSMakeRect(extraPadding, extraY, extraContentWidth, 16.0);
-      header.accessibilityIdentifier = @"chatExtraRow";
       [self.paneContainer addSubview:header];
       extraY += 22.0;
     }
@@ -273,11 +672,10 @@
     CGFloat cardHeight = extraRowHeight * sectionRows.count;
     NSView* card = [[NSView alloc] initWithFrame:NSMakeRect(extraPadding, extraY, extraContentWidth, cardHeight)];
     card.wantsLayer = YES;
-    card.layer.backgroundColor = HexColor(0xE9E8EF).CGColor;
-    card.layer.cornerRadius = 10.0;
-    card.layer.borderColor = HexColor(0xDCDBE2).CGColor;
+    card.layer.backgroundColor = SettingsCardBackgroundColorForView(self.paneContainer).CGColor;
+    card.layer.cornerRadius = 8.0;
+    card.layer.borderColor = SettingsCardBorderColorForView(self.paneContainer).CGColor;
     card.layer.borderWidth = 1.0;
-    card.accessibilityIdentifier = @"chatExtraRow";
     [self.paneContainer addSubview:card];
 
     CGFloat rowY = 0.0;
@@ -291,12 +689,11 @@
       if (i > 0) {
         NSView* sep = [[NSView alloc] initWithFrame:NSMakeRect(extraCardPadH, rowY, innerWidth, 1.0)];
         sep.wantsLayer = YES;
-        sep.layer.backgroundColor = [[NSColor separatorColor] colorWithAlphaComponent:0.15].CGColor;
+        sep.layer.backgroundColor = SettingsSeparatorColorForView(self.paneContainer, 0.15).CGColor;
         [card addSubview:sep];
       }
 
       CGFloat centerY = rowY + floor((extraRowHeight - 18.0) / 2.0);
-
       NSTextField* labelField = [self makePrimaryLabel:label];
       labelField.frame = NSMakeRect(extraCardPadH, centerY, innerWidth - 30.0, 18.0);
       [card addSubview:labelField];
@@ -315,16 +712,68 @@
     extraY += cardHeight + 12.0;
   }
 
-  [self.paneContainer setFrameSize:NSMakeSize(self.paneContainer.frame.size.width, MAX(self.chatPaneView.frame.size.height, extraY + 16.0))];
+  return extraY;
 }
 
 - (void)renderChatPane:(NSDictionary*)pane {
   @try {
-    [self ensureChatPaneView];
-    [self updateChatPaneState:pane];
+    CGFloat paneWidth = self.paneContainer.bounds.size.width;
+    CGFloat sidePadding = 28.0;
+    CGFloat listWidth = 256.0;
+    CGFloat detailX = sidePadding + listWidth + 16.0;
+    CGFloat detailWidth = paneWidth - detailX - sidePadding;
+    CGFloat paneHeight = MAX(self.scrollView.contentSize.height, 340.0);
+
+    NSDictionary* selectedAgent = [self selectedChatAgentForPane:pane];
+
+    FlippedView* listContainer = [[FlippedView alloc] initWithFrame:NSMakeRect(sidePadding, 20, listWidth, paneHeight - 28)];
+    listContainer.wantsLayer = YES;
+    listContainer.layer.backgroundColor = SettingsListBackgroundColorForView(self.paneContainer).CGColor;
+    listContainer.layer.cornerRadius = 8.0;
+    listContainer.layer.borderColor = SettingsListBorderColorForView(self.paneContainer).CGColor;
+    listContainer.layer.borderWidth = 0.5;
+    listContainer.layer.masksToBounds = YES;
+    [self.paneContainer addSubview:listContainer];
+
+    [self addChatProviderListToContainer:listContainer pane:pane selectedAgent:selectedAgent];
+
+    FlippedView* detailContainer = [[FlippedView alloc] initWithFrame:NSMakeRect(detailX, 20, detailWidth, paneHeight - 28)];
+    detailContainer.wantsLayer = YES;
+    detailContainer.layer.backgroundColor = NSColor.clearColor.CGColor;
+    self.chatDetailContainer = detailContainer;
+    [self.paneContainer addSubview:detailContainer];
+    [self refreshChatDetailForAgent:selectedAgent];
+
+    NSArray* extraRows = NativeArray(DictionaryValue(pane, @"rows")) ?: @[];
+    CGFloat contentHeight = paneHeight;
+    if (extraRows.count > 0) {
+      CGFloat extraY = [self addChatExtraRows:extraRows startY:paneHeight + 8.0 width:paneWidth];
+      contentHeight = MAX(paneHeight, extraY + 16.0);
+    }
+
+    [self.paneContainer setFrameSize:NSMakeSize(paneWidth, contentHeight)];
   } @catch (NSException* exception) {
     NSLog(@"[macos-settings] renderChatPane exception: %@ %@", exception.name, exception.reason);
   }
+}
+
+- (BOOL)applyChatPaneSnapshotIfPossible:(NSDictionary*)pane {
+  if (![NativeString(DictionaryValue(pane, @"kind"), @"") isEqualToString:@"chat"]) return NO;
+  if (!self.chatProviderListContainer ||
+      !self.chatProviderTableView ||
+      !self.chatDetailContainer) {
+    return NO;
+  }
+
+  if (self.selectedChatAgentId.length > 0 && ![self chatAgentWithId:self.selectedChatAgentId inPane:pane]) {
+    self.selectedChatAgentId = nil;
+  }
+
+  NSDictionary* selectedAgent = [self selectedChatAgentForPane:pane];
+  [self reloadChatProviderTableForPane:pane selectedAgent:selectedAgent];
+  [self refreshChatProviderBottomBarForPane:pane selectedAgent:selectedAgent];
+  [self refreshChatDetailForAgent:selectedAgent];
+  return YES;
 }
 
 - (void)renderResilientChatPaneWithPlaceholder:(NSString*)placeholder

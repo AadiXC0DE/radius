@@ -33,7 +33,7 @@ test('display title overrides raw tab title for overlay chrome', () => {
       title: 'Chat',
       displayTitle: 'Refactor PR Review',
       displayTitleSource: 'chat',
-      url: 'browser-shell://chat/?id=chat-4',
+      url: 'sol://chat/?id=chat-4',
       favicons: [],
     },
   ], 4, null)

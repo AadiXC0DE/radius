@@ -14,6 +14,7 @@ import {
   type PreparedHorizontalTabStripGeometry,
 } from '@renderer/features/tabs/lib/horizontal-layout-model'
 import { logHorizontalStripDebug } from '@renderer/features/tabs/lib/horizontal-strip-debug-log'
+import { isSidebarDragDebugEnabled, logSidebarDragDebug } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
 import type { HorizontalTabSlotEntry } from '@renderer/features/tabs/lib/horizontal-tab-slot-entries'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 
@@ -441,6 +442,7 @@ export function useHorizontalDragGeometry({
 
   const publishTabSlotsRef = useRef(tabSlotEntries)
   publishTabSlotsRef.current = tabSlotEntries
+  const lastPublishedLayoutDebugSignatureRef = useRef<string | null>(null)
 
   const publishLayoutNow = useCallback(() => {
     const strip = tabStripRef.current
@@ -466,6 +468,39 @@ export function useHorizontalDragGeometry({
       slots,
       tabBarRect,
     })
+    if (isSidebarDragDebugEnabled()) {
+      const publishedTabIds = slots.map((slot) => slot.tabId)
+      const expectedTabIds = publishTabSlotsRef.current.map((entry) => entry.tab.tabId)
+      const missingTabIds = expectedTabIds.filter((tabId) => !publishedTabIds.includes(tabId))
+      const signature = JSON.stringify({
+        missingTabIds,
+        publishedTabIds,
+        tabBarRect,
+      })
+      if (signature !== lastPublishedLayoutDebugSignatureRef.current || missingTabIds.length > 0) {
+        lastPublishedLayoutDebugSignatureRef.current = signature
+        logSidebarDragDebug('horizontal-geometry:publish-target-layout', {
+          expectedTabIds: {
+            count: expectedTabIds.length,
+            first: expectedTabIds.slice(0, 10),
+            last: expectedTabIds.length > 10 ? expectedTabIds.slice(-10) : [],
+          },
+          missingTabIds: {
+            count: missingTabIds.length,
+            first: missingTabIds.slice(0, 10),
+            last: missingTabIds.length > 10 ? missingTabIds.slice(-10) : [],
+          },
+          orientation: 'horizontal',
+          publishedSlots: slots.slice(0, 16),
+          publishedTabIds: {
+            count: publishedTabIds.length,
+            first: publishedTabIds.slice(0, 10),
+            last: publishedTabIds.length > 10 ? publishedTabIds.slice(-10) : [],
+          },
+          tabBarRect,
+        })
+      }
+    }
     refreshPreparedHorizontalGeometry()
   }, [onLayoutContainerWidthChange, refreshPreparedHorizontalGeometry])
 

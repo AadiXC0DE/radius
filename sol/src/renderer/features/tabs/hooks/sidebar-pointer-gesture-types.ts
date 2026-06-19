@@ -119,6 +119,7 @@ export type UseSidebarPointerGestureControllerOptions = {
   findCollapsedGroupTitleAtPointer: (clientY: number) => string | null
   groupDragSessionRef: MutableRef<SidebarGroupDragSession | null>
   pendingGroupDropRef: MutableRef<SidebarPendingGroupDropProjection | null>
+  pinnedTabSlotEntriesLength: number
   computePinnedGroupPlacementSlot: (
     pointerClientY: number,
     draggedTabIds: readonly number[],
@@ -149,6 +150,10 @@ export type UseSidebarPointerGestureControllerOptions = {
     groupDropZoneRect: DOMRect | null
   }
   readPinnedDropZoneClientRect: () => DOMRect | null
+  readPinnedGroupSectionBoundaryModelClientYs: () => {
+    baseY: number | null
+    currentY: number | null
+  }
   readPinnedDropInsertionIndex: (
     pointer: { clientX: number; clientY: number },
     options?: { sourcePinned?: boolean; zoneRect?: DOMRect | null },
@@ -187,6 +192,8 @@ export type UseSidebarPointerGestureControllerOptions = {
   readStableGroupTopClientY: (groupId: string) => number | null
   rendererDragGhost: SidebarRendererDragGhost | null
   reorderTabBlock: (tabIds: readonly number[], newIndex: number) => void
+  reorderTabGroup: (groupId: string, tabIds: readonly number[], newIndex: number) => void
+  reorderPinnedTabGroup: (groupId: string, newGroupIndex: number) => void
   resetCollapsedGroupDragOpenDwell: () => void
   returnTabTearOutToDockedReplica: (
     previewSessionId: string,
@@ -208,17 +215,22 @@ export type UseSidebarPointerGestureControllerOptions = {
   setDragSourceGroupPlaceholder: Dispatch<SetStateAction<SidebarSourceGroupPlaceholder | null>>
   setDraggingGroupVisual: Dispatch<SetStateAction<{ groupId: string; offsetY: number } | null>>
   setDraggingTabId: Dispatch<SetStateAction<number | null>>
+  setNormalGroupDragPreviewGroupId: Dispatch<SetStateAction<string | null>>
   setPinnedDropPreviewIndex: Dispatch<SetStateAction<number | null>>
   setPinnedDropTargetActive: Dispatch<SetStateAction<boolean>>
+  setPinnedGroupDragPreviewGroupId: Dispatch<SetStateAction<string | null>>
+  setPinnedGroupReorderPreview: Dispatch<SetStateAction<{ groupId: string; targetGroupIndex: number } | null>>
+  setTabGroupPinned: (groupId: string, pinned: boolean) => void
   setTabPinned: (
     tabId: number,
     pinned: boolean,
-    options?: { index?: number | null; order?: readonly number[] },
+    options?: { index?: number | null; order?: readonly number[]; preserveOrder?: boolean },
   ) => void
   setRendererDragGhost: Dispatch<SetStateAction<SidebarRendererDragGhost | null>>
   setReorderingTabId: Dispatch<SetStateAction<number | null>>
   setTornOutGroupId: Dispatch<SetStateAction<string | null>>
   setTornOutTabId: Dispatch<SetStateAction<number | null>>
+  suppressNextGroupHeaderClick: (groupId: string) => void
   splitTabWithTab: (tabId: number, direction?: 'left' | 'right') => Promise<void>
   stripRef: RefObject<HTMLElement | null>
   tabElementRefs: MutableRef<Map<number, HTMLElement>>

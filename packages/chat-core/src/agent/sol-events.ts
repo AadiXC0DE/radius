@@ -189,6 +189,8 @@ export interface SolSystemNoticeEvent extends SolAgentEventBase {
   level: 'info' | 'warning' | 'error'
   message: string
   display?: 'notice' | 'status'
+  presentation?: 'stopped' | 'provider-backoff'
+  details?: Record<string, unknown>
 }
 
 export type SolAgentEvent =
@@ -281,6 +283,8 @@ export function projectSolAgentEventToAgentEvents(event: SolAgentEvent): AgentEv
         level: event.level,
         message: event.message,
         display: event.display,
+        presentation: event.presentation,
+        details: event.details,
         raw: event,
         __adapter: event.source,
       }]

@@ -66,16 +66,6 @@
   if (changed) {
     self.window.toolbar.selectedItemIdentifier = newPaneId;
 
-    // Disable resizing on the plan pane; re-enable for all others
-    BOOL isPlan = [newPaneId isEqualToString:@"plan"];
-    NSWindowStyleMask mask = self.window.styleMask;
-    if (isPlan) {
-      mask &= ~NSWindowStyleMaskResizable;
-    } else {
-      mask |= NSWindowStyleMaskResizable;
-    }
-    self.window.styleMask = mask;
-
     [self rebuildPaneContent];
   }
 
@@ -89,6 +79,12 @@
 #pragma mark - Pane Content
 
 - (void)rebuildPaneContent {
+  self.chatProviderListContainer = nil;
+  self.chatProviderTableView = nil;
+  self.chatProviderTableAgents = nil;
+  self.chatProviderBottomBar = nil;
+  self.chatDetailContainer = nil;
+
   for (NSView* sub in self.paneContainer.subviews.copy) {
     if ([sub isKindOfClass:[MetalHeroView class]]) {
       [(MetalHeroView*)sub stopAnimation];
@@ -101,13 +97,12 @@
 
   NSString* kind = NativeString(pane[@"kind"], @"electron-fallback");
   NSString* paneId = NativeString(pane[@"id"], self.selectedPaneId ?: @"account");
-  BOOL isPlanPane = [kind isEqualToString:@"plan"];
-  self.scrollView.hasVerticalScroller = !isPlanPane;
+  BOOL isChatPane = [kind isEqualToString:@"chat"];
+  self.scrollView.hasVerticalScroller = !isChatPane;
+  self.scrollView.verticalScrollElasticity = isChatPane ? NSScrollElasticityNone : NSScrollElasticityAutomatic;
 
   if ([kind isEqualToString:@"account"]) {
     [self renderAccountPane:pane];
-  } else if (isPlanPane) {
-    [self renderPlanPane:pane];
   } else if ([kind isEqualToString:@"tabs"]) {
     [self renderTabsPane:pane];
   } else if ([kind isEqualToString:@"shortcuts"]) {
@@ -120,7 +115,7 @@
     [self renderAboutPane:pane];
   } else if ([paneId isEqualToString:@"privacy"]) {
     [self renderDiaPrivacyPane:pane];
-  } else if ([kind isEqualToString:@"general"] || [kind isEqualToString:@"rows"]) {
+  } else if ([kind isEqualToString:@"rows"]) {
     [self renderRowsPane:pane];
   } else {
     [self renderFallbackPane:pane];
@@ -130,7 +125,7 @@
                                      self.scrollView.contentSize.width,
                                      MAX(self.scrollView.contentSize.height, self.paneContainer.frame.size.height))];
 
-  self.scrollView.hasVerticalScroller = self.paneContainer.frame.size.height > self.scrollView.contentSize.height + 1.0;
+  self.scrollView.hasVerticalScroller = !isChatPane && self.paneContainer.frame.size.height > self.scrollView.contentSize.height + 1.0;
 
   // The profile pane rebuild may have replaced the dot view that the colour
   // popover is anchored to; re-anchor it to the new dot so picking colours in

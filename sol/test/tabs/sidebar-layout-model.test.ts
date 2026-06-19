@@ -3,6 +3,7 @@ import test from 'node:test'
 
 import { projectSidebarTabGroupsForPreview } from '../../src/renderer/features/tabs/lib/sidebar-drag-model.ts'
 import {
+  SIDEBAR_FOOTER_RUNTIME_ROW_KEY,
   prepareSidebarDragTransaction,
   resolvePreparedSidebarDragTargetCommand,
   sidebarDragTransactionTargetSignature,
@@ -756,6 +757,7 @@ test('prepared sidebar drag transaction projects pinned source entry into first 
     [
       ['group-tab:g:e3', 'translate3d(0, 38px, 0)'],
       ['group-spacer:g', 'translate3d(0, 38px, 0)'],
+      [SIDEBAR_FOOTER_RUNTIME_ROW_KEY, 'translate3d(0, 38px, 0)'],
     ],
   )
 })
@@ -1312,6 +1314,17 @@ test('prepared sidebar block resolver moves group headers by arithmetic only', (
       draggedItemId: 'group:g',
     }),
     0,
+  )
+
+  assert.equal(
+    resolvePreparedSidebarBlockTargetIndex({
+      blockItems,
+      direction: 'up',
+      draggedBounds: { bottom: 260, top: 190 },
+      draggedItemId: 'group:g',
+    }),
+    2,
+    'upward block drags should stay at the source-side position until crossing a midpoint',
   )
 })
 

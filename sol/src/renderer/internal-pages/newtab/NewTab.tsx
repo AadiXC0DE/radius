@@ -2,9 +2,8 @@ import React from 'react'
 import {
   ArrowUp,
   ChevronDown,
+  Cpu,
   FileText,
-  Folder,
-  FolderPlus,
   GitBranch,
   Hand,
   Plus,
@@ -16,8 +15,13 @@ import {
 } from 'lucide-react'
 import { ImagePreviewCard, PageReferenceCard } from '@inspector/chat-ui/components'
 import { createChatInputExtensions, PlanModeToggle, TipTapEditor } from '@inspector/chat-ui/composer'
+import type { ChatAttachment } from '@inspector/contracts'
 
-import { CHAT_PAGE } from '@shared/internal-pages/contracts/chat'
+import {
+  CHAT_PAGE,
+  type NewtabGlobalSnapshot,
+  type NewtabTabSnapshot,
+} from '@shared/internal-pages/contracts/chat'
 import { buildTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import { BrowserShellMentionNode } from '@renderer/features/chat/input/browser-shell-mention-node'
 import { extractMentionContextsFromJSON } from '@renderer/features/chat/input/browser-shell-mention-context'
@@ -30,6 +34,8 @@ import { ProjectGitBranchMenu } from '@renderer/features/project-git/components/
 import { ProjectGitCommitCheckoutModal } from '@renderer/features/project-git/components/project-git-commit-checkout-modal'
 import { ProjectGitCreateBranchModal } from '@renderer/features/project-git/components/project-git-create-branch-modal'
 import {
+  NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
+  NEWTAB_TAB_SNAPSHOT_CHANNEL,
   sendNewtabAttachFiles,
   sendNewtabAttachProject,
   sendNewtabDefaultBrowserStatusRequest,
@@ -42,6 +48,12 @@ import {
 } from '@shared/internal-pages/newtab-commands'
 import Tooltip from '@renderer/components/native-tooltip'
 import { ProjectTerminalDock } from '@renderer/features/terminal/project-terminal-dock'
+import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
+import {
+  toRecentProjectWorkspaceOptions,
+  workspaceMetadataWithFallback,
+} from '@renderer/features/workspaces/lib/workspace-metadata'
+import { applyInternalPageTheme } from '@renderer/lib/internal-pages/theme'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
 import { NewtabMenuAnchor } from './components/newtab-menu-anchor'
 import { NewtabModelMenu } from './components/newtab-model-menu'
@@ -53,12 +65,22 @@ import {
   NEWTAB_RUNTIME_PROVIDER,
   PERMISSION_OPTIONS,
   chatModeForLabel,
+  clampIntelligenceForModelId,
+  clampSpeedForModelId,
   compactModelLabel,
+  defaultModelOptionForInferenceProvider,
+  fastModelOptionsForInferenceProvider,
   intelligenceLabelForId,
+  intelligenceOptionsForModelId,
   isPlanModeAvailableForAgent,
   modelIdForLabel,
+  modelOptionsForInferenceProvider,
+  otherModelOptionsForInferenceProvider,
   permissionModeForLabel,
+  primaryModelOptionsForInferenceProvider,
   providerForAgent,
+  shouldShowIntelligenceForModelId,
+  speedOptionsForModelId,
   type IntelligenceOption,
   type ModeOption,
   type ModelOption,
@@ -85,6 +107,7 @@ type NewtabAttachedFile = {
   name: string
   previewUrl?: string
   previewObjectUrl?: boolean
+  imageAttachment?: ChatAttachment
 }
 
 type NewtabEditorHandle = {
@@ -98,6 +121,24 @@ type NewtabEditorHandle = {
 }
 
 type DefaultBrowserPromptState = 'visible' | 'dismissed'
+
+type NewtabSnapshotHandlers = {
+  applyGlobalSnapshot: (snapshot: NewtabGlobalSnapshot | null | undefined) => void
+  applyTabSnapshot: (snapshot: NewtabTabSnapshot | null | undefined) => void
+}
+
+function readNewtabModelCatalog(
+  provider: NewtabGlobalSnapshot['defaultInferenceProvider'],
+  _overridesIdentity: NewtabGlobalSnapshot['piRuntimeModelOverrides'],
+) {
+  return {
+    defaultModelLabel: defaultModelOptionForInferenceProvider(provider),
+    modelOptions: modelOptionsForInferenceProvider(provider),
+    primaryModelOptions: primaryModelOptionsForInferenceProvider(provider),
+    otherModelOptions: otherModelOptionsForInferenceProvider(provider),
+    fastModelOptions: fastModelOptionsForInferenceProvider(provider),
+  }
+}
 
 function createAttachedFileId(): string {
   return `newtab-file-${crypto.randomUUID()}`
@@ -125,15 +166,78 @@ function createAttachedFilesFromNames(fileNames: string[]): NewtabAttachedFile[]
     }))
 }
 
-function createAttachedFilesFromDrop(fileList: FileList): NewtabAttachedFile[] {
-  return Array.from(fileList)
-    .filter(isImageAttachmentFile)
-    .map((file) => ({
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result)
+        return
+      }
+      reject(new Error('Failed to read dropped image attachment'))
+    }
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read dropped image attachment'))
+    reader.readAsDataURL(file)
+  })
+}
+
+async function createDroppedImageAttachment(file: File): Promise<ChatAttachment | null> {
+  try {
+    return {
       id: createAttachedFileId(),
-      name: file.name,
-      previewUrl: URL.createObjectURL(file),
-      previewObjectUrl: true,
-    }))
+      originalName: file.name || 'image',
+      mimeType: file.type || 'application/octet-stream',
+      size: file.size,
+      createdAt: file.lastModified || Date.now(),
+      dataUrl: await readFileAsDataUrl(file),
+    }
+  } catch (error) {
+    console.warn('[newtab] failed to read dropped image attachment', file.name, error)
+    return null
+  }
+}
+
+async function createAttachedFilesFromDrop(fileList: FileList): Promise<NewtabAttachedFile[]> {
+  const imageFiles = Array.from(fileList).filter(isImageAttachmentFile)
+  const attachments = await Promise.all(
+    imageFiles.map(async (file) => {
+      const imageAttachment = await createDroppedImageAttachment(file)
+      if (!imageAttachment) return null
+      return {
+        id: imageAttachment.id ?? createAttachedFileId(),
+        name: file.name,
+        previewUrl: URL.createObjectURL(file),
+        previewObjectUrl: true,
+        imageAttachment,
+      }
+    }),
+  )
+  return attachments.filter((attachment): attachment is NonNullable<typeof attachment> => Boolean(attachment))
+}
+
+function createAttachedFilesFromImageAttachments(
+  imageAttachments: ChatAttachment[],
+  fileNames: string[],
+): NewtabAttachedFile[] {
+  const imageNameCounts = new Map<string, number>()
+  const imageCards = imageAttachments.map((attachment) => {
+    const name = attachment.originalName || attachment.absolutePath?.split(/[\\/]/).pop() || 'image'
+    imageNameCounts.set(name, (imageNameCounts.get(name) ?? 0) + 1)
+    return {
+      id: attachment.id ?? createAttachedFileId(),
+      name,
+      previewUrl: attachment.dataUrl,
+      imageAttachment: attachment,
+    }
+  })
+
+  const remainingFileNames = fileNames.filter((fileName) => {
+    const count = imageNameCounts.get(fileName) ?? 0
+    if (count <= 0) return true
+    imageNameCounts.set(fileName, count - 1)
+    return false
+  })
+  return [...imageCards, ...createAttachedFilesFromNames(remainingFileNames)]
 }
 
 function revokeAttachedFilePreview(attachment: NewtabAttachedFile): void {
@@ -171,13 +275,13 @@ function renderPermissionOptionIcon(option: PermissionOption): React.ReactNode {
 }
 
 export default function NewTab() {
+  const snapshotHandlersRef = React.useRef<NewtabSnapshotHandlers | null>(null)
   const { info, post } = useContentViewPage(CHAT_PAGE, {
     'theme:changed': ({ theme }) => {
-      document.documentElement.dataset.theme = theme
-      document.documentElement.classList.toggle('dark', theme === 'dark')
+      applyInternalPageTheme(theme)
     },
-    'profiles:updated': ({ colorHex }) => {
-      handleNewtabAccentUpdate({ colorHex })
+    'profiles:updated': ({ colorHex, offTheRecord }) => {
+      handleNewtabAccentUpdate({ colorHex, offTheRecord })
     },
     'newtab:focus-input': () => {
       window.requestAnimationFrame(() => {
@@ -187,8 +291,8 @@ export default function NewTab() {
     'newtab:toggle-terminal': () => {
       toggleTerminal()
     },
-    'file-attachment:updated': ({ fileNames }) => {
-      replaceAttachedFiles(createAttachedFilesFromNames(fileNames))
+    'file-attachment:updated': ({ fileNames, imageAttachments }) => {
+      replaceAttachedFiles(createAttachedFilesFromImageAttachments(imageAttachments ?? [], fileNames))
     },
     'project-branches:updated': (payload) => {
       handleProjectBranchesUpdated(payload)
@@ -196,12 +300,27 @@ export default function NewTab() {
     'newtab:default-browser-status': ({ isDefault, canPrompt }) => {
       console.info('[newtab:default-browser] status', { isDefault, canPrompt })
     },
+    [NEWTAB_GLOBAL_SNAPSHOT_CHANNEL]: (payload) => {
+      snapshotHandlersRef.current?.applyGlobalSnapshot(payload)
+    },
+    [NEWTAB_TAB_SNAPSHOT_CHANNEL]: (payload) => {
+      snapshotHandlersRef.current?.applyTabSnapshot(payload)
+    },
   })
 
-  const { global, tab, setProjectAttachment, suggestionLoader } = useNewtabSnapshot(info)
+  const {
+    global,
+    tab,
+    setProjectAttachment,
+    suggestionLoader,
+    applyGlobalSnapshot,
+    applyTabSnapshot,
+  } = useNewtabSnapshot(info)
+  snapshotHandlersRef.current = { applyGlobalSnapshot, applyTabSnapshot }
   const projectAttachment = tab.projectAttachment
   const recentProjects = global.recentProjects
   const agent = global.defaultChatAgent
+  const defaultInferenceProvider = global.defaultInferenceProvider
   const [query, setQuery] = React.useState('')
   const [attachedFiles, setAttachedFiles] = React.useState<NewtabAttachedFile[]>([])
   const [permissionLabel, setPermissionLabel] = React.useState<PermissionOption>(PERMISSION_OPTIONS[0])
@@ -218,11 +337,49 @@ export default function NewTab() {
   const [newtabTerminalId] = React.useState(() => `newtab-terminal-${crypto.randomUUID()}`)
   const attachedFilesRef = React.useRef<NewtabAttachedFile[]>([])
   const isPlanModeAvailable = isPlanModeAvailableForAgent(agent)
-  React.useEffect(() => {
-    if (!isPlanModeAvailable && modeLabel === 'Plan') {
-      setModeLabel('Agent')
-    }
-  }, [isPlanModeAvailable, modeLabel])
+  // Plan mode falls back to Agent when the active agent can't plan. Derived
+  // during render rather than corrected via effect, so there is no stale frame.
+  const effectiveModeLabel: ModeOption = isPlanModeAvailable ? modeLabel : 'Agent'
+  // Memoize the provider's model lists so they keep stable identities across
+  // renders (the model menu props and the derived effectiveModelLabel depend on
+  // them). The runtime catalog is mutated in place when settings override a
+  // provider's models; global.piRuntimeModelOverrides changes identity on each
+  // host snapshot, which is exactly when that catalog can change.
+  const {
+    defaultModelLabel,
+    modelOptions,
+    primaryModelOptions,
+    otherModelOptions,
+    fastModelOptions,
+  } = React.useMemo(
+    () => readNewtabModelCatalog(defaultInferenceProvider, global.piRuntimeModelOverrides),
+    [defaultInferenceProvider, global.piRuntimeModelOverrides],
+  )
+  // When the inference provider changes the stored label may no longer be a
+  // valid option; fall back to the provider default. Deriving keeps the user's
+  // choice when it is still valid and avoids the render-then-correct effect.
+  const effectiveModelLabel = modelOptions.includes(modelLabel) ? modelLabel : defaultModelLabel
+  const runtimeModelId = React.useMemo(
+    () => modelIdForLabel(defaultInferenceProvider, effectiveModelLabel),
+    [defaultInferenceProvider, effectiveModelLabel],
+  )
+  const intelligenceOptions = React.useMemo(
+    () => intelligenceOptionsForModelId(runtimeModelId),
+    [runtimeModelId],
+  )
+  const speedOptions = React.useMemo(
+    () => speedOptionsForModelId(runtimeModelId),
+    [runtimeModelId],
+  )
+  const showIntelligence = shouldShowIntelligenceForModelId(runtimeModelId)
+  const showSpeed = speedOptions.some((option) => option.id === 'fast')
+  const selectedModelSupportsFastMode = fastModelOptions.includes(effectiveModelLabel)
+  // Intelligence/speed are clamped to whatever the active model supports.
+  // Derived during render so a model change can't leave an out-of-range value
+  // on screen for a frame; the select handlers and submit clamp on write too.
+  const effectiveIntelligenceLevel = clampIntelligenceForModelId(runtimeModelId, intelligenceLevel)
+  const effectiveSpeed = clampSpeedForModelId(runtimeModelId, speed)
+  const fastSpeedEnabled = effectiveSpeed === 'fast' && selectedModelSupportsFastMode
   React.useEffect(() => {
     attachedFilesRef.current = attachedFiles
   }, [attachedFiles])
@@ -236,7 +393,7 @@ export default function NewTab() {
   const branchTriggerRef = React.useRef<HTMLButtonElement | null>(null)
   const [branchMenuStyle, setBranchMenuStyle] = React.useState<React.CSSProperties | null>(null)
   const [modelMenuFocusRequest, setModelMenuFocusRequest] = React.useState(0)
-  const { activeMenu, cardRef, toggleMenu, closeMenu } = useNewtabMenuState()
+  const { activeMenu, cardRef, portalOwnerId, toggleMenu, closeMenu } = useNewtabMenuState()
   const {
     branchOptions,
     branchNames,
@@ -286,6 +443,14 @@ export default function NewTab() {
   }), [suggestionLoader])
   const hasAttachedProject = Boolean(projectAttachment.projectLabel || projectAttachment.projectPath)
   const hasAttachedFiles = attachedFiles.length > 0
+  const attachedRecentProject = React.useMemo(
+    () => recentProjects.find((project) => project.path === projectAttachment.projectPath) ?? null,
+    [projectAttachment.projectPath, recentProjects],
+  )
+  const projectAttachmentWorkspace = React.useMemo(
+    () => workspaceMetadataWithFallback(projectAttachment, attachedRecentProject),
+    [attachedRecentProject, projectAttachment],
+  )
   const projectTriggerLabel = projectAttachment.projectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
   const terminalProjectPath = projectAttachment.projectPath ?? null
   const terminalProjectLabel = projectAttachment.projectLabel
@@ -309,17 +474,30 @@ export default function NewTab() {
       const prompt = (editor?.getText() ?? query).trim()
       const mentionContexts = editor ? extractMentionContextsFromJSON(editor.getJSON()) : []
       const htmlContent = editor?.getHTML()
+      const imageAttachments = attachedFiles
+        .map((attachment) => attachment.imageAttachment)
+        .filter((attachment): attachment is ChatAttachment => Boolean(attachment))
       if (!prompt && mentionContexts.length === 0) return
       sendNewtabStartChat(post, prompt, {
         provider: providerForAgent(agent) ?? NEWTAB_RUNTIME_PROVIDER,
-        model: modelIdForLabel(modelLabel),
-        intelligenceLevel,
-        speed,
+        model: runtimeModelId,
+        intelligenceLevel: effectiveIntelligenceLevel,
+        speed: effectiveSpeed,
         permissionMode: permissionModeForLabel(permissionLabel),
-        chatMode: chatModeForLabel(modeLabel),
-      }, mentionContexts, htmlContent)
+        chatMode: chatModeForLabel(effectiveModeLabel),
+      }, mentionContexts, htmlContent, imageAttachments)
     },
-    [agent, intelligenceLevel, modeLabel, modelLabel, permissionLabel, post, query, speed],
+    [
+      agent,
+      attachedFiles,
+      effectiveIntelligenceLevel,
+      effectiveModeLabel,
+      effectiveSpeed,
+      permissionLabel,
+      post,
+      query,
+      runtimeModelId,
+    ],
   )
 
   const handleEditorKeyDown = React.useCallback((event: KeyboardEvent) => {
@@ -353,7 +531,13 @@ export default function NewTab() {
   }, [closeMenu, post])
 
   const handleRemoveProject = React.useCallback(() => {
-    setProjectAttachment({ projectPath: null, projectLabel: null })
+    setProjectAttachment({
+      projectPath: null,
+      projectLabel: null,
+      workspaceKind: null,
+      workspaceId: null,
+      sourceProjectPath: null,
+    })
     resetProjectBranches({ closeCreateBranch: true })
     sendNewtabRemoveProject(post)
     closeMenu()
@@ -361,8 +545,19 @@ export default function NewTab() {
 
   const handleSelectRecentProject = React.useCallback(
     (project: NewtabRecentProject) => {
-      setProjectAttachment({ projectPath: project.path, projectLabel: project.name })
-      sendNewtabSelectRecentProject(post, { path: project.path, label: project.name })
+      const workspaceOptions = toRecentProjectWorkspaceOptions(project)
+      setProjectAttachment({
+        projectPath: project.path,
+        projectLabel: project.name,
+        workspaceKind: workspaceOptions.kind ?? null,
+        workspaceId: workspaceOptions.workspaceId ?? null,
+        sourceProjectPath: workspaceOptions.sourceProjectPath ?? null,
+      })
+      sendNewtabSelectRecentProject(post, {
+        path: project.path,
+        label: project.name,
+        ...workspaceOptions,
+      })
       closeMenu()
     },
     [closeMenu, post, setProjectAttachment],
@@ -472,25 +667,31 @@ export default function NewTab() {
     if (!dragEventContainsFiles(event.dataTransfer)) return
     event.preventDefault()
     event.stopPropagation()
+    const fileList = event.dataTransfer.files
     setIsFileDragOver(false)
-    const nextAttachments = createAttachedFilesFromDrop(event.dataTransfer.files)
-    if (nextAttachments.length > 0) {
-      replaceAttachedFiles(nextAttachments)
-    }
+    void createAttachedFilesFromDrop(fileList).then((nextAttachments) => {
+      if (nextAttachments.length > 0) {
+        replaceAttachedFiles(nextAttachments)
+      }
+    })
   }, [replaceAttachedFiles])
 
   const selectPermission = React.useCallback((next: PermissionOption) => {
     withMenuClose(setPermissionLabel, closeMenu)(next)
   }, [closeMenu])
   const selectModel = React.useCallback((next: ModelOption) => {
-    withMenuClose(setModelLabel, closeMenu)(next)
-  }, [closeMenu])
+    setModelLabel(next)
+    const nextRuntimeModelId = modelIdForLabel(defaultInferenceProvider, next)
+    setIntelligenceLevel((current) => clampIntelligenceForModelId(nextRuntimeModelId, current))
+    setSpeed((current) => clampSpeedForModelId(nextRuntimeModelId, current))
+    closeMenu()
+  }, [closeMenu, defaultInferenceProvider])
   const selectIntelligence = React.useCallback((next: IntelligenceOption) => {
-    withMenuClose(setIntelligenceLevel, closeMenu)(next)
-  }, [closeMenu])
+    withMenuClose(setIntelligenceLevel, closeMenu)(clampIntelligenceForModelId(runtimeModelId, next))
+  }, [closeMenu, runtimeModelId])
   const selectSpeed = React.useCallback((next: SpeedOption) => {
-    withMenuClose(setSpeed, closeMenu)(next)
-  }, [closeMenu])
+    withMenuClose(setSpeed, closeMenu)(clampSpeedForModelId(runtimeModelId, next))
+  }, [closeMenu, runtimeModelId])
 
   const openModelMenuForKeyboard = React.useCallback(() => {
     if (activeMenu !== 'model') toggleMenu('model')
@@ -556,15 +757,11 @@ export default function NewTab() {
     }
   }, [activeMenu, updateBranchMenuPosition])
 
-  const modelTriggerLabel = compactModelLabel(modelLabel)
-  const intelligenceTriggerLabel = intelligenceLabelForId(intelligenceLevel)
+  const modelTriggerLabel = compactModelLabel(effectiveModelLabel)
+  const intelligenceTriggerLabel = intelligenceLabelForId(effectiveIntelligenceLevel)
   const newtabCardClassName = [
     'newtab-card',
-    isFileDragOver
-      ? 'newtab-card--file-drag-over'
-      : hasAttachedFiles
-        ? 'newtab-card--has-attachments'
-        : null,
+    hasAttachedFiles ? 'newtab-card--has-attachments' : null,
   ].filter(Boolean).join(' ')
   const newtabRootClassName = [
     'newtab-root',
@@ -594,46 +791,35 @@ export default function NewTab() {
           <div className="newtab-halo" aria-hidden="true" />
           <div ref={cardRef} className={newtabCardClassName}>
             <div
-              className={
-                isFileDragOver
-                  ? 'newtab-composer-shell newtab-composer-shell--drag-over'
-                  : 'newtab-composer-shell'
-              }
+              className="newtab-composer-shell"
               data-newtab-file-drop-active={isFileDragOver ? 'true' : undefined}
               onDragEnter={handleFileDragEnter}
               onDragOver={handleFileDragOver}
               onDragLeave={handleFileDragLeave}
               onDrop={handleFileDrop}
             >
-              {isFileDragOver ? (
-                <div className="newtab-drop-target" data-newtab-file-drop-indicator="">
-                  <p className="newtab-drop-target-title">Drop files here to attach</p>
-                  <p className="newtab-drop-target-description">Images will be attached to your message</p>
+              {hasAttachedFiles ? (
+                <div className="newtab-attachment-strip" data-newtab-attachment-cards="">
+                  {attachedFiles.map((attachment) => (
+                    attachment.previewUrl ? (
+                      <ImagePreviewCard
+                        key={attachment.id}
+                        src={attachment.previewUrl}
+                        alt={attachment.name}
+                        onRemove={() => removeAttachedFile(attachment.id)}
+                      />
+                    ) : (
+                      <PageReferenceCard
+                        key={attachment.id}
+                        title={attachment.name}
+                        subtitle="File attachment"
+                        icon={<FileText size={18} strokeWidth={1.8} />}
+                        onRemove={() => removeAttachedFile(attachment.id)}
+                      />
+                    )
+                  ))}
                 </div>
-              ) : (
-                <>
-                  {hasAttachedFiles ? (
-                    <div className="newtab-attachment-strip" data-newtab-attachment-cards="">
-                      {attachedFiles.map((attachment) => (
-                        attachment.previewUrl ? (
-                          <ImagePreviewCard
-                            key={attachment.id}
-                            src={attachment.previewUrl}
-                            alt={attachment.name}
-                            onRemove={() => removeAttachedFile(attachment.id)}
-                          />
-                        ) : (
-                          <PageReferenceCard
-                            key={attachment.id}
-                            title={attachment.name}
-                            subtitle="File attachment"
-                            icon={<FileText size={18} strokeWidth={1.8} />}
-                            onRemove={() => removeAttachedFile(attachment.id)}
-                          />
-                        )
-                      ))}
-                    </div>
-                  ) : null}
+              ) : null}
 
                   <div className="newtab-input-row">
                     <div className="newtab-tiptap-wrap">
@@ -681,6 +867,8 @@ export default function NewTab() {
                         isOpen={activeMenu === 'permissions'}
                         options={PERMISSION_OPTIONS}
                         selectedValue={permissionLabel}
+                        menuId="permissions"
+                        portalOwnerId={portalOwnerId}
                         getOptionIcon={renderPermissionOptionIcon}
                         onSelect={selectPermission}
                       >
@@ -698,7 +886,7 @@ export default function NewTab() {
                     </div>
 
                     <div className="newtab-input-controls-right">
-                      {modeLabel === 'Plan' ? (
+                      {effectiveModeLabel === 'Plan' ? (
                         <PlanModeToggle
                           active
                           disabled={!isPlanModeAvailable}
@@ -709,9 +897,16 @@ export default function NewTab() {
 
                       <NewtabModelMenu
                         isOpen={activeMenu === 'model'}
-                        modelLabel={modelLabel}
-                        intelligenceLevel={intelligenceLevel}
-                        speed={speed}
+                        modelLabel={effectiveModelLabel}
+                        primaryModelOptions={primaryModelOptions}
+                        otherModelOptions={otherModelOptions}
+                        fastModelOptions={fastModelOptions}
+                        intelligenceLevel={effectiveIntelligenceLevel}
+                        intelligenceOptions={intelligenceOptions}
+                        showIntelligence={showIntelligence}
+                        speed={effectiveSpeed}
+                        speedOptions={speedOptions}
+                        showSpeed={showSpeed}
                         onSelectModel={selectModel}
                         onSelectIntelligence={selectIntelligence}
                         onSelectSpeed={selectSpeed}
@@ -730,9 +925,15 @@ export default function NewTab() {
                             aria-expanded={activeMenu === 'model'}
                             aria-keyshortcuts="Control+Shift+M"
                           >
-                            <Zap size={15} strokeWidth={2.1} fill="currentColor" />
+                            {fastSpeedEnabled ? (
+                              <Zap size={15} strokeWidth={2.1} fill="currentColor" />
+                            ) : (
+                              <Cpu size={15} strokeWidth={2} />
+                            )}
                             <span>{modelTriggerLabel}</span>
-                            <span className="newtab-model-intelligence-label">{intelligenceTriggerLabel}</span>
+                            {showIntelligence ? (
+                              <span className="newtab-model-intelligence-label">{intelligenceTriggerLabel}</span>
+                            ) : null}
                             <ChevronDown size={14} strokeWidth={1.8} />
                           </button>
                         </Tooltip>
@@ -748,8 +949,6 @@ export default function NewTab() {
                       </button>
                     </div>
                   </div>
-                </>
-              )}
             </div>
             <div className="newtab-controls">
               <div className="newtab-menu-anchor">
@@ -762,11 +961,12 @@ export default function NewTab() {
                   aria-haspopup="menu"
                   title={projectTriggerLabel}
                 >
-                  {hasAttachedProject ? (
-                    <Folder size={15} strokeWidth={1.8} />
-                  ) : (
-                    <FolderPlus size={15} strokeWidth={1.8} />
-                  )}
+                  <WorkspaceIcon
+                    fallback={hasAttachedProject ? 'folder' : 'folder-plus'}
+                    size={14}
+                    strokeWidth={1.8}
+                    workspace={projectAttachmentWorkspace}
+                  />
                   <span className="newtab-control-label">{projectTriggerLabel}</span>
                   <ChevronDown size={14} strokeWidth={1.8} />
                 </button>
@@ -776,9 +976,12 @@ export default function NewTab() {
                   recentProjects={recentProjects}
                   attachedProjectPath={projectAttachment.projectPath}
                   attachedProjectLabel={projectAttachment.projectLabel}
+                  menuId="project"
+                  portalOwnerId={portalOwnerId}
                   onSelectRecentProject={handleSelectRecentProject}
                   onPickProject={handleAttachProject}
                   onClearAttachedProject={handleRemoveProject}
+                  onDismiss={closeMenu}
                 />
               </div>
 

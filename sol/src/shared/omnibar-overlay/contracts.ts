@@ -76,6 +76,7 @@ export interface OmnibarOverlayShowRequest {
   initialSelectionStart?: number
   placeholder?: string
   accentColor?: string
+  appearance?: 'light' | 'dark'
   scope?: OmnibarOverlayScope | null
   suggestions?: OmnibarOverlaySuggestion[]
 }
@@ -102,6 +103,7 @@ export interface OmnibarOverlayHideRequest {
 
 export interface OmnibarOverlayUpdateRequest {
   promptId: string
+  appearance?: 'light' | 'dark'
   suggestions: OmnibarOverlaySuggestion[]
   scope?: OmnibarOverlayScope | null
 }

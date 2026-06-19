@@ -1,5 +1,4 @@
 import { getBrowserHarnessDisplayName } from '@inspector/chat-core/agent/browser-harness'
-import { browserHarnessToolResult } from '../browser-harness/redaction.ts'
 import { executeBrowserHarnessRpcTool } from '../browser-harness/rpc-client.ts'
 import {
   BrowserClaimTabParams,
@@ -8,7 +7,7 @@ import {
   BrowserRunParams,
   BrowserSaveSkillParams,
   BrowserTabsParams,
-  DoneParams,
+  FigmaCopySvgParams,
 } from './parameter-schemas.ts'
 import {
   prepareBrowserClaimTabArguments,
@@ -16,7 +15,7 @@ import {
   prepareBrowserObserveArguments,
   prepareBrowserRunArguments,
   prepareBrowserSaveSkillArguments,
-  sanitizeObjectInput,
+  prepareFigmaCopySvgArguments,
 } from './prepare-arguments.ts'
 import type { ToolDefinition } from '../types.ts'
 
@@ -41,12 +40,13 @@ const BROWSER_HARNESS_TOOL_DEFINITIONS_RAW: Omit<ToolDefinition, 'label'>[] = [
   {
     name: 'browser_navigate',
     description:
-      'Navigate the agent-selected Sol browser target to an absolute URL. When starting from the full-screen chat page, this opens and selects a background Agent Tab while keeping the chat full-screen.',
+      'Navigate the agent-selected Sol browser target to an absolute URL, selecting a persistent agent browser target. When starting from the full-screen chat page, this opens and selects a background Agent Tab while keeping the chat full-screen; that target stays selected for later turns.',
     promptSnippet:
-      'browser_navigate: navigate the agent-selected Sol browser target to a URL; from full-screen chat it opens a background Agent Tab and keeps the chat full-screen.',
+      'browser_navigate: navigate the agent-selected Sol browser target to a URL; from full-screen chat it opens a background Agent Tab and keeps the chat full-screen. The selected target persists across turns.',
     promptGuidelines: [
       'Use browser_navigate for page navigation instead of calling CDP Page.navigate from browser_run.',
       'After browser_navigate completes, go directly to browser_run for page audits, route crawls, form summaries, or button inventories; reserve browser_observe for a quick sanity check.',
+      'The target selected by browser_navigate persists across turns: in a later turn, run browser_run on it directly without re-navigating or calling browser_tabs/browser_claim_tab to re-select it.',
     ],
     parameters: BrowserNavigateParams,
     prepareArguments: prepareBrowserNavigateArguments,
@@ -117,21 +117,33 @@ const BROWSER_HARNESS_TOOL_DEFINITIONS_RAW: Omit<ToolDefinition, 'label'>[] = [
     prepareArguments: prepareBrowserSaveSkillArguments,
     execute: async (_toolCallId, params) => executeBrowserHarnessRpcTool('browser_save_skill', params),
   },
-  {
-    name: 'done',
-    description: 'Signal that browser-harness work is complete.',
-    promptSnippet: 'done: signal that the browser harness task is complete.',
-    parameters: DoneParams,
-    prepareArguments: sanitizeObjectInput,
-    execute: async (_toolCallId, params) =>
-      browserHarnessToolResult({
-        ok: true,
-        done: true,
-        message: params && typeof params.message === 'string' ? params.message : 'Done.',
-      }),
-  },
 ]
 
 export const BROWSER_HARNESS_TOOL_DEFINITIONS: ToolDefinition[] = BROWSER_HARNESS_TOOL_DEFINITIONS_RAW.map(
+  (definition) => ({ ...definition, label: getBrowserHarnessDisplayName(definition.name) }),
+)
+
+// Site-specific tools. Registered alongside the rest of the harness surface but
+// only activated when the active tab is on the matching site (see the
+// `before_agent_start` gate in `index.ts`).
+const FIGMA_BROWSER_TOOL_DEFINITIONS_RAW: Omit<ToolDefinition, 'label'>[] = [
+  {
+    name: 'figma_copy_svg',
+    description:
+      'Export a Figma node as SVG from the open Figma editor, without a plugin or API token. Drives Figma\'s own Main menu → Edit → Copy as → Copy as SVG and reads the SVG off the clipboard, then writes it to a file and returns the path plus shape-count metadata so you can confirm it is not an empty node. Only available on a figma.com tab. Pass nodeUrl (with ?node-id=…) to select a specific node, or omit it to export the current selection.',
+    promptSnippet:
+      'figma_copy_svg: export the selected Figma node (or a nodeUrl) as SVG to a file; returns savedPath, byteLength, shapeCount, looksEmpty, and singleRectOnly. Prefer this over driving the Copy-as-SVG menu by hand.',
+    promptGuidelines: [
+      'Use figma_copy_svg instead of synthesizing the Copy-as-SVG context menu via browser_run/CDP — it is the supported, reliable path.',
+      'Pass { nodeUrl } with a ?node-id=… URL to select and export a specific node; omit it to export whatever is currently selected.',
+      'Check looksEmpty before reporting success. Treat singleRectOnly as a soft warning that the export may just be a background rectangle, but do not call it empty without other context.',
+    ],
+    parameters: FigmaCopySvgParams,
+    prepareArguments: prepareFigmaCopySvgArguments,
+    execute: async (_toolCallId, params) => executeBrowserHarnessRpcTool('figma_copy_svg', params),
+  },
+]
+
+export const FIGMA_BROWSER_TOOL_DEFINITIONS: ToolDefinition[] = FIGMA_BROWSER_TOOL_DEFINITIONS_RAW.map(
   (definition) => ({ ...definition, label: getBrowserHarnessDisplayName(definition.name) }),
 )

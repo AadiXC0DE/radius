@@ -9,8 +9,9 @@ import {
   type SidebarMotionContext,
   type SidebarMotionPlan,
 } from '../lib/sidebar-motion-model.ts'
+import { logSidebarDragDebugAlways } from '../lib/sidebar-drag-debug-log.ts'
 
-type SidebarMotionElement = Pick<HTMLElement, 'animate' | 'style'>
+type SidebarMotionElement = Pick<HTMLElement, 'animate' | 'dataset' | 'style'>
 export type SidebarActiveMotion = {
   animation: Animation
   element: SidebarMotionElement
@@ -39,9 +40,37 @@ function translate(point: { x: number; y: number }): string {
   return `translate3d(${point.x}px, ${point.y}px, 0)`
 }
 
-function cleanupSidebarMotionElement(element: SidebarMotionElement) {
+function summarizeSidebarMotionCommand(command: SidebarMotionCommand) {
+  return {
+    fromY: command.kind === 'hold' ? null : command.from.y,
+    kind: command.kind,
+    motionKey: command.motionKey,
+    reason: command.kind === 'exit' || command.kind === 'hold' ? command.reason : null,
+    renderKey: command.renderKey,
+    rowKey: command.rowKey,
+    rowKind: command.rowKind,
+    toY: command.kind === 'hold' ? null : command.to.y,
+  }
+}
+
+function cleanupSidebarMotionElement(
+  element: SidebarMotionElement,
+  options?: { preserveRuntimeProjectionTransform?: boolean },
+) {
+  const preserveDragOverlaySourceOpacity = element.dataset.dragOverlaySource === 'true'
+  if (
+    options?.preserveRuntimeProjectionTransform === true &&
+    element.dataset.sidebarRuntimeProjectionTransform === 'true'
+  ) {
+    if (!preserveDragOverlaySourceOpacity) {
+      element.style.removeProperty('opacity')
+    }
+    return
+  }
   element.style.removeProperty('transform')
-  element.style.removeProperty('opacity')
+  if (!preserveDragOverlaySourceOpacity) {
+    element.style.removeProperty('opacity')
+  }
   element.style.removeProperty('will-change')
 }
 
@@ -66,6 +95,26 @@ function cancelMotionAnimation(
   activeAnimations.delete(motionKey)
 }
 
+// Reads the element's current animated translate so a re-target can start
+// from where the row visually is. Returns null when there is nothing to
+// carry (no DOM environment, no transform, or a non-trivial matrix).
+function readSidebarMotionCurrentTranslate(
+  element: SidebarMotionElement,
+): { x: number; y: number } | null {
+  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return null
+  }
+  if (!(element instanceof Element)) return null
+  if (!element.isConnected) return null
+  const transform = window.getComputedStyle(element).transform
+  if (!transform || transform === 'none') return null
+  const match = /^matrix\(([^)]+)\)$/.exec(transform)
+  if (!match) return null
+  const parts = match[1].split(',').map((value) => Number.parseFloat(value))
+  if (parts.length !== 6 || parts.some((value) => Number.isNaN(value))) return null
+  return { x: parts[4], y: parts[5] }
+}
+
 export function applySidebarMotionCommands(
   commands: readonly SidebarMotionCommand[],
   elementsByRowKey: ReadonlyMap<string, SidebarMotionElement>,
@@ -88,8 +137,29 @@ export function applySidebarMotionCommands(
       continue
     }
 
+    // Re-targets mid-flight (e.g. wiggling across the pinned-section boundary
+    // while the previous crossing is still animating) must start from the
+    // row's current visual offset. The raw model delta assumes the row is at
+    // rest, so it would snap the row backwards while the section's CSS height
+    // transition underneath re-targets continuously. Read before cancelling:
+    // the animations use fill 'none'.
+    const existing = activeAnimations.get(command.motionKey)
+    const carry = existing ? readSidebarMotionCurrentTranslate(existing.element) : null
     cancelMotionAnimation(command.motionKey, activeAnimations)
 
+    const from = carry
+      ? { x: command.from.x + carry.x, y: command.from.y + carry.y }
+      : command.from
+    if (carry) {
+      logSidebarDragDebugAlways('sidebar:motion-retarget', {
+        carry,
+        from,
+        modelFrom: command.from,
+        motionKey: command.motionKey,
+        rowKey: command.rowKey,
+        to: command.to,
+      })
+    }
     const fromOpacity = command.kind === 'enter' ? command.initialOpacity : 1
     const toOpacity = command.kind === 'exit' ? command.finalOpacity : 1
     element.style.setProperty('will-change', 'transform, opacity')
@@ -98,7 +168,7 @@ export function applySidebarMotionCommands(
       [
         {
           opacity: fromOpacity,
-          transform: translate(command.from),
+          transform: translate(from),
         },
         {
           opacity: toOpacity,
@@ -197,6 +267,23 @@ export function useSidebarMotionController<TabEntry extends { slotId: string }>(
 
   useLayoutEffect(() => {
     if (input.enabled === false) {
+      const dragContextActive = Boolean(
+        input.context?.animateRowsDuringGroupDrag ||
+        input.context?.draggingGroupId ||
+        input.context?.holdRemovedGroupId ||
+        input.context?.isDraggingGroupVisual,
+      )
+      if (dragContextActive) {
+        logSidebarDragDebugAlways('sidebar:motion-disabled', {
+          container: input.containerRef?.current?.className ?? null,
+          context: input.context ?? null,
+          previousRowCount: previousLayoutRef.current?.rows.length ?? null,
+          rows: input.layout.rows.slice(0, 40).map((row) => ({
+            motionKey: row.motionKey,
+            top: row.layout.top,
+          })),
+        })
+      }
       previousLayoutRef.current = input.layout
       previousContainerTopRef.current = input.containerRef?.current?.getBoundingClientRect().top ?? null
       cancelSidebarMotionAnimations(activeAnimationsRef.current)
@@ -211,8 +298,10 @@ export function useSidebarMotionController<TabEntry extends { slotId: string }>(
         ? previousContainerTop - nextContainerTop
         : 0
     previousContainerTopRef.current = nextContainerTop
+    const measuredContainerOffsetSuppressed = Boolean(input.context?.suppressMeasuredContainerOffsetY)
     const context =
-      Math.abs(measuredContainerOffsetY) > 0.5
+      Math.abs(measuredContainerOffsetY) > 0.5 &&
+      !measuredContainerOffsetSuppressed
         ? {
             ...input.context,
             containerOffsetY:
@@ -221,6 +310,40 @@ export function useSidebarMotionController<TabEntry extends { slotId: string }>(
         : input.context
     const plan = planSidebarMotion(previous, input.layout, context)
     previousLayoutRef.current = input.layout
+
+    const enterExitCount = plan.commands.filter((command) =>
+      command.kind === 'enter' || command.kind === 'exit'
+    ).length
+    // Also log zero-command plans while a group drag is active: a missing
+    // plan is indistinguishable from a disabled controller in the logs, and
+    // both produce the same visible snap.
+    const shouldLogMotionPlan =
+      enterExitCount > 0 ||
+      context?.animateRowsDuringGroupDrag ||
+      context?.draggingGroupId ||
+      context?.holdRemovedGroupId ||
+      context?.isDraggingGroupVisual
+    if (shouldLogMotionPlan) {
+      logSidebarDragDebugAlways('sidebar:motion-plan', {
+        commandCount: plan.commands.length,
+        container: input.containerRef?.current?.className ?? null,
+        commands: plan.commands.slice(0, 80).map(summarizeSidebarMotionCommand),
+        context: context ?? null,
+        enterExitCount,
+        nextRows: input.layout.rows.map((row) => ({
+          kind: row.kind,
+          motionKey: row.motionKey,
+          renderKey: row.renderKey,
+          top: row.layout.top,
+        })),
+        previousRows: previous?.rows.map((row) => ({
+          kind: row.kind,
+          motionKey: row.motionKey,
+          renderKey: row.renderKey,
+          top: row.layout.top,
+        })) ?? null,
+      })
+    }
 
     applySidebarMotionCommands(
       plan.commands,
@@ -254,6 +377,8 @@ export function useSidebarMeasuredVerticalMotion(
     elementRef: { current: HTMLElement | null }
     enabled?: boolean
     motionKey: string
+    preserveRuntimeProjectionTransform?: boolean
+    resetBaselineWhenDisabled?: boolean
   },
 ) {
   const previousTopRef = useRef<number | null>(null)
@@ -265,20 +390,108 @@ export function useSidebarMeasuredVerticalMotion(
       activeAnimationRef.current?.cancel()
       activeAnimationRef.current = null
       if (element) {
-        cleanupSidebarMotionElement(element)
+        cleanupSidebarMotionElement(element, {
+          preserveRuntimeProjectionTransform: input.preserveRuntimeProjectionTransform,
+        })
       }
-      previousTopRef.current = element?.offsetTop ?? null
+      previousTopRef.current = input.resetBaselineWhenDisabled
+        ? null
+        : element?.offsetTop ?? null
       return
     }
 
     const nextTop = element?.offsetTop ?? null
+    const previousTop = previousTopRef.current
     const command = planSidebarMeasuredVerticalMotion({
       motionKey: input.motionKey,
       nextTop,
-      previousTop: previousTopRef.current,
+      previousTop,
     })
     previousTopRef.current = nextTop
     if (!element || !command) return
+    if (
+      input.preserveRuntimeProjectionTransform === true &&
+      element.dataset.sidebarRuntimeProjectionTransform === 'true'
+    ) {
+      return
+    }
+
+    activeAnimationRef.current?.cancel()
+    cleanupSidebarMotionElement(element)
+    element.style.setProperty('will-change', 'transform')
+    recordSidebarDragPerformanceCounter('waapiAnimationsStarted')
+    const animation = element.animate(
+      [
+        { transform: translate(command.from) },
+        { transform: translate(command.to) },
+      ],
+      {
+        duration: command.durationMs,
+        easing: command.easing,
+        fill: 'none',
+      },
+    )
+    activeAnimationRef.current = animation
+    void animation.finished
+      .catch(() => {})
+      .then(() => {
+        if (activeAnimationRef.current !== animation) return
+        activeAnimationRef.current = null
+        cleanupSidebarMotionElement(element)
+      })
+  })
+
+  useLayoutEffect(() => {
+    return () => {
+      activeAnimationRef.current?.cancel()
+      activeAnimationRef.current = null
+      const element = input.elementRef.current
+      if (element) {
+        cleanupSidebarMotionElement(element, {
+          preserveRuntimeProjectionTransform: input.preserveRuntimeProjectionTransform,
+        })
+      }
+    }
+  }, [input.elementRef, input.preserveRuntimeProjectionTransform])
+}
+
+export function useSidebarLogicalVerticalMotion(
+  input: {
+    elementRef: { current: HTMLElement | null }
+    enabled?: boolean
+    motionKey: string
+    top: number | null
+  },
+) {
+  const previousTopRef = useRef<number | null>(null)
+  const activeAnimationRef = useRef<Animation | null>(null)
+
+  useLayoutEffect(() => {
+    const element = input.elementRef.current
+    if (input.enabled === false) {
+      activeAnimationRef.current?.cancel()
+      activeAnimationRef.current = null
+      if (element) cleanupSidebarMotionElement(element)
+      previousTopRef.current = input.top
+      return
+    }
+
+    const nextTop = input.top
+    const previousTop = previousTopRef.current
+    const command = planSidebarMeasuredVerticalMotion({
+      motionKey: input.motionKey,
+      nextTop,
+      previousTop,
+    })
+    previousTopRef.current = nextTop
+    if (!element || !command) return
+
+    logSidebarDragDebugAlways('sidebar:logical-vertical-motion', {
+      command,
+      motionKey: input.motionKey,
+      nextTop,
+      previousTop,
+    })
 
     activeAnimationRef.current?.cancel()
     cleanupSidebarMotionElement(element)

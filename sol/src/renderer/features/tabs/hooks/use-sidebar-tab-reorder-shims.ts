@@ -5,6 +5,13 @@ import type {
   TabGroup,
   TabGroupMembershipTarget,
 } from '@renderer/features/tabs/groups/tab-groups'
+import {
+  logSidebarDragDebug,
+  logSidebarDragDebugAlways,
+} from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
+import {
+  resolveSidebarFrameGlobalInsertionIndex,
+} from '@renderer/features/tabs/lib/sidebar-frame-index'
 
 interface UseSidebarTabReorderShimsArgs {
   tabs: readonly BrowserTab[]
@@ -15,6 +22,7 @@ interface UseSidebarTabReorderShimsArgs {
     targetGroup: TabGroupMembershipTarget,
   ) => void
   reorderTabBlock: (tabIds: readonly number[], newIndex: number) => void
+  reorderTabGroup: (groupId: string, newIndex: number) => void
 }
 
 export interface SidebarTabReorderShims {
@@ -35,8 +43,12 @@ export interface SidebarTabReorderShims {
   ) => void
   /** Reorder a block within the unpinned frame. */
   reorderUnpinnedTabBlock: (tabIds: readonly number[], newIndex: number) => void
+  /** Reorder a full group within the unpinned frame. */
+  reorderUnpinnedTabGroup: (groupId: string, tabIds: readonly number[], newIndex: number) => void
   /** Reorder a block within the pinned-groups frame. */
   reorderPinnedGroupTabBlock: (tabIds: readonly number[], newIndex: number) => void
+  /** Reorder a full group within the pinned-groups frame. */
+  reorderPinnedTabGroup: (groupId: string, newGroupIndex: number) => void
 }
 
 /**
@@ -57,6 +69,7 @@ export function useSidebarTabReorderShims({
   tabGroups,
   moveTabToSidebarSlot,
   reorderTabBlock,
+  reorderTabGroup,
 }: UseSidebarTabReorderShimsArgs): SidebarTabReorderShims {
   const standalonePinnedTabCountExcluding = useCallback(
     (tabIds: ReadonlySet<number> = new Set()) =>
@@ -94,31 +107,167 @@ export function useSidebarTabReorderShims({
       const targetPinnedGroup = targetGroup
         ? tabGroups.some((group) => group.id === targetGroup.groupId && group.pinned)
         : false
-      const offset = targetPinnedGroup
-        ? standalonePinnedTabCountExcluding(draggedTabIds)
-        : sidebarPinnedAreaTabCountExcluding(draggedTabIds)
-      moveTabToSidebarSlot(tabIds, offset + newIndex, targetGroup)
+      const pinnedGroupTabIds = new Set<number>()
+      for (const group of tabGroups) {
+        if (!group.pinned) continue
+        for (const tabId of group.tabIds) {
+          pinnedGroupTabIds.add(tabId)
+        }
+      }
+      const liveTabIdsWithoutDragged = tabs
+        .map((tab) => tab.tabId)
+        .filter((tabId) => !draggedTabIds.has(tabId))
+      const frameTabIds = targetPinnedGroup
+        ? tabs
+            .filter((tab) => !draggedTabIds.has(tab.tabId) && pinnedGroupTabIds.has(tab.tabId))
+            .map((tab) => tab.tabId)
+        : tabs
+            .filter((tab) =>
+              !draggedTabIds.has(tab.tabId) &&
+              !tab.pinned &&
+              !pinnedGroupTabIds.has(tab.tabId),
+            )
+            .map((tab) => tab.tabId)
+      const absoluteIndex = resolveSidebarFrameGlobalInsertionIndex({
+        frameTabIds,
+        liveTabIds: liveTabIdsWithoutDragged,
+        newIndex,
+      })
+      logSidebarDragDebug('commit-shim:move-to-unpinned-sidebar-slot', {
+        absoluteIndex,
+        draggedTabIds: [...draggedTabIds],
+        frameTabIds,
+        legacyOffset: targetPinnedGroup
+          ? standalonePinnedTabCountExcluding(draggedTabIds)
+          : sidebarPinnedAreaTabCountExcluding(draggedTabIds),
+        liveTabIdsWithoutDragged,
+        pinnedGroupTabIds: [...pinnedGroupTabIds],
+        pinnedGroups: tabGroups
+          .filter((group) => group.pinned)
+          .map((group) => ({
+            id: group.id,
+            managed: group.managed ?? false,
+            tabIds: group.tabIds,
+          })),
+        pinnedTabsFromTabs: tabs
+          .filter((tab) => tab.pinned)
+          .map((tab) => tab.tabId),
+        requestedUnpinnedIndex: newIndex,
+        tabOrder: tabs.map((tab) => ({
+          pinned: tab.pinned,
+          tabId: tab.tabId,
+        })),
+        targetGroup,
+        targetPinnedGroup,
+      })
+      moveTabToSidebarSlot(tabIds, absoluteIndex, targetGroup)
     },
     [
       moveTabToSidebarSlot,
       sidebarPinnedAreaTabCountExcluding,
       standalonePinnedTabCountExcluding,
       tabGroups,
+      tabs,
     ],
   )
 
   const reorderUnpinnedTabBlock = useCallback(
     (tabIds: readonly number[], newIndex: number) => {
-      reorderTabBlock(tabIds, sidebarPinnedAreaTabCountExcluding(new Set(tabIds)) + newIndex)
+      const draggedTabIds = new Set(tabIds)
+      const pinnedAreaOffset = sidebarPinnedAreaTabCountExcluding(draggedTabIds)
+      const absoluteIndex = pinnedAreaOffset + newIndex
+      logSidebarDragDebug('commit-shim:reorder-unpinned-tab-block', {
+        absoluteIndex,
+        draggedTabIds: [...draggedTabIds],
+        pinnedAreaOffset,
+        requestedUnpinnedIndex: newIndex,
+        tabOrder: tabs.map((tab) => ({
+          pinned: tab.pinned,
+          tabId: tab.tabId,
+        })),
+      })
+      reorderTabBlock(tabIds, absoluteIndex)
     },
-    [reorderTabBlock, sidebarPinnedAreaTabCountExcluding],
+    [reorderTabBlock, sidebarPinnedAreaTabCountExcluding, tabs],
+  )
+
+  const reorderUnpinnedTabGroup = useCallback(
+    (groupId: string, tabIds: readonly number[], newIndex: number) => {
+      const draggedTabIds = new Set(tabIds)
+      const pinnedAreaOffset = sidebarPinnedAreaTabCountExcluding(draggedTabIds)
+      const absoluteIndex = pinnedAreaOffset + newIndex
+      logSidebarDragDebugAlways('commit-shim:reorder-unpinned-tab-group', {
+        absoluteIndex,
+        draggedTabIds: [...draggedTabIds],
+        groupId,
+        pinnedAreaOffset,
+        requestedUnpinnedIndex: newIndex,
+        tabOrder: tabs.map((tab) => ({
+          pinned: tab.pinned,
+          tabId: tab.tabId,
+        })),
+      })
+      reorderTabGroup(groupId, absoluteIndex)
+    },
+    [reorderTabGroup, sidebarPinnedAreaTabCountExcluding, tabs],
   )
 
   const reorderPinnedGroupTabBlock = useCallback(
     (tabIds: readonly number[], newIndex: number) => {
-      reorderTabBlock(tabIds, standalonePinnedTabCountExcluding(new Set(tabIds)) + newIndex)
+      const draggedTabIds = new Set(tabIds)
+      const standalonePinnedOffset = standalonePinnedTabCountExcluding(draggedTabIds)
+      const absoluteIndex = standalonePinnedOffset + newIndex
+      logSidebarDragDebug('commit-shim:reorder-pinned-group-tab-block', {
+        absoluteIndex,
+        draggedTabIds: [...draggedTabIds],
+        requestedPinnedGroupIndex: newIndex,
+        standalonePinnedOffset,
+        tabOrder: tabs.map((tab) => ({
+          pinned: tab.pinned,
+          tabId: tab.tabId,
+        })),
+      })
+      reorderTabBlock(tabIds, absoluteIndex)
     },
-    [reorderTabBlock, standalonePinnedTabCountExcluding],
+    [reorderTabBlock, standalonePinnedTabCountExcluding, tabs],
+  )
+
+  const reorderPinnedTabGroup = useCallback(
+    (groupId: string, newGroupIndex: number) => {
+      const draggedGroup = tabGroups.find((group) => group.id === groupId)
+      if (!draggedGroup) return
+      const draggedTabIds = new Set(draggedGroup.tabIds)
+      const standalonePinnedOffset = standalonePinnedTabCountExcluding(draggedTabIds)
+      const pinnedGroupsWithoutDragged = tabGroups.filter((group) =>
+        group.pinned && group.id !== groupId
+      )
+      const clampedGroupIndex = Math.max(0, Math.min(newGroupIndex, pinnedGroupsWithoutDragged.length))
+      const pinnedGroupTabOffset = pinnedGroupsWithoutDragged
+        .slice(0, clampedGroupIndex)
+        .reduce((count, group) => count + group.tabIds.length, 0)
+      const absoluteIndex = standalonePinnedOffset + pinnedGroupTabOffset
+      logSidebarDragDebugAlways('commit-shim:reorder-pinned-tab-group', {
+        absoluteIndex,
+        clampedGroupIndex,
+        draggedTabIds: [...draggedTabIds],
+        groupId,
+        pinnedGroups: tabGroups
+          .filter((group) => group.pinned)
+          .map((group) => ({
+            id: group.id,
+            tabIds: group.tabIds,
+          })),
+        pinnedGroupTabOffset,
+        requestedPinnedGroupIndex: newGroupIndex,
+        standalonePinnedOffset,
+        tabOrder: tabs.map((tab) => ({
+          pinned: tab.pinned,
+          tabId: tab.tabId,
+        })),
+      })
+      reorderTabGroup(groupId, absoluteIndex)
+    },
+    [reorderTabGroup, standalonePinnedTabCountExcluding, tabGroups, tabs],
   )
 
   return {
@@ -126,6 +275,8 @@ export function useSidebarTabReorderShims({
     sidebarPinnedAreaTabCountExcluding,
     moveTabToUnpinnedSidebarSlot,
     reorderUnpinnedTabBlock,
+    reorderUnpinnedTabGroup,
     reorderPinnedGroupTabBlock,
+    reorderPinnedTabGroup,
   }
 }

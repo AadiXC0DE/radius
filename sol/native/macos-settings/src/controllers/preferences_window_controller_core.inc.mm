@@ -1,6 +1,6 @@
 #pragma mark - PreferencesWindowController
 
-@interface PreferencesWindowController : NSWindowController <NSWindowDelegate, NSToolbarDelegate, NSTextFieldDelegate, NSSearchFieldDelegate, NSPopoverDelegate, ShortcutListNavigationDelegate>
+@interface PreferencesWindowController : NSWindowController <NSWindowDelegate, NSToolbarDelegate, NSTextFieldDelegate, NSSearchFieldDelegate, NSPopoverDelegate, NSTableViewDataSource, NSTableViewDelegate, ShortcutListNavigationDelegate>
 
 @property(nonatomic, strong) NSDictionary* snapshot;
 @property(nonatomic, strong) NSString* selectedPaneId;
@@ -34,6 +34,14 @@
 @property(nonatomic, strong) FlippedView* chatAgentsGroup;
 @property(nonatomic, strong) NSArray<NSString*>* chatAgentOrder;
 @property(nonatomic, strong) NSMutableDictionary<NSString*, ChatAgentRowView*>* chatAgentRowViews;
+@property(nonatomic, copy) NSString* selectedChatAgentId;
+@property(nonatomic, weak) FlippedView* chatProviderListContainer;
+@property(nonatomic, weak) NSTableView* chatProviderTableView;
+@property(nonatomic, strong) NSArray<NSDictionary*>* chatProviderTableAgents;
+@property(nonatomic, weak) FlippedView* chatProviderBottomBar;
+@property(nonatomic, weak) FlippedView* chatDetailContainer;
+@property(nonatomic, strong) NSMutableSet<NSString*>* expandedChatProviderModelAgentIds;
+@property(nonatomic, assign) BOOL updatingChatProviderTableSelection;
 @property(nonatomic, copy) NSString* selectedShortcutCommandId;
 @property(nonatomic, copy) NSString* selectedShortcutCategory;
 @property(nonatomic, copy) NSString* shortcutSearchQuery;
@@ -50,8 +58,15 @@
 - (BOOL)showBrowserImportProgressWithData:(NSDictionary*)data;
 - (BOOL)showBrowserImportOverwriteConfirmationWithData:(NSDictionary*)data;
 - (BOOL)closeBrowserImportDialog;
+- (void)renderAccountPane:(NSDictionary*)pane;
+- (void)renderTabsPane:(NSDictionary*)pane;
 - (void)renderChatPane:(NSDictionary*)pane;
+- (BOOL)applyChatPaneSnapshotIfPossible:(NSDictionary*)pane;
 - (void)renderShortcutsPane:(NSDictionary*)pane;
+- (void)renderProfilesPane:(NSDictionary*)pane;
+- (void)renderRowsPane:(NSDictionary*)pane;
+- (void)renderFallbackPane:(NSDictionary*)pane;
+- (void)renderAboutPane:(NSDictionary*)pane;
 - (void)renderDiaPrivacyPane:(NSDictionary*)pane;
 - (void)renderResilientChatPaneWithPlaceholder:(NSString*)placeholder
                                   popupEnabled:(BOOL)popupEnabled
@@ -59,6 +74,7 @@
                                      agentRows:(NSArray<NSDictionary*>*)agentRows;
 - (NSButton*)makePrimaryActionButton:(NSString*)title action:(SEL)action;
 - (void)defaultChatAgentSelectionChanged:(NSPopUpButton*)sender;
+- (void)expandChatProviderModels:(id)sender;
 - (void)selectShortcutCommandFromButton:(id)sender;
 - (NSArray<NSDictionary*>*)visibleShortcutCommandsForPane:(NSDictionary*)pane;
 - (void)focusShortcutListAfterRebuild;
@@ -116,6 +132,7 @@
   self.toolbarItemIdentifiers = [NSMutableArray array];
   self.chatAgentOrder = @[ @"openai-codex", @"anthropic", @"github-copilot" ];
   self.chatAgentRowViews = [NSMutableDictionary dictionary];
+  self.expandedChatProviderModelAgentIds = [NSMutableSet set];
   self.selectedShortcutCategory = @"all";
   self.shortcutSearchQuery = @"";
 

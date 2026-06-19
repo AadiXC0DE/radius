@@ -30,6 +30,61 @@ static void AdjustTrailingReturnGlyphForButton(NSButton* button, CGFloat baselin
   (void)baselineOffset;
 }
 
+static BOOL SettingsAppearanceIsDark(NSAppearance* appearance) {
+  NSAppearance* resolvedAppearance = appearance ?: NSApp.effectiveAppearance;
+  NSArray<NSAppearanceName>* matches = @[ NSAppearanceNameDarkAqua, NSAppearanceNameAqua ];
+  NSAppearanceName bestMatch = [resolvedAppearance bestMatchFromAppearancesWithNames:matches];
+  return [bestMatch isEqualToString:NSAppearanceNameDarkAqua];
+}
+
+static BOOL SettingsViewUsesDarkAppearance(NSView* view) {
+  return SettingsAppearanceIsDark(view.effectiveAppearance ?: view.window.effectiveAppearance);
+}
+
+static NSColor* SettingsCardBackgroundColorForView(NSView* view) {
+  return SettingsViewUsesDarkAppearance(view)
+           ? [NSColor colorWithSRGBRed:0.180 green:0.158 blue:0.176 alpha:1.0]
+           : HexColor(0xE9E8EF);
+}
+
+static NSColor* SettingsCardBorderColorForView(NSView* view) {
+  return SettingsViewUsesDarkAppearance(view)
+           ? [[NSColor whiteColor] colorWithAlphaComponent:0.10]
+           : HexColor(0xDCDBE2);
+}
+
+static NSColor* SettingsListBackgroundColorForView(NSView* view) {
+  return SettingsViewUsesDarkAppearance(view)
+           ? [NSColor colorWithSRGBRed:0.160 green:0.142 blue:0.157 alpha:1.0]
+           : [NSColor controlBackgroundColor];
+}
+
+static NSColor* SettingsListFooterBackgroundColorForView(NSView* view) {
+  return SettingsViewUsesDarkAppearance(view)
+           ? [NSColor colorWithSRGBRed:0.190 green:0.170 blue:0.187 alpha:1.0]
+           : [NSColor windowBackgroundColor];
+}
+
+static NSColor* SettingsSeparatorColorForView(NSView* view, CGFloat alpha) {
+  CGFloat clampedAlpha = MAX(0.0, MIN(1.0, alpha));
+  return SettingsViewUsesDarkAppearance(view)
+           ? [[NSColor whiteColor] colorWithAlphaComponent:clampedAlpha]
+           : [[NSColor separatorColor] colorWithAlphaComponent:clampedAlpha];
+}
+
+static NSColor* SettingsListBorderColorForView(NSView* view) {
+  return SettingsSeparatorColorForView(view, SettingsViewUsesDarkAppearance(view) ? 0.12 : 0.18);
+}
+
+static NSView* SettingsListFooterSeparator(CGFloat width, NSView* appearanceSourceView) {
+  // Lift the separator one pixel into the list viewport so it visually covers
+  // the inset row divider that can sit directly above the footer controls.
+  NSView* separator = [[NSView alloc] initWithFrame:NSMakeRect(-1.0, -1.0, width + 2.0, 1.0)];
+  separator.wantsLayer = YES;
+  separator.layer.backgroundColor = SettingsListBorderColorForView(appearanceSourceView).CGColor;
+  return separator;
+}
+
 static void DrawAspectFillImage(NSImage* image, NSRect destination, CGFloat fraction, NSCompositingOperation operation) {
   if (!image || image.size.width <= 0 || image.size.height <= 0) return;
 
@@ -70,28 +125,6 @@ static NSRect AspectFillRect(NSSize sourceSize, NSRect destination) {
     floor(NSMinY(destination) + (NSHeight(destination) - filledSize.height) / 2.0),
     ceil(filledSize.width),
     ceil(filledSize.height));
-}
-
-static NSRect AspectFitRect(NSSize sourceSize, NSRect destination) {
-  if (sourceSize.width <= 0 || sourceSize.height <= 0 || NSWidth(destination) <= 0 || NSHeight(destination) <= 0) {
-    return NSZeroRect;
-  }
-
-  CGFloat sourceAspect = sourceSize.width / sourceSize.height;
-  CGFloat destinationAspect = NSWidth(destination) / NSHeight(destination);
-  NSSize fittedSize = destination.size;
-
-  if (sourceAspect > destinationAspect) {
-    fittedSize.height = fittedSize.width / sourceAspect;
-  } else {
-    fittedSize.width = fittedSize.height * sourceAspect;
-  }
-
-  return NSMakeRect(
-    floor(NSMinX(destination) + (NSWidth(destination) - fittedSize.width) / 2.0),
-    floor(NSMinY(destination) + (NSHeight(destination) - fittedSize.height) / 2.0),
-    floor(fittedSize.width),
-    floor(fittedSize.height));
 }
 
 static CGFloat ImportFlowDotOffset(NSUInteger index) {

@@ -29,6 +29,12 @@ function uint64(value: bigint): AnyBuffer {
   return buffer
 }
 
+function double(value: number): AnyBuffer {
+  const buffer = Buffer.alloc(8)
+  buffer.writeDoubleLE(value)
+  return buffer
+}
+
 function alignPickleValue(value: AnyBuffer): AnyBuffer {
   const paddingLength = (4 - (value.length % 4)) % 4
   return paddingLength === 0 ? value : Buffer.concat([value, Buffer.alloc(paddingLength)])
@@ -115,6 +121,24 @@ function setTabGroupMetadata(high: bigint, low: bigint, title: string, collapsed
   ])
 }
 
+function setTabSplit(tabId: number, high: bigint, low: bigint): AnyBuffer {
+  const payload = Buffer.alloc(32)
+  payload.writeInt32LE(tabId, 0)
+  payload.writeBigUInt64LE(high, 8)
+  payload.writeBigUInt64LE(low, 16)
+  payload.writeUInt32LE(1, 24)
+  return payload
+}
+
+function setTabSplitMetadata(high: bigint, low: bigint, ratio: number, orientation: string): AnyBuffer {
+  return pickle([
+    uint64(high),
+    uint64(low),
+    double(ratio),
+    pickleString(orientation),
+  ])
+}
+
 function oneTabSession(url: string): AnyBuffer {
   return session([
     command(0, setTabWindow(1, 10)),
@@ -163,6 +187,36 @@ test('Chromium session import restores last tabs, active tab, pinned state, and 
   assert.equal(snapshot?.groups[0]?.name, 'Research')
   assert.equal(snapshot?.groups[0]?.collapsed, true)
   assert.deepEqual(snapshot?.groups[0]?.tabIndexes, [1])
+})
+
+test('Chromium session import restores Chrome split tab metadata', () => {
+  const splitHigh = 0x33n
+  const splitLow = 0x44n
+  const snapshot = parseChromiumSessionBuffer(session([
+    command(0, setTabWindow(7, 101)),
+    command(2, idAndIndex(101, 0)),
+    command(6, updateTabNavigation(101, 0, 'https://left.example/', 'Left')),
+    command(7, idAndIndex(101, 0)),
+    command(36, setTabSplit(101, splitHigh, splitLow)),
+    command(0, setTabWindow(7, 202)),
+    command(2, idAndIndex(202, 1)),
+    command(6, updateTabNavigation(202, 0, 'https://right.example/', 'Right')),
+    command(7, idAndIndex(202, 0)),
+    command(36, setTabSplit(202, splitHigh, splitLow)),
+    command(37, setTabSplitMetadata(splitHigh, splitLow, 0.35, 'Vertical')),
+    command(8, idAndIndex(7, 0)),
+    command(20, int32(7)),
+  ]))
+
+  assert.deepEqual(snapshot?.splits, [
+    {
+      id: 'chromium-33-44',
+      axis: 'horizontal',
+      tabIndexes: [0, 1],
+      sizes: [0.35, 0.65],
+      activeTabIndex: 0,
+    },
+  ])
 })
 
 test('Chromium session import reads the newest session file from a profile', () => {

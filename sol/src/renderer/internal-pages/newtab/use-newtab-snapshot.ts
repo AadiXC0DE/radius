@@ -2,12 +2,11 @@
  * Newtab-side consumer for the consolidated host-renderer snapshots.
  * Replaces the trio of per-feature hooks (`useNewtabSkills`,
  * `useRecentProjects`, `useProjectAttachment`) with a single state
- * holder that mirrors the two snapshot DOM events fanned out from
+ * holder that mirrors the two snapshots fanned out from
  * `useNewtabSnapshotBridge` on the host side.
  *
- * Snapshots are delivered exclusively via DOM events (dispatched into
- * the contentview by the host); the listeners attach synchronously on
- * mount so the menus populate from the very first paint.
+ * Snapshots are delivered through the typed internal-page bridge; the
+ * page's channel handlers call `applyGlobalSnapshot`/`applyTabSnapshot`.
  *
  * Optimistic updates from user actions (e.g. removing the attached
  * project before the host's snapshot round-trips) go through the
@@ -27,15 +26,13 @@ import {
   type NewtabGlobalSnapshot,
   type NewtabTabSnapshot,
 } from '@shared/internal-pages/contracts/chat'
-import {
-  NEWTAB_GLOBAL_SNAPSHOT_DOM_EVENT,
-  NEWTAB_TAB_SNAPSHOT_DOM_EVENT,
-} from '@shared/internal-pages/newtab-commands'
 import type { BrowserShellSkillConfig } from '@shared/skills/contracts'
 import {
   skillToCommandSuggestion,
   type LoadSkillSuggestionItems,
 } from '@renderer/features/chat/input/browser-shell-skill-suggestion'
+import { PI_DEFAULT_INFERENCE_PROVIDER_ID } from '@shared/pi/inference-providers'
+import { applyPiRuntimeModelOverridesFromSettingsPreferences } from '@shared/pi/codex-models'
 
 export type ProjectAttachmentSource = {
   query?: { projectAttached?: string; projectLabel?: string } | null
@@ -45,6 +42,8 @@ const EMPTY_GLOBAL: NewtabGlobalSnapshot = {
   skills: [],
   recentProjects: [],
   defaultChatAgent: 'Pi',
+  defaultInferenceProvider: PI_DEFAULT_INFERENCE_PROVIDER_ID,
+  piRuntimeModelOverrides: {},
 }
 
 const NO_PROJECT_ATTACHMENT: NewtabTabSnapshot['projectAttachment'] = {
@@ -68,6 +67,23 @@ function initialTabSnapshot(info: ProjectAttachmentSource): NewtabTabSnapshot {
 export function useNewtabSnapshot(info: ProjectAttachmentSource) {
   const [global, setGlobalState] = React.useState<NewtabGlobalSnapshot>(EMPTY_GLOBAL)
   const [tab, setTabState] = React.useState<NewtabTabSnapshot>(() => initialTabSnapshot(info))
+  // Once the host pushes its authoritative tab snapshot, the URL query is no
+  // longer a source of truth for projectAttachment. This flag lets the
+  // URL-seed effect below stop re-seeding so a later `info` change (e.g. the
+  // contentview redirecting to a clean URL) can't clobber the host's value.
+  const hasHostSnapshotRef = React.useRef(false)
+  const applyGlobalSnapshot = React.useCallback((detail: NewtabGlobalSnapshot | null | undefined) => {
+    if (!detail) return
+    applyPiRuntimeModelOverridesFromSettingsPreferences({
+      piRuntimeModelOverrides: detail.piRuntimeModelOverrides,
+    })
+    setGlobalState({ ...EMPTY_GLOBAL, ...detail })
+  }, [])
+  const applyTabSnapshot = React.useCallback((detail: NewtabTabSnapshot | null | undefined) => {
+    if (!detail) return
+    hasHostSnapshotRef.current = true
+    setTabState(detail)
+  }, [])
 
   /**
    * TipTap's suggestion plugin captures `slashCommandSuggestion.items`
@@ -87,36 +103,18 @@ export function useNewtabSnapshot(info: ProjectAttachmentSource) {
 
   /**
    * Refresh the URL-seeded attachment whenever `info` changes (e.g. the
-   * contentview redirects from `?projectAttached=1` back to a clean URL).
-   * Snapshots from the host arriving via DOM event still win because
-   * they fire after this effect.
+   * contentview redirects from `?projectAttached=1` back to a clean URL) —
+   * but only until the host has pushed its authoritative snapshot. After that
+   * the host (and optimistic user actions) own `projectAttachment`, so a stray
+   * `info` change must not overwrite it back to whatever the URL says.
    */
   React.useEffect(() => {
+    if (hasHostSnapshotRef.current) return
     setTabState((prev) => ({
       ...prev,
       projectAttachment: parseProjectAttachmentFromQuery(info),
     }))
   }, [info])
-
-  React.useEffect(() => {
-    const handler = (event: Event) => {
-      const detail = (event as CustomEvent<NewtabGlobalSnapshot>).detail
-      if (!detail) return
-      setGlobalState(detail)
-    }
-    window.addEventListener(NEWTAB_GLOBAL_SNAPSHOT_DOM_EVENT, handler)
-    return () => window.removeEventListener(NEWTAB_GLOBAL_SNAPSHOT_DOM_EVENT, handler)
-  }, [])
-
-  React.useEffect(() => {
-    const handler = (event: Event) => {
-      const detail = (event as CustomEvent<NewtabTabSnapshot>).detail
-      if (!detail) return
-      setTabState(detail)
-    }
-    window.addEventListener(NEWTAB_TAB_SNAPSHOT_DOM_EVENT, handler)
-    return () => window.removeEventListener(NEWTAB_TAB_SNAPSHOT_DOM_EVENT, handler)
-  }, [])
 
   const setProjectAttachment = React.useCallback(
     (next: NewtabTabSnapshot['projectAttachment']) => {
@@ -145,5 +143,12 @@ export function useNewtabSnapshot(info: ProjectAttachmentSource) {
     [],
   )
 
-  return { global, tab, setProjectAttachment, suggestionLoader } as const
+  return {
+    global,
+    tab,
+    setProjectAttachment,
+    suggestionLoader,
+    applyGlobalSnapshot,
+    applyTabSnapshot,
+  } as const
 }

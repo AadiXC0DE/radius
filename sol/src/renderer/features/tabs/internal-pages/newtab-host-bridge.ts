@@ -6,14 +6,16 @@
  */
 
 import {
-  NEWTAB_GLOBAL_SNAPSHOT_DOM_EVENT,
-  NEWTAB_TAB_SNAPSHOT_DOM_EVENT,
+  NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
+  NEWTAB_TAB_SNAPSHOT_CHANNEL,
 } from '@shared/internal-pages/newtab-commands'
 import type {
   NewtabGlobalSnapshot,
   NewtabTabSnapshot,
 } from '@shared/internal-pages/contracts/chat'
+import type { ChatAttachment } from '@inspector/contracts'
 import type { ProjectGitStatusResponse } from '@shared/project-git/contracts'
+import { resolveInternalPageAlias } from '@shared/internal-pages/urls'
 import {
   dispatchDomEventInWebContents,
   fanOutInternalPageMessage,
@@ -30,37 +32,33 @@ export {
 
 export type FileAttachmentPayload = {
   fileNames: string[]
+  imageAttachments?: ChatAttachment[]
 }
 
 export const FILE_ATTACHMENT_CHANNEL = 'file-attachment:updated'
 export const PROJECT_BRANCHES_CHANNEL = 'project-branches:updated'
 
 /**
- * Push the consolidated app-global snapshot (skills + recent projects +
- * default chat agent) to the newtab page via a DOM event. The newtab
- * `useNewtabSnapshot` hook listens for this event and updates its
- * state; using `dispatchDomEventInWebContents` lets the payload reach
- * the page even before the typed `useContentViewPage` channel is
- * wired, so there's no need to fan it out over both.
+ * Push the consolidated app-global snapshot to the newtab page via the
+ * typed internal-page bridge (the page's channel handler applies it).
  */
 export function postGlobalSnapshotToNewtabPage(
   wc: NewtabHostWebContents,
   payload: NewtabGlobalSnapshot,
 ): void {
-  void dispatchDomEventInWebContents(wc, NEWTAB_GLOBAL_SNAPSHOT_DOM_EVENT, payload)
+  fanOutInternalPageMessage(wc, NEWTAB_GLOBAL_SNAPSHOT_CHANNEL, payload)
 }
 
 /**
- * Push the per-tab snapshot (project attachment) to the newtab page via
- * a DOM event. Same delivery model as
- * {@link postGlobalSnapshotToNewtabPage}; fires only when the bound
- * tab's state actually changes.
+ * Push the per-tab snapshot (project attachment) to the newtab page.
+ * Same delivery model as {@link postGlobalSnapshotToNewtabPage}; fires
+ * only when the bound tab's state actually changes.
  */
 export function postTabSnapshotToNewtabPage(
   wc: NewtabHostWebContents,
   payload: NewtabTabSnapshot,
 ): void {
-  void dispatchDomEventInWebContents(wc, NEWTAB_TAB_SNAPSHOT_DOM_EVENT, payload)
+  fanOutInternalPageMessage(wc, NEWTAB_TAB_SNAPSHOT_CHANNEL, payload)
 }
 
 /**
@@ -86,18 +84,19 @@ export function clearWebContentsHash(wc: NewtabHostWebContents): void {
 }
 
 export function replaceWebContentsLocation(wc: NewtabHostWebContents, targetUrl: string): void {
+  const loadTarget = resolveInternalPageAlias(targetUrl)
   if (typeof wc.executeJavaScript === 'function') {
     void wc.executeJavaScript(`
       (() => {
-        window.location.replace(${JSON.stringify(targetUrl)});
+        window.location.replace(${JSON.stringify(loadTarget)});
         return true;
       })()
     `).catch(() => {
-      wc.loadURL(targetUrl)
+      wc.loadURL(loadTarget)
     })
     return
   }
-  wc.loadURL(targetUrl)
+  wc.loadURL(loadTarget)
 }
 
 export function postProjectBranchesToNewtabPage(
@@ -115,5 +114,6 @@ export async function applyFileAttachmentToNewtabPage(
   fanOutInternalPageMessage(wc, FILE_ATTACHMENT_CHANNEL, payload)
   return dispatchDomEventInWebContents(wc, FILE_ATTACHMENT_CHANNEL, {
     fileNames: payload.fileNames,
+    imageAttachments: payload.imageAttachments ?? [],
   })
 }

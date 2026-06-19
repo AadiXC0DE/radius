@@ -96,16 +96,33 @@ export function toolContentToString(value: unknown): string {
   return textFromContentBlock(value)
 }
 
+export function mergeToolResultDetails(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+  const record = value as Record<string, unknown>
+  const details = record.details
+  if (!details || typeof details !== 'object' || Array.isArray(details)) return value
+  return { ...record, ...(details as Record<string, unknown>) }
+}
+
 const FILE_WRITE_STATUS_RE =
   /^(?:successfully\s+)?(?:wrote|written|created|updated)\s+([\d,]+)\s+bytes?\s+to\s+.+$/i
+const FILE_EDIT_STATUS_RE =
+  /^(?:successfully\s+)?replaced\s+[\d,]+\s+block(?:s|\(s\))?\s+in\s+.+\.?$/i
 
 export function isFileWriteStatusMessage(value: unknown): boolean {
   const text = toolContentToString(value).trim()
   return FILE_WRITE_STATUS_RE.test(text)
 }
 
+export function isFileEditStatusMessage(value: unknown): boolean {
+  const text = toolContentToString(value).trim()
+  return FILE_EDIT_STATUS_RE.test(text)
+}
+
 export function fileContentFromToolContent(value: unknown): string {
-  return isFileWriteStatusMessage(value) ? '' : toolContentToString(value)
+  return isFileWriteStatusMessage(value) || isFileEditStatusMessage(value)
+    ? ''
+    : toolContentToString(value)
 }
 
 export function bytesWrittenFromToolContent(value: unknown): number | undefined {

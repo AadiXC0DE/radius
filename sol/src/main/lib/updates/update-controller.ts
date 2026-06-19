@@ -22,7 +22,6 @@ import {
   getNativeSettingsPreferenceOverrides,
   updateNativeSettingsPreferences,
 } from '@main/features/settings/settings-preferences-store'
-import { getCurrentUser } from '@main/lib/auth/workos-token-storage'
 import { getSolBrowserBuildMetadata } from '@main/lib/build-metadata'
 import { getInstallId } from '@main/lib/install-id'
 import { solReleaseKitProduct } from './release-kit-product'
@@ -40,7 +39,11 @@ const buildMetadata = getSolBrowserBuildMetadata()
 const updateDebugLoggingEnabled =
   process.env.SOL_BROWSER_DEBUG_UPDATES === '1' ||
   process.env.RELEASE_KIT_DEBUG_UPDATES === '1'
+type UpdateRestartWindowCloseGuardDisarm = () => void
+type UpdateRestartWindowCloseGuardArm = () => UpdateRestartWindowCloseGuardDisarm
 let beforeInstallBrowserShellUpdate: (() => Promise<void> | void) | null = null
+let armUpdateRestartWindowCloseGuard: UpdateRestartWindowCloseGuardArm | null = null
+let disarmUpdateRestartWindowCloseGuard: UpdateRestartWindowCloseGuardDisarm | null = null
 
 function logSolUpdateDebug(message: string, metadata?: unknown): void {
   if (!updateDebugLoggingEnabled) return
@@ -63,8 +66,23 @@ function broadcastState(next: BrowserShellUpdateState): void {
   }
 }
 
+function disarmUpdateRestartWindowCloseGuardIfArmed(): void {
+  disarmUpdateRestartWindowCloseGuard?.()
+  disarmUpdateRestartWindowCloseGuard = null
+}
+
+function shouldDisarmUpdateRestartWindowCloseGuard(next: BrowserShellUpdateState): boolean {
+  return next.status !== 'installing'
+}
+
 function syncControllerState(next: ReleaseKitElectronUpdateState): BrowserShellUpdateState {
   state = withSolUpdateState(next)
+  if (
+    disarmUpdateRestartWindowCloseGuard &&
+    shouldDisarmUpdateRestartWindowCloseGuard(state)
+  ) {
+    disarmUpdateRestartWindowCloseGuardIfArmed()
+  }
   syncUpdateProgressWindow(state)
   broadcastState(state)
   return state
@@ -102,10 +120,9 @@ const releaseKitUpdates = createReleaseKitElectronProductUpdates(solReleaseKitPr
     },
   },
   userContext: () => {
-    const user = getCurrentUser()
     return {
-      userId: user?.id ?? null,
-      userEmail: user?.email ?? null,
+      userId: getInstallId(),
+      userEmail: null,
     }
   },
   ui: {
@@ -320,6 +337,17 @@ function updateStateCanInstall(next: ReleaseKitElectronUpdateState): boolean {
     next.status === 'downloaded'
 }
 
+function installPreparedBrowserShellUpdate(): BrowserShellUpdateActionResult {
+  if (!disarmUpdateRestartWindowCloseGuard) {
+    disarmUpdateRestartWindowCloseGuard = armUpdateRestartWindowCloseGuard?.() ?? null
+  }
+  const result = toSolActionResult(releaseKitUpdates.install())
+  if (!result.ok || shouldDisarmUpdateRestartWindowCloseGuard(result.state)) {
+    disarmUpdateRestartWindowCloseGuardIfArmed()
+  }
+  return result
+}
+
 export async function downloadBrowserShellUpdate(
   options: { installAfterDownload?: boolean } = { installAfterDownload: true },
 ): Promise<BrowserShellUpdateActionResult> {
@@ -334,12 +362,12 @@ export async function downloadBrowserShellUpdate(
   }
 
   await prepareBrowserShellUpdateInstall()
-  return toSolActionResult(releaseKitUpdates.install())
+  return installPreparedBrowserShellUpdate()
 }
 
 export async function installBrowserShellUpdate(): Promise<BrowserShellUpdateActionResult> {
   await prepareBrowserShellUpdateInstall()
-  return toSolActionResult(releaseKitUpdates.install())
+  return installPreparedBrowserShellUpdate()
 }
 
 export function getBrowserShellUpdateState(): BrowserShellUpdateState {
@@ -431,8 +459,10 @@ function registerUpdateIpc(): void {
 
 export function setupBrowserShellAutoUpdater(options: {
   beforeInstall?: () => Promise<void> | void
+  armRestartWindowCloseGuard?: UpdateRestartWindowCloseGuardArm
 } = {}): void {
   beforeInstallBrowserShellUpdate = options.beforeInstall ?? null
+  armUpdateRestartWindowCloseGuard = options.armRestartWindowCloseGuard ?? null
   if (registered) return
   registered = true
   registerUpdateIpc()

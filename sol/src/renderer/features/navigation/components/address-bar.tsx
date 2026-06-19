@@ -1,6 +1,6 @@
 import React, { useState, useRef, useCallback, useMemo, useEffect, useLayoutEffect } from 'react'
 import { AnimatePresence, LazyMotion, domAnimation, m } from 'framer-motion'
-import { Columns2, Download } from 'lucide-react'
+import { Columns2, Download, Search } from 'lucide-react'
 import {
   isBlankUrl,
   isValidAddressBarUrl,
@@ -40,16 +40,18 @@ import {
   resolveProfileSearchProvider,
   type SearchProvider,
 } from '@shared/navigation/intent'
-import { isNewtabUrl, NEWTAB_URL } from '@shared/internal-pages/urls'
+import { isNewtabUrl, NEWTAB_URL, resolveInternalPageAlias } from '@shared/internal-pages/urls'
+import type { PageZoomIndicatorState } from '@shared/page-zoom'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
-import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import { buildSplitWithTabMenuEntries } from '@renderer/features/tabs/lib/tab-hover-card-actions'
 import {
   ensureFaviconDataUri,
   ensureSavedPageFaviconDataUri,
   getCachedFaviconDataUri,
 } from '@renderer/shared/lib/favicon-cache'
 import { useDragOrClick } from '@renderer/shared/hooks/use-drag-or-click'
+import { HatGlasses } from '@renderer/shared/icons/hat-glasses'
 import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import { FIND_COMMAND_EVENT } from '@renderer/features/shell/lib/find-in-page-result'
 
@@ -62,11 +64,12 @@ const ADDRESS_BAR_INACTIVE_HOVER_STYLE = {
   '--address-bar-hover-bg': 'var(--browser-chrome-hover-bg)',
   borderColor: 'transparent',
 } as React.CSSProperties
-const ADDRESS_BAR_TEXT_LEFT_PADDING_PX = 14
 const EMPTY_BROWSER_TABS: BrowserTab[] = []
 const LOADING_BAR_START_PROGRESS = 0.06
 const LOADING_BAR_MAX_LOADING_PROGRESS = 0.94
 const LOADING_BAR_COMPLETE_HIDE_DELAY_MS = 180
+const PAGE_ZOOM_INDICATOR_VISIBLE_MS = 650
+const ADDRESS_BAR_ROLL_OFFSET_Y_PX = 24
 
 function clampLoadingBarProgress(progress: number): number {
   if (!Number.isFinite(progress)) return LOADING_BAR_START_PROGRESS
@@ -731,13 +734,14 @@ function SiteSettingsIcon({ className }: { className?: string }) {
 
 interface SiteMenuTriggerButtonProps {
   pendingPermission: PendingPermissionPrompt | null
+  privateBrowsing?: boolean
   registerPermissionAnchor?: (rect: DOMRect | null) => void
   siteMenuOpen: boolean
   onClick: () => void
 }
 const SiteMenuTriggerButton = React.forwardRef<HTMLButtonElement, SiteMenuTriggerButtonProps>(
   function SiteMenuTriggerButton(
-    { pendingPermission, registerPermissionAnchor, siteMenuOpen, onClick },
+    { pendingPermission, privateBrowsing = false, registerPermissionAnchor, siteMenuOpen, onClick },
     ref,
   ) {
     const localRef = useRef<HTMLButtonElement | null>(null)
@@ -761,9 +765,10 @@ const SiteMenuTriggerButton = React.forwardRef<HTMLButtonElement, SiteMenuTrigge
       return () => registerPermissionAnchor(null)
     }, [pendingPermission, registerPermissionAnchor])
 
-    const ariaLabel = pendingPermission
+    const baseAriaLabel = pendingPermission
       ? `${pendingPermission.kind} permission requested for ${pendingPermission.host}`
       : 'Site settings'
+    const ariaLabel = privateBrowsing ? `${baseAriaLabel} (private browsing)` : baseAriaLabel
 
     return (
       <Tooltip title={ariaLabel}>
@@ -773,7 +778,7 @@ const SiteMenuTriggerButton = React.forwardRef<HTMLButtonElement, SiteMenuTrigge
           aria-label={ariaLabel}
           aria-haspopup="menu"
           aria-expanded={siteMenuOpen}
-          className={`flex h-6 w-6 items-center justify-center rounded-md border border-transparent bg-transparent text-[var(--theme-fg-muted)] transition-colors hover:bg-[var(--browser-chrome-hover-bg)] hover:text-[var(--theme-fg-primary)] ${
+          className={`relative flex h-6 w-6 items-center justify-center rounded-md border border-transparent bg-transparent text-[var(--theme-fg-muted)] transition-colors hover:bg-[var(--browser-chrome-hover-bg)] hover:text-[var(--theme-fg-primary)] ${
             siteMenuOpen ? 'bg-[var(--browser-chrome-hover-bg)] text-[var(--theme-fg-primary)]' : ''
           }`}
           onMouseDown={(event) => {
@@ -787,6 +792,11 @@ const SiteMenuTriggerButton = React.forwardRef<HTMLButtonElement, SiteMenuTrigge
           }}
         >
           <SiteSettingsIcon className="size-[16px]" />
+          {privateBrowsing ? (
+            <span className="browser-private-site-badge" aria-hidden="true">
+              <HatGlasses size={9} strokeWidth={2.1} />
+            </span>
+          ) : null}
         </button>
       </Tooltip>
     )
@@ -801,6 +811,7 @@ interface AddressBarProps {
   displayPathLabelTrailingSlash?: boolean
   isLoading: boolean
   loadProgress?: number
+  pageZoomIndicator?: PageZoomIndicatorState | null
   onSubmit: (value: string) => void
   webContents?: WebContentsHandle | null
   onReload?: () => void
@@ -827,6 +838,8 @@ interface AddressBarProps {
   tabs?: BrowserTab[]
   getTabs?: () => readonly BrowserTab[]
   activeTabId?: number | null
+  splitMenuSourceTabId?: number | null
+  splitMenuExcludedTabIds?: readonly number[]
   onPopoverPreviewTab?: (tabId: number | null) => void
   onSwitchToTab?: (tabId: number) => Promise<void> | void
   onSplitWithTab?: (tabId: number) => Promise<void> | void
@@ -869,6 +882,7 @@ function AddressBar({
   displayPathLabelTrailingSlash = false,
   isLoading,
   loadProgress = isLoading ? LOADING_BAR_START_PROGRESS : 1,
+  pageZoomIndicator = null,
   onSubmit,
   webContents,
   onReload,
@@ -888,6 +902,8 @@ function AddressBar({
   tabs = EMPTY_BROWSER_TABS,
   getTabs,
   activeTabId = null,
+  splitMenuSourceTabId,
+  splitMenuExcludedTabIds,
   onPopoverPreviewTab,
   onSwitchToTab,
   onSplitWithTab,
@@ -896,6 +912,7 @@ function AddressBar({
 }: AddressBarProps) {
   const [isHovered, setIsHovered] = useState(false)
   const [loadingBarState, setLoadingBarState] = useState<LoadingBarState>(initialLoadingBarState)
+  const [visibleZoomIndicator, setVisibleZoomIndicator] = useState<PageZoomIndicatorState | null>(null)
   const [siteMenuOpen, setSiteMenuOpen] = useState(false)
   const [splitMenuOpen, setSplitMenuOpen] = useState(false)
   const siteMenuButtonRef = useRef<HTMLButtonElement>(null)
@@ -914,8 +931,8 @@ function AddressBar({
   )
 
   const inputRef = useRef<HTMLInputElement>(null)
-  const textMeasureCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const currentProfile = useCurrentProfile()
+  const privateBrowsing = currentProfile?.offTheRecord === true
   const profileSearchProvider = useMemo(
     () => resolveProfileSearchProvider(currentProfile as { searchProvider?: Partial<SearchProvider> | null } | null),
     [currentProfile],
@@ -984,6 +1001,19 @@ function AddressBar({
 
     return () => window.clearTimeout(hideTimer)
   }, [isLoading, loadingBarState.completing, loadingBarState.visible])
+
+  useEffect(() => {
+    if (!pageZoomIndicator) return undefined
+    setVisibleZoomIndicator(pageZoomIndicator)
+    const hideTimer = window.setTimeout(() => {
+      setVisibleZoomIndicator((current) => {
+        if (current?.sequence !== pageZoomIndicator.sequence) return current
+        return null
+      })
+    }, PAGE_ZOOM_INDICATOR_VISIBLE_MS)
+
+    return () => window.clearTimeout(hideTimer)
+  }, [pageZoomIndicator])
 
   const activeSuggestRequestRef = useRef<string | null>(null)
   const latestOmnibarInputRef = useRef('')
@@ -1627,7 +1657,7 @@ function AddressBar({
           onOpenAdvancedSettings?.()
           return
         case 'open-threat-protection-settings':
-          onSubmit('chrome://settings/security')
+          onSubmit('sol://settings/security')
           return
         case 'prune-expired-threat-rules': {
           const security = (webContents as SecurityCapableWebContents | null)?.security
@@ -1675,7 +1705,20 @@ function AddressBar({
     if (!node) return
 
     const currentTabs = readTabs()
-    await Promise.all(currentTabs.map((tab) => ensureFaviconDataUri(tab.favicons[0])))
+    const sourceTabId = splitMenuSourceTabId ?? activeTabId
+    const tabIdsToExclude =
+      splitMenuExcludedTabIds && splitMenuExcludedTabIds.length > 0
+        ? splitMenuExcludedTabIds
+        : sourceTabId === null
+          ? []
+          : [sourceTabId]
+    const excludedTabIds = new Set(tabIdsToExclude)
+    const faviconPromises: Promise<string | null>[] = []
+    for (const tab of currentTabs) {
+      if (excludedTabIds.has(tab.tabId)) continue
+      faviconPromises.push(ensureFaviconDataUri(tab.favicons[0]))
+    }
+    await Promise.all(faviconPromises)
 
     const rect = node.getBoundingClientRect()
     const promptId =
@@ -1699,13 +1742,12 @@ function AddressBar({
           width: rect.width,
           height: rect.height,
         },
-        tabs: currentTabs.filter((tab) => tab.tabId !== activeTabId).map((tab) => ({
-          tabId: tab.tabId,
-          title: getBrowserTabChromeTitle(tab),
-          url: tab.url || '',
-          faviconDataUri: getCachedFaviconDataUri(tab.favicons[0]) ?? null,
-          active: tab.tabId === activeTabId,
-        })),
+        tabs: buildSplitWithTabMenuEntries(
+          sourceTabId ?? -1,
+          currentTabs,
+          getCachedFaviconDataUri,
+          excludedTabIds,
+        ),
       })
       if (response.action === 'select' && typeof response.tabId === 'number') {
         await onSplitWithTab?.(response.tabId)
@@ -1719,7 +1761,16 @@ function AddressBar({
       onPopoverPreviewTab?.(null)
       setSplitMenuOpen(false)
     }
-  }, [activeTabId, onPopoverPreviewTab, onSplitWithNewTab, onSplitWithTab, readTabs, splitMenuOpen])
+  }, [
+    activeTabId,
+    onPopoverPreviewTab,
+    onSplitWithNewTab,
+    onSplitWithTab,
+    readTabs,
+    splitMenuExcludedTabIds,
+    splitMenuOpen,
+    splitMenuSourceTabId,
+  ])
 
   useEffect(() => {
     const handleOpenActiveSplitMenu = () => {
@@ -1821,10 +1872,10 @@ function AddressBar({
         return true
       case 'clear-browsing-data':
       case 'clear-browsing-data-incognito':
-        onSubmit('chrome://settings/clearBrowserData')
+        onSubmit('sol://settings/clearBrowserData')
         return true
       case 'manage-passwords':
-        onSubmit('chrome://password-manager/passwords')
+        onSubmit('sol://password-manager/passwords')
         return true
       default:
         console.warn('[address-bar] unsupported native omnibox action command', command)
@@ -1846,44 +1897,8 @@ function AddressBar({
     return true
   }, [])
 
-  const initialSelectionStartForClientX = useCallback((clientX: number, value: string): number => {
-    if (!value) return 0
-    const input = inputRef.current
-    if (!input) return 0
-    const rect = input.getBoundingClientRect()
-    const styles = getComputedStyle(input)
-    const paddingLeft = Number.parseFloat(styles.paddingLeft) || ADDRESS_BAR_TEXT_LEFT_PADDING_PX
-    const paddingRight = Number.parseFloat(styles.paddingRight) || 0
-    const textWidth = Math.max(0, rect.width - paddingLeft - paddingRight)
-    const targetX = Math.min(Math.max(clientX - rect.left - paddingLeft, 0), textWidth)
-    const canvas = textMeasureCanvasRef.current ?? document.createElement('canvas')
-    textMeasureCanvasRef.current = canvas
-    const context = canvas.getContext('2d')
-    if (!context) return 0
-    context.font = styles.font
-
-    let low = 0
-    let high = value.length
-    while (low < high) {
-      const mid = Math.ceil((low + high) / 2)
-      if (context.measureText(value.slice(0, mid)).width <= targetX) {
-        low = mid
-      } else {
-        high = mid - 1
-      }
-    }
-
-    const leftWidth = context.measureText(value.slice(0, low)).width
-    const right = Math.min(value.length, low + 1)
-    const rightWidth = context.measureText(value.slice(0, right)).width
-    return Math.abs(targetX - rightWidth) < Math.abs(targetX - leftWidth)
-      ? right
-      : low
-  }, [])
-
   const handleNativeOmnibar = useCallback(async (options: {
     selectInitialText?: boolean
-    initialPointerClientX?: number
   } = {}): Promise<boolean> => {
     if (nativeOmnibarOpenRef.current) return true
     const node = addressBarRootRef.current
@@ -1893,10 +1908,6 @@ function AddressBar({
     const rawInitialValue = opensAsEmptyInput ? '' : url
     const initialValue = addressBarDisplayValue || rawInitialValue
     const selectInitialText = options.selectInitialText !== false
-    const initialSelectionStart =
-      !selectInitialText && typeof options.initialPointerClientX === 'number'
-        ? initialSelectionStartForClientX(options.initialPointerClientX, initialValue)
-        : undefined
     const isShowingFriendlyUrlValue = Boolean(addressBarDisplayValue && addressBarDisplayValue !== rawInitialValue)
     const rect = node.getBoundingClientRect()
     const rootStyles = getComputedStyle(document.documentElement)
@@ -2145,7 +2156,6 @@ function AddressBar({
         },
         initialValue,
         selectInitialText,
-        ...(initialSelectionStart !== undefined ? { initialSelectionStart } : {}),
         placeholder: opensAsEmptyInput ? '' : 'Search or enter URL',
         accentColor,
         scope: overlayScopeForKeywordMode(nativeKeywordModeRef.current),
@@ -2217,6 +2227,14 @@ function AddressBar({
               disposition,
             } as const
           : null
+        const selectedSuggestionAliasTarget = selectedSuggestion?.url
+          ? resolveInternalPageAlias(selectedSuggestion.url)
+          : ''
+        const selectedSuggestionNeedsRendererNavigation = Boolean(
+          selectedSuggestion?.requestId &&
+          selectedSuggestion?.url &&
+          selectedSuggestionAliasTarget !== selectedSuggestion.url,
+        )
         if (
           selectedNativeSuggestion.index >= 0 &&
           selectedSuggestion?.type !== 'keyword-scope-placeholder'
@@ -2261,7 +2279,12 @@ function AddressBar({
           await onSwitchToTab?.(openTabTarget.tabId)
           return true
         }
-        if (selectionPayload && selectedSuggestion?.requestId && omnibox?.openSelection) {
+        if (
+          selectionPayload &&
+          selectedSuggestion?.requestId &&
+          omnibox?.openSelection &&
+          !selectedSuggestionNeedsRendererNavigation
+        ) {
           const openResult = await omnibox.openSelection(selectionPayload)
           if (openResult.handled) {
             if (openResult.command) {
@@ -2286,7 +2309,9 @@ function AddressBar({
           return true
         }
         const nativeTarget = selectedSuggestion?.requestId && selectedSuggestion.url
-          ? selectedSuggestion.url
+          ? selectedSuggestionNeedsRendererNavigation
+            ? selectedSuggestionAliasTarget
+            : selectedSuggestion.url
           : ''
         onSubmit(nativeTarget || normalizeAddressBarInput(
           trimmed,
@@ -2319,7 +2344,6 @@ function AddressBar({
     displaySubtitle,
     displayTitle,
     handleNativeOmniboxActionCommand,
-    initialSelectionStartForClientX,
     clearNativeSuggestState,
     loadNativeSuggestions,
     openPageSearch,
@@ -2371,10 +2395,9 @@ function AddressBar({
   // classified. The keyboard Cmd+L path still goes through
   // `handleFocus` above.
   const { onPointerDown: handleSurfacePointerDown } = useDragOrClick({
-    onClick: (event) => {
+    onClick: () => {
       void handleNativeOmnibar({
-        selectInitialText: false,
-        initialPointerClientX: event.clientX,
+        selectInitialText: true,
       })
     },
     onDragStart: ({ screenX, screenY }) => {
@@ -2396,6 +2419,7 @@ function AddressBar({
     displayPathLabel,
     displayPathLabelTrailingSlash,
     isLoading,
+    pageZoomIndicator,
     onSubmit,
     webContents,
     onReload,
@@ -2415,6 +2439,8 @@ function AddressBar({
     tabs,
     getTabs,
     activeTabId,
+    splitMenuSourceTabId,
+    splitMenuExcludedTabIds,
     onPopoverPreviewTab,
     onSwitchToTab,
     onSplitWithTab,
@@ -2473,15 +2499,58 @@ function AddressBar({
           </AnimatePresence>
         </LazyMotion>
 
-        <StaticUrlDisplay
-          displayTitle={displayTitle}
-          displaySubtitle={displaySubtitle}
-          displayPathLabel={displayPathLabel}
-          displayPathLabelTrailingSlash={displayPathLabelTrailingSlash}
-          url={url}
-          segments={segments}
-          isHovered={isHovered}
-        />
+        <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+          <LazyMotion features={domAnimation}>
+            <AnimatePresence initial={false}>
+              {visibleZoomIndicator ? (
+                <m.div
+                  key={`zoom-${visibleZoomIndicator.sequence}`}
+                  className="absolute inset-0 flex items-center gap-1.5 pl-3.5 pr-28 text-[13px] font-medium leading-none text-(--theme-fg-primary)"
+                  initial={{ y: ADDRESS_BAR_ROLL_OFFSET_Y_PX }}
+                  animate={{ y: 0 }}
+                  exit={{
+                    y: -ADDRESS_BAR_ROLL_OFFSET_Y_PX,
+                    transition: { duration: 0.16, ease: [0.2, 0, 0, 1] },
+                  }}
+                  transition={{
+                    y: { duration: 0.16, ease: [0.2, 0, 0, 1] },
+                  }}
+                >
+                  <span
+                    className="flex size-[15px] items-center justify-center text-(--theme-fg-muted)"
+                  >
+                    <Search className="size-[15px]" strokeWidth={2.2} aria-hidden="true" />
+                  </span>
+                  <span>{visibleZoomIndicator.zoomPercent}%</span>
+                </m.div>
+              ) : (
+                <m.div
+                  key="address"
+                  className="absolute inset-0"
+                  initial={{ y: ADDRESS_BAR_ROLL_OFFSET_Y_PX }}
+                  animate={{ y: 0 }}
+                  exit={{
+                    y: -ADDRESS_BAR_ROLL_OFFSET_Y_PX,
+                    transition: { duration: 0.16, ease: [0.2, 0, 0, 1] },
+                  }}
+                  transition={{
+                    y: { duration: 0.16, ease: [0.2, 0, 0, 1] },
+                  }}
+                >
+                  <StaticUrlDisplay
+                    displayTitle={displayTitle}
+                    displaySubtitle={displaySubtitle}
+                    displayPathLabel={displayPathLabel}
+                    displayPathLabelTrailingSlash={displayPathLabelTrailingSlash}
+                    url={url}
+                    segments={segments}
+                    isHovered={isHovered}
+                  />
+                </m.div>
+              )}
+            </AnimatePresence>
+          </LazyMotion>
+        </div>
 
         <input
           ref={inputRef}
@@ -2493,7 +2562,7 @@ function AddressBar({
           // text anyway (StaticUrlDisplay shows the visible URL on a
           // sibling layer); copying the address goes through the site
           // menu's "Copy Link" action.
-          className={`absolute inset-0 z-0 h-full w-full select-none bg-transparent text-[14px] text-transparent outline-none placeholder:text-(--theme-fg-disabled) selection:bg-transparent transition-[padding] duration-100 ease-out ${
+          className={`absolute inset-0 z-0 h-full w-full select-none bg-transparent text-[13px] text-transparent outline-none placeholder:text-(--theme-fg-disabled) selection:bg-transparent transition-[padding] duration-100 ease-out ${
             pendingPermission ? 'pl-3.5 pr-41' : pwaInstallAvailable ? 'pl-3.5 pr-34' : 'pl-3.5 pr-28'
           }`}
           value={url}
@@ -2564,6 +2633,7 @@ function AddressBar({
               <SiteMenuTriggerButton
                 ref={siteMenuButtonRef}
                 pendingPermission={pendingPermission}
+                privateBrowsing={privateBrowsing}
                 registerPermissionAnchor={registerPermissionAnchor}
                 siteMenuOpen={siteMenuOpen}
                 onClick={() => {

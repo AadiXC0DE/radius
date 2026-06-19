@@ -1,4 +1,7 @@
-import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell, type NativeImage } from 'electron'
 
 import {
   AGENT_AUTH_CHANGED_EVENT,
@@ -15,7 +18,7 @@ import {
 
 import {
   clearPiOAuthProviderAuth,
-  hasPiProviderAuth,
+  getPiProviderAuthStatus,
   loginToPiOAuthProvider,
 } from '@main/lib/pi/pi-auth'
 import { resetIdlePiSessions } from '@main/lib/pi/pi-runner'
@@ -23,11 +26,45 @@ import { resetIdlePiSessions } from '@main/lib/pi/pi-runner'
 type AgentAuthResult = {
   ok: boolean
   message?: string
+  canceled?: boolean
 }
 
 const listeners = new Set<() => void>()
 let registered = false
-const connectInFlightByProvider = new Map<PiInferenceProviderId, Promise<AgentAuthResult>>()
+const connectInFlightByProvider = new Map<PiInferenceProviderId, {
+  controller: AbortController
+  promise: Promise<AgentAuthResult>
+}>()
+let solDialogIcon: NativeImage | null | undefined
+
+type ElectronProcess = NodeJS.Process & {
+  resourcesPath?: string
+}
+
+function getSolDialogIcon(): NativeImage | undefined {
+  if (solDialogIcon !== undefined) {
+    return solDialogIcon ?? undefined
+  }
+
+  const resourcesPath = (process as ElectronProcess).resourcesPath
+  const candidatePaths = [
+    join(app.getAppPath(), 'resources', 'build', 'icons', 'sol-prod.png'),
+    resourcesPath ? join(resourcesPath, 'icon.icns') : undefined,
+    resourcesPath ? join(resourcesPath, 'sol-prod.png') : undefined,
+  ].filter((value): value is string => Boolean(value))
+
+  for (const iconPath of candidatePaths) {
+    if (!existsSync(iconPath)) continue
+    const icon = nativeImage.createFromPath(iconPath)
+    if (!icon.isEmpty()) {
+      solDialogIcon = icon.resize({ width: 64, height: 64 })
+      return solDialogIcon
+    }
+  }
+
+  solDialogIcon = null
+  return undefined
+}
 
 export function onAgentAuthChanged(listener: () => void): () => void {
   listeners.add(listener)
@@ -62,10 +99,13 @@ export async function getAgentAuthStatuses(): Promise<BrowserShellAgentAuthStatu
 
   for (const provider of PI_INFERENCE_PROVIDERS) {
     try {
-      const connected = await hasPiProviderAuth(provider.id)
+      const authStatus = await getPiProviderAuthStatus(provider.id)
+      const connected = authStatus.connected
       statuses[provider.id] = {
         connected,
         source: connected ? provider.id : 'none',
+        credentialSource: authStatus.source,
+        credentialType: authStatus.credentialType,
       }
       if (connected && !firstConnectedProvider) {
         firstConnectedProvider = provider.id
@@ -75,6 +115,8 @@ export async function getAgentAuthStatuses(): Promise<BrowserShellAgentAuthStatu
       statuses[provider.id] = {
         connected: false,
         source: 'none',
+        credentialSource: 'none',
+        credentialType: 'none',
         error: message,
       }
       firstError ??= message
@@ -84,22 +126,45 @@ export async function getAgentAuthStatuses(): Promise<BrowserShellAgentAuthStatu
   statuses.pi = {
     connected: firstConnectedProvider !== null,
     source: firstConnectedProvider ?? 'none',
+    credentialSource: firstConnectedProvider
+      ? statuses[firstConnectedProvider]?.credentialSource
+      : 'none',
+    credentialType: firstConnectedProvider
+      ? statuses[firstConnectedProvider]?.credentialType
+      : 'none',
     error: firstConnectedProvider ? undefined : firstError,
   }
 
   return statuses
 }
 
-async function connectAgentAuthOnce(providerId: PiInferenceProviderId): Promise<AgentAuthResult> {
+function isAgentAuthCancellationError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  return error.name === 'AbortError' || /aborted|cancelled|canceled|login cancelled/i.test(error.message)
+}
+
+async function connectAgentAuthOnce(
+  providerId: PiInferenceProviderId,
+  signal: AbortSignal,
+): Promise<AgentAuthResult> {
   const provider = getPiInferenceProviderDefinition(providerId)
+  if (provider.authKind !== 'oauth') {
+    return {
+      ok: false,
+      message: `${provider.label} is configured through Pi auth.json, environment variables, or models.json. Open Settings > Providers and use Configure instead of browser login.`,
+    }
+  }
+
   try {
     await loginToPiOAuthProvider(providerId, {
+      signal,
       openExternal: (url) => shell.openExternal(url),
       onAuth: (info) => {
         if (!info.instructions) return
         const focusedWindow = BrowserWindow.getFocusedWindow()
         void dialog.showMessageBox(focusedWindow ?? undefined, {
           type: 'info',
+          icon: getSolDialogIcon(),
           message: `${provider.label} login`,
           detail: info.instructions,
         }).catch(() => {})
@@ -122,6 +187,13 @@ async function connectAgentAuthOnce(providerId: PiInferenceProviderId): Promise<
     }
   } catch (error) {
     emitAgentAuthChanged()
+    if (signal.aborted || isAgentAuthCancellationError(error)) {
+      return {
+        ok: false,
+        canceled: true,
+        message: `${provider.label} login canceled.`,
+      }
+    }
     return {
       ok: false,
       message: error instanceof Error ? error.message : String(error),
@@ -133,19 +205,40 @@ export function connectAgentAuth(
   provider: PiInferenceProviderId = PI_DEFAULT_INFERENCE_PROVIDER_ID,
 ): Promise<AgentAuthResult> {
   const providerId = parsePiInferenceProviderId(provider)
-  let inFlight = connectInFlightByProvider.get(providerId)
-  if (!inFlight) {
-    inFlight = connectAgentAuthOnce(providerId).finally(() => {
-      connectInFlightByProvider.delete(providerId)
-    })
-    connectInFlightByProvider.set(providerId, inFlight)
+  const existing = connectInFlightByProvider.get(providerId)
+  if (existing && !existing.controller.signal.aborted) {
+    return existing.promise
   }
-  return inFlight
+
+  const controller = new AbortController()
+  const promise = connectAgentAuthOnce(providerId, controller.signal).finally(() => {
+    if (connectInFlightByProvider.get(providerId)?.promise === promise) {
+      connectInFlightByProvider.delete(providerId)
+    }
+  })
+  connectInFlightByProvider.set(providerId, {
+    controller,
+    promise,
+  })
+  return promise
+}
+
+export function cancelAgentAuth(
+  provider: PiInferenceProviderId = PI_DEFAULT_INFERENCE_PROVIDER_ID,
+): boolean {
+  const providerId = parsePiInferenceProviderId(provider)
+  const inFlight = connectInFlightByProvider.get(providerId)
+  if (!inFlight) return false
+
+  inFlight.controller.abort()
+  connectInFlightByProvider.delete(providerId)
+  return true
 }
 
 export async function disconnectAgentAuth(
   provider: PiInferenceProviderId = PI_DEFAULT_INFERENCE_PROVIDER_ID,
 ): Promise<void> {
+  cancelAgentAuth(provider)
   await clearPiOAuthProviderAuth(parsePiInferenceProviderId(provider))
   resetIdlePiSessions()
   emitAgentAuthChanged()

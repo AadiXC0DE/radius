@@ -12,6 +12,7 @@ import {
   isSplitHoverCardButtonId,
   LEGACY_HOVER_CARD_SPLIT_BUTTON_ID,
   ROOT_BOOKMARKS_BAR_ID,
+  splitTabIdsForSourceTab,
   toggleBookmarkForTab,
   type HoverCardActionDispatcher,
   type HoverCardActionTab,
@@ -43,6 +44,9 @@ function createDispatcher(
       calls.push(['setActiveTab', tabId])
     },
     setTabPinned: (tabId, pinned) => calls.push(['setTabPinned', tabId, pinned]),
+    splitSourceWithActiveTab: async (sourceTabId) => {
+      calls.push(['splitSourceWithActiveTab', sourceTabId])
+    },
     splitSourceWithNewTab: async (sourceTabId) => {
       calls.push(['splitSourceWithNewTab', sourceTabId])
     },
@@ -149,14 +153,14 @@ test('bookmark action removes exact URL matches when already bookmarked', async 
   ])
 })
 
-test('split click routes canonical and legacy ids to the new-tab split action', async () => {
+test('split click routes canonical and legacy ids to the active-tab split action', async () => {
   for (const buttonId of [HOVER_CARD_SPLIT_BUTTON_ID, LEGACY_HOVER_CARD_SPLIT_BUTTON_ID]) {
     const { calls, dispatcher } = createDispatcher([{ tabId: 1, url: 'https://example.com/' }])
     await dispatchTabHoverCardAction({ action: 'click', buttonId, tabId: 1 }, dispatcher)
     assert.deepEqual(calls, [
       ['clearSplitMenuTimer'],
       ['hideOpenSplitMenu'],
-      ['splitSourceWithNewTab', 1],
+      ['splitSourceWithActiveTab', 1],
     ])
   }
 })
@@ -221,6 +225,36 @@ test('split menu entries exclude the source tab and preserve cached favicons', (
   ])
 })
 
+test('split menu entries exclude every tab already in the source split', () => {
+  const excluded = splitTabIdsForSourceTab(2, [
+    {
+      leaves: [
+        { tabId: 1 },
+      ],
+    },
+    {
+      leaves: [
+        { tabId: 2 },
+        { tabId: 3 },
+        { tabId: 4 },
+      ],
+    },
+  ])
+  const entries = buildSplitWithTabMenuEntries(
+    2,
+    [
+      { tabId: 1, title: 'Outside', url: 'https://outside.test/' },
+      { tabId: 2, title: 'Source', url: 'https://source.test/' },
+      { tabId: 3, title: 'Sibling A', url: 'https://a.test/' },
+      { tabId: 4, title: 'Sibling B', url: 'https://b.test/' },
+    ],
+    () => null,
+    excluded,
+  )
+
+  assert.deepEqual(entries.map((entry) => entry.tabId), [1])
+})
+
 test('chat action opens docked chat only for eligible tabs', async () => {
   const eligible = createDispatcher([{ tabId: 1, url: 'https://example.com/' }])
   await dispatchTabHoverCardAction(
@@ -232,12 +266,12 @@ test('chat action opens docked chat only for eligible tabs', async () => {
     ['openDocked', undefined, 1],
   ])
 
-  assert.equal(canChatWithTab({ tabId: 2, url: 'browser-shell://newtab/' }), false)
-  assert.equal(canChatWithTab({ tabId: 3, url: 'browser-shell://chat/?id=chat-1' }), false)
+  assert.equal(canChatWithTab({ tabId: 2, url: 'sol://newtab/' }), false)
+  assert.equal(canChatWithTab({ tabId: 3, url: 'sol://chat/?id=chat-1' }), false)
 
   const ineligible = createDispatcher([
-    { tabId: 2, url: 'browser-shell://newtab/' },
-    { tabId: 3, url: 'browser-shell://chat/?id=chat-1' },
+    { tabId: 2, url: 'sol://newtab/' },
+    { tabId: 3, url: 'sol://chat/?id=chat-1' },
   ])
   await dispatchTabHoverCardAction(
     { action: 'click', buttonId: 'comment', tabId: 2 },

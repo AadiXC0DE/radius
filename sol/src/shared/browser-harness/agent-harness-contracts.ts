@@ -32,3 +32,18 @@ export type AgentHarnessReleaseSessionRequest = {
 export type AgentHarnessReleaseSessionResponse = {
   ok: boolean
 }
+
+/**
+ * Renderer → main, fire-and-forget: a chat conversation was closed (left the
+ * open list) or deleted from history. The browser harness disposes the
+ * conversation's AgentBrowserSession — closed/idle hand owned tabs to the
+ * user, deleted closes them.
+ */
+export const BROWSER_HARNESS_CONVERSATION_DISPOSED_CHANNEL =
+  'browser-shell:browser-harness:conversation-disposed'
+
+export type BrowserHarnessConversationDisposedEvent = {
+  scopeId: string
+  conversationId: string
+  reason: 'closed' | 'deleted'
+}

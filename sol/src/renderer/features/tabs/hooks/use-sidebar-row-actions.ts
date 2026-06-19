@@ -33,17 +33,21 @@ type SidebarDragSessionRef = {
 type UseSidebarRowActionsOptions = {
   addTab: () => void | Promise<unknown>
   addTabToRight: (tabId: number) => void | Promise<unknown>
-  addTabToGroupRight: (groupId: string) => void | Promise<unknown>
+  addTabToGroupRight: (groupId: string) => Promise<number | null>
   closeOtherTabs: (tabId: number) => void | Promise<unknown>
   closeTabsOutsideGroup: (groupTabIds: readonly number[]) => void | Promise<unknown>
   closeTabsToRight: (tabId: number) => void | Promise<unknown>
   closeTabsToRightOfGroup: (groupTabIds: readonly number[]) => void | Promise<unknown>
+  consumeGroupHeaderClickSuppression: (groupId: string) => boolean
   createGroupWithTab: (tabId: number) => void
+  createWorktreeFromProjectGroup: (group: TabGroup) => void
+  deleteWorktreeFromProjectGroup: (group: TabGroup) => void
   deleteTabGroup: (groupId: string) => void
   dragSessionRef: SidebarDragSessionRef
   duplicateTab: (tabId: number) => void | Promise<unknown>
   focusSplitCell: (cellId: string) => void | Promise<void>
   removeTab: (tabId: number) => void | Promise<void>
+  renameChatTab: (tabId: number) => void
   renameTabGroup: (groupId: string, name: string) => void
   reload: (options?: { tabId?: number | null }) => void
   restoreLastRecentlyClosedEntry: () => void | Promise<unknown>
@@ -69,12 +73,16 @@ export function useSidebarRowActions({
   closeTabsOutsideGroup,
   closeTabsToRight,
   closeTabsToRightOfGroup,
+  consumeGroupHeaderClickSuppression,
   createGroupWithTab,
+  createWorktreeFromProjectGroup,
+  deleteWorktreeFromProjectGroup,
   deleteTabGroup,
   dragSessionRef,
   duplicateTab,
   focusSplitCell,
   removeTab,
+  renameChatTab,
   renameTabGroup,
   reload,
   restoreLastRecentlyClosedEntry,
@@ -113,6 +121,14 @@ export function useSidebarRowActions({
   const handleNewTab = useCallback(() => {
     void addTab()
   }, [addTab])
+
+  const handleAddTabToGroupRight = useCallback(async (groupId: string) => {
+    const tabId = await addTabToGroupRight(groupId)
+    if (tabId !== null) {
+      await Promise.resolve(setActiveTab(tabId))
+    }
+    return tabId
+  }, [addTabToGroupRight, setActiveTab])
 
   const handleGroupNameCommit = useCallback(
     (group: TabGroup, value: string) => {
@@ -170,6 +186,8 @@ export function useSidebarRowActions({
         reload({ tabId })
       } else if (result.action === 'duplicate-tab') {
         void duplicateTab(tabId)
+      } else if (result.action === 'rename-tab') {
+        renameChatTab(tabId)
       } else if (result.action === 'copy-tab-url') {
         const url = tabById.get(tabId)?.url?.trim()
         if (url) void navigator.clipboard.writeText(url)
@@ -207,7 +225,11 @@ export function useSidebarRowActions({
       } else if (result.action === 'new-group-with-tab') {
         createGroupWithTab(tabId)
       } else if (result.action === 'new-tab-in-group' && group) {
-        void addTabToGroupRight(group.id)
+        void handleAddTabToGroupRight(group.id)
+      } else if (result.action === 'create-worktree' && group) {
+        createWorktreeFromProjectGroup(group)
+      } else if (result.action === 'delete-worktree' && group) {
+        deleteWorktreeFromProjectGroup(group)
       } else if (result.action === 'rename-group' && group && !group.managed) {
         setEditingTabGroupId(group.id)
       } else if (result.action === 'toggle-group-collapsed' && group) {
@@ -225,16 +247,19 @@ export function useSidebarRowActions({
       }
     },
     [
-      addTabToGroupRight,
       addTabToRight,
       closeOtherTabs,
       closeTabsToRight,
       createGroupWithTab,
+      createWorktreeFromProjectGroup,
+      deleteWorktreeFromProjectGroup,
       deleteTabGroup,
       duplicateTab,
       finderTargetState,
+      handleAddTabToGroupRight,
       reload,
       removeTab,
+      renameChatTab,
       restoreLastRecentlyClosedEntry,
       setEditingTabGroupId,
       setTabGroupPinned,
@@ -263,7 +288,11 @@ export function useSidebarRowActions({
         }),
       )
       if (result.action === 'new-tab-in-group') {
-        void addTabToGroupRight(group.id)
+        void handleAddTabToGroupRight(group.id)
+      } else if (result.action === 'create-worktree') {
+        createWorktreeFromProjectGroup(group)
+      } else if (result.action === 'delete-worktree') {
+        deleteWorktreeFromProjectGroup(group)
       } else if (result.action === 'rename-group' && !group.managed) {
         setEditingTabGroupId(group.id)
       } else if (result.action === 'toggle-group-collapsed') {
@@ -289,11 +318,13 @@ export function useSidebarRowActions({
       }
     },
     [
-      addTabToGroupRight,
       closeTabsOutsideGroup,
       closeTabsToRightOfGroup,
       deleteTabGroup,
+      createWorktreeFromProjectGroup,
+      deleteWorktreeFromProjectGroup,
       finderTargetState,
+      handleAddTabToGroupRight,
       setEditingTabGroupId,
       setTabGroupPinned,
       setTabMuted,
@@ -362,8 +393,10 @@ export function useSidebarRowActions({
   )
 
   const rowActions: TabsSidebarRowActions = useMemo(() => ({
+    addTabToGroupRight: handleAddTabToGroupRight,
     cancelGroupEditing: () => setEditingTabGroupId(null),
     closeTab: handleCloseTab,
+    consumeGroupHeaderClickSuppression,
     deleteGroup: handleDeleteGroup,
     focusSplitCell: handleFocusSplitCell,
     groupMouseEnter: handleGroupMouseEnter,
@@ -376,7 +409,9 @@ export function useSidebarRowActions({
     tabMouseLeave: handleTabMouseLeave,
     toggleGroupCollapsed: toggleTabGroupCollapsed,
   }), [
+    handleAddTabToGroupRight,
     handleCloseTab,
+    consumeGroupHeaderClickSuppression,
     handleDeleteGroup,
     handleFocusSplitCell,
     handleGroupMouseEnter,

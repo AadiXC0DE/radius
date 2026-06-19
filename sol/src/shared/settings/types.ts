@@ -6,21 +6,24 @@ import type {
 } from '@shared/shortcuts/contracts'
 import type { ProjectGitOpenFileExternalApp } from '@shared/project-git/contracts'
 import type {
+  PiCustomProviderRowId,
+  PiInferenceProviderAuthKind,
   PiInferenceProviderId,
   PiInferenceProviderLogo,
 } from '@shared/pi/inference-providers'
+import type {
+  BrowserShellAgentCredentialSource,
+  BrowserShellAgentCredentialType,
+} from '@shared/agent-auth/contracts'
 import type { DesktopUpdateChannel } from '@sandbox-technologies/release-kit/desktop'
 
 export type SettingsSectionId =
   | 'account'
-  | 'plan'
   | 'tabs'
   | 'privacy'
   | 'shortcuts'
-  | 'general'
   | 'chat'
   | 'memory'
-  | 'pro'
   | 'agents'
   | 'profiles'
   | 'advanced'
@@ -28,29 +31,24 @@ export type SettingsSectionId =
 
 export type SettingsGroupId =
   | 'account'
-  | 'plan'
   | 'tabs'
   | 'privacy'
   | 'shortcuts'
-  | 'general'
   | 'chat'
   | 'memory'
-  | 'pro'
   | 'agents'
   | 'profiles'
   | 'advanced'
   | 'about'
 
 export type SettingsIconId =
-  | 'user'
-  | 'creditcard'
+  | 'account'
   | 'tabs'
   | 'privacy'
   | 'keyboard'
-  | 'settings'
   | 'message-square'
+  | 'providers'
   | 'memory'
-  | 'pro'
   | 'cpu'
   | 'users'
   | 'sliders'
@@ -67,23 +65,41 @@ export type NativeSettingsFieldSnapshot = {
   label: string
   value: string
   masked?: boolean
+  buttonLabel?: string
+  actionPayload?: NativeSettingsAction
 }
 
-export type NativeSettingsChatAgentId = PiInferenceProviderId
+export type NativeSettingsChatAgentId = PiInferenceProviderId | PiCustomProviderRowId | 'anthropic-api-key'
 export type NativeSettingsChatAgentLogo = PiInferenceProviderLogo
 
 export type NativeSettingsChatAgentSnapshot = {
   id: NativeSettingsChatAgentId
   label: string
   logo: NativeSettingsChatAgentLogo
+  description?: string
+  overview?: string
+  models?: string[]
+  setupItems?: string[]
+  authKind?: PiInferenceProviderAuthKind
+  credentialSource?: BrowserShellAgentCredentialSource
+  credentialType?: BrowserShellAgentCredentialType
+  connectionStatus?: 'connected' | 'connecting' | 'disconnected'
+  preferenceValue?: PiInferenceProviderId
+  defaultProvider?: boolean
+  menuActionLabel?: string
+  secondaryActionLabel?: string
   buttonLabel?: string
+  buttonAccessoryLabel?: string
   buttonStyle?: 'primary' | 'secondary' | 'menu'
   buttonEnabled?: boolean
   actionPayload?: NativeSettingsAction
+  buttonAccessoryActionPayload?: NativeSettingsAction
+  secondaryActionPayload?: NativeSettingsAction
+  disconnectActionPayload?: NativeSettingsAction
 }
 
 export type NativeSettingsChatPopupOptionSnapshot = {
-  id: NativeSettingsChatAgentId
+  id: PiInferenceProviderId
   label: string
   logo: NativeSettingsChatAgentLogo
   selected?: boolean
@@ -125,7 +141,7 @@ export type NativeSettingsInfoRowSnapshot = {
   checkboxValue?: boolean
   toggleValue?: boolean
   menuOptions?: NativeSettingsMenuOptionSnapshot[]
-  action?: 'open-account-portal' | 'check-for-updates' | 'open-electron-section'
+  action?: 'check-for-updates' | 'open-electron-section'
   actionPayload?: NativeSettingsAction
 }
 
@@ -134,6 +150,8 @@ export type NativeSettingsTabLayoutOptionSnapshot = {
   label: string
   imagePath: string
   selected?: boolean
+  disabled?: boolean
+  badgeLabel?: string
   actionPayload?: NativeSettingsAction
 }
 
@@ -172,10 +190,8 @@ export type NativeSettingsShortcutsPaneSnapshot = BrowserKeybindingsSnapshot & {
 
 export type NativeSettingsPaneKind =
   | 'account'
-  | 'plan'
   | 'tabs'
   | 'shortcuts'
-  | 'general'
   | 'about'
   | 'rows'
   | 'profiles'
@@ -222,12 +238,13 @@ export type NativeSettingsSnapshot = {
 }
 
 export type NativeSettingsAction =
-  | { type: 'open-account-portal' }
   | { type: 'check-for-updates' }
   | { type: 'set-update-channel'; channel: DesktopUpdateChannel }
   | { type: 'select-section'; section: SettingsSectionId }
   | { type: 'open-electron-section'; section: SettingsSectionId }
   | { type: 'open-url'; url: string }
+  | { type: 'connect-workos-auth'; screenHint?: 'sign-in' | 'sign-up' }
+  | { type: 'disconnect-workos-auth' }
   | { type: 'connect-github' }
   | { type: 'disconnect-github' }
   | {
@@ -245,6 +262,8 @@ export type NativeSettingsAction =
         | 'devServerPort'
         | 'agentCompletionSound'
         | 'shareChatTelemetry'
+        | 'hideReasoningEvents'
+        | 'disableExtensionNewtabOverrides'
         | 'arrowKeysMoveElement'
         | 'tabLayout'
         | 'shareContentData'
@@ -257,11 +276,24 @@ export type NativeSettingsAction =
     }
   | {
       type: 'connect-agent'
-      agent: NativeSettingsChatAgentId
+      agent: PiInferenceProviderId
+    }
+  | {
+      type: 'cancel-agent'
+      agent: PiInferenceProviderId
     }
   | {
       type: 'disconnect-agent'
-      agent: NativeSettingsChatAgentId
+      agent: PiInferenceProviderId
+    }
+  | {
+      type: 'open-provider-config'
+      target: 'auth-file' | 'models-file' | 'agent-directory'
+      agent?: PiInferenceProviderId
+    }
+  | {
+      type: 'open-provider-setup'
+      agent: PiInferenceProviderId
     }
   | {
       type: 'reset-preference'

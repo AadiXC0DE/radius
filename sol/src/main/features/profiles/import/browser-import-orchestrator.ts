@@ -24,6 +24,7 @@ import {
   importBrowserSecretsToProfile,
   importCookiesToProfile,
 } from './browser-secret-import'
+import { importBrowserExtensionsToProfile } from './browser-extension-import'
 import { importSafariArchiveToProfile } from './safari-archive-import'
 
 const IMPORT_PROFILE_STAGE_YIELD_MS = 16
@@ -43,11 +44,13 @@ function defaultImportOptions(input: ImportBrowserProfileInput): BrowserShellPro
       bookmarks: true,
       cookies: false,
       passwords: true,
+      creditCards: false,
       autofill: false,
       preferences: false,
       siteStorage: false,
       favicons: false,
       downloadHistory: false,
+      extensions: false,
       ...input.importOptions,
     }
   }
@@ -59,11 +62,14 @@ function defaultImportOptions(input: ImportBrowserProfileInput): BrowserShellPro
     bookmarks: true,
     cookies: false,
     passwords: false,
+    creditCards: false,
     autofill: true,
     preferences: true,
-    siteStorage: true,
+    // Copying live Chromium LevelDB stores is noisy and brittle across browser builds.
+    siteStorage: false,
     favicons: true,
     downloadHistory: true,
+    extensions: true,
     ...input.importOptions,
   }
 }
@@ -146,6 +152,7 @@ function mergeElectronImportSummary(
       ...importSummary.stores,
       cookies: summary.stores?.cookies,
       passwords: summary.stores?.passwords,
+      creditCards: summary.stores?.creditCards,
     },
   }
 }
@@ -164,7 +171,7 @@ async function importCookies(
     const candidate = join(input.sourceProfilePath, 'cookies.sqlite')
     cookieDbPath = existsSync(candidate) ? candidate : null
   } else if (input.sourceBrowser === 'safari') {
-    cookieDbPath = input.sourceProfilePath
+    cookieDbPath = input.sourceUserDataPath ?? input.sourceProfilePath
   }
 
   if (!cookieDbPath) {
@@ -201,7 +208,7 @@ async function importBrowserSecrets(
   profile: BrowserShellProfileRecord,
   summary: BrowserShellProfileImportSummary,
 ): Promise<void> {
-  if (!summary.stores?.cookies && !summary.stores?.passwords) return
+  if (!summary.stores?.cookies && !summary.stores?.passwords && !summary.stores?.creditCards) return
 
   if (input.sourceBrowser === 'firefox') {
     await importCookies(input, profile, summary)
@@ -219,6 +226,7 @@ async function importBrowserSecrets(
     stores: {
       cookies: summary.stores?.cookies,
       passwords: summary.stores?.passwords,
+      creditCards: summary.stores?.creditCards,
     },
     allowKeychainPrompt: true,
     conflictPolicy: 'skip',
@@ -230,6 +238,7 @@ async function importBrowserSecrets(
   mergeSecretWarningDetails(summary, result.warningDetails)
   const hasCookieWarningDetail = result.warningDetails?.some((detail) => detail.surface === 'cookies') ?? false
   const hasPasswordWarningDetail = result.warningDetails?.some((detail) => detail.surface === 'passwords') ?? false
+  const hasCreditCardWarningDetail = result.warningDetails?.some((detail) => detail.surface === 'creditCards') ?? false
   if ((result.skipped.cookies ?? 0) > 0) {
     if (hasCookieWarningDetail) {
       summary.warnings.push(`Cookie import skipped ${result.skipped.cookies} entries.`)
@@ -260,6 +269,21 @@ async function importBrowserSecrets(
       )
     }
   }
+  if ((result.skipped.creditCards ?? 0) > 0) {
+    if (hasCreditCardWarningDetail) {
+      summary.warnings.push(`Credit card import skipped ${result.skipped.creditCards} entries.`)
+    } else {
+      addImportWarningDetail(
+        summary,
+        {
+          surface: 'creditCards',
+          count: result.skipped.creditCards,
+          reason: 'destination autofill-card writer is unavailable',
+        },
+        `Credit card import skipped ${result.skipped.creditCards} entries.`,
+      )
+    }
+  }
 }
 
 async function importSafariArchive(
@@ -284,6 +308,38 @@ async function importSafariArchive(
   summary.imported = [...new Set([...summary.imported, ...result.imported])]
   summary.counts = { ...summary.counts, ...result.counts }
   summary.warnings.push(...result.warnings)
+
+  await importCookies(input, profile, summary)
+}
+
+async function importBrowserExtensions(
+  input: ImportBrowserProfileInput,
+  profile: BrowserShellProfileRecord,
+  summary: BrowserShellProfileImportSummary,
+): Promise<void> {
+  if (summary.stores?.extensions !== true) return
+  if (!isChromiumSource(input.sourceBrowser)) return
+
+  const result = await importBrowserExtensionsToProfile({
+    sourceBrowser: input.sourceBrowser,
+    sourceProfilePath: input.sourceProfilePath,
+    profile,
+  })
+
+  summary.counts = { ...summary.counts, extensions: result.importedCount }
+  if (result.importedCount > 0) summary.imported.push('extensions')
+  summary.warnings.push(...result.warnings)
+  if (result.skippedCount > 0) {
+    addImportWarningDetail(
+      summary,
+      {
+        surface: 'extensions',
+        count: result.skippedCount,
+        reason: 'extension load failed',
+      },
+      `Extension import skipped ${result.skippedCount} extension${result.skippedCount === 1 ? '' : 's'}.`,
+    )
+  }
 }
 
 export async function runSingleBrowserImport(input: ImportBrowserProfileInput): Promise<BrowserImportProfileResult> {
@@ -296,6 +352,8 @@ export async function runSingleBrowserImport(input: ImportBrowserProfileInput): 
     // import API so they are converted and re-encrypted for Sol's profile.
     cookies: false,
     passwords: false,
+    creditCards: false,
+    extensions: false,
   }
 
   try {
@@ -311,6 +369,7 @@ export async function runSingleBrowserImport(input: ImportBrowserProfileInput): 
     } else {
       await importBrowserSecrets(input, profile, mergedSummary)
     }
+    await importBrowserExtensions(input, profile, mergedSummary)
 
     if (!isChromiumSource(input.sourceBrowser) && input.sourceBrowser !== 'safari') {
       const unsupported = ['tabs', 'tabGroups', 'bookmarks', 'history'].filter(
@@ -326,8 +385,10 @@ export async function runSingleBrowserImport(input: ImportBrowserProfileInput): 
     const importedSurfaces: BrowserImportSurface[] = []
     if ((mergedSummary.counts?.cookies ?? 0) > 0) importedSurfaces.push('cookies')
     if ((mergedSummary.counts?.passwords ?? 0) > 0) importedSurfaces.push('passwords')
+    if ((mergedSummary.counts?.creditCards ?? 0) > 0) importedSurfaces.push('creditCards')
     if ((mergedSummary.counts?.bookmarks ?? 0) > 0) importedSurfaces.push('bookmarks')
     if ((mergedSummary.counts?.history ?? 0) > 0) importedSurfaces.push('history')
+    if ((mergedSummary.counts?.extensions ?? 0) > 0) importedSurfaces.push('extensions')
     if (mergedSummary.stores?.downloadHistory === true) importedSurfaces.push('downloadHistory')
     if (input.pendingImportedTabsSnapshot?.tabs.length) {
       importedSurfaces.push('tabs')

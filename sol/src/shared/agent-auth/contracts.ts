@@ -1,10 +1,24 @@
 import type { PiInferenceProviderId } from '@shared/pi/inference-providers'
 
 export type BrowserShellAgentAuthId = 'pi' | PiInferenceProviderId
+export type BrowserShellAgentCredentialSource =
+  | 'auth-file'
+  | 'environment'
+  | 'ambient'
+  | 'models-json'
+  | 'none'
+
+export type BrowserShellAgentCredentialType =
+  | 'oauth'
+  | 'api-key'
+  | 'ambient'
+  | 'none'
 
 export type BrowserShellAgentAuthStatus = {
   connected: boolean
   source?: BrowserShellAgentAuthId | 'none'
+  credentialSource?: BrowserShellAgentCredentialSource
+  credentialType?: BrowserShellAgentCredentialType
   error?: string
 }
 

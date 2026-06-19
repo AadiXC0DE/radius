@@ -1,7 +1,8 @@
 import * as React from 'react';
-import { ArrowUp, Camera, Check, ChevronDown, ChevronUp, Copy, MousePointer2, Pencil, SquareTerminal, } from 'lucide-react';
+import { ArrowUp, Camera, Check, ChevronDown, ChevronUp, Copy, Maximize2, MousePointer2, Pencil, SquareTerminal, } from 'lucide-react';
 import { Button, cn } from '@inspector/ui';
 import { ImagePreviewCard } from '../components/ImagePreviewCard';
+import { ImagePreviewModal } from '../components/ImagePreviewModal';
 import { ModelSelector } from '../composer/ModelSelector';
 import { PageReferenceCard } from '../components/PageReferenceCard';
 import { ProviderSelector } from '../composer/ProviderSelector';
@@ -12,6 +13,89 @@ const READ_ONLY_SENT_MESSAGE_LINE_HEIGHT_PX = 24;
 const COLLAPSED_SENT_MESSAGE_LINE_COUNT = 20;
 const COLLAPSED_SENT_MESSAGE_MAX_HEIGHT_PX = READ_ONLY_SENT_MESSAGE_LINE_HEIGHT_PX * COLLAPSED_SENT_MESSAGE_LINE_COUNT;
 const defaultResolveAttachmentUrl = (attachment) => attachment.absolutePath ?? '';
+const SENT_ATTACHMENT_STACK_LAYOUTS = [
+    { right: 0, top: 38, rotate: 0, scale: 1, opacity: 1 },
+    { right: -8, top: 19, rotate: 3, scale: 0.92, opacity: 1 },
+    { right: -14, top: 0, rotate: 8, scale: 0.84, opacity: 1 },
+];
+function getSentAttachmentTitle(title) {
+    const trimmed = title?.trim();
+    return trimmed || 'Screenshot';
+}
+function SentAttachmentCard({ item, className, }) {
+    const [isModalOpen, setIsModalOpen] = React.useState(false);
+    return (<>
+      <button type="button" className={cn('flex h-[54px] min-w-0 items-center gap-2 overflow-hidden rounded-[9px] bg-neutral-100/95 px-2 py-1.5 text-left shadow-[0_2px_8px_rgba(15,23,42,0.13)] ring-1 ring-black/[0.03] backdrop-blur-sm transition-colors hover:bg-neutral-200/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-neutral-800/95 dark:ring-white/[0.05] dark:hover:bg-neutral-700/95', className)} data-prevent-edit="true" onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            setIsModalOpen(true);
+        }} aria-label={`Preview ${item.title}`}>
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[7px] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.10)] dark:bg-neutral-900">
+          <span className="h-full w-full bg-cover bg-center" aria-hidden="true" style={{ backgroundImage: `url("${item.src}")` }}/>
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13px] font-medium leading-4 text-neutral-900 dark:text-neutral-100" title={item.title}>
+            {item.title}
+          </span>
+          <span className="block truncate text-[13px] leading-4 text-neutral-500 dark:text-neutral-400" title={item.subtitle}>
+            {item.subtitle}
+          </span>
+        </span>
+      </button>
+
+      <ImagePreviewModal open={isModalOpen} src={item.src} alt={item.title} onClose={() => setIsModalOpen(false)}/>
+    </>);
+}
+function SentAttachmentPreview({ items, }) {
+    const [expanded, setExpanded] = React.useState(false);
+    const [hoveredStackItemId, setHoveredStackItemId] = React.useState(null);
+    if (items.length === 0)
+        return null;
+    if (items.length === 1) {
+        return (<div className="mb-2 mr-0.5 flex w-[184px] max-w-full justify-end">
+        <SentAttachmentCard item={items[0]} className="w-full"/>
+      </div>);
+    }
+    if (expanded) {
+        return (<div className="mb-2 grid w-[min(100%,384px)] grid-cols-2 gap-2 self-end">
+        {items.map((item, index) => {
+                const shouldRightStackOddItem = items.length % 2 === 1 && index === items.length - 1;
+                return (<SentAttachmentCard key={item.id} item={item} className={cn('w-full', shouldRightStackOddItem && 'col-start-2')}/>);
+            })}
+      </div>);
+    }
+    const visibleItems = items.slice(0, 3);
+    const seeAllTop = visibleItems.length === 2 ? 6 : 0;
+    return (<div className="relative mb-2.5 h-[116px] w-[232px] max-w-full">
+      <button type="button" className="absolute right-2 inline-flex h-5 items-center gap-1 rounded-[7px] px-1 text-[10px] font-medium uppercase leading-none text-neutral-400 transition-colors hover:text-neutral-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-300 dark:text-neutral-500 dark:hover:text-neutral-300 dark:focus-visible:ring-neutral-700" style={{ top: seeAllTop }} data-prevent-edit="true" aria-expanded={false} onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            setExpanded(true);
+        }}>
+        <span>See all</span>
+        <Maximize2 className="size-2.5" aria-hidden="true"/>
+      </button>
+      <div className="absolute right-0 top-6 h-[84px] w-full">
+        {visibleItems.map((item, index) => {
+            const layout = SENT_ATTACHMENT_STACK_LAYOUTS[index];
+            const zIndex = visibleItems.length - index;
+            const isHoveredBehindCard = index > 0 && hoveredStackItemId === item.id;
+            const rotate = isHoveredBehindCard ? layout.rotate + 3 : layout.rotate;
+            const translateY = isHoveredBehindCard ? -3 : 0;
+            return (<div key={item.id} className="absolute w-[184px] transition-transform duration-150 ease-out" onMouseEnter={() => setHoveredStackItemId(item.id)} onMouseLeave={() => setHoveredStackItemId(null)} style={{
+                    right: layout.right,
+                    top: layout.top,
+                    zIndex,
+                    opacity: layout.opacity,
+                    transform: `translateY(${translateY}px) rotate(${rotate}deg) scale(${layout.scale})`,
+                    transformOrigin: 'center',
+                }}>
+              <SentAttachmentCard item={item} className="w-full"/>
+            </div>);
+        })}
+      </div>
+    </div>);
+}
 function formatSentTime(sentAt) {
     if (sentAt == null)
         return null;
@@ -50,7 +134,7 @@ async function copyTextToClipboard(text) {
     document.body.removeChild(textarea);
 }
 export const UserMessage = (props) => {
-    const { text, className, visualStyle = 'default', enableEditing = true, contentAsHTML = false, workspacePath, onRequestElementSelector, isElementSelectorActive, onRequestScreenshotSelector, isScreenshotSelectorActive, consoleLogs, pageReferences = [], sentAt, copyText, resolveAttachmentUrl = defaultResolveAttachmentUrl, endAdornment, renderProviderSelector, renderModelSelector, editorExtensions, } = props;
+    const { text, className, visualStyle = 'default', enableEditing = true, contentAsHTML = false, workspacePath, onRequestElementSelector, isElementSelectorActive, onRequestScreenshotSelector, isScreenshotSelectorActive, consoleLogs, pageReferences = [], sentAt, copyText, messageKey, resolveAttachmentUrl = defaultResolveAttachmentUrl, endAdornment, renderProviderSelector, renderModelSelector, editorExtensions, } = props;
     const { containerRef, editorRef, providerOptions, providerConnectionStatus, refreshConnectionStatus, modelOptions, provider, setProvider, model, setModel, isEditing, handleStartEditing, draftText, setDraftText, draftHTML, setDraftHTML, activeExistingAttachments, handleRemoveExistingAttachment, newAttachments, handleRemoveAttachment, hasAnyAttachments, isDragOver, handleDragEnter, handleDragOver, handleDragLeave, handleDrop, sendDisabled, handleSubmitAttempt, showResubmitDialog, handleResubmitDialogAction, resubmitSkipConfirmation, handleResubmitSkipChange, handleRequestConsoleLogs, handleEditorKeyDown, shouldShowToolbar, shortProviderText, } = useUserMessageState(props);
     const hasEndAdornment = Boolean(endAdornment);
     const isInlineStart = visualStyle === 'inline-start';
@@ -69,15 +153,31 @@ export const UserMessage = (props) => {
         };
     }, []);
     const containerClasses = cn(isInlineStart
-        ? cn('relative w-full rounded-2xl text-(--chat-inline-bubble-text)', isEditing
-            ? 'border border-[var(--chat-inline-bubble-border)] bg-[var(--chat-inline-bubble-bg)] px-4 py-2 shadow-[var(--chat-inline-bubble-shadow)]'
-            : 'ml-auto w-fit max-w-[min(100%,36rem)] border border-[var(--chat-inline-bubble-read-border)] bg-[var(--chat-inline-bubble-read-bg)] px-4 py-2.5 text-left shadow-none')
-        : 'relative w-full self-start rounded-2xl border border-(--chat-message-border) bg-(--chat-message-bg) px-2 py-1.5 text-(--chat-message-text) shadow-[0_1px_2px_rgba(15,23,42,0.06)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.22)]', isDragOver && 'border-[var(--chat-browser-accent-border)] bg-[var(--chat-browser-accent-soft)]');
+        ? cn('relative w-full rounded-2xl', isEditing
+            ? 'border border-[var(--chat-inline-bubble-border)] bg-[var(--chat-inline-bubble-bg)] px-4 py-2 text-(--chat-inline-bubble-text) shadow-[var(--chat-inline-bubble-shadow)]'
+            : 'ml-auto w-fit max-w-[min(100%,36rem)] bg-[var(--chat-inline-bubble-read-bg)] px-4 py-2.5 text-left text-(--chat-inline-bubble-read-text) shadow-none')
+        : 'relative w-full self-start rounded-2xl border border-(--chat-message-border) bg-(--chat-message-bg) px-2 py-1.5 text-(--chat-message-text) shadow-[0_1px_2px_rgba(15,23,42,0.06)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.22)]', isDragOver && 'border-[rgb(96_165_250)]');
     const toolbarButtonClassName = 'size-8 text-(--chat-toolbar-icon) hover:bg-transparent hover:text-(--chat-toolbar-icon-hover) transition-none';
     const sendButtonClassName = 'size-8 rounded-full bg-(--chat-input-send-bg) text-(--chat-input-send-fg) hover:bg-(--chat-input-send-bg-hover) transition-none';
     const inlineActionButtonClassName = 'inline-flex size-6 items-center justify-center rounded-[9px] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 dark:text-neutral-500 dark:hover:bg-neutral-800 dark:hover:text-neutral-200';
     const inlineActionIconClassName = 'size-3.5 translate-y-[0.5px]';
     const shouldRenderRuntimeSelectors = shouldShowToolbar && !isEditing;
+    const shouldRenderReadOnlyAttachmentPreview = isInlineReadOnly && hasAnyAttachments;
+    const sentAttachmentPreviewItems = React.useMemo(() => [
+        ...activeExistingAttachments.map((attachment) => ({
+            id: attachment.id,
+            src: resolveAttachmentUrl(attachment),
+            title: getSentAttachmentTitle(attachment.originalName),
+            subtitle: 'Capture',
+        })),
+        ...newAttachments.map((attachment) => ({
+            id: attachment.id,
+            src: attachment.previewUrl,
+            title: getSentAttachmentTitle(attachment.originalName),
+            subtitle: 'Capture',
+        })),
+    ], [activeExistingAttachments, newAttachments, resolveAttachmentUrl]);
+    const sentAttachmentPreviewKey = `${messageKey ?? ''}:${sentAttachmentPreviewItems.map((item) => item.id).join(',')}`;
     // Collapse long sent messages; the editor owns measurement (it owns the DOM) and
     // reports overflow back here so we only keep the show-more affordance as policy.
     React.useLayoutEffect(() => {
@@ -138,6 +238,8 @@ export const UserMessage = (props) => {
                 }
             }
             : undefined} role={isReadOnlyClickable ? 'button' : undefined} tabIndex={isReadOnlyClickable ? 0 : undefined}>
+        {shouldRenderReadOnlyAttachmentPreview ? (<SentAttachmentPreview key={sentAttachmentPreviewKey} items={sentAttachmentPreviewItems}/>) : null}
+
         <div ref={containerRef} className={containerClasses} data-chat-user-message-bubble={isInlineStart ? 'true' : undefined} onDragEnter={isEditing ? handleDragEnter : undefined} onDragOver={isEditing ? handleDragOver : undefined} onDragLeave={isEditing ? handleDragLeave : undefined} onDrop={isEditing ? handleDrop : undefined}>
           {/* endAdornment is rendered raw so the host owns positioning.
             The container is `relative`, so absolute positioning targets it. */}
@@ -148,7 +250,7 @@ export const UserMessage = (props) => {
                 {pageReferences.map((reference) => (<PageReferenceCard key={reference.id} title={reference.label} subtitle={reference.url}/>))}
               </div>) : null}
 
-            {hasAnyAttachments && (<div className="-mx-1 flex flex-row gap-2 overflow-x-auto overflow-y-visible px-1 pt-1 scrollbar-hide">
+            {hasAnyAttachments && !shouldRenderReadOnlyAttachmentPreview && (<div className="-mx-1 flex flex-row gap-2 overflow-x-auto overflow-y-visible px-1 pt-1 scrollbar-hide">
                 {activeExistingAttachments.map((attachment) => (<ImagePreviewCard key={attachment.id} src={resolveAttachmentUrl(attachment)} alt={attachment.originalName} onRemove={isEditing ? () => handleRemoveExistingAttachment(attachment.id) : undefined}/>))}
                 {newAttachments.map((attachment) => (<ImagePreviewCard key={attachment.id} src={attachment.previewUrl} onRemove={isEditing ? () => handleRemoveAttachment(attachment.id) : undefined}/>))}
               </div>)}
@@ -161,7 +263,9 @@ export const UserMessage = (props) => {
                 }
             }
         }} placeholder="" disabled={!isEditing} editorRef={editorRef} workspacePath={workspacePath} onKeyDown={handleEditorKeyDown} extensions={editorExtensions} immediatelyRender={isInlineReadOnly} readOnlyCollapsedMaxHeight={isInlineReadOnly ? COLLAPSED_SENT_MESSAGE_MAX_HEIGHT_PX : undefined} readOnlyExpanded={isSentMessageExpanded} onReadOnlyOverflowChange={isInlineReadOnly ? handleSentMessageOverflowChange : undefined} className={cn('chat-input-scroll w-full bg-transparent py-0 text-sm focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed resize-none overflow-y-auto', visualStyle === 'inline-start'
-            ? 'px-0 text-[15px] leading-6 text-(--chat-inline-bubble-text)'
+            ? cn('px-0 text-[15px] leading-6', isInlineReadOnly
+                ? 'text-(--chat-inline-bubble-read-text)'
+                : 'text-(--chat-inline-bubble-text)')
             : 'px-1 text-(--chat-message-text) placeholder:text-(--theme-fg-disabled)')}/>
 
             {isInlineReadOnly && canExpandSentMessage ? (<button type="button" className="flex h-6 w-fit items-center gap-1 px-0 text-[15px] leading-6 text-neutral-500 transition-colors hover:text-neutral-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-300 dark:text-neutral-400 dark:hover:text-neutral-200 dark:focus-visible:ring-neutral-700" data-prevent-edit="true" aria-expanded={isSentMessageExpanded} onClick={(event) => {

@@ -1,7 +1,15 @@
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { session } from 'electron'
+import {
+  extractBrowserProfiles,
+  extractChromiumCookiesFromProfile,
+  type ExtractableBrowser,
+  type ExtractedCookie,
+  type ExtractedCookiePartitionKey,
+  type ProfileExtractorWarning,
+} from '@inspector/profile-extractor'
 
 import type {
   BrowserImportSource,
@@ -12,7 +20,6 @@ import type {
 } from '@shared/profiles/contracts'
 
 import {
-  decryptChromiumCookieValue,
   decryptChromiumValue,
   deriveChromiumMacSecret,
 } from './chromium-secret-codec'
@@ -28,8 +35,13 @@ type ImportedCookie = {
   httpOnly: boolean
   hasExpire: boolean
   persistent: boolean
+  sameSite?: CookieSameSite
+  partitionKey?: CookiePartitionKey
   expiresUnixSeconds?: number
 }
+
+type CookieSameSite = 'unspecified' | 'no_restriction' | 'lax' | 'strict'
+type CookiePartitionKey = ExtractedCookiePartitionKey
 
 export type ImportedPasswordEntry = {
   origin: string
@@ -46,7 +58,8 @@ type CookieSetDetails = {
   secure?: boolean
   httpOnly?: boolean
   expirationDate?: number
-  sameSite?: 'unspecified' | 'no_restriction' | 'lax' | 'strict'
+  sameSite?: CookieSameSite
+  partitionKey?: CookiePartitionKey
 }
 
 type CookieImportSession = {
@@ -57,6 +70,7 @@ type CookieImportSession = {
 }
 
 type PasswordImportSession = {
+  preparePasswordStoreForImport?: () => Promise<ElectronImportResult>
   importPasswords?: (
     entries: ImportedPasswordEntry[],
     options?: { conflictPolicy?: PasswordConflictPolicy },
@@ -79,6 +93,7 @@ type BrowserProfileDataImportSession = PasswordImportSession & {
       favicons?: boolean
       cookies?: boolean
       passwords?: boolean
+      creditCards?: boolean
     }
     conflictPolicy?: PasswordConflictPolicy
     flushProfileStores?: boolean
@@ -119,23 +134,34 @@ type SecretAccessResult = {
   warnings: string[]
 }
 
-const SECRET_IMPORT_SURFACES = ['cookies', 'passwords'] as const
+const SECRET_IMPORT_SURFACES = ['cookies', 'passwords', 'creditCards'] as const
 const CHROMIUM_PASSWORD_STORE_NAMES = ['Login Data For Account', 'Login Data'] as const
 const GOOGLE_AUTH_COOKIE_NAMES = new Set(['SID', 'SSID', 'HSID', 'SIDCC', 'SAPISID', 'APISID', 'LSID', 'NID', 'OTZ'])
 const GOOGLE_BROWSER_BOUND_COOKIE_NAMES = new Set(['__Host-GAPS', '__Host-1PLSID', '__Host-3PLSID'])
-
-function chromeTimeToUnixSeconds(value: unknown): number | undefined {
-  const micros = Number(value)
-  if (!Number.isFinite(micros) || micros <= 0) return undefined
-  const unixMillis = micros / 1000 - 11644473600000
-  if (!Number.isFinite(unixMillis) || unixMillis <= Date.now()) return undefined
-  return Math.floor(unixMillis / 1000)
-}
 
 function firefoxExpiryToUnixSeconds(value: unknown): number | undefined {
   const seconds = Number(value)
   if (!Number.isFinite(seconds) || seconds <= Math.floor(Date.now() / 1000)) return undefined
   return Math.floor(seconds)
+}
+
+function chromiumSameSiteToElectron(value: number | undefined): CookieSameSite | undefined {
+  if (value === undefined) return undefined
+
+  if (value === -1) return 'unspecified'
+  if (value === 0) return 'no_restriction'
+  if (value === 1) return 'lax'
+  if (value === 2) return 'strict'
+  return undefined
+}
+
+function cookiePartitionKeyIdentity(partitionKey: CookiePartitionKey | undefined): string {
+  if (!partitionKey) return ''
+  if (typeof partitionKey === 'string') return partitionKey
+  return [
+    partitionKey.topLevelSite,
+    partitionKey.hasCrossSiteAncestor === undefined ? '' : String(partitionKey.hasCrossSiteAncestor),
+  ].join('\0')
 }
 
 function isChromiumSecretSource(source: BrowserImportSource): source is Extract<BrowserImportSource, 'arc' | 'dia' | 'chrome' | 'brave'> {
@@ -153,6 +179,21 @@ function chromiumPasswordDbPaths(profilePath: string): string[] {
   return CHROMIUM_PASSWORD_STORE_NAMES
     .map((name) => join(profilePath, name))
     .filter((path) => existsSync(path))
+}
+
+function chromiumCreditCardCount(profilePath: string): number {
+  const webDataPath = join(profilePath, 'Web Data')
+  if (!existsSync(webDataPath)) return 0
+
+  try {
+    const rows = querySqliteSnapshot(webDataPath, `
+      SELECT COUNT(*) AS count
+      FROM credit_cards
+    `)
+    return Math.max(0, Number(rows[0]?.count ?? 0) || 0)
+  } catch {
+    return 0
+  }
 }
 
 function importResultCount(result: ElectronImportResult | undefined, surface: BrowserImportSurface): number {
@@ -245,7 +286,7 @@ async function convertBrowserSecretsToProfile(options: {
   sourceBrowser: BrowserImportSource
   sourceProfilePath: string
   profile: BrowserShellProfileRecord
-  stores: Pick<BrowserShellProfileImportStores, 'cookies' | 'passwords'>
+  stores: Pick<BrowserShellProfileImportStores, 'cookies' | 'passwords' | 'creditCards'>
   warning?: string
 }): Promise<BrowserSecretImportResult> {
   const result: BrowserSecretImportResult = {
@@ -257,6 +298,24 @@ async function convertBrowserSecretsToProfile(options: {
   }
 
   if (isChromiumSecretSource(options.sourceBrowser)) {
+    if (options.stores.passwords === true) {
+      const loginDataPaths = chromiumPasswordDbPaths(options.sourceProfilePath)
+      if (loginDataPaths.length > 0) {
+        mergeSecretImportResult(
+          result,
+          'passwords',
+          await importChromiumPasswordsToProfile({
+            sourceBrowser: options.sourceBrowser,
+            loginDataPaths,
+            profile: options.profile,
+          }),
+        )
+      } else {
+        result.counts.passwords = 0
+        result.warnings.push('Chromium password databases were not found for this browser profile.')
+      }
+    }
+
     if (options.stores.cookies === true) {
       const cookieDbPath = chromiumCookieDbPath(options.sourceProfilePath)
       if (cookieDbPath) {
@@ -276,21 +335,20 @@ async function convertBrowserSecretsToProfile(options: {
       }
     }
 
-    if (options.stores.passwords === true) {
-      const loginDataPaths = chromiumPasswordDbPaths(options.sourceProfilePath)
-      if (loginDataPaths.length > 0) {
-        mergeSecretImportResult(
-          result,
-          'passwords',
-          await importChromiumPasswordsToProfile({
-            sourceBrowser: options.sourceBrowser,
-            loginDataPaths,
-            profile: options.profile,
-          }),
-        )
-      } else {
-        result.counts.passwords = 0
-        result.warnings.push('Chromium password databases were not found for this browser profile.')
+    if (options.stores.creditCards === true) {
+      const creditCardCount = chromiumCreditCardCount(options.sourceProfilePath)
+      result.counts.creditCards = 0
+      result.skipped.creditCards = creditCardCount
+      result.warnings.push('Credit card migration needs a Sol/Electron autofill-card writer and was skipped in this build.')
+      if (creditCardCount > 0) {
+        result.warningDetails = [
+          ...(result.warningDetails ?? []),
+          {
+            surface: 'creditCards',
+            count: creditCardCount,
+            reason: 'destination autofill-card writer is unavailable',
+          },
+        ]
       }
     }
 
@@ -298,7 +356,13 @@ async function convertBrowserSecretsToProfile(options: {
   }
 
   if (options.sourceBrowser === 'safari') {
-    result.warnings.push('Safari password import requires session.importBrowserProfileData() in this Electron build.')
+    if (options.stores.passwords === true) {
+      result.warnings.push('Safari password import requires session.importBrowserProfileData() in this Electron build.')
+    }
+    if (options.stores.creditCards === true) {
+      result.counts.creditCards = 0
+      result.warnings.push('Safari credit card migration is not supported by the Safari export archive.')
+    }
   } else if (options.stores.passwords === true) {
     result.warnings.push(`${options.sourceBrowser} password import needs a converter and was skipped in this build.`)
   }
@@ -310,7 +374,7 @@ export async function importBrowserSecretsToProfile(options: {
   sourceBrowser: BrowserImportSource
   sourceProfilePath: string
   profile: BrowserShellProfileRecord
-  stores: Pick<BrowserShellProfileImportStores, 'cookies' | 'passwords'>
+  stores: Pick<BrowserShellProfileImportStores, 'cookies' | 'passwords' | 'creditCards'>
   allowKeychainPrompt?: boolean
   conflictPolicy?: PasswordConflictPolicy
 }): Promise<BrowserSecretImportResult> {
@@ -337,6 +401,7 @@ export async function importBrowserSecretsToProfile(options: {
     favicons: false,
     cookies: options.stores.cookies === true,
     passwords: options.stores.passwords === true,
+    creditCards: options.stores.creditCards === true,
   }
 
   const sourceOptions = options.sourceBrowser === 'safari'
@@ -378,7 +443,9 @@ export async function prepareBrowserSecretImportAccess(requests: readonly {
   const chromiumSources = new Set<Extract<BrowserImportSource, 'arc' | 'dia' | 'chrome' | 'brave'>>()
 
   for (const request of requests) {
-    const wantsSecrets = request.importOptions?.cookies === true || request.importOptions?.passwords === true
+    const wantsSecrets = request.importOptions?.cookies === true ||
+      request.importOptions?.passwords === true ||
+      request.importOptions?.creditCards === true
     if (!wantsSecrets) continue
     if (isChromiumSecretSource(request.sourceBrowser)) {
       chromiumSources.add(request.sourceBrowser)
@@ -402,31 +469,46 @@ export async function prepareBrowserSecretImportAccess(requests: readonly {
   }
 }
 
-function readChromiumCookies(cookieDbPath: string, secret: Buffer): ImportedCookie[] {
-  const rows = querySqliteSnapshot(cookieDbPath, `
-    SELECT name, value, hex(encrypted_value) AS encrypted_value_hex, host_key, path, expires_utc, is_secure, is_httponly, has_expires, is_persistent
-    FROM cookies
-  `)
+function profileExtractorBrowser(source: BrowserImportSource): ExtractableBrowser | undefined {
+  if (source === 'arc' || source === 'dia' || source === 'chrome') return source
+  return undefined
+}
 
-  return rows
-    .map((row) => {
-      const host = String(row.host_key ?? '')
-      const plaintextValue = typeof row.value === 'string' && row.value.length > 0
-        ? row.value
-        : decryptChromiumCookieValue(row.encrypted_value_hex, secret, host)
-      return {
-        name: String(row.name ?? ''),
-        value: plaintextValue,
-        host,
-        path: String(row.path ?? '/'),
-        secure: Boolean(row.is_secure),
-        httpOnly: Boolean(row.is_httponly),
-        hasExpire: Boolean(row.has_expires),
-        persistent: Boolean(row.is_persistent),
-        expiresUnixSeconds: chromeTimeToUnixSeconds(row.expires_utc),
-      }
-    })
-    .filter((cookie) => cookie.name.length > 0 && cookie.host.length > 0)
+function importedCookieFromExtracted(cookie: ExtractedCookie): ImportedCookie {
+  const sameSite = chromiumSameSiteToElectron(cookie.sameSite)
+  return {
+    name: cookie.name,
+    value: cookie.value,
+    host: cookie.host,
+    path: cookie.path || '/',
+    secure: cookie.secure === true,
+    httpOnly: cookie.httpOnly === true,
+    hasExpire: cookie.hasExpire === true,
+    persistent: cookie.persistent === true,
+    ...(sameSite ? { sameSite } : {}),
+    ...(cookie.partitionKey ? { partitionKey: cookie.partitionKey } : {}),
+    expiresUnixSeconds: cookie.expiresAt ? Math.floor(cookie.expiresAt / 1000) : undefined,
+  }
+}
+
+function readChromiumCookies(
+  sourceBrowser: BrowserImportSource,
+  sourceProfilePath: string,
+  secret: Buffer,
+): ImportedCookie[] {
+  const warnings: ProfileExtractorWarning[] = []
+  const cookieSet = extractChromiumCookiesFromProfile({
+    profilePath: sourceProfilePath,
+    secret,
+    browser: profileExtractorBrowser(sourceBrowser),
+    warnings,
+  })
+
+  if (!cookieSet && warnings.length > 0) {
+    throw new Error(warnings.map((warning) => warning.message).join('\n'))
+  }
+
+  return (cookieSet?.entries ?? []).map(importedCookieFromExtracted)
 }
 
 function readFirefoxCookies(cookieDbPath: string): ImportedCookie[] {
@@ -448,6 +530,37 @@ function readFirefoxCookies(cookieDbPath: string): ImportedCookie[] {
       expiresUnixSeconds: firefoxExpiryToUnixSeconds(row.expiry),
     }))
     .filter((cookie) => cookie.name.length > 0 && cookie.host.length > 0)
+}
+
+function readSafariCookies(profilePath: string): { cookies: ImportedCookie[]; warnings: string[] } {
+  const homeDir = dirname(dirname(profilePath))
+  const result = extractBrowserProfiles({
+    homeDir,
+    browsers: ['safari'],
+    includeCookies: true,
+    includeBookmarks: false,
+    includeHistory: false,
+    includeDownloadHistory: false,
+    includeAutofill: false,
+    includePreferences: false,
+    includeFavicons: false,
+    includeSiteStorage: false,
+  })
+  const profile = result.profiles[0]
+  return {
+    cookies: (profile?.cookies?.entries ?? []).map((cookie) => ({
+      name: cookie.name,
+      value: cookie.value,
+      host: cookie.host,
+      path: cookie.path,
+      secure: cookie.secure === true,
+      httpOnly: cookie.httpOnly === true,
+      hasExpire: cookie.hasExpire === true,
+      persistent: cookie.persistent === true,
+      expiresUnixSeconds: cookie.expiresAt ? Math.floor(cookie.expiresAt / 1000) : undefined,
+    })),
+    warnings: result.warnings.map((warning) => warning.message),
+  }
 }
 
 function targetUrlForCookie(cookie: ImportedCookie): string {
@@ -497,6 +610,7 @@ function dedupeCookiesForElectron(cookies: ImportedCookie[]): ImportedCookie[] {
       cookie.name,
       cookie.host,
       normalizedCookiePath(cookie),
+      cookiePartitionKeyIdentity(cookie.partitionKey),
     ].join('\0')
     const existing = byKey.get(key)
     if (!existing || cookieImportRank(cookie) > cookieImportRank(existing)) {
@@ -512,10 +626,15 @@ function toElectronCookie(cookie: ImportedCookie): CookieSetDetails | null {
   const isSecurePrefix = cookie.name.startsWith('__Secure-')
   const isHttpPrefix = cookie.name.startsWith('__Http-')
   const isDomainCookie = cookie.host.startsWith('.')
-  const secure = isHostPrefix || isSecurePrefix || isHttpPrefix || isGoogleAuthCookie(cookie) || cookie.secure
+  const secure = isHostPrefix ||
+    isSecurePrefix ||
+    isHttpPrefix ||
+    isGoogleAuthCookie(cookie) ||
+    cookie.sameSite === 'no_restriction' ||
+    cookie.secure
   const domain = !isHostPrefix && isDomainCookie ? cookie.host.slice(1) : undefined
   const path = normalizedCookiePath(cookie)
-  const sameSite: CookieSetDetails['sameSite'] = secure ? 'no_restriction' : 'lax'
+  const sameSite: CookieSetDetails['sameSite'] = cookie.sameSite ?? (secure ? 'no_restriction' : 'lax')
 
   if (!cookie.name || !cookie.host) return null
 
@@ -529,6 +648,7 @@ function toElectronCookie(cookie: ImportedCookie): CookieSetDetails | null {
     httpOnly: cookie.httpOnly,
     ...(cookie.expiresUnixSeconds ? { expirationDate: cookie.expiresUnixSeconds } : {}),
     sameSite,
+    ...(cookie.partitionKey ? { partitionKey: cookie.partitionKey } : {}),
   }
 }
 
@@ -570,16 +690,20 @@ export async function importCookiesToProfile(options: {
       return setCookiesOnProfile(options.profile, readFirefoxCookies(options.cookieDbPath))
     }
     if (options.sourceBrowser === 'safari') {
+      const result = readSafariCookies(options.cookieDbPath)
+      const imported = await setCookiesOnProfile(options.profile, result.cookies)
       return {
-        importedCount: 0,
-        skippedCount: 0,
-        warnings: ['Safari cookie import requires the binarycookies reader and is not wired into Sol yet.'],
+        ...imported,
+        warnings: [...result.warnings, ...imported.warnings],
       }
     }
 
     const password = await getChromiumSafeStoragePassword(options.sourceBrowser)
     const secret = deriveChromiumMacSecret(password)
-    return setCookiesOnProfile(options.profile, readChromiumCookies(options.cookieDbPath, secret))
+    return setCookiesOnProfile(
+      options.profile,
+      readChromiumCookies(options.sourceBrowser, options.sourceProfilePath, secret),
+    )
   } catch (error) {
     return {
       importedCount: 0,
@@ -703,6 +827,38 @@ async function waitForStoredPasswordEntries(
   return latestCount === null ? null : Math.min(latestCount, expectedCount)
 }
 
+async function prepareProfilePasswordStoreForImport(
+  profile: BrowserShellProfileRecord,
+): Promise<SecretImportResult | null> {
+  const browserSession: PasswordImportSession = session.fromPartition(profile.partition)
+  if (typeof browserSession.preparePasswordStoreForImport !== 'function') return null
+
+  try {
+    const result = await browserSession.preparePasswordStoreForImport()
+    if (result?.success !== false) return null
+    const warning = Array.isArray(result.warnings) && result.warnings.length > 0
+      ? result.warnings.join('\n')
+      : 'Sol could not unlock its password store for import.'
+    return {
+      importedCount: 0,
+      skippedCount: 0,
+      warnings: [warning],
+      warningDetails: importResultWarningDetails(result, 'passwords'),
+    }
+  } catch (error) {
+    return {
+      importedCount: 0,
+      skippedCount: 0,
+      warnings: [error instanceof Error ? error.message : String(error)],
+      warningDetails: [{
+        surface: 'passwords',
+        count: 0,
+        reason: 'destination-password-store-prepare-failed',
+      }],
+    }
+  }
+}
+
 export async function importPasswordEntriesToProfile(
   profile: BrowserShellProfileRecord,
   entries: ImportedPasswordEntry[],
@@ -755,6 +911,9 @@ export async function importChromiumPasswordsToProfile(options: {
   profile: BrowserShellProfileRecord
 }): Promise<SecretImportResult> {
   try {
+    const prepareResult = await prepareProfilePasswordStoreForImport(options.profile)
+    if (prepareResult) return prepareResult
+
     const password = await getChromiumSafeStoragePassword(options.sourceBrowser)
     const secret = deriveChromiumMacSecret(password)
     const entries = dedupePasswordEntriesForElectron(readChromiumPasswordStores(options.loginDataPaths, secret))

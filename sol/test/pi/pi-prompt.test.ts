@@ -43,16 +43,16 @@ test('Pi prompt keeps explicitly selected skill context from the prepared system
   assert.doesNotMatch(prompt, /## Available Skills/)
 })
 
-test('Pi prompt keeps bare /skill commands parseable after adding Sol context', async () => {
-  const prepared = await preparePiPrompt({
-    requestId: 'rq-skill',
-    conversationId: 'conv-skill',
-    sessionId: 'sess-skill',
+function baseChatStartRequest(messageText: string): BrowserShellChatStartRequest {
+  return {
+    requestId: 'rq-test',
+    conversationId: 'conv-test',
+    sessionId: 'sess-test',
     context: {
       identity: {
         browserTabId: 1,
-        conversationId: 'conv-skill',
-        sessionId: 'sess-skill',
+        conversationId: 'conv-test',
+        sessionId: 'sess-test',
         scopeId: 'scope:default',
         persistenceRootPath: '/tmp/root',
       },
@@ -63,20 +63,53 @@ test('Pi prompt keeps bare /skill commands parseable after adding Sol context', 
         speed: 'standard',
         agentExecutionMode: 'no-project-browsing',
       },
-      browserUrl: 'https://example.com',
       openBrowserTabs: [],
     },
     request: {
       scopeId: 'scope:default',
       messages: [
-        { id: 'u1', role: 'user', parts: [{ type: 'text', text: '/skill:visual-debug' }] },
+        { id: 'u1', role: 'user', parts: [{ type: 'text', text: messageText }] },
       ],
-      browserUrl: 'https://example.com',
       openBrowserTabs: [],
     },
-  } satisfies BrowserShellChatStartRequest, '/tmp/root')
+  }
+}
+
+test('Pi prompt keeps bare /skill commands parseable after adding Sol context', async () => {
+  const request = baseChatStartRequest('/skill:visual-debug')
+  request.request.browserUrl = 'https://example.com'
+  request.context.browserUrl = 'https://example.com'
+
+  const prepared = await preparePiPrompt(request, '/tmp/root')
 
   assert.ok(prepared)
   const text = prepared.parts.find((part) => part.type === 'text')?.text ?? ''
   assert.match(text, /^\/skill:visual-debug \n\n\[Browser Context\]/)
+})
+
+test('Pi prompt rasterizes SVG attachments to PNG and includes SVG source text', async () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="10" fill="red"/></svg>'
+  const request = baseChatStartRequest('Describe this attachment.\n\nAttached image:\n1. icon.svg')
+  request.request.imageAttachments = [
+    {
+      id: 'svg-1',
+      originalName: 'icon.svg',
+      mimeType: 'image/svg+xml',
+      dataUrl: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`,
+    },
+  ]
+
+  const prepared = await preparePiPrompt(request, '/tmp/root')
+
+  assert.ok(prepared)
+  assert.equal(prepared.images.length, 1)
+  assert.equal(prepared.images[0].mimeType, 'image/png')
+  assert.equal(prepared.images[0].originalMimeType, 'image/svg+xml')
+  assert.match(prepared.images[0].dataUrl, /^data:image\/png;base64,/)
+  const filePart = prepared.parts.find((part) => part.type === 'file')
+  assert.equal(filePart?.mime, 'image/png')
+  const text = prepared.parts.find((part) => part.type === 'text')?.text ?? ''
+  assert.match(text, /Attached SVG source for icon\.svg/)
+  assert.match(text, /<svg_source>/)
+  assert.match(text, /<circle cx="12" cy="12" r="10" fill="red"\/>/)
 })

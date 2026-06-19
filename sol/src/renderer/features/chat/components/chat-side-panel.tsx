@@ -1,14 +1,23 @@
 import * as React from 'react'
-import { X } from 'lucide-react'
+import { Maximize2, SquarePen, X } from 'lucide-react'
 
+import { useChatConversations } from '@renderer/features/chat/context/chat-conversations-context'
 import { useChatPanel } from '@renderer/features/chat/context/chat-panel-context'
 import { ChatSurface } from '@renderer/features/chat/components/chat-surface'
+import { CHAT_SURFACE_CONTENT_FADE_DURATION_MS } from '@renderer/features/chat/components/chat-surface-layout'
+import { stopBrowserShellChatSession } from '@renderer/features/chat/host/hooks/use-browser-shell-chat-session'
+import {
+  ProjectGitDiffDockLayout,
+  ProjectGitDiffDockProvider,
+} from '@renderer/features/project-git/diff/components/project-git-diff-dock'
+import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-tab-title'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import {
   WEBSITE_KEYBINDING_EVENT,
   type WebsiteKeybindingEventDetail,
 } from '@renderer/lib/shortcuts/keybindings-state'
 
+import { resolveChatSidePanelTargetContext } from './chat-side-panel.helpers'
 import { HeaderActionButton } from './header-action-button'
 
 /**
@@ -29,8 +38,95 @@ import { HeaderActionButton } from './header-action-button'
  * the close button.
  */
 export function ChatSidePanel() {
-  const { mode, close } = useChatPanel()
+  const { mode, activeBrowserTabId, activeConversation, expandToFullscreen, close } = useChatPanel()
+  const {
+    projectsById,
+    tabExtrasById,
+    clearPendingSeedForBrowserTab,
+    createConversation,
+  } = useChatConversations()
   useBrowserShortcut('chat.close-side-panel', close)
+  const [isNewChatFading, setIsNewChatFading] = React.useState(false)
+  const newChatTimerRef = React.useRef<number | null>(null)
+  const newChatTransitionRef = React.useRef(false)
+  const targetContext = React.useMemo(
+    () => resolveChatSidePanelTargetContext({
+      activeBrowserTabId,
+      activeConversation,
+      projectsById,
+      tabExtrasById,
+    }),
+    [activeBrowserTabId, activeConversation, projectsById, tabExtrasById],
+  )
+
+  const clearNewChatTimer = React.useCallback(() => {
+    if (newChatTimerRef.current !== null) {
+      window.clearTimeout(newChatTimerRef.current)
+      newChatTimerRef.current = null
+    }
+    newChatTransitionRef.current = false
+  }, [])
+
+  const resetNewChatTransition = React.useCallback(() => {
+    clearNewChatTimer()
+    setIsNewChatFading(false)
+  }, [clearNewChatTimer])
+
+  React.useEffect(() => clearNewChatTimer, [clearNewChatTimer])
+
+  React.useEffect(() => {
+    if (mode === 'closed') resetNewChatTransition()
+  }, [mode, resetNewChatTransition])
+
+  const handleNewChatClick = React.useCallback(() => {
+    if (newChatTransitionRef.current) return
+
+    const {
+      persistenceRootPath,
+      projectLabel,
+      projectPath,
+      targetBrowserTabId,
+      targetTabExtras,
+    } = targetContext
+    if (targetBrowserTabId === null) return
+
+    if (activeConversation) {
+      stopBrowserShellChatSession(
+        activeConversation.scopeId,
+        activeConversation.conversation.id,
+        projectPath,
+        { showStoppedNotice: false },
+      )
+    }
+
+    newChatTransitionRef.current = true
+    setIsNewChatFading(true)
+
+    newChatTimerRef.current = window.setTimeout(() => {
+      newChatTimerRef.current = null
+      clearPendingSeedForBrowserTab(targetBrowserTabId)
+      createConversation({
+        browserTabId: targetBrowserTabId,
+        profileId: targetTabExtras?.profileId,
+        projectPath,
+        projectLabel,
+        browsingSessionId: targetTabExtras?.browsingSessionId,
+        persistenceRootPath,
+        label: DEFAULT_CHAT_CHROME_TITLE,
+      })
+
+      const finishTransition = () => {
+        newChatTransitionRef.current = false
+        setIsNewChatFading(false)
+      }
+      window.requestAnimationFrame(finishTransition)
+    }, CHAT_SURFACE_CONTENT_FADE_DURATION_MS)
+  }, [
+    activeConversation,
+    clearPendingSeedForBrowserTab,
+    createConversation,
+    targetContext,
+  ])
 
   React.useEffect(() => {
     if (mode === 'closed') return
@@ -77,6 +173,7 @@ export function ChatSidePanel() {
   }
 
   const isDocked = mode === 'docked'
+  const chatSurface = <ChatSurface presentation="fullscreen" fadeOutContent={isNewChatFading} />
 
   return (
     <div
@@ -98,7 +195,17 @@ export function ChatSidePanel() {
           }}
         >
           <div className="flex h-[37px] items-center gap-1 pl-2 pr-1">
+            <HeaderActionButton
+              title="New chat"
+              icon={<SquarePen className="size-[18px]" />}
+              onClick={handleNewChatClick}
+            />
             <div className="flex-1" />
+            <HeaderActionButton
+              title="Expand chat"
+              icon={<Maximize2 className="size-[18px]" />}
+              onClick={expandToFullscreen}
+            />
             <HeaderActionButton
               title="Close chat"
               icon={<X className="size-[18px]" />}
@@ -118,7 +225,21 @@ export function ChatSidePanel() {
         </div>
       )}
       <div className="min-h-0 flex-1 overflow-hidden">
-        <ChatSurface presentation="fullscreen" />
+        {!isDocked && activeConversation ? (
+          <ProjectGitDiffDockProvider
+            browserTabId={activeConversation.browserTabId}
+            enabled={Boolean(targetContext.diffProjectPath)}
+            projectPath={targetContext.diffProjectPath}
+            projectLabel={targetContext.diffProjectLabel}
+            surface="side-panel"
+          >
+            <ProjectGitDiffDockLayout>
+              {chatSurface}
+            </ProjectGitDiffDockLayout>
+          </ProjectGitDiffDockProvider>
+        ) : (
+          chatSurface
+        )}
       </div>
     </div>
   )

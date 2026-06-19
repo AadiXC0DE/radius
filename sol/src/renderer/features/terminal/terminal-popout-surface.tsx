@@ -33,11 +33,13 @@ export function TerminalPopoutSurface({
   } = useTerminalXtermViews({
     activeInstanceId,
     allowHomeDirectory: payload.allowHomeDirectory,
+    browserTabId,
     conversationId: payload.conversationId,
     isOpen: true,
     onSnapshotChange: handleSnapshotChange,
     projectLabel: payload.projectLabel,
     projectPath: payload.projectPath,
+    retentionScope: `popout:${browserTabId}`,
     scopeId: payload.scopeId,
   })
 
@@ -61,7 +63,7 @@ export function TerminalPopoutSurface({
   return (
     <section
       aria-label="Terminal"
-      className="flex h-full min-h-0 flex-col overflow-hidden bg-white"
+      className="flex h-full min-h-0 flex-col overflow-hidden bg-white dark:bg-neutral-950"
       onPointerDownCapture={handleFocusTerminal}
       onFocusCapture={handleFocusTerminal}
     >

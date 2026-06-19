@@ -21,6 +21,8 @@ export const SOL_VITE_DEDUPE = [
   'prosemirror-transform',
 ] as const
 
+export const SOL_VITE_RESOLVE_EXTENSIONS = ['.tsx', '.ts', '.jsx', '.js', '.mjs', '.json'] as const
+
 export function buildSolViteAliases(input: {
   rootDir: string
   packagesDir: string
@@ -67,6 +69,7 @@ export function buildSolViteAliases(input: {
     { find: 'tailwind-merge', replacement: resolve(input.rootDir, 'node_modules/tailwind-merge') },
     { find: '@inspector/brand-icons', replacement: resolve(input.packagesDir, 'brand-icons/src/index.tsx') },
     { find: '@inspector/contracts', replacement: resolve(input.packagesDir, 'contracts/src/index.ts') },
+    { find: '@inspector/profile-extractor', replacement: resolve(input.packagesDir, 'profile-extractor/src/index.ts') },
     { find: '@inspector/chat-core/agent/browser-harness', replacement: resolve(input.packagesDir, 'chat-core/src/agent/browser-harness.ts') },
     { find: '@inspector/chat-core/agent/mcp', replacement: resolve(input.packagesDir, 'chat-core/src/agent/mcp.ts') },
     { find: '@inspector/chat-core/agent/shell-command-summary', replacement: resolve(input.packagesDir, 'chat-core/src/agent/shell-command-summary.ts') },

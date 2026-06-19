@@ -1,0 +1,32 @@
+diff --git a/signals.js b/signals.js
+index 3bd67a8a554e30dddb9854997ab9485ac01e90dc..8791256f5f0c917028d55181b53e2d11d45b9c30 100644
+--- a/signals.js
++++ b/signals.js
+@@ -18,8 +18,14 @@
+ // artificially, inherently leave the process in a
+ // state from which it is not safe to try and enter JS
+ // listeners.
++// SOL PATCH: SIGABRT, SIGIOT, SIGTRAP and SIGSYS are removed. A JS listener
++// for a synchronous fatal signal cannot skip the faulting instruction, so a
++// native trap (Chromium IMMEDIATE_CRASH / libuv abort compiles to BRK on
++// arm64) re-executes forever — an infinite handler livelock that pegs a core
++// and freezes the process instead of crashing it (June 11 2026 prod freeze).
++// It also preempts Crashpad/Sentry minidumps. Losing exit-cleanup on aborts
++// is acceptable; losing the crash report is not.
+ module.exports = [
+-  'SIGABRT',
+   'SIGALRM',
+   'SIGHUP',
+   'SIGINT',
+@@ -32,10 +38,7 @@ if (process.platform !== 'win32') {
+     'SIGXCPU',
+     'SIGXFSZ',
+     'SIGUSR2',
+-    'SIGTRAP',
+-    'SIGSYS',
+-    'SIGQUIT',
+-    'SIGIOT'
++    'SIGQUIT'
+     // should detect profiler and enable/disable accordingly.
+     // see #21
+     // 'SIGPROF'

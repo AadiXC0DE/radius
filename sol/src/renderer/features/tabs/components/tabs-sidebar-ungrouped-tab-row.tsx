@@ -1,4 +1,5 @@
 import {
+  SidebarAudioIndicator,
   SidebarCloseIcon,
   SidebarFavicon,
 } from '@renderer/features/tabs/components/tabs-sidebar-primitives'
@@ -6,6 +7,7 @@ import { BrowserChromeTitleText } from '@renderer/features/tabs/components/brows
 import { TabsSidebarSplitSegments } from '@renderer/features/tabs/components/tabs-sidebar-split-segments'
 import {
   getBrowserTabChromeTitle,
+  getBrowserTabChromeTitleAnimationIdentity,
   shouldAnimateBrowserTabChromeTitle,
 } from '@renderer/features/tabs/lib/browser-tab-title'
 import { sidebarRenderRowKey } from '@renderer/features/tabs/lib/sidebar-layout-model'
@@ -110,30 +112,36 @@ export function TabsSidebarUngroupedTabRow({
         ) : (
           <>
             <SidebarFavicon src={favicon} />
-            <BrowserChromeTitleText
-              animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
-              className="tabs-sidebar__title"
-              title={tabTitle}
-            />
+            <span className="tabs-sidebar__title-cluster">
+              <BrowserChromeTitleText
+                animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
+                animationIdentity={getBrowserTabChromeTitleAnimationIdentity(tab)}
+                className="tabs-sidebar__title"
+                title={tabTitle}
+              />
+              <SidebarAudioIndicator audible={tab.audible === true} />
+            </span>
           </>
         )}
         {!isSplitGroup && (
-          <button
-            type="button"
-            className="tabs-sidebar__close"
-            onPointerDown={(event) => {
-              event.stopPropagation()
-            }}
-            onClick={(event) => {
-              actions.closeTab(
-                resolveSidebarCloseTabId(slotLeaves, state.activeCellId, state.activeTabId, tab.tabId),
-                event,
-              )
-            }}
-            aria-label="Close tab"
-          >
-            <SidebarCloseIcon />
-          </button>
+          <span className="tabs-sidebar__trailing-status">
+            <button
+              type="button"
+              className="tabs-sidebar__close"
+              onPointerDown={(event) => {
+                event.stopPropagation()
+              }}
+              onClick={(event) => {
+                actions.closeTab(
+                  resolveSidebarCloseTabId(slotLeaves, state.activeCellId, state.activeTabId, tab.tabId),
+                  event,
+                )
+              }}
+              aria-label="Close tab"
+            >
+              <SidebarCloseIcon />
+            </button>
+          </span>
         )}
       </div>
     </li>

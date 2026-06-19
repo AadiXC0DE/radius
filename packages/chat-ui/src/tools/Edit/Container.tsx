@@ -9,12 +9,22 @@ import {
   extractFileResults,
   fileContentFromToolContent,
   getFileName,
+  mergeToolResultDetails,
   toolContentToString,
 } from '../../helpers/toolViewUtils'
 import type { ToolItem } from '@inspector/chat-core'
 import { useToolHostContext } from '../ToolHostContext'
 
-export const EditTool: React.FC<{ item: ToolItem; payload: any }> = ({ item, payload }) => {
+const EDIT_DIFF_ACTION_CLASS_NAME =
+  'inline-flex size-5 items-center justify-center rounded text-(--browser-chrome-icon) transition-colors hover:bg-black/5 hover:text-(--chat-message-text) dark:hover:bg-white/10'
+const EDIT_DIFF_FILE_NAME_CLASS_NAME =
+  'inline-flex min-w-0 max-w-[min(24rem,50vw)] truncate text-left font-normal text-(--theme-fg-muted) no-underline hover:text-(--theme-fg-muted) hover:no-underline'
+
+export const EditTool: React.FC<{
+  item: ToolItem
+  payload: any
+  nestedInSharedHeading?: boolean
+}> = ({ item, payload, nestedInSharedHeading = false }) => {
   const { isGlobalStreaming, renderOpenInEditor, workspacePath, shimmerStyle } = useToolHostContext()
   const active = (item.status === 'started' || item.status === 'streaming') && isGlobalStreaming
   const wasCancelled =
@@ -23,6 +33,7 @@ export const EditTool: React.FC<{ item: ToolItem; payload: any }> = ({ item, pay
 
   const result = payload && typeof payload === 'object' ? payload.result : undefined
   const success = result && typeof result === 'object' ? result.success : undefined
+  const successView = mergeToolResultDetails(success) as Record<string, any> | undefined
   const error =
     (result && typeof result === 'object' ? result.error : undefined) ??
     (payload && typeof payload === 'object' ? payload.error : undefined)
@@ -30,21 +41,21 @@ export const EditTool: React.FC<{ item: ToolItem; payload: any }> = ({ item, pay
   const streamingOutput = toolContentToString(payload?.streamingOutput)
 
   const path =
-    (success && typeof success === 'object' ? success.path : undefined) ??
+    (successView && typeof successView === 'object' ? successView.path : undefined) ??
     args?.path ??
     args?.file_path ??
     ''
 
   const diffContent = React.useMemo(
-    () => toolContentToString(success?.diffString) || toolContentToString(success?.diff),
-    [success?.diffString, success?.diff],
+    () => toolContentToString(successView?.diffString) || toolContentToString(successView?.diff),
+    [successView?.diffString, successView?.diff],
   )
-  const beforeContent = toolContentToString(success?.beforeFullFileContent)
+  const beforeContent = toolContentToString(successView?.beforeFullFileContent)
   const afterContent =
-    toolContentToString(success?.afterFullFileContent) ||
-    fileContentFromToolContent(success?.content) ||
+    toolContentToString(successView?.afterFullFileContent) ||
+    fileContentFromToolContent(successView?.content) ||
     toolContentToString(args?.content)
-  const fileResults = extractFileResults(success)
+  const fileResults = extractFileResults(successView)
 
   const fileName = React.useMemo(() => getFileName(path), [path])
   const iconData = React.useMemo(() => getSetiIconData(path), [path])
@@ -57,16 +68,17 @@ export const EditTool: React.FC<{ item: ToolItem; payload: any }> = ({ item, pay
       <div className="space-y-1.5">
         {fileResults.map((fileSuccess, index) => {
           const view = deriveFileResultViewModel(fileSuccess, index)
+          const childFileName = getFileName(view.filePath) || 'file'
           const childIconData = getSetiIconData(view.filePath)
           const ChildIconComponent = childIconData.component
 
           return (
             <EditToolPresentation
-              key={`${view.filePath}-${index}`}
+              key={view.filePath}
               active={active}
               wasCancelled={wasCancelled}
               hasError={Boolean(error)}
-              fileName={getFileName(view.filePath) || 'file'}
+              fileName={childFileName}
               newFile={view.isNewFile}
               diffContent={view.diffContent}
               oldContent={view.beforeContent}
@@ -87,10 +99,23 @@ export const EditTool: React.FC<{ item: ToolItem; payload: any }> = ({ item, pay
                       variant: 'button',
                       size: 'sm',
                       showLabel: false,
+                      className: EDIT_DIFF_ACTION_CLASS_NAME,
+                    })
+                  : undefined
+              }
+              fileNameSlot={
+                renderOpenInEditor
+                  ? renderOpenInEditor(view.filePath, {
+                      workspacePath,
+                      variant: 'link',
+                      showLabel: true,
+                      className: EDIT_DIFF_FILE_NAME_CLASS_NAME,
+                      children: childFileName,
                     })
                   : undefined
               }
               debugFilePath={view.filePath}
+              embeddedInDisclosure={nestedInSharedHeading}
             />
           )
         })}
@@ -104,15 +129,15 @@ export const EditTool: React.FC<{ item: ToolItem; payload: any }> = ({ item, pay
       wasCancelled={wasCancelled}
       hasError={Boolean(error)}
       fileName={fileName || 'file'}
-      newFile={deriveIsNewFile(beforeContent, afterContent, success?.newFile)}
+      newFile={deriveIsNewFile(beforeContent, afterContent, successView?.newFile)}
       diffContent={diffContent}
       oldContent={beforeContent}
       newContent={afterContent}
       streamingOutput={streamingOutput}
       language={language}
-      linesAdded={success?.linesAdded}
-      linesRemoved={success?.linesRemoved}
-      replacements={success?.replacements}
+      linesAdded={successView?.linesAdded}
+      linesRemoved={successView?.linesRemoved}
+      replacements={successView?.replacements}
       shimmerStyle={shimmerStyle}
       leading={
         <IconComponent className={`size-4 ${iconData.colorClass}`} fontSize="1.85em" />
@@ -124,10 +149,23 @@ export const EditTool: React.FC<{ item: ToolItem; payload: any }> = ({ item, pay
               variant: 'button',
               size: 'sm',
               showLabel: false,
+              className: EDIT_DIFF_ACTION_CLASS_NAME,
+            })
+          : undefined
+      }
+      fileNameSlot={
+        canOpenInEditor && renderOpenInEditor
+          ? renderOpenInEditor(path, {
+              workspacePath,
+              variant: 'link',
+              showLabel: true,
+              className: EDIT_DIFF_FILE_NAME_CLASS_NAME,
+              children: fileName || 'file',
             })
           : undefined
       }
       debugFilePath={String(path)}
+      embeddedInDisclosure={nestedInSharedHeading}
     />
   )
 }

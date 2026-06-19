@@ -8,34 +8,43 @@ import {
   bytesWrittenFromToolContent,
   fileContentFromToolContent,
   getFileName,
+  mergeToolResultDetails,
   toolContentToString,
 } from '../../helpers/toolViewUtils'
 import type { ToolItem } from '@inspector/chat-core'
 import { useToolHostContext } from '../ToolHostContext'
 
-export const WriteTool: React.FC<{ item: ToolItem; payload: any }> = ({ item, payload }) => {
-  const { isGlobalStreaming, shimmerStyle } = useToolHostContext()
+const WRITE_DIFF_FILE_NAME_CLASS_NAME =
+  'inline-flex min-w-0 max-w-[min(24rem,50vw)] truncate text-left font-normal text-(--theme-fg-muted) no-underline hover:text-(--theme-fg-muted) hover:no-underline'
+
+export const WriteTool: React.FC<{
+  item: ToolItem
+  payload: any
+  nestedInSharedHeading?: boolean
+}> = ({ item, payload, nestedInSharedHeading = false }) => {
+  const { isGlobalStreaming, renderOpenInEditor, workspacePath, shimmerStyle } = useToolHostContext()
   const active = (item.status === 'started' || item.status === 'streaming') && isGlobalStreaming
   const wasCancelled = item.status === 'cancelled' || ((item.status === 'started' || item.status === 'streaming') && !isGlobalStreaming)
   const success = payload?.result?.success
+  const successView = mergeToolResultDetails(success) as Record<string, any> | undefined
   const error = payload?.result?.error ?? payload?.error
   const args = payload?.args ?? {}
   const path =
-    success?.path ??
+    successView?.path ??
     args?.path ??
     args?.file_path ??
     args?.filePath ??
     ''
   const bytesWritten =
-    typeof success?.bytes_written === 'number'
-      ? success.bytes_written
-      : bytesWrittenFromToolContent(success?.content)
-  const isNewFile = success?.newFile ?? true
-  const diffContent = toolContentToString(success?.diffString) || toolContentToString(success?.diff)
-  const beforeContent = toolContentToString(success?.beforeFullFileContent)
+    typeof successView?.bytes_written === 'number'
+      ? successView.bytes_written
+      : bytesWrittenFromToolContent(successView?.content)
+  const isNewFile = successView?.newFile ?? true
+  const diffContent = toolContentToString(successView?.diffString) || toolContentToString(successView?.diff)
+  const beforeContent = toolContentToString(successView?.beforeFullFileContent)
   const afterContent =
-    toolContentToString(success?.afterFullFileContent) ||
-    fileContentFromToolContent(success?.content)
+    toolContentToString(successView?.afterFullFileContent) ||
+    fileContentFromToolContent(successView?.content)
 
   const fileName = React.useMemo(() => getFileName(path), [path])
   const iconData = React.useMemo(() => getSetiIconData(path), [path])
@@ -57,11 +66,24 @@ export const WriteTool: React.FC<{ item: ToolItem; payload: any }> = ({ item, pa
         oldContent={beforeContent}
         newContent={afterContent}
         language={language}
-        linesAdded={success?.linesAdded}
-        linesRemoved={success?.linesRemoved}
-        replacements={success?.replacements}
+        linesAdded={successView?.linesAdded}
+        linesRemoved={successView?.linesRemoved}
+        replacements={successView?.replacements}
         shimmerStyle={shimmerStyle}
         leading={leading}
+        fileNameSlot={
+          path && renderOpenInEditor
+            ? renderOpenInEditor(path, {
+                workspacePath,
+                variant: 'link',
+                showLabel: true,
+                className: WRITE_DIFF_FILE_NAME_CLASS_NAME,
+                children: fileName || 'file',
+              })
+            : undefined
+        }
+        debugFilePath={String(path)}
+        embeddedInDisclosure={nestedInSharedHeading}
       />
     )
   }

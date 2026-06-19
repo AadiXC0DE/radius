@@ -33,7 +33,8 @@ test('browser-shell enabled provider options carry the Pi glyph icon', async () 
 test('browser-shell Pi provider exposes real ChatGPT Codex models', async () => {
   const source = await readFile(runtimeProviderDataPath, 'utf8')
 
-  assert.match(source, /PI_CODEX_MODELS/)
+  assert.match(source, /getPiRuntimeModelsForProvider/)
+  assert.match(source, /PI_DEFAULT_INFERENCE_PROVIDER_ID/)
   assert.match(source, /PI_CODEX_DEFAULT_RUNTIME_MODEL_ID/)
   assert.doesNotMatch(source, /pi-selected-model/)
 })
@@ -44,8 +45,10 @@ test('browser-shell chat wires Codex intelligence and speed settings into the co
     'utf8',
   )
 
-  assert.match(source, /PI_CODEX_INTELLIGENCE_OPTIONS/)
-  assert.match(source, /PI_CODEX_SPEED_OPTIONS/)
+  assert.match(source, /intelligenceOptionsForPiRuntimeModel/)
+  assert.match(source, /speedOptionsForPiRuntimeModel/)
+  assert.match(source, /clampPiCodexIntelligenceLevelForRuntimeModel/)
+  assert.match(source, /clampPiCodexSpeedForRuntimeModel/)
   assert.match(source, /intelligence: intelligenceFeature/)
   assert.match(source, /speed: speedFeature/)
   assert.match(source, /contextUsage: false/)
@@ -65,6 +68,8 @@ test('browser-shell chat composer keeps Pi implicit and uses the newtab-style le
   assert.match(source, /projectContext: projectContextFeature/)
   assert.match(source, /projectContext=\{controller\.projectContext\}/)
   assert.match(source, /ariaLabel: 'Add context'/)
+  assert.match(source, /disabled: !capabilities\.images/)
+  assert.doesNotMatch(source, /disabled: isStreaming \|\| !capabilities\.images/)
 })
 
 test('chat composer toolbar controls share the same hover surface', async () => {
@@ -115,17 +120,33 @@ test('composer runtime settings popup follows the Codex menu organization', asyn
   assert.match(source, /const speedMenuItemRef = React\.useRef/)
   assert.match(source, /getRuntimeSubmenuStyle\('model'/)
   assert.match(source, /getRuntimeSubmenuStyle\('speed'/)
+  assert.match(source, /estimateRuntimeModelSubmenuHeight/)
+  assert.match(source, /runtimeModelListMaxHeight/)
+  assert.match(source, /maxHeight: runtimeModelSubmenuEstimatedHeight/)
+  assert.match(source, /RUNTIME_MODEL_OTHER_ROW_GAP = 4/)
+  assert.match(source, /rowHeight \+ otherModelsRowGap/)
+  assert.match(source, /style=\{\{ maxHeight: runtimeModelListMaxHeight \}\}/)
+  assert.doesNotMatch(source, /showOtherModels \? 320 : 132/)
+  assert.doesNotMatch(source, /max-h-\[240px\]/)
+  assert.match(source, /visibleRuntimeModelOptions\.map\(\(option, index\)/)
+  assert.match(source, /itemRefs\.current\[index\] = element/)
+  assert.match(source, /onMouseEnter=\{\(\) => setHighlightedIndex\(index\)\}/)
+  assert.match(source, /id="model-selector-tooltip"[\s\S]*highlightedOption\.label/)
   assert.match(source, /<Tooltip\s+title="Select model"\s+shortcut="⌃⇧M"/)
   assert.match(source, /Intelligence/)
   assert.match(source, /Other models/)
   assert.match(source, /Speed/)
   assert.match(triggerBlock, /rounded-full/)
   assert.match(triggerBlock, /h-8/)
+  assert.match(triggerBlock, /leading-\[18px\]/)
+  assert.doesNotMatch(triggerBlock, /leading-none/)
   assert.match(triggerBlock, /hover:bg-\[var\(--chat-surface-muted\)\]/)
   assert.match(triggerBlock, /aria-label="Select model"/)
   assert.match(source, /text-\[13px\] leading-\[18px\]/)
   assert.doesNotMatch(source, /text-\[15px\] leading-5/)
   assert.match(source, /selected-model-label/)
+  assert.match(source, /fastSpeedEnabled && !compact/)
+  assert.match(source, /option\.supportsPrioritySpeed === true/)
   assert.match(source, /text-neutral-800/)
   assert.match(source, /selected-intelligence-label/)
   assert.match(source, /text-neutral-500/)
@@ -192,10 +213,16 @@ test('browser-shell chat composer exposes modes instead of runtime providers', a
   assert.doesNotMatch(runtimeSource, /provider === 'codex' \|\| provider === 'pi'/)
   assert.match(runtimeSource, /disabled: !isPlanModeProvider\(provider\)/)
   assert.match(chatSurfaceSource, /chatModeOptionsForProvider\(runtime\.provider\)/)
+  assert.match(chatSurfaceSource, /modelsForRuntimeModel\(runtime\.model\)/)
   assert.match(chatSurfaceSource, /presentation: 'plan-toggle' as const/)
   assert.doesNotMatch(chatSurfaceSource, /options: PROVIDER_OPTIONS/)
   assert.match(inputSource, /providerPresentation === 'plan-toggle'/)
   assert.match(inputSource, /handlePlanModeToggle/)
+  assert.match(inputSource, /showPlanPrompt/)
+  assert.match(inputSource, /\\bplan\\b/i)
+  assert.match(inputSource, /Tip:/)
+  assert.match(inputSource, /to use Plan Mode/)
+  assert.match(inputSource, /handlePlanPromptToggle/)
   assert.match(inputSource, /event\.key === 'Tab' && event\.shiftKey/)
   assert.match(inputSource, /providerPresentation !== 'plan-toggle' \|\| showPlanToggle/)
   assert.match(planToggleSource, /title="Create a plan"/)
@@ -235,7 +262,7 @@ test('newtab composer exposes chat modes and forwards mode on start-chat', async
   assert.doesNotMatch(newtabSource, /activeMenu === 'mode'/)
   assert.doesNotMatch(newtabSource, /renderModeOptionIcon/)
   assert.doesNotMatch(newtabSource, /isOptionDisabled=\{\(option\) => option === 'Plan'/)
-  assert.match(newtabSource, /chatMode: chatModeForLabel\(modeLabel\)/)
+  assert.match(newtabSource, /chatMode: chatModeForLabel\(effectiveModeLabel\)/)
 })
 
 
@@ -243,7 +270,48 @@ test('browser-shell Pi catalog uses the current ChatGPT Codex model family', asy
   const source = await readFile(runtimeProviderDataPath, 'utf8')
 
   assert.match(source, /defaultModel: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID/)
-  assert.match(source, /models: PI_CODEX_MODELS\.map/)
+  assert.match(source, /models: getPiRuntimeModelsForProvider\(PI_DEFAULT_INFERENCE_PROVIDER_ID\)\.map/)
+  assert.match(source, /modelsForPiInferenceProvider/)
+  assert.match(source, /modelsForRuntimeModel/)
+})
+
+test('browser-shell chat derives its default Pi model from the settings inference provider', async () => {
+  const source = await readFile(
+    join(
+      import.meta.dirname,
+      '../../src/renderer/features/chat/host/browser-shell-chat-host.tsx',
+    ),
+    'utf8',
+  )
+
+  assert.match(source, /useDefaultInferenceProvider/)
+  assert.match(source, /getSettingsPreferences\(\)/)
+  assert.match(source, /onSettingsPreferencesUpdated/)
+  assert.match(source, /parsePiInferenceProviderId\(preferences\?\.defaultInferenceProvider\)/)
+  assert.match(source, /applyRuntimeProviderModelsFromSettingsPreferences\(preferences\)/)
+  assert.match(source, /modelForDefaultPiInferenceProvider\(patch\?\.model, defaultInferenceProvider\)/)
+})
+
+test('start chat surface derives its Pi model menu from the settings inference provider', async () => {
+  const source = await readFile(
+    join(
+      import.meta.dirname,
+      '../../src/renderer/features/shell/components/start-chat-split-surface.tsx',
+    ),
+    'utf8',
+  )
+
+  assert.match(source, /function useDefaultInferenceProvider\(\): \{ provider: PiInferenceProviderId; revision: number \}/)
+  assert.match(source, /getSettingsPreferences\(\)/)
+  assert.match(source, /onSettingsPreferencesUpdated/)
+  assert.match(source, /parsePiInferenceProviderId\(preferences\?\.defaultInferenceProvider\)/)
+  assert.match(source, /applyRuntimeProviderModelsFromSettingsPreferences\(preferences\)/)
+  assert.match(source, /readProviderModelCatalog\(defaultInferenceProvider, providerCatalogRevision\)/)
+  assert.match(source, /defaultModelForPiInferenceProvider\(provider\)/)
+  assert.match(source, /modelsForPiInferenceProvider\(provider\)/)
+  assert.match(source, /providerModels\.some\(\(option\) => option\.id === model\)/)
+  assert.match(source, /options: providerModels/)
+  assert.doesNotMatch(source, /modelsForProvider\('pi'\)/)
 })
 
 test('browser-shell bound chat sessions refresh when runtime selection changes', async () => {

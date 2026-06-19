@@ -252,8 +252,41 @@ NSString* SerializeIntent(NSString* action, NSString* buttonId,
 
 static const CGFloat kCardCornerRadius = 9.0;
 
-static NSColor* kButtonHoverFill() {
-  return [NSColor.labelColor colorWithAlphaComponent:0.08];
+static BOOL AppearanceIsDark(NSAppearance* appearance) {
+  if (!appearance) return NO;
+  if (@available(macOS 10.14, *)) {
+    NSAppearanceName bestMatch = [appearance bestMatchFromAppearancesWithNames:@[
+      NSAppearanceNameAqua,
+      NSAppearanceNameDarkAqua,
+    ]];
+    return [bestMatch isEqualToString:NSAppearanceNameDarkAqua];
+  }
+  return NO;
+}
+
+static NSColor* kHostTextColor(NSView* view) {
+  return AppearanceIsDark(view.effectiveAppearance)
+      ? NSColor.labelColor
+      : [NSColor.labelColor colorWithAlphaComponent:0.55];
+}
+
+static NSColor* kButtonHoverFill(NSView* view) {
+  return AppearanceIsDark(view.effectiveAppearance)
+      ? [NSColor.whiteColor colorWithAlphaComponent:0.14]
+      : [NSColor.labelColor colorWithAlphaComponent:0.08];
+}
+
+static NSColor* kButtonPressedFill(NSView* view) {
+  return AppearanceIsDark(view.effectiveAppearance)
+      ? [NSColor.whiteColor colorWithAlphaComponent:0.20]
+      : [NSColor.labelColor colorWithAlphaComponent:0.14];
+}
+
+static NSColor* kButtonIconColor(NSView* view, BOOL active) {
+  if (AppearanceIsDark(view.effectiveAppearance)) {
+    return [NSColor.whiteColor colorWithAlphaComponent:(active ? 0.95 : 0.76)];
+  }
+  return [NSColor.labelColor colorWithAlphaComponent:(active ? 0.82 : 0.62)];
 }
 
 // Build a 9-slice resizable rounded-rect image suitable for use as
@@ -480,6 +513,7 @@ static NSImage* RoundedRectMaskImage(CGFloat radius) {
                       target:(id)target
                       action:(SEL)action;
 - (void)applySymbolName:(NSString*)symbolName;
+- (void)refreshIconTint;
 @end
 
 @implementation BSHoverCardActionButton
@@ -529,11 +563,10 @@ static NSImage* RoundedRectMaskImage(CGFloat radius) {
   icon.imageScaling = NSImageScaleNone;
   icon.imageAlignment = NSImageAlignCenter;
   icon.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-  icon.contentTintColor =
-      [NSColor.labelColor colorWithAlphaComponent:0.7];
   [view addSubview:icon];
   view.iconView = icon;
   [view applySymbolName:symbolName];
+  [view refreshIconTint];
   return view;
 }
 
@@ -644,15 +677,20 @@ static NSImage* RoundedRectMaskImage(CGFloat radius) {
   [[BSHoverCardTooltip sharedInstance] hide];
 }
 
+- (void)refreshIconTint {
+  self.iconView.contentTintColor =
+      kButtonIconColor(self, self.hovered || self.pressed);
+}
+
 - (void)refreshHover {
   if (self.pressed) {
-    self.hoverLayer.backgroundColor =
-        [NSColor.labelColor colorWithAlphaComponent:0.14].CGColor;
+    self.hoverLayer.backgroundColor = kButtonPressedFill(self).CGColor;
   } else if (self.hovered) {
-    self.hoverLayer.backgroundColor = kButtonHoverFill().CGColor;
+    self.hoverLayer.backgroundColor = kButtonHoverFill(self).CGColor;
   } else {
     self.hoverLayer.backgroundColor = NSColor.clearColor.CGColor;
   }
+  [self refreshIconTint];
 }
 
 @end
@@ -848,7 +886,7 @@ static NSImage* RoundedRectMaskImage(CGFloat radius) {
     host.drawsBackground = NO;
     host.selectable = NO;
     host.font = [NSFont systemFontOfSize:11 weight:NSFontWeightRegular];
-    host.textColor = [NSColor.labelColor colorWithAlphaComponent:0.55];
+    host.textColor = kHostTextColor(self);
     host.lineBreakMode = NSLineBreakByTruncatingTail;
     host.cell.usesSingleLineMode = YES;
     host.stringValue = itemHost ?: @"";

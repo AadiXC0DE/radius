@@ -85,6 +85,11 @@ import {
   type BrowserShortcutTriggerEvent,
 } from '@shared/shortcuts/contracts'
 import {
+  WINDOW_CONTROLS_SET_CONTENTVIEW_HTML_FULLSCREEN_CHANNEL,
+  WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
+  type BrowserShellContentViewHtmlFullscreenRequest,
+} from '@shared/window-controls/contracts'
+import {
   FIND_IN_PAGE_EVENT_CHANNEL,
   FIND_IN_PAGE_HIDE_CHANNEL,
   FIND_IN_PAGE_SHOW_CHANNEL,
@@ -146,8 +151,11 @@ import {
   type TranslationShowOfferResponse,
 } from '@shared/translation/contracts'
 import {
+  BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL,
   BOOKMARKS_HIDE_POPOVER_CHANNEL,
   BOOKMARKS_SHOW_POPOVER_CHANNEL,
+  type BookmarkContextMenuShowRequest,
+  type BookmarkContextMenuShowResponse,
   type BookmarkPopoverHideRequest,
   type BookmarkPopoverShowRequest,
   type BookmarkPopoverShowResponse,
@@ -216,6 +224,14 @@ import {
   type NativeTooltipHideRequest,
   type NativeTooltipShowRequest,
 } from '@shared/tooltip/contracts'
+import {
+  PASSWORD_SAVE_PROMPT_HIDE_CHANNEL,
+  PASSWORD_SAVE_PROMPT_IS_NATIVE_AVAILABLE_CHANNEL,
+  PASSWORD_SAVE_PROMPT_SHOW_CHANNEL,
+  type PasswordSavePromptDecision,
+  type PasswordSavePromptHideRequest,
+  type PasswordSavePromptShowRequest,
+} from '@shared/password-save-prompt/contracts'
 import {
   OPEN_URL_IN_TAB_EVENT,
   type OpenUrlInTabRequest,
@@ -290,9 +306,14 @@ import {
   type BrowserShellChatTurnSteerResponse,
 } from '@shared/chat/contracts'
 import {
+  CHAT_CONVERSATION_OPEN_FROM_HISTORY_EVENT,
+  CHAT_CONVERSATIONS_UPSERT_CHANNEL,
   CHAT_HISTORY_LOAD_CHANNEL,
   CHAT_HISTORY_SAVE_CHANNEL,
   type BrowserShellPersistedChatSession,
+  type ChatConversationOpenFromHistoryRequest,
+  type ChatConversationsUpsertRequest,
+  type ChatConversationsUpsertResponse,
   type ChatHistoryLoadRequest,
   type ChatHistorySaveRequest,
 } from '@shared/chat/history-contracts'
@@ -314,17 +335,35 @@ import {
   type BrowserShellAgentAuthStatuses,
 } from '@shared/agent-auth/contracts'
 import {
+  WORKOS_AUTH_CHANGED_EVENT,
+  WORKOS_AUTH_GET_SESSION_CHANNEL,
+  WORKOS_AUTH_PASSWORD_SIGN_IN_CHANNEL,
+  WORKOS_AUTH_PASSWORD_SIGN_UP_CHANNEL,
+  WORKOS_AUTH_SIGN_IN_CHANNEL,
+  WORKOS_AUTH_SIGN_OUT_CHANNEL,
+  WORKOS_AUTH_VERIFY_EMAIL_CHANNEL,
+  type BrowserShellWorkOSAuthActionResult,
+  type BrowserShellWorkOSAuthPasswordRequest,
+  type BrowserShellWorkOSAuthPasswordResult,
+  type BrowserShellWorkOSAuthSession,
+  type BrowserShellWorkOSAuthSignInRequest,
+  type BrowserShellWorkOSAuthVerifyEmailRequest,
+} from '@shared/workos-auth/contracts'
+import {
   PROJECT_GIT_CHECKOUT_BRANCH_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_ENUMERATE_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_PATH_SUMMARY_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_FILE_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_FILES_CHANNEL,
+  PROJECT_GIT_TURN_DIFF_ENUMERATE_CHANNEL,
+  PROJECT_GIT_TURN_DIFF_FILES_CHANNEL,
   PROJECT_GIT_CHANGED_EVENT,
   PROJECT_GIT_COMMIT_AND_CHECKOUT_BRANCH_CHANNEL,
   PROJECT_GIT_CREATE_AND_CHECKOUT_BRANCH_CHANNEL,
   PROJECT_GIT_OPEN_FILE_CHANNEL,
   PROJECT_GIT_STATUS_CHANNEL,
+  PROJECT_GIT_HEIGHT_TRACE_CHANNEL,
   PROJECT_GIT_UNWATCH_CHANGES_CHANNEL,
   PROJECT_GIT_WATCH_CHANGES_CHANNEL,
   type ProjectGitChangedEvent,
@@ -336,6 +375,10 @@ import {
   type ProjectGitBranchDiffFileResponse,
   type ProjectGitBranchDiffFilesRequest,
   type ProjectGitBranchDiffFilesResponse,
+  type ProjectGitTurnDiffEnumerateRequest,
+  type ProjectGitTurnDiffEnumerateResponse,
+  type ProjectGitTurnDiffFilesRequest,
+  type ProjectGitTurnDiffFilesResponse,
   type ProjectGitBranchDiffRequest,
   type ProjectGitBranchDiffResponse,
   type ProjectGitCheckoutBranchRequest,
@@ -350,10 +393,37 @@ import {
   type ProjectGitWatchChangesResponse,
 } from '@shared/project-git/contracts'
 import {
+  WORKTREE_CREATE_CHANNEL,
+  WORKTREE_CREATE_WITH_DIALOG_CHANNEL,
+  WORKTREE_DELETE_CHANNEL,
+  WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL,
+  WORKTREE_LIST_CHANNEL,
+  type BrowserShellCreateWorktreeRequest,
+  type BrowserShellCreateWorktreeResponse,
+  type BrowserShellCreateWorktreeWithDialogRequest,
+  type BrowserShellCreateWorktreeWithDialogResponse,
+  type BrowserShellDeleteWorktreeRequest,
+  type BrowserShellDeleteWorktreeResponse,
+  type BrowserShellDeleteWorktreeWithConfirmationRequest,
+  type BrowserShellDeleteWorktreeWithConfirmationResponse,
+  type BrowserShellListWorktreesResponse,
+} from '@shared/worktrees/contracts'
+import {
+  RECENT_WORKSPACES_CHANGED_EVENT,
+  RECENT_WORKSPACES_CLEAR_CHANNEL,
+  RECENT_WORKSPACES_LIST_CHANNEL,
+  RECENT_WORKSPACES_RECORD_CHANNEL,
+  RECENT_WORKSPACES_REMOVE_CHANNEL,
+  type BrowserShellRecentWorkspacesResponse,
+  type BrowserShellRecordRecentWorkspaceRequest,
+  type BrowserShellRemoveRecentWorkspaceRequest,
+} from '@shared/workspaces/recent-workspaces'
+import {
   TERMINAL_LIST_CHANNEL,
   TERMINAL_RESIZE_CHANNEL,
   TERMINAL_START_CHANNEL,
   TERMINAL_STOP_CHANNEL,
+  TERMINAL_STOP_SESSION_CHANNEL,
   TERMINAL_WRITE_CHANNEL,
   terminalDataChannel,
   terminalStateChannel,
@@ -366,6 +436,7 @@ import {
   type BrowserShellTerminalStartRequest,
   type BrowserShellTerminalStartResponse,
   type BrowserShellTerminalStopRequest,
+  type BrowserShellTerminalStopSessionRequest,
   type BrowserShellTerminalWriteRequest,
 } from '@shared/terminal/contracts'
 import {
@@ -615,6 +686,34 @@ let initialTabSessionSnapshot = readInitialTabSessionArgument()
 
 function contentFetchResponseChannel(requestId: string): string {
   return `${CONTENT_FETCH_EXTRACT_CHANNEL}:reply:${requestId}`
+}
+
+const openChatFromHistoryCallbacks = new Set<(request: ChatConversationOpenFromHistoryRequest) => void>()
+const pendingOpenChatFromHistoryRequests: ChatConversationOpenFromHistoryRequest[] = []
+
+ipcRenderer.on(
+  CHAT_CONVERSATION_OPEN_FROM_HISTORY_EVENT,
+  (_event: IpcRendererEvent, request: ChatConversationOpenFromHistoryRequest) => {
+    if (!request?.conversationId) return
+    if (openChatFromHistoryCallbacks.size === 0) {
+      pendingOpenChatFromHistoryRequests.push(request)
+      return
+    }
+    for (const callback of openChatFromHistoryCallbacks) {
+      callback(request)
+    }
+  },
+)
+
+function onOpenChatFromHistory(callback: (request: ChatConversationOpenFromHistoryRequest) => void): () => void {
+  openChatFromHistoryCallbacks.add(callback)
+  const pending = pendingOpenChatFromHistoryRequests.splice(0)
+  for (const request of pending) {
+    callback(request)
+  }
+  return () => {
+    openChatFromHistoryCallbacks.delete(callback)
+  }
 }
 
 export const browserShell = {
@@ -920,8 +1019,14 @@ export const browserShell = {
   },
   setTrafficLightsVisible: (visible: boolean) => {
     return ipcRenderer.invoke(
-      'browser-shell:window-controls:set-traffic-lights-visible',
+      WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
       visible,
+    ) as Promise<boolean>
+  },
+  setContentViewHtmlFullscreen: (request: BrowserShellContentViewHtmlFullscreenRequest) => {
+    return ipcRenderer.invoke(
+      WINDOW_CONTROLS_SET_CONTENTVIEW_HTML_FULLSCREEN_CHANNEL,
+      request,
     ) as Promise<boolean>
   },
   onSettingsPreferencesUpdated: (callback: (preferences: Record<string, unknown>) => void) => {
@@ -1248,6 +1353,12 @@ export const browserShell = {
   },
   hideBookmarkPopover: (request: BookmarkPopoverHideRequest) => {
     return ipcRenderer.invoke(BOOKMARKS_HIDE_POPOVER_CHANNEL, request) as Promise<boolean>
+  },
+  showBookmarkContextMenu: (request: BookmarkContextMenuShowRequest) => {
+    return ipcRenderer.invoke(
+      BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL,
+      request,
+    ) as Promise<BookmarkContextMenuShowResponse>
   },
 
   showSiteMenu: (request: SiteMenuShowRequest) => {
@@ -1586,6 +1697,26 @@ export const browserShell = {
     },
   },
 
+  passwordSavePrompt: {
+    show: (request: PasswordSavePromptShowRequest) => {
+      return ipcRenderer.invoke(
+        PASSWORD_SAVE_PROMPT_SHOW_CHANNEL,
+        request,
+      ) as Promise<PasswordSavePromptDecision>
+    },
+    hide: (request: PasswordSavePromptHideRequest) => {
+      return ipcRenderer.invoke(
+        PASSWORD_SAVE_PROMPT_HIDE_CHANNEL,
+        request,
+      ) as Promise<boolean>
+    },
+    isNativeAvailable: () => {
+      return ipcRenderer.invoke(
+        PASSWORD_SAVE_PROMPT_IS_NATIVE_AVAILABLE_CHANNEL,
+      ) as Promise<boolean>
+    },
+  },
+
   browserHarnessCursor: browserHarnessCursorApi,
 
   agentHarness: agentHarnessApi,
@@ -1594,9 +1725,36 @@ export const browserShell = {
 
   profiles: profilesApi,
 
-  isAuthenticated: () => {
-    return ipcRenderer.invoke('browser-shell:auth:is-authenticated') as Promise<boolean>
+  auth: {
+    getSession: () => {
+      return ipcRenderer.invoke(WORKOS_AUTH_GET_SESSION_CHANNEL) as Promise<BrowserShellWorkOSAuthSession>
+    },
+    signIn: (request?: BrowserShellWorkOSAuthSignInRequest) => {
+      return ipcRenderer.invoke(WORKOS_AUTH_SIGN_IN_CHANNEL, request) as Promise<BrowserShellWorkOSAuthActionResult>
+    },
+    passwordSignIn: (request: BrowserShellWorkOSAuthPasswordRequest) => {
+      return ipcRenderer.invoke(WORKOS_AUTH_PASSWORD_SIGN_IN_CHANNEL, request) as Promise<BrowserShellWorkOSAuthPasswordResult>
+    },
+    passwordSignUp: (request: BrowserShellWorkOSAuthPasswordRequest) => {
+      return ipcRenderer.invoke(WORKOS_AUTH_PASSWORD_SIGN_UP_CHANNEL, request) as Promise<BrowserShellWorkOSAuthPasswordResult>
+    },
+    verifyEmail: (request: BrowserShellWorkOSAuthVerifyEmailRequest) => {
+      return ipcRenderer.invoke(WORKOS_AUTH_VERIFY_EMAIL_CHANNEL, request) as Promise<BrowserShellWorkOSAuthPasswordResult>
+    },
+    signOut: () => {
+      return ipcRenderer.invoke(WORKOS_AUTH_SIGN_OUT_CHANNEL) as Promise<BrowserShellWorkOSAuthActionResult>
+    },
+    onChanged: (callback: (session: BrowserShellWorkOSAuthSession) => void) => {
+      const handler = (_event: IpcRendererEvent, session: BrowserShellWorkOSAuthSession) => {
+        callback(session)
+      }
+      ipcRenderer.on(WORKOS_AUTH_CHANGED_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(WORKOS_AUTH_CHANGED_EVENT, handler)
+      }
+    },
   },
+
   getAgentAuthStatuses: () => {
     return ipcRenderer.invoke(AGENT_AUTH_GET_STATUSES_CHANNEL) as Promise<BrowserShellAgentAuthStatuses>
   },
@@ -1626,6 +1784,10 @@ export const browserShell = {
   saveChatHistory: (request: ChatHistorySaveRequest) => {
     return ipcRenderer.invoke(CHAT_HISTORY_SAVE_CHANNEL, request) as Promise<void>
   },
+  upsertChatConversations: (request: ChatConversationsUpsertRequest) => {
+    return ipcRenderer.invoke(CHAT_CONVERSATIONS_UPSERT_CHANNEL, request) as Promise<ChatConversationsUpsertResponse>
+  },
+  onOpenChatFromHistory,
   generateChatTitle: (request: GenerateChatTitleRequest) => {
     return ipcRenderer.invoke(CHAT_TITLE_GENERATE_CHANNEL, request) as Promise<GenerateChatTitleResponse>
   },
@@ -1688,6 +1850,18 @@ export const browserShell = {
         request,
       ) as Promise<ProjectGitBranchDiffFilesResponse>
     },
+    turnDiffEnumerate: (request: ProjectGitTurnDiffEnumerateRequest) => {
+      return ipcRenderer.invoke(
+        PROJECT_GIT_TURN_DIFF_ENUMERATE_CHANNEL,
+        request,
+      ) as Promise<ProjectGitTurnDiffEnumerateResponse>
+    },
+    turnDiffFiles: (request: ProjectGitTurnDiffFilesRequest) => {
+      return ipcRenderer.invoke(
+        PROJECT_GIT_TURN_DIFF_FILES_CHANNEL,
+        request,
+      ) as Promise<ProjectGitTurnDiffFilesResponse>
+    },
     openFile: (request: ProjectGitOpenFileRequest) => {
       return ipcRenderer.invoke(PROJECT_GIT_OPEN_FILE_CHANNEL, request) as Promise<ProjectGitOpenFileResponse>
     },
@@ -1696,6 +1870,9 @@ export const browserShell = {
     },
     unwatchChanges: (request: ProjectGitUnwatchChangesRequest) => {
       return ipcRenderer.invoke(PROJECT_GIT_UNWATCH_CHANGES_CHANNEL, request) as Promise<ProjectGitUnwatchChangesResponse>
+    },
+    reportHeightTrace: (payload: Record<string, unknown>) => {
+      ipcRenderer.send(PROJECT_GIT_HEIGHT_TRACE_CHANNEL, payload)
     },
     onChanged: (callback: (payload: ProjectGitChangedEvent) => void) => {
       const handler = (_event: IpcRendererEvent, payload: ProjectGitChangedEvent) => {
@@ -1722,6 +1899,58 @@ export const browserShell = {
       ) as Promise<ProjectGitStatusResponse>
     },
   },
+  worktrees: {
+    create: (request: BrowserShellCreateWorktreeRequest) => {
+      return ipcRenderer.invoke(WORKTREE_CREATE_CHANNEL, request) as Promise<BrowserShellCreateWorktreeResponse>
+    },
+    createWithDialog: (request: BrowserShellCreateWorktreeWithDialogRequest) => {
+      return ipcRenderer.invoke(
+        WORKTREE_CREATE_WITH_DIALOG_CHANNEL,
+        request,
+      ) as Promise<BrowserShellCreateWorktreeWithDialogResponse>
+    },
+    list: () => {
+      return ipcRenderer.invoke(WORKTREE_LIST_CHANNEL) as Promise<BrowserShellListWorktreesResponse>
+    },
+    delete: (request: BrowserShellDeleteWorktreeRequest) => {
+      return ipcRenderer.invoke(WORKTREE_DELETE_CHANNEL, request) as Promise<BrowserShellDeleteWorktreeResponse>
+    },
+    deleteWithConfirmation: (request: BrowserShellDeleteWorktreeWithConfirmationRequest) => {
+      return ipcRenderer.invoke(
+        WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL,
+        request,
+      ) as Promise<BrowserShellDeleteWorktreeWithConfirmationResponse>
+    },
+  },
+  recentWorkspaces: {
+    list: () => {
+      return ipcRenderer.invoke(RECENT_WORKSPACES_LIST_CHANNEL) as Promise<BrowserShellRecentWorkspacesResponse>
+    },
+    record: (request: BrowserShellRecordRecentWorkspaceRequest) => {
+      return ipcRenderer.invoke(
+        RECENT_WORKSPACES_RECORD_CHANNEL,
+        request,
+      ) as Promise<BrowserShellRecentWorkspacesResponse>
+    },
+    remove: (request: BrowserShellRemoveRecentWorkspaceRequest) => {
+      return ipcRenderer.invoke(
+        RECENT_WORKSPACES_REMOVE_CHANNEL,
+        request,
+      ) as Promise<BrowserShellRecentWorkspacesResponse>
+    },
+    clear: () => {
+      return ipcRenderer.invoke(RECENT_WORKSPACES_CLEAR_CHANNEL) as Promise<BrowserShellRecentWorkspacesResponse>
+    },
+    onChanged: (callback: (payload: BrowserShellRecentWorkspacesResponse) => void) => {
+      const handler = (_event: IpcRendererEvent, payload: BrowserShellRecentWorkspacesResponse) => {
+        callback(payload)
+      }
+      ipcRenderer.on(RECENT_WORKSPACES_CHANGED_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(RECENT_WORKSPACES_CHANGED_EVENT, handler)
+      }
+    },
+  },
   terminal: ({
     start: (request: BrowserShellTerminalStartRequest) => {
       return ipcRenderer.invoke(TERMINAL_START_CHANNEL, request) as Promise<BrowserShellTerminalStartResponse>
@@ -1734,6 +1963,9 @@ export const browserShell = {
     },
     stop: (request: BrowserShellTerminalStopRequest) => {
       return ipcRenderer.invoke(TERMINAL_STOP_CHANNEL, request) as Promise<BrowserShellTerminalActionResponse>
+    },
+    stopSession: (request: BrowserShellTerminalStopSessionRequest) => {
+      return ipcRenderer.invoke(TERMINAL_STOP_SESSION_CHANNEL, request) as Promise<BrowserShellTerminalActionResponse>
     },
     list: (request?: BrowserShellTerminalListRequest) => {
       return ipcRenderer.invoke(TERMINAL_LIST_CHANNEL, request) as Promise<BrowserShellTerminalSnapshot[]>

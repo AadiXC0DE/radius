@@ -1,6 +1,6 @@
 import { protocol } from 'electron'
 
-export const BROWSER_SHELL_SCHEME = 'browser-shell'
+export const BROWSER_SHELL_SCHEME = 'sol'
 
 export const BROWSER_SHELL_SCHEME_PRIVILEGES: Electron.Privileges = {
   standard: true,
@@ -19,7 +19,7 @@ function getRegisteredSchemes(): Set<string> {
   return globalObject[GLOBAL_KEY] as Set<string>
 }
 
-// Must run before any other browser-shell imports can construct or parse URLs.
+// Must run before any other Sol internal-page imports can construct or parse URLs.
 // Chromium DCHECKs if privileged schemes are added after the URL registries are
 // used, so keep this module dependency-free apart from Electron's protocol API.
 export function registerBrowserShellSchemeAsPrivileged(): void {

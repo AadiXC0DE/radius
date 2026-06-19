@@ -1,10 +1,14 @@
 import { createExternalStore } from '../../../shared/state/create-external-store.ts'
+import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 
 export type BrowserShellTabExtras = {
   activeConversationId?: string
   profileId?: string
   projectPath?: string
   projectLabel?: string
+  workspaceKind?: BrowserShellWorkspaceKind
+  workspaceId?: string
+  sourceProjectPath?: string
   browsingSessionId?: string
   persistenceRootPath?: string
   git?: {

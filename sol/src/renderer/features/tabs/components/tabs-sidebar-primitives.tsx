@@ -1,5 +1,7 @@
 import type { DragEvent as ReactDragEvent } from 'react'
+import { TabAudioIndicator } from '@renderer/features/tabs/components/tab-audio-indicator'
 import { getRenderableFaviconSrc } from '@renderer/shared/lib/favicon-cache'
+import { isSolInternalPageFavicon } from '@renderer/features/tabs/lib/chat-page-favicon'
 
 type SidebarFaviconVariant = 'group-chip' | 'normal' | 'split'
 
@@ -22,6 +24,7 @@ function preventSidebarFaviconDrag(event: ReactDragEvent<HTMLImageElement>): voi
 
 export function SidebarFavicon({ src = '', variant = 'normal' }: SidebarFaviconProps) {
   const faviconSrc = getRenderableFaviconSrc(src)
+  const isSolFavicon = isSolInternalPageFavicon(faviconSrc)
   const className = variant === 'split'
     ? 'tabs-sidebar__split-favicon'
     : variant === 'group-chip'
@@ -31,7 +34,11 @@ export function SidebarFavicon({ src = '', variant = 'normal' }: SidebarFaviconP
   const fallbackOpacity = variant === 'group-chip' ? 0.45 : 0.3
 
   return (
-    <span className={className} data-has-image={faviconSrc ? 'true' : 'false'}>
+    <span
+      className={className}
+      data-has-image={faviconSrc ? 'true' : 'false'}
+      data-sol-internal-favicon={isSolFavicon ? 'true' : undefined}
+    >
       {faviconSrc ? (
         <img src={faviconSrc} alt="" draggable={false} onDragStart={preventSidebarFaviconDrag} />
       ) : (
@@ -49,6 +56,10 @@ export function SidebarCloseIcon() {
       <path d={CLOSE_ICON_PATH} />
     </svg>
   )
+}
+
+export function SidebarAudioIndicator({ audible }: { audible: boolean }) {
+  return <TabAudioIndicator audible={audible} className="tabs-sidebar__audio-indicator" />
 }
 
 export function SidebarGroupFaviconPreview({

@@ -7,9 +7,13 @@ export const PROJECT_GIT_BRANCH_DIFF_ENUMERATE_CHANNEL = 'browser-shell:project-
 export const PROJECT_GIT_BRANCH_DIFF_PATH_SUMMARY_CHANNEL = 'browser-shell:project-git:branch-diff-path-summary'
 export const PROJECT_GIT_BRANCH_DIFF_FILE_CHANNEL = 'browser-shell:project-git:branch-diff-file'
 export const PROJECT_GIT_BRANCH_DIFF_FILES_CHANNEL = 'browser-shell:project-git:branch-diff-files'
+export const PROJECT_GIT_TURN_DIFF_ENUMERATE_CHANNEL = 'browser-shell:project-git:turn-diff-enumerate'
+export const PROJECT_GIT_TURN_DIFF_FILES_CHANNEL = 'browser-shell:project-git:turn-diff-files'
 export const PROJECT_GIT_OPEN_FILE_CHANNEL = 'browser-shell:project-git:open-file'
 export const PROJECT_GIT_WATCH_CHANGES_CHANNEL = 'browser-shell:project-git:watch-changes'
 export const PROJECT_GIT_UNWATCH_CHANGES_CHANNEL = 'browser-shell:project-git:unwatch-changes'
+/** Dev-only diff row-height instrumentation, appended to a JSONL file by the main process. */
+export const PROJECT_GIT_HEIGHT_TRACE_CHANNEL = 'browser-shell:project-git:height-trace'
 export const PROJECT_GIT_CHANGED_EVENT = 'browser-shell:project-git:changed'
 
 export interface ProjectGitStatusRequest {
@@ -204,6 +208,20 @@ export interface ProjectGitBranchDiffEnumerateFile {
   tooLarge?: boolean
   /** Why summary metadata says the body should not render. */
   renderBlockReason?: 'directory' | 'hard-file-limit'
+  /** Exact unified=3 patch shape from enumerate-time hunk headers, when available. */
+  patchHunkStats?: ProjectGitPatchHunkStats | null
+  /** First changed line in the post-edit file, when the agent reported it. */
+  firstChangedLine?: number | null
+}
+
+/** Measured from `@@` hunk headers during enumerate; lets the renderer reserve exact diff body space before the patch loads. */
+export interface ProjectGitPatchHunkStats {
+  /** Number of hunks in the unified=3 patch. */
+  hunkCount: number
+  /** Unified-view line rows: additions + deletions + patch context lines. */
+  lineRowCount: number
+  /** Collapsed-gap separator chips the renderer will draw. */
+  separatorCount: number
 }
 
 export type ProjectGitBranchDiffEnumerateResponse =
@@ -280,7 +298,44 @@ export type ProjectGitBranchDiffFilesItemRequest = Omit<ProjectGitBranchDiffFile
 export interface ProjectGitBranchDiffFilesRequest {
   projectPath: string
   files: ProjectGitBranchDiffFilesItemRequest[]
+  /**
+   * Enumerate-snapshot base commit for branch mode. Lets the main process
+   * produce unified patches with `git diff <oid>` instead of shipping full
+   * file contents.
+   */
+  baseCommitOid?: string | null
 }
+
+export interface ProjectGitTurnDiffEnumerateRequest {
+  projectPath: string
+  turnId: string
+}
+
+export type ProjectGitTurnDiffEnumerateResponse =
+  | {
+      success: true
+      projectPath: string
+      turnId: string
+      isGitRepository: true
+      files: ProjectGitBranchDiffEnumerateFile[]
+    }
+  | {
+      success: false
+      projectPath: string
+      turnId: string
+      isGitRepository: boolean
+      files: []
+      error: string
+      errorType: ProjectGitErrorType
+    }
+
+export interface ProjectGitTurnDiffFilesRequest {
+  projectPath: string
+  turnId: string
+  files: ProjectGitBranchDiffFilesItemRequest[]
+}
+
+export type ProjectGitTurnDiffFilesResponse = ProjectGitBranchDiffFilesResponse
 
 export type ProjectGitBranchDiffFileResponse =
   | {
@@ -289,11 +344,21 @@ export type ProjectGitBranchDiffFileResponse =
       path: string
       mode: ProjectGitDiffMode
       baseBlobOid: string | null
+      /**
+       * Unified git patch for this file (`git diff` output, `--unified=3`).
+       * When set, the content fields are `null` and the renderer parses the
+       * patch instead — payload scales with change size, not file size.
+       */
+      patch?: string | null
       /** UTF-8 contents on the left side, `null` for added files or binaries. */
       baseContent: string | null
       /** UTF-8 contents on the right side, `null` for deleted files or binaries. */
       currentContent: string | null
       isBinary: boolean
+      /** Agent display-oriented diff, preserved for turn-scoped agent edits. */
+      displayDiff?: string | null
+      /** First changed line in the post-edit file, when the agent reported it. */
+      firstChangedLine?: number | null
     }
   | {
       success: false
@@ -301,6 +366,7 @@ export type ProjectGitBranchDiffFileResponse =
       path: string
       mode: ProjectGitDiffMode
       baseBlobOid: string | null
+      patch?: null
       baseContent: null
       currentContent: null
       isBinary: false

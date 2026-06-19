@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { Globe, Layers, LayoutGrid, Pencil, Search, SquareTerminal } from 'lucide-react'
+import { BookOpenText, Globe, Layers, LayoutGrid, Pencil, Search, SquareTerminal } from 'lucide-react'
 import type { ToolItem } from '@inspector/chat-core'
+import { getBrowserHarnessTranscriptTitle } from '@inspector/chat-core/agent/browser-harness'
 
 import {
   generateExploreSummary,
@@ -196,6 +197,436 @@ describe('explore event model', () => {
     expect(payload.visibleJson).toContain('[shown in JavaScript block')
     expect(payload.copyText).toContain('rdap.org/domain/solbrowser.com')
     expect(payload.copyText).toContain('"status": 404')
+  })
+
+  it('keeps a single completed browser harness row expandable even when its label matches the summary', () => {
+    const model = __sharedInterleavedExploreViewTest.buildWorkModel([
+      tool({
+        callId: 'browser-run',
+        toolName: 'browser_run',
+        label: 'Using the browser',
+        status: 'completed',
+        payload: {
+          args: {
+            code: "return document.body?.innerText || ''",
+          },
+          result: {
+            success: {
+              content: [{ type: 'text', text: 'visible text' }],
+              details: { ok: true },
+            },
+          },
+        },
+      }),
+    ])
+
+    expect(__sharedInterleavedExploreViewTest.generateWorkSummary(model)).toBe('Used the browser')
+    expect(__sharedInterleavedExploreViewTest.hasOnlyRedundantSingleDetail(
+      model,
+      'Used the browser',
+      false,
+    )).toBe(false)
+  })
+
+  it('summarizes browser harness work by resolved target', () => {
+    const item = tool({
+      callId: 'browser-run',
+      toolName: 'browser_run',
+      label: 'Using the browser',
+      status: 'completed',
+      payload: {
+        args: {
+          code: "return document.body?.innerText || ''",
+        },
+        result: {
+          success: {
+            content: [{ type: 'text', text: 'visible text' }],
+            details: {
+              tab: {
+                id: 7,
+                webContentsId: 7,
+                targetId: 'wc:7',
+                browserTabId: '12',
+                url: 'https://x.com/home',
+                title: 'X',
+              },
+            },
+          },
+        },
+      },
+    })
+    const model = __sharedInterleavedExploreViewTest.buildWorkModel([item])
+
+    expect(__sharedInterleavedExploreViewTest.generateWorkSummary(model)).toBe('Interacted with x.com')
+    expect(getBrowserHarnessTranscriptTitle(item.toolName, item.status, item.payload)).toBe('Interacted with x.com')
+    expect(getBrowserHarnessTranscriptTitle('browser_navigate', 'started', {
+      args: { url: 'https://www.x.com/explore' },
+    })).toBe('Navigating to x.com')
+  })
+
+  it('opens a single rich file edit directly into its diff panel', () => {
+    const diff = [
+      'diff --git a/src/app.tsx b/src/app.tsx',
+      '--- a/src/app.tsx',
+      '+++ b/src/app.tsx',
+      '@@ -1 +1 @@',
+      '-old',
+      '+new',
+    ].join('\n')
+    const model = __sharedInterleavedExploreViewTest.buildWorkModel([
+      tool({
+        callId: 'edit-rich',
+        toolName: 'edit',
+        label: 'Editing src/app.tsx',
+        payload: {
+          args: { path: 'src/app.tsx' },
+          result: {
+            success: {
+              content: [{ type: 'text', text: 'Successfully replaced 1 block in src/app.tsx.' }],
+              details: {
+                diff,
+                beforeFullFileContent: 'old\n',
+                afterFullFileContent: 'new\n',
+              },
+            },
+          },
+        },
+        tool: { kind: 'edit', protocol: 'native', isExploreLike: true },
+      }),
+    ])
+
+    expect(model.details).toMatchObject([
+      {
+        verb: 'edited',
+        filePath: 'src/app.tsx',
+        fileName: 'app.tsx',
+        plus: 1,
+        minus: 1,
+      },
+    ])
+    expect(__sharedInterleavedExploreViewTest.shouldRenderFileChangeDisclosure(model.details[0])).toBe(true)
+    expect(__sharedInterleavedExploreViewTest.getDirectFileChangeDetail(model)).toBe(model.details[0])
+    expect(__sharedInterleavedExploreViewTest.expandedFileChangeTitle(model.details[0])).toBe('Edited file')
+    expect(__sharedInterleavedExploreViewTest.hasOnlyRedundantSingleDetail(
+      model,
+      'Edited app.tsx +1 -1',
+      false,
+    )).toBe(false)
+  })
+
+  it('treats Pi numbered details.diff edits as rich expandable file changes', () => {
+    const diff = [
+      '     ...',
+      '  36   ariaLabel?: string',
+      '- 37   /** Current mode, accepted for compatibility; styling stays pink across modes. */',
+      '+ 37   /** Current mode, accepted for compatibility; styling stays purple across modes. */',
+      '     ...',
+      '-221     "!bg-pink-500 hover:!bg-pink-600 !text-white !shadow-none"',
+      '+221     "!bg-purple-500 hover:!bg-purple-600 !text-white !shadow-none"',
+      '     ...',
+    ].join('\n')
+    const model = __sharedInterleavedExploreViewTest.buildWorkModel([
+      tool({
+        callId: 'edit-numbered',
+        toolName: 'edit',
+        label: 'Editing src/renderer/features/agents/components/agent-send-button.tsx',
+        payload: {
+          args: { path: 'src/renderer/features/agents/components/agent-send-button.tsx' },
+          result: {
+            success: {
+              content: [{ type: 'text', text: 'Successfully replaced 2 block(s) in src/renderer/features/agents/components/agent-send-button.tsx.' }],
+              details: {
+                diff,
+                firstChangedLine: 37,
+              },
+            },
+          },
+        },
+        tool: { kind: 'edit', protocol: 'native', isExploreLike: true },
+      }),
+    ])
+
+    expect(model.details).toMatchObject([
+      {
+        verb: 'edited',
+        filePath: 'src/renderer/features/agents/components/agent-send-button.tsx',
+        fileName: 'agent-send-button.tsx',
+        plus: 2,
+        minus: 2,
+      },
+    ])
+    expect(__sharedInterleavedExploreViewTest.shouldRenderFileChangeDisclosure(model.details[0])).toBe(true)
+    expect(__sharedInterleavedExploreViewTest.getDirectFileChangeDetail(model)).toBe(model.details[0])
+  })
+
+  it('only underlines file links on direct filename hover', () => {
+    const className = __sharedInterleavedExploreViewTest.fileLinkClassName
+
+    expect(className).toContain('hover:underline')
+    expect(className).toContain('focus-visible:underline')
+    expect(className).not.toContain('group-hover')
+  })
+
+  it('keeps status-only writes as a single non-expandable file row', () => {
+    const model = __sharedInterleavedExploreViewTest.buildWorkModel([
+      tool({
+        callId: 'write-status-only',
+        toolName: 'write',
+        label: 'Writing src/generated/pi-fixture.ts',
+        payload: {
+          args: {
+            path: 'src/generated/pi-fixture.ts',
+            content: "export const source = 'pi-editing-events'\n",
+          },
+          result: {
+            success: {
+              content: [{
+                type: 'text',
+                text: 'Successfully wrote 44 bytes to src/generated/pi-fixture.ts',
+              }],
+            },
+          },
+          streamingOutput: 'Successfully wrote 44 bytes to src/generated/pi-fixture.ts',
+        },
+        tool: { kind: 'write', protocol: 'native', isExploreLike: true },
+      }),
+    ])
+
+    expect(model.details).toMatchObject([
+      {
+        verb: 'created',
+        fileName: 'pi-fixture.ts',
+      },
+    ])
+    expect(__sharedInterleavedExploreViewTest.shouldRenderFileChangeDisclosure(model.details[0])).toBe(false)
+    expect(__sharedInterleavedExploreViewTest.getDirectFileChangeDetail(model)).toBeNull()
+    expect(__sharedInterleavedExploreViewTest.hasOnlyRedundantSingleDetail(
+      model,
+      'Created pi-fixture.ts',
+      false,
+    )).toBe(true)
+  })
+
+  it('uses a generic created file title for expanded single rich writes', () => {
+    const model = __sharedInterleavedExploreViewTest.buildWorkModel([
+      tool({
+        callId: 'write-rich-new-file',
+        toolName: 'write',
+        label: 'Writing src/generated/new-fixture.ts',
+        payload: {
+          args: {
+            path: 'src/generated/new-fixture.ts',
+            content: "export const source = 'created-file'\n",
+          },
+          result: {
+            success: {
+              newFile: true,
+              diffString: [
+                'diff --git a/src/generated/new-fixture.ts b/src/generated/new-fixture.ts',
+                '--- /dev/null',
+                '+++ b/src/generated/new-fixture.ts',
+                '@@ -0,0 +1 @@',
+                "+export const source = 'created-file'",
+              ].join('\n'),
+              afterFullFileContent: "export const source = 'created-file'\n",
+            },
+          },
+        },
+        tool: { kind: 'write', protocol: 'native', isExploreLike: true },
+      }),
+    ])
+
+    expect(model.details).toMatchObject([
+      {
+        verb: 'created',
+        fileName: 'new-fixture.ts',
+        plus: 1,
+      },
+    ])
+    expect(__sharedInterleavedExploreViewTest.shouldRenderFileChangeDisclosure(model.details[0])).toBe(true)
+    expect(__sharedInterleavedExploreViewTest.getDirectFileChangeDetail(model)).toBe(model.details[0])
+    expect(__sharedInterleavedExploreViewTest.expandedFileChangeTitle(model.details[0])).toBe('Created file')
+  })
+
+  it('does not treat edit success status text as file contents', () => {
+    const model = __sharedInterleavedExploreViewTest.buildWorkModel([
+      tool({
+        callId: 'edit-status-only',
+        toolName: 'edit',
+        label: 'Editing src/renderer/features/agents/components/agent-send-button.tsx',
+        payload: {
+          args: { path: 'src/renderer/features/agents/components/agent-send-button.tsx' },
+          result: {
+            success: {
+              content: [{
+                type: 'text',
+                text: 'Successfully replaced 2 block(s) in src/renderer/features/agents/components/agent-send-button.tsx',
+              }],
+            },
+          },
+          streamingOutput: 'Successfully replaced 2 block(s) in src/renderer/features/agents/components/agent-send-button.tsx',
+        },
+        tool: { kind: 'edit', protocol: 'native', isExploreLike: true },
+      }),
+    ])
+
+    expect(model.details).toMatchObject([
+      {
+        verb: 'edited',
+        fileName: 'agent-send-button.tsx',
+      },
+    ])
+    expect(model.details[0].plus).toBeUndefined()
+    expect(model.details[0].minus).toBeUndefined()
+    expect(__sharedInterleavedExploreViewTest.shouldRenderFileChangeDisclosure(model.details[0])).toBe(false)
+    expect(__sharedInterleavedExploreViewTest.getDirectFileChangeDetail(model)).toBeNull()
+    expect(__sharedInterleavedExploreViewTest.hasOnlyRedundantSingleDetail(
+      model,
+      'Edited agent-send-button.tsx',
+      false,
+    )).toBe(true)
+  })
+
+  it('keeps sed reads in the command detail lane', () => {
+    const command = "sed -n '1,120p' sol/src/renderer/features/tabs/components/tabs-bar.tsx"
+    const model = __sharedInterleavedExploreViewTest.buildWorkModel([
+      tool({
+        callId: 'sed-read',
+        toolName: 'Read',
+        label: 'Reading tabs-bar.tsx:1-120',
+        payload: {
+          args: { command },
+          result: {
+            success: {
+              command,
+              stdout: 'file contents',
+              stderr: '',
+              exitCode: 0,
+            },
+          },
+        },
+        tool: { kind: 'read', protocol: 'bash', isExploreLike: true, command },
+      }),
+    ])
+
+    expect(model.details).toMatchObject([
+      {
+        verb: 'ran',
+        label: command,
+      },
+    ])
+    expect(__sharedInterleavedExploreViewTest.shouldRenderCommandShellDisclosure(model.details[0])).toBe(true)
+    expect(__sharedInterleavedExploreViewTest.generateWorkSummary(model)).toBe('Ran 1 command')
+  })
+
+  it('keeps list-only shell exploration expandable with command metadata', () => {
+    const command = 'ls -la packages/chat-ui/src'
+    const model = __sharedInterleavedExploreViewTest.buildWorkModel([
+      tool({
+        callId: 'list-files',
+        toolName: 'CodexCommandExec',
+        label: 'Listed files',
+        payload: {
+          args: { command },
+          result: {
+            success: {
+              command,
+              stdout: 'agent-items\nhelpers\ntools\n',
+              stderr: '',
+              exitCode: 0,
+            },
+          },
+        },
+        tool: { kind: 'terminal', protocol: 'bash', isExploreLike: true, command },
+      }),
+    ])
+
+    expect(model.details).toMatchObject([
+      {
+        verb: 'listed',
+        label: 'files',
+      },
+    ])
+    expect(__sharedInterleavedExploreViewTest.generateWorkSummary(model)).toBe('Listed files')
+    expect(__sharedInterleavedExploreViewTest.hasOnlyRedundantSingleDetail(
+      model,
+      'Listed files',
+      false,
+    )).toBe(false)
+    expect(__sharedInterleavedExploreViewTest.getDirectCommandShellDetail(model)).toMatchObject({
+      verb: 'listed',
+      label: 'files',
+    })
+    expect(__sharedInterleavedExploreViewTest.shouldRenderCommandShellDisclosure(model.details[0])).toBe(true)
+    expect(__sharedInterleavedExploreViewTest.commandOutputFromTool(model.details[0].tool!)).toMatchObject({
+      command,
+      output: 'agent-items\nhelpers\ntools\n',
+      exitCode: 0,
+      hasError: false,
+    })
+  })
+
+  it('summarizes memory file reads without exposing implementation filenames', () => {
+    const model = __sharedInterleavedExploreViewTest.buildWorkModel([
+      tool({
+        callId: 'memory-read',
+        toolName: 'Read',
+        label: 'Read 2026-06-04T06-30-41-000Z-chat-ui-edit-rows.md',
+        payload: {
+          args: {
+            path: '/Users/test/.codex/memories/rollout_summaries/2026-06-04T06-30-41-000Z-chat-ui-edit-rows.md',
+          },
+        },
+        tool: { kind: 'read', protocol: 'native', isExploreLike: true },
+      }),
+    ])
+
+    expect(model.details).toMatchObject([
+      {
+        verb: 'explored',
+        label: 'memory',
+        isMemoryRead: true,
+      },
+    ])
+    expect(__sharedInterleavedExploreViewTest.shouldRenderCommandShellDisclosure(model.details[0])).toBe(false)
+    expect(__sharedInterleavedExploreViewTest.activityIconForDetail(model.details[0])).toBe(BookOpenText)
+    expect(__sharedInterleavedExploreViewTest.activityIconForWorkModel(model, model.details[0], false)).toBe(BookOpenText)
+    expect(__sharedInterleavedExploreViewTest.generateWorkSummary(model)).toBe('Read memory')
+  })
+
+  it('keeps memory sed reads in the memory detail lane', () => {
+    const command = "sed -n '1,120p' /Users/test/.codex/memories/MEMORY.md"
+    const model = __sharedInterleavedExploreViewTest.buildWorkModel([
+      tool({
+        callId: 'memory-sed-read',
+        toolName: 'Bash',
+        label: 'Reading MEMORY.md:1-120',
+        payload: {
+          args: { command },
+          result: {
+            success: {
+              command,
+              stdout: 'memory contents',
+              stderr: '',
+              exitCode: 0,
+            },
+          },
+        },
+        tool: { kind: 'terminal', protocol: 'bash', isExploreLike: true, command },
+      }),
+    ])
+
+    expect(model.details).toMatchObject([
+      {
+        verb: 'explored',
+        label: 'memory',
+        isMemoryRead: true,
+      },
+    ])
+    expect(__sharedInterleavedExploreViewTest.shouldRenderCommandShellDisclosure(model.details[0])).toBe(false)
+    expect(__sharedInterleavedExploreViewTest.activityIconForDetail(model.details[0])).toBe(BookOpenText)
+    expect(__sharedInterleavedExploreViewTest.activityIconForWorkModel(model, model.details[0], true)).toBe(BookOpenText)
+    expect(__sharedInterleavedExploreViewTest.generateWorkSummary(model)).toBe('Read memory')
   })
 
   it('redacts browser screenshot image data, typed text, and clipboard text in expanded rows', () => {

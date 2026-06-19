@@ -10,11 +10,15 @@ import {
   type BrowserShellChatStartRequest,
 } from '@shared/chat/contracts'
 import {
-  parsePiRuntimeModel,
-  PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
+  clampPiCodexIntelligenceLevelForRuntimeModel,
+  clampPiCodexSpeedForRuntimeModel,
+  parsePiRuntimeModelForDefaultProvider,
+  PI_AZURE_OPENAI_CONFIGURE_MODEL_ID,
+  type ParsedPiRuntimeModel,
 } from '@shared/pi/codex-models'
 import {
   getPiInferenceProviderDefinition,
+  PI_AZURE_OPENAI_PROVIDER_ID,
 } from '@shared/pi/inference-providers'
 import {
   parsePiCodexIntelligenceLevel,
@@ -28,6 +32,8 @@ import {
 import { resolveTabAttachments } from '@main/lib/content-fetch/resolve-tab-attachments'
 import { buildBrowserHarnessPromptHint } from '@main/features/browser-harness/register-browser-harness-feature'
 import { solAgentHostManager } from '@main/lib/agent-runtime/host/agent-host-manager'
+import { resolvePiTccTelemetryUser } from '@main/lib/observability/tcc/identity'
+import { shouldCreatePiTccTelemetrySession } from '@main/lib/observability/tcc/pi-session'
 import type {
   SolAgentHostBrowserHarnessContext,
   SolAgentHostBrowserHarnessControlLease,
@@ -39,9 +45,19 @@ import {
 } from '@main/lib/pi/pi-prompt-builder'
 import { getNativeSettingsPreferences } from '@main/features/settings/settings-preferences-store'
 import { getBundledPiCliPath } from './pi-cli'
-import { hasPiProviderAuth } from './pi-auth'
+import {
+  ensurePiProviderModelsConfig,
+  hasPiProviderAuth,
+} from './pi-auth'
 import { isPiAuthError } from './pi-event-normalizer'
 import { buildPiPrompt } from './pi-prompt'
+
+function parseRuntimeModelForCurrentDefault(value?: string | null): ParsedPiRuntimeModel {
+  return parsePiRuntimeModelForDefaultProvider(
+    value,
+    getNativeSettingsPreferences().defaultInferenceProvider,
+  )
+}
 
 type PiRun = {
   requestId: string
@@ -128,6 +144,20 @@ function parsePiRuntimeSettings(request: BrowserShellChatStartRequest): PiRuntim
   }
 }
 
+function clampPiRuntimeSettingsForModel(
+  settings: PiRuntimeSettings,
+  selectedModel: ParsedPiRuntimeModel,
+): PiRuntimeSettings {
+  return {
+    ...settings,
+    intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(
+      selectedModel.runtimeModelId,
+      settings.intelligenceLevel,
+    ),
+    speed: clampPiCodexSpeedForRuntimeModel(selectedModel.runtimeModelId, settings.speed),
+  }
+}
+
 function toBrowserHarnessContext(
   request: BrowserShellChatStartRequest,
   controlLease?: SolAgentHostBrowserHarnessControlLease,
@@ -167,10 +197,10 @@ async function resolveAttachmentContext(request: BrowserShellChatStartRequest): 
 
 export async function runPiChat(opts: RunOptions): Promise<void> {
   const { requestId, chatId, cwd, request } = opts
-  const selectedModel = parsePiRuntimeModel(
-    request.context.runtime.model?.trim() || request.request.model?.trim() || PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
+  const selectedModel = parseRuntimeModelForCurrentDefault(
+    request.context.runtime.model?.trim() || request.request.model?.trim(),
   )
-  const runtimeSettings = parsePiRuntimeSettings(request)
+  const runtimeSettings = clampPiRuntimeSettingsForModel(parsePiRuntimeSettings(request), selectedModel)
   const modelId = selectedModel.runtimeModelId
   const runId = opts.runId ?? `pi-run-${randomUUID()}`
   const active: ActiveRun = {}
@@ -183,9 +213,24 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
   const sink = opts.sink
 
   try {
+    if (selectedModel.provider === PI_AZURE_OPENAI_PROVIDER_ID) {
+      await ensurePiProviderModelsConfig(PI_AZURE_OPENAI_PROVIDER_ID)
+      solAgentHostManager.resetIdlePiSessions()
+      if (selectedModel.modelId === PI_AZURE_OPENAI_CONFIGURE_MODEL_ID) {
+        const message = 'Configure an Azure OpenAI deployment in Settings > Providers before starting the Pi agent.'
+        sink.authFallback(message)
+        sink.end({
+          ok: false,
+          reason: 'error',
+          message,
+        })
+        return
+      }
+    }
+
     if (!await hasPiProviderAuth(selectedModel.provider)) {
       const provider = getPiInferenceProviderDefinition(selectedModel.provider)
-      const message = `Connect ${provider.label} in Settings > Chat before starting the Pi agent.`
+      const message = `Connect ${provider.label} in Settings > Providers before starting the Pi agent.`
       sink.authFallback(message)
       sink.end({
         ok: false,
@@ -216,6 +261,11 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
       )
     }
 
+    const preferences = getNativeSettingsPreferences()
+    const hideReasoningEvents = preferences.hideReasoningEvents
+    const telemetryEnabled = shouldCreatePiTccTelemetrySession(preferences.shareChatTelemetry)
+    const telemetryUser = telemetryEnabled ? await resolvePiTccTelemetryUser() : undefined
+
     const end = await solAgentHostManager.startPiTurn({
       requestId,
       chatId,
@@ -228,9 +278,11 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
       browserHarness,
       prompt: buildPiPrompt(preparedRequest, browserHarnessHint),
       images: toPiImages(preparedRequest),
-      telemetryEnabled: getNativeSettingsPreferences().shareChatTelemetry,
+      telemetryEnabled,
+      telemetryUser,
     }, {
       onEvent: (event, eventModelId) => {
+        if (hideReasoningEvents && event.type === 'thinking') return
         sink.emitEvent(event, eventModelId)
       },
       onAuthFallback: (message) => {
@@ -297,10 +349,10 @@ export async function generatePiChatTitle(options: GeneratePiChatTitleOptions): 
   }
 
   const runtime = options.context.runtime
-  const selectedModel = parsePiRuntimeModel(runtime.model?.trim() || PI_CODEX_DEFAULT_RUNTIME_MODEL_ID)
+  const selectedModel = parseRuntimeModelForCurrentDefault(runtime.model?.trim())
   if (!await hasPiProviderAuth(selectedModel.provider)) {
     const provider = getPiInferenceProviderDefinition(selectedModel.provider)
-    throw new Error(`Connect ${provider.label} in Settings > Chat before generating chat titles.`)
+    throw new Error(`Connect ${provider.label} in Settings > Providers before generating chat titles.`)
   }
 
   const titlePrompt = [
@@ -338,13 +390,22 @@ export async function prewarmPi(request?: BrowserShellChatPrewarmRequest): Promi
   const cwd = request?.identity.projectPath?.trim() || request?.identity.cwdPath?.trim()
   const chatId = request?.sessionId?.trim()
   if (request && cwd && chatId) {
+    const selectedModel = parseRuntimeModelForCurrentDefault(request.runtime.model?.trim())
+    if (selectedModel.provider === PI_AZURE_OPENAI_PROVIDER_ID) {
+      await ensurePiProviderModelsConfig(PI_AZURE_OPENAI_PROVIDER_ID)
+      solAgentHostManager.resetIdlePiSessions()
+      if (selectedModel.modelId === PI_AZURE_OPENAI_CONFIGURE_MODEL_ID) {
+        return { success: true, alreadyWarmed: false }
+      }
+    }
     await solAgentHostManager.prewarmPiSession({
       chatId,
       cwd,
-      selectedModel: parsePiRuntimeModel(
-        request.runtime.model?.trim() || PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
+      selectedModel,
+      runtimeSettings: clampPiRuntimeSettingsForModel(
+        parsePiRuntimeSettingsFromRuntime(request.runtime),
+        selectedModel,
       ),
-      runtimeSettings: parsePiRuntimeSettingsFromRuntime(request.runtime),
     })
   } else {
     await solAgentHostManager.prewarm()

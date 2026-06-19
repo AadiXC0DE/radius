@@ -48,10 +48,14 @@ test('Sol packages runtime dependencies used by production main-process agents',
   ) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> }
   const builder = await readFile(join(repoRoot, 'sol/electron-builder.yml'), 'utf8')
   const lockfile = await readFile(join(repoRoot, 'pnpm-lock.yaml'), 'utf8')
+  const piCli = await readFile(join(repoRoot, 'sol/src/main/lib/pi/pi-cli.ts'), 'utf8')
   const solImporter = lockfile.match(/^ {2}sol:\n([\s\S]*?)(?=^ {2}\S|\npackages:)/m)?.[1] ?? ''
+  const piCodingAgentVersion = packageJson.dependencies?.['@earendil-works/pi-coding-agent']
+  const piCodingAgentConstant = piCli.match(/export const PI_CODING_AGENT_VERSION = '([^']+)'/)?.[1]
 
-  assert.equal(packageJson.dependencies?.['@earendil-works/pi-coding-agent'], '0.74.0')
-  assert.equal(packageJson.dependencies?.['@earendil-works/pi-ai'], '0.74.0')
+  assert.equal(piCodingAgentVersion, '0.79.1')
+  assert.equal(piCodingAgentConstant, piCodingAgentVersion)
+  assert.equal(packageJson.dependencies?.['@earendil-works/pi-ai'], '0.79.1')
   assert.equal(packageJson.dependencies?.['better-sqlite3'], undefined)
   assert.equal(packageJson.dependencies?.['rope-sequence'], undefined)
   assert.equal(packageJson.devDependencies?.['@types/better-sqlite3'], undefined)
@@ -65,11 +69,11 @@ test('Sol packages runtime dependencies used by production main-process agents',
   assert.match(builder, /dmg:\n(?:[\s\S]*?\n)? {2}icon: resources\/build\/icons\/sol-prod\.icns/)
   assert.match(
     solImporter,
-    /'@earendil-works\/pi-coding-agent':[\s\S]*specifier: 0\.74\.0/,
+    /'@earendil-works\/pi-coding-agent':[\s\S]*specifier: 0\.79\.1/,
   )
   assert.match(
     solImporter,
-    /'@earendil-works\/pi-ai':[\s\S]*specifier: 0\.74\.0/,
+    /'@earendil-works\/pi-ai':[\s\S]*specifier: 0\.79\.1/,
   )
   assert.doesNotMatch(solImporter, /better-sqlite3/)
   assert.doesNotMatch(solImporter, /rope-sequence/)
@@ -191,12 +195,15 @@ test('Sol applies Codex intelligence and speed settings through Pi', async () =>
 
   assert.match(runner, /parsePiRuntimeSettings/)
   assert.match(runner, /runtimeSettings/)
-  assert.match(host, /ensurePiThinkingLevel\(session, message\.runtimeSettings\.intelligenceLevel\)/)
+  assert.match(host, /clampRuntimeSettingsForSelectedModel\(message\.runtimeSettings, message\.selectedModel\)/)
+  assert.match(host, /ensurePiThinkingLevel\((?:session|activeSession), runtimeSettings\.intelligenceLevel\)/)
   assert.match(host, /type: 'set_thinking_level'/)
-  assert.match(host, /writePiRuntimeOptions\((?:session|activeSession), message\.runtimeSettings, message\.browserHarness\)/)
+  assert.match(host, /writePiRuntimeOptions\((?:session|activeSession), runtimeSettings, message\.selectedModel/)
   assert.match(runtimeExtension, /INSPECTOR_PI_RUNTIME_OPTIONS_FILE/)
   assert.match(runtimeExtension, /before_provider_request/)
-  assert.match(runtimeExtension, /service_tier: 'priority'/)
+  assert.match(runtimeExtension, /supportsPrioritySpeed === true/)
+  assert.match(runtimeExtension, /serviceTierForPiSpeed\(options\.speed\)/)
+  assert.match(runtimeExtension, /speed === 'fast' \? 'priority' : 'default'/)
 })
 
 test('Sol runs Pi through a long-lived background agent host sidecar', async () => {
@@ -224,11 +231,13 @@ test('Sol runs Pi through a long-lived background agent host sidecar', async () 
   assert.match(host, /const piSessions = new Map<string, PiSession>\(\)/)
   assert.match(host, /activeRuns/)
   assert.match(viteConfig, /'agent-host': resolve\(__dirname, 'src\/main\/lib\/agent-runtime\/host\/agent-host-entry\.ts'\)/)
-  assert.match(viteConfig, /const bundledMainDeps = \['@sandbox-technologies\/release-kit\/desktop', '@sandbox-technologies\/release-kit\/electron', '@inspector\/chat-core'\]/)
-  assert.match(viteConfig, /const bundledPreloadDeps = \['@sandbox-technologies\/release-kit\/desktop', '@inspector\/chat-core', '@sentry\/electron'\]/)
+  assert.match(viteConfig, /const bundledMainDeps = \[[\s\S]*'@sandbox-technologies\/release-kit\/desktop'[\s\S]*'@sandbox-technologies\/release-kit\/electron'[\s\S]*'@inspector\/chat-core'[\s\S]*'@inspector\/contracts'[\s\S]*\]/)
+  assert.match(viteConfig, /const bundledPreloadDeps = \[[\s\S]*'@sandbox-technologies\/release-kit\/desktop'[\s\S]*'@inspector\/chat-core'[\s\S]*'@inspector\/contracts'[\s\S]*'@sentry\/electron'[\s\S]*\]/)
   assert.match(viteConfig, /externalizeDepsPlugin\(\{ exclude: bundledMainDeps \}\)/)
   assert.match(viteConfig, /externalizeDepsPlugin\(\{ exclude: bundledPreloadDeps \}\)/)
+  assert.match(viteConfig, /SOL_VITE_RESOLVE_EXTENSIONS/)
   assert.match(viteAliases, /@inspector\/chat-core\/agent\/browser-harness/)
+  assert.match(viteAliases, /SOL_VITE_RESOLVE_EXTENSIONS = \['\.tsx', '\.ts', '\.jsx', '\.js', '\.mjs', '\.json'\]/)
 })
 
 test('Sol packages Pi runtime with browser harness tools and RPC bridge', async () => {
@@ -244,7 +253,7 @@ test('Sol packages Pi runtime with browser harness tools and RPC bridge', async 
     'utf8',
   )
   const browserHarnessPrompt = await readFile(
-    join(repoRoot, 'sol/assets/prompts/browser-harness-agent-prompt.md'),
+    join(repoRoot, 'sol/assets/default-skills/sol-browser-harness/SKILL.md'),
     'utf8',
   )
   const browserHarnessWorkspace = await readFile(
@@ -278,7 +287,7 @@ test('Sol packages Pi runtime with browser harness tools and RPC bridge', async 
   assert.match(runtimeExtension, /browser_claim_tab/)
   assert.match(runtimeExtension, /browser_run/)
   assert.match(runtimeExtension, /browser_save_skill/)
-  assert.match(runtimeExtension, /name: 'done'/)
+  assert.doesNotMatch(runtimeExtension, /name: 'done'/)
   assert.match(runtimeExtension, /pi\.registerTool/)
   assert.match(runtimeExtension, /parameters: BrowserObserveParams/)
   assert.match(runtimeExtension, /parameters: WebSearchParams/)
@@ -309,7 +318,6 @@ test('Sol packages Pi runtime with browser harness tools and RPC bridge', async 
       'browser_claim_tab',
       'browser_run',
       'browser_save_skill',
-      'done',
     ],
   )
   assert.match(runtimeExtension, /if \(!\(BROWSER_HARNESS_TOOL_NAMES as readonly string\[\]\)\.includes\(definition\.name\)\) continue/)
@@ -319,7 +327,7 @@ test('Sol packages Pi runtime with browser harness tools and RPC bridge', async 
   assert.match(runtimeExtension, /globalThis\.\*/)
   assert.match(runtimeExtension, /executeBrowserHarnessRpcTool/)
   assert.match(runtimeExtension, /content: ToolResult\['content'\] = \[\{ type: 'text', text: toolText\(value\) \}\]/)
-  assert.match(runtimeExtension, /\{ type: 'image', mimeType: record\.mimeType, data: record\.data \}/)
+  assert.match(runtimeExtension, /\{ type: 'image', mimeType: image\.mimeType, data: image\.data \}/)
   assert.match(runtimeExtension, /record\.data\.trim\(\)\.length > 0/)
   assert.match(runtimeExtension, /sanitizeProviderPayloadImages/)
   assert.match(runtimeExtension, /data:image\//)
@@ -328,11 +336,18 @@ test('Sol packages Pi runtime with browser harness tools and RPC bridge', async 
   assert.match(runtimeExtension, /browser_observe: observe the active Sol browser tab/)
   assert.match(runtimeExtension, /agent-system-prompt\.md/)
   assert.match(agentSystemPrompt, /browser-harness-context-message/)
-  assert.match(agentSystemPrompt, /Use existing browser authentication when available/)
+  assert.match(agentSystemPrompt, /Follow the injected Browser Harness system skill/)
+  assert.doesNotMatch(agentSystemPrompt, /The efficient default path is browser_run/)
   assert.match(agentSystemPrompt, /plan-mode-context-message/)
+  assert.match(browserHarnessPrompt, /name: sol-browser-harness/)
+  assert.match(browserHarnessPrompt, /tools:\n  - browser_observe[\s\S]*  - web_search[\s\S]*  - figma_copy_svg/)
   assert.match(browserHarnessPrompt, /## Browser Harness/)
+  assert.match(browserHarnessPrompt, /## Sharing progress updates/)
   assert.match(browserHarnessPrompt, /Prefer browser_run as the efficient Sol path/)
+  assert.match(browserHarnessPrompt, /Use existing browser authentication when available/)
   assert.match(browserHarnessWorkspace, /loadBrowserHarnessAgentPrompt/)
+  assert.match(browserHarnessWorkspace, /loadResolvedSiteSkillPrompts/)
+  assert.match(browserHarnessWorkspace, /BROWSER_HARNESS_SYSTEM_SKILL_ID = 'sol-browser-harness'/)
   assert.doesNotMatch(browserHarnessWorkspace, /'## Browser Harness'/)
   assert.match(piRuntimeBuildScript, /agent-system-prompt\.md/)
   assert.doesNotMatch(browserTools, /browserHarnessToolError/)
@@ -342,7 +357,10 @@ test('Sol packages Pi runtime with browser harness tools and RPC bridge', async 
   assert.doesNotMatch(runtimeExtension, /return \{[\s\S]{0,120}result: await handler/)
   assert.match(runtimeExtension, /INSPECTOR_BROWSER_HARNESS_RPC_URL/)
   assert.match(runtimeExtension, /INSPECTOR_BROWSER_HARNESS_RPC_TOKEN/)
-  assert.match(runtimeExtension, /NORMAL_MODE_TOOLS\.concat\(BROWSER_HARNESS_TOOL_NAMES, HOSTED_WEB_SEARCH_TOOL_NAMES\)/)
+  assert.match(runtimeExtension, /NORMAL_MODE_TOOLS\.concat\(activeBrowserHarnessToolNames\(\)\)/)
+  // Site-specific tools (figma_copy_svg) are only announced on a figma.com tab.
+  assert.match(runtimeExtension, /figma_copy_svg/)
+  assert.match(runtimeExtension, /isFigmaBrowserContext/)
   assert.match(runtimeExtension, /normalizeFilesystemPathKey/)
   assert.match(runtimeExtension, /key\.endsWith\('path'\)/)
   assert.match(runtimeExtension, /'source'/)
@@ -352,8 +370,8 @@ test('Sol packages Pi runtime with browser harness tools and RPC bridge', async 
   assert.match(manager, /browserHarnessRpcServer\.ensureStarted\(\)/)
   assert.match(manager, /INSPECTOR_BROWSER_HARNESS_RPC_URL/)
   assert.match(manager, /INSPECTOR_BROWSER_HARNESS_RPC_TOKEN/)
-  assert.match(host, /writePiRuntimeOptions\((?:session|activeSession), message\.runtimeSettings, message\.browserHarness\)/)
-  assert.match(host, /JSON\.stringify\([\s\S]*?\{ \.\.\.settings, browserHarness \}/)
+  assert.match(host, /writePiRuntimeOptions\((?:session|activeSession), runtimeSettings, message\.selectedModel/)
+  assert.match(host, /JSON\.stringify\(runtimeOptions, null, 2\)/)
   assert.match(runner, /buildBrowserHarnessPromptHint/)
   assert.match(runner, /toBrowserHarnessContext/)
   assert.match(runner, /chatRequest\.currentBrowserTab \?\? request\.context\.currentBrowserTab/)
@@ -385,6 +403,10 @@ test('Sol feeds enabled skills into Pi built-in skill loading', async () => {
     join(repoRoot, 'sol/src/main/lib/skills/skills-service.ts'),
     'utf8',
   )
+  const defaultSkills = await readFile(
+    join(repoRoot, 'sol/src/main/lib/skills/default-skills.ts'),
+    'utf8',
+  )
   const piRuntimeBuildScript = await readFile(
     join(repoRoot, 'sol/scripts/build-pi-runtime-extension.cjs'),
     'utf8',
@@ -409,7 +431,10 @@ test('Sol feeds enabled skills into Pi built-in skill loading', async () => {
   assert.match(skillsService, /export async function loadEnabledSkillPaths/)
   assert.match(skillsService, /join\(skill\.path, 'SKILL\.md'\)/)
   assert.match(skillsService, /getDefaultSkillPaths/)
-  assert.match(skillsService, /captcha-solver/)
+  assert.match(skillsService, /getSolSkillsDir/)
+  assert.match(skillsService, /seedBundledDefaultSkills/)
+  assert.match(defaultSkills, /captcha-solver/)
+  assert.match(defaultSkills, /sol-browser-harness/)
   assert.match(captchaSolverSkill, /name: captcha-solver/)
   assert.match(captchaSolverSkill, /Use the `captcha` global in REPL/)
   assert.match(contracts, /skillPaths\?: string\[\]/)
@@ -452,18 +477,50 @@ test('Sol starts Pi RPC with a background Node runtime instead of the main app e
   )
 
   assert.match(cli, /getPiNodeRuntimeCommand/)
-  assert.match(cli, /npm_node_execpath/)
+  assert.match(cli, /MINIMUM_PI_NODE_RUNTIME_VERSION = '22\.19\.0'/)
+  assert.match(cli, /getCompatibleEnvExecutable\('npm_node_execpath', 'NODE'\)/)
+  assert.match(cli, /isCompatiblePiNodeRuntime\('PATH node', 'node'\)/)
   assert.match(cli, /helperExecPath/)
   assert.match(cli, /ELECTRON_RUN_AS_NODE/)
   assert.match(manager, /const runtime = getPiNodeRuntimeCommand\(\)/)
   assert.match(manager, /spawn\(runtime\.command, \[this\.getHostEntryPath\(\)\]/)
-  assert.match(host, /spawn\(process\.execPath, getPiCliArgs\(pi, sessionDir\)/)
-  assert.match(host, /function getPiCliArgs\(pi: SolAgentHostPiConfig, sessionDir: string\): string\[\]/)
+  assert.match(manager, /nodeRuntimeCommand: runtime\.command/)
+  assert.match(host, /spawn\(pi\.nodeRuntimeCommand, getPiCliArgs\(pi, sessionDir, sessionMode, guardPath\)/)
+  assert.doesNotMatch(host, /spawn\(process\.execPath, getPiCliArgs\(pi, sessionDir, sessionMode, guardPath\)/)
+  assert.match(host, /function getPiCliArgs\(\n  pi: SolAgentHostPiConfig,\n  sessionDir: string,\n  sessionMode: PiSessionMode,\n  guardPath: string \| null,\n\): string\[\]/)
+  // The Pi child must boot with the fatal-signal guard so a native trap
+  // crashes (and reports) instead of livelocking on a signal-exit listener.
+  assert.match(host, /'--require', guardPath/)
+  assert.match(host, /ensurePiFatalSignalGuard\(pi\.sessionsRoot\)/)
   assert.match(runner, /solAgentHostManager\.startPiTurn/)
   assert.match(cli, /PI_CODING_AGENT_DIR: getPiAgentDir\(\)/)
   assert.match(cli, /withPiNodeOptions/)
   assert.match(cli, /NODE_OPTIONS/)
   assert.match(cli, /--experimental-websocket/)
+})
+
+test('Pi runner hides reasoning events for every provider when the setting is enabled', async () => {
+  const runner = await readFile(
+    join(repoRoot, 'sol/src/main/lib/pi/pi-runner.ts'),
+    'utf8',
+  )
+
+  assert.match(
+    runner,
+    /const preferences = getNativeSettingsPreferences\(\)/,
+  )
+  assert.match(
+    runner,
+    /const hideReasoningEvents = preferences\.hideReasoningEvents/,
+  )
+  assert.match(
+    runner,
+    /if \(hideReasoningEvents && event\.type === 'thinking'\) return/,
+  )
+  assert.doesNotMatch(
+    runner,
+    /OPENAI_REASONING_EVENT_PROVIDER_IDS|hideOpenAIReasoningEvents|hideReasoningEvents[\s\S]{0,160}selectedModel\.provider/,
+  )
 })
 
 test('Sol connects inference providers through Pi OAuth instead of asking users to run /login', async () => {
@@ -495,7 +552,7 @@ test('Sol connects inference providers through Pi OAuth instead of asking users 
 
   assert.match(authService, /loginToPiOAuthProvider/)
   assert.match(authService, /shell\.openExternal/)
-  assert.match(authService, /hasPiProviderAuth/)
+  assert.match(authService, /getPiProviderAuthStatus/)
   assert.match(piAuth, /refreshPiOAuthProviderAuth/)
   assert.match(piAuth, /grant_type: 'refresh_token'/)
   assert.match(piAuth, /savePiOAuthProviderAuth\(providerId, refreshed/)
@@ -504,15 +561,23 @@ test('Sol connects inference providers through Pi OAuth instead of asking users 
   assert.match(host, /resetPiSession\(session\)/)
   assert.match(host, /startPiTurn\(message, \{ refreshedAuth: true \}\)/)
   assert.match(runner, /hasPiProviderAuth\(selectedModel\.provider\)/)
-  assert.match(runner, /Connect \$\{provider\.label\} in Settings > Chat/)
+  assert.match(runner, /Connect \$\{provider\.label\} in Settings > Providers/)
   assert.doesNotMatch(authService, /Run \/login inside Pi/)
   assert.match(settings, /Inference Provider/)
   assert.match(settings, /type: 'disconnect-agent'/)
-  assert.match(settings, /buttonStyle: agent\.connected \? 'menu' : 'primary'/)
+  assert.match(settings, /type: 'open-provider-config'/)
+  assert.match(settings, /type: 'open-provider-setup'/)
+  assert.match(settings, /disconnectActionPayload/)
   assert.match(providers, /Codex account/)
   assert.match(providers, /GitHub Copilot/)
-  assert.match(nativeSettings, /Inference Provider/)
-  assert.match(nativeSettings, /Inference Providers/)
+  assert.match(providers, /azure-openai-responses/)
+  assert.match(providers, /Amazon Bedrock/)
+  assert.match(providers, /Custom Providers/)
+  assert.match(piAuth, /ensurePiProviderAuthConfig/)
+  assert.match(piAuth, /ensurePiModelsConfigFile/)
+  assert.match(piAuth, /ensurePiProviderModelsConfig/)
+  assert.match(nativeSettings, /Models available/)
+  assert.doesNotMatch(nativeSettings, /@"Configuration"/)
   assert.doesNotMatch(nativeSettings, /Default Agent/)
   assert.doesNotMatch(nativeSettings, /Connect Agents/)
 })

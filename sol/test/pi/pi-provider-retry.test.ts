@@ -10,6 +10,7 @@ import {
   parseRetryAfterMs,
 } from '../../src/main/lib/pi/pi-provider-errors.ts'
 import {
+  formatProviderRetryNotice,
   PiProviderRetryCoordinator,
   providerRetryKey,
   type PiProviderRetryState,
@@ -68,6 +69,19 @@ test('Pi provider retry coordinator shares cooldown by provider and model', () =
   assert.equal(second.exhausted, false)
   if (second.exhausted) throw new Error('unexpected exhaustion')
   assert.equal(second.delayMs, 2_368)
+})
+
+test('Pi provider retry notice is transcript-friendly status text', () => {
+  assert.equal(
+    formatProviderRetryNotice({
+      key: 'openai/gpt-5.5',
+      attempt: 1,
+      maxRetries: 10,
+      delayMs: 3368,
+      pausedMs: 3368,
+    }),
+    'Waiting for model capacity; retrying in 3.4s (attempt 1/10).',
+  )
 })
 
 test('Pi provider retry coordinator can share cooldown across processes through an append ledger', () => {

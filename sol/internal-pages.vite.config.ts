@@ -10,10 +10,14 @@ import {
   readPackageVersion,
   readSentrySourceMapsEnabled,
 } from './build/sol-vite-sentry.ts'
-import { buildSolViteAliases, SOL_VITE_DEDUPE } from './build/sol-vite-aliases.ts'
+import {
+  buildSolViteAliases,
+  SOL_VITE_DEDUPE,
+  SOL_VITE_RESOLVE_EXTENSIONS,
+} from './build/sol-vite-aliases.ts'
 
-// Each browser-shell internal page is built as its own self-contained bundle so
-// that asset URLs resolve correctly under the `browser-shell://<page>` scheme
+// Each Sol internal page is built as its own self-contained bundle so
+// that asset URLs resolve correctly under the `sol://<page>` scheme
 // (vite's multi-page mode shares an `assets/` dir at outDir root, which would
 // not resolve once mapped through `contentViewPages.registerPage({ directory })`).
 //
@@ -54,6 +58,7 @@ export default defineConfig({
   base: './',
   resolve: {
     alias,
+    extensions: [...SOL_VITE_RESOLVE_EXTENSIONS],
     dedupe: [...SOL_VITE_DEDUPE],
   },
   define: rendererSentryDefines,

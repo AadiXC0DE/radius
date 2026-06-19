@@ -1,12 +1,32 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import type {
+  BrowserShellFileDialogRequest,
+  BrowserShellFileDialogResponse,
+} from '../../src/shared/files/contracts.ts'
 import { TabManager } from '../../src/renderer/features/tabs/runtime/tab-manager.ts'
+
+type PwaLaunchTarget = {
+  appId: string
+  backgroundColor?: string
+  manifestId?: string
+  name?: string
+  scope?: string
+  startUrl?: string
+  themeColor?: string
+}
+
+type FileDialogResponder =
+  | BrowserShellFileDialogResponse
+  | ((
+    request: BrowserShellFileDialogRequest,
+  ) => BrowserShellFileDialogResponse | Promise<BrowserShellFileDialogResponse>)
 
 class FakeWebContents extends EventTarget {
   readonly id: number
   readonly url: string
   isDestroyed = false
-  pwaFindLaunchTarget?: (url: string) => Promise<any>
+  pwaFindLaunchTarget?: (url: string) => Promise<PwaLaunchTarget>
 
   constructor(id: number, url: string) {
     super()
@@ -24,37 +44,76 @@ class FakeWebContents extends EventTarget {
   }
 }
 
-function installFakeWebContentsNamespace() {
+function installFakeWebContentsNamespace(options: {
+  fileDialogResponse?: FileDialogResponder
+} = {}) {
   let nextId = 1
   const created: FakeWebContents[] = []
-  const pwaRequests: Array<{ action: string; request: any }> = []
+  const pwaRequests: Array<{ action: string; request: Record<string, unknown> }> = []
+  const fileDialogRequests: BrowserShellFileDialogRequest[] = []
+  let fileDialogResponse = options.fileDialogResponse ?? { action: 'cancel' }
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
     value: {
       browserShell: {
-        async confirmInstallPwa(request: any) {
+        async showFileDialog(request: BrowserShellFileDialogRequest) {
+          fileDialogRequests.push(request)
+          return typeof fileDialogResponse === 'function'
+            ? fileDialogResponse(request)
+            : fileDialogResponse
+        },
+        async confirmInstallPwa(request: Record<string, unknown>) {
           pwaRequests.push({ action: 'confirm-install', request })
           return { install: true, openAfterInstall: true }
         },
-        async confirmOpenPwaAppWindow(request: any) {
+        async confirmOpenPwaAppWindow(request: Record<string, unknown>) {
           pwaRequests.push({ action: 'confirm', request })
           return { openIn: 'pwa' }
         },
-        async openPwaAppWindow(request: any) {
+        async openPwaAppWindow(request: Record<string, unknown>) {
           pwaRequests.push({ action: 'open', request })
           return { opened: true, windowId: 123 }
         },
       },
       webContents: {
+        createTab(options: { url?: string }) {
+          const wc = new FakeWebContents(nextId++, options.url || 'about:blank')
+          created.push(wc)
+          return wc
+        },
         create(options: { url?: string }) {
           const wc = new FakeWebContents(nextId++, options.url || 'about:blank')
           created.push(wc)
           return wc
         },
+        moveTabs() {},
+        duplicateTab(source: FakeWebContents) {
+          const wc = new FakeWebContents(nextId++, source.url)
+          created.push(wc)
+          return wc
+        },
+        setTabPinned() {},
+        groupTabs() {
+          return 1
+        },
+        ungroupTabs() {},
+        getAll() {
+          return [...created]
+        },
+        fromId(id: number) {
+          return created.find((wc) => wc.id === id) ?? null
+        },
       },
     },
   })
-  return { created, pwaRequests }
+  return {
+    created,
+    fileDialogRequests,
+    pwaRequests,
+    setFileDialogResponse(response: FileDialogResponder) {
+      fileDialogResponse = response
+    },
+  }
 }
 
 test('TabManager opens handle-backed popup events as tabs', () => {
@@ -127,10 +186,87 @@ test('TabManager confirms and opens PWA app-window handoff prompts', async () =>
   assert.equal(pwaRequests[1].request.url, 'https://app.example/page')
 })
 
+test('TabManager routes file-open prompts through the native file dialog bridge', async () => {
+  const { fileDialogRequests } = installFakeWebContentsNamespace({
+    fileDialogResponse: {
+      action: 'select-paths',
+      paths: ['/tmp/photo.png', '/tmp/video.mov'],
+    },
+  })
+  const manager = new TabManager({ defaultUrl: 'about:blank' })
+  const source = manager.open('https://x.com/')
+  let response: unknown = null
+
+  const event = new Event('prompt-request') as Event & {
+    kind?: string
+    origin?: string
+    payload?: unknown
+    respond?: (value: unknown) => Promise<void>
+  }
+  event.kind = 'files-open'
+  event.origin = 'https://x.com'
+  event.payload = {
+    accept: ['image/*', 'video/*'],
+    browserSurface: {
+      type: 'file-open-dialog',
+      permissionKind: 'file-open',
+    },
+    mode: 'open-multiple',
+    multiple: true,
+    title: 'Attach media',
+  }
+  event.respond = async (value) => {
+    response = value
+  }
+  source.dispatchEvent(event)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+
+  assert.deepEqual(fileDialogRequests, [{
+    kind: 'open',
+    origin: 'https://x.com',
+    browserSurface: {
+      type: 'file-open-dialog',
+      permissionKind: 'file-open',
+    },
+    accept: ['image/*', 'video/*'],
+    defaultFileName: undefined,
+    mode: 'open-multiple',
+    multiple: true,
+    title: 'Attach media',
+  }])
+  assert.deepEqual(response, { paths: ['/tmp/photo.png', '/tmp/video.mov'] })
+})
+
+test('TabManager maps cancelled file-open prompts back to FileSelectionCanceled', async () => {
+  installFakeWebContentsNamespace({
+    fileDialogResponse: { action: 'cancel' },
+  })
+  const manager = new TabManager({ defaultUrl: 'about:blank' })
+  const source = manager.open('https://x.com/')
+  let response: unknown = null
+
+  const event = new Event('prompt-request') as Event & {
+    kind?: string
+    origin?: string
+    payload?: unknown
+    respond?: (value: unknown) => Promise<void>
+  }
+  event.kind = 'files-open'
+  event.origin = 'https://x.com'
+  event.payload = { mode: 'open', multiple: false }
+  event.respond = async (value) => {
+    response = value
+  }
+  source.dispatchEvent(event)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+
+  assert.deepEqual(response, { cancelled: true })
+})
+
 test('TabManager confirms page beforeinstallprompt install prompts', async () => {
   const { pwaRequests } = installFakeWebContentsNamespace()
   const manager = new TabManager({ defaultUrl: 'about:blank' })
-  const source = manager.open('https://app.example/start')
+  const source = manager.open('https://app.example/start') as FakeWebContents
   source.pwaFindLaunchTarget = async () => ({
     appId: 'app-1',
     backgroundColor: '#f8fafd',

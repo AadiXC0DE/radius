@@ -6,8 +6,11 @@
  * in `use-contentview-runtime.ts`.
  */
 
-import type { MentionContextDescriptor } from '@inspector/contracts'
+import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '@shared/chat/contracts'
+import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
+
+import { isChatAttachmentPayload } from './newtab-command-table'
 
 type NewtabEventDetailWithTabId = { browserTabId: number }
 export type NewtabNavigationMode = 'push' | 'replace'
@@ -55,6 +58,7 @@ export type NewtabStartChatRequest = NewtabEventDetailWithTabId & {
   runtime?: NewtabRuntimeSelectionRequest
   mentionContexts?: MentionContextDescriptor[]
   htmlContent?: string
+  imageAttachments?: ChatAttachment[]
 }
 export type NewtabAttachFilesRequest = NewtabEventDetailWithTabId
 export type NewtabAttachProjectRequest = NewtabEventDetailWithTabId
@@ -62,6 +66,9 @@ export type NewtabRemoveProjectRequest = NewtabEventDetailWithTabId
 export type NewtabSelectRecentProjectRequest = NewtabEventDetailWithTabId & {
   path: string
   label: string
+  kind?: BrowserShellWorkspaceKind
+  workspaceId?: string
+  sourceProjectPath?: string
 }
 export type NewtabReadyRequest = NewtabEventDetailWithTabId
 
@@ -100,6 +107,12 @@ function isMentionContexts(value: unknown): value is MentionContextDescriptor[] 
   })
 }
 
+function isImageAttachments(value: unknown): value is ChatAttachment[] | undefined {
+  if (value === undefined) return true
+  if (!Array.isArray(value)) return false
+  return value.every(isChatAttachmentPayload)
+}
+
 const startChat = createNewtabEventBridge<NewtabStartChatRequest>(
   'browser-shell:newtab-start-chat',
   (detail): detail is NewtabStartChatRequest =>
@@ -108,7 +121,8 @@ const startChat = createNewtabEventBridge<NewtabStartChatRequest>(
     && isNavigationMode(detail.navigationMode)
     && isRuntimeSelection(detail.runtime)
     && isMentionContexts(detail.mentionContexts)
-    && (detail.htmlContent === undefined || typeof detail.htmlContent === 'string'),
+    && (detail.htmlContent === undefined || typeof detail.htmlContent === 'string')
+    && isImageAttachments(detail.imageAttachments),
 )
 
 const attachProject = createNewtabEventBridge<NewtabAttachProjectRequest>(
@@ -133,7 +147,14 @@ const selectRecentProject = createNewtabEventBridge<NewtabSelectRecentProjectReq
     && typeof detail.path === 'string'
     && detail.path.length > 0
     && typeof detail.label === 'string'
-    && detail.label.length > 0,
+    && detail.label.length > 0
+    && (
+      detail.kind === undefined ||
+      detail.kind === 'project' ||
+      detail.kind === 'worktree'
+    )
+    && (detail.workspaceId === undefined || typeof detail.workspaceId === 'string')
+    && (detail.sourceProjectPath === undefined || typeof detail.sourceProjectPath === 'string'),
 )
 
 const ready = createNewtabEventBridge<NewtabReadyRequest>(

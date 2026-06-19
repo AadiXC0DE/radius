@@ -35,6 +35,7 @@ export {
   basenameFromPath,
   fileFromShellReadCommand,
   meaningfulToolLabel,
+  isShellSedCommand,
   searchQueryFromShellCommand,
   shellArgCommand,
   shellArgPath,

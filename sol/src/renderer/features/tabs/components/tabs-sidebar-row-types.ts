@@ -28,6 +28,7 @@ export type TabsSidebarRowState = {
   editingTabGroupId: string | null
   hoveredGroupId: string | null
   isTabDragInProgress: boolean
+  normalGroupDragPreviewGroupId: string | null
   pendingGroupDrop: SidebarPendingGroupDropProjection | null
   popoverPreviewTabId: number | null
   reorderingTabId: number | null
@@ -46,6 +47,7 @@ export type TabsSidebarRowRefs = {
 }
 
 export type TabsSidebarRowActions = {
+  addTabToGroupRight: (groupId: string) => Promise<number | null>
   cancelGroupEditing: () => void
   closeTab: (tabId: number, event: ReactMouseEvent<HTMLButtonElement>) => void
   deleteGroup: (group: TabGroup) => void
@@ -53,6 +55,7 @@ export type TabsSidebarRowActions = {
   groupMouseEnter: (groupId: string) => void
   groupMouseLeave: (groupId: string) => void
   groupNameCommit: (group: TabGroup, value: string) => void
+  consumeGroupHeaderClickSuppression: (groupId: string) => boolean
   selectTab: (tabId: number) => void
   showGroupContextMenu: (event: ReactMouseEvent<HTMLElement>, group: TabGroup) => void
   showTabContextMenu: (event: ReactMouseEvent<HTMLElement>, tabId: number, group: TabGroup | null) => void

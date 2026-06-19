@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { createPortal } from 'react-dom'
 
 import { NewtabDropdownMenu } from './newtab-dropdown-menu'
 
@@ -6,6 +7,8 @@ interface NewtabMenuAnchorProps<T extends string> {
   isOpen: boolean
   options: readonly T[]
   selectedValue?: T
+  menuId?: string
+  portalOwnerId?: string
   getOptionIcon?: (value: T) => React.ReactNode
   isOptionDisabled?: (value: T) => boolean
   onSelect: (value: T) => void
@@ -40,6 +43,8 @@ export function NewtabMenuAnchor<T extends string>({
   isOpen,
   options,
   selectedValue,
+  menuId,
+  portalOwnerId,
   getOptionIcon,
   isOptionDisabled,
   onSelect,
@@ -48,10 +53,17 @@ export function NewtabMenuAnchor<T extends string>({
 }: NewtabMenuAnchorProps<T>) {
   const anchorRef = React.useRef<HTMLDivElement | null>(null)
   const menuRef = React.useRef<HTMLDivElement | null>(null)
+  const resizeFrameRef = React.useRef<number | null>(null)
+  const [menuElement, setMenuElement] = React.useState<HTMLDivElement | null>(null)
   const [menuStyle, setMenuStyle] = React.useState<React.CSSProperties | null>(null)
   const className = align === 'right'
     ? 'newtab-menu-anchor newtab-menu-anchor--right'
     : 'newtab-menu-anchor'
+
+  const setMenuNode = React.useCallback((element: HTMLDivElement | null) => {
+    menuRef.current = element
+    setMenuElement(element)
+  }, [])
 
   const updateMenuPosition = React.useCallback(() => {
     const anchor = anchorRef.current
@@ -82,35 +94,82 @@ export function NewtabMenuAnchor<T extends string>({
     setMenuStyle((current) => (stylesAreEqual(current, nextStyle) ? current : nextStyle))
   }, [align])
 
+  const scheduleMenuPositionUpdate = React.useCallback(() => {
+    if (resizeFrameRef.current !== null) return
+    resizeFrameRef.current = window.requestAnimationFrame(() => {
+      resizeFrameRef.current = null
+      updateMenuPosition()
+    })
+  }, [updateMenuPosition])
+
+  const cancelScheduledPositionUpdate = React.useCallback(() => {
+    if (resizeFrameRef.current === null) return
+    window.cancelAnimationFrame(resizeFrameRef.current)
+    resizeFrameRef.current = null
+  }, [])
+
   React.useLayoutEffect(() => {
     if (!isOpen) {
+      cancelScheduledPositionUpdate()
       setMenuStyle(null)
       return undefined
     }
 
     updateMenuPosition()
-    window.addEventListener('resize', updateMenuPosition)
-    window.addEventListener('scroll', updateMenuPosition, true)
+    window.addEventListener('resize', scheduleMenuPositionUpdate)
+    window.addEventListener('scroll', scheduleMenuPositionUpdate, true)
     return () => {
-      window.removeEventListener('resize', updateMenuPosition)
-      window.removeEventListener('scroll', updateMenuPosition, true)
+      window.removeEventListener('resize', scheduleMenuPositionUpdate)
+      window.removeEventListener('scroll', scheduleMenuPositionUpdate, true)
+      cancelScheduledPositionUpdate()
     }
-  }, [isOpen, options.length, updateMenuPosition])
+  }, [cancelScheduledPositionUpdate, isOpen, scheduleMenuPositionUpdate, updateMenuPosition])
+
+  React.useLayoutEffect(() => {
+    if (!isOpen) return undefined
+    scheduleMenuPositionUpdate()
+    return undefined
+  }, [getOptionIcon, isOpen, isOptionDisabled, options, scheduleMenuPositionUpdate, selectedValue])
+
+  React.useLayoutEffect(() => {
+    if (!isOpen || !menuElement) return undefined
+
+    updateMenuPosition()
+    scheduleMenuPositionUpdate()
+    return undefined
+  }, [isOpen, menuElement, scheduleMenuPositionUpdate, updateMenuPosition])
+
+  React.useLayoutEffect(() => {
+    if (!isOpen || typeof ResizeObserver === 'undefined') return undefined
+
+    const observer = new ResizeObserver(scheduleMenuPositionUpdate)
+    const anchor = anchorRef.current
+    if (anchor) observer.observe(anchor)
+    if (menuElement) observer.observe(menuElement)
+    return () => observer.disconnect()
+  }, [isOpen, menuElement, scheduleMenuPositionUpdate])
+
+  React.useEffect(() => cancelScheduledPositionUpdate, [cancelScheduledPositionUpdate])
 
   return (
     <div ref={anchorRef} className={className}>
       {children}
-      {isOpen ? (
-        <NewtabDropdownMenu
-          options={options}
-          selectedValue={selectedValue}
-          menuRef={menuRef}
-          style={menuStyle ?? undefined}
-          getOptionIcon={getOptionIcon}
-          isOptionDisabled={isOptionDisabled}
-          onSelect={onSelect}
-        />
-      ) : null}
+      {isOpen && typeof document !== 'undefined'
+        ? createPortal(
+          <NewtabDropdownMenu
+            options={options}
+            selectedValue={selectedValue}
+            menuRef={setMenuNode}
+            menuId={menuId}
+            portalOwnerId={portalOwnerId}
+            style={menuStyle ?? undefined}
+            getOptionIcon={getOptionIcon}
+            isOptionDisabled={isOptionDisabled}
+            onSelect={onSelect}
+          />,
+          document.body,
+        )
+        : null}
     </div>
   )
 }

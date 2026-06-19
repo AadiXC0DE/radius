@@ -1,11 +1,13 @@
-import type { MentionContextDescriptor } from '@inspector/contracts'
+import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '../chat/contracts.ts'
+import type { BrowserShellWorkspaceKind } from '../worktrees/contracts'
 
-export const NEWTAB_START_CHAT_COMMAND_ORIGIN = 'browser-shell://chat'
-export const LEGACY_NEWTAB_START_CHAT_COMMAND_ORIGIN = 'browser-shell://newtab'
+export const NEWTAB_START_CHAT_COMMAND_ORIGIN = 'sol://chat'
+export const LEGACY_NEWTAB_START_CHAT_COMMAND_ORIGIN = 'sol://newtab'
 
 function isNewtabCommandUrl(url: URL): boolean {
-  return url.protocol === 'browser-shell:' && (url.hostname === 'chat' || url.hostname === 'newtab')
+  return (url.protocol === 'sol:' || url.protocol === 'browser-shell:') &&
+    (url.hostname === 'chat' || url.hostname === 'newtab')
 }
 
 /**
@@ -15,17 +17,23 @@ function isNewtabCommandUrl(url: URL): boolean {
  * the first paint.
  *
  * `NEWTAB_GLOBAL_SNAPSHOT_DOM_EVENT` is identical across every newtab
- * webContents (skills, recent projects, default chat agent).
+ * webContents (skills, recent projects, default chat agent, inference
+ * provider).
  * `NEWTAB_TAB_SNAPSHOT_DOM_EVENT` is scoped to a single bound tab
  * (project attachment).
  */
 export const NEWTAB_GLOBAL_SNAPSHOT_DOM_EVENT = 'browser-shell:newtab-global-snapshot'
 export const NEWTAB_TAB_SNAPSHOT_DOM_EVENT = 'browser-shell:newtab-tab-snapshot'
+export const NEWTAB_GLOBAL_SNAPSHOT_CHANNEL = 'newtab:global-snapshot'
+export const NEWTAB_TAB_SNAPSHOT_CHANNEL = 'newtab:tab-snapshot'
 
 export type NewtabRecentProject = {
   path: string
   name: string
   lastOpened: number
+  kind?: BrowserShellWorkspaceKind
+  workspaceId?: string
+  sourceProjectPath?: string
 }
 
 /**
@@ -55,10 +63,11 @@ type NewtabStartChatPost = (
     runtime?: NewtabStartChatRuntime
     mentionContexts?: MentionContextDescriptor[]
     htmlContent?: string
+    imageAttachments?: ChatAttachment[]
   },
 ) => void
 type NewtabAttachFilesPost = (channel: 'newtab:attach-files', payload: Record<string, never>) => void
-type NewtabAttachProjectPost = (channel: 'newtab:attach-project', payload: Record<string, never>) => void
+type NewtabAttachProjectPost = (channel: 'newtab:attach-project', payload: { requestId: string }) => void
 type NewtabRemoveProjectPost = (channel: 'newtab:remove-project', payload: Record<string, never>) => void
 type NewtabDefaultBrowserStatusPost = (
   channel: 'newtab:default-browser-status-request',
@@ -70,7 +79,13 @@ type NewtabSetDefaultBrowserPost = (
 ) => void
 type NewtabSelectRecentProjectPost = (
   channel: 'newtab:select-recent-project',
-  payload: { path: string; label: string },
+  payload: {
+    path: string
+    label: string
+    kind?: BrowserShellWorkspaceKind
+    workspaceId?: string
+    sourceProjectPath?: string
+  },
 ) => void
 
 export function buildStartChatCommandUrl(prompt: string): string {
@@ -235,6 +250,25 @@ export function isNewtabAttachProjectCommandUrl(rawUrl: string | undefined): boo
   return newtabHashSignal(rawUrl, NEWTAB_ATTACH_PROJECT_HASH_PREFIX)
 }
 
+export function parseNewtabAttachProjectCommandUrl(
+  rawUrl: string | undefined,
+): { requestId?: string } | null {
+  try {
+    if (!rawUrl) return null
+    const url = new URL(rawUrl)
+    if (!isNewtabCommandUrl(url)) return null
+    const hash = url.hash.startsWith('#') ? url.hash.slice(1) : url.hash
+    if (!hash.startsWith(NEWTAB_ATTACH_PROJECT_HASH_PREFIX)) return null
+    const queryIndex = hash.indexOf('?')
+    if (queryIndex < 0) return {}
+    const params = new URLSearchParams(hash.slice(queryIndex + 1))
+    const requestId = params.get('requestId')?.trim()
+    return requestId ? { requestId } : {}
+  } catch {
+    return null
+  }
+}
+
 export function isNewtabAttachFilesCommandUrl(rawUrl: string | undefined): boolean {
   return newtabHashSignal(rawUrl, NEWTAB_ATTACH_FILES_HASH_PREFIX)
 }
@@ -245,12 +279,27 @@ export function isNewtabRemoveProjectCommandUrl(rawUrl: string | undefined): boo
 
 export function parseNewtabSelectRecentProjectCommandUrl(
   rawUrl: string | undefined,
-): { path: string; label: string } | null {
+): {
+  path: string
+  label: string
+  kind?: BrowserShellWorkspaceKind
+  workspaceId?: string
+  sourceProjectPath?: string
+} | null {
   return withNewtabHashUrl(rawUrl, NEWTAB_SELECT_RECENT_PROJECT_HASH_PREFIX, (params) => {
     const path = params.get('path')?.trim()
     const label = params.get('label')?.trim()
     if (!path || !label) return null
-    return { path, label }
+    const kind = params.get('kind')?.trim()
+    const workspaceId = params.get('workspaceId')?.trim()
+    const sourceProjectPath = params.get('sourceProjectPath')?.trim()
+    return {
+      path,
+      label,
+      ...(kind === 'worktree' || kind === 'project' ? { kind } : {}),
+      ...(workspaceId ? { workspaceId } : {}),
+      ...(sourceProjectPath ? { sourceProjectPath } : {}),
+    }
   })
 }
 
@@ -265,6 +314,7 @@ export function sendNewtabStartChat(
   runtime?: NewtabStartChatRuntime,
   mentionContexts?: MentionContextDescriptor[],
   htmlContent?: string,
+  imageAttachments?: ChatAttachment[],
 ): void {
   const trimmedHtmlContent = htmlContent?.trim()
   const payload = {
@@ -272,6 +322,7 @@ export function sendNewtabStartChat(
     ...(runtime ? { runtime } : {}),
     ...(mentionContexts?.length ? { mentionContexts } : {}),
     ...(trimmedHtmlContent ? { htmlContent: trimmedHtmlContent } : {}),
+    ...(imageAttachments?.length ? { imageAttachments } : {}),
   }
   post('newtab:start-chat', payload)
   const hashParams = new URLSearchParams({ prompt })
@@ -314,8 +365,10 @@ function emitNewtabHashSignal(prefix: string, params?: URLSearchParams): void {
 }
 
 export function sendNewtabAttachProject(post: NewtabAttachProjectPost): void {
-  post('newtab:attach-project', {})
-  emitNewtabHashSignal(NEWTAB_ATTACH_PROJECT_HASH_PREFIX)
+  const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  const payload = { requestId }
+  post('newtab:attach-project', payload)
+  emitNewtabHashSignal(NEWTAB_ATTACH_PROJECT_HASH_PREFIX, new URLSearchParams(payload))
 }
 
 export function sendNewtabRemoveProject(post: NewtabRemoveProjectPost): void {
@@ -325,11 +378,21 @@ export function sendNewtabRemoveProject(post: NewtabRemoveProjectPost): void {
 
 export function sendNewtabSelectRecentProject(
   post: NewtabSelectRecentProjectPost,
-  payload: { path: string; label: string },
+  payload: {
+    path: string
+    label: string
+    kind?: BrowserShellWorkspaceKind
+    workspaceId?: string
+    sourceProjectPath?: string
+  },
 ): void {
   post('newtab:select-recent-project', payload)
+  const hashParams = new URLSearchParams({ path: payload.path, label: payload.label })
+  if (payload.kind) hashParams.set('kind', payload.kind)
+  if (payload.workspaceId) hashParams.set('workspaceId', payload.workspaceId)
+  if (payload.sourceProjectPath) hashParams.set('sourceProjectPath', payload.sourceProjectPath)
   emitNewtabHashSignal(
     NEWTAB_SELECT_RECENT_PROJECT_HASH_PREFIX,
-    new URLSearchParams({ path: payload.path, label: payload.label }),
+    hashParams,
   )
 }

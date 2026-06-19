@@ -1,21 +1,28 @@
 import * as React from 'react'
-import { Check, ChevronRight, Zap } from 'lucide-react'
+import { Check, ChevronRight, Cpu, Zap } from 'lucide-react'
 
 import {
-  INTELLIGENCE_OPTIONS,
-  OTHER_MODEL_OPTIONS,
-  PRIMARY_MODEL_OPTIONS,
-  SPEED_OPTIONS,
   type IntelligenceOption,
   type ModelOption,
   type SpeedOption,
 } from '../helpers/control-options'
+import type {
+  PiCodexIntelligenceOption,
+  PiCodexSpeedOption,
+} from '@shared/pi/codex-runtime-settings'
 
 interface NewtabModelMenuProps {
   isOpen: boolean
   modelLabel: ModelOption
+  primaryModelOptions: readonly ModelOption[]
+  otherModelOptions: readonly ModelOption[]
+  fastModelOptions: readonly ModelOption[]
   intelligenceLevel: IntelligenceOption
+  intelligenceOptions: readonly PiCodexIntelligenceOption[]
+  showIntelligence: boolean
   speed: SpeedOption
+  speedOptions: readonly PiCodexSpeedOption[]
+  showSpeed: boolean
   onSelectModel: (value: ModelOption) => void
   onSelectIntelligence: (value: IntelligenceOption) => void
   onSelectSpeed: (value: SpeedOption) => void
@@ -29,6 +36,7 @@ type SubmenuSide = 'right' | 'left'
 const MAIN_MENU_WIDTH = 220
 const MODEL_SUBMENU_WIDTH = 220
 const OTHER_MODELS_SUBMENU_WIDTH = 200
+const OTHER_MODELS_SUBMENU_MAX_HEIGHT = 320
 const SPEED_SUBMENU_WIDTH = 248
 const SUBMENU_GAP = 4
 const MENU_VERTICAL_GAP = 6
@@ -59,8 +67,13 @@ function fixedPanelStyle(
   width: number,
   height: number,
   extra?: React.CSSProperties,
+  maxHeightOverride?: number,
 ): React.CSSProperties {
-  const maxHeight = Math.max(MIN_MENU_HEIGHT, window.innerHeight - (VIEWPORT_PADDING * 2))
+  const viewportMaxHeight = window.innerHeight - (VIEWPORT_PADDING * 2)
+  const maxHeight = Math.max(
+    MIN_MENU_HEIGHT,
+    Math.min(maxHeightOverride ?? viewportMaxHeight, viewportMaxHeight),
+  )
   const visibleHeight = Math.min(height, maxHeight)
 
   return {
@@ -101,8 +114,15 @@ function focusSiblingMenuItem(event: React.KeyboardEvent<HTMLDivElement>): boole
 export function NewtabModelMenu({
   isOpen,
   modelLabel,
+  primaryModelOptions,
+  otherModelOptions,
+  fastModelOptions,
   intelligenceLevel,
+  intelligenceOptions,
+  showIntelligence,
   speed,
+  speedOptions,
+  showSpeed,
   onSelectModel,
   onSelectIntelligence,
   onSelectSpeed,
@@ -136,8 +156,17 @@ export function NewtabModelMenu({
     return undefined
   }, [isOpen])
 
-  const primaryModelOptions = PRIMARY_MODEL_OPTIONS.length > 0 ? PRIMARY_MODEL_OPTIONS : [modelLabel]
-  const displayedSubmenu = activeSubmenu ?? (isOpen ? 'model' : null)
+  const displayedPrimaryModelOptions = primaryModelOptions.length > 0 ? primaryModelOptions : [modelLabel]
+  const fastModelSet = React.useMemo(() => new Set(fastModelOptions), [fastModelOptions])
+  const modelSupportsFastMode = React.useCallback(
+    (option: ModelOption) => fastModelSet.has(option),
+    [fastModelSet],
+  )
+  const selectedModelSupportsFastMode = modelSupportsFastMode(modelLabel)
+  const fastSpeedEnabled = speed === 'fast' && selectedModelSupportsFastMode
+  const displayedSubmenu = activeSubmenu === 'speed' && !showSpeed
+    ? 'model'
+    : activeSubmenu ?? (isOpen ? 'model' : null)
 
   const updateFloatingLayout = React.useCallback(() => {
     const anchorRect = anchorRef.current?.getBoundingClientRect()
@@ -200,7 +229,7 @@ export function NewtabModelMenu({
     }
 
     const nestedHeight = nestedSubmenuRef.current?.offsetHeight
-      ?? Math.max(MIN_MENU_HEIGHT, (OTHER_MODEL_OPTIONS.length * 28) + 12)
+      ?? Math.max(MIN_MENU_HEIGHT, (otherModelOptions.length * 28) + 12)
     const nestedRightLeft = submenuRect.right + SUBMENU_GAP
     const nestedLeftLeft = submenuRect.left - OTHER_MODELS_SUBMENU_WIDTH - SUBMENU_GAP
     const nestedRightFits = nestedRightLeft + OTHER_MODELS_SUBMENU_WIDTH <= window.innerWidth - VIEWPORT_PADDING
@@ -215,11 +244,13 @@ export function NewtabModelMenu({
       otherModelsRect.top,
       OTHER_MODELS_SUBMENU_WIDTH,
       nestedHeight,
+      undefined,
+      OTHER_MODELS_SUBMENU_MAX_HEIGHT,
     )
     setNestedSubmenuStyle((current) => (
       areStylesEqual(current, nextNestedSubmenuStyle) ? current : nextNestedSubmenuStyle
     ))
-  }, [displayedSubmenu, isOpen, showOtherModels])
+  }, [displayedSubmenu, isOpen, otherModelOptions.length, showOtherModels])
 
   React.useLayoutEffect(() => {
     if (!isOpen) return undefined
@@ -285,11 +316,11 @@ export function NewtabModelMenu({
     }
 
     if (event.key !== 'ArrowRight' || displayedSubmenu !== 'model') return
-    if (document.activeElement !== otherModelsItemRef.current || OTHER_MODEL_OPTIONS.length === 0) return
+    if (document.activeElement !== otherModelsItemRef.current || otherModelOptions.length === 0) return
     event.preventDefault()
     setShowOtherModels(true)
     window.requestAnimationFrame(() => focusFirstButton(nestedSubmenuRef.current))
-  }, [displayedSubmenu])
+  }, [displayedSubmenu, otherModelOptions.length])
 
   const handleNestedSubmenuKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
     if (focusSiblingMenuItem(event)) {
@@ -316,26 +347,30 @@ export function NewtabModelMenu({
             onKeyDown={handleMainMenuKeyDown}
             style={mainMenuStyle ?? ({ '--newtab-tiered-menu-width': `${MAIN_MENU_WIDTH}px` } as React.CSSProperties)}
           >
-            <div className="newtab-tiered-menu-heading">Intelligence</div>
-            {INTELLIGENCE_OPTIONS.map((option) => {
-              const isSelected = option.id === intelligenceLevel
+            {showIntelligence ? (
+              <>
+                <div className="newtab-tiered-menu-heading">Intelligence</div>
+                {intelligenceOptions.map((option) => {
+                  const isSelected = option.id === intelligenceLevel
 
-              return (
-                <button
-                  key={option.id}
-                  type="button"
-                  className="newtab-tiered-menu-item"
-                  role="menuitemradio"
-                  aria-checked={isSelected}
-                  onClick={() => onSelectIntelligence(option.id)}
-                >
-                  <span>{option.label}</span>
-                  {isSelected ? <Check size={16} strokeWidth={2} /> : null}
-                </button>
-              )
-            })}
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      className="newtab-tiered-menu-item"
+                      role="menuitemradio"
+                      aria-checked={isSelected}
+                      onClick={() => onSelectIntelligence(option.id)}
+                    >
+                      <span>{option.label}</span>
+                      {isSelected ? <Check size={16} strokeWidth={2} /> : null}
+                    </button>
+                  )
+                })}
 
-            <div className="newtab-tiered-menu-divider" />
+                <div className="newtab-tiered-menu-divider" />
+              </>
+            ) : null}
 
             <button
               ref={modelMenuItemRef}
@@ -356,33 +391,39 @@ export function NewtabModelMenu({
               }}
             >
               <span className="newtab-tiered-menu-icon-label">
-                <Zap size={16} strokeWidth={2.1} fill="currentColor" />
+                {fastSpeedEnabled ? (
+                  <Zap size={16} strokeWidth={2.1} fill="currentColor" />
+                ) : (
+                  <Cpu size={16} strokeWidth={2} />
+                )}
                 <span>{modelLabel}</span>
               </span>
               <ChevronRight size={16} strokeWidth={2} />
             </button>
 
-            <button
-              ref={speedMenuItemRef}
-              type="button"
-              className={`newtab-tiered-menu-item ${displayedSubmenu === 'speed' ? 'is-active' : ''}`}
-              role="menuitem"
-              onMouseEnter={() => {
-                setActiveSubmenu('speed')
-                setShowOtherModels(false)
-              }}
-              onFocus={() => {
-                setActiveSubmenu('speed')
-                setShowOtherModels(false)
-              }}
-              onClick={() => {
-                setActiveSubmenu('speed')
-                setShowOtherModels(false)
-              }}
-            >
-              <span>Speed</span>
-              <ChevronRight size={16} strokeWidth={2} />
-            </button>
+            {showSpeed ? (
+              <button
+                ref={speedMenuItemRef}
+                type="button"
+                className={`newtab-tiered-menu-item ${displayedSubmenu === 'speed' ? 'is-active' : ''}`}
+                role="menuitem"
+                onMouseEnter={() => {
+                  setActiveSubmenu('speed')
+                  setShowOtherModels(false)
+                }}
+                onFocus={() => {
+                  setActiveSubmenu('speed')
+                  setShowOtherModels(false)
+                }}
+                onClick={() => {
+                  setActiveSubmenu('speed')
+                  setShowOtherModels(false)
+                }}
+              >
+                <span>Speed</span>
+                <ChevronRight size={16} strokeWidth={2} />
+              </button>
+            ) : null}
           </div>
 
           {displayedSubmenu === 'model' ? (
@@ -394,8 +435,10 @@ export function NewtabModelMenu({
               style={submenuStyle ?? undefined}
             >
               <div className="newtab-tiered-menu-heading">Model</div>
-              {primaryModelOptions.map((option) => {
+              {displayedPrimaryModelOptions.map((option) => {
                 const isSelected = option === modelLabel
+                const supportsFastMode = modelSupportsFastMode(option)
+                const showFastIcon = fastSpeedEnabled && supportsFastMode
 
                 return (
                   <button
@@ -406,16 +449,20 @@ export function NewtabModelMenu({
                     aria-checked={isSelected}
                     onClick={() => onSelectModel(option)}
                   >
-                    <span className="newtab-tiered-menu-icon-label">
-                      <Zap size={16} strokeWidth={2.1} fill="currentColor" />
-                      <span>{option}</span>
-                    </span>
+                    {showFastIcon ? (
+                      <span className="newtab-tiered-menu-icon-label">
+                        <Zap size={16} strokeWidth={2.1} fill="currentColor" />
+                        <span>{option}</span>
+                      </span>
+                    ) : (
+                      <span className="newtab-tiered-menu-item-label">{option}</span>
+                    )}
                     {isSelected ? <Check size={16} strokeWidth={2} /> : null}
                   </button>
                 )
               })}
 
-              {OTHER_MODEL_OPTIONS.length > 0 ? (
+              {otherModelOptions.length > 0 ? (
                 <button
                   ref={otherModelsItemRef}
                   type="button"
@@ -438,8 +485,10 @@ export function NewtabModelMenu({
                   onKeyDown={handleNestedSubmenuKeyDown}
                   style={nestedSubmenuStyle ?? undefined}
                 >
-                  {OTHER_MODEL_OPTIONS.map((option) => {
+                  {otherModelOptions.map((option) => {
                     const isSelected = option === modelLabel
+                    const supportsFastMode = modelSupportsFastMode(option)
+                    const showFastIcon = fastSpeedEnabled && supportsFastMode
 
                     return (
                       <button
@@ -450,7 +499,14 @@ export function NewtabModelMenu({
                         aria-checked={isSelected}
                         onClick={() => onSelectModel(option)}
                       >
-                        <span className="newtab-tiered-menu-item-label">{option}</span>
+                        {showFastIcon ? (
+                          <span className="newtab-tiered-menu-icon-label">
+                            <Zap size={16} strokeWidth={2.1} fill="currentColor" />
+                            <span>{option}</span>
+                          </span>
+                        ) : (
+                          <span className="newtab-tiered-menu-item-label">{option}</span>
+                        )}
                         {isSelected ? <Check size={16} strokeWidth={2} /> : null}
                       </button>
                     )
@@ -460,7 +516,7 @@ export function NewtabModelMenu({
             </div>
           ) : null}
 
-          {displayedSubmenu === 'speed' ? (
+          {displayedSubmenu === 'speed' && showSpeed ? (
             <div
               ref={activeSubmenuRef}
               className={`newtab-tiered-submenu newtab-tiered-submenu--${submenuSide}`}
@@ -469,7 +525,7 @@ export function NewtabModelMenu({
               style={submenuStyle ?? undefined}
             >
               <div className="newtab-tiered-menu-heading">Speed</div>
-              {SPEED_OPTIONS.map((option) => {
+              {speedOptions.map((option) => {
                 const isSelected = option.id === speed
 
                 return (

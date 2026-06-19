@@ -1,0 +1,114 @@
+import { EventEmitter } from 'node:events'
+import type { WebContents } from 'electron'
+
+import type { SolAgentHostBrowserHarnessContext } from '../../../src/shared/agent-runtime/agent-host-contracts.ts'
+import type { AgentPageCdp } from '../../../src/main/features/browser-harness/session/agent-page.ts'
+
+export class FakeWebContents extends EventEmitter {
+  readonly id: number
+  url: string
+  title: string
+  backgroundThrottling: boolean | null = null
+  loadUrlImpl: (url: string) => Promise<void>
+  private destroyed = false
+
+  constructor(id: number, url = 'about:blank', title = '') {
+    super()
+    this.id = id
+    this.url = url
+    this.title = title
+    this.loadUrlImpl = async (next: string) => {
+      this.url = next
+    }
+  }
+
+  getURL(): string {
+    return this.url
+  }
+
+  getTitle(): string {
+    return this.title
+  }
+
+  isDestroyed(): boolean {
+    return this.destroyed
+  }
+
+  async loadURL(url: string): Promise<void> {
+    await this.loadUrlImpl(url)
+  }
+
+  setBackgroundThrottling(value: boolean): void {
+    this.backgroundThrottling = value
+  }
+
+  destroy(): void {
+    if (this.destroyed) return
+    this.destroyed = true
+    this.emit('destroyed')
+  }
+
+  asWebContents(): WebContents {
+    return this as unknown as WebContents
+  }
+}
+
+export class FakeCdp implements AgentPageCdp {
+  readonly sent: Array<{ method: string; params: Record<string, unknown> }> = []
+  waitForLoadStateImpl: (state?: 'load' | 'domcontentloaded', timeoutMs?: number) => Promise<void> =
+    async () => undefined
+  detached = 0
+
+  async sendJson(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
+    this.sent.push({ method, params })
+    return {}
+  }
+
+  async waitForLoadState(state?: 'load' | 'domcontentloaded', timeoutMs?: number): Promise<void> {
+    await this.waitForLoadStateImpl(state, timeoutMs)
+  }
+
+  async detach(): Promise<void> {
+    this.detached += 1
+  }
+}
+
+export function loadError(errno: number, code: string, url: string): Error {
+  const error = new Error(`${code} (${errno}) loading '${url}'`) as Error & {
+    errno: number
+    code: string
+    url: string
+  }
+  error.errno = errno
+  error.code = code
+  error.url = url
+  return error
+}
+
+export function makeHarnessContext(overrides: {
+  scopeId?: string
+  conversationId?: string
+  sessionId?: string
+  profileId?: string | null
+  browserTabId?: number
+  currentBrowserTab?: { tabId: string; title: string; url: string }
+  turnId?: string
+} = {}): SolAgentHostBrowserHarnessContext {
+  return {
+    identity: {
+      browserTabId: overrides.browserTabId ?? 1,
+      conversationId: overrides.conversationId ?? 'conv-1',
+      sessionId: overrides.sessionId ?? 'sess-1',
+      scopeId: overrides.scopeId ?? 'scope-1',
+      profileId: overrides.profileId ?? null,
+      persistenceRootPath: '/tmp/profile',
+    },
+    currentBrowserTab: overrides.currentBrowserTab,
+    openBrowserTabs: overrides.currentBrowserTab ? [overrides.currentBrowserTab] : [],
+    controlLease: {
+      requestId: 'req-1',
+      turnId: overrides.turnId ?? 'turn-1',
+      token: 'token-1',
+    },
+  } as SolAgentHostBrowserHarnessContext
+}

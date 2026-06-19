@@ -24,18 +24,19 @@ test('isSolOwnedWebContents rejects non-window host-owned surfaces', () => {
   assert.equal(isSolOwnedWebContents(webContents({ type: 'browserView' }), { ownedHostWindow: true }), false)
 })
 
-test('isSolOwnedWebContents allows browser-shell internal pages and excludes arbitrary guest content', () => {
+test('isSolOwnedWebContents allows sol internal pages and excludes arbitrary guest content', () => {
+  assert.equal(isSolOwnedWebContents(webContents({ url: 'sol://newtab/' })), true)
+  assert.equal(isSolOwnedWebContents(webContents({ url: 'sol://downloads/index.html' })), true)
   assert.equal(isSolOwnedWebContents(webContents({ url: 'browser-shell://newtab/' })), true)
-  assert.equal(isSolOwnedWebContents(webContents({ url: 'browser-shell://downloads/index.html' })), true)
   assert.equal(isSolOwnedWebContents(webContents({ url: 'https://example.com/' })), false)
   assert.equal(isSolOwnedWebContents(webContents({ url: 'http://localhost:3000/' })), false)
   assert.equal(isSolOwnedWebContents(webContents({ url: 'chrome://settings/' })), false)
 })
 
 test('describeWebContentsForSentry safely snapshots type and url', () => {
-  assert.deepEqual(describeWebContentsForSentry(webContents({ type: 'window', url: 'browser-shell://newtab/' })), {
+  assert.deepEqual(describeWebContentsForSentry(webContents({ type: 'window', url: 'sol://newtab/' })), {
     type: 'window',
-    url: 'browser-shell://newtab/',
+    url: 'sol://newtab/',
   })
 
   assert.deepEqual(

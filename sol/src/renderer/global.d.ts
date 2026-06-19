@@ -70,6 +70,9 @@ import type {
   BrowserShortcutTriggerEvent,
 } from '@shared/shortcuts/contracts'
 import type {
+  BrowserShellContentViewHtmlFullscreenRequest,
+} from '@shared/window-controls/contracts'
+import type {
   FindInPageHideRequest,
   FindInPageNativeEvent,
   FindInPageShowRequest,
@@ -114,6 +117,8 @@ import type {
   TranslationShowOfferResponse,
 } from '@shared/translation/contracts'
 import type {
+  BookmarkContextMenuShowRequest,
+  BookmarkContextMenuShowResponse,
   BookmarkPopoverHideRequest,
   BookmarkPopoverShowRequest,
   BookmarkPopoverShowResponse,
@@ -158,6 +163,11 @@ import type {
   NativeTooltipHideRequest,
   NativeTooltipShowRequest,
 } from '@shared/tooltip/contracts'
+import type {
+  PasswordSavePromptDecision,
+  PasswordSavePromptHideRequest,
+  PasswordSavePromptShowRequest,
+} from '@shared/password-save-prompt/contracts'
 import type {
   BrowserHarnessCursorAck,
   BrowserHarnessCursorHideEvent,
@@ -214,6 +224,9 @@ import type {
 } from '@shared/chat/contracts'
 import type {
   BrowserShellPersistedChatSession,
+  ChatConversationOpenFromHistoryRequest,
+  ChatConversationsUpsertRequest,
+  ChatConversationsUpsertResponse,
   ChatHistoryLoadRequest,
   ChatHistorySaveRequest,
 } from '@shared/chat/history-contracts'
@@ -227,6 +240,14 @@ import type {
 } from '@shared/skills/contracts'
 import type { BrowserShellAgentAuthStatuses } from '@shared/agent-auth/contracts'
 import type {
+  BrowserShellWorkOSAuthActionResult,
+  BrowserShellWorkOSAuthPasswordRequest,
+  BrowserShellWorkOSAuthPasswordResult,
+  BrowserShellWorkOSAuthSession,
+  BrowserShellWorkOSAuthSignInRequest,
+  BrowserShellWorkOSAuthVerifyEmailRequest,
+} from '@shared/workos-auth/contracts'
+import type {
   ProjectGitBranchDiffEnumerateRequest,
   ProjectGitBranchDiffEnumerateResponse,
   ProjectGitBranchDiffPathSummaryRequest,
@@ -235,6 +256,10 @@ import type {
   ProjectGitBranchDiffFileResponse,
   ProjectGitBranchDiffFilesRequest,
   ProjectGitBranchDiffFilesResponse,
+  ProjectGitTurnDiffEnumerateRequest,
+  ProjectGitTurnDiffEnumerateResponse,
+  ProjectGitTurnDiffFilesRequest,
+  ProjectGitTurnDiffFilesResponse,
   ProjectGitBranchDiffRequest,
   ProjectGitBranchDiffResponse,
   ProjectGitChangedEvent,
@@ -252,6 +277,22 @@ import type {
 import type {
   BrowserShellTerminalApi,
 } from '@shared/terminal/contracts'
+import type {
+  BrowserShellCreateWorktreeRequest,
+  BrowserShellCreateWorktreeResponse,
+  BrowserShellCreateWorktreeWithDialogRequest,
+  BrowserShellCreateWorktreeWithDialogResponse,
+  BrowserShellDeleteWorktreeRequest,
+  BrowserShellDeleteWorktreeResponse,
+  BrowserShellDeleteWorktreeWithConfirmationRequest,
+  BrowserShellDeleteWorktreeWithConfirmationResponse,
+  BrowserShellListWorktreesResponse,
+} from '@shared/worktrees/contracts'
+import type {
+  BrowserShellRecentWorkspacesResponse,
+  BrowserShellRecordRecentWorkspaceRequest,
+  BrowserShellRemoveRecentWorkspaceRequest,
+} from '@shared/workspaces/recent-workspaces'
 import type {
   PwaConfirmInstallRequest,
   PwaConfirmInstallResponse,
@@ -410,6 +451,8 @@ declare global {
   interface ImportMetaEnv {
     readonly VITE_INSPECTOR_PROJECT_GIT_TRACE?: string
     readonly VITE_INSPECTOR_PROJECT_GIT_AUTO_RELOAD?: string
+    readonly VITE_SOL_SHORTCUT_DEBUG?: string
+    readonly VITE_SOL_SHORTCUT_DEBUG_URL?: string
   }
 
   interface ImportMeta {
@@ -699,6 +742,10 @@ declare global {
     readonly discarded?: boolean
     readonly needsAttention?: boolean
     readonly autoDiscardable?: boolean
+    readonly boundToViewport?: boolean
+    readonly viewportVisible?: boolean
+    readonly pageVisible?: boolean
+    readonly lifecycleVisibility?: string
     readonly audible?: boolean
     readonly muted?: boolean
     readonly topEdgeColor?: string | null
@@ -744,6 +791,69 @@ declare global {
     favicons?: ReadonlyArray<string>
   }
 
+  type BrowserShellElectronWebContentsRef = number | ElectronWebContents
+
+  type BrowserShellElectronWebContentsPlacement =
+    | number
+    | 'start'
+    | 'end'
+    | { index: number }
+    | { before: BrowserShellElectronWebContentsRef }
+    | { after: BrowserShellElectronWebContentsRef }
+
+  interface BrowserShellElectronWebContentsTabGroupOptions {
+    groupId?: number
+    index?: number
+    placement?: BrowserShellElectronWebContentsPlacement
+    title?: string
+    color?: string
+    collapsed?: boolean
+  }
+
+  type BrowserShellElectronWebContentsCreateTabGroup =
+    | number
+    | 'inherit-opener'
+    | 'none'
+    | BrowserShellElectronWebContentsTabGroupOptions
+    | null
+
+  interface BrowserShellElectronWebContentsCreateTabOptions {
+    url?: string
+    partition?: string
+    allowPopups?: boolean
+    allowChromeHistory?: boolean
+    allowChromeSettings?: boolean
+    allowChromeWebUI?: boolean
+    browserName?: string
+    browserLogo?: string
+    preload?: string
+    preloadPath?: string
+    muted?: boolean
+    active?: boolean
+    opener?: BrowserShellElectronWebContentsRef | null
+    placement?: BrowserShellElectronWebContentsPlacement
+    group?: BrowserShellElectronWebContentsCreateTabGroup
+    pinned?: boolean
+    initialObservedState?: Partial<ElectronWebContentsObservedState>
+    initialHydration?: 'full' | 'identity' | 'none'
+  }
+
+  interface BrowserShellElectronWebContentsMoveTabsResult {
+    handles: ElectronWebContents[]
+    order: number[]
+  }
+
+  interface BrowserShellElectronWebContentsDuplicateTabOptions
+    extends Omit<
+      BrowserShellElectronWebContentsCreateTabOptions,
+      'url' | 'opener' | 'group' | 'placement' | 'pinned' | 'muted'
+    > {
+    placement?: BrowserShellElectronWebContentsPlacement | 'after-source'
+    group?: BrowserShellElectronWebContentsCreateTabGroup | 'same'
+    pinned?: boolean | 'same'
+    muted?: boolean | 'same'
+  }
+
   interface ElectronWebContentsNamespace {
     create(options: {
       url?: string
@@ -755,8 +865,18 @@ declare global {
       browserName?: string
       browserLogo?: string
       preload?: string
+      preloadPath?: string
     }): ElectronWebContents
-    fromId?(
+    createTab(options?: BrowserShellElectronWebContentsCreateTabOptions): ElectronWebContents
+    moveTabs(
+      tabs: ReadonlyArray<BrowserShellElectronWebContentsRef>,
+      options: { placement: BrowserShellElectronWebContentsPlacement },
+    ): BrowserShellElectronWebContentsMoveTabsResult
+    duplicateTab(
+      source: BrowserShellElectronWebContentsRef,
+      options?: BrowserShellElectronWebContentsDuplicateTabOptions,
+    ): ElectronWebContents
+    fromId(
       id: number,
       options?: { adopt?: boolean; index?: number },
     ): ElectronWebContents | null
@@ -769,8 +889,8 @@ declare global {
       pageUrl: string,
       size?: number,
     ): Promise<ElectronWebContentsFaviconImageResult>
-    getAll?(options?: { adopt?: boolean }): ElectronWebContents[]
-    restoreWindowSession?(
+    getAll(options?: { adopt?: boolean }): ElectronWebContents[]
+    restoreWindowSession(
       session: BrowserShellTabSessionSnapshot,
       options?: {
         partition?: string
@@ -780,6 +900,7 @@ declare global {
         allowChromeWebUI?: boolean
         browserName?: string
         browserLogo?: string
+        preloadPath?: string
         maxTabs?: number
       },
     ): {
@@ -798,10 +919,23 @@ declare global {
       groupIdMap: Record<string, number>
       errors: string[]
     }
-    onCurrentWindowChanged?(callback: (webContentsIds: number[]) => void): () => void
-    groupTabs?(tabs: ReadonlyArray<number | ElectronWebContents>, options?: { groupId?: number }): number
-    ungroupTabs?(tabs: ReadonlyArray<number | ElectronWebContents>): boolean
-    getTabGroups?(anchor?: number | ElectronWebContents): Array<{
+    onCurrentWindowChanged(callback: (webContentsIds: number[]) => void): () => void
+    groupTabs(
+      tabs: ReadonlyArray<BrowserShellElectronWebContentsRef>,
+      options?: BrowserShellElectronWebContentsTabGroupOptions,
+    ): number
+    ungroupTabs(tabs: ReadonlyArray<BrowserShellElectronWebContentsRef>): boolean
+    setTabPinned(
+      tab: BrowserShellElectronWebContentsRef,
+      pinned: boolean,
+      options?: {
+        index?: number
+        placement?: BrowserShellElectronWebContentsPlacement
+        preserveOrder?: boolean
+        ungroup?: boolean
+      },
+    ): boolean
+    getTabGroups(anchor?: BrowserShellElectronWebContentsRef): Array<{
       id: number
       groupId: number
       windowId: number
@@ -810,10 +944,10 @@ declare global {
       title?: string
       shared: boolean
     }>
-    updateTabGroup?(
+    updateTabGroup(
       groupId: number,
       properties: { collapsed?: boolean; color?: string; title?: string },
-      anchor?: number | ElectronWebContents,
+      anchor?: BrowserShellElectronWebContentsRef,
     ): {
       id: number
       groupId: number
@@ -823,10 +957,10 @@ declare global {
       title?: string
       shared: boolean
     }
-    moveTabGroup?(
+    moveTabGroup(
       groupId: number,
       index: number,
-      anchor?: number | ElectronWebContents,
+      anchor?: BrowserShellElectronWebContentsRef,
     ): {
       id: number
       groupId: number
@@ -861,6 +995,10 @@ declare global {
     getURL(): string
     getTitle(): string
     getWebContentsId(): number
+    getZoomFactor?(): number
+    setZoomFactor?(factor: number): void
+    getZoomLevel?(): number
+    setZoomLevel?(level: number): void
     openDevTools(options?: { mode?: 'right' | 'bottom' | 'detach' | 'undocked'; activate?: boolean; title?: string }): void
     closeDevTools(): void
     send(channel: string, ...args: unknown[]): void
@@ -1007,6 +1145,9 @@ declare global {
       getSettingsPreferences: () => Promise<Record<string, unknown>>
       updateSettingsPreferences: (updates: Record<string, unknown>) => Promise<Record<string, unknown>>
       setTrafficLightsVisible: (visible: boolean) => Promise<boolean>
+      setContentViewHtmlFullscreen: (
+        request: BrowserShellContentViewHtmlFullscreenRequest,
+      ) => Promise<boolean>
       onSettingsPreferencesUpdated: (callback: (preferences: Record<string, unknown>) => void) => () => void
       showAuthDialog: (
         request: BrowserShellAuthDialogRequest,
@@ -1135,6 +1276,9 @@ declare global {
         request: BookmarkPopoverShowRequest,
       ) => Promise<BookmarkPopoverShowResponse>
       hideBookmarkPopover: (request: BookmarkPopoverHideRequest) => Promise<boolean>
+      showBookmarkContextMenu: (
+        request: BookmarkContextMenuShowRequest,
+      ) => Promise<BookmarkContextMenuShowResponse>
 
       showSiteMenu: (request: SiteMenuShowRequest) => Promise<SiteMenuShowResponse>
       showSiteCertificatePanel: (
@@ -1251,6 +1395,12 @@ declare global {
         hide: (request: NativeTooltipHideRequest) => Promise<boolean>
       }
 
+      passwordSavePrompt: {
+        show: (request: PasswordSavePromptShowRequest) => Promise<PasswordSavePromptDecision>
+        hide: (request: PasswordSavePromptHideRequest) => Promise<boolean>
+        isNativeAvailable: () => Promise<boolean>
+      }
+
       browserHarnessCursor: {
         onMove: (
           callback: (event: BrowserHarnessCursorMoveEvent) => void,
@@ -1270,6 +1420,11 @@ declare global {
         releaseBrowserHarnessSession: (
           request?: AgentHarnessReleaseSessionRequest,
         ) => Promise<AgentHarnessReleaseSessionResponse>
+        notifyConversationDisposed: (event: {
+          scopeId: string
+          conversationId: string
+          reason: 'closed' | 'deleted'
+        }) => void
       }
 
       agentTabs: {
@@ -1279,8 +1434,16 @@ declare global {
       }
 
       profiles: BrowserShellProfilesApi
+      auth: {
+        getSession: () => Promise<BrowserShellWorkOSAuthSession>
+        signIn: (request?: BrowserShellWorkOSAuthSignInRequest) => Promise<BrowserShellWorkOSAuthActionResult>
+        passwordSignIn: (request: BrowserShellWorkOSAuthPasswordRequest) => Promise<BrowserShellWorkOSAuthPasswordResult>
+        passwordSignUp: (request: BrowserShellWorkOSAuthPasswordRequest) => Promise<BrowserShellWorkOSAuthPasswordResult>
+        verifyEmail: (request: BrowserShellWorkOSAuthVerifyEmailRequest) => Promise<BrowserShellWorkOSAuthPasswordResult>
+        signOut: () => Promise<BrowserShellWorkOSAuthActionResult>
+        onChanged: (callback: (session: BrowserShellWorkOSAuthSession) => void) => () => void
+      }
       isAgentHarnessEnabled: boolean
-      isAuthenticated: () => Promise<boolean>
       getAgentAuthStatuses: () => Promise<BrowserShellAgentAuthStatuses>
       onAgentAuthChanged: (
         callback: (statuses: BrowserShellAgentAuthStatuses) => void,
@@ -1290,6 +1453,12 @@ declare global {
       saveTextFile: (request: BrowserShellSaveTextFileRequest) => Promise<BrowserShellSaveTextFileResponse>
       loadChatHistory: (request: ChatHistoryLoadRequest) => Promise<BrowserShellPersistedChatSession>
       saveChatHistory: (request: ChatHistorySaveRequest) => Promise<void>
+      upsertChatConversations: (
+        request: ChatConversationsUpsertRequest,
+      ) => Promise<ChatConversationsUpsertResponse>
+      onOpenChatFromHistory: (
+        callback: (request: ChatConversationOpenFromHistoryRequest) => void,
+      ) => () => void
       generateChatTitle: (request: GenerateChatTitleRequest) => Promise<GenerateChatTitleResponse>
 
       chatTurnStart: (request: BrowserShellChatTurnStartRequest) => Promise<BrowserShellChatTurnStartResponse>
@@ -1316,13 +1485,38 @@ declare global {
         branchDiffFiles: (
           request: ProjectGitBranchDiffFilesRequest,
         ) => Promise<ProjectGitBranchDiffFilesResponse>
+        turnDiffEnumerate: (
+          request: ProjectGitTurnDiffEnumerateRequest,
+        ) => Promise<ProjectGitTurnDiffEnumerateResponse>
+        turnDiffFiles: (
+          request: ProjectGitTurnDiffFilesRequest,
+        ) => Promise<ProjectGitTurnDiffFilesResponse>
         openFile: (request: ProjectGitOpenFileRequest) => Promise<ProjectGitOpenFileResponse>
         watchChanges: (request: ProjectGitWatchChangesRequest) => Promise<ProjectGitWatchChangesResponse>
         unwatchChanges: (request: ProjectGitUnwatchChangesRequest) => Promise<ProjectGitUnwatchChangesResponse>
+        reportHeightTrace?: (payload: Record<string, unknown>) => void
         onChanged: (callback: (payload: ProjectGitChangedEvent) => void) => () => void
         checkoutBranch: (request: ProjectGitCheckoutBranchRequest) => Promise<ProjectGitStatusResponse>
         createAndCheckoutBranch: (request: ProjectGitCheckoutBranchRequest) => Promise<ProjectGitStatusResponse>
         commitAndCheckoutBranch: (request: ProjectGitCommitAndCheckoutBranchRequest) => Promise<ProjectGitStatusResponse>
+      }
+      worktrees: {
+        create: (request: BrowserShellCreateWorktreeRequest) => Promise<BrowserShellCreateWorktreeResponse>
+        createWithDialog: (
+          request: BrowserShellCreateWorktreeWithDialogRequest,
+        ) => Promise<BrowserShellCreateWorktreeWithDialogResponse>
+        list: () => Promise<BrowserShellListWorktreesResponse>
+        delete: (request: BrowserShellDeleteWorktreeRequest) => Promise<BrowserShellDeleteWorktreeResponse>
+        deleteWithConfirmation: (
+          request: BrowserShellDeleteWorktreeWithConfirmationRequest,
+        ) => Promise<BrowserShellDeleteWorktreeWithConfirmationResponse>
+      }
+      recentWorkspaces: {
+        list: () => Promise<BrowserShellRecentWorkspacesResponse>
+        record: (request: BrowserShellRecordRecentWorkspaceRequest) => Promise<BrowserShellRecentWorkspacesResponse>
+        remove: (request: BrowserShellRemoveRecentWorkspaceRequest) => Promise<BrowserShellRecentWorkspacesResponse>
+        clear: () => Promise<BrowserShellRecentWorkspacesResponse>
+        onChanged: (callback: (payload: BrowserShellRecentWorkspacesResponse) => void) => () => void
       }
       terminal: BrowserShellTerminalApi
       chatPermissionReply: (payload: BrowserShellPermissionReplyPayload) => void
@@ -1385,6 +1579,10 @@ declare global {
     discarded?: boolean
     needsAttention?: boolean
     autoDiscardable?: boolean
+    boundToViewport?: boolean
+    viewportVisible?: boolean
+    pageVisible?: boolean
+    lifecycleVisibility?: string
     audible?: boolean
     muted?: boolean
     mediaCapture?: unknown

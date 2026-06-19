@@ -25,29 +25,250 @@ export interface ChatTurnHydrationRecord extends ChatTurnRecord {
   end?: BrowserShellChatEndPayload
 }
 
+export interface ChatTurnFileChangeRecord {
+  turnId: string
+  seq: number
+  eventId: string
+  runId: string
+  projectPath: string | null
+  toolId: string | null
+  path: string
+  status: 'added' | 'modified' | 'deleted'
+  additions: number
+  deletions: number
+  patch: string | null
+  displayDiff: string | null
+  firstChangedLine: number | null
+  isBinary: boolean
+  createdAt: number
+}
+
 export interface ChatTurnJournal {
   createTurn(record: ChatTurnRecord): void
-  completeTurn(turnId: string, status: ChatTurnStatus, error?: string): void
+  completeTurn(turnId: string, status: ChatTurnStatus, error?: string, completedAt?: number): void
   appendEvents(events: CanonicalSolAgentEvent[]): void
   flushTurn(turnId: string): void
   flushAll(): void
   getEventsAfter(turnId: string, afterSeq: number): CanonicalSolAgentEvent[]
   getConversationTurns(conversationId: string): ChatTurnHydrationRecord[]
   getEndPayload(turnId: string): BrowserShellChatEndPayload | undefined
+  getFileChangesForTurn(turnId: string, projectPath?: string | null): ChatTurnFileChangeRecord[]
 }
 
 const JOURNAL_FLUSH_DELAY_MS = 8
 const JOURNAL_MAX_BATCH_SIZE = 64
+const JOURNAL_MAX_DEPTH = 12
+const JOURNAL_MAX_OBJECT_KEYS = 200
+const JOURNAL_MAX_ARRAY_ITEMS = 500
+const JOURNAL_MAX_STRING_CHARS = 200_000
+const JOURNAL_MAX_EVENT_JSON_CHARS = 1_000_000
+
+const FULL_FILE_CONTENT_KEYS = new Set([
+  'beforeFullFileContent',
+  'afterFullFileContent',
+])
+const DIFF_CONTENT_KEYS = new Set(['diff', 'diffString', 'patch'])
+
+type JournalJson =
+  | string
+  | number
+  | boolean
+  | null
+  | JournalJson[]
+  | { [key: string]: JournalJson }
+
+interface JournalSanitizeState {
+  seen: WeakSet<object>
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+}
+
+function truncateJournalString(value: string): string {
+  if (value.length <= JOURNAL_MAX_STRING_CHARS) return value
+  return `${value.slice(0, JOURNAL_MAX_STRING_CHARS)}\n... truncated ${value.length - JOURNAL_MAX_STRING_CHARS} chars for chat journal ...`
+}
+
+function hasDiffContent(value: Record<string, unknown>, seen = new WeakSet<object>(), depth = 0): boolean {
+  if (depth >= JOURNAL_MAX_DEPTH || seen.has(value)) return false
+  seen.add(value)
+  for (const key of DIFF_CONTENT_KEYS) {
+    if (typeof value[key] === 'string' && value[key].length > 0) return true
+  }
+  const details = value.details
+  if (isRecord(details)) return hasDiffContent(details, seen, depth + 1)
+  return false
+}
+
+function omittedJournalContent(value: unknown): JournalJson {
+  return {
+    omitted: true,
+    reason: 'full file content omitted from chat journal because a diff is available',
+    ...(typeof value === 'string' ? { originalLength: value.length } : {}),
+  }
+}
+
+function sanitizeJournalValue(value: unknown, state: JournalSanitizeState, depth = 0): JournalJson | undefined {
+  if (value === null) return null
+  if (typeof value === 'string') return truncateJournalString(value)
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (typeof value === 'boolean') return value
+  if (typeof value === 'bigint') return value.toString()
+  if (typeof value === 'undefined' || typeof value === 'function' || typeof value === 'symbol') return undefined
+
+  if (depth >= JOURNAL_MAX_DEPTH) return '[truncated: max journal depth reached]'
+
+  if (Array.isArray(value)) {
+    if (state.seen.has(value)) return '[Circular]'
+    state.seen.add(value)
+    const output: JournalJson[] = []
+    const limit = Math.min(value.length, JOURNAL_MAX_ARRAY_ITEMS)
+    for (let index = 0; index < limit; index++) {
+      output.push(sanitizeJournalValue(value[index], state, depth + 1) ?? null)
+    }
+    if (value.length > limit) {
+      output.push(`[truncated: ${value.length - limit} array items omitted from chat journal]`)
+    }
+    state.seen.delete(value)
+    return output
+  }
+
+  if (!isRecord(value)) return String(value)
+  if (state.seen.has(value)) return '[Circular]'
+  state.seen.add(value)
+
+  const output: Record<string, JournalJson> = {}
+  const entries = Object.entries(value)
+  const hasDiff = hasDiffContent(value)
+  const limit = Math.min(entries.length, JOURNAL_MAX_OBJECT_KEYS)
+  for (let index = 0; index < limit; index++) {
+    const [key, current] = entries[index]
+    if (key === 'raw') continue
+    if (hasDiff && FULL_FILE_CONTENT_KEYS.has(key)) {
+      output[key] = omittedJournalContent(current)
+      continue
+    }
+    const sanitized = sanitizeJournalValue(current, state, depth + 1)
+    if (sanitized !== undefined) output[key] = sanitized
+  }
+  if (entries.length > limit) {
+    output.__journalTruncatedKeys = `${entries.length - limit} object keys omitted from chat journal`
+  }
+
+  state.seen.delete(value)
+  return output
+}
+
+function sqliteText(value: unknown, fallback: string): string {
+  if (typeof value === 'string' && value.length > 0) return value
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  if (typeof value === 'boolean') return value ? 'true' : 'false'
+  return fallback
+}
+
+function sqliteNumber(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
+}
+
+function journalPayload(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) return {}
+  const sanitized = sanitizeJournalValue(value, { seen: new WeakSet<object>() })
+  return isRecord(sanitized) ? sanitized : {}
+}
+
+function normalizeProjectPathForFileChange(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const normalized = value.trim()
+  return normalized.length > 0 ? normalized : null
+}
+
+function normalizeFileChangePath(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const normalized = value.trim().replace(/\\/g, '/').replace(/^\/+/, '')
+  if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../')) return null
+  return normalized
+}
+
+function normalizeFileChangeStatus(value: unknown): ChatTurnFileChangeRecord['status'] {
+  if (value === 'add' || value === 'added' || value === 'new') return 'added'
+  if (value === 'delete' || value === 'deleted' || value === 'remove' || value === 'removed') return 'deleted'
+  return 'modified'
+}
+
+function minimalJournalEvent(event: CanonicalSolAgentEvent, reason: string): CanonicalSolAgentEvent {
+  const turnId = sqliteText(event.turnId, 'unknown-turn')
+  const seq = sqliteNumber(event.seq, 0)
+  return {
+    protocol: 'sol.agent.event',
+    version: 1,
+    eventId: sqliteText(event.eventId, `${turnId}:${seq}`),
+    conversationId: sqliteText(event.conversationId, 'unknown-conversation'),
+    turnId,
+    seq,
+    createdAt: sqliteNumber(event.createdAt, Date.now()),
+    kind: 'system.notice',
+    status: 'failed',
+    source: sqliteText(event.source, 'pi') as CanonicalSolAgentEvent['source'],
+    runId: sqliteText(event.runId, 'unknown-run'),
+    payload: {
+      level: 'warn',
+      message: 'A streamed chat event was too large or malformed to persist verbatim.',
+      originalKind: typeof event.kind === 'string' ? event.kind : 'unknown',
+      reason,
+    },
+  }
+}
+
+function eventForJournal(event: CanonicalSolAgentEvent): CanonicalSolAgentEvent {
+  const turnId = sqliteText(event.turnId, 'unknown-turn')
+  const seq = sqliteNumber(event.seq, 0)
+  const journalEvent: CanonicalSolAgentEvent = {
+    protocol: 'sol.agent.event',
+    version: 1,
+    eventId: sqliteText(event.eventId, `${turnId}:${seq}`),
+    conversationId: sqliteText(event.conversationId, 'unknown-conversation'),
+    turnId,
+    seq,
+    ...(typeof event.parentId === 'string' && event.parentId.length > 0 ? { parentId: event.parentId } : {}),
+    createdAt: sqliteNumber(event.createdAt, Date.now()),
+    kind: typeof event.kind === 'string' ? event.kind : 'system.notice',
+    ...(typeof event.status === 'string' ? { status: event.status } : {}),
+    source: sqliteText(event.source, 'pi') as CanonicalSolAgentEvent['source'],
+    runId: sqliteText(event.runId, 'unknown-run'),
+    payload: journalPayload(event.payload),
+  }
+
+  const payloadJson = JSON.stringify(journalEvent)
+  if (typeof payloadJson === 'string' && payloadJson.length <= JOURNAL_MAX_EVENT_JSON_CHARS) {
+    return journalEvent
+  }
+  return minimalJournalEvent(event, `serialized event length exceeded ${JOURNAL_MAX_EVENT_JSON_CHARS} chars`)
+}
+
+function stringifyEventForJournal(event: CanonicalSolAgentEvent, sourceEvent = event): string {
+  try {
+    const payload = JSON.stringify(event)
+    if (typeof payload === 'string' && payload.length <= JOURNAL_MAX_EVENT_JSON_CHARS) return payload
+  } catch (error) {
+    const fallback = minimalJournalEvent(sourceEvent, error instanceof Error ? error.message : String(error))
+    return JSON.stringify(fallback)
+  }
+  return JSON.stringify(minimalJournalEvent(sourceEvent, 'JSON.stringify returned a non-string result'))
+}
 
 export class SqliteChatTurnJournal implements ChatTurnJournal {
   private readonly db: AgentChatDatabase
   private readonly insertTurn: StatementLike
   private readonly completeTurnStmt: StatementLike
   private readonly insertEvent: StatementLike
+  private readonly insertFileChange: StatementLike
   private readonly selectEventsAfter: StatementLike
   private readonly selectTurnsByConversation: StatementLike
   private readonly selectEventsForTurn: StatementLike
   private readonly selectTurn: StatementLike
+  private readonly selectFileChangesForTurn: StatementLike
+  private readonly selectFileChangesForTurnAndProject: StatementLike
   private readonly appendTransaction: (events: CanonicalSolAgentEvent[]) => void
   private readonly pendingEvents: CanonicalSolAgentEvent[] = []
   private flushTimer: NodeJS.Timeout | null = null
@@ -70,6 +291,26 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
       INSERT OR IGNORE INTO events (turn_id, seq, event_id, kind, created_at, payload_json)
       VALUES (?, ?, ?, ?, ?, ?)
     `)
+    this.insertFileChange = this.db.prepare(`
+      INSERT OR REPLACE INTO turn_file_changes (
+        turn_id,
+        seq,
+        event_id,
+        run_id,
+        project_path,
+        tool_id,
+        path,
+        status,
+        additions,
+        deletions,
+        patch,
+        display_diff,
+        first_changed_line,
+        is_binary,
+        created_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
     this.selectEventsAfter = this.db.prepare(`
       SELECT payload_json FROM events
       WHERE turn_id = ? AND seq > ?
@@ -87,7 +328,19 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
       ORDER BY seq ASC
     `)
     this.selectTurn = this.db.prepare(`
-      SELECT status, error FROM turns WHERE id = ?
+      SELECT status, error, created_at, completed_at FROM turns WHERE id = ?
+    `)
+    this.selectFileChangesForTurn = this.db.prepare(`
+      SELECT turn_id, seq, event_id, run_id, project_path, tool_id, path, status, additions, deletions, patch, display_diff, first_changed_line, is_binary, created_at
+      FROM turn_file_changes
+      WHERE turn_id = ?
+      ORDER BY seq ASC, path ASC
+    `)
+    this.selectFileChangesForTurnAndProject = this.db.prepare(`
+      SELECT turn_id, seq, event_id, run_id, project_path, tool_id, path, status, additions, deletions, patch, display_diff, first_changed_line, is_binary, created_at
+      FROM turn_file_changes
+      WHERE turn_id = ? AND (project_path = ? OR project_path IS NULL)
+      ORDER BY seq ASC, path ASC
     `)
     const appendEvents = (events: CanonicalSolAgentEvent[]) => {
       for (const event of events) this.insertOneEvent(event)
@@ -110,9 +363,9 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     )
   }
 
-  completeTurn(turnId: string, status: ChatTurnStatus, error?: string): void {
+  completeTurn(turnId: string, status: ChatTurnStatus, error?: string, completedAt = Date.now()): void {
     this.flushTurn(turnId)
-    this.completeTurnStmt.run(status, Date.now(), error ?? null, turnId)
+    this.completeTurnStmt.run(status, completedAt, error ?? null, turnId)
   }
 
   appendEvents(events: CanonicalSolAgentEvent[]): void {
@@ -198,8 +451,17 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   }
 
   getEndPayload(turnId: string): BrowserShellChatEndPayload | undefined {
-    const row = this.selectTurn.get(turnId) as { status?: ChatTurnStatus; error?: string | null } | undefined
+    const row = this.selectTurn.get(turnId) as {
+      status?: ChatTurnStatus
+      error?: string | null
+      created_at?: number | null
+      completed_at?: number | null
+    } | undefined
     if (!row || row.status === 'running') return undefined
+    const durationMs = row.status === 'cancelled' && row.created_at !== null && row.created_at !== undefined
+      && row.completed_at !== null && row.completed_at !== undefined
+      ? Math.max(0, row.completed_at - row.created_at)
+      : undefined
     return {
       ok: row.status === 'completed',
       reason: row.status === 'completed'
@@ -208,17 +470,106 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
           ? 'aborted'
           : 'error',
       message: row.error ?? undefined,
+      ...(durationMs !== undefined ? { durationMs } : {}),
     }
   }
 
+  getFileChangesForTurn(turnId: string, projectPath?: string | null): ChatTurnFileChangeRecord[] {
+    this.flushAll()
+    const normalizedProjectPath = normalizeProjectPathForFileChange(projectPath)
+    const rows = normalizedProjectPath
+      ? this.selectFileChangesForTurnAndProject.all(turnId, normalizedProjectPath)
+      : this.selectFileChangesForTurn.all(turnId)
+    return rows.map((row) => {
+      const record = row as {
+        turn_id: string
+        seq: number
+        event_id: string
+        run_id: string
+        project_path?: string | null
+        tool_id?: string | null
+        path: string
+        status: string
+        additions: number
+        deletions: number
+        patch?: string | null
+        display_diff?: string | null
+        first_changed_line?: number | null
+        is_binary: number
+        created_at: number
+      }
+      return {
+        turnId: record.turn_id,
+        seq: record.seq,
+        eventId: record.event_id,
+        runId: record.run_id,
+        projectPath: record.project_path ?? null,
+        toolId: record.tool_id ?? null,
+        path: record.path,
+        status: normalizeFileChangeStatus(record.status),
+        additions: record.additions,
+        deletions: record.deletions,
+        patch: record.patch ?? null,
+        displayDiff: record.display_diff ?? null,
+        firstChangedLine: typeof record.first_changed_line === 'number' && Number.isFinite(record.first_changed_line)
+          ? record.first_changed_line
+          : null,
+        isBinary: record.is_binary === 1,
+        createdAt: record.created_at,
+      }
+    })
+  }
+
   private insertOneEvent(event: CanonicalSolAgentEvent): void {
-    this.insertEvent.run(
+    let journalEvent: CanonicalSolAgentEvent
+    try {
+      journalEvent = eventForJournal(event)
+    } catch (error) {
+      journalEvent = minimalJournalEvent(event, error instanceof Error ? error.message : String(error))
+    }
+    const payloadJson = stringifyEventForJournal(journalEvent, event)
+    try {
+      this.insertEvent.run(
+        journalEvent.turnId,
+        journalEvent.seq,
+        journalEvent.eventId,
+        journalEvent.kind,
+        journalEvent.createdAt,
+        payloadJson,
+      )
+      this.insertFileChangeEvent(event)
+    } catch (error) {
+      console.warn('[chat-turn-journal] failed to persist chat event:', error instanceof Error ? error.message : String(error), {
+        turnId: journalEvent.turnId,
+        seq: journalEvent.seq,
+        eventId: journalEvent.eventId,
+        kind: journalEvent.kind,
+      })
+    }
+  }
+
+  private insertFileChangeEvent(event: CanonicalSolAgentEvent): void {
+    if (event.kind !== 'file.patch.updated') return
+    const file = isRecord(event.payload.file) ? event.payload.file : event.payload
+    const path = normalizeFileChangePath(file.path)
+    if (!path) return
+
+    this.insertFileChange.run(
       event.turnId,
       event.seq,
       event.eventId,
-      event.kind,
-      event.createdAt,
-      JSON.stringify(event),
+      event.runId,
+      normalizeProjectPathForFileChange(event.payload.projectPath),
+      normalizeProjectPathForFileChange(event.payload.toolId ?? event.parentId),
+      path,
+      normalizeFileChangeStatus(file.kind ?? file.status),
+      sqliteNumber(file.linesAdded ?? file.additions, 0),
+      sqliteNumber(file.linesRemoved ?? file.deletions, 0),
+      typeof file.patch === 'string' && file.patch.length > 0 ? file.patch : null,
+      typeof file.displayDiff === 'string' && file.displayDiff.length > 0 ? file.displayDiff : null,
+      typeof file.firstChangedLine === 'number' && Number.isFinite(file.firstChangedLine) ? file.firstChangedLine : null,
+      file.isBinary === true ? 1 : 0,
+      sqliteNumber(event.createdAt, Date.now()),
     )
   }
 

@@ -1,5 +1,6 @@
-import type * as React from 'react'
+import * as React from 'react'
 import type { AgentEventItem } from '@inspector/chat-core'
+import { AlertCircle, Check, ChevronRight, Copy } from 'lucide-react'
 import {
   getBrowserHarnessTranscriptTitle,
   isBrowserHarnessToolName,
@@ -10,8 +11,8 @@ import type { SolRendererRegistry } from '../sol'
 import { MemoizedMarkdownMessage } from '../markdown/MemoizedMarkdownMessage'
 import { BoundedStreamView } from '../components/BoundedStreamView'
 import { CodeBlock } from '../markdown/CodeBlock'
-import { EditToolPresentation } from '../tools/Edit'
-import { GenericToolPresentation } from '../tools/Generic'
+import { EditToolPresentation } from '../tools/Edit/Presentation'
+import { GenericToolPresentation } from '../tools/Generic/Presentation'
 import { McpToolPresentation } from '../tools/Mcp'
 import { PlanDocumentTool, extractPlanDocumentPayload } from '../tools/PlanDocument'
 import { ReadToolPresentation } from '../tools/Read'
@@ -31,6 +32,7 @@ import {
   fileContentFromToolContent,
   getDomain,
   getFileName,
+  mergeToolResultDetails,
   toolContentToString,
 } from '../helpers/toolViewUtils'
 import { normalizeLanguage } from '../helpers/diffUtils'
@@ -82,12 +84,7 @@ export function SharedAgentItemRenderer({
     case 'system':
       return <SystemNoticeView item={item as unknown as SharedSystemItem} />
     case 'error':
-      return (
-        <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-300">
-          <div className="font-medium">Error{item.source ? ` · ${item.source}` : ''}</div>
-          <div className="mt-1 whitespace-pre-wrap">{item.message}</div>
-        </div>
-      )
+      return <SharedErrorNoticeView item={item} />
     case 'log':
       return (
         <pre className="overflow-x-auto rounded-md bg-neutral-100 px-2 py-1 text-[11px] leading-snug text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
@@ -131,6 +128,79 @@ export function SharedAgentItemRenderer({
   return <>{renderDefault()}</>
 }
 
+function SharedErrorNoticeView({ item }: { item: Extract<AgentEventItem, { kind: 'error' }> }) {
+  const [open, setOpen] = React.useState(false)
+  const [copied, setCopied] = React.useState(false)
+  const payload = React.useMemo(() => formatErrorEventPayload(item), [item])
+
+  const copyPayload = React.useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation()
+    if (typeof navigator === 'undefined' || !navigator.clipboard) return
+    void navigator.clipboard.writeText(payload).then(() => {
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1200)
+    }).catch(() => {})
+  }, [payload])
+
+  return (
+    <div data-streaming-style-part="agent-error-row" className="min-w-0">
+      <button
+        type="button"
+        data-streaming-style-part="agent-error-title"
+        aria-expanded={open}
+        className="group/error-row flex w-full min-w-0 cursor-pointer cursor-interaction items-center gap-1.5 overflow-hidden text-left text-sm leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none"
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <AlertCircle className="size-3.5 shrink-0 text-current opacity-80" strokeWidth={1.8} />
+        <span className="min-w-0 truncate" title="Error">
+          Error
+        </span>
+        <ChevronRight
+          className={`size-3.5 shrink-0 text-current opacity-70 transition-transform ${open ? 'rotate-90' : ''}`}
+          strokeWidth={1.8}
+        />
+      </button>
+
+      {open && (
+        <div
+          data-streaming-style-part="agent-error-payload"
+          className="relative mt-1 overflow-hidden rounded-lg bg-neutral-100 px-3 pb-8 pt-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300"
+        >
+          <div className="mb-3 flex items-center justify-between gap-2 text-sm leading-5">
+            <span>Payload</span>
+            <button
+              type="button"
+              aria-label="Copy error payload"
+              className="inline-flex size-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/5 hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-neutral-100"
+              onClick={copyPayload}
+            >
+              {copied ? <Check className="size-3.5" strokeWidth={1.8} /> : <Copy className="size-3.5" strokeWidth={1.8} />}
+            </button>
+          </div>
+          <pre className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-white/70 p-2 font-mono text-[13px] leading-5 text-neutral-900 dark:bg-black/20 dark:text-neutral-100">{payload}</pre>
+          <div
+            data-streaming-style-part="agent-error-status"
+            className="absolute bottom-2 right-3 text-sm leading-5 text-neutral-500 dark:text-neutral-400"
+          >
+            Failed
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function formatErrorEventPayload(item: Extract<AgentEventItem, { kind: 'error' }>): string {
+  return safeJson({
+    kind: item.kind,
+    key: item.key,
+    runId: item.runId,
+    message: item.message,
+    ...(item.source ? { source: item.source } : {}),
+    ...(item.details ? { details: item.details } : {}),
+  })
+}
+
 function SharedToolItemView({
   item,
   nestedInSharedHeading,
@@ -147,7 +217,8 @@ function SharedToolItemView({
     streamingOutput?: string
   }
   const args = payload.args ?? {}
-  const success = (payload.result?.success ?? {}) as Record<string, unknown>
+  const mergedSuccess = mergeToolResultDetails(payload.result?.success)
+  const success = (mergedSuccess && typeof mergedSuccess === 'object' ? mergedSuccess : {}) as Record<string, unknown>
   const errorObj = (payload.result?.error ?? payload.error) as Record<string, unknown> | undefined
   const hasError = Boolean(errorObj)
   const toolName = (item.toolName ?? '').toLowerCase()
@@ -155,7 +226,7 @@ function SharedToolItemView({
   if (isBrowserHarnessToolName(toolName)) {
     const displayArgs = redactBrowserHarnessArgs(toolName, args)
     const displayResult = payload.result ? redactBrowserHarnessValue(payload.result) : undefined
-    const transcriptTitle = getBrowserHarnessTranscriptTitle(toolName, item.status)
+    const transcriptTitle = getBrowserHarnessTranscriptTitle(toolName, item.status, item.payload)
     return (
       <GenericToolPresentation
         label={transcriptTitle}
@@ -235,10 +306,11 @@ function SharedToolItemView({
             const view = deriveFileResultViewModel(fileSuccess, index)
             const iconData = getSetiIconData(view.filePath)
             const IconComponent = iconData.component
+            const renderKey = fileResultRenderKey(fileSuccess, view)
 
             return (
               <EditToolPresentation
-                key={`${view.filePath}-${index}`}
+                key={renderKey}
                 active={active}
                 wasCancelled={wasCancelled}
                 fileName={getFileName(view.filePath || 'file')}
@@ -255,6 +327,7 @@ function SharedToolItemView({
                 linesRemoved={view.linesRemoved}
                 replacements={view.replacements}
                 debugFilePath={view.filePath}
+                embeddedInDisclosure={nestedInSharedHeading}
               />
             )
           })}
@@ -306,6 +379,7 @@ function SharedToolItemView({
           linesRemoved={linesRemoved}
           replacements={replacements}
           debugFilePath={filePath}
+          embeddedInDisclosure={nestedInSharedHeading}
         />
       )
     }
@@ -356,6 +430,30 @@ function SharedToolItemView({
       jsonString={safeJson(success || args)}
     />
   )
+}
+
+function fileResultRenderKey(
+  fileSuccess: Record<string, unknown>,
+  view: ReturnType<typeof deriveFileResultViewModel>,
+): string {
+  const sourceKey =
+    fileSuccess.id ??
+    fileSuccess.key ??
+    fileSuccess.path ??
+    fileSuccess.filePath ??
+    fileSuccess.file_path ??
+    view.filePath
+  const contentSignature = view.diffContent
+    ? view.diffContent.slice(0, 120)
+    : `${view.beforeContent.length}:${view.afterContent.length}`
+
+  return [
+    String(sourceKey || 'file'),
+    view.linesAdded ?? '',
+    view.linesRemoved ?? '',
+    view.replacements ?? '',
+    contentSignature,
+  ].join(':')
 }
 
 function safeJson(value: unknown): string {

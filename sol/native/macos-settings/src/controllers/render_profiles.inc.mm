@@ -45,10 +45,11 @@
 
   FlippedView* listContainer = [[FlippedView alloc] initWithFrame:NSMakeRect(sidePadding, 20, listWidth, paneHeight - 28)];
   listContainer.wantsLayer = YES;
-  listContainer.layer.backgroundColor = [[NSColor controlBackgroundColor] CGColor];
+  listContainer.layer.backgroundColor = SettingsListBackgroundColorForView(self.paneContainer).CGColor;
   listContainer.layer.cornerRadius = 8.0;
-  listContainer.layer.borderColor = [[NSColor separatorColor] CGColor];
+  listContainer.layer.borderColor = SettingsListBorderColorForView(self.paneContainer).CGColor;
   listContainer.layer.borderWidth = 0.5;
+  listContainer.layer.masksToBounds = YES;
   [self.paneContainer addSubview:listContainer];
 
   NSArray<NSDictionary*>* profileItems = [self profileItemsForPane:pane];
@@ -70,7 +71,7 @@
   CGFloat listViewportHeight = containerHeight - bottomBarHeight;
 
   NSColor* selectionBlue = HexColor(0x0076F9);
-  NSColor* separatorGray = [NSColor separatorColor];
+  NSColor* separatorGray = SettingsSeparatorColorForView(self.paneContainer, 0.18);
   BOOL hasSelectedProfile = selectedProfile != nil;
 
   NSScrollView* profilesListScrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, innerWidth, listViewportHeight)];
@@ -84,7 +85,7 @@
 
   FlippedView* profilesListContent = [[FlippedView alloc] initWithFrame:NSMakeRect(0, 0, innerWidth, listViewportHeight)];
   profilesListContent.wantsLayer = YES;
-  profilesListContent.layer.backgroundColor = [[NSColor controlBackgroundColor] CGColor];
+  profilesListContent.layer.backgroundColor = SettingsListBackgroundColorForView(self.paneContainer).CGColor;
   profilesListScrollView.documentView = profilesListContent;
 
   CGFloat listY = 0.0;
@@ -194,12 +195,9 @@
   CGFloat bottomBarY = containerHeight - bottomBarHeight;
   FlippedView* bottomBar = [[FlippedView alloc] initWithFrame:NSMakeRect(0, bottomBarY, innerWidth, bottomBarHeight)];
   bottomBar.wantsLayer = YES;
-  bottomBar.layer.backgroundColor = [[NSColor windowBackgroundColor] CGColor];
+  bottomBar.layer.backgroundColor = SettingsListFooterBackgroundColorForView(listContainer).CGColor;
 
-  NSView* topBorder = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, innerWidth, 1)];
-  topBorder.wantsLayer = YES;
-  topBorder.layer.backgroundColor = [[NSColor separatorColor] CGColor];
-  [bottomBar addSubview:topBorder];
+  [bottomBar addSubview:SettingsListFooterSeparator(innerWidth, listContainer)];
 
   CGFloat btnW = 30.0;
   CGFloat btnH = 26.0;

@@ -1,0 +1,786 @@
+import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+
+import {
+  type BrowserShellCreateWorktreeRequest,
+  type BrowserShellCreateWorktreeResponse,
+  type BrowserShellDeleteWorktreeRequest,
+  type BrowserShellDeleteWorktreeResponse,
+  type BrowserShellListWorktreesResponse,
+  type BrowserShellWorktreeOrigin,
+  type BrowserShellWorktreeStatus,
+  type BrowserShellWorktreeStartingState,
+  type BrowserShellWorkspaceRecord,
+} from '@shared/worktrees/contracts'
+import { ensureSolBrowserDir, solBrowserHome } from '@main/lib/persistence/sol-browser-state'
+import { writeUtf8Atomic } from '@main/lib/encoding/safe-utf8'
+
+const GIT_TIMEOUT_MS = 60_000
+const WORKTREES_METADATA_FILE = 'worktrees.json'
+const WORKTREE_KEEP_COUNT = 10
+const NEWBORN_PROTECTION_MS = 10 * 60 * 1000
+
+type GitResult = {
+  stdout: string
+  stderr: string
+}
+
+type GitOptions = {
+  allowedExitCodes?: number[]
+  env?: NodeJS.ProcessEnv
+  input?: string
+}
+
+type CleanupOptions = {
+  protectedRootPaths?: string[]
+}
+
+type CleanupResult = {
+  deletedCount: number
+  keptCount: number
+}
+
+class WorktreeGitError extends Error {
+  readonly stdout: string
+  readonly stderr: string
+  readonly exitCode: number | string | null
+
+  constructor(message: string, stdout: string, stderr: string, exitCode: number | string | null) {
+    super(message)
+    this.stdout = stdout
+    this.stderr = stderr
+    this.exitCode = exitCode
+  }
+
+  get output(): string {
+    return [this.stderr, this.stdout].filter(Boolean).join('\n').trim()
+  }
+}
+
+const newbornWorktreePaths = new Map<string, number>()
+
+export function _clearNewbornWorktreeProtectionsForTests(): void {
+  newbornWorktreePaths.clear()
+}
+
+function getErrorMessage(error: unknown): string {
+  if (error instanceof WorktreeGitError && error.output) return error.output
+  if (error instanceof Error) return error.message
+  return String(error)
+}
+
+function getExecFileExitCode(error: unknown): number | string | null {
+  const code = (error as { code?: unknown } | null)?.code
+  if (typeof code === 'number' || typeof code === 'string') return code
+  return null
+}
+
+function git(cwd: string, args: string[], options: GitOptions = {}): Promise<GitResult> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      'git',
+      ['-C', cwd, ...args],
+      {
+        encoding: 'utf8',
+        env: options.env,
+        timeout: GIT_TIMEOUT_MS,
+        maxBuffer: 64 * 1024 * 1024,
+      },
+      (error, stdout, stderr) => {
+        const exitCode = error ? getExecFileExitCode(error) : 0
+        if (error && typeof exitCode === 'number' && options.allowedExitCodes?.includes(exitCode)) {
+          resolve({ stdout, stderr })
+          return
+        }
+        if (error) {
+          reject(new WorktreeGitError(error.message, stdout, stderr, exitCode))
+          return
+        }
+        resolve({ stdout, stderr })
+      },
+    )
+    if (options.input !== undefined) {
+      child.stdin?.end(options.input)
+    }
+  })
+}
+
+function worktreesRoot(): string {
+  return ensureSolBrowserDir(path.join(solBrowserHome(), 'worktrees'))
+}
+
+function metadataPath(): string {
+  return path.join(worktreesRoot(), WORKTREES_METADATA_FILE)
+}
+
+function metadataBackupPath(): string {
+  return `${metadataPath()}.bak`
+}
+
+function isDirectory(candidate: string): boolean {
+  try {
+    return statSync(candidate).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+function realPathForExistingDirectory(candidate: string): string {
+  try {
+    return realpathSync.native(candidate)
+  } catch {
+    return candidate
+  }
+}
+
+function normalizeLabel(label: string | null | undefined): string {
+  return label?.trim().replace(/\s+/g, ' ') ?? ''
+}
+
+// Comparison key for worktree nicknames: normalized and case-insensitive, so
+// "Feature X" and "feature x" are treated as the same name.
+function worktreeLabelKey(label: string | null | undefined): string {
+  return normalizeLabel(label).toLowerCase()
+}
+
+function normalizeStartingRef(startingRef: string | null | undefined): string {
+  const normalized = startingRef?.trim()
+  if (!normalized) return 'HEAD'
+  return normalized.toLowerCase() === 'head' ? 'HEAD' : normalized
+}
+
+function sanitizePathSegment(segment: string): string {
+  const slug = segment
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  return slug || 'repo'
+}
+
+function isPathInside(parent: string, candidate: string): boolean {
+  const relativePath = path.relative(path.resolve(parent), path.resolve(candidate))
+  return relativePath === '' || (
+    relativePath.length > 0 &&
+    !relativePath.startsWith('..') &&
+    !path.isAbsolute(relativePath)
+  )
+}
+
+function pathsOverlap(first: string, second: string): boolean {
+  return isPathInside(first, second) || isPathInside(second, first)
+}
+
+function normalizeOptionalPath(candidate: string | null | undefined): string | null {
+  const trimmed = candidate?.trim()
+  if (!trimmed) return null
+  return path.resolve(trimmed)
+}
+
+function normalizeProtectedPaths(paths: readonly string[] | null | undefined): string[] {
+  return Array.from(new Set(
+    (paths ?? [])
+      .map(normalizeOptionalPath)
+      .filter((candidate): candidate is string => Boolean(candidate)),
+  ))
+}
+
+function migrateWorktreeRecord(record: BrowserShellWorkspaceRecord): BrowserShellWorkspaceRecord {
+  const updatedAt = typeof record.updatedAt === 'number' ? record.updatedAt : record.lastUsedAt || record.createdAt
+  if (!record.worktree) return { ...record, updatedAt }
+  return {
+    ...record,
+    updatedAt,
+    worktree: {
+      ...record.worktree,
+      createdBy: record.worktree.createdBy ?? 'sol',
+      // Legacy records predate the origin flag and were all user-created via the
+      // "Create Worktree" flow, so default them to user-saved (never auto-cleaned).
+      origin: record.worktree.origin ?? 'user',
+      startingState: record.worktree.startingState ?? 'head',
+    },
+  }
+}
+
+function parseWorktreesMetadataFile(filePath: string): BrowserShellWorkspaceRecord[] | null {
+  if (!existsSync(filePath)) return null
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as unknown
+    if (!Array.isArray(parsed)) return null
+    return parsed
+      .filter((record): record is BrowserShellWorkspaceRecord => {
+        if (!record || typeof record !== 'object') return false
+        const candidate = record as BrowserShellWorkspaceRecord
+        return (
+          candidate.kind === 'worktree' &&
+          typeof candidate.id === 'string' &&
+          typeof candidate.rootPath === 'string' &&
+          typeof candidate.label === 'string' &&
+          typeof candidate.createdAt === 'number' &&
+          typeof candidate.lastUsedAt === 'number'
+        )
+      })
+      .map(migrateWorktreeRecord)
+  } catch {
+    return null
+  }
+}
+
+function readWorktreesMetadata(): BrowserShellWorkspaceRecord[] {
+  // worktrees.json is the source of truth: a crash mid-write or on-disk
+  // corruption must not silently orphan every record, so fall back to the
+  // atomic backup before giving up.
+  return parseWorktreesMetadataFile(metadataPath())
+    ?? parseWorktreesMetadataFile(metadataBackupPath())
+    ?? []
+}
+
+function atomicWriteFile(filePath: string, contents: string): void {
+  writeUtf8Atomic(filePath, contents)
+}
+
+function writeWorktreesMetadata(records: readonly BrowserShellWorkspaceRecord[]): void {
+  const contents = `${JSON.stringify(records, null, 2)}\n`
+  atomicWriteFile(metadataPath(), contents)
+  atomicWriteFile(metadataBackupPath(), contents)
+}
+
+function upsertWorktreeRecord(workspace: BrowserShellWorkspaceRecord): void {
+  // Drop any existing record that matches the incoming workspace on *any*
+  // identifier, then prepend the new one. The worktree-path comparison only
+  // counts when the incoming workspace has a path, so a path-less record is
+  // never dropped just because both happen to be `undefined`.
+  const worktreePath = workspace.worktree?.path
+  const records = readWorktreesMetadata().filter((record) =>
+    record.id !== workspace.id &&
+    record.rootPath !== workspace.rootPath &&
+    !(worktreePath !== undefined && record.worktree?.path === worktreePath)
+  )
+  writeWorktreesMetadata([workspace, ...records])
+}
+
+function removeWorktreeRecord(workspaceId: string): void {
+  writeWorktreesMetadata(readWorktreesMetadata().filter((record) => record.id !== workspaceId))
+}
+
+function workspaceIdForPath(worktreePath: string): string {
+  return `worktree:${encodeURIComponent(worktreePath)}`
+}
+
+function relativePathInsideGitRoot(gitRoot: string, sourceProjectPath: string): string | null {
+  const relativePath = path.relative(gitRoot, sourceProjectPath)
+  if (!relativePath) return ''
+  if (relativePath.startsWith('..') || path.isAbsolute(relativePath)) return null
+  return relativePath
+}
+
+function markNewbornWorktree(worktreePath: string): void {
+  newbornWorktreePaths.set(path.resolve(worktreePath), Date.now())
+}
+
+function forgetNewbornWorktree(worktreePath: string): void {
+  newbornWorktreePaths.delete(path.resolve(worktreePath))
+}
+
+function pruneNewbornWorktrees(now = Date.now()): void {
+  for (const [worktreePath, createdAt] of newbornWorktreePaths) {
+    if (now - createdAt > NEWBORN_PROTECTION_MS) {
+      newbornWorktreePaths.delete(worktreePath)
+    }
+  }
+}
+
+function isNewbornWorktree(worktreePath: string): boolean {
+  pruneNewbornWorktrees()
+  return newbornWorktreePaths.has(path.resolve(worktreePath))
+}
+
+async function resolveGitRoot(sourceProjectPath: string): Promise<string | null> {
+  const source = realPathForExistingDirectory(sourceProjectPath.trim())
+  if (!source || !path.isAbsolute(source) || !isDirectory(source)) return null
+  try {
+    await git(source, ['rev-parse', '--is-inside-work-tree'])
+    const { stdout } = await git(source, ['rev-parse', '--show-toplevel'])
+    return stdout.trim() || source
+  } catch {
+    return null
+  }
+}
+
+async function resolveGitDir(gitRoot: string): Promise<string> {
+  const { stdout } = await git(gitRoot, ['rev-parse', '--git-dir'])
+  const gitDir = stdout.trim()
+  return path.isAbsolute(gitDir) ? gitDir : path.resolve(gitRoot, gitDir)
+}
+
+async function readCurrentBranch(gitRoot: string): Promise<string | null> {
+  try {
+    const { stdout } = await git(gitRoot, ['branch', '--show-current'])
+    return stdout.trim() || null
+  } catch {
+    return null
+  }
+}
+
+async function hasCommitRef(gitRoot: string, startingRef: string): Promise<boolean> {
+  const { stdout } = await git(
+    gitRoot,
+    ['rev-parse', '--verify', '--quiet', `${startingRef}^{commit}`],
+    { allowedExitCodes: [1, 128] },
+  )
+  return stdout.trim().length > 0
+}
+
+async function readTrackedDiff(gitRoot: string): Promise<string | null> {
+  const gitDir = await resolveGitDir(gitRoot)
+  const tempDir = mkdtempSync(path.join(tmpdir(), 'sol-worktree-index-'))
+  const tempIndex = path.join(tempDir, 'index')
+  const sourceIndex = path.join(gitDir, 'index')
+  const env = { ...process.env, GIT_INDEX_FILE: tempIndex }
+
+  try {
+    if (existsSync(sourceIndex)) {
+      copyFileSync(sourceIndex, tempIndex)
+    }
+    await git(gitRoot, ['add', '-u', '--'], { env })
+    const { stdout } = await git(gitRoot, ['diff', '--binary', '--cached', '--'], { env })
+    return stdout.trim().length > 0 ? stdout : null
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true })
+  }
+}
+
+async function readUntrackedFileDiff(gitRoot: string, relativeFilePath: string): Promise<string | null> {
+  const nullPath = process.platform === 'win32' ? 'NUL' : '/dev/null'
+  const { stdout } = await git(
+    gitRoot,
+    ['diff', '--binary', '--no-index', '--', nullPath, relativeFilePath],
+    { allowedExitCodes: [1] },
+  )
+  return stdout.trim().length > 0 ? stdout : null
+}
+
+async function readUntrackedDiff(gitRoot: string): Promise<string | null> {
+  const { stdout } = await git(gitRoot, ['ls-files', '--others', '--exclude-standard', '-z'])
+  const relativeFilePaths = stdout.split('\0').filter(Boolean)
+  const diffs: string[] = []
+
+  for (const relativeFilePath of relativeFilePaths) {
+    const absolutePath = path.resolve(gitRoot, relativeFilePath)
+    if (!isPathInside(gitRoot, absolutePath)) continue
+    const diff = await readUntrackedFileDiff(gitRoot, relativeFilePath)
+    if (diff) diffs.push(diff)
+  }
+
+  return diffs.length > 0 ? diffs.join('\n') : null
+}
+
+async function readSourceDiff(
+  gitRoot: string,
+  startingState: BrowserShellWorktreeStartingState,
+): Promise<string | null> {
+  if (startingState === 'head') return null
+  const [trackedDiff, untrackedDiff] = await Promise.all([
+    readTrackedDiff(gitRoot),
+    readUntrackedDiff(gitRoot),
+  ])
+  return [trackedDiff, untrackedDiff].filter(Boolean).join('\n') || null
+}
+
+async function applySourceDiff(worktreePath: string, diff: string | null): Promise<void> {
+  if (!diff) return
+  await git(worktreePath, ['apply', '--binary', '--whitespace=nowarn'], { input: diff })
+}
+
+function allocateWorktreePath(gitRoot: string): string {
+  const root = worktreesRoot()
+  const repoBasename = sanitizePathSegment(path.basename(gitRoot))
+
+  for (let index = 0; index < 1000; index += 1) {
+    const shortId = randomUUID().replace(/-/g, '').slice(0, 8)
+    const candidate = path.join(root, shortId, repoBasename)
+    if (!existsSync(candidate) && !existsSync(path.dirname(candidate))) return candidate
+  }
+
+  throw new Error('Unable to allocate a unique worktree path.')
+}
+
+async function isUsableGitWorktree(worktreePath: string): Promise<boolean> {
+  if (!isDirectory(worktreePath)) return false
+  try {
+    await git(worktreePath, ['rev-parse', '--is-inside-work-tree'])
+    return true
+  } catch {
+    return false
+  }
+}
+
+function cleanupAllocatedPath(worktreePath: string): void {
+  const root = worktreesRoot()
+  const allocatedRoot = path.dirname(path.resolve(worktreePath))
+  if (!isPathInside(root, allocatedRoot)) return
+  rmSync(allocatedRoot, { recursive: true, force: true })
+}
+
+function createWorkspaceRecord({
+  branch,
+  gitRoot,
+  label,
+  origin,
+  ownerId,
+  projectRelativePath,
+  sourceProjectPath,
+  startingRef,
+  startingState,
+  status,
+  worktreePath,
+}: {
+  branch?: string | null
+  gitRoot: string
+  label: string
+  origin: BrowserShellWorktreeOrigin
+  ownerId?: string | null
+  projectRelativePath: string
+  sourceProjectPath: string
+  startingRef: string
+  startingState: BrowserShellWorktreeStartingState
+  status: BrowserShellWorktreeStatus
+  worktreePath: string
+}): BrowserShellWorkspaceRecord {
+  const now = Date.now()
+  const workspaceRootPath = projectRelativePath ? path.join(worktreePath, projectRelativePath) : worktreePath
+  return {
+    id: workspaceIdForPath(workspaceRootPath),
+    kind: 'worktree',
+    rootPath: workspaceRootPath,
+    label,
+    createdAt: now,
+    lastUsedAt: now,
+    updatedAt: now,
+    sourceProjectId: `project:${encodeURIComponent(sourceProjectPath)}`,
+    sourceProjectPath,
+    worktree: {
+      path: worktreePath,
+      gitRoot,
+      branch: branch ?? null,
+      startingRef,
+      startingState,
+      managedBy: 'sol',
+      createdBy: 'sol',
+      origin,
+      ownerId: ownerId ?? undefined,
+      status,
+    },
+  }
+}
+
+function withWorktreeStatus(
+  workspace: BrowserShellWorkspaceRecord,
+  status: NonNullable<BrowserShellWorkspaceRecord['worktree']>['status'],
+  errorMessage?: string | null,
+): BrowserShellWorkspaceRecord {
+  const now = Date.now()
+  return {
+    ...workspace,
+    updatedAt: now,
+    worktree: workspace.worktree
+      ? {
+          ...workspace.worktree,
+          status,
+          errorMessage: errorMessage ?? null,
+          lastErrorAt: errorMessage ? now : null,
+        }
+      : undefined,
+  }
+}
+
+function findWorktreeRecord(request: BrowserShellDeleteWorktreeRequest): BrowserShellWorkspaceRecord | null {
+  const workspaceId = request.workspaceId?.trim()
+  const rootPath = normalizeOptionalPath(request.rootPath)
+  const worktreePath = normalizeOptionalPath(request.worktreePath)
+  return readWorktreesMetadata().find((record) =>
+    (workspaceId && record.id === workspaceId) ||
+    (rootPath && path.resolve(record.rootPath) === rootPath) ||
+    (worktreePath && record.worktree && path.resolve(record.worktree.path) === worktreePath)
+  ) ?? null
+}
+
+function isSolManagedWorktreeRecord(record: BrowserShellWorkspaceRecord): boolean {
+  return (
+    record.kind === 'worktree' &&
+    record.worktree?.managedBy === 'sol' &&
+    record.worktree.createdBy === 'sol' &&
+    isPathInside(worktreesRoot(), record.worktree.path)
+  )
+}
+
+function isProtectedRecord(record: BrowserShellWorkspaceRecord, protectedPaths: readonly string[]): boolean {
+  const candidatePaths = [record.rootPath, record.worktree?.path].filter((candidate): candidate is string => Boolean(candidate))
+  return candidatePaths.some((candidate) =>
+    protectedPaths.some((protectedPath) => pathsOverlap(candidate, protectedPath)),
+  )
+}
+
+async function removeWorktreeFromGit(record: BrowserShellWorkspaceRecord): Promise<void> {
+  const worktreePath = record.worktree?.path
+  if (!worktreePath) return
+  if (!existsSync(worktreePath)) return
+
+  const gitRoot = record.worktree?.gitRoot
+  const cwd = gitRoot && isDirectory(gitRoot) ? gitRoot : worktreePath
+  try {
+    await git(cwd, ['worktree', 'remove', '--force', worktreePath])
+    cleanupAllocatedPath(worktreePath)
+  } catch (error) {
+    if (!existsSync(worktreePath)) return
+    if (!isDirectory(gitRoot ?? '')) {
+      rmSync(worktreePath, { recursive: true, force: true })
+      cleanupAllocatedPath(worktreePath)
+      return
+    }
+    throw error
+  }
+}
+
+export function listSolWorktrees(): BrowserShellListWorktreesResponse {
+  return {
+    success: true,
+    worktrees: readWorktreesMetadata(),
+  }
+}
+
+export function touchSolWorktreeWorkspace(options: {
+  rootPath?: string | null
+  workspaceId?: string | null
+}): BrowserShellWorkspaceRecord | null {
+  const workspaceId = options.workspaceId?.trim()
+  const rootPath = normalizeOptionalPath(options.rootPath)
+  if (!workspaceId && !rootPath) return null
+
+  const records = readWorktreesMetadata()
+  const index = records.findIndex((record) =>
+    (workspaceId && record.id === workspaceId) ||
+    (rootPath && path.resolve(record.rootPath) === rootPath)
+  )
+  if (index < 0) return null
+
+  const now = Date.now()
+  const touched = {
+    ...records[index],
+    lastUsedAt: now,
+    updatedAt: now,
+  }
+  writeWorktreesMetadata([
+    touched,
+    ...records.slice(0, index),
+    ...records.slice(index + 1),
+  ])
+  return touched
+}
+
+export async function createSolWorktree(
+  request: BrowserShellCreateWorktreeRequest,
+): Promise<BrowserShellCreateWorktreeResponse> {
+  const label = normalizeLabel(request.label)
+  if (!label) {
+    return { success: false, error: 'Worktree name is required.', errorType: 'invalid-label' }
+  }
+  const labelKey = worktreeLabelKey(label)
+  if (readWorktreesMetadata().some((record) => worktreeLabelKey(record.label) === labelKey)) {
+    return {
+      success: false,
+      error: `A worktree named “${label}” already exists. Choose a different name.`,
+      errorType: 'duplicate-label',
+    }
+  }
+
+  const sourceProjectPath = request.sourceProjectPath?.trim() ?? ''
+  if (!sourceProjectPath || !path.isAbsolute(sourceProjectPath) || !isDirectory(sourceProjectPath)) {
+    return { success: false, error: 'Source project folder was not found.', errorType: 'invalid-source' }
+  }
+  const sourceProjectRealPath = realPathForExistingDirectory(sourceProjectPath)
+  const gitRoot = await resolveGitRoot(sourceProjectRealPath)
+  if (!gitRoot) {
+    return { success: false, error: 'Source project is not a Git repository.', errorType: 'not-git-repository' }
+  }
+  const projectRelativePath = relativePathInsideGitRoot(gitRoot, sourceProjectRealPath)
+  if (projectRelativePath === null) {
+    return { success: false, error: 'Source project folder was not found.', errorType: 'invalid-source' }
+  }
+
+  let worktreePath = ''
+  try {
+    worktreePath = allocateWorktreePath(gitRoot)
+  } catch (error) {
+    return { success: false, error: getErrorMessage(error), errorType: 'path-conflict' }
+  }
+
+  const startingRef = normalizeStartingRef(request.startingRef)
+  const startingState: BrowserShellWorktreeStartingState =
+    request.startingState === 'working-tree' ? 'working-tree' : 'head'
+  // Default to user-saved: an unspecified origin must never expose the worktree
+  // to auto-cleanup. Only explicit session-scoped scratch opts into pruning.
+  const origin: BrowserShellWorktreeOrigin = request.origin === 'session' ? 'session' : 'user'
+  if (!await hasCommitRef(gitRoot, startingRef)) {
+    return {
+      success: false,
+      error: startingRef === 'HEAD'
+        ? 'Source project has no HEAD commit yet. Make an initial commit before creating a worktree.'
+        : `Starting ref "${startingRef}" was not found.`,
+      errorType: 'invalid-starting-ref',
+    }
+  }
+  // Allocate the on-disk parent only after the ref is validated, so a failed
+  // ref check never leaves an orphaned empty directory under the worktrees root.
+  mkdirSync(path.dirname(worktreePath), { recursive: true })
+  const workspace = createWorkspaceRecord({
+    gitRoot,
+    label,
+    origin,
+    ownerId: request.ownerId,
+    projectRelativePath,
+    sourceProjectPath,
+    startingRef,
+    startingState,
+    status: 'creating',
+    worktreePath,
+  })
+  upsertWorktreeRecord(workspace)
+  markNewbornWorktree(worktreePath)
+
+  try {
+    const sourceDiff = await readSourceDiff(gitRoot, startingState)
+    await git(gitRoot, ['worktree', 'add', '--detach', worktreePath, startingRef])
+    await applySourceDiff(worktreePath, sourceDiff)
+    const branch = await readCurrentBranch(worktreePath)
+    mkdirSync(workspace.rootPath, { recursive: true })
+
+    const readyWorkspace: BrowserShellWorkspaceRecord = {
+      ...withWorktreeStatus(workspace, 'ready', null),
+      worktree: workspace.worktree
+        ? {
+            ...workspace.worktree,
+            branch,
+            status: 'ready',
+            errorMessage: null,
+            lastErrorAt: null,
+          }
+        : undefined,
+    }
+    upsertWorktreeRecord(readyWorkspace)
+    void cleanupSolWorktrees({
+      protectedRootPaths: [
+        workspace.rootPath,
+        worktreePath,
+        ...(request.protectedRootPaths ?? []),
+      ],
+    }).catch(() => {
+      // Cleanup is opportunistic; creation should not fail after the worktree is ready.
+    })
+    return { success: true, workspace: readyWorkspace }
+  } catch (error) {
+    const errorMessage = getErrorMessage(error)
+    if (await isUsableGitWorktree(worktreePath)) {
+      upsertWorktreeRecord(withWorktreeStatus(workspace, 'failed', errorMessage))
+    } else {
+      removeWorktreeRecord(workspace.id)
+      forgetNewbornWorktree(worktreePath)
+      cleanupAllocatedPath(worktreePath)
+    }
+    return {
+      success: false,
+      error: errorMessage,
+      errorType: 'git-command-failed',
+    }
+  }
+}
+
+export async function deleteSolWorktree(
+  request: BrowserShellDeleteWorktreeRequest,
+): Promise<BrowserShellDeleteWorktreeResponse> {
+  const record = findWorktreeRecord(request)
+  if (!record) {
+    return { success: false, error: 'Worktree was not found.', errorType: 'not-found' }
+  }
+  if (!record.worktree || !isSolManagedWorktreeRecord(record)) {
+    return { success: false, error: 'Only Sol-managed worktrees can be deleted.', errorType: 'not-managed' }
+  }
+  if (record.worktree.status === 'creating' || record.worktree.status === 'deleting') {
+    return { success: false, error: 'Worktree is not ready to delete yet.', errorType: 'git-command-failed' }
+  }
+
+  upsertWorktreeRecord(withWorktreeStatus(record, 'deleting', null))
+  try {
+    await removeWorktreeFromGit(record)
+    removeWorktreeRecord(record.id)
+    forgetNewbornWorktree(record.worktree.path)
+    return { success: true, workspaceId: record.id }
+  } catch (error) {
+    upsertWorktreeRecord(withWorktreeStatus(record, 'failed', getErrorMessage(error)))
+    return {
+      success: false,
+      error: getErrorMessage(error),
+      errorType: 'git-command-failed',
+    }
+  }
+}
+
+export async function cleanupSolWorktrees(options: CleanupOptions = {}): Promise<CleanupResult> {
+  pruneNewbornWorktrees()
+  const protectedPaths = normalizeProtectedPaths(options.protectedRootPaths)
+  const records = readWorktreesMetadata()
+  const candidates = records
+    .filter((record) =>
+      isSolManagedWorktreeRecord(record) &&
+      record.worktree?.status === 'ready' &&
+      // User-saved worktrees are permanent: they are only ever removed through an
+      // explicit delete. Only ephemeral session scratch is eligible for pruning.
+      record.worktree.origin === 'session' &&
+      !record.worktree.ownerId &&
+      !isNewbornWorktree(record.worktree.path) &&
+      !isProtectedRecord(record, protectedPaths)
+    )
+    .sort((first, second) =>
+      (second.lastUsedAt || second.updatedAt || second.createdAt) -
+      (first.lastUsedAt || first.updatedAt || first.createdAt)
+    )
+
+  const deleteCandidates = candidates.slice(WORKTREE_KEEP_COUNT)
+  const deletedIds = new Set<string>()
+  const failedRecords = new Map<string, BrowserShellWorkspaceRecord>()
+
+  for (const record of deleteCandidates) {
+    try {
+      await removeWorktreeFromGit(record)
+      deletedIds.add(record.id)
+      if (record.worktree?.path) {
+        forgetNewbornWorktree(record.worktree.path)
+      }
+    } catch (error) {
+      failedRecords.set(record.id, withWorktreeStatus(record, 'failed', getErrorMessage(error)))
+    }
+  }
+
+  if (deleteCandidates.length > 0) {
+    writeWorktreesMetadata(records
+      .filter((record) => !deletedIds.has(record.id))
+      .map((record) => failedRecords.get(record.id) ?? record))
+  }
+
+  return {
+    deletedCount: deletedIds.size,
+    keptCount: Math.max(0, candidates.length - deletedIds.size),
+  }
+}

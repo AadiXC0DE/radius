@@ -30,6 +30,8 @@ import { useColResizeCursor } from '@renderer/shared/hooks/use-col-resize-cursor
 import { useDragHandle } from '@renderer/shared/hooks/use-drag-handle'
 
 const MIN_FULLSCREEN_CHAT_CONTENT_WIDTH_PX = 280
+export const CHAT_SURFACE_CONTENT_FADE_DURATION_MS = 520
+const CHAT_SURFACE_CONTENT_FADE_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
 
 interface ChatSurfaceDragHandlers {
   onDragEnterCapture?: React.DragEventHandler<HTMLDivElement>
@@ -60,6 +62,7 @@ interface ChatSurfaceLayoutProps {
   rightDockMaxWidth?: number
   onRightDockWidthChange?: (width: number) => void
   compactInputGap?: boolean
+  fadeOutContent?: boolean
   presentation?: 'default' | 'fullscreen'
   className?: string
   style?: React.CSSProperties
@@ -117,7 +120,8 @@ export function BrowserShellChatComposerFrame({
       <div
         ref={setDropZoneRef}
         data-chat-input-drop-zone=""
-        className={`rounded-2xl transition-colors ${isDragOver ? 'ring-2 ring-inset ring-blue-400' : ''}`}
+        data-chat-input-frame-drop-active={isDragOver ? 'true' : undefined}
+        className="rounded-2xl transition-colors"
         {...dragHandlers}
       >
         {fileInput}
@@ -147,6 +151,7 @@ export function ChatSurfaceLayout({
   rightDockMaxWidth = Number.MAX_SAFE_INTEGER,
   onRightDockWidthChange,
   compactInputGap = false,
+  fadeOutContent = false,
   presentation = 'default',
   className,
   style,
@@ -235,12 +240,16 @@ export function ChatSurfaceLayout({
   const contentFrameClassName = isFullscreen
     ? 'absolute inset-y-0 left-0 min-w-0 overflow-hidden'
     : 'relative flex h-full min-h-0 flex-col'
-  const contentFrameStyle = isFullscreen
-    ? {
-        right: activeRightDockWidth,
-        transition: isRightDockResizing ? 'none' : 'right 180ms cubic-bezier(0.22, 1, 0.36, 1)',
-      }
-    : undefined
+  const contentFrameTransition = [
+    isFullscreen && !isRightDockResizing ? 'right 180ms cubic-bezier(0.22, 1, 0.36, 1)' : null,
+    `opacity ${CHAT_SURFACE_CONTENT_FADE_DURATION_MS}ms ${CHAT_SURFACE_CONTENT_FADE_EASING}`,
+  ].filter(Boolean).join(', ')
+  const contentFrameStyle: React.CSSProperties = {
+    ...(isFullscreen ? { right: activeRightDockWidth } : {}),
+    opacity: fadeOutContent ? 0 : 1,
+    transition: contentFrameTransition,
+    pointerEvents: fadeOutContent ? 'none' : undefined,
+  }
   const inputFrameClassName = isFullscreen
     ? `pointer-events-none absolute inset-x-0 bottom-0 z-20 px-4 pb-1 ${compactInputGap ? 'pt-1' : 'pt-4'}`
     : 'relative w-full shrink-0'
@@ -266,7 +275,7 @@ export function ChatSurfaceLayout({
             <div
               aria-hidden="true"
               data-chat-input-frame-underlay=""
-              className={`pointer-events-none absolute bottom-0 left-1/2 w-[calc(100%-2rem)] max-w-3xl -translate-x-1/2 bg-[#fffefe] dark:bg-[#0f0f14] ${compactInputGap ? 'top-[12px]' : 'top-[24px]'}`}
+              className={`pointer-events-none absolute bottom-0 left-1/2 w-[calc(100%-2rem)] max-w-3xl -translate-x-1/2 bg-[#fffefe] dark:bg-[#000000] ${compactInputGap ? 'top-[12px]' : 'top-[24px]'}`}
             />
           ) : null}
           <BrowserShellChatComposerFrame

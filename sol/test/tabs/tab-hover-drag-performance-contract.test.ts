@@ -5,6 +5,11 @@ import test from 'node:test'
 
 const solRoot = join(import.meta.dirname, '../..')
 const tabsBarPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-bar.tsx')
+const tabAudioIndicatorPath = join(solRoot, 'src/renderer/features/tabs/components/tab-audio-indicator.tsx')
+const sidebarPrimitivesPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-primitives.tsx')
+const sidebarSplitSegmentsPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-split-segments.tsx')
+const sidebarUngroupedTabRowPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-ungrouped-tab-row.tsx')
+const sidebarGroupTabRowPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-group-tab-row.tsx')
 const sidebarRowsPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-rows.tsx')
 const sidebarRowActionsPath = join(solRoot, 'src/renderer/features/tabs/hooks/use-sidebar-row-actions.ts')
 const sidebarRowTypesPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-row-types.ts')
@@ -21,6 +26,7 @@ const sidebarDragProjectionPath = join(solRoot, 'src/renderer/features/tabs/lib/
 const sidebarDragProjectionResolverPath = join(solRoot, 'src/renderer/features/tabs/lib/sidebar-drag-projection-resolver.ts')
 const sidebarDragReleasePath = join(solRoot, 'src/renderer/features/tabs/lib/sidebar-drag-release.ts')
 const sidebarDragScenePath = join(solRoot, 'src/renderer/features/tabs/lib/sidebar-drag-scene.ts')
+const sidebarDragSessionsPath = join(solRoot, 'src/renderer/features/tabs/lib/sidebar-drag-sessions.ts')
 const sidebarDragTransactionPath = join(solRoot, 'src/renderer/features/tabs/lib/sidebar-drag-transaction.ts')
 const sidebarLayoutStatePath = join(solRoot, 'src/renderer/features/tabs/hooks/use-sidebar-layout-state.ts')
 const sidebarMotionControllerPath = join(solRoot, 'src/renderer/features/tabs/hooks/use-sidebar-motion-controller.ts')
@@ -65,9 +71,19 @@ test('tab hover visuals do not use global React hover state', async () => {
 test('close buttons stay mounted and are revealed by CSS hover/focus selectors', async () => {
   const [
     tabsBar,
+    tabAudioIndicator,
+    sidebarPrimitives,
+    sidebarSplitSegments,
+    sidebarUngroupedTabRow,
+    sidebarGroupTabRow,
     css,
   ] = await Promise.all([
     readFile(tabsBarPath, 'utf8'),
+    readFile(tabAudioIndicatorPath, 'utf8'),
+    readFile(sidebarPrimitivesPath, 'utf8'),
+    readFile(sidebarSplitSegmentsPath, 'utf8'),
+    readFile(sidebarUngroupedTabRowPath, 'utf8'),
+    readFile(sidebarGroupTabRowPath, 'utf8'),
     readFile(browserShellCssPath, 'utf8'),
   ])
 
@@ -77,19 +93,139 @@ test('close buttons stay mounted and are revealed by CSS hover/focus selectors',
     'horizontal close buttons should stay mounted so hover does not require React work',
   )
   assert.match(
+    tabsBar,
+    /import \{ TabAudioIndicator \} from '@renderer\/features\/tabs\/components\/tab-audio-indicator'/,
+    'horizontal tabs should use the shared delayed audio indicator',
+  )
+  assert.match(
+    tabsBar,
+    /className="tab-title-cluster"[\s\S]*className="tab-title"[\s\S]*<TabAudioIndicator audible=\{tab\.audible === true\} className="tab-audio-indicator" \/>/,
+    'horizontal tabs should append the audio indicator to the tab title while audio is playing',
+  )
+  assert.match(
+    tabAudioIndicator,
+    /const AUDIO_SILENCE_GRACE_MS = 3000[\s\S]*const AUDIO_FADE_MS = 180[\s\S]*const AUDIO_ICON_SIZE = 13[\s\S]*const AUDIO_ICON_STROKE_WIDTH = 1\.8/,
+    'audio indicator should wait three seconds of silence before starting the fade',
+  )
+  assert.match(
+    tabAudioIndicator,
+    /setActivityState\('holding'\)[\s\S]*window\.setTimeout\(\(\) => \{[\s\S]*setActivityState\('fading'\)[\s\S]*AUDIO_SILENCE_GRACE_MS/,
+    'audio indicator should hold visible during the silence grace period before fading',
+  )
+  assert.match(
+    tabAudioIndicator,
+    /data-audio-activity=\{activityState\}[\s\S]*<Volume2 size=\{AUDIO_ICON_SIZE\} strokeWidth=\{AUDIO_ICON_STROKE_WIDTH\}/,
+    'audio indicator should expose fade state while using the lighter tab-sized lucide volume icon',
+  )
+  assert.match(
+    tabAudioIndicator,
+    /aria-label="Playing audio"[\s\S]*title="Playing audio"/,
+    'audio indicator should keep a stable label while the grace period prevents visual flashing',
+  )
+  assert.match(
+    tabsBar,
+    /className="tab-split-title"[\s\S]*<TabAudioIndicator[\s\S]*audible=\{childTab\?\.audible === true\}[\s\S]*className="tab-audio-indicator"/,
+    'horizontal split tab children should show which split child is producing audio',
+  )
+  assert.match(
+    tabsBar,
+    /function splitChildTabSignature[\s\S]*tab\?\.audible === true \? 'audible' : 'silent'/,
+    'horizontal split tab children should rerender when a child audible state changes',
+  )
+  assert.match(
     css,
     /\.tab-close \{[\s\S]*?opacity: 0;[\s\S]*?visibility: hidden;[\s\S]*?pointer-events: none;/,
     'hidden mounted close buttons should not intercept pointer input',
   )
   assert.match(
     css,
+    /\.tab-title-cluster \{[\s\S]*?display: flex;[\s\S]*?gap: 4px;[\s\S]*?padding-right: 24px;/,
+    'horizontal tab title cluster should reserve close-button room while keeping the audio icon next to the title',
+  )
+  assert.match(
+    css,
+    /\.tab-title-cluster \.tab-title \{[\s\S]*?flex: 0 1 auto;[\s\S]*?padding-right: 0;/,
+    'horizontal tab title text should shrink before the appended audio icon',
+  )
+  assert.match(
+    css,
+    /\.tab-audio-indicator \{[\s\S]*?width: 14px;[\s\S]*?height: 14px;[\s\S]*?flex: 0 0 auto;[\s\S]*?opacity: 1;[\s\S]*?pointer-events: none;[\s\S]*?transform: translateY\(0\.5px\);[\s\S]*?transition: opacity 180ms ease;/,
+    'horizontal audio indicator should be inline with the title, optically aligned, and fade instead of disappearing abruptly',
+  )
+  assert.match(
+    css,
+    /\.tab-audio-indicator\[data-audio-activity='fading'\] \{[\s\S]*?opacity: 0;/,
+    'horizontal audio indicator should fade out after the silence grace period',
+  )
+  assert.match(
+    css,
     /\.window-tabs-list:not\(\[data-tab-dragging='true'\]\) \.tab:hover \.tab-close,[\s\S]*?\.tab:focus-within \.tab-close \{[\s\S]*?visibility: visible;[\s\S]*?pointer-events: auto;/,
     'horizontal close buttons should be CSS-revealed on hover/focus',
+  )
+  assert.doesNotMatch(
+    css,
+    /\.window-tabs-list:not\(\[data-tab-dragging='true'\]\) \.tab:hover \.tab-audio-indicator/,
+    'hover/focus should not hide an audio icon appended to the tab title',
+  )
+  assert.match(
+    sidebarPrimitives,
+    /import \{ TabAudioIndicator \} from '@renderer\/features\/tabs\/components\/tab-audio-indicator'[\s\S]*export function SidebarAudioIndicator\(\{ audible \}: \{ audible: boolean \}\)[\s\S]*<TabAudioIndicator audible=\{audible\} className="tabs-sidebar__audio-indicator" \/>/,
+    'sidebar tab audio affordance should reuse the shared delayed audio indicator',
+  )
+  assert.match(
+    sidebarSplitSegments,
+    /SidebarAudioIndicator[\s\S]*className="tabs-sidebar__split-title"[\s\S]*<SidebarAudioIndicator audible=\{childTab\?\.audible === true\} \/>/,
+    'sidebar split tab children should show which split child is producing audio',
+  )
+  assert.match(
+    sidebarUngroupedTabRow,
+    /className="tabs-sidebar__title-cluster"[\s\S]*className="tabs-sidebar__title"[\s\S]*<SidebarAudioIndicator audible=\{tab\.audible === true\} \/>/,
+    'ungrouped sidebar tabs should append the audio indicator to the tab title when a tab is audible',
+  )
+  assert.match(
+    sidebarGroupTabRow,
+    /className="tabs-sidebar__title-cluster"[\s\S]*className="tabs-sidebar__title"[\s\S]*<SidebarAudioIndicator audible=\{groupTab\.audible === true\} \/>/,
+    'grouped sidebar tabs should append the audio indicator to the tab title when a tab is audible',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar__trailing-status \{[\s\S]*?width: 22px;[\s\S]*?height: 22px;[\s\S]*?flex: 0 0 22px;/,
+    'sidebar close affordance should keep its trailing slot',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar__title-cluster \{[\s\S]*?display: flex;[\s\S]*?gap: 5px;[\s\S]*?flex: 1;/,
+    'sidebar title cluster should keep the audio icon appended after the title',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar__title-cluster \.tabs-sidebar__title \{[\s\S]*?flex: 0 1 auto;/,
+    'sidebar tab title text should shrink before the appended audio icon',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar__audio-indicator \{[\s\S]*?width: 14px;[\s\S]*?height: 14px;[\s\S]*?flex: 0 0 auto;[\s\S]*?opacity: 1;[\s\S]*?pointer-events: none;[\s\S]*?transform: translateY\(0\.5px\);[\s\S]*?transition: opacity 180ms ease;/,
+    'sidebar audio indicator should be inline with the title, optically aligned, and fade instead of disappearing abruptly',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar__audio-indicator\[data-audio-activity='fading'\] \{[\s\S]*?opacity: 0;/,
+    'sidebar audio indicator should fade out after the silence grace period',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar__trailing-status \.tabs-sidebar__close \{[\s\S]*?position: absolute;[\s\S]*?inset: 0;[\s\S]*?z-index: 2;/,
+    'sidebar close button should keep covering its own fixed trailing hit target',
   )
   assert.match(
     css,
     /\.tabs-sidebar:not\(\[data-tab-dragging='true'\]\) \.tabs-sidebar__tab:hover \.tabs-sidebar__close,[\s\S]*?\.tabs-sidebar__tab:focus-within \.tabs-sidebar__close \{[\s\S]*?visibility: visible;[\s\S]*?pointer-events: auto;/,
     'sidebar close buttons should be CSS-revealed on hover/focus',
+  )
+  assert.doesNotMatch(
+    css,
+    /\.tabs-sidebar:not\(\[data-tab-dragging='true'\]\) \.tabs-sidebar__tab:hover \.tabs-sidebar__audio-indicator/,
+    'sidebar hover/focus should not hide an audio icon appended to the tab title',
   )
 })
 
@@ -131,7 +267,7 @@ test('drag geometry and sidebar rows avoid per-pointer full-list work', async ()
   )
   assert.match(
     sidebarDragGeometry,
-    /resolvePreparedSidebarBlockTargetIndex\(\{[\s\S]*?blockItems: preparedSidebarDragGeometryRef\.current\.blockItems/,
+    /const blockItems = preparedSidebarDragGeometryRef\.current\.blockItems[\s\S]*?resolvePreparedSidebarBlockTargetIndex\(\{[\s\S]*?blockItems/,
     'sidebar block reordering should resolve targets from prepared geometry',
   )
 })
@@ -362,12 +498,22 @@ test('sidebar drag animation ownership stays in the runtime projection layer', a
   )
   assert.match(
     tabsSidebar,
-    /enabled: !sidebarMotionSuppressed,[\s\S]*?layout: sidebarLayout/,
+    /const normalSidebarMotionEnabled =\s*!sidebarMotionSuppressed[\s\S]*?normalGroupDragPreviewGroupId !== null/,
+    'normal row WAAPI motion should be suspended while drag projection owns row movement',
+  )
+  assert.match(
+    tabsSidebar,
+    /enabled: normalSidebarMotionEnabled,[\s\S]*?layout: sidebarLayout/,
     'normal row WAAPI motion should be disabled while drag projection owns row movement',
   )
   assert.match(
     tabsSidebar,
-    /enabled: !sidebarMotionSuppressed,[\s\S]*?layout: pinnedGroupLayout/,
+    /const pinnedGroupSidebarMotionEnabled =\s*!sidebarMotionSuppressed[\s\S]*?pinnedGroupReorderPreview !== null/,
+    'pinned-group row WAAPI motion should be suspended while drag projection owns row movement',
+  )
+  assert.match(
+    tabsSidebar,
+    /enabled: pinnedGroupSidebarMotionEnabled,[\s\S]*?layout: pinnedGroupLayout/,
     'pinned-group row WAAPI motion should be disabled while drag projection owns row movement',
   )
   assert.match(
@@ -375,10 +521,15 @@ test('sidebar drag animation ownership stays in the runtime projection layer', a
     /data-tab-dragging=\{sidebarMotionSuppressed \? 'true' : 'false'\}/,
     'dragging data attribute should stay active through the release suppression window',
   )
+  assert.doesNotMatch(
+    css,
+    /\.tabs-sidebar\[data-tab-dragging='true'\] \.tabs-sidebar__(?:item|tab|group-row),/,
+    'ordinary sidebar rows should keep their CSS transitions to avoid whole-list repaint flashes',
+  )
   assert.match(
     css,
-    /\.tabs-sidebar\[data-tab-dragging='true'\] \.tabs-sidebar__item,[\s\S]*?\.tabs-sidebar\[data-tab-dragging='true'\] \.tabs-sidebar__drag-ghost[\s\S]*?transition: none !important;/,
-    'sidebar row and ghost CSS transitions should be disabled while dragging',
+    /\.tabs-sidebar\[data-tab-dragging='true'\] \.tabs-sidebar__item\[data-reordering='true'\],[\s\S]*?\.tabs-sidebar\[data-tab-dragging='true'\] \.tabs-sidebar__drag-ghost[\s\S]*?transition: none !important;/,
+    'actively dragged/reordering sidebar rows and ghosts should still suppress CSS transitions',
   )
 })
 
@@ -399,6 +550,156 @@ test('sidebar pinned handoffs clear stale group reentry memory', async () => {
     tabPointerFlow,
     /if \(pointerInPinnedGroupDropZone && !leftStripBand\) \{[\s\S]{0,160}?resetSidebarTabDragGroupReentryMemory\(current, dragBoundaryLineCacheRef\.current\)/,
     'pinned-group handoff should clear normal group exit memory before returning to normal groups',
+  )
+})
+
+test('sidebar pinned group preview keeps section layout neutral while the divider animates', async () => {
+  const css = await readFile(browserShellCssPath, 'utf8')
+  const dragSessions = await readFile(sidebarDragSessionsPath, 'utf8')
+  const motionController = await readFile(sidebarMotionControllerPath, 'utf8')
+  const sidebarGroupPointerFlow = await readFile(sidebarGroupPointerFlowPath, 'utf8')
+  const tabsSidebar = await readFile(tabsSidebarPath, 'utf8')
+
+  assert.doesNotMatch(
+    css,
+    /\.tabs-sidebar__pinned-groups-section::after/,
+    'pinned group dividers should be rendered by the section boundary, not the row list',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar__section-boundary::before\s*\{/,
+    'section boundaries should own the visible divider line',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar__section-boundary\s*\{[\s\S]*?position:\s*absolute;[\s\S]*?top:\s*var\(--tabs-sidebar-section-boundary-y, 0\);/,
+    'section boundaries should be model-positioned overlays instead of flex-flow dividers',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar__section-boundary\[data-boundary-id='pinned-tab-groups:normal-tabs'\]\[data-visible='true'\] \+ \.tabs-sidebar__list/,
+    'normal-list spacing should key off the boundary between pinned groups and normal tabs',
+  )
+  assert.doesNotMatch(
+    css,
+    /data-divider-motion='fading'/,
+    'section boundary movement should use reorder-style transform motion, not fade-on-shift',
+  )
+  assert.match(
+    motionController,
+    /export function useSidebarLogicalVerticalMotion[\s\S]*?planSidebarMeasuredVerticalMotion/,
+    'logical section boundary motion should reuse the same previous-top/next-top math as reorder motion',
+  )
+  assert.match(
+    tabsSidebar,
+    /useSidebarLogicalVerticalMotion\(\{[\s\S]*?motionKey:\s*sidebarSections\.pinnedGroupBoundary\.motionKey,[\s\S]*?top:\s*sidebarSections\.pinnedGroupBoundary\.top,/,
+    'the pinned group boundary should animate from section-model coordinates',
+  )
+  assert.doesNotMatch(
+    tabsSidebar,
+    /pinnedGroupsSectionFlowCompensationPx/,
+    'pin/unpin previews must take real layout space: compensating section flow while the structural preview also inserts the group double-counts the dragged band',
+  )
+  assert.doesNotMatch(
+    css,
+    /transition:[^;]*!important\s*,/,
+    'transition declarations should put !important once at the end, not on each comma item',
+  )
+  assert.doesNotMatch(
+    css,
+    /\.tabs-sidebar\[data-tab-dragging='true'\]\[data-group-(?:un)?pin-preview='true'\] \.tabs-sidebar__pinned-groups-section/,
+    'pinned group previews should not key flow behavior off the broad tab-dragging flag',
+  )
+  const pinnedGroupsSectionRule = css.match(/\.tabs-sidebar__pinned-groups-section\s*\{[\s\S]*?\n\}/)?.[0] ?? ''
+  assert.match(
+    pinnedGroupsSectionRule,
+    /transition:\s*opacity 120ms ease;/,
+    'pinned group section flow should update immediately while row/boundary motion owns visual easing',
+  )
+  assert.doesNotMatch(
+    pinnedGroupsSectionRule,
+    /transition:[\s\S]*height var\(--sidebar-motion-row-duration\)/,
+    'pinned group collapse/expand must not delay layout flow through a height transition',
+  )
+  assert.match(
+    css,
+    /\.tabs-sidebar\[data-group-preview-flow-immediate='true'\] \.tabs-sidebar__pinned-groups-section\s*\{[\s\S]*?transition:\s*opacity 120ms ease;/,
+    'group pin/unpin preview should reserve section flow immediately; row FLIP owns the visual animation so normal rows never paint at the top before height catches up',
+  )
+  assert.match(
+    tabsSidebar,
+    /data-group-preview-flow-immediate=\{groupDragPreviewRecentlyActive \? 'true' : 'false'\}/,
+    'the immediate-flow override should stay active for the preview-clear render too, so collapse does not animate flow for one stale frame',
+  )
+  assert.doesNotMatch(
+    tabsSidebar,
+    /suppressMeasuredContainerOffsetY:/,
+    'with preview flow reserved immediately, normal-row FLIP should include measured container offsets instead of suppressing them',
+  )
+  assert.match(
+    tabsSidebar,
+    /containerOffsetSplitGroupId: groupDragPreviewRecentlyActive[\s\S]*?pinnedGroupDragPreviewGroupId[\s\S]*?normalGroupDragPreviewGroupId[\s\S]*?draggingGroupVisual\?\.groupId/,
+    'normal group pin previews should split measured container offset at the dragged group so above-source rows ride the list instead of flashing upward',
+  )
+  assert.match(
+    motionController,
+    /containerOffsetY:[\s\S]*?measuredContainerOffsetY/,
+    'the measured container offset should still be passed to the motion model for rows that need source-removal compaction cancellation',
+  )
+  assert.match(
+    tabsSidebar,
+    /useLayoutEffect\(\(\) => \{\s*\n\s*const visual = draggingGroupVisualRef\.current\s*\n\s*if \(!visual\) return\s*\n\s*applyDraggingGroupVisualFrame\(/,
+    'preview remounts must re-hide the dragged group rows before paint: relying on the next pointermove frame leaves a one-frame full-opacity duplicate of the group at its new slot',
+  )
+  assert.match(
+    tabsSidebar,
+    /if \(current\?\.groupId === groupId\) return current/,
+    'the fixed group drag overlay should survive source/target row remounts instead of rebuilding from the newly mounted section',
+  )
+  assert.match(
+    tabsSidebar,
+    /hiddenSources: new Set\(\)/,
+    'all layout rows hidden behind the stable drag overlay should be tracked for cleanup, including rows mounted after a section crossing',
+  )
+  assert.match(
+    sidebarGroupPointerFlow,
+    /const visualOriginTop = groupDrag\.groupRect\.top/,
+    'the group drag overlay should stay anchored to the drag-start rect, not retarget to the hidden source or target row during pinned-section crossings',
+  )
+  assert.match(
+    dragSessions,
+    /placementProjection: SidebarGroupPlacementProjection \| null/,
+    'group drags should have one active placement projection for release instead of committing from a shared target index',
+  )
+  assert.match(
+    dragSessions,
+    /lastNormalTargetIndex: number \| null[\s\S]*lastPinnedGroupTargetIndex: number \| null/,
+    'normal-list and pinned-group targets should keep separate crossing memory',
+  )
+  assert.match(
+    sidebarGroupPointerFlow,
+    /lastTargetIndex:\s*groupDrag\.lastNormalTargetIndex/,
+    'normal group reorder direction should use normal target memory only',
+  )
+  assert.match(
+    sidebarGroupPointerFlow,
+    /lastTargetIndex:\s*groupDrag\.lastPinnedGroupTargetIndex/,
+    'pinned group reorder direction should use pinned target memory only',
+  )
+  assert.match(
+    sidebarGroupPointerFlow,
+    /const targetIndex = readGroupPlacementProjectionTargetIndex\(groupDrag\.placementProjection\)/,
+    'release should commit from the active placement projection rather than stale target memory from another section',
+  )
+  assert.doesNotMatch(
+    sidebarGroupPointerFlow,
+    /groupDrag\.lastTargetIndex = null/,
+    'section crossings should not erase the shared target index directly; clearing the active placement projection preserves per-section memory',
+  )
+  assert.match(
+    sidebarGroupPointerFlow,
+    /updateNormalGroupBlockReorderTarget\('group-drag:pinned-preview:exit-target', \{\s*\n\s*forcePreviewUpdate: true,\s*\n\s*forceStructuralPreview: true,/,
+    'leaving pinned preview should write the normal structural preview in the same pointer frame even when the target index did not numerically change',
   )
 })
 
@@ -536,8 +837,13 @@ test('sidebar drag performance tracing is opt-in and covers the remaining hot-pa
   )
   assert.match(
     css,
-    /\.tabs-sidebar \{[\s\S]*?--tabs-sidebar-surface-background: var\(--window-c-titlebar-background\);[\s\S]*?--tabs-sidebar-pinned-tile-background:[\s\S]*?background: var\(--tabs-sidebar-surface-background\);/,
-    'the sidebar should keep the glassy titlebar wash while sharing pinned tile material through a token',
+    /\.tabs-sidebar \{[\s\S]*?--tabs-sidebar-surface-background: var\(\s*--window-sidebar-glass-background,\s*var\(--window-c-titlebar-background\)\s*\);[\s\S]*?--tabs-sidebar-pinned-tile-background:[\s\S]*?background: var\(--tabs-sidebar-surface-background\);/,
+    'the sidebar should use the shared layout chrome surface while sharing pinned tile material through a token',
+  )
+  assert.match(
+    css,
+    /\.window-frame\[data-private-browsing='true'\]:not\(\[data-app-mode='pwa'\]\) \{[\s\S]*?--window-sidebar-glass-background: var\(--private-chrome-solid\);/,
+    'private browsing sidebars should not use the translucent bottom-wash gradient in dark mode',
   )
   assert.match(
     css,
@@ -574,6 +880,11 @@ test('sidebar drag performance tracing is opt-in and covers the remaining hot-pa
     /--tabs-sidebar-sticky-background|\.tabs-sidebar__pinned-section \{[^}]*backdrop-filter:/,
     'pinned tabs should not use a separate frosted overlay that changes the sidebar color',
   )
+  assert.doesNotMatch(
+    css,
+    /\.window-titlebar,\s*\.window-content,\s*\.tabs-sidebar,\s*\.browser-top-bar,\s*\.browser-bookmarks-bar\s*\{[\s\S]*?backdrop-filter:/,
+    'window glass should come from native vibrancy, not a renderer backdrop-filter that samples the active page',
+  )
   assert.match(
     tabsSidebar,
     /<TabsSidebarPinnedSection[\s\S]*?\/>\s*<div[\s\S]*?className="tabs-sidebar__scroll-area"[\s\S]*?onScroll=\{handleSidebarScroll\}/,
@@ -586,8 +897,13 @@ test('sidebar drag performance tracing is opt-in and covers the remaining hot-pa
   )
   assert.match(
     tabsSidebar,
-    /requestAnimationFrame\([\s\S]*?updateNormalTabsScrolledUnderPinned\(element\)/,
-    'scroll divider state should be rAF coalesced instead of updating on every scroll event',
+    /data-normal-tabs-scrolled-under-footer=\{normalTabsScrolledUnderFooter \? 'true' : 'false'\}/,
+    'the sidebar should expose whether normal tabs are scrolled under the footer section',
+  )
+  assert.match(
+    tabsSidebar,
+    /requestAnimationFrame\([\s\S]*?updateSidebarScrollAffordances\(target\)/,
+    'scroll affordance state should be rAF coalesced instead of updating on every scroll event',
   )
 })
 
@@ -930,8 +1246,33 @@ test('sidebar group-header reorder previews during pointermove and commits once 
   )
   assert.match(
     sidebarGroupPointerFlow,
-    /reorderTabBlock\(draggedTabIds, targetIndex\)/,
-    'group-header pointerup should commit the previewed block reorder once',
+    /reorderTabGroup\(groupDrag\.groupId, draggedTabIds, targetIndex\)/,
+    'group-header pointerup should commit the previewed group reorder once',
+  )
+})
+
+test('sidebar group normal placement preview is source-agnostic', async () => {
+  const sidebarGroupPointerFlow = await readFile(sidebarGroupPointerFlowPath, 'utf8')
+
+  assert.match(
+    sidebarGroupPointerFlow,
+    /enterNormalGroupPlacementPreview\('fallthrough-normal-reorder', \{ haptic: false \}\)[\s\S]*?updateNormalGroupBlockReorderTarget\('group-drag:normal-preview:target-change', \{[\s\S]*?forceStructuralPreview: true/,
+    'normal-source group drags should enter the live structural normal preview instead of only saving a drop target',
+  )
+  assert.match(
+    sidebarGroupPointerFlow,
+    /enterNormalGroupPlacementPreview\('pinned-preview-exit', \{ haptic: false \}\)[\s\S]*?updateNormalGroupBlockReorderTarget\('group-drag:pinned-preview:exit-target', \{[\s\S]*?forceStructuralPreview: true/,
+    'leaving a pin preview should re-enter the same structural normal preview in the crossing frame',
+  )
+  assert.match(
+    sidebarGroupPointerFlow,
+    /if \(groupDrag\.normalGroupPreviewActive\) \{[\s\S]*?if \(group\.pinned\) \{[\s\S]*?exitNormalGroupPlacementPreview\('idle-zone-reentry'\)[\s\S]*?updateNormalGroupBlockReorderTarget\('group-drag:normal-preview:target-change', \{[\s\S]*?forceStructuralPreview: true/,
+    'normal-source groups should keep the normal preview active while they remain in the normal list',
+  )
+  assert.match(
+    sidebarGroupPointerFlow,
+    /else if \(releaseStage === 'reordering' && groupDrag\.normalGroupPreviewActive\) \{[\s\S]*?if \(draggedGroupAtRelease\?\.pinned\) \{[\s\S]*?group-drag:release:commit-unpin-group[\s\S]*?\} else if \(targetIndex !== null\) \{[\s\S]*?group-drag:release:commit-reorder/,
+    'normal placement preview should commit an unpin only for pinned source groups and a reorder for normal source groups',
   )
 })
 
@@ -971,7 +1312,7 @@ test('bulk tab reorder does not move every native tab on each drag tick', async 
   )
   assert.match(
     reorderMethod,
-    /targetHandle\.moveToIndex\(targetIndex\)/,
+    /getWebContentsNamespace\(\)\.moveTabs\(\[targetHandle\], \{ placement: targetIndex \}\)/,
     'TabManager.reorder should still keep native tab order in sync',
   )
 })

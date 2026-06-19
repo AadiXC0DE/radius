@@ -106,7 +106,8 @@ function fakeMotionElement(animationFactory: () => Animation) {
     removeProperty(name: string) {
       this.values.delete(name)
     },
-    setProperty(name: string, value: string) {
+    setProperty(name: string, value: string, priority?: string) {
+      void priority
       this.values.set(name, value)
     },
   }
@@ -115,6 +116,7 @@ function fakeMotionElement(animationFactory: () => Animation) {
       calls.push({ keyframes, options })
       return animationFactory()
     },
+    dataset: {} as Record<string, string>,
     style,
   }
   return { calls, element, style }
@@ -157,6 +159,89 @@ test('pinned tab handoff holds normal rows instead of animating a correction', (
     rowKind: 'ungrouped-tab',
     toRowKind: 'ungrouped-tab',
   })
+})
+
+test('pinned group preview holds removed source group rows instead of exit animating them', () => {
+  const previous = layout([entry(1), entry(2)], [group('g', [1])])
+  const next = layout([entry(2)], [])
+  const plan = planSidebarMotion(previous, next, {
+    holdRemovedGroupId: 'g',
+  })
+
+  assert.deepEqual(command(plan.commands, 'group-header:g'), {
+    fromRowKind: 'group-header',
+    kind: 'hold',
+    motionKey: 'group-header:g',
+    renderKey: 'group-header:g',
+    reason: 'dragging-group',
+    rowKey: 'group-header:g',
+    rowKind: 'group-header',
+    toRowKind: 'group-header',
+  })
+  assert.deepEqual(command(plan.commands, 'group-tab:g:e1'), {
+    fromRowKind: 'group-tab',
+    kind: 'hold',
+    motionKey: 'tab:1',
+    renderKey: 'group-tab:g:e1',
+    reason: 'dragging-group',
+    rowKey: 'group-tab:g:e1',
+    rowKind: 'group-tab',
+    toRowKind: 'group-tab',
+  })
+})
+
+test('pinned group drag-out animates normal sibling rows during structural reorder', () => {
+  const previous = layout([entry(1), entry(2), entry(3), entry(4)], [group('g', [1, 2])])
+  const next = layout([entry(3), entry(1), entry(2), entry(4)], [group('g', [1, 2])])
+  const defaultPlan = planSidebarMotion(previous, next, {
+    isDraggingGroupVisual: true,
+  })
+  const animatedPlan = planSidebarMotion(previous, next, {
+    animateRowsDuringGroupDrag: true,
+    draggingGroupId: 'g',
+    isDraggingGroupVisual: true,
+  })
+
+  assert.equal(command(defaultPlan.commands, 'ungrouped-tab:e3').kind, 'hold')
+  assert.deepEqual(command(animatedPlan.commands, 'group-header:g'), {
+    fromRowKind: 'group-header',
+    kind: 'hold',
+    motionKey: 'group-header:g',
+    renderKey: 'group-header:g',
+    reason: 'dragging-group',
+    rowKey: 'group-header:g',
+    rowKind: 'group-header',
+    toRowKind: 'group-header',
+  })
+  assert.equal(command(animatedPlan.commands, 'ungrouped-tab:e3').kind, 'move')
+})
+
+test('pinned group reorder animates pinned sibling group rows during structural reorder', () => {
+  const groups = [group('g1', [1, 2]), group('g2', [3, 4])]
+  const previous = layout([entry(1), entry(2), entry(3), entry(4)], groups)
+  const next = layout([entry(3), entry(4), entry(1), entry(2)], groups)
+  const defaultPlan = planSidebarMotion(previous, next, {
+    isDraggingGroupVisual: true,
+  })
+  const animatedPlan = planSidebarMotion(previous, next, {
+    animateRowsDuringGroupDrag: true,
+    draggingGroupId: 'g1',
+    isDraggingGroupVisual: true,
+  })
+
+  assert.equal(command(defaultPlan.commands, 'group-header:g2').kind, 'hold')
+  assert.deepEqual(command(animatedPlan.commands, 'group-header:g1'), {
+    fromRowKind: 'group-header',
+    kind: 'hold',
+    motionKey: 'group-header:g1',
+    renderKey: 'group-header:g1',
+    reason: 'dragging-group',
+    rowKey: 'group-header:g1',
+    rowKind: 'group-header',
+    toRowKind: 'group-header',
+  })
+  assert.equal(command(animatedPlan.commands, 'group-header:g2').kind, 'move')
+  assert.equal(command(animatedPlan.commands, 'group-tab:g2:e3').kind, 'move')
 })
 
 test('add-to-group preview declares exact row movement paths', () => {
@@ -496,6 +581,76 @@ test('simulation: normal rows hold when pinned group entry cancels local compact
   if (measuredTab4Command.kind === 'hold') {
     assert.equal(measuredTab4Command.reason, 'pinned-group-entry')
   }
+})
+
+test('simulation: normal group pin preview splits container motion at the source group', () => {
+  const sourceGroup = group('source', [1, 2])
+  const previous = layout([entry(0), entry(1), entry(2), entry(3)], [sourceGroup])
+  const next = layout([entry(0), entry(3)], [])
+  const splitPlan = planSidebarMotion(previous, next, {
+    animateRowsDuringGroupDrag: true,
+    containerOffsetSplitGroupId: sourceGroup.id,
+    containerOffsetY: -122,
+    draggingGroupId: sourceGroup.id,
+    holdRemovedGroupId: sourceGroup.id,
+    isDraggingGroupVisual: true,
+  })
+
+  assert.deepEqual(commandByMotionKey(splitPlan.commands, 'tab:0'), {
+    fromRowKind: 'ungrouped-tab',
+    kind: 'hold',
+    motionKey: 'tab:0',
+    renderKey: 'ungrouped-tab:e0',
+    reason: 'stable',
+    rowKey: 'ungrouped-tab:e0',
+    rowKind: 'ungrouped-tab',
+    toRowKind: 'ungrouped-tab',
+  })
+  assert.deepEqual(commandByMotionKey(splitPlan.commands, 'tab:3'), {
+    fromRowKind: 'ungrouped-tab',
+    kind: 'hold',
+    motionKey: 'tab:3',
+    renderKey: 'ungrouped-tab:e3',
+    reason: 'stable',
+    rowKey: 'ungrouped-tab:e3',
+    rowKind: 'ungrouped-tab',
+    toRowKind: 'ungrouped-tab',
+  })
+})
+
+test('simulation: normal group pin preview clear keeps above-source rows on the container', () => {
+  const sourceGroup = group('source', [1, 2])
+  const previous = layout([entry(0), entry(3)], [])
+  const next = layout([entry(0), entry(1), entry(2), entry(3)], [sourceGroup])
+  const splitPlan = planSidebarMotion(previous, next, {
+    animateRowsDuringGroupDrag: true,
+    containerOffsetSplitGroupId: sourceGroup.id,
+    containerOffsetY: 122,
+    draggingGroupId: sourceGroup.id,
+    holdRemovedGroupId: sourceGroup.id,
+    isDraggingGroupVisual: true,
+  })
+
+  assert.deepEqual(commandByMotionKey(splitPlan.commands, 'tab:0'), {
+    fromRowKind: 'ungrouped-tab',
+    kind: 'hold',
+    motionKey: 'tab:0',
+    renderKey: 'ungrouped-tab:e0',
+    reason: 'stable',
+    rowKey: 'ungrouped-tab:e0',
+    rowKind: 'ungrouped-tab',
+    toRowKind: 'ungrouped-tab',
+  })
+  assert.deepEqual(commandByMotionKey(splitPlan.commands, 'tab:3'), {
+    fromRowKind: 'ungrouped-tab',
+    kind: 'hold',
+    motionKey: 'tab:3',
+    renderKey: 'ungrouped-tab:e3',
+    reason: 'stable',
+    rowKey: 'ungrouped-tab:e3',
+    rowKind: 'ungrouped-tab',
+    toRowKind: 'ungrouped-tab',
+  })
 })
 
 test('simulation: normal rows animate when a pinned group shrink moves the list container', () => {
@@ -936,6 +1091,41 @@ test('motion adapter applies generated keyframes and tracks cancellation', () =>
 
   assert.equal(animation.cancelCalled, false)
   assert.equal(activeAnimations.get('tab:1')?.animation, animation)
+})
+
+test('motion adapter preserves drag overlay source opacity during dragging holds', () => {
+  const animation = fakeAnimation()
+  const { element, style } = fakeMotionElement(() => animation as Animation)
+  const activeAnimations = new Map<string, SidebarActiveMotion>([
+    ['group-header:g', {
+      animation: animation as Animation,
+      element: element as never,
+      renderKey: 'group-header:g',
+    }],
+  ])
+
+  element.dataset.dragOverlaySource = 'true'
+  style.values.set('opacity', '0')
+  style.values.set('transform', 'translate3d(0, 8px, 0)')
+  style.values.set('will-change', 'transform, opacity')
+
+  applySidebarMotionCommands([
+    {
+      kind: 'hold',
+      motionKey: 'group-header:g',
+      renderKey: 'group-header:g',
+      reason: 'dragging-group',
+      rowKey: 'group-header:g',
+      rowKind: 'group-header',
+      toRowKind: 'group-header',
+    },
+  ], new Map([['group-header:g', element as never]]), activeAnimations)
+
+  assert.equal(animation.cancelCalled, true)
+  assert.equal(activeAnimations.has('group-header:g'), false)
+  assert.equal(style.values.get('opacity'), '0')
+  assert.equal(style.values.has('transform'), false)
+  assert.equal(style.values.has('will-change'), false)
 })
 
 test('motion adapter hands animation ownership across render row changes by motion key', () => {

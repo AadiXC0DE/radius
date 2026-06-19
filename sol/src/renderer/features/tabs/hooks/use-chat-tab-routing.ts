@@ -8,7 +8,8 @@ import { isRuntimeProvider } from '@renderer/features/chat/runtime/browser-shell
 import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-tab-title'
 import { buildChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '@shared/chat/contracts'
-import type { MentionContextDescriptor } from '@inspector/contracts'
+import type { BrowserShellChatConversationIndexEntry } from '@shared/chat/history-contracts'
+import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import {
   parsePiCodexIntelligenceLevel,
   parsePiCodexSpeed,
@@ -73,6 +74,7 @@ export interface OpenChatInCurrentTabOptions {
   seedPrompt?: string
   seedMentionContexts?: MentionContextDescriptor[]
   seedHtmlContent?: string
+  seedImageAttachments?: ChatAttachment[]
   forceNewConversation?: boolean
   navigationMode?: BrowserTabNavigationMode
   transitionInPlace?: boolean
@@ -89,6 +91,7 @@ export interface OpenOrFocusChatTabOptions {
   browserTabId?: number
   chatId: string
   seedPrompt?: string
+  historyItem?: BrowserShellChatConversationIndexEntry
 }
 
 export interface OpenChatPanelForActiveTabOptions {
@@ -207,6 +210,7 @@ export function useChatTabRouting(runtime: ContentViewRuntime, activeTab: Browse
           normalizedSeed,
           options.seedMentionContexts,
           options.seedHtmlContent,
+          options.seedImageAttachments,
         )
       }
 
@@ -290,14 +294,23 @@ export function useChatTabRouting(runtime: ContentViewRuntime, activeTab: Browse
 
       const normalizedSeed = options.seedPrompt?.trim() || null
       const extras = getBrowserTabExtras(sourceTabId)
+      const historyItem = options.historyItem?.conversationId === normalizedChatId
+        ? options.historyItem
+        : undefined
+      const historyProjectPath = historyItem?.workspaceKind === 'project'
+        ? historyItem.projectPath
+        : undefined
+      const historyProjectLabel = historyItem?.workspaceKind === 'project'
+        ? historyItem.projectLabel
+        : undefined
       const request = {
         browserTabId: sourceTabId,
-        profileId: currentProfile?.id ?? null,
-        projectPath: extras?.projectPath,
-        projectLabel: extras?.projectLabel,
+        profileId: historyItem?.profileId ?? currentProfile?.id ?? null,
+        projectPath: historyItem ? historyProjectPath : extras?.projectPath,
+        projectLabel: historyItem ? historyProjectLabel : extras?.projectLabel,
         browsingSessionId: extras?.browsingSessionId,
-        persistenceRootPath: extras?.persistenceRootPath,
-        label: DEFAULT_CHAT_CHROME_TITLE,
+        persistenceRootPath: historyItem?.persistenceRootPath ?? extras?.persistenceRootPath,
+        label: historyItem?.label?.trim() || DEFAULT_CHAT_CHROME_TITLE,
       }
       const identity = openConversationForSurface({
         ...request,

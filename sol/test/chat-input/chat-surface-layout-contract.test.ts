@@ -7,6 +7,10 @@ const layoutPath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/components/chat-surface-layout.tsx',
 )
+const appPath = join(
+  import.meta.dirname,
+  '../../src/renderer/app/App.tsx',
+)
 const browserShellCssPath = join(
   import.meta.dirname,
   '../../src/renderer/shared/styles/browser-shell.css',
@@ -15,21 +19,41 @@ const chatSurfacePath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/components/chat-surface.tsx',
 )
+const chatBranchDropdownPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/chat/components/chat-branch-dropdown.tsx',
+)
+const chatSurfaceHelpersPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/chat/components/chat-surface.helpers.ts',
+)
 const startChatSplitSurfacePath = join(
   import.meta.dirname,
   '../../src/renderer/features/shell/components/start-chat-split-surface.tsx',
 )
-const chatProjectDocksPath = join(
+const splitCellPath = join(
   import.meta.dirname,
-  '../../src/renderer/features/chat/hooks/use-chat-project-docks.ts',
+  '../../src/renderer/features/shell/components/browser-split-cell.tsx',
+)
+const diffDockPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/project-git/diff/components/project-git-diff-dock.tsx',
 )
 const diffDrawerPath = join(
   import.meta.dirname,
-  '../../src/renderer/features/chat/components/project-git-diff-drawer.tsx',
+  '../../src/renderer/features/project-git/diff/components/project-git-diff-drawer.tsx',
 )
 const scrollableTranscriptPath = join(
   import.meta.dirname,
   '../../../packages/chat-ui/src/shells/ChatScrollableTranscript.tsx',
+)
+const chatPageShellPath = join(
+  import.meta.dirname,
+  '../../../packages/chat-ui/src/shells/ChatPageShell.tsx',
+)
+const permissionSelectorPath = join(
+  import.meta.dirname,
+  '../../../packages/chat-ui/src/composer/PermissionSelector.tsx',
 )
 
 test('chat surface input wrapper matches desktop docked and fullscreen geometry', async () => {
@@ -47,7 +71,7 @@ test('chat surface input wrapper matches desktop docked and fullscreen geometry'
   )
   assert.match(
     source,
-    /className=\{`pointer-events-none absolute bottom-0 left-1\/2 w-\[calc\(100%-2rem\)\] max-w-3xl -translate-x-1\/2 bg-\[#fffefe\] dark:bg-\[#0f0f14\] \$\{compactInputGap \? 'top-\[12px\]' : 'top-\[24px\]'\}`\}/,
+    /className=\{`pointer-events-none absolute bottom-0 left-1\/2 w-\[calc\(100%-2rem\)\] max-w-3xl -translate-x-1\/2 bg-\[#fffefe\] dark:bg-\[#000000\] \$\{compactInputGap \? 'top-\[12px\]' : 'top-\[24px\]'\}`\}/,
     'the fullscreen input underlay should match the composer width, keep the scrollbar lane visible, and start below the frame top padding',
   )
   assert.match(
@@ -69,6 +93,36 @@ test('chat surface input wrapper matches desktop docked and fullscreen geometry'
     source,
     /relative mx-auto w-full max-w-3xl shrink-0 px-3 py-3/,
     'docked chat must not inherit the old centered padded fullscreen wrapper',
+  )
+})
+
+test('fullscreen chat dark mode uses a black canvas with the lighter composer surface', async () => {
+  const [layoutSource, shellSource, helpersSource, cssSource] = await Promise.all([
+    readFile(layoutPath, 'utf8'),
+    readFile(chatPageShellPath, 'utf8'),
+    readFile(chatSurfaceHelpersPath, 'utf8'),
+    readFile(browserShellCssPath, 'utf8'),
+  ])
+
+  assert.match(
+    shellSource,
+    /className=\{`relative h-full w-full overflow-hidden bg-\[#fffefe\] dark:bg-\[#000000\]/,
+    'ChatPageShell should use a black dark-mode canvas',
+  )
+  assert.match(
+    layoutSource,
+    /dark:bg-\[#000000\]/,
+    'the fullscreen input underlay should not reintroduce the old tinted dark canvas',
+  )
+  assert.match(
+    helpersSource,
+    /--chat-page-glow-primary-start-dark' as string\]: 'transparent'[\s\S]*--chat-page-glow-secondary-mid-dark' as string\]: 'transparent'/,
+    'fullscreen chat should keep the profile accent for controls without painting dark-mode page glows',
+  )
+  assert.match(
+    cssSource,
+    /:root\.dark \[data-browser-shell-chat-presentation='fullscreen'\],[\s\S]*?--chat-input-bg:\s*rgba\(25, 25, 29, 0\.92\);[\s\S]*?--chat-input-border:\s*rgba\(255, 255, 255, 0\.12\);/,
+    'fullscreen chat should use the same lighter dark composer surface as the start/composer view',
   )
 })
 
@@ -173,10 +227,10 @@ test('chat surface fullscreen bottom dock bumps input and transcript instead of 
   )
 })
 
-test('project diff drawer is a fullscreen right dock separate from the terminal dock', async () => {
+test('project diff drawer is a shared browser-cell right dock', async () => {
   const chatSurfaceSource = await readFile(chatSurfacePath, 'utf8')
-  const chatProjectDocksSource = await readFile(chatProjectDocksPath, 'utf8')
-  const layoutSource = await readFile(layoutPath, 'utf8')
+  const splitCellSource = await readFile(splitCellPath, 'utf8')
+  const diffDockSource = await readFile(diffDockPath, 'utf8')
   const drawerSource = await readFile(diffDrawerPath, 'utf8')
 
   assert.match(
@@ -184,45 +238,40 @@ test('project diff drawer is a fullscreen right dock separate from the terminal 
     /bottomDock:\s*\([\s\S]*<ProjectTerminalDock/,
     'terminal should continue to render through the bottom dock slot',
   )
-  assert.match(
-    chatSurfaceSource,
-    /rightDock:\s*\([\s\S]*<ProjectGitDiffDrawer/,
-    'project diffs should render through the right dock slot',
-  )
-  assert.match(
-    chatProjectDocksSource,
-    /const \[diffDrawerWidthPx, setDiffDrawerWidthPx\] = React\.useState\(DEFAULT_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX\)/,
-    'chat project dock state should own the diff drawer width so drag changes persist while the chat is open',
-  )
-  assert.match(
-    chatSurfaceSource,
-    /rightDockWidth:\s*diffDrawerWidthPx[\s\S]*onRightDockWidthChange:\s*setDiffDrawerWidthPx/,
-    'chat surface should pass the dragged diff drawer width back into layout',
-  )
   assert.doesNotMatch(
     chatSurfaceSource,
-    /bottomDock:\s*\(\s*<ProjectGitDiffDrawer/,
-    'project diffs must not be nested inside the terminal dock',
+    /rightDock:\s*\([\s\S]*<ProjectGitDiffDrawer/,
+    'chat surface should not own the project diff drawer',
   )
   assert.match(
-    layoutSource,
-    /<\/div>\s*\{isFullscreen \? bottomDock : null\}\s*\{isFullscreen \? \(/,
-    'terminal should render at the fullscreen surface root, not inside the resized chat frame',
+    splitCellSource,
+    /<ProjectGitDiffDockProvider[\s\S]*<ProjectGitDiffDockLayout>[\s\S]*<BrowserCellTopBar \/>[\s\S]*<BrowserCellContent \/>/,
+    'browser cell should wrap the top bar and page surface in the shared project diff dock host',
   )
   assert.match(
-    layoutSource,
+    splitCellSource,
+    /const tabExtras = tabExtrasById\[leaf\.tabId\][\s\S]*projectPath=\{attachedProjectPath\}/,
+    'diff dock project context should come from the attached tab extras',
+  )
+  assert.match(
+    diffDockSource,
+    /\{ dockState, widthPx \} = useProjectGitDiffDockEntry\(storeKey, DEFAULT_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX\)/,
+    'shared project diff dock should own the dragged drawer width through the persistent per-tab store',
+  )
+  assert.match(
+    diffDockSource,
+    /right: activeDockWidth/,
+    'shared project diff dock should resize hosted content away from the drawer',
+  )
+  assert.match(
+    diffDockSource,
     /className="absolute right-0 top-0 z-40 overflow-hidden"/,
-    'diff dock should occupy the right side above the terminal',
+    'shared project diff dock should occupy the right side of the browser cell surface',
   )
   assert.match(
-    layoutSource,
-    /width: activeRightDockWidth/,
-    'right dock should reserve real layout width instead of overlaying chat content',
-  )
-  assert.match(
-    layoutSource,
-    /bottom: activeBottomDockHeight/,
-    'right dock should not overlap the full-width terminal dock',
+    diffDockSource,
+    /aria-label="Resize diff viewer"/,
+    'shared project diff dock should keep the accessible resize handle',
   )
   assert.match(
     drawerSource,
@@ -248,6 +297,21 @@ test('chat surface layout receives composer content as a slot', async () => {
     source,
     /inputProps: React\.ComponentProps/,
     'layout must not own ChatInput props because typing would rebuild the parent surface props',
+  )
+})
+
+test('start-chat project dropdown dismisses when focus moves outside it', async () => {
+  const source = await readFile(startChatSplitSurfacePath, 'utf8')
+
+  assert.match(
+    source,
+    /const closeProjectDropdown = React\.useCallback\(\(\) => \{[\s\S]*setProjectDropdownOpen\(false\)/,
+    'start-chat should own an explicit project dropdown dismiss callback',
+  )
+  assert.match(
+    source,
+    /<ProjectDropdown[\s\S]*onDismiss=\{closeProjectDropdown\}/,
+    'start-chat should pass the dismiss callback into the shared project dropdown',
   )
 })
 
@@ -286,9 +350,10 @@ test('chat surface layout wires drag-over state into the drop-zone frame', async
   )
   assert.match(
     source,
-    /className=\{`rounded-2xl transition-colors \$\{isDragOver \? 'ring-2 ring-inset ring-blue-400' : ''\}`\}/,
-    'drop-zone frame should keep a drag-over visual state',
+    /data-chat-input-frame-drop-active=\{isDragOver \? 'true' : undefined\}/,
+    'drop-zone frame should expose drag-over state without drawing its own ring',
   )
+  assert.doesNotMatch(source, /ring-2 ring-inset ring-blue-400/)
 })
 
 test('fullscreen chat keeps branch row compact below the composer', async () => {
@@ -313,6 +378,86 @@ test('fullscreen chat keeps branch row compact below the composer', async () => 
     /\[data-browser-shell-chat-presentation='fullscreen'\]\s+\.browser-shell-chat-branch\s*\{[^}]*min-height:\s*28px;[^}]*padding-bottom:\s*0;[^}]*padding-top:\s*1px;/s,
     'fullscreen branch row should not push the chat input border too far up the transcript',
   )
+})
+
+test('fullscreen chat branch shortcut copies the branch and bumps the toast', async () => {
+  const [appSource, branchSource, chatSurfaceSource, startChatSplitSurfaceSource, css] = await Promise.all([
+    readFile(appPath, 'utf8'),
+    readFile(chatBranchDropdownPath, 'utf8'),
+    readFile(chatSurfacePath, 'utf8'),
+    readFile(startChatSplitSurfacePath, 'utf8'),
+    readFile(browserShellCssPath, 'utf8'),
+  ])
+
+  assert.match(appSource, /import \{ Toaster \} from 'sonner'/)
+  assert.match(
+    appSource,
+    /<Toaster[\s\S]*?className="browser-shell-toast-host"[\s\S]*?position="bottom-right"[\s\S]*?offset=\{24\}/,
+    'Sol should mount a Sonner toaster at the page bottom-right',
+  )
+  assert.match(
+    branchSource,
+    /useBrowserShortcut\('chat\.copy-branch', handleCopyCurrentBranch\)/,
+    'branch dropdown should own the chat-page copy-branch shortcut',
+  )
+  assert.match(
+    branchSource,
+    /window\.browserShell\.projectGit\.status\(\{ projectPath \}\)/,
+    'copy branch should refresh status when the current branch has not loaded yet',
+  )
+  assert.match(
+    branchSource,
+    /window\.browserShell\.writeClipboardText\(branchName\)/,
+    'copy branch should use the host clipboard bridge',
+  )
+  assert.match(branchSource, /import \{ toast \} from 'sonner'/)
+  assert.match(branchSource, /const BRANCH_COPY_TOAST_ID = 'browser-shell-chat-copy-branch'/)
+  assert.match(branchSource, /toast\.custom\(/)
+  assert.match(branchSource, /id: BRANCH_COPY_TOAST_ID/)
+  assert.match(branchSource, /position: 'bottom-right'/)
+  assert.match(branchSource, /unstyled: true/)
+  assert.match(branchSource, /let branchCopyToastOwnerKey: string \| number \| null = null/)
+  assert.match(branchSource, /function dismissBranchCopiedToast\(ownerKey: string \| number\): void/)
+  assert.match(branchSource, /if \(branchCopyToastOwnerKey !== ownerKey\) return/)
+  assert.match(branchSource, /toast\.dismiss\(BRANCH_COPY_TOAST_ID\)/)
+  assert.match(branchSource, /const copyToastOwnerKeyRef = React\.useRef<string \| number \| null>\(copyToastOwnerKey\)/)
+  assert.match(branchSource, /copyToastOwnerKeyRef\.current = copyToastOwnerKey/)
+  assert.match(
+    branchSource,
+    /React\.useEffect\(\(\) => \{[\s\S]*copyToastOwnerKeyRef\.current = copyToastOwnerKey[\s\S]*return \(\) => \{[\s\S]*copyToastOwnerKeyRef\.current = null[\s\S]*dismissBranchCopiedToast\(copyToastOwnerKey\)/,
+  )
+  assert.match(
+    branchSource,
+    /const shouldCopyBranch = Boolean\(branchName\) && copyToastOwnerKeyRef\.current === copyToastOwnerKey[\s\S]*const didCopy = await window\.browserShell\.writeClipboardText\(branchName\)[\s\S]*const shouldShowToast = didCopy && copyToastOwnerKeyRef\.current === copyToastOwnerKey/,
+    'in-flight branch copy work should not show a toast after its tab context changes',
+  )
+  assert.match(branchSource, /showBranchCopiedToast\(branchName, copyToastOwnerKey\)/)
+  assert.match(
+    branchSource,
+    /const emphasis = branchCopyToastVisible \? branchCopyToastEmphasis \+ 1 : 0/,
+    'visible toasts should update and emphasize the existing toast instead of stacking',
+  )
+  assert.match(branchSource, /<output className=\{copyToastClassName\} data-toast=""/)
+  assert.match(branchSource, /browser-shell-chat-branch-copy-toast--bump-even/)
+  assert.match(branchSource, /browser-shell-chat-branch-copy-toast--bump-odd/)
+  assert.match(chatSurfaceSource, /branchCopyToastContextKey\?: string \| number \| null/)
+  assert.match(chatSurfaceSource, /branchCopyToastContextKey: activeConversation\.browserTabId/)
+  assert.match(chatSurfaceSource, /copyToastContextKey=\{controller\.branchCopyToastContextKey\}/)
+  assert.match(startChatSplitSurfaceSource, /copyToastContextKey=\{browserTabId\}/)
+
+  assert.doesNotMatch(css, /\.browser-shell-chat-branch-copy-toast-region/)
+  assert.match(css, /\.browser-shell-toast-host\s*\{[^}]*z-index:\s*120;/s)
+  assert.match(css, /\.browser-shell-chat-branch-copy-toast-wrapper\s*\{[^}]*width:\s*min\(420px, calc\(100vw - 32px\)\);/s)
+  assert.match(css, /\.browser-shell-chat-branch-copy-toast-branch\s*\{[^}]*font-size:\s*13px;[^}]*line-height:\s*18px;/s)
+  assert.match(css, /\.browser-shell-chat-branch-copy-toast-message\s*\{[^}]*font-size:\s*13px;[^}]*line-height:\s*18px;/s)
+  assert.match(css, /\.browser-shell-chat-branch-copy-toast\s*\{[^}]*transform-origin:\s*center center;/s)
+  assert.match(css, /\.browser-shell-chat-branch-copy-toast\s*\{[^}]*browserShellChatBranchCopyToastIn 110ms cubic-bezier\(0\.22, 1, 0\.36, 1\)/s)
+  assert.match(css, /\.browser-shell-chat-branch-copy-toast--bump-even\s*\{[^}]*browserShellChatBranchCopyToastBumpEven 290ms cubic-bezier\(0\.18, 0\.9, 0\.22, 1\)/s)
+  assert.match(css, /\.browser-shell-chat-branch-copy-toast--bump-odd\s*\{[^}]*browserShellChatBranchCopyToastBumpOdd 290ms cubic-bezier\(0\.18, 0\.9, 0\.22, 1\)/s)
+  assert.doesNotMatch(css, /\.browser-shell-chat-branch-copy-toast--bump-even::before/)
+  assert.doesNotMatch(css, /\.browser-shell-chat-branch-copy-toast--bump-odd::before/)
+  assert.match(css, /@keyframes browserShellChatBranchCopyToastBumpEven[\s\S]*40%\s*\{[\s\S]*transform:\s*scale3d\(1\.018, 1\.018, 1\);[\s\S]*74%\s*\{[\s\S]*transform:\s*scale3d\(1\.006, 1\.006, 1\);/s)
+  assert.match(css, /@keyframes browserShellChatBranchCopyToastBumpOdd[\s\S]*40%\s*\{[\s\S]*transform:\s*scale3d\(1\.018, 1\.018, 1\);[\s\S]*74%\s*\{[\s\S]*transform:\s*scale3d\(1\.006, 1\.006, 1\);/s)
 })
 
 test('fullscreen chat input drop animation releases its composited transform after landing', async () => {
@@ -360,6 +505,63 @@ test('fullscreen chat input drop animation releases its composited transform aft
     css,
     /@keyframes startChatLogoExit\s*\{[^@]*(?:[1-9]\d?)%\s*\{/s,
     'logo exit should use one continuous fade without a staged intermediate opacity stop',
+  )
+})
+
+test('start-chat composer does not inherit the profile-tinted card glow', async () => {
+  const [css, startChatSplitSurfaceSource] = await Promise.all([
+    readFile(browserShellCssPath, 'utf8'),
+    readFile(startChatSplitSurfacePath, 'utf8'),
+  ])
+
+  assert.match(
+    css,
+    /\.start-chat-split-surface\s*\{[^}]*--chat-input-shadow:\s*none;/s,
+    'start-chat uses the shared chat input but should not show a profile-tinted shadow/glow',
+  )
+  assert.match(
+    startChatSplitSurfaceSource,
+    /background:\s*'var\(--newtab-bg\)'/,
+    'start-chat should override ChatPageShell dark background with the plain newtab background token',
+  )
+  assert.match(
+    startChatSplitSurfaceSource,
+    /--chat-page-glow-primary-start-dark' as string\]: 'transparent'[\s\S]*--chat-page-glow-secondary-mid-dark' as string\]: 'transparent'/,
+    'start-chat should suppress ChatPageShell ambient glow variables in dark mode',
+  )
+})
+
+test('start-chat permissions menu stacks above the project row without hiding branch controls', async () => {
+  const [css, startChatSplitSurfaceSource, permissionSelectorSource] = await Promise.all([
+    readFile(browserShellCssPath, 'utf8'),
+    readFile(startChatSplitSurfacePath, 'utf8'),
+    readFile(permissionSelectorPath, 'utf8'),
+  ])
+
+  assert.doesNotMatch(
+    startChatSplitSurfaceSource,
+    /permissionDropdownOpen|data-permission-menu-open/,
+    'start-chat should not hide the whole project row just because the permissions menu is open',
+  )
+  assert.match(
+    css,
+    /\.start-chat-split-surface__composer\s*\{[^}]*z-index:\s*1;/s,
+    'the composer layer should not sit above visible project row controls',
+  )
+  assert.match(
+    css,
+    /\.start-chat-split-surface__project-row\s*\{[^}]*z-index:\s*2;/s,
+    'the project row should stay interactive above the composer layer',
+  )
+  assert.match(permissionSelectorSource, /import \{ createPortal \} from 'react-dom'/)
+  assert.match(permissionSelectorSource, /createPortal\(/)
+  assert.match(permissionSelectorSource, /document\.body/)
+  assert.match(permissionSelectorSource, /data-chat-permission-menu/)
+  assert.match(permissionSelectorSource, /PERMISSION_SELECTOR_DROPDOWN_Z_INDEX = 50/)
+  assert.doesNotMatch(
+    css,
+    /\.start-chat-split-surface__project-row\[data-permission-menu-open='true'\]/,
+    'the project row should not disappear when the permissions menu opens',
   )
 })
 

@@ -216,6 +216,7 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
     const queue = createAsyncChunkQueue<UIMessageChunk<ChatMessage>>()
 
     let turnId: string | null = null
+    let activeRequestId = requestId
     let lastSeq = 0
     const seenEventIds = new Set<string>()
     const startedTextSegments = new Set<string>()
@@ -401,8 +402,18 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
     }
 
     const cancelTurn = () => {
-      if (turnId) window.browserShell.chatTurnCancel({ turnId, requestId })
-      else window.browserShell.chatTurnCancel({ requestId })
+      if (turnId) window.browserShell.chatTurnCancel({ turnId, requestId: activeRequestId })
+      else window.browserShell.chatTurnCancel({ requestId: activeRequestId })
+    }
+
+    const endAbortedTurnInStore = () => {
+      if (!turnId) return
+      browserShellSolTurnStore.endTurn({
+        scopeId: context.identity.scopeId,
+        sessionId,
+        turnId,
+        end: { ok: false, reason: 'aborted' },
+      })
     }
 
     const abortTurn = () => {
@@ -411,6 +422,7 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       aborted = true
       finished = true
       pendingEvents = []
+      endAbortedTurnInStore()
       detachTurnListeners()
       queue.fail(createAbortError())
     }
@@ -449,15 +461,16 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
     }
 
     const activeTurnId = startResult.turnId
+    activeRequestId = startResult.requestId ?? requestId
     turnId = activeTurnId
     activeTurnControls.set(controlKey, {
       turnId: activeTurnId,
-      requestId,
+      requestId: activeRequestId,
       steer: async ({ text, message, images }) => {
         queue.push({ type: 'append-message', message })
         const response = await window.browserShell.chatTurnSteer({
           turnId: activeTurnId,
-          requestId,
+          requestId: activeRequestId,
           message: text,
           ...(images?.length ? { images } : {}),
         })
@@ -474,7 +487,7 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       scopeId: context.identity.scopeId,
       sessionId,
       turnId: activeTurnId,
-      requestId,
+      requestId: activeRequestId,
       activeTurnIndex: resolveChatRequestActiveTurnIndex(request),
       sendStartedAt,
     })

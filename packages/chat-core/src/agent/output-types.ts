@@ -148,6 +148,8 @@ export type SystemItem = {
   level: SystemNoticeLevel
   message: string
   display?: 'notice' | 'status'
+  presentation?: 'stopped' | 'provider-backoff'
+  details?: Record<string, unknown>
   runId?: string
 }
 
@@ -162,6 +164,8 @@ export type ErrorItem = {
   message: string
   /** Source adapter that produced this error (e.g., 'codex', 'claude-code', 'cursor') */
   source?: string
+  /** Structured detail fields for the generic error disclosure. */
+  details?: Record<string, unknown>
 }
 
 /**
@@ -223,6 +227,7 @@ export type AgentRunEntry = {
   key: string
   turnIndex: number
   runId: string
+  turnId?: string
   items: AgentEventItem[]
 }
 

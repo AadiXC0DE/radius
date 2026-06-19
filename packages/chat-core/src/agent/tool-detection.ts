@@ -152,9 +152,18 @@ export function isImageProcessingEdit(toolName?: string, label?: string, payload
   if (!payload || typeof payload !== 'object') return true
   const p = payload as Record<string, unknown>
   const args = p.args as Record<string, unknown> | undefined
-  const path = (args?.path ?? args?.file_path ?? args?.target_file ?? '') as string
+  const result = p.result as { success?: Record<string, unknown>; error?: Record<string, unknown> } | undefined
+  const success = result?.success
+  const path = (args?.path ??
+    args?.filePath ??
+    args?.file_path ??
+    args?.target_file ??
+    success?.path ??
+    success?.filePath ??
+    success?.file_path ??
+    '') as string
 
-  return !path
+  return !path && !Array.isArray(success?.files)
 }
 
 /**

@@ -16,6 +16,7 @@ import {
   type SettingsIconId,
   type SettingsSectionId,
   type SettingsWindowShowOptions,
+  type ThemePreference,
 } from '@shared/settings/contracts'
 import {
   PROJECT_GIT_OPEN_FILE_APP_OPTIONS,
@@ -28,6 +29,8 @@ import { getNativeSettingsPreferences } from './settings-preferences-store'
 import { getNativeSettingsUpdatePhase } from './settings-ui-state'
 import { getNativeChatAgentConnectState } from './native-chat-agent-ui-state'
 import { getAgentAuthStatuses } from '@main/lib/agent-auth/agent-auth-service'
+import { getWorkOSAuthSession } from '@main/lib/workos-auth'
+import { getWorkOSAuthUserDisplayName } from '@shared/workos-auth/user'
 import { BROWSER_SHORTCUT_CATEGORIES } from '@shared/shortcuts/contracts'
 import { getBrowserKeybindingsSnapshot } from '@main/lib/keybindings/keybindings-store'
 import {
@@ -36,9 +39,22 @@ import {
   getBrowserShellUpdateState,
 } from '@main/lib/updates/update-controller'
 import {
+  PI_CUSTOM_PROVIDER_ROW,
+  PI_AZURE_OPENAI_PROVIDER_ID,
   PI_INFERENCE_PROVIDERS,
+  type PiInferenceProviderDefinition,
   type PiInferenceProviderId,
 } from '@shared/pi/inference-providers'
+import { getPiRuntimeModelsForProvider } from '@shared/pi/codex-models'
+import {
+  getPiProviderCredentialAuthStatus,
+  getPiRuntimeModelOverrides,
+  type PiProviderAuthStatus,
+} from '@main/lib/pi/pi-auth'
+import type {
+  BrowserShellAgentCredentialSource,
+  BrowserShellAgentCredentialType,
+} from '@shared/agent-auth/contracts'
 
 type ElectronContentBlockingPrefs = {
   enabled: boolean
@@ -51,21 +67,14 @@ type ElectronContentBlockingSession = Session & {
   getContentBlockingPrefs?: () => Partial<ElectronContentBlockingPrefs>
 }
 
-export type NativeSettingsAccountSnapshotInput = {
-  name?: string | null
-  email?: string | null
-}
-
 const NATIVE_ICON_TO_SF_SYMBOL: Record<SettingsIconId, string> = {
-  user: 'person.crop.circle',
-  creditcard: 'creditcard',
+  account: 'person.crop.rectangle',
   tabs: 'square.on.square',
   privacy: 'hand.raised',
   keyboard: 'keyboard',
-  settings: 'gearshape',
   'message-square': 'message',
+  providers: 'character.cursor.ibeam',
   memory: 'signature',
-  pro: 'seal',
   cpu: 'cpu',
   users: 'person.2',
   sliders: 'slider.horizontal.3',
@@ -87,8 +96,6 @@ function nativePaneKindForSection(sectionId: SettingsSectionId): NativeSettingsP
   switch (sectionId) {
     case 'account':
       return 'account'
-    case 'plan':
-      return 'plan'
     case 'tabs':
       return 'tabs'
     case 'shortcuts':
@@ -114,7 +121,7 @@ const NATIVE_PANE_DEFINITIONS: NativePaneDefinition[] = SETTINGS_SECTION_DEFINIT
   }))
 
 const NATIVE_TOOLBAR_SECTION_ORDER: readonly SettingsSectionId[] = [
-  'plan',
+  'account',
   'tabs',
   'privacy',
   'profiles',
@@ -134,6 +141,15 @@ function resolveBrowserShellAssetPath(relativePath: string): string {
 
 function sectionHeader(id: string, label: string): NativeSettingsInfoRowSnapshot {
   return { id, label, kind: 'section-header' }
+}
+
+function getWorkOSAuthUserFirstName(
+  user: Awaited<ReturnType<typeof getWorkOSAuthSession>>['user'],
+): string {
+  const firstName = user?.firstName?.trim()
+  if (firstName) return firstName
+
+  return getWorkOSAuthUserDisplayName(user).split(/\s+/)[0]?.trim() || 'Account'
 }
 
 function infoRow(
@@ -235,37 +251,376 @@ function updateChannelOptions() {
   return getBrowserShellUpdateChannelOptions()
 }
 
+function getThemePreferenceLabel(preference: ThemePreference): string {
+  switch (preference) {
+    case 'light':
+      return 'Light'
+    case 'dark':
+      return 'Dark'
+    case 'system':
+    default:
+      return 'System'
+  }
+}
+
+function buildThemePreferenceMenuOptions(selectedPreference: ThemePreference) {
+  const options: Array<{ id: ThemePreference; label: string; systemSymbol: string }> = [
+    { id: 'system', label: 'System', systemSymbol: 'circle.lefthalf.filled' },
+    { id: 'light', label: 'Light', systemSymbol: 'sun.max' },
+    { id: 'dark', label: 'Dark', systemSymbol: 'moon' },
+  ]
+  return options.map((option) => ({
+    id: option.id,
+    label: option.label,
+    systemSymbol: option.systemSymbol,
+    selected: option.id === selectedPreference,
+    actionPayload: {
+      type: 'update-preference' as const,
+      key: 'themePreference' as const,
+      value: option.id,
+    },
+  }))
+}
+
+type ProviderAuthSnapshot = {
+  connected: boolean
+  credentialSource: BrowserShellAgentCredentialSource
+  credentialType: BrowserShellAgentCredentialType
+}
+
+type NativeSettingsBuiltinChatAgentSnapshot = NativeSettingsChatAgentSnapshot & {
+  id: NativeSettingsChatAgentSnapshot['id']
+  connected: boolean
+  preferenceValue: PiInferenceProviderId
+}
+
+const ANTHROPIC_PROVIDER_ID = 'anthropic' as PiInferenceProviderId
+const ANTHROPIC_API_KEY_ROW_ID = 'anthropic-api-key' as const
+const DISCONNECTED_PROVIDER_AUTH: ProviderAuthSnapshot = {
+  connected: false,
+  credentialSource: 'none',
+  credentialType: 'none',
+}
+
+function authForCredentialType(
+  auth: ProviderAuthSnapshot,
+  credentialType: BrowserShellAgentCredentialType,
+): ProviderAuthSnapshot {
+  if (!auth.connected || auth.credentialType !== credentialType) {
+    return DISCONNECTED_PROVIDER_AUTH
+  }
+
+  return {
+    ...auth,
+  }
+}
+
+function providerAuthSnapshotFromPiStatus(status: PiProviderAuthStatus): ProviderAuthSnapshot {
+  return {
+    connected: status.connected,
+    credentialSource: status.source,
+    credentialType: status.credentialType,
+  }
+}
+
+async function getProviderCredentialAuthSnapshot(
+  providerId: PiInferenceProviderId,
+  credentialType: Extract<BrowserShellAgentCredentialType, 'api-key' | 'oauth'>,
+): Promise<ProviderAuthSnapshot> {
+  try {
+    return providerAuthSnapshotFromPiStatus(await getPiProviderCredentialAuthStatus(providerId, credentialType))
+  } catch {
+    return DISCONNECTED_PROVIDER_AUTH
+  }
+}
+
+function providerModelLabels(providerId: PiInferenceProviderId, fallback: readonly string[] = []): string[] {
+  try {
+    const configuredModels = getPiRuntimeModelOverrides()[providerId]
+    if (configuredModels && configuredModels.length > 0) {
+      return [...new Set(configuredModels.map((model) => model.label))]
+    }
+
+    const models = [...getPiRuntimeModelsForProvider(providerId)]
+    if (providerId === 'anthropic') {
+      const anthropicPreviewRank = new Map([
+        ['claude-opus-4-8', 0],
+        ['claude-opus-4-7', 1],
+        ['claude-opus-4-6', 2],
+        ['claude-opus-4-5', 3],
+        ['claude-sonnet-4-6', 4],
+        ['claude-sonnet-4-5', 5],
+        ['claude-haiku-4-5', 6],
+      ])
+      models.sort((a, b) => (
+        (anthropicPreviewRank.get(a.modelId) ?? Number.MAX_SAFE_INTEGER) -
+        (anthropicPreviewRank.get(b.modelId) ?? Number.MAX_SAFE_INTEGER)
+      ))
+    }
+    const labels = [...new Set(models.map((model) => model.label))]
+    if (labels.length > 0) {
+      return labels
+    }
+  } catch {
+    // Keep settings resilient when a dev checkout has not installed Pi yet.
+  }
+
+  return [...fallback]
+}
+
+function providerSetupItems(provider: PiInferenceProviderDefinition): string[] {
+  const items: string[] = []
+  if (provider.envVars?.length) {
+    items.push(`Environment: ${provider.envVars.join(' or ')}`)
+  }
+  if (provider.requiredEnvVars?.length) {
+    items.push(`Also requires: ${provider.requiredEnvVars.join(', ')}`)
+  }
+  if (provider.requiredAnyEnvVars?.length) {
+    items.push(`Requires one of: ${provider.requiredAnyEnvVars.join(', ')}`)
+  }
+  if (provider.authJsonKey) {
+    items.push(`auth.json key: ${provider.authJsonKey}`)
+  }
+  return items
+}
+
+function providerPrimaryAction(
+  provider: PiInferenceProviderDefinition & { id: PiInferenceProviderId },
+  auth: ProviderAuthSnapshot,
+): NativeSettingsAction {
+  if (provider.authKind === 'oauth') {
+    if (!auth.connected) return { type: 'connect-agent', agent: provider.id }
+    if (auth.credentialSource === 'auth-file') return { type: 'disconnect-agent', agent: provider.id }
+    return {
+      type: 'open-provider-config',
+      target: auth.credentialSource === 'models-json' ? 'models-file' : 'auth-file',
+      agent: provider.id,
+    }
+  }
+
+  if (provider.authKind === 'ambient') {
+    if (provider.id === 'google-vertex') {
+      return { type: 'open-provider-config', target: 'auth-file', agent: provider.id }
+    }
+    return { type: 'open-provider-setup', agent: provider.id }
+  }
+
+  return {
+    type: 'open-provider-config',
+    target: provider.id === PI_AZURE_OPENAI_PROVIDER_ID ? 'models-file' : 'auth-file',
+    agent: provider.id,
+  }
+}
+
+function providerSecondaryAction(
+  provider: PiInferenceProviderDefinition & { id: PiInferenceProviderId },
+): Pick<NativeSettingsChatAgentSnapshot, 'secondaryActionLabel' | 'secondaryActionPayload'> {
+  if (provider.id === 'google-vertex') {
+    return {
+      secondaryActionLabel: 'Use Google ADC',
+      secondaryActionPayload: { type: 'open-provider-setup', agent: provider.id },
+    }
+  }
+  return {}
+}
+
+function providerPrimaryButton(
+  provider: PiInferenceProviderDefinition & { id: PiInferenceProviderId },
+  auth: ProviderAuthSnapshot,
+  connectState: ReturnType<typeof getNativeChatAgentConnectState>,
+): Pick<
+  NativeSettingsChatAgentSnapshot,
+  'buttonLabel' | 'buttonAccessoryLabel' | 'buttonStyle' | 'buttonEnabled' | 'menuActionLabel' | 'buttonAccessoryActionPayload'
+> {
+  if (connectState === 'running') {
+    return {
+      buttonLabel: 'Opening...',
+      buttonAccessoryLabel: 'Cancel',
+      buttonStyle: 'primary',
+      buttonEnabled: false,
+      menuActionLabel: 'Opening...',
+      buttonAccessoryActionPayload: { type: 'cancel-agent', agent: provider.id },
+    }
+  }
+  if (connectState === 'success' && !auth.connected) {
+    return {
+      buttonLabel: 'Connected',
+      buttonStyle: 'secondary',
+      buttonEnabled: false,
+      menuActionLabel: 'Connected',
+    }
+  }
+
+  if (provider.authKind === 'oauth') {
+    if (auth.connected || connectState === 'success') {
+      if (auth.credentialSource !== 'auth-file') {
+        return {
+          buttonLabel: auth.credentialSource === 'models-json' ? 'Open models.json' : 'Open Auth File',
+          buttonStyle: 'secondary',
+          buttonEnabled: true,
+          menuActionLabel: auth.credentialSource === 'models-json' ? 'Open models.json' : 'Open Auth File',
+        }
+      }
+      return {
+        buttonLabel: 'Disconnect',
+        buttonStyle: 'secondary',
+        buttonEnabled: true,
+        menuActionLabel: 'Disconnect',
+      }
+    }
+    return {
+      buttonLabel: 'Connect',
+      buttonStyle: 'primary',
+      buttonEnabled: true,
+      menuActionLabel: 'Connect',
+    }
+  }
+
+  if (provider.authKind === 'ambient') {
+    if (provider.id === 'google-vertex') {
+      const configLabel = auth.connected && auth.credentialSource === 'auth-file'
+        ? 'Open Auth File'
+        : 'Configure API key'
+      return {
+        buttonLabel: configLabel,
+        buttonStyle: auth.connected ? 'secondary' : 'primary',
+        buttonEnabled: true,
+        menuActionLabel: configLabel,
+      }
+    }
+    const setupLabel = provider.id === 'amazon-bedrock'
+      ? 'Setup AWS'
+      : 'Open Setup'
+    return {
+      buttonLabel: setupLabel,
+      buttonStyle: auth.connected ? 'secondary' : 'primary',
+      buttonEnabled: true,
+      menuActionLabel: setupLabel,
+    }
+  }
+
+  const configLabel = provider.id === PI_AZURE_OPENAI_PROVIDER_ID
+    ? 'Open models.json'
+    : 'Open Auth File'
+  return {
+    buttonLabel: auth.connected ? configLabel : 'Configure',
+    buttonStyle: auth.connected ? 'secondary' : 'primary',
+    buttonEnabled: true,
+    menuActionLabel: auth.connected ? configLabel : 'Configure',
+  }
+}
+
 function buildNativeChatPane(options: {
   defaultInferenceProvider: PiInferenceProviderId
-  providerConnected: Record<PiInferenceProviderId, boolean>
+  providerAuth: Record<PiInferenceProviderId, ProviderAuthSnapshot>
+  anthropicCredentialAuth?: {
+    oauth: ProviderAuthSnapshot
+    apiKey: ProviderAuthSnapshot
+  }
 }): NativeSettingsChatPaneSnapshot {
-  const allProviders: Array<
-    NativeSettingsChatAgentSnapshot & {
-      connected: boolean
-      preferenceValue: PiInferenceProviderId
+  function buildProviderAgent(
+    provider: PiInferenceProviderDefinition & { id: PiInferenceProviderId },
+    auth: ProviderAuthSnapshot,
+    connectState: ReturnType<typeof getNativeChatAgentConnectState>,
+    overrides: Partial<NativeSettingsBuiltinChatAgentSnapshot> = {},
+  ): NativeSettingsBuiltinChatAgentSnapshot {
+    const connected = auth.connected || connectState === 'success'
+    const primaryButton = providerPrimaryButton(provider, auth, connectState)
+    const disconnectAction: NativeSettingsAction | undefined =
+      connected && auth.credentialSource === 'auth-file'
+        ? { type: 'disconnect-agent', agent: provider.id }
+        : undefined
+
+    return {
+      id: provider.id,
+      label: provider.label,
+      logo: provider.logo,
+      description: provider.description,
+      overview: provider.overview,
+      models: providerModelLabels(provider.id, provider.modelHighlights),
+      setupItems: providerSetupItems(provider),
+      authKind: provider.authKind,
+      credentialSource: auth.credentialSource,
+      credentialType: auth.credentialType,
+      connectionStatus:
+        connected
+          ? 'connected'
+          : connectState === 'running'
+            ? 'connecting'
+            : 'disconnected',
+      connected,
+      preferenceValue: provider.id,
+      defaultProvider: provider.id === options.defaultInferenceProvider,
+      actionPayload: providerPrimaryAction(provider, auth),
+      disconnectActionPayload: disconnectAction,
+      ...providerSecondaryAction(provider),
+      ...primaryButton,
+      ...overrides,
     }
-  > = PI_INFERENCE_PROVIDERS.map((provider) => ({
-    id: provider.id,
-    label: provider.label,
-    logo: provider.logo,
-    connected: options.providerConnected[provider.id] ?? false,
-    preferenceValue: provider.id,
-    actionPayload: { type: 'connect-agent', agent: provider.id },
-  }))
+  }
 
-  const connectStateByAgent = Object.fromEntries(
-    allProviders.map((agent) => [agent.id, getNativeChatAgentConnectState(agent.id)])
-  ) as Record<(typeof allProviders)[number]['id'], ReturnType<typeof getNativeChatAgentConnectState>>
+  const allProviders: NativeSettingsBuiltinChatAgentSnapshot[] = PI_INFERENCE_PROVIDERS.flatMap((provider) => {
+    const auth = options.providerAuth[provider.id] ?? DISCONNECTED_PROVIDER_AUTH
+    const connectState = getNativeChatAgentConnectState(provider.id)
 
-  const selectedProvider = allProviders.find((provider) => provider.preferenceValue === options.defaultInferenceProvider)
-    ?? allProviders[0]
+    if (provider.id !== ANTHROPIC_PROVIDER_ID) {
+      return [buildProviderAgent(provider, auth, connectState)]
+    }
+
+    const subscriptionAuth = options.anthropicCredentialAuth?.oauth ?? authForCredentialType(auth, 'oauth')
+    const apiKeyAuth = options.anthropicCredentialAuth?.apiKey ?? authForCredentialType(auth, 'api-key')
+    const apiKeyProvider = {
+      ...provider,
+      label: 'Anthropic API key',
+      shortLabel: 'Anthropic',
+      logo: 'anthropic' as const,
+      category: 'api-key' as const,
+      authKind: 'api-key' as const,
+      description: 'Anthropic API key',
+      overview: 'Bring your own Anthropic API key for direct access to Claude models.',
+      connectedMessage: 'Anthropic API key configured.',
+      authJsonKey: undefined,
+      envVars: ['ANTHROPIC_API_KEY'],
+    }
+    const anthropicIsDefault = options.defaultInferenceProvider === ANTHROPIC_PROVIDER_ID
+    const anthropicDefaultUsesApiKey = anthropicIsDefault && auth.credentialType === 'api-key'
+    const apiKeyConfigLabel = apiKeyAuth.connected && apiKeyAuth.credentialSource === 'models-json'
+      ? 'Open models.json'
+      : 'Configure'
+
+    return [
+      buildProviderAgent(provider, subscriptionAuth, connectState, {
+        label: 'Claude subscription',
+        logo: 'claude',
+        description: 'Claude subscription',
+        defaultProvider: anthropicIsDefault && !anthropicDefaultUsesApiKey,
+      }),
+      buildProviderAgent(apiKeyProvider, apiKeyAuth, 'idle', {
+        id: ANTHROPIC_API_KEY_ROW_ID,
+        preferenceValue: ANTHROPIC_PROVIDER_ID,
+        defaultProvider: anthropicDefaultUsesApiKey,
+        setupItems: ['models.json provider: anthropic', 'Environment: ANTHROPIC_API_KEY'],
+        buttonLabel: apiKeyConfigLabel,
+        menuActionLabel: apiKeyConfigLabel,
+        actionPayload: {
+          type: 'open-provider-config',
+          target: 'models-file',
+          agent: ANTHROPIC_PROVIDER_ID,
+        },
+      }),
+    ]
+  })
+
+  const selectedProvider = PI_INFERENCE_PROVIDERS.find((provider) => provider.id === options.defaultInferenceProvider)
+    ?? PI_INFERENCE_PROVIDERS[0]
 
   return {
     defaultHeaderLabel: 'Inference Provider',
     connectHeaderLabel: 'Inference Providers',
     placeholder: selectedProvider?.label ?? 'Select provider',
     popupEnabled: allProviders.length > 0,
-    defaultAgentOptions: allProviders.map((agent) => ({
+    defaultAgentOptions: PI_INFERENCE_PROVIDERS.map((agent) => ({
       id: agent.id,
       label: agent.label,
       logo: agent.logo,
@@ -273,36 +628,54 @@ function buildNativeChatPane(options: {
       actionPayload: {
         type: 'update-preference',
         key: 'defaultInferenceProvider',
-        value: agent.preferenceValue,
+        value: agent.id,
       },
     })),
-    agentRows: allProviders.map((agent) => {
-      const connectState = connectStateByAgent[agent.id]
-      const connectedAction: NativeSettingsChatAgentSnapshot['actionPayload'] = {
-        type: 'disconnect-agent',
-        agent: agent.id,
-      }
-
-      return {
+    agentRows: [
+      ...allProviders.map((agent) => ({
         id: agent.id,
         label: agent.label,
         logo: agent.logo,
-        buttonLabel:
-          connectState === 'running'
-            ? 'Opening...'
-            : agent.connected
-              ? 'Disconnect'
-              : connectState === 'success' ? 'Connected' : 'Connect',
-        buttonStyle: agent.connected ? 'menu' : 'primary',
-        buttonEnabled:
-          agent.connected ||
-          (
-            connectState !== 'running' &&
-            connectState !== 'success'
-          ),
-        actionPayload: agent.connected ? connectedAction : agent.actionPayload,
-      }
-    }),
+        description: agent.description,
+        overview: agent.overview,
+        models: agent.models,
+        setupItems: agent.setupItems,
+        authKind: agent.authKind,
+        credentialSource: agent.credentialSource,
+        credentialType: agent.credentialType,
+        connectionStatus: agent.connectionStatus,
+        preferenceValue: agent.preferenceValue,
+        defaultProvider: agent.defaultProvider,
+        menuActionLabel: agent.menuActionLabel,
+        secondaryActionLabel: agent.secondaryActionLabel,
+        buttonLabel: agent.buttonLabel,
+        buttonStyle: agent.buttonStyle,
+        buttonEnabled: agent.buttonEnabled,
+        actionPayload: agent.actionPayload,
+        secondaryActionPayload: agent.secondaryActionPayload,
+        disconnectActionPayload: agent.disconnectActionPayload,
+      })),
+      {
+        id: PI_CUSTOM_PROVIDER_ROW.id,
+        label: PI_CUSTOM_PROVIDER_ROW.label,
+        logo: PI_CUSTOM_PROVIDER_ROW.logo,
+        description: PI_CUSTOM_PROVIDER_ROW.description,
+        overview: PI_CUSTOM_PROVIDER_ROW.overview,
+        models: [...PI_CUSTOM_PROVIDER_ROW.modelHighlights],
+        setupItems: ['models.json providers', 'Pi extensions with registerProvider()', 'Local servers and private gateways'],
+        authKind: PI_CUSTOM_PROVIDER_ROW.authKind,
+        credentialSource: 'models-json',
+        connectionStatus: 'disconnected',
+        menuActionLabel: 'Open models.json',
+        buttonLabel: 'Open models.json',
+        buttonStyle: 'primary',
+        buttonEnabled: true,
+        actionPayload: {
+          type: 'open-provider-config',
+          target: 'models-file',
+        },
+      },
+    ],
   }
 }
 
@@ -364,10 +737,8 @@ function getContentBlockingPrefsForSettings(
 
 export async function buildNativeSettingsSnapshot(
   options?: SettingsWindowShowOptions,
-  account?: NativeSettingsAccountSnapshotInput
 ): Promise<NativeSettingsSnapshot> {
   const selectedPaneId = normalizeSettingsSection(options?.section)
-  const displayEmail = account?.email || 'Not available'
   const appVersion = typeof app?.getVersion === 'function' ? app.getVersion() : '0.0.0'
   const preferences = getNativeSettingsPreferences()
   const effectiveUpdateChannel = getBrowserShellUpdateState().requestedChannel
@@ -377,14 +748,21 @@ export async function buildNativeSettingsSnapshot(
     updatePhase === 'checking' ? 'loading' : updatePhase === 'checked' ? 'success' : 'none'
 
   const agentAuthStatuses = await getAgentAuthStatuses()
-  // Stubbed: in the full app these come from external services
-  const githubAuthenticated = false
-  const githubUsername: string | undefined = undefined
-  const activePlanName = 'Free'
-  const isPro = false
-  const providerConnected = Object.fromEntries(
-    PI_INFERENCE_PROVIDERS.map((provider) => [provider.id, agentAuthStatuses[provider.id]?.connected ?? false]),
-  ) as Record<PiInferenceProviderId, boolean>
+  const workOSAuthSession = await getWorkOSAuthSession()
+  const accountTitle = workOSAuthSession.authenticated && workOSAuthSession.user
+    ? getWorkOSAuthUserFirstName(workOSAuthSession.user)
+    : 'Account'
+  const providerAuth = Object.fromEntries(
+    PI_INFERENCE_PROVIDERS.map((provider) => [provider.id, {
+      connected: agentAuthStatuses[provider.id]?.connected ?? false,
+      credentialSource: agentAuthStatuses[provider.id]?.credentialSource ?? 'none',
+      credentialType: agentAuthStatuses[provider.id]?.credentialType ?? 'none',
+    }]),
+  ) as Record<PiInferenceProviderId, ProviderAuthSnapshot>
+  const anthropicCredentialAuth = {
+    oauth: await getProviderCredentialAuthSnapshot(ANTHROPIC_PROVIDER_ID, 'oauth'),
+    apiKey: await getProviderCredentialAuthSnapshot(ANTHROPIC_PROVIDER_ID, 'api-key'),
+  }
 
   const nativePanesBySection = new Map(
     NATIVE_PANE_DEFINITIONS.map((pane) => [pane.sectionId, pane])
@@ -394,7 +772,7 @@ export async function buildNativeSettingsSnapshot(
     .filter((pane): pane is NativePaneDefinition => Boolean(pane))
     .map((pane) => ({
       id: pane.sectionId,
-      label: pane.toolbarLabel,
+      label: pane.sectionId === 'account' ? accountTitle : pane.toolbarLabel,
       paneId: pane.sectionId,
       icon: pane.toolbarIcon,
     }))
@@ -405,45 +783,57 @@ export async function buildNativeSettingsSnapshot(
     const label = SETTINGS_SECTION_LABELS[pane.sectionId]
 
     switch (pane.sectionId) {
-      case 'plan':
-        panes.plan = {
-          id: 'plan',
+      case 'account':
+        panes.account = {
+          id: 'account',
           label,
-          kind: 'plan',
-          title: label,
-          toolbarLabel: pane.toolbarLabel,
+          kind: 'account',
+          title: accountTitle,
+          toolbarLabel: accountTitle,
           toolbarIcon: pane.toolbarIcon,
-          heroTitle: 'Welcome to Sol',
-          heroSubtitle: 'One window for all your workflows',
-          heroFooter: isPro ? 'Thank you for being a pro' : undefined,
-          fields: [
-            { id: 'first-name', label: 'First Name', value: (account?.name?.trim().split(/\s+/)[0]) || 'Not available' },
-            { id: 'last-name', label: 'Last Name', value: (account?.name?.trim().split(/\s+/).slice(1).join(' ')) || '' },
-            { id: 'email', label: 'Email', value: displayEmail },
-          ],
+          fields: workOSAuthSession.authenticated && workOSAuthSession.user
+            ? [
+                {
+                  id: 'name',
+                  label: 'Name',
+                  value: getWorkOSAuthUserDisplayName(workOSAuthSession.user),
+                  buttonLabel: '',
+                },
+                {
+                  id: 'email',
+                  label: 'Email',
+                  value: workOSAuthSession.user.email,
+                  buttonLabel: '',
+                },
+              ]
+            : [
+                {
+                  id: 'status',
+                  label: 'Status',
+                  value: 'Not signed in',
+                  buttonLabel: 'Sign In',
+                  actionPayload: { type: 'connect-workos-auth', screenHint: 'sign-in' },
+                },
+                {
+                  id: 'signup',
+                  label: 'Account',
+                  value: 'Create an account',
+                  buttonLabel: 'Sign Up',
+                  actionPayload: { type: 'connect-workos-auth', screenHint: 'sign-up' },
+                },
+                {
+                  id: 'redirect',
+                  label: 'Redirect',
+                  value: 'sol-workos-auth://callback',
+                  buttonLabel: '',
+                },
+              ],
           rows: [
-            infoRow('plan-name', 'Current Plan', {
-              value: activePlanName,
+            sectionHeader('appearance-header', 'Appearance'),
+            infoRow('theme-preference', 'Appearance', {
+              value: getThemePreferenceLabel(preferences.themePreference),
+              menuOptions: buildThemePreferenceMenuOptions(preferences.themePreference),
             }),
-            ...(isPro
-              ? [infoRow('manage-plan', 'Manage Plan', {
-                  buttonLabel: 'Manage Plan',
-                  actionPayload: { type: 'open-account-portal' },
-                })]
-              : [infoRow('upgrade-plan', 'Upgrade', {
-                  buttonLabel: 'Upgrade to Pro',
-                  actionPayload: { type: 'open-account-portal' },
-                })]),
-            sectionHeader('connections-header', 'GitHub'),
-            githubAuthenticated
-              ? infoRow('github', githubUsername ? `@${githubUsername}` : 'GitHub', {
-                  buttonLabel: 'Disconnect',
-                  actionPayload: { type: 'disconnect-github' },
-                })
-              : infoRow('github', 'GitHub', {
-                  buttonLabel: 'Connect',
-                  actionPayload: { type: 'connect-github' },
-                }),
           ],
         }
         break
@@ -458,28 +848,10 @@ export async function buildNativeSettingsSnapshot(
           toolbarIcon: pane.toolbarIcon,
           chat: buildNativeChatPane({
             defaultInferenceProvider: preferences.defaultInferenceProvider,
-            providerConnected,
+            providerAuth,
+            anthropicCredentialAuth,
           }),
-          rows: [
-            sectionHeader('chat-preferences-header', 'Preferences'),
-            infoRow('completion-sound', 'Agent Completion Sound', {
-              checkboxValue: preferences.agentCompletionSound,
-              actionPayload: {
-                type: 'update-preference',
-                key: 'agentCompletionSound',
-                value: !preferences.agentCompletionSound,
-              },
-            }),
-            infoRow('share-chat-telemetry', 'Use my chats to improve Sol', {
-              description: 'Share agent chat telemetry to help us improve Sol.',
-              checkboxValue: preferences.shareChatTelemetry,
-              actionPayload: {
-                type: 'update-preference',
-                key: 'shareChatTelemetry',
-                value: !preferences.shareChatTelemetry,
-              },
-            }),
-          ],
+          rows: [],
         }
         break
 
@@ -497,12 +869,8 @@ export async function buildNativeSettingsSnapshot(
                 id: 'top-of-window',
                 label: 'Top of Window',
                 imagePath: resolveBrowserShellAssetPath('settings/tabs/top_window_tabs.png'),
-                selected: preferences.tabLayout === 'top-of-window',
-                actionPayload: {
-                  type: 'update-preference',
-                  key: 'tabLayout',
-                  value: 'top-of-window',
-                },
+                disabled: true,
+                badgeLabel: 'Coming soon',
               },
               {
                 id: 'sidebar',
@@ -566,7 +934,7 @@ export async function buildNativeSettingsSnapshot(
               buttonLabel: 'Advanced Settings',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'chrome://settings/privacy',
+                url: 'sol://settings/privacy',
                 profileId: options?.profileId,
               },
             }),
@@ -618,7 +986,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'gauge.with.dots.needle.bottom.50percent',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'chrome://settings/performance',
+                url: 'sol://settings/performance',
                 profileId: options?.profileId,
               },
             }),
@@ -626,30 +994,9 @@ export async function buildNativeSettingsSnapshot(
               value: 'rectangle.stack',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'chrome://discards',
+                url: 'sol://discards',
                 profileId: options?.profileId,
               },
-            }),
-          ],
-        }
-        break
-
-      case 'pro':
-        panes.pro = {
-          id: 'pro',
-          label,
-          kind: 'rows',
-          title: label,
-          toolbarLabel: pane.toolbarLabel,
-          toolbarIcon: pane.toolbarIcon,
-          rows: [
-            sectionHeader('sol-pro-header', 'Sol Pro'),
-            infoRow('plan-name', 'Current Plan', {
-              value: activePlanName,
-            }),
-            infoRow('upgrade-plan', isPro ? 'Manage Plan' : 'Upgrade', {
-              buttonLabel: isPro ? 'Manage Plan' : 'Upgrade to Pro',
-              actionPayload: { type: 'open-account-portal' },
             }),
           ],
         }
@@ -669,7 +1016,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'lock.shield',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'chrome://settings/privacy',
+                url: 'sol://settings/privacy',
                 profileId: options?.profileId,
               },
             }),
@@ -677,7 +1024,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'shield',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'chrome://settings/security',
+                url: 'sol://settings/security',
                 profileId: options?.profileId,
               },
             }),
@@ -685,7 +1032,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'key',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'chrome://password-manager/passwords',
+                url: 'sol://password-manager/passwords',
                 profileId: options?.profileId,
               },
             }),
@@ -693,7 +1040,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'creditcard',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'chrome://settings/payments',
+                url: 'sol://settings/payments',
                 profileId: options?.profileId,
               },
             }),
@@ -701,7 +1048,7 @@ export async function buildNativeSettingsSnapshot(
               value: 'bell.badge',
               actionPayload: {
                 type: 'open-profile-url',
-                url: 'chrome://settings/content/notifications',
+                url: 'sol://settings/content/notifications',
                 profileId: options?.profileId,
               },
             }),
@@ -722,6 +1069,43 @@ export async function buildNativeSettingsSnapshot(
             infoRow('preferred-editor', 'Default IDE', {
               value: getPreferredEditorLabel(preferences.preferredEditor),
               menuOptions: buildPreferredEditorMenuOptions(preferences.preferredEditor),
+            }),
+            sectionHeader('advanced-extensions-header', 'Extensions'),
+            infoRow('disable-extension-newtab-overrides', 'Disable New Tab overrides', {
+              description: 'Ignore extension New Tab Page overrides and keep Sol as the New Tab page.',
+              checkboxValue: preferences.disableExtensionNewtabOverrides,
+              actionPayload: {
+                type: 'update-preference',
+                key: 'disableExtensionNewtabOverrides',
+                value: !preferences.disableExtensionNewtabOverrides,
+              },
+            }),
+            sectionHeader('advanced-chat-header', 'Chat'),
+            infoRow('share-chat-telemetry', 'Use my chats to improve Sol', {
+              description: 'Share agent chat telemetry to help us improve Sol.',
+              checkboxValue: preferences.shareChatTelemetry,
+              actionPayload: {
+                type: 'update-preference',
+                key: 'shareChatTelemetry',
+                value: !preferences.shareChatTelemetry,
+              },
+            }),
+            infoRow('hide-reasoning-events', 'Hide reasoning events', {
+              description: 'Hide streamed agent reasoning updates for every chat provider.',
+              checkboxValue: preferences.hideReasoningEvents,
+              actionPayload: {
+                type: 'update-preference',
+                key: 'hideReasoningEvents',
+                value: !preferences.hideReasoningEvents,
+              },
+            }),
+            infoRow('completion-sound', 'Agent Completion Sound', {
+              checkboxValue: preferences.agentCompletionSound,
+              actionPayload: {
+                type: 'update-preference',
+                key: 'agentCompletionSound',
+                value: !preferences.agentCompletionSound,
+              },
             }),
           ],
         }
@@ -768,7 +1152,7 @@ export async function buildNativeSettingsSnapshot(
     }
   }
 
-  const selectedToolbarItemId = toolbarItems.some((item) => item.paneId === selectedPaneId) ? selectedPaneId : 'plan'
+  const selectedToolbarItemId = toolbarItems.some((item) => item.paneId === selectedPaneId) ? selectedPaneId : 'account'
 
   return {
     selectedPaneId,

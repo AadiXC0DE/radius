@@ -42,6 +42,10 @@ Thumbs.db
 !.agents/skills/sol-local-electron/**
 !.agents/skills/electron-fork-release/
 !.agents/skills/electron-fork-release/**
+!.agents/skills/sol-native-tabs/
+!.agents/skills/sol-native-tabs/**
+!.agents/skills/sol-contentview-overlays/
+!.agents/skills/sol-contentview-overlays/**
 .claude/
 .codex/
 .gemini/
@@ -87,7 +91,19 @@ memories/
 /browser-use/
 /Webwright/
 /external-Online-Mind2Web/
+/tmp/
 /tmp-webwright.*/
 /vendor/
 
 /ref/harnesses/
+
+# Stray bundler output that lands in repo root during local builds
+/app-main-*.css
+/chat-*.js
+
+# Local Playwright source checkout (reference only, not part of this repo)
+/playwright/
+
+# Local npm auth/registry config — generated per-machine (holds a token).
+# Tracking it leaked a credential; keep it local-only from now on.
+.npmrc.local

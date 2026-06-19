@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { Hand, Plus, ShieldCheck, ShieldQuestion } from 'lucide-react'
 
-import type { MentionContextDescriptor } from '@inspector/contracts'
+import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import type { BrowserShellChatEditorHandle } from '@renderer/features/chat/host/types'
 
 // Tree-shaking via the chat-ui public surface (root barrel + per-area
@@ -42,7 +42,7 @@ import { browserShellSkillSuggestionPluginKey } from '@renderer/features/chat/in
 import { browserTabMentionPluginKey } from '@renderer/features/chat/input/browser-shell-tab-mention-suggestion'
 import {
   chatModeOptionsForProvider,
-  modelsForProvider,
+  modelsForRuntimeModel,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import {
   ACCEPTED_BROWSER_SHELL_IMAGE_TYPES,
@@ -72,18 +72,21 @@ import { GRAPHITE_LOADER_FALLBACK } from '@renderer/features/profiles/lib/profil
 import { DEFAULT_PROFILE_COLOR_ID, resolveProfileColor } from '@shared/profiles/palette'
 import { buildTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import {
-  PI_CODEX_INTELLIGENCE_OPTIONS,
-  PI_CODEX_SPEED_OPTIONS,
-  type PiCodexIntelligenceLevel,
-  type PiCodexSpeed,
+  isPiCodexIntelligenceLevel,
+  isPiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
+import {
+  clampPiCodexIntelligenceLevelForRuntimeModel,
+  clampPiCodexSpeedForRuntimeModel,
+  getPiRuntimeModelOption,
+  intelligenceOptionsForPiRuntimeModel,
+  shouldShowPiIntelligenceControl,
+  speedOptionsForPiRuntimeModel,
+} from '@shared/pi/codex-models'
 import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
 import { ProjectTerminalDock } from '@renderer/features/terminal/project-terminal-dock'
-import {
-  MAX_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX,
-  MIN_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX,
-  useChatProjectDocks,
-} from '@renderer/features/chat/hooks/use-chat-project-docks'
+import { useChatProjectTerminalDock } from '@renderer/features/chat/hooks/use-chat-project-terminal-dock'
+import { useOptionalProjectGitDiffDock } from '@renderer/features/project-git/diff/components/project-git-diff-dock'
 
 import { AgentItemRenderer } from './agent-item-renderer'
 import { CitationSourceProvider } from './citation-source-context'
@@ -94,10 +97,10 @@ import { ChatBranchDropdown } from './chat-branch-dropdown'
 import { BrowserShellUserMessage } from './browser-shell-user-message'
 import { BrowserShellChatErrorBanner } from './chat-error-banner'
 import { ChatSurfaceLayout } from './chat-surface-layout'
-import { ProjectGitDiffDrawer } from './project-git-diff-drawer'
 import {
   buildChatSurfaceAccentStyle,
   buildChatSurfaceLayoutStyle,
+  buildModelChangeEvents,
   buildPendingPermissionSurface,
   buildUserMessageEntryRecords,
   buildProviderConnectionStatus,
@@ -126,6 +129,10 @@ type QueuedComposerMessage = {
   prepared: PreparedChatSend
 }
 
+function getPreparedImageAttachments(prepared: PreparedChatSend): ChatAttachment[] {
+  return prepared.body.imageAttachments ?? prepared.metadata?.imageAttachments ?? []
+}
+
 export const BROWSER_SHELL_CHAT_PERMISSION_OPTIONS: ReadonlyArray<ChatInputPermissionOption> = [
   {
     id: 'default',
@@ -147,29 +154,24 @@ export const BROWSER_SHELL_CHAT_PERMISSION_OPTIONS: ReadonlyArray<ChatInputPermi
   },
 ]
 
-function isPiCodexIntelligenceLevel(value: string): value is PiCodexIntelligenceLevel {
-  return PI_CODEX_INTELLIGENCE_OPTIONS.some((option) => option.id === value)
-}
-
-function isPiCodexSpeed(value: string): value is PiCodexSpeed {
-  return PI_CODEX_SPEED_OPTIONS.some((option) => option.id === value)
-}
-
 interface ChatSurfaceProps {
   className?: string
   conversationIdentity?: ActiveConversationIdentity | null
+  fadeOutContent?: boolean
   presentation?: 'default' | 'fullscreen'
 }
 
 export function ChatSurface({
   className,
   conversationIdentity,
+  fadeOutContent = false,
   presentation = 'default',
 }: ChatSurfaceProps) {
   return (
     <ShellChatSurfaceAdapter
       className={className}
       conversationIdentity={conversationIdentity}
+      fadeOutContent={fadeOutContent}
       presentation={presentation}
     />
   )
@@ -178,6 +180,7 @@ export function ChatSurface({
 export function ShellChatSurfaceAdapter({
   className,
   conversationIdentity,
+  fadeOutContent = false,
   presentation = 'default',
 }: ChatSurfaceProps) {
   const { activeConversation } = useChatConversations()
@@ -192,6 +195,7 @@ export function ShellChatSurfaceAdapter({
       controller={{
         activeConversation: resolvedConversation,
         className,
+        fadeOutContent,
         presentation,
       }}
     />
@@ -201,6 +205,7 @@ export function ShellChatSurfaceAdapter({
 interface ShellChatSurfaceController {
   activeConversation: ActiveConversationIdentity
   className?: string
+  fadeOutContent: boolean
   presentation: 'default' | 'fullscreen'
 }
 
@@ -223,12 +228,6 @@ export function ChatSurfaceCore({
         bottomDockHeight={controller.bottomDockHeight}
         bottomDockOpen={controller.bottomDockOpen}
         bottomDock={controller.bottomDock}
-        rightDockOpen={controller.rightDockOpen}
-        rightDockWidth={controller.rightDockWidth}
-        rightDockMinWidth={controller.rightDockMinWidth}
-        rightDockMaxWidth={controller.rightDockMaxWidth}
-        onRightDockWidthChange={controller.onRightDockWidthChange}
-        rightDock={controller.rightDock}
         compactInputGap={controller.compactInputGap}
         messagesContent={controller.messagesContent}
         permissionBanner={controller.permissionBanner}
@@ -238,6 +237,7 @@ export function ChatSurfaceCore({
         isDragOver={controller.isDragOver}
         dragHandlers={controller.dragHandlers}
         fileInput={controller.fileInput}
+        fadeOutContent={controller.fadeOutContent}
         inputContent={controller.inputContent}
       />
     </BrowserShellToolHostProvider>
@@ -258,12 +258,6 @@ export interface ChatSurfaceController {
   bottomDockHeight: number
   bottomDockOpen: boolean
   bottomDock: React.ReactNode
-  rightDockOpen: boolean
-  rightDockWidth: number
-  rightDockMinWidth: number
-  rightDockMaxWidth: number
-  onRightDockWidthChange: (width: number) => void
-  rightDock: React.ReactNode
   compactInputGap: boolean
   messagesContent: React.ReactNode
   permissionBanner: React.ReactNode
@@ -273,6 +267,7 @@ export interface ChatSurfaceController {
   isDragOver: boolean
   dragHandlers?: ChatSurfaceDragHandlers
   fileInput: React.ReactNode
+  fadeOutContent: boolean
   inputContent: React.ReactNode
   toolHost: {
     isStreaming: boolean
@@ -290,6 +285,7 @@ function ShellChatSurfaceControllerHost({
   const {
     activeConversation,
     className,
+    fadeOutContent,
     presentation,
   } = controller
   const host = useBrowserShellChatHost()
@@ -298,6 +294,7 @@ function ShellChatSurfaceControllerHost({
   const pendingSeed = host.pendingSeedByBrowserTabId[activeConversation.browserTabId] ?? null
   const pendingSeedMentionContexts = host.pendingSeedMentionContextsByBrowserTabId[activeConversation.browserTabId] ?? []
   const pendingSeedHtmlContent = host.pendingSeedHtmlContentByBrowserTabId[activeConversation.browserTabId]
+  const pendingSeedImageAttachments = host.pendingSeedImageAttachmentsByBrowserTabId[activeConversation.browserTabId] ?? []
   const session = useBrowserShellChatSession(activeConversation)
   const { isStreaming, error, messages, agentRuns } = session
   const { setConversationFaviconStatus } = host
@@ -307,7 +304,17 @@ function ShellChatSurfaceControllerHost({
   }
   const runtime = chatContext.runtime
   const capabilities = chatContext.capabilities
-  const modelOptions = modelsForProvider(runtime.provider)
+  const modelOptions = modelsForRuntimeModel(runtime.model)
+  const intelligenceOptions = React.useMemo(
+    () => intelligenceOptionsForPiRuntimeModel(runtime.model),
+    [runtime.model],
+  )
+  const showIntelligence = shouldShowPiIntelligenceControl(runtime.model)
+  const speedOptions = React.useMemo(
+    () => speedOptionsForPiRuntimeModel(runtime.model),
+    [runtime.model],
+  )
+  const showSpeed = speedOptions.some((option) => option.id === 'fast')
   const currentProfile = useCurrentProfile()
   const profileColor = React.useMemo(
     () => resolveProfileColor(currentProfile),
@@ -323,6 +330,15 @@ function ShellChatSurfaceControllerHost({
   const inputShellRef = React.useRef<HTMLDivElement | null>(null)
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
+  const focusChatInput = React.useCallback(() => {
+    const focusInput = () => {
+      ;(editorRef.current as BrowserShellRichEditorHandle | null)?.commands?.focus?.('end')
+    }
+    window.requestAnimationFrame(() => {
+      focusInput()
+      window.setTimeout(focusInput, 0)
+    })
+  }, [])
 
   // Ensure unknown persisted providers normalize to the bundled runtime before any
   // other hook reads runtime.provider downstream.
@@ -382,6 +398,13 @@ function ShellChatSurfaceControllerHost({
     userMessageEntryRecordsRef.current = nextRecords
     return nextRecords.map((record) => record.entry)
   }, [messages])
+  const resolveModelLabel = React.useCallback((modelId: string) => {
+    return getPiRuntimeModelOption(modelId)?.label ?? modelId
+  }, [])
+  const modelChangeEvents = React.useMemo(
+    () => buildModelChangeEvents(userMessageEntries, resolveModelLabel),
+    [resolveModelLabel, userMessageEntries],
+  )
   const pendingPermissionSurface = React.useMemo(
     () => buildPendingPermissionSurface(agentRuns),
     [agentRuns],
@@ -393,29 +416,18 @@ function ShellChatSurfaceControllerHost({
     userMessageEntries,
     isStreaming,
     runtimeChatMode: runtime.chatMode,
+    lastTurnEnd: session.lastTurnEnd,
     hostActions,
   })
 
   React.useEffect(() => {
     if (mode !== 'docked' || activePlanReply) return
-
-    let timeoutId: number | null = null
-    const focusInput = () => {
-      ;(editorRef.current as BrowserShellRichEditorHandle | null)?.commands?.focus?.('end')
-    }
-    const frameId = window.requestAnimationFrame(() => {
-      focusInput()
-      timeoutId = window.setTimeout(focusInput, 0)
-    })
-
-    return () => {
-      window.cancelAnimationFrame(frameId)
-      if (timeoutId !== null) window.clearTimeout(timeoutId)
-    }
+    focusChatInput()
   }, [
     activeConversation.browserTabId,
     activeConversation.conversation.id,
     activePlanReply,
+    focusChatInput,
     mode,
   ])
 
@@ -483,36 +495,30 @@ function ShellChatSurfaceControllerHost({
     [chatSurfaceStyle, isDockedSideChat],
   )
   const {
-    closeDiffDrawer,
     closeTerminal,
-    diffDrawer,
-    diffDrawerWidthPx,
     isTerminalOpen,
-    setDiffDrawerWidthPx,
     setTerminalHeightPx,
     terminalHeightPx,
-  } = useChatProjectDocks({
+  } = useChatProjectTerminalDock({
     activeBrowserTabId: activeConversation.browserTabId,
+    conversationId: activeConversation.conversation.id,
     isFullscreen,
+    onTerminalClosed: focusChatInput,
     projectPath: chatContext.identity.projectPath,
+    scopeId: activeConversation.scopeId,
   })
-  const canOpenReviewDiffDrawer = isFullscreen && Boolean(chatContext.identity.projectPath)
+  const diffDock = useOptionalProjectGitDiffDock()
+  const canOpenReviewDiffDrawer = isFullscreen && Boolean(diffDock?.canOpen)
   const handleReviewFileChanges = React.useCallback((context: ChatFileChangeSummaryActionContext) => {
-    if (!canOpenReviewDiffDrawer || !chatContext.identity.projectPath) return
-    window.dispatchEvent(new CustomEvent('browser-shell:project-git-diff-toggle', {
-      detail: {
-        action: 'open',
-        browserTabId: activeConversation.browserTabId,
-        initialFilePath: context.selectedFilePath,
-        projectPath: chatContext.identity.projectPath,
-        projectLabel: chatContext.identity.projectLabel,
-      },
-    }))
+    if (!canOpenReviewDiffDrawer || !diffDock) return
+    diffDock.open({
+      initialFilePath: context.selectedFilePath,
+      turnId: context.turnId ?? context.run.turnId,
+      turnFiles: context.files,
+    })
   }, [
-    activeConversation.browserTabId,
     canOpenReviewDiffDrawer,
-    chatContext.identity.projectLabel,
-    chatContext.identity.projectPath,
+    diffDock,
   ])
   const { addTab } = useTabs()
   const handlePopOutTerminal = React.useCallback((terminalInstanceId: string) => {
@@ -548,6 +554,7 @@ function ShellChatSurfaceControllerHost({
       <ChatScrollableTranscript<(typeof userMessageEntries)[number]>
         userMessageEntries={displayedUserMessageEntries}
         agentRunEntries={displayedAgentRuns}
+        modelChangeEvents={syntheticMarkdownStream.userMessageEntries ? [] : modelChangeEvents}
         renderUserMessage={renderUserMessage}
         renderAgentItem={renderAgentItem}
         isStreaming={displayedIsStreaming}
@@ -563,7 +570,7 @@ function ShellChatSurfaceControllerHost({
         visualStyle={visualStyle}
         stickyUserMessage={false}
         onReviewFileChanges={canOpenReviewDiffDrawer ? handleReviewFileChanges : undefined}
-        suppressAgentRunCopyButton={Boolean(activePlanReply)}
+        suppressAgentRunCopyButton={Boolean(activePlanReply) || fadeOutContent}
         suppressEmptyState
         scrollToBottomOnMount
       />
@@ -595,6 +602,7 @@ function ShellChatSurfaceControllerHost({
         bottomDock: (
           <ProjectTerminalDock
             allowHomeDirectory
+            browserTabId={activeConversation.browserTabId}
             conversationId={activeConversation.conversation.id}
             height={terminalHeightPx}
             isOpen={isTerminalOpen}
@@ -604,20 +612,6 @@ function ShellChatSurfaceControllerHost({
             projectLabel={chatContext.identity.projectLabel ?? (chatContext.identity.projectPath ? undefined : 'Home')}
             projectPath={chatContext.identity.projectPath}
             scopeId={activeConversation.scopeId}
-          />
-        ),
-        rightDockOpen: diffDrawer.open && Boolean(diffDrawer.projectPath),
-        rightDockWidth: diffDrawerWidthPx,
-        rightDockMinWidth: MIN_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX,
-        rightDockMaxWidth: MAX_PROJECT_GIT_DIFF_DRAWER_WIDTH_PX,
-        onRightDockWidthChange: setDiffDrawerWidthPx,
-        rightDock: (
-          <ProjectGitDiffDrawer
-            open={diffDrawer.open}
-            initialFilePath={diffDrawer.initialFilePath}
-            projectPath={diffDrawer.projectPath}
-            projectLabel={diffDrawer.projectLabel}
-            onClose={closeDiffDrawer}
           />
         ),
         compactInputGap: Boolean(activePlanReply),
@@ -661,6 +655,7 @@ function ShellChatSurfaceControllerHost({
             }
           : undefined,
         fileInput,
+        fadeOutContent,
         inputContent: activePlanReply
           ? (
               <PlanReplyCard
@@ -679,13 +674,18 @@ function ShellChatSurfaceControllerHost({
                 chatContext={chatContext}
                 editorRef={editorRef}
                 fileInputRef={fileInputRef}
+                intelligenceOptions={intelligenceOptions}
                 modelOptions={modelOptions}
                 pendingSeed={pendingSeed}
                 pendingSeedMentionContexts={pendingSeedMentionContexts}
                 pendingSeedHtmlContent={pendingSeedHtmlContent}
+                pendingSeedImageAttachments={pendingSeedImageAttachments}
                 runtime={runtime}
                 session={session}
                 showBranchDropdown={presentation === 'fullscreen'}
+                showIntelligence={showIntelligence}
+                showSpeed={showSpeed}
+                speedOptions={speedOptions}
               />
             ),
         toolHost: {
@@ -709,13 +709,18 @@ interface ShellChatComposerControllerHostProps {
   chatContext: BrowserShellChatSession['chatContext']
   editorRef: React.RefObject<BrowserShellChatEditorHandle | null>
   fileInputRef: React.RefObject<HTMLInputElement | null>
-  modelOptions: ReturnType<typeof modelsForProvider>
+  intelligenceOptions: ReturnType<typeof intelligenceOptionsForPiRuntimeModel>
+  modelOptions: ReturnType<typeof modelsForRuntimeModel>
   pendingSeed: string | null
   pendingSeedMentionContexts: MentionContextDescriptor[]
   pendingSeedHtmlContent?: string
+  pendingSeedImageAttachments: ChatAttachment[]
   runtime: BrowserShellChatSession['chatContext']['runtime']
   session: BrowserShellChatSession
   showBranchDropdown: boolean
+  showIntelligence: boolean
+  showSpeed: boolean
+  speedOptions: ReturnType<typeof speedOptionsForPiRuntimeModel>
 }
 
 export interface ChatComposerController {
@@ -735,9 +740,11 @@ export interface ChatComposerController {
   contextUsage: ChatInputProps['contextUsage']
   attachments: ChatInputProps['attachments']
   queue: ChatInputProps['queue']
+  shellClassName?: ChatInputProps['shellClassName']
   editor: ChatInputProps['editor']
   shortcuts: ChatInputProps['shortcuts']
   showBranchDropdown: boolean
+  branchCopyToastContextKey?: string | number | null
   branchProjectPath?: string | null
 }
 
@@ -752,13 +759,18 @@ function ShellChatComposerControllerHost({
   chatContext,
   editorRef,
   fileInputRef,
+  intelligenceOptions,
   modelOptions,
   pendingSeed,
   pendingSeedMentionContexts,
   pendingSeedHtmlContent,
+  pendingSeedImageAttachments,
   runtime,
   session,
   showBranchDropdown,
+  showIntelligence,
+  showSpeed,
+  speedOptions,
 }: ShellChatComposerControllerHostProps) {
   // The composer only invokes chat-host actions; subscribing to the action
   // bag avoids unnecessary re-renders when unrelated chat-host state churns.
@@ -777,10 +789,9 @@ function ShellChatComposerControllerHost({
     flushInput,
   } = useDraftInput(activeConversation, updateConversationInputState)
   const {
-    readyAttachments,
-    hasPendingAttachments,
-    hasErroredAttachments,
+    attachments: imageAttachments,
     clearAttachments,
+    restoreAttachments,
   } = attachments
   const isStreaming = session.isStreaming
   const queuedMessageIdRef = React.useRef(0)
@@ -796,19 +807,23 @@ function ShellChatComposerControllerHost({
 
   const handleModelChange = React.useCallback(
     (nextModel: string) => {
-      hostActions.setRuntimeSelection(activeConversation.conversation.id, { model: nextModel })
+      hostActions.setRuntimeSelection(activeConversation.conversation.id, {
+        model: nextModel,
+        intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(nextModel, runtime.intelligenceLevel),
+        speed: clampPiCodexSpeedForRuntimeModel(nextModel, runtime.speed),
+      })
     },
-    [activeConversation.conversation.id, hostActions],
+    [activeConversation.conversation.id, hostActions, runtime.intelligenceLevel, runtime.speed],
   )
 
   const handleIntelligenceChange = React.useCallback(
     (nextLevel: string) => {
       if (!isPiCodexIntelligenceLevel(nextLevel)) return
       hostActions.setRuntimeSelection(activeConversation.conversation.id, {
-        intelligenceLevel: nextLevel,
+        intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(runtime.model, nextLevel),
       })
     },
-    [activeConversation.conversation.id, hostActions],
+    [activeConversation.conversation.id, hostActions, runtime.model],
   )
 
   const handleChatModeChange = React.useCallback(
@@ -823,10 +838,10 @@ function ShellChatComposerControllerHost({
     (nextSpeed: string) => {
       if (!isPiCodexSpeed(nextSpeed)) return
       hostActions.setRuntimeSelection(activeConversation.conversation.id, {
-        speed: nextSpeed,
+        speed: clampPiCodexSpeedForRuntimeModel(runtime.model, nextSpeed),
       })
     },
-    [activeConversation.conversation.id, hostActions],
+    [activeConversation.conversation.id, hostActions, runtime.model],
   )
 
   const handlePermissionModeChange = React.useCallback(
@@ -837,6 +852,11 @@ function ShellChatComposerControllerHost({
     },
     [activeConversation.conversation.id, hostActions],
   )
+
+  // Intelligence/speed arrive already clamped to runtime.model: getRuntimeSelection
+  // clamps on read (browser-shell-chat-host.tsx) and the reducer clamps on write
+  // (browser-shell-chat-host-reducer.ts:setRuntimeSelection). A mirroring effect
+  // here would only ever write back identical values, so it is omitted.
 
   const prewarmChat = React.useCallback(() => {
     if (runtime.provider !== 'pi') return
@@ -918,9 +938,7 @@ function ShellChatComposerControllerHost({
     activeConversation,
     chatContext,
     pendingSeed,
-    readyAttachments,
-    hasPendingAttachments,
-    hasErroredAttachments,
+    imageAttachments,
     clearAttachments,
     persistInput: commitInput,
     updateConversationLabel,
@@ -996,6 +1014,10 @@ function ShellChatComposerControllerHost({
         })
         .join('\n\n')
       commitInput(nextInput)
+      const queuedImageAttachments = getPreparedImageAttachments(queuedMessage.prepared)
+      if (queuedImageAttachments.length > 0) {
+        void restoreAttachments(queuedImageAttachments)
+      }
       const restoreEditorContent = () => {
         const editor = editorRef.current as BrowserShellRichEditorHandle | null
         if (!editor?.commands?.setContent) return
@@ -1010,7 +1032,7 @@ function ShellChatComposerControllerHost({
         window.setTimeout(restoreEditorContent, 0)
       }
     },
-    [commitInput, editorRef, input, queuedMessages],
+    [commitInput, editorRef, input, queuedMessages, restoreAttachments],
   )
 
   const handleQueuedSteer = React.useCallback(
@@ -1062,6 +1084,7 @@ function ShellChatComposerControllerHost({
     pendingSeed,
     pendingSeedMentionContexts,
     pendingSeedHtmlContent,
+    pendingSeedImageAttachments,
     isStreaming,
     clearPendingSeedForBrowserTab,
     onSendSeed: handleSendSeed,
@@ -1074,18 +1097,17 @@ function ShellChatComposerControllerHost({
         onClick: () => fileInputRef.current?.click(),
         ariaLabel: 'Add context',
         title: 'Add context',
-        disabled: isStreaming || !capabilities.images,
+        disabled: !capabilities.images,
       },
     }),
-    [capabilities.images, fileInputRef, isStreaming],
+    [capabilities.images, fileInputRef],
   )
   const baseAttachmentFeature = React.useMemo(
     () =>
       buildChatInputAttachmentFeature(attachments, {
         enabled: capabilities.images,
-        isStreaming,
       }),
-    [attachments, capabilities.images, isStreaming],
+    [attachments, capabilities.images],
   )
 
   // Auto-attach the active browser tab as a `PageReferenceCard` (favicon +
@@ -1167,20 +1189,20 @@ function ShellChatComposerControllerHost({
     [handleModelChange, modelOptions, runtime.model],
   )
   const intelligenceFeature = React.useMemo(
-    () => ({
+    () => showIntelligence ? ({
       value: runtime.intelligenceLevel,
-      options: PI_CODEX_INTELLIGENCE_OPTIONS,
+      options: intelligenceOptions,
       onChange: handleIntelligenceChange,
-    }),
-    [handleIntelligenceChange, runtime.intelligenceLevel],
+    }) : false,
+    [handleIntelligenceChange, intelligenceOptions, runtime.intelligenceLevel, showIntelligence],
   )
   const speedFeature = React.useMemo(
-    () => ({
+    () => showSpeed ? ({
       value: runtime.speed,
-      options: PI_CODEX_SPEED_OPTIONS,
+      options: speedOptions,
       onChange: handleSpeedChange,
-    }),
-    [handleSpeedChange, runtime.speed],
+    }) : false,
+    [handleSpeedChange, runtime.speed, showSpeed, speedOptions],
   )
   const handleEditorReady = React.useCallback(
     (ref: React.MutableRefObject<unknown>) => {
@@ -1249,7 +1271,7 @@ function ShellChatComposerControllerHost({
       onSend: handleSendCurrentInput,
       isStreaming,
       onStop: session.stop,
-      sendDisabled: hasPendingAttachments || hasErroredAttachments,
+      sendDisabled: false,
       projectContext: projectContextFeature,
       permissions: permissionsFeature,
       providers: modesFeature,
@@ -1262,14 +1284,14 @@ function ShellChatComposerControllerHost({
       editor: editorFeature,
       shortcuts: shortcutsFeature,
       showBranchDropdown,
+      branchCopyToastContextKey: activeConversation.browserTabId,
       branchProjectPath: chatContext.identity.projectPath,
     }),
     [
+      activeConversation.browserTabId,
       attachmentFeature,
       chatContext.identity.projectPath,
       editorFeature,
-      hasErroredAttachments,
-      hasPendingAttachments,
       handleSendCurrentInput,
       input,
       intelligenceFeature,
@@ -1318,10 +1340,16 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
         contextUsage={controller.contextUsage}
         attachments={controller.attachments}
         queue={controller.queue}
+        shellClassName={controller.shellClassName}
         editor={controller.editor}
         shortcuts={controller.shortcuts}
       />
-      {controller.showBranchDropdown ? <ChatBranchDropdown projectPath={controller.branchProjectPath} /> : null}
+      {controller.showBranchDropdown ? (
+        <ChatBranchDropdown
+          copyToastContextKey={controller.branchCopyToastContextKey}
+          projectPath={controller.branchProjectPath}
+        />
+      ) : null}
     </div>
   )
 })

@@ -15,7 +15,7 @@
  * into one of two consolidated payloads:
  *
  *   - {@link NewtabGlobalSnapshot} — app-wide state (skills,
- *     recentProjects, defaultChatAgent). Identical for every mounted
+ *     recentProjects, defaultChatAgent, defaultInferenceProvider). Identical for every mounted
  *     newtab webContents.
  *   - {@link NewtabTabSnapshot} — bound-tab state (projectAttachment).
  *     Fires only when the active newtab's `tabExtras` slice changes.
@@ -31,7 +31,12 @@ import type {
   NewtabGlobalSnapshot,
   NewtabTabSnapshot,
 } from '@shared/internal-pages/contracts/chat'
-import type { DefaultChatAgent } from '@shared/settings/contracts'
+import type { DefaultChatAgent, DefaultInferenceProvider } from '@shared/settings/contracts'
+import {
+  parsePiInferenceProviderId,
+  PI_DEFAULT_INFERENCE_PROVIDER_ID,
+} from '@shared/pi/inference-providers'
+import { applyRuntimeProviderModelsFromSettingsPreferences } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
 import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projects-store'
 import { skillsStore } from '@renderer/features/skills/state/skills-store'
@@ -44,6 +49,12 @@ import { subscribeToNewtabReady } from '@renderer/features/tabs/internal-pages/n
 import type { WebContentsHandle } from '../runtime/tab-manager'
 
 const DEFAULT_AGENT_FALLBACK: DefaultChatAgent = 'Pi'
+
+type DefaultInferenceProviderState = {
+  provider: DefaultInferenceProvider
+  revision: number
+  piRuntimeModelOverrides: Record<string, unknown>
+}
 
 /**
  * Retry delays used on mount-like events so the freshly-mounted newtab
@@ -122,6 +133,61 @@ function useDefaultChatAgent(): DefaultChatAgent {
   return agent
 }
 
+function runtimeModelOverridesFromPreferences(
+  preferences: Record<string, unknown> | null | undefined,
+): Record<string, unknown> {
+  const overrides = preferences?.piRuntimeModelOverrides
+  return overrides && typeof overrides === 'object' && !Array.isArray(overrides)
+    ? overrides as Record<string, unknown>
+    : {}
+}
+
+function useDefaultInferenceProvider(): DefaultInferenceProviderState {
+  const [state, setState] = React.useState<DefaultInferenceProviderState>({
+    provider: PI_DEFAULT_INFERENCE_PROVIDER_ID,
+    revision: 0,
+    piRuntimeModelOverrides: {},
+  })
+
+  React.useEffect(() => {
+    let cancelled = false
+    const applyPreferences = (preferences: Record<string, unknown> | null | undefined): void => {
+      applyRuntimeProviderModelsFromSettingsPreferences(preferences)
+      const provider = parsePiInferenceProviderId(preferences?.defaultInferenceProvider)
+      setState((prev) => ({
+        provider,
+        revision: prev.revision + 1,
+        piRuntimeModelOverrides: runtimeModelOverridesFromPreferences(preferences),
+      }))
+    }
+    void window.browserShell
+      .getSettingsPreferences()
+      .then((preferences) => {
+        if (cancelled) return
+        applyPreferences(preferences)
+      })
+      .catch(() => {
+        if (cancelled) return
+        setState((prev) => ({
+          provider: PI_DEFAULT_INFERENCE_PROVIDER_ID,
+          revision: prev.revision + 1,
+          piRuntimeModelOverrides: {},
+        }))
+      })
+
+    const unsubscribe = window.browserShell.onSettingsPreferencesUpdated((preferences) => {
+      applyPreferences(preferences)
+    })
+
+    return () => {
+      cancelled = true
+      unsubscribe()
+    }
+  }, [])
+
+  return state
+}
+
 type SnapshotPushFn<TPayload> = (wc: NewtabHostWebContents, payload: TPayload) => void
 
 /**
@@ -193,6 +259,7 @@ function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
     recentProjectsStore.getSnapshot,
   )
   const defaultChatAgent = useDefaultChatAgent()
+  const defaultInferenceProviderState = useDefaultInferenceProvider()
 
   return React.useMemo<NewtabGlobalSnapshot | null>(
     () => active
@@ -202,11 +269,23 @@ function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
             path: entry.path,
             name: entry.name,
             lastOpened: entry.lastOpened,
+            ...(entry.kind ? { kind: entry.kind } : {}),
+            ...(entry.workspaceId ? { workspaceId: entry.workspaceId } : {}),
+            ...(entry.sourceProjectPath ? { sourceProjectPath: entry.sourceProjectPath } : {}),
           })),
           defaultChatAgent,
+          defaultInferenceProvider: defaultInferenceProviderState.provider,
+          piRuntimeModelOverrides: defaultInferenceProviderState.piRuntimeModelOverrides,
         }
       : null,
-    [active, defaultChatAgent, recentProjects, skillsState.skills],
+    [
+      active,
+      defaultChatAgent,
+      defaultInferenceProviderState.piRuntimeModelOverrides,
+      defaultInferenceProviderState.provider,
+      recentProjects,
+      skillsState.skills,
+    ],
   )
 }
 
@@ -216,12 +295,15 @@ function useTabSnapshot(
 ): NewtabTabSnapshot | null {
   const projectPath = activeTabExtras?.projectPath ?? null
   const projectLabel = activeTabExtras?.projectLabel ?? null
+  const workspaceKind = activeTabExtras?.workspaceKind ?? null
+  const workspaceId = activeTabExtras?.workspaceId ?? null
+  const sourceProjectPath = activeTabExtras?.sourceProjectPath ?? null
 
   return React.useMemo<NewtabTabSnapshot | null>(
     () => active
-      ? { projectAttachment: { projectPath, projectLabel } }
+      ? { projectAttachment: { projectPath, projectLabel, workspaceKind, workspaceId, sourceProjectPath } }
       : null,
-    [active, projectLabel, projectPath],
+    [active, projectLabel, projectPath, sourceProjectPath, workspaceId, workspaceKind],
   )
 }
 

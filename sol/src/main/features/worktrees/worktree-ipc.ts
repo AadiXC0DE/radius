@@ -1,0 +1,91 @@
+import { ipcMain } from 'electron'
+
+import {
+  WORKTREE_CREATE_CHANNEL,
+  WORKTREE_CREATE_WITH_DIALOG_CHANNEL,
+  WORKTREE_DELETE_CHANNEL,
+  WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL,
+  WORKTREE_LIST_CHANNEL,
+  type BrowserShellCreateWorktreeRequest,
+  type BrowserShellCreateWorktreeResponse,
+  type BrowserShellCreateWorktreeWithDialogRequest,
+  type BrowserShellCreateWorktreeWithDialogResponse,
+  type BrowserShellDeleteWorktreeRequest,
+  type BrowserShellDeleteWorktreeResponse,
+  type BrowserShellDeleteWorktreeWithConfirmationRequest,
+  type BrowserShellDeleteWorktreeWithConfirmationResponse,
+  type BrowserShellListWorktreesResponse,
+} from '@shared/worktrees/contracts'
+import {
+  confirmNativeWorktreeDelete,
+  dialogParentForSender,
+  promptNativeWorktreeCreate,
+  showNativeWorktreeCreateError,
+  showNativeWorktreeDeleteError,
+} from './worktree-delete-dialog'
+import { createSolWorktree, deleteSolWorktree, listSolWorktrees } from './worktree-service'
+
+export function registerWorktreeHandlers(): void {
+  ipcMain.handle(
+    WORKTREE_CREATE_CHANNEL,
+    // A created worktree already surfaces in the recent-workspaces response via
+    // the worktree-metadata merge, and the renderer records the explicit open
+    // when it attaches the new tab — so no record/broadcast is needed here.
+    (_event, request: BrowserShellCreateWorktreeRequest): Promise<BrowserShellCreateWorktreeResponse> =>
+      createSolWorktree(request),
+  )
+  ipcMain.handle(
+    WORKTREE_CREATE_WITH_DIALOG_CHANNEL,
+    async (
+      event,
+      request: BrowserShellCreateWorktreeWithDialogRequest,
+    ): Promise<BrowserShellCreateWorktreeWithDialogResponse> => {
+      const parent = dialogParentForSender(event.sender)
+      const label = await promptNativeWorktreeCreate(parent, request)
+      if (!label) {
+        return { success: false, error: 'Create cancelled.', errorType: 'cancelled' }
+      }
+
+      const response = await createSolWorktree({
+        sourceProjectPath: request.sourceProjectPath,
+        label,
+        ...(request.startingRef !== undefined ? { startingRef: request.startingRef } : {}),
+        ...(request.startingState !== undefined ? { startingState: request.startingState } : {}),
+        ...(request.origin !== undefined ? { origin: request.origin } : {}),
+        ...(request.ownerId !== undefined ? { ownerId: request.ownerId } : {}),
+        ...(request.protectedRootPaths !== undefined ? { protectedRootPaths: request.protectedRootPaths } : {}),
+      })
+      if (!response.success) {
+        await showNativeWorktreeCreateError(parent, response)
+      }
+      return response
+    },
+  )
+  ipcMain.handle(
+    WORKTREE_LIST_CHANNEL,
+    (): BrowserShellListWorktreesResponse => listSolWorktrees(),
+  )
+  ipcMain.handle(
+    WORKTREE_DELETE_CHANNEL,
+    (_event, request: BrowserShellDeleteWorktreeRequest): Promise<BrowserShellDeleteWorktreeResponse> =>
+      deleteSolWorktree(request),
+  )
+  ipcMain.handle(
+    WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL,
+    async (
+      event,
+      request: BrowserShellDeleteWorktreeWithConfirmationRequest,
+    ): Promise<BrowserShellDeleteWorktreeWithConfirmationResponse> => {
+      const parent = dialogParentForSender(event.sender)
+      if (!await confirmNativeWorktreeDelete(parent, request)) {
+        return { success: false, error: 'Delete cancelled.', errorType: 'cancelled' }
+      }
+
+      const response = await deleteSolWorktree(request)
+      if (!response.success) {
+        await showNativeWorktreeDeleteError(parent, response)
+      }
+      return response
+    },
+  )
+}

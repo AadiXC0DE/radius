@@ -57,6 +57,7 @@ export type HoverCardActionDispatcher<Event extends HoverCardActionEvent = Hover
   scheduleSplitMenu: (event: Event) => void
   setActiveTab: (tabId: number) => Promise<void> | void
   setTabPinned: (tabId: number, pinned: boolean) => void
+  splitSourceWithActiveTab: (sourceTabId: number) => Promise<void> | void
   splitSourceWithNewTab: (sourceTabId: number) => Promise<void> | void
 }
 
@@ -66,6 +67,28 @@ export type SplitWithTabMenuEntry = {
   tabId: number
   title: string
   url: string
+}
+
+export type SplitWithTabMenuSlot = {
+  leaves: readonly { tabId: number }[]
+}
+
+function normalizeExcludedTabIds(tabIds: ReadonlySet<number> | readonly number[]): ReadonlySet<number> {
+  if (typeof (tabIds as ReadonlySet<number>).has === 'function') {
+    return tabIds as ReadonlySet<number>
+  }
+  return new Set(tabIds as readonly number[])
+}
+
+export function splitTabIdsForSourceTab(
+  sourceTabId: number,
+  tabSlots: readonly SplitWithTabMenuSlot[],
+): ReadonlySet<number> {
+  const sourceSlot = tabSlots.find((slot) =>
+    slot.leaves.some((leaf) => leaf.tabId === sourceTabId)
+  )
+  if (!sourceSlot || sourceSlot.leaves.length <= 1) return new Set([sourceTabId])
+  return new Set(sourceSlot.leaves.map((leaf) => leaf.tabId))
 }
 
 export function isSplitHoverCardButtonId(buttonId: string): boolean {
@@ -124,9 +147,11 @@ export function buildSplitWithTabMenuEntries(
   sourceTabId: number,
   tabs: readonly HoverCardActionTab[],
   getCachedFaviconDataUri: (favicon?: string) => string | null | undefined,
+  excludedTabIds: ReadonlySet<number> | readonly number[] = [sourceTabId],
 ): SplitWithTabMenuEntry[] {
+  const excluded = normalizeExcludedTabIds(excludedTabIds)
   return tabs
-    .filter((tab) => tab.tabId !== sourceTabId)
+    .filter((tab) => !excluded.has(tab.tabId))
     .map((tab) => {
       const favicon = tab.favicons?.[0]
       return {
@@ -172,7 +197,7 @@ export async function dispatchTabHoverCardAction<Event extends HoverCardActionEv
     }
     dispatcher.clearSplitMenuTimer()
     dispatcher.hideOpenSplitMenu()
-    await dispatcher.splitSourceWithNewTab(event.tabId)
+    await dispatcher.splitSourceWithActiveTab(event.tabId)
     return
   }
 

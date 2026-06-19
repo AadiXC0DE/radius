@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  DEFAULT_BROWSER_SHELL_WINDOW_TITLE,
   CHAT_NOT_FOUND_CHROME_TITLE,
   DEFAULT_CHAT_CHROME_TITLE,
+  getBrowserShellWindowTitle,
   getBrowserTabChromeTitle,
   normalizeChatChromeTitle,
 } from '../../src/renderer/features/tabs/lib/browser-tab-title.ts'
@@ -26,7 +28,7 @@ test('non-chat tabs do not receive chat display metadata', () => {
 
 test('chat URL without an id displays New Chat while routing canonicalizes it', () => {
   assert.deepEqual(
-    deriveChatTabDisplayMetadata('browser-shell://chat/', EMPTY_STATE),
+    deriveChatTabDisplayMetadata('sol://chat/', EMPTY_STATE),
     {
       displayTitle: DEFAULT_CHAT_CHROME_TITLE,
       displayTitleSource: 'chat',
@@ -34,9 +36,33 @@ test('chat URL without an id displays New Chat while routing canonicalizes it', 
   )
 })
 
+test('chat address bar display uses attached project metadata for new chat tabs', () => {
+  assert.deepEqual(
+    deriveChatAddressBarDisplayMetadata(
+      'sol://chat/',
+      {
+        conversationsByScopeId: {},
+        conversationHistoryByScopeId: {},
+        tabExtrasById: {
+          7: {
+            projectPath: '/Users/dev/work/inspector',
+            projectLabel: 'inspector',
+          },
+        },
+      },
+      7,
+    ),
+    {
+      displayTitle: DEFAULT_CHAT_CHROME_TITLE,
+      displaySubtitle: 'inspector',
+      projectPath: '/Users/dev/work/inspector',
+    },
+  )
+})
+
 test('chat tab title comes from open conversations first', () => {
   assert.deepEqual(
-    deriveChatTabDisplayMetadata('browser-shell://chat/?id=chat-1', {
+    deriveChatTabDisplayMetadata('sol://chat/?id=chat-1', {
       conversationsByScopeId: {
         profile: [{ id: 'chat-1', label: 'Refactor PR Review' }],
       },
@@ -53,7 +79,7 @@ test('chat tab title comes from open conversations first', () => {
 
 test('chat tab title can come from history', () => {
   assert.deepEqual(
-    deriveChatTabDisplayMetadata('browser-shell://chat/?id=chat-2', {
+    deriveChatTabDisplayMetadata('sol://chat/?id=chat-2', {
       conversationsByScopeId: {},
       conversationHistoryByScopeId: {
         project: [{ id: 'chat-2', label: 'Login Flow Cleanup' }],
@@ -68,7 +94,7 @@ test('chat tab title can come from history', () => {
 
 test('chat tab metadata includes favicon response state for known conversations', () => {
   assert.deepEqual(
-    deriveChatTabDisplayMetadata('browser-shell://chat/?id=chat-2', {
+    deriveChatTabDisplayMetadata('sol://chat/?id=chat-2', {
       conversationsByScopeId: {},
       conversationHistoryByScopeId: {
         project: [{ id: 'chat-2', label: 'Login Flow Cleanup' }],
@@ -89,7 +115,7 @@ test('chat tab metadata includes favicon response state for known conversations'
 
 test('missing chat ids render a not-found title', () => {
   assert.deepEqual(
-    deriveChatTabDisplayMetadata('browser-shell://chat/?id=missing', EMPTY_STATE),
+    deriveChatTabDisplayMetadata('sol://chat/?id=missing', EMPTY_STATE),
     {
       displayTitle: CHAT_NOT_FOUND_CHROME_TITLE,
       displayTitleSource: 'chat',
@@ -99,7 +125,7 @@ test('missing chat ids render a not-found title', () => {
 
 test('chat address bar display combines the chat title and project folder from scope', () => {
   assert.deepEqual(
-    deriveChatAddressBarDisplayMetadata('browser-shell://chat/?id=chat-3', {
+    deriveChatAddressBarDisplayMetadata('sol://chat/?id=chat-3', {
       conversationsByScopeId: {
         'scope:project:/Users/dev/inspector-monorepo': [
           { id: 'chat-3', label: 'Address Bar Polish' },
@@ -118,7 +144,7 @@ test('chat address bar display combines the chat title and project folder from s
 test('chat address bar display prefers active tab project label when available', () => {
   assert.deepEqual(
     deriveChatAddressBarDisplayMetadata(
-      'browser-shell://chat/?id=chat-4',
+      'sol://chat/?id=chat-4',
       {
         conversationsByScopeId: {
           'no-project:profile-1:12': [
@@ -146,7 +172,7 @@ test('chat address bar display prefers active tab project label when available',
 
 test('chat address bar project path comes from project workspaces', () => {
   assert.deepEqual(
-    deriveChatAddressBarDisplayMetadata('browser-shell://chat/?id=chat-workspace', {
+    deriveChatAddressBarDisplayMetadata('sol://chat/?id=chat-workspace', {
       conversationsByScopeId: {
         'scope:project:/Users/dev/fallback': [
           {
@@ -179,7 +205,7 @@ test('chat address bar project path comes from project workspaces', () => {
 
 test('chat address bar project path can come from project id metadata', () => {
   assert.deepEqual(
-    deriveChatAddressBarDisplayMetadata('browser-shell://chat/?id=chat-project-id', {
+    deriveChatAddressBarDisplayMetadata('sol://chat/?id=chat-project-id', {
       conversationsByScopeId: {
         profile: [
           {
@@ -208,7 +234,7 @@ test('chat address bar project path can come from project id metadata', () => {
 
 test('chat address bar project path stays null for scratch workspaces', () => {
   assert.deepEqual(
-    deriveChatAddressBarDisplayMetadata('browser-shell://chat/?id=chat-scratch', {
+    deriveChatAddressBarDisplayMetadata('sol://chat/?id=chat-scratch', {
       conversationsByScopeId: {
         'scope:project:/Users/dev/should-not-apply': [
           {
@@ -235,7 +261,7 @@ test('chat address bar project path stays null for scratch workspaces', () => {
 test('chat address bar display keeps missing chat ids as not found without a project suffix', () => {
   assert.deepEqual(
     deriveChatAddressBarDisplayMetadata(
-      'browser-shell://chat/?id=missing',
+      'sol://chat/?id=missing',
       {
         conversationsByScopeId: {},
         conversationHistoryByScopeId: {},
@@ -266,4 +292,31 @@ test('generic chat labels normalize to New Chat and display title wins over raw 
     }),
     DEFAULT_CHAT_CHROME_TITLE,
   )
+})
+
+test('browser shell window title follows the active tab chrome title', () => {
+  assert.equal(
+    getBrowserShellWindowTitle({
+      displayTitle: 'Refactor PR Review',
+      displayTitleSource: 'chat',
+      title: 'Chat',
+    }),
+    'Refactor PR Review',
+  )
+  assert.equal(
+    getBrowserShellWindowTitle({
+      title: 'Example Domain',
+    }),
+    'Example Domain',
+  )
+})
+
+test('browser shell window title has user-facing fallbacks', () => {
+  assert.equal(
+    getBrowserShellWindowTitle({
+      title: '   ',
+    }),
+    'New Tab',
+  )
+  assert.equal(getBrowserShellWindowTitle(null), DEFAULT_BROWSER_SHELL_WINDOW_TITLE)
 })

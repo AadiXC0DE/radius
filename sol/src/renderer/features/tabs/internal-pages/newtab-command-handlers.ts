@@ -1,8 +1,8 @@
 import {
   isNewtabAttachFilesCommandUrl,
-  isNewtabAttachProjectCommandUrl,
   isNewtabRemoveProjectCommandUrl,
   parseNewtabOpenUrlHashCommandUrl,
+  parseNewtabAttachProjectCommandUrl,
   parseNewtabSelectRecentProjectCommandUrl,
   parseNewtabStartChatHtmlContentFromHashUrl,
   parseNewtabStartChatHashCommandUrl,
@@ -18,9 +18,10 @@ import {
   type NewtabHostWebContents,
 } from './newtab-host-bridge'
 import type { DefaultBrowserStatus, SetDefaultBrowserResponse } from '@shared/default-browser/contracts'
-import { NEWTAB_URL } from '@shared/internal-pages/urls'
+import { NEWTAB_URL, resolveInternalPageAlias } from '@shared/internal-pages/urls'
 import {
   extractHtmlContentFromPayload,
+  extractImageAttachmentsFromPayload,
   extractMentionContextsFromPayload,
   extractRuntimeFromPayload,
   markUrlHandledOnce,
@@ -28,6 +29,7 @@ import {
   type DedupeWindowState,
   type HandledUrlsState,
 } from './newtab-command-table'
+import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 
 export interface NewtabCommandHandlerState
   extends DedupeWindowState,
@@ -41,7 +43,14 @@ interface NewtabCommandCallbacks {
   onAttachFiles: (request: { browserTabId: number }) => void
   onAttachProject: (request: { browserTabId: number }) => void
   onRemoveProject: (request: { browserTabId: number }) => void
-  onSelectRecentProject: (request: { browserTabId: number; path: string; label: string }) => void
+  onSelectRecentProject: (request: {
+    browserTabId: number
+    path: string
+    label: string
+    kind?: BrowserShellWorkspaceKind
+    workspaceId?: string
+    sourceProjectPath?: string
+  }) => void
   onDefaultBrowserStatusRequest: () => Promise<DefaultBrowserStatus> | DefaultBrowserStatus
   onSetDefaultBrowser: () => Promise<SetDefaultBrowserResponse> | SetDefaultBrowserResponse
   onReady: (request: { browserTabId: number }) => void
@@ -94,18 +103,27 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     const duplicate = shouldSkipDuplicateMessage('newtab:open-url', rawPayload)
     const url = String(payload?.url || '')
     if (duplicate) return
-    if (url) onOpenUrl(url)
+    if (url) onOpenUrl(resolveInternalPageAlias(url))
   }
 
   const handleStartChat = (rawPayload: unknown) => {
-    const payload = toPageMessagePayload(rawPayload)
-    const duplicate = shouldSkipDuplicateMessage('newtab:start-chat', rawPayload)
-    const prompt = String(payload?.prompt || '').trim()
-    if (duplicate) return
+    const rawPagePayload = toPageMessagePayload(rawPayload)
+    const prompt = String(rawPagePayload?.prompt || '').trim()
     if (prompt) {
-      const runtime = extractRuntimeFromPayload(payload)
-      const mentionContexts = extractMentionContextsFromPayload(payload)
-      const htmlContent = extractHtmlContentFromPayload(payload)
+      const runtime = extractRuntimeFromPayload(rawPagePayload)
+      const mentionContexts = extractMentionContextsFromPayload(rawPagePayload)
+      const htmlContent = extractHtmlContentFromPayload(rawPagePayload)
+      const imageAttachments = extractImageAttachmentsFromPayload(rawPagePayload)
+      // Dedupe on everything except imageAttachments — their data URLs are
+      // too large to stringify into the key.
+      const payload = {
+        prompt,
+        ...(runtime ? { runtime } : {}),
+        ...(mentionContexts?.length ? { mentionContexts } : {}),
+        ...(htmlContent ? { htmlContent } : {}),
+      }
+      const duplicate = shouldSkipDuplicateMessage('newtab:start-chat', payload)
+      if (duplicate) return
       onStartChat({
         prompt,
         browserTabId: activeWebContents.id,
@@ -113,6 +131,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
         runtime,
         mentionContexts,
         htmlContent,
+        imageAttachments,
       })
     }
   }
@@ -121,7 +140,8 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     channel: PageMessageChannel,
     dispatch: (request: { browserTabId: number }) => void,
   ) => (payload: unknown) => {
-    if (shouldSkipDuplicateMessage(channel, payload)) return
+    const duplicate = shouldSkipDuplicateMessage(channel, payload)
+    if (duplicate) return
     dispatch({ browserTabId: activeWebContents.id })
   }
 
@@ -133,10 +153,22 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     const payload = toPageMessagePayload(rawPayload)
     const path = String(payload?.path || '').trim()
     const label = String(payload?.label || '').trim()
+    const rawKind = String(payload?.kind || '').trim()
+    const workspaceId = String(payload?.workspaceId || '').trim()
+    const sourceProjectPath = String(payload?.sourceProjectPath || '').trim()
     if (!path || !label) return
-    const duplicate = shouldSkipDuplicateMessage('newtab:select-recent-project', { path, label })
+    const kind: BrowserShellWorkspaceKind | undefined =
+      rawKind === 'worktree' || rawKind === 'project' ? rawKind : undefined
+    const eventPayload = {
+      path,
+      label,
+      ...(kind ? { kind } : {}),
+      ...(workspaceId ? { workspaceId } : {}),
+      ...(sourceProjectPath ? { sourceProjectPath } : {}),
+    }
+    const duplicate = shouldSkipDuplicateMessage('newtab:select-recent-project', eventPayload)
     if (duplicate) return
-    onSelectRecentProject({ browserTabId: activeWebContents.id, path, label })
+    onSelectRecentProject({ browserTabId: activeWebContents.id, ...eventPayload })
   }
 
   const handleReady = () => {
@@ -189,10 +221,6 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     run: () => void
   }> = [
     {
-      isMatch: isNewtabAttachProjectCommandUrl,
-      run: () => onAttachProject({ browserTabId: activeWebContents.id }),
-    },
-    {
       isMatch: isNewtabAttachFilesCommandUrl,
       run: () => onAttachFiles({ browserTabId: activeWebContents.id }),
     },
@@ -204,6 +232,21 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
 
   const tryHandleSimpleHashCommand = (rawUrl: string | undefined): boolean => {
     if (!rawUrl) return false
+    const attachProject = parseNewtabAttachProjectCommandUrl(rawUrl)
+    if (attachProject) {
+      const alreadyHandled = markUrlHandledOnce(state, rawUrl)
+      if (alreadyHandled) {
+        return true
+      }
+      const duplicate = shouldSkipDuplicateMessage('newtab:attach-project', attachProject)
+      if (duplicate) {
+        clearWebContentsHash(typed)
+        return true
+      }
+      onAttachProject({ browserTabId: activeWebContents.id })
+      clearWebContentsHash(typed)
+      return true
+    }
     for (const command of SIMPLE_HASH_COMMANDS) {
       if (!command.isMatch(rawUrl)) continue
       if (markUrlHandledOnce(state, rawUrl)) return true
@@ -251,7 +294,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
         if (shouldSkipDuplicateMessage('newtab:open-url', payload)) {
           return true
         }
-        onOpenUrl(openUrl)
+        onOpenUrl(resolveInternalPageAlias(openUrl))
         return true
       }
 
@@ -312,6 +355,9 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
           browserTabId: activeWebContents.id,
           path: selectRecentProject.path,
           label: selectRecentProject.label,
+          kind: selectRecentProject.kind,
+          workspaceId: selectRecentProject.workspaceId,
+          sourceProjectPath: selectRecentProject.sourceProjectPath,
         })
         clearWebContentsHash(typed)
         return true

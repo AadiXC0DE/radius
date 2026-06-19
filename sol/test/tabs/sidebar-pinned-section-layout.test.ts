@@ -14,6 +14,7 @@ import {
   isSidebarPinnedGroupSourceExitActive,
   prepareSidebarPinnedTargetTable,
   resolvePreparedSidebarPinnedTarget,
+  resolveSidebarPinnedGroupReorderTargetIndex,
   resolveSidebarPinnedGroupBottomDropTarget,
   resolveSidebarPinnedGroupReleasePendingDrop,
   resolveSidebarPinnedGroupSourceExitBoundaryClientY,
@@ -23,6 +24,7 @@ import {
   shouldCommitSidebarPinnedGroupDropOnRelease,
   shouldUseSidebarPinnedDropZoneRelease,
   shouldFadeSidebarPinnedGroupDivider,
+  shouldPrioritizePinnedGroupReorderInPinnedArea,
   stabilizeSidebarPinnedGroupDropTarget,
 } from '../../src/renderer/features/tabs/lib/sidebar-pinned-section-layout.ts'
 import {
@@ -63,6 +65,92 @@ test('non-empty pinned drop zone keeps the rendered pinned section bounds', () =
   })
 
   assert.deepEqual(zone, sectionRect)
+})
+
+test('pinned group pointer inside pinned group area keeps reorder ahead of unpin preview', () => {
+  const groupDropZoneRect = {
+    bottom: 300,
+    height: 220,
+    left: 8,
+    right: 248,
+    top: 80,
+    width: 240,
+    x: 8,
+    y: 80,
+    toJSON: () => ({}),
+  } as DOMRect
+
+  assert.equal(
+    shouldPrioritizePinnedGroupReorderInPinnedArea({
+      groupDropZoneRect,
+      groupPinned: true,
+      pointer: { clientX: 128, clientY: 210 },
+    }),
+    true,
+  )
+  assert.equal(
+    shouldPrioritizePinnedGroupReorderInPinnedArea({
+      groupDropZoneRect,
+      groupPinned: true,
+      pointer: { clientX: 128, clientY: 306 },
+      slopPx: 4,
+    }),
+    false,
+  )
+  assert.equal(
+    shouldPrioritizePinnedGroupReorderInPinnedArea({
+      groupDropZoneRect,
+      groupPinned: false,
+      pointer: { clientX: 128, clientY: 210 },
+    }),
+    false,
+  )
+})
+
+test('pinned group reorder uses dragged directional edges like normal group reorder', () => {
+  const groups = [
+    { id: 'first', pinned: true },
+    { id: 'dragged', pinned: true },
+    { id: 'last', pinned: true },
+  ]
+  const rects = new Map([
+    ['first', { height: 100, top: 100 }],
+    ['dragged', { height: 72, top: 220 }],
+    ['last', { height: 100, top: 340 }],
+  ])
+  const readGroupClientRect = (groupId: string) => rects.get(groupId) ?? null
+
+  assert.equal(
+    resolveSidebarPinnedGroupReorderTargetIndex({
+      direction: 'down',
+      draggedBounds: { bottom: 388, top: 316 },
+      draggedGroupId: 'dragged',
+      readGroupClientRect,
+      tabGroups: groups,
+    }),
+    null,
+    'downward drag should not advance until the bottom edge crosses the next midpoint',
+  )
+  assert.equal(
+    resolveSidebarPinnedGroupReorderTargetIndex({
+      direction: 'down',
+      draggedBounds: { bottom: 392, top: 320 },
+      draggedGroupId: 'dragged',
+      readGroupClientRect,
+      tabGroups: groups,
+    }),
+    2,
+  )
+  assert.equal(
+    resolveSidebarPinnedGroupReorderTargetIndex({
+      direction: 'up',
+      draggedBounds: { bottom: 154, top: 82 },
+      draggedGroupId: 'dragged',
+      readGroupClientRect,
+      tabGroups: groups,
+    }),
+    0,
+  )
 })
 
 test('prepared pinned target table resolves tile index and rect by lookup', () => {
@@ -119,7 +207,7 @@ test('pinned section anchor margin keeps normal rows on the row-step grid with a
   assert.equal(resolveSidebarPinnedSectionAnchorMarginPx(2), -4)
 })
 
-test('pinned runtime preview precomputes normal-to-pinned tile shifts', () => {
+test('pinned runtime preview falls back to structural layout for normal-to-pinned insertion', () => {
   const currentTable = prepareSidebarPinnedTargetTable({
     metrics: {
       paddingLeft: 8,
@@ -156,12 +244,7 @@ test('pinned runtime preview precomputes normal-to-pinned tile shifts', () => {
     previewTable,
   })
 
-  assert.ok(command)
-  assert.equal(command.sectionMarginBottomPx, -4)
-  assert.deepEqual([...command.transforms], [
-    ['pinned:b', 'translate3d(39px, 0px, 0)'],
-    ['pinned:c', 'translate3d(20px, 0px, 0)'],
-  ])
+  assert.equal(command, null)
 })
 
 test('pinned runtime preview precomputes source-pinned reorder shifts', () => {
@@ -200,7 +283,7 @@ test('pinned runtime preview precomputes source-pinned reorder shifts', () => {
   ])
 })
 
-test('pinned runtime preview precomputes temporary section height when insertion needs a new pinned row', () => {
+test('pinned runtime preview falls back to structural layout when insertion needs a new pinned row', () => {
   const currentTable = prepareSidebarPinnedTargetTable({
     metrics: {
       paddingLeft: 8,
@@ -238,10 +321,7 @@ test('pinned runtime preview precomputes temporary section height when insertion
     previewTable,
   })
 
-  assert.ok(command)
-  assert.equal(command.sectionMinHeightPx, 86)
-  assert.equal(command.sectionMarginBottomPx, -4)
-  assert.deepEqual([...command.transforms], [])
+  assert.equal(command, null)
 })
 
 test('collapsed single pinned drag-out still leaves a pinned re-entry target', () => {
@@ -321,18 +401,35 @@ test('pinned group drop zone supports a small retained bottom edge buffer', () =
   )
 })
 
-test('pinned boundary resolves to the normal list top', () => {
+test('empty pinned boundary overlaps the normal list like the empty drop zone', () => {
   const listRect = rect(120, 360)
   const boundary = resolveSidebarPinnedBoundaryClientRect({
     listRect,
     pinnedGroupsRect: null,
+    pinnedTabSlotEntriesLength: 0,
     sectionRect: rect(64, 64),
   })
 
   assert.deepEqual(boundary, {
     left: listRect.left,
     right: listRect.right,
-    y: listRect.top,
+    y: listRect.top + SIDEBAR_PINNED_EMPTY_DROP_ZONE_LIST_OVERLAP_PX,
+  })
+})
+
+test('non-empty pinned boundary resolves to the rendered pinned section edge', () => {
+  const listRect = rect(120, 360)
+  const boundary = resolveSidebarPinnedBoundaryClientRect({
+    listRect,
+    pinnedGroupsRect: null,
+    pinnedTabSlotEntriesLength: 2,
+    sectionRect: rect(64, 104),
+  })
+
+  assert.deepEqual(boundary, {
+    left: listRect.left,
+    right: listRect.right,
+    y: 120,
   })
 })
 
@@ -341,6 +438,7 @@ test('pinned boundary resolves above pinned groups when they exist', () => {
   const boundary = resolveSidebarPinnedBoundaryClientRect({
     listRect: rect(180, 420),
     pinnedGroupsRect,
+    pinnedTabSlotEntriesLength: 0,
     sectionRect: rect(52, 84),
   })
 

@@ -6,7 +6,13 @@ import type {
 } from 'electron'
 
 import type { TabLayoutPreference } from '../../shared/settings/contracts.ts'
-import type { BrowserShellTabSessionSnapshot } from '../../shared/tabs/tab-session.ts'
+import type {
+  BrowserShellContentViewHtmlFullscreenRequest,
+} from '../../shared/window-controls/contracts.ts'
+import type {
+  BrowserShellPersistedNavigationHistory,
+  BrowserShellTabSessionSnapshot,
+} from '../../shared/tabs/tab-session.ts'
 import { resolveInternalPageAlias } from '../../shared/internal-pages/urls.ts'
 
 /**
@@ -28,12 +34,23 @@ const TRAFFIC_LIGHT_POSITIONS: Record<TabLayoutPreference, { x: number; y: numbe
   sidebar: { x: 16, y: 18 },
 }
 
+export const BROWSER_WINDOW_DEFAULT_SIZE = {
+  width: 1280,
+  height: 840,
+  minWidth: 900,
+  minHeight: 640,
+} as const
+
 type WithWindowButtonControls = BrowserWindow & {
   setWindowButtonPosition?: (position: { x: number; y: number } | null) => void
   setWindowButtonVisibility?: (visible: boolean) => void
 }
 
 const requestedTrafficLightVisibility = new WeakMap<BrowserWindow, boolean>()
+const contentViewHtmlFullscreenState = new WeakMap<
+  BrowserWindow,
+  { webContentsId: number; enteredNativeFullscreen: boolean }
+>()
 
 type BrowserTabSessionWindowOptions = BrowserWindowConstructorOptions & {
   browserTabSessionWindow?: BrowserShellTabSessionSnapshot
@@ -47,6 +64,20 @@ type BrowserTabSessionWindowOptions = BrowserWindowConstructorOptions & {
   }
 }
 
+function resolveNavigationHistoryLoadUrls(
+  navigationHistory: BrowserShellPersistedNavigationHistory | undefined,
+): BrowserShellPersistedNavigationHistory | undefined {
+  if (!navigationHistory) return undefined
+  let changed = false
+  const entries = navigationHistory.entries.map((entry) => {
+    const url = resolveInternalPageAlias(entry.url)
+    if (url === entry.url) return entry
+    changed = true
+    return { ...entry, url }
+  })
+  return changed ? { ...navigationHistory, entries } : navigationHistory
+}
+
 function resolveBrowserTabSessionWindowUrls(
   snapshot: BrowserShellTabSessionSnapshot | null,
 ): BrowserShellTabSessionSnapshot | null {
@@ -55,9 +86,14 @@ function resolveBrowserTabSessionWindowUrls(
   let changed = false
   const tabs = snapshot.tabs.map((tab) => {
     const url = resolveInternalPageAlias(tab.url)
-    if (url === tab.url) return tab
+    const navigationHistory = resolveNavigationHistoryLoadUrls(tab.navigationHistory)
+    if (url === tab.url && navigationHistory === tab.navigationHistory) return tab
     changed = true
-    return { ...tab, url }
+    return {
+      ...tab,
+      url,
+      ...(navigationHistory ? { navigationHistory } : {}),
+    }
   })
 
   return changed ? { ...snapshot, tabs } : snapshot
@@ -121,6 +157,38 @@ export function keepTrafficLightsVisibleInFullscreen(window: BrowserWindow): voi
   })
 }
 
+export function setContentViewHtmlFullscreen(
+  window: BrowserWindow,
+  request: BrowserShellContentViewHtmlFullscreenRequest,
+): boolean {
+  if (window.isDestroyed()) return false
+  const webContentsId = Number(request?.webContentsId)
+  if (!Number.isInteger(webContentsId) || webContentsId <= 0) return false
+
+  if (request.fullscreen === true) {
+    const existing = contentViewHtmlFullscreenState.get(window)
+    let enteredNativeFullscreen = existing?.enteredNativeFullscreen === true
+    if (!window.isFullScreen()) {
+      window.setFullScreen(true)
+      enteredNativeFullscreen = true
+    }
+    contentViewHtmlFullscreenState.set(window, {
+      webContentsId,
+      enteredNativeFullscreen,
+    })
+    return true
+  }
+
+  const existing = contentViewHtmlFullscreenState.get(window)
+  if (!existing || existing.webContentsId !== webContentsId) return true
+
+  contentViewHtmlFullscreenState.delete(window)
+  if (existing.enteredNativeFullscreen) {
+    window.setFullScreen(false)
+  }
+  return true
+}
+
 export function buildBrowserWindowOptions(
   bounds: Rectangle | undefined,
   preloadPath: string,
@@ -140,13 +208,16 @@ export function buildBrowserWindowOptions(
     ...(bounds
       ? { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }
       : {
-          width: 1280,
-          height: 840,
+          width: BROWSER_WINDOW_DEFAULT_SIZE.width,
+          height: BROWSER_WINDOW_DEFAULT_SIZE.height,
         }),
     show,
     paintWhenInitiallyHidden: true,
-    minWidth: 900,
-    minHeight: 640,
+    minWidth: BROWSER_WINDOW_DEFAULT_SIZE.minWidth,
+    minHeight: BROWSER_WINDOW_DEFAULT_SIZE.minHeight,
+    resizable: true,
+    maximizable: true,
+    fullscreenable: true,
     ...(disableWindowEffectsForResizeDebug
       ? { frame: true }
       : {

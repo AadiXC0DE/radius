@@ -16,13 +16,15 @@ import {
   useRef,
   useState,
 } from 'react'
-import { Folder } from 'lucide-react'
+import { SquarePen, X } from 'lucide-react'
 import ProfileSwitcherButton from '@renderer/features/profiles/components/profile-switcher-button'
 import { DownloadsTrigger } from '@renderer/features/downloads/components/DownloadsTrigger'
 import { BrowserChromeTitleText } from '@renderer/features/tabs/components/browser-chrome-title-text'
+import { TabAudioIndicator } from '@renderer/features/tabs/components/tab-audio-indicator'
 import TabSearchButton from '@renderer/features/tabs/components/tab-search-button'
 import { SplitTabIcon } from '@renderer/features/tabs/components/tabs-split-icon'
 import { BrowserUpdateButton } from '@renderer/features/updates/components/BrowserUpdateButton'
+import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import { useTabsBar } from '@renderer/features/tabs/context/tabs-context'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { BrowserTabDisplayTitleSource } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
@@ -55,8 +57,10 @@ import {
   getPinnedFaviconBorderColors,
   type PinnedFaviconBorderColors,
 } from '@renderer/features/tabs/lib/pinned-favicon-border'
+import { isSolInternalPageFavicon } from '@renderer/features/tabs/lib/chat-page-favicon'
 import {
   getBrowserTabChromeTitle,
+  getBrowserTabChromeTitleAnimationIdentity,
   shouldAnimateBrowserTabChromeTitle,
 } from '@renderer/features/tabs/lib/browser-tab-title'
 import {
@@ -581,6 +585,7 @@ function splitChildTabSignature(
         getBrowserTabChromeTitle(tab),
         tab?.url ?? '',
         tab?.favicons[0] ?? '',
+        tab?.audible === true ? 'audible' : 'silent',
       ].join('\u0000')
     })
     .join('\u0001')
@@ -703,6 +708,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
   const isSplitGroup = entry.kind === 'split'
   const favicon = tab.favicons[0] || ''
   const faviconSrc = getRenderableFaviconSrc(favicon)
+  const isSolFavicon = isSolInternalPageFavicon(faviconSrc)
   const splitPreviewItems = isSplitGroup
     ? slotLeaves.map((leaf) => {
         const childTab = tabById.get(leaf.tabId)
@@ -880,6 +886,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
               const childTitle = getBrowserTabChromeTitle(childTab)
               const childFavicon = childTab?.favicons[0] || ''
               const childFaviconSrc = getRenderableFaviconSrc(childFavicon)
+              const childIsSolFavicon = isSolInternalPageFavicon(childFaviconSrc)
               const childActive = isTabSlotLeafActive(leaf, activeSlotState)
               return (
                 <div
@@ -896,7 +903,11 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
                     }}
                     aria-label={`Focus split tab ${childTitle}`}
                   >
-                    <span className="tab-split-favicon" data-has-image={childFaviconSrc ? 'true' : 'false'}>
+                    <span
+                      className="tab-split-favicon"
+                      data-has-image={childFaviconSrc ? 'true' : 'false'}
+                      data-sol-internal-favicon={childIsSolFavicon ? 'true' : undefined}
+                    >
                       {childFaviconSrc ? (
                         <img src={childFaviconSrc} alt="" />
                       ) : (
@@ -907,8 +918,13 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
                     </span>
                     <BrowserChromeTitleText
                       animateFromNewChat={shouldAnimateBrowserTabChromeTitle(childTab)}
+                      animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}
                       className="tab-split-title"
                       title={childTitle}
+                    />
+                    <TabAudioIndicator
+                      audible={childTab?.audible === true}
+                      className="tab-audio-indicator"
                     />
                   </button>
                   <button
@@ -931,7 +947,11 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
           </div>
         ) : (
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', width: '100%', minWidth: 0 }}>
-            <div className="tab-favicon" data-has-image={faviconSrc ? 'true' : 'false'}>
+            <div
+              className="tab-favicon"
+              data-has-image={faviconSrc ? 'true' : 'false'}
+              data-sol-internal-favicon={isSolFavicon ? 'true' : undefined}
+            >
               {faviconSrc ? (
                 <img
                   src={faviconSrc}
@@ -944,11 +964,15 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
                 </svg>
               )}
             </div>
-            <BrowserChromeTitleText
-              animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
-              className="tab-title"
-              title={tabTitle}
-            />
+            <span className="tab-title-cluster">
+              <BrowserChromeTitleText
+                animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
+                animationIdentity={getBrowserTabChromeTitleAnimationIdentity(tab)}
+                className="tab-title"
+                title={tabTitle}
+              />
+              <TabAudioIndicator audible={tab.audible === true} className="tab-audio-indicator" />
+            </span>
           </div>
         )}
         {!isSplitGroup && (
@@ -1038,8 +1062,11 @@ export const TabsBar = memo(function TabsBar() {
     closeTabsToRight,
     closeTabsToRightOfGroup,
     createGroupWithTab,
+    createWorktreeFromProjectGroup,
+    deleteWorktreeFromProjectGroup,
     addTabToGroup,
     duplicateTab,
+    renameChatTab,
     renameTabGroup,
     reload,
     restoreLastRecentlyClosedEntry,
@@ -2295,7 +2322,10 @@ export const TabsBar = memo(function TabsBar() {
     closeTabsToRight,
     closeTabsToRightOfGroup,
     createGroupWithTab,
+    createWorktreeFromProjectGroup,
+    deleteWorktreeFromProjectGroup,
     duplicateTab,
+    renameChatTab,
     getFinderTargetState,
     reload,
     removeTab,
@@ -2320,7 +2350,10 @@ export const TabsBar = memo(function TabsBar() {
     closeTabsToRight,
     closeTabsToRightOfGroup,
     createGroupWithTab,
+    createWorktreeFromProjectGroup,
+    deleteWorktreeFromProjectGroup,
     duplicateTab,
+    renameChatTab,
     getFinderTargetState,
     reload,
     removeTab,
@@ -2364,6 +2397,8 @@ export const TabsBar = memo(function TabsBar() {
       state.reload({ tabId })
     } else if (result.action === 'duplicate-tab') {
       void state.duplicateTab(tabId)
+    } else if (result.action === 'rename-tab') {
+      state.renameChatTab(tabId)
     } else if (result.action === 'copy-tab-url') {
       const url = tab?.url?.trim()
       if (url) void navigator.clipboard.writeText(url)
@@ -2389,6 +2424,10 @@ export const TabsBar = memo(function TabsBar() {
       state.createGroupWithTab(tabId)
     } else if (result.action === 'new-tab-in-group' && group) {
       void state.addTabToGroupRight(group.id)
+    } else if (result.action === 'create-worktree' && group) {
+      state.createWorktreeFromProjectGroup(group)
+    } else if (result.action === 'delete-worktree' && group) {
+      state.deleteWorktreeFromProjectGroup(group)
     } else if (result.action === 'rename-group' && group && !group.managed) {
       state.setEditingTabGroupId(group.id)
     } else if (result.action === 'toggle-group-collapsed' && group) {
@@ -2422,6 +2461,10 @@ export const TabsBar = memo(function TabsBar() {
       )
       if (result.action === 'new-tab-in-group') {
         void state.addTabToGroupRight(group.id)
+      } else if (result.action === 'create-worktree') {
+        state.createWorktreeFromProjectGroup(group)
+      } else if (result.action === 'delete-worktree') {
+        state.deleteWorktreeFromProjectGroup(group)
       } else if (result.action === 'rename-group' && !group.managed) {
         state.setEditingTabGroupId(group.id)
       } else if (result.action === 'toggle-group-collapsed') {
@@ -3573,7 +3616,14 @@ export const TabsBar = memo(function TabsBar() {
   })
 
   const isTabDragInProgress = draggingTabId !== null
-  const isHorizontalDragInProgress = draggingTabId !== null || draggingGroupId !== null
+  const isHorizontalDragInProgress =
+    draggingTabId !== null ||
+    draggingGroupId !== null ||
+    reorderingTabId !== null ||
+    reorderingGroupId !== null ||
+    horizontalDragGhost !== null ||
+    horizontalGroupDragGhost !== null ||
+    horizontalPinnedDragGhost !== null
   const horizontalPinnedFaviconSignature = useMemo(
     () => benchmarkTime('tabsBar.memo.pinnedFaviconSignature', () => pinnedTabSlotEntries
       .flatMap((entry) => {
@@ -3736,6 +3786,7 @@ export const TabsBar = memo(function TabsBar() {
     const isSplitGroup = entry.kind === 'split'
     const favicon = isSplitGroup ? '' : tab.favicons[0] || ''
     const faviconSrc = getRenderableFaviconSrc(favicon)
+    const isSolFavicon = isSolInternalPageFavicon(faviconSrc)
     const splitPreviewItems = isSplitGroup
       ? entry.leaves.map((leaf) => {
           const childTab = tabById.get(leaf.tabId)
@@ -3835,6 +3886,7 @@ export const TabsBar = memo(function TabsBar() {
           className="horizontal-pinned-tab__favicon"
           data-has-image={faviconSrc ? 'true' : 'false'}
           data-icon={isSplitGroup ? 'split' : undefined}
+          data-sol-internal-favicon={isSolFavicon ? 'true' : undefined}
         >
           {isSplitGroup ? (
             <SplitTabIcon />
@@ -3885,6 +3937,7 @@ export const TabsBar = memo(function TabsBar() {
     const isSplitGroup = entry.kind === 'split'
     const favicon = isSplitGroup ? '' : tab.favicons[0] || ''
     const faviconSrc = getRenderableFaviconSrc(favicon)
+    const isSolFavicon = isSolInternalPageFavicon(faviconSrc)
     const isActiveSlot = isTabSlotEntryActive(entry.leaves, activeSlotState)
     const faviconBorderColors = favicon
       ? horizontalPinnedFaviconBorderColorsByFavicon.get(favicon)
@@ -3923,6 +3976,7 @@ export const TabsBar = memo(function TabsBar() {
             className="horizontal-pinned-tab__favicon"
             data-has-image={faviconSrc ? 'true' : 'false'}
             data-icon={isSplitGroup ? 'split' : undefined}
+            data-sol-internal-favicon={isSolFavicon ? 'true' : undefined}
           >
             {isSplitGroup ? (
               <SplitTabIcon />
@@ -4107,6 +4161,7 @@ export const TabsBar = memo(function TabsBar() {
     const isSplitGroup = entry.kind === 'split'
     const favicon = tab.favicons[0] || ''
     const faviconSrc = getRenderableFaviconSrc(favicon)
+    const isSolFavicon = isSolInternalPageFavicon(faviconSrc)
     const isActiveSlot = isTabSlotEntryActive(slotLeaves, activeSlotState)
     return (
       <div
@@ -4166,6 +4221,7 @@ export const TabsBar = memo(function TabsBar() {
                 const childTitle = getBrowserTabChromeTitle(childTab)
                 const childFavicon = childTab?.favicons[0] || ''
                 const childFaviconSrc = getRenderableFaviconSrc(childFavicon)
+                const childIsSolFavicon = isSolInternalPageFavicon(childFaviconSrc)
                 const childActive = isTabSlotLeafActive(leaf, activeSlotState)
                 return (
                   <div
@@ -4174,7 +4230,11 @@ export const TabsBar = memo(function TabsBar() {
                     data-active={childActive ? 'true' : 'false'}
                   >
                     <div className="tab-split-focus" aria-label={`Focus split tab ${childTitle}`}>
-                      <span className="tab-split-favicon" data-has-image={childFaviconSrc ? 'true' : 'false'}>
+                      <span
+                        className="tab-split-favicon"
+                        data-has-image={childFaviconSrc ? 'true' : 'false'}
+                        data-sol-internal-favicon={childIsSolFavicon ? 'true' : undefined}
+                      >
                         {childFaviconSrc ? (
                           <img src={childFaviconSrc} alt="" />
                         ) : (
@@ -4185,8 +4245,13 @@ export const TabsBar = memo(function TabsBar() {
                       </span>
                       <BrowserChromeTitleText
                         animateFromNewChat={shouldAnimateBrowserTabChromeTitle(childTab)}
+                        animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}
                         className="tab-split-title"
                         title={childTitle}
+                      />
+                      <TabAudioIndicator
+                        audible={childTab?.audible === true}
+                        className="tab-audio-indicator"
                       />
                     </div>
                   </div>
@@ -4195,7 +4260,11 @@ export const TabsBar = memo(function TabsBar() {
             </div>
           ) : (
             <div className="horizontal-tab-drag-ghost__single">
-              <div className="tab-favicon" data-has-image={faviconSrc ? 'true' : 'false'}>
+              <div
+                className="tab-favicon"
+                data-has-image={faviconSrc ? 'true' : 'false'}
+                data-sol-internal-favicon={isSolFavicon ? 'true' : undefined}
+              >
                 {faviconSrc ? (
                   <img
                     src={faviconSrc}
@@ -4210,6 +4279,7 @@ export const TabsBar = memo(function TabsBar() {
               </div>
               <BrowserChromeTitleText
                 animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
+                animationIdentity={getBrowserTabChromeTitleAnimationIdentity(tab)}
                 className="tab-title"
                 title={tabTitle}
               />
@@ -4253,6 +4323,7 @@ export const TabsBar = memo(function TabsBar() {
       const tabTitle = getBrowserTabChromeTitle(tab)
       const favicon = tab.favicons[0] || ''
       const faviconSrc = getRenderableFaviconSrc(favicon)
+      const isSolFavicon = isSolInternalPageFavicon(faviconSrc)
       const isActiveSlot = isTabSlotEntryActive(entry.leaves, activeSlotState)
       return (
         <div
@@ -4260,7 +4331,7 @@ export const TabsBar = memo(function TabsBar() {
           className="tab"
           data-active={isActiveSlot}
           data-dragging="false"
-          data-hovered={isActiveSlot ? 'false' : 'true'}
+          data-hovered="false"
           data-in-group="true"
           data-torn-out="false"
           data-reordering="false"
@@ -4304,7 +4375,11 @@ export const TabsBar = memo(function TabsBar() {
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', width: '100%', minWidth: 0 }}>
-              <div className="tab-favicon" data-has-image={faviconSrc ? 'true' : 'false'}>
+              <div
+                className="tab-favicon"
+                data-has-image={faviconSrc ? 'true' : 'false'}
+                data-sol-internal-favicon={isSolFavicon ? 'true' : undefined}
+              >
                 {faviconSrc ? (
                   <img
                     src={faviconSrc}
@@ -4319,6 +4394,7 @@ export const TabsBar = memo(function TabsBar() {
               </div>
               <BrowserChromeTitleText
                 animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
+                animationIdentity={getBrowserTabChromeTitleAnimationIdentity(tab)}
                 className="tab-title"
                 title={tabTitle}
               />
@@ -4378,11 +4454,13 @@ export const TabsBar = memo(function TabsBar() {
               {previewTabs.map((tab) => {
                 const groupFavicon = tab.favicons[0] || ''
                 const groupFaviconSrc = getRenderableFaviconSrc(groupFavicon)
+                const groupIsSolFavicon = isSolInternalPageFavicon(groupFaviconSrc)
                 return (
                   <span
                     key={tab.tabId}
                     className="tab-group-run__favicon-chip"
                     data-has-image={groupFaviconSrc ? 'true' : 'false'}
+                    data-sol-internal-favicon={groupIsSolFavicon ? 'true' : undefined}
                   >
                     {groupFaviconSrc ? (
                       <img src={groupFaviconSrc} alt="" />
@@ -4430,6 +4508,7 @@ export const TabsBar = memo(function TabsBar() {
   ): ReactNode => {
     const pinned = options.pinned === true
     const isProjectGroup = item.group.kind === 'project-chat'
+    const hasProjectMetadata = typeof item.group.projectId === 'string' && item.group.projectId.length > 0
     const isEditing = editingTabGroupId === item.group.id && !item.group.managed
     const selectedCollapsedGroupTabs = item.group.collapsed
       ? item.tabs.filter((entry) => isTabSlotEntryActive(entry.leaves, activeSlotState))
@@ -4561,7 +4640,11 @@ export const TabsBar = memo(function TabsBar() {
           )}
           {item.group.collapsed && isProjectGroup ? (
             <span className="tab-group-run__folder-icon" aria-hidden="true">
-              <Folder size={14} strokeWidth={1.9} />
+              <WorkspaceIcon
+                size={14}
+                strokeWidth={1.9}
+                workspace={{ workspaceKind: item.group.workspaceKind }}
+              />
             </span>
           ) : item.group.collapsed && groupPreviewCount > 0 ? (
             <span
@@ -4573,11 +4656,13 @@ export const TabsBar = memo(function TabsBar() {
               {previewTabs.map((tab) => {
                 const groupFavicon = tab.favicons[0] || ''
                 const groupFaviconSrc = getRenderableFaviconSrc(groupFavicon)
+                const groupIsSolFavicon = isSolInternalPageFavicon(groupFaviconSrc)
                 return (
                   <span
                     key={tab.tabId}
                     className="tab-group-run__favicon-chip"
                     data-has-image={groupFaviconSrc ? 'true' : 'false'}
+                    data-sol-internal-favicon={groupIsSolFavicon ? 'true' : undefined}
                   >
                     {groupFaviconSrc ? (
                       <img src={groupFaviconSrc} alt="" />
@@ -4615,17 +4700,28 @@ export const TabsBar = memo(function TabsBar() {
           }}
           onClick={(event) => {
             event.stopPropagation()
-            closeTabGroup(item.group)
+            if (hasProjectMetadata) {
+              void addTabToGroupRight(item.group.id).then((tabId) => {
+                if (tabId !== null) {
+                  void setActiveTab(tabId)
+                }
+              })
+            } else {
+              closeTabGroup(item.group)
+            }
           }}
-          aria-label={item.group.managed ? 'Close project tabs' : 'Close tab group'}
+          aria-label={hasProjectMetadata ? 'New tab in project group' : 'Close tab group'}
         >
-          <svg width="14" height="14" viewBox="0 0 8 8" fill="currentColor">
-            <path d="M4.7 4l2.15-2.15a.5.5 0 0 0-.7-.7L4 3.29 1.85 1.15a.5.5 0 1 0-.7.7L3.29 4 1.15 6.15a.5.5 0 0 0 .7.7L4 4.71l2.15 2.14a.5.5 0 0 0 .7-.7L4.71 4z" />
-          </svg>
+          {hasProjectMetadata ? (
+            <SquarePen size={15} strokeWidth={2.2} />
+          ) : (
+            <X size={14} strokeWidth={2.4} />
+          )}
         </button>
       </div>
     )
   }, [
+    addTabToGroupRight,
     activeSlotState,
     closeTabGroup,
     draggingGroupId,
@@ -4637,6 +4733,7 @@ export const TabsBar = memo(function TabsBar() {
     renderTabItem,
     reorderingGroupId,
     setEditingTabGroupId,
+    setActiveTab,
     setGroupElementRef,
     setGroupSurfaceElementRef,
     toggleTabGroupCollapsed,
@@ -4671,6 +4768,7 @@ export const TabsBar = memo(function TabsBar() {
           //     follow without any React re-renders.
           const phantomFavicon = hoverInsertionState?.group ? '' : hoverInsertionState?.tab.favicon || ''
           const phantomFaviconSrc = getRenderableFaviconSrc(phantomFavicon)
+          const phantomIsSolFavicon = isSolInternalPageFavicon(phantomFaviconSrc)
           const phantomTitle = hoverInsertionState?.group
             ? `${hoverInsertionState.group.name} (${hoverInsertionState.group.tabs.length})`
             : hoverInsertionState?.tab.title || ''
@@ -4727,7 +4825,11 @@ export const TabsBar = memo(function TabsBar() {
                     minWidth: 0,
                   }}
                 >
-                  <div className="tab-favicon" data-has-image={phantomFaviconSrc ? 'true' : 'false'}>
+                  <div
+                    className="tab-favicon"
+                    data-has-image={phantomFaviconSrc ? 'true' : 'false'}
+                    data-sol-internal-favicon={phantomIsSolFavicon ? 'true' : undefined}
+                  >
                     {phantomFaviconSrc ? (
                       <img
                         src={phantomFaviconSrc}

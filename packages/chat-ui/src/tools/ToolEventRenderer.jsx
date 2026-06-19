@@ -10,6 +10,7 @@
 import * as React from 'react';
 import { BashLsTool } from './BashLs';
 import { CodexLsTool } from './CodexLs';
+import { CompactionTool } from './Compaction';
 import { CodexReadTool } from './CodexRead';
 import { CodexSearchTool } from './CodexSearch';
 import { EditTool } from './Edit';
@@ -30,7 +31,7 @@ import { TodosTool } from './Todos';
 import { WebFetchTool } from './WebFetch';
 import { WebSearchTool } from './WebSearch';
 import { WriteTool } from './Write';
-import { detectToolTypeForItem, findMatchingPendingMcpToolCall, getCodexCommandViewKind, hasEditableContent, isBashFindCommand, isBashLsCommand, isCommandExecutionTool, isGenericFileWrite, isImageProcessingEdit, isPlanModeTool, isSkillTool, isTaskTool, } from './helpers';
+import { detectToolTypeForItem, findMatchingPendingMcpToolCall, getCodexCommandViewKind, hasEditableContent, isBashFindCommand, isBashLsCommand, isCommandExecutionTool, isCompactionTool, isGenericFileWrite, isImageProcessingEdit, isPlanModeTool, isSkillTool, isTaskTool, } from './helpers';
 import { PermissionApprovalCard } from './PermissionApproval';
 import { useToolHostContext } from './ToolHostContext';
 export const ToolEventRenderer = ({ item, nestedInSharedHeading = false, }) => {
@@ -58,6 +59,9 @@ export const ToolEventRenderer = ({ item, nestedInSharedHeading = false, }) => {
                 return <TerminalTool item={item} payload={payload}/>;
         }
     }
+    if (isCompactionTool(item.toolName)) {
+        return <CompactionTool item={item} payload={payload}/>;
+    }
     if (isTaskTool(item.toolName)) {
         return <TaskTool item={item} payload={payload}/>;
     }
@@ -83,7 +87,7 @@ export const ToolEventRenderer = ({ item, nestedInSharedHeading = false, }) => {
         return null;
     }
     if (isGenericFileWrite(payload)) {
-        return <WriteTool item={item} payload={payload}/>;
+        return <WriteTool item={item} payload={payload} nestedInSharedHeading={nestedInSharedHeading}/>;
     }
     if (inspector?.isNavigateTool?.(item.toolName) && inspector.renderNavigate) {
         const args = payload?.args ?? {};
@@ -98,7 +102,7 @@ export const ToolEventRenderer = ({ item, nestedInSharedHeading = false, }) => {
         case 'read':
             return <ReadTool item={item} payload={payload}/>;
         case 'edit':
-            return <EditTool item={item} payload={payload}/>;
+            return <EditTool item={item} payload={payload} nestedInSharedHeading={nestedInSharedHeading}/>;
         case 'write': {
             // Brand-new file creations render as a compact "Created file" header
             // (WriteView) — the diff body would otherwise be every line of the
@@ -108,9 +112,9 @@ export const ToolEventRenderer = ({ item, nestedInSharedHeading = false, }) => {
             const successData = payload?.result?.success;
             const isNewFile = successData?.newFile === true;
             if (!isNewFile && hasEditableContent(payload)) {
-                return <EditTool item={item} payload={payload}/>;
+                return <EditTool item={item} payload={payload} nestedInSharedHeading={nestedInSharedHeading}/>;
             }
-            return <WriteTool item={item} payload={payload}/>;
+            return <WriteTool item={item} payload={payload} nestedInSharedHeading={nestedInSharedHeading}/>;
         }
         case 'ls':
             return <LsTool item={item} payload={payload}/>;

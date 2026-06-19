@@ -1,5 +1,6 @@
 import React from 'react'
 import { BrowserChromeTitleText } from '@renderer/features/tabs/components/browser-chrome-title-text'
+import { getBrowserTabChromeTitleAnimationIdentity } from '@renderer/features/tabs/lib/browser-tab-title'
 import {
   formatAddressBarFriendlyPathTail,
   getAddressBarUrlDisplayParts,
@@ -18,7 +19,7 @@ interface StaticUrlDisplayProps {
 }
 
 const STATIC_URL_DISPLAY_CLASS_NAME =
-  'pointer-events-none absolute inset-0 flex min-w-0 items-center overflow-hidden pl-3.5 pr-28 text-[14px] leading-none tracking-normal'
+  'pointer-events-none absolute inset-0 flex min-w-0 items-center overflow-hidden pl-3.5 pr-28 text-[13px] font-normal leading-[17px] tracking-normal'
 
 export function StaticUrlDisplay({
   displayTitle,
@@ -38,8 +39,12 @@ export function StaticUrlDisplay({
       >
         <BrowserChromeTitleText
           animateFromNewChat
+          animationIdentity={getBrowserTabChromeTitleAnimationIdentity({
+            displayTitleSource: 'chat',
+            url,
+          })}
           title={displayTitle.trim()}
-          className="min-w-0 truncate font-medium"
+          className="min-w-0 truncate"
         />
         {subtitle ? (
           <>
@@ -62,7 +67,7 @@ export function StaticUrlDisplay({
         className={STATIC_URL_DISPLAY_CLASS_NAME}
         style={{ color: 'var(--theme-fg-primary)' }}
       >
-        <span className="shrink-0 font-medium">Google</span>
+        <span className="shrink-0">Google</span>
         <span className="mx-1.5 shrink-0 text-[var(--theme-fg-disabled)]">/</span>
         <span className="min-w-0 truncate text-[var(--theme-fg-muted)]">{googleQuery}</span>
       </div>
@@ -101,7 +106,7 @@ export function StaticUrlDisplay({
         {displayParts.showScheme && displayParts.scheme && (
           <span style={{ color: 'var(--theme-fg-disabled)' }}>{displayParts.scheme}</span>
         )}
-        {displayParts.host && <span className="font-medium">{displayParts.host}</span>}
+        {displayParts.host && <span>{displayParts.host}</span>}
         {!friendlyPathTail && displayParts.port && (
           <span style={{ color: mutedColor }}>{displayParts.port}</span>
         )}

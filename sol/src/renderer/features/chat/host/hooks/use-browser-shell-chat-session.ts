@@ -5,8 +5,9 @@ import {
   type UseChatSessionReturn,
 } from '@inspector/chat-ui'
 import type { ResubmitMessageRequest } from '@inspector/chat-ui/UserMessage'
-import type { ChatMessage, ChatMessageMetadata } from '@inspector/contracts'
+import type { ChatAttachment, ChatMessage, ChatMessageMetadata } from '@inspector/contracts'
 import type { MessageInput, SendMessageOptions, SendMessageWithPreflightOptions } from '@inspector/chat-core'
+import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
 import type { BrowserShellChatPersistenceState } from '@shared/chat/history-contracts'
 
 import { browserShellChatPersistence } from '../../transport/browser-shell-chat-persistence'
@@ -28,17 +29,32 @@ import { useBrowserShellSolTurnSnapshot } from './use-browser-shell-sol-turn-sna
 
 export type BrowserShellUseChatSessionReturn =
   Omit<UseChatSessionReturn<ChatMessage>, 'sendMessageWithPreflight'> & {
-  chatContext: NonNullable<ReturnType<typeof useBrowserShellChatHost>['activeChatContext']>
-  steerMessage: (input: MessageInput, options?: SendMessageOptions) => Promise<boolean>
-  sendMessageWithPreflight: (
-    input: MessageInput,
-    options?: BrowserShellSendMessageWithPreflightOptions,
-  ) => Promise<void>
-  resubmitMessage: (payload: ResubmitMessageRequest) => Promise<void>
-}
+    chatContext: NonNullable<ReturnType<typeof useBrowserShellChatHost>['activeChatContext']>
+    lastTurnEnd: BrowserShellChatEndPayload | null
+    steerMessage: (input: MessageInput, options?: SendMessageOptions) => Promise<boolean>
+    sendMessageWithPreflight: (
+      input: MessageInput,
+      options?: BrowserShellSendMessageWithPreflightOptions,
+    ) => Promise<void>
+    resubmitMessage: (payload: ResubmitMessageRequest) => Promise<void>
+  }
 
 type OptionsWithBody = { body?: SendMessageOptions['body'] }
 export type BrowserShellPreflightBodyPatch = Partial<NonNullable<SendMessageOptions['body']>>
+
+function imageAttachmentToSteerImage(attachment: ChatAttachment):
+  | { type: 'image'; data: string; mimeType: string }
+  | null {
+  const dataUrl = attachment.dataUrl
+  if (!dataUrl) return null
+  const match = /^data:([^;,]+);base64,(.*)$/s.exec(dataUrl)
+  if (!match) return null
+  return {
+    type: 'image',
+    mimeType: attachment.mimeType || match[1],
+    data: match[2],
+  }
+}
 
 export type BrowserShellSendMessageWithPreflightOptions =
   SendMessageWithPreflightOptions<ChatMessage> & {
@@ -68,6 +84,32 @@ function mergeOptionsWithHostBody<T extends OptionsWithBody>(
       agentExecutionMode: host.runtime.agentExecutionMode,
     },
   } as T & { body: NonNullable<SendMessageOptions['body']> }
+}
+
+function cancelActiveBrowserShellSolTurn(scopeId: string, sessionId: string): void {
+  const {
+    activeTurnId,
+    activeRequestId,
+  } = browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
+  if (!activeTurnId && !activeRequestId) return
+
+  window.browserShell.chatTurnCancel({
+    ...(activeTurnId ? { turnId: activeTurnId } : {}),
+    ...(activeRequestId ? { requestId: activeRequestId } : {}),
+  })
+}
+
+export function stopBrowserShellChatSession(
+  scopeId: string,
+  sessionId: string,
+  cwdPath?: string,
+  options: { showStoppedNotice?: boolean } = {},
+): void {
+  cancelActiveBrowserShellSolTurn(scopeId, sessionId)
+  if (options.showStoppedNotice !== false) {
+    browserShellSolTurnStore.markActiveTurnStopped(scopeId, sessionId)
+  }
+  BrowserShellStreamingSessionService.stop(scopeId, sessionId, cwdPath)
 }
 
 /**
@@ -145,6 +187,7 @@ function useBoundChatSession(
     persistenceContext,
   })
   const solTurnSnapshot = useBrowserShellSolTurnSnapshot(scopeId, sessionId)
+  const effectiveIsStreaming = baseSession.isStreaming || solTurnSnapshot.isStreaming
   const hydratedConversationRef = React.useRef<string | null>(null)
 
   React.useEffect(() => {
@@ -162,6 +205,7 @@ function useBoundChatSession(
         turns: response.turns.map((turn) => ({
           turnId: turn.turnId,
           requestId: turn.requestId,
+          status: turn.status,
           events: turn.events,
           end: turn.end,
         })),
@@ -181,6 +225,74 @@ function useBoundChatSession(
   ])
 
   React.useEffect(() => {
+    const activeTurnId = solTurnSnapshot.activeTurnId
+    if (!solTurnSnapshot.activeTurnHydrated || !solTurnSnapshot.isStreaming || !activeTurnId) return
+
+    let disposed = false
+    const latestSeq = () => {
+      const snapshot = browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
+      return snapshot.state.events.reduce((max, event) => (
+        event.turnId === activeTurnId ? Math.max(max, event.seq) : max
+      ), 0)
+    }
+    const applyEvents = (events: Parameters<typeof browserShellSolTurnStore.applyEvents>[0]['events']) => {
+      if (disposed || events.length === 0) return
+      browserShellSolTurnStore.applyEvents({
+        scopeId,
+        sessionId,
+        turnId: activeTurnId,
+        events,
+        isStreaming: true,
+      })
+    }
+    const endTurn = (end: Parameters<typeof browserShellSolTurnStore.endTurn>[0]['end']) => {
+      if (disposed) return
+      browserShellSolTurnStore.endTurn({
+        scopeId,
+        sessionId,
+        turnId: activeTurnId,
+        end,
+      })
+    }
+    const resume = async () => {
+      try {
+        const response = await window.browserShell.chatTurnResume({
+          turnId: activeTurnId,
+          afterSeq: latestSeq(),
+        })
+        if (!response.ok || disposed) return
+        applyEvents(response.events)
+        if (response.end) endTurn(response.end)
+      } catch {
+        // The regular transport path owns user-facing errors; hydration resume
+        // only keeps recovered active turns live after a renderer refresh.
+      }
+    }
+
+    const offEvents = window.browserShell.onChatTurnEvents(activeTurnId, (payload) => {
+      applyEvents(payload.events)
+    })
+    const offEnd = window.browserShell.onChatTurnEnd(activeTurnId, endTurn)
+    const poll = window.setInterval(() => {
+      void resume()
+    }, 2_000)
+    void resume()
+
+    return () => {
+      disposed = true
+      offEvents()
+      offEnd()
+      window.clearInterval(poll)
+    }
+  }, [
+    scopeId,
+    sessionId,
+    solTurnSnapshot.activeTurnHydrated,
+    solTurnSnapshot.activeTurnId,
+    solTurnSnapshot.isStreaming,
+  ])
+
+  React.useEffect(() => {
     BrowserShellStreamingSessionService.setModel(scopeId, sessionId, chatContext.runtime.model)
   }, [chatContext.runtime.model, scopeId, sessionId])
 
@@ -191,21 +303,44 @@ function useBoundChatSession(
     [baseSession, chatContext],
   )
 
+  const stop = React.useCallback(() => {
+    stopBrowserShellChatSession(scopeId, sessionId, chatContext.identity.cwdPath)
+  }, [chatContext.identity.cwdPath, scopeId, sessionId])
+
   const steerMessage = React.useCallback(
     async (input: MessageInput, options?: SendMessageOptions) => {
       const merged = mergeOptionsWithHostBody(options, chatContext)
-      return steerActiveBrowserShellChatTurn({
+      const userMessage = webMessageBuilder.createUserMessage({
+        text: input.text,
+        metadata: input.metadata as ChatMessageMetadata | undefined,
+      })
+      const steered = await steerActiveBrowserShellChatTurn({
         scopeId,
         sessionId,
         text: input.text,
-        message: webMessageBuilder.createUserMessage({
-          text: input.text,
-          metadata: input.metadata as ChatMessageMetadata | undefined,
-        }),
+        message: userMessage,
         imageAttachments: merged.body.imageAttachments,
       })
+      if (steered) return true
+
+      const { activeTurnId, activeRequestId, isStreaming } =
+        browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
+      if (!isStreaming || !activeTurnId || !activeRequestId) return false
+      const images = merged.body.imageAttachments
+        ?.map(imageAttachmentToSteerImage)
+        .filter((image): image is { type: 'image'; data: string; mimeType: string } => Boolean(image))
+      const response = await window.browserShell.chatTurnSteer({
+        turnId: activeTurnId,
+        requestId: activeRequestId,
+        message: input.text,
+        ...(images?.length ? { images } : {}),
+      })
+      if (response.ok) {
+        baseSession.setMessages([...baseSession.messages, userMessage])
+      }
+      return response.ok
     },
-    [chatContext, scopeId, sessionId],
+    [baseSession, chatContext, scopeId, sessionId],
   )
 
   const sendMessageWithPreflight = React.useCallback(
@@ -304,12 +439,15 @@ function useBoundChatSession(
 
   return {
     ...baseSession,
+    isStreaming: effectiveIsStreaming,
     agentEvents,
     agentItems,
     agentRuns,
     contextState: solTurnSnapshot.state.contextState ?? baseSession.contextState,
+    lastTurnEnd: solTurnSnapshot.end,
     sendMessage,
     sendMessageWithPreflight,
+    stop,
     chatContext,
     steerMessage,
     resubmitMessage,

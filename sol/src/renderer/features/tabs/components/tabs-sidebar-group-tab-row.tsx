@@ -1,4 +1,5 @@
 import {
+  SidebarAudioIndicator,
   SidebarCloseIcon,
   SidebarFavicon,
 } from '@renderer/features/tabs/components/tabs-sidebar-primitives'
@@ -6,6 +7,7 @@ import { BrowserChromeTitleText } from '@renderer/features/tabs/components/brows
 import { TabsSidebarSplitSegments } from '@renderer/features/tabs/components/tabs-sidebar-split-segments'
 import {
   getBrowserTabChromeTitle,
+  getBrowserTabChromeTitleAnimationIdentity,
   shouldAnimateBrowserTabChromeTitle,
 } from '@renderer/features/tabs/lib/browser-tab-title'
 import { sidebarRenderRowKey } from '@renderer/features/tabs/lib/sidebar-layout-model'
@@ -57,6 +59,7 @@ export function TabsSidebarGroupTabRow({
   const groupIsActive = isTabSlotEntryVisiblyActive(groupSlotLeaves, state)
   const draggingGroupVisual = state.draggingGroupVisual
   const wholeGroupIsDragging = draggingGroupVisual?.groupId === item.group.id
+  const isNormalGroupDragPreview = state.normalGroupDragPreviewGroupId === item.group.id
   const groupIsVisuallyHovered = state.popoverPreviewTabId === groupTab.tabId
   const groupBackgroundIsHovered =
     state.hoveredGroupId === item.group.id ||
@@ -81,6 +84,7 @@ export function TabsSidebarGroupTabRow({
       data-group-last-row={groupIsLastVisibleRow ? 'true' : 'false'}
       data-group-row-index={item.groupTabIndex}
       data-hovered={!state.isTabDragInProgress && groupBackgroundIsHovered ? 'true' : 'false'}
+      data-normal-group-preview={isNormalGroupDragPreview ? 'true' : undefined}
       data-pending-drop={groupIsPendingDrop ? 'true' : 'false'}
       data-reordering={groupIsReordering ? 'true' : 'false'}
       data-row-kind="group-tab"
@@ -129,30 +133,36 @@ export function TabsSidebarGroupTabRow({
           ) : (
             <>
               <SidebarFavicon src={groupFavicon} />
-              <BrowserChromeTitleText
-                animateFromNewChat={shouldAnimateBrowserTabChromeTitle(groupTab)}
-                className="tabs-sidebar__title"
-                title={groupTabTitle}
-              />
+              <span className="tabs-sidebar__title-cluster">
+                <BrowserChromeTitleText
+                  animateFromNewChat={shouldAnimateBrowserTabChromeTitle(groupTab)}
+                  animationIdentity={getBrowserTabChromeTitleAnimationIdentity(groupTab)}
+                  className="tabs-sidebar__title"
+                  title={groupTabTitle}
+                />
+                <SidebarAudioIndicator audible={groupTab.audible === true} />
+              </span>
             </>
           )}
           {!groupIsSplit && (
-            <button
-              type="button"
-              className="tabs-sidebar__close"
-              onPointerDown={(event) => {
-                event.stopPropagation()
-              }}
-              onClick={(event) => {
-                actions.closeTab(
-                  resolveSidebarCloseTabId(groupSlotLeaves, state.activeCellId, state.activeTabId, groupTab.tabId),
-                  event,
-                )
-              }}
-              aria-label="Close tab"
-            >
-              <SidebarCloseIcon />
-            </button>
+            <span className="tabs-sidebar__trailing-status">
+              <button
+                type="button"
+                className="tabs-sidebar__close"
+                onPointerDown={(event) => {
+                  event.stopPropagation()
+                }}
+                onClick={(event) => {
+                  actions.closeTab(
+                    resolveSidebarCloseTabId(groupSlotLeaves, state.activeCellId, state.activeTabId, groupTab.tabId),
+                    event,
+                  )
+                }}
+                aria-label="Close tab"
+              >
+                <SidebarCloseIcon />
+              </button>
+            </span>
           )}
         </div>
       )}

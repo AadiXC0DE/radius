@@ -116,11 +116,143 @@ test('horizontal project tab inputs include only open project chat tabs', () => 
   assert.deepEqual(
     deriveProjectChatTabGroupInputs(
       [
-        { tabId: 1, url: 'browser-shell://chat/?id=chat%3Aproject' },
-        { tabId: 2, url: 'browser-shell://chat/?id=chat%3Ascratch' },
+        { tabId: 1, url: 'sol://chat/?id=chat%3Aproject' },
+        { tabId: 2, url: 'sol://chat/?id=chat%3Ascratch' },
       ],
       state,
     ),
     [{ name: 'Project', projectId: project.id, tabIds: [1] }],
+  )
+})
+
+test('project tab inputs derive concrete chat tabs from the conversation before tab extras', () => {
+  const mainProject = createProjectRecord('/Users/me/inspector', 'Main repo', 10)
+  const worktree = createProjectRecord(
+    '/Users/me/.sol/worktrees/abcd/inspector',
+    'Worktree 2',
+    10,
+    undefined,
+    {
+      kind: 'worktree',
+      workspaceId: 'worktree:%2FUsers%2Fme%2F.sol%2Fworktrees%2Fabcd%2Finspector',
+      sourceProjectPath: mainProject.rootPath,
+    },
+  )
+  const state = emptyState()
+  state.projectsById = { [mainProject.id]: mainProject, [worktree.id]: worktree }
+  state.conversationsByScopeId = {
+    'scope:project:/Users/me/inspector': [
+      {
+        id: 'chat:main',
+        label: 'Main chat',
+        createdAt: 1,
+        lastUsedAt: 9,
+        projectId: mainProject.id,
+        workspace: { kind: 'project', cwdPath: mainProject.rootPath, projectId: mainProject.id },
+      },
+    ],
+  }
+  state.tabExtrasById = {
+    1: {
+      activeConversationId: 'chat:main',
+      projectPath: worktree.rootPath,
+      projectLabel: worktree.label,
+      workspaceKind: 'worktree',
+      workspaceId: worktree.workspaceId,
+      sourceProjectPath: mainProject.rootPath,
+    },
+  }
+
+  assert.deepEqual(
+    deriveProjectChatTabGroupInputs(
+      [{ tabId: 1, url: 'sol://chat/?id=chat%3Amain' }],
+      state,
+    ),
+    [{ name: 'Main repo', projectId: mainProject.id, tabIds: [1] }],
+  )
+})
+
+test('project tab inputs ignore stale tab extras for blank chat tabs', () => {
+  const worktree = createProjectRecord(
+    '/Users/me/.sol/worktrees/abcd/inspector',
+    'Worktree 2',
+    10,
+    undefined,
+    { kind: 'worktree', workspaceId: 'worktree:abcd' },
+  )
+  const state = emptyState()
+  state.projectsById = { [worktree.id]: worktree }
+  state.tabExtrasById = {
+    1: {
+      projectPath: worktree.rootPath,
+      projectLabel: worktree.label,
+      workspaceKind: 'worktree',
+      workspaceId: worktree.workspaceId,
+    },
+  }
+
+  assert.deepEqual(
+    deriveProjectChatTabGroupInputs(
+      [{ tabId: 1, url: 'sol://chat/' }],
+      state,
+    ),
+    [],
+  )
+})
+
+test('project tab inputs use tab extras for explicitly attached newtab project tabs', () => {
+  const worktree = createProjectRecord(
+    '/Users/me/.sol/worktrees/abcd/inspector',
+    'Worktree 2',
+    10,
+    undefined,
+    { kind: 'worktree', workspaceId: 'worktree:abcd' },
+  )
+  const state = emptyState()
+  state.projectsById = { [worktree.id]: worktree }
+  state.tabExtrasById = {
+    1: {
+      projectPath: worktree.rootPath,
+      projectLabel: worktree.label,
+      workspaceKind: 'worktree',
+      workspaceId: worktree.workspaceId,
+    },
+  }
+
+  assert.deepEqual(
+    deriveProjectChatTabGroupInputs(
+      [{ tabId: 1, url: 'sol://chat/?projectAttached=1&projectLabel=Worktree+2' }],
+      state,
+    ),
+    [{ name: 'Worktree 2', projectId: worktree.id, tabIds: [1], workspaceKind: 'worktree' }],
+  )
+})
+
+test('project tab inputs do not group unknown concrete chat tabs from stale extras', () => {
+  const worktree = createProjectRecord(
+    '/Users/me/.sol/worktrees/abcd/inspector',
+    'Worktree 2',
+    10,
+    undefined,
+    { kind: 'worktree', workspaceId: 'worktree:abcd' },
+  )
+  const state = emptyState()
+  state.projectsById = { [worktree.id]: worktree }
+  state.tabExtrasById = {
+    1: {
+      activeConversationId: 'chat:previous',
+      projectPath: worktree.rootPath,
+      projectLabel: worktree.label,
+      workspaceKind: 'worktree',
+      workspaceId: worktree.workspaceId,
+    },
+  }
+
+  assert.deepEqual(
+    deriveProjectChatTabGroupInputs(
+      [{ tabId: 1, url: 'sol://chat/?id=chat%3Amissing' }],
+      state,
+    ),
+    [],
   )
 })

@@ -16,6 +16,16 @@ type LifecycleWaiter = {
   resolve: () => void
 }
 
+type DebuggerEventSource = {
+  on?: (event: string, listener: (...args: unknown[]) => void) => void
+  off?: (event: string, listener: (...args: unknown[]) => void) => void
+  removeListener?: (event: string, listener: (...args: unknown[]) => void) => void
+}
+
+function debuggerEventSource(debuggerLike: ElectronDebuggerLike): DebuggerEventSource {
+  return debuggerLike as DebuggerEventSource
+}
+
 export type CdpTransportHooks = {
   /**
    * Called when the top-level frame navigates. Consumers should drop any
@@ -178,9 +188,7 @@ export class CdpTransport {
 
   private installDebuggerListeners(): void {
     if (this.listenersInstalled) return
-    const eventSource = this.debugger as unknown as {
-      on?: (event: string, listener: (...args: unknown[]) => void) => void
-    }
+    const eventSource = debuggerEventSource(this.debugger)
     if (typeof eventSource.on !== 'function') return
     eventSource.on('message', this.onDebuggerMessage as (...args: unknown[]) => void)
     eventSource.on('detach', this.onDebuggerDetach)
@@ -189,10 +197,7 @@ export class CdpTransport {
 
   private removeDebuggerListeners(): void {
     if (!this.listenersInstalled) return
-    const eventSource = this.debugger as unknown as {
-      off?: (event: string, listener: (...args: unknown[]) => void) => void
-      removeListener?: (event: string, listener: (...args: unknown[]) => void) => void
-    }
+    const eventSource = debuggerEventSource(this.debugger)
     if (typeof eventSource.off === 'function') {
       eventSource.off('message', this.onDebuggerMessage as (...args: unknown[]) => void)
       eventSource.off('detach', this.onDebuggerDetach)

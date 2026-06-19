@@ -139,6 +139,9 @@ function agentEventsFromCanonicalEvent(event: CanonicalSolAgentEvent): AgentEven
       ...base,
       type: 'error',
       message: stringPayload(event.payload.message, 'Agent turn failed.'),
+      ...(event.payload.details && typeof event.payload.details === 'object' && !Array.isArray(event.payload.details)
+        ? { details: event.payload.details as Record<string, unknown> }
+        : {}),
     }]
   }
   if (event.kind === 'system.notice') {
@@ -150,6 +153,12 @@ function agentEventsFromCanonicalEvent(event: CanonicalSolAgentEvent): AgentEven
         : 'info',
       message: stringPayload(event.payload.message),
       display: event.payload.display === 'status' ? 'status' : 'notice',
+      ...(event.payload.presentation === 'stopped' || event.payload.presentation === 'provider-backoff'
+        ? { presentation: event.payload.presentation }
+        : {}),
+      ...(event.payload.details && typeof event.payload.details === 'object' && !Array.isArray(event.payload.details)
+        ? { details: event.payload.details as Record<string, unknown> }
+        : {}),
     }]
   }
   if (event.kind === 'tool.started' || event.kind === 'tool.output.delta' || event.kind === 'tool.completed') {

@@ -28,6 +28,7 @@ export type ChatInputModelOption = {
   label: string
   description?: string
   thinking?: boolean
+  supportsPrioritySpeed?: boolean
   rank?: string
   provider?: string
   disabled?: boolean
@@ -59,6 +60,7 @@ export type ChatInputContextUsageFeature = {
 export type ChatInputAttachmentItem = {
   id: string
   kind?: 'image' | 'page' | 'quote'
+  countsForSubmit?: boolean
   previewUrl?: string
   alt?: string
   warningText?: string

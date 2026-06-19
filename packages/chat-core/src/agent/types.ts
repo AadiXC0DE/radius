@@ -207,6 +207,8 @@ export interface AgentSystemEvent extends AgentEventBase {
   level: SystemNoticeLevel
   message: string
   display?: 'notice' | 'status'
+  presentation?: 'stopped' | 'provider-backoff'
+  details?: Record<string, unknown>
 }
 
 /**
@@ -215,6 +217,7 @@ export interface AgentSystemEvent extends AgentEventBase {
 export interface AgentErrorEvent extends AgentEventBase {
   type: 'error'
   message: string
+  details?: Record<string, unknown>
 }
 
 /**
@@ -295,6 +298,22 @@ export interface McpToolInfo {
   toolName: string
 }
 
+export interface BrowserToolTargetInfo {
+  id?: number
+  webContentsId?: number
+  targetId?: string
+  browserTabId?: string | null
+  url?: string
+  title?: string
+  host?: string
+  label?: string
+}
+
+export interface BrowserToolInfo {
+  action?: string
+  target?: BrowserToolTargetInfo
+}
+
 /**
  * Structured tool metadata - canonical source of truth for tool classification
  * 
@@ -310,6 +329,8 @@ export interface ToolMetadata {
   isExploreLike: boolean
   /** MCP-specific metadata, present when protocol is 'mcp' */
   mcp?: McpToolInfo
+  /** Browser-specific metadata, present for browser harness tools when known. */
+  browser?: BrowserToolInfo
   /** The shell command, present for bash/terminal tools */
   command?: string
 }

@@ -1,6 +1,7 @@
 import * as React from 'react'
 
 import type { TearOutChatTransfer } from '@shared/tabs/tab-tearout'
+import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 import {
   getBrowserShellConversationScopeId,
   getBrowserShellConversationScopeKind,
@@ -10,7 +11,7 @@ import {
   getBrowserShellRuntimeCapabilities,
   type BrowserShellChatCapabilities,
 } from '@shared/chat/capabilities'
-import type { BrowserTabContext, MentionContextDescriptor } from '@inspector/contracts'
+import type { BrowserTabContext, ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import type {
   BrowserShellChatMode,
   BrowserShellPermissionMode,
@@ -24,9 +25,20 @@ import {
   parsePiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
 import {
+  clampPiCodexIntelligenceLevelForRuntimeModel,
+  clampPiCodexSpeedForRuntimeModel,
+} from '@shared/pi/codex-models'
+import {
+  applyRuntimeProviderModelsFromSettingsPreferences,
   defaultModelForProvider,
   isEnabledRuntimeProvider,
+  modelForDefaultPiInferenceProvider,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
+import {
+  parsePiInferenceProviderId,
+  PI_DEFAULT_INFERENCE_PROVIDER_ID,
+  type PiInferenceProviderId,
+} from '@shared/pi/inference-providers'
 import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-tab-title'
 import type { BrowserTabFaviconStatus } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
 import type { TabFinderTargetState } from '@renderer/features/tabs/lib/tab-finder-target'
@@ -41,6 +53,7 @@ import {
   createProjectRecord,
   getProjectForConversation,
   projectPathFromScopeId,
+  projectWorkspaceTabExtras,
   scratchPersistenceRootForConversation,
   upsertProjectRecord,
   withProjectWorkspace,
@@ -65,6 +78,9 @@ import {
   type ChatHostAction,
   type ChatHostReducerDeps,
 } from './browser-shell-chat-host-reducer'
+import {
+  buildChatConversationIndexEntries,
+} from './chat-conversation-index-sync'
 import {
   persistenceRootForConversation,
   scratchPersistenceRootForRequest,
@@ -113,7 +129,11 @@ function tabExtrasSyncFieldsEqual(
   return (left?.profileId ?? undefined) === (right?.profileId ?? undefined) &&
     (left?.projectPath ?? undefined) === (right?.projectPath ?? undefined) &&
     (left?.projectLabel ?? undefined) === (right?.projectLabel ?? undefined) &&
-    (left?.browsingSessionId ?? undefined) === (right?.browsingSessionId ?? undefined)
+    (left?.workspaceKind ?? undefined) === (right?.workspaceKind ?? undefined) &&
+    (left?.workspaceId ?? undefined) === (right?.workspaceId ?? undefined) &&
+    (left?.sourceProjectPath ?? undefined) === (right?.sourceProjectPath ?? undefined) &&
+    (left?.browsingSessionId ?? undefined) === (right?.browsingSessionId ?? undefined) &&
+    (left?.persistenceRootPath ?? undefined) === (right?.persistenceRootPath ?? undefined)
 }
 
 type RuntimeSelectionByConversationId = Record<string, Partial<BrowserShellRuntimeSelection>>
@@ -140,6 +160,7 @@ export type BrowserShellChatHostState = ChatConversationsState & {
   pendingSeedByBrowserTabId: Record<number, string | null>
   pendingSeedMentionContextsByBrowserTabId: Record<number, MentionContextDescriptor[]>
   pendingSeedHtmlContentByBrowserTabId: Record<number, string | undefined>
+  pendingSeedImageAttachmentsByBrowserTabId: Record<number, ChatAttachment[]>
   browserTabs: BrowserShellHostBrowserTab[]
   runtimeByConversationId: RuntimeSelectionByConversationId
   /**
@@ -174,6 +195,7 @@ export type ChatHostStateSnapshot = BrowserShellChatHostState & {
   pendingSeed: string | null
   pendingSeedMentionContexts: MentionContextDescriptor[]
   pendingSeedHtmlContent?: string
+  pendingSeedImageAttachments: ChatAttachment[]
   activeConversation: ActiveConversationIdentity | null
   activeChatContext: BrowserShellChatContext | null
 }
@@ -204,6 +226,7 @@ export interface ChatHostActions {
     seedPrompt: string | null | undefined,
     mentionContexts?: MentionContextDescriptor[],
     htmlContent?: string,
+    imageAttachments?: ChatAttachment[],
   ) => void
   getConversationsForScope: (scopeId: string) => BrowserShellChatConversation[]
   getConversationHistoryForScope: (scopeId: string) => BrowserShellChatConversation[]
@@ -236,8 +259,26 @@ export interface ChatHostActions {
   getBrowserTabChatTransfer: (browserTabId: number) => TearOutChatTransfer
   adoptBrowserTabChatTransfer: (transfer: TearOutChatTransfer | undefined, targetTabId: number) => void
   migrateActiveConversationToScope: (browserTabId: number, sourceScopeId: string, targetScopeId: string) => void
-  migrateEphemeralConversationToProjectScope: (browserTabId: number, projectPath: string, projectLabel?: string) => void
-  attachProjectToBrowserTab: (browserTabId: number, projectPath: string, projectLabel?: string) => void
+  migrateEphemeralConversationToProjectScope: (
+    browserTabId: number,
+    projectPath: string,
+    projectLabel?: string,
+    options?: {
+      workspaceKind?: BrowserShellWorkspaceKind
+      workspaceId?: string
+      sourceProjectPath?: string
+    },
+  ) => void
+  attachProjectToBrowserTab: (
+    browserTabId: number,
+    projectPath: string,
+    projectLabel?: string,
+    options?: {
+      workspaceKind?: BrowserShellWorkspaceKind
+      workspaceId?: string
+      sourceProjectPath?: string
+    },
+  ) => void
   detachProjectFromBrowserTab: (browserTabId: number) => void
   getScopeIdForTab: (request: EnsureConversationRequest) => string
   getScopeKindForTab: (request: EnsureConversationRequest) => BrowserShellConversationScopeKind
@@ -299,6 +340,43 @@ const DEFAULT_RUNTIME: BrowserShellRuntimeSelection = {
   chatMode: 'agent',
 }
 
+function useDefaultInferenceProvider(): PiInferenceProviderId {
+  const [state, setState] = React.useState<{ provider: PiInferenceProviderId; revision: number }>({
+    provider: PI_DEFAULT_INFERENCE_PROVIDER_ID,
+    revision: 0,
+  })
+
+  React.useEffect(() => {
+    let cancelled = false
+    const applyPreferences = (preferences: Record<string, unknown> | null | undefined): void => {
+      applyRuntimeProviderModelsFromSettingsPreferences(preferences)
+      const provider = parsePiInferenceProviderId(preferences?.defaultInferenceProvider)
+      setState((prev) => ({ provider, revision: prev.revision + 1 }))
+    }
+    void window.browserShell
+      .getSettingsPreferences()
+      .then((preferences) => {
+        if (cancelled) return
+        applyPreferences(preferences)
+      })
+      .catch(() => {
+        if (cancelled) return
+        setState((prev) => ({ provider: PI_DEFAULT_INFERENCE_PROVIDER_ID, revision: prev.revision + 1 }))
+      })
+
+    const unsubscribe = window.browserShell.onSettingsPreferencesUpdated((preferences) => {
+      applyPreferences(preferences)
+    })
+
+    return () => {
+      cancelled = true
+      unsubscribe()
+    }
+  }, [])
+
+  return state.provider
+}
+
 function normalizeRuntimeProvider(provider?: BrowserShellRuntimeProvider): BrowserShellRuntimeProvider {
   return isEnabledRuntimeProvider(provider) ? provider : DEFAULT_RUNTIME.provider
 }
@@ -323,6 +401,7 @@ function createInitialHostState(): BrowserShellChatHostState {
     pendingSeedByBrowserTabId: {},
     pendingSeedMentionContextsByBrowserTabId: {},
     pendingSeedHtmlContentByBrowserTabId: {},
+    pendingSeedImageAttachmentsByBrowserTabId: {},
     browserTabs: [],
     runtimeByConversationId: {},
     dismissedCurrentTabByConversationId: {},
@@ -331,19 +410,99 @@ function createInitialHostState(): BrowserShellChatHostState {
   }
 }
 
+type PendingSeedMaps = Pick<
+  BrowserShellChatHostState,
+  | 'pendingSeedByBrowserTabId'
+  | 'pendingSeedMentionContextsByBrowserTabId'
+  | 'pendingSeedHtmlContentByBrowserTabId'
+  | 'pendingSeedImageAttachmentsByBrowserTabId'
+>
+
+interface PendingSeedUpdate {
+  prompt: string | null
+  mentionContexts?: MentionContextDescriptor[]
+  htmlContent?: string
+  imageAttachments?: ChatAttachment[]
+}
+
+/**
+ * The pending seed is stored as four per-tab maps that must stay in
+ * lockstep — always write them through these helpers so a seed update can
+ * never leave a stale mention/html/image entry behind for a tab.
+ */
+function setPendingSeedMaps(prev: PendingSeedMaps, browserTabId: number, update: PendingSeedUpdate): PendingSeedMaps {
+  return {
+    pendingSeedByBrowserTabId: {
+      ...prev.pendingSeedByBrowserTabId,
+      [browserTabId]: update.prompt,
+    },
+    pendingSeedMentionContextsByBrowserTabId: {
+      ...prev.pendingSeedMentionContextsByBrowserTabId,
+      [browserTabId]: update.mentionContexts ?? [],
+    },
+    pendingSeedHtmlContentByBrowserTabId: {
+      ...prev.pendingSeedHtmlContentByBrowserTabId,
+      [browserTabId]: update.htmlContent,
+    },
+    pendingSeedImageAttachmentsByBrowserTabId: {
+      ...prev.pendingSeedImageAttachmentsByBrowserTabId,
+      [browserTabId]: update.imageAttachments ?? [],
+    },
+  }
+}
+
+function clearPendingSeedMaps(prev: PendingSeedMaps, browserTabId: number): PendingSeedMaps {
+  return setPendingSeedMaps(prev, browserTabId, { prompt: null })
+}
+
+function removePendingSeedMaps(prev: PendingSeedMaps, browserTabId: number): PendingSeedMaps {
+  const { [browserTabId]: _removedSeed, ...pendingSeedByBrowserTabId } = prev.pendingSeedByBrowserTabId
+  const { [browserTabId]: _removedSeedMentions, ...pendingSeedMentionContextsByBrowserTabId } =
+    prev.pendingSeedMentionContextsByBrowserTabId
+  const { [browserTabId]: _removedSeedHtml, ...pendingSeedHtmlContentByBrowserTabId } =
+    prev.pendingSeedHtmlContentByBrowserTabId
+  const { [browserTabId]: _removedSeedImages, ...pendingSeedImageAttachmentsByBrowserTabId } =
+    prev.pendingSeedImageAttachmentsByBrowserTabId
+  return {
+    pendingSeedByBrowserTabId,
+    pendingSeedMentionContextsByBrowserTabId,
+    pendingSeedHtmlContentByBrowserTabId,
+    pendingSeedImageAttachmentsByBrowserTabId,
+  }
+}
+
 const REDUCER_DEPS: ChatHostReducerDeps = {
   normalizeRuntimeProvider,
   defaultModelForProvider,
   defaultIntelligenceLevel: PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
   defaultSpeed: PI_CODEX_DEFAULT_SPEED,
-  normalizeIntelligenceLevel: parsePiCodexIntelligenceLevel,
-  normalizeSpeed: parsePiCodexSpeed,
+  normalizeIntelligenceLevel: (level, model) => (
+    model
+      ? clampPiCodexIntelligenceLevelForRuntimeModel(model, level)
+      : parsePiCodexIntelligenceLevel(level)
+  ),
+  normalizeSpeed: (speed, model) => (
+    model ? clampPiCodexSpeedForRuntimeModel(model, speed) : parsePiCodexSpeed(speed)
+  ),
 }
 
 export function BrowserShellChatHostProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = React.useState<BrowserShellChatHostState>(createInitialHostState)
+  const defaultInferenceProvider = useDefaultInferenceProvider()
+  // Normalize intelligence/speed against the model the UI actually resolves for the
+  // default ('pi') runtime provider — which follows the default inference provider —
+  // not the hardcoded pi default model. Done in a ref so dispatch stays stable.
+  const reducerDeps = React.useMemo<ChatHostReducerDeps>(() => ({
+    ...REDUCER_DEPS,
+    defaultModelForProvider: (provider) =>
+      provider === 'pi'
+        ? modelForDefaultPiInferenceProvider(undefined, defaultInferenceProvider)
+        : defaultModelForProvider(provider),
+  }), [defaultInferenceProvider])
+  const reducerDepsRef = React.useRef(reducerDeps)
+  reducerDepsRef.current = reducerDeps
   const dispatch = React.useCallback((action: ChatHostAction) => {
-    setState((prev) => chatHostReducer(prev, action, REDUCER_DEPS))
+    setState((prev) => chatHostReducer(prev, action, reducerDepsRef.current))
   }, [])
   const stateRef = React.useRef(state)
   const tabExtrasSnapshot = React.useSyncExternalStore(
@@ -369,21 +528,53 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     tabExtrasSnapshot,
   ])
 
+  const conversationIndexEntries = React.useMemo(
+    () => buildChatConversationIndexEntries({
+      projectsById: state.projectsById,
+      conversationsByScopeId: state.conversationsByScopeId,
+      conversationHistoryByScopeId: state.conversationHistoryByScopeId,
+    }, tabExtrasSnapshot),
+    [
+      state.conversationHistoryByScopeId,
+      state.conversationsByScopeId,
+      state.projectsById,
+      tabExtrasSnapshot,
+    ],
+  )
+  const conversationIndexSignature = React.useMemo(
+    () => JSON.stringify(conversationIndexEntries),
+    [conversationIndexEntries],
+  )
+  const publishedConversationIndexSignatureRef = React.useRef('')
+  React.useEffect(() => {
+    if (conversationIndexEntries.length === 0) return
+    if (publishedConversationIndexSignatureRef.current === conversationIndexSignature) return
+    publishedConversationIndexSignatureRef.current = conversationIndexSignature
+    void window.browserShell.upsertChatConversations({
+      conversations: conversationIndexEntries,
+    }).catch(() => {
+      // Durable chat history is best-effort; local renderer state still opens chats.
+    })
+  }, [conversationIndexEntries, conversationIndexSignature])
+
   const getRuntimeSelection = React.useCallback((conversationId?: string | null): BrowserShellRuntimeSelection => {
     const patch = conversationId ? stateRef.current.runtimeByConversationId[conversationId] : undefined
     const provider = patch?.provider && isEnabledRuntimeProvider(patch.provider)
       ? patch.provider
       : DEFAULT_RUNTIME.provider
+    const model = provider === 'pi'
+      ? modelForDefaultPiInferenceProvider(patch?.model, defaultInferenceProvider)
+      : patch?.model ?? defaultModelForProvider(provider)
     return {
       provider,
-      model: patch?.model ?? defaultModelForProvider(provider),
-      intelligenceLevel: parsePiCodexIntelligenceLevel(patch?.intelligenceLevel),
-      speed: parsePiCodexSpeed(patch?.speed),
+      model,
+      intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(model, patch?.intelligenceLevel),
+      speed: clampPiCodexSpeedForRuntimeModel(model, patch?.speed),
       agentExecutionMode: patch?.agentExecutionMode ?? DEFAULT_RUNTIME.agentExecutionMode,
       permissionMode: patch?.permissionMode ?? DEFAULT_RUNTIME.permissionMode,
       chatMode: normalizeChatMode(patch?.chatMode ?? DEFAULT_RUNTIME.chatMode, provider),
     }
-  }, [])
+  }, [defaultInferenceProvider])
 
   const dismissCurrentTabAttachment = React.useCallback((conversationId: string) => {
     dispatch({ kind: 'dismissCurrentTab', conversationId })
@@ -439,8 +630,16 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       const scopeId = getBrowserShellConversationScopeId(request)
       const now = Date.now()
       const currentState = stateRef.current
-      const requestProject = request.projectPath?.trim()
+      const rawRequestProject = request.projectPath?.trim()
         ? createProjectRecord(request.projectPath, request.projectLabel, now)
+        : null
+      const requestProject = rawRequestProject
+        ? createProjectRecord(
+            rawRequestProject.rootPath,
+            request.projectLabel ?? currentState.projectsById[rawRequestProject.id]?.label,
+            now,
+            currentState.projectsById[rawRequestProject.id],
+          )
         : null
       const existingExtras = browserShellTabExtrasStore.getExtras(request.browserTabId) ?? currentState.tabExtrasById[request.browserTabId]
       const existingConversationForRequest =
@@ -469,8 +668,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       browserShellTabExtrasStore.updateExtras(request.browserTabId, {
         activeConversationId: request.conversationId,
         profileId: request.profileId ?? existingExtras?.profileId,
-        projectPath: requestProject?.rootPath,
-        projectLabel: requestProject?.label,
+        ...projectWorkspaceTabExtras(requestProject),
         browsingSessionId: request.browsingSessionId ?? existingExtras?.browsingSessionId,
         persistenceRootPath: tabPersistenceRootPath,
       })
@@ -484,6 +682,11 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
                 requestProject.label,
                 now,
                 prev.projectsById[requestProject.id],
+                {
+                  kind: requestProject.kind,
+                  workspaceId: requestProject.workspaceId,
+                  sourceProjectPath: requestProject.sourceProjectPath,
+                },
               ),
             }
           : prev.projectsById
@@ -536,8 +739,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
               ...prev.tabExtrasById[request.browserTabId],
               activeConversationId: conversation.id,
               profileId: request.profileId ?? prev.tabExtrasById[request.browserTabId]?.profileId,
-              projectPath: project?.rootPath,
-              projectLabel: project?.label,
+              ...projectWorkspaceTabExtras(project),
               browsingSessionId:
                 request.browsingSessionId ?? prev.tabExtrasById[request.browserTabId]?.browsingSessionId,
               persistenceRootPath: nextPersistenceRootPath,
@@ -566,7 +768,15 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     (scopeId: string, browserTabId: number, label?: string): ActiveConversationIdentity => {
       const now = Date.now()
       const scopeProjectPath = projectPathFromScopeId(scopeId)
-      const scopeProject = scopeProjectPath ? createProjectRecord(scopeProjectPath, null, now) : null
+      const rawScopeProject = scopeProjectPath ? createProjectRecord(scopeProjectPath, null, now) : null
+      const scopeProject = rawScopeProject
+        ? createProjectRecord(
+            rawScopeProject.rootPath,
+            stateRef.current.projectsById[rawScopeProject.id]?.label,
+            now,
+            stateRef.current.projectsById[rawScopeProject.id],
+          )
+        : null
       const baseConversation: BrowserShellChatConversation = {
         id: generateConversationId(browserTabId),
         label: label?.trim() || DEFAULT_CHAT_CHROME_TITLE,
@@ -588,6 +798,11 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
                 scopeProject.label,
                 now,
                 prev.projectsById[scopeProject.id],
+                {
+                  kind: scopeProject.kind,
+                  workspaceId: scopeProject.workspaceId,
+                  sourceProjectPath: scopeProject.sourceProjectPath,
+                },
               ),
             }
           : prev.projectsById
@@ -615,8 +830,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
             [browserTabId]: {
               ...prev.tabExtrasById[browserTabId],
               activeConversationId: conversation.id,
-              projectPath: scopeProject?.rootPath,
-              projectLabel: scopeProject?.label,
+              ...projectWorkspaceTabExtras(scopeProject),
               persistenceRootPath: scopeProject?.rootPath ?? scratchRootPath,
             },
           },
@@ -625,8 +839,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       })
       browserShellTabExtrasStore.updateExtras(browserTabId, {
         activeConversationId: conversation.id,
-        projectPath: scopeProject?.rootPath,
-        projectLabel: scopeProject?.label,
+        ...projectWorkspaceTabExtras(scopeProject),
         persistenceRootPath: scopeProject?.rootPath ?? scratchRootPath,
       })
       return { browserTabId, scopeId, conversation }
@@ -670,39 +883,63 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
 
   const setActiveBrowserTabContext = React.useCallback((request: EnsureConversationRequest) => {
     const now = Date.now()
-    const project = request.projectPath?.trim()
+    const currentState = stateRef.current
+    const storeExtras = browserShellTabExtrasStore.getExtras(request.browserTabId)
+    const existingExtras =
+      storeExtras ?? currentState.tabExtrasById[request.browserTabId]
+    const rawProject = request.projectPath?.trim()
       ? createProjectRecord(request.projectPath, request.projectLabel, now)
       : null
-    const existingExtras = browserShellTabExtrasStore.getExtras(request.browserTabId)
+    const project = rawProject
+      ? createProjectRecord(
+          rawProject.rootPath,
+          request.projectLabel ?? currentState.projectsById[rawProject.id]?.label,
+          now,
+          currentState.projectsById[rawProject.id],
+        )
+      : null
+    const projectExtrasPatch: Partial<BrowserShellChatTabExtras> =
+      request.projectPath === undefined
+        ? {
+            projectPath: existingExtras?.projectPath,
+            projectLabel: request.projectLabel ?? existingExtras?.projectLabel,
+            workspaceKind: existingExtras?.workspaceKind,
+            workspaceId: existingExtras?.workspaceId,
+            sourceProjectPath: existingExtras?.sourceProjectPath,
+          }
+        : projectWorkspaceTabExtras(project)
     const extrasPatch: Partial<BrowserShellChatTabExtras> = {
       profileId: request.profileId ?? existingExtras?.profileId,
-      projectPath: request.projectPath ?? existingExtras?.projectPath,
-      projectLabel: request.projectLabel ?? existingExtras?.projectLabel,
+      ...projectExtrasPatch,
       browsingSessionId:
         request.browsingSessionId ?? existingExtras?.browsingSessionId,
       persistenceRootPath:
         request.persistenceRootPath ?? existingExtras?.persistenceRootPath,
     }
-    const nextStoreExtras = { ...existingExtras, ...extrasPatch }
-    if (!tabExtrasSyncFieldsEqual(existingExtras, nextStoreExtras)) {
+    const nextStoreExtras = { ...storeExtras, ...extrasPatch }
+    if (!tabExtrasSyncFieldsEqual(storeExtras, nextStoreExtras)) {
       browserShellTabExtrasStore.updateExtras(request.browserTabId, extrasPatch)
     }
     setState((prev) => {
       const currentExtras = prev.tabExtrasById[request.browserTabId]
       const nextExtras: BrowserShellChatTabExtras = {
         ...currentExtras,
-        profileId: extrasPatch.profileId ?? currentExtras?.profileId,
-        projectPath: extrasPatch.projectPath ?? currentExtras?.projectPath,
-        projectLabel: extrasPatch.projectLabel ?? currentExtras?.projectLabel,
-        browsingSessionId:
-          extrasPatch.browsingSessionId ?? currentExtras?.browsingSessionId,
-        persistenceRootPath:
-          extrasPatch.persistenceRootPath ?? currentExtras?.persistenceRootPath,
+        ...extrasPatch,
       }
       const projectsById = project
         ? {
             ...prev.projectsById,
-            [project.id]: createProjectRecord(project.rootPath, project.label, now, prev.projectsById[project.id]),
+            [project.id]: createProjectRecord(
+              project.rootPath,
+              project.label,
+              now,
+              prev.projectsById[project.id],
+              {
+                kind: project.kind,
+                workspaceId: project.workspaceId,
+                sourceProjectPath: project.sourceProjectPath,
+              },
+            ),
           }
         : prev.projectsById
       const projectsChanged = projectsById !== prev.projectsById
@@ -775,9 +1012,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       )
       const extrasPatch: Partial<BrowserShellChatTabExtras> = {
         activeConversationId: found.conversation.id,
-        ...(project
-          ? { projectPath: project.rootPath, projectLabel: project.label }
-          : { projectPath: undefined, projectLabel: undefined }),
+        ...projectWorkspaceTabExtras(project),
         persistenceRootPath,
       }
       browserShellTabExtrasStore.updateExtras(request.browserTabId, extrasPatch)
@@ -850,15 +1085,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
           ...prev,
           activeBrowserTabId: targetTabId,
           modeByBrowserTabId: { ...prev.modeByBrowserTabId, [targetTabId]: mode },
-          pendingSeedByBrowserTabId: normalizedSeed
-            ? { ...prev.pendingSeedByBrowserTabId, [targetTabId]: normalizedSeed }
-            : prev.pendingSeedByBrowserTabId,
-          pendingSeedMentionContextsByBrowserTabId: normalizedSeed
-            ? { ...prev.pendingSeedMentionContextsByBrowserTabId, [targetTabId]: [] }
-            : prev.pendingSeedMentionContextsByBrowserTabId,
-          pendingSeedHtmlContentByBrowserTabId: normalizedSeed
-            ? { ...prev.pendingSeedHtmlContentByBrowserTabId, [targetTabId]: undefined }
-            : prev.pendingSeedHtmlContentByBrowserTabId,
+          ...(normalizedSeed ? setPendingSeedMaps(prev, targetTabId, { prompt: normalizedSeed }) : {}),
         }
       })
     },
@@ -902,15 +1129,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       ...prev,
       activeBrowserTabId: targetTabId,
       modeByBrowserTabId: { ...prev.modeByBrowserTabId, [targetTabId]: mode },
-      pendingSeedByBrowserTabId: normalizedSeed
-        ? { ...prev.pendingSeedByBrowserTabId, [targetTabId]: normalizedSeed }
-        : prev.pendingSeedByBrowserTabId,
-      pendingSeedMentionContextsByBrowserTabId: normalizedSeed
-        ? { ...prev.pendingSeedMentionContextsByBrowserTabId, [targetTabId]: [] }
-        : prev.pendingSeedMentionContextsByBrowserTabId,
-      pendingSeedHtmlContentByBrowserTabId: normalizedSeed
-        ? { ...prev.pendingSeedHtmlContentByBrowserTabId, [targetTabId]: undefined }
-        : prev.pendingSeedHtmlContentByBrowserTabId,
+      ...(normalizedSeed ? setPendingSeedMaps(prev, targetTabId, { prompt: normalizedSeed }) : {}),
     }))
 
     return {
@@ -931,18 +1150,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       return {
         ...prev,
         modeByBrowserTabId: { ...prev.modeByBrowserTabId, [prev.activeBrowserTabId]: mode },
-        pendingSeedByBrowserTabId:
-          mode === 'closed'
-            ? { ...prev.pendingSeedByBrowserTabId, [prev.activeBrowserTabId]: null }
-            : prev.pendingSeedByBrowserTabId,
-        pendingSeedMentionContextsByBrowserTabId:
-          mode === 'closed'
-            ? { ...prev.pendingSeedMentionContextsByBrowserTabId, [prev.activeBrowserTabId]: [] }
-            : prev.pendingSeedMentionContextsByBrowserTabId,
-        pendingSeedHtmlContentByBrowserTabId:
-          mode === 'closed'
-            ? { ...prev.pendingSeedHtmlContentByBrowserTabId, [prev.activeBrowserTabId]: undefined }
-            : prev.pendingSeedHtmlContentByBrowserTabId,
+        ...(mode === 'closed' ? clearPendingSeedMaps(prev, prev.activeBrowserTabId) : {}),
       }
     })
   }, [])
@@ -953,18 +1161,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       if (!prev.pendingSeedByBrowserTabId[prev.activeBrowserTabId]) return prev
       return {
         ...prev,
-        pendingSeedByBrowserTabId: {
-          ...prev.pendingSeedByBrowserTabId,
-          [prev.activeBrowserTabId]: null,
-        },
-        pendingSeedMentionContextsByBrowserTabId: {
-          ...prev.pendingSeedMentionContextsByBrowserTabId,
-          [prev.activeBrowserTabId]: [],
-        },
-        pendingSeedHtmlContentByBrowserTabId: {
-          ...prev.pendingSeedHtmlContentByBrowserTabId,
-          [prev.activeBrowserTabId]: undefined,
-        },
+        ...clearPendingSeedMaps(prev, prev.activeBrowserTabId),
       }
     })
   }, [])
@@ -974,18 +1171,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       if (!prev.pendingSeedByBrowserTabId[browserTabId]) return prev
       return {
         ...prev,
-        pendingSeedByBrowserTabId: {
-          ...prev.pendingSeedByBrowserTabId,
-          [browserTabId]: null,
-        },
-        pendingSeedMentionContextsByBrowserTabId: {
-          ...prev.pendingSeedMentionContextsByBrowserTabId,
-          [browserTabId]: [],
-        },
-        pendingSeedHtmlContentByBrowserTabId: {
-          ...prev.pendingSeedHtmlContentByBrowserTabId,
-          [browserTabId]: undefined,
-        },
+        ...clearPendingSeedMaps(prev, browserTabId),
       }
     })
   }, [])
@@ -995,23 +1181,20 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     seedPrompt: string | null | undefined,
     mentionContexts: MentionContextDescriptor[] = [],
     htmlContent?: string,
+    imageAttachments: ChatAttachment[] = [],
   ) => {
     const normalizedSeed = seedPrompt && seedPrompt.trim().length > 0 ? seedPrompt.trim() : null
     const normalizedHtmlContent = htmlContent?.trim() || undefined
     setState((prev) => ({
       ...prev,
-      pendingSeedByBrowserTabId: {
-        ...prev.pendingSeedByBrowserTabId,
-        [browserTabId]: normalizedSeed,
-      },
-      pendingSeedMentionContextsByBrowserTabId: {
-        ...prev.pendingSeedMentionContextsByBrowserTabId,
-        [browserTabId]: normalizedSeed ? mentionContexts : [],
-      },
-      pendingSeedHtmlContentByBrowserTabId: {
-        ...prev.pendingSeedHtmlContentByBrowserTabId,
-        [browserTabId]: normalizedSeed ? normalizedHtmlContent : undefined,
-      },
+      ...(normalizedSeed
+        ? setPendingSeedMaps(prev, browserTabId, {
+            prompt: normalizedSeed,
+            mentionContexts,
+            htmlContent: normalizedHtmlContent,
+            imageAttachments,
+          })
+        : clearPendingSeedMaps(prev, browserTabId)),
     }))
   }, [])
 
@@ -1021,17 +1204,12 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       const { [browserTabId]: _removed, ...rest } = prev.activeConversationIdByBrowserTabId
       const { [browserTabId]: _removedExtras, ...restExtras } = prev.tabExtrasById
       const { [browserTabId]: _removedMode, ...restModes } = prev.modeByBrowserTabId
-      const { [browserTabId]: _removedSeed, ...restSeeds } = prev.pendingSeedByBrowserTabId
-      const { [browserTabId]: _removedSeedMentions, ...restSeedMentions } = prev.pendingSeedMentionContextsByBrowserTabId
-      const { [browserTabId]: _removedSeedHtml, ...restSeedHtml } = prev.pendingSeedHtmlContentByBrowserTabId
       return {
         ...prev,
         activeConversationIdByBrowserTabId: rest,
         tabExtrasById: restExtras,
         modeByBrowserTabId: restModes,
-        pendingSeedByBrowserTabId: restSeeds,
-        pendingSeedMentionContextsByBrowserTabId: restSeedMentions,
-        pendingSeedHtmlContentByBrowserTabId: restSeedHtml,
+        ...removePendingSeedMaps(prev, browserTabId),
         activeBrowserTabId: prev.activeBrowserTabId === browserTabId ? null : prev.activeBrowserTabId,
       }
     })
@@ -1049,9 +1227,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     )
     const extrasPatch: Partial<BrowserShellChatTabExtras> = {
       activeConversationId: conversationId,
-      ...(project
-        ? { projectPath: project.rootPath, projectLabel: project.label }
-        : { projectPath: undefined, projectLabel: undefined }),
+      ...projectWorkspaceTabExtras(project),
       persistenceRootPath,
     }
     if (
@@ -1060,6 +1236,9 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       currentExtras?.activeConversationId === conversationId &&
       currentExtras?.projectPath === extrasPatch.projectPath &&
       currentExtras?.projectLabel === extrasPatch.projectLabel &&
+      currentExtras?.workspaceKind === extrasPatch.workspaceKind &&
+      currentExtras?.workspaceId === extrasPatch.workspaceId &&
+      currentExtras?.sourceProjectPath === extrasPatch.sourceProjectPath &&
       currentExtras?.persistenceRootPath === extrasPatch.persistenceRootPath
     ) {
       return
@@ -1072,6 +1251,9 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         prev.tabExtrasById[browserTabId]?.activeConversationId === conversationId &&
         prev.tabExtrasById[browserTabId]?.projectPath === extrasPatch.projectPath &&
         prev.tabExtrasById[browserTabId]?.projectLabel === extrasPatch.projectLabel &&
+        prev.tabExtrasById[browserTabId]?.workspaceKind === extrasPatch.workspaceKind &&
+        prev.tabExtrasById[browserTabId]?.workspaceId === extrasPatch.workspaceId &&
+        prev.tabExtrasById[browserTabId]?.sourceProjectPath === extrasPatch.sourceProjectPath &&
         prev.tabExtrasById[browserTabId]?.persistenceRootPath === extrasPatch.persistenceRootPath
       ) {
         return prev
@@ -1125,6 +1307,13 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         displayedCurrentTabByConversationId: restDisplayed,
       }
     })
+    // The browser harness releases the conversation's agent browser session:
+    // closing hands agent-owned tabs to the user, deleting closes them.
+    window.browserShell?.agentHarness?.notifyConversationDisposed?.({
+      scopeId,
+      conversationId,
+      reason: 'closed',
+    })
   }, [])
 
   const openConversationFromHistory = React.useCallback((scopeId: string, browserTabId: number, conversationId: string) => {
@@ -1141,9 +1330,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     )
     const extrasPatch: Partial<BrowserShellChatTabExtras> = {
       activeConversationId: conversationId,
-      ...(project
-        ? { projectPath: project.rootPath, projectLabel: project.label }
-        : { projectPath: undefined, projectLabel: undefined }),
+      ...projectWorkspaceTabExtras(project),
       persistenceRootPath,
     }
     browserShellTabExtrasStore.updateExtras(browserTabId, extrasPatch)
@@ -1194,6 +1381,11 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         },
         conversationFaviconStatusById: restStatuses,
       }
+    })
+    window.browserShell?.agentHarness?.notifyConversationDisposed?.({
+      scopeId,
+      conversationId,
+      reason: 'deleted',
     })
   }, [])
 
@@ -1250,6 +1442,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       pendingSeedByBrowserTabId: {},
       pendingSeedMentionContextsByBrowserTabId: {},
       pendingSeedHtmlContentByBrowserTabId: {},
+      pendingSeedImageAttachmentsByBrowserTabId: {},
       runtimeByConversationId: {},
       dismissedCurrentTabByConversationId: {},
       displayedCurrentTabByConversationId: {},
@@ -1260,7 +1453,11 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
 
   const updateBrowserTabExtras = React.useCallback((browserTabId: number, extras: Partial<BrowserShellChatTabExtras>) => {
     const project = extras.projectPath?.trim()
-      ? createProjectRecord(extras.projectPath, extras.projectLabel, Date.now())
+      ? createProjectRecord(extras.projectPath, extras.projectLabel, Date.now(), undefined, {
+          kind: extras.workspaceKind,
+          workspaceId: extras.workspaceId,
+          sourceProjectPath: extras.sourceProjectPath,
+        })
       : null
     browserShellTabExtrasStore.updateExtras(browserTabId, extras)
     setState((prev) => ({
@@ -1268,7 +1465,11 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       projectsById: project
         ? {
             ...prev.projectsById,
-            [project.id]: createProjectRecord(project.rootPath, project.label, Date.now(), prev.projectsById[project.id]),
+            [project.id]: createProjectRecord(project.rootPath, project.label, Date.now(), prev.projectsById[project.id], {
+              kind: extras.workspaceKind,
+              workspaceId: extras.workspaceId,
+              sourceProjectPath: extras.sourceProjectPath,
+            }),
           }
         : prev.projectsById,
       tabExtrasById: {
@@ -1377,8 +1578,21 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
   }, [])
 
   const migrateEphemeralConversationToProjectScope = React.useCallback(
-    (browserTabId: number, projectPath: string, projectLabel?: string) => {
-      const project = createProjectRecord(projectPath, projectLabel, Date.now())
+    (
+      browserTabId: number,
+      projectPath: string,
+      projectLabel?: string,
+      options: {
+        workspaceKind?: BrowserShellWorkspaceKind
+        workspaceId?: string
+        sourceProjectPath?: string
+      } = {},
+    ) => {
+      const project = createProjectRecord(projectPath, projectLabel, Date.now(), undefined, {
+        kind: options.workspaceKind,
+        workspaceId: options.workspaceId,
+        sourceProjectPath: options.sourceProjectPath,
+      })
       const extras = stateRef.current.tabExtrasById[browserTabId]
       const sourceScopeId = getBrowserShellConversationScopeId({
         browserTabId,
@@ -1391,10 +1605,27 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         ...prev,
         projectsById: {
           ...prev.projectsById,
-          [project.id]: createProjectRecord(project.rootPath, project.label, Date.now(), prev.projectsById[project.id]),
+          [project.id]: createProjectRecord(
+            project.rootPath,
+            project.label,
+            Date.now(),
+            prev.projectsById[project.id],
+            {
+              kind: options.workspaceKind,
+              workspaceId: options.workspaceId,
+              sourceProjectPath: options.sourceProjectPath,
+            },
+          ),
         },
       }))
-      updateBrowserTabExtras(browserTabId, { projectPath, projectLabel, persistenceRootPath: project.rootPath })
+      updateBrowserTabExtras(browserTabId, {
+        projectPath,
+        projectLabel,
+        persistenceRootPath: project.rootPath,
+        workspaceKind: options.workspaceKind,
+        workspaceId: options.workspaceId,
+        sourceProjectPath: options.sourceProjectPath,
+      })
       migrateActiveConversationToScope(browserTabId, sourceScopeId, targetScopeId)
       const conversationId = stateRef.current.activeConversationIdByBrowserTabId[browserTabId]
       if (conversationId) {
@@ -1405,8 +1636,17 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
   )
 
   const attachProjectToBrowserTab = React.useCallback(
-    (browserTabId: number, projectPath: string, projectLabel?: string) => {
-      migrateEphemeralConversationToProjectScope(browserTabId, projectPath, projectLabel)
+    (
+      browserTabId: number,
+      projectPath: string,
+      projectLabel?: string,
+      options?: {
+        workspaceKind?: BrowserShellWorkspaceKind
+        workspaceId?: string
+        sourceProjectPath?: string
+      },
+    ) => {
+      migrateEphemeralConversationToProjectScope(browserTabId, projectPath, projectLabel, options)
     },
     [migrateEphemeralConversationToProjectScope],
   )
@@ -1432,7 +1672,14 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
             browsingSessionId: extras?.browsingSessionId,
           })
         : extras?.persistenceRootPath
-      updateBrowserTabExtras(browserTabId, { projectPath: undefined, projectLabel: undefined, persistenceRootPath })
+      updateBrowserTabExtras(browserTabId, {
+        projectPath: undefined,
+        projectLabel: undefined,
+        persistenceRootPath,
+        workspaceKind: undefined,
+        workspaceId: undefined,
+        sourceProjectPath: undefined,
+      })
       migrateActiveConversationToScope(browserTabId, sourceScopeId, targetScopeId)
       if (conversationId) {
         setRuntimeSelection(conversationId, { agentExecutionMode: 'no-project-browsing' })
@@ -1540,6 +1787,12 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     [state.activeBrowserTabId, state.pendingSeedMentionContextsByBrowserTabId],
   )
   const pendingSeedHtmlContent = state.activeBrowserTabId === null ? undefined : state.pendingSeedHtmlContentByBrowserTabId[state.activeBrowserTabId]
+  const pendingSeedImageAttachments = React.useMemo(
+    () => state.activeBrowserTabId === null
+      ? []
+      : state.pendingSeedImageAttachmentsByBrowserTabId[state.activeBrowserTabId] ?? [],
+    [state.activeBrowserTabId, state.pendingSeedImageAttachmentsByBrowserTabId],
+  )
 
   // Reactive snapshot — re-renders consumers of `useChatHostState()` only
   // when one of these fields changes.
@@ -1555,6 +1808,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       pendingSeedByBrowserTabId: state.pendingSeedByBrowserTabId,
       pendingSeedMentionContextsByBrowserTabId: state.pendingSeedMentionContextsByBrowserTabId,
       pendingSeedHtmlContentByBrowserTabId: state.pendingSeedHtmlContentByBrowserTabId,
+      pendingSeedImageAttachmentsByBrowserTabId: state.pendingSeedImageAttachmentsByBrowserTabId,
       browserTabs: state.browserTabs,
       runtimeByConversationId: state.runtimeByConversationId,
       dismissedCurrentTabByConversationId: state.dismissedCurrentTabByConversationId,
@@ -1564,6 +1818,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       pendingSeed,
       pendingSeedMentionContexts,
       pendingSeedHtmlContent,
+      pendingSeedImageAttachments,
       activeConversation,
       activeChatContext,
     }),
@@ -1573,6 +1828,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       mode,
       pendingSeed,
       pendingSeedHtmlContent,
+      pendingSeedImageAttachments,
       pendingSeedMentionContexts,
       state.activeBrowserTabId,
       state.activeConversationIdByBrowserTabId,
@@ -1585,6 +1841,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       state.modeByBrowserTabId,
       state.pendingSeedByBrowserTabId,
       state.pendingSeedHtmlContentByBrowserTabId,
+      state.pendingSeedImageAttachmentsByBrowserTabId,
       state.pendingSeedMentionContextsByBrowserTabId,
       state.projectsById,
       state.runtimeByConversationId,

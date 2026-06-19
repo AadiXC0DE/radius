@@ -10,6 +10,7 @@ import {
   canChatWithTab,
   dispatchTabHoverCardAction,
   isTabBookmarked,
+  splitTabIdsForSourceTab,
   SPLIT_MENU_HOVER_DELAY_MS,
   type HoverCardBookmarksHost,
 } from '@renderer/features/tabs/lib/tab-hover-card-actions'
@@ -35,10 +36,13 @@ export function useTabHoverCardActions() {
     splitTabWithNewTab,
     splitTabWithTab,
     tabs,
+    tabSlots,
   } = useTabsBar()
   const { openDocked } = useChatHostActions()
   const tabsRef = React.useRef(tabs)
   tabsRef.current = tabs
+  const tabSlotsRef = React.useRef(tabSlots)
+  tabSlotsRef.current = tabSlots
   const latestActionsRef = React.useRef({
     getWebContentsById,
     openDocked,
@@ -83,6 +87,13 @@ export function useTabHoverCardActions() {
     [],
   )
 
+  const splitSourceWithActiveTab = React.useCallback(
+    async (sourceTabId: number) => {
+      await latestActionsRef.current.splitTabWithTab(sourceTabId, 'right')
+    },
+    [],
+  )
+
   const splitSourceWithExistingTab = React.useCallback(
     async (sourceTabId: number, selectedTabId: number) => {
       if (sourceTabId === selectedTabId) return
@@ -100,7 +111,8 @@ export function useTabHoverCardActions() {
       const sourceTab = liveTabs.find((tab) => tab.tabId === event.tabId)
       if (!sourceTab) return
 
-      const otherTabs = liveTabs.filter((tab) => tab.tabId !== sourceTab.tabId)
+      const excludedTabIds = splitTabIdsForSourceTab(sourceTab.tabId, tabSlotsRef.current)
+      const otherTabs = liveTabs.filter((tab) => !excludedTabIds.has(tab.tabId))
       await Promise.all(otherTabs.map((tab) => ensureFaviconDataUri(tab.favicons[0])))
 
       const promptId = generateSplitMenuPromptId()
@@ -120,6 +132,7 @@ export function useTabHoverCardActions() {
             sourceTab.tabId,
             liveTabs,
             getCachedFaviconDataUri,
+            excludedTabIds,
           ),
         })
         await applySplitWithTabMenuResponse(response, sourceTab.tabId, {
@@ -172,6 +185,7 @@ export function useTabHoverCardActions() {
         scheduleSplitMenu,
         setActiveTab: latestActionsRef.current.setActiveTab,
         setTabPinned: latestActionsRef.current.setTabPinned,
+        splitSourceWithActiveTab,
         splitSourceWithNewTab,
       })
     },
@@ -179,6 +193,7 @@ export function useTabHoverCardActions() {
       clearSplitMenuTimer,
       hideOpenSplitMenu,
       scheduleSplitMenu,
+      splitSourceWithActiveTab,
       splitSourceWithNewTab,
     ],
   )

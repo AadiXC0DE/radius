@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { Toaster } from 'sonner'
 import { ProfilesProvider } from '@renderer/features/profiles/context/profiles-context'
 import { useProfiles } from '@renderer/features/profiles/hooks/use-profiles'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
 import BrowserFrame from '@renderer/features/shell/components/browser-frame'
 import { useLayoutDebug } from '@renderer/shared/hooks/use-layout-debug'
+import { useAppearance } from '@renderer/shared/hooks/use-appearance'
 import { ChatPanelProvider, useChatPanelSurfaceState } from '@renderer/features/chat/context/chat-panel-context'
 import { ChatConversationsProvider } from '@renderer/features/chat/context/chat-conversations-context'
 import { BrowserShellChatHostProvider } from '@renderer/features/chat/host/browser-shell-chat-host'
@@ -26,48 +28,12 @@ import {
 import { BrowserShortcutsProvider } from '@renderer/lib/shortcuts/browser-shortcuts-provider'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import { recordBenchmarkSample } from '@renderer/features/tabs/lib/benchmark-diagnostics'
-import {
-  DEFAULT_PROFILE_COLOR_ID,
-  getProfileColorDefinition,
-  isProfileColorId,
-  pickDeterministicProfileColorId,
-} from '@shared/profiles/palette'
+import { resolveProfileColor } from '@shared/profiles/palette'
+import { buildProfileFrameStyle } from '@renderer/features/profiles/lib/profile-frame-style'
 import type { PwaWindowContext } from '@shared/pwa/contracts'
 import type { BrowserShortcutId } from '@shared/shortcuts/contracts'
+import { AuthGate } from './AuthGate'
 
-function useDarkMode() {
-  const [isDark, setIsDark] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return window.matchMedia('(prefers-color-scheme: dark)').matches
-    }
-    return false
-  })
-
-  useEffect(() => {
-    const media = window.matchMedia('(prefers-color-scheme: dark)')
-    const handler = (event: MediaQueryListEvent) => setIsDark(event.matches)
-    media.addEventListener('change', handler)
-    return () => media.removeEventListener('change', handler)
-  }, [])
-
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', isDark)
-  }, [isDark])
-
-  return { isDark, toggle: () => setIsDark((prev) => !prev) }
-}
-
-// Tint variables applied to the outer .window-frame. The profile colour only
-// washes the glass titlebar where tabs sit — the browser top bar, address
-// bar, and content area stay on their neutral chrome tokens. We mix with
-// `transparent` (not the opaque header-bar token) so the underlying macOS
-// glass/vibrancy continues to show through and the tint reads as a soft
-// translucent wash rather than a flat colour fill.
-const PROFILE_TINT_OPACITY_PCT = 35
-
-// Graphite is intentionally a neutral dark grey, but progress/loader UI reads
-// better as a clear accent — fall back to the palette's "blue" hex for it.
-const GRAPHITE_LOADER_FALLBACK = '#7DAFEF'
 const SIDEBAR_OVERLAY_PROMPT_ID = 'sidebar-overlay:hover'
 
 function generateSidebarOverlayTabSearchPromptId(): string {
@@ -284,31 +250,6 @@ async function buildSidebarOverlayTabSnapshotDataUrl(
   } catch {
     return undefined
   }
-}
-
-function buildProfileFrameStyle(colorHex: string, colorId: string): React.CSSProperties {
-  const loaderColor = colorId === DEFAULT_PROFILE_COLOR_ID ? GRAPHITE_LOADER_FALLBACK : colorHex
-  if (colorId === DEFAULT_PROFILE_COLOR_ID) {
-    return {
-      ['--profile-color' as string]: colorHex,
-      ['--profile-loader-color' as string]: loaderColor,
-    }
-  }
-  return {
-    ['--profile-color' as string]: colorHex,
-    ['--profile-loader-color' as string]: loaderColor,
-    ['--window-c-titlebar-background' as string]: `color-mix(in srgb, ${colorHex} ${PROFILE_TINT_OPACITY_PCT}%, transparent)`,
-  }
-}
-
-function resolveCurrentProfileColor(profile: { id: string; color?: string | null } | null | undefined) {
-  if (!profile) {
-    return getProfileColorDefinition(DEFAULT_PROFILE_COLOR_ID)
-  }
-  if (profile.color && isProfileColorId(profile.color)) {
-    return getProfileColorDefinition(profile.color)
-  }
-  return getProfileColorDefinition(pickDeterministicProfileColorId(profile.id))
 }
 
 function isCssHexColor(value: unknown): value is string {
@@ -891,7 +832,7 @@ function AppShell() {
   useLayoutDebug()
   const currentProfile = useCurrentProfile()
   const [windowContext, setWindowContext] = useState<PwaWindowContext>({ mode: 'browser' })
-  const profileColor = resolveCurrentProfileColor(currentProfile)
+  const profileColor = resolveProfileColor(currentProfile)
   const profileFrameStyle = React.useMemo(
     () => buildProfileFrameStyle(profileColor.hex, profileColor.id),
     [profileColor.hex, profileColor.id],
@@ -907,6 +848,7 @@ function AppShell() {
   const chatPanelOpen = chatPanel.mode !== 'closed'
   const rightPanelOpen = chatPanelOpen
   const isPwaWindow = windowContext.mode === 'pwa'
+  const privateBrowsing = currentProfile?.offTheRecord === true
   const handleToggleSidebar = useCallback(() => {
     setSidebarCollapsed((prev) => !prev)
   }, [])
@@ -931,11 +873,6 @@ function AppShell() {
   })
 
   useEffect(() => {
-    document.body.setAttribute('data-chat-open', String(rightPanelOpen))
-    return () => document.body.removeAttribute('data-chat-open')
-  }, [rightPanelOpen])
-
-  useEffect(() => {
     void window.browserShell.setTrafficLightsVisible(!(isPwaWindow || (isSidebar && sidebarCollapsed)))
   }, [isPwaWindow, isSidebar, sidebarCollapsed])
 
@@ -952,10 +889,11 @@ function AppShell() {
   // once in the same parent slot in both branches.
   return (
     <TabsContextProvider initialUrl={windowContext.mode === 'pwa' ? windowContext.url : undefined}>
-      <ActivePageTintFrameSync enabled={!isPwaWindow && !isSidebar} />
+      <ActivePageTintFrameSync enabled={!isPwaWindow && !isSidebar && !privateBrowsing} />
       <div
         className="window-frame"
         data-app-mode={windowContext.mode}
+        data-private-browsing={privateBrowsing ? 'true' : 'false'}
         data-tab-layout={tabLayout}
         data-sidebar-collapsed={isSidebar && sidebarCollapsed ? 'true' : 'false'}
         style={frameStyle}
@@ -1020,7 +958,7 @@ function AppShell() {
 
 // App-level shortcut handlers (theme + profile switching) live here
 // instead of in their feature components because:
-//   - they touch state owned at the App root (`useDarkMode`,
+//   - they touch state owned at the App root (`useAppearance`,
 //     `useProfiles`).
 //   - they are window-keydown style — every browser-shell window
 //     should respond to them regardless of which feature is mounted.
@@ -1028,8 +966,11 @@ function AppShell() {
 // co-located with their features via `useBrowserShortcut` in
 // `tabs-context.tsx` and `browser-top-bar.tsx`.
 function AppShortcuts({ children }: { children: React.ReactNode }) {
-  const { toggle: toggleTheme } = useDarkMode()
-  const { profiles, openProfileWindow } = useProfiles()
+  const { profiles, openProfileWindow, currentProfile } = useProfiles()
+  const privateBrowsing = currentProfile?.offTheRecord === true
+  const { toggle: toggleTheme } = useAppearance({
+    forceTheme: privateBrowsing ? 'dark' : undefined,
+  })
 
   const handlers = useMemo(() => {
     const map: Partial<Record<BrowserShortcutId, () => void>> = {
@@ -1049,6 +990,17 @@ function AppShortcuts({ children }: { children: React.ReactNode }) {
   return (
     <BrowserShortcutsProvider handlers={handlers}>
       {children}
+      <Toaster
+        className="browser-shell-toast-host"
+        position="bottom-right"
+        closeButton={false}
+        duration={4500}
+        expand={false}
+        gap={10}
+        offset={24}
+        mobileOffset={16}
+        containerAriaLabel="Notifications"
+      />
     </BrowserShortcutsProvider>
   )
 }
@@ -1060,7 +1012,9 @@ export default function App() {
         <ChatConversationsProvider>
           <ChatPanelProvider>
             <AppShortcuts>
-              <AppShell />
+              <AuthGate>
+                <AppShell />
+              </AuthGate>
             </AppShortcuts>
           </ChatPanelProvider>
         </ChatConversationsProvider>

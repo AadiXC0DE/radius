@@ -13,11 +13,12 @@ import { applyNewTabAccent } from './helpers/halo-color'
 function registerNewtabAccentBootstrap(): void {
   if (typeof window === 'undefined') return
   window.contentViewPage?.onMessage('profiles:updated', (payload) => {
+    const typedPayload = payload as { colorHex?: unknown; offTheRecord?: unknown } | null
     const colorHex =
-      typeof (payload as { colorHex?: unknown })?.colorHex === 'string'
-        ? (payload as { colorHex: string }).colorHex
+      typeof typedPayload?.colorHex === 'string'
+        ? typedPayload.colorHex
         : undefined
-    applyNewTabAccent(colorHex)
+    applyNewtabProfileState({ colorHex, offTheRecord: typedPayload?.offTheRecord === true })
   })
 }
 
@@ -27,8 +28,15 @@ registerNewtabAccentBootstrap()
  * Handler for the in-React `profiles:updated` channel; tints the halos behind
  * the prompt card the same way the chrome wash does.
  */
-export function handleNewtabAccentUpdate(
-  payload: { colorHex?: string | undefined },
+export function applyNewtabProfileState(
+  payload: { colorHex?: string | undefined; offTheRecord?: boolean | undefined },
 ): void {
   applyNewTabAccent(payload.colorHex)
+  document.documentElement.dataset.privateBrowsing = payload.offTheRecord === true ? 'true' : 'false'
+}
+
+export function handleNewtabAccentUpdate(
+  payload: { colorHex?: string | undefined; offTheRecord?: boolean | undefined },
+): void {
+  applyNewtabProfileState(payload)
 }

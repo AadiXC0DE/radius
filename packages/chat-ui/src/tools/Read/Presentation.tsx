@@ -19,6 +19,7 @@ export interface ReadToolPresentationProps {
   range?: ReadToolRange
   meta?: ReadToolMeta
   shimmerStyle?: React.CSSProperties
+  className?: string
   renderPath?: (displayName: string, path: string) => React.ReactNode
 }
 
@@ -30,10 +31,11 @@ export function ReadToolPresentation({
   range,
   meta,
   shimmerStyle,
+  className = 'flex min-w-0 items-center gap-1.5 text-xs text-(--browser-chrome-icon)',
   renderPath,
 }: ReadToolPresentationProps) {
   return (
-    <div className="flex min-w-0 items-center gap-1.5 text-xs text-(--browser-chrome-icon)">
+    <div className={className}>
       {active ? (
         <span style={shimmerStyle} className="flex min-w-0 items-center gap-1">
           <span className="shrink-0 text-(--chat-browser-accent)">{title}</span>

@@ -1,0 +1,147 @@
+import { app, BrowserWindow, ipcMain } from 'electron'
+
+import { getNativePasswordSavePromptBridge } from '@main/features/passwords/native-password-save-prompt-bridge'
+import {
+  PASSWORD_SAVE_PROMPT_HIDE_CHANNEL,
+  PASSWORD_SAVE_PROMPT_IS_NATIVE_AVAILABLE_CHANNEL,
+  PASSWORD_SAVE_PROMPT_SHOW_CHANNEL,
+  type PasswordSavePromptDecision,
+  type PasswordSavePromptHideRequest,
+  type PasswordSavePromptShowRequest,
+} from '@shared/password-save-prompt/contracts'
+
+interface ActivePasswordSavePrompt {
+  promptId: string
+  dismiss: () => void
+}
+
+function normalizeRect(rect: PasswordSavePromptShowRequest['overlayRect'] | undefined) {
+  return {
+    x: Math.max(0, Number(rect?.x) || 0),
+    y: Math.max(0, Number(rect?.y) || 0),
+    width: Math.max(1, Number(rect?.width) || 1),
+    height: Math.max(1, Number(rect?.height) || 1),
+  }
+}
+
+export function registerPasswordSavePromptHandlers(): void {
+  const bridge = getNativePasswordSavePromptBridge()
+  const activePrompts = new Map<string, ActivePasswordSavePrompt>()
+  const activePromptBySender = new Map<number, string>()
+
+  const dismissPrompt = (promptId: string): void => {
+    activePrompts.get(promptId)?.dismiss()
+  }
+
+  const dismissSenderPrompt = (senderId: number): void => {
+    const promptId = activePromptBySender.get(senderId)
+    if (promptId) dismissPrompt(promptId)
+  }
+
+  const dismissAllPrompts = (): void => {
+    for (const promptId of Array.from(activePrompts.keys())) {
+      dismissPrompt(promptId)
+    }
+  }
+
+  app.on('before-quit', dismissAllPrompts)
+  app.on('will-quit', dismissAllPrompts)
+
+  ipcMain.handle(PASSWORD_SAVE_PROMPT_IS_NATIVE_AVAILABLE_CHANNEL, (): boolean => {
+    return bridge.isAvailable()
+  })
+
+  ipcMain.handle(
+    PASSWORD_SAVE_PROMPT_HIDE_CHANNEL,
+    (event, request: PasswordSavePromptHideRequest): boolean => {
+      const promptId =
+        typeof request?.promptId === 'string' && request.promptId.length > 0
+          ? request.promptId
+          : activePromptBySender.get(event.sender.id)
+      if (promptId) dismissPrompt(promptId)
+      return true
+    },
+  )
+
+  ipcMain.handle(
+    PASSWORD_SAVE_PROMPT_SHOW_CHANNEL,
+    async (
+      event,
+      request: PasswordSavePromptShowRequest,
+    ): Promise<PasswordSavePromptDecision> => {
+      const sourceWindow = BrowserWindow.fromWebContents(event.sender)
+      if (!sourceWindow || sourceWindow.isDestroyed()) return 'dismiss'
+      if (!bridge.isAvailable()) return 'dismiss'
+
+      const sender = event.sender
+      const senderId = sender.id
+      const promptId =
+        typeof request?.promptId === 'string' && request.promptId.length > 0
+          ? request.promptId
+          : `password-save:${senderId}`
+
+      try {
+        dismissSenderPrompt(senderId)
+
+        return await new Promise<PasswordSavePromptDecision>((resolve) => {
+          let settled = false
+          let dismiss: () => void = () => {}
+
+          const cleanup = (): void => {
+            sender.removeListener('destroyed', dismiss)
+            sourceWindow.removeListener('close', dismiss)
+            sourceWindow.removeListener('blur', dismiss)
+            activePrompts.delete(promptId)
+            if (activePromptBySender.get(senderId) === promptId) {
+              activePromptBySender.delete(senderId)
+            }
+          }
+
+          const settle = (decision: PasswordSavePromptDecision): void => {
+            if (settled) return
+            settled = true
+            cleanup()
+            resolve(decision)
+          }
+
+          dismiss = (): void => {
+            try {
+              bridge.hidePasswordSavePrompt(promptId)
+            } catch (error) {
+              console.error('[browser-shell] password save prompt dismiss failed', error)
+            }
+            settle('dismiss')
+          }
+
+          activePrompts.set(promptId, { promptId, dismiss })
+          activePromptBySender.set(senderId, promptId)
+
+          sender.once('destroyed', dismiss)
+          sourceWindow.once('close', dismiss)
+          sourceWindow.once('blur', dismiss)
+
+          void bridge.showPasswordSavePrompt(
+            promptId,
+            sourceWindow.getNativeWindowHandle(),
+            {
+              ...request,
+              promptId,
+              origin: String(request?.origin ?? ''),
+              host: String(request?.host ?? ''),
+              username: String(request?.username ?? ''),
+              isUpdate: request?.isUpdate === true,
+              overlayRect: normalizeRect(request?.overlayRect),
+              appearance: request?.appearance === 'dark' ? 'dark' : 'light',
+            },
+          ).then(settle, (error) => {
+            console.error('[browser-shell] password save prompt bridge error', error)
+            settle('dismiss')
+          })
+        })
+      } catch (error) {
+        console.error('[browser-shell] password save prompt bridge error', error)
+        return 'dismiss'
+      }
+    },
+  )
+}

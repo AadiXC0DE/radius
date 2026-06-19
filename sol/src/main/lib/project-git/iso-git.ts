@@ -15,6 +15,13 @@ export const FALLBACK_DEFAULT_BRANCH_NAMES = ['main', 'master', 'trunk', 'develo
 
 const BINARY_SNIFF_BYTES = 8 * 1024
 const GIT_STATUS_TIMEOUT_MS = 5000
+const GIT_STATUS_MAX_BUFFER_BYTES = 16 * 1024 * 1024
+// Diff enumeration gets a much larger budget than status polling: a big change
+// set legitimately produces a lot of output and can take a while on a cold FS
+// cache. Tripping this budget used to silently reroute enumeration onto the
+// in-process isomorphic-git walk, which is exactly the slow path we must avoid.
+const GIT_DIFF_TIMEOUT_MS = 30_000
+const GIT_DIFF_MAX_BUFFER_BYTES = 64 * 1024 * 1024
 const PROJECT_GIT_TRACE_ENABLED = process.env.INSPECTOR_PROJECT_GIT_TRACE === '1'
 const alternateObjectDirsCache = new Map<string, Promise<string[]>>()
 
@@ -231,6 +238,20 @@ export function isOsNoisePath(filepath: string): boolean {
 
 export type BranchDiffStatus = 'added' | 'modified' | 'deleted'
 
+/** Exact `-U3` patch shape measured from hunk headers at enumerate time. */
+export interface PatchHunkStats {
+  /** Number of `@@` hunks in the unified=3 patch. */
+  hunkCount: number
+  /** Unified-view line rows: additions + deletions + patch context lines. */
+  lineRowCount: number
+  /**
+   * Collapsed-gap separators the diff renderer will draw: one per gap of
+   * hidden unchanged lines (every between-hunk gap, plus the leading gap
+   * unless the first hunk starts at the top of the file).
+   */
+  separatorCount: number
+}
+
 export interface BranchDiffWalkEntry {
   /** Path relative to the git root, forward-slash separated. */
   path: string
@@ -252,6 +273,8 @@ export interface BranchDiffWalkEntry {
   tooLarge?: boolean
   /** Why summary metadata says the body should not render. */
   renderBlockReason?: 'directory' | 'hard-file-limit'
+  /** Exact patch shape from enumerate-time hunk headers, when available. */
+  patchHunkStats?: PatchHunkStats | null
 }
 
 export type DiffWalkerSource =
@@ -332,12 +355,43 @@ export async function resolveBaseCommit(
   if (!baseOid) return { baseBranch, currentBranch, baseCommitOid: headOid }
 
   try {
-  const mergeBases = await git.findMergeBase({ fs: gitFs, dir, oids: [headOid, baseOid] })
-    const mergeBase = mergeBases[0] ?? baseOid
-    return { baseBranch, currentBranch, baseCommitOid: mergeBase }
+    const mergeBase = await findMergeBaseOid(dir, headOid, baseOid)
+    return { baseBranch, currentBranch, baseCommitOid: mergeBase ?? baseOid }
   } catch {
     return { baseBranch, currentBranch, baseCommitOid: baseOid }
   }
+}
+
+/**
+ * Merge-base of two commits, or `null` when they share no common ancestor.
+ *
+ * Native `git merge-base` first: isomorphic-git's `findMergeBase` walks commit
+ * history in-process and parses pack indexes in JS, which can block the main
+ * process for seconds on large repositories. isomorphic-git remains only as
+ * the fallback for machines without a `git` binary.
+ */
+async function findMergeBaseOid(
+  dir: string,
+  headOid: string,
+  baseOid: string,
+): Promise<string | null> {
+  try {
+    const stdout = await readGitOutput(dir, ['merge-base', headOid, baseOid], GIT_DIFF_OUTPUT_OPTIONS)
+    return stdout.trim() || null
+  } catch (error) {
+    // Exit code 1 with no output means "no common ancestor", not a failure.
+    if (isExecExitCode(error, 1)) return null
+    if (!isGitUnavailableError(error)) throw error
+    const mergeBases = await git.findMergeBase({ fs: gitFs, dir, oids: [headOid, baseOid] })
+    return mergeBases[0] ?? null
+  }
+}
+
+function isExecExitCode(error: unknown, exitCode: number): boolean {
+  return typeof error === 'object'
+    && error !== null
+    && 'code' in error
+    && (error as { code?: unknown }).code === exitCode
 }
 
 export async function resolveHeadCommit(dir: string): Promise<ResolvedHeadCommit> {
@@ -646,7 +700,7 @@ async function enumerateRawGitDiff({
     pathFilterSize: pathFilter?.size ?? 0,
   })
 
-  const [rawDiff, numstat] = await Promise.all([
+  const [rawDiff, numstat, patchText] = await Promise.all([
     readGitOutput(dir, [
       'diff',
       '--raw',
@@ -657,7 +711,7 @@ async function enumerateRawGitDiff({
       rightRef,
       '--',
       ...(scopePrefix ? [scopePrefix] : []),
-    ]),
+    ], GIT_DIFF_OUTPUT_OPTIONS),
     readGitOutput(dir, [
       'diff',
       '--numstat',
@@ -667,10 +721,17 @@ async function enumerateRawGitDiff({
       rightRef,
       '--',
       ...(scopePrefix ? [scopePrefix] : []),
-    ]),
+    ], GIT_DIFF_OUTPUT_OPTIONS),
+    readEnumeratePatchText(dir, ['diff', leftRef, rightRef], scopePrefix),
   ])
   const statsByPath = parseNumstatStats(numstat)
-  const entries = parseRawGitDiffEntries(rawDiff, statsByPath, scopePrefix, pathFilter)
+  const entries = parseRawGitDiffEntries(
+    rawDiff,
+    statsByPath,
+    scopePrefix,
+    pathFilter,
+    parsePatchHunkStats(patchText, statsByPath),
+  )
 
   traceProjectGit('raw-diff:success', {
     emittedCount: entries.length,
@@ -698,7 +759,7 @@ async function enumerateGitDiffCommand({
   traceProjectGit(`${traceName}:start`, { dir, scopePrefix, includeUntracked })
 
   const pathArgs = ['--', ...(scopePrefix ? [scopePrefix] : [])]
-  const [rawDiff, numstat, porcelainStatus] = await Promise.all([
+  const [rawDiff, numstat, porcelainStatus, patchText] = await Promise.all([
     readGitOutput(dir, [
       ...rawPrefixArgs,
       '--raw',
@@ -706,22 +767,25 @@ async function enumerateGitDiffCommand({
       '--no-renames',
       '--abbrev=40',
       ...pathArgs,
-    ]),
+    ], GIT_DIFF_OUTPUT_OPTIONS),
     readGitOutput(dir, [
       ...numstatPrefixArgs,
       '--numstat',
       '-z',
       '--no-renames',
       ...pathArgs,
-    ]),
-    includeUntracked ? readPorcelainStatus(dir) : Promise.resolve(''),
+    ], GIT_DIFF_OUTPUT_OPTIONS),
+    includeUntracked ? readPorcelainStatus(dir, GIT_DIFF_OUTPUT_OPTIONS) : Promise.resolve(''),
+    readEnumeratePatchText(dir, numstatPrefixArgs, scopePrefix),
   ])
 
+  const statsByPath = parseNumstatStats(numstat)
   const entries = parseRawGitDiffEntries(
     rawDiff,
-    parseNumstatStats(numstat),
+    statsByPath,
     scopePrefix,
     null,
+    parsePatchHunkStats(patchText, statsByPath),
   )
 
   if (includeUntracked) {
@@ -744,6 +808,7 @@ function parseRawGitDiffEntries(
   statsByPath: Map<string, DiffLineStats>,
   scopePrefix: string | null,
   pathFilter: Set<string> | null,
+  hunkStatsByPath: Map<string, PatchHunkStats> = new Map(),
 ): BranchDiffWalkEntry[] {
   const entries: BranchDiffWalkEntry[] = []
   const records = rawDiff.split('\0')
@@ -772,10 +837,91 @@ function parseRawGitDiffEntries(
       baseBlobOid: isNullGitOid(oldOid) ? null : oldOid,
       currentBlobOid: isNullGitOid(newOid) ? null : newOid,
       isBinary: stats?.isBinary ?? false,
+      patchHunkStats: hunkStatsByPath.get(filepath) ?? null,
     })
   }
 
   return entries
+}
+
+/**
+ * Patch text for enumerate-time hunk-header scanning. Best-effort: a failure
+ * (timeout, output cap on an enormous diff) only costs the optional
+ * patchHunkStats field, never the enumerate itself.
+ */
+function readEnumeratePatchText(
+  dir: string,
+  diffPrefixArgs: string[],
+  scopePrefix: string | null,
+): Promise<string> {
+  return readGitOutput(dir, [
+    '-c',
+    'core.quotepath=false',
+    ...diffPrefixArgs,
+    '--unified=3',
+    '--no-color',
+    '--no-renames',
+    '--',
+    ...(scopePrefix ? [scopePrefix] : []),
+  ], GIT_DIFF_OUTPUT_OPTIONS).catch(() => '')
+}
+
+const HUNK_HEADER_LINE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
+
+/**
+ * Measures the exact rendered shape of each file's unified=3 patch from its
+ * hunk headers. In `@@ -a,b +c,d @@`, `b` counts deletions + context lines,
+ * so `numstat additions + Σb` is exactly the unified-view line row count.
+ */
+function parsePatchHunkStats(
+  patchOutput: string,
+  statsByPath: Map<string, DiffLineStats>,
+): Map<string, PatchHunkStats> {
+  const hunkStatsByPath = new Map<string, PatchHunkStats>()
+  if (!patchOutput) return hunkStatsByPath
+
+  for (const section of splitGitDiffSections(patchOutput)) {
+    const path = extractDiffSectionPath(section)
+    if (!path || hunkStatsByPath.has(path)) continue
+    const stats = statsByPath.get(path)
+    if (!stats || stats.isBinary) continue
+
+    let hunkCount = 0
+    let oldLineTotal = 0
+    let firstHunkNewStart = 0
+    for (const line of section.split('\n')) {
+      const hunkHeader = line.match(HUNK_HEADER_LINE)
+      if (!hunkHeader) continue
+      hunkCount += 1
+      oldLineTotal += hunkHeader[2] !== undefined ? Number.parseInt(hunkHeader[2], 10) : 1
+      if (hunkCount === 1) firstHunkNewStart = Number.parseInt(hunkHeader[3], 10)
+    }
+    if (hunkCount === 0) continue
+
+    hunkStatsByPath.set(path, {
+      hunkCount,
+      lineRowCount: stats.additions + oldLineTotal,
+      // Hidden-gap separators: every between-hunk gap (unified=3 hunks merge
+      // when closer than that), plus the leading gap unless the first hunk
+      // starts at the top of the file.
+      separatorCount: hunkCount - (firstHunkNewStart <= 1 ? 1 : 0),
+    })
+  }
+  return hunkStatsByPath
+}
+
+function extractDiffSectionPath(section: string): string | null {
+  // Only scan the section header (everything before the first hunk); hunk
+  // body lines starting with `+++`/`---` must not be misread as headers.
+  const firstHunkIndex = section.indexOf('\n@@')
+  const header = firstHunkIndex === -1 ? section : section.slice(0, firstHunkIndex)
+  let deletedFilePath: string | null = null
+  for (const line of header.split('\n')) {
+    if (line.startsWith('+++ b/')) return line.slice('+++ b/'.length).replace(/\t.*$/, '')
+    if (line.startsWith('--- a/')) deletedFilePath = line.slice('--- a/'.length).replace(/\t.*$/, '')
+  }
+  // Deleted files have `+++ /dev/null`; fall back to the left-side path.
+  return deletedFilePath
 }
 
 interface DiffLineStats {
@@ -950,8 +1096,8 @@ async function walkTreePair({
       await walkTreePair({
         dir,
         filepath: childPath,
-        leftTreeOid: hasLeftTree ? leftEntry!.oid : null,
-        rightTreeOid: hasRightTree ? rightEntry!.oid : null,
+        leftTreeOid: hasLeftTree && leftEntry ? leftEntry.oid : null,
+        rightTreeOid: hasRightTree && rightEntry ? rightEntry.oid : null,
         scopePrefix,
         pathFilter,
         entries,
@@ -1122,6 +1268,118 @@ function isGitInternalPath(filepath: string): boolean {
     || filepath.includes('/.git/')
 }
 
+/**
+ * Produce per-file unified patches with one native `git diff` call for a
+ * batch of paths. Returns a map from git-relative path to its patch section
+ * (including the `diff --git` header). Paths git reports nothing for (e.g.
+ * reverted between enumerate and fetch) are absent from the map — callers
+ * fall back to the full-content path for those.
+ *
+ * Sections are matched to requested paths via exact `+++ b/<path>` /
+ * `--- a/<path>` lines against the known path set (`core.quotepath=false`
+ * keeps non-ASCII paths literal), which avoids guessing at the ambiguous
+ * `diff --git a/x b/x` header for paths containing spaces.
+ */
+/**
+ * Paths git ignores under `scopePath`, git-root-relative (directories carry
+ * a trailing slash). Traditional `--ignored` collapsing reports one entry
+ * per ignored directory (e.g. `node_modules/`) instead of its contents, so
+ * the result stays small even for enormous trees. Best-effort: failures
+ * return an empty list.
+ */
+export async function listGitIgnoredPaths(gitRoot: string, scopePath: string): Promise<string[]> {
+  try {
+    const output = await readGitOutput(gitRoot, [
+      '-c',
+      'core.quotepath=false',
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '--ignored',
+      '--untracked-files=normal',
+      '--',
+      scopePath,
+    ], GIT_DIFF_OUTPUT_OPTIONS)
+    const ignoredPaths: string[] = []
+    for (const record of output.split('\0')) {
+      if (record.startsWith('!! ')) ignoredPaths.push(record.slice(3))
+    }
+    return ignoredPaths
+  } catch {
+    return []
+  }
+}
+
+export async function readNativeDiffPatches(
+  dir: string,
+  diffPrefixArgs: string[],
+  gitRelPaths: string[],
+): Promise<Map<string, string>> {
+  const patchesByPath = new Map<string, string>()
+  if (gitRelPaths.length === 0) return patchesByPath
+
+  const output = await readGitOutput(dir, [
+    '-c',
+    'core.quotepath=false',
+    ...diffPrefixArgs,
+    '--unified=3',
+    '--no-color',
+    '--no-renames',
+    '--',
+    ...gitRelPaths,
+  ], GIT_DIFF_OUTPUT_OPTIONS)
+
+  const knownPaths = new Set(gitRelPaths)
+  for (const section of splitGitDiffSections(output)) {
+    const matchedPath = matchDiffSectionToPath(section, knownPaths)
+    if (matchedPath && !patchesByPath.has(matchedPath)) {
+      patchesByPath.set(matchedPath, section)
+    }
+  }
+  return patchesByPath
+}
+
+function splitGitDiffSections(output: string): string[] {
+  const sections: string[] = []
+  let start = output.startsWith('diff --git ') ? 0 : -1
+  let searchFrom = 0
+  while (true) {
+    const next = output.indexOf('\ndiff --git ', searchFrom)
+    if (next === -1) {
+      if (start >= 0) sections.push(output.slice(start))
+      return sections
+    }
+    if (start >= 0) sections.push(output.slice(start, next + 1))
+    start = next + 1
+    searchFrom = next + 1
+  }
+}
+
+function matchDiffSectionToPath(section: string, knownPaths: Set<string>): string | null {
+  // Only scan the section header (everything before the first hunk); hunk
+  // body lines starting with `+++`/`---` must not be misread as headers.
+  const firstHunkIndex = section.indexOf('\n@@')
+  const header = firstHunkIndex === -1 ? section : section.slice(0, firstHunkIndex)
+  for (const line of header.split('\n')) {
+    let candidate: string | null = null
+    if (line.startsWith('+++ b/')) candidate = line.slice('+++ b/'.length)
+    else if (line.startsWith('--- a/')) candidate = line.slice('--- a/'.length)
+    if (candidate !== null) {
+      const normalized = candidate.replace(/\t.*$/, '')
+      if (knownPaths.has(normalized)) return normalized
+    }
+  }
+  return null
+}
+
+/** True when a git patch section indicates binary content on either side. */
+export function isBinaryPatchSection(section: string): boolean {
+  const firstHunkIndex = section.indexOf('\n@@')
+  const header = firstHunkIndex === -1 ? section : section.slice(0, firstHunkIndex)
+  return header.includes('\nBinary files ') || header.includes('\nGIT binary patch')
+    || header.startsWith('Binary files ')
+}
+
 export async function listWorkdirChangedPaths(
   dir: string,
   scopePrefix: string | null = null,
@@ -1145,29 +1403,70 @@ export async function listWorkdirChangedPaths(
   return { paths: changed, totalPathCount: changed.size }
 }
 
-function readPorcelainStatus(dir: string): Promise<string> {
-  return readGitOutput(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
+function readPorcelainStatus(dir: string, options?: GitOutputOptions): Promise<string> {
+  return readGitOutput(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], options)
 }
 
-function readGitOutput(dir: string, args: string[]): Promise<string> {
+interface GitOutputOptions {
+  timeoutMs?: number
+  maxBufferBytes?: number
+}
+
+const GIT_DIFF_OUTPUT_OPTIONS: GitOutputOptions = {
+  timeoutMs: GIT_DIFF_TIMEOUT_MS,
+  maxBufferBytes: GIT_DIFF_MAX_BUFFER_BYTES,
+}
+
+/**
+ * True when the failure means the `git` binary itself could not run (not
+ * installed / not on PATH), as opposed to git running and failing.
+ */
+export function isGitUnavailableError(error: unknown): boolean {
+  return typeof error === 'object'
+    && error !== null
+    && 'code' in error
+    && (error as { code?: unknown }).code === 'ENOENT'
+}
+
+function readGitOutput(dir: string, args: string[], options: GitOutputOptions = {}): Promise<string> {
+  const timeoutMs = options.timeoutMs ?? GIT_STATUS_TIMEOUT_MS
+  const maxBufferBytes = options.maxBufferBytes ?? GIT_STATUS_MAX_BUFFER_BYTES
   return new Promise((resolvePromise, reject) => {
     execFile(
       'git',
       ['-C', dir, ...args],
       {
         encoding: 'utf8',
-        timeout: GIT_STATUS_TIMEOUT_MS,
-        maxBuffer: 16 * 1024 * 1024,
+        timeout: timeoutMs,
+        maxBuffer: maxBufferBytes,
       },
       (error, stdout) => {
         if (error) {
-          reject(error)
+          reject(describeGitCommandError(error, args, timeoutMs, maxBufferBytes))
           return
         }
         resolvePromise(stdout)
       },
     )
   })
+}
+
+function describeGitCommandError(
+  error: Error & { code?: unknown; killed?: boolean; signal?: NodeJS.Signals | null },
+  args: string[],
+  timeoutMs: number,
+  maxBufferBytes: number,
+): Error {
+  // These two failure modes surface in the diff panel UI; the raw execFile
+  // messages ("Command failed", "maxBuffer length exceeded") are unhelpful
+  // there. Mutate the message in place so `code` and friends stay intact for
+  // callers that classify the error (e.g. isGitUnavailableError).
+  if (error.killed && error.signal === 'SIGTERM') {
+    error.message = `git ${args[0]} took longer than ${Math.round(timeoutMs / 1000)}s and was stopped.`
+  } else if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+    error.message = `git ${args[0]} produced more than ${Math.round(maxBufferBytes / (1024 * 1024))} MB of output.`
+  }
+  return error
 }
 
 function addChangedPath(changed: Set<string>, filepath: string, scopePrefix: string | null): void {

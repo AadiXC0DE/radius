@@ -302,6 +302,7 @@ function TabsSidebarPinnedSectionComponent({
   const previousPinnedRectsRef = useRef(new Map<string, PinnedTileRect>())
   const activePinnedAnimationsRef = useRef(new Map<string, Animation>())
   const pendingPinnedMotionRemovalsRef = useRef(new Map<string, number>())
+  const wasTabDragInProgressRef = useRef(false)
   const setPinnedMotionElementRef = useCallback((slotId: string, element: HTMLElement | null) => {
     const pendingRemoval = pendingPinnedMotionRemovalsRef.current.get(slotId)
     if (pendingRemoval !== undefined) {
@@ -384,6 +385,7 @@ function TabsSidebarPinnedSectionComponent({
     const previousRects = previousPinnedRectsRef.current
     const nextRects = new Map<string, PinnedTileRect>()
     const activeAnimations = activePinnedAnimationsRef.current
+    const skipLayoutAnimation = !isTabDragInProgress && wasTabDragInProgressRef.current
 
     for (const [slotId, element] of pinnedMotionElementsRef.current) {
       if (!element.isConnected) {
@@ -398,6 +400,15 @@ function TabsSidebarPinnedSectionComponent({
       }
       const nextRect = pinnedTileRect(element)
       nextRects.set(slotId, nextRect)
+      if (skipLayoutAnimation) {
+        const animation = activeAnimations.get(slotId)
+        if (animation) {
+          animation.cancel()
+          activeAnimations.delete(slotId)
+        }
+        clearPinnedTileMotion(element)
+        continue
+      }
       const previousRect = previousRects.get(slotId)
       if (!previousRect) continue
 
@@ -446,7 +457,8 @@ function TabsSidebarPinnedSectionComponent({
     }
 
     previousPinnedRectsRef.current = nextRects
-  }, [pinnedLayoutSignature])
+    wasTabDragInProgressRef.current = isTabDragInProgress
+  }, [isTabDragInProgress, pinnedLayoutSignature])
 
   useLayoutEffect(() => {
     const pendingRemovals = pendingPinnedMotionRemovalsRef.current
@@ -482,7 +494,7 @@ function TabsSidebarPinnedSectionComponent({
               return (
                 <div
                   key="pinned-preview-placeholder"
-                  className="tabs-sidebar__pinned-placeholder"
+                  className="tabs-sidebar__pinned-tab tabs-sidebar__pinned-tab--preview"
                   aria-hidden="true"
                 />
               )

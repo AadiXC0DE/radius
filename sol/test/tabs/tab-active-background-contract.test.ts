@@ -64,22 +64,22 @@ test('pinned tab hover surfaces are suppressed while dragging a tab', () => {
 
   assert.match(
     stylesSource,
-    /\.tabs-sidebar:not\(\[data-tab-dragging='true'\]\)\s+\.tabs-sidebar__pinned-tab:hover,\s*\n\.tabs-sidebar__pinned-tab\[data-hovered='true'\]/,
+    /\.tabs-sidebar:not\(\[data-tab-dragging='true'\]\)\s+\.tabs-sidebar__pinned-tab:not\(\[data-active='true'\]\):hover,\s*\n\.tabs-sidebar__pinned-tab:not\(\[data-active='true'\]\)\[data-hovered='true'\]/,
     'sidebar pinned tab hover should be gated by the sidebar drag state',
   )
   assert.match(
     stylesSource,
-    /:root\.dark\s+\.tabs-sidebar:not\(\[data-tab-dragging='true'\]\)\s+\.tabs-sidebar__pinned-tab:hover,\s*\n:root\.dark\s+\.tabs-sidebar__pinned-tab\[data-hovered='true'\]/,
+    /:root\.dark\s+\.tabs-sidebar:not\(\[data-tab-dragging='true'\]\)\s+\.tabs-sidebar__pinned-tab:not\(\[data-active='true'\]\):hover,\s*\n:root\.dark\s+\.tabs-sidebar__pinned-tab:not\(\[data-active='true'\]\)\[data-hovered='true'\]/,
     'dark sidebar pinned tab hover should be gated by the sidebar drag state',
   )
   assert.match(
     stylesSource,
-    /\.profile-switcher-pill:not\(\[data-tab-dragging='true'\]\)\s+\.horizontal-pinned-tab:hover,\s*\n\.horizontal-pinned-tab\[data-hovered='true'\]/,
+    /\.profile-switcher-pill:not\(\[data-tab-dragging='true'\]\)\s+\.horizontal-pinned-tab:not\(\[data-active='true'\]\):hover,\s*\n\.horizontal-pinned-tab:not\(\[data-active='true'\]\)\[data-hovered='true'\]/,
     'horizontal pinned tab hover should be gated by the horizontal drag state',
   )
   assert.match(
     stylesSource,
-    /:root\.dark\s+\.profile-switcher-pill:not\(\[data-tab-dragging='true'\]\)\s+\.horizontal-pinned-tab:hover,\s*\n:root\.dark\s+\.horizontal-pinned-tab\[data-hovered='true'\]/,
+    /:root\.dark\s+\.profile-switcher-pill:not\(\[data-tab-dragging='true'\]\)\s+\.horizontal-pinned-tab:not\(\[data-active='true'\]\):hover,\s*\n:root\.dark\s+\.horizontal-pinned-tab:not\(\[data-active='true'\]\)\[data-hovered='true'\]/,
     'dark horizontal pinned tab hover should be gated by the horizontal drag state',
   )
 })
@@ -123,6 +123,21 @@ test('horizontal tab group outer radius is owned by the stable surface', () => {
   assert.doesNotMatch(collapsedActiveLabelRule, /border-(?:top|bottom)-right-radius:/)
 })
 
+test('tab group surfaces keep the default cursor', () => {
+  const stylesSource = readBrowserShellSource('src/renderer/shared/styles/browser-shell.css')
+  const sidebarGroupHeaderRule = cssRule(stylesSource, '.tabs-sidebar__group-header')
+  const sidebarGroupHeaderActiveRule = cssRule(stylesSource, '.tabs-sidebar__group-header:active')
+  const sidebarGroupToggleRule = cssRule(stylesSource, '.tabs-sidebar__group-toggle')
+  const horizontalGroupLabelRule = cssRule(stylesSource, '.tab-group-run__label')
+
+  assert.match(sidebarGroupHeaderRule, /cursor:\s*default;/)
+  assert.match(sidebarGroupHeaderActiveRule, /cursor:\s*default;/)
+  assert.match(sidebarGroupToggleRule, /cursor:\s*default;/)
+  assert.match(horizontalGroupLabelRule, /cursor:\s*default;/)
+  assert.doesNotMatch(sidebarGroupHeaderRule, /cursor:\s*(?:grab|grabbing|pointer);/)
+  assert.doesNotMatch(horizontalGroupLabelRule, /cursor:\s*pointer;/)
+})
+
 test('sidebar pressed surfaces are suppressed while dragging through another row', () => {
   const stylesSource = readBrowserShellSource('src/renderer/shared/styles/browser-shell.css')
 
@@ -152,7 +167,7 @@ test('sidebar group background is only exposed by active or drop-preview states'
   )
   assert.match(
     stylesSource,
-    /\.tabs-sidebar\[data-tab-dragging='true'\] \.tabs-sidebar__group-row--header\[data-active='true'\]:not\(\[data-pending-drop='true'\]\):not\(\[data-runtime-pending-drop='true'\]\) > \.tabs-sidebar__group-background-span\s*\{\s*opacity:\s*0;/,
+    /\.tabs-sidebar\[data-tab-dragging='true'\] \.tabs-sidebar__group-row--header\[data-active='true'\]:not\(\[data-dragging='true'\]\):not\(\[data-pending-drop='true'\]\):not\(\[data-runtime-pending-drop='true'\]\) > \.tabs-sidebar__group-background-span\s*\{\s*opacity:\s*0;/,
     'dragging should hide the base active group background unless the group is the live drop preview',
   )
 })

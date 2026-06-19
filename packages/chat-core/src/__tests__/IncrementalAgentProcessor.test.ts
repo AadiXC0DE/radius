@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { IncrementalAgentProcessor } from '../IncrementalAgentProcessor'
-import type { AgentThinkingEvent, AgentAssistantEvent, AgentToolCallEvent, AgentSystemEvent, AgentResultEvent, AgentEvent } from '../agent/types'
+import type { AgentThinkingEvent, AgentAssistantEvent, AgentToolCallEvent, AgentSystemEvent, AgentResultEvent, AgentErrorEvent, AgentEvent } from '../agent/types'
 import type { AssistantItem, InterleavedExploreItem } from '../agent/output-types'
 
 function processWithOpencode(events: AgentEvent[], opts?: { isStreaming?: boolean }) {
@@ -11,6 +11,11 @@ function processWithOpencode(events: AgentEvent[], opts?: { isStreaming?: boolea
 function processWithCodex(events: AgentEvent[], opts?: { isStreaming?: boolean }) {
   const processor = new IncrementalAgentProcessor()
   return processor.processEvents(events, { adapterId: 'codex', isStreaming: opts?.isStreaming ?? true })
+}
+
+function processWithPi(events: AgentEvent[], opts?: { isStreaming?: boolean }) {
+  const processor = new IncrementalAgentProcessor()
+  return processor.processEvents(events, { adapterId: 'pi', isStreaming: opts?.isStreaming ?? true })
 }
 
 describe('IncrementalAgentProcessor', () => {
@@ -189,6 +194,102 @@ describe('IncrementalAgentProcessor', () => {
 
       expect(explore.items.some(i => i.kind === 'thinking-segment')).toBe(true)
       expect(explore.items.some(i => i.kind === 'tool')).toBe(true)
+    })
+
+    it('edit tools stay in the current batch and group with following commands', () => {
+      const events: AgentEvent[] = [
+        {
+          type: 'tool_call', subtype: 'started', runId: 'run-1',
+          callId: 'edit-1', toolName: 'Edit', toolLabel: 'Editing',
+          args: { path: 'src/app.ts', old_string: 'old', new_string: 'new' },
+          tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+        } as AgentToolCallEvent,
+        {
+          type: 'tool_call', subtype: 'completed', runId: 'run-1',
+          callId: 'edit-1', toolName: 'Edit', toolLabel: 'Editing',
+          result: { success: { path: 'src/app.ts', diffString: '@@\n-old\n+new\n' } },
+          tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+        } as AgentToolCallEvent,
+        {
+          type: 'tool_call', subtype: 'completed', runId: 'run-1',
+          callId: 'cmd-1', toolName: 'Bash', toolLabel: 'Ran command',
+          args: { command: 'pnpm test' },
+          result: { success: { stdout: 'ok', exitCode: 0 } },
+        } as AgentToolCallEvent,
+      ]
+
+      const result = processWithOpencode(events)
+      const exploreItems = result.items.filter(i => i.kind === 'interleaved-explore') as InterleavedExploreItem[]
+      expect(exploreItems).toHaveLength(1)
+      const batchedTools = exploreItems[0].items.filter((item) => item.kind === 'tool')
+
+      expect(batchedTools.map((tool) => tool.callId)).toEqual(['edit-1', 'cmd-1'])
+      expect(batchedTools.find((tool) => tool.callId === 'edit-1')).toMatchObject({ status: 'completed' })
+      expect(result.items.some((item) => item.kind === 'tool' && item.callId === 'edit-1')).toBe(false)
+    })
+
+    it('Pi edit completions reuse started args and group with following commands', () => {
+      const events: AgentEvent[] = [
+        {
+          type: 'tool_call', subtype: 'started', runId: 'pi-run-1',
+          callId: 'pi-edit-1', toolName: 'edit', toolLabel: 'Editing src/app.ts',
+          args: {
+            path: 'src/app.ts',
+            edits: [{ oldText: 'old', newText: 'new' }],
+          },
+          tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+        } as AgentToolCallEvent,
+        {
+          type: 'tool_call', subtype: 'completed', runId: 'pi-run-1',
+          callId: 'pi-edit-1', toolName: 'edit', toolLabel: 'edit',
+          result: {
+            success: {
+              content: [{ type: 'text', text: 'Successfully replaced 1 block(s) in src/app.ts.' }],
+              details: {
+                diff: '@@\n-old\n+new\n',
+                firstChangedLine: 12,
+              },
+            },
+          },
+          tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+        } as AgentToolCallEvent,
+        {
+          type: 'tool_call', subtype: 'started', runId: 'pi-run-1',
+          callId: 'pi-bash-1', toolName: 'bash', toolLabel: 'Running pnpm test',
+          args: { command: 'pnpm test' },
+          tool: { kind: 'terminal', protocol: 'bash', isExploreLike: false, command: 'pnpm test' },
+        } as AgentToolCallEvent,
+        {
+          type: 'tool_call', subtype: 'completed', runId: 'pi-run-1',
+          callId: 'pi-bash-1', toolName: 'bash', toolLabel: 'bash',
+          result: {
+            success: {
+              content: [{ type: 'text', text: 'ok' }],
+              details: { exitCode: 0, stdout: 'ok', stderr: '' },
+            },
+          },
+          tool: { kind: 'terminal', protocol: 'bash', isExploreLike: false },
+        } as AgentToolCallEvent,
+      ]
+
+      const result = processWithPi(events)
+      const exploreItems = result.items.filter(i => i.kind === 'interleaved-explore') as InterleavedExploreItem[]
+      expect(exploreItems).toHaveLength(1)
+
+      const batchedTools = exploreItems[0].items.filter((item) => item.kind === 'tool')
+      expect(batchedTools.map((tool) => tool.callId)).toEqual(['pi-edit-1', 'pi-bash-1'])
+      expect(batchedTools.map((tool) => tool.status)).toEqual(['completed', 'completed'])
+
+      const editPayload = batchedTools[0].payload as {
+        args?: Record<string, unknown>
+        result?: { success?: { details?: { firstChangedLine?: number } } }
+      }
+      expect(editPayload.args).toEqual({
+        path: 'src/app.ts',
+        edits: [{ oldText: 'old', newText: 'new' }],
+      })
+      expect(editPayload.result?.success?.details?.firstChangedLine).toBe(12)
+      expect(result.items.some((item) => item.kind === 'tool' && item.callId === 'pi-edit-1')).toBe(false)
     })
 
     it('cancelled tool calls preserve args and structured errors for inspection', () => {
@@ -442,6 +543,64 @@ describe('IncrementalAgentProcessor', () => {
       expect((workItems[0].completedAtMs ?? 0) - (workItems[0].startedAtMs ?? 0)).toBe(8_000)
       expect(workItems[1].startedAtMs).toBe(postSteerWorkAt)
       expect(workItems[1].completedAtMs).toBe(turnCompletedAt)
+    })
+  })
+
+  describe('error event rendering model', () => {
+    it('preserves generic runtime error details for disclosure', () => {
+      const events: AgentEvent[] = [
+        {
+          type: 'error',
+          runId: 'run-1',
+          message: 'Provider request failed.',
+          details: {
+            status: 401,
+            code: 'invalid_token',
+          },
+          __adapter: 'pi',
+        } as AgentErrorEvent,
+      ]
+
+      const result = processWithPi(events)
+      const [error] = result.items.filter((item) => item.kind === 'error')
+
+      expect(error).toMatchObject({
+        kind: 'error',
+        message: 'Provider request failed.',
+        source: 'pi',
+        details: {
+          status: 401,
+          code: 'invalid_token',
+        },
+      })
+    })
+
+    it('deduplicates consecutive identical runtime errors within a run', () => {
+      const message = "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message."
+      const events: AgentEvent[] = [
+        {
+          type: 'error',
+          runId: 'run-1',
+          message,
+          __adapter: 'pi',
+        } as AgentErrorEvent,
+        {
+          type: 'error',
+          runId: 'run-1',
+          message,
+          __adapter: 'pi',
+        } as AgentErrorEvent,
+      ]
+
+      const result = processWithPi(events)
+      const errors = result.items.filter((item) => item.kind === 'error')
+
+      expect(errors).toHaveLength(1)
+      expect(errors[0]).toMatchObject({
+        kind: 'error',
+        message,
+        source: 'pi',
+      })
     })
   })
 

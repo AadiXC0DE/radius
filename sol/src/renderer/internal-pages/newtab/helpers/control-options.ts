@@ -1,6 +1,15 @@
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '@shared/chat/contracts'
-import type { DefaultChatAgent } from '@shared/settings/contracts'
-import { PI_CODEX_MODELS, PI_CODEX_DEFAULT_RUNTIME_MODEL_ID } from '@shared/pi/codex-models'
+import type { DefaultChatAgent, DefaultInferenceProvider } from '@shared/settings/contracts'
+import {
+  clampPiCodexIntelligenceLevelForRuntimeModel,
+  clampPiCodexSpeedForRuntimeModel,
+  defaultRuntimeModelForPiInferenceProvider,
+  getPiRuntimeModelsForProvider,
+  intelligenceOptionsForPiRuntimeModel,
+  shouldShowPiIntelligenceControl,
+  speedOptionsForPiRuntimeModel,
+} from '@shared/pi/codex-models'
+import { PI_DEFAULT_INFERENCE_PROVIDER_ID } from '@shared/pi/inference-providers'
 import {
   PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
   PI_CODEX_DEFAULT_SPEED,
@@ -49,12 +58,6 @@ export function isPlanModeAvailableForAgent(agent: DefaultChatAgent): boolean {
   return provider === 'pi'
 }
 
-export const MODEL_OPTIONS = PI_CODEX_MODELS.map((model) => model.label)
-export const DEFAULT_MODEL_OPTION =
-  PI_CODEX_MODELS.find((model) => model.runtimeModelId === PI_CODEX_DEFAULT_RUNTIME_MODEL_ID)?.label
-    ?? PI_CODEX_MODELS[0]?.label
-    ?? 'GPT-5.5'
-
 export type ModelOption = string
 export type IntelligenceOption = PiCodexIntelligenceLevel
 export type SpeedOption = PiCodexSpeed
@@ -64,30 +67,79 @@ export const SPEED_OPTIONS = PI_CODEX_SPEED_OPTIONS
 export const DEFAULT_INTELLIGENCE_OPTION = PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL
 export const DEFAULT_SPEED_OPTION = PI_CODEX_DEFAULT_SPEED
 
-const PRIMARY_MODEL_IDS = new Set(['gpt-5.5', 'gpt-5.4'])
-export const PRIMARY_MODEL_OPTIONS = PI_CODEX_MODELS
-  .filter((model) => PRIMARY_MODEL_IDS.has(model.modelId))
-  .map((model) => model.label)
-export const OTHER_MODEL_OPTIONS = PI_CODEX_MODELS
-  .filter((model) => !PRIMARY_MODEL_IDS.has(model.modelId))
-  .map((model) => model.label)
+export function modelOptionsForInferenceProvider(
+  provider: DefaultInferenceProvider,
+): readonly ModelOption[] {
+  return getPiRuntimeModelsForProvider(provider).map((model) => model.label)
+}
 
-const MODEL_ID_BY_LABEL = new Map(
-  PI_CODEX_MODELS.map((model) => [model.label, model.runtimeModelId]),
-)
+export function defaultModelOptionForInferenceProvider(
+  provider: DefaultInferenceProvider,
+): ModelOption {
+  const runtimeModelId = defaultRuntimeModelForPiInferenceProvider(provider)
+  const models = getPiRuntimeModelsForProvider(provider)
+  return models.find((model) => model.runtimeModelId === runtimeModelId)?.label
+    ?? models[0]?.label
+    ?? 'GPT-5.5'
+}
+
+export function primaryModelOptionsForInferenceProvider(
+  provider: DefaultInferenceProvider,
+): readonly ModelOption[] {
+  const models = getPiRuntimeModelsForProvider(provider)
+  const defaultRuntimeModelId = defaultRuntimeModelForPiInferenceProvider(provider)
+  const defaultModelLabel = models.find((model) => model.runtimeModelId === defaultRuntimeModelId)?.label
+  const featured = models
+    .filter((model) => model.rank === 'Default' || model.rank === 'Featured')
+    .map((model) => model.label)
+  const primary = featured.length > 0 ? featured : models.slice(0, 2).map((model) => model.label)
+  return defaultModelLabel
+    ? [defaultModelLabel, ...primary.filter((model) => model !== defaultModelLabel)]
+    : primary
+}
+
+export function otherModelOptionsForInferenceProvider(
+  provider: DefaultInferenceProvider,
+): readonly ModelOption[] {
+  const primaryModels = new Set(primaryModelOptionsForInferenceProvider(provider))
+  return getPiRuntimeModelsForProvider(provider)
+    .filter((model) => !primaryModels.has(model.label))
+    .map((model) => model.label)
+}
+
+export function fastModelOptionsForInferenceProvider(
+  provider: DefaultInferenceProvider,
+): readonly ModelOption[] {
+  return getPiRuntimeModelsForProvider(provider)
+    .filter((model) => model.supportsPrioritySpeed === true)
+    .map((model) => model.label)
+}
+
+export const MODEL_OPTIONS = modelOptionsForInferenceProvider(PI_DEFAULT_INFERENCE_PROVIDER_ID)
+export const DEFAULT_MODEL_OPTION = defaultModelOptionForInferenceProvider(PI_DEFAULT_INFERENCE_PROVIDER_ID)
+export const PRIMARY_MODEL_OPTIONS = primaryModelOptionsForInferenceProvider(PI_DEFAULT_INFERENCE_PROVIDER_ID)
+export const OTHER_MODEL_OPTIONS = otherModelOptionsForInferenceProvider(PI_DEFAULT_INFERENCE_PROVIDER_ID)
+
+function modelIdByLabelForProvider(provider: DefaultInferenceProvider): Map<ModelOption, string> {
+  return new Map(
+    getPiRuntimeModelsForProvider(provider).map((model) => [model.label, model.runtimeModelId]),
+  )
+}
 
 export function modelOptionsForAgent(_agent: DefaultChatAgent): readonly ModelOption[] {
   return MODEL_OPTIONS
 }
 
 export function modelIdForLabel(label: ModelOption): string
-export function modelIdForLabel(agent: DefaultChatAgent, label: ModelOption): string
+export function modelIdForLabel(provider: DefaultInferenceProvider, label: ModelOption): string
 export function modelIdForLabel(
-  agentOrLabel: DefaultChatAgent | ModelOption,
+  providerOrLabel: DefaultInferenceProvider | ModelOption,
   maybeLabel?: ModelOption,
 ): string {
-  const label = maybeLabel ?? agentOrLabel
-  return MODEL_ID_BY_LABEL.get(label) ?? PI_CODEX_DEFAULT_RUNTIME_MODEL_ID
+  const provider = maybeLabel ? providerOrLabel as DefaultInferenceProvider : PI_DEFAULT_INFERENCE_PROVIDER_ID
+  const label = maybeLabel ?? providerOrLabel
+  return modelIdByLabelForProvider(provider).get(label)
+    ?? defaultRuntimeModelForPiInferenceProvider(provider)
 }
 
 export function splitModelLabel(label: string): { version: string; detail: string } {
@@ -101,4 +153,30 @@ export function compactModelLabel(label: string): string {
 
 export function intelligenceLabelForId(id: IntelligenceOption): string {
   return INTELLIGENCE_OPTIONS.find((option) => option.id === id)?.label ?? 'Extra High'
+}
+
+export function intelligenceOptionsForModelId(runtimeModelId: string) {
+  return intelligenceOptionsForPiRuntimeModel(runtimeModelId)
+}
+
+export function speedOptionsForModelId(runtimeModelId: string) {
+  return speedOptionsForPiRuntimeModel(runtimeModelId)
+}
+
+export function shouldShowIntelligenceForModelId(runtimeModelId: string): boolean {
+  return shouldShowPiIntelligenceControl(runtimeModelId)
+}
+
+export function clampIntelligenceForModelId(
+  runtimeModelId: string,
+  level?: string | null,
+): IntelligenceOption {
+  return clampPiCodexIntelligenceLevelForRuntimeModel(runtimeModelId, level)
+}
+
+export function clampSpeedForModelId(
+  runtimeModelId: string,
+  speed?: string | null,
+): SpeedOption {
+  return clampPiCodexSpeedForRuntimeModel(runtimeModelId, speed)
 }

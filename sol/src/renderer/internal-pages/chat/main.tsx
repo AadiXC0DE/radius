@@ -6,6 +6,11 @@ import { createRoot } from 'react-dom/client'
 import { CHAT_PAGE, type ChatPageSnapshot } from '@shared/internal-pages/contracts/chat'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
+import {
+  applyInternalPagePrivateState,
+  applyInternalPageTheme,
+  registerInternalPageThemeBootstrap,
+} from '@renderer/lib/internal-pages/theme'
 import { SentryErrorBoundary } from '@renderer/lib/observability/SentryErrorBoundary'
 import NewTab from '../newtab/NewTab'
 import '@renderer/shared/styles/browser-shell.css'
@@ -13,6 +18,7 @@ import '@renderer/shared/styles/browser-shell.css'
 const CHAT_ROUTE_REPLACED_EVENT = 'browser-shell:chat-route-replaced'
 
 initSentryRenderer()
+registerInternalPageThemeBootstrap()
 
 document.documentElement.dataset.page = parseChatPageUrl(window.location.href) ? 'chat' : 'newtab'
 
@@ -59,6 +65,12 @@ function ChatInternalPage({ chatId }: { chatId: string }) {
   const [pendingUserMessages, setPendingUserMessages] = React.useState<PendingUserMessage[]>([])
   const dispatchedSeedRef = React.useRef<string | null>(null)
   const { post } = useContentViewPage(CHAT_PAGE, {
+    'theme:changed': ({ theme }) => {
+      applyInternalPageTheme(theme)
+    },
+    'profiles:updated': ({ offTheRecord }) => {
+      applyInternalPagePrivateState(offTheRecord === true)
+    },
     'chat:snapshot': (payload) => {
       if (payload.route.chatId !== chatId) return
       setSnapshot(payload)

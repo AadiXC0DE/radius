@@ -1,5 +1,5 @@
 import * as React from 'react'
-import type { MentionContextDescriptor } from '@inspector/contracts'
+import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-state'
 
@@ -8,6 +8,7 @@ export function usePendingSeedDispatch({
   pendingSeed,
   pendingSeedMentionContexts,
   pendingSeedHtmlContent,
+  pendingSeedImageAttachments,
   isStreaming,
   clearPendingSeedForBrowserTab,
   onSendSeed,
@@ -16,9 +17,15 @@ export function usePendingSeedDispatch({
   pendingSeed: string | null
   pendingSeedMentionContexts?: MentionContextDescriptor[]
   pendingSeedHtmlContent?: string
+  pendingSeedImageAttachments?: ChatAttachment[]
   isStreaming: boolean
   clearPendingSeedForBrowserTab: (browserTabId: number) => void
-  onSendSeed: (text: string, mentionContexts?: MentionContextDescriptor[], htmlContent?: string) => void
+  onSendSeed: (
+    text: string,
+    mentionContexts?: MentionContextDescriptor[],
+    htmlContent?: string,
+    imageAttachments?: ChatAttachment[],
+  ) => void
 }) {
   const seedDispatchedRef = React.useRef<string | null>(null)
 
@@ -29,7 +36,7 @@ export function usePendingSeedDispatch({
     if (isStreaming) return
     seedDispatchedRef.current = seedKey
     clearPendingSeedForBrowserTab(activeConversation.browserTabId)
-    onSendSeed(pendingSeed, pendingSeedMentionContexts, pendingSeedHtmlContent)
+    onSendSeed(pendingSeed, pendingSeedMentionContexts, pendingSeedHtmlContent, pendingSeedImageAttachments)
   }, [
     activeConversation.browserTabId,
     activeConversation.conversation.id,
@@ -39,6 +46,7 @@ export function usePendingSeedDispatch({
     onSendSeed,
     pendingSeed,
     pendingSeedHtmlContent,
+    pendingSeedImageAttachments,
     pendingSeedMentionContexts,
   ])
 }

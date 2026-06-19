@@ -1,18 +1,11 @@
-import type { WebContents } from 'electron'
-
 import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 
 import { agentTabsController } from '../agent-tabs/agent-tabs-controller.ts'
 import {
-  getAllTrackedWebContents,
-  rememberClaimedTargetWebContents,
-  rememberResolvedTargetWebContents,
-} from '../targets/browser-harness-targets.ts'
-import {
-  findBrowserHarnessTargetCandidate,
-  isBrowserHarnessDisallowedTargetUrl,
-  type BrowserHarnessTargetCandidate,
-} from '../targets/target-resolver.ts'
+  browserSessions,
+  findLiveWebContentsById,
+  isChatSurfaceUrl,
+} from '../session/index.ts'
 
 import {
   parseBrowserClaimTabInput,
@@ -20,19 +13,20 @@ import {
 } from './browser-harness-inputs.ts'
 import { normalizeBrowserHarnessTab } from './browser-harness-observation.ts'
 
+import { bindClaimedSnapshotToSession } from './session-tabs.ts'
 import {
-  agentTabTargetWebContentsId,
   agentTabsUnavailable,
   normalizeAgentTabSnapshot,
   observe,
 } from './shared.ts'
 
 /**
- * Backing implementation for the `browser_claim_tab` tool. Tries three
- * resolution paths in order: Agent Tabs claim -> targetId lookup against
- * tracked WebContents -> tabId/URL lookup in the current context. The
- * requested target must be a non-chat browser tab, but the current chat page
- * is allowed as the starting context.
+ * Backing implementation for the `browser_claim_tab` tool. One claim path:
+ * the renderer resolves and commits the tab-strip claim (group move, borrowed
+ * ownership) and the session binds the resolved WebContents as the durable
+ * active target. Chat surfaces are refused at claim time — the only URL-based
+ * target guard left in the harness. Without an active turn, an explicit
+ * `targetId` can still bind a live WebContents directly.
  */
 export async function claimTab(
   context: SolAgentHostBrowserHarnessContext | undefined,
@@ -41,44 +35,38 @@ export async function claimTab(
   const { tabId, browserTabId, targetId, url } = parseBrowserClaimTabInput(input)
   const live = await agentTabsController.claim(context, { tabId, browserTabId, targetId, url })
   if (live.ok && live.tab) {
-    const webContentsId = agentTabTargetWebContentsId(live.tab)
-    if (webContentsId === null) {
-      throw new Error('browser_claim_tab could not resolve a browser harness target for the requested Agent Tab.')
-    }
-    const resolved = getAllTrackedWebContents().find((candidate) => candidate.id === webContentsId && !candidate.isDestroyed())
-    if (!resolved) {
-      throw new Error('browser_claim_tab resolved an Agent Tab target that is no longer available.')
-    }
-    rememberClaimedTargetWebContents(context, resolved.id)
-    rememberResolvedTargetWebContents(context, resolved.id)
-    const target = normalizeBrowserHarnessTab(context, resolved)
+    const page = await bindClaimedSnapshotToSession(context, live.tab)
     return {
       ok: true,
-      claimed: normalizeAgentTabSnapshot(live.tab),
-      target,
-      observation: await observe(resolved, context),
+      claimed: {
+        ...normalizeAgentTabSnapshot(live.tab),
+        targetId: page.targetId,
+        targetWebContentsId: page.wc.id,
+        agentSelected: true,
+      },
+      target: normalizeBrowserHarnessTab(context, page.wc),
+      observation: await observe(page.wc, context),
     }
   }
   if (!live.ok) {
     if (!agentTabsUnavailable(live)) throw new Error(live.error)
   }
 
-  const candidates = getAllTrackedWebContents() as unknown as BrowserHarnessTargetCandidate[]
+  // No active turn: claim by explicit target id against tracked WebContents.
   if (targetId) {
     const webContentsId = parseBrowserHarnessTargetId(targetId)
     if (webContentsId === null) {
       throw new Error('browser_claim_tab targetId must be a target id such as wc:123.')
     }
-    const resolved = (candidates as unknown as WebContents[]).find((candidate) => candidate.id === webContentsId && !candidate.isDestroyed())
+    const resolved = findLiveWebContentsById(webContentsId)
     if (!resolved) {
       throw new Error('browser_claim_tab could not find a matching targetId.')
     }
-    if (isBrowserHarnessDisallowedTargetUrl(resolved.getURL())) {
+    if (isChatSurfaceUrl(resolved.getURL())) {
       throw new Error('browser_claim_tab cannot claim the chat page target.')
     }
-    rememberClaimedTargetWebContents(context, resolved.id)
-    rememberResolvedTargetWebContents(context, resolved.id)
-    const target = normalizeBrowserHarnessTab(context, resolved)
+    const page = browserSessions.for(context).bindWebContents(resolved, { context })
+    const target = normalizeBrowserHarnessTab(context, page.wc)
     return {
       ok: true,
       claimed: {
@@ -89,13 +77,15 @@ export async function claimTab(
         url: target.url,
       },
       target,
-      observation: await observe(resolved, context),
+      observation: await observe(page.wc, context),
     }
   }
   if (!context) {
     throw new Error('browser_claim_tab requires an active browser context.')
   }
 
+  // No active turn and no targetId: fall back to the context's open-tab
+  // snapshot. Tab ids in that snapshot are WebContents ids.
   const openTabs = context.openBrowserTabs ?? []
   const requested = openTabs.find((tab) => (
     (tabId && String(tab.tabId) === tabId) ||
@@ -105,26 +95,24 @@ export async function claimTab(
   if (!requested) {
     throw new Error('browser_claim_tab could not find a matching tab in the current Sol context.')
   }
-  if (isBrowserHarnessDisallowedTargetUrl(requested.url)) {
+  if (isChatSurfaceUrl(requested.url)) {
     throw new Error('browser_claim_tab cannot claim the chat page target.')
   }
 
+  const requestedId = Number(requested.tabId)
+  const resolved = Number.isSafeInteger(requestedId) && requestedId > 0
+    ? findLiveWebContentsById(requestedId)
+    : null
+  if (!resolved || isChatSurfaceUrl(resolved.getURL())) {
+    throw new Error('browser_claim_tab found the tab context but could not resolve a live target for it. Run browser_tabs to refresh available targets or claim by targetId from a current observation.')
+  }
   const claimContext: SolAgentHostBrowserHarnessContext = {
-    ...(context ?? {}),
+    ...context,
     currentBrowserTab: requested,
-    browserUrl: requested.url ?? context?.browserUrl,
+    browserUrl: requested.url ?? context.browserUrl,
   }
-  const resolved = findBrowserHarnessTargetCandidate(claimContext, candidates, {
-    requireCurrentTabUrlMatch: true,
-  })
-  if (!resolved) {
-    throw new Error('browser_claim_tab found the tab context but could not resolve a live target matching that tab URL. Run browser_tabs to refresh available targets or claim by targetId from a current observation.')
-  }
-  rememberClaimedTargetWebContents(context, resolved.id)
-  rememberClaimedTargetWebContents(claimContext, resolved.id)
-  rememberResolvedTargetWebContents(context, resolved.id)
-  const wc = resolved as unknown as WebContents
-  const target = normalizeBrowserHarnessTab(claimContext, wc)
+  const page = browserSessions.for(context).bindWebContents(resolved, { context })
+  const target = normalizeBrowserHarnessTab(claimContext, page.wc)
   return {
     ok: true,
     claimed: {
@@ -136,6 +124,6 @@ export async function claimTab(
       url: target.url,
     },
     target,
-    observation: await observe(wc, claimContext),
+    observation: await observe(page.wc, claimContext),
   }
 }

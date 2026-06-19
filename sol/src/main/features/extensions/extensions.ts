@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 
 import {
   app,
@@ -37,6 +37,7 @@ import {
 import { profileAllowsExtensionAccess } from '@shared/profiles/extension-access'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
+import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
 
 type ExtensionSession = Session & {
   extensions?: Extensions
@@ -72,13 +73,20 @@ function readState(): PersistedExtensionState {
 }
 
 function writeState(state: PersistedExtensionState): void {
-  const path = getStatePath()
-  mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, JSON.stringify(state, null, 2))
+  writeJsonAtomic(getStatePath(), state, { space: 2, trailingNewline: false })
 }
 
 function normalizeExtensionPath(path: string): string {
   return resolve(path)
+}
+
+export function persistExtensionPathForProfile(profileId: string, path: string): void {
+  const extensionPath = normalizeExtensionPath(path)
+  const state = readState()
+  const paths = new Set(state.profiles[profileId] ?? [])
+  paths.add(extensionPath)
+  state.profiles[profileId] = [...paths]
+  writeState(state)
 }
 
 function profileIdForWindow(window: BrowserWindow | null): string | null {
@@ -144,7 +152,7 @@ function installSessionListeners(ses: ExtensionSession): void {
   })
 }
 
-async function loadExtensionIntoSession(
+export async function loadExtensionIntoSession(
   profileId: string | null,
   ses: ExtensionSession,
   request: BrowserShellExtensionLoadRequest,
@@ -159,11 +167,7 @@ async function loadExtensionIntoSession(
     allowTemporarySession: Boolean(request.allowTemporarySession),
   })
   if (request.persist !== false && profileId) {
-    const state = readState()
-    const paths = new Set(state.profiles[profileId] ?? [])
-    paths.add(extensionPath)
-    state.profiles[profileId] = [...paths]
-    writeState(state)
+    persistExtensionPathForProfile(profileId, extensionPath)
   }
   return serializeExtension(extension)
 }

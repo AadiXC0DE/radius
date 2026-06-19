@@ -221,10 +221,10 @@ function enableChromeInternalPages(
   browserSession.setChromeWebUIEnabled?.(true)
   registerDisplayMediaForSession(browserSession)
   registerDownloadsForSession(browserSession, profileOrPartition)
-  // Mount the browser-shell:// internal pages catalog on this session.
+  // Mount the sol:// internal pages catalog on this session.
   // Awaiting is unnecessary for the rest of profile creation — the contentview
   // pages registration is idempotent and the scheme handler installs before
-  // any tab loads `browser-shell://` because tab construction is gated on the
+  // any tab loads `sol://` because tab construction is gated on the
   // window load that follows profile bootstrap.
   void registerInternalPagesForSession(browserSession)
   return browserSession.getBrowserProfile?.() ?? {}
@@ -421,6 +421,7 @@ export function importBrowserProfile(
     ...input.importOptions,
     cookies: false,
     passwords: false,
+    extensions: false,
   }
   return createOrImportProfileInternal(
     {

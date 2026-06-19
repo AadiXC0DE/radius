@@ -1,6 +1,11 @@
 import * as React from 'react';
 export function SystemNoticeView({ item }) {
     if (item.display === 'status') {
+        if (item.presentation === 'stopped') {
+            return (<output className="block border-b border-neutral-200/80 pb-2 text-right text-[15px] font-normal leading-6 text-neutral-500 dark:border-neutral-800/80 dark:text-neutral-400">
+          {item.message}
+        </output>);
+        }
         return (<div className="text-sm leading-6 text-neutral-400 dark:text-neutral-500">
         {item.message}
       </div>);

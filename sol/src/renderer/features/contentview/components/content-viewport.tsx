@@ -11,6 +11,10 @@ import {
   WEBSITE_KEYBINDING_EVENT,
   type WebsiteKeybindingEventDetail,
 } from '@renderer/lib/shortcuts/keybindings-state'
+import {
+  logShortcutDebug,
+  shouldLogShortcutAcceleratorDebug,
+} from '@renderer/lib/shortcuts/shortcut-debug'
 import { resolveSolWebUiBranding } from '@renderer/shared/browser-branding'
 import {
   recordBenchmarkDuration,
@@ -508,6 +512,13 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
           | WebsiteKeybindingEventDetail
           | undefined
         if (!payload?.accelerator) return
+        if (shouldLogShortcutAcceleratorDebug(payload.accelerator)) {
+          logShortcutDebug('contentview.keybinding-event', {
+            webContentsId: webContents.id,
+            accelerator: payload.accelerator,
+            defaultPrevented: Boolean(payload.defaultPrevented),
+          })
+        }
         window.dispatchEvent(
           new CustomEvent<WebsiteKeybindingEventDetail>(WEBSITE_KEYBINDING_EVENT, {
             detail: {

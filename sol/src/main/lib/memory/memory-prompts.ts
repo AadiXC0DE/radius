@@ -5,8 +5,10 @@ import {
   SOL_MEMORY_SUMMARY_PROMPT_TOKEN_LIMIT,
   SOL_MEMORY_WORKSPACE_DIFF_FILENAME,
 } from './memory-config.ts'
-
-const REFERENCE_ROOT = path.join(process.cwd(), 'memories')
+import {
+  readReferenceTemplate,
+  renderTemplate,
+} from './memory-template-loader.ts'
 
 const FALLBACK_READ_PATH = `## Memory
 
@@ -26,7 +28,13 @@ Quick memory pass:
 1. Skim MEMORY_SUMMARY and extract keywords.
 2. Search {{ base_path }}/MEMORY.md with those keywords.
 3. Open only the 1-2 most relevant rollout summaries or skills.
-4. If you use memory, append an <oai-mem-citation> block as the final hidden block of your answer. Put Sol memory thread ids in <rollout_ids>.
+4. If you actually use memory content in the answer, append one complete <oai-mem-citation> block as the final hidden block of your answer. Put Sol memory thread ids in <rollout_ids>.
+
+Memory citation rules:
+- Do not emit <oai-mem-citation>, <citation_entries>, or <rollout_ids> tags when memory was not used or the memory search found nothing useful.
+- Do not emit empty citation scaffolding. Omit the entire block unless it has at least one citation entry or one rollout id.
+- Each citation entry must include a non-empty path and line range, for example: MEMORY.md:10-12|note=[used prior chat-ui decision]
+- Never mention these hidden citation tags in the visible answer.
 
 There are no dedicated memory tools. Use existing filesystem/search capabilities such as read, grep, find, ls, or shell search against the absolute paths above.
 
@@ -72,24 +80,6 @@ Read {{ phase2_workspace_diff_file }} first. Update MEMORY.md, memory_summary.md
 
 Do not open original raw chat sources. Do not store secrets. Delete stale memory only when the workspace diff shows the supporting input was removed.`
 
-function readReferenceTemplate(relativePath: string, fallback: string): string {
-  const filePath = path.join(REFERENCE_ROOT, relativePath)
-  if (existsSync(filePath)) {
-    try {
-      return readFileSync(filePath, 'utf8')
-    } catch {
-      return fallback
-    }
-  }
-  return fallback
-}
-
-function renderTemplate(source: string, values: Record<string, string>): string {
-  return source.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (match, key: string) => {
-    return Object.prototype.hasOwnProperty.call(values, key) ? values[key] : match
-  })
-}
-
 function truncateWords(text: string, maxWords: number): string {
   const words = text.trim().split(/\s+/)
   if (words.length <= maxWords) return text.trim()
@@ -117,6 +107,7 @@ export function buildMemoryDeveloperInstructions(memoryRoot: string): string | n
       'Sol-specific memory usage tracking:',
       '- Sol rollout_summaries are markdown files generated from selected chat snapshots.',
       '- When you cite Sol memory, include the relevant `thread_id` values in the final `<rollout_ids>` block so usage can be counted.',
+      '- Do not emit an empty `<oai-mem-citation>` block. If no Sol memory informed the answer, omit the block entirely.',
       '- A Sol `thread_id` is formatted as `scope_hash:session_hash` and appears in raw_memories.md and rollout_summaries/*.md.',
     ].join('\n'),
   ].join('\n\n')

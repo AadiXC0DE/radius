@@ -23,9 +23,17 @@ const snapshotBridgePath = join(
   import.meta.dirname,
   '../../src/renderer/features/tabs/hooks/use-newtab-snapshot-bridge.ts',
 )
+const newtabHostBridgePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/internal-pages/newtab-host-bridge.ts',
+)
 const chatContractPath = join(
   import.meta.dirname,
   '../../src/shared/internal-pages/contracts/chat.ts',
+)
+const buildInternalPagesScriptPath = join(
+  import.meta.dirname,
+  '../../scripts/build-internal-pages.cjs',
 )
 const tabsContextPath = join(
   import.meta.dirname,
@@ -56,17 +64,31 @@ test('newtab model selector uses the Codex-style tiered runtime menu', async () 
 
   assert.match(newtabSource, /<NewtabModelMenu/)
   assert.doesNotMatch(newtabSource, /options=\{modelOptions\}/)
-  assert.match(newtabSource, /intelligenceLevel=\{intelligenceLevel\}/)
-  assert.match(newtabSource, /speed=\{speed\}/)
+  assert.match(newtabSource, /primaryModelOptions=\{primaryModelOptions\}/)
+  assert.match(newtabSource, /otherModelOptions=\{otherModelOptions\}/)
+  assert.match(newtabSource, /fastModelOptions=\{fastModelOptions\}/)
+  assert.match(newtabSource, /effectiveSpeed === 'fast' && selectedModelSupportsFastMode/)
+  assert.match(newtabSource, /modelIdForLabel\(defaultInferenceProvider, effectiveModelLabel\)/)
+  assert.match(newtabSource, /intelligenceLevel=\{effectiveIntelligenceLevel\}/)
+  assert.match(newtabSource, /speed=\{effectiveSpeed\}/)
   assert.match(newtabSource, /intelligenceLevel,/)
   assert.match(newtabSource, /speed,/)
 
   assert.match(menuSource, /Intelligence/)
-  assert.match(menuSource, /PRIMARY_MODEL_OPTIONS/)
-  assert.match(menuSource, /OTHER_MODEL_OPTIONS/)
+  assert.match(menuSource, /primaryModelOptions/)
+  assert.match(menuSource, /otherModelOptions/)
+  assert.match(menuSource, /fastModelOptions/)
+  assert.match(menuSource, /modelSupportsFastMode\(option\)/)
+  assert.match(menuSource, /fastSpeedEnabled && supportsFastMode/)
   assert.match(menuSource, /Other models/)
   assert.match(menuSource, /Speed/)
+  assert.match(newtabSource, /Cpu/)
+  assert.match(menuSource, /Cpu/)
+  assert.match(newtabSource, /Zap/)
+  assert.match(menuSource, /Zap/)
   assert.match(menuSource, /SPEED_SUBMENU_WIDTH = 248/)
+  assert.match(menuSource, /OTHER_MODELS_SUBMENU_MAX_HEIGHT = 320/)
+  assert.match(menuSource, /fixedPanelStyle\([\s\S]*OTHER_MODELS_SUBMENU_MAX_HEIGHT/)
 
   assert.match(cssSource, /\.newtab-tiered-menu\b/)
   assert.match(cssSource, /\.newtab-tiered-submenu\b/)
@@ -74,18 +96,42 @@ test('newtab model selector uses the Codex-style tiered runtime menu', async () 
   assert.match(cssSource, /border-radius:\s*18px;/)
 })
 
+test('newtab primary model menu includes the provider default model', async () => {
+  const controlSource = await readFile(
+    join(
+      import.meta.dirname,
+      '../../src/renderer/internal-pages/newtab/helpers/control-options.ts',
+    ),
+    'utf8',
+  )
+
+  assert.match(controlSource, /const defaultRuntimeModelId = defaultRuntimeModelForPiInferenceProvider\(provider\)/)
+  assert.match(controlSource, /\[defaultModelLabel, \.\.\.primary\.filter\(\(model\) => model !== defaultModelLabel\)\]/)
+})
+
 test('newtab first paint keeps the bundled agent identity internal', async () => {
-  const [newtabSource, hookSource, bridgeSource] = await Promise.all([
+  const [newtabSource, hookSource, snapshotBridgeSource, hostBridgeSource, contractSource] = await Promise.all([
     readFile(newtabPath, 'utf8'),
     readFile(snapshotHookPath, 'utf8'),
     readFile(snapshotBridgePath, 'utf8'),
+    readFile(newtabHostBridgePath, 'utf8'),
+    readFile(chatContractPath, 'utf8'),
   ])
 
   assert.match(newtabSource, /Ask anything/)
   assert.doesNotMatch(newtabSource, /Ask Pi anything/)
   assert.doesNotMatch(newtabSource, /Ask Codex anything/)
   assert.match(hookSource, /defaultChatAgent: 'Pi'/)
-  assert.match(bridgeSource, /DEFAULT_AGENT_FALLBACK: DefaultChatAgent = 'Pi'/)
+  assert.match(hookSource, /defaultInferenceProvider: PI_DEFAULT_INFERENCE_PROVIDER_ID/)
+  assert.match(snapshotBridgeSource, /DEFAULT_AGENT_FALLBACK: DefaultChatAgent = 'Pi'/)
+  assert.match(snapshotBridgeSource, /useDefaultInferenceProvider/)
+  assert.match(snapshotBridgeSource, /parsePiInferenceProviderId\(preferences\?\.defaultInferenceProvider\)/)
+  assert.match(hostBridgeSource, /fanOutInternalPageMessage\(wc, NEWTAB_GLOBAL_SNAPSHOT_CHANNEL, payload\)/)
+  assert.match(newtabSource, /\[NEWTAB_GLOBAL_SNAPSHOT_CHANNEL\]: \(payload\) =>/)
+  assert.match(newtabSource, /applyGlobalSnapshot\(payload\)/)
+  assert.match(hookSource, /applyGlobalSnapshot/)
+  assert.match(contractSource, /\[NEWTAB_GLOBAL_SNAPSHOT_CHANNEL\]: channel<NewtabGlobalSnapshot>\(\)/)
+  assert.match(contractSource, /\[NEWTAB_TAB_SNAPSHOT_CHANNEL\]: channel<NewtabTabSnapshot>\(\)/)
 })
 
 test('newtab hero uses the profile-tinted Sol logo instead of prompt copy', async () => {
@@ -104,6 +150,39 @@ test('newtab hero uses the profile-tinted Sol logo instead of prompt copy', asyn
   assertAnyCssBlockMatches(cssSource, '.newtab-title--logo', /animation:\s*newtabLogoRise/)
   assert.match(cssSource, /@keyframes\s+newtabLogoRise/)
   assert.match(cssSource, /prefers-reduced-motion:\s*reduce/)
+})
+
+test('newtab dark mode keeps the page background black without ambient halo wash', async () => {
+  const cssSource = await readFile(cssPath, 'utf8')
+
+  assert.match(
+    cssSource,
+    /:root\[data-page='newtab'\]\.dark,[\s\S]*?--newtab-bg:\s*#000000;/,
+  )
+  assert.match(
+    cssSource,
+    /:root\[data-page='newtab'\]\.dark \.newtab-root::before,[\s\S]*?:root\[data-page='newtab'\]\[data-theme='dark'\] \.newtab-root::after\s*\{\s*opacity:\s*0;/,
+  )
+  assert.match(
+    cssSource,
+    /:root\[data-start-chat-surface='true'\]\.dark,[\s\S]*?--newtab-bg:\s*#000000;/,
+  )
+  assert.doesNotMatch(cssSource, /--newtab-bg:\s*#0f0f14;/)
+})
+
+test('embedded start chat surface does not paint behind window glass', async () => {
+  const cssSource = await readFile(cssPath, 'utf8')
+  const startChatRootBackgroundSelectors = Array.from(
+    cssSource.matchAll(/([^{}]*:root\[data-start-chat-surface='true'\][^{}]*)\{[^}]*background\s*:/g),
+    (match) => match[1].trim(),
+  )
+
+  assert.deepEqual(startChatRootBackgroundSelectors, [])
+  assertAnyCssBlockMatches(
+    cssSource,
+    ".browser-chat-split-surface-layer[data-surface='start-chat']",
+    /background:\s*var\(--newtab-bg,\s*var\(--pane-bg-solid\)\);/,
+  )
 })
 
 test('newtab can toggle a home-directory terminal dock', async () => {
@@ -139,6 +218,13 @@ test('newtab command-o opens the project folder picker', async () => {
   assert.match(newtabSource, /sendNewtabAttachProject\(post\)/)
 })
 
+test('internal-page cache tracks sibling newtab source imported by chat', async () => {
+  const buildScriptSource = await readFile(buildInternalPagesScriptPath, 'utf8')
+
+  assert.match(buildScriptSource, /STAMP_VERSION = 2/)
+  assert.match(buildScriptSource, /'src\/renderer\/internal-pages'/)
+})
+
 test('newtab dropdown popups use one compact typography scale', async () => {
   const cssSource = await readFile(cssPath, 'utf8')
   const primaryTextSelectors = [
@@ -159,4 +245,31 @@ test('newtab dropdown popups use one compact typography scale', async () => {
 
   assertAnyCssBlockMatches(cssSource, '.newtab-tiered-menu-description', /font-size:\s*12px;/)
   assertAnyCssBlockMatches(cssSource, '.newtab-branch-item-meta', /font-size:\s*12px;/)
+})
+
+test('newtab floating menus keep a solid background when page tokens are unavailable', async () => {
+  const cssSource = await readFile(cssPath, 'utf8')
+  const standaloneMenuSurfaceSelectors = [
+    '.newtab-dropdown-menu',
+    '.newtab-project-dropdown',
+  ]
+
+  for (const selector of standaloneMenuSurfaceSelectors) {
+    assertAnyCssBlockMatches(
+      cssSource,
+      selector,
+      selector === '.newtab-dropdown-menu'
+        ? /background-color:\s*var\(--newtab-dropdown-bg,\s*#ffffff\);/
+        : /background:\s*var\(--newtab-popover-bg,\s*var\(--chat-input-bg,\s*#ffffff\)\);/,
+    )
+    assertAnyCssBlockMatches(cssSource, selector, /background-clip:\s*padding-box;/)
+  }
+
+  assert.match(cssSource, /--newtab-dropdown-bg:\s*#ffffff;/)
+  assert.match(cssSource, /--newtab-dropdown-bg:\s*#19191d;/)
+
+  assert.match(
+    cssSource,
+    /\.newtab-tiered-menu,\s*\.newtab-tiered-submenu,\s*\.newtab-tiered-nested-submenu\s*\{[\s\S]*?background:\s*var\(--newtab-popover-bg,\s*var\(--chat-input-bg,\s*#ffffff\)\);[\s\S]*?background-clip:\s*padding-box;/,
+  )
 })

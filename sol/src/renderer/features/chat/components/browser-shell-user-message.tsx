@@ -3,11 +3,23 @@ import {
   UserMessage,
 } from '@inspector/chat-ui/UserMessage'
 import type {
+  AttachedImageLike,
+  ExistingAttachmentEntry,
+  UserMessageAttachmentsFeature,
+} from '@inspector/chat-ui/UserMessage'
+import type {
   ChatInputModelOption,
   ChatScrollableTranscriptUserMessageRenderArgs,
 } from '@inspector/chat-ui'
+import type { ChatAttachment } from '@inspector/contracts'
 
 import { createBrowserShellChatInputExtensions } from '@renderer/features/chat/input/browser-shell-chat-input-extensions'
+import {
+  blobToDataUrl,
+  getStoredImageAttachmentDataUrl,
+  useBrowserShellImageAttachments,
+  type BrowserShellImageAttachment,
+} from '@renderer/features/chat/input/browser-shell-image-attachments'
 import {
   isRuntimeProvider,
   modelsForProvider,
@@ -34,6 +46,45 @@ const READ_ONLY_BUBBLE_EXTENSIONS = createBrowserShellChatInputExtensions({
   enableSlashCommands: false,
   enableBrowserTabMentions: false,
 })
+
+function toAttachedImageLike(attachment: BrowserShellImageAttachment): AttachedImageLike {
+  return {
+    id: attachment.id,
+    file: attachment.file,
+    previewUrl: attachment.previewUrl,
+    originalName: attachment.metadata.originalName,
+    status: attachment.status,
+    metadata: attachment.metadata,
+  }
+}
+
+async function materializeBrowserShellUserMessageAttachment(
+  attachment: ExistingAttachmentEntry | AttachedImageLike,
+): Promise<ChatAttachment> {
+  const storedDataUrl = attachment.id
+    ? await getStoredImageAttachmentDataUrl(attachment.id).catch(() => null)
+    : null
+
+  if ('file' in attachment) {
+    const metadata = attachment.metadata
+    const dataUrl = storedDataUrl
+      ?? await blobToDataUrl(attachment.file, attachment.file.type || metadata?.mimeType).catch(() => null)
+    return {
+      ...metadata,
+      id: metadata?.id ?? attachment.id,
+      originalName: metadata?.originalName ?? attachment.originalName,
+      mimeType: metadata?.mimeType ?? attachment.file.type,
+      size: metadata?.size ?? attachment.file.size,
+      createdAt: metadata?.createdAt ?? attachment.file.lastModified,
+      ...(dataUrl ? { dataUrl } : {}),
+    }
+  }
+
+  return {
+    ...attachment,
+    ...(attachment.dataUrl || storedDataUrl ? { dataUrl: attachment.dataUrl ?? storedDataUrl ?? undefined } : {}),
+  }
+}
 
 interface BrowserShellUserMessageProps {
   entry: UserMessageEntry
@@ -72,6 +123,22 @@ function BrowserShellUserMessageImpl({
   const initialModelOptions = isRuntimeProvider(provider)
     ? modelsForProvider(provider)
     : modelOptions
+  const imageAttachments = useBrowserShellImageAttachments()
+  const attachmentsFeature = React.useMemo<UserMessageAttachmentsFeature>(() => ({
+    attachments: imageAttachments.attachments.map(toAttachedImageLike),
+    readyAttachments: imageAttachments.readyAttachments.map(toAttachedImageLike),
+    hasPendingAttachments: imageAttachments.hasPendingAttachments,
+    handleRemoveAttachment: imageAttachments.removeAttachment,
+    clearAttachments: imageAttachments.clearAttachments,
+    isDragOver: imageAttachments.isDragOver,
+    handleDragEnter: imageAttachments.handleDragEnter,
+    handleDragOver: imageAttachments.handleDragOver,
+    handleDragLeave: imageAttachments.handleDragLeave,
+    handleDrop: imageAttachments.handleDrop,
+    handlePaste: imageAttachments.handlePaste,
+    addFiles: imageAttachments.addFiles,
+    materializeAttachment: materializeBrowserShellUserMessageAttachment,
+  }), [imageAttachments])
 
   return (
     <UserMessage
@@ -94,6 +161,7 @@ function BrowserShellUserMessageImpl({
       resolveAttachmentUrl={adapters.resolveAttachmentUrl}
       workspacePath={workspacePath}
       onResubmitMessage={adapters.onResubmitMessage}
+      attachmentsFeature={attachmentsFeature}
       visualStyle={args.visualStyle}
       editorExtensions={READ_ONLY_BUBBLE_EXTENSIONS}
     />

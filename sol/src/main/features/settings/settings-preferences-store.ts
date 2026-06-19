@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'fs'
+import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 
 import { app } from 'electron'
@@ -20,6 +20,7 @@ import {
   parsePiInferenceProviderId,
   PI_DEFAULT_INFERENCE_PROVIDER_ID,
 } from '@shared/pi/inference-providers'
+import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
 
 export type NativeSettingsPreferences = {
   themePreference: ThemePreference
@@ -35,6 +36,8 @@ export type NativeSettingsPreferences = {
   devServerPort: number | null
   agentCompletionSound: boolean
   shareChatTelemetry: boolean
+  hideReasoningEvents: boolean
+  disableExtensionNewtabOverrides: boolean
   arrowKeysMoveElement: boolean
   updateChannel: DesktopUpdateChannel
   shareContentData: boolean
@@ -54,8 +57,8 @@ function parseThemePreference(value: string | null | undefined): ThemePreference
   return 'system'
 }
 
-function parseTabLayoutPreference(value: unknown): TabLayoutPreference {
-  return value === 'sidebar' ? 'sidebar' : 'top-of-window'
+function parseTabLayoutPreference(_value: unknown): TabLayoutPreference {
+  return 'sidebar'
 }
 
 function isDefaultChatAgent(value: unknown): value is DefaultChatAgent {
@@ -78,7 +81,7 @@ function parseUpdateChannel(value: unknown): DesktopUpdateChannel {
 
 const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   themePreference: 'system',
-  tabLayout: 'top-of-window',
+  tabLayout: 'sidebar',
   devToolsMode: 'inline',
   suppressNextjsOverlay: false,
   enabledCursorModels: [],
@@ -90,6 +93,8 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   devServerPort: null,
   agentCompletionSound: false,
   shareChatTelemetry: true,
+  hideReasoningEvents: true,
+  disableExtensionNewtabOverrides: true,
   arrowKeysMoveElement: true,
   updateChannel: 'stable',
   shareContentData: true,
@@ -100,10 +105,19 @@ function getPreferencesPath(): string {
 }
 
 function sanitizePreferences(input: Partial<NativeSettingsPreferences> | null | undefined): NativeSettingsPreferences {
+  const legacyInput = input as Partial<NativeSettingsPreferences> & {
+    hideOpenAIReasoningEvents?: unknown
+  } | null | undefined
   const next = {
     ...DEFAULT_SETTINGS_PREFERENCES,
     ...(input ?? {}),
   }
+  const hideReasoningEvents =
+    typeof input?.hideReasoningEvents === 'boolean'
+      ? input.hideReasoningEvents
+      : typeof legacyInput?.hideOpenAIReasoningEvents === 'boolean'
+        ? legacyInput.hideOpenAIReasoningEvents
+        : true
 
   return {
     themePreference: parseThemePreference(input?.themePreference ?? next.themePreference ?? 'system'),
@@ -122,6 +136,10 @@ function sanitizePreferences(input: Partial<NativeSettingsPreferences> | null | 
       typeof next.devServerPort === 'number' && Number.isFinite(next.devServerPort) ? next.devServerPort : null,
     agentCompletionSound: Boolean(next.agentCompletionSound),
     shareChatTelemetry: Boolean(next.shareChatTelemetry),
+    hideReasoningEvents,
+    disableExtensionNewtabOverrides: typeof next.disableExtensionNewtabOverrides === 'boolean'
+      ? next.disableExtensionNewtabOverrides
+      : true,
     arrowKeysMoveElement: Boolean(next.arrowKeysMoveElement),
     updateChannel: parseUpdateChannel(next.updateChannel),
     shareContentData: Boolean(next.shareContentData),
@@ -160,6 +178,6 @@ export function updateNativeSettingsPreferences(
     ...updates,
   })
 
-  writeFileSync(getPreferencesPath(), JSON.stringify(next, null, 2), 'utf-8')
+  writeJsonAtomic(getPreferencesPath(), next, { space: 2, trailingNewline: false })
   return next
 }

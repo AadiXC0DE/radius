@@ -16,11 +16,26 @@ export const BROWSER_HARNESS_TOOL_NAMES = [
   'browser_claim_tab',
   'browser_run',
   'browser_save_skill',
-  'done',
 ] as const
 
 export type BrowserHarnessToolName = (typeof BROWSER_HARNESS_TOOL_NAMES)[number]
 
+// Site-specific harness tools. These are registered like the rest of the harness
+// surface but only *activated* (announced to the model) when the active tab is on
+// the matching site — see the `before_agent_start` gate in `index.ts`. Keeping
+// them out of `BROWSER_HARNESS_TOOL_NAMES` means they are never unconditionally
+// active, while still counting as harness tools for plan/memory-mode gating.
+export const FIGMA_BROWSER_TOOL_NAMES = ['figma_copy_svg'] as const
+
+export type FigmaBrowserToolName = (typeof FIGMA_BROWSER_TOOL_NAMES)[number]
+
+export function isFigmaBrowserToolName(toolName: string): boolean {
+  return (FIGMA_BROWSER_TOOL_NAMES as readonly string[]).includes(toolName)
+}
+
 export function isBrowserHarnessToolName(toolName: string): boolean {
-  return (BROWSER_HARNESS_TOOL_NAMES as readonly string[]).includes(toolName)
+  return (
+    (BROWSER_HARNESS_TOOL_NAMES as readonly string[]).includes(toolName) ||
+    (FIGMA_BROWSER_TOOL_NAMES as readonly string[]).includes(toolName)
+  )
 }

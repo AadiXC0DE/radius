@@ -9,6 +9,7 @@ export {
   type ToolHostMcpPendingToolCall,
   type ToolHostImage,
   type ToolHostPlanReply,
+  type OpenInEditor,
   type RenderOpenInEditor,
   type InspectorToolRenderers,
 } from './ToolHostContext'

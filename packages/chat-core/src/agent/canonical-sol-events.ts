@@ -126,6 +126,16 @@ function numberPayload(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
 
+function recordPayload(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined
+}
+
+function systemPresentationPayload(value: unknown): AgentSystemEvent['presentation'] | undefined {
+  return value === 'stopped' || value === 'provider-backoff' ? value : undefined
+}
+
 function isMemoryCitationPayload(value: unknown): value is AgentMemoryCitation {
   if (!value || typeof value !== 'object') return false
   const citation = value as Partial<AgentMemoryCitation>
@@ -145,6 +155,205 @@ function normalizeToolResult(result: unknown, status?: CanonicalSolEventStatus):
   }
   if (status === 'failed' || status === 'cancelled') return { error: result }
   return { success: result }
+}
+
+type NormalizedFilePatch = {
+  path: string
+  kind: 'add' | 'modify' | 'delete'
+  patch?: string
+  displayDiff?: string
+  firstChangedLine?: number
+  linesAdded?: number
+  linesRemoved?: number
+}
+
+function isFileEditTool(event: AgentToolCallEvent): boolean {
+  const kind = event.tool?.kind
+  if (kind === 'edit' || kind === 'write') return true
+  const haystack = `${event.toolName} ${event.toolLabel}`.toLowerCase()
+  return haystack.includes('applypatch')
+    || haystack.includes('apply_patch')
+    || /\b(edit|write|patch)\b/.test(haystack)
+}
+
+function toolSuccessPayload(result: unknown): Record<string, unknown> | undefined {
+  const resultRecord = recordPayload(result)
+  if (!resultRecord) return undefined
+  const success = recordPayload(resultRecord.success)
+  return success ?? resultRecord
+}
+
+function mergeToolDetails(payload: Record<string, unknown>): Record<string, unknown> {
+  const details = recordPayload(payload.details)
+  return details ? { ...payload, ...details } : payload
+}
+
+function normalizePatchPath(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  const normalized = value.trim().replace(/\\/g, '/').replace(/^\/+/, '')
+  if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../')) return ''
+  return normalized
+}
+
+function normalizePatchKind(value: unknown, payload: Record<string, unknown>): NormalizedFilePatch['kind'] {
+  if (value === 'add' || value === 'added' || value === 'new') return 'add'
+  if (value === 'delete' || value === 'deleted' || value === 'remove' || value === 'removed') return 'delete'
+  if (payload.newFile === true) return 'add'
+  if (payload.beforeFullFileContent === '' && typeof payload.afterFullFileContent === 'string') return 'add'
+  if (typeof payload.beforeFullFileContent === 'string' && typeof payload.afterFullFileContent !== 'string') return 'delete'
+  if (typeof payload.afterFullFileContent === 'string' && typeof payload.beforeFullFileContent !== 'string') return 'add'
+  return 'modify'
+}
+
+function splitPatchContentLines(content: string): string[] {
+  if (!content) return []
+  const withoutFinalNewline = content.endsWith('\n') ? content.slice(0, -1) : content
+  return withoutFinalNewline.split('\n')
+}
+
+function patchPathLabel(path: string, prefix: 'a' | 'b'): string {
+  return `${prefix}/${path.replace(/\t/g, ' ')}`
+}
+
+function createFullFilePatch(path: string, kind: 'add' | 'delete', content: string): string {
+  const lines = splitPatchContentLines(content)
+  const oldPath = kind === 'add' ? '/dev/null' : patchPathLabel(path, 'a')
+  const newPath = kind === 'delete' ? '/dev/null' : patchPathLabel(path, 'b')
+  const oldRange = kind === 'add' ? '0,0' : `1,${lines.length}`
+  const newRange = kind === 'delete' ? '0,0' : `1,${lines.length}`
+  const bodyPrefix = kind === 'add' ? '+' : '-'
+  const header = [
+    `diff --git ${patchPathLabel(path, 'a')} ${patchPathLabel(path, 'b')}`,
+    kind === 'add' ? 'new file mode 100644' : 'deleted file mode 100644',
+    `--- ${oldPath}`,
+    `+++ ${newPath}`,
+  ]
+  const hunk = lines.length > 0
+    ? [
+        `@@ -${oldRange} +${newRange} @@`,
+        ...lines.map((line) => `${bodyPrefix}${line}`),
+      ]
+    : []
+  return [...header, ...hunk, ''].join('\n')
+}
+
+function normalizeFirstChangedLine(value: number | undefined): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(1, Math.floor(value)) : 1
+}
+
+function lineNumberedDisplayDiffBody(displayDiff: string): { lines: string[]; firstOldLine?: number; firstNewLine?: number } | null {
+  const lines: string[] = []
+  let firstOldLine: number | undefined
+  let firstNewLine: number | undefined
+  for (const line of splitPatchContentLines(displayDiff)) {
+    const match = /^([+-])\s*(\d+)(?:\s(.*))?$/.exec(line)
+    if (!match) continue
+    const marker = match[1]
+    const lineNumber = Number.parseInt(match[2] ?? '', 10)
+    if (!Number.isFinite(lineNumber)) continue
+    const content = match[3] ?? ''
+    if (marker === '-') firstOldLine ??= lineNumber
+    if (marker === '+') firstNewLine ??= lineNumber
+    lines.push(`${marker}${content}`)
+  }
+  return lines.length > 0 ? { lines, firstOldLine, firstNewLine } : null
+}
+
+function createPatchFromDisplayDiff(
+  path: string,
+  kind: NormalizedFilePatch['kind'],
+  displayDiff: string | undefined,
+  firstChangedLine: number | undefined,
+): string | undefined {
+  if (!displayDiff || isUnifiedPatch(displayDiff)) return undefined
+  const body = lineNumberedDisplayDiffBody(displayDiff)
+  if (!body) return undefined
+  const additions = body.lines.filter((line) => line.startsWith('+')).length
+  const deletions = body.lines.filter((line) => line.startsWith('-')).length
+  const fallbackLine = normalizeFirstChangedLine(firstChangedLine)
+  const oldStart = body.firstOldLine ?? (additions > 0 && deletions === 0 ? Math.max(0, fallbackLine - 1) : fallbackLine)
+  const newStart = body.firstNewLine ?? fallbackLine
+  const oldRange = deletions > 0 ? `${oldStart},${deletions}` : `${oldStart},0`
+  const newRange = additions > 0 ? `${newStart},${additions}` : `${newStart},0`
+  const oldPath = kind === 'add' ? '/dev/null' : patchPathLabel(path, 'a')
+  const newPath = kind === 'delete' ? '/dev/null' : patchPathLabel(path, 'b')
+  const header = [
+    `diff --git ${patchPathLabel(path, 'a')} ${patchPathLabel(path, 'b')}`,
+    ...(kind === 'add' ? ['new file mode 100644'] : []),
+    ...(kind === 'delete' ? ['deleted file mode 100644'] : []),
+    `--- ${oldPath}`,
+    `+++ ${newPath}`,
+    `@@ -${oldRange} +${newRange} @@`,
+  ]
+  return [...header, ...body.lines, ''].join('\n')
+}
+
+function countPatchLines(patch: string | undefined, prefix: '+' | '-'): number | undefined {
+  if (!patch) return undefined
+  let count = 0
+  for (const line of patch.split('\n')) {
+    if (!line || line.startsWith('+++') || line.startsWith('---') || line.startsWith('@@')) continue
+    if (line.startsWith(prefix)) count += 1
+  }
+  return count
+}
+
+function isUnifiedPatch(value: string | undefined): boolean {
+  return Boolean(value?.trim() && /(^diff --git )|(^--- )|(^@@ )/m.test(value))
+}
+
+function filePatchFromPayload(payload: Record<string, unknown>): NormalizedFilePatch | null {
+  const mergedPayload = mergeToolDetails(payload)
+  const path = normalizePatchPath(mergedPayload.path ?? mergedPayload.file_path ?? mergedPayload.filePath)
+  if (!path) return null
+  const kind = normalizePatchKind(mergedPayload.kind ?? mergedPayload.status, mergedPayload)
+  const explicitPatch = stringPayload(mergedPayload.patch)
+    || (isUnifiedPatch(stringPayload(mergedPayload.diffString)) ? stringPayload(mergedPayload.diffString) : '')
+    || (isUnifiedPatch(stringPayload(mergedPayload.diff)) ? stringPayload(mergedPayload.diff) : '')
+  const displayDiff = stringPayload(mergedPayload.diff)
+    || stringPayload(mergedPayload.diffString)
+  const firstChangedLine = numberPayload(mergedPayload.firstChangedLine)
+  const beforeContent = typeof mergedPayload.beforeFullFileContent === 'string' ? mergedPayload.beforeFullFileContent : undefined
+  const afterContent = typeof mergedPayload.afterFullFileContent === 'string'
+    ? mergedPayload.afterFullFileContent
+    : typeof mergedPayload.content === 'string' && kind === 'add'
+      ? mergedPayload.content
+      : undefined
+  const patch = explicitPatch
+    || createPatchFromDisplayDiff(path, kind, displayDiff, firstChangedLine)
+    || (afterContent !== undefined && kind === 'add' ? createFullFilePatch(path, 'add', afterContent) : '')
+    || (beforeContent !== undefined && kind === 'delete' ? createFullFilePatch(path, 'delete', beforeContent) : '')
+    || undefined
+  const linesAdded = numberPayload(mergedPayload.linesAdded)
+    ?? numberPayload(mergedPayload.additions)
+    ?? countPatchLines(patch, '+')
+    ?? (kind === 'add' && afterContent !== undefined ? splitPatchContentLines(afterContent).length : undefined)
+  const linesRemoved = numberPayload(mergedPayload.linesRemoved)
+    ?? numberPayload(mergedPayload.deletions)
+    ?? countPatchLines(patch, '-')
+    ?? (kind === 'delete' && beforeContent !== undefined ? splitPatchContentLines(beforeContent).length : undefined)
+  return {
+    path,
+    kind,
+    ...(patch ? { patch } : {}),
+    ...(displayDiff && displayDiff !== patch ? { displayDiff } : {}),
+    ...(firstChangedLine !== undefined ? { firstChangedLine } : {}),
+    ...(linesAdded !== undefined ? { linesAdded } : {}),
+    ...(linesRemoved !== undefined ? { linesRemoved } : {}),
+  }
+}
+
+function filePatchesFromToolEvent(event: AgentToolCallEvent): NormalizedFilePatch[] {
+  if (event.subtype !== 'completed' || !isFileEditTool(event)) return []
+  const success = toolSuccessPayload(event.result)
+  if (!success) return []
+  const args = recordPayload(event.args) ?? {}
+  const files = Array.isArray(success.files)
+    ? success.files.map(recordPayload).filter((file): file is Record<string, unknown> => Boolean(file))
+    : [{ ...args, ...success }]
+  return files
+    .map(filePatchFromPayload)
+    .filter((file): file is NormalizedFilePatch => file !== null)
 }
 
 export function projectCanonicalSolEventToAgentEvents(event: CanonicalSolAgentEvent): AgentEvent[] {
@@ -171,10 +380,12 @@ export function projectCanonicalSolEventToAgentEvents(event: CanonicalSolAgentEv
     }
 
     case 'turn.error': {
+      const details = recordPayload(event.payload.details)
       const error: AgentErrorEvent = {
         ...base,
         type: 'error',
         message: stringPayload(event.payload.message, 'Agent turn failed.'),
+        ...(details ? { details } : {}),
       }
       return [error]
     }
@@ -301,12 +512,16 @@ export function projectCanonicalSolEventToAgentEvents(event: CanonicalSolAgentEv
       return []
 
     case 'system.notice': {
+      const presentation = systemPresentationPayload(event.payload.presentation)
+      const details = recordPayload(event.payload.details)
       const system: AgentSystemEvent = {
         ...base,
         type: 'system',
         level: (event.payload.level as AgentSystemEvent['level']) ?? 'info',
         message: stringPayload(event.payload.message),
         display: event.payload.display === 'status' ? 'status' : 'notice',
+        ...(presentation ? { presentation } : {}),
+        ...(details ? { details } : {}),
       }
       return [system]
     }
@@ -402,7 +617,14 @@ export function agentEventToCanonicalSolEvents(
       const payload = eventToolPayload(event)
       if (event.subtype === 'streaming') return [mk('tool.output.delta', payload, 'running', event.callId)]
       if (event.subtype === 'completed' || event.subtype === 'cancelled' || event.subtype === 'skipped') {
-        return [mk('tool.completed', payload, event.subtype === 'cancelled' || event.subtype === 'skipped' ? 'cancelled' : 'completed', event.callId)]
+        const completed = mk('tool.completed', payload, event.subtype === 'cancelled' || event.subtype === 'skipped' ? 'cancelled' : 'completed', event.callId)
+        if (event.subtype !== 'completed') return [completed]
+        const filePatchEvents = filePatchesFromToolEvent(event).map((file) => mk('file.patch.updated', {
+          toolId: event.callId,
+          toolName: event.toolName,
+          file,
+        }, 'completed', event.callId))
+        return [completed, ...filePatchEvents]
       }
       return [mk('tool.started', payload, event.subtype === 'pending' ? 'blocked' : 'running', event.callId)]
     }
@@ -420,10 +642,19 @@ export function agentEventToCanonicalSolEvents(
       return [mk('turn.completed', { exitCode: event.exitCode }, event.exitCode && event.exitCode !== 0 ? 'failed' : 'completed')]
 
     case 'system':
-      return [mk('system.notice', { level: event.level, message: event.message, display: event.display })]
+      return [mk('system.notice', {
+        level: event.level,
+        message: event.message,
+        display: event.display,
+        ...(event.presentation ? { presentation: event.presentation } : {}),
+        ...(event.details ? { details: event.details } : {}),
+      })]
 
     case 'error':
-      return [mk('turn.error', { message: event.message }, 'failed')]
+      return [mk('turn.error', {
+        message: event.message,
+        ...(event.details ? { details: event.details } : {}),
+      }, 'failed')]
 
     case 'log': {
       const payload: Record<string, unknown> = {

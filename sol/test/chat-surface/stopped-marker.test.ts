@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import test from 'node:test'
+
+import {
+  buildStoppedChatStatusMessage,
+  buildStoppedChatStatusNoticePayload,
+  getStoppedChatStatusEventId,
+} from '../../src/shared/chat/stopped-turn.ts'
+import * as canonicalSolEventsModule from '../../../packages/chat-core/src/agent/canonical-sol-events.ts'
+import * as solEventReducerModule from '../../../packages/chat-core/src/agent/sol-event-reducer.ts'
+
+const solRoot = join(import.meta.dirname, '../..')
+const canonicalSolEvents = (
+  canonicalSolEventsModule as typeof canonicalSolEventsModule & { default?: typeof canonicalSolEventsModule }
+).default ?? canonicalSolEventsModule
+const solEventReducer = (
+  solEventReducerModule as typeof solEventReducerModule & { default?: typeof solEventReducerModule }
+).default ?? solEventReducerModule
+const { createCanonicalSolAgentEvent } = canonicalSolEvents
+const { SolAgentEventReducer } = solEventReducer
+
+test('stopped chat status message uses compact transcript duration copy', () => {
+  assert.equal(buildStoppedChatStatusMessage(272_000), 'You stopped after 4m 32s')
+  assert.equal(buildStoppedChatStatusMessage(undefined), 'You stopped')
+  assert.deepEqual(buildStoppedChatStatusNoticePayload(9_000), {
+    level: 'info',
+    message: 'You stopped after 9s',
+    display: 'status',
+    presentation: 'stopped',
+  })
+  assert.equal(getStoppedChatStatusEventId('turn-1'), 'turn-1:stopped-status')
+})
+
+test('stopped marker remains in transcript reducer state after the next turn starts', () => {
+  const conversationId = `conversation-${Date.now()}`
+  const reducer = new SolAgentEventReducer()
+
+  reducer.apply(
+    [
+      createCanonicalSolAgentEvent({
+        conversationId,
+        turnId: 'turn-1',
+        seq: 1,
+        kind: 'turn.started',
+        runId: 'run-1',
+      }),
+      createCanonicalSolAgentEvent({
+        conversationId,
+        turnId: 'turn-1',
+        seq: 2,
+        kind: 'system.notice',
+        status: 'cancelled',
+        runId: 'run-1',
+        payload: {
+          level: 'info',
+          message: buildStoppedChatStatusMessage(9_000),
+          display: 'status',
+          presentation: 'stopped',
+        },
+      }),
+    ],
+    { isStreaming: false },
+  )
+
+  const stoppedSnapshot = reducer.getState()
+  const stoppedItem = stoppedSnapshot.agentRuns[0]?.items.find((item) => item.kind === 'system')
+  assert.equal(stoppedItem?.kind, 'system')
+  if (stoppedItem?.kind === 'system') {
+    assert.equal(stoppedItem.message, 'You stopped after 9s')
+    assert.equal(stoppedItem.presentation, 'stopped')
+  }
+
+  reducer.apply([
+    createCanonicalSolAgentEvent({
+      conversationId,
+      turnId: 'turn-2',
+      seq: 1,
+      kind: 'turn.started',
+      runId: 'run-2',
+    }),
+  ])
+
+  const nextTurnSnapshot = reducer.getState()
+  const retainedStoppedItem = nextTurnSnapshot.agentRuns[0]?.items.find((item) => item.kind === 'system')
+  assert.equal(retainedStoppedItem?.kind, 'system')
+  if (retainedStoppedItem?.kind === 'system') {
+    assert.equal(retainedStoppedItem.message, 'You stopped after 9s')
+    assert.equal(retainedStoppedItem.presentation, 'stopped')
+  }
+})
+
+test('renderer stop action stores a status event in transcript state', async () => {
+  const source = await readFile(
+    join(solRoot, 'src/renderer/features/chat/host/browser-shell-sol-turn-store.ts'),
+    'utf8',
+  )
+  const applyIndex = source.indexOf('session.reducer.apply([')
+  const noticeIndex = source.indexOf("kind: 'system.notice'", applyIndex)
+  const eventIdIndex = source.indexOf('getStoppedChatStatusEventId(activeTurnId)', applyIndex)
+  const stoppedPayloadIndex = source.indexOf('buildStoppedChatStatusNoticePayload(durationMs)', noticeIndex)
+  const publishIndex = source.indexOf('this.publish(session, { immediate: true })', stoppedPayloadIndex)
+
+  assert.ok(applyIndex > 0)
+  assert.ok(eventIdIndex > applyIndex)
+  assert.ok(noticeIndex > applyIndex)
+  assert.ok(stoppedPayloadIndex > noticeIndex)
+  assert.ok(publishIndex > stoppedPayloadIndex)
+})
+
+test('chat turn service persists stopped status before completed history is collected', async () => {
+  const source = await readFile(join(solRoot, 'src/main/lib/chat/chat-turn-service.ts'), 'utf8')
+  const stoppedStatusIndex = source.indexOf("appendServiceEvent(active, 'system.notice'")
+  const stoppedPayloadIndex = source.indexOf('buildStoppedChatStatusNoticePayload(endPayload.durationMs)')
+  const eventIdIndex = source.indexOf('getStoppedChatStatusEventId(active.turnId)', stoppedPayloadIndex)
+  const completedHistoryEventsIndex = source.indexOf('const events = this.journal.getEventsAfter(active.turnId, 0)')
+
+  assert.ok(stoppedStatusIndex > 0)
+  assert.ok(stoppedPayloadIndex > stoppedStatusIndex)
+  assert.ok(eventIdIndex > stoppedPayloadIndex)
+  assert.ok(completedHistoryEventsIndex > eventIdIndex)
+})

@@ -52,6 +52,23 @@ export const BrowserTabsParams: JsonSchema = {
   properties: {},
 }
 
+export const FigmaCopySvgParams: JsonSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    nodeUrl: {
+      type: 'string',
+      description:
+        'Optional figma.com node URL (with ?node-id=…) to select before exporting. If omitted, the currently selected node is exported.',
+    },
+    savePath: {
+      type: 'string',
+      description:
+        'Optional absolute file path to write the SVG to. If omitted, the SVG is written to a temp file and the path is returned.',
+    },
+  },
+}
+
 export const BrowserClaimTabParams: JsonSchema = {
   type: 'object',
   additionalProperties: false,
@@ -92,13 +109,5 @@ export const BrowserSaveSkillParams: JsonSchema = {
     name: { type: 'string' },
     domain: { type: 'string' },
     content: { type: 'string' },
-  },
-}
-
-export const DoneParams: JsonSchema = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    message: { type: 'string' },
   },
 }

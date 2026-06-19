@@ -12,6 +12,13 @@ function readAddressBarSource(): string {
   )
 }
 
+function readAddressBarOverlaysSource(): string {
+  return readFileSync(
+    resolve(repoRoot, 'src/renderer/features/navigation/components/address-bar-overlays.tsx'),
+    'utf8',
+  )
+}
+
 function readOmnibarContractsSource(): string {
   return readFileSync(
     resolve(repoRoot, 'src/shared/omnibar-overlay/contracts.ts'),
@@ -68,14 +75,46 @@ test('address bar surface stays transparent until hover', () => {
   assert.doesNotMatch(source, /backgroundColor:\s*['"]color-mix\(in srgb, var\(--theme-surface-input\)/)
 })
 
+test('address bar collapsed text reserves descender line-height', () => {
+  const source = readAddressBarOverlaysSource()
+
+  assert.match(source, /text-\[13px\] font-normal leading-\[17px\]/)
+  assert.doesNotMatch(source, /text-\[13px\] font-normal leading-none/)
+})
+
+test('native omnibar input font matches collapsed address bar text size', () => {
+  const addressBarOverlays = readAddressBarOverlaysSource()
+  const nativeOmnibarOverlay = readNativeOverlaySource()
+
+  assert.match(addressBarOverlays, /text-\[13px\] font-normal/)
+  assert.match(nativeOmnibarOverlay, /kOmnibarInputFontSize = 13\.0;/)
+  assert.match(nativeOmnibarOverlay, /self\.textField\.font = \[NSFont systemFontOfSize:kOmnibarInputFontSize weight:NSFontWeightRegular\]/)
+  assert.match(nativeOmnibarOverlay, /self\.scopeLabel\.font = \[NSFont systemFontOfSize:kOmnibarInputFontSize weight:NSFontWeightRegular\]/)
+  assert.doesNotMatch(nativeOmnibarOverlay, /kOmnibarInputFontSize = 15\.0;/)
+})
+
+test('native omnibar recommendations use the same regular 13pt typography', () => {
+  const nativeOmnibarOverlay = readNativeOverlaySource()
+
+  assert.match(nativeOmnibarOverlay, /kOmnibarSuggestionFontSize = kOmnibarInputFontSize;/)
+  assert.match(nativeOmnibarOverlay, /_titleLabel\.font = \[NSFont systemFontOfSize:kOmnibarSuggestionFontSize weight:NSFontWeightRegular\]/)
+  assert.match(nativeOmnibarOverlay, /NSFont\* titleRegularFont = \[NSFont systemFontOfSize:kOmnibarSuggestionFontSize weight:NSFontWeightRegular\]/)
+  assert.match(nativeOmnibarOverlay, /NSFont\* titleMatchFont = titleRegularFont;/)
+  assert.match(nativeOmnibarOverlay, /NSFontAttributeName: \[NSFont systemFontOfSize:kOmnibarSuggestionFontSize weight:NSFontWeightRegular\]/)
+  assert.doesNotMatch(nativeOmnibarOverlay, /titleBoldFont/)
+  assert.doesNotMatch(nativeOmnibarOverlay, /NSFontWeightSemibold/)
+})
+
 test('address bar routes focus to native omnibar instead of React editing', () => {
   const source = readAddressBarSource()
 
   assert.match(source, /showOmnibarOverlay/)
   assert.match(source, /selectInitialText/)
-  assert.match(source, /initialSelectionStartForClientX/)
-  assert.match(source, /initialPointerClientX: event\.clientX/)
+  assert.match(source, /onClick: \(\) => \{\s*void handleNativeOmnibar\(\{\s*selectInitialText: true,\s*\}\)/)
   assert.match(source, /onOmnibarOverlayInput/)
+  assert.doesNotMatch(source, /initialSelectionStartForClientX/)
+  assert.doesNotMatch(source, /initialPointerClientX/)
+  assert.doesNotMatch(source, /selectInitialText: false/)
   assert.doesNotMatch(source, /setIsEditing\(true\)/)
   assert.doesNotMatch(source, /<SuggestionsDropdown/)
 })
@@ -170,6 +209,31 @@ test('address bar forwards rich native omnibox metadata and opens selected rows 
   assert.match(source, /pedalId: item\.pedalId/)
   assert.match(source, /affordance,/)
   assert.match(source, /omnibox\.openSelection\(selectionPayload\)/)
+})
+
+test('address bar routes sol chrome-webui aliases through renderer navigation', () => {
+  const source = readAddressBarSource()
+
+  assert.match(
+    source,
+    /const selectedSuggestionAliasTarget = selectedSuggestion\?\.url[\s\S]*?resolveInternalPageAlias\(selectedSuggestion\.url\)/,
+    'selected native suggestions should compute the real load target for user-facing sol aliases',
+  )
+  assert.match(
+    source,
+    /selectedSuggestionAliasTarget !== selectedSuggestion\.url/,
+    'renderer navigation should be required when the display URL differs from the load target',
+  )
+  assert.match(
+    source,
+    /omnibox\?\.openSelection &&[\s\S]*?!selectedSuggestionNeedsRendererNavigation/,
+    'native openSelection should not open sol:// aliases that must load as chrome:// URLs',
+  )
+  assert.match(
+    source,
+    /selectedSuggestionNeedsRendererNavigation[\s\S]*\? selectedSuggestionAliasTarget[\s\S]*: selectedSuggestion\.url/,
+    'fallback submit should pass the resolved load target when native opening is bypassed',
+  )
 })
 
 test('address bar filters entity suggestions before showing native rows', () => {
@@ -345,7 +409,7 @@ test('omnibar shared and bridge contracts preserve native selected-suggestion ev
   assert.match(nativeOverlay, /selectInitialTextOnShow/)
   assert.match(nativeOverlay, /scrollRangeToVisible:NSMakeRange\(location, 0\)/)
   assert.match(nativeOverlay, /typedPrefix:/)
-  assert.match(nativeOverlay, /NSFontWeightSemibold/)
+  assert.match(nativeOverlay, /titleMatchFont/)
   assert.match(nativeOverlay, /KeywordShortcutSymbolName/)
   assert.match(nativeOverlay, /@"@bookmark"/)
   assert.match(nativeOverlay, /@"clock\.arrow\.circlepath"/)
