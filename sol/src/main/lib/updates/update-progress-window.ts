@@ -145,7 +145,7 @@ function createProgressWindow(parent: BrowserWindow): BrowserWindow {
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
-    focusable: false,
+    focusable: true,
     skipTaskbar: true,
     title: 'Sol Updater',
     hasShadow: true,
@@ -213,7 +213,9 @@ export function syncUpdateProgressWindow(state: BrowserShellUpdateState): void {
     if (currentParent !== parent) {
       progressWindow.setParentWindow(parent)
     }
-    progressWindow.setBounds(getProgressWindowBounds(parent))
+    // Only choose a computed position when creating the window. Re-applying
+    // bounds on every progress tick snaps the status window back after the
+    // user drags it somewhere else.
     if (!progressWindow.isVisible()) progressWindow.showInactive()
   }
   updateWindowState(state)

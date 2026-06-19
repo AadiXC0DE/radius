@@ -133,7 +133,15 @@ test('browser update progress renders in a parented status window', () => {
   )
   assert.match(
     UPDATE_PROGRESS_WINDOW_SOURCE,
-    /focusable: false/,
+    /focusable: true/,
+  )
+  assert.doesNotMatch(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /progressWindow\.setBounds/,
+  )
+  assert.match(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /Only choose a computed position when creating the window/,
   )
   assert.doesNotMatch(
     UPDATE_PROGRESS_WINDOW_SOURCE,
