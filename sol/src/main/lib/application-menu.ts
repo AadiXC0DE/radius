@@ -1,6 +1,7 @@
 import { Menu, app } from 'electron'
 import type { BrowserWindow, MenuItemConstructorOptions } from 'electron'
 
+import type { BrowserShellChatConversationIndexEntry } from '@shared/chat/history-contracts'
 import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
 import type { SettingsWindowShowOptions } from '@shared/settings/contracts'
 import {
@@ -20,6 +21,8 @@ type ApplicationMenuDeps = {
   isDefaultBrowser: () => boolean
   listProfiles: () => BrowserShellProfileRecord[]
   getFocusedProfileId: () => string | null
+  listRecentChats?: () => BrowserShellChatConversationIndexEntry[]
+  openRecentChat?: (entry: BrowserShellChatConversationIndexEntry) => void
   dev?: {
     showDevMenu: boolean
     forceUpdateButtonVisible: boolean
@@ -28,6 +31,81 @@ type ApplicationMenuDeps = {
     downloadsPreviewVisible?: boolean
     setDownloadsPreviewVisible?: (enabled: boolean) => void
   }
+}
+
+const RECENT_CHAT_MENU_LIMIT = 5
+const HISTORY_MENU_LABEL_LENGTH = 70
+
+function truncateMenuLabel(label: string): string {
+  const normalized = label.trim() || 'New Chat'
+  return normalized.length > HISTORY_MENU_LABEL_LENGTH
+    ? `${normalized.slice(0, HISTORY_MENU_LABEL_LENGTH - 3)}...`
+    : normalized
+}
+
+function chatMenuLabel(entry: BrowserShellChatConversationIndexEntry): string {
+  const label = truncateMenuLabel(entry.label)
+  const context = entry.projectLabel?.trim() || entry.projectPath?.trim()
+  if (!context) return label
+  return `${label} (${truncateMenuLabel(context)})`
+}
+
+function dateMenuLabel(timestamp: number): string {
+  return new Date(timestamp).toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  })
+}
+
+function buildChatHistoryMenuItems(
+  deps: ApplicationMenuDeps,
+): MenuItemConstructorOptions[] {
+  const recentChats = deps.listRecentChats?.() ?? []
+  const openRecentChat = deps.openRecentChat
+  if (recentChats.length === 0 || !openRecentChat) {
+    return [
+      { label: 'Recent Chats', enabled: false },
+      { label: 'No Recent Chats', enabled: false },
+    ]
+  }
+
+  const topItems: MenuItemConstructorOptions[] = recentChats
+    .slice(0, RECENT_CHAT_MENU_LIMIT)
+    .map((entry) => ({
+      label: chatMenuLabel(entry),
+      click: () => openRecentChat(entry),
+    }))
+  const groupedHistoryItems = new Map<string, BrowserShellChatConversationIndexEntry[]>()
+  for (const entry of recentChats) {
+    const label = dateMenuLabel(entry.createdAt)
+    groupedHistoryItems.set(label, [...(groupedHistoryItems.get(label) ?? []), entry])
+  }
+
+  const menuItems: MenuItemConstructorOptions[] = [
+    { label: 'Recent Chats', enabled: false },
+    ...topItems,
+  ]
+  // Only surface the grouped "See More" archive when there are more chats than
+  // the top section already shows. Otherwise it would just repeat the same
+  // entries under a date grouping, reading as if extra chats exist.
+  if (recentChats.length > RECENT_CHAT_MENU_LIMIT) {
+    menuItems.push(
+      { type: 'separator' },
+      {
+        label: 'See More',
+        submenu: Array.from(groupedHistoryItems.entries()).map(([label, entries]) => ({
+          label,
+          submenu: entries.map((entry) => ({
+            label: chatMenuLabel(entry),
+            click: () => openRecentChat(entry),
+          })),
+        })),
+      },
+    )
+  }
+  return menuItems
 }
 
 // Build the menu items contributed by `BROWSER_SHORTCUTS` for a given
@@ -194,6 +272,11 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
       { type: 'separator' },
       { role: 'togglefullscreen' },
     ],
+  })
+
+  template.push({
+    label: 'History',
+    submenu: buildChatHistoryMenuItems(deps),
   })
 
   if (showDevMenu) {

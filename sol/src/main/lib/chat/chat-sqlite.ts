@@ -106,6 +106,29 @@ export function ensureAgentChatSchema(db: AgentChatDatabase): void {
         ON DELETE CASCADE
     );
     CREATE INDEX IF NOT EXISTS idx_agent_chat_messages_session ON chat_messages(scope_hash, session_hash, ordinal);
+
+    CREATE TABLE IF NOT EXISTS chat_conversations (
+      conversation_id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      scope_id TEXT NOT NULL,
+      persistence_root_path TEXT NOT NULL,
+      label TEXT NOT NULL,
+      preview TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      last_used_at INTEGER NOT NULL,
+      last_message_at INTEGER,
+      workspace_kind TEXT NOT NULL DEFAULT 'unknown',
+      project_id TEXT,
+      project_path TEXT,
+      project_label TEXT,
+      profile_id TEXT,
+      archived INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_chat_conversations_updated_at
+      ON chat_conversations(archived, updated_at DESC, conversation_id DESC);
+    CREATE INDEX IF NOT EXISTS idx_agent_chat_conversations_scope
+      ON chat_conversations(scope_id, updated_at DESC, conversation_id DESC);
   `)
   if (!hasColumn(db, 'turn_file_changes', 'display_diff')) {
     db.exec('ALTER TABLE turn_file_changes ADD COLUMN display_diff TEXT')

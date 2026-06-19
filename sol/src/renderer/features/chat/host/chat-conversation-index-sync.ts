@@ -1,0 +1,119 @@
+import type {
+  BrowserShellChatConversationIndexEntry,
+  BrowserShellChatConversationWorkspaceKind,
+} from '@shared/chat/history-contracts'
+
+import type {
+  BrowserShellChatConversation,
+  BrowserShellChatTabExtras,
+  ProjectRecord,
+} from '../context/chat-conversations-state'
+import type { BrowserShellChatHostState } from './browser-shell-chat-host'
+import {
+  getProjectForConversation,
+  projectPathFromScopeId,
+} from '../lib/chat-project-domain'
+import {
+  persistenceRootForConversation,
+} from '../lib/conversation-persistence-root'
+
+function nonEmptyString(value: string | null | undefined): string | undefined {
+  const normalized = value?.trim()
+  return normalized || undefined
+}
+
+function scopeWorkspaceKind(scopeId: string): BrowserShellChatConversationWorkspaceKind {
+  if (scopeId.startsWith('scope:project:')) return 'project'
+  if (scopeId.startsWith('no-project:')) return 'no-project'
+  return 'unknown'
+}
+
+function workspaceKindForConversation(
+  scopeId: string,
+  conversation: BrowserShellChatConversation,
+  project: ProjectRecord | null,
+): BrowserShellChatConversationWorkspaceKind {
+  if (project || conversation.workspace?.kind === 'project') return 'project'
+  if (conversation.workspace?.kind === 'scratch') return 'scratch'
+  return scopeWorkspaceKind(scopeId)
+}
+
+function findExtrasForConversation(
+  conversationId: string,
+  tabExtrasById: Record<number, BrowserShellChatTabExtras | undefined>,
+): BrowserShellChatTabExtras | undefined {
+  return Object.values(tabExtrasById).find((extras) => extras?.activeConversationId === conversationId)
+}
+
+function buildEntry(
+  scopeId: string,
+  conversation: BrowserShellChatConversation,
+  projectsById: Record<string, ProjectRecord>,
+  tabExtrasById: Record<number, BrowserShellChatTabExtras | undefined>,
+): BrowserShellChatConversationIndexEntry | null {
+  const project = getProjectForConversation(conversation, projectsById)
+  const extras = findExtrasForConversation(conversation.id, tabExtrasById)
+  const projectPath = project?.rootPath ?? (
+    conversation.workspace?.kind === 'project'
+      ? conversation.workspace.cwdPath
+      : nonEmptyString(extras?.projectPath) ?? projectPathFromScopeId(scopeId) ?? undefined
+  )
+  const persistenceRootPath = persistenceRootForConversation(
+    conversation,
+    project,
+    extras?.persistenceRootPath,
+  ) ?? projectPath ?? scopeId
+  const createdAt = conversation.createdAt || conversation.lastUsedAt || Date.now()
+  const lastUsedAt = conversation.lastUsedAt || createdAt
+  const lastMessageAt = conversation.lastMessageAt
+  const updatedAt = Math.max(lastMessageAt ?? 0, lastUsedAt, createdAt)
+  const projectId = project?.id ?? conversation.projectId
+  const projectLabel = project?.label ?? nonEmptyString(extras?.projectLabel)
+  const profileId = nonEmptyString(extras?.profileId)
+
+  return {
+    conversationId: conversation.id,
+    sessionId: conversation.id,
+    scopeId,
+    persistenceRootPath,
+    label: conversation.label,
+    createdAt,
+    updatedAt,
+    lastUsedAt,
+    ...(lastMessageAt ? { lastMessageAt } : {}),
+    workspaceKind: workspaceKindForConversation(scopeId, conversation, project),
+    ...(projectId ? { projectId } : {}),
+    ...(projectPath ? { projectPath } : {}),
+    ...(projectLabel ? { projectLabel } : {}),
+    ...(profileId ? { profileId } : {}),
+  }
+}
+
+export function buildChatConversationIndexEntries(
+  state: Pick<
+    BrowserShellChatHostState,
+    'conversationsByScopeId' | 'conversationHistoryByScopeId' | 'projectsById'
+  >,
+  tabExtrasById: Record<number, BrowserShellChatTabExtras | undefined>,
+): BrowserShellChatConversationIndexEntry[] {
+  const byConversationId = new Map<string, BrowserShellChatConversationIndexEntry>()
+  const addBucket = (scopeId: string, conversations: readonly BrowserShellChatConversation[] | undefined) => {
+    for (const conversation of conversations ?? []) {
+      const entry = buildEntry(scopeId, conversation, state.projectsById, tabExtrasById)
+      if (!entry) continue
+      const existing = byConversationId.get(entry.conversationId)
+      if (!existing || entry.updatedAt >= existing.updatedAt) {
+        byConversationId.set(entry.conversationId, entry)
+      }
+    }
+  }
+
+  for (const [scopeId, conversations] of Object.entries(state.conversationsByScopeId)) {
+    addBucket(scopeId, conversations)
+  }
+  for (const [scopeId, conversations] of Object.entries(state.conversationHistoryByScopeId)) {
+    addBucket(scopeId, conversations)
+  }
+
+  return Array.from(byConversationId.values())
+}

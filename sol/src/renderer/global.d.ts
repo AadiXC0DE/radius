@@ -224,6 +224,9 @@ import type {
 } from '@shared/chat/contracts'
 import type {
   BrowserShellPersistedChatSession,
+  ChatConversationOpenFromHistoryRequest,
+  ChatConversationsUpsertRequest,
+  ChatConversationsUpsertResponse,
   ChatHistoryLoadRequest,
   ChatHistorySaveRequest,
 } from '@shared/chat/history-contracts'
@@ -1450,6 +1453,12 @@ declare global {
       saveTextFile: (request: BrowserShellSaveTextFileRequest) => Promise<BrowserShellSaveTextFileResponse>
       loadChatHistory: (request: ChatHistoryLoadRequest) => Promise<BrowserShellPersistedChatSession>
       saveChatHistory: (request: ChatHistorySaveRequest) => Promise<void>
+      upsertChatConversations: (
+        request: ChatConversationsUpsertRequest,
+      ) => Promise<ChatConversationsUpsertResponse>
+      onOpenChatFromHistory: (
+        callback: (request: ChatConversationOpenFromHistoryRequest) => void,
+      ) => () => void
       generateChatTitle: (request: GenerateChatTitleRequest) => Promise<GenerateChatTitleResponse>
 
       chatTurnStart: (request: BrowserShellChatTurnStartRequest) => Promise<BrowserShellChatTurnStartResponse>
