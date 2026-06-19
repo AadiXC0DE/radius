@@ -1,3 +1,4 @@
+import { applyInternalPagePrivateState } from '@renderer/lib/internal-pages/theme'
 import { applyNewTabAccent } from './helpers/halo-color'
 
 /**
@@ -32,7 +33,7 @@ export function applyNewtabProfileState(
   payload: { colorHex?: string | undefined; offTheRecord?: boolean | undefined },
 ): void {
   applyNewTabAccent(payload.colorHex)
-  document.documentElement.dataset.privateBrowsing = payload.offTheRecord === true ? 'true' : 'false'
+  applyInternalPagePrivateState(payload.offTheRecord === true)
 }
 
 export function handleNewtabAccentUpdate(

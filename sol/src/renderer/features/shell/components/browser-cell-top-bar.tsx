@@ -1,20 +1,20 @@
 import * as React from 'react'
 
 import BrowserTopBar from '@renderer/features/shell/components/browser-top-bar'
-import { useChatHostState } from '@renderer/features/chat/host/browser-shell-chat-host'
+import {
+  useChatChromeState,
+  type ChatChromeState,
+} from '@renderer/features/chat/host/hooks/use-chat-chrome-state'
 import { useBrowserCell } from '@renderer/features/shell/contexts/browser-cell-context'
 import { useBrowserShellFrame } from '@renderer/features/shell/contexts/browser-shell-frame-context'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
-import {
-  deriveChatAddressBarDisplayMetadata,
-  type ChatAddressBarDisplayMetadata,
-} from '@renderer/features/tabs/lib/chat-tab-display-title'
 import { derivePageAddressBarDisplayMetadata } from '@renderer/features/tabs/lib/page-address-bar-display-title'
 import { useBookmarksBarItems } from '@renderer/features/bookmarks/hooks/use-bookmarks-bar-items'
-import { isNewtabUrl } from '@shared/internal-pages/urls'
+import { buildSolCoreProjectGitDiffPageUrl, isNewtabUrl } from '@shared/internal-pages/urls'
 import { isChatPageUrl } from '@shared/chat/chat-url'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
+import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
 import {
   getCachedPageTopBarTintColor,
   rememberPageTopBarTintColor,
@@ -28,6 +28,18 @@ import {
 
 const PROJECT_GIT_TRACE_ENABLED = import.meta.env.VITE_INSPECTOR_PROJECT_GIT_TRACE === '1'
 const MemoizedBrowserTopBar = React.memo(BrowserTopBar)
+const EMPTY_CHAT_CHROME_STATE: ChatChromeState = {
+  addressBarDisplay: null,
+  hasMessageActivity: false,
+}
+
+type InternalPageMessageWebContents = WebContentsHandle & {
+  internalPages?: {
+    postMessage?: (channel: string, payload?: unknown) => void
+    send?: (channel: string, payload?: unknown) => void
+  }
+  sendToInternalPage?: (channel: string, payload?: unknown) => void
+}
 
 function traceProjectGit(event: string, details: Record<string, unknown> = {}) {
   if (!PROJECT_GIT_TRACE_ENABLED) return
@@ -57,6 +69,19 @@ function useStableTopBarTabs(tabs: BrowserTab[]): BrowserTab[] {
     stableRef.current = { signature, tabs }
   }
   return stableRef.current.tabs
+}
+
+function postTerminalToggleToWebContents(webContents: WebContentsHandle | null | undefined): boolean {
+  const wc = webContents as InternalPageMessageWebContents | null | undefined
+  const canSend =
+    typeof wc?.sendToInternalPage === 'function' ||
+    typeof wc?.internalPages?.postMessage === 'function' ||
+    typeof wc?.internalPages?.send === 'function'
+  if (!canSend) return false
+  wc?.internalPages?.postMessage?.('newtab:toggle-terminal', {})
+  wc?.internalPages?.send?.('newtab:toggle-terminal', {})
+  wc?.sendToInternalPage?.('newtab:toggle-terminal', {})
+  return true
 }
 
 function NewtabTerminalShortcut({
@@ -108,50 +133,28 @@ export function BrowserCellTopBar() {
   const cell = useBrowserCell()
   return isChatPageUrl(cell.cellUrl)
     ? <BrowserCellTopBarWithChat />
-    : <BrowserCellTopBarBody chatAddressBarDisplay={null} />
+    : <BrowserCellTopBarBody chatChromeState={EMPTY_CHAT_CHROME_STATE} />
 }
 
 function BrowserCellTopBarWithChat() {
   const cell = useBrowserCell()
-  const {
-    conversationsByScopeId,
-    conversationHistoryByScopeId,
-    projectsById,
-    tabExtrasById,
-  } = useChatHostState()
-  const chatAddressBarDisplay = React.useMemo(
-    () =>
-      deriveChatAddressBarDisplayMetadata(
-        cell.cellUrl,
-        {
-          conversationsByScopeId,
-          conversationHistoryByScopeId,
-          projectsById,
-          tabExtrasById,
-        },
-        cell.tab?.tabId ?? null,
-      ),
-    [
-      cell.cellUrl,
-      cell.tab?.tabId,
-      conversationHistoryByScopeId,
-      conversationsByScopeId,
-      projectsById,
-      tabExtrasById,
-    ],
-  )
+  const chatChromeState = useChatChromeState({
+    browserTabId: cell.tab?.tabId ?? null,
+    cellUrl: cell.cellUrl,
+  })
 
-  return <BrowserCellTopBarBody chatAddressBarDisplay={chatAddressBarDisplay} />
+  return <BrowserCellTopBarBody chatChromeState={chatChromeState} />
 }
 
 function BrowserCellTopBarBody({
-  chatAddressBarDisplay,
+  chatChromeState,
 }: {
-  chatAddressBarDisplay: ChatAddressBarDisplayMetadata | null
+  chatChromeState: ChatChromeState
 }) {
   const cell = useBrowserCell()
   const frame = useBrowserShellFrame()
 
+  const chatAddressBarDisplay = chatChromeState.addressBarDisplay
   const tab = cell.tab
   const fallback = frame.browserFallback
   const topBarTabs = useStableTopBarTabs(frame.tabs)
@@ -159,8 +162,9 @@ function BrowserCellTopBarBody({
   topBarTabsRef.current = topBarTabs
   const getTopBarTabs = React.useCallback(() => topBarTabsRef.current, [])
   const newtab = isNewtabUrl(cell.cellUrl)
-  const newtabBookmarks = useBookmarksBarItems(newtab ? cell.webContents : null)
-  const newtabBookmarkItems = newtab ? newtabBookmarks.items : undefined
+  const showNewtabBookmarks = newtab && !chatChromeState.hasMessageActivity
+  const newtabBookmarks = useBookmarksBarItems(showNewtabBookmarks ? cell.webContents : null)
+  const newtabBookmarkItems = showNewtabBookmarks ? newtabBookmarks.items : undefined
   const webContentsTopEdgeColor =
     typeof cell.webContents?.topEdgeColor === 'string'
       ? cell.webContents.topEdgeColor
@@ -185,6 +189,7 @@ function BrowserCellTopBarBody({
   const terminalProjectPath = chatAddressBarDisplay?.projectPath ?? null
   const terminalProjectLabel = chatAddressBarDisplay?.displaySubtitle ?? null
   const canToggleTerminal = Boolean(tab && chatAddressBarDisplay)
+  const showTerminalChromeButton = chatAddressBarDisplay !== null
   const pageZoomTargetId = cell.webContents?.id ?? tab?.tabId ?? null
   const [pageZoomIndicator, setPageZoomIndicator] = React.useState<PageZoomIndicatorState | null>(null)
   const handleToggleDiffPanel = React.useCallback(() => {
@@ -195,10 +200,16 @@ function BrowserCellTopBarBody({
       projectLabel: diffProjectLabel,
       url: cell.cellUrl,
     })
-    diffDock.toggle()
-  }, [cell.cellUrl, diffDock, diffProjectLabel, diffProjectPath, tab?.tabId])
+    if (!diffProjectPath) return
+    void frame.openUrlInSplit(buildSolCoreProjectGitDiffPageUrl({
+      projectPath: diffProjectPath,
+      projectLabel: diffProjectLabel,
+    }))
+  }, [cell.cellUrl, diffDock?.canOpen, diffProjectLabel, diffProjectPath, frame, tab?.tabId])
   const handleToggleTerminal = React.useCallback(() => {
     if (tab?.tabId === undefined) return
+    const targetWebContents = cell.webContents ?? frame.getWebContentsById(tab.tabId)
+    if (postTerminalToggleToWebContents(targetWebContents)) return
     if (newtab) {
       window.dispatchEvent(new CustomEvent('browser-shell:newtab-terminal-toggle', {
         detail: {
@@ -214,7 +225,7 @@ function BrowserCellTopBarBody({
         projectLabel: terminalProjectLabel,
       },
     }))
-  }, [newtab, tab?.tabId, terminalProjectLabel, terminalProjectPath])
+  }, [cell.webContents, frame, newtab, tab?.tabId, terminalProjectLabel, terminalProjectPath])
   const handleToggleChatPanel = React.useCallback(() => {
     cell.chatButton.onToggle?.()
   }, [cell.chatButton])
@@ -258,6 +269,7 @@ function BrowserCellTopBarBody({
     sidebar: frame.sidebar,
     topBarTabs,
     chatAddressBarDisplay,
+    chatHasMessageActivity: chatChromeState.hasMessageActivity,
     newtabBookmarkItems,
     pageThemeColor,
     pageZoomTargetId,
@@ -313,7 +325,7 @@ function BrowserCellTopBarBody({
         onToggleDiffPanel={diffDock?.canOpen && tab ? handleToggleDiffPanel : undefined}
         onToggleTerminal={canToggleTerminal ? handleToggleTerminal : undefined}
         reserveChatButtonSlot={cell.chatButton.reserveSlot}
-        showTerminalToggleButton={chatAddressBarDisplay !== null}
+        showTerminalToggleButton={showTerminalChromeButton}
         terminalToggleDisabled={!canToggleTerminal}
         showSidebarToggle={frame.sidebar.showToggle && cell.isFirstVisible}
         sidebarCollapsed={frame.sidebar.collapsed}

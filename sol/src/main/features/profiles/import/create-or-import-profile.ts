@@ -21,7 +21,7 @@ import { getProfileRegistry, type ProfileRegistry } from '@main/features/profile
 import { buildProfilePartition } from '@main/features/profiles/registry/partition'
 import { registerDownloadsForSession } from '@main/features/downloads/session'
 import { registerDisplayMediaForSession } from '@main/features/profiles/session/display-media'
-import { registerInternalPagesForSession } from '@main/lib/internal-pages/register-internal-pages'
+import { loadSolCoreExtensionForProfile } from '@main/features/sol-core-surfaces/loader'
 
 type BrowserProfileMetadata = {
   name?: string
@@ -221,12 +221,6 @@ function enableChromeInternalPages(
   browserSession.setChromeWebUIEnabled?.(true)
   registerDisplayMediaForSession(browserSession)
   registerDownloadsForSession(browserSession, profileOrPartition)
-  // Mount the sol:// internal pages catalog on this session.
-  // Awaiting is unnecessary for the rest of profile creation — the contentview
-  // pages registration is idempotent and the scheme handler installs before
-  // any tab loads `sol://` because tab construction is gated on the
-  // window load that follows profile bootstrap.
-  void registerInternalPagesForSession(browserSession)
   return browserSession.getBrowserProfile?.() ?? {}
 }
 
@@ -342,6 +336,7 @@ function createOrImportProfileInternal(
     searchProvider,
   })
   registerDownloadsForSession(browserSession, record)
+  void loadSolCoreExtensionForProfile(record)
 
   return registry.upsertProfile(record)
 }
@@ -362,6 +357,7 @@ export function enableChromeInternalPagesForProfile(
   const browserSession = session.fromPartition(profile.partition) as BrowserProfileSession
   const metadata = enableChromeInternalPages(browserSession, profile)
   registerDownloadsForSession(browserSession, profile)
+  void loadSolCoreExtensionForProfile(profile)
   return registry.upsertProfile({
     ...profile,
     allowChromeHistory: metadata.allowChromeHistory ?? true,

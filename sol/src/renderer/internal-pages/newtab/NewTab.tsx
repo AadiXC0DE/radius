@@ -9,7 +9,6 @@ import {
   Plus,
   ShieldCheck,
   ShieldQuestion,
-  SquareTerminal,
   X,
   Zap,
 } from 'lucide-react'
@@ -22,7 +21,7 @@ import {
   type NewtabGlobalSnapshot,
   type NewtabTabSnapshot,
 } from '@shared/internal-pages/contracts/chat'
-import { buildTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
+import { buildSolCoreTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import { BrowserShellMentionNode } from '@renderer/features/chat/input/browser-shell-mention-node'
 import { extractMentionContextsFromJSON } from '@renderer/features/chat/input/browser-shell-mention-context'
 import {
@@ -40,6 +39,7 @@ import {
   sendNewtabAttachProject,
   sendNewtabDefaultBrowserStatusRequest,
   sendNewtabOpenUrl,
+  sendNewtabOpenUrlInSplit,
   sendNewtabRemoveProject,
   sendNewtabSelectRecentProject,
   sendNewtabSetDefaultBrowser,
@@ -47,7 +47,10 @@ import {
   type NewtabRecentProject,
 } from '@shared/internal-pages/newtab-commands'
 import Tooltip from '@renderer/components/native-tooltip'
-import { ProjectTerminalDock } from '@renderer/features/terminal/project-terminal-dock'
+import {
+  ProjectTerminalDock,
+  type ProjectTerminalDockHandle,
+} from '@renderer/features/terminal/project-terminal-dock'
 import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import {
   toRecentProjectWorkspaceOptions,
@@ -58,6 +61,7 @@ import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-vie
 import { NewtabMenuAnchor } from './components/newtab-menu-anchor'
 import { NewtabModelMenu } from './components/newtab-model-menu'
 import { ProjectDropdown } from './components/project-dropdown'
+import { SolLogoMark } from './components/SolLogoMark'
 import {
   DEFAULT_INTELLIGENCE_OPTION,
   DEFAULT_MODEL_OPTION,
@@ -91,8 +95,7 @@ import { withMenuClose } from './helpers/menu-callbacks'
 import { useNewtabMenuState } from './use-newtab-menu-state'
 import { handleNewtabAccentUpdate } from './use-newtab-accent-sync'
 import { useNewtabSnapshot } from './use-newtab-snapshot'
-import { useNewtabProjectBranchWorkflow } from './use-newtab-project-branch-workflow'
-import solLogoMask from './assets/favicon.svg'
+import { useProjectBranchWorkflow } from '../shared/use-project-branch-workflow'
 
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
 const NEWTAB_INPUT_PLACEHOLDER = 'Ask anything. / for skills, @ for plugins or files'
@@ -120,7 +123,7 @@ type NewtabEditorHandle = {
   state: unknown
 }
 
-type DefaultBrowserPromptState = 'visible' | 'dismissed'
+type DefaultBrowserPromptState = 'visible' | 'pending' | 'dismissed'
 
 type NewtabSnapshotHandlers = {
   applyGlobalSnapshot: (snapshot: NewtabGlobalSnapshot | null | undefined) => void
@@ -276,6 +279,7 @@ function renderPermissionOptionIcon(option: PermissionOption): React.ReactNode {
 
 export default function NewTab() {
   const snapshotHandlersRef = React.useRef<NewtabSnapshotHandlers | null>(null)
+  const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
   const { info, post } = useContentViewPage(CHAT_PAGE, {
     'theme:changed': ({ theme }) => {
       applyInternalPageTheme(theme)
@@ -291,6 +295,12 @@ export default function NewTab() {
     'newtab:toggle-terminal': () => {
       toggleTerminal()
     },
+    'terminal:new-tab': () => {
+      terminalDockRef.current?.newTerminal()
+    },
+    'terminal:close-tab': () => {
+      terminalDockRef.current?.closeActiveTerminalTab()
+    },
     'file-attachment:updated': ({ fileNames, imageAttachments }) => {
       replaceAttachedFiles(createAttachedFilesFromImageAttachments(imageAttachments ?? [], fileNames))
     },
@@ -299,6 +309,11 @@ export default function NewTab() {
     },
     'newtab:default-browser-status': ({ isDefault, canPrompt }) => {
       console.info('[newtab:default-browser] status', { isDefault, canPrompt })
+      setDefaultBrowserPromptState((current) => {
+        if (isDefault || !canPrompt) return 'dismissed'
+        if (current === 'pending') return 'visible'
+        return current
+      })
     },
     [NEWTAB_GLOBAL_SNAPSHOT_CHANNEL]: (payload) => {
       snapshotHandlersRef.current?.applyGlobalSnapshot(payload)
@@ -334,7 +349,7 @@ export default function NewTab() {
   const [terminalHeightPx, setTerminalHeightPx] = React.useState(NEWTAB_TERMINAL_HEIGHT_PX)
   const [defaultBrowserPromptState, setDefaultBrowserPromptState] =
     React.useState<DefaultBrowserPromptState>('visible')
-  const [newtabTerminalId] = React.useState(() => `newtab-terminal-${crypto.randomUUID()}`)
+  const [fallbackTerminalId] = React.useState(() => `newtab-terminal-${crypto.randomUUID()}`)
   const attachedFilesRef = React.useRef<NewtabAttachedFile[]>([])
   const isPlanModeAvailable = isPlanModeAvailableForAgent(agent)
   // Plan mode falls back to Agent when the active agent can't plan. Derived
@@ -379,7 +394,6 @@ export default function NewTab() {
   // on screen for a frame; the select handlers and submit clamp on write too.
   const effectiveIntelligenceLevel = clampIntelligenceForModelId(runtimeModelId, intelligenceLevel)
   const effectiveSpeed = clampSpeedForModelId(runtimeModelId, speed)
-  const fastSpeedEnabled = effectiveSpeed === 'fast' && selectedModelSupportsFastMode
   React.useEffect(() => {
     attachedFilesRef.current = attachedFiles
   }, [attachedFiles])
@@ -388,6 +402,7 @@ export default function NewTab() {
       attachedFilesRef.current.forEach(revokeAttachedFilePreview)
     }
   }, [])
+  const logoRef = React.useRef<HTMLHeadingElement | null>(null)
   const inputRef = React.useRef<NewtabEditorHandle | null>(null)
   const projectTriggerRef = React.useRef<HTMLButtonElement | null>(null)
   const branchTriggerRef = React.useRef<HTMLButtonElement | null>(null)
@@ -418,7 +433,7 @@ export default function NewTab() {
     openCommitFlow,
     closeBlockedCheckout,
     commitAndSwitchBranch,
-  } = useNewtabProjectBranchWorkflow({
+  } = useProjectBranchWorkflow({
     projectPath: projectAttachment.projectPath,
     post,
     isBranchMenuOpen: activeMenu === 'branch',
@@ -455,6 +470,9 @@ export default function NewTab() {
   const terminalProjectPath = projectAttachment.projectPath ?? null
   const terminalProjectLabel = projectAttachment.projectLabel
     ?? (projectAttachment.projectPath ? getProjectLabel(projectAttachment.projectPath) : 'Home')
+  const newtabTerminalId = tab.browserTabId !== null
+    ? `newtab-terminal-tab-${tab.browserTabId}`
+    : fallbackTerminalId
   const showBranchControl = hasAttachedProject && Boolean(currentBranch)
 
   // The newtab prompt always seeds a chat. URL navigation belongs to the
@@ -467,6 +485,35 @@ export default function NewTab() {
     return true
   }, [closeMenu, isPlanModeAvailable])
 
+  const prepareLogoExitAnimation = React.useCallback(() => {
+    const logo = logoRef.current
+    const logoMark = logo?.querySelector<HTMLElement>('.newtab-title-logo')
+    if (!logo || !logoMark) return () => {}
+
+    const rect = logoMark.getBoundingClientRect()
+    const ghost = document.createElement('div')
+    const clone = logoMark.cloneNode(true) as HTMLElement
+    const computedStyle = window.getComputedStyle(logoMark)
+
+    ghost.className = 'newtab-title-logo-ghost'
+    ghost.style.left = `${rect.left}px`
+    ghost.style.top = `${rect.top}px`
+    ghost.style.width = `${rect.width}px`
+    ghost.style.height = `${rect.height}px`
+    ghost.style.color = computedStyle.color
+    clone.setAttribute('aria-hidden', 'true')
+    ghost.appendChild(clone)
+    document.body.appendChild(ghost)
+    logo.style.opacity = '0'
+
+    const removeGhost = () => ghost.remove()
+    return () => {
+      ghost.addEventListener('animationend', removeGhost, { once: true })
+      ghost.classList.add('newtab-title-logo-ghost--running')
+      window.setTimeout(removeGhost, 700)
+    }
+  }, [])
+
   const handleSubmit = React.useCallback(
     (event?: React.FormEvent) => {
       event?.preventDefault()
@@ -478,6 +525,18 @@ export default function NewTab() {
         .map((attachment) => attachment.imageAttachment)
         .filter((attachment): attachment is ChatAttachment => Boolean(attachment))
       if (!prompt && mentionContexts.length === 0) return
+      const composerRect = cardRef.current?.getBoundingClientRect()
+      if (composerRect) {
+        const activeComposerTop = window.innerHeight - composerRect.height - 4
+        const dropDistance = Math.max(0, Math.round(activeComposerTop - composerRect.top))
+        document.documentElement.setAttribute('data-chat-input-drop-animation', 'true')
+        document.documentElement.style.setProperty('--browser-shell-chat-input-drop-distance', `${dropDistance}px`)
+        window.setTimeout(() => {
+          document.documentElement.removeAttribute('data-chat-input-drop-animation')
+          document.documentElement.style.removeProperty('--browser-shell-chat-input-drop-distance')
+        }, 900)
+      }
+      const startLogoExitAnimation = prepareLogoExitAnimation()
       sendNewtabStartChat(post, prompt, {
         provider: providerForAgent(agent) ?? NEWTAB_RUNTIME_PROVIDER,
         model: runtimeModelId,
@@ -486,15 +545,18 @@ export default function NewTab() {
         permissionMode: permissionModeForLabel(permissionLabel),
         chatMode: chatModeForLabel(effectiveModeLabel),
       }, mentionContexts, htmlContent, imageAttachments)
+      window.requestAnimationFrame(startLogoExitAnimation)
     },
     [
       agent,
       attachedFiles,
+      cardRef,
       effectiveIntelligenceLevel,
       effectiveModeLabel,
       effectiveSpeed,
       permissionLabel,
       post,
+      prepareLogoExitAnimation,
       query,
       runtimeModelId,
     ],
@@ -568,10 +630,14 @@ export default function NewTab() {
   }, [post])
 
   const handleSetDefaultBrowserClick = React.useCallback(() => {
-    console.info('[newtab:default-browser] set-default-click')
-    setDefaultBrowserPromptState('dismissed')
+    console.info('[newtab:default-browser] set-default-click', {
+      bridgeReady: Boolean(info),
+      internalPageUrl: info?.url ?? null,
+      promptState: defaultBrowserPromptState,
+    })
+    setDefaultBrowserPromptState('pending')
     sendNewtabSetDefaultBrowser(post)
-  }, [post])
+  }, [defaultBrowserPromptState, info, post])
 
   const focusInput = React.useCallback(() => {
     window.requestAnimationFrame(() => {
@@ -603,21 +669,38 @@ export default function NewTab() {
     }
   }, [toggleTerminal])
 
-  const handlePopOutTerminal = React.useCallback((terminalInstanceId: string) => {
-    sendNewtabOpenUrl(post, buildTerminalPopoutPageUrl({
+  const buildTerminalPopoutUrl = React.useCallback((terminalInstanceId: string) => (
+    buildSolCoreTerminalPopoutPageUrl({
       scopeId: newtabTerminalId,
       conversationId: newtabTerminalId,
       terminalInstanceId,
       projectPath: terminalProjectPath,
       projectLabel: terminalProjectLabel,
       allowHomeDirectory: true,
-    }))
-  }, [
+    })
+  ), [
     newtabTerminalId,
-    post,
     terminalProjectLabel,
     terminalProjectPath,
   ])
+
+  const handlePopOutTerminal = React.useCallback((terminalInstanceId: string) => {
+    sendNewtabOpenUrl(post, buildTerminalPopoutUrl(terminalInstanceId))
+  }, [
+    buildTerminalPopoutUrl,
+    post,
+  ])
+
+  const handleOpenTerminalInSplit = React.useCallback((terminalInstanceId: string) => {
+    sendNewtabOpenUrlInSplit(post, buildTerminalPopoutUrl(terminalInstanceId))
+  }, [
+    buildTerminalPopoutUrl,
+    post,
+  ])
+
+  const handleTerminalFocusChange = React.useCallback((focused: boolean) => {
+    post('terminal:focus-changed', { focused })
+  }, [post])
 
   const replaceAttachedFiles = React.useCallback((nextAttachments: NewtabAttachedFile[]) => {
     attachedFilesRef.current.forEach(revokeAttachedFilePreview)
@@ -776,15 +859,8 @@ export default function NewTab() {
       } as React.CSSProperties}
     >
       <div className="newtab-stack">
-        <h1 className="newtab-title newtab-title--logo" aria-label="Sol">
-          <span
-            className="newtab-title-logo"
-            style={{
-              WebkitMaskImage: `url(${solLogoMask})`,
-              maskImage: `url(${solLogoMask})`,
-            }}
-            aria-hidden="true"
-          />
+        <h1 ref={logoRef} className="newtab-title newtab-title--logo" aria-label="Sol">
+          <SolLogoMark className="newtab-title-logo" />
         </h1>
 
         <form className="newtab-card-wrap" onSubmit={handleSubmit}>
@@ -851,18 +927,6 @@ export default function NewTab() {
                         <Plus size={17} strokeWidth={1.8} />
                       </button>
 
-                      <Tooltip title="Toggle terminal" shortcut="⌃`" placement="above">
-                        <button
-                          type="button"
-                          className="newtab-icon-button newtab-context-button"
-                          onClick={toggleTerminal}
-                          aria-label="Toggle terminal"
-                          aria-pressed={isTerminalOpen}
-                        >
-                          <SquareTerminal size={17} strokeWidth={1.8} />
-                        </button>
-                      </Tooltip>
-
                       <NewtabMenuAnchor
                         isOpen={activeMenu === 'permissions'}
                         options={PERMISSION_OPTIONS}
@@ -925,7 +989,7 @@ export default function NewTab() {
                             aria-expanded={activeMenu === 'model'}
                             aria-keyshortcuts="Control+Shift+M"
                           >
-                            {fastSpeedEnabled ? (
+                            {selectedModelSupportsFastMode ? (
                               <Zap size={15} strokeWidth={2.1} fill="currentColor" />
                             ) : (
                               <Cpu size={15} strokeWidth={2} />
@@ -1060,18 +1124,21 @@ export default function NewTab() {
         ) : null}
       </div>
       <ProjectTerminalDock
+        ref={terminalDockRef}
         allowHomeDirectory
         conversationId={newtabTerminalId}
         height={terminalHeightPx}
         isOpen={isTerminalOpen}
         onClose={closeTerminalAndFocusInput}
         onHeightChange={setTerminalHeightPx}
+        onOpenTerminalInSplit={handleOpenTerminalInSplit}
         onPopOutTerminal={handlePopOutTerminal}
+        onTerminalFocusChange={handleTerminalFocusChange}
         projectLabel={terminalProjectLabel}
         projectPath={terminalProjectPath}
         scopeId={newtabTerminalId}
       />
-      {defaultBrowserPromptState === 'visible' ? (
+      {defaultBrowserPromptState !== 'dismissed' ? (
         <section className="newtab-default-browser-prompt" aria-label="Default browser suggestion">
           <div className="newtab-default-browser-copy">
             <span>Sol works best as your default browser</span>
@@ -1081,6 +1148,7 @@ export default function NewTab() {
               type="button"
               className="newtab-default-browser-secondary"
               onClick={handleSetDefaultBrowserClick}
+              disabled={defaultBrowserPromptState === 'pending'}
             >
               Try for 7 days
             </button>
@@ -1088,6 +1156,7 @@ export default function NewTab() {
               type="button"
               className="newtab-default-browser-primary"
               onClick={handleSetDefaultBrowserClick}
+              disabled={defaultBrowserPromptState === 'pending'}
             >
               Set default
             </button>

@@ -60,11 +60,14 @@ const EMPTY_COLLAPSED_FILE_KEYS = new Set<string>()
 
 export function ProjectGitDiffPanel({
   initialFilePath,
+  initialDiffMode,
+  initialBaseBranch,
   projectPath,
   turnId,
   turnFiles,
   onClose,
   onInitialContentReady,
+  onSelectionChange,
 }: ProjectGitDiffPanelProps) {
   React.useEffect(() => {
     traceProjectGit('mount', { projectPath })
@@ -85,7 +88,14 @@ export function ProjectGitDiffPanel({
     state,
     turnDiffActive,
     turnDiffAvailable,
-  } = useProjectGitDiffData({ projectPath, turnId, turnFiles, onInitialContentReady })
+  } = useProjectGitDiffData({
+    projectPath,
+    initialDiffMode,
+    initialBaseBranch,
+    turnId,
+    turnFiles,
+    onInitialContentReady,
+  })
   const preferredEditor = useProjectGitPreferredEditor()
   const isTurnDiff = turnDiffActive
   const listRef = React.useRef<VirtualListHandle | null>(null)
@@ -236,6 +246,13 @@ export function ProjectGitDiffPanel({
   const displayedBaseBranch = selectedBaseBranch
     ?? (showSelectedTargetContent ? state.baseBranch : null)
     ?? branchOptionsState.defaultBranch
+  React.useEffect(() => {
+    if (!onSelectionChange || isTurnDiff) return
+    onSelectionChange({
+      mode: selectedDiffMode,
+      baseBranch: selectedDiffMode === 'branch' ? displayedBaseBranch ?? null : null,
+    })
+  }, [displayedBaseBranch, isTurnDiff, onSelectionChange, selectedDiffMode])
 
   return (
     <section className="browser-shell-diff-panel relative flex h-full w-full min-w-0 flex-col overflow-hidden" aria-label="Diff viewer">

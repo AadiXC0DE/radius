@@ -119,9 +119,11 @@ test('diff panel enables staged and unstaged scope options', () => {
 
 test('last-turn diff panel can fall back to Pi summary files', () => {
   assert.match(PANEL_TYPES_SOURCE, /turnFiles\?: ProjectGitDiffTurnFile\[\]/)
-  assert.match(PANEL_SOURCE, /useProjectGitDiffData\(\{ projectPath, turnId, turnFiles, onInitialContentReady \}\)/)
+  assert.match(PANEL_SOURCE, /useProjectGitDiffData\(\{[\s\S]*projectPath,[\s\S]*turnId,[\s\S]*turnFiles,[\s\S]*onInitialContentReady,[\s\S]*\}\)/)
   assert.match(PANEL_DATA_HOOK_SOURCE, /normalizeTurnFallbackFiles\(turnFiles\)/)
-  assert.match(PANEL_DATA_HOOK_SOURCE, /mergeTurnEnumerateWithFallback\(target, response, normalizedTurnFallbackFiles\)/)
+  assert.match(PANEL_DATA_HOOK_SOURCE, /mergeTurnEnumerateWithFallback\(target, response, turnFallbackFilesRef\.current\)/)
+  assert.match(PANEL_DATA_HOOK_SOURCE, /void loadDiff\(\)[\s\S]*\}, \[loadDiff, normalizedTurnFallbackSignature\]\)/)
+  assert.doesNotMatch(PANEL_DATA_HOOK_SOURCE, /clearPendingAutomaticLoadCommits,[\s\S]*normalizedTurnFallbackFiles,[\s\S]*projectPath,[\s\S]*requestedTarget/)
   assert.match(PANEL_DATA_HOOK_SOURCE, /fallbackFileResponse\(target\.projectPath, fallback, file\.mode \?\? target\.mode\)/)
   assert.match(PANEL_DATA_HOOK_SOURCE, /window\.browserShell\.projectGit\.turnDiffFiles/)
   assert.match(PANEL_DATA_HOOK_SOURCE, /file\.firstChangedLine/)

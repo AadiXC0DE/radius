@@ -5,6 +5,7 @@ import {
   type NewtabRuntimeSelectionRequest,
 } from '@renderer/features/tabs/internal-pages/newtab-events'
 import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
+import { debugChatSend } from '@renderer/features/chat/debug/chat-send-debug-log'
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
 
 export function useNewtabStartChatSubscription(
@@ -36,6 +37,15 @@ export function useNewtabStartChatSubscription(
       htmlContent,
       imageAttachments,
     }) => {
+      debugChatSend('newtab-subscription:open-chat-in-current-tab', {
+        browserTabId,
+        promptLength: prompt.length,
+        navigationMode: navigationMode ?? null,
+        hasRuntime: Boolean(runtime),
+        mentionContextCount: mentionContexts?.length ?? 0,
+        imageAttachmentCount: imageAttachments?.length ?? 0,
+        hasHtmlContent: Boolean(htmlContent),
+      })
       void handlerRef.current({
         browserTabId,
         seedPrompt: prompt,

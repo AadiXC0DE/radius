@@ -156,7 +156,7 @@ export function ProviderSelector({
                   className={`flex w-full items-center justify-between gap-2 rounded-[9px] px-3 py-[5px] text-[13px] leading-[18px] ${
                     isDisabled
                       ? 'cursor-not-allowed text-neutral-400 dark:text-neutral-500'
-                      : 'text-neutral-800 hover:bg-[var(--chat-surface-muted)] active:bg-[var(--chat-surface-muted)] dark:text-neutral-100 dark:hover:bg-neutral-800 dark:active:bg-neutral-700'
+                      : 'text-neutral-800 hover:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] active:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:text-neutral-100 dark:hover:bg-neutral-800 dark:active:bg-neutral-700'
                   }`}
                 >
                   <span className="inline-flex min-w-0 items-center gap-2">
@@ -179,7 +179,7 @@ export function ProviderSelector({
                     onOpenSettings()
                     setOpen(false)
                   }}
-                  className="flex w-full items-center justify-between rounded-[9px] px-3 py-[5px] text-[13px] leading-[18px] text-neutral-500 hover:bg-[var(--chat-surface-muted)] hover:text-neutral-800 active:bg-[var(--chat-surface-muted)] dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100 dark:active:bg-neutral-700"
+                  className="flex w-full items-center justify-between rounded-[9px] px-3 py-[5px] text-[13px] leading-[18px] text-neutral-500 hover:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] hover:text-neutral-800 active:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100 dark:active:bg-neutral-700"
                 >
                   <span>{settingsLabel}</span>
                   <ChevronRight className="size-3 flex-shrink-0" />

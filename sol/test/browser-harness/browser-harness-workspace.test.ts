@@ -23,6 +23,7 @@ import {
   CHAT_SURFACE_TARGET_ERROR,
   isChatSurfaceUrl,
 } from '../../src/main/features/browser-harness/session/chat-surface-url.ts'
+import { buildSolCoreChatPageUrl } from '../../src/shared/chat/chat-url.ts'
 import type { SolAgentHostBrowserHarnessContext } from '../../src/shared/agent-runtime/agent-host-contracts.ts'
 
 const repoRoot = join(import.meta.dirname, '../../..')
@@ -446,6 +447,7 @@ test('browser harness refuses chat pages but allows newtab as a transient target
   // sol:// aliases browser-shell:// — the chat-surface exclusion must hold
   // for both schemes or the agent could navigate its own chat UI.
   assert.equal(isChatSurfaceUrl('sol://chat/?id=chat%3Aabc'), true)
+  assert.equal(isChatSurfaceUrl(buildSolCoreChatPageUrl('chat:abc')), true)
   assert.equal(isChatSurfaceUrl('sol://chat/'), false)
   assert.equal(isChatSurfaceUrl('sol://newtab/'), false)
   assert.equal(isChatSurfaceUrl('browser-shell://chat/?id=chat%3Aabc'), true)

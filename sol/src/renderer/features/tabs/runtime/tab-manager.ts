@@ -3,6 +3,10 @@ import type {
   BrowserShellFileDialogRequest,
   BrowserShellFileDialogResponse,
 } from '../../../../shared/files/contracts.ts'
+import type {
+  DownloadsShowWarningRequest,
+  DownloadsWarningKind,
+} from '../../../../shared/downloads/contracts.ts'
 import {
   resolveInternalPageAlias,
   resolveNewtabLoadTarget,
@@ -12,6 +16,8 @@ import {
   resolveSolWebUiBranding,
   type SolWebUiBrandingOptions,
 } from '../../../shared/browser-branding.ts'
+import { installSolCoreSurfaceHostApiBridge } from '../../sol-core-surfaces/host-api-bridge'
+import { metadataWithSolCoreSurfaceInstance } from '../../../../shared/sol-core-surfaces/surface-metadata.ts'
 
 export type WebContentsHandle = ElectronWebContents
 
@@ -179,6 +185,7 @@ type TabAttachOptions = {
   group?: BrowserShellElectronWebContentsCreateTabGroup
   pinned?: boolean
   muted?: boolean
+  metadata?: unknown
 }
 
 type ContiguousTabBlockMove = {
@@ -258,6 +265,7 @@ function readInitialObservedState(wc: WebContentsHandle): WebContentsObservedSta
     readonly muted?: boolean
     readonly mediaCapture?: unknown
     readonly topEdgeColor?: string | null
+    readonly metadata?: unknown
     getBrowserIdentity?: () => { browserTabId?: number; browserWindowId?: number }
   }
   const state: Mutable<Partial<WebContentsObservedState>> = {}
@@ -363,6 +371,11 @@ function readInitialObservedState(wc: WebContentsHandle): WebContentsObservedSta
   }
   try {
     if (typed.mediaCapture !== undefined) state.mediaCapture = typed.mediaCapture
+  } catch {
+    // Best-effort cache seed.
+  }
+  try {
+    if (typed.metadata !== undefined) state.metadata = typed.metadata
   } catch {
     // Best-effort cache seed.
   }
@@ -490,8 +503,55 @@ function browserSurfaceFromPayload(
     : undefined
 }
 
+function downloadWarningKindFromPromptKind(kind: string | undefined): DownloadsWarningKind | null {
+  if (kind === 'download-dangerous') return 'dangerous'
+  if (kind === 'download-insecure') return 'insecure'
+  if (kind === 'download-mixed-content') return 'mixed-content'
+  return null
+}
+
 function promptOrigin(prompt: PromptRequestEvent): string {
   return typeof prompt.origin === 'string' && prompt.origin ? prompt.origin : ''
+}
+
+function respondToDownloadWarningPrompt(
+  prompt: PromptRequestEvent,
+  payload: Record<string, unknown>,
+): boolean {
+  const kind = downloadWarningKindFromPromptKind(prompt.kind)
+  if (!kind) return false
+
+  const showWarning = window.browserShell?.downloads?.showWarning
+  if (typeof showWarning !== 'function') {
+    void prompt.respond?.({ keep: false })
+    return true
+  }
+
+  const status = payload.status === 'warn' || payload.status === 'block'
+    ? payload.status
+    : undefined
+  const request: DownloadsShowWarningRequest = {
+    kind,
+    origin: promptOrigin(prompt),
+    browserSurface: browserSurfaceFromPayload(payload) as DownloadsShowWarningRequest['browserSurface'],
+    url: stringFromPayload(payload, 'url') || '',
+    savePath: stringFromPayload(payload, 'savePath') || '',
+    suggestedFilename: stringFromPayload(payload, 'suggestedFilename'),
+    mimeType: stringFromPayload(payload, 'mimeType'),
+    dangerType: stringFromPayload(payload, 'dangerType'),
+    status,
+    initiatorOrigin: stringFromPayload(payload, 'initiatorOrigin'),
+  }
+
+  void showWarning(request)
+    .then((response) => {
+      return prompt.respond?.({ keep: response?.action === 'keep' })
+    })
+    .catch((error) => {
+      console.warn('[tab-manager] failed to handle download warning prompt', error)
+      void prompt.respond?.({ keep: false })
+    })
+  return true
 }
 
 function respondToFileDialogPrompt(
@@ -835,6 +895,16 @@ export class TabManager {
 
   open(url?: string, options: TabAttachOptions = {}): WebContentsHandle {
     const targetUrl = this.resolveLoadTarget(url ?? this.defaultUrl)
+    const nativeMetadata = metadataWithSolCoreSurfaceInstance(
+      options.metadata ?? options.initialObservedState?.metadata,
+      targetUrl,
+    )
+    const initialObservedState = nativeMetadata === options.initialObservedState?.metadata
+      ? options.initialObservedState
+      : {
+          ...options.initialObservedState,
+          ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
+        }
     const placement = options.placement ??
       (typeof options.index === 'number' ? { index: options.index } : undefined)
     const handle = getWebContentsNamespace().createTab({
@@ -853,9 +923,14 @@ export class TabManager {
       group: options.group,
       pinned: options.pinned,
       muted: options.muted,
-      initialObservedState: options.initialObservedState,
+      initialObservedState,
+      ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
     })
-    this.attach(handle, options)
+    this.attach(handle, {
+      ...options,
+      initialObservedState,
+      ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
+    })
     if (placement !== undefined || options.group !== undefined || options.pinned !== undefined) {
       this.syncLocalOrderFromNative()
     }
@@ -1056,6 +1131,7 @@ export class TabManager {
     if (state.audible !== undefined) next.audible = state.audible
     if (state.muted !== undefined) next.muted = state.muted
     if (state.mediaCapture !== undefined) next.mediaCapture = state.mediaCapture
+    if (state.metadata !== undefined) next.metadata = state.metadata
     if (state.topEdgeColor !== undefined) {
       next.topEdgeColor = typeof state.topEdgeColor === 'string' ? state.topEdgeColor : null
     }
@@ -1161,6 +1237,7 @@ export class TabManager {
       ))
     })
     if (unsubscribePasswordSaveRequest) cleanups.push(unsubscribePasswordSaveRequest)
+    cleanups.push(installSolCoreSurfaceHostApiBridge(wc))
 
     const emit = () => this.emitSoon()
     const refreshChromeWebStoreBranding = () => {
@@ -1255,6 +1332,9 @@ export class TabManager {
         ? prompt.payload as Record<string, unknown>
         : {}
       if (respondToFileDialogPrompt(prompt, payload)) {
+        return
+      }
+      if (respondToDownloadWarningPrompt(prompt, payload)) {
         return
       }
       if (prompt.kind === 'pwa-install') {

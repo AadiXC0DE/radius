@@ -1,9 +1,4 @@
-import {
-  LEGACY_BROWSER_SHELL_SCHEME,
-  LEGACY_BROWSER_SHELL_URL_PREFIX,
-  SOL_INTERNAL_PAGE_SCHEME,
-  SOL_URL_PREFIX,
-} from '../../../shared/internal-pages/urls.ts'
+import { isSolCoreExtensionSurfaceUrl } from '../../../shared/sol-core-surfaces'
 
 export type SolOwnedWebContentsContext = {
   ownedHostWindow?: boolean
@@ -34,14 +29,7 @@ export function isSolOwnedWebContents(
   const rawUrl = safeRead(() => webContents.getURL?.() ?? '')
   if (!rawUrl) return false
 
-  try {
-    const url = new URL(rawUrl)
-    return url.protocol === `${SOL_INTERNAL_PAGE_SCHEME}:` ||
-      url.protocol === `${LEGACY_BROWSER_SHELL_SCHEME}:`
-  } catch {
-    return rawUrl.startsWith(SOL_URL_PREFIX) ||
-      rawUrl.startsWith(LEGACY_BROWSER_SHELL_URL_PREFIX)
-  }
+  return isSolCoreExtensionSurfaceUrl(rawUrl)
 }
 
 export function describeWebContentsForSentry(webContents: SolWebContentsLike): Record<string, string | null> {

@@ -5,18 +5,14 @@ import type { ContentViewRetainedPreviewHiddenDetail } from '@renderer/features/
 import { registerBrowserHarnessCursorTarget } from '@renderer/features/browser-harness/browser-harness-cursor-registry'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
 import { useBrowserCell } from '@renderer/features/shell/contexts/browser-cell-context'
-import { ChatSplitSurface } from '@renderer/features/shell/components/chat-split-surface'
-import { StartChatSplitSurface } from '@renderer/features/shell/components/start-chat-split-surface'
-import { TerminalPopoutSurface } from '@renderer/features/terminal/terminal-popout-surface'
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
-import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import {
   getCachedTabPreviewPaneSource,
 } from '@renderer/features/tabs/lib/web-contents-preview'
 import { getCachedTabThumbnail } from '@renderer/features/tabs/lib/tab-thumbnails'
 import { BrowserFrameBenchmarkProfiler } from '@renderer/features/shell/components/browser-frame-benchmark-profiler'
-import { isNewtabUrl, parseTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
+import { isSolCoreExtensionSurfaceUrl } from '@shared/sol-core-surfaces'
 
 const DEFAULT_USER_AGENT = ''
 const USE_RENDERER_INSTANT_TAB_PREVIEW =
@@ -30,19 +26,80 @@ const splitCellContentStyle: React.CSSProperties = {
   borderBottomLeftRadius: 'inherit',
 }
 
-function getCachedPreviewForWebContents(webContentsId: number): string | null {
-  if (!USE_RENDERER_INSTANT_TAB_PREVIEW) return null
-  return (
+function rectForDebug(element: Element | null | undefined) {
+  if (!element) return null
+  const rect = element.getBoundingClientRect()
+  return {
+    x: Math.round(rect.left),
+    y: Math.round(rect.top),
+    width: Math.round(rect.width),
+    height: Math.round(rect.height),
+  }
+}
+
+function logBrowserCellDebug(event: string, data: Record<string, unknown> = {}) {
+  try {
+    console.info('[CV][H12][H15] browser-cell', JSON.stringify({
+      event,
+      t: Math.round(window.performance.now() * 100) / 100,
+      ...data,
+    }))
+  } catch {
+    // Debug logging must not affect rendering.
+  }
+}
+
+function rendererPreviewDecisionForUrl(rawUrl: string | undefined): {
+  use: boolean
+  reason: string
+} {
+  if (!USE_RENDERER_INSTANT_TAB_PREVIEW) {
+    return { use: false, reason: 'disabled-by-env' }
+  }
+  if (!rawUrl) return { use: true, reason: 'missing-url' }
+  if (isSolCoreExtensionSurfaceUrl(rawUrl)) {
+    return { use: false, reason: 'sol-core-extension-surface' }
+  }
+
+  try {
+    const url = new URL(rawUrl)
+    if (url.protocol === 'sol:' || url.protocol === 'browser-shell:') {
+      return { use: false, reason: `internal-protocol:${url.protocol}` }
+    }
+  } catch {
+    return { use: true, reason: 'parse-error' }
+  }
+
+  return { use: true, reason: 'allowed' }
+}
+
+function getCachedPreviewForWebContents(webContentsId: number, rawUrl: string | undefined): string | null {
+  const decision = rendererPreviewDecisionForUrl(rawUrl)
+  if (!decision.use) {
+    logBrowserCellDebug('renderer-preview:skip', {
+      webContentsId,
+      rawUrl: rawUrl ?? null,
+      reason: decision.reason,
+    })
+    return null
+  }
+  const preview = (
     getCachedTabPreviewPaneSource(webContentsId) ??
     getCachedTabThumbnail(webContentsId) ??
     null
   )
+  logBrowserCellDebug('renderer-preview:lookup', {
+    webContentsId,
+    rawUrl: rawUrl ?? null,
+    reason: decision.reason,
+    hasPreview: Boolean(preview),
+  })
+  return preview
 }
 
 /**
- * Renders the body of a split cell: chat surface when the cell URL is
- * a chat-page URL, the live `<contentview>` when a webContents is
- * bound, otherwise a small loading placeholder.
+ * Renders the body of a split cell: the live `<contentview>` when a
+ * webContents is bound, otherwise a small loading placeholder.
  *
  * Sole owner of the bound `<contentview>` element handoff: the
  * `onBound` callback forwards into the active-contentview registry
@@ -51,9 +108,7 @@ function getCachedPreviewForWebContents(webContentsId: number): string | null {
  */
 export function BrowserCellContent() {
   const cell = useBrowserCell()
-  const { tab, webContents, chatId, leaf, requestFocus, bindContentView } = cell
-  const isNewtab = isNewtabUrl(cell.cellUrl)
-  const terminalPopout = parseTerminalPopoutPageUrl(cell.cellUrl)
+  const { webContents, requestFocus, bindContentView, cellUrl } = cell
   const requestFocusRef = useLatestRef(requestFocus)
 
   // Forward the WebContents focus event up to the cell focus dispatch
@@ -71,6 +126,22 @@ export function BrowserCellContent() {
     }
   }, [requestFocusRef, webContents])
 
+  React.useLayoutEffect(() => {
+    logBrowserCellDebug('cell-commit', {
+      webContentsId: webContents?.id ?? null,
+      webContentsUrl: webContents?.url ?? null,
+      cellUrl: cellUrl ?? null,
+      containerRect: rectForDebug(cell.contentContainerRef.current),
+    })
+    return () => {
+      logBrowserCellDebug('cell-unmount', {
+        webContentsId: webContents?.id ?? null,
+        webContentsUrl: webContents?.url ?? null,
+        cellUrl: cellUrl ?? null,
+      })
+    }
+  }, [cell.contentContainerRef, cellUrl, webContents])
+
   return (
     <div
       ref={cell.contentContainerRef}
@@ -82,42 +153,21 @@ export function BrowserCellContent() {
         background: 'var(--pane-bg-solid)',
       }}
     >
-      {webContents && !chatId && !isNewtab && !terminalPopout ? (
+      {webContents ? (
         <BrowserFrameBenchmarkProfiler id="ContentViewportPane">
           <ContentViewportPane
             webContents={webContents}
+            cellUrl={cellUrl}
             bind={bindContentView}
             onGuestFocus={requestFocus}
           />
         </BrowserFrameBenchmarkProfiler>
       ) : null}
 
-      {terminalPopout ? (
-        <div className="browser-chat-split-surface-layer">
-          <TerminalPopoutSurface
-            key={`${terminalPopout.scopeId}:${terminalPopout.conversationId}:${terminalPopout.projectPath ?? 'home'}:${terminalPopout.terminalInstanceId}`}
-            browserTabId={leaf.tabId}
-            payload={terminalPopout}
-          />
-        </div>
-      ) : isNewtab ? (
-        <div className="browser-chat-split-surface-layer" data-surface="start-chat">
-          <StartChatSplitSurface browserTabId={leaf.tabId} />
-        </div>
-      ) : chatId ? (
-        <div className="browser-chat-split-surface-layer">
-          <ChatSplitSurface
-            browserTabId={leaf.tabId}
-            chatId={chatId}
-            label={getBrowserTabChromeTitle(tab, 'New Chat')}
-          />
-        </div>
-      ) : !webContents ? (
+      {webContents ? null : (
         <div className="flex h-full items-center justify-center text-sm text-(--browser-chrome-icon-disabled)">
           Loading tab&hellip;
         </div>
-      ) : (
-        null
       )}
     </div>
   )
@@ -125,6 +175,7 @@ export function BrowserCellContent() {
 
 interface ContentViewportPaneProps {
   webContents: WebContentsHandle
+  cellUrl: string | undefined
   bind: (element: ContentViewElement | null) => void
   onGuestFocus: () => void
 }
@@ -132,11 +183,12 @@ interface ContentViewportPaneProps {
 /**
  * Mounts a `<ContentViewport>` and forwards the bound element to the
  * active-contentview registry. Calls `bind(null)` on unmount so the
- * registry never holds a stale reference when the cell switches to a
- * chat surface or the bound webContents disappears.
+ * registry never holds a stale reference when the bound webContents
+ * changes or disappears.
  */
 function ContentViewportPane({
   webContents,
+  cellUrl,
   bind,
   onGuestFocus,
 }: ContentViewportPaneProps) {
@@ -146,8 +198,8 @@ function ContentViewportPane({
   const previewImageRef = React.useRef<HTMLImageElement | null>(null)
   const previewHiddenRef = React.useRef(false)
   const previewSrc = React.useMemo(
-    () => getCachedPreviewForWebContents(webContents.id),
-    [webContents.id],
+    () => getCachedPreviewForWebContents(webContents.id, webContents.url || cellUrl),
+    [cellUrl, webContents.id, webContents.url],
   )
 
   const clearPendingPreviewHide = React.useCallback(() => {
@@ -182,12 +234,22 @@ function ContentViewportPane({
   const handleNativeRetainedPreviewHidden = React.useCallback((
     detail: ContentViewRetainedPreviewHiddenDetail,
   ) => {
+    logBrowserCellDebug('native-retained-preview-hidden', {
+      webContentsId: webContents.id,
+      detail,
+    })
     hidePreviewImage(detail.freshFrame ? 'native-fresh-frame' : 'native-preview-hidden')
-  }, [hidePreviewImage])
+  }, [hidePreviewImage, webContents.id])
 
   React.useLayoutEffect(() => {
+    logBrowserCellDebug('pane-commit', {
+      webContentsId: webContents.id,
+      webContentsUrl: webContents.url,
+      cellUrl: cellUrl ?? null,
+      hasRendererPreview: Boolean(previewSrc),
+    })
     recordBenchmarkEvent('contentViewportPane.commit', { webContentsId: webContents.id })
-  }, [webContents.id])
+  }, [cellUrl, previewSrc, webContents.id, webContents.url])
 
   React.useLayoutEffect(() => {
     previewHiddenRef.current = false
@@ -197,17 +259,27 @@ function ContentViewportPane({
       image.style.visibility = ''
       image.style.pointerEvents = 'none'
     }
+    logBrowserCellDebug(previewSrc ? 'renderer-preview:show' : 'renderer-preview:miss', {
+      webContentsId: webContents.id,
+      webContentsUrl: webContents.url,
+      cellUrl: cellUrl ?? null,
+    })
     recordBenchmarkEvent(previewSrc ? 'instantTabPreview.show' : 'instantTabPreview.miss', {
       webContentsId: webContents.id,
     })
-  }, [previewSrc, webContents.id])
+  }, [cellUrl, previewSrc, webContents.id, webContents.url])
 
   React.useEffect(() => () => {
     clearPendingPreviewHide()
     cursorTargetCleanupRef.current?.()
     cursorTargetCleanupRef.current = null
+    logBrowserCellDebug('pane-unmount', {
+      webContentsId: webContents.id,
+      webContentsUrl: webContents.url,
+      cellUrl: cellUrl ?? null,
+    })
     bindRef.current(null)
-  }, [bindRef, clearPendingPreviewHide])
+  }, [bindRef, cellUrl, clearPendingPreviewHide, webContents.id, webContents.url])
 
   return (
     <>
@@ -217,6 +289,13 @@ function ContentViewportPane({
           cursorTargetCleanupRef.current?.()
           bind(element)
           cursorTargetCleanupRef.current = registerBrowserHarnessCursorTarget(webContents.id, element)
+          logBrowserCellDebug('content-viewport:on-bound', {
+            webContentsId: webContents.id,
+            webContentsUrl: webContents.url,
+            cellUrl: cellUrl ?? null,
+            elementRect: rectForDebug(element),
+            boundWebContentsId: element.getBoundWebContentsId?.() ?? null,
+          })
           scheduleFallbackPreviewHide()
         }}
         onNativeRetainedPreviewHidden={handleNativeRetainedPreviewHidden}

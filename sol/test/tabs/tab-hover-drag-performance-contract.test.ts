@@ -1181,6 +1181,60 @@ test('horizontal tab reorder previews during pointermove and commits once on rel
   )
 })
 
+test('tear-out split release does not flash a standalone tab before split lands', async () => {
+  const [
+    sidebarTabPointerFlow,
+    tabsBar,
+  ] = await Promise.all([
+    readFile(sidebarTabPointerFlowPath, 'utf8'),
+    readFile(tabsBarPath, 'utf8'),
+  ])
+
+  const sidebarCommitDecisionIndex = sidebarTabPointerFlow.indexOf("logSidebarDragDebug('release:commit-decision'")
+  assert.notEqual(sidebarCommitDecisionIndex, -1, 'expected sidebar release commit-decision log')
+  const sidebarPlacementCommitIndex = sidebarTabPointerFlow.indexOf(
+    "if (releasePlan.kind === 'pinned-group')",
+    sidebarCommitDecisionIndex,
+  )
+  assert.notEqual(sidebarPlacementCommitIndex, -1, 'expected sidebar release placement commit branches')
+  const sidebarSplitGuard = sidebarTabPointerFlow.slice(sidebarCommitDecisionIndex, sidebarPlacementCommitIndex)
+  assert.match(
+    sidebarSplitGuard,
+    /getTabTearOutSplitIntent/,
+    'sidebar release should resolve split-drop intent before committing sidebar placement',
+  )
+  assert.doesNotMatch(
+    sidebarSplitGuard,
+    /commitPendingGroupDrop\(current\.tabId\)/,
+    'sidebar split drops should not commit the last sidebar placement first',
+  )
+  assert.match(
+    sidebarSplitGuard,
+    /finally\s*\{\s*setTornOutTabId\(null\)\s*\}/,
+    'sidebar split drops should keep the source row torn out until splitTabWithTab settles',
+  )
+
+  const horizontalSplitDirectionIndex = tabsBar.indexOf('const splitDropDirection = crossWindowHoverActive')
+  assert.notEqual(horizontalSplitDirectionIndex, -1, 'expected horizontal split-drop release branch')
+  const horizontalCommitTearOutIndex = tabsBar.indexOf('void commitTabTearOut', horizontalSplitDirectionIndex)
+  assert.notEqual(horizontalCommitTearOutIndex, -1, 'expected horizontal tear-out commit branch')
+  const horizontalSplitReleaseBlock = tabsBar.slice(horizontalSplitDirectionIndex, horizontalCommitTearOutIndex)
+  const horizontalBeforeSplitBranch = horizontalSplitReleaseBlock.slice(
+    0,
+    horizontalSplitReleaseBlock.indexOf('if (splitDropDirection)'),
+  )
+  assert.doesNotMatch(
+    horizontalBeforeSplitBranch,
+    /setTornOutTabId\(null\)/,
+    'horizontal split drops should not reveal the singleton tab before checking split intent',
+  )
+  assert.match(
+    horizontalSplitReleaseBlock,
+    /finally\s*\{\s*setTornOutTabId\(null\)\s*\}/,
+    'horizontal split drops should clear torn-out state only after splitTabWithTab settles',
+  )
+})
+
 test('plain sidebar reorders stay out of native tear-out preview setup', async () => {
   const [
     sidebarTabDragController,

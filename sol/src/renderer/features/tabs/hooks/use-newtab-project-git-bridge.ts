@@ -5,6 +5,7 @@ import type { ProjectGitRequestKind, ProjectGitStatusResponse } from '@shared/pr
 import { postProjectBranchesToNewtabPage } from '@renderer/features/tabs/internal-pages/newtab-host-bridge'
 import type { NewtabHostWebContents } from '@renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'
 import { subscribeToNewtabReady } from '@renderer/features/tabs/internal-pages/newtab-events'
+import { cacheProjectGitSurfaceStatus } from '@renderer/features/tabs/internal-pages/project-git-surface-state'
 import type { WebContentsHandle } from '../runtime/tab-manager'
 
 function emptyBranchState(projectPath: string): ProjectGitStatusResponse {
@@ -53,6 +54,7 @@ async function refreshProjectBranches(
     return response
   }
   const response = withRequestMetadata(await window.browserShell.projectGit.status({ projectPath }), metadata)
+  cacheProjectGitSurfaceStatus(response)
   postProjectBranchesToNewtabPage(wc, response)
   return response
 }
@@ -125,44 +127,65 @@ export function useNewtabProjectGitBridge(
       const onMessage = wc.internalPages?.onMessage
       if (!onMessage) return
 
+      const handleRefresh = (rawPayload: unknown) => {
+        const payload = toProjectGitBridgePayload(rawPayload)
+        const path = resolveProjectPath(latestRef.current.projectPath, optionalPayloadString(payload.projectPath))
+        void refreshProjectBranches(wc, path, metadataFromPayload(rawPayload, 'refresh'))
+      }
+      const handleCheckout = (rawPayload: unknown) => {
+        const payload = toProjectGitBridgePayload(rawPayload)
+        const path = resolveProjectPath(latestRef.current.projectPath, optionalPayloadString(payload.projectPath))
+        const branchName = String(payload?.branchName ?? '').trim()
+        const metadata = metadataFromPayload(rawPayload, 'checkout')
+        if (!path || !branchName) return
+        void window.browserShell.projectGit
+          .checkoutBranch({ projectPath: path, branchName })
+          .then((response) => {
+            const nextResponse = withRequestMetadata(response, metadata)
+            cacheProjectGitSurfaceStatus(nextResponse)
+            postProjectBranchesToNewtabPage(wc, nextResponse)
+          })
+      }
+      const handleCreateCheckout = (rawPayload: unknown) => {
+        const payload = toProjectGitBridgePayload(rawPayload)
+        const path = resolveProjectPath(latestRef.current.projectPath, optionalPayloadString(payload.projectPath))
+        const branchName = String(payload?.branchName ?? '').trim()
+        const metadata = metadataFromPayload(rawPayload, 'create-checkout')
+        if (!path || !branchName) return
+        void window.browserShell.projectGit
+          .createAndCheckoutBranch({ projectPath: path, branchName })
+          .then((response) => {
+            const nextResponse = withRequestMetadata(response, metadata)
+            cacheProjectGitSurfaceStatus(nextResponse)
+            postProjectBranchesToNewtabPage(wc, nextResponse)
+          })
+      }
+      const handleCommitCheckout = (rawPayload: unknown) => {
+        const payload = toProjectGitBridgePayload(rawPayload)
+        const path = resolveProjectPath(latestRef.current.projectPath, optionalPayloadString(payload.projectPath))
+        const branchName = String(payload?.branchName ?? '').trim()
+        const message = String(payload?.message ?? '').trim()
+        const includeUnstaged = payload?.includeUnstaged !== false
+        const metadata = metadataFromPayload(rawPayload, 'commit-checkout')
+        if (!path || !branchName) return
+        void window.browserShell.projectGit
+          .commitAndCheckoutBranch({ projectPath: path, branchName, message, includeUnstaged })
+          .then((response) => {
+            const nextResponse = withRequestMetadata(response, metadata)
+            cacheProjectGitSurfaceStatus(nextResponse)
+            postProjectBranchesToNewtabPage(wc, nextResponse)
+          })
+      }
+
       cleanup = [
-        onMessage('newtab:project-branches-refresh', (rawPayload: unknown) => {
-          const payload = toProjectGitBridgePayload(rawPayload)
-          const path = resolveProjectPath(latestRef.current.projectPath, optionalPayloadString(payload.projectPath))
-          void refreshProjectBranches(wc, path, metadataFromPayload(rawPayload, 'refresh'))
-        }),
-        onMessage('newtab:project-branch-checkout', (rawPayload: unknown) => {
-          const payload = toProjectGitBridgePayload(rawPayload)
-          const path = resolveProjectPath(latestRef.current.projectPath, optionalPayloadString(payload.projectPath))
-          const branchName = String(payload?.branchName ?? '').trim()
-          const metadata = metadataFromPayload(rawPayload, 'checkout')
-          if (!path || !branchName) return
-          void window.browserShell.projectGit
-            .checkoutBranch({ projectPath: path, branchName })
-            .then((response) => postProjectBranchesToNewtabPage(wc, withRequestMetadata(response, metadata)))
-        }),
-        onMessage('newtab:project-branch-create-checkout', (rawPayload: unknown) => {
-          const payload = toProjectGitBridgePayload(rawPayload)
-          const path = resolveProjectPath(latestRef.current.projectPath, optionalPayloadString(payload.projectPath))
-          const branchName = String(payload?.branchName ?? '').trim()
-          const metadata = metadataFromPayload(rawPayload, 'create-checkout')
-          if (!path || !branchName) return
-          void window.browserShell.projectGit
-            .createAndCheckoutBranch({ projectPath: path, branchName })
-            .then((response) => postProjectBranchesToNewtabPage(wc, withRequestMetadata(response, metadata)))
-        }),
-        onMessage('newtab:project-branch-commit-checkout', (rawPayload: unknown) => {
-          const payload = toProjectGitBridgePayload(rawPayload)
-          const path = resolveProjectPath(latestRef.current.projectPath, optionalPayloadString(payload.projectPath))
-          const branchName = String(payload?.branchName ?? '').trim()
-          const message = String(payload?.message ?? '').trim()
-          const includeUnstaged = payload?.includeUnstaged !== false
-          const metadata = metadataFromPayload(rawPayload, 'commit-checkout')
-          if (!path || !branchName) return
-          void window.browserShell.projectGit
-            .commitAndCheckoutBranch({ projectPath: path, branchName, message, includeUnstaged })
-            .then((response) => postProjectBranchesToNewtabPage(wc, withRequestMetadata(response, metadata)))
-        }),
+        onMessage('chat:project-branches-refresh', handleRefresh),
+        onMessage('newtab:project-branches-refresh', handleRefresh),
+        onMessage('chat:project-branch-checkout', handleCheckout),
+        onMessage('newtab:project-branch-checkout', handleCheckout),
+        onMessage('chat:project-branch-create-checkout', handleCreateCheckout),
+        onMessage('newtab:project-branch-create-checkout', handleCreateCheckout),
+        onMessage('chat:project-branch-commit-checkout', handleCommitCheckout),
+        onMessage('newtab:project-branch-commit-checkout', handleCommitCheckout),
       ]
     }
 

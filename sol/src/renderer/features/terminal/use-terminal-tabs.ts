@@ -11,6 +11,7 @@ import {
 import type { TerminalTab } from './terminal-types'
 
 interface UseTerminalTabsOptions {
+  initialInstanceId?: string
   /** scope:conversation:project key — see `buildTerminalDockTabsKey`. */
   tabsKey: string
   onClose: () => void
@@ -24,24 +25,25 @@ interface UseTerminalTabsOptions {
  * entry.
  */
 export function useTerminalTabs({
+  initialInstanceId,
   tabsKey,
   onClose,
 }: UseTerminalTabsOptions) {
-  const { tabs, activeInstanceId } = useTerminalDockTabs(tabsKey)
+  const { tabs, activeInstanceId } = useTerminalDockTabs(tabsKey, initialInstanceId)
 
   const setActiveInstanceId = React.useCallback((action: React.SetStateAction<string>) => {
     updateTerminalDockTabs(tabsKey, (current) => ({
       ...current,
       activeInstanceId: typeof action === 'function' ? action(current.activeInstanceId) : action,
-    }))
-  }, [tabsKey])
+    }), initialInstanceId)
+  }, [initialInstanceId, tabsKey])
 
   const setTabs = React.useCallback((action: React.SetStateAction<TerminalTab[]>) => {
     updateTerminalDockTabs(tabsKey, (current) => ({
       ...current,
       tabs: typeof action === 'function' ? action(current.tabs) : action,
-    }))
-  }, [tabsKey])
+    }), initialInstanceId)
+  }, [initialInstanceId, tabsKey])
 
   const handleNewTerminal = React.useCallback(() => {
     const instanceId = createTerminalInstanceId()
@@ -49,8 +51,8 @@ export function useTerminalTabs({
       tabs: [...current.tabs, { instanceId, ordinal: current.nextOrdinal }],
       activeInstanceId: instanceId,
       nextOrdinal: current.nextOrdinal + 1,
-    }))
-  }, [tabsKey])
+    }), initialInstanceId)
+  }, [initialInstanceId, tabsKey])
 
   const closeTerminalTab = React.useCallback((
     tab: TerminalTab,
@@ -72,10 +74,10 @@ export function useTerminalTabs({
         tabs: next.tabs,
         activeInstanceId: next.activeInstanceId,
       }
-    })
+    }, initialInstanceId)
     if (terminalToStop) stopTerminalInstance(terminalToStop)
     if (shouldCloseDock) onClose()
-  }, [onClose, tabsKey])
+  }, [initialInstanceId, onClose, tabsKey])
 
   return {
     activeInstanceId,

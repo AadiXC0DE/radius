@@ -26,7 +26,10 @@ import { SplitTabIcon } from '@renderer/features/tabs/components/tabs-split-icon
 import { BrowserUpdateButton } from '@renderer/features/updates/components/BrowserUpdateButton'
 import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import { useTabsBar } from '@renderer/features/tabs/context/tabs-context'
-import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
+import type {
+  BrowserTab,
+  BrowserTabSelectionOptions,
+} from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { BrowserTabDisplayTitleSource } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
 import { useHorizontalDragGeometry } from '@renderer/features/tabs/hooks/use-horizontal-drag-geometry'
 import { useHorizontalLayoutState } from '@renderer/features/tabs/hooks/use-horizontal-layout-state'
@@ -505,9 +508,8 @@ type HorizontalTabItemProps = {
   dragSessionRef: MutableRefObject<HorizontalTabDragSession | null>
   draggingTabId: number | null
   entry: HorizontalTabSlotEntry
-  focusSplitCell: (cellId: string) => Promise<void>
   handleCloseTab: (tabId: number, event: React.MouseEvent<HTMLButtonElement>) => void
-  handleSelectTab: (tabId: number) => void
+  handleSelectTab: (tabId: number, options?: BrowserTabSelectionOptions) => void
   handleShowTabContextMenu: (
     event: React.MouseEvent<HTMLElement>,
     tabId: number,
@@ -536,9 +538,8 @@ type HorizontalTabItemElementCacheEntry = {
   allTabSlotEntriesRef: MutableRefObject<readonly HorizontalTabSlotEntry[]>
   dragSessionRef: MutableRefObject<HorizontalTabDragSession | null>
   entry: HorizontalTabSlotEntry
-  focusSplitCell: (cellId: string) => Promise<void>
   handleCloseTab: (tabId: number, event: React.MouseEvent<HTMLButtonElement>) => void
-  handleSelectTab: (tabId: number) => void
+  handleSelectTab: (tabId: number, options?: BrowserTabSelectionOptions) => void
   handleShowTabContextMenu: (
     event: React.MouseEvent<HTMLElement>,
     tabId: number,
@@ -597,7 +598,6 @@ function firstHorizontalTabItemCacheMissReason({
   dragSessionRef,
   draggingTabId,
   entry,
-  focusSplitCell,
   handleCloseTab,
   handleSelectTab,
   handleShowTabContextMenu,
@@ -623,9 +623,8 @@ function firstHorizontalTabItemCacheMissReason({
   dragSessionRef: MutableRefObject<HorizontalTabDragSession | null>
   draggingTabId: number | null
   entry: HorizontalTabSlotEntry
-  focusSplitCell: (cellId: string) => Promise<void>
   handleCloseTab: (tabId: number, event: React.MouseEvent<HTMLButtonElement>) => void
-  handleSelectTab: (tabId: number) => void
+  handleSelectTab: (tabId: number, options?: BrowserTabSelectionOptions) => void
   handleShowTabContextMenu: (
     event: React.MouseEvent<HTMLElement>,
     tabId: number,
@@ -660,7 +659,6 @@ function firstHorizontalTabItemCacheMissReason({
   if (cached.handleSelectTab !== handleSelectTab) return 'handleSelect'
   if (cached.handleCloseTab !== handleCloseTab) return 'handleClose'
   if (cached.handleShowTabContextMenu !== handleShowTabContextMenu) return 'handleContextMenu'
-  if (cached.focusSplitCell !== focusSplitCell) return 'focusSplitCell'
   if (cached.setTabElementRef !== setTabElementRef) return 'setTabElementRef'
   if (cached.setDragSourceGroupPlaceholder !== setDragSourceGroupPlaceholder) return 'setDragSourceGroupPlaceholder'
   if (cached.readStableGroupRects !== readStableGroupRects) return 'readStableGroupRects'
@@ -681,7 +679,6 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
   dragSessionRef,
   draggingTabId,
   entry,
-  focusSplitCell,
   handleCloseTab,
   handleSelectTab,
   handleShowTabContextMenu,
@@ -897,9 +894,19 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
                   <button
                     type="button"
                     className="tab-split-focus"
+                    onPointerDown={(event) => {
+                      if (event.button !== 0) return
+                      event.stopPropagation()
+                      handleSelectTab(leaf.tabId, { focusedCellId: leaf.id })
+                    }}
                     onClick={(event) => {
                       event.stopPropagation()
-                      void focusSplitCell(leaf.id)
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key !== 'Enter' && event.key !== ' ') return
+                      event.preventDefault()
+                      event.stopPropagation()
+                      handleSelectTab(leaf.tabId, { focusedCellId: leaf.id })
                     }}
                     aria-label={`Focus split tab ${childTitle}`}
                   >
@@ -1010,7 +1017,6 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
     previous.handleSelectTab === next.handleSelectTab &&
     previous.handleCloseTab === next.handleCloseTab &&
     previous.handleShowTabContextMenu === next.handleShowTabContextMenu &&
-    previous.focusSplitCell === next.focusSplitCell &&
     previous.setTabElementRef === next.setTabElementRef &&
     previous.setDragSourceGroupPlaceholder === next.setDragSourceGroupPlaceholder &&
     previous.readStableGroupRects === next.readStableGroupRects &&
@@ -1054,7 +1060,6 @@ export const TabsBar = memo(function TabsBar() {
     setActiveTab,
     setTabPinned,
     splitTabWithTab,
-    focusSplitCell,
     removeTab,
     commitTabGroupTearOut,
     closeOtherTabs,
@@ -1382,7 +1387,6 @@ export const TabsBar = memo(function TabsBar() {
     draggingTabId,
     dragSourceGroupPlaceholder,
     editingTabGroupId,
-    focusSplitCell,
     getFinderTargetState,
     groupedTabItemsWithPhantom,
     horizontalDragGhost,
@@ -2290,8 +2294,8 @@ export const TabsBar = memo(function TabsBar() {
   )
 
   const handleSelectTab = useCallback(
-    (tabId: number) => {
-      void setActiveTab(tabId)
+    (tabId: number, options?: BrowserTabSelectionOptions) => {
+      void setActiveTab(tabId, options)
     },
     [setActiveTab],
   )
@@ -3527,26 +3531,28 @@ export const TabsBar = memo(function TabsBar() {
         const splitDropDirection = crossWindowHoverActive
           ? null
           : await window.browserShell.getTabTearOutSplitIntent({ previewSessionId })
-        // Clear the renderer's torn/reordering markers synchronously so a
-        // post-commit render with a stale `tornOutTabId` cannot collapse
-        // the inner tabs container width to 0 (which previously hid the
-        // `+` button behind the profile switcher). The native preview
-        // panel handles its own commit fade in `endPreview`, so the
-        // dragged tab does not need to keep its slot open here.
-        setTornOutTabId(null)
         setReorderingTabId(null)
-      clearHorizontalDragGhost()
-      clearHorizontalPinnedDragGhost()
-      if (splitDropDirection) {
+        clearHorizontalDragGhost()
+        clearHorizontalPinnedDragGhost()
+        if (splitDropDirection) {
           void (async () => {
-            await cancelTabTearOutPreview(previewSessionId, { mode: 'discard' })
-            await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
-            await splitTabWithTab(current.tabId, splitDropDirection)
+            try {
+              await cancelTabTearOutPreview(previewSessionId, { mode: 'discard' })
+              await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
+              await splitTabWithTab(current.tabId, splitDropDirection)
+            } finally {
+              setTornOutTabId(null)
+            }
           })().catch((error) => {
             console.error('[browser-shell] failed to split tab from tear-out drop', error)
           })
           return
         }
+        // Clear the renderer's torn marker synchronously for real tear-outs so
+        // a post-commit render cannot collapse the inner tabs container width.
+        // Split drops keep it until the split layout lands, avoiding a one-frame
+        // singleton tab reappear.
+        setTornOutTabId(null)
         void commitTabTearOut(previewSessionId, current.tabId).catch((error) => {
           console.error('[browser-shell] failed to commit tab tear-out', error)
           void cancelTabTearOutPreview(previewSessionId)
@@ -4013,7 +4019,6 @@ export const TabsBar = memo(function TabsBar() {
       cached.allTabSlotEntriesRef === allTabSlotEntriesRef &&
       cached.dragSessionRef === dragSessionRef &&
       cached.entry === entry &&
-      cached.focusSplitCell === focusSplitCell &&
       cached.handleCloseTab === handleCloseTab &&
       cached.handleSelectTab === handleSelectTab &&
       cached.handleShowTabContextMenu === handleShowTabContextMenu &&
@@ -4045,7 +4050,6 @@ export const TabsBar = memo(function TabsBar() {
       dragSessionRef,
       draggingTabId,
       entry,
-      focusSplitCell,
       handleCloseTab,
       handleSelectTab,
       handleShowTabContextMenu,
@@ -4076,7 +4080,6 @@ export const TabsBar = memo(function TabsBar() {
         dragSessionRef={dragSessionRef}
         draggingTabId={draggingTabId}
         entry={entry}
-        focusSplitCell={focusSplitCell}
         handleCloseTab={handleCloseTab}
         handleSelectTab={handleSelectTab}
         handleShowTabContextMenu={handleShowTabContextMenu}
@@ -4103,7 +4106,6 @@ export const TabsBar = memo(function TabsBar() {
       allTabSlotEntriesRef,
       dragSessionRef,
       entry,
-      focusSplitCell,
       handleCloseTab,
       handleSelectTab,
       handleShowTabContextMenu,
@@ -4131,7 +4133,6 @@ export const TabsBar = memo(function TabsBar() {
     activeSlotState,
     allTabSlotEntriesRef,
     draggingTabId,
-    focusSplitCell,
     handleCloseTab,
     handleSelectTab,
     handleShowTabContextMenu,

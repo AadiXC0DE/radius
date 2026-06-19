@@ -60,6 +60,22 @@ const DEFAULT_TABS_ENTRY: TerminalDockTabsEntry = {
   activeInstanceId: DEFAULT_TERMINAL_INSTANCE_ID,
   nextOrdinal: 2,
 }
+const defaultTabsEntries = new Map<string, TerminalDockTabsEntry>([
+  [DEFAULT_TERMINAL_INSTANCE_ID, DEFAULT_TABS_ENTRY],
+])
+
+function defaultTabsEntry(initialInstanceId: string = DEFAULT_TERMINAL_INSTANCE_ID): TerminalDockTabsEntry {
+  const normalized = initialInstanceId.trim() || DEFAULT_TERMINAL_INSTANCE_ID
+  const cached = defaultTabsEntries.get(normalized)
+  if (cached) return cached
+  const entry = {
+    tabs: [{ instanceId: normalized, ordinal: 1 }],
+    activeInstanceId: normalized,
+    nextOrdinal: 2,
+  }
+  defaultTabsEntries.set(normalized, entry)
+  return entry
+}
 
 export function useTerminalDockUi(
   uiKey: string,
@@ -91,17 +107,21 @@ export function getTerminalDockUi(
   return uiStore.getSnapshot().get(uiKey) ?? defaultUiEntry(defaultHeightPx)
 }
 
-export function useTerminalDockTabs(tabsKey: string): TerminalDockTabsEntry {
+export function useTerminalDockTabs(
+  tabsKey: string,
+  initialInstanceId?: string,
+): TerminalDockTabsEntry {
   const entries = React.useSyncExternalStore(tabsStore.subscribe, tabsStore.getSnapshot)
-  return entries.get(tabsKey) ?? DEFAULT_TABS_ENTRY
+  return entries.get(tabsKey) ?? defaultTabsEntry(initialInstanceId)
 }
 
 export function updateTerminalDockTabs(
   tabsKey: string,
   updater: (entry: TerminalDockTabsEntry) => TerminalDockTabsEntry,
+  initialInstanceId?: string,
 ): void {
   tabsStore.setState((previous) => {
-    const current = previous.get(tabsKey) ?? DEFAULT_TABS_ENTRY
+    const current = previous.get(tabsKey) ?? defaultTabsEntry(initialInstanceId)
     const next = updater(current)
     if (next === current) return previous
     const map = new Map(previous)

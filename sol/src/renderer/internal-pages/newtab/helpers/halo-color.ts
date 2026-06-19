@@ -1,8 +1,10 @@
-export const DEFAULT_HALO_HEX = '#FFBFD3'
+import { persistInternalPageAppearance } from '@renderer/lib/internal-pages/theme'
+
+export const DEFAULT_HALO_HEX = '#7BD3A0'
 
 export function hexToRgbTriplet(hex: string): string {
   const match = /^#?([\da-f]{3}|[\da-f]{6})$/i.exec(hex.trim())
-  if (!match) return '255, 191, 211'
+  if (!match) return '123, 211, 160'
   let body = match[1]
   if (body.length === 3) {
     body = body.split('').map((ch) => ch + ch).join('')
@@ -16,4 +18,5 @@ export function hexToRgbTriplet(hex: string): string {
 export function applyNewTabAccent(colorHex: string | undefined): void {
   const triplet = hexToRgbTriplet(colorHex || DEFAULT_HALO_HEX)
   document.documentElement.style.setProperty('--newtab-halo-rgb', triplet)
+  persistInternalPageAppearance({ colorHex: colorHex || DEFAULT_HALO_HEX })
 }

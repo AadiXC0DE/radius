@@ -1,4 +1,5 @@
 import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
+import type { BrowserShellRuntimeSelection } from '@shared/chat/contracts'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 import {
   migrateChatProjectsState,
@@ -56,6 +57,9 @@ export type ChatConversationsState = {
   conversationHistoryByScopeId: Record<string, BrowserShellChatConversation[]>
   activeConversationIdByBrowserTabId: Record<number, string>
   tabExtrasById: Record<number, BrowserShellChatTabExtras>
+  runtimeByConversationId: Record<string, Partial<BrowserShellRuntimeSelection>>
+  dismissedCurrentTabByConversationId: Record<string, true>
+  displayedCurrentTabByConversationId: Record<string, { url: string; title: string }>
 }
 
 const STORAGE_KEY = 'browser-shell.chat.host.v2'
@@ -69,7 +73,47 @@ export function createEmptyChatConversationsState(): ChatConversationsState {
     conversationHistoryByScopeId: {},
     activeConversationIdByBrowserTabId: {},
     tabExtrasById: {},
+    runtimeByConversationId: {},
+    dismissedCurrentTabByConversationId: {},
+    displayedCurrentTabByConversationId: {},
   }
+}
+
+function readObjectRecord<T>(value: unknown): Record<string, T> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, T>
+    : {}
+}
+
+function readRuntimeSelections(value: unknown): Record<string, Partial<BrowserShellRuntimeSelection>> {
+  const record = readObjectRecord<unknown>(value)
+  return Object.fromEntries(
+    Object.entries(record).filter((entry): entry is [string, Partial<BrowserShellRuntimeSelection>] =>
+      Boolean(entry[1] && typeof entry[1] === 'object' && !Array.isArray(entry[1]))
+    ),
+  )
+}
+
+function readDismissedCurrentTabState(value: unknown): Record<string, true> {
+  const record = readObjectRecord<unknown>(value)
+  return Object.fromEntries(
+    Object.keys(record).map((key) => [key, true] as const),
+  )
+}
+
+function readDisplayedCurrentTabState(value: unknown): Record<string, { url: string; title: string }> {
+  const record = readObjectRecord<unknown>(value)
+  return Object.fromEntries(
+    Object.entries(record)
+      .map(([key, snapshot]) => {
+        if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return null
+        const typed = snapshot as Record<string, unknown>
+        const url = typeof typed.url === 'string' ? typed.url : ''
+        const title = typeof typed.title === 'string' ? typed.title : ''
+        return url ? [key, { url, title }] as const : null
+      })
+      .filter((entry): entry is readonly [string, { url: string; title: string }] => entry !== null),
+  )
 }
 
 export function generateConversationId(_browserTabId: number): string {
@@ -116,6 +160,9 @@ export function loadInitialChatConversationsState(): ChatConversationsState {
                 .filter(([key, value]) => Number.isFinite(key) && typeof value === 'object' && value !== null),
             )
           : {},
+      runtimeByConversationId: readRuntimeSelections(parsed.runtimeByConversationId),
+      dismissedCurrentTabByConversationId: readDismissedCurrentTabState(parsed.dismissedCurrentTabByConversationId),
+      displayedCurrentTabByConversationId: readDisplayedCurrentTabState(parsed.displayedCurrentTabByConversationId),
     })
   } catch {
     return createEmptyChatConversationsState()

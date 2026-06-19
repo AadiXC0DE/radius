@@ -49,6 +49,7 @@ export function useChatConversations() {
     openConversationFromHistory: host.openConversationFromHistory,
     removeConversationFromHistory: host.removeConversationFromHistory,
     updateConversationLabel: host.updateConversationLabel,
+    markConversationMessageActivity: host.markConversationMessageActivity,
     updateConversationInputState: host.updateConversationInputState,
     getConversationInputState: host.getConversationInputState,
     reorderConversationsForScope: host.reorderConversationsForScope,

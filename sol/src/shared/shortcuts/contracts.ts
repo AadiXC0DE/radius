@@ -368,6 +368,8 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     label: 'Find Next',
     description: 'Move to the next find result.',
     category: 'edit',
+    // Web apps like Figma use Cmd+G / Cmd+Shift+G for page-owned commands.
+    defaultConflictPolicy: 'website-first',
     menu: { menuId: 'edit', order: 31 },
   },
   {
@@ -376,6 +378,7 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     label: 'Find Previous',
     description: 'Move to the previous find result.',
     category: 'edit',
+    defaultConflictPolicy: 'website-first',
     menu: { menuId: 'edit', order: 32 },
   },
   {

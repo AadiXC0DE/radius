@@ -40,6 +40,7 @@ export function ensureAgentChatSchema(db: AgentChatDatabase): void {
       request_id TEXT NOT NULL,
       status TEXT NOT NULL,
       model TEXT NOT NULL,
+      active_turn_index INTEGER,
       created_at INTEGER NOT NULL,
       completed_at INTEGER,
       error TEXT
@@ -135,6 +136,9 @@ export function ensureAgentChatSchema(db: AgentChatDatabase): void {
   }
   if (!hasColumn(db, 'turn_file_changes', 'first_changed_line')) {
     db.exec('ALTER TABLE turn_file_changes ADD COLUMN first_changed_line INTEGER')
+  }
+  if (!hasColumn(db, 'turns', 'active_turn_index')) {
+    db.exec('ALTER TABLE turns ADD COLUMN active_turn_index INTEGER')
   }
   ensureSolMemorySchema(db)
 }

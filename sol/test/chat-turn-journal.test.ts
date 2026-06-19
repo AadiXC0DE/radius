@@ -43,6 +43,7 @@ test('chat turn journal appends, dedupes, and replays after seq', async () => {
       requestId: 'request-1',
       status: 'running',
       model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
       createdAt: 1,
     })
 
@@ -63,6 +64,7 @@ test('chat turn journal exposes terminal end payloads', async () => {
       requestId: 'request-1',
       status: 'running',
       model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
       createdAt: 1,
     })
 
@@ -84,6 +86,7 @@ test('chat turn journal includes cancelled turn duration in terminal end payload
       requestId: 'request-1',
       status: 'running',
       model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
       createdAt: 1_000,
     })
 
@@ -106,6 +109,7 @@ test('chat turn journal hydrates conversation turns with canonical events', asyn
       requestId: 'request-1',
       status: 'running',
       model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
       createdAt: 1,
     })
     journal.createTurn({
@@ -114,6 +118,7 @@ test('chat turn journal hydrates conversation turns with canonical events', asyn
       requestId: 'request-2',
       status: 'running',
       model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 1,
       createdAt: 2,
     })
 
@@ -151,6 +156,7 @@ test('chat turn journal persists bounded events without raw Pi payload duplicati
       requestId: 'request-1',
       status: 'running',
       model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
       createdAt: 1,
     })
 
@@ -222,6 +228,7 @@ test('chat turn journal indexes turn file changes from canonical patch events', 
       requestId: 'request-1',
       status: 'running',
       model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
       createdAt: 1,
     })
 
@@ -273,6 +280,72 @@ test('chat turn journal indexes turn file changes from canonical patch events', 
   })
 })
 
+test('chat turn journal backfills turn file changes from persisted completed edit tools', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
+      createdAt: 1,
+    })
+
+    const patch = [
+      '--- src/renderer/features/agents/components/agent-send-button.tsx',
+      '+++ src/renderer/features/agents/components/agent-send-button.tsx',
+      '@@ -219,2 +219,2 @@',
+      '-old',
+      '+new',
+    ].join('\n')
+
+    journal.appendEvents([
+      event(1, 'tool.completed', {
+        toolId: 'tool-1',
+        toolName: 'edit',
+        label: 'edit',
+        result: {
+          success: {
+            content: [{
+              type: 'text',
+              text: 'Successfully replaced 1 block(s) in src/renderer/features/agents/components/agent-send-button.tsx.',
+            }],
+            details: {
+              diff: '-219 old\n+219 new',
+              patch,
+              firstChangedLine: 219,
+            },
+          },
+        },
+        tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+        kind: 'edit',
+        protocol: 'native',
+      }),
+    ])
+
+    assert.deepEqual(journal.getFileChangesForTurn('turn-1', '/tmp/work'), [
+      {
+        turnId: 'turn-1',
+        seq: 1,
+        eventId: 'turn-1:1',
+        runId: 'run-1',
+        projectPath: null,
+        toolId: 'tool-1',
+        path: 'src/renderer/features/agents/components/agent-send-button.tsx',
+        status: 'modified',
+        additions: 1,
+        deletions: 1,
+        patch,
+        displayDiff: '-219 old\n+219 new',
+        firstChangedLine: 219,
+        isBinary: false,
+        createdAt: 1,
+      },
+    ])
+  })
+})
+
 test('chat turn journal serializes circular and non-json payload values before sqlite binding', async () => {
   await withJournal((journal) => {
     journal.createTurn({
@@ -281,6 +354,7 @@ test('chat turn journal serializes circular and non-json payload values before s
       requestId: 'request-1',
       status: 'running',
       model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
       createdAt: 1,
     })
 

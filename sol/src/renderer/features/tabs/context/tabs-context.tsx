@@ -2,6 +2,7 @@ import React, { createContext, useContext, useMemo, useState } from 'react'
 import {
   type BrowserState,
   type BrowserTab,
+  type BrowserTabSelectionOptions,
   useContentViewRuntime,
 } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
@@ -17,7 +18,10 @@ import type {
 import { flattenLeaves } from '@renderer/features/tabs/lib/tab-slots'
 import { useTabSwitcher } from '@renderer/features/tabs/hooks/use-tab-switcher'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
-import { useActiveTabHostSync } from '@renderer/features/tabs/hooks/use-active-tab-host-sync'
+import {
+  browserHostTabFromBrowserTab,
+  useActiveTabHostSync,
+} from '@renderer/features/tabs/hooks/use-active-tab-host-sync'
 import { useChatTabDisplayMetadata } from '@renderer/features/tabs/hooks/use-chat-tab-display-metadata'
 import { useChatInternalPageBridge } from '@renderer/features/tabs/hooks/use-chat-internal-page-bridge'
 import {
@@ -53,6 +57,7 @@ import {
   useBookmarkState,
 } from '@renderer/features/bookmarks/hooks/use-bookmark-state'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
+import { runFocusedTerminalShortcut as runFocusedLocalTerminalShortcut } from '@renderer/features/terminal/terminal-shortcut-scope'
 import { dispatchNewtabAttachProject } from '@renderer/features/tabs/internal-pages/newtab-events'
 import type {
   BeginTearOutPreviewResponse,
@@ -471,9 +476,10 @@ interface TabsContextProps {
     newIndex: number,
     targetGroup: TabGroupMembershipTarget,
   ) => void
-  setActiveTab: (tabId: number) => Promise<void>
+  setActiveTab: (tabId: number, options?: BrowserTabSelectionOptions) => Promise<void>
   splitTabWithTab: (tabId: number, direction?: SplitDirection) => Promise<void>
   splitTabWithNewTab: (direction?: SplitDirection) => Promise<number | null>
+  splitTabWithUrl: (url: string, direction?: SplitDirection) => Promise<number | null>
   openChatSplit: (options?: OpenChatSplitOptions) => Promise<number | null>
   openChatInCurrentTab: (options?: OpenChatInCurrentTabOptions) => Promise<number | null>
   openChatInNewTab: (options?: OpenChatInNewTabOptions) => Promise<number | null>
@@ -587,6 +593,7 @@ interface TabsContextProps {
   getAutoPipEnabled: (options?: { tabId?: number | null }) => Promise<boolean>
   setAutoPipEnabled: (enabled: boolean, options?: { tabId?: number | null }) => Promise<void>
   openAdvancedSettings: (options?: { tabId?: number | null }) => void
+  runFocusedTerminalShortcut: (action: 'new-tab' | 'close-tab') => boolean
   /** Bookmark icon state + open-popover handler for the address-bar icon cluster. */
   bookmark: UseBookmarkStateResult
   popoverPreviewTabId: number | null
@@ -673,6 +680,7 @@ type TabsFrameActionContextProps = Pick<
   | 'closeSplitCell'
   | 'splitTabWithTab'
   | 'splitTabWithNewTab'
+  | 'splitTabWithUrl'
   | 'setSplitSizes'
   | 'openChatPanelForActiveTab'
   | 'loadAddress'
@@ -707,6 +715,7 @@ type TabsFrameContextProps = Pick<
   | 'closeSplitCell'
   | 'splitTabWithTab'
   | 'splitTabWithNewTab'
+  | 'splitTabWithUrl'
   | 'setSplitSizes'
   | 'openChatPanelForActiveTab'
 >
@@ -1028,10 +1037,15 @@ export function TabsContextProvider({
     return tabId
   }, [openWorkspaceTab, projectsById, removeBrowserTab, runtime])
 
+  const hostBrowserTabs = useMemo(
+    () => runtime.browser.tabs.map(browserHostTabFromBrowserTab),
+    [runtime.browser.tabs],
+  )
   useActiveTabHostSync(runtime.browser.tabs, activeTab)
   useChatInternalPageBridge({
     activeTab,
     activeWebContents: runtime.activeWebContents,
+    browserTabs: hostBrowserTabs,
     openChatSplit,
     openChatInCurrentTab,
   })
@@ -1103,9 +1117,13 @@ export function TabsContextProvider({
   // whenever an embedded <contentview> tab had focus, because compositor-
   // native tabs don't surface keys to the host renderer.
   useBrowserShortcut('tabs.new', () => {
+    if (runFocusedLocalTerminalShortcut('new-tab')) return
+    if (runtime.runFocusedTerminalShortcut('new-tab')) return
     void addTab()
   })
   useBrowserShortcut('tabs.close', () => {
+    if (runFocusedLocalTerminalShortcut('close-tab')) return
+    if (runtime.runFocusedTerminalShortcut('close-tab')) return
     if (!activeTab) return
     const pinnedCloseShortcutTarget = resolvePinnedTabCloseShortcutTarget(
       activeTab,
@@ -1275,6 +1293,7 @@ export function TabsContextProvider({
     setActiveTab: runtime.switchTab,
     splitTabWithTab: runtime.splitTabWithTab,
     splitTabWithNewTab: runtime.splitTabWithNewTab,
+    splitTabWithUrl: runtime.splitTabWithUrl,
     openChatSplit,
     openChatInCurrentTab,
     openChatInNewTab,
@@ -1325,6 +1344,7 @@ export function TabsContextProvider({
     getAutoPipEnabled: runtime.getAutoPipEnabled,
     setAutoPipEnabled: runtime.setAutoPipEnabled,
     openAdvancedSettings: runtime.openAdvancedSettings,
+    runFocusedTerminalShortcut: runtime.runFocusedTerminalShortcut,
     bookmark,
     popoverPreviewTabId,
     setPopoverPreviewTabId,
@@ -1393,6 +1413,7 @@ export function TabsContextProvider({
     runtime.restoreLastRecentlyClosedEntry,
     runtime.restoreRecentlyClosedEntry,
     runtime.returnTabTearOutToDockedReplica,
+    runtime.runFocusedTerminalShortcut,
     runtime.setAdsBlocked,
     runtime.setAutoPipEnabled,
     runtime.setEditingTabGroupId,
@@ -1404,6 +1425,7 @@ export function TabsContextProvider({
     runtime.splitLayout,
     runtime.splitTabWithNewTab,
     runtime.splitTabWithTab,
+    runtime.splitTabWithUrl,
     runtime.stopTabMediaCapture,
     runtime.subscribeContentViewChange,
     runtime.switchTab,
@@ -1427,6 +1449,7 @@ export function TabsContextProvider({
     closeSplitCell: runtime.closeSplitCell,
     splitTabWithTab: runtime.splitTabWithTab,
     splitTabWithNewTab: runtime.splitTabWithNewTab,
+    splitTabWithUrl: runtime.splitTabWithUrl,
     setSplitSizes: runtime.setSplitSizes,
     openChatPanelForActiveTab,
     loadAddress: runtime.loadAddress,
@@ -1461,6 +1484,7 @@ export function TabsContextProvider({
       closeSplitCell: (...args) => currentActions().closeSplitCell(...args),
       splitTabWithTab: (...args) => currentActions().splitTabWithTab(...args),
       splitTabWithNewTab: (...args) => currentActions().splitTabWithNewTab(...args),
+      splitTabWithUrl: (...args) => currentActions().splitTabWithUrl(...args),
       setSplitSizes: (...args) => currentActions().setSplitSizes(...args),
       openChatPanelForActiveTab: (...args) => currentActions().openChatPanelForActiveTab(...args),
       loadAddress: (...args) => currentActions().loadAddress(...args),
@@ -1493,6 +1517,7 @@ export function TabsContextProvider({
     closeSplitCell: tabsFrameActions.closeSplitCell,
     splitTabWithTab: tabsFrameActions.splitTabWithTab,
     splitTabWithNewTab: tabsFrameActions.splitTabWithNewTab,
+    splitTabWithUrl: tabsFrameActions.splitTabWithUrl,
     setSplitSizes: tabsFrameActions.setSplitSizes,
     openChatPanelForActiveTab: tabsFrameActions.openChatPanelForActiveTab,
   }), [
@@ -1524,6 +1549,7 @@ export function TabsContextProvider({
     setTabPinned: runtime.setTabPinned,
     splitTabWithTab: runtime.splitTabWithTab,
     splitTabWithNewTab: runtime.splitTabWithNewTab,
+    splitTabWithUrl: runtime.splitTabWithUrl,
     focusSplitCell: runtime.focusSplitCell,
     removeTab: runtime.closeTab,
     commitTabGroupTearOut: runtime.commitTabGroupTearOut,

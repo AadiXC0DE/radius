@@ -1,0 +1,198 @@
+{
+  "schemaVersion": 1,
+  "channelGroups": {
+    "solCoreApiPage": [
+      "sol-api:request",
+      "sol-api:subscribe",
+      "sol-api:unsubscribe",
+      "sol-api:ready-request"
+    ],
+    "solCoreApiHost": [
+      "sol-api:response",
+      "sol-api:event",
+      "sol-api:ready"
+    ],
+    "baseHost": [
+      "theme:changed",
+      "profiles:updated"
+    ],
+    "chatPage": [
+      "chat:command",
+      "chat:open-url",
+      "chat:open-url-in-split",
+      "chat:terminal-focus-changed",
+      "chat:attach-project",
+      "chat:remove-project",
+      "chat:select-recent-project",
+      "newtab:ready",
+      "newtab:clipboard-read-request",
+      "newtab:open-url",
+      "newtab:open-url-in-split",
+      "terminal:focus-changed",
+      "newtab:start-chat",
+      "newtab:attach-files",
+      "newtab:attach-project",
+      "newtab:remove-project",
+      "newtab:default-browser-status-request",
+      "newtab:set-default-browser",
+      "chat:project-branches-refresh",
+      "chat:project-branch-checkout",
+      "chat:project-branch-create-checkout",
+      "chat:project-branch-commit-checkout",
+      "newtab:project-branches-refresh",
+      "newtab:project-branch-checkout",
+      "newtab:project-branch-create-checkout",
+      "newtab:project-branch-commit-checkout",
+      "newtab:select-recent-project"
+    ],
+    "chatHost": [
+      "chat:snapshot",
+      "theme:changed",
+      "profiles:updated",
+      "file-attachment:updated",
+      "project-branches:updated",
+      "newtab:global-snapshot",
+      "newtab:tab-snapshot",
+      "newtab:default-browser-status",
+      "chat:toggle-terminal",
+      "newtab:focus-input",
+      "newtab:toggle-terminal",
+      "terminal:new-tab",
+      "terminal:close-tab",
+      "newtab:clipboard-read-response"
+    ],
+    "terminalPage": [
+      "newtab:open-url",
+      "newtab:open-url-in-split",
+      "terminal:focus-changed",
+      "terminal:close-browser-tab"
+    ],
+    "terminalHost": [
+      "terminal:new-tab",
+      "terminal:close-tab"
+    ]
+  },
+  "apiPathGroups": {
+    "request": {
+      "projectGit": [
+        "projectGit.status",
+        "projectGit.branchDiff",
+        "projectGit.branchDiffEnumerate",
+        "projectGit.branchDiffPathSummary",
+        "projectGit.branchDiffFile",
+        "projectGit.branchDiffFiles",
+        "projectGit.turnDiffEnumerate",
+        "projectGit.turnDiffFiles",
+        "projectGit.openFile",
+        "projectGit.watchChanges",
+        "projectGit.unwatchChanges",
+        "projectGit.checkoutBranch",
+        "projectGit.createAndCheckoutBranch",
+        "projectGit.commitAndCheckoutBranch"
+      ],
+      "projectGitTelemetry": [
+        "projectGit.reportHeightTrace"
+      ],
+      "debugLog": [
+        "debugLog.record"
+      ],
+      "terminal": [
+        "terminal.start",
+        "terminal.write",
+        "terminal.resize",
+        "terminal.stop",
+        "terminal.stopSession",
+        "terminal.list"
+      ],
+      "settings": [
+        "settings.getPreferences"
+      ],
+      "skills": [
+        "skills.load",
+        "skills.get"
+      ],
+      "chat": [
+        "chat.resumeTurn",
+        "chat.activeTurnForConversation",
+        "chat.hydrateConversation"
+      ]
+    },
+    "subscription": {
+      "projectGit": [
+        "projectGit.onChanged"
+      ],
+      "terminal": [
+        "terminal.onData",
+        "terminal.onState"
+      ],
+      "settings": [
+        "settings.onPreferencesUpdated"
+      ],
+      "skills": [
+        "skills.onChanged"
+      ],
+      "chat": [
+        "chat.turnEvents",
+        "chat.turnEnd"
+      ]
+    }
+  },
+  "surfaces": {
+    "chat": {
+      "pageChannelGroups": [
+        "chatPage",
+        "solCoreApiPage"
+      ],
+      "hostChannelGroups": [
+        "chatHost",
+        "solCoreApiHost"
+      ],
+      "requestGroups": [
+        "chat",
+        "terminal",
+        "skills"
+      ],
+      "subscriptionGroups": [
+        "chat",
+        "terminal",
+        "skills"
+      ]
+    },
+    "terminal": {
+      "pageChannelGroups": [
+        "terminalPage",
+        "solCoreApiPage"
+      ],
+      "hostChannelGroups": [
+        "baseHost",
+        "terminalHost",
+        "solCoreApiHost"
+      ],
+      "requestGroups": [
+        "terminal"
+      ],
+      "subscriptionGroups": [
+        "terminal"
+      ]
+    },
+    "diffs": {
+      "pageChannelGroups": [
+        "solCoreApiPage"
+      ],
+      "hostChannelGroups": [
+        "baseHost",
+        "solCoreApiHost"
+      ],
+      "requestGroups": [
+        "projectGit",
+        "projectGitTelemetry",
+        "debugLog",
+        "settings"
+      ],
+      "subscriptionGroups": [
+        "projectGit",
+        "settings"
+      ]
+    }
+  }
+}

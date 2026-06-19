@@ -589,6 +589,11 @@ describe('explore event model', () => {
       },
     ])
     expect(__sharedInterleavedExploreViewTest.shouldRenderCommandShellDisclosure(model.details[0])).toBe(false)
+    expect(__sharedInterleavedExploreViewTest.hasOnlyRedundantSingleDetail(
+      model,
+      'Read memory',
+      false,
+    )).toBe(false)
     expect(__sharedInterleavedExploreViewTest.activityIconForDetail(model.details[0])).toBe(BookOpenText)
     expect(__sharedInterleavedExploreViewTest.activityIconForWorkModel(model, model.details[0], false)).toBe(BookOpenText)
     expect(__sharedInterleavedExploreViewTest.generateWorkSummary(model)).toBe('Read memory')
@@ -627,6 +632,30 @@ describe('explore event model', () => {
     expect(__sharedInterleavedExploreViewTest.activityIconForDetail(model.details[0])).toBe(BookOpenText)
     expect(__sharedInterleavedExploreViewTest.activityIconForWorkModel(model, model.details[0], true)).toBe(BookOpenText)
     expect(__sharedInterleavedExploreViewTest.generateWorkSummary(model)).toBe('Read memory')
+  })
+
+  it('extracts failed memory read content from error result fields', () => {
+    const errorCases: Array<[string, Record<string, unknown>, string]> = [
+      ['content', { content: [{ type: 'text', text: 'content failure' }] }, 'content failure'],
+      ['output', { output: 'output failure' }, 'output failure'],
+      ['text', { text: 'text failure' }, 'text failure'],
+      ['message', { message: 'message failure' }, 'message failure'],
+    ]
+
+    for (const [field, error, expected] of errorCases) {
+      expect(__sharedInterleavedExploreViewTest.memoryReadContentFromTool(tool({
+        callId: `memory-error-${field}`,
+        toolName: 'Read',
+        label: 'Read memory',
+        payload: {
+          args: {
+            path: '/Users/test/.codex/memories/MEMORY.md',
+          },
+          result: { error },
+        },
+        tool: { kind: 'read', protocol: 'native', isExploreLike: true },
+      }))).toBe(expected)
+    }
   })
 
   it('redacts browser screenshot image data, typed text, and clipboard text in expanded rows', () => {

@@ -132,7 +132,7 @@ function readNativeWindowSnapshot(
     const windowSnapshot = browserSession.getBrowserTabSessionWindow(windowSessionId ?? undefined)
     if (!windowSnapshot || typeof windowSnapshot !== 'object') return null
     const profileSnapshot = normalizeProfileSnapshot({
-      version: 1,
+      version: 2,
       windows: [windowSnapshot],
       lastActiveWindowId: (windowSnapshot as BrowserShellProfileWindowSession).id,
     })
@@ -159,7 +159,7 @@ function readNativeStartupWindows(profileId: string | null): BrowserShellProfile
       return hasSnapshot ? [] : null
     }
     const profileSnapshot = normalizeProfileSnapshot({
-      version: 1,
+      version: 2,
       windows: record.windows,
       lastActiveWindowId: record.lastActiveWindowId,
     })
@@ -234,7 +234,8 @@ function writeProfileWindowSnapshot(
     updatedAt,
     tabs: snapshot.tabs,
     groups: snapshot.groups,
-    activeTabIndex: snapshot.activeTabIndex,
+    activeTabId: snapshot.activeTabId,
+    ...(snapshot.layout ? { layout: snapshot.layout } : {}),
     ...(snapshot.window ? { window: snapshot.window } : {}),
   }
   const browserSession = profileSessionFor(profileId)
@@ -358,7 +359,7 @@ export function removeTabSessionWindow(
       ? profileSnapshot.lastActiveWindowId
       : [...remainingWindows].sort((left, right) => right.updatedAt - left.updatedAt)[0]?.id ?? null
   writeProfileSnapshot(profileId, {
-    version: 1,
+    version: 2,
     windows: remainingWindows,
     lastActiveWindowId,
   })

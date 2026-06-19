@@ -1,7 +1,15 @@
 import { channel, defineInternalPage } from '@shared/internal-pages/define'
-import type { ChatAttachment, ChatMessage, MentionContextDescriptor } from '@inspector/contracts'
+import type {
+  BrowserTabAttachmentDescriptor,
+  ChatAttachment,
+  ChatMessage,
+  MentionContextDescriptor,
+} from '@inspector/contracts'
+import type { AgentRunEntry } from '@inspector/chat-core'
 import type {
   BrowserShellChatContextPayload,
+  BrowserShellChatEndPayload,
+  BrowserShellPermissionReplyPayload,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
 import type {
@@ -40,6 +48,7 @@ export interface NewtabGlobalSnapshot {
 }
 
 export interface NewtabTabSnapshot {
+  browserTabId: number | null
   projectAttachment: {
     projectPath: string | null
     projectLabel: string | null
@@ -76,19 +85,57 @@ export interface ChatPageSessionSnapshot {
   isStreaming: boolean
   faviconStatus?: 'streaming' | 'done' | null
   errorMessage?: string | null
+  lastTurnEnd?: BrowserShellChatEndPayload | null
   messageCount?: number
   messages?: ChatMessage[]
+  /**
+   * The active turn id, if any. The surface owns its own reducer and subscribes
+   * to this turn's raw event stream directly; the host only needs to surface
+   * the id so a freshly-mounted surface can attach without polling.
+   */
+  activeTurnId?: string | null
+  /**
+   * @deprecated The surface now reduces agent runs locally from the raw turn
+   * event stream (chrome.sol.chat.onTurnEvents). The host no longer pushes live
+   * runs here; retained only for back-compat with older surface bundles.
+   */
+  agentRuns?: AgentRunEntry[]
 }
 
 export interface ChatPageSeedSnapshot {
   prompt: string
   mentionContexts?: MentionContextDescriptor[]
   htmlContent?: string
+  imageAttachments?: ChatAttachment[]
 }
 
 export interface ChatPageComposerSnapshot {
   draft: string
   pendingSeed?: ChatPageSeedSnapshot
+}
+
+export interface ChatPageProjectSnapshot {
+  projectPath: string | null
+  projectLabel: string | null
+  workspaceKind?: BrowserShellWorkspaceKind | null
+  workspaceId?: string | null
+  sourceProjectPath?: string | null
+}
+
+export interface ChatPageGitSnapshot {
+  projectPath: string | null
+  currentBranch: string | null
+  defaultBranch: string | null
+  dirtyFileCount: number
+  branches: ProjectGitStatusResponse['branches']
+  status: 'idle' | 'loading' | 'ready' | 'error'
+  error?: string | null
+  updatedAt?: number
+}
+
+export interface ChatPageSurfaceSnapshot {
+  project: ChatPageProjectSnapshot
+  git: ChatPageGitSnapshot
 }
 
 export interface ChatPageSnapshot {
@@ -98,6 +145,7 @@ export interface ChatPageSnapshot {
   runtime?: BrowserShellRuntimeSelection
   session?: ChatPageSessionSnapshot
   composer?: ChatPageComposerSnapshot
+  surface?: ChatPageSurfaceSnapshot
 }
 
 export type ChatPageCommand =
@@ -110,6 +158,11 @@ export type ChatPageCommand =
       text: string
       htmlContent?: string
       mentionContexts?: MentionContextDescriptor[]
+      imageAttachments?: ChatAttachment[]
+      tabAttachments?: BrowserTabAttachmentDescriptor[]
+      resubmit?: {
+        messageIndex: number
+      }
     }
   | {
       type: 'steer'
@@ -118,12 +171,15 @@ export type ChatPageCommand =
       text: string
       htmlContent?: string
       mentionContexts?: MentionContextDescriptor[]
+      imageAttachments?: ChatAttachment[]
+      tabAttachments?: BrowserTabAttachmentDescriptor[]
     }
   | { type: 'cancel'; chatId: string }
   | { type: 'continue'; chatId: string }
   | { type: 'update-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
+  | { type: 'generate-title'; chatId: string; userMessage: string }
   | { type: 'set-draft'; chatId: string; value: string }
-  | { type: 'pick-files'; chatId: string }
+  | { type: 'permission-reply'; payload: BrowserShellPermissionReplyPayload }
   | { type: 'open-settings'; section?: 'chat' | string }
 
 export const CHAT_PAGE = defineInternalPage({
@@ -132,9 +188,24 @@ export const CHAT_PAGE = defineInternalPage({
   outputDir: 'chat',
   pageMessages: {
     'chat:command': channel<ChatPageCommand>(),
+    'chat:open-url': channel<{ url: string; fullscreen?: boolean }>(),
+    'chat:open-url-in-split': channel<{ url: string }>(),
+    'chat:terminal-focus-changed': channel<{ focused: boolean }>(),
+    'chat:attach-project': channel<{ requestId: string }>(),
+    'chat:remove-project': channel<Record<string, never>>(),
+    'chat:select-recent-project': channel<{
+      path: string
+      label: string
+      kind?: BrowserShellWorkspaceKind
+      workspaceId?: string
+      sourceProjectPath?: string
+    }>(),
     'newtab:ready': channel<{ url: string | null }>(),
     'newtab:clipboard-read-request': channel<{ requestId: string }>(),
-    'newtab:open-url': channel<{ url: string }>(),
+    'newtab:open-url': channel<{ url: string; fullscreen?: boolean }>(),
+    'newtab:open-url-in-split': channel<{ url: string }>(),
+    'terminal:focus-changed': channel<{ focused: boolean }>(),
+    'terminal:close-browser-tab': channel<Record<string, never>>(),
     'newtab:start-chat': channel<{
       prompt: string
       runtime?: NewtabStartChatRuntime
@@ -146,7 +217,11 @@ export const CHAT_PAGE = defineInternalPage({
     'newtab:attach-project': channel<{ requestId: string }>(),
     'newtab:remove-project': channel<Record<string, never>>(),
     'newtab:default-browser-status-request': channel<Record<string, never>>(),
-    'newtab:set-default-browser': channel<Record<string, never>>(),
+    'newtab:set-default-browser': channel<{ requestId: string }>(),
+    'chat:project-branches-refresh': channel<{ projectPath: string | null } & NewtabProjectGitRequestMetadata>(),
+    'chat:project-branch-checkout': channel<{ projectPath: string | null; branchName: string } & NewtabProjectGitRequestMetadata>(),
+    'chat:project-branch-create-checkout': channel<{ projectPath: string | null; branchName: string } & NewtabProjectGitRequestMetadata>(),
+    'chat:project-branch-commit-checkout': channel<{ projectPath: string | null; branchName: string; message: string; includeUnstaged?: boolean } & NewtabProjectGitRequestMetadata>(),
     'newtab:project-branches-refresh': channel<{ projectPath: string | null } & NewtabProjectGitRequestMetadata>(),
     'newtab:project-branch-checkout': channel<{ projectPath: string | null; branchName: string } & NewtabProjectGitRequestMetadata>(),
     'newtab:project-branch-create-checkout': channel<{ projectPath: string | null; branchName: string } & NewtabProjectGitRequestMetadata>(),
@@ -179,8 +254,11 @@ export const CHAT_PAGE = defineInternalPage({
       isDefault: boolean
       canPrompt: boolean
     }>(),
+    'chat:toggle-terminal': channel<Record<string, never>>(),
     'newtab:focus-input': channel<Record<string, never>>(),
     'newtab:toggle-terminal': channel<Record<string, never>>(),
+    'terminal:new-tab': channel<Record<string, never>>(),
+    'terminal:close-tab': channel<Record<string, never>>(),
     'newtab:clipboard-read-response': channel<{
       requestId: string
       text: string

@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 
+import { TerminalCwdOscTracker } from '../../src/main/lib/terminal/terminal-cwd-integration.ts'
+
 const servicePath = join(
   import.meta.dirname,
   '../../src/main/lib/terminal/terminal-service.ts',
@@ -47,6 +49,29 @@ test('terminal service uses node-pty instead of child_process pipes', async () =
     `${source}\n${sessionSource}`,
     /node:child_process|ChildProcess|stdio: \['pipe', 'pipe', 'pipe'\]/,
     'terminal implementation must not use piped child_process output',
+  )
+})
+
+test('terminal service list tolerates null IPC payloads', async () => {
+  const source = await readFile(servicePath, 'utf8')
+  const listMethod = source.match(
+    /list\(request: BrowserShellTerminalListRequest \| null = \{\}\): BrowserShellTerminalSnapshot\[\] \{[\s\S]*?\n  \}/,
+  )?.[0] ?? ''
+
+  assert.match(
+    listMethod,
+    /list\(request: BrowserShellTerminalListRequest \| null = \{\}\)/,
+    'terminal list should accept null because Electron IPC can deliver missing optional args as null',
+  )
+  assert.match(
+    listMethod,
+    /const filters = request \?\? \{\}/,
+    'terminal list should normalize null payloads before reading filter fields',
+  )
+  assert.doesNotMatch(
+    listMethod,
+    /request\.conversationId/,
+    'terminal list must not read optional filters directly from a possibly-null request',
   )
 })
 
@@ -101,9 +126,18 @@ test('terminal session tracks shell cwd from OSC 7 state reports', async () => {
   )
   assert.match(
     cwdIntegrationSource,
-    /\\x1b\\\]7;/,
+    /CWD_OSC_PATTERN/,
     'terminal session should parse OSC 7 cwd reports from PTY data',
   )
+  const cwdReports: string[] = []
+  const tracker = new TerminalCwdOscTracker()
+  tracker.consume('\x1b]7;file://localhost/Users/example/project\x07', (cwd) => cwdReports.push(cwd))
+  tracker.consume('\x1b]7;file://localhost/Users/example/split', (cwd) => cwdReports.push(cwd))
+  tracker.consume('/nested\x07', (cwd) => cwdReports.push(cwd))
+  assert.deepEqual(cwdReports, [
+    '/Users/example/project',
+    '/Users/example/split/nested',
+  ])
   assert.match(
     source,
     /this\.snapshot\.cwd = cwd[\s\S]*terminalStateChannel\(this\.snapshot\.id\)/,

@@ -79,36 +79,6 @@ function deriveDisplayFilename(item: DownloadItem, fallback: string): string {
   return deriveFilename(item) || fallback
 }
 
-function resolveDownloadsDirectory(): string {
-  const override = process.env.BSHELL_DOWNLOADS_DIR?.trim()
-  if (override) return override
-
-  try {
-    const homeDownloads = path.join(app.getPath('home'), 'Downloads')
-    fs.mkdirSync(homeDownloads, { recursive: true })
-    return homeDownloads
-  } catch {
-    return app.getPath('downloads')
-  }
-}
-
-function resolveUniqueDownloadPath(item: DownloadItem): string {
-  const downloadsDirectory = resolveDownloadsDirectory()
-  const filename = deriveFilename(item)
-  const extension = path.extname(filename)
-  const baseName = path.basename(filename, extension)
-
-  let attempt = 0
-  while (true) {
-    const candidateName = attempt === 0 ? filename : `${baseName} (${attempt})${extension}`
-    const candidatePath = path.join(downloadsDirectory, candidateName)
-    if (!fs.existsSync(candidatePath)) {
-      return candidatePath
-    }
-    attempt += 1
-  }
-}
-
 function statusFromSnapshotState(state: DownloadSnapshotState): DownloadStatus {
   if (state === 'active') return 'progressing'
   return state
@@ -215,6 +185,16 @@ function defaultCapabilitiesForState(
   }
 }
 
+function getRevealableSavePath(record: DownloadRecord): string | null {
+  const target = record.savePath.trim()
+  if (!target || !path.isAbsolute(target)) return null
+  try {
+    return fs.existsSync(target) ? target : null
+  } catch {
+    return null
+  }
+}
+
 function normalizeSnapshot(
   snapshot: DownloadSnapshot,
   context: DownloadSessionContext = {},
@@ -313,14 +293,6 @@ export class DownloadService {
 
     ses.on('will-download', (_event, item) => {
       if (!isNewProgressingDownload(item)) return
-      try {
-        if (!item.getSavePath()) {
-          item.setSavePath(resolveUniqueDownloadPath(item))
-        }
-      } catch {
-        item.setSavePath(resolveUniqueDownloadPath(item))
-      }
-
       if (typeof snapshotSession.getDownloadSnapshots === 'function') return
 
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
@@ -521,20 +493,28 @@ export class DownloadService {
     const record = this.records.get(id)
     if (!record?.capabilities.canShowInFolder) return false
 
-    const target = record.savePath || record.filename
-    if (!target) return false
-    if (process.env.BSHELL_DOWNLOAD_ACTIONS_FAKE === '1') {
+    const target = getRevealableSavePath(record)
+    if (process.env.BSHELL_DOWNLOAD_ACTIONS_FAKE === '1' && target) {
       this.testActionLog.push({ action: 'show-in-folder', id, target })
       return true
     }
 
     const session = this.recordSessions.get(id)
     if (typeof session?.showDownloadInFolder === 'function') {
-      return session.showDownloadInFolder(id)
+      try {
+        if (session.showDownloadInFolder(id)) return true
+      } catch {
+        // Fall back to Sol's validated savePath below.
+      }
     }
 
-    shell.showItemInFolder(target)
-    return true
+    if (!target) return false
+    try {
+      shell.showItemInFolder(target)
+      return true
+    } catch {
+      return false
+    }
   }
 
   open(id: string): boolean {
@@ -560,7 +540,7 @@ export class DownloadService {
   async getFileIconDataUrl(id: string): Promise<string | null> {
     const record = this.records.get(id)
     if (!record) return null
-    const target = record.savePath || record.filename
+    const target = getRevealableSavePath(record)
     if (!target) return null
 
     try {

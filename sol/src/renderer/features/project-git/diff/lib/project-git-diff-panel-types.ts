@@ -9,11 +9,14 @@ import type {
 export type ProjectGitDiffPanelProps = {
   projectPath: string
   initialFilePath?: string | null
+  initialDiffMode?: ProjectGitDiffMode | null
+  initialBaseBranch?: string | null
   projectLabel?: string | null
   turnId?: string | null
   turnFiles?: ProjectGitDiffTurnFile[]
   onClose: () => void
   onInitialContentReady?: () => void
+  onSelectionChange?: (selection: { mode: ProjectGitDiffMode; baseBranch: string | null }) => void
 }
 
 export type ProjectGitDiffTurnFile = {

@@ -292,25 +292,25 @@ test('browser-shell chat derives its default Pi model from the settings inferenc
   assert.match(source, /modelForDefaultPiInferenceProvider\(patch\?\.model, defaultInferenceProvider\)/)
 })
 
-test('start chat surface derives its Pi model menu from the settings inference provider', async () => {
+test('extension newtab derives its Pi model menu from the settings inference provider', async () => {
   const source = await readFile(
     join(
       import.meta.dirname,
-      '../../src/renderer/features/shell/components/start-chat-split-surface.tsx',
+      '../../src/renderer/internal-pages/newtab/NewTab.tsx',
     ),
     'utf8',
   )
 
-  assert.match(source, /function useDefaultInferenceProvider\(\): \{ provider: PiInferenceProviderId; revision: number \}/)
-  assert.match(source, /getSettingsPreferences\(\)/)
-  assert.match(source, /onSettingsPreferencesUpdated/)
-  assert.match(source, /parsePiInferenceProviderId\(preferences\?\.defaultInferenceProvider\)/)
-  assert.match(source, /applyRuntimeProviderModelsFromSettingsPreferences\(preferences\)/)
-  assert.match(source, /readProviderModelCatalog\(defaultInferenceProvider, providerCatalogRevision\)/)
-  assert.match(source, /defaultModelForPiInferenceProvider\(provider\)/)
-  assert.match(source, /modelsForPiInferenceProvider\(provider\)/)
-  assert.match(source, /providerModels\.some\(\(option\) => option\.id === model\)/)
-  assert.match(source, /options: providerModels/)
+  assert.match(source, /const defaultInferenceProvider = global\.defaultInferenceProvider/)
+  assert.match(source, /readNewtabModelCatalog\(defaultInferenceProvider, global\.piRuntimeModelOverrides\)/)
+  assert.match(source, /defaultModelOptionForInferenceProvider\(provider/)
+  assert.match(source, /modelOptionsForInferenceProvider\(provider/)
+  assert.match(source, /primaryModelOptionsForInferenceProvider\(provider\)/)
+  assert.match(source, /otherModelOptionsForInferenceProvider\(provider\)/)
+  assert.match(source, /fastModelOptionsForInferenceProvider\(provider\)/)
+  assert.match(source, /modelOptions\.includes\(modelLabel\)/)
+  assert.match(source, /modelIdForLabel\(defaultInferenceProvider, effectiveModelLabel\)/)
+  assert.match(source, /primaryModelOptions=\{primaryModelOptions\}/)
   assert.doesNotMatch(source, /modelsForProvider\('pi'\)/)
 })
 

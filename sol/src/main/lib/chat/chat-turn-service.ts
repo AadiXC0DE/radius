@@ -22,6 +22,10 @@ import {
   type BrowserShellChatTurnHydrateResponse,
   type BrowserShellChatTurnResumeRequest,
   type BrowserShellChatTurnResumeResponse,
+  type BrowserShellChatTurnSubscribeRequest,
+  type BrowserShellChatTurnSubscribeResponse,
+  type BrowserShellChatTurnActiveForConversationRequest,
+  type BrowserShellChatTurnActiveForConversationResponse,
   type BrowserShellChatTurnStartRequest,
   type BrowserShellChatTurnStartResponse,
   type BrowserShellChatTurnSteerRequest,
@@ -134,6 +138,41 @@ function shouldStartMemoryTaskForTurn(request: BrowserShellChatTurnStartRequest)
   return !(profileId && isPrivateBrowsingProfileId(profileId))
 }
 
+function logChatSendDebug(stage: string, detail: Record<string, unknown> = {}): void {
+  console.info('[browser-shell:chat-send-debug]', stage, detail)
+}
+
+function warnChatSendDebug(stage: string, detail: Record<string, unknown> = {}): void {
+  console.warn('[browser-shell:chat-send-debug]', stage, detail)
+}
+
+function summarizeStartRequest(request: BrowserShellChatTurnStartRequest): Record<string, unknown> {
+  return {
+    requestId: request.requestId,
+    conversationId: request.conversationId,
+    sessionId: request.sessionId,
+    scopeId: request.context.identity.scopeId,
+    cwdPath: request.context.identity.cwdPath ?? null,
+    projectPath: request.context.identity.projectPath ?? null,
+    provider: request.context.runtime.provider,
+    model: request.context.runtime.model,
+    intelligenceLevel: request.context.runtime.intelligenceLevel,
+    speed: request.context.runtime.speed,
+    agentExecutionMode: request.context.runtime.agentExecutionMode,
+    restartPolicy: request.request.restartPolicy ?? null,
+    hasUserInput: requestHasUserInput(request),
+    latestUserTextLength: latestUserTextFromRequest(request).length,
+    imageAttachmentCount: steerImagesFromRequest(request)?.length ?? 0,
+  }
+}
+
+function activeTurnIndexForRequest(request: BrowserShellChatTurnStartRequest): number | undefined {
+  const activeTurnIndex = request.request.activeTurnIndex
+  return typeof activeTurnIndex === 'number' && Number.isFinite(activeTurnIndex)
+    ? Math.max(0, Math.floor(activeTurnIndex))
+    : undefined
+}
+
 interface ActiveTurn {
   requestId: string
   conversationId: string
@@ -141,7 +180,21 @@ interface ActiveTurn {
   runId: string
   modelId: string
   startedAt: number
+  /** The webContents that originated the turn (drives the browser-harness cursor lease). */
   webContents: WebContents
+  /**
+   * Every webContents currently observing this turn's event stream — the
+   * originator plus any host that later subscribes on behalf of a surface
+   * (e.g. a popout window, or a reloaded surface). Events/end/auth fan out to
+   * all of them; main remains the source of truth via the journal.
+   *
+   * Reference-counted by webContents: one host renderer can hold several
+   * logical subscriptions to the same turn (split view of one conversation, the
+   * originator host whose own surface also subscribes, a StrictMode re-mount).
+   * We must not drop a host from the fan-out until its LAST subscription is
+   * released, so we count subscriptions per webContents.
+   */
+  subscribers: Map<WebContents, number>
   nextSeq: number
   completedEmitted: boolean
   errorEmitted: boolean
@@ -181,9 +234,23 @@ export class ChatTurnService {
     request: BrowserShellChatTurnStartRequest,
     webContents: WebContents,
   ): Promise<BrowserShellChatTurnStartResponse> {
+    logChatSendDebug('chat-turn-service:start-turn-received', summarizeStartRequest(request))
     const cwd = resolveRuntimeCwd(request)
     const existingActive = this.findActiveTurnForRequest(request, cwd)
-    if (existingActive) return await this.steerActiveTurnFromStartRequest(existingActive, request)
+    if (existingActive) {
+      if (request.request.restartPolicy === 'replace-active') {
+        this.cancelActiveTurnForReplacement(existingActive, request.requestId)
+      } else {
+        logChatSendDebug('chat-turn-service:start-turn-existing-active', {
+          requestId: request.requestId,
+          existingRequestId: existingActive.requestId,
+          turnId: existingActive.turnId,
+          runStarted: existingActive.runStarted,
+          cwd,
+        })
+        return await this.steerActiveTurnFromStartRequest(existingActive, request)
+      }
+    }
 
     const selectedModel = parsePiRuntimeModelForDefaultProvider(
       request.context.runtime.model?.trim() || request.request.model?.trim(),
@@ -206,6 +273,7 @@ export class ChatTurnService {
       modelId,
       startedAt: now,
       webContents,
+      subscribers: new Map([[webContents, 1]]),
       nextSeq: 1,
       completedEmitted: false,
       errorEmitted: false,
@@ -220,12 +288,17 @@ export class ChatTurnService {
     }
     active.heartbeat.unref()
 
+    const activeTurnIndex = activeTurnIndexForRequest(request) ?? 0
     this.journal.createTurn({
       id: turnId,
       conversationId: request.conversationId,
       requestId: request.requestId,
       status: 'running',
       model: modelId,
+      activeTurnIndex,
+      ...(request.request.restartPolicy === 'replace-active'
+        ? { replaceFromTurnIndex: activeTurnIndex }
+        : {}),
       createdAt: now,
     })
     void persistChatTurnStartedHistory(request).catch((error) => {
@@ -233,6 +306,15 @@ export class ChatTurnService {
     })
     this.activeByRequestId.set(request.requestId, active)
     this.activeByTurnId.set(turnId, active)
+    logChatSendDebug('chat-turn-service:start-turn-created', {
+      requestId: request.requestId,
+      turnId,
+      runId,
+      conversationId: request.conversationId,
+      cwd,
+      modelId,
+      webContentsId: webContents.id,
+    })
     registerBrowserHarnessCursorTurn(controlLease, webContents)
     if (shouldStartMemoryTaskForTurn(request)) {
       startSolMemoryStartupTask({ currentThreadId: memoryThreadIdForRequest(request) })
@@ -253,14 +335,41 @@ export class ChatTurnService {
   }
 
   continueTurn(request: BrowserShellChatTurnContinueRequest): BrowserShellChatTurnContinueResponse {
+    logChatSendDebug('chat-turn-service:continue-turn-received', {
+      turnId: request.turnId,
+    })
     const active = this.activeByTurnId.get(request.turnId)
-    if (!active) return { ok: false, error: 'Unknown chat turn.' }
-    if (active.runStarted) return { ok: true }
+    if (!active) {
+      warnChatSendDebug('chat-turn-service:continue-turn-unknown', {
+        turnId: request.turnId,
+      })
+      return { ok: false, error: 'Unknown chat turn.' }
+    }
+    if (active.runStarted) {
+      logChatSendDebug('chat-turn-service:continue-turn-already-started', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+      })
+      return { ok: true }
+    }
     refreshBrowserHarnessControlLease(active.controlLease)
     active.runStarted = true
 
+    logChatSendDebug('chat-turn-service:continue-turn-scheduling-run', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      runId: active.runId,
+      cwd: active.cwd,
+      modelId: active.modelId,
+    })
     setImmediate(() => {
       void this.runPiTurn(active, active.request, active.cwd).catch((error) => {
+        warnChatSendDebug('chat-turn-service:run-pi-turn-rejected', {
+          requestId: active.requestId,
+          turnId: active.turnId,
+          runId: active.runId,
+          message: error instanceof Error ? error.message : String(error),
+        })
         this.endTurn(active, {
           ok: false,
           reason: 'error',
@@ -272,13 +381,30 @@ export class ChatTurnService {
   }
 
   resumeTurn(request: BrowserShellChatTurnResumeRequest): BrowserShellChatTurnResumeResponse {
+    if (request.conversationId && !this.turnBelongsToConversation(request.turnId, request.conversationId)) {
+      warnChatSendDebug('chat-turn-service:resume-turn-forbidden', {
+        turnId: request.turnId,
+        conversationId: request.conversationId,
+      })
+      return { ok: false, events: [], error: 'Turn does not belong to this conversation.' }
+    }
     const active = this.activeByTurnId.get(request.turnId)
     if (active) refreshBrowserHarnessControlLease(active.controlLease)
-    return {
+    const response: BrowserShellChatTurnResumeResponse = {
       ok: true,
       events: this.journal.getEventsAfter(request.turnId, request.afterSeq),
       end: this.journal.getEndPayload(request.turnId),
     }
+    if (response.events.length > 0 || response.end || !active) {
+      logChatSendDebug('chat-turn-service:resume-turn', {
+        turnId: request.turnId,
+        afterSeq: request.afterSeq,
+        active: Boolean(active),
+        eventCount: response.events.length,
+        hasEnd: Boolean(response.end),
+      })
+    }
+    return response
   }
 
   hydrateConversation(request: BrowserShellChatTurnHydrateRequest): BrowserShellChatTurnHydrateResponse {
@@ -286,14 +412,15 @@ export class ChatTurnService {
     if (!conversationId) return { ok: false, turns: [], error: 'Missing conversation id.' }
     return {
       ok: true,
-      turns: this.journal.getConversationTurns(conversationId).map((turn) => {
+      turns: this.journal.getConversationTurns(conversationId).flatMap((turn) => {
+        if (typeof turn.activeTurnIndex !== 'number') return []
         const isLiveRunningTurn = turn.status === 'running' && this.activeByTurnId.has(turn.id)
         const status = turn.status === 'running' && !isLiveRunningTurn ? 'failed' : turn.status
         const staleError = 'Chat turn ended before Sol recorded completion.'
         const error = status === 'failed' && turn.status === 'running'
           ? turn.error ?? staleError
           : turn.error
-        return {
+        const hydratedTurn = {
           turnId: turn.id,
           requestId: turn.requestId,
           status,
@@ -306,6 +433,7 @@ export class ChatTurnService {
             ? { ok: false, reason: 'error', message: error }
             : undefined),
         }
+        return { ...hydratedTurn, activeTurnIndex: turn.activeTurnIndex }
       }),
     }
   }
@@ -315,12 +443,22 @@ export class ChatTurnService {
   }
 
   cancelTurn(request: BrowserShellChatTurnCancelRequest): void {
+    logChatSendDebug('chat-turn-service:cancel-turn-received', {
+      turnId: request.turnId ?? null,
+      requestId: request.requestId ?? null,
+    })
     const active = request.turnId
       ? this.activeByTurnId.get(request.turnId)
       : request.requestId
         ? this.activeByRequestId.get(request.requestId)
         : undefined
-    if (!active) return
+    if (!active) {
+      warnChatSendDebug('chat-turn-service:cancel-turn-missing-active', {
+        turnId: request.turnId ?? null,
+        requestId: request.requestId ?? null,
+      })
+      return
+    }
     this.cancelPendingPermissions(active)
     hideBrowserHarnessCursorForLease(active.controlLease)
     cancelPermissionsForRequest(active.requestId)
@@ -328,13 +466,28 @@ export class ChatTurnService {
   }
 
   async steerTurn(request: BrowserShellChatTurnSteerRequest): Promise<BrowserShellChatTurnSteerResponse> {
+    logChatSendDebug('chat-turn-service:steer-turn-received', {
+      turnId: request.turnId,
+      requestId: request.requestId,
+      messageLength: request.message.length,
+      imageCount: request.images?.length ?? 0,
+    })
     const active = this.activeByTurnId.get(request.turnId)
     if (!active || active.requestId !== request.requestId) {
+      warnChatSendDebug('chat-turn-service:steer-turn-unknown', {
+        turnId: request.turnId,
+        requestId: request.requestId,
+        activeRequestId: active?.requestId ?? null,
+      })
       return { ok: false, error: 'Unknown active chat turn.' }
     }
 
     const message = request.message.trim()
     if (!message && !request.images?.length) {
+      warnChatSendDebug('chat-turn-service:steer-turn-empty', {
+        turnId: request.turnId,
+        requestId: request.requestId,
+      })
       return { ok: false, error: 'Cannot steer with an empty message.' }
     }
 
@@ -343,6 +496,10 @@ export class ChatTurnService {
       .filter((part) => part.trim())
       .join('\n\n')
     if (!steeredMessage && !normalizedImages.images?.length) {
+      warnChatSendDebug('chat-turn-service:steer-turn-no-supported-content', {
+        turnId: request.turnId,
+        requestId: request.requestId,
+      })
       return { ok: false, error: 'Cannot steer without text or a supported image attachment.' }
     }
     this.appendServiceEvent(active, 'system.notice', {
@@ -351,14 +508,34 @@ export class ChatTurnService {
       display: 'status',
     })
     steerPiRun(active.requestId, steeredMessage, normalizedImages.images)
+    logChatSendDebug('chat-turn-service:steer-turn-dispatched', {
+      turnId: request.turnId,
+      requestId: request.requestId,
+      normalizedTextLength: steeredMessage.length,
+      normalizedImageCount: normalizedImages.images?.length ?? 0,
+    })
     return { ok: true }
   }
 
   recordPermissionResolved(payload: BrowserShellPermissionReplyPayload): void {
     const active = this.activeByRequestId.get(payload.requestId)
-    if (!active) return
+    if (!active) {
+      warnChatSendDebug('chat-turn-service:permission-reply-missing-active', {
+        requestId: payload.requestId,
+        permissionId: payload.permissionId,
+        decision: payload.decision,
+      })
+      return
+    }
     const pending = active.pendingPermissions.get(payload.permissionId)
     active.pendingPermissions.delete(payload.permissionId)
+    logChatSendDebug('chat-turn-service:permission-reply-resolved', {
+      requestId: payload.requestId,
+      turnId: active.turnId,
+      permissionId: payload.permissionId,
+      decision: payload.decision,
+      hadPending: Boolean(pending),
+    })
     this.appendServiceEvent(active, 'permission.resolved', {
       permissionId: payload.permissionId,
       decision: payload.decision,
@@ -369,6 +546,14 @@ export class ChatTurnService {
   }
 
   private async runPiTurn(active: ActiveTurn, request: BrowserShellChatTurnStartRequest, cwd: string): Promise<void> {
+    logChatSendDebug('chat-turn-service:run-pi-turn-start', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      runId: active.runId,
+      cwd,
+      modelId: active.modelId,
+      latestUserTextLength: latestUserTextFromRequest(request).length,
+    })
     await runPiChat({
       requestId: request.requestId,
       chatId: request.sessionId,
@@ -377,17 +562,45 @@ export class ChatTurnService {
       runId: active.runId,
       sink: {
         emitEvent: (event, eventModelId) => {
+          logChatSendDebug('chat-turn-service:run-pi-event', {
+            requestId: active.requestId,
+            turnId: active.turnId,
+            runId: active.runId,
+            eventType: event.type,
+            modelId: eventModelId,
+          })
           active.modelId = eventModelId
           this.appendAgentEvent(active, event)
         },
         authFallback: (message) => {
+          warnChatSendDebug('chat-turn-service:run-pi-auth-fallback', {
+            requestId: active.requestId,
+            turnId: active.turnId,
+            runId: active.runId,
+            message,
+          })
           this.sendAuthFallback(active, message)
         },
         end: (payload) => {
+          logChatSendDebug('chat-turn-service:run-pi-end', {
+            requestId: active.requestId,
+            turnId: active.turnId,
+            runId: active.runId,
+            ok: payload.ok,
+            reason: payload.reason ?? null,
+            message: payload.message ?? null,
+            durationMs: payload.durationMs ?? null,
+          })
           this.endTurn(active, payload)
         },
       },
       browserHarnessControlLease: active.controlLease,
+    })
+    logChatSendDebug('chat-turn-service:run-pi-turn-returned', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      runId: active.runId,
+      stillActive: this.activeByTurnId.has(active.turnId),
     })
   }
 
@@ -407,6 +620,13 @@ export class ChatTurnService {
   ): Promise<BrowserShellChatTurnStartResponse> {
     const message = latestUserTextFromRequest(request)
     const images = steerImagesFromRequest(request)
+    logChatSendDebug('chat-turn-service:steer-existing-active-from-start', {
+      requestId: request.requestId,
+      existingRequestId: active.requestId,
+      turnId: active.turnId,
+      messageLength: message.length,
+      imageCount: images?.length ?? 0,
+    })
     if (message || images?.length) {
       const response = await this.steerTurn({
         turnId: active.turnId,
@@ -425,7 +645,53 @@ export class ChatTurnService {
     }
   }
 
+  private cancelActiveTurnForReplacement(active: ActiveTurn, replacementRequestId: string): void {
+    if (!this.activeByTurnId.has(active.turnId)) return
+
+    const completedAt = Date.now()
+    const durationMs = Math.max(0, completedAt - active.startedAt)
+    const endPayload: BrowserShellChatEndPayload = {
+      ok: false,
+      reason: 'aborted',
+      durationMs,
+    }
+    logChatSendDebug('chat-turn-service:replace-active-turn', {
+      requestId: active.requestId,
+      replacementRequestId,
+      turnId: active.turnId,
+      runId: active.runId,
+      durationMs,
+    })
+
+    this.cancelPendingPermissions(active)
+    hideBrowserHarnessCursorForLease(active.controlLease)
+    cancelPermissionsForRequest(active.requestId)
+    abortPiRun(active.requestId)
+    this.appendServiceEvent(
+      active,
+      'system.notice',
+      buildStoppedChatStatusNoticePayload(durationMs),
+      'cancelled',
+      getStoppedChatStatusEventId(active.turnId),
+    )
+    this.appendServiceEvent(active, 'turn.completed', {
+      exitCode: 130,
+      reason: 'aborted',
+    }, 'cancelled')
+    this.journal.completeTurn(active.turnId, 'cancelled', undefined, completedAt)
+    this.sendEnd(active, endPayload)
+    this.disposeActiveTurn(active)
+  }
+
   private appendAgentEvent(active: ActiveTurn, event: AgentEvent): CanonicalSolAgentEvent[] {
+    if (!this.activeByTurnId.has(active.turnId)) {
+      warnChatSendDebug('chat-turn-service:append-agent-event-disposed', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        sourceEventType: event.type,
+      })
+      return []
+    }
     const projectPath = active.request.context.identity.projectPath ?? active.cwd
     const events = agentEventToCanonicalSolEvents(event, {
       conversationId: active.conversationId,
@@ -456,6 +722,16 @@ export class ChatTurnService {
       if (solEvent.kind === 'turn.error') active.errorEmitted = true
     }
     recordMemoryUsageFromCanonicalEvents(events)
+    logChatSendDebug('chat-turn-service:append-agent-event', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      runId: active.runId,
+      sourceEventType: event.type,
+      canonicalEventCount: events.length,
+      firstSeq: events[0]?.seq ?? null,
+      lastSeq: events[events.length - 1]?.seq ?? null,
+      kinds: [...new Set(events.map((solEvent) => solEvent.kind))].slice(0, 8),
+    })
     this.persistAndBroadcast(active, events)
     return events
   }
@@ -482,14 +758,41 @@ export class ChatTurnService {
     })
     if (kind === 'turn.completed') active.completedEmitted = true
     if (kind === 'turn.error') active.errorEmitted = true
+    logChatSendDebug('chat-turn-service:append-service-event', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      runId: active.runId,
+      kind,
+      status: status ?? null,
+      seq: event.seq,
+    })
     this.persistAndBroadcast(active, [event])
     return [event]
   }
 
   private endTurn(active: ActiveTurn, payload: BrowserShellChatEndPayload): void {
-    if (!this.activeByTurnId.has(active.turnId)) return
+    if (!this.activeByTurnId.has(active.turnId)) {
+      warnChatSendDebug('chat-turn-service:end-turn-already-disposed', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        ok: payload.ok,
+        reason: payload.reason ?? null,
+      })
+      return
+    }
     const status = turnStatusFromEnd(payload)
     const completedAt = Date.now()
+    logChatSendDebug('chat-turn-service:end-turn', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      runId: active.runId,
+      ok: payload.ok,
+      status,
+      reason: payload.reason ?? null,
+      message: payload.message ?? null,
+      durationMs: payload.durationMs ?? null,
+      elapsedMs: completedAt - active.startedAt,
+    })
     const endPayload: BrowserShellChatEndPayload = status === 'cancelled'
       ? {
           ...payload,
@@ -535,36 +838,172 @@ export class ChatTurnService {
     active.pendingPermissions.clear()
   }
 
+  /**
+   * Fan a payload out to every live subscriber of a turn, pruning any
+   * destroyed webContents as we go. Returns the count of live recipients.
+   */
+  private broadcastToSubscribers(active: ActiveTurn, channel: string, payload: unknown): number {
+    let delivered = 0
+    for (const wc of active.subscribers.keys()) {
+      if (wc.isDestroyed()) {
+        active.subscribers.delete(wc)
+        continue
+      }
+      wc.send(channel, payload)
+      delivered += 1
+    }
+    return delivered
+  }
+
+  subscribeTurn(
+    request: BrowserShellChatTurnSubscribeRequest,
+    webContents: WebContents,
+  ): BrowserShellChatTurnSubscribeResponse {
+    if (request.conversationId && !this.turnBelongsToConversation(request.turnId, request.conversationId)) {
+      warnChatSendDebug('chat-turn-service:subscribe-turn-forbidden', {
+        turnId: request.turnId,
+        conversationId: request.conversationId,
+        webContentsId: webContents.id,
+      })
+      return { ok: false, active: false, error: 'Turn does not belong to this conversation.' }
+    }
+    const active = this.activeByTurnId.get(request.turnId)
+    if (!active) {
+      // The turn already ended; the subscriber backfills from the journal via
+      // resumeTurn and reads the end payload there. Nothing live to attach to.
+      return { ok: true, active: false }
+    }
+    active.subscribers.set(webContents, (active.subscribers.get(webContents) ?? 0) + 1)
+    logChatSendDebug('chat-turn-service:subscribe-turn', {
+      turnId: request.turnId,
+      webContentsId: webContents.id,
+      refCount: active.subscribers.get(webContents) ?? 0,
+      subscriberCount: active.subscribers.size,
+    })
+    return { ok: true, active: true }
+  }
+
+  unsubscribeTurn(
+    request: BrowserShellChatTurnSubscribeRequest,
+    webContents: WebContents,
+  ): void {
+    const active = this.activeByTurnId.get(request.turnId)
+    if (!active) return
+    if (request.conversationId && active.conversationId !== request.conversationId) {
+      // Symmetric with subscribeTurn: an unsubscribe carrying a different
+      // conversation must not decrement this turn's refcount, or it could drop
+      // a legitimate subscriber the host holds for its own conversation.
+      warnChatSendDebug('chat-turn-service:unsubscribe-turn-forbidden', {
+        turnId: request.turnId,
+        conversationId: request.conversationId,
+        webContentsId: webContents.id,
+      })
+      return
+    }
+    const next = (active.subscribers.get(webContents) ?? 0) - 1
+    if (next > 0) active.subscribers.set(webContents, next)
+    else active.subscribers.delete(webContents)
+    logChatSendDebug('chat-turn-service:unsubscribe-turn', {
+      turnId: request.turnId,
+      webContentsId: webContents.id,
+      refCount: Math.max(next, 0),
+      subscriberCount: active.subscribers.size,
+    })
+  }
+
+  /**
+   * Whether a turn is owned by a given conversation. The host stamps the
+   * requesting surface's own conversation id onto resume/subscribe calls, so
+   * this is the gate that stops one chat surface from reading or attaching to
+   * another conversation's raw turn stream.
+   *
+   * A live turn is checked against its in-memory owner; an ended turn against
+   * the journal. An *unknown* turn (no active entry, no journal row) is allowed
+   * through — resume returns nothing and subscribe reports `active: false`, so
+   * there is no data to leak, and we avoid rejecting a turn that is mid-create.
+   */
+  private turnBelongsToConversation(turnId: string, conversationId: string): boolean {
+    const active = this.activeByTurnId.get(turnId)
+    if (active) return active.conversationId === conversationId
+    const journalConversationId = this.journal.getTurnConversationId(turnId)
+    return journalConversationId === null || journalConversationId === conversationId
+  }
+
+  activeTurnForConversation(
+    request: BrowserShellChatTurnActiveForConversationRequest,
+  ): BrowserShellChatTurnActiveForConversationResponse {
+    const conversationId = request.conversationId.trim()
+    if (!conversationId) return { ok: false, turnId: null, error: 'Missing conversation id.' }
+    for (const active of this.activeByTurnId.values()) {
+      if (active.conversationId !== conversationId) continue
+      if (request.sessionId && active.request.context.identity.sessionId !== request.sessionId) continue
+      return { ok: true, turnId: active.turnId, requestId: active.requestId }
+    }
+    return { ok: true, turnId: null }
+  }
+
   private persistAndBroadcast(active: ActiveTurn, events: CanonicalSolAgentEvent[]): void {
     if (events.length === 0) return
     this.journal.appendEvents(events)
-    if (active.webContents.isDestroyed()) return
     const payload: BrowserShellChatTurnEventsPayload = {
       turnId: active.turnId,
       events,
     }
-    active.webContents.send(chatTurnEventsChannel(active.turnId), payload)
+    const delivered = this.broadcastToSubscribers(active, chatTurnEventsChannel(active.turnId), payload)
+    logChatSendDebug('chat-turn-service:broadcast-events', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      runId: active.runId,
+      eventCount: events.length,
+      firstSeq: events[0]?.seq ?? null,
+      lastSeq: events[events.length - 1]?.seq ?? null,
+      subscriberCount: active.subscribers.size,
+      delivered,
+    })
   }
 
   private sendEnd(active: ActiveTurn, payload: BrowserShellChatEndPayload): void {
-    if (active.webContents.isDestroyed()) return
-    active.webContents.send(chatTurnEndChannel(active.turnId), payload)
+    const delivered = this.broadcastToSubscribers(active, chatTurnEndChannel(active.turnId), payload)
+    logChatSendDebug('chat-turn-service:send-end', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      runId: active.runId,
+      ok: payload.ok,
+      reason: payload.reason ?? null,
+      message: payload.message ?? null,
+      subscriberCount: active.subscribers.size,
+      delivered,
+    })
   }
 
   private sendAuthFallback(active: ActiveTurn, message: string): void {
-    if (active.webContents.isDestroyed()) return
     const payload: BrowserShellChatAuthFallbackPayload = {
       sourceChatId: active.conversationId,
       reason: 'no-stored-tokens',
       message,
     }
-    active.webContents.send(CHAT_AUTH_FALLBACK_EVENT, payload)
+    const delivered = this.broadcastToSubscribers(active, CHAT_AUTH_FALLBACK_EVENT, payload)
+    warnChatSendDebug('chat-turn-service:send-auth-fallback', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      runId: active.runId,
+      message,
+      subscriberCount: active.subscribers.size,
+      delivered,
+    })
   }
 
   private disposeActiveTurn(active: ActiveTurn): void {
+    logChatSendDebug('chat-turn-service:dispose-active-turn', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      runId: active.runId,
+      pendingPermissionCount: active.pendingPermissions.size,
+    })
     clearInterval(active.heartbeat)
     unregisterBrowserHarnessCursorTurn(active.controlLease)
     releaseBrowserHarnessControlLease(active.controlLease)
+    active.subscribers.clear()
     this.activeByRequestId.delete(active.requestId)
     this.activeByTurnId.delete(active.turnId)
   }

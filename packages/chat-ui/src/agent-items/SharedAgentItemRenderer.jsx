@@ -55,8 +55,13 @@ export function SharedAgentItemRenderer({ item, isStreaming = false, solRenderer
                             }
                             : child} isStreaming={isStreaming && index === item.items.length - 1} solRendererRegistry={solRendererRegistry} nestedInSharedHeading={child.kind === 'tool' ? true : nestedInSharedHeading}/>))}
         </div>);
-            default:
+            default: {
+                // Exhaustive over AgentEventItem: a new item kind is a compile error here
+                // (so it can't silently render nothing) while staying runtime-safe.
+                const _exhaustive = item;
+                void _exhaustive;
                 return null;
+            }
         }
     };
     const extensionRendered = solRendererRegistry?.render(item, {

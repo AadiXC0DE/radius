@@ -206,7 +206,7 @@ export function PermissionSelector({
                   className={`grid w-full grid-cols-[16px_minmax(0,1fr)_14px] items-center gap-2 rounded-[9px] px-3 py-[5px] text-left text-[13px] leading-[18px] ${
                     isDisabled
                       ? 'cursor-not-allowed text-neutral-400 dark:text-neutral-500'
-                      : 'text-neutral-800 hover:bg-[var(--chat-surface-muted)] active:bg-[var(--chat-surface-muted)] dark:text-neutral-100 dark:hover:bg-neutral-800 dark:active:bg-neutral-700'
+                      : 'text-neutral-800 hover:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] active:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:text-neutral-100 dark:hover:bg-neutral-800 dark:active:bg-neutral-700'
                   }`}
                 >
                   <span className="inline-flex items-center justify-center text-neutral-500 dark:text-neutral-400">

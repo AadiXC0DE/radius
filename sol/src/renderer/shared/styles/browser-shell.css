@@ -5,14 +5,19 @@
 @import '@inspector/brand/css/base.css';
 @import '@inspector/brand/css/sol.css';
 
-/* Tailwind v4's autoscan only walks the project's source tree by default.
+/* Tailwind v4's autoscan only walks the current Vite root by default.
+   The app renderer build roots at `sol/`, but internal-page extension
+   builds root at `src/renderer/internal-pages/<page>`. Without the Sol
+   renderer source below, shared feature surfaces imported by those pages
+   can render className strings whose utilities were never compiled.
+
    `@inspector/chat-ui` (and the rest of the monorepo packages we resolve
-   via Vite aliases) live outside that tree, so their utility classes
-   would be present in `className` strings but never compiled to CSS.
-   The `@source` directives below explicitly add them to the scan.
+   via Vite aliases) also live outside the Vite root, so their utility
+   classes need explicit sources too.
 
    Paths mirror PACKAGES_DIR in electron.vite.config.ts /
    internal-pages.vite.config.ts. */
+@source '../../**/*.{ts,tsx}';
 @source '../../../../../packages/chat-ui/src/**/*.{ts,tsx}';
 @source '../../../../../packages/brand-icons/src/**/*.{ts,tsx}';
 @source '../../../../../packages/design-panel-ui/src/**/*.{ts,tsx}';
@@ -201,6 +206,7 @@
   --chat-browser-status-info-ring: rgba(37, 99, 235, 0.32);
   --chat-surface-elevated: var(--theme-surface-panel);
   --chat-surface-muted: var(--theme-surface-hover);
+  --chat-menu-hover-bg: var(--chat-surface-muted);
   --chat-surface-border: var(--theme-border-subtle);
   --chat-surface-shadow: 0 8px 30px rgba(15, 23, 42, 0.12);
   --chat-input-bg: color-mix(in srgb, var(--address-bar-bg) 96%, white);
@@ -751,6 +757,7 @@
   --chat-browser-status-info-ring: rgba(96, 165, 250, 0.36);
   --chat-surface-elevated: var(--theme-surface-panel);
   --chat-surface-muted: var(--theme-surface-hover);
+  --chat-menu-hover-bg: var(--chat-surface-muted);
   --chat-surface-border: var(--theme-border-subtle);
   --chat-surface-shadow: 0 8px 30px rgba(0, 0, 0, 0.38);
   --chat-input-bg: color-mix(in srgb, var(--address-bar-bg) 96%, rgba(255, 255, 255, 0.04));
@@ -899,6 +906,7 @@
   --chat-user-bubble-text: var(--theme-fg-primary);
   --chat-surface-elevated: var(--private-panel);
   --chat-surface-muted: rgba(213, 204, 255, 0.08);
+  --chat-menu-hover-bg: var(--chat-surface-muted);
   --chat-surface-border: var(--private-border);
   --chat-surface-shadow: 0 10px 34px rgba(0, 0, 0, 0.42);
   --chat-input-bg: color-mix(in srgb, var(--private-input) 92%, rgba(213, 204, 255, 0.06));
@@ -1738,17 +1746,6 @@ html, body, #app {
   overflow: hidden;
 }
 
-.browser-chat-split-surface-layer {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  background: var(--pane-bg-solid);
-}
-
-.browser-chat-split-surface-layer[data-surface='start-chat'] {
-  background: var(--newtab-bg, var(--pane-bg-solid));
-}
-
 .password-save-prompt-native-host {
   position: absolute;
   inset: 0;
@@ -1945,129 +1942,6 @@ html, body, #app {
   color: #111827;
 }
 
-.window-frame[data-private-browsing='true']:not([data-app-mode='pwa'])
-  .browser-chat-split-surface-layer[data-surface='start-chat'],
-.window-frame[data-private-browsing='true']:not([data-app-mode='pwa'])
-  .start-chat-split-surface {
-  --newtab-bg: #101016;
-  --newtab-fg: #f7f4ff;
-  --newtab-fg-muted: rgba(235, 228, 255, 0.72);
-  --newtab-fg-subtle: rgba(235, 228, 255, 0.46);
-  background: var(--newtab-bg);
-}
-
-.start-chat-split-surface {
-  position: relative;
-  display: flex;
-  width: 100%;
-  height: 100%;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  overflow: hidden;
-  --chat-input-shadow: none;
-}
-
-.start-chat-split-surface--terminal-open {
-  padding-bottom: calc(var(--start-chat-terminal-height, 280px) + 24px);
-}
-
-.start-chat-split-surface .newtab-default-browser-prompt {
-  position: absolute;
-  left: 50%;
-  right: auto;
-  width: min(48rem, calc(100% - 48px));
-  transform: translateX(-50%);
-}
-
-.start-chat-split-surface__stack {
-  position: relative;
-  isolation: isolate;
-  display: flex;
-  width: min(100%, 48rem);
-  transform: translateY(-8px);
-  flex-direction: column;
-  align-items: center;
-}
-
-.start-chat-split-surface__logo {
-  display: flex;
-  margin: 0 0 30px;
-  line-height: 1;
-}
-
-.start-chat-split-surface__logo-ghost {
-  position: fixed;
-  z-index: 2147483647;
-  margin: 0;
-  pointer-events: none;
-  line-height: 1;
-}
-
-.start-chat-split-surface__logo-ghost--running {
-  animation: startChatLogoExit 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.start-chat-split-surface__logo-ghost .start-chat-split-surface__logo-mark {
-  width: 100%;
-  height: auto;
-  color: currentColor;
-  animation: none;
-}
-
-.start-chat-split-surface__logo-mark {
-  display: block;
-  width: clamp(56px, 7vw, 78px);
-  height: auto;
-  aspect-ratio: 313 / 292;
-  color: var(--chat-input-send-bg, var(--profile-color, var(--theme-accent)));
-  transform-origin: center bottom;
-  animation: newtabLogoRise 680ms cubic-bezier(0.22, 1, 0.36, 1) 90ms both;
-}
-
-@keyframes startChatLogoExit {
-  0% {
-    opacity: 1;
-  }
-
-  100% {
-    opacity: 0;
-  }
-}
-
-@keyframes startChatLogoExitReduced {
-  0% {
-    opacity: 1;
-  }
-
-  100% {
-    opacity: 0;
-  }
-}
-
-.start-chat-split-surface__composer {
-  position: relative;
-  z-index: 1;
-  width: 100%;
-}
-
-.start-chat-split-surface__project-row {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  width: 100%;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  margin-top: 8px;
-  padding: 0 16px;
-}
-
-.start-chat-split-surface__project-row .browser-shell-chat-branch {
-  min-height: 32px;
-  padding: 0;
-}
-
 .browser-split-resize-handle {
   position: relative;
   z-index: 20;
@@ -2203,6 +2077,177 @@ html, body, #app {
   position: relative;
 }
 
+.internal-chat-surface {
+  --internal-chat-start-input-top: calc(50vh + 34px);
+  --internal-chat-start-logo-gap: 32px;
+  --internal-chat-start-logo-height: clamp(52px, calc(7vw * 292 / 313), 73px);
+  --internal-chat-start-motion-duration: 325ms;
+  --internal-chat-start-motion-easing: cubic-bezier(0.33, 0, 0.2, 1);
+  --internal-chat-start-input-translate-y: calc(
+    var(--internal-chat-start-input-top)
+    - 100vh
+    + var(--chat-bottom-dock-height, 0px)
+    + var(--chat-input-frame-half-height, 58px)
+  );
+}
+
+[data-browser-shell-chat-presentation='fullscreen'] [data-chat-input-frame] {
+  will-change: transform;
+  transition: bottom 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-internal-chat-start-transition='true']
+  [data-browser-shell-chat-presentation='fullscreen']
+  [data-chat-input-frame] {
+  transition:
+    bottom 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform var(--internal-chat-start-motion-duration, 325ms)
+      var(--internal-chat-start-motion-easing, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+/* Root-scoped because the project picker renders through a document.body portal. */
+:root[data-page='chat'] {
+  --newtab-fg: var(--theme-fg-primary);
+  --newtab-fg-muted: var(--theme-fg-muted);
+  --newtab-fg-subtle: var(--theme-fg-subtle, var(--theme-fg-muted));
+  --newtab-accent: var(--chat-input-send-bg);
+  --newtab-card-border: var(--chat-input-border);
+  --newtab-popover-bg: var(--chat-input-bg);
+  --newtab-dropdown-bg: var(--chat-input-bg);
+  --newtab-control-hover-bg: var(--browser-chrome-hover-bg);
+  --newtab-control-active-bg: var(--browser-chrome-active-bg);
+  --newtab-submit-bg-active: var(--chat-input-send-bg);
+  --chat-surface-muted: var(--newtab-control-hover-bg);
+  --chat-menu-hover-bg: var(--newtab-control-hover-bg);
+}
+
+:root[data-page='chat'].dark,
+:root[data-page='chat'][data-theme='dark'] {
+  --newtab-control-hover-bg: var(--browser-chrome-hover-bg);
+  --newtab-control-active-bg: var(--browser-chrome-active-bg);
+  --chat-surface-muted: var(--newtab-control-hover-bg);
+  --chat-menu-hover-bg: var(--newtab-control-hover-bg);
+}
+
+:root[data-page='chat'][data-private-browsing='true'] {
+  --newtab-control-hover-bg: var(--browser-chrome-hover-bg);
+  --newtab-control-active-bg: var(--browser-chrome-active-bg);
+  --chat-surface-muted: var(--newtab-control-hover-bg);
+  --chat-menu-hover-bg: var(--newtab-control-hover-bg);
+}
+
+.internal-chat-surface--start {
+  --newtab-fg: var(--theme-fg-primary);
+  --newtab-fg-muted: var(--theme-fg-muted);
+  --newtab-accent: var(--chat-input-send-bg);
+  --newtab-control-hover-bg: var(--browser-chrome-hover-bg);
+  --newtab-control-active-bg: var(--browser-chrome-active-bg);
+  --newtab-submit-bg-active: var(--chat-input-send-bg);
+  --chat-surface-muted: var(--newtab-control-hover-bg);
+  --chat-menu-hover-bg: var(--newtab-control-hover-bg);
+}
+
+:root.dark .internal-chat-surface--start,
+:root[data-theme='dark'] .internal-chat-surface--start {
+  --newtab-control-hover-bg: var(--browser-chrome-hover-bg);
+  --newtab-control-active-bg: var(--browser-chrome-active-bg);
+  --chat-surface-muted: var(--newtab-control-hover-bg);
+  --chat-menu-hover-bg: var(--newtab-control-hover-bg);
+}
+
+:root[data-private-browsing='true'] .internal-chat-surface--start {
+  --newtab-control-hover-bg: var(--browser-chrome-hover-bg);
+  --newtab-control-active-bg: var(--browser-chrome-active-bg);
+  --chat-surface-muted: var(--newtab-control-hover-bg);
+  --chat-menu-hover-bg: var(--newtab-control-hover-bg);
+}
+
+.internal-chat-surface--start[data-browser-shell-chat-presentation='fullscreen'] [data-chat-input-frame] {
+  transform: translateY(var(--internal-chat-start-input-translate-y));
+}
+
+.internal-chat-surface [data-chat-input-shell] button:not(:disabled):not([aria-label='Send message']):not([aria-label='Stop run']):hover,
+.internal-chat-surface [data-chat-input-shell] button:not(:disabled):not([aria-label='Send message']):not([aria-label='Stop run']):focus-visible {
+  background: var(--newtab-control-hover-bg);
+  color: var(--newtab-fg);
+}
+
+.internal-chat-surface [data-chat-input-shell] button[aria-expanded='true']:not(:disabled):not([aria-label='Send message']):not([aria-label='Stop run']) {
+  background: var(--newtab-control-active-bg);
+  color: var(--newtab-fg);
+}
+
+.internal-chat-start-screen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.internal-chat-start-screen--exiting {
+  animation: none;
+}
+
+.internal-chat-start-logo {
+  position: absolute;
+  left: 50%;
+  top: calc(
+    var(--internal-chat-start-input-top)
+    - var(--chat-input-frame-half-height, 58px)
+    - var(--internal-chat-start-logo-height)
+    - var(--internal-chat-start-logo-gap)
+  );
+  display: block;
+  width: clamp(56px, 7vw, 78px);
+  height: auto;
+  aspect-ratio: 313 / 292;
+  transform: translateX(-50%);
+  color: var(--chat-input-send-bg);
+}
+
+.internal-chat-start-screen:not(.internal-chat-start-screen--exiting) .internal-chat-start-logo {
+  animation:
+    internalChatStartLogoEnter var(--internal-chat-start-motion-duration, 325ms)
+    var(--internal-chat-start-motion-easing, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.internal-chat-start-screen--exiting .internal-chat-start-logo {
+  animation:
+    internalChatStartLogoExit var(--internal-chat-start-motion-duration, 325ms)
+    var(--internal-chat-start-motion-easing, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.internal-chat-start-screen .newtab-default-browser-prompt {
+  pointer-events: auto;
+}
+
+@keyframes internalChatStartLogoEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, 150px, 0) scale(0.97);
+  }
+
+  55% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+}
+
+@keyframes internalChatStartLogoExit {
+  0% {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+
+  100% {
+    opacity: 0;
+    transform: translate3d(-50%, -18px, 0) scale(0.985);
+  }
+}
+
 .browser-shell-chat-input-drop-outline {
   border-color: rgb(96 165 250) !important;
   box-shadow: var(--chat-input-shadow) !important;
@@ -2238,6 +2283,33 @@ html, body, #app {
   }
 }
 
+:root[data-internal-chat-start-transition='true']
+  [data-browser-shell-chat-presentation='fullscreen']
+  [data-message-key^='user-'],
+:root[data-internal-chat-start-transition='true']
+  [data-browser-shell-chat-presentation='fullscreen']
+  [data-first-user-message-entrance] {
+  animation:
+    internalChatFirstUserMessageLift var(--internal-chat-start-motion-duration, 325ms)
+    var(--internal-chat-start-motion-easing, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+@keyframes internalChatFirstUserMessageLift {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, var(--internal-chat-first-message-offset-y, 200px), 0) scale(0.985);
+  }
+
+  42% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
 [data-browser-shell-chat-presentation='fullscreen']
   [data-first-user-message-entrance] {
   animation: browserShellFirstUserMessageFadeIn 240ms cubic-bezier(0.22, 1, 0.36, 1) 60ms backwards;
@@ -2254,6 +2326,18 @@ html, body, #app {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .internal-chat-start-screen--exiting,
+  .internal-chat-start-screen:not(.internal-chat-start-screen--exiting) .internal-chat-start-logo,
+  .internal-chat-start-screen--exiting .internal-chat-start-logo,
+  :root[data-internal-chat-start-transition='true']
+    [data-browser-shell-chat-presentation='fullscreen']
+    [data-message-key^='user-'],
+  :root[data-internal-chat-start-transition='true']
+    [data-browser-shell-chat-presentation='fullscreen']
+    [data-first-user-message-entrance] {
+    animation: none;
+  }
+
   [data-browser-shell-chat-presentation='fullscreen'] [data-first-user-message-entrance] {
     animation: none;
   }
@@ -6415,13 +6499,12 @@ html, body, #app {
 /* =========================================================================== */
 /* New tab page — mirrors the Inspector app's StartPage so opening a new tab in
    the browser shell looks identical to the product's start page (cream bg with
-   pink halo, centered logo, rounded card with prompt input + suggestion list +
+   profile halo, centered logo, rounded card with prompt input + suggestion list +
    attach/Google buttons). Class names are scoped under .newtab-* so they don't
    collide with the surrounding chrome. */
 /* =========================================================================== */
 
-:root[data-page='newtab'],
-:root[data-start-chat-surface='true'] {
+:root[data-page='newtab'] {
   /* Page chrome */
   --newtab-bg: #fcf8f8;
   --newtab-fg: #171717;
@@ -6437,10 +6520,10 @@ html, body, #app {
     0 1px 2px rgba(15, 23, 42, 0.04);
   --newtab-inner-bg: rgba(255, 255, 255, 0.45);
 
-  /* Halo tint behind the card. Defaults to the StartPage rose; overridden
+  /* Halo tint behind the card. Defaults to the Sol mint; overridden
      at runtime by `profiles:updated` (see `NewTab.tsx`) so the wash matches
      the active profile colour while the window glass stays neutral. */
-  --newtab-halo-rgb: 255, 191, 211;
+  --newtab-halo-rgb: 123, 211, 160;
 
   /* Profile-tinted interactive surfaces — derived from --newtab-halo-rgb so
      the hover/selected/button colours all retint together when the profile
@@ -6469,9 +6552,7 @@ html, body, #app {
 }
 
 :root[data-page='newtab'].dark,
-:root[data-page='newtab'][data-theme='dark'],
-:root[data-start-chat-surface='true'].dark,
-:root[data-start-chat-surface='true'][data-theme='dark'] {
+:root[data-page='newtab'][data-theme='dark'] {
   --newtab-bg: #000000;
   --newtab-fg: #f5f5f5;
   --newtab-fg-muted: #a3a0a2;
@@ -6911,7 +6992,7 @@ html, body, #app {
   right: 0;
   bottom: max(14px, env(safe-area-inset-bottom));
   z-index: 100;
-  --newtab-default-browser-accent: var(--chat-input-send-bg, var(--newtab-accent, rgba(var(--newtab-halo-rgb), 1)));
+  --newtab-default-browser-accent: var(--newtab-submit-bg-active, var(--newtab-accent));
   width: min(48rem, calc(100vw - 48px));
   min-height: 40px;
   margin-inline: auto;
@@ -6925,9 +7006,10 @@ html, body, #app {
   color: var(--newtab-fg);
 }
 
-.newtab-root--terminal-open .newtab-default-browser-prompt,
-.start-chat-split-surface--terminal-open .newtab-default-browser-prompt {
-  bottom: calc(var(--start-chat-terminal-height, var(--newtab-terminal-height, 280px)) + 18px);
+.newtab-root--terminal-open .newtab-default-browser-prompt {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(8px);
 }
 
 .newtab-default-browser-copy,
@@ -7553,8 +7635,7 @@ diffs-container {
 /* Newtab redesign — centered prompt with one input surface and an accented
    control strip. These overrides intentionally retire the old suggestion list
    without disturbing historical class names that may still exist in snapshots. */
-:root[data-page='newtab'],
-:root[data-start-chat-surface='true'] {
+:root[data-page='newtab'] {
   --newtab-bg: #fffefe;
   --newtab-title-fg: #161616;
   --newtab-card-bg: rgba(255, 255, 255, 0.98);
@@ -7575,9 +7656,7 @@ diffs-container {
 }
 
 :root[data-page='newtab'].dark,
-:root[data-page='newtab'][data-theme='dark'],
-:root[data-start-chat-surface='true'].dark,
-:root[data-start-chat-surface='true'][data-theme='dark'] {
+:root[data-page='newtab'][data-theme='dark'] {
   --newtab-bg: #000000;
   --newtab-fg: #f5f5f5;
   --newtab-fg-muted: #a3a0a2;
@@ -7619,8 +7698,7 @@ diffs-container {
   --chat-user-bubble-text: #f7f4ff;
 }
 
-:root[data-page='newtab'][data-private-browsing='true'],
-:root[data-start-chat-surface='true'][data-private-browsing='true'] {
+:root[data-page='newtab'][data-private-browsing='true'] {
   color-scheme: dark;
   --newtab-bg: #101016;
   --newtab-fg: #f7f4ff;
@@ -7651,6 +7729,15 @@ diffs-container {
   align-items: flex-start;
   padding: clamp(112px, 34vh, 280px) clamp(16px, 4vw, 32px) 32px;
   background: var(--newtab-bg);
+}
+
+.newtab-root--terminal-open {
+  padding-top: clamp(44px, 9vh, 88px);
+  padding-bottom: calc(var(--newtab-terminal-height, 280px) + 56px);
+}
+
+.newtab-root--terminal-open .newtab-title--logo {
+  margin-bottom: 24px;
 }
 
 .newtab-root::before,
@@ -7694,14 +7781,28 @@ diffs-container {
 .newtab-title-logo {
   display: block;
   width: clamp(56px, 7vw, 78px);
+  height: auto;
   aspect-ratio: 313 / 292;
-  background: var(--newtab-accent);
-  mask-repeat: no-repeat;
-  mask-position: center;
-  mask-size: contain;
-  -webkit-mask-repeat: no-repeat;
-  -webkit-mask-position: center;
-  -webkit-mask-size: contain;
+  color: var(--newtab-accent);
+}
+
+.newtab-title-logo-ghost {
+  position: fixed;
+  z-index: 2147483647;
+  margin: 0;
+  pointer-events: none;
+  line-height: 1;
+}
+
+.newtab-title-logo-ghost--running {
+  animation: newtabLogoExit 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.newtab-title-logo-ghost .newtab-title-logo {
+  width: 100%;
+  height: auto;
+  color: currentColor;
+  animation: none;
 }
 
 .newtab-card-wrap {
@@ -7730,14 +7831,33 @@ diffs-container {
   }
 }
 
+@keyframes newtabLogoExit {
+  0% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes newtabLogoExitReduced {
+  0% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .newtab-title--logo,
-  .start-chat-split-surface__logo-mark {
+  .newtab-title--logo {
     animation: none;
   }
 
-  .start-chat-split-surface__logo-ghost--running {
-    animation: startChatLogoExitReduced 1ms linear both;
+  .newtab-title-logo-ghost--running {
+    animation: newtabLogoExitReduced 1ms linear both;
   }
 }
 
@@ -7769,7 +7889,7 @@ diffs-container {
   border: 1px solid var(--newtab-card-border);
   border-radius: 20px;
   background: var(--newtab-card-bg);
-  box-shadow: var(--newtab-card-shadow);
+  box-shadow: none;
 }
 
 .newtab-card--has-attachments .newtab-composer-shell {
@@ -7792,7 +7912,7 @@ diffs-container {
 
 .newtab-composer-shell[data-newtab-file-drop-active='true'] {
   border-color: rgb(96 165 250);
-  box-shadow: var(--newtab-card-shadow);
+  box-shadow: none;
 }
 
 .newtab-input-row {
@@ -9414,143 +9534,4 @@ body[data-debug-layout='true'] .browser-frame::before {
 body[data-debug-layout='true'] .browser-split-cell::before {
   content: '.browser-split-cell';
   background: #007aff;
-}
-
-.internal-chat-page {
-  --chat-input-send-bg: rgba(var(--newtab-halo-rgb, 67, 101, 245), 1);
-  --chat-input-send-bg-hover: color-mix(in srgb, var(--chat-input-send-bg) 88%, #000);
-  --chat-input-send-fg: #ffffff;
-  --chat-user-bubble-bg: color-mix(in srgb, var(--chat-input-send-bg) 24%, var(--window-c-bg-base, #ffffff));
-  --chat-user-bubble-text: var(--theme-fg-primary, #111);
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  height: 100vh;
-  padding: 24px;
-  color: var(--theme-fg-primary, #111);
-  font-family: var(--sol-font-sans);
-  background: var(--window-c-bg-base, #fff);
-}
-
-.internal-chat-page--transition {
-  pointer-events: none;
-}
-
-.internal-chat-page__scroll {
-  width: 100%;
-  max-width: 760px;
-  min-height: 0;
-  margin: 0 auto;
-  overflow: auto;
-}
-
-.internal-chat-page__title {
-  margin: 0 0 8px;
-  font-size: 22px;
-  font-weight: 600;
-}
-
-.internal-chat-page__status {
-  margin: 0;
-  color: var(--theme-fg-secondary, rgb(0 0 0 / 62%));
-  font-size: 14px;
-  line-height: 1.5;
-}
-
-.internal-chat-page__messages {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  padding: 28px 0 120px;
-}
-
-.internal-chat-page__message {
-  color: var(--theme-fg-primary, #111);
-  line-height: 1.55;
-  white-space: pre-wrap;
-}
-
-.internal-chat-page__message--user {
-  align-self: flex-end;
-  max-width: 560px;
-  padding: 10px 14px;
-  border-radius: 18px;
-  color: var(--chat-user-bubble-text, var(--theme-fg-primary, #111));
-  background: var(--chat-user-bubble-bg, #eef0f7);
-}
-
-.internal-chat-page__message--assistant {
-  align-self: flex-start;
-  max-width: 720px;
-}
-
-.internal-chat-page__message--pending {
-  color: var(--theme-fg-secondary, rgb(0 0 0 / 62%));
-  opacity: 0.72;
-}
-
-.internal-chat-page__composer {
-  position: fixed;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  display: flex;
-  gap: 10px;
-  padding: 18px;
-  border-top: 1px solid var(--theme-border-subtle, rgb(0 0 0 / 8%));
-  background: var(--window-c-bg-base, #fff);
-}
-
-.internal-chat-page__textarea {
-  flex: 1;
-  min-height: 42px;
-  max-height: 140px;
-  padding: 10px 12px;
-  border: 1px solid var(--theme-border-subtle, rgb(0 0 0 / 8%));
-  border-radius: 12px;
-  color: inherit;
-  font: inherit;
-  line-height: 1.45;
-  resize: vertical;
-  background: var(--theme-bg-secondary, rgb(0 0 0 / 4%));
-}
-
-.internal-chat-page__textarea:focus-visible {
-  outline: 2px solid var(--theme-accent, #0a84ff);
-  outline-offset: 2px;
-}
-
-.internal-chat-page__send,
-.internal-chat-page__panel {
-  border-radius: 10px;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.internal-chat-page__send {
-  padding: 0 16px;
-  border: 0;
-  color: var(--chat-input-send-fg, #fff);
-  background: var(--chat-input-send-bg, var(--theme-accent, #0a84ff));
-}
-
-.internal-chat-page__send:hover:not(:disabled) {
-  background: var(--chat-input-send-bg-hover, var(--theme-accent, #0a84ff));
-}
-
-.internal-chat-page__send:disabled {
-  cursor: default;
-  opacity: 0.45;
-}
-
-.internal-chat-page__send:not(:disabled),
-.internal-chat-page__panel {
-  cursor: pointer;
-}
-
-.internal-chat-page__panel {
-  padding: 0 14px;
-  border: 1px solid var(--theme-border-subtle, rgb(0 0 0 / 12%));
-  color: var(--theme-fg-secondary, rgb(0 0 0 / 62%));
-  background: transparent;
 }

@@ -94,6 +94,29 @@ export interface ContentViewRetainedPreviewHiddenDetail {
 
 const SOL_CONTENTVIEW_BRANDING = resolveSolWebUiBranding()
 
+function rectForDebug(element: Element | null | undefined) {
+  if (!element) return null
+  const rect = element.getBoundingClientRect()
+  return {
+    x: Math.round(rect.left),
+    y: Math.round(rect.top),
+    width: Math.round(rect.width),
+    height: Math.round(rect.height),
+  }
+}
+
+function logContentViewportDebug(event: string, data: Record<string, unknown> = {}) {
+  try {
+    console.info('[CV][H12][H14] content-viewport', JSON.stringify({
+      event,
+      t: Math.round(window.performance.now() * 100) / 100,
+      ...data,
+    }))
+  } catch {
+    // Diagnostics must not affect binding behavior.
+  }
+}
+
 type NativeContentViewProps = Omit<
   React.JSX.IntrinsicElements['contentview'],
   'ref' | 'webContents' | 'inputMode'
@@ -206,16 +229,34 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
         unbound = true
         try {
           const startedAtMs = window.performance.now()
+          logContentViewportDebug('unbind:start', {
+            requestedWebContentsId: webContents.id,
+            boundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
+            rect: rectForDebug(view),
+          })
           const result = view.unbindWebContents()
           recordBenchmarkDuration('contentViewport.unbindWebContents', startedAtMs, {
             webContentsId: webContents.id,
           })
+          logContentViewportDebug('unbind:returned', {
+            requestedWebContentsId: webContents.id,
+            elapsedMs: Math.round((window.performance.now() - startedAtMs) * 100) / 100,
+            hasPromise: Boolean(result && typeof result.then === 'function'),
+          })
           if (result && typeof result.then === 'function') {
             void result.catch((error) => {
+              logContentViewportDebug('unbind:error', {
+                requestedWebContentsId: webContents.id,
+                error: error instanceof Error ? error.message : String(error),
+              })
               onBindErrorRef.current?.(error)
             })
           }
         } catch (error) {
+          logContentViewportDebug('unbind:throw', {
+            requestedWebContentsId: webContents.id,
+            error: error instanceof Error ? error.message : String(error),
+          })
           onBindErrorRef.current?.(error)
         }
       }
@@ -223,6 +264,10 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
         const diagnostics = (view as DiagnosticContentViewElement).getGuestDiagnostics?.()
         const bindResult = diagnostics?.lastBindResult
         if (!bindResult) return
+        logContentViewportDebug('bind:native-diagnostics', {
+          webContentsId: webContents.id,
+          bindResult,
+        })
         recordBenchmarkEvent('contentViewport.bind.nativeDiagnostics', {
           webContentsId: webContents.id,
           retainedFramePreviewAvailable: Boolean(bindResult.retainedFramePreviewAvailable),
@@ -274,24 +319,58 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
         })
       }
       const bind = () => {
-        if (cancelled || !elementRef.current || webContents.isDestroyed) return
+        if (cancelled || !elementRef.current || webContents.isDestroyed) {
+          logContentViewportDebug('bind:skip', {
+            webContentsId: webContents.id,
+            cancelled,
+            hasElement: Boolean(elementRef.current),
+            isDestroyed: webContents.isDestroyed,
+          })
+          return
+        }
         try {
           const view = elementRef.current
           bindAttempted = true
+          logContentViewportDebug('bind:start', {
+            webContentsId: webContents.id,
+            webContentsUrl: (webContents as { url?: string }).url ?? null,
+            rect: rectForDebug(view),
+            currentBoundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
+          })
           recordBenchmarkEvent('contentViewport.bind.start', { webContentsId: webContents.id })
           const startedAtMs = window.performance.now()
           const result = view.bindWebContents(webContents)
           recordBenchmarkDuration('contentViewport.bindWebContents', startedAtMs, {
             webContentsId: webContents.id,
           })
+          logContentViewportDebug('bind:returned', {
+            webContentsId: webContents.id,
+            elapsedMs: Math.round((window.performance.now() - startedAtMs) * 100) / 100,
+            hasPromise: Boolean(result && typeof result.then === 'function'),
+            boundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
+          })
           if (cancelled || webContents.isDestroyed) {
+            logContentViewportDebug('bind:cancelled-after-return', {
+              webContentsId: webContents.id,
+              cancelled,
+              isDestroyed: webContents.isDestroyed,
+            })
             unbind(view)
             return
           }
           onBoundRef.current?.(view, webContents)
+          logContentViewportDebug('bind:on-bound-callback', {
+            webContentsId: webContents.id,
+            rect: rectForDebug(view),
+            boundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
+          })
           if (result && typeof result.then === 'function') {
             void result.then(
               () => {
+                logContentViewportDebug('bind:diagnostic-ack', {
+                  webContentsId: webContents.id,
+                  elapsedMs: Math.round((window.performance.now() - startedAtMs) * 100) / 100,
+                })
                 recordBenchmarkEvent('contentViewport.bindWebContents.diagnosticAck', {
                   webContentsId: webContents.id,
                   elapsedMs: window.performance.now() - startedAtMs,
@@ -299,6 +378,11 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
                 recordBindDiagnostics(view)
               },
               (error) => {
+                logContentViewportDebug('bind:promise-error', {
+                  webContentsId: webContents.id,
+                  cancelled,
+                  error: error instanceof Error ? error.message : String(error),
+                })
                 if (!cancelled) onBindErrorRef.current?.(error)
               },
             )
@@ -306,6 +390,10 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
             recordBindDiagnostics(view)
           }
         } catch (error) {
+          logContentViewportDebug('bind:throw', {
+            webContentsId: webContents.id,
+            error: error instanceof Error ? error.message : String(error),
+          })
           onBindErrorRef.current?.(error)
         }
       }
@@ -316,6 +404,12 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
         cancelled = true
         const view = element
         const boundWebContentsId = view.getBoundWebContentsId?.() ?? view.webContents?.id
+        logContentViewportDebug('bind:cleanup', {
+          webContentsId: webContents.id,
+          bindAttempted,
+          boundWebContentsId: boundWebContentsId ?? null,
+          rect: rectForDebug(view),
+        })
         if (bindAttempted || boundWebContentsId === webContents.id) {
           unbind(view)
         }
@@ -398,6 +492,10 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
             ? localSurfaceIdChangeCountSinceBound
             : null,
         }
+        logContentViewportDebug('native-retained-preview-hidden', {
+          webContentsId: detail.webContentsId,
+          detail,
+        })
         recordBenchmarkEvent('contentViewport.nativeRetainedPreview.hidden', {
           webContentsId: detail.webContentsId,
           elapsedMs: detail.elapsedMs,
@@ -419,6 +517,10 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
         if (Number.isFinite(eventWebContentsId) && eventWebContentsId !== webContents.id) return
         const bindResult = ev.bindResult ?? ev.detail?.bindResult ?? null
         if (!bindResult) return
+        logContentViewportDebug('native-bind-diagnostics-event', {
+          webContentsId: webContents.id,
+          bindResult,
+        })
         recordBenchmarkEvent('contentViewport.bind.nativeDiagnostics', {
           webContentsId: webContents.id,
           retainedFramePreviewAvailable: Boolean(bindResult.retainedFramePreviewAvailable),

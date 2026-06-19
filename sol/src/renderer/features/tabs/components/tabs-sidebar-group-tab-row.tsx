@@ -127,7 +127,7 @@ export function TabsSidebarGroupTabRow({
               activeTabId={visibleActiveState.activeTabId}
               leaves={groupSlotLeaves}
               onCloseSplitTab={actions.closeTab}
-              onFocusSplitCell={actions.focusSplitCell}
+              onSelectSplitTab={(tabId, cellId) => actions.selectTab(tabId, { focusedCellId: cellId })}
               tabById={state.tabById}
             />
           ) : (

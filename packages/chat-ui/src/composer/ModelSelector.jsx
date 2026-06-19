@@ -360,7 +360,7 @@ export function ModelSelector({ value, options, disabled, onChange, onModelSelec
                                 }, 0);
                             }} className={`flex w-full items-center justify-between rounded-[9px] px-3 py-[5px] text-[13px] leading-[18px] ${option.disabled
                                 ? 'cursor-not-allowed text-neutral-400 dark:text-neutral-500'
-                                : 'text-neutral-800 hover:bg-[var(--chat-surface-muted)] dark:text-neutral-100 dark:hover:bg-neutral-800'}`}>
+                                : 'text-neutral-800 hover:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:text-neutral-100 dark:hover:bg-neutral-800'}`}>
                               <span>{option.label}</span>
                               {option.id === intelligence.value ? (<Check className="size-3.5 text-neutral-500 dark:text-neutral-400"/>) : null}
                             </button>))}
@@ -376,7 +376,7 @@ export function ModelSelector({ value, options, disabled, onChange, onModelSelec
                         setActiveSubmenu('model');
                         setShowOtherModels(false);
                         setSearchQuery('');
-                    }} className={`flex w-full items-center justify-between rounded-[9px] px-3 py-[5px] text-[13px] leading-[18px] text-neutral-800 dark:text-neutral-100 ${activeSubmenu === 'model' ? 'bg-[var(--chat-surface-muted)] dark:bg-neutral-800' : 'hover:bg-[var(--chat-surface-muted)] dark:hover:bg-neutral-800'}`}>
+                    }} className={`flex w-full items-center justify-between rounded-[9px] px-3 py-[5px] text-[13px] leading-[18px] text-neutral-800 dark:text-neutral-100 ${activeSubmenu === 'model' ? 'bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:bg-neutral-800' : 'hover:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:hover:bg-neutral-800'}`}>
                         <span className="inline-flex min-w-0 items-center gap-2">
                           {fastSpeedEnabled ? (<Zap className="size-3.5 shrink-0 fill-current"/>) : null}
                           <span className="truncate">{selected?.label ?? value}</span>
@@ -392,7 +392,7 @@ export function ModelSelector({ value, options, disabled, onChange, onModelSelec
                             setActiveSubmenu('speed');
                             setShowOtherModels(false);
                             setSearchQuery('');
-                        }} className={`mt-1 flex w-full items-center justify-between rounded-[9px] px-3 py-[5px] text-[13px] leading-[18px] text-neutral-800 dark:text-neutral-100 ${activeSubmenu === 'speed' ? 'bg-[var(--chat-surface-muted)] dark:bg-neutral-800' : 'hover:bg-[var(--chat-surface-muted)] dark:hover:bg-neutral-800'}`}>
+                        }} className={`mt-1 flex w-full items-center justify-between rounded-[9px] px-3 py-[5px] text-[13px] leading-[18px] text-neutral-800 dark:text-neutral-100 ${activeSubmenu === 'speed' ? 'bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:bg-neutral-800' : 'hover:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:hover:bg-neutral-800'}`}>
                           <span>Speed</span>
                           <ChevronRight className="size-3.5 shrink-0 text-neutral-400"/>
                         </button>) : null}
@@ -418,7 +418,7 @@ export function ModelSelector({ value, options, disabled, onChange, onModelSelec
                                     itemRefs.current[index] = element;
                                 }} type="button" disabled={option.disabled} onClick={() => selectModelOption(option)} onMouseEnter={() => setHighlightedIndex(index)} className={`flex w-full items-center justify-between rounded-[9px] px-3 py-[5px] text-[13px] leading-[18px] ${option.disabled
                                     ? 'cursor-not-allowed text-neutral-400 dark:text-neutral-500'
-                                    : `text-neutral-800 hover:bg-[var(--chat-surface-muted)] dark:text-neutral-100 dark:hover:bg-neutral-800 ${highlightedIndex === index ? 'bg-[var(--chat-surface-muted)] dark:bg-neutral-800' : ''}`}`}>
+                                    : `text-neutral-800 hover:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:text-neutral-100 dark:hover:bg-neutral-800 ${highlightedIndex === index ? 'bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:bg-neutral-800' : ''}`}`}>
                                 <span className="inline-flex min-w-0 items-center gap-2">
                                   {showFastIcon ? (<Zap className="size-3.5 shrink-0 fill-current"/>) : null}
                                   <span className="truncate">{option.label}</span>
@@ -431,7 +431,7 @@ export function ModelSelector({ value, options, disabled, onChange, onModelSelec
                                 setShowOtherModels(true);
                                 setSearchQuery('');
                                 setHighlightedIndex(-1);
-                            }} className="mt-1 flex w-full items-center justify-between rounded-[9px] px-3 py-[5px] text-[13px] leading-[18px] text-neutral-800 hover:bg-[var(--chat-surface-muted)] dark:text-neutral-100 dark:hover:bg-neutral-800">
+                            }} className="mt-1 flex w-full items-center justify-between rounded-[9px] px-3 py-[5px] text-[13px] leading-[18px] text-neutral-800 hover:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:text-neutral-100 dark:hover:bg-neutral-800">
                             <span>Other models</span>
                             <ChevronRight className="size-3.5 shrink-0 text-neutral-400"/>
                           </button>) : null}
@@ -454,7 +454,7 @@ export function ModelSelector({ value, options, disabled, onChange, onModelSelec
                                 }, 0);
                             }} className={`flex w-full items-start justify-between gap-3 rounded-[9px] px-3 py-[5px] text-left ${option.disabled
                                 ? 'cursor-not-allowed text-neutral-400 dark:text-neutral-500'
-                                : 'text-neutral-800 hover:bg-[var(--chat-surface-muted)] dark:text-neutral-100 dark:hover:bg-neutral-800'}`}>
+                                : 'text-neutral-800 hover:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:text-neutral-100 dark:hover:bg-neutral-800'}`}>
                             <span className="min-w-0 flex-1">
                               <span className="block text-[13px] leading-[18px]">{option.label}</span>
                               {option.description ? (<span className="mt-0.5 block whitespace-nowrap text-[12px] leading-snug text-neutral-400 dark:text-neutral-500">
@@ -500,7 +500,7 @@ export function ModelSelector({ value, options, disabled, onChange, onModelSelec
                             itemRefs.current[index] = element;
                         }} type="button" disabled={option.disabled} onClick={() => selectModelOption(option)} onMouseEnter={() => setHighlightedIndex(index)} className={`flex w-full items-center justify-between gap-1.5 rounded px-2 py-[5px] text-[13px] ${option.disabled
                             ? 'cursor-not-allowed text-neutral-400 dark:text-neutral-500'
-                            : `text-neutral-700 dark:text-neutral-200 ${highlightedIndex === index ? 'bg-[var(--chat-surface-muted)] dark:bg-neutral-800' : ''}`}`}>
+                            : `text-neutral-700 dark:text-neutral-200 ${highlightedIndex === index ? 'bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:bg-neutral-800' : ''}`}`}>
                           <div className="flex min-w-0 flex-1 items-center gap-1.5">
                             <span className="truncate text-left">{option.label}</span>
                             {option.thinking ? (<Brain className="size-3 flex-shrink-0 text-neutral-400 dark:text-neutral-500"/>) : null}

@@ -174,17 +174,17 @@ test('chat input file drag keeps the composer visible and uses the input border 
 })
 
 test('typed chat sends are not disabled by image attachment cache state', async () => {
-  const [chatSurfaceSource, startChatSurfaceSource, sendHookSource] = await Promise.all([
+  const [chatSurfaceSource, newtabSource, sendHookSource] = await Promise.all([
     readFile(join(repoRoot, 'sol/src/renderer/features/chat/components/chat-surface.tsx'), 'utf8'),
-    readFile(join(repoRoot, 'sol/src/renderer/features/shell/components/start-chat-split-surface.tsx'), 'utf8'),
+    readFile(join(repoRoot, 'sol/src/renderer/internal-pages/newtab/NewTab.tsx'), 'utf8'),
     readFile(join(repoRoot, 'sol/src/renderer/features/chat/host/hooks/use-chat-send.ts'), 'utf8'),
   ])
 
   assert.match(sendHookSource, /materializeImageAttachmentsForSend\(imageAttachments\)/)
   assert.doesNotMatch(sendHookSource, /hasPendingAttachments \|\| hasErroredAttachments/)
   assert.match(chatSurfaceSource, /sendDisabled: false/)
-  assert.match(startChatSurfaceSource, /sendDisabled: trimmedInput\.length === 0 \|\| isSubmitting/)
-  assert.doesNotMatch(startChatSurfaceSource, /hasPendingAttachments \|\| hasErroredAttachments/)
+  assert.match(newtabSource, /disabled=\{!hasTyped\}/)
+  assert.doesNotMatch(newtabSource, /hasPendingAttachments \|\| hasErroredAttachments/)
 })
 
 test('browser-shell edited user messages accept dragged image attachments', async () => {

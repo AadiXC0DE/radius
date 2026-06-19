@@ -153,9 +153,13 @@ import {
 import {
   BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL,
   BOOKMARKS_HIDE_POPOVER_CHANNEL,
+  BOOKMARKS_OVERFLOW_MENU_HIDE_CHANNEL,
+  BOOKMARKS_OVERFLOW_MENU_SHOW_CHANNEL,
   BOOKMARKS_SHOW_POPOVER_CHANNEL,
   type BookmarkContextMenuShowRequest,
   type BookmarkContextMenuShowResponse,
+  type BookmarkOverflowMenuShowRequest,
+  type BookmarkOverflowMenuShowResponse,
   type BookmarkPopoverHideRequest,
   type BookmarkPopoverShowRequest,
   type BookmarkPopoverShowResponse,
@@ -279,6 +283,9 @@ import {
   CHAT_TURN_CONTINUE_CHANNEL,
   CHAT_TURN_HYDRATE_CHANNEL,
   CHAT_TURN_RESUME_CHANNEL,
+  CHAT_TURN_SUBSCRIBE_CHANNEL,
+  CHAT_TURN_UNSUBSCRIBE_CHANNEL,
+  CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_START_CHANNEL,
   CHAT_TURN_STEER_CHANNEL,
   chatTurnEndChannel,
@@ -300,6 +307,10 @@ import {
   type BrowserShellChatTurnHydrateResponse,
   type BrowserShellChatTurnResumeRequest,
   type BrowserShellChatTurnResumeResponse,
+  type BrowserShellChatTurnSubscribeRequest,
+  type BrowserShellChatTurnSubscribeResponse,
+  type BrowserShellChatTurnActiveForConversationRequest,
+  type BrowserShellChatTurnActiveForConversationResponse,
   type BrowserShellChatTurnStartRequest,
   type BrowserShellChatTurnStartResponse,
   type BrowserShellChatTurnSteerRequest,
@@ -458,7 +469,7 @@ import {
   type BrowserShellExtensionBrowserDisplayNameResponse,
   type BrowserShellExtensionInstallConfirmRequest,
   type BrowserShellExtensionInstallConfirmResponse,
-} from '@shared/extensions/install-contracts'
+} from '@shared/browser-extensions/install-contracts'
 import {
   DEVTOOLS_CLOSE_WINDOW_CHANNEL,
   DEVTOOLS_OPEN_WINDOW_CHANNEL,
@@ -485,7 +496,7 @@ import {
   type BrowserShellExtensionRemoveRequest,
   type BrowserShellExtensionSetIncognitoAccessRequest,
   type BrowserShellExtensionTabScopedRequest,
-} from '@shared/extensions/contracts'
+} from '@shared/browser-extensions/contracts'
 import {
   EXTENSION_ACTIONS_CHANGED_EVENT,
   EXTENSION_ACTIONS_EXECUTE_CHANNEL,
@@ -508,7 +519,7 @@ import {
   type BrowserShellExtensionActionsChangedEvent,
   type BrowserShellExtensionActionShowPopupRequest,
   type BrowserShellExtensionActionShowPopupResponse,
-} from '@shared/extensions/action-contracts'
+} from '@shared/browser-extensions/action-contracts'
 import {
   PRIVATE_BROWSING_CLOSE_WINDOWS_CHANNEL,
   PRIVATE_BROWSING_OPEN_WINDOW_CHANNEL,
@@ -955,7 +966,16 @@ export const browserShell = {
     return ipcRenderer.invoke(DEFAULT_BROWSER_GET_STATUS_CHANNEL) as Promise<DefaultBrowserStatus>
   },
   setDefaultBrowser: () => {
-    return ipcRenderer.invoke(DEFAULT_BROWSER_SET_CHANNEL) as Promise<SetDefaultBrowserResponse>
+    console.info('[browser-shell:default-browser] preload set invoke')
+    return (ipcRenderer.invoke(DEFAULT_BROWSER_SET_CHANNEL) as Promise<SetDefaultBrowserResponse>)
+      .then((response) => {
+        console.info('[browser-shell:default-browser] preload set response', response)
+        return response
+      })
+      .catch((error: unknown) => {
+        console.warn('[browser-shell:default-browser] preload set failed', error)
+        throw error
+      })
   },
   openPwaAppWindow: (request: PwaOpenAppWindowRequest) => {
     return ipcRenderer.invoke(PWA_OPEN_APP_WINDOW_CHANNEL, request) as Promise<PwaOpenAppWindowResponse>
@@ -1359,6 +1379,15 @@ export const browserShell = {
       BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL,
       request,
     ) as Promise<BookmarkContextMenuShowResponse>
+  },
+  showBookmarkOverflowMenu: (request: BookmarkOverflowMenuShowRequest) => {
+    return ipcRenderer.invoke(
+      BOOKMARKS_OVERFLOW_MENU_SHOW_CHANNEL,
+      request,
+    ) as Promise<BookmarkOverflowMenuShowResponse>
+  },
+  hideBookmarkOverflowMenu: () => {
+    return ipcRenderer.invoke(BOOKMARKS_OVERFLOW_MENU_HIDE_CHANNEL) as Promise<boolean>
   },
 
   showSiteMenu: (request: SiteMenuShowRequest) => {
@@ -1800,6 +1829,15 @@ export const browserShell = {
   },
   chatTurnResume: (request: BrowserShellChatTurnResumeRequest) => {
     return ipcRenderer.invoke(CHAT_TURN_RESUME_CHANNEL, request) as Promise<BrowserShellChatTurnResumeResponse>
+  },
+  chatTurnSubscribe: (request: BrowserShellChatTurnSubscribeRequest) => {
+    return ipcRenderer.invoke(CHAT_TURN_SUBSCRIBE_CHANNEL, request) as Promise<BrowserShellChatTurnSubscribeResponse>
+  },
+  chatTurnUnsubscribe: (request: BrowserShellChatTurnSubscribeRequest) => {
+    ipcRenderer.send(CHAT_TURN_UNSUBSCRIBE_CHANNEL, request)
+  },
+  chatTurnActiveForConversation: (request: BrowserShellChatTurnActiveForConversationRequest) => {
+    return ipcRenderer.invoke(CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL, request) as Promise<BrowserShellChatTurnActiveForConversationResponse>
   },
   chatTurnHydrate: (request: BrowserShellChatTurnHydrateRequest) => {
     return ipcRenderer.invoke(CHAT_TURN_HYDRATE_CHANNEL, request) as Promise<BrowserShellChatTurnHydrateResponse>

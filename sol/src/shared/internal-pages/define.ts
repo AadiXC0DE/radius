@@ -1,8 +1,8 @@
-// Shared contract format for Sol internal pages.
+// Shared contract format for Sol Core extension-backed pages.
 //
 // One contract per page (e.g. `contracts/chat.ts`) is imported by:
-//   * the main process — to derive `contentViewPages.registerPage(...)` args
-//     including the page→host / host→page channel allowlists.
+//   * the Sol Core extension builder — to derive page→host / host→page channel
+//     allowlists for the contentview bridge.
 //   * the host renderer — to type-check the embedder's handlers for messages
 //     posted from the page (`useInternalPageHost`).
 //   * the page itself — to type-check `post(channel, payload)` and the
@@ -53,7 +53,7 @@ export const defineInternalPage = <
 
 // --- Allowlist derivation -------------------------------------------------
 
-// Channels arrays for `contentViewPages.registerPage(...)` bridge config.
+// Channel arrays for the Sol Core contentview bridge config.
 // The runtime values are produced by walking the contract's message maps.
 export const pageChannelsOf = (def: InternalPage): readonly string[] =>
   Object.keys(def.pageMessages)

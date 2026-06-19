@@ -100,6 +100,9 @@ export interface BrowserShellChatIdentity {
   projectId?: string | null
   projectPath?: string | null
   projectLabel?: string | null
+  workspaceKind?: BrowserShellWorkspaceKind | null
+  workspaceId?: string | null
+  sourceProjectPath?: string | null
   browsingSessionId?: string | null
   workspaceRootPath?: string | null
   persistenceRootPath: string
@@ -119,6 +122,7 @@ export interface BrowserShellHostBrowserTab {
   tabId: number
   title: string
   url: string
+  favicon?: string
   active: boolean
 }
 
@@ -149,6 +153,7 @@ function browserTabsEqual(
         tab.tabId === other.tabId &&
         tab.title === other.title &&
         tab.url === other.url &&
+        tab.favicon === other.favicon &&
         tab.active === other.active
       )
     })
@@ -245,6 +250,7 @@ export interface ChatHostActions {
   openConversationFromHistory: (scopeId: string, browserTabId: number, conversationId: string) => void
   removeConversationFromHistory: (scopeId: string, conversationId: string) => void
   updateConversationLabel: (scopeId: string, conversationId: string, label: string) => void
+  markConversationMessageActivity: (scopeId: string, conversationId: string, timestamp?: number) => void
   updateConversationInputState: (
     scopeId: string,
     conversationId: string,
@@ -288,7 +294,10 @@ export interface ChatHostActions {
     conversationId: string,
     status: BrowserTabFaviconStatus | null | undefined,
   ) => void
-  resolveChatContext: (identity?: ActiveConversationIdentity | null) => BrowserShellChatContext | null
+  resolveChatContext: (
+    identity?: ActiveConversationIdentity | null,
+    options?: { browserTabs?: readonly BrowserShellHostBrowserTab[] },
+  ) => BrowserShellChatContext | null
   dismissCurrentTabAttachment: (conversationId: string) => void
   restoreCurrentTabAttachment: (conversationId: string) => void
   setDisplayedCurrentTab: (
@@ -394,8 +403,9 @@ const ChatHostPanelStateContext = React.createContext<ChatHostPanelStateSnapshot
 const ChatHostActionsContext = React.createContext<ChatHostActions | null>(null)
 
 function createInitialHostState(): BrowserShellChatHostState {
+  const persisted = loadInitialChatConversationsState()
   return {
-    ...loadInitialChatConversationsState(),
+    ...persisted,
     activeBrowserTabId: null,
     modeByBrowserTabId: {},
     pendingSeedByBrowserTabId: {},
@@ -403,9 +413,9 @@ function createInitialHostState(): BrowserShellChatHostState {
     pendingSeedHtmlContentByBrowserTabId: {},
     pendingSeedImageAttachmentsByBrowserTabId: {},
     browserTabs: [],
-    runtimeByConversationId: {},
-    dismissedCurrentTabByConversationId: {},
-    displayedCurrentTabByConversationId: {},
+    runtimeByConversationId: persisted.runtimeByConversationId ?? {},
+    dismissedCurrentTabByConversationId: persisted.dismissedCurrentTabByConversationId ?? {},
+    displayedCurrentTabByConversationId: persisted.displayedCurrentTabByConversationId ?? {},
     conversationFaviconStatusById: {},
   }
 }
@@ -519,12 +529,18 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       conversationHistoryByScopeId: state.conversationHistoryByScopeId,
       activeConversationIdByBrowserTabId: state.activeConversationIdByBrowserTabId,
       tabExtrasById: tabExtrasSnapshot,
+      runtimeByConversationId: state.runtimeByConversationId,
+      dismissedCurrentTabByConversationId: state.dismissedCurrentTabByConversationId,
+      displayedCurrentTabByConversationId: state.displayedCurrentTabByConversationId,
     })
   }, [
     state.activeConversationIdByBrowserTabId,
     state.conversationHistoryByScopeId,
     state.conversationsByScopeId,
+    state.dismissedCurrentTabByConversationId,
+    state.displayedCurrentTabByConversationId,
     state.projectsById,
+    state.runtimeByConversationId,
     tabExtrasSnapshot,
   ])
 
@@ -1407,6 +1423,29 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     }))
   }, [])
 
+  const markConversationMessageActivity = React.useCallback((
+    scopeId: string,
+    conversationId: string,
+    timestamp = Date.now(),
+  ) => {
+    const mark = (conversation: BrowserShellChatConversation) =>
+      conversation.id === conversationId
+        ? { ...conversation, lastMessageAt: timestamp, lastUsedAt: Math.max(conversation.lastUsedAt, timestamp) }
+        : conversation
+
+    setState((prev) => ({
+      ...prev,
+      conversationsByScopeId: {
+        ...prev.conversationsByScopeId,
+        [scopeId]: (prev.conversationsByScopeId[scopeId] ?? []).map(mark),
+      },
+      conversationHistoryByScopeId: {
+        ...prev.conversationHistoryByScopeId,
+        [scopeId]: (prev.conversationHistoryByScopeId[scopeId] ?? []).map(mark),
+      },
+    }))
+  }, [])
+
   const updateConversationInputState = React.useCallback(
     (scopeId: string, conversationId: string, inputState: Partial<NonNullable<BrowserShellChatConversation['inputState']>>) => {
       const nextInputState = typeof inputState.inputValue === 'string' ? { inputValue: inputState.inputValue } : undefined
@@ -1708,7 +1747,10 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
   ])
 
   const resolveChatContext = React.useCallback(
-    (identity: ActiveConversationIdentity | null | undefined): BrowserShellChatContext | null => {
+    (
+      identity: ActiveConversationIdentity | null | undefined,
+      options?: { browserTabs?: readonly BrowserShellHostBrowserTab[] },
+    ): BrowserShellChatContext | null => {
       if (!identity) return null
       const extras = browserShellTabExtrasStore.getExtras(identity.browserTabId) ?? stateRef.current.tabExtrasById[identity.browserTabId]
       const project = getProjectForConversation(identity.conversation, stateRef.current.projectsById)
@@ -1726,7 +1768,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         persistenceRootPath: extras?.persistenceRootPath,
         workspace: identity.conversation.workspace,
       })
-      const openBrowserTabs = stateRef.current.browserTabs.map(toBrowserTabContext)
+      const openBrowserTabs = (options?.browserTabs ?? stateRef.current.browserTabs).map(toBrowserTabContext)
       const matchedTab = openBrowserTabs.find((tab) => tab.tabId === String(identity.browserTabId))
       // The implicit current-tab attachment can be dismissed via the
       // PageReferenceCard X above the composer. While dismissed we drop the
@@ -1741,7 +1783,12 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       const currentBrowserTab = dismissed
         ? undefined
         : overrideTab
-          ? { tabId: String(identity.browserTabId), title: overrideTab.title, url: overrideTab.url }
+          ? {
+              tabId: String(identity.browserTabId),
+              title: overrideTab.title,
+              url: overrideTab.url,
+              ...(matchedTab?.favicon ? { favicon: matchedTab.favicon } : {}),
+            }
           : matchedTab
       const runtime = getRuntimeSelection(identity.conversation.id)
       const agentExecutionMode = project ? 'project' : runtime.agentExecutionMode
@@ -1755,6 +1802,9 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
           projectId: project?.id ?? identity.conversation.projectId,
           projectPath,
           projectLabel: project?.label ?? extras?.projectLabel,
+          workspaceKind: project?.kind ?? extras?.workspaceKind,
+          workspaceId: project?.workspaceId ?? extras?.workspaceId,
+          sourceProjectPath: project?.sourceProjectPath ?? extras?.sourceProjectPath,
           browsingSessionId: extras?.browsingSessionId,
           workspaceRootPath: roots.workspaceRootPath,
           persistenceRootPath: roots.persistenceRootPath,
@@ -1891,6 +1941,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       openConversationFromHistory,
       removeConversationFromHistory,
       updateConversationLabel,
+      markConversationMessageActivity,
       updateConversationInputState,
       getConversationInputState: (scopeId, conversationId) =>
         stateRef.current.conversationsByScopeId[scopeId]?.find((conversation) => conversation.id === conversationId)?.inputState,
@@ -1939,6 +1990,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       ensureConversationForTab,
       findConversationForTab,
       getSelectedConversationForTab,
+      markConversationMessageActivity,
       getBrowserTabChatTransfer,
       getRuntimeSelection,
       migrateActiveConversationToScope,

@@ -6,12 +6,10 @@ import '@main/lib/swallow-stdio-epipe'
 // co.) that would turn native traps into event-loop livelocks instead of
 // crashes — install before any dependency can register one.
 import '@main/lib/observability/fatal-signal-guard-install'
-import '@main/lib/internal-pages/register-browser-shell-scheme'
 
 import { createServer, type Server } from 'node:http'
 import { mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
 
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, session, type IpcMainEvent, type Rectangle, type SaveDialogOptions } from 'electron'
 import { writeUtf8File } from '@main/lib/encoding/safe-utf8'
@@ -22,6 +20,35 @@ if (browserShellUserDataDir) {
   mkdirSync(resolvedUserDataDir, { recursive: true })
   app.setPath('userData', resolvedUserDataDir)
 }
+
+const LOCAL_ELECTRON_DISABLED_BLINK_FEATURES = ['ExtendedShapeCache'] as const
+
+function appendUniqueCommaSeparatedSwitch(name: string, values: readonly string[]): void {
+  const current = app.commandLine.getSwitchValue(name)
+  const nextValues = new Set(
+    current
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean),
+  )
+  for (const value of values) nextValues.add(value)
+  app.commandLine.appendSwitch(name, [...nextValues].join(','))
+}
+
+function configureLocalElectronBlinkWorkarounds(): void {
+  if (app.isPackaged) return
+  if (!process.env.SOL_ELECTRON_EXEC_PATH?.trim()) return
+  if (process.env.SOL_DISABLE_LOCAL_ELECTRON_BLINK_WORKAROUNDS === '1') return
+
+  // Local debug Electron builds can enable expensive Blink DCHECKs; this avoids
+  // a renderer-fatal ExtendedShapeCache consistency assert in ng_shape_cache.h.
+  appendUniqueCommaSeparatedSwitch(
+    'disable-blink-features',
+    LOCAL_ELECTRON_DISABLED_BLINK_FEATURES,
+  )
+}
+
+configureLocalElectronBlinkWorkarounds()
 
 const SOL_WEBAUTHN_KEYCHAIN_ACCESS_GROUP = 'B4BHNQSDZ5.com.inspector.solbrowser.webauthn'
 
@@ -120,14 +147,18 @@ import {
   type BrowserShellExtensionBrowserDisplayNameResponse,
   type BrowserShellExtensionInstallConfirmRequest,
   type BrowserShellExtensionInstallConfirmResponse,
-} from '@shared/extensions/install-contracts'
-import {
-  DEFAULT_BROWSER_GET_STATUS_CHANNEL,
-  DEFAULT_BROWSER_SET_CHANNEL,
-  type DefaultBrowserStatus,
-  type SetDefaultBrowserResponse,
-} from '@shared/default-browser/contracts'
+} from '@shared/browser-extensions/install-contracts'
 import { installApplicationMenu } from '@main/lib/application-menu'
+import {
+  extractDefaultBrowserUrlsFromArgv,
+  getDefaultBrowserStatus,
+  handleDefaultBrowserOpenUrl,
+  markDefaultBrowserUrlRoutingReady,
+  openDefaultBrowserUrl,
+  registerDefaultBrowserHandlers,
+  setDefaultBrowser,
+  startDefaultBrowserDebugServer,
+} from '@main/features/default-browser/default-browser'
 import { findHostBrowserShellWindow, setIsBrowserShellWindow } from '@main/lib/browser-shell-windows'
 import {
   registerBrowserShortcuts,
@@ -210,8 +241,13 @@ import {
   CHAT_TURN_CONTINUE_CHANNEL,
   CHAT_TURN_HYDRATE_CHANNEL,
   CHAT_TURN_RESUME_CHANNEL,
+  CHAT_TURN_SUBSCRIBE_CHANNEL,
+  CHAT_TURN_UNSUBSCRIBE_CHANNEL,
+  CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_START_CHANNEL,
   CHAT_TURN_STEER_CHANNEL,
+  type BrowserShellChatTurnSubscribeRequest,
+  type BrowserShellChatTurnActiveForConversationRequest,
   type BrowserShellPermissionReplyPayload,
   type BrowserShellSaveTextFileRequest,
   type BrowserShellSaveTextFileResponse,
@@ -240,22 +276,23 @@ import { chatTurnService } from '@main/lib/chat/chat-turn-service'
 import { prewarmPi } from '@main/lib/pi/pi-runner'
 import { registerDisplayMediaForAllProfiles } from '@main/features/profiles/session/display-media'
 import { registerDevToolsHandlers } from '@main/features/devtools/devtools'
-import { registerExtensionsHandlers, loadPersistedExtensionsForAllProfiles } from '@main/features/extensions/extensions'
+import { registerExtensionsHandlers, loadPersistedExtensionsForAllProfiles } from '@main/features/browser-extensions/extensions'
 import {
   registerExtensionActionHandlers,
   type RefreshExtensionActionSessionListeners,
-} from '@main/features/extensions/extension-actions'
-import { showExtensionInstallDialog } from '@main/features/extensions/install-dialog'
+} from '@main/features/browser-extensions/extension-actions'
+import { showExtensionInstallDialog } from '@main/features/browser-extensions/install-dialog'
 import {
   createWindowForExtensionRequest,
   type ExtensionWindowCreateApi,
-} from '@main/features/extensions/window-create'
-import { loadStartupExtensionsForProfiles } from '@main/features/extensions/startup-extension-loader'
+} from '@main/features/browser-extensions/window-create'
+import { loadSolCoreExtensionForProfiles } from '@main/features/sol-core-surfaces/loader'
+import { loadStartupExtensionsForProfiles } from '@main/features/browser-extensions/startup-extension-loader'
 import {
   registerNewtabOverrideProfileRefreshHandlers,
   withProfileNewtabOverride,
-} from '@main/features/extensions/newtab-overrides'
-import { waitForRestoredExtensionTabsReady } from '@main/features/extensions/restored-extension-tabs'
+} from '@main/features/browser-extensions/newtab-overrides'
+import { waitForRestoredExtensionTabsReady } from '@main/features/browser-extensions/restored-extension-tabs'
 import { registerFindInPageHandlers } from '@main/features/find-in-page/find-in-page'
 import { registerNativeBrowserTabsHandlers } from '@main/features/native-browser/native-browser-tabs'
 import { registerExternalProtocolDialogHandlers } from '@main/features/navigation/external-protocol-dialog'
@@ -362,7 +399,6 @@ import { closeBrowserImportSourceWindow } from '@main/features/profiles/import/b
 import { registerProfileIpc } from '@main/features/profiles/ipc/register-profile-ipc'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
-import { registerInternalPagesForAllProfiles } from '@main/lib/internal-pages/register-internal-pages'
 import {
   getBrowserShellDevUpdateButtonOverride,
   setBrowserShellUpdateChannel,
@@ -1017,15 +1053,16 @@ async function restoreProfileBrowserWindows(
       index,
       restoredWindowId: restoredWindow.id,
       tabCount: restoredWindow.tabs.length,
-      activeTabIndex: restoredWindow.activeTabIndex,
+      activeTabId: restoredWindow.activeTabId,
       hasWindowState: Boolean(restoredWindow.window),
     })
     createAndRegisterManagedWindow({
       browserTabSessionWindow: {
-        version: 1,
+        version: 2,
         tabs: restoredWindow.tabs,
         groups: restoredWindow.groups,
-        activeTabIndex: restoredWindow.activeTabIndex,
+        activeTabId: restoredWindow.activeTabId,
+        ...(restoredWindow.layout ? { layout: restoredWindow.layout } : {}),
         ...(restoredWindow.window ? { window: restoredWindow.window } : {}),
       },
       profileId,
@@ -1061,7 +1098,8 @@ async function restoreUpdateRestartBrowserWindows(): Promise<boolean> {
       updatedAt: intent.createdAt,
       tabs: windowIntent.snapshot.tabs,
       groups: windowIntent.snapshot.groups,
-      activeTabIndex: windowIntent.snapshot.activeTabIndex,
+      activeTabId: windowIntent.snapshot.activeTabId,
+      ...(windowIntent.snapshot.layout ? { layout: windowIntent.snapshot.layout } : {}),
       ...(windowIntent.snapshot.window ? { window: windowIntent.snapshot.window } : {}),
     }
     windowsByProfileId.set(windowIntent.profileId, [
@@ -1185,7 +1223,7 @@ function restoreRecentlyClosedWindowEntry(
   entry: BrowserShellRecentlyClosedWindowEntry,
 ): { windowId: number } | null {
   const snapshot = tabSessionSnapshotForProfileWindow({
-    version: 1,
+    version: 2,
     windows: [entry.window],
     lastActiveWindowId: entry.window.id,
   }, entry.window.id)
@@ -1474,7 +1512,7 @@ function registerSettingsHandlers(): void {
   })
 
   ipcMain.on(BROWSER_KEYBINDINGS_GET_CONTENTVIEW_PRELOAD_PATH_CHANNEL, (event) => {
-    event.returnValue = pathToFileURL(join(__dirname, '../preload/contentview-keybindings.js')).toString()
+    event.returnValue = join(__dirname, '../preload/contentview-keybindings.js')
   })
 
   ipcMain.on(BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL, (_event, active) => {
@@ -1490,135 +1528,44 @@ function registerSettingsHandlers(): void {
   })
 }
 
-const DEFAULT_BROWSER_SCHEMES = ['http', 'https'] as const
-const DEFAULT_BROWSER_DEBUG_PORT = Number(process.env.SOL_DEFAULT_BROWSER_DEBUG_PORT || 0)
 const BROWSER_SHELL_DEBUG_LOG_PORT = Number(process.env.SOL_DEBUG_LOG_PORT || 0)
 
-let defaultBrowserDebugServer: Server | null = null
-const pendingDefaultBrowserUrls: string[] = []
-const MAX_PENDING_DEFAULT_BROWSER_URLS = 32
-let defaultBrowserUrlRoutingReady = false
 let workOSAuthRoutingReady = false
 const pendingWorkOSAuthCallbackUrls: string[] = []
 let browserShellDebugLogServer: Server | null = null
-const defaultBrowserDebugEvents: Array<{
-  timestamp: string
-  event: string
-  detail: Record<string, unknown>
-}> = []
 const browserShellDebugLogEvents: Array<{
   timestamp: string
   payload: BrowserShellDebugLogPayload
 }> = []
 
-function recordDefaultBrowserDebugEvent(event: string, detail: Record<string, unknown>): void {
-  const entry = {
-    timestamp: new Date().toISOString(),
-    event,
-    detail,
-  }
-  defaultBrowserDebugEvents.push(entry)
-  if (defaultBrowserDebugEvents.length > 80) defaultBrowserDebugEvents.shift()
-  console.info('[browser-shell:default-browser]', event, detail)
+function recordChatSendDebugEvent(event: string, detail: Record<string, unknown> = {}): void {
+  console.info('[browser-shell:chat-send-debug]', event, detail)
 }
 
-function getDefaultBrowserStatus(): DefaultBrowserStatus {
-  const status = {
-    isDefault: DEFAULT_BROWSER_SCHEMES.every((scheme) => app.isDefaultProtocolClient(scheme)),
-    canPrompt: true,
+function summarizeChatTurnStartRequest(request: BrowserShellChatTurnStartRequest): Record<string, unknown> {
+  const messages = request.request.messages ?? []
+  const lastMessage = messages[messages.length - 1]
+  const lastTextLength = (lastMessage?.parts ?? []).reduce((total, part) => {
+    if (!part || typeof part !== 'object') return total
+    const typed = part as { type?: unknown; text?: unknown }
+    return total + (typed.type === 'text' && typeof typed.text === 'string' ? typed.text.length : 0)
+  }, 0)
+  return {
+    requestId: request.requestId,
+    conversationId: request.conversationId,
+    sessionId: request.sessionId,
+    scopeId: request.context.identity.scopeId,
+    cwdPath: request.context.identity.cwdPath ?? null,
+    projectPath: request.context.identity.projectPath ?? null,
+    provider: request.context.runtime.provider,
+    model: request.context.runtime.model,
+    intelligenceLevel: request.context.runtime.intelligenceLevel,
+    speed: request.context.runtime.speed,
+    agentExecutionMode: request.context.runtime.agentExecutionMode,
+    messageCount: messages.length,
+    lastRole: lastMessage?.role ?? null,
+    lastTextLength,
   }
-  recordDefaultBrowserDebugEvent('status', {
-    ...status,
-    protocols: Object.fromEntries(
-      DEFAULT_BROWSER_SCHEMES.map((scheme) => [scheme, app.isDefaultProtocolClient(scheme)]),
-    ),
-    appName: app.getName(),
-  })
-  return status
-}
-
-function isDefaultBrowserNavigationUrl(value: string): boolean {
-  try {
-    const url = new URL(value)
-    return DEFAULT_BROWSER_SCHEMES.includes(url.protocol.replace(':', '') as (typeof DEFAULT_BROWSER_SCHEMES)[number])
-  } catch {
-    return false
-  }
-}
-
-function describeDefaultBrowserNavigationUrl(value: string): Record<string, unknown> {
-  try {
-    const url = new URL(value)
-    return {
-      origin: url.origin,
-      pathname: url.pathname,
-      queryKeys: Array.from(new Set(url.searchParams.keys())).sort(),
-      urlLength: value.length,
-    }
-  } catch {
-    return {
-      invalidUrl: true,
-      urlLength: value.length,
-    }
-  }
-}
-
-function openDefaultBrowserUrl(url: string): void {
-  if (!isDefaultBrowserNavigationUrl(url)) {
-    recordDefaultBrowserDebugEvent('incoming-url-ignored', describeDefaultBrowserNavigationUrl(url))
-    return
-  }
-
-  if (!app.isReady() || !defaultBrowserUrlRoutingReady) {
-    // Bound the queue and drop duplicates so a slow or failed startup can't grow it
-    // without limit; if the cap is exceeded, keep the most recent URLs.
-    if (!pendingDefaultBrowserUrls.includes(url)) {
-      pendingDefaultBrowserUrls.push(url)
-      if (pendingDefaultBrowserUrls.length > MAX_PENDING_DEFAULT_BROWSER_URLS) {
-        pendingDefaultBrowserUrls.shift()
-      }
-    }
-    recordDefaultBrowserDebugEvent('incoming-url-queued', describeDefaultBrowserNavigationUrl(url))
-    return
-  }
-
-  const profileId = resolveProfileId()
-  recordDefaultBrowserDebugEvent('incoming-url-opened', {
-    ...describeDefaultBrowserNavigationUrl(url),
-    profileId,
-  })
-  openUrlInProfile(profileId, url)
-}
-
-function flushPendingDefaultBrowserUrls(): void {
-  if (pendingDefaultBrowserUrls.length === 0) return
-  const urls = pendingDefaultBrowserUrls.splice(0)
-  for (const url of urls) {
-    openDefaultBrowserUrl(url)
-  }
-}
-
-function extractDefaultBrowserUrlsFromArgv(argv: readonly string[]): string[] {
-  return argv.filter(isDefaultBrowserNavigationUrl)
-}
-
-function registerDefaultBrowserHandlers(): void {
-  ipcMain.handle(DEFAULT_BROWSER_GET_STATUS_CHANNEL, () => getDefaultBrowserStatus())
-  ipcMain.handle(DEFAULT_BROWSER_SET_CHANNEL, (): SetDefaultBrowserResponse => setDefaultBrowser())
-}
-
-function setDefaultBrowser(): SetDefaultBrowserResponse {
-  const requested = DEFAULT_BROWSER_SCHEMES.map((scheme) => app.setAsDefaultProtocolClient(scheme))
-  const status = getDefaultBrowserStatus()
-  const response = {
-    ...status,
-    success: status.isDefault || requested.some(Boolean),
-  }
-  recordDefaultBrowserDebugEvent('set-request', {
-    requested,
-    ...response,
-  })
-  return response
 }
 
 app.on('open-url', (event, url) => {
@@ -1627,8 +1574,7 @@ app.on('open-url', (event, url) => {
     openWorkOSAuthCallbackUrl(url)
     return
   }
-  recordDefaultBrowserDebugEvent('open-url', describeDefaultBrowserNavigationUrl(url))
-  openDefaultBrowserUrl(url)
+  handleDefaultBrowserOpenUrl(url, { openUrlInProfile, resolveProfileId })
 })
 
 function openWorkOSAuthCallbackUrl(url: string): void {
@@ -1715,30 +1661,6 @@ function startBrowserShellDebugLogServer(): void {
   })
 }
 
-function startDefaultBrowserDebugServer(): void {
-  if (!DEFAULT_BROWSER_DEBUG_PORT || defaultBrowserDebugServer) return
-  defaultBrowserDebugServer = createServer((_request, response) => {
-    const status = getDefaultBrowserStatus()
-    const payload = JSON.stringify({
-      status,
-      events: defaultBrowserDebugEvents,
-    }, null, 2)
-    response.writeHead(200, {
-      'content-type': 'application/json; charset=utf-8',
-      'cache-control': 'no-store',
-    })
-    response.end(payload)
-  })
-  defaultBrowserDebugServer.listen(DEFAULT_BROWSER_DEBUG_PORT, '127.0.0.1', () => {
-    recordDefaultBrowserDebugEvent('debug-server-listening', {
-      url: `http://127.0.0.1:${DEFAULT_BROWSER_DEBUG_PORT}`,
-    })
-  })
-  defaultBrowserDebugServer.on('error', (error) => {
-    console.warn('[browser-shell:default-browser] debug server failed', error)
-  })
-}
-
 function registerPwaHandlers(): void {
   ipcMain.handle(PWA_GET_WINDOW_CONTEXT_CHANNEL, (event) => {
     return getWindowContext(BrowserWindow.fromWebContents(event.sender))
@@ -1822,11 +1744,7 @@ app.whenReady().then(async () => {
   startupDebug('main:downloads-registered')
   await registerDisplayMediaForAllProfiles(profileRegistry)
   startupDebug('main:display-media-registered')
-  // Mount sol:// for any profile sessions that already existed
-  // before this launch. New profiles created after startup get registered
-  // through `enableChromeInternalPages` in create-or-import-profile.ts.
-  await registerInternalPagesForAllProfiles(profileRegistry)
-  startupDebug('main:internal-pages-registered')
+  await loadSolCoreExtensionForProfiles(profileRegistry.listProfiles())
   registerExtensionWindowCreateHandlers()
   registerExtensionPermissionRequestHandlers()
   refreshExtensionActionSessionListeners = registerExtensionActionHandlers({
@@ -1891,7 +1809,7 @@ app.whenReady().then(async () => {
   }
   flushPendingWorkOSAuthCallbackUrls()
   for (const url of extractDefaultBrowserUrlsFromArgv(process.argv)) {
-    openDefaultBrowserUrl(url)
+    openDefaultBrowserUrl(url, { openUrlInProfile, resolveProfileId })
   }
   startDefaultBrowserDebugServer()
   registerContentBlockingHandlers({
@@ -2102,9 +2020,28 @@ app.whenReady().then(async () => {
   ipcMain.handle(
     CHAT_TURN_START_CHANNEL,
     async (event, request: BrowserShellChatTurnStartRequest): Promise<BrowserShellChatTurnStartResponse> => {
+      const startedAt = Date.now()
+      recordChatSendDebugEvent('main-ipc:chat-turn-start-received', {
+        senderId: event.sender.id,
+        ...summarizeChatTurnStartRequest(request),
+      })
       try {
-        return await chatTurnService.startTurn(request, event.sender)
+        const response = await chatTurnService.startTurn(request, event.sender)
+        recordChatSendDebugEvent('main-ipc:chat-turn-start-response', {
+          requestId: request.requestId,
+          ok: response.ok,
+          turnId: response.turnId ?? null,
+          eventCount: response.events?.length ?? 0,
+          error: response.error ?? null,
+          elapsedMs: Date.now() - startedAt,
+        })
+        return response
       } catch (err) {
+        recordChatSendDebugEvent('main-ipc:chat-turn-start-threw', {
+          requestId: request.requestId,
+          message: err instanceof Error ? err.message : String(err),
+          elapsedMs: Date.now() - startedAt,
+        })
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }
     },
@@ -2112,9 +2049,25 @@ app.whenReady().then(async () => {
   ipcMain.handle(
     CHAT_TURN_CONTINUE_CHANNEL,
     (_event, request: BrowserShellChatTurnContinueRequest): BrowserShellChatTurnContinueResponse => {
+      const startedAt = Date.now()
+      recordChatSendDebugEvent('main-ipc:chat-turn-continue-received', {
+        turnId: request.turnId,
+      })
       try {
-        return chatTurnService.continueTurn(request)
+        const response = chatTurnService.continueTurn(request)
+        recordChatSendDebugEvent('main-ipc:chat-turn-continue-response', {
+          turnId: request.turnId,
+          ok: response.ok,
+          error: response.error ?? null,
+          elapsedMs: Date.now() - startedAt,
+        })
+        return response
       } catch (err) {
+        recordChatSendDebugEvent('main-ipc:chat-turn-continue-threw', {
+          turnId: request.turnId,
+          message: err instanceof Error ? err.message : String(err),
+          elapsedMs: Date.now() - startedAt,
+        })
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }
     },
@@ -2123,13 +2076,55 @@ app.whenReady().then(async () => {
     CHAT_TURN_RESUME_CHANNEL,
     (_event, request: BrowserShellChatTurnResumeRequest): BrowserShellChatTurnResumeResponse => {
       try {
-        return chatTurnService.resumeTurn(request)
+        const response = chatTurnService.resumeTurn(request)
+        if (!response.ok || response.events.length > 0 || response.end) {
+          recordChatSendDebugEvent('main-ipc:chat-turn-resume-response', {
+            turnId: request.turnId,
+            afterSeq: request.afterSeq,
+            ok: response.ok,
+            eventCount: response.events.length,
+            hasEnd: Boolean(response.end),
+            error: response.error ?? null,
+          })
+        }
+        return response
       } catch (err) {
+        recordChatSendDebugEvent('main-ipc:chat-turn-resume-threw', {
+          turnId: request.turnId,
+          afterSeq: request.afterSeq,
+          message: err instanceof Error ? err.message : String(err),
+        })
         return {
           ok: false,
           events: [],
           error: err instanceof Error ? err.message : String(err),
         }
+      }
+    },
+  )
+  ipcMain.handle(
+    CHAT_TURN_SUBSCRIBE_CHANNEL,
+    (event, request: BrowserShellChatTurnSubscribeRequest) => {
+      try {
+        return chatTurnService.subscribeTurn(request, event.sender)
+      } catch (err) {
+        return { ok: false, active: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  )
+  ipcMain.on(
+    CHAT_TURN_UNSUBSCRIBE_CHANNEL,
+    (event, request: BrowserShellChatTurnSubscribeRequest) => {
+      chatTurnService.unsubscribeTurn(request, event.sender)
+    },
+  )
+  ipcMain.handle(
+    CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
+    (_event, request: BrowserShellChatTurnActiveForConversationRequest) => {
+      try {
+        return chatTurnService.activeTurnForConversation(request)
+      } catch (err) {
+        return { ok: false, turnId: null, error: err instanceof Error ? err.message : String(err) }
       }
     },
   )
@@ -2148,14 +2143,39 @@ app.whenReady().then(async () => {
     },
   )
   ipcMain.on(CHAT_TURN_CANCEL_CHANNEL, (_event, request: BrowserShellChatTurnCancelRequest) => {
+    recordChatSendDebugEvent('main-ipc:chat-turn-cancel-received', {
+      turnId: request.turnId ?? null,
+      requestId: request.requestId ?? null,
+    })
     chatTurnService.cancelTurn(request)
   })
   ipcMain.handle(
     CHAT_TURN_STEER_CHANNEL,
     async (_event, request: BrowserShellChatTurnSteerRequest): Promise<BrowserShellChatTurnSteerResponse> => {
+      const startedAt = Date.now()
+      recordChatSendDebugEvent('main-ipc:chat-turn-steer-received', {
+        turnId: request.turnId,
+        requestId: request.requestId,
+        messageLength: request.message.length,
+        imageCount: request.images?.length ?? 0,
+      })
       try {
-        return await chatTurnService.steerTurn(request)
+        const response = await chatTurnService.steerTurn(request)
+        recordChatSendDebugEvent('main-ipc:chat-turn-steer-response', {
+          turnId: request.turnId,
+          requestId: request.requestId,
+          ok: response.ok,
+          error: response.error ?? null,
+          elapsedMs: Date.now() - startedAt,
+        })
+        return response
       } catch (err) {
+        recordChatSendDebugEvent('main-ipc:chat-turn-steer-threw', {
+          turnId: request.turnId,
+          requestId: request.requestId,
+          message: err instanceof Error ? err.message : String(err),
+          elapsedMs: Date.now() - startedAt,
+        })
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }
     },
@@ -2216,8 +2236,7 @@ app.whenReady().then(async () => {
   } finally {
     // Even if restoring prior windows fails, mark routing ready and drain any queued
     // default-browser URLs so the handoff never stalls silently for the whole session.
-    defaultBrowserUrlRoutingReady = true
-    flushPendingDefaultBrowserUrls()
+    markDefaultBrowserUrlRoutingReady({ openUrlInProfile, resolveProfileId })
     startupDebug('main:after-restore-initial-windows', {
       windowCount: BrowserWindow.getAllWindows().length,
     })
@@ -2289,3 +2308,16 @@ app.on('before-quit', (event) => {
       app.exit(0)
     })
 })
+
+function requestQuitFromSignal(signal: NodeJS.Signals): void {
+  startupDebug('main:signal-quit', { signal })
+  appQuitRequested = true
+  if (app.isReady()) {
+    app.quit()
+  } else {
+    app.exit(0)
+  }
+}
+
+process.once('SIGINT', () => requestQuitFromSignal('SIGINT'))
+process.once('SIGTERM', () => requestQuitFromSignal('SIGTERM'))

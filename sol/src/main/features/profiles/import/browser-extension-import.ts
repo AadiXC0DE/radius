@@ -21,7 +21,7 @@ import { profileAllowsExtensionAccess } from '@shared/profiles/extension-access'
 import {
   loadExtensionIntoSession,
   persistExtensionPathForProfile,
-} from '@main/features/extensions/extensions'
+} from '@main/features/browser-extensions/extensions'
 
 type ExtensionSession = Session & {
   extensions?: Extensions

@@ -42,6 +42,31 @@ export const EMPTY_TAB_SLOTS: TabSlotsState = {
   focusedCellId: null,
 }
 
+export function cloneTabSlotNode(node: TabSlotNode): TabSlotNode {
+  if (node.kind === 'leaf') {
+    return { kind: 'leaf', id: node.id, tabId: node.tabId }
+  }
+  return {
+    kind: 'split',
+    id: node.id,
+    axis: node.axis,
+    children: node.children.map(cloneTabSlotNode),
+    ...(node.sizes ? { sizes: [...node.sizes] } : {}),
+  }
+}
+
+export function cloneTabSlotsState(layout: TabSlotsState | null | undefined): TabSlotsState {
+  if (!layout) return EMPTY_TAB_SLOTS
+  return {
+    slots: layout.slots.map((slot) => ({
+      id: slot.id,
+      root: cloneTabSlotNode(slot.root),
+    })),
+    activeSlotId: layout.activeSlotId,
+    focusedCellId: layout.focusedCellId,
+  }
+}
+
 function tabSlotNodesEqual(left: TabSlotNode, right: TabSlotNode): boolean {
   if (left === right) return true
   if (left.kind !== right.kind) return false
@@ -57,7 +82,7 @@ function tabSlotNodesEqual(left: TabSlotNode, right: TabSlotNode): boolean {
   return left.children.every((child, index) => tabSlotNodesEqual(child, right.children[index]))
 }
 
-function tabSlotsStateEqual(left: TabSlotsState, right: TabSlotsState): boolean {
+export function tabSlotsStateEqual(left: TabSlotsState, right: TabSlotsState): boolean {
   if (left === right) return true
   if (left.activeSlotId !== right.activeSlotId || left.focusedCellId !== right.focusedCellId) return false
   if (left.slots.length !== right.slots.length) return false
@@ -91,6 +116,26 @@ export function flattenLeaves(node: TabSlotNode): TabSlotLeaf[] {
 
 export function visibleTabIds(node: TabSlotNode): number[] {
   return flattenLeaves(node).map((leaf) => leaf.tabId)
+}
+
+export function expandTabIdsToContainingSplitSlots(
+  state: TabSlotsState,
+  tabIds: readonly number[],
+  orderedTabIds?: readonly number[],
+): number[] {
+  const expanded = new Set<number>()
+  for (const tabId of tabIds) {
+    const slot = findSlotContainingTab(state, tabId)
+    const slotTabIds = slot ? visibleTabIds(slot.root) : [tabId]
+    for (const slotTabId of slotTabIds) {
+      expanded.add(slotTabId)
+    }
+  }
+
+  const preferredOrder = orderedTabIds ?? state.slots.flatMap((slot) => visibleTabIds(slot.root))
+  const ordered = preferredOrder.filter((tabId) => expanded.has(tabId))
+  const missing = Array.from(expanded).filter((tabId) => !ordered.includes(tabId))
+  return [...ordered, ...missing]
 }
 
 export function isSplitSlot(slot: TabSlot): boolean {
@@ -319,6 +364,45 @@ export function removeTabFromSlots(
     removedCellId: removedLeaf?.id ?? null,
     removedSlotId,
   }
+}
+
+export function detachTabsPreservingSplitSlots(
+  state: TabSlotsState,
+  tabIds: readonly number[],
+  orderedTabIds: readonly number[],
+  activeTabId: number | null,
+): TabSlotsState {
+  const detachedTabIds = new Set(tabIds)
+  if (detachedTabIds.size === 0) return tabSlotsFromTabIds(orderedTabIds, activeTabId, state)
+
+  const slots: TabSlot[] = []
+  for (const slot of state.slots) {
+    const leaves = flattenLeaves(slot.root)
+    const hasDetachedTab = leaves.some((leaf) => detachedTabIds.has(leaf.tabId))
+    if (!hasDetachedTab) {
+      slots.push(slot)
+      continue
+    }
+
+    const slotTabIds = new Set(leaves.map((leaf) => leaf.tabId))
+    const keptTabIds = new Set(Array.from(slotTabIds).filter((tabId) => !detachedTabIds.has(tabId)))
+    const detachedRoot = pruneNodeToTabIds(slot.root, detachedTabIds)
+    const keptRoot = pruneNodeToTabIds(slot.root, keptTabIds)
+
+    if (detachedRoot && !keptRoot) {
+      slots.push(detachedRoot === slot.root ? slot : { ...slot, root: detachedRoot })
+      continue
+    }
+
+    if (detachedRoot) {
+      slots.push({ id: makeSlotId(), root: detachedRoot })
+    }
+    if (keptRoot) {
+      slots.push({ ...slot, root: keptRoot })
+    }
+  }
+
+  return tabSlotsFromTabIds(orderedTabIds, activeTabId, { ...state, slots })
 }
 
 export function tabToActivateAfterClosingTabSlot(

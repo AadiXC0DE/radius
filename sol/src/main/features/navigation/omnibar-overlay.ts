@@ -13,6 +13,7 @@ import {
   OMNIBAR_OVERLAY_UPDATE_CHANNEL,
   type OmnibarOverlayHideRequest,
   type OmnibarOverlayScope,
+  type OmnibarOverlaySelection,
   type OmnibarOverlayUpdateRequest,
   type OmnibarOverlayShowRequest,
   type OmnibarOverlayShowResponse,
@@ -35,6 +36,47 @@ function sanitizeScope(rawScope: unknown): OmnibarOverlayScope | null {
     label,
     ...(placeholder ? { placeholder } : {}),
   }
+}
+
+function sanitizeSelection(rawSelection: unknown): OmnibarOverlaySelection | null {
+  if (!rawSelection || typeof rawSelection !== 'object') return null
+  const selection = rawSelection as Partial<OmnibarOverlaySelection>
+  const rawLine = selection.line
+  if (typeof rawLine !== 'number' || !Number.isInteger(rawLine) || rawLine < 0) {
+    return null
+  }
+  const rawState = selection.state
+  const state =
+    rawState === 'keyword' || rawState === 'action'
+      ? rawState
+      : 'normal'
+  const actionIndex =
+    typeof selection.actionIndex === 'number' &&
+    Number.isInteger(selection.actionIndex) &&
+    selection.actionIndex >= 0
+      ? selection.actionIndex
+      : undefined
+  const matchId =
+    typeof selection.matchId === 'string' && selection.matchId.length > 0
+      ? selection.matchId
+      : undefined
+  return {
+    line: rawLine,
+    state,
+    ...(actionIndex !== undefined ? { actionIndex } : {}),
+    ...(matchId ? { matchId } : {}),
+  }
+}
+
+function sanitizeDefaultIndex(rawDefaultIndex: unknown): number | null {
+  if (
+    typeof rawDefaultIndex !== 'number' ||
+    !Number.isInteger(rawDefaultIndex) ||
+    rawDefaultIndex < 0
+  ) {
+    return null
+  }
+  return rawDefaultIndex
 }
 
 function sanitizeRequest(
@@ -129,16 +171,22 @@ export function registerOmnibarOverlayHandlers(): void {
       ? request.suggestions.slice(0, MAX_OMNIBAR_SUGGESTION_ROWS)
       : []
     const scope = sanitizeScope(request?.scope)
+    const selection = sanitizeSelection(request?.selection)
+    const defaultIndex = sanitizeDefaultIndex(request?.defaultIndex)
     console.log('[browser-shell:omnibar] update', JSON.stringify({
       promptId,
       scope: scope?.keyword ?? null,
       suggestions: suggestions.length,
+      selection: selection?.line ?? null,
+      defaultIndex,
       titles: suggestions.map((suggestion) => suggestion.title),
     }))
     return bridge.updateOmnibarOverlay(promptId, {
       appearance: getNativeAppearanceForWindow(sourceWindow),
       suggestions,
       scope,
+      selection,
+      defaultIndex,
     })
   })
 

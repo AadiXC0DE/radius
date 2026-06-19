@@ -6,6 +6,7 @@ const {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } = require('node:fs')
@@ -14,7 +15,7 @@ const path = require('node:path')
 
 // Bump when the build args/inputs or stamp shape change so all callers
 // invalidate their caches on next run.
-const STAMP_VERSION = 2
+const STAMP_VERSION = 3
 const STAMP_FILENAME = '.sol-stamp.json'
 
 const appRoot = path.join(__dirname, '..')
@@ -22,6 +23,13 @@ const internalPagesSrc = path.join(appRoot, 'src', 'renderer', 'internal-pages')
 const internalPagesOut = path.join(appRoot, 'out', 'internal-pages')
 const viteBin = path.join(appRoot, 'node_modules', '.bin', 'vite')
 const viteConfig = path.join(appRoot, 'internal-pages.vite.config.ts')
+const solCoreSurfacesConfigPath = path.join(
+  appRoot,
+  'src',
+  'shared',
+  'sol-core-surfaces',
+  'surfaces.json',
+)
 
 if (!existsSync(viteBin)) {
   console.error('[internal-pages] vite is not installed in sol/node_modules. Run `cd sol && pnpm install` first.')
@@ -38,15 +46,21 @@ if (!existsSync(internalPagesSrc)) {
   process.exit(1)
 }
 
+if (!existsSync(solCoreSurfacesConfigPath)) {
+  console.error(`[internal-pages] missing Sol Core surfaces config at ${solCoreSurfacesConfigPath}`)
+  process.exit(1)
+}
+
 const forceRebuild = process.env.SOL_FORCE_REBUILD_INTERNAL_PAGES === '1'
 
 // Paths resolved relative to `appRoot` (the sol dir). `../` escapes to the
 // monorepo root for shared monorepo packages and the pnpm lockfile.
 const SHARED_INPUT_DIRS = [
-  // Some pages intentionally share sibling source folders. In particular,
-  // `chat/main.tsx` renders the `newtab` UI when there is no chat id.
-  'src/renderer/internal-pages',
-  'src/renderer/shared',
+  // Internal pages import broadly from renderer code: chat surface, terminal,
+  // project diff UI, Sol Core shims, shared hooks, native tooltip wrappers, etc.
+  // Fingerprint the whole renderer tree so extension-owned page bundles are not
+  // incorrectly treated as fresh after those dependencies change.
+  'src/renderer',
   'src/shared',
   '../packages/chat-core/src',
   '../packages/chat-ui/src',
@@ -56,6 +70,7 @@ const SHARED_INPUT_DIRS = [
 const SHARED_INPUT_FILES = [
   'internal-pages.vite.config.ts',
   'package.json',
+  'src/shared/sol-core-surfaces/surfaces.json',
   '../pnpm-lock.yaml',
 ]
 
@@ -161,12 +176,39 @@ function isFresh(pageName, fingerprint) {
   return existsSync(indexHtml)
 }
 
+function readSolCoreSourcePages() {
+  const config = JSON.parse(readFileSync(solCoreSurfacesConfigPath, 'utf8'))
+  const surfaces = Array.isArray(config.surfaces) ? config.surfaces : []
+  const pages = new Set()
+
+  for (const surface of surfaces) {
+    const sourcePage = String(surface?.sourcePage ?? '').trim()
+    if (!sourcePage) continue
+    const indexHtml = path.join(internalPagesSrc, sourcePage, 'index.html')
+    if (!existsSync(indexHtml)) {
+      throw new Error(
+        `Sol Core surface "${surface?.name ?? sourcePage}" references missing internal page source "${sourcePage}" at ${indexHtml}`,
+      )
+    }
+    pages.add(sourcePage)
+  }
+
+  return [...pages].sort()
+}
+
 function discoverPages() {
-  return readdirSync(internalPagesSrc, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .filter((name) => existsSync(path.join(internalPagesSrc, name, 'index.html')))
-    .sort()
+  return readSolCoreSourcePages()
+}
+
+function cleanupStaleOutputs(pageNames) {
+  if (!existsSync(internalPagesOut)) return
+  const activePages = new Set(pageNames)
+  for (const entry of readdirSync(internalPagesOut, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    if (activePages.has(entry.name)) continue
+    rmSync(path.join(internalPagesOut, entry.name), { recursive: true, force: true })
+    console.log(`[internal-pages] removed stale output ${entry.name}`)
+  }
 }
 
 function runOne(pageName) {
@@ -213,6 +255,7 @@ function flushPageOutput(result) {
 
 async function main() {
   const pages = discoverPages()
+  cleanupStaleOutputs(pages)
   if (pages.length === 0) {
     console.log('[internal-pages] no internal pages found')
     return

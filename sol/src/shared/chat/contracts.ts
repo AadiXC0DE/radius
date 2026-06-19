@@ -4,6 +4,7 @@ import type {
   PiCodexIntelligenceLevel,
   PiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
+import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 
 export const CHAT_PREWARM_CHANNEL = 'browser-shell:agent-chat:prewarm'
 export const CHAT_PICK_PROJECT_DIRECTORY_CHANNEL = 'browser-shell:agent-chat:pick-project-directory'
@@ -19,6 +20,9 @@ export const CHAT_TURN_RESUME_CHANNEL = 'browser-shell:chat.turn.resume'
 export const CHAT_TURN_HYDRATE_CHANNEL = 'browser-shell:chat.turn.hydrate'
 export const CHAT_TURN_CANCEL_CHANNEL = 'browser-shell:chat.turn.cancel'
 export const CHAT_TURN_STEER_CHANNEL = 'browser-shell:chat.turn.steer'
+export const CHAT_TURN_SUBSCRIBE_CHANNEL = 'browser-shell:chat.turn.subscribe'
+export const CHAT_TURN_UNSUBSCRIBE_CHANNEL = 'browser-shell:chat.turn.unsubscribe'
+export const CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL = 'browser-shell:chat.turn.active-for-conversation'
 
 export const chatTurnEventsChannel = (turnId: string): string =>
   `browser-shell:chat.turn.events:${turnId}`
@@ -93,6 +97,9 @@ export interface BrowserShellChatIdentity {
   profileId?: string | null
   projectPath?: string | null
   projectLabel?: string | null
+  workspaceKind?: BrowserShellWorkspaceKind | null
+  workspaceId?: string | null
+  sourceProjectPath?: string | null
   browsingSessionId?: string | null
   workspaceRootPath?: string | null
   persistenceRootPath: string
@@ -140,12 +147,48 @@ export interface BrowserShellChatTurnEventsPayload {
 export interface BrowserShellChatTurnResumeRequest {
   turnId: string
   afterSeq: number
+  /**
+   * The conversation the requesting surface is bound to. Stamped by the host
+   * bridge from the surface's own URL (never trusted from the surface itself).
+   * When present, main refuses to return events for a turn that belongs to a
+   * different conversation, so one surface cannot read another's raw stream.
+   */
+  conversationId?: string
 }
 
 export interface BrowserShellChatTurnResumeResponse {
   ok: boolean
   events: CanonicalSolAgentEvent[]
   end?: BrowserShellChatEndPayload
+  error?: string
+}
+
+export interface BrowserShellChatTurnSubscribeRequest {
+  turnId: string
+  /**
+   * The conversation the requesting surface is bound to (host-stamped, see
+   * {@link BrowserShellChatTurnResumeRequest}). When present, main only attaches
+   * the subscriber if the turn belongs to that conversation.
+   */
+  conversationId?: string
+}
+
+export interface BrowserShellChatTurnSubscribeResponse {
+  ok: boolean
+  /** True when the turn is still live in main; false when it already ended (resume from journal to backfill). */
+  active: boolean
+  error?: string
+}
+
+export interface BrowserShellChatTurnActiveForConversationRequest {
+  conversationId: string
+  sessionId?: string
+}
+
+export interface BrowserShellChatTurnActiveForConversationResponse {
+  ok: boolean
+  turnId: string | null
+  requestId?: string | null
   error?: string
 }
 
@@ -158,6 +201,7 @@ export interface BrowserShellChatTurnHydratedTurn {
   requestId: string
   status: 'running' | 'completed' | 'failed' | 'cancelled'
   model: string
+  activeTurnIndex: number
   createdAt: number
   completedAt?: number
   error?: string

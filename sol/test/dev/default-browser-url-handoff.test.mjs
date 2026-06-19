@@ -11,6 +11,7 @@ function readSource(relativePath) {
 
 test('default-browser URL handoff opens incoming http URLs as Sol tabs', () => {
   const mainSource = readSource('src/main/index.ts')
+  const defaultBrowserSource = readSource('src/main/features/default-browser/default-browser.ts')
 
   assert.match(
     mainSource,
@@ -19,19 +20,27 @@ test('default-browser URL handoff opens incoming http URLs as Sol tabs', () => {
   )
   assert.match(
     mainSource,
+    /handleDefaultBrowserOpenUrl\(url,\s*\{ openUrlInProfile,\s*resolveProfileId \}\)/,
+    'macOS default-browser open-url events should route through the feature handler',
+  )
+  assert.match(
+    mainSource,
     /extractDefaultBrowserUrlsFromArgv\(process\.argv\)/,
     'startup default-browser URLs should be read from argv',
   )
   assert.match(
-    mainSource,
-    /openUrlInProfile\(profileId,\s*url\)/,
+    defaultBrowserSource,
+    /handlers\.openUrlInProfile\(profileId,\s*url\)/,
     'incoming default-browser URLs should route through the tab-opening bridge',
   )
 
   const restoreIndex = mainSource.indexOf('await restoreInitialBrowserWindows()')
-  const readyIndex = mainSource.indexOf('defaultBrowserUrlRoutingReady = true')
-  const flushIndex = mainSource.indexOf('flushPendingDefaultBrowserUrls()', readyIndex)
+  const readyIndex = mainSource.indexOf('markDefaultBrowserUrlRoutingReady({ openUrlInProfile, resolveProfileId })')
   assert.ok(restoreIndex >= 0, 'initial window restore should still exist')
   assert.ok(readyIndex > restoreIndex, 'default-browser URLs should wait until initial windows are restored')
-  assert.ok(flushIndex > readyIndex, 'queued default-browser URLs should flush only after routing is ready')
+  assert.match(
+    defaultBrowserSource,
+    /flushPendingDefaultBrowserUrls\(handlers\)/,
+    'queued default-browser URLs should flush only after routing is ready',
+  )
 })

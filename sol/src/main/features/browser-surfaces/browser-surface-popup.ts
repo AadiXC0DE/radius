@@ -83,6 +83,10 @@ export interface BrowserSurfacePopupShowOptions<Metadata, Reason extends string>
   placement?: BrowserSurfacePopupPlacement
   modal?: boolean
   frame?: boolean
+  backgroundColor?: string
+  paintWhenInitiallyHidden?: boolean
+  focusOnShow?: boolean
+  closeOnBlur?: boolean
   lockTitle?: boolean
   resizable?: boolean
   destroyHostedWebContentsOnClose?: boolean
@@ -354,9 +358,9 @@ export class BrowserSurfacePopupHost<Metadata, Reason extends string> {
       skipTaskbar: true,
       autoHideMenuBar: true,
       title: options.title,
-      backgroundColor: '#ffffff',
+      backgroundColor: options.backgroundColor ?? '#ffffff',
       hasShadow: true,
-      paintWhenInitiallyHidden: false,
+      paintWhenInitiallyHidden: options.paintWhenInitiallyHidden ?? false,
       width: popupBounds.width,
       height: popupBounds.height,
       x: popupBounds.x,
@@ -538,8 +542,12 @@ export class BrowserSurfacePopupHost<Metadata, Reason extends string> {
       if (entry.closed || popupWindow.isDestroyed()) {
         return { success: false, error: 'Browser surface popup closed before it finished loading.' }
       }
-      popupWindow.focus()
-      popupWindow.on('blur', onPopupBlur)
+      if (options.focusOnShow !== false) {
+        popupWindow.focus()
+      }
+      if (options.closeOnBlur !== false) {
+        popupWindow.on('blur', onPopupBlur)
+      }
       return { success: true }
     } catch (error) {
       this.closeEntry(entry, closeReasons.loadFailed)

@@ -21,6 +21,7 @@ resources/bin/agents/
 src/**/*.jsx
 src/**/*.js
 src/**/*.d.ts
+!src/shared/sol-core-surfaces/bridge/*.js
 *.tsbuildinfo
 electron.vite.config.js
 electron.vite.config.d.ts

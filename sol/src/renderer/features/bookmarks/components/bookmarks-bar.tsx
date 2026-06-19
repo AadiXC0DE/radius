@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { ChevronsRight, Globe2 } from 'lucide-react'
-import type { BookmarkContextMenuAction } from '@shared/bookmarks/contracts'
+import type { BookmarkContextMenuAction, BookmarkOverflowMenuItem } from '@shared/bookmarks/contracts'
 import {
   ensureFaviconDataUri,
   ensureSavedPageFaviconDataUri,
@@ -71,6 +71,25 @@ function readBookmarkFaviconSrc(bookmark: BookmarkBarItem): string | undefined {
     getRenderableFaviconSrc(bookmark.faviconUrl) ??
     getRenderableFaviconSrc(bookmark.url)
   )
+}
+
+function canUseNativeOverflowMenu(): boolean {
+  if (typeof window === 'undefined') return false
+  return (
+    typeof window.browserShell?.showBookmarkOverflowMenu === 'function' &&
+    typeof window.browserShell?.hideBookmarkOverflowMenu === 'function'
+  )
+}
+
+function buildOverflowMenuItems(items: readonly BookmarkBarItem[]): BookmarkOverflowMenuItem[] {
+  return items.map((bookmark) => {
+    return {
+      id: bookmark.id,
+      title: bookmarkTitle(bookmark),
+      url: bookmark.url,
+      faviconUrl: readBookmarkFaviconSrc(bookmark) ?? null,
+    }
+  })
 }
 
 function useBookmarkFaviconSrc(
@@ -370,27 +389,39 @@ export default function BookmarksBar({
   const { containerRef, measureRefs, visibleCount } = useVisibleBookmarkCount(items)
   const overflowButtonRef = React.useRef<HTMLButtonElement | null>(null)
   const overflowMenuRef = React.useRef<HTMLDivElement | null>(null)
+  const nativeOverflowRequestRef = React.useRef(0)
   const [overflowOpen, setOverflowOpen] = React.useState(false)
   const [renaming, setRenaming] = React.useState<BookmarkEditState | null>(null)
   const [addressDialog, setAddressDialog] = React.useState<BookmarkEditState | null>(null)
   const visibleItems = items.slice(0, visibleCount)
   const overflowItems = items.slice(visibleCount)
   const effectiveOverflowOpen = overflowOpen && overflowItems.length > 0
+  const nativeOverflowMenu = canUseNativeOverflowMenu()
+  const inlineOverflowOpen = effectiveOverflowOpen && !nativeOverflowMenu
   const bookmarksNamespace = getBookmarksNamespace(host)
 
   React.useEffect(() => {
     if (!effectiveOverflowOpen) return
 
+    const dismissOverflowMenu = () => {
+      setOverflowOpen(false)
+      if (!nativeOverflowMenu) return
+      nativeOverflowRequestRef.current += 1
+      void window.browserShell.hideBookmarkOverflowMenu().catch((error) => {
+        console.error('[browser-shell] bookmark overflow menu hide failed', error)
+      })
+    }
+
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target
       if (!(target instanceof Node)) return
       if (overflowButtonRef.current?.contains(target)) return
-      if (overflowMenuRef.current?.contains(target)) return
-      setOverflowOpen(false)
+      if (!nativeOverflowMenu && overflowMenuRef.current?.contains(target)) return
+      dismissOverflowMenu()
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOverflowOpen(false)
+      if (event.key === 'Escape') dismissOverflowMenu()
     }
 
     window.addEventListener('pointerdown', handlePointerDown, true)
@@ -400,12 +431,7 @@ export default function BookmarksBar({
       window.removeEventListener('pointerdown', handlePointerDown, true)
       window.removeEventListener('keydown', handleKeyDown, true)
     }
-  }, [effectiveOverflowOpen])
-
-  const handleToggleOverflowMenu = React.useCallback(() => {
-    if (overflowItems.length === 0) return
-    setOverflowOpen((open) => !open)
-  }, [overflowItems.length])
+  }, [effectiveOverflowOpen, nativeOverflowMenu])
 
   const handleOpenOverflowBookmark = React.useCallback((url: string) => {
     setOverflowOpen(false)
@@ -489,6 +515,68 @@ export default function BookmarksBar({
     }
   }, [applyContextMenuAction, bookmarksNamespace])
 
+  const handleToggleOverflowMenu = React.useCallback(() => {
+    if (overflowItems.length === 0) return
+    if (!nativeOverflowMenu) {
+      setOverflowOpen((open) => !open)
+      return
+    }
+
+    if (effectiveOverflowOpen) {
+      nativeOverflowRequestRef.current += 1
+      setOverflowOpen(false)
+      void window.browserShell.hideBookmarkOverflowMenu().catch((error) => {
+        console.error('[browser-shell] bookmark overflow menu hide failed', error)
+      })
+      return
+    }
+
+    const button = overflowButtonRef.current
+    if (!button) return
+    const requestId = nativeOverflowRequestRef.current + 1
+    nativeOverflowRequestRef.current = requestId
+    const rect = button.getBoundingClientRect()
+    const resolvedItems = buildOverflowMenuItems(overflowItems)
+    setOverflowOpen(true)
+
+    void window.browserShell
+      .showBookmarkOverflowMenu({
+        anchorRect: {
+          x: rect.left,
+          y: rect.top,
+          width: rect.width,
+          height: rect.height,
+        },
+        items: resolvedItems,
+      })
+      .then((result) => {
+        if (nativeOverflowRequestRef.current !== requestId) return
+        setOverflowOpen(false)
+        const id = result.id?.trim()
+        const action = result.action
+        if (!id || !action) return
+        const bookmark = overflowItems.find((candidate) => candidate.id === id)
+        if (!bookmark) return
+        if (action === 'open') {
+          onOpenUrl(bookmark.url)
+          return
+        }
+        applyContextMenuAction(action, bookmark)
+      })
+      .catch((error) => {
+        if (nativeOverflowRequestRef.current === requestId) {
+          setOverflowOpen(false)
+        }
+        console.error('[browser-shell] bookmark overflow menu failed', error)
+      })
+  }, [
+    applyContextMenuAction,
+    effectiveOverflowOpen,
+    nativeOverflowMenu,
+    onOpenUrl,
+    overflowItems,
+  ])
+
   return (
     <div
       className="browser-bookmarks-bar"
@@ -525,7 +613,7 @@ export default function BookmarksBar({
               >
                 <ChevronsRight className="browser-bookmarks-bar__more-icon" aria-hidden="true" />
               </button>
-              {effectiveOverflowOpen ? (
+              {inlineOverflowOpen ? (
                 <div
                   ref={overflowMenuRef}
                   className="browser-bookmarks-bar__overflow-menu"

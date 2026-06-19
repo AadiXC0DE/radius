@@ -109,6 +109,37 @@ test('renderer stop action stores a status event in transcript state', async () 
   assert.ok(publishIndex > stoppedPayloadIndex)
 })
 
+test('renderer terminal turn states clear the active turn before publishing', async () => {
+  const source = await readFile(
+    join(solRoot, 'src/renderer/features/chat/host/browser-shell-sol-turn-store.ts'),
+    'utf8',
+  )
+  const endTurnIndex = source.indexOf('endTurn(input: EndBrowserShellSolTurnInput): void')
+  const endTurnClearIdIndex = source.indexOf('session.activeTurnId = null', endTurnIndex)
+  const endTurnClearRequestIndex = source.indexOf('session.activeRequestId = null', endTurnClearIdIndex)
+  const endTurnStreamingIndex = source.indexOf('session.isStreaming = false', endTurnClearRequestIndex)
+  const endTurnPublishIndex = source.indexOf('this.publish(session, { immediate: true })', endTurnStreamingIndex)
+
+  const stoppedIndex = source.indexOf('markActiveTurnStopped(scopeId: string, sessionId: string): void')
+  const stoppedNoticeIndex = source.indexOf('session.reducer.apply([', stoppedIndex)
+  const stoppedClearIdIndex = source.indexOf('session.activeTurnId = null', stoppedNoticeIndex)
+  const stoppedClearRequestIndex = source.indexOf('session.activeRequestId = null', stoppedClearIdIndex)
+  const stoppedStreamingIndex = source.indexOf('session.isStreaming = false', stoppedClearRequestIndex)
+  const stoppedPublishIndex = source.indexOf('this.publish(session, { immediate: true })', stoppedStreamingIndex)
+
+  assert.ok(endTurnIndex > 0)
+  assert.ok(endTurnClearIdIndex > endTurnIndex)
+  assert.ok(endTurnClearRequestIndex > endTurnClearIdIndex)
+  assert.ok(endTurnStreamingIndex > endTurnClearRequestIndex)
+  assert.ok(endTurnPublishIndex > endTurnStreamingIndex)
+  assert.ok(stoppedIndex > 0)
+  assert.ok(stoppedNoticeIndex > stoppedIndex)
+  assert.ok(stoppedClearIdIndex > stoppedNoticeIndex)
+  assert.ok(stoppedClearRequestIndex > stoppedClearIdIndex)
+  assert.ok(stoppedStreamingIndex > stoppedClearRequestIndex)
+  assert.ok(stoppedPublishIndex > stoppedStreamingIndex)
+})
+
 test('chat turn service persists stopped status before completed history is collected', async () => {
   const source = await readFile(join(solRoot, 'src/main/lib/chat/chat-turn-service.ts'), 'utf8')
   const stoppedStatusIndex = source.indexOf("appendServiceEvent(active, 'system.notice'")
@@ -120,4 +151,19 @@ test('chat turn service persists stopped status before completed history is coll
   assert.ok(stoppedPayloadIndex > stoppedStatusIndex)
   assert.ok(eventIdIndex > stoppedPayloadIndex)
   assert.ok(completedHistoryEventsIndex > eventIdIndex)
+})
+
+test('chat turn service replaces active turns for edit resubmits instead of steering them', async () => {
+  const source = await readFile(join(solRoot, 'src/main/lib/chat/chat-turn-service.ts'), 'utf8')
+  const activeTurnBranchIndex = source.indexOf('if (existingActive) {')
+  const replacementPolicyIndex = source.indexOf("request.request.restartPolicy === 'replace-active'", activeTurnBranchIndex)
+  const replacementCancelIndex = source.indexOf('this.cancelActiveTurnForReplacement(existingActive, request.requestId)', replacementPolicyIndex)
+  const steerIndex = source.indexOf('return await this.steerActiveTurnFromStartRequest(existingActive, request)', replacementPolicyIndex)
+  const staleEventGuardIndex = source.indexOf("warnChatSendDebug('chat-turn-service:append-agent-event-disposed'")
+
+  assert.ok(activeTurnBranchIndex > 0)
+  assert.ok(replacementPolicyIndex > activeTurnBranchIndex)
+  assert.ok(replacementCancelIndex > replacementPolicyIndex)
+  assert.ok(steerIndex > replacementCancelIndex)
+  assert.ok(staleEventGuardIndex > 0)
 })

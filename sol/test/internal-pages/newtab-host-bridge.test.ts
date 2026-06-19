@@ -117,9 +117,13 @@ test('fanOutInternalPageMessage invokes every available sink', () => {
   assert.deepEqual(fake.postMessages, [{ channel: 'chan:test', payload: { hello: 'world' } }])
   assert.deepEqual(fake.sendCalls, [{ channel: 'chan:test', payload: { hello: 'world' } }])
   assert.deepEqual(fake.legacyCalls, [{ channel: 'chan:test', payload: { hello: 'world' } }])
+  assert.equal(fake.executed.length, 1)
+  assert.match(fake.executed[0], /window\.__dispatchContentViewPageMessage/)
+  assert.match(fake.executed[0], /"chan:test"/)
+  assert.match(fake.executed[0], /"hello":"world"/)
 })
 
-test('fanOutInternalPageMessage stays silent when no sinks exist', () => {
+test('fanOutInternalPageMessage still uses the page dispatcher when no native sinks exist', () => {
   const fake = makeFakeWebContents({
     hasInternalPagesPostMessage: false,
     hasInternalPagesSend: false,
@@ -129,6 +133,7 @@ test('fanOutInternalPageMessage stays silent when no sinks exist', () => {
   assert.equal(fake.postMessages.length, 0)
   assert.equal(fake.sendCalls.length, 0)
   assert.equal(fake.legacyCalls.length, 0)
+  assert.equal(fake.executed.length, 1)
 })
 
 test('fanOutInternalPageMessage skips missing sinks individually', () => {

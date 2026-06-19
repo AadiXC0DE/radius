@@ -15,6 +15,8 @@ export interface ChatTurnRecord {
   requestId: string
   status: ChatTurnStatus
   model: string
+  activeTurnIndex: number
+  replaceFromTurnIndex?: number
   createdAt: number
   completedAt?: number
   error?: string
@@ -51,6 +53,7 @@ export interface ChatTurnJournal {
   flushAll(): void
   getEventsAfter(turnId: string, afterSeq: number): CanonicalSolAgentEvent[]
   getConversationTurns(conversationId: string): ChatTurnHydrationRecord[]
+  getTurnConversationId(turnId: string): string | null
   getEndPayload(turnId: string): BrowserShellChatEndPayload | undefined
   getFileChangesForTurn(turnId: string, projectPath?: string | null): ChatTurnFileChangeRecord[]
 }
@@ -196,6 +199,154 @@ function normalizeFileChangeStatus(value: unknown): ChatTurnFileChangeRecord['st
   return 'modified'
 }
 
+interface JournalFileChangePayload {
+  path: string
+  status: ChatTurnFileChangeRecord['status']
+  additions: number
+  deletions: number
+  patch: string | null
+  displayDiff: string | null
+  firstChangedLine: number | null
+  isBinary: boolean
+}
+
+function stringValue(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function recordValue(value: unknown): Record<string, unknown> | undefined {
+  return isRecord(value) ? value : undefined
+}
+
+function toolSuccessPayload(result: unknown): Record<string, unknown> | undefined {
+  const resultRecord = recordValue(result)
+  if (!resultRecord) return undefined
+  return recordValue(resultRecord.success) ?? resultRecord
+}
+
+function mergeToolDetails(payload: Record<string, unknown>): Record<string, unknown> {
+  const details = recordValue(payload.details)
+  return details ? { ...payload, ...details } : payload
+}
+
+function normalizePatchHeaderPath(value: string | undefined): string | null {
+  if (!value) return null
+  let label = value.trim().split('\t')[0]?.trim() ?? ''
+  if ((label.startsWith('"') && label.endsWith('"')) || (label.startsWith("'") && label.endsWith("'"))) {
+    label = label.slice(1, -1)
+  }
+  if (label === '/dev/null') return null
+  if (label.startsWith('a/') || label.startsWith('b/')) label = label.slice(2)
+  return normalizeFileChangePath(label)
+}
+
+function inferPathFromPatch(patch: string): string | null {
+  let oldPath: string | null = null
+  let newPath: string | null = null
+  for (const line of patch.split('\n')) {
+    if (line.startsWith('diff --git ')) {
+      const parts = line.slice('diff --git '.length).trim().split(/\s+/)
+      oldPath ??= normalizePatchHeaderPath(parts[0])
+      newPath ??= normalizePatchHeaderPath(parts[1])
+      continue
+    }
+    if (line.startsWith('--- ')) oldPath ??= normalizePatchHeaderPath(line.slice(4))
+    if (line.startsWith('+++ ')) newPath ??= normalizePatchHeaderPath(line.slice(4))
+    if (oldPath && newPath) break
+  }
+  return newPath ?? oldPath
+}
+
+function textFromContent(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (!Array.isArray(value)) return ''
+  return value
+    .map((item) => {
+      const record = recordValue(item)
+      return typeof record?.text === 'string' ? record.text : ''
+    })
+    .filter(Boolean)
+    .join('\n')
+}
+
+function inferPathFromToolText(text: string): string | null {
+  const candidates = text.match(/\b(?:in|to|from)\s+([A-Za-z0-9_./@+-]+\/[A-Za-z0-9_./@+-]+)(?=[\s.)]|$)/g) ?? []
+  for (let index = candidates.length - 1; index >= 0; index--) {
+    const candidate = candidates[index].replace(/^(?:in|to|from)\s+/, '').replace(/[.)]+$/, '')
+    const path = normalizeFileChangePath(candidate)
+    if (path) return path
+  }
+  return null
+}
+
+function countPatchLines(patch: string | null, prefix: '+' | '-'): number {
+  if (!patch) return 0
+  let count = 0
+  for (const line of patch.split('\n')) {
+    if (!line || line.startsWith('+++') || line.startsWith('---') || line.startsWith('@@')) continue
+    if (line.startsWith(prefix)) count += 1
+  }
+  return count
+}
+
+function journalFileChangeFromPayload(payload: Record<string, unknown>): JournalFileChangePayload | null {
+  const mergedPayload = mergeToolDetails(payload)
+  const patch = stringValue(mergedPayload.patch)
+    || stringValue(mergedPayload.diffString)
+    || (/^--- |^@@ |^diff --git /m.test(stringValue(mergedPayload.diff)) ? stringValue(mergedPayload.diff) : '')
+  const displayDiff = stringValue(mergedPayload.displayDiff)
+    || stringValue(mergedPayload.diff)
+    || stringValue(mergedPayload.diffString)
+  const path = normalizeFileChangePath(stringValue(mergedPayload.path ?? mergedPayload.file_path ?? mergedPayload.filePath))
+    ?? (patch ? inferPathFromPatch(patch) : null)
+    ?? inferPathFromToolText(stringValue(mergedPayload.text) || textFromContent(mergedPayload.content))
+  if (!path) return null
+  const additions = sqliteNumber(mergedPayload.linesAdded ?? mergedPayload.additions, countPatchLines(patch || null, '+'))
+  const deletions = sqliteNumber(mergedPayload.linesRemoved ?? mergedPayload.deletions, countPatchLines(patch || null, '-'))
+  return {
+    path,
+    status: normalizeFileChangeStatus(mergedPayload.kind ?? mergedPayload.status),
+    additions,
+    deletions,
+    patch: patch || null,
+    displayDiff: displayDiff && displayDiff !== patch ? displayDiff : null,
+    firstChangedLine: typeof mergedPayload.firstChangedLine === 'number' && Number.isFinite(mergedPayload.firstChangedLine)
+      ? mergedPayload.firstChangedLine
+      : null,
+    isBinary: mergedPayload.isBinary === true,
+  }
+}
+
+function isFileEditToolEvent(event: CanonicalSolAgentEvent): boolean {
+  const tool = recordValue(event.payload.tool)
+  const kind = event.payload.kind ?? tool?.kind
+  if (kind === 'edit' || kind === 'write') return true
+  const haystack = `${stringValue(event.payload.toolName)} ${stringValue(event.payload.label)}`.toLowerCase()
+  return haystack.includes('applypatch')
+    || haystack.includes('apply_patch')
+    || /\b(edit|write|patch)\b/.test(haystack)
+}
+
+function extractJournalFileChanges(event: CanonicalSolAgentEvent): JournalFileChangePayload[] {
+  if (event.kind === 'file.patch.updated') {
+    const file = recordValue(event.payload.file) ?? event.payload
+    const change = journalFileChangeFromPayload(file)
+    return change ? [change] : []
+  }
+  if (event.kind !== 'tool.completed' || event.status === 'cancelled' || event.status === 'failed' || !isFileEditToolEvent(event)) {
+    return []
+  }
+  const success = toolSuccessPayload(event.payload.result)
+  if (!success) return []
+  const args = recordValue(event.payload.args) ?? {}
+  const files = Array.isArray(success.files)
+    ? success.files.map(recordValue).filter((file): file is Record<string, unknown> => Boolean(file))
+    : [{ ...args, ...success, text: event.payload.text }]
+  return files
+    .map(journalFileChangeFromPayload)
+    .filter((file): file is JournalFileChangePayload => file !== null)
+}
+
 function minimalJournalEvent(event: CanonicalSolAgentEvent, reason: string): CanonicalSolAgentEvent {
   const turnId = sqliteText(event.turnId, 'unknown-turn')
   const seq = sqliteNumber(event.seq, 0)
@@ -267,6 +418,10 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   private readonly selectTurnsByConversation: StatementLike
   private readonly selectEventsForTurn: StatementLike
   private readonly selectTurn: StatementLike
+  private readonly selectTurnConversation: StatementLike
+  private readonly deleteEventsForTurn: StatementLike
+  private readonly deleteFileChangesForTurn: StatementLike
+  private readonly deleteTurn: StatementLike
   private readonly selectFileChangesForTurn: StatementLike
   private readonly selectFileChangesForTurnAndProject: StatementLike
   private readonly appendTransaction: (events: CanonicalSolAgentEvent[]) => void
@@ -278,8 +433,8 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     ensureAgentChatSchema(this.db)
 
     this.insertTurn = this.db.prepare(`
-      INSERT INTO turns (id, conversation_id, request_id, status, model, created_at, completed_at, error)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO turns (id, conversation_id, request_id, status, model, active_turn_index, created_at, completed_at, error)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO NOTHING
     `)
     this.completeTurnStmt = this.db.prepare(`
@@ -317,7 +472,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
       ORDER BY seq ASC
     `)
     this.selectTurnsByConversation = this.db.prepare(`
-      SELECT id, conversation_id, request_id, status, model, created_at, completed_at, error
+      SELECT id, conversation_id, request_id, status, model, active_turn_index, created_at, completed_at, error
       FROM turns
       WHERE conversation_id = ?
       ORDER BY created_at ASC, id ASC
@@ -330,6 +485,12 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     this.selectTurn = this.db.prepare(`
       SELECT status, error, created_at, completed_at FROM turns WHERE id = ?
     `)
+    this.selectTurnConversation = this.db.prepare(`
+      SELECT conversation_id FROM turns WHERE id = ?
+    `)
+    this.deleteEventsForTurn = this.db.prepare('DELETE FROM events WHERE turn_id = ?')
+    this.deleteFileChangesForTurn = this.db.prepare('DELETE FROM turn_file_changes WHERE turn_id = ?')
+    this.deleteTurn = this.db.prepare('DELETE FROM turns WHERE id = ?')
     this.selectFileChangesForTurn = this.db.prepare(`
       SELECT turn_id, seq, event_id, run_id, project_path, tool_id, path, status, additions, deletions, patch, display_diff, first_changed_line, is_binary, created_at
       FROM turn_file_changes
@@ -351,12 +512,16 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   }
 
   createTurn(record: ChatTurnRecord): void {
+    if (typeof record.replaceFromTurnIndex === 'number' && Number.isFinite(record.replaceFromTurnIndex)) {
+      this.pruneConversationFromTurnIndex(record.conversationId, Math.max(0, Math.floor(record.replaceFromTurnIndex)))
+    }
     this.insertTurn.run(
       record.id,
       record.conversationId,
       record.requestId,
       record.status,
       record.model,
+      Math.max(0, Math.floor(record.activeTurnIndex)),
       record.createdAt,
       record.completedAt ?? null,
       record.error ?? null,
@@ -425,6 +590,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
           request_id: string
           status: ChatTurnStatus
           model: string
+          active_turn_index?: number | null
           created_at: number
           completed_at?: number | null
           error?: string | null
@@ -445,9 +611,18 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
           error: record.error ?? undefined,
           events,
         }
+        if (typeof record.active_turn_index === 'number') {
+          base.activeTurnIndex = record.active_turn_index
+        }
         const end = this.getEndPayload(record.id)
         return end ? { ...base, end } : base
       })
+  }
+
+  getTurnConversationId(turnId: string): string | null {
+    const row = this.selectTurnConversation.get(turnId) as { conversation_id?: string } | undefined
+    const conversationId = row?.conversation_id
+    return typeof conversationId === 'string' && conversationId.length > 0 ? conversationId : null
   }
 
   getEndPayload(turnId: string): BrowserShellChatEndPayload | undefined {
@@ -476,6 +651,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
 
   getFileChangesForTurn(turnId: string, projectPath?: string | null): ChatTurnFileChangeRecord[] {
     this.flushAll()
+    this.backfillFileChangesForTurn(turnId)
     const normalizedProjectPath = normalizeProjectPathForFileChange(projectPath)
     const rows = normalizedProjectPath
       ? this.selectFileChangesForTurnAndProject.all(turnId, normalizedProjectPath)
@@ -549,28 +725,37 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   }
 
   private insertFileChangeEvent(event: CanonicalSolAgentEvent): void {
-    if (event.kind !== 'file.patch.updated') return
-    const file = isRecord(event.payload.file) ? event.payload.file : event.payload
-    const path = normalizeFileChangePath(file.path)
-    if (!path) return
+    for (const file of extractJournalFileChanges(event)) {
+      const path = normalizeFileChangePath(file.path)
+      if (!path) continue
 
-    this.insertFileChange.run(
-      event.turnId,
-      event.seq,
-      event.eventId,
-      event.runId,
-      normalizeProjectPathForFileChange(event.payload.projectPath),
-      normalizeProjectPathForFileChange(event.payload.toolId ?? event.parentId),
-      path,
-      normalizeFileChangeStatus(file.kind ?? file.status),
-      sqliteNumber(file.linesAdded ?? file.additions, 0),
-      sqliteNumber(file.linesRemoved ?? file.deletions, 0),
-      typeof file.patch === 'string' && file.patch.length > 0 ? file.patch : null,
-      typeof file.displayDiff === 'string' && file.displayDiff.length > 0 ? file.displayDiff : null,
-      typeof file.firstChangedLine === 'number' && Number.isFinite(file.firstChangedLine) ? file.firstChangedLine : null,
-      file.isBinary === true ? 1 : 0,
-      sqliteNumber(event.createdAt, Date.now()),
-    )
+      this.insertFileChange.run(
+        event.turnId,
+        event.seq,
+        event.eventId,
+        event.runId,
+        normalizeProjectPathForFileChange(event.payload.projectPath),
+        normalizeProjectPathForFileChange(event.payload.toolId ?? event.parentId),
+        path,
+        file.status,
+        file.additions,
+        file.deletions,
+        typeof file.patch === 'string' && file.patch.length > 0 ? file.patch : null,
+        typeof file.displayDiff === 'string' && file.displayDiff.length > 0 ? file.displayDiff : null,
+        typeof file.firstChangedLine === 'number' && Number.isFinite(file.firstChangedLine) ? file.firstChangedLine : null,
+        file.isBinary ? 1 : 0,
+        sqliteNumber(event.createdAt, Date.now()),
+      )
+    }
+  }
+
+  private backfillFileChangesForTurn(turnId: string): void {
+    const events = this.selectEventsForTurn
+      .all(turnId)
+      .map((eventRow) =>
+        JSON.parse(String((eventRow as { payload_json: string }).payload_json)) as CanonicalSolAgentEvent,
+      )
+    for (const event of events) this.insertFileChangeEvent(event)
   }
 
   private scheduleFlush(): void {
@@ -591,6 +776,27 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   private writeBatch(events: CanonicalSolAgentEvent[]): void {
     if (events.length === 0) return
     this.appendTransaction(events)
+  }
+
+  private pruneConversationFromTurnIndex(conversationId: string, replaceFromTurnIndex: number): void {
+    this.flushAll()
+    const rows = this.selectTurnsByConversation.all(conversationId) as Array<{
+      id: string
+      active_turn_index?: number | null
+    }>
+    for (const row of rows) {
+      if (typeof row.active_turn_index !== 'number' || !Number.isFinite(row.active_turn_index)) {
+        this.deleteEventsForTurn.run(row.id)
+        this.deleteFileChangesForTurn.run(row.id)
+        this.deleteTurn.run(row.id)
+        continue
+      }
+      const turnIndex = row.active_turn_index
+      if (turnIndex < replaceFromTurnIndex) continue
+      this.deleteEventsForTurn.run(row.id)
+      this.deleteFileChangesForTurn.run(row.id)
+      this.deleteTurn.run(row.id)
+    }
   }
 }
 

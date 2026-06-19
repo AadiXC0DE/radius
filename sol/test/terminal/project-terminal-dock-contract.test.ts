@@ -23,9 +23,9 @@ const viewportPath = join(
   import.meta.dirname,
   '../../src/renderer/features/terminal/terminal-viewport.tsx',
 )
-const popoutSurfacePath = join(
+const terminalExtensionPagePath = join(
   import.meta.dirname,
-  '../../src/renderer/features/terminal/terminal-popout-surface.tsx',
+  '../../src/renderer/internal-pages/terminal/main.tsx',
 )
 const reorderHookPath = join(
   import.meta.dirname,
@@ -50,6 +50,10 @@ const chatSurfacePath = join(
 const chatProjectTerminalDockPath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/hooks/use-chat-project-terminal-dock.ts',
+)
+const contentViewRuntimePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/hooks/use-contentview-runtime.ts',
 )
 const viewRetentionPath = join(
   import.meta.dirname,
@@ -131,7 +135,7 @@ test('project terminal renders xterm and pipes raw PTY data through it', async (
 test('project terminal follows the resolved dark appearance', async () => {
   const dockSource = await readFile(dockPath, 'utf8')
   const headerSource = await readFile(tabsHeaderPath, 'utf8')
-  const popoutSource = await readFile(popoutSurfacePath, 'utf8')
+  const extensionPageSource = await readFile(terminalExtensionPagePath, 'utf8')
   const viewportSource = await readFile(viewportPath, 'utf8')
   const xtermSource = await readFile(xtermViewsPath, 'utf8')
   const retentionSource = await readFile(viewRetentionPath, 'utf8')
@@ -164,10 +168,67 @@ test('project terminal follows the resolved dark appearance', async () => {
   assert.match(dockSource, /dark:border-neutral-800 dark:bg-neutral-950/)
   assert.match(headerSource, /dark:bg-neutral-950/)
   assert.match(headerSource, /dark:bg-neutral-800 dark:text-neutral-100/)
-  assert.match(popoutSource, /dark:bg-neutral-950/)
+  assert.match(extensionPageSource, /dark:bg-neutral-950/)
+  assert.match(
+    extensionPageSource,
+    /<TerminalTabsHeader[\s\S]*onNewTerminal=\{handleNewTerminal\}/,
+    'fullscreen terminal page should keep terminal tabs and the new-terminal button',
+  )
+  assert.match(extensionPageSource, /showFullscreenButton=\{false\}/)
+  assert.match(extensionPageSource, /showSplitButton=\{false\}/)
+  assert.match(extensionPageSource, /<TerminalViewport[\s\S]*tabs=\{tabs\}/)
+  assert.match(
+    extensionPageSource,
+    /useContentViewPage\(CHAT_PAGE,[\s\S]*'terminal:new-tab': \(\) => \{[\s\S]*handleNewTerminal\(\)[\s\S]*'terminal:close-tab': \(\) => \{[\s\S]*closeActiveTerminalTab\(\)/,
+    'fullscreen terminal page should handle terminal shortcut messages sent by the browser shell',
+  )
+  assert.match(
+    extensionPageSource,
+    /onClose: \(\) => closeBrowserTabRef\.current\(\)[\s\S]*post\('terminal:close-browser-tab', \{\}\)/,
+    'closing the last fullscreen terminal tab should ask the browser shell to close the owning tab',
+  )
+  assert.doesNotMatch(
+    extensionPageSource,
+    /postMessage\('newtab:open-url'|postMessage\('newtab:open-url-in-split'|Tooltip title="Fullscreen"|Tooltip title="Open in split tab"|SplitTabIcon|Maximize2/,
+    'fullscreen terminal page should not offer fullscreen or split actions inside itself',
+  )
+  assert.match(extensionPageSource, /postMessage\('terminal:focus-changed', \{ focused \}\)/)
   assert.match(viewportSource, /dark:bg-neutral-950/)
   assert.match(viewportSource, /dark:\[&_\.xterm-screen\]:!bg-neutral-950/)
   assert.match(viewportSource, /dark:\[&_\.xterm-viewport\]:!bg-neutral-950/)
+})
+
+test('fullscreen terminal shortcuts route through the active terminal tab', async () => {
+  const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+  const commandHandlersSource = await readFile(
+    join(import.meta.dirname, '../../src/renderer/features/tabs/internal-pages/newtab-command-handlers.ts'),
+    'utf8',
+  )
+  const contractSource = await readFile(
+    join(import.meta.dirname, '../../src/shared/internal-pages/contracts/chat.ts'),
+    'utf8',
+  )
+
+  assert.match(
+    contractSource,
+    /'terminal:close-browser-tab': channel<Record<string, never>>\(\)/,
+    'terminal pages need an allowlisted page-to-host close request channel',
+  )
+  assert.match(
+    commandHandlersSource,
+    /'terminal:close-browser-tab'[\s\S]*handleCloseBrowserTab[\s\S]*onCloseBrowserTab\(\{ browserTabId: activeWebContents\.id \}\)/,
+    'internal-page command handlers should route terminal close-browser-tab requests to the active contentview id',
+  )
+  assert.match(
+    runtimeSource,
+    /closeBrowserTabFromInternalPageRef[\s\S]*onCloseBrowserTab: \(\{ browserTabId \}\) => \{[\s\S]*closeBrowserTabFromInternalPageRef\.current\?\.\(browserTabId\)[\s\S]*closeBrowserTabFromInternalPageRef\.current = \(tabId\) => \{[\s\S]*void closeTab\(tabId\)/,
+    'runtime should close the owning browser tab from the terminal page request without capturing a stale closeTab callback',
+  )
+  assert.match(
+    runtimeSource,
+    /const activeIsTerminalPage = parseTerminalPopoutPageUrl\(wc\.url\) !== null[\s\S]*terminalShortcutFocusTabIdRef\.current !== wc\.id && !activeIsTerminalPage/,
+    'terminal tab shortcuts should route for an active fullscreen terminal URL even if the xterm focus bridge has not reported focus yet',
+  )
 })
 
 test('project terminal restarts attached-project sessions without a component reset race', async () => {
@@ -223,6 +284,26 @@ test('project terminal tabs own isolated xterm views', async () => {
   )
 })
 
+test('project terminal split opens one fresh terminal session', async () => {
+  const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+
+  assert.match(
+    runtimeSource,
+    /function buildSplitTabUrl\(rawValue: string\): string \{[\s\S]*parseTerminalPopoutPageUrl\(rawValue\)[\s\S]*terminalInstanceId: createTerminalInstanceId\(\)/,
+    'splitting a terminal URL should create a fresh terminal instance id instead of attaching another view to the same PTY',
+  )
+  assert.match(
+    runtimeSource,
+    /createTab\(buildSplitTabUrl\(rawValue\), false\)/,
+    'all split-url entry points should pass through the fresh-terminal URL normalizer',
+  )
+  assert.doesNotMatch(
+    runtimeSource,
+    /onInternalPageMessage\('(?:chat|newtab):open-url-in-split'/,
+    'split-url internal-page messages should be consumed by the central deduped command handler only',
+  )
+})
+
 test('project terminal tabs keep compact chrome and drag behavior', async () => {
   const dockSource = await readFile(dockPath, 'utf8')
   const headerSource = await readFile(tabsHeaderPath, 'utf8')
@@ -249,9 +330,12 @@ test('project terminal tabs keep compact chrome and drag behavior', async () => 
   assert.match(headerSource, /group-hover:hidden/)
   assert.doesNotMatch(headerSource, /transition-opacity|group-hover:opacity-100|group-hover:opacity-0/)
   assert.match(headerSource, /aria-label="New terminal"[\s\S]*onNewTerminal/)
+  assert.match(headerSource, /Tooltip title="New terminal"/)
   assert.match(headerSource, /Maximize2/)
-  assert.match(headerSource, /aria-label="Pop out terminal"[\s\S]*onPopOutTerminal\(activeInstanceId\)/)
+  assert.match(headerSource, /Tooltip title="Fullscreen"[\s\S]*aria-label="Fullscreen"[\s\S]*onPopOutTerminal\(activeInstanceId\)/)
+  assert.match(headerSource, /Tooltip title="Open in split tab"[\s\S]*aria-label="Open in split tab"[\s\S]*SplitTabIcon/)
   assert.match(headerSource, /aria-label="Minimize terminal"[\s\S]*onClick=\{onMinimizeTerminal\}/)
+  assert.match(headerSource, /Tooltip title="Minimize terminal"/)
   assert.match(headerSource, /rounded-lg[\s\S]*aria-label="Minimize terminal"/)
   assert.match(dockSource, /onPopOutTerminal=\{onPopOutTerminal \?\? \(\(\) => \{\}\)\}/)
   assert.match(xtermSource, /terminalInstanceId: instanceId/)

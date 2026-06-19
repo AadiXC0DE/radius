@@ -202,7 +202,7 @@ export function normalizeBrowserShellRecentlyClosedWindowEntry(
   const closedAt = finiteNumberValue(record['closedAt'])
   if (!id || typeof closedAt !== 'number') return null
   const profileSnapshot = normalizeBrowserShellProfileTabSessionSnapshot({
-    version: 1,
+    version: 2,
     windows: [record['window']],
     lastActiveWindowId: (record['window'] as Record<string, unknown> | undefined)?.['id'],
   }, { maxWindows: 1 })
@@ -308,8 +308,18 @@ export function normalizeBrowserShellRecentlyClosedTabsSnapshot(
 
 function recentlyClosedTabToPersistedTab(
   tab: BrowserShellRecentlyClosedTabEntry,
+  index = 0,
+  tabCount = 1,
 ): BrowserShellPersistedTabEntry {
+  const openerTabId =
+    typeof tab.openerTabIndex === 'number' &&
+    tab.openerTabIndex >= 0 &&
+    tab.openerTabIndex < tabCount &&
+    tab.openerTabIndex !== index
+      ? `tab-${tab.openerTabIndex}`
+      : undefined
   return {
+    id: `tab-${index}`,
     url: tab.url,
     ...(tab.title ? { title: tab.title } : {}),
     ...(tab.navigationHistory ? { navigationHistory: tab.navigationHistory } : {}),
@@ -319,7 +329,7 @@ function recentlyClosedTabToPersistedTab(
     ...(tab.frozen ? { frozen: true } : {}),
     ...(tab.discarded ? { discarded: true } : {}),
     ...(tab.autoDiscardable === false ? { autoDiscardable: false } : {}),
-    ...(typeof tab.openerTabIndex === 'number' ? { openerTabIndex: tab.openerTabIndex } : {}),
+    ...(openerTabId ? { openerTabId } : {}),
   }
 }
 
@@ -327,10 +337,10 @@ export function tabSessionSnapshotForRecentlyClosedTab(
   tab: BrowserShellRecentlyClosedTabEntry,
 ): BrowserShellTabSessionSnapshot {
   return {
-    version: 1,
+    version: 2,
     tabs: [recentlyClosedTabToPersistedTab(tab)],
     groups: [],
-    activeTabIndex: 0,
+    activeTabId: 'tab-0',
   }
 }
 
@@ -338,17 +348,17 @@ export function tabSessionSnapshotForRecentlyClosedTabGroup(
   group: BrowserShellRecentlyClosedTabGroupEntry,
 ): BrowserShellTabSessionSnapshot {
   return {
-    version: 1,
-    tabs: group.tabs.map(recentlyClosedTabToPersistedTab),
+    version: 2,
+    tabs: group.tabs.map((tab, index) => recentlyClosedTabToPersistedTab(tab, index, group.tabs.length)),
     groups: [{
       id: group.groupId,
       name: group.title,
       collapsed: Boolean(group.collapsed),
       ...(group.color ? { color: group.color } : {}),
       createdAt: group.closedAt,
-      tabIndexes: group.tabs.map((_tab, index) => index),
+      tabIds: group.tabs.map((_tab, index) => `tab-${index}`),
     }],
-    activeTabIndex: 0,
+    activeTabId: 'tab-0',
   }
 }
 
