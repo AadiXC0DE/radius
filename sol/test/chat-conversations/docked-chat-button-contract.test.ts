@@ -172,6 +172,7 @@ test('terminal popout URLs render through the Sol Core extension contentview', (
 test('project diff button lives in the Sol browser top bar', () => {
   const topBarSource = readBrowserShellSource('src/renderer/features/shell/components/browser-top-bar.tsx')
   const cellTopBarSource = readBrowserShellSource('src/renderer/features/shell/components/browser-cell-top-bar.tsx')
+  const cellContentSource = readBrowserShellSource('src/renderer/features/shell/components/browser-cell-content.tsx')
   const splitCellSource = readBrowserShellSource('src/renderer/features/shell/components/browser-split-cell.tsx')
   const frameContextSource = readBrowserShellSource('src/renderer/features/shell/contexts/browser-shell-frame-context.tsx')
   const panelSource = readBrowserShellSource('src/renderer/features/project-git/diff/components/project-git-diff-panel.tsx')
@@ -201,9 +202,27 @@ test('project diff button lives in the Sol browser top bar', () => {
   assert.match(cellTopBarSource, /frame\.openUrlInSplit\(buildSolCoreProjectGitDiffPageUrl/)
   assert.doesNotMatch(cellTopBarSource, /addTab\(buildSolCoreProjectGitDiffPageUrl/)
   assert.doesNotMatch(cellTopBarSource, /diffDock\.toggle\(\)/)
+  assert.match(cellContentSource, /isSolCoreExtensionSurfaceUrl/)
+  assert.match(cellContentSource, /function shouldUseRendererInstantTabPreview\(rawUrl: string \| undefined\): boolean/)
+  assert.match(
+    cellContentSource,
+    /url\.protocol === 'sol:' \|\| url\.protocol === 'browser-shell:'/,
+    'internal Sol pages should not briefly paint stale cached previews during split remounts',
+  )
+  assert.match(cellContentSource, /cellUrl=\{cellUrl\}/)
+  assert.match(cellContentSource, /getCachedPreviewForWebContents\(webContents\.id, webContents\.url \|\| cellUrl\)/)
+  assert.doesNotMatch(cellContentSource, /parseSolCoreExtensionSurfaceUrl/)
   assert.match(frameContextSource, /openUrlInSplit: \(url: string\) => Promise<number \| null>/)
   assert.match(runtimeSource, /const splitTabWithUrl = React\.useCallback/)
-  assert.match(runtimeSource, /createTab\(rawValue, false\)[\s\S]*splitFocusedCellWithTab\(prev, tabId, direction\)/)
+  assert.match(runtimeSource, /createInactiveTabForSplit\(buildSplitTabUrl\(rawValue\)\)/)
+  assert.match(runtimeSource, /setNativeTabLayout\(nextLayout, anchorTabId\)/)
+  assert.doesNotMatch(runtimeSource, /data-contentview-layout-transition/)
+  assert.doesNotMatch(runtimeSource, /flushSync\(\(\) => setTabSlots\(layout\)\)/)
+  assert.doesNotMatch(
+    runtimeSource,
+    /const splitTabWithUrl = React\.useCallback\([\s\S]*getWebContentsNamespace\(\)\.splitTabs/,
+    'URL split should preserve renderer cell ids instead of accepting native-generated split cell ids',
+  )
   assert.match(
     tabsContextSource,
     /tabsFrameActionRef\.current = \{[\s\S]*splitTabWithUrl: runtime\.splitTabWithUrl[\s\S]*\}/,

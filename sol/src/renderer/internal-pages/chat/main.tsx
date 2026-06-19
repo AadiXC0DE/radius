@@ -54,6 +54,7 @@ import {
   isPiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
+import { useSurfaceChatTurns } from './use-surface-chat-turns'
 import {
   applyInternalPagePrivateState,
   applyInternalPageTheme,
@@ -771,10 +772,23 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     [userMessageEntries],
   )
 
-  const liveAgentRuns = snapshot?.session?.agentRuns ?? EMPTY_AGENT_RUNS
+  // The surface owns its own reducer and subscribes directly to the raw turn
+  // event stream (relayed by the host, fanned out by main). This decouples live
+  // rendering from the host pushing a reduced snapshot — the dependency that
+  // froze streaming whenever the host stopped painting. The host snapshot's
+  // agentRuns is only a back-compat fallback for older host bundles.
+  const surfaceTurns = useSurfaceChatTurns(
+    resolvedChatId,
+    snapshot?.session?.activeTurnId ?? null,
+    snapshot?.context?.identity.sessionId ?? null,
+  )
+  const liveAgentRuns = surfaceTurns.agentRuns.length > 0
+    ? surfaceTurns.agentRuns
+    : (snapshot?.session?.agentRuns ?? EMPTY_AGENT_RUNS)
+  const isStreaming = surfaceTurns.isStreaming || snapshot?.session?.isStreaming === true
   const fallbackAgentRuns = React.useMemo(
-    () => buildFallbackAgentRuns(confirmedMessages, snapshot?.session?.isStreaming === true),
-    [confirmedMessages, snapshot?.session?.isStreaming],
+    () => buildFallbackAgentRuns(confirmedMessages, isStreaming),
+    [confirmedMessages, isStreaming],
   )
   const surfaceAgentRuns = liveAgentRuns.length > 0 ? liveAgentRuns : fallbackAgentRuns
   const pendingPermissionSurface = React.useMemo(
@@ -782,7 +796,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     [surfaceAgentRuns],
   )
   const transcriptAgentRuns = pendingPermissionSurface.transcriptAgentRuns
-  const isStreaming = snapshot?.session?.isStreaming === true
   const citationSources = useConversationSources(snapshot?.conversation?.id ?? resolvedChatId)
   const providerConnectionStatus = React.useMemo(() => buildProviderConnectionStatus(null), [])
   const visibleError = React.useMemo(() => {

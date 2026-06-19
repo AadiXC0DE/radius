@@ -42,6 +42,31 @@ export const EMPTY_TAB_SLOTS: TabSlotsState = {
   focusedCellId: null,
 }
 
+export function cloneTabSlotNode(node: TabSlotNode): TabSlotNode {
+  if (node.kind === 'leaf') {
+    return { kind: 'leaf', id: node.id, tabId: node.tabId }
+  }
+  return {
+    kind: 'split',
+    id: node.id,
+    axis: node.axis,
+    children: node.children.map(cloneTabSlotNode),
+    ...(node.sizes ? { sizes: [...node.sizes] } : {}),
+  }
+}
+
+export function cloneTabSlotsState(layout: TabSlotsState | null | undefined): TabSlotsState {
+  if (!layout) return EMPTY_TAB_SLOTS
+  return {
+    slots: layout.slots.map((slot) => ({
+      id: slot.id,
+      root: cloneTabSlotNode(slot.root),
+    })),
+    activeSlotId: layout.activeSlotId,
+    focusedCellId: layout.focusedCellId,
+  }
+}
+
 function tabSlotNodesEqual(left: TabSlotNode, right: TabSlotNode): boolean {
   if (left === right) return true
   if (left.kind !== right.kind) return false
@@ -57,7 +82,7 @@ function tabSlotNodesEqual(left: TabSlotNode, right: TabSlotNode): boolean {
   return left.children.every((child, index) => tabSlotNodesEqual(child, right.children[index]))
 }
 
-function tabSlotsStateEqual(left: TabSlotsState, right: TabSlotsState): boolean {
+export function tabSlotsStateEqual(left: TabSlotsState, right: TabSlotsState): boolean {
   if (left === right) return true
   if (left.activeSlotId !== right.activeSlotId || left.focusedCellId !== right.focusedCellId) return false
   if (left.slots.length !== right.slots.length) return false

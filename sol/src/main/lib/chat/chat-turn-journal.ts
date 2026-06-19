@@ -53,6 +53,7 @@ export interface ChatTurnJournal {
   flushAll(): void
   getEventsAfter(turnId: string, afterSeq: number): CanonicalSolAgentEvent[]
   getConversationTurns(conversationId: string): ChatTurnHydrationRecord[]
+  getTurnConversationId(turnId: string): string | null
   getEndPayload(turnId: string): BrowserShellChatEndPayload | undefined
   getFileChangesForTurn(turnId: string, projectPath?: string | null): ChatTurnFileChangeRecord[]
 }
@@ -417,6 +418,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   private readonly selectTurnsByConversation: StatementLike
   private readonly selectEventsForTurn: StatementLike
   private readonly selectTurn: StatementLike
+  private readonly selectTurnConversation: StatementLike
   private readonly deleteEventsForTurn: StatementLike
   private readonly deleteFileChangesForTurn: StatementLike
   private readonly deleteTurn: StatementLike
@@ -482,6 +484,9 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     `)
     this.selectTurn = this.db.prepare(`
       SELECT status, error, created_at, completed_at FROM turns WHERE id = ?
+    `)
+    this.selectTurnConversation = this.db.prepare(`
+      SELECT conversation_id FROM turns WHERE id = ?
     `)
     this.deleteEventsForTurn = this.db.prepare('DELETE FROM events WHERE turn_id = ?')
     this.deleteFileChangesForTurn = this.db.prepare('DELETE FROM turn_file_changes WHERE turn_id = ?')
@@ -612,6 +617,12 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
         const end = this.getEndPayload(record.id)
         return end ? { ...base, end } : base
       })
+  }
+
+  getTurnConversationId(turnId: string): string | null {
+    const row = this.selectTurnConversation.get(turnId) as { conversation_id?: string } | undefined
+    const conversationId = row?.conversation_id
+    return typeof conversationId === 'string' && conversationId.length > 0 ? conversationId : null
   }
 
   getEndPayload(turnId: string): BrowserShellChatEndPayload | undefined {

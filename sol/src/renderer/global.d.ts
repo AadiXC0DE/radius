@@ -219,6 +219,10 @@ import type {
   BrowserShellChatTurnHydrateResponse,
   BrowserShellChatTurnResumeRequest,
   BrowserShellChatTurnResumeResponse,
+  BrowserShellChatTurnSubscribeRequest,
+  BrowserShellChatTurnSubscribeResponse,
+  BrowserShellChatTurnActiveForConversationRequest,
+  BrowserShellChatTurnActiveForConversationResponse,
   BrowserShellChatTurnStartRequest,
   BrowserShellChatTurnStartResponse,
   BrowserShellChatTurnSteerRequest,
@@ -825,6 +829,11 @@ declare global {
     focusedCellId: string | null
   }
 
+  interface BrowserShellElectronWebContentsTabLayoutSnapshot {
+    layout: BrowserShellElectronWebContentsTabLayoutState
+    revision: number
+  }
+
   type BrowserShellElectronWebContentsPlacement =
     | number
     | 'start'
@@ -956,13 +965,15 @@ declare global {
       errors: string[]
     }
     onCurrentWindowChanged(callback: (webContentsIds: number[]) => void): () => void
-    getTabLayout(anchor?: BrowserShellElectronWebContentsRef): BrowserShellElectronWebContentsTabLayoutState
-    setTabLayout(
+    getTabLayoutSnapshot(
+      anchor?: BrowserShellElectronWebContentsRef,
+    ): BrowserShellElectronWebContentsTabLayoutSnapshot
+    setTabLayoutSnapshot(
       layout: BrowserShellElectronWebContentsTabLayoutState,
       anchor?: BrowserShellElectronWebContentsRef,
-    ): BrowserShellElectronWebContentsTabLayoutState
+    ): BrowserShellElectronWebContentsTabLayoutSnapshot
     onCurrentWindowLayoutChanged(
-      callback: (layout: BrowserShellElectronWebContentsTabLayoutState) => void,
+      callback: (layout: BrowserShellElectronWebContentsTabLayoutState, revision: number) => void,
     ): () => void
     splitTabs(
       anchorTab: BrowserShellElectronWebContentsRef,
@@ -1522,6 +1533,9 @@ declare global {
       chatTurnStart: (request: BrowserShellChatTurnStartRequest) => Promise<BrowserShellChatTurnStartResponse>
       chatTurnContinue: (request: BrowserShellChatTurnContinueRequest) => Promise<BrowserShellChatTurnContinueResponse>
       chatTurnResume: (request: BrowserShellChatTurnResumeRequest) => Promise<BrowserShellChatTurnResumeResponse>
+      chatTurnSubscribe: (request: BrowserShellChatTurnSubscribeRequest) => Promise<BrowserShellChatTurnSubscribeResponse>
+      chatTurnUnsubscribe: (request: BrowserShellChatTurnSubscribeRequest) => void
+      chatTurnActiveForConversation: (request: BrowserShellChatTurnActiveForConversationRequest) => Promise<BrowserShellChatTurnActiveForConversationResponse>
       chatTurnHydrate: (request: BrowserShellChatTurnHydrateRequest) => Promise<BrowserShellChatTurnHydrateResponse>
       chatTurnCancel: (request: BrowserShellChatTurnCancelRequest) => void
       chatTurnSteer: (request: BrowserShellChatTurnSteerRequest) => Promise<BrowserShellChatTurnSteerResponse>

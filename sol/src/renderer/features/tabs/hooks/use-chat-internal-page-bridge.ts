@@ -50,6 +50,9 @@ import {
   toInternalPageMessageEnvelope,
 } from '@renderer/features/tabs/internal-pages/internal-page-message-envelope'
 import {
+  setSolCoreSurfaceChatConversationScope,
+} from '@renderer/features/sol-core-surfaces/host-api-bridge'
+import {
   cacheProjectGitSurfaceStatus,
   getCachedProjectGitSurfaceStatus,
   subscribeProjectGitSurfaceStatus,
@@ -434,6 +437,7 @@ export function useChatInternalPageBridge({
             onMessage?: (channel: string, handler: (payload: unknown) => void) => () => void
             postMessage?: (channel: string, payload?: unknown) => void
             send?: (channel: string, payload?: unknown) => void
+            refreshInfo?: () => Promise<unknown>
             whenReady?: () => Promise<unknown>
           }
         })
@@ -491,6 +495,11 @@ export function useChatInternalPageBridge({
           lastTurnEnd: solTurnSnapshot?.end ?? null,
           messageCount: messages.length,
           messages,
+          // The active turn id lets the surface attach its local reducer to the
+          // raw event stream. agentRuns is retained only as a back-compat
+          // fallback for older surface bundles — the surface reduces live runs
+          // itself now.
+          activeTurnId: solTurnSnapshot?.activeTurnId ?? null,
           agentRuns: solTurnSnapshot?.agentRuns ?? [],
         },
         ...(selected || seed?.prompt
@@ -520,6 +529,7 @@ export function useChatInternalPageBridge({
         currentBranch: git.currentBranch,
         gitStatus: git.status,
       })
+      setSolCoreSurfaceChatConversationScope(wc, chatId)
       wc.internalPages?.postMessage?.('chat:snapshot', payload)
       wc.internalPages?.send?.('chat:snapshot', payload)
     }
@@ -675,10 +685,24 @@ export function useChatInternalPageBridge({
         },
         context.identity.cwdPath,
       )
+      // The surface now reduces agent runs locally from the raw turn event
+      // stream, so the host no longer pushes a snapshot on every reduced event
+      // (the high-frequency, paint-coupled push that froze streaming). We only
+      // notify the surface when the turn LIFECYCLE changes — a turn starts
+      // (activeTurnId appears, so the surface can subscribe) or ends — which is
+      // low-frequency and safe.
+      let lastTurnLifecycleKey: string | null = null
       unsubscribeSolTurn = browserShellSolTurnStore.subscribe(
         context.identity.scopeId,
         context.identity.sessionId,
         () => {
+          const turnSnapshot = browserShellSolTurnStore.getSnapshot(
+            context.identity.scopeId,
+            context.identity.sessionId,
+          )
+          const lifecycleKey = `${turnSnapshot.activeTurnId ?? ''}|${turnSnapshot.isStreaming}|${turnSnapshot.end ? 'ended' : 'live'}`
+          if (lifecycleKey === lastTurnLifecycleKey) return
+          lastTurnLifecycleKey = lifecycleKey
           sendChatSnapshot(
             selected.conversation.id,
             true,
@@ -1084,10 +1108,43 @@ export function useChatInternalPageBridge({
         void window.browserShell.openSettings({ section: command.section ?? 'chat' })
       }
     }
-    const commandCleanups: Array<() => void> = [
-      wc.internalPages?.onMessage?.('chat:command', handleCommandPayload) ?? (() => {}),
-    ]
     let cancelled = false
+    // Attach the surface→host chat:command listener robustly. `internalPages` is
+    // a native-provided bridge whose `onMessage` is frequently NOT ready at
+    // effect time for restored/background chat tabs. The old code attached once
+    // synchronously and silently no-op'd (`?? (() => {})`) when it wasn't ready,
+    // so those surfaces' commands (ready/send/set-draft) were dropped and no turn
+    // ever started — the tab "just sat there". Mirror the sol-core host bridge:
+    // retry refreshInfo()/whenReady() until onMessage exists, then attach once.
+    let chatCommandListenerCleanup: (() => void) | null = null
+    const attachChatCommandListener = (): boolean => {
+      if (chatCommandListenerCleanup) return true
+      const onMessage = wc.internalPages?.onMessage
+      if (typeof onMessage !== 'function') return false
+      chatCommandListenerCleanup = onMessage('chat:command', handleCommandPayload)
+      logChatSendDebug('chat-bridge:command-listener-attached', {
+        browserTabId: activeTab.tabId,
+        webContentsId: wc.id,
+      })
+      return true
+    }
+    const commandCleanups: Array<() => void> = [
+      () => chatCommandListenerCleanup?.(),
+    ]
+    if (!attachChatCommandListener()) {
+      void (async () => {
+        for (let attempt = 0; attempt < 40; attempt += 1) {
+          if (cancelled || chatCommandListenerCleanup) return
+          try { await wc.internalPages?.refreshInfo?.() } catch { /* retry */ }
+          if (cancelled) return
+          if (attachChatCommandListener()) return
+          try { await wc.internalPages?.whenReady?.() } catch { /* retry */ }
+          if (cancelled) return
+          if (attachChatCommandListener()) return
+          await new Promise((resolve) => setTimeout(resolve, 50))
+        }
+      })()
+    }
     commandCleanups.push(subscribeProjectGitSurfaceStatus((projectPath) => {
       const selected = selectedSession?.identity
       const context = selectedSession?.context

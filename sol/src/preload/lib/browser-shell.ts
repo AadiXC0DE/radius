@@ -283,6 +283,9 @@ import {
   CHAT_TURN_CONTINUE_CHANNEL,
   CHAT_TURN_HYDRATE_CHANNEL,
   CHAT_TURN_RESUME_CHANNEL,
+  CHAT_TURN_SUBSCRIBE_CHANNEL,
+  CHAT_TURN_UNSUBSCRIBE_CHANNEL,
+  CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_START_CHANNEL,
   CHAT_TURN_STEER_CHANNEL,
   chatTurnEndChannel,
@@ -304,6 +307,10 @@ import {
   type BrowserShellChatTurnHydrateResponse,
   type BrowserShellChatTurnResumeRequest,
   type BrowserShellChatTurnResumeResponse,
+  type BrowserShellChatTurnSubscribeRequest,
+  type BrowserShellChatTurnSubscribeResponse,
+  type BrowserShellChatTurnActiveForConversationRequest,
+  type BrowserShellChatTurnActiveForConversationResponse,
   type BrowserShellChatTurnStartRequest,
   type BrowserShellChatTurnStartResponse,
   type BrowserShellChatTurnSteerRequest,
@@ -1785,6 +1792,15 @@ export const browserShell = {
   },
   chatTurnResume: (request: BrowserShellChatTurnResumeRequest) => {
     return ipcRenderer.invoke(CHAT_TURN_RESUME_CHANNEL, request) as Promise<BrowserShellChatTurnResumeResponse>
+  },
+  chatTurnSubscribe: (request: BrowserShellChatTurnSubscribeRequest) => {
+    return ipcRenderer.invoke(CHAT_TURN_SUBSCRIBE_CHANNEL, request) as Promise<BrowserShellChatTurnSubscribeResponse>
+  },
+  chatTurnUnsubscribe: (request: BrowserShellChatTurnSubscribeRequest) => {
+    ipcRenderer.send(CHAT_TURN_UNSUBSCRIBE_CHANNEL, request)
+  },
+  chatTurnActiveForConversation: (request: BrowserShellChatTurnActiveForConversationRequest) => {
+    return ipcRenderer.invoke(CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL, request) as Promise<BrowserShellChatTurnActiveForConversationResponse>
   },
   chatTurnHydrate: (request: BrowserShellChatTurnHydrateRequest) => {
     return ipcRenderer.invoke(CHAT_TURN_HYDRATE_CHANNEL, request) as Promise<BrowserShellChatTurnHydrateResponse>

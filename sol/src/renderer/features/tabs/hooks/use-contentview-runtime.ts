@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { unstable_batchedUpdates } from 'react-dom'
+import { flushSync, unstable_batchedUpdates } from 'react-dom'
 import { agentTabsOwnershipStore } from '@renderer/features/tabs/agent-tabs/agent-tabs-ownership-store'
 import {
   closeDevToolsForWebContents,
@@ -55,7 +55,9 @@ import {
 } from '@renderer/features/tabs/state/active-contentview-registry'
 import {
   EMPTY_TAB_SLOTS,
+  cloneTabSlotsState,
   detachTabsPreservingSplitSlots,
+  tabSlotsStateEqual,
   expandTabIdsToContainingSplitSlots,
   focusedLeaf as getFocusedLeaf,
   findLeaf,
@@ -65,6 +67,7 @@ import {
   removeTabFromSlots,
   setActiveCell,
   setActiveTab as setActiveTabSlot,
+  splitFocusedCellWithTab,
   tabSlotViews,
   tabSlotsFromTabIds,
   tabToActivateAfterClosingTabSlot,
@@ -72,6 +75,13 @@ import {
   type SplitDirection,
   type TabSlotsState,
 } from '@renderer/features/tabs/lib/tab-slots'
+import {
+  evaluateNativeTabLayoutEvent,
+  getNativeTabLayout as readNativeTabLayout,
+  getNativeTabLayoutSnapshot as readNativeTabLayoutSnapshot,
+  setNativeTabLayoutSnapshot as writeNativeTabLayoutSnapshot,
+  type NativeTabLayoutSnapshot,
+} from '@renderer/features/tabs/lib/native-tab-layout'
 import {
   addTabToGroup as addTabToGroupModel,
   buildTabGroupsFromNativeSnapshots,
@@ -160,6 +170,7 @@ const TAB_PREVIEW_WARM_MAX_TABS = 16
 const BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS = 250
 const ACTIVE_SWITCH_SYNC_QUIET_MS = 500
 const ACTIVE_SWITCH_NATIVE_HIGHLIGHT_QUIET_MS = 1500
+const SPLIT_LAYOUT_MUTATION_SYNC_QUIET_MS = 500
 
 function areTabGroupsEqual(left: readonly TabGroup[], right: readonly TabGroup[]): boolean {
   return JSON.stringify(left) === JSON.stringify(right)
@@ -1295,8 +1306,8 @@ function hasWebContentsNamespace(): boolean {
     typeof namespace.restoreWindowSession === 'function' &&
     typeof namespace.onCurrentWindowChanged === 'function' &&
     typeof namespace.onCurrentWindowLayoutChanged === 'function' &&
-    typeof namespace.getTabLayout === 'function' &&
-    typeof namespace.setTabLayout === 'function' &&
+    typeof namespace.getTabLayoutSnapshot === 'function' &&
+    typeof namespace.setTabLayoutSnapshot === 'function' &&
     typeof namespace.splitTabs === 'function' &&
     typeof namespace.unsplitTab === 'function' &&
     typeof namespace.setSplitSizes === 'function' &&
@@ -1314,40 +1325,21 @@ function getWebContentsNamespace(): ElectronWebContentsNamespace {
   return namespace
 }
 
-function cloneTabSlotsState(layout: TabSlotsState | null | undefined): TabSlotsState {
-  if (!layout) return EMPTY_TAB_SLOTS
-  return {
-    slots: layout.slots.map((slot) => ({
-      id: slot.id,
-      root: cloneTabSlotNode(slot.root),
-    })),
-    activeSlotId: layout.activeSlotId,
-    focusedCellId: layout.focusedCellId,
-  }
-}
-
-function cloneTabSlotNode(node: TabSlotsState['slots'][number]['root']): TabSlotsState['slots'][number]['root'] {
-  if (node.kind === 'leaf') {
-    return { kind: 'leaf', id: node.id, tabId: node.tabId }
-  }
-  return {
-    kind: 'split',
-    id: node.id,
-    axis: node.axis,
-    children: node.children.map(cloneTabSlotNode),
-    ...(node.sizes ? { sizes: [...node.sizes] } : {}),
-  }
-}
-
 function getNativeTabLayout(anchor?: BrowserShellElectronWebContentsRef | null): TabSlotsState {
-  return cloneTabSlotsState(getWebContentsNamespace().getTabLayout(anchor ?? undefined) as TabSlotsState)
+  return readNativeTabLayout(getWebContentsNamespace(), anchor)
 }
 
-function setNativeTabLayout(
+function getNativeTabLayoutSnapshot(
+  anchor?: BrowserShellElectronWebContentsRef | null,
+): NativeTabLayoutSnapshot {
+  return readNativeTabLayoutSnapshot(getWebContentsNamespace(), anchor)
+}
+
+function setNativeTabLayoutSnapshot(
   layout: TabSlotsState,
   anchor?: BrowserShellElectronWebContentsRef | null,
-): TabSlotsState {
-  return cloneTabSlotsState(getWebContentsNamespace().setTabLayout(layout, anchor ?? undefined) as TabSlotsState)
+): NativeTabLayoutSnapshot {
+  return writeNativeTabLayoutSnapshot(getWebContentsNamespace(), layout, anchor)
 }
 
 function syncRestoredPinnedStateToHandles(
@@ -1441,8 +1433,8 @@ export function useContentViewRuntime(options: {
   const [activeTabId, setActiveTabId] = React.useState<number | null>(null)
   const activeTabIdRef = React.useRef<number | null>(null)
   activeTabIdRef.current = activeTabId
-  const [tabSlots, setTabSlots] = React.useState<TabSlotsState>(EMPTY_TAB_SLOTS)
   const tabSlotsRef = React.useRef<TabSlotsState>(EMPTY_TAB_SLOTS)
+  const [tabSlots, setTabSlots] = React.useState<TabSlotsState>(EMPTY_TAB_SLOTS)
   tabSlotsRef.current = tabSlots
   const [tabGroups, setTabGroups] = React.useState<TabGroup[]>([])
   const [pinnedTabIds, setPinnedTabIds] = React.useState<number[]>([])
@@ -1454,8 +1446,11 @@ export function useContentViewRuntime(options: {
   const [tabDisplayMetadataVersion, setTabDisplayMetadataVersion] = React.useState(0)
   const previousManagerSnapshotRef = React.useRef<TabManagerSnapshot | null>(null)
   const backgroundManagerSnapshotSyncTimerRef = React.useRef<number | null>(null)
+  const nativeLayoutChangeSyncTimerRef = React.useRef<number | null>(null)
   const nativeHighlightSyncTimerRef = React.useRef<number | null>(null)
   const activeSwitchSyncQuietUntilMsRef = React.useRef(0)
+  const splitLayoutMutationQuietUntilMsRef = React.useRef(0)
+  const acceptedNativeLayoutRevisionRef = React.useRef(0)
 
   const managerConfig = {
     allowChromeHistory,
@@ -1575,16 +1570,20 @@ export function useContentViewRuntime(options: {
         forkPinnedTabIds.some((tabId, index) => tabId !== currentPinnedTabIds[index])
       ) {
         pinnedTabIdSetRef.current = new Set(forkPinnedTabIds)
-        setPinnedTabIds(forkPinnedTabIds)
+          setPinnedTabIds(forkPinnedTabIds)
       }
-      setTabSlots((prev) =>
+      const orderedTabIds = orderedTabs.map((tab) => tab.tabId)
+            setTabSlots((prev) =>
         benchmarkTime(
           'syncTabs.setTabSlots.reducer',
-          () => tabSlotsFromTabIds(
-            orderedTabs.map((tab) => tab.tabId),
-            currentActiveId,
-            prev,
-          ),
+          () => {
+            const next = tabSlotsFromTabIds(
+              orderedTabIds,
+              currentActiveId,
+              prev,
+            )
+            return next
+          },
           { activeTabId: currentActiveId, tabCount: orderedTabs.length },
         ),
       )
@@ -1635,7 +1634,7 @@ export function useContentViewRuntime(options: {
         { activeTabId: currentActiveId, tabCount: orderedTabs.length },
       )
     },
-    [manager, runNativeHighlightSync, schedulePostInteractionNativeHighlightSync],
+    [manager, runNativeHighlightSync, schedulePostInteractionNativeHighlightSync, setTabSlots],
   )
   const syncTabsRef = React.useRef(syncTabs)
   syncTabsRef.current = syncTabs
@@ -1649,6 +1648,28 @@ export function useContentViewRuntime(options: {
       syncTabsRef.current({}, undefined, syncOptions)
     }, delayMs)
   }, [])
+
+  const scheduleDeferredNativeLayoutSync = React.useCallback((delayMs: number) => {
+    if (nativeLayoutChangeSyncTimerRef.current !== null) {
+      window.clearTimeout(nativeLayoutChangeSyncTimerRef.current)
+    }
+    nativeLayoutChangeSyncTimerRef.current = window.setTimeout(() => {
+      nativeLayoutChangeSyncTimerRef.current = null
+      const snapshot = getNativeTabLayoutSnapshot(activeTabIdRef.current)
+      const decision = evaluateNativeTabLayoutEvent({
+        currentLayout: tabSlotsRef.current,
+        nextLayout: snapshot.layout,
+        eventRevision: snapshot.revision,
+        acceptedRevision: acceptedNativeLayoutRevisionRef.current,
+      })
+      if (decision.status === 'stale') {
+                return
+      }
+      acceptedNativeLayoutRevisionRef.current = decision.nextAcceptedRevision
+            if (!decision.wouldChangeState) return
+      setTabSlots(snapshot.layout)
+    }, delayMs)
+  }, [setTabSlots])
 
   const hostPrintPreviewSurface = React.useCallback(
     async (
@@ -1718,7 +1739,7 @@ export function useContentViewRuntime(options: {
         return false
       }
     },
-    [manager, syncTabs],
+    [manager, setTabSlots, syncTabs],
   )
 
   const setTabDisplayMetadata = React.useCallback((
@@ -1796,7 +1817,7 @@ export function useContentViewRuntime(options: {
       }
       syncTabs()
     },
-    [manager, reorderManagerToTabIds, syncTabs, tabSlots],
+    [manager, reorderManagerToTabIds, setTabSlots, syncTabs, tabSlots],
   )
 
   const reorderTabBlock = React.useCallback(
@@ -1816,7 +1837,7 @@ export function useContentViewRuntime(options: {
       setTabGroups((prev) => pruneTabGroups(prev, nextOrder))
       syncTabs()
     },
-    [manager, reorderManagerToTabIds, syncTabs],
+    [manager, reorderManagerToTabIds, setTabSlots, syncTabs],
   )
 
   const reorderTabGroup = React.useCallback(
@@ -1877,7 +1898,7 @@ export function useContentViewRuntime(options: {
       setTabGroups((prev) => pruneTabGroups(prev, nextOrder))
       syncTabs()
     },
-    [manager, reorderManagerToTabIds, syncTabs, tabGroups],
+    [manager, reorderManagerToTabIds, setTabSlots, syncTabs, tabGroups],
   )
 
   const moveTabToSidebarSlot = React.useCallback(
@@ -1949,7 +1970,7 @@ export function useContentViewRuntime(options: {
       })
       syncTabs()
     },
-    [manager, reorderManagerToTabIds, syncTabs, tabGroups],
+    [manager, reorderManagerToTabIds, setTabSlots, syncTabs, tabGroups],
   )
 
   const captureActiveTab = React.useCallback(async () => {
@@ -2040,13 +2061,24 @@ export function useContentViewRuntime(options: {
       syncImmediately &&
       !structuralSyncChange &&
       nowMs < activeSwitchSyncQuietUntilMsRef.current
+    const insideSplitLayoutMutationQuietWindow =
+      syncImmediately &&
+      nowMs < splitLayoutMutationQuietUntilMsRef.current
 
-    if (!syncImmediately || insideActiveSwitchQuietWindow) {
-      const delayMs = insideActiveSwitchQuietWindow
-        ? Math.max(BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS, activeSwitchSyncQuietUntilMsRef.current - nowMs)
+    if (!syncImmediately || insideActiveSwitchQuietWindow || insideSplitLayoutMutationQuietWindow) {
+      const quietUntilMs = insideSplitLayoutMutationQuietWindow
+        ? splitLayoutMutationQuietUntilMsRef.current
+        : activeSwitchSyncQuietUntilMsRef.current
+      const delayMs = insideActiveSwitchQuietWindow || insideSplitLayoutMutationQuietWindow
+        ? Math.max(BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS, quietUntilMs - nowMs)
         : BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS
-      scheduleDeferredSyncTabs(delayMs, {
-        reason: insideActiveSwitchQuietWindow ? 'active-switch-quiet-window' : 'background-manager-snapshot',
+      const reason = insideSplitLayoutMutationQuietWindow
+        ? 'split-layout-mutation-quiet-window'
+        : insideActiveSwitchQuietWindow
+          ? 'active-switch-quiet-window'
+          : 'background-manager-snapshot'
+            scheduleDeferredSyncTabs(delayMs, {
+        reason,
         syncNativeHighlight: false,
       })
       return undefined
@@ -2068,6 +2100,10 @@ export function useContentViewRuntime(options: {
       if (backgroundManagerSnapshotSyncTimerRef.current !== null) {
         window.clearTimeout(backgroundManagerSnapshotSyncTimerRef.current)
         backgroundManagerSnapshotSyncTimerRef.current = null
+      }
+      if (nativeLayoutChangeSyncTimerRef.current !== null) {
+        window.clearTimeout(nativeLayoutChangeSyncTimerRef.current)
+        nativeLayoutChangeSyncTimerRef.current = null
       }
       if (nativeHighlightSyncTimerRef.current !== null) {
         window.clearTimeout(nativeHighlightSyncTimerRef.current)
@@ -2104,7 +2140,7 @@ export function useContentViewRuntime(options: {
     return () => {
       manager.setPopupOpenHandler(null)
     }
-  }, [activeTabId, manager, syncTabs])
+  }, [activeTabId, manager, setTabSlots, syncTabs])
 
   React.useEffect(() => {
     const maybeHostPrintPreview = (handle: WebContentsHandle) => {
@@ -2253,10 +2289,17 @@ export function useContentViewRuntime(options: {
       const restoredLayout = explicitSnapshot
         ? tabSlotsFromPersistedLayout(explicitSnapshot, restoredIds, restoredActiveId)
         : null
+      const nativeLayoutSnapshot = restoredLayout
+        ? setNativeTabLayoutSnapshot(restoredLayout, nativeWindowHandles[0])
+        : getNativeTabLayoutSnapshot(nativeWindowHandles[0])
+      acceptedNativeLayoutRevisionRef.current = Math.max(
+        acceptedNativeLayoutRevisionRef.current,
+        nativeLayoutSnapshot.revision,
+      )
       if (restoredLayout) {
-        setTabSlots(setNativeTabLayout(restoredLayout, nativeWindowHandles[0]))
+        setTabSlots(nativeLayoutSnapshot.layout)
       } else {
-        setTabSlots(getNativeTabLayout(nativeWindowHandles[0]))
+        setTabSlots(nativeLayoutSnapshot.layout)
       }
       const restoredPinnedTabIds = explicitSnapshot?.tabs.length
         ? restorePinnedTabIdsFromSnapshot(explicitSnapshot, restoredIds)
@@ -2413,31 +2456,35 @@ export function useContentViewRuntime(options: {
     setActiveTabId(wc.id)
     syncTabs({}, wc.id)
     return undefined
-  }, [allowChromeHistory, allowChromeSettings, allowChromeWebUI, enabled, initialUrl, manager, offTheRecord, onRestoreSnapshotConsumed, onRestoredTabSnapshotEntries, restoreSnapshot, syncTabs, webContentsReady])
+  }, [allowChromeHistory, allowChromeSettings, allowChromeWebUI, enabled, initialUrl, manager, offTheRecord, onRestoreSnapshotConsumed, onRestoredTabSnapshotEntries, restoreSnapshot, setTabSlots, syncTabs, webContentsReady])
 
   const promoteTabToFullscreenSlot = React.useCallback((tabId: number) => {
     const orderedTabIds = manager.list().map((handle) => handle.id)
-    if (!orderedTabIds.includes(tabId)) return
-    setTabSlots((prev) =>
-      setActiveTabSlot(
+        if (!orderedTabIds.includes(tabId)) {
+            return
+    }
+    setTabSlots((prev) => {
+      const removed = removeTabFromSlots(prev, tabId, { closeEmptyWindow: false }).state
+      const next = setActiveTabSlot(
         tabSlotsFromTabIds(
           orderedTabIds,
           tabId,
-          removeTabFromSlots(prev, tabId, { closeEmptyWindow: false }).state,
+          removed,
         ),
         tabId,
-      ),
-    )
+      )
+            return next
+    })
     setActiveTabId(tabId)
     syncTabs({}, tabId)
-  }, [manager, syncTabs])
+  }, [manager, setTabSlots, syncTabs])
 
   const openUrlInActiveTab = React.useCallback((
     activeWebContents: WebContentsHandle,
     url: string,
     options?: { fullscreen?: boolean },
   ) => {
-    if (options?.fullscreen) {
+        if (options?.fullscreen) {
       promoteTabToFullscreenSlot(activeWebContents.id)
     }
     activeWebContents.loadURL(resolveInternalPageAlias(url))
@@ -2455,7 +2502,7 @@ export function useContentViewRuntime(options: {
         state: newtabCommandStateRef.current,
         onOpenUrl: (url, options) => openUrlInActiveTab(activeWebContents, url, options),
         onOpenUrlInSplit: (url) => {
-          void openUrlInSplitRef.current?.(url)
+                    void openUrlInSplitRef.current?.(url)
         },
         onCloseBrowserTab: ({ browserTabId }) => {
           closeBrowserTabFromInternalPageRef.current?.(browserTabId)
@@ -2705,7 +2752,7 @@ export function useContentViewRuntime(options: {
     )
     syncTabs({}, adoption.nextActiveTabId)
     await window.browserShell.markTabTearOutTargetAdopted({ previewSessionId: pending.previewSessionId })
-  }, [activeTabId, initialUrl, manager, syncTabs, tabGroups, webContentsReady])
+  }, [activeTabId, initialUrl, manager, setTabSlots, syncTabs, tabGroups, webContentsReady])
 
   React.useEffect(() => {
     if (!enabled || !webContentsReady) return
@@ -2786,7 +2833,12 @@ export function useContentViewRuntime(options: {
     if (nextActiveId !== activeTabId) {
       setActiveTabId(nextActiveId)
     }
-    setTabSlots(getNativeTabLayout(reconciledHandles[0] ?? null))
+    const nativeLayoutSnapshot = getNativeTabLayoutSnapshot(reconciledHandles[0] ?? null)
+    acceptedNativeLayoutRevisionRef.current = Math.max(
+      acceptedNativeLayoutRevisionRef.current,
+      nativeLayoutSnapshot.revision,
+    )
+    setTabSlots(nativeLayoutSnapshot.layout)
     setTabGroups((prev) => {
       const nativeGroups = getNativeTabGroups(reconciledHandles[0] ?? null)
       const nativeSnapshots = reconciledHandles.map((handle) => ({
@@ -2800,7 +2852,7 @@ export function useContentViewRuntime(options: {
       return areTabGroupsEqual(prev, next) ? prev : next
     })
     syncTabs({}, nextActiveId)
-  }, [activeTabId, enabled, initialUrl, manager, syncTabs, webContentsReady])
+  }, [activeTabId, enabled, initialUrl, manager, setTabSlots, syncTabs, webContentsReady])
 
   React.useEffect(() => {
     if (
@@ -2842,11 +2894,29 @@ export function useContentViewRuntime(options: {
     ) {
       return
     }
-    return getWebContentsNamespace().onCurrentWindowLayoutChanged((layout) => {
+    return getWebContentsNamespace().onCurrentWindowLayoutChanged((layout, revision = 0) => {
       const nextLayout = cloneTabSlotsState(layout as TabSlotsState)
+      const decision = evaluateNativeTabLayoutEvent({
+        currentLayout: tabSlotsRef.current,
+        nextLayout,
+        eventRevision: revision,
+        acceptedRevision: acceptedNativeLayoutRevisionRef.current,
+      })
+      if (decision.status === 'stale') {
+                return
+      }
+      const nowMs = window.performance.now()
+      const quietRemainingMs = splitLayoutMutationQuietUntilMsRef.current - nowMs
+      if (quietRemainingMs > 0) {
+        const delayMs = Math.max(BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS, quietRemainingMs)
+                scheduleDeferredNativeLayoutSync(delayMs)
+        return
+      }
+      acceptedNativeLayoutRevisionRef.current = decision.nextAcceptedRevision
+            if (!decision.wouldChangeState) return
       setTabSlots(nextLayout)
     })
-  }, [enabled, webContentsReady])
+  }, [enabled, scheduleDeferredNativeLayoutSync, setTabSlots, webContentsReady])
 
   React.useEffect(() => {
     const orderedTabIds = browser.tabs.map((tab) => tab.tabId)
@@ -3228,8 +3298,62 @@ export function useContentViewRuntime(options: {
       }
       return wc.id
     },
-    [initialUrl, manager, syncTabs, webContentsReady],
+    [initialUrl, manager, setTabSlots, syncTabs, webContentsReady],
   )
+
+  const createInactiveTabForSplit = React.useCallback(
+    async (rawValue?: string) => {
+      if (!webContentsReady) {
+        return null
+      }
+      const target = await resolveTargetUrl(rawValue?.trim() || '', initialUrl)
+      if (!target) {
+        return null
+      }
+      const loadTarget = resolveInternalPageAlias(target)
+      const wc = manager.open(loadTarget, { active: false })
+      return wc
+    },
+    [initialUrl, manager, webContentsReady],
+  )
+
+  const markSplitLayoutMutationQuietWindow = React.useCallback(() => {
+    const nowMs = window.performance.now()
+    const untilMs = nowMs + SPLIT_LAYOUT_MUTATION_SYNC_QUIET_MS
+    splitLayoutMutationQuietUntilMsRef.current = Math.max(
+      splitLayoutMutationQuietUntilMsRef.current,
+      untilMs,
+    )
+  }, [])
+
+  const commitSplitLayoutBeforeNative = React.useCallback((
+    nextLayout: TabSlotsState,
+    activeTabIdForLayout: number,
+    anchorTabId: number,
+  ): TabSlotsState => {
+    activeTabIdRef.current = activeTabIdForLayout
+    tabSlotsRef.current = nextLayout
+    flushSync(() => {
+      setTabSlots(nextLayout)
+      setActiveTabId(activeTabIdForLayout)
+    })
+
+    const nativeSnapshot = setNativeTabLayoutSnapshot(nextLayout, anchorTabId)
+    acceptedNativeLayoutRevisionRef.current = Math.max(
+      acceptedNativeLayoutRevisionRef.current,
+      nativeSnapshot.revision,
+    )
+    if (!tabSlotsStateEqual(nextLayout, nativeSnapshot.layout)) {
+      activeTabIdRef.current = activeTabIdForLayout
+      tabSlotsRef.current = nativeSnapshot.layout
+      flushSync(() => {
+        setTabSlots(nativeSnapshot.layout)
+        setActiveTabId(activeTabIdForLayout)
+      })
+    }
+
+    return nativeSnapshot.layout
+  }, [setTabSlots])
 
   const switchTab = React.useCallback(
     async (tabId: number, options: BrowserTabSelectionOptions = {}) => {
@@ -3283,7 +3407,11 @@ export function useContentViewRuntime(options: {
         }, { tabId, tabCount: handles.length })
         setTabSlots(nextLayout)
       })
-      setNativeTabLayout(nextLayout, tabId)
+      const nativeSnapshot = setNativeTabLayoutSnapshot(nextLayout, tabId)
+      acceptedNativeLayoutRevisionRef.current = Math.max(
+        acceptedNativeLayoutRevisionRef.current,
+        nativeSnapshot.revision,
+      )
       scheduleDeferredSyncTabs(ACTIVE_SWITCH_SYNC_QUIET_MS, {
         reason: 'switch-tab-quiet-window',
         syncNativeHighlight: false,
@@ -3295,7 +3423,7 @@ export function useContentViewRuntime(options: {
         tabCount: handles.length,
       })
     },
-    [manager, scheduleDeferredSyncTabs, schedulePostInteractionNativeHighlightSync],
+    [manager, scheduleDeferredSyncTabs, schedulePostInteractionNativeHighlightSync, setTabSlots],
   )
 
   const recentlyClosedTabRequestForHandle = React.useCallback(
@@ -3434,7 +3562,7 @@ export function useContentViewRuntime(options: {
       syncTabs({}, restoredActiveId)
       return restoredIds
     },
-    [allowChromeHistory, allowChromeSettings, allowChromeWebUI, manager, syncTabs],
+    [allowChromeHistory, allowChromeSettings, allowChromeWebUI, manager, setTabSlots, syncTabs],
   )
 
   const restoreRecentlyClosedEntry = React.useCallback(
@@ -3580,7 +3708,7 @@ export function useContentViewRuntime(options: {
       setTabSlots(slotsResult.state)
       syncTabs({}, nextActiveTabId)
     },
-    [activeTabId, createTab, manager, recordRecentlyClosedTab, syncTabs, tabGroups, tabSlots],
+    [activeTabId, createTab, manager, recordRecentlyClosedTab, setTabSlots, syncTabs, tabGroups, tabSlots],
   )
   closeBrowserTabFromInternalPageRef.current = (tabId) => {
     void closeTab(tabId)
@@ -3689,51 +3817,81 @@ export function useContentViewRuntime(options: {
   const splitTabWithTab = React.useCallback(
     async (tabId: number, direction: SplitDirection = 'right') => {
       const hasTab = manager.list().some((wc) => wc.id === tabId)
-      const focusedBefore = getFocusedLeaf(tabSlots)
-      if (!hasTab) return
-      let anchorTabId = focusedBefore?.tabId ?? activeTabIdRef.current
-      if (anchorTabId === null || anchorTabId === tabId) {
-        anchorTabId = await createTab(undefined, false)
+      const initialLayout = tabSlotsRef.current
+      const focusedBefore = getFocusedLeaf(initialLayout)
+      markSplitLayoutMutationQuietWindow()
+      if (!hasTab) {
+        return
       }
-      if (anchorTabId === null) return
-      const layout = getWebContentsNamespace().splitTabs(anchorTabId, tabId, { direction }) as TabSlotsState
-      setTabSlots(cloneTabSlotsState(layout))
-      setActiveTabId(tabId)
+      let anchorTabId = focusedBefore?.tabId ?? activeTabIdRef.current
+      let sourceLayout = initialLayout
+      if (anchorTabId === null || anchorTabId === tabId) {
+        const anchor = await createInactiveTabForSplit(undefined)
+        if (anchor === null) {
+          return
+        }
+        anchorTabId = anchor.id
+        sourceLayout = tabSlotsFromTabIds(
+          manager.list().map((handle) => handle.id),
+          anchor.id,
+          tabSlotsRef.current,
+        )
+      }
+      const nextLayout = splitFocusedCellWithTab(sourceLayout, tabId, direction)
+      commitSplitLayoutBeforeNative(nextLayout, tabId, anchorTabId)
       syncTabs({}, tabId)
     },
-    [createTab, manager, syncTabs, tabSlots],
+    [commitSplitLayoutBeforeNative, createInactiveTabForSplit, manager, markSplitLayoutMutationQuietWindow, syncTabs],
   )
 
   const splitTabWithNewTab = React.useCallback(
     async (direction: SplitDirection = 'right') => {
-      const anchorTabId = getFocusedLeaf(tabSlots)?.tabId ?? activeTabIdRef.current
-      const tabId = await createTab(undefined, false)
-      if (tabId === null) return null
-      if (anchorTabId !== null) {
-        const layout = getWebContentsNamespace().splitTabs(anchorTabId, tabId, { direction }) as TabSlotsState
-        setTabSlots(cloneTabSlotsState(layout))
+      const initialLayout = tabSlotsRef.current
+      const anchorTabId = getFocusedLeaf(initialLayout)?.tabId ?? activeTabIdRef.current
+      markSplitLayoutMutationQuietWindow()
+      const wc = await createInactiveTabForSplit(undefined)
+      if (wc === null) {
+        return null
       }
-      setActiveTabId(tabId)
+      const tabId = wc.id
+      if (anchorTabId !== null) {
+        const nextLayout = splitFocusedCellWithTab(tabSlotsRef.current, tabId, direction)
+        commitSplitLayoutBeforeNative(nextLayout, tabId, anchorTabId)
+      } else {
+        activeTabIdRef.current = tabId
+        flushSync(() => {
+          setActiveTabId(tabId)
+        })
+      }
       syncTabs({}, tabId)
       return tabId
     },
-    [createTab, syncTabs, tabSlots],
+    [commitSplitLayoutBeforeNative, createInactiveTabForSplit, markSplitLayoutMutationQuietWindow, syncTabs],
   )
 
   const splitTabWithUrl = React.useCallback(
     async (rawValue: string, direction: SplitDirection = 'right') => {
-      const anchorTabId = getFocusedLeaf(tabSlots)?.tabId ?? activeTabIdRef.current
-      const tabId = await createTab(buildSplitTabUrl(rawValue), false)
-      if (tabId === null) return null
-      if (anchorTabId !== null) {
-        const layout = getWebContentsNamespace().splitTabs(anchorTabId, tabId, { direction }) as TabSlotsState
-        setTabSlots(cloneTabSlotsState(layout))
+      const initialLayout = tabSlotsRef.current
+      const anchorTabId = getFocusedLeaf(initialLayout)?.tabId ?? activeTabIdRef.current
+      markSplitLayoutMutationQuietWindow()
+      const wc = await createInactiveTabForSplit(buildSplitTabUrl(rawValue))
+      if (wc === null) {
+        return null
       }
-      setActiveTabId(tabId)
+      const tabId = wc.id
+      if (anchorTabId !== null) {
+        const nextLayout = splitFocusedCellWithTab(tabSlotsRef.current, tabId, direction)
+        commitSplitLayoutBeforeNative(nextLayout, tabId, anchorTabId)
+      } else {
+        activeTabIdRef.current = tabId
+        flushSync(() => {
+          setActiveTabId(tabId)
+        })
+      }
       syncTabs({}, tabId)
       return tabId
     },
-    [createTab, syncTabs, tabSlots],
+    [commitSplitLayoutBeforeNative, createInactiveTabForSplit, markSplitLayoutMutationQuietWindow, syncTabs],
   )
   openUrlInSplitRef.current = splitTabWithUrl
 
@@ -3784,7 +3942,11 @@ export function useContentViewRuntime(options: {
           })
         }
       })
-      setNativeTabLayout(nextLayout, targetTabId ?? undefined)
+      const nativeSnapshot = setNativeTabLayoutSnapshot(nextLayout, targetTabId ?? undefined)
+      acceptedNativeLayoutRevisionRef.current = Math.max(
+        acceptedNativeLayoutRevisionRef.current,
+        nativeSnapshot.revision,
+      )
       scheduleDeferredSyncTabs(ACTIVE_SWITCH_SYNC_QUIET_MS, {
         reason: 'focus-split-cell-quiet-window',
         syncNativeHighlight: false,
@@ -3796,7 +3958,7 @@ export function useContentViewRuntime(options: {
         tabId: targetTabId,
       })
     },
-    [manager, scheduleDeferredSyncTabs, schedulePostInteractionNativeHighlightSync],
+    [manager, scheduleDeferredSyncTabs, schedulePostInteractionNativeHighlightSync, setTabSlots],
   )
 
   const closeSplitCell = React.useCallback(
@@ -3815,7 +3977,7 @@ export function useContentViewRuntime(options: {
       const layout = getWebContentsNamespace().setSplitSizes(splitId, sizes, getFocusedLeaf(tabSlots)?.tabId ?? undefined)
       setTabSlots(cloneTabSlotsState(layout as TabSlotsState))
     },
-    [tabSlots],
+    [setTabSlots, tabSlots],
   )
 
   const createGroupWithTab = React.useCallback((tabId: number, options?: {
@@ -3938,7 +4100,7 @@ export function useContentViewRuntime(options: {
     }
     syncTabs()
     return true
-  }, [manager, reorderManagerToTabIds, syncTabs, tabGroups, tabSlots])
+  }, [manager, reorderManagerToTabIds, setTabSlots, syncTabs, tabGroups, tabSlots])
 
   const addTabToGroupRight = React.useCallback(async (groupId: string): Promise<number | null> => {
     const group = tabGroups.find((candidate) => candidate.id === groupId)
@@ -3963,7 +4125,7 @@ export function useContentViewRuntime(options: {
     ), tabId))
     syncTabs({}, tabId)
     return tabId
-  }, [addTabToGroup, createTab, manager, syncTabs, tabGroups])
+  }, [addTabToGroup, createTab, manager, setTabSlots, syncTabs, tabGroups])
 
   const addTab = React.useCallback(async (rawValue?: string): Promise<number | null> => {
     return createTab(rawValue, true)
@@ -4048,11 +4210,15 @@ export function useContentViewRuntime(options: {
         reason: 'collapse-tab-group-layout-prune',
         syncNativeHighlight: true,
       })
-      const nativeLayout = setNativeTabLayout(
+      const nativeSnapshot = setNativeTabLayoutSnapshot(
         layoutToCommitAfterNativeGroupUpdate,
         targetActiveTabIdAfterNativeGroupUpdate,
       )
-      setTabSlots(nativeLayout)
+      acceptedNativeLayoutRevisionRef.current = Math.max(
+        acceptedNativeLayoutRevisionRef.current,
+        nativeSnapshot.revision,
+      )
+      setTabSlots(nativeSnapshot.layout)
     }
     setTabGroups((prev) => {
       const normalized = missingSplitTabIds.length > 0
@@ -4068,7 +4234,7 @@ export function useContentViewRuntime(options: {
         : prev
       return toggleTabGroupCollapsedModel(normalized, groupId)
     })
-  }, [activeTabId, manager, syncTabs, tabGroups, tabSlots])
+  }, [activeTabId, manager, setTabSlots, syncTabs, tabGroups, tabSlots])
 
   const setTabGroupPinned = React.useCallback((groupId: string, pinned: boolean) => {
     const group = tabGroups.find((candidate) => candidate.id === groupId)
@@ -4273,7 +4439,7 @@ export function useContentViewRuntime(options: {
       })
       syncTabs()
     },
-    [manager, syncTabs],
+    [manager, setTabSlots, syncTabs],
   )
 
   const setTabMuted = React.useCallback((tabId: number, muted: boolean) => {
@@ -4337,7 +4503,7 @@ export function useContentViewRuntime(options: {
     ), duplicatedTabId))
     syncTabs({}, duplicatedTabId)
     return duplicatedTabId
-  }, [manager, syncTabs, tabGroups])
+  }, [manager, setTabSlots, syncTabs, tabGroups])
 
   const addTabToRight = React.useCallback(async (tabId: number): Promise<number | null> => {
     const source = manager.list().find((candidate) => candidate.id === tabId)
@@ -4404,7 +4570,7 @@ export function useContentViewRuntime(options: {
     setTabGroups(nextTabGroups)
     setEditingTabGroupId((current) => (current === groupId ? null : current))
     syncTabs({}, nextActiveTabId)
-  }, [activeTabId, manager, pinnedTabIds, recordRecentlyClosedTabGroup, syncTabs, tabGroups])
+  }, [activeTabId, manager, pinnedTabIds, recordRecentlyClosedTabGroup, setTabSlots, syncTabs, tabGroups])
 
   const beginTabTearOutPreview = React.useCallback(
     async (
@@ -4631,7 +4797,7 @@ export function useContentViewRuntime(options: {
         throw error
       }
     },
-    [activeTabId, buildTearOutTabSnapshot, manager, pinnedTabIds, syncTabs, tabGroups, tabSlots],
+    [activeTabId, buildTearOutTabSnapshot, manager, pinnedTabIds, setTabSlots, syncTabs, tabGroups, tabSlots],
   )
 
   const beginTabGroupTearOutPreview = React.useCallback(

@@ -110,6 +110,11 @@
       "skills": [
         "skills.load",
         "skills.get"
+      ],
+      "chat": [
+        "chat.resumeTurn",
+        "chat.activeTurnForConversation",
+        "chat.hydrateConversation"
       ]
     },
     "subscription": {
@@ -125,6 +130,10 @@
       ],
       "skills": [
         "skills.onChanged"
+      ],
+      "chat": [
+        "chat.turnEvents",
+        "chat.turnEnd"
       ]
     }
   },
@@ -139,10 +148,12 @@
         "solCoreApiHost"
       ],
       "requestGroups": [
+        "chat",
         "terminal",
         "skills"
       ],
       "subscriptionGroups": [
+        "chat",
         "terminal",
         "skills"
       ]

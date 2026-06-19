@@ -20,6 +20,9 @@ export const CHAT_TURN_RESUME_CHANNEL = 'browser-shell:chat.turn.resume'
 export const CHAT_TURN_HYDRATE_CHANNEL = 'browser-shell:chat.turn.hydrate'
 export const CHAT_TURN_CANCEL_CHANNEL = 'browser-shell:chat.turn.cancel'
 export const CHAT_TURN_STEER_CHANNEL = 'browser-shell:chat.turn.steer'
+export const CHAT_TURN_SUBSCRIBE_CHANNEL = 'browser-shell:chat.turn.subscribe'
+export const CHAT_TURN_UNSUBSCRIBE_CHANNEL = 'browser-shell:chat.turn.unsubscribe'
+export const CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL = 'browser-shell:chat.turn.active-for-conversation'
 
 export const chatTurnEventsChannel = (turnId: string): string =>
   `browser-shell:chat.turn.events:${turnId}`
@@ -144,12 +147,48 @@ export interface BrowserShellChatTurnEventsPayload {
 export interface BrowserShellChatTurnResumeRequest {
   turnId: string
   afterSeq: number
+  /**
+   * The conversation the requesting surface is bound to. Stamped by the host
+   * bridge from the surface's own URL (never trusted from the surface itself).
+   * When present, main refuses to return events for a turn that belongs to a
+   * different conversation, so one surface cannot read another's raw stream.
+   */
+  conversationId?: string
 }
 
 export interface BrowserShellChatTurnResumeResponse {
   ok: boolean
   events: CanonicalSolAgentEvent[]
   end?: BrowserShellChatEndPayload
+  error?: string
+}
+
+export interface BrowserShellChatTurnSubscribeRequest {
+  turnId: string
+  /**
+   * The conversation the requesting surface is bound to (host-stamped, see
+   * {@link BrowserShellChatTurnResumeRequest}). When present, main only attaches
+   * the subscriber if the turn belongs to that conversation.
+   */
+  conversationId?: string
+}
+
+export interface BrowserShellChatTurnSubscribeResponse {
+  ok: boolean
+  /** True when the turn is still live in main; false when it already ended (resume from journal to backfill). */
+  active: boolean
+  error?: string
+}
+
+export interface BrowserShellChatTurnActiveForConversationRequest {
+  conversationId: string
+  sessionId?: string
+}
+
+export interface BrowserShellChatTurnActiveForConversationResponse {
+  ok: boolean
+  turnId: string | null
+  requestId?: string | null
   error?: string
 }
 
