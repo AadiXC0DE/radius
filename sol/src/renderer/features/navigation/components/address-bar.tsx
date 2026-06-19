@@ -2562,7 +2562,7 @@ function AddressBar({
           // text anyway (StaticUrlDisplay shows the visible URL on a
           // sibling layer); copying the address goes through the site
           // menu's "Copy Link" action.
-          className={`absolute inset-0 z-0 h-full w-full select-none bg-transparent text-[14px] text-transparent outline-none placeholder:text-(--theme-fg-disabled) selection:bg-transparent transition-[padding] duration-100 ease-out ${
+          className={`absolute inset-0 z-0 h-full w-full select-none bg-transparent text-[13px] text-transparent outline-none placeholder:text-(--theme-fg-disabled) selection:bg-transparent transition-[padding] duration-100 ease-out ${
             pendingPermission ? 'pl-3.5 pr-41' : pwaInstallAvailable ? 'pl-3.5 pr-34' : 'pl-3.5 pr-28'
           }`}
           value={url}

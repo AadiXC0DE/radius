@@ -12,6 +12,13 @@ function readAddressBarSource(): string {
   )
 }
 
+function readAddressBarOverlaysSource(): string {
+  return readFileSync(
+    resolve(repoRoot, 'src/renderer/features/navigation/components/address-bar-overlays.tsx'),
+    'utf8',
+  )
+}
+
 function readOmnibarContractsSource(): string {
   return readFileSync(
     resolve(repoRoot, 'src/shared/omnibar-overlay/contracts.ts'),
@@ -66,6 +73,36 @@ test('address bar surface stays transparent until hover', () => {
   assert.match(source, /const addressBarBackgroundClass = 'bg-transparent group-hover:bg-\[var\(--address-bar-hover-bg\)\]'/)
   assert.doesNotMatch(source, /bg-\[var\(--theme-surface-input\)\] group-hover:bg-\[var\(--address-bar-hover-bg\)\]/)
   assert.doesNotMatch(source, /backgroundColor:\s*['"]color-mix\(in srgb, var\(--theme-surface-input\)/)
+})
+
+test('address bar collapsed text reserves descender line-height', () => {
+  const source = readAddressBarOverlaysSource()
+
+  assert.match(source, /text-\[13px\] font-normal leading-\[17px\]/)
+  assert.doesNotMatch(source, /text-\[13px\] font-normal leading-none/)
+})
+
+test('native omnibar input font matches collapsed address bar text size', () => {
+  const addressBarOverlays = readAddressBarOverlaysSource()
+  const nativeOmnibarOverlay = readNativeOverlaySource()
+
+  assert.match(addressBarOverlays, /text-\[13px\] font-normal/)
+  assert.match(nativeOmnibarOverlay, /kOmnibarInputFontSize = 13\.0;/)
+  assert.match(nativeOmnibarOverlay, /self\.textField\.font = \[NSFont systemFontOfSize:kOmnibarInputFontSize weight:NSFontWeightRegular\]/)
+  assert.match(nativeOmnibarOverlay, /self\.scopeLabel\.font = \[NSFont systemFontOfSize:kOmnibarInputFontSize weight:NSFontWeightRegular\]/)
+  assert.doesNotMatch(nativeOmnibarOverlay, /kOmnibarInputFontSize = 15\.0;/)
+})
+
+test('native omnibar recommendations use the same regular 13pt typography', () => {
+  const nativeOmnibarOverlay = readNativeOverlaySource()
+
+  assert.match(nativeOmnibarOverlay, /kOmnibarSuggestionFontSize = kOmnibarInputFontSize;/)
+  assert.match(nativeOmnibarOverlay, /_titleLabel\.font = \[NSFont systemFontOfSize:kOmnibarSuggestionFontSize weight:NSFontWeightRegular\]/)
+  assert.match(nativeOmnibarOverlay, /NSFont\* titleRegularFont = \[NSFont systemFontOfSize:kOmnibarSuggestionFontSize weight:NSFontWeightRegular\]/)
+  assert.match(nativeOmnibarOverlay, /NSFont\* titleMatchFont = titleRegularFont;/)
+  assert.match(nativeOmnibarOverlay, /NSFontAttributeName: \[NSFont systemFontOfSize:kOmnibarSuggestionFontSize weight:NSFontWeightRegular\]/)
+  assert.doesNotMatch(nativeOmnibarOverlay, /titleBoldFont/)
+  assert.doesNotMatch(nativeOmnibarOverlay, /NSFontWeightSemibold/)
 })
 
 test('address bar routes focus to native omnibar instead of React editing', () => {
@@ -372,7 +409,7 @@ test('omnibar shared and bridge contracts preserve native selected-suggestion ev
   assert.match(nativeOverlay, /selectInitialTextOnShow/)
   assert.match(nativeOverlay, /scrollRangeToVisible:NSMakeRange\(location, 0\)/)
   assert.match(nativeOverlay, /typedPrefix:/)
-  assert.match(nativeOverlay, /NSFontWeightSemibold/)
+  assert.match(nativeOverlay, /titleMatchFont/)
   assert.match(nativeOverlay, /KeywordShortcutSymbolName/)
   assert.match(nativeOverlay, /@"@bookmark"/)
   assert.match(nativeOverlay, /@"clock\.arrow\.circlepath"/)

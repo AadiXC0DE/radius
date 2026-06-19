@@ -19,7 +19,8 @@ static constexpr CGFloat kOmnibarTailRowFallbackTextRatio = 0.32;
 static constexpr CGFloat kOmnibarTailRowMaxTextRatio = 0.42;
 static constexpr CGFloat kOmnibarTailRowMinTextWidth = 280.0;
 static constexpr CGFloat kOmnibarTailPrefixWidthScale = 0.92;
-static constexpr CGFloat kOmnibarInputFontSize = 15.0;
+static constexpr CGFloat kOmnibarInputFontSize = 13.0;
+static constexpr CGFloat kOmnibarSuggestionFontSize = kOmnibarInputFontSize;
 static constexpr NSUInteger kOmnibarMaxVisibleSuggestions = 6;
 static constexpr NSTimeInterval kOmnibarSuggestionShrinkDebounceSeconds = 0.12;
 
@@ -840,7 +841,7 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
   }
 
   _titleLabel = [NSTextField labelWithString:@""];
-  _titleLabel.font = [NSFont systemFontOfSize:14 weight:NSFontWeightRegular];
+  _titleLabel.font = [NSFont systemFontOfSize:kOmnibarSuggestionFontSize weight:NSFontWeightRegular];
   _titleLabel.textColor = OmnibarAdaptiveColor(
       darkMode, 0.18, 0.18, 0.18, 1.0, 0.92, 0.89, 0.98, 1.0);
   _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -982,8 +983,8 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
   if (title.length == 0) title = [suggestion[@"url"] isKindOfClass:[NSString class]] ? suggestion[@"url"] : @"";
   NSString* prefix = [typedPrefix ?: @"" stringByTrimmingCharactersInSet:
       NSCharacterSet.whitespaceAndNewlineCharacterSet];
-  NSFont* titleRegularFont = [NSFont systemFontOfSize:14 weight:NSFontWeightRegular];
-  NSFont* titleBoldFont = [NSFont systemFontOfSize:14 weight:NSFontWeightSemibold];
+  NSFont* titleRegularFont = [NSFont systemFontOfSize:kOmnibarSuggestionFontSize weight:NSFontWeightRegular];
+  NSFont* titleMatchFont = titleRegularFont;
   NSMutableAttributedString* line =
       [[NSMutableAttributedString alloc] initWithString:title
                                              attributes:@{
@@ -995,7 +996,7 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
     NSRange boldRange = TailSuggestionBoldRange(title, prefix);
     if (boldRange.location != NSNotFound && boldRange.length > 0) {
       [line addAttribute:NSFontAttributeName
-                   value:titleBoldFont
+                   value:titleMatchFont
                    range:boldRange];
     }
   } else if (prefix.length > 0 && prefix.length < title.length) {
@@ -1003,7 +1004,7 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
                                        options:NSCaseInsensitiveSearch | NSAnchoredSearch];
     if (prefixRange.location == 0 && NSMaxRange(prefixRange) < title.length) {
       [line addAttribute:NSFontAttributeName
-                   value:titleBoldFont
+                   value:titleMatchFont
                    range:NSMakeRange(NSMaxRange(prefixRange),
                                      title.length - NSMaxRange(prefixRange))];
     }
@@ -1014,7 +1015,7 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
                                                                  attributes:@{
       NSForegroundColorAttributeName: OmnibarAdaptiveColor(
           _darkMode, 0.50, 0.50, 0.50, 1.0, 0.64, 0.60, 0.72, 1.0),
-      NSFontAttributeName: [NSFont systemFontOfSize:13 weight:NSFontWeightRegular],
+      NSFontAttributeName: [NSFont systemFontOfSize:kOmnibarSuggestionFontSize weight:NSFontWeightRegular],
     }]];
   }
   if (affordance.length > 0) {
@@ -1022,7 +1023,7 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
     [line appendAttributedString:[[NSAttributedString alloc] initWithString:suffix
                                                                  attributes:@{
       NSForegroundColorAttributeName: [NSColor controlAccentColor],
-      NSFontAttributeName: [NSFont systemFontOfSize:11 weight:NSFontWeightMedium],
+      NSFontAttributeName: [NSFont systemFontOfSize:kOmnibarSuggestionFontSize weight:NSFontWeightRegular],
     }]];
   }
   _titleLabel.attributedStringValue = line;
