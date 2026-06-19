@@ -1975,11 +1975,23 @@ app.whenReady().then(async () => {
   const chatDatabase = openAgentChatDatabase()
   const chatConversationIndex = new SqliteChatConversationIndexStore(chatDatabase)
   applicationMenuChatConversationIndex = chatConversationIndex
+  // Chat history saves fire frequently during an active turn, and each one
+  // would otherwise rebuild the entire native menu via Menu.setApplicationMenu.
+  // The menu's visible content doesn't change between saves within a turn, so
+  // coalesce the rebuilds onto a trailing debounce to avoid the churn.
+  let conversationMenuRefreshTimer: ReturnType<typeof setTimeout> | null = null
+  const refreshApplicationMenuDebounced = (): void => {
+    if (conversationMenuRefreshTimer) clearTimeout(conversationMenuRefreshTimer)
+    conversationMenuRefreshTimer = setTimeout(() => {
+      conversationMenuRefreshTimer = null
+      refreshApplicationMenu()
+    }, 300)
+  }
   registerChatHistoryHandlers(
     new SqliteChatHistoryStore(chatDatabase, chatConversationIndex),
     {
       conversationIndex: chatConversationIndex,
-      onConversationIndexChanged: refreshApplicationMenu,
+      onConversationIndexChanged: refreshApplicationMenuDebounced,
     },
   )
   registerChatTitleHandlers()

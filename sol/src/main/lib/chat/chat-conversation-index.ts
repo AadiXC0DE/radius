@@ -187,7 +187,10 @@ export class SqliteChatConversationIndexStore {
         project_path = excluded.project_path,
         project_label = excluded.project_label,
         profile_id = COALESCE(excluded.profile_id, chat_conversations.profile_id),
-        archived = excluded.archived
+        -- Only ever promote to archived; never demote. The renderer sync path
+        -- always sends archived=0, so assigning excluded.archived directly
+        -- would silently un-archive rows archived through any other path.
+        archived = MAX(chat_conversations.archived, excluded.archived)
     `)
     this.touchConversation = this.db.prepare(`
       INSERT INTO chat_conversations (

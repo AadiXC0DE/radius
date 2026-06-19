@@ -87,19 +87,24 @@ function buildChatHistoryMenuItems(
     { label: 'Recent Chats', enabled: false },
     ...topItems,
   ]
-  menuItems.push(
-    { type: 'separator' },
-    {
-      label: 'See More',
-      submenu: Array.from(groupedHistoryItems.entries()).map(([label, entries]) => ({
-        label,
-        submenu: entries.map((entry) => ({
-          label: chatMenuLabel(entry),
-          click: () => openRecentChat(entry),
+  // Only surface the grouped "See More" archive when there are more chats than
+  // the top section already shows. Otherwise it would just repeat the same
+  // entries under a date grouping, reading as if extra chats exist.
+  if (recentChats.length > RECENT_CHAT_MENU_LIMIT) {
+    menuItems.push(
+      { type: 'separator' },
+      {
+        label: 'See More',
+        submenu: Array.from(groupedHistoryItems.entries()).map(([label, entries]) => ({
+          label,
+          submenu: entries.map((entry) => ({
+            label: chatMenuLabel(entry),
+            click: () => openRecentChat(entry),
+          })),
         })),
-      })),
-    },
-  )
+      },
+    )
+  }
   return menuItems
 }
 
