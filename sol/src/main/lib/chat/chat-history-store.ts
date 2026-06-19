@@ -6,6 +6,7 @@ import {
   type AgentChatDatabase,
   type StatementLike,
 } from './chat-sqlite.ts'
+import { SqliteChatConversationIndexStore } from './chat-conversation-index.ts'
 
 export interface SqliteChatHistoryState {
   updatedAt: number
@@ -165,6 +166,10 @@ function normalizeChatHistory(value: unknown, fallbackUpdatedAt = 0): SqlitePers
   }
 }
 
+function hasSentUserMessage(messages: readonly SqliteChatHistoryMessage[]): boolean {
+  return messages.some((message) => message.role === 'user')
+}
+
 function parsePersistedMessage(raw: string, source: string): SqliteChatHistoryMessage {
   try {
     return JSON.parse(raw) as SqliteChatHistoryMessage
@@ -195,6 +200,7 @@ function enqueueHistorySave(key: ChatHistoryKey, task: () => Promise<void>): Pro
 
 export class SqliteChatHistoryStore {
   private readonly db: AgentChatDatabase
+  private readonly conversationIndex: SqliteChatConversationIndexStore
   private readonly selectSession: StatementLike
   private readonly selectMessages: StatementLike
   private readonly upsertSession: StatementLike
@@ -202,8 +208,12 @@ export class SqliteChatHistoryStore {
   private readonly insertMessage: StatementLike
   private readonly writeTransaction: (key: ChatHistoryKey, state: SqlitePersistedChatSession) => void
 
-  constructor(db: AgentChatDatabase = openAgentChatDatabase()) {
+  constructor(
+    db: AgentChatDatabase = openAgentChatDatabase(),
+    conversationIndex = new SqliteChatConversationIndexStore(db),
+  ) {
     this.db = db
+    this.conversationIndex = conversationIndex
     ensureAgentChatSchema(this.db)
     this.selectSession = this.db.prepare(`
       SELECT updated_at FROM chat_sessions
@@ -305,5 +315,13 @@ export class SqliteChatHistoryStore {
         stringifyHistoryMessage(message),
       )
     })
+    if (hasSentUserMessage(state.messages)) {
+      this.conversationIndex.touchFromHistorySave({
+        scopeId: key.scopeId,
+        sessionId: key.sessionId,
+        persistenceRootPath: key.persistenceRootPath,
+        updatedAt: state.persistence?.updatedAt ?? Date.now(),
+      })
+    }
   }
 }
