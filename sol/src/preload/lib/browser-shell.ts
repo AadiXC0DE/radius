@@ -306,9 +306,14 @@ import {
   type BrowserShellChatTurnSteerResponse,
 } from '@shared/chat/contracts'
 import {
+  CHAT_CONVERSATION_OPEN_FROM_HISTORY_EVENT,
+  CHAT_CONVERSATIONS_UPSERT_CHANNEL,
   CHAT_HISTORY_LOAD_CHANNEL,
   CHAT_HISTORY_SAVE_CHANNEL,
   type BrowserShellPersistedChatSession,
+  type ChatConversationOpenFromHistoryRequest,
+  type ChatConversationsUpsertRequest,
+  type ChatConversationsUpsertResponse,
   type ChatHistoryLoadRequest,
   type ChatHistorySaveRequest,
 } from '@shared/chat/history-contracts'
@@ -681,6 +686,34 @@ let initialTabSessionSnapshot = readInitialTabSessionArgument()
 
 function contentFetchResponseChannel(requestId: string): string {
   return `${CONTENT_FETCH_EXTRACT_CHANNEL}:reply:${requestId}`
+}
+
+const openChatFromHistoryCallbacks = new Set<(request: ChatConversationOpenFromHistoryRequest) => void>()
+const pendingOpenChatFromHistoryRequests: ChatConversationOpenFromHistoryRequest[] = []
+
+ipcRenderer.on(
+  CHAT_CONVERSATION_OPEN_FROM_HISTORY_EVENT,
+  (_event: IpcRendererEvent, request: ChatConversationOpenFromHistoryRequest) => {
+    if (!request?.conversationId) return
+    if (openChatFromHistoryCallbacks.size === 0) {
+      pendingOpenChatFromHistoryRequests.push(request)
+      return
+    }
+    for (const callback of openChatFromHistoryCallbacks) {
+      callback(request)
+    }
+  },
+)
+
+function onOpenChatFromHistory(callback: (request: ChatConversationOpenFromHistoryRequest) => void): () => void {
+  openChatFromHistoryCallbacks.add(callback)
+  const pending = pendingOpenChatFromHistoryRequests.splice(0)
+  for (const request of pending) {
+    callback(request)
+  }
+  return () => {
+    openChatFromHistoryCallbacks.delete(callback)
+  }
 }
 
 export const browserShell = {
@@ -1751,6 +1784,10 @@ export const browserShell = {
   saveChatHistory: (request: ChatHistorySaveRequest) => {
     return ipcRenderer.invoke(CHAT_HISTORY_SAVE_CHANNEL, request) as Promise<void>
   },
+  upsertChatConversations: (request: ChatConversationsUpsertRequest) => {
+    return ipcRenderer.invoke(CHAT_CONVERSATIONS_UPSERT_CHANNEL, request) as Promise<ChatConversationsUpsertResponse>
+  },
+  onOpenChatFromHistory,
   generateChatTitle: (request: GenerateChatTitleRequest) => {
     return ipcRenderer.invoke(CHAT_TITLE_GENERATE_CHANNEL, request) as Promise<GenerateChatTitleResponse>
   },

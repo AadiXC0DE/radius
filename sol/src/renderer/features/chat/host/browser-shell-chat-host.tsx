@@ -79,6 +79,9 @@ import {
   type ChatHostReducerDeps,
 } from './browser-shell-chat-host-reducer'
 import {
+  buildChatConversationIndexEntries,
+} from './chat-conversation-index-sync'
+import {
   persistenceRootForConversation,
   scratchPersistenceRootForRequest,
 } from '../lib/conversation-persistence-root'
@@ -524,6 +527,35 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     state.projectsById,
     tabExtrasSnapshot,
   ])
+
+  const conversationIndexEntries = React.useMemo(
+    () => buildChatConversationIndexEntries({
+      projectsById: state.projectsById,
+      conversationsByScopeId: state.conversationsByScopeId,
+      conversationHistoryByScopeId: state.conversationHistoryByScopeId,
+    }, tabExtrasSnapshot),
+    [
+      state.conversationHistoryByScopeId,
+      state.conversationsByScopeId,
+      state.projectsById,
+      tabExtrasSnapshot,
+    ],
+  )
+  const conversationIndexSignature = React.useMemo(
+    () => JSON.stringify(conversationIndexEntries),
+    [conversationIndexEntries],
+  )
+  const publishedConversationIndexSignatureRef = React.useRef('')
+  React.useEffect(() => {
+    if (conversationIndexEntries.length === 0) return
+    if (publishedConversationIndexSignatureRef.current === conversationIndexSignature) return
+    publishedConversationIndexSignatureRef.current = conversationIndexSignature
+    void window.browserShell.upsertChatConversations({
+      conversations: conversationIndexEntries,
+    }).catch(() => {
+      // Durable chat history is best-effort; local renderer state still opens chats.
+    })
+  }, [conversationIndexEntries, conversationIndexSignature])
 
   const getRuntimeSelection = React.useCallback((conversationId?: string | null): BrowserShellRuntimeSelection => {
     const patch = conversationId ? stateRef.current.runtimeByConversationId[conversationId] : undefined
