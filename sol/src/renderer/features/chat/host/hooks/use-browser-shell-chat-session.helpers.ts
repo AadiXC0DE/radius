@@ -1,6 +1,7 @@
-import type { SendMessageOptions } from '@inspector/chat-core'
+import type { MessageInput, SendMessageOptions } from '@inspector/chat-core'
 import type {
   BrowserTabAttachmentDescriptor,
+  ChatMessageMetadata,
   MentionContextDescriptor,
 } from '@inspector/contracts'
 import type { ResubmitMessageRequest } from '@inspector/chat-ui/UserMessage'
@@ -56,6 +57,30 @@ export function buildResubmitSendOptions(body: ResubmitMessageRequest['body']): 
       ...(tabAttachments.length > 0 ? { tabAttachments } : {}),
       ...(body.imageAttachments ? { imageAttachments: body.imageAttachments } : {}),
     },
+  }
+}
+
+export function buildResubmitMessageInput({
+  combinedMessage,
+  metadata,
+}: Pick<ResubmitMessageRequest, 'combinedMessage' | 'metadata'>): MessageInput<ChatMessageMetadata> {
+  const messageMetadata: ChatMessageMetadata | undefined = metadata
+    ? {
+        ...(metadata.htmlContent ? { htmlContent: metadata.htmlContent } : {}),
+        ...(metadata.imageAttachments
+          ? { imageAttachments: metadata.imageAttachments }
+          : {}),
+        ...(metadata.pageReferences?.length
+          ? { pageReferences: metadata.pageReferences }
+          : {}),
+      }
+    : undefined
+
+  return {
+    text: combinedMessage,
+    ...(messageMetadata && Object.keys(messageMetadata).length > 0
+      ? { metadata: messageMetadata }
+      : {}),
   }
 }
 

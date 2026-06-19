@@ -5,7 +5,10 @@ import {
   buildPageReferencesForSend,
   pageReferencesFromTabAttachments,
 } from '../../src/renderer/features/chat/input/browser-shell-page-references.ts'
-import { buildResubmitSendOptions } from '../../src/renderer/features/chat/host/hooks/use-browser-shell-chat-session.helpers.ts'
+import {
+  buildResubmitMessageInput,
+  buildResubmitSendOptions,
+} from '../../src/renderer/features/chat/host/hooks/use-browser-shell-chat-session.helpers.ts'
 
 test('buildPageReferencesForSend uses the current browser tab when there are no explicit tab mentions', () => {
   const result = buildPageReferencesForSend({
@@ -176,4 +179,32 @@ test('resubmitting a sent page reference rebuilds browser-tab attachments', () =
       partition: undefined,
     },
   ])
+})
+
+test('resubmitting a sent page reference preserves the transcript attachment metadata', () => {
+  const pageReference = {
+    id: 'tab:9',
+    path: 'browser-tab',
+    kind: 'browser-tab' as const,
+    tabId: 'tab:9',
+    label: 'Docs',
+    url: 'https://docs.example.com',
+    favicon: 'https://docs.example.com/favicon.ico',
+  }
+
+  const input = buildResubmitMessageInput({
+    combinedMessage: 'What is on this page?',
+    metadata: {
+      htmlContent: '<p>What is on this page?</p>',
+      pageReferences: [pageReference],
+    },
+  })
+
+  assert.deepEqual(input, {
+    text: 'What is on this page?',
+    metadata: {
+      htmlContent: '<p>What is on this page?</p>',
+      pageReferences: [pageReference],
+    },
+  })
 })
