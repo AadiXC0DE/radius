@@ -3199,6 +3199,13 @@ export function useContentViewRuntime(options: {
           isChatRouteTransition
             ? `(() => {
             const targetUrl = ${JSON.stringify(loadTarget)};
+            // Keep the contentview URL in sync with the current conversation so
+            // it carries ?id= and survives reload AND restart (tabs restore by
+            // URL). Without this an in-place chat->chat transition left the URL
+            // pointing at the previous/empty chat, so restored tabs couldn't
+            // recover their conversation. replaceState is same-document — no
+            // reload — and the route-replaced event still drives the surface.
+            window.history.replaceState(window.history.state, '', targetUrl);
             window.dispatchEvent(new CustomEvent('browser-shell:chat-route-replaced', {
               detail: {
                 url: targetUrl,

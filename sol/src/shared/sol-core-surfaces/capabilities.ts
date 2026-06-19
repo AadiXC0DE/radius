@@ -89,6 +89,67 @@ export function getSolCoreSurfaceAllowedHostChannels(
   )
 }
 
+/**
+ * Compile-time union of every sol-core host-API path. `capabilities.json` is the
+ * runtime allow-list, but its JSON import widens arrays to `string[]`, so these
+ * `as const` tuples are the typed mirror. `assertSolCorePathParity` (used by the
+ * bridge-coverage test) asserts the two never drift — adding a path to the JSON
+ * without adding it here (or vice versa) fails the test, and typing the dispatch
+ * params against these unions makes an unknown path a compile error.
+ */
+export const SOL_CORE_REQUEST_PATHS = [
+  'projectGit.status',
+  'projectGit.branchDiff',
+  'projectGit.branchDiffEnumerate',
+  'projectGit.branchDiffPathSummary',
+  'projectGit.branchDiffFile',
+  'projectGit.branchDiffFiles',
+  'projectGit.turnDiffEnumerate',
+  'projectGit.turnDiffFiles',
+  'projectGit.openFile',
+  'projectGit.watchChanges',
+  'projectGit.unwatchChanges',
+  'projectGit.checkoutBranch',
+  'projectGit.createAndCheckoutBranch',
+  'projectGit.commitAndCheckoutBranch',
+  'projectGit.reportHeightTrace',
+  'terminal.start',
+  'terminal.write',
+  'terminal.resize',
+  'terminal.stop',
+  'terminal.stopSession',
+  'terminal.list',
+  'settings.getPreferences',
+  'skills.load',
+  'skills.get',
+  'chat.resumeTurn',
+  'chat.activeTurnForConversation',
+  'chat.hydrateConversation',
+] as const
+
+export const SOL_CORE_SUBSCRIPTION_PATHS = [
+  'projectGit.onChanged',
+  'terminal.onData',
+  'terminal.onState',
+  'settings.onPreferencesUpdated',
+  'skills.onChanged',
+  'chat.turnEvents',
+  'chat.turnEnd',
+] as const
+
+export type SolCoreRequestPath = (typeof SOL_CORE_REQUEST_PATHS)[number]
+export type SolCoreSubscriptionPath = (typeof SOL_CORE_SUBSCRIPTION_PATHS)[number]
+
+/** All request paths configured across every group in capabilities.json. */
+export function allConfiguredRequestPaths(): readonly string[] {
+  return unique(Object.values(requestPathGroups).flat())
+}
+
+/** All subscription paths configured across every group in capabilities.json. */
+export function allConfiguredSubscriptionPaths(): readonly string[] {
+  return unique(Object.values(subscriptionPathGroups).flat())
+}
+
 export function getSolCoreHostApiRequestGroupPaths(groupName: string): readonly string[] {
   return resolveGroups(requestPathGroups, [groupName], `request group ${groupName}`)
 }
