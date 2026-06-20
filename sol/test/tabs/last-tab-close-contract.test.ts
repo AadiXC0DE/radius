@@ -19,9 +19,11 @@ test('closing the last tab opens a replacement new tab instead of closing the wi
   )?.groups?.body
 
   assert.ok(lastTabCloseBranch, 'expected closeTab to have an explicit last-tab branch')
+  assert.match(lastTabCloseBranch, /const closed = await requestNativeClose\(onlyTab\)/)
+  assert.match(lastTabCloseBranch, /if \(!closed\) return false/)
   assert.match(lastTabCloseBranch, /const replacementTabId = await createTab\(undefined, true\)/)
-  assert.match(lastTabCloseBranch, /manager\.close\(onlyTab\)/)
   assert.match(lastTabCloseBranch, /syncTabs\(\{\}, replacementTabId\)/)
+  assert.doesNotMatch(lastTabCloseBranch, /manager\.close\(onlyTab\)/)
   assert.doesNotMatch(lastTabCloseBranch, /window\.close\(\)/)
 })
 
@@ -36,4 +38,19 @@ test('native zero-tab reconciliation creates a replacement tab instead of closin
   assert.match(zeroTabReconcileBranch, /setActiveTabId\(replacement\.id\)/)
   assert.match(zeroTabReconcileBranch, /syncTabs\(\{\}, replacement\.id\)/)
   assert.doesNotMatch(zeroTabReconcileBranch, /window\.close\(\)/)
+})
+
+test('deleting the final tab group asks native close before closing the window', async () => {
+  const source = await readRuntimeSource()
+  const deleteGroupBody = source.match(
+    /const deleteTabGroup = React\.useCallback\(async \(groupId: string\) => \{(?<body>[\s\S]*?)\n\s*\}, \[\n\s*activeTabId,/,
+  )?.groups?.body
+
+  assert.ok(deleteGroupBody, 'expected deleteTabGroup to be implemented in the runtime hook')
+  const nativeCloseIndex = deleteGroupBody.indexOf('const closed = await manager.requestClose(handle)')
+  const windowCloseIndex = deleteGroupBody.indexOf('window.close()')
+
+  assert.ok(nativeCloseIndex >= 0, 'expected group deletion to request native close for each tab')
+  assert.ok(windowCloseIndex > nativeCloseIndex, 'expected window close only after native close requests')
+  assert.match(deleteGroupBody, /if \(nextActiveTabId === null\) \{\s*syncTabs\(\{\}, null\)\s*window\.close\(\)\s*return\s*\}/)
 })

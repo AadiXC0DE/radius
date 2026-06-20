@@ -5,6 +5,7 @@ import type { ContentViewRetainedPreviewHiddenDetail } from '@renderer/features/
 import { registerBrowserHarnessCursorTarget } from '@renderer/features/browser-harness/browser-harness-cursor-registry'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
 import { useBrowserCell } from '@renderer/features/shell/contexts/browser-cell-context'
+import { useBrowserShellFrame } from '@renderer/features/shell/contexts/browser-shell-frame-context'
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
 import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import {
@@ -13,6 +14,7 @@ import {
 import { getCachedTabThumbnail } from '@renderer/features/tabs/lib/tab-thumbnails'
 import { BrowserFrameBenchmarkProfiler } from '@renderer/features/shell/components/browser-frame-benchmark-profiler'
 import { isSolCoreExtensionSurfaceUrl } from '@shared/sol-core-surfaces'
+import { requestContentViewHtmlFullscreenSync } from '@renderer/features/contentview/lib/html-fullscreen-events'
 
 const DEFAULT_USER_AGENT = ''
 const USE_RENDERER_INSTANT_TAB_PREVIEW =
@@ -37,17 +39,7 @@ function rectForDebug(element: Element | null | undefined) {
   }
 }
 
-function logBrowserCellDebug(event: string, data: Record<string, unknown> = {}) {
-  try {
-    console.info('[CV][H12][H15] browser-cell', JSON.stringify({
-      event,
-      t: Math.round(window.performance.now() * 100) / 100,
-      ...data,
-    }))
-  } catch {
-    // Debug logging must not affect rendering.
-  }
-}
+function logBrowserCellDebug(_event: string, _data: Record<string, unknown> = {}) {}
 
 function rendererPreviewDecisionForUrl(rawUrl: string | undefined): {
   use: boolean
@@ -108,6 +100,7 @@ function getCachedPreviewForWebContents(webContentsId: number, rawUrl: string | 
  */
 export function BrowserCellContent() {
   const cell = useBrowserCell()
+  const frame = useBrowserShellFrame()
   const { webContents, requestFocus, bindContentView, cellUrl } = cell
   const requestFocusRef = useLatestRef(requestFocus)
 
@@ -118,6 +111,10 @@ export function BrowserCellContent() {
   React.useEffect(() => {
     if (!webContents) return
     const handleFocus = () => {
+      recordBenchmarkEvent('[CV][H3] browserCellContent.webContentsFocus', {
+        webContentsId: webContents.id,
+        webContentsUrl: webContents.url ?? null,
+      })
       requestFocusRef.current()
     }
     webContents.addEventListener('focus', handleFocus)
@@ -160,6 +157,7 @@ export function BrowserCellContent() {
             cellUrl={cellUrl}
             bind={bindContentView}
             onGuestFocus={requestFocus}
+            autoCloseWindowOnEmpty={frame.closeWindowOnLastTab}
           />
         </BrowserFrameBenchmarkProfiler>
       ) : null}
@@ -178,6 +176,7 @@ interface ContentViewportPaneProps {
   cellUrl: string | undefined
   bind: (element: ContentViewElement | null) => void
   onGuestFocus: () => void
+  autoCloseWindowOnEmpty?: boolean
 }
 
 /**
@@ -191,6 +190,7 @@ function ContentViewportPane({
   cellUrl,
   bind,
   onGuestFocus,
+  autoCloseWindowOnEmpty = false,
 }: ContentViewportPaneProps) {
   const bindRef = useLatestRef(bind)
   const cursorTargetCleanupRef = React.useRef<(() => void) | null>(null)
@@ -299,6 +299,22 @@ function ContentViewportPane({
           scheduleFallbackPreviewHide()
         }}
         onNativeRetainedPreviewHidden={handleNativeRetainedPreviewHidden}
+        onHtmlFullscreenChange={(fullscreen) => {
+          logBrowserCellDebug('[H18][H19] content-viewport html fullscreen callback', {
+            webContentsId: webContents.id,
+            fullscreen,
+            webContentsUrl: webContents.url,
+            cellUrl: cellUrl ?? null,
+          })
+          void requestContentViewHtmlFullscreenSync({
+            webContentsId: webContents.id,
+            fullscreen,
+            source: 'contentview-element',
+            url: webContents.url || cellUrl,
+          }).catch((error) => {
+            console.warn('[browser-shell] contentview HTML fullscreen sync failed', error)
+          })
+        }}
         onGuestFocus={onGuestFocus}
         onBindError={(error) => {
           console.error('[browser-shell] content viewport bind failed', error)
@@ -306,6 +322,7 @@ function ContentViewportPane({
         allowchromehistory="true"
         allowchromesettings="true"
         allowchromewebui="true"
+        auto-close-window-on-empty={autoCloseWindowOnEmpty ? '' : undefined}
         useragent={DEFAULT_USER_AGENT || undefined}
         style={{
           ...splitCellContentStyle,

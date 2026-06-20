@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import test from 'node:test'
+
+const solRoot = resolve(import.meta.dirname, '../..')
+
+function readSolSource(relativePath: string): string {
+  return readFileSync(resolve(solRoot, relativePath), 'utf8')
+}
+
+function readRepoSource(relativePath: string): string {
+  return readFileSync(resolve(solRoot, '..', relativePath), 'utf8')
+}
+
+test('electron fork new-window events surface Chromium window features', () => {
+  const mojomSource = readRepoSource('electron-dev/src/electron/shell/common/api/electron_api_contents_view.mojom')
+  const webContentsNativeSource = readRepoSource('electron-dev/src/electron/shell/renderer/api/electron_api_web_contents_native.cc')
+  const contentViewElementSource = readRepoSource('electron-dev/src/electron/shell/renderer/api/electron_api_contents_view_element.cc')
+  const contentViewTypesSource = readRepoSource('electron-dev/src/electron/npm/contentview-element.d.ts')
+  const tabManagerSource = readSolSource('src/renderer/features/tabs/runtime/tab-manager.ts')
+
+  assert.match(mojomSource, /OnNewWindow\([\s\S]*mojo_base\.mojom\.Value window_features/)
+  assert.match(webContentsNativeSource, /d\.Set\("windowFeatures", std::move\(window_features\)\)/)
+  assert.match(contentViewElementSource, /detail\.Set\("windowFeatures", window_features\.Clone\(\)\)/)
+  assert.match(contentViewTypesSource, /interface ContentViewWindowFeatures/)
+  assert.match(contentViewTypesSource, /windowFeatures\?: ContentViewWindowFeatures/)
+  assert.match(tabManagerSource, /popupWindowFeaturesFromEvent\(popupEvent\.windowFeatures\)/)
+  assert.match(tabManagerSource, /windowFeatures,/)
+})
+
+test('page popups are created as standalone sign-in windows', () => {
+  const mainSource = readSolSource('src/main/index.ts')
+
+  assert.match(mainSource, /function openPagePopupWindow/)
+  assert.match(mainSource, /pagePopupTitleForUrl\(url\)/)
+  assert.match(mainSource, /mode: 'page-popup'/)
+  assert.match(mainSource, /chromeStyle: 'page-popup'/)
+  assert.match(mainSource, /title: popupTitle/)
+  assert.match(mainSource, /windowFeatures: request\.windowFeatures/)
+  assert.match(mainSource, /createdWindow\.setTitle\(popupTitle\)/)
+  assert.match(mainSource, /popupWindow\.setMinimumSize\(PAGE_POPUP_MIN_WIDTH, PAGE_POPUP_MIN_HEIGHT\)/)
+  assert.match(mainSource, /getPagePopupWindowBounds\(sourceWindow, request\.windowFeatures\)/)
+  assert.match(mainSource, /installPagePopupCompletionMonitor\(\{/)
+  assert.match(mainSource, /installPagePopupTitleMonitor\(\{/)
+  assert.match(mainSource, /applyTrafficLightPositionForPagePopup\(createdWindow\)/)
+  assert.match(mainSource, /applyTrafficLightPositionForPagePopup\(popupWindow\)/)
+  assert.match(mainSource, /queuePendingTabAdoption\(popupWindow/)
+})
+
+test('page popups close after explicit auth callback completion', () => {
+  const mainSource = readSolSource('src/main/index.ts')
+  const preloadSource = readSolSource('src/preload/lib/browser-shell.ts')
+  const globalSource = readSolSource('src/renderer/global.d.ts')
+  const tabsContextSource = readSolSource('src/renderer/features/tabs/context/tabs-context.tsx')
+
+  assert.match(mainSource, /pagePopupCompletionTargetForUrl\(url\)/)
+  assert.match(mainSource, /isPagePopupCompletionUrl\(completionUrl, completionTarget\)/)
+  assert.match(mainSource, /PAGE_POPUP_COMPLETED_EVENT/)
+  assert.match(mainSource, /PAGE_POPUP_COMPLETION_CLOSE_DELAY_MS/)
+  assert.match(mainSource, /focusPagePopupSourceWindow\(sourceWindowId\)/)
+  assert.match(mainSource, /popupWindow\.close\(\)/)
+  assert.match(preloadSource, /onPagePopupCompleted/)
+  assert.match(globalSource, /onPagePopupCompleted/)
+  assert.match(tabsContextSource, /onPagePopupCompleted\(\(event\) =>/)
+  assert.match(tabsContextSource, /switchRuntimeTab\(sourceTabId\)/)
+})
+
+test('page-popup renderer shell uses compact browser chrome without using sidebar layout', () => {
+  const appSource = readSolSource('src/renderer/app/App.tsx')
+  const stylesSource = readSolSource('src/renderer/shared/styles/browser-shell.css')
+  const windowOptionsSource = readSolSource('src/main/windows/browser-window-options.ts')
+
+  assert.match(appSource, /const isPagePopupWindow = windowContext\.mode === 'page-popup'/)
+  assert.match(appSource, /data-tab-layout=\{isStandaloneWindow \? 'top' : tabLayout\}/)
+  assert.match(appSource, /!isStandaloneWindow && isSidebar[\s\S]*\? 'window-content window-content--sidebar'/)
+  assert.match(appSource, /chromeVisible=\{!isPwaWindow\}/)
+  assert.match(appSource, /chromeVariant=\{isPagePopupWindow \? 'page-popup' : 'browser'\}/)
+  assert.match(appSource, /closeWindowOnLastTab=\{isPagePopupWindow\}/)
+  assert.match(appSource, /showSidebarToggle=\{!isStandaloneWindow && isSidebar\}/)
+  assert.match(appSource, /rightContent=\{[\s\S]*isPwaWindow[\s\S]*isPagePopupWindow[\s\S]*\? undefined/)
+  assert.doesNotMatch(appSource, /window-titlebar--page-popup/)
+  assert.match(windowOptionsSource, /chromeStyle: BrowserWindowChromeStyle = 'browser'/)
+  assert.match(windowOptionsSource, /isPagePopup[\s\S]*\? \{ frame: true \}/)
+  assert.match(windowOptionsSource, /candidate\.setWindowButtonPosition\(null\)/)
+  assert.match(windowOptionsSource, /applyTrafficLightPositionForPagePopup/)
+  assert.match(
+    readSolSource('src/renderer/features/shell/components/browser-top-bar.tsx'),
+    /!isPagePopupChrome \? \([\s\S]*<NavArrowButton[\s\S]*<ReloadButton/,
+  )
+  assert.match(
+    readSolSource('src/renderer/features/navigation/components/address-bar.tsx'),
+    /chromeVariant\?: 'browser' \| 'page-popup'/,
+  )
+  assert.match(
+    readSolSource('src/renderer/features/navigation/components/address-bar.tsx'),
+    /if \(isPagePopupChrome\) return false[\s\S]*nativeOmnibarOpenRef\.current/,
+  )
+  assert.match(
+    readSolSource('src/renderer/features/navigation/components/address-bar.tsx'),
+    /tabIndex=\{isPagePopupChrome \? -1 : undefined\}/,
+  )
+  assert.match(
+    readSolSource('src/renderer/features/navigation/components/address-bar.tsx'),
+    /!isPagePopupChrome && siteMenuAvailable/,
+  )
+  assert.doesNotMatch(
+    readSolSource('src/renderer/features/navigation/components/address-bar.tsx'),
+    /isPagePopupChrome && siteMenuAvailable \? \(/,
+  )
+  assert.match(
+    readSolSource('src/renderer/features/navigation/components/address-bar-overlays.tsx'),
+    /variant === 'page-popup' \? 'pl-3\.5 pr-3'/,
+  )
+  assert.match(
+    readSolSource('src/renderer/features/navigation/components/address-bar-overlays.tsx'),
+    /formatPagePopupUrl/,
+  )
+  assert.match(
+    readSolSource('src/renderer/features/shell/components/browser-split-cell.tsx'),
+    /frame\.chromeVisible \? \([\s\S]*<BrowserCellTopBar \/>/,
+  )
+
+  assert.doesNotMatch(stylesSource, /\.window-frame\[data-app-mode='page-popup'\] \.browser-top-bar\s*\{\s*display: none;/)
+  assert.match(stylesSource, /\.browser-top-bar--page-popup/)
+  assert.match(
+    stylesSource,
+    /\.window-frame\[data-app-mode='page-popup'\] \.window-content\s*\{\s*padding: 0;/,
+  )
+  assert.match(
+    stylesSource,
+    /\.window-frame\[data-app-mode='page-popup'\] \.browser-split-content\s*\{\s*border-radius: 0;/,
+  )
+})

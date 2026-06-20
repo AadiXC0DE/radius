@@ -50,6 +50,7 @@ function DiffViewerIcon({ className }: { className?: string }) {
 }
 
 interface BrowserTopBarProps {
+  variant?: 'browser' | 'page-popup'
   displayTitle?: string | null
   displaySubtitle?: string | null
   displayPathLabel?: string | null
@@ -120,6 +121,7 @@ function SidebarToggleIcon({ className }: { className?: string }) {
 }
 
 export default function BrowserTopBar({
+  variant = 'browser',
   displayTitle = null,
   displaySubtitle = null,
   displayPathLabel = null,
@@ -173,8 +175,9 @@ export default function BrowserTopBar({
   shortcutsEnabled = true,
   newtabBookmarkItems,
 }: BrowserTopBarProps) {
+  const isPagePopupChrome = variant === 'page-popup'
   const newtabBookmarks = newtabBookmarkItems ?? []
-  const showNewtabBookmarksBar = typeof newtabBookmarkItems !== 'undefined'
+  const showNewtabBookmarksBar = !isPagePopupChrome && typeof newtabBookmarkItems !== 'undefined'
   const reloadAddressBar = React.useCallback(() => {
     onReload()
   }, [onReload])
@@ -231,7 +234,9 @@ export default function BrowserTopBar({
   return (
     <>
       <div
-        className={`browser-top-bar relative z-10 w-full overflow-visible rounded-t-md py-[3px] transition-all duration-200 ease-in-out ${
+        className={`browser-top-bar ${
+          isPagePopupChrome ? 'browser-top-bar--page-popup' : ''
+        } relative z-10 w-full overflow-visible rounded-t-md py-[3px] transition-all duration-200 ease-in-out ${
           showNewtabBookmarksBar ? '' : 'border-b'
         }`}
         style={{
@@ -240,8 +245,12 @@ export default function BrowserTopBar({
         }}
         onPointerDown={handleTopBarPointerDown}
       >
-        <div className="flex items-center gap-1.5 px-1.5">
-        {showSidebarToggle && onToggleSidebar ? (
+        <div
+          className={`browser-top-bar__controls flex items-center gap-1.5 px-1.5 ${
+            isPagePopupChrome ? 'browser-top-bar__controls--page-popup' : ''
+          }`}
+        >
+        {!isPagePopupChrome && showSidebarToggle && onToggleSidebar ? (
           <Tooltip title="Toggle Sidebar" shortcutId="sidebar.toggle">
             <button
               type="button"
@@ -254,36 +263,40 @@ export default function BrowserTopBar({
             </button>
           </Tooltip>
         ) : null}
-        <Tooltip title="Click to go back" shortcutId="nav.back">
-          <NavArrowButton
-            direction="back"
-            disabled={!canGoBack}
-            onClick={goBack}
-            onShowHistoryMenu={showNavigationHistoryMenu}
-            aria-label="Back"
-          />
-        </Tooltip>
-        <Tooltip title="Click to go forward" shortcutId="nav.forward">
-          <NavArrowButton
-            direction="forward"
-            disabled={!canGoForward}
-            onClick={goForward}
-            onShowHistoryMenu={showNavigationHistoryMenu}
-            aria-label="Forward"
-          />
-        </Tooltip>
+        {!isPagePopupChrome ? (
+          <>
+            <Tooltip title="Click to go back" shortcutId="nav.back">
+              <NavArrowButton
+                direction="back"
+                disabled={!canGoBack}
+                onClick={goBack}
+                onShowHistoryMenu={showNavigationHistoryMenu}
+                aria-label="Back"
+              />
+            </Tooltip>
+            <Tooltip title="Click to go forward" shortcutId="nav.forward">
+              <NavArrowButton
+                direction="forward"
+                disabled={!canGoForward}
+                onClick={goForward}
+                onShowHistoryMenu={showNavigationHistoryMenu}
+                aria-label="Forward"
+              />
+            </Tooltip>
 
-        {isLoading ? (
-          <Tooltip title="Stop loading" shortcutId="nav.stop">
-            <button type="button" className={iconButtonClass(false)} onClick={reloadAddressBar} aria-label="Stop">
-              <X className="size-[17px]" />
-            </button>
-          </Tooltip>
-        ) : (
-          <Tooltip title="Reload this page" shortcutId="tabs.reload">
-            <ReloadButton onReload={reloadAddressBar} />
-          </Tooltip>
-        )}
+            {isLoading ? (
+              <Tooltip title="Stop loading" shortcutId="nav.stop">
+                <button type="button" className={iconButtonClass(false)} onClick={reloadAddressBar} aria-label="Stop">
+                  <X className="size-[17px]" />
+                </button>
+              </Tooltip>
+            ) : (
+              <Tooltip title="Reload this page" shortcutId="tabs.reload">
+                <ReloadButton onReload={reloadAddressBar} />
+              </Tooltip>
+            )}
+          </>
+        ) : null}
 
         <div className="min-w-0 flex-1">
           <BrowserFrameBenchmarkProfiler id="AddressBar">
@@ -321,14 +334,21 @@ export default function BrowserTopBar({
               onSwitchToTab={onSwitchToTab}
               onSplitWithTab={onSplitWithTab}
               onSplitWithNewTab={onSplitWithNewTab}
+              chromeVariant={isPagePopupChrome ? 'page-popup' : 'browser'}
+              alwaysShowSiteInfo={isPagePopupChrome}
+              showInstallAction={!isPagePopupChrome}
+              showBookmarkAction={!isPagePopupChrome}
+              showSplitAction={!isPagePopupChrome}
               shortcutsEnabled={shortcutsEnabled}
             />
           </BrowserFrameBenchmarkProfiler>
         </div>
-        <BrowserFrameBenchmarkProfiler id="ExtensionActionToolbar">
-          <ExtensionActionToolbar tab={extensionActionTab} onOpenUrl={onSubmit} />
-        </BrowserFrameBenchmarkProfiler>
-        {showTerminalToggleButton ? (
+        {!isPagePopupChrome ? (
+          <BrowserFrameBenchmarkProfiler id="ExtensionActionToolbar">
+            <ExtensionActionToolbar tab={extensionActionTab} onOpenUrl={onSubmit} />
+          </BrowserFrameBenchmarkProfiler>
+        ) : null}
+        {!isPagePopupChrome && showTerminalToggleButton ? (
           <Tooltip
             title="Toggle terminal"
             shortcutId="terminal.toggle"
@@ -344,7 +364,7 @@ export default function BrowserTopBar({
             </button>
           </Tooltip>
         ) : null}
-        {onToggleDiffPanel ? (
+        {!isPagePopupChrome && onToggleDiffPanel ? (
           <Tooltip title="View diffs">
             <button
               type="button"
@@ -356,7 +376,7 @@ export default function BrowserTopBar({
             </button>
           </Tooltip>
         ) : null}
-        {onToggleChatPanel ? (
+        {!isPagePopupChrome && onToggleChatPanel ? (
           <Tooltip title="Open chat">
             <button
               type="button"
@@ -382,7 +402,7 @@ export default function BrowserTopBar({
             className="h-7 w-[68px] shrink-0"
           />
         ) : null}
-        {showSplitClose && onCloseSplit ? (
+        {!isPagePopupChrome && showSplitClose && onCloseSplit ? (
           <Tooltip title="Close split tab">
             <button
               type="button"

@@ -29,7 +29,6 @@ import {
   createSkillSlashCommandSuggestion,
 } from '@renderer/features/chat/input/browser-shell-skill-suggestion'
 import { ProjectGitBlockedCheckoutModal } from '@renderer/features/project-git/components/project-git-blocked-checkout-modal'
-import { ProjectGitBranchMenu } from '@renderer/features/project-git/components/project-git-branch-menu'
 import { ProjectGitCommitCheckoutModal } from '@renderer/features/project-git/components/project-git-commit-checkout-modal'
 import { ProjectGitCreateBranchModal } from '@renderer/features/project-git/components/project-git-create-branch-modal'
 import {
@@ -61,7 +60,9 @@ import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-vie
 import { NewtabMenuAnchor } from './components/newtab-menu-anchor'
 import { NewtabModelMenu } from './components/newtab-model-menu'
 import { ProjectDropdown } from './components/project-dropdown'
+import { ProjectGitBranchMenuPortal } from './components/project-git-branch-menu-portal'
 import { SolLogoMark } from './components/SolLogoMark'
+import { logNewtabSplitDebug, summarizeDebugElement } from './debug-log'
 import {
   DEFAULT_INTELLIGENCE_OPTION,
   DEFAULT_MODEL_OPTION,
@@ -99,10 +100,6 @@ import { useProjectBranchWorkflow } from '../shared/use-project-branch-workflow'
 
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
 const NEWTAB_INPUT_PLACEHOLDER = 'Ask anything. / for skills, @ for plugins or files'
-const BRANCH_MENU_WIDTH = 296
-const BRANCH_MENU_HEIGHT = 286
-const MENU_VIEWPORT_PADDING = 8
-const MENU_VERTICAL_GAP = 6
 const NEWTAB_TERMINAL_HEIGHT_PX = 280
 
 type NewtabAttachedFile = {
@@ -145,10 +142,6 @@ function readNewtabModelCatalog(
 
 function createAttachedFileId(): string {
   return `newtab-file-${crypto.randomUUID()}`
-}
-
-function clampMenuPosition(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), Math.max(min, max))
 }
 
 function getProjectLabel(projectPath: string): string {
@@ -406,9 +399,24 @@ export default function NewTab() {
   const inputRef = React.useRef<NewtabEditorHandle | null>(null)
   const projectTriggerRef = React.useRef<HTMLButtonElement | null>(null)
   const branchTriggerRef = React.useRef<HTMLButtonElement | null>(null)
-  const [branchMenuStyle, setBranchMenuStyle] = React.useState<React.CSSProperties | null>(null)
   const [modelMenuFocusRequest, setModelMenuFocusRequest] = React.useState(0)
   const { activeMenu, cardRef, portalOwnerId, toggleMenu, closeMenu } = useNewtabMenuState()
+  const logProjectTriggerEvent = React.useCallback((
+    event: React.MouseEvent<HTMLButtonElement> | React.PointerEvent<HTMLButtonElement>,
+  ) => {
+    logNewtabSplitDebug('project-trigger', 'H9', event.type, {
+      activeMenu,
+      portalOwnerId,
+      button: 'button' in event ? event.button : null,
+      clientX: Math.round(event.clientX),
+      clientY: Math.round(event.clientY),
+      isTrusted: event.nativeEvent.isTrusted,
+      target: summarizeDebugElement(event.target),
+      currentTarget: summarizeDebugElement(event.currentTarget),
+      elementFromPoint: summarizeDebugElement(document.elementFromPoint(event.clientX, event.clientY)),
+      trigger: summarizeDebugElement(projectTriggerRef.current),
+    })
+  }, [activeMenu, portalOwnerId])
   const {
     branchOptions,
     branchNames,
@@ -800,46 +808,6 @@ export default function NewTab() {
     toggleMenu('branch')
   }, [refreshBranches, toggleMenu])
 
-  const updateBranchMenuPosition = React.useCallback(() => {
-    const trigger = branchTriggerRef.current
-    if (!trigger) {
-      setBranchMenuStyle(null)
-      return
-    }
-
-    const rect = trigger.getBoundingClientRect()
-    const maxHeight = Math.max(72, window.innerHeight - (MENU_VIEWPORT_PADDING * 2))
-    const visibleHeight = Math.min(BRANCH_MENU_HEIGHT, maxHeight)
-    setBranchMenuStyle({
-      position: 'fixed',
-      left: clampMenuPosition(rect.left, MENU_VIEWPORT_PADDING, window.innerWidth - BRANCH_MENU_WIDTH - MENU_VIEWPORT_PADDING),
-      right: 'auto',
-      top: clampMenuPosition(
-        rect.bottom + MENU_VERTICAL_GAP,
-        MENU_VIEWPORT_PADDING,
-        window.innerHeight - visibleHeight - MENU_VIEWPORT_PADDING,
-      ),
-      width: BRANCH_MENU_WIDTH,
-      maxHeight,
-      overflowY: 'auto',
-    })
-  }, [])
-
-  React.useLayoutEffect(() => {
-    if (activeMenu !== 'branch') {
-      setBranchMenuStyle(null)
-      return undefined
-    }
-
-    updateBranchMenuPosition()
-    window.addEventListener('resize', updateBranchMenuPosition)
-    window.addEventListener('scroll', updateBranchMenuPosition, true)
-    return () => {
-      window.removeEventListener('resize', updateBranchMenuPosition)
-      window.removeEventListener('scroll', updateBranchMenuPosition, true)
-    }
-  }, [activeMenu, updateBranchMenuPosition])
-
   const modelTriggerLabel = compactModelLabel(effectiveModelLabel)
   const intelligenceTriggerLabel = intelligenceLabelForId(effectiveIntelligenceLevel)
   const newtabCardClassName = [
@@ -1020,7 +988,12 @@ export default function NewTab() {
                   ref={projectTriggerRef}
                   type="button"
                   className="newtab-bottom-control newtab-project-control"
-                  onClick={() => toggleMenu('project')}
+                  onPointerDown={logProjectTriggerEvent}
+                  onMouseDown={logProjectTriggerEvent}
+                  onClick={(event) => {
+                    logProjectTriggerEvent(event)
+                    toggleMenu('project')
+                  }}
                   aria-expanded={activeMenu === 'project'}
                   aria-haspopup="menu"
                   title={projectTriggerLabel}
@@ -1063,19 +1036,20 @@ export default function NewTab() {
                     <span>{currentBranch}</span>
                     <ChevronDown size={14} strokeWidth={1.8} />
                   </button>
-                  {activeMenu === 'branch' ? (
-                    <ProjectGitBranchMenu
-                      branches={branchOptions}
-                      classPrefix="newtab-branch"
-                      currentBranch={currentBranch}
-                      pendingBranchName={pendingBranchName}
-                      style={branchMenuStyle ?? undefined}
-                      onSelect={selectBranch}
-                      onCreateBranch={openCreateBranch}
-                      onClose={closeMenu}
-                      onRetry={refreshBranches}
-                    />
-                  ) : null}
+                  <ProjectGitBranchMenuPortal
+                    isOpen={activeMenu === 'branch'}
+                    triggerRef={branchTriggerRef}
+                    branches={branchOptions}
+                    classPrefix="newtab-branch"
+                    currentBranch={currentBranch}
+                    pendingBranchName={pendingBranchName}
+                    menuId="branch"
+                    portalOwnerId={portalOwnerId}
+                    onSelect={selectBranch}
+                    onCreateBranch={openCreateBranch}
+                    onClose={closeMenu}
+                    onRetry={refreshBranches}
+                  />
                 </div>
               ) : null}
             </div>

@@ -374,6 +374,19 @@ function summaryFilesEqual(
     && (left.changedBytes ?? null) === (right.changedBytes ?? null)
     && (left.maxChangedLineBytes ?? null) === (right.maxChangedLineBytes ?? null)
     && Boolean(left.tooLarge) === Boolean(right.tooLarge)
+    && patchHunkStatsEqual(left.patchHunkStats ?? null, right.patchHunkStats ?? null)
+}
+
+function patchHunkStatsEqual(
+  left: ProjectGitBranchDiffEnumerateFile['patchHunkStats'] | null,
+  right: ProjectGitBranchDiffEnumerateFile['patchHunkStats'] | null,
+): boolean {
+  if (left === right) return true
+  if (!left || !right) return false
+  return left.patchBytes === right.patchBytes
+    && left.hunkCount === right.hunkCount
+    && left.lineRowCount === right.lineRowCount
+    && left.separatorCount === right.separatorCount
 }
 
 export function calculateSummaryTotals(files: ProjectGitBranchDiffEnumerateFile[]): DiffTotals {
@@ -679,6 +692,9 @@ export function determineInitialLoadState(
       maxChangedLineBytes: file.maxChangedLineBytes ?? null,
     })
   }
+  if (willExceedAutoPreviewByteLimit(file)) {
+    return { kind: 'deferred', reason: 'content-size', canLoad: true }
+  }
   if (shouldAutoLoadBody) {
     return { kind: 'pending' }
   }
@@ -795,12 +811,18 @@ export function selectAutoLoadFileIndexes(files: ProjectGitBranchDiffEnumerateFi
 }
 
 function isAutoLoadCandidate(file: ProjectGitBranchDiffEnumerateFile): boolean {
-  if (file.isBinary || !file.hasLineStats) return false
+  if (file.isBinary || file.tooLarge || !file.hasLineStats) return false
+  if (willExceedAutoPreviewByteLimit(file)) return false
   return getChangedLineCount(file) <= AUTO_LOAD_MAX_CHANGED_LINES_PER_FILE
 }
 
 function getChangedLineCount(file: Pick<ProjectGitBranchDiffEnumerateFile, 'additions' | 'deletions'>): number {
   return file.additions + file.deletions
+}
+
+function willExceedAutoPreviewByteLimit(file: ProjectGitBranchDiffEnumerateFile): boolean {
+  const byteCount = file.patchHunkStats?.patchBytes ?? file.changedBytes ?? null
+  return byteCount !== null && byteCount > AUTO_LOAD_MAX_CONTENT_BYTES
 }
 
 export function makeFileBodyBatchKey(target: DiffTarget): string {

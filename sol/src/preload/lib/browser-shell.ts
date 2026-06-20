@@ -85,9 +85,7 @@ import {
   type BrowserShortcutTriggerEvent,
 } from '@shared/shortcuts/contracts'
 import {
-  WINDOW_CONTROLS_SET_CONTENTVIEW_HTML_FULLSCREEN_CHANNEL,
   WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
-  type BrowserShellContentViewHtmlFullscreenRequest,
 } from '@shared/window-controls/contracts'
 import {
   FIND_IN_PAGE_EVENT_CHANNEL,
@@ -131,7 +129,9 @@ import {
   type RepostFormDialogResponse,
 } from '@shared/navigation/contracts'
 import {
+  CHOOSERS_HIDE_DIALOG_CHANNEL,
   CHOOSERS_SHOW_DIALOG_CHANNEL,
+  CHOOSERS_UPDATE_DIALOG_CHANNEL,
   type BrowserShellChooserDialogRequest,
   type BrowserShellChooserDialogResponse,
 } from '@shared/choosers/contracts'
@@ -241,9 +241,22 @@ import {
   type OpenUrlInTabRequest,
 } from '@shared/tabs/open-url-in-tab'
 import {
+  PAGE_POPUP_COMPLETED_EVENT,
+  PAGE_POPUP_OPEN_WINDOW_CHANNEL,
+  type BrowserShellOpenPagePopupWindowRequest,
+  type BrowserShellOpenPagePopupWindowResponse,
+  type BrowserShellPagePopupCompletedEvent,
+} from '@shared/tabs/page-popup'
+import {
+  SPLIT_CONTENTVIEW_CLICK_THROUGH_CHANNEL,
+  type SplitContentViewClickThroughRequest,
+  type SplitContentViewClickThroughResponse,
+} from '@shared/tabs/split-contentview-input'
+import {
   DOWNLOADS_CANCEL_CHANNEL,
   DOWNLOADS_CLEAR_CHANNEL,
   DOWNLOADS_CLOSE_NATIVE_POPOVER_CHANNEL,
+  DOWNLOADS_EVENT,
   DOWNLOADS_FILE_ICON_CHANNEL,
   DOWNLOADS_IS_NATIVE_AVAILABLE_CHANNEL,
   DOWNLOADS_LIST_CHANNEL,
@@ -263,6 +276,7 @@ import {
   DOWNLOADS_UPDATED_EVENT,
   type DownloadActionResponse,
   type DownloadTestActionLogEntry,
+  type DownloadsEventPayload,
   type DownloadsBrowserSurface,
   type DownloadsClearResponse,
   type DownloadsListResponse,
@@ -727,6 +741,68 @@ function onOpenChatFromHistory(callback: (request: ChatConversationOpenFromHisto
   }
 }
 
+function tracePermissionSitePreload(
+  message: string,
+  data: Record<string, unknown> = {},
+): void {
+  console.info('[permission-site-trace][sol.preload.browser-shell]', message, data)
+}
+
+function summarizePermissionPopoverRequest(
+  request: PermissionPopoverRequest,
+): Record<string, unknown> {
+  return {
+    kind: request?.kind,
+    host: request?.host,
+    anchorRect: request?.anchorRect,
+    browserSurface: request?.browserSurface
+      ? {
+        type: request.browserSurface.type,
+        permissionKind: request.browserSurface.permissionKind,
+        anchorHint: request.browserSurface.anchorHint,
+        ownerTabId: request.browserSurface.ownerTabId,
+        ownerWindowId: request.browserSurface.ownerWindowId,
+      }
+      : undefined,
+  }
+}
+
+function summarizeChooserRequest(
+  request: BrowserShellChooserDialogRequest,
+): Record<string, unknown> {
+  return {
+    promptId: request?.promptId,
+    kind: request?.kind,
+    origin: request?.origin,
+    deviceCount: request?.devices?.length ?? 0,
+    certificateCount: request?.certificates?.length ?? 0,
+  }
+}
+
+function summarizeFileDialogRequest(
+  request: BrowserShellFileDialogRequest,
+): Record<string, unknown> {
+  return {
+    kind: request?.kind,
+    origin: request?.origin,
+    mode: request?.mode,
+    multiple: request?.multiple,
+    acceptCount: request?.accept?.length ?? 0,
+    typeCount: request?.types?.length ?? 0,
+    hasDefaultFileName: Boolean(request?.defaultFileName),
+    hasSuggestedName: Boolean(request?.suggestedName),
+    hasStartIn: Boolean(request?.startIn),
+    hasHandlePath: Boolean(request?.handlePath),
+  }
+}
+
+function recordSplitContentViewPreloadDebug(
+  _location: string,
+  _message: string,
+  _data: Record<string, unknown> = {},
+  _runId = 'manual-sol-split-input',
+): void {}
+
 export const browserShell = {
   debugLog: (payload: BrowserShellDebugLogPayload) => {
     return ipcRenderer.invoke(DEBUG_LOG_RECORD_CHANNEL, payload) as Promise<boolean>
@@ -748,6 +824,52 @@ export const browserShell = {
   },
   consumePendingTabTearOut: () => {
     return ipcRenderer.invoke(TEAROUT_CONSUME_PENDING_CHANNEL) as Promise<PendingTearOutAdoption | null>
+  },
+  openPagePopupWindow: (request: BrowserShellOpenPagePopupWindowRequest) => {
+    return ipcRenderer.invoke(PAGE_POPUP_OPEN_WINDOW_CHANNEL, request) as Promise<BrowserShellOpenPagePopupWindowResponse>
+  },
+  dispatchSplitContentViewClickThrough: (request: SplitContentViewClickThroughRequest) => {
+    const runId = request.runId || 'manual-sol-split-input'
+    recordSplitContentViewPreloadDebug(
+      'invoke',
+      'Renderer invoked split contentview click-through IPC',
+      { request },
+      runId,
+    )
+    return (ipcRenderer.invoke(
+      SPLIT_CONTENTVIEW_CLICK_THROUGH_CHANNEL,
+      request,
+    ) as Promise<SplitContentViewClickThroughResponse>)
+      .then((response) => {
+        recordSplitContentViewPreloadDebug(
+          'response',
+          'Main process returned split contentview click-through response',
+          { request, response },
+          runId,
+        )
+        return response
+      })
+      .catch((error: unknown) => {
+        recordSplitContentViewPreloadDebug(
+          'error',
+          'Split contentview click-through IPC rejected',
+          {
+            error: error instanceof Error ? error.message : String(error),
+            request,
+          },
+          runId,
+        )
+        throw error
+      })
+  },
+  onPagePopupCompleted: (callback: (event: BrowserShellPagePopupCompletedEvent) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: BrowserShellPagePopupCompletedEvent) => {
+      callback(payload)
+    }
+    ipcRenderer.on(PAGE_POPUP_COMPLETED_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(PAGE_POPUP_COMPLETED_EVENT, handler)
+    }
   },
   hasPendingTabTearOut: () => {
     return ipcRenderer.sendSync(TEAROUT_HAS_PENDING_CHANNEL) as boolean
@@ -1043,12 +1165,6 @@ export const browserShell = {
       visible,
     ) as Promise<boolean>
   },
-  setContentViewHtmlFullscreen: (request: BrowserShellContentViewHtmlFullscreenRequest) => {
-    return ipcRenderer.invoke(
-      WINDOW_CONTROLS_SET_CONTENTVIEW_HTML_FULLSCREEN_CHANNEL,
-      request,
-    ) as Promise<boolean>
-  },
   onSettingsPreferencesUpdated: (callback: (preferences: Record<string, unknown>) => void) => {
     const handler = (_event: IpcRendererEvent, preferences: Record<string, unknown>) => {
       callback(preferences)
@@ -1068,13 +1184,50 @@ export const browserShell = {
     ) as Promise<BrowserShellJavaScriptDialogResponse>
   },
   showChooserDialog: (request: BrowserShellChooserDialogRequest) => {
-    return ipcRenderer.invoke(
+    tracePermissionSitePreload('showChooserDialog invoke', summarizeChooserRequest(request))
+    const pending = ipcRenderer.invoke(
       CHOOSERS_SHOW_DIALOG_CHANNEL,
       request,
     ) as Promise<BrowserShellChooserDialogResponse>
+    return pending.then((response) => {
+      tracePermissionSitePreload('showChooserDialog resolved', {
+        kind: request?.kind,
+        action: response?.action,
+      })
+      return response
+    })
+  },
+  updateChooserDialog: (promptId: string, request: BrowserShellChooserDialogRequest) => {
+    tracePermissionSitePreload('updateChooserDialog invoke', {
+      promptId,
+      ...summarizeChooserRequest(request),
+    })
+    return ipcRenderer.invoke(
+      CHOOSERS_UPDATE_DIALOG_CHANNEL,
+      promptId,
+      request,
+    ) as Promise<boolean>
+  },
+  hideChooserDialog: (promptId: string) => {
+    tracePermissionSitePreload('hideChooserDialog invoke', { promptId })
+    return ipcRenderer.invoke(CHOOSERS_HIDE_DIALOG_CHANNEL, promptId) as Promise<boolean>
   },
   showFileDialog: (request: BrowserShellFileDialogRequest) => {
-    return ipcRenderer.invoke(FILE_DIALOG_SHOW_CHANNEL, request) as Promise<BrowserShellFileDialogResponse>
+    tracePermissionSitePreload('showFileDialog invoke', summarizeFileDialogRequest(request))
+    const pending = ipcRenderer.invoke(FILE_DIALOG_SHOW_CHANNEL, request) as Promise<BrowserShellFileDialogResponse>
+    return pending.then((response) => {
+      tracePermissionSitePreload('showFileDialog resolved', {
+        kind: request?.kind,
+        action: response?.action,
+        pathCount: response?.action === 'select-paths'
+          ? response.paths.length
+          : response?.action === 'select-path'
+            ? 1
+            : 0,
+        decision: response?.action === 'decision' ? response.decision : undefined,
+      })
+      return response
+    })
   },
   showExternalProtocolDialog: (request: ExternalProtocolDialogRequest) => {
     return ipcRenderer.invoke(
@@ -1356,13 +1509,27 @@ export const browserShell = {
     },
   },
   showPermissionPopover: (request: PermissionPopoverRequest) => {
-    return ipcRenderer.invoke(
+    tracePermissionSitePreload('showPermissionPopover invoke', summarizePermissionPopoverRequest(request))
+    const pending = ipcRenderer.invoke(
       PERMISSIONS_SHOW_PROMPT_CHANNEL,
       request,
     ) as Promise<PermissionPopoverDecision>
+    return pending.then((decision) => {
+      tracePermissionSitePreload('showPermissionPopover resolved', {
+        kind: request?.kind,
+        host: request?.host,
+        decision,
+      })
+      return decision
+    })
   },
   hidePermissionPopover: () => {
-    return ipcRenderer.invoke(PERMISSIONS_HIDE_PROMPT_CHANNEL) as Promise<boolean>
+    tracePermissionSitePreload('hidePermissionPopover invoke')
+    const pending = ipcRenderer.invoke(PERMISSIONS_HIDE_PROMPT_CHANNEL) as Promise<boolean>
+    return pending.then((ok) => {
+      tracePermissionSitePreload('hidePermissionPopover resolved', { ok })
+      return ok
+    })
   },
 
   showBookmarkPopover: (request: BookmarkPopoverShowRequest) => {
@@ -1686,6 +1853,15 @@ export const browserShell = {
       ipcRenderer.on(DOWNLOADS_REMOVED_EVENT, handler)
       return () => {
         ipcRenderer.removeListener(DOWNLOADS_REMOVED_EVENT, handler)
+      }
+    },
+    onDownloadEvent: (callback: (payload: DownloadsEventPayload) => void) => {
+      const handler = (_event: IpcRendererEvent, payload: DownloadsEventPayload) => {
+        callback(payload)
+      }
+      ipcRenderer.on(DOWNLOADS_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(DOWNLOADS_EVENT, handler)
       }
     },
     onNativeCleared: (callback: () => void) => {

@@ -25,6 +25,9 @@ export const BrowserShellFrameShell = React.memo(function BrowserShellFrameShell
     <div
       className="browser-frame relative flex h-full w-full flex-col overflow-visible bg-transparent"
       data-split-active={layout.isSplit ? 'true' : 'false'}
+      data-contentview-html-fullscreen={
+        layout.htmlFullscreenWebContentsId !== null ? 'true' : 'false'
+      }
       style={{
         borderRadius:
           'var(--browser-pane-corner-radius, var(--browser-pane-radius-normal, 6px))',
