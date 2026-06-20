@@ -1267,11 +1267,13 @@ test('enumerateBranchDiff ships patch hunk stats that match what Pierre will ren
 
     const twoHunks = enumerated.files.find((entry) => entry.path === 'two-hunks.txt')
     assert.ok(twoHunks?.patchHunkStats, 'expected hunk stats for two-hunks.txt')
+    assert.ok(twoHunks!.patchHunkStats!.patchBytes > 0)
     assert.equal(twoHunks!.patchHunkStats!.hunkCount, 2)
     assert.equal(twoHunks!.patchHunkStats!.separatorCount, 2)
 
     const topHunk = enumerated.files.find((entry) => entry.path === 'top-hunk.txt')
     assert.ok(topHunk?.patchHunkStats, 'expected hunk stats for top-hunk.txt')
+    assert.ok(topHunk!.patchHunkStats!.patchBytes > 0)
     assert.equal(topHunk!.patchHunkStats!.hunkCount, 1)
     assert.equal(topHunk!.patchHunkStats!.separatorCount, 0)
 
@@ -1293,6 +1295,7 @@ test('enumerateBranchDiff ships patch hunk stats that match what Pierre will ren
 
       const stats = file.patchHunkStats
       assert.ok(stats, `expected hunk stats for ${file.path}`)
+      assert.equal(stats!.patchBytes, Buffer.byteLength(body!.patch!, 'utf8'), `${file.path} patchBytes`)
       assert.equal(stats!.hunkCount, metadata!.hunks.length, `${file.path} hunkCount`)
       assert.equal(
         stats!.lineRowCount,

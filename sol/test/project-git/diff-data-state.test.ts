@@ -7,6 +7,7 @@ import type {
 } from '../../src/shared/project-git/contracts.ts'
 
 import {
+  AUTO_LOAD_MAX_CONTENT_BYTES,
   EMPTY_STATE,
   beginLoadingState,
   commitSummaryFailure,
@@ -237,6 +238,39 @@ test('auto-load and initial body policies keep large files deferred or blocked',
       maxChangedLineBytes: 10,
     }).kind,
     'too-large',
+  )
+})
+
+test('byte-sized files that would pause auto preview are deferred before first paint', () => {
+  const changedBytes = AUTO_LOAD_MAX_CONTENT_BYTES + 1
+  const knownContentSize = makeFile({
+    additions: 1,
+    deletions: 0,
+    changedBytes,
+  })
+
+  assert.equal(selectAutoLoadFileIndexes([knownContentSize]).has(0), false)
+  assert.deepEqual(
+    determineInitialLoadState(knownContentSize, { shouldAutoLoadBody: true }),
+    { kind: 'deferred', reason: 'content-size', canLoad: true },
+  )
+
+  const knownPatchSize = makeFile({
+    additions: 1,
+    deletions: 0,
+    changedBytes: null,
+    patchHunkStats: {
+      patchBytes: changedBytes,
+      hunkCount: 1,
+      lineRowCount: 1,
+      separatorCount: 0,
+    },
+  })
+
+  assert.equal(selectAutoLoadFileIndexes([knownPatchSize]).has(0), false)
+  assert.deepEqual(
+    determineInitialLoadState(knownPatchSize, { shouldAutoLoadBody: true }),
+    { kind: 'deferred', reason: 'content-size', canLoad: true },
   )
 })
 
