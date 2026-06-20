@@ -7,7 +7,7 @@ export interface DraftInputPersistenceIdentity {
 
 export interface DraftInputPersistenceValue {
   inputValue: string
-  inputHtmlValue?: string
+  inputHtmlValue?: string | undefined
 }
 
 interface CreateDraftInputPersistenceOptions {
@@ -27,6 +27,16 @@ function cloneIdentity(identity: DraftInputPersistenceIdentity): DraftInputPersi
 }
 
 function cloneValue(value: DraftInputPersistenceValue): DraftInputPersistenceValue {
+  const cloned: DraftInputPersistenceValue = {
+    inputValue: value.inputValue,
+  }
+  if (Object.prototype.hasOwnProperty.call(value, 'inputHtmlValue')) {
+    cloned.inputHtmlValue = value.inputHtmlValue
+  }
+  return cloned
+}
+
+function persistedComparableValue(value: DraftInputPersistenceValue): DraftInputPersistenceValue {
   return {
     inputValue: value.inputValue,
     ...(value.inputHtmlValue ? { inputHtmlValue: value.inputHtmlValue } : {}),
@@ -49,8 +59,10 @@ function sameValue(
   first: DraftInputPersistenceValue,
   second: DraftInputPersistenceValue,
 ): boolean {
-  return first.inputValue === second.inputValue &&
-    (first.inputHtmlValue ?? undefined) === (second.inputHtmlValue ?? undefined)
+  const normalizedFirst = persistedComparableValue(first)
+  const normalizedSecond = persistedComparableValue(second)
+  return normalizedFirst.inputValue === normalizedSecond.inputValue &&
+    (normalizedFirst.inputHtmlValue ?? undefined) === (normalizedSecond.inputHtmlValue ?? undefined)
 }
 
 export function createDraftInputPersistence({

@@ -10,7 +10,7 @@ import {
 type UpdateInputState = (
   scopeId: string,
   conversationId: string,
-  patch: { inputValue?: string; inputHtmlValue?: string },
+  patch: { inputValue?: string; inputHtmlValue?: string | undefined },
 ) => void
 
 interface UseDraftInputResult {
@@ -114,7 +114,10 @@ export function useDraftInput(
   const setInput = React.useCallback((next: string) => {
     setInputState(next)
     setInputHtmlValueState(undefined)
-    persistenceRef.current?.schedule(identityRef.current, { inputValue: next })
+    persistenceRef.current?.schedule(identityRef.current, {
+      inputValue: next,
+      inputHtmlValue: undefined,
+    })
   }, [])
 
   const setInputContent = React.useCallback((next: { text: string; html?: string }) => {
@@ -123,14 +126,17 @@ export function useDraftInput(
     setInputHtmlValueState(htmlValue)
     persistenceRef.current?.schedule(identityRef.current, {
       inputValue: next.text,
-      ...(htmlValue ? { inputHtmlValue: htmlValue } : {}),
+      inputHtmlValue: htmlValue,
     })
   }, [])
 
   const commitInput = React.useCallback((next: string) => {
     setInputState(next)
     setInputHtmlValueState(undefined)
-    persistenceRef.current?.commit(identityRef.current, { inputValue: next })
+    persistenceRef.current?.commit(identityRef.current, {
+      inputValue: next,
+      inputHtmlValue: undefined,
+    })
   }, [])
 
   const commitInputContent = React.useCallback((next: { text: string; html?: string }) => {
@@ -139,7 +145,7 @@ export function useDraftInput(
     setInputHtmlValueState(htmlValue)
     persistenceRef.current?.commit(identityRef.current, {
       inputValue: next.text,
-      ...(htmlValue ? { inputHtmlValue: htmlValue } : {}),
+      inputHtmlValue: htmlValue,
     })
   }, [])
 

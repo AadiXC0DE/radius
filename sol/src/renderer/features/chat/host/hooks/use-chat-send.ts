@@ -161,8 +161,8 @@ export function useChatSend(options: UseChatSendOptions): {
       const tabAttachments = tabMentions
         .map((mention) =>
           descriptorToTabAttachment(mention, {
-            // tab-group / all-tabs expansion lands in Phase 7; v1 only
-            // resolves single-tab mentions.
+            // Synthetic tab mentions embed their member ids on the mention
+            // node; this fallback is only for older chips without that data.
             expandGroup: () => [],
           }),
         )
@@ -252,9 +252,8 @@ export function useChatSend(options: UseChatSendOptions): {
           ...preparedRuntimeMetadata(chatContext),
         },
       }
-      if (prepared.usedImplicitCurrentTab || opts.hasVisibleCurrentTabAttachment?.()) {
-        opts.dismissCurrentTabAttachment?.(activeConversation.conversation.id)
-      }
+      const shouldDismissCurrentTabAttachment =
+        prepared.usedImplicitCurrentTab || opts.hasVisibleCurrentTabAttachment?.()
       if (prepareSend) {
         await sendMessageWithPreflight(input, {
           body: prepared.body,
@@ -263,6 +262,9 @@ export function useChatSend(options: UseChatSendOptions): {
       } else {
         await sendMessage(input, { body: prepared.body })
       }
+      if (shouldDismissCurrentTabAttachment) {
+        opts.dismissCurrentTabAttachment?.(activeConversation.conversation.id)
+      }
       return true
     },
     [optionsRef],
@@ -270,24 +272,19 @@ export function useChatSend(options: UseChatSendOptions): {
 
   const handleSteerPrepared = React.useCallback(
     async (prepared: PreparedChatSend): Promise<boolean> => {
+      const opts = optionsRef.current
       const {
         session: { steerMessage },
-      } = optionsRef.current
+      } = opts
 
-      if (
-        prepared.usedImplicitCurrentTab
-        || optionsRef.current.hasVisibleCurrentTabAttachment?.()
-      ) {
-        optionsRef.current.dismissCurrentTabAttachment?.(
-          optionsRef.current.activeConversation.conversation.id,
-        )
-      }
+      const shouldDismissCurrentTabAttachment =
+        prepared.usedImplicitCurrentTab || opts.hasVisibleCurrentTabAttachment?.()
       const steered = await steerMessage(
         {
           text: prepared.text,
           metadata: {
             ...prepared.metadata,
-            ...preparedRuntimeMetadata(optionsRef.current.chatContext),
+            ...preparedRuntimeMetadata(opts.chatContext),
             delivery: 'steer',
           },
         },
@@ -295,6 +292,9 @@ export function useChatSend(options: UseChatSendOptions): {
           body: prepared.body,
         },
       )
+      if (steered && shouldDismissCurrentTabAttachment) {
+        opts.dismissCurrentTabAttachment?.(opts.activeConversation.conversation.id)
+      }
       return steered
     },
     [optionsRef],

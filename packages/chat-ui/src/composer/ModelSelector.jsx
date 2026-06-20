@@ -419,12 +419,12 @@ export function ModelSelector({ value, options, disabled, onChange, onModelSelec
                                 }} type="button" disabled={option.disabled} onClick={() => selectModelOption(option)} onMouseEnter={() => setHighlightedIndex(index)} className={`flex w-full items-center justify-between rounded-[9px] px-3 py-[5px] text-[13px] leading-[18px] ${option.disabled
                                     ? 'cursor-not-allowed text-neutral-400 dark:text-neutral-500'
                                     : `text-neutral-800 hover:bg-[var(--chat-surface-muted)] dark:text-neutral-100 dark:hover:bg-neutral-800 ${highlightedIndex === index ? 'bg-[var(--chat-surface-muted)] dark:bg-neutral-800' : ''}`}`}>
-                              <span className="inline-flex min-w-0 items-center gap-2">
-                                {showFastIcon ? (<Zap className="size-3.5 shrink-0 fill-current"/>) : null}
-                                <span className="truncate">{option.label}</span>
-                              </span>
-                              {option.id === value ? (<Check className="size-3.5 shrink-0 text-neutral-500 dark:text-neutral-400"/>) : null}
-                            </button>);
+                                <span className="inline-flex min-w-0 items-center gap-2">
+                                  {showFastIcon ? (<Zap className="size-3.5 shrink-0 fill-current"/>) : null}
+                                  <span className="truncate">{option.label}</span>
+                                </span>
+                                {option.id === value ? (<Check className="size-3.5 shrink-0 text-neutral-500 dark:text-neutral-400"/>) : null}
+                              </button>);
                         })}
                         </div>
                         {!showOtherModels && otherModelOptions.length > 0 ? (<button type="button" onClick={() => {

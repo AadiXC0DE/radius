@@ -144,6 +144,32 @@ test('draft input persistence carries bounded rich editor html', () => {
   ])
 })
 
+test('draft input persistence can explicitly clear stale rich editor html', () => {
+  const timers = createTimerHarness()
+  const persisted: Array<{ identity: DraftInputPersistenceIdentity; value: DraftInputPersistenceValue }> = []
+  const firstConversation = { scopeId: 'scope-1', conversationId: 'conversation-1' }
+  const persistence = createDraftInputPersistence({
+    persist: (identity, value) => persisted.push({ identity, value }),
+    setTimeoutFn: timers.setTimeoutFn,
+    clearTimeoutFn: timers.clearTimeoutFn,
+  })
+
+  persistence.setBaseline(firstConversation, {
+    inputValue: 'X',
+    inputHtmlValue: '<p><span data-type="mention">X</span></p>',
+  })
+  persistence.commit(firstConversation, {
+    inputValue: '',
+    inputHtmlValue: undefined,
+  })
+
+  assert.equal(persisted.length, 1)
+  assert.deepEqual(persisted[0]?.identity, firstConversation)
+  assert.equal(persisted[0]?.value.inputValue, '')
+  assert.equal(Object.prototype.hasOwnProperty.call(persisted[0]?.value, 'inputHtmlValue'), true)
+  assert.equal(persisted[0]?.value.inputHtmlValue, undefined)
+})
+
 test('draft html normalization drops empty and oversized rich drafts', () => {
   assert.equal(normalizeDraftInputHtmlValue('<p></p>', ''), undefined)
   assert.equal(normalizeDraftInputHtmlValue('<p>hello</p>', 'hello'), '<p>hello</p>')
@@ -157,10 +183,14 @@ test('Sol composer wires rich draft html back into TipTap on conversation restor
   const chatSurfaceSource = readRepoSource('src/renderer/features/chat/components/chat-surface.tsx')
   const chatInputSource = readRepoSource('../packages/chat-ui/src/composer/ChatInput.tsx')
   const tipTapEditorSource = readRepoSource('../packages/chat-ui/src/composer/TipTapEditor.tsx')
+  const draftInputSource = readRepoSource('src/renderer/features/chat/host/hooks/use-draft-input.ts')
 
   assert.match(chatSurfaceSource, /inputHtmlValue/)
   assert.match(chatSurfaceSource, /htmlValue: inputHtmlValue/)
   assert.match(chatSurfaceSource, /onContentChange: setInputContent/)
   assert.match(chatInputSource, /onContentChange=\{editor\?\.onContentChange\}/)
-  assert.match(tipTapEditorSource, /onContentChange\(\{ text, html: currentEditor\.getHTML\(\) \}\)/)
+  assert.match(tipTapEditorSource, /onChange\(text\)/)
+  assert.match(tipTapEditorSource, /onContentChange\?\.\(\{ text, html: currentEditor\.getHTML\(\) \}\)/)
+  assert.match(draftInputSource, /inputHtmlValue: undefined/)
+  assert.match(draftInputSource, /inputHtmlValue: htmlValue/)
 })

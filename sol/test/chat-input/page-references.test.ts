@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import type { MentionContextDescriptor } from '@inspector/contracts'
 
 import {
   buildPageReferencesForSend,
@@ -208,6 +209,47 @@ test('resubmitting a sent page reference rebuilds browser-tab attachments', () =
       label: 'Docs',
       url: 'https://docs.example.com',
       favicon: 'https://docs.example.com/favicon.ico',
+      windowId: undefined,
+      partition: undefined,
+    },
+  ])
+})
+
+test('resubmitting a grouped tab mention preserves embedded member tabs', () => {
+  const tabContexts = [
+    {
+      tabId: 'tab:1',
+      title: 'Left Split',
+      url: 'https://left.test/page',
+    },
+    {
+      tabId: 'tab:3',
+      title: 'Right Split',
+      url: 'https://right.test/page',
+    },
+  ]
+  const groupMention: MentionContextDescriptor & { embeddedTabIds: string } = {
+    path: 'tab-group',
+    kind: 'tab-group',
+    id: 'group:active-split',
+    label: 'This split (2)',
+    tabId: 'group:active-split',
+    tabContexts,
+    embeddedTabIds: 'tab:1,tab:3',
+  }
+
+  const options = buildResubmitSendOptions({
+    model: 'gpt-test',
+    provider: 'pi',
+    mentionContexts: [groupMention],
+  })
+
+  assert.deepEqual(options.body?.tabAttachments, [
+    {
+      kind: 'tab-group',
+      tabIds: ['tab:1', 'tab:3'],
+      tabContexts,
+      label: 'This split (2)',
       windowId: undefined,
       partition: undefined,
     },

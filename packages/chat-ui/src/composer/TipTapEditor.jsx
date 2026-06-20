@@ -41,12 +41,8 @@ export function TipTapEditor({ value, onChange, onContentChange, placeholder = '
         onBlur: () => onBlur?.(),
         onUpdate: ({ editor: currentEditor }) => {
             const text = currentEditor.getText();
-            if (onContentChange) {
-                onContentChange({ text, html: currentEditor.getHTML() });
-            }
-            else {
-                onChange(text);
-            }
+            onChange(text);
+            onContentChange?.({ text, html: currentEditor.getHTML() });
         },
         editorProps: {
             attributes: {

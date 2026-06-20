@@ -134,14 +134,14 @@ test('browser-shell skill menu preserves the last hovered selection after mouse 
   assert.doesNotMatch(suggestionMenuSource, /onMouseLeave=\{\(\) => setSelectedIndex\(0\)\}/)
 })
 
-test('browser-shell suggestion menu captures Tab before browser focus traversal', () => {
+test('browser-shell suggestion menu routes Tab through the TipTap suggestion lifecycle', () => {
   const suggestionMenuSource = readSolSource(
     'src/renderer/features/chat/input/browser-shell-suggestion-menu.tsx',
   )
 
   assert.match(suggestionMenuSource, /const handleMenuKeyDown = React\.useCallback/)
   assert.match(suggestionMenuSource, /event\.key === 'Enter' \|\| event\.key === 'Tab'/)
-  assert.match(suggestionMenuSource, /document\.addEventListener\('keydown', handleDocumentKeyDown, true\)/)
-  assert.match(suggestionMenuSource, /document\.removeEventListener\('keydown', handleDocumentKeyDown, true\)/)
+  assert.doesNotMatch(suggestionMenuSource, /document\.addEventListener\('keydown'/)
+  assert.doesNotMatch(suggestionMenuSource, /document\.removeEventListener\('keydown'/)
   assert.match(suggestionMenuSource, /onKeyDown: \(\{ event \}: \{ event: KeyboardEvent \}\) => handleMenuKeyDown\(event\)/)
 })

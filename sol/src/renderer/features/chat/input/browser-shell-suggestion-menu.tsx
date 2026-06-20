@@ -82,23 +82,6 @@ function BrowserShellSuggestionMenuInner<TItem>(
     itemRefs.current[selectedIndex]?.scrollIntoView({ block: 'nearest' })
   }, [selectedIndex])
 
-  React.useEffect(() => {
-    const handleDocumentKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.key !== 'ArrowUp' &&
-        event.key !== 'ArrowDown' &&
-        event.key !== 'Enter' &&
-        event.key !== 'Tab'
-      ) {
-        return
-      }
-      handleMenuKeyDown(event)
-    }
-
-    document.addEventListener('keydown', handleDocumentKeyDown, true)
-    return () => document.removeEventListener('keydown', handleDocumentKeyDown, true)
-  }, [handleMenuKeyDown])
-
   React.useImperativeHandle(ref, () => ({
     onKeyDown: ({ event }: { event: KeyboardEvent }) => handleMenuKeyDown(event),
   }), [handleMenuKeyDown])

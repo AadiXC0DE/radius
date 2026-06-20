@@ -13,7 +13,8 @@ import {
 
 function resubmitMentionContext(
   mention: MentionContextDescriptor,
-): MentionContextDescriptor {
+): MentionContextDescriptor & { embeddedTabIds?: string } {
+  const embeddedTabIds = (mention as { embeddedTabIds?: string }).embeddedTabIds
   return {
     path: mention.path,
     ...(mention.kind ? { kind: mention.kind } : {}),
@@ -24,6 +25,8 @@ function resubmitMentionContext(
     ...(mention.endLine != null ? { endLine: mention.endLine } : {}),
     ...(mention.url ? { url: mention.url } : {}),
     ...(mention.favicon ? { favicon: mention.favicon } : {}),
+    ...(mention.tabContexts?.length ? { tabContexts: mention.tabContexts } : {}),
+    ...(embeddedTabIds ? { embeddedTabIds } : {}),
   }
 }
 
