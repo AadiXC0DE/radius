@@ -18,6 +18,7 @@ import type { ChatAttachment } from '@inspector/contracts'
 
 import {
   CHAT_PAGE,
+  NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH,
   type NewtabGlobalSnapshot,
   type NewtabTabSnapshot,
 } from '@shared/internal-pages/contracts/chat'
@@ -410,6 +411,12 @@ export default function NewTab() {
   const [branchMenuStyle, setBranchMenuStyle] = React.useState<React.CSSProperties | null>(null)
   const [modelMenuFocusRequest, setModelMenuFocusRequest] = React.useState(0)
   const { activeMenu, cardRef, portalOwnerId, toggleMenu, closeMenu } = useNewtabMenuState()
+  const hasAttachedProject = Boolean(projectAttachment.projectLabel || projectAttachment.projectPath)
+  const projectAttachmentPath = projectAttachment.projectPath === NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH
+    ? null
+    : projectAttachment.projectPath
+  const branchWorkflowProjectPath = projectAttachmentPath
+    ?? (hasAttachedProject ? NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH : null)
   const logProjectTriggerEvent = React.useCallback((
     event: React.MouseEvent<HTMLButtonElement> | React.PointerEvent<HTMLButtonElement>,
   ) => {
@@ -451,7 +458,7 @@ export default function NewTab() {
     closeBlockedCheckout,
     commitAndSwitchBranch,
   } = useProjectBranchWorkflow({
-    projectPath: projectAttachment.projectPath,
+    projectPath: branchWorkflowProjectPath,
     post,
     isBranchMenuOpen: activeMenu === 'branch',
     closeMenu,
@@ -473,11 +480,10 @@ export default function NewTab() {
     mentionNodeView: BrowserShellMentionNode,
     enableSlashCommands: true,
   }), [suggestionLoader])
-  const hasAttachedProject = Boolean(projectAttachment.projectLabel || projectAttachment.projectPath)
   const hasAttachedFiles = attachedFiles.length > 0
   const attachedRecentProject = React.useMemo(
-    () => recentProjects.find((project) => project.path === projectAttachment.projectPath) ?? null,
-    [projectAttachment.projectPath, recentProjects],
+    () => recentProjects.find((project) => project.path === projectAttachmentPath) ?? null,
+    [projectAttachmentPath, recentProjects],
   )
   const projectAttachmentWorkspace = React.useMemo(
     () => workspaceMetadataWithFallback(projectAttachment, attachedRecentProject),

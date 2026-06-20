@@ -14,6 +14,7 @@ import { ChevronDown, GitBranch, Plus, X } from 'lucide-react'
 
 import {
   CHAT_PAGE,
+  NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH,
   type ChatPageCommand,
   type ChatPageSnapshot,
   type NewtabTabSnapshot,
@@ -666,6 +667,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   )
   const surfaceGit = snapshot?.surface?.git
   const recentProjects = newtabGlobalSnapshot.recentProjects
+  const hasAttachedProject = hasProjectAttachment(projectAttachment)
+  const projectAttachmentPath = projectAttachment.projectPath === NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH
+    ? null
+    : projectAttachment.projectPath
+  const composerProjectPath = projectAttachmentPath ?? context?.identity.projectPath ?? null
+  const branchWorkflowProjectPath = composerProjectPath
+    ?? (hasAttachedProject ? NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH : null)
   const {
     branchOptions,
     branchNames,
@@ -691,7 +699,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     closeBlockedCheckout,
     commitAndSwitchBranch,
   } = useProjectBranchWorkflow({
-    projectPath: projectAttachment.projectPath,
+    projectPath: branchWorkflowProjectPath,
     post,
     isBranchMenuOpen: activeMenu === 'branch',
     closeMenu,
@@ -834,18 +842,16 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     && !visibleError
     && !pendingPermissionSurface.pendingPermissionItem
   )
-  const hasAttachedProject = hasProjectAttachment(projectAttachment)
   const shouldUseStartComposerController = isStartSurface || isStartTransitioning
   const shouldRenderStartComposerControls = isStartSurface || (isStartTransitioning && hasAttachedProject)
   const attachedRecentProject = React.useMemo(
-    () => recentProjects.find((project) => project.path === projectAttachment.projectPath) ?? null,
-    [projectAttachment.projectPath, recentProjects],
+    () => recentProjects.find((project) => project.path === projectAttachmentPath) ?? null,
+    [projectAttachmentPath, recentProjects],
   )
   const projectAttachmentWorkspace = React.useMemo(
     () => workspaceMetadataWithFallback(projectAttachment, attachedRecentProject),
     [attachedRecentProject, projectAttachment],
   )
-  const composerProjectPath = projectAttachment.projectPath ?? context?.identity.projectPath ?? null
   const composerProjectLabel = projectAttachment.projectLabel
     ?? context?.identity.projectLabel
     ?? (composerProjectPath ? getProjectLabel(composerProjectPath) : null)
