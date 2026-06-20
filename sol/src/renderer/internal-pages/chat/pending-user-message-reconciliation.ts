@@ -3,7 +3,6 @@ import type { ChatAttachment, ChatMessage } from '@inspector/contracts'
 export type PendingUserMessage = {
   clientMessageId: string
   displayText: string
-  transportText: string
   htmlContent?: string
   createdAt: number
   imageAttachments: ChatAttachment[]

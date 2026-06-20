@@ -25,7 +25,6 @@ function pendingMessage(overrides: Partial<PendingUserMessage> = {}): PendingUse
   return {
     clientMessageId: 'client-1',
     displayText: 'hello',
-    transportText: 'hello\n\nAttached image:\n1. image.png',
     createdAt: 1,
     imageAttachments: [],
     ...overrides,

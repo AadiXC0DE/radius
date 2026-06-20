@@ -1064,7 +1064,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         {
           clientMessageId,
           displayText,
-          transportText: combinedMessage,
           htmlContent,
           createdAt: Date.now(),
           imageAttachments: imageAttachmentMetadata,
