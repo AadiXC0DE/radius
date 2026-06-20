@@ -187,6 +187,20 @@ test('typed chat sends are not disabled by image attachment cache state', async 
   assert.doesNotMatch(newtabSource, /hasPendingAttachments \|\| hasErroredAttachments/)
 })
 
+test('seeded image attachments are persisted before sent-message metadata is stripped', async () => {
+  const [attachmentSource, internalChatSource, sendHookSource] = await Promise.all([
+    readFile(join(repoRoot, 'sol/src/renderer/features/chat/input/browser-shell-image-attachments.ts'), 'utf8'),
+    readFile(join(repoRoot, 'sol/src/renderer/internal-pages/chat/main.tsx'), 'utf8'),
+    readFile(join(repoRoot, 'sol/src/renderer/features/chat/host/hooks/use-chat-send.ts'), 'utf8'),
+  ])
+
+  assert.match(attachmentSource, /export async function persistImageAttachmentDataUrls/)
+  assert.match(internalChatSource, /await persistImageAttachmentDataUrls\(options\.imageAttachments \?\? \[\]\)/)
+  assert.match(internalChatSource, /useBrowserShellMessageAttachmentPreviews\(confirmedMessages\)/)
+  assert.match(internalChatSource, /messageAttachmentPreviewUrls\.has\(attachment\.id\)/)
+  assert.match(sendHookSource, /await persistImageAttachmentDataUrls/)
+})
+
 test('browser-shell edited user messages accept dragged image attachments', async () => {
   const [userMessageSource, stateSource, browserShellUserMessageSource] = await Promise.all([
     readFile(join(repoRoot, 'packages/chat-ui/src/UserMessage/UserMessage.tsx'), 'utf8'),
