@@ -30,6 +30,7 @@ import { createPageFacade } from './facades/page.ts'
 import { createPlaywrightFacade } from './facades/playwright.ts'
 import { createBrowserRunQueryFacade } from './facades/query.ts'
 import { createSolwrightFacade } from './facades/solwright.ts'
+import { createBrowserRunStorageFacade } from './facades/storage.ts'
 import {
   clampTimeout,
   parseBrowserRunNavigateInput,
@@ -107,6 +108,7 @@ function createBrowserRuntimeApi(
   }
   const playwright = createPlaywrightFacade({
     wc,
+    cursor: options.cursor,
     getVisibleDom: options.getVisibleDom,
     recordAction: options.recordAction,
   })
@@ -142,6 +144,7 @@ function createBrowserRuntimeApi(
     wc,
     recordAction: options.recordAction,
   })
+  const storage = createBrowserRunStorageFacade({ wc })
   const captcha = createCaptchaFacade({
     wc,
     cursor: options.cursor,
@@ -292,6 +295,7 @@ function createBrowserRuntimeApi(
     visibleDom: (visibleOptions: { maxChars?: number } = {}) => options.getVisibleDom(visibleOptions.maxChars ?? BROWSER_RUN_VISIBLE_DOM_LIMIT),
     query,
     network,
+    storage,
     capabilities: tabCapabilities,
     solwright,
     playwright,
