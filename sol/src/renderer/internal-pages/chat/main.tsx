@@ -817,8 +817,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     && !visibleError
     && !pendingPermissionSurface.pendingPermissionItem
   )
-  const shouldRenderStartComposerControls = isStartSurface || isStartTransitioning
   const hasAttachedProject = hasProjectAttachment(projectAttachment)
+  const shouldRenderStartComposerControls = isStartSurface || (isStartTransitioning && hasAttachedProject)
   const attachedRecentProject = React.useMemo(
     () => recentProjects.find((project) => project.path === projectAttachment.projectPath) ?? null,
     [projectAttachment.projectPath, recentProjects],
