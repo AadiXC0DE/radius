@@ -105,6 +105,39 @@ test('explicit mentions of the current tab do not duplicate the implicit referen
   ])
 })
 
+test('explicit mentions of the current tab enrich the implicit sent page reference', () => {
+  const result = buildPageReferencesForSend({
+    tabAttachments: [
+      {
+        kind: 'browser-tab',
+        tabId: 'tab:4',
+        tabIds: ['tab:4'],
+        title: 'GitHub - seti-ui',
+        url: 'https://github.com/jesseweed/seti-ui',
+        favicon: 'https://github.githubassets.com/favicons/favicon.svg',
+      },
+    ],
+    currentBrowserTab: {
+      tabId: '4',
+      title: 'GitHub - seti-ui',
+      url: 'https://github.com/jesseweed/seti-ui',
+    },
+  })
+
+  assert.equal(result.usedImplicitCurrentTab, true)
+  assert.deepEqual(result.pageReferences, [
+    {
+      id: '4',
+      path: 'browser-tab',
+      kind: 'browser-tab',
+      tabId: '4',
+      label: 'GitHub - seti-ui',
+      url: 'https://github.com/jesseweed/seti-ui',
+      favicon: 'https://github.githubassets.com/favicons/favicon.svg',
+    },
+  ])
+})
+
 test('implicit current tab references skip internal browser pages', () => {
   const result = buildPageReferencesForSend({
     tabAttachments: [],

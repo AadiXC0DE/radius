@@ -68,13 +68,32 @@ function tabReferenceKey(tabId: string | undefined): string | null {
 function dedupePageReferences(
   pageReferences: readonly BrowserShellPageReference[],
 ): BrowserShellPageReference[] {
-  const seen = new Set<string>()
+  const seen = new Map<string, number>()
   const out: BrowserShellPageReference[] = []
 
   for (const reference of pageReferences) {
     const key = tabReferenceKey(reference.tabId) ?? reference.url ?? reference.id
-    if (seen.has(key)) continue
-    seen.add(key)
+    const existingIndex = seen.get(key)
+    if (existingIndex != null) {
+      const existing = out[existingIndex]
+      const kind = existing.kind ?? reference.kind
+      const tabId = existing.tabId ?? reference.tabId
+      const workspacePath = existing.workspacePath ?? reference.workspacePath
+      const url = reference.url || existing.url
+      const favicon = reference.favicon || existing.favicon
+      out[existingIndex] = {
+        id: existing.id,
+        path: existing.path,
+        label: reference.label || existing.label,
+        ...(kind ? { kind } : {}),
+        ...(tabId ? { tabId } : {}),
+        ...(workspacePath ? { workspacePath } : {}),
+        ...(url ? { url } : {}),
+        ...(favicon ? { favicon } : {}),
+      }
+      continue
+    }
+    seen.set(key, out.length)
     out.push(reference)
   }
 
