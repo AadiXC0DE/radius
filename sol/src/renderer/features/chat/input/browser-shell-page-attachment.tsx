@@ -161,6 +161,7 @@ export function useBrowserShellPageAttachment({
       tabId: String(browserTabId),
       title: displayedSource.title?.trim() || subtitle || displayedSource.url,
       url: displayedSource.url,
+      ...(displayedSource.favicon ? { favicon: displayedSource.favicon } : {}),
     }
   }, [browserTabId, displayedSource])
 

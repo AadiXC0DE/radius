@@ -34,6 +34,31 @@ test('buildPageReferencesForSend uses the current browser tab when there are no 
   ])
 })
 
+test('implicit current tab page references preserve the displayed favicon', () => {
+  const result = buildPageReferencesForSend({
+    tabAttachments: [],
+    currentBrowserTab: {
+      tabId: 'tab:9',
+      title: 'YouTube',
+      url: 'https://www.youtube.com/watch?v=abc',
+      favicon: 'https://www.youtube.com/s/desktop/favicon.ico',
+    },
+  })
+
+  assert.equal(result.usedImplicitCurrentTab, true)
+  assert.deepEqual(result.pageReferences, [
+    {
+      id: 'tab:9',
+      path: 'browser-tab',
+      kind: 'browser-tab',
+      tabId: 'tab:9',
+      label: 'YouTube',
+      url: 'https://www.youtube.com/watch?v=abc',
+      favicon: 'https://www.youtube.com/s/desktop/favicon.ico',
+    },
+  ])
+})
+
 test('explicit browser-tab mentions are sent alongside the implicit current tab', () => {
   const result = buildPageReferencesForSend({
     tabAttachments: [

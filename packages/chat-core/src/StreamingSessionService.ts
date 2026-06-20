@@ -129,7 +129,7 @@ export interface SendMessageOptions {
     /** Current browser URL the user is viewing (e.g., localhost:3000/blog) */
     browserUrl?: string
     /** Active browser tab metadata from the Inspector window */
-    currentBrowserTab?: { tabId: string; title: string; url: string }
+    currentBrowserTab?: { tabId: string; title: string; url: string; favicon?: string }
     /** Other open browser tabs visible in the same Inspector window */
     openBrowserTabs?: Array<{ tabId: string; title: string; url: string }>
     /**

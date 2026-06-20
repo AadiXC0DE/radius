@@ -142,6 +142,7 @@ export function pageReferenceFromCurrentBrowserTab(
     tabId: currentBrowserTab.tabId,
     title: currentBrowserTab.title,
     url: currentBrowserTab.url,
+    favicon: currentBrowserTab.favicon,
     requireWebPageUrl: true,
   })
 }
