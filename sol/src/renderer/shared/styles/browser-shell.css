@@ -8354,13 +8354,16 @@ diffs-container {
   position: absolute;
   left: 0;
   top: calc(100% + 6px);
-  z-index: 40;
+  z-index: 100;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
   width: 296px;
   max-height: 286px;
   padding: 8px;
   border: 1px solid color-mix(in srgb, var(--newtab-card-border) 72%, rgba(0, 0, 0, 0.12));
   border-radius: 12px;
-  background: color-mix(in srgb, var(--newtab-card-bg) 86%, white);
+  background: var(--newtab-popover-bg, var(--chat-input-bg, #ffffff));
   box-shadow:
     0 18px 42px rgba(15, 23, 42, 0.16),
     0 1px 0 rgba(255, 255, 255, 0.72) inset;
@@ -8370,6 +8373,7 @@ diffs-container {
 }
 
 .newtab-branch-search {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -8396,6 +8400,7 @@ diffs-container {
 }
 
 .newtab-branch-section-label {
+  flex: 0 0 auto;
   padding: 8px 4px 7px;
   color: var(--newtab-fg-muted);
   font-size: 13px;
@@ -8403,7 +8408,9 @@ diffs-container {
 }
 
 .newtab-branch-list {
-  max-height: 174px;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
   overflow-y: auto;
   padding-right: 2px;
 }
@@ -8486,6 +8493,7 @@ diffs-container {
 }
 
 .newtab-branch-create {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   gap: 7px;
