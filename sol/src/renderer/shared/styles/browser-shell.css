@@ -1031,6 +1031,33 @@ html, body, #app {
   justify-content: center;
 }
 
+.window-titlebar--page-popup {
+  justify-content: center;
+  height: 29px;
+  padding-left: 74px;
+  padding-right: 74px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--window-c-titlebar-background) 82%, white 18%),
+      color-mix(in srgb, var(--window-c-titlebar-background) 94%, white 6%)
+    );
+  border-bottom: 1px solid color-mix(in srgb, var(--theme-border-subtle) 86%, black 14%);
+}
+
+.window-titlebar__page-popup-title {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--browser-chrome-text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  pointer-events: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .window-content {
   flex: 1;
   min-height: 0;
@@ -1049,13 +1076,45 @@ html, body, #app {
   padding-top: 0;
 }
 
+.window-frame[data-app-mode='page-popup'] .window-content {
+  padding: 0;
+  background: var(--pane-bg-solid);
+}
+
 .window-frame[data-app-mode='pwa'] .browser-top-bar {
   display: none;
+}
+
+.window-frame[data-app-mode='page-popup'] .browser-top-bar,
+.browser-top-bar--page-popup {
+  border-radius: 0;
+}
+
+.browser-top-bar--page-popup {
+  min-height: 33px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.browser-top-bar--page-popup.browser-top-bar {
+  background: color-mix(in srgb, var(--theme-surface-chrome) 70%, #dfe7f3 30%) !important;
+  border-bottom-color: color-mix(in srgb, var(--theme-border-subtle) 78%, #9aa7bb 22%) !important;
+}
+
+.browser-top-bar__controls--page-popup {
+  height: 33px;
+  gap: 0;
+  padding-left: 7px;
+  padding-right: 0;
 }
 
 .window-frame[data-app-mode='pwa'] .browser-split-content {
   border-top-left-radius: inherit;
   border-top-right-radius: inherit;
+}
+
+.window-frame[data-app-mode='page-popup'] .browser-split-content {
+  border-radius: 0;
 }
 
 /* =========================================================================== */
@@ -1744,6 +1803,93 @@ html, body, #app {
   min-height: 0;
   flex: 1;
   overflow: hidden;
+}
+
+/* Page-initiated HTML fullscreen must resize the native contentview itself,
+ * not just the macOS window. The browser frame stays mounted, but every Sol
+ * chrome surface gets out of the way until Chromium exits fullscreen. */
+:root[data-contentview-html-fullscreen='true'] .window-frame {
+  border-radius: 0;
+  background: #000;
+}
+
+:root[data-contentview-html-fullscreen='true'] .window-titlebar,
+:root[data-contentview-html-fullscreen='true'] .tabs-sidebar,
+:root[data-contentview-html-fullscreen='true'] .sidebar-overlay-hot-zone,
+:root[data-contentview-html-fullscreen='true'] .browser-top-bar,
+:root[data-contentview-html-fullscreen='true'] .browser-bookmarks-bar,
+:root[data-contentview-html-fullscreen='true'] [data-two-pane-chat-pane],
+:root[data-contentview-html-fullscreen='true'] [data-two-pane-resize-handle],
+:root[data-contentview-html-fullscreen='true'] .browser-split-resize-handle,
+:root[data-contentview-html-fullscreen='true'] [data-project-git-diff-dock-drawer],
+:root[data-contentview-html-fullscreen='true'] [data-project-git-diff-dock-resize-handle],
+:root[data-contentview-html-fullscreen='true'] [data-project-git-diff-dock-resize-affordance] {
+  display: none !important;
+}
+
+:root[data-contentview-html-fullscreen='true'] .window-frame[data-tab-layout='sidebar'] {
+  flex-direction: column;
+}
+
+:root[data-contentview-html-fullscreen='true'] .window-content,
+:root[data-contentview-html-fullscreen='true'] .window-content--sidebar {
+  padding: 0;
+  background: #000;
+}
+
+:root[data-contentview-html-fullscreen='true'] .two-pane-container,
+:root[data-contentview-html-fullscreen='true'] .two-pane-left,
+:root[data-contentview-html-fullscreen='true'] .two-pane-left-inset,
+:root[data-contentview-html-fullscreen='true'] .browser-frame,
+:root[data-contentview-html-fullscreen='true'] .browser-frame[data-split-active='true'],
+:root[data-contentview-html-fullscreen='true'] [data-project-git-diff-dock-layout] {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: #000 !important;
+}
+
+:root[data-contentview-html-fullscreen='true'] [data-two-pane-browser-pane] {
+  width: 100% !important;
+  visibility: visible !important;
+}
+
+:root[data-contentview-html-fullscreen='true'] .two-pane-left,
+:root[data-contentview-html-fullscreen='true'] .two-pane-left-inset {
+  width: 100% !important;
+  height: 100% !important;
+  margin: 0 !important;
+}
+
+:root[data-contentview-html-fullscreen='true'] .browser-frame,
+:root[data-contentview-html-fullscreen='true'] .browser-frame[data-split-active='true'] {
+  padding: 0 !important;
+}
+
+:root[data-contentview-html-fullscreen='true'] .browser-split-node,
+:root[data-contentview-html-fullscreen='true'] .browser-split-child {
+  flex: 1 1 100% !important;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 !important;
+  overflow: hidden;
+}
+
+:root[data-contentview-html-fullscreen='true'] .browser-split-cell:not([data-html-fullscreen='true']) {
+  display: none !important;
+}
+
+:root[data-contentview-html-fullscreen='true'] .browser-split-cell[data-html-fullscreen='true'] {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: #000;
+}
+
+:root[data-contentview-html-fullscreen='true'] .browser-split-cell[data-html-fullscreen='true'] .browser-split-content,
+:root[data-contentview-html-fullscreen='true'] .browser-split-cell[data-html-fullscreen='true'] contentview,
+:root[data-contentview-html-fullscreen='true'] [data-project-git-diff-dock-content] {
+  right: 0 !important;
+  border-radius: 0 !important;
 }
 
 .password-save-prompt-native-host {
@@ -2765,16 +2911,18 @@ html, body, #app {
   width: min(400px, calc(100vw - 48px));
   border: 1px solid color-mix(in srgb, var(--chat-surface-border) 72%, rgba(0, 0, 0, 0.12));
   border-radius: 20px;
-  background: color-mix(in srgb, var(--chat-surface-elevated) 90%, white);
+  background: #ffffff;
   box-shadow: 0 22px 58px rgba(15, 23, 42, 0.22);
   padding: 20px;
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
 }
 
 :root.dark .browser-shell-chat-branch-modal {
-  background: color-mix(in srgb, var(--chat-surface-elevated) 94%, rgba(255, 255, 255, 0.06));
+  background: #18181d;
   box-shadow: 0 22px 58px rgba(0, 0, 0, 0.44);
+}
+
+:root[data-private-browsing='true'] .browser-shell-chat-branch-modal {
+  background: #1f1d2a;
 }
 
 .browser-shell-chat-branch-modal-header {
@@ -2827,14 +2975,18 @@ html, body, #app {
   border: 1px solid color-mix(in srgb, var(--chat-surface-border) 86%, rgba(0, 0, 0, 0.12));
   border-radius: 10px;
   outline: 0;
-  background: color-mix(in srgb, var(--chat-input-bg) 82%, white);
+  background: #ffffff;
   color: var(--theme-fg-primary);
   font: inherit;
   font-size: 14px;
 }
 
 :root.dark .browser-shell-chat-branch-modal-input {
-  background: color-mix(in srgb, var(--chat-input-bg) 88%, rgba(255, 255, 255, 0.04));
+  background: #101014;
+}
+
+:root[data-private-browsing='true'] .browser-shell-chat-branch-modal-input {
+  background: #1d1b28;
 }
 
 .browser-shell-chat-branch-modal-input:focus {
@@ -2850,7 +3002,7 @@ html, body, #app {
   border: 1px solid color-mix(in srgb, var(--chat-surface-border) 86%, rgba(0, 0, 0, 0.12));
   border-radius: 10px;
   outline: 0;
-  background: color-mix(in srgb, var(--chat-input-bg) 82%, white);
+  background: #ffffff;
   color: var(--theme-fg-primary);
   font: inherit;
   font-size: 14px;
@@ -2858,7 +3010,11 @@ html, body, #app {
 }
 
 :root.dark .browser-shell-chat-branch-modal-textarea {
-  background: color-mix(in srgb, var(--chat-input-bg) 88%, rgba(255, 255, 255, 0.04));
+  background: #101014;
+}
+
+:root[data-private-browsing='true'] .browser-shell-chat-branch-modal-textarea {
+  background: #1d1b28;
 }
 
 .browser-shell-chat-branch-modal-textarea:focus {
@@ -8540,10 +8696,17 @@ diffs-container {
   padding: 20px 20px 20px;
   border: 1px solid color-mix(in srgb, var(--newtab-card-border) 72%, rgba(0, 0, 0, 0.12));
   border-radius: 20px;
-  background: color-mix(in srgb, var(--newtab-card-bg) 88%, white);
+  background: #ffffff;
   box-shadow: 0 22px 58px rgba(15, 23, 42, 0.22);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+}
+
+:root[data-page='newtab'].dark .newtab-branch-modal,
+:root[data-page='newtab'][data-theme='dark'] .newtab-branch-modal {
+  background: #19191d;
+}
+
+:root[data-page='newtab'][data-private-browsing='true'] .newtab-branch-modal {
+  background: #1f1d2a;
 }
 
 .newtab-branch-modal-header {
@@ -8596,10 +8759,19 @@ diffs-container {
   border: 1px solid color-mix(in srgb, var(--newtab-card-border) 86%, rgba(0, 0, 0, 0.12));
   border-radius: 10px;
   outline: 0;
-  background: color-mix(in srgb, var(--newtab-card-bg) 72%, white);
+  background: #ffffff;
   color: var(--newtab-fg);
   font: inherit;
   font-size: 14px;
+}
+
+:root[data-page='newtab'].dark .newtab-branch-modal-input,
+:root[data-page='newtab'][data-theme='dark'] .newtab-branch-modal-input {
+  background: #101014;
+}
+
+:root[data-page='newtab'][data-private-browsing='true'] .newtab-branch-modal-input {
+  background: #1d1b28;
 }
 
 .newtab-branch-modal-input:focus {
@@ -8615,11 +8787,20 @@ diffs-container {
   border: 1px solid color-mix(in srgb, var(--newtab-card-border) 86%, rgba(0, 0, 0, 0.12));
   border-radius: 10px;
   outline: 0;
-  background: color-mix(in srgb, var(--newtab-card-bg) 72%, white);
+  background: #ffffff;
   color: var(--newtab-fg);
   font: inherit;
   font-size: 14px;
   line-height: 1.35;
+}
+
+:root[data-page='newtab'].dark .newtab-branch-modal-textarea,
+:root[data-page='newtab'][data-theme='dark'] .newtab-branch-modal-textarea {
+  background: #101014;
+}
+
+:root[data-page='newtab'][data-private-browsing='true'] .newtab-branch-modal-textarea {
+  background: #1d1b28;
 }
 
 .newtab-branch-modal-textarea:focus {

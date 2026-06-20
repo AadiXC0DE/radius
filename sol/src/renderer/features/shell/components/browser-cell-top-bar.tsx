@@ -279,6 +279,7 @@ function BrowserCellTopBarBody({
   return (
     <>
       <MemoizedBrowserTopBar
+        variant={frame.chromeVariant}
         displayTitle={chatAddressBarDisplay?.displayTitle ?? null}
         displaySubtitle={chatAddressBarDisplay?.displaySubtitle ?? null}
         displayPathLabel={

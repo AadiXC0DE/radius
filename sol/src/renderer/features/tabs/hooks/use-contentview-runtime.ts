@@ -43,6 +43,7 @@ import {
 import { useTabManagerSnapshot } from './use-tab-manager-snapshot'
 import { useDevToolsModePreference } from './use-devtools-mode-preference'
 import {
+  SOL_CONTENT_WEB_PREFERENCES,
   TabManager,
   type TabManagerSnapshot,
   type WebContentsHandle,
@@ -1380,6 +1381,7 @@ export function useContentViewRuntime(options: {
   allowChromeHistory?: boolean
   allowChromeSettings?: boolean
   allowChromeWebUI?: boolean
+  closeWindowOnLastTab?: boolean
   restoreSnapshot?: PersistedTabGroupsSnapshot | null
   onRestoreSnapshotConsumed?: () => void
   getTabChatRestoreMetadata?: (tab: BrowserTab) => PersistedTabChatRestoreMetadata | null | undefined
@@ -1393,6 +1395,7 @@ export function useContentViewRuntime(options: {
     allowChromeHistory = true,
     allowChromeSettings = true,
     allowChromeWebUI = true,
+    closeWindowOnLastTab = false,
     restoreSnapshot = null,
     onRestoreSnapshotConsumed,
     getTabChatRestoreMetadata,
@@ -1422,6 +1425,7 @@ export function useContentViewRuntime(options: {
     handledDefaultBrowserRequestIds: new Set(),
   })
   const closeBrowserTabFromInternalPageRef = React.useRef<((tabId: number) => void) | null>(null)
+  const closingTabIdsRef = React.useRef<Set<number>>(new Set())
   const [terminalShortcutFocusTabId, setTerminalShortcutFocusTabId] = React.useState<number | null>(null)
   const terminalShortcutFocusTabIdRef = React.useRef<number | null>(null)
   terminalShortcutFocusTabIdRef.current = terminalShortcutFocusTabId
@@ -1476,6 +1480,17 @@ export function useContentViewRuntime(options: {
   }, [initialUrl, manager])
 
   const managerSnapshot = useTabManagerSnapshot(manager)
+  const hasManagedAnyTabRef = React.useRef(false)
+
+  React.useEffect(() => {
+    if (!closeWindowOnLastTab) return
+    if (managerSnapshot.tabs.length > 0) {
+      hasManagedAnyTabRef.current = true
+      return
+    }
+    if (!hasManagedAnyTabRef.current) return
+    window.close()
+  }, [closeWindowOnLastTab, managerSnapshot.tabs.length])
 
   const getActiveWebContents = React.useCallback(() => {
     const id = activeTabId
@@ -2377,6 +2392,7 @@ export function useContentViewRuntime(options: {
           allowChromeWebUI,
           browserName: manager.browserName,
           browserLogo: manager.browserLogo,
+          webPreferences: SOL_CONTENT_WEB_PREFERENCES,
           preloadPath: window.browserShell.getContentViewKeybindingsPreloadPath?.(),
           maxTabs: snapshot.tabs.length,
         })
@@ -2731,7 +2747,8 @@ export function useContentViewRuntime(options: {
 
     const adoption = adoptPendingTearOutTab({
       activeTabId,
-      lookupWebContentsById: (webContentsId) => getWebContentsNamespace().fromId(webContentsId),
+      lookupWebContentsById: (webContentsId) =>
+        getWebContentsNamespace().fromId(webContentsId, { adopt: true }),
       manager,
       pending,
     })
@@ -3465,46 +3482,16 @@ export function useContentViewRuntime(options: {
     [activeTabId, manager, tabGroups],
   )
 
-  const recordRecentlyClosedTab = React.useCallback(
-    async (wc: WebContentsHandle, tabIndex: number) => {
-      if (offTheRecord) return
-      const request = recentlyClosedTabRequestForHandle(wc, tabIndex)
+  const recordRecentlyClosedTabRequest = React.useCallback(
+    async (request: BrowserShellRecentlyClosedTabRecordRequest | null) => {
+      if (offTheRecord || !request) return
       try {
         await window.browserShell.recordRecentlyClosedTab(request)
       } catch (error) {
         console.warn('[browser-shell] failed to record recently closed tab', error)
       }
     },
-    [offTheRecord, recentlyClosedTabRequestForHandle],
-  )
-
-  const recordRecentlyClosedTabGroup = React.useCallback(
-    async (
-      group: TabGroup,
-      handlesToClose: readonly WebContentsHandle[],
-      allHandles: readonly WebContentsHandle[],
-    ) => {
-      if (offTheRecord) return
-      const request: BrowserShellRecentlyClosedTabGroupRecordRequest = {
-        groupId: group.id,
-        title: group.name,
-        collapsed: group.collapsed,
-        ...(group.color ? { color: group.color } : {}),
-        tabs: handlesToClose.map((handle) => ({
-          ...recentlyClosedTabRequestForHandle(
-            handle,
-            allHandles.findIndex((candidate) => candidate.id === handle.id),
-          ),
-          groupId: group.id,
-        })),
-      }
-      try {
-        await window.browserShell.recordRecentlyClosedTabGroup(request)
-      } catch (error) {
-        console.warn('[browser-shell] failed to record recently closed tab group', error)
-      }
-    },
-    [offTheRecord, recentlyClosedTabRequestForHandle],
+    [offTheRecord],
   )
 
   const restoreTabSessionSnapshot = React.useCallback(
@@ -3519,6 +3506,7 @@ export function useContentViewRuntime(options: {
         allowChromeWebUI,
         browserName: manager.browserName,
         browserLogo: manager.browserLogo,
+        webPreferences: SOL_CONTENT_WEB_PREFERENCES,
         preloadPath: window.browserShell.getContentViewKeybindingsPreloadPath?.(),
         maxTabs: snapshot.tabs.length,
       })
@@ -3668,54 +3656,95 @@ export function useContentViewRuntime(options: {
   }, [manager, managerVersion, switchTab])
 
   const closeTab = React.useCallback(
-    async (tabId: number) => {
-      const allTabs = manager.list()
-      if (allTabs.length <= 1) {
-        const onlyTab = allTabs.find((wc) => wc.id === tabId)
-        if (!onlyTab) return
-        await recordRecentlyClosedTab(onlyTab, 0)
-        const replacementTabId = await createTab(undefined, true)
-        if (replacementTabId === null) return
-        manager.close(onlyTab)
-        setTabSlots((prev) => removeTabFromSlots(prev, tabId).state)
-        setEditingTabGroupId((current) => {
-          const sourceGroup = tabGroups.find((group) => group.tabIds.includes(tabId))
-          return current === sourceGroup?.id ? null : current
-        })
-        syncTabs({}, replacementTabId)
-        return
+    async (tabId: number): Promise<boolean> => {
+      if (closingTabIdsRef.current.has(tabId)) return false
+      closingTabIdsRef.current.add(tabId)
+      const requestNativeClose = async (wc: WebContentsHandle): Promise<boolean> => {
+        try {
+          return await manager.requestClose(wc)
+        } catch (error) {
+          console.warn('[browser-shell] failed to close tab', error)
+          return false
+        }
       }
 
-      const index = allTabs.findIndex((wc) => wc.id === tabId)
-      const wc = allTabs[index]
-      if (!wc) return
-      const openerTabId = typeof wc.openerTabId === 'number' ? wc.openerTabId : null
-      const openerStillOpen = openerTabId !== null &&
-        openerTabId !== tabId &&
-        allTabs.some((candidate) => candidate.id === openerTabId)
-      const nextActiveTabId = activeTabId === tabId
-        ? openerStillOpen
-          ? openerTabId
-          : tabToActivateAfterClosingTabSlot(
-              tabSlots,
-              tabId,
-              allTabs.map((tab) => tab.id),
-            )
-        : activeTabId
-      const slotsResult = removeTabFromSlots(tabSlots, tabId)
-      const sourceGroup = tabGroups.find((group) => group.tabIds.includes(tabId))
-      if (!isPrintPreviewUrl(wc.url)) {
-        await recordRecentlyClosedTab(wc, index)
+      try {
+        const allTabs = manager.list()
+        if (allTabs.length <= 1) {
+          const onlyTab = allTabs.find((wc) => wc.id === tabId)
+          if (!onlyTab) return false
+          if (closeWindowOnLastTab) {
+            const closed = await requestNativeClose(onlyTab)
+            if (!closed) return false
+            setTabSlots((prev) => removeTabFromSlots(prev, tabId).state)
+            syncTabs({}, null)
+            window.close()
+            return true
+          }
+          const recentlyClosedRequest = isPrintPreviewUrl(onlyTab.url)
+            ? null
+            : recentlyClosedTabRequestForHandle(onlyTab, 0)
+          const closed = await requestNativeClose(onlyTab)
+          if (!closed) return false
+          await recordRecentlyClosedTabRequest(recentlyClosedRequest)
+          const replacementTabId = await createTab(undefined, true)
+          if (replacementTabId === null) return true
+          setTabSlots((prev) => removeTabFromSlots(prev, tabId).state)
+          setEditingTabGroupId((current) => {
+            const sourceGroup = tabGroups.find((group) => group.tabIds.includes(tabId))
+            return current === sourceGroup?.id ? null : current
+          })
+          syncTabs({}, replacementTabId)
+          return true
+        }
+
+        const index = allTabs.findIndex((wc) => wc.id === tabId)
+        const wc = allTabs[index]
+        if (!wc) return false
+        const openerTabId = typeof wc.openerTabId === 'number' ? wc.openerTabId : null
+        const openerStillOpen = openerTabId !== null &&
+          openerTabId !== tabId &&
+          allTabs.some((candidate) => candidate.id === openerTabId)
+        const nextActiveTabId = activeTabId === tabId
+          ? openerStillOpen
+            ? openerTabId
+            : tabToActivateAfterClosingTabSlot(
+                tabSlots,
+                tabId,
+                allTabs.map((tab) => tab.id),
+              )
+          : activeTabId
+        const slotsResult = removeTabFromSlots(tabSlots, tabId)
+        const sourceGroup = tabGroups.find((group) => group.tabIds.includes(tabId))
+        const recentlyClosedRequest = isPrintPreviewUrl(wc.url)
+          ? null
+          : recentlyClosedTabRequestForHandle(wc, index)
+        const closed = await requestNativeClose(wc)
+        if (!closed) return false
+        await recordRecentlyClosedTabRequest(recentlyClosedRequest)
+        if (sourceGroup?.tabIds.length === 1) {
+          setEditingTabGroupId((current) => (current === sourceGroup.id ? null : current))
+        }
+        if (activeTabId === tabId && nextActiveTabId !== null) setActiveTabId(nextActiveTabId)
+        setTabSlots(slotsResult.state)
+        syncTabs({}, nextActiveTabId)
+        return true
+      } finally {
+        closingTabIdsRef.current.delete(tabId)
       }
-      manager.close(wc)
-      if (sourceGroup?.tabIds.length === 1) {
-        setEditingTabGroupId((current) => (current === sourceGroup.id ? null : current))
-      }
-      if (activeTabId === tabId && nextActiveTabId !== null) setActiveTabId(nextActiveTabId)
-      setTabSlots(slotsResult.state)
-      syncTabs({}, nextActiveTabId)
     },
-    [activeTabId, createTab, manager, recordRecentlyClosedTab, setTabSlots, syncTabs, tabGroups, tabSlots],
+    [
+      activeTabId,
+      closeWindowOnLastTab,
+      createTab,
+      manager,
+      recentlyClosedTabRequestForHandle,
+      recordRecentlyClosedTabRequest,
+      setTabSlots,
+      syncTabs,
+      tabGroups,
+      tabSlots,
+    ],
   )
   closeBrowserTabFromInternalPageRef.current = (tabId) => {
     void closeTab(tabId)
@@ -3754,7 +3783,7 @@ export function useContentViewRuntime(options: {
         .map((wc) => wc.id)
         .filter((id) => id !== tabId)
       for (const id of tabIds) {
-        await closeTab(id)
+        if (!await closeTab(id)) break
       }
       if (manager.list().some((wc) => wc.id === tabId)) {
         await switchTab(tabId)
@@ -3771,7 +3800,7 @@ export function useContentViewRuntime(options: {
       if (index < 0) return
       const tabIds = allTabs.slice(index + 1).map((wc) => wc.id)
       for (const id of tabIds) {
-        await closeTab(id)
+        if (!await closeTab(id)) break
       }
       if (manager.list().some((wc) => wc.id === tabId)) {
         await switchTab(tabId)
@@ -3789,7 +3818,7 @@ export function useContentViewRuntime(options: {
         .map((wc) => wc.id)
         .filter((id) => !groupTabIdSet.has(id))
       for (const id of tabIds) {
-        await closeTab(id)
+        if (!await closeTab(id)) break
       }
       const firstLiveGroupTabId = manager.list().find((wc) => groupTabIdSet.has(wc.id))?.id
       if (firstLiveGroupTabId !== undefined) {
@@ -3810,7 +3839,7 @@ export function useContentViewRuntime(options: {
       if (lastGroupIndex < 0) return
       const tabIds = allTabs.slice(lastGroupIndex + 1).map((wc) => wc.id)
       for (const id of tabIds) {
-        await closeTab(id)
+        if (!await closeTab(id)) break
       }
       const firstLiveGroupTabId = manager.list().find((wc) => groupTabIdSet.has(wc.id))?.id
       if (firstLiveGroupTabId !== undefined) {
@@ -3907,6 +3936,12 @@ export function useContentViewRuntime(options: {
       const focusStartedAtMs = window.performance.now()
       const handles = manager.list()
       const currentLayout = tabSlotsRef.current
+      recordBenchmarkEvent('[CV][H1][H3] focusSplitCell.entry', {
+        activeTabId: activeTabIdRef.current,
+        cellId,
+        focusedCellId: currentLayout.focusedCellId,
+        tabCount: handles.length,
+      })
       const targetSlot = findSlotContainingCell(currentLayout, cellId)
       if (!targetSlot) {
         recordBenchmarkDuration('focusSplitCell.staleCell', focusStartedAtMs, {
@@ -3935,6 +3970,19 @@ export function useContentViewRuntime(options: {
         })
         return
       }
+      // Focus the bound native guest before React/native tab-state churn so
+      // the pointer sequence that activated this split cell still reaches it.
+      const focusedContentView = activeContentViewRegistry.getCell(cellId)
+      const focusedGuest = typeof focusedContentView?.focusGuest === 'function'
+        ? focusedContentView.focusGuest()
+        : false
+      recordBenchmarkEvent('focusSplitCell.focusGuest', {
+        cellId,
+        focusedGuest,
+        hasContentView: Boolean(focusedContentView),
+        tabCount: handles.length,
+        tabId: targetTabId,
+      })
       tabSlotsRef.current = nextLayout
       unstable_batchedUpdates(() => {
         setTabSlots(nextLayout)
@@ -3950,6 +3998,12 @@ export function useContentViewRuntime(options: {
         }
       })
       const nativeSnapshot = setNativeTabLayoutSnapshot(nextLayout, targetTabId ?? undefined)
+      recordBenchmarkEvent('[CV][H1][H3] focusSplitCell.nativeSnapshot', {
+        cellId,
+        focusedCellId: nextLayout.focusedCellId,
+        revision: nativeSnapshot.revision,
+        tabId: targetTabId,
+      })
       acceptedNativeLayoutRevisionRef.current = Math.max(
         acceptedNativeLayoutRevisionRef.current,
         nativeSnapshot.revision,
@@ -3965,7 +4019,13 @@ export function useContentViewRuntime(options: {
         tabId: targetTabId,
       })
     },
-    [manager, scheduleDeferredSyncTabs, schedulePostInteractionNativeHighlightSync, setTabSlots],
+    [
+      activeContentViewRegistry,
+      manager,
+      scheduleDeferredSyncTabs,
+      schedulePostInteractionNativeHighlightSync,
+      setTabSlots,
+    ],
   )
 
   const closeSplitCell = React.useCallback(
@@ -4546,14 +4606,41 @@ export function useContentViewRuntime(options: {
       closingTabIds,
     )
 
+    const recentlyClosedGroupRequest: BrowserShellRecentlyClosedTabGroupRecordRequest | null = offTheRecord
+      ? null
+      : {
+        groupId: group.id,
+        title: group.name,
+        collapsed: group.collapsed,
+        ...(group.color ? { color: group.color } : {}),
+        tabs: handlesToClose.map((handle) => ({
+          ...recentlyClosedTabRequestForHandle(
+            handle,
+            allHandles.findIndex((candidate) => candidate.id === handle.id),
+          ),
+          groupId: group.id,
+        })),
+      }
+    for (const handle of handlesToClose) {
+      try {
+        const closed = await manager.requestClose(handle)
+        if (!closed) return
+      } catch (error) {
+        console.warn('[browser-shell] failed to close tab group tab', error)
+        return
+      }
+    }
+    if (recentlyClosedGroupRequest) {
+      try {
+        await window.browserShell.recordRecentlyClosedTabGroup(recentlyClosedGroupRequest)
+      } catch (error) {
+        console.warn('[browser-shell] failed to record recently closed tab group', error)
+      }
+    }
     if (nextActiveTabId === null) {
+      syncTabs({}, null)
       window.close()
       return
-    }
-
-    await recordRecentlyClosedTabGroup(group, handlesToClose, allHandles)
-    for (const handle of handlesToClose) {
-      manager.close(handle)
     }
     const nextTabGroups = deleteTabGroupModel(tabGroups, groupId)
     const nextHandleOrder = orderTabIdsWithPinnedGroups(
@@ -4577,7 +4664,16 @@ export function useContentViewRuntime(options: {
     setTabGroups(nextTabGroups)
     setEditingTabGroupId((current) => (current === groupId ? null : current))
     syncTabs({}, nextActiveTabId)
-  }, [activeTabId, manager, pinnedTabIds, recordRecentlyClosedTabGroup, setTabSlots, syncTabs, tabGroups])
+  }, [
+    activeTabId,
+    manager,
+    offTheRecord,
+    pinnedTabIds,
+    recentlyClosedTabRequestForHandle,
+    setTabSlots,
+    syncTabs,
+    tabGroups,
+  ])
 
   const beginTabTearOutPreview = React.useCallback(
     async (

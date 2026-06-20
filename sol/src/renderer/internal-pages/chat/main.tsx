@@ -125,6 +125,7 @@ import {
 } from '@renderer/features/workspaces/lib/workspace-metadata'
 import { ProjectDropdown } from '../newtab/components/project-dropdown'
 import { ProjectGitBranchMenuPortal } from '../newtab/components/project-git-branch-menu-portal'
+import { logNewtabSplitDebug, summarizeDebugElement } from '../newtab/debug-log'
 import { SolLogoMark } from '../shared/SolLogoMark'
 import { useInternalPageMenuState } from '../shared/use-internal-page-menu-state'
 import { useProjectBranchWorkflow } from '../shared/use-project-branch-workflow'
@@ -434,6 +435,22 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const projectBranchesUpdatedRef = React.useRef<((payload: ProjectGitStatusResponse) => void) | null>(null)
   const attachments = useBrowserShellImageAttachments()
   const { activeMenu, cardRef, portalOwnerId, toggleMenu, closeMenu } = useInternalPageMenuState()
+  const logProjectTriggerEvent = React.useCallback((
+    event: React.MouseEvent<HTMLButtonElement> | React.PointerEvent<HTMLButtonElement>,
+  ) => {
+    logNewtabSplitDebug('internal-chat-project-trigger', 'H9', event.type, {
+      activeMenu,
+      portalOwnerId,
+      button: 'button' in event ? event.button : null,
+      clientX: Math.round(event.clientX),
+      clientY: Math.round(event.clientY),
+      isTrusted: event.nativeEvent.isTrusted,
+      target: summarizeDebugElement(event.target),
+      currentTarget: summarizeDebugElement(event.currentTarget),
+      elementFromPoint: summarizeDebugElement(document.elementFromPoint(event.clientX, event.clientY)),
+      trigger: summarizeDebugElement(projectTriggerRef.current),
+    })
+  }, [activeMenu, portalOwnerId])
 
   const focusChatInput = React.useCallback(() => {
     const focusInput = () => {
@@ -808,8 +825,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     && !visibleError
     && !pendingPermissionSurface.pendingPermissionItem
   )
-  const shouldRenderStartComposerControls = isStartSurface || isStartTransitioning
   const hasAttachedProject = hasProjectAttachment(projectAttachment)
+  const shouldUseStartComposerController = isStartSurface || isStartTransitioning
+  const shouldRenderStartComposerControls = isStartSurface || (isStartTransitioning && hasAttachedProject)
   const attachedRecentProject = React.useMemo(
     () => recentProjects.find((project) => project.path === projectAttachment.projectPath) ?? null,
     [projectAttachment.projectPath, recentProjects],
@@ -1481,10 +1499,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     updateDraft,
   ])
   const visibleComposerController = React.useMemo<ChatComposerController>(
-    () => shouldRenderStartComposerControls
+    () => shouldUseStartComposerController
       ? startComposerDropdownController(composerController)
       : composerController,
-    [composerController, shouldRenderStartComposerControls],
+    [composerController, shouldUseStartComposerController],
   )
 
   const startComposerProjectControls = shouldRenderStartComposerControls ? (
@@ -1495,7 +1513,12 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             ref={projectTriggerRef}
             type="button"
             className="newtab-bottom-control newtab-project-control"
-            onClick={() => toggleMenu('project')}
+            onPointerDown={logProjectTriggerEvent}
+            onMouseDown={logProjectTriggerEvent}
+            onClick={(event) => {
+              logProjectTriggerEvent(event)
+              toggleMenu('project')
+            }}
             aria-expanded={activeMenu === 'project'}
             aria-haspopup="menu"
             title={projectTriggerLabel}

@@ -105,17 +105,31 @@ function rectForDebug(element: Element | null | undefined) {
   }
 }
 
-function logContentViewportDebug(event: string, data: Record<string, unknown> = {}) {
-  try {
-    console.info('[CV][H12][H14] content-viewport', JSON.stringify({
-      event,
-      t: Math.round(window.performance.now() * 100) / 100,
-      ...data,
-    }))
-  } catch {
-    // Diagnostics must not affect binding behavior.
+function rendererViewportForDebug() {
+  const root = document.documentElement
+  return {
+    innerWidth: window.innerWidth,
+    innerHeight: window.innerHeight,
+    outerWidth: window.outerWidth,
+    outerHeight: window.outerHeight,
+    devicePixelRatio: window.devicePixelRatio,
+    screenWidth: window.screen.width,
+    screenHeight: window.screen.height,
+    screenAvailWidth: window.screen.availWidth,
+    screenAvailHeight: window.screen.availHeight,
+    rootClientWidth: root.clientWidth,
+    rootClientHeight: root.clientHeight,
+    rootDatasetFullscreen: root.dataset.contentviewHtmlFullscreen ?? null,
+    rootDatasetFullscreenWebContentsId:
+      root.dataset.contentviewHtmlFullscreenWebcontentsId ?? null,
+    documentFullscreenElement:
+      document.fullscreenElement instanceof Element
+        ? document.fullscreenElement.tagName
+        : null,
   }
 }
+
+function logContentViewportDebug(_event: string, _data: Record<string, unknown> = {}) {}
 
 type NativeContentViewProps = Omit<
   React.JSX.IntrinsicElements['contentview'],
@@ -140,6 +154,11 @@ export interface ContentViewportProps extends NativeContentViewProps {
   onBound?: (element: BoundContentViewElement, webContents: WebContentsLike) => void
   onBindError?: (error: unknown) => void
   onGuestFocus?: (element: BoundContentViewElement, webContents: WebContentsLike) => void
+  onHtmlFullscreenChange?: (
+    fullscreen: boolean,
+    element: BoundContentViewElement,
+    webContents: WebContentsLike,
+  ) => void
   onNativeRetainedPreviewHidden?: (
     detail: ContentViewRetainedPreviewHiddenDetail,
     element: BoundContentViewElement,
@@ -177,6 +196,7 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
       onBound,
       onBindError,
       onGuestFocus,
+      onHtmlFullscreenChange,
       onNativeRetainedPreviewHidden,
       browserLogo = SOL_CONTENTVIEW_BRANDING.browserLogo,
       browserName = SOL_CONTENTVIEW_BRANDING.browserName,
@@ -190,12 +210,14 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
     const onBoundRef = useRef(onBound)
     const onBindErrorRef = useRef(onBindError)
     const onGuestFocusRef = useRef(onGuestFocus)
+    const onHtmlFullscreenChangeRef = useRef(onHtmlFullscreenChange)
     const onNativeRetainedPreviewHiddenRef = useRef(onNativeRetainedPreviewHidden)
     const [element, setElement] = useState<BoundContentViewElement | null>(null)
 
     onBoundRef.current = onBound
     onBindErrorRef.current = onBindError
     onGuestFocusRef.current = onGuestFocus
+    onHtmlFullscreenChangeRef.current = onHtmlFullscreenChange
     onNativeRetainedPreviewHiddenRef.current = onNativeRetainedPreviewHidden
 
     const setElementRef = useCallback((value: ContentViewElement | null) => {
@@ -581,6 +603,43 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
 
     useEffect(() => {
       if (!element || webContents.isDestroyed) return
+      const notify = (fullscreen: boolean, source: string) => {
+        logContentViewportDebug('[H18][H19] html-fullscreen-changed', {
+          webContentsId: webContents.id,
+          fullscreen,
+          source,
+          rect: rectForDebug(element),
+          rendererViewport: rendererViewportForDebug(),
+        })
+        recordBenchmarkEvent('contentViewport.htmlFullscreen.changed', {
+          webContentsId: webContents.id,
+          fullscreen,
+          source,
+        })
+        onHtmlFullscreenChangeRef.current?.(fullscreen, element, webContents)
+      }
+      const handleFullscreenChanged = (event: Event) => {
+        const ev = event as CustomEvent<{ isFullscreen?: boolean }> & {
+          isFullscreen?: boolean
+        }
+        const fullscreen = ev.isFullscreen ?? ev.detail?.isFullscreen
+        if (typeof fullscreen !== 'boolean') return
+        notify(fullscreen, 'fullscreen-changed')
+      }
+      const handleEnterHtmlFullscreen = () => notify(true, 'enter-html-full-screen')
+      const handleLeaveHtmlFullscreen = () => notify(false, 'leave-html-full-screen')
+      element.addEventListener('fullscreen-changed', handleFullscreenChanged)
+      element.addEventListener('enter-html-full-screen', handleEnterHtmlFullscreen)
+      element.addEventListener('leave-html-full-screen', handleLeaveHtmlFullscreen)
+      return () => {
+        element.removeEventListener('fullscreen-changed', handleFullscreenChanged)
+        element.removeEventListener('enter-html-full-screen', handleEnterHtmlFullscreen)
+        element.removeEventListener('leave-html-full-screen', handleLeaveHtmlFullscreen)
+      }
+    }, [element, webContents])
+
+    useEffect(() => {
+      if (!element || webContents.isDestroyed) return
       const handleGuestFocus = (event: Event) => {
         // The native `guest-focus` event surfaces the originating
         // contents id either as a direct property on the event (older
@@ -591,6 +650,10 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
         }
         const eventWebContentsId = Number(ev.webContentsId ?? ev.detail?.webContentsId)
         if (Number.isFinite(eventWebContentsId) && eventWebContentsId !== webContents.id) return
+        recordBenchmarkEvent('[CV][H2][H3] contentViewport.guestFocus', {
+          eventWebContentsId: Number.isFinite(eventWebContentsId) ? eventWebContentsId : null,
+          webContentsId: webContents.id,
+        })
         onGuestFocusRef.current?.(element, webContents)
       }
       element.addEventListener('guest-focus', handleGuestFocus)

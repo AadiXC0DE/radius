@@ -7,9 +7,6 @@ import type {
 
 import type { TabLayoutPreference } from '../../shared/settings/contracts.ts'
 import type {
-  BrowserShellContentViewHtmlFullscreenRequest,
-} from '../../shared/window-controls/contracts.ts'
-import type {
   BrowserShellPersistedNavigationHistory,
   BrowserShellTabSessionSnapshot,
 } from '../../shared/tabs/tab-session.ts'
@@ -37,6 +34,13 @@ const TRAFFIC_LIGHT_POSITIONS: Record<TabLayoutPreference, { x: number; y: numbe
   sidebar: { x: 16, y: 18 },
 }
 
+export type BrowserWindowChromeStyle = 'browser' | 'page-popup'
+
+const PAGE_POPUP_WINDOW_MIN_SIZE = {
+  width: 320,
+  height: 240,
+} as const
+
 export const BROWSER_WINDOW_DEFAULT_SIZE = {
   width: 1280,
   height: 840,
@@ -50,10 +54,28 @@ type WithWindowButtonControls = BrowserWindow & {
 }
 
 const requestedTrafficLightVisibility = new WeakMap<BrowserWindow, boolean>()
-const contentViewHtmlFullscreenState = new WeakMap<
-  BrowserWindow,
-  { webContentsId: number; enteredNativeFullscreen: boolean }
->()
+
+function traceContentViewHtmlFullscreen(
+  message: string,
+  data: Record<string, unknown> = {},
+): void {
+  console.info('[permission-site-trace][sol.main.window-controls]', message, data)
+}
+
+function browserWindowBoundsForDebug(window: BrowserWindow): Record<string, unknown> {
+  if (window.isDestroyed()) return { destroyed: true }
+  const bounds = window.getBounds()
+  const contentBounds = window.getContentBounds()
+  const size = window.getSize()
+  const contentSize = window.getContentSize()
+  return {
+    isFullScreen: window.isFullScreen(),
+    bounds,
+    contentBounds,
+    size,
+    contentSize,
+  }
+}
 
 type BrowserTabSessionWindowOptions = BrowserWindowConstructorOptions & {
   browserTabSessionWindow?: BrowserShellTabSessionSnapshot
@@ -62,6 +84,7 @@ type BrowserTabSessionWindowOptions = BrowserWindowConstructorOptions & {
     allowChromeHistory?: boolean
     allowChromeSettings?: boolean
     allowChromeWebUI?: boolean
+    webPreferences?: string
     maxTabs?: number
     partition?: string
   }
@@ -132,6 +155,14 @@ export function applyTrafficLightPositionForLayout(
   }
 }
 
+export function applyTrafficLightPositionForPagePopup(window: BrowserWindow): void {
+  if (window.isDestroyed()) return
+  const candidate = window as WithWindowButtonControls
+  if (typeof candidate.setWindowButtonPosition === 'function') {
+    candidate.setWindowButtonPosition(null)
+  }
+}
+
 function applyTrafficLightVisibility(
   window: BrowserWindow,
   visible: boolean,
@@ -160,43 +191,17 @@ export function refreshTrafficLightVisibilityForFullscreenState(window: BrowserW
 
 export function keepTrafficLightsVisibleInFullscreen(window: BrowserWindow): void {
   window.on('enter-full-screen', () => {
+    traceContentViewHtmlFullscreen('[H18][H20] browser-window enter-full-screen event', {
+      window: browserWindowBoundsForDebug(window),
+    })
     refreshTrafficLightVisibilityForFullscreenState(window)
   })
   window.on('leave-full-screen', () => {
+    traceContentViewHtmlFullscreen('[H18][H20] browser-window leave-full-screen event', {
+      window: browserWindowBoundsForDebug(window),
+    })
     refreshTrafficLightVisibilityForFullscreenState(window)
   })
-}
-
-export function setContentViewHtmlFullscreen(
-  window: BrowserWindow,
-  request: BrowserShellContentViewHtmlFullscreenRequest,
-): boolean {
-  if (window.isDestroyed()) return false
-  const webContentsId = Number(request?.webContentsId)
-  if (!Number.isInteger(webContentsId) || webContentsId <= 0) return false
-
-  if (request.fullscreen === true) {
-    const existing = contentViewHtmlFullscreenState.get(window)
-    let enteredNativeFullscreen = existing?.enteredNativeFullscreen === true
-    if (!window.isFullScreen()) {
-      window.setFullScreen(true)
-      enteredNativeFullscreen = true
-    }
-    contentViewHtmlFullscreenState.set(window, {
-      webContentsId,
-      enteredNativeFullscreen,
-    })
-    return true
-  }
-
-  const existing = contentViewHtmlFullscreenState.get(window)
-  if (!existing || existing.webContentsId !== webContentsId) return true
-
-  contentViewHtmlFullscreenState.delete(window)
-  if (existing.enteredNativeFullscreen) {
-    window.setFullScreen(false)
-  }
-  return true
 }
 
 export function buildBrowserWindowOptions(
@@ -207,30 +212,31 @@ export function buildBrowserWindowOptions(
   additionalArguments: string[] = [],
   browserTabSessionWindow: BrowserShellTabSessionSnapshot | null = null,
   partition?: string,
+  chromeStyle: BrowserWindowChromeStyle = 'browser',
 ): BrowserWindowConstructorOptions {
   const resolvedBrowserTabSessionWindow = resolveBrowserTabSessionWindowUrls(browserTabSessionWindow)
   const disableWindowEffectsForResizeDebug =
     process.env.SOL_DISABLE_WINDOW_EFFECTS_FOR_RESIZE_DEBUG === '1'
-  if (disableWindowEffectsForResizeDebug) {
-    console.error('[CV][H4] SOL_DISABLE_WINDOW_EFFECTS_FOR_RESIZE_DEBUG enabled')
-  }
+  const isPagePopup = chromeStyle === 'page-popup'
   const options: BrowserTabSessionWindowOptions = {
     ...(bounds
       ? { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }
       : {
           width: BROWSER_WINDOW_DEFAULT_SIZE.width,
           height: BROWSER_WINDOW_DEFAULT_SIZE.height,
-        }),
+    }),
     show,
     paintWhenInitiallyHidden: true,
-    minWidth: BROWSER_WINDOW_DEFAULT_SIZE.minWidth,
-    minHeight: BROWSER_WINDOW_DEFAULT_SIZE.minHeight,
+    minWidth: isPagePopup ? PAGE_POPUP_WINDOW_MIN_SIZE.width : BROWSER_WINDOW_DEFAULT_SIZE.minWidth,
+    minHeight: isPagePopup ? PAGE_POPUP_WINDOW_MIN_SIZE.height : BROWSER_WINDOW_DEFAULT_SIZE.minHeight,
     resizable: true,
     maximizable: true,
     fullscreenable: true,
     ...(disableWindowEffectsForResizeDebug
       ? { frame: true }
-      : {
+      : isPagePopup
+        ? { frame: true }
+        : {
           titleBarStyle: 'hiddenInset' as const,
           trafficLightPosition: getTrafficLightPositionForLayout(layout),
         }),
@@ -246,9 +252,13 @@ export function buildBrowserWindowOptions(
     // 'under-window'` (and possibly `transparent: true`) restores
     // smooth resize at the cost of the translucent chrome look. We've
     // intentionally kept the aesthetic; resize freeze is by design.
-    transparent: !disableWindowEffectsForResizeDebug,
-    backgroundColor: disableWindowEffectsForResizeDebug ? '#24272d' : '#00000000',
-    ...(disableWindowEffectsForResizeDebug
+    transparent: !disableWindowEffectsForResizeDebug && !isPagePopup,
+    backgroundColor: disableWindowEffectsForResizeDebug
+      ? '#24272d'
+      : isPagePopup
+        ? '#f1f3f4'
+        : '#00000000',
+    ...(disableWindowEffectsForResizeDebug || isPagePopup
       ? {}
       : {
           vibrancy: 'under-window' as const,
@@ -271,6 +281,7 @@ export function buildBrowserWindowOptions(
       allowChromeHistory: true,
       allowChromeSettings: true,
       allowChromeWebUI: true,
+      webPreferences: 'enableBlinkFeatures=WebBluetooth',
       maxTabs: resolvedBrowserTabSessionWindow.tabs.length,
       ...(partition ? { partition } : {}),
     }

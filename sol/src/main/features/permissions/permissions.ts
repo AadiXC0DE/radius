@@ -23,12 +23,42 @@ interface ActivePermissionPopover {
   dismiss: () => void
 }
 
+function tracePermissionSiteMain(
+  message: string,
+  data: Record<string, unknown> = {},
+): void {
+  console.info('[permission-site-trace][sol.main.permissions]', message, data)
+}
+
+function summarizePermissionRequest(
+  request: PermissionPopoverRequest,
+): Record<string, unknown> {
+  return {
+    kind: request?.kind,
+    host: request?.host,
+    anchorRect: request?.anchorRect,
+    browserSurface: request?.browserSurface
+      ? {
+        type: request.browserSurface.type,
+        permissionKind: request.browserSurface.permissionKind,
+        anchorHint: request.browserSurface.anchorHint,
+        ownerTabId: request.browserSurface.ownerTabId,
+        ownerWindowId: request.browserSurface.ownerWindowId,
+      }
+      : undefined,
+  }
+}
+
 export function registerPermissionsHandlers(): void {
   const bridge = getNativePermissionPopoverBridge()
   const activePopovers = new Map<string, ActivePermissionPopover>()
   const activePromptBySender = new Map<number, string>()
 
   const dismissPrompt = (promptId: string): void => {
+    tracePermissionSiteMain('dismiss prompt requested', {
+      promptId,
+      known: activePopovers.has(promptId),
+    })
     activePopovers.get(promptId)?.dismiss()
   }
 
@@ -38,6 +68,9 @@ export function registerPermissionsHandlers(): void {
   }
 
   const dismissAllPrompts = (): void => {
+    tracePermissionSiteMain('dismissing all prompts', {
+      activeCount: activePopovers.size,
+    })
     for (const promptId of Array.from(activePopovers.keys())) {
       dismissPrompt(promptId)
     }
@@ -47,6 +80,10 @@ export function registerPermissionsHandlers(): void {
   app.on('will-quit', dismissAllPrompts)
 
   ipcMain.handle(PERMISSIONS_HIDE_PROMPT_CHANNEL, (event): boolean => {
+    tracePermissionSiteMain('hide IPC received', {
+      senderId: event.sender.id,
+      activePromptId: activePromptBySender.get(event.sender.id),
+    })
     dismissSenderPrompt(event.sender.id)
     return true
   })
@@ -63,13 +100,24 @@ export function registerPermissionsHandlers(): void {
       // listener will fall back to default-deny.
       const sourceWindow = BrowserWindow.fromWebContents(event.sender)
       if (!sourceWindow || sourceWindow.isDestroyed()) {
+        tracePermissionSiteMain('show IPC dismissed: missing source window', {
+          senderId: event.sender.id,
+          request: summarizePermissionRequest(request),
+        })
         return 'dismiss'
       }
 
       // Native popover only ships on macOS today. On other platforms the
       // bridge reports unavailable; renderer-side handler will fall back
       // to its own deny.
-      if (!bridge.isAvailable()) return 'dismiss'
+      if (!bridge.isAvailable()) {
+        tracePermissionSiteMain('show IPC dismissed: native bridge unavailable', {
+          senderId: event.sender.id,
+          windowId: sourceWindow.id,
+          request: summarizePermissionRequest(request),
+        })
+        return 'dismiss'
+      }
 
       const sourceWindowHandle = sourceWindow.getNativeWindowHandle()
       const promptId = randomUUID()
@@ -77,6 +125,13 @@ export function registerPermissionsHandlers(): void {
       const senderId = sender.id
 
       try {
+        tracePermissionSiteMain('show IPC received', {
+          promptId,
+          senderId,
+          windowId: sourceWindow.id,
+          request: summarizePermissionRequest(request),
+          replacingPromptId: activePromptBySender.get(senderId),
+        })
         // A renderer can tear down while AppKit is still dismissing the
         // transient popover. Own that lifecycle in main so the native bridge
         // never has to resolve an IPC request after the sender is gone.
@@ -98,6 +153,13 @@ export function registerPermissionsHandlers(): void {
           const settle = (decision: PermissionPopoverDecision): void => {
             if (settled) return
             settled = true
+            tracePermissionSiteMain('prompt settled', {
+              promptId,
+              senderId,
+              windowId: sourceWindow.id,
+              kind: request?.kind,
+              decision,
+            })
             cleanup()
             resolve(decision)
           }
@@ -113,6 +175,12 @@ export function registerPermissionsHandlers(): void {
 
           activePopovers.set(promptId, { promptId, dismiss })
           activePromptBySender.set(senderId, promptId)
+          tracePermissionSiteMain('calling native permission bridge', {
+            promptId,
+            senderId,
+            windowId: sourceWindow.id,
+            request: summarizePermissionRequest(request),
+          })
 
           sender.once('destroyed', dismiss)
           sourceWindow.once('close', dismiss)
@@ -133,11 +201,21 @@ export function registerPermissionsHandlers(): void {
             },
           ).then(settle, (error) => {
             console.error('[browser-shell] permission popover bridge error', error)
+            tracePermissionSiteMain('native permission bridge rejected', {
+              promptId,
+              kind: request?.kind,
+              error: error instanceof Error ? error.message : String(error),
+            })
             settle('dismiss')
           })
         })
       } catch (error) {
         console.error('[browser-shell] permission popover bridge error', error)
+        tracePermissionSiteMain('show IPC failed', {
+          promptId,
+          kind: request?.kind,
+          error: error instanceof Error ? error.message : String(error),
+        })
         return 'dismiss'
       }
     },

@@ -56,9 +56,19 @@ export function useDownloadsHistory(downloadsApi: DownloadsApi | null = window.b
       })
       setNow(Date.now())
     })
+    const unsubscribeEvent = typeof downloadsApi.onDownloadEvent === 'function'
+      ? downloadsApi.onDownloadEvent((event) => {
+        const snapshot = event.snapshot
+        if (snapshot?.id) {
+          setDownloadsById((prev) => ({ ...prev, [snapshot.id]: snapshot }))
+        }
+        setNow(Date.now())
+      })
+      : () => {}
     return () => {
       unsubscribeUpdated()
       unsubscribeRemoved()
+      unsubscribeEvent()
     }
   }, [downloadsApi])
 

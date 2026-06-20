@@ -54,6 +54,11 @@ function record(
       canOpen: state === 'completed',
       canShowInFolder: state === 'completed',
     },
+    lifecycleStage: state === 'active'
+      ? 'downloading'
+      : state === 'completed'
+        ? 'completed'
+        : state,
     receivedBytes,
     totalBytes,
     bytesPerSecond: state === 'active' ? 10 : 0,
@@ -77,19 +82,19 @@ test('tray hides terminal downloads outside the 24 hour recent window', () => {
   assert.equal(getActiveTrayDownload(visible), null)
 })
 
-test('tray can show recent terminal history after the toolbar affordance expires', () => {
+test('toolbar button follows the tray recent terminal history window', () => {
   const recentCompleted = record(
     'recent-complete',
     'completed',
-    NOW - DOWNLOADS_BUTTON_COMPLETED_AFFORDANCE_MS - 1,
+    NOW - DOWNLOADS_TRAY_RECENCY_MS + 1,
   )
   const visible = getVisibleTrayDownloads([recentCompleted], NOW)
 
   assert.deepEqual(visible.map((item) => item.id), ['recent-complete'])
-  assert.equal(shouldShowDownloadsButton([recentCompleted], NOW), false)
+  assert.equal(shouldShowDownloadsButton([recentCompleted], NOW), true)
 })
 
-test('completed downloads keep the toolbar affordance for one hour', () => {
+test('completed downloads keep the toolbar affordance while they are tray-recent', () => {
   const completed = record(
     'complete',
     'completed',
@@ -98,6 +103,17 @@ test('completed downloads keep the toolbar affordance for one hour', () => {
 
   assert.deepEqual(getVisibleTrayDownloads([completed], NOW).map((item) => item.id), ['complete'])
   assert.equal(shouldShowDownloadsButton([completed], NOW), true)
+})
+
+test('failed and cancelled recent downloads keep the toolbar button available', () => {
+  const failed = record('failed', 'failed', NOW - 10_000)
+  const cancelled = record('cancelled', 'cancelled', NOW - 20_000)
+
+  assert.deepEqual(
+    getVisibleTrayDownloads([failed, cancelled], NOW).map((item) => item.id),
+    ['failed', 'cancelled'],
+  )
+  assert.equal(shouldShowDownloadsButton([failed, cancelled], NOW), true)
 })
 
 test('freshly imported terminal downloads stay recent without rewriting completion time', () => {
@@ -158,4 +174,30 @@ test('active downloads stay surfaced ahead of recent terminal items', () => {
 
   assert.deepEqual(visible.map((item) => item.id), ['active', 'complete'])
   assert.equal(getActiveTrayDownload(visible)?.id, 'active')
+})
+
+test('resumable interrupted downloads stay visible until handled', () => {
+  const interrupted = record('resume-me', 'interrupted', NOW - DOWNLOADS_TRAY_RECENCY_MS - 1, {
+    capabilities: {
+      canPause: false,
+      canResume: true,
+      canCancel: true,
+      canOpen: false,
+      canShowInFolder: false,
+      canRetry: true,
+    },
+    lifecycleStage: 'interrupted-resumable',
+  })
+  const active = record('active', 'active', NOW - 1000)
+  const paused = record('paused', 'paused', NOW - 500)
+
+  assert.deepEqual(
+    getVisibleTrayDownloads([interrupted], NOW).map((item) => item.id),
+    ['resume-me'],
+  )
+  assert.equal(shouldShowDownloadsButton([interrupted], NOW), true)
+  assert.deepEqual(
+    getVisibleTrayDownloads([interrupted, paused, active], NOW).map((item) => item.id),
+    ['active', 'paused', 'resume-me'],
+  )
 })

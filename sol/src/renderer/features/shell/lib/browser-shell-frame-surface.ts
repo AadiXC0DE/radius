@@ -14,6 +14,8 @@ export interface BrowserShellFrameSurface {
 export interface BrowserShellFrameLayout {
   /** True when the active slot has more than one visible leaf. */
   isSplit: boolean
+  /** Active contentview HTML fullscreen owner, if a page called requestFullscreen(). */
+  htmlFullscreenWebContentsId: number | null
   /** Render-blocked when the profile context isn't ready yet. */
   profileReady: boolean
   /** Render-blocked when there's no active slot to project. */

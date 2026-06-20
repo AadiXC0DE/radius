@@ -58,6 +58,11 @@ test('Sol plan actions replace the composer input and queue the correct mode', (
   const internalChatBridgeSource = readSource(
     resolve(solRoot, 'src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts'),
   )
+  // The command-dispatch + session logic lives in the chat-command bridge
+  // module (the hook is now just refs + a webContents-keyed connection effect).
+  const chatCommandBridgeSource = readSource(
+    resolve(solRoot, 'src/renderer/features/tabs/hooks/chat-command-bridge.ts'),
+  )
   const internalChatContractSource = readSource(
     resolve(solRoot, 'src/shared/internal-pages/contracts/chat.ts'),
   )
@@ -94,9 +99,10 @@ test('Sol plan actions replace the composer input and queue the correct mode', (
   assert.match(internalChatPageSource, /suppressAgentRunCopyButton=\{Boolean\(activePlanReply\)\}/)
   assert.match(internalChatPageSource, /onPlanReply: handlePlanReply/)
   assert.match(internalChatPageSource, /onPlanDismiss: handlePlanDismiss/)
-  assert.match(internalChatBridgeSource, /runtimeSelectionsEqual/)
-  assert.match(internalChatBridgeSource, /runtimeSelectionsEqual\(currentSelectedSession\.context\.runtime, context\.runtime\)/)
-  assert.match(internalChatBridgeSource, /lastTurnEnd: solTurnSnapshot\?\.end \?\? null/)
+  assert.match(internalChatBridgeSource, /installChatCommandBridge/)
+  assert.match(chatCommandBridgeSource, /runtimeSelectionsEqual/)
+  assert.match(chatCommandBridgeSource, /runtimeSelectionsEqual\(currentSelectedSession\.context\.runtime, context\.runtime\)/)
+  assert.match(chatCommandBridgeSource, /lastTurnEnd: solTurnSnapshot\?\.end \?\? null/)
   assert.match(internalChatContractSource, /lastTurnEnd\?: BrowserShellChatEndPayload \| null/)
 })
 

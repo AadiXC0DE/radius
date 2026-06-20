@@ -764,9 +764,11 @@ function readPageZoomValue(
 
 export function TabsContextProvider({
   children,
+  closeWindowOnLastTab = false,
   initialUrl = DEFAULT_TAB_URL,
 }: {
   children: React.ReactNode
+  closeWindowOnLastTab?: boolean
   initialUrl?: string
 }) {
   const currentProfile = useCurrentProfile()
@@ -806,11 +808,24 @@ export function TabsContextProvider({
     allowChromeHistory: currentProfile?.allowChromeHistory !== false,
     allowChromeSettings: currentProfile?.allowChromeSettings !== false,
     allowChromeWebUI: currentProfile?.allowChromeWebUI !== false,
+    closeWindowOnLastTab,
     restoreSnapshot: currentProfile?.pendingImportedTabsSnapshot ?? null,
     onRestoreSnapshotConsumed: handleImportedTabsConsumed,
     getTabChatRestoreMetadata,
     onRestoredTabSnapshotEntries: handleRestoredTabSnapshotEntries,
   })
+  const runtimeTabs = runtime.browser.tabs
+  const switchRuntimeTab = runtime.switchTab
+  React.useEffect(() => {
+    return window.browserShell.onPagePopupCompleted((event) => {
+      const sourceTabId = typeof event.sourceTabId === 'number' ? event.sourceTabId : null
+      if (sourceTabId === null) return
+      if (!runtimeTabs.some((tab) => tab.tabId === sourceTabId)) return
+      void switchRuntimeTab(sourceTabId).catch((error) => {
+        console.warn('[browser-shell] failed to focus completed page popup source tab', error)
+      })
+    })
+  }, [runtimeTabs, switchRuntimeTab])
   const [popoverPreviewTabId, setPopoverPreviewTabId] = useState<number | null>(null)
 
 
