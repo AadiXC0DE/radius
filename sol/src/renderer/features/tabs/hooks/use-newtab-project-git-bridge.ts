@@ -27,12 +27,35 @@ interface ProjectGitRequestMetadata {
 
 type ProjectGitBridgePayload = Record<string, unknown>
 
+const MISSING_PROJECT_PATH_ERROR = 'Project path is unavailable. Reattach the project and try again.'
+
 function toProjectGitBridgePayload(payload: unknown): ProjectGitBridgePayload {
   return payload !== null && typeof payload === 'object' ? payload as ProjectGitBridgePayload : {}
 }
 
 function optionalPayloadString(value: unknown): string | null {
   return typeof value === 'string' ? value : null
+}
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error || 'Project git request failed.')
+}
+
+function projectGitBridgeFailure(
+  projectPath: string | null,
+  error: unknown,
+): ProjectGitStatusResponse {
+  return {
+    success: false,
+    projectPath: projectPath ?? '',
+    isGitRepository: false,
+    currentBranch: null,
+    defaultBranch: null,
+    dirtyFileCount: 0,
+    branches: [],
+    error: getErrorMessage(error),
+    errorType: 'git-command-failed',
+  }
 }
 
 function resolveProjectPath(currentProjectPath: string | null, requestedProjectPath?: string | null): string | null {
@@ -53,7 +76,12 @@ async function refreshProjectBranches(
     postProjectBranchesToNewtabPage(wc, response)
     return response
   }
-  const response = withRequestMetadata(await window.browserShell.projectGit.status({ projectPath }), metadata)
+  let response: ProjectGitStatusResponse
+  try {
+    response = withRequestMetadata(await window.browserShell.projectGit.status({ projectPath }), metadata)
+  } catch (error) {
+    response = withRequestMetadata(projectGitBridgeFailure(projectPath, error), metadata)
+  }
   cacheProjectGitSurfaceStatus(response)
   postProjectBranchesToNewtabPage(wc, response)
   return response
@@ -76,6 +104,25 @@ function withRequestMetadata(
     ...response,
     ...metadata,
   }
+}
+
+function postProjectGitBridgeResponse(
+  wc: NewtabHostWebContents,
+  response: ProjectGitStatusResponse,
+  metadata: ProjectGitRequestMetadata,
+): void {
+  const nextResponse = withRequestMetadata(response, metadata)
+  cacheProjectGitSurfaceStatus(nextResponse)
+  postProjectBranchesToNewtabPage(wc, nextResponse)
+}
+
+function postProjectGitBridgeFailure(
+  wc: NewtabHostWebContents,
+  projectPath: string | null,
+  error: unknown,
+  metadata: ProjectGitRequestMetadata,
+): void {
+  postProjectGitBridgeResponse(wc, projectGitBridgeFailure(projectPath, error), metadata)
 }
 
 export function useNewtabProjectGitBridge(
@@ -137,13 +184,19 @@ export function useNewtabProjectGitBridge(
         const path = resolveProjectPath(latestRef.current.projectPath, optionalPayloadString(payload.projectPath))
         const branchName = String(payload?.branchName ?? '').trim()
         const metadata = metadataFromPayload(rawPayload, 'checkout')
-        if (!path || !branchName) return
+        if (!path) {
+          postProjectGitBridgeFailure(wc, path, new Error(MISSING_PROJECT_PATH_ERROR), metadata)
+          return
+        }
+        if (!branchName) {
+          postProjectGitBridgeFailure(wc, path, new Error('Branch name is required.'), metadata)
+          return
+        }
         void window.browserShell.projectGit
           .checkoutBranch({ projectPath: path, branchName })
-          .then((response) => {
-            const nextResponse = withRequestMetadata(response, metadata)
-            cacheProjectGitSurfaceStatus(nextResponse)
-            postProjectBranchesToNewtabPage(wc, nextResponse)
+          .then((response) => postProjectGitBridgeResponse(wc, response, metadata))
+          .catch((error) => {
+            postProjectGitBridgeFailure(wc, path, error, metadata)
           })
       }
       const handleCreateCheckout = (rawPayload: unknown) => {
@@ -151,13 +204,19 @@ export function useNewtabProjectGitBridge(
         const path = resolveProjectPath(latestRef.current.projectPath, optionalPayloadString(payload.projectPath))
         const branchName = String(payload?.branchName ?? '').trim()
         const metadata = metadataFromPayload(rawPayload, 'create-checkout')
-        if (!path || !branchName) return
+        if (!path) {
+          postProjectGitBridgeFailure(wc, path, new Error(MISSING_PROJECT_PATH_ERROR), metadata)
+          return
+        }
+        if (!branchName) {
+          postProjectGitBridgeFailure(wc, path, new Error('Branch name is required.'), metadata)
+          return
+        }
         void window.browserShell.projectGit
           .createAndCheckoutBranch({ projectPath: path, branchName })
-          .then((response) => {
-            const nextResponse = withRequestMetadata(response, metadata)
-            cacheProjectGitSurfaceStatus(nextResponse)
-            postProjectBranchesToNewtabPage(wc, nextResponse)
+          .then((response) => postProjectGitBridgeResponse(wc, response, metadata))
+          .catch((error) => {
+            postProjectGitBridgeFailure(wc, path, error, metadata)
           })
       }
       const handleCommitCheckout = (rawPayload: unknown) => {
@@ -167,13 +226,19 @@ export function useNewtabProjectGitBridge(
         const message = String(payload?.message ?? '').trim()
         const includeUnstaged = payload?.includeUnstaged !== false
         const metadata = metadataFromPayload(rawPayload, 'commit-checkout')
-        if (!path || !branchName) return
+        if (!path) {
+          postProjectGitBridgeFailure(wc, path, new Error(MISSING_PROJECT_PATH_ERROR), metadata)
+          return
+        }
+        if (!branchName) {
+          postProjectGitBridgeFailure(wc, path, new Error('Branch name is required.'), metadata)
+          return
+        }
         void window.browserShell.projectGit
           .commitAndCheckoutBranch({ projectPath: path, branchName, message, includeUnstaged })
-          .then((response) => {
-            const nextResponse = withRequestMetadata(response, metadata)
-            cacheProjectGitSurfaceStatus(nextResponse)
-            postProjectBranchesToNewtabPage(wc, nextResponse)
+          .then((response) => postProjectGitBridgeResponse(wc, response, metadata))
+          .catch((error) => {
+            postProjectGitBridgeFailure(wc, path, error, metadata)
           })
       }
 
