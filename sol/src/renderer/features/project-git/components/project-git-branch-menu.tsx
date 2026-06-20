@@ -15,6 +15,7 @@ export interface ProjectGitBranchMenuProps {
   searchError?: string | null
   searchedBranches?: ProjectGitBranch[] | null
   showCreateBranch?: boolean
+  inputRef?: React.RefObject<HTMLInputElement | null>
   menuId?: string
   menuRef?: React.Ref<HTMLDivElement>
   portalOwnerId?: string
@@ -38,6 +39,7 @@ export function ProjectGitBranchMenu({
   searchError = null,
   searchedBranches = null,
   showCreateBranch = true,
+  inputRef: providedInputRef,
   menuId,
   menuRef,
   portalOwnerId,
@@ -49,11 +51,12 @@ export function ProjectGitBranchMenu({
   onSelect,
 }: ProjectGitBranchMenuProps) {
   const [query, setQuery] = React.useState('')
-  const inputRef = React.useRef<HTMLInputElement | null>(null)
+  const localInputRef = React.useRef<HTMLInputElement | null>(null)
+  const inputRef = providedInputRef ?? localInputRef
 
   React.useEffect(() => {
     inputRef.current?.focus()
-  }, [])
+  }, [inputRef])
 
   const normalizedQuery = query.trim().toLowerCase()
   const locallyFilteredBranches = normalizedQuery

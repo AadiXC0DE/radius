@@ -7,7 +7,7 @@ import {
 } from '@renderer/features/project-git/components/project-git-branch-menu'
 import { useDropdownLifecycle } from './use-dropdown-lifecycle'
 
-type ProjectGitBranchMenuPortalProps = Omit<ProjectGitBranchMenuProps, 'menuRef' | 'style'> & {
+type ProjectGitBranchMenuPortalProps = Omit<ProjectGitBranchMenuProps, 'inputRef' | 'menuRef' | 'style'> & {
   isOpen: boolean
   triggerRef: React.RefObject<HTMLButtonElement | null>
 }
@@ -39,6 +39,7 @@ export function ProjectGitBranchMenuPortal({
   return createPortal(
     <ProjectGitBranchMenu
       {...menuProps}
+      inputRef={inputRef}
       menuRef={dropdownRef}
       style={{
         position: 'fixed',
