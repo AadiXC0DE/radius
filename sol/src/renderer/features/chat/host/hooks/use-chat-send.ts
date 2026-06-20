@@ -2,6 +2,7 @@ import * as React from 'react'
 
 import type {
   BrowserTabAttachmentDescriptor,
+  BrowserTabContext,
   ChatAttachment,
   ChatMessageMetadata,
   MentionContextDescriptor,
@@ -20,6 +21,7 @@ import {
   extractMentionContextsFromJSON,
   partitionMentionContexts,
 } from '@renderer/features/chat/input/browser-shell-mention-context'
+import { buildPageReferencesForSend } from '@renderer/features/chat/input/browser-shell-page-references'
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
 
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-context'
@@ -44,6 +46,10 @@ interface UseChatSendOptions {
   persistInput: (value: string) => void
   updateConversationLabel: (scopeId: string, conversationId: string, label: string) => void
   editorRef: React.RefObject<BrowserShellChatEditorHandle | null>
+  dismissCurrentTabAttachment?: (conversationId: string) => void
+  getImplicitCurrentBrowserTab?: () => BrowserTabContext | null | undefined
+  hasVisibleCurrentTabAttachment?: () => boolean
+  clearEditorContent?: () => void
   prepareSend?: (request: PrepareSendRequest) => Promise<BrowserShellPreflightBodyPatch | void>
 }
 
@@ -83,6 +89,7 @@ export interface PreparedChatSend {
   displayText: string
   metadata?: ChatMessageMetadata
   body: NonNullable<SendMessageOptions['body']>
+  usedImplicitCurrentTab?: boolean
 }
 
 interface PrepareSendRequest {
@@ -154,8 +161,8 @@ export function useChatSend(options: UseChatSendOptions): {
       const tabAttachments = tabMentions
         .map((mention) =>
           descriptorToTabAttachment(mention, {
-            // tab-group / all-tabs expansion lands in Phase 7; v1 only
-            // resolves single-tab mentions.
+            // Synthetic tab mentions embed their member ids on the mention
+            // node; this fallback is only for older chips without that data.
             expandGroup: () => [],
           }),
         )
@@ -163,12 +170,20 @@ export function useChatSend(options: UseChatSendOptions): {
           (attachment): attachment is BrowserTabAttachmentDescriptor =>
             attachment !== null && attachment.tabIds.length > 0,
         )
+      const implicitCurrentBrowserTab = opts.getImplicitCurrentBrowserTab
+        ? opts.getImplicitCurrentBrowserTab()
+        : opts.chatContext.currentBrowserTab
+      const { pageReferences, usedImplicitCurrentTab } = buildPageReferencesForSend({
+        tabAttachments,
+        currentBrowserTab: implicitCurrentBrowserTab ?? undefined,
+      })
 
       const trimmedHtmlContent = sendOptions.htmlContent?.trim() || undefined
-      const messageMetadata = (attachmentMetadata.length > 0 || trimmedHtmlContent)
+      const messageMetadata = (attachmentMetadata.length > 0 || trimmedHtmlContent || pageReferences.length > 0)
         ? {
             ...(attachmentMetadata.length > 0 ? { imageAttachments: attachmentMetadata } : {}),
             ...(trimmedHtmlContent ? { htmlContent: trimmedHtmlContent } : {}),
+            ...(pageReferences.length > 0 ? { pageReferences } : {}),
           }
         : undefined
 
@@ -181,6 +196,7 @@ export function useChatSend(options: UseChatSendOptions): {
           ...(tabAttachments.length > 0 ? { tabAttachments } : {}),
           ...(attachmentsWithData.length > 0 ? { imageAttachments: attachmentsWithData } : {}),
         },
+        usedImplicitCurrentTab,
       }
     },
     [optionsRef],
@@ -236,6 +252,11 @@ export function useChatSend(options: UseChatSendOptions): {
           ...preparedRuntimeMetadata(chatContext),
         },
       }
+      const shouldDismissCurrentTabAttachment =
+        prepared.usedImplicitCurrentTab || opts.hasVisibleCurrentTabAttachment?.()
+      if (shouldDismissCurrentTabAttachment) {
+        opts.dismissCurrentTabAttachment?.(activeConversation.conversation.id)
+      }
       if (prepareSend) {
         await sendMessageWithPreflight(input, {
           body: prepared.body,
@@ -251,16 +272,19 @@ export function useChatSend(options: UseChatSendOptions): {
 
   const handleSteerPrepared = React.useCallback(
     async (prepared: PreparedChatSend): Promise<boolean> => {
+      const opts = optionsRef.current
       const {
         session: { steerMessage },
-      } = optionsRef.current
+      } = opts
 
-      return steerMessage(
+      const shouldDismissCurrentTabAttachment =
+        prepared.usedImplicitCurrentTab || opts.hasVisibleCurrentTabAttachment?.()
+      const steered = await steerMessage(
         {
           text: prepared.text,
           metadata: {
             ...prepared.metadata,
-            ...preparedRuntimeMetadata(optionsRef.current.chatContext),
+            ...preparedRuntimeMetadata(opts.chatContext),
             delivery: 'steer',
           },
         },
@@ -268,6 +292,10 @@ export function useChatSend(options: UseChatSendOptions): {
           body: prepared.body,
         },
       )
+      if (steered && shouldDismissCurrentTabAttachment) {
+        opts.dismissCurrentTabAttachment?.(opts.activeConversation.conversation.id)
+      }
+      return steered
     },
     [optionsRef],
   )
@@ -282,6 +310,7 @@ export function useChatSend(options: UseChatSendOptions): {
       const {
         session: { isStreaming },
         clearAttachments,
+        clearEditorContent,
         persistInput,
       } = opts
       if (isStreaming) return
@@ -290,6 +319,7 @@ export function useChatSend(options: UseChatSendOptions): {
       if (!prepared) return
 
       persistInput('')
+      clearEditorContent?.()
       clearAttachments()
       await handleSendPrepared(prepared)
     },
@@ -319,6 +349,7 @@ export function useChatSend(options: UseChatSendOptions): {
       const steered = await handleSteerPrepared(prepared)
       if (steered) {
         opts.persistInput('')
+        opts.clearEditorContent?.()
         opts.clearAttachments()
       }
       return steered

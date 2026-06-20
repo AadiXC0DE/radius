@@ -22,6 +22,7 @@ import { browserShellSolTurnStore } from '../browser-shell-sol-turn-store'
 import { useBrowserShellChatHost } from '../browser-shell-chat-host'
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-state'
 import {
+  buildResubmitMessageInput,
   buildResubmitSendOptions,
   truncateMessagesAt,
 } from './use-browser-shell-chat-session.helpers'
@@ -397,19 +398,7 @@ function useBoundChatSession(
 
       // 4. Send.
       await baseSession.sendMessage(
-        {
-          text: combinedMessage,
-          ...(metadata
-            ? {
-                metadata: {
-                  ...(metadata.htmlContent ? { htmlContent: metadata.htmlContent } : {}),
-                  ...(metadata.imageAttachments
-                    ? { imageAttachments: metadata.imageAttachments }
-                    : {}),
-                },
-              }
-            : {}),
-        },
+        buildResubmitMessageInput({ combinedMessage, metadata }),
         merged,
       )
     },

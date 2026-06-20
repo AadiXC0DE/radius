@@ -27,6 +27,7 @@ export type BrowserShellChatConversation = {
   lastMessageAt?: number
   inputState?: {
     inputValue: string
+    inputHtmlValue?: string | undefined
   }
   projectId?: string
   workspace?: ConversationWorkspace

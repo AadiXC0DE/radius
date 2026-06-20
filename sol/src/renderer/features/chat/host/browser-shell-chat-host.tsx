@@ -164,7 +164,9 @@ export type BrowserShellChatHostState = ChatConversationsState & {
   browserTabs: BrowserShellHostBrowserTab[]
   runtimeByConversationId: RuntimeSelectionByConversationId
   /**
-   * Conversations whose user dismissed the auto-attached current-tab card.
+   * Conversations whose auto-attached current-tab card is no longer visible.
+   * This includes explicit dismissal and the normal "implicit page was sent"
+   * handoff.
    * When a conversation id is present here, `resolveChatContext` strips
    * `currentBrowserTab` / `browserUrl` from the outbound request payload so
    * the implicit page context stops flowing. The user re-attaches by
@@ -1409,15 +1411,36 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
 
   const updateConversationInputState = React.useCallback(
     (scopeId: string, conversationId: string, inputState: Partial<NonNullable<BrowserShellChatConversation['inputState']>>) => {
-      const nextInputState = typeof inputState.inputValue === 'string' ? { inputValue: inputState.inputValue } : undefined
-      if (!nextInputState) return
+      const hasInputValue = typeof inputState.inputValue === 'string'
+      const hasInputHtmlValue = Object.prototype.hasOwnProperty.call(inputState, 'inputHtmlValue')
+      if (!hasInputValue && !hasInputHtmlValue) return
+
+      const applyInputStatePatch = (
+        current: BrowserShellChatConversation['inputState'],
+      ): NonNullable<BrowserShellChatConversation['inputState']> => {
+        const nextInputState = {
+          inputValue: current?.inputValue ?? '',
+          ...(current?.inputHtmlValue ? { inputHtmlValue: current.inputHtmlValue } : {}),
+        }
+        if (hasInputValue) {
+          nextInputState.inputValue = inputState.inputValue ?? ''
+        }
+        if (hasInputHtmlValue) {
+          if (inputState.inputHtmlValue) {
+            nextInputState.inputHtmlValue = inputState.inputHtmlValue
+          } else {
+            delete nextInputState.inputHtmlValue
+          }
+        }
+        return nextInputState
+      }
       setState((prev) => ({
         ...prev,
         conversationsByScopeId: {
           ...prev.conversationsByScopeId,
           [scopeId]: (prev.conversationsByScopeId[scopeId] ?? []).map((conversation) =>
             conversation.id === conversationId
-              ? { ...conversation, inputState: { ...conversation.inputState, ...nextInputState } }
+              ? { ...conversation, inputState: applyInputStatePatch(conversation.inputState) }
               : conversation,
           ),
         },
@@ -1729,9 +1752,10 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       const openBrowserTabs = stateRef.current.browserTabs.map(toBrowserTabContext)
       const matchedTab = openBrowserTabs.find((tab) => tab.tabId === String(identity.browserTabId))
       // The implicit current-tab attachment can be dismissed via the
-      // PageReferenceCard X above the composer. While dismissed we drop the
-      // page context from the request payload, but keep `openBrowserTabs`
-      // intact so explicit `@`-mentions still resolve.
+      // PageReferenceCard X above the composer, and is also dismissed after
+      // it is sent once. While dismissed we drop the page context from the
+      // request payload, but keep `openBrowserTabs` intact so explicit
+      // `@`-mentions still resolve.
       const dismissed = Boolean(stateRef.current.dismissedCurrentTabByConversationId[identity.conversation.id])
       // Prefer the page-attachment hook's published "what the card shows"
       // snapshot so the request payload mirrors the visible card 1:1 even

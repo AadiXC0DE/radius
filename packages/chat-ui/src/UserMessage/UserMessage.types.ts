@@ -36,6 +36,8 @@ export type ExistingAttachmentEntry = ChatAttachment & {
 export type PageReferenceLike = {
   id: string
   path: string
+  kind?: MentionContextDescriptor['kind']
+  tabId?: string
   workspacePath?: string
   label: string
   favicon?: string

@@ -42,16 +42,8 @@ function BrowserShellSuggestionMenuInner<TItem>(
     [command, items],
   )
 
-  React.useEffect(() => {
-    setSelectedIndex(0)
-  }, [items])
-
-  React.useEffect(() => {
-    itemRefs.current[selectedIndex]?.scrollIntoView({ block: 'nearest' })
-  }, [selectedIndex])
-
-  React.useImperativeHandle(ref, () => ({
-    onKeyDown: ({ event }: { event: KeyboardEvent }) => {
+  const handleMenuKeyDown = React.useCallback(
+    (event: KeyboardEvent): boolean => {
       if (event.key === 'ArrowUp') {
         event.preventDefault()
         event.stopPropagation()
@@ -79,7 +71,20 @@ function BrowserShellSuggestionMenuInner<TItem>(
 
       return false
     },
-  }), [itemCount, selectItem, selectedIndex])
+    [itemCount, selectItem, selectedIndex],
+  )
+
+  React.useEffect(() => {
+    setSelectedIndex(0)
+  }, [items])
+
+  React.useEffect(() => {
+    itemRefs.current[selectedIndex]?.scrollIntoView({ block: 'nearest' })
+  }, [selectedIndex])
+
+  React.useImperativeHandle(ref, () => ({
+    onKeyDown: ({ event }: { event: KeyboardEvent }) => handleMenuKeyDown(event),
+  }), [handleMenuKeyDown])
 
   return (
     <div
