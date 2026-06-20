@@ -112,7 +112,6 @@ import {
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import { debugChatSend, warnChatSend } from '@renderer/features/chat/debug/chat-send-debug-log'
 import { ProjectGitBlockedCheckoutModal } from '@renderer/features/project-git/components/project-git-blocked-checkout-modal'
-import { ProjectGitBranchMenu } from '@renderer/features/project-git/components/project-git-branch-menu'
 import { ProjectGitCommitCheckoutModal } from '@renderer/features/project-git/components/project-git-commit-checkout-modal'
 import { ProjectGitCreateBranchModal } from '@renderer/features/project-git/components/project-git-create-branch-modal'
 import {
@@ -125,6 +124,7 @@ import {
   workspaceMetadataWithFallback,
 } from '@renderer/features/workspaces/lib/workspace-metadata'
 import { ProjectDropdown } from '../newtab/components/project-dropdown'
+import { ProjectGitBranchMenuPortal } from '../newtab/components/project-git-branch-menu-portal'
 import { logNewtabSplitDebug, summarizeDebugElement } from '../newtab/debug-log'
 import { SolLogoMark } from '../shared/SolLogoMark'
 import { useInternalPageMenuState } from '../shared/use-internal-page-menu-state'
@@ -146,10 +146,6 @@ const EMPTY_CHAT_MESSAGES: readonly ChatMessage[] = []
 const EMPTY_AGENT_RUNS: AgentRunEntry[] = []
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
 const BRANCH_TRIGGER_LABEL_FALLBACK = 'Choose a branch'
-const BRANCH_MENU_WIDTH = 296
-const BRANCH_MENU_HEIGHT = 286
-const MENU_VIEWPORT_PADDING = 8
-const MENU_VERTICAL_GAP = 6
 
 type DefaultBrowserPromptState = 'visible' | 'pending' | 'dismissed'
 type ChatProjectAttachment = NewtabTabSnapshot['projectAttachment']
@@ -318,10 +314,6 @@ function createClientMessageId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
-function clampMenuPosition(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), Math.max(min, max))
-}
-
 function getMessageText(message: ChatMessage): string {
   const textParts: string[] = []
   for (const part of message.parts ?? []) {
@@ -442,7 +434,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const newtabSnapshotHandlersRef = React.useRef<ChatPageNewtabSnapshotHandlers | null>(null)
   const projectBranchesUpdatedRef = React.useRef<((payload: ProjectGitStatusResponse) => void) | null>(null)
   const attachments = useBrowserShellImageAttachments()
-  const [branchMenuStyle, setBranchMenuStyle] = React.useState<React.CSSProperties | null>(null)
   const { activeMenu, cardRef, portalOwnerId, toggleMenu, closeMenu } = useInternalPageMenuState()
   const logProjectTriggerEvent = React.useCallback((
     event: React.MouseEvent<HTMLButtonElement> | React.PointerEvent<HTMLButtonElement>,
@@ -901,55 +892,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     refreshBranches()
     toggleMenu('branch')
   }, [refreshBranches, toggleMenu])
-
-  const updateBranchMenuPosition = React.useCallback(() => {
-    if (shouldRenderStartComposerControls) {
-      setBranchMenuStyle({
-        width: BRANCH_MENU_WIDTH,
-        maxHeight: Math.max(72, window.innerHeight - (MENU_VIEWPORT_PADDING * 2)),
-        overflowY: 'auto',
-      })
-      return
-    }
-
-    const trigger = branchTriggerRef.current
-    if (!trigger) {
-      setBranchMenuStyle(null)
-      return
-    }
-
-    const rect = trigger.getBoundingClientRect()
-    const maxHeight = Math.max(72, window.innerHeight - (MENU_VIEWPORT_PADDING * 2))
-    const visibleHeight = Math.min(BRANCH_MENU_HEIGHT, maxHeight)
-    setBranchMenuStyle({
-      position: 'fixed',
-      left: clampMenuPosition(rect.left, MENU_VIEWPORT_PADDING, window.innerWidth - BRANCH_MENU_WIDTH - MENU_VIEWPORT_PADDING),
-      right: 'auto',
-      top: clampMenuPosition(
-        rect.bottom + MENU_VERTICAL_GAP,
-        MENU_VIEWPORT_PADDING,
-        window.innerHeight - visibleHeight - MENU_VIEWPORT_PADDING,
-      ),
-      width: BRANCH_MENU_WIDTH,
-      maxHeight,
-      overflowY: 'auto',
-    })
-  }, [shouldRenderStartComposerControls])
-
-  React.useLayoutEffect(() => {
-    if (activeMenu !== 'branch') {
-      setBranchMenuStyle(null)
-      return undefined
-    }
-
-    updateBranchMenuPosition()
-    window.addEventListener('resize', updateBranchMenuPosition)
-    window.addEventListener('scroll', updateBranchMenuPosition, true)
-    return () => {
-      window.removeEventListener('resize', updateBranchMenuPosition)
-      window.removeEventListener('scroll', updateBranchMenuPosition, true)
-    }
-  }, [activeMenu, updateBranchMenuPosition])
 
   const mentionTabs = React.useMemo<BrowserShellMentionTab[]>(() => {
     const activeTabId = context?.currentBrowserTab?.tabId
@@ -1619,19 +1561,20 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
               <span>{branchTriggerLabel}</span>
               <ChevronDown size={14} strokeWidth={1.8} />
             </button>
-            {activeMenu === 'branch' ? (
-              <ProjectGitBranchMenu
-                branches={branchOptions}
-                classPrefix="newtab-branch"
-                currentBranch={composerBranchName ?? ''}
-                pendingBranchName={pendingBranchName}
-                style={branchMenuStyle ?? undefined}
-                onSelect={selectBranch}
-                onCreateBranch={openCreateBranch}
-                onClose={closeMenu}
-                onRetry={refreshBranches}
-              />
-            ) : null}
+            <ProjectGitBranchMenuPortal
+              isOpen={activeMenu === 'branch'}
+              triggerRef={branchTriggerRef}
+              branches={branchOptions}
+              classPrefix="newtab-branch"
+              currentBranch={composerBranchName ?? ''}
+              pendingBranchName={pendingBranchName}
+              menuId="branch"
+              portalOwnerId={portalOwnerId}
+              onSelect={selectBranch}
+              onCreateBranch={openCreateBranch}
+              onClose={closeMenu}
+              onRetry={refreshBranches}
+            />
           </div>
         ) : null}
       </div>
