@@ -27,6 +27,8 @@ export interface ActiveContentViewRegistry {
    * when the resolved element changes.
    */
   setActiveCellId: (cellId: string | null) => void
+  /** Resolve the element bound to a specific cell without making it active. */
+  getCell: (cellId: string | null | undefined) => ContentViewElement | null
   /** Resolve the currently active cell's element (may be null). */
   getActive: () => ContentViewElement | null
   /** Resolve the currently active cell id. */
@@ -73,6 +75,7 @@ export function createActiveContentViewRegistry(): ActiveContentViewRegistry {
       activeCellId = cellId
       emitIfChanged()
     },
+    getCell: (cellId) => (cellId ? elements.get(cellId) ?? null : null),
     getActive: resolveActive,
     getActiveCellId: () => activeCellId,
     subscribeActiveChange(listener) {

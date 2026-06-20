@@ -1,6 +1,6 @@
 import React, { useState, useRef, useCallback, useMemo, useEffect, useLayoutEffect } from 'react'
 import { AnimatePresence, LazyMotion, domAnimation, m } from 'framer-motion'
-import { Columns2, Download, Search } from 'lucide-react'
+import { Columns2, Download, Info, Search } from 'lucide-react'
 import {
   isBlankUrl,
   isValidAddressBarUrl,
@@ -774,6 +774,7 @@ function SiteSettingsIcon({ className }: { className?: string }) {
 }
 
 interface SiteMenuTriggerButtonProps {
+  variant?: 'browser' | 'page-popup'
   pendingPermission: PendingPermissionPrompt | null
   privateBrowsing?: boolean
   registerPermissionAnchor?: (rect: DOMRect | null) => void
@@ -782,7 +783,14 @@ interface SiteMenuTriggerButtonProps {
 }
 const SiteMenuTriggerButton = React.forwardRef<HTMLButtonElement, SiteMenuTriggerButtonProps>(
   function SiteMenuTriggerButton(
-    { pendingPermission, privateBrowsing = false, registerPermissionAnchor, siteMenuOpen, onClick },
+    {
+      variant = 'browser',
+      pendingPermission,
+      privateBrowsing = false,
+      registerPermissionAnchor,
+      siteMenuOpen,
+      onClick,
+    },
     ref,
   ) {
     const localRef = useRef<HTMLButtonElement | null>(null)
@@ -832,7 +840,11 @@ const SiteMenuTriggerButton = React.forwardRef<HTMLButtonElement, SiteMenuTrigge
             onClick()
           }}
         >
-          <SiteSettingsIcon className="size-[16px]" />
+          {variant === 'page-popup' ? (
+            <Info className="size-[16px]" strokeWidth={2.1} />
+          ) : (
+            <SiteSettingsIcon className="size-[16px]" />
+          )}
           {privateBrowsing ? (
             <span className="browser-private-site-badge" aria-hidden="true">
               <HatGlasses size={9} strokeWidth={2.1} />
@@ -885,6 +897,11 @@ interface AddressBarProps {
   onSwitchToTab?: (tabId: number) => Promise<void> | void
   onSplitWithTab?: (tabId: number) => Promise<void> | void
   onSplitWithNewTab?: () => Promise<void> | void
+  chromeVariant?: 'browser' | 'page-popup'
+  alwaysShowSiteInfo?: boolean
+  showInstallAction?: boolean
+  showBookmarkAction?: boolean
+  showSplitAction?: boolean
   shortcutsEnabled?: boolean
 }
 
@@ -949,8 +966,14 @@ function AddressBar({
   onSwitchToTab,
   onSplitWithTab,
   onSplitWithNewTab,
+  chromeVariant = 'browser',
+  alwaysShowSiteInfo = false,
+  showInstallAction = true,
+  showBookmarkAction = true,
+  showSplitAction = true,
   shortcutsEnabled = true,
 }: AddressBarProps) {
+  const isPagePopupChrome = chromeVariant === 'page-popup'
   const [isHovered, setIsHovered] = useState(false)
   const [loadingBarState, setLoadingBarState] = useState<LoadingBarState>(initialLoadingBarState)
   const [visibleZoomIndicator, setVisibleZoomIndicator] = useState<PageZoomIndicatorState | null>(null)
@@ -958,7 +981,9 @@ function AddressBar({
   const [splitMenuOpen, setSplitMenuOpen] = useState(false)
   const siteMenuButtonRef = useRef<HTMLButtonElement>(null)
   const splitMenuButtonRef = useRef<HTMLButtonElement>(null)
-  const pwaInstallAvailable = Boolean(pwaInstall?.available)
+  const pwaInstallAvailable = showInstallAction && Boolean(pwaInstall?.available)
+  const bookmarkAvailable = showBookmarkAction && Boolean(bookmark)
+  const splitActionAvailable = showSplitAction
   const siteMenuAvailable = Boolean(
     onCopyLink
       && onShare
@@ -974,6 +999,19 @@ function AddressBar({
   const inputRef = useRef<HTMLInputElement>(null)
   const currentProfile = useCurrentProfile()
   const privateBrowsing = currentProfile?.offTheRecord === true
+  const rightPaddingClass = pendingPermission
+    ? isPagePopupChrome
+      ? 'pl-3.5 pr-3'
+      : 'pl-3.5 pr-41'
+    : isPagePopupChrome
+      ? 'pl-3.5 pr-3'
+      : pwaInstallAvailable
+        ? 'pl-3.5 pr-34'
+        : bookmarkAvailable || splitActionAvailable
+          ? 'pl-3.5 pr-28'
+          : alwaysShowSiteInfo
+            ? 'pl-3.5 pr-10'
+            : 'pl-3.5 pr-28'
   const profileSearchProvider = useMemo(
     () => resolveProfileSearchProvider(currentProfile as { searchProvider?: Partial<SearchProvider> | null } | null),
     [currentProfile],
@@ -1978,6 +2016,7 @@ function AddressBar({
   const handleNativeOmnibar = useCallback(async (options: {
     selectInitialText?: boolean
   } = {}): Promise<boolean> => {
+    if (isPagePopupChrome) return false
     if (nativeOmnibarOpenRef.current) return true
     const node = addressBarRootRef.current
     if (!node || !window.browserShell?.showOmnibarOverlay) return false
@@ -2448,6 +2487,7 @@ function AddressBar({
     handleNativeOmniboxActionCommand,
     clearNativeSuggestState,
     loadNativeSuggestions,
+    isPagePopupChrome,
     openPageSearch,
     onReload,
     onSubmit,
@@ -2465,10 +2505,11 @@ function AddressBar({
   ])
 
   const handleFocus = useCallback(() => {
+    if (isPagePopupChrome) return
     void (async () => {
       await handleNativeOmnibar({ selectInitialText: true })
     })()
-  }, [handleNativeOmnibar])
+  }, [handleNativeOmnibar, isPagePopupChrome])
 
   // Cmd+L is owned once by BrowserFrame and fanned out here. In split
   // mode every cell has an AddressBar, so only the active cell should
@@ -2547,6 +2588,7 @@ function AddressBar({
     onSwitchToTab,
     onSplitWithTab,
     onSplitWithNewTab,
+    chromeVariant,
     shortcutsEnabled,
     isHovered,
     siteMenuOpen,
@@ -2560,7 +2602,11 @@ function AddressBar({
   const addressBarSurface = (
     <>
       <div
-        className={`relative z-20 flex h-[31px] select-none items-center overflow-hidden rounded-[9px] border transition-colors ${addressBarBackgroundClass}`}
+        className={`relative z-20 flex select-none items-center overflow-hidden border transition-colors ${
+          isPagePopupChrome
+            ? 'h-[33px] rounded-none border-transparent bg-transparent'
+            : `h-[31px] rounded-[9px] ${addressBarBackgroundClass}`
+        }`}
         style={addressBarSurfaceStyle}
         onPointerDown={handleSurfacePointerDown}
         // Marker so the parent BrowserTopBar gesture's tree walk
@@ -2647,6 +2693,7 @@ function AddressBar({
                     url={url}
                     segments={segments}
                     isHovered={isHovered}
+                    variant={chromeVariant}
                   />
                 </m.div>
               )}
@@ -2664,21 +2711,27 @@ function AddressBar({
           // text anyway (StaticUrlDisplay shows the visible URL on a
           // sibling layer); copying the address goes through the site
           // menu's "Copy Link" action.
-          className={`absolute inset-0 z-0 h-full w-full select-none bg-transparent text-[14px] text-transparent outline-none placeholder:text-(--theme-fg-disabled) selection:bg-transparent transition-[padding] duration-100 ease-out ${
-            pendingPermission ? 'pl-3.5 pr-41' : pwaInstallAvailable ? 'pl-3.5 pr-34' : 'pl-3.5 pr-28'
-          }`}
+          className={`absolute inset-0 z-0 h-full w-full select-none bg-transparent text-[14px] text-transparent outline-none placeholder:text-(--theme-fg-disabled) selection:bg-transparent transition-[padding] duration-100 ease-out ${rightPaddingClass}`}
           value={url}
           onBlur={handleBlur}
           onCopy={(event) => copyAddressBarUrl(event, url)}
           placeholder={isBlankUrl(url) ? 'Search or enter URL' : ''}
           readOnly
+          tabIndex={isPagePopupChrome ? -1 : undefined}
           spellCheck={false}
           autoCorrect="off"
           autoCapitalize="none"
         />
 
         {(() => {
-          const showActionIcons = isHovered || siteMenuOpen || splitMenuOpen || Boolean(pendingPermission) || pwaInstallAvailable
+          const showActionIcons =
+            !isPagePopupChrome
+            && (alwaysShowSiteInfo ||
+              isHovered ||
+              siteMenuOpen ||
+              splitMenuOpen ||
+              Boolean(pendingPermission) ||
+              pwaInstallAvailable)
           return (
           <div
             className={`absolute right-1.5 top-1/2 z-20 flex -translate-y-1/2 items-center gap-0.5 transition-opacity duration-100 ease-out ${
@@ -2707,7 +2760,8 @@ function AddressBar({
                 </button>
               </Tooltip>
             )}
-            {bookmark && <BookmarkButton {...bookmark} />}
+            {showBookmarkAction && bookmark ? <BookmarkButton {...bookmark} /> : null}
+            {showSplitAction ? (
             <Tooltip title="Split with tab" shortcutId="tabs.split">
               <button
                 ref={splitMenuButtonRef}
@@ -2731,9 +2785,11 @@ function AddressBar({
                 <Columns2 className="h-[16px] w-[20px]" strokeWidth={1} />
               </button>
             </Tooltip>
-            {siteMenuAvailable && (
+            ) : null}
+            {!isPagePopupChrome && siteMenuAvailable && (
               <SiteMenuTriggerButton
                 ref={siteMenuButtonRef}
+                variant={chromeVariant}
                 pendingPermission={pendingPermission}
                 privateBrowsing={privateBrowsing}
                 registerPermissionAnchor={registerPermissionAnchor}

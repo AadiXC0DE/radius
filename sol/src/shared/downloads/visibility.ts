@@ -1,10 +1,14 @@
 import type { DownloadRecord } from './types'
 
 export const DOWNLOADS_TRAY_RECENCY_MS = 24 * 60 * 60 * 1000
-export const DOWNLOADS_BUTTON_COMPLETED_AFFORDANCE_MS = 60 * 60 * 1000
+export const DOWNLOADS_BUTTON_COMPLETED_AFFORDANCE_MS = DOWNLOADS_TRAY_RECENCY_MS
 
 export function isActiveDownload(item: DownloadRecord): boolean {
   return item.state === 'active' || item.state === 'paused'
+}
+
+export function isResumableInterruptedDownload(item: DownloadRecord): boolean {
+  return item.state === 'interrupted' && item.capabilities.canResume === true
 }
 
 export function isTerminalDownload(item: DownloadRecord): boolean {
@@ -20,7 +24,16 @@ function getDownloadRecentTime(item: DownloadRecord): number {
 }
 
 export function getSortedDownloads(downloads: DownloadRecord[]): DownloadRecord[] {
-  return [...downloads].sort((a, b) => b.startedAt - a.startedAt)
+  return [...downloads].sort((a, b) => {
+    const rank = (item: DownloadRecord) => {
+      if (item.state === 'active') return 0
+      if (item.state === 'paused') return 1
+      if (isResumableInterruptedDownload(item)) return 2
+      return 3
+    }
+    const rankDelta = rank(a) - rank(b)
+    return rankDelta !== 0 ? rankDelta : b.startedAt - a.startedAt
+  })
 }
 
 export function getVisibleTrayDownloads(
@@ -31,12 +44,18 @@ export function getVisibleTrayDownloads(
   return [...downloads]
     .filter((item) => {
       if (isActiveDownload(item)) return true
+      if (isResumableInterruptedDownload(item)) return true
       return now - getDownloadRecentTime(item) <= DOWNLOADS_TRAY_RECENCY_MS
     })
     .sort((a, b) => {
-      const aActive = isActiveDownload(a)
-      const bActive = isActiveDownload(b)
-      if (aActive !== bActive) return aActive ? -1 : 1
+      const rank = (item: DownloadRecord) => {
+        if (item.state === 'active') return 0
+        if (item.state === 'paused') return 1
+        if (isResumableInterruptedDownload(item)) return 2
+        return 3
+      }
+      const rankDelta = rank(a) - rank(b)
+      if (rankDelta !== 0) return rankDelta
       const recentDelta = getDownloadRecentTime(b) - getDownloadRecentTime(a)
       if (recentDelta !== 0) return recentDelta
       return getDownloadTerminalTime(b) - getDownloadTerminalTime(a)
@@ -52,9 +71,5 @@ export function shouldShowDownloadsButton(
   downloads: DownloadRecord[],
   now = Date.now(),
 ): boolean {
-  if (downloads.some(isActiveDownload)) return true
-  return downloads.some((item) =>
-    item.state === 'completed' &&
-    now - getDownloadRecentTime(item) <= DOWNLOADS_BUTTON_COMPLETED_AFFORDANCE_MS,
-  )
+  return getVisibleTrayDownloads(downloads, now, 1).length > 0
 }

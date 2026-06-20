@@ -289,10 +289,12 @@ export function ProjectGitDiffDockLayout({
   return (
     <div
       ref={rootRef}
+      data-project-git-diff-dock-layout=""
       className="relative flex h-full min-h-0 flex-1 overflow-hidden"
       style={{ borderRadius: 'inherit' }}
     >
       <div
+        data-project-git-diff-dock-content=""
         className="absolute inset-y-0 left-0 flex min-w-0 flex-col overflow-hidden"
         style={{
           borderRadius: 'inherit',
@@ -304,6 +306,7 @@ export function ProjectGitDiffDockLayout({
       </div>
 
       <div
+        data-project-git-diff-dock-drawer=""
         className="absolute right-0 top-0 z-40 overflow-hidden"
         style={{
           width: activeDockWidth,
@@ -327,6 +330,7 @@ export function ProjectGitDiffDockLayout({
 
       {dockOpen && dock ? (
         <div
+          data-project-git-diff-dock-resize-handle=""
           role="separator"
           aria-label="Resize diff viewer"
           aria-orientation="vertical"
@@ -351,6 +355,7 @@ export function ProjectGitDiffDockLayout({
 
       {dockOpen && dock ? (
         <div
+          data-project-git-diff-dock-resize-affordance=""
           className={`pointer-events-none absolute z-50 w-1 rounded-full bg-neutral-500/40 transition-opacity ${
             isResizingDock || isResizeHandleHovered ? 'opacity-100' : 'opacity-0'
           }`}

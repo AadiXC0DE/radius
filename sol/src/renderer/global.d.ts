@@ -51,6 +51,15 @@ import type {
   UpdateTearOutPreviewRequest,
 } from '@shared/tabs/tab-tearout'
 import type {
+  BrowserShellOpenPagePopupWindowRequest,
+  BrowserShellOpenPagePopupWindowResponse,
+  BrowserShellPagePopupCompletedEvent,
+} from '@shared/tabs/page-popup'
+import type {
+  SplitContentViewClickThroughRequest,
+  SplitContentViewClickThroughResponse,
+} from '@shared/tabs/split-contentview-input'
+import type {
   DeepPartial,
   TabTearOutDebugConfig,
   TabTearOutDebugExportFormat,
@@ -69,9 +78,6 @@ import type {
   BrowserShortcutId,
   BrowserShortcutTriggerEvent,
 } from '@shared/shortcuts/contracts'
-import type {
-  BrowserShellContentViewHtmlFullscreenRequest,
-} from '@shared/window-controls/contracts'
 import type {
   FindInPageHideRequest,
   FindInPageNativeEvent,
@@ -193,6 +199,7 @@ import type { OpenUrlInTabRequest } from '@shared/tabs/open-url-in-tab'
 import type {
   DownloadActionResponse,
   DownloadTestActionLogEntry,
+  DownloadsEventPayload,
   DownloadsBrowserSurface,
   DownloadsClearResponse,
   DownloadsListResponse,
@@ -420,6 +427,7 @@ type ContentViewIntrinsicProps = Omit<
   useragent?: string
   inputMode?: ContentViewInputMode
   'webcontents-only'?: string | boolean
+  'auto-close-window-on-empty'?: string | boolean
   allowchromewebui?: string | boolean
   allowchromehistory?: string | boolean
   allowchromesettings?: string | boolean
@@ -711,6 +719,8 @@ declare global {
     __browserShellBenchmark?: BrowserShellBenchmarkBridge
     __browserShellBenchmarkDiagnostics?: BrowserShellBenchmarkDiagnosticsStore
     __browserShellBenchmarkProfilerEnabled?: boolean
+    __browserShellSplitDebugLogEnabled?: boolean
+    __browserShellSplitDebugLogRunId?: string
   }
 
   // The Electron fork ships richer typings for the <contentview> element in
@@ -726,6 +736,15 @@ declare global {
   interface ElectronWebContentsFaviconImageResult {
     faviconUrl: string | null
     pngData: Uint8Array | null
+  }
+
+  interface ElectronWebContentsCloseOptions {
+    waitForBeforeUnload?: boolean
+  }
+
+  interface ElectronWebContentsCloseResult {
+    closed: boolean
+    reason?: string
   }
 
   interface ElectronWebContents extends EventTarget {
@@ -783,6 +802,7 @@ declare global {
     setMetadata?(metadata: unknown): boolean
     setOpener?(opener: ElectronWebContents | number | null): boolean
     setAudioMuted?(muted: boolean): void
+    close?(options?: ElectronWebContentsCloseOptions): Promise<ElectronWebContentsCloseResult>
     destroy(): void
     observeState(callback: (state: ElectronWebContentsObservedState) => void): () => void
     getFaviconImage?(size?: number): Promise<ElectronWebContentsFaviconImageResult>
@@ -868,6 +888,7 @@ declare global {
     allowChromeWebUI?: boolean
     browserName?: string
     browserLogo?: string
+    webPreferences?: string
     preload?: string
     preloadPath?: string
     muted?: boolean
@@ -907,6 +928,7 @@ declare global {
       allowChromeWebUI?: boolean
       browserName?: string
       browserLogo?: string
+      webPreferences?: string
       preload?: string
       preloadPath?: string
     }): ElectronWebContents
@@ -943,6 +965,7 @@ declare global {
         allowChromeWebUI?: boolean
         browserName?: string
         browserLogo?: string
+        webPreferences?: string
         preloadPath?: string
         maxTabs?: number
       },
@@ -1127,6 +1150,13 @@ declare global {
       primeTabTearOutPreview: (request?: PrimeTearOutPreviewRequest) => Promise<void>
       discardTabTearOutPrime: () => Promise<void>
       consumePendingTabTearOut: () => Promise<PendingTearOutAdoption | null>
+      openPagePopupWindow: (
+        request: BrowserShellOpenPagePopupWindowRequest,
+      ) => Promise<BrowserShellOpenPagePopupWindowResponse>
+      dispatchSplitContentViewClickThrough: (
+        request: SplitContentViewClickThroughRequest,
+      ) => Promise<SplitContentViewClickThroughResponse>
+      onPagePopupCompleted: (callback: (event: BrowserShellPagePopupCompletedEvent) => void) => () => void
       hasPendingTabTearOut: () => boolean
       cancelTabTearOutPreview: (request: CancelTearOutPreviewRequest) => Promise<void>
       getTabTearOutSplitIntent: (request: GetTearOutSplitIntentRequest) => Promise<'left' | 'right' | null>
@@ -1216,9 +1246,6 @@ declare global {
       getSettingsPreferences: () => Promise<Record<string, unknown>>
       updateSettingsPreferences: (updates: Record<string, unknown>) => Promise<Record<string, unknown>>
       setTrafficLightsVisible: (visible: boolean) => Promise<boolean>
-      setContentViewHtmlFullscreen: (
-        request: BrowserShellContentViewHtmlFullscreenRequest,
-      ) => Promise<boolean>
       onSettingsPreferencesUpdated: (callback: (preferences: Record<string, unknown>) => void) => () => void
       showAuthDialog: (
         request: BrowserShellAuthDialogRequest,
@@ -1229,6 +1256,11 @@ declare global {
       showChooserDialog: (
         request: BrowserShellChooserDialogRequest,
       ) => Promise<BrowserShellChooserDialogResponse>
+      updateChooserDialog: (
+        promptId: string,
+        request: BrowserShellChooserDialogRequest,
+      ) => Promise<boolean>
+      hideChooserDialog: (promptId: string) => Promise<boolean>
       showFileDialog: (
         request: BrowserShellFileDialogRequest,
       ) => Promise<BrowserShellFileDialogResponse>
@@ -1460,6 +1492,7 @@ declare global {
         clearTestActionLog: () => Promise<void>
         onDownloadUpdated: (callback: (download: DownloadRecord) => void) => () => void
         onDownloadRemoved: (callback: (payload: { id: string }) => void) => () => void
+        onDownloadEvent: (callback: (payload: DownloadsEventPayload) => void) => () => void
         onNativeCleared: (callback: () => void) => () => void
         onNativeViewAll: (callback: () => void) => () => void
         onNativePopoverClosed: (callback: () => void) => () => void

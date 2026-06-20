@@ -665,6 +665,8 @@ test('release builds choose the matching Sol app icon', () => {
   assert.match(builderConfig, /ElectronTeamID: "B4BHNQSDZ5"/)
   assert.doesNotMatch(macEntitlements, /keychain-access-groups/)
   assert.doesNotMatch(macEntitlements, /com\.inspector\.solbrowser\.webauthn/)
+  assert.match(macEntitlements, /com\.apple\.security\.device\.camera/)
+  assert.match(macEntitlements, /com\.apple\.security\.device\.audio-input/)
   assert.match(mainSource, /MAIN_VITE_ENABLE_TOUCH_ID_WEBAUTHN/)
   assert.match(mainSource, /SOL_ENABLE_TOUCH_ID_WEBAUTHN/)
   assert.match(mainSource, /CV_WEBAUTHN_PASSKEYS/)

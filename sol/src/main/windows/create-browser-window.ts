@@ -7,6 +7,7 @@ import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
 import {
   buildBrowserWindowOptions,
+  type BrowserWindowChromeStyle,
   keepTrafficLightsVisibleInFullscreen,
 } from '@main/windows/browser-window-options'
 import { resolveInitialBrowserWindowState } from '@main/windows/window-session-state'
@@ -33,6 +34,7 @@ interface CreateBrowserWindowOptions {
   show?: boolean
   partition?: string
   profileId?: string
+  chromeStyle?: BrowserWindowChromeStyle
   browserTabSessionWindow?: BrowserShellTabSessionSnapshot
   tabSessionWindowId?: string
   onClosed?: (windowId: number, details: { tabSessionWindowId: string | null }) => void
@@ -106,6 +108,7 @@ export function buildWindowOptions(
   additionalArguments: string[] = [],
   browserTabSessionWindow: BrowserShellTabSessionSnapshot | null = null,
   partition?: string,
+  chromeStyle: BrowserWindowChromeStyle = 'browser',
 ): BrowserWindowConstructorOptions {
   // Read the persisted tab layout so the macOS traffic-light origin
   // is correct from the very first paint. The settings IPC also
@@ -120,6 +123,7 @@ export function buildWindowOptions(
     additionalArguments,
     browserTabSessionWindow,
     partition,
+    chromeStyle,
   )
 }
 
@@ -329,6 +333,7 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     beforeLoad,
     bounds,
     browserTabSessionWindow,
+    chromeStyle = 'browser',
     onClosed,
     partition,
     profileId,
@@ -342,6 +347,7 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     hasBounds: Boolean(bounds),
     show,
     partition,
+    chromeStyle,
     hasBrowserTabSessionWindow: Boolean(browserTabSessionWindow),
     tabSessionWindowId: tabSessionWindowId ?? null,
   })
@@ -364,6 +370,7 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     additionalArguments,
     initialTabSession,
     partition,
+    chromeStyle,
   )
   startupDebug('browser-window:options-resolved', {
     traceId,
@@ -376,6 +383,8 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     vibrancy: windowOptions.vibrancy,
     visualEffectState: windowOptions.visualEffectState,
     titleBarStyle: windowOptions.titleBarStyle,
+    frame: windowOptions.frame,
+    chromeStyle,
     hasPreload: Boolean(windowOptions.webPreferences?.preload),
     partition: windowOptions.webPreferences?.partition ?? null,
     argumentCount: additionalArguments.length,

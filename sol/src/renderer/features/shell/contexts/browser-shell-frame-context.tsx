@@ -18,7 +18,15 @@ export interface BrowserShellFrameSidebar {
   onToggle?: () => void
 }
 
+export type BrowserShellChromeVariant = 'browser' | 'page-popup'
+
 export interface BrowserShellFrameContextValue {
+  /** False for standalone app shells that mount content without browser chrome. */
+  chromeVisible: boolean
+  /** Visual/behavioral chrome profile for the visible top bar. */
+  chromeVariant: BrowserShellChromeVariant
+  /** True for popup windows where closing the final tab should close the host window. */
+  closeWindowOnLastTab: boolean
   /** All tabs in the active window (for the address-bar split-with-tab popover). */
   tabs: BrowserTab[]
   activeTabId: number | null
@@ -28,6 +36,7 @@ export interface BrowserShellFrameContextValue {
   visibleTabIds: readonly number[]
   firstVisibleCellId: string | null
   lastVisibleCellId: string | null
+  htmlFullscreenWebContentsId: number | null
   /** Used as fallback chrome state when a leaf has no live tab yet. */
   browserFallback: BrowserFallbackState
 

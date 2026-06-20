@@ -94,18 +94,29 @@ function warningCopy(request: DownloadsShowWarningRequest): {
   title: string
 } {
   const name = displayDownloadName(request)
+  const context = [
+    request.initiatorOrigin ? `Started by: ${request.initiatorOrigin}` : undefined,
+    request.mimeType ? `Type: ${request.mimeType}` : undefined,
+    request.url ? `URL: ${request.url}` : undefined,
+  ].filter(Boolean).join('\n')
   if (request.kind === 'mixed-content') {
     return {
       title: 'Download blocked',
       message: `${name} may be unsafe`,
-      detail: 'This download was started from a secure page but uses an insecure connection.',
+      detail: [
+        'This download was started from a secure page but uses an insecure connection.',
+        context,
+      ].filter(Boolean).join('\n\n'),
     }
   }
   if (request.kind === 'insecure') {
     return {
       title: 'Download blocked',
       message: `${name} may be unsafe`,
-      detail: 'This download uses an insecure connection and could be modified before it reaches your computer.',
+      detail: [
+        'This download uses an insecure connection and could be modified before it reaches your computer.',
+        context,
+      ].filter(Boolean).join('\n\n'),
     }
   }
   const reason = request.dangerType
@@ -114,7 +125,10 @@ function warningCopy(request: DownloadsShowWarningRequest): {
   return {
     title: 'Keep dangerous download?',
     message: `${name} may be dangerous`,
-    detail: `Chromium flagged this download before completion.${reason}`,
+    detail: [
+      `Chromium flagged this download before completion.${reason}`,
+      context,
+    ].filter(Boolean).join('\n\n'),
   }
 }
 
@@ -191,7 +205,11 @@ async function showDownloadWarning(
     defaultId: 0,
     noLink: true,
   })
-  return { action: result.response === 1 ? 'keep' : 'discard' }
+  const response: DownloadsShowWarningResponse = {
+    action: result.response === 1 ? 'keep' : 'discard',
+  }
+  downloadService.markWarningDecision(request, response.action)
+  return response
 }
 
 export function registerDownloadsHandlers(options: DownloadsHandlersOptions): void {

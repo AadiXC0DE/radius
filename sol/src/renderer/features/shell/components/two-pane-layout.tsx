@@ -178,6 +178,7 @@ export function TwoPaneLayout({
     >
       <div className="two-pane-background" />
       <div
+        data-two-pane-browser-pane=""
         className="relative z-10 h-full overflow-visible"
         style={{
           width: `calc(100% - ${shellReservedRightWidthPx}px)`,
@@ -195,6 +196,7 @@ export function TwoPaneLayout({
 
       <div
         ref={panelOverlayRef}
+        data-two-pane-chat-pane=""
         onTransitionEnd={(event) => {
           if (event.target !== panelOverlayRef.current || event.propertyName !== 'transform') return
           if (animStateRef.current === 'opening') finishTransition('open')
@@ -213,6 +215,7 @@ export function TwoPaneLayout({
 
       {!isFullscreen ? (
         <div
+          data-two-pane-resize-handle=""
           onPointerDown={(event) => {
             if (animStateRef.current === 'closed' || animStateRef.current === 'closing') return
             onResizePointerDown(event)
