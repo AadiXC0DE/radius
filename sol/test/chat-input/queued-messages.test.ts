@@ -92,7 +92,7 @@ test('Sol composer prepares queued payloads once and drains them after the activ
   assert.match(sendHookSource, /if \(isStreaming\) return false/)
   assert.match(sendHookSource, /const implicitCurrentBrowserTab = opts\.getImplicitCurrentBrowserTab\s*\? opts\.getImplicitCurrentBrowserTab\(\)\s*: opts\.chatContext\.currentBrowserTab/)
   assert.match(sendHookSource, /const shouldDismissCurrentTabAttachment =\s*prepared\.usedImplicitCurrentTab \|\| opts\.hasVisibleCurrentTabAttachment\?\.\(\)/)
-  assert.match(sendHookSource, /if \(prepareSend\) \{[\s\S]*await sendMessageWithPreflight[\s\S]*\} else \{[\s\S]*await sendMessage[\s\S]*\}\s*if \(shouldDismissCurrentTabAttachment\) \{\s*opts\.dismissCurrentTabAttachment\?\.\(activeConversation\.conversation\.id\)/)
+  assert.match(sendHookSource, /if \(shouldDismissCurrentTabAttachment\) \{\s*opts\.dismissCurrentTabAttachment\?\.\(activeConversation\.conversation\.id\)\s*\}\s*if \(prepareSend\) \{/)
   assert.match(sendHookSource, /handleSteerPrepared/)
   assert.match(sendHookSource, /const shouldDismissCurrentTabAttachment =\s*prepared\.usedImplicitCurrentTab \|\| opts\.hasVisibleCurrentTabAttachment\?\.\(\)[\s\S]*const steered = await steerMessage[\s\S]*if \(steered && shouldDismissCurrentTabAttachment\) \{\s*opts\.dismissCurrentTabAttachment\?\.\(opts\.activeConversation\.conversation\.id\)/)
   assert.match(surfaceSource, /type QueuedComposerMessage/)

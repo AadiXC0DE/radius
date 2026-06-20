@@ -254,6 +254,9 @@ export function useChatSend(options: UseChatSendOptions): {
       }
       const shouldDismissCurrentTabAttachment =
         prepared.usedImplicitCurrentTab || opts.hasVisibleCurrentTabAttachment?.()
+      if (shouldDismissCurrentTabAttachment) {
+        opts.dismissCurrentTabAttachment?.(activeConversation.conversation.id)
+      }
       if (prepareSend) {
         await sendMessageWithPreflight(input, {
           body: prepared.body,
@@ -261,9 +264,6 @@ export function useChatSend(options: UseChatSendOptions): {
         })
       } else {
         await sendMessage(input, { body: prepared.body })
-      }
-      if (shouldDismissCurrentTabAttachment) {
-        opts.dismissCurrentTabAttachment?.(activeConversation.conversation.id)
       }
       return true
     },
