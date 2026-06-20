@@ -818,6 +818,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     && !pendingPermissionSurface.pendingPermissionItem
   )
   const hasAttachedProject = hasProjectAttachment(projectAttachment)
+  const shouldUseStartComposerController = isStartSurface || isStartTransitioning
   const shouldRenderStartComposerControls = isStartSurface || (isStartTransitioning && hasAttachedProject)
   const attachedRecentProject = React.useMemo(
     () => recentProjects.find((project) => project.path === projectAttachment.projectPath) ?? null,
@@ -1539,10 +1540,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     updateDraft,
   ])
   const visibleComposerController = React.useMemo<ChatComposerController>(
-    () => shouldRenderStartComposerControls
+    () => shouldUseStartComposerController
       ? startComposerDropdownController(composerController)
       : composerController,
-    [composerController, shouldRenderStartComposerControls],
+    [composerController, shouldUseStartComposerController],
   )
 
   const startComposerProjectControls = shouldRenderStartComposerControls ? (
