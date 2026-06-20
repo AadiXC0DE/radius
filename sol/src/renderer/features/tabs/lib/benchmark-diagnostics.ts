@@ -1,5 +1,10 @@
 const MAX_DIAGNOSTIC_EVENTS = 2_000
 
+type SplitDebugWindow = Window & {
+  __browserShellSplitDebugLogEnabled?: boolean
+  __browserShellSplitDebugLogRunId?: string
+}
+
 function nowMs(): number {
   return typeof window !== 'undefined' && window.performance
     ? window.performance.now()
@@ -39,6 +44,7 @@ export function recordBenchmarkEvent(
 ): void {
   const store = diagnosticsStore()
   if (!store) return
+  recordSplitDebugLog(name, detail)
   store.events.push({
     name,
     atMs: nowMs(),
@@ -47,6 +53,30 @@ export function recordBenchmarkEvent(
   if (store.events.length > MAX_DIAGNOSTIC_EVENTS) {
     store.events.splice(0, store.events.length - MAX_DIAGNOSTIC_EVENTS)
   }
+}
+
+function recordSplitDebugLog(
+  name: string,
+  detail?: BrowserShellBenchmarkDiagnosticDetail,
+): void {
+  if (!name.includes('[CV]')) return
+  const target = window as SplitDebugWindow
+  if (
+    target.__browserShellSplitDebugLogEnabled !== true &&
+    window.browserShell?.isTestBridgeEnabled !== true
+  ) {
+    return
+  }
+  void window.browserShell?.debugLog?.({
+    runId: target.__browserShellSplitDebugLogRunId || 'manual-sol-split-dropdown',
+    hypothesisId: name.match(/\[(H\d+)\]/)?.[1] ?? 'H8',
+    location: 'benchmark-diagnostics',
+    message: name,
+    data: {
+      nowMs: Math.round(nowMs()),
+      ...(detail ?? {}),
+    },
+  }).catch(() => {})
 }
 
 export function recordBenchmarkDuration(

@@ -1,4 +1,5 @@
 import type { BrowserShellBrowserSurface } from '@shared/browser-surfaces/contracts'
+import type { BrowserShellPagePopupWindowFeatures } from '@shared/tabs/page-popup'
 
 export const PWA_OPEN_APP_WINDOW_CHANNEL = 'browser-shell:pwa:open-app-window'
 export const PWA_GET_WINDOW_CONTEXT_CHANNEL = 'browser-shell:pwa:get-window-context'
@@ -60,6 +61,15 @@ export type PwaWindowContext =
       scope?: string
       themeColor?: string
       url: string
+    }
+  | {
+      completionTarget?: string
+      mode: 'page-popup'
+      openerTabId?: number
+      openerWindowId?: number
+      title: string
+      url: string
+      windowFeatures?: BrowserShellPagePopupWindowFeatures
     }
   | {
       mode: 'browser'

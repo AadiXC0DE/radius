@@ -1,6 +1,7 @@
 import * as React from 'react'
 
 import type { NewtabMenu } from './helpers/control-options'
+import { logNewtabSplitDebug, summarizeDebugElement } from './debug-log'
 
 interface UseDismissNewtabMenuOptions {
   activeMenu: NewtabMenu
@@ -28,6 +29,11 @@ export function useDismissNewtabMenu({
           target.closest('.newtab-menu-anchor')
           && cardRef.current?.contains(target)
         ) {
+          logNewtabSplitDebug('dismiss-menu', 'H9', 'pointerdown-inside-anchor', {
+            activeMenu,
+            target: summarizeDebugElement(target),
+            elementFromPoint: summarizeDebugElement(document.elementFromPoint(event.clientX, event.clientY)),
+          })
           return
         }
         // Portaled dropdown surfaces live outside the card. Scope those
@@ -40,14 +46,33 @@ export function useDismissNewtabMenu({
           ownedPortalMenu?.dataset.newtabMenuOwner === portalOwnerId
           && ownedPortalMenu.dataset.newtabMenu === activeMenu
         ) {
+          logNewtabSplitDebug('dismiss-menu', 'H9', 'pointerdown-inside-portal', {
+            activeMenu,
+            portalOwnerId,
+            target: summarizeDebugElement(target),
+            portalMenu: summarizeDebugElement(ownedPortalMenu),
+            elementFromPoint: summarizeDebugElement(document.elementFromPoint(event.clientX, event.clientY)),
+          })
           return
         }
       }
+      logNewtabSplitDebug('dismiss-menu', 'H9', 'pointerdown-dismiss', {
+        activeMenu,
+        portalOwnerId,
+        target: summarizeDebugElement(target),
+        elementFromPoint: summarizeDebugElement(document.elementFromPoint(event.clientX, event.clientY)),
+      })
       onDismiss()
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onDismiss()
+      if (event.key === 'Escape') {
+        logNewtabSplitDebug('dismiss-menu', 'H9', 'escape-dismiss', {
+          activeMenu,
+          portalOwnerId,
+        })
+        onDismiss()
+      }
     }
 
     document.addEventListener('pointerdown', handlePointerDown, true)

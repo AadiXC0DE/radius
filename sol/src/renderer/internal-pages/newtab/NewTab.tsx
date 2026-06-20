@@ -62,6 +62,7 @@ import { NewtabMenuAnchor } from './components/newtab-menu-anchor'
 import { NewtabModelMenu } from './components/newtab-model-menu'
 import { ProjectDropdown } from './components/project-dropdown'
 import { SolLogoMark } from './components/SolLogoMark'
+import { logNewtabSplitDebug, summarizeDebugElement } from './debug-log'
 import {
   DEFAULT_INTELLIGENCE_OPTION,
   DEFAULT_MODEL_OPTION,
@@ -409,6 +410,22 @@ export default function NewTab() {
   const [branchMenuStyle, setBranchMenuStyle] = React.useState<React.CSSProperties | null>(null)
   const [modelMenuFocusRequest, setModelMenuFocusRequest] = React.useState(0)
   const { activeMenu, cardRef, portalOwnerId, toggleMenu, closeMenu } = useNewtabMenuState()
+  const logProjectTriggerEvent = React.useCallback((
+    event: React.MouseEvent<HTMLButtonElement> | React.PointerEvent<HTMLButtonElement>,
+  ) => {
+    logNewtabSplitDebug('project-trigger', 'H9', event.type, {
+      activeMenu,
+      portalOwnerId,
+      button: 'button' in event ? event.button : null,
+      clientX: Math.round(event.clientX),
+      clientY: Math.round(event.clientY),
+      isTrusted: event.nativeEvent.isTrusted,
+      target: summarizeDebugElement(event.target),
+      currentTarget: summarizeDebugElement(event.currentTarget),
+      elementFromPoint: summarizeDebugElement(document.elementFromPoint(event.clientX, event.clientY)),
+      trigger: summarizeDebugElement(projectTriggerRef.current),
+    })
+  }, [activeMenu, portalOwnerId])
   const {
     branchOptions,
     branchNames,
@@ -1020,7 +1037,12 @@ export default function NewTab() {
                   ref={projectTriggerRef}
                   type="button"
                   className="newtab-bottom-control newtab-project-control"
-                  onClick={() => toggleMenu('project')}
+                  onPointerDown={logProjectTriggerEvent}
+                  onMouseDown={logProjectTriggerEvent}
+                  onClick={(event) => {
+                    logProjectTriggerEvent(event)
+                    toggleMenu('project')
+                  }}
                   aria-expanded={activeMenu === 'project'}
                   aria-haspopup="menu"
                   title={projectTriggerLabel}

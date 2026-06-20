@@ -8,6 +8,7 @@ import {
   filterRecentProjects,
   nextHighlightedIndex,
 } from './project-dropdown.helpers'
+import { logNewtabSplitDebug } from '../debug-log'
 import { useDropdownLifecycle } from './use-dropdown-lifecycle'
 
 interface ProjectDropdownProps {
@@ -35,6 +36,47 @@ type FooterAction = {
 const DROPDOWN_WIDTH = 280
 const DROPDOWN_VERTICAL_GAP = 1
 const VIEWPORT_PADDING = 8
+
+function summarizeElement(node: EventTarget | Element | null | undefined) {
+  if (!(node instanceof Element)) return null
+  const rect = node.getBoundingClientRect()
+  const style = window.getComputedStyle(node)
+  return {
+    tag: node.tagName,
+    id: node.id || '',
+    className: typeof node.className === 'string' ? node.className : '',
+    text: (node.textContent || '').trim().slice(0, 80),
+    hover: node.matches(':hover'),
+    background: style.backgroundColor,
+    color: style.color,
+    pointerEvents: style.pointerEvents,
+    zIndex: style.zIndex,
+    rect: {
+      x: Math.round(rect.x),
+      y: Math.round(rect.y),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+    },
+  }
+}
+
+function logProjectDropdown(label: string, data: Record<string, unknown> = {}) {
+  logNewtabSplitDebug('project-dropdown', 'H9', label, data)
+}
+
+function logPointerEvent(label: string, event: React.PointerEvent | React.MouseEvent, extra: Record<string, unknown> = {}) {
+  const elementAtPoint = document.elementFromPoint(event.clientX, event.clientY)
+  logProjectDropdown(label, {
+    eventType: event.type,
+    clientX: Math.round(event.clientX),
+    clientY: Math.round(event.clientY),
+    target: summarizeElement(event.target),
+    currentTarget: summarizeElement(event.currentTarget),
+    elementFromPoint: summarizeElement(elementAtPoint),
+    activeElement: summarizeElement(document.activeElement),
+    ...extra,
+  })
+}
 
 /**
  * The recent-projects dropdown that anchors below the project pill on the
@@ -87,6 +129,49 @@ export function ProjectDropdown({
     () => filterRecentProjects(recentProjects, query),
     [recentProjects, query],
   )
+
+  React.useEffect(() => {
+    logProjectDropdown(isOpen ? 'open' : 'closed', {
+      menuId,
+      portalOwnerId,
+      position,
+      highlightedIndex,
+      trigger: summarizeElement(triggerRef.current),
+      dropdown: summarizeElement(dropdownRef.current),
+    })
+  }, [dropdownRef, highlightedIndex, isOpen, menuId, portalOwnerId, position, triggerRef])
+
+  React.useEffect(() => {
+    if (!isOpen) return
+    let lastLoggedAt = 0
+    const handleDocumentPointerMove = (event: PointerEvent) => {
+      const now = performance.now()
+      if (now - lastLoggedAt < 100) return
+      lastLoggedAt = now
+      const dropdown = dropdownRef.current
+      const elementAtPoint = document.elementFromPoint(event.clientX, event.clientY)
+      const dropdownRect = dropdown?.getBoundingClientRect()
+      const insideDropdownRect = Boolean(
+        dropdownRect &&
+          event.clientX >= dropdownRect.left &&
+          event.clientX < dropdownRect.right &&
+          event.clientY >= dropdownRect.top &&
+          event.clientY < dropdownRect.bottom,
+      )
+      if (!insideDropdownRect && !dropdown?.contains(elementAtPoint)) return
+      logProjectDropdown('document-pointermove-capture', {
+        clientX: Math.round(event.clientX),
+        clientY: Math.round(event.clientY),
+        insideDropdownRect,
+        target: summarizeElement(event.target),
+        elementFromPoint: summarizeElement(elementAtPoint),
+        dropdown: summarizeElement(dropdown),
+        highlightedIndex,
+      })
+    }
+    document.addEventListener('pointermove', handleDocumentPointerMove, true)
+    return () => document.removeEventListener('pointermove', handleDocumentPointerMove, true)
+  }, [dropdownRef, highlightedIndex, isOpen])
 
   const hasAttachedProject = Boolean(attachedProjectPath || attachedProjectLabel)
 
@@ -188,7 +273,21 @@ export function ProjectDropdown({
                 title={project.path}
                 className={`newtab-project-dropdown-item${isHighlighted ? ' is-highlighted' : ''}`}
                 onClick={() => onSelectRecentProject(project)}
-                onMouseEnter={() => setHighlightedIndex(index)}
+                onPointerMove={(event) => logPointerEvent('project-row-pointermove', event, {
+                  index,
+                  projectPath: project.path,
+                  isHighlighted,
+                  highlightedIndex,
+                })}
+                onMouseEnter={(event) => {
+                  logPointerEvent('project-row-mouseenter', event, {
+                    index,
+                    projectPath: project.path,
+                    wasHighlighted: isHighlighted,
+                    highlightedIndex,
+                  })
+                  setHighlightedIndex(index)
+                }}
               >
                 <WorkspaceIcon
                   fallback="folder-closed"
@@ -227,7 +326,19 @@ export function ProjectDropdown({
               disabled={action.disabled}
               className={`newtab-project-dropdown-item${isHighlighted ? ' is-highlighted' : ''}`}
               onClick={action.onSelect}
-              onMouseEnter={() => {
+              onPointerMove={(event) => logPointerEvent('footer-row-pointermove', event, {
+                actionId: action.id,
+                navIndex,
+                isHighlighted,
+                highlightedIndex,
+              })}
+              onMouseEnter={(event) => {
+                logPointerEvent('footer-row-mouseenter', event, {
+                  actionId: action.id,
+                  navIndex,
+                  wasHighlighted: isHighlighted,
+                  highlightedIndex,
+                })
                 if (navIndex !== -1) setHighlightedIndex(navIndex)
               }}
             >

@@ -29,6 +29,22 @@ import { downloadService } from './download-service'
 const THROTTLE_MS = 500
 
 function getDownloadSecondaryText(item: DownloadRecord): string {
+  if (item.lifecycleStage === 'waiting-for-decision') {
+    const kind = item.safety?.warningKind
+    return kind && kind !== 'none' ? `Waiting for ${kind} decision` : 'Waiting for decision'
+  }
+  if (item.lifecycleStage === 'finalizing') {
+    return 'Finalizing'
+  }
+  if (item.lifecycleStage === 'missing') {
+    return 'File missing'
+  }
+  if (item.lifecycleStage === 'completed-opened') {
+    return 'Opened'
+  }
+  if (item.lifecycleStage === 'interrupted-resumable') {
+    return item.stateReason ? `Interrupted • ${item.stateReason}` : 'Interrupted • Can resume'
+  }
   if (item.state === 'active' || item.state === 'paused') {
     return getProgressText(item)
   }
@@ -79,14 +95,18 @@ function getProgressText(item: DownloadRecord): string {
   if (progress.totalBytes !== null) {
     parts.push(`${formatBytes(progress.receivedBytes)}/${formatBytes(progress.totalBytes)}`)
   } else {
-    parts.push(formatBytes(progress.receivedBytes))
+    parts.push(`${formatBytes(progress.receivedBytes)} downloaded`)
   }
 
-  if (progress.bytesPerSecond > 0 && progress.totalBytes !== null) {
-    const remaining = progress.totalBytes - progress.receivedBytes
-    const etaSeconds = remaining / progress.bytesPerSecond
+  if (progress.bytesPerSecond > 0) {
+    const etaSeconds = progress.timeRemainingSeconds ??
+      (progress.totalBytes !== null
+        ? (progress.totalBytes - progress.receivedBytes) / progress.bytesPerSecond
+        : Number.NaN)
     if (etaSeconds > 0 && etaSeconds < 360000) {
       parts.push(formatEta(etaSeconds))
+    } else {
+      parts.push(`${formatBytes(progress.bytesPerSecond)}/s`)
     }
   }
 
@@ -94,7 +114,8 @@ function getProgressText(item: DownloadRecord): string {
 }
 
 function toNativeItem(item: DownloadRecord, cachedIconUrl: string): NativeDownloadItem {
-  const progress = item.progress.fraction ?? (item.state === 'active' ? 0.14 : 0)
+  const progress = item.progress.fraction ??
+    (item.state === 'active' || item.lifecycleStage === 'waiting-for-decision' ? 0.14 : 0)
 
   return {
     id: item.id,
@@ -103,6 +124,11 @@ function toNativeItem(item: DownloadRecord, cachedIconUrl: string): NativeDownlo
     status: item.status,
     progress,
     fileIconDataUrl: cachedIconUrl,
+    canPause: item.capabilities.canPause,
+    canResume: item.capabilities.canResume,
+    canCancel: item.capabilities.canCancel,
+    canOpen: item.capabilities.canOpen,
+    canShowInFolder: item.capabilities.canShowInFolder,
   }
 }
 
@@ -235,7 +261,17 @@ class NativeDownloadsPopoverRouter {
   }
 
   private getStructureKey(download: DownloadRecord): string {
-    return `${download.id}:${download.state}`
+    const caps = download.capabilities
+    return [
+      download.id,
+      download.state,
+      download.lifecycleStage,
+      caps.canPause,
+      caps.canResume,
+      caps.canCancel,
+      caps.canOpen,
+      caps.canShowInFolder,
+    ].join(':')
   }
 
   private async buildSnapshot(items: DownloadRecord[]): Promise<NativeDownloadsSnapshot> {

@@ -16,10 +16,26 @@ interface StaticUrlDisplayProps {
   url: string
   segments: UrlSegments
   isHovered: boolean
+  variant?: 'browser' | 'page-popup'
 }
 
-const STATIC_URL_DISPLAY_CLASS_NAME =
-  'pointer-events-none absolute inset-0 flex min-w-0 items-center overflow-hidden pl-3.5 pr-28 text-[13px] font-normal leading-[17px] tracking-normal'
+function staticUrlDisplayClassName(variant: StaticUrlDisplayProps['variant']): string {
+  const padding = variant === 'page-popup' ? 'pl-3.5 pr-3' : 'pl-3.5 pr-28'
+  return `pointer-events-none absolute inset-0 flex min-w-0 items-center overflow-hidden ${padding} text-[13px] font-normal leading-[17px] tracking-normal`
+}
+
+function formatPagePopupUrl(url: string): string {
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      const tail = `${parsed.pathname === '/' ? '' : parsed.pathname}${parsed.search}${parsed.hash}`
+      return `${parsed.host}${tail}`
+    }
+    return url
+  } catch {
+    return url
+  }
+}
 
 export function StaticUrlDisplay({
   displayTitle,
@@ -29,12 +45,26 @@ export function StaticUrlDisplay({
   url,
   segments,
   isHovered,
+  variant = 'browser',
 }: StaticUrlDisplayProps) {
+  const className = staticUrlDisplayClassName(variant)
+
+  if (variant === 'page-popup') {
+    return (
+      <div
+        className={className}
+        style={{ color: 'var(--theme-fg-primary)' }}
+      >
+        <span className="min-w-0 truncate">{formatPagePopupUrl(url)}</span>
+      </div>
+    )
+  }
+
   if (displayTitle?.trim()) {
     const subtitle = displaySubtitle?.trim()
     return (
       <div
-        className={STATIC_URL_DISPLAY_CLASS_NAME}
+        className={className}
         style={{ color: 'var(--theme-fg-primary)' }}
       >
         <BrowserChromeTitleText
@@ -64,7 +94,7 @@ export function StaticUrlDisplay({
   if (googleQuery) {
     return (
       <div
-        className={STATIC_URL_DISPLAY_CLASS_NAME}
+        className={className}
         style={{ color: 'var(--theme-fg-primary)' }}
       >
         <span className="shrink-0">Google</span>
@@ -79,7 +109,7 @@ export function StaticUrlDisplay({
   if (!hasSegments) {
     return (
       <div
-        className={STATIC_URL_DISPLAY_CLASS_NAME}
+        className={className}
         style={{ color: 'var(--theme-fg-muted)' }}
       >
         <span className="min-w-0 truncate">{url}</span>
@@ -99,7 +129,7 @@ export function StaticUrlDisplay({
 
   return (
     <div
-      className={STATIC_URL_DISPLAY_CLASS_NAME}
+      className={className}
       style={{ color: 'var(--theme-fg-primary)' }}
     >
       <span className="min-w-0 truncate">

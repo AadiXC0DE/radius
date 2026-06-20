@@ -5,6 +5,29 @@ import {
   isProjectDropdownInternalTarget,
   type DropdownPosition,
 } from './project-dropdown.helpers'
+import { logNewtabSplitDebug } from '../debug-log'
+
+function summarizeElement(node: EventTarget | Element | null | undefined) {
+  if (!(node instanceof Element)) return null
+  const rect = node.getBoundingClientRect()
+  return {
+    tag: node.tagName,
+    id: node.id || '',
+    className: typeof node.className === 'string' ? node.className : '',
+    text: (node.textContent || '').trim().slice(0, 80),
+    hover: node.matches(':hover'),
+    rect: {
+      x: Math.round(rect.x),
+      y: Math.round(rect.y),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+    },
+  }
+}
+
+function logDropdownLifecycle(label: string, data: Record<string, unknown>) {
+  logNewtabSplitDebug('project-dropdown-lifecycle', 'H9', label, data)
+}
 
 export {
   computeDropdownLifecycleEffect,
@@ -103,12 +126,23 @@ export function useDropdownLifecycle({
     if (!isOpen) return
 
     const handlePointerDown = (event: PointerEvent) => {
+      const elementAtPoint = document.elementFromPoint(event.clientX, event.clientY)
+      const internalTarget = isProjectDropdownInternalTarget(
+        event.target,
+        triggerRef.current,
+        dropdownRef.current,
+      )
+      logDropdownLifecycle('document-pointerdown-capture', {
+        clientX: Math.round(event.clientX),
+        clientY: Math.round(event.clientY),
+        internalTarget,
+        target: summarizeElement(event.target),
+        elementFromPoint: summarizeElement(elementAtPoint),
+        trigger: summarizeElement(triggerRef.current),
+        dropdown: summarizeElement(dropdownRef.current),
+      })
       if (
-        isProjectDropdownInternalTarget(
-          event.target,
-          triggerRef.current,
-          dropdownRef.current,
-        )
+        internalTarget
       ) {
         return
       }

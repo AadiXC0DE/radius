@@ -40,6 +40,10 @@ import {
   type PermissionPromptBrowserSurface,
   type PermissionPopoverKind,
 } from '@shared/permissions/contracts'
+import {
+  permissionSiteTrace,
+  summarizePromptPayload,
+} from '../../shared/permission-site-trace'
 
 type PermissionDecision = 'grant' | 'deny' | 'ask-again-later'
 
@@ -142,9 +146,18 @@ const CONTENT_SETTING_TYPES: Partial<Record<PermissionPopoverKind, string>> = {
   notifications: 'notifications',
   camera: 'media-stream-camera',
   microphone: 'media-stream-mic',
+  'midi-sysex': 'midi-sysex',
   'clipboard-read': 'clipboard-read-write',
+  'persistent-storage': 'persistent-storage',
+  'background-sync': 'background-sync',
+  'background-fetch': 'background-fetch',
+  'idle-detection': 'idle-detection',
+  'wake-lock-screen': 'wake-lock-screen',
   'storage-access': 'storage-access',
-  'protocol-handler': 'protocol-handlers',
+  'window-management': 'window-management',
+  'local-fonts': 'local-fonts',
+  'automatic-fullscreen': 'automatic-fullscreen',
+  'keyboard-lock': 'keyboard-lock',
   sensors: 'sensors',
 }
 
@@ -296,6 +309,16 @@ function responseFromPopover(
   return { decision: 'deny' }
 }
 
+function promptResponseForKind(
+  kind: PermissionPopoverKind,
+  response: PermissionPromptResponse,
+): unknown {
+  if (kind === 'protocol-handler') {
+    return { accept: response.decision === 'grant' }
+  }
+  return response
+}
+
 function extractKind(eventKind: string): PermissionPopoverKind | null {
   if (!eventKind.startsWith('permission-')) return null
   const kind = eventKind.slice('permission-'.length) as PermissionPopoverKind
@@ -410,8 +433,16 @@ export function usePermissionPrompts(
   const activePromptIdRef = React.useRef<string | null>(null)
 
   const dismissActivePopover = React.useCallback(() => {
+    permissionSiteTrace('sol.renderer.permission-hook', 'hide permission popover requested', {
+      promptId: activePromptIdRef.current,
+      pendingKind: pendingRef.current?.kind,
+    })
     void window.browserShell.hidePermissionPopover().catch((error) => {
       console.warn(`${LOG_PREFIX} popover dismiss failed`, error)
+      permissionSiteTrace('sol.renderer.permission-hook', 'hide permission popover failed', {
+        promptId: activePromptIdRef.current,
+        error: error instanceof Error ? error.message : String(error),
+      })
     })
   }, [])
 
@@ -421,6 +452,11 @@ export function usePermissionPrompts(
   ) => {
     if (promptId && activePromptIdRef.current !== promptId) return
     const respond = activeRespondRef.current
+    permissionSiteTrace('sol.renderer.permission-hook', 'finish prompt', {
+      promptId: promptId ?? activePromptIdRef.current,
+      response,
+      hadRespond: Boolean(respond),
+    })
     activeRespondRef.current = null
     activeAnchorRef.current = null
     activePromptInFlightRef.current = false
@@ -434,6 +470,11 @@ export function usePermissionPrompts(
       // here so a stale respond doesn't crash the renderer.
       void respond(response).catch((error) => {
         console.warn(`${LOG_PREFIX} respond failed`, error)
+        permissionSiteTrace('sol.renderer.permission-hook', 'prompt respond failed', {
+          promptId,
+          response,
+          error: error instanceof Error ? error.message : String(error),
+        })
       })
     }
   }, [])
@@ -459,19 +500,39 @@ export function usePermissionPrompts(
       browserSurface: pendingPrompt.browserSurface,
     }
     console.debug(`${LOG_PREFIX} showing popover`, payload)
+    permissionSiteTrace('sol.renderer.permission-hook', 'show permission popover', {
+      promptId: pendingPrompt.id,
+      kind: pendingPrompt.kind,
+      host: pendingPrompt.host,
+      requestingOrigin: pendingPrompt.requestingOrigin,
+      anchorRect: payload.anchorRect,
+      browserSurface: payload.browserSurface,
+    })
     try {
       const decision = await window.browserShell.showPermissionPopover(payload)
       console.debug(`${LOG_PREFIX} popover resolved`, decision)
+      permissionSiteTrace('sol.renderer.permission-hook', 'permission popover resolved', {
+        promptId: pendingPrompt.id,
+        kind: pendingPrompt.kind,
+        decision,
+      })
       const response = responseFromPopover(decision)
-      await storeSitePermissionDecision(
-        promptHost,
-        pendingPrompt.requestingOrigin,
-        pendingPrompt.kind,
-        response,
-      )
+      if (pendingPrompt.kind !== 'protocol-handler') {
+        await storeSitePermissionDecision(
+          promptHost,
+          pendingPrompt.requestingOrigin,
+          pendingPrompt.kind,
+          response,
+        )
+      }
       finishPrompt(response, pendingPrompt.id)
     } catch (error) {
       console.error(`${LOG_PREFIX} popover failed`, error)
+      permissionSiteTrace('sol.renderer.permission-hook', 'permission popover failed', {
+        promptId: pendingPrompt.id,
+        kind: pendingPrompt.kind,
+        error: error instanceof Error ? error.message : String(error),
+      })
       finishPrompt({ decision: 'deny' }, pendingPrompt.id)
     }
   }, [finishPrompt])
@@ -490,14 +551,44 @@ export function usePermissionPrompts(
       (typeof cv.addEventListener !== 'function' || typeof cv.removeEventListener !== 'function')
     ) {
       console.warn(`${LOG_PREFIX} prompt API not available on mount`)
+      permissionSiteTrace('sol.renderer.permission-hook', 'prompt API unavailable on mount', {
+        cvUrl: cv.url,
+        hasPromptsNamespace: Boolean(prompts),
+      })
       return
     }
 
     console.debug(`${LOG_PREFIX} subscribing to prompt requests`)
+    permissionSiteTrace('sol.renderer.permission-hook', 'subscribing to prompt requests', {
+      cvUrl: cv.url,
+      hasPromptsNamespace: Boolean(prompts),
+      hasOnRequest: typeof prompts?.onRequest === 'function',
+      hasPromptEventTarget: typeof prompts?.addEventListener === 'function',
+      hasCvPromptEventTarget: typeof cv.addEventListener === 'function',
+    })
 
     const handler = (event: PromptRequestEvent) => {
-      const kind = extractKind(String(event?.kind || ''))
-      if (!kind) return
+      const rawKind = String(event?.kind || '')
+      if (!rawKind.startsWith('permission-')) return
+      const kind = extractKind(rawKind)
+      permissionSiteTrace('sol.renderer.permission-hook', 'permission prompt observed', {
+        id: event.id,
+        rawKind,
+        supported: Boolean(kind),
+        supportedKinds: PERMISSION_POPOVER_KINDS,
+        origin: event.origin,
+        defaultAction: event.defaultAction,
+        timeoutMs: event.timeoutMs,
+        payload: summarizePromptPayload(event.payload),
+      })
+      if (!kind) {
+        permissionSiteTrace('sol.renderer.permission-hook', 'dropping unsupported permission prompt', {
+          id: event.id,
+          rawKind,
+          supportedKinds: PERMISSION_POPOVER_KINDS,
+        })
+        return
+      }
       console.debug(`${LOG_PREFIX} prompt-request received`, {
         id: event.id,
         kind: event.kind,
@@ -509,17 +600,23 @@ export function usePermissionPrompts(
       // active prompt (the old one auto-resolves via its 30s timeout).
       // Embedders that want true queuing should buffer here.
       if (activeRespondRef.current) {
+        permissionSiteTrace('sol.renderer.permission-hook', 'replacing active prompt with deny', {
+          previousPromptId: activePromptIdRef.current,
+          nextPromptId: event.id,
+          nextKind: kind,
+        })
         dismissActivePopover()
         void activeRespondRef.current({ decision: 'deny' }).catch(() => {})
         activeRespondRef.current = null
       }
       activePromptIdRef.current = String(event.id || '')
       activeRespondRef.current = (response: PermissionPromptResponse) => {
+        const promptResponse = promptResponseForKind(kind, response)
         if (typeof event.respond === 'function') {
-          return event.respond(response)
+          return event.respond(promptResponse)
         }
         if (typeof prompts?.respond === 'function') {
-          return prompts.respond(String(event.id || ''), response)
+          return prompts.respond(String(event.id || ''), promptResponse)
         }
         return Promise.resolve()
       }
@@ -550,6 +647,10 @@ export function usePermissionPrompts(
         // The screen/window/tab picker is the user-consent surface for
         // getDisplayMedia(). Grant only this transient permission gate so the
         // native picker can open; cancellation there still rejects the page.
+        permissionSiteTrace('sol.renderer.permission-hook', 'auto-granting display-capture gate', {
+          promptId: prompt.id,
+          requestingOrigin: prompt.requestingOrigin,
+        })
         finishPrompt({ decision: 'grant', persist: false }, prompt.id)
         return
       }
@@ -562,9 +663,22 @@ export function usePermissionPrompts(
         )
         if (activePromptIdRef.current !== prompt.id) return
         if (storedDecision) {
+          permissionSiteTrace('sol.renderer.permission-hook', 'responding from stored permission decision', {
+            promptId: prompt.id,
+            kind,
+            requestingOrigin: prompt.requestingOrigin,
+            storedDecision,
+          })
           finishPrompt(storedDecision, prompt.id)
           return
         }
+        permissionSiteTrace('sol.renderer.permission-hook', 'pending permission prompt set', {
+          promptId: prompt.id,
+          kind,
+          requestingOrigin: prompt.requestingOrigin,
+          host: prompt.host,
+          browserSurface: prompt.browserSurface,
+        })
         setPending(prompt)
       })()
     }
@@ -587,10 +701,19 @@ export function usePermissionPrompts(
     }
 
     return () => {
+      permissionSiteTrace('sol.renderer.permission-hook', 'unsubscribing from prompt requests', {
+        cvUrl: cv.url,
+        activePromptId: activePromptIdRef.current,
+        hasActiveRespond: Boolean(activeRespondRef.current),
+      })
       unsubscribe?.()
       // Resolve any in-flight prompt as deny on cv teardown so the upstream
       // Chromium callback doesn't wait the full 30s.
       if (activeRespondRef.current) {
+        permissionSiteTrace('sol.renderer.permission-hook', 'denying active prompt during teardown', {
+          promptId: activePromptIdRef.current,
+          pendingKind: pendingRef.current?.kind,
+        })
         dismissActivePopover()
         void activeRespondRef.current({ decision: 'deny' }).catch(() => {})
         activeRespondRef.current = null
@@ -612,6 +735,18 @@ export function usePermissionPrompts(
 
   const registerAnchor = React.useCallback((rect: DOMRect | null) => {
     activeAnchorRef.current = rect
+    permissionSiteTrace('sol.renderer.permission-hook', 'permission anchor updated', {
+      promptId: activePromptIdRef.current,
+      hasRect: Boolean(rect),
+      rect: rect
+        ? {
+          x: Math.round(rect.left),
+          y: Math.round(rect.top),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        }
+        : undefined,
+    })
     if (!rect && activePromptInFlightRef.current && activeRespondRef.current) {
       dismissActivePopover()
       finishPrompt({ decision: 'deny' }, activePromptIdRef.current ?? undefined)

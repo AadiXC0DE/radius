@@ -11,7 +11,7 @@ import { createServer, type Server } from 'node:http'
 import { mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, session, type IpcMainEvent, type Rectangle, type SaveDialogOptions } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, webContents as webContentsModule, type IpcMainEvent, type MouseInputEvent, type Rectangle, type SaveDialogOptions } from 'electron'
 import { writeUtf8File } from '@main/lib/encoding/safe-utf8'
 
 const browserShellUserDataDir = process.env.BROWSER_SHELL_USER_DATA_DIR?.trim()
@@ -49,6 +49,11 @@ function configureLocalElectronBlinkWorkarounds(): void {
 }
 
 configureLocalElectronBlinkWorkarounds()
+if (process.env.SOL_DEBUG_INPUT_ROUTING === '1') {
+  app.commandLine.appendSwitch('enable-logging', 'stderr')
+  app.commandLine.appendSwitch('v', '1')
+}
+app.commandLine.appendSwitch('enable-web-bluetooth')
 
 const SOL_WEBAUTHN_KEYCHAIN_ACCESS_GROUP = 'B4BHNQSDZ5.com.inspector.solbrowser.webauthn'
 
@@ -128,6 +133,25 @@ import {
   type OpenUrlInTabRequest,
 } from '@shared/tabs/open-url-in-tab'
 import {
+  PAGE_POPUP_COMPLETED_EVENT,
+  PAGE_POPUP_COMPLETION_CLOSE_DELAY_MS,
+  PAGE_POPUP_OPEN_WINDOW_CHANNEL,
+  isPagePopupCompletionUrl,
+  pagePopupCompletionTargetForUrl,
+  pagePopupTitleForUrl,
+  type BrowserShellOpenPagePopupWindowRequest,
+  type BrowserShellOpenPagePopupWindowResponse,
+  type BrowserShellPagePopupCompletedEvent,
+  type BrowserShellPagePopupWindowFeatures,
+} from '@shared/tabs/page-popup'
+import {
+  SPLIT_CONTENTVIEW_CLICK_THROUGH_CHANNEL,
+  type SplitContentViewClickThroughButton,
+  type SplitContentViewClickThroughModifier,
+  type SplitContentViewClickThroughRequest,
+  type SplitContentViewClickThroughResponse,
+} from '@shared/tabs/split-contentview-input'
+import {
   PWA_CONFIRM_INSTALL_CHANNEL,
   PWA_CONFIRM_OPEN_APP_WINDOW_CHANNEL,
   PWA_GET_WINDOW_CONTEXT_CHANNEL,
@@ -165,9 +189,7 @@ import {
   setChatPanelEscapeShortcutActive,
 } from '@main/lib/browser-shortcuts'
 import {
-  WINDOW_CONTROLS_SET_CONTENTVIEW_HTML_FULLSCREEN_CHANNEL,
   WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
-  type BrowserShellContentViewHtmlFullscreenRequest,
 } from '@shared/window-controls/contracts'
 import {
   createDevelopmentDockIconPath,
@@ -350,8 +372,9 @@ import { cleanupTabTearOutState, queuePendingTabAdoption, registerTabTearOutHand
 import { registerWindowDragHandlers } from '@main/features/window/window-drag'
 import { createBrowserWindow } from '@main/windows/create-browser-window'
 import {
+  applyTrafficLightPositionForPagePopup,
   applyTrafficLightPositionForLayout,
-  setContentViewHtmlFullscreen,
+  type BrowserWindowChromeStyle,
   setTrafficLightVisibility,
 } from '@main/windows/browser-window-options'
 import { buildBrowserUserAgent } from '@main/lib/browser-user-agent'
@@ -417,6 +440,7 @@ app.setName(BROWSER_SHELL_APP_NAME)
 type CreateManagedWindowOptions = {
   bounds?: Rectangle
   browserTabSessionWindow?: BrowserShellTabSessionSnapshot
+  chromeStyle?: BrowserWindowChromeStyle
   profileId?: string
   show?: boolean
   tabSessionWindowId?: string
@@ -456,7 +480,7 @@ type IncognitoOptInExtensionApi = {
 
 const profileRegistry = getProfileRegistry()
 const profileWindowManager = getProfileWindowManager()
-const pwaWindowContexts = new Map<number, Extract<PwaWindowContext, { mode: 'pwa' }>>()
+const pwaWindowContexts = new Map<number, Exclude<PwaWindowContext, { mode: 'browser' }>>()
 let applicationMenuChatConversationIndex: SqliteChatConversationIndexStore | null = null
 let refreshExtensionActionSessionListeners: RefreshExtensionActionSessionListeners = () => {}
 let refreshNewtabOverrideSessionListeners: () => void = () => {}
@@ -681,6 +705,7 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
   return createBrowserWindow({
     bounds: options.bounds,
     browserTabSessionWindow: options.browserTabSessionWindow,
+    chromeStyle: options.chromeStyle,
     partition: profile?.partition,
     profileId,
     show: options.show,
@@ -852,6 +877,18 @@ function getWindowContext(window: BrowserWindow | null): PwaWindowContext {
   return pwaWindowContexts.get(window.id) ?? { mode: 'browser' }
 }
 
+function applyTrafficLightPositionForWindowContext(
+  window: BrowserWindow,
+  tabLayout: ReturnType<typeof getNativeSettingsPreferences>['tabLayout'],
+): void {
+  const context = getWindowContext(window)
+  if (context.mode === 'page-popup') {
+    applyTrafficLightPositionForPagePopup(window)
+    return
+  }
+  applyTrafficLightPositionForLayout(window, tabLayout)
+}
+
 function openProfileWindow(profileId: string): OpenProfileWindowResult {
   const profile = profileRegistry.getProfile(profileId)
   if (!profile) {
@@ -908,6 +945,337 @@ function openRecentChatFromApplicationMenu(entry: ChatConversationOpenFromHistor
   window.show()
   window.focus()
   sendOpenChatFromHistory(window, entry)
+}
+
+const PAGE_POPUP_DEFAULT_WIDTH = 520
+const PAGE_POPUP_DEFAULT_HEIGHT = 620
+const PAGE_POPUP_FALLBACK_MAX_WIDTH = 760
+const PAGE_POPUP_FALLBACK_MAX_HEIGHT = 640
+const PAGE_POPUP_MIN_WIDTH = 320
+const PAGE_POPUP_MIN_HEIGHT = 240
+const PAGE_POPUP_SOURCE_OFFSET_X = 80
+const PAGE_POPUP_SOURCE_OFFSET_Y = 72
+
+function pagePopupFeatureNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.round(value)
+    : null
+}
+
+function pagePopupDimension(
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  const parsed = pagePopupFeatureNumber(value)
+  const candidate = parsed !== null && parsed > 0 ? parsed : fallback
+  return Math.min(Math.max(candidate, min), Math.max(min, max))
+}
+
+function clampPagePopupBoundsToWorkArea(bounds: Rectangle): Rectangle {
+  const display = screen.getDisplayMatching(bounds)
+  const workArea = display.workArea
+  const width = Math.min(
+    Math.max(bounds.width, Math.min(PAGE_POPUP_MIN_WIDTH, workArea.width)),
+    Math.max(1, workArea.width),
+  )
+  const height = Math.min(
+    Math.max(bounds.height, Math.min(PAGE_POPUP_MIN_HEIGHT, workArea.height)),
+    Math.max(1, workArea.height),
+  )
+  const minX = workArea.x
+  const minY = workArea.y
+  const maxX = workArea.x + workArea.width - width
+  const maxY = workArea.y + workArea.height - height
+  return {
+    x: Math.round(Math.min(Math.max(bounds.x, minX), Math.max(minX, maxX))),
+    y: Math.round(Math.min(Math.max(bounds.y, minY), Math.max(minY, maxY))),
+    width: Math.round(width),
+    height: Math.round(height),
+  }
+}
+
+function getPagePopupWindowBounds(
+  sourceWindow: BrowserWindow | null,
+  windowFeatures?: BrowserShellPagePopupWindowFeatures,
+): Rectangle {
+  const sourceBounds = sourceWindow && !sourceWindow.isDestroyed()
+    ? sourceWindow.getBounds()
+    : { x: 80, y: 80, width: 1200, height: 800 }
+  const fallbackWidth = Math.max(
+    PAGE_POPUP_MIN_WIDTH,
+    Math.min(PAGE_POPUP_FALLBACK_MAX_WIDTH, sourceBounds.width - 160, PAGE_POPUP_DEFAULT_WIDTH),
+  )
+  const fallbackHeight = Math.max(
+    PAGE_POPUP_MIN_HEIGHT,
+    Math.min(PAGE_POPUP_FALLBACK_MAX_HEIGHT, sourceBounds.height - 140, PAGE_POPUP_DEFAULT_HEIGHT),
+  )
+  const width = pagePopupDimension(
+    windowFeatures?.width,
+    fallbackWidth,
+    PAGE_POPUP_MIN_WIDTH,
+    screen.getDisplayMatching(sourceBounds).workArea.width,
+  )
+  const height = pagePopupDimension(
+    windowFeatures?.height,
+    fallbackHeight,
+    PAGE_POPUP_MIN_HEIGHT,
+    screen.getDisplayMatching(sourceBounds).workArea.height,
+  )
+  const requestedX = pagePopupFeatureNumber(windowFeatures?.x)
+  const requestedY = pagePopupFeatureNumber(windowFeatures?.y)
+  return clampPagePopupBoundsToWorkArea({
+    x: requestedX ?? Math.round(sourceBounds.x + PAGE_POPUP_SOURCE_OFFSET_X),
+    y: requestedY ?? Math.round(sourceBounds.y + PAGE_POPUP_SOURCE_OFFSET_Y),
+    width,
+    height,
+  })
+}
+
+function focusPagePopupSourceWindow(sourceWindowId: number | null): void {
+  if (sourceWindowId === null) return
+  const sourceWindow = BrowserWindow.fromId(sourceWindowId)
+  if (!sourceWindow || sourceWindow.isDestroyed()) return
+  if (sourceWindow.isMinimized()) sourceWindow.restore()
+  sourceWindow.show()
+  sourceWindow.focus()
+}
+
+function installPagePopupCompletionMonitor({
+  completionTarget,
+  popupWindow,
+  sourceTabId,
+  sourceWindowId,
+  targetWebContentsId,
+}: {
+  completionTarget: string | null
+  popupWindow: BrowserWindow
+  sourceTabId?: number
+  sourceWindowId: number | null
+  targetWebContentsId: number
+}): void {
+  if (!completionTarget) return
+  const targetWebContents = webContentsModule.fromId(targetWebContentsId)
+  if (!targetWebContents || targetWebContents.isDestroyed()) return
+
+  const targetEvents: Pick<NodeJS.EventEmitter, 'on' | 'once' | 'removeListener'> =
+    targetWebContents
+  let completed = false
+  let closeTimer: ReturnType<typeof setTimeout> | null = null
+
+  const removeNavigationListeners = () => {
+    targetEvents.removeListener('did-finish-load', handleDidFinishLoad)
+    targetEvents.removeListener('did-stop-loading', handleDidStopLoading)
+    targetEvents.removeListener('did-navigate-in-page', handleDidNavigateInPage)
+    targetEvents.removeListener('did-fail-load', handleDidFailLoad)
+  }
+
+  const cleanup = () => {
+    removeNavigationListeners()
+    if (closeTimer !== null) {
+      clearTimeout(closeTimer)
+      closeTimer = null
+    }
+  }
+
+  const complete = (completionUrl: string, reason: string) => {
+    if (completed || !isPagePopupCompletionUrl(completionUrl, completionTarget)) return
+    completed = true
+    removeNavigationListeners()
+
+    const payload: BrowserShellPagePopupCompletedEvent = {
+      completionTarget,
+      popupWindowId: popupWindow.id,
+      ...(typeof sourceTabId === 'number' ? { sourceTabId } : {}),
+      url: completionUrl,
+    }
+    const sourceWindow = sourceWindowId === null ? null : BrowserWindow.fromId(sourceWindowId)
+    if (sourceWindow && !sourceWindow.isDestroyed()) {
+      sourceWindow.webContents.send(PAGE_POPUP_COMPLETED_EVENT, payload)
+    }
+    startupDebug('page-popup:completion-detected', {
+      completionTarget,
+      popupWindowId: popupWindow.id,
+      reason,
+      sourceTabId,
+      sourceWindowId,
+      targetWebContentsId,
+      url: completionUrl,
+    })
+
+    closeTimer = setTimeout(() => {
+      focusPagePopupSourceWindow(sourceWindowId)
+      if (!popupWindow.isDestroyed()) {
+        popupWindow.close()
+      }
+      cleanup()
+    }, PAGE_POPUP_COMPLETION_CLOSE_DELAY_MS)
+  }
+
+  const completeFromCurrentUrl = (reason: string) => {
+    if (targetWebContents.isDestroyed()) return
+    complete(targetWebContents.getURL(), reason)
+  }
+
+  function handleDidFinishLoad() {
+    completeFromCurrentUrl('did-finish-load')
+  }
+
+  function handleDidStopLoading() {
+    completeFromCurrentUrl('did-stop-loading')
+  }
+
+  function handleDidNavigateInPage(...args: unknown[]) {
+    const rawUrl = typeof args[1] === 'string' ? args[1] : ''
+    const isMainFrame = typeof args[2] === 'boolean' ? args[2] : true
+    if (isMainFrame) complete(rawUrl, 'did-navigate-in-page')
+  }
+
+  function handleDidFailLoad(...args: unknown[]) {
+    const rawUrl = typeof args[3] === 'string' ? args[3] : targetWebContents.getURL()
+    const isMainFrame = typeof args[4] === 'boolean' ? args[4] : true
+    if (isMainFrame) complete(rawUrl, 'did-fail-load')
+  }
+
+  targetEvents.on('did-finish-load', handleDidFinishLoad)
+  targetEvents.on('did-stop-loading', handleDidStopLoading)
+  targetEvents.on('did-navigate-in-page', handleDidNavigateInPage)
+  targetEvents.on('did-fail-load', handleDidFailLoad)
+  targetEvents.once('destroyed', cleanup)
+  popupWindow.once('closed', cleanup)
+}
+
+function installPagePopupTitleMonitor({
+  fallbackTitle,
+  popupWindow,
+  targetWebContentsId,
+}: {
+  fallbackTitle: string
+  popupWindow: BrowserWindow
+  targetWebContentsId: number
+}): void {
+  const targetWebContents = webContentsModule.fromId(targetWebContentsId)
+  if (!targetWebContents || targetWebContents.isDestroyed()) return
+
+  const targetEvents: Pick<NodeJS.EventEmitter, 'on' | 'once' | 'removeListener'> =
+    targetWebContents
+
+  const titleForCurrentPage = (explicitTitle?: string): string => {
+    const title = explicitTitle?.trim() || targetWebContents.getTitle()?.trim()
+    if (title) return title
+    return pagePopupTitleForUrl(targetWebContents.getURL()) || fallbackTitle
+  }
+
+  const updateTitle = (explicitTitle?: string) => {
+    if (popupWindow.isDestroyed() || targetWebContents.isDestroyed()) return
+    popupWindow.setTitle(titleForCurrentPage(explicitTitle))
+  }
+
+  const cleanup = () => {
+    targetEvents.removeListener('page-title-updated', handlePageTitleUpdated)
+    targetEvents.removeListener('did-finish-load', handleDidFinishLoad)
+    targetEvents.removeListener('did-navigate', handleDidNavigate)
+    targetEvents.removeListener('did-navigate-in-page', handleDidNavigateInPage)
+  }
+
+  function handlePageTitleUpdated(...args: unknown[]) {
+    updateTitle(typeof args[1] === 'string' ? args[1] : undefined)
+  }
+
+  function handleDidFinishLoad() {
+    updateTitle()
+  }
+
+  function handleDidNavigate() {
+    updateTitle()
+  }
+
+  function handleDidNavigateInPage() {
+    updateTitle()
+  }
+
+  targetEvents.on('page-title-updated', handlePageTitleUpdated)
+  targetEvents.on('did-finish-load', handleDidFinishLoad)
+  targetEvents.on('did-navigate', handleDidNavigate)
+  targetEvents.on('did-navigate-in-page', handleDidNavigateInPage)
+  targetEvents.once('destroyed', cleanup)
+  popupWindow.once('closed', cleanup)
+  updateTitle()
+}
+
+function openPagePopupWindow(
+  sourceWindow: BrowserWindow | null,
+  request: BrowserShellOpenPagePopupWindowRequest,
+): BrowserShellOpenPagePopupWindowResponse {
+  const webContentsId = Number(request?.webContentsId)
+  const sourceTabId = Number(request?.sourceTabId)
+  const url = typeof request?.url === 'string' ? request.url : ''
+  if (!Number.isInteger(webContentsId) || webContentsId <= 0) {
+    return { opened: false, error: 'invalid-web-contents-id' }
+  }
+
+  const normalizedSourceTabId = Number.isInteger(sourceTabId) && sourceTabId > 0
+    ? sourceTabId
+    : undefined
+  const sourceWindowId = sourceWindow && !sourceWindow.isDestroyed()
+    ? sourceWindow.id
+    : null
+  const sourceProfileId = sourceWindow && !sourceWindow.isDestroyed()
+    ? profileWindowManager.getWindowProfileId(sourceWindow.id)
+    : null
+  const popupTitle = pagePopupTitleForUrl(url)
+  const completionTarget = pagePopupCompletionTargetForUrl(url)
+  const popupBounds = getPagePopupWindowBounds(sourceWindow, request.windowFeatures)
+  const popupWindow = createAndRegisterManagedWindow({
+    bounds: popupBounds,
+    chromeStyle: 'page-popup',
+    profileId: sourceProfileId ?? undefined,
+    show: true,
+    beforeLoad: (createdWindow) => {
+      pwaWindowContexts.set(createdWindow.id, {
+        completionTarget: completionTarget ?? undefined,
+        mode: 'page-popup',
+        openerTabId: normalizedSourceTabId,
+        openerWindowId: sourceWindowId ?? undefined,
+        title: popupTitle,
+        url,
+        windowFeatures: request.windowFeatures,
+      })
+      createdWindow.setTitle(popupTitle)
+      applyTrafficLightPositionForPagePopup(createdWindow)
+      createdWindow.once('closed', () => {
+        pwaWindowContexts.delete(createdWindow.id)
+      })
+    },
+  })
+  applyTrafficLightPositionForPagePopup(popupWindow)
+  popupWindow.setMinimumSize(PAGE_POPUP_MIN_WIDTH, PAGE_POPUP_MIN_HEIGHT)
+  popupWindow.setBounds(popupBounds)
+  installPagePopupCompletionMonitor({
+    completionTarget,
+    popupWindow,
+    sourceTabId: normalizedSourceTabId,
+    sourceWindowId,
+    targetWebContentsId: webContentsId,
+  })
+  installPagePopupTitleMonitor({
+    fallbackTitle: popupTitle,
+    popupWindow,
+    targetWebContentsId: webContentsId,
+  })
+  queuePendingTabAdoption(popupWindow, {
+    transferToken: `page-popup:${webContentsId}:${Date.now()}`,
+    tab: {
+      active: true,
+      favicons: [],
+      tabId: webContentsId,
+      title: '',
+      url,
+      webContentsId,
+    },
+  })
+  return { opened: true, windowId: popupWindow.id }
 }
 
 function openUrlInProfile(profileId: string, url: string): void {
@@ -1475,7 +1843,7 @@ function registerSettingsHandlers(): void {
         // origin into every live window here so toggling Settings →
         // Tabs → Sidebar reflows the lights immediately, in lockstep
         // with the renderer's chrome change.
-        applyTrafficLightPositionForLayout(window, result.tabLayout)
+        applyTrafficLightPositionForWindowContext(window, result.tabLayout)
       }
     }
     return payload
@@ -1537,6 +1905,15 @@ const browserShellDebugLogEvents: Array<{
   timestamp: string
   payload: BrowserShellDebugLogPayload
 }> = []
+
+function recordBrowserShellDebugLog(payload: BrowserShellDebugLogPayload): void {
+  const entry = {
+    timestamp: new Date().toISOString(),
+    payload,
+  }
+  browserShellDebugLogEvents.push(entry)
+  if (browserShellDebugLogEvents.length > 1000) browserShellDebugLogEvents.shift()
+}
 
 function recordChatSendDebugEvent(event: string, detail: Record<string, unknown> = {}): void {
   console.info('[browser-shell:chat-send-debug]', event, detail)
@@ -1615,15 +1992,233 @@ function extractWorkOSAuthCallbackUrlsFromArgv(argv: readonly string[]): string[
 
 function registerBrowserShellDebugLogHandlers(): void {
   ipcMain.handle(DEBUG_LOG_RECORD_CHANNEL, (_event, payload: BrowserShellDebugLogPayload): boolean => {
-    const entry = {
-      timestamp: new Date().toISOString(),
-      payload,
-    }
-    browserShellDebugLogEvents.push(entry)
-    if (browserShellDebugLogEvents.length > 1000) browserShellDebugLogEvents.shift()
-    console.info('[browser-shell:debug-log]', payload.runId, payload.location, payload.data)
+    recordBrowserShellDebugLog(payload)
     return true
   })
+}
+
+function normalizeSplitClickThroughCoordinate(value: unknown): number | null {
+  const numberValue = Number(value)
+  if (!Number.isFinite(numberValue)) return null
+  if (numberValue < -100_000 || numberValue > 100_000) return null
+  return Math.round(numberValue)
+}
+
+function normalizeSplitClickThroughButton(
+  value: unknown,
+): SplitContentViewClickThroughButton {
+  return value === 'middle' || value === 'right' ? value : 'left'
+}
+
+function splitClickThroughButtonDownModifier(
+  button: SplitContentViewClickThroughButton,
+): NonNullable<MouseInputEvent['modifiers']>[number] {
+  if (button === 'middle') return 'middlebuttondown'
+  if (button === 'right') return 'rightbuttondown'
+  return 'leftbuttondown'
+}
+
+function normalizeSplitClickThroughModifiers(
+  modifiers: readonly SplitContentViewClickThroughModifier[] | undefined,
+): MouseInputEvent['modifiers'] {
+  const result: NonNullable<MouseInputEvent['modifiers']> = []
+  for (const modifier of modifiers ?? []) {
+    if (
+      modifier === 'shift' ||
+      modifier === 'control' ||
+      modifier === 'alt' ||
+      modifier === 'meta'
+    ) {
+      result.push(modifier)
+    }
+  }
+  return result
+}
+
+function registerSplitContentViewInputHandlers(): void {
+  ipcMain.handle(
+    SPLIT_CONTENTVIEW_CLICK_THROUGH_CHANNEL,
+    (event, request: SplitContentViewClickThroughRequest): SplitContentViewClickThroughResponse => {
+      const runId = typeof request?.runId === 'string' && request.runId.trim()
+        ? request.runId
+        : 'manual-sol-split-input'
+      const targetWebContentsId = Number(request?.targetWebContentsId)
+      recordBrowserShellDebugLog({
+        runId,
+        hypothesisId: 'H17',
+        location: 'main.splitContentViewClickThrough.entry',
+        message: 'Received split contentview click-through IPC in main process',
+        data: {
+          rawRequest: request as Record<string, unknown>,
+          senderId: event.sender.id,
+          senderUrl: event.sender.getURL(),
+        },
+      })
+      const hostX = normalizeSplitClickThroughCoordinate(request?.hostX)
+      const hostY = normalizeSplitClickThroughCoordinate(request?.hostY)
+      const guestX = normalizeSplitClickThroughCoordinate(request?.guestX)
+      const guestY = normalizeSplitClickThroughCoordinate(request?.guestY)
+      const button = normalizeSplitClickThroughButton(request?.button)
+      const clickCount = Math.max(1, Math.min(2, Math.round(Number(request?.clickCount) || 1)))
+      const modifiers = normalizeSplitClickThroughModifiers(request?.modifiers)
+      const responseData = {
+        button,
+        clickCount,
+        guestX,
+        guestY,
+        hostX,
+        hostY,
+        modifiers,
+        senderId: event.sender.id,
+        targetWebContentsId,
+      }
+
+      if (
+        !Number.isInteger(targetWebContentsId) ||
+        targetWebContentsId <= 0 ||
+        hostX === null ||
+        hostY === null ||
+        guestX === null ||
+        guestY === null
+      ) {
+        const error = 'invalid split contentview click-through request'
+        recordBrowserShellDebugLog({
+          runId,
+          hypothesisId: 'H13',
+          location: 'main.splitContentViewClickThrough.invalid',
+          message: error,
+          data: responseData,
+        })
+        return { ok: false, error }
+      }
+
+      const target = event.sender
+      if (target.isDestroyed()) {
+        const error = 'host webContents is destroyed'
+        recordBrowserShellDebugLog({
+          runId,
+          hypothesisId: 'H13',
+          location: 'main.splitContentViewClickThrough.destroyedHost',
+          message: error,
+          data: responseData,
+        })
+        return { ok: false, error }
+      }
+
+      const sourceWindow = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow()
+      const sourceBounds = sourceWindow?.getBounds()
+      const globalX = sourceBounds ? sourceBounds.x + hostX : hostX
+      const globalY = sourceBounds ? sourceBounds.y + hostY : hostY
+      const baseMouseEvent = {
+        x: hostX,
+        y: hostY,
+        globalX,
+        globalY,
+      }
+
+      try {
+        sourceWindow?.focus()
+        target.focus()
+        recordBrowserShellDebugLog({
+          runId,
+          hypothesisId: 'H17',
+          location: 'main.splitContentViewClickThrough.beforeMouseMove',
+          message: 'Dispatching host mouseMove for contentview routing',
+          data: {
+            ...responseData,
+            event: {
+              ...baseMouseEvent,
+              type: 'mouseMove',
+            },
+            hostUrl: target.getURL(),
+            windowId: sourceWindow?.id ?? null,
+          },
+        })
+        target.sendInputEvent({
+          ...baseMouseEvent,
+          type: 'mouseMove',
+          modifiers,
+        })
+        recordBrowserShellDebugLog({
+          runId,
+          hypothesisId: 'H17',
+          location: 'main.splitContentViewClickThrough.beforeMouseDown',
+          message: 'Dispatching host mouseDown for contentview routing',
+          data: {
+            ...responseData,
+            event: {
+              ...baseMouseEvent,
+              button,
+              clickCount,
+              modifiers: [...(modifiers ?? []), splitClickThroughButtonDownModifier(button)],
+              type: 'mouseDown',
+            },
+            hostUrl: target.getURL(),
+            windowId: sourceWindow?.id ?? null,
+          },
+        })
+        target.sendInputEvent({
+          ...baseMouseEvent,
+          type: 'mouseDown',
+          button,
+          clickCount,
+          modifiers: [...(modifiers ?? []), splitClickThroughButtonDownModifier(button)],
+        })
+        recordBrowserShellDebugLog({
+          runId,
+          hypothesisId: 'H17',
+          location: 'main.splitContentViewClickThrough.beforeMouseUp',
+          message: 'Dispatching host mouseUp for contentview routing',
+          data: {
+            ...responseData,
+            event: {
+              ...baseMouseEvent,
+              button,
+              clickCount,
+              modifiers,
+              type: 'mouseUp',
+            },
+            hostUrl: target.getURL(),
+            windowId: sourceWindow?.id ?? null,
+          },
+        })
+        target.sendInputEvent({
+          ...baseMouseEvent,
+          type: 'mouseUp',
+          button,
+          clickCount,
+          modifiers,
+        })
+        recordBrowserShellDebugLog({
+          runId,
+          hypothesisId: 'H13',
+          location: 'main.splitContentViewClickThrough.dispatch',
+          message: 'Dispatched native Electron mouse sequence to split guest webContents',
+          data: {
+            ...responseData,
+            globalX,
+            globalY,
+            hostUrl: target.getURL(),
+            windowId: sourceWindow?.id ?? null,
+          },
+        })
+        return { ok: true }
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : String(error)
+        recordBrowserShellDebugLog({
+          runId,
+          hypothesisId: 'H13',
+          location: 'main.splitContentViewClickThrough.error',
+          message: 'Failed to dispatch native Electron mouse sequence',
+          data: {
+            ...responseData,
+            error: errorMessage,
+          },
+        })
+        return { ok: false, error: errorMessage }
+      }
+    },
+  )
 }
 
 function startBrowserShellDebugLogServer(): void {
@@ -1651,14 +2246,8 @@ function startBrowserShellDebugLogServer(): void {
     })
     response.end(payload)
   })
-  browserShellDebugLogServer.listen(BROWSER_SHELL_DEBUG_LOG_PORT, '127.0.0.1', () => {
-    console.info('[browser-shell:debug-log] debug server listening', {
-      url: `http://127.0.0.1:${BROWSER_SHELL_DEBUG_LOG_PORT}`,
-    })
-  })
-  browserShellDebugLogServer.on('error', (error) => {
-    console.warn('[browser-shell:debug-log] debug server failed', error)
-  })
+  browserShellDebugLogServer.listen(BROWSER_SHELL_DEBUG_LOG_PORT, '127.0.0.1')
+  browserShellDebugLogServer.on('error', () => {})
 }
 
 function registerPwaHandlers(): void {
@@ -1699,12 +2288,13 @@ function registerWindowControlHandlers(): void {
     return true
   })
 
+}
+
+function registerPagePopupHandlers(): void {
   ipcMain.handle(
-    WINDOW_CONTROLS_SET_CONTENTVIEW_HTML_FULLSCREEN_CHANNEL,
-    (event, request: BrowserShellContentViewHtmlFullscreenRequest) => {
-      const window = BrowserWindow.fromWebContents(event.sender)
-      if (!window) return false
-      return setContentViewHtmlFullscreen(window, request)
+    PAGE_POPUP_OPEN_WINDOW_CHANNEL,
+    (event, request: BrowserShellOpenPagePopupWindowRequest): BrowserShellOpenPagePopupWindowResponse => {
+      return openPagePopupWindow(BrowserWindow.fromWebContents(event.sender), request)
     },
   )
 }
@@ -1793,6 +2383,7 @@ app.whenReady().then(async () => {
   })
   registerSettingsHandlers()
   registerBrowserShellDebugLogHandlers()
+  registerSplitContentViewInputHandlers()
   startBrowserShellDebugLogServer()
   registerDefaultBrowserHandlers()
   registerWorkOSAuthIpcHandlers({
@@ -1854,6 +2445,7 @@ app.whenReady().then(async () => {
     (windowId) => profileWindowManager.getWindowProfileId(windowId),
     (profileId) => profileWindowManager.getWindowsForProfile(profileId),
   )
+  registerPagePopupHandlers()
   setIsBrowserShellWindow((windowId) => profileWindowManager.getWindowProfileId(windowId) !== null)
   registerDownloadsHandlers({
     resolveScopeForWindow: resolveDownloadScopeForWindow,

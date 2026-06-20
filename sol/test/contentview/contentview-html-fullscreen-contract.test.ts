@@ -9,19 +9,30 @@ function source(path: string): string {
   return readFileSync(resolve(repoRoot, path), 'utf8')
 }
 
-test('contentview HTML fullscreen is bridged to native window fullscreen', () => {
+test('contentview HTML fullscreen is reflected from holder events only', () => {
   const tabManagerSource = source('src/renderer/features/tabs/runtime/tab-manager.ts')
+  const fullscreenEventsSource = source('src/renderer/features/contentview/lib/html-fullscreen-events.ts')
   const preloadSource = source('src/preload/lib/browser-shell.ts')
   const mainSource = source('src/main/index.ts')
 
   assert.match(tabManagerSource, /wc\.addEventListener\('enter-html-full-screen', onEnterHtmlFullScreen\)/)
   assert.match(tabManagerSource, /wc\.addEventListener\('leave-html-full-screen', onLeaveHtmlFullScreen\)/)
-  assert.match(tabManagerSource, /setContentViewHtmlFullscreen\(\{ webContentsId: wc\.id, fullscreen \}\)/)
+  assert.match(tabManagerSource, /requestContentViewHtmlFullscreenSync\(\{\s*webContentsId: wc\.id,/s)
   assert.match(tabManagerSource, /const onDestroyed = \(\) => \{\s*requestContentViewHtmlFullscreen\(false\)/s)
+  assert.match(fullscreenEventsSource, /dispatchContentViewHtmlFullscreenChange\(detail\)/)
 
-  assert.match(preloadSource, /WINDOW_CONTROLS_SET_CONTENTVIEW_HTML_FULLSCREEN_CHANNEL/)
-  assert.match(preloadSource, /setContentViewHtmlFullscreen: \(request: BrowserShellContentViewHtmlFullscreenRequest\)/)
+  assert.doesNotMatch(preloadSource, /WINDOW_CONTROLS_SET_CONTENTVIEW_HTML_FULLSCREEN_CHANNEL/)
+  assert.doesNotMatch(preloadSource, /setContentViewHtmlFullscreen/)
 
-  assert.match(mainSource, /WINDOW_CONTROLS_SET_CONTENTVIEW_HTML_FULLSCREEN_CHANNEL/)
-  assert.match(mainSource, /return setContentViewHtmlFullscreen\(window, request\)/)
+  assert.doesNotMatch(mainSource, /WINDOW_CONTROLS_SET_CONTENTVIEW_HTML_FULLSCREEN_CHANNEL/)
+  assert.doesNotMatch(mainSource, /setContentViewHtmlFullscreen/)
+})
+
+test('contentview HTML fullscreen clears when the owner leaves the visible tab set', () => {
+  const sessionSource = source('src/renderer/features/shell/hooks/use-browser-shell-frame-session.ts')
+
+  assert.match(sessionSource, /visibleTabIds\.some\(\(tabId\) => \{/)
+  assert.match(sessionSource, /webContents\?\.id === htmlFullscreenWebContentsId/)
+  assert.match(sessionSource, /setHtmlFullscreenWebContentsId\(null\)/)
+  assert.match(sessionSource, /clear stale html fullscreen owner/)
 })
