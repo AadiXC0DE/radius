@@ -203,6 +203,51 @@ export async function storeImageAttachment(file: File, metadata: BrowserShellIma
   await withStore('readwrite', (store) => store.put({ id: metadata.id, metadata, blob: file }))
 }
 
+async function persistImageAttachmentDataUrl(attachment: ChatAttachment): Promise<ChatAttachment> {
+  if (!attachment.dataUrl) return attachment
+
+  const blob = dataUrlToBlob(attachment.dataUrl)
+  if (!blob) return attachment
+
+  const id = attachment.id ?? createAttachmentId()
+  const originalName = attachment.originalName || 'image'
+  const mimeType = attachment.mimeType || blob.type || 'application/octet-stream'
+  const size = attachment.size ?? blob.size
+  const createdAt = attachment.createdAt ?? Date.now()
+  const metadata: BrowserShellImageAttachmentMetadata = {
+    id,
+    absolutePath: attachment.absolutePath,
+    relativePath: attachment.relativePath,
+    originalName,
+    mimeType,
+    size,
+    createdAt,
+  }
+  const file = new File([blob], originalName, { type: mimeType, lastModified: createdAt })
+
+  await storeImageAttachment(file, metadata)
+  return { ...attachment, id, originalName, mimeType, size, createdAt }
+}
+
+export async function persistImageAttachmentDataUrls(
+  attachments: readonly ChatAttachment[],
+): Promise<ChatAttachment[]> {
+  return Promise.all(
+    attachments.map(async (attachment) => {
+      try {
+        return await persistImageAttachmentDataUrl(attachment)
+      } catch (error) {
+        debugImageAttachments('failed to persist image attachment data URL', {
+          id: attachment.id ?? null,
+          name: attachment.originalName,
+          error: error instanceof Error ? error.message : String(error),
+        })
+        return attachment
+      }
+    }),
+  )
+}
+
 export async function getStoredImageAttachment(id: string): Promise<StoredImageAttachment | null> {
   const record = await withStore<StoredImageAttachment | undefined>('readonly', (store) => store.get(id))
   return record ?? null

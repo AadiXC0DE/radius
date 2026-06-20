@@ -214,6 +214,7 @@ export interface ResolvedAttachmentContent {
 export interface ChatMessageMetadata {
   runId?: string
   callId?: string
+  clientMessageId?: string
   provider?: string
   model?: string
   createdAt?: number

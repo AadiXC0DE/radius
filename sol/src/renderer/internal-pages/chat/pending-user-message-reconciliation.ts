@@ -1,0 +1,46 @@
+import type { ChatAttachment, ChatMessage } from '@inspector/contracts'
+
+export type PendingUserMessage = {
+  clientMessageId: string
+  displayText: string
+  transportText: string
+  htmlContent?: string
+  createdAt: number
+  imageAttachments: ChatAttachment[]
+  providerId?: string
+  modelId?: string
+}
+
+export function getChatMessageText(message: Pick<ChatMessage, 'parts'>): string {
+  const textParts: string[] = []
+  for (const part of message.parts ?? []) {
+    if (part?.type === 'text' && typeof (part as { text?: unknown }).text === 'string') {
+      textParts.push((part as { text: string }).text)
+    }
+  }
+  return textParts.join('\n')
+}
+
+export function getChatMessageClientMessageId(message: Pick<ChatMessage, 'metadata'>): string | null {
+  const clientMessageId = message.metadata?.clientMessageId
+  return typeof clientMessageId === 'string' && clientMessageId.length > 0 ? clientMessageId : null
+}
+
+export function getConfirmedUserMessageIds(messages: readonly ChatMessage[]): Set<string> {
+  const clientMessageIds = new Set<string>()
+
+  for (const message of messages) {
+    if (message.role !== 'user') continue
+    const clientMessageId = getChatMessageClientMessageId(message)
+    if (clientMessageId) clientMessageIds.add(clientMessageId)
+  }
+
+  return clientMessageIds
+}
+
+export function isPendingUserMessageConfirmed(
+  pendingMessage: PendingUserMessage,
+  confirmedClientMessageIds: ReadonlySet<string>,
+): boolean {
+  return confirmedClientMessageIds.has(pendingMessage.clientMessageId)
+}

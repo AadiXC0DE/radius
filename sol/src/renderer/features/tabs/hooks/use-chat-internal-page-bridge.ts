@@ -948,6 +948,7 @@ export function useChatInternalPageBridge({
         BrowserShellStreamingSessionService.injectUserMessage(scopeId, sessionId, {
           text: trimmed,
           metadata: {
+            ...(command.clientMessageId ? { clientMessageId: command.clientMessageId } : {}),
             provider: session.context.runtime.provider,
             model: session.context.runtime.model,
             // Mark as a steer (matches use-chat-send.ts) so the transcript treats
@@ -1032,6 +1033,7 @@ export function useChatInternalPageBridge({
       const input = {
         text: trimmed,
         metadata: {
+          ...(command.clientMessageId ? { clientMessageId: command.clientMessageId } : {}),
           provider: session.context.runtime.provider,
           model: session.context.runtime.model,
           ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),

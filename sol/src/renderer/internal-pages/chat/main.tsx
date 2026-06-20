@@ -93,8 +93,10 @@ import {
   ACCEPTED_BROWSER_SHELL_IMAGE_TYPES,
   buildChatInputAttachmentFeature,
   materializeImageAttachmentsForSend,
+  persistImageAttachmentDataUrls,
   stripTransientAttachmentData,
   useBrowserShellImageAttachments,
+  useBrowserShellMessageAttachmentPreviews,
 } from '@renderer/features/chat/input/browser-shell-image-attachments'
 import {
   descriptorToTabAttachment,
@@ -135,6 +137,12 @@ import {
   saveChatPageState,
   type PersistedQueuedComposerMessage,
 } from './chat-page-state'
+import {
+  getChatMessageText,
+  getConfirmedUserMessageIds,
+  isPendingUserMessageConfirmed,
+  type PendingUserMessage,
+} from './pending-user-message-reconciliation'
 import { installSolCoreSurfaceBrowserShellShim } from '@renderer/features/sol-core-surfaces/browser-shell-shim'
 import '@renderer/shared/styles/browser-shell.css'
 
@@ -239,16 +247,6 @@ installSolCoreSurfaceBrowserShellShim()
 
 document.documentElement.dataset.page = 'chat'
 
-type PendingUserMessage = {
-  id: string
-  text: string
-  htmlContent?: string
-  createdAt: number
-  imageAttachments: ChatAttachment[]
-  providerId?: string
-  modelId?: string
-}
-
 type QueuedComposerMessage = {
   id: string
   text: string
@@ -321,16 +319,6 @@ function clampMenuPosition(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), Math.max(min, max))
 }
 
-function getMessageText(message: ChatMessage): string {
-  const textParts: string[] = []
-  for (const part of message.parts ?? []) {
-    if (part?.type === 'text' && typeof (part as { text?: unknown }).text === 'string') {
-      textParts.push((part as { text: string }).text)
-    }
-  }
-  return textParts.join('\n')
-}
-
 function buildFallbackAgentRuns(messages: readonly ChatMessage[], isStreaming: boolean): AgentRunEntry[] {
   let currentTurnIndex = -1
   const runs: AgentRunEntry[] = []
@@ -340,7 +328,7 @@ function buildFallbackAgentRuns(messages: readonly ChatMessage[], isStreaming: b
       return
     }
     if (message.role !== 'assistant') return
-    const text = getMessageText(message).trim()
+    const text = getChatMessageText(message).trim()
     if (!text) return
 
     const runId = typeof message.metadata?.runId === 'string'
@@ -375,10 +363,10 @@ function pendingMessageToEntry(
   baseTurnIndex: number,
 ): UserMessageEntry {
   return {
-    key: message.id,
+    key: message.clientMessageId,
     turnIndex: baseTurnIndex + index,
     messageIndex: baseMessageIndex + index,
-    text: message.htmlContent ?? message.text,
+    text: message.htmlContent ?? message.displayText,
     htmlContent: message.htmlContent,
     contentAsHTML: Boolean(message.htmlContent),
     providerId: message.providerId,
@@ -728,25 +716,22 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     terminalHeightPx,
   ])
 
-  const confirmedUserTexts = React.useMemo(() => {
-    const texts = new Set<string>()
-    for (const message of confirmedMessages) {
-      if (message.role !== 'user') continue
-      const text = getMessageText(message).trim()
-      if (text) texts.add(text)
-    }
-    return texts
-  }, [confirmedMessages])
+  const confirmedClientMessageIds = React.useMemo(
+    () => getConfirmedUserMessageIds(confirmedMessages),
+    [confirmedMessages],
+  )
 
   React.useEffect(() => {
-    setPendingUserMessages((current) => current.filter((message) => !confirmedUserTexts.has(message.text)))
-  }, [confirmedUserTexts])
+    setPendingUserMessages((current) =>
+      current.filter((message) => !isPendingUserMessageConfirmed(message, confirmedClientMessageIds)),
+    )
+  }, [confirmedClientMessageIds])
 
   const userMessageEntries = React.useMemo(() => {
     const records = buildUserMessageEntryRecords(confirmedMessages)
     const entries = records.map((record) => record.entry)
     const pendingEntries = pendingUserMessages
-      .filter((message) => !confirmedUserTexts.has(message.text))
+      .filter((message) => !isPendingUserMessageConfirmed(message, confirmedClientMessageIds))
       .map((message, index) => pendingMessageToEntry(
         message,
         index,
@@ -754,7 +739,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         entries.length,
       ))
     return [...entries, ...pendingEntries]
-  }, [confirmedMessages, confirmedUserTexts, pendingUserMessages])
+  }, [confirmedMessages, confirmedClientMessageIds, pendingUserMessages])
 
   const modelOptions = React.useMemo(() => modelsForRuntimeModel(runtime.model), [runtime.model])
   const intelligenceOptions = React.useMemo(
@@ -797,6 +782,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   )
   const transcriptAgentRuns = pendingPermissionSurface.transcriptAgentRuns
   const citationSources = useConversationSources(snapshot?.conversation?.id ?? resolvedChatId)
+  const messageAttachmentPreviewUrls = useBrowserShellMessageAttachmentPreviews(confirmedMessages)
   const providerConnectionStatus = React.useMemo(() => buildProviderConnectionStatus(null), [])
   const visibleError = React.useMemo(() => {
     const errorMessage = snapshot?.session?.errorMessage?.trim()
@@ -1026,7 +1012,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       })
       throw error
     }
-    const seededAttachments = options.imageAttachments ?? []
+    const seededAttachments = await persistImageAttachmentDataUrls(options.imageAttachments ?? [])
     const imageAttachments = [...liveAttachments, ...seededAttachments]
     const imageAttachmentMetadata = stripTransientAttachmentData(imageAttachments)
     const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
@@ -1076,8 +1062,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       setPendingUserMessages((current) => [
         ...current,
         {
-          id: clientMessageId,
-          text: displayText,
+          clientMessageId,
+          displayText,
+          transportText: combinedMessage,
           htmlContent,
           createdAt: Date.now(),
           imageAttachments: imageAttachmentMetadata,
@@ -1693,8 +1680,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         },
       })
     },
-    resolveAttachmentUrl: (attachment) => attachment.absolutePath ?? TRANSPARENT_IMAGE_PLACEHOLDER,
-  }), [resolvedChatId, submitText])
+    resolveAttachmentUrl: (attachment) => {
+      if (attachment.id && messageAttachmentPreviewUrls.has(attachment.id)) {
+        return messageAttachmentPreviewUrls.get(attachment.id) ?? TRANSPARENT_IMAGE_PLACEHOLDER
+      }
+      return attachment.absolutePath ?? TRANSPARENT_IMAGE_PLACEHOLDER
+    },
+  }), [messageAttachmentPreviewUrls, resolvedChatId, submitText])
 
   const renderUserMessage = React.useCallback(
     (
@@ -1915,7 +1907,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             error={visibleError}
             onRetry={() => {
               const lastUserMessage = [...confirmedMessages].reverse().find((message) => message.role === 'user')
-              const text = lastUserMessage ? getMessageText(lastUserMessage).trim() : ''
+              const text = lastUserMessage ? getChatMessageText(lastUserMessage).trim() : ''
               if (text) submitText(text)
             }}
             onDismiss={() => setDismissedErrorMessage(visibleError?.message ?? null)}
