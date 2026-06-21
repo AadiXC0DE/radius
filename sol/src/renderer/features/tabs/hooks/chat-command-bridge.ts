@@ -19,9 +19,9 @@ import type {
   BrowserShellPermissionReplyPayload,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
-import {
+import type {
   useBrowserShellChatHost,
-  type BrowserShellHostBrowserTab,
+  BrowserShellHostBrowserTab,
 } from '@renderer/features/chat/host/browser-shell-chat-host'
 import type { ActiveConversationIdentity } from '@renderer/features/chat/context/chat-conversations-state'
 import { setBrowserShellChatContext } from '@renderer/features/chat/host/browser-shell-chat-context-registry'
@@ -1297,9 +1297,10 @@ export function installChatCommandBridge(
     )
   }))
   const postTerminalToggleToInternalPage = () => {
-    wc.internalPages?.postMessage?.('chat:toggle-terminal', {})
-    wc.internalPages?.send?.('chat:toggle-terminal', {})
-    wc.internalPages?.postMessage?.('newtab:toggle-terminal', {})
+    if (typeof wc.internalPages?.postMessage === 'function') {
+      wc.internalPages.postMessage('newtab:toggle-terminal', {})
+      return
+    }
     wc.internalPages?.send?.('newtab:toggle-terminal', {})
   }
   const onNewtabTerminalToggle = (event: Event) => {
@@ -1350,13 +1351,7 @@ export function installChatCommandBridge(
     const resolvedUrl = url ?? activeTab.url
     if (!isChatPageUrl(resolvedUrl)) return
     const urlChatId = parseChatPageUrl(resolvedUrl)
-    const restoredChatId = resolveReadyChatIdForActiveTab(
-      { ...activeTab, url: resolvedUrl },
-      getDeps().getBrowserTabExtras,
-    )
-    // Only (re)run ready when a conversation is recoverable; handleReady(null)
-    // would open a brand-new chat over the restored one.
-    if (urlChatId || restoredChatId) handleReady(urlChatId)
+    handleReady(urlChatId)
   }
 
   // whenReady() and observeState() both report the *same* initial ready event

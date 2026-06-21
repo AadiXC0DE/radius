@@ -731,6 +731,26 @@ test('newtab page messages are consumed from the bound contentview element', asy
   )
 })
 
+test('internal-page commands subscribe per tab and split from the emitting tab', async () => {
+  const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+
+  assert.match(
+    runtimeSource,
+    /buildNewtabCommands\(webContents\)[\s\S]*newtabCommands\.subscribe\(\)[\s\S]*for \(const webContents of manager\.list\(\)\) subscribeWebContents\(webContents\)[\s\S]*manager\.onTabAdded\(subscribeWebContents\)/,
+    'typed internal-page commands should attach to every tab, including visible inactive split cells',
+  )
+  assert.match(
+    runtimeSource,
+    /openUrlInSplitRef\.current\?\.\(url, \{ anchorTabId: activeWebContents\.id \}\)/,
+    'split open-url commands should anchor to the tab that emitted the command',
+  )
+  assert.match(
+    runtimeSource,
+    /const requestedAnchorTabId[\s\S]*setActiveTabSlot\(initialLayout, anchorTabId\)[\s\S]*splitFocusedCellWithTab\(sourceLayout, tabId, direction\)/,
+    'splitTabWithUrl should focus the requested anchor before creating the split layout',
+  )
+})
+
 test('newtab open-url commands resolve sol chrome-webui aliases before navigation', async () => {
   const commandHandlerSource = await readFile(commandHandlersPath, 'utf8')
   const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')

@@ -36,8 +36,7 @@ function isTerminalPageUrl(rawUrl: string | undefined | null): boolean {
 
 function isInternalInputSurfaceUrl(rawUrl: string | undefined | null): boolean {
   return isNewtabUrl(rawUrl) ||
-    parseChatPageUrl(rawUrl) !== null ||
-    isTerminalPageUrl(rawUrl)
+    parseChatPageUrl(rawUrl) !== null
 }
 
 export function shouldFocusActiveGuest({
@@ -54,6 +53,7 @@ export function shouldFocusActiveGuest({
   ) {
     return false
   }
+  if (isTerminalPageUrl(targetUrl)) return true
   if (isInternalInputSurfaceUrl(targetUrl)) return false
   return true
 }

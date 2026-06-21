@@ -294,7 +294,7 @@ test('project terminal split opens one fresh terminal session', async () => {
   )
   assert.match(
     runtimeSource,
-    /createTab\(buildSplitTabUrl\(rawValue\), false\)/,
+    /createInactiveTabForSplit\(buildSplitTabUrl\(rawValue\)\)/,
     'all split-url entry points should pass through the fresh-terminal URL normalizer',
   )
   assert.doesNotMatch(

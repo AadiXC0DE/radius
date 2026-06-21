@@ -28,7 +28,7 @@ test('active guest focus policy skips inactive tabs and preserve requests', () =
   }), false)
 })
 
-test('active guest focus policy skips Sol input surfaces', () => {
+test('active guest focus policy skips chat/newtab input surfaces but focuses terminal pages', () => {
   assert.equal(shouldFocusActiveGuest({
     activeTabId: 1,
     targetTabId: 1,
@@ -42,8 +42,13 @@ test('active guest focus policy skips Sol input surfaces', () => {
   assert.equal(shouldFocusActiveGuest({
     activeTabId: 1,
     targetTabId: 1,
-    targetUrl: 'sol://terminal/?scopeId=s&conversationId=c&terminalInstanceId=t',
+    targetUrl: 'sol://newtab/',
   }), false)
+  assert.equal(shouldFocusActiveGuest({
+    activeTabId: 1,
+    targetTabId: 1,
+    targetUrl: 'sol://terminal/?scopeId=s&conversationId=c&terminalInstanceId=t',
+  }), true)
 })
 
 test('active guest focus helper calls the native focus primitive when available', () => {

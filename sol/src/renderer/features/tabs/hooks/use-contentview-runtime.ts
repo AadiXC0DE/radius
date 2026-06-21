@@ -1438,7 +1438,9 @@ export function useContentViewRuntime(options: {
   const [terminalShortcutFocusTabId, setTerminalShortcutFocusTabId] = React.useState<number | null>(null)
   const terminalShortcutFocusTabIdRef = React.useRef<number | null>(null)
   terminalShortcutFocusTabIdRef.current = terminalShortcutFocusTabId
-  const openUrlInSplitRef = React.useRef<((url: string) => Promise<number | null>) | null>(null)
+  const openUrlInSplitRef = React.useRef<(
+    (url: string, options?: { anchorTabId?: number | null }) => Promise<number | null>
+  ) | null>(null)
   const didAttemptRestoreRef = React.useRef(false)
   const restoreInFlightRef = React.useRef(false)
   const hostedPrintPreviewIdsRef = React.useRef<Set<number>>(new Set())
@@ -2629,7 +2631,7 @@ export function useContentViewRuntime(options: {
         state: newtabCommandStateRef.current,
         onOpenUrl: (url, options) => openUrlInActiveTab(activeWebContents, url, options),
         onOpenUrlInSplit: (url) => {
-                    void openUrlInSplitRef.current?.(url)
+          void openUrlInSplitRef.current?.(url, { anchorTabId: activeWebContents.id })
         },
         onCloseBrowserTab: ({ browserTabId }) => {
           closeBrowserTabFromInternalPageRef.current?.(browserTabId)
@@ -2729,22 +2731,42 @@ export function useContentViewRuntime(options: {
   ])
 
   React.useEffect(() => {
-    const activeWebContents = getActiveWebContents()
-    if (!activeWebContents) return
     let disposed = false
-    let unsubscribeNewtabCommands = () => {}
-    const newtabCommands = buildNewtabCommands(activeWebContents)
+    const pending = new Set<WebContentsHandle>()
+    const unsubscribers = new Map<WebContentsHandle, () => void>()
 
-    void newtabCommands.subscribe().then((unsubscribe) => {
-      if (disposed) return
-      unsubscribeNewtabCommands = unsubscribe
-    })
+    const subscribeWebContents = (webContents: WebContentsHandle) => {
+      if (pending.has(webContents) || unsubscribers.has(webContents)) return
+      pending.add(webContents)
+      const newtabCommands = buildNewtabCommands(webContents)
+      void newtabCommands.subscribe().then((unsubscribe) => {
+        pending.delete(webContents)
+        if (disposed || !manager.has(webContents)) {
+          unsubscribe()
+          return
+        }
+        unsubscribers.set(webContents, unsubscribe)
+      })
+    }
+
+    const unsubscribeWebContents = (webContents: WebContentsHandle) => {
+      pending.delete(webContents)
+      unsubscribers.get(webContents)?.()
+      unsubscribers.delete(webContents)
+    }
+
+    for (const webContents of manager.list()) subscribeWebContents(webContents)
+    const offTabAdded = manager.onTabAdded(subscribeWebContents)
+    const offTabRemoved = manager.onTabRemoved(unsubscribeWebContents)
 
     return () => {
       disposed = true
-      unsubscribeNewtabCommands()
+      offTabAdded()
+      offTabRemoved()
+      for (const unsubscribe of unsubscribers.values()) unsubscribe()
+      unsubscribers.clear()
     }
-  }, [activeTabId, buildNewtabCommands, getActiveWebContents])
+  }, [buildNewtabCommands, manager])
 
   const consumePendingTearOutAdoption = React.useCallback(async () => {
     if (!webContentsReady) return
@@ -4075,9 +4097,21 @@ export function useContentViewRuntime(options: {
   )
 
   const splitTabWithUrl = React.useCallback(
-    async (rawValue: string, direction: SplitDirection = 'right') => {
+    async (
+      rawValue: string,
+      direction: SplitDirection = 'right',
+      options?: { anchorTabId?: number | null },
+    ) => {
       const initialLayout = tabSlotsRef.current
-      const anchorTabId = getFocusedLeaf(initialLayout)?.tabId ?? activeTabIdRef.current
+      const requestedAnchorTabId =
+        typeof options?.anchorTabId === 'number' &&
+        findSlotContainingTab(initialLayout, options.anchorTabId)
+          ? options.anchorTabId
+          : null
+      const anchorTabId = requestedAnchorTabId ?? getFocusedLeaf(initialLayout)?.tabId ?? activeTabIdRef.current
+      const sourceLayout = anchorTabId !== null
+        ? setActiveTabSlot(initialLayout, anchorTabId)
+        : initialLayout
       markSplitLayoutMutationQuietWindow()
       const wc = await createInactiveTabForSplit(buildSplitTabUrl(rawValue))
       if (wc === null) {
@@ -4085,7 +4119,7 @@ export function useContentViewRuntime(options: {
       }
       const tabId = wc.id
       if (anchorTabId !== null) {
-        const nextLayout = splitFocusedCellWithTab(tabSlotsRef.current, tabId, direction)
+        const nextLayout = splitFocusedCellWithTab(sourceLayout, tabId, direction)
         commitSplitLayoutBeforeNative(nextLayout, tabId, anchorTabId)
       } else {
         activeTabIdRef.current = tabId
