@@ -349,6 +349,33 @@ test('Sol extension popup can capture the active page end to end', { timeout: 18
     assert.equal(action.popupSurface.ownerTabId, action.tabId)
     assert.equal(action.popupSurface.ownerWindowId, action.windowId)
 
+    const commands = await hostClient.evaluate(
+      `window.browserShell.extensions.getCommands(${JSON.stringify({ tabId: action.tabId })})`,
+      { awaitPromise: true },
+    )
+    debugContext.commands = commands
+    const captureCommand = commands.find((command) => {
+      return command.extensionId === loaded.id && command.commandName === 'capture-full'
+    })
+    assert.equal(captureCommand?.tabId, action.tabId)
+    assert.equal(captureCommand?.windowId, action.windowId)
+    assert.equal(captureCommand?.accelerator, 'Alt+Shift+E')
+
+    const commandResponse = await hostClient.evaluate(
+      `window.browserShell.extensions.executeCommand(${JSON.stringify({
+        extensionId: loaded.id,
+        commandName: 'capture-full',
+        tabId: action.tabId,
+      })})`,
+      { awaitPromise: true },
+    )
+    debugContext.commandResponse = commandResponse
+    assert.equal(commandResponse.action, 'command')
+    assert.equal(commandResponse.commandName, 'capture-full')
+    assert.equal(commandResponse.tabId, action.tabId)
+    assert.equal(commandResponse.windowId, action.windowId)
+    await sleep(500)
+
     const executeResponse = await hostClient.evaluate(
       `window.browserShell.extensionActions.execute(${JSON.stringify({
         extensionId: loaded.id,
@@ -405,6 +432,17 @@ test('Sol extension popup can capture the active page end to end', { timeout: 18
     assert.equal(probe.frames[0].url, fixtureServer.url)
     assert.equal(probe.scripting.href, fixtureServer.url)
     assert.match(probe.scripting.bodyText, /EMPTY PAGE/)
+    assert.deepEqual(probe.dom, {
+      apiType: 'function',
+      closedRootText: 'closed shadow content',
+      hostShadowRootVisible: false,
+    })
+    assert.deepEqual(probe.lastCommand, {
+      commandName: 'capture-full',
+      tabId: invocation.tabId,
+      windowId: invocation.windowId,
+      url: fixtureServer.url,
+    })
     assert.equal(probe.debuggerEvaluation.href, fixtureServer.url)
     assert.match(probe.debuggerEvaluation.bodyText, /EMPTY PAGE/)
   } catch (error) {
