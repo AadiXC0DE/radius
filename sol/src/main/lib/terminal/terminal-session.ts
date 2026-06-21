@@ -1,4 +1,4 @@
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, webContents, type WebContents } from 'electron'
 import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 import { spawn as spawnPty, type IDisposable, type IPty } from 'node-pty'
@@ -26,6 +26,8 @@ const MAX_REPLAY_CHARS = 1_000_000
 
 export const DEFAULT_TERMINAL_INSTANCE_ID = 'default'
 
+const terminalEventSubscribers = new Map<string, Set<WebContents>>()
+
 function createTerminalId(): string {
   return `term-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
@@ -47,10 +49,47 @@ function resolveShell(): { command: string; args: string[] } {
 }
 
 function broadcast<T>(channel: string, payload: T): void {
-  for (const window of BrowserWindow.getAllWindows()) {
+  const discoveredTargets = webContents.getAllWebContents()
+  const targets = new Set(discoveredTargets)
+  const windows = BrowserWindow.getAllWindows()
+  for (const window of windows) {
     if (window.isDestroyed()) continue
-    window.webContents.send(channel, payload)
+    targets.add(window.webContents)
   }
+  const subscribers = terminalEventSubscribers.get(channel)
+  if (subscribers) {
+    for (const target of subscribers) targets.add(target)
+  }
+
+  for (const target of targets) {
+    if (target.isDestroyed()) {
+      subscribers?.delete(target)
+      continue
+    }
+    target.send(channel, payload)
+  }
+  if (subscribers?.size === 0) terminalEventSubscribers.delete(channel)
+}
+
+export function subscribeTerminalEvent(channel: string, target: WebContents): void {
+  if (target.isDestroyed()) return
+  let subscribers = terminalEventSubscribers.get(channel)
+  if (!subscribers) {
+    subscribers = new Set()
+    terminalEventSubscribers.set(channel, subscribers)
+  }
+  if (subscribers.has(target)) return
+  subscribers.add(target)
+  target.once('destroyed', () => {
+    unsubscribeTerminalEvent(channel, target)
+  })
+}
+
+export function unsubscribeTerminalEvent(channel: string, target: WebContents): void {
+  const subscribers = terminalEventSubscribers.get(channel)
+  if (!subscribers) return
+  subscribers.delete(target)
+  if (subscribers.size === 0) terminalEventSubscribers.delete(channel)
 }
 
 function clampCols(value: number | undefined): number {

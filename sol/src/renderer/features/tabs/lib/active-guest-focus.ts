@@ -19,7 +19,7 @@ export interface ActiveGuestFocusPolicyOptions {
   targetUrl?: string | null
 }
 
-function isTerminalPageUrl(rawUrl: string | undefined | null): boolean {
+export function isTerminalPageUrl(rawUrl: string | undefined | null): boolean {
   if (!rawUrl) return false
   if (parseTerminalPopoutPageUrl(rawUrl)) return true
 

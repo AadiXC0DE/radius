@@ -257,6 +257,7 @@ export const CHAT_PAGE = defineInternalPage({
     'chat:toggle-terminal': channel<Record<string, never>>(),
     'newtab:focus-input': channel<Record<string, never>>(),
     'newtab:toggle-terminal': channel<Record<string, never>>(),
+    'terminal:focus': channel<Record<string, never>>(),
     'terminal:new-tab': channel<Record<string, never>>(),
     'terminal:close-tab': channel<Record<string, never>>(),
     'newtab:clipboard-read-response': channel<{

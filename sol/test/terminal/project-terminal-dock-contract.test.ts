@@ -51,9 +51,17 @@ const chatProjectTerminalDockPath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/hooks/use-chat-project-terminal-dock.ts',
 )
+const browserCellContentPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/shell/components/browser-cell-content.tsx',
+)
 const contentViewRuntimePath = join(
   import.meta.dirname,
   '../../src/renderer/features/tabs/hooks/use-contentview-runtime.ts',
+)
+const capabilitiesPath = join(
+  import.meta.dirname,
+  '../../src/shared/sol-core-surfaces/capabilities.json',
 )
 const viewRetentionPath = join(
   import.meta.dirname,
@@ -102,7 +110,11 @@ test('project terminal renders xterm and pipes raw PTY data through it', async (
   assert.match(retentionSource, /from '@xterm\/addon-fit'/)
   assert.match(retentionSource, /terminal\.onData/)
   assert.match(retentionSource, /terminal\.attachCustomKeyEventHandler/)
-  assert.match(retentionSource, /event\.metaKey[\s\S]*event\.key !== 'Backspace'[\s\S]*writeToRetainedTerminalSession\(view, '\\u0015'\)/)
+  assert.match(
+    retentionSource,
+    /event\.metaKey[\s\S]*event\.key !== 'Backspace'[\s\S]*writeToRetainedTerminalSession\(view, '\\u0015'\)/,
+    'terminal should preserve the native command-delete clear-line shortcut',
+  )
   assert.match(xtermSource, /window\.browserShell\.terminal\.onData\(response\.snapshot\.id/)
   assert.match(
     xtermSource,
@@ -200,6 +212,9 @@ test('project terminal follows the resolved dark appearance', async () => {
 
 test('fullscreen terminal shortcuts route through the active terminal tab', async () => {
   const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+  const terminalPageSource = await readFile(terminalExtensionPagePath, 'utf8')
+  const browserCellContentSource = await readFile(browserCellContentPath, 'utf8')
+  const capabilitiesSource = await readFile(capabilitiesPath, 'utf8')
   const commandHandlersSource = await readFile(
     join(import.meta.dirname, '../../src/renderer/features/tabs/internal-pages/newtab-command-handlers.ts'),
     'utf8',
@@ -215,6 +230,21 @@ test('fullscreen terminal shortcuts route through the active terminal tab', asyn
     'terminal pages need an allowlisted page-to-host close request channel',
   )
   assert.match(
+    contractSource,
+    /'terminal:focus': channel<Record<string, never>>\(\)/,
+    'terminal pages need an allowlisted host-to-page focus channel',
+  )
+  assert.match(
+    capabilitiesSource,
+    /"terminalHost": \[[\s\S]*"terminal:focus"[\s\S]*"terminal:new-tab"[\s\S]*"terminal:close-tab"/,
+    'sol-core terminal surfaces should allow the host focus channel alongside terminal tab shortcuts',
+  )
+  assert.match(
+    terminalPageSource,
+    /'terminal:focus': \(\) => \{[\s\S]*handleFocusTerminal\(\)/,
+    'fullscreen terminal pages should focus xterm when the host focuses the contentview',
+  )
+  assert.match(
     commandHandlersSource,
     /'terminal:close-browser-tab'[\s\S]*handleCloseBrowserTab[\s\S]*onCloseBrowserTab\(\{ browserTabId: activeWebContents\.id \}\)/,
     'internal-page command handlers should route terminal close-browser-tab requests to the active contentview id',
@@ -228,6 +258,41 @@ test('fullscreen terminal shortcuts route through the active terminal tab', asyn
     runtimeSource,
     /const activeIsTerminalPage = parseTerminalPopoutPageUrl\(wc\.url\) !== null[\s\S]*terminalShortcutFocusTabIdRef\.current !== wc\.id && !activeIsTerminalPage/,
     'terminal tab shortcuts should route for an active fullscreen terminal URL even if the xterm focus bridge has not reported focus yet',
+  )
+  assert.match(
+    runtimeSource,
+    /const focusTerminalInternalPage[\s\S]*isTerminalPageUrl\(targetUrl\)[\s\S]*terminal:focus/,
+    'runtime should bridge native contentview focus into the terminal page xterm input',
+  )
+  assert.match(
+    runtimeSource,
+    /activeContentViewRegistry\.listener[\s\S]*isTerminalPageUrl\(activeWebContents\.url\)[\s\S]*focusContentViewGuest\(node\)[\s\S]*focusTerminalInternalPage\(node, activeWebContents\.url\)/,
+    'terminal pages should retry native guest and xterm focus when the active contentview binds',
+  )
+  assert.match(
+    browserCellContentSource,
+    /TERMINAL_CONTENTVIEW_FOCUS_RETRY_DELAYS_MS = \[0, 50, 150, 350, 750, 1500, 2500\]/,
+    'terminal pages need post-bind and post-window-focus retries because a reused contentview element may bind before the native window is ready to hold focus',
+  )
+  assert.match(
+    browserCellContentSource,
+    /const targetUrl = cellUrl \|\| webContents\.url[\s\S]*!isFocused \|\| !isTerminalPageUrl\(targetUrl\)[\s\S]*element\.focusGuest\(\)[\s\S]*sendTerminalFocusToInternalPage\(element\)/,
+    'contentview focus retries should only focus active terminal cells and should focus both the native guest and the terminal page xterm input',
+  )
+  assert.match(
+    browserCellContentSource,
+    /window\.addEventListener\('focus', handleWindowFocus\)[\s\S]*document\.addEventListener\('visibilitychange', handleVisibilityChange\)/,
+    'terminal contentviews should retry focus when the browser window becomes active after the initial bind',
+  )
+  assert.doesNotMatch(
+    browserCellContentSource,
+    /bindRef\.current\(null\)/,
+    'URL updates should not clear the active contentview registry binding before the contentview rebinds',
+  )
+  assert.match(
+    runtimeSource,
+    /focusTerminalInternalPage\(focusedContentView \?\? targetHandle, targetHandle\?\.url \?\? null\)[\s\S]*focusSplitCell\.focusGuest/,
+    'split terminal cells should receive the same host-to-page focus handoff',
   )
 })
 

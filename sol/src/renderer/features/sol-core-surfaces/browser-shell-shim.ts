@@ -849,6 +849,9 @@ export function installSolCoreSurfaceBrowserShellShim(): void {
     debugLog: existingBrowserShell.debugLog ?? debugLog,
     skills: existingBrowserShell.skills ?? skills,
     projectGit: existingBrowserShell.projectGit ?? projectGit,
+    // Prefer the direct contentview preload terminal bridge when it exists.
+    // Main fans terminal events out to contentview WebContents, so direct
+    // listeners survive host-renderer subscription churn in fullscreen tabs.
     terminal: existingBrowserShell.terminal ?? terminal,
   }
 }

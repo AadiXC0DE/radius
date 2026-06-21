@@ -8,6 +8,7 @@ import { useBrowserCell } from '@renderer/features/shell/contexts/browser-cell-c
 import { useBrowserShellFrame } from '@renderer/features/shell/contexts/browser-shell-frame-context'
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
 import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
+import { isTerminalPageUrl } from '@renderer/features/tabs/lib/active-guest-focus'
 import {
   getCachedTabPreviewPaneSource,
 } from '@renderer/features/tabs/lib/web-contents-preview'
@@ -20,6 +21,7 @@ const DEFAULT_USER_AGENT = ''
 const USE_RENDERER_INSTANT_TAB_PREVIEW =
   import.meta.env.VITE_DISABLE_RENDERER_INSTANT_TAB_PREVIEW !== '1'
 const RENDERER_PREVIEW_FALLBACK_HIDE_MS = 220
+const TERMINAL_CONTENTVIEW_FOCUS_RETRY_DELAYS_MS = [0, 50, 150, 350, 750, 1500, 2500] as const
 
 const splitCellContentStyle: React.CSSProperties = {
   borderTopLeftRadius: '0',
@@ -40,6 +42,22 @@ function rectForDebug(element: Element | null | undefined) {
 }
 
 function logBrowserCellDebug(_event: string, _data: Record<string, unknown> = {}) {}
+
+function sendTerminalFocusToInternalPage(element: ContentViewElement): boolean {
+  try {
+    if (typeof element.sendToInternalPage === 'function') {
+      element.sendToInternalPage('terminal:focus', {})
+      return true
+    }
+    if (typeof element.send === 'function') {
+      element.send('terminal:focus', {})
+      return true
+    }
+  } catch {
+    return false
+  }
+  return false
+}
 
 function rendererPreviewDecisionForUrl(rawUrl: string | undefined): {
   use: boolean
@@ -101,7 +119,7 @@ function getCachedPreviewForWebContents(webContentsId: number, rawUrl: string | 
 export function BrowserCellContent() {
   const cell = useBrowserCell()
   const frame = useBrowserShellFrame()
-  const { webContents, requestFocus, bindContentView, cellUrl } = cell
+  const { webContents, requestFocus, bindContentView, cellUrl, isFocused } = cell
   const requestFocusRef = useLatestRef(requestFocus)
 
   // Forward the WebContents focus event up to the cell focus dispatch
@@ -155,6 +173,7 @@ export function BrowserCellContent() {
           <ContentViewportPane
             webContents={webContents}
             cellUrl={cellUrl}
+            isFocused={isFocused}
             bind={bindContentView}
             onGuestFocus={requestFocus}
             autoCloseWindowOnEmpty={frame.closeWindowOnLastTab}
@@ -174,6 +193,7 @@ export function BrowserCellContent() {
 interface ContentViewportPaneProps {
   webContents: WebContentsHandle
   cellUrl: string | undefined
+  isFocused: boolean
   bind: (element: ContentViewElement | null) => void
   onGuestFocus: () => void
   autoCloseWindowOnEmpty?: boolean
@@ -181,22 +201,33 @@ interface ContentViewportPaneProps {
 
 /**
  * Mounts a `<ContentViewport>` and forwards the bound element to the
- * active-contentview registry. Calls `bind(null)` on unmount so the
- * registry never holds a stale reference when the bound webContents
- * changes or disappears.
+ * active-contentview registry. Rebinds the current element when cell
+ * ownership changes, and clears that cell's binding on unmount.
  */
 function ContentViewportPane({
   webContents,
   cellUrl,
+  isFocused,
   bind,
   onGuestFocus,
   autoCloseWindowOnEmpty = false,
 }: ContentViewportPaneProps) {
-  const bindRef = useLatestRef(bind)
+  const boundContentViewRef = React.useRef<ContentViewElement | null>(null)
   const cursorTargetCleanupRef = React.useRef<(() => void) | null>(null)
   const hidePreviewTimeoutRef = React.useRef<number | null>(null)
+  const terminalFocusTimeoutIdsRef = React.useRef<number[]>([])
   const previewImageRef = React.useRef<HTMLImageElement | null>(null)
   const previewHiddenRef = React.useRef(false)
+  const latestDebugStateRef = React.useRef({
+    cellUrl: cellUrl ?? null,
+    webContentsId: webContents.id,
+    webContentsUrl: webContents.url,
+  })
+  latestDebugStateRef.current = {
+    cellUrl: cellUrl ?? null,
+    webContentsId: webContents.id,
+    webContentsUrl: webContents.url,
+  }
   const previewSrc = React.useMemo(
     () => getCachedPreviewForWebContents(webContents.id, webContents.url || cellUrl),
     [cellUrl, webContents.id, webContents.url],
@@ -231,6 +262,41 @@ function ContentViewportPane({
     }, RENDERER_PREVIEW_FALLBACK_HIDE_MS)
   }, [clearPendingPreviewHide, hidePreviewImage, previewSrc])
 
+  const clearPendingTerminalFocus = React.useCallback(() => {
+    for (const timeoutId of terminalFocusTimeoutIdsRef.current) {
+      window.clearTimeout(timeoutId)
+    }
+    terminalFocusTimeoutIdsRef.current = []
+  }, [])
+
+  const scheduleTerminalContentViewFocus = React.useCallback((element: ContentViewElement, _reason: string) => {
+    clearPendingTerminalFocus()
+    const targetUrl = cellUrl || webContents.url
+    if (!isFocused || !isTerminalPageUrl(targetUrl)) {
+      return
+    }
+
+    for (const delayMs of TERMINAL_CONTENTVIEW_FOCUS_RETRY_DELAYS_MS) {
+      const timeoutId = window.setTimeout(() => {
+        terminalFocusTimeoutIdsRef.current = terminalFocusTimeoutIdsRef.current.filter((id) => id !== timeoutId)
+        const boundWebContentsId = element.getBoundWebContentsId?.() ?? null
+        if (boundWebContentsId !== null && boundWebContentsId !== webContents.id) return
+
+        if (typeof element.focusGuest === 'function') {
+          element.focusGuest()
+        }
+        sendTerminalFocusToInternalPage(element)
+      }, delayMs)
+      terminalFocusTimeoutIdsRef.current.push(timeoutId)
+    }
+  }, [
+    cellUrl,
+    clearPendingTerminalFocus,
+    isFocused,
+    webContents.id,
+    webContents.url,
+  ])
+
   const handleNativeRetainedPreviewHidden = React.useCallback((
     detail: ContentViewRetainedPreviewHiddenDetail,
   ) => {
@@ -250,6 +316,40 @@ function ContentViewportPane({
     })
     recordBenchmarkEvent('contentViewportPane.commit', { webContentsId: webContents.id })
   }, [cellUrl, previewSrc, webContents.id, webContents.url])
+
+  React.useEffect(() => {
+    const element = boundContentViewRef.current
+    if (element) bind(element)
+    return () => bind(null)
+  }, [bind])
+
+  React.useEffect(() => {
+    const element = boundContentViewRef.current
+    if (!element) return
+    scheduleTerminalContentViewFocus(element, 'focused-cell')
+  }, [scheduleTerminalContentViewFocus])
+
+  React.useEffect(() => {
+    const scheduleFocusedTerminal = (reason: string) => {
+      const element = boundContentViewRef.current
+      if (!element) return
+      scheduleTerminalContentViewFocus(element, reason)
+    }
+
+    const handleWindowFocus = () => scheduleFocusedTerminal('window-focus')
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        scheduleFocusedTerminal('document-visible')
+      }
+    }
+
+    window.addEventListener('focus', handleWindowFocus)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => {
+      window.removeEventListener('focus', handleWindowFocus)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
+  }, [scheduleTerminalContentViewFocus])
 
   React.useLayoutEffect(() => {
     previewHiddenRef.current = false
@@ -271,15 +371,17 @@ function ContentViewportPane({
 
   React.useEffect(() => () => {
     clearPendingPreviewHide()
+    clearPendingTerminalFocus()
+    const latestDebugState = latestDebugStateRef.current
+    boundContentViewRef.current = null
     cursorTargetCleanupRef.current?.()
     cursorTargetCleanupRef.current = null
     logBrowserCellDebug('pane-unmount', {
-      webContentsId: webContents.id,
-      webContentsUrl: webContents.url,
-      cellUrl: cellUrl ?? null,
+      webContentsId: latestDebugState.webContentsId,
+      webContentsUrl: latestDebugState.webContentsUrl,
+      cellUrl: latestDebugState.cellUrl,
     })
-    bindRef.current(null)
-  }, [bindRef, cellUrl, clearPendingPreviewHide, webContents.id, webContents.url])
+  }, [clearPendingPreviewHide, clearPendingTerminalFocus])
 
   return (
     <>
@@ -287,6 +389,7 @@ function ContentViewportPane({
         webContents={webContents}
         onBound={(element) => {
           cursorTargetCleanupRef.current?.()
+          boundContentViewRef.current = element
           bind(element)
           cursorTargetCleanupRef.current = registerBrowserHarnessCursorTarget(webContents.id, element)
           logBrowserCellDebug('content-viewport:on-bound', {
@@ -297,6 +400,7 @@ function ContentViewportPane({
             boundWebContentsId: element.getBoundWebContentsId?.() ?? null,
           })
           scheduleFallbackPreviewHide()
+          scheduleTerminalContentViewFocus(element, 'bind')
         }}
         onNativeRetainedPreviewHidden={handleNativeRetainedPreviewHidden}
         onHtmlFullscreenChange={(fullscreen) => {
