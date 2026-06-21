@@ -130,11 +130,11 @@ import {
 } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import {
   focusContentViewGuest,
-  isTerminalPageUrl,
   shouldFocusActiveGuest,
   type ActiveGuestFocusMode,
   type ActiveGuestFocusReason,
 } from '@renderer/features/tabs/lib/active-guest-focus'
+import { focusTerminalContentView } from '@renderer/features/tabs/lib/terminal-contentview-focus'
 import type { BrowserPopupOpenEvent } from '@renderer/features/tabs/popups/popup-events'
 import type {
   BrowserTabDisplayMetadata,
@@ -1478,46 +1478,6 @@ export function useContentViewRuntime(options: {
     activeGuestFocusTimerIdsRef.current = []
   }, [])
 
-  const focusTerminalInternalPage = React.useCallback((
-    target: ContentViewElement | BrowserWebContentsHandle | null | undefined,
-    targetUrl: string | null | undefined,
-  ): boolean => {
-    if (!target || !isTerminalPageUrl(targetUrl)) return false
-
-    type TerminalFocusTarget = {
-      internalPages?: BrowserWebContentsHandle['internalPages']
-      sendToInternalPage?: BrowserWebContentsHandle['sendToInternalPage']
-      webContents?: BrowserWebContentsHandle | null
-    }
-    const targetWithBridge = target as TerminalFocusTarget
-    const candidates: TerminalFocusTarget[] = [
-      targetWithBridge,
-      ...(targetWithBridge.webContents ? [targetWithBridge.webContents] : []),
-    ]
-
-    const post = (candidate: TerminalFocusTarget): boolean => {
-      try {
-        if (typeof candidate.sendToInternalPage === 'function') {
-          candidate.sendToInternalPage('terminal:focus', {})
-          return true
-        }
-        if (typeof candidate.internalPages?.postMessage === 'function') {
-          candidate.internalPages.postMessage('terminal:focus', {})
-          return true
-        }
-        if (typeof candidate.internalPages?.send === 'function') {
-          candidate.internalPages.send('terminal:focus', {})
-          return true
-        }
-      } catch {
-        return false
-      }
-      return false
-    }
-
-    return candidates.some(post)
-  }, [])
-
   const tryFocusActiveContentView = React.useCallback(
     (request: {
       reason: ActiveGuestFocusReason
@@ -1542,8 +1502,11 @@ export function useContentViewRuntime(options: {
       }
 
       const activeContentView = activeContentViewRegistry.getActive()
-      const focusedGuest = focusContentViewGuest(activeContentView)
-      focusTerminalInternalPage(activeContentView, request.targetUrl)
+      const focusedGuest = focusTerminalContentView(
+        activeContentView,
+        request.targetUrl,
+        { expectedWebContentsId: request.targetTabId ?? activeTabIdNow },
+      ) || focusContentViewGuest(activeContentView)
       recordBenchmarkEvent('activeGuestFocus.attempt', {
         activeTabId: activeTabIdNow,
         focusedGuest,
@@ -1554,7 +1517,7 @@ export function useContentViewRuntime(options: {
       })
       return focusedGuest
     },
-    [activeContentViewRegistry, focusTerminalInternalPage],
+    [activeContentViewRegistry],
   )
 
   const scheduleActiveContentViewFocus = React.useCallback(
@@ -2759,10 +2722,6 @@ export function useContentViewRuntime(options: {
             node,
             buildNewtabCommands(activeWebContents),
           )
-          if (isTerminalPageUrl(activeWebContents.url)) {
-            focusContentViewGuest(node)
-            focusTerminalInternalPage(node, activeWebContents.url)
-          }
         },
         { hasNode: Boolean(node) },
       )
@@ -2773,7 +2732,6 @@ export function useContentViewRuntime(options: {
     activeContentViewRegistry,
     buildNewtabCommands,
     clearActiveContentViewCommandListeners,
-    focusTerminalInternalPage,
     getActiveWebContents,
   ])
 
@@ -4223,11 +4181,12 @@ export function useContentViewRuntime(options: {
       // Focus the bound native guest before React/native tab-state churn so
       // the pointer sequence that activated this split cell still reaches it.
       const focusedContentView = activeContentViewRegistry.getCell(cellId)
-      const focusedGuest = typeof focusedContentView?.focusGuest === 'function'
-        ? focusedContentView.focusGuest()
-        : false
       const targetHandle = handles.find((handle) => handle.id === targetTabId) as BrowserWebContentsHandle | undefined
-      focusTerminalInternalPage(focusedContentView ?? targetHandle, targetHandle?.url ?? null)
+      const focusedGuest = focusTerminalContentView(
+        focusedContentView ?? targetHandle,
+        targetHandle?.url ?? null,
+        { expectedWebContentsId: targetTabId },
+      ) || focusContentViewGuest(focusedContentView)
       recordBenchmarkEvent('focusSplitCell.focusGuest', {
         cellId,
         focusedGuest,
@@ -4273,7 +4232,6 @@ export function useContentViewRuntime(options: {
     },
     [
       activeContentViewRegistry,
-      focusTerminalInternalPage,
       manager,
       scheduleDeferredSyncTabs,
       schedulePostInteractionNativeHighlightSync,

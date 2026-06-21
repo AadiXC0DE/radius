@@ -55,9 +55,17 @@ const browserCellContentPath = join(
   import.meta.dirname,
   '../../src/renderer/features/shell/components/browser-cell-content.tsx',
 )
+const contentViewportPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/contentview/components/content-viewport.tsx',
+)
 const contentViewRuntimePath = join(
   import.meta.dirname,
   '../../src/renderer/features/tabs/hooks/use-contentview-runtime.ts',
+)
+const terminalContentViewFocusPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/lib/terminal-contentview-focus.ts',
 )
 const capabilitiesPath = join(
   import.meta.dirname,
@@ -214,6 +222,8 @@ test('fullscreen terminal shortcuts route through the active terminal tab', asyn
   const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
   const terminalPageSource = await readFile(terminalExtensionPagePath, 'utf8')
   const browserCellContentSource = await readFile(browserCellContentPath, 'utf8')
+  const contentViewportSource = await readFile(contentViewportPath, 'utf8')
+  const terminalFocusSource = await readFile(terminalContentViewFocusPath, 'utf8')
   const capabilitiesSource = await readFile(capabilitiesPath, 'utf8')
   const commandHandlersSource = await readFile(
     join(import.meta.dirname, '../../src/renderer/features/tabs/internal-pages/newtab-command-handlers.ts'),
@@ -260,29 +270,34 @@ test('fullscreen terminal shortcuts route through the active terminal tab', asyn
     'terminal tab shortcuts should route for an active fullscreen terminal URL even if the xterm focus bridge has not reported focus yet',
   )
   assert.match(
-    runtimeSource,
-    /const focusTerminalInternalPage[\s\S]*isTerminalPageUrl\(targetUrl\)[\s\S]*terminal:focus/,
-    'runtime should bridge native contentview focus into the terminal page xterm input',
+    terminalFocusSource,
+    /focusNativeContentView[\s\S]*target\.focus\(\)[\s\S]*target\.focusGuest\(\)/,
+    'terminal focus should use the fork native contentview focus API with the old focusGuest surface only as compatibility fallback',
   )
   assert.match(
-    runtimeSource,
-    /activeContentViewRegistry\.listener[\s\S]*isTerminalPageUrl\(activeWebContents\.url\)[\s\S]*focusContentViewGuest\(node\)[\s\S]*focusTerminalInternalPage\(node, activeWebContents\.url\)/,
-    'terminal pages should retry native guest and xterm focus when the active contentview binds',
+    terminalFocusSource,
+    /focusTerminalContentViewWhenReady[\s\S]*await target\.whenReady\?\.\(\)[\s\S]*focusTerminalContentView\(target, targetUrl, options\)/,
+    'terminal focus should wait for the fork contentview readiness primitive instead of using timers',
   )
   assert.match(
-    browserCellContentSource,
-    /TERMINAL_CONTENTVIEW_FOCUS_RETRY_DELAYS_MS = \[0, 50, 150, 350, 750, 1500, 2500\]/,
-    'terminal pages need post-bind and post-window-focus retries because a reused contentview element may bind before the native window is ready to hold focus',
-  )
-  assert.match(
-    browserCellContentSource,
-    /const targetUrl = cellUrl \|\| webContents\.url[\s\S]*!isFocused \|\| !isTerminalPageUrl\(targetUrl\)[\s\S]*element\.focusGuest\(\)[\s\S]*sendTerminalFocusToInternalPage\(element\)/,
-    'contentview focus retries should only focus active terminal cells and should focus both the native guest and the terminal page xterm input',
+    terminalFocusSource,
+    /sendToInternalPage\('terminal:focus'[\s\S]*internalPages\.postMessage\('terminal:focus'[\s\S]*internalPages\.send\('terminal:focus'/,
+    'terminal focus should still notify the internal terminal page after native focus is handed off',
   )
   assert.match(
     browserCellContentSource,
-    /window\.addEventListener\('focus', handleWindowFocus\)[\s\S]*document\.addEventListener\('visibilitychange', handleVisibilityChange\)/,
-    'terminal contentviews should retry focus when the browser window becomes active after the initial bind',
+    /onBoundReady=\{\(element\) => \{[\s\S]*focusBoundTerminalContentView\(element\)/,
+    'terminal contentviews should focus from the deterministic post-bind readiness callback',
+  )
+  assert.match(
+    contentViewportSource,
+    /onBoundReady\?: \(element: BoundContentViewElement, webContents: WebContentsLike\) => void[\s\S]*const notifyBoundReady[\s\S]*onBoundReadyRef\.current\?\.\(view, webContents\)[\s\S]*bindWebContents\.diagnosticAck[\s\S]*notifyBoundReady\(view\)/,
+    'ContentViewport should expose a post-bind callback after native bind acknowledgement',
+  )
+  assert.doesNotMatch(
+    browserCellContentSource,
+    /TERMINAL_CONTENTVIEW_FOCUS_RETRY_DELAYS_MS|scheduleTerminalContentViewFocus|window\.addEventListener\('focus', handleWindowFocus\)|document\.addEventListener\('visibilitychange', handleVisibilityChange\)/,
+    'terminal contentview focus should not depend on a timer or window-focus retry ladder',
   )
   assert.doesNotMatch(
     browserCellContentSource,
@@ -291,7 +306,7 @@ test('fullscreen terminal shortcuts route through the active terminal tab', asyn
   )
   assert.match(
     runtimeSource,
-    /focusTerminalInternalPage\(focusedContentView \?\? targetHandle, targetHandle\?\.url \?\? null\)[\s\S]*focusSplitCell\.focusGuest/,
+    /focusTerminalContentView\([\s\S]*focusedContentView \?\? targetHandle[\s\S]*targetHandle\?\.url \?\? null[\s\S]*expectedWebContentsId: targetTabId[\s\S]*\) \|\| focusContentViewGuest\(focusedContentView\)[\s\S]*focusSplitCell\.focusGuest/,
     'split terminal cells should receive the same host-to-page focus handoff',
   )
 })
