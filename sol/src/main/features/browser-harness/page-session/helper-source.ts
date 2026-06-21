@@ -1466,6 +1466,38 @@ const browserPageHelperFactory = () => {
           timeoutMs: Number(payload.settleTimeoutMs) || 0,
           pollMs: 100,
         })
+      case 'hoverPrep':
+        return performLocatorActionable(descriptor, {
+          checkHitTarget: true,
+          focus: false,
+          force: payload.force === true,
+          requireEnabled: false,
+          waitForStable: true,
+        }, {
+          timeoutMs: Number(payload.settleTimeoutMs) || 0,
+          pollMs: 100,
+        })
+      case 'fillPrep': {
+        const prepared = await performLocatorActionable(descriptor, {
+          checkHitTarget: true,
+          focus: true,
+          force: payload.force === true,
+          requireEnabled: true,
+          waitForStable: true,
+        }, {
+          timeoutMs: Number(payload.settleTimeoutMs) || 0,
+          pollMs: 100,
+        })
+        if (!prepared || prepared.ok !== true) return prepared
+        const target = resolveActionTarget(descriptor)
+        const node = target.ok === true ? target.node : null
+        if (!node) return { ok: false, error: 'element not found', matchCount: 0 }
+        const editable = elementState(node, 'editable')
+        if (!editable.matches) {
+          return { ok: false, error: editable.received === 'disabled' ? 'element is not enabled' : 'element is not editable' }
+        }
+        return prepared
+      }
       case 'dragAndDrop': {
         if (!first) return { ok: false, error: 'source not found' }
         const targetDescriptor = payload.targetDescriptor as LocatorDescriptor
@@ -1511,22 +1543,44 @@ const browserPageHelperFactory = () => {
           targetBox,
         }
       }
-      case 'fill': {
+      case 'fill':
+      case 'clear':
+      case 'replaceText': {
         if (!first) return { ok: false, error: 'element not found', matchCount: 0 }
         const editable = elementState(first, 'editable')
         if (!editable.matches) {
           return { ok: false, error: editable.received === 'disabled' ? 'element is not enabled' : 'element is not editable' }
         }
-        const value = String(payload.value ?? '')
+        const value = action === 'clear' ? '' : String(payload.value ?? '')
+        scrollNodeIntoViewIfNeeded(first)
+        first.focus()
         if ('value' in first) {
-          scrollNodeIntoViewIfNeeded(first)
-          first.focus()
           ;(first as HTMLInputElement).value = value
-          first.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }))
+          first.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: value ? 'insertText' : 'deleteContentBackward', data: value }))
           first.dispatchEvent(new Event('change', { bubbles: true }))
           return performLocatorPrep(descriptor)
         }
-        return { ok: false, error: 'element is not editable' }
+        const selection = window.getSelection()
+        if (selection) {
+          const range = document.createRange()
+          range.selectNodeContents(first)
+          selection.removeAllRanges()
+          selection.addRange(range)
+        }
+        first.dispatchEvent(new InputEvent('beforeinput', {
+          bubbles: true,
+          cancelable: true,
+          inputType: value ? 'insertText' : 'deleteContentBackward',
+          data: value,
+        }))
+        first.textContent = value
+        first.dispatchEvent(new InputEvent('input', {
+          bubbles: true,
+          inputType: value ? 'insertText' : 'deleteContentBackward',
+          data: value,
+        }))
+        first.dispatchEvent(new Event('change', { bubbles: true }))
+        return performLocatorPrep(descriptor)
       }
       case 'selectOption': {
         if (!first || first.tagName.toLowerCase() !== 'select') return false
