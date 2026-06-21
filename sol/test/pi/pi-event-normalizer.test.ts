@@ -236,6 +236,32 @@ test('Pi text updates emit only the suffix when a cumulative snapshot arrives', 
   assert.deepEqual(repeated, [])
 })
 
+test('Pi diverged text snapshots emit a canonical replacement', () => {
+  const run = createRun()
+  const first = normalizePiEvent({
+    type: 'message_update',
+    message: { role: 'assistant', responseId: 'response-diverged' },
+    assistantMessageEvent: {
+      type: 'text_delta',
+      delta: 'Draft answer',
+    },
+  }, run)
+  const replacement = normalizePiEvent({
+    type: 'message_update',
+    message: {
+      role: 'assistant',
+      responseId: 'response-diverged',
+      content: [{ type: 'text', text: 'Rewritten answer' }],
+    },
+  }, run)
+
+  assert.deepEqual(first.map((event) => event.type === 'assistant' ? event.text : ''), ['Draft answer'])
+  assert.deepEqual(replacement.map((event) => event.type === 'assistant' ? event.text : ''), ['Rewritten answer'])
+  assert.deepEqual(replacement.map((event) => event.type === 'assistant' ? event.modelCallId : ''), ['response-diverged'])
+  assert.deepEqual(replacement.map((event) => event.type === 'assistant' ? event.isFinal : false), [true])
+  assert.equal(run.assistantTextByKey.get('response-diverged'), 'Rewritten answer')
+})
+
 test('Pi text streams are keyed by contentIndex within a response', () => {
   const run = createRun()
   const firstBlock = normalizePiEvent({
@@ -302,6 +328,40 @@ test('Pi text streams are keyed by contentIndex within a response', () => {
     'Second block.',
   ])
   assert.deepEqual(final.map((event) => event.type === 'assistant' ? event.isFinal : false), [true, true])
+})
+
+test('Pi final message preserves streamed contentIndex when final text indices collapse', () => {
+  const run = createRun()
+  const streamed = normalizePiEvent({
+    type: 'message_update',
+    message: { role: 'assistant', responseId: 'response-collapsed' },
+    assistantMessageEvent: {
+      type: 'text_delta',
+      contentIndex: 2,
+      delta: 'Collapsed final text.',
+    },
+  }, run)
+  const final = normalizePiEvent({
+    type: 'message_end',
+    message: {
+      role: 'assistant',
+      responseId: 'response-collapsed',
+      content: [
+        { type: 'text', text: 'Collapsed final text.' },
+      ],
+    },
+  }, run)
+
+  assert.deepEqual(streamed.map((event) => event.type === 'assistant' ? event.modelCallId : ''), [
+    'response-collapsed:content:2',
+  ])
+  assert.deepEqual(final.map((event) => event.type === 'assistant' ? event.modelCallId : ''), [
+    'response-collapsed:content:2',
+  ])
+  assert.deepEqual(final.map((event) => event.type === 'assistant' ? event.text : ''), [
+    'Collapsed final text.',
+  ])
+  assert.deepEqual(final.map((event) => event.type === 'assistant' ? event.isFinal : false), [true])
 })
 
 test('Pi terminal tool labels keep generic copy only when no command is available', () => {

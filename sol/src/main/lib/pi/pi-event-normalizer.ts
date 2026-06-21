@@ -479,21 +479,22 @@ function applyPiAssistantTextSnapshot(
   run: PiEventNormalizationRun,
   key: string,
   incoming: string,
-): string {
+): { text: string; isFinal: boolean } | undefined {
   const previous = run.assistantTextByKey.get(key) ?? ''
   if (!previous) {
     run.assistantTextByKey.set(key, incoming)
-    return incoming
+    return { text: incoming, isFinal: false }
   }
-  if (incoming === previous) return ''
+  if (incoming === previous) return undefined
   if (incoming.startsWith(previous)) {
     run.assistantTextByKey.set(key, incoming)
-    return incoming.slice(previous.length)
+    return { text: incoming.slice(previous.length), isFinal: false }
   }
-  if (previous.startsWith(incoming)) return ''
+  if (previous.startsWith(incoming)) return undefined
 
   run.assistantTextByKey.set(key, incoming)
-  return ''
+  // A diverged snapshot is a full replacement, not an appendable delta.
+  return { text: incoming, isFinal: true }
 }
 
 function normalizePiPlanModeTextDelta(
@@ -655,7 +656,6 @@ export function normalizePiEvent(raw: PiRawEvent, run: PiEventNormalizationRun):
         rememberPiTextContentIndex(run, eventRaw.message, contentIndex)
         const key = getPiMessageBlockKey(eventRaw.message, contentIndex)
         const textDelta = appendPiAssistantTextDelta(run, key, delta)
-        if (!textDelta) return []
         if (run.chatMode === 'plan') {
           return normalizePiPlanModeTextDelta(eventRaw, run, key, textDelta, timestampMs)
         }
@@ -693,15 +693,15 @@ export function normalizePiEvent(raw: PiRawEvent, run: PiEventNormalizationRun):
       if (run.chatMode === 'plan') {
         return normalizePiPlanModeTextSnapshot(eventRaw, run, key, text, timestampMs)
       }
-      const textDelta = applyPiAssistantTextSnapshot(run, key, text)
-      if (!textDelta) return []
+      const textSnapshot = applyPiAssistantTextSnapshot(run, key, text)
+      if (!textSnapshot) return []
       return [{
         ...base,
         raw: { ...base.raw, __memoryThreadIds: threadIds },
         type: 'assistant',
-        text: textDelta,
+        text: textSnapshot.text,
         modelCallId: key,
-        isFinal: false,
+        isFinal: textSnapshot.isFinal,
         ...(memoryCitation ? { memoryCitation } : {}),
       }]
     }

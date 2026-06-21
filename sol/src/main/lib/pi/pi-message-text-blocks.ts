@@ -24,6 +24,11 @@ export type PiTextBlock = {
   rawText: string
 }
 
+type PiTextContentBlock = {
+  contentIndex: number
+  rawText: string
+}
+
 export type PiTextBlockRunState = {
   assistantTextContentIndicesByMessageKey?: Map<string, Set<number>>
 }
@@ -90,30 +95,66 @@ function getRememberedPiTextContentIndices(
   return [...(run.assistantTextContentIndicesByMessageKey?.get(messageKey) ?? [])].sort((a, b) => a - b)
 }
 
-function getPiTextContentIndices(message: PiMessage | undefined): number[] {
+function getPiTextContentBlocks(message: PiMessage | undefined): PiTextContentBlock[] {
   if (!message?.content?.length) return []
-  const indices: number[] = []
+  const blocks: PiTextContentBlock[] = []
   for (const [index, part] of message.content.entries()) {
     if (part.type === 'text' && typeof part.text === 'string' && part.text) {
-      indices.push(index)
+      blocks.push({ contentIndex: index, rawText: part.text })
     }
   }
-  return indices
+  return blocks
 }
 
 export function getFinalPiAssistantTextBlocks(
   run: PiTextBlockRunState,
   message: PiMessage | undefined,
 ): PiTextBlock[] {
+  const messageTextBlocks = getPiTextContentBlocks(message)
   const rememberedContentIndices = getRememberedPiTextContentIndices(run, message)
   if (rememberedContentIndices.length === 0) {
-    return [{ key: getPiMessageKey(message), rawText: extractPiMessageText(message) }]
+    return [{ key: getPiMessageKey(message), rawText: messageTextBlocks.map((block) => block.rawText).join('') }]
   }
 
-  const messageTextIndices = getPiTextContentIndices(message)
-  const contentIndices = messageTextIndices.length ? messageTextIndices : rememberedContentIndices
-  return contentIndices.map((contentIndex) => ({
-    key: getPiMessageBlockKey(message, contentIndex),
-    rawText: extractPiMessageTextAtContentIndex(message, contentIndex),
-  }))
+  if (messageTextBlocks.length === 0) {
+    return rememberedContentIndices.map((contentIndex) => ({
+      key: getPiMessageBlockKey(message, contentIndex),
+      rawText: '',
+    }))
+  }
+
+  const rememberedContentIndexSet = new Set(rememberedContentIndices)
+  const finalContentIndexSet = new Set(messageTextBlocks.map((block) => block.contentIndex))
+  const usedRememberedContentIndices = new Set<number>()
+  const finalBlocks = messageTextBlocks.map((block, textOrdinal) => {
+    let contentIndex = block.contentIndex
+    if (rememberedContentIndexSet.has(block.contentIndex)) {
+      usedRememberedContentIndices.add(block.contentIndex)
+    } else {
+      // Replays can collapse final content positions; preserve the streamed key by text-block order.
+      const ordinalContentIndex = rememberedContentIndices[textOrdinal]
+      if (
+        ordinalContentIndex !== undefined &&
+        !usedRememberedContentIndices.has(ordinalContentIndex) &&
+        !finalContentIndexSet.has(ordinalContentIndex)
+      ) {
+        contentIndex = ordinalContentIndex
+        usedRememberedContentIndices.add(ordinalContentIndex)
+      }
+    }
+    return {
+      key: getPiMessageBlockKey(message, contentIndex),
+      rawText: block.rawText,
+    }
+  })
+
+  for (const contentIndex of rememberedContentIndices) {
+    if (usedRememberedContentIndices.has(contentIndex)) continue
+    finalBlocks.push({
+      key: getPiMessageBlockKey(message, contentIndex),
+      rawText: '',
+    })
+  }
+
+  return finalBlocks
 }
