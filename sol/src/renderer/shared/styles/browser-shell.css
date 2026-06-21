@@ -4012,6 +4012,11 @@ html, body, #app {
 }
 
 .tabs-sidebar__tab {
+  --tabs-sidebar-close-surface: color-mix(
+    in srgb,
+    rgba(255, 255, 255, 0.78) 88%,
+    var(--profile-color, transparent)
+  );
   display: flex;
   box-sizing: border-box;
   align-items: center;
@@ -4042,6 +4047,14 @@ html, body, #app {
   box-shadow: none;
 }
 
+:root.dark .tabs-sidebar__tab {
+  --tabs-sidebar-close-surface: color-mix(
+    in srgb,
+    rgba(255, 255, 255, 0.1) 88%,
+    var(--profile-color, transparent)
+  );
+}
+
 .tabs-sidebar__tab[data-in-group='true'] .tabs-sidebar__favicon {
   width: 16px;
   height: 16px;
@@ -4054,10 +4067,25 @@ html, body, #app {
 
 .tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__tab:not([data-active='true']):hover,
 .tabs-sidebar__tab:not([data-active='true'])[data-hovered='true'] {
+  --tabs-sidebar-close-surface: color-mix(
+    in srgb,
+    rgba(255, 255, 255, 0.78) 88%,
+    var(--profile-color, transparent)
+  );
   background: var(--window-c-tab-hover-bg);
 }
 
+:root.dark .tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__tab:not([data-active='true']):hover,
+:root.dark .tabs-sidebar__tab:not([data-active='true'])[data-hovered='true'] {
+  --tabs-sidebar-close-surface: color-mix(
+    in srgb,
+    rgba(255, 255, 255, 0.1) 88%,
+    var(--profile-color, transparent)
+  );
+}
+
 .tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__tab:not([data-active='true']):active {
+  --tabs-sidebar-close-surface: #ffffff;
   background: #ffffff;
   color: var(--window-c-tab-active-text);
   box-shadow:
@@ -4066,6 +4094,7 @@ html, body, #app {
 }
 
 .tabs-sidebar__tab[data-active='true'] {
+  --tabs-sidebar-close-surface: #ffffff;
   /* Solid-white active surface (rather than the chrome-token's
    * translucent-white) so the active tab reads as a clear, opaque pill
    * sitting on top of the profile-tinted sidebar wash, not as a faint
@@ -4088,6 +4117,7 @@ html, body, #app {
 }
 
 :root.dark .tabs-sidebar__tab[data-active='true'] {
+  --tabs-sidebar-close-surface: var(--window-c-tab-active-bg);
   /* Dark-mode counterpart: keep the active pill lifted with a soft
    * white shadow against the sidebar glass. */
   background: var(--window-c-tab-active-bg);
@@ -4095,6 +4125,7 @@ html, body, #app {
 }
 
 :root.dark .tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__tab:not([data-active='true']):active {
+  --tabs-sidebar-close-surface: var(--window-c-tab-active-bg);
   background: var(--window-c-tab-active-bg);
   box-shadow:
     0 1px 1px rgba(0, 0, 0, 0.22),
@@ -4219,6 +4250,14 @@ html, body, #app {
   -webkit-user-drag: none;
 }
 
+.tabs-sidebar__favicon-cluster {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  min-width: 0;
+  pointer-events: auto;
+}
+
 :root.dark [data-sol-internal-favicon='true'] > img,
 :root[data-theme='dark'] [data-sol-internal-favicon='true'] > img,
 :root[data-private-browsing='true'] [data-sol-internal-favicon='true'] > img,
@@ -4233,17 +4272,28 @@ html, body, #app {
   font-size: 12px;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
+  text-overflow: clip;
   text-align: left;
 }
 
 .tabs-sidebar__title-cluster {
   --tab-audio-inline-gap: 5px;
+  --tabs-sidebar-title-fade-width: 18px;
   display: flex;
   align-items: center;
   gap: 5px;
   flex: 1;
   min-width: 0;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000 calc(100% - var(--tabs-sidebar-title-fade-width)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to right,
+    #000 calc(100% - var(--tabs-sidebar-title-fade-width)),
+    transparent
+  );
 }
 
 .tabs-sidebar__title-cluster .tabs-sidebar__title {
@@ -4251,40 +4301,149 @@ html, body, #app {
 }
 
 .tabs-sidebar__trailing-status {
-  position: relative;
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  z-index: 3;
   width: 22px;
   height: 22px;
-  flex: 0 0 22px;
-  margin-left: auto;
+  flex: none;
+  margin-left: 0;
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+.tabs-sidebar__trailing-status::before {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 34px;
+  border-radius: 4px;
+  background: linear-gradient(to right, transparent, var(--tabs-sidebar-close-surface) 12px);
+  content: '';
+  opacity: 0;
+  transform: translateX(-2px);
+  transition: opacity 100ms ease, visibility 100ms linear;
+  visibility: hidden;
+}
+
+.tab-audio-indicator-root .tab-audio-indicator__icon {
+  display: block;
+  width: var(--tab-audio-icon-size, 13px);
+  height: var(--tab-audio-icon-size, 13px);
+  flex: 0 0 auto;
+  transform: translateX(var(--tabs-sidebar-audio-emerge-x, 0)) scale(var(--tab-audio-icon-scale, 1));
+  transform-origin: 50% 50%;
+}
+
+.tab-audio-indicator-root .tab-audio-indicator__icon--off {
+  display: none;
+}
+
+.tab-audio-indicator-root .tab-audio-indicator__icon--on {
+  --tab-audio-icon-scale: 0.88;
+}
+
+.tab-audio-indicator-root[data-muted='true'] .tab-audio-indicator__icon--on {
+  display: none;
+}
+
+.tab-audio-indicator-root[data-muted='true'] .tab-audio-indicator__icon--off {
+  display: block;
 }
 
 .tabs-sidebar__audio-indicator {
   --tab-audio-fade-delay: 3000ms;
   --tab-audio-fade-duration: 180ms;
   --tab-audio-collapse-delay: 3180ms;
+  --tab-audio-layout-duration: 180ms;
+  --tab-audio-icon-size: 16px;
+  --tab-audio-slide-duration: 220ms;
+  --tabs-sidebar-audio-emerge-x: calc(-1 * (var(--tabs-sidebar-audio-size) + 4px));
+  --tabs-sidebar-audio-size: 18px;
   width: 0;
-  height: 14px;
+  height: var(--tabs-sidebar-audio-size);
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: center;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
   color: inherit;
-  margin-inline-start: calc(var(--tab-audio-inline-gap, 0px) * -1);
+  cursor: default;
+  font: inherit;
+  margin-inline-start: 0;
   opacity: 0;
-  overflow: hidden;
+  overflow: visible;
+  padding: 0;
   pointer-events: none;
   transform: translateY(0.5px);
+  -webkit-app-region: no-drag;
+  appearance: none;
   transition:
     opacity var(--tab-audio-fade-duration) ease var(--tab-audio-fade-delay),
-    width 0ms linear var(--tab-audio-collapse-delay),
-    margin-inline-start 0ms linear var(--tab-audio-collapse-delay);
+    background-color 100ms ease,
+    width var(--tab-audio-layout-duration) var(--sidebar-motion-ease) var(--tab-audio-collapse-delay),
+    margin-inline-start var(--tab-audio-layout-duration) var(--sidebar-motion-ease) var(--tab-audio-collapse-delay);
 }
 
-.tabs-sidebar__audio-indicator[data-audible='true'] {
-  width: 14px;
-  margin-inline-start: 0;
+.tabs-sidebar__audio-indicator:disabled {
+  color: inherit;
+}
+
+.tabs-sidebar__audio-indicator .tab-audio-indicator__icon {
+  opacity: 0;
+  transition:
+    opacity var(--tab-audio-fade-duration) ease var(--tab-audio-fade-delay),
+    transform var(--tab-audio-slide-duration) var(--sidebar-motion-ease) var(--tab-audio-collapse-delay);
+}
+
+.tabs-sidebar__audio-indicator[data-audible='true'],
+.tabs-sidebar__audio-indicator[data-muted='true'] {
+  --tabs-sidebar-audio-emerge-x: 0px;
+  width: var(--tabs-sidebar-audio-size);
+  margin-inline-start: 4px;
   opacity: 1;
-  transition-delay: 0ms, 0ms, 0ms;
+  transition-delay: 0ms, 0ms, 0ms, 0ms;
+}
+
+.tabs-sidebar__audio-indicator[data-audible='true'] .tab-audio-indicator__icon--on,
+.tabs-sidebar__audio-indicator[data-muted='true'] .tab-audio-indicator__icon--off {
+  opacity: 1;
+  transition-delay: 0ms, 0ms;
+}
+
+.tabs-sidebar__audio-indicator[data-interactive='true'][data-audible='true'],
+.tabs-sidebar__audio-indicator[data-interactive='true'][data-muted='true'] {
+  pointer-events: auto;
+}
+
+.tabs-sidebar__audio-indicator[data-interactive='true']:hover {
+  background: var(--window-c-control-hover);
+}
+
+.tabs-sidebar__tab[data-active='true'] .tabs-sidebar__audio-indicator[data-interactive='true']:hover {
+  background: var(--window-c-tab-active-favicon-bg);
+}
+
+.tabs-sidebar__tab[data-in-group='true'] .tabs-sidebar__audio-indicator {
+  --tab-audio-icon-size: 14px;
+  --tabs-sidebar-audio-size: 16px;
+}
+
+.tabs-sidebar__split-focus .tabs-sidebar__audio-indicator,
+.tabs-sidebar__split-segment > .tabs-sidebar__audio-indicator {
+  --tab-audio-icon-size: 13px;
+  --tabs-sidebar-audio-size: 14px;
+}
+
+.tabs-sidebar__split-focus .tabs-sidebar__audio-indicator[data-audible='true'],
+.tabs-sidebar__split-focus .tabs-sidebar__audio-indicator[data-muted='true'],
+.tabs-sidebar__split-segment > .tabs-sidebar__audio-indicator[data-audible='true'],
+.tabs-sidebar__split-segment > .tabs-sidebar__audio-indicator[data-muted='true'] {
+  margin-inline-start: 0;
 }
 
 [data-browser-chrome-title-typing='true'] {
@@ -4323,6 +4482,11 @@ html, body, #app {
   transition: opacity 100ms ease, background-color 100ms ease, visibility 100ms linear;
 }
 
+.tabs-sidebar__close svg {
+  opacity: 0.72;
+  transition: opacity 100ms ease;
+}
+
 .tabs-sidebar__trailing-status .tabs-sidebar__close {
   position: absolute;
   inset: 0;
@@ -4333,14 +4497,27 @@ html, body, #app {
 .tabs-sidebar__tab[data-hovered='true'] .tabs-sidebar__close,
 .tabs-sidebar__tab[data-dragging='true'] .tabs-sidebar__close,
 .tabs-sidebar__tab:focus-within .tabs-sidebar__close {
-  opacity: 0.7;
+  opacity: 1;
   visibility: visible;
   pointer-events: auto;
 }
 
+.tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__tab:hover .tabs-sidebar__trailing-status::before,
+.tabs-sidebar__tab[data-hovered='true'] .tabs-sidebar__trailing-status::before,
+.tabs-sidebar__tab[data-dragging='true'] .tabs-sidebar__trailing-status::before,
+.tabs-sidebar__tab:focus-within .tabs-sidebar__trailing-status::before {
+  opacity: 1;
+  visibility: visible;
+}
+
 .tabs-sidebar__close:hover {
   opacity: 1;
-  background: var(--window-c-control-hover);
+  background:
+    color-mix(in srgb, var(--tabs-sidebar-close-surface) 78%, var(--theme-fg-primary) 8%);
+}
+
+.tabs-sidebar__close:hover svg {
+  opacity: 1;
 }
 
 .tabs-sidebar__group-row {
@@ -6495,7 +6672,8 @@ html, body, #app {
     margin-inline-start 0ms linear var(--tab-audio-collapse-delay);
 }
 
-.tab-audio-indicator[data-audible='true'] {
+.tab-audio-indicator[data-audible='true'],
+.tab-audio-indicator[data-muted='true'] {
   width: 14px;
   margin-inline-start: 0;
   opacity: 1;

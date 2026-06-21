@@ -73,6 +73,7 @@ export type TabsSidebarRowActions = {
   ) => void
   tabMouseLeave: (tabId: number) => void
   toggleGroupCollapsed: (groupId: string) => void
+  toggleTabMuted: (tabId: number, muted: boolean) => void
 }
 
 export type TabsSidebarRowDragHandlers = {
