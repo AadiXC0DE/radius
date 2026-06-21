@@ -74,6 +74,91 @@
   },
   "apiPathGroups": {
     "request": {
+      "runtime": [
+        "runtime.getContext",
+        "runtime.getSurfaceState",
+        "runtime.explain"
+      ],
+      "capabilities": [
+        "capabilities.get",
+        "capabilities.list",
+        "capabilities.has",
+        "capabilities.require"
+      ],
+      "permissions": [
+        "permissions.query",
+        "permissions.request",
+        "permissions.revoke"
+      ],
+      "views": [
+        "views.openSettings"
+      ],
+      "tabsRead": [
+        "tabs.getSnapshot",
+        "tabs.list",
+        "tabs.get",
+        "tabs.getSession",
+        "tabs.getSessionWindow",
+        "tabs.getSessionWindows",
+        "tabs.getRecentlyClosed",
+        "tabs.getSavedGroups"
+      ],
+      "tabsMutate": [
+        "tabs.activate",
+        "tabs.update",
+        "tabs.move",
+        "tabs.close",
+        "tabs.duplicate",
+        "tabs.navigate",
+        "tabs.reload",
+        "tabs.goBack",
+        "tabs.goForward",
+        "tabs.stop",
+        "tabs.group",
+        "tabs.ungroup",
+        "tabs.updateGroup",
+        "tabs.moveGroup",
+        "tabs.setSessionWindow",
+        "tabs.openSavedGroup",
+        "tabs.removeSavedGroup"
+      ],
+      "windowsRead": [
+        "windows.getSnapshot",
+        "windows.list",
+        "windows.get"
+      ],
+      "windowsMutate": [
+        "windows.focus",
+        "windows.update"
+      ],
+      "profilesRead": [
+        "profiles.list",
+        "profiles.getCurrent"
+      ],
+      "profilesMutate": [
+        "profiles.openWindow",
+        "profiles.switch"
+      ],
+      "commands": [
+        "commands.list",
+        "commands.execute"
+      ],
+      "workspace": [
+        "workspace.getSnapshot",
+        "workspace.listRecent",
+        "workspace.recordRecent",
+        "workspace.removeRecent",
+        "workspace.clearRecent"
+      ],
+      "agent": [
+        "agent.start",
+        "agent.send",
+        "agent.steer",
+        "agent.stop",
+        "agent.resumeTurn",
+        "agent.activeTurnForConversation",
+        "agent.hydrateConversation"
+      ],
       "projectGit": [
         "projectGit.status",
         "projectGit.branchDiff",
@@ -118,6 +203,32 @@
       ]
     },
     "subscription": {
+      "runtime": [
+        "runtime.onSurfaceStateChanged"
+      ],
+      "permissions": [
+        "permissions.onChanged"
+      ],
+      "tabs": [
+        "tabs.onChanged"
+      ],
+      "windows": [
+        "windows.onChanged"
+      ],
+      "profiles": [
+        "profiles.onChanged"
+      ],
+      "commands": [
+        "commands.onChanged"
+      ],
+      "workspace": [
+        "workspace.onChanged"
+      ],
+      "agent": [
+        "agent.turnEvents",
+        "agent.turnEnd",
+        "agent.onChanged"
+      ],
       "projectGit": [
         "projectGit.onChanged"
       ],
@@ -148,11 +259,32 @@
         "solCoreApiHost"
       ],
       "requestGroups": [
+        "runtime",
+        "capabilities",
+        "permissions",
+        "views",
+        "tabsRead",
+        "tabsMutate",
+        "windowsRead",
+        "windowsMutate",
+        "profilesRead",
+        "profilesMutate",
+        "commands",
+        "workspace",
+        "agent",
         "chat",
         "terminal",
         "skills"
       ],
       "subscriptionGroups": [
+        "runtime",
+        "permissions",
+        "tabs",
+        "windows",
+        "profiles",
+        "commands",
+        "workspace",
+        "agent",
         "chat",
         "terminal",
         "skills"
@@ -169,9 +301,20 @@
         "solCoreApiHost"
       ],
       "requestGroups": [
+        "runtime",
+        "capabilities",
+        "permissions",
+        "views",
+        "tabsRead",
+        "windowsMutate",
+        "windowsRead",
         "terminal"
       ],
       "subscriptionGroups": [
+        "runtime",
+        "permissions",
+        "tabs",
+        "windows",
         "terminal"
       ]
     },
@@ -184,12 +327,29 @@
         "solCoreApiHost"
       ],
       "requestGroups": [
+        "runtime",
+        "capabilities",
+        "permissions",
+        "views",
+        "tabsRead",
+        "windowsMutate",
+        "windowsRead",
+        "profilesRead",
+        "commands",
+        "workspace",
         "projectGit",
         "projectGitTelemetry",
         "debugLog",
         "settings"
       ],
       "subscriptionGroups": [
+        "runtime",
+        "permissions",
+        "tabs",
+        "windows",
+        "profiles",
+        "commands",
+        "workspace",
         "projectGit",
         "settings"
       ]

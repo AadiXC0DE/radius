@@ -1,8 +1,8 @@
-import {
-  SolAgentEventReducer,
-  type AgentRunEntry,
-  type CanonicalSolAgentEvent,
+import type {
+  AgentRunEntry,
+  CanonicalSolAgentEvent,
 } from '@inspector/chat-core'
+import * as solEventReducerModule from '../../../../../packages/chat-core/src/agent/sol-event-reducer.ts'
 import type {
   BrowserShellChatEndPayload,
   BrowserShellChatTurnActiveForConversationResponse,
@@ -17,12 +17,22 @@ import {
   resolveSurfaceActiveTurnId,
 } from './surface-chat-turn-lifecycle'
 
+function resolveModuleNamespace<T extends object>(module: T): T {
+  const moduleExports = Reflect.get(module, 'module.exports')
+  if (moduleExports && typeof moduleExports === 'object') return moduleExports as T
+  const defaultExport = Reflect.get(module, 'default')
+  if (defaultExport && typeof defaultExport === 'object') return defaultExport as T
+  return module
+}
+
+const { SolAgentEventReducer } = resolveModuleNamespace(solEventReducerModule)
+
 /**
  * Surface-owned chat turn runtime.
  *
  * The internal-page chat surface reduces agent runs locally from the RAW turn
  * event stream that main fans out and the host relays synchronously
- * (chrome.sol.chat.onTurnEvents). This is what lets agent events render live
+ * (chrome.corona.agent.onTurnEvents). This is what lets agent events render live
  * without depending on the host renderer pushing a reduced snapshot — the
  * dependency that froze streaming whenever the host stopped painting.
  *
@@ -64,8 +74,8 @@ export interface SolCoreChatTurnApi {
 
 export function getSolCoreChatTurnApi(): SolCoreChatTurnApi | null {
   const chat = (window as Window & {
-    chrome?: { sol?: { chat?: Partial<SolCoreChatTurnApi> } }
-  }).chrome?.sol?.chat
+    chrome?: { corona?: { agent?: Partial<SolCoreChatTurnApi> } }
+  }).chrome?.corona?.agent
   if (
     !chat ||
     typeof chat.onTurnEvents !== 'function' ||

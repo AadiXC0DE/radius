@@ -296,12 +296,12 @@ type BrowserShellRichEditorHandle = BrowserShellChatEditorHandle & {
 function getSolCoreChatApi(): SolCoreChatApi | null {
   const root = window as Window & {
     chrome?: {
-      sol?: {
-        chat?: Partial<SolCoreChatApi>
+      corona?: {
+        agent?: Partial<SolCoreChatApi>
       }
     }
   }
-  const chat = root.chrome?.sol?.chat
+  const chat = root.chrome?.corona?.agent
   if (
     typeof chat?.sendCommand !== 'function' ||
     typeof chat.onSnapshot !== 'function'
@@ -555,7 +555,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     const chatApi = getSolCoreChatApi()
     debugChatSend('internal-page:post-command', {
       ...summarizeChatCommand(command),
-      transport: chatApi ? 'chrome.sol.chat' : 'contentViewPage',
+      transport: chatApi ? 'chrome.corona.agent' : 'contentViewPage',
       pageUrl: window.location.href,
     })
     if (chatApi) {

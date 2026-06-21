@@ -96,7 +96,7 @@ export interface ChatPageSessionSnapshot {
   activeTurnId?: string | null
   /**
    * @deprecated The surface now reduces agent runs locally from the raw turn
-   * event stream (chrome.sol.chat.onTurnEvents). The host no longer pushes live
+   * event stream (chrome.corona.agent.onTurnEvents). The host no longer pushes live
    * runs here; retained only for back-compat with older surface bundles.
    */
   agentRuns?: AgentRunEntry[]

@@ -2,6 +2,12 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { installSolCoreSurfaceBrowserShellShim } from '../../src/renderer/features/sol-core-surfaces/browser-shell-shim'
+import { createMockCorona } from '../../src/renderer/features/sol-core-surfaces/corona-mock'
+import {
+  CoronaApiError,
+  allCoronaRegistryPaths,
+  getCoronaActionPath,
+} from '../../src/shared/sol-core-surfaces/corona-api'
 import {
   SOL_CORE_API_EVENT_CHANNEL,
   SOL_CORE_API_READY_CHANNEL,
@@ -29,13 +35,14 @@ type ShimWindow = Window & {
   chrome?: Record<string, unknown>
 }
 
-function createFakeContentViewPage(): FakeContentViewPage {
+function createFakeContentViewPage(options: { autoReady?: boolean } = {}): FakeContentViewPage {
+  const autoReady = options.autoReady ?? true
   const page: FakeContentViewPage = {
     posted: [],
     listeners: new Map(),
     postMessage(channel, payload) {
       page.posted.push({ channel, payload })
-      if (channel === SOL_CORE_API_READY_REQUEST_CHANNEL) {
+      if (autoReady && channel === SOL_CORE_API_READY_REQUEST_CHANNEL) {
         page.dispatch(SOL_CORE_API_READY_CHANNEL, { ready: true })
       }
     },
@@ -81,51 +88,200 @@ function installFakeWindow(contentViewPage?: FakeContentViewPage): () => void {
   }
 }
 
-function installedChromeSol(): Record<string, unknown> {
+function installedChromeCorona(): Record<string, unknown> {
   const root = installedShimWindow()
   const chrome = root.chrome ?? {}
-  const sol = chrome.sol
-  assert.equal(typeof sol, 'object')
-  assert.ok(sol)
-  return sol as Record<string, unknown>
+  assert.equal(typeof chrome.corona, 'object')
+  assert.ok(chrome.corona)
+  assert.equal(chrome.sol, undefined)
+  return chrome.corona as Record<string, unknown>
 }
 
 function installedShimWindow(): ShimWindow {
   return (globalThis as typeof globalThis & { window: ShimWindow }).window
 }
 
-function findApiRequest(
-  page: FakeContentViewPage,
-  path: string,
-): { requestId: string; path: string; args: unknown[] } {
-  const request = page.posted
-    .filter((entry) => entry.channel === SOL_CORE_API_REQUEST_CHANNEL)
-    .map((entry) => entry.payload as { requestId: string; path: string; args: unknown[] })
-    .find((entry) => entry.path === path)
-  assert.ok(request, `Expected Sol Core API request for ${path}`)
-  return request
-}
-
 function postedOnChannel(page: FakeContentViewPage, channel: string): Array<{ channel: string; payload: unknown }> {
   return page.posted.filter((entry) => entry.channel === channel)
 }
 
-test('Sol Core shim exposes chrome.sol.chat over the compatibility chat channels', () => {
+function waitForMicrotasks(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve))
+}
+
+async function findApiRequest(
+  page: FakeContentViewPage,
+  path: string,
+): Promise<{ requestId: string; path: string; args: unknown[] }> {
+  await waitForMicrotasks()
+  const request = page.posted
+    .filter((entry) => entry.channel === SOL_CORE_API_REQUEST_CHANNEL)
+    .map((entry) => entry.payload as { requestId: string; path: string; args: unknown[] })
+    .find((entry) => entry.path === path)
+  assert.ok(request, `Expected Corona API request for ${path}`)
+  return request
+}
+
+test('Corona shim exposes chrome.corona and does not install chrome.sol', async () => {
   const page = createFakeContentViewPage()
   const restoreWindow = installFakeWindow(page)
   try {
     installSolCoreSurfaceBrowserShellShim()
-    const sol = installedChromeSol()
-    const chat = sol.chat as {
+    const corona = installedChromeCorona()
+
+    for (const key of [
+      'ready',
+      'runtime',
+      'capabilities',
+      'permissions',
+      'state',
+      'views',
+      'tabs',
+      'windows',
+      'profiles',
+      'commands',
+      'workspace',
+      'fs',
+      'agent',
+      'projectGit',
+      'terminal',
+      'settings',
+      'skills',
+      'debugLog',
+    ]) {
+      assert.ok(key in corona, `chrome.corona.${key} is exposed`)
+    }
+
+    const runtimeApi = corona.runtime as Record<string, unknown>
+    for (const key of ['getContext', 'getSurfaceState', 'subscribe', 'watch', 'onSurfaceStateChanged']) {
+      assert.equal(typeof runtimeApi[key], 'function', `chrome.corona.runtime.${key} is exposed`)
+    }
+
+    assert.deepEqual(await corona.ready, {
+      apiVersion: 1,
+      surfaceName: null,
+      href: 'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html',
+      hostReady: true,
+    })
+
+    const contextPromise = (corona.runtime as {
+      getContext: () => Promise<unknown>
+    }).getContext()
+    const request = await findApiRequest(page, 'runtime.getContext')
+    page.dispatch(SOL_CORE_API_RESPONSE_CHANNEL, {
+      requestId: request.requestId,
+      success: true,
+      result: {
+        apiVersion: 1,
+        surfaceName: 'diffs',
+        href: 'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html',
+        hostReady: true,
+      },
+    })
+    assert.deepEqual(await contextPromise, {
+      apiVersion: 1,
+      surfaceName: 'diffs',
+      href: 'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html',
+      hostReady: true,
+    })
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('Corona runtime live state is backed by host surface snapshots', async () => {
+  const page = createFakeContentViewPage()
+  const restoreWindow = installFakeWindow(page)
+  try {
+    installSolCoreSurfaceBrowserShellShim()
+    const corona = installedChromeCorona()
+    const runtime = corona.runtime as {
+      subscribe: (callback: (snapshot: unknown) => void) => () => void
+      getSurfaceState: () => Promise<unknown>
+    }
+    const initialSurfaceState = {
+      namespace: 'corona',
+      apiVersion: 1,
+      hostReady: true,
+      disposed: false,
+      webContentsId: 42,
+      surfaceName: 'diffs',
+      href: 'chrome-extension://surface/initial.html',
+      page: null,
+      activeSubscriptions: [],
+      webContents: {
+        id: 42,
+        url: 'chrome-extension://surface/initial.html',
+        ready: true,
+        destroyed: false,
+        state: {},
+      },
+    }
+    const updatedSurfaceState = {
+      ...initialSurfaceState,
+      href: 'chrome-extension://surface/updated.html',
+      webContents: {
+        ...initialSurfaceState.webContents,
+        url: 'chrome-extension://surface/updated.html',
+      },
+    }
+    const snapshots: unknown[] = []
+
+    const directSnapshotPromise = runtime.getSurfaceState()
+    const directSnapshotRequest = await findApiRequest(page, 'runtime.getSurfaceState')
+    page.dispatch(SOL_CORE_API_RESPONSE_CHANNEL, {
+      requestId: directSnapshotRequest.requestId,
+      success: true,
+      result: initialSurfaceState,
+    })
+    assert.deepEqual(await directSnapshotPromise, initialSurfaceState)
+
+    const unsubscribe = runtime.subscribe((snapshot) => snapshots.push(snapshot))
+    const snapshotRequest = (await waitForMicrotasks().then(() => postedOnChannel(page, SOL_CORE_API_REQUEST_CHANNEL)))
+      .map((entry) => entry.payload as { requestId: string; path: string; args: unknown[] })
+      .filter((entry) => entry.path === 'runtime.getSurfaceState')
+      .at(-1)
+    assert.ok(snapshotRequest)
+    page.dispatch(SOL_CORE_API_RESPONSE_CHANNEL, {
+      requestId: snapshotRequest.requestId,
+      success: true,
+      result: initialSurfaceState,
+    })
+
+    await waitForMicrotasks()
+    const subscribe = postedOnChannel(page, SOL_CORE_API_SUBSCRIBE_CHANNEL)
+      .map((entry) => entry.payload as { subscriptionId: string; path: string; args: unknown[] })
+      .find((entry) => entry.path === 'runtime.onSurfaceStateChanged')
+    assert.ok(subscribe)
+
+    page.dispatch(SOL_CORE_API_EVENT_CHANNEL, {
+      subscriptionId: subscribe.subscriptionId,
+      payload: updatedSurfaceState,
+    })
+
+    assert.deepEqual(snapshots, [initialSurfaceState, updatedSurfaceState])
+    unsubscribe()
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('Corona agent exposes chat commands and host snapshots over private bridge channels', () => {
+  const page = createFakeContentViewPage()
+  const restoreWindow = installFakeWindow(page)
+  try {
+    installSolCoreSurfaceBrowserShellShim()
+    const corona = installedChromeCorona()
+    const agent = corona.agent as {
       sendCommand: (command: unknown) => void
       onSnapshot: (callback: (snapshot: unknown) => void) => () => void
     }
     const snapshots: unknown[] = []
 
-    const unsubscribe = chat.onSnapshot((snapshot) => {
+    const unsubscribe = agent.onSnapshot((snapshot) => {
       snapshots.push(snapshot)
     })
-    chat.sendCommand({ type: 'ready', chatId: 'chat:abc' })
+    agent.sendCommand({ type: 'ready', chatId: 'chat:abc' })
 
     const chatCommands = postedOnChannel(page, 'chat:command')
     assert.equal(chatCommands.length, 1)
@@ -153,21 +309,19 @@ test('Sol Core shim exposes chrome.sol.chat over the compatibility chat channels
   }
 })
 
-test('Sol Core shim exposes chrome.sol.diffs as the extension-facing project diff API', async () => {
-  const page = createFakeContentViewPage()
+test('Corona projectGit waits for readiness and sends typed host API requests', async () => {
+  const page = createFakeContentViewPage({ autoReady: false })
   const restoreWindow = installFakeWindow(page)
   try {
     installSolCoreSurfaceBrowserShellShim()
-    const sol = installedChromeSol()
-    const diffs = sol.diffs as { status: (request: unknown) => Promise<unknown> }
-    const projectGit = sol.projectGit as { status: (request: unknown) => Promise<unknown> }
+    const corona = installedChromeCorona()
+    const projectGit = corona.projectGit as { status: (request: unknown) => Promise<unknown> }
 
-    assert.equal(typeof diffs.status, 'function')
-    assert.equal(diffs, projectGit)
-    assert.equal(installedShimWindow().browserShell?.projectGit, diffs)
+    const resultPromise = projectGit.status({ projectPath: '/repo/app' })
+    assert.equal(postedOnChannel(page, SOL_CORE_API_REQUEST_CHANNEL).length, 0)
 
-    const resultPromise = diffs.status({ projectPath: '/repo/app' })
-    const request = findApiRequest(page, 'projectGit.status')
+    page.dispatch(SOL_CORE_API_READY_CHANNEL, { ready: true })
+    const request = await findApiRequest(page, 'projectGit.status')
     assert.deepEqual(request.args, [{ projectPath: '/repo/app' }])
 
     const response: SolCoreApiResponse = {
@@ -183,16 +337,16 @@ test('Sol Core shim exposes chrome.sol.diffs as the extension-facing project dif
   }
 })
 
-test('Sol Core shim unwraps legacy one-argument response payloads', async () => {
+test('Corona shim unwraps legacy one-argument response payloads', async () => {
   const page = createFakeContentViewPage()
   const restoreWindow = installFakeWindow(page)
   try {
     installSolCoreSurfaceBrowserShellShim()
-    const sol = installedChromeSol()
-    const diffs = sol.diffs as { status: (request: unknown) => Promise<unknown> }
+    const corona = installedChromeCorona()
+    const projectGit = corona.projectGit as { status: (request: unknown) => Promise<unknown> }
 
-    const resultPromise = diffs.status({ projectPath: '/repo/app' })
-    const request = findApiRequest(page, 'projectGit.status')
+    const resultPromise = projectGit.status({ projectPath: '/repo/app' })
+    const request = await findApiRequest(page, 'projectGit.status')
     page.dispatch(SOL_CORE_API_RESPONSE_CHANNEL, [{
       requestId: request.requestId,
       success: true,
@@ -205,13 +359,13 @@ test('Sol Core shim unwraps legacy one-argument response payloads', async () => 
   }
 })
 
-test('Sol Core shim exposes terminal subscriptions with explicit unsubscribe', () => {
+test('Corona terminal subscriptions use explicit unsubscribe', async () => {
   const page = createFakeContentViewPage()
   const restoreWindow = installFakeWindow(page)
   try {
     installSolCoreSurfaceBrowserShellShim()
-    const sol = installedChromeSol()
-    const terminal = sol.terminal as {
+    const corona = installedChromeCorona()
+    const terminal = corona.terminal as {
       onData: (terminalId: string, callback: (payload: unknown) => void) => () => void
     }
     const events: unknown[] = []
@@ -221,6 +375,7 @@ test('Sol Core shim exposes terminal subscriptions with explicit unsubscribe', (
     const unsubscribe = terminal.onData('terminal-1', (payload) => {
       events.push(payload)
     })
+    await waitForMicrotasks()
     const subscribeRequests = page.posted.filter((entry) => entry.channel === SOL_CORE_API_SUBSCRIBE_CHANNEL)
     assert.equal(subscribeRequests.length, 1)
     const subscribe = subscribeRequests[0]?.payload as { subscriptionId: string; path: string; args: unknown[] }
@@ -254,7 +409,119 @@ test('Sol Core shim exposes terminal subscriptions with explicit unsubscribe', (
   }
 })
 
-test('Sol Core shim exposes browserShell skills through the Sol Core surface host API bridge', async () => {
+test('Corona capabilities and typed errors are surfaced through the SDK', async () => {
+  const page = createFakeContentViewPage()
+  const restoreWindow = installFakeWindow(page)
+  try {
+    installSolCoreSurfaceBrowserShellShim()
+    const corona = installedChromeCorona()
+    const capabilities = corona.capabilities as {
+      has: (capability: string) => Promise<boolean>
+      require: (capability: string) => Promise<void>
+    }
+
+    const hasPromise = capabilities.has('tabs.create')
+    const hasRequest = await findApiRequest(page, 'capabilities.has')
+    assert.deepEqual(hasRequest.args, [{ capability: 'tabs.create' }])
+    page.dispatch(SOL_CORE_API_RESPONSE_CHANNEL, {
+      requestId: hasRequest.requestId,
+      success: true,
+      result: false,
+    })
+    assert.equal(await hasPromise, false)
+
+    const requirePromise = capabilities.require('tabs.create')
+    const requireRequest = await findApiRequest(page, 'capabilities.require')
+    page.dispatch(SOL_CORE_API_RESPONSE_CHANNEL, {
+      requestId: requireRequest.requestId,
+      success: false,
+      error: 'Missing Corona capability: tabs.create',
+      errorCode: 'MISSING_CAPABILITY',
+    })
+    await assert.rejects(
+      requirePromise,
+      (error) => CoronaApiError.is(error, 'MISSING_CAPABILITY') &&
+        error.path === 'capabilities.require' &&
+        error.requestId === requireRequest.requestId,
+    )
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('Corona runtime explain merges host and client diagnostics', async () => {
+  const page = createFakeContentViewPage()
+  const restoreWindow = installFakeWindow(page)
+  try {
+    installSolCoreSurfaceBrowserShellShim()
+    const corona = installedChromeCorona()
+    const runtime = corona.runtime as { explain: () => Promise<unknown> }
+
+    const explainPromise = runtime.explain()
+    const explainRequest = await findApiRequest(page, 'runtime.explain')
+    page.dispatch(SOL_CORE_API_RESPONSE_CHANNEL, {
+      requestId: explainRequest.requestId,
+      success: true,
+      result: {
+        context: { surfaceName: 'diffs' },
+        transport: { kind: 'electron-contentview-platform-api' },
+      },
+    })
+
+    const explain = await explainPromise as {
+      transport?: { kind?: string }
+      client?: {
+        transport?: { available?: boolean; channels?: Record<string, string> }
+        hostReady?: boolean
+      }
+    }
+    assert.equal(explain.transport?.kind, 'electron-contentview-platform-api')
+    assert.equal(explain.client?.transport?.available, true)
+    assert.equal(explain.client?.hostReady, true)
+    assert.equal(explain.client?.transport?.channels?.request, SOL_CORE_API_REQUEST_CHANNEL)
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('Corona live state delivers the current snapshot before streamed updates', async () => {
+  const page = createFakeContentViewPage()
+  const restoreWindow = installFakeWindow(page)
+  try {
+    installSolCoreSurfaceBrowserShellShim()
+    const corona = installedChromeCorona()
+    const settings = corona.settings as {
+      subscribe: (callback: (snapshot: unknown) => void) => () => void
+    }
+    const snapshots: unknown[] = []
+
+    const unsubscribe = settings.subscribe((snapshot) => snapshots.push(snapshot))
+    const snapshotRequest = await findApiRequest(page, 'settings.getPreferences')
+    page.dispatch(SOL_CORE_API_RESPONSE_CHANNEL, {
+      requestId: snapshotRequest.requestId,
+      success: true,
+      result: { theme: 'dark' },
+    })
+
+    await waitForMicrotasks()
+    const subscribe = postedOnChannel(page, SOL_CORE_API_SUBSCRIBE_CHANNEL)
+      .map((entry) => entry.payload as { subscriptionId: string; path: string; args: unknown[] })
+      .find((entry) => entry.path === 'settings.onPreferencesUpdated')
+    assert.ok(subscribe)
+
+    page.dispatch(SOL_CORE_API_EVENT_CHANNEL, {
+      subscriptionId: subscribe.subscriptionId,
+      payload: { theme: 'light' },
+    })
+
+    assert.deepEqual(snapshots, [{ theme: 'dark' }, { theme: 'light' }])
+    unsubscribe()
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('Corona shim exposes browserShell skills through the host API bridge', async () => {
   const page = createFakeContentViewPage()
   const restoreWindow = installFakeWindow(page)
   try {
@@ -268,12 +535,8 @@ test('Sol Core shim exposes browserShell skills through the Sol Core surface hos
     }
     const changeEvents: string[] = []
 
-    assert.equal(typeof shell.skills.load, 'function')
-    assert.equal(typeof shell.skills.get, 'function')
-    assert.equal(typeof shell.skills.onChanged, 'function')
-
     const loadPromise = shell.skills.load()
-    const loadRequest = findApiRequest(page, 'skills.load')
+    const loadRequest = await findApiRequest(page, 'skills.load')
     assert.deepEqual(loadRequest.args, [])
     page.dispatch(SOL_CORE_API_RESPONSE_CHANNEL, {
       requestId: loadRequest.requestId,
@@ -283,7 +546,7 @@ test('Sol Core shim exposes browserShell skills through the Sol Core surface hos
     assert.deepEqual(await loadPromise, { success: true, skills: [{ id: 'github', name: 'GitHub' }] })
 
     const getPromise = shell.skills.get('github')
-    const getRequest = findApiRequest(page, 'skills.get')
+    const getRequest = await findApiRequest(page, 'skills.get')
     assert.deepEqual(getRequest.args, ['github'])
     page.dispatch(SOL_CORE_API_RESPONSE_CHANNEL, {
       requestId: getRequest.requestId,
@@ -295,6 +558,7 @@ test('Sol Core shim exposes browserShell skills through the Sol Core surface hos
     const unsubscribe = shell.skills.onChanged(() => {
       changeEvents.push('changed')
     })
+    await waitForMicrotasks()
     const skillSubscriptions = postedOnChannel(page, SOL_CORE_API_SUBSCRIBE_CHANNEL)
     assert.equal(skillSubscriptions.length, 1)
     const subscribe = skillSubscriptions[0]?.payload as { subscriptionId: string; path: string; args: unknown[] }
@@ -316,7 +580,7 @@ test('Sol Core shim exposes browserShell skills through the Sol Core surface hos
   }
 })
 
-test('Sol Core shim exposes browserShell chat affordances through chat commands', async () => {
+test('Corona shim exposes browserShell chat affordances through chat commands', async () => {
   const page = createFakeContentViewPage()
   const restoreWindow = installFakeWindow(page)
   try {
@@ -327,11 +591,6 @@ test('Sol Core shim exposes browserShell chat affordances through chat commands'
       onBrowserShortcut: (listener: unknown) => () => void
       setKeybindingConflictPolicy: (...args: unknown[]) => Promise<void>
     }
-
-    assert.equal(typeof shell.chatPermissionReply, 'function')
-    assert.equal(typeof shell.openSettings, 'function')
-    assert.equal(typeof shell.onBrowserShortcut, 'function')
-    assert.equal(typeof shell.setKeybindingConflictPolicy, 'function')
 
     shell.chatPermissionReply({
       requestId: 'request-1',
@@ -363,37 +622,85 @@ test('Sol Core shim exposes browserShell chat affordances through chat commands'
   }
 })
 
-test('Sol Core shim fails closed when no contentview bridge is available', async () => {
+test('Corona shim fails closed when no contentview bridge is available', async () => {
   const restoreWindow = installFakeWindow()
   try {
     installSolCoreSurfaceBrowserShellShim()
-    const sol = installedChromeSol()
-    const diffs = sol.diffs as { status: (request: unknown) => Promise<unknown> }
-    const chat = sol.chat as { sendCommand: (command: unknown) => void }
+    const corona = installedChromeCorona()
+    const projectGit = corona.projectGit as { status: (request: unknown) => Promise<unknown> }
+    const agent = corona.agent as { sendCommand: (command: unknown) => void }
     const shell = installedShimWindow().browserShell as {
       chatPermissionReply: (payload: unknown) => void
       openSettings: (options?: { section?: string }) => Promise<void>
     }
 
     await assert.rejects(
-      () => diffs.status({ projectPath: '/repo/app' }),
-      /Sol Core bridge is unavailable/,
+      () => projectGit.status({ projectPath: '/repo/app' }),
+      (error) => error instanceof CoronaApiError && error.code === 'HOST_NOT_READY',
     )
     assert.throws(
-      () => chat.sendCommand({ type: 'ready', chatId: 'chat:abc' }),
-      /Sol Core bridge is unavailable/,
+      () => agent.sendCommand({ type: 'ready', chatId: 'chat:abc' }),
+      /Corona bridge is unavailable/,
     )
     assert.throws(
       () => shell.chatPermissionReply({ requestId: 'request-1', permissionId: 'permission-1', decision: 'allow_once' }),
-      /Sol Core bridge is unavailable/,
+      /Corona bridge is unavailable/,
     )
     assert.throws(
       () => {
         void shell.openSettings({ section: 'chat' })
       },
-      /Sol Core bridge is unavailable/,
+      /Corona bridge is unavailable/,
     )
+
+    const explain = await (corona.runtime as { explain: () => Promise<unknown> }).explain() as {
+      client?: { transport?: { available?: boolean } }
+      error?: { code?: string }
+    }
+    assert.equal(explain.client?.transport?.available, false)
+    assert.equal(explain.error?.code, 'HOST_NOT_READY')
   } finally {
     restoreWindow()
   }
+})
+
+test('Corona registry helpers and mock Corona make local development permissive by default', async () => {
+  assert.equal(getCoronaActionPath('tabs', 'create'), 'tabs.create')
+  assert.equal(allCoronaRegistryPaths('actions').includes('tabs.create'), true)
+
+  const corona = createMockCorona()
+  assert.equal(await corona.capabilities.has('tabs.create'), true)
+  await corona.capabilities.require('tabs.create')
+  assert.equal((await corona.runtime.getSurfaceState()).namespace, 'corona')
+
+  const snapshots: unknown[] = []
+  const unsubscribe = corona.tabs.subscribe((snapshot) => snapshots.push(snapshot))
+  corona.__mock.setState('tabs', {
+    tabs: [{ id: 1, url: 'https://example.com' }],
+    groups: [],
+    surfaceTabs: [],
+    windowId: 1,
+  })
+  unsubscribe()
+  assert.deepEqual(snapshots, [
+    { tabs: [], groups: [], surfaceTabs: [], windowId: 1 },
+    {
+      tabs: [{ id: 1, url: 'https://example.com' }],
+      groups: [],
+      surfaceTabs: [],
+      windowId: 1,
+    },
+  ])
+
+  await corona.tabs.create({ url: 'https://example.com' })
+  assert.deepEqual(corona.__mock.requests.at(-1), {
+    path: 'tabs.create',
+    args: [{ url: 'https://example.com' }],
+  })
+
+  corona.__mock.revoke('tabs.create')
+  await assert.rejects(
+    () => corona.capabilities.require('tabs.create'),
+    (error) => CoronaApiError.is(error, 'MISSING_CAPABILITY') && error.capability === 'tabs.create',
+  )
 })
