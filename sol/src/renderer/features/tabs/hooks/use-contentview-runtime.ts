@@ -128,6 +128,12 @@ import {
   recordBenchmarkDuration,
   recordBenchmarkEvent,
 } from '@renderer/features/tabs/lib/benchmark-diagnostics'
+import {
+  focusContentViewGuest,
+  shouldFocusActiveGuest,
+  type ActiveGuestFocusMode,
+  type ActiveGuestFocusReason,
+} from '@renderer/features/tabs/lib/active-guest-focus'
 import type { BrowserPopupOpenEvent } from '@renderer/features/tabs/popups/popup-events'
 import type {
   BrowserTabDisplayMetadata,
@@ -749,16 +755,19 @@ function browserStatesEqual(left: BrowserState, right: BrowserState): boolean {
 export type BrowserTabNavigationMode = 'push' | 'replace'
 
 export type BrowserTabActionOptions = {
+  focus?: ActiveGuestFocusMode
   tabId?: number | null
   navigationMode?: BrowserTabNavigationMode
 }
 
 export type BrowserTabSelectionOptions = {
+  focus?: ActiveGuestFocusMode
   focusedCellId?: string | null
 }
 
 const SITE_DETAILS_SETTINGS_URL = 'sol://settings/content/siteDetails?site='
 const LOG_NEWTAB_COMMANDS = import.meta.env.DEV
+const ACTIVE_GUEST_FOCUS_RETRY_DELAYS_MS = [0, 50, 150] as const
 
 function createInitialBrowserState(initialUrl: string): BrowserState {
   return {
@@ -1455,6 +1464,102 @@ export function useContentViewRuntime(options: {
   const activeSwitchSyncQuietUntilMsRef = React.useRef(0)
   const splitLayoutMutationQuietUntilMsRef = React.useRef(0)
   const acceptedNativeLayoutRevisionRef = React.useRef(0)
+  const activeGuestFocusRequestIdRef = React.useRef(0)
+  const activeGuestFocusTimerIdsRef = React.useRef<number[]>([])
+  const observedActiveTabUrlByIdRef = React.useRef(new Map<number, string>())
+
+  const clearScheduledActiveGuestFocus = React.useCallback(() => {
+    for (const timerId of activeGuestFocusTimerIdsRef.current) {
+      window.clearTimeout(timerId)
+    }
+    activeGuestFocusTimerIdsRef.current = []
+  }, [])
+
+  const tryFocusActiveContentView = React.useCallback(
+    (request: {
+      reason: ActiveGuestFocusReason
+      requestId: number
+      targetTabId?: number | null
+      targetUrl?: string | null
+    }) => {
+      if (request.requestId !== activeGuestFocusRequestIdRef.current) return false
+
+      const activeTabIdNow = activeTabIdRef.current
+      if (
+        typeof request.targetTabId === 'number' &&
+        activeTabIdNow !== request.targetTabId
+      ) {
+        recordBenchmarkEvent('activeGuestFocus.cancelled', {
+          activeTabId: activeTabIdNow,
+          reason: request.reason,
+          targetTabId: request.targetTabId,
+          targetUrl: request.targetUrl ?? null,
+        })
+        return true
+      }
+
+      const activeContentView = activeContentViewRegistry.getActive()
+      const focusedGuest = focusContentViewGuest(activeContentView)
+      recordBenchmarkEvent('activeGuestFocus.attempt', {
+        activeTabId: activeTabIdNow,
+        focusedGuest,
+        hasContentView: Boolean(activeContentView),
+        reason: request.reason,
+        targetTabId: request.targetTabId ?? null,
+        targetUrl: request.targetUrl ?? null,
+      })
+      return focusedGuest
+    },
+    [activeContentViewRegistry],
+  )
+
+  const scheduleActiveContentViewFocus = React.useCallback(
+    (request: {
+      focusMode?: ActiveGuestFocusMode
+      reason: ActiveGuestFocusReason
+      targetTabId?: number | null
+      targetUrl?: string | null
+    }) => {
+      const activeTabIdNow = activeTabIdRef.current
+      activeGuestFocusRequestIdRef.current += 1
+      const requestId = activeGuestFocusRequestIdRef.current
+      clearScheduledActiveGuestFocus()
+
+      if (!shouldFocusActiveGuest({
+        activeTabId: activeTabIdNow,
+        focusMode: request.focusMode,
+        targetTabId: request.targetTabId,
+        targetUrl: request.targetUrl,
+      })) {
+        recordBenchmarkEvent('activeGuestFocus.skipped', {
+          activeTabId: activeTabIdNow,
+          focusMode: request.focusMode ?? null,
+          reason: request.reason,
+          targetTabId: request.targetTabId ?? null,
+          targetUrl: request.targetUrl ?? null,
+        })
+        return
+      }
+
+      for (const delayMs of ACTIVE_GUEST_FOCUS_RETRY_DELAYS_MS) {
+        const timerId = window.setTimeout(() => {
+          const completed = tryFocusActiveContentView({
+            reason: request.reason,
+            requestId,
+            targetTabId: request.targetTabId,
+            targetUrl: request.targetUrl,
+          })
+          if (completed) {
+            clearScheduledActiveGuestFocus()
+          }
+        }, delayMs)
+        activeGuestFocusTimerIdsRef.current.push(timerId)
+      }
+    },
+    [clearScheduledActiveGuestFocus, tryFocusActiveContentView],
+  )
+
+  React.useEffect(() => clearScheduledActiveGuestFocus, [clearScheduledActiveGuestFocus])
 
   const managerConfig = {
     allowChromeHistory,
@@ -2500,11 +2605,17 @@ export function useContentViewRuntime(options: {
     url: string,
     options?: { fullscreen?: boolean },
   ) => {
-        if (options?.fullscreen) {
+    if (options?.fullscreen) {
       promoteTabToFullscreenSlot(activeWebContents.id)
     }
-    activeWebContents.loadURL(resolveInternalPageAlias(url))
-  }, [promoteTabToFullscreenSlot])
+    const loadTarget = resolveInternalPageAlias(url)
+    activeWebContents.loadURL(loadTarget)
+    scheduleActiveContentViewFocus({
+      reason: 'active-tab-navigation',
+      targetTabId: activeWebContents.id,
+      targetUrl: loadTarget,
+    })
+  }, [promoteTabToFullscreenSlot, scheduleActiveContentViewFocus])
 
   // Build the newtab command handler bound to a contentview. The handler is
   // cheap to create and shares state via `newtabCommandStateRef`, so the two
@@ -3040,6 +3151,14 @@ export function useContentViewRuntime(options: {
     const unsubscribeState = activeWebContents.observeState((state) => {
       const currentActiveTabId = activeWebContents.id
       const observedUrl = state.url || ''
+      const previousObservedUrl =
+        observedActiveTabUrlByIdRef.current.get(currentActiveTabId) ?? ''
+      const observedUrlChanged = Boolean(
+        previousObservedUrl &&
+        observedUrl &&
+        previousObservedUrl !== observedUrl,
+      )
+      observedActiveTabUrlByIdRef.current.set(currentActiveTabId, observedUrl)
       const userFacingObservedUrl = toUserFacingInternalPageUrl(observedUrl)
       if (newtabCommands.observeStateUrl(observedUrl)) return
 
@@ -3154,12 +3273,27 @@ export function useContentViewRuntime(options: {
           }
         }, 250)
       }
+
+      if (observedUrlChanged) {
+        scheduleActiveContentViewFocus({
+          reason: 'observed-active-tab-navigation',
+          targetTabId: currentActiveTabId,
+          targetUrl: observedUrl,
+        })
+      }
     })
 
     return () => {
       unsubscribeState()
     }
-  }, [activeContentViewRegistry, activeTabId, buildNewtabCommands, getActiveWebContents, syncTabs])
+  }, [
+    activeContentViewRegistry,
+    activeTabId,
+    buildNewtabCommands,
+    getActiveWebContents,
+    scheduleActiveContentViewFocus,
+    syncTabs,
+  ])
 
   const loadAddress = React.useCallback(
     async (rawValue: string, options?: BrowserTabActionOptions) => {
@@ -3188,9 +3322,15 @@ export function useContentViewRuntime(options: {
       } else {
         wc.loadURL(loadTarget)
       }
+      scheduleActiveContentViewFocus({
+        focusMode: options?.focus,
+        reason: 'active-tab-navigation',
+        targetTabId: wc.id,
+        targetUrl: loadTarget,
+      })
       return displayTarget
     },
-    [activeTabId, getTargetWebContents, initialUrl],
+    [activeTabId, getTargetWebContents, initialUrl, scheduleActiveContentViewFocus],
   )
 
   const replaceAddressInPlace = React.useCallback(
@@ -3256,9 +3396,15 @@ export function useContentViewRuntime(options: {
         }))
       }
       syncTabs({ loading: false }, wc.id)
+      scheduleActiveContentViewFocus({
+        focusMode: options?.focus,
+        reason: 'active-tab-navigation',
+        targetTabId: wc.id,
+        targetUrl: loadTarget,
+      })
       return isChatRouteTransition ? toUserFacingInternalPageUrl(wc.url) : displayTarget
     },
-    [activeTabId, getTargetWebContents, initialUrl, loadAddress, syncTabs],
+    [activeTabId, getTargetWebContents, initialUrl, loadAddress, scheduleActiveContentViewFocus, syncTabs],
   )
 
   const reload = React.useCallback((opts?: { bypassCache?: boolean } & BrowserTabActionOptions) => {
@@ -3307,6 +3453,7 @@ export function useContentViewRuntime(options: {
         pinned: options.pinned,
       })
       if (activate) {
+        activeTabIdRef.current = wc.id
         setActiveTabId(wc.id)
         setTabSlots((prev) => setActiveTabSlot(tabSlotsFromTabIds(
           manager.list().map((handle) => handle.id),
@@ -3320,9 +3467,16 @@ export function useContentViewRuntime(options: {
           window.dispatchEvent(new CustomEvent('browser-shell:focus-active-address-bar'))
         }, 0)
       }
+      if (activate) {
+        scheduleActiveContentViewFocus({
+          reason: 'active-tab-create',
+          targetTabId: wc.id,
+          targetUrl: loadTarget,
+        })
+      }
       return wc.id
     },
-    [initialUrl, manager, setTabSlots, syncTabs, webContentsReady],
+    [initialUrl, manager, scheduleActiveContentViewFocus, setTabSlots, syncTabs, webContentsReady],
   )
 
   const createInactiveTabForSplit = React.useCallback(
@@ -3383,13 +3537,14 @@ export function useContentViewRuntime(options: {
     async (tabId: number, options: BrowserTabSelectionOptions = {}) => {
       const switchStartedAtMs = window.performance.now()
       const handles = manager.list()
+      const targetHandle = handles.find((wc) => wc.id === tabId) ?? null
       const requestedFocusedCellId = options.focusedCellId ?? null
       recordBenchmarkEvent('switchTab.start', {
         focusedCellId: requestedFocusedCellId,
         tabId,
         tabCount: handles.length,
       })
-      if (!handles.some((wc) => wc.id === tabId)) {
+      if (!targetHandle) {
         recordBenchmarkDuration('switchTab.missing', switchStartedAtMs, { tabId, tabCount: handles.length })
         return
       }
@@ -3425,6 +3580,7 @@ export function useContentViewRuntime(options: {
       })
       activeTabIdRef.current = tabId
       tabSlotsRef.current = nextLayout
+      activeContentViewRegistry.setActiveCellId(nextLayout.focusedCellId)
       unstable_batchedUpdates(() => {
         benchmarkTime('switchTab.setActiveTabId', () => {
           setActiveTabId(tabId)
@@ -3441,13 +3597,26 @@ export function useContentViewRuntime(options: {
         syncNativeHighlight: false,
       })
       schedulePostInteractionNativeHighlightSync('switch-tab-native-highlight-idle')
+      scheduleActiveContentViewFocus({
+        focusMode: options.focus,
+        reason: 'tab-switch',
+        targetTabId: tabId,
+        targetUrl: targetHandle.url,
+      })
       recordBenchmarkDuration('switchTab.total', switchStartedAtMs, {
         focusedCellId: requestedFocusedCellId,
         tabId,
         tabCount: handles.length,
       })
     },
-    [manager, scheduleDeferredSyncTabs, schedulePostInteractionNativeHighlightSync, setTabSlots],
+    [
+      activeContentViewRegistry,
+      manager,
+      scheduleActiveContentViewFocus,
+      scheduleDeferredSyncTabs,
+      schedulePostInteractionNativeHighlightSync,
+      setTabSlots,
+    ],
   )
 
   const recentlyClosedTabRequestForHandle = React.useCallback(

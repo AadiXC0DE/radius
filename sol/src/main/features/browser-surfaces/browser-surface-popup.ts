@@ -8,6 +8,8 @@ import {
   type WebContents,
 } from 'electron'
 
+import type { BrowserShellBrowserSurface } from '@shared/browser-surfaces/contracts'
+
 const DEFAULT_POPUP_WIDTH = 360
 const DEFAULT_POPUP_HEIGHT = 420
 const MIN_POPUP_WIDTH = 160
@@ -58,6 +60,10 @@ export interface BrowserSurfacePopupEntry<Metadata, Reason extends string> {
 }
 
 export interface BrowserSurfacePopupHostOptions<Metadata, Reason extends string> {
+  registerAuxiliaryWindow?: (
+    popupWindow: BrowserWindow,
+    ownerWindow: BrowserWindow,
+  ) => (() => void) | void
   onClosed?: (entry: BrowserSurfacePopupEntry<Metadata, Reason>, reason: Reason) => void
   onLoadFailed?: (
     entry: BrowserSurfacePopupEntry<Metadata, Reason>,
@@ -91,6 +97,7 @@ export interface BrowserSurfacePopupShowOptions<Metadata, Reason extends string>
   resizable?: boolean
   destroyHostedWebContentsOnClose?: boolean
   metadata: Metadata
+  browserSurface?: BrowserShellBrowserSurface | null
   closeReasons: BrowserSurfacePopupCloseReasons<Reason>
   beforeLoad?: (popupWindow: BrowserWindow) => void
 }
@@ -115,6 +122,21 @@ function requestedPopupDimension(
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+type BrowserWindowWithBrowserSurfaceOwner = BrowserWindow & {
+  setBrowserSurfaceOwnerWindowId?: (ownerWindowId: number) => boolean
+}
+
+function browserSurfaceOwnerWindowId(
+  browserSurface: BrowserShellBrowserSurface | null | undefined,
+): number | undefined {
+  const ownerWindowId = browserSurface?.ownerWindowId
+  return typeof ownerWindowId === 'number' &&
+    Number.isFinite(ownerWindowId) &&
+    ownerWindowId > 0
+    ? ownerWindowId
+    : undefined
 }
 
 function waitForPopupWindowTransaction(): Promise<void> {
@@ -373,6 +395,28 @@ export class BrowserSurfacePopupHost<Metadata, Reason extends string> {
       },
     }
     const popupWindow = new BrowserWindow(popupWindowOptions)
+    const ownerWindowId = browserSurfaceOwnerWindowId(options.browserSurface)
+    if (ownerWindowId !== undefined) {
+      const popupWindowWithOwner = popupWindow as BrowserWindowWithBrowserSurfaceOwner
+      try {
+        const applied = popupWindowWithOwner.setBrowserSurfaceOwnerWindowId?.(ownerWindowId) === true
+        if (!applied) {
+          console.warn(
+            '[browser-shell] browser surface popup owner window was not applied',
+            JSON.stringify({ ownerWindowId, url: options.url }),
+          )
+        }
+      } catch (error) {
+        console.warn(
+          '[browser-shell] browser surface popup owner window failed',
+          JSON.stringify({ ownerWindowId, url: options.url, error: errorMessage(error) }),
+        )
+      }
+    }
+    const unregisterAuxiliaryWindow = this.options.registerAuxiliaryWindow?.(
+      popupWindow,
+      ownerWindow,
+    )
 
     let entry: BrowserSurfacePopupEntry<Metadata, Reason>
     let hostedView: WebContentsView | undefined
@@ -503,6 +547,7 @@ export class BrowserSurfacePopupHost<Metadata, Reason extends string> {
       ownerWindow.off('closed', onOwnerClosed)
       ownerWindow.off('move', onOwnerMoved)
       ownerWindow.off('resize', onOwnerResized)
+      unregisterAuxiliaryWindow?.()
     }
     this.entries.set(ownerWindow.id, entry)
 
