@@ -19,12 +19,17 @@ test('closing the last tab opens a replacement new tab instead of closing the wi
   )?.groups?.body
 
   assert.ok(lastTabCloseBranch, 'expected closeTab to have an explicit last-tab branch')
-  assert.match(lastTabCloseBranch, /const closed = await requestNativeClose\(onlyTab\)/)
-  assert.match(lastTabCloseBranch, /if \(!closed\) return false/)
-  assert.match(lastTabCloseBranch, /const replacementTabId = await createTab\(undefined, true\)/)
-  assert.match(lastTabCloseBranch, /syncTabs\(\{\}, replacementTabId\)/)
-  assert.doesNotMatch(lastTabCloseBranch, /manager\.close\(onlyTab\)/)
-  assert.doesNotMatch(lastTabCloseBranch, /window\.close\(\)/)
+  const replacementTabBranch = lastTabCloseBranch.match(
+    /const recentlyClosedRequest = isPrintPreviewUrl\(onlyTab\.url\)(?<body>[\s\S]*)$/,
+  )?.groups?.body
+
+  assert.ok(replacementTabBranch, 'expected last-tab replacement branch after closeWindowOnLastTab guard')
+  assert.match(replacementTabBranch, /const closed = await requestNativeClose\(onlyTab\)/)
+  assert.match(replacementTabBranch, /if \(!closed\) return false/)
+  assert.match(replacementTabBranch, /const replacementTabId = await createTab\(undefined, true\)/)
+  assert.match(replacementTabBranch, /syncTabs\(\{\}, replacementTabId\)/)
+  assert.doesNotMatch(replacementTabBranch, /manager\.close\(onlyTab\)/)
+  assert.doesNotMatch(replacementTabBranch, /window\.close\(\)/)
 })
 
 test('native zero-tab reconciliation creates a replacement tab instead of closing the window', async () => {
@@ -38,6 +43,44 @@ test('native zero-tab reconciliation creates a replacement tab instead of closin
   assert.match(zeroTabReconcileBranch, /setActiveTabId\(replacement\.id\)/)
   assert.match(zeroTabReconcileBranch, /syncTabs\(\{\}, replacement\.id\)/)
   assert.doesNotMatch(zeroTabReconcileBranch, /window\.close\(\)/)
+})
+
+test('closing the active tab publishes the intended successor before native close teardown', async () => {
+  const source = await readRuntimeSource()
+  const pendingIntentIndex = source.indexOf('markPendingActiveTabIntent(nextActiveTabId)')
+  const nativeCloseIndex = source.indexOf('const closed = await requestNativeClose(wc)', pendingIntentIndex)
+
+  assert.ok(pendingIntentIndex >= 0, 'expected active close to store a pending successor')
+  assert.ok(
+    nativeCloseIndex > pendingIntentIndex,
+    'expected pending successor to be visible before native close can emit destroyed/current-window events',
+  )
+  assert.match(
+    source,
+    /targetActiveTabIdForPendingIntent\(\n\s+pendingActiveTabIntentRef\.current,\n\s+handleIds,\n\s+syncStartedAtMs,/,
+  )
+  assert.match(
+    source,
+    /targetActiveTabIdForPendingIntent\(\n\s+pendingActiveTabIntentRef\.current,\n\s+reconciledIds,\n\s+nowMs,/,
+  )
+  assert.match(
+    source,
+    /const currentActiveTabId = activeTabIdRef\.current/,
+    'expected native reconciliation to use the latest active ref instead of a stale React state closure',
+  )
+})
+
+test('active tab creation publishes pending active intent before syncing tab snapshots', async () => {
+  const source = await readRuntimeSource()
+  const createTabIndex = source.indexOf('const createTab = React.useCallback')
+  const nativeCreateIndex = source.indexOf('const wc = manager.open(loadTarget', createTabIndex)
+  const pendingIntentIndex = source.indexOf('markPendingActiveTabIntent(wc.id)', createTabIndex)
+  const syncIndex = source.indexOf('syncTabs({}, activate ? wc.id : undefined)', createTabIndex)
+
+  assert.ok(createTabIndex >= 0, 'expected createTab to be implemented in the runtime hook')
+  assert.ok(nativeCreateIndex >= 0, 'expected createTab to use native manager.open')
+  assert.ok(pendingIntentIndex > nativeCreateIndex, 'expected active create to publish the new active tab intent')
+  assert.ok(syncIndex > pendingIntentIndex, 'expected syncTabs to see the pending active tab intent')
 })
 
 test('deleting the final tab group asks native close before closing the window', async () => {
