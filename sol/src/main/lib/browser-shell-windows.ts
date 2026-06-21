@@ -5,6 +5,7 @@ import { BrowserWindow } from 'electron'
 // by any module that needs to dispatch into the shell — currently the tab
 // switcher and the browser-shortcut dispatcher.
 let isBrowserShellWindowImpl: (windowId: number) => boolean = () => false
+const browserShellAuxiliaryWindowOwners = new Map<number, number>()
 
 export function setIsBrowserShellWindow(predicate: (windowId: number) => boolean): void {
   isBrowserShellWindowImpl = predicate
@@ -14,15 +15,58 @@ export function isBrowserShellWindow(windowId: number): boolean {
   return isBrowserShellWindowImpl(windowId)
 }
 
+export function registerBrowserShellAuxiliaryWindow(
+  auxiliaryWindow: BrowserWindow,
+  ownerWindow: BrowserWindow,
+): () => void {
+  if (auxiliaryWindow.isDestroyed() || ownerWindow.isDestroyed()) return () => {}
+  browserShellAuxiliaryWindowOwners.set(auxiliaryWindow.id, ownerWindow.id)
+
+  const unregister = () => {
+    browserShellAuxiliaryWindowOwners.delete(auxiliaryWindow.id)
+    auxiliaryWindow.off('closed', unregister)
+    ownerWindow.off('closed', unregister)
+  }
+
+  auxiliaryWindow.once('closed', unregister)
+  ownerWindow.once('closed', unregister)
+  return unregister
+}
+
+function ownerWindowForAuxiliaryWindow(window: BrowserWindow): BrowserWindow | null {
+  const ownerWindowId = browserShellAuxiliaryWindowOwners.get(window.id)
+  if (ownerWindowId === undefined) return null
+
+  const ownerWindow = BrowserWindow.fromId(ownerWindowId)
+  if (
+    !ownerWindow ||
+    ownerWindow.isDestroyed() ||
+    !isBrowserShellWindowImpl(ownerWindow.id)
+  ) {
+    browserShellAuxiliaryWindowOwners.delete(window.id)
+    return null
+  }
+  return ownerWindow
+}
+
+export function browserShellWindowForWindow(window: BrowserWindow | null): BrowserWindow | null {
+  if (!window || window.isDestroyed()) return null
+  if (isBrowserShellWindowImpl(window.id)) return window
+  return ownerWindowForAuxiliaryWindow(window)
+}
+
+export function getFocusedBrowserShellWindow(): BrowserWindow | null {
+  return browserShellWindowForWindow(BrowserWindow.getFocusedWindow())
+}
+
 // Pick the most reasonable browser-shell BrowserWindow to dispatch into.
 // Prefers the focused window (matches what the user just interacted with);
-// otherwise returns the first visible browser-shell window. Returns null if
-// no browser-shell window is present (e.g. only a settings window is open).
+// if an owned auxiliary popup is focused, dispatches into its owner instead.
+// Otherwise returns the first visible browser-shell window. Returns null if no
+// browser-shell window is present (e.g. only a settings window is open).
 export function findHostBrowserShellWindow(): BrowserWindow | null {
-  const focused = BrowserWindow.getFocusedWindow()
-  if (focused && !focused.isDestroyed() && isBrowserShellWindowImpl(focused.id)) {
-    return focused
-  }
+  const focused = getFocusedBrowserShellWindow()
+  if (focused) return focused
   for (const window of BrowserWindow.getAllWindows()) {
     if (!window.isDestroyed() && window.isVisible() && isBrowserShellWindowImpl(window.id)) {
       return window

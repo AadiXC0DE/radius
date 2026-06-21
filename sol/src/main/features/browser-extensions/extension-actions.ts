@@ -33,6 +33,11 @@ import {
   type ExtensionCommandShortcut,
 } from '@main/lib/browser-shortcuts'
 import {
+  findHostBrowserShellWindow,
+  getFocusedBrowserShellWindow,
+  registerBrowserShellAuxiliaryWindow,
+} from '@main/lib/browser-shell-windows'
+import {
   EXTENSION_ACTIONS_CHANGED_EVENT,
   EXTENSION_ACTIONS_EXECUTE_CHANNEL,
   EXTENSION_ACTIONS_HIDE_POPUP_CHANNEL,
@@ -59,6 +64,7 @@ import {
   type BrowserShellExtensionActionShowPopupRequest,
   type BrowserShellExtensionActionShowPopupResponse,
 } from '@shared/browser-extensions/action-contracts'
+import type { BrowserShellBrowserSurface } from '@shared/browser-surfaces/contracts'
 
 type ExtensionActionPopupMetadata = {
   extensionId: string
@@ -140,6 +146,22 @@ function extensionInfoFromUnknown(value: unknown): { extensionId?: string; exten
   }
 }
 
+function extensionActionPopupBrowserSurface(
+  popupSurface: BrowserShellBrowserSurface | null | undefined,
+  fallback: {
+    popupUrl: string
+    tabId: number
+    windowId: number
+  },
+): BrowserShellBrowserSurface {
+  return popupSurface ?? {
+    type: 'extension-action-popup',
+    url: fallback.popupUrl,
+    ownerTabId: fallback.tabId,
+    ownerWindowId: fallback.windowId,
+  }
+}
+
 function sendActionsChanged(
   options: RegisterExtensionActionHandlersOptions,
   profileId: string,
@@ -217,6 +239,7 @@ export function registerExtensionActionHandlers(
     ExtensionActionPopupMetadata,
     BrowserShellExtensionActionPopupClosedReason
   >({
+    registerAuxiliaryWindow: registerBrowserShellAuxiliaryWindow,
     onClosed: notifyPopupClosed,
     onLoadFailed: (entry, details) => {
       console.warn(
@@ -269,7 +292,7 @@ export function registerExtensionActionHandlers(
     extensions: ExtensionActionEventsApi
     partition: string
   } | null => {
-    const ownerWindow = BrowserWindow.getFocusedWindow()
+    const ownerWindow = getFocusedBrowserShellWindow()
     if (!ownerWindow || ownerWindow.isDestroyed()) return null
     if (options.allowExtensionsForWindow?.(ownerWindow) === false) return null
     const partition = options.resolvePartitionForWindow(ownerWindow)
@@ -298,7 +321,7 @@ export function registerExtensionActionHandlers(
     },
     execute: (shortcut) => {
       const focused = focusedExtensionSession()
-      const ownerWindow = focused?.ownerWindow ?? BrowserWindow.getFocusedWindow()
+      const ownerWindow = focused?.ownerWindow ?? findHostBrowserShellWindow()
       if (!ownerWindow || ownerWindow.isDestroyed()) return
 
       const partition = shortcut.profilePartition
@@ -329,6 +352,11 @@ export function registerExtensionActionHandlers(
             anchorRect: shortcutPopupAnchorRect(ownerWindow),
             autoSize: true,
             dimensions: popupSurface,
+            browserSurface: extensionActionPopupBrowserSurface(popupSurface, {
+              popupUrl: result.popupUrl,
+              tabId: result.tabId,
+              windowId: result.windowId,
+            }),
             frame: true,
             lockTitle: true,
             metadata: {
@@ -532,9 +560,19 @@ export function registerExtensionActionHandlers(
       const anchorRect = normalizeAnchorRect(request.anchorRect)
       const popupSurface = normalizePopupSurface(request.popupSurface, request.popupUrl)
       const popupSurfaceDimensions: BrowserSurfacePopupDimensions | undefined = popupSurface
+      const popupSession = getPopupSession(event, options, sourceWindow)
+      try {
+        const popupExtensions = (popupSession as ExtensionActionSession).extensions
+        popupExtensions?.executeAction?.(extensionId, tabOptions(request.tabId))
+      } catch (error) {
+        console.warn(
+          '[browser-shell] extension action popup target refresh failed',
+          JSON.stringify({ extensionId, tabId: request.tabId, error: errorMessage(error) }),
+        )
+      }
       return popupHost.show({
         ownerWindow: sourceWindow,
-        browserSession: getPopupSession(event, options, sourceWindow),
+        browserSession: popupSession,
         url: request.popupUrl,
         title: '',
         anchorRect,
@@ -542,6 +580,11 @@ export function registerExtensionActionHandlers(
         requestedHeight: request.height,
         autoSize: true,
         dimensions: popupSurfaceDimensions,
+        browserSurface: extensionActionPopupBrowserSurface(popupSurface, {
+          popupUrl: request.popupUrl,
+          tabId: request.tabId,
+          windowId: request.windowId,
+        }),
         frame: true,
         lockTitle: true,
         metadata: {
