@@ -1340,6 +1340,7 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
 
   return (
     <div className={composerStackClassName}>
+      {/* Keep runtime permission mode wiring intact, but hide the composer dropdown. */}
       <ChatInput
         value={controller.input}
         onChange={controller.setInput}
@@ -1349,7 +1350,7 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
         onStop={controller.onStop}
         sendDisabled={controller.sendDisabled}
         projectContext={controller.projectContext}
-        permissions={controller.permissions}
+        permissions={false}
         providers={controller.providers}
         models={controller.models}
         intelligence={controller.intelligence}
