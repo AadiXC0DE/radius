@@ -16,6 +16,7 @@ import type {
   BrowserTabDisplayMetadata,
   BrowserTabFaviconStatus,
 } from './browser-tab-display-metadata'
+import { CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI } from './chat-page-favicon.ts'
 
 export type ChatTabDisplayConversation = ChatTabConversation
 
@@ -151,6 +152,7 @@ export function deriveChatTabDisplayMetadata(
       : CHAT_NOT_FOUND_CHROME_TITLE,
     displayTitleSource: 'chat',
     ...(faviconStatus ? { faviconStatus } : {}),
+    ...(!faviconStatus && conversation?.lastMessageAt ? { faviconOverride: CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI } : {}),
     ...(faviconStatus === 'done' && state.faviconBadgeColor ? { faviconBadgeColor: state.faviconBadgeColor } : {}),
   }
 }

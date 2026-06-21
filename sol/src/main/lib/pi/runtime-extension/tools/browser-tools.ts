@@ -78,9 +78,9 @@ const BROWSER_HARNESS_TOOL_DEFINITIONS_RAW: Omit<ToolDefinition, 'label'>[] = [
   {
     name: 'browser_run',
     description:
-      'Run JavaScript in a persistent Sol browser workbench for the active tab. Globals include agent, browser, tab, page, helpers, context, sleep, fetch, AbortController, and cdp. agent.browsers exposes the Sol browser facade; tab.solwright exposes Playwright-shaped locators plus observe, snapshot, controls, selectOption, dragAndDrop, and expectPopup; tab.inspect/tab.inspectRoutes provide safe inventories; tab.playwright exposes compatibility locators and waits; tab.autofill/tab.passwords expose browser-owned autofill handoff; tab.cua/tab.dom_cua/tab.clipboard expose visible interaction fallbacks.',
+      'Run JavaScript in a persistent Sol browser workbench for the active tab. Globals include agent, browser, tab, page, helpers, context, sleep, fetch, AbortController, and cdp. agent.browsers exposes the Sol browser facade; tab.solwright exposes Playwright-shaped locators plus observe, snapshot, controls, selectOption, dragAndDrop, and expectPopup; tab.inspect/tab.inspectRoutes provide safe inventories; tab.playwright exposes compatibility locators, mouse, and waits; tab.storage.indexedDB exposes bounded current-origin IndexedDB helpers; tab.autofill/tab.passwords expose browser-owned autofill handoff; tab.cua/tab.dom_cua/tab.clipboard expose visible interaction fallbacks.',
     promptSnippet:
-      'browser_run: execute a persistent JavaScript cell with browser, tab, tab.solwright, tab.inspectRoutes, tab.playwright, page, helpers, context, sleep, fetch, and cdp. Use tab.solwright.getByRole/getByText/locator for interactions and globalThis.* for reusable state across calls.',
+      'browser_run: execute a persistent JavaScript cell with browser, tab, tab.solwright, tab.inspectRoutes, tab.playwright, tab.storage, page, helpers, context, sleep, fetch, and cdp. Use tab.solwright.getByRole/getByText/locator for interactions and globalThis.* for reusable state across calls.',
     promptGuidelines: [
       'If the Browser Context already names the active currentBrowserTab, use browser_run immediately; do not spend a tool call on browser_tabs or browser_claim_tab just to confirm it.',
       'Use tab.inspect() or tab.inspectRoutes({ urls, limit }) first for safe page audits, route crawls, form summaries, and button inventories; they avoid hidden/password values and restore the starting URL by default.',
@@ -90,8 +90,8 @@ const BROWSER_HARNESS_TOOL_DEFINITIONS_RAW: Omit<ToolDefinition, 'label'>[] = [
       'Use await browser.tabs.open({ url, background: true }) to create an inactive real Sol tab in the Agent Tabs group. The opened tab becomes the agent-selected browser target for later browser harness calls without focusing the UI.',
       'Use browser.tabs.claim({ tabId|browserTabId|targetId|url }) only for existing user tabs or popups you did not just open; claim selects the agent target but does not focus the UI. Use browser.tabs.focus(...) only when the user explicitly wants the tab brought to the foreground.',
       'Wrap clicks that should open a tab/window in await tab.solwright.expectPopup(async () => locator.click()); then claim result.targetDelta.opened[0].targetId with browser.tabs.claim(...) only if the popup was not already selected.',
-      'Use tab.playwright.evaluate/locator/frameLocator/getByRole/getByText/waitForLoadState/waitForURL for compact route crawls, form audits, iframe work, and deterministic DOM work.',
-      'Locators traverse open shadow roots, locator.click/fill/type/press auto-scroll matching elements into view, and locator.scrollIntoViewIfNeeded() is available when scroll position matters.',
+      'Use tab.playwright.evaluate/locator/frameLocator/getByRole/getByText/waitForLoadState/waitForURL and tab.playwright.mouse/page.mouse for compact route crawls, form audits, iframe work, deterministic DOM work, and common Playwright mouse-move/click/wheel scripts.',
+      'Locators traverse open shadow roots, locator.click/hover/fill/clear/replaceText/type/press auto-scroll matching elements into view, and locator.scrollIntoViewIfNeeded() is available when scroll position matters.',
       'For visible controls in shadow-root, iframe, or scroll-heavy pages, try role/text locators first and only fall back to custom DOM topology probing when the locator fails.',
       'Use the observation and locator helpers to act directly; avoid spending a turn narrating DOM-topology guesses before acting.',
       'Use tab.goto(url) for in-tab navigation after browser_navigate or browser.tabs.open has selected an agent browser target; use browser_navigate when starting from full-screen chat.',
@@ -100,8 +100,8 @@ const BROWSER_HARNESS_TOOL_DEFINITIONS_RAW: Omit<ToolDefinition, 'label'>[] = [
       'Use globalThis.* for cached selectors, page summaries, helper functions, or workflow state that should survive the next browser_run call.',
       'After native actions or browser_run cells, inspect targetDelta/delta/observation before adding screenshot/wait churn.',
       'For browser-owned password/autofill suggestions, use tab.autofill.state/trigger/accept/dismiss or tab.passwords.fillBestMatch; do not select native popup rows with keyboard choreography or coordinates.',
-      'Use tab.screenshot(), tab.dom_cua, or tab.cua.click/drag only when visible UI fidelity or native input matters.',
-      'Do not return hidden input values, password values, cookies, auth codes, or tokens from page.evaluate; use page.safeDomSummary() or return labels/types/names only.',
+      'Use locator.hover() for hover-revealed controls and locator.clear()/replaceText() for rich text/contenteditable editors before falling back to tab.cua keyboard choreography.',
+      'Do not return hidden input values, password values, cookies, auth codes, storage secrets, or tokens from page.evaluate; use page.safeDomSummary() or return labels/types/names only. Page-eval storage globals stay blocked; use tab.storage.indexedDB.listDatabases/describeDatabase/sampleStore({ indexName?, key?, keyRange?, fields?, limit? }) for bounded current-origin IndexedDB metadata and projected samples when needed.',
     ],
     parameters: BrowserRunParams,
     prepareArguments: prepareBrowserRunArguments,
