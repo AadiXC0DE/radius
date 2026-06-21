@@ -164,13 +164,27 @@ class FakeDebugger extends EventEmitter {
       case 'Runtime.callFunctionOn': {
         assert.equal(params.objectId, 'object-issue-1')
         assert.equal(params.returnByValue, true)
-        assert.deepEqual((params.arguments as Array<{ value: unknown }>)[0]?.value, ['id', 'title', 'nested.state'])
+        assert.deepEqual((params.arguments as Array<{ value: unknown }>)[0]?.value, [
+          'id',
+          'title',
+          'author',
+          'authorId',
+          'authorName',
+          'authority',
+          'authoredAt',
+          'nested.state',
+        ])
         return {
           result: {
             type: 'object',
             value: {
               id: 'ISSUE-0',
               title: 'Fix hover menus',
+              author: 'Michael',
+              authorId: 'user-1',
+              authorName: 'Michael Klikushin',
+              authority: 'workspace-owner',
+              authoredAt: '2026-06-21T05:00:00Z',
               'nested.state': 'Done',
             },
           },
@@ -546,14 +560,35 @@ test('tab.storage.indexedDB exposes current-origin bounded metadata and redacted
     indexName: 'byState',
     key: 'Done',
     limit: 200,
-    fields: ['id', 'title', 'authToken', 'nested.state'],
+    fields: [
+      'id',
+      'title',
+      'author',
+      'authorId',
+      'authorName',
+      'authority',
+      'authoredAt',
+      'authToken',
+      'sessionId',
+      'csrfToken',
+      'apiKey',
+      'nested.state',
+    ],
   })
   assert.equal(sample.limit, 50)
   assert.equal(sample.hasMore, true)
   assert.equal(sample.returnedCount, 1)
   const [entry] = sample.entries as Array<{ value: Record<string, unknown> }>
   assert.deepEqual(entry.value.authToken, { redacted: true })
+  assert.deepEqual(entry.value.sessionId, { redacted: true })
+  assert.deepEqual(entry.value.csrfToken, { redacted: true })
+  assert.deepEqual(entry.value.apiKey, { redacted: true })
   assert.deepEqual(entry.value.title, { type: 'string', charCount: 15, preview: 'Fix hover menus' })
+  assert.deepEqual(entry.value.author, { type: 'string', charCount: 7, preview: 'Michael' })
+  assert.deepEqual(entry.value.authorId, { type: 'string', charCount: 6, preview: 'user-1' })
+  assert.deepEqual(entry.value.authorName, { type: 'string', charCount: 17, preview: 'Michael Klikushin' })
+  assert.deepEqual(entry.value.authority, { type: 'string', charCount: 15, preview: 'workspace-owner' })
+  assert.deepEqual(entry.value.authoredAt, { type: 'string', charCount: 20, preview: '2026-06-21T05:00:00Z' })
   assert.deepEqual(entry.value['nested.state'], { type: 'string', charCount: 4, preview: 'Done' })
   assert.equal(
     fakeDebugger.commands.some((command) => command.method === 'IndexedDB.requestData' && command.params.securityOrigin === 'https://example.test'),

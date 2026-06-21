@@ -6,7 +6,23 @@ const INDEXEDDB_DEFAULT_SAMPLE_LIMIT = 10
 const INDEXEDDB_MAX_SAMPLE_LIMIT = 50
 const INDEXEDDB_MAX_FIELDS = 20
 const STRING_PREVIEW_LIMIT = 500
-const SENSITIVE_FIELD_PATTERN = /(password|passcode|token|secret|api[-_ ]?key|otp|auth|credential|session|cookie|csrf|bearer|jwt)/i
+const SENSITIVE_FIELD_TOKENS = new Set([
+  'auth',
+  'authorization',
+  'bearer',
+  'cookie',
+  'credential',
+  'credentials',
+  'csrf',
+  'jwt',
+  'otp',
+  'passcode',
+  'password',
+  'secret',
+  'session',
+  'token',
+])
+const SENSITIVE_API_FIELD_TOKENS = new Set(['key', 'secret', 'token'])
 const SECRET_VALUE_PATTERN = /^(?:bearer\s+)?(?:sk-[a-z0-9_-]{20,}|xox[a-z]-[a-z0-9-]{20,}|gh[pousr]_[a-z0-9_]{20,}|eyJ[a-z0-9_-]{20,}\.[a-z0-9_-]{10,}\.[a-z0-9_-]{10,})$/i
 
 type JsonRecord = Record<string, unknown>
@@ -183,8 +199,21 @@ function summarizeRemoteObject(raw: unknown): unknown {
   return summarizeValueShape(remoteObjectValue(raw))
 }
 
+function fieldPathTokens(path: string): string[] {
+  return path
+    .split(/[.[\]\s_-]+/)
+    .flatMap((part) => part
+      .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+      .split(/\s+/))
+    .map((part) => part.trim().toLowerCase())
+    .filter(Boolean)
+}
+
 function sensitivePath(path: string): boolean {
-  return SENSITIVE_FIELD_PATTERN.test(path)
+  const tokens = fieldPathTokens(path)
+  if (tokens.some((token) => SENSITIVE_FIELD_TOKENS.has(token))) return true
+  return tokens.some((token, index) => token === 'api' && SENSITIVE_API_FIELD_TOKENS.has(tokens[index + 1] ?? ''))
 }
 
 function sensitiveStringValue(value: string): boolean {
@@ -333,7 +362,6 @@ async function normalizeDataEntries(wc: WebContents, raw: unknown, fields: strin
   const entries = Array.isArray(result.objectStoreDataEntries) ? result.objectStoreDataEntries : []
   return Promise.all(entries.map(async (entryRaw) => {
     const entry = asRecord(entryRaw)
-    const value = remoteObjectValue(entry.value)
     return {
       key: safeRemoteValue(entry.key, 'key'),
       primaryKey: safeRemoteValue(entry.primaryKey, 'primaryKey'),
