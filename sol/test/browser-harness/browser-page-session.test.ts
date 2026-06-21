@@ -138,21 +138,44 @@ class FakeDebugger extends EventEmitter {
           },
         }
       case 'IndexedDB.requestData':
+        assert.deepEqual(params.keyRange, {
+          lower: { type: 'string', string: 'Done' },
+          upper: { type: 'string', string: 'Done' },
+          lowerOpen: false,
+          upperOpen: false,
+        })
         return {
+          hasMore: true,
           objectStoreDataEntries: [{
             key: { type: 'string', value: 'issue-1' },
             primaryKey: { type: 'number', value: 1 },
             value: {
               type: 'object',
-              value: {
-                id: 'ISSUE-0',
-                title: 'Fix hover menus',
-                authToken: 'secret-token',
-                nested: { state: 'Done' },
+              objectId: 'object-issue-1',
+              description: 'Object',
+              preview: {
+                type: 'object',
+                overflow: true,
+                properties: [{ name: 'id', type: 'string', value: 'ISSUE-0' }],
               },
             },
           }],
         }
+      case 'Runtime.callFunctionOn': {
+        assert.equal(params.objectId, 'object-issue-1')
+        assert.equal(params.returnByValue, true)
+        assert.deepEqual((params.arguments as Array<{ value: unknown }>)[0]?.value, ['id', 'title', 'nested.state'])
+        return {
+          result: {
+            type: 'object',
+            value: {
+              id: 'ISSUE-0',
+              title: 'Fix hover menus',
+              'nested.state': 'Done',
+            },
+          },
+        }
+      }
       default:
         return {}
     }
@@ -507,17 +530,31 @@ test('tab.storage.indexedDB exposes current-origin bounded metadata and redacted
   assert.equal(described.databaseName, 'linear')
   assert.equal(described.objectStoreCount, 1)
 
+  const shapeSample = await indexedDB.sampleStore({
+    databaseName: 'linear',
+    objectStoreName: 'issues',
+    indexName: 'byState',
+    key: 'Done',
+    limit: 1,
+  })
+  const [shapeEntry] = shapeSample.entries as Array<{ value: { keys?: string[] } }>
+  assert.deepEqual(shapeEntry.value.keys, ['id'])
+
   const sample = await indexedDB.sampleStore({
     databaseName: 'linear',
     objectStoreName: 'issues',
+    indexName: 'byState',
+    key: 'Done',
     limit: 200,
     fields: ['id', 'title', 'authToken', 'nested.state'],
   })
   assert.equal(sample.limit, 50)
+  assert.equal(sample.hasMore, true)
   assert.equal(sample.returnedCount, 1)
   const [entry] = sample.entries as Array<{ value: Record<string, unknown> }>
   assert.deepEqual(entry.value.authToken, { redacted: true })
   assert.deepEqual(entry.value.title, { type: 'string', charCount: 15, preview: 'Fix hover menus' })
+  assert.deepEqual(entry.value['nested.state'], { type: 'string', charCount: 4, preview: 'Done' })
   assert.equal(
     fakeDebugger.commands.some((command) => command.method === 'IndexedDB.requestData' && command.params.securityOrigin === 'https://example.test'),
     true,

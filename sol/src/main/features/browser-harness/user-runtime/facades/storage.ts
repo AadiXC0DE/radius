@@ -29,6 +29,56 @@ function clampLimit(value: unknown): number {
   return Math.max(1, Math.min(Math.round(candidate), INDEXEDDB_MAX_SAMPLE_LIMIT))
 }
 
+function normalizeIndexedDbKey(value: unknown): JsonRecord {
+  if (typeof value === 'string') return { type: 'string', string: value }
+  if (typeof value === 'number' && Number.isFinite(value)) return { type: 'number', number: value }
+  if (Array.isArray(value)) return { type: 'array', array: value.map(normalizeIndexedDbKey) }
+  const record = asRecord(value)
+  switch (record.type) {
+    case 'string':
+      if (typeof record.string === 'string') return { type: 'string', string: record.string }
+      break
+    case 'number': {
+      const number = finiteNumber(record.number)
+      if (number !== null) return { type: 'number', number }
+      break
+    }
+    case 'date': {
+      const date = finiteNumber(record.date)
+      if (date !== null) return { type: 'date', date }
+      break
+    }
+    case 'array':
+      if (Array.isArray(record.array)) return { type: 'array', array: record.array.map(normalizeIndexedDbKey) }
+      break
+  }
+  throw new Error('tab.storage.indexedDB key values must be strings, numbers, arrays, or CDP IndexedDB key objects.')
+}
+
+function normalizeIndexedDbKeyRange(value: unknown): JsonRecord {
+  const record = asRecord(value)
+  const out: JsonRecord = {}
+  if ('lower' in record) out.lower = normalizeIndexedDbKey(record.lower)
+  if ('upper' in record) out.upper = normalizeIndexedDbKey(record.upper)
+  if (!('lower' in out) && !('upper' in out)) {
+    throw new Error('tab.storage.indexedDB keyRange requires a lower or upper bound.')
+  }
+  out.lowerOpen = record.lowerOpen === true
+  out.upperOpen = record.upperOpen === true
+  return out
+}
+
+function exactIndexedDbKeyRange(value: unknown): JsonRecord {
+  const key = normalizeIndexedDbKey(value)
+  return { lower: key, upper: key, lowerOpen: false, upperOpen: false }
+}
+
+function buildIndexedDbKeyRange(input: JsonRecord): JsonRecord | null {
+  if ('keyRange' in input) return normalizeIndexedDbKeyRange(input.keyRange)
+  if ('key' in input) return exactIndexedDbKeyRange(input.key)
+  return null
+}
+
 function currentHttpOrigin(wc: WebContents): string {
   let parsed: URL
   try {
@@ -103,6 +153,36 @@ function remoteObjectValue(raw: unknown): unknown {
   return null
 }
 
+function remoteObjectId(raw: unknown): string | null {
+  const record = asRecord(raw)
+  return typeof record.objectId === 'string' ? record.objectId : null
+}
+
+function summarizeRemoteObject(raw: unknown): unknown {
+  const record = asRecord(raw)
+  if ('value' in record || typeof record.unserializableValue === 'string') {
+    return summarizeValueShape(remoteObjectValue(raw))
+  }
+  const preview = asRecord(record.preview)
+  const previewProperties = Array.isArray(preview.properties) ? preview.properties : []
+  if (previewProperties.length > 0) {
+    return {
+      type: typeof record.type === 'string' ? record.type : 'object',
+      subtype: typeof record.subtype === 'string' ? record.subtype : undefined,
+      className: typeof record.className === 'string' ? record.className : undefined,
+      keys: previewProperties
+        .map((propertyRaw) => {
+          const property = asRecord(propertyRaw)
+          return typeof property.name === 'string' && !sensitivePath(property.name) ? property.name : null
+        })
+        .filter((name): name is string => Boolean(name))
+        .slice(0, 50),
+      overflow: preview.overflow === true,
+    }
+  }
+  return summarizeValueShape(remoteObjectValue(raw))
+}
+
 function sensitivePath(path: string): boolean {
   return SENSITIVE_FIELD_PATTERN.test(path)
 }
@@ -160,6 +240,58 @@ function projectFields(value: unknown, fields: string[]): JsonRecord {
   return projected
 }
 
+function initializeProjectedFields(fields: string[]): { projected: JsonRecord, safeFields: string[] } {
+  const projected: JsonRecord = {}
+  const safeFields: string[] = []
+  for (const field of fields) {
+    if (sensitivePath(field)) {
+      projected[field] = { redacted: true }
+    } else {
+      safeFields.push(field)
+    }
+  }
+  return { projected, safeFields }
+}
+
+function mergeProjectedValues(base: JsonRecord, values: unknown, fields: string[]): JsonRecord {
+  const record = asRecord(values)
+  for (const field of fields) {
+    base[field] = summarizeValueShape(record[field])
+  }
+  return base
+}
+
+async function projectRemoteObjectFields(wc: WebContents, raw: unknown, fields: string[]): Promise<JsonRecord> {
+  const { projected, safeFields } = initializeProjectedFields(fields)
+  if (safeFields.length === 0) return projected
+
+  const objectId = remoteObjectId(raw)
+  if (objectId) {
+    const result = asRecord(await getBrowserPageSession(wc).send('Runtime.callFunctionOn', {
+      objectId,
+      functionDeclaration: `function(fields) {
+        const read = (root, path) => {
+          let value = root;
+          for (const segment of String(path).split('.').filter(Boolean)) {
+            if (value == null || (typeof value !== 'object' && typeof value !== 'function')) return undefined;
+            value = value[segment];
+          }
+          return value;
+        };
+        const out = {};
+        for (const field of fields) out[field] = read(this, field);
+        return out;
+      }`,
+      arguments: [{ value: safeFields }],
+      returnByValue: true,
+    }))
+    const callResult = remoteObjectValue(result.result)
+    return mergeProjectedValues(projected, callResult, safeFields)
+  }
+
+  return { ...projected, ...projectFields(remoteObjectValue(raw), safeFields) }
+}
+
 function safeRemoteValue(raw: unknown, path: string): unknown {
   if (sensitivePath(path)) return { redacted: true }
   return summarizeValueShape(remoteObjectValue(raw))
@@ -196,18 +328,18 @@ function normalizeDatabaseDescription(raw: unknown, origin: string, databaseName
   }
 }
 
-function normalizeDataEntries(raw: unknown, fields: string[]): JsonRecord[] {
+async function normalizeDataEntries(wc: WebContents, raw: unknown, fields: string[]): Promise<JsonRecord[]> {
   const result = asRecord(raw)
   const entries = Array.isArray(result.objectStoreDataEntries) ? result.objectStoreDataEntries : []
-  return entries.map((entryRaw) => {
+  return Promise.all(entries.map(async (entryRaw) => {
     const entry = asRecord(entryRaw)
     const value = remoteObjectValue(entry.value)
     return {
       key: safeRemoteValue(entry.key, 'key'),
       primaryKey: safeRemoteValue(entry.primaryKey, 'primaryKey'),
-      value: fields.length > 0 ? projectFields(value, fields) : summarizeValueShape(value),
+      value: fields.length > 0 ? await projectRemoteObjectFields(wc, entry.value, fields) : summarizeRemoteObject(entry.value),
     }
-  })
+  }))
 }
 
 export function createBrowserRunStorageFacade(options: { wc: WebContents }): Record<string, unknown> {
@@ -236,6 +368,7 @@ export function createBrowserRunStorageFacade(options: { wc: WebContents }): Rec
       const skipCount = Math.max(0, Math.round(finiteNumber(record.skip) ?? finiteNumber(record.skipCount) ?? 0))
       const limit = clampLimit(record.limit)
       const fields = normalizeFields(record.fields)
+      const keyRange = buildIndexedDbKeyRange(record)
       const params: JsonRecord = {
         securityOrigin: origin,
         databaseName,
@@ -244,15 +377,19 @@ export function createBrowserRunStorageFacade(options: { wc: WebContents }): Rec
         pageSize: limit,
       }
       if (indexName) params.indexName = indexName
+      if (keyRange) params.keyRange = keyRange
       const result = await sendIndexedDb(wc, 'IndexedDB.requestData', params)
-      const entries = normalizeDataEntries(result, fields)
+      const resultRecord = asRecord(result)
+      const entries = await normalizeDataEntries(wc, result, fields)
       return {
         origin,
         databaseName,
         objectStoreName,
         ...(indexName ? { indexName } : {}),
+        keyRangeApplied: Boolean(keyRange),
         skipCount,
         limit,
+        hasMore: resultRecord.hasMore === true,
         returnedCount: entries.length,
         fields,
         entries,

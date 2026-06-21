@@ -101,7 +101,7 @@ const BROWSER_HARNESS_TOOL_DEFINITIONS_RAW: Omit<ToolDefinition, 'label'>[] = [
       'After native actions or browser_run cells, inspect targetDelta/delta/observation before adding screenshot/wait churn.',
       'For browser-owned password/autofill suggestions, use tab.autofill.state/trigger/accept/dismiss or tab.passwords.fillBestMatch; do not select native popup rows with keyboard choreography or coordinates.',
       'Use locator.hover() for hover-revealed controls and locator.clear()/replaceText() for rich text/contenteditable editors before falling back to tab.cua keyboard choreography.',
-      'Do not return hidden input values, password values, cookies, auth codes, storage secrets, or tokens from page.evaluate; use page.safeDomSummary() or return labels/types/names only. Page-eval storage globals stay blocked; use tab.storage.indexedDB.listDatabases/describeDatabase/sampleStore for bounded current-origin IndexedDB metadata/samples when needed.',
+      'Do not return hidden input values, password values, cookies, auth codes, storage secrets, or tokens from page.evaluate; use page.safeDomSummary() or return labels/types/names only. Page-eval storage globals stay blocked; use tab.storage.indexedDB.listDatabases/describeDatabase/sampleStore({ indexName?, key?, keyRange?, fields?, limit? }) for bounded current-origin IndexedDB metadata and projected samples when needed.',
     ],
     parameters: BrowserRunParams,
     prepareArguments: prepareBrowserRunArguments,
