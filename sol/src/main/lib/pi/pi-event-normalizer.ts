@@ -77,6 +77,7 @@ export type PiRawEvent = Record<string, unknown> & {
 export type PiEventNormalizationRun = {
   runId: string
   assistantTextByKey: Map<string, string>
+  assistantTextContentIndicesByMessageKey?: Map<string, Set<number>>
   finalAssistantTextByKey?: Map<string, string>
   aborted: boolean
   chatMode?: BrowserShellChatMode
@@ -122,6 +123,12 @@ function extractMessageText(message: PiMessage | undefined): string {
     .join('')
 }
 
+function extractMessageTextAtContentIndex(message: PiMessage | undefined, contentIndex: number | undefined): string {
+  if (contentIndex === undefined) return extractMessageText(message)
+  const part = message?.content?.[contentIndex]
+  return part?.type === 'text' && typeof part.text === 'string' ? part.text : ''
+}
+
 function providerTransportFailureMessage(message: PiMessage | undefined): string | null {
   if (message?.stopReason !== 'error') return null
   const diagnostic = message.diagnostics?.find((item) => item?.type === 'provider_transport_failure')
@@ -160,6 +167,69 @@ function getMessageKey(message: PiMessage | undefined): string {
   if (message?.responseId) return message.responseId
   if (message?.timestamp || message?.model) return `${message.timestamp ?? 'no-time'}:${message.model ?? 'no-model'}`
   return 'assistant'
+}
+
+function getContentIndex(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined
+}
+
+function getAssistantMessageEventContentIndex(event: Record<string, unknown> | undefined): number | undefined {
+  return getContentIndex(event?.contentIndex)
+}
+
+function getMessageBlockKey(message: PiMessage | undefined, contentIndex: number | undefined): string {
+  const messageKey = getMessageKey(message)
+  return contentIndex === undefined ? messageKey : `${messageKey}:content:${contentIndex}`
+}
+
+function rememberTextContentIndex(
+  run: PiEventNormalizationRun,
+  message: PiMessage | undefined,
+  contentIndex: number | undefined,
+): void {
+  if (contentIndex === undefined) return
+  const messageKey = getMessageKey(message)
+  const contentIndicesByMessageKey = run.assistantTextContentIndicesByMessageKey ?? new Map<string, Set<number>>()
+  run.assistantTextContentIndicesByMessageKey = contentIndicesByMessageKey
+  const contentIndices = contentIndicesByMessageKey.get(messageKey) ?? new Set<number>()
+  contentIndices.add(contentIndex)
+  contentIndicesByMessageKey.set(messageKey, contentIndices)
+}
+
+function getRememberedTextContentIndices(
+  run: PiEventNormalizationRun,
+  message: PiMessage | undefined,
+): number[] {
+  const messageKey = getMessageKey(message)
+  return [...(run.assistantTextContentIndicesByMessageKey?.get(messageKey) ?? [])].sort((a, b) => a - b)
+}
+
+function getTextContentIndices(message: PiMessage | undefined): number[] {
+  if (!message?.content?.length) return []
+  const indices: number[] = []
+  for (const [index, part] of message.content.entries()) {
+    if (part.type === 'text' && typeof part.text === 'string' && part.text) {
+      indices.push(index)
+    }
+  }
+  return indices
+}
+
+function getFinalAssistantTextBlocks(
+  run: PiEventNormalizationRun,
+  message: PiMessage | undefined,
+): Array<{ key: string; rawText: string }> {
+  const rememberedContentIndices = getRememberedTextContentIndices(run, message)
+  if (rememberedContentIndices.length === 0) {
+    return [{ key: getMessageKey(message), rawText: extractMessageText(message) }]
+  }
+
+  const messageTextIndices = getTextContentIndices(message)
+  const contentIndices = messageTextIndices.length ? messageTextIndices : rememberedContentIndices
+  return contentIndices.map((contentIndex) => ({
+    key: getMessageBlockKey(message, contentIndex),
+    rawText: extractMessageTextAtContentIndex(message, contentIndex),
+  }))
 }
 
 function stripMemoryCitationDelta(run: PiEventNormalizationRun, delta: string): string {
@@ -489,6 +559,38 @@ function buildPiAssistantEvent(
   }]
 }
 
+function appendPiAssistantTextDelta(
+  run: PiEventNormalizationRun,
+  key: string,
+  delta: string,
+): string {
+  if (!delta) return ''
+  const previous = run.assistantTextByKey.get(key) ?? ''
+  run.assistantTextByKey.set(key, `${previous}${delta}`)
+  return delta
+}
+
+function applyPiAssistantTextSnapshot(
+  run: PiEventNormalizationRun,
+  key: string,
+  incoming: string,
+): string {
+  const previous = run.assistantTextByKey.get(key) ?? ''
+  if (!previous) {
+    run.assistantTextByKey.set(key, incoming)
+    return incoming
+  }
+  if (incoming === previous) return ''
+  if (incoming.startsWith(previous)) {
+    run.assistantTextByKey.set(key, incoming)
+    return incoming.slice(previous.length)
+  }
+  if (previous.startsWith(incoming)) return ''
+
+  run.assistantTextByKey.set(key, incoming)
+  return ''
+}
+
 function normalizePiPlanModeTextDelta(
   raw: PiRawEvent,
   run: PiEventNormalizationRun,
@@ -536,6 +638,7 @@ function normalizePiPlanModeTextSnapshot(
 ): AgentEvent[] {
   const previous = run.assistantTextByKey.get(key) ?? ''
   if (text === previous) return []
+  if (previous.startsWith(text)) return []
   run.assistantTextByKey.set(key, text)
   if (text.startsWith(previous)) {
     return normalizePiPlanModeTextDelta(raw, run, key, text.slice(previous.length), timestampMs)
@@ -584,18 +687,19 @@ function normalizePiPlanModeFinalAssistantMessage(
   message: PiMessage,
   timestampMs: number,
 ): AgentEvent[] {
-  const rawText = extractMessageText(message)
-  const { text, threadIds, memoryCitation } = splitMemoryCitationFromText(rawText)
-  if (!text) return []
-  return normalizePiPlanModeFinalMessage(
-    raw,
-    run,
-    getMessageKey(message),
-    text,
-    timestampMs,
-    threadIds,
-    memoryCitation,
-  )
+  return getFinalAssistantTextBlocks(run, message).flatMap(({ key, rawText }) => {
+    const { text, threadIds, memoryCitation } = splitMemoryCitationFromText(rawText)
+    if (!text) return []
+    return normalizePiPlanModeFinalMessage(
+      raw,
+      run,
+      key,
+      text,
+      timestampMs,
+      threadIds,
+      memoryCitation,
+    )
+  })
 }
 
 export function normalizePiEvent(raw: PiRawEvent, run: PiEventNormalizationRun): AgentEvent[] {
@@ -642,37 +746,55 @@ export function normalizePiEvent(raw: PiRawEvent, run: PiEventNormalizationRun):
       if (messageEvent?.type === 'text_delta' && typeof messageEvent.delta === 'string') {
         const delta = stripMemoryCitationDelta(run, messageEvent.delta)
         if (!delta) return []
+        const contentIndex = getAssistantMessageEventContentIndex(messageEvent)
+        rememberTextContentIndex(run, eventRaw.message, contentIndex)
+        const key = getMessageBlockKey(eventRaw.message, contentIndex)
+        const textDelta = appendPiAssistantTextDelta(run, key, delta)
+        if (!textDelta) return []
         if (run.chatMode === 'plan') {
-          const key = getMessageKey(eventRaw.message)
-          const text = `${run.assistantTextByKey.get(key) ?? ''}${delta}`
-          run.assistantTextByKey.set(key, text)
-          return normalizePiPlanModeTextDelta(eventRaw, run, key, delta, timestampMs)
+          return normalizePiPlanModeTextDelta(eventRaw, run, key, textDelta, timestampMs)
         }
         return [{
           ...base,
           type: 'assistant',
-          text: delta,
-          modelCallId: getMessageKey(eventRaw.message),
+          text: textDelta,
+          modelCallId: key,
           isFinal: false,
         }]
       }
 
-      const rawText = extractMessageText(eventRaw.message)
+      if (messageEvent?.type === 'text_start') {
+        rememberTextContentIndex(run, eventRaw.message, getAssistantMessageEventContentIndex(messageEvent))
+        return []
+      }
+
+      if (messageEvent?.type === 'text_end') {
+        const contentIndex = getAssistantMessageEventContentIndex(messageEvent)
+        rememberTextContentIndex(run, eventRaw.message, contentIndex)
+        const rawText = typeof messageEvent.content === 'string'
+          ? messageEvent.content
+          : extractMessageTextAtContentIndex(eventRaw.message, contentIndex)
+        const { text } = splitMemoryCitationFromText(rawText)
+        if (text) run.assistantTextByKey.set(getMessageBlockKey(eventRaw.message, contentIndex), text)
+        return []
+      }
+
+      const contentIndex = getAssistantMessageEventContentIndex(messageEvent)
+      rememberTextContentIndex(run, eventRaw.message, contentIndex)
+      const rawText = extractMessageTextAtContentIndex(eventRaw.message, contentIndex)
       const { text, threadIds, memoryCitation } = splitMemoryCitationFromText(rawText)
       if (!text) return []
-      const key = getMessageKey(eventRaw.message)
-      const previous = run.assistantTextByKey.get(key) ?? ''
-      run.assistantTextByKey.set(key, text)
-      if (text === previous) return []
+      const key = getMessageBlockKey(eventRaw.message, contentIndex)
       if (run.chatMode === 'plan') {
-        run.assistantTextByKey.set(key, previous)
         return normalizePiPlanModeTextSnapshot(eventRaw, run, key, text, timestampMs)
       }
+      const textDelta = applyPiAssistantTextSnapshot(run, key, text)
+      if (!textDelta) return []
       return [{
         ...base,
         raw: { ...base.raw, __memoryThreadIds: threadIds },
         type: 'assistant',
-        text,
+        text: textDelta,
         modelCallId: key,
         isFinal: false,
         ...(memoryCitation ? { memoryCitation } : {}),
@@ -681,31 +803,23 @@ export function normalizePiEvent(raw: PiRawEvent, run: PiEventNormalizationRun):
 
     case 'message_end': {
       if (eventRaw.message?.role !== 'assistant') return []
-      const rawText = extractMessageText(eventRaw.message)
-      const { text, threadIds, memoryCitation } = splitMemoryCitationFromText(rawText)
-      if (!text) return []
-      const key = getMessageKey(eventRaw.message)
-      run.assistantTextByKey.set(key, text)
       if (run.chatMode === 'plan') {
-        return normalizePiPlanModeFinalMessage(
-          eventRaw,
-          run,
-          key,
-          text,
-          timestampMs,
-          threadIds,
-          memoryCitation,
-        )
+        return normalizePiPlanModeFinalAssistantMessage(eventRaw, run, eventRaw.message, timestampMs)
       }
-      return [{
-        ...base,
-        raw: { ...base.raw, __memoryThreadIds: threadIds },
-        type: 'assistant',
-        text,
-        modelCallId: key,
-        isFinal: true,
-        ...(memoryCitation ? { memoryCitation } : {}),
-      }]
+      return getFinalAssistantTextBlocks(run, eventRaw.message).flatMap(({ key, rawText }) => {
+        const { text, threadIds, memoryCitation } = splitMemoryCitationFromText(rawText)
+        if (!text) return []
+        run.assistantTextByKey.set(key, text)
+        return [{
+          ...base,
+          raw: { ...base.raw, __memoryThreadIds: threadIds },
+          type: 'assistant',
+          text,
+          modelCallId: key,
+          isFinal: true,
+          ...(memoryCitation ? { memoryCitation } : {}),
+        }]
+      })
     }
 
     case 'tool_execution_start': {
