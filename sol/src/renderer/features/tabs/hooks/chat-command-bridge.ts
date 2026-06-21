@@ -947,6 +947,7 @@ export function installChatCommandBridge(
         metadata: {
           provider: session.context.runtime.provider,
           model: session.context.runtime.model,
+          ...(command.clientMessageId ? { clientMessageId: command.clientMessageId } : {}),
           // Mark as a steer (matches use-chat-send.ts) so the transcript treats
           // it as an intra-turn user entry: rendered INLINE within the active
           // turn's agent content at the right position, and — crucially —
@@ -1032,6 +1033,7 @@ export function installChatCommandBridge(
       metadata: {
         provider: session.context.runtime.provider,
         model: session.context.runtime.model,
+        ...(command.clientMessageId ? { clientMessageId: command.clientMessageId } : {}),
         ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),
         ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
       },

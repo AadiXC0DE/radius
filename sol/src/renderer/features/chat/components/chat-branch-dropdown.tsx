@@ -329,7 +329,17 @@ export function ChatBranchDropdown({
 
     const requestId = nextRequestId()
     activeOperationRequestIdRef.current = requestId
-    const nextStatus = await window.browserShell.projectGit.createAndCheckoutBranch({ projectPath, branchName })
+    let nextStatus: ProjectGitStatusResponse
+    try {
+      nextStatus = await window.browserShell.projectGit.createAndCheckoutBranch({ projectPath, branchName })
+    } catch (error) {
+      if (activeOperationRequestIdRef.current !== requestId) return
+      activeOperationRequestIdRef.current = 0
+      setPendingCreateBranchName(null)
+      setPendingBranchName(null)
+      setBranchError(error instanceof Error ? error.message : 'Unable to create branch.')
+      return
+    }
     if (activeOperationRequestIdRef.current !== requestId) return
     activeOperationRequestIdRef.current = 0
     setPendingCreateBranchName(null)

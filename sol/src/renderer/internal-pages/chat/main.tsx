@@ -14,6 +14,7 @@ import { ChevronDown, GitBranch, Plus, X } from 'lucide-react'
 
 import {
   CHAT_PAGE,
+  NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH,
   type ChatPageCommand,
   type ChatPageSnapshot,
   type NewtabTabSnapshot,
@@ -93,8 +94,10 @@ import {
   ACCEPTED_BROWSER_SHELL_IMAGE_TYPES,
   buildChatInputAttachmentFeature,
   materializeImageAttachmentsForSend,
+  persistImageAttachmentDataUrls,
   stripTransientAttachmentData,
   useBrowserShellImageAttachments,
+  useBrowserShellMessageAttachmentPreviews,
 } from '@renderer/features/chat/input/browser-shell-image-attachments'
 import {
   descriptorToTabAttachment,
@@ -112,7 +115,6 @@ import {
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import { debugChatSend, warnChatSend } from '@renderer/features/chat/debug/chat-send-debug-log'
 import { ProjectGitBlockedCheckoutModal } from '@renderer/features/project-git/components/project-git-blocked-checkout-modal'
-import { ProjectGitBranchMenu } from '@renderer/features/project-git/components/project-git-branch-menu'
 import { ProjectGitCommitCheckoutModal } from '@renderer/features/project-git/components/project-git-commit-checkout-modal'
 import { ProjectGitCreateBranchModal } from '@renderer/features/project-git/components/project-git-create-branch-modal'
 import {
@@ -125,6 +127,7 @@ import {
   workspaceMetadataWithFallback,
 } from '@renderer/features/workspaces/lib/workspace-metadata'
 import { ProjectDropdown } from '../newtab/components/project-dropdown'
+import { ProjectGitBranchMenuPortal } from '../newtab/components/project-git-branch-menu-portal'
 import { logNewtabSplitDebug, summarizeDebugElement } from '../newtab/debug-log'
 import { SolLogoMark } from '../shared/SolLogoMark'
 import { useInternalPageMenuState } from '../shared/use-internal-page-menu-state'
@@ -136,6 +139,12 @@ import {
   saveChatPageState,
   type PersistedQueuedComposerMessage,
 } from './chat-page-state'
+import {
+  getChatMessageText,
+  getConfirmedUserMessageIds,
+  isPendingUserMessageConfirmed,
+  type PendingUserMessage,
+} from './pending-user-message-reconciliation'
 import { installSolCoreSurfaceBrowserShellShim } from '@renderer/features/sol-core-surfaces/browser-shell-shim'
 import '@renderer/shared/styles/browser-shell.css'
 
@@ -146,10 +155,6 @@ const EMPTY_CHAT_MESSAGES: readonly ChatMessage[] = []
 const EMPTY_AGENT_RUNS: AgentRunEntry[] = []
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
 const BRANCH_TRIGGER_LABEL_FALLBACK = 'Choose a branch'
-const BRANCH_MENU_WIDTH = 296
-const BRANCH_MENU_HEIGHT = 286
-const MENU_VIEWPORT_PADDING = 8
-const MENU_VERTICAL_GAP = 6
 
 type DefaultBrowserPromptState = 'visible' | 'pending' | 'dismissed'
 type ChatProjectAttachment = NewtabTabSnapshot['projectAttachment']
@@ -240,16 +245,6 @@ installSolCoreSurfaceBrowserShellShim()
 
 document.documentElement.dataset.page = 'chat'
 
-type PendingUserMessage = {
-  id: string
-  text: string
-  htmlContent?: string
-  createdAt: number
-  imageAttachments: ChatAttachment[]
-  providerId?: string
-  modelId?: string
-}
-
 type QueuedComposerMessage = {
   id: string
   text: string
@@ -318,20 +313,6 @@ function createClientMessageId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
-function clampMenuPosition(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), Math.max(min, max))
-}
-
-function getMessageText(message: ChatMessage): string {
-  const textParts: string[] = []
-  for (const part of message.parts ?? []) {
-    if (part?.type === 'text' && typeof (part as { text?: unknown }).text === 'string') {
-      textParts.push((part as { text: string }).text)
-    }
-  }
-  return textParts.join('\n')
-}
-
 function buildFallbackAgentRuns(messages: readonly ChatMessage[], isStreaming: boolean): AgentRunEntry[] {
   let currentTurnIndex = -1
   const runs: AgentRunEntry[] = []
@@ -341,7 +322,7 @@ function buildFallbackAgentRuns(messages: readonly ChatMessage[], isStreaming: b
       return
     }
     if (message.role !== 'assistant') return
-    const text = getMessageText(message).trim()
+    const text = getChatMessageText(message).trim()
     if (!text) return
 
     const runId = typeof message.metadata?.runId === 'string'
@@ -376,10 +357,10 @@ function pendingMessageToEntry(
   baseTurnIndex: number,
 ): UserMessageEntry {
   return {
-    key: message.id,
+    key: message.clientMessageId,
     turnIndex: baseTurnIndex + index,
     messageIndex: baseMessageIndex + index,
-    text: message.htmlContent ?? message.text,
+    text: message.htmlContent ?? message.displayText,
     htmlContent: message.htmlContent,
     contentAsHTML: Boolean(message.htmlContent),
     providerId: message.providerId,
@@ -442,7 +423,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const newtabSnapshotHandlersRef = React.useRef<ChatPageNewtabSnapshotHandlers | null>(null)
   const projectBranchesUpdatedRef = React.useRef<((payload: ProjectGitStatusResponse) => void) | null>(null)
   const attachments = useBrowserShellImageAttachments()
-  const [branchMenuStyle, setBranchMenuStyle] = React.useState<React.CSSProperties | null>(null)
   const { activeMenu, cardRef, portalOwnerId, toggleMenu, closeMenu } = useInternalPageMenuState()
   const logProjectTriggerEvent = React.useCallback((
     event: React.MouseEvent<HTMLButtonElement> | React.PointerEvent<HTMLButtonElement>,
@@ -666,6 +646,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   )
   const surfaceGit = snapshot?.surface?.git
   const recentProjects = newtabGlobalSnapshot.recentProjects
+  const hasAttachedProject = hasProjectAttachment(projectAttachment)
+  const projectAttachmentPath = projectAttachment.projectPath === NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH
+    ? null
+    : projectAttachment.projectPath
+  const composerProjectPath = projectAttachmentPath ?? context?.identity.projectPath ?? null
+  const branchWorkflowProjectPath = composerProjectPath
+    ?? (hasAttachedProject ? NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH : null)
   const {
     branchOptions,
     branchNames,
@@ -691,7 +678,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     closeBlockedCheckout,
     commitAndSwitchBranch,
   } = useProjectBranchWorkflow({
-    projectPath: projectAttachment.projectPath,
+    projectPath: branchWorkflowProjectPath,
     post,
     isBranchMenuOpen: activeMenu === 'branch',
     closeMenu,
@@ -745,25 +732,22 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     terminalHeightPx,
   ])
 
-  const confirmedUserTexts = React.useMemo(() => {
-    const texts = new Set<string>()
-    for (const message of confirmedMessages) {
-      if (message.role !== 'user') continue
-      const text = getMessageText(message).trim()
-      if (text) texts.add(text)
-    }
-    return texts
-  }, [confirmedMessages])
+  const confirmedClientMessageIds = React.useMemo(
+    () => getConfirmedUserMessageIds(confirmedMessages),
+    [confirmedMessages],
+  )
 
   React.useEffect(() => {
-    setPendingUserMessages((current) => current.filter((message) => !confirmedUserTexts.has(message.text)))
-  }, [confirmedUserTexts])
+    setPendingUserMessages((current) =>
+      current.filter((message) => !isPendingUserMessageConfirmed(message, confirmedClientMessageIds)),
+    )
+  }, [confirmedClientMessageIds])
 
   const userMessageEntries = React.useMemo(() => {
     const records = buildUserMessageEntryRecords(confirmedMessages)
     const entries = records.map((record) => record.entry)
     const pendingEntries = pendingUserMessages
-      .filter((message) => !confirmedUserTexts.has(message.text))
+      .filter((message) => !isPendingUserMessageConfirmed(message, confirmedClientMessageIds))
       .map((message, index) => pendingMessageToEntry(
         message,
         index,
@@ -771,7 +755,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         entries.length,
       ))
     return [...entries, ...pendingEntries]
-  }, [confirmedMessages, confirmedUserTexts, pendingUserMessages])
+  }, [confirmedMessages, confirmedClientMessageIds, pendingUserMessages])
 
   const modelOptions = React.useMemo(() => modelsForRuntimeModel(runtime.model), [runtime.model])
   const intelligenceOptions = React.useMemo(
@@ -814,6 +798,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   )
   const transcriptAgentRuns = pendingPermissionSurface.transcriptAgentRuns
   const citationSources = useConversationSources(snapshot?.conversation?.id ?? resolvedChatId)
+  const messageAttachmentPreviewUrls = useBrowserShellMessageAttachmentPreviews(confirmedMessages)
   const providerConnectionStatus = React.useMemo(() => buildProviderConnectionStatus(null), [])
   const visibleError = React.useMemo(() => {
     const errorMessage = snapshot?.session?.errorMessage?.trim()
@@ -834,17 +819,16 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     && !visibleError
     && !pendingPermissionSurface.pendingPermissionItem
   )
-  const shouldRenderStartComposerControls = isStartSurface || isStartTransitioning
-  const hasAttachedProject = hasProjectAttachment(projectAttachment)
+  const shouldUseStartComposerController = isStartSurface || isStartTransitioning
+  const shouldRenderStartComposerControls = isStartSurface || (isStartTransitioning && hasAttachedProject)
   const attachedRecentProject = React.useMemo(
-    () => recentProjects.find((project) => project.path === projectAttachment.projectPath) ?? null,
-    [projectAttachment.projectPath, recentProjects],
+    () => recentProjects.find((project) => project.path === projectAttachmentPath) ?? null,
+    [projectAttachmentPath, recentProjects],
   )
   const projectAttachmentWorkspace = React.useMemo(
     () => workspaceMetadataWithFallback(projectAttachment, attachedRecentProject),
     [attachedRecentProject, projectAttachment],
   )
-  const composerProjectPath = projectAttachment.projectPath ?? context?.identity.projectPath ?? null
   const composerProjectLabel = projectAttachment.projectLabel
     ?? context?.identity.projectLabel
     ?? (composerProjectPath ? getProjectLabel(composerProjectPath) : null)
@@ -900,55 +884,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     refreshBranches()
     toggleMenu('branch')
   }, [refreshBranches, toggleMenu])
-
-  const updateBranchMenuPosition = React.useCallback(() => {
-    if (shouldRenderStartComposerControls) {
-      setBranchMenuStyle({
-        width: BRANCH_MENU_WIDTH,
-        maxHeight: Math.max(72, window.innerHeight - (MENU_VIEWPORT_PADDING * 2)),
-        overflowY: 'auto',
-      })
-      return
-    }
-
-    const trigger = branchTriggerRef.current
-    if (!trigger) {
-      setBranchMenuStyle(null)
-      return
-    }
-
-    const rect = trigger.getBoundingClientRect()
-    const maxHeight = Math.max(72, window.innerHeight - (MENU_VIEWPORT_PADDING * 2))
-    const visibleHeight = Math.min(BRANCH_MENU_HEIGHT, maxHeight)
-    setBranchMenuStyle({
-      position: 'fixed',
-      left: clampMenuPosition(rect.left, MENU_VIEWPORT_PADDING, window.innerWidth - BRANCH_MENU_WIDTH - MENU_VIEWPORT_PADDING),
-      right: 'auto',
-      top: clampMenuPosition(
-        rect.bottom + MENU_VERTICAL_GAP,
-        MENU_VIEWPORT_PADDING,
-        window.innerHeight - visibleHeight - MENU_VIEWPORT_PADDING,
-      ),
-      width: BRANCH_MENU_WIDTH,
-      maxHeight,
-      overflowY: 'auto',
-    })
-  }, [shouldRenderStartComposerControls])
-
-  React.useLayoutEffect(() => {
-    if (activeMenu !== 'branch') {
-      setBranchMenuStyle(null)
-      return undefined
-    }
-
-    updateBranchMenuPosition()
-    window.addEventListener('resize', updateBranchMenuPosition)
-    window.addEventListener('scroll', updateBranchMenuPosition, true)
-    return () => {
-      window.removeEventListener('resize', updateBranchMenuPosition)
-      window.removeEventListener('scroll', updateBranchMenuPosition, true)
-    }
-  }, [activeMenu, updateBranchMenuPosition])
 
   const mentionTabs = React.useMemo<BrowserShellMentionTab[]>(() => {
     const activeTabId = context?.currentBrowserTab?.tabId
@@ -1043,7 +978,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       })
       throw error
     }
-    const seededAttachments = options.imageAttachments ?? []
+    const seededAttachments = await persistImageAttachmentDataUrls(options.imageAttachments ?? [])
     const imageAttachments = [...liveAttachments, ...seededAttachments]
     const imageAttachmentMetadata = stripTransientAttachmentData(imageAttachments)
     const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
@@ -1093,8 +1028,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       setPendingUserMessages((current) => [
         ...current,
         {
-          id: clientMessageId,
-          text: displayText,
+          clientMessageId,
+          displayText,
           htmlContent,
           createdAt: Date.now(),
           imageAttachments: imageAttachmentMetadata,
@@ -1556,10 +1491,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     updateDraft,
   ])
   const visibleComposerController = React.useMemo<ChatComposerController>(
-    () => shouldRenderStartComposerControls
+    () => shouldUseStartComposerController
       ? startComposerDropdownController(composerController)
       : composerController,
-    [composerController, shouldRenderStartComposerControls],
+    [composerController, shouldUseStartComposerController],
   )
 
   const startComposerProjectControls = shouldRenderStartComposerControls ? (
@@ -1618,19 +1553,20 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
               <span>{branchTriggerLabel}</span>
               <ChevronDown size={14} strokeWidth={1.8} />
             </button>
-            {activeMenu === 'branch' ? (
-              <ProjectGitBranchMenu
-                branches={branchOptions}
-                classPrefix="newtab-branch"
-                currentBranch={composerBranchName ?? ''}
-                pendingBranchName={pendingBranchName}
-                style={branchMenuStyle ?? undefined}
-                onSelect={selectBranch}
-                onCreateBranch={openCreateBranch}
-                onClose={closeMenu}
-                onRetry={refreshBranches}
-              />
-            ) : null}
+            <ProjectGitBranchMenuPortal
+              isOpen={activeMenu === 'branch'}
+              triggerRef={branchTriggerRef}
+              branches={branchOptions}
+              classPrefix="newtab-branch"
+              currentBranch={composerBranchName ?? ''}
+              pendingBranchName={pendingBranchName}
+              menuId="branch"
+              portalOwnerId={portalOwnerId}
+              onSelect={selectBranch}
+              onCreateBranch={openCreateBranch}
+              onClose={closeMenu}
+              onRetry={refreshBranches}
+            />
           </div>
         ) : null}
       </div>
@@ -1715,8 +1651,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         },
       })
     },
-    resolveAttachmentUrl: (attachment) => attachment.absolutePath ?? TRANSPARENT_IMAGE_PLACEHOLDER,
-  }), [resolvedChatId, submitText])
+    resolveAttachmentUrl: (attachment) => {
+      if (attachment.id && messageAttachmentPreviewUrls.has(attachment.id)) {
+        return messageAttachmentPreviewUrls.get(attachment.id) ?? TRANSPARENT_IMAGE_PLACEHOLDER
+      }
+      return attachment.absolutePath ?? TRANSPARENT_IMAGE_PLACEHOLDER
+    },
+  }), [messageAttachmentPreviewUrls, resolvedChatId, submitText])
 
   const renderUserMessage = React.useCallback(
     (
@@ -1937,7 +1878,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             error={visibleError}
             onRetry={() => {
               const lastUserMessage = [...confirmedMessages].reverse().find((message) => message.role === 'user')
-              const text = lastUserMessage ? getMessageText(lastUserMessage).trim() : ''
+              const text = lastUserMessage ? getChatMessageText(lastUserMessage).trim() : ''
               if (text) submitText(text)
             }}
             onDismiss={() => setDismissedErrorMessage(visibleError?.message ?? null)}

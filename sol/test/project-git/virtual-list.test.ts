@@ -255,7 +255,7 @@ test('added and deleted files reserve no context lines or gap chips', () => {
 
 test('enumerate hunk stats make the unloaded reservation exact', () => {
   // DEEP_FILE_PATCH's shape: 16 unified rows across 2 hunks, both gapped.
-  const hunkStats = { hunkCount: 2, lineRowCount: 16, separatorCount: 2 }
+  const hunkStats = { patchBytes: 480, hunkCount: 2, lineRowCount: 16, separatorCount: 2 }
   const pending = makeFileEntry({
     additions: 3,
     deletions: 1,

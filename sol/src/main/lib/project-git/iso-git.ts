@@ -240,6 +240,8 @@ export type BranchDiffStatus = 'added' | 'modified' | 'deleted'
 
 /** Exact `-U3` patch shape measured from hunk headers at enumerate time. */
 export interface PatchHunkStats {
+  /** UTF-8 byte length of this file's single-file unified patch section. */
+  patchBytes: number
   /** Number of `@@` hunks in the unified=3 patch. */
   hunkCount: number
   /** Unified-view line rows: additions + deletions + patch context lines. */
@@ -899,6 +901,7 @@ function parsePatchHunkStats(
     if (hunkCount === 0) continue
 
     hunkStatsByPath.set(path, {
+      patchBytes: Buffer.byteLength(section, 'utf8'),
       hunkCount,
       lineRowCount: stats.additions + oldLineTotal,
       // Hidden-gap separators: every between-hunk gap (unified=3 hunks merge
