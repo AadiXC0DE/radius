@@ -84,7 +84,7 @@ function postTerminalToggleToWebContents(webContents: WebContentsHandle | null |
   return true
 }
 
-function NewtabTerminalShortcut({
+function FocusedTerminalShortcut({
   onToggleTerminal,
 }: {
   onToggleTerminal: () => void
@@ -336,8 +336,8 @@ function BrowserCellTopBarBody({
         shortcutsEnabled={cell.isFocused}
         newtabBookmarkItems={newtabBookmarkItems}
       />
-      {newtab && cell.isFocused && canToggleTerminal ? (
-        <NewtabTerminalShortcut onToggleTerminal={handleToggleTerminal} />
+      {cell.isFocused && canToggleTerminal ? (
+        <FocusedTerminalShortcut onToggleTerminal={handleToggleTerminal} />
       ) : null}
     </>
   )

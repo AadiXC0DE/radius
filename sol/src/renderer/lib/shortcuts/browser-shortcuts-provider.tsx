@@ -7,7 +7,10 @@ import React, {
   useRef,
 } from 'react'
 
-import type { BrowserShortcutId } from '@shared/shortcuts/contracts'
+import type {
+  BrowserShortcutId,
+  BrowserShortcutTriggerEvent,
+} from '@shared/shortcuts/contracts'
 import {
   findWebsiteShortcutEntry,
   WEBSITE_KEYBINDING_EVENT,
@@ -38,6 +41,9 @@ import {
 
 type Handler = () => void
 type HandlersMap = Partial<Record<BrowserShortcutId, Handler>>
+
+export const BROWSER_SHORTCUT_UNHANDLED_EVENT = 'browser-shell:shortcut:unhandled'
+export type BrowserShortcutUnhandledEventDetail = BrowserShortcutTriggerEvent
 
 interface ShortcutRegistry {
   /** Latest declarative handlers passed to the provider as `handlers`. */
@@ -88,7 +94,13 @@ export function BrowserShortcutsProvider({
           hasHandler: Boolean(handler),
         })
       }
-      if (!handler) return
+      if (!handler) {
+        window.dispatchEvent(new CustomEvent<BrowserShortcutUnhandledEventDetail>(
+          BROWSER_SHORTCUT_UNHANDLED_EVENT,
+          { detail: event },
+        ))
+        return
+      }
       try {
         if (shouldLogShortcutDebug(event.id)) {
           logShortcutDebug('provider.shortcut.invoke', { id: event.id })

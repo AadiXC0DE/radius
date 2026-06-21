@@ -1,4 +1,8 @@
 import {
+  BROWSER_SHORTCUT_TRIGGER_CHANNEL,
+  type BrowserShortcutTriggerEvent,
+} from '@shared/shortcuts/contracts'
+import {
   SOL_CORE_API_EVENT_CHANNEL,
   SOL_CORE_API_REQUEST_CHANNEL,
   SOL_CORE_API_READY_CHANNEL,
@@ -121,6 +125,23 @@ function toRecord(value: unknown): Record<string, unknown> {
 
 function unwrapBridgePayload(value: unknown): unknown {
   return Array.isArray(value) && value.length === 1 ? value[0] : value
+}
+
+function isBrowserShortcutTriggerEvent(value: unknown): value is BrowserShortcutTriggerEvent {
+  const event = toRecord(value)
+  return typeof event.id === 'string' && event.id.length > 0
+}
+
+function onBrowserShortcutFromContentViewPage(
+  callback: (event: BrowserShortcutTriggerEvent) => void,
+): () => void {
+  const bridge = getBridge()
+  if (!bridge) return () => {}
+  return bridge.onMessage(BROWSER_SHORTCUT_TRIGGER_CHANNEL, (payload: unknown) => {
+    const event = unwrapBridgePayload(payload)
+    if (!isBrowserShortcutTriggerEvent(event)) return
+    callback(event)
+  })
 }
 
 function logChatSendDebug(stage: string, detail: Record<string, unknown> = {}): void {
@@ -813,7 +834,7 @@ export function installSolCoreSurfaceBrowserShellShim(): void {
     ...existingBrowserShell,
     getSettingsPreferences: existingBrowserShell.getSettingsPreferences ?? settingsApi.getPreferences,
     onSettingsPreferencesUpdated: existingBrowserShell.onSettingsPreferencesUpdated ?? settingsApi.onPreferencesUpdated,
-    onBrowserShortcut: existingBrowserShell.onBrowserShortcut ?? (() => () => {}),
+    onBrowserShortcut: existingBrowserShell.onBrowserShortcut ?? onBrowserShortcutFromContentViewPage,
     setKeybindingConflictPolicy: existingBrowserShell.setKeybindingConflictPolicy ?? (() => Promise.resolve()),
     openSettings: existingBrowserShell.openSettings ?? ((options?: { section?: string }) => {
       bridgeOrThrow().postMessage('chat:command', {
