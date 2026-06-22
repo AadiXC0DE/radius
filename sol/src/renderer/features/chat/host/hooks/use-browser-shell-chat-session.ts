@@ -83,6 +83,8 @@ function mergeOptionsWithHostBody<T extends OptionsWithBody>(
       speed: host.runtime.speed,
       browserUrl: host.browserUrl ?? options?.body?.browserUrl,
       currentBrowserTab: host.currentBrowserTab ?? options?.body?.currentBrowserTab,
+      visibleBrowserTabs: host.visibleBrowserTabs?.length ? host.visibleBrowserTabs : options?.body?.visibleBrowserTabs,
+      browserViewContext: host.browserViewContext ?? options?.body?.browserViewContext,
       openBrowserTabs: host.openBrowserTabs.length > 0 ? host.openBrowserTabs : options?.body?.openBrowserTabs,
       agentExecutionMode: host.runtime.agentExecutionMode,
     },

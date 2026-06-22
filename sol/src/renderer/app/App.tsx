@@ -938,7 +938,7 @@ function AppShell() {
         >
           <TwoPaneLayout
             open={!isStandaloneWindow && rightPanelOpen}
-            openStateKey={chatPanel.activeBrowserTabId}
+            openStateKey={chatPanel.activeBrowserViewId}
             mode={chatPanel.mode}
             onOpenChange={(open) => {
               if (open) return

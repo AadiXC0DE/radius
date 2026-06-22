@@ -298,6 +298,14 @@ export interface ChatRequest<TMessage = ChatMessage, TMetadata = ChatMessageMeta
   imageAttachments?: ChatAttachment[]
   browserUrl?: string
   currentBrowserTab?: BrowserTabContext
+  /** Browser tabs currently visible to the user in the active browser view/split. */
+  visibleBrowserTabs?: BrowserTabContext[]
+  browserViewContext?: {
+    id: string
+    slotId?: string
+    focusedBrowserTabId?: number | null
+    visibleBrowserTabIds?: number[]
+  }
   openBrowserTabs?: BrowserTabContext[]
   devServerRunning?: boolean
   devServerUrl?: string

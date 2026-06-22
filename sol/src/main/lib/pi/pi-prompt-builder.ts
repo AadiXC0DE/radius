@@ -158,29 +158,56 @@ function formatTabLine(tab: BrowserTabContext): string {
   return `- ${tab.title} (${tab.url}) [tabId: ${tab.tabId}]`
 }
 
+function isPromptEligibleBrowserTab(tab: BrowserTabContext | undefined): tab is BrowserTabContext {
+  if (!tab) return false
+  const url = tab.url.trim()
+  if (!url) return false
+  // Sol pages (chat, terminal, diffs, etc.) are visible browser surfaces too;
+  // include them when they are attached/visible. Still ignore empty or
+  // browser-shell implementation URLs that do not represent a user-facing page.
+  if (/^browser-shell:\/\//i.test(url)) return false
+  if (/^(about:(blank|newtab)|data:|chrome:|devtools:)/i.test(url)) return false
+  if (/^sol:\/\/newtab(?:[/?#]|$)/i.test(url)) return false
+  return true
+}
+
+function requestOpenBrowserTabs(request: BrowserShellChatStartRequest): BrowserTabContext[] | undefined {
+  const chatRequest = request.request
+  return chatRequest.openBrowserTabs?.length
+    ? chatRequest.openBrowserTabs
+    : request.context.openBrowserTabs
+}
+
+function requestVisibleBrowserTabs(request: BrowserShellChatStartRequest): BrowserTabContext[] | undefined {
+  const chatRequest = request.request
+  return chatRequest.visibleBrowserTabs?.length
+    ? chatRequest.visibleBrowserTabs
+    : request.context.visibleBrowserTabs
+}
+
 function buildBrowserContext(request: BrowserShellChatStartRequest): string | undefined {
   const chatRequest = request.request
-  const currentTab = normalizeTab(chatRequest.currentBrowserTab ?? request.context.currentBrowserTab)
+  const rawCurrentTab = normalizeTab(chatRequest.currentBrowserTab ?? request.context.currentBrowserTab)
     ?? (chatRequest.browserUrl ?? request.context.browserUrl
       ? {
           tabId: 'current-tab',
-          title: 'Active browser tab',
+          title: 'Focused visible tab',
           url: chatRequest.browserUrl ?? request.context.browserUrl ?? '',
         }
       : undefined)
-  const openTabs = chatRequest.openBrowserTabs?.length
-    ? chatRequest.openBrowserTabs
-    : request.context.openBrowserTabs
-  const tabs = dedupeTabs(openTabs ?? [], currentTab)
-  const siblingTabs = currentTab ? tabs.filter((tab) => tab.tabId !== currentTab.tabId) : tabs
-
-  if (!currentTab && siblingTabs.length === 0) return undefined
+  const currentTab = isPromptEligibleBrowserTab(rawCurrentTab) ? rawCurrentTab : undefined
+  const visibleTabs = dedupeTabs(requestVisibleBrowserTabs(request) ?? [], currentTab)
+    .filter(isPromptEligibleBrowserTab)
+  const focusedVisibleTab = currentTab ?? visibleTabs[0]
+  const alsoVisibleTabs = focusedVisibleTab
+    ? visibleTabs.filter((tab) => tab.tabId !== focusedVisibleTab.tabId)
+    : visibleTabs
 
   const agentExecutionMode =
     chatRequest.agentExecutionMode ?? request.context.runtime.agentExecutionMode
   const lines: string[] = [
     '[Browser Context]',
-    'You are working inside Sol, an AI chat sidebar attached to a live browser window.',
+    'You are working inside Sol, an AI chat sidebar attached to the current browser view.',
   ]
 
   if (agentExecutionMode === 'no-project-browsing') {
@@ -189,18 +216,20 @@ function buildBrowserContext(request: BrowserShellChatStartRequest): string | un
     lines.push('The user may reference project files and browser tabs from this chat.')
   }
 
-  if (currentTab) {
-    lines.push('Active tab:')
-    lines.push(formatTabLine(currentTab))
+  if (focusedVisibleTab) {
+    lines.push('Focused visible tab:')
+    lines.push(formatTabLine(focusedVisibleTab))
+  } else {
+    lines.push('No eligible page is currently visible in this browser view.')
   }
 
-  if (siblingTabs.length > 0) {
-    lines.push(`Other open tabs in this window (${siblingTabs.length}):`)
-    for (const tab of siblingTabs.slice(0, 12)) {
+  if (alsoVisibleTabs.length > 0) {
+    lines.push(`Also visible in this browser view (${alsoVisibleTabs.length}):`)
+    for (const tab of alsoVisibleTabs.slice(0, 8)) {
       lines.push(formatTabLine(tab))
     }
-    if (siblingTabs.length > 12) {
-      lines.push(`- ${siblingTabs.length - 12} more open tabs not shown`)
+    if (alsoVisibleTabs.length > 8) {
+      lines.push(`- ${alsoVisibleTabs.length - 8} more visible tabs not shown`)
     }
   }
 
@@ -251,24 +280,44 @@ function clampTabSnippet(
 function buildBrowserTabsAvailableBlock(
   request: BrowserShellChatStartRequest,
 ): string | undefined {
-  const chatRequest = request.request
-  const openTabs = chatRequest.openBrowserTabs?.length
-    ? chatRequest.openBrowserTabs
-    : request.context.openBrowserTabs
+  const openTabs = requestOpenBrowserTabs(request)
   if (!openTabs || openTabs.length === 0) return undefined
-  const lines: string[] = ['[Browser Tabs Available]']
-  for (const tab of openTabs.slice(0, 24)) {
-    const normalized = normalizeTab(tab)
-    if (!normalized) continue
-    lines.push(`- ${normalized.title} (${normalized.url}) [tabId: ${normalized.tabId}]`)
+  const visibleTabIds = new Set<string>()
+  const visibleTabUrls = new Set<string>()
+  for (const rawTab of requestVisibleBrowserTabs(request) ?? []) {
+    const tab = normalizeTab(rawTab)
+    if (!isPromptEligibleBrowserTab(tab)) continue
+    visibleTabIds.add(tab.tabId)
+    visibleTabUrls.add(tab.url)
   }
-  if (openTabs.length > 24) {
-    lines.push(`- ${openTabs.length - 24} more open tabs not shown`)
+  const currentTab = normalizeTab(request.request.currentBrowserTab ?? request.context.currentBrowserTab)
+    ?? (request.request.browserUrl ?? request.context.browserUrl
+      ? {
+          tabId: 'current-tab',
+          title: 'Focused visible tab',
+          url: request.request.browserUrl ?? request.context.browserUrl ?? '',
+        }
+      : undefined)
+  if (isPromptEligibleBrowserTab(currentTab)) {
+    visibleTabIds.add(currentTab.tabId)
+    visibleTabUrls.add(currentTab.url)
+  }
+  const mentionableTabs = dedupeTabs(openTabs)
+    .filter(isPromptEligibleBrowserTab)
+    .filter((tab) => !visibleTabIds.has(tab.tabId) && !visibleTabUrls.has(tab.url))
+  if (mentionableTabs.length === 0) return undefined
+
+  const lines: string[] = ['[Other Browser Tabs Available]']
+  for (const tab of mentionableTabs.slice(0, 24)) {
+    lines.push(formatTabLine(tab))
+  }
+  if (mentionableTabs.length > 24) {
+    lines.push(`- ${mentionableTabs.length - 24} more open tabs not shown`)
   }
   lines.push(
-    'These tabs are open but not yet attached. Reference them with @ mentions to pull in their contents.',
+    'These tabs are open but not visible in the current browser view. Reference them with @ mentions to pull in their contents.',
   )
-  return lines.length > 1 ? lines.join('\n') : undefined
+  return lines.join('\n')
 }
 
 function formatResolvedTabAttachment(

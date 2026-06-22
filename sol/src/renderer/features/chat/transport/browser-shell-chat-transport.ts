@@ -216,6 +216,8 @@ function withRuntimeRequestFields(
     speed: context.runtime.speed,
     browserUrl: request.browserUrl ?? context.browserUrl,
     currentBrowserTab: request.currentBrowserTab ?? context.currentBrowserTab,
+    visibleBrowserTabs: request.visibleBrowserTabs?.length ? request.visibleBrowserTabs : context.visibleBrowserTabs,
+    browserViewContext: request.browserViewContext ?? context.browserViewContext,
     openBrowserTabs: request.openBrowserTabs?.length ? request.openBrowserTabs : context.openBrowserTabs,
     agentExecutionMode: context.runtime.agentExecutionMode,
   } as ChatRequest<ChatMessage>

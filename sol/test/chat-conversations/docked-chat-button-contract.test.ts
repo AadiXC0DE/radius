@@ -295,8 +295,19 @@ test('tab switches restore saved chat panel state without replaying open animati
   const appSource = readBrowserShellSource('src/renderer/app/App.tsx')
   const layoutSource = readBrowserShellSource('src/renderer/features/shell/components/two-pane-layout.tsx')
 
-  assert.match(appSource, /openStateKey=\{chatPanel\.activeBrowserTabId\}/)
+  assert.match(appSource, /openStateKey=\{chatPanel\.activeBrowserViewId\}/)
   assert.doesNotMatch(appSource, /diffPanel/)
+  const chatHostSource = readBrowserShellSource('src/renderer/features/chat/host/browser-shell-chat-host.tsx')
+  const tabsContextSource = readBrowserShellSource('src/renderer/features/tabs/context/tabs-context.tsx')
+  const routingSource = readBrowserShellSource('src/renderer/features/tabs/hooks/use-chat-tab-routing.ts')
+
+  assert.match(chatHostSource, /activeBrowserViewContext: BrowserShellBrowserViewContext \| null/)
+  assert.match(chatHostSource, /activeConversationIdByBrowserViewId: Record<string, string>/)
+  assert.match(chatHostSource, /modeByBrowserViewId: Record<string, ChatPanelMode>/)
+  assert.match(tabsContextSource, /function createBrowserViewContext/)
+  assert.match(tabsContextSource, /useChatTabRouting\(runtime, activeTab, activeBrowserViewContext\)/)
+  assert.match(tabsContextSource, /useActiveTabHostSync\(runtime\.browser\.tabs, activeTab, activeBrowserViewContext\)/)
+  assert.match(routingSource, /openDocked\(options\.seedPrompt, activeTab\.tabId, activeBrowserViewContext\)/)
   assert.match(layoutSource, /openStateKey\?: React\.Key \| null/)
   assert.match(layoutSource, /const previousOpenStateKeyRef = React\.useRef<React\.Key \| null>\(openStateKey\)/)
   assert.match(layoutSource, /const openStateKeyChanged = openStateKey !== previousOpenStateKeyRef\.current/)
@@ -304,6 +315,34 @@ test('tab switches restore saved chat panel state without replaying open animati
     layoutSource,
     /if \(openStateKeyChanged\) \{[\s\S]*const restoredState = open \? 'open' : 'closed'[\s\S]*setAnimStateSynced\(restoredState\)[\s\S]*return[\s\S]*\}/,
   )
+})
+
+test('sidechat opened from a chat page creates a separate browser-view conversation', () => {
+  const chatHostSource = readBrowserShellSource('src/renderer/features/chat/host/browser-shell-chat-host.tsx')
+  const sidePanelSource = readBrowserShellSource('src/renderer/features/chat/components/chat-side-panel.tsx')
+  const chatSurfaceSource = readBrowserShellSource('src/renderer/features/chat/components/chat-surface.tsx')
+  const pageAttachmentSource = readBrowserShellSource('src/renderer/features/chat/input/browser-shell-page-attachment.tsx')
+  const tabsContextSource = readBrowserShellSource('src/renderer/features/tabs/context/tabs-context.tsx')
+
+  assert.match(chatHostSource, /function isChatPageContextUrl/)
+  assert.match(chatHostSource, /const existingViewConversationId = currentState\.activeConversationIdByBrowserViewId\[targetViewContext\.id\]/)
+  assert.match(chatHostSource, /triggeredFromChatPage[\s\S]*\? createConversation\(request\)[\s\S]*: openConversationForSurface\(request\)/)
+  assert.match(chatHostSource, /preferredSideChatOwnerTabId\(currentState, targetTabId, targetViewContext\)/)
+  assert.match(chatHostSource, /if \(browserViewContext && !visibleTabIdSet\.has\(tabId\)\) return undefined/)
+  assert.match(sidePanelSource, /showBranchControls=\{false\}/)
+  assert.match(sidePanelSource, /const \{ activeBrowserViewContext, openChatSplit \} = useTabs\(\)/)
+  assert.match(sidePanelSource, /const freshBrowserViewContext = activeBrowserViewContext \?\? activeConversation\?\.browserViewContext \?\? null/)
+  assert.match(sidePanelSource, /createConversationForBrowserView\([\s\S]*freshBrowserViewContext[\s\S]*'docked'\)/)
+  assert.match(sidePanelSource, /openChatSplit\(\{[\s\S]*browserTabId: activeConversation\.browserTabId[\s\S]*chatId: activeConversation\.conversation\.id[\s\S]*direction: 'right'/)
+  assert.match(sidePanelSource, /if \(chatTabId !== null\) close\(\)/)
+  assert.doesNotMatch(sidePanelSource, /expandToFullscreen/)
+  assert.match(chatSurfaceSource, /browserViewContext\?\.visibleBrowserTabIds \?\? \[activeConversation\.browserTabId\]/)
+  assert.match(chatSurfaceSource, /currentTabPageItems/)
+  assert.match(pageAttachmentSource, /pageItems: ChatInputAttachmentItem\[\]/)
+  assert.match(pageAttachmentSource, /pageAttachmentIdForConversation\(conversationId, displayedSource\.tabId\)/)
+  assert.match(tabsContextSource, /const focusedSlot = focusedCellId/)
+  assert.match(tabsContextSource, /const activeSlot = focusedSlot \?\?/)
+  assert.match(tabsContextSource, /const focusedBrowserTabId = focusedLeaf\?\.tabId \?\? \(/)
 })
 
 test('docked chat rollback removes snapshot and crossfade machinery', () => {

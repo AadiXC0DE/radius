@@ -110,6 +110,8 @@ function normalizeHarnessContext(
       persistenceRootPath: '',
     },
     currentBrowserTab: context?.currentBrowserTab,
+    visibleBrowserTabs: context?.visibleBrowserTabs ?? [],
+    browserViewContext: context?.browserViewContext,
     openBrowserTabs: context?.openBrowserTabs ?? [],
     browserUrl,
     controlLease,
