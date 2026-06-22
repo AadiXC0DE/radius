@@ -966,7 +966,7 @@ async function startPiTurn(
         selectedModel: message.selectedModel,
         runtimeSettings,
         user: message.telemetryUser,
-      })
+      }, message.pi.env)
     } else {
       disposePiTelemetry(activeSession)
     }
