@@ -13,6 +13,7 @@ export type AgentBrowserSessionDisposeReason =
 
 export type CreateOwnedPageOptions = {
   url?: string
+  groupTitle?: string
   presentation?: AgentPagePresentation
 }
 
@@ -112,13 +113,17 @@ export class AgentBrowserSession {
    * 3. Full-screen chat (hosting tab is the chat surface) or no usable host:
    *    create a main-owned page.
    */
-  async ensureActivePage(context: SolAgentHostBrowserHarnessContext | undefined): Promise<AgentPage> {
-    const { page } = await this.ensureActivePageWithInfo(context)
+  async ensureActivePage(
+    context: SolAgentHostBrowserHarnessContext | undefined,
+    options: CreateOwnedPageOptions = {},
+  ): Promise<AgentPage> {
+    const { page } = await this.ensureActivePageWithInfo(context, options)
     return page
   }
 
   async ensureActivePageWithInfo(
     context: SolAgentHostBrowserHarnessContext | undefined,
+    options: CreateOwnedPageOptions = {},
   ): Promise<{ page: AgentPage; created: boolean }> {
     if (this.disposed) {
       throw new Error('Browser session has been disposed; start a new conversation turn to browse.')
@@ -135,7 +140,7 @@ export class AgentBrowserSession {
       return { page: seeded, created: false }
     }
 
-    const created = await this.deps.createOwnedPage({}, context)
+    const created = await this.deps.createOwnedPage(options, context)
     if (this.disposed) {
       await this.discardPageAfterDisposal(created, context)
       throw new Error('Browser session was disposed while creating its page; start a new conversation turn to browse.')

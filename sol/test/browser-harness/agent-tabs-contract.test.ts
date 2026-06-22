@@ -138,15 +138,18 @@ test('renderer agent tabs service resolves before marking borrowed tabs claimed'
   assert.doesNotMatch(service, /case 'commitClaim':\s*case 'claim':/)
   assert.match(service, /rawBrowserTabId/)
   assert.match(service, /current\.createTab\(command\.url, activate\)/)
-  assert.match(snapshots, /AGENT_TABS_GROUP_NAME = 'Agent Tabs'/)
+  assert.match(snapshots, /DEFAULT_AGENT_TASK_GROUP_NAME = 'Agent Task'/)
+  assert.match(snapshots, /findAgentTaskGroup/)
   assert.match(snapshots, /targetId: null/)
   assert.match(store, /ownership: AgentTabOwnership/)
+  assert.match(store, /groupTitle\?: string/)
   assert.match(store, /claimedTabIds\(\): Set<number>/)
   assert.match(service, /ownership: 'owned'/)
   assert.match(service, /ownership: 'borrowed'/)
-  assert.doesNotMatch(service, /case 'commitClaim'[\s\S]*?ensureAgentGroup\(tab\)[\s\S]*?case 'focus'/)
-  assert.match(service, /case 'open'[\s\S]*?ensureAgentGroup\(tab\)/)
-  assert.match(service, /pinned: true/)
+  assert.doesNotMatch(service, /case 'commitClaim'[\s\S]*?ensureAgentTaskGroup\(tab[\s\S]*?case 'focus'/)
+  assert.match(service, /case 'open'[\s\S]*?ensureAgentTaskGroup\(tab, command\.groupTitle\)/)
+  assert.doesNotMatch(service, /setTabGroupPinned/)
+  assert.doesNotMatch(service, /pinned: true/)
   assert.match(service, /command\.closeOwned/)
   assert.match(bridge, /subscribePopupOpened/)
   assert.match(groups, /kind\?: 'user' \| 'project-chat' \| 'agent'/)
@@ -228,6 +231,13 @@ test('renderer agent tabs service keeps renderer tabId separate from native brow
 
 test('renderer agent tabs open resolves createTab ids only in the renderer namespace', async () => {
   const groupedTabIds: number[] = []
+  const createdGroupOptions: Array<{
+    name?: string
+    kind?: string
+    managed?: boolean
+    collapsed?: boolean
+    pinned?: boolean
+  }> = []
   const tabs = [
     fakeBrowserTab({
       tabId: 20,
@@ -261,8 +271,15 @@ test('renderer agent tabs open resolves createTab ids only in the renderer names
     getWebContentsById: (tabId: number | null | undefined) => (
       tabId === openedHandle.id ? openedHandle : null
     ),
-    createGroupWithTab: (tabId: number) => {
+    createGroupWithTab: (tabId: number, options?: {
+      name?: string
+      kind?: string
+      managed?: boolean
+      collapsed?: boolean
+      pinned?: boolean
+    }) => {
       groupedTabIds.push(tabId)
+      createdGroupOptions.push(options ?? {})
       return 'native-1'
     },
     addTabToGroup: (tabId: number) => {
@@ -282,6 +299,7 @@ test('renderer agent tabs open resolves createTab ids only in the renderer names
     requestId: 'open-background',
     url: 'https://www.dmv.ca.gov/portal/appointments/',
     background: true,
+    groupTitle: 'DMV appointment booking',
   } as never)
 
   assert.equal(createActivate, false)
@@ -291,6 +309,119 @@ test('renderer agent tabs open resolves createTab ids only in the renderer names
   assert.equal(opened.ok ? opened.tab?.active : null, false)
   assert.equal(opened.ok ? opened.tab?.ownership : null, 'owned')
   assert.deepEqual(groupedTabIds, [6])
+  assert.deepEqual(createdGroupOptions, [{
+    name: 'DMV appointment booking',
+    kind: 'agent',
+    managed: true,
+    collapsed: true,
+  }])
+})
+
+test('renderer agent tabs open creates non-pinned task groups instead of reusing Agent Tabs', async () => {
+  const tabs = [
+    fakeBrowserTab({
+      tabId: 1,
+      webContentsId: 1,
+      browserTabId: 1,
+      title: 'Existing Agent Tab',
+      url: 'https://old-agent.example/',
+      active: false,
+    }),
+  ]
+  const openedHandle = {
+    id: 8,
+    url: 'https://example.com/research',
+    title: 'Research',
+    browserTabId: 9,
+    browserWindowId: 1,
+    loading: false,
+    canGoBack: false,
+    canGoForward: false,
+  }
+  let tabGroups: Array<{
+    id: string
+    name: string
+    kind?: 'user' | 'project-chat' | 'agent'
+    managed?: boolean
+    pinned?: boolean
+    tabIds: number[]
+    collapsed: boolean
+    createdAt: number
+  }> = [{
+    id: 'old-agent-tabs',
+    name: 'Agent Tabs',
+    kind: 'agent' as const,
+    managed: true,
+    pinned: true,
+    tabIds: [1],
+    collapsed: true,
+    createdAt: 1,
+  }]
+  const calls: Array<{ kind: string; tabId: number; groupId?: string; options?: unknown }> = []
+  const runtime = {
+    browser: { tabs },
+    get tabGroups() {
+      return tabGroups
+    },
+    createTab: async () => openedHandle.id,
+    closeTab: async () => {},
+    switchTab: async () => {},
+    getWebContentsById: (tabId: number | null | undefined) => (
+      tabId === openedHandle.id ? openedHandle : null
+    ),
+    createGroupWithTab: (tabId: number, options?: {
+      name?: string
+      kind?: 'user' | 'project-chat' | 'agent'
+      managed?: boolean
+      collapsed?: boolean
+      pinned?: boolean
+    }) => {
+      calls.push({ kind: 'createGroupWithTab', tabId, options })
+      tabGroups = [
+        ...tabGroups,
+        {
+          id: 'created-task',
+          name: options?.name ?? 'Group',
+          kind: options?.kind,
+          managed: options?.managed,
+          pinned: options?.pinned,
+          tabIds: [tabId],
+          collapsed: options?.collapsed ?? false,
+          createdAt: 2,
+        },
+      ]
+      return 'created-task'
+    },
+    addTabToGroup: (tabId: number, groupId: string) => {
+      calls.push({ kind: 'addTabToGroup', tabId, groupId })
+    },
+    setTabPinned: () => {},
+    subscribePopupOpened: () => () => {},
+  }
+  const service = new AgentTabsRendererService(
+    () => runtime as never,
+    new AgentTabsOwnershipStore(),
+  )
+
+  const opened = await service.handleCommand({
+    kind: 'open',
+    requestId: 'open-task',
+    url: 'https://example.com/research',
+    background: true,
+    groupTitle: 'Example research',
+  } as never)
+
+  assert.equal(opened.ok ? opened.tab?.groupId : null, 'created-task')
+  assert.deepEqual(calls, [{
+    kind: 'createGroupWithTab',
+    tabId: 8,
+    options: {
+      name: 'Example research',
+      kind: 'agent',
+      managed: true,
+      collapsed: true,
+    },
+  }])
 })
 
 test('renderer agent tabs list omits chat conversation surfaces but keeps newtab and web tabs', async () => {

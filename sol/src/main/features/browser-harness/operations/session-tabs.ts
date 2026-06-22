@@ -217,10 +217,13 @@ export async function unbindReleasedPages(
 /** Session-powered `browser.tabs.*` bridge for browser_run user code. */
 export function createSessionAgentTabsBridge(context: SolAgentHostBrowserHarnessContext | undefined) {
   return {
-    open: async (input: { url?: string; background?: boolean }) => {
+    open: async (input: { url?: string; background?: boolean; groupTitle?: string }) => {
       try {
         const page = await browserSessions.for(context).createPage(
-          input?.url ? { url: input.url } : {},
+          {
+            ...(input?.url ? { url: input.url } : {}),
+            ...(input?.groupTitle ? { groupTitle: input.groupTitle } : {}),
+          },
           context,
         )
         return {
