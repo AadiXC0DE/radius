@@ -68,6 +68,302 @@ test('Pi text deltas hide split memory citation tags and keep later visible text
   assert.deepEqual(second.map((event) => event.type === 'assistant' ? event.text : ''), ['\nStill visible.'])
 })
 
+test('Pi text_end snapshots do not emit duplicate assistant deltas', () => {
+  const run = createRun()
+  const first = normalizePiEvent({
+    type: 'message_update',
+    message: { role: 'assistant', responseId: 'response-full' },
+    assistantMessageEvent: {
+      type: 'text_delta',
+      delta: 'Do',
+    },
+  }, run)
+  const second = normalizePiEvent({
+    type: 'message_update',
+    message: { role: 'assistant', responseId: 'response-full' },
+    assistantMessageEvent: {
+      type: 'text_delta',
+      delta: 'ne',
+    },
+  }, run)
+  const snapshot = normalizePiEvent({
+    type: 'message_update',
+    message: {
+      role: 'assistant',
+      responseId: 'response-full',
+      content: [{ type: 'text', text: 'Done' }],
+    },
+    assistantMessageEvent: {
+      type: 'text_end',
+    },
+  }, run)
+  const [final] = normalizePiEvent({
+    type: 'message_end',
+    message: {
+      role: 'assistant',
+      responseId: 'response-full',
+      content: [{ type: 'text', text: 'Done' }],
+    },
+  }, run)
+
+  assert.deepEqual(first.map((event) => event.type === 'assistant' ? event.text : ''), ['Do'])
+  assert.deepEqual(second.map((event) => event.type === 'assistant' ? event.text : ''), ['ne'])
+  assert.deepEqual(snapshot, [])
+  assert.equal(final?.type, 'assistant')
+  assert.equal(final.text, 'Done')
+  assert.equal(final.isFinal, true)
+})
+
+test('Pi text_start snapshots do not seed duplicate token streams', () => {
+  const run = createRun()
+  const start = normalizePiEvent({
+    type: 'message_update',
+    message: {
+      role: 'assistant',
+      responseId: 'response-start',
+      content: [{ type: 'text', text: 'Here’s the current' }],
+    },
+    assistantMessageEvent: {
+      type: 'text_start',
+    },
+  }, run)
+  const first = normalizePiEvent({
+    type: 'message_update',
+    message: { role: 'assistant', responseId: 'response-start' },
+    assistantMessageEvent: {
+      type: 'text_delta',
+      delta: 'Here',
+    },
+  }, run)
+  const second = normalizePiEvent({
+    type: 'message_update',
+    message: { role: 'assistant', responseId: 'response-start' },
+    assistantMessageEvent: {
+      type: 'text_delta',
+      delta: '’s',
+    },
+  }, run)
+  const third = normalizePiEvent({
+    type: 'message_update',
+    message: { role: 'assistant', responseId: 'response-start' },
+    assistantMessageEvent: {
+      type: 'text_delta',
+      delta: ' the current',
+    },
+  }, run)
+
+  assert.deepEqual(start, [])
+  assert.deepEqual(first.map((event) => event.type === 'assistant' ? event.text : ''), ['Here'])
+  assert.deepEqual(second.map((event) => event.type === 'assistant' ? event.text : ''), ['’s'])
+  assert.deepEqual(third.map((event) => event.type === 'assistant' ? event.text : ''), [' the current'])
+  assert.equal(run.assistantTextByKey.get('response-start'), 'Here’s the current')
+})
+
+test('Pi text deltas append repeated prefix tokens without desyncing snapshots', () => {
+  const run = createRun()
+  const first = normalizePiEvent({
+    type: 'message_update',
+    message: { role: 'assistant', responseId: 'response-repeated' },
+    assistantMessageEvent: {
+      type: 'text_delta',
+      delta: 'A',
+    },
+  }, run)
+  const repeatedPrefix = normalizePiEvent({
+    type: 'message_update',
+    message: { role: 'assistant', responseId: 'response-repeated' },
+    assistantMessageEvent: {
+      type: 'text_delta',
+      delta: 'A',
+    },
+  }, run)
+  const third = normalizePiEvent({
+    type: 'message_update',
+    message: { role: 'assistant', responseId: 'response-repeated' },
+    assistantMessageEvent: {
+      type: 'text_delta',
+      delta: 'B',
+    },
+  }, run)
+  const textEnd = normalizePiEvent({
+    type: 'message_update',
+    message: {
+      role: 'assistant',
+      responseId: 'response-repeated',
+      content: [{ type: 'text', text: 'AAB' }],
+    },
+    assistantMessageEvent: {
+      type: 'text_end',
+    },
+  }, run)
+
+  assert.deepEqual(first.map((event) => event.type === 'assistant' ? event.text : ''), ['A'])
+  assert.deepEqual(repeatedPrefix.map((event) => event.type === 'assistant' ? event.text : ''), ['A'])
+  assert.deepEqual(third.map((event) => event.type === 'assistant' ? event.text : ''), ['B'])
+  assert.deepEqual(textEnd, [])
+  assert.equal(run.assistantTextByKey.get('response-repeated'), 'AAB')
+})
+
+test('Pi text updates emit only the suffix when a cumulative snapshot arrives', () => {
+  const run = createRun()
+  const first = normalizePiEvent({
+    type: 'message_update',
+    message: { role: 'assistant', responseId: 'response-snapshot' },
+    assistantMessageEvent: {
+      type: 'text_delta',
+      delta: 'Do',
+    },
+  }, run)
+  const second = normalizePiEvent({
+    type: 'message_update',
+    message: {
+      role: 'assistant',
+      responseId: 'response-snapshot',
+      content: [{ type: 'text', text: 'Done' }],
+    },
+  }, run)
+  const repeated = normalizePiEvent({
+    type: 'message_update',
+    message: {
+      role: 'assistant',
+      responseId: 'response-snapshot',
+      content: [{ type: 'text', text: 'Done' }],
+    },
+  }, run)
+
+  assert.deepEqual(first.map((event) => event.type === 'assistant' ? event.text : ''), ['Do'])
+  assert.deepEqual(second.map((event) => event.type === 'assistant' ? event.text : ''), ['ne'])
+  assert.deepEqual(repeated, [])
+})
+
+test('Pi diverged text snapshots emit a canonical replacement', () => {
+  const run = createRun()
+  const first = normalizePiEvent({
+    type: 'message_update',
+    message: { role: 'assistant', responseId: 'response-diverged' },
+    assistantMessageEvent: {
+      type: 'text_delta',
+      delta: 'Draft answer',
+    },
+  }, run)
+  const replacement = normalizePiEvent({
+    type: 'message_update',
+    message: {
+      role: 'assistant',
+      responseId: 'response-diverged',
+      content: [{ type: 'text', text: 'Rewritten answer' }],
+    },
+  }, run)
+
+  assert.deepEqual(first.map((event) => event.type === 'assistant' ? event.text : ''), ['Draft answer'])
+  assert.deepEqual(replacement.map((event) => event.type === 'assistant' ? event.text : ''), ['Rewritten answer'])
+  assert.deepEqual(replacement.map((event) => event.type === 'assistant' ? event.modelCallId : ''), ['response-diverged'])
+  assert.deepEqual(replacement.map((event) => event.type === 'assistant' ? event.isFinal : false), [true])
+  assert.equal(run.assistantTextByKey.get('response-diverged'), 'Rewritten answer')
+})
+
+test('Pi text streams are keyed by contentIndex within a response', () => {
+  const run = createRun()
+  const firstBlock = normalizePiEvent({
+    type: 'message_update',
+    message: { role: 'assistant', responseId: 'response-blocks' },
+    assistantMessageEvent: {
+      type: 'text_delta',
+      contentIndex: 0,
+      delta: 'First block.',
+    },
+  }, run)
+  const secondBlock = normalizePiEvent({
+    type: 'message_update',
+    message: { role: 'assistant', responseId: 'response-blocks' },
+    assistantMessageEvent: {
+      type: 'text_delta',
+      contentIndex: 2,
+      delta: 'Second block.',
+    },
+  }, run)
+  const firstTextEnd = normalizePiEvent({
+    type: 'message_update',
+    message: {
+      role: 'assistant',
+      responseId: 'response-blocks',
+      content: [
+        { type: 'text', text: 'First block.' },
+        { type: 'toolCall', id: 'tool-1', name: 'read', arguments: {} },
+        { type: 'text', text: 'Second block.' },
+      ],
+    },
+    assistantMessageEvent: {
+      type: 'text_end',
+      contentIndex: 0,
+      content: 'First block.',
+    },
+  }, run)
+  const final = normalizePiEvent({
+    type: 'message_end',
+    message: {
+      role: 'assistant',
+      responseId: 'response-blocks',
+      content: [
+        { type: 'text', text: 'First block.' },
+        { type: 'toolCall', id: 'tool-1', name: 'read', arguments: {} },
+        { type: 'text', text: 'Second block.' },
+      ],
+    },
+  }, run)
+
+  assert.deepEqual(firstBlock.map((event) => event.type === 'assistant' ? event.text : ''), ['First block.'])
+  assert.deepEqual(firstBlock.map((event) => event.type === 'assistant' ? event.modelCallId : ''), ['response-blocks:content:0'])
+  assert.deepEqual(secondBlock.map((event) => event.type === 'assistant' ? event.text : ''), ['Second block.'])
+  assert.deepEqual(secondBlock.map((event) => event.type === 'assistant' ? event.modelCallId : ''), ['response-blocks:content:2'])
+  assert.deepEqual(firstTextEnd, [])
+  assert.equal(run.assistantTextByKey.get('response-blocks:content:0'), 'First block.')
+  assert.equal(run.assistantTextByKey.get('response-blocks:content:2'), 'Second block.')
+  assert.deepEqual(final.map((event) => event.type === 'assistant' ? event.modelCallId : ''), [
+    'response-blocks:content:0',
+    'response-blocks:content:2',
+  ])
+  assert.deepEqual(final.map((event) => event.type === 'assistant' ? event.text : ''), [
+    'First block.',
+    'Second block.',
+  ])
+  assert.deepEqual(final.map((event) => event.type === 'assistant' ? event.isFinal : false), [true, true])
+})
+
+test('Pi final message preserves streamed contentIndex when final text indices collapse', () => {
+  const run = createRun()
+  const streamed = normalizePiEvent({
+    type: 'message_update',
+    message: { role: 'assistant', responseId: 'response-collapsed' },
+    assistantMessageEvent: {
+      type: 'text_delta',
+      contentIndex: 2,
+      delta: 'Collapsed final text.',
+    },
+  }, run)
+  const final = normalizePiEvent({
+    type: 'message_end',
+    message: {
+      role: 'assistant',
+      responseId: 'response-collapsed',
+      content: [
+        { type: 'text', text: 'Collapsed final text.' },
+      ],
+    },
+  }, run)
+
+  assert.deepEqual(streamed.map((event) => event.type === 'assistant' ? event.modelCallId : ''), [
+    'response-collapsed:content:2',
+  ])
+  assert.deepEqual(final.map((event) => event.type === 'assistant' ? event.modelCallId : ''), [
+    'response-collapsed:content:2',
+  ])
+  assert.deepEqual(final.map((event) => event.type === 'assistant' ? event.text : ''), [
+    'Collapsed final text.',
+  ])
+  assert.deepEqual(final.map((event) => event.type === 'assistant' ? event.isFinal : false), [true])
+})
+
 test('Pi terminal tool labels keep generic copy only when no command is available', () => {
   const [event] = normalizePiEvent({
     type: 'tool_execution_start',

@@ -12,6 +12,7 @@ import type { BrowserShellChatContextPayload } from '@shared/chat/contracts'
 import { maybeGenerateConversationTitle } from '@renderer/features/chat/services/chat-title-service'
 import {
   materializeImageAttachmentsForSend,
+  persistImageAttachmentDataUrls,
   stripTransientAttachmentData,
   type BrowserShellImageAttachment,
 } from '@renderer/features/chat/input/browser-shell-image-attachments'
@@ -137,9 +138,11 @@ export function useChatSend(options: UseChatSendOptions): {
       } = opts
 
       const trimmed = text.trim()
-      const seededAttachmentsWithData = (sendOptions.imageAttachments ?? []).filter(
-        (attachment): attachment is ChatAttachment & { dataUrl: string } =>
-          typeof attachment.dataUrl === 'string' && attachment.dataUrl.length > 0,
+      const seededAttachmentsWithData = await persistImageAttachmentDataUrls(
+        (sendOptions.imageAttachments ?? []).filter(
+          (attachment): attachment is ChatAttachment & { dataUrl: string } =>
+            typeof attachment.dataUrl === 'string' && attachment.dataUrl.length > 0,
+        ),
       )
       if (!trimmed && imageAttachments.length === 0 && seededAttachmentsWithData.length === 0) return null
 

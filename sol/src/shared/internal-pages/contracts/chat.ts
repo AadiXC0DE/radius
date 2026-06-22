@@ -102,7 +102,7 @@ export interface ChatPageSessionSnapshot {
   activeTurnIndex?: number | null
   /**
    * @deprecated The surface now reduces agent runs locally from the raw turn
-   * event stream (chrome.sol.chat.onTurnEvents). The host no longer pushes live
+   * event stream (chrome.corona.agent.onTurnEvents). The host no longer pushes live
    * runs here; retained only for back-compat with older surface bundles.
    */
   agentRuns?: AgentRunEntry[]
@@ -142,6 +142,17 @@ export interface ChatPageGitSnapshot {
 export interface ChatPageSurfaceSnapshot {
   project: ChatPageProjectSnapshot
   git: ChatPageGitSnapshot
+}
+
+export interface ChatPageVisibilityStatePayload {
+  browserTabId: number
+  active: boolean
+  pageVisible: boolean
+  viewportVisible?: boolean
+  boundToViewport?: boolean
+  lifecycleVisibility?: string
+  loading?: boolean
+  source: 'tab-runtime'
 }
 
 export interface ChatPageSnapshot {
@@ -242,6 +253,7 @@ export const CHAT_PAGE = defineInternalPage({
   },
   hostMessages: {
     'chat:snapshot': channel<ChatPageSnapshot>(),
+    'chat:visibility-state': channel<ChatPageVisibilityStatePayload>(),
     'theme:changed': channel<{ theme: 'light' | 'dark' }>(),
     'profiles:updated': channel<{
       profileId: string
@@ -263,6 +275,7 @@ export const CHAT_PAGE = defineInternalPage({
     'chat:toggle-terminal': channel<Record<string, never>>(),
     'newtab:focus-input': channel<Record<string, never>>(),
     'newtab:toggle-terminal': channel<Record<string, never>>(),
+    'terminal:focus': channel<Record<string, never>>(),
     'terminal:new-tab': channel<Record<string, never>>(),
     'terminal:close-tab': channel<Record<string, never>>(),
     'newtab:clipboard-read-response': channel<{

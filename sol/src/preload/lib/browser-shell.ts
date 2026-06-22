@@ -444,6 +444,8 @@ import {
   type BrowserShellRemoveRecentWorkspaceRequest,
 } from '@shared/workspaces/recent-workspaces'
 import {
+  TERMINAL_EVENT_SUBSCRIBE_CHANNEL,
+  TERMINAL_EVENT_UNSUBSCRIBE_CHANNEL,
   TERMINAL_LIST_CHANNEL,
   TERMINAL_RESIZE_CHANNEL,
   TERMINAL_START_CHANNEL,
@@ -802,6 +804,26 @@ function recordSplitContentViewPreloadDebug(
   _data: Record<string, unknown> = {},
   _runId = 'manual-sol-split-input',
 ): void {}
+
+const terminalEventSubscriptionCounts = new Map<string, number>()
+
+function retainTerminalEventSubscription(channel: string): () => void {
+  const count = terminalEventSubscriptionCounts.get(channel) ?? 0
+  terminalEventSubscriptionCounts.set(channel, count + 1)
+  if (count === 0) {
+    ipcRenderer.send(TERMINAL_EVENT_SUBSCRIBE_CHANNEL, { channel })
+  }
+
+  return () => {
+    const current = terminalEventSubscriptionCounts.get(channel) ?? 0
+    if (current <= 1) {
+      terminalEventSubscriptionCounts.delete(channel)
+      ipcRenderer.send(TERMINAL_EVENT_UNSUBSCRIBE_CHANNEL, { channel })
+      return
+    }
+    terminalEventSubscriptionCounts.set(channel, current - 1)
+  }
+}
 
 export const browserShell = {
   debugLog: (payload: BrowserShellDebugLogPayload) => {
@@ -2195,9 +2217,11 @@ export const browserShell = {
       ) => {
         callback(payload)
       }
+      const releaseSubscription = retainTerminalEventSubscription(channel)
       ipcRenderer.on(channel, handler)
       return () => {
         ipcRenderer.removeListener(channel, handler)
+        releaseSubscription()
       }
     },
     onState: (
@@ -2208,9 +2232,11 @@ export const browserShell = {
       const handler = (_event: IpcRendererEvent, snapshot: BrowserShellTerminalSnapshot) => {
         callback(snapshot)
       }
+      const releaseSubscription = retainTerminalEventSubscription(channel)
       ipcRenderer.on(channel, handler)
       return () => {
         ipcRenderer.removeListener(channel, handler)
+        releaseSubscription()
       }
     },
   } satisfies BrowserShellTerminalApi),

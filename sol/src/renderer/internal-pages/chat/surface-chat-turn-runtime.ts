@@ -1,8 +1,8 @@
-import * as chatCoreModule from '@inspector/chat-core'
 import type {
   AgentRunEntry,
   CanonicalSolAgentEvent,
 } from '@inspector/chat-core'
+import * as solEventReducerModule from '../../../../../packages/chat-core/src/agent/sol-event-reducer.ts'
 import type {
   BrowserShellChatEndPayload,
   BrowserShellChatTurnActiveForConversationResponse,
@@ -10,6 +10,7 @@ import type {
   BrowserShellChatTurnHydrateResponse,
   BrowserShellChatTurnResumeResponse,
 } from '@shared/chat/contracts'
+import { scheduleCoalesced, type CoalescedSchedule } from '@renderer/features/chat/lib/coalesced-schedule'
 import { createExternalStore, type ExternalStore } from '@renderer/shared/state/create-external-store'
 
 import {
@@ -17,12 +18,22 @@ import {
   resolveSurfaceActiveTurnId,
 } from './surface-chat-turn-lifecycle'
 
+function resolveModuleNamespace<T extends object>(module: T): T {
+  const moduleExports = Reflect.get(module, 'module.exports')
+  if (moduleExports && typeof moduleExports === 'object') return moduleExports as T
+  const defaultExport = Reflect.get(module, 'default')
+  if (defaultExport && typeof defaultExport === 'object') return defaultExport as T
+  return module
+}
+
+const { SolAgentEventReducer } = resolveModuleNamespace(solEventReducerModule)
+
 /**
  * Surface-owned chat turn runtime.
  *
  * The internal-page chat surface reduces agent runs locally from the RAW turn
  * event stream that main fans out and the host relays synchronously
- * (chrome.sol.chat.onTurnEvents). This is what lets agent events render live
+ * (chrome.corona.agent.onTurnEvents). This is what lets agent events render live
  * without depending on the host renderer pushing a reduced snapshot — the
  * dependency that froze streaming whenever the host stopped painting.
  *
@@ -44,10 +55,6 @@ import {
  */
 
 const RESUME_POLL_INTERVAL_MS = 2_000
-const chatCore = ((chatCoreModule as typeof chatCoreModule & {
-  default?: typeof chatCoreModule
-}).default ?? chatCoreModule) as typeof chatCoreModule
-const { SolAgentEventReducer } = chatCore
 
 export interface SurfaceChatTurns {
   agentRuns: AgentRunEntry[]
@@ -68,8 +75,8 @@ export interface SolCoreChatTurnApi {
 
 export function getSolCoreChatTurnApi(): SolCoreChatTurnApi | null {
   const chat = (window as Window & {
-    chrome?: { sol?: { chat?: Partial<SolCoreChatTurnApi> } }
-  }).chrome?.sol?.chat
+    chrome?: { corona?: { agent?: Partial<SolCoreChatTurnApi> } }
+  }).chrome?.corona?.agent
   if (
     !chat ||
     typeof chat.onTurnEvents !== 'function' ||
@@ -197,6 +204,7 @@ export class SurfaceChatTurnRuntime {
   private offEvents: (() => void) | null = null
   private offEnd: (() => void) | null = null
   private poll: ReturnType<typeof setInterval> | null = null
+  private commitTimer: CoalescedSchedule | null = null
 
   // Bumped on every conversation reset and teardown so a late hydrate for a
   // previous conversation drops its result — the generalization of the
@@ -216,6 +224,7 @@ export class SurfaceChatTurnRuntime {
    */
   beginConversation(chatId: string | null): void {
     this.chatId = chatId
+    this.cancelScheduledCommit()
     this.teardownSubscription()
     this.hydrateToken++
     this.reducer = new SolAgentEventReducer()
@@ -246,6 +255,7 @@ export class SurfaceChatTurnRuntime {
   /** Tear down the live subscription and cancel any in-flight hydrate. */
   endConversation(): void {
     this.hydrateToken++
+    this.cancelScheduledCommit()
     this.teardownSubscription()
   }
 
@@ -370,6 +380,7 @@ export class SurfaceChatTurnRuntime {
       this.attachTurn(target)
     } else {
       // Detaching can flip isStreaming to false (e.g. the ended guard tripped).
+      this.cancelScheduledCommit()
       this.commit()
     }
   }
@@ -395,13 +406,14 @@ export class SurfaceChatTurnRuntime {
     const live = (): boolean => this.attachEpoch === epoch
     // Re-subscribing re-initializes the end state for this attachment.
     this.end = null
+    this.cancelScheduledCommit()
     this.commit()
 
     const applyEvents = (events: CanonicalSolAgentEvent[]): void => {
       if (!live() || events.length === 0) return
       reducer.apply(events, { isStreaming: true })
       this.updateAgentRunsFromReducer()
-      this.commit()
+      this.scheduleCommit()
     }
 
     const backfill = async (): Promise<void> => {
@@ -463,11 +475,13 @@ export class SurfaceChatTurnRuntime {
     this.reconcileSubscription()
     // reconcile only commits when it changes the attachment; ensure the end
     // payload is published even if the resolved target was unchanged.
+    this.cancelScheduledCommit()
     this.commit()
   }
 
   private setEnd(end: BrowserShellChatEndPayload): void {
     this.end = end
+    this.cancelScheduledCommit()
     this.commit()
   }
 
@@ -517,6 +531,19 @@ export class SurfaceChatTurnRuntime {
       state.events,
       this.turnIndexByTurnId,
     )
+  }
+
+  private scheduleCommit(): void {
+    if (this.commitTimer) return
+    this.commitTimer = scheduleCoalesced(() => {
+      this.commitTimer = null
+      this.commit()
+    })
+  }
+
+  private cancelScheduledCommit(): void {
+    this.commitTimer?.cancel()
+    this.commitTimer = null
   }
 
   /**

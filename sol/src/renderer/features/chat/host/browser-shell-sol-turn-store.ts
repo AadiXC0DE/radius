@@ -1,17 +1,27 @@
 import {
-  createCanonicalSolAgentEvent,
-  createSolAgentEventReducerState,
-  SolAgentEventReducer,
   type AgentRunEntry,
   type CanonicalSolAgentEvent,
   type SolAgentEventReducerState,
 } from '@inspector/chat-core'
+import * as canonicalSolEventsModule from '../../../../../../packages/chat-core/src/agent/canonical-sol-events.ts'
+import * as solEventReducerModule from '../../../../../../packages/chat-core/src/agent/sol-event-reducer.ts'
 import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
 import { scheduleCoalesced, type CoalescedSchedule } from '../lib/coalesced-schedule'
 import {
   buildStoppedChatStatusNoticePayload,
   getStoppedChatStatusEventId,
 } from '@shared/chat/stopped-turn'
+
+function resolveModuleNamespace<T extends object>(module: T): T {
+  const moduleExports = Reflect.get(module, 'module.exports')
+  if (moduleExports && typeof moduleExports === 'object') return moduleExports as T
+  const defaultExport = Reflect.get(module, 'default')
+  if (defaultExport && typeof defaultExport === 'object') return defaultExport as T
+  return module
+}
+
+const { createCanonicalSolAgentEvent } = resolveModuleNamespace(canonicalSolEventsModule)
+const { createSolAgentEventReducerState, SolAgentEventReducer } = resolveModuleNamespace(solEventReducerModule)
 
 type Listener = () => void
 

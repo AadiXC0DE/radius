@@ -106,10 +106,24 @@ export interface BrowserShellChatIdentity {
   cwdPath?: string
 }
 
+export interface BrowserShellBrowserViewContext {
+  /** Stable id for the current browser view. Currently derived from the active TabSlot. */
+  id: string
+  /** Renderer TabSlot id that owns the visible browser view. */
+  slotId: string
+  /** Focused/primary tab within this browser view. */
+  focusedBrowserTabId?: number | null
+  /** All browser tabs currently visible in this browser view, e.g. every split pane. */
+  visibleBrowserTabIds: number[]
+}
+
 export interface BrowserShellChatContextPayload {
   identity: BrowserShellChatIdentity
   runtime: BrowserShellRuntimeSelection
   currentBrowserTab?: BrowserTabContext
+  /** Browser tabs currently visible to the user in the active browser view/split. */
+  visibleBrowserTabs?: BrowserTabContext[]
+  browserViewContext?: BrowserShellBrowserViewContext
   openBrowserTabs: BrowserTabContext[]
   browserUrl?: string
   capabilities?: {

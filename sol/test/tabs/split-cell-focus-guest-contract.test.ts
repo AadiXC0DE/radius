@@ -14,6 +14,7 @@ const activeContentViewRegistrySource = readFileSync(
 test('split cell focus synchronously focuses the bound native guest', () => {
   assert.match(activeContentViewRegistrySource, /getCell: \(cellId: string \| null \| undefined\)/)
   assert.match(contentviewRuntimeSource, /activeContentViewRegistry\.getCell\(cellId\)/)
-  assert.match(contentviewRuntimeSource, /focusedContentView\.focusGuest\(\)/)
+  assert.match(contentviewRuntimeSource, /focusTerminalContentView\([\s\S]*focusedContentView \?\? targetHandle/)
+  assert.match(contentviewRuntimeSource, /\|\| focusContentViewGuest\(focusedContentView\)/)
   assert.match(contentviewRuntimeSource, /focusSplitCell\.focusGuest/)
 })

@@ -20,8 +20,8 @@ import type {
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
 import type {
-  useBrowserShellChatHost,
   BrowserShellHostBrowserTab,
+  useBrowserShellChatHost,
 } from '@renderer/features/chat/host/browser-shell-chat-host'
 import type { ActiveConversationIdentity } from '@renderer/features/chat/context/chat-conversations-state'
 import { setBrowserShellChatContext } from '@renderer/features/chat/host/browser-shell-chat-context-registry'
@@ -35,7 +35,7 @@ import { browserShellChatPersistence } from '@renderer/features/chat/transport/b
 import { maybeGenerateConversationTitle } from '@renderer/features/chat/services/chat-title-service'
 import { debugChatSend as logChatSendDebug, warnChatSend as warnChatSendDebug } from '@renderer/features/chat/debug/chat-send-debug-log'
 import { stripTransientAttachmentData } from '@renderer/features/chat/input/browser-shell-image-attachments'
-import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import { DEFAULT_CHAT_CHROME_TITLE, getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import {
   postProfileStateToInternalPage,
   type InternalPageProfileStatePayload,
@@ -395,6 +395,7 @@ export interface ChatCommandBridgeDeps {
   resolveChatContext: ChatHost['resolveChatContext']
   getBrowserTabExtras: ChatHost['getBrowserTabExtras']
   setRuntimeSelection: ChatHost['setRuntimeSelection']
+  setConversationFaviconStatus: ChatHost['setConversationFaviconStatus']
   markConversationMessageActivity: ChatHost['markConversationMessageActivity']
   updateConversationLabel: ChatHost['updateConversationLabel']
   updateConversationInputState: ChatHost['updateConversationInputState']
@@ -434,6 +435,32 @@ export function installChatCommandBridge(
   // it doesn't need to — and never touches the connection-level command listener.
   let boundSessionKey: string | null = null
   const handledClientMessageIds = new Set<string>()
+  const lastFaviconStatusByConversationId = new Map<string, 'streaming' | 'done' | null>()
+
+  const syncConversationFaviconStatus = (
+    chatId: string | null,
+    isStreaming: boolean,
+    storedStatus?: 'streaming' | 'done' | null,
+  ): 'streaming' | 'done' | null => {
+    if (!chatId) return null
+
+    const { conversationFaviconStatusById, setConversationFaviconStatus } = getDeps()
+    const currentStatus = storedStatus ?? conversationFaviconStatusById[chatId] ?? null
+    const previousStatus = lastFaviconStatusByConversationId.has(chatId)
+      ? lastFaviconStatusByConversationId.get(chatId) ?? null
+      : currentStatus
+    const nextStatus = isStreaming
+      ? 'streaming'
+      : previousStatus === 'streaming' || currentStatus === 'streaming'
+        ? 'done'
+        : currentStatus
+
+    lastFaviconStatusByConversationId.set(chatId, nextStatus)
+    if (nextStatus !== currentStatus) {
+      setConversationFaviconStatus(chatId, nextStatus)
+    }
+    return nextStatus
+  }
 
   const sendChatSnapshot = (
     chatId: string | null,
@@ -446,14 +473,15 @@ export function installChatCommandBridge(
   ) => {
     const { conversationFaviconStatusById, getBrowserTabExtras } = getDeps()
     const activeTab = getActiveTab()
-    const faviconStatus = chatId ? conversationFaviconStatusById[chatId] ?? null : null
+    const storedFaviconStatus = chatId ? conversationFaviconStatusById[chatId] ?? null : null
     const messages = sessionState?.messages ?? (context
       ? BrowserShellStreamingSessionService.getMessages(context.identity.scopeId, context.identity.sessionId)
       : [])
     const solTurnSnapshot = context
       ? browserShellSolTurnStore.getSnapshot(context.identity.scopeId, context.identity.sessionId)
       : null
-    const isStreaming = sessionState?.isStreaming ?? solTurnSnapshot?.isStreaming ?? faviconStatus === 'streaming'
+    const isStreaming = sessionState?.isStreaming ?? solTurnSnapshot?.isStreaming ?? storedFaviconStatus === 'streaming'
+    const faviconStatus = syncConversationFaviconStatus(chatId, isStreaming, storedFaviconStatus)
     const endMessage =
       solTurnSnapshot?.end && !solTurnSnapshot.end.ok
         ? solTurnSnapshot.end.message ?? null
@@ -780,7 +808,7 @@ export function installChatCommandBridge(
   const handleReady = (chatId: string | null) => {
     const activeTab = getActiveTab()
     if (!activeTab) return
-    const { getBrowserTabExtras, effectiveTheme, profilePayload, openChatInCurrentTab, selectConversationForTab } = getDeps()
+    const { getBrowserTabExtras, effectiveTheme, profilePayload, selectConversationForTab } = getDeps()
     const effectiveChatId = chatId ?? resolveReadyChatIdForActiveTab(activeTab, getBrowserTabExtras)
     logChatSendDebug('chat-bridge:ready', {
       browserTabId: activeTab.tabId,
@@ -795,14 +823,7 @@ export function installChatCommandBridge(
       profilePayload,
     )
     if (!effectiveChatId) {
-      logChatSendDebug('chat-bridge:ready-newtab-open-chat-current-tab', {
-        browserTabId: activeTab.tabId,
-      })
-      void openChatInCurrentTab({
-        browserTabId: activeTab.tabId,
-        navigationMode: 'replace',
-        transitionInPlace: true,
-      })
+      sendChatSnapshot(null, true, DEFAULT_CHAT_CHROME_TITLE)
       return
     }
     const selected = selectConversationForTab({ ...getRequest(activeTab), conversationId: effectiveChatId })
@@ -948,6 +969,7 @@ export function installChatCommandBridge(
         metadata: {
           provider: session.context.runtime.provider,
           model: session.context.runtime.model,
+          ...(command.clientMessageId ? { clientMessageId: command.clientMessageId } : {}),
           // Mark as a steer (matches use-chat-send.ts) so the transcript treats
           // it as an intra-turn user entry: rendered INLINE within the active
           // turn's agent content at the right position, and — crucially —
@@ -1028,11 +1050,13 @@ export function installChatCommandBridge(
     })
     updateConversationInputState(session.identity.scopeId, session.identity.conversation.id, { inputValue: '' })
     clearPendingSeedForBrowserTab(session.identity.browserTabId)
+    syncConversationFaviconStatus(session.identity.conversation.id, true)
     const input = {
       text: trimmed,
       metadata: {
         provider: session.context.runtime.provider,
         model: session.context.runtime.model,
+        ...(command.clientMessageId ? { clientMessageId: command.clientMessageId } : {}),
         ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),
         ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
       },
@@ -1045,6 +1069,8 @@ export function installChatCommandBridge(
         speed: session.context.runtime.speed,
         browserUrl: session.context.browserUrl,
         currentBrowserTab: session.context.currentBrowserTab,
+        visibleBrowserTabs: session.context.visibleBrowserTabs,
+        browserViewContext: session.context.browserViewContext,
         openBrowserTabs: session.context.openBrowserTabs,
         agentExecutionMode: session.context.runtime.agentExecutionMode,
         ...(command.mentionContexts?.length ? { mentionContexts: command.mentionContexts } : {}),
@@ -1111,6 +1137,7 @@ export function installChatCommandBridge(
         sessionId: session.context.identity.sessionId,
         isStreaming,
       })
+      syncConversationFaviconStatus(session.identity.conversation.id, isStreaming)
       sendChatSnapshot(
         session.identity.conversation.id,
         true,
@@ -1131,6 +1158,7 @@ export function installChatCommandBridge(
         isStreaming,
         message: error instanceof Error ? error.message : String(error),
       })
+      syncConversationFaviconStatus(session.identity.conversation.id, isStreaming)
       sendChatSnapshot(
         session.identity.conversation.id,
         true,
@@ -1212,6 +1240,14 @@ export function installChatCommandBridge(
       const { scopeId, sessionId } = session.context.identity
       browserShellSolTurnStore.markActiveTurnStopped(scopeId, sessionId)
       BrowserShellStreamingSessionService.stop(scopeId, sessionId)
+      syncConversationFaviconStatus(session.identity.conversation.id, false)
+      sendChatSnapshot(
+        session.identity.conversation.id,
+        true,
+        session.identity.conversation.label,
+        session.identity,
+        session.context,
+      )
       return { handled: true }
     },
     continue: (command) => {
@@ -1296,9 +1332,10 @@ export function installChatCommandBridge(
     )
   }))
   const postTerminalToggleToInternalPage = () => {
-    wc.internalPages?.postMessage?.('chat:toggle-terminal', {})
-    wc.internalPages?.send?.('chat:toggle-terminal', {})
-    wc.internalPages?.postMessage?.('newtab:toggle-terminal', {})
+    if (typeof wc.internalPages?.postMessage === 'function') {
+      wc.internalPages.postMessage('newtab:toggle-terminal', {})
+      return
+    }
     wc.internalPages?.send?.('newtab:toggle-terminal', {})
   }
   const onNewtabTerminalToggle = (event: Event) => {
@@ -1349,13 +1386,7 @@ export function installChatCommandBridge(
     const resolvedUrl = url ?? activeTab.url
     if (!isChatPageUrl(resolvedUrl)) return
     const urlChatId = parseChatPageUrl(resolvedUrl)
-    const restoredChatId = resolveReadyChatIdForActiveTab(
-      { ...activeTab, url: resolvedUrl },
-      getDeps().getBrowserTabExtras,
-    )
-    // Only (re)run ready when a conversation is recoverable; handleReady(null)
-    // would open a brand-new chat over the restored one.
-    if (urlChatId || restoredChatId) handleReady(urlChatId)
+    handleReady(urlChatId)
   }
 
   // whenReady() and observeState() both report the *same* initial ready event

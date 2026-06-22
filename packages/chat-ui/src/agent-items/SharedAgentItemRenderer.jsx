@@ -6,8 +6,9 @@ import { BoundedStreamView } from '../components/BoundedStreamView';
 import { CodeBlock } from '../markdown/CodeBlock';
 import { EditToolPresentation } from '../tools/Edit/Presentation';
 import { GenericToolPresentation } from '../tools/Generic/Presentation';
-import { McpToolPresentation } from '../tools/Mcp';
-import { PlanDocumentTool, extractPlanDocumentPayload } from '../tools/PlanDocument';
+import { McpToolPresentation } from '../tools/Mcp/Presentation';
+import { PlanDocumentTool } from '../tools/PlanDocument/Container';
+import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload';
 import { ReadToolPresentation } from '../tools/Read';
 import { SystemNoticeView } from '../components/SystemNoticeView';
 import { TerminalToolPresentation } from '../tools/Terminal';
@@ -21,7 +22,7 @@ import { bytesWrittenFromToolContent, deriveFileResultViewModel, deriveIsNewFile
 import { normalizeLanguage } from '../helpers/diffUtils';
 import { getSetiIconData } from './languageIcon';
 const assistantMarkdownComponents = createAssistantMarkdownComponents();
-export function SharedAgentItemRenderer({ item, isStreaming = false, solRendererRegistry, nestedInSharedHeading = false, }) {
+function SharedAgentItemRendererImpl({ item, isStreaming = false, solRendererRegistry, nestedInSharedHeading = false, }) {
     const renderDefault = () => {
         switch (item.kind) {
             case 'assistant':
@@ -72,6 +73,10 @@ export function SharedAgentItemRenderer({ item, isStreaming = false, solRenderer
         return <>{extensionRendered}</>;
     return <>{renderDefault()}</>;
 }
+export const SharedAgentItemRenderer = React.memo(SharedAgentItemRendererImpl, (prev, next) => prev.item === next.item &&
+    prev.isStreaming === next.isStreaming &&
+    prev.solRendererRegistry === next.solRendererRegistry &&
+    prev.nestedInSharedHeading === next.nestedInSharedHeading);
 function SharedErrorNoticeView({ item }) {
     const [open, setOpen] = React.useState(false);
     const [copied, setCopied] = React.useState(false);

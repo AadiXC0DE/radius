@@ -51,6 +51,7 @@ import {
   useBrowserShellMessageAttachmentPreviews,
 } from '@renderer/features/chat/input/browser-shell-image-attachments'
 import {
+  browserTabIdFromPageAttachmentId,
   isPageAttachmentId,
   useBrowserShellPageAttachment,
 } from '@renderer/features/chat/input/browser-shell-page-attachment'
@@ -70,7 +71,10 @@ import {
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
 import { GRAPHITE_LOADER_FALLBACK } from '@renderer/features/profiles/lib/profile-frame-style'
 import { DEFAULT_PROFILE_COLOR_ID, resolveProfileColor } from '@shared/profiles/palette'
-import { buildSolCoreTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
+import {
+  buildSolCoreProjectGitDiffPageUrl,
+  buildSolCoreTerminalPopoutPageUrl,
+} from '@shared/internal-pages/urls'
 import {
   isPiCodexIntelligenceLevel,
   isPiCodexSpeed,
@@ -84,9 +88,10 @@ import {
   speedOptionsForPiRuntimeModel,
 } from '@shared/pi/codex-models'
 import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
+import { resolveChatReviewDiffTarget } from '@shared/chat/review-diff-target'
 import { ProjectTerminalDock } from '@renderer/features/terminal/project-terminal-dock'
 import { useChatProjectTerminalDock } from '@renderer/features/chat/hooks/use-chat-project-terminal-dock'
-import { useOptionalProjectGitDiffDock } from '@renderer/features/project-git/diff/components/project-git-diff-dock'
+import { debugChatReviewDiff, warnChatReviewDiff } from '@renderer/features/chat/debug/chat-review-diff-debug-log'
 
 import { AgentItemRenderer } from './agent-item-renderer'
 import { CitationSourceProvider } from './citation-source-context'
@@ -133,6 +138,15 @@ function getPreparedImageAttachments(prepared: PreparedChatSend): ChatAttachment
   return prepared.body.imageAttachments ?? prepared.metadata?.imageAttachments ?? []
 }
 
+function isMentionableBrowserTabUrl(rawUrl: string | undefined): boolean {
+  const url = rawUrl?.trim()
+  if (!url) return false
+  if (/^browser-shell:\/\//i.test(url)) return false
+  if (/^(about:(blank|newtab)|data:|chrome:|devtools:)/i.test(url)) return false
+  if (/^sol:\/\/newtab(?:[/?#]|$)/i.test(url)) return false
+  return true
+}
+
 export const BROWSER_SHELL_CHAT_PERMISSION_OPTIONS: ReadonlyArray<ChatInputPermissionOption> = [
   {
     id: 'default',
@@ -154,11 +168,41 @@ export const BROWSER_SHELL_CHAT_PERMISSION_OPTIONS: ReadonlyArray<ChatInputPermi
   },
 ]
 
+const BACKGROUND_CHAT_RENDER_WINDOW_TURNS = 8
+const BACKGROUND_CHAT_AGENT_PLACEHOLDER_MIN_HEIGHT = '10rem'
+const VISIBLE_CHAT_INITIAL_AGENT_TAIL_TURNS = 12
+const VISIBLE_CHAT_DEFERRED_AGENT_BATCH_SIZE = 4
+const VISIBLE_CHAT_DEFERRED_AGENT_BATCH_DELAY_MS = 80
+
+function getDocumentVisible(): boolean {
+  return typeof document === 'undefined' ? true : document.visibilityState !== 'hidden'
+}
+
+function subscribeDocumentVisible(onStoreChange: () => void): () => void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return () => {}
+
+  document.addEventListener('visibilitychange', onStoreChange)
+  window.addEventListener('pageshow', onStoreChange)
+  window.addEventListener('focus', onStoreChange)
+  window.addEventListener('blur', onStoreChange)
+  return () => {
+    document.removeEventListener('visibilitychange', onStoreChange)
+    window.removeEventListener('pageshow', onStoreChange)
+    window.removeEventListener('focus', onStoreChange)
+    window.removeEventListener('blur', onStoreChange)
+  }
+}
+
+function useDocumentVisible(): boolean {
+  return React.useSyncExternalStore(subscribeDocumentVisible, getDocumentVisible, () => true)
+}
+
 interface ChatSurfaceProps {
   className?: string
   conversationIdentity?: ActiveConversationIdentity | null
   fadeOutContent?: boolean
   presentation?: 'default' | 'fullscreen'
+  showBranchControls?: boolean
 }
 
 export function ChatSurface({
@@ -166,6 +210,7 @@ export function ChatSurface({
   conversationIdentity,
   fadeOutContent = false,
   presentation = 'default',
+  showBranchControls = true,
 }: ChatSurfaceProps) {
   return (
     <ShellChatSurfaceAdapter
@@ -173,6 +218,7 @@ export function ChatSurface({
       conversationIdentity={conversationIdentity}
       fadeOutContent={fadeOutContent}
       presentation={presentation}
+      showBranchControls={showBranchControls}
     />
   )
 }
@@ -182,6 +228,7 @@ export function ShellChatSurfaceAdapter({
   conversationIdentity,
   fadeOutContent = false,
   presentation = 'default',
+  showBranchControls = true,
 }: ChatSurfaceProps) {
   const { activeConversation } = useChatConversations()
   const resolvedConversation = conversationIdentity ?? activeConversation
@@ -197,6 +244,7 @@ export function ShellChatSurfaceAdapter({
         className,
         fadeOutContent,
         presentation,
+        showBranchControls,
       }}
     />
   )
@@ -207,6 +255,7 @@ interface ShellChatSurfaceController {
   className?: string
   fadeOutContent: boolean
   presentation: 'default' | 'fullscreen'
+  showBranchControls: boolean
 }
 
 export function ChatSurfaceCore({
@@ -287,6 +336,7 @@ function ShellChatSurfaceControllerHost({
     className,
     fadeOutContent,
     presentation,
+    showBranchControls,
   } = controller
   const host = useBrowserShellChatHost()
   const hostActions = useChatHostActions()
@@ -330,6 +380,7 @@ function ShellChatSurfaceControllerHost({
   const inputShellRef = React.useRef<HTMLDivElement | null>(null)
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
+  const isDocumentVisible = useDocumentVisible()
   const focusChatInput = React.useCallback(() => {
     const focusInput = () => {
       ;(editorRef.current as BrowserShellRichEditorHandle | null)?.commands?.focus?.('end')
@@ -406,8 +457,13 @@ function ShellChatSurfaceControllerHost({
     [resolveModelLabel, userMessageEntries],
   )
   const pendingPermissionSurface = React.useMemo(
-    () => buildPendingPermissionSurface(agentRuns),
-    [agentRuns],
+    () => isDocumentVisible
+      ? buildPendingPermissionSurface(agentRuns)
+      : {
+          pendingPermissionItem: null,
+          transcriptAgentRuns: agentRuns,
+        },
+    [agentRuns, isDocumentVisible],
   )
   const transcriptAgentRuns = pendingPermissionSurface.transcriptAgentRuns
   const { activePlanReply, handlePlanReply, handlePlanDismiss } = usePlanReplyFlow({
@@ -507,20 +563,131 @@ function ShellChatSurfaceControllerHost({
     projectPath: chatContext.identity.projectPath,
     scopeId: activeConversation.scopeId,
   })
-  const diffDock = useOptionalProjectGitDiffDock()
-  const canOpenReviewDiffDrawer = isFullscreen && Boolean(diffDock?.canOpen)
-  const handleReviewFileChanges = React.useCallback((context: ChatFileChangeSummaryActionContext) => {
-    if (!canOpenReviewDiffDrawer || !diffDock) return
-    diffDock.open({
-      initialFilePath: context.selectedFilePath,
-      turnId: context.turnId ?? context.run.turnId,
-      turnFiles: context.files,
+  const { addTab, splitTabWithUrl } = useTabs()
+  const reviewDiffTarget = React.useMemo(() => resolveChatReviewDiffTarget({
+    identity: {
+      projectPath: chatContext.identity.projectPath,
+      projectLabel: chatContext.identity.projectLabel,
+      cwdPath: chatContext.identity.cwdPath,
+      workspaceRootPath: chatContext.identity.workspaceRootPath,
+      sourceProjectPath: chatContext.identity.sourceProjectPath,
+      persistenceRootPath: chatContext.identity.persistenceRootPath,
+    },
+    currentBrowserTabUrl: chatContext.currentBrowserTab?.url,
+  }), [
+    chatContext.currentBrowserTab?.url,
+    chatContext.identity.cwdPath,
+    chatContext.identity.persistenceRootPath,
+    chatContext.identity.projectLabel,
+    chatContext.identity.projectPath,
+    chatContext.identity.sourceProjectPath,
+    chatContext.identity.workspaceRootPath,
+  ])
+  const canOpenReviewDiff = reviewDiffTarget !== null
+  React.useEffect(() => {
+    debugChatReviewDiff('review:target-resolved', {
+      canOpenReviewDiff,
+      targetProjectPath: reviewDiffTarget?.projectPath ?? null,
+      targetProjectLabel: reviewDiffTarget?.projectLabel ?? null,
+      targetSource: reviewDiffTarget?.source ?? null,
+      activeConversationId: activeConversation.conversation.id,
+      activeBrowserTabId: activeConversation.browserTabId,
+      currentBrowserTabUrl: chatContext.currentBrowserTab?.url ?? null,
+      identityProjectPath: chatContext.identity.projectPath ?? null,
+      identityCwdPath: chatContext.identity.cwdPath ?? null,
+      identityWorkspaceRootPath: chatContext.identity.workspaceRootPath ?? null,
+      identitySourceProjectPath: chatContext.identity.sourceProjectPath ?? null,
+      identityPersistenceRootPath: chatContext.identity.persistenceRootPath ?? null,
     })
   }, [
-    canOpenReviewDiffDrawer,
-    diffDock,
+    activeConversation.browserTabId,
+    activeConversation.conversation.id,
+    canOpenReviewDiff,
+    chatContext.currentBrowserTab?.url,
+    chatContext.identity.cwdPath,
+    chatContext.identity.persistenceRootPath,
+    chatContext.identity.projectPath,
+    chatContext.identity.sourceProjectPath,
+    chatContext.identity.workspaceRootPath,
+    reviewDiffTarget,
   ])
-  const { addTab, splitTabWithUrl } = useTabs()
+  const handleReviewFileChanges = React.useCallback((context: ChatFileChangeSummaryActionContext) => {
+    const turnId = context.turnId ?? context.run.turnId ?? null
+    debugChatReviewDiff('review:click', {
+      hasTarget: Boolean(reviewDiffTarget),
+      targetProjectPath: reviewDiffTarget?.projectPath ?? null,
+      targetProjectLabel: reviewDiffTarget?.projectLabel ?? null,
+      targetSource: reviewDiffTarget?.source ?? null,
+      turnId,
+      contextTurnId: context.turnId ?? null,
+      runTurnId: context.run.turnId ?? null,
+      runId: context.run.runId,
+      fileCount: context.files.length,
+      selectedFilePath: context.selectedFilePath ?? null,
+      filePaths: context.files.map((file) => file.path).slice(0, 25),
+      additions: context.additions,
+      deletions: context.deletions,
+    })
+    if (!reviewDiffTarget) {
+      warnChatReviewDiff('review:missing-target', {
+        turnId,
+        currentBrowserTabUrl: chatContext.currentBrowserTab?.url ?? null,
+        identityProjectPath: chatContext.identity.projectPath ?? null,
+        identityCwdPath: chatContext.identity.cwdPath ?? null,
+        identityWorkspaceRootPath: chatContext.identity.workspaceRootPath ?? null,
+        identitySourceProjectPath: chatContext.identity.sourceProjectPath ?? null,
+        identityPersistenceRootPath: chatContext.identity.persistenceRootPath ?? null,
+      })
+      return
+    }
+    if (!turnId) {
+      warnChatReviewDiff('review:missing-turn-id', {
+        targetProjectPath: reviewDiffTarget.projectPath,
+        targetSource: reviewDiffTarget.source,
+        runId: context.run.runId,
+        fileCount: context.files.length,
+      })
+      return
+    }
+    const diffUrl = buildSolCoreProjectGitDiffPageUrl({
+      projectPath: reviewDiffTarget.projectPath,
+      projectLabel: reviewDiffTarget.projectLabel,
+      initialFilePath: context.selectedFilePath,
+      turnId,
+    })
+    debugChatReviewDiff('review:open-split', {
+      diffUrl,
+      turnId,
+      targetProjectPath: reviewDiffTarget.projectPath,
+      targetSource: reviewDiffTarget.source,
+      selectedFilePath: context.selectedFilePath ?? null,
+    })
+    void splitTabWithUrl(diffUrl, 'right')
+      .then((tabId) => {
+        debugChatReviewDiff('review:open-split-result', {
+          tabId,
+          ok: tabId !== null,
+          turnId,
+          targetProjectPath: reviewDiffTarget.projectPath,
+        })
+      })
+      .catch((error) => {
+        warnChatReviewDiff('review:open-split-error', {
+          turnId,
+          targetProjectPath: reviewDiffTarget.projectPath,
+          message: error instanceof Error ? error.message : String(error),
+        })
+      })
+  }, [
+    chatContext.currentBrowserTab?.url,
+    chatContext.identity.cwdPath,
+    chatContext.identity.persistenceRootPath,
+    chatContext.identity.projectPath,
+    chatContext.identity.sourceProjectPath,
+    chatContext.identity.workspaceRootPath,
+    reviewDiffTarget,
+    splitTabWithUrl,
+  ])
   const buildTerminalPopoutUrl = React.useCallback((terminalInstanceId: string) => (
     buildSolCoreTerminalPopoutPageUrl({
       scopeId: activeConversation.scopeId,
@@ -561,6 +728,23 @@ function ShellChatSurfaceControllerHost({
   const displayedAgentRuns = syntheticMarkdownStream.agentRuns ?? transcriptAgentRuns
   const isSyntheticMarkdownStreaming = Boolean(syntheticMarkdownStream.agentRuns)
   const displayedIsStreaming = isSyntheticMarkdownStreaming ? syntheticMarkdownStream.isStreaming : isStreaming
+  const transcriptIsStreaming = isDocumentVisible ? displayedIsStreaming : false
+  const transcriptRenderWindow = !isDocumentVisible && displayedUserMessageEntries.length > BACKGROUND_CHAT_RENDER_WINDOW_TURNS
+    ? {
+        maxTurnGroups: BACKGROUND_CHAT_RENDER_WINDOW_TURNS,
+        label: `${displayedUserMessageEntries.length - BACKGROUND_CHAT_RENDER_WINDOW_TURNS} older turns not mounted while this chat is in the background.`,
+      }
+    : undefined
+  const deferHistoricalAgentContent = isDocumentVisible && displayedUserMessageEntries.length > VISIBLE_CHAT_INITIAL_AGENT_TAIL_TURNS
+    ? {
+        initialTailTurnGroups: VISIBLE_CHAT_INITIAL_AGENT_TAIL_TURNS,
+        batchSize: VISIBLE_CHAT_DEFERRED_AGENT_BATCH_SIZE,
+        batchDelayMs: VISIBLE_CHAT_DEFERRED_AGENT_BATCH_DELAY_MS,
+      }
+    : undefined
+  const suspendAgentContent = isDocumentVisible
+    ? undefined
+    : { placeholderMinHeight: BACKGROUND_CHAT_AGENT_PLACEHOLDER_MIN_HEIGHT }
 
   const messagesContent = (
     <CitationSourceProvider sources={citationSources}>
@@ -570,8 +754,10 @@ function ShellChatSurfaceControllerHost({
         modelChangeEvents={syntheticMarkdownStream.userMessageEntries ? [] : modelChangeEvents}
         renderUserMessage={renderUserMessage}
         renderAgentItem={renderAgentItem}
-        isStreaming={displayedIsStreaming}
+        isStreaming={transcriptIsStreaming}
         isAwaitingAgentEvent={
+          isDocumentVisible
+          &&
           !isSyntheticMarkdownStreaming
           && isStreaming
           && (
@@ -582,10 +768,13 @@ function ShellChatSurfaceControllerHost({
         sessionLifecycle={session.lifecycle}
         visualStyle={visualStyle}
         stickyUserMessage={false}
-        onReviewFileChanges={canOpenReviewDiffDrawer ? handleReviewFileChanges : undefined}
+        onReviewFileChanges={canOpenReviewDiff ? handleReviewFileChanges : undefined}
         suppressAgentRunCopyButton={Boolean(activePlanReply) || fadeOutContent}
         suppressEmptyState
-        scrollToBottomOnMount
+        scrollToBottomOnMount={isDocumentVisible && scrollToBottomOnMount}
+        renderWindow={transcriptRenderWindow}
+        deferHistoricalAgentContent={deferHistoricalAgentContent}
+        suspendAgentContent={suspendAgentContent}
       />
     </CitationSourceProvider>
   )
@@ -696,7 +885,7 @@ function ShellChatSurfaceControllerHost({
                 pendingSeedImageAttachments={pendingSeedImageAttachments}
                 runtime={runtime}
                 session={session}
-                showBranchDropdown={presentation === 'fullscreen'}
+                showBranchDropdown={showBranchControls && presentation === 'fullscreen'}
                 showIntelligence={showIntelligence}
                 showSpeed={showSpeed}
                 speedOptions={speedOptions}
@@ -916,17 +1105,26 @@ function ShellChatComposerControllerHost({
     tabs: openBrowserTabs,
     activeTabId: activeBrowserTabId,
   } = useTabs()
-  const mentionTabs = React.useMemo<BrowserShellMentionTab[]>(
-    () => openBrowserTabs.map((tab) => ({
-      tabId: tab.tabId,
-      title: getBrowserTabChromeTitle(tab, ''),
-      url: tab.url || '',
-      favicon: tab.favicons?.[0],
-      active: tab.tabId === activeBrowserTabId,
-    })),
-    [openBrowserTabs, activeBrowserTabId],
+  const mentionTabs = React.useMemo<BrowserShellMentionTab[]>(() => {
+    const mentionableTabs: BrowserShellMentionTab[] = []
+    for (const tab of openBrowserTabs) {
+      if (!isMentionableBrowserTabUrl(tab.url)) continue
+      mentionableTabs.push({
+        tabId: tab.tabId,
+        title: getBrowserTabChromeTitle(tab, ''),
+        url: tab.url || '',
+        favicon: tab.favicons?.[0],
+        active: tab.tabId === activeBrowserTabId,
+      })
+    }
+    return mentionableTabs
+  }, [openBrowserTabs, activeBrowserTabId])
+  const activeBrowserViewTabIds = React.useMemo(
+    () => activeConversation.browserViewContext?.visibleBrowserTabIds ?? [],
+    [activeConversation.browserViewContext],
   )
   const mentionTabsRef = useLatestRef(mentionTabs)
+  const activeBrowserViewTabIdsRef = useLatestRef(activeBrowserViewTabIds)
   // Stable getter that always restores the *current* conversation's
   // dismissed page card. Captured by reference so the TipTap extensions
   // memo does not need to rebuild on every conversation switch.
@@ -937,9 +1135,10 @@ function ShellChatComposerControllerHost({
   const inputExtensions = React.useMemo(
     () => createBrowserShellChatInputExtensions({
       getMentionTabs: () => mentionTabsRef.current,
+      getSplitTabIds: () => activeBrowserViewTabIdsRef.current,
       onActiveTabMentioned: () => restorePageAttachmentRef.current(),
     }),
-    [mentionTabsRef, restorePageAttachmentRef],
+    [activeBrowserViewTabIdsRef, mentionTabsRef, restorePageAttachmentRef],
   )
   const {
     prepareSendWithContent,
@@ -1127,33 +1326,45 @@ function ShellChatComposerControllerHost({
     [attachments, capabilities.images],
   )
 
-  // Auto-attach the active browser tab as a `PageReferenceCard` (favicon +
-  // title + domain). The card sits ahead of any image attachments so the
-  // primary "what page are we talking about" context reads first. Removing
-  // the card dismisses the implicit `currentBrowserTab` context (handled by
-  // the host via `dismissCurrentTabAttachment`); re-attach by `@`-mentioning
-  // the same tab, which restores the flag in the suggestion command handler.
-  const { pageItem: currentTabPageItem, removeCurrentTabAttachment } =
+  // Auto-attach each visible browser page as a `PageReferenceCard` (favicon +
+  // title + domain). These cards sit ahead of any image attachments so the
+  // primary "what pages are we talking about" context reads first. Removing a
+  // card dismisses only that tab's implicit context (handled by the host via
+  // `dismissCurrentTabAttachment`); re-attach by `@`-mentioning the tab.
+  const pageAttachmentBrowserTabIds = React.useMemo(
+    () => activeConversation.browserViewContext?.visibleBrowserTabIds ?? [activeConversation.browserTabId],
+    [activeConversation.browserTabId, activeConversation.browserViewContext],
+  )
+  const { pageItem: currentTabPageItem, pageItems: currentTabPageItems, removeCurrentTabAttachment } =
     useBrowserShellPageAttachment({
       conversationId: activeConversation.conversation.id,
       browserTabId: activeConversation.browserTabId,
+      browserTabIds: pageAttachmentBrowserTabIds,
     })
+  const currentTabPageAttachmentTabIds = React.useMemo(
+    () => currentTabPageItems.flatMap((item) => {
+      const tabId = browserTabIdFromPageAttachmentId(item.id)
+      return tabId == null ? [] : [tabId]
+    }),
+    [currentTabPageItems],
+  )
   const mentionedTabPageItems = React.useMemo(() => {
     try {
       void input
       return buildMentionedTabAttachmentItems(editorRef.current?.getJSON(), {
-        excludeTabId: activeConversation.browserTabId,
+        excludeTabIds: currentTabPageAttachmentTabIds,
       })
     } catch {
       return []
     }
-  }, [activeConversation.browserTabId, editorRef, input])
+  }, [currentTabPageAttachmentTabIds, editorRef, input])
 
   const attachmentFeature = React.useMemo(
     () =>
       mergeAttachmentItems({
         baseFeature: baseAttachmentFeature,
         currentTabPageItem,
+        currentTabPageItems,
         mentionedTabPageItems,
         isCurrentTabAttachmentId: isPageAttachmentId,
         isMentionedTabAttachmentId,
@@ -1163,6 +1374,7 @@ function ShellChatComposerControllerHost({
     [
       baseAttachmentFeature,
       currentTabPageItem,
+      currentTabPageItems,
       editorRef,
       mentionedTabPageItems,
       removeCurrentTabAttachment,

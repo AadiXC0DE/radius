@@ -51,13 +51,17 @@ import {
   registerBrowserHarnessCursorTurn,
   unregisterBrowserHarnessCursorTurn,
 } from '@main/features/browser-harness/cursor/browser-harness-cursor'
+import { browserSessions } from '@main/features/browser-harness/session'
 import { abortPiRun, runPiChat, steerPiRun } from '@main/lib/pi/pi-runner'
 import { normalizeProviderImagesForPi } from './image-normalization'
 import { startSolMemoryStartupTask } from '@main/lib/memory/memory-pipeline'
 import { memoryThreadIdForChatIdentity } from '@main/lib/memory/memory-sqlite'
 import { recordMemoryUsageFromCanonicalEvents } from '@main/lib/memory/memory-usage'
 import { isPrivateBrowsingProfileId } from '@main/features/private-browsing/private-browsing'
-import type { SolAgentHostBrowserHarnessControlLease } from '@shared/agent-runtime/agent-host-contracts'
+import type {
+  SolAgentHostBrowserHarnessContext,
+  SolAgentHostBrowserHarnessControlLease,
+} from '@shared/agent-runtime/agent-host-contracts'
 import {
   openChatTurnJournal,
   type ChatTurnJournal,
@@ -171,6 +175,22 @@ function activeTurnIndexForRequest(request: BrowserShellChatTurnStartRequest): n
   return typeof activeTurnIndex === 'number' && Number.isFinite(activeTurnIndex)
     ? Math.max(0, Math.floor(activeTurnIndex))
     : undefined
+}
+
+function browserHarnessContextForTurn(
+  request: BrowserShellChatTurnStartRequest,
+  controlLease: SolAgentHostBrowserHarnessControlLease,
+): SolAgentHostBrowserHarnessContext {
+  const chatRequest = request.request
+  return {
+    identity: request.context.identity,
+    currentBrowserTab: chatRequest.currentBrowserTab ?? request.context.currentBrowserTab,
+    openBrowserTabs: chatRequest.openBrowserTabs?.length
+      ? chatRequest.openBrowserTabs
+      : request.context.openBrowserTabs,
+    browserUrl: chatRequest.browserUrl ?? request.context.browserUrl,
+    controlLease,
+  }
 }
 
 interface ActiveTurn {
@@ -1002,6 +1022,19 @@ export class ChatTurnService {
     })
   }
 
+  private releaseAgentControlledTabsAtTurnEnd(active: ActiveTurn): void {
+    const context = browserHarnessContextForTurn(active.request, active.controlLease)
+    const session = browserSessions.peek(context)
+    if (!session) return
+    void session.releaseAgentControlledTabsAtTurnEnd(context).catch((error) => {
+      warnChatSendDebug('chat-turn-service:release-claimed-tabs-failed', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    })
+  }
+
   private disposeActiveTurn(active: ActiveTurn): void {
     logChatSendDebug('chat-turn-service:dispose-active-turn', {
       requestId: active.requestId,
@@ -1009,6 +1042,7 @@ export class ChatTurnService {
       runId: active.runId,
       pendingPermissionCount: active.pendingPermissions.size,
     })
+    this.releaseAgentControlledTabsAtTurnEnd(active)
     clearInterval(active.heartbeat)
     unregisterBrowserHarnessCursorTurn(active.controlLease)
     releaseBrowserHarnessControlLease(active.controlLease)

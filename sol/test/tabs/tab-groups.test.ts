@@ -371,6 +371,20 @@ test('pruning removes closed tabs and empty groups', () => {
   ])
 })
 
+test('pruning orders groups by their first live tab', () => {
+  const groups: TabGroup[] = [
+    { id: 'middle', name: 'Middle', tabIds: [7], collapsed: false, createdAt: 1 },
+    { id: 'first', name: 'First', tabIds: [10, 15], collapsed: false, createdAt: 2 },
+    { id: 'last', name: 'Last', tabIds: [5], collapsed: false, createdAt: 3 },
+  ]
+
+  assert.deepEqual(pruneTabGroups(groups, [10, 15, 7, 5]), [
+    groups[1],
+    groups[0],
+    groups[2],
+  ])
+})
+
 test('project chat reconciliation creates managed pinned project groups and preserves user groups', () => {
   const groups: TabGroup[] = [
     { id: 'user', name: 'User', tabIds: [1, 2, 3], collapsed: false, createdAt: 1 },
@@ -543,9 +557,49 @@ test('native tab group merge removes managed project tabs from ordinary native g
   assert.deepEqual(
     mergeNativeAndProductTabGroups([projectGroup], [nativeGroup], [1, 2, 3]),
     [
-      { ...nativeGroup, tabIds: [3] },
       projectGroup,
+      { ...nativeGroup, tabIds: [3] },
     ],
+  )
+})
+
+test('native tab group merge interleaves project groups by live tab order', () => {
+  const firstNativeGroup: TabGroup = {
+    id: 'native-2',
+    nativeGroupId: 2,
+    name: 'Native 2',
+    tabIds: [7],
+    collapsed: false,
+    createdAt: 1,
+    pinned: true,
+  }
+  const secondNativeGroup: TabGroup = {
+    id: 'native-1',
+    nativeGroupId: 1,
+    name: 'Native 1',
+    tabIds: [5],
+    collapsed: false,
+    createdAt: 2,
+    pinned: true,
+  }
+  const projectGroup: TabGroup = {
+    id: 'native-3',
+    nativeGroupId: 3,
+    name: 'Project',
+    tabIds: [10, 15],
+    collapsed: false,
+    createdAt: 3,
+    pinned: true,
+    kind: 'project-chat',
+  }
+
+  assert.deepEqual(
+    mergeNativeAndProductTabGroups(
+      [firstNativeGroup, secondNativeGroup, projectGroup],
+      [projectGroup, firstNativeGroup, secondNativeGroup],
+      [10, 15, 7, 5, 1],
+    ),
+    [projectGroup, firstNativeGroup, secondNativeGroup],
   )
 })
 

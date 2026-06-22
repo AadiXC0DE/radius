@@ -8,12 +8,12 @@ import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-mana
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 import type { BrowserPopupOpenEvent } from '@renderer/features/tabs/popups/popup-events'
 
-import type { AgentTabRecord, AgentTabsOwnershipStore } from './agent-tabs-ownership-store.ts'
+import type { AgentTabsOwnershipStore } from './agent-tabs-ownership-store.ts'
 import {
-  AGENT_TABS_GROUP_NAME,
+  agentTaskGroupTitle,
   claimableTabSnapshots,
   currentMembership,
-  findAgentGroup,
+  findAgentTaskGroup,
   parseTabId,
   snapshotTab,
 } from './agent-tabs-snapshots.ts'
@@ -30,8 +30,6 @@ export type AgentTabsRuntime = {
     options?: { name?: string; kind?: TabGroup['kind']; managed?: boolean; collapsed?: boolean; pinned?: boolean },
   ) => string | null
   addTabToGroup: (tabId: number, groupId: string, tabIndex?: number) => void
-  restoreTabGroupMembership: (tabId: number, target: ReturnType<typeof currentMembership>) => void
-  setTabGroupPinned: (groupId: string, pinned: boolean) => void
   setTabPinned: (tabId: number, pinned: boolean) => void
   subscribePopupOpened: (listener: (event: BrowserPopupOpenEvent) => void) => () => void
 }
@@ -157,59 +155,35 @@ export class AgentTabsRendererService {
     return wc ? fallbackTabFromWebContents(wc, current, options) : null
   }
 
-  private ensureAgentGroup(tab: BrowserTab): string | null {
+  private ensureAgentTaskGroup(tab: BrowserTab, rawGroupTitle: unknown): { groupId: string | null; title: string } {
     const current = this.runtimeProvider()
+    const title = agentTaskGroupTitle(rawGroupTitle)
     if (tab.pinned) {
       current.setTabPinned(tab.tabId, false)
     }
-    const existing = findAgentGroup(current.tabGroups)
+    const existing = findAgentTaskGroup(current.tabGroups, title)
     if (existing) {
-      if (!existing.pinned) {
-        current.setTabGroupPinned(existing.id, true)
-      }
       current.addTabToGroup(tab.tabId, existing.id)
-      return existing.id
+      return { groupId: existing.id, title }
     }
-    return current.createGroupWithTab(tab.tabId, {
-      name: AGENT_TABS_GROUP_NAME,
-      kind: 'agent',
-      managed: true,
-      // Collapsed while the agent works — the user can expand to watch live
-      // or audit afterwards without the strip filling with agent activity.
-      collapsed: true,
-      pinned: true,
-    })
+    return {
+      groupId: current.createGroupWithTab(tab.tabId, {
+        name: title,
+        kind: 'agent',
+        managed: true,
+        // Collapsed while the agent works — the task title stays visible
+        // without expanding all background agent activity into the strip.
+        collapsed: true,
+      }),
+      title,
+    }
   }
 
-  /**
-   * Put a released borrowed tab back where the claim found it. The original
-   * group may have been pruned while the tab was claimed (claiming its only
-   * tab emptied it); in that case rebuild the group from the claim-time
-   * snapshot instead of restoring into a groupId that no longer exists.
-   * Returns the groupId the tab ends up in, if any.
-   */
-  private restoreBorrowedMembership(tabId: number, record: AgentTabRecord): string | null {
-    const current = this.runtimeProvider()
-    const target = record.previousMembership
-    if (!target) {
-      current.restoreTabGroupMembership(tabId, null)
-      return null
-    }
-    if (current.tabGroups.some((group) => group.id === target.groupId)) {
-      current.restoreTabGroupMembership(tabId, target)
-      return target.groupId
-    }
-    if (record.previousGroup) {
-      return current.createGroupWithTab(tabId, {
-        name: record.previousGroup.name,
-        kind: record.previousGroup.kind,
-        managed: false,
-        collapsed: record.previousGroup.collapsed,
-        pinned: record.previousGroup.pinned,
-      })
-    }
-    current.restoreTabGroupMembership(tabId, null)
-    return null
+  private recordOwnedTab(tabId: number, groupTitle: string): void {
+    this.ownership.set(tabId, {
+      ownership: 'owned',
+      groupTitle,
+    })
   }
 
   private responseForTab(
@@ -250,8 +224,8 @@ export class AgentTabsRendererService {
         const tabId = await current.createTab(command.url, activate)
         const tab = tabId === null ? null : this.tabByRendererId(tabId, { active: activate })
         if (!tab) return { ok: false, requestId, error: 'Agent Tabs could not open a browser tab.' }
-        const groupId = this.ensureAgentGroup(tab)
-        this.ownership.set(tab.tabId, { ownership: 'owned', previousMembership: null, previousGroup: null, previousPinned: false })
+        const { groupId, title } = this.ensureAgentTaskGroup(tab, command.groupTitle)
+        this.recordOwnedTab(tab.tabId, title)
         return this.responseForTab(requestId, tab, groupId)
       }
       case 'claim': {
@@ -266,28 +240,9 @@ export class AgentTabsRendererService {
         if (!tab) return { ok: false, requestId, error: 'Agent Tabs could not find a matching tab to claim.' }
         const existing = this.ownership.get(tab.tabId)
         if (!existing) {
-          const previousMembership = currentMembership(current.tabGroups, tab.tabId)
-          const previousGroup = previousMembership
-            ? current.tabGroups.find((group) => group.id === previousMembership.groupId) ?? null
-            : null
-          this.ownership.set(tab.tabId, {
-            ownership: 'borrowed',
-            previousMembership,
-            // Snapshot enough of the group to recreate it: claiming its only
-            // tab empties and prunes it, so release may need to rebuild.
-            previousGroup: previousGroup
-              ? {
-                  name: previousGroup.name,
-                  kind: previousGroup.kind,
-                  collapsed: previousGroup.collapsed,
-                  pinned: previousGroup.pinned,
-                }
-              : null,
-            previousPinned: tab.pinned,
-          })
+          this.ownership.set(tab.tabId, { ownership: 'borrowed' })
         }
-        const groupId = this.ensureAgentGroup(tab)
-        return this.responseForTab(requestId, tab, groupId)
+        return this.responseForTab(requestId, tab)
       }
       case 'focus': {
         const tab = this.tabForCommand(command)
@@ -300,15 +255,7 @@ export class AgentTabsRendererService {
         if (!tab) return { ok: false, requestId, error: 'Agent Tabs could not find a matching tab to release.' }
         const record = this.ownership.delete(tab.tabId)
         if (record?.ownership === 'borrowed') {
-          const restoredGroupId = this.restoreBorrowedMembership(tab.tabId, record)
-          if (record.previousPinned) {
-            current.setTabPinned(tab.tabId, true)
-          }
-          return this.responseForTab(
-            requestId,
-            tab,
-            record.previousPinned ? null : restoredGroupId,
-          )
+          return this.responseForTab(requestId, tab)
         } else if (record?.ownership === 'owned' && command.closeOwned) {
           await current.closeTab(tab.tabId)
           return { ok: true, requestId, tab: null }
@@ -329,10 +276,10 @@ export class AgentTabsRendererService {
     if (!tab) return
     this.ownership.set(tab.tabId, {
       ownership: source.ownership,
-      previousMembership: null,
-      previousGroup: null,
-      previousPinned: false,
+      ...(source.groupTitle ? { groupTitle: source.groupTitle } : {}),
     })
-    this.ensureAgentGroup(tab)
+    if (source.ownership === 'owned') {
+      this.ensureAgentTaskGroup(tab, source.groupTitle)
+    }
   }
 }

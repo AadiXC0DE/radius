@@ -4,6 +4,7 @@ import type {
 } from '../../../../shared/split-with-tab/contracts.ts'
 import type { TabHoverCardButtonAction } from '../../../../shared/tab-hover-card/contracts.ts'
 import { parseChatPageUrl } from '../../../../shared/chat/chat-url.ts'
+import type { BrowserShellBrowserViewContext } from '../../../../shared/chat/contracts.ts'
 import { isNewtabUrl } from '../../../../shared/internal-pages/urls.ts'
 import { isBookmarkableUrl } from '../../bookmarks/lib/url.ts'
 import {
@@ -48,12 +49,18 @@ export type HoverCardActionEvent = {
   tabId: number
 }
 
+export type HoverCardActionSlot = {
+  slotId: string
+  leaves: readonly { tabId: number }[]
+}
+
 export type HoverCardActionDispatcher<Event extends HoverCardActionEvent = HoverCardActionEvent> = {
   clearSplitMenuTimer: () => void
   getTabs: () => readonly HoverCardActionTab[]
+  getTabSlots: () => readonly HoverCardActionSlot[]
   getWebContentsById: (tabId: number) => HoverCardBookmarksHost | null
   hideOpenSplitMenu: () => void
-  openDocked: (prompt: undefined, tabId: number) => void
+  openDocked: (prompt: undefined, tabId: number, browserViewContext?: BrowserShellBrowserViewContext | null) => void
   scheduleSplitMenu: (event: Event) => void
   setActiveTab: (tabId: number) => Promise<void> | void
   setTabPinned: (tabId: number, pinned: boolean) => void
@@ -78,6 +85,24 @@ function normalizeExcludedTabIds(tabIds: ReadonlySet<number> | readonly number[]
     return tabIds as ReadonlySet<number>
   }
   return new Set(tabIds as readonly number[])
+}
+
+export function browserViewContextForTab(
+  tabId: number,
+  tabSlots: readonly HoverCardActionSlot[],
+): BrowserShellBrowserViewContext | null {
+  const slot = tabSlots.find((candidate) => candidate.leaves.some((leaf) => leaf.tabId === tabId)) ?? null
+  if (!slot) return null
+  const visibleBrowserTabIds = slot.leaves
+    .map((leaf) => leaf.tabId)
+    .filter((candidate, index, all) => all.indexOf(candidate) === index)
+  if (visibleBrowserTabIds.length === 0) return null
+  return {
+    id: `tab-slot:${slot.slotId}`,
+    slotId: slot.slotId,
+    focusedBrowserTabId: tabId,
+    visibleBrowserTabIds,
+  }
 }
 
 export function splitTabIdsForSourceTab(
@@ -214,7 +239,8 @@ export async function dispatchTabHoverCardAction<Event extends HoverCardActionEv
   }
   if (event.buttonId === 'comment') {
     if (!canChatWithTab(tab)) return
+    const browserViewContext = browserViewContextForTab(event.tabId, dispatcher.getTabSlots())
     await dispatcher.setActiveTab(event.tabId)
-    dispatcher.openDocked(undefined, event.tabId)
+    dispatcher.openDocked(undefined, event.tabId, browserViewContext)
   }
 }

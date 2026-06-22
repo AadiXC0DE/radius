@@ -384,6 +384,10 @@ export function useSidebarRowActions({
     [tabHoverCard],
   )
 
+  const handleToggleTabMuted = useCallback((tabId: number, muted: boolean) => {
+    setTabMuted(tabId, !muted)
+  }, [setTabMuted])
+
   const rowActions: TabsSidebarRowActions = useMemo(() => ({
     addTabToGroupRight: handleAddTabToGroupRight,
     cancelGroupEditing: () => setEditingTabGroupId(null),
@@ -399,6 +403,7 @@ export function useSidebarRowActions({
     tabMouseEnter: handleTabMouseEnter,
     tabMouseLeave: handleTabMouseLeave,
     toggleGroupCollapsed: toggleTabGroupCollapsed,
+    toggleTabMuted: handleToggleTabMuted,
   }), [
     handleAddTabToGroupRight,
     handleCloseTab,
@@ -412,6 +417,7 @@ export function useSidebarRowActions({
     handleShowTabContextMenu,
     handleTabMouseEnter,
     handleTabMouseLeave,
+    handleToggleTabMuted,
     setEditingTabGroupId,
     toggleTabGroupCollapsed,
   ])

@@ -4,10 +4,8 @@ import { buildChatHistoryString } from './copyChatHistory';
 export const CopyChatHistoryButton = ({ userMessageEntries, agentRunEntries, }) => {
     const [copied, setCopied] = React.useState(false);
     const resetTimerRef = React.useRef(null);
-    const chatHistoryString = React.useMemo(() => {
-        return buildChatHistoryString(userMessageEntries, agentRunEntries);
-    }, [userMessageEntries, agentRunEntries]);
     const handleCopy = React.useCallback(async () => {
+        const chatHistoryString = buildChatHistoryString(userMessageEntries, agentRunEntries);
         if (!chatHistoryString) {
             return;
         }
@@ -29,7 +27,7 @@ export const CopyChatHistoryButton = ({ userMessageEntries, agentRunEntries, }) 
             // eslint-disable-next-line no-console
             console.error('[chat] Failed to copy chat history to clipboard', error);
         }
-    }, [chatHistoryString]);
+    }, [agentRunEntries, userMessageEntries]);
     React.useEffect(() => {
         return () => {
             if (resetTimerRef.current) {
@@ -38,7 +36,7 @@ export const CopyChatHistoryButton = ({ userMessageEntries, agentRunEntries, }) 
             }
         };
     }, []);
-    if (!chatHistoryString) {
+    if (userMessageEntries.length === 0 && agentRunEntries.length === 0) {
         return null;
     }
     return (<button type="button" onClick={handleCopy} className="p-1.5 text-neutral-500 hover:text-neutral-300 transition-colors duration-150" aria-label="Copy chat history" title="Copy chat history">

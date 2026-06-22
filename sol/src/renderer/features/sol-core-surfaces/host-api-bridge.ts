@@ -18,6 +18,7 @@ import {
   SOL_CORE_SURFACE_PATHS,
   type SolCoreSurfaceName,
 } from '@shared/sol-core-surfaces'
+import { getCoronaSurfaceCapabilitySnapshot } from '@shared/sol-core-surfaces/capabilities'
 import { resolveInternalPageAlias } from '@shared/internal-pages/urls'
 
 import { parseChatPageUrl } from '@shared/chat/chat-url'
@@ -44,11 +45,15 @@ export type { SolCoreHostApiPathKind } from './host-api-capabilities'
 export { isSolCoreHostApiPathAllowedForSurface } from './host-api-capabilities'
 
 type SolCoreSurfaceHostApiWebContents = NewtabHostWebContents & {
+  id?: number
   metadata?: unknown
   internalPages?: NonNullable<NewtabHostWebContents['internalPages']>
   observeState?: (listener: (state: { url?: string; ready?: boolean }) => void) => () => void
   addEventListener?: (type: string, listener: EventListener) => void
   removeEventListener?: (type: string, listener: EventListener) => void
+  platformApis?: {
+    install?: (options: ElectronContentViewPlatformApiInstallOptions) => () => void
+  }
 }
 
 interface ActiveSolCoreHostApiSubscription {
@@ -59,6 +64,58 @@ interface ActiveSolCoreHostApiSubscription {
 interface SolCoreHostApiBridgeAttachment {
   cleanup: () => void
   hasPageMessageBridge: boolean
+}
+
+type ElectronContentViewPlatformApiContext = SolCoreSurfaceScope & {
+  namespace: string
+  apiVersion: number
+  hostReady: boolean
+  webContentsId: number
+  surfaceName: SolCoreSurfaceName | null
+  href: string | null
+  page: Record<string, unknown> | null
+  authorizationSource?: SolCoreSurfaceAuthorizationSource | null
+}
+
+interface ElectronContentViewPlatformApiInstallOptions {
+  namespace?: string
+  apiVersion?: number
+  channels?: Partial<{
+    request: string
+    response: string
+    subscribe: string
+    unsubscribe: string
+    event: string
+    readyRequest: string
+    ready: string
+  }>
+  resolveContext?: (input: {
+    webContents: SolCoreSurfaceHostApiWebContents
+    page: Record<string, unknown> | null
+  }) => ElectronContentViewPlatformApiContext | null | Promise<ElectronContentViewPlatformApiContext | null>
+  getCapabilities?: (context: ElectronContentViewPlatformApiContext) => unknown
+  isAllowed?: (
+    path: string,
+    kind: 'request' | 'subscription',
+    context: ElectronContentViewPlatformApiContext,
+    capabilities: unknown
+  ) => boolean
+  invoke?: (
+    path: string,
+    args: unknown[],
+    context: ElectronContentViewPlatformApiContext
+  ) => unknown | Promise<unknown>
+  subscribe?: (
+    path: string,
+    args: unknown[],
+    emit: (payload: unknown) => void,
+    context: ElectronContentViewPlatformApiContext
+  ) => (() => void) | null | void
+  isContextCurrent?: (
+    context: ElectronContentViewPlatformApiContext,
+    page: Record<string, unknown> | null
+  ) => boolean
+  classifyError?: (error: unknown) => string | null | undefined
 }
 
 type SolCoreSurfaceAuthorizationSource = 'host-instance' | 'page-info' | 'url'
@@ -256,10 +313,116 @@ function getRequestSurfaceAuthorization(
  * what binds chat requests to the conversation the surface is actually
  * rendering — main trusts this, not the surface's request payload.
  */
-function getSolCoreSurfaceScope(wc: SolCoreSurfaceHostApiWebContents): SolCoreSurfaceScope {
+function getSolCoreSurfaceScope(
+  wc: SolCoreSurfaceHostApiWebContents,
+  surfaceName?: SolCoreSurfaceName | null,
+): SolCoreSurfaceScope {
   return {
     chatConversationId: parseChatPageUrl(wc.url) ?? surfaceScopeOverrides.get(wc)?.chatConversationId ?? null,
+    surfaceName: surfaceName ?? getActiveSolCoreSurfaceName(wc),
+    href: wc.url ?? null,
   }
+}
+
+function isAuthorizedSubscriptionSurfaceCurrent(
+  wc: SolCoreSurfaceHostApiWebContents,
+  surfaceName: SolCoreSurfaceName,
+  authorizationSource: SolCoreSurfaceAuthorizationSource,
+): boolean {
+  if (authorizationSource === 'page-info') return true
+  if (authorizationSource === 'host-instance') {
+    const hostOwnedSurfaceName = getHostOwnedSolCoreSurfaceName(wc)
+    if (hostOwnedSurfaceName) return hostOwnedSurfaceName === surfaceName
+    const activeSurfaceName = getActiveSolCoreSurfaceName(wc)
+    return !activeSurfaceName || activeSurfaceName === surfaceName
+  }
+
+  const activeSurfaceName = getActiveSolCoreSurfaceName(wc)
+  if (activeSurfaceName) return activeSurfaceName === surfaceName
+
+  const hostOwnedSurfaceName = getHostOwnedSolCoreSurfaceName(wc)
+  if (hostOwnedSurfaceName) return hostOwnedSurfaceName === surfaceName
+
+  return false
+}
+
+function getPlatformApiScope(
+  wc: SolCoreSurfaceHostApiWebContents,
+  surfaceName: SolCoreSurfaceName | null,
+): Pick<ElectronContentViewPlatformApiContext, 'chatConversationId' | 'surfaceName' | 'href'> {
+  return {
+    chatConversationId: parseChatPageUrl(wc.url) ?? surfaceScopeOverrides.get(wc)?.chatConversationId ?? null,
+    surfaceName,
+    href: wc.url ?? null,
+  }
+}
+
+function getPlatformApiContext(
+  wc: SolCoreSurfaceHostApiWebContents,
+  page: Record<string, unknown> | null,
+): ElectronContentViewPlatformApiContext {
+  const authorization = getRequestSurfaceAuthorization(wc, page ?? undefined)
+  const surfaceName = authorization?.surfaceName ?? getActiveSolCoreSurfaceName(wc)
+  const scope = getPlatformApiScope(wc, surfaceName)
+  return {
+    namespace: 'corona',
+    apiVersion: 1,
+    hostReady: true,
+    webContentsId: typeof wc.id === 'number' ? wc.id : 0,
+    page,
+    authorizationSource: authorization?.source ?? null,
+    ...scope,
+  }
+}
+
+function installElectronContentViewPlatformApiBridge(
+  wc: SolCoreSurfaceHostApiWebContents,
+): (() => void) | null {
+  const install = wc.platformApis?.install
+  if (typeof install !== 'function') return null
+
+  return install({
+    namespace: 'corona',
+    apiVersion: 1,
+    channels: {
+      request: SOL_CORE_API_REQUEST_CHANNEL,
+      response: SOL_CORE_API_RESPONSE_CHANNEL,
+      subscribe: SOL_CORE_API_SUBSCRIBE_CHANNEL,
+      unsubscribe: SOL_CORE_API_UNSUBSCRIBE_CHANNEL,
+      event: SOL_CORE_API_EVENT_CHANNEL,
+      readyRequest: SOL_CORE_API_READY_REQUEST_CHANNEL,
+      ready: SOL_CORE_API_READY_CHANNEL,
+    },
+    resolveContext: ({ page }) => getPlatformApiContext(wc, page),
+    getCapabilities: (context) => getCoronaSurfaceCapabilitySnapshot(context.surfaceName),
+    isAllowed: (path, kind, context) => Boolean(
+      context.surfaceName &&
+      isSolCoreHostApiPathAllowedForSurface(
+        context.surfaceName,
+        path,
+        kind === 'request' ? 'request' : 'subscription',
+      ),
+    ),
+    invoke: (path, args, context) => invokeSolCoreBrowserShellPath(
+      path,
+      args,
+      getSolCoreSurfaceScope(wc, context.surfaceName),
+    ),
+    subscribe: (path, args, emit, context) => subscribeSolCoreBrowserShellPath(
+      path,
+      args,
+      emit,
+      getSolCoreSurfaceScope(wc, context.surfaceName),
+    ),
+    isContextCurrent: (context) => Boolean(
+      context.surfaceName &&
+      context.authorizationSource &&
+      isAuthorizedSubscriptionSurfaceCurrent(wc, context.surfaceName, context.authorizationSource),
+    ),
+    classifyError: (error) => /Missing Corona capability|not allowed/u.test(errorMessage(error))
+      ? 'MISSING_CAPABILITY'
+      : null,
+  })
 }
 
 function attachSolCoreSurfaceHostApiBridgeHandlers(
@@ -320,12 +483,14 @@ function attachSolCoreSurfaceHostApiBridgeHandlers(
       postResponse(wc, {
         requestId: request.requestId,
         success: false,
-        error: `Sol Core API path is not allowed for this surface: ${request.path}`,
+        error: `Corona API path is not allowed for this surface: ${request.path}`,
+        errorCode: 'MISSING_CAPABILITY',
+        errorDetails: { path: request.path, surfaceName },
       })
       return
     }
     handledRequestIds.add(request.requestId)
-    void invokeSolCoreBrowserShellPath(request.path, request.args ?? [], getSolCoreSurfaceScope(wc))
+    void invokeSolCoreBrowserShellPath(request.path, request.args ?? [], getSolCoreSurfaceScope(wc, surfaceName))
       .then((result) => {
         const currentSurfaceName = getActiveSolCoreSurfaceName(wc)
         if (currentSurfaceName !== surfaceName) {
@@ -367,6 +532,9 @@ function attachSolCoreSurfaceHostApiBridgeHandlers(
           requestId: request.requestId,
           success: false,
           error: errorMessage(error),
+          errorCode: /Missing Corona capability|not allowed/u.test(errorMessage(error))
+            ? 'MISSING_CAPABILITY'
+            : 'REQUEST_FAILED',
         })
       })
   }
@@ -381,12 +549,14 @@ function attachSolCoreSurfaceHostApiBridgeHandlers(
     cleanupSubscription(request.subscriptionId)
     const authorization = getRequestSurfaceAuthorization(wc, pageInfo)
     const surfaceName = authorization?.surfaceName ?? null
+    const authorizationSource = authorization?.source ?? null
     if (!surfaceName || !isSolCoreHostApiPathAllowedForSurface(surfaceName, request.path, 'subscription')) {
       postSubscriptionEvent(wc, {
         subscriptionId: request.subscriptionId,
         payload: {
           success: false,
-          error: `Sol Core API subscription is not allowed for this surface: ${request.path}`,
+          error: `Corona API subscription is not allowed for this surface: ${request.path}`,
+          errorCode: 'MISSING_CAPABILITY',
         },
       })
       return
@@ -396,7 +566,10 @@ function attachSolCoreSurfaceHostApiBridgeHandlers(
         request.path,
         request.args ?? [],
         (eventPayload) => {
-          if (getActiveSolCoreSurfaceName(wc) !== surfaceName) {
+          if (
+            !authorizationSource ||
+            !isAuthorizedSubscriptionSurfaceCurrent(wc, surfaceName, authorizationSource)
+          ) {
             cleanupSubscription(request.subscriptionId)
             return
           }
@@ -405,7 +578,7 @@ function attachSolCoreSurfaceHostApiBridgeHandlers(
             payload: eventPayload,
           })
         },
-        getSolCoreSurfaceScope(wc),
+        getSolCoreSurfaceScope(wc, surfaceName),
       )
       if (unsubscribe) subscriptions.set(request.subscriptionId, { surfaceName, unsubscribe })
     } catch (error) {
@@ -534,6 +707,14 @@ function scheduleSolCoreInternalPageInfoRefresh(
 export function installSolCoreSurfaceHostApiBridge(
   wc: SolCoreSurfaceHostApiWebContents,
 ): () => void {
+  const electronPlatformApiCleanup = installElectronContentViewPlatformApiBridge(wc)
+  if (electronPlatformApiCleanup) {
+    return () => {
+      surfaceScopeOverrides.delete(wc)
+      electronPlatformApiCleanup()
+    }
+  }
+
   let disposed = false
   const timeoutIds = new Set<ReturnType<typeof setTimeout>>()
   let activeAttachment: SolCoreHostApiBridgeAttachment | null = attachSolCoreSurfaceHostApiBridgeHandlers(wc)

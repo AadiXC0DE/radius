@@ -1,4 +1,6 @@
 import capabilitiesConfig from './capabilities.json'
+import type { CoronaCapabilitySnapshot } from './corona-api'
+import { publicPathDomain } from './corona-api'
 import type { SolCoreSurfaceName } from './manifest'
 
 export type SolCoreHostApiPathKind = 'request' | 'subscription'
@@ -98,6 +100,65 @@ export function getSolCoreSurfaceAllowedHostChannels(
  * params against these unions makes an unknown path a compile error.
  */
 export const SOL_CORE_REQUEST_PATHS = [
+  'runtime.getContext',
+  'runtime.getSurfaceState',
+  'runtime.explain',
+  'capabilities.get',
+  'capabilities.list',
+  'capabilities.has',
+  'capabilities.require',
+  'permissions.query',
+  'permissions.request',
+  'permissions.revoke',
+  'views.openSettings',
+  'tabs.getSnapshot',
+  'tabs.list',
+  'tabs.get',
+  'tabs.getSession',
+  'tabs.getSessionWindow',
+  'tabs.getSessionWindows',
+  'tabs.getRecentlyClosed',
+  'tabs.getSavedGroups',
+  'tabs.activate',
+  'tabs.update',
+  'tabs.move',
+  'tabs.close',
+  'tabs.duplicate',
+  'tabs.navigate',
+  'tabs.reload',
+  'tabs.goBack',
+  'tabs.goForward',
+  'tabs.stop',
+  'tabs.group',
+  'tabs.ungroup',
+  'tabs.updateGroup',
+  'tabs.moveGroup',
+  'tabs.setSessionWindow',
+  'tabs.openSavedGroup',
+  'tabs.removeSavedGroup',
+  'windows.getSnapshot',
+  'windows.list',
+  'windows.get',
+  'windows.focus',
+  'windows.update',
+  'profiles.list',
+  'profiles.getCurrent',
+  'profiles.openWindow',
+  'profiles.switch',
+  'commands.list',
+  'commands.execute',
+  'workspace.getSnapshot',
+  'workspace.listRecent',
+  'workspace.recordRecent',
+  'workspace.removeRecent',
+  'workspace.clearRecent',
+  'agent.start',
+  'agent.send',
+  'agent.steer',
+  'agent.stop',
+  'agent.resumeTurn',
+  'agent.activeTurnForConversation',
+  'agent.hydrateConversation',
   'projectGit.status',
   'projectGit.branchDiff',
   'projectGit.branchDiffEnumerate',
@@ -128,6 +189,16 @@ export const SOL_CORE_REQUEST_PATHS = [
 ] as const
 
 export const SOL_CORE_SUBSCRIPTION_PATHS = [
+  'runtime.onSurfaceStateChanged',
+  'permissions.onChanged',
+  'tabs.onChanged',
+  'windows.onChanged',
+  'profiles.onChanged',
+  'commands.onChanged',
+  'workspace.onChanged',
+  'agent.turnEvents',
+  'agent.turnEnd',
+  'agent.onChanged',
   'projectGit.onChanged',
   'terminal.onData',
   'terminal.onState',
@@ -195,4 +266,45 @@ export function isSolCoreHostApiPathAllowedForSurface(
     ? getSolCoreSurfaceAllowedRequestPaths(surfaceName)
     : getSolCoreSurfaceAllowedSubscriptionPaths(surfaceName)
   return allowedPaths.includes(path)
+}
+
+function uniqueSorted(values: readonly string[]): string[] {
+  return [...new Set(values.filter(Boolean))].sort()
+}
+
+export function getCoronaSurfaceCapabilitySnapshot(
+  surfaceName: SolCoreSurfaceName | null,
+): CoronaCapabilitySnapshot {
+  if (!surfaceName) {
+    return {
+      surfaceName: null,
+      domains: [],
+      actions: [],
+      subscriptions: [],
+      requestPaths: [],
+      subscriptionPaths: [],
+    }
+  }
+  const requestPaths = [...getSolCoreSurfaceAllowedRequestPaths(surfaceName)]
+  const subscriptionPaths = [...getSolCoreSurfaceAllowedSubscriptionPaths(surfaceName)]
+  return {
+    surfaceName,
+    domains: uniqueSorted([
+      ...requestPaths.map(publicPathDomain),
+      ...subscriptionPaths.map(publicPathDomain),
+    ]),
+    actions: uniqueSorted(requestPaths),
+    subscriptions: uniqueSorted(subscriptionPaths),
+    requestPaths: uniqueSorted(requestPaths),
+    subscriptionPaths: uniqueSorted(subscriptionPaths),
+  }
+}
+
+export function isCoronaCapabilityAllowedForSurface(
+  surfaceName: SolCoreSurfaceName | null,
+  capability: string,
+): boolean {
+  if (!surfaceName || !capability) return false
+  return isSolCoreHostApiPathAllowedForSurface(surfaceName, capability, 'request') ||
+    isSolCoreHostApiPathAllowedForSurface(surfaceName, capability, 'subscription')
 }

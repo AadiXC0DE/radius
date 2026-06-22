@@ -62,6 +62,11 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 3; i += 1) await new Promise<void>((resolve) => setImmediate(resolve))
 }
 
+async function flushCoalescedCommit(): Promise<void> {
+  await new Promise<void>((resolve) => setTimeout(resolve, 20))
+  await flush()
+}
+
 class FakeChatTurnApi implements SolCoreChatTurnApi {
   hydrateResponse: BrowserShellChatTurnHydrateResponse = { ok: true, turns: [] }
   activeResponse: BrowserShellChatTurnActiveForConversationResponse = { ok: true, turnId: null }
@@ -128,6 +133,7 @@ test('discovers the live turn from the session, streams it, then ends cleanly', 
     event('turn-1', 1, 'turn.started'),
     event('turn-1', 2, 'message.delta', { itemId: 'assistant-1', text: 'Hello' }),
   ])
+  await flushCoalescedCommit()
   assert.equal(runtime.getSnapshot().agentRuns.length, 1)
 
   api.emitEnd('turn-1', COMPLETED_END)
@@ -273,6 +279,7 @@ test('prunes stale reduced runs when a resubmit replacement starts at an earlier
     event('turn-replacement', 1, 'turn.started'),
     event('turn-replacement', 2, 'message.completed', { itemId: 'assistant-replacement', text: 'replacement answer' }),
   ])
+  await flushCoalescedCommit()
 
   const snapshot = runtime.getSnapshot()
   const serializedRuns = JSON.stringify(snapshot.agentRuns)
@@ -348,6 +355,7 @@ test('reset on conversation change disposes the old reduction', async () => {
     event('turn-1', 1, 'turn.started'),
     event('turn-1', 2, 'message.delta', { itemId: 'assistant-1', text: 'Hi' }),
   ])
+  await flushCoalescedCommit()
   assert.equal(runtime.getSnapshot().agentRuns.length, 1)
 
   // Switching conversations rebuilds a fresh reducer and detaches.

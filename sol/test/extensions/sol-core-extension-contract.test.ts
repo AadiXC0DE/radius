@@ -31,6 +31,8 @@ import {
   SOL_CORE_API_EVENT_CHANNEL,
   SOL_CORE_API_REQUEST_CHANNEL,
   SOL_CORE_API_RESPONSE_CHANNEL,
+  SOL_CORE_API_READY_CHANNEL,
+  SOL_CORE_API_READY_REQUEST_CHANNEL,
   SOL_CORE_API_SUBSCRIBE_CHANNEL,
   SOL_CORE_API_UNSUBSCRIBE_CHANNEL,
 } from '../../src/shared/sol-core-surfaces/api-bridge'
@@ -406,10 +408,22 @@ test('Sol core surface instance metadata records host-owned surface authority', 
 test('Sol Core API paths are scoped to their first-party surface', () => {
   assert.match(solCoreHostApiCapabilitiesSource, /@shared\/sol-core-surfaces\/capabilities/)
   assert.match(solCoreSurfaceCapabilitiesSource, /capabilities\.json/)
+  assert.match(solCoreSurfaceCapabilitiesConfigSource, /"runtime\.getContext"/)
+  assert.match(solCoreSurfaceCapabilitiesConfigSource, /"runtime\.getSurfaceState"/)
+  assert.match(solCoreSurfaceCapabilitiesConfigSource, /"runtime\.onSurfaceStateChanged"/)
+  assert.match(solCoreSurfaceCapabilitiesConfigSource, /"capabilities\.require"/)
+  assert.match(solCoreSurfaceCapabilitiesConfigSource, /"agent\.hydrateConversation"/)
   assert.match(solCoreSurfaceCapabilitiesConfigSource, /"projectGitTelemetry"/)
   assert.match(solCoreSurfaceCapabilitiesConfigSource, /"debugLog\.record"/)
   assert.match(solCoreSurfaceCapabilitiesConfigSource, /"skills.onChanged"/)
 
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'runtime.getContext', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'runtime.getSurfaceState', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'runtime.onSurfaceStateChanged', 'subscription'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'capabilities.require', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'permissions.query', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'tabs.getSnapshot', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'tabs.create', 'request'), false)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'projectGit.status', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'projectGit.reportHeightTrace', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'debugLog.record', 'request'), true)
@@ -419,6 +433,10 @@ test('Sol Core API paths are scoped to their first-party surface', () => {
   assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'terminal.start', 'request'), false)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'terminal.onData', 'subscription'), false)
 
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'runtime.explain', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'runtime.onSurfaceStateChanged', 'subscription'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'tabs.list', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'tabs.close', 'request'), false)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'terminal.start', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'terminal.onData', 'subscription'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'terminal.onState', 'subscription'), true)
@@ -427,6 +445,11 @@ test('Sol Core API paths are scoped to their first-party surface', () => {
   assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'projectGit.onChanged', 'subscription'), false)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'settings.getPreferences', 'request'), false)
 
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'runtime.getContext', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'runtime.onSurfaceStateChanged', 'subscription'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'agent.hydrateConversation', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'agent.turnEvents', 'subscription'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'profiles.list', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'projectGit.status', 'request'), false)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'debugLog.record', 'request'), false)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'terminal.start', 'request'), true)
@@ -465,6 +488,81 @@ test('Sol Core surface host API bridge refreshes internal-page info for an alrea
 
   assert.ok(getRefreshCount() >= 1)
   cleanup()
+})
+
+test('Sol Core surface host API bridge delegates generic lifecycle plumbing to Electron platform APIs', async () => {
+  const { wc, getRefreshCount } = createFakeSolCoreWebContents(
+    buildSolCoreExtensionSurfaceUrl('diffs', {
+      query: { projectPath: '/repo/app' },
+    }) ?? '',
+  )
+  const installs: unknown[] = []
+  let platformCleanupCalled = false
+  ;(wc as typeof wc & { platformApis?: unknown }).platformApis = {
+    install(options: unknown) {
+      installs.push(options)
+      return () => {
+        platformCleanupCalled = true
+      }
+    },
+  }
+
+  const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
+  assert.equal(installs.length, 1)
+  assert.equal(getRefreshCount(), 0)
+
+  const options = installs[0] as {
+    namespace: string
+    channels: Record<string, string>
+    resolveContext(input: { webContents: unknown; page: Record<string, unknown> | null }): Promise<Record<string, unknown>> | Record<string, unknown>
+    getCapabilities(context: Record<string, unknown>): { actions: string[] }
+    isAllowed(path: string, kind: 'request' | 'subscription', context: Record<string, unknown>, capabilities: unknown): boolean
+    isContextCurrent(context: Record<string, unknown>, page: Record<string, unknown> | null): boolean
+  }
+  assert.equal(options.namespace, 'corona')
+  assert.deepEqual(options.channels, {
+    request: SOL_CORE_API_REQUEST_CHANNEL,
+    response: SOL_CORE_API_RESPONSE_CHANNEL,
+    subscribe: SOL_CORE_API_SUBSCRIBE_CHANNEL,
+    unsubscribe: SOL_CORE_API_UNSUBSCRIBE_CHANNEL,
+    event: SOL_CORE_API_EVENT_CHANNEL,
+    readyRequest: SOL_CORE_API_READY_REQUEST_CHANNEL,
+    ready: SOL_CORE_API_READY_CHANNEL,
+  })
+
+  const context = await options.resolveContext({ webContents: wc, page: null })
+  assert.equal(context.surfaceName, 'diffs')
+  assert.equal(context.namespace, 'corona')
+  assert.equal(context.authorizationSource, 'url')
+  const capabilities = options.getCapabilities(context)
+  assert.equal(capabilities.actions.includes('projectGit.status'), true)
+  assert.equal(options.isAllowed('projectGit.status', 'request', context, capabilities), true)
+  assert.equal(options.isAllowed('agent.send', 'request', context, capabilities), false)
+  assert.equal(options.isContextCurrent(context, null), true)
+
+  wc.url = buildSolCoreExtensionSurfaceUrl('chat', {
+    query: { id: 'chat:abc' },
+  }) ?? ''
+  assert.equal(options.isContextCurrent(context, null), false)
+
+  const terminalPageContext = await options.resolveContext({
+    webContents: wc,
+    page: {
+      url: buildSolCoreExtensionSurfaceUrl('terminal', {
+        query: {
+          scopeId: 'scope-1',
+          conversationId: 'chat:abc',
+          terminalInstanceId: 'terminal-1',
+        },
+      }) ?? '',
+    },
+  })
+  assert.equal(terminalPageContext.surfaceName, 'terminal')
+  assert.equal(terminalPageContext.authorizationSource, 'page-info')
+  assert.equal(options.isContextCurrent(terminalPageContext, null), true)
+
+  cleanup()
+  assert.equal(platformCleanupCalled, true)
 })
 
 test('Sol Core surface host API bridge recognizes restored Diffs display aliases', async () => {
@@ -797,7 +895,9 @@ test('Sol Core surface host API bridge rejects privileged paths from chat', asyn
         payload: {
           requestId: 'request-1',
           success: false,
-          error: 'Sol Core API path is not allowed for this surface: projectGit.status',
+          error: 'Corona API path is not allowed for this surface: projectGit.status',
+          errorCode: 'MISSING_CAPABILITY',
+          errorDetails: { path: 'projectGit.status', surfaceName: 'chat' },
         },
       },
       {
@@ -805,7 +905,9 @@ test('Sol Core surface host API bridge rejects privileged paths from chat', asyn
         payload: {
           requestId: 'request-1',
           success: false,
-          error: 'Sol Core API path is not allowed for this surface: projectGit.status',
+          error: 'Corona API path is not allowed for this surface: projectGit.status',
+          errorCode: 'MISSING_CAPABILITY',
+          errorDetails: { path: 'projectGit.status', surfaceName: 'chat' },
         },
       },
     ])
@@ -1012,6 +1114,91 @@ test('Sol Core surface host API bridge unsubscribes terminal events from raw IPC
         payload: {
           subscriptionId: 'subscription-1',
           payload: { data: 'hello' },
+        },
+      },
+    ])
+
+    cleanup()
+    assert.equal(unsubscribeCount, 1)
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('Sol Core surface host API bridge keeps page-authorized terminal subscriptions alive under a chat host URL', async () => {
+  let terminalListener: ((payload: unknown) => void) | null = null
+  let unsubscribeCount = 0
+  const restoreWindow = installFakeBrowserShell({
+    browserShell: {
+      projectGit: {},
+      terminal: {
+        onData: (terminalId: string, listener: (payload: unknown) => void) => {
+          assert.equal(terminalId, 'terminal-1')
+          terminalListener = listener
+          return () => {
+            unsubscribeCount += 1
+            terminalListener = null
+          }
+        },
+      },
+      getSettingsPreferences: async () => ({}),
+    },
+  })
+  try {
+    const { wc, posted, dispatchRaw } = createFakeSolCoreWebContents(
+      buildSolCoreExtensionSurfaceUrl('chat', {
+        query: { id: 'chat:abc' },
+      }) ?? '',
+    )
+    const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
+    const pageUrl = buildSolCoreExtensionSurfaceUrl('terminal', {
+      query: {
+        scopeId: 'scope-1',
+        conversationId: 'chat:abc',
+        terminalInstanceId: 'terminal-1',
+      },
+    }) ?? ''
+
+    dispatchRaw(
+      SOL_CORE_API_SUBSCRIBE_CHANNEL,
+      {
+        subscriptionId: 'subscription-1',
+        path: 'terminal.onData',
+        args: ['terminal-1'],
+      },
+      { url: pageUrl },
+    )
+    terminalListener?.({ data: 'hello' })
+    terminalListener?.({ data: 'still-live' })
+
+    assert.equal(unsubscribeCount, 0)
+    assert.deepEqual(posted.filter((message) => message.channel === SOL_CORE_API_EVENT_CHANNEL), [
+      {
+        channel: SOL_CORE_API_EVENT_CHANNEL,
+        payload: {
+          subscriptionId: 'subscription-1',
+          payload: { data: 'hello' },
+        },
+      },
+      {
+        channel: SOL_CORE_API_EVENT_CHANNEL,
+        payload: {
+          subscriptionId: 'subscription-1',
+          payload: { data: 'hello' },
+        },
+      },
+      {
+        channel: SOL_CORE_API_EVENT_CHANNEL,
+        payload: {
+          subscriptionId: 'subscription-1',
+          payload: { data: 'still-live' },
+        },
+      },
+      {
+        channel: SOL_CORE_API_EVENT_CHANNEL,
+        payload: {
+          subscriptionId: 'subscription-1',
+          payload: { data: 'still-live' },
         },
       },
     ])

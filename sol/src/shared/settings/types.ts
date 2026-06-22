@@ -370,7 +370,7 @@ export interface SettingsWindowPresenter {
   show(options?: SettingsWindowShowOptions): unknown
   focus(): void
   close(): void
-  refresh(options?: SettingsWindowShowOptions): unknown
+  refresh(options?: SettingsWindowShowOptions, behavior?: { preserveFocus?: boolean }): unknown
 }
 
 export type SettingsGroupDefinition = {

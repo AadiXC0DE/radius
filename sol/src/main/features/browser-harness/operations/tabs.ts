@@ -17,14 +17,21 @@ import { agentTabsUnavailable, normalizeAgentTabSnapshot } from './shared.ts'
 export async function tabs(
   context: SolAgentHostBrowserHarnessContext | undefined,
 ): Promise<Record<string, unknown>> {
+  const visibleTabIds = new Set((context?.visibleBrowserTabs ?? []).map((tab) => String(tab.tabId)))
+  const withVisibleFlag = (tab: Record<string, unknown>) => ({
+    ...tab,
+    visible: visibleTabIds.has(String(tab.tabId)) || visibleTabIds.has(String(tab.browserTabId)),
+  })
   const live = await agentTabsController.list(context)
   if (live.ok && Array.isArray(live.tabs)) {
     const session = browserSessions.peek(context)
-    const tabsList = annotateTabRowsWithSession(session, live.tabs.map(normalizeAgentTabSnapshot))
+    const tabsList = annotateTabRowsWithSession(session, live.tabs.map(normalizeAgentTabSnapshot)).map(withVisibleFlag)
     const current = tabsList.find((tab) => tab.current === true) ?? null
     return {
       ok: true,
       currentBrowserTab: current,
+      visibleBrowserTabs: context?.visibleBrowserTabs ?? [],
+      browserViewContext: context?.browserViewContext ?? null,
       tabs: tabsList,
     }
   }
@@ -40,12 +47,15 @@ export async function tabs(
       title: typeof tab.title === 'string' ? tab.title : '',
       url: typeof tab.url === 'string' ? tab.url : '',
       current: currentTabId !== undefined && String(tab.tabId) === String(currentTabId),
+      visible: visibleTabIds.has(String(tab.tabId)),
     }))
     .filter((tab) => tab.tabId || tab.url)
 
   return {
     ok: true,
     currentBrowserTab: context?.currentBrowserTab ?? null,
+    visibleBrowserTabs: context?.visibleBrowserTabs ?? [],
+    browserViewContext: context?.browserViewContext ?? null,
     tabs: tabsList,
   }
 }

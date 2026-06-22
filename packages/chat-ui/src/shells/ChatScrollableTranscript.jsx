@@ -30,6 +30,13 @@ const STICKY_TRANSCRIPT_MASK_DEFAULT_HEIGHT = 39;
 const STICKY_TRANSCRIPT_MASK_TOP_OVERSCAN = 10;
 const STICKY_TRANSCRIPT_MASK_BOTTOM_OVERHANG = 2;
 const EMPTY_MODEL_CHANGE_EVENTS = [];
+const MIN_RENDER_WINDOW_TURN_GROUPS = 1;
+const OFFSCREEN_TURN_GROUP_INTRINSIC_SIZE = 'auto 28rem';
+const MIN_DEFERRED_AGENT_TAIL_TURN_GROUPS = 1;
+const DEFAULT_DEFERRED_AGENT_BATCH_SIZE = 4;
+const DEFAULT_DEFERRED_AGENT_BATCH_DELAY_MS = 80;
+const DEFAULT_DEFERRED_AGENT_PLACEHOLDER_MIN_HEIGHT = '18rem';
+const DEFAULT_SUSPENDED_AGENT_PLACEHOLDER_MIN_HEIGHT = '10rem';
 function ModelChangeDivider({ event, visualStyle, }) {
     return (<div data-chat-model-change-event="true" className={clsx(visualStyle === 'inline-start' ? 'px-0 py-4' : 'px-2 py-3', 'flex items-center gap-3 text-[13px] leading-none text-neutral-500 dark:text-neutral-400')} aria-label={`Model changed from ${event.fromModelLabel} to ${event.toModelLabel}`}>
       <div className="h-px min-w-0 flex-1 bg-neutral-200 dark:bg-neutral-800"/>
@@ -94,6 +101,30 @@ function formatTranscriptTime(timestampMs) {
     if (timestampMs === undefined)
         return null;
     return new Date(timestampMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+function clampPositiveInteger(value, fallback, minimum = 1) {
+    const parsed = Math.floor(Number(value));
+    if (!Number.isFinite(parsed) || parsed < minimum)
+        return fallback;
+    return parsed;
+}
+function scheduleDeferredAgentContentBatch(callback, delayMs) {
+    if (typeof window === 'undefined')
+        return () => { };
+    const scheduler = window;
+    if (typeof scheduler.requestIdleCallback === 'function') {
+        const idleId = scheduler.requestIdleCallback(callback, { timeout: Math.max(delayMs, 120) });
+        return () => scheduler.cancelIdleCallback?.(idleId);
+    }
+    const timer = window.setTimeout(callback, delayMs);
+    return () => window.clearTimeout(timer);
+}
+function resolveRenderWindowTurnCount(renderWindow) {
+    const maxTurnGroups = Math.floor(Number(renderWindow?.maxTurnGroups));
+    if (!Number.isFinite(maxTurnGroups) || maxTurnGroups < MIN_RENDER_WINDOW_TURN_GROUPS) {
+        return null;
+    }
+    return maxTurnGroups;
 }
 // ----------------------------------------------------------------------------
 // AgentRunContent — wraps an agent run and shows the hover Copy button.
@@ -608,9 +639,19 @@ const WorkedActivityDisclosure = ({ workItems, isActive, defaultOpen, hasError, 
         </div>)}
     </div>);
 };
-// ----------------------------------------------------------------------------
-// AgentMessageContent — render an agent run with planning transition.
-// ----------------------------------------------------------------------------
+const AgentItemContentShell = React.memo(function AgentItemContentShell({ agentItem, isLast, visualStyle, isBlockEvent, dimmedClasses, dimmedStyle, renderAgentItem, }) {
+    const rendered = renderAgentItem(agentItem, isLast);
+    if (!rendered)
+        return null;
+    return (<div className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', isBlockEvent ? 'py-1.5' : 'pb-1', dimmedClasses)} style={dimmedStyle}>
+      <AgentEventPayloadWrapper item={agentItem}>
+        {rendered}
+      </AgentEventPayloadWrapper>
+    </div>);
+});
+function AgentContentPlaceholder({ kind, visualStyle, minHeight, }) {
+    return (<div data-chat-deferred-agent-content={kind === 'deferred' ? 'true' : undefined} data-chat-suspended-agent-content={kind === 'suspended' ? 'true' : undefined} aria-hidden="true" className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 'pb-2')} style={{ minHeight }}/>);
+}
 function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled, scrollContainerRef, stickyMask, renderAgentItem, intraTurnUserEntries, renderUserMessage, userMessageIndex, userMessageDimmed, userMessageDimOpacity, timeLabel, suppressCopyHistoryButton = false, }) {
     const { isAwaitingAgentEvent, isCompacting, isStreaming, lastAgentRunKey } = React.useContext(AgentStreamingContext);
     const itemCount = item.entry.items.length;
@@ -660,9 +701,6 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
             if (!hasRenderableAgentItemSurface(orderedAgentItem))
                 continue;
             const isLastOrderedItem = originalIdx === itemCount - 1 && orderedIdx === orderedAgentItems.length - 1;
-            const rendered = renderAgentItem(orderedAgentItem, isStreaming && isLastAgentRun && isLastOrderedItem);
-            if (!rendered)
-                continue;
             const isFinalAssistantText = orderedAgentItem.kind === 'assistant' &&
                 orderedAgentItem.text.trim().length > 0 &&
                 (orderedAgentItem.isFinal || originalIdx === lastAssistantTextIndex) &&
@@ -671,11 +709,7 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
                 orderedAgentItem.kind === 'explore' ||
                 orderedAgentItem.kind === 'interleaved-explore';
             const itemReactKey = orderedAgentItem.key ?? `${originalIdx}-${orderedIdx}`;
-            const content = (<div key={itemReactKey} className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', isBlockEvent ? 'py-1.5' : 'pb-1', dimmedClasses)} style={dimmedStyle}>
-          <AgentEventPayloadWrapper item={orderedAgentItem}>
-            {rendered}
-          </AgentEventPayloadWrapper>
-        </div>);
+            const content = (<AgentItemContentShell key={itemReactKey} agentItem={orderedAgentItem} isLast={isStreaming && isLastAgentRun && isLastOrderedItem} visualStyle={visualStyle} isBlockEvent={isBlockEvent} dimmedClasses={dimmedClasses} dimmedStyle={dimmedStyle} renderAgentItem={renderAgentItem}/>);
             renderedEntries.push({
                 key: itemReactKey,
                 content,
@@ -762,7 +796,20 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
       </PlanningTransition>
     </AgentRunContent>);
 }
-function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight, visualStyle, scrollContainerRef, stickyMask, isLastGroup, stickyUserMessage, animateUserMessageEntrance, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled, suppressAgentRunCopyButton, onStickyMaskMetricsChange, renderUserMessage, renderAgentItem, }) {
+function buildTurnGroupStyle(minHeight, containOffscreen) {
+    if (!minHeight && !containOffscreen)
+        return undefined;
+    return {
+        ...(minHeight ? { minHeight } : {}),
+        ...(containOffscreen
+            ? {
+                contentVisibility: 'auto',
+                containIntrinsicSize: OFFSCREEN_TURN_GROUP_INTRINSIC_SIZE,
+            }
+            : {}),
+    };
+}
+function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight, visualStyle, scrollContainerRef, stickyMask, isLastGroup, stickyUserMessage, agentContentPlaceholderKind, agentContentPlaceholderMinHeight, animateUserMessageEntrance, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled, suppressAgentRunCopyButton, onStickyMaskMetricsChange, renderUserMessage, renderAgentItem, }) {
     const stickyRef = React.useRef(null);
     const userMessageFrameRef = React.useRef(null);
     const isBelowEditing = editingIndex !== null && index > editingIndex;
@@ -786,7 +833,7 @@ function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight,
     });
     const agentDimmedStyle = isAgentDimmed ? { opacity: agentDimmedOpacity } : undefined;
     const itemKey = `user-${group.userEntry.key}`;
-    const turnCopyText = React.useMemo(() => {
+    const getTurnCopyText = React.useCallback(() => {
         return buildChatHistoryString([group.userEntry], group.agentItem ? [group.agentItem.entry] : []) ?? undefined;
     }, [group.agentItem, group.userEntry]);
     const agentRunTimeLabel = React.useMemo(() => {
@@ -794,6 +841,8 @@ function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight,
             return null;
         return formatTranscriptTime(maxTimestampMs(getAgentRunLatestTimestampMs(group.agentItem.entry), getUserEntrySentAtMs(group.userEntry)));
     }, [group.agentItem, group.userEntry]);
+    const containOffscreen = !isLastGroup && !stickyUserMessage;
+    const turnGroupStyle = React.useMemo(() => buildTurnGroupStyle(minHeight, containOffscreen), [containOffscreen, minHeight]);
     React.useLayoutEffect(() => {
         if (visualStyle !== 'inline-start' || !isLastGroup || !stickyUserMessage)
             return;
@@ -829,7 +878,7 @@ function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight,
             resizeObserver.disconnect();
         };
     }, [group.userEntry.key, isLastGroup, onStickyMaskMetricsChange, stickyUserMessage, visualStyle]);
-    return (<div data-message-key={itemKey} style={minHeight ? { minHeight } : undefined}>
+    return (<div data-message-key={itemKey} data-chat-turn-group="true" data-chat-turn-offscreen-contained={containOffscreen ? 'true' : undefined} style={turnGroupStyle}>
       <div ref={stickyRef} className={clsx(stickyUserMessage && 'sticky top-0 z-10', visualStyle === 'inline-start' ? 'pl-2 pr-0.5 pb-1 pt-1.5' : 'px-1 pb-2', userDimmedClasses)} style={userDimmedStyle}>
         <div ref={userMessageFrameRef} data-first-user-message-entrance={animateUserMessageEntrance ? '' : undefined} className={stickyUserMessage ? 'relative z-10' : undefined}>
           {renderUserMessage(group.userEntry, {
@@ -837,17 +886,21 @@ function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight,
             isDimmed: isUserDimmed,
             dimOpacity: userDimmedOpacity,
             visualStyle,
-            copyText: turnCopyText,
+            getCopyText: getTurnCopyText,
         })}
         </div>
       </div>
 
-      {group.agentItem && (<AgentMessageContent item={group.agentItem} dimmedClasses={agentDimmedClasses} dimmedStyle={agentDimmedStyle} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyMask} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} renderAgentItem={renderAgentItem} intraTurnUserEntries={group.intraTurnUserEntries} renderUserMessage={renderUserMessage} userMessageIndex={index} userMessageDimmed={isAgentDimmed} userMessageDimOpacity={agentDimmedOpacity} timeLabel={agentRunTimeLabel} suppressCopyHistoryButton={suppressAgentRunCopyButton}/>)}
+      {group.agentItem && agentContentPlaceholderKind ? (<AgentContentPlaceholder kind={agentContentPlaceholderKind} visualStyle={visualStyle} minHeight={agentContentPlaceholderMinHeight}/>) : group.agentItem ? (<AgentMessageContent item={group.agentItem} dimmedClasses={agentDimmedClasses} dimmedStyle={agentDimmedStyle} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyMask} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} renderAgentItem={renderAgentItem} intraTurnUserEntries={group.intraTurnUserEntries} renderUserMessage={renderUserMessage} userMessageIndex={index} userMessageDimmed={isAgentDimmed} userMessageDimOpacity={agentDimmedOpacity} timeLabel={agentRunTimeLabel} suppressCopyHistoryButton={suppressAgentRunCopyButton}/>) : null}
     </div>);
 }
 function areTurnGroupContentPropsEqual(prev, next) {
+    const agentEntryEqual = prev.group.agentItem?.entry === next.group.agentItem?.entry ||
+        (prev.agentContentPlaceholderKind === 'suspended' &&
+            next.agentContentPlaceholderKind === 'suspended' &&
+            Boolean(prev.group.agentItem) === Boolean(next.group.agentItem));
     return (prev.group.userEntry === next.group.userEntry &&
-        prev.group.agentItem?.entry === next.group.agentItem?.entry &&
+        agentEntryEqual &&
         prev.group.intraTurnUserEntries === next.group.intraTurnUserEntries &&
         prev.index === next.index &&
         prev.editingIndex === next.editingIndex &&
@@ -858,6 +911,8 @@ function areTurnGroupContentPropsEqual(prev, next) {
         prev.stickyMask === next.stickyMask &&
         prev.isLastGroup === next.isLastGroup &&
         prev.stickyUserMessage === next.stickyUserMessage &&
+        prev.agentContentPlaceholderKind === next.agentContentPlaceholderKind &&
+        prev.agentContentPlaceholderMinHeight === next.agentContentPlaceholderMinHeight &&
         prev.animateUserMessageEntrance === next.animateUserMessageEntrance &&
         prev.onUndoFileChanges === next.onUndoFileChanges &&
         prev.onReviewFileChanges === next.onReviewFileChanges &&
@@ -878,7 +933,7 @@ function isAtBottom(container) {
 // ----------------------------------------------------------------------------
 // Main component
 // ----------------------------------------------------------------------------
-export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, modelChangeEvents = EMPTY_MODEL_CHANGE_EVENTS, renderUserMessage, renderAgentItem, renderEmptyState, renderTextSelectionLayer, suppressEmptyState = false, visualStyle = 'default', isAwaitingAgentEvent = false, isStreaming = false, isCompacting = false, sessionLifecycle, refreshKey, scrollToBottomOnMount = false, stickyUserMessage = false, suppressAgentRunCopyButton = false, onEditingStateChange, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled = false, }) {
+export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, modelChangeEvents = EMPTY_MODEL_CHANGE_EVENTS, renderUserMessage, renderAgentItem, renderEmptyState, renderTextSelectionLayer, suppressEmptyState = false, visualStyle = 'default', isAwaitingAgentEvent = false, isStreaming = false, isCompacting = false, sessionLifecycle, refreshKey, scrollToBottomOnMount = false, stickyUserMessage = false, suppressAgentRunCopyButton = false, onEditingStateChange, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled = false, renderWindow, deferHistoricalAgentContent, suspendAgentContent, }) {
     const prevUserMessageCountRef = React.useRef(0);
     const firstUserMessageEntranceKeyRef = React.useRef(null);
     const prevCountsForUndoBaselineRef = React.useRef({ user: 0, agent: 0 });
@@ -947,12 +1002,37 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             }
         },
     }), []);
+    const renderWindowTurnCount = React.useMemo(() => resolveRenderWindowTurnCount(renderWindow), [renderWindow]);
+    const { groupedUserMessageEntries, groupedAgentRunEntries, hiddenTurnGroupCount, } = React.useMemo(() => {
+        if (renderWindowTurnCount === null) {
+            return {
+                groupedUserMessageEntries: userMessageEntries,
+                groupedAgentRunEntries: agentRunEntries,
+                hiddenTurnGroupCount: 0,
+            };
+        }
+        const topLevelUserEntries = userMessageEntries.filter((entry) => !isSteeringTranscriptUserEntry(entry));
+        if (topLevelUserEntries.length <= renderWindowTurnCount) {
+            return {
+                groupedUserMessageEntries: userMessageEntries,
+                groupedAgentRunEntries: agentRunEntries,
+                hiddenTurnGroupCount: 0,
+            };
+        }
+        const renderedTopLevelEntries = topLevelUserEntries.slice(topLevelUserEntries.length - renderWindowTurnCount);
+        const renderedTurnIndexes = new Set(renderedTopLevelEntries.map((entry) => entry.turnIndex));
+        return {
+            groupedUserMessageEntries: userMessageEntries.filter((entry) => renderedTurnIndexes.has(entry.turnIndex)),
+            groupedAgentRunEntries: agentRunEntries.filter((entry) => renderedTurnIndexes.has(entry.turnIndex)),
+            hiddenTurnGroupCount: topLevelUserEntries.length - renderedTopLevelEntries.length,
+        };
+    }, [agentRunEntries, renderWindowTurnCount, userMessageEntries]);
     // ----- Build combined sorted items and turn groups -----
     const allItems = React.useMemo(() => {
-        const topLevelUserEntries = userMessageEntries.filter((entry) => !isSteeringTranscriptUserEntry(entry));
+        const topLevelUserEntries = groupedUserMessageEntries.filter((entry) => !isSteeringTranscriptUserEntry(entry));
         const items = [
             ...topLevelUserEntries.map((entry) => ({ kind: 'user', entry })),
-            ...agentRunEntries.map((entry) => ({ kind: 'agent', entry })),
+            ...groupedAgentRunEntries.map((entry) => ({ kind: 'agent', entry })),
         ];
         items.sort((a, b) => {
             const turnIndexA = a.entry.turnIndex;
@@ -968,7 +1048,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         if (userMessageEntries.length > 0) {
             const lastUserTurnIndex = userMessageEntries[userMessageEntries.length - 1].turnIndex;
             const placeholderTurnIndex = sessionLifecycle?.activeTurnIndex ?? lastUserTurnIndex;
-            const agentRunForPlaceholderTurn = agentRunEntries.find((run) => run.turnIndex === placeholderTurnIndex);
+            const agentRunForPlaceholderTurn = groupedAgentRunEntries.find((run) => run.turnIndex === placeholderTurnIndex);
             const hasAgentRunWithContent = agentRunForPlaceholderTurn && agentRunForPlaceholderTurn.items.length > 0;
             const shouldShowPlaceholder = sessionLifecycle?.phase === 'preflighting' ||
                 sessionLifecycle?.phase === 'submitted' ||
@@ -988,11 +1068,19 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             }
         }
         return items;
-    }, [userMessageEntries, agentRunEntries, isAwaitingAgentEvent, isCompacting, isStreaming, sessionLifecycle]);
+    }, [
+        groupedUserMessageEntries,
+        groupedAgentRunEntries,
+        userMessageEntries,
+        isAwaitingAgentEvent,
+        isCompacting,
+        isStreaming,
+        sessionLifecycle,
+    ]);
     const turnGroups = React.useMemo(() => {
         const groups = [];
         const intraTurnUserEntriesByTurn = new Map();
-        for (const entry of userMessageEntries) {
+        for (const entry of groupedUserMessageEntries) {
             if (!isSteeringTranscriptUserEntry(entry))
                 continue;
             const entries = intraTurnUserEntriesByTurn.get(entry.turnIndex) ?? [];
@@ -1023,7 +1111,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             }
         }
         return groups;
-    }, [allItems, userMessageEntries]);
+    }, [allItems, groupedUserMessageEntries]);
     const modelChangeEventsByUserKey = React.useMemo(() => {
         const eventsByUserKey = new Map();
         for (const event of modelChangeEvents) {
@@ -1031,6 +1119,64 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         }
         return eventsByUserKey;
     }, [modelChangeEvents]);
+    const renderedTurnGroups = turnGroups;
+    const activeHistoricalAgentDeferral = suspendAgentContent ? undefined : deferHistoricalAgentContent;
+    const shouldDeferHistoricalAgentContent = Boolean(activeHistoricalAgentDeferral);
+    const deferredAgentTailTurnGroups = activeHistoricalAgentDeferral
+        ? clampPositiveInteger(activeHistoricalAgentDeferral.initialTailTurnGroups, MIN_DEFERRED_AGENT_TAIL_TURN_GROUPS, MIN_DEFERRED_AGENT_TAIL_TURN_GROUPS)
+        : 0;
+    const deferredAgentBatchSize = activeHistoricalAgentDeferral
+        ? clampPositiveInteger(activeHistoricalAgentDeferral.batchSize, DEFAULT_DEFERRED_AGENT_BATCH_SIZE, 1)
+        : DEFAULT_DEFERRED_AGENT_BATCH_SIZE;
+    const deferredAgentBatchDelayMs = activeHistoricalAgentDeferral
+        ? clampPositiveInteger(activeHistoricalAgentDeferral.batchDelayMs, DEFAULT_DEFERRED_AGENT_BATCH_DELAY_MS, 0)
+        : DEFAULT_DEFERRED_AGENT_BATCH_DELAY_MS;
+    const deferredAgentPlaceholderMinHeight = deferHistoricalAgentContent?.placeholderMinHeight ?? DEFAULT_DEFERRED_AGENT_PLACEHOLDER_MIN_HEIGHT;
+    const suspendedAgentPlaceholderMinHeight = suspendAgentContent?.placeholderMinHeight ?? DEFAULT_SUSPENDED_AGENT_PLACEHOLDER_MIN_HEIGHT;
+    const deferredAgentCandidateCount = shouldDeferHistoricalAgentContent
+        ? Math.max(0, renderedTurnGroups.length - deferredAgentTailTurnGroups)
+        : 0;
+    const deferredAgentSignature = shouldDeferHistoricalAgentContent && deferredAgentCandidateCount > 0
+        ? [
+            renderedTurnGroups.length,
+            renderedTurnGroups[0]?.userEntry.key ?? '',
+            renderedTurnGroups[renderedTurnGroups.length - 1]?.userEntry.key ?? '',
+            deferredAgentTailTurnGroups,
+            deferredAgentBatchSize,
+            deferredAgentBatchDelayMs,
+        ].join(':')
+        : '';
+    const [deferredAgentMountState, setDeferredAgentMountState] = React.useState({
+        signature: '',
+        mountedCount: 0,
+    });
+    let mountedDeferredAgentCount = deferredAgentMountState.signature === deferredAgentSignature
+        ? deferredAgentMountState.mountedCount
+        : 0;
+    if (deferredAgentMountState.signature !== deferredAgentSignature) {
+        mountedDeferredAgentCount = 0;
+        setDeferredAgentMountState({ signature: deferredAgentSignature, mountedCount: 0 });
+    }
+    React.useEffect(() => {
+        if (!deferredAgentSignature || mountedDeferredAgentCount >= deferredAgentCandidateCount)
+            return undefined;
+        return scheduleDeferredAgentContentBatch(() => {
+            setDeferredAgentMountState((current) => {
+                if (current.signature !== deferredAgentSignature)
+                    return current;
+                const nextMountedCount = Math.min(deferredAgentCandidateCount, current.mountedCount + deferredAgentBatchSize);
+                return nextMountedCount === current.mountedCount
+                    ? current
+                    : { signature: current.signature, mountedCount: nextMountedCount };
+            });
+        }, deferredAgentBatchDelayMs);
+    }, [
+        deferredAgentBatchDelayMs,
+        deferredAgentBatchSize,
+        deferredAgentCandidateCount,
+        deferredAgentSignature,
+        mountedDeferredAgentCount,
+    ]);
     const stickyTranscriptMask = React.useMemo(() => {
         if (visualStyle !== 'inline-start' || !stickyUserMessage)
             return null;
@@ -1039,7 +1185,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             height: stickyMaskMetrics.height,
             left: stickyMaskMetrics.left,
             right: stickyMaskMetrics.right,
-            layoutKey: `${lastGroupState.seq}:${turnGroups.length}:${agentRunEntries.length}:${stickyMaskMetrics.height}:${stickyMaskMetrics.left}:${stickyMaskMetrics.right}`,
+            layoutKey: `${lastGroupState.seq}:${renderedTurnGroups.length}:${agentRunEntries.length}:${stickyMaskMetrics.height}:${stickyMaskMetrics.left}:${stickyMaskMetrics.right}`,
         };
     }, [
         agentRunEntries.length,
@@ -1047,7 +1193,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         stickyMaskMetrics,
         stickyMaskScrollTop,
         stickyUserMessage,
-        turnGroups.length,
+        renderedTurnGroups.length,
         visualStyle,
     ]);
     const handleStickyMaskMetricsChange = React.useCallback((metrics) => {
@@ -1314,13 +1460,26 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                     <div className={visualStyle === 'inline-start'
                 ? 'mx-auto w-full max-w-3xl'
                 : 'px-1 -mr-2 w-[calc(100%+8px)]'}>
-                      {turnGroups.map((group, index) => {
+                      {hiddenTurnGroupCount > 0 ? (<div data-chat-transcript-render-window="true" data-chat-transcript-hidden-turn-group-count={hiddenTurnGroupCount} className={clsx(visualStyle === 'inline-start' ? 'px-2 py-3' : 'px-2 py-2', 'text-xs leading-5 text-neutral-400 dark:text-neutral-500')}>
+                          {renderWindow?.label ?? `${hiddenTurnGroupCount} older turns not mounted while this chat is in the background.`}
+                        </div>) : null}
+                      {renderedTurnGroups.map((group, renderedIndex) => {
+                const index = hiddenTurnGroupCount + renderedIndex;
                 const modelChangeEvent = modelChangeEventsByUserKey.get(group.userEntry.key);
+                const deferAgentContent = !stickyUserMessage &&
+                    deferredAgentCandidateCount > 0 &&
+                    renderedIndex < deferredAgentCandidateCount - mountedDeferredAgentCount;
+                const agentContentPlaceholderKind = suspendAgentContent
+                    ? 'suspended'
+                    : deferAgentContent ? 'deferred' : null;
+                const agentContentPlaceholderMinHeight = agentContentPlaceholderKind === 'suspended'
+                    ? suspendedAgentPlaceholderMinHeight
+                    : deferredAgentPlaceholderMinHeight;
                 return (<React.Fragment key={`turn-${group.userEntry.key}`}>
                             {modelChangeEvent ? (<ModelChangeDivider event={modelChangeEvent} visualStyle={visualStyle}/>) : null}
-                            <MemoizedTurnGroupContent group={group} index={index} editingIndex={editingState.index} undoBaseline={undoBaseline} minHeight={stickyUserMessage && index === turnGroups.length - 1
+                            <MemoizedTurnGroupContent group={group} index={index} editingIndex={editingState.index} undoBaseline={undoBaseline} minHeight={stickyUserMessage && renderedIndex === renderedTurnGroups.length - 1
                         ? lastGroupState.minHeight
-                        : undefined} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyTranscriptMask} isLastGroup={index === turnGroups.length - 1} stickyUserMessage={stickyUserMessage} animateUserMessageEntrance={group.userEntry.key === firstUserMessageEntranceKey} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} suppressAgentRunCopyButton={suppressAgentRunCopyButton} onStickyMaskMetricsChange={handleStickyMaskMetricsChange} renderUserMessage={renderUserMessage} renderAgentItem={renderAgentItem}/>
+                        : undefined} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyTranscriptMask} isLastGroup={renderedIndex === renderedTurnGroups.length - 1} stickyUserMessage={stickyUserMessage} agentContentPlaceholderKind={agentContentPlaceholderKind} agentContentPlaceholderMinHeight={agentContentPlaceholderMinHeight} animateUserMessageEntrance={group.userEntry.key === firstUserMessageEntranceKey} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} suppressAgentRunCopyButton={suppressAgentRunCopyButton} onStickyMaskMetricsChange={handleStickyMaskMetricsChange} renderUserMessage={renderUserMessage} renderAgentItem={renderAgentItem}/>
                           </React.Fragment>);
             })}
                     </div>

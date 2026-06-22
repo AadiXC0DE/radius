@@ -759,6 +759,8 @@ class StreamingSessionServiceImpl {
                 imageAttachments: options?.body?.imageAttachments,
                 browserUrl: options?.body?.browserUrl,
                 currentBrowserTab: options?.body?.currentBrowserTab,
+                visibleBrowserTabs: options?.body?.visibleBrowserTabs,
+                browserViewContext: options?.body?.browserViewContext,
                 openBrowserTabs: options?.body?.openBrowserTabs,
                 tabAttachments: options?.body?.tabAttachments,
                 devServerRunning: options?.body?.devServerRunning,

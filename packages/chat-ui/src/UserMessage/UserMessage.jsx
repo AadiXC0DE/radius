@@ -134,7 +134,7 @@ async function copyTextToClipboard(text) {
     document.body.removeChild(textarea);
 }
 export const UserMessage = (props) => {
-    const { text, className, visualStyle = 'default', enableEditing = true, contentAsHTML = false, workspacePath, onRequestElementSelector, isElementSelectorActive, onRequestScreenshotSelector, isScreenshotSelectorActive, consoleLogs, pageReferences = [], sentAt, copyText, messageKey, resolveAttachmentUrl = defaultResolveAttachmentUrl, endAdornment, renderProviderSelector, renderModelSelector, editorExtensions, } = props;
+    const { text, className, visualStyle = 'default', enableEditing = true, contentAsHTML = false, workspacePath, onRequestElementSelector, isElementSelectorActive, onRequestScreenshotSelector, isScreenshotSelectorActive, consoleLogs, pageReferences = [], sentAt, copyText, getCopyText, messageKey, resolveAttachmentUrl = defaultResolveAttachmentUrl, endAdornment, renderProviderSelector, renderModelSelector, editorExtensions, } = props;
     const { containerRef, editorRef, providerOptions, providerConnectionStatus, refreshConnectionStatus, modelOptions, provider, setProvider, model, setModel, isEditing, handleStartEditing, draftText, setDraftText, draftHTML, setDraftHTML, activeExistingAttachments, handleRemoveExistingAttachment, newAttachments, handleRemoveAttachment, hasAnyAttachments, isDragOver, handleDragEnter, handleDragOver, handleDragLeave, handleDrop, sendDisabled, handleSubmitAttempt, showResubmitDialog, handleResubmitDialogAction, resubmitSkipConfirmation, handleResubmitSkipChange, handleRequestConsoleLogs, handleEditorKeyDown, shouldShowToolbar, shortProviderText, } = useUserMessageState(props);
     const hasEndAdornment = Boolean(endAdornment);
     const isInlineStart = visualStyle === 'inline-start';
@@ -189,7 +189,8 @@ export const UserMessage = (props) => {
     const handleCopyMessage = React.useCallback(async (event) => {
         event.preventDefault();
         event.stopPropagation();
-        const nextCopyText = copyText?.trim() || editorRef.current?.getText().trim() || (contentAsHTML ? htmlToPlainText(text) : text);
+        const providedCopyText = copyText ?? getCopyText?.();
+        const nextCopyText = providedCopyText?.trim() || editorRef.current?.getText().trim() || (contentAsHTML ? htmlToPlainText(text) : text);
         if (!nextCopyText)
             return;
         await copyTextToClipboard(nextCopyText);
@@ -201,7 +202,7 @@ export const UserMessage = (props) => {
             setHasCopied(false);
             copyFeedbackTimeoutRef.current = null;
         }, 1500);
-    }, [contentAsHTML, copyText, editorRef, text]);
+    }, [contentAsHTML, copyText, editorRef, getCopyText, text]);
     let providerSelectorNode = null;
     if (shouldRenderRuntimeSelectors) {
         providerSelectorNode = renderProviderSelector

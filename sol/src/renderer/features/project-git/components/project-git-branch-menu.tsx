@@ -3,7 +3,7 @@ import { Check, GitBranch, Plus, Search } from 'lucide-react'
 
 import type { ProjectGitBranch } from '@shared/project-git/contracts'
 
-interface ProjectGitBranchMenuProps {
+export interface ProjectGitBranchMenuProps {
   branches: ProjectGitBranch[]
   className?: string
   classPrefix: string
@@ -15,6 +15,10 @@ interface ProjectGitBranchMenuProps {
   searchError?: string | null
   searchedBranches?: ProjectGitBranch[] | null
   showCreateBranch?: boolean
+  inputRef?: React.RefObject<HTMLInputElement | null>
+  menuId?: string
+  menuRef?: React.Ref<HTMLDivElement>
+  portalOwnerId?: string
   style?: React.CSSProperties
   onCreateBranch?: () => void
   onClose?: () => void
@@ -35,6 +39,10 @@ export function ProjectGitBranchMenu({
   searchError = null,
   searchedBranches = null,
   showCreateBranch = true,
+  inputRef: providedInputRef,
+  menuId,
+  menuRef,
+  portalOwnerId,
   style,
   onCreateBranch,
   onClose,
@@ -43,11 +51,12 @@ export function ProjectGitBranchMenu({
   onSelect,
 }: ProjectGitBranchMenuProps) {
   const [query, setQuery] = React.useState('')
-  const inputRef = React.useRef<HTMLInputElement | null>(null)
+  const localInputRef = React.useRef<HTMLInputElement | null>(null)
+  const inputRef = providedInputRef ?? localInputRef
 
   React.useEffect(() => {
     inputRef.current?.focus()
-  }, [])
+  }, [inputRef])
 
   const normalizedQuery = query.trim().toLowerCase()
   const locallyFilteredBranches = normalizedQuery
@@ -82,9 +91,12 @@ export function ProjectGitBranchMenu({
 
   return (
     <div
+      ref={menuRef}
       className={[`${classPrefix}-menu`, className ?? ''].join(' ')}
       role="menu"
       aria-label="Branches"
+      data-newtab-menu={menuId}
+      data-newtab-menu-owner={portalOwnerId}
       style={style}
     >
       <div className={`${classPrefix}-search`}>

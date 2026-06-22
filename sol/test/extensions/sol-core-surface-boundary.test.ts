@@ -3,6 +3,11 @@ import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
 
+import {
+  allCoronaRegistryPaths,
+  allCoronaStateDomains,
+} from '../../src/shared/sol-core-surfaces/corona-api'
+
 const repoRoot = resolve(import.meta.dirname, '..', '..')
 const sourceRoot = resolve(repoRoot, 'src')
 const solCoreSurfacesRoot = resolve(sourceRoot, 'shared/sol-core-surfaces')
@@ -106,8 +111,10 @@ test('Sol Core shared public barrel stays browser-safe', () => {
     [
       'capabilities.json',
       'capabilities.ts',
+      'corona-api.ts',
       'index.ts',
       'manifest.ts',
+      'surface-metadata.ts',
       'surfaces.json',
       'urls.ts',
     ],
@@ -258,5 +265,46 @@ test('Sol Core surface capabilities stay aligned with declared surfaces', () => 
     [...usedSubscriptionGroups].sort(),
     Object.keys(subscriptionGroups).sort(),
     'subscription apiPathGroups must not drift into unused orphan groups',
+  )
+})
+
+test('Corona public registry stays aligned with configured host paths', () => {
+  const capabilitiesConfig = requireRecord(
+    readJson(solCoreCapabilitiesConfigPath),
+    'capabilities.json',
+  )
+  const apiPathGroups = requireRecord(capabilitiesConfig.apiPathGroups, 'capabilities.apiPathGroups')
+  const requestGroups = requireRecord(apiPathGroups.request, 'capabilities.apiPathGroups.request')
+  const subscriptionGroups = requireRecord(
+    apiPathGroups.subscription,
+    'capabilities.apiPathGroups.subscription',
+  )
+  const configuredRequestPaths = new Set(Object.values(requestGroups).flatMap((rawPaths, index) =>
+    requireStringArray(rawPaths, `capabilities.apiPathGroups.request[${index}]`)))
+  const configuredSubscriptionPaths = new Set(Object.values(subscriptionGroups).flatMap((rawPaths, index) =>
+    requireStringArray(rawPaths, `capabilities.apiPathGroups.subscription[${index}]`)))
+
+  const publicRequestPaths = allCoronaRegistryPaths('actions')
+  const publicSubscriptionPaths = allCoronaRegistryPaths('subscriptions')
+  for (const path of configuredRequestPaths) {
+    if (path.startsWith('chat.')) continue
+    assert.equal(
+      publicRequestPaths.includes(path),
+      true,
+      `Configured public host path ${path} must be represented in the Corona registry`,
+    )
+  }
+  for (const path of configuredSubscriptionPaths) {
+    if (path.startsWith('chat.')) continue
+    assert.equal(
+      publicSubscriptionPaths.includes(path),
+      true,
+      `Configured public host subscription ${path} must be represented in the Corona registry`,
+    )
+  }
+  assert.deepEqual(
+    allCoronaStateDomains(),
+    ['commands', 'profiles', 'runtime', 'settings', 'skills', 'tabs', 'windows', 'workspace'],
+    'stateful Corona domains should be explicit and reviewed when they change',
   )
 })

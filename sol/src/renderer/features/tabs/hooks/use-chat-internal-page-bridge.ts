@@ -91,6 +91,7 @@ export function useChatInternalPageBridge({
     resolveChatContext: host.resolveChatContext,
     getBrowserTabExtras: host.getBrowserTabExtras,
     setRuntimeSelection: host.setRuntimeSelection,
+    setConversationFaviconStatus: host.setConversationFaviconStatus,
     markConversationMessageActivity: host.markConversationMessageActivity,
     updateConversationLabel: host.updateConversationLabel,
     updateConversationInputState: host.updateConversationInputState,

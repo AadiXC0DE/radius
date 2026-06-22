@@ -17,6 +17,8 @@ export interface SolCoreApiResponse {
   success: boolean
   result?: unknown
   error?: string
+  errorCode?: string
+  errorDetails?: unknown
 }
 
 export interface SolCoreApiSubscriptionRequest {

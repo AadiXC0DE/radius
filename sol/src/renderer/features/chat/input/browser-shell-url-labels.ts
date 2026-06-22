@@ -21,12 +21,42 @@ export function isInternalTabUrl(url: string | undefined | null): boolean {
   }
 }
 
+function titleCaseSolSurface(surface: string): string {
+  return surface
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ')
+}
+
+function solInternalPageLabel(parsed: URL): string | undefined {
+  if (parsed.protocol !== 'sol:') return undefined
+  const surface = parsed.hostname || parsed.pathname.split('/').filter(Boolean)[0] || 'page'
+  const surfaceLabel = (() => {
+    switch (surface) {
+      case 'chat':
+        return 'Sol Chat conversation'
+      case 'terminal':
+        return 'Sol Terminal'
+      case 'diffs':
+        return 'Sol Diffs'
+      case 'newtab':
+        return 'Sol New Tab'
+      default:
+        return `Sol ${titleCaseSolSurface(surface)}`
+    }
+  })()
+  const projectLabel = parsed.searchParams.get('projectLabel')?.trim()
+  return projectLabel ? `${surfaceLabel} · ${projectLabel}` : surfaceLabel
+}
+
 export function hostnameOrUrl(url: string): string
 export function hostnameOrUrl(url: string | undefined | null): string | undefined
 export function hostnameOrUrl(url: string | undefined | null): string | undefined {
   if (!url) return undefined
   try {
-    return new URL(url).hostname || url
+    const parsed = new URL(url)
+    return solInternalPageLabel(parsed) ?? (parsed.hostname || url)
   } catch {
     return url
   }
@@ -35,7 +65,8 @@ export function hostnameOrUrl(url: string | undefined | null): string | undefine
 export function hostOrUrl(url: string | undefined | null): string | undefined {
   if (!url) return undefined
   try {
-    return new URL(url).host || url
+    const parsed = new URL(url)
+    return solInternalPageLabel(parsed) ?? (parsed.host || url)
   } catch {
     return url
   }

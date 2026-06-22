@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import {
   chatHostReducer,
+  dismissedCurrentTabKey,
   type ChatHostReducerDeps,
 } from '../../src/renderer/features/chat/host/browser-shell-chat-host-reducer.ts'
 import type { BrowserShellChatHostState } from '../../src/renderer/features/chat/host/browser-shell-chat-host'
@@ -34,6 +35,9 @@ function makeBaseState(): BrowserShellChatHostState {
     activeConversationIdByBrowserTabId: {},
     tabExtrasById: {},
     activeBrowserTabId: null,
+    activeBrowserViewContext: null,
+    activeConversationIdByBrowserViewId: {},
+    modeByBrowserViewId: {},
     modeByBrowserTabId: {},
     pendingSeedByBrowserTabId: {},
     browserTabs: [],
@@ -53,10 +57,30 @@ test('dismissCurrentTab adds the conversation id and is idempotent', () => {
   assert.equal(second, next, 'idempotent dismiss returns same reference')
 })
 
+test('dismissCurrentTab can dismiss a single visible tab card', () => {
+  const initial = makeBaseState()
+  const next = chatHostReducer(initial, { kind: 'dismissCurrentTab', conversationId: 'c1', browserTabId: 7 }, deps)
+  assert.deepEqual(next.dismissedCurrentTabByConversationId, { [dismissedCurrentTabKey('c1', 7)]: true })
+
+  const secondTab = chatHostReducer(next, { kind: 'dismissCurrentTab', conversationId: 'c1', browserTabId: 8 }, deps)
+  assert.deepEqual(secondTab.dismissedCurrentTabByConversationId, {
+    [dismissedCurrentTabKey('c1', 7)]: true,
+    [dismissedCurrentTabKey('c1', 8)]: true,
+  })
+
+  const restoredOne = chatHostReducer(secondTab, { kind: 'restoreCurrentTab', conversationId: 'c1', browserTabId: 7 }, deps)
+  assert.deepEqual(restoredOne.dismissedCurrentTabByConversationId, { [dismissedCurrentTabKey('c1', 8)]: true })
+})
+
 test('restoreCurrentTab removes the conversation id and is idempotent', () => {
-  const dismissed = chatHostReducer(
+  const dismissedGroup = chatHostReducer(
     makeBaseState(),
     { kind: 'dismissCurrentTab', conversationId: 'c1' },
+    deps,
+  )
+  const dismissed = chatHostReducer(
+    dismissedGroup,
+    { kind: 'dismissCurrentTab', conversationId: 'c1', browserTabId: 7 },
     deps,
   )
   const restored = chatHostReducer(
@@ -88,6 +112,22 @@ test('setDisplayedCurrentTab writes a snapshot when fresh', () => {
   )
   assert.deepEqual(next.displayedCurrentTabByConversationId, {
     c1: { url: 'https://a', title: 'A' },
+  })
+})
+
+test('setDisplayedCurrentTab preserves the displayed browser tab id', () => {
+  const initial = makeBaseState()
+  const next = chatHostReducer(
+    initial,
+    {
+      kind: 'setDisplayedCurrentTab',
+      conversationId: 'c1',
+      snapshot: { url: 'https://a', title: 'A', tabId: '7' },
+    },
+    deps,
+  )
+  assert.deepEqual(next.displayedCurrentTabByConversationId, {
+    c1: { url: 'https://a', title: 'A', tabId: '7' },
   })
 })
 

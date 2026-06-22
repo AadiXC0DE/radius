@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 
 import { getProjectGitCreateBranchError, sanitizeProjectGitBranchInput } from '../lib/branch-validation'
@@ -42,7 +43,7 @@ export function ProjectGitCreateBranchModal({
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [onClose])
 
-  return (
+  const modal = (
     <div className={`${classPrefix}-modal-backdrop`} role="presentation">
       <div className={`${classPrefix}-modal`} role="dialog" aria-modal="true" aria-labelledby={`${classPrefix}-modal-title`}>
         <div className={`${classPrefix}-modal-header`}>
@@ -86,4 +87,8 @@ export function ProjectGitCreateBranchModal({
       </div>
     </div>
   )
+
+  if (typeof document === 'undefined') return modal
+
+  return createPortal(modal, document.body)
 }
