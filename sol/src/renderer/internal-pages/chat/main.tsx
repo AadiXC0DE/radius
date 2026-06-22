@@ -36,7 +36,6 @@ import {
   sendChatSurfaceTerminalFocusChanged,
 } from '@shared/internal-pages/chat-surface-commands'
 import type {
-  BrowserShellPermissionMode,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
 import type { ProjectGitStatusResponse } from '@shared/project-git/contracts'
@@ -67,7 +66,6 @@ import { SentryErrorBoundary } from '@renderer/lib/observability/SentryErrorBoun
 import { BrowserShortcutsProvider } from '@renderer/lib/shortcuts/browser-shortcuts-provider'
 import { useDocumentPasteWithin } from '@renderer/shared/hooks/use-document-paste-within'
 import {
-  BROWSER_SHELL_CHAT_PERMISSION_OPTIONS,
   ChatComposerCore,
   ChatSurfaceCore,
   type ChatComposerController,
@@ -188,9 +186,6 @@ function startComposerDropdownController(controller: ChatComposerController): Ch
   return {
     ...controller,
     showBranchDropdown: false,
-    permissions: controller.permissions
-      ? { ...controller.permissions, openDirection: 'down' as const }
-      : controller.permissions,
     providers: controller.providers
       ? { ...controller.providers, openDirection: 'down' as const }
       : controller.providers,
@@ -1324,15 +1319,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     postChatCommand({ type: 'update-runtime', chatId: resolvedChatId, runtime: { chatMode: nextMode } })
   }, [postChatCommand, resolvedChatId])
 
-  const handlePermissionModeChange = React.useCallback((nextPermissionMode: string) => {
-    if (!resolvedChatId) return
-    postChatCommand({
-      type: 'update-runtime',
-      chatId: resolvedChatId,
-      runtime: { permissionMode: nextPermissionMode as BrowserShellPermissionMode },
-    })
-  }, [postChatCommand, resolvedChatId])
-
   const attachmentFeature = React.useMemo(
     () => buildChatInputAttachmentFeature(attachments, {
       enabled: capabilities.images !== false,
@@ -1340,16 +1326,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     [attachments, capabilities.images],
   )
   useDocumentPasteWithin(inputShellRef, attachments.handlePaste)
-
-  const permissionsFeature = React.useMemo(
-    () => ({
-      value: runtime.permissionMode ?? 'default',
-      options: BROWSER_SHELL_CHAT_PERMISSION_OPTIONS,
-      onChange: handlePermissionModeChange,
-      openDirection: 'up' as const,
-    }),
-    [handlePermissionModeChange, runtime.permissionMode],
-  )
 
   const chatModeOptions = React.useMemo(
     () => chatModeOptionsForProvider(runtime.provider),
@@ -1501,7 +1477,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     },
     sendDisabled: attachments.hasPendingAttachments || !resolvedChatId,
     projectContext: projectContextFeature,
-    permissions: permissionsFeature,
+    permissions: false,
     providers: modesFeature,
     models: modelsFeature,
     intelligence: intelligenceFeature,
@@ -1526,7 +1502,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     isStreaming,
     modelsFeature,
     modesFeature,
-    permissionsFeature,
     postChatCommand,
     projectContextFeature,
     queueFeature,
