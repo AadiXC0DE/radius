@@ -26,6 +26,12 @@ type TabsSidebarSplitSegmentsProps = {
   onCloseSplitTab?: (tabId: number, event: ReactMouseEvent<HTMLButtonElement>) => void
   onCloseSplitTabPointerDown?: (event: ReactPointerEvent<HTMLButtonElement>) => void
   onSelectSplitTab?: (tabId: number, cellId: string) => void
+  onToggleSplitTabMuted?: (tabId: number, muted: boolean) => void
+  onSplitTabPointerDown?: (
+    tabId: number,
+    cellId: string,
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ) => void
   tabById: ReadonlyMap<number, BrowserTab>
 }
 
@@ -37,6 +43,8 @@ export function TabsSidebarSplitSegments({
   onCloseSplitTab,
   onCloseSplitTabPointerDown,
   onSelectSplitTab,
+  onToggleSplitTabMuted,
+  onSplitTabPointerDown,
   tabById,
 }: TabsSidebarSplitSegmentsProps) {
   return (
@@ -61,6 +69,10 @@ export function TabsSidebarSplitSegments({
                   onPointerDown={(event) => {
                     if (event.button !== 0) return
                     event.stopPropagation()
+                    if (onSplitTabPointerDown) {
+                      onSplitTabPointerDown(leaf.tabId, leaf.id, event)
+                      return
+                    }
                     selectLeaf()
                   }}
                   onClick={(event) => {
@@ -81,8 +93,14 @@ export function TabsSidebarSplitSegments({
                     className="tabs-sidebar__split-title"
                     title={childTitle}
                   />
-                  <SidebarAudioIndicator audible={childTab?.audible === true} />
                 </button>
+                <SidebarAudioIndicator
+                  audible={childTab?.audible === true}
+                  muted={childTab?.muted === true}
+                  onToggleMuted={onToggleSplitTabMuted
+                    ? () => onToggleSplitTabMuted(leaf.tabId, childTab?.muted === true)
+                    : undefined}
+                />
                 <button
                   type="button"
                   className="tabs-sidebar__split-close"
@@ -106,7 +124,10 @@ export function TabsSidebarSplitSegments({
                     className="tabs-sidebar__split-title"
                     title={childTitle}
                   />
-                  <SidebarAudioIndicator audible={childTab?.audible === true} />
+                  <SidebarAudioIndicator
+                    audible={childTab?.audible === true}
+                    muted={childTab?.muted === true}
+                  />
                 </span>
                 <span className="tabs-sidebar__split-close">
                   <SidebarCloseIcon />

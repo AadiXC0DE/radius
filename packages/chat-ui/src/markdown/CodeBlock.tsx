@@ -8,6 +8,7 @@ type CodeBlockProps = {
   language?: string
   wrapLongLines?: boolean
   className?: string
+  containerClassName?: string
   customStyle?: CSSProperties
   getLineProps?: GetLineProps
 }
@@ -49,6 +50,7 @@ export function CodeBlock({
   language,
   wrapLongLines = false,
   className,
+  containerClassName = 'my-1.5',
   customStyle,
   getLineProps,
 }: CodeBlockProps) {
@@ -72,7 +74,7 @@ export function CodeBlock({
   const lines = React.useMemo(() => code.split('\n'), [code])
 
   return (
-    <div className="my-1.5">
+    <div className={containerClassName}>
       <pre
         className={className}
         style={{
@@ -85,7 +87,7 @@ export function CodeBlock({
         <code
           style={{
             fontFamily: 'SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-            fontSize: '0.75rem',
+            fontSize: 'inherit',
           }}
         >
           {getLineProps

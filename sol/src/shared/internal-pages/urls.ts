@@ -4,6 +4,7 @@ import {
   parseSolCoreExtensionSurfaceUrl,
 } from '../sol-core-surfaces'
 import type { ProjectGitDiffMode } from '../project-git/contracts'
+import type { ProjectGitDiffTurnFileMessage } from './contracts/diffs'
 
 export const SOL_INTERNAL_PAGE_SCHEME = 'sol'
 export const LEGACY_BROWSER_SHELL_SCHEME = 'browser-shell'
@@ -43,8 +44,51 @@ export interface ProjectGitDiffPageUrlPayload {
   projectLabel?: string | null
   initialFilePath?: string | null
   turnId?: string | null
+  turnFiles?: ProjectGitDiffTurnFileMessage[] | null
   mode?: ProjectGitDiffMode | null
   baseBranch?: string | null
+}
+
+const PROJECT_GIT_DIFF_TURN_FILES_QUERY_MAX_CHARS = 200_000
+
+function normalizeProjectGitDiffTurnFilesForUrl(
+  files: ProjectGitDiffTurnFileMessage[] | null | undefined,
+): ProjectGitDiffTurnFileMessage[] {
+  if (!Array.isArray(files)) return []
+  return files.flatMap((file) => {
+    const path = typeof file.path === 'string' ? file.path.trim() : ''
+    if (!path) return []
+    const additions = Number(file.additions)
+    const deletions = Number(file.deletions)
+    const firstChangedLine = Number(file.firstChangedLine)
+    return [{
+      path,
+      additions: Number.isFinite(additions) ? additions : 0,
+      deletions: Number.isFinite(deletions) ? deletions : 0,
+      ...(typeof file.displayDiffContent === 'string' ? { displayDiffContent: file.displayDiffContent } : {}),
+      ...(typeof file.diffContent === 'string' ? { diffContent: file.diffContent } : {}),
+      ...(Number.isFinite(firstChangedLine) ? { firstChangedLine } : {}),
+    }]
+  })
+}
+
+function encodeProjectGitDiffTurnFilesForUrl(
+  files: ProjectGitDiffTurnFileMessage[] | null | undefined,
+): string | null {
+  const normalized = normalizeProjectGitDiffTurnFilesForUrl(files)
+  if (normalized.length === 0) return null
+  const serialized = JSON.stringify(normalized)
+  return serialized.length <= PROJECT_GIT_DIFF_TURN_FILES_QUERY_MAX_CHARS ? serialized : null
+}
+
+function parseProjectGitDiffTurnFilesFromUrl(value: string | null): ProjectGitDiffTurnFileMessage[] | undefined {
+  if (!value) return undefined
+  try {
+    const normalized = normalizeProjectGitDiffTurnFilesForUrl(JSON.parse(value) as ProjectGitDiffTurnFileMessage[])
+    return normalized.length > 0 ? normalized : undefined
+  } catch {
+    return undefined
+  }
 }
 
 function isRootPath(url: URL): boolean {
@@ -157,6 +201,8 @@ export function buildProjectGitDiffPageUrl(payload: ProjectGitDiffPageUrlPayload
   if (initialFilePath) url.searchParams.set('initialFilePath', initialFilePath)
   const turnId = payload.turnId?.trim()
   if (turnId) url.searchParams.set('turnId', turnId)
+  const turnFiles = encodeProjectGitDiffTurnFilesForUrl(payload.turnFiles)
+  if (turnFiles) url.searchParams.set('turnFiles', turnFiles)
   const mode = normalizeProjectGitDiffMode(payload.mode)
   if (mode) url.searchParams.set('mode', mode)
   const baseBranch = payload.baseBranch?.trim()
@@ -165,11 +211,13 @@ export function buildProjectGitDiffPageUrl(payload: ProjectGitDiffPageUrlPayload
 }
 
 export function buildSolCoreProjectGitDiffPageUrl(payload: ProjectGitDiffPageUrlPayload): string {
+  const turnFiles = encodeProjectGitDiffTurnFilesForUrl(payload.turnFiles)
   const query: Record<string, string | null | undefined> = {
     projectPath: payload.projectPath,
     projectLabel: payload.projectLabel?.trim() || null,
     initialFilePath: payload.initialFilePath?.trim() || null,
     turnId: payload.turnId?.trim() || null,
+    turnFiles,
     mode: normalizeProjectGitDiffMode(payload.mode),
     baseBranch: payload.baseBranch?.trim() || null,
   }
@@ -234,11 +282,13 @@ export function parseProjectGitDiffPageUrl(
     }
     const projectPath = url.searchParams.get('projectPath')?.trim()
     if (!projectPath) return null
+    const turnFiles = parseProjectGitDiffTurnFilesFromUrl(url.searchParams.get('turnFiles'))
     return {
       projectPath,
       projectLabel: url.searchParams.get('projectLabel')?.trim() || null,
       initialFilePath: url.searchParams.get('initialFilePath')?.trim() || null,
       turnId: url.searchParams.get('turnId')?.trim() || null,
+      ...(turnFiles ? { turnFiles } : {}),
       mode: normalizeProjectGitDiffMode(url.searchParams.get('mode')),
       baseBranch: url.searchParams.get('baseBranch')?.trim() || null,
     }

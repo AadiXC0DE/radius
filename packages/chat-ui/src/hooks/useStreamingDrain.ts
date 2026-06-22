@@ -121,6 +121,12 @@ export function useStreamingDrain({
   optsRef.current = opts
 
   React.useEffect(() => {
+    if (isFinalRef.current && sourceLenRef.current <= displayLenRef.current) {
+      rafIdRef.current = null
+      lastTickAtRef.current = null
+      return undefined
+    }
+
     const tick = (now: number) => {
       const lastAt = lastTickAtRef.current
       const rawDt = lastAt == null ? 0 : now - lastAt

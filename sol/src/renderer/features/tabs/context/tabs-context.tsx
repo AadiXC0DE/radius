@@ -24,6 +24,7 @@ import {
 } from '@renderer/features/tabs/hooks/use-active-tab-host-sync'
 import { useChatTabDisplayMetadata } from '@renderer/features/tabs/hooks/use-chat-tab-display-metadata'
 import { useChatInternalPageBridge } from '@renderer/features/tabs/hooks/use-chat-internal-page-bridge'
+import { useChatPageVisibilityStateBridge } from '@renderer/features/tabs/hooks/use-chat-page-visibility-state-bridge'
 import {
   useChatTabRouting,
   type OpenChatPanelForActiveTabOptions,
@@ -46,6 +47,7 @@ import { useWorktreeDialogs } from '@renderer/features/tabs/hooks/use-worktree-d
 import { useRenameChatDialog } from '@renderer/features/tabs/hooks/use-rename-chat-dialog'
 import { findChatTabConversationMatch } from '@renderer/features/tabs/lib/chat-tab-conversation-match'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
+import type { BrowserShellBrowserViewContext } from '@shared/chat/contracts'
 import { consumePendingImportedTabs } from '@renderer/features/profiles/lib/profile-window-actions'
 import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projects-store'
 import {
@@ -473,6 +475,7 @@ interface TabsContextProps {
   activeTabId: number | null
   activeCellId: string | null
   activeTab: BrowserTab | null
+  activeBrowserViewContext: BrowserShellBrowserViewContext | null
   activeWebContents: WebContentsHandle | null
   getWebContentsById: (tabId: number | null | undefined) => WebContentsHandle | null
   /** Resolve the currently active cell's bound `<contentview>` element.
@@ -786,6 +789,41 @@ function useStableTabsBarTabSlots(tabSlots: TabSlotView[]): TabSlotView[] {
   return stableTabSlotsRef.current
 }
 
+function createBrowserViewContext(
+  tabSlots: readonly TabSlotView[],
+  activeTabId: number | null,
+  focusedCellId: string | null,
+): BrowserShellBrowserViewContext | null {
+  const focusedSlot = focusedCellId
+    ? tabSlots.find((slot) => slot.leaves.some((leaf) => leaf.id === focusedCellId))
+    : null
+  const activeSlot = focusedSlot ??
+    tabSlots.find((slot) => slot.active) ??
+    (activeTabId === null
+      ? null
+      : tabSlots.find((slot) => slot.leaves.some((leaf) => leaf.tabId === activeTabId))) ??
+    null
+  if (!activeSlot) return null
+  const visibleBrowserTabIds: number[] = []
+  for (const leaf of activeSlot.leaves) {
+    if (!visibleBrowserTabIds.includes(leaf.tabId)) visibleBrowserTabIds.push(leaf.tabId)
+  }
+  if (visibleBrowserTabIds.length === 0) return null
+  const activeTabIsVisible = activeTabId !== null && visibleBrowserTabIds.includes(activeTabId)
+  const focusedLeaf = focusedCellId
+    ? activeSlot.leaves.find((leaf) => leaf.id === focusedCellId)
+    : undefined
+  const focusedBrowserTabId = focusedLeaf?.tabId ?? (
+    activeTabIsVisible ? activeTabId : visibleBrowserTabIds[0] ?? null
+  )
+  return {
+    id: `tab-slot:${activeSlot.slotId}`,
+    slotId: activeSlot.slotId,
+    focusedBrowserTabId,
+    visibleBrowserTabIds,
+  }
+}
+
 function readPageZoomValue(
   target: PageZoomTarget | null,
   method: 'getZoomFactor' | 'getZoomLevel',
@@ -874,6 +912,14 @@ export function TabsContextProvider({
     [runtime.activeTabId, runtime.browser.tabs],
   )
   const activeTabId = runtime.activeTabId ?? activeTab?.tabId ?? null
+  const activeBrowserViewContext = useMemo(
+    () => createBrowserViewContext(
+      runtime.tabSlots,
+      activeTabId,
+      runtime.splitLayout.focusedCellId,
+    ),
+    [activeTabId, runtime.splitLayout.focusedCellId, runtime.tabSlots],
+  )
   const activeTabUrl = activeTab?.url ?? null
   const activeWebContentsRef = React.useRef<WebContentsHandle | null>(runtime.activeWebContents)
   activeWebContentsRef.current = runtime.activeWebContents
@@ -903,7 +949,7 @@ export function TabsContextProvider({
     openChatInNewTab,
     openOrFocusChatTab,
     openChatPanelForActiveTab,
-  } = useChatTabRouting(runtime, activeTab)
+  } = useChatTabRouting(runtime, activeTab, activeBrowserViewContext)
   React.useEffect(() => {
     return window.browserShell.onOpenChatFromHistory((historyItem) => {
       void openOrFocusChatTab({
@@ -1107,13 +1153,20 @@ export function TabsContextProvider({
     () => runtime.browser.tabs.map(browserHostTabFromBrowserTab),
     [runtime.browser.tabs],
   )
-  useActiveTabHostSync(runtime.browser.tabs, activeTab)
+  useActiveTabHostSync(runtime.browser.tabs, activeTab, activeBrowserViewContext)
   useChatInternalPageBridge({
     activeTab,
     activeWebContents: runtime.activeWebContents,
     browserTabs: hostBrowserTabs,
     openChatSplit,
     openChatInCurrentTab,
+    openUrlInSplit: (url) => runtime.splitTabWithUrl(url, 'right'),
+    getWebContentsById: runtimeGetWebContentsById,
+  })
+  useChatPageVisibilityStateBridge({
+    tabs: runtime.browser.tabs,
+    activeTabId,
+    getWebContentsById: runtimeGetWebContentsById,
   })
   useNewtabStartChatSubscription(openChatInCurrentTab)
   useNewtabAttachProjectSubscription(
@@ -1333,6 +1386,7 @@ export function TabsContextProvider({
     activeTabId,
     activeCellId: runtime.activeCellId,
     activeTab,
+    activeBrowserViewContext,
     activeWebContents: runtime.activeWebContents,
     getWebContentsById: runtime.getWebContentsById,
     getContentViewElement: runtime.getContentViewElement,
@@ -1415,6 +1469,7 @@ export function TabsContextProvider({
     popoverPreviewTabId,
     setPopoverPreviewTabId,
   }), [
+    activeBrowserViewContext,
     activeTab,
     activeTabId,
     addTab,

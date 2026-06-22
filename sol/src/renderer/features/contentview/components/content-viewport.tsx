@@ -152,6 +152,7 @@ export interface ContentViewportProps extends NativeContentViewProps {
   inputMode?: React.JSX.IntrinsicElements['contentview']['inputMode']
   useragent?: string
   onBound?: (element: BoundContentViewElement, webContents: WebContentsLike) => void
+  onBoundReady?: (element: BoundContentViewElement, webContents: WebContentsLike) => void
   onBindError?: (error: unknown) => void
   onGuestFocus?: (element: BoundContentViewElement, webContents: WebContentsLike) => void
   onHtmlFullscreenChange?: (
@@ -194,6 +195,7 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
     {
       webContents,
       onBound,
+      onBoundReady,
       onBindError,
       onGuestFocus,
       onHtmlFullscreenChange,
@@ -208,6 +210,7 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
   ) {
     const elementRef = useRef<BoundContentViewElement | null>(null)
     const onBoundRef = useRef(onBound)
+    const onBoundReadyRef = useRef(onBoundReady)
     const onBindErrorRef = useRef(onBindError)
     const onGuestFocusRef = useRef(onGuestFocus)
     const onHtmlFullscreenChangeRef = useRef(onHtmlFullscreenChange)
@@ -215,6 +218,7 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
     const [element, setElement] = useState<BoundContentViewElement | null>(null)
 
     onBoundRef.current = onBound
+    onBoundReadyRef.current = onBoundReady
     onBindErrorRef.current = onBindError
     onGuestFocusRef.current = onGuestFocus
     onHtmlFullscreenChangeRef.current = onHtmlFullscreenChange
@@ -340,6 +344,10 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
           localSurfaceIdValid: Boolean(bindResult.localSurfaceIdValid),
         })
       }
+      const notifyBoundReady = (view: BoundContentViewElement) => {
+        if (cancelled || webContents.isDestroyed) return
+        onBoundReadyRef.current?.(view, webContents)
+      }
       const bind = () => {
         if (cancelled || !elementRef.current || webContents.isDestroyed) {
           logContentViewportDebug('bind:skip', {
@@ -398,6 +406,7 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
                   elapsedMs: window.performance.now() - startedAtMs,
                 })
                 recordBindDiagnostics(view)
+                notifyBoundReady(view)
               },
               (error) => {
                 logContentViewportDebug('bind:promise-error', {
@@ -410,6 +419,7 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
             )
           } else {
             recordBindDiagnostics(view)
+            notifyBoundReady(view)
           }
         } catch (error) {
           logContentViewportDebug('bind:throw', {

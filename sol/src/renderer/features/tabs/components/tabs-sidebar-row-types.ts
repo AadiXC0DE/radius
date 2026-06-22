@@ -26,6 +26,8 @@ export type TabsSidebarUngroupedTabRowItem = Extract<TabsSidebarRenderRow, { kin
 export type TabsSidebarRowState = {
   activeCellId: string | null
   activeTabId: number | null
+  agentClaimedGroupIds: ReadonlySet<string>
+  agentClaimedTabIds: ReadonlySet<number>
   draggingGroupVisual: { groupId: string; offsetY: number } | null
   draggingTabId: number | null
   editingTabGroupId: string | null
@@ -73,10 +75,20 @@ export type TabsSidebarRowActions = {
   ) => void
   tabMouseLeave: (tabId: number) => void
   toggleGroupCollapsed: (groupId: string) => void
+  toggleTabMuted: (tabId: number, muted: boolean) => void
 }
 
 export type TabsSidebarRowDragHandlers = {
   groupHeaderPointerDown: (event: ReactPointerEvent<HTMLElement>, group: TabGroup) => void
-  groupTabPointerDown: (event: ReactPointerEvent<HTMLElement>, group: TabGroup, entry: TabSlotEntry) => void
-  ungroupedTabPointerDown: (event: ReactPointerEvent<HTMLElement>, entry: TabSlotEntry) => void
+  groupTabPointerDown: (
+    event: ReactPointerEvent<HTMLElement>,
+    group: TabGroup,
+    entry: TabSlotEntry,
+    options?: { selectTab?: { tabId: number; options?: BrowserTabSelectionOptions } },
+  ) => void
+  ungroupedTabPointerDown: (
+    event: ReactPointerEvent<HTMLElement>,
+    entry: TabSlotEntry,
+    options?: { selectTab?: { tabId: number; options?: BrowserTabSelectionOptions } },
+  ) => void
 }

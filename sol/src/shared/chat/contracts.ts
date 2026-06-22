@@ -1,4 +1,11 @@
-import type { BrowserTabContext, ChatAttachment, ChatMessage, ChatRequest } from '@inspector/contracts'
+import type {
+  BrowserPageAttachmentDescriptor,
+  BrowserShellSurfaceMode as ContractBrowserShellSurfaceMode,
+  BrowserTabContext,
+  ChatAttachment,
+  ChatMessage,
+  ChatRequest,
+} from '@inspector/contracts'
 import type { AgentPermissionDecisionId, CanonicalSolAgentEvent } from '@inspector/chat-core'
 import type {
   PiCodexIntelligenceLevel,
@@ -31,6 +38,7 @@ export const chatTurnEndChannel = (turnId: string): string =>
 
 export type BrowserShellRuntimeProvider = 'pi'
 export type BrowserShellChatMode = 'agent' | 'plan'
+export type BrowserShellSurfaceMode = ContractBrowserShellSurfaceMode
 
 /**
  * Coarse permission policy chosen by the user for the conversation.
@@ -106,14 +114,32 @@ export interface BrowserShellChatIdentity {
   cwdPath?: string
 }
 
+export interface BrowserShellBrowserViewContext {
+  /** Stable id for the current browser view. Currently derived from the active TabSlot. */
+  id: string
+  /** Renderer TabSlot id that owns the visible browser view. */
+  slotId: string
+  /** Focused/primary tab within this browser view. */
+  focusedBrowserTabId?: number | null
+  /** All browser tabs currently visible in this browser view, e.g. every split pane. */
+  visibleBrowserTabIds: number[]
+}
+
 export interface BrowserShellChatContextPayload {
   identity: BrowserShellChatIdentity
   runtime: BrowserShellRuntimeSelection
+  surfaceMode?: BrowserShellSurfaceMode
   currentBrowserTab?: BrowserTabContext
+  /** Browser tabs currently visible to the user in the active browser view/split. */
+  visibleBrowserTabs?: BrowserTabContext[]
+  browserViewContext?: BrowserShellBrowserViewContext
   openBrowserTabs: BrowserTabContext[]
+  attachedPages?: BrowserPageAttachmentDescriptor[]
   browserUrl?: string
   capabilities?: {
     images?: boolean
+    attachments?: boolean
+    pdfs?: boolean
     mcp?: boolean
     skills?: boolean
     checkpoints?: boolean
@@ -189,6 +215,7 @@ export interface BrowserShellChatTurnActiveForConversationResponse {
   ok: boolean
   turnId: string | null
   requestId?: string | null
+  activeTurnIndex?: number | null
   error?: string
 }
 
@@ -260,7 +287,7 @@ export type BrowserShellPickProjectDirectoryResponse =
   | { success: false; path: null }
 
 export type BrowserShellPickFilesResponse =
-  | { success: true; paths: string[]; imageAttachments?: ChatAttachment[] }
+  | { success: true; paths: string[]; attachments?: ChatAttachment[]; imageAttachments?: ChatAttachment[] }
   | { success: false; paths: [] }
 
 export interface BrowserShellChatEndPayload {

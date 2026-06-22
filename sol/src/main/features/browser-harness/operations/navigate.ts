@@ -20,8 +20,10 @@ export async function navigate(
   context: SolAgentHostBrowserHarnessContext | undefined,
   input: unknown,
 ): Promise<Record<string, unknown>> {
-  const { url, timeoutMs } = parseBrowserNavigateInput(input)
-  const { page, created } = await browserSessions.for(context).ensureActivePageWithInfo(context)
+  const { url, timeoutMs, groupTitle } = parseBrowserNavigateInput(input)
+  const { page, created } = await browserSessions.for(context).ensureActivePageWithInfo(context, {
+    ...(groupTitle ? { groupTitle } : {}),
+  })
   await page.goto(url, { timeoutMs, label: 'browser_navigate' })
 
   const observation = await observe(page.wc, context)

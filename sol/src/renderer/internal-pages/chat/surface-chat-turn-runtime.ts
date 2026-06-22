@@ -10,6 +10,7 @@ import type {
   BrowserShellChatTurnHydrateResponse,
   BrowserShellChatTurnResumeResponse,
 } from '@shared/chat/contracts'
+import { scheduleCoalesced, type CoalescedSchedule } from '@renderer/features/chat/lib/coalesced-schedule'
 import { createExternalStore, type ExternalStore } from '@renderer/shared/state/create-external-store'
 
 import {
@@ -111,6 +112,39 @@ function asEndPayload(payload: unknown): BrowserShellChatEndPayload | null {
   return candidate as BrowserShellChatEndPayload
 }
 
+function normalizeTurnIndex(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(0, Math.floor(value))
+    : null
+}
+
+function projectAgentRunsWithTurnMetadata(
+  agentRuns: readonly AgentRunEntry[],
+  events: readonly CanonicalSolAgentEvent[],
+  turnIndexByTurnId: ReadonlyMap<string, number>,
+): AgentRunEntry[] {
+  if (agentRuns.length === 0) return EMPTY_AGENT_RUNS
+
+  const runTurnIndex = new Map<string, number>()
+  const runTurnId = new Map<string, string>()
+  for (const event of events) {
+    const turnIndex = turnIndexByTurnId.get(event.turnId)
+    if (turnIndex !== undefined && !runTurnIndex.has(event.runId)) {
+      runTurnIndex.set(event.runId, turnIndex)
+    }
+    if (!runTurnId.has(event.runId)) {
+      runTurnId.set(event.runId, event.turnId)
+    }
+  }
+
+  return agentRuns.map((run) => ({
+    ...run,
+    turnIndex: runTurnIndex.get(run.runId) ?? run.turnIndex,
+    turnId: runTurnId.get(run.runId) ?? run.turnId,
+    items: run.items.slice(),
+  }))
+}
+
 const EMPTY_AGENT_RUNS: AgentRunEntry[] = []
 const EMPTY_SNAPSHOT: SurfaceChatTurns = {
   agentRuns: EMPTY_AGENT_RUNS,
@@ -145,6 +179,7 @@ export class SurfaceChatTurnRuntime {
   // Inputs, forwarded from React.
   private chatId: string | null = null
   private activeTurnIdHint: string | null = null
+  private activeTurnIndexHint: number | null = null
   // Scopes active-turn discovery so the surface never attaches to another
   // window's run for the same conversation. Read live inside the async hydrate
   // rather than captured, because it can arrive a frame after the conversation
@@ -154,6 +189,7 @@ export class SurfaceChatTurnRuntime {
   // Local reduction of the current conversation.
   private reducer = new SolAgentEventReducer()
   private agentRuns: AgentRunEntry[] = EMPTY_AGENT_RUNS
+  private readonly turnIndexByTurnId = new Map<string, number>()
   private discoveredTurnId: string | null = null
   // The last turn we observed end for. Used to (a) stop the resume poll once a
   // turn ends and (b) avoid resurrecting an ended turn: after a stop the host
@@ -168,6 +204,7 @@ export class SurfaceChatTurnRuntime {
   private offEvents: (() => void) | null = null
   private offEnd: (() => void) | null = null
   private poll: ReturnType<typeof setInterval> | null = null
+  private commitTimer: CoalescedSchedule | null = null
 
   // Bumped on every conversation reset and teardown so a late hydrate for a
   // previous conversation drops its result — the generalization of the
@@ -187,9 +224,11 @@ export class SurfaceChatTurnRuntime {
    */
   beginConversation(chatId: string | null): void {
     this.chatId = chatId
+    this.cancelScheduledCommit()
     this.teardownSubscription()
     this.hydrateToken++
     this.reducer = new SolAgentEventReducer()
+    this.turnIndexByTurnId.clear()
     this.discoveredTurnId = null
     this.endedTurnId = null
     this.end = null
@@ -202,6 +241,7 @@ export class SurfaceChatTurnRuntime {
     // that setVolatileInputs call (host hint) or by hydrate (session
     // discovery), both of which still land within the same tick.
     this.activeTurnIdHint = null
+    this.activeTurnIndexHint = null
     this.commit()
 
     if (!chatId) {
@@ -215,6 +255,7 @@ export class SurfaceChatTurnRuntime {
   /** Tear down the live subscription and cancel any in-flight hydrate. */
   endConversation(): void {
     this.hydrateToken++
+    this.cancelScheduledCommit()
     this.teardownSubscription()
   }
 
@@ -224,10 +265,25 @@ export class SurfaceChatTurnRuntime {
    * resets the reducer — updating the session id mid-stream would otherwise wipe
    * live agent runs.
    */
-  setVolatileInputs(activeTurnIdHint: string | null, sessionId: string | null): void {
+  setVolatileInputs(
+    activeTurnIdHint: string | null,
+    sessionId: string | null,
+    activeTurnIndexHint: number | null = null,
+  ): void {
     this.sessionId = sessionId
-    if (activeTurnIdHint === this.activeTurnIdHint) return
+    const normalizedTurnIndex = normalizeTurnIndex(activeTurnIndexHint)
+    if (
+      activeTurnIdHint === this.activeTurnIdHint &&
+      normalizedTurnIndex === this.activeTurnIndexHint
+    ) {
+      return
+    }
     this.activeTurnIdHint = activeTurnIdHint
+    this.activeTurnIndexHint = normalizedTurnIndex
+    if (activeTurnIdHint && normalizedTurnIndex !== null) {
+      const pruned = this.recordTurnIndex(activeTurnIdHint, normalizedTurnIndex, { prune: true })
+      if (pruned) this.commit()
+    }
     this.reconcileSubscription()
   }
 
@@ -252,10 +308,28 @@ export class SurfaceChatTurnRuntime {
       // scoped.) The live turn is resolved below from session-scoped sources.
       let latestEnd: BrowserShellChatEndPayload | null = null
       for (const turn of response.turns) {
+        const activeTurnIndex = normalizeTurnIndex(turn.activeTurnIndex)
+        if (activeTurnIndex !== null) this.turnIndexByTurnId.set(turn.turnId, activeTurnIndex)
+        // A resubmit hint can be recorded (via setVolatileInputs) before this
+        // async hydrate resolves — the hook forwards it synchronously right
+        // after beginConversation. In that window the hint's prune ran against
+        // an empty reducer, so honor the replacement boundary here too: skip
+        // any journaled turn at/after it except the replacement turn itself,
+        // otherwise a superseded turn whose row main hasn't dropped yet would
+        // resurface. Without a pending hint this is a no-op.
+        if (
+          this.activeTurnIdHint &&
+          this.activeTurnIndexHint !== null &&
+          turn.turnId !== this.activeTurnIdHint &&
+          activeTurnIndex !== null &&
+          activeTurnIndex >= this.activeTurnIndexHint
+        ) {
+          continue
+        }
         if (turn.events.length > 0) this.reducer.apply(turn.events, { isStreaming: false })
         if (turn.end) latestEnd = turn.end
       }
-      this.agentRuns = this.reducer.getState().agentRuns
+      this.updateAgentRunsFromReducer()
       this.commit()
 
       // Discover the live turn to attach to from this surface's own session,
@@ -270,6 +344,11 @@ export class SurfaceChatTurnRuntime {
         })) as BrowserShellChatTurnActiveForConversationResponse | undefined
         if (this.isStale(token)) return
         if (active?.ok && active.turnId) {
+          const activeTurnIndex = normalizeTurnIndex(active.activeTurnIndex)
+          if (activeTurnIndex !== null) {
+            const pruned = this.recordTurnIndex(active.turnId, activeTurnIndex, { prune: true })
+            if (pruned) this.commit()
+          }
           this.discoveredTurnId = active.turnId
           this.reconcileSubscription()
         } else if (latestEnd) {
@@ -301,6 +380,7 @@ export class SurfaceChatTurnRuntime {
       this.attachTurn(target)
     } else {
       // Detaching can flip isStreaming to false (e.g. the ended guard tripped).
+      this.cancelScheduledCommit()
       this.commit()
     }
   }
@@ -326,13 +406,14 @@ export class SurfaceChatTurnRuntime {
     const live = (): boolean => this.attachEpoch === epoch
     // Re-subscribing re-initializes the end state for this attachment.
     this.end = null
+    this.cancelScheduledCommit()
     this.commit()
 
     const applyEvents = (events: CanonicalSolAgentEvent[]): void => {
       if (!live() || events.length === 0) return
       reducer.apply(events, { isStreaming: true })
-      this.agentRuns = reducer.getState().agentRuns
-      this.commit()
+      this.updateAgentRunsFromReducer()
+      this.scheduleCommit()
     }
 
     const backfill = async (): Promise<void> => {
@@ -394,12 +475,75 @@ export class SurfaceChatTurnRuntime {
     this.reconcileSubscription()
     // reconcile only commits when it changes the attachment; ensure the end
     // payload is published even if the resolved target was unchanged.
+    this.cancelScheduledCommit()
     this.commit()
   }
 
   private setEnd(end: BrowserShellChatEndPayload): void {
     this.end = end
+    this.cancelScheduledCommit()
     this.commit()
+  }
+
+  private recordTurnIndex(
+    turnId: string,
+    turnIndex: number,
+    options: { prune: boolean },
+  ): boolean {
+    const previous = this.turnIndexByTurnId.get(turnId)
+    this.turnIndexByTurnId.set(turnId, turnIndex)
+    if (!options.prune || previous === turnIndex) return false
+    return this.pruneFromTurnIndex(turnIndex, turnId)
+  }
+
+  private pruneFromTurnIndex(replaceFromTurnIndex: number, replacementTurnId: string): boolean {
+    const state = this.reducer.getState()
+    const retainedEvents = state.events.filter((event) => {
+      const eventTurnIndex = this.turnIndexByTurnId.get(event.turnId)
+      return eventTurnIndex === undefined || eventTurnIndex < replaceFromTurnIndex
+    })
+    const retainedTurnIds = new Set(retainedEvents.map((event) => event.turnId))
+    let changed = retainedEvents.length !== state.events.length
+
+    for (const [turnId, turnIndex] of this.turnIndexByTurnId) {
+      if (turnId === replacementTurnId) continue
+      if (turnIndex >= replaceFromTurnIndex || !retainedTurnIds.has(turnId)) {
+        this.turnIndexByTurnId.delete(turnId)
+        changed = true
+      }
+    }
+    this.turnIndexByTurnId.set(replacementTurnId, replaceFromTurnIndex)
+
+    if (!changed) return false
+
+    this.reducer.reset()
+    if (retainedEvents.length > 0) {
+      this.reducer.apply(retainedEvents, { isStreaming: false })
+    }
+    this.updateAgentRunsFromReducer()
+    return true
+  }
+
+  private updateAgentRunsFromReducer(): void {
+    const state = this.reducer.getState()
+    this.agentRuns = projectAgentRunsWithTurnMetadata(
+      state.agentRuns,
+      state.events,
+      this.turnIndexByTurnId,
+    )
+  }
+
+  private scheduleCommit(): void {
+    if (this.commitTimer) return
+    this.commitTimer = scheduleCoalesced(() => {
+      this.commitTimer = null
+      this.commit()
+    })
+  }
+
+  private cancelScheduledCommit(): void {
+    this.commitTimer?.cancel()
+    this.commitTimer = null
   }
 
   /**

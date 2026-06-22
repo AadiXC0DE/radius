@@ -11,6 +11,7 @@ import {
   ProjectGitDiffDockProvider,
 } from '@renderer/features/project-git/diff/components/project-git-diff-dock'
 import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-tab-title'
+import { useTabs } from '@renderer/features/tabs/context/tabs-context'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import {
   WEBSITE_KEYBINDING_EVENT,
@@ -38,12 +39,13 @@ import { HeaderActionButton } from './header-action-button'
  * the close button.
  */
 export function ChatSidePanel() {
-  const { mode, activeBrowserTabId, activeConversation, expandToFullscreen, close } = useChatPanel()
+  const { mode, activeBrowserTabId, activeConversation, close } = useChatPanel()
+  const { activeBrowserViewContext, openChatSplit } = useTabs()
   const {
     projectsById,
     tabExtrasById,
     clearPendingSeedForBrowserTab,
-    createConversation,
+    createConversationForBrowserView,
   } = useChatConversations()
   useBrowserShortcut('chat.close-side-panel', close)
   const [isNewChatFading, setIsNewChatFading] = React.useState(false)
@@ -81,14 +83,17 @@ export function ChatSidePanel() {
   const handleNewChatClick = React.useCallback(() => {
     if (newChatTransitionRef.current) return
 
+    const freshBrowserViewContext = activeBrowserViewContext ?? activeConversation?.browserViewContext ?? null
+    const targetBrowserTabId = freshBrowserViewContext?.focusedBrowserTabId ??
+      freshBrowserViewContext?.visibleBrowserTabIds[0] ??
+      targetContext.targetBrowserTabId
+    if (targetBrowserTabId === null) return
+    const targetTabExtras = tabExtrasById[targetBrowserTabId] ?? targetContext.targetTabExtras
     const {
       persistenceRootPath,
       projectLabel,
       projectPath,
-      targetBrowserTabId,
-      targetTabExtras,
     } = targetContext
-    if (targetBrowserTabId === null) return
 
     if (activeConversation) {
       stopBrowserShellChatSession(
@@ -105,7 +110,7 @@ export function ChatSidePanel() {
     newChatTimerRef.current = window.setTimeout(() => {
       newChatTimerRef.current = null
       clearPendingSeedForBrowserTab(targetBrowserTabId)
-      createConversation({
+      createConversationForBrowserView({
         browserTabId: targetBrowserTabId,
         profileId: targetTabExtras?.profileId,
         projectPath,
@@ -113,7 +118,7 @@ export function ChatSidePanel() {
         browsingSessionId: targetTabExtras?.browsingSessionId,
         persistenceRootPath,
         label: DEFAULT_CHAT_CHROME_TITLE,
-      })
+      }, freshBrowserViewContext, 'docked')
 
       const finishTransition = () => {
         newChatTransitionRef.current = false
@@ -122,11 +127,23 @@ export function ChatSidePanel() {
       window.requestAnimationFrame(finishTransition)
     }, CHAT_SURFACE_CONTENT_FADE_DURATION_MS)
   }, [
+    activeBrowserViewContext,
     activeConversation,
     clearPendingSeedForBrowserTab,
-    createConversation,
+    createConversationForBrowserView,
+    tabExtrasById,
     targetContext,
   ])
+
+  const handleExpandChatClick = React.useCallback(async () => {
+    if (!activeConversation) return
+    const chatTabId = await openChatSplit({
+      browserTabId: activeConversation.browserTabId,
+      chatId: activeConversation.conversation.id,
+      direction: 'right',
+    })
+    if (chatTabId !== null) close()
+  }, [activeConversation, close, openChatSplit])
 
   React.useEffect(() => {
     if (mode === 'closed') return
@@ -173,7 +190,17 @@ export function ChatSidePanel() {
   }
 
   const isDocked = mode === 'docked'
-  const chatSurface = <ChatSurface presentation="fullscreen" fadeOutContent={isNewChatFading} />
+  const sideChatSurfaceId = activeConversation?.browserViewContext
+    ? `sidechat:${activeConversation.browserViewContext.id}`
+    : undefined
+  const chatSurface = (
+    <ChatSurface
+      presentation="fullscreen"
+      fadeOutContent={isNewChatFading}
+      showBranchControls={false}
+      surfaceId={sideChatSurfaceId}
+    />
+  )
 
   return (
     <div
@@ -204,7 +231,7 @@ export function ChatSidePanel() {
             <HeaderActionButton
               title="Expand chat"
               icon={<Maximize2 className="size-[18px]" />}
-              onClick={expandToFullscreen}
+              onClick={() => { void handleExpandChatClick() }}
             />
             <HeaderActionButton
               title="Close chat"

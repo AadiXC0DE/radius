@@ -192,7 +192,7 @@ function maybeRenderWithCitations(
  * The host wires `ToolHostContext` (streaming flag, MCP approval no-ops,
  * shimmer style) at a higher level via `BrowserShellToolHostProvider`.
  */
-export function AgentItemRenderer({ item, isStreaming }: AgentItemRendererProps) {
+function AgentItemRendererImpl({ item, isStreaming }: AgentItemRendererProps) {
   return (
     <SharedStreamingAgentItemRenderer
       item={item}
@@ -210,3 +210,8 @@ export function AgentItemRenderer({ item, isStreaming }: AgentItemRendererProps)
     />
   )
 }
+
+export const AgentItemRenderer = React.memo(
+  AgentItemRendererImpl,
+  (prev, next) => prev.item === next.item && prev.isStreaming === next.isStreaming,
+)

@@ -20,6 +20,8 @@ export function useChatPanel() {
   const host = useBrowserShellChatHost()
   return {
     activeBrowserTabId: host.activeBrowserTabId,
+    activeBrowserViewId: host.activeBrowserViewContext?.id ?? null,
+    modeByBrowserViewId: host.modeByBrowserViewId,
     modeByBrowserTabId: host.modeByBrowserTabId,
     pendingSeedByBrowserTabId: host.pendingSeedByBrowserTabId,
     mode: host.mode,
@@ -41,9 +43,10 @@ export function useChatPanelSurfaceState() {
   return React.useMemo(
     () => ({
       activeBrowserTabId: panelState.activeBrowserTabId,
+      activeBrowserViewId: panelState.activeBrowserViewId,
       mode: panelState.mode,
       close,
     }),
-    [close, panelState.activeBrowserTabId, panelState.mode],
+    [close, panelState.activeBrowserTabId, panelState.activeBrowserViewId, panelState.mode],
   )
 }

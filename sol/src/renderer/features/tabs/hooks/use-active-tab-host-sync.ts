@@ -6,6 +6,7 @@ import {
 } from '@renderer/features/chat/host/browser-shell-chat-host'
 import { registerTabDestroyedCleanup } from '@renderer/features/tabs/state/tab-destroyed-cleanup'
 import { getCachedFaviconDataUri } from '@renderer/shared/lib/favicon-cache'
+import type { BrowserShellBrowserViewContext } from '@shared/chat/contracts'
 import {
   DEFAULT_CHAT_CHROME_TITLE,
   getBrowserShellWindowTitle,
@@ -24,9 +25,18 @@ export function browserHostTabFromBrowserTab(tab: BrowserTab): BrowserShellHostB
   }
 }
 
-export function useActiveTabHostSync(tabs: BrowserTab[], activeTab: BrowserTab | null) {
+export function useActiveTabHostSync(
+  tabs: BrowserTab[],
+  activeTab: BrowserTab | null,
+  activeBrowserViewContext: BrowserShellBrowserViewContext | null,
+) {
   const currentProfile = useCurrentProfile()
-  const { removeBrowserTab, setActiveBrowserTabContext, syncBrowserTabs } = useChatHostActions()
+  const {
+    removeBrowserTab,
+    setActiveBrowserTabContext,
+    setActiveBrowserViewContext,
+    syncBrowserTabs,
+  } = useChatHostActions()
   const activeTabId = activeTab?.tabId ?? null
   const activeTabDisplayTitle = activeTab?.displayTitle ?? null
   const activeTabTitle = activeTab?.title ?? null
@@ -79,6 +89,10 @@ export function useActiveTabHostSync(tabs: BrowserTab[], activeTab: BrowserTab |
     if (typeof document === 'undefined') return
     document.title = activeWindowTitle
   }, [activeWindowTitle])
+
+  React.useEffect(() => {
+    setActiveBrowserViewContext(activeBrowserViewContext)
+  }, [activeBrowserViewContext, setActiveBrowserViewContext])
 
   React.useEffect(() => {
     if (!activeTabContext) return

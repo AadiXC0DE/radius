@@ -215,7 +215,10 @@ import {
   SqliteChatHistoryStore,
 } from '@main/lib/chat/chat-history'
 import { openAgentChatDatabase } from '@main/lib/chat/chat-sqlite'
-import { createChatImageAttachmentsFromPaths } from '@main/lib/chat/image-attachments'
+import {
+  createChatFileAttachmentsFromPaths,
+  createChatImageAttachmentsFromPaths,
+} from '@main/lib/chat/image-attachments'
 import { registerChatTitleHandlers } from '@main/lib/chat/chat-title'
 import { registerProjectGitHandlers } from '@main/lib/project-git/project-git-ipc'
 import { closeAllProjectGitChangeWatches } from '@main/lib/project-git/project-git-change-service'
@@ -1899,6 +1902,9 @@ function registerSettingsHandlers(): void {
 }
 
 const BROWSER_SHELL_DEBUG_LOG_PORT = Number(process.env.SOL_DEBUG_LOG_PORT || 0)
+const CHAT_SEND_DEBUG_ENABLED =
+  process.env.SOL_CHAT_DEBUG === '1' ||
+  process.env.SOL_CHAT_SEND_DEBUG === '1'
 
 let workOSAuthRoutingReady = false
 const pendingWorkOSAuthCallbackUrls: string[] = []
@@ -1921,12 +1927,14 @@ function recordBrowserShellDebugLog(payload: BrowserShellDebugLogPayload): void 
 }
 
 function recordChatSendDebugEvent(event: string, detail: Record<string, unknown> = {}): void {
+  if (!CHAT_SEND_DEBUG_ENABLED) return
   console.info('[browser-shell:chat-send-debug]', event, detail)
 }
 
 function summarizeChatTurnStartRequest(request: BrowserShellChatTurnStartRequest): Record<string, unknown> {
   const messages = request.request.messages ?? []
   const lastMessage = messages[messages.length - 1]
+  const attachments = (request.request as { attachments?: unknown; imageAttachments?: unknown })
   const lastTextLength = (lastMessage?.parts ?? []).reduce((total, part) => {
     if (!part || typeof part !== 'object') return total
     const typed = part as { type?: unknown; text?: unknown }
@@ -1947,6 +1955,8 @@ function summarizeChatTurnStartRequest(request: BrowserShellChatTurnStartRequest
     messageCount: messages.length,
     lastRole: lastMessage?.role ?? null,
     lastTextLength,
+    attachmentCount: Array.isArray(attachments.attachments) ? attachments.attachments.length : 0,
+    imageAttachmentCount: Array.isArray(attachments.imageAttachments) ? attachments.imageAttachments.length : 0,
   }
 }
 
@@ -2251,8 +2261,19 @@ function startBrowserShellDebugLogServer(): void {
     })
     response.end(payload)
   })
+  browserShellDebugLogServer.on('listening', () => {
+    console.info('[browser-shell:debug-log] listening', {
+      port: BROWSER_SHELL_DEBUG_LOG_PORT,
+    })
+  })
+  browserShellDebugLogServer.on('error', (error) => {
+    console.warn('[browser-shell:debug-log] failed to listen', {
+      port: BROWSER_SHELL_DEBUG_LOG_PORT,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    browserShellDebugLogServer = null
+  })
   browserShellDebugLogServer.listen(BROWSER_SHELL_DEBUG_LOG_PORT, '127.0.0.1')
-  browserShellDebugLogServer.on('error', () => {})
 }
 
 function registerPwaHandlers(): void {
@@ -2605,11 +2626,13 @@ app.whenReady().then(async () => {
         return { success: false, paths: [] }
       }
 
+      const attachments = await createChatFileAttachmentsFromPaths(result.filePaths)
       const imageAttachments = await createChatImageAttachmentsFromPaths(result.filePaths)
 
       return {
         success: true,
         paths: result.filePaths,
+        ...(attachments.length ? { attachments } : {}),
         ...(imageAttachments.length ? { imageAttachments } : {}),
       }
     },

@@ -16,6 +16,7 @@ const isMentionedTabAttachmentId = (id: string): boolean => id.startsWith('menti
 
 const IMAGE_ITEM: Item = { id: 'image:1', label: 'image' }
 const PAGE_ITEM: Item = { id: 'current-tab:abc', label: 'page' }
+const SECOND_PAGE_ITEM: Item = { id: 'current-tab:def', label: 'second-page' }
 const MENTION_ITEM: Item = { id: 'mentioned-tab:tab:5', label: 'mention' }
 
 function makeBase(
@@ -83,6 +84,24 @@ test('merges current-tab item ahead of mentioned items, ahead of base items', ()
   assert.deepEqual(
     result!.items.map((item) => item.id),
     ['current-tab:abc', 'mentioned-tab:tab:5', 'image:1'],
+  )
+})
+
+test('merges multiple current-tab items ahead of mentioned items, ahead of base items', () => {
+  const result = mergeAttachmentItems({
+    baseFeature: makeBase([IMAGE_ITEM]),
+    currentTabPageItem: PAGE_ITEM,
+    currentTabPageItems: [PAGE_ITEM, SECOND_PAGE_ITEM],
+    mentionedTabPageItems: [MENTION_ITEM],
+    isCurrentTabAttachmentId,
+    isMentionedTabAttachmentId,
+    onRemoveCurrentTab: () => {},
+    onRemoveMentionedTab: () => {},
+  })
+  assert(result, 'merge returned a feature')
+  assert.deepEqual(
+    result!.items.map((item) => item.id),
+    ['current-tab:abc', 'current-tab:def', 'mentioned-tab:tab:5', 'image:1'],
   )
 })
 

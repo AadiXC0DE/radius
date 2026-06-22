@@ -25,6 +25,7 @@ import TabSearchButton from '@renderer/features/tabs/components/tab-search-butto
 import { SplitTabIcon } from '@renderer/features/tabs/components/tabs-split-icon'
 import { BrowserUpdateButton } from '@renderer/features/updates/components/BrowserUpdateButton'
 import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
+import { useAgentClaimedTabIds } from '@renderer/features/tabs/agent-tabs/use-agent-claimed-tab-ids'
 import { useTabsBar } from '@renderer/features/tabs/context/tabs-context'
 import type {
   BrowserTab,
@@ -515,6 +516,7 @@ type HorizontalTabItemProps = {
     tabId: number,
     group: TabGroup | null,
   ) => void
+  isAgentClaimed: boolean
   isTabDragInProgress: boolean
   layoutWidth?: number
   popoverPreviewTabId: number | null
@@ -545,6 +547,7 @@ type HorizontalTabItemElementCacheEntry = {
     tabId: number,
     group: TabGroup | null,
   ) => void
+  isAgentClaimed: boolean
   isDraggingTab: boolean
   isPopoverPreviewTab: boolean
   isReorderingTab: boolean
@@ -601,6 +604,7 @@ function firstHorizontalTabItemCacheMissReason({
   handleCloseTab,
   handleSelectTab,
   handleShowTabContextMenu,
+  isAgentClaimed,
   isTabDragInProgress,
   layoutWidth,
   popoverPreviewTabId,
@@ -630,6 +634,7 @@ function firstHorizontalTabItemCacheMissReason({
     tabId: number,
     group: TabGroup | null,
   ) => void
+  isAgentClaimed: boolean
   isTabDragInProgress: boolean
   layoutWidth?: number
   popoverPreviewTabId: number | null
@@ -659,6 +664,7 @@ function firstHorizontalTabItemCacheMissReason({
   if (cached.handleSelectTab !== handleSelectTab) return 'handleSelect'
   if (cached.handleCloseTab !== handleCloseTab) return 'handleClose'
   if (cached.handleShowTabContextMenu !== handleShowTabContextMenu) return 'handleContextMenu'
+  if (cached.isAgentClaimed !== isAgentClaimed) return 'agentClaimed'
   if (cached.setTabElementRef !== setTabElementRef) return 'setTabElementRef'
   if (cached.setDragSourceGroupPlaceholder !== setDragSourceGroupPlaceholder) return 'setDragSourceGroupPlaceholder'
   if (cached.readStableGroupRects !== readStableGroupRects) return 'readStableGroupRects'
@@ -682,6 +688,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
   handleCloseTab,
   handleSelectTab,
   handleShowTabContextMenu,
+  isAgentClaimed,
   isTabDragInProgress,
   layoutWidth,
   popoverPreviewTabId,
@@ -734,6 +741,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
       ref={(element) => setTabElementRef(tab.tabId, element)}
       className="tab"
       data-active={isActiveSlot}
+      data-agent-claimed={isAgentClaimed ? 'true' : undefined}
       data-dragging={draggingTabId === tab.tabId ? 'true' : 'false'}
       data-hovered={
         !isTabDragInProgress &&
@@ -931,6 +939,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
                     />
                     <TabAudioIndicator
                       audible={childTab?.audible === true}
+                      muted={childTab?.muted === true}
                       className="tab-audio-indicator"
                     />
                   </button>
@@ -978,7 +987,11 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
                 className="tab-title"
                 title={tabTitle}
               />
-              <TabAudioIndicator audible={tab.audible === true} className="tab-audio-indicator" />
+              <TabAudioIndicator
+                audible={tab.audible === true}
+                muted={tab.muted === true}
+                className="tab-audio-indicator"
+              />
             </span>
           </div>
         )}
@@ -1017,6 +1030,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
     previous.handleSelectTab === next.handleSelectTab &&
     previous.handleCloseTab === next.handleCloseTab &&
     previous.handleShowTabContextMenu === next.handleShowTabContextMenu &&
+    previous.isAgentClaimed === next.isAgentClaimed &&
     previous.setTabElementRef === next.setTabElementRef &&
     previous.setDragSourceGroupPlaceholder === next.setDragSourceGroupPlaceholder &&
     previous.readStableGroupRects === next.readStableGroupRects &&
@@ -1173,6 +1187,16 @@ export const TabsBar = memo(function TabsBar() {
     () => ({ activeCellId, activeTabId }),
     [activeCellId, activeTabId],
   )
+  const agentClaimedTabIds = useAgentClaimedTabIds()
+  const agentClaimedGroupIds = useMemo(() => {
+    const groupIds = new Set<string>()
+    for (const group of tabGroups) {
+      if (group.tabIds.some((tabId) => agentClaimedTabIds.has(tabId))) {
+        groupIds.add(group.id)
+      }
+    }
+    return groupIds
+  }, [agentClaimedTabIds, tabGroups])
   const [horizontalLayoutContainerWidth, setHorizontalLayoutContainerWidth] = useState<number | null>(null)
   const handleHorizontalLayoutContainerWidthChange = useCallback((width: number) => {
     const roundedWidth = Math.round(width * 100) / 100
@@ -3803,6 +3827,7 @@ export const TabsBar = memo(function TabsBar() {
         })
       : undefined
     const isActiveSlot = isTabSlotEntryActive(entry.leaves, activeSlotState)
+    const isAgentClaimed = entry.leaves.some((leaf) => agentClaimedTabIds.has(leaf.tabId))
     const isReordering = reorderingTabId === tab.tabId
     const isTornOut = tornOutTabId === tab.tabId
     const isVisuallyHovered =
@@ -3828,6 +3853,7 @@ export const TabsBar = memo(function TabsBar() {
         type="button"
         className="horizontal-pinned-tab"
         data-active={isActiveSlot ? 'true' : 'false'}
+        data-agent-claimed={isAgentClaimed ? 'true' : undefined}
         data-favicon-border={isActiveSlot && faviconBorderColors ? 'true' : 'false'}
         data-hovered={isVisuallyHovered ? 'true' : 'false'}
         data-reordering={isReordering ? 'true' : 'false'}
@@ -4011,6 +4037,7 @@ export const TabsBar = memo(function TabsBar() {
     const tabId = entry.tab.tabId
     const activeLeafId = horizontalTabActiveSignature(entry, activeSlotState)
     const splitChildSignature = splitChildTabSignature(entry, tabById)
+    const isAgentClaimed = entry.leaves.some((leaf) => agentClaimedTabIds.has(leaf.tabId))
     const layoutWidth = horizontalTabLayoutWidthById.get(tabId)
     const cached = horizontalTabItemElementCacheRef.current.get(tabId)
     if (
@@ -4022,6 +4049,7 @@ export const TabsBar = memo(function TabsBar() {
       cached.handleCloseTab === handleCloseTab &&
       cached.handleSelectTab === handleSelectTab &&
       cached.handleShowTabContextMenu === handleShowTabContextMenu &&
+      cached.isAgentClaimed === isAgentClaimed &&
       cached.isDraggingTab === (draggingTabId === tabId) &&
       cached.isPopoverPreviewTab === (popoverPreviewTabId === tabId) &&
       cached.isReorderingTab === (reorderingTabId === tabId) &&
@@ -4053,6 +4081,7 @@ export const TabsBar = memo(function TabsBar() {
       handleCloseTab,
       handleSelectTab,
       handleShowTabContextMenu,
+      isAgentClaimed,
       isTabDragInProgress,
       layoutWidth,
       popoverPreviewTabId,
@@ -4083,6 +4112,7 @@ export const TabsBar = memo(function TabsBar() {
         handleCloseTab={handleCloseTab}
         handleSelectTab={handleSelectTab}
         handleShowTabContextMenu={handleShowTabContextMenu}
+        isAgentClaimed={isAgentClaimed}
         isTabDragInProgress={isTabDragInProgress}
         layoutWidth={horizontalTabLayoutWidthById.get(entry.tab.tabId)}
         popoverPreviewTabId={popoverPreviewTabId}
@@ -4109,6 +4139,7 @@ export const TabsBar = memo(function TabsBar() {
       handleCloseTab,
       handleSelectTab,
       handleShowTabContextMenu,
+      isAgentClaimed,
       isDraggingTab: draggingTabId === tabId,
       isPopoverPreviewTab: popoverPreviewTabId === tabId,
       isReorderingTab: reorderingTabId === tabId,
@@ -4131,6 +4162,7 @@ export const TabsBar = memo(function TabsBar() {
     return node
   }, [
     activeSlotState,
+    agentClaimedTabIds,
     allTabSlotEntriesRef,
     draggingTabId,
     handleCloseTab,
@@ -4252,6 +4284,7 @@ export const TabsBar = memo(function TabsBar() {
                       />
                       <TabAudioIndicator
                         audible={childTab?.audible === true}
+                        muted={childTab?.muted === true}
                         className="tab-audio-indicator"
                       />
                     </div>
@@ -4318,6 +4351,7 @@ export const TabsBar = memo(function TabsBar() {
     const groupIsActive = item.tabs.some((entry) =>
       isTabSlotEntryActive(entry.leaves, activeSlotState),
     )
+    const groupIsAgentClaimed = agentClaimedGroupIds.has(item.group.id)
 
     const renderGhostTab = (entry: HorizontalTabSlotEntry) => {
       const tab = entry.tab
@@ -4410,6 +4444,7 @@ export const TabsBar = memo(function TabsBar() {
         ref={horizontalGroupDragGhostElementRef}
         className="tab-group-run"
         data-active={groupIsActive ? 'true' : 'false'}
+        data-agent-claimed={groupIsAgentClaimed ? 'true' : undefined}
         data-collapsed={item.group.collapsed ? 'true' : 'false'}
         data-collapsed-active-visible={selectedCollapsedGroupTabs.length > 0 ? 'true' : 'false'}
         data-dragging="true"
@@ -4540,6 +4575,7 @@ export const TabsBar = memo(function TabsBar() {
     const closeState = pinned ? horizontalPinnedGroupCloseStates[item.group.id] : undefined
     const closeWidth = closeState ? `${roundToHundredth(closeState.width)}px` : undefined
     const isCloseAnimating = closeState !== undefined
+    const groupIsAgentClaimed = agentClaimedGroupIds.has(item.group.id)
     const layoutSlot = pinned ? undefined : horizontalLayoutSlotByKey.get(`group:${item.group.id}`)
     const groupLayout = layoutSlot?.kind === 'group' ? layoutSlot.groupLayout : undefined
     const layoutWidthPx =
@@ -4556,6 +4592,7 @@ export const TabsBar = memo(function TabsBar() {
         ref={(element) => setGroupElementRef(item.group.id, element)}
         className="tab-group-run"
         data-active={groupIsActive ? 'true' : 'false'}
+        data-agent-claimed={groupIsAgentClaimed ? 'true' : undefined}
         data-collapsed={item.group.collapsed ? 'true' : 'false'}
         data-collapsed-active-visible={selectedCollapsedGroupTabs.length > 0 ? 'true' : 'false'}
         data-close-animating={isCloseAnimating ? 'true' : 'false'}
@@ -4724,6 +4761,7 @@ export const TabsBar = memo(function TabsBar() {
   }, [
     addTabToGroupRight,
     activeSlotState,
+    agentClaimedGroupIds,
     closeTabGroup,
     draggingGroupId,
     editingTabGroupId,

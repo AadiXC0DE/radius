@@ -31,10 +31,11 @@ type BaseFeatureInput<TItem extends AttachmentItemLike> =
 interface MergeAttachmentItemsArgs<TItem extends AttachmentItemLike> {
   baseFeature: BaseFeatureInput<TItem>
   currentTabPageItem: TItem | null
+  currentTabPageItems?: readonly TItem[]
   mentionedTabPageItems: readonly TItem[]
   isCurrentTabAttachmentId: (id: string) => boolean
   isMentionedTabAttachmentId: (id: string) => boolean
-  onRemoveCurrentTab: () => void
+  onRemoveCurrentTab: (id: string) => void
   onRemoveMentionedTab: (id: string) => void
 }
 
@@ -60,6 +61,7 @@ export function mergeAttachmentItems<TItem extends AttachmentItemLike>(
   const {
     baseFeature,
     currentTabPageItem,
+    currentTabPageItems,
     mentionedTabPageItems,
     isCurrentTabAttachmentId,
     isMentionedTabAttachmentId,
@@ -67,20 +69,19 @@ export function mergeAttachmentItems<TItem extends AttachmentItemLike>(
     onRemoveMentionedTab,
   } = args
 
-  if (!baseFeature && !currentTabPageItem && mentionedTabPageItems.length === 0) {
+  const currentPageItems = currentTabPageItems ?? (currentTabPageItem ? [currentTabPageItem] : [])
+  if (!baseFeature && currentPageItems.length === 0 && mentionedTabPageItems.length === 0) {
     return baseFeature
   }
 
   const baseItems = baseFeature ? baseFeature.items : []
-  const pageItems = currentTabPageItem
-    ? [currentTabPageItem, ...mentionedTabPageItems]
-    : [...mentionedTabPageItems]
+  const pageItems = [...currentPageItems, ...mentionedTabPageItems]
   const items: TItem[] = [...pageItems, ...baseItems]
 
   const baseOnRemove = baseFeature ? baseFeature.onRemove : undefined
   const onRemove = (id: string): void => {
     if (isCurrentTabAttachmentId(id)) {
-      onRemoveCurrentTab()
+      onRemoveCurrentTab(id)
       return
     }
     if (isMentionedTabAttachmentId(id)) {

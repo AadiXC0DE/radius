@@ -18,11 +18,8 @@ export const CopyChatHistoryButton: React.FC<CopyChatHistoryButtonProps> = ({
   const [copied, setCopied] = React.useState(false)
   const resetTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const chatHistoryString = React.useMemo(() => {
-    return buildChatHistoryString(userMessageEntries, agentRunEntries)
-  }, [userMessageEntries, agentRunEntries])
-
   const handleCopy = React.useCallback(async () => {
+    const chatHistoryString = buildChatHistoryString(userMessageEntries, agentRunEntries)
     if (!chatHistoryString) {
       return
     }
@@ -47,7 +44,7 @@ export const CopyChatHistoryButton: React.FC<CopyChatHistoryButtonProps> = ({
       // eslint-disable-next-line no-console
       console.error('[chat] Failed to copy chat history to clipboard', error)
     }
-  }, [chatHistoryString])
+  }, [agentRunEntries, userMessageEntries])
 
   React.useEffect(() => {
     return () => {
@@ -58,7 +55,7 @@ export const CopyChatHistoryButton: React.FC<CopyChatHistoryButtonProps> = ({
     }
   }, [])
 
-  if (!chatHistoryString) {
+  if (userMessageEntries.length === 0 && agentRunEntries.length === 0) {
     return null
   }
 

@@ -127,8 +127,8 @@ export class AgentTabsController {
 
   /**
    * Claim = renderer resolve (find the tab row) → chat-surface guard → renderer
-   * commitClaim (group move + borrowed ownership + membership capture). The
-   * caller binds the committed tab to the session.
+   * commitClaim (borrowed ownership + durable claimed-tab chrome). The caller
+   * binds the committed tab to the session.
    */
   private async claimWithTurn(
     turn: AgentTabsTurn,

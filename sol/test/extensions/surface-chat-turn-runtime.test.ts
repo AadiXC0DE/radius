@@ -62,6 +62,11 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 3; i += 1) await new Promise<void>((resolve) => setImmediate(resolve))
 }
 
+async function flushCoalescedCommit(): Promise<void> {
+  await new Promise<void>((resolve) => setTimeout(resolve, 20))
+  await flush()
+}
+
 class FakeChatTurnApi implements SolCoreChatTurnApi {
   hydrateResponse: BrowserShellChatTurnHydrateResponse = { ok: true, turns: [] }
   activeResponse: BrowserShellChatTurnActiveForConversationResponse = { ok: true, turnId: null }
@@ -128,6 +133,7 @@ test('discovers the live turn from the session, streams it, then ends cleanly', 
     event('turn-1', 1, 'turn.started'),
     event('turn-1', 2, 'message.delta', { itemId: 'assistant-1', text: 'Hello' }),
   ])
+  await flushCoalescedCommit()
   assert.equal(runtime.getSnapshot().agentRuns.length, 1)
 
   api.emitEnd('turn-1', COMPLETED_END)
@@ -223,6 +229,120 @@ test('drains journaled events via resume before honoring an end', async () => {
   assert.equal(runtime.getSnapshot().agentRuns.length, 1)
 })
 
+test('prunes stale reduced runs when a resubmit replacement starts at an earlier turn index', async () => {
+  const api = new FakeChatTurnApi()
+  api.hydrateResponse = {
+    ok: true,
+    turns: [
+      {
+        turnId: 'turn-1',
+        requestId: 'req-1',
+        status: 'completed',
+        model: 'pi',
+        activeTurnIndex: 0,
+        createdAt: 1,
+        events: [
+          event('turn-1', 1, 'turn.started'),
+          event('turn-1', 2, 'message.completed', { itemId: 'assistant-1', text: 'kept answer' }),
+          event('turn-1', 3, 'turn.completed', { exitCode: 0 }),
+        ],
+      },
+      {
+        turnId: 'turn-stale',
+        requestId: 'req-stale',
+        status: 'completed',
+        model: 'pi',
+        activeTurnIndex: 1,
+        createdAt: 2,
+        events: [
+          event('turn-stale', 1, 'turn.started'),
+          event('turn-stale', 2, 'message.completed', { itemId: 'assistant-stale', text: 'stale answer' }),
+          event('turn-stale', 3, 'turn.completed', { exitCode: 0 }),
+        ],
+      },
+    ],
+  }
+  api.activeResponse = { ok: true, turnId: null }
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs(null, 'session-1')
+  await flush()
+
+  assert.equal(JSON.stringify(runtime.getSnapshot().agentRuns).includes('stale answer'), true)
+
+  runtime.setVolatileInputs('turn-replacement', 'session-1', 1)
+  assert.equal(JSON.stringify(runtime.getSnapshot().agentRuns).includes('stale answer'), false)
+  assert.ok(api.isSubscribed('turn-replacement'))
+
+  api.emitEvents('turn-replacement', [
+    event('turn-replacement', 1, 'turn.started'),
+    event('turn-replacement', 2, 'message.completed', { itemId: 'assistant-replacement', text: 'replacement answer' }),
+  ])
+  await flushCoalescedCommit()
+
+  const snapshot = runtime.getSnapshot()
+  const serializedRuns = JSON.stringify(snapshot.agentRuns)
+  assert.equal(serializedRuns.includes('kept answer'), true)
+  assert.equal(serializedRuns.includes('replacement answer'), true)
+  assert.equal(serializedRuns.includes('stale answer'), false)
+  assert.deepEqual(snapshot.agentRuns.map((run) => run.turnIndex), [0, 1])
+
+  runtime.endConversation()
+})
+
+test('honors a replacement boundary recorded before hydrate resolves', async () => {
+  // Production effect order: the hook forwards setVolatileInputs synchronously
+  // right after beginConversation, BEFORE the async hydrate resolves. Here the
+  // hint's prune runs against an empty reducer, so hydrate must not resurrect a
+  // superseded turn whose row main hasn't dropped yet.
+  const api = new FakeChatTurnApi()
+  api.hydrateResponse = {
+    ok: true,
+    turns: [
+      {
+        turnId: 'turn-1',
+        requestId: 'req-1',
+        status: 'completed',
+        model: 'pi',
+        activeTurnIndex: 0,
+        createdAt: 1,
+        events: [
+          event('turn-1', 1, 'turn.started'),
+          event('turn-1', 2, 'message.completed', { itemId: 'assistant-1', text: 'kept answer' }),
+          event('turn-1', 3, 'turn.completed', { exitCode: 0 }),
+        ],
+      },
+      {
+        turnId: 'turn-stale',
+        requestId: 'req-stale',
+        status: 'completed',
+        model: 'pi',
+        activeTurnIndex: 1,
+        createdAt: 2,
+        events: [
+          event('turn-stale', 1, 'turn.started'),
+          event('turn-stale', 2, 'message.completed', { itemId: 'assistant-stale', text: 'stale answer' }),
+          event('turn-stale', 3, 'turn.completed', { exitCode: 0 }),
+        ],
+      },
+    ],
+  }
+  api.activeResponse = { ok: true, turnId: null }
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+
+  runtime.beginConversation('conversation-1')
+  // Hint arrives before hydrate has a chance to resolve.
+  runtime.setVolatileInputs('turn-replacement', 'session-1', 1)
+  await flush()
+
+  const serializedRuns = JSON.stringify(runtime.getSnapshot().agentRuns)
+  assert.equal(serializedRuns.includes('kept answer'), true)
+  assert.equal(serializedRuns.includes('stale answer'), false)
+
+  runtime.endConversation()
+})
+
 test('reset on conversation change disposes the old reduction', async () => {
   const api = new FakeChatTurnApi()
   api.activeResponse = { ok: true, turnId: 'turn-1' }
@@ -235,6 +355,7 @@ test('reset on conversation change disposes the old reduction', async () => {
     event('turn-1', 1, 'turn.started'),
     event('turn-1', 2, 'message.delta', { itemId: 'assistant-1', text: 'Hi' }),
   ])
+  await flushCoalescedCommit()
   assert.equal(runtime.getSnapshot().agentRuns.length, 1)
 
   // Switching conversations rebuilds a fresh reducer and detaches.

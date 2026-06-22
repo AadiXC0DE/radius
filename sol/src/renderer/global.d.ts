@@ -1093,6 +1093,7 @@ declare global {
     send?(channel: string, payload?: unknown): void
     getBoundWebContentsId?(): number | undefined
     focusGuest?(): boolean
+    whenReady?(): Promise<void>
     loadURL(url: string): Promise<void>
     reload(): void
     reloadIgnoringCache?(): void

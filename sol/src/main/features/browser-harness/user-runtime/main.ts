@@ -94,6 +94,8 @@ function createBrowserRuntimeApi(
     ? {
         identity: context.identity,
         currentBrowserTab: context.currentBrowserTab,
+        visibleBrowserTabs: context.visibleBrowserTabs,
+        browserViewContext: context.browserViewContext,
         openBrowserTabs: context.openBrowserTabs,
         browserUrl: context.browserUrl,
       }

@@ -51,13 +51,17 @@ import {
   registerBrowserHarnessCursorTurn,
   unregisterBrowserHarnessCursorTurn,
 } from '@main/features/browser-harness/cursor/browser-harness-cursor'
+import { browserSessions } from '@main/features/browser-harness/session'
 import { abortPiRun, runPiChat, steerPiRun } from '@main/lib/pi/pi-runner'
 import { normalizeProviderImagesForPi } from './image-normalization'
 import { startSolMemoryStartupTask } from '@main/lib/memory/memory-pipeline'
 import { memoryThreadIdForChatIdentity } from '@main/lib/memory/memory-sqlite'
 import { recordMemoryUsageFromCanonicalEvents } from '@main/lib/memory/memory-usage'
 import { isPrivateBrowsingProfileId } from '@main/features/private-browsing/private-browsing'
-import type { SolAgentHostBrowserHarnessControlLease } from '@shared/agent-runtime/agent-host-contracts'
+import type {
+  SolAgentHostBrowserHarnessContext,
+  SolAgentHostBrowserHarnessControlLease,
+} from '@shared/agent-runtime/agent-host-contracts'
 import {
   openChatTurnJournal,
   type ChatTurnJournal,
@@ -68,6 +72,10 @@ import {
   persistChatTurnCompletedHistory,
   persistChatTurnStartedHistory,
 } from './chat-turn-history-sync'
+
+const CHAT_SEND_DEBUG_ENABLED =
+  process.env.SOL_CHAT_DEBUG === '1' ||
+  process.env.SOL_CHAT_SEND_DEBUG === '1'
 
 const HEARTBEAT_INTERVAL_MS = 15_000
 
@@ -106,18 +114,28 @@ function latestUserTextFromRequest(request: BrowserShellChatTurnStartRequest): s
 function steerImagesFromRequest(
   request: BrowserShellChatTurnStartRequest,
 ): NonNullable<BrowserShellChatTurnSteerRequest['images']> | undefined {
-  const attachments = (request.request as { imageAttachments?: unknown }).imageAttachments
+  const requestWithAttachments = request.request as { attachments?: unknown; imageAttachments?: unknown }
+  const attachments = Array.isArray(requestWithAttachments.imageAttachments)
+    ? requestWithAttachments.imageAttachments
+    : requestWithAttachments.attachments
   if (!Array.isArray(attachments)) return undefined
   const images = attachments.flatMap((attachment) => {
     if (!attachment || typeof attachment !== 'object') return []
-    const typed = attachment as { dataUrl?: unknown; mimeType?: unknown }
+    const typed = attachment as { attachmentKind?: unknown; dataUrl?: unknown; mimeType?: unknown }
     const dataUrl = typeof typed.dataUrl === 'string' ? typed.dataUrl : ''
-    const mimeType = typeof typed.mimeType === 'string' ? typed.mimeType : ''
+    const declaredMimeType = typeof typed.mimeType === 'string' ? typed.mimeType : ''
     const match = /^data:([^;,]+);base64,(.*)$/s.exec(dataUrl)
     if (!match) return []
+    const mimeType = declaredMimeType || match[1]
+    if (
+      (typeof typed.attachmentKind === 'string' && typed.attachmentKind !== 'image') ||
+      !/^image\//i.test(mimeType)
+    ) {
+      return []
+    }
     return [{
       type: 'image' as const,
-      mimeType: mimeType || match[1],
+      mimeType,
       data: match[2],
     }]
   })
@@ -139,6 +157,7 @@ function shouldStartMemoryTaskForTurn(request: BrowserShellChatTurnStartRequest)
 }
 
 function logChatSendDebug(stage: string, detail: Record<string, unknown> = {}): void {
+  if (!CHAT_SEND_DEBUG_ENABLED) return
   console.info('[browser-shell:chat-send-debug]', stage, detail)
 }
 
@@ -171,6 +190,22 @@ function activeTurnIndexForRequest(request: BrowserShellChatTurnStartRequest): n
   return typeof activeTurnIndex === 'number' && Number.isFinite(activeTurnIndex)
     ? Math.max(0, Math.floor(activeTurnIndex))
     : undefined
+}
+
+function browserHarnessContextForTurn(
+  request: BrowserShellChatTurnStartRequest,
+  controlLease: SolAgentHostBrowserHarnessControlLease,
+): SolAgentHostBrowserHarnessContext {
+  const chatRequest = request.request
+  return {
+    identity: request.context.identity,
+    currentBrowserTab: chatRequest.currentBrowserTab ?? request.context.currentBrowserTab,
+    openBrowserTabs: chatRequest.openBrowserTabs?.length
+      ? chatRequest.openBrowserTabs
+      : request.context.openBrowserTabs,
+    browserUrl: chatRequest.browserUrl ?? request.context.browserUrl,
+    controlLease,
+  }
 }
 
 interface ActiveTurn {
@@ -937,7 +972,16 @@ export class ChatTurnService {
     for (const active of this.activeByTurnId.values()) {
       if (active.conversationId !== conversationId) continue
       if (request.sessionId && active.request.context.identity.sessionId !== request.sessionId) continue
-      return { ok: true, turnId: active.turnId, requestId: active.requestId }
+      return {
+        ok: true,
+        turnId: active.turnId,
+        requestId: active.requestId,
+        // Mirror the index the journal persisted for this turn (createTurn
+        // defaults to 0 when the request omits one). Returning null here would
+        // leave a discovery-attached surface unable to record the turn's index,
+        // so a later resubmit prune could never evict its run.
+        activeTurnIndex: activeTurnIndexForRequest(active.request) ?? 0,
+      }
     }
     return { ok: true, turnId: null }
   }
@@ -993,6 +1037,19 @@ export class ChatTurnService {
     })
   }
 
+  private releaseAgentControlledTabsAtTurnEnd(active: ActiveTurn): void {
+    const context = browserHarnessContextForTurn(active.request, active.controlLease)
+    const session = browserSessions.peek(context)
+    if (!session) return
+    void session.releaseAgentControlledTabsAtTurnEnd(context).catch((error) => {
+      warnChatSendDebug('chat-turn-service:release-claimed-tabs-failed', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    })
+  }
+
   private disposeActiveTurn(active: ActiveTurn): void {
     logChatSendDebug('chat-turn-service:dispose-active-turn', {
       requestId: active.requestId,
@@ -1000,6 +1057,7 @@ export class ChatTurnService {
       runId: active.runId,
       pendingPermissionCount: active.pendingPermissions.size,
     })
+    this.releaseAgentControlledTabsAtTurnEnd(active)
     clearInterval(active.heartbeat)
     unregisterBrowserHarnessCursorTurn(active.controlLease)
     releaseBrowserHarnessControlLease(active.controlLease)

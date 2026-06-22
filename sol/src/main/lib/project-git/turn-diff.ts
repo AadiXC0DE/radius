@@ -52,14 +52,44 @@ function statusFromRecord(record: ChatTurnFileChangeRecord): ProjectGitBranchDif
   return record.status
 }
 
-function aggregateTurnFileChanges(records: ChatTurnFileChangeRecord[]): AggregatedTurnFileChange[] {
-  const byPath = new Map<string, ChatTurnFileChangeRecord[]>()
+function logTurnDiffDebug(event: string, details: Record<string, unknown> = {}): void {
+  console.info('[project-git:turn-diff-debug]', event, details)
+}
+
+function normalizedFileChangeDedupeKey(record: ChatTurnFileChangeRecord, path: string): string {
+  return hashRevision([
+    record.toolId ?? '',
+    path,
+    record.status,
+    String(record.additions),
+    String(record.deletions),
+    record.patch ?? '',
+    record.displayDiff ?? '',
+    String(record.firstChangedLine ?? ''),
+    record.isBinary ? '1' : '0',
+  ])
+}
+
+function normalizeAndDedupeTurnFileChanges(records: ChatTurnFileChangeRecord[]): ChatTurnFileChangeRecord[] {
+  const seen = new Set<string>()
+  const normalizedRecords: ChatTurnFileChangeRecord[] = []
   for (const record of records) {
     const path = normalizeProjectRelativePath(record.path)
     if (!path) continue
-    const bucket = byPath.get(path) ?? []
-    bucket.push({ ...record, path })
-    byPath.set(path, bucket)
+    const dedupeKey = normalizedFileChangeDedupeKey(record, path)
+    if (seen.has(dedupeKey)) continue
+    seen.add(dedupeKey)
+    normalizedRecords.push({ ...record, path })
+  }
+  return normalizedRecords
+}
+
+function aggregateNormalizedTurnFileChanges(records: ChatTurnFileChangeRecord[]): AggregatedTurnFileChange[] {
+  const byPath = new Map<string, ChatTurnFileChangeRecord[]>()
+  for (const record of records) {
+    const bucket = byPath.get(record.path) ?? []
+    bucket.push(record)
+    byPath.set(record.path, bucket)
   }
 
   return Array.from(byPath.entries()).map(([path, pathRecords]) => {
@@ -125,7 +155,27 @@ function toEnumerateFile(file: AggregatedTurnFileChange): ProjectGitBranchDiffEn
 }
 
 function loadAggregatedTurnFiles(projectPath: string, turnId: string): AggregatedTurnFileChange[] {
-  return aggregateTurnFileChanges(chatTurnService.getFileChangesForTurn(turnId, projectPath))
+  const scopedRecords = chatTurnService.getFileChangesForTurn(turnId, projectPath)
+  const allTurnRecords = scopedRecords.length > 0
+    ? scopedRecords
+    : chatTurnService.getFileChangesForTurn(turnId, null)
+  const usedUnscopedFallback = scopedRecords.length === 0 && allTurnRecords.length > 0
+  const normalizedRecords = normalizeAndDedupeTurnFileChanges(allTurnRecords)
+  const aggregated = aggregateNormalizedTurnFileChanges(normalizedRecords)
+  logTurnDiffDebug('load-turn-files', {
+    projectPath,
+    turnId,
+    scopedRecordCount: scopedRecords.length,
+    recordCount: allTurnRecords.length,
+    usedUnscopedFallback,
+    normalizedRecordCount: normalizedRecords.length,
+    dedupedRecordCount: allTurnRecords.length - normalizedRecords.length,
+    fileCount: aggregated.length,
+    paths: aggregated.map((file) => file.path).slice(0, 25),
+    filesWithPatch: aggregated.filter((file) => Boolean(file.patch)).length,
+    filesWithDisplayDiff: aggregated.filter((file) => Boolean(file.displayDiff)).length,
+  })
+  return aggregated
 }
 
 export async function enumerateTurnDiff(
@@ -136,6 +186,12 @@ export async function enumerateTurnDiff(
   const turnId = normalizeTurnId(rawTurnId)
 
   if (!projectPath || !turnId) {
+    logTurnDiffDebug('enumerate:invalid-request', {
+      projectPath,
+      turnId,
+      missingProjectPath: !projectPath,
+      missingTurnId: !turnId,
+    })
     return {
       success: false,
       projectPath,
@@ -147,12 +203,19 @@ export async function enumerateTurnDiff(
     }
   }
 
+  const files = loadAggregatedTurnFiles(projectPath, turnId).map(toEnumerateFile)
+  logTurnDiffDebug('enumerate:success', {
+    projectPath,
+    turnId,
+    fileCount: files.length,
+    paths: files.map((file) => file.path).slice(0, 25),
+  })
   return {
     success: true,
     projectPath,
     turnId,
     isGitRepository: true,
-    files: loadAggregatedTurnFiles(projectPath, turnId).map(toEnumerateFile),
+    files,
   }
 }
 
@@ -167,6 +230,13 @@ export async function readTurnDiffFiles(
 
   if (!projectPath || !turnId) {
     const error = !projectPath ? 'Project folder was not found.' : 'Missing chat turn.'
+    logTurnDiffDebug('files:invalid-request', {
+      projectPath,
+      turnId,
+      requestCount: files.length,
+      missingProjectPath: !projectPath,
+      missingTurnId: !turnId,
+    })
     return {
       success: false,
       projectPath,
@@ -189,6 +259,13 @@ export async function readTurnDiffFiles(
   }
 
   const byPath = new Map(loadAggregatedTurnFiles(projectPath, turnId).map((file) => [file.path, file]))
+  logTurnDiffDebug('files:request', {
+    projectPath,
+    turnId,
+    requestCount: files.length,
+    requestedPaths: files.map((file) => file.path).slice(0, 25),
+    availablePaths: Array.from(byPath.keys()).slice(0, 25),
+  })
   return {
     success: true,
     projectPath,
@@ -218,12 +295,12 @@ export async function readTurnDiffFiles(
           mode: file.mode ?? 'branch',
           baseBlobOid: null,
           patch: null,
-        baseContent: null,
-        currentContent: null,
-        isBinary: true,
-        displayDiff: change.displayDiff,
-        firstChangedLine: change.firstChangedLine,
-      }
+          baseContent: null,
+          currentContent: null,
+          isBinary: true,
+          displayDiff: change.displayDiff,
+          firstChangedLine: change.firstChangedLine,
+        }
       }
       if (!change.patch) {
         return {

@@ -115,7 +115,6 @@ import {
   tabGroupIdFromNativeId,
   toggleTabGroupCollapsed as toggleTabGroupCollapsedModel,
   ungroupTab as ungroupTabModel,
-  moveTabGroupMembership,
   moveTabGroupMembershipBlock,
   orderTabIdsForGroupTabIndex,
   orderTabIdsWithPinnedGroups,
@@ -138,6 +137,7 @@ import {
   type ActiveGuestFocusMode,
   type ActiveGuestFocusReason,
 } from '@renderer/features/tabs/lib/active-guest-focus'
+import { focusTerminalContentView } from '@renderer/features/tabs/lib/terminal-contentview-focus'
 import type { BrowserPopupOpenEvent } from '@renderer/features/tabs/popups/popup-events'
 import type {
   BrowserTabDisplayMetadata,
@@ -1457,7 +1457,9 @@ export function useContentViewRuntime(options: {
   const [terminalShortcutFocusTabId, setTerminalShortcutFocusTabId] = React.useState<number | null>(null)
   const terminalShortcutFocusTabIdRef = React.useRef<number | null>(null)
   terminalShortcutFocusTabIdRef.current = terminalShortcutFocusTabId
-  const openUrlInSplitRef = React.useRef<((url: string) => Promise<number | null>) | null>(null)
+  const openUrlInSplitRef = React.useRef<(
+    (url: string, options?: { anchorTabId?: number | null }) => Promise<number | null>
+  ) | null>(null)
   const didAttemptRestoreRef = React.useRef(false)
   const restoreInFlightRef = React.useRef(false)
   const hostedPrintPreviewIdsRef = React.useRef<Set<number>>(new Set())
@@ -1529,7 +1531,11 @@ export function useContentViewRuntime(options: {
       }
 
       const activeContentView = activeContentViewRegistry.getActive()
-      const focusedGuest = focusContentViewGuest(activeContentView)
+      const focusedGuest = focusTerminalContentView(
+        activeContentView,
+        request.targetUrl,
+        { expectedWebContentsId: request.targetTabId ?? activeTabIdNow },
+      ) || focusContentViewGuest(activeContentView)
       recordBenchmarkEvent('activeGuestFocus.attempt', {
         activeTabId: activeTabIdNow,
         focusedGuest,
@@ -2751,7 +2757,7 @@ export function useContentViewRuntime(options: {
         state: newtabCommandStateRef.current,
         onOpenUrl: (url, options) => openUrlInActiveTab(activeWebContents, url, options),
         onOpenUrlInSplit: (url) => {
-                    void openUrlInSplitRef.current?.(url)
+          void openUrlInSplitRef.current?.(url, { anchorTabId: activeWebContents.id })
         },
         onCloseBrowserTab: ({ browserTabId }) => {
           closeBrowserTabFromInternalPageRef.current?.(browserTabId)
@@ -2851,22 +2857,42 @@ export function useContentViewRuntime(options: {
   ])
 
   React.useEffect(() => {
-    const activeWebContents = getActiveWebContents()
-    if (!activeWebContents) return
     let disposed = false
-    let unsubscribeNewtabCommands = () => {}
-    const newtabCommands = buildNewtabCommands(activeWebContents)
+    const pending = new Set<WebContentsHandle>()
+    const unsubscribers = new Map<WebContentsHandle, () => void>()
 
-    void newtabCommands.subscribe().then((unsubscribe) => {
-      if (disposed) return
-      unsubscribeNewtabCommands = unsubscribe
-    })
+    const subscribeWebContents = (webContents: WebContentsHandle) => {
+      if (pending.has(webContents) || unsubscribers.has(webContents)) return
+      pending.add(webContents)
+      const newtabCommands = buildNewtabCommands(webContents)
+      void newtabCommands.subscribe().then((unsubscribe) => {
+        pending.delete(webContents)
+        if (disposed || !manager.has(webContents)) {
+          unsubscribe()
+          return
+        }
+        unsubscribers.set(webContents, unsubscribe)
+      })
+    }
+
+    const unsubscribeWebContents = (webContents: WebContentsHandle) => {
+      pending.delete(webContents)
+      unsubscribers.get(webContents)?.()
+      unsubscribers.delete(webContents)
+    }
+
+    for (const webContents of manager.list()) subscribeWebContents(webContents)
+    const offTabAdded = manager.onTabAdded(subscribeWebContents)
+    const offTabRemoved = manager.onTabRemoved(unsubscribeWebContents)
 
     return () => {
       disposed = true
-      unsubscribeNewtabCommands()
+      offTabAdded()
+      offTabRemoved()
+      for (const unsubscribe of unsubscribers.values()) unsubscribe()
+      unsubscribers.clear()
     }
-  }, [activeTabId, buildNewtabCommands, getActiveWebContents])
+  }, [buildNewtabCommands, manager])
 
   const consumePendingTearOutAdoption = React.useCallback(async () => {
     if (!webContentsReady) return
@@ -4331,9 +4357,21 @@ export function useContentViewRuntime(options: {
   )
 
   const splitTabWithUrl = React.useCallback(
-    async (rawValue: string, direction: SplitDirection = 'right') => {
+    async (
+      rawValue: string,
+      direction: SplitDirection = 'right',
+      options?: { anchorTabId?: number | null },
+    ) => {
       const initialLayout = tabSlotsRef.current
-      const anchorTabId = getFocusedLeaf(initialLayout)?.tabId ?? activeTabIdRef.current
+      const requestedAnchorTabId =
+        typeof options?.anchorTabId === 'number' &&
+        findSlotContainingTab(initialLayout, options.anchorTabId)
+          ? options.anchorTabId
+          : null
+      const anchorTabId = requestedAnchorTabId ?? getFocusedLeaf(initialLayout)?.tabId ?? activeTabIdRef.current
+      const sourceLayout = anchorTabId !== null
+        ? setActiveTabSlot(initialLayout, anchorTabId)
+        : initialLayout
       markSplitLayoutMutationQuietWindow()
       const wc = await createInactiveTabForSplit(buildSplitTabUrl(rawValue))
       if (wc === null) {
@@ -4341,7 +4379,7 @@ export function useContentViewRuntime(options: {
       }
       const tabId = wc.id
       if (anchorTabId !== null) {
-        const nextLayout = splitFocusedCellWithTab(tabSlotsRef.current, tabId, direction)
+        const nextLayout = splitFocusedCellWithTab(sourceLayout, tabId, direction)
         commitSplitLayoutBeforeNative(nextLayout, tabId, anchorTabId)
       } else {
         activeTabIdRef.current = tabId
@@ -4398,9 +4436,12 @@ export function useContentViewRuntime(options: {
       // Focus the bound native guest before React/native tab-state churn so
       // the pointer sequence that activated this split cell still reaches it.
       const focusedContentView = activeContentViewRegistry.getCell(cellId)
-      const focusedGuest = typeof focusedContentView?.focusGuest === 'function'
-        ? focusedContentView.focusGuest()
-        : false
+      const targetHandle = handles.find((handle) => handle.id === targetTabId) as BrowserWebContentsHandle | undefined
+      const focusedGuest = focusTerminalContentView(
+        focusedContentView ?? targetHandle,
+        targetHandle?.url ?? null,
+        { expectedWebContentsId: targetTabId },
+      ) || focusContentViewGuest(focusedContentView)
       recordBenchmarkEvent('focusSplitCell.focusGuest', {
         cellId,
         focusedGuest,
@@ -4484,17 +4525,35 @@ export function useContentViewRuntime(options: {
     let createdGroupId = createTabGroupId()
     let nativeGroupId: number | undefined
     const groupName = options?.name ?? defaultTabGroupName(tabGroups)
+    const createdAt = Date.now()
     const liveTabIds = manager.list().map((handle) => handle.id)
     const liveTabIdSet = new Set(liveTabIds)
     const groupTabIds = expandTabIdsToContainingSplitSlots(tabSlots, [tabId], liveTabIds)
       .filter((candidate) => liveTabIdSet.has(candidate))
     if (groupTabIds.length === 0) groupTabIds.push(tabId)
     try {
-      const createdNativeGroupId = getWebContentsNamespace().groupTabs(groupTabIds) ?? -1
+      const createdNativeGroupId = getWebContentsNamespace().groupTabs(groupTabIds, {
+        title: groupName,
+        ...(options?.collapsed !== undefined ? { collapsed: options.collapsed } : {}),
+      }) ?? -1
       if (createdNativeGroupId > 0) {
         nativeGroupId = createdNativeGroupId
         createdGroupId = tabGroupIdFromNativeId(createdNativeGroupId)
         getWebContentsNamespace().updateTabGroup(createdNativeGroupId, {
+          ...(options?.collapsed !== undefined ? { collapsed: options.collapsed } : {}),
+          metadata: nativeMetadataForGroup({
+            id: createdGroupId,
+            nativeGroupId,
+            name: groupName,
+            tabIds: groupTabIds,
+            collapsed: options?.collapsed ?? false,
+            createdAt,
+            ...(options?.kind ? { kind: options.kind } : {}),
+            ...(options?.managed !== undefined ? { managed: options.managed } : {}),
+            ...(options?.pinned !== undefined ? { pinned: options.pinned } : {}),
+            ...(options?.projectId ? { projectId: options.projectId } : {}),
+            ...(options?.workspaceKind ? { workspaceKind: options.workspaceKind } : {}),
+          }),
           title: groupName,
         })
       }
@@ -4506,6 +4565,7 @@ export function useContentViewRuntime(options: {
         kind: options?.kind,
         managed: options?.managed,
         collapsed: options?.collapsed,
+        createdAt,
         pinned: options?.pinned,
         projectId: options?.projectId,
         workspaceKind: options?.workspaceKind,
@@ -4799,25 +4859,6 @@ export function useContentViewRuntime(options: {
     }
     setTabGroups((prev) => deleteTabGroupModel(prev, groupId))
     setEditingTabGroupId((current) => (current === groupId ? null : current))
-  }, [tabGroups])
-
-  const restoreTabGroupMembership = React.useCallback((tabId: number, target: TabGroupMembershipTarget) => {
-    // The renderer model alone is not enough: the claim moved the tab in the
-    // NATIVE strip too (addTabToGroup → groupTabs), and native membership
-    // wins reconciliation — without the mirror call here the tab visibly
-    // stays in the Agent Tabs group after release.
-    const targetGroup = target ? tabGroups.find((group) => group.id === target.groupId) ?? null : null
-    const nativeGroupId = resolveNativeTabGroupId(targetGroup ?? target?.groupId ?? null)
-    try {
-      if (nativeGroupId !== null) {
-        getWebContentsNamespace().groupTabs([tabId], { groupId: nativeGroupId, index: target?.tabIndex })
-      } else {
-        getWebContentsNamespace().ungroupTabs([tabId])
-      }
-    } catch (error) {
-      console.warn('[browser-shell] failed to restore native tab group membership', error)
-    }
-    setTabGroups((prev) => moveTabGroupMembership(prev, tabId, target))
   }, [tabGroups])
 
   const subscribePopupOpened = React.useCallback((listener: (event: BrowserPopupOpenEvent) => void) => {
@@ -5638,7 +5679,6 @@ export function useContentViewRuntime(options: {
     createGroupWithTab,
     addTabToGroup,
     addTabToGroupRight,
-    restoreTabGroupMembership,
     renameTabGroup,
     toggleTabGroupCollapsed,
     setTabGroupPinned,
@@ -5727,7 +5767,6 @@ export function useContentViewRuntime(options: {
     reorderTab,
     reorderTabBlock,
     reorderTabGroup,
-    restoreTabGroupMembership,
     restoreLastRecentlyClosedEntry,
     restoreRecentlyClosedEntry,
     returnTabTearOutToDockedReplica,

@@ -13,6 +13,14 @@ const sessionPath = join(
   import.meta.dirname,
   '../../src/main/lib/terminal/terminal-session.ts',
 )
+const ipcPath = join(
+  import.meta.dirname,
+  '../../src/main/lib/terminal/terminal-ipc.ts',
+)
+const preloadPath = join(
+  import.meta.dirname,
+  '../../src/preload/lib/browser-shell.ts',
+)
 const cwdIntegrationPath = join(
   import.meta.dirname,
   '../../src/main/lib/terminal/terminal-cwd-integration.ts',
@@ -55,7 +63,7 @@ test('terminal service uses node-pty instead of child_process pipes', async () =
 test('terminal service list tolerates null IPC payloads', async () => {
   const source = await readFile(servicePath, 'utf8')
   const listMethod = source.match(
-    /list\(request: BrowserShellTerminalListRequest \| null = \{\}\): BrowserShellTerminalSnapshot\[\] \{[\s\S]*?\n  \}/,
+    /list\(request: BrowserShellTerminalListRequest \| null = \{\}\): BrowserShellTerminalSnapshot\[\] \{[\s\S]*?\n\s{2}\}/,
   )?.[0] ?? ''
 
   assert.match(
@@ -77,11 +85,49 @@ test('terminal service list tolerates null IPC payloads', async () => {
 
 test('terminal contracts expose raw data and replay state', async () => {
   const source = await readFile(contractsPath, 'utf8')
+  const sessionSource = await readFile(sessionPath, 'utf8')
+  const ipcSource = await readFile(ipcPath, 'utf8')
+  const preloadSource = await readFile(preloadPath, 'utf8')
 
   assert.match(
     source,
     /terminalDataChannel/,
     'terminal output channel should be raw PTY data',
+  )
+  assert.match(
+    sessionSource,
+    /webContents\.getAllWebContents\(\)[\s\S]*target\.send\(channel, payload\)/,
+    'terminal output must broadcast to contentview webContents, not only BrowserWindow renderers, so fullscreen terminal pages receive live PTY data',
+  )
+  assert.match(
+    sessionSource,
+    /terminalEventSubscribers[\s\S]*for \(const target of subscribers\) targets\.add\(target\)[\s\S]*target\.send\(channel, payload\)/,
+    'terminal output should include explicit contentview subscribers when native guest webContents are not reachable through window broadcasts',
+  )
+  assert.match(
+    sessionSource,
+    /export function subscribeTerminalEvent\(channel: string, target: WebContents\): void/,
+    'terminal sessions should expose explicit subscription registration for contentview terminal renderers',
+  )
+  assert.match(
+    source,
+    /TERMINAL_EVENT_SUBSCRIBE_CHANNEL[\s\S]*TERMINAL_EVENT_UNSUBSCRIBE_CHANNEL/,
+    'terminal contracts should expose renderer event subscription channels',
+  )
+  assert.match(
+    ipcSource,
+    /TERMINAL_EVENT_SUBSCRIBE_CHANNEL[\s\S]*subscribeTerminalEvent\(request\.channel, event\.sender\)/,
+    'terminal IPC should register the subscribing renderer webContents as a direct event target',
+  )
+  assert.match(
+    preloadSource,
+    /retainTerminalEventSubscription[\s\S]*ipcRenderer\.send\(TERMINAL_EVENT_SUBSCRIBE_CHANNEL, \{ channel \}\)[\s\S]*onData:[\s\S]*const releaseSubscription = retainTerminalEventSubscription\(channel\)[\s\S]*ipcRenderer\.on\(channel, handler\)/,
+    'preload terminal onData should retain a direct main-process event subscription while listeners are attached',
+  )
+  assert.match(
+    preloadSource,
+    /onState:[\s\S]*const releaseSubscription = retainTerminalEventSubscription\(channel\)[\s\S]*ipcRenderer\.on\(channel, handler\)/,
+    'preload terminal onState should retain a direct main-process event subscription while listeners are attached',
   )
   assert.match(
     source,

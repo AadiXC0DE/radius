@@ -14,6 +14,9 @@
  */
 
 import type {
+  BrowserChatPageAttachmentSnapshot,
+  BrowserPageAttachmentDescriptor,
+  BrowserShellSurfaceMode,
   BrowserTabAttachmentDescriptor,
   ChatAttachment,
   ChatMessageLike,
@@ -121,7 +124,7 @@ export type StreamingSessionListener<TMessage = ChatMessageLike> = (
   state: StreamingSessionState<TMessage>,
 ) => void
 
-export interface SendMessageOptions {
+export interface SendMessageOptions<TMessage = ChatMessageLike> {
   /** When true, the message enters a preflighting phase before submission */
   preflight?: boolean
   /** Explicit filesystem cwd for this chat run. Once set, the session reuses it. */
@@ -132,13 +135,30 @@ export interface SendMessageOptions {
     intelligenceLevel?: string
     speed?: string
     mentionContexts?: Array<{ path: string; label?: string; startLine?: number; endLine?: number }>
+    attachments?: ChatAttachment[]
+    /** @deprecated Prefer `attachments`; retained for image-provider compatibility. */
     imageAttachments?: ChatAttachment[]
     /** Current browser URL the user is viewing (e.g., localhost:3000/blog) */
     browserUrl?: string
-    /** Active browser tab metadata from the Inspector window */
+    /** Active/focused browser tab metadata from the Inspector window */
     currentBrowserTab?: { tabId: string; title: string; url: string }
+    /** Browser tabs currently visible in the user's active browser view/split */
+    visibleBrowserTabs?: Array<{ tabId: string; title: string; url: string }>
+    /** Stable browser-view/TabSlot context for the current sidechat */
+    browserViewContext?: {
+      id: string
+      slotId?: string
+      focusedBrowserTabId?: number | null
+      visibleBrowserTabIds?: number[]
+    }
     /** Other open browser tabs visible in the same Inspector window */
     openBrowserTabs?: Array<{ tabId: string; title: string; url: string }>
+    /** Surface that submitted the message: full chat page, sidechat, newtab, etc. */
+    surfaceMode?: BrowserShellSurfaceMode
+    /** User-visible page cards attached to this turn, including internal pages. */
+    attachedPages?: BrowserPageAttachmentDescriptor[]
+    /** Message snapshots for attached internal Sol chat pages. */
+    attachedChatPages?: BrowserChatPageAttachmentSnapshot<TMessage>[]
     /**
      * Tab attachment descriptors (unresolved). Sent from the chat
      * composer when the user @-mentions a tab/tab-group/all-tabs chip;
@@ -158,7 +178,7 @@ export interface SendMessageOptions {
 }
 
 export interface SendMessageWithPreflightOptions<TMessage = ChatMessageLike>
-  extends Omit<SendMessageOptions, 'preflight'> {
+  extends Omit<SendMessageOptions<TMessage>, 'preflight'> {
   baseMessages?: TMessage[]
   kind?: 'send' | 'resubmit'
   preflight?: () => Promise<void>
@@ -927,7 +947,7 @@ class StreamingSessionServiceImpl<
     scopeId: string,
     sessionId: string,
     input: MessageInput,
-    options?: SendMessageOptions,
+    options?: SendMessageOptions<TMessage>,
     cwdPath?: string,
   ): Promise<void> {
     const { preflight: _preflight, cwdPath: optionsCwdPath, ...rest } = options ?? {}
@@ -989,7 +1009,7 @@ class StreamingSessionServiceImpl<
     this.telemetry.onMessageSent?.({
       sessionId,
       messageLength: input.text.length,
-      hasAttachments: Boolean(options?.body?.imageAttachments?.length),
+      hasAttachments: Boolean(options?.body?.attachments?.length || options?.body?.imageAttachments?.length),
       hasMentions: Boolean(options?.body?.mentionContexts?.length),
       model: options?.body?.model,
       provider: options?.body?.provider,
@@ -1085,10 +1105,16 @@ class StreamingSessionServiceImpl<
         activeTurnIndex: activeTurnIndex ?? undefined,
         ...(lifecycleKind === 'resubmit' ? { restartPolicy: 'replace-active' as const } : {}),
         mentionContexts: options?.body?.mentionContexts,
+        attachments: options?.body?.attachments,
         imageAttachments: options?.body?.imageAttachments,
         browserUrl: options?.body?.browserUrl,
         currentBrowserTab: options?.body?.currentBrowserTab,
+        visibleBrowserTabs: options?.body?.visibleBrowserTabs,
+        browserViewContext: options?.body?.browserViewContext,
         openBrowserTabs: options?.body?.openBrowserTabs,
+        surfaceMode: options?.body?.surfaceMode,
+        attachedPages: options?.body?.attachedPages,
+        attachedChatPages: options?.body?.attachedChatPages,
         tabAttachments: options?.body?.tabAttachments,
         devServerRunning: options?.body?.devServerRunning,
         devServerUrl: options?.body?.devServerUrl,

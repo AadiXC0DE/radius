@@ -498,15 +498,17 @@ test('browser harness keeps fullscreen chat fullscreen when browser tools start 
   assert.match(nativeSource, /browserSessions\.for\(context\)/)
   assert.doesNotMatch(nativeSource, /resolveTargetWebContents/)
   assert.doesNotMatch(nativeSource, /allowDisallowedInitialTarget/)
-  assert.match(nativeSource, /ensureActivePageWithInfo\(context\)/)
+  assert.match(nativeSource, /ensureActivePageWithInfo\(context, \{[\s\S]*groupTitle/)
   assert.match(nativeSource, /page\.goto\(url, \{ timeoutMs, label: 'browser_navigate' \}\)/)
   // browser_run reuses the durable session target — no chat-page fallback
   // fork, no second open path; user-code navigation shares goto.
-  assert.match(runSource, /ensureActivePageWithInfo\(context\)/)
+  assert.match(runSource, /ensureActivePageWithInfo\(context, \{[\s\S]*groupTitle/)
   assert.doesNotMatch(runSource, /isBrowserHarnessDisallowedTargetUrl/)
   assert.match(runSource, /gotoUrl: \(gotoTarget, gotoTimeoutMs, label\) => page\.goto\(/)
   assert.match(sessionTabsSource, /export function normalizedOpenedPage/)
   assert.match(runtimeExtensionAggregate, /export const BrowserNavigateParams: JsonSchema = \{/)
+  assert.match(runtimeExtensionAggregate, /groupTitle[\s\S]*?only if this call must open a new agent-owned tab/)
+  assert.match(runtimeExtensionAggregate, /Existing tabs keep their current tab and group layout/)
   assert.match(runtimeExtensionAggregate, /name: 'browser_navigate'/)
   assert.match(runtimeExtensionAggregate, /executeBrowserHarnessRpcTool\('browser_navigate'/)
   assert.match(runtimeExtensionAggregate, /keeps? the chat full-screen/)
@@ -612,7 +614,7 @@ test('browser harness exposes the active native surface and keeps legacy RPC ren
   assert.match(browserHarnessPrompt, /Browser tools: browser_observe, browser_navigate, browser_tabs, browser_claim_tab, browser_run, browser_save_skill, done/)
   assert.match(browserHarnessPrompt, /web_search is available for current and factual information/)
   assert.match(browserHarnessPrompt, /Figma and GitHub browser site skills are intentionally not top-level agent skills/)
-  assert.match(browserHarnessPrompt, /tools:\n  - browser_observe[\s\S]*  - figma_copy_svg/)
+  assert.match(browserHarnessPrompt, /tools:\n {2}- browser_observe[\s\S]* {2}- figma_copy_svg/)
   assert.match(browserHarnessPrompt, /## Sharing progress updates/)
   assert.match(browserHarnessPrompt, /Use existing browser authentication when available/)
   assert.match(agentSystemPrompt, /Follow the injected Browser Harness system skill/)
@@ -707,6 +709,10 @@ test('browser harness run VM exposes persistent Playwright-shaped workbench prim
     join(repoRoot, 'sol/assets/default-skills/sol-browser-harness/SKILL.md'),
     'utf8',
   )
+  const chatTurnServiceSource = await readFile(
+    join(repoRoot, 'sol/src/main/lib/chat/chat-turn-service.ts'),
+    'utf8',
+  )
   const runtimeExtensionAggregate = await readRuntimeExtensionAggregate()
 
   assert.match(nativeSource, /runBrowserHarnessCode/)
@@ -740,6 +746,15 @@ test('browser harness run VM exposes persistent Playwright-shaped workbench prim
   assert.match(runtimeSource, /isRegExpLike/)
   assert.match(runtimeSource, /namePattern/)
   assert.match(browserHarnessPrompt, /do not call browser_tabs or browser_claim_tab just to confirm/)
+  assert.match(browserHarnessPrompt, /browser\.tabs\.open\(\{ url, background: true, groupTitle \}\)/)
+  assert.match(browserHarnessPrompt, /non-pinned group titled for the task/)
+  assert.match(browserHarnessPrompt, /Do not use groupTitle to organize existing tabs/)
+  assert.match(browserHarnessPrompt, /preserve its current tab and group layout/)
+  assert.match(runtimeExtensionAggregate, /BrowserRunParams[\s\S]*?groupTitle/)
+  assert.match(browserHarnessPrompt, /Always release each tab under agent control at the end of every turn/)
+  assert.match(browserHarnessPrompt, /including newly opened task-group tabs/)
+  assert.match(chatTurnServiceSource, /releaseAgentControlledTabsAtTurnEnd\(active\)/)
+  assert.match(chatTurnServiceSource, /releaseAgentControlledTabsAtTurnEnd\(context\)/)
   assert.match(browserHarnessPrompt, /Use tab\.solwright\.selectOption/)
   assert.match(browserHarnessPrompt, /avoid spending a turn narrating DOM-topology guesses/)
   assert.match(runtimeSource, /parseBrowserRunLocatorSelector/)

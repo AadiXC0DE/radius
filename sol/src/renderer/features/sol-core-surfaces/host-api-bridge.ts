@@ -40,6 +40,9 @@ import {
 
 const BRIDGE_ATTACH_ATTEMPTS = 40
 const BRIDGE_ATTACH_RETRY_MS = 50
+const PROJECT_GIT_DIFF_DEBUG_ENABLED =
+  import.meta.env?.VITE_INSPECTOR_PROJECT_GIT_TRACE === '1' ||
+  import.meta.env?.VITE_INSPECTOR_PROJECT_GIT_DIFF_DEBUG === '1'
 
 export type { SolCoreHostApiPathKind } from './host-api-capabilities'
 export { isSolCoreHostApiPathAllowedForSurface } from './host-api-capabilities'
@@ -178,6 +181,7 @@ function summarizeSolCoreApiValue(value: unknown): Record<string, unknown> {
 }
 
 function logDiffDebug(event: string, detail: Record<string, unknown> = {}): void {
+  if (!PROJECT_GIT_DIFF_DEBUG_ENABLED) return
   console.info('[project-git:diff-debug]', event, detail)
   void window.browserShell?.debugLog?.({
     runId: 'project-git-diff-restore-v2',
@@ -328,6 +332,28 @@ function getSolCoreSurfaceScope(
   }
 }
 
+function isAuthorizedSubscriptionSurfaceCurrent(
+  wc: SolCoreSurfaceHostApiWebContents,
+  surfaceName: SolCoreSurfaceName,
+  authorizationSource: SolCoreSurfaceAuthorizationSource,
+): boolean {
+  if (authorizationSource === 'page-info') return true
+  if (authorizationSource === 'host-instance') {
+    const hostOwnedSurfaceName = getHostOwnedSolCoreSurfaceName(wc)
+    if (hostOwnedSurfaceName) return hostOwnedSurfaceName === surfaceName
+    const activeSurfaceName = getActiveSolCoreSurfaceName(wc)
+    return !activeSurfaceName || activeSurfaceName === surfaceName
+  }
+
+  const activeSurfaceName = getActiveSolCoreSurfaceName(wc)
+  if (activeSurfaceName) return activeSurfaceName === surfaceName
+
+  const hostOwnedSurfaceName = getHostOwnedSolCoreSurfaceName(wc)
+  if (hostOwnedSurfaceName) return hostOwnedSurfaceName === surfaceName
+
+  return false
+}
+
 function getPlatformApiScope(
   wc: SolCoreSurfaceHostApiWebContents,
   surfaceName: SolCoreSurfaceName | null,
@@ -396,7 +422,11 @@ function installElectronContentViewPlatformApiBridge(
       emit,
       getSolCoreSurfaceScope(wc, context.surfaceName),
     ),
-    isContextCurrent: (context) => getActiveSolCoreSurfaceName(wc) === context.surfaceName,
+    isContextCurrent: (context) => Boolean(
+      context.surfaceName &&
+      context.authorizationSource &&
+      isAuthorizedSubscriptionSurfaceCurrent(wc, context.surfaceName, context.authorizationSource),
+    ),
     classifyError: (error) => /Missing Corona capability|not allowed/u.test(errorMessage(error))
       ? 'MISSING_CAPABILITY'
       : null,
@@ -527,6 +557,7 @@ function attachSolCoreSurfaceHostApiBridgeHandlers(
     cleanupSubscription(request.subscriptionId)
     const authorization = getRequestSurfaceAuthorization(wc, pageInfo)
     const surfaceName = authorization?.surfaceName ?? null
+    const authorizationSource = authorization?.source ?? null
     if (!surfaceName || !isSolCoreHostApiPathAllowedForSurface(surfaceName, request.path, 'subscription')) {
       postSubscriptionEvent(wc, {
         subscriptionId: request.subscriptionId,
@@ -543,7 +574,10 @@ function attachSolCoreSurfaceHostApiBridgeHandlers(
         request.path,
         request.args ?? [],
         (eventPayload) => {
-          if (getActiveSolCoreSurfaceName(wc) !== surfaceName) {
+          if (
+            !authorizationSource ||
+            !isAuthorizedSubscriptionSurfaceCurrent(wc, surfaceName, authorizationSource)
+          ) {
             cleanupSubscription(request.subscriptionId)
             return
           }

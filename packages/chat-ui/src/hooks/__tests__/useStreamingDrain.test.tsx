@@ -1,0 +1,77 @@
+// @vitest-environment jsdom
+
+import * as React from 'react'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { useStreamingDrain } from '../useStreamingDrain'
+
+;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
+  .IS_REACT_ACT_ENVIRONMENT = true
+
+function StreamingDrainProbe({
+  text,
+  isFinal,
+}: {
+  text: string
+  isFinal: boolean
+}) {
+  const { displayText } = useStreamingDrain({
+    text,
+    isFinal,
+    segmentKey: 'test-segment',
+  })
+  return <div>{displayText}</div>
+}
+
+describe('useStreamingDrain', () => {
+  let container: HTMLDivElement
+  let root: Root
+  let requestAnimationFrameSpy: ReturnType<typeof vi.fn>
+
+  beforeEach(() => {
+    requestAnimationFrameSpy = vi.fn(() => 1)
+    window.requestAnimationFrame = requestAnimationFrameSpy as typeof window.requestAnimationFrame
+    window.cancelAnimationFrame = vi.fn() as typeof window.cancelAnimationFrame
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+  })
+
+  afterEach(() => {
+    act(() => {
+      root.unmount()
+    })
+    container.remove()
+    vi.restoreAllMocks()
+  })
+
+  it('does not schedule a drain frame for already-complete historical text', async () => {
+    await act(async () => {
+      root.render(
+        <StreamingDrainProbe
+          text="Already rendered historical assistant text."
+          isFinal
+        />,
+      )
+    })
+
+    expect(container.textContent).toBe('Already rendered historical assistant text.')
+    expect(requestAnimationFrameSpy).not.toHaveBeenCalled()
+  })
+
+  it('keeps the drain armed for live streaming text', async () => {
+    await act(async () => {
+      root.render(
+        <StreamingDrainProbe
+          text="Live stream text"
+          isFinal={false}
+        />,
+      )
+    })
+
+    expect(container.textContent).toBe('Live stream text')
+    expect(requestAnimationFrameSpy).toHaveBeenCalledTimes(1)
+  })
+})

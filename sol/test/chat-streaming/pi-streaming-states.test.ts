@@ -131,6 +131,27 @@ test('Pi plan mode is passed to the hosted runtime and enforced by the extension
   assert.match(indexSource, /Plan mode: command blocked because it is not read-only/)
 })
 
+test('Pi side surface mode is passed to the hosted runtime and injected into the extension context', async () => {
+  const runnerSource = await readFile(join(repoRoot, 'sol/src/main/lib/pi/pi-runner.ts'), 'utf8')
+  const runtimeExtensionDir = join(repoRoot, 'sol/src/main/lib/pi/runtime-extension')
+  const indexSource = await readFile(join(runtimeExtensionDir, 'index.ts'), 'utf8')
+  const runtimeOptionsSource = await readFile(join(runtimeExtensionDir, 'runtime-options.ts'), 'utf8')
+  const promptMarkdown = await readFile(join(runtimeExtensionDir, 'agent-system-prompt.md'), 'utf8')
+  const contractsSource = await readFile(
+    join(repoRoot, 'sol/src/shared/agent-runtime/agent-host-contracts.ts'),
+    'utf8',
+  )
+
+  assert.match(contractsSource, /'surfaceMode'/)
+  assert.match(contractsSource, /'attachedPages'/)
+  assert.match(runnerSource, /surfaceMode: chatRequest\.surfaceMode \?\? request\.context\.surfaceMode/)
+  assert.match(runnerSource, /attachedPages: chatRequest\.attachedPages\?\.length/)
+  assert.match(runtimeOptionsSource, /export function runtimeSurfaceMode/)
+  assert.match(indexSource, /SIDE_MODE_CONTEXT_MESSAGE/)
+  assert.match(indexSource, /surfaceMode === 'side' \|\| surfaceMode === 'btw'/)
+  assert.match(promptMarkdown, /\[SIDE OR BTW MODE ACTIVE\]/)
+})
+
 test('Pi steering uses the active Sol turn and emits a visible steering event', async () => {
   const [
     contractsSource,

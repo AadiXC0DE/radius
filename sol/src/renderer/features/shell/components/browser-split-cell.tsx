@@ -5,7 +5,7 @@ import { useChooserDialogs } from '@renderer/features/permissions/use-chooser-di
 import { usePermissionPrompts } from '@renderer/features/permissions/use-permission-prompts'
 import { type TabSlotLeaf } from '@renderer/features/tabs/lib/tab-slots'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
-import { isNewtabUrl, NEWTAB_URL, parseTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
+import { isNewtabUrl, NEWTAB_URL } from '@shared/internal-pages/urls'
 import type {
   SplitContentViewClickThroughButton,
   SplitContentViewClickThroughModifier,
@@ -404,7 +404,6 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
   const cellUrl = tab?.url?.trim() || (isFocused ? browserFallback.url : NEWTAB_URL)
   const chatId = parseChatPageUrl(cellUrl)
   const isNewtab = isNewtabUrl(cellUrl)
-  const terminalPopout = parseTerminalPopoutPageUrl(cellUrl)
   const attachedProjectPath = tabExtras?.projectPath?.trim() || null
   const attachedProjectLabel = tabExtras?.projectLabel?.trim() || null
   const diffDockEnabled = Boolean((chatId !== null || isNewtab) && attachedProjectPath)
@@ -629,10 +628,8 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
     isActiveFocused: isFocused && leaf.tabId === activeTabId,
   })
 
-  const chatButtonEligible =
-    isLastVisible && chatButtonAvailable && !chatId && !isNewtab && !terminalPopout
-  const chatButtonReserveSlot =
-    isLastVisible && reserveChatButtonSlot && !chatId && !isNewtab && !terminalPopout
+  const chatButtonEligible = isLastVisible && chatButtonAvailable
+  const chatButtonReserveSlot = isLastVisible && reserveChatButtonSlot
 
   const handleChatButtonToggle = React.useCallback(() => {
     toggleChatPanel()

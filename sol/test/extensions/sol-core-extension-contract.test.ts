@@ -381,6 +381,37 @@ test('Sol core surface URLs round-trip chat, terminal, and diffs payloads', () =
   assert.equal(parseSolCoreExtensionSurfaceUrl(diffUrl)?.surfaceName, 'diffs')
 })
 
+test('project git diff URLs can carry fallback last-turn files', () => {
+  const diffUrl = buildSolCoreProjectGitDiffPageUrl({
+    projectPath: '/repo/app',
+    projectLabel: 'App',
+    initialFilePath: 'src/index.ts',
+    turnFiles: [{
+      path: 'src/index.ts',
+      additions: 2,
+      deletions: 1,
+      diffContent: '@@ -1,1 +1,2 @@\n-old\n+new\n+line\n',
+      firstChangedLine: 1,
+    }],
+  })
+
+  assert.deepEqual(parseProjectGitDiffPageUrl(diffUrl), {
+    projectPath: '/repo/app',
+    projectLabel: 'App',
+    initialFilePath: 'src/index.ts',
+    turnId: null,
+    turnFiles: [{
+      path: 'src/index.ts',
+      additions: 2,
+      deletions: 1,
+      diffContent: '@@ -1,1 +1,2 @@\n-old\n+new\n+line\n',
+      firstChangedLine: 1,
+    }],
+    mode: null,
+    baseBranch: null,
+  })
+})
+
 test('Sol core surface instance metadata records host-owned surface authority', () => {
   const url = buildSolCoreProjectGitDiffPageUrl({
     projectPath: '/repo/app',
@@ -629,6 +660,7 @@ test('Sol Core surface host API bridge delegates generic lifecycle plumbing to E
     resolveContext(input: { webContents: unknown; page: Record<string, unknown> | null }): Promise<Record<string, unknown>> | Record<string, unknown>
     getCapabilities(context: Record<string, unknown>): { actions: string[] }
     isAllowed(path: string, kind: 'request' | 'subscription', context: Record<string, unknown>, capabilities: unknown): boolean
+    isContextCurrent(context: Record<string, unknown>, page: Record<string, unknown> | null): boolean
   }
   assert.equal(options.namespace, 'corona')
   assert.deepEqual(options.channels, {
@@ -644,10 +676,33 @@ test('Sol Core surface host API bridge delegates generic lifecycle plumbing to E
   const context = await options.resolveContext({ webContents: wc, page: null })
   assert.equal(context.surfaceName, 'diffs')
   assert.equal(context.namespace, 'corona')
+  assert.equal(context.authorizationSource, 'url')
   const capabilities = options.getCapabilities(context)
   assert.equal(capabilities.actions.includes('projectGit.status'), true)
   assert.equal(options.isAllowed('projectGit.status', 'request', context, capabilities), true)
   assert.equal(options.isAllowed('agent.send', 'request', context, capabilities), false)
+  assert.equal(options.isContextCurrent(context, null), true)
+
+  wc.url = buildSolCoreExtensionSurfaceUrl('chat', {
+    query: { id: 'chat:abc' },
+  }) ?? ''
+  assert.equal(options.isContextCurrent(context, null), false)
+
+  const terminalPageContext = await options.resolveContext({
+    webContents: wc,
+    page: {
+      url: buildSolCoreExtensionSurfaceUrl('terminal', {
+        query: {
+          scopeId: 'scope-1',
+          conversationId: 'chat:abc',
+          terminalInstanceId: 'terminal-1',
+        },
+      }) ?? '',
+    },
+  })
+  assert.equal(terminalPageContext.surfaceName, 'terminal')
+  assert.equal(terminalPageContext.authorizationSource, 'page-info')
+  assert.equal(options.isContextCurrent(terminalPageContext, null), true)
 
   cleanup()
   assert.equal(platformCleanupCalled, true)
@@ -1246,6 +1301,91 @@ test('Sol Core surface host API bridge unsubscribes terminal events from raw IPC
         payload: {
           subscriptionId: 'subscription-1',
           payload: { data: 'hello' },
+        },
+      },
+    ])
+
+    cleanup()
+    assert.equal(unsubscribeCount, 1)
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('Sol Core surface host API bridge keeps page-authorized terminal subscriptions alive under a chat host URL', async () => {
+  let terminalListener: ((payload: unknown) => void) | null = null
+  let unsubscribeCount = 0
+  const restoreWindow = installFakeBrowserShell({
+    browserShell: {
+      projectGit: {},
+      terminal: {
+        onData: (terminalId: string, listener: (payload: unknown) => void) => {
+          assert.equal(terminalId, 'terminal-1')
+          terminalListener = listener
+          return () => {
+            unsubscribeCount += 1
+            terminalListener = null
+          }
+        },
+      },
+      getSettingsPreferences: async () => ({}),
+    },
+  })
+  try {
+    const { wc, posted, dispatchRaw } = createFakeSolCoreWebContents(
+      buildSolCoreExtensionSurfaceUrl('chat', {
+        query: { id: 'chat:abc' },
+      }) ?? '',
+    )
+    const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
+    const pageUrl = buildSolCoreExtensionSurfaceUrl('terminal', {
+      query: {
+        scopeId: 'scope-1',
+        conversationId: 'chat:abc',
+        terminalInstanceId: 'terminal-1',
+      },
+    }) ?? ''
+
+    dispatchRaw(
+      SOL_CORE_API_SUBSCRIBE_CHANNEL,
+      {
+        subscriptionId: 'subscription-1',
+        path: 'terminal.onData',
+        args: ['terminal-1'],
+      },
+      { url: pageUrl },
+    )
+    terminalListener?.({ data: 'hello' })
+    terminalListener?.({ data: 'still-live' })
+
+    assert.equal(unsubscribeCount, 0)
+    assert.deepEqual(posted.filter((message) => message.channel === SOL_CORE_API_EVENT_CHANNEL), [
+      {
+        channel: SOL_CORE_API_EVENT_CHANNEL,
+        payload: {
+          subscriptionId: 'subscription-1',
+          payload: { data: 'hello' },
+        },
+      },
+      {
+        channel: SOL_CORE_API_EVENT_CHANNEL,
+        payload: {
+          subscriptionId: 'subscription-1',
+          payload: { data: 'hello' },
+        },
+      },
+      {
+        channel: SOL_CORE_API_EVENT_CHANNEL,
+        payload: {
+          subscriptionId: 'subscription-1',
+          payload: { data: 'still-live' },
+        },
+      },
+      {
+        channel: SOL_CORE_API_EVENT_CHANNEL,
+        payload: {
+          subscriptionId: 'subscription-1',
+          payload: { data: 'still-live' },
         },
       },
     ])

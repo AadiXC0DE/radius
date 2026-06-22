@@ -57,6 +57,7 @@
       "chat:toggle-terminal",
       "newtab:focus-input",
       "newtab:toggle-terminal",
+      "terminal:focus",
       "terminal:new-tab",
       "terminal:close-tab",
       "newtab:clipboard-read-response"
@@ -68,6 +69,7 @@
       "terminal:close-browser-tab"
     ],
     "terminalHost": [
+      "terminal:focus",
       "terminal:new-tab",
       "terminal:close-tab"
     ]
