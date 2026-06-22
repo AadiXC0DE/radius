@@ -24,6 +24,28 @@ test('release env script maps fallback public auth config into Vite main vars', 
   assert.deepEqual(result.stdout.trim().split('\n'), ['client_test', 'https://solbrowser.test'])
 })
 
+test('release env script maps optional TCC config into Vite main vars', () => {
+  const result = runShell(
+    `. "${scriptPath}"; printf '%s\\n%s\\n%s\\n%s\\n' "$MAIN_VITE_TCC_API_KEY" "$MAIN_VITE_TCC_BASE_URL" "$MAIN_VITE_TCC_PI_ENDPOINT" "$MAIN_VITE_TCC_DEBUG"`,
+    {
+      MAIN_VITE_WORKOS_CLIENT_ID: 'client_test',
+      MAIN_VITE_INSPECTOR_API_BASE_URL: 'https://solbrowser.test',
+      TCC_API_KEY: 'dev_test',
+      TCC_BASE_URL: 'https://dev.thecontext.company',
+      TCC_PI_ENDPOINT: 'https://dev.thecontext.company/v1/pi',
+      TCC_DEBUG: '1',
+    },
+  )
+
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(result.stdout.trim().split('\n'), [
+    'dev_test',
+    'https://dev.thecontext.company',
+    'https://dev.thecontext.company/v1/pi',
+    '1',
+  ])
+})
+
 test('release env script fails before building an app without baked auth config', () => {
   const result = runShell(`. "${scriptPath}"`, {})
 
