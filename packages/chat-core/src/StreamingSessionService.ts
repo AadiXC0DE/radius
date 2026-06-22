@@ -14,6 +14,7 @@
  */
 
 import type {
+  BrowserChatPageAttachmentSnapshot,
   BrowserPageAttachmentDescriptor,
   BrowserShellSurfaceMode,
   BrowserTabAttachmentDescriptor,
@@ -123,7 +124,7 @@ export type StreamingSessionListener<TMessage = ChatMessageLike> = (
   state: StreamingSessionState<TMessage>,
 ) => void
 
-export interface SendMessageOptions {
+export interface SendMessageOptions<TMessage = ChatMessageLike> {
   /** When true, the message enters a preflighting phase before submission */
   preflight?: boolean
   /** Explicit filesystem cwd for this chat run. Once set, the session reuses it. */
@@ -154,6 +155,8 @@ export interface SendMessageOptions {
     surfaceMode?: BrowserShellSurfaceMode
     /** User-visible page cards attached to this turn, including internal pages. */
     attachedPages?: BrowserPageAttachmentDescriptor[]
+    /** Message snapshots for attached internal Sol chat pages. */
+    attachedChatPages?: BrowserChatPageAttachmentSnapshot<TMessage>[]
     /**
      * Tab attachment descriptors (unresolved). Sent from the chat
      * composer when the user @-mentions a tab/tab-group/all-tabs chip;
@@ -1108,6 +1111,7 @@ class StreamingSessionServiceImpl<
         openBrowserTabs: options?.body?.openBrowserTabs,
         surfaceMode: options?.body?.surfaceMode,
         attachedPages: options?.body?.attachedPages,
+        attachedChatPages: options?.body?.attachedChatPages,
         tabAttachments: options?.body?.tabAttachments,
         devServerRunning: options?.body?.devServerRunning,
         devServerUrl: options?.body?.devServerUrl,

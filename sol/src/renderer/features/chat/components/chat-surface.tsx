@@ -1,7 +1,13 @@
 import * as React from 'react'
 import { Hand, Plus, ShieldCheck, ShieldQuestion } from 'lucide-react'
 
-import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
+import type {
+  BrowserChatPageAttachmentSnapshot,
+  ChatAttachment,
+  ChatMessage,
+  MentionContextDescriptor,
+} from '@inspector/contracts'
+import type { PageReferenceLike } from '@inspector/chat-ui/UserMessage'
 import type { BrowserShellChatEditorHandle } from '@renderer/features/chat/host/types'
 
 // Tree-shaking via the chat-ui public surface (root barrel + per-area
@@ -31,6 +37,7 @@ import { useAgentAuthStatuses } from '@renderer/features/chat/host/hooks/use-age
 import { useChatAuthFallback } from '@renderer/features/chat/host/hooks/use-chat-auth-fallback'
 import { useChatErrorRetry } from '@renderer/features/chat/host/hooks/use-chat-error-retry'
 import { useChatSend, type PreparedChatSend } from '@renderer/features/chat/host/hooks/use-chat-send'
+import { BrowserShellStreamingSessionService } from '@renderer/features/chat/host/browser-shell-streaming-session'
 import { useDraftInput } from '@renderer/features/chat/host/hooks/use-draft-input'
 import { useEnsureRuntimeProvider } from '@renderer/features/chat/host/hooks/use-ensure-runtime-provider'
 import { useFaviconStreamingTransition } from '@renderer/features/chat/host/hooks/use-favicon-streaming-transition'
@@ -75,6 +82,7 @@ import {
   buildSolCoreProjectGitDiffPageUrl,
   buildSolCoreTerminalPopoutPageUrl,
 } from '@shared/internal-pages/urls'
+import { isChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
 import {
   isPiCodexIntelligenceLevel,
   isPiCodexSpeed,
@@ -141,6 +149,39 @@ function getPreparedImageAttachments(prepared: PreparedChatSend): ChatAttachment
 function isMentionableBrowserTabUrl(rawUrl: string | undefined): boolean {
   const url = rawUrl?.trim()
   return Boolean(url)
+}
+
+const MAX_ATTACHED_CHAT_PAGE_MESSAGES = 40
+
+function browserTabIdFromPageReference(reference: PageReferenceLike): number | null {
+  const match = /^tab:(\d+)$/.exec(reference.id)
+  if (!match) return null
+  const tabId = Number(match[1])
+  return Number.isFinite(tabId) ? tabId : null
+}
+
+function textFromChatMessage(message: ChatMessage): string {
+  return message.parts
+    .flatMap((part) => {
+      if (!part || typeof part !== 'object') return []
+      const record = part as { type?: unknown; text?: unknown }
+      return record.type === 'text' && typeof record.text === 'string' ? [record.text] : []
+    })
+    .join('\n')
+    .trim()
+}
+
+function sanitizeAttachedChatMessage(message: ChatMessage): ChatMessage | null {
+  if (message.role !== 'user' && message.role !== 'assistant') return null
+  const text = textFromChatMessage(message)
+  if (!text) return null
+  return {
+    id: message.id,
+    role: message.role,
+    parts: [{ type: 'text', text }],
+    ...(message.metadata?.createdAt ? { metadata: { createdAt: message.metadata.createdAt } } : {}),
+    ...(message.createdAt ? { createdAt: message.createdAt } : {}),
+  }
 }
 
 export const BROWSER_SHELL_CHAT_PERMISSION_OPTIONS: ReadonlyArray<ChatInputPermissionOption> = [
@@ -385,6 +426,11 @@ function ShellChatSurfaceControllerHost({
   const chatSurfaceStyle = React.useMemo(
     () => buildChatSurfaceAccentStyle(chatSubmitAccent),
     [chatSubmitAccent],
+  )
+  const resolvedSurfaceId = surfaceId ?? (
+    activeConversation.browserViewContext
+      ? `sidechat:${activeConversation.browserViewContext.id}`
+      : `chat-page:${activeConversation.browserTabId}`
   )
 
   const inputShellRef = React.useRef<HTMLDivElement | null>(null)
@@ -899,11 +945,7 @@ function ShellChatSurfaceControllerHost({
                 showIntelligence={showIntelligence}
                 showSpeed={showSpeed}
                 speedOptions={speedOptions}
-                surfaceId={surfaceId ?? (
-                  activeConversation.browserViewContext
-                    ? `sidechat:${activeConversation.browserViewContext.id}`
-                    : `chat-page:${activeConversation.browserTabId}`
-                )}
+                surfaceId={resolvedSurfaceId}
               />
             ),
         toolHost: {
@@ -999,6 +1041,9 @@ function ShellChatComposerControllerHost({
   const {
     createConversationInScope,
     clearPendingSeedForBrowserTab,
+    conversationsByScopeId,
+    findConversationForTab,
+    getSelectedConversationForTab,
     removeConversation,
     updateConversationInputState,
     updateConversationLabel,
@@ -1010,6 +1055,7 @@ function ShellChatComposerControllerHost({
     commitInput,
     flushInput,
   } = useDraftInput(activeConversation, updateConversationInputState, surfaceId)
+  const showPermissionSelector = !surfaceId.startsWith('sidechat:')
   const {
     attachments: imageAttachments,
     clearAttachments,
@@ -1187,6 +1233,57 @@ function ShellChatComposerControllerHost({
     removeCurrentTabAttachment()
   }, [currentTabPageItems.length, removeCurrentTabAttachment])
 
+  const resolveAttachedChatPages = React.useCallback(
+    (pageReferences: readonly PageReferenceLike[]): BrowserChatPageAttachmentSnapshot[] => {
+      const seen = new Set<string>()
+      const snapshots: BrowserChatPageAttachmentSnapshot[] = []
+      const conversationsById = new Map(
+        Object.entries(conversationsByScopeId).flatMap(([scopeId, conversations]) =>
+          conversations.map((conversation) => [conversation.id, { scopeId, conversation }] as const),
+        ),
+      )
+
+      for (const reference of pageReferences) {
+        if (!isChatPageUrl(reference.url)) continue
+        const browserTabId = browserTabIdFromPageReference(reference)
+        const routedConversationId = parseChatPageUrl(reference.url)
+        const selected = routedConversationId && browserTabId !== null
+          ? findConversationForTab({ browserTabId, conversationId: routedConversationId })
+          : browserTabId !== null
+            ? getSelectedConversationForTab({ browserTabId })
+            : null
+        const fallback = !selected && routedConversationId ? conversationsById.get(routedConversationId) ?? null : null
+        const scopeId = selected?.scopeId ?? fallback?.scopeId
+        const conversation = selected?.conversation ?? fallback?.conversation
+        if (!scopeId || !conversation) continue
+        const key = `${scopeId}:${conversation.id}`
+        if (seen.has(key)) continue
+        seen.add(key)
+
+        const sanitizedMessages = BrowserShellStreamingSessionService
+          .getMessages(scopeId, conversation.id)
+          .map(sanitizeAttachedChatMessage)
+          .filter((message): message is ChatMessage => message !== null)
+        const messages = sanitizedMessages.slice(-MAX_ATTACHED_CHAT_PAGE_MESSAGES)
+
+        snapshots.push({
+          id: reference.id,
+          conversationId: conversation.id,
+          scopeId,
+          label: conversation.label || reference.label || 'Chat',
+          ...(reference.url ? { url: reference.url } : {}),
+          ...(browserTabId !== null ? { tabId: `tab:${browserTabId}` } : {}),
+          messages,
+          messageCount: sanitizedMessages.length,
+          ...(messages.length < sanitizedMessages.length ? { truncatedFromStart: true } : {}),
+        })
+      }
+
+      return snapshots
+    },
+    [conversationsByScopeId, findConversationForTab, getSelectedConversationForTab],
+  )
+
   const {
     prepareSendWithContent,
     handleSend,
@@ -1205,6 +1302,7 @@ function ShellChatComposerControllerHost({
     clearAttachments,
     clearPageAttachments: clearCurrentTabPageAttachments,
     persistInput: commitInput,
+    resolveAttachedChatPages,
     updateConversationLabel,
     markConversationMessageActivity,
     editorRef,
@@ -1537,7 +1635,7 @@ function ShellChatComposerControllerHost({
       onStop: session.stop,
       sendDisabled: false,
       projectContext: projectContextFeature,
-      permissions: permissionsFeature,
+      permissions: showPermissionSelector ? permissionsFeature : false,
       providers: modesFeature,
       models: modelsFeature,
       intelligence: intelligenceFeature,
@@ -1567,6 +1665,7 @@ function ShellChatComposerControllerHost({
       queueFeature,
       session.stop,
       setInput,
+      showPermissionSelector,
       shortcutsFeature,
       showBranchDropdown,
       speedFeature,

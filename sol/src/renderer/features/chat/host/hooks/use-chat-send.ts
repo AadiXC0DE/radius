@@ -1,6 +1,7 @@
 import * as React from 'react'
 
 import type {
+  BrowserChatPageAttachmentSnapshot,
   BrowserPageAttachmentDescriptor,
   BrowserTabAttachmentDescriptor,
   ChatAttachment,
@@ -47,6 +48,7 @@ interface UseChatSendOptions {
   clearAttachments: () => void
   clearPageAttachments?: () => void
   persistInput: (value: string) => void
+  resolveAttachedChatPages?: (pageReferences: readonly PageReferenceLike[]) => BrowserChatPageAttachmentSnapshot[]
   updateConversationLabel: (scopeId: string, conversationId: string, label: string) => void
   markConversationMessageActivity: (scopeId: string, conversationId: string) => void
   editorRef: React.RefObject<BrowserShellChatEditorHandle | null>
@@ -228,6 +230,7 @@ export function useChatSend(options: UseChatSendOptions): {
       const attachedPages = pageReferences
         .map(attachedPageFromReference)
         .filter((attachment): attachment is BrowserPageAttachmentDescriptor => attachment !== null)
+      const attachedChatPages = opts.resolveAttachedChatPages?.(pageReferences) ?? []
 
       const trimmedHtmlContent = sendOptions.htmlContent?.trim() || undefined
       const messageMetadata = (attachmentMetadata.length > 0 || pageReferences.length > 0 || trimmedHtmlContent)
@@ -245,6 +248,7 @@ export function useChatSend(options: UseChatSendOptions): {
         body: {
           ...(mentionContexts.length > 0 ? { mentionContexts } : {}),
           ...(attachedPages.length > 0 ? { attachedPages } : {}),
+          ...(attachedChatPages.length > 0 ? { attachedChatPages } : {}),
           ...(tabAttachments.length > 0 ? { tabAttachments } : {}),
           ...(attachmentsWithData.length > 0 ? { imageAttachments: attachmentsWithData } : {}),
         },

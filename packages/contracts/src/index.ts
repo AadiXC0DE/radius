@@ -256,6 +256,18 @@ export interface ChatMessage<TMetadata = ChatMessageMetadata> {
   createdAt?: Date | number | string
 }
 
+export interface BrowserChatPageAttachmentSnapshot<TMessage = ChatMessage> {
+  id: string
+  conversationId: string
+  scopeId: string
+  label: string
+  url?: string
+  tabId?: string
+  messages: TMessage[]
+  messageCount: number
+  truncatedFromStart?: boolean
+}
+
 /**
  * Minimum shape the streaming engine requires from any chat message type.
  * Concrete consumers may extend with richer parts/metadata; the engine only
@@ -309,6 +321,8 @@ export interface ChatRequest<TMessage = ChatMessage, TMetadata = ChatMessageMeta
   tabAttachments?: BrowserTabAttachmentDescriptor[]
   /** User-visible page cards attached to this turn, including internal pages. */
   attachedPages?: BrowserPageAttachmentDescriptor[]
+  /** Message snapshots for attached internal Sol chat pages. */
+  attachedChatPages?: BrowserChatPageAttachmentSnapshot<TMessage>[]
   /**
    * Optionally pre-resolved tab attachments. When present the prompt builder
    * SHOULD prefer these and skip its own resolution pass (used by tests +

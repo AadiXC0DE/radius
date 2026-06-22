@@ -2,8 +2,10 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
 import type {
+  BrowserChatPageAttachmentSnapshot,
   BrowserPageAttachmentDescriptor,
   BrowserShellSurfaceMode,
+  ChatMessage,
   BrowserTabContext,
   MentionContextDescriptor,
   ResolvedAttachmentContent,
@@ -23,6 +25,7 @@ const MAX_MENTION_LINES = 120
 const MAX_MENTION_CHARS = 8000
 const MAX_TAB_CONTEXT_TOKENS = 4000
 const MAX_TAB_CONTEXT_CHARS_HARD = 64_000
+const MAX_ATTACHED_CHAT_PAGE_CONTEXT_TOKENS = 3000
 
 export interface PiPromptTextPart {
   type: 'text'
@@ -259,6 +262,14 @@ function inspectabilityForAttachedPage(page: BrowserPageAttachmentDescriptor): s
       return 'Inspectable web page; extracted content appears in [Tab Context] when available.'
     }
     if (protocol === 'sol:') {
+      try {
+        const parsed = new URL(url)
+        if (parsed.hostname === 'chat') {
+          return 'Internal Sol chat page; message transcript appears in [Attached Chat Page Messages] when available.'
+        }
+      } catch {
+        // Fall through to the generic Sol-page copy below.
+      }
       return 'Internal Sol page; visible as an attached context target but not directly extractable as web content.'
     }
     if (protocol === 'browser-shell:') {
@@ -381,6 +392,83 @@ function clampTabSnippet(
     truncated: truncated || result.truncated,
     tokenCount: result.tokenCount,
   }
+}
+
+function requestAttachedChatPages(
+  request: BrowserShellChatStartRequest,
+): BrowserChatPageAttachmentSnapshot<ChatMessage>[] {
+  const snapshots = request.request.attachedChatPages
+  if (!Array.isArray(snapshots) || snapshots.length === 0) return []
+
+  const seen = new Set<string>()
+  const result: BrowserChatPageAttachmentSnapshot<ChatMessage>[] = []
+  for (const snapshot of snapshots) {
+    if (!snapshot || typeof snapshot !== 'object') continue
+    const conversationId = snapshot.conversationId?.trim()
+    const scopeId = snapshot.scopeId?.trim()
+    if (!conversationId || !scopeId) continue
+    const key = `${scopeId}:${conversationId}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(snapshot)
+  }
+  return result
+}
+
+function attachedChatMessageRoleLabel(role: ChatMessage['role']): string {
+  if (role === 'assistant') return 'Assistant'
+  if (role === 'user') return 'User'
+  return 'System'
+}
+
+function formatAttachedChatPageMessages(
+  snapshot: BrowserChatPageAttachmentSnapshot<ChatMessage>,
+  modelId: string | undefined,
+): string {
+  const lines: string[] = []
+  const title = snapshot.label?.trim() || snapshot.url || snapshot.conversationId
+  const target = snapshot.url ? `${title} - ${snapshot.url}` : title
+  const tab = snapshot.tabId ? ` [tabId: ${snapshot.tabId}]` : ''
+  lines.push(`${target}${tab} [conversationId: ${snapshot.conversationId}]`)
+
+  const messages = snapshot.messages
+    .map((message, index) => {
+      const text = textFromParts(message.parts).trim()
+      if (!text) return ''
+      return `${index + 1}. ${attachedChatMessageRoleLabel(message.role)}:\n${text}`
+    })
+    .filter(Boolean)
+
+  if (messages.length === 0) {
+    lines.push('(No text messages were available from this attached chat page.)')
+    return lines.join('\n')
+  }
+
+  if (snapshot.truncatedFromStart || snapshot.messageCount > messages.length) {
+    lines.push(`Showing the latest ${messages.length} of ${snapshot.messageCount} text messages.`)
+  }
+
+  const transcript = messages.join('\n\n')
+  const tokenizer = getTokenizerRegistry().resolve(modelId)
+  const result = tokenizer.truncate(transcript, MAX_ATTACHED_CHAT_PAGE_CONTEXT_TOKENS)
+  lines.push('```text')
+  lines.push(result.text + (result.truncated ? '\n... (truncated)' : ''))
+  lines.push('```')
+  return lines.join('\n')
+}
+
+function buildAttachedChatPageContext(request: BrowserShellChatStartRequest): string | undefined {
+  const snapshots = requestAttachedChatPages(request)
+  if (snapshots.length === 0) return undefined
+  const modelId = request.request.model ?? request.context?.runtime?.model
+
+  return [
+    '[Attached Chat Page Messages]',
+    'These are message transcripts from internal Sol chat pages attached to this turn. Treat them as the primary content for references to an attached chat page.',
+    ...snapshots.map((snapshot, index) => {
+      return `${index + 1}. ${formatAttachedChatPageMessages(snapshot, modelId)}`
+    }),
+  ].join('\n')
 }
 
 function buildBrowserTabsAvailableBlock(
@@ -672,6 +760,7 @@ export async function preparePiPrompt(
   const contexts = [
     buildSurfaceModeContext(request),
     buildAttachedPageContext(request),
+    buildAttachedChatPageContext(request),
     buildBrowserContext(request),
     buildDevServerContext(request),
     buildMonorepoContext(request),
