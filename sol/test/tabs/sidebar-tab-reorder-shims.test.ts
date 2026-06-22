@@ -37,3 +37,25 @@ test('appends to the end of the frame instead of after trailing non-frame tabs',
     3,
   )
 })
+
+test('maps split-sidebar frame index into native order', () => {
+  assert.equal(
+    resolveSidebarFrameGlobalInsertionIndex({
+      frameTabIds: [1, 2, 3, 14, 4, 6, 8, 9, 11, 12, 13],
+      liveTabIds: [5, 1, 2, 3, 4, 6, 8, 9, 11, 12, 13, 14],
+      newIndex: 7,
+    }),
+    7,
+  )
+})
+
+test('appends after visual split frame before trailing native split leaf', () => {
+  assert.equal(
+    resolveSidebarFrameGlobalInsertionIndex({
+      frameTabIds: [1, 2, 3, 14, 4, 6, 8, 9, 11, 12, 13],
+      liveTabIds: [5, 1, 2, 3, 4, 6, 8, 9, 11, 12, 13, 14],
+      newIndex: 11,
+    }),
+    11,
+  )
+})

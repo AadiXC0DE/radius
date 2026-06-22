@@ -108,6 +108,14 @@ export function TabsSidebarUngroupedTabRow({
             onCloseSplitTab={actions.closeTab}
             onSelectSplitTab={(tabId, cellId) => actions.selectTab(tabId, { focusedCellId: cellId })}
             onToggleSplitTabMuted={(tabId, muted) => actions.toggleTabMuted(tabId, muted)}
+            onSplitTabPointerDown={(tabId, cellId, event) => {
+              dragHandlers.ungroupedTabPointerDown(event, item.entry, {
+                selectTab: {
+                  tabId,
+                  options: { focusedCellId: cellId },
+                },
+              })
+            }}
             tabById={state.tabById}
           />
         ) : (

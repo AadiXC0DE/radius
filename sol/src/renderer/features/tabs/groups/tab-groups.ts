@@ -444,12 +444,24 @@ export function pruneTabGroups(
   orderedTabIds: readonly number[],
 ): TabGroup[] {
   const live = new Set(orderedTabIds)
+  const tabOrderIndex = new Map(orderedTabIds.map((tabId, index) => [tabId, index]))
   return groups
     .map((group) => ({
       ...group,
       tabIds: orderedTabIds.filter((tabId) => live.has(tabId) && group.tabIds.includes(tabId)),
     }))
     .filter((group) => group.tabIds.length > 0)
+    .map((group, originalIndex) => ({ group, originalIndex }))
+    .sort((left, right) => {
+      const leftIndex = Math.min(
+        ...left.group.tabIds.map((tabId) => tabOrderIndex.get(tabId) ?? Number.MAX_SAFE_INTEGER),
+      )
+      const rightIndex = Math.min(
+        ...right.group.tabIds.map((tabId) => tabOrderIndex.get(tabId) ?? Number.MAX_SAFE_INTEGER),
+      )
+      return leftIndex - rightIndex || left.originalIndex - right.originalIndex
+    })
+    .map((entry) => entry.group)
 }
 
 function isManagedProjectTabGroup(group: TabGroup): boolean {

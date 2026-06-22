@@ -27,6 +27,11 @@ type TabsSidebarSplitSegmentsProps = {
   onCloseSplitTabPointerDown?: (event: ReactPointerEvent<HTMLButtonElement>) => void
   onSelectSplitTab?: (tabId: number, cellId: string) => void
   onToggleSplitTabMuted?: (tabId: number, muted: boolean) => void
+  onSplitTabPointerDown?: (
+    tabId: number,
+    cellId: string,
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ) => void
   tabById: ReadonlyMap<number, BrowserTab>
 }
 
@@ -39,6 +44,7 @@ export function TabsSidebarSplitSegments({
   onCloseSplitTabPointerDown,
   onSelectSplitTab,
   onToggleSplitTabMuted,
+  onSplitTabPointerDown,
   tabById,
 }: TabsSidebarSplitSegmentsProps) {
   return (
@@ -63,6 +69,10 @@ export function TabsSidebarSplitSegments({
                   onPointerDown={(event) => {
                     if (event.button !== 0) return
                     event.stopPropagation()
+                    if (onSplitTabPointerDown) {
+                      onSplitTabPointerDown(leaf.tabId, leaf.id, event)
+                      return
+                    }
                     selectLeaf()
                   }}
                   onClick={(event) => {

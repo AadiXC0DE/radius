@@ -761,6 +761,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   } = useSidebarTabReorderShims({
     tabs,
     tabGroups: sidebarTabGroups,
+    tabSlots,
     moveTabToSidebarSlot,
     reorderTabBlock,
     reorderTabGroup,

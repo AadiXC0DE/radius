@@ -129,6 +129,14 @@ export function TabsSidebarGroupTabRow({
               onCloseSplitTab={actions.closeTab}
               onSelectSplitTab={(tabId, cellId) => actions.selectTab(tabId, { focusedCellId: cellId })}
               onToggleSplitTabMuted={(tabId, muted) => actions.toggleTabMuted(tabId, muted)}
+              onSplitTabPointerDown={(tabId, cellId, event) => {
+                dragHandlers.groupTabPointerDown(event, item.group, groupEntry, {
+                  selectTab: {
+                    tabId,
+                    options: { focusedCellId: cellId },
+                  },
+                })
+              }}
               tabById={state.tabById}
             />
           ) : (
