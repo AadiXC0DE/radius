@@ -35,7 +35,7 @@ import { browserShellChatPersistence } from '@renderer/features/chat/transport/b
 import { maybeGenerateConversationTitle } from '@renderer/features/chat/services/chat-title-service'
 import { debugChatSend as logChatSendDebug, warnChatSend as warnChatSendDebug } from '@renderer/features/chat/debug/chat-send-debug-log'
 import { stripTransientAttachmentData } from '@renderer/features/chat/input/browser-shell-image-attachments'
-import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import { DEFAULT_CHAT_CHROME_TITLE, getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import {
   postProfileStateToInternalPage,
   type InternalPageProfileStatePayload,
@@ -807,7 +807,7 @@ export function installChatCommandBridge(
   const handleReady = (chatId: string | null) => {
     const activeTab = getActiveTab()
     if (!activeTab) return
-    const { getBrowserTabExtras, effectiveTheme, profilePayload, openChatInCurrentTab, selectConversationForTab } = getDeps()
+    const { getBrowserTabExtras, effectiveTheme, profilePayload, selectConversationForTab } = getDeps()
     const effectiveChatId = chatId ?? resolveReadyChatIdForActiveTab(activeTab, getBrowserTabExtras)
     logChatSendDebug('chat-bridge:ready', {
       browserTabId: activeTab.tabId,
@@ -822,14 +822,7 @@ export function installChatCommandBridge(
       profilePayload,
     )
     if (!effectiveChatId) {
-      logChatSendDebug('chat-bridge:ready-newtab-open-chat-current-tab', {
-        browserTabId: activeTab.tabId,
-      })
-      void openChatInCurrentTab({
-        browserTabId: activeTab.tabId,
-        navigationMode: 'replace',
-        transitionInPlace: true,
-      })
+      sendChatSnapshot(null, true, DEFAULT_CHAT_CHROME_TITLE)
       return
     }
     const selected = selectConversationForTab({ ...getRequest(activeTab), conversationId: effectiveChatId })
