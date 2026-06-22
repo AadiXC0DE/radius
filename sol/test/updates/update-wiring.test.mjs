@@ -584,8 +584,10 @@ test('background optional update prompts do not activate Sol over another app', 
   assert.match(source, /function resolveNativeUpdatePromptPresentation/)
   assert.match(source, /allowVisibleFallback: options\.activateApp/)
   assert.match(source, /if \(!parent && !options\.activateApp\)/)
+  assert.match(source, /function deferPassiveNativeUpdatePrompt/)
+  assert.match(source, /app\.on\('browser-window-focus', flushPendingPassiveNativeUpdatePrompt\)/)
   assert.match(source, /activateApp: forced \|\| options\.manual === true/)
-  assert.match(source, /if \(presentation\.shouldActivateApp\) \{\s*focusNativeDialogParent\(presentation\.parent\)\s*\}/)
+  assert.match(source, /deferPassiveNativeUpdatePrompt\(nextState, options\)/)
 })
 
 test('user-initiated updates install and relaunch after the download finishes', () => {

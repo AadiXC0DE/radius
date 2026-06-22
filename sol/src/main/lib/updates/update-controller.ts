@@ -34,6 +34,11 @@ let nativeUpdatePromptInFlight: Promise<void> | null = null
 let activeNativeUpdatePromptKey: string | null = null
 let devForceUpdateButtonVisible = false
 let devUpdateProgressPreviewTimers: Array<ReturnType<typeof setTimeout>> = []
+let pendingPassiveNativeUpdatePrompt: {
+  state: BrowserShellUpdateState
+  options: ReleaseKitElectronUpdatePromptOptions
+} | null = null
+let passiveNativeUpdatePromptFocusListenerRegistered = false
 const dismissedNativeUpdatePrompts = new Set<string>()
 const buildMetadata = getSolBrowserBuildMetadata()
 const updateDebugLoggingEnabled =
@@ -159,11 +164,34 @@ function getNativeDialogParent(options: { allowVisibleFallback?: boolean } = {})
 
 function resolveNativeUpdatePromptPresentation(options: { activateApp: boolean }): NativeUpdatePromptPresentation {
   const parent = getNativeDialogParent({ allowVisibleFallback: options.activateApp })
-  // Passive optional update prompts should not pull Sol in front of the user's current app.
   if (!parent && !options.activateApp) {
     return { parent, shouldShow: false, shouldActivateApp: false }
   }
   return { parent, shouldShow: true, shouldActivateApp: options.activateApp }
+}
+
+function flushPendingPassiveNativeUpdatePrompt(): void {
+  if (!pendingPassiveNativeUpdatePrompt) return
+  if (!getNativeDialogParent({ allowVisibleFallback: false })) return
+  if (nativeUpdatePromptInFlight) {
+    setTimeout(flushPendingPassiveNativeUpdatePrompt, 0)
+    return
+  }
+
+  const pending = pendingPassiveNativeUpdatePrompt
+  pendingPassiveNativeUpdatePrompt = null
+  maybeShowNativeUpdatePrompt(pending.state, pending.options)
+}
+
+function deferPassiveNativeUpdatePrompt(
+  nextState: BrowserShellUpdateState,
+  options: ReleaseKitElectronUpdatePromptOptions,
+): void {
+  pendingPassiveNativeUpdatePrompt = { state: nextState, options }
+
+  if (passiveNativeUpdatePromptFocusListenerRegistered) return
+  passiveNativeUpdatePromptFocusListenerRegistered = true
+  app.on('browser-window-focus', flushPendingPassiveNativeUpdatePrompt)
 }
 
 function focusNativeDialogParent(parent: BrowserWindow | undefined): void {
@@ -287,7 +315,10 @@ function maybeShowNativeUpdatePrompt(
         const presentation = resolveNativeUpdatePromptPresentation({
           activateApp: forced || options.manual === true,
         })
-        if (!presentation.shouldShow) return false
+        if (!presentation.shouldShow) {
+          deferPassiveNativeUpdatePrompt(nextState, options)
+          return false
+        }
         if (presentation.shouldActivateApp) {
           focusNativeDialogParent(presentation.parent)
         }
