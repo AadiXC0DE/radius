@@ -26,6 +26,7 @@ type TabsSidebarSplitSegmentsProps = {
   onCloseSplitTab?: (tabId: number, event: ReactMouseEvent<HTMLButtonElement>) => void
   onCloseSplitTabPointerDown?: (event: ReactPointerEvent<HTMLButtonElement>) => void
   onSelectSplitTab?: (tabId: number, cellId: string) => void
+  onToggleSplitTabMuted?: (tabId: number, muted: boolean) => void
   tabById: ReadonlyMap<number, BrowserTab>
 }
 
@@ -37,6 +38,7 @@ export function TabsSidebarSplitSegments({
   onCloseSplitTab,
   onCloseSplitTabPointerDown,
   onSelectSplitTab,
+  onToggleSplitTabMuted,
   tabById,
 }: TabsSidebarSplitSegmentsProps) {
   return (
@@ -81,8 +83,14 @@ export function TabsSidebarSplitSegments({
                     className="tabs-sidebar__split-title"
                     title={childTitle}
                   />
-                  <SidebarAudioIndicator audible={childTab?.audible === true} />
                 </button>
+                <SidebarAudioIndicator
+                  audible={childTab?.audible === true}
+                  muted={childTab?.muted === true}
+                  onToggleMuted={onToggleSplitTabMuted
+                    ? () => onToggleSplitTabMuted(leaf.tabId, childTab?.muted === true)
+                    : undefined}
+                />
                 <button
                   type="button"
                   className="tabs-sidebar__split-close"
@@ -106,7 +114,10 @@ export function TabsSidebarSplitSegments({
                     className="tabs-sidebar__split-title"
                     title={childTitle}
                   />
-                  <SidebarAudioIndicator audible={childTab?.audible === true} />
+                  <SidebarAudioIndicator
+                    audible={childTab?.audible === true}
+                    muted={childTab?.muted === true}
+                  />
                 </span>
                 <span className="tabs-sidebar__split-close">
                   <SidebarCloseIcon />

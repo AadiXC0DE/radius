@@ -266,7 +266,22 @@ async function stopSol(app) {
 }
 
 async function startFixtureServer() {
-  const server = createServer((_request, response) => {
+  const server = createServer((request, response) => {
+    const requestUrl = new URL(request.url ?? '/', 'http://127.0.0.1')
+    if (requestUrl.pathname === '/auth-start') {
+      const redirectUri = requestUrl.searchParams.get('redirect_uri')
+      if (!redirectUri) {
+        response.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' })
+        response.end('missing redirect_uri')
+        return
+      }
+      const redirectUrl = new URL(redirectUri)
+      redirectUrl.searchParams.set('code', 'sol-extension-popup')
+      redirectUrl.searchParams.set('state', requestUrl.searchParams.get('state') || '')
+      response.writeHead(302, { location: redirectUrl.toString() })
+      response.end()
+      return
+    }
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
     response.end('<!doctype html><title>Sol Extension Capture Fixture</title><body>EMPTY PAGE</body>')
   })
@@ -391,6 +406,9 @@ test('Sol extension popup can capture the active page end to end', { timeout: 18
     assert.equal(invocation.popupSurface.ownerTabId, invocation.tabId)
     assert.equal(invocation.popupSurface.ownerWindowId, invocation.windowId)
 
+    const popupUrlWithAuthProbe = `${invocation.popupUrl}?authProbeUrl=${encodeURIComponent(
+      new URL('/auth-start', fixtureServer.url).toString(),
+    )}`
     const popupResponse = await hostClient.evaluate(
       `window.browserShell.extensionActions.showPopup(${JSON.stringify({
         extensionId: invocation.extensionId,
@@ -398,7 +416,7 @@ test('Sol extension popup can capture the active page end to end', { timeout: 18
         type: invocation.type,
         tabId: invocation.tabId,
         windowId: invocation.windowId,
-        popupUrl: invocation.popupUrl,
+        popupUrl: popupUrlWithAuthProbe,
         popupSurface: invocation.popupSurface,
         anchorRect: { x: 120, y: 80, width: 32, height: 32 },
         width: invocation.popupSurface.defaultWidth,
@@ -411,7 +429,7 @@ test('Sol extension popup can capture the active page end to end', { timeout: 18
 
     const popupTarget = await waitForTarget(
       cdpPort,
-      (target) => target.type === 'page' && target.url === invocation.popupUrl,
+      (target) => target.type === 'page' && target.url === popupUrlWithAuthProbe,
       30_000,
       'extension popup page',
     )
@@ -432,6 +450,10 @@ test('Sol extension popup can capture the active page end to end', { timeout: 18
     assert.equal(probe.frames[0].url, fixtureServer.url)
     assert.equal(probe.scripting.href, fixtureServer.url)
     assert.match(probe.scripting.bodyText, /EMPTY PAGE/)
+    assert.deepEqual(probe.setIcon, { ok: true })
+    assert.equal(probe.identity.apiType, 'function')
+    assert.match(probe.identity.redirectUrl, /^https:\/\/[a-z]{32}\.chromiumapp\.org\/provider_cb$/)
+    assert.match(probe.identity.launchResponseUrl, /[?&]code=sol-extension-popup(?:&|$)/)
     assert.deepEqual(probe.dom, {
       apiType: 'function',
       closedRootText: 'closed shadow content',
@@ -445,6 +467,8 @@ test('Sol extension popup can capture the active page end to end', { timeout: 18
     })
     assert.equal(probe.debuggerEvaluation.href, fixtureServer.url)
     assert.match(probe.debuggerEvaluation.bodyText, /EMPTY PAGE/)
+    assert.doesNotMatch(app.output().stderr, /Bad extension message action\.setIcon/)
+    assert.doesNotMatch(app.output().stderr, /VALIDATION_ERROR_ILLEGAL_MEMORY_RANGE/)
   } catch (error) {
     const output = app.output()
     throw new Error(`${error.stack || error.message}

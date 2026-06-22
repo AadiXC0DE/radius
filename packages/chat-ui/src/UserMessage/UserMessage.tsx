@@ -248,6 +248,7 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
     pageReferences = [],
     sentAt,
     copyText,
+    getCopyText,
     messageKey,
     resolveAttachmentUrl = defaultResolveAttachmentUrl,
     endAdornment,
@@ -367,7 +368,8 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
     async (event: React.MouseEvent<HTMLButtonElement>) => {
       event.preventDefault()
       event.stopPropagation()
-      const nextCopyText = copyText?.trim() || editorRef.current?.getText().trim() || (contentAsHTML ? htmlToPlainText(text) : text)
+      const providedCopyText = copyText ?? getCopyText?.()
+      const nextCopyText = providedCopyText?.trim() || editorRef.current?.getText().trim() || (contentAsHTML ? htmlToPlainText(text) : text)
       if (!nextCopyText) return
       await copyTextToClipboard(nextCopyText)
       setHasCopied(true)
@@ -379,7 +381,7 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
         copyFeedbackTimeoutRef.current = null
       }, 1500)
     },
-    [contentAsHTML, copyText, editorRef, text],
+    [contentAsHTML, copyText, editorRef, getCopyText, text],
   )
 
   let providerSelectorNode: React.ReactNode = null

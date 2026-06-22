@@ -323,7 +323,7 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
   },
   {
     id: 'chat.copy-branch',
-    accelerator: 'CommandOrControl+Shift+.',
+    accelerator: null,
     label: 'Copy Branch Name',
     description: 'Copy the active chat project branch name.',
     category: 'edit',

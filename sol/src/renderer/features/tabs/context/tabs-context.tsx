@@ -24,6 +24,7 @@ import {
 } from '@renderer/features/tabs/hooks/use-active-tab-host-sync'
 import { useChatTabDisplayMetadata } from '@renderer/features/tabs/hooks/use-chat-tab-display-metadata'
 import { useChatInternalPageBridge } from '@renderer/features/tabs/hooks/use-chat-internal-page-bridge'
+import { useChatPageVisibilityStateBridge } from '@renderer/features/tabs/hooks/use-chat-page-visibility-state-bridge'
 import {
   useChatTabRouting,
   type OpenChatPanelForActiveTabOptions,
@@ -1114,6 +1115,11 @@ export function TabsContextProvider({
     browserTabs: hostBrowserTabs,
     openChatSplit,
     openChatInCurrentTab,
+  })
+  useChatPageVisibilityStateBridge({
+    tabs: runtime.browser.tabs,
+    activeTabId,
+    getWebContentsById: runtimeGetWebContentsById,
   })
   useNewtabStartChatSubscription(openChatInCurrentTab)
   useNewtabAttachProjectSubscription(
