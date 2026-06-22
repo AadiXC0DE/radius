@@ -799,6 +799,14 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     [sidebarTabGroups, tabs],
   )
   const agentClaimedTabIds = useAgentClaimedTabIds()
+  const agentClaimedGroupIds = useMemo(() => {
+    const groupIds = new Set<string>()
+    for (const tabId of agentClaimedTabIds) {
+      const groupId = tabGroupIdByTabId.get(tabId)
+      if (groupId) groupIds.add(groupId)
+    }
+    return groupIds
+  }, [agentClaimedTabIds, tabGroupIdByTabId])
   const tabById = useMemo(() => new Map(tabs.map((tab) => [tab.tabId, tab])), [tabs])
   const unpinnedTabs = useMemo(() => tabs.filter((tab) => !tab.pinned), [tabs])
 
@@ -2635,6 +2643,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   } = useSidebarRowProps({
     activeCellId,
     activeTabId,
+    agentClaimedGroupIds,
     agentClaimedTabIds,
     draggingGroupVisual,
     draggingTabId,

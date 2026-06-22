@@ -1183,6 +1183,15 @@ export const TabsBar = memo(function TabsBar() {
     [activeCellId, activeTabId],
   )
   const agentClaimedTabIds = useAgentClaimedTabIds()
+  const agentClaimedGroupIds = useMemo(() => {
+    const groupIds = new Set<string>()
+    for (const group of tabGroups) {
+      if (group.tabIds.some((tabId) => agentClaimedTabIds.has(tabId))) {
+        groupIds.add(group.id)
+      }
+    }
+    return groupIds
+  }, [agentClaimedTabIds, tabGroups])
   const [horizontalLayoutContainerWidth, setHorizontalLayoutContainerWidth] = useState<number | null>(null)
   const handleHorizontalLayoutContainerWidthChange = useCallback((width: number) => {
     const roundedWidth = Math.round(width * 100) / 100
@@ -4336,6 +4345,7 @@ export const TabsBar = memo(function TabsBar() {
     const groupIsActive = item.tabs.some((entry) =>
       isTabSlotEntryActive(entry.leaves, activeSlotState),
     )
+    const groupIsAgentClaimed = agentClaimedGroupIds.has(item.group.id)
 
     const renderGhostTab = (entry: HorizontalTabSlotEntry) => {
       const tab = entry.tab
@@ -4428,6 +4438,7 @@ export const TabsBar = memo(function TabsBar() {
         ref={horizontalGroupDragGhostElementRef}
         className="tab-group-run"
         data-active={groupIsActive ? 'true' : 'false'}
+        data-agent-claimed={groupIsAgentClaimed ? 'true' : undefined}
         data-collapsed={item.group.collapsed ? 'true' : 'false'}
         data-collapsed-active-visible={selectedCollapsedGroupTabs.length > 0 ? 'true' : 'false'}
         data-dragging="true"
@@ -4558,6 +4569,7 @@ export const TabsBar = memo(function TabsBar() {
     const closeState = pinned ? horizontalPinnedGroupCloseStates[item.group.id] : undefined
     const closeWidth = closeState ? `${roundToHundredth(closeState.width)}px` : undefined
     const isCloseAnimating = closeState !== undefined
+    const groupIsAgentClaimed = agentClaimedGroupIds.has(item.group.id)
     const layoutSlot = pinned ? undefined : horizontalLayoutSlotByKey.get(`group:${item.group.id}`)
     const groupLayout = layoutSlot?.kind === 'group' ? layoutSlot.groupLayout : undefined
     const layoutWidthPx =
@@ -4574,6 +4586,7 @@ export const TabsBar = memo(function TabsBar() {
         ref={(element) => setGroupElementRef(item.group.id, element)}
         className="tab-group-run"
         data-active={groupIsActive ? 'true' : 'false'}
+        data-agent-claimed={groupIsAgentClaimed ? 'true' : undefined}
         data-collapsed={item.group.collapsed ? 'true' : 'false'}
         data-collapsed-active-visible={selectedCollapsedGroupTabs.length > 0 ? 'true' : 'false'}
         data-close-animating={isCloseAnimating ? 'true' : 'false'}
@@ -4742,6 +4755,7 @@ export const TabsBar = memo(function TabsBar() {
   }, [
     addTabToGroupRight,
     activeSlotState,
+    agentClaimedGroupIds,
     closeTabGroup,
     draggingGroupId,
     editingTabGroupId,
