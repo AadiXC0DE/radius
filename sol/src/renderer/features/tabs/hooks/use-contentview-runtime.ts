@@ -4347,17 +4347,35 @@ export function useContentViewRuntime(options: {
     let createdGroupId = createTabGroupId()
     let nativeGroupId: number | undefined
     const groupName = options?.name ?? defaultTabGroupName(tabGroups)
+    const createdAt = Date.now()
     const liveTabIds = manager.list().map((handle) => handle.id)
     const liveTabIdSet = new Set(liveTabIds)
     const groupTabIds = expandTabIdsToContainingSplitSlots(tabSlots, [tabId], liveTabIds)
       .filter((candidate) => liveTabIdSet.has(candidate))
     if (groupTabIds.length === 0) groupTabIds.push(tabId)
     try {
-      const createdNativeGroupId = getWebContentsNamespace().groupTabs(groupTabIds) ?? -1
+      const createdNativeGroupId = getWebContentsNamespace().groupTabs(groupTabIds, {
+        title: groupName,
+        ...(options?.collapsed !== undefined ? { collapsed: options.collapsed } : {}),
+      }) ?? -1
       if (createdNativeGroupId > 0) {
         nativeGroupId = createdNativeGroupId
         createdGroupId = tabGroupIdFromNativeId(createdNativeGroupId)
         getWebContentsNamespace().updateTabGroup(createdNativeGroupId, {
+          ...(options?.collapsed !== undefined ? { collapsed: options.collapsed } : {}),
+          metadata: nativeMetadataForGroup({
+            id: createdGroupId,
+            nativeGroupId,
+            name: groupName,
+            tabIds: groupTabIds,
+            collapsed: options?.collapsed ?? false,
+            createdAt,
+            ...(options?.kind ? { kind: options.kind } : {}),
+            ...(options?.managed !== undefined ? { managed: options.managed } : {}),
+            ...(options?.pinned !== undefined ? { pinned: options.pinned } : {}),
+            ...(options?.projectId ? { projectId: options.projectId } : {}),
+            ...(options?.workspaceKind ? { workspaceKind: options.workspaceKind } : {}),
+          }),
           title: groupName,
         })
       }
@@ -4369,6 +4387,7 @@ export function useContentViewRuntime(options: {
         kind: options?.kind,
         managed: options?.managed,
         collapsed: options?.collapsed,
+        createdAt,
         pinned: options?.pinned,
         projectId: options?.projectId,
         workspaceKind: options?.workspaceKind,

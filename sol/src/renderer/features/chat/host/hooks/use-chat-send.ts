@@ -77,6 +77,8 @@ interface SendTextOptions {
    * to its label.
    */
   htmlContent?: string
+  attachments?: ChatAttachment[]
+  /** @deprecated Prefer `attachments`; retained for seeded image sends. */
   imageAttachments?: ChatAttachment[]
 }
 
@@ -139,10 +141,7 @@ export function useChatSend(options: UseChatSendOptions): {
 
       const trimmed = text.trim()
       const seededAttachmentsWithData = await persistImageAttachmentDataUrls(
-        (sendOptions.imageAttachments ?? []).filter(
-          (attachment): attachment is ChatAttachment & { dataUrl: string } =>
-            typeof attachment.dataUrl === 'string' && attachment.dataUrl.length > 0,
-        ),
+        sendOptions.attachments ?? sendOptions.imageAttachments ?? [],
       )
       if (!trimmed && imageAttachments.length === 0 && seededAttachmentsWithData.length === 0) return null
 
@@ -150,6 +149,12 @@ export function useChatSend(options: UseChatSendOptions): {
       const attachmentsWithData = [...storedAttachmentsWithData, ...seededAttachmentsWithData]
 
       const attachmentMetadata = stripTransientAttachmentData(attachmentsWithData)
+      const imageAttachmentMetadata = attachmentMetadata.filter((attachment) =>
+        attachment.attachmentKind === 'image' || attachment.mimeType?.startsWith('image/'),
+      )
+      const imageAttachmentsWithData = attachmentsWithData.filter((attachment) =>
+        attachment.attachmentKind === 'image' || attachment.mimeType?.startsWith('image/'),
+      )
       const attachmentNote = buildAttachmentNote(attachmentMetadata)
       const combinedMessage = [trimmed, attachmentNote].filter(Boolean).join('\n\n')
       if (!combinedMessage) return null
@@ -171,7 +176,8 @@ export function useChatSend(options: UseChatSendOptions): {
       const trimmedHtmlContent = sendOptions.htmlContent?.trim() || undefined
       const messageMetadata = (attachmentMetadata.length > 0 || trimmedHtmlContent)
         ? {
-            ...(attachmentMetadata.length > 0 ? { imageAttachments: attachmentMetadata } : {}),
+            ...(attachmentMetadata.length > 0 ? { attachments: attachmentMetadata } : {}),
+            ...(imageAttachmentMetadata.length > 0 ? { imageAttachments: imageAttachmentMetadata } : {}),
             ...(trimmedHtmlContent ? { htmlContent: trimmedHtmlContent } : {}),
           }
         : undefined
@@ -183,7 +189,8 @@ export function useChatSend(options: UseChatSendOptions): {
         body: {
           ...(mentionContexts.length > 0 ? { mentionContexts } : {}),
           ...(tabAttachments.length > 0 ? { tabAttachments } : {}),
-          ...(attachmentsWithData.length > 0 ? { imageAttachments: attachmentsWithData } : {}),
+          ...(attachmentsWithData.length > 0 ? { attachments: attachmentsWithData } : {}),
+          ...(imageAttachmentsWithData.length > 0 ? { imageAttachments: imageAttachmentsWithData } : {}),
         },
       }
     },

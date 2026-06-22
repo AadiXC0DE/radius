@@ -264,7 +264,7 @@ export function createGroupWithTab(
   id = createTabGroupId(),
   options: Partial<Pick<
     TabGroup,
-    'kind' | 'managed' | 'collapsed' | 'pinned' | 'projectId' | 'workspaceKind'
+    'kind' | 'managed' | 'collapsed' | 'pinned' | 'projectId' | 'workspaceKind' | 'createdAt'
   >> = {},
 ): TabGroup[] {
   const withoutTab = groups
@@ -281,7 +281,7 @@ export function createGroupWithTab(
       name,
       tabIds: [tabId],
       collapsed: options.collapsed ?? false,
-      createdAt: Date.now(),
+      createdAt: options.createdAt ?? Date.now(),
       ...(options.kind ? { kind: options.kind } : {}),
       ...(options.managed !== undefined ? { managed: options.managed } : {}),
       ...(options.pinned !== undefined ? { pinned: options.pinned } : {}),

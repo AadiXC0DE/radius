@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import {
   buildChatInputAttachmentFeature,
   getSupportedImageFilesFromDataTransfer,
+  isSupportedAttachmentFile,
   isSupportedImageFile,
   materializeImageAttachmentsForSend,
   stripTransientAttachmentData,
@@ -44,7 +45,7 @@ test('browser-shell image attachment helper filters supported image files', () =
   assert.equal(isSupportedImageFile(new File(['x'], 'notes.txt', { type: 'text/plain' })), false)
 })
 
-test('browser-shell image attachment helper extracts files from DataTransfer files and items', () => {
+test('browser-shell attachment helper extracts supported files from DataTransfer files and items', () => {
   const pngFile = new File(['x'], 'photo.png', { type: 'image/png' })
   const svgFile = new File(['x'], 'vector.svg', { type: '' })
   const textFile = new File(['x'], 'notes.txt', { type: 'text/plain' })
@@ -56,7 +57,12 @@ test('browser-shell image attachment helper extracts files from DataTransfer fil
     ],
   } as unknown as DataTransfer
 
-  assert.deepEqual(getSupportedImageFilesFromDataTransfer(dataTransfer), [pngFile, svgFile])
+  assert.deepEqual(getSupportedImageFilesFromDataTransfer(dataTransfer), [pngFile, textFile, svgFile])
+})
+
+test('browser-shell attachment helper rejects archives until archive extraction is supported', () => {
+  assert.equal(isSupportedAttachmentFile(new File(['x'], 'bundle.zip', { type: 'application/zip' })), false)
+  assert.equal(isSupportedAttachmentFile(new File(['x'], 'notes.md', { type: 'text/markdown' })), true)
 })
 
 test('browser-shell image attachment helper strips transient data URLs', () => {

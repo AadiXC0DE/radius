@@ -12,6 +12,10 @@ const workOSSignupRouteSource = readFileSync(
   join(process.cwd(), '../website/src/app/api/auth/workos/signup/route.ts'),
   'utf8',
 )
+const workOSPasswordRouteSource = readFileSync(
+  join(process.cwd(), '../website/src/app/api/auth/workos/password/route.ts'),
+  'utf8',
+)
 const workOSVerifySource = readFileSync(
   join(process.cwd(), '../website/src/lib/workos-verify.ts'),
   'utf8',
@@ -49,7 +53,7 @@ const browserShellCssSource = readFileSync(
 
 test('WorkOS auth state gates the Sol renderer with a branded sign-in screen', () => {
   assert.match(authGateSource, /import \{ GithubOriginalIcon, GoogleOriginalIcon \} from '@devicon\/react'/)
-  assert.match(authGateSource, /import \{ Eye, EyeOff \} from 'lucide-react'/)
+  assert.match(authGateSource, /import \{ ArrowLeft, Eye, EyeOff \} from 'lucide-react'/)
   assert.match(appSource, /import \{ AuthGate \} from '.\/AuthGate'/)
   assert.match(appSource, /<AuthGate>\s*<AppShell \/>\s*<\/AuthGate>/)
   assert.match(authGateSource, /window\.browserShell\.auth\.getSession\(\)/)
@@ -66,6 +70,19 @@ test('WorkOS auth state gates the Sol renderer with a branded sign-in screen', (
   assert.doesNotMatch(authGateSource, /sol-logo-mask sol-auth-gate__logo/)
   assert.match(authGateSource, /window\.browserShell\.auth\.passwordSignIn/)
   assert.match(authGateSource, /window\.browserShell\.auth\.passwordSignUp/)
+  assert.match(authGateSource, /window\.browserShell\.auth\.verifyEmail/)
+  assert.match(authGateSource, /type EmailVerificationState = \{/)
+  assert.match(authGateSource, /result\.reason === 'email-verification-required'[\s\S]*setEmailVerification/)
+  assert.match(authGateSource, /pendingAuthenticationToken: result\.pendingAuthenticationToken/)
+  assert.match(authGateSource, /setPending\('verify-email'\)/)
+  assert.match(authGateSource, /data-auth-step=\{emailVerification \? 'verify-email' : 'credentials'\}/)
+  assert.match(authGateSource, /className="sol-auth-gate__back-button"/)
+  assert.match(authGateSource, /<ArrowLeft aria-hidden="true"/)
+  assert.match(authGateSource, /aria-label=\{emailVerification\.mode === 'signup' \? 'Back to create account' : 'Back to sign in'\}/)
+  assert.match(authGateSource, /A verification code has been sent to/)
+  assert.match(authGateSource, /<span>\{emailVerification\.email\}<\/span>/)
+  assert.match(authGateSource, /<span>Verification code<\/span>/)
+  assert.match(authGateSource, /autoComplete="one-time-code"/)
   assert.match(authGateSource, /function getPasswordAuthErrorMessage/)
   assert.match(authGateSource, /An account already exists for \$\{email\}/)
   assert.match(authGateSource, /use the Google or GitHub button/)
@@ -104,10 +121,20 @@ test('WorkOS auth state gates the Sol renderer with a branded sign-in screen', (
     authGateSource.indexOf('className="sol-auth-gate__social-row"') < authGateSource.indexOf('className="sol-auth-gate__signup"'),
     'account mode toggle should render below the social auth buttons',
   )
+  assert.ok(
+    authGateSource.indexOf('className="sol-auth-gate__lower"') < authGateSource.indexOf('className="sol-auth-gate__error"'),
+    'auth errors should append below the credential and social controls',
+  )
   assert.match(browserShellCssSource, /\.sol-auth-gate\s*\{/)
   assert.match(browserShellCssSource, /font-family: var\(--sol-font-display\)/)
   assert.match(browserShellCssSource, /text-transform: uppercase/)
   assert.match(browserShellCssSource, /\.sol-auth-gate__title \{[\s\S]*min-height: 1\.9rem;/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__title-row \{/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__back-button \{/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__hint \{/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__hint \{[\s\S]*display: grid;/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__card \{[\s\S]*position: relative;/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__card\[data-auth-step='verify-email'\] \.sol-auth-gate__credential-stack \{[\s\S]*align-content: start;/)
   assert.match(browserShellCssSource, /\.sol-auth-gate__stack \{[\s\S]*gap: 0;/)
   assert.match(browserShellCssSource, /\.sol-auth-gate__credential-stack \{[\s\S]*min-height: 300px;[\s\S]*align-content: end;/)
   assert.doesNotMatch(browserShellCssSource, /\.sol-auth-gate__card\[data-auth-mode='signin'\] \.sol-auth-gate__credential-stack/)
@@ -130,7 +157,9 @@ test('WorkOS auth state gates the Sol renderer with a branded sign-in screen', (
   assert.match(browserShellCssSource, /grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\)/)
   assert.match(browserShellCssSource, /\.sol-auth-gate__signup \{[\s\S]*display: flex;[\s\S]*justify-content: center;[\s\S]*white-space: nowrap;/)
   assert.match(browserShellCssSource, /\.sol-auth-gate__signup button \{[\s\S]*text-align: center;/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__error \{[\s\S]*position: absolute;[\s\S]*top: calc\(100% \+ 12px\);[\s\S]*right: 48px;[\s\S]*left: 48px;/)
   assert.match(browserShellCssSource, /\.sol-auth-gate__error \{[\s\S]*border: 0;[\s\S]*background: transparent;[\s\S]*text-align: center;/)
+  assert.match(browserShellCssSource, /@media \(max-width: 520px\) \{[\s\S]*\.sol-auth-gate__error \{[\s\S]*right: 28px;[\s\S]*left: 28px;/)
   assert.match(browserShellCssSource, /grid-template-columns: minmax\(480px, 1fr\) minmax\(420px, 1fr\)/)
   assert.match(browserShellCssSource, /ocean_waves_auth\.png/)
   assert.doesNotMatch(browserShellCssSource, /wildflower_trail_cliffs\.png/)
@@ -163,6 +192,23 @@ test('WorkOS signup errors identify the existing auth provider when possible', (
   assert.match(workOSSignupRouteSource, /case 'GitHubOAuth':\s+return 'GitHub'/)
   assert.match(workOSSignupRouteSource, /An account already exists for \$\{email\} using \$\{providerList\}/)
   assert.match(workOSSignupRouteSource, /Continue with \$\{providerList\} instead/)
+})
+
+test('WorkOS password auth handles required email verification as a code step', () => {
+  assert.match(workOSVerifySource, /export function getEmailVerificationPendingToken/)
+  assert.match(workOSVerifySource, /collectWorkOSErrorRecords/)
+  assert.match(workOSVerifySource, /'email_verification_required'/)
+  assert.match(workOSVerifySource, /const seen = new Set<Record<string, unknown>>\(\)/)
+  assert.match(workOSVerifySource, /const record = readRecord\(value\);\s+if \(!record \|\| seen\.has\(record\)\) return;\s+seen\.add\(record\);/)
+  assert.match(workOSVerifySource, /pendingAuthenticationToken/)
+  assert.match(workOSVerifySource, /pending_authentication_token/)
+  assert.match(workOSVerifySource, /parseJsonRecord/)
+  assert.match(workOSSignupRouteSource, /needsEmailVerification: true/)
+  assert.match(workOSSignupRouteSource, /pendingAuthenticationToken/)
+  assert.match(workOSSignupRouteSource, /email: normalizedEmail/)
+  assert.match(workOSPasswordRouteSource, /needsEmailVerification: true/)
+  assert.match(workOSPasswordRouteSource, /pendingAuthenticationToken/)
+  assert.match(workOSPasswordRouteSource, /email: normalizedEmail/)
 })
 
 test('WorkOS sign-out clears local state without opening an external logout error page', () => {

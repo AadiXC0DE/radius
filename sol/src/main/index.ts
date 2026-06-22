@@ -213,7 +213,10 @@ import {
   SqliteChatHistoryStore,
 } from '@main/lib/chat/chat-history'
 import { openAgentChatDatabase } from '@main/lib/chat/chat-sqlite'
-import { createChatImageAttachmentsFromPaths } from '@main/lib/chat/image-attachments'
+import {
+  createChatFileAttachmentsFromPaths,
+  createChatImageAttachmentsFromPaths,
+} from '@main/lib/chat/image-attachments'
 import { registerChatTitleHandlers } from '@main/lib/chat/chat-title'
 import { registerProjectGitHandlers } from '@main/lib/project-git/project-git-ipc'
 import { closeAllProjectGitChangeWatches } from '@main/lib/project-git/project-git-change-service'
@@ -1922,6 +1925,7 @@ function recordChatSendDebugEvent(event: string, detail: Record<string, unknown>
 function summarizeChatTurnStartRequest(request: BrowserShellChatTurnStartRequest): Record<string, unknown> {
   const messages = request.request.messages ?? []
   const lastMessage = messages[messages.length - 1]
+  const attachments = (request.request as { attachments?: unknown; imageAttachments?: unknown })
   const lastTextLength = (lastMessage?.parts ?? []).reduce((total, part) => {
     if (!part || typeof part !== 'object') return total
     const typed = part as { type?: unknown; text?: unknown }
@@ -1942,6 +1946,8 @@ function summarizeChatTurnStartRequest(request: BrowserShellChatTurnStartRequest
     messageCount: messages.length,
     lastRole: lastMessage?.role ?? null,
     lastTextLength,
+    attachmentCount: Array.isArray(attachments.attachments) ? attachments.attachments.length : 0,
+    imageAttachmentCount: Array.isArray(attachments.imageAttachments) ? attachments.imageAttachments.length : 0,
   }
 }
 
@@ -2600,11 +2606,13 @@ app.whenReady().then(async () => {
         return { success: false, paths: [] }
       }
 
+      const attachments = await createChatFileAttachmentsFromPaths(result.filePaths)
       const imageAttachments = await createChatImageAttachmentsFromPaths(result.filePaths)
 
       return {
         success: true,
         paths: result.filePaths,
+        ...(attachments.length ? { attachments } : {}),
         ...(imageAttachments.length ? { imageAttachments } : {}),
       }
     },

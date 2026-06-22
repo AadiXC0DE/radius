@@ -26,6 +26,7 @@ export type TabsSidebarUngroupedTabRowItem = Extract<TabsSidebarRenderRow, { kin
 export type TabsSidebarRowState = {
   activeCellId: string | null
   activeTabId: number | null
+  agentClaimedGroupIds: ReadonlySet<string>
   agentClaimedTabIds: ReadonlySet<number>
   draggingGroupVisual: { groupId: string; offsetY: number } | null
   draggingTabId: number | null

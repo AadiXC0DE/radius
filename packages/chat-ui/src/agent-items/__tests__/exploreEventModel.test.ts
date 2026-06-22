@@ -264,6 +264,39 @@ describe('explore event model', () => {
     })).toBe('Navigating to x.com')
   })
 
+  it('labels Sol core chat extension targets by title instead of extension id', () => {
+    const item = tool({
+      callId: 'browser-run-chat',
+      toolName: 'browser_run',
+      label: 'Using the browser',
+      status: 'completed',
+      payload: {
+        args: {
+          code: "return document.title",
+        },
+        result: {
+          success: {
+            content: [{ type: 'text', text: 'Chat' }],
+            details: {
+              tab: {
+                id: 9,
+                webContentsId: 9,
+                targetId: 'wc:9',
+                browserTabId: '3',
+                url: 'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html?id=chat%3Aabc',
+                title: 'Chat',
+              },
+            },
+          },
+        },
+      },
+    })
+    const model = __sharedInterleavedExploreViewTest.buildWorkModel([item])
+
+    expect(__sharedInterleavedExploreViewTest.generateWorkSummary(model)).toBe('Interacted with Chat')
+    expect(getBrowserHarnessTranscriptTitle(item.toolName, item.status, item.payload)).toBe('Interacted with Chat')
+  })
+
   it('opens a single rich file edit directly into its diff panel', () => {
     const diff = [
       'diff --git a/src/app.tsx b/src/app.tsx',

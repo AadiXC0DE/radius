@@ -510,6 +510,7 @@ export function installChatCommandBridge(
         // fallback for older surface bundles — the surface reduces live runs
         // itself now.
         activeTurnId: solTurnSnapshot?.activeTurnId ?? null,
+        activeTurnIndex: solTurnSnapshot?.activeTurnIndex ?? null,
         agentRuns: solTurnSnapshot?.agentRuns ?? [],
       },
       ...(selected || seed?.prompt
@@ -722,7 +723,7 @@ export function installChatCommandBridge(
           context.identity.scopeId,
           context.identity.sessionId,
         )
-        const lifecycleKey = `${turnSnapshot.activeTurnId ?? ''}|${turnSnapshot.isStreaming}|${turnSnapshot.end ? 'ended' : 'live'}`
+        const lifecycleKey = `${turnSnapshot.activeTurnId ?? ''}|${turnSnapshot.activeTurnIndex ?? ''}|${turnSnapshot.isStreaming}|${turnSnapshot.end ? 'ended' : 'live'}`
         if (lifecycleKey === lastTurnLifecycleKey) return
         lastTurnLifecycleKey = lifecycleKey
         sendChatSnapshot(

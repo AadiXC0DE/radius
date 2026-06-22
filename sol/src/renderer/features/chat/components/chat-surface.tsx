@@ -45,7 +45,7 @@ import {
   modelsForRuntimeModel,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import {
-  ACCEPTED_BROWSER_SHELL_IMAGE_TYPES,
+  ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES,
   buildChatInputAttachmentFeature,
   useBrowserShellImageAttachments,
   useBrowserShellMessageAttachmentPreviews,
@@ -135,7 +135,11 @@ type QueuedComposerMessage = {
 }
 
 function getPreparedImageAttachments(prepared: PreparedChatSend): ChatAttachment[] {
-  return prepared.body.imageAttachments ?? prepared.metadata?.imageAttachments ?? []
+  return prepared.body.attachments
+    ?? prepared.metadata?.attachments
+    ?? prepared.body.imageAttachments
+    ?? prepared.metadata?.imageAttachments
+    ?? []
 }
 
 function isMentionableBrowserTabUrl(rawUrl: string | undefined): boolean {
@@ -783,7 +787,7 @@ function ShellChatSurfaceControllerHost({
     <input
       ref={fileInputRef}
       type="file"
-      accept={ACCEPTED_BROWSER_SHELL_IMAGE_TYPES}
+      accept={ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES}
       multiple
       className="hidden"
       onChange={(event) => {
@@ -1313,17 +1317,17 @@ function ShellChatComposerControllerHost({
         onClick: () => fileInputRef.current?.click(),
         ariaLabel: 'Add context',
         title: 'Add context',
-        disabled: !capabilities.images,
+        disabled: !capabilities.attachments,
       },
     }),
-    [capabilities.images, fileInputRef],
+    [capabilities.attachments, fileInputRef],
   )
   const baseAttachmentFeature = React.useMemo(
     () =>
       buildChatInputAttachmentFeature(attachments, {
-        enabled: capabilities.images,
+        enabled: capabilities.attachments,
       }),
-    [attachments, capabilities.images],
+    [attachments, capabilities.attachments],
   )
 
   // Auto-attach each visible browser page as a `PageReferenceCard` (favicon +

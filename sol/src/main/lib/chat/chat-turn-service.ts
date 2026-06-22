@@ -110,18 +110,28 @@ function latestUserTextFromRequest(request: BrowserShellChatTurnStartRequest): s
 function steerImagesFromRequest(
   request: BrowserShellChatTurnStartRequest,
 ): NonNullable<BrowserShellChatTurnSteerRequest['images']> | undefined {
-  const attachments = (request.request as { imageAttachments?: unknown }).imageAttachments
+  const requestWithAttachments = request.request as { attachments?: unknown; imageAttachments?: unknown }
+  const attachments = Array.isArray(requestWithAttachments.imageAttachments)
+    ? requestWithAttachments.imageAttachments
+    : requestWithAttachments.attachments
   if (!Array.isArray(attachments)) return undefined
   const images = attachments.flatMap((attachment) => {
     if (!attachment || typeof attachment !== 'object') return []
-    const typed = attachment as { dataUrl?: unknown; mimeType?: unknown }
+    const typed = attachment as { attachmentKind?: unknown; dataUrl?: unknown; mimeType?: unknown }
     const dataUrl = typeof typed.dataUrl === 'string' ? typed.dataUrl : ''
-    const mimeType = typeof typed.mimeType === 'string' ? typed.mimeType : ''
+    const declaredMimeType = typeof typed.mimeType === 'string' ? typed.mimeType : ''
     const match = /^data:([^;,]+);base64,(.*)$/s.exec(dataUrl)
     if (!match) return []
+    const mimeType = declaredMimeType || match[1]
+    if (
+      (typeof typed.attachmentKind === 'string' && typed.attachmentKind !== 'image') ||
+      !/^image\//i.test(mimeType)
+    ) {
+      return []
+    }
     return [{
       type: 'image' as const,
-      mimeType: mimeType || match[1],
+      mimeType,
       data: match[2],
     }]
   })
@@ -957,7 +967,16 @@ export class ChatTurnService {
     for (const active of this.activeByTurnId.values()) {
       if (active.conversationId !== conversationId) continue
       if (request.sessionId && active.request.context.identity.sessionId !== request.sessionId) continue
-      return { ok: true, turnId: active.turnId, requestId: active.requestId }
+      return {
+        ok: true,
+        turnId: active.turnId,
+        requestId: active.requestId,
+        // Mirror the index the journal persisted for this turn (createTurn
+        // defaults to 0 when the request omits one). Returning null here would
+        // leave a discovery-attached surface unable to record the turn's index,
+        // so a later resubmit prune could never evict its run.
+        activeTurnIndex: activeTurnIndexForRequest(active.request) ?? 0,
+      }
     }
     return { ok: true, turnId: null }
   }
@@ -1013,11 +1032,11 @@ export class ChatTurnService {
     })
   }
 
-  private releaseClaimedUserTabsAtTurnEnd(active: ActiveTurn): void {
+  private releaseAgentControlledTabsAtTurnEnd(active: ActiveTurn): void {
     const context = browserHarnessContextForTurn(active.request, active.controlLease)
     const session = browserSessions.peek(context)
     if (!session) return
-    void session.releaseBorrowedRendererManagedPages(context).catch((error) => {
+    void session.releaseAgentControlledTabsAtTurnEnd(context).catch((error) => {
       warnChatSendDebug('chat-turn-service:release-claimed-tabs-failed', {
         requestId: active.requestId,
         turnId: active.turnId,
@@ -1033,7 +1052,7 @@ export class ChatTurnService {
       runId: active.runId,
       pendingPermissionCount: active.pendingPermissions.size,
     })
-    this.releaseClaimedUserTabsAtTurnEnd(active)
+    this.releaseAgentControlledTabsAtTurnEnd(active)
     clearInterval(active.heartbeat)
     unregisterBrowserHarnessCursorTurn(active.controlLease)
     releaseBrowserHarnessControlLease(active.controlLease)
