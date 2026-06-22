@@ -138,6 +138,17 @@ export interface ChatPageSurfaceSnapshot {
   git: ChatPageGitSnapshot
 }
 
+export interface ChatPageVisibilityStatePayload {
+  browserTabId: number
+  active: boolean
+  pageVisible: boolean
+  viewportVisible?: boolean
+  boundToViewport?: boolean
+  lifecycleVisibility?: string
+  loading?: boolean
+  source: 'tab-runtime'
+}
+
 export interface ChatPageSnapshot {
   route: ChatPageRouteSnapshot
   conversation?: ChatPageConversationSnapshot
@@ -236,6 +247,7 @@ export const CHAT_PAGE = defineInternalPage({
   },
   hostMessages: {
     'chat:snapshot': channel<ChatPageSnapshot>(),
+    'chat:visibility-state': channel<ChatPageVisibilityStatePayload>(),
     'theme:changed': channel<{ theme: 'light' | 'dark' }>(),
     'profiles:updated': channel<{
       profileId: string

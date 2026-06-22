@@ -10,6 +10,7 @@ import type {
   BrowserShellChatTurnHydrateResponse,
   BrowserShellChatTurnResumeResponse,
 } from '@shared/chat/contracts'
+import { scheduleCoalesced, type CoalescedSchedule } from '@renderer/features/chat/lib/coalesced-schedule'
 import { createExternalStore, type ExternalStore } from '@renderer/shared/state/create-external-store'
 
 import {
@@ -168,6 +169,7 @@ export class SurfaceChatTurnRuntime {
   private offEvents: (() => void) | null = null
   private offEnd: (() => void) | null = null
   private poll: ReturnType<typeof setInterval> | null = null
+  private commitTimer: CoalescedSchedule | null = null
 
   // Bumped on every conversation reset and teardown so a late hydrate for a
   // previous conversation drops its result — the generalization of the
@@ -187,6 +189,7 @@ export class SurfaceChatTurnRuntime {
    */
   beginConversation(chatId: string | null): void {
     this.chatId = chatId
+    this.cancelScheduledCommit()
     this.teardownSubscription()
     this.hydrateToken++
     this.reducer = new SolAgentEventReducer()
@@ -215,6 +218,7 @@ export class SurfaceChatTurnRuntime {
   /** Tear down the live subscription and cancel any in-flight hydrate. */
   endConversation(): void {
     this.hydrateToken++
+    this.cancelScheduledCommit()
     this.teardownSubscription()
   }
 
@@ -301,6 +305,7 @@ export class SurfaceChatTurnRuntime {
       this.attachTurn(target)
     } else {
       // Detaching can flip isStreaming to false (e.g. the ended guard tripped).
+      this.cancelScheduledCommit()
       this.commit()
     }
   }
@@ -326,13 +331,14 @@ export class SurfaceChatTurnRuntime {
     const live = (): boolean => this.attachEpoch === epoch
     // Re-subscribing re-initializes the end state for this attachment.
     this.end = null
+    this.cancelScheduledCommit()
     this.commit()
 
     const applyEvents = (events: CanonicalSolAgentEvent[]): void => {
       if (!live() || events.length === 0) return
       reducer.apply(events, { isStreaming: true })
       this.agentRuns = reducer.getState().agentRuns
-      this.commit()
+      this.scheduleCommit()
     }
 
     const backfill = async (): Promise<void> => {
@@ -394,12 +400,27 @@ export class SurfaceChatTurnRuntime {
     this.reconcileSubscription()
     // reconcile only commits when it changes the attachment; ensure the end
     // payload is published even if the resolved target was unchanged.
+    this.cancelScheduledCommit()
     this.commit()
   }
 
   private setEnd(end: BrowserShellChatEndPayload): void {
     this.end = end
+    this.cancelScheduledCommit()
     this.commit()
+  }
+
+  private scheduleCommit(): void {
+    if (this.commitTimer) return
+    this.commitTimer = scheduleCoalesced(() => {
+      this.commitTimer = null
+      this.commit()
+    })
+  }
+
+  private cancelScheduledCommit(): void {
+    this.commitTimer?.cancel()
+    this.commitTimer = null
   }
 
   /**

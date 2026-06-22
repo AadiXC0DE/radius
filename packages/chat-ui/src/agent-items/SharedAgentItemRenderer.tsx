@@ -13,8 +13,9 @@ import { BoundedStreamView } from '../components/BoundedStreamView'
 import { CodeBlock } from '../markdown/CodeBlock'
 import { EditToolPresentation } from '../tools/Edit/Presentation'
 import { GenericToolPresentation } from '../tools/Generic/Presentation'
-import { McpToolPresentation } from '../tools/Mcp'
-import { PlanDocumentTool, extractPlanDocumentPayload } from '../tools/PlanDocument'
+import { McpToolPresentation } from '../tools/Mcp/Presentation'
+import { PlanDocumentTool } from '../tools/PlanDocument/Container'
+import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload'
 import { ReadToolPresentation } from '../tools/Read'
 import { SystemNoticeView, type SharedSystemItem } from '../components/SystemNoticeView'
 import { TerminalToolPresentation } from '../tools/Terminal'
@@ -47,7 +48,7 @@ export interface SharedAgentItemRendererProps {
 
 const assistantMarkdownComponents = createAssistantMarkdownComponents()
 
-export function SharedAgentItemRenderer({
+function SharedAgentItemRendererImpl({
   item,
   isStreaming = false,
   solRendererRegistry,
@@ -132,6 +133,15 @@ export function SharedAgentItemRenderer({
 
   return <>{renderDefault()}</>
 }
+
+export const SharedAgentItemRenderer = React.memo(
+  SharedAgentItemRendererImpl,
+  (prev, next) =>
+    prev.item === next.item &&
+    prev.isStreaming === next.isStreaming &&
+    prev.solRendererRegistry === next.solRendererRegistry &&
+    prev.nestedInSharedHeading === next.nestedInSharedHeading,
+)
 
 function SharedErrorNoticeView({ item }: { item: Extract<AgentEventItem, { kind: 'error' }> }) {
   const [open, setOpen] = React.useState(false)

@@ -161,6 +161,8 @@ export interface UserMessageProps {
   sentAt?: Date | number | string
   /** Optional host-provided copy body for the read-only message action. */
   copyText?: string
+  /** Optional lazy copy body for hosts where building the copy payload is expensive. */
+  getCopyText?: () => string | undefined
 
   // Identity
   messageKey?: string

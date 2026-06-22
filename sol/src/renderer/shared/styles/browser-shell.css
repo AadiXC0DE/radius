@@ -2323,6 +2323,173 @@ html, body, #app {
   color: var(--newtab-fg);
 }
 
+.chat-render-benchmark-surface {
+  --benchmark-toolbar-bg: color-mix(in srgb, var(--chat-input-bg) 96%, transparent);
+  --benchmark-toolbar-border: var(--chat-input-border);
+  --benchmark-control-bg: color-mix(in srgb, var(--chat-input-bg) 88%, white);
+  --benchmark-control-hover-bg: var(--browser-chrome-hover-bg);
+  --benchmark-control-text: var(--theme-fg-primary);
+  --benchmark-control-muted: var(--theme-fg-muted);
+}
+
+.chat-render-benchmark-surface [data-chat-input-frame] {
+  bottom: 16px;
+}
+
+.benchmark-grid {
+  position: relative;
+  min-height: 100%;
+}
+
+.benchmark-pane {
+  min-height: 100%;
+}
+
+.benchmark-pane--background {
+  position: absolute;
+  left: -10000px;
+  top: 0;
+  width: min(760px, 100vw);
+  height: 860px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.benchmark-hidden-placeholder {
+  position: absolute;
+  left: -10000px;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+.benchmark-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  width: min(100%, 920px);
+  margin: 0 auto;
+  padding: 10px;
+  border: 1px solid var(--benchmark-toolbar-border);
+  border-radius: 14px;
+  background: var(--benchmark-toolbar-bg);
+  color: var(--benchmark-control-text);
+  box-shadow: var(--chat-input-shadow);
+  backdrop-filter: blur(18px);
+}
+
+.benchmark-toolbar-main,
+.benchmark-toolbar-actions,
+.benchmark-metrics {
+  display: flex;
+  align-items: center;
+}
+
+.benchmark-toolbar-main {
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.benchmark-toolbar-actions {
+  gap: 6px;
+}
+
+.benchmark-toolbar select,
+.benchmark-toolbar input[type='number'] {
+  height: 30px;
+  min-width: 0;
+  border: 1px solid var(--benchmark-toolbar-border);
+  border-radius: 8px;
+  background: var(--benchmark-control-bg);
+  color: var(--benchmark-control-text);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.benchmark-toolbar select {
+  width: 148px;
+  padding: 0 8px;
+}
+
+.benchmark-toolbar input[type='number'] {
+  width: 64px;
+  padding: 0 7px;
+}
+
+.benchmark-toolbar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  color: var(--benchmark-control-muted);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.benchmark-checkbox {
+  padding: 0 8px;
+  border: 1px solid var(--benchmark-toolbar-border);
+  border-radius: 8px;
+  background: var(--benchmark-control-bg);
+}
+
+.benchmark-checkbox input {
+  margin: 0;
+}
+
+.benchmark-icon-button {
+  display: inline-grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border: 1px solid var(--benchmark-toolbar-border);
+  border-radius: 8px;
+  background: var(--benchmark-control-bg);
+  color: var(--benchmark-control-text);
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease;
+}
+
+.benchmark-icon-button:hover,
+.benchmark-icon-button:focus-visible {
+  background: var(--benchmark-control-hover-bg);
+  outline: none;
+}
+
+.benchmark-metrics {
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.benchmark-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--benchmark-toolbar-border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--benchmark-control-bg) 70%, transparent);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.benchmark-metric span {
+  color: var(--benchmark-control-muted);
+}
+
+.benchmark-metric strong {
+  color: var(--benchmark-control-text);
+  font-weight: 600;
+}
+
 .internal-chat-start-screen {
   position: absolute;
   inset: 0;
