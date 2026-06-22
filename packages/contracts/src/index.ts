@@ -3,7 +3,9 @@ export type ChatRole = 'system' | 'user' | 'assistant'
 export type {
   WorkOSAuthCredentialResponse,
   WorkOSAuthEmailVerificationRequiredResponse,
+  WorkOSAuthExchangeResponse,
   WorkOSAuthExchangeRequest,
+  WorkOSAuthOAuthEmailVerificationBypassedResponse,
   WorkOSAuthPasswordRequest,
   WorkOSAuthRefreshRequest,
   WorkOSAuthSessionTokenResponse,

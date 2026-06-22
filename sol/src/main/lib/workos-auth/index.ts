@@ -37,6 +37,8 @@ type WorkOSAuthRuntime = {
   onChanged?: () => void
 }
 
+type WorkOSAuthLaunchStrategy = 'native-auth-session' | 'external-browser'
+
 let runtime: WorkOSAuthRuntime = {}
 const AUTH_DEBUG_ENABLED = process.env.SOL_WORKOS_AUTH_DEBUG === '1'
 const AUTH_LOG_PREFIX = '[browser-shell:workos-auth]'
@@ -74,6 +76,10 @@ function finishNativeWorkOSAuthCallbackOwner(callbackUrl?: string): void {
 export function shouldHandleWorkOSAuthOpenUrlCallback(url: string): boolean {
   if (!isWorkOSAuthCallbackUrl(url)) return false
   pruneNativeOwnedWorkOSAuthCallbackUrls()
+  authDebug('callback-url:open-url-received', {
+    nativeOwnerActive: nativeWorkOSAuthCallbackOwnerActive,
+    nativeOwnedCallbackCount: nativeOwnedWorkOSAuthCallbackUrls.size,
+  })
 
   if (nativeWorkOSAuthCallbackOwnerActive) {
     rememberNativeOwnedWorkOSAuthCallbackUrl(url)
@@ -114,11 +120,37 @@ function describeActionError(error: unknown): Record<string, unknown> {
   }
 }
 
+function authNavigationUrlSummary(rawUrl: string): Record<string, unknown> {
+  try {
+    const parsed = new URL(rawUrl)
+    return {
+      protocol: parsed.protocol,
+      origin: parsed.origin === 'null' ? undefined : parsed.origin,
+      host: parsed.host,
+      pathname: parsed.pathname,
+      queryKeys: Array.from(parsed.searchParams.keys()),
+      isWorkOSCallback: isWorkOSAuthCallbackUrl(rawUrl),
+    }
+  } catch {
+    return {
+      invalidUrl: true,
+      isWorkOSCallback: false,
+    }
+  }
+}
+
 function focusFirstWindow(): void {
   const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
   if (!window || window.isDestroyed()) return
   if (window.isMinimized()) window.restore()
   window.focus()
+}
+
+function getWorkOSAuthLaunchStrategy(
+  provider: BrowserShellWorkOSAuthSignInRequest['provider'],
+): WorkOSAuthLaunchStrategy {
+  if (provider === 'GitHubOAuth') return 'external-browser'
+  return 'native-auth-session'
 }
 
 async function emitWorkOSAuthChanged(): Promise<void> {
@@ -160,8 +192,11 @@ export async function signInToWorkOSAuth(
   request: BrowserShellWorkOSAuthSignInRequest = {},
 ): Promise<BrowserShellWorkOSAuthActionResult> {
   try {
+    const provider = request.provider ?? 'authkit'
+    const launchStrategy = getWorkOSAuthLaunchStrategy(provider)
     authDebug('sign-in:start', {
-      provider: request.provider ?? 'authkit',
+      provider,
+      launchStrategy,
       hasLoginHint: Boolean(request.loginHint?.trim()),
       screenHint: request.screenHint,
     })
@@ -172,6 +207,17 @@ export async function signInToWorkOSAuth(
       authorizationPath: parsedUrl.pathname,
       authorizationSearchParams: Array.from(parsedUrl.searchParams.keys()),
     })
+
+    if (launchStrategy === 'external-browser') {
+      authDebug('sign-in:external-browser:start', {
+        provider,
+        ...authNavigationUrlSummary(url),
+      })
+      await shell.openExternal(url)
+      authDebug('sign-in:external-browser:opened', { provider })
+      return { success: true, pendingExternalBrowser: true }
+    }
+
     beginNativeWorkOSAuthCallbackOwner()
     let nativeResult: MacAuthSessionResult
     try {
@@ -192,10 +238,11 @@ export async function signInToWorkOSAuth(
       authDebug('sign-in:callback-result', {
         success: callbackResult.success,
         error: callbackResult.success ? undefined : callbackResult.error,
+        hasRetryExternalUrl: callbackResult.success ? false : Boolean(callbackResult.retryExternalUrl),
       })
-      return callbackResult.success
-        ? { success: true, session: callbackResult.session }
-        : { success: false, error: callbackResult.error }
+      if (callbackResult.success) return { success: true, session: callbackResult.session }
+      if (callbackResult.retryExternalUrl) return { success: true, pendingExternalBrowser: true }
+      return { success: false, error: callbackResult.error }
     }
 
     finishNativeWorkOSAuthCallbackOwner()
@@ -210,7 +257,7 @@ export async function signInToWorkOSAuth(
     authDebug('sign-in:fallback-open-external:start')
     await shell.openExternal(url)
     authDebug('sign-in:fallback-open-external:complete')
-    return { success: true }
+    return { success: true, pendingExternalBrowser: true }
   } catch (error) {
     authDebug('sign-in:failed', describeActionError(error))
     return { success: false, error: errorMessage(error) }
@@ -305,6 +352,12 @@ export async function handleWorkOSAuthCallbackUrl(rawUrl: string): Promise<WorkO
   if (result.success) {
     focusFirstWindow()
     await emitWorkOSAuthChanged()
+  } else if (result.retryExternalUrl) {
+    authDebug('callback-url:retry-external-browser:start', {
+      ...authNavigationUrlSummary(result.retryExternalUrl),
+    })
+    await shell.openExternal(result.retryExternalUrl)
+    authDebug('callback-url:retry-external-browser:opened')
   }
   return result
 }

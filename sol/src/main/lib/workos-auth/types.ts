@@ -1,5 +1,6 @@
 import type {
   WorkOSAuthEmailVerificationRequiredResponse,
+  WorkOSAuthOAuthEmailVerificationBypassedResponse,
   WorkOSAuthSessionTokenResponse,
   WorkOSAuthTokenResponse,
   WorkOSAuthUser,
@@ -11,7 +12,11 @@ import type {
 
 export type WorkOSAuthCallbackResult =
   | { success: true; session: BrowserShellWorkOSAuthSession }
-  | { success: false; error: string }
+  | {
+      success: false
+      error: string
+      retryExternalUrl?: string
+    }
 
 export type AccessTokenPayload = {
   exp: number
@@ -32,6 +37,9 @@ export type StoredWorkOSAuthPkce = {
   codeVerifier: string
   state: string
   expiresAt: number
+  provider?: string
+  loginHint?: string
+  providerRetryCount?: number
 }
 
 export type WorkOSAuthStoreSchema = {
@@ -46,6 +54,10 @@ export type BrowserShellWorkOSAuthBackendResponse =
       code?: string
     })
   | (WorkOSAuthEmailVerificationRequiredResponse & {
+      error?: string
+      code?: string
+    })
+  | (WorkOSAuthOAuthEmailVerificationBypassedResponse & {
       error?: string
       code?: string
     })

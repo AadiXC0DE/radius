@@ -12,6 +12,7 @@ const EMPTY_SESSION: BrowserShellWorkOSAuthSession = {
   user: null,
   expiresAt: null,
   sessionId: null,
+  pendingEmailVerification: null,
 }
 
 type PendingAction = 'password' | 'google' | 'github' | 'signup' | 'verify-email' | null
@@ -20,23 +21,6 @@ type EmailVerificationState = {
   pendingAuthenticationToken: string
   email: string
   mode: AuthMode
-}
-
-function startupDebug(event: string, detail: Record<string, unknown> = {}): void {
-  const payload = {
-    event,
-    source: 'renderer:auth-gate',
-    at: new Date().toISOString(),
-    performanceNowMs: Math.round(performance.now()),
-    href: window.location.href,
-    readyState: document.readyState,
-    ...detail,
-  }
-  try {
-    console.info('[browser-shell:startup]', JSON.stringify(payload))
-  } catch {
-    console.info('[browser-shell:startup]', event, detail)
-  }
 }
 
 function getPasswordAuthErrorMessage(
@@ -84,71 +68,26 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   const [emailVerification, setEmailVerification] = React.useState<EmailVerificationState | null>(null)
   const [verificationCode, setVerificationCode] = React.useState('')
   const [error, setError] = React.useState<string | null>(null)
-  const renderCountRef = React.useRef(0)
-  renderCountRef.current += 1
-
-  React.useEffect(() => {
-    startupDebug('auth-gate:commit', {
-      renderCount: renderCountRef.current,
-      checking,
-      authenticated: session.authenticated,
-      hasUser: Boolean(session.user),
-      hasSessionId: Boolean(session.sessionId),
-      pending,
-      mode,
-      verifyingEmail: Boolean(emailVerification),
-      hasError: Boolean(error),
-    })
-  })
 
   React.useEffect(() => {
     let mounted = true
-    const startedAt = performance.now()
-    startupDebug('auth-gate:get-session:start')
     void window.browserShell.auth.getSession()
       .then((nextSession) => {
-        startupDebug('auth-gate:get-session:resolved', {
-          elapsedMs: Math.round(performance.now() - startedAt),
-          authenticated: nextSession.authenticated,
-          hasUser: Boolean(nextSession.user),
-          hasSessionId: Boolean(nextSession.sessionId),
-          expiresAt: nextSession.expiresAt,
-          mounted,
-        })
         if (mounted) setSession(nextSession)
       })
       .catch((caught) => {
-        startupDebug('auth-gate:get-session:rejected', {
-          elapsedMs: Math.round(performance.now() - startedAt),
-          error: caught instanceof Error
-            ? { name: caught.name, message: caught.message, stack: caught.stack }
-            : { message: String(caught) },
-          mounted,
-        })
         if (mounted) setError(caught instanceof Error ? caught.message : String(caught))
       })
       .finally(() => {
-        startupDebug('auth-gate:get-session:finally', {
-          elapsedMs: Math.round(performance.now() - startedAt),
-          mounted,
-        })
         if (mounted) setChecking(false)
       })
 
-    startupDebug('auth-gate:on-changed:subscribe')
     const unsubscribe = window.browserShell.auth.onChanged((nextSession) => {
-      startupDebug('auth-gate:on-changed:event', {
-        authenticated: nextSession.authenticated,
-        hasUser: Boolean(nextSession.user),
-        hasSessionId: Boolean(nextSession.sessionId),
-        expiresAt: nextSession.expiresAt,
-      })
       setSession(nextSession)
       if (nextSession.authenticated) setError(null)
     })
 
     return () => {
-      startupDebug('auth-gate:cleanup')
       mounted = false
       unsubscribe()
     }

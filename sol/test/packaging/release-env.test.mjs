@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -7,6 +8,8 @@ import { fileURLToPath } from 'node:url'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const projectRoot = path.resolve(__dirname, '../..')
 const scriptPath = path.join(projectRoot, 'scripts/prepare-release-env.sh')
+const repoRoot = path.resolve(projectRoot, '..')
+const studioBuildScriptPath = path.join(repoRoot, 'scripts/studio-build.sh')
 
 test('release env script maps fallback public auth config into Vite main vars', () => {
   const result = runShell(
@@ -38,6 +41,29 @@ test('release env script rejects invalid backend base URLs', () => {
 
   assert.notEqual(result.status, 0)
   assert.match(result.stderr, /must start with http:\/\/ or https:\/\//)
+})
+
+test('release env script rejects the Inspector WorkOS client for Sol builds', () => {
+  const result = runShell(`. "${scriptPath}"`, {
+    MAIN_VITE_WORKOS_CLIENT_ID: 'client_inspector',
+    SOL_WORKOS_CLIENT_ID: 'client_sol',
+    INSPECTOR_WORKOS_CLIENT_ID: 'client_inspector',
+    MAIN_VITE_INSPECTOR_API_BASE_URL: 'https://solbrowser.test',
+  })
+
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /Inspector WorkOS application/)
+  assert.match(result.stderr, /Set MAIN_VITE_WORKOS_CLIENT_ID to SOL_WORKOS_CLIENT_ID/)
+})
+
+test('Mac Studio build uses Sol release env keys for packaged auth config', () => {
+  const source = readFileSync(studioBuildScriptPath, 'utf8')
+
+  assert.match(source, /source sol\/scripts\/prepare-release-env\.sh/)
+  assert.match(source, /MAIN_VITE_WORKOS_CLIENT_ID=\$MAIN_VITE_WORKOS_CLIENT_ID/)
+  assert.match(source, /MAIN_VITE_INSPECTOR_API_BASE_URL=\$MAIN_VITE_INSPECTOR_API_BASE_URL/)
+  assert.doesNotMatch(source, /WORKOS_CLIENT_ID="\$\(grep "\^WORKOS_CLIENT_ID=/)
+  assert.doesNotMatch(source, /API_URL="\$\(grep "\^API_URL=/)
 })
 
 function runShell(command, env) {
