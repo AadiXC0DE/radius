@@ -332,7 +332,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                 </div>
 
                 <p className="sol-auth-gate__hint">
-                  <span>a verification code has been sent to</span>
+                  <span>A verification code has been sent to</span>
                   <span>{emailVerification.email}</span>
                 </p>
 
