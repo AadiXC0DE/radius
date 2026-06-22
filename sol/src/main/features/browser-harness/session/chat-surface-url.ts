@@ -13,4 +13,4 @@ export function isChatSurfaceUrl(raw: string | undefined): boolean {
 }
 
 export const CHAT_SURFACE_TARGET_ERROR =
-  'Browser harness cannot target the chat page. Use browser_navigate or browser.tabs.open({ background: true }) to create an agent browser target first.'
+  'Browser harness cannot target the chat page. Use browser_navigate or browser.tabs.open({ background: true, groupTitle }) to create an agent browser target first.'

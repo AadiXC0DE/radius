@@ -13,6 +13,7 @@ export type AgentBrowserSessionDisposeReason =
 
 export type CreateOwnedPageOptions = {
   url?: string
+  groupTitle?: string
   presentation?: AgentPagePresentation
 }
 
@@ -75,11 +76,10 @@ function parseWebContentsId(value: unknown): number | null {
 /**
  * One conversation's browser working set. `activePage` is THE target identity
  * for every browser tool call — there is no per-call resolution, no cache, and
- * owned agent pages are not cleared at turn end. Borrowed renderer-managed
- * pages are claimed user tabs and are released at turn end so their UI
- * indicator cannot linger. Otherwise, identity changes only when the agent
- * claims a different tab, the page is destroyed (self-heal: unbind, next call
- * re-seeds), or the session is disposed.
+ * renderer-managed pages are released at turn end so their claimed-tab chrome
+ * cannot linger. Borrowed user tabs are unbound; owned agent-created tabs are
+ * handed to the user without closing, while their live page stays selectable
+ * for this session until identity changes or the page is destroyed.
  */
 export class AgentBrowserSession {
   readonly key: string
@@ -112,13 +112,17 @@ export class AgentBrowserSession {
    * 3. Full-screen chat (hosting tab is the chat surface) or no usable host:
    *    create a main-owned page.
    */
-  async ensureActivePage(context: SolAgentHostBrowserHarnessContext | undefined): Promise<AgentPage> {
-    const { page } = await this.ensureActivePageWithInfo(context)
+  async ensureActivePage(
+    context: SolAgentHostBrowserHarnessContext | undefined,
+    options: CreateOwnedPageOptions = {},
+  ): Promise<AgentPage> {
+    const { page } = await this.ensureActivePageWithInfo(context, options)
     return page
   }
 
   async ensureActivePageWithInfo(
     context: SolAgentHostBrowserHarnessContext | undefined,
+    options: CreateOwnedPageOptions = {},
   ): Promise<{ page: AgentPage; created: boolean }> {
     if (this.disposed) {
       throw new Error('Browser session has been disposed; start a new conversation turn to browse.')
@@ -135,7 +139,7 @@ export class AgentBrowserSession {
       return { page: seeded, created: false }
     }
 
-    const created = await this.deps.createOwnedPage({}, context)
+    const created = await this.deps.createOwnedPage(options, context)
     if (this.disposed) {
       await this.discardPageAfterDisposal(created, context)
       throw new Error('Browser session was disposed while creating its page; start a new conversation turn to browse.')
@@ -218,13 +222,17 @@ export class AgentBrowserSession {
     }
   }
 
-  async releaseBorrowedRendererManagedPages(context?: SolAgentHostBrowserHarnessContext): Promise<number> {
+  async releaseAgentControlledTabsAtTurnEnd(context?: SolAgentHostBrowserHarnessContext): Promise<number> {
     const pages = this.listPages().filter((page) => (
-      page.kind === 'borrowed' &&
       page.rendererManaged
     ))
     for (const page of pages) {
-      await this.releasePage(page, { closeOwned: false }, context)
+      if (page.kind === 'borrowed') {
+        await this.releasePage(page, { closeOwned: false }, context)
+        continue
+      }
+      await this.deps.releaseRendererPage(page, { closeOwned: false }, context)
+      page.rendererManaged = false
     }
     return pages.length
   }

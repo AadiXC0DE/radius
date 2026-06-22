@@ -4212,8 +4212,10 @@ html, body, #app {
 
 .tabs-sidebar__tab::after,
 .tabs-sidebar__pinned-tab::after,
+.tabs-sidebar__group-row--header::after,
 .tab::after,
-.horizontal-pinned-tab::after {
+.horizontal-pinned-tab::after,
+.tab-group-run::after {
   content: '';
   position: absolute;
   inset: var(--agent-tab-claimed-inset, 0);
@@ -4233,8 +4235,10 @@ html, body, #app {
 
 .tabs-sidebar__tab[data-agent-claimed='true']::after,
 .tabs-sidebar__pinned-tab[data-agent-claimed='true']::after,
+.tabs-sidebar__group-row--header[data-collapsed='true'][data-agent-claimed='true']::after,
 .tab[data-agent-claimed='true']::after,
-.horizontal-pinned-tab[data-agent-claimed='true']::after {
+.horizontal-pinned-tab[data-agent-claimed='true']::after,
+.tab-group-run[data-collapsed='true'][data-agent-claimed='true']::after {
   border-color: var(--agent-tab-claimed-border-color, rgba(47, 125, 255, 0.24));
   box-shadow:
     0 0 0 1px rgba(47, 125, 255, 0.035),
@@ -4263,8 +4267,10 @@ html, body, #app {
 @media (prefers-reduced-motion: reduce) {
   .tabs-sidebar__tab[data-agent-claimed='true']::after,
   .tabs-sidebar__pinned-tab[data-agent-claimed='true']::after,
+  .tabs-sidebar__group-row--header[data-collapsed='true'][data-agent-claimed='true']::after,
   .tab[data-agent-claimed='true']::after,
-  .horizontal-pinned-tab[data-agent-claimed='true']::after {
+  .horizontal-pinned-tab[data-agent-claimed='true']::after,
+  .tab-group-run[data-collapsed='true'][data-agent-claimed='true']::after {
     animation: none;
     opacity: 0.48;
   }
