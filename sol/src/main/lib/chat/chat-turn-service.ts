@@ -941,7 +941,11 @@ export class ChatTurnService {
         ok: true,
         turnId: active.turnId,
         requestId: active.requestId,
-        activeTurnIndex: activeTurnIndexForRequest(active.request) ?? null,
+        // Mirror the index the journal persisted for this turn (createTurn
+        // defaults to 0 when the request omits one). Returning null here would
+        // leave a discovery-attached surface unable to record the turn's index,
+        // so a later resubmit prune could never evict its run.
+        activeTurnIndex: activeTurnIndexForRequest(active.request) ?? 0,
       }
     }
     return { ok: true, turnId: null }

@@ -300,6 +300,22 @@ export class SurfaceChatTurnRuntime {
       for (const turn of response.turns) {
         const activeTurnIndex = normalizeTurnIndex(turn.activeTurnIndex)
         if (activeTurnIndex !== null) this.turnIndexByTurnId.set(turn.turnId, activeTurnIndex)
+        // A resubmit hint can be recorded (via setVolatileInputs) before this
+        // async hydrate resolves — the hook forwards it synchronously right
+        // after beginConversation. In that window the hint's prune ran against
+        // an empty reducer, so honor the replacement boundary here too: skip
+        // any journaled turn at/after it except the replacement turn itself,
+        // otherwise a superseded turn whose row main hasn't dropped yet would
+        // resurface. Without a pending hint this is a no-op.
+        if (
+          this.activeTurnIdHint &&
+          this.activeTurnIndexHint !== null &&
+          turn.turnId !== this.activeTurnIdHint &&
+          activeTurnIndex !== null &&
+          activeTurnIndex >= this.activeTurnIndexHint
+        ) {
+          continue
+        }
         if (turn.events.length > 0) this.reducer.apply(turn.events, { isStreaming: false })
         if (turn.end) latestEnd = turn.end
       }
