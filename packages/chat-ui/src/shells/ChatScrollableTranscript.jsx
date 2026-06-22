@@ -26,6 +26,37 @@ import { formatDurationShort } from '../helpers/streamingTextUtils';
 import { fileContentFromToolContent, mergeToolResultDetails, toolContentToString } from '../helpers/toolViewUtils';
 import { buildChatHistoryString } from './copyChatHistory';
 import { setUserMessageEditingState } from './chatEditingStateCache';
+const CHAT_REVIEW_DIFF_DEBUG_RUN_ID = 'chat-review-diff-v1';
+const CHAT_REVIEW_DIFF_DEBUG_HYPOTHESIS_ID = 'review-last-turn-diff';
+function logChatReviewDiffTranscript(stage, detail = {}) {
+    if (typeof window === 'undefined')
+        return;
+    const debugWindow = window;
+    if (debugWindow.__BROWSER_SHELL_CHAT_REVIEW_DIFF_DEBUG_ENABLED__ !== true)
+        return;
+    console.info('[browser-shell:chat-review-diff-debug]', stage, detail);
+    const debugLog = debugWindow.browserShell?.debugLog;
+    if (typeof debugLog !== 'function')
+        return;
+    void debugLog({
+        runId: CHAT_REVIEW_DIFF_DEBUG_RUN_ID,
+        hypothesisId: CHAT_REVIEW_DIFF_DEBUG_HYPOTHESIS_ID,
+        location: `transcript:${stage}`,
+        message: stage,
+        data: {
+            level: 'info',
+            ...detail,
+        },
+    }).catch(() => { });
+}
+function fileChangeSummaryDebugDetails(files) {
+    return {
+        fileCount: files.length,
+        filePaths: files.map((file) => file.path).slice(0, 25),
+        additions: files.reduce((total, file) => total + file.additions, 0),
+        deletions: files.reduce((total, file) => total + file.deletions, 0),
+    };
+}
 const STICKY_TRANSCRIPT_MASK_DEFAULT_HEIGHT = 39;
 const STICKY_TRANSCRIPT_MASK_TOP_OVERSCAN = 10;
 const STICKY_TRANSCRIPT_MASK_BOTTOM_OVERHANG = 2;
@@ -537,23 +568,68 @@ const FileDeltaText = ({ additions = 0, deletions = 0 }) => (<span className="in
 const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabled = false }) => {
     const additions = React.useMemo(() => files.reduce((total, file) => total + file.additions, 0), [files]);
     const deletions = React.useMemo(() => files.reduce((total, file) => total + file.deletions, 0), [files]);
+    const reviewDisabled = actionsDisabled || !onReviewFileChanges;
+    const reviewDisabledReason = actionsDisabled
+        ? 'actions-disabled'
+        : !onReviewFileChanges
+            ? 'missing-review-handler'
+            : null;
     const actionContext = React.useMemo(() => ({ run, turnId: run.turnId, files, additions, deletions }), [additions, deletions, files, run]);
+    React.useEffect(() => {
+        logChatReviewDiffTranscript('review-button-state', {
+            runId: run.runId,
+            turnId: run.turnId ?? null,
+            ...fileChangeSummaryDebugDetails(files),
+            hasReviewHandler: Boolean(onReviewFileChanges),
+            actionsDisabled,
+            disabled: reviewDisabled,
+            disabledReason: reviewDisabledReason,
+            buttonCount: files.length + 2,
+        });
+    }, [
+        actionsDisabled,
+        files,
+        onReviewFileChanges,
+        reviewDisabled,
+        reviewDisabledReason,
+        run.runId,
+        run.turnId,
+    ]);
     const handleReview = React.useCallback(() => {
+        logChatReviewDiffTranscript('review-button-click', {
+            source: 'summary',
+            runId: run.runId,
+            turnId: run.turnId ?? null,
+            ...fileChangeSummaryDebugDetails(files),
+            disabled: reviewDisabled,
+            disabledReason: reviewDisabledReason,
+        });
         void onReviewFileChanges?.(actionContext);
-    }, [actionContext, onReviewFileChanges]);
+    }, [actionContext, files, onReviewFileChanges, reviewDisabled, reviewDisabledReason, run.runId, run.turnId]);
     const handleReviewFile = React.useCallback((file) => {
+        logChatReviewDiffTranscript('review-button-click', {
+            source: 'file-row',
+            runId: run.runId,
+            turnId: run.turnId ?? null,
+            selectedFilePath: file.path,
+            selectedFileAdditions: file.additions,
+            selectedFileDeletions: file.deletions,
+            ...fileChangeSummaryDebugDetails(files),
+            disabled: reviewDisabled,
+            disabledReason: reviewDisabledReason,
+        });
         void onReviewFileChanges?.({
             ...actionContext,
             selectedFile: file,
             selectedFilePath: file.path,
         });
-    }, [actionContext, onReviewFileChanges]);
+    }, [actionContext, files, onReviewFileChanges, reviewDisabled, reviewDisabledReason, run.runId, run.turnId]);
     if (files.length === 0)
         return null;
     const totalLabel = `Edited ${pluralFiles(files.length)}`;
     return (<div data-streaming-style-part="files-changed-summary" className="overflow-hidden rounded-lg border border-neutral-200 bg-white text-sm leading-5 text-neutral-900 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100">
       <div data-streaming-style-part="files-changed-summary-header" className="group/files-changed-header flex min-h-14 cursor-default select-none items-center justify-between gap-3 border-b border-neutral-200 px-3 py-2 transition-colors hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-white/5">
-        <button type="button" data-streaming-style-part="files-changed-summary-trigger" className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-none bg-transparent p-0 text-left text-current disabled:cursor-default" disabled={actionsDisabled || !onReviewFileChanges} onClick={handleReview} aria-label="Review file changes">
+        <button type="button" data-streaming-style-part="files-changed-summary-trigger" className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-none bg-transparent p-0 text-left text-current disabled:cursor-default" disabled={reviewDisabled} onClick={handleReview} aria-label="Review file changes">
           <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-neutral-50 text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
             <FileDiff className="size-5" strokeWidth={1.8}/>
           </div>
@@ -575,7 +651,7 @@ const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabl
           </div>
         </button>
         <div className="flex shrink-0 items-center gap-4 text-neutral-900 dark:text-neutral-100">
-          <button type="button" data-streaming-style-part="files-changed-review" className="inline-flex min-h-7 items-center rounded-lg border border-neutral-200 bg-white px-2.5 text-sm leading-5 text-current shadow-[0_1px_1px_rgba(0,0,0,0.03)] transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-35 dark:border-neutral-800 dark:bg-neutral-950 dark:hover:bg-neutral-900" disabled={actionsDisabled || !onReviewFileChanges} onClick={handleReview} aria-label="Review file changes">
+          <button type="button" data-streaming-style-part="files-changed-review" className="inline-flex min-h-7 items-center rounded-lg border border-neutral-200 bg-white px-2.5 text-sm leading-5 text-current shadow-[0_1px_1px_rgba(0,0,0,0.03)] transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-35 dark:border-neutral-800 dark:bg-neutral-950 dark:hover:bg-neutral-900" disabled={reviewDisabled} onClick={handleReview} aria-label="Review file changes">
             <span>Review</span>
           </button>
         </div>
@@ -583,7 +659,7 @@ const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabl
 
       <div>
         {files.map((file) => (<div key={file.path} className="border-b border-neutral-200 last:border-b-0 dark:border-neutral-800">
-            <button type="button" data-streaming-style-part="files-changed-row" className="flex min-h-9 w-full min-w-0 items-center justify-between gap-3 border-none bg-transparent px-3 text-left text-sm leading-5 text-neutral-900 transition-colors hover:bg-neutral-50 disabled:cursor-default disabled:hover:bg-transparent dark:text-neutral-100 dark:hover:bg-white/5" disabled={actionsDisabled || !onReviewFileChanges} onClick={() => handleReviewFile(file)} aria-label={`Review changes in ${file.path}`}>
+            <button type="button" data-streaming-style-part="files-changed-row" className="flex min-h-9 w-full min-w-0 items-center justify-between gap-3 border-none bg-transparent px-3 text-left text-sm leading-5 text-neutral-900 transition-colors hover:bg-neutral-50 disabled:cursor-default disabled:hover:bg-transparent dark:text-neutral-100 dark:hover:bg-white/5" disabled={reviewDisabled} onClick={() => handleReviewFile(file)} aria-label={`Review changes in ${file.path}`}>
               <span data-streaming-style-part="files-changed-file" className="min-w-0 truncate">
                 {file.path}
               </span>
@@ -726,7 +802,42 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
     const hasErrorWorkItem = workEntries.some((entry) => entry.agentItem.kind === 'error');
     const hasCompactionBoundary = finalEntries.some((entry) => isContextCompactionItem(entry.agentItem));
     const fileChanges = React.useMemo(() => collectFileChanges(item.entry.items), [item.entry.items]);
-    const fileChangeSummary = hasFinalText && fileChanges.length > 0
+    const reviewSummaryAvailable = hasFinalText && fileChanges.length > 0;
+    React.useEffect(() => {
+        if (!isLastAgentRun && fileChanges.length === 0)
+            return;
+        const hasReviewHandler = isLastAgentRun && Boolean(onReviewFileChanges);
+        logChatReviewDiffTranscript('review-summary-state', {
+            runId: item.entry.runId,
+            turnId: item.entry.turnId ?? null,
+            itemKey,
+            isLastAgentRun,
+            isStreaming,
+            hasFinalText,
+            ...fileChangeSummaryDebugDetails(fileChanges),
+            available: reviewSummaryAvailable,
+            enabled: reviewSummaryAvailable && hasReviewHandler && !fileChangeSummaryActionsDisabled,
+            hasReviewHandler,
+            actionsDisabled: Boolean(fileChangeSummaryActionsDisabled),
+            hiddenReason: reviewSummaryAvailable
+                ? null
+                : !hasFinalText
+                    ? 'waiting-for-final-text'
+                    : 'no-file-changes',
+        });
+    }, [
+        fileChangeSummaryActionsDisabled,
+        fileChanges,
+        hasFinalText,
+        isLastAgentRun,
+        isStreaming,
+        item.entry.runId,
+        item.entry.turnId,
+        itemKey,
+        onReviewFileChanges,
+        reviewSummaryAvailable,
+    ]);
+    const fileChangeSummary = reviewSummaryAvailable
         ? (<div key={`${itemKey}-files-changed`} className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 'pb-3 pt-1', dimmedClasses)} style={dimmedStyle}>
           <FileChangesSummaryCard run={item.entry} files={fileChanges} onUndoFileChanges={isLastAgentRun ? onUndoFileChanges : undefined} onReviewFileChanges={isLastAgentRun ? onReviewFileChanges : undefined} actionsDisabled={fileChangeSummaryActionsDisabled}/>
         </div>)

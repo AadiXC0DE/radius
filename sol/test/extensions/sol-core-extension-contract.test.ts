@@ -362,6 +362,37 @@ test('Sol core surface URLs round-trip chat, terminal, and diffs payloads', () =
   assert.equal(parseSolCoreExtensionSurfaceUrl(diffUrl)?.surfaceName, 'diffs')
 })
 
+test('project git diff URLs can carry fallback last-turn files', () => {
+  const diffUrl = buildSolCoreProjectGitDiffPageUrl({
+    projectPath: '/repo/app',
+    projectLabel: 'App',
+    initialFilePath: 'src/index.ts',
+    turnFiles: [{
+      path: 'src/index.ts',
+      additions: 2,
+      deletions: 1,
+      diffContent: '@@ -1,1 +1,2 @@\n-old\n+new\n+line\n',
+      firstChangedLine: 1,
+    }],
+  })
+
+  assert.deepEqual(parseProjectGitDiffPageUrl(diffUrl), {
+    projectPath: '/repo/app',
+    projectLabel: 'App',
+    initialFilePath: 'src/index.ts',
+    turnId: null,
+    turnFiles: [{
+      path: 'src/index.ts',
+      additions: 2,
+      deletions: 1,
+      diffContent: '@@ -1,1 +1,2 @@\n-old\n+new\n+line\n',
+      firstChangedLine: 1,
+    }],
+    mode: null,
+    baseBranch: null,
+  })
+})
+
 test('Sol core surface instance metadata records host-owned surface authority', () => {
   const url = buildSolCoreProjectGitDiffPageUrl({
     projectPath: '/repo/app',

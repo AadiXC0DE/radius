@@ -49,6 +49,55 @@ import type { SessionLifecycleLike } from '../UserMessage/UserMessage.types'
 import { buildChatHistoryString } from './copyChatHistory'
 import { setUserMessageEditingState } from './chatEditingStateCache'
 
+type ChatReviewDiffDebugWindow = Window & {
+  browserShell?: {
+    debugLog?: (payload: {
+      runId: string
+      hypothesisId: string
+      location: string
+      message: string
+      data: Record<string, unknown>
+    }) => Promise<boolean>
+  }
+  __BROWSER_SHELL_CHAT_REVIEW_DIFF_DEBUG_ENABLED__?: boolean
+}
+
+const CHAT_REVIEW_DIFF_DEBUG_RUN_ID = 'chat-review-diff-v1'
+const CHAT_REVIEW_DIFF_DEBUG_HYPOTHESIS_ID = 'review-last-turn-diff'
+
+function logChatReviewDiffTranscript(stage: string, detail: Record<string, unknown> = {}): void {
+  if (typeof window === 'undefined') return
+  const debugWindow = window as ChatReviewDiffDebugWindow
+  if (debugWindow.__BROWSER_SHELL_CHAT_REVIEW_DIFF_DEBUG_ENABLED__ !== true) return
+  console.info('[browser-shell:chat-review-diff-debug]', stage, detail)
+  const debugLog = debugWindow.browserShell?.debugLog
+  if (typeof debugLog !== 'function') return
+  void debugLog({
+    runId: CHAT_REVIEW_DIFF_DEBUG_RUN_ID,
+    hypothesisId: CHAT_REVIEW_DIFF_DEBUG_HYPOTHESIS_ID,
+    location: `transcript:${stage}`,
+    message: stage,
+    data: {
+      level: 'info',
+      ...detail,
+    },
+  }).catch(() => {})
+}
+
+function fileChangeSummaryDebugDetails(files: ChatFileChangeSummaryFile[]): {
+  fileCount: number
+  filePaths: string[]
+  additions: number
+  deletions: number
+} {
+  return {
+    fileCount: files.length,
+    filePaths: files.map((file) => file.path).slice(0, 25),
+    additions: files.reduce((total, file) => total + file.additions, 0),
+    deletions: files.reduce((total, file) => total + file.deletions, 0),
+  }
+}
+
 // ----------------------------------------------------------------------------
 // Public API
 // ----------------------------------------------------------------------------
@@ -898,22 +947,68 @@ const FileChangesSummaryCard: React.FC<{
 }> = ({ run, files, onReviewFileChanges, actionsDisabled = false }) => {
   const additions = React.useMemo(() => files.reduce((total, file) => total + file.additions, 0), [files])
   const deletions = React.useMemo(() => files.reduce((total, file) => total + file.deletions, 0), [files])
+  const reviewDisabled = actionsDisabled || !onReviewFileChanges
+  const reviewDisabledReason = actionsDisabled
+    ? 'actions-disabled'
+    : !onReviewFileChanges
+      ? 'missing-review-handler'
+      : null
   const actionContext = React.useMemo<ChatFileChangeSummaryActionContext>(
     () => ({ run, turnId: run.turnId, files, additions, deletions }),
     [additions, deletions, files, run],
   )
 
+  React.useEffect(() => {
+    logChatReviewDiffTranscript('review-button-state', {
+      runId: run.runId,
+      turnId: run.turnId ?? null,
+      ...fileChangeSummaryDebugDetails(files),
+      hasReviewHandler: Boolean(onReviewFileChanges),
+      actionsDisabled,
+      disabled: reviewDisabled,
+      disabledReason: reviewDisabledReason,
+      buttonCount: files.length + 2,
+    })
+  }, [
+    actionsDisabled,
+    files,
+    onReviewFileChanges,
+    reviewDisabled,
+    reviewDisabledReason,
+    run.runId,
+    run.turnId,
+  ])
+
   const handleReview = React.useCallback(() => {
+    logChatReviewDiffTranscript('review-button-click', {
+      source: 'summary',
+      runId: run.runId,
+      turnId: run.turnId ?? null,
+      ...fileChangeSummaryDebugDetails(files),
+      disabled: reviewDisabled,
+      disabledReason: reviewDisabledReason,
+    })
     void onReviewFileChanges?.(actionContext)
-  }, [actionContext, onReviewFileChanges])
+  }, [actionContext, files, onReviewFileChanges, reviewDisabled, reviewDisabledReason, run.runId, run.turnId])
 
   const handleReviewFile = React.useCallback((file: ChatFileChangeSummaryFile) => {
+    logChatReviewDiffTranscript('review-button-click', {
+      source: 'file-row',
+      runId: run.runId,
+      turnId: run.turnId ?? null,
+      selectedFilePath: file.path,
+      selectedFileAdditions: file.additions,
+      selectedFileDeletions: file.deletions,
+      ...fileChangeSummaryDebugDetails(files),
+      disabled: reviewDisabled,
+      disabledReason: reviewDisabledReason,
+    })
     void onReviewFileChanges?.({
       ...actionContext,
       selectedFile: file,
       selectedFilePath: file.path,
     })
-  }, [actionContext, onReviewFileChanges])
+  }, [actionContext, files, onReviewFileChanges, reviewDisabled, reviewDisabledReason, run.runId, run.turnId])
 
   if (files.length === 0) return null
 
@@ -932,7 +1027,7 @@ const FileChangesSummaryCard: React.FC<{
           type="button"
           data-streaming-style-part="files-changed-summary-trigger"
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-none bg-transparent p-0 text-left text-current disabled:cursor-default"
-          disabled={actionsDisabled || !onReviewFileChanges}
+          disabled={reviewDisabled}
           onClick={handleReview}
           aria-label="Review file changes"
         >
@@ -965,7 +1060,7 @@ const FileChangesSummaryCard: React.FC<{
             type="button"
             data-streaming-style-part="files-changed-review"
             className="inline-flex min-h-7 items-center rounded-lg border border-neutral-200 bg-white px-2.5 text-sm leading-5 text-current shadow-[0_1px_1px_rgba(0,0,0,0.03)] transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-35 dark:border-neutral-800 dark:bg-neutral-950 dark:hover:bg-neutral-900"
-            disabled={actionsDisabled || !onReviewFileChanges}
+            disabled={reviewDisabled}
             onClick={handleReview}
             aria-label="Review file changes"
           >
@@ -984,7 +1079,7 @@ const FileChangesSummaryCard: React.FC<{
               type="button"
               data-streaming-style-part="files-changed-row"
               className="flex min-h-9 w-full min-w-0 items-center justify-between gap-3 border-none bg-transparent px-3 text-left text-sm leading-5 text-neutral-900 transition-colors hover:bg-neutral-50 disabled:cursor-default disabled:hover:bg-transparent dark:text-neutral-100 dark:hover:bg-white/5"
-              disabled={actionsDisabled || !onReviewFileChanges}
+              disabled={reviewDisabled}
               onClick={() => handleReviewFile(file)}
               aria-label={`Review changes in ${file.path}`}
             >
@@ -1306,8 +1401,43 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   const hasErrorWorkItem = workEntries.some((entry) => entry.agentItem.kind === 'error')
   const hasCompactionBoundary = finalEntries.some((entry) => isContextCompactionItem(entry.agentItem))
   const fileChanges = React.useMemo(() => collectFileChanges(item.entry.items), [item.entry.items])
+  const reviewSummaryAvailable = hasFinalText && fileChanges.length > 0
 
-  const fileChangeSummary = hasFinalText && fileChanges.length > 0
+  React.useEffect(() => {
+    if (!isLastAgentRun && fileChanges.length === 0) return
+    const hasReviewHandler = isLastAgentRun && Boolean(onReviewFileChanges)
+    logChatReviewDiffTranscript('review-summary-state', {
+      runId: item.entry.runId,
+      turnId: item.entry.turnId ?? null,
+      itemKey,
+      isLastAgentRun,
+      isStreaming,
+      hasFinalText,
+      ...fileChangeSummaryDebugDetails(fileChanges),
+      available: reviewSummaryAvailable,
+      enabled: reviewSummaryAvailable && hasReviewHandler && !fileChangeSummaryActionsDisabled,
+      hasReviewHandler,
+      actionsDisabled: Boolean(fileChangeSummaryActionsDisabled),
+      hiddenReason: reviewSummaryAvailable
+        ? null
+        : !hasFinalText
+          ? 'waiting-for-final-text'
+          : 'no-file-changes',
+    })
+  }, [
+    fileChangeSummaryActionsDisabled,
+    fileChanges,
+    hasFinalText,
+    isLastAgentRun,
+    isStreaming,
+    item.entry.runId,
+    item.entry.turnId,
+    itemKey,
+    onReviewFileChanges,
+    reviewSummaryAvailable,
+  ])
+
+  const fileChangeSummary = reviewSummaryAvailable
     ? (
         <div
           key={`${itemKey}-files-changed`}

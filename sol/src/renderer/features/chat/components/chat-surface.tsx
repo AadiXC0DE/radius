@@ -174,6 +174,66 @@ const VISIBLE_CHAT_INITIAL_AGENT_TAIL_TURNS = 12
 const VISIBLE_CHAT_DEFERRED_AGENT_BATCH_SIZE = 4
 const VISIBLE_CHAT_DEFERRED_AGENT_BATCH_DELAY_MS = 80
 
+function isDebugRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+}
+
+function debugString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim().length > 0 ? value : null
+}
+
+function summarizeAgentRunForReviewDebug(run: unknown): Record<string, unknown> | null {
+  if (!isDebugRecord(run)) return null
+  const items = Array.isArray(run.items) ? run.items : []
+  const itemKinds: string[] = []
+  const toolStatuses: string[] = []
+  let assistantTextSegments = 0
+  let finalAssistantTextSegments = 0
+  let toolItems = 0
+  let fileLikeToolItems = 0
+
+  const visitItem = (item: unknown): void => {
+    if (!isDebugRecord(item)) return
+    const kind = debugString(item.kind) ?? 'unknown'
+    if (itemKinds.length < 20) itemKinds.push(kind)
+
+    if (kind === 'assistant') {
+      const text = debugString(item.text)
+      if (text) assistantTextSegments += 1
+      if (item.isFinal === true && text) finalAssistantTextSegments += 1
+    }
+
+    if (kind === 'tool') {
+      toolItems += 1
+      const toolName = debugString(item.toolName)
+      const label = debugString(item.label)
+      const status = debugString(item.status)
+      if (status && toolStatuses.length < 20) toolStatuses.push(status)
+      if (/(edit|write|patch|replace|file)/i.test(`${toolName ?? ''} ${label ?? ''}`)) {
+        fileLikeToolItems += 1
+      }
+    }
+
+    if (Array.isArray(item.items)) {
+      item.items.forEach(visitItem)
+    }
+  }
+
+  items.forEach(visitItem)
+
+  return {
+    runId: debugString(run.runId),
+    turnId: debugString(run.turnId),
+    itemCount: items.length,
+    itemKinds,
+    assistantTextSegments,
+    finalAssistantTextSegments,
+    toolItems,
+    fileLikeToolItems,
+    toolStatuses,
+  }
+}
+
 function getDocumentVisible(): boolean {
   return typeof document === 'undefined' ? true : document.visibilityState !== 'hidden'
 }
@@ -202,6 +262,7 @@ interface ChatSurfaceProps {
   conversationIdentity?: ActiveConversationIdentity | null
   fadeOutContent?: boolean
   presentation?: 'default' | 'fullscreen'
+  scrollToBottomOnMount?: boolean
   showBranchControls?: boolean
 }
 
@@ -210,6 +271,7 @@ export function ChatSurface({
   conversationIdentity,
   fadeOutContent = false,
   presentation = 'default',
+  scrollToBottomOnMount = true,
   showBranchControls = true,
 }: ChatSurfaceProps) {
   return (
@@ -218,6 +280,7 @@ export function ChatSurface({
       conversationIdentity={conversationIdentity}
       fadeOutContent={fadeOutContent}
       presentation={presentation}
+      scrollToBottomOnMount={scrollToBottomOnMount}
       showBranchControls={showBranchControls}
     />
   )
@@ -228,6 +291,7 @@ export function ShellChatSurfaceAdapter({
   conversationIdentity,
   fadeOutContent = false,
   presentation = 'default',
+  scrollToBottomOnMount = true,
   showBranchControls = true,
 }: ChatSurfaceProps) {
   const { activeConversation } = useChatConversations()
@@ -244,6 +308,7 @@ export function ShellChatSurfaceAdapter({
         className,
         fadeOutContent,
         presentation,
+        scrollToBottomOnMount,
         showBranchControls,
       }}
     />
@@ -255,6 +320,7 @@ interface ShellChatSurfaceController {
   className?: string
   fadeOutContent: boolean
   presentation: 'default' | 'fullscreen'
+  scrollToBottomOnMount: boolean
   showBranchControls: boolean
 }
 
@@ -336,6 +402,7 @@ function ShellChatSurfaceControllerHost({
     className,
     fadeOutContent,
     presentation,
+    scrollToBottomOnMount,
     showBranchControls,
   } = controller
   const host = useBrowserShellChatHost()
@@ -640,7 +707,7 @@ function ShellChatSurfaceControllerHost({
       })
       return
     }
-    if (!turnId) {
+    if (!turnId && context.files.length === 0) {
       warnChatReviewDiff('review:missing-turn-id', {
         targetProjectPath: reviewDiffTarget.projectPath,
         targetSource: reviewDiffTarget.source,
@@ -654,6 +721,7 @@ function ShellChatSurfaceControllerHost({
       projectLabel: reviewDiffTarget.projectLabel,
       initialFilePath: context.selectedFilePath,
       turnId,
+      turnFiles: context.files,
     })
     debugChatReviewDiff('review:open-split', {
       diffUrl,
@@ -729,6 +797,35 @@ function ShellChatSurfaceControllerHost({
   const isSyntheticMarkdownStreaming = Boolean(syntheticMarkdownStream.agentRuns)
   const displayedIsStreaming = isSyntheticMarkdownStreaming ? syntheticMarkdownStream.isStreaming : isStreaming
   const transcriptIsStreaming = isDocumentVisible ? displayedIsStreaming : false
+  const latestDisplayedAgentRun = displayedAgentRuns[displayedAgentRuns.length - 1]
+  const previousReviewSurfaceDebugKeyRef = React.useRef<string | null>(null)
+  React.useEffect(() => {
+    const latestRunSummary = summarizeAgentRunForReviewDebug(latestDisplayedAgentRun)
+    const state = {
+      activeConversationId: activeConversation.conversation.id,
+      activeBrowserTabId: activeConversation.browserTabId,
+      isDocumentVisible,
+      mode,
+      presentation: layoutPresentation,
+      isStreaming,
+      displayedIsStreaming,
+      transcriptIsStreaming,
+      isSyntheticMarkdownStreaming,
+      canOpenReviewDiff,
+      hasReviewHandler: canOpenReviewDiff,
+      targetProjectPath: reviewDiffTarget?.projectPath ?? null,
+      targetProjectLabel: reviewDiffTarget?.projectLabel ?? null,
+      targetSource: reviewDiffTarget?.source ?? null,
+      userMessageCount: displayedUserMessageEntries.length,
+      displayedAgentRunCount: displayedAgentRuns.length,
+      transcriptAgentRunCount: transcriptAgentRuns.length,
+      latestRun: latestRunSummary,
+    }
+    const key = JSON.stringify(state)
+    if (previousReviewSurfaceDebugKeyRef.current === key) return
+    previousReviewSurfaceDebugKeyRef.current = key
+    debugChatReviewDiff('surface:review-state', state)
+  })
   const transcriptRenderWindow = !isDocumentVisible && displayedUserMessageEntries.length > BACKGROUND_CHAT_RENDER_WINDOW_TURNS
     ? {
         maxTurnGroups: BACKGROUND_CHAT_RENDER_WINDOW_TURNS,

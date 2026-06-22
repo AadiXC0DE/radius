@@ -40,6 +40,9 @@ import {
 
 const BRIDGE_ATTACH_ATTEMPTS = 40
 const BRIDGE_ATTACH_RETRY_MS = 50
+const PROJECT_GIT_DIFF_DEBUG_ENABLED =
+  import.meta.env?.VITE_INSPECTOR_PROJECT_GIT_TRACE === '1' ||
+  import.meta.env?.VITE_INSPECTOR_PROJECT_GIT_DIFF_DEBUG === '1'
 
 export type { SolCoreHostApiPathKind } from './host-api-capabilities'
 export { isSolCoreHostApiPathAllowedForSurface } from './host-api-capabilities'
@@ -178,6 +181,7 @@ function summarizeSolCoreApiValue(value: unknown): Record<string, unknown> {
 }
 
 function logDiffDebug(event: string, detail: Record<string, unknown> = {}): void {
+  if (!PROJECT_GIT_DIFF_DEBUG_ENABLED) return
   console.info('[project-git:diff-debug]', event, detail)
   void window.browserShell?.debugLog?.({
     runId: 'project-git-diff-restore-v2',

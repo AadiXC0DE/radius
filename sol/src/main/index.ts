@@ -1897,6 +1897,9 @@ function registerSettingsHandlers(): void {
 }
 
 const BROWSER_SHELL_DEBUG_LOG_PORT = Number(process.env.SOL_DEBUG_LOG_PORT || 0)
+const CHAT_SEND_DEBUG_ENABLED =
+  process.env.SOL_CHAT_DEBUG === '1' ||
+  process.env.SOL_CHAT_SEND_DEBUG === '1'
 
 let workOSAuthRoutingReady = false
 const pendingWorkOSAuthCallbackUrls: string[] = []
@@ -1916,6 +1919,7 @@ function recordBrowserShellDebugLog(payload: BrowserShellDebugLogPayload): void 
 }
 
 function recordChatSendDebugEvent(event: string, detail: Record<string, unknown> = {}): void {
+  if (!CHAT_SEND_DEBUG_ENABLED) return
   console.info('[browser-shell:chat-send-debug]', event, detail)
 }
 
@@ -2246,8 +2250,19 @@ function startBrowserShellDebugLogServer(): void {
     })
     response.end(payload)
   })
+  browserShellDebugLogServer.on('listening', () => {
+    console.info('[browser-shell:debug-log] listening', {
+      port: BROWSER_SHELL_DEBUG_LOG_PORT,
+    })
+  })
+  browserShellDebugLogServer.on('error', (error) => {
+    console.warn('[browser-shell:debug-log] failed to listen', {
+      port: BROWSER_SHELL_DEBUG_LOG_PORT,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    browserShellDebugLogServer = null
+  })
   browserShellDebugLogServer.listen(BROWSER_SHELL_DEBUG_LOG_PORT, '127.0.0.1')
-  browserShellDebugLogServer.on('error', () => {})
 }
 
 function registerPwaHandlers(): void {

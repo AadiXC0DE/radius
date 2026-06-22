@@ -138,6 +138,15 @@ export interface ChatPageSurfaceSnapshot {
   git: ChatPageGitSnapshot
 }
 
+export interface ChatPageReviewDiffFile {
+  path: string
+  additions: number
+  deletions: number
+  displayDiffContent?: string | null
+  diffContent?: string | null
+  firstChangedLine?: number | null
+}
+
 export interface ChatPageVisibilityStatePayload {
   browserTabId: number
   active: boolean
@@ -190,6 +199,15 @@ export type ChatPageCommand =
   | { type: 'update-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
   | { type: 'generate-title'; chatId: string; userMessage: string }
   | { type: 'set-draft'; chatId: string; value: string }
+  | {
+      type: 'open-review-diff'
+      chatId: string
+      projectPath: string | null
+      projectLabel?: string | null
+      turnId?: string | null
+      initialFilePath?: string | null
+      files: ChatPageReviewDiffFile[]
+    }
   | { type: 'permission-reply'; payload: BrowserShellPermissionReplyPayload }
   | { type: 'open-settings'; section?: 'chat' | string }
 

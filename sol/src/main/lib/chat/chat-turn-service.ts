@@ -73,6 +73,10 @@ import {
   persistChatTurnStartedHistory,
 } from './chat-turn-history-sync'
 
+const CHAT_SEND_DEBUG_ENABLED =
+  process.env.SOL_CHAT_DEBUG === '1' ||
+  process.env.SOL_CHAT_SEND_DEBUG === '1'
+
 const HEARTBEAT_INTERVAL_MS = 15_000
 
 function requestHasUserInput(request: BrowserShellChatTurnStartRequest): boolean {
@@ -143,6 +147,7 @@ function shouldStartMemoryTaskForTurn(request: BrowserShellChatTurnStartRequest)
 }
 
 function logChatSendDebug(stage: string, detail: Record<string, unknown> = {}): void {
+  if (!CHAT_SEND_DEBUG_ENABLED) return
   console.info('[browser-shell:chat-send-debug]', stage, detail)
 }
 
