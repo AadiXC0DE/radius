@@ -288,6 +288,59 @@
   text-transform: uppercase;
 }
 
+.sol-auth-gate__title-row {
+  position: relative;
+  display: grid;
+  min-height: 32px;
+  align-items: center;
+}
+
+.sol-auth-gate__title-row .sol-auth-gate__title {
+  margin-bottom: 0;
+}
+
+.sol-auth-gate__back-button {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  display: inline-flex;
+  width: 32px;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgb(0 0 0 / 0.48);
+  transform: translateY(-50%);
+}
+
+.sol-auth-gate__back-button:hover:not(:disabled) {
+  background: rgb(0 0 0 / 0.04);
+  color: rgb(0 0 0 / 0.72);
+}
+
+.sol-auth-gate__back-button:focus-visible {
+  outline: 2px solid rgb(var(--sol-color-sky-rgb) / 0.76);
+  outline-offset: 2px;
+}
+
+.sol-auth-gate__back-button:disabled {
+  cursor: default;
+  opacity: 0.54;
+}
+
+.sol-auth-gate__hint {
+  display: grid;
+  min-width: 0;
+  margin: -2px 0 4px;
+  overflow-wrap: anywhere;
+  color: rgb(0 0 0 / 0.58);
+  font-size: 0.875rem;
+  line-height: 1.35;
+  text-align: center;
+}
+
 .sol-auth-gate__card {
   display: grid;
   width: 100%;
@@ -304,6 +357,10 @@
   min-height: 300px;
   align-content: end;
   gap: 12px;
+}
+
+.sol-auth-gate__card[data-auth-step='verify-email'] .sol-auth-gate__credential-stack {
+  align-content: start;
 }
 
 .sol-auth-gate__lower {
