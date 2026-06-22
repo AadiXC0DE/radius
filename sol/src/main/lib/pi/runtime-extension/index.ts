@@ -18,6 +18,7 @@ import {
 import { readBrowserHarnessContext, runtimeChatMode } from './runtime-options.ts'
 import { isSafePlanCommand } from './policies/destructive-bash.ts'
 import {
+  AGENT_BEHAVIOR_INSTRUCTIONS,
   BROWSER_HARNESS_CONTEXT_CUSTOM_TYPE,
   BROWSER_HARNESS_CONTEXT_MESSAGE,
   PLAN_MODE_CONTEXT_CUSTOM_TYPE,
@@ -262,6 +263,16 @@ function inspectorRuntimeSettings(pi: PiHost): void {
       return systemPrompt ? { systemPrompt } : undefined
     }
 
+    // For the interactive coding agent, append our behavior instructions
+    // (preamble + progress updates) on top of the (optionally skills-rewritten)
+    // base prompt. Fall back to the original prompt when the skills rewrite is a
+    // no-op so the instructions are always present.
+    const baseSystemPrompt = systemPrompt ?? (typeof event.systemPrompt === 'string' ? event.systemPrompt : undefined)
+    const codingSystemPrompt =
+      typeof baseSystemPrompt === 'string'
+        ? [baseSystemPrompt.trimEnd(), AGENT_BEHAVIOR_INSTRUCTIONS].filter(Boolean).join('\n\n')
+        : undefined
+
     const planModeEnabled = runtimeChatMode() === 'plan'
     pi.setActiveTools(
       planModeEnabled
@@ -270,7 +281,7 @@ function inspectorRuntimeSettings(pi: PiHost): void {
     )
     if (!planModeEnabled) {
       return {
-        ...(systemPrompt ? { systemPrompt } : {}),
+        ...(codingSystemPrompt ? { systemPrompt: codingSystemPrompt } : {}),
         message: {
           customType: BROWSER_HARNESS_CONTEXT_CUSTOM_TYPE,
           content: BROWSER_HARNESS_CONTEXT_MESSAGE,
@@ -280,7 +291,7 @@ function inspectorRuntimeSettings(pi: PiHost): void {
     }
 
     return {
-      ...(systemPrompt ? { systemPrompt } : {}),
+      ...(codingSystemPrompt ? { systemPrompt: codingSystemPrompt } : {}),
       message: {
         customType: PLAN_MODE_CONTEXT_CUSTOM_TYPE,
         content: PLAN_MODE_CONTEXT_MESSAGE,
