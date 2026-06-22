@@ -70,7 +70,10 @@ import {
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
 import { GRAPHITE_LOADER_FALLBACK } from '@renderer/features/profiles/lib/profile-frame-style'
 import { DEFAULT_PROFILE_COLOR_ID, resolveProfileColor } from '@shared/profiles/palette'
-import { buildSolCoreTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
+import {
+  buildSolCoreProjectGitDiffPageUrl,
+  buildSolCoreTerminalPopoutPageUrl,
+} from '@shared/internal-pages/urls'
 import {
   isPiCodexIntelligenceLevel,
   isPiCodexSpeed,
@@ -84,9 +87,10 @@ import {
   speedOptionsForPiRuntimeModel,
 } from '@shared/pi/codex-models'
 import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
+import { resolveChatReviewDiffTarget } from '@shared/chat/review-diff-target'
 import { ProjectTerminalDock } from '@renderer/features/terminal/project-terminal-dock'
 import { useChatProjectTerminalDock } from '@renderer/features/chat/hooks/use-chat-project-terminal-dock'
-import { useOptionalProjectGitDiffDock } from '@renderer/features/project-git/diff/components/project-git-diff-dock'
+import { debugChatReviewDiff, warnChatReviewDiff } from '@renderer/features/chat/debug/chat-review-diff-debug-log'
 
 import { AgentItemRenderer } from './agent-item-renderer'
 import { CitationSourceProvider } from './citation-source-context'
@@ -507,20 +511,131 @@ function ShellChatSurfaceControllerHost({
     projectPath: chatContext.identity.projectPath,
     scopeId: activeConversation.scopeId,
   })
-  const diffDock = useOptionalProjectGitDiffDock()
-  const canOpenReviewDiffDrawer = isFullscreen && Boolean(diffDock?.canOpen)
-  const handleReviewFileChanges = React.useCallback((context: ChatFileChangeSummaryActionContext) => {
-    if (!canOpenReviewDiffDrawer || !diffDock) return
-    diffDock.open({
-      initialFilePath: context.selectedFilePath,
-      turnId: context.turnId ?? context.run.turnId,
-      turnFiles: context.files,
+  const { addTab, splitTabWithUrl } = useTabs()
+  const reviewDiffTarget = React.useMemo(() => resolveChatReviewDiffTarget({
+    identity: {
+      projectPath: chatContext.identity.projectPath,
+      projectLabel: chatContext.identity.projectLabel,
+      cwdPath: chatContext.identity.cwdPath,
+      workspaceRootPath: chatContext.identity.workspaceRootPath,
+      sourceProjectPath: chatContext.identity.sourceProjectPath,
+      persistenceRootPath: chatContext.identity.persistenceRootPath,
+    },
+    currentBrowserTabUrl: chatContext.currentBrowserTab?.url,
+  }), [
+    chatContext.currentBrowserTab?.url,
+    chatContext.identity.cwdPath,
+    chatContext.identity.persistenceRootPath,
+    chatContext.identity.projectLabel,
+    chatContext.identity.projectPath,
+    chatContext.identity.sourceProjectPath,
+    chatContext.identity.workspaceRootPath,
+  ])
+  const canOpenReviewDiff = reviewDiffTarget !== null
+  React.useEffect(() => {
+    debugChatReviewDiff('review:target-resolved', {
+      canOpenReviewDiff,
+      targetProjectPath: reviewDiffTarget?.projectPath ?? null,
+      targetProjectLabel: reviewDiffTarget?.projectLabel ?? null,
+      targetSource: reviewDiffTarget?.source ?? null,
+      activeConversationId: activeConversation.conversation.id,
+      activeBrowserTabId: activeConversation.browserTabId,
+      currentBrowserTabUrl: chatContext.currentBrowserTab?.url ?? null,
+      identityProjectPath: chatContext.identity.projectPath ?? null,
+      identityCwdPath: chatContext.identity.cwdPath ?? null,
+      identityWorkspaceRootPath: chatContext.identity.workspaceRootPath ?? null,
+      identitySourceProjectPath: chatContext.identity.sourceProjectPath ?? null,
+      identityPersistenceRootPath: chatContext.identity.persistenceRootPath ?? null,
     })
   }, [
-    canOpenReviewDiffDrawer,
-    diffDock,
+    activeConversation.browserTabId,
+    activeConversation.conversation.id,
+    canOpenReviewDiff,
+    chatContext.currentBrowserTab?.url,
+    chatContext.identity.cwdPath,
+    chatContext.identity.persistenceRootPath,
+    chatContext.identity.projectPath,
+    chatContext.identity.sourceProjectPath,
+    chatContext.identity.workspaceRootPath,
+    reviewDiffTarget,
   ])
-  const { addTab, splitTabWithUrl } = useTabs()
+  const handleReviewFileChanges = React.useCallback((context: ChatFileChangeSummaryActionContext) => {
+    const turnId = context.turnId ?? context.run.turnId ?? null
+    debugChatReviewDiff('review:click', {
+      hasTarget: Boolean(reviewDiffTarget),
+      targetProjectPath: reviewDiffTarget?.projectPath ?? null,
+      targetProjectLabel: reviewDiffTarget?.projectLabel ?? null,
+      targetSource: reviewDiffTarget?.source ?? null,
+      turnId,
+      contextTurnId: context.turnId ?? null,
+      runTurnId: context.run.turnId ?? null,
+      runId: context.run.runId,
+      fileCount: context.files.length,
+      selectedFilePath: context.selectedFilePath ?? null,
+      filePaths: context.files.map((file) => file.path).slice(0, 25),
+      additions: context.additions,
+      deletions: context.deletions,
+    })
+    if (!reviewDiffTarget) {
+      warnChatReviewDiff('review:missing-target', {
+        turnId,
+        currentBrowserTabUrl: chatContext.currentBrowserTab?.url ?? null,
+        identityProjectPath: chatContext.identity.projectPath ?? null,
+        identityCwdPath: chatContext.identity.cwdPath ?? null,
+        identityWorkspaceRootPath: chatContext.identity.workspaceRootPath ?? null,
+        identitySourceProjectPath: chatContext.identity.sourceProjectPath ?? null,
+        identityPersistenceRootPath: chatContext.identity.persistenceRootPath ?? null,
+      })
+      return
+    }
+    if (!turnId) {
+      warnChatReviewDiff('review:missing-turn-id', {
+        targetProjectPath: reviewDiffTarget.projectPath,
+        targetSource: reviewDiffTarget.source,
+        runId: context.run.runId,
+        fileCount: context.files.length,
+      })
+      return
+    }
+    const diffUrl = buildSolCoreProjectGitDiffPageUrl({
+      projectPath: reviewDiffTarget.projectPath,
+      projectLabel: reviewDiffTarget.projectLabel,
+      initialFilePath: context.selectedFilePath,
+      turnId,
+    })
+    debugChatReviewDiff('review:open-split', {
+      diffUrl,
+      turnId,
+      targetProjectPath: reviewDiffTarget.projectPath,
+      targetSource: reviewDiffTarget.source,
+      selectedFilePath: context.selectedFilePath ?? null,
+    })
+    void splitTabWithUrl(diffUrl, 'right')
+      .then((tabId) => {
+        debugChatReviewDiff('review:open-split-result', {
+          tabId,
+          ok: tabId !== null,
+          turnId,
+          targetProjectPath: reviewDiffTarget.projectPath,
+        })
+      })
+      .catch((error) => {
+        warnChatReviewDiff('review:open-split-error', {
+          turnId,
+          targetProjectPath: reviewDiffTarget.projectPath,
+          message: error instanceof Error ? error.message : String(error),
+        })
+      })
+  }, [
+    chatContext.currentBrowserTab?.url,
+    chatContext.identity.cwdPath,
+    chatContext.identity.persistenceRootPath,
+    chatContext.identity.projectPath,
+    chatContext.identity.sourceProjectPath,
+    chatContext.identity.workspaceRootPath,
+    reviewDiffTarget,
+    splitTabWithUrl,
+  ])
   const buildTerminalPopoutUrl = React.useCallback((terminalInstanceId: string) => (
     buildSolCoreTerminalPopoutPageUrl({
       scopeId: activeConversation.scopeId,
@@ -582,7 +697,7 @@ function ShellChatSurfaceControllerHost({
         sessionLifecycle={session.lifecycle}
         visualStyle={visualStyle}
         stickyUserMessage={false}
-        onReviewFileChanges={canOpenReviewDiffDrawer ? handleReviewFileChanges : undefined}
+        onReviewFileChanges={canOpenReviewDiff ? handleReviewFileChanges : undefined}
         suppressAgentRunCopyButton={Boolean(activePlanReply) || fadeOutContent}
         suppressEmptyState
         scrollToBottomOnMount
