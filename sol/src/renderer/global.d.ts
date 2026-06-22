@@ -1151,6 +1151,10 @@ declare global {
     webContents?: ElectronWebContentsNamespace
     __browserShellExtensionActionIconUrls?: Map<string, string>
     browserShell: {
+      platform: {
+        os: NodeJS.Platform
+        macOSMajorVersion: number | null
+      }
       debugLog: (payload: {
         runId: string
         hypothesisId: string

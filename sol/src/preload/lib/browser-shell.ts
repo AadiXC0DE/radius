@@ -704,6 +704,7 @@ import {
 } from '@preload/features/browser-harness/api'
 import { agentTabsApi } from '@preload/features/tabs/agent-tabs-api'
 import { profilesApi } from '@preload/features/profiles/api'
+import { parseMacOSMajorVersion } from '@shared/platform/macos-version'
 
 function decodeBase64UrlPayload(encoded: string): string {
   const normalized = encoded.replace(/-/g, '+').replace(/_/g, '/')
@@ -840,7 +841,24 @@ function retainTerminalEventSubscription(channel: string): () => void {
   }
 }
 
+type ProcessWithSystemVersion = NodeJS.Process & {
+  getSystemVersion?: () => string
+}
+
+function getSystemVersion(): string | null {
+  const getSystemVersion = (process as ProcessWithSystemVersion).getSystemVersion
+  return typeof getSystemVersion === 'function' ? getSystemVersion() : null
+}
+
+const systemVersion = getSystemVersion()
+
 export const browserShell = {
+  platform: {
+    os: process.platform,
+    macOSMajorVersion: process.platform === 'darwin'
+      ? parseMacOSMajorVersion(systemVersion)
+      : null,
+  },
   debugLog: (payload: BrowserShellDebugLogPayload) => {
     return ipcRenderer.invoke(DEBUG_LOG_RECORD_CHANNEL, payload) as Promise<boolean>
   },
