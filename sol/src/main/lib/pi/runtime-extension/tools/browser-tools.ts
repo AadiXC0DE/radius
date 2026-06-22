@@ -70,7 +70,7 @@ const BROWSER_HARNESS_TOOL_DEFINITIONS_RAW: Omit<ToolDefinition, 'label'>[] = [
       'browser_claim_tab: select an allowed existing Sol browser tab by tabId/browserTabId, targetId, or exact URL for agent control; it does not focus the user-visible tab and cannot claim the chat page.',
     promptGuidelines: [
       'Use browserTabId for user-visible Sol tabs; use targetId/targetWebContentsId only as verified harness target handles returned in observations, targetDelta, or Agent Tabs responses.',
-      'Always release each claimed existing user tab at the end of every turn with browser.tabs.release({ tabId|browserTabId|targetId }) before yielding back to the user, so Sol unclaims the tab and stops its claimed-tab indicator.',
+      'Always release each tab under agent control at the end of every turn with browser.tabs.release({ tabId|browserTabId|targetId, closeOwned: false }) before yielding back to the user, including newly opened task-group tabs, so Sol unclaims the tab and stops its claimed-tab indicator without closing it.',
       'Do not call browser_claim_tab after browser.tabs.open(...); open already selects the new background agent tab for subsequent browser harness calls.',
       'browser_claim_tab cannot claim a chat-page tab; use browser_navigate or browser.tabs.open({ background: true, groupTitle }) to create an agent browser target first.',
     ],
@@ -93,7 +93,7 @@ const BROWSER_HARNESS_TOOL_DEFINITIONS_RAW: Omit<ToolDefinition, 'label'>[] = [
       'Use await browser.tabs.open({ url, background: true, groupTitle }) only when you need to open a new inactive real Sol tab; Sol places that new tab in a non-pinned group titled for the task and selects it as the browser target without focusing the UI.',
       'When you are navigating or acting on an existing current/claimed tab, do not open a new tab or provide groupTitle; existing tabs stay in their current tab and group layout.',
       'Use browser.tabs.claim({ tabId|browserTabId|targetId|url }) only for existing user tabs or popups you did not just open; claim selects the agent target but does not focus or regroup the UI tab. Use browser.tabs.focus(...) only when the user explicitly wants the tab brought to the foreground.',
-      'Always release each claimed existing user tab at the end of every turn with browser.tabs.release({ tabId|browserTabId|targetId }) before yielding back to the user, so the tab is unclaimed and its claimed-tab indicator stops.',
+      'Always release each tab under agent control at the end of every turn with browser.tabs.release({ tabId|browserTabId|targetId, closeOwned: false }) before yielding back to the user, including newly opened task-group tabs, so the tab is unclaimed and its claimed-tab indicator stops without closing it.',
       'Wrap clicks that should open a tab/window in await tab.solwright.expectPopup(async () => locator.click()); then claim result.targetDelta.opened[0].targetId with browser.tabs.claim(...) only if the popup was not already selected.',
       'Use tab.playwright.evaluate/locator/frameLocator/getByRole/getByText/waitForLoadState/waitForURL for compact route crawls, form audits, iframe work, and deterministic DOM work.',
       'Locators traverse open shadow roots, locator.click/fill/type/press auto-scroll matching elements into view, and locator.scrollIntoViewIfNeeded() is available when scroll position matters.',

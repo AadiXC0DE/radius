@@ -76,11 +76,10 @@ function parseWebContentsId(value: unknown): number | null {
 /**
  * One conversation's browser working set. `activePage` is THE target identity
  * for every browser tool call — there is no per-call resolution, no cache, and
- * owned agent pages are not cleared at turn end. Borrowed renderer-managed
- * pages are claimed user tabs and are released at turn end so their UI
- * indicator cannot linger. Otherwise, identity changes only when the agent
- * claims a different tab, the page is destroyed (self-heal: unbind, next call
- * re-seeds), or the session is disposed.
+ * renderer-managed pages are released at turn end so their claimed-tab chrome
+ * cannot linger. Borrowed user tabs are unbound; owned agent-created tabs are
+ * handed to the user without closing, while their live page stays selectable
+ * for this session until identity changes or the page is destroyed.
  */
 export class AgentBrowserSession {
   readonly key: string
@@ -223,13 +222,17 @@ export class AgentBrowserSession {
     }
   }
 
-  async releaseBorrowedRendererManagedPages(context?: SolAgentHostBrowserHarnessContext): Promise<number> {
+  async releaseAgentControlledTabsAtTurnEnd(context?: SolAgentHostBrowserHarnessContext): Promise<number> {
     const pages = this.listPages().filter((page) => (
-      page.kind === 'borrowed' &&
       page.rendererManaged
     ))
     for (const page of pages) {
-      await this.releasePage(page, { closeOwned: false }, context)
+      if (page.kind === 'borrowed') {
+        await this.releasePage(page, { closeOwned: false }, context)
+        continue
+      }
+      await this.deps.releaseRendererPage(page, { closeOwned: false }, context)
+      page.rendererManaged = false
     }
     return pages.length
   }

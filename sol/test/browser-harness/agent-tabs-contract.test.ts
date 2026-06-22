@@ -63,7 +63,7 @@ test('turn registry cleanup leaves browser target lifetime to the session layer'
   assert.match(sessionRegistry, /disposeByConversation/)
   assert.match(sessionRegistry, /SESSION_IDLE_TTL_MS/)
   assert.match(sessionRegistry, /sweepIdle/)
-  assert.match(chatTurnService, /releaseClaimedUserTabsAtTurnEnd\(active\)/)
+  assert.match(chatTurnService, /releaseAgentControlledTabsAtTurnEnd\(active\)/)
 })
 
 test('agent tabs controller routes through the browser harness turn registry', async () => {

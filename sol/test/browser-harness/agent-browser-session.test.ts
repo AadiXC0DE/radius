@@ -225,19 +225,23 @@ test('releasePage unbinds and releases renderer-managed tab UI without closing b
   assert.deepEqual(harness.releases, [{ wcId: 22, closeOwned: false }])
 })
 
-test('turn-end release clears only claimed borrowed tabs', async () => {
+test('turn-end release clears borrowed and owned tab indicators without closing owned tabs', async () => {
   const harness = makeHarness()
   const userTab = new FakeWebContents(23, 'https://docs.example/')
   harness.addTracked(userTab)
   harness.session.bindWebContents(userTab.asWebContents(), { rendererManaged: true })
   const owned = await harness.session.createPage({}, makeHarnessContext({}))
 
-  const released = await harness.session.releaseBorrowedRendererManagedPages(makeHarnessContext({}))
+  const released = await harness.session.releaseAgentControlledTabsAtTurnEnd(makeHarnessContext({}))
 
-  assert.equal(released, 1)
-  assert.deepEqual(harness.releases, [{ wcId: 23, closeOwned: false }])
+  assert.equal(released, 2)
+  assert.deepEqual(harness.releases, [
+    { wcId: 23, closeOwned: false },
+    { wcId: owned.wc.id, closeOwned: false },
+  ])
   assert.equal(harness.session.activePage, owned)
   assert.equal(harness.session.pages.has(owned.wc.id), true)
+  assert.equal(owned.rendererManaged, false)
 })
 
 test('dispose on conversation-deleted closes owned pages; closed hands them to the user', async () => {

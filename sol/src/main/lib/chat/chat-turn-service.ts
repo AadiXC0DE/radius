@@ -1013,11 +1013,11 @@ export class ChatTurnService {
     })
   }
 
-  private releaseClaimedUserTabsAtTurnEnd(active: ActiveTurn): void {
+  private releaseAgentControlledTabsAtTurnEnd(active: ActiveTurn): void {
     const context = browserHarnessContextForTurn(active.request, active.controlLease)
     const session = browserSessions.peek(context)
     if (!session) return
-    void session.releaseBorrowedRendererManagedPages(context).catch((error) => {
+    void session.releaseAgentControlledTabsAtTurnEnd(context).catch((error) => {
       warnChatSendDebug('chat-turn-service:release-claimed-tabs-failed', {
         requestId: active.requestId,
         turnId: active.turnId,
@@ -1033,7 +1033,7 @@ export class ChatTurnService {
       runId: active.runId,
       pendingPermissionCount: active.pendingPermissions.size,
     })
-    this.releaseClaimedUserTabsAtTurnEnd(active)
+    this.releaseAgentControlledTabsAtTurnEnd(active)
     clearInterval(active.heartbeat)
     unregisterBrowserHarnessCursorTurn(active.controlLease)
     releaseBrowserHarnessControlLease(active.controlLease)
