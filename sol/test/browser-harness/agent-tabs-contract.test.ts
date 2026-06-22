@@ -51,6 +51,16 @@ test('agent tabs unavailable detection prefers the typed error sentinel', async 
   assert.match(controller, /AGENT_TABS_ERROR_UNAVAILABLE/)
 })
 
+test('claimed tab indicator ids include all agent-controlled tabs', () => {
+  const store = new AgentTabsOwnershipStore()
+
+  store.set(10, { ownership: 'owned' })
+  store.set(20, { ownership: 'borrowed' })
+
+  assert.deepEqual([...store.ownedTabIds()], [10])
+  assert.deepEqual([...store.claimedTabIds()], [10, 20])
+})
+
 test('turn registry cleanup leaves browser target lifetime to the session layer', async () => {
   const turnRegistry = await source('sol/src/main/features/browser-harness/rpc/browser-harness-turn-registry.ts')
   const sessionRegistry = await source('sol/src/main/features/browser-harness/session/session-registry.ts')

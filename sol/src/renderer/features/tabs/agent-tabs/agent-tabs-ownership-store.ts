@@ -63,7 +63,7 @@ export class AgentTabsOwnershipStore {
     return owned
   }
 
-  /** Tab ids currently under agent control. Drives durable claimed-tab chrome. */
+  /** Tab ids currently under agent control. Drives claimed-tab chrome. */
   claimedTabIds(): Set<number> {
     return new Set(this.records.keys())
   }
