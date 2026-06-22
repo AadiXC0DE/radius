@@ -84,6 +84,7 @@ function TerminalPage() {
 
   const handleFocusTerminal = React.useCallback(() => {
     if (!activeInstanceId) return
+    focusTerminalInstance(activeInstanceId)
     window.requestAnimationFrame(() => {
       focusTerminalInstance(activeInstanceId)
     })
@@ -110,6 +111,9 @@ function TerminalPage() {
     },
     'terminal:close-tab': () => {
       closeActiveTerminalTab()
+    },
+    'terminal:focus': () => {
+      handleFocusTerminal()
     },
   })
   closeBrowserTabRef.current = () => {
