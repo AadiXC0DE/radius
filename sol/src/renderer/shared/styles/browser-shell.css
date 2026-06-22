@@ -5539,6 +5539,11 @@ html, body, #app {
   background-color: rgba(163, 163, 163, 0.35);
 }
 
+.browser-shell-diff-content-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 300px);
+}
+
 /* =========================================================================== */
 /* Tab styles                                                                   */
 /* =========================================================================== */

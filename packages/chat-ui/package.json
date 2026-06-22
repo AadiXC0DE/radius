@@ -21,6 +21,7 @@
     "./styles/streaming-tokens.css": "./src/styles/streaming-tokens.css",
     "./components": "./src/components/index.ts",
     "./composer": "./src/composer/index.ts",
+    "./agent-items/seti-file-icon": "./src/agent-items/setiFileIcon.tsx",
     "./markdown": "./src/markdown/index.ts",
     "./agent-items": "./src/agent-items/index.ts",
     "./sol": "./src/sol/index.ts",
