@@ -83,7 +83,6 @@ import {
   shouldShowPiIntelligenceControl,
   speedOptionsForPiRuntimeModel,
 } from '@shared/pi/codex-models'
-import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
 import { ProjectTerminalDock } from '@renderer/features/terminal/project-terminal-dock'
 import { useChatProjectTerminalDock } from '@renderer/features/chat/hooks/use-chat-project-terminal-dock'
 import { useOptionalProjectGitDiffDock } from '@renderer/features/project-git/diff/components/project-git-diff-dock'
@@ -860,15 +859,6 @@ function ShellChatComposerControllerHost({
     [activeConversation.conversation.id, hostActions, runtime.model],
   )
 
-  const handlePermissionModeChange = React.useCallback(
-    (nextPermissionMode: string) => {
-      hostActions.setRuntimeSelection(activeConversation.conversation.id, {
-        permissionMode: nextPermissionMode as BrowserShellPermissionMode,
-      })
-    },
-    [activeConversation.conversation.id, hostActions],
-  )
-
   // Intelligence/speed arrive already clamped to runtime.model: getRuntimeSelection
   // clamps on read (browser-shell-chat-host.tsx) and the reducer clamps on write
   // (browser-shell-chat-host-reducer.ts:setRuntimeSelection). A mirroring effect
@@ -1168,15 +1158,6 @@ function ShellChatComposerControllerHost({
       removeCurrentTabAttachment,
     ],
   )
-  const permissionsFeature = React.useMemo(
-    () => ({
-      value: runtime.permissionMode ?? 'default',
-      options: BROWSER_SHELL_CHAT_PERMISSION_OPTIONS,
-      onChange: handlePermissionModeChange,
-      openDirection: 'up' as const,
-    }),
-    [handlePermissionModeChange, runtime.permissionMode],
-  )
   const chatModeOptions = React.useMemo(
     () => chatModeOptionsForProvider(runtime.provider),
     [runtime.provider],
@@ -1290,7 +1271,7 @@ function ShellChatComposerControllerHost({
       onStop: session.stop,
       sendDisabled: false,
       projectContext: projectContextFeature,
-      permissions: permissionsFeature,
+      permissions: false,
       providers: modesFeature,
       models: modelsFeature,
       intelligence: intelligenceFeature,
@@ -1315,7 +1296,6 @@ function ShellChatComposerControllerHost({
       isStreaming,
       modelsFeature,
       modesFeature,
-      permissionsFeature,
       projectContextFeature,
       queueFeature,
       session.stop,
