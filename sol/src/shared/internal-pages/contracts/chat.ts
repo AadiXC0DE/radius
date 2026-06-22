@@ -95,6 +95,12 @@ export interface ChatPageSessionSnapshot {
    */
   activeTurnId?: string | null
   /**
+   * Transcript turn index for `activeTurnId`. The internal chat surface reduces
+   * raw events locally, so it needs the same replacement boundary the host uses
+   * when a resubmit restarts from an earlier user message.
+   */
+  activeTurnIndex?: number | null
+  /**
    * @deprecated The surface now reduces agent runs locally from the raw turn
    * event stream (chrome.sol.chat.onTurnEvents). The host no longer pushes live
    * runs here; retained only for back-compat with older surface bundles.

@@ -798,6 +798,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     resolvedChatId,
     snapshot?.session?.activeTurnId ?? null,
     snapshot?.context?.identity.sessionId ?? null,
+    snapshot?.session?.activeTurnIndex ?? null,
   )
   const liveAgentRuns = surfaceTurns.agentRuns.length > 0
     ? surfaceTurns.agentRuns

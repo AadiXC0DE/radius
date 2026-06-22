@@ -937,7 +937,12 @@ export class ChatTurnService {
     for (const active of this.activeByTurnId.values()) {
       if (active.conversationId !== conversationId) continue
       if (request.sessionId && active.request.context.identity.sessionId !== request.sessionId) continue
-      return { ok: true, turnId: active.turnId, requestId: active.requestId }
+      return {
+        ok: true,
+        turnId: active.turnId,
+        requestId: active.requestId,
+        activeTurnIndex: activeTurnIndexForRequest(active.request) ?? null,
+      }
     }
     return { ok: true, turnId: null }
   }

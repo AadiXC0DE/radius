@@ -19,9 +19,9 @@ import type {
   BrowserShellPermissionReplyPayload,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
-import {
+import type {
   useBrowserShellChatHost,
-  type BrowserShellHostBrowserTab,
+  BrowserShellHostBrowserTab,
 } from '@renderer/features/chat/host/browser-shell-chat-host'
 import type { ActiveConversationIdentity } from '@renderer/features/chat/context/chat-conversations-state'
 import { setBrowserShellChatContext } from '@renderer/features/chat/host/browser-shell-chat-context-registry'
@@ -482,6 +482,7 @@ export function installChatCommandBridge(
         // fallback for older surface bundles — the surface reduces live runs
         // itself now.
         activeTurnId: solTurnSnapshot?.activeTurnId ?? null,
+        activeTurnIndex: solTurnSnapshot?.activeTurnIndex ?? null,
         agentRuns: solTurnSnapshot?.agentRuns ?? [],
       },
       ...(selected || seed?.prompt
@@ -694,7 +695,7 @@ export function installChatCommandBridge(
           context.identity.scopeId,
           context.identity.sessionId,
         )
-        const lifecycleKey = `${turnSnapshot.activeTurnId ?? ''}|${turnSnapshot.isStreaming}|${turnSnapshot.end ? 'ended' : 'live'}`
+        const lifecycleKey = `${turnSnapshot.activeTurnId ?? ''}|${turnSnapshot.activeTurnIndex ?? ''}|${turnSnapshot.isStreaming}|${turnSnapshot.end ? 'ended' : 'live'}`
         if (lifecycleKey === lastTurnLifecycleKey) return
         lastTurnLifecycleKey = lifecycleKey
         sendChatSnapshot(
