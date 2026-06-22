@@ -612,7 +612,7 @@ test('browser harness exposes the active native surface and keeps legacy RPC ren
   assert.match(browserHarnessPrompt, /Browser tools: browser_observe, browser_navigate, browser_tabs, browser_claim_tab, browser_run, browser_save_skill, done/)
   assert.match(browserHarnessPrompt, /web_search is available for current and factual information/)
   assert.match(browserHarnessPrompt, /Figma and GitHub browser site skills are intentionally not top-level agent skills/)
-  assert.match(browserHarnessPrompt, /tools:\n  - browser_observe[\s\S]*  - figma_copy_svg/)
+  assert.match(browserHarnessPrompt, /tools:\n {2}- browser_observe[\s\S]* {2}- figma_copy_svg/)
   assert.match(browserHarnessPrompt, /## Sharing progress updates/)
   assert.match(browserHarnessPrompt, /Use existing browser authentication when available/)
   assert.match(agentSystemPrompt, /Follow the injected Browser Harness system skill/)
@@ -707,6 +707,10 @@ test('browser harness run VM exposes persistent Playwright-shaped workbench prim
     join(repoRoot, 'sol/assets/default-skills/sol-browser-harness/SKILL.md'),
     'utf8',
   )
+  const chatTurnServiceSource = await readFile(
+    join(repoRoot, 'sol/src/main/lib/chat/chat-turn-service.ts'),
+    'utf8',
+  )
   const runtimeExtensionAggregate = await readRuntimeExtensionAggregate()
 
   assert.match(nativeSource, /runBrowserHarnessCode/)
@@ -740,6 +744,9 @@ test('browser harness run VM exposes persistent Playwright-shaped workbench prim
   assert.match(runtimeSource, /isRegExpLike/)
   assert.match(runtimeSource, /namePattern/)
   assert.match(browserHarnessPrompt, /do not call browser_tabs or browser_claim_tab just to confirm/)
+  assert.match(browserHarnessPrompt, /Always release each claimed existing user tab at the end of every turn/)
+  assert.match(chatTurnServiceSource, /releaseClaimedUserTabsAtTurnEnd\(active\)/)
+  assert.match(chatTurnServiceSource, /releaseBorrowedRendererManagedPages\(context\)/)
   assert.match(browserHarnessPrompt, /Use tab\.solwright\.selectOption/)
   assert.match(browserHarnessPrompt, /avoid spending a turn narrating DOM-topology guesses/)
   assert.match(runtimeSource, /parseBrowserRunLocatorSelector/)

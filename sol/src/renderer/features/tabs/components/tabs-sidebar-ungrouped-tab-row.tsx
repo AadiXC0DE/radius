@@ -56,6 +56,7 @@ export function TabsSidebarUngroupedTabRow({
     : undefined
   const visibleActiveState = getTabSlotVisibleActiveState(slotLeaves, state)
   const isActive = isTabSlotEntryVisiblyActive(slotLeaves, state)
+  const isAgentClaimed = slotLeaves.some((leaf) => state.agentClaimedTabIds.has(leaf.tabId))
   const isTornOut = state.tornOutTabId === tab.tabId
   const isReordering = state.reorderingTabId === tab.tabId
   const isVisuallyHovered = state.popoverPreviewTabId === tab.tabId
@@ -82,6 +83,7 @@ export function TabsSidebarUngroupedTabRow({
         tabIndex={0}
         className="tabs-sidebar__tab"
         data-active={isActive ? 'true' : 'false'}
+        data-agent-claimed={isAgentClaimed ? 'true' : undefined}
         data-dragging={state.draggingTabId === tab.tabId ? 'true' : 'false'}
         data-hovered={!state.isTabDragInProgress && isVisuallyHovered ? 'true' : 'false'}
         data-in-group={tabGroup ? 'true' : 'false'}

@@ -50,7 +50,7 @@ export type AgentBrowserSessionDeps = {
    */
   noteShell(context: SolAgentHostBrowserHarnessContext | undefined): void
   /**
-   * Release a renderer-managed page: restore claimed-tab group membership, or
+   * Release a renderer-managed page: clear borrowed claimed-tab chrome, or
    * close/hand-over an owned tab. Must tolerate already-destroyed pages and a
    * missing context (session disposal runs after the turn's lease is gone).
    */
@@ -75,8 +75,10 @@ function parseWebContentsId(value: unknown): number | null {
 /**
  * One conversation's browser working set. `activePage` is THE target identity
  * for every browser tool call — there is no per-call resolution, no cache, and
- * nothing is cleared at turn end. Identity changes only when the agent claims
- * a different tab, the page is destroyed (self-heal: unbind, next call
+ * owned agent pages are not cleared at turn end. Borrowed renderer-managed
+ * pages are claimed user tabs and are released at turn end so their UI
+ * indicator cannot linger. Otherwise, identity changes only when the agent
+ * claims a different tab, the page is destroyed (self-heal: unbind, next call
  * re-seeds), or the session is disposed.
  */
 export class AgentBrowserSession {
@@ -198,9 +200,9 @@ export class AgentBrowserSession {
 
   /**
    * Release one page from the session. Renderer-managed pages get their tab
-   * UI released (membership restore / close-owned); the page is unbound either
-   * way. A released active page leaves `activePage` null so the next tool call
-   * re-seeds.
+   * UI released (claimed chrome clear / close-owned); the page is unbound
+   * either way. A released active page leaves `activePage` null so the next
+   * tool call re-seeds.
    */
   async releasePage(
     page: AgentPage,
@@ -214,6 +216,17 @@ export class AgentBrowserSession {
         closeOwned: options.closeOwned === true && page.kind === 'owned',
       }, context)
     }
+  }
+
+  async releaseBorrowedRendererManagedPages(context?: SolAgentHostBrowserHarnessContext): Promise<number> {
+    const pages = this.listPages().filter((page) => (
+      page.kind === 'borrowed' &&
+      page.rendererManaged
+    ))
+    for (const page of pages) {
+      await this.releasePage(page, { closeOwned: false }, context)
+    }
+    return pages.length
   }
 
   /**

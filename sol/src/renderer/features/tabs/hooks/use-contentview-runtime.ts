@@ -115,7 +115,6 @@ import {
   tabGroupIdFromNativeId,
   toggleTabGroupCollapsed as toggleTabGroupCollapsedModel,
   ungroupTab as ungroupTabModel,
-  moveTabGroupMembership,
   moveTabGroupMembershipBlock,
   orderTabIdsForGroupTabIndex,
   orderTabIdsWithPinnedGroups,
@@ -4665,25 +4664,6 @@ export function useContentViewRuntime(options: {
     setEditingTabGroupId((current) => (current === groupId ? null : current))
   }, [tabGroups])
 
-  const restoreTabGroupMembership = React.useCallback((tabId: number, target: TabGroupMembershipTarget) => {
-    // The renderer model alone is not enough: the claim moved the tab in the
-    // NATIVE strip too (addTabToGroup → groupTabs), and native membership
-    // wins reconciliation — without the mirror call here the tab visibly
-    // stays in the Agent Tabs group after release.
-    const targetGroup = target ? tabGroups.find((group) => group.id === target.groupId) ?? null : null
-    const nativeGroupId = resolveNativeTabGroupId(targetGroup ?? target?.groupId ?? null)
-    try {
-      if (nativeGroupId !== null) {
-        getWebContentsNamespace().groupTabs([tabId], { groupId: nativeGroupId, index: target?.tabIndex })
-      } else {
-        getWebContentsNamespace().ungroupTabs([tabId])
-      }
-    } catch (error) {
-      console.warn('[browser-shell] failed to restore native tab group membership', error)
-    }
-    setTabGroups((prev) => moveTabGroupMembership(prev, tabId, target))
-  }, [tabGroups])
-
   const subscribePopupOpened = React.useCallback((listener: (event: BrowserPopupOpenEvent) => void) => {
     popupOpenListenersRef.current.add(listener)
     return () => {
@@ -5502,7 +5482,6 @@ export function useContentViewRuntime(options: {
     createGroupWithTab,
     addTabToGroup,
     addTabToGroupRight,
-    restoreTabGroupMembership,
     renameTabGroup,
     toggleTabGroupCollapsed,
     setTabGroupPinned,
@@ -5591,7 +5570,6 @@ export function useContentViewRuntime(options: {
     reorderTab,
     reorderTabBlock,
     reorderTabGroup,
-    restoreTabGroupMembership,
     restoreLastRecentlyClosedEntry,
     restoreRecentlyClosedEntry,
     returnTabTearOutToDockedReplica,

@@ -1,19 +1,7 @@
 import type { AgentTabOwnership } from '@shared/tabs/agent-tabs'
-import type { TabGroup, TabGroupMembershipTarget } from '@renderer/features/tabs/groups/tab-groups'
-
-/**
- * What it takes to rebuild the group a claimed tab came from. Claiming the
- * only tab of a group empties it, and empty groups are pruned from both the
- * renderer model and the native strip — so by release time the
- * `previousMembership` groupId may name a group that no longer exists.
- */
-export type AgentTabPreviousGroup = Pick<TabGroup, 'name' | 'kind' | 'collapsed' | 'pinned'>
 
 export type AgentTabRecord = {
   ownership: AgentTabOwnership
-  previousMembership: TabGroupMembershipTarget
-  previousGroup: AgentTabPreviousGroup | null
-  previousPinned: boolean
 }
 
 export class AgentTabsOwnershipStore {
@@ -73,6 +61,11 @@ export class AgentTabsOwnershipStore {
       if (record.ownership === 'owned') owned.add(tabId)
     }
     return owned
+  }
+
+  /** Tab ids currently under agent control. Drives claimed-tab chrome. */
+  claimedTabIds(): Set<number> {
+    return new Set(this.records.keys())
   }
 }
 

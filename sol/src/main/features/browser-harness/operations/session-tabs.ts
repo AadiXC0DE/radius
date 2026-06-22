@@ -46,10 +46,10 @@ export async function bindSnapshotToSession(
 
 /**
  * Claim-path binding. By the time this runs the renderer has already
- * committed the claim (group move + borrowed ownership), so a binding
- * failure must roll that commit back — otherwise a failed claim strands the
- * tab in the Agent Tabs group with mutated ownership. The rollback is
- * best-effort; the original binding error is what the caller sees.
+ * committed borrowed ownership for the tab, so a binding failure must roll
+ * that commit back — otherwise a failed claim leaves durable claimed-tab
+ * chrome behind. The rollback is best-effort; the original binding error is
+ * what the caller sees.
  */
 export async function bindClaimedSnapshotToSession(
   context: SolAgentHostBrowserHarnessContext | undefined,

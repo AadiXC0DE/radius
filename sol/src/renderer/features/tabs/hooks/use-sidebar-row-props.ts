@@ -12,6 +12,7 @@ import type { SidebarPendingGroupDropProjection } from '@renderer/features/tabs/
 type UseSidebarRowPropsOptions = {
   activeCellId: string | null
   activeTabId: number | null
+  agentClaimedTabIds: ReadonlySet<number>
   draggingGroupVisual: { groupId: string; offsetY: number } | null
   draggingTabId: number | null
   editingTabGroupId: string | null
@@ -38,6 +39,7 @@ type UseSidebarRowPropsOptions = {
 export function useSidebarRowProps({
   activeCellId,
   activeTabId,
+  agentClaimedTabIds,
   draggingGroupVisual,
   draggingTabId,
   editingTabGroupId,
@@ -65,6 +67,7 @@ export function useSidebarRowProps({
   const sidebarRowState: TabsSidebarRowState = useMemo(() => ({
     activeCellId,
     activeTabId,
+    agentClaimedTabIds,
     draggingGroupVisual,
     draggingTabId,
     editingTabGroupId,
@@ -80,6 +83,7 @@ export function useSidebarRowProps({
   }), [
     activeCellId,
     activeTabId,
+    agentClaimedTabIds,
     draggingGroupVisual,
     draggingTabId,
     editingTabGroupId,
