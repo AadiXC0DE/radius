@@ -49,6 +49,7 @@
       "@inspector/chat-ui/composer": ["../packages/chat-ui/src/composer/index.ts"],
       "@inspector/chat-ui/markdown": ["../packages/chat-ui/src/markdown/index.ts"],
       "@inspector/chat-ui/agent-items": ["../packages/chat-ui/src/agent-items/index.ts"],
+      "@inspector/chat-ui/agent-items/seti-file-icon": ["../packages/chat-ui/src/agent-items/setiFileIcon.tsx"],
       "@inspector/chat-ui/shells": ["../packages/chat-ui/src/shells/index.ts"],
       "@inspector/chat-ui/UserMessage": ["../packages/chat-ui/src/UserMessage/index.ts"],
       "@inspector/ui": ["./src/renderer/shared/inspector-stubs/ui.tsx"],

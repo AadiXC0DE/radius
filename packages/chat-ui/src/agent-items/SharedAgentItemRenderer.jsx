@@ -20,7 +20,7 @@ import { SharedAssistantTextView } from './SharedAssistantTextView';
 import { createAssistantMarkdownComponents } from '../markdown/assistantMarkdownComponents';
 import { bytesWrittenFromToolContent, deriveFileResultViewModel, deriveIsNewFile, extractFileResults, fileContentFromToolContent, getDomain, getFileName, mergeToolResultDetails, toolContentToString, } from '../helpers/toolViewUtils';
 import { normalizeLanguage } from '../helpers/diffUtils';
-import { getSetiIconData } from './languageIcon';
+import { getSetiIconData } from './setiFileIcon';
 const assistantMarkdownComponents = createAssistantMarkdownComponents();
 function SharedAgentItemRendererImpl({ item, isStreaming = false, solRendererRegistry, nestedInSharedHeading = false, }) {
     const renderDefault = () => {

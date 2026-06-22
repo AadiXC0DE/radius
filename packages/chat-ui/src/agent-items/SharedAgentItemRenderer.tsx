@@ -37,7 +37,7 @@ import {
   toolContentToString,
 } from '../helpers/toolViewUtils'
 import { normalizeLanguage } from '../helpers/diffUtils'
-import { getSetiIconData } from './languageIcon'
+import { getSetiIconData } from './setiFileIcon'
 
 export interface SharedAgentItemRendererProps {
   item: AgentEventItem

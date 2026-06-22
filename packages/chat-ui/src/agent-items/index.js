@@ -1,7 +1,8 @@
 export { AgentEventPayloadWrapper } from './AgentEventPayloadWrapper';
 export { ContextCompactionDivider } from './ContextCompactionDivider';
 export { FileTreeView, isFileTreeContent } from './FileTreeView';
-export { LanguageIcon, detectLanguageFromPath, getLanguageIconComponent, getLanguageIconData, getSetiIconData, } from './languageIcon';
+export { LanguageIcon, detectLanguageFromPath, getLanguageIconComponent, getLanguageIconData, } from './languageIcon';
+export { getSetiIconData } from './setiFileIcon';
 export { PlanningView } from './PlanningView';
 export { PlanningTransition } from './PlanningTransition';
 export { MemoryCitationsView } from './MemoryCitationsView';
