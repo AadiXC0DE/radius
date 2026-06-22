@@ -11,6 +11,7 @@ export type WorkOSAuthTokenResponse = {
   accessToken: string
   refreshToken: string
   user?: WorkOSAuthUser
+  authenticationMethod?: string
 }
 
 export type WorkOSAuthSessionTokenResponse = WorkOSAuthTokenResponse & {
@@ -23,13 +24,25 @@ export type WorkOSAuthEmailVerificationRequiredResponse = {
   email: string
 }
 
+export type WorkOSAuthOAuthEmailVerificationBypassedResponse = {
+  retryAuthentication: true
+  reason: 'oauth-email-verification-bypassed'
+  email: string
+  needsEmailVerification?: false
+}
+
 export type WorkOSAuthCredentialResponse =
   | WorkOSAuthSessionTokenResponse
   | WorkOSAuthEmailVerificationRequiredResponse
 
+export type WorkOSAuthExchangeResponse =
+  | WorkOSAuthSessionTokenResponse
+  | WorkOSAuthOAuthEmailVerificationBypassedResponse
+
 export type WorkOSAuthExchangeRequest = {
   code: string
   codeVerifier?: string
+  expectedAuthenticationMethod?: string
 }
 
 export type WorkOSAuthPasswordRequest = {

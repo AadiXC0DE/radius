@@ -86,7 +86,7 @@ const alias = buildSolViteAliases({
 const REQUIRED_MAIN_BUILD_ENV = ['MAIN_VITE_WORKOS_CLIENT_ID', 'MAIN_VITE_INSPECTOR_API_BASE_URL']
 
 function assertRequiredMainBuildEnv(mode: string): void {
-  const fileEnv = loadEnv(mode, __dirname, 'MAIN_VITE_')
+  const fileEnv = loadEnv(mode, __dirname, '')
   const missing = REQUIRED_MAIN_BUILD_ENV.filter(
     (name) => !(process.env[name] ?? fileEnv[name])?.trim(),
   )
@@ -96,6 +96,23 @@ function assertRequiredMainBuildEnv(mode: string): void {
         'These are inlined into the packaged main bundle at build time. Set them in the build ' +
         'environment (ReleaseKit project environment variables for releases) or in sol/.env — ' +
         'see sol/.env.example.',
+    )
+  }
+
+  const mainWorkOSClientId = (process.env.MAIN_VITE_WORKOS_CLIENT_ID ?? fileEnv.MAIN_VITE_WORKOS_CLIENT_ID)?.trim()
+  const solWorkOSClientId = (process.env.SOL_WORKOS_CLIENT_ID ?? fileEnv.SOL_WORKOS_CLIENT_ID)?.trim()
+  const inspectorWorkOSClientId =
+    (process.env.INSPECTOR_WORKOS_CLIENT_ID ?? fileEnv.INSPECTOR_WORKOS_CLIENT_ID)?.trim()
+  if (
+    mainWorkOSClientId &&
+    solWorkOSClientId &&
+    inspectorWorkOSClientId &&
+    mainWorkOSClientId === inspectorWorkOSClientId &&
+    mainWorkOSClientId !== solWorkOSClientId
+  ) {
+    throw new Error(
+      'MAIN_VITE_WORKOS_CLIENT_ID points at the Inspector WorkOS application. ' +
+        'Set MAIN_VITE_WORKOS_CLIENT_ID to SOL_WORKOS_CLIENT_ID for Sol release builds.',
     )
   }
 }
