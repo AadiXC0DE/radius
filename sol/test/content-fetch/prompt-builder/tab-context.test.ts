@@ -70,7 +70,7 @@ test('preparePiPrompt emits a [Tab Context] block when resolvedTabAttachments ar
   assert.match(text, /```markdown/)
 })
 
-test('preparePiPrompt emits a [Browser Tabs Available] block when openBrowserTabs are present', async () => {
+test('preparePiPrompt emits an [Other Browser Tabs Available] block when non-visible open tabs are present', async () => {
   const request: BrowserShellChatStartRequest = {
     ...BASE_REQUEST,
     context: {
@@ -84,9 +84,50 @@ test('preparePiPrompt emits a [Browser Tabs Available] block when openBrowserTab
   const prepared = await preparePiPrompt(request, '/tmp/root')
   assert.ok(prepared)
   const text = prepared.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n')
-  assert.match(text, /\[Browser Tabs Available\]/)
+  assert.match(text, /\[Other Browser Tabs Available\]/)
   assert.match(text, /Docs \(https:\/\/docs\.example\.com\)/)
   assert.match(text, /Issues \(https:\/\/issues\.example\.com\)/)
+})
+
+test('preparePiPrompt prioritizes visible browser-view tabs over global open tabs', async () => {
+  const request: BrowserShellChatStartRequest = {
+    ...BASE_REQUEST,
+    context: {
+      ...BASE_REQUEST.context,
+      currentBrowserTab: { tabId: '101', title: 'Docs', url: 'https://docs.example.com' },
+      visibleBrowserTabs: [
+        { tabId: '101', title: 'Docs', url: 'https://docs.example.com' },
+        { tabId: '102', title: 'Preview', url: 'https://preview.example.com' },
+        { tabId: '103', title: 'New Chat', url: 'sol://chat/?id=chat%3Aone' },
+      ],
+      browserViewContext: {
+        id: 'tab-slot:slot-a',
+        slotId: 'slot-a',
+        focusedBrowserTabId: 101,
+        visibleBrowserTabIds: [101, 102, 103],
+      },
+      openBrowserTabs: [
+        { tabId: '101', title: 'Docs', url: 'https://docs.example.com' },
+        { tabId: '102', title: 'Preview', url: 'https://preview.example.com' },
+        { tabId: '103', title: 'New Chat', url: 'sol://chat/?id=chat%3Aone' },
+        { tabId: '104', title: 'Issues', url: 'https://issues.example.com' },
+      ],
+    },
+  }
+  const prepared = await preparePiPrompt(request, '/tmp/root')
+  assert.ok(prepared)
+  const text = prepared.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n')
+  assert.match(text, /Focused visible tab:/)
+  assert.match(text, /Docs \(https:\/\/docs\.example\.com\)/)
+  assert.match(text, /Also visible in this browser view \(2\):/)
+  assert.match(text, /Preview \(https:\/\/preview\.example\.com\)/)
+  assert.match(text, /New Chat \(sol:\/\/chat\/\?id=chat%3Aone\)/)
+  assert.match(text, /\[Other Browser Tabs Available\]/)
+  assert.match(text, /Issues \(https:\/\/issues\.example\.com\)/)
+  const availableBlock = text.split('[Other Browser Tabs Available]')[1] ?? ''
+  assert.doesNotMatch(availableBlock, /New Chat \(sol:\/\/chat/)
+  assert.doesNotMatch(availableBlock, /Docs \(https:\/\/docs\.example\.com\)/)
+  assert.doesNotMatch(availableBlock, /Preview \(https:\/\/preview\.example\.com\)/)
 })
 
 test('preparePiPrompt emits [Tab Context Failed] block when buildTabContext throws', async () => {

@@ -36,6 +36,18 @@ test('hostnameOrUrl returns the hostname for valid URLs', () => {
   assert.equal(hostnameOrUrl('http://sub.example.com:8080/'), 'sub.example.com')
 })
 
+test('hostnameOrUrl returns descriptive labels for Sol internal pages', () => {
+  assert.equal(hostnameOrUrl('sol://chat/?id=chat%3Aabc'), 'Sol Chat conversation')
+  assert.equal(
+    hostnameOrUrl('sol://terminal/?projectLabel=inspector-monorepo&terminalInstanceId=default'),
+    'Sol Terminal · inspector-monorepo',
+  )
+  assert.equal(
+    hostnameOrUrl('sol://diffs/?projectLabel=inspector-monorepo_2&mode=unstaged'),
+    'Sol Diffs · inspector-monorepo_2',
+  )
+})
+
 test('hostnameOrUrl falls back to the original string on parse failure', () => {
   assert.equal(hostnameOrUrl('not a url'), 'not a url')
 })
@@ -49,6 +61,10 @@ test('hostnameOrUrl returns undefined for nullish/empty input', () => {
 test('hostOrUrl preserves the port (host = hostname:port)', () => {
   assert.equal(hostOrUrl('http://example.com:8080/x'), 'example.com:8080')
   assert.equal(hostOrUrl('https://example.com/x'), 'example.com')
+})
+
+test('hostOrUrl returns descriptive labels for Sol internal pages', () => {
+  assert.equal(hostOrUrl('sol://chat/?id=chat%3Aabc'), 'Sol Chat conversation')
 })
 
 test('hostOrUrl falls back to the original string on parse failure', () => {

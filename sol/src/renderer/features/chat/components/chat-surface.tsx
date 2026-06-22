@@ -51,6 +51,7 @@ import {
   useBrowserShellMessageAttachmentPreviews,
 } from '@renderer/features/chat/input/browser-shell-image-attachments'
 import {
+  browserTabIdFromPageAttachmentId,
   isPageAttachmentId,
   useBrowserShellPageAttachment,
 } from '@renderer/features/chat/input/browser-shell-page-attachment'
@@ -133,6 +134,15 @@ function getPreparedImageAttachments(prepared: PreparedChatSend): ChatAttachment
   return prepared.body.imageAttachments ?? prepared.metadata?.imageAttachments ?? []
 }
 
+function isMentionableBrowserTabUrl(rawUrl: string | undefined): boolean {
+  const url = rawUrl?.trim()
+  if (!url) return false
+  if (/^browser-shell:\/\//i.test(url)) return false
+  if (/^(about:(blank|newtab)|data:|chrome:|devtools:)/i.test(url)) return false
+  if (/^sol:\/\/newtab(?:[/?#]|$)/i.test(url)) return false
+  return true
+}
+
 export const BROWSER_SHELL_CHAT_PERMISSION_OPTIONS: ReadonlyArray<ChatInputPermissionOption> = [
   {
     id: 'default',
@@ -159,6 +169,7 @@ interface ChatSurfaceProps {
   conversationIdentity?: ActiveConversationIdentity | null
   fadeOutContent?: boolean
   presentation?: 'default' | 'fullscreen'
+  showBranchControls?: boolean
 }
 
 export function ChatSurface({
@@ -166,6 +177,7 @@ export function ChatSurface({
   conversationIdentity,
   fadeOutContent = false,
   presentation = 'default',
+  showBranchControls = true,
 }: ChatSurfaceProps) {
   return (
     <ShellChatSurfaceAdapter
@@ -173,6 +185,7 @@ export function ChatSurface({
       conversationIdentity={conversationIdentity}
       fadeOutContent={fadeOutContent}
       presentation={presentation}
+      showBranchControls={showBranchControls}
     />
   )
 }
@@ -182,6 +195,7 @@ export function ShellChatSurfaceAdapter({
   conversationIdentity,
   fadeOutContent = false,
   presentation = 'default',
+  showBranchControls = true,
 }: ChatSurfaceProps) {
   const { activeConversation } = useChatConversations()
   const resolvedConversation = conversationIdentity ?? activeConversation
@@ -197,6 +211,7 @@ export function ShellChatSurfaceAdapter({
         className,
         fadeOutContent,
         presentation,
+        showBranchControls,
       }}
     />
   )
@@ -207,6 +222,7 @@ interface ShellChatSurfaceController {
   className?: string
   fadeOutContent: boolean
   presentation: 'default' | 'fullscreen'
+  showBranchControls: boolean
 }
 
 export function ChatSurfaceCore({
@@ -287,6 +303,7 @@ function ShellChatSurfaceControllerHost({
     className,
     fadeOutContent,
     presentation,
+    showBranchControls,
   } = controller
   const host = useBrowserShellChatHost()
   const hostActions = useChatHostActions()
@@ -696,7 +713,7 @@ function ShellChatSurfaceControllerHost({
                 pendingSeedImageAttachments={pendingSeedImageAttachments}
                 runtime={runtime}
                 session={session}
-                showBranchDropdown={presentation === 'fullscreen'}
+                showBranchDropdown={showBranchControls && presentation === 'fullscreen'}
                 showIntelligence={showIntelligence}
                 showSpeed={showSpeed}
                 speedOptions={speedOptions}
@@ -916,17 +933,26 @@ function ShellChatComposerControllerHost({
     tabs: openBrowserTabs,
     activeTabId: activeBrowserTabId,
   } = useTabs()
-  const mentionTabs = React.useMemo<BrowserShellMentionTab[]>(
-    () => openBrowserTabs.map((tab) => ({
-      tabId: tab.tabId,
-      title: getBrowserTabChromeTitle(tab, ''),
-      url: tab.url || '',
-      favicon: tab.favicons?.[0],
-      active: tab.tabId === activeBrowserTabId,
-    })),
-    [openBrowserTabs, activeBrowserTabId],
+  const mentionTabs = React.useMemo<BrowserShellMentionTab[]>(() => {
+    const mentionableTabs: BrowserShellMentionTab[] = []
+    for (const tab of openBrowserTabs) {
+      if (!isMentionableBrowserTabUrl(tab.url)) continue
+      mentionableTabs.push({
+        tabId: tab.tabId,
+        title: getBrowserTabChromeTitle(tab, ''),
+        url: tab.url || '',
+        favicon: tab.favicons?.[0],
+        active: tab.tabId === activeBrowserTabId,
+      })
+    }
+    return mentionableTabs
+  }, [openBrowserTabs, activeBrowserTabId])
+  const activeBrowserViewTabIds = React.useMemo(
+    () => activeConversation.browserViewContext?.visibleBrowserTabIds ?? [],
+    [activeConversation.browserViewContext],
   )
   const mentionTabsRef = useLatestRef(mentionTabs)
+  const activeBrowserViewTabIdsRef = useLatestRef(activeBrowserViewTabIds)
   // Stable getter that always restores the *current* conversation's
   // dismissed page card. Captured by reference so the TipTap extensions
   // memo does not need to rebuild on every conversation switch.
@@ -937,9 +963,10 @@ function ShellChatComposerControllerHost({
   const inputExtensions = React.useMemo(
     () => createBrowserShellChatInputExtensions({
       getMentionTabs: () => mentionTabsRef.current,
+      getSplitTabIds: () => activeBrowserViewTabIdsRef.current,
       onActiveTabMentioned: () => restorePageAttachmentRef.current(),
     }),
-    [mentionTabsRef, restorePageAttachmentRef],
+    [activeBrowserViewTabIdsRef, mentionTabsRef, restorePageAttachmentRef],
   )
   const {
     prepareSendWithContent,
@@ -1127,33 +1154,45 @@ function ShellChatComposerControllerHost({
     [attachments, capabilities.images],
   )
 
-  // Auto-attach the active browser tab as a `PageReferenceCard` (favicon +
-  // title + domain). The card sits ahead of any image attachments so the
-  // primary "what page are we talking about" context reads first. Removing
-  // the card dismisses the implicit `currentBrowserTab` context (handled by
-  // the host via `dismissCurrentTabAttachment`); re-attach by `@`-mentioning
-  // the same tab, which restores the flag in the suggestion command handler.
-  const { pageItem: currentTabPageItem, removeCurrentTabAttachment } =
+  // Auto-attach each visible browser page as a `PageReferenceCard` (favicon +
+  // title + domain). These cards sit ahead of any image attachments so the
+  // primary "what pages are we talking about" context reads first. Removing a
+  // card dismisses only that tab's implicit context (handled by the host via
+  // `dismissCurrentTabAttachment`); re-attach by `@`-mentioning the tab.
+  const pageAttachmentBrowserTabIds = React.useMemo(
+    () => activeConversation.browserViewContext?.visibleBrowserTabIds ?? [activeConversation.browserTabId],
+    [activeConversation.browserTabId, activeConversation.browserViewContext],
+  )
+  const { pageItem: currentTabPageItem, pageItems: currentTabPageItems, removeCurrentTabAttachment } =
     useBrowserShellPageAttachment({
       conversationId: activeConversation.conversation.id,
       browserTabId: activeConversation.browserTabId,
+      browserTabIds: pageAttachmentBrowserTabIds,
     })
+  const currentTabPageAttachmentTabIds = React.useMemo(
+    () => currentTabPageItems.flatMap((item) => {
+      const tabId = browserTabIdFromPageAttachmentId(item.id)
+      return tabId == null ? [] : [tabId]
+    }),
+    [currentTabPageItems],
+  )
   const mentionedTabPageItems = React.useMemo(() => {
     try {
       void input
       return buildMentionedTabAttachmentItems(editorRef.current?.getJSON(), {
-        excludeTabId: activeConversation.browserTabId,
+        excludeTabIds: currentTabPageAttachmentTabIds,
       })
     } catch {
       return []
     }
-  }, [activeConversation.browserTabId, editorRef, input])
+  }, [currentTabPageAttachmentTabIds, editorRef, input])
 
   const attachmentFeature = React.useMemo(
     () =>
       mergeAttachmentItems({
         baseFeature: baseAttachmentFeature,
         currentTabPageItem,
+        currentTabPageItems,
         mentionedTabPageItems,
         isCurrentTabAttachmentId: isPageAttachmentId,
         isMentionedTabAttachmentId,
@@ -1163,6 +1202,7 @@ function ShellChatComposerControllerHost({
     [
       baseAttachmentFeature,
       currentTabPageItem,
+      currentTabPageItems,
       editorRef,
       mentionedTabPageItems,
       removeCurrentTabAttachment,

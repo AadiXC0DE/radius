@@ -135,8 +135,17 @@ export interface SendMessageOptions {
     imageAttachments?: ChatAttachment[]
     /** Current browser URL the user is viewing (e.g., localhost:3000/blog) */
     browserUrl?: string
-    /** Active browser tab metadata from the Inspector window */
+    /** Active/focused browser tab metadata from the Inspector window */
     currentBrowserTab?: { tabId: string; title: string; url: string }
+    /** Browser tabs currently visible in the user's active browser view/split */
+    visibleBrowserTabs?: Array<{ tabId: string; title: string; url: string }>
+    /** Stable browser-view/TabSlot context for the current sidechat */
+    browserViewContext?: {
+      id: string
+      slotId?: string
+      focusedBrowserTabId?: number | null
+      visibleBrowserTabIds?: number[]
+    }
     /** Other open browser tabs visible in the same Inspector window */
     openBrowserTabs?: Array<{ tabId: string; title: string; url: string }>
     /**
@@ -1088,6 +1097,8 @@ class StreamingSessionServiceImpl<
         imageAttachments: options?.body?.imageAttachments,
         browserUrl: options?.body?.browserUrl,
         currentBrowserTab: options?.body?.currentBrowserTab,
+        visibleBrowserTabs: options?.body?.visibleBrowserTabs,
+        browserViewContext: options?.body?.browserViewContext,
         openBrowserTabs: options?.body?.openBrowserTabs,
         tabAttachments: options?.body?.tabAttachments,
         devServerRunning: options?.body?.devServerRunning,

@@ -66,6 +66,12 @@ function isFigmaBrowserContext(): boolean {
   pushUrl(context.browserUrl)
   const currentTab = context.currentBrowserTab
   if (currentTab && typeof currentTab === 'object') pushUrl((currentTab as Record<string, unknown>).url)
+  const visibleTabs = context.visibleBrowserTabs
+  if (Array.isArray(visibleTabs)) {
+    for (const tab of visibleTabs) {
+      if (tab && typeof tab === 'object') pushUrl((tab as Record<string, unknown>).url)
+    }
+  }
   const openTabs = context.openBrowserTabs
   if (Array.isArray(openTabs)) {
     for (const tab of openTabs) {

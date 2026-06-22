@@ -166,6 +166,10 @@ function toBrowserHarnessContext(
   return {
     identity: request.context.identity,
     currentBrowserTab: chatRequest.currentBrowserTab ?? request.context.currentBrowserTab,
+    visibleBrowserTabs: chatRequest.visibleBrowserTabs?.length
+      ? chatRequest.visibleBrowserTabs
+      : request.context.visibleBrowserTabs,
+    browserViewContext: chatRequest.browserViewContext ?? request.context.browserViewContext,
     openBrowserTabs: chatRequest.openBrowserTabs?.length
       ? chatRequest.openBrowserTabs
       : request.context.openBrowserTabs,
